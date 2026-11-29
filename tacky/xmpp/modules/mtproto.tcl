@@ -1,8 +1,8 @@
 # tacky_mtproto - Telegram-style secret chats (MTProto 2.0 end-to-end) over a
 # gateway, for one account: the XMPP side of tacky::xmpp::mtproto
 # (tacky/xmpp/mtproto.tcl, the protocol in Tcl over tacky-crypto's
-# primitives), the twin of otr.tcl. The wire is https://ns.another.im/mtproto-e2e/0
-# (docs/protocol/mtproto-e2e-0.md): every relay stanza is an iq between this
+# primitives), the twin of otr.tcl. The wire is https://ns.another.im/mtproto/1
+# (docs/protocol/mtproto-1.md, over -0.md's iqs): every relay stanza is an iq between this
 # device's full JID and the entity that serves the contact (the gateway),
 # so nothing of a secret chat enters an archive, a carbon or an offline
 # store; the gateway is a courier of DH halves and ciphertext and never holds
@@ -11,8 +11,10 @@
 # feature.
 #
 # A secret chat is a chat of its own beside the contact's ordinary one: its
-# chat JID is a resource of the contact, <peer>@D/e2e-<chat_id> (Telegram's
-# int32 chat id), its chat-list row `kind mtproto` with `peer` the contact.
+# chat JID is a bare JID of its own at the gateway, <peer>+e2e-<chat_id>@D
+# (Telegram's int32 chat id; version 0's <peer>@D/e2e-<chat_id> is renamed
+# by storage.tcl MigrateMtprotoJids), its chat-list row `kind mtproto` with
+# `peer` the contact.
 # One device owns it (Telegram's own rule): the device that sent the request
 # or whose accept won. It is this device's alone: the key, the counters and
 # the rows live in the account's store (the main tier), the rows never in a
@@ -36,12 +38,11 @@
 #   chats                      -> list of MtprotoChatInfo
 #   rekey   -chat JID          (internal) a re-key now
 #   pull    -event State -chat JID
-#   devices -jid BARE          the contact's online devices with the direct mode
 #   verify  -chat JID -verified BOOL   the user compared the key (or takes it back)
-# Events: mtproto <Request> -chat -peer -name -date -direct -device, <State>
-# -chat -state -reason -owner -key_hash -emoji -ttl -layer -verified -direct,
+# Events: mtproto <Request> -chat -peer -name -date, <State>
+# -chat -state -reason -owner -key_hash -emoji -ttl -layer -verified,
 # <Error> -chat -text,
-# <Typing> -chat, <Nudge> -chat, <Screenshot> -chat -ids.
+# <Typing> -chat, <Nudge> -chat -peer, <Screenshot> -chat -ids.
 #
 # Internal (client.tcl privateChat and its message chain, message.tcl,
 # chatlist.tcl, file.tcl, notify.tcl, backup.tcl):
@@ -68,7 +69,7 @@
 #      is not ready, or not ours, stores its row failed (fail_reason mtproto).
 #   2. Only the owner sends, reads and accepts; an iq from the gateway for a
 #      chat this device does not hold is answered not-acceptable <not-owner/>.
-#      Every iq must come from <peer>@D/e2e-<n> of a transport's user.
+#      Every iq must come from <peer>+e2e-<n>@D of a transport's user.
 #   3. An offer is a pending row the user accepts or declines; offers are
 #      bounded (3 per contact, 32 in all, the oldest dropped here only).
 #   4. A gateway delivery (<message>, <service>) is answered only after the
@@ -100,20 +101,17 @@
 #      clear_history` does, its rows moved to the message archive
 #      (messagestore clearChat, ArchiveAll). The peer is still sent what
 #      Telegram's protocol says, and its app deletes as Telegram's do.
-#  11. The direct mode (https://ns.another.im/mtproto-direct/0, docs/protocol/
-#      mtproto-direct-0.md, experimental, since 1.2.0): the same engine and
-#      rows between two XMPP devices, no gateway. The chat JID is local,
-#      <peer bare>/mtproto-<C>, and the chat's `device` is the peer's full
-#      JID, which every iq of the chat goes to and the only sender taken;
-#      the DH group is fixed (Telegram's prime, g 3). A message the peer's
-#      device did not take (offline, no answer) stays at the head of its
-#      queue, its row pending, and goes again when the device is online
-#      (Stalled, OnPresence, OnReady, Tick). Files are refused there.
-#  12. Verification is the user's: `verify` marks a chat's key compared
-#      (both modes), nothing is trusted by itself.
+#  11. The direct mode (secret chats between two XMPP devices, no gateway,
+#      1.2.0 to 1.3.0-rc7) is parked to 1.4 (tag park/mls-1.4): a chat of
+#      it in a store (its blob names the peer's `device`) loads ended,
+#      reason `parked`, its rows kept and nothing sent (LoadChats).
+#  12. Verification is the user's: `verify` marks a chat's key compared,
+#      nothing is trusted by itself.
 
 namespace eval ::tacky::xmpp::client::mtproto {
-    variable NS https://ns.another.im/mtproto-e2e/0
+    variable NS https://ns.another.im/mtproto/1
+    # Version 0's, for its nudges still in an archive (NoticeChat).
+    variable NS0 https://ns.another.im/mtproto-e2e/0
     variable NS_DISCO_INFO http://jabber.org/protocol/disco#info
     variable NS_STANZAS urn:ietf:params:xml:ns:xmpp-stanzas
     # The notification text of a secret chat's message (notify.tcl).
@@ -139,25 +137,6 @@ namespace eval ::tacky::xmpp::client::mtproto {
     # taken too.
     variable TTLS {0 5 10 30 60 3600 86400 604800}
     variable CHUNK 65536
-    # The direct mode (rule 11): its namespace, its fixed DH group
-    # (Telegram's known good 2048-bit prime, core.telegram.org/api/
-    # end-to-end "Security guidelines", g 3), how far a <message>'s date
-    # may be from our clock before ours is taken, and the errors that
-    # mean "the peer's device did not take it, ask again later".
-    variable NS_DIRECT https://ns.another.im/mtproto-direct/0
-    variable DIRECT_P [binary decode hex [string cat \
-        C71CAEB9C6B1C9048E6C522F70F13F73980D40238E3E21C14934D037563D930F \
-        48198A0AA7C14058229493D22530F4DBFA336F6E0AC925139543AED44CCE7C37 \
-        20FD51F69458705AC68CD4FE6B6B13ABDC9746512969328454F18FAF8C595F64 \
-        2477FE96BB2A941D5BCD1D4AC8CC49880708FA9B378E3C4F3A9060BEE67CF9A4 \
-        A4A695811051907E162753B56B0F6B410DBA74D8A84B2A14B3144E0EF1284754 \
-        FD17ED950D5965B4B9DD46582DB1178D169C6BC465B0D6FF9CA3928FEF5B9AE4 \
-        E418FC15E83EBEA0F87FA9FF5EED70050DED2849F47BF959D956850CE929851F \
-        0D8115F635B105EE2E4E15D04B2454BF6F4FADF034B10403119CD8E3B92FCC5B]]
-    variable DIRECT_G 3
-    variable DIRECT_SKEW 86400
-    variable DIRECT_HOLD {service-unavailable recipient-unavailable
-        remote-server-not-found remote-server-timeout}
 }
 
 # A random non-negative int64 / int32 as a decimal string.
@@ -270,9 +249,6 @@ tacky::type tacky_mtproto {
     variable Accepting
     # chat JID -> the typing word last sent (true/false).
     variable TypingSent
-    # chat JID -> 1 for a direct chat whose head message the peer's device
-    # did not take: the queue waits for the device (rule 11).
-    variable Stalled
     # "chatJid rid" -> the `after` of a TTL expiry.
     variable TtlTimers
     variable TickTimer ""
@@ -297,21 +273,17 @@ tacky::type tacky_mtproto {
         set Busy [dict create]
         set Accepting [dict create]
         set TypingSent [dict create]
-        set Stalled [dict create]
         set TtlTimers [dict create]
         $self LoadChats
         $client iq handler set $::tacky::xmpp::client::mtproto::NS [mymethod OnIq]
         $client iq handler get $::tacky::xmpp::client::mtproto::NS [mymethod OnIq]
-        $client iq handler set $::tacky::xmpp::client::mtproto::NS_DIRECT [mymethod OnDirectIq]
         $client bus subscribe $self <Ready> [mymethod OnReady]
         $client bus subscribe $self <Disconnect> [mymethod OnDisconnect]
         # Any burst's commit that failed, a send's or the durable's
         # (client.tcl RolledBack), rolled the chats' counters back too.
         $client bus subscribe $self <RolledBack> [mymethod Reload]
-        $client bus subscribe $self presence:<Changed> [mymethod OnPresence]
         if {[$self Enabled]} {
             $client caps addFeature $::tacky::xmpp::client::mtproto::NS
-            $client caps addFeature $::tacky::xmpp::client::mtproto::NS_DIRECT
         }
         $self ArmAllTtl
     }
@@ -319,7 +291,6 @@ tacky::type tacky_mtproto {
     destructor {
         catch {$client iq unhandler set $::tacky::xmpp::client::mtproto::NS}
         catch {$client iq unhandler get $::tacky::xmpp::client::mtproto::NS}
-        catch {$client iq unhandler set $::tacky::xmpp::client::mtproto::NS_DIRECT}
         catch {$client bus unsubscribe $self}
         if {$TickTimer ne ""} { tacky::clock after cancel $TickTimer }
         dict for {k id} $TtlTimers { tacky::clock after cancel $id }
@@ -337,12 +308,11 @@ tacky::type tacky_mtproto {
     # {kind data ts file}), msgs (random_id -> {ts dir date ttl expires}),
     # ttl (the chat's timer), read_sent (the max_date last read), asked (an
     # offer's arrival, ms), key_hash (the original key's, kept past the end),
-    # device (a direct chat's peer device, its full JID; "" for a gateway's
-    # chat), verified (1 once the user marked the key compared).
+    # verified (1 once the user marked the key compared).
     method Fresh {} {
         dict create chat_id 0 peer "" access_hash 0 role "" owner "" state "" created 0 \
             engine "" gw "" gw_seq 0 reason "" date 0 admin 0 g_a "" pending {} msgs {} \
-            ttl 0 read_sent 0 asked 0 key_hash "" rekeyed_at 0 device "" verified 0
+            ttl 0 read_sent 0 asked 0 key_hash "" rekeyed_at 0 verified 0
     }
 
     variable COLUMNS {chat_id peer access_hash role owner state created}
@@ -363,6 +333,20 @@ tacky::type tacky_mtproto {
             if {$blob ne "" && ![catch {encoding convertfrom utf-8 $blob} text]
                     && ![catch {dict size $text}]} {
                 set c [dict merge $c $text]
+            }
+            # A direct chat (rule 11, parked to 1.4; its blob names the
+            # peer's `device`, kept as it is): ended, its rows kept, its key
+            # out of memory; nothing of it is ever sent (Discard: no `gw`).
+            if {[dict getdef $c device ""] ne ""} {
+                if {[dict get $c state] ne "ended"} {
+                    jlog inform "mtproto: [dict get $row chat_jid]: a direct chat, parked to 1.4: ended"
+                }
+                dict set c engine ""
+                dict set c state ended
+                dict set c reason parked
+                dict set c pending {}
+                dict set Chats [dict get $row chat_jid] $c
+                continue
             }
             # The engine's state checked as it comes back (versioned, every
             # key there): one that is not ends the chat here, as an abort
@@ -406,12 +390,10 @@ tacky::type tacky_mtproto {
 
     method OnSetting {key value} {
         if {$key ne "mtproto_enabled"} return
-        foreach ns [list $::tacky::xmpp::client::mtproto::NS $::tacky::xmpp::client::mtproto::NS_DIRECT] {
-            if {[$self Enabled]} {
-                $client caps addFeature $ns
-            } else {
-                $client caps removeFeature $ns
-            }
+        if {[$self Enabled]} {
+            $client caps addFeature $::tacky::xmpp::client::mtproto::NS
+        } else {
+            $client caps removeFeature $::tacky::xmpp::client::mtproto::NS
         }
     }
 
@@ -422,24 +404,18 @@ tacky::type tacky_mtproto {
     method isChat {jid} { dict exists $Chats $jid }
 
     # Whether the JID has the shape of a Telegram secret chat of a gateway's
-    # user (<peer>@D/e2e-<n>), held here or not: `client privateChat` names
+    # user (<peer>+e2e-<n>@D), held here or not: `client privateChat` names
     # this module for it, so nothing is ever sent to one in clear, a chat
     # another device owns included.
     #
     # The shape alone is not enough: the bare JID
     # must be a transport's user and no room we know (a room at a gateway's
-    # domain whose occupant's nick is e2e-5 is a room's private chat), and
+    # domain named like a chat, room+e2e-5@D, is a room), and
     # its domain must carry the feature: a domain whose disco#info said it
     # does not is no secret chat's; one not asked yet still is, so a send
     # is refused rather than put in the clear before the answer.
     method Claims {jid} {
         if {[dict exists $Chats $jid] || [dict exists $Elsewhere $jid]} { return 1 }
-        # A direct chat's local JID (rule 11), held here or not: nothing goes
-        # to one in clear; a room's occupant of that nick excepted.
-        set d [ParseDirect $jid]
-        if {[llength $d]} {
-            return [expr {![$self IsRoom [lindex $d 0]]}]
-        }
         set p [ParseChat $jid]
         if {![llength $p]} { return 0 }
         set peer [lindex $p 0]
@@ -457,33 +433,21 @@ tacky::type tacky_mtproto {
 
     method chats_local {} { dict keys $Chats }
 
+    # The contact of a chat JID of ours or of a secret chat's shape (a
+    # gateway's chat is a bare JID of its own, not the contact's), or "".
+    method PeerOf {jid} {
+        if {[dict exists $Chats $jid]} { return [dict get $Chats $jid peer] }
+        if {[dict exists $Elsewhere $jid]} { return [dict get $Elsewhere $jid peer] }
+        set p [ParseChat $jid]
+        if {[llength $p]} { return [lindex $p 0] }
+        return ""
+    }
+
     method entryState {jid} {
         set c [dict get $Chats $jid]
-        set device [dict get $c device]
         dict create state [dict get $c state] owner [dict get $c owner] \
             ttl [dict get $c ttl] peer [dict get $c peer] \
-            direct [expr {$device ne ""}] \
-            device [expr {$device eq "" ? "" : [jid resource $device]}] \
             verified [dict get $c verified]
-    }
-
-    # Whether the chat is a direct one (rule 11).
-    method Direct {jid} {
-        expr {[dict exists $Chats $jid] && [dict get $Chats $jid device] ne ""}
-    }
-
-    # A direct chat's local JID, <peer bare>/mtproto-<C>.
-    proc DirectJid {peer chatId} { return $peer/mtproto-$chatId }
-
-    # {peer chat_id} of a direct chat's JID, or {} when it is none.
-    proc ParseDirect {jid} {
-        if {[catch {jid resource $jid} res] || ![regexp {^mtproto-([0-9]{1,10})$} $res -> id]} {
-            return {}
-        }
-        if {$id < 1 || $id > 2147483647} { return {} }
-        set bare [jid bare $jid]
-        if {[string first @ $bare] < 0} { return {} }
-        list [jid norm $bare] $id
     }
 
     # The contact (a transport's user) may have a secret chat: its caps, or
@@ -499,17 +463,22 @@ tacky::type tacky_mtproto {
         expr {[dict getdef $DomainFeat [jid domain $bare] 0] == 1}
     }
 
-    # The chat JID of <peer>@D and Telegram's chat id.
-    proc ChatJid {peer chatId} { return $peer/e2e-$chatId }
+    # The chat JID of <peer>@D and Telegram's chat id: a bare JID of its
+    # own at the gateway, <peer>+e2e-<C>@D (mtproto-1.md, "The chat's
+    # JID").
+    proc ChatJid {peer chatId} {
+        return [jid username $peer]+e2e-$chatId@[jid domain $peer]
+    }
 
-    # {peer chat_id} of a chat JID, or {} when it is none.
+    # {peer chat_id} of a chat JID, or {} when it is none: a bare JID whose
+    # localpart ends in +e2e-<C>, the peer's localpart before it.
     proc ParseChat {jid} {
-        if {[catch {jid resource $jid} res] || ![regexp {^e2e-(-?[0-9]{1,11})$} $res -> id]} {
+        if {[catch {jid explode $jid e}] || $e(resource) ne ""
+                || ![regexp {^(.+)\+e2e-(-?[0-9]{1,11})$} $e(username) -> local id]} {
             return {}
         }
-        set bare [jid bare $jid]
-        if {[string first @ $bare] < 0} { return {} }
-        list [jid norm $bare] $id
+        if {[catch {jid norm $local@$e(domain)} peer]} { return {} }
+        list $peer $id
     }
 
     method OwnResource {} {
@@ -540,7 +509,7 @@ tacky::type tacky_mtproto {
             set o [dict get $Elsewhere $jid]
             return [dict create state elsewhere role "" owner [dict get $o owner] layer 0 \
                 peer_layer 0 ttl 0 key_hash "" emoji {} hex "" created 0 rekeyed_at 0 reason "" \
-                direct 0 device "" verified 0]
+                verified 0]
         }
         if {![dict exists $Chats $jid]} {
             return -code error -errorcode {MTPROTO NO_CHAT} "no Telegram secret chat $jid"
@@ -559,7 +528,6 @@ tacky::type tacky_mtproto {
             ttl [dict get $c ttl] key_hash $kh \
             emoji $emoji hex $hex created [dict get $c created] \
             rekeyed_at [dict get $c rekeyed_at] reason [dict get $c reason] \
-            direct [expr {[dict get $c device] ne ""}] device [dict get $c device] \
             verified [dict get $c verified]
     }
 
@@ -569,7 +537,7 @@ tacky::type tacky_mtproto {
             -reason [dict get $r reason] -owner [dict get $r owner] \
             -key_hash [dict get $r key_hash] -emoji [dict get $r emoji] \
             -ttl [dict get $r ttl] -layer [dict get $r layer] \
-            -verified [dict get $r verified] -direct [dict get $r direct]
+            -verified [dict get $r verified]
         catch {$client chatlist EmitEntry $jid}
     }
 
@@ -645,7 +613,7 @@ tacky::type tacky_mtproto {
     }
 
     method Pump {jid} {
-        if {[dict getdef $Busy $jid 0] || [dict exists $Stalled $jid]} return
+        if {[dict getdef $Busy $jid 0]} return
         set q [dict getdef $Outq $jid {}]
         if {![llength $q]} return
         set e [lindex $q 0]
@@ -653,28 +621,6 @@ tacky::type tacky_mtproto {
         dict set Busy $jid 1
         set ns $::tacky::xmpp::client::mtproto::NS
         set data [binary encode base64 [dict get $e data]]
-        if {[$self Direct $jid]} {
-            # A direct chat's <message> to the peer's device (rule 11): the
-            # sealed bytes and the date the peer's read will name; a
-            # message held for the device goes again as it was.
-            if {![dict exists $e date]} { dict set e date [tacky::clock seconds] }
-            set attrs [list -ns $::tacky::xmpp::client::mtproto::NS_DIRECT \
-                -chat [dict get $Chats $jid chat_id] -date [dict get $e date]]
-            if {[dict get $e kind] ne "send"} { lappend attrs -service true }
-            # A file's ciphertext on our upload service: its
-            # url, size and key fingerprint beside the seal, as the gateway
-            # mode's <send/> has them (no mime).
-            set f [expr {[dict get $e kind] eq "send" ? [dict getdef $e file ""] : ""}]
-            set payload [j message {*}$attrs {
-                j data -body $data
-                if {$f ne ""} {
-                    j file -url [dict get $f url] -size [dict get $f size] \
-                        -key_fingerprint [dict get $f key_fingerprint]
-                }
-            }]
-            $self Iq set [dict get $Chats $jid device] $payload [mymethod Pumped $jid $e]
-            return
-        }
         if {[dict get $e kind] eq "send"} {
             set f [dict getdef $e file ""]
             set attrs [list -ns $ns -random_id [dict get $e rid]]
@@ -699,22 +645,9 @@ tacky::type tacky_mtproto {
     method Pumped {jid e verdict answer} {
         dict set Busy $jid 0
         set cmd [dict getdef $e cmd ""]
-        if {$verdict eq "error" && [$self Direct $jid]
-                && [lindex $answer 0] in $::tacky::xmpp::client::mtproto::DIRECT_HOLD
-                && [dict get $Chats $jid state] eq "ready"} {
-            # The peer's device did not take it (offline, or no answer):
-            # held at the head of the queue, the row still pending, sent
-            # again as it is when the device is back (rule 11). One its
-            # engine took already is a duplicate there and answered.
-            dict set Outq $jid [linsert [dict getdef $Outq $jid {}] 0 $e]
-            dict set Stalled $jid 1
-            jlog debug "mtproto: $jid: the peer's device did not take a message ([ErrorText $answer]): held"
-            return
-        }
         if {$verdict eq "error" && [lindex $answer 0] eq "item-not-found" && [dict exists $Chats $jid]} {
-            # The chat is gone on the gateway's side, or the peer's device
-            # no longer has a direct one.
-            $self Ended $jid [expr {[$self Direct $jid] ? "lost" : "gateway"}] 0
+            # The chat is gone on the gateway's side.
+            $self Ended $jid gateway 0
         }
         if {$cmd ne ""} {
             if {[catch {{*}$cmd $verdict $answer} err]} {
@@ -940,8 +873,7 @@ tacky::type tacky_mtproto {
         set name ""
         catch {set name [$client author ResolveBareName $peer]}
         if {$name eq $peer} { set name "" }
-        $client emit mtproto <Request> -chat $jid -peer $peer -name $name -date $date \
-            -direct 0 -device ""
+        $client emit mtproto <Request> -chat $jid -peer $peer -name $name -date $date
         $self EmitState $jid
     }
 
@@ -1261,9 +1193,7 @@ tacky::type tacky_mtproto {
         set rid [dict getdef $msg random_id ""]
         if {$rid eq "" || [dict exists $Chats $jid msgs $rid]} { return "" }
         set peer [dict get $Chats $jid peer]
-        # A direct chat's rows name the peer's device, a gateway's the chat.
-        set device [dict get $Chats $jid device]
-        set fromRes [jid resource [expr {$device ne "" ? $device : $jid}]]
+        set fromRes [jid resource $jid]
         set body [dict getdef $msg message ""]
         set media [dict getdef $msg media {}]
         set atts {}
@@ -1360,18 +1290,7 @@ tacky::type tacky_mtproto {
         if {$ref eq "" || [dict get $ref id] eq ""} {
             return [list {} 0 "unsupported attachment" 0]
         }
-        set source [dict getdef $ref source ""]
-        if {$source ne ""} {
-            # A direct chat's file: kept under the message's random_id, its
-            # ciphertext at the peer's url, the key checked against the
-            # fingerprint the peer named beside the seal.
-            if {$external || [catch {::tacky::mtproto::file_fingerprint \
-                    [dict getdef $media key ""] [dict getdef $media iv ""]} fp]
-                    || $fp != [dict get $ref key_fingerprint]} {
-                return [list {} 0 "unsupported attachment" 0]
-            }
-            dict set ref id $rid
-        }
+        set source ""
         if {$mime eq "" && $kind eq "decryptedMessageMediaVideo"} { set mime video/mp4 }
         if {$mime eq "" && $kind eq "decryptedMessageMediaAudio"} { set mime audio/ogg }
         set name [::tacky::xmpp::client::mtproto::media_name $media $mime]
@@ -1587,12 +1506,8 @@ tacky::type tacky_mtproto {
         if {[dict get $c state] eq "ready" && $maxDate > [dict get $c read_sent]} {
             dict set Chats $jid read_sent $maxDate
             set changed 1
-            if {[$self Direct $jid]} {
-                $self DirectIq $jid read [list -max_date $maxDate]
-            } else {
-                $self Iq set $jid [j read -ns $::tacky::xmpp::client::mtproto::NS -max_date $maxDate] \
-                    [list apply {{args} {}}]
-            }
+            $self Iq set $jid [j read -ns $::tacky::xmpp::client::mtproto::NS -max_date $maxDate] \
+                [list apply {{args} {}}]
         }
         if {$changed} { $self Save $jid }
     }
@@ -1604,10 +1519,6 @@ tacky::type tacky_mtproto {
         set on [expr {$state eq "composing" ? "true" : "false"}]
         if {[dict getdef $TypingSent $jid false] eq $on} return
         dict set TypingSent $jid $on
-        if {[$self Direct $jid]} {
-            $self DirectIq $jid typing [list -on $on]
-            return
-        }
         $self Iq set $jid [j typing -ns $::tacky::xmpp::client::mtproto::NS -on $on] \
             [list apply {{args} {}}]
     }
@@ -1737,9 +1648,7 @@ tacky::type tacky_mtproto {
             $client message MarkOutgoingFailed $jid $ts mtproto 0 [ErrorText $answer]
             return
         }
-        set ns [expr {[$self Direct $jid] ? $::tacky::xmpp::client::mtproto::NS_DIRECT
-                      : $::tacky::xmpp::client::mtproto::NS}]
-        set sent [xsearch $answer sent -ns $ns -get node]
+        set sent [xsearch $answer sent -ns $::tacky::xmpp::client::mtproto::NS -get node]
         set date ""
         if {$sent ne ""} { set date [::tacky::xmpp::client::mtproto::int [xsearch $sent -get @date]] }
         if {$date eq ""} { set date [tacky::clock seconds] }
@@ -1751,8 +1660,6 @@ tacky::type tacky_mtproto {
         set f [expr {$sent eq "" ? "" : [xsearch $sent file -get node]}]
         if {$f ne "" && [dict getdef $p file ""] ne ""} {
             $self SentFile $jid $rid $ts $p $f
-        } elseif {[$self Direct $jid] && [dict getdef $p file ""] ne ""} {
-            $self SentDirectFile $jid $rid $ts $p
         }
         $self Save $jid
         $client message ConfirmOwnIds [list $ts]
@@ -2021,26 +1928,6 @@ tacky::type tacky_mtproto {
         $client message EmitMessagePatch $jid $ts
     }
 
-    # A direct chat's file of ours, taken by the peer's device: our row's
-    # attachment takes an mtproto: url under the message's random_id and
-    # the reference keeps the ciphertext's url, so this device can fetch
-    # it again too (the local copy aside).
-    method SentDirectFile {jid rid ts p} {
-        set f [dict get $p file]
-        set url "mtproto:$rid/[::tacky::xmpp::client::mtproto::chat_tag $jid]/[dict get $p name]"
-        $store commit [list [::tacky::core::storage::op_mtproto_file_put $accountId [dict create \
-            chat_jid $jid tg_id $rid random_id $rid size [dict get $f size] \
-            key_fingerprint [dict get $f key_fingerprint] kind encrypted \
-            key [binary decode base64 [dict get $p key]] iv [binary decode base64 [dict get $p iv]] \
-            plain_size [dict get $p plain_size] mime [dict get $p mime] name [dict get $p name] \
-            url $url source [dict get $f url]]]]
-        set row [$client message messagestore rowAt $jid $ts]
-        if {$row eq ""} return
-        set atts [lmap a [dict getdef $row attachments {}] { dict replace $a url $url }]
-        $client message messagestore setP2pRow $jid $ts -attachments $atts
-        $client message EmitMessagePatch $jid $ts
-    }
-
     # {tmp key iv size}: the file AES-256-IGE encrypted whole under a fresh
     # key and iv, padded with random bytes to a multiple of 16, streamed.
     method EncryptFile {path} {
@@ -2100,8 +1987,9 @@ tacky::type tacky_mtproto {
             return
         }
         if {[dict getdef $f source ""] ne ""} {
-            # A direct chat's file: the ciphertext is at the url the
-            # sender's device named; no gateway to ask.
+            # A direct chat's file (1.2.0 to 1.3.0-rc7, parked to 1.4: its
+            # rows kept): the ciphertext is at the url the sender's device
+            # named; no gateway to ask.
             {*}$cmd ok [dict create url [dict get $f source] key [dict get $f key] \
                 iv [dict get $f iv] size [dict get $f plain_size] kind encrypted]
             return
@@ -2168,7 +2056,7 @@ tacky::type tacky_mtproto {
         if {[dict get $stanza tag] ne "message"} { return 0 }
         set jid [$self NoticeChat $stanza]
         if {$jid eq ""} { return 0 }
-        $client emit mtproto <Nudge> -chat $jid
+        $client emit mtproto <Nudge> -chat $jid -peer [$self PeerOf $jid]
         return 1
     }
 
@@ -2181,23 +2069,35 @@ tacky::type tacky_mtproto {
     # The secret chat a gateway's nudge names, or "" for a message that is
     # none: only a non-groupchat message from a transport's user carries
     # one, so a contact or a room occupant cannot hide a message others
-    # see behind a <notice/>.
+    # see behind a <notice/>. A nudge of version 1 comes from the chat's
+    # own JID (mtproto-1.md, "The nudge"); one of version 0 from the
+    # contact, the chat its <notice chat='C'/> (an old one in the archive).
     method NoticeChat {stanza} {
         # The element first: the setting is a store read, and nearly no
         # message carries one (every archived result asks, message.tcl
         # SecretArchived).
         set n [xsearch $stanza notice -ns $::tacky::xmpp::client::mtproto::NS -get node]
+        set v0 [expr {$n eq ""}]
+        if {$v0} {
+            set n [xsearch $stanza notice -ns $::tacky::xmpp::client::mtproto::NS0 -get node]
+        }
         if {$n eq "" || [xsearch $stanza -get @type] eq "groupchat"} { return "" }
         if {![$self Enabled]} { return "" }
-        set chat [xsearch $n -get @chat]
         set raw [xsearch $stanza -get @from]
-        if {![regexp {^-?[0-9]{1,11}$} $chat] || ![jid valid $raw]} { return "" }
+        if {![jid valid $raw]} { return "" }
         set from [jid norm [jid bare $raw]]
         if {[string first @ $from] < 0
                 || [catch {$client roster transportUser $from} t] || !$t} {
             return ""
         }
-        ChatJid $from $chat
+        if {$v0} {
+            set chat [xsearch $n -get @chat]
+            if {![regexp {^-?[0-9]{1,11}$} $chat]} { return "" }
+            return [ChatJid $from $chat]
+        }
+        set p [ParseChat $from]
+        if {![llength $p]} { return "" }
+        ChatJid {*}$p
     }
 
     # =====================================================================
@@ -2223,33 +2123,8 @@ tacky::type tacky_mtproto {
         foreach gw [$self Gateways] {
             if {![dict exists $DomainFeat $gw]} { $self DiscoDomain $gw "" }
         }
-        set Stalled [dict create]
         dict for {jid q} $Outq { $self Pump $jid }
         $self ScheduleTick
-    }
-
-    # A contact's presence changed: a direct chat's queue held for one of
-    # its devices goes again once that device is online (rule 11).
-    method OnPresence {args} {
-        if {![dict exists $args -jid] || ![dict size $Stalled]} return
-        set bare [jid norm [dict get $args -jid]]
-        foreach jid [dict keys $Stalled] {
-            if {![dict exists $Chats $jid] || [dict get $Chats $jid peer] ne $bare} continue
-            if {[$self DeviceOnline [dict get $Chats $jid device]]} { $self Unstall $jid }
-        }
-    }
-
-    method DeviceOnline {full} {
-        set res [jid resource $full]
-        if {[catch {$client presence resources -jid [jid bare $full]} rs] || ![dict exists $rs $res]} {
-            return 0
-        }
-        expr {[dict getdef [dict get $rs $res] show available] ne "offline"}
-    }
-
-    method Unstall {jid} {
-        dict unset Stalled $jid
-        $self Pump $jid
     }
 
     method OnDisconnect {args} {
@@ -2257,7 +2132,6 @@ tacky::type tacky_mtproto {
         set Busy [dict create]
         set Accepting [dict create]
         set TypingSent [dict create]
-        set Stalled [dict create]
         if {$TickTimer ne ""} { tacky::clock after cancel $TickTimer; set TickTimer "" }
     }
 
@@ -2381,9 +2255,6 @@ tacky::type tacky_mtproto {
     method Tick {{now ""}} {
         set TickTimer ""
         if {$now eq ""} { set now [tacky::clock seconds] }
-        # A held direct queue tries again each tick: the presence that
-        # would have woken it may have been missed (rule 11).
-        foreach jid [dict keys $Stalled] { $self Unstall $jid }
         foreach jid [dict keys $Chats] {
             if {![dict exists $Chats $jid] || [dict get $Chats $jid state] ne "ready"} continue
             $self RekeyTimeout $jid $now
@@ -2401,347 +2272,8 @@ tacky::type tacky_mtproto {
         if {$Live} { $self ScheduleTick }
     }
 
-    # =====================================================================
-    # The direct mode (rule 11, docs/protocol/mtproto-direct-0.md)
-    # =====================================================================
-
     method IsTransportUser {bare} {
         expr {![catch {$client roster transportUser $bare} t] && $t}
-    }
-
-    # A contact of the roster with a subscription (none is no contact).
-    method KnownContact {bare} {
-        set sub ""
-        catch {set sub [$client roster subscription -jid $bare]}
-        expr {$sub ni {"" none}}
-    }
-
-    # A full JID with its bare part normalised, or "" for none.
-    proc FullNorm {full} {
-        if {[catch {jid resource $full} res] || $res eq ""} { return "" }
-        if {[catch {jid norm [jid bare $full]} bare]} { return "" }
-        return $bare/$res
-    }
-
-    # The contact's online devices whose caps carry the direct mode, best
-    # first (show, then priority), each {jid resource show client}.
-    method DirectDevices {bare} {
-        set bare [jid norm [jid bare $bare]]
-        if {[catch {$client presence resources -jid $bare} rs]} { return {} }
-        set rank {chat 0 available 1 away 2 xa 3 dnd 4}
-        set out {}
-        dict for {r p} $rs {
-            set show [dict getdef $p show available]
-            if {$show eq "offline"} continue
-            set info [dict getdef $p client {}]
-            if {$info eq "" || $::tacky::xmpp::client::mtproto::NS_DIRECT ni [dict getdef $info features {}]} continue
-            lappend out [list [dict create jid $bare/$r resource $r show $show \
-                client [dict getdef $info name ""]] [dict getdef $rank $show 5] [dict getdef $p priority 0]]
-        }
-        set out [lsort -integer -decreasing -index 2 $out]
-        set out [lsort -integer -index 1 $out]
-        lmap e $out { lindex $e 0 }
-    }
-
-    # An ordinary contact with a device online that has the direct mode
-    # (ChatEntry.mtproto_direct_capable).
-    method DirectCapable {bare} {
-        if {![$self Enabled]} { return 0 }
-        set bare [jid norm [jid bare $bare]]
-        if {[string first @ $bare] < 0 || [$self IsTransportUser $bare] || [$self IsRoom $bare]} { return 0 }
-        if {![$self KnownContact $bare]} { return 0 }
-        expr {[llength [$self DirectDevices $bare]] > 0}
-    }
-
-    # start on an ordinary contact: its device chosen (a full JID names
-    # it; a bare JID takes its one capable device), our half sent as a
-    # <request/>; the chat is kept once the device took it.
-    method StartDirect {target cmd onerror} {
-        set bare [jid norm [jid bare $target]]
-        if {[$self IsRoom $bare] || ![$self KnownContact $bare]} {
-            $self Refuse unsupported "$bare is no contact"
-        }
-        set devices [lmap d [$self DirectDevices $bare] { dict get $d jid }]
-        set res ""
-        catch {set res [jid resource $target]}
-        if {$res ne ""} {
-            set device $bare/$res
-            if {$device ni $devices} {
-                if {[$self DeviceOnline $device]} {
-                    $self Refuse unsupported "$device has no Telegram-style secret chats"
-                }
-                $self Refuse offline "$device is offline"
-            }
-        } else {
-            if {![llength $devices]} {
-                if {![catch {$client presence is_online -jid $bare} on] && $on} {
-                    $self Refuse unsupported "no device of $bare has Telegram-style secret chats"
-                }
-                $self Refuse offline "$bare is offline"
-            }
-            if {[llength $devices] > 1} {
-                $self Refuse choose_device "$bare has [llength $devices] devices: choose one (mtproto devices)"
-            }
-            set device [lindex $devices 0]
-        }
-        if {[catch {
-            set engine [::tacky::xmpp::mtproto::create -role creator \
-                -p $::tacky::xmpp::client::mtproto::DIRECT_P -g $::tacky::xmpp::client::mtproto::DIRECT_G \
-                -random [::tacky::crypto::random 256]]
-        } err]} {
-            $self StartFail $onerror {MTPROTO DH} "the key exchange could not start: $err"
-            return
-        }
-        set chatId [::tacky::xmpp::client::mtproto::rand32]
-        while {[dict exists $Chats [DirectJid $bare $chatId]]} {
-            set chatId [::tacky::xmpp::client::mtproto::rand32]
-        }
-        $self Iq set $device [j request -ns $::tacky::xmpp::client::mtproto::NS_DIRECT -chat $chatId \
-            -g_a [binary encode base64 [dict get $engine g_a]]] \
-            [mymethod OnDirectRequested $bare $device $chatId $engine $cmd $onerror]
-        return
-    }
-
-    method OnDirectRequested {bare device chatId engine cmd onerror verdict answer} {
-        if {$verdict ne "ok"} {
-            lassign $answer cond app
-            set why [expr {$app ne "" ? [dict get $app tag] : $cond}]
-            $self StartFail $onerror [list MTPROTO PEER $why] "request: [ErrorText $answer]"
-            return
-        }
-        set jid [DirectJid $bare $chatId]
-        dict set Chats $jid [dict merge [$self Fresh] [dict create chat_id $chatId peer $bare \
-            role creator owner [$self OwnResource] state requested created [tacky::clock seconds] \
-            engine $engine device $device date [tacky::clock seconds]]]
-        $self Save $jid
-        $self EmitState $jid
-        if {$cmd ne ""} { {*}$cmd $jid }
-    }
-
-    # accept of a direct offer: the recipient's key from the creator's g_a,
-    # <accept g_b key_fingerprint/> to the creator's device; ready on its
-    # result, which says the creator has the key on disk.
-    method AcceptDirect {jid cmd onerror} {
-        if {[catch {
-            set ga [binary decode base64 [dict get $Chats $jid g_a]]
-            set e [::tacky::xmpp::mtproto::create -role recipient -peer_value $ga \
-                -p $::tacky::xmpp::client::mtproto::DIRECT_P -g $::tacky::xmpp::client::mtproto::DIRECT_G \
-                -random [::tacky::crypto::random 256]]
-            lassign [::tacky::xmpp::mtproto::accept $e $ga [tacky::clock seconds]] engine bodies
-            set fp [dict get [::tacky::xmpp::mtproto::describe $engine] fp]
-            set gb [dict get $engine g_a]
-        } err]} {
-            dict unset Accepting $jid
-            $self StartFail $onerror {MTPROTO DH} "accept: $err"
-            return
-        }
-        $self DirectIq $jid accept [list -g_b [binary encode base64 $gb] -key_fingerprint $fp] \
-            [mymethod OnDirectAccepted $jid $engine $bodies $cmd $onerror]
-    }
-
-    method OnDirectAccepted {jid engine bodies cmd onerror verdict answer} {
-        if {![dict exists $Accepting $jid]} return
-        dict unset Accepting $jid
-        if {![dict exists $Chats $jid] || [dict get $Chats $jid state] ne "offered"} return
-        if {$verdict ne "ok"} {
-            lassign $answer cond app
-            if {$cond eq "item-not-found"
-                    || ($app ne "" && [dict get $app tag] eq "key-mismatch")} {
-                # The request is gone, or the creator found no key in our
-                # half (it ended the chat): the offer goes.
-                $self Drop $jid
-            }
-            $self StartFail $onerror {MTPROTO PEER} "accept: [ErrorText $answer]"
-            return
-        }
-        dict set Chats $jid owner [$self OwnResource]
-        dict set Chats $jid g_a ""
-        $self Established $jid $engine [tacky::clock seconds]
-        $self SendAll $jid $bodies
-        if {$cmd ne ""} { {*}$cmd $jid }
-    }
-
-    # A direct <message/>'s <file url size key_fingerprint/>
-    # as the reference InboundMedia keeps, or "": an http(s) url only, the
-    # id filled there with the message's random_id.
-    proc DirectFileRef {child} {
-        set f [xsearch $child file -get node]
-        if {$f eq ""} { return "" }
-        lassign [xsearch $f -get {@url @size @key_fingerprint}] url size kfp
-        if {![regexp -nocase {^https?://[^\s]+$} $url] || [string length $url] > 2048} { return "" }
-        set size [::tacky::xmpp::client::mtproto::int $size]
-        set kfp [::tacky::xmpp::client::mtproto::int $kfp]
-        if {$size eq "" || $kfp eq ""} { return "" }
-        dict create id direct access_hash 0 dc_id 0 size $size key_fingerprint $kfp source $url
-    }
-
-    proc FailD {cond {app ""}} {
-        if {$app ne ""} {
-            ::tacky::xmpp::fail $cond -app [j $app -ns $::tacky::xmpp::client::mtproto::NS_DIRECT]
-        }
-        ::tacky::xmpp::fail $cond
-    }
-
-    # An iq of the direct mode from a contact's device. What it makes
-    # rests on disk before the result (SettleOrFail); what it sends goes
-    # after the result, so the peer hears the answer first (an accept's
-    # result before the NotifyLayer the new key seals).
-    method OnDirectIq {stanza} {
-        if {![$self Enabled]} { FailD not-acceptable disabled }
-        if {$LoadFailed} {
-            if {[catch {$self LoadChats 1} err]} {
-                jlog error "mtproto: the chats still cannot be read: $err"
-                FailD service-unavailable
-            }
-            set LoadFailed 0
-        }
-        set from [FullNorm [xsearch $stanza -get @from]]
-        if {$from eq ""} { FailD bad-request }
-        set peer [jid bare $from]
-        set child [lindex [dict getdef $stanza children {}] 0]
-        set chatId [xsearch $child -get @chat]
-        if {![regexp {^[0-9]{1,10}$} $chatId] || $chatId < 1 || $chatId > 2147483647} {
-            FailD bad-request
-        }
-        set chatId [expr {$chatId + 0}]
-        set jid [DirectJid $peer $chatId]
-        set payload ""
-        set post {}
-        switch -- [dict get $child tag] {
-            request { $self DirectRequest $jid $peer $from $chatId $child }
-            accept  { set post [$self DirectAccept $jid $from $child] }
-            message { lassign [$self OnDirectDelivery $jid $from $child] payload post }
-            read {
-                $self DirectHeld $jid $from
-                set max [::tacky::xmpp::client::mtproto::int [xsearch $child -get @max_date]]
-                if {$max eq ""} { FailD bad-request }
-                $self PeerRead $jid {} $max
-                $self Save $jid
-            }
-            typing {
-                $self DirectHeld $jid $from
-                if {[string is true -strict [xsearch $child -get @on]]} {
-                    lappend post [list typing]
-                }
-            }
-            end { $self DirectEnd $jid $from $child }
-            default { FailD feature-not-implemented }
-        }
-        $self SettleOrFail
-        $client iq respond -for $stanza -payload $payload
-        $self AfterItems $jid $post
-    }
-
-    # The chat is a direct one of this device with FROM as its device.
-    method DirectHeld {jid from} {
-        if {![dict exists $Chats $jid] || [dict get $Chats $jid device] ne $from} {
-            FailD item-not-found
-        }
-    }
-
-    method DirectRequest {jid peer from chatId child} {
-        if {[$self IsTransportUser $peer] || [$self IsRoom $peer] || ![$self KnownContact $peer]} {
-            jlog inform "mtproto: a direct request from $from, no contact: refused"
-            FailD forbidden
-        }
-        if {[dict exists $Chats $jid]} { FailD conflict }
-        set ga [xsearch $child -get @g_a]
-        if {$ga eq "" || [catch {::tacky::xmpp::client::mtproto::unb64 $ga} gaBytes]
-                || [string length $gaBytes] != 256
-                || [catch {::tacky::mtproto::dh_check $::tacky::xmpp::client::mtproto::DIRECT_P \
-                    $::tacky::xmpp::client::mtproto::DIRECT_G $gaBytes}]} {
-            FailD bad-request
-        }
-        $self Bound $peer
-        set now [tacky::clock seconds]
-        dict set Chats $jid [dict merge [$self Fresh] [dict create chat_id $chatId peer $peer \
-            role recipient state offered created $now device $from date $now \
-            g_a [binary encode base64 $gaBytes] asked [tacky::clock milliseconds]]]
-        $self Save $jid
-        set name ""
-        catch {set name [$client author ResolveBareName $peer]}
-        if {$name eq $peer} { set name "" }
-        $client emit mtproto <Request> -chat $jid -peer $peer -name $name -date $now \
-            -direct 1 -device $from
-        $self EmitState $jid
-    }
-
-    # <accept/> of our request: the key from g_b, its fingerprint checked;
-    # a mismatch ends the chat here (reason key) and answers key-mismatch.
-    method DirectAccept {jid from child} {
-        $self DirectHeld $jid $from
-        set c [dict get $Chats $jid]
-        if {[dict get $c role] ne "creator" || [dict get $c state] ne "requested"} {
-            FailD item-not-found
-        }
-        lassign [xsearch $child -get {@g_b @key_fingerprint}] gb fp
-        set fp [::tacky::xmpp::client::mtproto::int $fp]
-        if {$gb eq "" || $fp eq "" || [catch {::tacky::xmpp::client::mtproto::unb64 $gb} gbBytes]} {
-            FailD bad-request
-        }
-        if {[catch {::tacky::xmpp::mtproto::established [dict get $c engine] $gbBytes $fp [tacky::clock seconds]} r]} {
-            jlog warn "mtproto: $jid could not be established: $r"
-            $self EmitError $jid "the key exchange failed: $r"
-            $self Ended $jid key 0
-            $self SettleOrFail
-            FailD not-acceptable key-mismatch
-        }
-        lassign $r engine bodies
-        $self Established $jid $engine [tacky::clock seconds]
-        list [list send $bodies]
-    }
-
-    # A sealed <message/>: opened by the engine, its rows and the engine's
-    # state committed together before the result (rule 4). Answers {payload
-    # post}: the <sent date/> and what to do after the result.
-    method OnDirectDelivery {jid from child} {
-        $self DirectHeld $jid $from
-        set c [dict get $Chats $jid]
-        if {[dict get $c state] eq "offered" && [dict exists $Accepting $jid]} {
-            # Our accept's result is still on its way: asked again later.
-            FailD service-unavailable
-        }
-        if {[dict get $c state] ne "ready" || [dict get $c engine] eq ""} { FailD item-not-found }
-        set dataText [xsearch $child data -get body]
-        if {[catch {::tacky::xmpp::client::mtproto::unb64 $dataText} data] || $data eq ""} {
-            FailD bad-request
-        }
-        set now [tacky::clock seconds]
-        set date [::tacky::xmpp::client::mtproto::int [xsearch $child -get @date]]
-        if {$date eq "" || abs($date - $now) > $::tacky::xmpp::client::mtproto::DIRECT_SKEW} {
-            set date $now
-        }
-        set db [$store db]
-        set was $c
-        try {
-            $db transaction {
-                set r [::tacky::xmpp::client::mtproto::pair [::tacky::xmpp::mtproto::receive [dict get $c engine] $data $now]]
-                $self TakeEngine $jid [dict get $r state]
-                set post [$self Items $jid [dict get $r items] $date [DirectFileRef $child]]
-                $store commit [list [$self SaveOp $jid]]
-            }
-        } on error {msg opts} {
-            dict set Chats $jid $was
-            if {[lrange [dict get $opts -errorcode] 0 2] eq {TACKY XMPP FAIL}} {
-                return -options $opts $msg
-            }
-            jlog error "mtproto: a direct delivery to $jid could not be stored: $msg"
-            FailD internal-server-error
-        }
-        list [j sent -ns $::tacky::xmpp::client::mtproto::NS_DIRECT -date $date] $post
-    }
-
-    # <end/>: the peer ended the chat (a pending request: withdrawn, or our
-    # offer declined); taken for a chat we do not hold too.
-    method DirectEnd {jid from child} {
-        if {![dict exists $Chats $jid] || [dict get $Chats $jid device] ne $from} return
-        if {[dict get $Chats $jid state] eq "offered"} {
-            $self Drop $jid
-            return
-        }
-        if {[dict get $Chats $jid state] eq "ended"} return
-        set deleted [string is true -strict [xsearch $child -get @delete_history]]
-        $self Ended $jid peer $deleted
     }
 
     # =====================================================================
@@ -2765,10 +2297,6 @@ tacky::type tacky_mtproto {
         set opts(-onerror) [tacky_onerror $client mtproto start $opts(-command) $opts(-onerror)]
         set bare [jid norm [jid bare $opts(-jid)]]
         if {![$self Enabled]} { $self Refuse disabled "Telegram secret chats are turned off" }
-        if {[string first @ $bare] >= 0 && ![$self IsTransportUser $bare]} {
-            # An ordinary contact: the direct mode (rule 11).
-            return [$self StartDirect $opts(-jid) $opts(-command) $opts(-onerror)]
-        }
         if {[string first @ $bare] < 0 || ![$self IsTransportUser $bare]} {
             $self Refuse unsupported "$bare is no gateway's user"
         }
@@ -2867,10 +2395,6 @@ tacky::type tacky_mtproto {
             return -code error -errorcode {MTPROTO BUSY} "the Telegram secret chat offer $jid is being accepted already"
         }
         dict set Accepting $jid 1
-        if {[$self Direct $jid]} {
-            $self AcceptDirect $jid $opts(-command) $opts(-onerror)
-            return
-        }
         set gw [dict get $Chats $jid gw]
         set version [dict getdef $DhCache $gw version 0]
         $self Iq get $gw [j dh-config -ns $::tacky::xmpp::client::mtproto::NS -version $version] \
@@ -2952,20 +2476,10 @@ tacky::type tacky_mtproto {
 
     method Discard {jid deleteHistory} {
         set dh [expr {$deleteHistory ? "true" : "false"}]
-        if {[$self Direct $jid]} {
-            $self DirectIq $jid end [list -delete_history $dh]
-            return
-        }
+        # A parked direct chat (rule 11) has no gateway: nothing to tell.
+        if {[dict exists $Chats $jid] && [dict get $Chats $jid gw] eq ""} return
         $self Iq set $jid [j discard -ns $::tacky::xmpp::client::mtproto::NS \
             -delete_history $dh] [list apply {{args} {}}]
-    }
-
-    # A direct chat's iq other than a <message> (rule 11): to the peer's
-    # device, its answer not waited for.
-    method DirectIq {jid tag attrs {cmd ""}} {
-        if {$cmd eq ""} { set cmd [list apply {{args} {}}] }
-        $self Iq set [dict get $Chats $jid device] [j $tag -ns $::tacky::xmpp::client::mtproto::NS_DIRECT \
-            -chat [dict get $Chats $jid chat_id] {*}$attrs] $cmd
     }
 
     tackymethod decline {args} {
@@ -3070,11 +2584,11 @@ tacky::type tacky_mtproto {
         set out {}
         dict for {jid c} $Chats {
             lappend out [dict create chat $jid peer [dict get $c peer] owner [dict get $c owner] \
-                state [dict get $c state] mine 1 direct [expr {[dict get $c device] ne ""}]]
+                state [dict get $c state] mine 1]
         }
         dict for {jid o} $Elsewhere {
             lappend out [dict create chat $jid peer [dict get $o peer] owner [dict get $o owner] \
-                state elsewhere mine 0 direct 0]
+                state elsewhere mine 0]
         }
         return $out
     }
@@ -3091,10 +2605,6 @@ tacky::type tacky_mtproto {
         $self Save $jid
         $self SendAll $jid [list $r]
         return rekeying
-    }
-
-    tackymethod devices {args} {
-        return [$self DirectDevices [dict get $args -jid]]
     }
 
     # verify -chat JID -verified BOOL: the user compared the key's picture,

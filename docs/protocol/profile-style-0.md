@@ -1,5 +1,11 @@
 # Profile style (`https://ns.another.im/profile-style/0`)
 
+> **Removed in 1.3.0.** This node is no longer written or read by libtacky:
+> its data is the hosts', kept in the sync store or shared items
+> ([sync-0.md](sync-0.md)). The one-time move (sync-0.md section 7) reads
+> the node once, under this name and its 1.2 `urn:tacky:` name, and
+> deletes it. The rest of this file describes the format the move reads.
+
 | | |
 |---|---|
 | **Namespace** | `https://ns.another.im/profile-style/0` (node and payload; the wallpaper in `#wallpaper`) |

@@ -1,5 +1,5 @@
-# Telegram secret chats (https://ns.another.im/mtproto-e2e/0, docs/protocol/
-# mtproto-e2e-0.md) against a real server: a gateway in the test itself
+# Telegram secret chats (https://ns.another.im/mtproto/1, docs/protocol/
+# mtproto-1.md) against a real server: a gateway in the test itself
 # serves on the rig's component listener as component.example.local
 # (helpers.tcl: server_component), identity gateway/telegram, and stands in
 # for Telegram and for its user Alice's app at once: it answers dh-config with
@@ -21,7 +21,7 @@ package require tacky::xmpp::mtproto
 
 namespace eval ::test::mtg_int {
 
-    variable NS https://ns.another.im/mtproto-e2e/0
+    variable NS https://ns.another.im/mtproto/1
     variable HOST "example.local"
     variable TIMEOUT 15000
     variable ROMEO "romeo@example.local"
@@ -62,8 +62,9 @@ namespace eval ::test::mtg_int {
         return ""
     }
     proc child {node} { lindex [dict get $node children] 0 }
+    proc chatJid {id} { return alice+e2e-$id@[gw] }
     proc chatOf {to} {
-        if {[regexp {/e2e-([0-9]+)$} $to -> id]} { return $id }
+        if {[regexp {^alice\+e2e-([0-9]+)@} $to -> id]} { return $id }
         return ""
     }
 
@@ -78,7 +79,7 @@ namespace eval ::test::mtg_int {
             set n [expr {[dict get $c seq] + 1}]
             dict set Chats($id) seq $n
             set tag [expr {[dict getdef $b service 1] ? "service" : "message"}]
-            set node [j iq -type set -to [dict get $c owner] -from [alice]/e2e-$id {
+            set node [j iq -type set -to [dict get $c owner] -from [chatJid $id] {
                 j $tag -ns $NS -seq $n -random_id [dict get $b random_id] -date [clock seconds] -qts $n {
                     j data -body [binary encode base64 [dict get $b data]]
                 }
@@ -148,7 +149,7 @@ namespace eval ::test::mtg_int {
                     -date [clock seconds] -state waiting -admin me]
                 # Alice's app accepts at once.
                 set d [::tacky::xmpp::mtproto::describe $e]
-                tacky::xmpp::component request $h [j iq -type set -to [attr $req from] -from [alice]/e2e-$id {
+                tacky::xmpp::component request $h [j iq -type set -to [attr $req from] -from [chatJid $id] {
                     j state -ns $NS -kind ready -g_a_or_b [binary encode base64 [dict get $e g_a]] \
                         -key_fingerprint [dict get $d fp] -date [clock seconds]
                 }] -command [list apply {{args} {}}]
@@ -212,11 +213,11 @@ namespace eval ::test::mtg_int {
         set e [::tacky::xmpp::mtproto::create -role creator -p $P -g 3 \
             -random [::tacky::crypto::random 256]]
         set Chats($id) [dict create owner $Device engine $e seq 0 texts {} state waiting]
-        tacky::xmpp::component request $C [j iq -type set -to $Device -from [alice]/e2e-$id {
+        tacky::xmpp::component request $C [j iq -type set -to $Device -from [chatJid $id] {
             j offer -ns $NS -id $id -access_hash 88 -admin 5 -date [clock seconds] \
                 -g_a [binary encode base64 [dict get $e g_a]]
         }] -command [list apply {{args} {}}]
-        return [alice]/e2e-$id
+        return [chatJid $id]
     }
 
     proc onPresence {h node} {
@@ -365,7 +366,7 @@ namespace eval ::test::mtg_int {
             $acc message send -chat $chat -body "wherefore art thou"
             set back [until { bodies $acc $chat } [list "wherefore art thou" "echo: wherefore art thou"]]
             set gw [string map {. \\.} $::test::server::COMPONENT_DOMAIN]
-            list [regexp "^alice@$gw/e2e-\[0-9\]+\$" $chat] $st \
+            list [regexp "^alice\\+e2e-\[0-9\]+@$gw\$" $chat] $st \
                 [expr {$mine eq $hers && $mine ne ""}] [dict get $Chats($id) texts] $back \
                 [dict get [lindex [$acc message messagestore rows $chat] 0] encryption]
         } -result [list 1 ready 1 {{wherefore art thou}} \
@@ -404,14 +405,83 @@ namespace eval ::test::mtg_int {
             set acc [tacky client $ROMEO]
             set ::test::mtg_int::nudged ""
             set tag [tacky listen mtproto <Nudge> [list apply {{a} { set ::test::mtg_int::nudged [dict get $a -chat] }}]]
-            tacky::xmpp::component send $C [j message -type chat -to $ROMEO -from [alice] -id nudge1 {
+            tacky::xmpp::component send $C [j message -type chat -to $ROMEO -from [chatJid 4999] -id nudge1 {
                 j body -body "New message in your Telegram secret chat"
-                j notice -ns $NS -chat 4999
+                j nick -ns http://jabber.org/protocol/nick -body "\U1F512 Alice"
+                j notice -ns $NS
+                j store -ns urn:xmpp:hints
             }]
-            set got [until { set ::test::mtg_int::nudged } [alice]/e2e-4999]
+            set got [until { set ::test::mtg_int::nudged } [chatJid 4999]]
             tacky unlisten $tag
-            list $got [llength [$acc message messagestore rows [alice]]]
-        } -result [list alice@$::test::server::COMPONENT_DOMAIN/e2e-4999 0]
+            list $got [llength [$acc message messagestore rows [chatJid 4999]]] \
+                [llength [$acc message messagestore rows [alice]]]
+        } -result [list alice+e2e-4999@$::test::server::COMPONENT_DOMAIN 0 0]
+
+    # The archive the server hands ACC with WITH since START: every
+    # archived message of this query as {body carries-our-namespace}.
+    proc archived {acc with start} {
+        variable NS
+        set ::test::mtg_int::arch {}
+        set ::test::mtg_int::done ""
+        $acc bus subscribe mtgarch <Message> [list apply {{ns args} {
+            set stanza [lindex $args end]
+            # Only this query's results: the account's own catch-up runs
+            # beside it and may hand over earlier suites' messages too.
+            if {[xsearch $stanza result -ns urn:xmpp:mam:2 -get @queryid] ne "mtgcheck"} return
+            foreach m [xsearch $stanza result -ns urn:xmpp:mam:2 forwarded -ns urn:xmpp:forward:0 message] {
+                lappend ::test::mtg_int::arch [list [xsearch $m body -get body] \
+                    [expr {[xsearch $m * -ns $ns -get tag] ne ""}]]
+            }
+        }} $NS]
+        $acc iq request -type set -payload [j query -ns urn:xmpp:mam:2 -queryid mtgcheck {
+            j x -ns jabber:x:data -type submit {
+                j field -var FORM_TYPE -type hidden { j value -body urn:xmpp:mam:2 }
+                j field -var with { j value -body $with }
+                j field -var start { j value -body $start }
+            }
+            j set -ns http://jabber.org/protocol/rsm { j max -body 100 }
+        }] -command [list apply {{args} { set ::test::mtg_int::done 1 }}]
+        wait_var ::test::mtg_int::done 10000
+        $acc bus unsubscribe mtgarch
+        return $::test::mtg_int::arch
+    }
+
+    test mtproto-int-the-server-keeps-nothing-of-it \
+        {a chat's texts both ways leave nothing in romeo's archive, with the chat's JID or with alice, and no <message> of it reaches his client: it went by iq only (the case of the direct mode's suite, parked to 1.4, on the gateway's path)} \
+        {*}$common \
+        -body {
+            variable ROMEO
+            variable NS
+            set acc [tacky client $ROMEO]
+            set start [clock format [expr {[clock seconds] - 2}] \
+                -format %Y-%m-%dT%H:%M:%SZ -timezone :UTC]
+            set ::test::mtg_int::inbound {}
+            $acc bus subscribe mtgspy <Message> [list apply {{args} {
+                set s [lindex $args end]
+                if {[dict get $s tag] eq "message"} { lappend ::test::mtg_int::inbound $s }
+            }}]
+            lassign [ask { $acc mtproto start -jid [alice] -command %OK -onerror %ERR }] how chat
+            if {$how ne "ok"} { error "start: $chat" }
+            until { dict get [$acc mtproto state -chat $chat] state } ready
+            $acc message send -chat $chat -body "not for the archive"
+            set back [until { bodies $acc $chat } [list "not for the archive" "echo: not for the archive"]]
+            $acc bus unsubscribe mtgspy
+            set leaked 0
+            foreach s $::test::mtg_int::inbound {
+                if {[string match "*for the archive*" [xsearch $s body -get body]]
+                        || [xsearch $s * -ns $NS -get tag] ne ""} {
+                    incr leaked
+                }
+            }
+            set ours {{not for the archive} {echo: not for the archive}}
+            set of {{items ours} {llength [lmap x $items {
+                lassign $x b ns
+                if {$b ni $ours && !$ns} continue
+                set x
+            }]}}
+            list [llength $back] [apply $of [archived $acc $chat $start] $ours] \
+                [apply $of [archived $acc [alice] $start] $ours] $leaked
+        } -result {2 0 0 0}
 
     componentDown
 }

@@ -28,8 +28,6 @@
 # entries:
 #
 #   ::tacky::core::wire::split_argv ARGV        -> {debugFlags backendArgs}, -x and --x alike
-#   ::tacky::core::wire::fill_secrets ARGS      -> ARGS without the *-file options, whose
-#                                               secrets (and the environment's) are read in
 #   ::tacky::core::wire::refusal MODULE METHOD ARGS   -> why the frame is refused, or ""
 #   ::tacky::core::wire::callback_key KEY       -> 1 when KEY names a command prefix
 #   ::tacky::core::wire::token_json TOKEN       -> TOKEN as JSON (a number stays one)
@@ -262,23 +260,13 @@ tacky::type ::tacky::core::wire::jsonify_type {
         bookmark    {autojoin bool pinned bool listed list groups list}
         sticker_pack {restricted bool held bool stickers {list sticker}}
         sticker     {size int width int height int suggest list}
-        story       {published int expires int viewed bool}
-        pinned_message {at int timestamp int}
         chat_style  {dim double blur double publish bool image chat_style_image}
         chat_style_image {size int width int height int encrypted bool}
         shared_pin  {own bool at int timestamp int}
-        tag         {builtin bool filter tag_filter}
         tag_filter  {accounts list chats list exclude list groups list muted bool unread bool bot bool channel bool chat_accounts {map list} exclude_accounts {map list} skip_accounts list types list skip_types list domains list skip_domains list pins {list {dict {}}} room_categories {list {dict {categories list}}}}
         tag_match   {}
         space       {rooms list subnodes list}
         socks5_proxy {port int}
-        mix_channel {contact list nodes list}
-        signal_status {linked bool device_id int}
-        signal_device {device_id int registration_id int session bool}
-        signal_safety_number {verified bool}
-        mix_participant {available bool}
-        invoice     {expires int options {list payment_option}}
-        payment_option {}
         receipt     {settled int}
         mam_prefs   {always list never list}
         microblog_post {published int updated int links list categories list enclosures list verified bool lat double lon double}
@@ -290,13 +278,17 @@ tacky::type ::tacky::core::wire::jsonify_type {
         conference_endpoint {media {list {dict {}}}}
         meeting     {}
         meeting_provider {types list}
-        chat_entry  {groupchat bool autojoin bool callable bool encrypted_possible bool last_activity int last_message message unread int unread_mentions int pinned int closed bool marked_unread bool invited bool pm bool approved bool groups list idle_since int mtproto_capable bool mtproto_ttl int otr_fingerprint_changed bool mtproto_direct bool mtproto_verified bool mtproto_direct_capable bool matrix {dict {encrypted bool}} otr_capable bool otr_tagged bool bot bool channel bool space_verified bool style chat_style mux_mls bool mux_megolm bool requires list quiet bool}
+        chat_entry  {groupchat bool autojoin bool callable bool encrypted_possible bool last_activity int last_message message unread int unread_mentions int pinned int closed bool marked_unread bool invited bool pm bool approved bool groups list idle_since int mtproto_capable bool mtproto_ttl int otr_fingerprint_changed bool mtproto_verified bool matrix {dict {encrypted bool}} otr_capable bool otr_tagged bool bot bool channel bool space_verified bool requires list quiet bool}
         matrix_device {signed_by_ssk bool first_seen int last_used int}
         matrix_member {verified bool devices {list matrix_device}}
         matrix_sas  {emoji {list {dict {}}} decimal {list int}}
         avatar_meta {bytes int width int height int}
-        cover_meta  {bytes int width int height int}
-        profile_style {wallpaper {dict {bytes int width int height int}}}
+        sync_entry  {exists bool deleted bool ts int dev int}
+        sync_page   {entries {list sync_entry} more bool}
+        sync_status {entries int bytes int max_entries int max_bytes int pending int migrated bool}
+        shared_blob {bytes int cached bool}
+        shared_item {exists bool ts int blobs {list shared_blob}}
+        shared_audience {groups list members list}
         presence    {priority int idle_since int client {dict {features list}}}
         mood        {received int expires int}
         activity    {received int expires int}
@@ -334,10 +326,9 @@ tacky::type ::tacky::core::wire::jsonify_type {
         mux_service {may_create bool policy mux_policy}
         mux_policy {create list local_domains list max_rooms_per_user int slug_max_length int invite_max_lifetime int invite_max_uses int}
         mux_room_item {}
-        mux_megolm_member {local bool}
-        mux_channel_info {position int mls bool requires list megolm bool}
+        mux_channel_info {position int requires list}
         mux_room   {is_room bool members int online int channels int public bool token_invite bool guests bool features list channel mux_channel_info member bool hats {list hat}}
-        mux_channel {position int mls bool autojoin bool requires list megolm bool}
+        mux_channel {position int autojoin bool requires list}
         mux_created {channels {list mux_channel} invite mux_invite}
         mux_permissions {allow list until int hats {list hat}}
         mux_subscription {}
@@ -418,54 +409,26 @@ tacky::type ::tacky::core::wire::jsonify_type {
         stickers/send           int
         schedule/list           {list message}
         schedule/supported      {dict {supported bool max_at int}}
-        stories/list            {list story}
         calls/conference_info   conference_info
         meetings/services       {list string}
         meetings/create         meeting
         meetings/providers      {list meeting_provider}
         otr/state               {dict {fingerprint_changed bool}}
         otr/resources           list
-        mtproto/state           {dict {emoji list key_hash base64 layer int peer_layer int ttl int created int rekeyed_at int direct bool verified bool}}
+        mtproto/state           {dict {emoji list key_hash base64 layer int peer_layer int ttl int created int rekeyed_at int verified bool}}
         mtproto/fingerprint     {dict {emoji list key_hash base64 identicon base64}}
-        mtproto/chats           {list {dict {mine bool direct bool}}}
+        mtproto/chats           {list {dict {mine bool}}}
         mtproto/set_ttl         int
-        mtproto/devices         {list {dict {}}}
         mtproto/verify          bool
-        ox/status               {dict {backup bool built bool}}
-        ox/backup               {dict {}}
-        chatmail/status         {dict {enabled bool built bool}}
-        chatmail/contact        {dict {verified bool}}
-        chatmail/invite         {dict {expires int}}
-        chatmail/prefs          {dict {strangers bool mdn bool}}
         matrix/state            {dict {encrypted bool direct bool own_verified bool attention int members {list matrix_member}}}
         matrix/members          {list matrix_member}
         matrix/devices          {list matrix_device}
         matrix/verify_user      matrix_sas
         matrix/own_keys         {dict {cross_signing_ready bool}}
         matrix/backup_status    {dict {enabled bool backed_up int total int key_held bool}}
-        chats/pin_message       {list pinned_message}
-        chats/unpin_message     {list pinned_message}
-        chats/pinned_messages   {list pinned_message}
-        chats/set_style         chat_style
-        chats/style             chat_style
-        chats/styles            {list chat_style}
         chats/pin_shared        {list shared_pin}
         chats/unpin_shared      {list shared_pin}
         chats/shared_pins       {list shared_pin}
-        tags/list               {list tag}
-        tags/set                tag
-        tags/order              {list tag}
-        tags/match              {list tag_match}
-        workspaces/list         {list tag}
-        workspaces/set          tag
-        workspaces/order        {list tag}
-        workspaces/match        {list tag_match}
-        workspaces/enabled      bool
-        workspaces/migrate      {dict {removed list kept list}}
-        workspaces/sweep        {list {dict {}}}
-        workspaces/pin          {list tag_match}
-        workspaces/unpin        {list tag_match}
-        workspaces/move         {list tag_match}
         spaces/list             {list space}
         spaces/browse           {list space}
         mux/services           {list mux_service}
@@ -490,7 +453,6 @@ tacky::type ::tacky::core::wire::jsonify_type {
         mux/invite             mux_invite
         mux/invites            {list mux_invite}
         mux/preview            mux_preview
-        mux/megolm_members     {list mux_megolm_member}
         muxvoice/watch         {list groupcall_voice}
         muxvoice/channel       muxvoice_info
         mux/<RoomChanged>      {dict {gone bool}}
@@ -499,18 +461,6 @@ tacky::type ::tacky::core::wire::jsonify_type {
         mux/<SubscriptionsChanged> {dict {subscriptions {list mux_subscription}}}
         jinglefile/proxies      {list socks5_proxy}
         jinglefile/transports   list
-        mix/list                {list mix_channel}
-        mix/join                mix_channel
-        mix/info                mix_channel
-        mix/participants        {list mix_participant}
-        mix/messages            {list message}
-        mix/config              form
-        mix/access              list
-        signal/status           signal_status
-        signal/devices          {list signal_device}
-        signal/fingerprint      signal_safety_number
-        payment/invoices        {list invoice}
-        payment/get_invoice     invoice
         pubsub/subscribe        {dict {}}
         pubsub/subscriptions    {list {dict {}}}
         pubsub/items            {dict {items {list {dict {}}}}}
@@ -558,7 +508,6 @@ tacky::type ::tacky::core::wire::jsonify_type {
         setting/ignore_certificate_errors int
         setting/untrust_certificate string
         chats/latest            list
-        chats/drafts            {map {dict {ts int}}}
         chats/looking           bool
         presence/get            presence
         presence/is_online      bool
@@ -595,11 +544,21 @@ tacky::type ::tacky::core::wire::jsonify_type {
         register/form           form
         avatar/metadata         avatar_meta
         avatar/data             base64
+        sync/set                sync_entry
+        sync/get                sync_entry
+        sync/delete             sync_entry
+        sync/list               sync_page
+        sync/status             sync_status
+        shared/put_blob         shared_blob
+        shared/publish          shared_item
+        shared/get              shared_item
+        shared/list             {list shared_item}
+        shared/refresh          {list shared_item}
+        shared/blob             base64
+        shared/audience         shared_audience
+        shared/set_audience     shared_audience
+        message/fetch           bool
         avatar/inject           string
-        cover/metadata          cover_meta
-        cover/data              base64
-        profilestyle/get        profile_style
-        profilestyle/wallpaper  base64
         nick/get                string
         mood/get                mood
         mood/list               {list mood}
@@ -674,13 +633,6 @@ tacky::type ::tacky::core::wire::jsonify_type {
         omemo/chat_state        omemo_chat_state
         omemo/own_devices       {list omemo_own_device}
         historyrelay/ask int
-        mls/available bool
-        mls/status {dict {on bool ready bool members int people int epoch int strangers int full bool}}
-        mls/members {list {dict {jid string device int fingerprint string trust string}}}
-        mls/channel_invite mux_invite
-        mls/voice_keys {dict {index int missing list}}
-        mls/channel_status {dict {epoch int devices int people int unvouched int untrusted int joined_epoch int joined_at int max_devices int history_from_members bool}}
-        mls/channel_members {list {dict {device int verified bool vouched bool leaf int}}}
         historytransfer/devices {list {dict {jid string resource string name string form string device int label string}}}
         omemo/wipe_own_device   omemo_wipe
         omemo/forget_inactive   int
@@ -767,8 +719,8 @@ tacky::type ::tacky::core::wire::jsonify_type {
         notify/<Settings>       {dict {muted bool mentions bool quiet bool}}
         notify/<Sealed>         {dict {chat string nick string kind string encrypted bool timestamp int silent bool}}
         notify/<SealedRead>     {dict {chat string timestamp int}}
-        mtproto/<State>         {dict {emoji list key_hash base64 layer int ttl int verified bool direct bool}}
-        mtproto/<Request>       {dict {date int direct bool}}
+        mtproto/<State>         {dict {emoji list key_hash base64 layer int ttl int verified bool}}
+        mtproto/<Request>       {dict {date int}}
         mtproto/<Screenshot>    {dict {ids list}}
         matrix/<State>          {dict {encrypted bool attention int}}
         matrix/<Sas>            {dict {emoji {list {dict {}}} decimal {list int}}}
@@ -798,8 +750,6 @@ tacky::type ::tacky::core::wire::jsonify_type {
         omemo/<LinkVerified>       {dict {device int}}
         omemo/<LinkVerifyFailed>   {dict {device int}}
         historyrelay/<Relayed>      {dict {count int chats {list string} device int}}
-        mls/<Status>                {dict {on bool ready bool members int people int epoch int strangers int full bool}}
-        mls/<ChannelStatus>         {dict {epoch int devices int people int unvouched int untrusted int joined_epoch int joined_at int max_devices int history_from_members bool}}
         historytransfer/<Accepted>  {dict {device int verified bool sas {list int} sas_emoji {list string} sas_names {list string}}}
         historytransfer/<Requested> {dict {device int verified bool sas {list int} sas_emoji {list string} sas_names {list string}}}
         historytransfer/<Progress>  {dict {done int total int}}
@@ -813,7 +763,6 @@ tacky::type ::tacky::core::wire::jsonify_type {
         omemo/<TrustSynced>        {dict {device_ids {list int}}}
 
         audio/<Volume>          {dict {volume double}}
-        mix/<PresenceChanged>   {dict {available bool}}
         calls/<Incoming>        {dict {video bool}}
         calls/<Ended>           {dict {duration_ms int video bool}}
         calls/<Failed>          {dict {duration_ms int video bool}}
@@ -833,16 +782,10 @@ tacky::type ::tacky::core::wire::jsonify_type {
         calls/<ConferenceInfo>  {dict {info conference_info}}
         meetings/<Invited>      {dict {meeting meeting}}
         webxdc/<Realtime>       {dict {data base64}}
-        payment/<InvoiceRequired> {dict {expires int options {list payment_option} retry_after int}}
-        payment/<PaymentPending> {dict {retry_after int}}
-        payment/<Receipt>       {dict {settled int}}
         pubsub/<Notification>   {dict {items {list {dict {}}} retracted list}}
         microblog/<Post>        {dict {post microblog_post}}
         microblog/<Comment>     {dict {comment microblog_post}}
         microblog/<Attachments> {dict {attachment microblog_attachment}}
-        stories/<Published>     {dict {story story}}
-        chats/<PinnedMessages>  {dict {pins {list pinned_message}}}
-        chats/<ChatStyles>      {dict {styles {list chat_style}}}
         chats/<SharedPins>      {dict {pins {list shared_pin}}}
         groupcall/<Changed>     {dict {active bool count int joined bool}}
         groupcall/<PeerJoined>  {dict {video bool}}
@@ -853,17 +796,16 @@ tacky::type ::tacky::core::wire::jsonify_type {
         groupcall/<AudioLevels> {dict {self double levels {list {dict {level double}}}}}
         groupcall/<ScreenShare> {dict {enabled bool self bool}}
         groupcall/<StreamWatch> {dict {watching bool}}
-        tags/<Changed>          {dict {tags {list tag}}}
-        workspaces/<Changed>    {dict {tags {list tag}}}
-        workspaces/<Swept>      {dict {removed {list {dict {}}}}}
         media/<HostCommand>     {dict {iceServers list on bool relayOnly bool e2ee bool volume double inputVolume double outputVolume double index int enabled bool ratchetWindowSize int failureTolerance int keyRingSize int sharedKey bool}}
         debugtap/<Stanza>       {dict {tap int stanza node}}
+        sync/<Changed>          {dict {deleted bool ts int remote bool}}
+        sync/<Migrated>         {dict {moved int deleted list left list}}
+        shared/<Update>         {dict {deleted bool item shared_item}}
     } \
     -argschemas {
         avatar/publish          {data base64 png base64}
         avatar/inject           {data base64}
-        cover/publish           {data base64}
-        profilestyle/publish    {wallpaper base64}
+        shared/put_blob         {data base64}
         storage/unlock          {key base64 deviceKey base64 mainKey base64 mainDeviceKey base64}
         storage/set_pin         {deviceKey base64 mainDeviceKey base64}
         storage/set_device_key  {key base64 mainKey base64}
@@ -906,67 +848,6 @@ proc split_argv {argv} {
         }
     }
     return [list $debug $rest]
-}
-
-# The role dict (-directory) carries secrets: the XEP-0114 password the
-# component authenticates with, and the directory's bearer token for the
-# broker. On the command line they are public -- /proc/<pid>/cmdline, ps and
-# the container engine's inspect show argv to every user of the host for as
-# long as the daemon runs -- so each has a way in that is not argv: a file,
-# named by an option of its own, or an environment variable, read once and
-# removed from the environment, so no child the process spawns inherits it.
-# A key already in the dict wins, so the old
-# spelling keeps working: {role key file-option environment-variable}.
-variable secret_slots {
-    {-directory secret -directory-secret-file TACKYD_DIRECTORY_SECRET}
-    {-directory token  -directory-token-file  TACKYD_DIRECTORY_TOKEN}
-}
-
-# Take the *-file options out of backendArgs, fill the role dicts from them and
-# from the environment, and return the backendArgs tacky_type gets.
-proc fill_secrets {backendArgs} {
-    set files {}
-    set rest {}
-    foreach {k v} $backendArgs {
-        if {[lsearch -exact -index 2 $::tacky::core::wire::secret_slots $k] >= 0} {
-            dict set files $k $v
-        } else {
-            lappend rest $k $v
-        }
-    }
-    foreach slot $::tacky::core::wire::secret_slots {
-        lassign $slot role key fileOpt envName
-        set value ""
-        if {[info exists ::env($envName)]} {
-            set value $::env($envName)
-            unset ::env($envName)
-        }
-        if {[dict exists $files $fileOpt]} {
-            set path [dict get $files $fileOpt]
-            if {[catch {
-                set f [open $path r]
-                set value [string trim [read $f] "\r\n"]
-                close $f
-            } err]} {
-                return -code error "$fileOpt $path: $err"
-            }
-        }
-        if {$value eq ""} continue
-        set i [lsearch -exact $rest $role]
-        while {$i >= 0 && $i % 2 == 1} {
-            set i [lsearch -exact -start [expr {$i + 1}] $rest $role]
-        }
-        if {$i < 0} {
-            ::jlog warn "tacky::core::wire: $envName / $fileOpt given but no $role role: ignored"
-            continue
-        }
-        set cfg [lindex $rest [expr {$i + 1}]]
-        if {![dict exists $cfg $key]} {
-            dict set cfg $key $value
-            lset rest [expr {$i + 1}] $cfg
-        }
-    }
-    return $rest
 }
 
 # A token goes back the way it came: a JSON number stays a number, anything
@@ -1141,9 +1022,9 @@ proc install_emit {sink} {
 
 # Bring the backend up behind $sink, a command prefix taking one complete JSON
 # message; requests then go to dispatch. $args is the host's argv as it came:
-# tacky_type's options, jlog's -debug-* flags and the -directory secret files,
-# each spelt -x or --x (split_argv, fill_secrets). Without a --debug-file the
-# host's stdout is the only log sink, which on a service process is nowhere.
+# tacky_type's options and jlog's -debug-* flags, each spelt -x or --x
+# (split_argv). Without a --debug-file the host's stdout is the only log
+# sink, which on a service process is nowhere.
 proc boot {sink args} {
     # Before backend: its constructor emits for the accounts it already knows.
     install_emit $sink
@@ -1152,7 +1033,7 @@ proc boot {sink args} {
     jlog configureDebug {*}$debug
     # ::tacky::backend, not backend: inside this namespace the bare name would make
     # ::tacky::core::wire::tacky::backend, and dispatch and the hosts call ::tacky::backend.
-    tacky_type create ::tacky::backend {*}[fill_secrets $backendArgs]
+    tacky_type create ::tacky::backend {*}$backendArgs
 }
 
 # Surrogates the JSON parser left as characters: a high one followed by a

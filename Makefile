@@ -195,7 +195,6 @@ TACKY_OLM_LIB_A ?= $(TACKY_OLM_A)
 TACKY_OTR_LIB_A ?= $(TACKY_OTR_A)
 TACKY_MTPROTO_LIB_A ?= $(TACKY_MTPROTO_A)
 TACKY_LIVEKIT_LIB_A ?= $(TACKY_LIVEKIT_A)
-TACKY_MLS_LIB_A ?= $(TACKY_MLS_A)
 SYSLIB_DIR   ?= $(LIBRESSL_PREFIX)/lib
 
 EXT_STATIC_DIR := $(BUILDDIR)/ext-static
@@ -276,13 +275,6 @@ $(EXT_STATIC_DIR)/libtackylivekit.a: $(EXT_SRC)/livekit/livekit.c $(TACKY_LIVEKI
 	mkdir -p $(@D)
 	$(CC) $(EXT_CFLAGS) -I$(TACKY_LIVEKIT_DIR)/include -c -o $(@D)/tackylivekit.o $<
 	rm -f $@ && $(AR) rcs $@ $(@D)/tackylivekit.o
-
-# mls: MLS for group chats (tacky::mls), over tacky-mls's own archive, merged
-# below; only with WITH_MLS=1 (protocols.mk).
-$(EXT_STATIC_DIR)/libtackymls.a: $(EXT_SRC)/mls/mls.c $(TACKY_MLS_DIR)/include/tacky_mls.h $(EXT_COMMON_H) $(TCLSH)
-	mkdir -p $(@D)
-	$(CC) $(EXT_CFLAGS) -I$(TACKY_MLS_DIR)/include -c -o $(@D)/tackymls.o $<
-	rm -f $@ && $(AR) rcs $@ $(@D)/tackymls.o
 
 $(EXT_STATIC_DIR)/libtackycrypto.a: $(EXT_SRC)/crypto/crypto.c $(TACKY_CRYPTO_DIR)/include/tacky_crypto.h $(EXT_COMMON_H) $(TCLSH)
 	mkdir -p $(@D)
@@ -388,7 +380,7 @@ EMBED_HOST_OBJ        := $(BUILDDIR)/embed_host.o
 EMBED_HOST_HOOKS_OBJ  := $(BUILDDIR)/embed_host_hooks.o
 EMBED_HOST_HOOKS_SHIM := $(BUILDDIR)/embed_host_hooks_shim.o
 EMBED_HOST_CFLAGS      = $(TCL_CFLAGS) -pthread -O0 -g -Wall -Wextra -Iembed \
-                         -DTACKY_EXPECT_PROTOCOLS='"$(PROTOCOLS_REPORTED)"'
+                         -DTACKY_EXPECT_PROTOCOLS='"$(PROTOCOLS)"'
 EMBED_HOST_LDFLAGS     = -pthread -Wl,--wrap=Tcl_CreateThread $(TCL_SYSLIBS) -lrt
 
 $(EMBED_HOST_OBJ): tests/embed_host.c embed/tacky.h $(TCLSH) $(EMBED_FLAGS_STAMP)
@@ -623,7 +615,6 @@ ANDROID_OLM_A    ?= $(abspath _build/android/deps/target/aarch64-linux-android/r
 ANDROID_OTR_A ?= $(abspath _build/android/deps/target/aarch64-linux-android/release/libtacky_otr.a)
 ANDROID_MTPROTO_A ?= $(abspath _build/android/deps/target/aarch64-linux-android/release/libtacky_mtproto.a)
 ANDROID_LIVEKIT_A ?= $(abspath _build/android/deps/target/aarch64-linux-android/release/libtacky_livekit.a)
-ANDROID_MLS_A ?= $(abspath _build/android/deps/target/aarch64-linux-android/release/libtacky_mls.a)
 
 # Our Tcl extensions, compiled against the *bionic* interpreter's headers.
 # Same sources and same flags as the native rules above; only the compiler and
@@ -683,12 +674,6 @@ $(A_EXT_DIR)/libtackylivekit.a: $(EXT_SRC)/livekit/livekit.c
 	mkdir -p $(@D)
 	$(A_CC) $(A_EXT_CFLAGS) -I$(TACKY_LIVEKIT_DIR)/include -c -o $(@D)/tackylivekit.o $<
 	rm -f $@ && $(A_AR) rcs $@ $(@D)/tackylivekit.o
-
-# MLS's binding, only with WITH_MLS=1 (PROTO_EXTS).
-$(A_EXT_DIR)/libtackymls.a: $(EXT_SRC)/mls/mls.c
-	mkdir -p $(@D)
-	$(A_CC) $(A_EXT_CFLAGS) -I$(TACKY_MLS_DIR)/include -c -o $(@D)/tackymls.o $<
-	rm -f $@ && $(A_AR) rcs $@ $(@D)/tackymls.o
 
 $(A_EXT_DIR)/libtackycrypto.a: $(EXT_SRC)/crypto/crypto.c
 	mkdir -p $(@D)
@@ -811,7 +796,6 @@ IOS_OLM_A    ?= $(abspath _build/ios/target/$(IOS_RUST_TRIPLE)/release/libtacky_
 IOS_OTR_A ?= $(abspath _build/ios/target/$(IOS_RUST_TRIPLE)/release/libtacky_otr.a)
 IOS_MTPROTO_A ?= $(abspath _build/ios/target/$(IOS_RUST_TRIPLE)/release/libtacky_mtproto.a)
 IOS_LIVEKIT_A ?= $(abspath _build/ios/target/$(IOS_RUST_TRIPLE)/release/libtacky_livekit.a)
-IOS_MLS_A ?= $(abspath _build/ios/target/$(IOS_RUST_TRIPLE)/release/libtacky_mls.a)
 
 # Our extensions against the cross interpreter's headers: the Android rules'
 # flags with the iOS compiler. -fvisibility=hidden as everywhere; the
@@ -870,12 +854,6 @@ $(I_EXT_DIR)/libtackylivekit.a: $(EXT_SRC)/livekit/livekit.c
 	mkdir -p $(@D)
 	$(I_CC) $(I_EXT_CFLAGS) -I$(TACKY_LIVEKIT_DIR)/include -c -o $(@D)/tackylivekit.o $<
 	rm -f $@ && $(I_AR) rcs $@ $(@D)/tackylivekit.o
-
-# MLS's binding, only with WITH_MLS=1 (PROTO_EXTS), as Android's.
-$(I_EXT_DIR)/libtackymls.a: $(EXT_SRC)/mls/mls.c
-	mkdir -p $(@D)
-	$(I_CC) $(I_EXT_CFLAGS) -I$(TACKY_MLS_DIR)/include -c -o $(@D)/tackymls.o $<
-	rm -f $@ && $(I_AR) rcs $@ $(@D)/tackymls.o
 
 $(I_EXT_DIR)/libtackycrypto.a: $(EXT_SRC)/crypto/crypto.c
 	mkdir -p $(@D)
@@ -1007,7 +985,6 @@ WIN_OLM_A      ?= $(WIN_DEPS_OUT)/target/x86_64-pc-windows-gnu/release/libtacky_
 WIN_OTR_A ?= $(WIN_DEPS_OUT)/target/x86_64-pc-windows-gnu/release/libtacky_otr.a
 WIN_MTPROTO_A ?= $(WIN_DEPS_OUT)/target/x86_64-pc-windows-gnu/release/libtacky_mtproto.a
 WIN_LIVEKIT_A ?= $(WIN_DEPS_OUT)/target/x86_64-pc-windows-gnu/release/libtacky_livekit.a
-WIN_MLS_A ?= $(WIN_DEPS_OUT)/target/x86_64-pc-windows-gnu/release/libtacky_mls.a
 
 # Our Tcl extensions, compiled against the MinGW interpreter's headers.
 # Same sources as the native rules above; the compiler, the include root and
@@ -1067,12 +1044,6 @@ $(W_EXT_DIR)/libtackylivekit.a: $(EXT_SRC)/livekit/livekit.c
 	mkdir -p $(@D)
 	$(W_CC) $(W_EXT_CFLAGS) -I$(TACKY_LIVEKIT_DIR)/include -c -o $(@D)/tackylivekit.o $<
 	rm -f $@ && $(W_AR) rcs $@ $(@D)/tackylivekit.o
-
-# MLS's binding, only with WITH_MLS=1 (PROTO_EXTS), as Android's.
-$(W_EXT_DIR)/libtackymls.a: $(EXT_SRC)/mls/mls.c
-	mkdir -p $(@D)
-	$(W_CC) $(W_EXT_CFLAGS) -I$(TACKY_MLS_DIR)/include -c -o $(@D)/tackymls.o $<
-	rm -f $@ && $(W_AR) rcs $@ $(@D)/tackymls.o
 
 $(W_EXT_DIR)/libtackycrypto.a: $(EXT_SRC)/crypto/crypto.c
 	mkdir -p $(@D)

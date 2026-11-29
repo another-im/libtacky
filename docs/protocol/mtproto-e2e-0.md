@@ -1,6 +1,9 @@
 # https://ns.another.im/mtproto-e2e/0 — Telegram secret chats relayed by a gateway
 
-Status: Implemented (since 1.1.3). Code: `tacky/xmpp/modules/mtproto.tcl`
+Status: Superseded by version 1 (mtproto-1.md, since 1.3.0), which keeps
+this document's iqs, items, files and queues and changes the addresses (a
+chat is `<peer>+e2e-<C>@D`, not a resource of the contact) and the nudge.
+Implemented 1.1.3 to 1.3.0-rc7. Code: `tacky/xmpp/modules/mtproto.tcl`
 (the device), `tacky/xmpp/mtproto.tcl` (the end-to-end protocol, no XMPP),
 `tacky::mtproto::*` (the cryptography, tacky-mtproto). A gateway that relays this
 extension is any XEP-0100 transport to Telegram; libtacky names none.

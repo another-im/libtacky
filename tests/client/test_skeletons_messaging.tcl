@@ -1,7 +1,7 @@
 # The messaging skeletons of 1.1.6: the wire forms of XEP-0511 Link
 # Metadata (linkmeta.tcl), XEP-0466 Ephemeral Messages (ephemeral.tcl),
-# XEP-0377 Spam Reporting (blocking.tcl), XEP-0441 MAM Preferences
-# (mam.tcl) and XEP-0518 Payment Required (payment.tcl), as pure procs that nothing calls yet. Each reads
+# XEP-0377 Spam Reporting (blocking.tcl) and XEP-0441 MAM Preferences
+# (mam.tcl), as pure procs that nothing calls yet. Each reads
 # its specification's own examples (fixtures/messaging-xep/, the version in
 # each file's first line) and what it builds reads back the same. The
 # methods over them are stubs: test_stubs_messaging.tcl.
@@ -178,64 +178,3 @@ test skeleton-mamprefs-refuses-an-unknown-default \
         list [catch {mamprefs::node sometimes {} {}}] \
             [mamprefs::parse [j prefs -ns urn:xmpp:mam:2 -default sometimes]]
     } -result {1 {}}
-
-# --- XEP-0518 Payment Required ---------------------------------------------------
-
-test skeleton-payment-reads-the-rooms-refusal \
-    {the MUC service's error reads as auth with the invoice: its session, expiry, purpose, description and three options, the SEPA one with its QR payload} \
-    -body {
-        set r [payreq::required [sk_fx xep0518-presence-error.xml]]
-        set inv [dict get $r invoice]
-        set o [lindex [dict get $inv options] 0]
-        list [dict get $r type] [dict get $r reason] [dict get $r text] \
-            [dict get $inv session] \
-            [clock format [dict get $inv expires] -format %Y-%m-%dT%H:%M:%SZ -gmt 1] \
-            [dict get $inv purpose] [string range [dict get $inv description] 0 20] \
-            [llength [dict get $inv options]] [dict get $o label] [dict get $o proof] \
-            [string range [dict get $o uri] 0 21] [lindex [split [dict get $o qr] \n] 0] \
-            [dict get [lindex [dict get $inv options] 2] qr]
-    } -result {auth {} {An entry fee of EUR 5.00 is required to join this room.} c4a1f902-7d3b-4e8c-a510-2f9b0e6d3178 2026-04-19T14:00:00Z {Premium room monthly entry} {Pay once per calendar} 3 {Bank transfer (SEPA)} reference payto://iban/DE0220040 BCD {}}
-
-test skeleton-payment-reads-a-pending-payment-and-a-bots-refusal \
-    {settling is wait, payment-pending, retry after an hour, no invoice; the bot's message error carries two Lightning options} \
-    -body {
-        set p [payreq::required [sk_fx xep0518-pending.xml]]
-        set b [payreq::required [sk_fx xep0518-message-error.xml]]
-        list [dict get $p type] [dict get $p reason] [dict get $p retry_after] [dict get $p invoice] \
-            [dict get $b type] [lmap o [dict get $b invoice options] {dict get $o proof}]
-    } -result {wait payment-pending 3600 {} auth {preimage preimage}}
-
-test skeleton-payment-builds-the-retry-and-the-invoice-request \
-    {the <payment/> proof and the <get-invoice/> built read as the examples' own} \
-    -body {
-        set ex [sk_child [sk_fx xep0518-retry.xml] payment]
-        set built [sk_wire [payreq::payment a3f7c291-84d0-4b2e-9b1a-0f3e2d1c5678 preimage \
-            a8f3e1d2b4c9078564fae012cc3d99a1b5e7d0f3a2c81496057832bd7e4f0c1a]]
-        set gex [sk_child [sk_fx xep0518-get-invoice.xml] get-invoice]
-        set g [sk_wire [payreq::get_invoice muc-entry upperroom@conference.shakespeare.lit]]
-        list [dict get $built attrs] [dict get $ex attrs] \
-            [string equal [dict get [sk_child $built proof] body] [dict get [sk_child $ex proof] body]] \
-            [dict get [sk_child $built proof] attrs] \
-            [expr {[lsort -stride 2 [dict get $g attrs]] eq [lsort -stride 2 [dict get $gex attrs]]}]
-    } -result {{session a3f7c291-84d0-4b2e-9b1a-0f3e2d1c5678} {session a3f7c291-84d0-4b2e-9b1a-0f3e2d1c5678} 1 {type preimage} 1}
-
-test skeleton-payment-built-invoice-reads-back-the-same \
-    {the invoice of the service's IQ answer and of the room's refusal, built again from what was read, cross the wire and read back unchanged} \
-    -body {
-        set a [payreq::invoice [sk_child [sk_fx xep0518-invoice-result.xml] invoice]]
-        set err [sk_child [sk_fx xep0518-presence-error.xml] error]
-        set b [payreq::invoice [sk_child $err invoice]]
-        list [expr {[payreq::invoice [sk_wire [payreq::invoice_node $a]]] eq $a}] \
-            [expr {[payreq::invoice [sk_wire [payreq::invoice_node $b]]] eq $b}] \
-            [dict get $a session]
-    } -result {1 1 3c91b2e4-6f07-4a2d-b839-5e0f17d9c823}
-
-test skeleton-payment-reads-the-receipt-and-nothing-else \
-    {the bot's receipt reads as its session, reference and settlement; a plain message is no payment error, an invoice with no session none} \
-    -body {
-        set r [payreq::receipt [sk_child [sk_fx xep0518-receipt.xml] receipt]]
-        list [dict get $r session] [string range [dict get $r reference] 0 7] \
-            [clock format [dict get $r settled] -format %Y-%m-%dT%H:%M:%SZ -gmt 1] \
-            [payreq::required [sk_fx xep0518-retry.xml]] \
-            [payreq::invoice [j invoice -ns urn:xmpp:payment:0]]
-    } -result {a3f7c291-84d0-4b2e-9b1a-0f3e2d1c5678 a8f3e1d2 2026-03-20T09:01:14Z {} {}}

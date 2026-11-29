@@ -533,7 +533,7 @@ test sharedpin-s5-history-under-our-nick-not-ours-without-occupant-id \
     } -result drop
 
 test sharedpin-s6-groupchat-typed-1to1-marker-dropped \
-    {a groupchat-typed marker filed under a mutual contact's chat (a MIX channel) is dropped} \
+    {a groupchat-typed marker filed under a mutual contact's chat (a relay) is dropped} \
     {*}$sp_env -body {
         sp_apply alice@example.com [sp_node alice@example.com/someone groupchat o1 pin g1]
     } -result drop

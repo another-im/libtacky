@@ -1,9 +1,0 @@
-<!-- xep0518-get-invoice.xml: from the specification's example, version XEP-0518 0.1.0. -->
-<iq from='romeo@shakespeare.lit/orchard'
-    id='inv-001'
-    to='conference.shakespeare.lit'
-    type='get'>
-  <get-invoice service='muc-entry'
-               target='upperroom@conference.shakespeare.lit'
-               xmlns='urn:xmpp:payment:0'/>
-</iq>

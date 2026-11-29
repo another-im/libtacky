@@ -370,23 +370,10 @@ set env(TACKY_AUTOPATH) [join [list [file join $root tacky] \
 # whose protocol has no binding among the extensions above (a build
 # without it removes its _build/ext/ directory) is not run, and is reported
 # by name as not built, neither passed nor failed.
-set builtProtocols [lmap p {omemo olm otr mtproto livekit matrixrtc mls} {
+set builtProtocols [lmap p {omemo olm otr mtproto livekit matrixrtc} {
     if {$p ni [lmap d $extDirs {file tail $d}]} continue
     set p
 }]
-# OpenPGP (WITH_OPENPGP) has no extension directory of its own: it is
-# tacky-crypto's feature, and the crypto binding says whether it was built.
-# Asked of a child tclsh so the driver loads no extension itself.
-set cryptoDir [lsearch -inline [lmap d $extDirs {expr {[file tail $d] eq "crypto" ? $d : ""}}] ?*]
-if {$cryptoDir ne "" && ![catch {
-    exec [info nameofexecutable] << [list apply {{dir} {
-        set ::auto_path [linsert $::auto_path 0 $dir]
-        package require tacky::crypto
-        puts [tacky::crypto::openpgp available]
-    }} $cryptoDir] 2>@1
-} openpgpProbe] && [string trim $openpgpProbe] eq "1"} {
-    lappend builtProtocols openpgp
-}
 proc suiteProtocols {suite} {
     set f [open $suite]
     set head [read $f 16384]

@@ -7085,7 +7085,7 @@ test message-send-reply-stanza {1:1 reply cites origin-id, quotes the full multi
         }]
         set tgtTs [dict get [lindex [msg_store_latest alice@example.com] 0] timestamp]
         tacky message send -acc $acc -chat alice@example.com \
-            -body "my answer" -reply_to_ts $tgtTs
+            -body "my answer" -reply_ts $tgtTs
         set stanza [lindex [$::_client conn get_written] end]
         set fb [lindex [xsearch $stanza fallback -ns urn:xmpp:fallback:0] 0]
         set fbEnd [xsearch [lindex [xsearch $fb body] 0] -get @end]
@@ -7110,7 +7110,7 @@ test message-send-reply-own-pending {replying to our own pending message cites i
         set ownTs [dict get $own timestamp]
         set ownOid [dict get $own own_id]
         tacky message send -acc $acc -chat alice@example.com \
-            -body "follow up" -reply_to_ts $ownTs
+            -body "follow up" -reply_ts $ownTs
         set stanza [lindex [$::_client conn get_written] end]
         set reply [lindex [msg_store_latest alice@example.com] end]
         list [dict get $own server_id] \
@@ -11857,13 +11857,13 @@ test message-thread-send-replies-to-root {send -thread carries <thread/>, replie
     } -result {ORIG-ROOT {} ORIG-ROOT {> the root
 in thread} {in thread} ORIG-ROOT {}}
 
-test message-thread-send-explicit-reply-wins {a -reply_to_ts inside a thread replies to that message, not the root} \
+test message-thread-send-explicit-reply-wins {an explicit reply inside a thread replies to that message, not the root} \
     {*}$msg_common -body {
         $::_client omemo set_enabled -jid alice@example.com -value 0
         msg_store [list [msg_msg timestamp 1000000 body "the root" server_id srvR2 origin_id ORIG-R2] \
                         [msg_msg timestamp 2000000 body "earlier in thread" server_id srvE2 origin_id ORIG-E2 thread ORIG-R2]]
         $::_client conn clear
-        tacky message send -acc $acc -chat alice@example.com -body "answer" -thread ORIG-R2 -reply_to_ts 2000000
+        tacky message send -acc $acc -chat alice@example.com -body "answer" -thread ORIG-R2 -reply_ts 2000000
         set s [lindex [$::_client conn get_written] end]
         list [xsearch $s thread -get body] [xsearch $s reply -ns urn:xmpp:reply:0 -get @id]
     } -result {ORIG-R2 ORIG-E2}

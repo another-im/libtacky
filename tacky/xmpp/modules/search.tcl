@@ -33,7 +33,7 @@
 #   tacky search listing -acc $acc -service $jid ?-name N? ?-phone P? ?-code C? \
 #         -command $cb ?-onerror $ecb?
 #       List the account in a people directory (https://ns.another.im/directory/0,
-#       tacky/xmpp/directory/README.md): what others may find it by. A
+#       docs/protocol/directory-0.md): what others may find it by. A
 #       field left out or empty is not listed; the listing replaces the
 #       last. The answer is {}; a refusal (a personal code someone else
 #       holds, a registry's field) reaches -onerror with the service's text.

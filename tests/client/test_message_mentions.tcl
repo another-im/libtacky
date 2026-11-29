@@ -76,7 +76,7 @@ test mentions-send-with-a-reply-moves-past-the-quote \
         $::_client omemo set_enabled -jid alice@example.com -value 0
         $::_client conn feed [j message -type chat -id q1 -from alice@example.com/phone { j body -body "ask Bob" }]
         set ts [dict get [lindex [mn_latest alice@example.com] 0] timestamp]
-        tacky message send -acc $acc -chat alice@example.com -body "ok Bob" -reply_to_ts $ts \
+        tacky message send -acc $acc -chat alice@example.com -body "ok Bob" -reply_ts $ts \
             -mentions [list [dict create begin 3 end 6 uri xmpp:bob@example.com]]
         set st [lindex [$::_client conn get_written] end]
         set wire [xsearch $st body -get body]
@@ -572,7 +572,7 @@ test mentions-explicit-send-with-a-reply-moves-past-the-quote \
         mn_occupant room@muc.example.com Bob occ-bob
         $::_client conn feed [j message -type groupchat -id q1 -from room@muc.example.com/alice { j body -body "ask Bob" }]
         set ts [dict get [lindex [mn_room_rows room@muc.example.com] 0] timestamp]
-        tacky message send -acc $acc -chat room@muc.example.com?join -body "ok Bob" -reply_to_ts $ts \
+        tacky message send -acc $acc -chat room@muc.example.com?join -body "ok Bob" -reply_ts $ts \
             -mentions [list [dict create begin 3 end 6 uri xmpp:room@muc.example.com/Bob]]
         lassign [mn_wire room@muc.example.com] refs ms
         set st [lindex [$::_client conn get_written] end]

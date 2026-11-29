@@ -3503,7 +3503,7 @@ proc muc_held_join {room nick {password ""}} {
 }
 
 test muc-held-join-of-a-read-room-joins-without-history \
-    {the old session's join of a room no one rejoins, its archive read here, is joined through join: one join on the wire, with <history maxstanzas='0'/>, the password kept, the room tracked} \
+    {the old session's join of a room no one rejoins, its archive read here, is joined once the room's disco#info answers: one join on the wire, with <history maxstanzas='0'/>, the password kept, the room tracked} \
     {*}$muc_common \
     -body {
         muc_join room@muc.example.com me
@@ -3515,6 +3515,7 @@ test muc-held-join-of-a-read-room-joins-without-history \
         c.conn clear
         c.conn set_rejoins [list [muc_held_join room@muc.example.com me pw]]
         muc_stream_up 0
+        muc_room_there room@muc.example.com
         set p ""
         foreach st [c.conn get_written] {
             if {[dict get $st tag] eq "presence"} { set p $st }
@@ -3523,6 +3524,26 @@ test muc-held-join-of-a-read-room-joins-without-history \
         list [muc_join_presences room@muc.example.com me] [xsearch $x history -get @maxstanzas] \
             [xsearch $x password -get body] [c muc IsJoining room@muc.example.com]
     } -result {1 0 pw 1}
+
+test muc-held-join-of-a-room-that-is-gone-makes-nothing \
+    {the old session's join of a room that no longer exists (destroyed by us while that join was unacked) writes no presence on the fresh stream: the room's disco#info answers item-not-found, and a join presence would make it again} \
+    {*}$muc_common \
+    -body {
+        c.conn clear
+        c.conn set_rejoins [list [muc_held_join gone@muc.example.com me]]
+        muc_stream_up 0
+        foreach st [c.conn get_written] {
+            if {[xsearch $st -get @to] eq "gone@muc.example.com"
+                    && [llength [xsearch $st query -ns http://jabber.org/protocol/disco#info]]} {
+                c.conn feed [j iq -type error -id [xsearch $st -get @id] -from gone@muc.example.com {
+                    j error -type cancel { j item-not-found -ns urn:ietf:params:xml:ns:xmpp-stanzas }
+                }]
+            }
+        }
+        update
+        list [muc_join_presences gone@muc.example.com me] [c muc IsJoining gone@muc.example.com] \
+            [c muc is_joined -jid gone@muc.example.com]
+    } -result {0 0 0}
 
 test muc-held-join-of-an-autojoin-room-is-dropped \
     {the old session's join of an autojoin room is dropped: bookmarks' own rejoin is the one join on the wire} \
@@ -4640,7 +4661,7 @@ test muc-reply-before-the-echo-names-no-origin-id \
         muc_join room@muc.example.com me -occupant occ-me
         set ts [muc_unechoed "mine"]
         c.conn clear
-        c message send -chat room@muc.example.com?join -body "and more" -reply_to_ts $ts
+        c message send -chat room@muc.example.com?join -body "and more" -reply_ts $ts
         set out [lindex [c.conn get_written] end]
         list [llength [xsearch $out reply -ns urn:xmpp:reply:0]] [xsearch $out body -get body]
     } -result {0 {and more}}
@@ -4706,7 +4727,7 @@ test muc-noarchive-reply-names-the-origin-id \
     -body {
         set ts [muc_noarchive_room]
         c.conn clear
-        c message send -chat room@muc.example.com?join -body "hi alice" -reply_to_ts $ts
+        c message send -chat room@muc.example.com?join -body "hi alice" -reply_ts $ts
         set out [lindex [c.conn get_written] end]
         set r [lindex [xsearch $out reply -ns urn:xmpp:reply:0] 0]
         list [dict get [lindex [muc_msgs] 0] server_id] \
@@ -4723,7 +4744,7 @@ test muc-noarchive-reply-to-our-own-names-its-origin-id \
         set ts [dict get [lindex [muc_msgs] end] timestamp]
         set oid [dict get [lindex [muc_msgs] end] own_id]
         c.conn clear
-        c message send -chat room@muc.example.com?join -body "and more" -reply_to_ts $ts
+        c message send -chat room@muc.example.com?join -body "and more" -reply_ts $ts
         set out [lindex [c.conn get_written] end]
         list [expr {[xsearch $out reply -ns urn:xmpp:reply:0 -get @id] eq $oid}] \
             [xsearch $out reply -ns urn:xmpp:reply:0 -get @to] [xsearch $out body -get body]
@@ -4735,7 +4756,7 @@ test muc-noarchive-sticker-reply-names-the-origin-id \
     -body {
         set ts [muc_noarchive_room]
         c.conn clear
-        c message send -chat room@muc.example.com?join -body lily -reply_to_ts $ts \
+        c message send -chat room@muc.example.com?join -body lily -reply_ts $ts \
             -sticker [dict create pack P1 attachment [dict create \
                 url https://up.example.com/s1.png type image mime image/png size 55 \
                 width 8 height 8 desc lily]]
@@ -4781,7 +4802,7 @@ test muc-archived-reply-still-names-the-stanza-id \
         }]
         set ts [dict get [lindex [muc_msgs] 0] timestamp]
         c.conn clear
-        c message send -chat room@muc.example.com?join -body "hi" -reply_to_ts $ts
+        c message send -chat room@muc.example.com?join -body "hi" -reply_ts $ts
         set out [lindex [c.conn get_written] end]
         c.conn feed [j message -type groupchat -id B1 -from room@muc.example.com/alice {
             j reply -ns urn:xmpp:reply:0 -to room@muc.example.com/alice -id A-ORIG
@@ -4818,7 +4839,7 @@ test muc-stampless-reply-names-the-origin-id \
     -body {
         set ts [muc_stampless_room]
         c.conn clear
-        c message send -chat room@muc.example.com?join -body "hi alice" -reply_to_ts $ts
+        c message send -chat room@muc.example.com?join -body "hi alice" -reply_ts $ts
         set out [lindex [c.conn get_written] end]
         set r [lindex [xsearch $out reply -ns urn:xmpp:reply:0] 0]
         list [dict get [lindex [muc_msgs] 0] server_id] \
@@ -4841,7 +4862,7 @@ test muc-stampless-reply-to-our-reflected-names-its-origin-id \
         set row [lindex [muc_msgs] end]
         c.conn clear
         c message send -chat room@muc.example.com?join -body "and more" \
-            -reply_to_ts [dict get $row timestamp]
+            -reply_ts [dict get $row timestamp]
         set out [lindex [c.conn get_written] end]
         list [dict get $row server_status] [dict get $row server_id] \
             [expr {[xsearch $out reply -ns urn:xmpp:reply:0 -get @id] eq $oid}] \
@@ -4857,7 +4878,7 @@ test muc-stampless-reply-before-the-echo-names-nothing \
         set row [lindex [muc_msgs] end]
         c.conn clear
         c message send -chat room@muc.example.com?join -body "and more" \
-            -reply_to_ts [dict get $row timestamp]
+            -reply_ts [dict get $row timestamp]
         set out [lindex [c.conn get_written] end]
         list [dict get $row server_status] \
             [llength [xsearch $out reply -ns urn:xmpp:reply:0]] [xsearch $out body -get body]
@@ -4897,7 +4918,7 @@ test muc-archived-reply-to-a-stamped-row-ignores-the-settled-rule \
         }]
         c.conn clear
         c message send -chat room@muc.example.com?join -body "and more" \
-            -reply_to_ts [dict get [lindex [muc_msgs] end] timestamp]
+            -reply_ts [dict get [lindex [muc_msgs] end] timestamp]
         xsearch [lindex [c.conn get_written] end] reply -ns urn:xmpp:reply:0 -get @id
     } -result S-MINE
 

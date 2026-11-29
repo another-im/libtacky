@@ -127,7 +127,7 @@ test bgerror-reentered-trace-is-redacted-on-stderr {a report raised while report
         file delete -force $errfile
     } -result {0 1}
 
-# The directory is handed its shared secret as -secret (directory.tcl), and
+# A component is handed its shared secret as -secret (tacky::xmpp::component), and
 # an account its password as -password; a throw beneath them puts the whole command in
 # errorInfo (review 2026-09-24, finding 5).
 test bgerror-redacts-secrets {-secret/-password/-passphrase values and JSON secret fields are blanked in the log and on the wire} \
@@ -136,7 +136,7 @@ test bgerror-redacts-secrets {-secret/-password/-passphrase values and JSON secr
     while executing
 \"open |\[list {*}\$options(-command) 2>@stderr\] r+\"
     invoked from within
-\"::tacky_directory create dir -domain example.org -secret {correct horse battery} -onerror {apply {{e} {puts \"directory failed: \$e\"}}}\"
+\"::tacky::xmpp::component new -domain example.org -secret {correct horse battery} -command {apply {{h e} {puts \"component: \$e\"}}}\"
     invoked from within
 \"::tacky::backend account add -acc a@b -password hunter2 -command x\"
     (\"after\" script)
@@ -148,7 +148,7 @@ test bgerror-redacts-secrets {-secret/-password/-passphrase values and JSON secr
         list [string match "*correct horse*" $info] [string match "*hunter2*" $info] \
             [string match "*hunter2*" $msg] [string match "*hunter2*" $logged] \
             [string match "*correct horse*" $logged] \
-            [string match "*-secret <redacted> -onerror*" $info] \
+            [string match "*-secret <redacted> -command*" $info] \
             [string match "*-password <redacted> -command*" $info] \
             [string match {*"secret":"<redacted>"*} $info] \
             [string match "*/nonexistent/helper*" $info]

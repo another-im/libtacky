@@ -282,22 +282,15 @@ proc TackyNormJid {module method a v} {
 # error the way tackymethod routes its own, instead of letting it escape into
 # a background handler: nothing times out a request, so an escaped error
 # leaves the caller with no reply at all.
-# While a host's call runs, ::tacky_host_calls counts it: an IQ a module
-# sends meanwhile is the host's request, whose caller a payment refusal may
-# hold for the paid retry (iq.tcl -payable, XEP-0518 payment.tcl); one sent
-# later, from an answer or a timer, is the library's own.
-set ::tacky_host_calls 0
 proc tacky_call {backend module method args} {
     # The JIDs prepared inside the catch: a refused one is the call's
     # error, answered as any other.
-    incr ::tacky_host_calls
     set code [catch {
         if {[catch {dict size $args}] == 0} {
             set args [tacky_norm_jids $module $method {*}$args]
         }
         $backend $module $method {*}$args
     } result opts]
-    incr ::tacky_host_calls -1
     # Not `return -options` on success: -level 0 evaluates in place instead of
     # unwinding, so the error branches below would run too.
     if {$code == 0} {
@@ -372,7 +365,6 @@ tacky::type tacky_type {
     # The small HTTP exchanges a host asks for by the wire (modules/http.tcl,
     # ROBOTS.md's HTTP): `http request`, over the same transfer object.
     component http -public http
-    component directory -public directory
     component debugtap -public debugtap
     component log -public log
     # XEP-0392 colours (modules/color.tcl): pure, per process, no account.
@@ -380,12 +372,10 @@ tacky::type tacky_type {
     # What the library is and what the build carries
     # (modules/library.tcl): pure, per process.
     component library -public library
-    # The chat list's tags (modules/tags.tcl): one list for the installation,
-    # synced on every account's node (pte_seal.tcl; chatlist.tcl declares it).
-    component tags -public tags
-    # The same list under its successor's name (since 1.3.0-rc1; tags is
-    # deprecated): modules/tags.tcl's tacky_workspaces.
-    component workspaces -public workspaces
+    # The installation's chat-list tags as 1.3 betas kept them
+    # (modules/tags.tcl): no verbs any more, read once by the move into the
+    # sync store (syncmigrate.tcl); workspaces are the hosts' since 1.3.0.
+    component tags
     component storage -public storage
     # `storage info` is the lock screen's request; snit keeps `info` for its
     # own introspection on every instance, so the module names the method
@@ -493,11 +483,6 @@ tacky::type tacky_type {
     # (the browser worker: its page fetches OAuth's exchanges and keeps
     # its own seam for files); `none`, every transfer fails at once.
     option -transfer -readonly yes -default builtin
-    # The directory role: an XEP-0114 component that answers XEP-0055
-    # with a personal-code field by asking the broker (modules/directory.tcl).
-    # A dict {domain D host H port P secret S broker URL token T ?name N?
-    # ?rate R?}; empty means no directory.
-    option -directory -readonly yes -default ""
 
     variable TransientRoot ""
     # The profile lock (::tacky::core::keyring::native::lock_profile), held for this instance's life.
@@ -666,22 +651,16 @@ tacky::type tacky_type {
         install audio using tacky_audio ${selfns}::audio -owner $self
         install video using tacky_video ${selfns}::video -owner $self
         install register using tacky_register ${selfns}::register -owner $self
-        if {$options(-directory) ne ""} {
-            install directory using tacky_directory ${selfns}::directory -owner $self \
-                {*}[concat {*}[lmap {k v} $options(-directory) {list -$k $v}]]
-        }
         install debugtap using tacky_debugtap ${selfns}::debugtap -owner $self
         install color using tacky_color ${selfns}::color
         install library using tacky_library ${selfns}::library
         # The chat list's tags (modules/tags.tcl): the installation's, read
         # from its settings; before the clients, whose synced tags list attaches here.
         install tags using tacky_tags ${selfns}::tags -owner $self
-        install workspaces using tacky_workspaces ${selfns}::workspaces -owner $self
         foreach jid [$self account list] {
             $self emit account <Added> -acc $jid
         }
         $self connect
-        if {$options(-directory) ne ""} { $directory start }
     }
 
     destructor {
@@ -1392,12 +1371,6 @@ tacky::type tacky_type {
                 catch {$client matrix OnSetting $key $value}
                 # And MatrixRTC's, which rides on it (matrixrtc.tcl).
                 catch {$client matrixrtc OnSetting $key $value}
-            }
-        }
-        # `mail_enabled`: https://ns.another.im/mail/0 advertised or withdrawn (chatmail.tcl).
-        if {$key eq "mail_enabled"} {
-            foreach client [info commands "$self.client(*)"] {
-                catch {$client chatmail OnSetting $key $value}
             }
         }
         # `muc_legacy_mentions`: every apush target is enabled again with

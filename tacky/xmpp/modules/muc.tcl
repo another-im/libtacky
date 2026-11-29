@@ -741,13 +741,20 @@ tacky::type tacky_muc {
                     }
                 }
                 join {
+                    # A join the library makes for the old session's, not
+                    # one the user asks now: it waits for the room's
+                    # disco#info and is not made when the room is gone
+                    # (JoinIfExists). The old session's join can outlive the
+                    # room -- it was still unacked when that session ended,
+                    # after a destroy of ours -- and a plain join would make
+                    # the destroyed room again on the server.
                     lassign $action - room nick password
                     if {[info exists Rooms($room)]} continue
                     jlog inform "$room: joined again for the old session's join"
                     if {$password ne ""} {
-                        $self join -jid $room -nick $nick -password $password
+                        $self JoinIfExists -jid $room -nick $nick -password $password
                     } else {
-                        $self join -jid $room -nick $nick
+                        $self JoinIfExists -jid $room -nick $nick
                     }
                 }
             }
@@ -1976,36 +1983,11 @@ tacky::type tacky_muc {
             return
         }
 
-        # A MUX channel with requirements (mux-0 7.1: an MLS text channel)
-        # has no XEP-0045 face: never joined as a
-        # room. An MLS channel is mls channel_join's.
+        # A MUX channel with requirements (mux-0 7.1) has no XEP-0045
+        # face: never joined as a room (an MLS or Megolm channel of a 1.3
+        # beta: neither is in 1.3); refused as not implemented.
         if {[$client has mux] && ![catch {$client mux NoMucFace $opts(-jid)} nf] && $nf} {
             set missing [$client mux Missing $opts(-jid)]
-            # A Megolm channel this client can use (since 1.3.0-rc7): its
-            # Matrix room is joined, as its room's listing joins it.
-            if {![llength $missing] && ![catch {$client mux IsMegolm $opts(-jid)} mm] && $mm} {
-                set m [$client mux MegolmJidOf $opts(-jid)]
-                jlog inform "muc join: $opts(-jid) is a Megolm channel: its Matrix room $m is joined"
-                if {[catch {$client mux MegolmJoinChannel $opts(-jid)} err]} {
-                    jlog warn "muc join: $opts(-jid): its Matrix room was not joined: $err"
-                }
-                return
-            }
-            # An MLS channel this client can use: its group joined instead
-            # (a bookmark with autojoin, a host's Join on the channel's
-            # row, another device's bookmark), never refused here as
-            # not-acceptable, which every host reads as a nick the room would not
-            # take.
-            if {![llength $missing] && [$client has mls]} {
-                jlog inform "muc join: $opts(-jid) is an MLS channel: its group is joined (mls channel_join), not the room"
-                catch {$client bookmarks ForgetRoomState $opts(-jid)}
-                if {[catch {$self JoinMlsGroup $opts(-jid)} err]} {
-                    jlog warn "muc join: $opts(-jid): its MLS group was not joined: $err"
-                    if {$opts(-onerror) ne ""} { {*}$opts(-onerror) [join [list no_muc_face $err] \n] }
-                    $self emit muc <Error> -jid $opts(-jid) -error feature-not-implemented -stanza ""
-                }
-                return
-            }
             jlog inform "muc join: $opts(-jid) is a MUX channel with requirements; not joined as a room"
             if {$opts(-onerror) ne ""} {
                 {*}$opts(-onerror) [join [list no_muc_face {*}$missing] \n]
@@ -3152,8 +3134,8 @@ tacky::type tacky_muc {
         set ok [list apply {{cmd args} { {*}$cmd }} $onOk]
         if {![info exists Rooms($roomJid)]} {
             # A MUX room or channel this module has no join of (mux joins
-            # natively; an MLS channel has no XEP-0045 face at all, mux-0
-            # 7.1): not ours to gate, written as before.
+            # natively; a channel with requirements has no XEP-0045 face at
+            # all, mux-0 7.1): not ours to gate, written as before.
             if {[$client has mux] && ![catch {$client mux ChannelOf $roomJid} ch] && $ch ne ""} {
                 return go
             }
@@ -3322,7 +3304,7 @@ tacky::type tacky_muc {
         # invitation to one without a password carries a single-use token
         # made for it here, scoped to the channel when it is one; the
         # invitee's accept_invite redeems it by the room's native join and
-        # then joins the channel (its MLS group by its own external commit).
+        # then joins the channel.
         if {$opts(-password) eq "" && [$client has mux] && [set r [$self MuxRoomOf $room]] ne ""} {
             set inv [list -room $r -uses 1]
             if {$r ne $room} { lappend inv -channel $room }
@@ -3461,9 +3443,8 @@ tacky::type tacky_muc {
     method AcceptInviteAs {room jid password stanza} {
         if {$stanza ne ""} { catch {$client mux LearnInfo $room $stanza} }
         # A MUX channel hides itself from whoever is not in its room yet
-        # (its disco#info answers item-not-found), so an invitation to an
-        # MLS channel (mls channel_invite: the channel's JID and a token
-        # scoped to it) cannot be told from a XEP-0045 room by its info:
+        # (its disco#info answers item-not-found), so an invitation to a
+        # channel (the channel's JID and a token scoped to it) cannot be told from a XEP-0045 room by its info:
         # joined as one, it was refused "No such room" and nothing ever
         # reached the channel's group. A channel's JID is room.chan@service
         # (mux-0 §2): the token is shown to the service first (preview,
@@ -3488,11 +3469,10 @@ tacky::type tacky_muc {
                 }} $client $jid $password $room]
             return
         }
-        # An invitation to a MUX channel with requirements (an MLS channel,
-        # with no XEP-0045 face): the room's native join with
-        # the token and the channel subscribed, then this device's own
-        # external commit into its group (mls channel_join). Nobody is
-        # added to an MLS channel otherwise.
+        # An invitation to a MUX channel with requirements (no XEP-0045
+        # face): the room's native join with the token and the channel
+        # subscribed; the channel itself is joined only when this client
+        # has what it requires (AcceptedChannelListed).
         if {![catch {$client mux NoMucFace $room} nf] && $nf} {
             set r [$client mux RoomOf $room]
             $self AcceptChannelInvite $room $jid $password $r ""
@@ -3518,9 +3498,7 @@ tacky::type tacky_muc {
 
     # A MUX channel's invitation the service recognised (its preview
     # answered): the room R joined natively with the token and the channel
-    # subscribed, then the channel's group joined by this device's own
-    # external commit when it is an MLS channel (channel_join asks its
-    # disco#info, which a member now gets).
+    # subscribed, then the channel joined as its room's list says it is.
     method AcceptChannelInvite {c jid password r preview} {
         jlog inform "muc: the invite to $c is to a channel of the MUX room $r: joining the room"
         $client mux join -room $r -token $password -subscriptions [list $c all] \
@@ -3529,10 +3507,9 @@ tacky::type tacky_muc {
     }
 
     # The room R of channel C joined natively for an invitation to C: the
-    # room bookmarked, then C as its room's list says it is -- an MLS one
-    # by its group (this device's external commit), any other as a room
-    # (its bookmark with autojoin). A plain channel was handed to mls
-    # channel_join too, which failed it, and was never joined.
+    # room bookmarked, then C as its room's list says it is: one with
+    # requirements (an MLS or Megolm channel of a 1.3 beta) not at all, any
+    # other as a room (its bookmark with autojoin).
     method AcceptedRoomOf {c r joined} {
         catch {$client bookmarks item -jid $r -autojoin 1 -password ""}
         if {[catch {$client mux channels -room $r \
@@ -3543,24 +3520,9 @@ tacky::type tacky_muc {
     }
 
     method AcceptedChannelListed {c items} {
-        set mls -1
-        foreach it $items {
-            if {[catch {jid norm [dict get $it jid]} j] || $j ne $c} continue
-            set mls [expr {[dict getdef $it mls 0] ? 1 : 0}]
-        }
-        # Not in the list read (or none read): MLS when the channel is known
-        # as one with no XEP-0045 face, else joined as a room.
-        if {$mls < 0} { set mls [expr {![catch {$client mux NoMucFace $c} nf] && $nf}] }
-        # A Megolm channel (since 1.3.0-rc7): its Matrix room, which the
-        # room's listing joined already (mux MegolmListed).
-        if {![catch {$client mux IsMegolm $c} mm] && $mm} {
-            catch {$client mux MegolmJoinChannel $c}
-            return
-        }
-        if {$mls} {
-            if {[$client has mls] && [catch {$client mls channel_join -jid $c} err]} {
-                jlog warn "muc: the invite to $c: its MLS group was not joined: $err"
-            }
+        # A channel with no XEP-0045 face: nothing here can join it.
+        if {![catch {$client mux NoMucFace $c} nf] && $nf} {
+            jlog inform "muc: the invite to $c: a channel with requirements this client lacks; not joined"
             return
         }
         catch {$client bookmarks item -jid $c -autojoin 1 -password ""}
@@ -5266,28 +5228,23 @@ tacky::type tacky_muc {
             return
         }
 
-        # A MUX channel with no XEP-0045 face (an MLS channel, mux-0 7.1)
-        # we did not know as one yet (a fresh device, its bookmark's
-        # autojoin): mux 0.1.2 refuses the join not-acceptable with its
-        # <requires/>, naming MLS even to an app that has it. Not a nick
-        # to retry nor a refusal for the host, which reads not-acceptable
-        # as a nick the room would not take: the join is dropped and the
-        # channel's group joined instead, when every feature named is
-        # ours.
+        # A MUX channel with no XEP-0045 face (mux-0 7.1, an MLS channel of
+        # a 1.3 beta) we did not know as one yet (a fresh device, its
+        # bookmark's autojoin): the service refuses the join not-acceptable
+        # with its <requires/>. Not a nick to retry nor a refusal the host
+        # would read as one: the join is dropped and said as not
+        # implemented.
         if {[info exists Rooms($roomJid)] && ![dict get $Rooms($roomJid) joined]
-                && [$self MlsChannelRefusal $stanza]} {
-            jlog inform "muc: $roomJid refused the join as an MLS channel: its group is joined instead"
+                && [$self RequiresRefusal $stanza]} {
+            jlog inform "muc: $roomJid refused the join as a channel with requirements; not joined"
             $self JoinResult $roomJid [dict create error $errorType]
-            $self FailJoin $roomJid "An encrypted channel: joined by its group"
+            $self FailJoin $roomJid "A channel this client cannot join"
             $self TellFailedJoin $roomJid
             $self Abandon $roomJid
             unset Rooms($roomJid)
             $self ForgetHidden $roomJid
             catch {$client bookmarks ForgetRoomState $roomJid}
-            if {[catch {$self JoinMlsGroup $roomJid} e]} {
-                jlog warn "muc: $roomJid: its MLS group was not joined: $e"
-                $self emit muc <Error> -jid $roomJid -error feature-not-implemented -stanza ""
-            }
+            $self emit muc <Error> -jid $roomJid -error feature-not-implemented -stanza ""
             return
         }
 
@@ -5356,34 +5313,11 @@ tacky::type tacky_muc {
         $self ForgetHidden $roomJid
     }
 
-    # The MLS channel C's group joined for a room join of it, unless this
-    # device is in it, on its way, or out by its own leave or the
-    # service's removal (a bookmark's autojoin at every connect must not
-    # commit again, nor undo a leave): only a channel not joined yet
-    # (off, none) or whose join failed.
-    method JoinMlsGroup {c} {
-        set st ""
-        catch {set st [dict get [$client mls channel_status -jid $c] state]}
-        if {$st ni {"" off none failed}} {
-            jlog debug "muc join: $c: its MLS group is $st here; left as it is"
-            return
-        }
-        $client mls channel_join -jid $c
-    }
-
-    # 1 when STANZA, a join's refusal, is a MUX channel's <requires/>
-    # naming https://ns.another.im/mls/1 and nothing this client lacks.
-    method MlsChannelRefusal {stanza} {
-        if {![$client has mls]} { return 0 }
+    # 1 when STANZA, a join's refusal, is a MUX channel's <requires/>.
+    method RequiresRefusal {stanza} {
         set err [lindex [xsearch $stanza error] 0]
         if {$err eq ""} { return 0 }
-        set req [lindex [xsearch $err requires -ns https://ns.another.im/mux/0] 0]
-        if {$req eq ""} { return 0 }
-        set vars [lmap f [xsearch $req feature] { xsearch $f -get @var }]
-        if {"https://ns.another.im/mls/1" ni $vars} { return 0 }
-        if {[catch {dict get [$client caps own] features} have]} { set have {} }
-        foreach v $vars { if {$v ni $have} { return 0 } }
-        return 1
+        return [expr {[llength [xsearch $err requires -ns https://ns.another.im/mux/0]] > 0}]
     }
 
     method OnSelfPresence {roomJid nick stanza mucX codes} {
@@ -5807,13 +5741,6 @@ tacky::type tacky_muc {
             if {$fromRoom && [llength $inviteNodes] > 0} {
                 # The sent carbon of an invitation of ours.
                 if {[$self IsOwn $from]} { return 1 }
-                # A MUX Megolm channel's room inviting us (its room's
-                # mirror, since 1.3.0-rc7): joined at once, no request,
-                # when a MUX room we are in lists it (mux TakeMegolmInvite).
-                if {$type_ ne "error" && [$client has mux]
-                        && ![catch {$client mux TakeMegolmInvite $from} took] && $took} {
-                    return 1
-                }
                 # Only the room vouches: the inner @from is the room's word
                 # when the room sent it, and anyone's when anyone did, so a
                 # contact named there proves nothing by itself.
@@ -5958,8 +5885,6 @@ tacky::type tacky_muc {
             # far they read (message.tcl RoomMarker, chat_reader).
             set hasMarker [expr {$nick ne "" && [llength \
                 [xsearch $stanza displayed -ns urn:xmpp:chat-markers:0]] > 0}]
-            # An MLS message of the room (mls.tcl): a commit has no body.
-            set hasMls [expr {[llength [xsearch $stanza mls -ns https://ns.another.im/mls/0]] > 0}]
             # An occupant's shared pin marker (https://ns.another.im/pin/0,
             # chats.tcl), which has no body (pin-0.md): Classify gives it to chats
             # or drops it.
@@ -5970,7 +5895,7 @@ tacky::type tacky_muc {
             set hasMux [expr {$nick ne "" && [llength \
                 [xsearch $stanza event -ns https://ns.another.im/mux/0]] > 0}]
             if {$hasBody || $hasReactions || $hasRetract || $hasChatState || $hasOmemo || $hasCall
-                    || $hasContent || $hasMarker || $hasMls || $hasPin || $hasMux} {
+                    || $hasContent || $hasMarker || $hasPin || $hasMux} {
                 $self OnGroupchatMessage $roomJid $nick $stanza
                 return 1
             }
@@ -6530,19 +6455,6 @@ tacky::type tacky_muc {
         # A Matrix room's event (matrix.tcl): opened, or nothing.
         if {[$client has matrix]} {
             set stanza [$client matrix decryptRoom $roomJid $stanza]
-            if {$stanza eq ""} return
-        }
-        # A Delta Chat group's mail (chatmail.tcl): opened, or nothing.
-        # Before MLS: chatmail claims only a mail gateway's <mail/>, and
-        # what it opened is no MLS message, so MLS leaves it alone.
-        if {[$client has chatmail]} {
-            set stanza [$client chatmail decryptRoom $roomJid $stanza]
-            if {$stanza eq ""} return
-        }
-        # An MLS message of the room (mls.tcl): the message it held, or
-        # nothing for a commit, which is no row.
-        if {[$client has mls] && ![dict exists $stanza openpgp_decrypted]} {
-            set stanza [$client mls decryptForwarded $stanza]
             if {$stanza eq ""} return
         }
         set stanza [$client omemo decryptRoomMessage $roomJid $stanza]

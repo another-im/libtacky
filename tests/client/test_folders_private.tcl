@@ -1,5 +1,4 @@
-# Tests for the groups of a room with no bookmark (an MLS channel of a MUX
-# room, since 1.3.0; docs/protocol/folders-0.md section 3): bookmarks
+# Tests for the groups of a room with no bookmark (since 1.3.0; docs/protocol/folders-0.md section 3): bookmarks
 # set_groups keeps them in the account's private list (chatlist
 # setLooseGroups) instead of refusing, the room's row carries them as
 # `groups`, and the list goes to the account's private node
@@ -25,8 +24,7 @@ set fp_env [tacky_env -mock conn -account $acc -extra-setup {
     unset -nocomplain ::fp_events
 }]
 
-# A room listed with no bookmark: a message of it in the store (as an MLS
-# channel's, which no bookmark lists).
+# A room listed with no bookmark: a message of it in the store.
 proc fp_room {room} {
     $::_client message messagestore store [list [dict create chat_jid $room?join \
         timestamp [clock microseconds] from_jid $room/mira body hi server_id "" own_id "" \
@@ -102,16 +100,6 @@ test folders-private-same-groups-change-nothing {groups already as asked neither
         ::drafts_h::settle $acc
         list [expr {[fp_ts] == $ts}] [fp_publishes] $::fp_events
     } -result {1 0 {}}
-
-test folders-private-a-workspace-groups-rule-takes-the-room {a tag's groups rule takes the room by its private groups, as a bookmarked room by its bookmark's} \
-    {*}$fp_env -body {
-        fp_room $ROOM
-        $::_client bookmarks set_groups -jid $ROOM -groups Work
-        set work [dict get [tacky tags set -name W -filter {groups Work}] id]
-        set home [dict get [tacky tags set -name H -filter {groups Home}] id]
-        list [lmap m [tacky tags match -id $work] {dict get $m jid}] \
-            [lmap m [tacky tags match -id $home] {dict get $m jid}]
-    } -result {chan.mls@mux.example.com?join {}}
 
 test folders-private-is-published-sealed {the list goes to the node as one private item sealed to this device and a trusted own device, stamped as the list here} \
     {*}$fp_env -body {

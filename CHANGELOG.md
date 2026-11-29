@@ -2,7 +2,175 @@
 
 ## Unreleased
 
+Removed (breaking)
+- The 1.3-only MUX Megolm channels (https://ns.another.im/mux-megolm/0)
+  are gone, megolm/0 replacing them: `mux megolm_invite`, `megolm_remove`
+  and `megolm_members`, the type MuxMegolmMember, ChatEntry `mux_megolm` and
+  `mux_channel`, MuxChannel and MuxChannelInfo `megolm`, `matrix_jid`,
+  `matrix_room` and `matrix_alias`; the device no longer advertises the
+  feature, a channel requiring it is listed and refused
+  feature-not-implemented, and the stored Matrix rooms of such channels
+  are dropped at the store's open.
+- `reply_to_ts` is gone from `message send`, `send_file`, `send_album` and
+  `stickers send` (deprecated since 1.2.0): a call that gives it is refused,
+  naming `reply_to_id`, which is the only way to name the message answered.
+  The Message row keeps its `reply_to_ts` field.
+- MLS (https://ns.another.im/mls/0 for rooms, mls/1 for MUX channels) is
+  out of 1.3.0, parked for 1.4 (the tag `park/mls-1.4`): the crate
+  tacky-mls, its binding, the `mls` module and its 15 methods and two
+  events, the types MlsChannelDevice, MlsChannelStatus, MlsMember,
+  MlsStatus and MlsVoiceKeys, ChatEntry `mux_mls`, MuxChannel and
+  MuxChannelInfo `mls`, `mux update_channel -history_from_members`,
+  ScheduleSupport reason `mls` and `{SCHEDULE MLS}`, groupcall's
+  `e2ee-refused` warning, and the members' history relay of an MLS
+  channel. `WITH_MLS=0` is still accepted, `WITH_MLS=1` is an error;
+  `TACKY_PROTOCOL_MLS` stays reserved, never set. What a 1.3 beta stored:
+  `encryption` `mls` rows stay readable, one still pending fails `encrypt`
+  instead of going in the clear, the module's stored state is dropped at
+  the store's open, a voice channel's `mls` pin reads as `pairwise`, and
+  the account's key-package node is deleted once. A MUX channel requiring
+  mls/1 is refused feature-not-implemented; a voice channel whose
+  voice#e2ee is `mls`, no-e2ee.
+- MIX (XEP-0369 MIX-CORE with XEP-0403, 0404, 0405, 0406, 0407 and 0408)
+  is out of 1.3.0, parked for 1.4 (the tag `park/mls-1.4`): the `mix`
+  module and its 16 methods and four events (`<Changed>`, `<Invited>`,
+  `<ParticipantsChanged>`, `<PresenceChanged>`), the types MixChannel and
+  MixParticipant, ChatEntry kind and source `mix`, OmemoRoomStatus reason
+  `mix`, the XEP-0405 `<annotate/>` on the roster get, and the advertised
+  urn:xmpp:mix:core:1 and urn:xmpp:mix:pam:2. What a 1.3 beta stored: a
+  channel's `channel?join` rows stay readable (a `free` row of the chat
+  list), a channel the server keeps in the roster is an ordinary roster
+  item, and `roster get` lists it again. `roster identify` still answers
+  protocol `mix` for a MIX service or channel.
+- XEP-0518 Payment Required is out of 1.3.0, parked for 1.4 (tag
+  `park/mls-1.4`): the `payment` module with `dismiss`, `get_invoice`,
+  `invoices`, `pay` and the events `<InvoiceRequired>`, `<PaymentPending>`
+  and `<Receipt>`, the types Invoice, PaymentOption and Receipt, a CAPTCHA
+  form's payment field (no more `<InvoiceRequired>` kind `captcha`), and
+  the `urn:xmpp:payment:0` feature. A host's IQ is no longer held over a
+  payment refusal. A row a 1.3 beta failed `payment-required` keeps that
+  reason (none is set now: a refusal fails by its condition); the held
+  invoices are dropped at the store's open.
+- XEP-0501 Pubsub Stories is out of 1.3.0, parked for 1.4 (tag
+  `park/mls-1.4`): the `stories` module with `delete`, `list`,
+  `mark_viewed`, `publish` and the events `<Published>` and `<Retracted>`,
+  the type Story, the sealed viewed list
+  `https://ns.another.im/stories-viewed/0` (and its +notify feature) and
+  stories-viewed-0.md. The kept stories and views a 1.3 beta stored are
+  dropped at the store's open. `microblog feeds` still lists a stories
+  node among a service's social feeds.
+- The `signal` module, a stub since 1.2.0 whose six methods (`devices`,
+  `fingerprint`, `link`, `status`, `unlink`, `verify`) only answered "not
+  implemented", is gone with its events `<IdentityChanged>` and `<State>`,
+  the types SignalDevice, SignalSafetyNumber and SignalStatus, and its
+  design document (`https://ns.another.im/signal-e2e/0`, never
+  advertised). It is not parked.
+- The directory component and the `-directory` backend role left libtacky
+  for the server repository (anotherim-server's `directory/`, a component
+  over `tacky::xmpp::component`, which stays): the people directory
+  (`tacky::xmpp::directory`, `tackyd directory run|import`) and the
+  personal-code lookup through a broker (`tacky_directory`, the backend's
+  `-directory` option and `backend directory`), with
+  `tacky::core::wire::fill_secrets` and tackyd-json's
+  `-directory-secret-file`, `-directory-token-file`,
+  `TACKYD_DIRECTORY_SECRET` and `TACKYD_DIRECTORY_TOKEN`. The client side
+  stays: `search fields`, `search search`, `search listing` and `search
+  unlist`; docs/protocol/directory-0.md keeps only the client's two iqs
+  and discovery, the server repository holds the full protocol.
+- Delta Chat through the domain's mail gateway (https://ns.another.im/mail/0)
+  is out of 1.3.0, parked for 1.4 (the tag `park/mls-1.4`): the `chatmail`
+  module and its 10 methods and three events (`<SecureJoin>`,
+  `<Verified>`, `<NoKey>`), the types ChatmailContact, ChatmailInvite,
+  ChatmailPrefs and ChatmailStatus, the installation setting
+  `mail_enabled`, the package `tacky::xmpp::chatmail` (MIME, Autocrypt,
+  SecureJoin, groups) and mail-0.md. The feature is no longer advertised;
+  a gateway's cleartext rendering of a mail is an ordinary message. What a
+  1.3 beta stored: `encryption` `openpgp` rows stay readable (a signed one
+  untrusted), one still pending fails `encrypt` instead of going in the
+  clear.
+- OpenPGP (XEP-0373 and XEP-0374) is out of 1.3.0, parked for 1.4 (the
+  tag `park/mls-1.4`): the `ox` module and its 4 methods and `<State>`,
+  the types OxBackup, OxKeyState and OxStatus, the package
+  `tacky::xmpp::chatmail::ox` (with XEP-0027's forms), the ensemble
+  `tacky::crypto::openpgp`, tacky-crypto's feature `openpgp` with rPGP
+  and its C ABI (`tacky_crypto_openpgp_*`; error codes -7 to -11 stay
+  reserved), and the protocol `openpgp` in `library version` and
+  `tacky::core::build::known`. `WITH_OPENPGP=0` is still accepted,
+  `WITH_OPENPGP=1` is an error; `TACKY_PROTOCOL_OPENPGP` stays reserved,
+  never set. A received `<openpgp/>` is the foreign-encryption notice
+  `unreadable:urn:xmpp:openpgp:0` again, as in 1.2. What a 1.3 beta
+  stored: `encryption` `openpgp` rows stay readable, always
+  `untrusted_sender`, corrected and retracted by nothing; the account's
+  key in the store and on PEP is left as it is, read by nothing.
+- Telegram secret chats speak `https://ns.another.im/mtproto/1` (the
+  name has no Telegram layer: the layer is agreed end to end in the chat
+  by NotifyLayer, 144 announced, 46 the floor); version 0's
+  `https://ns.another.im/mtproto-e2e/0` is no longer advertised or
+  spoken, a gateway of it offers no secret chat (see below).
+- The direct mode, Telegram-style secret chats between two XMPP devices
+  (`https://ns.another.im/mtproto-direct/0`, experimental since 1.2.0),
+  is parked to 1.4 (its code kept by the tag park/mls-1.4): the device
+  neither advertises the namespace nor answers its iqs; `mtproto start`
+  on a contact who is no gateway's user is {MTPROTO REFUSED
+  unsupported}; gone from the API are `mtproto devices` and the type
+  MtprotoDevice, ChatEntry `mtproto_direct`, `mtproto_direct_capable`
+  and `mtproto_device`, MtprotoState `direct` and `device`,
+  MtprotoChatInfo `direct`, mtproto <State> `-direct` and <Request>
+  `-direct`/`-device`. A chat of it in a store loads `ended`, reason
+  `parked` (in place of `lost`), its history kept and nothing sent.
+  docs/protocol/mtproto-direct-0.md is a short note; the engine
+  (tacky/xmpp/mtproto.tcl, tacky-mtproto) is unchanged and tested
+  through the gateway mode (test_mtproto_protocol, test_mtproto,
+  test_mtproto_gateway, the last with the direct suite's archive case).
+
 Host-visible
+- A Telegram secret chat relayed by a gateway is a bare JID of its own,
+  `<peer>+e2e-<C>@<gateway>`, no longer a resource of the contact
+  (`<peer>@<gateway>/e2e-<C>`): https://ns.another.im/mtproto/1,
+  docs/protocol/mtproto-1.md. ChatEntry `jid`, every `mtproto` verb's
+  `-chat` and the events name it; the gateway's nudge comes from it, so a
+  push, a notification, an unread count, a block and the archive are the
+  secret chat's by its JID alone. The store renames a chat of version 0
+  once when it opens (rows, files, messages, settings); an old nudge in
+  the archive is still no row. A gateway speaking only version 0 offers
+  no secret chat.
+- **Breaking: one sync store and shared items replace the feature nodes.**
+  Module `sync` (docs/protocol/sync-0.md): a host's key/value entries for
+  the account's own devices (`set`, `get`, `delete`, `list` by pages,
+  `status`; `<Changed>`, `<Synced>`, `<Failed>`, `<Migrated>`), sealed to
+  them in one private node `https://ns.another.im/sync/0` of 64 buckets
+  and a head, merged per key by a hybrid clock, tombstones kept 90 days,
+  1 MiB and 4096 entries an account. Module `shared`: values shown to
+  others (`put_blob`, `publish`, `retract`, `get`, `list`, `blob`,
+  `visible`, `invisible`, `refresh`, `audience`, `set_audience`;
+  `<Update>`, `<Blob>`, `<Failed>`), one PEP node per audience (open,
+  presence, roster groups, whitelist) under `https://ns.another.im/shared/0`.
+  Removed for them: `chats draft`, `drafts`, `pin_message`,
+  `unpin_message`, `pinned_messages`, `set_style`, `clear_style`, `style`,
+  `styles`, the events `chats <Draft>`, `<PinnedMessages>`,
+  `<ChatStyles>`, ChatEntry's `draft`, `draft_ts` and `style`, and the
+  modules `tags`, `workspaces`, `profilestyle` and `cover`. Drafts, the
+  account's pinned messages, chat styles, workspaces, the profile style
+  and the cover are the hosts' now; `message send` no longer clears a
+  draft, a workspace's notify setting no longer reaches the push lists
+  (a host mutes the chats with `chats mute`). Kept as they were: the
+  mute list, the pinned chats, the chats marked unread, the OMEMO lists,
+  `pin_shared`. Once per account the old nodes (drafts, pins, tags,
+  chat style, publish flag, profile style, cover; under their 1.3 names
+  and the 1.2 `urn:tacky:` ones, whose items open under
+  `urn:tacky:sealed:1`) are read, written into the store and shared items
+  under their old stamps (the well-known keys of sync-0.md section 7.2),
+  read back, and only then deleted, with the 1.2 copies of the lists
+  libtacky keeps (`urn:tacky:mute:0`, ...) once their 1.3 node holds an
+  item. A node holding an item this device cannot open is left for one
+  that can.
+- `message fetch -acc -jid -id`: a message looked up in a chat's archive
+  by its id and stored, what a host resolving a pinned message asks.
+- `file upload` and `file slot` with `-personal 1` are refused when the
+  server has no personal storage service (errorcode
+  `{TACKY FILE NO_PERSONAL_STORAGE}`, or a failure whose message starts
+  `NO_PERSONAL_STORAGE`) instead of going to the transient upload
+  service, whose files expire.
 - A one-to-one call's media goes the instant the call ends, whatever the
   outcome: `calls.tcl` Finish closes the call's pc itself, before `<Ended>`
   or `<Failed>`, and a session still open on the wire then (a path that

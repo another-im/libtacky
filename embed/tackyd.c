@@ -4,9 +4,8 @@
  *
  * Both directions carry frames "<byte count>\n<payload>": the count in
  * decimal, then that many bytes of UTF-8 JSON, nothing after them. The
- * arguments go to tacky_create as they are (tacky_type's options, the
- * --debug-* flags, the -directory secret files; the boot reads its
- * environment too). The end of stdin between frames, SIGTERM or SIGINT
+ * arguments go to tacky_create as they are (tacky_type's options and the
+ * --debug-* flags). The end of stdin between frames, SIGTERM or SIGINT
  * stops the backend (tacky::backend destroy closes every session politely) and exits
  * 0. A length line that is not a byte count means the stream is out of step
  * and nothing after it can be framed: that ends it too, with 1; so does the

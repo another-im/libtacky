@@ -293,9 +293,7 @@ tacky::type tacky_disco {
         dict set Answers $key [dict create state asking waiters [list $opts(-command)]]
         set nodeAttr {}
         if {$opts(-node) ne ""} { set nodeAttr [list -node $opts(-node)] }
-        # -payable 0: its answer is shared by every module that asked, never
-        # held for a payment (iq.tcl hold).
-        $client iq request -type get -to $jid -payable 0 \
+        $client iq request -type get -to $jid \
             -payload [j query -ns $NS_INFO {*}$nodeAttr] \
             -command [mymethod OnAsked $key]
     }

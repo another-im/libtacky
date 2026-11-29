@@ -543,3 +543,35 @@ test jidcase-migrate-rekeys-deleted-message-ids {the ids of messages deleted her
             db eval {SELECT chat_jid, wire_id, from_jid FROM message_deleted ORDER BY wire_id}
         }
     } -result {bob@example.com o9 bob@example.com bob@example.com s9 {}}
+
+test jidcase-migrate-mtproto-e2e-0-chats-renamed {a Telegram secret chat of https://ns.another.im/mtproto-e2e/0, <peer>@D/e2e-<C>, is <peer>+e2e-<C>@D after the open (docs/protocol/mtproto-1.md): its mtproto_chat row, its files, its messages and the settings naming it; the contact's own chat and a direct chat stay; once, by the mark} \
+    -setup {
+        set path [file join [file tempdir jidcase] s.aps]
+    } -cleanup {
+        file delete -force [file dirname $path]
+    } -body {
+        jm_old_store $path {
+            db eval {DELETE FROM app_state WHERE module = 'storage' AND key = 'mtproto_e2e_1'}
+            set blob [encoding convertto utf-8 {gw tg.example}]
+            foreach {chat id} {romeo@tg.example/e2e-7001 7001 romeo@tg.example/e2e--5 -5 bob@example.com/mtproto-3 3} {
+                db eval {INSERT INTO mtproto_chat (account_id, chat_jid, chat_id, peer, state, state_blob)
+                         VALUES (1, $chat, $id, 'romeo@tg.example', 'ready', @blob)}
+            }
+            set k [binary decode hex 00]
+            db eval {INSERT INTO mtproto_file (account_id, tg_id, chat_jid, key, iv, url)
+                     VALUES (1, 9, 'romeo@tg.example/e2e-7001', @k, @k, 'mtproto:9/abc/f.bin')}
+            jm_msg romeo@tg.example/e2e-7001 100 secret from_jid romeo@tg.example
+            jm_msg romeo@tg.example 200 plain from_jid romeo@tg.example
+            db eval {UPDATE chat_message SET encryption = 'mtproto' WHERE body = 'secret'}
+            jm_setting chatlist_pinned [list romeo@tg.example/e2e-7001 romeo@tg.example]
+            jm_setting draft:romeo@tg.example/e2e-7001 {1 hi}
+        }
+        jm_open_and_read $path {
+            list [db eval {SELECT chat_jid FROM mtproto_chat ORDER BY chat_id}] \
+                [db eval {SELECT chat_jid, url FROM mtproto_file}] \
+                [db eval {SELECT chat_jid, body FROM chat_message ORDER BY timestamp}] \
+                [jm_get_setting chatlist_pinned] \
+                [db eval {SELECT key FROM module_state WHERE key LIKE 'draft:%'}] \
+                [db eval {SELECT count(*) FROM app_state WHERE module = 'storage' AND key = 'mtproto_e2e_1'}]
+        }
+    } -result {{romeo+e2e--5@tg.example bob@example.com/mtproto-3 romeo+e2e-7001@tg.example} {romeo+e2e-7001@tg.example mtproto:9/abc/f.bin} {romeo+e2e-7001@tg.example secret romeo@tg.example plain} {romeo+e2e-7001@tg.example romeo@tg.example} draft:romeo+e2e-7001@tg.example 1}

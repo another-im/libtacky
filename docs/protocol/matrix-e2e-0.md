@@ -552,49 +552,13 @@ What the device does:
   never taken as that device's, and its rows say so. The authenticated
   backups of MSC4048 are not followed.
 
-## MUX Megolm channels
+## MUX Megolm channels (1.3 betas only)
 
-Since 1.3.0-rc7. The wire is the MUX component's `mux-megolm-0.md`
-(`https://ns.another.im/mux-megolm/0`); this is the device's side
-(`tacky/xmpp/modules/mux.tcl`, "Megolm channels"). A Megolm channel `C`
-of a MUX room `R` is a Matrix room on the account's own gateway, made
-and owned by the MUX service. Its live traffic is an ordinary encrypted
-room's here, at its JID `M`; `C` keeps its place in `R`'s channel list,
-the Matrix guests' iqs and an archive of `M`'s ciphertext.
-
-- The device advertises `https://ns.another.im/mux-megolm/0` while it
-  advertises this extension (`matrix.tcl:Advertise`).
-- `M` is read only from `R`'s own space node (the channel's item,
-  `<megolm jid room alias/>` beside its `<requires/>`) or `C`'s
-  disco#info (`megolm#jid`), never from `M`. It must be a room JID at
-  the gateway this device registered with (`matrix.tcl:OwnGateway`),
-  of our own Matrix server (`#alias%server@G`, `!id%server@G`); else the
-  channel is unsupported and its `requires` names the feature as missing
-  (`mux.tcl:MegolmUsable`, `Missing`).
-- `M` is joined (XEP-0045, the nick our user id without its `@`) once a
-  MUX room we are a member of lists the channel: the room's native join,
-  our own create of the room (from its answer on), or our standing read
-  (the room's disco#info with our `<permissions/>`, or those alone, naming
-  an affiliation) marks us one. Membership is the account's: a device
-  that knows no standing in `R` (another device of ours joined it) and
-  sees `R` list a usable Megolm channel asks `R`'s own `<permissions/>`,
-  once a stream and again on a fresh stream; an affiliation makes it a
-  member, none or outcast keeps it out (`MegolmAskStanding`). A refusal before the room's mirror
-  invited us waits; the gateway's mediated invite from `M` (or from
-  `!id%server@G`) is then taken up at once, with no request and no row
-  (`TakeMegolmInvite`, `muc.tcl` before its own invitations). An invite
-  from a room no such list names is muc's as ever; once `M` is joined,
-  such an invite kept as a row before (it came first) goes. A fresh stream joins
-  `M` again; leaving `R`, its end, or the channel's retraction leaves it.
-- After each join the device reads `C`'s archive (XEP-0313 at `C`) after
-  the last id it read. A result is kept only when its message is a
-  groupchat from an occupant of `M` carrying an `<event/>`; its origin-id
-  is set to the event's id, as the live row has it, so the live copy and
-  the archive's are one row. What is kept goes through the room chat's
-  own archive path: `decryptForwarded` opens it with every check of an
-  archived event (the session's sender, the replay rule, the room).
-- `M`'s chat row (`M?join`) carries `mux_room`, `mux_channel` and
-  `mux_megolm`.
+libtacky 1.3.0-rc7 joined a MUX channel whose requirements name
+`https://ns.another.im/mux-megolm/0` by a Matrix room on the account's own
+gateway. It is removed in 1.3.0 (megolm/0 replaces it): the device no longer
+advertises the feature, and such a channel is listed with its requirements
+and cannot be joined.
 
 ## Not here
 

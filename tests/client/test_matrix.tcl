@@ -1108,7 +1108,7 @@ test matrix-a-caption-is-the-file-events-body \
         set target [dict get [lindex [::mxg::rows c $::mxg::BOBJID] end] timestamp]
         set n [llength [::mxg::peer::read BOBPHONEAA]]
         set ts [c message send_file -chat $::mxg::BOBJID -path [::mxg::mkfile letter.txt "dear bob"] \
-            -caption "  here it is " -reply_to_ts $target]
+            -caption "  here it is " -reply_ts $target]
         ::mxg::pump
         set reads [lrange [::mxg::peer::read BOBPHONEAA] $n end]
         set ct [lindex $reads 0 1]

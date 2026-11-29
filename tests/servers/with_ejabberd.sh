@@ -151,7 +151,7 @@ fi
 # that domain (remote-server-timeout) for a random part of
 # s2s_max_retry_delay seconds (300 by default, production's): a suite that
 # takes the peer down and wants it back within its own time names a
-# shorter one, XMPP_S2S_MAX_RETRY_DELAY (MUX's test_s2s_mls.tcl).
+# shorter one, XMPP_S2S_MAX_RETRY_DELAY (MUX's s2s suites).
 S2S_RETRY_LINE="# s2s_max_retry_delay: ejabberd's default (XMPP_S2S_MAX_RETRY_DELAY)"
 if [ -n "${XMPP_S2S_MAX_RETRY_DELAY-}" ]; then
   S2S_RETRY_LINE="s2s_max_retry_delay: ${XMPP_S2S_MAX_RETRY_DELAY}"
@@ -614,13 +614,6 @@ ${GUESTS_YAML}
     get_url: "https://${UPLOAD_HOST}:${UPLOAD_URL_PORT}/upload"
     docroot: "@HOME@/upload"
     max_size: 10485760
-  # XEP-0369 MIX on mix.${DOMAIN} (mod_mix's default host) and XEP-0405
-  # MIX-PAM (integration/test_mix.tcl): a local user creates channels,
-  # mod_mix keeps their messages in mod_mam's archive, and mod_mix_pam
-  # joins them through the user's own server and marks them in the roster.
-  mod_mix:
-    access_create: local
-  mod_mix_pam: {}
   mod_ping: {}
   mod_time: {}
   # XEP-0215: the STUN/TURN listener above, its TURN credentials made from
@@ -699,28 +692,6 @@ lib_pull_image "$IMAGE"
 # check_start, each status poll, each register -- waited out the full SYN
 # retry budget, over two minutes, and the 50s readiness budget could never
 # be met. With the port fixed, ejabberd is up in about a second.
-# XEP-0369 MIX (integration/test_mix.tcl): 26.09's mod_mix crashes on every
-# <create/> (process_mix_create reads its access_create option for the MIX
-# host, module_not_loaded), so the rig compiles ejabberd/mod_mix.erl, that
-# release's source with the one line fixed, in the release image itself
-# (its erts and libraries, so the beam is this release's) and mounts it over
-# the release's. A failed compile leaves the release's: test_mix.tcl then
-# fails at its first create.
-MIX_MOUNT=()
-mkdir -p "${TEST_DIR}/mix-beam"
-if "$CTR" run --rm --user 0:0 --entrypoint sh \
-    -v "${SCRIPT_DIR}/ejabberd":/in:ro -v "${TEST_DIR}/mix-beam":/out "${IMAGE}" -c '
-      R=/opt/ejabberd-26.09; E=$(ls -d $R/erts-*); B=$(ls $R/releases/*/start_clean.boot)
-      cd /out && ROOTDIR=$R BINDIR=$E/bin EMU=beam PROGNAME=erl $E/bin/erlexec \
-        -boot "${B%.boot}" -boot_var RELEASE_LIB $R/lib -noshell -eval "
-          case compile:file(\"/in/mod_mix.erl\", [{i, \"$R/lib/ejabberd-26.9.0/include\"},
-              {outdir, \"/out\"}, report]) of {ok, _} -> halt(0); _ -> halt(1) end."
-      chmod 644 /out/mod_mix.beam' >/dev/null 2>&1 && [ -f "${TEST_DIR}/mix-beam/mod_mix.beam" ]; then
-  MIX_MOUNT=(-v "${TEST_DIR}/mix-beam/mod_mix.beam":/opt/ejabberd-26.09/lib/ejabberd-26.9.0/ebin/mod_mix.beam:ro)
-else
-  echo "WARNING: tests/servers/ejabberd/mod_mix.erl did not compile; 26.09's mod_mix runs (no channel can be created)" >&2
-fi
-
 "$CTR" run -d \
   --name "${CONTAINER_NAME}" \
   --network host \
@@ -731,7 +702,6 @@ fi
   ${SCHEDULE_MOUNT[@]+"${SCHEDULE_MOUNT[@]}"} \
   ${CLIENT_ACCESS_MOUNT[@]+"${CLIENT_ACCESS_MOUNT[@]}"} \
   ${GUESTS_MOUNT[@]+"${GUESTS_MOUNT[@]}"} \
-  ${MIX_MOUNT[@]+"${MIX_MOUNT[@]}"} \
   ${S2S_PEER_MOUNT[@]+"${S2S_PEER_MOUNT[@]}"} \
   "${IMAGE}" >/dev/null
 

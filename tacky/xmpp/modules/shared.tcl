@@ -1,0 +1,717 @@
+# tacky_shared - items shared with contacts (https://ns.another.im/shared/0,
+# docs/protocol/sync-0.md section 5): a host's value under a key -- a
+# profile style, a cover -- published in a PEP node per audience, the bytes
+# it names beside it in that audience's data node under their SHA-256, as
+# XEP-0084 keeps an avatar. libtacky never reads a value.
+#
+#   https://ns.another.im/shared/0/<audience>        the items (+notify)
+#   https://ns.another.im/shared/0/<audience>#data   the bytes, id = hash
+#   audience: open | presence | roster | whitelist (the node's
+#   pubsub#access_model, sent in publish-options on every publish)
+#
+#   <item id='KEY'>
+#     <shared xmlns='https://ns.another.im/shared/0' ts='US' type='MIME'>
+#       <value>TEXT</value>
+#       <blob hash='HEX' bytes='N' type='MIME'/> ...
+#     </shared>
+#   </item>
+#   <item id='HEX'><data xmlns='https://ns.another.im/shared/0#data'>B64</data></item>
+#
+# Everyone's items are kept per JID and key (module state `shared`), the
+# bytes once per hash (`shared_data`) while an item names them. A contact's
+# bytes are fetched only while the host shows the contact (`visible`), our
+# own always. An event is taken from our own account or a roster contact
+# (pubsub -contacts); a node a contact's event names is read whole once a
+# session, since a server sends only a node's last item on presence.
+#
+# Tacky API (the schema's module shared): put_blob publish retract get list
+# blob visible invisible refresh audience set_audience; events <Update>
+# <Blob> <Failed>.
+
+tacky::type tacky_shared {
+    option -client -readonly yes
+
+    typevariable BASE https://ns.another.im/shared/0
+    typevariable NS_DATA https://ns.another.im/shared/0#data
+    typevariable NS_PUBSUB http://jabber.org/protocol/pubsub
+    typevariable AUDIENCES {open presence roster whitelist}
+    typevariable MODULE shared
+    typevariable DATA_MODULE shared_data
+    typevariable MAX_VALUE 16384
+    typevariable MAX_BLOBS 4
+    # The largest bytes we publish (a data item's stanza under 100 KiB),
+    # and the largest we keep of anyone's.
+    typevariable PUBLISH_MAX 73728
+    typevariable KEEP_MAX 1048576
+    typevariable BLOB_TYPES {image/png image/jpeg image/webp image/gif application/octet-stream}
+
+    variable client
+    # jid -> 1 for the JIDs the host shows.
+    variable Visible {}
+    # {jid hash} -> 1 for a fetch on its way.
+    variable Asked {}
+    # {jid audience} -> 1 once read whole this session.
+    variable ReadNodes {}
+
+    constructor args {
+        $self configurelist $args
+        set client $options(-client)
+        foreach aud $AUDIENCES {
+            $client pubsub handler $BASE/$aud -contacts [mymethod OnEvent $aud]
+            $client caps addFeature $BASE/$aud+notify
+        }
+        $client bus subscribe $self <Ready> [mymethod OnReady]
+        $client bus subscribe $self <Disconnect> [mymethod OnDown]
+        $client bus subscribe $self <Interrupted> [mymethod OnDown]
+    }
+
+    destructor {
+        foreach aud $AUDIENCES { catch {$client pubsub unhandler $BASE/$aud} }
+        catch {$client bus unsubscribe $self}
+    }
+
+    proc Node {aud} { return $::tacky_shared::BASE/$aud }
+    proc DataNode {aud} { return $::tacky_shared::BASE/$aud#data }
+
+    method Own {} { $client bare }
+    method Store {} { $client store }
+    method Acc {} { $client account_id }
+
+    method OnReady {args} {
+        set ReadNodes {}
+        set Asked {}
+        if {![catch {$client anonymous} anon] && $anon} return
+        # Our own items, as every device of ours keeps them.
+        $self Refresh [$self Own] ""
+    }
+
+    method OnDown {args} {
+        set ReadNodes {}
+        set Asked {}
+    }
+
+    # -- the cache ---------------------------------------------------------
+
+    method Item {jid key} {
+        set t [[$self Store] module_get_text [$self Acc] $MODULE "i:$jid\x00$key"]
+        if {$t eq "" || [catch {dict size $t}]} { return "" }
+        return $t
+    }
+
+    method Items {jid} {
+        set out {}
+        foreach {k v} [[$self Store] module_prefix [$self Acc] $MODULE "i:$jid\x00"] {
+            set t [encoding convertfrom utf-8 $v]
+            if {[catch {dict size $t}]} continue
+            dict set out [string range $k [string length "i:$jid\x00"] end] $t
+        }
+        return $out
+    }
+
+    method PutItem {jid key item} {
+        set acc [$self Acc]
+        if {$item eq ""} {
+            set op [::tacky::core::storage::op_module_delete $acc $MODULE "i:$jid\x00$key"]
+        } else {
+            set op [::tacky::core::storage::op_module_put_text $acc $MODULE "i:$jid\x00$key" $item]
+        }
+        catch {[$self Store] commit [list $op]}
+    }
+
+    method Meta {key} {
+        set t [[$self Store] module_get_text [$self Acc] $MODULE "m:$key"]
+        if {[catch {dict size $t}]} { return {} }
+        return $t
+    }
+
+    method PutMeta {key value} {
+        catch {[$self Store] commit [list [::tacky::core::storage::op_module_put_text [$self Acc] \
+            $MODULE "m:$key" $value]]}
+    }
+
+    method HasBytes {hash} {
+        expr {[[$self Store] module_get [$self Acc] $DATA_MODULE $hash] ne ""}
+    }
+
+    method PutBytes {hash bytes} {
+        catch {[$self Store] commit [list [::tacky::core::storage::op_module_put [$self Acc] \
+            $DATA_MODULE $hash $bytes]]}
+    }
+
+    # Bytes no cached item names any more go.
+    method ReleaseBytes {hashes} {
+        if {![llength $hashes]} return
+        set named {}
+        foreach {k v} [[$self Store] module_prefix [$self Acc] $MODULE "i:"] {
+            set t [encoding convertfrom utf-8 $v]
+            if {[catch {dict size $t}]} continue
+            foreach b [dict getdef $t blobs {}] { dict set named [dict get $b hash] 1 }
+        }
+        set ops {}
+        foreach h [lsort -unique $hashes] {
+            if {![dict exists $named $h]} {
+                lappend ops [::tacky::core::storage::op_module_delete [$self Acc] $DATA_MODULE $h]
+            }
+        }
+        if {[llength $ops]} { catch {[$self Store] commit $ops} }
+    }
+
+    method View {jid key item} {
+        if {$item eq ""} {
+            return [dict create jid $jid key $key exists 0 value "" type "" ts 0 audience "" blobs {}]
+        }
+        set blobs [lmap b [dict get $item blobs] {
+            dict set b cached [$self HasBytes [dict get $b hash]]
+        }]
+        dict create jid $jid key $key exists 1 value [dict get $item value] type [dict get $item type] \
+            ts [dict get $item ts] audience [dict get $item audience] blobs $blobs
+    }
+
+    method Tell {jid key item} {
+        $client emit shared <Update> -jid $jid -key $key -deleted [expr {$item eq ""}] \
+            -item [$self View $jid $key $item]
+    }
+
+    # -- validation ------------------------------------------------------------
+
+    proc ValidKey {key} { regexp {^[a-z0-9][a-z0-9._-]{0,63}$} $key }
+    proc ValidHash {h} { regexp {^[0-9a-f]{64}$} $h }
+
+    proc ValidValue {value} {
+        if {[string length [encoding convertto utf-8 $value]] > 16384} { return 0 }
+        expr {![regexp {[\x00-\x08\x0b\x0c\x0e-\x1f￾￿]} $value]}
+    }
+
+    proc Audience {aud} {
+        if {$aud eq ""} { return presence }
+        if {$aud ni $::tacky_shared::AUDIENCES} {
+            return -level 2 -code error -errorcode {TACKY SHARED BAD_AUDIENCE} \
+                "shared: -audience must be open, presence, roster or whitelist, not \"$aud\""
+        }
+        return $aud
+    }
+
+    # Lower-cased, which also makes it a string: a byte array from `binary
+    # encode` would be bound to SQLite as a BLOB, and a key is TEXT.
+    proc Hex {bytes} { string tolower [binary encode hex [::tacky::crypto::digest sha-256 $bytes]] }
+
+    # The item of a <shared/> payload, or "" when it is none.
+    proc Parse {payload aud} {
+        if {$payload eq "" || [dict get $payload tag] ne "shared" || [dict get $payload ns] ne $::tacky_shared::BASE} {
+            return ""
+        }
+        set ts [xsearch $payload -get @ts]
+        if {![string is entier -strict $ts] || $ts < 0} { set ts 0 }
+        set type [xsearch $payload -get @type]
+        if {$type eq ""} { set type application/json }
+        if {[string length $type] > 128 || [regexp {[\s;]} $type]} { return "" }
+        set value [xsearch $payload value -get body]
+        if {![ValidValue $value]} { return "" }
+        set blobs {}
+        xsearch $payload blob -script bn {
+            if {[llength $blobs] >= 4} break
+            set h [xsearch $bn -get @hash]
+            set n [xsearch $bn -get @bytes]
+            set t [xsearch $bn -get @type]
+            if {![ValidHash $h] || ![string is entier -strict $n] || $n < 0 || $n > 1048576} continue
+            if {$t ni $::tacky_shared::BLOB_TYPES} { set t application/octet-stream }
+            lappend blobs [dict create hash $h bytes $n type $t]
+        }
+        dict create value $value type $type ts $ts audience $aud blobs $blobs
+    }
+
+    # -- incoming --------------------------------------------------------------
+
+    method OnEvent {aud stanza} {
+        set from [jid norm [jid bare [xsearch $stanza -get @from]]]
+        if {$from eq ""} { set from [$self Own] }
+        set ev [lindex [xsearch $stanza event -ns http://jabber.org/protocol/pubsub#event] 0]
+        if {$ev eq ""} return
+        set node [lindex [xsearch $ev items -get @node] 0]
+        if {[llength [xsearch $ev purge]] || [llength [xsearch $ev delete]]} {
+            $self DropAudience $from $aud
+            return
+        }
+        xsearch $ev items item -script itemNode {
+            $self TakeItem $from $aud $itemNode
+        }
+        xsearch $ev items retract -script rn {
+            set key [xsearch $rn -get @id]
+            set cur [$self Item $from $key]
+            if {$cur ne "" && [dict get $cur audience] eq $aud} {
+                $self PutItem $from $key ""
+                $self ReleaseBytes [lmap b [dict get $cur blobs] {dict get $b hash}]
+                $self Tell $from $key ""
+            }
+        }
+        # The server sends a node's last item alone on presence: the rest is
+        # read once a session.
+        if {![dict exists $ReadNodes [list $from $aud]] && $from ne [$self Own]} {
+            $self ReadNode $from $aud ""
+        }
+    }
+
+    method TakeItem {jid aud itemNode} {
+        set key [xsearch $itemNode -get @id]
+        if {![ValidKey $key]} return
+        set item [Parse [lindex [dict getdef $itemNode children {}] 0] $aud]
+        if {$item eq ""} return
+        set cur [$self Item $jid $key]
+        if {$cur ne ""} {
+            # The same key in two audiences: the newer wins.
+            if {[dict get $cur audience] ne $aud && [dict get $cur ts] > [dict get $item ts]} return
+            if {$cur eq $item} return
+        }
+        $self PutItem $jid $key $item
+        if {$cur ne ""} {
+            $self ReleaseBytes [lmap b [dict get $cur blobs] {dict get $b hash}]
+        }
+        $self Tell $jid $key $item
+        $self FetchBlobs $jid $item
+    }
+
+    method DropAudience {jid aud} {
+        dict for {key item} [$self Items $jid] {
+            if {[dict get $item audience] ne $aud} continue
+            $self PutItem $jid $key ""
+            $self ReleaseBytes [lmap b [dict get $item blobs] {dict get $b hash}]
+            $self Tell $jid $key ""
+        }
+    }
+
+    # Read node $aud of $jid whole: its items replace what is cached for that
+    # audience. $done {*}CMD when answered.
+    method ReadNode {jid aud done} {
+        dict set ReadNodes [list $jid $aud] 1
+        set to [expr {$jid eq [$self Own] ? {} : [list -to $jid]}]
+        $client iq request -type get {*}$to -payload [j pubsub -ns $NS_PUBSUB {
+            j items -node [Node $aud]
+        }] -command [mymethod OnNodeRead $jid $aud $done]
+    }
+
+    method OnNodeRead {jid aud done stanza} {
+        if {[xsearch $stanza -get @type] eq "error"} {
+            set cond [::xmpp::client::pte_seal::errorCondition $stanza]
+            # No node, or not ours to read (any more): nothing of that audience.
+            if {$cond in {item-not-found forbidden not-authorized not-allowed}} {
+                $self DropAudience $jid $aud
+            }
+        } else {
+            set seen {}
+            xsearch $stanza pubsub items item -script itemNode {
+                lappend seen [xsearch $itemNode -get @id]
+                $self TakeItem $jid $aud $itemNode
+            }
+            dict for {key item} [$self Items $jid] {
+                if {[dict get $item audience] eq $aud && $key ni $seen} {
+                    $self PutItem $jid $key ""
+                    $self Tell $jid $key ""
+                }
+            }
+        }
+        if {$done ne ""} { {*}$done }
+    }
+
+    # Every audience node of $jid read; {*}$cmd with its items once all
+    # four answered.
+    method Refresh {jid cmd} {
+        set state [dict create left [llength $AUDIENCES]]
+        set token [incr ::tacky_shared::Serial]
+        set ::tacky_shared::Pending($token) [llength $AUDIENCES]
+        foreach aud $AUDIENCES {
+            $self ReadNode $jid $aud [mymethod RefreshPart $token $jid $cmd]
+        }
+    }
+
+    method RefreshPart {token jid cmd} {
+        if {[incr ::tacky_shared::Pending($token) -1] > 0} return
+        unset ::tacky_shared::Pending($token)
+        if {$cmd ne ""} { {*}$cmd [$self list -jid $jid] }
+    }
+
+    # -- the bytes -------------------------------------------------------------
+
+    method FetchBlobs {jid item} {
+        if {$jid ne [$self Own] && ![dict exists $Visible $jid]} return
+        foreach b [dict get $item blobs] {
+            set h [dict get $b hash]
+            if {[$self HasBytes $h] || [dict exists $Asked [list $jid $h]]} continue
+            if {[dict get $b bytes] > $KEEP_MAX} continue
+            dict set Asked [list $jid $h] 1
+            set aud [dict get $item audience]
+            set to [expr {$jid eq [$self Own] ? {} : [list -to $jid]}]
+            $client iq request -type get {*}$to -payload [j pubsub -ns $NS_PUBSUB {
+                j items -node [DataNode $aud] { j item -id $h }
+            }] -command [mymethod OnBytes $jid $h]
+        }
+    }
+
+    method OnBytes {jid hash stanza} {
+        dict unset Asked [list $jid $hash]
+        if {[xsearch $stanza -get @type] eq "error"} return
+        set body ""
+        xsearch $stanza pubsub items item -script itemNode {
+            if {[xsearch $itemNode -get @id] eq $hash} {
+                set body [xsearch $itemNode data -get body]
+            }
+        }
+        if {$body eq "" || [string length $body] > $KEEP_MAX * 4 / 3 + 8} return
+        if {[catch {binary decode base64 -strict [string map {"\n" "" "\r" "" " " ""} $body]} bytes]} return
+        if {[string length $bytes] > $KEEP_MAX || [Hex $bytes] ne $hash} {
+            jlog inform "shared: bytes from $jid dropped: not what their hash names"
+            return
+        }
+        $self PutBytes $hash $bytes
+        $client emit shared <Blob> -jid $jid -hash $hash
+    }
+
+    # -- what the host asks ------------------------------------------------------
+
+    tackymethod get {args} {
+        set jid [jid norm [jid bare [dict get $args -jid]]]
+        set key [dict getdef $args -key ""]
+        $self View $jid $key [$self Item $jid $key]
+    }
+
+    tackymethod list {args} {
+        set jid [jid norm [jid bare [dict get $args -jid]]]
+        set out {}
+        dict for {key item} [$self Items $jid] { lappend out [$self View $jid $key $item] }
+        return $out
+    }
+
+    tackymethod blob {args} {
+        set h [string tolower [dict getdef $args -hash ""]]
+        if {![ValidHash $h]} { return "" }
+        [$self Store] module_get [$self Acc] $DATA_MODULE $h
+    }
+
+    method visible {args} {
+        set jid [jid norm [jid bare [dict get $args -jid]]]
+        dict set Visible $jid 1
+        dict for {key item} [$self Items $jid] { $self FetchBlobs $jid $item }
+    }
+
+    method invisible {args} {
+        dict unset Visible [jid norm [jid bare [dict get $args -jid]]]
+    }
+
+    method refresh {args} {
+        set jid [jid norm [jid bare [dict get $args -jid]]]
+        set command [dict getdef $args -command ""]
+        $self Refresh $jid $command
+        return
+    }
+
+    # -- our own -----------------------------------------------------------------
+
+    proc Fields {aud} {
+        list pubsub#access_model $aud pubsub#persist_items true pubsub#max_items max
+    }
+
+    method Refuse {args} {
+        $client RefuseAnonymous {*}$args
+    }
+
+    method Failed {onerror code text} {
+        if {$onerror ne ""} {
+            {*}$onerror $text
+            return
+        }
+        return -code error -errorcode $code $text
+    }
+
+    proc Condition {stanza} { ::xmpp::client::pte_seal::errorCondition $stanza }
+
+    method Unsupported {cond} {
+        expr {$cond in {feature-not-implemented not-acceptable unsupported-access-model precondition-not-met}}
+    }
+
+    method put_blob {args} {
+        $self Refuse "share bytes"
+        set command [dict getdef $args -command ""]
+        set onerror [tacky_onerror $client shared put_blob $command [dict getdef $args -onerror ""]]
+        set aud [Audience [dict getdef $args -audience ""]]
+        set data [dict getdef $args -data ""]
+        set type [dict getdef $args -type application/octet-stream]
+        if {$type eq ""} { set type application/octet-stream }
+        if {$type ni $BLOB_TYPES} {
+            return -code error -errorcode {TACKY SHARED TYPE} \
+                "shared put_blob: -type must be one of [join $BLOB_TYPES {, }]"
+        }
+        set n [string length $data]
+        if {$n == 0} { return -code error -errorcode {TACKY SHARED EMPTY} "shared put_blob: -data is empty" }
+        if {$n > $PUBLISH_MAX} {
+            return -code error -errorcode {TACKY SHARED TOO_LARGE} \
+                "shared put_blob: $n bytes, over the $PUBLISH_MAX a shared item's bytes may have"
+        }
+        set h [Hex $data]
+        set item [j item -id $h { j data -ns $NS_DATA -body [binary encode base64 $data] }]
+        $client pubsub publishItem [DataNode $aud] $item [Fields $aud] \
+            [mymethod OnBlobPublished $aud $h $data $type $command $onerror]
+        return
+    }
+
+    method OnBlobPublished {aud h data type command onerror stanza} {
+        if {[xsearch $stanza -get @type] eq "error"} {
+            set cond [Condition $stanza]
+            set code [expr {[$self Unsupported $cond] ? {TACKY SHARED UNSUPPORTED} : [list TACKY SHARED $cond]}]
+            if {$onerror ne ""} { {*}$onerror "shared put_blob: the server refused the bytes: $cond" }
+            return
+        }
+        $self PutBytes $h $data
+        $self AudienceAfterPublish $aud [DataNode $aud]
+        set types [$self Meta types]
+        dict set types $h $type
+        $self PutMeta types $types
+        set mine [dict getdef [$self Meta blobs] $aud {}]
+        if {$h ni $mine} { lappend mine $h }
+        set m [$self Meta blobs]
+        dict set m $aud $mine
+        $self PutMeta blobs $m
+        set r [dict create hash $h bytes [string length $data] type $type cached 1]
+        if {$command ne ""} { {*}$command $r }
+    }
+
+    method publish {args} {
+        $self Refuse "share an item"
+        set command [dict getdef $args -command ""]
+        set onerror [tacky_onerror $client shared publish $command [dict getdef $args -onerror ""]]
+        set key [dict getdef $args -key ""]
+        if {![ValidKey $key]} {
+            return -code error -errorcode {TACKY SHARED BAD_KEY} \
+                "shared publish: -key must be \[a-z0-9\]\[a-z0-9._-\], at most 64"
+        }
+        set value [dict getdef $args -value ""]
+        if {![ValidValue $value]} {
+            return -code error -errorcode {TACKY SHARED BAD_VALUE} \
+                "shared publish: -value must be at most 16384 bytes of text XML 1.0 can carry"
+        }
+        set type [dict getdef $args -type application/json]
+        if {$type eq ""} { set type application/json }
+        if {[string length $type] > 128 || [regexp {[\s;]} $type]} {
+            return -code error -errorcode {TACKY SHARED BAD_VALUE} "shared publish: -type is no media type"
+        }
+        set aud [Audience [dict getdef $args -audience ""]]
+        set hashes [dict getdef $args -blobs {}]
+        if {[llength $hashes] > $MAX_BLOBS} {
+            return -code error -errorcode {TACKY SHARED BAD_VALUE} "shared publish: at most $MAX_BLOBS -blobs"
+        }
+        set blobs {}
+        foreach h $hashes {
+            set h [string tolower $h]
+            if {![ValidHash $h]} {
+                return -code error -errorcode {TACKY SHARED BAD_VALUE} "shared publish: -blobs holds no SHA-256: $h"
+            }
+            set bytes [[$self Store] module_get [$self Acc] $DATA_MODULE $h]
+            if {$bytes eq ""} {
+                return -code error -errorcode {TACKY SHARED NO_BLOB} \
+                    "shared publish: no bytes under $h here; put_blob them to the audience first"
+            }
+            lappend blobs [dict create hash $h bytes [string length $bytes] type [$self BlobType $h]]
+        }
+        set ts [tacky::clock microseconds]
+        set item [dict create value $value type $type ts $ts audience $aud blobs $blobs]
+        set xml [j item -id $key {
+            j shared -ns $BASE -ts $ts -type $type {
+                j value -body $value
+                foreach b $blobs {
+                    j blob -hash [dict get $b hash] -bytes [dict get $b bytes] -type [dict get $b type]
+                }
+            }
+        }]
+        $client pubsub publishItem [Node $aud] $xml [Fields $aud] \
+            [mymethod OnPublished $key $item $command $onerror]
+        return
+    }
+
+    method BlobType {h} {
+        dict getdef [$self Meta types] $h application/octet-stream
+    }
+
+    method OnPublished {key item command onerror stanza} {
+        set own [$self Own]
+        if {[xsearch $stanza -get @type] eq "error"} {
+            set cond [Condition $stanza]
+            set why [expr {[$self Unsupported $cond] ? "UNSUPPORTED" : $cond}]
+            if {$onerror ne ""} { {*}$onerror "shared publish: the server refused it ($why): $cond" }
+            return
+        }
+        set aud [dict get $item audience]
+        $self AudienceAfterPublish $aud [Node $aud]
+        set cur [$self Item $own $key]
+        $self PutItem $own $key $item
+        $self Tell $own $key $item
+        if {$cur ne "" && [dict get $cur audience] ne $aud} {
+            $client pubsub retract -node [Node [dict get $cur audience]] -id $key \
+                -command [list apply {{r} {}}] -onerror [mymethod OnStaleFailed $key]
+        }
+        $self Sweep
+        if {$command ne ""} { {*}$command [$self View $own $key $item] }
+    }
+
+    method OnStaleFailed {key msg} {
+        $client emit shared <Failed> -op retract_old -key $key -condition $msg
+    }
+
+    # Our bytes no item of ours names in their audience are retracted.
+    method Sweep {} {
+        set own [$self Own]
+        set named {}
+        dict for {key item} [$self Items $own] {
+            foreach b [dict get $item blobs] { dict set named [list [dict get $item audience] [dict get $b hash]] 1 }
+        }
+        set m [$self Meta blobs]
+        set dropped {}
+        dict for {aud hashes} $m {
+            set keep {}
+            foreach h $hashes {
+                if {[dict exists $named [list $aud $h]]} { lappend keep $h; continue }
+                lappend dropped $h
+                $client pubsub retract -node [DataNode $aud] -id $h -command [list apply {{r} {}}] \
+                    -onerror [mymethod BlobRetractFailed $h]
+            }
+            dict set m $aud $keep
+        }
+        if {[llength $dropped]} {
+            $self PutMeta blobs $m
+            $self ReleaseBytes $dropped
+        }
+    }
+
+    method BlobRetractFailed {h msg} {
+        $client emit shared <Failed> -op retract_blob -key $h -condition $msg
+    }
+
+    method retract {args} {
+        $self Refuse "take a shared item away"
+        set command [dict getdef $args -command ""]
+        set onerror [tacky_onerror $client shared retract $command [dict getdef $args -onerror ""]]
+        set key [dict getdef $args -key ""]
+        if {![ValidKey $key]} {
+            return -code error -errorcode {TACKY SHARED BAD_KEY} "shared retract: -key is no key"
+        }
+        set own [$self Own]
+        set cur [$self Item $own $key]
+        set aud [expr {$cur eq "" ? "presence" : [dict get $cur audience]}]
+        $client pubsub retract -node [Node $aud] -id $key \
+            -command [mymethod OnRetracted $key $cur $command] \
+            -onerror [mymethod OnRetractFailed $key $cur $command $onerror]
+        return
+    }
+
+    # Already gone from the server counts as done.
+    method OnRetractFailed {key cur command onerror msg} {
+        if {[string match *item-not-found* $msg]} {
+            $self OnRetracted $key $cur $command ""
+            return
+        }
+        if {$onerror ne ""} { {*}$onerror $msg }
+    }
+
+    method OnRetracted {key cur command args} {
+        set own [$self Own]
+        $self PutItem $own $key ""
+        if {$cur ne ""} {
+            $self ReleaseBytes [lmap b [dict get $cur blobs] {dict get $b hash}]
+            $self Tell $own $key ""
+        }
+        $self Sweep
+        if {$command ne ""} { {*}$command "" }
+    }
+
+    tackymethod audience {args} {
+        set aud [dict getdef $args -audience ""]
+        if {$aud ni {roster whitelist}} {
+            return -code error -errorcode {TACKY SHARED BAD_AUDIENCE} "shared audience: -audience is roster or whitelist"
+        }
+        set m [$self Meta audiences]
+        set a [dict getdef $m $aud {}]
+        dict create audience $aud groups [dict getdef $a groups {}] members [dict getdef $a members {}]
+    }
+
+    method set_audience {args} {
+        $self Refuse "choose an audience"
+        set command [dict getdef $args -command ""]
+        set onerror [tacky_onerror $client shared set_audience $command [dict getdef $args -onerror ""]]
+        set aud [dict getdef $args -audience ""]
+        if {$aud ni {roster whitelist}} {
+            return -code error -errorcode {TACKY SHARED BAD_AUDIENCE} "shared set_audience: -audience is roster or whitelist"
+        }
+        set m [$self Meta audiences]
+        set before [dict getdef $m $aud {}]
+        set a $before
+        if {$aud eq "roster"} {
+            dict set a groups [lsort -unique [dict getdef $args -groups {}]]
+        } else {
+            dict set a members [lsort -unique [lmap j [dict getdef $args -members {}] {jid norm [jid bare $j]}]]
+        }
+        dict set m $aud $a
+        $self PutMeta audiences $m
+        set token [incr ::tacky_shared::Serial]
+        set ::tacky_shared::Pending(aud$token) 2
+        set ::tacky_shared::Pending(audfail$token) ""
+        foreach node [list [Node $aud] [DataNode $aud]] {
+            $self ApplyAudience $aud $node $before [mymethod OnAudiencePart $token $aud $command $onerror]
+        }
+        return
+    }
+
+    # The audience's readers set on $node, {*}$done with "" or the error. A
+    # node not there yet is no error: its first publish applies them
+    # (OnPublished, OnBlobPublished).
+    method ApplyAudience {aud node before done} {
+        set own [$self Own]
+        set a [dict getdef [$self Meta audiences] $aud {}]
+        set ok [list apply {{done r} { {*}$done "" }} $done]
+        set ko [list apply {{done msg} {
+            if {[string match -nocase {*not found*} $msg] || [string match *item-not-found* $msg]} {
+                {*}$done ""
+            } else {
+                {*}$done $msg
+            }
+        }} $done]
+        if {$aud eq "roster"} {
+            $client pubsub set_configuration -jid $own -node $node \
+                -values [list pubsub#access_model roster pubsub#roster_groups_allowed [dict getdef $a groups {}]] \
+                -command $ok -onerror $ko
+            return
+        }
+        set affs {}
+        foreach j [dict getdef $before members {}] { dict set affs $j none }
+        foreach j [dict getdef $a members {}] { dict set affs $j member }
+        if {![dict size $affs]} { {*}$done ""; return }
+        $client pubsub set_affiliations -jid $own -node $node -affiliations $affs -command $ok -onerror $ko
+    }
+
+    method OnAudiencePart {token aud command onerror err} {
+        if {$err ne "" && $::tacky_shared::Pending(audfail$token) eq ""} {
+            set ::tacky_shared::Pending(audfail$token) $err
+        }
+        if {[incr ::tacky_shared::Pending(aud$token) -1] > 0} return
+        set fail $::tacky_shared::Pending(audfail$token)
+        unset ::tacky_shared::Pending(aud$token) ::tacky_shared::Pending(audfail$token)
+        if {$fail ne ""} {
+            if {$onerror ne ""} { {*}$onerror "shared set_audience: UNSUPPORTED: $fail" }
+            return
+        }
+        if {$command ne ""} { {*}$command [$self audience -audience $aud] }
+    }
+
+    # After a publish to a roster or whitelist node: its readers set on it
+    # (a node the publish made has none yet).
+    method AudienceAfterPublish {aud node} {
+        if {$aud ni {roster whitelist}} return
+        $self ApplyAudience $aud $node {} [mymethod AudienceApplied $node]
+    }
+
+    method AudienceApplied {node err} {
+        if {$err ne ""} { $client emit shared <Failed> -op audience -key $node -condition $err }
+    }
+}
+
+namespace eval ::tacky_shared {
+    variable Serial 0
+    variable Pending
+    array set Pending {}
+}

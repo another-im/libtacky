@@ -147,13 +147,9 @@ proc isArgs {module method} {
         caps/software_version       { return [list acc $A to example.com] }
         captcha/answer              { return [list acc $A id nosuchchallenge values {ocr abc}] }
         chatlist/get                { return [list acc $A] }
-        chats/drafts                { return [list acc $A] }
         chats/hide                  { return [list acc $A jid $P] }
         chats/looking               { return [list acc $A jid $P] }
-        chats/pin_message           { return [list acc $A jid $P timestamp 1] }
-        chats/pinned_messages       { return [list acc $A jid $P] }
         chats/show                  { return [list acc $A jid $P] }
-        chats/unpin_message         { return [list acc $A jid $P timestamp 1] }
         chats/view                  { return [list acc $A jid $P timestamp 1] }
         clients/list                { return [list acc $A] }
         clients/revoke              { return [list acc $A id nosuchclient] }
@@ -268,10 +264,6 @@ proc isArgs {module method} {
         otr/start                   { return [list acc $A jid $P/phone] }
         otr/state                   { return [list acc $A jid $P/phone] }
         otr/verify                  { return [list acc $A jid $P/phone value 1] }
-        payment/dismiss             { return [list acc $A session inv1] }
-        payment/get_invoice         { return [list acc $A jid $P service chat target $P] }
-        payment/invoices            { return [list acc $A] }
-        payment/pay                 { return [list acc $A session inv1 proof_type lightning-preimage proof abc] }
         polls/close                 { return [list acc $A jid $P id p1] }
         polls/results               { return [list acc $A jid $P id p1] }
         polls/send                  { return [list acc $A jid $P question Lunch? options {pizza sushi} allow_multiple 0] }
@@ -329,10 +321,6 @@ proc isArgs {module method} {
         storage/split               { return {} }
         storage/status              { return {} }
         storage/unlock              { return [list pin 123456 deviceKey [binary encode base64 [string repeat k 32]]] }
-        stories/delete              { return [list acc $A id s1] }
-        stories/list                { return [list acc $A jid $P] }
-        stories/mark_viewed         { return [list acc $A jid $P id s1] }
-        stories/publish             { return [list acc $A path $::isDir/story.jpg caption hi expires 60] }
         vcard/clear_name            { return [list acc $A] }
         vcard/fetch                 { return [list acc $A jid $P] }
         vcard/get                   { return [list acc $A] }
@@ -373,12 +361,6 @@ proc isArgs {module method} {
         omemo/own_devices           { return [list acc $A] }
         omemo/room_status           { return [list acc $A jid $R] }
         omemo/wipe_own_device       { return [list acc $A device 4242 profile legacy] }
-        tags/active                 { return {} }
-        tags/list                   { return {} }
-        tags/match                  { return [list acc $A id all] }
-        tags/remove                 { return {id custom-1} }
-        tags/select                 { return {id all} }
-        tags/set                    { return {id custom-1 name Work filter {kinds {chat}}} }
         video/enumerate_cameras     { return {} }
         video/get_preferred_camera  { return {} }
     }
@@ -513,7 +495,7 @@ test wire-surface-requests-all-answered \
             return "unanswered: [join $silent {, }]"
         }
         return "all $answered answered"
-    } -result {all 665 answered}
+    } -result {all 577 answered}
 
 test wire-surface-no-internal-errors \
     {an error reply names a condition, not a Tcl internal} \

@@ -345,7 +345,7 @@ test muxvoice-a-pages-reports-reach-the-voice-channels-pcs \
     } -result {1 1 {}}
 
 test muxvoice-an-encrypted-channel-is-refused-before-any-join \
-    {a channel whose voice#e2ee is mls is refused: a <Warning> with code no-e2ee and <Left>, no <join/>, no SFU dialled} \
+    {a channel whose voice#e2ee is mls (a 1.3 beta's: MLS is not in 1.3) is refused: a <Warning> with code no-e2ee and <Left>, no <join/>, no SFU dialled} \
     {*}$vc_env -body {
         set ::E2EE mls
         c groupcall join -jid $VC
@@ -1225,35 +1225,13 @@ test muxvoice-a-rejoin-watches-nobody \
     } -result {{{bob 0 0 muxvoice}} {{lk2 {TS-b TSA-b} 0}} {0 0}}
 
 
-# -- MLS frame keys (mls-1 §12, since 1.3.0-rc1) ------------------------------------
+# -- frame E2EE stubs ----------------------------------------------------------------
 #
-# The seams: the voice channel's group (mls VoiceGroup, SendFrameKey,
-# channel_leave, Usable) recorded in ::vk(sent) and answered ready; the
-# frame E2EE (tacky::media::e2ee open/set_key/use_key) recorded in
-# ::vk(e2ee); FrameCapable yes.
+# The frame E2EE (tacky::media::e2ee open/set_key/use_key) recorded in
+# ::vk(e2ee); FrameCapable yes while ::vk(ready) exists. vk_setup is the
+# pairwise section's pk_setup (MLS is not in 1.3).
 
-proc vk_setup {} {
-    set ::vk(sent) {}
-    set ::vk(e2ee) {}
-    set ::vk(left) {}
-    set ::vk(ready) 1
-    set ::E2EE mls
-    on join {apply {{iq p} {
-        ok [j join -ns $::NS -url $::URL -token JWT-V -identity $::ME \
-            -expires 2026-11-22T10:10:00Z -e2ee mls]
-    }}}
-}
-tacky::type::method tacky_mls Usable {} { expr {[info exists ::vk(ready)] ? 1 : ![catch {$client omemo handle} h] && $h ne ""} }
-tacky::type::method tacky_mls VoiceGroup {c command} {
-    if {![info exists ::vk(ready)]} { after 0 [list {*}$command 0]; return }
-    after 0 [list {*}$command $::vk(ready)]
-}
-tacky::type::method tacky_mls VoiceRefusal {c} { expr {[info exists ::vk(refusal)] ? $::vk(refusal) : ""} }
-tacky::type::method tacky_mls SendFrameKey {c identity index key} {
-    if {[info exists ::vk(down)]} { error "the voice channel's group is not ready" }
-    lappend ::vk(sent) [list $c $identity $index [string length $key]]
-}
-tacky::type::method tacky_mls channel_leave {args} { lappend ::vk(left) [dict get $args -jid]; return "" }
+proc vk_setup {} { pk_setup }
 tacky::type::method tacky_muxvoice FrameCapable {} { expr {[info exists ::vk(ready)]} }
 namespace eval ::tacky::media::e2ee {}
 foreach v {set_key use_key} {
@@ -1272,107 +1250,12 @@ catch {package provide tacky::media::e2ee 9.9}
 
 proc vk_cleanup {} { unset -nocomplain ::vk }
 
-test muxvoice-an-mls-channel-sends-key-0-before-publishing {a channel whose voice#e2ee is mls: the voice channel's group first, then <join/>, then at the JoinResponse our cryptor open and key 0 set, taken and sent in the group under our occupant id} \
-    {*}$vc_env -body {
-        vk_setup
-        joined
-        set r [list [nasked join] $::vk(sent) [lsearch -all -inline -index 0 $::vk(e2ee) use_key] \
-            [dict get [c mls voice_keys -jid $VC] state] [dict get [c mls voice_keys -jid $VC] index]]
-        vk_cleanup
-        set r
-    } -result [list 1 [list [list $VC $ME 0 32]] [list [list use_key $ME 0]] partial 0]
-
-test muxvoice-a-removed-leaf-rotates-and-an-added-one-gets-the-key-again {mls-1 §12.2: a commit that removes a leaf makes a new key at index + 1 (set, sent, taken after the others got it); one that adds a leaf sends the current key again, no new one} \
-    {*}$vc_env -body {
-        vk_setup
-        joined
-        c muxvoice OnGroupChange $VC 1 0
-        set afterAdd [lmap e $::vk(sent) { lindex $e 2 }]
-        c muxvoice OnGroupChange $VC 0 1
-        after 1100 {set ::vk(t) 1}
-        vwait ::vk(t)
-        set r [list $afterAdd [lmap e $::vk(sent) { lindex $e 2 }] [dict get [c mls voice_keys -jid $VC] index] \
-            [llength [lsearch -all -index 0 $::vk(e2ee) set_key]]]
-        vk_cleanup
-        set r
-    } -result {{0 0} {0 0 1} 1 2}
-
-test muxvoice-a-member-without-a-key-is-missing-and-one-with-it-is-set {a member's key (from mlschannel.tcl, its sender checked) is set on our cryptor for its occupant id; a member with none is named missing (nothing of theirs plays: the cryptor has no key); a key for a call we are not in is dropped} \
-    {*}$vc_env -body {
-        vk_setup
-        joined
-        set before [dict get [c mls voice_keys -jid $VC] missing]
-        c muxvoice OnFrameKey $VC occ-bob 0 [string repeat k 32]
-        c muxvoice OnFrameKey $VC2 occ-bob 0 [string repeat k 32]
-        set r [list $before [dict get [c mls voice_keys -jid $VC] missing] [dict get [c mls voice_keys -jid $VC] state] \
-            [expr {[list set_key occ-bob 0] in $::vk(e2ee)}]]
-        vk_cleanup
-        set r
-    } -result {occ-bob {} ready 1}
-
-test muxvoice-a-key-come-between-the-group-and-the-join-answer-is-kept \
-    {interop #57 ("Waiting for keys"): a member's frame key sent in the group as our device joined it (their resend on our leaf's add) arrives before our <join/> is answered; it is kept for the call and set at the JoinResponse, so they are not missing (it was dropped as a key for a call we are not in, and nobody sent it again)} \
-    {*}$vc_env -body {
-        vk_setup
-        on join {apply {{iq p} {
-            c muxvoice OnFrameKey $::VC occ-bob 0 [string repeat k 32]
-            ok [j join -ns $::NS -url $::URL -token JWT-V -identity $::ME \
-                -expires 2026-11-22T10:10:00Z -e2ee mls]
-        }}}
-        joined
-        set k [c mls voice_keys -jid $VC]
-        set r [list [dict get $k missing] [dict get $k state] [expr {[list set_key occ-bob 0] in $::vk(e2ee)}]]
-        vk_cleanup
-        set r
-    } -result {{} ready 1}
-
-test muxvoice-a-device-that-cannot-encrypt-never-joins-an-mls-channel {without MLS ready (or a frame hook) an MLS voice channel is refused no-e2ee, nothing joined; a group that does not become ready refuses it too} \
-    {*}$vc_env -body {
-        vk_setup
-        set ::vk(ready) 0
-        c groupcall join -jid $VC
-        pump
-        after 50 {set ::vk(t) 1}
-        vwait ::vk(t)
-        pump
-        set r [list [dict get [lindex [emitted <Warning>] 0] -code] [nasked join] [llength $::vc::ws::Conns]]
-        vk_cleanup
-        set r
-    } -result {no-e2ee 0 0}
-
-test muxvoice-a-join-the-service-refused-says-its-words {the voice channel's group not ready because the service refused our join of it (its rate): a <Warning> with code e2ee-refused and the service's words as reason, not no-e2ee; nothing joined} \
-    {*}$vc_env -body {
-        vk_setup
-        set ::vk(ready) 0
-        set ::vk(refusal) "Too many joins; try again in a minute"
-        c groupcall join -jid $VC
-        pump
-        after 50 {set ::vk(t) 1}
-        vwait ::vk(t)
-        pump
-        set w [lindex [emitted <Warning>] 0]
-        set r [list [dict get $w -code] [dict get $w -reason] [nasked join] [llength $::vc::ws::Conns]]
-        vk_cleanup
-        set r
-    } -result {e2ee-refused {Too many joins; try again in a minute} 0 0}
-
-test muxvoice-leaving-an-mls-channel-self-removes-last {leaving an MLS voice call: LiveKit and <leave/> first, then out of the voice channel's group} \
-    {*}$vc_env -body {
-        vk_setup
-        joined
-        c groupcall leave -jid $VC
-        pump
-        set r [list [nasked leave] $::vk(left)]
-        vk_cleanup
-        set r
-    } -result [list 1 [list $VC]]
-
 # -- pairwise frame keys (mux-voice-0 §9.1, since 1.3.0-rc7) -------------------------
 #
 # The component's side faked: the info form says pairwise, <join/> echoes
 # it and keeps our public key (::pk(mine)), the items carry each
 # participant's <key pub/> (bob's and carol's key pairs made here), <keys/>
-# is answered and recorded. The frame E2EE stubs are the MLS section's.
+# is answered and recorded. The frame E2EE stubs are the section's above.
 
 proc pk_item {occ nick pub} {
     j item -id $occ {
@@ -1409,6 +1292,20 @@ proc pk_setup {} {
     }}}
     on keys {apply {{iq p} { ok }}}
 }
+
+test muxvoice-a-device-that-cannot-encrypt-never-joins-an-encrypted-channel {without a frame hook a pairwise voice channel is refused no-e2ee, nothing joined} \
+    {*}$vc_env -body {
+        vk_setup
+        unset ::vk(ready)
+        c groupcall join -jid $VC
+        pump
+        after 50 {set ::vk(t) 1}
+        vwait ::vk(t)
+        pump
+        set r [list [dict get [lindex [emitted <Warning>] 0] -code] [nasked join] [llength $::vc::ws::Conns]]
+        vk_cleanup
+        set r
+    } -result {no-e2ee 0 0}
 
 # The <key/>s sealed to OCC in every <keys/> we sent: {index key} each, opened
 # with OCC's private key.
@@ -1669,7 +1566,7 @@ foreach {xcase xverb xscript} {
     attach-fails attach { error "setFrameTransform: receiver transform refused" }
     control-both-work bind { lappend ::e2ee_bound $args }
 } {
-    test muxvoice-an-encrypted-call-whose-transform-fails-publishes-nothing-$xcase "($xcase) in an mls voice channel, our frame transform refused on the publisher or the subscriber fails the call no-e2ee: no track added to the SFU session, no offer sent" \
+    test muxvoice-an-encrypted-call-whose-transform-fails-publishes-nothing-$xcase "($xcase) in a pairwise voice channel, our frame transform refused on the publisher or the subscriber fails the call no-e2ee: no track added to the SFU session, no offer sent" \
         {*}$vc_env -body [string map [list @VERB@ $xverb @SCRIPT@ [list $xscript]] {
             vk_setup
             set ::e2ee_bound {}
@@ -1693,7 +1590,7 @@ foreach {xcase xverb xscript} {
 }
 
 test muxvoice-an-encrypted-calls-pcs-say-so \
-    {both pcs of a call in an mls voice channel are created -e2ee 1, for the host or the page to fail one with no frame hook} \
+    {both pcs of a call in a pairwise voice channel are created -e2ee 1, for the host or the page to fail one with no frame hook} \
     {*}$vc_env -body {
         vk_setup
         try {
@@ -1712,24 +1609,6 @@ test muxvoice-a-clear-calls-pcs-say-not-encrypted \
         pump
         lmap c [mockmedia::calls CreatePeer] { dict get [lrange $c 1 end] -e2ee }
     } -result {0 0}
-
-# A leaf removed (NewKey index+1 pending USE_DELAY_MS) and, within
-# that second, one added: the newcomer must get the key we are about to
-# use (key_last), not only the one we use now, which we drop a second later.
-test muxvoice-a-leaf-added-while-a-rotation-is-pending-gets-the-new-key \
-    {removal (new key 1 sent, taken in 1 s), then an add before it is taken: the key sent for the add is 1} \
-    {*}$vc_env -body {
-        vk_setup
-        joined
-        c muxvoice OnGroupChange $VC 0 1
-        c muxvoice OnGroupChange $VC 1 0
-        set r [lmap e $::vk(sent) { lindex $e 2 }]
-        after 1100 {set ::vk(t) 1}
-        vwait ::vk(t)
-        lappend r [dict get [c mls voice_keys -jid $VC] index]
-        vk_cleanup
-        set r
-    } -result {0 1 1 1}
 
 # A pairwise rotation while the XMPP stream is down: no <keys/> can
 # go, yet sent_to is marked; once the stream is back (PairwiseSync, as
@@ -1756,23 +1635,6 @@ test muxvoice-a-pairwise-key-made-while-the-stream-is-down-is-sent-once-it-is-up
         list $before $down $up
     } -result {0 0 {0 1}}
 
-# A rotation while the voice channel's group is not ready (rejoining
-# after a reconnect): the key is sent once the group is.
-test muxvoice-a-key-the-group-could-not-take-is-sent-once-it-is-ready \
-    {NewKey 1 while SendFrameKey fails (the group not ready): nothing sent then; the group ready again (VoiceGroup's answer), key 1 goes out once} \
-    {*}$vc_env -body {
-        vk_setup
-        joined
-        set ::vk(down) 1
-        c muxvoice OnGroupChange $VC 0 1
-        set r [list [lmap e $::vk(sent) { lindex $e 2 }]]
-        unset ::vk(down)
-        pump
-        lappend r [lmap e $::vk(sent) { lindex $e 2 }]
-        vk_cleanup
-        set r
-    } -result {0 {0 1}}
-
 # A rotation's delayed use outliving a full rejoin (the SFU's RECONNECT
 # within USE_DELAY_MS): the new session's key 0 stays in use.
 test muxvoice-a-rotation-timer-outliving-a-rejoin-changes-nothing \
@@ -1784,10 +1646,10 @@ test muxvoice-a-rotation-timer-outliving-a-rejoin-changes-nothing \
         ::vc::sfu [dict create type Leave action RECONNECT]
         pump
         ::vc::sfu [dict create type Joined sid PA-me identity $ME ice_servers {} participants {}]
-        set r [list [dict get [c mls voice_keys -jid $VC] index]]
+        set r [list [dict get [c muxvoice VoiceKeys $VC] index]]
         after 1100 {set ::vk(t) 1}
         vwait ::vk(t)
-        lappend r [dict get [c mls voice_keys -jid $VC] index]
+        lappend r [dict get [c muxvoice VoiceKeys $VC] index]
         vk_cleanup
         set r
     } -result {0 0}
@@ -1829,23 +1691,10 @@ test muxvoice-a-channel-seen-encrypted-is-pinned-and-a-clear-join-is-refused \
             [c groupcall in_call -jid $VC] [c muxvoice PinOf $VC] [llength [emitted <Left>]]
     } -result [list pairwise pairwise $ROOM {{e2ee-downgrade pairwise}} 0 0 0 pairwise 1]
 
-test muxvoice-an-mls-channel-turned-pairwise-is-a-downgrade-too \
-    {a channel pinned mls whose disco#info now says pairwise is refused e2ee-downgrade (weaker, not only clear), its words saying both modes} \
-    {*}$vc_env -body {
-        c muxvoice Pin $VC mls
-        pk_setup
-        c groupcall join -jid $VC
-        pump
-        set w [lindex [emitted <Warning>] 0]
-        set r [list [warn_codes] [nasked join] [string match "*mls before, pairwise now*" [dict get $w -reason]]]
-        vk_cleanup
-        set r
-    } -result {{{e2ee-downgrade mls}} 0 1}
-
 test muxvoice-a-downgrade-the-user-confirms-joins-and-pins-the-weaker-mode \
-    {groupcall join -allow_downgrade 1 on a channel pinned mls that now says none: joined in the clear as the user chose, and the pin dropped (store row gone); a later plain join is not refused} \
+    {groupcall join -allow_downgrade 1 on a channel pinned pairwise that now says none: joined in the clear as the user chose, and the pin dropped (store row gone); a later plain join is not refused} \
     {*}$vc_env -body {
-        c muxvoice Pin $VC mls
+        c muxvoice Pin $VC pairwise
         set before [dict get [pin_row $VC] mode]
         c groupcall join -jid $VC -allow_downgrade 1
         pump
@@ -1857,32 +1706,24 @@ test muxvoice-a-downgrade-the-user-confirms-joins-and-pins-the-weaker-mode \
         c groupcall join -jid $VC
         pump
         lappend r [warn_codes] [nasked join]
-    } -result {mls {} 1 1 none {} {} 2}
+    } -result {pairwise {} 1 1 none {} {} 2}
 
-test muxvoice-a-confirmed-downgrade-to-pairwise-pins-pairwise \
-    {-allow_downgrade 1 on a channel pinned mls that now says pairwise: joined pairwise, the pin now pairwise} \
+test muxvoice-a-beta-mls-pin-reads-as-pairwise \
+    {a 1.3 beta's stored pin `mls` (MLS is not in 1.3) is pairwise from the next start, written back so; a pairwise join is not refused, a clear one is a downgrade} \
     {*}$vc_env -body {
-        c muxvoice Pin $VC mls
+        [c store] commit [list [::tacky::core::storage::op_module_put_text [c account_id] muxvoice pin:$VC \
+            [dict create mode mls room $ROOM]]]
+        set mv [tacky_muxvoice %AUTO% -client c]
+        set r [list [$mv PinOf $VC] [dict get [pin_row $VC] mode]]
+        $mv destroy
+        c muxvoice Pin $VC pairwise
         pk_setup
-        c groupcall join -jid $VC -allow_downgrade 1
+        c groupcall join -jid $VC
         pump
-        set r [list [warn_codes] [nasked join] [c muxvoice PinOf $VC] [dict get [pin_row $VC] mode]]
+        lappend r [warn_codes] [nasked join]
         vk_cleanup
         set r
-    } -result {{} 1 pairwise pairwise}
-
-test muxvoice-a-stronger-mode-seen-later-is-the-pin \
-    {a channel pinned pairwise joined as mls: the pin is mls from then on; a plain Pin to a weaker mode changes nothing} \
-    {*}$vc_env -body {
-        c muxvoice Pin $VC pairwise
-        vk_setup
-        joined
-        set r [list [warn_codes] [c muxvoice PinOf $VC] [dict get [pin_row $VC] mode]]
-        c muxvoice Pin $VC pairwise
-        lappend r [c muxvoice PinOf $VC]
-        vk_cleanup
-        set r
-    } -result {{} mls mls mls}
+    } -result {pairwise pairwise {} 1}
 
 test muxvoice-a-clear-channel-is-never-pinned \
     {a join of a channel that says none (never seen encrypted) pins nothing and is not refused} \
@@ -1894,7 +1735,7 @@ test muxvoice-a-clear-channel-is-never-pinned \
 test muxvoice-the-pin-goes-with-the-channel-and-the-room \
     {a removed channel's pin goes (another channel's stays); leaving the room drops its channels' pins; a room destroyed too} \
     {*}$vc_env -body {
-        c muxvoice Pin $VC mls
+        c muxvoice Pin $VC pairwise
         c muxvoice Pin $VC2 pairwise
         c bus publish mux:<ChannelsChanged> -room $ROOM -changed {} -removed [list $VC]
         pump
@@ -1902,7 +1743,7 @@ test muxvoice-the-pin-goes-with-the-channel-and-the-room \
         c bus publish mux:<Left> -acc user@test.example.com -room $ROOM
         pump
         lappend r [c muxvoice PinOf $VC2] [pin_row $VC2]
-        c muxvoice Pin $VC mls
+        c muxvoice Pin $VC pairwise
         c bus publish mux:<RoomChanged> -room $ROOM -gone 1
         pump
         lappend r [c muxvoice PinOf $VC]
@@ -1910,7 +1751,7 @@ test muxvoice-the-pin-goes-with-the-channel-and-the-room \
 
 # -- a track added mid-call whose encryption is refused (since 1.3.0-rc7) -----------
 #
-# The camera, the screen or its sound added to an mls call under way, their
+# The camera, the screen or its sound added to an encrypted call under way, their
 # send-side bind refused: that track alone stays out, the call goes on.
 proc vt_bind_fails {track} {
     stub_e2ee_verb bind [string map [list @T@ $track] {
@@ -1923,7 +1764,7 @@ proc vt_warns {} {
 }
 
 test muxvoice-a-camera-whose-encryption-is-refused-mid-call-stays-off \
-    {set_video -on 1 in an mls call joined without video, the camera's bind refused: <Warning> e2ee-track camera, no <Left>, no offer, nothing announced, its line taken off, camera off, still in the call} \
+    {set_video -on 1 in a pairwise call joined without video, the camera's bind refused: <Warning> e2ee-track camera, no <Left>, no offer, nothing announced, its line taken off, camera off, still in the call} \
     {*}$vc_env -body {
         mockmedia::capabilities [dict replace $mockmedia::DEFAULT_CAPS renegotiate 1]
         ::tacky::media open mock
@@ -1948,7 +1789,7 @@ test muxvoice-a-camera-whose-encryption-is-refused-mid-call-stays-off \
     } -result {{{e2ee-track camera}} 0 0 0 video 0 1}
 
 test muxvoice-a-screen-whose-encryption-is-refused-mid-call-is-not-shared \
-    {set_screen_share -enabled 1 in an mls call, the screen's bind refused: <Warning> e2ee-track screen, <ScreenShare> off for us, no offer, nothing announced, its line taken off, the call goes on} \
+    {set_screen_share -enabled 1 in a pairwise call, the screen's bind refused: <Warning> e2ee-track screen, <ScreenShare> off for us, no offer, nothing announced, its line taken off, the call goes on} \
     {*}$vc_env -body {
         mockmedia::capabilities [dict replace $mockmedia::DEFAULT_CAPS renegotiate 1]
         ::tacky::media open mock

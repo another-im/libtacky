@@ -17,7 +17,7 @@ Version 1.3.0-rc7. Licence GPL-3.0-or-later.
 - `dist/tackyd`: runs a Tcl program with no Tcl installed.
 - Native crates with C ABIs: tacky-core, tacky-crypto, tacky-keyring,
   tacky-omemo, tacky-olm, tacky-otr, tacky-mtproto, tacky-livekit,
-  tacky-mls, tacky-media.
+  tacky-media.
 
 The API is described once, in `schema/tacky.schema.json`: 78 modules, 699
 methods, 238 events, 220 types. **[HANDBOOK.md](HANDBOOK.md)** documents all
@@ -37,8 +37,7 @@ of it, with the Tcl reference and the guides under `docs/`. The handbook
 - OMEMO 0.3 and OMEMO 2 under one identity
 - OMEMO automatic trust management (XEP-0450)
 - OTR v3 secret chats with SMP, announced to the contact's devices
-- Telegram secret chats through a gateway, and MTProto secret chats
-  directly between two XMPP devices (experimental)
+- Telegram secret chats through a gateway
 - Matrix end-to-end encryption (Olm, Megolm, SAS verification) through a
   gateway
 - Group chats (MUC), bookmarks, archive (MAM) with catch-up
@@ -46,8 +45,8 @@ of it, with the Tcl reference and the guides under `docs/`. The handbook
 - Replies, reactions, corrections, retractions, mentions
 - Polls (Fluux's `urn:fluux:poll:0`), stickers, silent and scheduled
   messages
-- Publish-subscribe on any service, microblogging, stories
-- WebXDC apps, online meetings, payment requests (work in progress)
+- Publish-subscribe on any service, microblogging
+- WebXDC apps, online meetings
 - HTTP upload and Jingle file transfer, encrypted
 - Audio and video calls, group calls (Muji)
 - XEP-0114 components for gateways and bots
@@ -267,10 +266,11 @@ make all test REQUIRE=1     # the gate: a missing prerequisite fails
 Build options: each end-to-end protocol is a switch. `WITH_OMEMO`,
 `WITH_OLM`, `WITH_OTR`, `WITH_MTPROTO`, `WITH_LIVEKIT` (the LiveKit client
 for calls on a LiveKit SFU: MatrixRTC, MUX voice channels),
-`WITH_MATRIXRTC` (follows `WITH_OLM` and `WITH_LIVEKIT`) and
-`WITH_OPENPGP` and `WITH_MLS` (MLS for MUX channels and rooms, since
-1.3.0-rc1 in every build) default to 1. `make config`
-prints what a build carries.
+and `WITH_MATRIXRTC` (follows `WITH_OLM` and `WITH_LIVEKIT`) default to 1.
+`make config` prints what a build carries. MLS (mls/0, mls/1), MIX
+(XEP-0369 with 0403..0408), OpenPGP (XEP-0373/0374) and Delta Chat
+(mail/0) are not in 1.3.0: they are parked for 1.4 (the tag
+`park/mls-1.4`).
 
 | target | what it does |
 |---|---|

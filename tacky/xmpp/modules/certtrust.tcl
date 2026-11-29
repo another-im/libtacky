@@ -6,8 +6,8 @@
 #                        its HTTPS transfers
 #   the installation     the installation's store beside tls_ca_file, app
 #                        state `certificate` (setting.tcl): the process-wide
-#                        requests -- `http request` (the SSO broker), the
-#                        directory lookup -- which belong to no account
+#                        requests -- `http request` (the SSO broker) --
+#                        which belong to no account
 #   a registration       held by tacky_register per domain until the account
 #                        `account add` makes for it exists, and then copied
 #                        into that account's store (register.tcl)
@@ -226,7 +226,7 @@ proc ::tacky_cert::judge {records source report args} {
 }
 
 # The key a report is asked about once by: the session's retries (or a
-# directory lookup per keystroke) would otherwise ask every few seconds.
+# request of no account per keystroke) would otherwise ask every few seconds.
 proc ::tacky_cert::key {source report} {
     return [list $source [string tolower [dict get $report host]] \
         [dict get $report sha256] [dict get $report reason]]

@@ -27,10 +27,9 @@
  * hyphens) with no file of that name beside it runs the image's
  * //zipfs:/libtacky/lib/programs/NAME.tcl (tacky/programs/NAME.tcl in the
  * checkout) with the rest as its $argv, when there is one: `tackyd
- * directory run ...` is the people directory (tacky/xmpp/directory) and
- * `tackyd stickers publish ...` publishes a public sticker pack
+ * stickers publish ...` publishes a public sticker pack
  * (tacky/programs/stickers.tcl). A file of that name wins, so a script
- * called `directory` or `stickers` is still run.
+ * called `stickers` is still run.
  */
 #include <stdio.h>
 #include <string.h>

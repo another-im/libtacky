@@ -28,10 +28,7 @@ unset MAKEFLAGS MFLAGS MAKELEVEL REQUIRE WASM_TARGET_DIR WASM_PROFILE WASM_OUT W
 SQLCIPHER_VER=$(sed -n 's/^SQLCIPHER_VER *:= *//p' deps.mk)
 
 # make's database, for a rule's prerequisites, without building anything.
-# WITH_MLS=0 unless a case names it (MLS is on by default since
-# 1.3.0-rc1): the cases' archive lists were written without it, and a
-# make environment may carry either value.
-database() { $MAKE -f Makefile -pq __no_such_goal__ WITH_MLS=0 "$@" 2>/dev/null; }
+database() { $MAKE -f Makefile -pq __no_such_goal__ "$@" 2>/dev/null; }
 
 test_a_tcl_tarball_that_fails_its_checksum_is_not_kept() {
     d=$tmp/tcl-deps; mkdir -p "$d"
@@ -418,42 +415,33 @@ test_livekit_is_on_with_its_crate_and_matrixrtc_off_on_its_own() {
     return 0
 }
 
-test_mls_is_off_by_default_and_on_when_asked() {
-    out=$(env -u MAKEFLAGS -u WITH_MLS $MAKE -s -f deps.mk config 2>&1) || { echo "config failed: $out"; return 1; }
-    case $out in *'mls             off'*) ;; *) echo "mls is not off by default: $out"; return 1 ;; esac
-    out=$($MAKE -s -f deps.mk WITH_MLS=1 config 2>&1) || { echo "config failed: $out"; return 1; }
-    case $out in *'mls             on '*) ;; *) echo "WITH_MLS=1: $out"; return 1 ;; esac
-    db=$(env -u MAKEFLAGS -u WITH_MLS $MAKE -f Makefile -pq __no_such_goal__ 2>/dev/null)
-    libs=$(printf '%s\n' "$db" | sed -n 's/^TACKY_STATIC_LIBS := //p')
-    case $libs in *mls*) echo "MLS is merged by default: $libs"; return 1 ;; esac
-    db=$(env -u MAKEFLAGS $MAKE -f Makefile -pq __no_such_goal__ WITH_MLS=1 2>/dev/null)
-    libs=$(printf '%s\n' "$db" | sed -n 's/^TACKY_STATIC_LIBS := //p')
-    case $libs in *libtackymls.a*libtacky_mls.a*) ;; *) echo "WITH_MLS=1 does not merge MLS: $libs"; return 1 ;; esac
-    flags=$(printf '%s\n' "$db" | sed -n 's/^PROTO_EMBED_CFLAGS := //p')
-    case " $flags " in *' -DTACKY_WITH_MLS '*) ;; *) echo "the shim's flags with MLS: $flags"; return 1 ;; esac
-    floor=$(printf '%s\n' "$db" | sed -n 's/^floor: //p')
-    case "$floor " in *' mls '*) ;; *) echo "floor does not build MLS's binding with WITH_MLS=1: $floor"; return 1 ;; esac
+# MLS is not in 1.3 (parked for 1.4, tag park/mls-1.4): WITH_MLS=0 is still
+# accepted, WITH_MLS=1 stops the build, and no build file names the crate.
+test_mls_is_parked() {
+    out=$($MAKE -s -f deps.mk WITH_MLS=0 config 2>&1) || { echo "WITH_MLS=0 refused: $out"; return 1; }
+    case $out in *mls*) echo "config still lists mls: $out"; return 1 ;; esac
+    if out=$($MAKE -s -f deps.mk WITH_MLS=1 config 2>&1); then echo "WITH_MLS=1 accepted: $out"; return 1; fi
+    case $out in *park/mls-1.4*) ;; *) echo "WITH_MLS=1 fails without saying why: $out"; return 1 ;; esac
+    for f in Makefile deps.mk protocols.mk platforms/ios.mk platforms/windows.mk platforms/wasm.mk platforms/android.mk; do
+        ! grep -q 'tacky-mls\|libtackymls' "$f" || { echo "$f still names MLS's crate or binding"; return 1; }
+    done
     return 0
 }
 
-# iOS, Windows and the browser carry MLS too (since 1.3.0-rc1): each
-# platform file has the crate's cargo rule and hands its archive on, and
-# the Makefile has the binding's cross rules.
-test_mls_builds_on_every_platform() {
-    for f in platforms/ios.mk platforms/windows.mk platforms/wasm.mk platforms/android.mk; do
-        grep -q 'tacky-mls' "$f" || { echo "$f has no tacky-mls rule"; return 1; }
+# OpenPGP is not in 1.3 either (parked for 1.4, tag park/mls-1.4):
+# WITH_OPENPGP=0 is still accepted, WITH_OPENPGP=1 stops the build, and no
+# build file passes tacky-crypto a feature or the shim an OpenPGP flag.
+test_openpgp_is_parked() {
+    out=$($MAKE -s -f deps.mk WITH_OPENPGP=0 config 2>&1) || { echo "WITH_OPENPGP=0 refused: $out"; return 1; }
+    case $out in *openpgp*) echo "config still lists openpgp: $out"; return 1 ;; esac
+    if out=$($MAKE -s -f deps.mk WITH_OPENPGP=1 config 2>&1); then echo "WITH_OPENPGP=1 accepted: $out"; return 1; fi
+    case $out in *park/mls-1.4*) ;; *) echo "WITH_OPENPGP=1 fails without saying why: $out"; return 1 ;; esac
+    for f in Makefile deps.mk protocols.mk release.mk platforms/ios.mk platforms/windows.mk platforms/wasm.mk platforms/android.mk; do
+        ! grep -q 'TACKY_CRYPTO_FEATURES\|TACKY_WITHOUT_OPENPGP\|PROTOCOLS_REPORTED' "$f" || {
+            echo "$f still builds OpenPGP's switch"; return 1; }
     done
-    grep -q 'IOS_MLS_A=' platforms/ios.mk || { echo "ios.mk does not hand on IOS_MLS_A"; return 1; }
-    grep -q 'WIN_MLS_A=' platforms/windows.mk || { echo "windows.mk does not hand on WIN_MLS_A"; return 1; }
-    db=$(database WITH_MLS=1)
-    for v in 'IOS_MLS_A' 'WIN_MLS_A' 'ANDROID_MLS_A'; do
-        printf '%s\n' "$db" | grep -q "^$v " || { echo "the Makefile has no $v"; return 1; }
-    done
-    # The binding's rules: native static, Android, iOS and Windows.
-    n=$(printf '%s\n' "$db" | grep -c '/libtackymls\.a:')
-    [ "$n" -ge 4 ] || { echo "the binding has $n archive rules, not native, Android, iOS and Windows"; return 1; }
-    grep -q "WASM_PROTOCOLS := .*mls" platforms/wasm.mk || { echo "wasm.mk leaves mls out"; return 1; }
-    grep -q "features = \[\"js\"\]" tacky-mls/Cargo.toml || { echo "tacky-mls takes no js feature on wasm32"; return 1; }
+    ! grep -q '^pgp\|"openpgp"\|^name = "pgp"' tacky-crypto/Cargo.toml tacky-crypto/Cargo.lock || {
+        echo "tacky-crypto still carries rPGP"; return 1; }
     return 0
 }
 

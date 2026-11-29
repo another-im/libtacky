@@ -529,7 +529,7 @@ proc vis_settle {missing} {
     list $configured $v4models
 }
 
-test vcard4-visibility-basic-opens-picture-and-nick {set_visibility basic configures the avatar's, the cover's and the nick's nodes that exist to open, skips a missing one, publishes the vCard4 item at presence, answers, and is kept} \
+test vcard4-visibility-basic-opens-picture-and-nick {set_visibility basic configures the avatar's and the nick's nodes that exist to open, skips a missing one, publishes the vCard4 item at presence, answers, and is kept} \
     {*}$v4_common \
     -body {
         v4_own_up {} [::tacky::vcardmap::apply4 "" {fn Ana}]
@@ -538,7 +538,7 @@ test vcard4-visibility-basic-opens-picture-and-nick {set_visibility basic config
         c vcard set_visibility -level basic -command {apply {{r} { set ::vis_got $r }}}
         lassign [vis_settle urn:xmpp:avatar:data] configured v4models
         list $before $configured $v4models $::vis_got [c vcard visibility]
-    } -result {contacts {urn:xmpp:avatar:metadata open http://jabber.org/protocol/nick open https://ns.another.im/cover/0#data open https://ns.another.im/cover/0#metadata open} presence {} basic}
+    } -result {contacts {urn:xmpp:avatar:metadata open http://jabber.org/protocol/nick open} presence {} basic}
 
 test vcard4-visibility-publishes-carry-the-model {once chosen, an avatar and a nick publish carry the level's access model; contacts gives presence, public open on the vCard4 item too} \
     {*}$v4_common \
@@ -560,7 +560,7 @@ test vcard4-visibility-publishes-carry-the-model {once chosen, an avatar and a n
         c vcard set_visibility -level public
         lassign [vis_settle {}] configured2 v4models2
         list $configured $v4models $models $configured2 $v4models2 [c vcard visibility]
-    } -result {{urn:xmpp:avatar:data presence urn:xmpp:avatar:metadata presence http://jabber.org/protocol/nick presence https://ns.another.im/cover/0#data presence https://ns.another.im/cover/0#metadata presence} presence {http://jabber.org/protocol/nick presence urn:xmpp:avatar:data presence} {urn:xmpp:avatar:data open urn:xmpp:avatar:metadata open http://jabber.org/protocol/nick open https://ns.another.im/cover/0#data open https://ns.another.im/cover/0#metadata open} open public}
+    } -result {{urn:xmpp:avatar:data presence urn:xmpp:avatar:metadata presence http://jabber.org/protocol/nick presence} presence {http://jabber.org/protocol/nick presence urn:xmpp:avatar:data presence} {urn:xmpp:avatar:data open urn:xmpp:avatar:metadata open http://jabber.org/protocol/nick open} open public}
 
 test vcard4-visibility-refuses-a-bad-level {a level other than contacts, basic or public is refused before anything is sent} \
     {*}$v4_common \

@@ -365,56 +365,6 @@ proc mute_contact {jid} {
     $::_client roster StoreItem [j item -jid $jid -name $jid -subscription both]
 }
 
-test push-mute-a-workspace-set-to-off-mutes-its-chats-by-push \
-    {a chat with no setting of its own in a workspace set to Off goes on apushMuted; one with its own setting does not; a room with no setting in an Off workspace leaves the mentions list for the muted one; a workspace on All loosens nothing} \
-    {*}$mute_common -body {
-        mute_contact alice@example.com
-        mute_contact bob@example.com
-        mute_contact carol@example.com
-        $::_client notify set -chat bob@example.com -muted 0
-        $::_client bookmarks item -jid quiet@conf.example.com -nick me
-        tacky tags set -name Quiet -filter {chats {alice@example.com bob@example.com quiet@conf.example.com} notify none color teal}
-        tacky tags set -name Loud -filter {chats {carol@example.com} notify all color teal}
-        $::_client conn clear
-        apush_target tok
-        lassign [lindex [mute_enables] end] node fields
-        list [lsort [mute_field $fields apushMuted]] [mute_field $fields apushMentionsOnly]
-    } -result {{alice@example.com quiet@conf.example.com} -}
-
-test push-mute-workspaces-off-mutes-nothing-by-workspace \
-    {with the Workspaces switch off (since 1.3.0-rc7) no workspace's notification setting goes into the push lists} \
-    {*}$mute_common -body {
-        mute_contact alice@example.com
-        tacky tags set -name Quiet -filter {chats {alice@example.com} notify none color teal}
-        tacky workspaces enabled -on 0
-        $::_client conn clear
-        apush_target tok
-        lassign [lindex [mute_enables] end] node fields
-        list [mute_field $fields apushMuted] [mute_field $fields apushMentionsOnly]
-    } -result {- -}
-
-test push-mute-a-workspace-setting-changed-enables-the-target-again \
-    {a workspace's notification setting changed (here, or from another device) has the apush target enabled again with the new lists, once} \
-    {*}$mute_common -body {
-        mute_contact alice@example.com
-        set id [dict get [tacky tags set -name W -filter {chats {alice@example.com} color teal}] id]
-        apush_target tok
-        $::_client conn clear
-        tacky tags set -id $id -name W -filter {chats {alice@example.com} notify none color teal}
-        mute_await 1 "the Off setting"
-        mute_quiet
-        set first [mute_enables]
-        $::_client conn clear
-        tacky tags set -id $id -name W -filter {chats {alice@example.com} notify mentions color teal}
-        mute_quiet
-        set second [mute_enables]
-        $::_client conn clear
-        tacky tags set -id $id -name W -filter {chats {alice@example.com} color teal}
-        mute_await 1 "the setting gone"
-        lassign [lindex [mute_enables] end] node fields
-        list [llength $first] [mute_field [lindex $first 0 1] apushMuted] [llength $second] [mute_field $fields apushMuted]
-    } -result {1 alice@example.com 0 -}
-
 # libtacky#57 (since 1.3.0): a quiet chat goes to the server on its own
 # list, apushQuiet, a room with our nick there so a mention still rings.
 test push-mute-quiet-chats-go-on-apushQuiet \
@@ -474,28 +424,3 @@ proc mute_mux_room {room channels} {
         $::_client mux KeepChannel $c [list room $room kind text]
     }
 }
-
-test push-mute-a-workspace-of-one-mux-room-mutes-every-channel \
-    {a workspace that lists a MUX room's lobby alone and is set to Off mutes every channel of the room by push, not the lobby alone; on Mentions the channels stay on the mentions list, none muted; a workspace with another chat beside the lobby mutes the chats it lists only} \
-    {*}$mute_common -body {
-        mute_contact alice@example.com
-        $::_client message messagestore store [list [dict create chat_jid alice@example.com \
-            timestamp [clock microseconds] from_jid alice@example.com/x body hi server_id "" \
-            own_id "" raw_xml "" server_status ""]]
-        mute_mux_room desk@mux.example.com {ch1@mux.example.com ch2@mux.example.com}
-        set id [dict get [tacky tags set -name Desk -filter {chats {desk@mux.example.com} notify none color teal}] id]
-        $::_client conn clear
-        apush_target tok
-        lassign [lindex [mute_enables] end] node fields
-        set off [list [lsort [mute_field $fields apushMuted]] [mute_field $fields apushMentionsOnly]]
-        tacky tags set -id $id -name Desk -filter {chats {desk@mux.example.com} notify mentions color teal}
-        $::_client conn clear
-        apush_target tok
-        lassign [lindex [mute_enables] end] node fields
-        set mentions [list [mute_field $fields apushMuted] [lsort [mute_field $fields apushMentionsOnly]]]
-        tacky tags set -id $id -name Desk -filter {chats {desk@mux.example.com alice@example.com} notify none color teal}
-        $::_client conn clear
-        apush_target tok
-        lassign [lindex [mute_enables] end] node fields
-        list $off $mentions [lsort [mute_field $fields apushMuted]]
-    } -result {{{ch1@mux.example.com ch2@mux.example.com desk@mux.example.com} -} {- {{ch1@mux.example.com me} {ch2@mux.example.com me} {desk@mux.example.com me}}} {alice@example.com desk@mux.example.com}}

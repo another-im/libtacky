@@ -6663,8 +6663,6 @@ tacky::type tacky_omemo {
     #                     the text to its network and could not read it
     #                     encrypted, so OMEMO is impossible there, as in a
     #                     1:1 chat with a gateway's user
-    #   mix               a XEP-0369 channel (mix.tcl), where OMEMO is not
-    #                     offered (since 1.3.0)
     # The room's privacy is the muc module's (RoomReasons: from its
     # disco#info this connection, else from what it last said, so a message
     # written to a private room before the join is encrypted and waits for
@@ -6672,9 +6670,6 @@ tacky::type tacky_omemo {
     method RoomReasons {room} {
         if {[catch {$client muc RoomReasons $room} reasons]} { set reasons {unknown} }
         if {[$self IsGatewayRoom $room]} { lappend reasons gateway }
-        if {[$client has mix] && ![catch {$client mix IsChannel $room} c] && $c} {
-            lappend reasons mix
-        }
         return $reasons
     }
 
@@ -7857,7 +7852,7 @@ tacky::type tacky_omemo {
             dict lappend gone $d $p
         }
         # Devices of ours now on no list: told on the bus (omemo:<Wiped>),
-        # for what else they published to go too (mls: key packages).
+        # for what else they published to go too.
         set offAll {}
         dict for {d ps} $gone {
             set listed 0
@@ -8544,11 +8539,6 @@ tacky::type tacky_omemo {
                         "This channel is end-to-end encrypted ($room); OMEMO cannot be switched off"
                 }
                 return 1
-            }
-            # A XEP-0369 channel (mix.tcl): OMEMO is not offered there.
-            if {$v && "mix" in $reasons} {
-                return -code error -errorcode [list OMEMO ROOM_NOT_ELIGIBLE {*}$reasons] \
-                    "OMEMO is not offered in a MIX channel ($room)"
             }
             if {$v && "gateway" in $reasons} {
                 return -code error -errorcode [list OMEMO ROOM_NOT_ELIGIBLE {*}$reasons] \

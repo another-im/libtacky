@@ -22,7 +22,10 @@
 #   the bare JID names a conference   room         protocol muc, mux (the
 #                                                  #room or #channel form,
 #                                                  or a MUX service) or mix
-#                                                  (conference/mix)
+#                                                  (conference/mix: told
+#                                                  so a host does not try
+#                                                  a MUC join; MIX itself
+#                                                  is parked for 1.4)
 #   a localpart on a room service     room         exists 0: no such room
 #                                                  (yet)
 #   a localpart on a gateway          gateway      the gateway's JID and type
