@@ -1,5 +1,4 @@
-# Tests for the groups of a room with no bookmark (an MLS channel of a MUX
-# room, since 1.3.0; docs/protocol/folders-0.md section 3): bookmarks
+# Tests for the groups of a room with no bookmark (since 1.3.0; docs/protocol/folders-0.md section 3): bookmarks
 # set_groups keeps them in the account's private list (chatlist
 # setLooseGroups) instead of refusing, the room's row carries them as
 # `groups`, and the list goes to the account's private node
@@ -25,8 +24,7 @@ set fp_env [tacky_env -mock conn -account $acc -extra-setup {
     unset -nocomplain ::fp_events
 }]
 
-# A room listed with no bookmark: a message of it in the store (as an MLS
-# channel's, which no bookmark lists).
+# A room listed with no bookmark: a message of it in the store.
 proc fp_room {room} {
     $::_client message messagestore store [list [dict create chat_jid $room?join \
         timestamp [clock microseconds] from_jid $room/mira body hi server_id "" own_id "" \

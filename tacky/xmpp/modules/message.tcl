@@ -3577,7 +3577,6 @@ tacky::type tacky_message {
     method KnownRoom {bare} {
         if {[catch {$client muc IsKnown $bare} known] == 0 && $known} { return 1 }
         if {[$self MixChannel $bare]} { return 1 }
-        if {[$self MlsChannel $bare]} { return 1 }
         if {[catch {$client bookmarks Row $bare} bm] == 0 && $bm ne ""} { return 1 }
         if {[catch {$client muc Subscribed $bare} sub] == 0 && $sub} { return 1 }
         return 0
@@ -3807,36 +3806,12 @@ tacky::type tacky_message {
         # the account's own and asked afresh each time, so nothing here goes
         # stale.
         if {[catch {$messagestore hasOwn [jid norm $fromBare]} wrote] == 0 && $wrote} { return 0 }
-        # An MLS welcome (mls.tcl) for a room this account
-        # knows: the room's members need not be contacts, and the room's
-        # word says who may send one (mls takes it only from an account with
-        # an affiliation there that signed it). Nothing else may ride along.
-        if {[$self IsMlsWelcome $stanza]} { return 0 }
         # A MUX service's own headline (mux.tcl ServiceTraffic, since
         # 1.3.0-rc7): a room we just created, a channel we left, a room of
         # a service we are in a room of.
         if {[$client has mux] && [catch {$client mux ServiceTraffic $fromBare $stanza} st] == 0
                 && $st} { return 0 }
         return 1
-    }
-
-    # Whether $stanza is a bare MLS welcome (mls-0.md §3.4) for a room this
-    # account knows: <mls type='welcome' room='R'/> beside hints, ids, a
-    # delay and the server's archive marks only, which makes no row.
-    method IsMlsWelcome {stanza} {
-        if {![$client has mls] || [xsearch $stanza -get @type] ne "chat"} { return 0 }
-        set room ""
-        foreach child [dict get $stanza children] {
-            set ns [dict getdef $child ns ""]
-            if {$ns eq "https://ns.another.im/mls/0" && [dict get $child tag] eq "mls"} {
-                if {$room ne "" || [xsearch $child -get @type] ne "welcome"} { return 0 }
-                set room [xsearch $child -get @room]
-                continue
-            }
-            if {$ns ni {urn:xmpp:hints urn:xmpp:sid:0 urn:xmpp:delay urn:xmpp:mam:tmp}} { return 0 }
-        }
-        if {$room eq "" || [catch {jid norm $room} room]} { return 0 }
-        $self IsKnownRoom $room
     }
 
     # XEP-0085 in: a peer's <composing/>, <paused/>, <active/>, <inactive/>
@@ -6087,12 +6062,6 @@ tacky::type tacky_message {
     #                       (the <store/> hint, https://ns.another.im/push-hint/0);
     #            fallback_body T: the OMEMO fallback body in place of
     #                       FALLBACK_BODY (a sealed album's);
-    #            sealed_share 1: the message is one MLS seals at the write
-    #                       (MlsFiles): an aesgcm:// share goes
-    #                       as an OMEMO 2 envelope carries it (XEP-0447 with
-    #                       its XEP-0448 key, the thumbnail's bytes, the
-    #                       sfs fallback; no OOB, no SIMS), which the MLS
-    #                       envelope then holds whole.
     #
     # OMEMO fail-closed: the wire form encrypts or throws, never cleartext.
     # See security invariant #2 in tacky/xmpp/modules/omemo.tcl.
@@ -6143,14 +6112,6 @@ tacky::type tacky_message {
             lappend pointers {*}$attachNodes
         }
         set nobody [expr {[string is true -strict [dict getdef $more nobody 0]] && !$omemo}]
-        # A file MLS seals at the write (sealed_share): built in the clear
-        # here, its share in the form an OMEMO 2 envelope carries, the
-        # whole of it inside the MLS envelope on the wire (mls.tcl
-        # outgoing). Only an uploaded share with a key in its url.
-        set mlsShare [expr {!$omemo && [string is true -strict [dict getdef $more sealed_share 0]]
-            && [dict size $share] > 0 && ![dict getdef $share p2p 0]
-            && [is_media_key_url [dict getdef $share url ""]]}]
-        if {$mlsShare} { set oobUrl "" }
         set outside [dict getdef $more outside {}]
         if {$thread ne ""} {
             if {$threadParent ne "" && $threadParent ne $thread} {
@@ -6384,19 +6345,6 @@ tacky::type tacky_message {
                 foreach node [$self P2pShareNodes $share] { j #as-is $node }
                 j fallback -ns urn:xmpp:fallback:0 -for urn:xmpp:sfs:0 { j body }
             }
-            # A file MLS seals (sealed_share): the share as inside an OMEMO 2
-            # envelope (EncryptedShareNodes) and the body, its aesgcm://
-            # url, marked as its stand-in (XEP-0447 §3), unless the content
-            # brought its own mark.
-            if {$mlsShare} {
-                foreach node [$self EncryptedShareNodes $share] { j #as-is $node }
-                if {![llength [lmap n $extra {
-                        if {[dict get $n tag] ne "fallback"
-                            || [xsearch $n -get @for] ne "urn:xmpp:sfs:0"} continue
-                        set n }]]} {
-                    j fallback -ns urn:xmpp:fallback:0 -for urn:xmpp:sfs:0 { j body }
-                }
-            }
             if {$legacyShare && [dict getdef $share p2p 0]} {
                 j #as-is [jinglepub_node $share]
             } elseif {$legacyOutside} {
@@ -6407,9 +6355,7 @@ tacky::type tacky_message {
             # thumbnail; one that does not sees the same share it always saw,
             # which is why the <body> and the <x/> above stay exactly as they
             # were. `ExtractAttachments` prefers this one on the way back in.
-            if {$mlsShare} {
-                # Above.
-            } elseif {[dict size $share] > 0 && ![dict getdef $share p2p 0] && !$encWire
+            if {[dict size $share] > 0 && ![dict getdef $share p2p 0] && !$encWire
                     && !$omemo && [is_media_key_url [dict getdef $share url ""]]} {
                 # An encrypted share without OMEMO (file_never_plain, since
                 # 1.2.9): the aesgcm:// body and OOB, and at most the
@@ -6553,18 +6499,15 @@ tacky::type tacky_message {
     }
 
     # Whether a file sent in a chat of $encMode goes up encrypted: under
-    # OMEMO, in a room or channel MLS seals ($chatJid, MlsFiles; since
-    # 1.3.0, whatever file_never_plain says), else as file_never_plain
-    # says.
+    # OMEMO, else as file_never_plain says.
     method UploadEncrypt {encMode {chatJid ""}} {
-        expr {$encMode in {omemo mls} || ($chatJid ne "" && [$self MlsFiles $chatJid])
-            || [$self NeverPlainFiles]}
+        expr {$encMode eq "omemo" || [$self NeverPlainFiles]}
     }
 
     # How much of an encrypted file's name and type its upload slot hides
     # (`file upload -hide`, upload_hidden_slot; since 1.3.0): `1` all of
     # it -- a random name with no
-    # extension and application/octet-stream -- for a message MLS seals, or
+    # extension and application/octet-stream -- for a message of
     # OMEMO 2 alone (omemo EnvelopeAlone), whose envelope carries the name
     # and type; `name` the name alone, the random name keeping the file's
     # extension and the slot its type, for an OMEMO message any device gets
@@ -6574,7 +6517,6 @@ tacky::type tacky_message {
     # encrypted only by file_never_plain in a chat with neither, whose
     # message goes in the clear with the url as the file's only name.
     method UploadHide {encMode {chatJid ""}} {
-        if {$encMode eq "mls" || ($chatJid ne "" && [$self MlsFiles $chatJid])} { return 1 }
         if {$encMode ne "omemo"} { return 0 }
         if {$chatJid ne "" && ![catch {$client omemo EnvelopeAlone $chatJid} alone] && $alone} {
             return 1
@@ -6589,28 +6531,16 @@ tacky::type tacky_message {
         $self UploadHide [$self OutgoingEncMode $chatJid $msgType] $chatJid
     }
 
-    # Whether a file sent to $chatJid now goes in an MLS-sealed message: a
-    # groupchat message to a room whose group beside it (mls/0) or to a
-    # MUX channel (mls/1) MLS seals at the write (mls.tcl seals). Such a
-    # file is always uploaded encrypted (XEP-0454), and its share rides
-    # inside the envelope as an OMEMO 2 chat's does (BuildMessageStanza's
-    # sealed_share): the XEP-0447 share with its XEP-0448 key and the
-    # thumbnail's bytes beside the aesgcm:// body, no OOB.
-    method MlsFiles {chatJid} {
-        if {![string match {*\?join} $chatJid] || ![$client has mls]} { return 0 }
-        expr {![catch {$client mls seals $chatJid} sealed] && $sealed}
-    }
-
     # The chat `file upload -peer` is told, for a file that goes to the
     # chat's gateway's own upload service when it has one (since 1.2.11):
     # a chat with no encryption of its own. That upload is in the clear
     # whatever file_never_plain says -- the gateway is the recipient's
     # side, and nothing of the file lands on our server; an OMEMO chat's
-    # file, or one MLS seals (MlsFiles), goes encrypted to our own service
+    # file goes encrypted to our own service
     # as ever, since the gateway could not read the message that carries
     # its key.
     method UploadPeer {chatJid encMode} {
-        expr {$encMode eq "" && ![$self MlsFiles $chatJid] ? $chatJid : ""}
+        expr {$encMode eq "" ? $chatJid : ""}
     }
 
     # $meta 0 leaves the metadata out (an encrypted share in the clear
@@ -6619,7 +6549,7 @@ tacky::type tacky_message {
     # thumbnail, with the original's XEP-0446 <width/> and <height/> when
     # the share knows them, so a reader draws the blurred preview in the
     # bubble's real box: only for the share file_never_plain sends in a
-    # chat without OMEMO or MLS, whose key is in the clear beside it.
+    # chat without OMEMO, whose key is in the clear beside it.
     method LegacySimsNode {share {meta 1} {tiny {}}} {
         set share [dict merge {url "" name "" mime "" size "" duration 0 kind "" \
             width 0 height 0} $share]
@@ -6857,85 +6787,10 @@ tacky::type tacky_message {
     # still encrypts a note to itself, and a send that cannot be sealed
     # fails -- never goes in clear on a guess: an error and a retry.
     method OutgoingEncMode {chatJid msgType} {
-        # A room MLS is on for (mls.tcl) is sealed by MLS at
-        # the write, never OMEMO inside it as well.
-        if {$msgType eq "groupchat" && [$client has mls] && [$client mls seals $chatJid]} {
-            return ""
-        }
         if {$msgType in {chat groupchat} && [$client omemo IsEnabled $chatJid]} {
             return omemo
         }
         return ""
-    }
-
-    # The `encryption` our own row of a send is stored with: OutgoingEncMode's,
-    # or `mls` for a groupchat message to a room whose MLS group seals it at
-    # the write (mls.tcl RoomSeals, outgoing), so the row says what protects
-    # it as the others' rows of that room do. Only the stamp:
-    # what builds the stanza still takes OutgoingEncMode's "". Not for a
-    # scheduled send, which goes as the room is when its time comes.
-    method StoredEncMode {chatJid msgType encMode} {
-        if {$encMode eq "" && $msgType eq "groupchat" && [$client has mls]
-                && ![catch {$client mls RoomSeals $chatJid} sealed] && $sealed} {
-            return mls
-        }
-        return $encMode
-    }
-
-    # A row of ours stamped `mls` that goes out in the clear after all: MLS
-    # was turned off for the room before it left (mls disable sends what
-    # waited for the group as it is; a retry rebuilds it without MLS). The
-    # stamp follows, so the row is not drawn as sealed. $oid is the
-    # stanza's id, the row's own_id; $chatJid the room's chat (room?join)
-    # or its bare JID.
-    method Unsealed {chatJid oid} {
-        if {$oid eq ""} return
-        if {![IsRoomChatJid $chatJid]} { set chatJid $chatJid?join }
-        set row [$messagestore rowByOwnId $chatJid $oid]
-        # A correction of ours (edit) is no row of its own: its id is an
-        # alias of the row it corrected, which took its stamp.
-        if {$row eq ""} {
-            set ts [$messagestore resolveTargetTs $chatJid $oid]
-            if {$ts ne ""} { set row [$messagestore rowAt $chatJid $ts] }
-            if {$row ne "" && [dict get $row own_id] eq ""} { set row "" }
-        }
-        if {$row eq "" || [dict get $row encryption] ne "mls"} return
-        $messagestore setEncryption $chatJid [dict get $row timestamp] ""
-        $client emit message <Status> -jid $chatJid \
-            -timestamp [dict get $row timestamp] \
-            -server_status [dict get $row server_status] \
-            -fail_reason [dict getdef $row fail_reason ""] -encryption ""
-    }
-
-    # A stanza built for MLS to seal ($stanza, held by mls.tcl for the
-    # room's group) that goes in the clear after all (mls disable first):
-    # a file's share built for the envelope (BuildMessageStanza's
-    # sealed_share) loses what file_never_plain keeps out of the clear --
-    # the XEP-0447 share with its hash, the thumbnail's bytes and their
-    # fallback mark -- and goes as its aesgcm:// body and OOB alone, as a
-    # file in a chat without encryption does. Anything else as it is.
-    method InTheClear {stanza} {
-        set sealedShare 0
-        foreach fs [xsearch $stanza file-sharing -ns urn:xmpp:sfs:0] {
-            if {[llength [xsearch $fs sources encrypted -ns urn:xmpp:esfs:0]]} { set sealedShare 1 }
-        }
-        if {!$sealedShare} { return $stanza }
-        set body [string trim [xsearch $stanza body -get body]]
-        set kids {}
-        foreach c [dict get $stanza children] {
-            set tag [dict get $c tag]
-            set ns [dict getdef $c ns ""]
-            if {($tag eq "file-sharing" && $ns eq "urn:xmpp:sfs:0")
-                    || ($tag eq "data" && $ns eq "urn:xmpp:bob")
-                    || ($tag eq "fallback" && $ns eq "urn:xmpp:fallback:0"
-                        && [xsearch $c -get @for] eq "urn:xmpp:sfs:0")} continue
-            lappend kids $c
-        }
-        if {[is_media_key_url $body] && ![llength [xsearch $stanza x -ns jabber:x:oob]]} {
-            lappend kids [j x -ns jabber:x:oob { j url -body $body }]
-        }
-        dict set stanza children $kids
-        return $stanza
     }
 
     # Whether a chat JID is the account's own bare JID: the chat with oneself.
@@ -7248,7 +7103,7 @@ tacky::type tacky_message {
                     $replyId $replyTo $fbEnd "" "" {} $extra $thread $threadParent $more]]}] \
             mentions $mentions \
             server_status $status \
-            encryption [expr {$at eq "" ? [$self StoredEncMode $opts(-chat) $msgType $encMode] : $encMode}] \
+            encryption $encMode \
             omemo_profiles [StanzaProfiles $stanza] \
             omemo_left_out $leftOut \
             fail_reason $failReason \
@@ -7568,7 +7423,7 @@ tacky::type tacky_message {
             timestamp $sentAt chat_jid $chatJid \
             from_jid $fromJid from_resource $fromRes \
             body "" server_id "" own_id $oid origin_id $oid raw_xml "" \
-            encryption [expr {$at eq "" ? [$self StoredEncMode $chatJid $msgType $encMode] : $encMode}] \
+            encryption $encMode \
             attachments [ShareAttachments $att ""] \
             reply_id $replyId reply_to $replyTo reply_fallback [expr {$replyId ne ""}] attach $attach \
             thread $opts(-thread) thread_parent $opts(-thread_parent) \
@@ -7764,10 +7619,6 @@ tacky::type tacky_message {
         set envelope [expr {$encMode eq "omemo" && $at eq "" && [$client has omemo]
             && ![catch {$client omemo EnvelopeAlone $chatJid} alone] && $alone}]
         if {$envelope} { set sealed 0 }
-        # A room or channel MLS seals: file by file, each
-        # uploaded encrypted and its share sealed as send_file's
-        # (MlsFiles), whatever file_never_plain says.
-        if {!$envelope && [$self MlsFiles $chatJid]} { set sealed 1 }
         if {!$sealed && !$envelope && [$self NeverPlainFiles]} {
             set atGateway [$client file AtGateway [$self UploadPeer $chatJid $encMode]]
             foreach f $files {
@@ -9019,7 +8870,7 @@ tacky::type tacky_message {
         # chat: the host encrypts into the slot (XEP-0454).
         set encrypt [$self UploadEncrypt $encMode $chatJid]
         # A plain file's slot names its name and type, as `file upload`
-        # asks for one. An encrypted file for a sealed message (OMEMO, MLS:
+        # asks for one. An encrypted file for a sealed message (OMEMO:
         # UploadHide) names neither (as `file upload -hide`
         # asks for its own: upload_hidden_slot): a random name with no
         # extension and application/octet-stream, the Content-Type the
@@ -9228,16 +9079,11 @@ tacky::type tacky_message {
         # here. The OMEMO branch above emits no OOB and no SIMS: both would be
         # cleartext beside an encrypted body, and a XEP-0264 thumbnail in the
         # clear is a preview of the picture the user asked us to encrypt.
-        # In a room or channel MLS seals (MlsFiles) the share goes as inside
-        # an OMEMO 2 envelope, thumbnail and key with it, all of it in the
-        # MLS envelope at the write; the row says mls as the room's other
-        # rows do (StoredEncMode).
-        set more [expr {[$self MlsFiles $chatJid] ? {sealed_share 1} : {}}]
         set stanza [$self BuildMessageStanza wire $chatJid $url $oid \
             $msgType $toJid "" $replyId $replyTo 0 "" $url [dict replace $att url $url] {} \
-            $thread $threadParent $more]
+            $thread $threadParent {}]
         $messagestore markUploaded $chatJid $oid $url [::tacky::core::xml::write $stanza] \
-            [ShareAttachments $att $url] [$self StoredEncMode $chatJid $msgType ""]
+            [ShareAttachments $att $url] ""
         $self EmitMessagePatch $chatJid $ts
         $client emit message <Status> -jid $chatJid \
             -timestamp $ts -server_status pending
@@ -9544,8 +9390,7 @@ tacky::type tacky_message {
                 set joined [expr {[catch {$client muc is_joined -jid $roomJid} j] == 0 && $j}]
                 if {($joined && ![$self RoomSyncing $chatJid])
                         || (!$joined && [catch {$client muc Subscribed $roomJid} sub] == 0 && $sub)
-                        || (!$joined && [$self MixChannel $roomJid] && ![$self RoomSyncing $chatJid])
-                        || (!$joined && [$self MlsChannel $roomJid])} {
+                        || (!$joined && [$self MixChannel $roomJid] && ![$self RoomSyncing $chatJid])} {
                     dict set ArchiveJudged [dict get $msg own_id] 1
                     $self RetrySend $msg
                 } else {
@@ -9678,7 +9523,7 @@ tacky::type tacky_message {
         regsub {\?join$} $roomChatJid {} roomJid
         if {![info exists PendingRetry($roomJid)]} return
         if {([catch {$client muc is_joined -jid $roomJid} joined] || !$joined)
-                && ![$self MixChannel $roomJid] && ![$self MlsChannel $roomJid]} return
+                && ![$self MixChannel $roomJid]} return
         unset PendingRetry($roomJid)
         foreach msg [$self PendingSends all] {
             if {[dict get $msg chat_jid] ne $roomChatJid} continue
@@ -9711,7 +9556,7 @@ tacky::type tacky_message {
         # (upload_hidden_slot) keeps it, with the type, under a
         # random name when a device gets the message under OMEMO 0.3, whose
         # readers draw by the url's extension and the type served; under
-        # OMEMO 2 alone or MLS it names neither (UploadHide).
+        # OMEMO 2 alone it names neither (UploadHide).
         set ext [string tolower [file extension [attachment_basename $url]]]
         if {$ext ni {.png .webp .gif .jpg .jpeg .avif}} {
             set ext [dict getdef {image/png .png image/webp .webp image/gif .gif
@@ -10006,11 +9851,13 @@ tacky::type tacky_message {
             ? [dict get $msg encryption] : ""}]
         set encMode [expr {($dbEnc eq "omemo" || $dictEnc eq "omemo") \
             ? "omemo" : ""}]
-        # A row MLS was to seal whose room no longer does (mls disable while
-        # it waited): it goes as the room is now, in the clear, the user's
-        # choice, and its stamp with it.
-        if {$dbEnc eq "mls" && [$self StoredEncMode $chatJid groupchat ""] ne "mls"} {
-            $self Unsealed $chatJid $oid
+        # A row of a 1.3 beta that MLS was to seal and that never left: MLS
+        # is not in 1.3, and what the user sent sealed is never sent in the
+        # clear on its own; it fails `encrypt` (the user may send it again).
+        if {$dbEnc eq "mls"} {
+            jlog warn "RetrySend $chatJid oid=$oid: an MLS row, and this build has no MLS; failed rather than sent in the clear"
+            $self MarkOutgoingFailed $chatJid $oid encrypt
+            return
         }
         # The one exception to "never downgrade": a row stamped `omemo` by
         # the default alone, held while the peer's device lists were still
@@ -10050,12 +9897,6 @@ tacky::type tacky_message {
         }
         dict with parts {}
         lassign [$self DeriveAddressing $chatJid] msgType toJid _ _
-        # A file to a room or channel MLS seals goes again as it first did
-        # (OnUploaded): its share as an OMEMO 2 envelope carries it, inside
-        # the MLS one, no OOB.
-        if {$encMode eq "" && [$self MlsFiles $chatJid]} {
-            dict set more sealed_share 1
-        }
 
         jlog debug "RetrySend $chatJid oid=$oid encMode=$encMode"
 
@@ -11553,7 +11394,7 @@ tacky::type tacky_message {
         } else {
             set targetTs [$messagestore applyEditAt $chatJid $opts(-timestamp) \
                 $newBody $readable $editTs \
-                [dict create encryption [$self StoredEncMode $chatJid $msgType $encMode] \
+                [dict create encryption $encMode \
                     sender_fp "" omemo_profiles [StanzaProfiles $stanza] \
                     columns [dict getdef $contentOpt columns {}] \
                     norevision [expr {[info exists opts(-content)] && $opts(-content) ne ""}]] local]
@@ -11730,11 +11571,6 @@ tacky::type tacky_message {
         set oid [new_wire_id]
         lassign [$self DeriveAddressing $target] msgType toJid fromJid fromRes
         set encMode [$self OutgoingEncMode $target $msgType]
-        # A room or channel MLS seals at the write (MlsFiles)
-        # is an encrypted wire too: an encrypted share goes with its key
-        # inside the MLS envelope, as into an OMEMO chat, never uploaded
-        # again.
-        set mlsFiles [expr {$encMode eq "" && [$self MlsFiles $target]}]
 
         # Nothing that holds a media key goes out where the wire is not
         # encrypted: the original's body is the aesgcm:// url itself for a
@@ -11742,12 +11578,12 @@ tacky::type tacky_message {
         # carries that body inside <forwarded/> and keeps it on the row. In
         # the clear what is left of it is the caption, the url gone; a share
         # with no words has none, and its fresh url stands in (ForwardNodes).
-        if {$encMode ne "omemo" && !$mlsFiles} {
+        if {$encMode ne "omemo"} {
             set origBody [ForwardPlainBody $origBody \
                 [expr {[dict size $share] > 0 ? [dict get $share url] : ""}]]
         }
 
-        if {[dict size $share] > 0 && $encMode ne "omemo" && !$mlsFiles \
+        if {[dict size $share] > 0 && $encMode ne "omemo" \
                 && [is_media_key_url [dict get $share url]]} {
             # The bytes go up again in the clear, from our own file where
             # the share is ours, else from the download -- which is
@@ -11798,7 +11634,7 @@ tacky::type tacky_message {
         lassign [$self ForwardWire $header $origBody $share $encMode] wireBody extra
         set oobUrl [expr {[dict size $share] > 0 && $encMode eq "" \
             ? [dict get $share url] : ""}]
-        set more [expr {$mlsFiles ? {sealed_share 1} : {}}]
+        set more {}
         set stanza ""
         set leftOut {}
         set status pending
@@ -11830,7 +11666,7 @@ tacky::type tacky_message {
                     $wireBody $oid $msgType $toJid $encMode "" "" 0 "" $oobUrl \
                     $share $extra "" "" $more]]}] \
             server_status $status \
-            encryption [$self StoredEncMode $target $msgType $encMode] fail_reason $failReason \
+            encryption $encMode fail_reason $failReason \
             omemo_profiles [StanzaProfiles $stanza] omemo_left_out $leftOut \
             forward $header]
         if {[dict size $share] > 0} {
@@ -12793,9 +12629,6 @@ tacky::type tacky_message {
     # room: the XEP-0045 room we are in by presence. "" when it does not know.
     method MyNickFor {roomJid} {
         if {[$self MixChannel $roomJid]} { return [$client mix NickOf $roomJid] }
-        if {[$self MlsChannel $roomJid]} {
-            return [dict getdef [$client mux JoinedRoom [$client mux RoomOf $roomJid]] nick ""]
-        }
         return [$client muc my_nick -jid $roomJid]
     }
 
@@ -12804,7 +12637,6 @@ tacky::type tacky_message {
     # own self-presence has not said it yet and the channel vouches for ids.
     method MyOccupantIdFor {roomJid} {
         if {[$self MixChannel $roomJid]} { return [$client mix ParticipantIdOf $roomJid] }
-        if {[$self MlsChannel $roomJid]} { return [$client mux OwnOccupantId $roomJid] }
         set mine [$client muc my_occupant_id -jid $roomJid]
         if {$mine eq "" && [$client has mux]
                 && ![catch {$client muc TrustsOccupantId $roomJid} t] && $t
@@ -12822,15 +12654,6 @@ tacky::type tacky_message {
         expr {[$client has mix] && ![catch {$client mix IsChannel $roomJid} c] && $c}
     }
 
-    # Whether $roomJid is a MUX channel with MLS (mlschannel.tcl, since
-    # 1.3.0-rc1): no XEP-0045 face, its chat ${roomJid}?join as a room's,
-    # our nick and occupant id its room's native join's (one for all its
-    # channels), and it takes our sends without a join, as a MIX channel.
-    method MlsChannel {roomJid} {
-        expr {[$client has mls] && [$client has mux]
-            && ![catch {$client mls IsChannel $roomJid} c] && $c}
-    }
-
     # The stanza's XEP-0421 occupant-id, or "" unless it comes from a room
     # that vouches for it (muc.tcl TrustsOccupantId): elsewhere it is the
     # sender's own word.
@@ -12842,9 +12665,6 @@ tacky::type tacky_message {
         # A channel's: mix.tcl Normalize wrote it from the participant id
         # the channel gave, any other taken out.
         if {[$self MixChannel [jid bare $from]]} { return $occ }
-        # A MUX MLS channel's: the service stamps it (mlschannel.tcl keeps
-        # it outside the envelope as it came).
-        if {[$self MlsChannel [jid bare $from]]} { return $occ }
         if {[catch {$client muc TrustsOccupantId [jid bare $from]} ok] || !$ok} {
             return ""
         }
@@ -14563,11 +14383,8 @@ tacky::type tacky_message {
         # inside an OMEMO 2 envelope (section 5) wins there, as on the live
         # path, and one beside the ciphertext still counts (omemo.tcl
         # EITHER_SIDE).
-        # An MLS application message of a room is sealed too (mls.tcl Held:
-        # its placeholder waits for its sender's key).
         set sealed [expr {[$client omemo FindEncrypted $msgNode] ne ""
-            || ([$client has matrix] && [$client matrix Sealed $msgNode])
-            || ([$client has mls] && [$client mls Sealed $msgNode])}]
+            || ([$client has matrix] && [$client matrix Sealed $msgNode])}]
         set eph [ephemeral::parse $msgNode]
         if {$eph ne "" && !$sealed && [$client has ephemeral]} {
             $client ephemeral Observe $chatJid $msgNode $ts
@@ -14734,17 +14551,6 @@ tacky::type tacky_message {
                 }
                 dict set msg unreadable [dict get $msgNode matrix_unreadable]
                 return [dict create verdict new timestamp $ts msg $msg]
-            }
-        }
-        # An MLS message of a room (mls.tcl; after Matrix: MLS rows come
-        # from XMPP rooms only; after chatmail, whose opened mail it leaves
-        # alone): the message it held, the node
-        # as it is when this device cannot open it (its body says what it
-        # is), or "" for a commit or a welcome, which are no row.
-        if {[$client has mls] && ![dict exists $msgNode openpgp_decrypted]} {
-            set msgNode [$client mls decryptForwarded $msgNode $ts $clock]
-            if {$msgNode eq ""} {
-                return [dict create verdict drop timestamp $ts]
             }
         }
         set msgNode [$client omemo decryptForwarded $msgNode $ts \
@@ -15224,6 +15030,7 @@ tacky::type tacky_message {
                 [expr {[dict get $row own_id] ne ""}] [dict get $row timestamp]]} {
             return 0
         }
+        # `mls`: a 1.3 beta's row (MLS is not in 1.3), corrected by nothing.
         if {[dict get $row encryption] in {omemo matrix openpgp mls}
                 && [dict get $corr encryption] ne [dict get $row encryption]} { return 0 }
         # A Matrix row opened from the key backup (sender_fp `backup`)
@@ -15855,14 +15662,12 @@ tacky::type tacky_message {
     # (-server_id/-own_id/-origin_id) from ExtractEnvelopeIds. Returns ""
     # for a displayless stanza (control type or bodyless payload).
     # What opened a node, as its row's `encryption`: `matrix` (matrix.tcl),
-    # `openpgp` (chatmail.tcl), `mls` (mls.tcl),
-    # `omemo`, or "" for one that came in the
+    # `openpgp` (chatmail.tcl), `omemo`, or "" for one that came in the
     # clear. Flags on the node dict alone, never serialised, so no peer can
     # set them.
     proc OpenedBy {node} {
         expr {[dict exists $node matrix_decrypted] ? "matrix"
             : [dict exists $node openpgp_decrypted] ? "openpgp"
-            : [dict exists $node mls_decrypted] ? "mls"
             : [dict exists $node decrypted] ? "omemo" : ""}
     }
 
@@ -16263,7 +16068,7 @@ tacky::type tacky_message {
         set out {}
         set rawFrom [xsearch $msgNode -get @from]
         set inside 0
-        foreach key {decrypted matrix_decrypted openpgp_decrypted mls_decrypted omemo_sealed omemo_unreadable unreadable} {
+        foreach key {decrypted matrix_decrypted openpgp_decrypted omemo_sealed omemo_unreadable unreadable} {
             if {[dict exists $msgNode $key]} { set inside 1 }
         }
         set idx 0

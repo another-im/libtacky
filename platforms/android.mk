@@ -108,7 +108,6 @@ TACKY_OLM_DIR      := $(TACKY_DIR)/tacky-olm
 TACKY_OTR_DIR      := $(TACKY_DIR)/tacky-otr
 TACKY_MTPROTO_DIR  := $(TACKY_DIR)/tacky-mtproto
 TACKY_LIVEKIT_DIR := $(TACKY_DIR)/tacky-livekit
-TACKY_MLS_DIR      := $(TACKY_DIR)/tacky-mls
 
 LIBRESSL_VER    ?= 4.4.0
 LIBRESSL_SHA256 ?= 7d02522ad5070b9adb32eb253ecabce181184a3750cf65abac0675ee908687c1
@@ -156,9 +155,6 @@ A_OTR := $(A_CARGO_TARGET_DIR)/$(ANDROID_TRIPLE)/release/libtacky_otr.a
 A_MTPROTO := $(A_CARGO_TARGET_DIR)/$(ANDROID_TRIPLE)/release/libtacky_mtproto.a
 # The LiveKit client (tacky-livekit, over tacky-crypto), the same way.
 A_LIVEKIT := $(A_CARGO_TARGET_DIR)/$(ANDROID_TRIPLE)/release/libtacky_livekit.a
-# MLS for rooms (tacky-mls, over OpenMLS and RustCrypto, pure Rust), only
-# with WITH_MLS=1 (protocols.mk), the same way.
-A_MLS := $(A_CARGO_TARGET_DIR)/$(ANDROID_TRIPLE)/release/libtacky_mls.a
 
 # A protocol's crate only when the build carries it (protocols.mk).
 ANDROID_ARCHIVES := $(A_SSL) $(A_CRYPTO) $(A_RUST_FFI) $(A_TACKY_CRYPTO) \
@@ -279,10 +275,6 @@ $(A_MTPROTO): $(wildcard $(TACKY_MTPROTO_DIR)/src/*.rs $(TACKY_DIR)/tacky-crypto
 	env $(A_CARGO_ENV) $(CARGO) build $(CARGO_LOCKED) \
 	    --manifest-path $(TACKY_MTPROTO_DIR)/Cargo.toml --release --target $(ANDROID_TRIPLE) --lib
 
-$(A_MLS): $(wildcard $(TACKY_MLS_DIR)/src/*.rs) $(TACKY_MLS_DIR)/Cargo.toml $(TACKY_MLS_DIR)/Cargo.lock
-	env $(A_CARGO_ENV) $(CARGO) build $(CARGO_LOCKED) \
-	    --manifest-path $(TACKY_MLS_DIR)/Cargo.toml --release --target $(ANDROID_TRIPLE) --lib
-
 $(A_LIVEKIT): $(wildcard $(TACKY_LIVEKIT_DIR)/src/*.rs $(TACKY_LIVEKIT_DIR)/src/*/*.rs $(TACKY_DIR)/tacky-crypto/src/*.rs) $(TACKY_LIVEKIT_DIR)/Cargo.toml $(TACKY_LIVEKIT_DIR)/Cargo.lock
 	env $(A_CARGO_ENV) $(CARGO) build $(CARGO_LOCKED) \
 	    --manifest-path $(TACKY_LIVEKIT_DIR)/Cargo.toml --release --target $(ANDROID_TRIPLE) --lib
@@ -314,9 +306,8 @@ libtacky-android: android-deps
 	    ANDROID_OTR_A=$(A_OTR) \
 	    ANDROID_MTPROTO_A=$(A_MTPROTO) \
 	    ANDROID_LIVEKIT_A=$(A_LIVEKIT) \
-	    ANDROID_MLS_A=$(A_MLS) \
 	    WITH_OMEMO=$(WITH_OMEMO) WITH_OLM=$(WITH_OLM) WITH_OTR=$(WITH_OTR) \
-	    WITH_MTPROTO=$(WITH_MTPROTO) WITH_LIVEKIT=$(WITH_LIVEKIT) WITH_MATRIXRTC=$(WITH_MATRIXRTC) WITH_MLS=$(WITH_MLS) \
+	    WITH_MTPROTO=$(WITH_MTPROTO) WITH_LIVEKIT=$(WITH_LIVEKIT) WITH_MATRIXRTC=$(WITH_MATRIXRTC) \
 	    SQLCIPHER_BUILD=$(SQLCIPHER_BUILD) \
 	    TCLSH9=$(HOST_TCLSH) \
 	    $(if $(ANDROID_BUILD),ANDROID_BUILD=$(ANDROID_BUILD),)

@@ -7,7 +7,7 @@ tacky::type tacky_client {
     # its <Ready> read of the seal keys goes out before their lists' reads.
     set mods {
         pubsub caps pte_seal bob message mam roster bookmarks presence avatar cover profilestyle muc vcard
-        nick mood activity status tune geoloc chats chatlist author extdisco calls groupcall omemo file ibb jinglefile notify chatsync omemolink historytransfer historyrelay mls blocking clients push
+        nick mood activity status tune geoloc chats chatlist author extdisco calls groupcall omemo file ibb jinglefile notify chatsync omemolink historytransfer historyrelay blocking clients push
         search adhoc disco captcha serverinfo mucsub mux
         ephemeral polls webxdc
         stickers stories spaces otr mtproto matrix matrixrtc muxvoice signal ox chatmail payment microblog schedule mix
@@ -1069,13 +1069,6 @@ tacky::type tacky_client {
             jlog debug "write: a <message> to an MTProto secret chat dropped"
             return
         }
-        # A room MLS is on for (mls.tcl): a groupchat message with content
-        # goes out sealed to the group, or waits for the group and is
-        # written by the module once it is there.
-        if {[dict get $stanza tag] eq "message" && [$self has mls]} {
-            set stanza [$self mls outgoing $stanza]
-            if {$stanza eq ""} return
-        }
         # XEP-0518 (payment.tcl): what a refusal will name is kept, and a
         # payment the user made rides on the stanza it is for.
         if {$payment ne ""} { set stanza [$payment Outgoing $stanza] }
@@ -1978,7 +1971,6 @@ tacky::type tacky_client {
         #   matrixrtc: a Matrix gateway's call <state/> (matrixrtc.tcl),
         #            before muc
         #   muxvoice: a MUX voice channel's <moved/> (muxvoice.tcl)
-        #   mls:     a MUX MLS channel's <mls/> (mlschannel.tcl), before muc
         #   matrix:  a Matrix gateway's <event/> (matrix.tcl) → opened and
         #            handed to message; its <sent/>
         #   chatmail: a Delta Chat gateway's <mail/> (chatmail.tcl)
@@ -2035,11 +2027,6 @@ tacky::type tacky_client {
         # A MIX channel's message (mix.tcl), a groupchat muc would take as
         # a room's, and a <mix/> from no channel of ours, dropped.
         if {$mix ne "" && [$mix OnMessage $stanza]} return
-        # A MUX channel's MLS message (https://ns.another.im/mls/1,
-        # mlschannel.tcl): bodyless groupchat from the channel's bare JID,
-        # which has no XEP-0045 face for muc to know it by, and its
-        # Welcomes; a send of ours such a channel refused.
-        if {[$self has mls] && [$mls OnChannelMessage $stanza]} return
         if {[$muc OnMessage $stanza]} return
         # A room's MUC/Sub event is a pubsub#event too, on a node pubsub has no
         # handler for (mucsub.tcl).

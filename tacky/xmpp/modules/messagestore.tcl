@@ -3146,7 +3146,7 @@ tacky::type tacky_messagestore {
     # cursor C more 0|1}: R row dicts (::tacky_backup::RowColumns), C the
     # cursor of the last row read, more whether a page was full (the rows
     # of a secret chat are read and left out, so R may be shorter). Only
-    # OMEMO and MLS rows (an allow-list: OTR, MTProto, Matrix, an unreadable:<ns>
+    # OMEMO and MLS rows (MLS: a 1.3 beta's; an allow-list: OTR, MTProto, Matrix, an unreadable:<ns>
     # method and any kind added later stay out, and so does every row of a
     # secret chat), not a run or a placeholder (this device could not read
     # those either), a notice, a call, a send still on its way or failed,
@@ -5680,8 +5680,8 @@ proc NoticeBody {n} {
             return "$who set disappearing messages to [EphemeralSpan $s]"
         }
         schedule_cancelled {
-            # schedule.tcl SealedSweep: MLS came on in a room
-            # or channel, and what waited for its scheduler was cancelled.
+            # A 1.3 beta's (MLS came on in a room or channel, and what
+            # waited for its scheduler was cancelled); nothing writes it now.
             set k [dict getdef $n count 1]
             if {$k == 1} { return "A scheduled message was cancelled: it would have been sent unencrypted" }
             return "$k scheduled messages were cancelled: they would have been sent unencrypted"

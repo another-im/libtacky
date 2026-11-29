@@ -62,9 +62,6 @@ static const char *const ProtocolNames[] = {
 #ifdef TACKY_WITH_MATRIXRTC
     "matrixrtc",
 #endif
-#ifdef TACKY_WITH_MLS
-    "mls",
-#endif
 #ifndef TACKY_WITHOUT_OPENPGP
     "openpgp",
 #endif

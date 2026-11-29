@@ -290,7 +290,7 @@ tacky::type ::tacky::core::wire::jsonify_type {
         conference_endpoint {media {list {dict {}}}}
         meeting     {}
         meeting_provider {types list}
-        chat_entry  {groupchat bool autojoin bool callable bool encrypted_possible bool last_activity int last_message message unread int unread_mentions int pinned int closed bool marked_unread bool invited bool pm bool approved bool groups list idle_since int mtproto_capable bool mtproto_ttl int otr_fingerprint_changed bool mtproto_direct bool mtproto_verified bool mtproto_direct_capable bool matrix {dict {encrypted bool}} otr_capable bool otr_tagged bool bot bool channel bool space_verified bool style chat_style mux_mls bool mux_megolm bool requires list quiet bool}
+        chat_entry  {groupchat bool autojoin bool callable bool encrypted_possible bool last_activity int last_message message unread int unread_mentions int pinned int closed bool marked_unread bool invited bool pm bool approved bool groups list idle_since int mtproto_capable bool mtproto_ttl int otr_fingerprint_changed bool mtproto_direct bool mtproto_verified bool mtproto_direct_capable bool matrix {dict {encrypted bool}} otr_capable bool otr_tagged bool bot bool channel bool space_verified bool style chat_style mux_megolm bool requires list quiet bool}
         matrix_device {signed_by_ssk bool first_seen int last_used int}
         matrix_member {verified bool devices {list matrix_device}}
         matrix_sas  {emoji {list {dict {}}} decimal {list int}}
@@ -335,9 +335,9 @@ tacky::type ::tacky::core::wire::jsonify_type {
         mux_policy {create list local_domains list max_rooms_per_user int slug_max_length int invite_max_lifetime int invite_max_uses int}
         mux_room_item {}
         mux_megolm_member {local bool}
-        mux_channel_info {position int mls bool requires list megolm bool}
+        mux_channel_info {position int requires list megolm bool}
         mux_room   {is_room bool members int online int channels int public bool token_invite bool guests bool features list channel mux_channel_info member bool hats {list hat}}
-        mux_channel {position int mls bool autojoin bool requires list megolm bool}
+        mux_channel {position int autojoin bool requires list megolm bool}
         mux_created {channels {list mux_channel} invite mux_invite}
         mux_permissions {allow list until int hats {list hat}}
         mux_subscription {}
@@ -674,13 +674,6 @@ tacky::type ::tacky::core::wire::jsonify_type {
         omemo/chat_state        omemo_chat_state
         omemo/own_devices       {list omemo_own_device}
         historyrelay/ask int
-        mls/available bool
-        mls/status {dict {on bool ready bool members int people int epoch int strangers int full bool}}
-        mls/members {list {dict {jid string device int fingerprint string trust string}}}
-        mls/channel_invite mux_invite
-        mls/voice_keys {dict {index int missing list}}
-        mls/channel_status {dict {epoch int devices int people int unvouched int untrusted int joined_epoch int joined_at int max_devices int history_from_members bool}}
-        mls/channel_members {list {dict {device int verified bool vouched bool leaf int}}}
         historytransfer/devices {list {dict {jid string resource string name string form string device int label string}}}
         omemo/wipe_own_device   omemo_wipe
         omemo/forget_inactive   int
@@ -798,8 +791,6 @@ tacky::type ::tacky::core::wire::jsonify_type {
         omemo/<LinkVerified>       {dict {device int}}
         omemo/<LinkVerifyFailed>   {dict {device int}}
         historyrelay/<Relayed>      {dict {count int chats {list string} device int}}
-        mls/<Status>                {dict {on bool ready bool members int people int epoch int strangers int full bool}}
-        mls/<ChannelStatus>         {dict {epoch int devices int people int unvouched int untrusted int joined_epoch int joined_at int max_devices int history_from_members bool}}
         historytransfer/<Accepted>  {dict {device int verified bool sas {list int} sas_emoji {list string} sas_names {list string}}}
         historytransfer/<Requested> {dict {device int verified bool sas {list int} sas_emoji {list string} sas_names {list string}}}
         historytransfer/<Progress>  {dict {done int total int}}

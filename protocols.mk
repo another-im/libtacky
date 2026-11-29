@@ -31,12 +31,6 @@ TACKY_DIR ?= .
 #                   WITH_MATRIXRTC=1 with WITH_OLM=0 or WITH_LIVEKIT=0 is an
 #                   error. WITH_LIVEKIT=1 WITH_MATRIXRTC=0 keeps the LiveKit
 #                   client (MUX voice channels) without Matrix calls.
-#   WITH_MLS        MLS (RFC 9420) for group chats (since 1.3.0): tacky-mls,
-#                   ext/mls. On by default from 1.3.0-rc1, off by default
-#                   since the OM round (2026-11-28: MUX channels are OMEMO
-#                   channels); WITH_MLS=1 builds it in every lane (native,
-#                   Android, iOS, Windows and the browser's, which takes
-#                   OpenMLS's `js` feature on wasm32).
 #
 # A protocol at 0 is not built at all: its crate is not compiled, its
 # binding not built (and its _build/ext/ directory removed, so nothing on
@@ -68,13 +62,14 @@ ifneq ($(filter-out 0 1,$(WITH_OPENPGP)),)
 $(error WITH_OPENPGP=$(WITH_OPENPGP): 1 builds OpenPGP, 0 leaves it out)
 endif
 TACKY_CRYPTO_FEATURES := $(if $(filter 1,$(WITH_OPENPGP)),,--no-default-features --features capi)
-# MLS (RFC 9420) for group chats: tacky-mls over OpenMLS, ext/mls; on in
-# every build from 1.3.0-rc1, off by default since the OM round
-# (2026-11-28, the user's ruling: MLS off for now, MUX channels are OMEMO
-# channels); WITH_MLS=1 builds it.
-WITH_MLS       ?= 0
-PROTOCOLS_KNOWN := omemo olm otr mtproto livekit matrixrtc mls
-$(foreach p,OMEMO OLM OTR MTPROTO LIVEKIT MATRIXRTC MLS,$(if $(filter-out 0 1,$(WITH_$(p))),\
+# MLS (RFC 9420, mls/0 and mls/1) was removed in 1.3.0 and is parked for
+# 1.4 (the tag park/mls-1.4). WITH_MLS=0 is still accepted, so a build
+# script that names it keeps working; WITH_MLS=1 is an error.
+ifeq ($(WITH_MLS),1)
+$(error WITH_MLS=1: MLS is not in libtacky 1.3 (parked for 1.4, tag park/mls-1.4) -- drop WITH_MLS)
+endif
+PROTOCOLS_KNOWN := omemo olm otr mtproto livekit matrixrtc
+$(foreach p,OMEMO OLM OTR MTPROTO LIVEKIT MATRIXRTC,$(if $(filter-out 0 1,$(WITH_$(p))),\
     $(error WITH_$(p)=$(WITH_$(p)): 1 builds the protocol, 0 leaves it out)))
 ifeq ($(WITH_MATRIXRTC)$(WITH_OLM),10)
 $(error WITH_MATRIXRTC=1 needs WITH_OLM=1: MatrixRTC's call keys go to the other devices over Olm (to-device), so a build without Olm has no MatrixRTC -- say WITH_OLM=1, or WITH_MATRIXRTC=0 too)
@@ -95,7 +90,6 @@ PROTO_OTR       := $(filter 1,$(WITH_OTR))
 PROTO_MTPROTO   := $(filter 1,$(WITH_MTPROTO))
 PROTO_LIVEKIT   := $(if $(LIVEKIT_IN_TREE),$(filter 1,$(WITH_LIVEKIT)))
 PROTO_MATRIXRTC := $(if $(PROTO_LIVEKIT),$(filter 1,$(WITH_MATRIXRTC)))
-PROTO_MLS       := $(filter 1,$(WITH_MLS))
 # The protocols built, and the ones left out, in PROTOCOLS_KNOWN's order;
 # PROTO_EXTS are their bindings' names under ext/ and _build/ext/ (all but
 # matrixrtc, whose _build/ext/matrixrtc/ holds only the pkgIndex.tcl
@@ -111,7 +105,6 @@ PROTO_EXTS_OFF := $(strip $(filter-out livekit,$(PROTOCOLS_OFF)) $(if $(LIVEKIT_
 PROTO_EMBED_CFLAGS := $(strip $(foreach p,omemo olm otr mtproto,$(if $(filter $(p),$(PROTOCOLS)),,-DTACKY_WITHOUT_$(call proto-upper,$(p)))) \
                       $(if $(PROTO_LIVEKIT),-DTACKY_WITH_LIVEKIT) \
                       $(if $(PROTO_MATRIXRTC),-DTACKY_WITH_MATRIXRTC) \
-                      $(if $(PROTO_MLS),-DTACKY_WITH_MLS) \
                       $(if $(filter 1,$(WITH_OPENPGP)),,-DTACKY_WITHOUT_OPENPGP))
 # What the library reports as built (`library version`, tacky_protocols()):
 # PROTOCOLS and OpenPGP, which is tacky-crypto's feature rather than a crate

@@ -71,8 +71,7 @@ coverage-all-build: $(LIBRESSL_LIB)
 	rm -f $(COV_ALL_PROF)/build-*.profraw
 	find $(COV_DIR)/ext -name '*.gcda' -delete
 
-# A protocol binding's suite and its fault half, where it has one (mls has
-# none), against the instrumented tree (only the protocols built:
+# A protocol binding's suite and its fault half, where it has one, against the instrumented tree (only the protocols built:
 # protocols.mk); olm's reads libolm's vectors, livekit's the crate's.
 cov-proto-suite = $(TCLSH9) $(abspath $(EXT_SRC))/$(1)/tests/test_$(1).tcl $(COV_DIR)/ext/$(1) \
     $(if $(filter olm,$(1)),$(abspath $(TACKY_DIR))/tests/client/fixtures/matrix) \

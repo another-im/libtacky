@@ -41,7 +41,7 @@ if 0 {
             ?-join_model? ?-invite_create? ?-guests?
                                             -> "" (<update/> to the room)
         mux update_channel -jid C ?-name? ?-position? ?-category?
-            ?-privacy? ?-hats? ?-slug? ?-requires? ?-history_from_members?
+            ?-privacy? ?-hats? ?-slug? ?-requires?
                                             -> "" (<update/> to the channel)
         mux delete_channel -jid C ?-reason? -> "" (<destroy/> to a channel;
             its disco#info is asked first, and a room's JID is refused: the
@@ -209,7 +209,8 @@ namespace eval ::tacky::mux {
     variable NS_HATS urn:xmpp:hats:0
     variable NS_INFO http://jabber.org/protocol/disco#info
     variable NS_DATA jabber:x:data
-    # An MLS text channel's requirement (https://ns.another.im/mls/1).
+    # An MLS text channel's requirement (https://ns.another.im/mls/1, 1.3
+    # betas only: MLS is not in 1.3): refused in -requires (OffRequirements).
     variable NS_MLS https://ns.another.im/mls/1
     # A Megolm channel's (since 1.3.0-rc7): a Matrix room on the account's
     # own gateway, the MUX component's docs/protocol/mux-megolm-0.md.
@@ -306,7 +307,6 @@ proc ::tacky::mux::channel_items {node room} {
 
 proc ::tacky::mux::Item {item domain} {
     variable NS
-    variable NS_MLS
     variable NS_MM
     variable NS_BOOKMARK
     variable NS_NODE_BOOKMARK
@@ -340,7 +340,7 @@ proc ::tacky::mux::Item {item domain} {
         [expr {$mm eq "" ? {} : [dict get $mm attrs]}] jid room alias]
     dict create jid $jid name [dict getdef $ba name ""] kind $kind \
         position [Int [dict getdef $ea position 0]] category [dict getdef $ea category ""] \
-        mls [expr {$NS_MLS in $requires}] requires $requires \
+        requires $requires \
         autojoin [Bool [dict getdef $ba autojoin 0]] \
         node [expr {$feed ne "" ? [dict getdef $ba node ""] : ""}] {*}$facts
 }
@@ -442,7 +442,6 @@ proc ::tacky::mux::invite {token} {
 proc ::tacky::mux::room_info {jid stanza} {
     variable NS
     variable NS_INFO
-    variable NS_MLS
     variable NS_MM
     variable NS_TOKEN
     if {[xsearch $stanza -get @type] ne "result"} { return "" }
@@ -478,7 +477,6 @@ proc ::tacky::mux::room_info {jid stanza} {
         dict set out channel [dict create kind [One $c kind text] room [One $c room] \
             privacy [One $c privacy] position [Int [One $c position]] \
             category [One $c category] \
-            mls [expr {$NS_MLS in $requires || $NS_MLS in $features}] \
             requires $requires {*}$mm]
     }
     return $out
@@ -847,11 +845,9 @@ tacky::type tacky_mux {
                 # The heading it is listed under (since 1.3.0-rc4):
                 # ChatEntry mux_category, for a workspace's category rules.
                 if {[dict get $c category] ne ""} { dict set ch category [dict get $c category] }
-                # What it requires (since 1.3.0-rc1): ChatEntry mux_mls
-                # for an MLS text channel, and the gate of Supports.
+                # What it requires (since 1.3.0-rc1): the gate of Supports.
                 set req [dict getdef $c requires {}]
                 if {[llength $req]} { dict set ch requires $req }
-                if {[dict getdef $c mls 0]} { dict set ch mls 1 }
                 # A Megolm channel's Matrix room (since 1.3.0-rc7).
                 if {[dict getdef $c megolm 0]} {
                     set ch [dict merge $ch [dict filter $c key megolm matrix_*]]
@@ -1015,11 +1011,10 @@ tacky::type tacky_mux {
         if {[dict get $c kind] eq "voice"} { dict set keep kind voice }
         if {[llength [dict get $c requires]]} {
             dict set keep requires [dict get $c requires]
-            if {[dict get $c mls]} { dict set keep mls 1 } else { dict unset keep mls }
         } else {
             # Requirements the service dropped (its MLS and Megolm channels
             # migrated to OMEMO ones) go here too.
-            set keep [dict remove $keep requires mls]
+            set keep [dict remove $keep requires]
         }
         # A Megolm channel's Matrix room, as the room's own node names it
         # (since 1.3.0-rc7; Missing and the Megolm joins read it).
@@ -1162,7 +1157,7 @@ tacky::type tacky_mux {
                 set kind [dict getdef $a kind text]
                 if {$kind ni {text voice feed}} { set kind text }
                 lappend chans [dict create jid $j name [dict getdef $a name ""] kind $kind \
-                    position 0 category "" mls 0 autojoin [expr {$j eq $r}] node ""]
+                    position 0 category "" autojoin [expr {$j eq $r}] node ""]
             }
         }
         set out [dict create room $r channels $chans]
@@ -1208,8 +1203,7 @@ tacky::type tacky_mux {
         }
         if {[llength [dict get $o -hats]]} { lappend values hats [dict get $o -hats] }
         # What a client needs to join it (since 1.3.0-rc1, mux-0 7.1):
-        # feature vars, https://ns.another.im/mls/1 for an MLS text
-        # channel (refused on a public channel).
+        # feature vars.
         OffRequirements create_channel [dict get $o -requires]
         if {[llength [dict get $o -requires]]} { lappend values requires [dict get $o -requires] }
         set form [Submit ${NS}#channelconfig $values]
@@ -1256,7 +1250,7 @@ tacky::type tacky_mux {
 
     method update_channel {args} {
         set o [$self Opts update_channel {-name "" -position "" -category "" -privacy ""
-            -hats {} -slug "" -history_from_members ""} $args]
+            -hats {} -slug ""} $args]
         set jid [Bare update_channel jid [dict get $o -jid]]
         set values {}
         foreach {opt var} {-name channel-name -position position -category category
@@ -1269,17 +1263,11 @@ tacky::type tacky_mux {
             lappend values hats [dict get $o -hats]
         }
         # What a client needs (an owner's change-config, since 1.3.0-rc1):
-        # the whole list; a channel given requirements puts every
-        # XEP-0045 occupant out (MLS turned on), an empty list ends them.
+        # the whole list; an empty list ends them.
         if {[dict exists $args -requires]} {
             set req [dict get $o -requires]
             OffRequirements update_channel $req
             lappend values requires [expr {[llength $req] ? $req : [list ""]}]
-        }
-        # Whether members' verified devices may hand each other the
-        # channel's history (an MLS channel's, mls-1.md §10).
-        if {[dict get $o -history_from_members] ne ""} {
-            lappend values history-from-members [list [BoolWord [dict get $o -history_from_members]]]
         }
         if {![llength $values]} { error "mux update_channel: nothing to change" }
         set form [Submit ${NS}#channelconfig $values]
@@ -1378,9 +1366,6 @@ tacky::type tacky_mux {
             # A channel whose requirements this client lacks is not
             # subscribed to (since 1.3.0-rc1): the service would refuse it.
             if {$level ne "none" && [llength [$self Missing $ch]]} continue
-            # An MLS channel's levels are all and none (mls-1 §6.1: the
-            # service cannot read mentions).
-            if {$level eq "mentions" && [dict getdef [$self ChannelOf $ch] mls 0]} { set level all }
             lappend subs $ch $level
         }
         if {![catch {$client anonymous} anon] && $anon} {

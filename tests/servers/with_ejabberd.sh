@@ -151,7 +151,7 @@ fi
 # that domain (remote-server-timeout) for a random part of
 # s2s_max_retry_delay seconds (300 by default, production's): a suite that
 # takes the peer down and wants it back within its own time names a
-# shorter one, XMPP_S2S_MAX_RETRY_DELAY (MUX's test_s2s_mls.tcl).
+# shorter one, XMPP_S2S_MAX_RETRY_DELAY (MUX's s2s suites).
 S2S_RETRY_LINE="# s2s_max_retry_delay: ejabberd's default (XMPP_S2S_MAX_RETRY_DELAY)"
 if [ -n "${XMPP_S2S_MAX_RETRY_DELAY-}" ]; then
   S2S_RETRY_LINE="s2s_max_retry_delay: ${XMPP_S2S_MAX_RETRY_DELAY}"

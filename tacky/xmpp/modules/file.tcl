@@ -3835,7 +3835,7 @@ proc thumb_png_parts {uri} {
 }
 
 # The host's PNG (`thumb-png`) as the tiny thumbnail an encrypted share in
-# a chat without OMEMO or MLS carries (file_never_plain; since 1.3.0), as
+# a chat without OMEMO carries (file_never_plain; since 1.3.0), as
 # thumb_png_parts gives it, or {}: a PNG thumb_png_parts takes, of at most
 # 32 pixels a side and 2048 decoded bytes. Such a message carries the
 # file's aesgcm:// key in the clear anyway, so a ~1 KB 32 px picture,
@@ -4258,8 +4258,8 @@ proc attachment_kind {nameOrUrl} {
 
 # The {name type} an encrypted file's upload slot asks for (XEP-0363
 # filename and content-type). $how 1: 16 random hex digits with no
-# extension, and application/octet-stream -- for a message OMEMO 2 alone or
-# MLS seals, whose envelope carries the real name, type and size (XEP-0446).
+# extension, and application/octet-stream -- for a message of OMEMO 2
+# alone, whose envelope carries the real name, type and size (XEP-0446).
 # $how `name`: the random digits with the extension of $name (lowercased,
 # 1 to 10 letters or digits; none otherwise) and the type $mime (the name's
 # when empty) -- for a message a device reads under OMEMO 0.3, which seals

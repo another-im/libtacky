@@ -185,9 +185,6 @@ USERS=(
   # test_history_transfer.tcl: an account whose two devices hand its
   # history from one to the other.
   "htdev:htdevpass"
-  # test_mls.tcl: the member of htdev's MLS room (htdev owns it; a third
-  # device of htdev joins late).
-  "mlsb:mlsbpass"
   # test_pins_sync.tcl: an account pinning messages on two devices, its contact.
   "pinsync:pinsyncpass"
   "pinpeer:pinpeerpass"

@@ -7857,7 +7857,7 @@ tacky::type tacky_omemo {
             dict lappend gone $d $p
         }
         # Devices of ours now on no list: told on the bus (omemo:<Wiped>),
-        # for what else they published to go too (mls: key packages).
+        # for what else they published to go too.
         set offAll {}
         dict for {d ps} $gone {
             set listed 0

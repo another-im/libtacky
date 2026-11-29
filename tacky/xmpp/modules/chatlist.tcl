@@ -225,7 +225,7 @@ tacky::type tacky_chatlist {
         $client pte_seal sync chatunread -node $NS_UNREAD -what "chats marked unread" \
             -list "a list of chats marked unread" -signer verified -stamp [mymethod marksTs] \
             -snapshot [mymethod MarksItem] -apply [mymethod ApplyMarksItem]
-        # The groups of rooms with no bookmark (an MLS channel's), since
+        # The groups of rooms with no bookmark, since
         # 1.3.0: docs/protocol/folders-0.md section 3.
         $client pte_seal sync chatfolders -node $NS_FOLDERS -what "groups of rooms with no bookmark" \
             -list "a list of rooms' groups" -signer verified -stamp [mymethod foldersTs] \
@@ -332,18 +332,6 @@ tacky::type tacky_chatlist {
                 [$self Lookup $darks $chatJid] $marks]
             dict set seen $chatJid 1
         }
-        # A MUX channel with MLS (mlschannel.tcl): no XEP-0045 join, no
-        # bookmark needed; a group chat as a room's.
-        if {[$client has mls] && ![catch {$client mls Channels} mlsChannels]} {
-            foreach c $mlsChannels {
-                set chatJid $c?join
-                if {[dict exists $seen $chatJid]} continue
-                lappend entries [$self MakeEntry $chatJid free {} \
-                    [$self Lookup $tails $chatJid] [$self Tally $tallies $chatJid] $pins $closed \
-                    [$self Lookup $darks $chatJid] $marks]
-                dict set seen $chatJid 1
-            }
-        }
         # A MUX Megolm channel's Matrix room (mux.tcl, since 1.3.0-rc7): a
         # row from the channel's listing on, before any message and with
         # no bookmark.
@@ -383,7 +371,7 @@ tacky::type tacky_chatlist {
 
     # Whether a row is a chat of the list for the workspaces (tags.tcl
     # Sweep): not closed; a room only while we are in it, on our way in,
-    # set to join (autojoin), invited, a member (MIX, an MLS channel) or
+    # set to join (autojoin), invited, a member (MIX) or
     # subscribed (MUC/Sub). A room left, its bookmark kept or its history
     # only, is not; any other row is. $ctx: LiveCtx's answer, read once for
     # many rows ("" reads it when a row needs it).
@@ -400,15 +388,13 @@ tacky::type tacky_chatlist {
             return 1
         }
         if {$ctx eq ""} { set ctx [$self LiveCtx] }
-        expr {$room in [dict get $ctx subs] || $room in [dict get $ctx mls]}
+        expr {$room in [dict get $ctx subs]}
     }
 
-    # {subs ROOMS mls CHANNELS}: the rooms subscribed to and the MLS
-    # channels we are a member of, for Live.
+    # {subs ROOMS}: the rooms subscribed to, for Live.
     method LiveCtx {} {
         if {[catch {$client muc SubscribedRooms} subs]} { set subs {} }
-        if {![$client has mls] || [catch {$client mls Channels} cs]} { set cs {} }
-        return [dict create subs $subs mls $cs]
+        return [dict create subs $subs]
     }
 
     # The row of $chatJid built or said ("" for none): a chat of the list
@@ -769,8 +755,8 @@ tacky::type tacky_chatlist {
     # -- the groups of rooms with no bookmark ----------------------------
     #
     # A room's groups live in its bookmark (bookmarks set_groups). A room
-    # this account has no bookmark for -- an MLS channel of a MUX room,
-    # which is joined by its group and never bookmarked -- keeps them in
+    # this account has no bookmark for (a MUC/Sub room, a MUX channel
+    # listed with no bookmark) keeps them in
     # the account's settings (chatlist_folders: room bare JID -> its
     # groups, sorted; chatlist_folders_ts the list's stamp) and on a
     # private node of ours, https://ns.another.im/folders/0, sealed and
@@ -977,14 +963,12 @@ tacky::type tacky_chatlist {
             set base [$self RosterEntry $bare]
         }
         if {$base eq ""} {
-            # An MLS channel we are a member of is a row with no bookmark and
-            # no history, as `get` (List) lists it: without it here, any
-            # event on the channel (a ChannelStatus's <Changed> answered,
-            # a presence, the bookmarks' sync) would say <Remove> for the row its
-            # maker had just been given, and the app have no way in until a
-            # restart.
+            # A Megolm channel's room or a MUC/Sub room is a row with no
+            # bookmark and no history, as `get` (List) lists it: without it
+            # here, any event on it (a presence, the bookmarks' sync) would
+            # say <Remove> for the row its maker had just been given.
             if {$tail eq "" && $dark eq "" && !($isRoom && ([$client muc Subscribed $bare]
-                    || [$self IsMlsChannel $bare] || [$self IsMegolmRoom $bare]))} {
+                    || [$self IsMegolmRoom $bare]))} {
                 return ""
             }
             set source free
@@ -1011,7 +995,7 @@ tacky::type tacky_chatlist {
         set entry $base
         dict set entry jid $chatJid
         dict set entry source $source
-        # A room with no bookmark (an MLS channel's, a MUC/Sub one): its
+        # A room with no bookmark (a MUC/Sub one): its
         # groups from the account's private list (folders-0 section 3).
         if {$source eq "free" && [string match {*\?join} $chatJid]} {
             dict set entry groups [$self LooseGroups [regsub {\?join$} $chatJid {}]]
@@ -1041,8 +1025,6 @@ tacky::type tacky_chatlist {
                 && $m2 ne ""} {
             dict set entry mux_room [dict get $m2 room]
             dict set entry mux_kind [dict get $m2 kind]
-            # An MLS text channel (mlschannel.tcl).
-            dict set entry mux_mls [expr {[dict getdef $m2 mls 0] == 1}]
             # What a client needs to use it (mux-0 7.1), as learnt.
             dict set entry requires [dict getdef $m2 requires {}]
             # The heading its room lists it under, for
@@ -1619,13 +1601,6 @@ tacky::type tacky_chatlist {
         if {[string first @ $bare] < 0} { return {0 0} }
         list [expr {![catch {$client otr capable $bare} c] && $c}] \
             [expr {![catch {$client mtproto DirectCapable $bare} c] && $c}]
-    }
-
-    # Whether $bare is an MLS channel this device is a member of (mls
-    # Channels: its group known, not off), as List takes them.
-    method IsMlsChannel {bare} {
-        if {![$client has mls] || [catch {$client mls Channels} cs]} { return 0 }
-        expr {[jid norm $bare] in $cs}
     }
 
     # Whether $bare is a MUX Megolm channel's Matrix room (mux MegolmOf).
