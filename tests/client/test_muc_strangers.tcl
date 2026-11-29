@@ -493,6 +493,86 @@ test muc-strangers-decline-and-voice-request-from-a-room-we-are-in-pass \
         list [ms_events <Decline>] [ms_events <VoiceRequest>] [ms_blocked]
     } -result {1 1 {}}
 
+# -- "Messages from strangers" decides a stranger's invitation ----------------
+# A room invitation from someone who is no contact follows the setting that
+# governs a stranger's 1:1 message (messages_from_strangers): open, it is
+# delivered as any invitation (<Invite>, stored as the invite row); closed
+# (the default), it is dropped and told as message <Blocked> -reason
+# stranger, as a stranger's message is. A contact's is the same either way.
+
+proc ms_open {} { tacky setting set -key messages_from_strangers -value 1 }
+
+# A XEP-0249 invitation from $from to $room, typed normal.
+proc ms_direct {from room} {
+    $::_client conn feed [j message -from $from {
+        j x -ns jabber:x:conference -jid $room -reason "come in"
+    }]
+}
+
+test muc-strangers-open-mediated-invite-from-a-stranger-is-delivered \
+    {with messages from strangers allowed, a mediated invitation from a room we do not know naming a stranger is an <Invite> (request 0), stored in room?join, the room not asked and nothing told as <Blocked>} \
+    {*}$ms_common -body {
+        ms_open
+        ms_invite new@muc.example.org nobody@example.net/pc
+        set ev [ms_event <Invite>]
+        list [ms_events <Invite>] [dict get $ev -jid] [dict get $ev -from] \
+            [dict get $ev -request] [dict get $ev -reason] [ms_blocked] \
+            [ms_rows new@muc.example.org?join] \
+            [expr {[ms_info_query new@muc.example.org] ne ""}]
+    } -result {1 new@muc.example.org nobody@example.net/pc 0 {come in} {} 1 0}
+
+test muc-strangers-closed-mediated-invite-from-a-stranger-is-blocked-and-unstored \
+    {with messages from strangers off, the same invitation is dropped: no <Invite>, no row, told once as <Blocked> -reason stranger for the room} \
+    {*}$ms_common -body {
+        ms_closed
+        ms_invite new@muc.example.org nobody@example.net/pc
+        set reasons [lmap e $::_emitted {
+            if {[lindex $e 1] ne "<Blocked>"} continue
+            dict get [lrange $e 2 end] -reason
+        }]
+        list [ms_events <Invite>] [ms_blocked] $reasons [ms_rows new@muc.example.org?join]
+    } -result {0 new@muc.example.org stranger 0}
+
+test muc-strangers-empty-setting-blocks-a-strangers-invitation \
+    {the setting empty (as an unset one reads) is off: a stranger's mediated and direct invitations are both dropped and told as <Blocked>} \
+    {*}$ms_common -body {
+        tacky setting set -key messages_from_strangers -value ""
+        ms_invite new@muc.example.org nobody@example.net/pc
+        ms_direct mallory@evil.example/pc room@muc.example.org
+        list [ms_events <Invite>] [ms_blocked]
+    } -result {0 {new@muc.example.org mallory@evil.example}}
+
+test muc-strangers-open-direct-invite-from-a-stranger-is-delivered \
+    {with messages from strangers allowed, a stranger's XEP-0249 invitation is an <Invite> naming the stranger, stored as their message, nothing told as <Blocked>} \
+    {*}$ms_common -body {
+        ms_open
+        ms_direct mallory@evil.example/pc room@muc.example.org
+        set ev [ms_event <Invite>]
+        list [ms_events <Invite>] [dict get $ev -jid] [dict get $ev -from] \
+            [dict get $ev -request] [ms_blocked] [ms_rows mallory@evil.example]
+    } -result {1 room@muc.example.org mallory@evil.example/pc 0 {} 1}
+
+test muc-strangers-closed-direct-invite-from-a-stranger-is-blocked-and-unstored \
+    {with messages from strangers off, a stranger's XEP-0249 invitation is dropped: no <Invite>, no row, told as <Blocked>} \
+    {*}$ms_common -body {
+        ms_closed
+        ms_direct mallory@evil.example/pc room@muc.example.org
+        list [ms_events <Invite>] [ms_blocked] [ms_rows mallory@evil.example]
+    } -result {0 mallory@evil.example 0}
+
+test muc-strangers-contact-invitations-pass-whatever-the-setting \
+    {a contact's direct invitation, and a mediated one from a room we are in, pass with the setting on and off} \
+    {*}$ms_common -body {
+        ms_friend friend@example.org
+        ms_join room@muc.example.org
+        foreach open {0 1} {
+            tacky setting set -key messages_from_strangers -value $open
+            ms_direct friend@example.org/pc other@muc.example.org
+            ms_invite room@muc.example.org friend@example.org/pc
+        }
+        list [ms_events <Invite>] [ms_blocked]
+    } -result {4 {}}
+
 # -- MUC/Sub: a room we are subscribed to is a room we keep ------------------
 # A subscribed room (ejabberd's MUC/Sub) relays declines and voice requests
 # to us without a join, so it vouches for itself as a joined or bookmarked

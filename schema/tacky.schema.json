@@ -10918,7 +10918,7 @@
           }
         },
         "Invite": {
-          "doc": "An invitation to a room: mediated (XEP-0045, relayed by a room we know or one the stranger rule admits) or direct (XEP-0249, from a contact). Since 1.0.0-beta2 the invite is also stored as a message (content type `invite`): in the inviter's chat for a direct one, in `room?join` for a relayed one, where it counts as a mention. Answer the stored message with `muc accept_invite` / `muc decline_invite`; this event stays for hosts that act on it directly (`muc join` / `muc decline`).",
+          "doc": "An invitation to a room: mediated (XEP-0045, relayed by a room we know or one the stranger rule admits) or direct (XEP-0249). One from a stranger (no subscription either way, as a 1:1 message is judged) follows the installation setting `messages_from_strangers`, as that stranger's message would: on, it comes as any invitation (a mediated one from a room we do not know with `request` 0); off or unset, it is dropped, not stored, and told as message `<Blocked>` -reason stranger. A contact's, and one relayed by a room we know, come whatever the setting. Since 1.0.0-beta2 the invite is also stored as a message (content type `invite`): in the inviter's chat for a direct one, in `room?join` for a relayed one, where it counts as a mention. Answer the stored message with `muc accept_invite` / `muc decline_invite`; this event stays for hosts that act on it directly (`muc join` / `muc decline`).",
           "since": "0.18.0-alpha1",
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account the event is about."},

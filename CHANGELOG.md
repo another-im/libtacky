@@ -115,6 +115,17 @@ Host-visible
   console never fails: such an element shows as
   `<!-- an element not shown: a <tag/> the console could not render -->`,
   its text never.
+- Room invitations from strangers are documented as they work: they follow
+  the "Messages from strangers" setting (`messages_from_strangers`), the
+  same one a stranger's 1:1 message does. With it on, a mediated
+  invitation from a room we do not know and a XEP-0249 one from someone
+  who is no contact come as `muc <Invite>` and are stored as the invite
+  row. With it off or unset they are dropped unstored and told as
+  `message <Blocked>` -reason stranger. The `<Invite>` doc used to say a
+  direct invitation comes only from a contact. Six unit cases in
+  test_muc_strangers.tcl cover both settings, mediated and direct. The
+  server applies no strangers filter: anotherim-server has none, and
+  libtacky asks the server for nothing for this setting.
 
 ## 1.3.0-rc7 — 2026-11-28
 
