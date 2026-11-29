@@ -104,6 +104,43 @@ Removed (breaking)
   key in the store and on PEP is left as it is, read by nothing.
 
 Host-visible
+- **Breaking: one sync store and shared items replace the feature nodes.**
+  Module `sync` (docs/protocol/sync-0.md): a host's key/value entries for
+  the account's own devices (`set`, `get`, `delete`, `list` by pages,
+  `status`; `<Changed>`, `<Synced>`, `<Failed>`, `<Migrated>`), sealed to
+  them in one private node `https://ns.another.im/sync/0` of 64 buckets
+  and a head, merged per key by a hybrid clock, tombstones kept 90 days,
+  1 MiB and 4096 entries an account. Module `shared`: values shown to
+  others (`put_blob`, `publish`, `retract`, `get`, `list`, `blob`,
+  `visible`, `invisible`, `refresh`, `audience`, `set_audience`;
+  `<Update>`, `<Blob>`, `<Failed>`), one PEP node per audience (open,
+  presence, roster groups, whitelist) under `https://ns.another.im/shared/0`.
+  Removed for them: `chats draft`, `drafts`, `pin_message`,
+  `unpin_message`, `pinned_messages`, `set_style`, `clear_style`, `style`,
+  `styles`, the events `chats <Draft>`, `<PinnedMessages>`,
+  `<ChatStyles>`, ChatEntry's `draft`, `draft_ts` and `style`, and the
+  modules `tags`, `workspaces`, `profilestyle` and `cover`. Drafts, the
+  account's pinned messages, chat styles, workspaces, the profile style
+  and the cover are the hosts' now; `message send` no longer clears a
+  draft, a workspace's notify setting no longer reaches the push lists
+  (a host mutes the chats with `chats mute`). Kept as they were: the
+  mute list, the pinned chats, the chats marked unread, the OMEMO lists,
+  `pin_shared`. Once per account the old nodes (drafts, pins, tags,
+  chat style, publish flag, profile style, cover; under their 1.3 names
+  and the 1.2 `urn:tacky:` ones, whose items open under
+  `urn:tacky:sealed:1`) are read, written into the store and shared items
+  under their old stamps (the well-known keys of sync-0.md section 7.2),
+  read back, and only then deleted, with the 1.2 copies of the lists
+  libtacky keeps (`urn:tacky:mute:0`, ...) once their 1.3 node holds an
+  item. A node holding an item this device cannot open is left for one
+  that can.
+- `message fetch -acc -jid -id`: a message looked up in a chat's archive
+  by its id and stored, what a host resolving a pinned message asks.
+- `file upload` and `file slot` with `-personal 1` are refused when the
+  server has no personal storage service (errorcode
+  `{TACKY FILE NO_PERSONAL_STORAGE}`, or a failure whose message starts
+  `NO_PERSONAL_STORAGE`) instead of going to the transient upload
+  service, whose files expire.
 - A one-to-one call's media goes the instant the call ends, whatever the
   outcome: `calls.tcl` Finish closes the call's pc itself, before `<Ended>`
   or `<Failed>`, and a session still open on the wire then (a path that

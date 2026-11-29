@@ -460,6 +460,7 @@ tacky::type tacky_shared {
             return
         }
         $self PutBytes $h $data
+        $self AudienceAfterPublish $aud [DataNode $aud]
         set types [$self Meta types]
         dict set types $h $type
         $self PutMeta types $types
@@ -537,6 +538,7 @@ tacky::type tacky_shared {
             return
         }
         set aud [dict get $item audience]
+        $self AudienceAfterPublish $aud [Node $aud]
         set cur [$self Item $own $key]
         $self PutItem $own $key $item
         $self Tell $own $key $item
@@ -646,39 +648,65 @@ tacky::type tacky_shared {
         }
         dict set m $aud $a
         $self PutMeta audiences $m
-        set done [mymethod OnAudienceSet $aud $command $onerror]
-        set own [$self Own]
-        if {$aud eq "roster"} {
-            # Both nodes, the items' and the bytes'.
-            set ::tacky_shared::Pending(aud$aud) 2
-            foreach node [list [Node $aud] [DataNode $aud]] {
-                $client pubsub set_configuration -jid $own -node $node \
-                    -values [list pubsub#access_model roster pubsub#roster_groups_allowed [dict get $a groups]] \
-                    -command [list apply {{done r} { if {[incr ::tacky_shared::Pending(audroster) -1] == 0} { {*}$done "" } }} $done] \
-                    -onerror [mymethod OnAudienceFailed $command $onerror]
-            }
-            return
-        }
-        set affs {}
-        foreach j [dict getdef $before members {}] { dict set affs $j none }
-        foreach j [dict get $a members] { dict set affs $j member }
-        if {![dict size $affs]} { {*}$done ""; return }
-        set ::tacky_shared::Pending(audwhitelist) 2
+        set token [incr ::tacky_shared::Serial]
+        set ::tacky_shared::Pending(aud$token) 2
+        set ::tacky_shared::Pending(audfail$token) ""
         foreach node [list [Node $aud] [DataNode $aud]] {
-            $client pubsub set_affiliations -jid $own -node $node -affiliations $affs \
-                -command [list apply {{done r} { if {[incr ::tacky_shared::Pending(audwhitelist) -1] == 0} { {*}$done "" } }} $done] \
-                -onerror [mymethod OnAudienceFailed $command $onerror]
+            $self ApplyAudience $aud $node $before [mymethod OnAudiencePart $token $aud $command $onerror]
         }
         return
     }
 
-    method OnAudienceSet {aud command onerror r} {
+    # The audience's readers set on $node, {*}$done with "" or the error. A
+    # node not there yet is no error: its first publish applies them
+    # (OnPublished, OnBlobPublished).
+    method ApplyAudience {aud node before done} {
+        set own [$self Own]
+        set a [dict getdef [$self Meta audiences] $aud {}]
+        set ok [list apply {{done r} { {*}$done "" }} $done]
+        set ko [list apply {{done msg} {
+            if {[string match -nocase {*not found*} $msg] || [string match *item-not-found* $msg]} {
+                {*}$done ""
+            } else {
+                {*}$done $msg
+            }
+        }} $done]
+        if {$aud eq "roster"} {
+            $client pubsub set_configuration -jid $own -node $node \
+                -values [list pubsub#access_model roster pubsub#roster_groups_allowed [dict getdef $a groups {}]] \
+                -command $ok -onerror $ko
+            return
+        }
+        set affs {}
+        foreach j [dict getdef $before members {}] { dict set affs $j none }
+        foreach j [dict getdef $a members {}] { dict set affs $j member }
+        if {![dict size $affs]} { {*}$done ""; return }
+        $client pubsub set_affiliations -jid $own -node $node -affiliations $affs -command $ok -onerror $ko
+    }
+
+    method OnAudiencePart {token aud command onerror err} {
+        if {$err ne "" && $::tacky_shared::Pending(audfail$token) eq ""} {
+            set ::tacky_shared::Pending(audfail$token) $err
+        }
+        if {[incr ::tacky_shared::Pending(aud$token) -1] > 0} return
+        set fail $::tacky_shared::Pending(audfail$token)
+        unset ::tacky_shared::Pending(aud$token) ::tacky_shared::Pending(audfail$token)
+        if {$fail ne ""} {
+            if {$onerror ne ""} { {*}$onerror "shared set_audience: UNSUPPORTED: $fail" }
+            return
+        }
         if {$command ne ""} { {*}$command [$self audience -audience $aud] }
     }
 
-    method OnAudienceFailed {command onerror msg} {
-        if {[info exists ::tacky_shared::Failed($command)]} return
-        if {$onerror ne ""} { {*}$onerror "shared set_audience: UNSUPPORTED: $msg" }
+    # After a publish to a roster or whitelist node: its readers set on it
+    # (a node the publish made has none yet).
+    method AudienceAfterPublish {aud node} {
+        if {$aud ni {roster whitelist}} return
+        $self ApplyAudience $aud $node {} [mymethod AudienceApplied $node]
+    }
+
+    method AudienceApplied {node err} {
+        if {$err ne ""} { $client emit shared <Failed> -op audience -key $node -condition $err }
     }
 }
 
