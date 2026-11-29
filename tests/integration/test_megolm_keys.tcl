@@ -214,7 +214,7 @@ namespace eval ::test::megolm_keys {
             set dev [::mg::ownDevice $A]
             tacky account disable -acc $A
             ::mg::waitUntil {![[::mg::c $B] presence is_online -jid $A]} 20000
-            set r [::mg::call [::mg::c $B] matrix set_encrypted -jid $A]
+            set r [::mg::on $B $A]
             set text [::mg::say "while you were away"]
             [::mg::c $B] message send -chat $A -body $text
             ::mg::waitUntil {[llength [::mg::toDeviceOut $B]] > 0} 20000

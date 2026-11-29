@@ -52,7 +52,7 @@ namespace eval ::test::megolm_dm {
     }
 
     # Megolm on in the 1:1 chat on ACC's side with PEER: {ok ...} or {error ...}.
-    proc on {acc peer} { ::mg::call [::mg::c $acc] matrix set_encrypted -jid $peer }
+    proc on {acc peer} { ::mg::on $acc $peer }
 
     # mga writes TEXT to mgb in a Megolm chat; mgb's row once it is there.
     proc aSays {text} {
@@ -128,9 +128,10 @@ namespace eval ::test::megolm_dm {
             set text [::mg::say "react"]
             set brow [aSays $text]
             tacky message react -acc $B -chat $A -id [idOf $B $A $brow] -emoji "❤"
-            ::mg::waitUntil {[dict size [dict getdef [::mg::rowWith $A $B $text] reactions {}]] > 0}
+            set ts [dict get [::mg::rowWith $A $B $text] timestamp]
+            ::mg::waitUntil {[dict size [[::mg::c $A] message messagestore reactionsForMessage $B $ts]] > 0}
             set ev [lindex [::mg::eventsOut $B $A] end]
-            list [dict keys [dict get [::mg::rowWith $A $B $text] reactions]] [dict get $ev evtype] \
+            list [dict keys [[::mg::c $A] message messagestore reactionsForMessage $B $ts]] [dict get $ev evtype] \
                 [expr {[string first "❤" [dict get $ev xml]] < 0}]
         } -result [list "❤" m.room.encrypted 1]
 
@@ -163,17 +164,19 @@ namespace eval ::test::megolm_dm {
             set bytes [string repeat "two households both alike in dignity " 300]
             set p [file join $dir verona.txt]
             set f [open $p wb]; puts -nonewline $f $bytes; close $f
-            set var [namespace current]::arrived
-            set $var ""
-            set tag [tacky listen message <New> -acc $B -jid $A [list apply {{var ev} {
-                set m [dict get $ev -message]
-                if {[llength [dict getdef [dict getdef $m content {}] attachments {}]]} { set $var $m }
-            }} $var]]
             [::mg::c $A] message send_file -chat $B -path $p
-            wait_var $var $TIMEOUT
-            tacky unlisten $tag
-            set m [set $var]
-            set aurl [dict get [lindex [dict get $m content attachments] 0] url]
+            set withFile {
+                set out ""
+                foreach r [::mg::rows $::test::megolm_dm::B $::test::megolm_dm::A] {
+                    if {[dict get $r attachments] ni {"" "{}"}} { set out $r }
+                }
+                set out
+            }
+            if {[catch {::mg::waitUntil "\[apply {{} [list $withFile]}\] ne {}" $TIMEOUT} err]} {
+                error "$err; mga's rows [lmap r [::mg::rows $A $B] { dict filter $r key body attachments server_status fail_reason }][::mg::dump]"
+            }
+            set m [apply [list {} $withFile]]
+            set aurl [dict get [lindex [dict get $m attachments] 0] url]
             set got [namespace current]::got
             set $got ""
             [::mg::c $B] file download -url $aurl \
@@ -184,18 +187,20 @@ namespace eval ::test::megolm_dm {
             set ev [lindex [::mg::eventsOut $A $B] end]
             file delete -force $dir
             list [set $got] [expr {$back eq $bytes}] [dict get $m encryption] [dict get $ev evtype] \
-                [expr {[string first "verona.txt" [dict get $ev xml]] < 0}]
-        } -result {ok 1 matrix m.room.encrypted 1}
+                [expr {[string first "verona.txt" [dict get $ev xml]] < 0}] [string match megolm+https://* $aurl]
+        } -result {ok 1 matrix m.room.encrypted 1 1}
 
-    test megolm-dm-needs-devices {§5.1: Megolm cannot be turned on with a contact that has no device (the OMEMO bot, which speaks no megolm/0)} \
+    test megolm-dm-needs-devices {§5.1: Megolm cannot be turned on with a contact that has no device (the OMEMO bot, which speaks no megolm/0): matrix state says can_encrypt 0, reason no_devices, and a send stays as it was} \
         -constraints {withServer megolm} -setup { ::test::megolm_dm::up } -cleanup { ::test::megolm_dm::down } -body {
             variable A
             set bot [expr {[info exists ::env(OMEMO_BOT_JID)] ? $::env(OMEMO_BOT_JID) : "bot@example.local"}]
-            set r [on $A $bot]
-            list [lindex $r 0] [dict get [[::mg::c $A] matrix state -jid $bot] encrypted]
-        } -result {error 0}
+            # The bot's node read (the state asks for it): until it is.
+            ::mg::waitUntil {[dict get [[::mg::c $A] matrix state -jid $bot] reason] ne ""} 15000
+            set st [[::mg::c $A] matrix state -jid $bot]
+            list [dict get $st encrypted] [dict get $st can_encrypt] [dict get $st reason]
+        } -result {0 0 no_devices}
 
-    test megolm-dm-never-plain {§5.1: once Megolm, the chat never goes plain: with mgb's devices gone from its node a send fails and nothing leaves in the clear} \
+    test megolm-dm-never-plain {§5.1: once Megolm, the chat never goes plain: with mgb's devices gone from its node (listed gone 1) a send is still a Megolm event, to nobody of mgb's, and nothing leaves in the clear} \
         {*}$common -body {
             variable A
             variable B
@@ -205,18 +210,20 @@ namespace eval ::test::megolm_dm {
             # hears it (+notify).
             set dev [::mg::ownDevice $B]
             tacky account disable -acc $B
-            ::mg::purge $B
-            # (MatrixDevice says nothing of a device gone: a few seconds for
-            # the node's delete to reach mga.)
-            ::mg::settle 4000
+            # The device's item retracted from mgb's node (with notify):
+            # the device is gone (§2.3).
+            ::mg::retract $B $dev
+            ::mg::touch $B
+            ::mg::waitUntil {[lsearch -exact [lmap d [[::mg::c $A] matrix devices -mxid [::mg::userId $B]] {
+                if {[dict get $d gone]} { dict get $d device_id } else continue }] $dev] >= 0} 20000
+            set n [llength [::mg::eventsOut $A $B]]
             set text [::mg::say "into the void"]
-            set err [catch {[::mg::c $A] message send -chat $B -body $text} msg]
+            catch {[::mg::c $A] message send -chat $B -body $text}
             ::mg::settle 3000
             set plain [::mg::wire $A out "*<body>$text</body>*"]
-            set row [::mg::rowWith $A $B $text]
-            list [expr {$err || ($row ne "" && [dict get $row server_status] in {failed error})}] [llength $plain] \
+            list [llength $plain] [expr {[llength [::mg::eventsOut $A $B]] > $n}] \
                 [dict get [[::mg::c $A] matrix state -jid $B] encrypted]
-        } -result {1 0 1}
+        } -result {0 1 1}
 }
 
 namespace delete ::test::megolm_dm

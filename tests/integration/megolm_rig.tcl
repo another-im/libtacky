@@ -84,9 +84,14 @@ proc ::mg::call {args} {
     variable TIMEOUT
     set var ::mg::_call[incr ::mg::Seq]
     set $var ""
-    {*}$args \
-        -command [list apply {{var args} { set $var [list ok [lindex $args 0]] }} $var] \
-        -onerror [list apply {{var m} { set $var [list error $m] }} $var]
+    # A refusal may come at once (an errorcode, e.g. {MATRIX ANONYMOUS_ROOM})
+    # instead of on -onerror.
+    if {[catch {{*}$args \
+            -command [list apply {{var args} { set $var [list ok [lindex $args 0]] }} $var] \
+            -onerror [list apply {{var m} { set $var [list error $m] }} $var]} msg opts]} {
+        unset $var
+        return [list error $msg [dict get $opts -errorcode]]
+    }
     wait_var $var $TIMEOUT
     set out [set $var]
     unset $var
@@ -267,6 +272,36 @@ proc ::mg::purge {acc} {
     rawClose $r
 }
 
+# Retract item ID of bare JID ACC's megolm/0 node (a raw session, notify
+# on): a device gone from the node (§2.3).
+proc ::mg::retract {acc id} {
+    variable NS
+    variable PUBSUB
+    set r [raw $acc retract-[clock microseconds]]
+    rawIq $r set "" [j pubsub -ns $PUBSUB { j retract -node $NS -notify 1 { j item -id $id } }]
+    rawClose $r
+}
+
+# A change of bare JID ACC's megolm/0 node its contacts hear (+notify):
+# its cross-signing item published again as it is. A reader reads the node
+# again on such an event (§2.3), which is how it learns of an item gone
+# when the server sent no retraction (ejabberd's PEP sends none).
+proc ::mg::touch {acc} {
+    variable NS
+    variable PUBSUB
+    set r [raw $acc touch-[clock microseconds]]
+    set st [rawIq $r get $acc [j pubsub -ns $PUBSUB { j items -node $NS }]]
+    foreach ps [xsearch $st pubsub] {
+        foreach its [xsearch $ps items] {
+            foreach it [xsearch $its item] {
+                if {[attr $it id] ne "cross-signing"} continue
+                rawIq $r set "" [j pubsub -ns $PUBSUB { j publish -node $NS { j #as-is $it } }]
+            }
+        }
+    }
+    rawClose $r
+}
+
 # -- a raw session -------------------------------------------------------------
 
 # A session of bare JID ACC (password <user>pass) at RESOURCE that is no
@@ -390,7 +425,7 @@ proc ::mg::waitRow {acc chat body {ms 30000}} {
         set have [lmap r [rows $acc $chat] {
             list [dict get $r body] [dict get $r encryption] [dict get $r unreadable]
         }]
-        error "$err; $acc's rows of $chat: $have"
+        error "$err; $acc's rows of $chat: $have[dump]"
     }
     rowWith $acc $chat $body
 }
@@ -399,6 +434,8 @@ proc ::mg::say {what} { return "$what [clock microseconds]" }
 
 # Everything torn down: accounts closed politely, `tacky` gone.
 proc ::mg::down {} {
+    set d [dump]
+    if {$d ne ""} { puts "---- megolm wire:$d" }
     catch {server_tacky_destroy}
 }
 
@@ -407,4 +444,36 @@ proc ::mg::down {} {
 proc ::mg::parse {xml} {
     if {[catch {::tacky::core::xml::parse $xml} n]} { return "" }
     return $n
+}
+
+# With MEGOLM_DEBUG=1: the last megolm/0 and OMEMO messages every account
+# of `tacky` wrote and read (console ring), for a failure's message.
+proc ::mg::dump {} {
+    if {![info exists ::env(MEGOLM_DEBUG)] || $::env(MEGOLM_DEBUG) ne "1"} { return "" }
+    set out ""
+    foreach acc [tacky account list] {
+        set n 0
+        catch {
+            foreach f [lrange [[c $acc] conn console 1] end-60 end] {
+                set x [dict get $f xml]
+                if {![string match "<message*" $x] && ![string match "<iq*megolm*" $x]} continue
+                append out "\n  $acc [dict get $f dir]: [string range $x 0 700]"
+            }
+        }
+    }
+    return $out
+}
+
+# Megolm on in CHAT on ACC's side (matrix set_encrypted), and the chat
+# Megolm by `matrix state` before anything is sent: set_encrypted answers
+# at once and turns the chat on once the members' nodes are read, so a
+# send in between is not Megolm yet. The call's answer ({ok ..} or
+# {error MSG CODE}); an accepted call that never turns the chat on fails.
+proc ::mg::on {acc chat {ms 20000}} {
+    set r [call [c $acc] matrix set_encrypted -jid $chat]
+    if {[lindex $r 0] ne "ok"} { return $r }
+    if {[catch {waitUntil "\[dict get \[\[::mg::c [list $acc]\] matrix state -jid [list $chat]\] encrypted\] == 1" $ms} err]} {
+        error "$err; state [dict remove [[c $acc] matrix state -jid $chat] members]"
+    }
+    return $r
 }

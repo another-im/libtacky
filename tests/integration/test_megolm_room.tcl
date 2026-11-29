@@ -61,7 +61,7 @@ namespace eval ::test::megolm_room {
         return $room
     }
 
-    proc on {acc room} { ::mg::call [::mg::c $acc] matrix set_encrypted -jid $room }
+    proc on {acc room} { ::mg::on $acc $room }
 
     # The session ids of the Megolm events ACC wrote to ROOM, in order.
     proc sessions {acc room} {
@@ -161,14 +161,15 @@ namespace eval ::test::megolm_room {
             list [dict get $r3 encryption] [llength $before] [expr {$placeholders <= 2}]
         } -result {matrix 0 1}
 
-    test megolm-room-anonymous {§5: a semi-anonymous room has no Megolm: turning it on is refused} \
+    test megolm-room-anonymous {§5: a semi-anonymous room has no Megolm: turning it on is refused and matrix state says why (anonymous_room)} \
         {*}$common -body {
             variable A
             variable B
             set room [room [list $B] 1]
             set r [on $A $room]
-            list [lindex $r 0] [dict get [[::mg::c $A] matrix state -jid $room] encrypted]
-        } -result {error 0}
+            set st [[::mg::c $A] matrix state -jid $room]
+            list [lindex $r 0] [dict get $st encrypted] [dict get $st can_encrypt] [dict get $st reason]
+        } -result {error 0 0 anonymous_room}
 }
 
 namespace delete ::test::megolm_room

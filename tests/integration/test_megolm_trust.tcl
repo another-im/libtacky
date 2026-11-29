@@ -46,7 +46,7 @@ namespace eval ::test::megolm_trust {
                 [list apply {{acc ev} { lappend ::test::megolm_trust::Sas [list $acc $ev] }} $acc]]
         }
         # Each knows the other's devices, Megolm and OMEMO: one message each way.
-        ::mg::call [::mg::c $A] matrix set_encrypted -jid $B
+        ::mg::on $A $B
         set t [::mg::say "hello"]
         [::mg::c $A] message send -chat $B -body $t
         ::mg::waitRow $B $A $t

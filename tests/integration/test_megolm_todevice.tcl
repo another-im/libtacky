@@ -100,7 +100,7 @@ namespace eval ::test::megolm_td {
             set a2 [twin $A]
             set a2dev [twinDevice $a2]
             set bdev [::mg::ownDevice $B]
-            ::mg::call [::mg::c $A] matrix set_encrypted -jid $B
+            ::mg::on $A $B
             set text [::mg::say "the key"]
             [::mg::c $A] message send -chat $B -body $text
             ::mg::waitRow $B $A $text
@@ -122,27 +122,28 @@ namespace eval ::test::megolm_td {
             variable B
             variable Failed
             set b2 [twin $B]
-            ::mg::call [::mg::c $A] matrix set_encrypted -jid $B
+            ::mg::on $A $B
             set text [::mg::say "both of you"]
             [::mg::c $A] message send -chat $B -body $text
             ::mg::waitRow $B $A $text
             ::mg::waitUntil {[twinRow $b2 $A $text] ne ""}
             set r2 [twinRow $b2 $A $text]
             ::mg::settle 1500
-            list [dict get $r2 encryption] [dict get $r2 unreadable] [llength $Failed]
-        } -result {matrix {} 0}
+            list [dict get $r2 encryption] [dict get $r2 unreadable] \
+                [lmap f $Failed { dict filter $f key -reason -text -jid }]
+        } -result {matrix {} {}}
 
     test megolm-td-own-sibling {§7: mga's second device reads mga's own Megolm text (the carbon), its room key shared to it} \
         {*}$common -body {
             variable A
             variable B
             set a2 [twin $A]
-            ::mg::call [::mg::c $A] matrix set_encrypted -jid $B
+            ::mg::on $A $B
             set text [::mg::say "for my other self"]
             [::mg::c $A] message send -chat $B -body $text
             ::mg::waitUntil {[twinRow $a2 $B $text] ne ""}
             set r [twinRow $a2 $B $text]
-            list [dict get $r encryption] [dict get $r unreadable] [dict get $r is_outgoing]
+            list [dict get $r encryption] [dict get $r unreadable] [expr {[jid bare [dict get $r from_jid]] eq $A}]
         } -result {matrix {} 1}
 
     test megolm-td-offline-catchup {§3: mgb's second device, known to mga but offline while mga writes three texts, finds the room key and the events at its catch-up from the archive, in order, every one read} \
@@ -153,7 +154,7 @@ namespace eval ::test::megolm_td {
             set b2dev [twinDevice $b2]
             $b2 disconnect
             ::mg::settle 1500
-            ::mg::call [::mg::c $A] matrix set_encrypted -jid $B
+            ::mg::on $A $B
             set texts [lmap n {1 2 3} { ::mg::say "away $n" }]
             foreach t $texts {
                 [::mg::c $A] message send -chat $B -body $t
@@ -161,7 +162,9 @@ namespace eval ::test::megolm_td {
             }
             set keyed [expr {$b2dev in [concat {*}[lmap t [::mg::toDeviceOut $A] { dict get $t devices }]]}]
             $b2 connect
-            ::mg::waitUntil {[llength [lmap t $texts { if {[twinRow $b2 $A $t] ne ""} { set t } else continue }]] == 3} 40000
+            if {[catch {::mg::waitUntil {[llength [lmap t $texts { if {[twinRow $b2 $A $t] ne ""} { set t } else continue }]] == 3} 40000} err]} {
+                error "$err; keyed $keyed; b2's rows [lmap r [$b2 message messagestore rows $A] { dict filter $r key body encryption unreadable kind }]; b2 wire [lmap f [lrange [$b2 conn console 1] end-30 end] { if {[string match <message* [dict get $f xml]]} { string range [dict get $f xml] 0 400 } else continue }]"
+            }
             set rows [lmap t $texts { twinRow $b2 $A $t }]
             set stamps [lmap r $rows { dict get $r timestamp }]
             list $keyed [lsort -unique [lmap r $rows { dict get $r encryption }]] \
