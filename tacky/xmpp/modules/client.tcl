@@ -1099,7 +1099,9 @@ tacky::type tacky_client {
     method ToMtprotoChat {stanza} {
         if {$mtproto eq ""} { return 0 }
         set to [dict getdef [dict get $stanza attrs] to ""]
-        if {![string match *+e2e-*@* $to] && ![string match */mtproto-* $to]} { return 0 }
+        # Version 0's <peer>@D/e2e-<n> too (mtproto.tcl Claims).
+        if {![string match *+e2e-*@* $to] && ![string match */e2e-* $to]
+                && ![string match */mtproto-* $to]} { return 0 }
         expr {[$self privateChat $to] eq "mtproto"}
     }
 

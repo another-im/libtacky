@@ -414,8 +414,24 @@ tacky::type tacky_mtproto {
     # its domain must carry the feature: a domain whose disco#info said it
     # does not is no secret chat's; one not asked yet still is, so a send
     # is refused rather than put in the clear before the answer.
+    #
+    # An address of an earlier version's shape is claimed as well, though no
+    # chat of this build is keyed by it (storage.tcl MigrateMtprotoJids
+    # renames them): version 0's <peer>@D/e2e-<n> of a transport's user and
+    # the parked direct mode's <peer>/mtproto-<n>, each no room we know. One
+    # still comes from a host's state, a notification shown before the
+    # upgrade or a link, and a version 1 gateway would take a message to it
+    # for one to the contact's ordinary Telegram chat: nothing goes to it in
+    # clear (`client write` refuses it), and a send to it is no chat's.
     method Claims {jid} {
         if {[dict exists $Chats $jid] || [dict exists $Elsewhere $jid]} { return 1 }
+        set old [ParseOld $jid]
+        if {[llength $old]} {
+            lassign $old kind peer
+            if {[$self IsRoom $peer]} { return 0 }
+            if {$kind eq "direct"} { return 1 }
+            return [expr {![catch {$client roster transportUser $peer} t] && $t}]
+        }
         set p [ParseChat $jid]
         if {![llength $p]} { return 0 }
         set peer [lindex $p 0]
@@ -479,6 +495,22 @@ tacky::type tacky_mtproto {
         }
         if {[catch {jid norm $local@$e(domain)} peer]} { return {} }
         list $peer $id
+    }
+
+    # {kind bare} of an earlier version's chat address (Claims): `e2e` for
+    # version 0's <bare>/e2e-<n>, `direct` for the parked direct mode's
+    # <bare>/mtproto-<n>; {} for any other.
+    proc ParseOld {jid} {
+        if {[catch {jid explode $jid e}] || $e(username) eq ""} { return {} }
+        if {[regexp {^e2e-(-?[0-9]+)$} $e(resource)]} {
+            set kind e2e
+        } elseif {[regexp {^mtproto-[0-9]+$} $e(resource)]} {
+            set kind direct
+        } else {
+            return {}
+        }
+        if {[catch {jid norm $e(username)@$e(domain)} bare]} { return {} }
+        list $kind $bare
     }
 
     method OwnResource {} {

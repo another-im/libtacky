@@ -1316,6 +1316,26 @@ test mtproto-client-write-sends-no-message-to-a-secret-chat \
         lappend out [lmap s [c conn get_written] { xsearch $s -get @to }]
     } -result {{MTPROTO REFUSED clear} romeo@tg.example}
 
+test mtproto-a-version-0-chat-address-is-still-claimed \
+    {R8 B-M1: version 0's <peer>@D/e2e-<n> of a transport's user (renamed in the store, still in a host's state, an old notification, a link) and the parked direct mode's <peer>/mtproto-<n> are a secret chat's: `client write` refuses a <message> with content to one and drops a marker, `message send` to one is refused before any row is made, so nothing reaches a version 1 gateway, which would take it for the contact's ordinary Telegram chat; another resource of the contact and an e2e-<n> resource of no transport's user are not claimed} \
+    {*}$::mtg::common -body {
+        set v0 romeo@tg.example/e2e-7001
+        set direct romeo@montague.lit/mtproto-3
+        c conn clear
+        set out [list [c privateChat $v0] [c privateChat $direct] \
+            [c privateChat romeo@tg.example/phone] [c privateChat bob@capulet.lit/e2e-5]]
+        foreach to [list $v0 $direct] {
+            lappend out [::mtg::code {c write [j message -type chat -to $to { j body -body "in clear" }]}]
+            c write [j message -type chat -to $to { j displayed -ns urn:xmpp:chat-markers:0 -id m1 }]
+        }
+        lappend out [::mtg::code {c message send -chat $v0 -body "in clear"}] \
+            [llength [c message messagestore rows $v0]]
+        lappend out [lmap s [c conn get_written] {
+            if {[dict get $s tag] ne "message"} continue
+            xsearch $s -get @to
+        }]
+    } -result {mtproto mtproto {} {} {MTPROTO REFUSED clear} {MTPROTO REFUSED clear} {MTPROTO NO_CHAT} 0 {}}
+
 # A file c sends d, downloaded by d: answers {rjid url path}.
 proc ::mtg::fileReceived {cjid name} {
     set rjid [::mtg::peerChat $cjid]
