@@ -1051,10 +1051,10 @@ namespace eval ::tacky::core::wire {
         message/p2p_target {size int}
         message/resend {plaintext bool}
         message/search {before int limit int}
-        message/send {actions list_dict at int link_preview bool mentions list_dict reply_to_ts int responses list silent bool}
-        message/send_album {at int files list_dict mentions list_dict reply_to_ts int silent bool}
+        message/send {actions list_dict at int link_preview bool mentions list_dict responses list silent bool}
+        message/send_album {at int files list_dict mentions list_dict silent bool}
         message/send_contact {silent bool tel list}
-        message/send_file {animation bool at int duration int height int mentions list_dict reply_to_ts int silent bool thumb-height int thumb-width int width int}
+        message/send_file {animation bool at int duration int height int mentions list_dict silent bool thumb-height int thumb-width int width int}
         message/send_location {accuracy double lat double lon double silent bool}
         message/set_caption {mentions list_dict}
         message/upload_file {id int}
@@ -1139,7 +1139,7 @@ namespace eval ::tacky::core::wire {
         stickers/add_files {paths list}
         stickers/catalogue {pages int refresh bool}
         stickers/create_pack {files list_dict}
-        stickers/send {at int reply_to_ts int silent bool}
+        stickers/send {at int silent bool}
         storage/close_main {cancel bool}
         storage/export {passwords bool}
         storage/set_autolock {seconds int}

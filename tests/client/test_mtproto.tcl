@@ -698,7 +698,7 @@ test mtproto-replies-map-to-random-ids-both-ways \
         ::mtg::pump
         set rid [dict get [lindex [::mtg::rows c $cjid] 0] origin_id]
         set target [dict get [lindex [::mtg::rows d $rjid] 0] timestamp]
-        d message send -chat $rjid -body "answer" -reply_to_ts $target
+        d message send -chat $rjid -body "answer" -reply_ts $target
         ::mtg::pump
         set back [lindex [::mtg::rows c $cjid] end]
         set dreply [lindex [::mtg::rows d $rjid] end]

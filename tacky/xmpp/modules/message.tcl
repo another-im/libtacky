@@ -6827,7 +6827,7 @@ tacky::type tacky_message {
     # -thread $id ?-thread_parent $id? puts the message in a XEP-0201 thread
     # (THREADS.md §2). A message in a thread replies to the thread's root --
     # the message whose id the thread id is, when it is stored here -- unless
-    # the caller named a -reply_to_ts of its own: a reader without threads
+    # the caller named a -reply_to_id of its own: a reader without threads
     # then sees it as a reply to the message it belongs under, and one with
     # XEP-0428 alone sees the quote.
     #
@@ -6855,7 +6855,7 @@ tacky::type tacky_message {
     # Answers the stored row's timestamp (the key its <New> carries), so a
     # host can match the bubble it drew while waiting.
     tackymethod send {args} {
-        set args [$self RowArgs $args 0 -reply_to_id -reply_to_ts]
+        set args [$self RowArgs $args 0 -reply_to_id -reply_ts]
         array set opts {-mentions {} -silent 0 -at "" -link_preview 1}
         array set opts $args
         CheckThreadParent opts
@@ -6879,17 +6879,17 @@ tacky::type tacky_message {
             set at ""
         }
         set private [$self PrivateChat $opts(-chat)]
-        if {$private ne ""} { return [$client $private Send {*}[array get opts]] }
+        if {$private ne ""} { return [$client $private Send {*}[ReplyTsOut [array get opts]]] }
         set opts(-mentions) [XmlTextMentions $opts(-body) $opts(-mentions)]
         set opts(-body) [XmlText $opts(-body)]
         # An encrypted Matrix chat (matrix.tcl): Megolm through its gateway.
         if {[$self MatrixRoutes $opts(-chat)]} {
-            return [$client matrix Send {*}[array get opts]]
+            return [$client matrix Send {*}[ReplyTsOut [array get opts]]]
         }
         # A Delta Chat chat (chatmail.tcl): the chatmail MIME, OpenPGP,
         # through the mail gateway.
         if {[$self MailRoutes $opts(-chat)]} {
-            return [$client chatmail Send {*}[array get opts]]
+            return [$client chatmail Send {*}[ReplyTsOut [array get opts]]]
         }
         set mentions [$self ResolveMentions $opts(-chat) \
             [CheckMentions $opts(-body) $opts(-mentions)]]
@@ -6907,12 +6907,12 @@ tacky::type tacky_message {
         set encMode [$self OutgoingEncMode $opts(-chat) $msgType]
         set thread [expr {[info exists opts(-thread)] ? $opts(-thread) : ""}]
         set threadParent [expr {[info exists opts(-thread_parent)] ? $opts(-thread_parent) : ""}]
-        if {$thread ne "" && (![info exists opts(-reply_to_ts)] || $opts(-reply_to_ts) eq "")} {
+        if {$thread ne "" && (![info exists opts(-reply_ts)] || $opts(-reply_ts) eq "")} {
             set root [$messagestore rowByTarget $opts(-chat) $thread]
-            if {$root ne ""} { set opts(-reply_to_ts) [dict get $root timestamp] }
+            if {$root ne ""} { set opts(-reply_ts) [dict get $root timestamp] }
         }
-        if {[info exists opts(-reply_to_ts)] && $opts(-reply_to_ts) ne ""} {
-            lassign [$self BuildReplyTarget $opts(-chat) $opts(-reply_to_ts)] \
+        if {[info exists opts(-reply_ts)] && $opts(-reply_ts) ne ""} {
+            lassign [$self BuildReplyTarget $opts(-chat) $opts(-reply_ts)] \
                 replyId replyTo quoteBody quoteEnc
             # The quote goes out under OMEMO too: the encrypted body starts
             # with it, and its XEP-0428 fallback rides with the pointers
@@ -7325,16 +7325,16 @@ tacky::type tacky_message {
     # held on the row (`attach`, state wait) until the file's
     # message is out -- in a room until its reflection brings the stanza-id
     # the caption names -- then sent by SendAttachTail and folded into the
-    # row (FoldCaption). -reply_to_ts goes on the caption when there is one,
+    # row (FoldCaption). -reply_to_id goes on the caption when there is one,
     # else on the file's own message. A scheduled file (-at) takes its
     # caption as a message of its own a second after it, unattached.
     #
     # Answers the stored row's timestamp, as `send` does.
     tackymethod send_file {args} {
-        set args [$self RowArgs $args 0 -reply_to_id -reply_to_ts]
+        set args [$self RowArgs $args 0 -reply_to_id -reply_ts]
         array set opts {-chat "" -path "" -url "" -name "" -size "" -mime "" \
             -thumb "" -thumb-width 0 -thumb-height 0 -thumb-png "" -kind "" -duration 0 \
-            -width 0 -height 0 -desc "" -caption "" -reply_to_ts "" -hash "" \
+            -width 0 -height 0 -desc "" -caption "" -reply_ts "" -hash "" \
             -thread "" -thread_parent "" -silent 0 -at "" -mentions {} -caption_after {} \
             -animation 0}
         array set opts $args
@@ -7362,7 +7362,7 @@ tacky::type tacky_message {
         }
         # An MTProto secret chat carries files, encrypted its own way.
         if {[$self PrivateChat $chatJid] eq "mtproto"} {
-            return [$client mtproto SendFile {*}[array get opts]]
+            return [$client mtproto SendFile {*}[ReplyTsOut [array get opts]]]
         }
         # An encrypted Matrix chat carries files its own way (the Matrix
         # EncryptedFile inside the Megolm event, matrix.tcl SendFile).
@@ -7371,10 +7371,10 @@ tacky::type tacky_message {
         # above, sends it as Telegram's animated document).
         if {$animation} { set opts(-kind) "" }
         if {[$self MatrixRoutes $chatJid]} {
-            return [$client matrix SendFile {*}[array get opts]]
+            return [$client matrix SendFile {*}[ReplyTsOut [array get opts]]]
         }
         if {[$self MailRoutes $chatJid]} {
-            return [$client chatmail SendFile {*}[array get opts]]
+            return [$client chatmail SendFile {*}[ReplyTsOut [array get opts]]]
         }
         if {$animation} { set opts(-kind) animation }
         $self RefuseSecret $chatJid "a file"
@@ -7410,14 +7410,14 @@ tacky::type tacky_message {
         set mentions [CaptionMentions $opts(-caption) $caption $opts(-mentions)]
         if {$caption ne "" && $at eq ""} {
             set attach [dict create state wait form file caption $caption \
-                reply_ts $opts(-reply_to_ts) silent $silent mentions $mentions]
+                reply_ts $opts(-reply_ts) silent $silent mentions $mentions]
             # Internal (send_album): the own ids of the album's other
             # files, whose messages the caption follows too.
             if {[llength $opts(-caption_after)]} {
                 dict set attach after_oids $opts(-caption_after)
             }
-        } elseif {$opts(-reply_to_ts) ne ""} {
-            lassign [$self BuildReplyTarget $chatJid $opts(-reply_to_ts)] replyId replyTo
+        } elseif {$opts(-reply_ts) ne ""} {
+            lassign [$self BuildReplyTarget $chatJid $opts(-reply_ts)] replyId replyTo
         }
         set msg [dict create \
             timestamp $sentAt chat_jid $chatJid \
@@ -7435,7 +7435,7 @@ tacky::type tacky_message {
                 [list [dict replace $att url $opts(-url)]] [list $opts(-path)] $encMode $at]
             if {$caption ne ""} {
                 $self send -chat $chatJid -body $caption -silent $silent -mentions $mentions \
-                    -reply_to_ts $opts(-reply_to_ts) -at [expr {$at + 1000000}]
+                    -reply_ts $opts(-reply_ts) -at [expr {$at + 1000000}]
             }
             return $key
         }
@@ -7481,7 +7481,7 @@ tacky::type tacky_message {
 
     # --- Albums ---------------------------------------------------------------
     #
-    # send_album -chat CHAT -files LIST ?-caption TEXT? ?-reply_to_ts TS?
+    # send_album -chat CHAT -files LIST ?-caption TEXT? ?-reply_to_id ID?
     #            ?-thread T? ?-thread_parent P? ?-silent 0|1? ?-at AT?
     # Several files as one album. Each element of LIST is what send_file
     # takes, as a dict without the dashes: path or url, name, size, mime,
@@ -7542,9 +7542,9 @@ tacky::type tacky_message {
     # Answers the album row's stamp (the last file's when they went one by
     # one; a scheduled album's key).
     tackymethod send_album {args} {
-        set args [$self RowArgs $args 0 -reply_to_id -reply_to_ts]
+        set args [$self RowArgs $args 0 -reply_to_id -reply_ts]
         array set opts {-chat "" -files {} -caption "" -thread "" -thread_parent "" \
-            -silent 0 -at "" -reply_to_ts "" -mentions {}}
+            -silent 0 -at "" -reply_ts "" -mentions {}}
         array set opts $args
         CheckThreadParent opts
         set chatJid $opts(-chat)
@@ -7644,10 +7644,10 @@ tacky::type tacky_message {
                 dict for {k v} $f { if {$k ne "hash"} { lappend fargs -$k $v } }
                 if {$h ne ""} { lappend fargs -hash $h }
                 if {$i == $n && $caption ne ""} {
-                    lappend fargs -caption $caption -reply_to_ts $opts(-reply_to_ts) -mentions $mentions \
+                    lappend fargs -caption $caption -reply_ts $opts(-reply_ts) -mentions $mentions \
                         -caption_after $oids
                 } elseif {$i == 1 && $caption eq ""} {
-                    lappend fargs -reply_to_ts $opts(-reply_to_ts)
+                    lappend fargs -reply_ts $opts(-reply_ts)
                 }
                 set ts [$self send_file {*}$fargs]
                 set row [$messagestore rowAt $chatJid $ts]
@@ -7706,7 +7706,7 @@ tacky::type tacky_message {
         # A reply rides on the caption; with none, on the announcement.
         set replyId ""
         set replyTo ""
-        set replyTs $opts(-reply_to_ts)
+        set replyTs $opts(-reply_ts)
         if {$caption eq "" && $replyTs ne ""} {
             lassign [$self BuildReplyTarget $chatJid $replyTs] replyId replyTo
             set replyTs ""
@@ -7979,7 +7979,7 @@ tacky::type tacky_message {
         foreach s $srcs { $self SourceWrite $chatJid $ts $s $silent }
         if {$caption ne ""} {
             $self send -chat $chatJid -body $caption -attach_ts $ts \
-                -reply_to_ts $replyTs -silent $silent -mentions $mentions
+                -reply_ts $replyTs -silent $silent -mentions $mentions
         }
     }
 
@@ -9051,7 +9051,7 @@ tacky::type tacky_message {
         $self RefuseSecret $chatJid "a file"
         lassign [$self DeriveAddressing $chatJid] msgType toJid
         lassign [RowThread $ownRow] thread threadParent
-        # A file sent as a reply (send_file -reply_to_ts with no caption).
+        # A file sent as a reply (send_file -reply_to_id with no caption).
         set replyId [expr {$ownRow eq "" ? "" : [dict get $ownRow reply_id]}]
         set replyTo [expr {$ownRow eq "" ? "" : [dict get $ownRow reply_to]}]
         # OMEMO: the aesgcm:// fragment carries the media key, so the URL must
@@ -12556,11 +12556,15 @@ tacky::type tacky_message {
     # names something else); $chatOpt the chat's. An id no row of the chat
     # has is an error; with none, an error unless the message is optional
     # ($required 0). A caller's own `-timestamp`, the older way to name the
-    # row, is refused; a reply's
-    # `-reply_to_ts` is still taken, and must name the row the id does.
+    # row, is refused, and so is a reply's `-reply_to_ts` (removed in 1.3.0):
+    # a reply's target is its -reply_to_id, whose row's stamp the body then
+    # reads as the internal -reply_ts.
     method RowArgs {argv {required 1} {idOpt -id} {tsOpt -timestamp} {chatOpt -chat}} {
         if {$tsOpt eq "-timestamp" && [dict exists $argv -timestamp]} {
             error "-timestamp was removed in 1.3.0: name the message by $idOpt"
+        }
+        if {[dict exists $argv -reply_to_ts]} {
+            error "-reply_to_ts was removed in 1.3.0: name the message answered by -reply_to_id"
         }
         set id [dict getdef $argv $idOpt ""]
         set ts [dict getdef $argv $tsOpt ""]
@@ -12576,6 +12580,16 @@ tacky::type tacky_message {
             error "$idOpt $id and $tsOpt $ts name two different messages"
         }
         dict set argv $tsOpt $at
+        return $argv
+    }
+
+    # A send's args as a secret chat, Matrix or mail module takes them: the
+    # reply's stamp (-reply_ts here) under their -reply_to_ts.
+    proc ReplyTsOut {argv} {
+        if {[dict exists $argv -reply_ts]} {
+            dict set argv -reply_to_ts [dict get $argv -reply_ts]
+            dict unset argv -reply_ts
+        }
         return $argv
     }
 

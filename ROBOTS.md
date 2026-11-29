@@ -2245,7 +2245,9 @@ for the method's body and the handlers it hands on to (otr, mtproto,
 matrix), so module code below the public methods still works on stamps.
 Internal callers of a public method pass the row's id (`messagestore
 idAt`). Kept on purpose: the events' `-timestamp` (beside `-id`), a
-reply's `-reply_to_ts` (deprecated, not part of this removal), the
+reply's stamp, which since 1.3.0 is only the internal `-reply_ts` (the
+host's `-reply_to_ts` is refused by RowArgs; ReplyTsOut hands the stamp to
+otr, mtproto, matrix and chatmail as their `-reply_to_ts`), the
 scheduled-message key of `schedule edit|cancel|send_now` and `geoloc
 publish`'s stamp. Tests name rows with `row_id ACC CHAT TS` /
 `row_id_of CLIENT CHAT TS` (tests/*/helpers.tcl).

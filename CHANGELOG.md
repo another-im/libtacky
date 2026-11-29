@@ -3,6 +3,10 @@
 ## Unreleased
 
 Removed (breaking)
+- `reply_to_ts` is gone from `message send`, `send_file`, `send_album` and
+  `stickers send` (deprecated since 1.2.0): a call that gives it is refused,
+  naming `reply_to_id`, which is the only way to name the message answered.
+  The Message row keeps its `reply_to_ts` field.
 - MLS (https://ns.another.im/mls/0 for rooms, mls/1 for MUX channels) is
   out of 1.3.0, parked for 1.4 (the tag `park/mls-1.4`): the crate
   tacky-mls, its binding, the `mls` module and its 15 methods and two

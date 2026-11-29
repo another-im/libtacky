@@ -222,14 +222,14 @@ test caption-send-file-attaches-the-caption \
     } -result {2 https://up.example/f.jpg hello 1 urn:xmpp:sfs:0 1 hello 1}
 
 test caption-send-file-reply-without-caption-rides-the-file \
-    {send_file -reply_to_ts with no caption puts the reply on the file's message} \
+    {send_file as a reply with no caption puts the reply on the file's message} \
     {*}$common -body {
         $::_client omemo set_enabled -jid bob@example.com -value 0
         $::_client conn feed [j message -type chat -id Q1 -from bob@example.com/pc { j body -body question }]
         set q [lindex [cap_rows bob@example.com] 0]
         $::_client conn clear
         tacky message send_file -acc $acc -chat bob@example.com \
-            -url https://up.example/g.jpg -name g.jpg -mime image/jpeg -reply_to_ts [dict get $q timestamp]
+            -url https://up.example/g.jpg -name g.jpg -mime image/jpeg -reply_ts [dict get $q timestamp]
         set f [lindex [cap_written] 0]
         list [llength [cap_written]] [xsearch $f reply -ns urn:xmpp:reply:0 -get @id]
     } -result {1 Q1}
