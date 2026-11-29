@@ -1471,6 +1471,78 @@ test mtproto-chats-that-cannot-be-read-are-never-answered-not-owner \
         lappend out [xsearch $::mtg::Answers($id) -get @type] [::mtg::bodies d $rjid]
     } -result {error service-unavailable 0 result {{while broken}}}
 
+# The device's chat RJID put back as an rc7 build (mtproto-e2e/0) kept it:
+# every key of it version 0's, <peer>@D/e2e-<C> (the store's own rename
+# machinery run the other way), and the settings that name a chat under
+# that key. Answers the v0 key.
+proc ::mtg::toV0 {cl rjid} {
+    regexp {^(.+)\+e2e-(-?[0-9]+)@(.+)$} $rjid -> local id domain
+    set v0 $local@$domain/e2e-$id
+    set db [[$cl store] db]
+    set ::tacky::core::storage::JidRename [dict create $rjid $v0]
+    try {
+        $db transaction { ::tacky::core::storage::MigrateJidsOnce $db }
+    } finally {
+        set ::tacky::core::storage::JidRename ""
+    }
+    set acc [$cl account_id]
+    foreach {k v} [list chatlist_pinned [list $v0] draft:$v0 {1 hi}] {
+        set b [encoding convertto utf-8 $v]
+        $db eval {INSERT OR REPLACE INTO module_state (account_id, module, key, value)
+                  VALUES ($acc, 'setting', $k, @b)}
+    }
+    return $v0
+}
+
+test mtproto-an-rc7-store-is-renamed-and-its-chat-answers-the-gateway \
+    {R8 B-M2, the upgrade case: a store with a chat still under version 0's key, <peer>@D/e2e-<C> (its row, messages, file, settings; the open's rename failed, or an older build made it after), is never loaded under that key, which no gateway iq names and Owned would answer <not-owner/> (the gateway then ends the chat on Telegram): while the rename fails the chats are not loaded and a delivery is answered service-unavailable (retried); the next one renames the store in place and is taken; everything is under the version 1 key, nothing lost, and a send of content to the old address is refused, nothing written to it} \
+    {*}$::mtg::common -body {
+        set cjid [::mtg::ready]
+        set rjid [::mtg::peerChat $cjid]
+        c message send -chat $cjid -body "before"
+        ::mtg::pump
+        set v0 [::mtg::toV0 d $rjid]
+        set db [[d store] db]
+        $db eval {CREATE TRIGGER mtg_refuse BEFORE UPDATE OF chat_jid ON mtproto_chat
+                  BEGIN SELECT RAISE(ABORT, 'refused by the test'); END}
+        # The module reads the store again, as a start does.
+        set [d mtproto info vars Chats] [dict create]
+        d mtproto LoadChats
+        set out [list [d mtproto isChat $rjid] [d mtproto isChat $v0]]
+        set ::mtg::Deaf d
+        c message send -chat $cjid -body "after the upgrade"
+        ::mtg::pump
+        set ::mtg::Deaf {}
+        set s [lindex [::mtg::sent c send] end]
+        set n [dict get $::mtg::Chats [::mtg::idOf $cjid] seq romeo]
+        set item [j message -ns https://ns.another.im/mtproto/1 -seq $n \
+            -random_id [xsearch $s send -get @random_id] -date 1 { j data -body [xsearch $s send data -get body] }]
+        set id [::mtg::deliver d $rjid $item]
+        ::mtg::pump
+        set a $::mtg::Answers($id)
+        lappend out [xsearch $a -get @type] [xsearch $a error service-unavailable -get tag] \
+            [llength [xsearch $a error not-owner]]
+        $db eval {DROP TRIGGER mtg_refuse}
+        set id [::mtg::deliver d $rjid $item]
+        ::mtg::pump
+        lappend out [xsearch $::mtg::Answers($id) -get @type] [d mtproto isChat $rjid] [::mtg::bodies d $rjid]
+        set acc [d account_id]
+        set settings {}
+        foreach k {chatlist_pinned} {
+            lappend settings [encoding convertfrom utf-8 [$db onecolumn {SELECT value FROM module_state
+                WHERE account_id = $acc AND module = 'setting' AND key = $k}]]
+        }
+        lappend out $settings [$db eval {SELECT key FROM module_state WHERE key LIKE 'draft:%'}] \
+            [$db eval {SELECT count(*) FROM mtproto_file WHERE chat_jid = $rjid}] \
+            [$db eval {SELECT count(*) FROM chat_message WHERE chat_jid LIKE '%/e2e-%'}] \
+            [$db eval {SELECT count(*) FROM mtproto_chat WHERE chat_jid LIKE '%/e2e-%'}]
+        d conn clear
+        lappend out [::mtg::code {d message send -chat $v0 -body "in clear"}] \
+            [::mtg::code {d write [j message -type chat -to $v0 { j body -body "in clear" }]}] \
+            [lmap w [d conn get_written] { if {[dict get $w tag] ne "message"} continue; xsearch $w -get @to }]
+        string map [list [::mtg::idOf $cjid] C] $out
+    } -result {0 0 error service-unavailable 0 result 1 {before {after the upgrade}} juliet+e2e-C@tg.example draft:juliet+e2e-C@tg.example 0 0 0 {MTPROTO NO_CHAT} {MTPROTO REFUSED clear} {}}
+
 test mtproto-the-bookkeeping-cap-keeps-unstarted-timers \
     {AUDIT 2026-10-25 #19: past the bookkeeping cap the oldest entries without a timer go; a self-destructing message whose timer has not started yet stays, so its read still starts it} \
     {*}$::mtg::common -body {

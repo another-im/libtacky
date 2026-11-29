@@ -117,13 +117,20 @@ A clean switch, no transition period:
   account, so nothing there moves. A device still on /0 is offered and
   delivered nothing; its items stay queued until it runs a version that
   speaks /1 (same resource, same owner), then come as usual.
-- libtacky renames its rows once, when the store opens
-  (storage.tcl `MigrateMtprotoJids`, mark `storage mtproto_e2e_1`): every
+- libtacky renames its rows whenever the store opens with a version 0
+  chat in it (storage.tcl `MigrateMtprotoJids`, no mark: a failed rename
+  is tried again, a chat an older build made since is renamed too): every
   key `<peer>@D/e2e-<C>` of `mtproto_chat`, `mtproto_file`, the messages and
   every chat-keyed table and module state becomes `<peer>+e2e-<C>@D`, by
   the same machinery that prepares JIDs (`MigrateJids`). A file's
   `mtproto:` url keeps the chat tag it was made with (urls are looked up,
-  never recomputed).
+  never recomputed). A chat still under its old key when the module reads
+  the store is renamed then, or the chats are not loaded and the gateway's
+  iqs are answered `service-unavailable` (retried), never `<not-owner/>`.
+- Nothing goes in clear to an old address: `<peer>@D/e2e-<C>` of a
+  transport's user is still claimed as a secret chat's (a message with
+  content refused, a marker dropped), and the gateway bounces a message
+  to a resource `e2e-*` as it does one to a chat's JID.
 - Old nudges in the archive (`<notice xmlns='…/0' chat='C'/>` from
   `<peer>@D`) are still claimed: no row in the contact's chat.
 

@@ -1177,7 +1177,6 @@ namespace eval ::tacky::core::storage {
     # During MigrateMtprotoJids, the renames JidKey answers instead
     # (old -> new), every other key itself.
     variable JidRename ""
-    variable MTPROTO1_MARK {storage mtproto_e2e_1}
 }
 
 # The key $s as JIDs are prepared, or $s when it is no JID (an occupant id,
@@ -1271,39 +1270,60 @@ proc ::tacky::core::storage::MigrateJidsOnce {db} {
 # <peer>@D/e2e-<C>, under https://ns.another.im/mtproto-e2e/0; since
 # version 1 it is a bare JID of its own, <peer>+e2e-<C>@D
 # (docs/protocol/mtproto-1.md, "From version 0"). Every key of such a
-# chat, in every table and module state MigrateJids walks, is renamed once
-# by the same machinery, JidKey answering the renames, and the file marked
-# (app_state MTPROTO1_MARK). The chats are those mtproto_chat lists and those
-# messages of the mtproto encryption name.
+# chat, in every table and module state MigrateJids walks, is renamed by
+# the same machinery, JidKey answering the renames. The chats are those
+# mtproto_chat lists and those messages of the mtproto encryption name
+# (MtprotoV0Jids). Looked for at every open, no mark saying it was done: a
+# rename that failed is tried again, and a v0 chat a build before version
+# 1 made in the same file since (an older build run again on it) is
+# renamed too; a v0 key left would be no chat the gateway's iqs name, and
+# the device's <not-owner/> answer would end the chat on Telegram.
 proc ::tacky::core::storage::MigrateMtprotoJids {db} {
-    variable MTPROTO1_MARK
     variable JidRename
-    lassign $MTPROTO1_MARK mm mk
-    if {[$db exists {SELECT 1 FROM app_state WHERE module = $mm AND key = $mk}]} return
+    set old [MtprotoV0Jids $db]
+    if {![llength $old]} return
     if {[info commands ::jid] eq ""} { package require tacky::xmpp }
-    set old {}
-    if {[HasColumn $db mtproto_chat chat_jid]} {
-        lappend old {*}[$db eval {SELECT DISTINCT chat_jid FROM mtproto_chat}]
-    }
-    foreach t {chat_message message_archive} {
-        if {[HasColumn $db $t encryption]} {
-            lappend old {*}[$db eval "SELECT DISTINCT chat_jid FROM \"$t\" WHERE encryption = 'mtproto'"]
-        }
-    }
     set map {}
-    foreach j [lsort -unique $old] {
+    foreach j $old {
         set n [MtprotoJid1 $j]
         if {$n ne ""} { dict set map $j $n }
     }
-    if {[dict size $map]} {
-        set JidRename $map
-        try {
-            MigrateJidsOnce $db
-        } finally {
-            set JidRename ""
+    if {![dict size $map]} return
+    set JidRename $map
+    try {
+        MigrateJidsOnce $db
+    } finally {
+        set JidRename ""
+    }
+}
+
+# The version 0 secret chats' JIDs in the store, cheaply enough for every
+# open: mtproto_chat (a row per chat) by the shape, and the chats of the
+# message tables walked one key at a time on their primary key (a seek per
+# chat, not a scan of the rows), each of the shape asked for a row of the
+# mtproto encryption.
+proc ::tacky::core::storage::MtprotoV0Jids {db} {
+    set old {}
+    if {[HasColumn $db mtproto_chat chat_jid]} {
+        lappend old {*}[$db eval {SELECT DISTINCT chat_jid FROM mtproto_chat WHERE chat_jid LIKE '%/e2e-%'}]
+    }
+    set accounts [$db eval {SELECT id FROM accounts}]
+    foreach t {chat_message message_archive} {
+        if {![HasColumn $db $t encryption]} continue
+        foreach a $accounts {
+            lappend old {*}[$db eval "WITH RECURSIVE chats(jid) AS (
+                    SELECT MIN(chat_jid) FROM \"$t\" WHERE account_id = \$a
+                    UNION ALL
+                    SELECT (SELECT MIN(chat_jid) FROM \"$t\"
+                            WHERE account_id = \$a AND chat_jid > chats.jid)
+                        FROM chats WHERE chats.jid IS NOT NULL)
+                SELECT jid FROM chats
+                WHERE jid IS NOT NULL AND jid LIKE '%/e2e-%'
+                  AND EXISTS (SELECT 1 FROM \"$t\" WHERE account_id = \$a
+                        AND chat_jid = chats.jid AND encryption = 'mtproto')"]
         }
     }
-    $db eval {INSERT OR REPLACE INTO app_state (module, key, value) VALUES ($mm, $mk, CAST('1' AS BLOB))}
+    lsort -unique $old
 }
 
 # The version 1 JID of a version 0 chat JID <peer>@D/e2e-<C>, or "".
@@ -1926,9 +1946,6 @@ proc ::tacky::core::storage::Migrate {db path {progress ""}} {
             variable JID_MARK
             lassign $JID_MARK mm mk
             $db eval {INSERT INTO app_state (module, key, value) VALUES ($mm, $mk, CAST('1' AS BLOB))}
-            variable MTPROTO1_MARK
-            lassign $MTPROTO1_MARK mm mk
-            $db eval {INSERT INTO app_state (module, key, value) VALUES ($mm, $mk, CAST('1' AS BLOB))}
             MarkLine $db
             $db eval "PRAGMA user_version = $SCHEMA_VERSION"
         }
@@ -2136,7 +2153,8 @@ proc ::tacky::core::storage::Migrate {db path {progress ""}} {
                 set msg "storage: the JIDs of $path were not prepared, the store opens unmigrated: $err"
                 if {[catch {jlog error $msg}]} { puts stderr $msg }
             }
-            # The Telegram secret chats' JIDs of version 0 renamed, once.
+            # The Telegram secret chats' JIDs of version 0 renamed, at
+            # every open that finds one.
             if {[catch {$db transaction { MigrateMtprotoJids $db }} err]} {
                 set msg "storage: the secret chats of $path were not renamed: $err"
                 if {[catch {jlog error $msg}]} { puts stderr $msg }
@@ -2755,6 +2773,21 @@ tacky::type tacky_store {
     }
 
     # ---- MTProto secret chats (modules/mtproto.tcl) -------------------------
+
+    # Every version 0 secret chat's key renamed to version 1's
+    # (MigrateMtprotoJids, as the open does), in a transaction of its own
+    # (a savepoint in a burst held): for a chat the open's rename left.
+    # Raises when it fails, nothing changed.
+    method mtproto_rename_v0 {} {
+        $self db
+        $db transaction { ::tacky::core::storage::MigrateMtprotoJids $db }
+    }
+
+    # Whether KEY is a version 0 secret chat's (MtprotoJid1 renames it).
+    method mtproto_v0 {key} {
+        if {[info commands ::jid] eq ""} { package require tacky::xmpp }
+        expr {[::tacky::core::storage::MtprotoJid1 $key] ne ""}
+    }
 
     # Every secret chat of the account on this device, {chat_jid chat_id peer
     # access_hash role owner state created state_blob} each.

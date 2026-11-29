@@ -30,7 +30,7 @@ proc jm_msg {chat ts body args} {
 
 proc jm_setting {key value} {
     set v [encoding convertto utf-8 $value]
-    db eval {INSERT INTO module_state (account_id, module, key, value) VALUES (1, 'setting', $key, @v)}
+    db eval {INSERT OR REPLACE INTO module_state (account_id, module, key, value) VALUES (1, 'setting', $key, @v)}
 }
 
 proc jm_get_setting {key} {
@@ -544,14 +544,13 @@ test jidcase-migrate-rekeys-deleted-message-ids {the ids of messages deleted her
         }
     } -result {bob@example.com o9 bob@example.com bob@example.com s9 {}}
 
-test jidcase-migrate-mtproto-e2e-0-chats-renamed {a Telegram secret chat of https://ns.another.im/mtproto-e2e/0, <peer>@D/e2e-<C>, is <peer>+e2e-<C>@D after the open (docs/protocol/mtproto-1.md): its mtproto_chat row, its files, its messages and the settings naming it; the contact's own chat and a direct chat stay; once, by the mark} \
+test jidcase-migrate-mtproto-e2e-0-chats-renamed {a Telegram secret chat of https://ns.another.im/mtproto-e2e/0, <peer>@D/e2e-<C>, is <peer>+e2e-<C>@D after the open (docs/protocol/mtproto-1.md): its mtproto_chat row, its files, its messages and the settings naming it; the contact's own chat and a direct chat stay} \
     -setup {
         set path [file join [file tempdir jidcase] s.aps]
     } -cleanup {
         file delete -force [file dirname $path]
     } -body {
         jm_old_store $path {
-            db eval {DELETE FROM app_state WHERE module = 'storage' AND key = 'mtproto_e2e_1'}
             set blob [encoding convertto utf-8 {gw tg.example}]
             foreach {chat id} {romeo@tg.example/e2e-7001 7001 romeo@tg.example/e2e--5 -5 bob@example.com/mtproto-3 3} {
                 db eval {INSERT INTO mtproto_chat (account_id, chat_jid, chat_id, peer, state, state_blob)
@@ -571,7 +570,84 @@ test jidcase-migrate-mtproto-e2e-0-chats-renamed {a Telegram secret chat of http
                 [db eval {SELECT chat_jid, url FROM mtproto_file}] \
                 [db eval {SELECT chat_jid, body FROM chat_message ORDER BY timestamp}] \
                 [jm_get_setting chatlist_pinned] \
-                [db eval {SELECT key FROM module_state WHERE key LIKE 'draft:%'}] \
-                [db eval {SELECT count(*) FROM app_state WHERE module = 'storage' AND key = 'mtproto_e2e_1'}]
+                [db eval {SELECT key FROM module_state WHERE key LIKE 'draft:%'}]
         }
-    } -result {{romeo+e2e--5@tg.example bob@example.com/mtproto-3 romeo+e2e-7001@tg.example} {romeo+e2e-7001@tg.example mtproto:9/abc/f.bin} {romeo+e2e-7001@tg.example secret romeo@tg.example plain} {romeo+e2e-7001@tg.example romeo@tg.example} draft:romeo+e2e-7001@tg.example 1}
+    } -result {{romeo+e2e--5@tg.example bob@example.com/mtproto-3 romeo+e2e-7001@tg.example} {romeo+e2e-7001@tg.example mtproto:9/abc/f.bin} {romeo+e2e-7001@tg.example secret romeo@tg.example plain} {romeo+e2e-7001@tg.example romeo@tg.example} draft:romeo+e2e-7001@tg.example}
+
+# An rc7 store's version 0 secret chat, as that build left it: its
+# mtproto_chat row, a file, two messages of the mtproto encryption and a
+# notice row, and the settings naming the chat. Its JIDs were prepared
+# (jids_prepared): only the secret chats' rename is left.
+proc jm_v0_chat {chat id} {
+    db eval {INSERT OR IGNORE INTO app_state (module, key, value) VALUES ('storage', 'jids_prepared', CAST('1' AS BLOB))}
+    set blob [encoding convertto utf-8 {gw tg.example}]
+    db eval {INSERT INTO mtproto_chat (account_id, chat_jid, chat_id, peer, state, state_blob)
+             VALUES (1, $chat, $id, 'romeo@tg.example', 'ready', @blob)}
+    set k [binary decode hex 00]
+    db eval {INSERT INTO mtproto_file (account_id, tg_id, chat_jid, key, iv, url)
+             VALUES (1, $id, $chat, @k, @k, 'mtproto:' || $id || '/abc/f.bin')}
+    jm_msg $chat [expr {$id * 10 + 1}] "secret-$id-a" from_jid romeo@tg.example
+    jm_msg $chat [expr {$id * 10 + 2}] "secret-$id-b" from_jid ivan@example.com
+    db eval {UPDATE chat_message SET encryption = 'mtproto' WHERE chat_jid = $chat}
+}
+
+proc jm_v0_settings {chats} {
+    set dict {}
+    set pins {}
+    foreach c $chats {
+        dict set dict $c 1
+        dict set pins $c {{id p1 at 1}}
+    }
+    jm_setting chatlist_pinned [linsert $chats end romeo@tg.example]
+    jm_setting chatlist_closed $chats
+    jm_setting notify_until $dict
+    jm_setting chatsync_pins $pins
+    jm_setting chatsync_mutes $dict
+    foreach c $chats { jm_setting draft:$c {1 hi} }
+}
+
+# The store's rows that name a secret chat, as {table/setting rows} pairs.
+proc jm_v0_read {} {
+    set out {}
+    lappend out chats [db eval {SELECT chat_jid FROM mtproto_chat ORDER BY chat_id}]
+    lappend out files [db eval {SELECT chat_jid, url FROM mtproto_file ORDER BY tg_id}]
+    lappend out messages [db eval {SELECT chat_jid, body, encryption FROM chat_message ORDER BY timestamp}]
+    foreach k {chatlist_pinned chatlist_closed notify_until chatsync_pins chatsync_mutes} {
+        lappend out $k [jm_get_setting $k]
+    }
+    lappend out drafts [db eval {SELECT key FROM module_state WHERE key LIKE 'draft:%' ORDER BY key}]
+    return $out
+}
+
+test jidcase-migrate-mtproto-v0-renamed-at-every-open {R8 B-M2/B-L1: an rc7-shaped store's version 0 secret chat (its row, file, messages, draft and the settings naming it: pinned, closed, muted until, pinned messages, mutes) is renamed at an open after one whose rename failed (tried again: no mark gates it), and a v0 chat an older build made in the file since is renamed at the next open; nothing lost, nothing named by its old key} \
+    -setup {
+        set path [file join [file tempdir jidcase] s.aps]
+    } -cleanup {
+        file delete -force [file dirname $path]
+    } -body {
+        set a romeo@tg.example/e2e-7001
+        set b romeo@tg.example/e2e-7002
+        jm_old_store $path {
+            jm_v0_chat $a 7001
+            jm_v0_settings [list $a]
+            db eval {CREATE TRIGGER jm_refuse BEFORE UPDATE OF chat_jid ON mtproto_chat
+                     BEGIN SELECT RAISE(ABORT, 'refused by the test'); END}
+        }
+        set first [jm_open_and_read $path {
+            set r [dict get [jm_v0_read] chats]
+            db eval {DROP TRIGGER jm_refuse}
+            set r
+        }]
+        set second [jm_open_and_read $path { jm_v0_read }]
+        # An older build run on the file again: a new v0 chat, its settings.
+        sqlite3 db $path
+        jm_v0_chat $b 7002
+        jm_setting chatlist_pinned [list $b romeo+e2e-7001@tg.example romeo@tg.example]
+        jm_setting notify_until [list $b 1 romeo+e2e-7001@tg.example 1]
+        jm_setting draft:$b {2 hey}
+        db close
+        set third [jm_open_and_read $path { jm_v0_read }]
+        list $first $second [dict get $third chats] [dict get $third files] [dict get $third messages] \
+            [dict get $third chatlist_pinned] [dict get $third notify_until] [dict get $third drafts] \
+            [expr {[string first /e2e- $second] < 0 && [string first /e2e- $third] < 0}]
+    } -result {romeo@tg.example/e2e-7001 {chats romeo+e2e-7001@tg.example files {romeo+e2e-7001@tg.example mtproto:7001/abc/f.bin} messages {romeo+e2e-7001@tg.example secret-7001-a mtproto romeo+e2e-7001@tg.example secret-7001-b mtproto} chatlist_pinned {romeo+e2e-7001@tg.example romeo@tg.example} chatlist_closed romeo+e2e-7001@tg.example notify_until {romeo+e2e-7001@tg.example 1} chatsync_pins {romeo+e2e-7001@tg.example {{id p1 at 1}}} chatsync_mutes {romeo+e2e-7001@tg.example 1} drafts draft:romeo+e2e-7001@tg.example} {romeo+e2e-7001@tg.example romeo+e2e-7002@tg.example} {romeo+e2e-7001@tg.example mtproto:7001/abc/f.bin romeo+e2e-7002@tg.example mtproto:7002/abc/f.bin} {romeo+e2e-7001@tg.example secret-7001-a mtproto romeo+e2e-7001@tg.example secret-7001-b mtproto romeo+e2e-7002@tg.example secret-7002-a mtproto romeo+e2e-7002@tg.example secret-7002-b mtproto} {romeo+e2e-7002@tg.example romeo+e2e-7001@tg.example romeo@tg.example} {romeo+e2e-7002@tg.example 1 romeo+e2e-7001@tg.example 1} {draft:romeo+e2e-7001@tg.example draft:romeo+e2e-7002@tg.example} 1}

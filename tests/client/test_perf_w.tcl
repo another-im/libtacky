@@ -535,7 +535,7 @@ test perf-w-the-streamed-export-writes-the-document-it-wrote-whole \
         file delete -force $pw_root
     } -body {
         pw_fixed_export $pw_root
-    } -result {874192 71b0e7f0fa7e4e1a1fd3a85cf3ea271d8fa7904512a190f7daaa26eb056c3bbe}
+    } -result {874087 ce6a49cd0f2a6f76b0dd4a77e3404cad4ffcdee0690bf386dfd82dc4a8dfb491}
 
 # The sealed document of the same installation, opened again: its 1,500
 # rows are handed to the sealing writer 500 at a time (WriteUser's emit),

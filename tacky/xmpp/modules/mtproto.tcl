@@ -320,8 +320,8 @@ tacky::type tacky_mtproto {
     method LoadChats {{strict 0}} {
         set rows {}
         if {$strict} {
-            set rows [$store mtproto_chats $accountId]
-        } elseif {[catch {set rows [$store mtproto_chats $accountId]} err]} {
+            set rows [$self ReadChats]
+        } elseif {[catch {set rows [$self ReadChats]} err]} {
             jlog error "mtproto: the chats could not be read: $err"
             set LoadFailed 1
             return
@@ -364,6 +364,34 @@ tacky::type tacky_mtproto {
             }
             dict set Chats [dict get $row chat_jid] $c
         }
+    }
+
+    # The store's chats, every one under its version 1 key: a chat still
+    # under version 0's, <peer>@D/e2e-<C> (the open's rename failed, or an
+    # older build made it since), is renamed in place (the store's
+    # mtproto_rename_v0) and the rows read again. One that stays raises:
+    # loaded under the old key it would be no chat the gateway's iqs name
+    # (<peer>+e2e-<C>@D), Owned would answer them <not-owner/>, and the
+    # gateway ends a chat so answered on Telegram, for good; unloaded
+    # (LoadFailed) they are answered service-unavailable, retried.
+    method ReadChats {} {
+        set rows [$store mtproto_chats $accountId]
+        if {![$self HasV0 $rows]} { return $rows }
+        jlog warn "mtproto: version 0 secret chats in the store: renamed now"
+        $store mtproto_rename_v0
+        set rows [$store mtproto_chats $accountId]
+        if {[$self HasV0 $rows]} {
+            return -code error -errorcode {MTPROTO STORE V0} \
+                "version 0 secret chats were left under their old keys"
+        }
+        return $rows
+    }
+
+    method HasV0 {rows} {
+        foreach row $rows {
+            if {[$store mtproto_v0 [dict get $row chat_jid]]} { return 1 }
+        }
+        return 0
     }
 
     method Save {jid} {

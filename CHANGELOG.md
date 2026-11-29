@@ -130,10 +130,16 @@ Host-visible
   docs/protocol/mtproto-1.md. ChatEntry `jid`, every `mtproto` verb's
   `-chat` and the events name it; the gateway's nudge comes from it, so a
   push, a notification, an unread count, a block and the archive are the
-  secret chat's by its JID alone. The store renames a chat of version 0
-  once when it opens (rows, files, messages, settings); an old nudge in
-  the archive is still no row. A gateway speaking only version 0 offers
-  no secret chat.
+  secret chat's by its JID alone. The store renames the chats of version
+  0 whenever it opens with one (rows, files, messages, settings; no
+  mark, so a failed rename, or a chat an older build made since, is
+  renamed at the next open); one still under its old key is not loaded,
+  the gateway's iqs answered service-unavailable (retried), never
+  `<not-owner/>`, which would end the chat on Telegram. An old address
+  `<peer>@<gateway>/e2e-<C>` is still a secret chat's: nothing goes to it
+  in clear (a message with content refused, a marker dropped). An old
+  nudge in the archive is still no row. A gateway speaking only version 0
+  offers no secret chat.
 - **Breaking: one sync store and shared items replace the feature nodes.**
   Module `sync` (docs/protocol/sync-0.md): a host's key/value entries for
   the account's own devices (`set`, `get`, `delete`, `list` by pages,
