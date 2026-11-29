@@ -89,7 +89,9 @@ Every item is a sealed XEP-0477 item under `https://ns.another.im/sealed/1`
 On `<Ready>` a device fetches `head` alone, then only the buckets whose
 `sha` differs from the copy it holds, by item id, at most 8 per request
 (XEP-0060 §6.5.8). With nothing changed a connect costs one small item.
-A resumed stream (XEP-0198) reads nothing. PEP events (`+notify`) bring a
+A node with no `head` (its writer stopped between a bucket and the head),
+or a head this device cannot open, has every item read at once. A resumed
+stream (XEP-0198) reads nothing. PEP events (`+notify`) bring a
 bucket or the head as it changes; a bucket event is merged at once.
 
 ### 3.2 Writing
@@ -122,9 +124,12 @@ newer one.
   deleted key back), unless it was written here and has not gone up yet.
 - A bucket or the head this device cannot open yet (sealed before it
   joined, or signed by an own device whose identity is not in yet) is not
-  published over: the changes wait here until it opens (re-read when our
-  own devices change, or the copy another device seals again for us
-  arrives).
+  published over at first: the changes wait here until it opens (re-read
+  when our own devices change, or the copy another device seals again for
+  us arrives), for two minutes at most, and not at all once its signer is
+  no device of ours any more. Then this device's entries go up over it:
+  every device keeps its own entries, and the one that sealed it merges
+  what the copy lacks when it is back.
 - A replay of an older item changes nothing: each entry in it is older
   than or equal to what the device holds, or below `gc`.
 
