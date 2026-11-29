@@ -1232,7 +1232,7 @@ tacky::type tacky_mux {
     }
 
     # The wire's `destroy` (a type has its own on every instance: client.tcl
-    # delegates {mux destroy} here, as mix's own).
+    # delegates {mux destroy} here).
     method DestroyRoom {args} {
         set o [$self Opts destroy {-reason ""} $args]
         set room [Bare destroy room [dict get $o -room]]
