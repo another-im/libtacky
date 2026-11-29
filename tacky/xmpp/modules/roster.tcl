@@ -290,13 +290,9 @@ tacky::type tacky_roster {
     method A {} { $client account_id }
 
     # Return full roster from local store
-    # A XEP-0369 channel the server keeps in the roster (XEP-0405) is no
-    # contact: `mix list` has it, and the chat list its chat.
     tackymethod get {args} {
         set results {}
-        set mix [$client has mix]
         foreach item [[$self S] roster_items [$self A]] {
-            if {$mix && ![catch {$client mix IsChannel [dict get $item jid]} c] && $c} continue
             lappend results [Shape $item]
         }
         return $results
@@ -364,25 +360,14 @@ tacky::type tacky_roster {
     # is stored yet (2.6.2), which asks for the whole roster and a version.
     # The get at a new session's Ready waits for the server's own features
     # when they may still be coming (OnReady).
-    #
-    # XEP-0405: with the account's server a MIX-PAM one (mix.tcl
-    # RosterAnnotate) the get carries <annotate/>, and the server marks
-    # each channel in the answer and in the pushes that follow. -full 1
-    # (mix.tcl, the first time the server is known to be one) asks for
-    # the whole roster whatever is stored, so the marks come.
     method request {args} {
         set verAttr {}
         if {[$self StreamHas urn:xmpp:features:rosterver]} {
-            dict set verAttr -ver [expr {[string is true -strict [dict getdef $args -full 0]]
-                ? "" : [[$self S] roster_version [$self A]]}]
+            dict set verAttr -ver [[$self S] roster_version [$self A]]
         }
-        set annotate [expr {[$client has mix]
-            && ![catch {$client mix RosterAnnotate} a] && $a}]
         $client iq request \
-            -payload [j query -ns jabber:iq:roster {*}$verAttr {
-                if {$annotate} { j #as-is [::tacky::mix::roster_annotate] }
-            }] \
-            -command [mymethod OnResult $annotate [dict getdef $args -command ""] \
+            -payload [j query -ns jabber:iq:roster {*}$verAttr] \
+            -command [mymethod OnResult [dict getdef $args -command ""] \
                 [tacky_onerror $client roster request \
                         [dict getdef $args -command ""] [dict getdef $args -onerror ""]]]
     }
@@ -507,7 +492,7 @@ tacky::type tacky_roster {
     # (bus only: nothing changed for a host to reread): a module waiting for
     # this session's roster (pubsub's held -contacts events) stops waiting
     # and judges by the stored one, which is all there is.
-    method OnResult {annotated command onerror stanza} {
+    method OnResult {command onerror stanza} {
         if {[xsearch $stanza -get @type] eq "error"} {
             $client bus publish roster:<Unavailable>
             if {$onerror ne ""} {
@@ -515,7 +500,7 @@ tacky::type tacky_roster {
             }
             return
         }
-        if {[catch {$self StoreResult $stanza $annotated} err opts]} {
+        if {[catch {$self StoreResult $stanza} err opts]} {
             $client bus publish roster:<Unavailable>
             return -options $opts $err
         }
@@ -523,7 +508,7 @@ tacky::type tacky_roster {
     }
 
     # Handle roster query result (full roster)
-    method StoreResult {stanza {annotated 0}} {
+    method StoreResult {stanza} {
         set type_ [xsearch $stanza -get @type]
 
         # Server returned an error (e.g. item-not-found, internal-server-error)
@@ -565,13 +550,6 @@ tacky::type tacky_roster {
             lappend ops [$self ItemOp $itemNode]
         }
         [$self S] commit $ops
-        # XEP-0405: which items are MIX channels (mix.tcl).
-        if {[$client has mix]} {
-            if {[catch {$client mix RosterItems $annotated \
-                    [xsearch $stanza query item -gather node]} err]} {
-                jlog warn "mix: the roster's channels were not read: $err"
-            }
-        }
 
         $client emit roster <Changed> -action clear
     }
@@ -613,9 +591,6 @@ tacky::type tacky_roster {
                 continue
             }
 
-            if {[$client has mix] && [catch {$client mix RosterPush $itemNode} err]} {
-                jlog warn "mix: a pushed roster item was not read: $err"
-            }
             if {$subscription eq "remove"} {
                 [$self S] commit [list [::tacky::core::storage::op_roster_remove [$self A] $jid]]
                 $client emit roster <Changed> -action remove -jid $jid
@@ -1188,12 +1163,11 @@ tacky::type tacky_roster {
     # which on a server without the race is a presence they already have.
     # The same presence the broadcast carried (show, status, caps); none
     # before this stream said one (the broadcast still reaches them), none
-    # to a contact we block, none to a MIX channel's roster item.
+    # to a contact we block.
     method PresenceOnMutual {jid} {
         if {[catch {$client conn state} st] || $st ne "connected"} return
         if {[catch {$client presenceSaid} said] || !$said} return
         if {[$client has blocking] && [$client blocking covers $jid]} return
-        if {[$client has mix] && ![catch {$client mix IsChannel $jid} c] && $c} return
         if {[catch {$client presence ownStanza} p]} return
         dict set p attrs to $jid
         if {[catch {$client write $p} err]} {

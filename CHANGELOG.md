@@ -23,6 +23,17 @@ Removed (breaking)
   the account's key-package node is deleted once. A MUX channel requiring
   mls/1 is refused feature-not-implemented; a voice channel whose
   voice#e2ee is `mls`, no-e2ee.
+- MIX (XEP-0369 MIX-CORE with XEP-0403, 0404, 0405, 0406, 0407 and 0408)
+  is out of 1.3.0, parked for 1.4 (the tag `park/mls-1.4`): the `mix`
+  module and its 16 methods and four events (`<Changed>`, `<Invited>`,
+  `<ParticipantsChanged>`, `<PresenceChanged>`), the types MixChannel and
+  MixParticipant, ChatEntry kind and source `mix`, OmemoRoomStatus reason
+  `mix`, the XEP-0405 `<annotate/>` on the roster get, and the advertised
+  urn:xmpp:mix:core:1 and urn:xmpp:mix:pam:2. What a 1.3 beta stored: a
+  channel's `channel?join` rows stay readable (a `free` row of the chat
+  list), a channel the server keeps in the roster is an ordinary roster
+  item, and `roster get` lists it again. `roster identify` still answers
+  protocol `mix` for a MIX service or channel.
 
 Host-visible
 - A one-to-one call's media goes the instant the call ends, whatever the

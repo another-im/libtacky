@@ -3481,11 +3481,6 @@ tacky::type tacky_message {
             $client emit message <Blocked> -from $fromBare -reason stranger
             return
         }
-        # XEP-0407: an invitation to a MIX channel is told (mix.tcl
-        # Invitation); the message is a row of the inviter's chat all the same.
-        if {!$isOwn && [$client has mix]} {
-            if {[catch {$client mix Invitation $stanza} err]} { jlog warn "mix: $err" }
-        }
         # XEP-0172 §4.3: a nick the peer's own message carries names a
         # stranger or an unnamed contact (nick.tcl), heard before the row is
         # stored so the chat list's first <Item> for it is named.
@@ -3576,7 +3571,6 @@ tacky::type tacky_message {
 
     method KnownRoom {bare} {
         if {[catch {$client muc IsKnown $bare} known] == 0 && $known} { return 1 }
-        if {[$self MixChannel $bare]} { return 1 }
         if {[catch {$client bookmarks Row $bare} bm] == 0 && $bm ne ""} { return 1 }
         if {[catch {$client muc Subscribed $bare} sub] == 0 && $sub} { return 1 }
         return 0
@@ -9389,8 +9383,7 @@ tacky::type tacky_message {
                 regsub {\?join$} $chatJid {} roomJid
                 set joined [expr {[catch {$client muc is_joined -jid $roomJid} j] == 0 && $j}]
                 if {($joined && ![$self RoomSyncing $chatJid])
-                        || (!$joined && [catch {$client muc Subscribed $roomJid} sub] == 0 && $sub)
-                        || (!$joined && [$self MixChannel $roomJid] && ![$self RoomSyncing $chatJid])} {
+                        || (!$joined && [catch {$client muc Subscribed $roomJid} sub] == 0 && $sub)} {
                     dict set ArchiveJudged [dict get $msg own_id] 1
                     $self RetrySend $msg
                 } else {
@@ -9522,8 +9515,7 @@ tacky::type tacky_message {
         if {[dict exists $RoomWalkQueue $roomChatJid]} return
         regsub {\?join$} $roomChatJid {} roomJid
         if {![info exists PendingRetry($roomJid)]} return
-        if {([catch {$client muc is_joined -jid $roomJid} joined] || !$joined)
-                && ![$self MixChannel $roomJid]} return
+        if {[catch {$client muc is_joined -jid $roomJid} joined] || !$joined} return
         unset PendingRetry($roomJid)
         foreach msg [$self PendingSends all] {
             if {[dict get $msg chat_jid] ne $roomChatJid} continue
@@ -12639,10 +12631,9 @@ tacky::type tacky_message {
         return [jid bare [$client cget -jid]]
     }
 
-    # Our nick and our stable id in a groupchat, whichever module holds the
-    # room: the XEP-0045 room we are in by presence. "" when it does not know.
+    # Our nick and our stable id in a groupchat: the XEP-0045 room we are
+    # in by presence. "" when it does not know.
     method MyNickFor {roomJid} {
-        if {[$self MixChannel $roomJid]} { return [$client mix NickOf $roomJid] }
         return [$client muc my_nick -jid $roomJid]
     }
 
@@ -12650,7 +12641,6 @@ tacky::type tacky_message {
     # design §3.2): what the room's native join said, where the channel's
     # own self-presence has not said it yet and the channel vouches for ids.
     method MyOccupantIdFor {roomJid} {
-        if {[$self MixChannel $roomJid]} { return [$client mix ParticipantIdOf $roomJid] }
         set mine [$client muc my_occupant_id -jid $roomJid]
         if {$mine eq "" && [$client has mux]
                 && ![catch {$client muc TrustsOccupantId $roomJid} t] && $t
@@ -12658,14 +12648,6 @@ tacky::type tacky_message {
             set mine $o
         }
         return $mine
-    }
-
-    # Whether $roomJid is a XEP-0369 channel the account is in (mix.tcl):
-    # its chat is ${roomJid}?join as a room's is, our nick and occupant id
-    # the mix module's (our participant id), and it takes our sends
-    # without a join.
-    method MixChannel {roomJid} {
-        expr {[$client has mix] && ![catch {$client mix IsChannel $roomJid} c] && $c}
     }
 
     # The stanza's XEP-0421 occupant-id, or "" unless it comes from a room
@@ -12676,9 +12658,6 @@ tacky::type tacky_message {
         if {$occ eq ""} { return "" }
         set from [xsearch $msgNode -get @from]
         if {![jid valid $from]} { return "" }
-        # A channel's: mix.tcl Normalize wrote it from the participant id
-        # the channel gave, any other taken out.
-        if {[$self MixChannel [jid bare $from]]} { return $occ }
         if {[catch {$client muc TrustsOccupantId [jid bare $from]} ok] || !$ok} {
             return ""
         }
@@ -13813,16 +13792,6 @@ tacky::type tacky_message {
                 -stanza $resultNode
             return [dict create verdict drop timestamp $ts]
         }
-        # A MIX channel's archive (XEP-0369 §6.2): its messages in the room
-        # shape (mix.tcl Normalize), the channel's own checked below.
-        if {!$roomCopy && [IsRoomChatJid $chatJid]
-                && [$self MixChannel [regsub {\?join$} $chatJid {}]]} {
-            set from [xsearch $msgNode -get @from]
-            if {[jid valid $from] && [jid matches-bare $from [regsub {\?join$} $chatJid {}]]} {
-                set msgNode [$client mix NormalizeArchived [regsub {\?join$} $chatJid {}] $msgNode]
-                if {$msgNode eq ""} { return [dict create verdict drop timestamp $ts] }
-            }
-        }
         # A room's own archive speaks for that room alone: a result whose
         # message is not from the room or one of its occupants (a chat
         # message "from" a contact, a groupchat from another room) is the
@@ -14180,7 +14149,6 @@ tacky::type tacky_message {
     method ArchivedOwnOrHold {chatJid serverId msgNode} {
         if {$serverId eq "" || [xsearch $msgNode -get @type] ne "groupchat"} return
         regsub {\?join$} $chatJid {} room
-        if {[$self MixChannel $room]} return
         set raw [stanza_occupant_id $msgNode]
         if {$raw eq ""} return
         set ownId [xsearch $msgNode -get @id]
@@ -14267,9 +14235,6 @@ tacky::type tacky_message {
         set myNick [expr {[catch {$self MyNickFor $roomBare} n] ? "" : $n}]
         set myOcc [expr {[catch {$self MyOccupantIdFor $roomBare} o] ? "" : $o}]
         set byOcc [expr {$myOcc ne "" && $occ ne "" && $occ eq $myOcc}]
-        # A channel's nick is the sender's to write; its participant id
-        # (the from's resource) is the channel's (XEP-0369).
-        if {[$self MixChannel $roomBare]} { return $byOcc }
         expr {($myNick ne "" && $nick eq $myNick) || $byOcc}
     }
 

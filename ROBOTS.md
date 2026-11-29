@@ -2159,25 +2159,21 @@ An update waits for keys being fetched as a call message does, realtime
 data is dropped. The bodiless OMEMO 2 message may still wake a push
 service that counts every OMEMO payload as a message (see "Bodyless
 signals under OMEMO 2"); an app's updates are rare enough to accept it.
-**MIX channels (2026-11-17, 1.3.0).** XEP-0369 is in 1.3 (the user's
-ruling of 2026-11-11), joined only through the account's server
-(XEP-0405 PAM). A channel's chat is `channel?join`, the room shape, so
-message.tcl's room paths serve it: mix.tcl's `Normalize` rewrites each
-channel message before it is filed (`from` channel/nick, the participant
-id as a XEP-0421 occupant-id, the channel's message id as a stanza-id by
-the channel; any the sender put in dropped), and message.tcl asks mix
-where it asked muc (`MixChannel`: MyNickFor, MyOccupantIdFor,
-OccupantIdOf, KnownRoom, the archive's ParseResultNode, RetryPending).
-The muc module is untouched. Ours is a copy with our `<submission-id/>`
-or our participant id. Chat-list kind and source `mix`; `roster get`
-leaves channels out. A XEP-0407 retraction is applied as XEP-0424's,
-the author's alone, the row kept (never delete). OMEMO is refused there.
-ejabberd 26.09's mod_mix is the only server here: messages and
-participants nodes alone (no information, presence, config,
-allowed/banned or XEP-0407), `<mix/>` in urn:xmpp:mix:core:0 on relayed
-messages, the `<client-join/>` answer named core:1, a crash on every
-`<create/>` (the rig compiles a fixed mod_mix.erl), no answer to a join
-of a destroyed channel. Prosody 13 has no MIX.
+**MIX channels (removed in 1.3.0, parked for 1.4).** XEP-0369 with
+XEP-0403..0408 (module `mix`, joined through the account's server by
+XEP-0405 PAM) came with 1.3.0-beta and was removed before the final by
+the owner's ruling of 2026-11-29: the tag `park/mls-1.4` (develop
+09a7f683) holds it whole, and the removal is one commit (code, schema,
+tests, the rig's mod_mix and its fixed mod_mix.erl, docs) so 1.4 brings
+it back with `git revert`. message.tcl's `MixChannel` paths, chatlist's
+kind and source `mix`, roster's `<annotate/>` and channel filtering,
+omemo's `mix` reason and the client's presence and message hooks went
+with it. What a 1.3 beta stored: a channel's `channel?join` rows stay
+readable as a room's history (a `free` row); the module's module_state
+rows are left alone (no key material; 1.4 reads them again); a channel
+the server keeps in the roster is an ordinary item. `roster identify`
+still says protocol `mix` for a MIX service or channel, so a host does
+not try a MUC join there.
 
 **XEP-0463 for followed rooms has no iq (2026-11-17, 1.3.0, lane RMT of
 r13).** XEP-0463 0.2.0's only request is the `<mav/>` of a join presence

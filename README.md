@@ -271,6 +271,8 @@ for calls on a LiveKit SFU: MatrixRTC, MUX voice channels),
 `WITH_OPENPGP` default to 1. `make config` prints what a build carries.
 MLS (mls/0, mls/1) is not in 1.3.0: it is parked for 1.4 (the tag
 `park/mls-1.4`).
+MIX (XEP-0369 with 0403..0408) is not in 1.3.0 either: parked for 1.4 in
+the same tag.
 
 | target | what it does |
 |---|---|

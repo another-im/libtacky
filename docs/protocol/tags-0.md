@@ -246,7 +246,7 @@ and its rules:
 - `skip_accounts`, `types`, `skip_types`, `domains`, `skip_domains`:
   one element each, the values between spaces. Kinds (`tags.tcl:ChatType`):
   `secret` (row kind `secret` or `mtproto`), `rooms` (a row with
-  `mux_room`), `channels` / `groups` (kind `muc` or `mix`, by
+  `mux_room`), `channels` / `groups` (kind `muc`, by
   `channel`), `bots` / `people` (anyone else, by `bot`). A domain is the
   chat JID's after `@`; `*.example.org` takes example.org and its
   subdomains.
@@ -421,8 +421,8 @@ empty workspaces in general is a good idea".
   every channel at once) or an account is removed here; and when a host
   asks (`workspaces sweep`, once at its start after the first chat list).
 - A chat of the list (`chatlist.tcl:Live`): any row not closed; a room's
-  row only while we are in it or on our way in, set to join, invited, a
-  member (MIX) or subscribed (MUC/Sub). A room left whose
+  row only while we are in it or on our way in, set to join, invited or
+  subscribed (MUC/Sub). A room left whose
   bookmark or history stays is not one.
 - Removed: every workspace showing no such chat (`tags.tcl:Matches`),
   except:

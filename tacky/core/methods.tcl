@@ -164,10 +164,6 @@ namespace eval ::tacky::core::wire {
             posts_page publish react retract retract_comment subscribe
             unsubscribe
         }
-        mix {
-            access config create destroy info invite join leave list messages
-            participants register_nick retract set_access set_config set_nick
-        }
         mood {
             clear get list set
         }
@@ -627,22 +623,6 @@ namespace eval ::tacky::core::wire {
         microblog/retract_comment {acc comment id jid}
         microblog/subscribe {acc jid}
         microblog/unsubscribe {acc jid}
-        mix/access {acc channel list}
-        mix/config {acc channel}
-        mix/create {acc service}
-        mix/destroy {acc channel}
-        mix/info {acc channel}
-        mix/invite {acc channel invitee}
-        mix/join {acc channel}
-        mix/leave {acc channel}
-        mix/list {acc}
-        mix/messages {acc channel}
-        mix/participants {acc channel}
-        mix/register_nick {acc nick service}
-        mix/retract {acc channel id}
-        mix/set_access {acc channel jid list}
-        mix/set_config {acc channel form}
-        mix/set_nick {acc channel nick}
         mood/clear {acc}
         mood/get {acc jid}
         mood/list {acc}
@@ -1064,10 +1044,6 @@ namespace eval ::tacky::core::wire {
         microblog/posts_page {max int}
         microblog/publish {categories list comments bool enclosures list geoloc list links list}
         microblog/react {noticed bool reactions list}
-        mix/join {presence bool}
-        mix/messages {max int}
-        mix/set_access {add bool}
-        mix/set_config {form dict}
         mood/set {expires int}
         mtproto/set_ttl {seconds int}
         mtproto/verify {verified bool}
@@ -1468,22 +1444,6 @@ namespace eval ::tacky::core::wire {
         microblog/retract_comment {acc jid jid jid}
         microblog/subscribe {acc jid jid jid}
         microblog/unsubscribe {acc jid jid jid}
-        mix/access {acc jid channel jid}
-        mix/config {acc jid channel jid}
-        mix/create {acc jid service jid}
-        mix/destroy {acc jid channel jid}
-        mix/info {acc jid channel jid}
-        mix/invite {acc jid channel jid invitee jid}
-        mix/join {acc jid channel jid}
-        mix/leave {acc jid channel jid}
-        mix/list {acc jid}
-        mix/messages {acc jid channel jid}
-        mix/participants {acc jid channel jid}
-        mix/register_nick {acc jid service jid}
-        mix/retract {acc jid channel jid}
-        mix/set_access {acc jid channel jid}
-        mix/set_config {acc jid channel jid}
-        mix/set_nick {acc jid channel jid}
         mood/clear {acc jid}
         mood/get {acc jid jid jid}
         mood/list {acc jid}

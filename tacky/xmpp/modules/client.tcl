@@ -10,7 +10,7 @@ tacky::type tacky_client {
         nick mood activity status tune geoloc chats chatlist author extdisco calls groupcall omemo file ibb jinglefile notify chatsync omemolink historytransfer historyrelay blocking clients push
         search adhoc disco captcha serverinfo mucsub mux
         ephemeral polls webxdc
-        stickers stories spaces otr mtproto matrix matrixrtc muxvoice signal ox chatmail payment microblog schedule mix
+        stickers stories spaces otr mtproto matrix matrixrtc muxvoice signal ox chatmail payment microblog schedule
         linkmeta meetings
     }
     variable _modules $mods
@@ -79,10 +79,8 @@ tacky::type tacky_client {
     # instance, so the module's method is describe, as tacky/xmpp/client/client.tcl does for
     # `storage info`.
     delegate method {disco info} to disco as Describe
-    # The same for `mix info` and `mix destroy` (snit's `destroy` too).
-    delegate method {mix info} to mix as Describe
-    delegate method {mix destroy} to mix as DestroyChannel
-    # And `mux destroy` (mux.tcl's DestroyRoom).
+    # The same for `mux destroy` (snit's `destroy` too; mux.tcl's
+    # DestroyRoom).
     delegate method {mux destroy} to mux as DestroyRoom
     # `gateway resolve` is the search module's: it knows the gateways the
     # domain's disco walk found (search.tcl). `gateway` is no module of the
@@ -1209,7 +1207,7 @@ tacky::type tacky_client {
         }
         $bus publish ${module}:${event} {*}$args
         # The account's key is every event's -acc, a module's own -acc (its
-        # bare JID, mux's and mix's) set aside: for an anonymous account
+        # bare JID, mux's) set aside: for an anonymous account
         # the two differ, and the host knows it by its key alone.
         if {![catch {dict exists $args -acc} has] && $has} { set args [dict remove $args -acc] }
         tacky emit $module $event -acc [$self AccountKey] {*}$args
@@ -1942,8 +1940,6 @@ tacky::type tacky_client {
                 if {$type_ in {subscribe subscribed unsubscribe unsubscribed}} {
                     $roster OnSubscription $stanza
                 } else {
-                    # A MIX channel's relayed presence (XEP-0403, mix.tcl).
-                    if {$mix ne "" && [$mix OnPresence $stanza]} return
                     $muc OnPresence $stanza
                     $presence OnPresence $stanza
                 }
@@ -2024,9 +2020,6 @@ tacky::type tacky_client {
         # A MUX voice channel's <moved/> (muxvoice.tcl), a headline from
         # the channel of our call.
         if {$muxvoice ne "" && [$muxvoice OnMessage $stanza]} return
-        # A MIX channel's message (mix.tcl), a groupchat muc would take as
-        # a room's, and a <mix/> from no channel of ours, dropped.
-        if {$mix ne "" && [$mix OnMessage $stanza]} return
         if {[$muc OnMessage $stanza]} return
         # A room's MUC/Sub event is a pubsub#event too, on a node pubsub has no
         # handler for (mucsub.tcl).

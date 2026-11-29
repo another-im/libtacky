@@ -1042,10 +1042,10 @@ test tags-ws-chat-type {ChatType: secret, rooms, channels, groups, bots, people}
     {*}$tags_env -body {
         lmap e {
             {jid a@x kind secret} {jid a@x/e2e-1 kind mtproto} {jid r.dev@m2 kind muc mux_room r@m2}
-            {jid c@x kind muc channel 1} {jid g@x kind muc} {jid g@x?join kind mix}
+            {jid c@x kind muc channel 1} {jid g@x kind muc}
             {jid b@x kind chat bot 1} {jid p@x kind chat} {jid p@x}
         } { ::tacky_tags::ChatType $e }
-    } -result {secret secret rooms channels groups groups bots people people}
+    } -result {secret secret rooms channels groups bots people people}
 
 test tags-ws-match-precedence {an account left out or not taken first, then a chat left out by hand, then one added by hand, then kinds and domains} \
     {*}$tags_env -body {

@@ -272,11 +272,9 @@ tacky::type ::tacky::core::wire::jsonify_type {
         tag_match   {}
         space       {rooms list subnodes list}
         socks5_proxy {port int}
-        mix_channel {contact list nodes list}
         signal_status {linked bool device_id int}
         signal_device {device_id int registration_id int session bool}
         signal_safety_number {verified bool}
-        mix_participant {available bool}
         invoice     {expires int options {list payment_option}}
         payment_option {}
         receipt     {settled int}
@@ -499,13 +497,6 @@ tacky::type ::tacky::core::wire::jsonify_type {
         mux/<SubscriptionsChanged> {dict {subscriptions {list mux_subscription}}}
         jinglefile/proxies      {list socks5_proxy}
         jinglefile/transports   list
-        mix/list                {list mix_channel}
-        mix/join                mix_channel
-        mix/info                mix_channel
-        mix/participants        {list mix_participant}
-        mix/messages            {list message}
-        mix/config              form
-        mix/access              list
         signal/status           signal_status
         signal/devices          {list signal_device}
         signal/fingerprint      signal_safety_number
@@ -804,7 +795,6 @@ tacky::type ::tacky::core::wire::jsonify_type {
         omemo/<TrustSynced>        {dict {device_ids {list int}}}
 
         audio/<Volume>          {dict {volume double}}
-        mix/<PresenceChanged>   {dict {available bool}}
         calls/<Incoming>        {dict {video bool}}
         calls/<Ended>           {dict {duration_ms int video bool}}
         calls/<Failed>          {dict {duration_ms int video bool}}

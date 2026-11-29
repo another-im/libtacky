@@ -1560,13 +1560,13 @@ tacky::type tacky_tags {
 
     # The kind of chat a row is, for `types` and `skip_types` (since
     # 1.3.0-rc1): secret (an OTR or MTProto secret chat), rooms (a MUX
-    # room's channel), channels or groups (a room or a MIX channel, by its
-    # `channel` flag), bots or people (anyone else, by `bot`).
+    # room's channel), channels or groups (a room, by its `channel` flag),
+    # bots or people (anyone else, by `bot`).
     proc ChatType {entry} {
         set kind [expr {[dict exists $entry kind] ? [dict get $entry kind] : "chat"}]
         if {$kind in {secret mtproto}} { return secret }
         if {[dict exists $entry mux_room] && [dict get $entry mux_room] ne ""} { return rooms }
-        if {$kind in {muc mix}} {
+        if {$kind eq "muc"} {
             return [expr {[dict exists $entry channel] && [AsBool [dict get $entry channel]] ? "channels" : "groups"}]
         }
         return [expr {[dict exists $entry bot] && [AsBool [dict get $entry bot]] ? "bots" : "people"}]

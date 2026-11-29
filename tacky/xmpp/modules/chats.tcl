@@ -370,8 +370,8 @@ tacky::type tacky_chats {
             }
             return [expr {$ok ? $nick : ""}]
         }
-        # A contact's own chat message alone: a groupchat-typed one (a MIX
-        # channel in the roster, a relay) speaks for others (S6).
+        # A contact's own chat message alone: a groupchat-typed one (a relay)
+        # speaks for others (S6).
         if {[xsearch $msgNode -get @type] ni {chat normal ""}} { return "" }
         if {[jid resource $chat] ne "" || $bare ne [jid norm [jid bare $chat]]} { return "" }
         if {[catch {$client roster subscription -jid $bare} sub] || $sub ne "both"} { return "" }

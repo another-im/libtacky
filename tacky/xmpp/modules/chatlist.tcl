@@ -216,8 +216,6 @@ tacky::type tacky_chatlist {
         # bookmark names none (muc NameOf).
         $client bus subscribe $self muc:<Name> [mymethod OnRoomState]
         $client bus subscribe $self caps:<Bot> [mymethod OnBot]
-        # A MIX channel joined, left or renamed (mix.tcl): the list anew.
-        $client bus subscribe $self mix:<Changed> [mymethod OnMixChanged]
         $client pte_seal sync chatpins -node $NS_PINS -what "pinned chats" \
             -list "a pinned chats list" -signer verified -stamp [mymethod pinsTs] \
             -snapshot [mymethod PinsItem] -apply [mymethod ApplyPinsItem] \
@@ -322,16 +320,6 @@ tacky::type tacky_chatlist {
                 [$self Tally $tallies $chatJid] $pins $closed $dark $marks]
             dict set seen $chatJid 1
         }
-        # XEP-0369 channels (mix.tcl): the roster keeps them, `roster get`
-        # leaves them out, and each is a group chat of kind mix.
-        foreach base [$self MixChannels] {
-            set chatJid [dict get $base jid]?join
-            if {[dict exists $seen $chatJid]} continue
-            lappend entries [$self MakeEntry $chatJid mix $base \
-                [$self Lookup $tails $chatJid] [$self Tally $tallies $chatJid] $pins $closed \
-                [$self Lookup $darks $chatJid] $marks]
-            dict set seen $chatJid 1
-        }
         # A MUX Megolm channel's Matrix room (mux.tcl, since 1.3.0-rc7): a
         # row from the channel's listing on, before any message and with
         # no bookmark.
@@ -371,8 +359,7 @@ tacky::type tacky_chatlist {
 
     # Whether a row is a chat of the list for the workspaces (tags.tcl
     # Sweep): not closed; a room only while we are in it, on our way in,
-    # set to join (autojoin), invited, a member (MIX) or
-    # subscribed (MUC/Sub). A room left, its bookmark kept or its history
+    # set to join (autojoin), invited or subscribed (MUC/Sub). A room left, its bookmark kept or its history
     # only, is not; any other row is. $ctx: LiveCtx's answer, read once for
     # many rows ("" reads it when a row needs it).
     method Live {entry {ctx ""}} {
@@ -381,7 +368,6 @@ tacky::type tacky_chatlist {
         foreach key {autojoin invited} {
             if {[dict exists $entry $key] && [dict get $entry $key] == 1} { return 1 }
         }
-        if {[dict exists $entry kind] && [dict get $entry kind] eq "mix"} { return 1 }
         regsub {\?join$} [dict get $entry jid] {} room
         if {![catch {$client muc IsKnown $room} known] && $known
                 && ![catch {$client muc IsLeaving $room} leaving] && !$leaving} {
@@ -952,10 +938,7 @@ tacky::type tacky_chatlist {
         set isRoom [expr {$bare ne $chatJid}]
         set tail [$client message messagestore lastMessage $chatJid]
         set dark [expr {$tail eq "" ? [$client message messagestore lastUnreadable $chatJid] : ""}]
-        if {$isRoom && [$self IsMix $bare]} {
-            set source mix
-            set base [$self MixBase $bare]
-        } elseif {$isRoom} {
+        if {$isRoom} {
             set source bookmarks
             set base [$self BookmarkEntry $bare]
         } else {
@@ -1002,10 +985,8 @@ tacky::type tacky_chatlist {
         }
         dict set entry groupchat [expr {[string match {*\?join} $chatJid] ? 1 : 0}]
         set isRoomEntry [dict get $entry groupchat]
-        # kind: muc for a groupchat, mix for a XEP-0369 channel's, chat
-        # otherwise.
+        # kind: muc for a groupchat, chat otherwise.
         set kind [expr {$isRoomEntry ? "muc" : "chat"}]
-        if {$isRoomEntry && [$self IsMix [regsub {\?join$} $chatJid {}]]} { set kind mix }
         set encPossible 1
         dict set entry kind $kind
         dict set entry encrypted_possible $encPossible
@@ -1321,32 +1302,9 @@ tacky::type tacky_chatlist {
     # moved a row's dot, and a walk of the whole roster here made a login
     # flood cost stanzas times contacts.
     method RosterEntry {bare} {
-        # A MIX channel's roster item is no contact (its chat is ?join).
-        if {[$self IsMix $bare]} { return "" }
         set item [$client roster itemOf $bare]
         if {$item eq "" || [dict get $item jid] ne $bare} { return "" }
         return $item
-    }
-
-    # -- MIX channels (mix.tcl) ------------------------------------------
-
-    method IsMix {bare} {
-        expr {[$client has mix] && ![catch {$client mix IsChannel $bare} c] && $c}
-    }
-
-    # A channel's base: its JID and the name its information node gives.
-    method MixBase {bare} {
-        set e [$client mix Entry [jid norm $bare]]
-        dict create jid [dict get $e jid] name [dict get $e name]
-    }
-
-    method MixChannels {} {
-        if {![$client has mix] || [catch {$client mix list} list]} { return {} }
-        lmap e $list { dict create jid [dict get $e jid] name [dict get $e name] }
-    }
-
-    method OnMixChanged {args} {
-        $client emit chatlist <Changed>
     }
 
     method BookmarkEntry {bare} {
