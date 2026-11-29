@@ -73,6 +73,38 @@ Build
   and tacky-olm, for RUSTSEC-2026-0620: the AVX-512 backend could
   multiply an attacker-chosen point wrongly. Only nightly or AVX-512
   target builds chose that backend; `make audit` passes again.
+- `mux create_channel` and `mux update_channel` take a voice channel's
+  options (mux-voice-0 §3.1): `-voice_max`, `-voice_video`,
+  `-voice_screen`, `-voice_stage` and `-voice_e2ee`, sent as the
+  `voice-*` fields; until now a client could make no stage channel.
+- `muxvoice set_hand -raised 1` on a channel that is no stage is an
+  error. Before, the hand was kept and sent in every later `<state/>`,
+  which the service refuses whole off a stage: after one raised hand our
+  mute and deafen no longer reached the others, and nothing said so. A
+  refused `<state/>` is logged now.
+- A MUX channel member learns a change of its permissions at once:
+  `tacky::xmpp::mucservice` puts a member dict's `self` elements (the MUX
+  service's `<permissions/>`) into the member's presence to its own
+  sessions, so the service's refresh after a hat or overwrite change
+  reaches the client, whose mux module raises `<PermissionsChanged>` from
+  it. Before, the service's `self` was dropped and a change was learnt at
+  the next `mux permissions`.
+
+Tests
+- `tests/integration/test_mux_voice.tcl`: MUX voice channels in this
+  tree's own rigs, against the MUX service's real livekit-server
+  (`tests/servers/with_mux.sh`, now on the 0.2.0-rc2 image, runs it with
+  `MUX_VOICE=builtin`, the default, and gives every microphone the webrtc
+  backend's 440 Hz test tone): three members in a pairwise call, the OMEMO
+  binding, encrypted sound decoded both ways, mute for me, deafen,
+  camera, server mute, move, ban, a stage channel's hand and speaker, a
+  full rejoin with a new token, a signal resume, a 1.3 beta's `mls` pin.
+  `test_mux_perms.tcl`: `<PermissionsChanged>` without asking (with the
+  service from source, `MUX_SRC`). `tests/servers/sharded.sh` runs the
+  `test_mux_*` suites on one more ejabberd and Prosody rig with the MUX
+  component (`SHARD_MUX=0` leaves them out), and no longer takes
+  `with_mux.sh` for a server; `with_prosody.sh` takes a peer rig
+  (`XMPP_S2S_PEERS`, `XMPP_S2S_PEER_PORT`) as `with_ejabberd.sh` does.
 
 Tests
 - Rig suite test_groupcall_omemo: Muji legs sealed with OMEMO between three

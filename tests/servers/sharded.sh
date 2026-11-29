@@ -44,6 +44,15 @@
 # EJABBERD_MOD_SCHEDULE, as with_ejabberd.sh takes it, turns mod_schedule on
 # in every ejabberd rig (test_schedule.tcl's cases then run on whichever rig
 # the plan gives it; without it they skip, as on one rig).
+#
+# The MUX suites (integration/test_mux_*.tcl) need the MUX component, and
+# test_mux_voice.tcl its LiveKit, beside the server: on ejabberd and Prosody
+# they leave the plan and run on one more rig of that server whose chain
+# has tests/servers/with_mux.sh (its log <server>-mux.log, counted with the
+# server's; the component's <server>-mux.component), the image MUX_IMAGE as
+# with_mux.sh takes it, its block a thousand ports above all the others. SHARD_MUX=0 leaves
+# them in the plan, where they skip as on any rig without the component;
+# on the other servers they always do.
 set -euo pipefail
 
 root=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
@@ -69,6 +78,8 @@ launchers() {
   for s in $known; do [ -f "tests/servers/with_$s.sh" ] && out="$out $s"; done
   for f in tests/servers/with_*.sh; do
     s=${f#tests/servers/with_}; s=${s%.sh}
+    # with_mux.sh is a component on a server's rig, not a server.
+    [ "$s" = mux ] && continue
     case " $known " in *" $s "*) ;; *) out="$out $s" ;; esac
   done
   echo $out
@@ -88,6 +99,7 @@ while [ "$#" -gt 0 ]; do
     --)    shift; patterns=("$@"); break ;;
     all)   servers+=($(launchers)); shift ;;
     -*)    echo "usage: tests/servers/sharded.sh [-n N] [-base PORT] [-step PORTS] [server...|all] [-- pattern...]" >&2; exit 2 ;;
+    mux)   echo "sharded.sh: mux is no server: its suites run on the ejabberd and Prosody rigs (SHARD_MUX)" >&2; exit 2 ;;
     *)
       [ -f "tests/servers/with_$1.sh" ] || { echo "sharded.sh: no launcher tests/servers/with_$1.sh (servers: $(launchers))" >&2; exit 2; }
       servers+=("$1"); shift ;;
@@ -102,7 +114,7 @@ export PROSODY_MODULES_CACHE="${PROSODY_MODULES_CACHE:-$root/_build/prosody-cach
 read -r -a run_args <<< "${RUN_TCL_ARGS-}"
 
 mkdir -p "$out"
-rm -f "$out"/*.log "$out"/*.log.start-* "$out"/*.plan "$out"/COMMIT
+rm -f "$out"/*.log "$out"/*.log.start-* "$out"/*.plan "$out"/*.component "$out"/COMMIT
 git rev-parse --short=8 HEAD > "$out/COMMIT" 2>/dev/null || rm -f "$out/COMMIT"
 
 # run.tcl's name for a server (its per-server constraints and times).
@@ -115,6 +127,19 @@ for s in "${servers[@]}"; do
       ${patterns[@]+"${patterns[@]}"} > "$out/$s.plan"
 done
 
+# The MUX suites of the plans, on ejabberd and Prosody, taken out for a rig
+# of their own (the header's SHARD_MUX).
+declare -A mux_suites=()
+if [ "${SHARD_MUX:-1}" != 0 ]; then
+  for s in "${servers[@]}"; do
+    case $s in ejabberd|prosody) ;; *) continue ;; esac
+    m=$(tr ' ' '\n' < "$out/$s.plan" | grep -E '^integration/test_mux_[^/]*\.tcl$' | paste -sd' ' || true)
+    [ -n "$m" ] || continue
+    mux_suites[$s]=$m
+    sed -i -E 's#(^| )integration/test_mux_[^ ]*\.tcl##g; s#^ +##' "$out/$s.plan"
+  done
+fi
+
 # One rig: the server, the bot and the suites, its whole output in $log. A
 # rig whose server never came up (its launcher's start timed out on a
 # loaded machine: no run.tcl summary in the log) is started once more, the
@@ -123,12 +148,19 @@ done
 rig() {
   local s=$1 block=$2 log=$3 rc attempt
   shift 3
+  local chain=(tests/servers/in_image.sh tclsh9.0 tests/run.tcl -v -skips ${run_args[@]+"${run_args[@]}"} -integration)
+  local env=()
+  if [ "${1-}" = -mux ]; then
+    # with_mux.sh passes the leading run.tcl options on.
+    shift
+    chain=(tests/servers/with_mux.sh -skips ${run_args[@]+"${run_args[@]}"})
+    env=(XMPP_COMPONENT_DOMAIN=mux.example.local "MUX_LOG=${log%.log}.component")
+  fi
   for attempt in 1 2; do
-    XMPP_PORT=$((block + 222)) XMPP_HTTP_PORT=$((block + 280)) \
-    XMPP_COMPONENT_PORT=$((block + 347)) \
+    env XMPP_PORT=$((block + 222)) XMPP_HTTP_PORT=$((block + 280)) \
+    XMPP_COMPONENT_PORT=$((block + 347)) ${env[@]+"${env[@]}"} \
       "tests/servers/with_$s.sh" tests/servers/omemo-bot/with_bot.sh \
-      tests/servers/in_image.sh tclsh9.0 tests/run.tcl -v -skips \
-      ${run_args[@]+"${run_args[@]}"} -integration "$@" \
+      "${chain[@]}" "$@" \
       > "$log" 2>&1 < /dev/null && rc=0 || rc=$?
     if [ $rc = 0 ] || grep -qE '^suites +[0-9]+ found' "$log" || [ $attempt = 2 ]; then
       return $rc
@@ -154,6 +186,19 @@ for s in "${servers[@]}"; do
     rig "$s" "$block" "$log" "${list[@]}" &
     pids+=($!)
   done < "$out/$s.plan"
+done
+# The MUX rigs' blocks a thousand ports each above every other rig's (their
+# SFU takes +570..+591, which a -step of 200 would give a neighbour).
+mblock=$(( (base + step * i + 1999) / 1000 * 1000 ))
+for s in "${servers[@]}"; do
+  [ -n "${mux_suites[$s]-}" ] || continue
+  log="$out/$s-mux.log"
+  logs+=("$log")
+  read -r -a list <<< "${mux_suites[$s]}"
+  echo ">>> $s MUX rig on $((mblock + 222)): ${#list[@]} suites -> $log"
+  rig "$s" "$mblock" "$log" -mux "${list[@]}" &
+  pids+=($!)
+  mblock=$((mblock + 1000))
 done
 
 status=0

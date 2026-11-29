@@ -12,7 +12,7 @@
 #
 # Needs a MUX component on the rig's component port that runs on a
 # libtacky with that mucservice (tests/servers/with_mux.sh with MUX_SRC,
-# the service from source on this tree, or an image after mux 0.2.0-rc1):
+# the service from source on this tree, or an image whose pin has it):
 # MUX_E2E=1 and MUX_SELF_PERMS=1, which with_mux.sh sets then.
 package require tcltest
 namespace import ::tcltest::*
