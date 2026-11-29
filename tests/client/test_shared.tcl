@@ -216,4 +216,36 @@ test shared-retract-and-purge-events {a retraction takes the item away; a purge 
         list $afterRetract [llength [$::_client shared list -jid juliet@example.net]]
     } -result {b 0}
 
+# The owner requests written to set a node's readers: {configure|affiliations node}.
+proc shared_owner_writes {} {
+    set out {}
+    foreach st [$::_client conn get_written] {
+        if {[xsearch $st -get @type] ne "set"} continue
+        foreach what {configure affiliations} {
+            set n [xsearch $st pubsub $what -get @node]
+            if {$n ne ""} { lappend out [list $what $n] }
+        }
+    }
+    return $out
+}
+
+test shared-audience-readers-only-on-a-node-made-here {a whitelist's members are set on the node the first publish makes, never by a later publish (another device may have changed them: a member removed there is not added back), and set_audience still sets them} \
+    {*}$shared_env -body {
+        shared_up
+        $::_client shared set_audience -audience whitelist -members {romeo@example.net}
+        shared_settle
+        $::_client conn clear
+        $::_client shared publish -key profile-style -value a -audience whitelist
+        shared_settle
+        set first [shared_owner_writes]
+        $::_client conn clear
+        $::_client shared publish -key profile-style -value b -audience whitelist
+        shared_settle
+        set again [shared_owner_writes]
+        $::_client conn clear
+        $::_client shared set_audience -audience whitelist -members {romeo@example.net juliet@example.net}
+        shared_settle
+        list $first $again [lsort -unique [shared_owner_writes]]
+    } -result [list [list [list affiliations $BASE/whitelist]] {} [list [list affiliations $BASE/whitelist] [list affiliations "$BASE/whitelist#data"]]]
+
 cleanupTests

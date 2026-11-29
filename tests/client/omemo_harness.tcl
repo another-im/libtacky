@@ -374,6 +374,17 @@ tacky::type omemo_fake_server {
             lappend Removals [list $jid delete $node]
             return [j iq {*}$from -type result -id $id]
         }
+        # disco#info on a node of an account: there or item-not-found.
+        set info [lindex [xsearch $s query -ns http://jabber.org/protocol/disco#info] 0]
+        if {$type_ eq "get" && $info ne "" && [xsearch $info -get @node] ne ""} {
+            set node [xsearch $info -get @node]
+            if {![dict exists $Nodes [list $jid $node]]} { return $notFound }
+            return [j iq {*}$from -type result -id $id {
+                j query -ns http://jabber.org/protocol/disco#info -node $node {
+                    j identity -category pubsub -type leaf
+                }
+            }]
+        }
         # disco#items on an account: its nodes.
         if {$type_ eq "get" && [llength [xsearch $s query -ns http://jabber.org/protocol/disco#items]]} {
             return [j iq {*}$from -type result -id $id {
