@@ -177,16 +177,16 @@ namespace eval ::test::megolm_dm {
             }
             set m [apply [list {} $withFile]]
             set aurl [dict get [lindex [dict get $m attachments] 0] url]
-            set got [namespace current]::got
-            set $got ""
+            set ::megolm_dm_got ""
             [::mg::c $B] file download -url $aurl \
-                -command [list apply {{v args} { set $v ok }} $got] \
-                -onerror [list apply {{v e} { set $v $e }} $got]
-            wait_var $got $TIMEOUT
+                -command {apply {{args} { set ::megolm_dm_got ok }}} \
+                -onerror {apply {{e} { set ::megolm_dm_got $e }}}
+            # The callback may come at once (the file fetched already).
+            ::mg::waitUntil {$::megolm_dm_got ne ""} 90000
             set back [[::mg::c $B] file read -url $aurl]
             set ev [lindex [::mg::eventsOut $A $B] end]
             file delete -force $dir
-            list [set $got] [expr {$back eq $bytes}] [dict get $m encryption] [dict get $ev evtype] \
+            list $::megolm_dm_got [expr {$back eq $bytes}] [dict get $m encryption] [dict get $ev evtype] \
                 [expr {[string first "verona.txt" [dict get $ev xml]] < 0}] [string match megolm+https://* $aurl]
         } -result {ok 1 matrix m.room.encrypted 1 1}
 

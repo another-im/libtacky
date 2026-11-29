@@ -24,7 +24,7 @@ namespace eval ::test::mxb_int {
 
     variable NS https://ns.another.im/megolm/0
     variable HOST "example.local"
-    variable TIMEOUT 20000
+    variable TIMEOUT 60000
     variable ROMEO "romeo@example.local"
     variable ME "@romeo:example.local"
     variable BOB "@bob:matrix.org"

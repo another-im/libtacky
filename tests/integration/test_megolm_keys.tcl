@@ -128,6 +128,8 @@ namespace eval ::test::megolm_keys {
             set uid [::mg::userId $A]
             set dev [dict get $own device_id]
             set seen {}
+            # The node read for the chat's state (§2.3: before a first send).
+            catch {[::mg::c $B] matrix state -jid $A}
             ::mg::waitUntil {[llength [set seen [lsearch -inline -all -index 1 \
                 [lmap d [[::mg::c $B] matrix devices -mxid $uid] { list [dict get $d mxid] [dict get $d device_id] [dict get $d ed25519] [dict get $d curve25519] }] $dev]]] == 1}
             lindex $seen 0
