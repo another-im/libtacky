@@ -510,6 +510,67 @@ test matrix-cross-signing-is-made-once-and-signs-every-own-device \
         lappend out [dict get $d signed_by_ssk] [dict get $d trust]
     } -result {1 1 {} 0 1 1 1 1 verified}
 
+test matrix-cross-signing-seeds-that-do-not-come-are-said-unavailable \
+    {the account has a master key and the second device's secrets list gave it no seeds: it waits (cross_signing `waiting`), makes none of its own, and when the wait runs out says `unavailable` (own_keys and <CrossSigning>); the seeds coming after all make it ready with the account's master key} \
+    {*}$::mxg::common -body {
+        ::mxg::up c
+        set mpub [dict get [c matrix own_keys] master_key]
+        set was $::tacky::xmpp::client::matrix::XSIGN_WAIT_MS
+        set ::tacky::xmpp::client::matrix::XSIGN_WAIT_MS 50
+        # Both are devices of one account: from here on only the second's state moves.
+        set ::_emitted {}
+        set ::mxg::Deaf [lsearch -all -inline -not -exact $::mxg::Deaf e]
+        e conn fire_ready 0
+        ::mxg::pump
+        e matrix SecretsAhead 0
+        ::mxg::pump
+        set out [list [dict get [c matrix own_keys] cross_signing] [dict get [e matrix own_keys] cross_signing]]
+        after 200 {set ::mxg_waited 1}; vwait ::mxg_waited
+        ::mxg::pump
+        set ::tacky::xmpp::client::matrix::XSIGN_WAIT_MS $was
+        set k [e matrix own_keys]
+        lappend out [dict get $k cross_signing] [dict get $k cross_signing_ready] [dict get $k master_key] \
+            [llength [::mxg::sent e signing-keys]] \
+            [lmap ev [::mxg::events matrix <CrossSigning>] { dict get $ev -state }]
+        lassign [c matrix SecretsItem] ts xml
+        e matrix ApplySecrets $ts $xml ""
+        ::mxg::pump
+        set k [e matrix own_keys]
+        lappend out [dict get $k cross_signing] [expr {[dict get $k master_key] eq $mpub}] \
+            [dict get [::mxg::last matrix <CrossSigning>] -state]
+    } -result {ready waiting unavailable 0 {} 0 {waiting unavailable} ready 1 ready}
+
+test matrix-cross-signing-unavailable-is-reset-only-on-the-users-word \
+    {a device that said `unavailable` keeps saying so over a reconnect and makes no keys by itself; reset_cross_signing makes new ones: ready, another master key than the account had, published} \
+    {*}$::mxg::common -body {
+        ::mxg::up c
+        set mpub [dict get [c matrix own_keys] master_key]
+        set was $::tacky::xmpp::client::matrix::XSIGN_WAIT_MS
+        set ::tacky::xmpp::client::matrix::XSIGN_WAIT_MS 50
+        # Both are devices of one account: from here on only the second's state moves.
+        set ::_emitted {}
+        set ::mxg::Deaf [lsearch -all -inline -not -exact $::mxg::Deaf e]
+        e conn fire_ready 0
+        ::mxg::pump
+        e matrix SecretsAhead 0
+        ::mxg::pump
+        after 200 {set ::mxg_waited 1}; vwait ::mxg_waited
+        ::mxg::pump
+        set ::tacky::xmpp::client::matrix::XSIGN_WAIT_MS $was
+        e conn fire_ready 0
+        ::mxg::pump
+        e matrix SecretsAhead 0
+        ::mxg::pump
+        set k [e matrix own_keys]
+        set out [list [dict get $k cross_signing] [dict get $k master_key]]
+        e matrix reset_cross_signing
+        ::mxg::pump
+        set k [e matrix own_keys]
+        lappend out [dict get $k cross_signing] [dict get $k cross_signing_ready] \
+            [expr {[dict get $k master_key] ni [list "" $mpub]}] \
+            [dict get [::mxg::last matrix <CrossSigning>] -state]
+    } -result {unavailable {} ready 1 1 ready}
+
 # ---- the store, the switch -----------------------------------------------------------------
 
 test matrix-the-store-keeps-the-device-and-its-sessions \

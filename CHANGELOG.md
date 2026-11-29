@@ -43,6 +43,14 @@ Host-visible
   one trust word on both views (`matrix <DeviceTrust>`); a Megolm file's row
   url is `megolm+https://…#<iv, key, hash>`. Device ids are sixteen base32
   letters computed from the account, the resource and the Ed25519 key.
+- A device that cannot get the account's cross-signing seeds says so:
+  `matrix own_keys` has `cross_signing` (`ready`, `waiting`, `unavailable`)
+  and `matrix <CrossSigning>` tells each change. `unavailable` is an
+  account with cross-signing keys whose seeds no device of it gave this one
+  in thirty seconds (a reinstall with the old device gone): a host offers
+  `matrix reset_cross_signing` there, which is never run unasked; seeds that
+  come later make it `ready` by themselves. Before, such a device waited
+  silently for good, never cross-signed and made no key backup.
 - Migration (megolm-0 §11): a store a matrix-e2e/0 device wrote keeps its
   Olm account and sessions, its cross-signing seeds, its trust decisions
   and its rows; its device id becomes the computed one, and at the first

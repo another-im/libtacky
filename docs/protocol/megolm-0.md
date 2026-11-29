@@ -465,6 +465,15 @@ keys we verified, with our user-signing key's signatures, on
 `https://ns.another.im/matrix-verified/0` (both unchanged). The public
 halves are §2.2's item.
 
+A device that finds the account cross-signed (§2.2's item is there) and
+has no seeds waits for them: it never makes keys of its own unasked, which
+would unverify the account for everyone who verified it. When none came
+in thirty seconds (no other device of the account, or none that has the
+seeds and trusts this one) it tells its user so (`cross_signing`
+`unavailable`); seeds that come later are taken as ever. New keys are
+made only on the user's word (`reset_cross_signing`), and replace §2.2's
+item: the account's users verify it again.
+
 ### 8.3 The OMEMO binding
 
 A device that also has an OMEMO identity (XEP-0384) says so in its item,

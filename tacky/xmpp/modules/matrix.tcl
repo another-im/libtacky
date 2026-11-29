@@ -37,7 +37,7 @@
 # Events: matrix <State> -jid -encrypted -attention, <Sas> -txn -mxid
 # -device -stage -emoji -decimal -reason, <Members> -jid, <KeyChanged>
 # -mxid -device, <DecryptFailed> -jid -reason -text, <NewDevice> -mxid
-# -device, <OwnKeysReady>.
+# -device, <OwnKeysReady>, <CrossSigning> -state.
 #
 # Internal (client.tcl's message chain, muc.tcl, message.tcl, messagestore,
 # chatlist.tcl, backup.tcl):
@@ -137,6 +137,10 @@ namespace eval ::tacky::xmpp::client::matrix {
     variable NSM https://ns.another.im/megolm/0
     # The fallback key is replaced at least this often (megolm-0 §2.1).
     variable FALLBACK_ROTATE_MS 604800000
+    # How long a device whose account has cross-signing keys waits for the
+    # seeds from another device of the account before it says they are
+    # not to be had (own_keys cross_signing `unavailable`).
+    variable XSIGN_WAIT_MS 30000
     # How many to-device marks are kept against a second copy (a carbon,
     # the archive's).
     variable TDSEEN_MAX 4096
@@ -265,6 +269,12 @@ tacky::type tacky_matrix {
     variable SecretsRead 0
     # 1 once our own user's keys were asked this connection, 2 once answered
     variable OwnQueried 0
+    # The wait for the account's seeds (MaybeBootstrap): its timer; 1 once
+    # it ran out with no seeds (kept over a reconnect, cleared by seeds);
+    # the cross-signing word last told (<CrossSigning>).
+    variable XsignTimer ""
+    variable XsignLost 0
+    variable XsignTold ""
     # The pte_seal lists ("" when there is no pte_seal).
     variable SecretsList ""
     variable VerifiedList ""
@@ -370,6 +380,7 @@ tacky::type tacky_matrix {
         if {$Driver ne ""} { catch {$Driver destroy} }
         catch {$Backup destroy}
         if {$TickTimer ne ""} { tacky::clock after cancel $TickTimer }
+        if {$XsignTimer ne ""} { tacky::clock after cancel $XsignTimer }
         foreach id $Afters { tacky::clock after cancel $id }
         dict for {txn s} $Sas { catch {::tacky::xmpp::matrix::sas free [dict get $s s]} }
         if {$Acc ne ""} { catch {::tacky::olm account free $Acc} }
@@ -813,6 +824,7 @@ tacky::type tacky_matrix {
         set InfoOut {}
         set MembersDue {}
         if {$TickTimer ne ""} { tacky::clock after cancel $TickTimer; set TickTimer "" }
+        if {$XsignTimer ne ""} { tacky::clock after cancel $XsignTimer; set XsignTimer "" }
     }
 
     # The roster's transports we are registered with (subscription to or
@@ -4821,12 +4833,24 @@ tacky::type tacky_matrix {
         set xs [$self Get xsign]
 
         if {$xs eq ""} {
-            if {$gwMaster ne "" || !$SecretsRead} return
+            if {!$SecretsRead} return
+            if {$gwMaster ne ""} {
+                # The account is cross-signed and the seeds are not here:
+                # they come sealed from another device of ours, if one has
+                # them and is told to trust this one. Never made anew here
+                # unasked (reset_cross_signing is the user's word).
+                if {!$XsignLost && $XsignTimer eq ""} {
+                    set XsignTimer [tacky::clock after $::tacky::xmpp::client::matrix::XSIGN_WAIT_MS [mymethod XsignWaited]]
+                }
+                $self XsignTell
+                return
+            }
             set xs [::tacky::xmpp::matrix::xsign_new]
             dict set xs ts [tacky::clock microseconds]
             $self Put xsign $xs
             catch {$client pte_seal publish matrix-secrets}
         }
+        $self XsignHere
         set mine [dict get [$self XsignPublic] master]
         if {$gwMaster ne $mine} {
             $self UploadSigning
@@ -4838,11 +4862,42 @@ tacky::type tacky_matrix {
         } else {
             $client emit matrix <OwnKeysReady>
         }
+        $self XsignTell
     }
 
     method OnOwnSigned {ok} {
         set d [$self Get device/[$self OwnMxid]/[$self OwnDevice]]
         if {$d ne "" && [dict get $d signed_by_ssk]} { $client emit matrix <OwnKeysReady> }
+        $self XsignTell
+    }
+
+    # The wait for the seeds ran out.
+    method XsignWaited {} {
+        set XsignTimer ""
+        if {[$self Get xsign] ne ""} return
+        set XsignLost 1
+        jlog inform "matrix: the account's cross-signing seeds did not come from another device: unavailable until they do or the user resets them"
+        $self XsignTell
+    }
+    # The seeds are here (made, synced or reset).
+    method XsignHere {} {
+        if {$XsignTimer ne ""} { tacky::clock after cancel $XsignTimer; set XsignTimer "" }
+        set XsignLost 0
+    }
+    # own_keys' cross_signing: `ready` (the keys here, this device signed),
+    # `unavailable` (the account has keys, the seeds did not come in
+    # XSIGN_WAIT_MS), else `waiting`.
+    method XsignState {} {
+        set own [$self Get device/[$self OwnMxid]/[$self OwnDevice]]
+        if {[llength [$self XsignPublic]] && $own ne "" && [dict get $own signed_by_ssk]} { return ready }
+        if {$XsignLost && [$self Get xsign] eq ""} { return unavailable }
+        return waiting
+    }
+    method XsignTell {} {
+        set st [$self XsignState]
+        if {$st eq $XsignTold} return
+        set XsignTold $st
+        $client emit matrix <CrossSigning> -state $st
     }
 
     method UploadSigning {} {
@@ -6394,6 +6449,7 @@ tacky::type tacky_matrix {
         set pub [$self XsignPublic]
         dict create mxid [$self OwnMxid] device_id [$self OwnDevice] ed25519 $ed curve25519 $curve \
             cross_signing_ready [expr {[llength $pub] > 0 && $own ne "" && [dict get $own signed_by_ssk]}] \
+            cross_signing [$self XsignState] \
             master_key [dict getdef $pub master ""]
     }
 
@@ -6404,6 +6460,7 @@ tacky::type tacky_matrix {
         set xs [::tacky::xmpp::matrix::xsign_new]
         dict set xs ts [tacky::clock microseconds]
         $self Put xsign $xs
+        $self XsignHere
         # Our verifications of others, signed again with the new key.
         set ops {}
         foreach k [$self Keys xsign_verified/*] {
@@ -6421,6 +6478,7 @@ tacky::type tacky_matrix {
         catch {$client pte_seal publish matrix-secrets}
         catch {$client pte_seal publish matrix-verified}
         $self UploadSigning
+        $self XsignTell
         return ""
     }
 
