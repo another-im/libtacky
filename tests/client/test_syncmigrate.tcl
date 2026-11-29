@@ -459,4 +459,26 @@ test syncmigrate-a-store-that-never-reaches-the-server-takes-this-devices-copies
             [dict get [sm_entry pins/romeo@example.net] exists] [dict get [$::_client sync status] migrated]
     } -result {{offline 0} local {{"text":"kept"}} 1 1}
 
+test syncmigrate-waits-through-the-stores-grace {a bucket of the store not readable here holds the move's entries back for the store's grace (longer than the move's own limit): the move waits it out and is done in that session} \
+    {*}$sm_env -body {
+        set o [sm_other]
+        sm_up
+        set saved [list $::tacky_sync::UNREAD_GRACE_MS $::tacky_syncmigrate::QUIET_LIMIT_MS]
+        set ::tacky_sync::UNREAD_GRACE_MS 400
+        set ::tacky_syncmigrate::QUIET_LIMIT_MS 50
+        set ts [expr {[clock microseconds] - 1000000}]
+        set bid [::tacky_sync::BidOf shared draft/romeo@example.net]
+        ::drafts_srv put $acc $NS_SYNC $bid [sm_sealed_to_other $o $NS_SYNC $bid $ts \
+            "<bucket xmlns='$NS_SYNC' id='$bid'/>"]
+        sm_legacy draft:romeo@example.net [list $ts "after the grace"]
+        sm_reconnect
+        for {set i 0} {$i < 100 && ![dict get [$::_client sync status] migrated]} {incr i} {
+            after 20
+            update
+            ::drafts_h::settle $acc
+        }
+        lassign $saved ::tacky_sync::UNREAD_GRACE_MS ::tacky_syncmigrate::QUIET_LIMIT_MS
+        list [dict get [$::_client sync status] migrated] [llength $::sm_migrated]
+    } -result {1 1}
+
 cleanupTests

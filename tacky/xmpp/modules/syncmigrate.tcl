@@ -772,7 +772,11 @@ tacky::type tacky_syncmigrate {
         if {![$self Live $serial]} return
         set queue [dict get $Run profile]
         if {![llength $queue]} {
-            $self WaitQuiet $serial [expr {[tacky::clock milliseconds] + $::tacky_syncmigrate::QUIET_LIMIT_MS}]
+            # A bucket not readable here holds the store's writes back for
+            # up to the store's grace (sync.tcl UNREAD_GRACE_MS): waited
+            # through, else the move would give up every session.
+            $self WaitQuiet $serial [expr {[tacky::clock milliseconds] + $::tacky_syncmigrate::QUIET_LIMIT_MS
+                + $::tacky_sync::UNREAD_GRACE_MS}]
             return
         }
         dict set Run profile [lrange $queue 1 end]
@@ -1024,7 +1028,8 @@ namespace eval ::tacky_syncmigrate {
     # The wait between looks at the store before it is read back.
     variable QUIET_MS 250
     # How long the store may take to go up before the move gives up for
-    # this session.
+    # this session, past the store's grace for an unreadable bucket
+    # (tacky_sync::UNREAD_GRACE_MS).
     variable QUIET_LIMIT_MS 60000
     # 0 keeps the move from running (a suite of the store alone).
     variable ENABLED 1
