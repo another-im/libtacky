@@ -41,12 +41,24 @@ namespace eval ::test::megolm_mux {
         && [info exists ::env(XMPP_COMPONENT_DOMAIN)]}]
     testConstraint botV2 [expr {$BOT ne ""}]
 
-    proc up {} {
+    # DEVICE 1: each account's Megolm device published first (the device's
+    # cases); 0 for the service's cases, which need none.
+    proc up {{device 1}} {
         variable A
         variable B
         foreach acc [list $A $B] { ::mg::purge $acc }
         server_tacky
-        foreach acc [list $A $B] { ::mg::account $acc }
+        foreach acc [list $A $B] {
+            if {$device} {
+                ::mg::account $acc
+            } else {
+                set u [jid username $acc]
+                tacky account add -acc $acc -password ${u}pass -domain [jid domain $acc] -username $u
+                tacky account enable -acc $acc
+                catch {[::mg::c $acc] conn console_backlog 600}
+                wait_events [list [list message <CatchupDone> -acc $acc -jid ""]] 30000
+            }
+        }
         foreach acc [list $A $B] { ::mg::waitUntil {[tacky omemo device_id -acc $acc] ne ""} }
     }
     proc down {} {
@@ -84,7 +96,10 @@ namespace eval ::test::megolm_mux {
             foreach x [list $room $omemo $mg] { tacky bookmarks item -acc $acc -jid $x -autojoin 1 }
         }
         foreach acc [list $A $B] {
-            foreach x [list $room $omemo $mg] { ::mg::waitUntil {[joined $acc $x]} }
+            foreach x [list $room $omemo] { ::mg::waitUntil {[joined $acc $x]} }
+            # The Megolm channel's MUC face (mux-0 §6.2 item 3): joined as
+            # the OMEMO one is; a device case fails later when it is not.
+            catch {::mg::waitUntil {[joined $acc $mg]} 15000}
         }
         ::mg::settle 2000
         return [list $room $mg $omemo]
@@ -150,6 +165,21 @@ namespace eval ::test::megolm_mux {
         -setup { ::test::megolm_mux::up }
         -cleanup { ::test::megolm_mux::down }
     }
+    # The service's own rules: no Megolm device needed on our side.
+    set service {
+        -constraints {withServer muxMegolm}
+        -setup { ::test::megolm_mux::up 0 }
+        -cleanup { ::test::megolm_mux::down }
+    }
+
+    test megolm-mux-channel-item {§5.2: a channel made with requires megolm/0 lists the requirement in its item (MuxChannel requires)} \
+        {*}$service -body {
+            variable A
+            lassign [roomUp] room mg omemo
+            set chans [lindex [::mg::call [::mg::c $A] mux channels -room $room] 1]
+            set ch [lindex [lmap c $chans { if {[dict get $c jid] eq $mg} { set c } else continue }] 0]
+            list [expr {$::mg::NS in [dict getdef $ch requires {}]}] [dict get $ch kind]
+        } -result {1 text}
 
     test megolm-mux-channel {§5.2: a channel made with requires megolm/0 is a Megolm channel: its item requires the namespace, mga's text is a groupchat Megolm event mgb reads} \
         {*}$common -body {
@@ -167,14 +197,14 @@ namespace eval ::test::megolm_mux {
         } -result {matrix groupchat m.room.encrypted 1 1}
 
     test megolm-mux-refuses-plain {§5.2: a plain body in the Megolm channel is refused not-acceptable with <not-encrypted/>} \
-        {*}$common -body {
+        {*}$service -body {
             lassign [roomUp] room mg omemo
             legacy $room $mg
             rawSay $mg { j body -body "in the clear" }
         } -result {not-acceptable not-encrypted}
 
     test megolm-mux-refuses-omemo {§5.2: an OMEMO <encrypted/> in the Megolm channel is refused too} \
-        {*}$common -body {
+        {*}$service -body {
             lassign [roomUp] room mg omemo
             legacy $room $mg
             rawSay $mg {
@@ -184,7 +214,7 @@ namespace eval ::test::megolm_mux {
         } -result {not-acceptable not-encrypted}
 
     test megolm-mux-omemo-refuses-megolm {§5.2: an OMEMO channel refuses a Megolm event (one channel, one mode)} \
-        {*}$common -body {
+        {*}$service -body {
             lassign [roomUp] room mg omemo
             legacy $room $omemo
             lindex [rawSay $omemo {
@@ -208,7 +238,7 @@ namespace eval ::test::megolm_mux {
         } -result [list 1 $::mg::NS]
 
     test megolm-mux-legacy-lobby {§5.2: the lobby stays the legacy client's: its plain text reaches mga, and mga's plain text reaches it} \
-        {*}$common -body {
+        {*}$service -body {
             variable A
             lassign [roomUp] room mg omemo
             legacy $room
@@ -241,7 +271,7 @@ namespace eval ::test::megolm_mux {
         } -result {omemo 0}
 
     test megolm-mux-no-to-device {mux-0 §6.2 item 4: a <to-device/> sent to a channel is refused} \
-        {*}$common -body {
+        {*}$service -body {
             lassign [roomUp] room mg omemo
             legacy $room $mg
             lindex [rawSay $mg {
