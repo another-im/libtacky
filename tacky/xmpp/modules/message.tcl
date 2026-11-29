@@ -14756,8 +14756,8 @@ tacky::type tacky_message {
             # after its event (always so at a catch-up, where the sender's
             # keys are read first) finds no row to open.
             if {[dict exists $msgNode matrix_decrypted]} {
-                set evid [xsearch $msgNode origin-id -ns urn:xmpp:sid:0 -get @id]
-                if {$evid ne ""} { set originId $evid }
+                set megolmId [xsearch $msgNode origin-id -ns urn:xmpp:sid:0 -get @id]
+                if {$megolmId ne ""} { set originId $megolmId }
             }
             if {[dict getdef $msgNode matrix_unreadable ""] ne ""} {
                 set msg [$self ParseMessage $msgNode \
