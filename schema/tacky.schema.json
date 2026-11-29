@@ -10135,7 +10135,12 @@
             "privacy": {"type": "string", "doc": "inherit (default), hats or explicit."},
             "requires": {"type": "list<string>", "doc": "Since 1.3.0-rc1. The feature vars a client needs to join it (mux-0 7.1). A channel with requirements has no XEP-0045 face. Since 1.3.0-rc7 MLS and Megolm channels are off: a list naming either is refused (errorcode TACKY MUX ENCRYPTION_OFF) before anything is sent; every channel but the lobby is an OMEMO channel."},
             "room": {"type": "jid", "required": true, "doc": "The room's bare JID (its lobby's)."},
-            "slug": {"type": "string", "required": true, "doc": "Its address within the room."}
+            "slug": {"type": "string", "required": true, "doc": "Its address within the room."},
+            "voice_e2ee": {"type": "string", "doc": "Since 1.3.0. A voice channel's frame encryption (voice-e2ee, mux-voice-0 3.1): pairwise (the service's default) or none; a change takes everyone out of the call."},
+            "voice_max": {"type": "int", "doc": "Since 1.3.0. A voice channel's most participants (voice-max, 1..250)."},
+            "voice_screen": {"type": "bool", "doc": "Since 1.3.0. A voice channel allows screen sharing (voice-screen)."},
+            "voice_stage": {"type": "bool", "doc": "Since 1.3.0. A voice channel is a stage (voice-stage): only speakers publish, the audience raises hands (muxvoice set_hand)."},
+            "voice_video": {"type": "bool", "doc": "Since 1.3.0. A voice channel allows cameras (voice-video)."}
           },
           "reply": "MuxCreated"
         },
@@ -10438,7 +10443,12 @@
             "position": {"type": "int", "doc": "A new place."},
             "privacy": {"type": "string", "doc": "inherit, hats or explicit."},
             "requires": {"type": "list<string>", "doc": "Since 1.3.0-rc1. The channel's requirements, the whole list (empty: none). Since 1.3.0-rc7 a list naming MLS (https://ns.another.im/mls/1) or Megolm is refused (errorcode TACKY MUX ENCRYPTION_OFF): those channels are off."},
-            "slug": {"type": "string", "doc": "A new address (a rename: the old JID redirects)."}
+            "slug": {"type": "string", "doc": "A new address (a rename: the old JID redirects)."},
+            "voice_e2ee": {"type": "string", "doc": "Since 1.3.0. A voice channel's frame encryption (voice-e2ee, mux-voice-0 3.1): pairwise (the service's default) or none; a change takes everyone out of the call."},
+            "voice_max": {"type": "int", "doc": "Since 1.3.0. A voice channel's most participants (voice-max, 1..250)."},
+            "voice_screen": {"type": "bool", "doc": "Since 1.3.0. A voice channel allows screen sharing (voice-screen)."},
+            "voice_stage": {"type": "bool", "doc": "Since 1.3.0. A voice channel is a stage (voice-stage): only speakers publish, the audience raises hands (muxvoice set_hand)."},
+            "voice_video": {"type": "bool", "doc": "Since 1.3.0. A voice channel allows cameras (voice-video)."}
           },
           "reply": "string",
           "notes": "Only the arguments given are sent; none is an error. Answers \"\"."

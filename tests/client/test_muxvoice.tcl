@@ -207,7 +207,8 @@ proc voice_defaults {} {
                     {*}[expr {[info exists ::PRIV] ? $::PRIV : {}}]] { j feature -var $f }
             j #as-is [form ${::M2}#channel [list kind voice room $::ROOM]]
             j #as-is [form ${::NS}#info [list voice#room $::ROOM voice#transport livekit \
-                voice#participants 2 voice#max 25 voice#video 1 voice#screen 1 voice#stage 0 voice#e2ee $::E2EE]]
+                voice#participants 2 voice#max 25 voice#video 1 voice#screen 1 \
+                voice#stage [expr {[info exists ::STAGE] ? $::STAGE : 0}] voice#e2ee $::E2EE]]
         }]
     }}}
     on destroy {apply {{iq p} { ok }}}
@@ -506,6 +507,7 @@ test muxvoice-watch-follows-a-channel-without-joining \
 test muxvoice-mute-deafen-and-hand-say-our-whole-state \
     {set_mute, muxvoice set_deafen and set_hand each send <state/> with every flag that is on; deafening unsubscribes every participant's audio at the SFU and undeafening subscribes it again} \
     {*}$vc_env -body {
+        set ::STAGE 1
         joined [list [dict create sid PA-b identity occ-bob tracks [list [dict create sid TR-b kind audio source 2] \
             [dict create sid TV-b kind video source 1]]]]
         c groupcall set_mute -jid $VC -enabled 1
@@ -517,10 +519,26 @@ test muxvoice-mute-deafen-and-hand-say-our-whole-state \
         set deaf [::vc::lk::calls session subscribe]
         c muxvoice set_deafen -jid $VC -enabled 0
         pump
+        unset ::STAGE
         set states [lmap s [lrange [dict get $::seen state] 1 end] { lmap c [dict get [Payload $s] children] { dict get $c tag } }]
         list $states $deaf [lindex [::vc::lk::calls session subscribe] end] \
             [dict get [lindex [c groupcall get -jid $VC] 0] voice self_deaf]
     } -result {{self-mute {self-mute self-deaf} {self-mute self-deaf hand} {self-mute hand}} {{lk1 TR-b 0}} {lk1 TR-b 1} 0}
+
+test muxvoice-a-hand-is-raised-on-a-stage-channel-alone \
+    {on a channel whose voice#stage is 0 set_hand 1 is an error and sends nothing, and a later set_mute's <state/> carries no <hand/> (the service would refuse the whole <state/>)} \
+    {*}$vc_env -body {
+        joined
+        set n0 [llength [dict get $::seen state]]
+        set err [catch {c muxvoice set_hand -jid $VC -raised 1} msg]
+        pump
+        set n1 [llength [dict get $::seen state]]
+        c groupcall set_mute -jid $VC -enabled 1
+        pump
+        set last [lindex [dict get $::seen state] end]
+        list $err [string match "*no stage channel*" $msg] [expr {$n1 - $n0}] \
+            [lmap c [dict getdef [Payload $last] children {}] { dict get $c tag }]
+    } -result {1 1 0 self-mute}
 
 test muxvoice-deafen-mutes-too-and-the-undeafen-puts-the-microphone-back \
     {set_deafen alone (the API, not the app's own mute first) sends <self-mute/><self-deaf/> in one <state/> and mutes the microphone; the undeafen sends an empty <state/> and opens it again; deafened while muted, the undeafen leaves it muted} \

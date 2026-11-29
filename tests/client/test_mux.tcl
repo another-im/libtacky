@@ -342,6 +342,19 @@ test mux-create-channel-sends-its-fields \
             [dict get [lindex $::ev(ChannelsChanged) 0] -changed]
     } -result {{slug dev name Dev privacy hats hats {h:a h:b}} proj.dev@mux.test.example.com proj.dev@mux.test.example.com}
 
+test mux-a-voice-channel's-options-are-sent \
+    {since 1.3.0 (mux-voice-0 3.1): create_channel and update_channel send -voice_max, -voice_video, -voice_screen, -voice_stage (booleans as 1 or 0) and -voice_e2ee as voice-* fields; those not given are not sent} \
+    {*}$m2_env -body {
+        on create-channel {apply {{iq p} {
+            ok [j created -ns $::NS -room $::ROOM { j channel -jid $::DEV -kind voice -name dev }]
+        }}}
+        call create_channel -room $ROOM -slug dev -kind voice -voice_stage true -voice_max 12 -voice_e2ee pairwise
+        set created [submitted [Payload [asked create-channel]]]
+        on update {apply {{iq p} { ok }}}
+        call update_channel -jid $DEV -voice_video 0 -voice_screen yes
+        list $created [submitted [Payload [asked update]]]
+    } -result {{slug dev kind voice voice-max 12 voice-stage 1 voice-e2ee pairwise} {voice-video 0 voice-screen 1}}
+
 test mux-a-channel's-requirements-are-read-sent-and-gate-muc {since 1.3.0-rc1 (mux-0 7.1): a channel item's <requires/> is its rows' requires; create_channel and update_channel send `requires` as a multi-valued field (an empty list clears it; MLS itself is refused since 1.3.0, the next case); such a channel has no XEP-0045 face: muc join refuses it before anything goes out, naming what this client lacks} \
     {*}$m2_env -body {
         set MLS https://ns.another.im/mls/1

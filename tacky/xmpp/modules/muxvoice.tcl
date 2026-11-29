@@ -94,7 +94,9 @@ if 0 {
             participant's sound off (B 0) or on again for us alone (since
             1.3.0-rc7, "mute for me"): their audio unsubscribed at the SFU,
             nothing said to anyone; the call's state lists them (listen_off)
-        muxvoice set_hand -jid C -raised B  -> "": the hand, said in <state/>
+        muxvoice set_hand -jid C -raised B  -> "": the hand, said in <state/>;
+            a stage channel's alone (since 1.3.0: raised elsewhere is an error,
+            which the service would refuse with the whole <state/>)
         muxvoice moderate -jid C -occupant_id ID -action A ?-value B?
             ?-media M? ?-until US? ?-to C2?  -> "" (<moderate/>; A one of
             server_mute, server_deaf, disconnect, ban, move, speaker;
@@ -1577,11 +1579,25 @@ tacky::type tacky_muxvoice {
         if {![dict exists $Calls $jid] || ![$client iq IsLive]} return
         set c [dict get $Calls $jid]
         set muted [expr {[dict exists $Sess $jid] ? [dict get $Sess $jid muted] : [dict get $c muted]}]
+        set hand [expr {[dict get $c hand] && [$self IsStage $jid]}]
         $client iq request -type set -to $jid -payload [j state -ns $NS {
             if {$muted} { j self-mute }
             if {[dict get $c deaf]} { j self-deaf }
-            if {[dict get $c hand]} { j hand }
-        }] -command [list apply {{args} {}}]
+            if {$hand} { j hand }
+        }] -command [mymethod OnVoiceState $jid]
+    }
+
+    # The service's answer to our <state/>: a refusal is logged (what the
+    # others see of us is then the item as it was).
+    method OnVoiceState {jid stanza} {
+        if {[xsearch $stanza -get @type] ne "error"} return
+        set e [stanza_error $stanza]
+        jlog warn "muxvoice: $jid refused our <state/>: [dict get $e condition] [dict getdef $e text {}]"
+    }
+
+    # Whether JID is a stage channel, as its disco#info said at the join.
+    method IsStage {jid} {
+        dict getdef [dict getdef [dict getdef $Info $jid {}] info {}] stage 0
     }
 
     # =====================================================================
@@ -1772,6 +1788,10 @@ tacky::type tacky_muxvoice {
         set jid [Bare $opts(-jid)]
         if {![dict exists $Sess $jid]} { error "set_hand: not in the voice channel $jid" }
         set on [expr {$opts(-raised) ? 1 : 0}]
+        # A hand is a stage channel's request to speak (mux-voice-0 §5.4):
+        # the service refuses a <state/> with <hand/> elsewhere, and with it
+        # the mute and deafen flags that <state/> carries.
+        if {$on && ![$self IsStage $jid]} { error "set_hand: $jid is no stage channel" }
         if {[dict get $Calls $jid hand] == $on} return
         dict set Calls $jid hand $on
         $self SendVoiceState $jid
