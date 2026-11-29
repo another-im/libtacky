@@ -1287,7 +1287,9 @@ tacky::type tacky_file {
             # account's Matrix gateway by themselves: an mxc:// in any other
             # chat would have the gateway fetch from a homeserver the sender
             # chose. A download the user asks for goes.
-            if {$opts(-auto) && !([$client has matrix]
+            # (megolm/0's https form names the sender's own upload host,
+            # which the host rule judges below as it does any share's.)
+            if {$opts(-auto) && ![is_megolm_https_url $url] && !([$client has matrix]
                     && ![catch {$client matrix IsMatrix $opts(-from)} m] && $m)} {
                 $self Terminal $id idle autofetch-blocked
                 return
@@ -3913,7 +3915,7 @@ proc is_media_key_url {url} {
 # Whether an attachment url off the wire is one we will fetch. A bare path, a
 # UNC share, file:// and data: are not.
 proc is_remote_attachment_url {url} {
-    foreach scheme {http:// https:// aesgcm:// aescbc:// mxc://} {
+    foreach scheme {http:// https:// aesgcm:// aescbc:// mxc:// megolm+https://} {
         if {[string match -nocase "$scheme*" $url]} { return 1 }
     }
     return 0
@@ -3923,14 +3925,21 @@ proc is_remote_attachment_url {url} {
 # encrypted one in its fragment: tacky::xmpp::matrix media_url), fetched
 # through the Matrix module, which asks the gateway where its copy is.
 proc is_mxc_url {url} {
-    return [string match -nocase "mxc://*" $url]
+    return [expr {[string match -nocase "mxc://*" $url] || [is_megolm_https_url $url]}]
+}
+
+# megolm/0's encrypted file with no gateway (megolm-0 §6): the ciphertext
+# at an https url of the sender's upload service, its key, iv and hash in
+# the fragment as an mxc's (tacky::xmpp::matrix media_url).
+proc is_megolm_https_url {url} {
+    return [string match -nocase "megolm+https://*" $url]
 }
 
 # An encrypted Matrix file's url: an mxc with the key, iv and hash in its
 # fragment (160 hex digits). Such a file is kept at rest as the mode says,
 # as an OMEMO or MTProto one is; a plain mxc as any plain share.
 proc is_mxc_keyed_url {url} {
-    return [regexp -nocase {^mxc://[^#]+#[0-9a-f]{160}$} $url]
+    return [regexp -nocase {^(mxc|megolm\+https)://[^#]+#[0-9a-f]{160}$} $url]
 }
 
 # Whether DATA is the plaintext of the encrypted Matrix file URL names:

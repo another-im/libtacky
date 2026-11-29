@@ -1,12 +1,13 @@
 # https://ns.another.im/matrix-e2e/0 — Matrix end-to-end encryption through a gateway
 
-Status: Implemented, the device side (since 1.2.0, files included; key
-backup since 1.3.0, against no real gateway yet). Code:
-`tacky/xmpp/modules/matrix.tcl` (the device), `tacky/xmpp/modules/matrixbackup.tcl` (key backup), `tacky/xmpp/matrix.tcl` (the
-protocol, no XMPP), `tacky::olm` (Olm, Megolm, SAS and Ed25519 over
-vodozemac, `ext/olm`), `tacky/xmpp/modules/matrixcall.tcl` (1:1 calls). A gateway that speaks this extension is any XMPP
-service that federates with Matrix for the users of its server; libtacky
-names none.
+Status: Legacy since 1.3.0: replaced by [megolm-0.md](megolm-0.md)
+(`https://ns.another.im/megolm/0`), under which the room events, `<sent/>`,
+the room iqs, media and the key backup below keep their shape and the
+device's registration, key upload, query and claim iqs, the iq
+`<to-device/>`, `<resume/>` and the per-device queue are gone. This
+namespace is read in stored and archived stanzas (an `<event/>` kept as a
+placeholder, an archive's copy) and never written. What follows is the
+protocol as it was.
 
 A Matrix user `@u:srv` and a Matrix room are reached through a gateway `G`
 that is a Matrix homeserver for the XMPP server's users: each XMPP account

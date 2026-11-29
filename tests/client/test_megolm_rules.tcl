@@ -168,3 +168,19 @@ test megolm-rules-binding-bytes {each side's bytes name the JID, the other side'
         [::t::code {::t::binding_omemo_bytes ann@example.org $id AAAA}]
 } -result {1 1 {MEGOLM ID binding} {MEGOLM ID binding} {MEGOLM ID key}}
 
+
+test megolm-rules-an-encrypted-file-at-an-https-url \
+    {megolm-0 §6: media_url of an https url with its EncryptedFile is megolm+https with the key in the fragment, which media_parse reads back; a plain https url, an http one and a keyless megolm+https are no media url} -body {
+    set M ::tacky::xmpp::matrix
+    set enc [${M}::encrypt_file "some bytes"]
+    set f [${M}::jput [dict get $enc file] url [${M}::jstr https://upload.example.org/get/1/a.bin]]
+    set url [${M}::media_url https://upload.example.org/get/1/a.bin $f]
+    set p [${M}::media_parse $url]
+    list [regexp {^megolm\+https://upload\.example\.org/get/1/a\.bin#[0-9a-f]{160}$} $url] \
+        [dict get $p mxc] [expr {[string length [dict get $p key]] == 32 && [string length [dict get $p iv]] == 16}] \
+        [::t::code {::tacky::xmpp::matrix::media_url https://upload.example.org/get/1/a.bin}] \
+        [::t::code {::tacky::xmpp::matrix::media_url http://upload.example.org/a $f}] \
+        [${M}::media_parse megolm+https://upload.example.org/get/1/a.bin] \
+        [${M}::media_parse "megolm+https://upload.example.org/a b#[string repeat 0 160]"] \
+        [${M}::media_parse https://upload.example.org/a#[string repeat 0 160]]
+} -result {1 https://upload.example.org/get/1/a.bin 1 {MATRIX MEDIA mxc} {MATRIX MEDIA mxc} {} {} {}}

@@ -2605,12 +2605,7 @@ tacky::type tacky_matrix {
             return -code error -errorcode {MATRIX REFUSED file} \
                 "a file without a path cannot be encrypted for a Matrix chat"
         }
-        if {![$self IsMatrix $chat]} {
-            # megolm-0 §6's EncryptedFile over the account's own upload
-            # service is not written yet: refused, never sent another way.
-            return -code error -errorcode {MATRIX REFUSED file} \
-                "files are not carried in a Megolm chat between XMPP accounts yet"
-        }
+
         if {![file isfile $opts(-path)] || [file size $opts(-path)] == 0} {
             error "send_file: the file is empty or not readable: [file tail $opts(-path)]"
         }
@@ -2864,6 +2859,15 @@ tacky::type tacky_matrix {
         }
         set asks [list [list main $url]]
         if {[dict get $job thumb_url] ne ""} { lappend asks [list thumb [dict get $job thumb_url]] }
+        if {![$self IsMatrix $chat]} {
+            # Between XMPP accounts no gateway mints an mxc: the
+            # EncryptedFile names the ciphertext's https url on our own
+            # upload service (megolm-0 §6).
+            set got [dict create]
+            foreach a $asks { dict set got [lindex $a 0] [lindex $a 1] }
+            $self QueueFile $chat $job $got
+            return
+        }
         $self MediaIds $chat $job $asks {}
     }
 
@@ -2994,6 +2998,12 @@ tacky::type tacky_matrix {
         set p [::tacky::xmpp::matrix::media_parse $url]
         if {$p eq ""} {
             {*}$cmd error "not a Matrix media url"
+            return
+        }
+        if {[string match https://* [dict get $p mxc]]} {
+            # megolm/0's own form: the ciphertext is where the url says.
+            {*}$cmd ok [dict create url [dict get $p mxc] key [dict get $p key] iv [dict get $p iv] \
+                sha256 [dict get $p sha256] size 0]
             return
         }
         if {![$self Enabled] || [$self OwnGateway] eq ""} {

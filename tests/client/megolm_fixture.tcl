@@ -540,3 +540,18 @@ proc ::mgx::backlog {cl room} {
     }
     pump
 }
+
+proc ::mgx::mkfile {name bytes} {
+    set path [file join $::mgx::dir $name]
+    set f [open $path wb]; puts -nonewline $f $bytes; close $f
+    return $path
+}
+# CL's download of URL read back: its bytes, or the words it failed with.
+proc ::mgx::fetchBytes {cl url} {
+    set ::mgx::got NONE
+    set ::mgx::why ""
+    $cl file download -url $url -auto 0 -from "" -command {set ::mgx::got} -onerror {set ::mgx::why}
+    pump
+    if {$::mgx::got eq "NONE"} { return "failed: $::mgx::why" }
+    $cl file read -url $url
+}

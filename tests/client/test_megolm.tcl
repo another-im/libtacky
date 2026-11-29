@@ -576,3 +576,33 @@ test megolm-the-pool-and-the-servers-claim \
         list [llength $mine] [lsort -unique [lmap m $mine { string match [::mgx::dev d].* $m }]] $ok $left \
             [::mgx::bodies d $::mgx::JULIET]
     } -result {50 1 1 49 {{claimed from the pool}}}
+
+# ---- files (megolm-0 §6) ------------------------------------------------------------------
+
+test megolm-a-file-is-an-encrypted-file-on-our-own-upload-service \
+    {send_file in a Megolm chat with no gateway: the ciphertext (not the bytes) PUT on our upload service, an m.file whose EncryptedFile names that https url, no gateway iq; our row and romeo's name it as megolm+https with the key in the fragment; romeo fetches and decrypts the same bytes, and a tampered ciphertext fails its hash} \
+    {*}$::mgx::common -body {
+        ::mgx::up
+        ::mgx::on
+        set bytes [string repeat "Romeo, Romeo! " 300]
+        set path [::mgx::mkfile letter.txt $bytes]
+        set ts [c message send_file -chat $::mgx::ROMEO -path $path -mime text/plain]
+        ::mgx::pump
+        set urls [array names ::mgx::Blobs]
+        set get [lindex $urls 0]
+        set row [lindex [::mgx::rows c $::mgx::ROMEO] 0]
+        set att [lindex [dict get $row attachments] 0]
+        set drow [lindex [::mgx::rows d $::mgx::JULIET] 0]
+        set datt [lindex [dict getdef $drow attachments {}] 0]
+        set out [list [llength $urls] [expr {$::mgx::Blobs($get) ne $bytes}] \
+            [expr {[string length $::mgx::Blobs($get)] == [string length $bytes]}] \
+            [regexp {^megolm\+https://upload\.capulet\.lit/get/[^#]+#[0-9a-f]{160}$} [dict get $att url]] \
+            [dict get $row encryption] [dict get $att name] \
+            [expr {[dict getdef $datt url ""] eq [dict get $att url]}] [dict get $drow encryption] \
+            [llength [::mgx::wrote c media-id]]]
+        lappend out [expr {[::mgx::fetchBytes d [dict get $datt url]] eq $bytes}]
+        # The ciphertext changed on the server: e's fetch fails its hash.
+        set ::mgx::Blobs($get) [string replace $::mgx::Blobs($get) 0 0 X]
+        set erow [lindex [::mgx::rows e $::mgx::ROMEO] 0]
+        lappend out [string match "failed: *" [::mgx::fetchBytes e [dict get [lindex [dict get $erow attachments] 0] url]]]
+    } -result {1 1 1 1 matrix letter.txt 1 matrix 0 1 1}
