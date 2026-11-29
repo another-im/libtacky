@@ -79,8 +79,8 @@ used, and extra headers and pings are not available.
 ### Headless: tackyd
 
 `make tackyd` builds `dist/tackyd`, the same library running a Tcl program
-with no UI: `tackyd SCRIPT ?ARG ...?`, or one of the programs it carries,
-`tackyd directory` and `tackyd stickers`.
+with no UI: `tackyd SCRIPT ?ARG ...?`, or the program it carries,
+`tackyd stickers`.
 
 ## Storage layout
 

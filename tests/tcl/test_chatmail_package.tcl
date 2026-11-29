@@ -48,9 +48,9 @@ set OX ::tacky::xmpp::chatmail::ox
 puts "-- loaded alone"
 set loaded [package names]
 check "no client, session, component or store package loaded" \
-    {[lmap p {tacky::xmpp::client tacky::xmpp::session tacky::xmpp::component tacky::core::storage tacky::xmpp::directory} {
+    {[lmap p {tacky::xmpp::client tacky::xmpp::session tacky::xmpp::component tacky::core::storage} {
         expr {[catch {package present $p}] ? "" : $p}
-    }] eq {{} {} {} {} {}}}
+    }] eq {{} {} {} {}}}
 
 puts "-- the Autocrypt peer state, a plain dict"
 set now [clock seconds]

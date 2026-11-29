@@ -3535,7 +3535,7 @@
             "subject": {"type": "string", "doc": "The leaf's subject, `CN=..., O=...`; empty when it could not be read."},
             "token": {"type": "string", "doc": "With `registration`: the registration session's token (register connect -token)."}
           },
-          "notes": "Emitted once per host, fingerprint and reason until the user answers or the account is enabled again (a registration: until the user answers or connects it again); the session's own retries do not repeat it. Never from the browser build, whose TLS is the page's. A request of no account (`http request`, the directory lookup) reports as `setting <CertificateUntrusted>` instead."
+          "notes": "Emitted once per host, fingerprint and reason until the user answers or the account is enabled again (a registration: until the user answers or connects it again); the session's own retries do not repeat it. Never from the browser build, whose TLS is the page's. A request of no account (`http request`) reports as `setting <CertificateUntrusted>` instead."
         },
         "Connected": {
           "doc": "A `disconnect` is over (`connect`, `enable`): the account dials again.",
@@ -13037,7 +13037,7 @@
       "methods": {
         "certificates": {
           "kind": "request",
-          "doc": "The certificates the user accepted although they do not verify for the requests of no account (`http request`: the SSO broker; the directory lookup): one entry per host, its pin and/or its exception.",
+          "doc": "The certificates the user accepted although they do not verify for the requests of no account (`http request`: the SSO broker): one entry per host, its pin and/or its exception.",
           "since": "0.19.0-alpha1",
           "args": {},
           "reply": "list<CertificateTrust>",
@@ -13124,7 +13124,7 @@
       },
       "events": {
         "CertificateUntrusted": {
-          "doc": "A request of no account (`http request`: the SSO broker; the directory lookup) refused the server's certificate; the request failed as before, and `setting trust_certificate` or `setting ignore_certificate_errors` is the user's answer.",
+          "doc": "A request of no account (`http request`: the SSO broker) refused the server's certificate; the request failed as before, and `setting trust_certificate` or `setting ignore_certificate_errors` is the user's answer.",
           "since": "0.19.0-alpha1",
           "args": {
             "changed": {"type": "bool", "required": true, "doc": "A pin for this host existed, or (since 1.2.0) an exception there that has not ended, and this is another certificate: the UI warns strongly."},

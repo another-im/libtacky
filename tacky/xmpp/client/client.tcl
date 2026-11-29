@@ -365,7 +365,6 @@ tacky::type tacky_type {
     # The small HTTP exchanges a host asks for by the wire (modules/http.tcl,
     # ROBOTS.md's HTTP): `http request`, over the same transfer object.
     component http -public http
-    component directory -public directory
     component debugtap -public debugtap
     component log -public log
     # XEP-0392 colours (modules/color.tcl): pure, per process, no account.
@@ -486,11 +485,6 @@ tacky::type tacky_type {
     # (the browser worker: its page fetches OAuth's exchanges and keeps
     # its own seam for files); `none`, every transfer fails at once.
     option -transfer -readonly yes -default builtin
-    # The directory role: an XEP-0114 component that answers XEP-0055
-    # with a personal-code field by asking the broker (modules/directory.tcl).
-    # A dict {domain D host H port P secret S broker URL token T ?name N?
-    # ?rate R?}; empty means no directory.
-    option -directory -readonly yes -default ""
 
     variable TransientRoot ""
     # The profile lock (::tacky::core::keyring::native::lock_profile), held for this instance's life.
@@ -659,10 +653,6 @@ tacky::type tacky_type {
         install audio using tacky_audio ${selfns}::audio -owner $self
         install video using tacky_video ${selfns}::video -owner $self
         install register using tacky_register ${selfns}::register -owner $self
-        if {$options(-directory) ne ""} {
-            install directory using tacky_directory ${selfns}::directory -owner $self \
-                {*}[concat {*}[lmap {k v} $options(-directory) {list -$k $v}]]
-        }
         install debugtap using tacky_debugtap ${selfns}::debugtap -owner $self
         install color using tacky_color ${selfns}::color
         install library using tacky_library ${selfns}::library
@@ -674,7 +664,6 @@ tacky::type tacky_type {
             $self emit account <Added> -acc $jid
         }
         $self connect
-        if {$options(-directory) ne ""} { $directory start }
     }
 
     destructor {

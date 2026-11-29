@@ -2,7 +2,7 @@
 
 The HTTP client every transfer of libtacky goes through (the builtin
 transfer backend, `tacky/xmpp/modules/transfer.tcl`, and through it file
-sharing, the directory and a host's `http` module calls), and a library any
+sharing and a host's `http` module calls), and a library any
 Tcl program can `package require tacky::http`. It speaks HTTP/1.1 over a
 socket `tacky::core::net::socket::connect` dials (the stream core's resolve,
 happy eyeballs and deadline) and, for https, over the channel a TLS library

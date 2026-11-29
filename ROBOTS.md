@@ -102,7 +102,7 @@ tests/client and tests/http; `run.tcl http` runs that directory, `run.tcl
 http/test_x.tcl` one suite, and the suites never call `cleanupTests`,
 which would zero the counts the runner reads.
 Tacky's own transfers
-(file.tcl, the directory) use it through the
+(file.tcl) use it through the
 transfer object's `builtin` backend, and a host makes its own through the
 `http` module: `http upload` (a file or bytes, PUT or POST), `http
 download` (to a file or into the answer, with a size cap), `http request`

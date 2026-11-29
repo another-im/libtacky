@@ -440,7 +440,7 @@ tacky_test cert-registration-gone-is-no-account {with no registration dialling i
 
 # -- the installation's list (setting.tcl's CERTPIN) ------------------------
 #
-# The requests of no account -- `http request`, the directory lookup -- go
+# The requests of no account -- `http request` -- go
 # through the transfer object without -acc: they carry the installation's
 # answers, and a refusal is setting <CertificateUntrusted>.
 

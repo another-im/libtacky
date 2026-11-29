@@ -28,8 +28,6 @@
 # entries:
 #
 #   ::tacky::core::wire::split_argv ARGV        -> {debugFlags backendArgs}, -x and --x alike
-#   ::tacky::core::wire::fill_secrets ARGS      -> ARGS without the *-file options, whose
-#                                               secrets (and the environment's) are read in
 #   ::tacky::core::wire::refusal MODULE METHOD ARGS   -> why the frame is refused, or ""
 #   ::tacky::core::wire::callback_key KEY       -> 1 when KEY names a command prefix
 #   ::tacky::core::wire::token_json TOKEN       -> TOKEN as JSON (a number stays one)
@@ -871,67 +869,6 @@ proc split_argv {argv} {
     return [list $debug $rest]
 }
 
-# The role dict (-directory) carries secrets: the XEP-0114 password the
-# component authenticates with, and the directory's bearer token for the
-# broker. On the command line they are public -- /proc/<pid>/cmdline, ps and
-# the container engine's inspect show argv to every user of the host for as
-# long as the daemon runs -- so each has a way in that is not argv: a file,
-# named by an option of its own, or an environment variable, read once and
-# removed from the environment, so no child the process spawns inherits it.
-# A key already in the dict wins, so the old
-# spelling keeps working: {role key file-option environment-variable}.
-variable secret_slots {
-    {-directory secret -directory-secret-file TACKYD_DIRECTORY_SECRET}
-    {-directory token  -directory-token-file  TACKYD_DIRECTORY_TOKEN}
-}
-
-# Take the *-file options out of backendArgs, fill the role dicts from them and
-# from the environment, and return the backendArgs tacky_type gets.
-proc fill_secrets {backendArgs} {
-    set files {}
-    set rest {}
-    foreach {k v} $backendArgs {
-        if {[lsearch -exact -index 2 $::tacky::core::wire::secret_slots $k] >= 0} {
-            dict set files $k $v
-        } else {
-            lappend rest $k $v
-        }
-    }
-    foreach slot $::tacky::core::wire::secret_slots {
-        lassign $slot role key fileOpt envName
-        set value ""
-        if {[info exists ::env($envName)]} {
-            set value $::env($envName)
-            unset ::env($envName)
-        }
-        if {[dict exists $files $fileOpt]} {
-            set path [dict get $files $fileOpt]
-            if {[catch {
-                set f [open $path r]
-                set value [string trim [read $f] "\r\n"]
-                close $f
-            } err]} {
-                return -code error "$fileOpt $path: $err"
-            }
-        }
-        if {$value eq ""} continue
-        set i [lsearch -exact $rest $role]
-        while {$i >= 0 && $i % 2 == 1} {
-            set i [lsearch -exact -start [expr {$i + 1}] $rest $role]
-        }
-        if {$i < 0} {
-            ::jlog warn "tacky::core::wire: $envName / $fileOpt given but no $role role: ignored"
-            continue
-        }
-        set cfg [lindex $rest [expr {$i + 1}]]
-        if {![dict exists $cfg $key]} {
-            dict set cfg $key $value
-            lset rest [expr {$i + 1}] $cfg
-        }
-    }
-    return $rest
-}
-
 # A token goes back the way it came: a JSON number stays a number, anything
 # else (a string token, "t1") is quoted -- spliced raw it made the reply
 # frame invalid JSON, and the host's promise never resolved.
@@ -1104,9 +1041,9 @@ proc install_emit {sink} {
 
 # Bring the backend up behind $sink, a command prefix taking one complete JSON
 # message; requests then go to dispatch. $args is the host's argv as it came:
-# tacky_type's options, jlog's -debug-* flags and the -directory secret files,
-# each spelt -x or --x (split_argv, fill_secrets). Without a --debug-file the
-# host's stdout is the only log sink, which on a service process is nowhere.
+# tacky_type's options and jlog's -debug-* flags, each spelt -x or --x
+# (split_argv). Without a --debug-file the host's stdout is the only log
+# sink, which on a service process is nowhere.
 proc boot {sink args} {
     # Before backend: its constructor emits for the accounts it already knows.
     install_emit $sink
@@ -1115,7 +1052,7 @@ proc boot {sink args} {
     jlog configureDebug {*}$debug
     # ::tacky::backend, not backend: inside this namespace the bare name would make
     # ::tacky::core::wire::tacky::backend, and dispatch and the hosts call ::tacky::backend.
-    tacky_type create ::tacky::backend {*}[fill_secrets $backendArgs]
+    tacky_type create ::tacky::backend {*}$backendArgs
 }
 
 # Surrogates the JSON parser left as characters: a high one followed by a

@@ -2,7 +2,7 @@
 #
 # Tacky decides which URL to fetch or fill and when, holds the XEP-0454 key,
 # decrypts, keeps the rows and reports progress (file.tcl). This object
-# offers file.tcl, directory.tcl and http.tcl one call, `request`, and
+# offers file.tcl and http.tcl one call, `request`, and
 # answers it through one of four backends, the backend's `-transfer` option:
 #
 #   builtin  the default (TRANSFER.md §8). Tacky moves the bytes
@@ -75,7 +75,7 @@
 # the host they were accepted for, and a certificate the transfer's TLS
 # refuses is reported as that account's `account <CertificateUntrusted>`
 # (source https) beside the transfer's error. Without it the request is the
-# installation's (`http request`: the SSO broker; the directory lookup), and
+# installation's (`http request`: the SSO broker), and
 # the certificates excused are the installation's list (setting.tcl's
 # trust_certificate and ignore_certificate_errors), a refusal reported as
 # `setting <CertificateUntrusted>`.

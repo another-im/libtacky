@@ -109,20 +109,6 @@ set plain [program $dir/plain $dir/other]
 lassign [run $plain $dir/s.tcl q] status out
 check "a zip without main.tcl leaves a plain tackyd" {$status == 0 && [lindex $out 0] eq {q}}
 
-puts "-- a program of the image"
-lassign [run $bin directory] status out
-check "a bare name the image carries is that program (directory: its usage, exit 2)" \
-    {$status == 2 && [string match "usage:*tackyd directory run*" $out]}
-write $dir/people.csv "jid,name,phone,code\nriho@example.test,Riho Moisaar,5123 4567,38001011234\n"
-lassign [run $bin directory import $dir/people.csv -db $dir/people.db -country-code 372] status out
-check "tackyd directory import loads a registry" {$status == 0 && [string match "*imported 1 rows*" $out]}
-write $dir/q.tcl {
-    package require tacky::xmpp::directory
-    set S [tacky::xmpp::directory::open [lindex $argv 0] -country-code 372]
-    puts [tacky::xmpp::directory::search $S {phone +37251234567}]
-}
-lassign [run $bin $dir/q.tcl $dir/people.db] status out
-check "and the rows are there" {$status == 0 && $out eq {{jid riho@example.test name {Riho Moisaar}}}}
 puts "-- a program of the image: stickers"
 lassign [run $bin stickers] status out
 check "a bare name the image carries is that program (stickers: its usage, exit 2)" \
@@ -141,12 +127,13 @@ lassign [run $bin [file join [file dirname [file normalize [info script]]] tcl t
 check "tacky::xmpp::chatmail and ::ox with tacky::crypto only: round trips (tests/tcl/test_chatmail_package.tcl)" \
     {$status == 0 && [string match "*, 0 failed" $out]}
 if {$status != 0} { puts $out }
+lassign [run $bin directory] status out
+check "directory is no program of the image" \
+    {$status != 0 && [string match "*directory*" $out] && ![string match "usage:*" $out]}
 lassign [run $bin nosuchprogram] status out
 check "a bare name the image does not carry is a script name" {$status != 0 && [string match "*nosuchprogram*" $out]}
 set old [pwd]
 cd $dir
-write $dir/directory {puts "the file wins"}
-lassign [run $bin directory] status out
 write $dir/stickers {puts "the file wins"}
 lassign [run $bin stickers] status out
 cd $old

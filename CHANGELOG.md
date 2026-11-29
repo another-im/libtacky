@@ -65,6 +65,18 @@ Removed (breaking)
   the types SignalDevice, SignalSafetyNumber and SignalStatus, and its
   design document (`https://ns.another.im/signal-e2e/0`, never
   advertised). It is not parked.
+- The directory component and the `-directory` backend role left libtacky
+  for the server repository (anotherim-server's `directory/`, a component
+  over `tacky::xmpp::component`, which stays): the people directory
+  (`tacky::xmpp::directory`, `tackyd directory run|import`) and the
+  personal-code lookup through a broker (`tacky_directory`, the backend's
+  `-directory` option and `backend directory`), with
+  `tacky::core::wire::fill_secrets` and tackyd-json's
+  `-directory-secret-file`, `-directory-token-file`,
+  `TACKYD_DIRECTORY_SECRET` and `TACKYD_DIRECTORY_TOKEN`. The client side
+  stays: `search fields`, `search search`, `search listing` and `search
+  unlist`; docs/protocol/directory-0.md keeps only the client's two iqs
+  and discovery, the server repository holds the full protocol.
 
 Host-visible
 - A one-to-one call's media goes the instant the call ends, whatever the
