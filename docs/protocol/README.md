@@ -50,8 +50,7 @@ All private PEP nodes of the account, sealed to its own devices.
 | Namespace | Purpose | Status | Since | Spec |
 |---|---|---|---|---|
 | `https://ns.another.im/omemo-link/0` | OMEMO verification carried by a device-link QR (`omemo`, `ofp`, `osec`) and an HMAC'd claim on a private node | Implemented (MOSTLY) | v1.0.0-beta7 | [omemo-link-0.md](omemo-link-0.md) |
-| `https://ns.another.im/history-relay/0` | Messages a device cannot read, asked of a device of the account the user verified and handed over without a question, 50 at a time; the request sealed to the holder, the answer to a one-time key of the request, both padded | Implemented (MOSTLY) | v1.3.0 | [history-relay-0.md](history-relay-0.md) |
-| `https://ns.another.im/history-transfer/0` | The end-to-end encrypted history handed from one device of the account to another: a code from a committed per-transfer X25519 exchange compared on both screens, parts sealed under a key bound to it and to a ticket sealed to the asking device | Implemented (WIP) | v1.3.0 | [history-transfer-0.md](history-transfer-0.md) |
+| `https://ns.another.im/history/0` | The archive of one's own devices: a verified and allowed device of the account is asked as the server's archive is (a XEP-0313 query for a range of a chat, messages by ids, the chats) for the OMEMO messages another device cannot read; the query sealed to the holder, the gzipped page to a one-time key of the query, both padded. Replaced history-transfer/0 and history-relay/0 | Implemented (MOSTLY) | v1.3.0 | [history-0.md](history-0.md) |
 | `https://ns.another.im/mls/0` | MLS (RFC 9420) for a group chat's messages beside an ordinary XEP-0045 room | Removed in 1.3.0, parked for 1.4 (tag `park/mls-1.4`, where mls-0.md is) | v1.3.0-beta1 | - |
 | `https://ns.another.im/mls/1` | MLS in a MUX text channel, the channel's service as Delivery Service | Removed in 1.3.0, parked for 1.4 (tag `park/mls-1.4`, where mls-1.md is) | v1.3.0-rc1 | - |
 | `https://ns.another.im/jingle/jet-omemo/2` | XEP-0391 envelope: the JET transport secret inside an OMEMO 2 / XEP-0420 envelope | Implemented (MOSTLY) | v1.1.0-beta1 | [jingle-jet-omemo-2.md](jingle-jet-omemo-2.md), full text [../proposals/jet-omemo-2.md](../proposals/jet-omemo-2.md) |
@@ -147,8 +146,8 @@ workspace; libtacky's names:
 | `urn:tacky:drafts:0` | `https://ns.another.im/drafts/0` |
 | `urn:tacky:drafts:1` | `https://ns.another.im/drafts/1` |
 | `urn:tacky:drafts-keys:0` | `https://ns.another.im/drafts-keys/0` |
-| `urn:tacky:history-relay:0` | `https://ns.another.im/history-relay/0` |
-| `urn:tacky:history-transfer:0` | `https://ns.another.im/history-transfer/0` |
+| `urn:tacky:history-relay:0` | `https://ns.another.im/history-relay/0` (retired in 1.3.0: [history-0.md](history-0.md)) |
+| `urn:tacky:history-transfer:0` | `https://ns.another.im/history-transfer/0` (retired in 1.3.0: [history-0.md](history-0.md)) |
 | `urn:tacky:jingle:dtls-omemo:0` | `https://ns.another.im/jingle/dtls-omemo/0` |
 | `urn:tacky:jingle:gateway-sas:0` | `https://ns.another.im/jingle/gateway-sas/0` |
 | `urn:tacky:jingle:jet-omemo:2` | `https://ns.another.im/jingle/jet-omemo/2` |

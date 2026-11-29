@@ -103,12 +103,8 @@ namespace eval ::tacky::core::wire {
             decline get in_call invite join leave list participants set_mute
             set_screen_share set_video start status watch_stream
         }
-        historyrelay {
-            ask
-        }
-        historytransfer {
-            cancel confirm devices part_failed part_fetched part_uploaded
-            request
+        history {
+            allow ask deny devices pull status
         }
         http {
             cancel download request upload
@@ -459,14 +455,12 @@ namespace eval ::tacky::core::wire {
         groupcall/start {acc chat}
         groupcall/status {acc jid}
         groupcall/watch_stream {acc enabled jid}
-        historyrelay/ask {acc}
-        historytransfer/cancel {acc id}
-        historytransfer/confirm {acc id}
-        historytransfer/devices {acc}
-        historytransfer/part_failed {acc id index}
-        historytransfer/part_fetched {acc data id index}
-        historytransfer/part_uploaded {acc id index}
-        historytransfer/request {acc jid}
+        history/allow {acc device}
+        history/ask {acc}
+        history/deny {acc device}
+        history/devices {acc}
+        history/pull {acc}
+        history/status {acc}
         http/cancel {id}
         http/download {id url}
         http/request {method url}
@@ -931,9 +925,8 @@ namespace eval ::tacky::core::wire {
         groupcall/set_video {on bool}
         groupcall/start {video bool}
         groupcall/watch_stream {enabled bool}
-        historytransfer/part_failed {index int}
-        historytransfer/part_fetched {index int}
-        historytransfer/part_uploaded {index int}
+        history/allow {device int}
+        history/deny {device int}
         http/download {auto bool headers dict max_bytes int sticker bool timeout_ms int}
         http/request {headers dict timeout_ms int}
         http/upload {headers dict timeout_ms int}
@@ -1223,14 +1216,12 @@ namespace eval ::tacky::core::wire {
         groupcall/start {acc jid chat jid}
         groupcall/status {acc jid jid jid}
         groupcall/watch_stream {acc jid jid jid}
-        historyrelay/ask {acc jid}
-        historytransfer/cancel {acc jid}
-        historytransfer/confirm {acc jid}
-        historytransfer/devices {acc jid}
-        historytransfer/part_failed {acc jid}
-        historytransfer/part_fetched {acc jid}
-        historytransfer/part_uploaded {acc jid}
-        historytransfer/request {acc jid jid jid}
+        history/allow {acc jid}
+        history/ask {acc jid}
+        history/deny {acc jid}
+        history/devices {acc jid}
+        history/pull {acc jid}
+        history/status {acc jid}
         http/download {acc jid from jid}
         http/request {acc jid}
         http/upload {acc jid}

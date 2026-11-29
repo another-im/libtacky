@@ -1192,6 +1192,36 @@ commit); microblog's SOCIAL_TYPES keep the stories node type, since
 `feeds` lists a service's social feeds whatever reads them, and the store
 drops module stories' module_state rows at its open.
 
+**The archive of one's own devices (2026-11-29, since 1.3.0, lane HS).**
+The user: "isn't history-relay just history-transfer with a limited set of
+ids? ... let's build something universal, like a p2p MAM", and "why do we
+need any confirmation for a history transfer beyond OMEMO verification?".
+https://ns.another.im/history/0 (history.tcl, docs/protocol/history-0.md)
+replaced both protocols below, whose modules, tests and docs are gone: one
+sealed iq query in three forms (a literal XEP-0313 `<query/>` with its form
+and RSM for a range of one chat, `<msg/>` by ids, `<chats/>`), one gzipped
+page sealed to the query's one-time key. Decisions: the gate is
+OwnDeviceVerified both ways, never blind trust, and no code; the user then
+asked for one question on the device that is asked ("Allow to fetch
+encrypted history from this device?", for the QR link, which verifies
+without a look at a fingerprint), so a holder answers a verified device
+only after `history allow` (kept with the identity key; `<pending/>`
+beside the `<forbidden/>` only for a verified device nobody decided about,
+`<ready/>` when the user says yes), or with the setting `history_sync`
+"auto". Biometry before a link and before `allow` is the host's. `<info/>`
+stays (which device a resource is), cached per session. By ids keeps
+`<msg/>` rather than XEP-0313's `ids` field, which cannot name a message
+without a stanza-id nor span chats. A cursor is the holder's row stamp. A
+pull is per holder, kept in the module store (`history` `pull`), `end` the
+moment it began, chats newest first, each from its newest page back; a
+chat this device holds as many rows of as the holder counts is passed
+over. Pages go in iqs: about 250 messages per page under a 96 KiB gzip
+bound, so a history moves at the server's stanza shaper's pace; a Jingle
+stream for the bulk (the user asked) is section 7's next step, as are the
+merged catch-up and cleartext for an expired server archive. The MLS
+channel members' relay went with the old module and is parked with MLS.
+The two entries below are history.
+
 **History handed to another own device (2026-11-17, since 1.3.0, round
 r13 lane HT13).** Contributed as PR #40 (https://ns.another.im/history-transfer/0,
 historytransfer.tcl, docs/protocol/history-transfer-0.md) and taken into

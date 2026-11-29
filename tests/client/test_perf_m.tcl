@@ -288,8 +288,7 @@ test perf-m02-an-item-resolves-whichever-way-its-row-came \
         # Stored by the store's own `store` (any module's path).
         $::_client message messagestore store [list [pm_msg chat_jid bob@example.com \
             from_jid bob@example.com/pc timestamp 2000000 server_id b1]]
-        # Handed over by another device of ours (historytransfer,
-        # historyrelay): no messagestore:<Inserted>, and a transfer that
+        # Handed over by another device of ours (history.tcl): no messagestore:<Inserted>, and a transfer that
         # fails midway sends no <CatchupDone> either.
         $::_client message messagestore adoptAllTransferred [list [dict merge \
             [::tacky_backup::EmptyRow] [dict create chat_jid carol@example.com timestamp 3000000 \

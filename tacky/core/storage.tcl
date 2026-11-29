@@ -398,7 +398,7 @@ set ::tacky::core::storage::HISTORY_SQL {
         moderated_by   TEXT   NOT NULL DEFAULT '',
         retract_reason TEXT   NOT NULL DEFAULT '',
         -- The OMEMO device id of our own device that handed the row over
-        -- (https://ns.another.im/history-transfer/0, historytransfer.tcl;
+        -- (https://ns.another.im/history/0, history.tcl;
         -- TRANSFER_COLUMNS, since 1.3.0), 0 on every row this device
         -- received or wrote itself.
         transferred_from INTEGER NOT NULL DEFAULT 0,
