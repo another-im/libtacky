@@ -174,6 +174,97 @@ namespace eval ::test::cx {
         expr {"<Failed>" in [states Mine $sid]}
     } -result 0
 
+    # The call's UDP gone for 10 s in the rig's own pod (with_pod.sh: the
+    # server, the peer's process and this one in one network namespace;
+    # the XMPP streams, TCP, go on): the G06 calls gate's 10 s outage, with
+    # the callee in a process of its own over the server. The caller
+    # restarts ICE, the callee answers under credentials of its own (not
+    # its session-accept's), and both sides are <Active> again, which after
+    # an interruption each says only once the other's RTP arrives
+    # (calls.tcl MediaCheck): the media flows both ways, romeo's packets
+    # counted here too. Never connected and silent.
+    testConstraint rigPod [expr {[info exists ::env(RIG_POD)] && ![catch {exec tc qdisc show dev lo}]}]
+
+    proc udpCut {on} {
+        if {$on} {
+            # Everything to band 1 but UDP, which the filters send to band
+            # 4, the one that drops: a priomap of zeros, so no TOS sends a
+            # TCP segment there.
+            exec tc qdisc add dev lo root handle 1: prio bands 4 priomap 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0
+            exec tc qdisc add dev lo parent 1:4 handle 40: netem loss 100%
+            exec tc filter add dev lo parent 1:0 protocol ip u32 match ip protocol 17 0xff flowid 1:4
+            exec tc filter add dev lo parent 1:0 protocol ipv6 u32 match ip6 protocol 17 0xff flowid 1:4
+        } else {
+            catch {exec tc qdisc del dev lo root}
+        }
+    }
+    proc myRx {sid} {
+        variable ROMEO
+        # -2: the call is gone here.
+        if {[catch {tacky calls stats -acc $ROMEO -sid $sid} st]} { return -2 }
+        dict getdef $st packets_received -1
+    }
+    # The ufrags of the peer's transports in what romeo read, in order.
+    variable Console {}
+    proc peerUfrags {} {
+        variable ROMEO
+        variable Console
+        # `console 1` hands over what came since the last call: kept here.
+        lappend Console {*}[[tacky client $ROMEO] conn console 1]
+        set out {}
+        foreach e $Console {
+            if {![string match in* [dict get $e dir]]} continue
+            set xml [dict get $e xml]
+            if {![string match *urn:xmpp:jingle:transports:ice-udp:1* $xml]} continue
+            foreach {- u} [regexp -all -inline {ufrag=['"]([^'"]+)['"]} $xml] { lappend out $u }
+        }
+        return $out
+    }
+
+    test cx-int-voice-comes-back-after-a-udp-outage {the call's UDP gone 10 s with the callee in a process of its own: the caller restarts ICE, the callee answers under new credentials, <Active> again on both sides and media both ways} \
+        {*}$common -constraints {withServer realMedia crossPeer rigPod} -body {
+        variable Console {}
+        wireOn
+        set sid [tacky calls start -acc $ROMEO -to $JULIET]
+        waitUntil {"<Active>" in [states Mine $sid] && "<Active>" in [states Peer $sid]} 45000
+        after 2000 {set ::test::cx::_w 1}; vwait ::test::cx::_w
+        set first [lindex [peerUfrags] 0]
+        set mine0 [myRx $sid]
+        set ::test::cx::Mine {}
+        set ::test::cx::Peer {}
+        udpCut 1
+        try {
+            after 10000 {set ::test::cx::_w 1}; vwait ::test::cx::_w
+        } finally {
+            udpCut 0
+        }
+        catch {waitUntil {("<Active>" in [states Mine $sid] && "<Active>" in [states Peer $sid])
+            || "<Failed>" in [states Mine $sid] || "<Failed>" in [states Peer $sid]} 30000}
+        after 3000 {set ::test::cx::_w 1}; vwait ::test::cx::_w
+        set mine1 [myRx $sid]
+        set ufrags [peerUfrags]
+        set r [list [expr {"<Warning>" in [states Mine $sid]}] \
+            [expr {"<Active>" in [states Mine $sid]}] [expr {"<Active>" in [states Peer $sid]}] \
+            [expr {"<Failed>" in [states Mine $sid]}] [expr {"<Failed>" in [states Peer $sid]}] \
+            [expr {[llength [lsearch -all -inline -not -exact $ufrags $first]] > 0}] \
+            [expr {$mine1 > $mine0 + 100}]]
+        puts "CXOUTAGE rx $mine0->$mine1 first $first ufrags [lsort -unique $ufrags] mine [states Mine $sid] peer [states Peer $sid]"
+        foreach e $::test::cx::Console {
+            set xml [dict get $e xml]
+            if {[regexp {action=['"]([a-z-]+)['"]} $xml -> a] || [regexp {<(finish|retract|proceed|propose)[ >]} $xml -> a]} {
+                set u [lsort -unique [lmap {- x} [regexp -all -inline {ufrag=['"]([^'"]+)['"]} $xml] { set x }]]
+                puts "CXWIRE2 [dict get $e ts] [dict get $e dir] $a $u [string range [regexp -inline {<reason>.*?</reason>} $xml] 0 200]"
+            }
+        }
+        catch {tacky calls hangup -acc $ROMEO -sid $sid}
+        catch {waitUntil {"<Ended>" in [states Peer $sid] || "<Failed>" in [states Peer $sid]}}
+        say cx:dump
+        set r
+    } -cleanup {
+        ::test::cx::udpCut 0
+        ::test::cx::cleanup
+    } -result {1 1 1 0 0 1 1}
+
     test cx-int-quit {the peer is told to go} {*}$common -body {
         tacky presence set -acc $ROMEO -show available -status cx:quit
         say cx:quit

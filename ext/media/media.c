@@ -67,6 +67,9 @@
  *                                   over (`wayland:<handle>`, `x11:<XID>`,
  *                                   "" for none); nothing where the library
  *                                   has no tacky_media_set_screen_parent
+ *   tacky::media::rtc::restart-ice H PC  the next offer under new ICE
+ *                                   credentials; UNSUPPORTED where the
+ *                                   library has no tacky_media_restart_ice
  *   tacky::media::rtc::stats H PC        -> dict of tacky_media_stats
  *   tacky::media::rtc::test-camera H     -> dict open opens users preview
  *   tacky::media::rtc::test-screen H     -> dict open users
@@ -308,6 +311,9 @@ typedef int (*SetCodecPreferenceFn)(tacky_media_pc *, tacky_media_media_kind, co
  * libtackymedia_webrtc, resolved by name; NULL elsewhere (taken as nothing
  * to do, the picker unparented). */
 typedef int (*SetScreenParentFn)(tacky_media_pc *, const char *);
+/* An ICE restart's next offer (libtacky 1.3.0): likewise optional, NULL
+ * where the library has none (capabilities then say restartIce 0). */
+typedef int (*RestartIceFn)(tacky_media_pc *);
 
 /* One open backend. */
 typedef struct Backend {
@@ -322,6 +328,7 @@ typedef struct Backend {
     SetFrameTransformFn set_frame_transform;    /* ABI 1.6, or NULL */
     SetCodecPreferenceFn set_codec_preference;
     SetScreenParentFn set_screen_parent;        /* or NULL */
+    RestartIceFn restart_ice;                   /* or NULL */
     tacky_media_backend *b;
     Tcl_Obj *command;         /* the event callback prefix */
     int fd;                   /* tacky_media_poll_fd, -1: polled from `timer` */
@@ -873,6 +880,8 @@ LoadApi(Tcl_Interp *interp, const char *path, Backend *be)
     memcpy(&be->set_codec_preference, &sym, sizeof sym);
     sym = dlsym(be->dl, "tacky_media_set_screen_parent");
     memcpy(&be->set_screen_parent, &sym, sizeof sym);
+    sym = dlsym(be->dl, "tacky_media_restart_ice");
+    memcpy(&be->restart_ice, &sym, sizeof sym);
     be->api = &be->loaded;
     return TCL_OK;
 }
@@ -1029,6 +1038,9 @@ CapabilitiesCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv
         if (name == NULL) continue;     /* one the library does not name */
         Put(d, name, Tcl_NewBooleanObj((flags >> i) & 1u));
     }
+    /* Not a flag of the ABI's: whether the library has the optional
+     * tacky_media_restart_ice (restart-ice). */
+    Put(d, "restartIce", Tcl_NewBooleanObj(be->restart_ice != NULL));
     Tcl_SetObjResult(interp, d);
     return TCL_OK;
 }
@@ -1675,6 +1687,24 @@ SetScreenParentCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const o
     return rc == TACKY_MEDIA_OK ? TCL_OK : Refused(interp, be, rc, "set-screen-parent");
 }
 
+/* tacky::media::rtc::restart-ice H PC: the pc's next offer is under new ICE
+ * credentials. UNSUPPORTED where the library has no tacky_media_restart_ice. */
+static int
+RestartIceCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[])
+{
+    Backend *be;
+    tacky_media_pc *pc;
+    int rc;
+    (void) cd;
+    if (objc != 3) return atcl_wrong_args(interp, 1, objv, "handle pc");
+    if (GetPc(interp, objv, &be, &pc) != TCL_OK) return TCL_ERROR;
+    if (be->restart_ice == NULL)
+        return atcl_error(interp, PKG, TACKY_MEDIA_E_UNSUPPORTED, "UNSUPPORTED",
+                          "restart-ice: the implementation has no ICE restart");
+    rc = be->restart_ice(pc);
+    return rc == TACKY_MEDIA_OK ? TCL_OK : Refused(interp, be, rc, "restart-ice");
+}
+
 /* -- stats --------------------------------------------------------------- */
 
 /* tacky::media::rtc::stats H PC -> the pc's tacky_media_stats as a dict */
@@ -1856,6 +1886,7 @@ Tackymedia_Init(Tcl_Interp *interp)
         { "set-frame-transform", SetFrameTransformCmd },
         { "set-codec-preference", SetCodecPreferenceCmd },
         { "set-screen-parent", SetScreenParentCmd },
+        { "restart-ice", RestartIceCmd },
         { "stats", StatsCmd },
         { "test-camera", TestCameraCmd },
         { "test-screen", TestScreenCmd },

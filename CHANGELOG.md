@@ -34,6 +34,24 @@ Host-visible
   `jitter_ms`, `rtt_ms` and the received video's frames, size and rate
   (libtackymedia keeps none: -1); the binding asks a 1.6 library for the
   1.6 struct, and `tacky::media stats` answers the binding's dict.
+- A one-to-one call on the webrtc backend comes back after a network
+  outage, or fails cleanly. The caller restarts ICE when the media path
+  has been interrupted: libtackymedia_webrtc now has the optional
+  `tacky_media_restart_ice` (no ABI minor: resolved by name like
+  `tacky_media_set_screen_parent`; the binding's `restart-ice` and
+  capability `restartIce`), so `restartIce` holds on webrtc and the
+  transport-info restart (XEP-0176 §5.9: new ufrag and pwd, candidates of
+  the next generation) goes out, which the callee follows. After an
+  interruption `<Active>` comes again only once the peer's RTP arrives
+  (`tacky::media rtpReceived`); a pc that says connected with nothing
+  arriving for 3 s makes the caller restart again, and a call with no
+  media 30 s after the break fails (session-terminate
+  connectivity-error, media torn down, `<Failed>` "media did not come
+  back after the path broke"). Before, webrtc declared no restartIce: no
+  Jingle went out, ICE reconnected on its own and `<Active>` was said
+  again with or without media (the G06 calls gate: connected and silent
+  after a 10 s outage). Datachannel and backends counting no RTP are as
+  before.
 - A contact's first OMEMO message is no longer lost when the device list
   we hold for them is older than their device. A live one-to-one key
   exchange from a device the sender's list does not name waits for the
