@@ -1,8 +1,7 @@
 # tacky_ox - the account's OpenPGP key (XEP-0373 OpenPGP for XMPP, sections
 # 4 and 5), one per account: made on this device at first need, its public
-# half in the account's PEP for anyone to read (the Delta Chat gateway puts it
-# into every mail's Autocrypt header and into SecureJoin codes,
-# docs/protocol/mail-0.md), its secret half in the account's store and
+# half in the account's PEP for anyone to read, its secret half in the
+# account's store and
 # carried to the account's other devices. The cryptography is
 # tacky::crypto::openpgp's (tacky-crypto over rPGP, WITH_OPENPGP); without it
 # the module is inert.
@@ -42,7 +41,7 @@
 # Events: ox <State> -fpr -state (made, published, restored, taken from a
 #   sibling, PEP seen to list another key).
 #
-# Internal (chatmail.tcl):
+# Internal:
 #   fingerprint / public / secret   "" while there is no key here
 #   ensure CMD ?ONERROR?            CMD FPR once the key is here and published
 #   peer_key JID CMD                CMD {fpr F key BYTES keys {BYTES ...}}:
@@ -68,9 +67,7 @@
 #       1:1 <openpgp/> opened and handed to message as an openpgp row, the
 #       signer checked against the sender's key from its PEP
 #   decryptForwarded NODE ?TS?      an archived one opened (message.tcl)
-# A message carrying a Delta Chat gateway's <mail/> is chatmail.tcl's (it
-# comes first in the chain); an <openpgp/> without one is this module's,
-# whoever sends it. Disco: urn:xmpp:openpgp:0 while OpenPGP is built. The
+# An <openpgp/> is this module's, whoever sends it. Disco: urn:xmpp:openpgp:0 while OpenPGP is built. The
 # payload's children are taken but for what would speak for the server or
 # another encryption (ox::opencrypt's UNSAFE_NS: delay, stanza ids, carbons,
 # OMEMO, mail).
@@ -464,8 +461,6 @@ tacky::type tacky_ox {
         set PepFpr [lindex $PepList 0 0]
         set PepRead 1
         $self Emit
-        # chatmail.tcl tells its gateways (<key/>).
-        $client bus publish ox:<Published> -fpr $fpr
         $self Done
     }
 
@@ -519,7 +514,7 @@ tacky::type tacky_ox {
             published [$self Listed $fpr] stamp $ts]
         jlog inform "ox: took the account's OpenPGP key $fpr from a verified device"
         $self Emit
-        if {![dict get $Key published]} { $self Publish } else { $client bus publish ox:<Published> -fpr $fpr }
+        if {![dict get $Key published]} { $self Publish }
         return 0
     }
 
@@ -637,7 +632,6 @@ tacky::type tacky_ox {
         jlog inform "ox: restored the account's OpenPGP key $fpr from the backup"
         $self Emit
         catch {$client pte_seal publish openpgp-secret}
-        $client bus publish ox:<Published> -fpr $fpr
         if {$cmd ne ""} { {*}$cmd $fpr }
     }
 
@@ -728,12 +722,12 @@ tacky::type tacky_ox {
         dict getdef $e keys [list [dict get $e key]]
     }
 
-    # The live chain: a 1:1 <openpgp/> (no <mail/>: chatmail.tcl's).
+    # The live chain: a 1:1 <openpgp/>.
     method OnMessage {stanza} {
         set type [xsearch $stanza -get @type]
         if {$type in {error groupchat}} { return 0 }
         set el [OxNode $stanza]
-        if {$el eq "" || [xsearch $stanza mail -ns https://ns.another.im/mail/0 -get node] ne ""} { return 0 }
+        if {$el eq ""} { return 0 }
         # A build or a device that cannot open it stores the notice body.
         if {![$self Usable]} { return 0 }
         set own [$self OwnStanza $stanza]
@@ -775,7 +769,7 @@ tacky::type tacky_ox {
     method decryptForwarded {node {ts ""}} {
         if {[xsearch $node -get @type] in {error groupchat}} { return $node }
         set el [OxNode $node]
-        if {$el eq "" || [xsearch $node mail -ns https://ns.another.im/mail/0 -get node] ne "" || ![$self Usable]} {
+        if {$el eq "" || ![$self Usable]} {
             return $node
         }
         set verify {}

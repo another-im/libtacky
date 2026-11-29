@@ -1376,12 +1376,6 @@ tacky::type tacky_type {
                 catch {$client matrixrtc OnSetting $key $value}
             }
         }
-        # `mail_enabled`: https://ns.another.im/mail/0 advertised or withdrawn (chatmail.tcl).
-        if {$key eq "mail_enabled"} {
-            foreach client [info commands "$self.client(*)"] {
-                catch {$client chatmail OnSetting $key $value}
-            }
-        }
         # `muc_legacy_mentions`: every apush target is enabled again with
         # apushNickMentions or without it (push.tcl).
         if {$key eq "muc_legacy_mentions"} {

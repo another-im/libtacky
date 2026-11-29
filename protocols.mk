@@ -48,7 +48,7 @@ WITH_OTR       ?= 1
 WITH_MTPROTO   ?= 1
 WITH_LIVEKIT   ?= 1
 WITH_MATRIXRTC ?= $(if $(filter 11,$(WITH_OLM)$(WITH_LIVEKIT)),1,0)
-# WITH_OPENPGP: OpenPGP (the Delta Chat gateway's chatmail and XEP-0373,
+# WITH_OPENPGP: OpenPGP (XEP-0373 and XEP-0374,
 # since 1.3.0), on by default. Not one of PROTOCOLS_KNOWN: it has no crate
 # or binding of its own but is tacky-crypto's feature `openpgp` and the
 # tacky::crypto::openpgp ensemble in ext/crypto; the library reports it as

@@ -77,6 +77,17 @@ Removed (breaking)
   stays: `search fields`, `search search`, `search listing` and `search
   unlist`; docs/protocol/directory-0.md keeps only the client's two iqs
   and discovery, the server repository holds the full protocol.
+- Delta Chat through the domain's mail gateway (https://ns.another.im/mail/0)
+  is out of 1.3.0, parked for 1.4 (the tag `park/mls-1.4`): the `chatmail`
+  module and its 10 methods and three events (`<SecureJoin>`,
+  `<Verified>`, `<NoKey>`), the types ChatmailContact, ChatmailInvite,
+  ChatmailPrefs and ChatmailStatus, the installation setting
+  `mail_enabled`, the package `tacky::xmpp::chatmail` (MIME, Autocrypt,
+  SecureJoin, groups) and mail-0.md. The feature is no longer advertised;
+  a gateway's cleartext rendering of a mail is an ordinary message. What a
+  1.3 beta stored: `encryption` `openpgp` rows stay readable (a signed one
+  untrusted), one still pending fails `encrypt` instead of going in the
+  clear.
 
 Host-visible
 - A one-to-one call's media goes the instant the call ends, whatever the

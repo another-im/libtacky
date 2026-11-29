@@ -147,30 +147,23 @@ test build-advertised-features-follow-the-build \
                    [::bp::built matrixrtc]]
 
 test build-openpgp-advertised-and-refused-by-the-build \
-    {https://ns.another.im/mail/0 and the XEP-0373 key list's +notify are advertised only where OpenPGP is built; without it ox's and chatmail's verbs that need it answer {TACKY NOT_BUILT openpgp}, and their status says built 0 (review13 INTEROP-7)} \
+    {the XEP-0373 key list's +notify is advertised only where OpenPGP is built; without it ox's verbs that need it answer {TACKY NOT_BUILT openpgp}, and its status says built 0 (review13 INTEROP-7); Delta Chat's https://ns.another.im/mail/0 is never advertised (parked for 1.4)} \
     {*}$::bp::client -body {
         set f [::bp::features c]
         set out [list [expr {"https://ns.another.im/mail/0" in $f}] \
             [expr {"urn:xmpp:openpgp:0:public-keys+notify" in $f}] \
-            [dict get [c ox status] built] [dict get [c chatmail status] built]]
+            [dict get [c ox status] built] [c has chatmail]]
         foreach call {
             {ox ensure -command {apply {{f} {}}}}
             {ox backup -command {apply {{b} {}}}}
             {ox restore -code AAAA-AAAA-AAAA-AAAA-AAAA-AAAA}
-            {chatmail invite}
-            {chatmail join -code OPENPGP4FPR:AB#a=x%40example.org&i=i&s=s}
-            {chatmail create_group -name Team}
-            {chatmail add_member -room g@delta.capulet.lit -jid x@capulet.lit}
-            {chatmail remove_member -room g@delta.capulet.lit -jid x@capulet.lit}
-            {chatmail rename_group -room g@delta.capulet.lit -name T}
-            {chatmail set_group_avatar -room g@delta.capulet.lit}
         } {
             catch {c {*}$call} msg opts
             lappend out [expr {[lrange [dict getdef $opts -errorcode {}] 0 2] eq {TACKY NOT_BUILT openpgp}}]
         }
         set out
-    } -result [expr {[::bp::built openpgp] ? {1 1 1 1 0 0 0 0 0 0 0 0 0 0}
-                                           : {0 0 0 0 1 1 1 1 1 1 1 1 1 1}}]
+    } -result [expr {[::bp::built openpgp] ? {0 1 1 0 0 0 0}
+                                           : {0 0 0 0 1 1 1}}]
 
 test build-a-setting-does-not-turn-on-a-protocol-not-built \
     {otr_enabled, mtproto_enabled and matrix_e2e_enabled at 1 advertise nothing of a protocol left out} \

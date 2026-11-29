@@ -61,10 +61,6 @@ namespace eval ::tacky::core::wire {
         chatlist {
             close get mark_unread move pin reopen unpin
         }
-        chatmail {
-            add_member contact create_group invite join prefs remove_member
-            rename_group set_group_avatar status
-        }
         chats {
             clear_style draft drafts hide latest looking mute pin_message
             pin_shared pinned_messages set_style shared_pins show style styles
@@ -401,16 +397,6 @@ namespace eval ::tacky::core::wire {
         chatlist/pin {acc jid}
         chatlist/reopen {acc jid}
         chatlist/unpin {acc jid}
-        chatmail/add_member {acc jid room}
-        chatmail/contact {acc jid}
-        chatmail/create_group {acc name}
-        chatmail/invite {acc}
-        chatmail/join {acc code}
-        chatmail/prefs {acc}
-        chatmail/remove_member {acc jid room}
-        chatmail/rename_group {acc name room}
-        chatmail/set_group_avatar {acc room}
-        chatmail/status {acc}
         chats/clear_style {acc}
         chats/draft {acc jid text}
         chats/drafts {acc}
@@ -951,8 +937,6 @@ namespace eval ::tacky::core::wire {
         captcha/answer {values dict}
         chatlist/mark_unread {on bool}
         chatlist/move {place int}
-        chatmail/create_group {members list}
-        chatmail/prefs {mdn bool strangers bool}
         chats/mute {mentions bool}
         clients/revoke {force bool}
         color/batch {jids list lightness double nicks list saturation double texts list}
@@ -1209,16 +1193,6 @@ namespace eval ::tacky::core::wire {
         chatlist/pin {acc jid jid jid}
         chatlist/reopen {acc jid jid jid}
         chatlist/unpin {acc jid jid jid}
-        chatmail/add_member {acc jid jid jid room jid}
-        chatmail/contact {acc jid jid jid}
-        chatmail/create_group {acc jid members list}
-        chatmail/invite {acc jid room jid}
-        chatmail/join {acc jid}
-        chatmail/prefs {acc jid}
-        chatmail/remove_member {acc jid jid jid room jid}
-        chatmail/rename_group {acc jid room jid}
-        chatmail/set_group_avatar {acc jid room jid}
-        chatmail/status {acc jid}
         chats/clear_style {acc jid jid jid}
         chats/draft {acc jid jid jid}
         chats/drafts {acc jid}

@@ -421,10 +421,6 @@ tacky::type ::tacky::core::wire::jsonify_type {
         mtproto/verify          bool
         ox/status               {dict {backup bool built bool}}
         ox/backup               {dict {}}
-        chatmail/status         {dict {enabled bool built bool}}
-        chatmail/contact        {dict {verified bool}}
-        chatmail/invite         {dict {expires int}}
-        chatmail/prefs          {dict {strangers bool mdn bool}}
         matrix/state            {dict {encrypted bool direct bool own_verified bool attention int members {list matrix_member}}}
         matrix/members          {list matrix_member}
         matrix/devices          {list matrix_device}

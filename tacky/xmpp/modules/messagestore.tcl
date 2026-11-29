@@ -5587,9 +5587,9 @@ tacky::type tacky_messagestore {
                 && [{*}$options(-sendertrustcmd) [dict get $d from_jid] [dict get $d sender_fp]]} {
             dict set d untrusted_sender 1
         }
-        # A Delta Chat row (chatmail.tcl): trusted only when signed by the
-        # sender's SecureJoin-verified key (sender_fp pgp:<fpr>); an unsigned
-        # one, or one whose signer is not the verified key, is untrusted.
+        # An OpenPGP row (ox.tcl, or a 1.3 beta's Delta Chat row): trusted
+        # only when signed by a key message's SenderUntrusted vouches for
+        # (sender_fp pgp:<fpr>); an unsigned one is untrusted.
         if {[dict get $d encryption] eq "openpgp"
                 && ([dict get $d sender_fp] eq "" || $options(-sendertrustcmd) eq ""
                     || [{*}$options(-sendertrustcmd) [dict get $d from_jid] [dict get $d sender_fp]])} {

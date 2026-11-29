@@ -220,12 +220,9 @@ there is the stores' encryption at rest (SQLCipher, the sealed keyring).
   envelope as OMEMO 2 uses it, `wrap`/`serialize`/`parse`/`unwrap`, its
   vectors from Python and QXmpp in `tests/client/fixtures/sce/`.
   `tacky/xmpp/chatmail/` is likewise free of any session or store:
-  `tacky::xmpp::chatmail` (Delta Chat's MIME, Autocrypt peer state as a
-  dict, SecureJoin codes and steps, groups, `decrypt` with the signer
-  rules) and `tacky::xmpp::chatmail::ox` (XEP-0374 and XEP-0027 on keys and
-  bytes); the ox and chatmail modules hold them to the account's key, a
-  gateway's companion uses them with its own (tests/tcl/test_chatmail_package.tcl
-  loads them in a bare tackyd).
+  `tacky::xmpp::chatmail::ox` (XEP-0374 and XEP-0027 on keys and bytes);
+  the ox module holds it to the account's key, a gateway uses it with its
+  own (tests/tcl/test_ox_package.tcl loads it in a bare tackyd).
   `tacky/xmpp/component/`: the XEP-0114 component host (`tacky::xmpp::component`),
   a handle over one `tacky::xmpp::session` with no client loaded; its README is
   the contract between its files.
@@ -482,12 +479,11 @@ the browser worker: no `https://ns.another.im/matrix-rtc/0` in caps, and groupca
 groupcall.tcl `RtcNotBuilt`, instead of making a Muji call there;
 `test_matrixrtc_off.tcl`). OpenPGP (`WITH_OPENPGP=0`, since 1.3.0) is a
 feature of tacky-crypto, not a binding, so its ensemble is there in every
-build and `openpgp available` says 0: the ox and chatmail modules stay,
-advertise neither `https://ns.another.im/mail/0` nor the key list's `+notify`, keep a
-mail as the `unreadable:urn:xmpp:openpgp:0` notice, and answer `{TACKY
-NOT_BUILT openpgp}` to each verb that needs a key (ox `ensure`, `backup`,
-`restore`; chatmail `invite`, `join` and the group verbs), while `status`
-and the other reads answer with `built` 0. The rig's `device-nortc` profile
+build and `openpgp available` says 0: the ox module stays, does not
+advertise the key list's `+notify`, keeps an OX message as the
+`unreadable:urn:xmpp:openpgp:0` notice, and answers `{TACKY NOT_BUILT
+openpgp}` to each verb that needs a key (`ensure`, `backup`, `restore`),
+while `status` answers with `built` 0. The rig's `device-nortc` profile
 (design §7) is the server lane's.
 The schema is the same in every build. Soft dependency: the sealed PEP
 lists (pte_seal: the chat list, tags, drafts, Matrix's secrets) are signed
@@ -829,9 +825,8 @@ ones (messagestore inboundServerIds), once per message and never behind
 the last (RoomMarked, memory only), and only while `send_chat_markers` is
 not "0". It goes at once like a 1:1 marker (f5154e17: a host's read is
 never held for a sync). Gateways' rooms get it too, as their contacts get
-1:1 markers: a Telegram gateway (Telegram's read history), a Matrix
-gateway (m.read) and the domain's mail gateway (an MDN where the sender
-asked) each take a room's `displayed` as the user's read on their network
+1:1 markers: a Telegram gateway (Telegram's read history) and a Matrix
+gateway (m.read) each take a room's `displayed` as the user's read on their network
 and mark their rooms' messages markable, so it is no junk there.
 A room's private chat is a 1:1 chat (its marker type chat, to the
 occupant); our own marker reflected by the room makes no reader
@@ -1806,6 +1801,18 @@ pairwise; the account's key-package node (https://ns.another.im/mls/0) is
 deleted once (pubsub DropMlsNode). A MUX channel whose `requires` names
 mls/1 has no XEP-0045 face and is refused feature-not-implemented.
 
+**Delta Chat (removed in 1.3.0, parked for 1.4).** The device side of
+Delta Chat through the domain's mail gateway (https://ns.another.im/mail/0:
+the module `chatmail`, the package `tacky::xmpp::chatmail` with its MIME,
+Autocrypt, SecureJoin and groups, mail-0.md, the setting `mail_enabled`)
+came with 1.3.0-beta and was removed by the owner's ruling of 2026-11-29;
+the tag `park/mls-1.4` holds it whole and the removal is one commit. The
+feature is no longer advertised; a gateway's cleartext rendering is an
+ordinary message. What a 1.3 beta stored: `encryption` `openpgp` rows stay
+readable (a signed one is untrusted, as an OX row whose signer is no key
+of ours), a pending `openpgp` send fails `encrypt` rather than going in
+the clear, and the module's module_state rows are left unread.
+
 **MatrixRTC calls (2026-11-11, since 1.3.0, WIP).** Design
 `matrixrtc-design-1.3.md` (outside the tree). A call in a Matrix chat is a
 *group call* to the host: groupcall.tcl's verbs on a Matrix chat go to
@@ -2231,7 +2238,7 @@ Internal callers of a public method pass the row's id (`messagestore
 idAt`). Kept on purpose: the events' `-timestamp` (beside `-id`), a
 reply's stamp, which since 1.3.0 is only the internal `-reply_ts` (the
 host's `-reply_to_ts` is refused by RowArgs; ReplyTsOut hands the stamp to
-otr, mtproto, matrix and chatmail as their `-reply_to_ts`), the
+otr, mtproto and matrix as their `-reply_to_ts`), the
 scheduled-message key of `schedule edit|cancel|send_now` and `geoloc
 publish`'s stamp. Tests name rows with `row_id ACC CHAT TS` /
 `row_id_of CLIENT CHAT TS` (tests/*/helpers.tcl).

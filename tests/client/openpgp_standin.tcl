@@ -1,6 +1,6 @@
 # A test-only stand-in for the ensemble tacky::crypto::openpgp (lane LT1's
 # binding over rPGP: round-notes/dg/LT1.md has its API), so modules/ox.tcl
-# and modules/chatmail.tcl run their suites before that binding is merged.
+# runs its suite before that binding is merged.
 # Installed only when tacky::crypto has no `openpgp` command (or
 # TACKY_OPENPGP_STANDIN=1 asks for it); with the real one it installs
 # nothing, and the suites run on that.

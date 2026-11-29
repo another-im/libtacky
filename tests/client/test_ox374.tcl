@@ -5,9 +5,7 @@
 # dropped, a received OX message stored as an openpgp row, and the vectors
 # of the XEP's own example and of Gajim's (python-nbxmpp's
 # create_signcrypt_node: jabber:client children, letters for the rpad)
-# opened from their plaintext. Then a Delta Chat gateway's contact: an
-# <openpgp/> from its JID is an OX row, and a mail is only a row (mail-0.md
-# "Companion": the translation for other clients is the gateway's).
+# opened from their plaintext.
 # protocols: openpgp
 package require tcltest
 namespace import ::tcltest::*
@@ -16,16 +14,6 @@ package require tacky::mailfixture
 
 set ::mf::common [::mf::makeEnv]
 
-proc ::mf::bobJid {} { ::mf::contact c bob@example.org }
-proc ::mf::annJid {} { ::mf::contact e ann@example.net }
-proc ::mf::hello {} {
-    ::mf::up
-    ::mf::keys
-    e message send -chat [::mf::annJid] -body "hello ann"
-    ::mf::pump
-    c message send -chat [::mf::bobJid] -body "hi bob"
-    ::mf::pump
-}
 proc ::mf::rowsOf {cl chat} {
     lmap r [$cl message messagestore rows $chat] {
         if {[dict get $r kind] ne "message" || [dict get $r notice] ne ""} continue
@@ -90,7 +78,7 @@ proc ::mf::packets {m} {
 }
 
 test ox374-gnupg-readable {
-    a <signcrypt/> and a XEP-0027 text (chatmail::ox legacy_encrypt) are v3 PKESKs + SEIPDv1 (-format v1: GnuPG's clients read no SEIPDv2), though our keys advertise SEIPDv2; chatmail mail stays auto (SEIPDv2)
+    a <signcrypt/> and a XEP-0027 text (chatmail::ox legacy_encrypt) are v3 PKESKs + SEIPDv1 (-format v1: GnuPG's clients read no SEIPDv2), though our keys advertise SEIPDv2; a plain encrypt stays auto (SEIPDv2)
 } -constraints realOpenpgp {*}$::mf::common -body {
     ::mf::up
     ::mf::keys
@@ -258,37 +246,5 @@ test ox374-an-archived-message-opens {
     set r [::mf::last c bob@example.org]
     list [dict get $r body] [dict get $r encryption]
 } -result {{from the archive} openpgp}
-
-# ---- a Delta Chat gateway's contacts --------------------------------------------
-
-test ox374-a-gateway-contacts-openpgp-is-an-ox-row {
-    an <openpgp/> with no <mail/> from a contact JID at the Delta Chat gateway is an OX message like any other, live and archived (chatmail leaves it to ox), on a device with mail on
-} {*}$::mf::common -body {
-    ::mf::hello
-    set before [llength [::mf::rowsOf c [::mf::bobJid]]]
-    set el [c ox signcrypt [list ann@example.net] [list [j body -body "from the gateway"]]]
-    set m [j message -type chat -from [::mf::bobJid] -to ann@example.net -id ox-1 {
-        j #as-is $el
-        j encryption -ns urn:xmpp:eme:0 -namespace urn:xmpp:openpgp:0 -name OpenPGP
-        j body -body "Encrypted message (OpenPGP)"
-    }]
-    c conn feed $m
-    ::mf::pump
-    set r [::mf::last c [::mf::bobJid]]
-    list [expr {[llength [::mf::rowsOf c [::mf::bobJid]]] - $before}] [dict get $r body] [dict get $r encryption] \
-        [expr {[c chatmail decryptForwarded $m] eq $m}]
-} -result {1 {from the gateway} openpgp 1}
-
-test ox374-a-mail-goes-nowhere-else {
-    bob's encrypted mail is a row and nothing more: no hint to the gateway relays it or hands his key over, and nothing is written to his contact JID
-} {*}$::mf::common -body {
-    ::mf::hello
-    set hints [llength [lsearch -all -exact -index 0 $::mf::Hints c]]
-    set mails [llength [::mf::mails c]]
-    e message send -chat [::mf::annJid] -body "just a mail"
-    ::mf::pump
-    list [expr {[llength [lsearch -all -exact -index 0 $::mf::Hints c]] - $hints}] \
-        [expr {[llength [::mf::mails c]] - $mails}] [dict get [::mf::last c [::mf::bobJid]] body]
-} -result {0 0 {just a mail}}
 
 cleanupTests

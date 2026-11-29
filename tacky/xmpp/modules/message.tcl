@@ -5141,9 +5141,12 @@ tacky::type tacky_message {
         # (matrix.tcl FpOf): its sender is vouched for by
         # nothing.
         if {$fp eq "backup"} { return 1 }
-        # A Delta Chat row's signer (chatmail.tcl): pgp:<OpenPGP fingerprint>.
+        # An OpenPGP row's signer (ox.tcl, or a 1.3 beta's Delta Chat row):
+        # pgp:<OpenPGP fingerprint>, vouched for only when it is our own
+        # row signed by the account's key; no peer's key is verified.
         if {[string match pgp:* $fp]} {
-            if {![$client has chatmail] || [catch {$client chatmail senderUntrusted $fromJid $fp} r]} { return 1 }
+            if {[catch {expr {[jid norm [jid bare $fromJid]] ne [$client bare]
+                    || [string range $fp 4 end] ne [$client ox fingerprint]}} r]} { return 1 }
             return $r
         }
         # A Matrix device's key is 43 characters of base64 (matrix.tcl),
@@ -6870,11 +6873,6 @@ tacky::type tacky_message {
         if {[$self MatrixRoutes $opts(-chat)]} {
             return [$client matrix Send {*}[ReplyTsOut [array get opts]]]
         }
-        # A Delta Chat chat (chatmail.tcl): the chatmail MIME, OpenPGP,
-        # through the mail gateway.
-        if {[$self MailRoutes $opts(-chat)]} {
-            return [$client chatmail Send {*}[ReplyTsOut [array get opts]]]
-        }
         set mentions [$self ResolveMentions $opts(-chat) \
             [CheckMentions $opts(-body) $opts(-mentions)]]
 
@@ -7350,15 +7348,12 @@ tacky::type tacky_message {
         }
         # An encrypted Matrix chat carries files its own way (the Matrix
         # EncryptedFile inside the Megolm event, matrix.tcl SendFile).
-        # The animation hint is XMPP's: a Matrix or a mail chat takes the
+        # The animation hint is XMPP's: a Matrix chat takes the
         # clip as the video or picture file it is (an MTProto secret chat,
         # above, sends it as Telegram's animated document).
         if {$animation} { set opts(-kind) "" }
         if {[$self MatrixRoutes $chatJid]} {
             return [$client matrix SendFile {*}[ReplyTsOut [array get opts]]]
-        }
-        if {[$self MailRoutes $chatJid]} {
-            return [$client chatmail SendFile {*}[ReplyTsOut [array get opts]]]
         }
         if {$animation} { set opts(-kind) animation }
         $self RefuseSecret $chatJid "a file"
@@ -8892,7 +8887,7 @@ tacky::type tacky_message {
     # may have been turned on or off meanwhile. Refused at once
     # ({MESSAGE UPLOAD_FILE ROUTE}) for a chat whose files go another
     # way: a direct transfer to the contact's device (P2pTarget), an
-    # MTProto secret chat, a Matrix or a mail chat; and an OTR secret
+    # MTProto secret chat or a Matrix chat; and an OTR secret
     # chat as send_file refuses it. Nothing on the server is deleted when
     # the host drops the file instead (XEP-0363 has no delete): the url
     # is simply never sent.
@@ -8907,7 +8902,6 @@ tacky::type tacky_message {
         foreach {routed why} [list \
                 [expr {[$self PrivateChat $chatJid] eq "mtproto"}] "an MTProto secret chat" \
                 [$self MatrixRoutes $chatJid] "a Matrix chat" \
-                [$self MailRoutes $chatJid] "a mail chat" \
                 [expr {[$self P2pTarget $chatJid $path] ne ""}] "a direct transfer"] {
             if {$routed} {
                 return -code error -errorcode {MESSAGE UPLOAD_FILE ROUTE} \
@@ -9794,10 +9788,6 @@ tacky::type tacky_message {
             if {[$client has matrix]} { return [$client matrix Resend $msg] }
             return
         }
-        if {[dict getdef [$messagestore rowByOwnId $chatJid [dict get $msg own_id]] encryption ""] eq "openpgp"} {
-            if {[$client has chatmail]} { return [$client chatmail Resend $msg] }
-            return
-        }
         set body    [dict get $msg body]
         set oid     [dict get $msg own_id]
         # double check encryption desire
@@ -9833,11 +9823,12 @@ tacky::type tacky_message {
             ? [dict get $msg encryption] : ""}]
         set encMode [expr {($dbEnc eq "omemo" || $dictEnc eq "omemo") \
             ? "omemo" : ""}]
-        # A row of a 1.3 beta that MLS was to seal and that never left: MLS
-        # is not in 1.3, and what the user sent sealed is never sent in the
-        # clear on its own; it fails `encrypt` (the user may send it again).
-        if {$dbEnc eq "mls"} {
-            jlog warn "RetrySend $chatJid oid=$oid: an MLS row, and this build has no MLS; failed rather than sent in the clear"
+        # A row of a 1.3 beta that MLS was to seal, or a Delta Chat send
+        # (`openpgp`) that never left: neither is in 1.3, and what the user
+        # sent sealed is never sent in the clear on its own; it fails
+        # `encrypt` (the user may send it again).
+        if {$dbEnc in {mls openpgp}} {
+            jlog warn "RetrySend $chatJid oid=$oid: an $dbEnc row, and this build has no $dbEnc sending; failed rather than sent in the clear"
             $self MarkOutgoingFailed $chatJid $oid encrypt
             return
         }
@@ -10395,11 +10386,6 @@ tacky::type tacky_message {
         if {$private ne ""} { return [$self SecretRead $opts(-chat) $opts(-timestamp)] }
         set row [$messagestore rowAt $opts(-chat) $opts(-timestamp)]
         if {$row eq "" || [dict get $row kind] ne "message"} return
-        # A Delta Chat message read: its MDN is an encrypted mail of ours
-        # (chatmail.tcl Displayed), never an XEP-0333 marker.
-        if {[dict get $row encryption] eq "openpgp" && [$self MailRoutes $opts(-chat)]} {
-            catch {$client chatmail Displayed $opts(-chat) $opts(-timestamp)}
-        }
         if {[IsRoomChatJid $opts(-chat)]} {
             $self RoomDisplayed $opts(-chat) $opts(-timestamp)
             $self PublishDisplayedAt $opts(-chat) $opts(-timestamp)
@@ -11150,9 +11136,9 @@ tacky::type tacky_message {
     # $chatJid go: answers them to write, or "" for none. A room's chat is
     # refused (no reader of ours keeps a room's buttons, and select_action
     # presses none there), and so is a secret chat, whose OTR or MTProto
-    # message carries the text alone; an encrypted Matrix chat or a mail
-    # chat gets the buttons' fallback lines in the body $optsVar(-body),
-    # those protocols having no buttons of XMPP's, and answers "".
+    # message carries the text alone; an encrypted Matrix chat gets the
+    # buttons' fallback lines in the body $optsVar(-body), Matrix having
+    # no buttons of XMPP's, and answers "".
     method QuickRoute {who chatJid quick optsVar} {
         if {$quick eq ""} { return "" }
         if {[IsRoomChatJid $chatJid]} {
@@ -11170,7 +11156,7 @@ tacky::type tacky_message {
             "" {}
             default { error "$who: quick responses are not available in a secret chat" }
         }
-        if {[$self MatrixRoutes $chatJid] || [$self MailRoutes $chatJid]} {
+        if {[$self MatrixRoutes $chatJid]} {
             upvar 1 $optsVar o
             set o(-body) [lindex [QuickWire $o(-body) $quick] 0]
             jlog inform "$who $chatJid: quick responses go as their fallback lines alone"
@@ -11293,14 +11279,13 @@ tacky::type tacky_message {
         if {[dict size $qArgs]} {
             set asked [QuickFromArgs edit [dict getdef $qArgs -responses {}] \
                 [dict getdef $qArgs -actions {}]]
-            if {$private ne "" || [$self MatrixRoutes $chatJid] || [$self MailRoutes $chatJid]} {
+            if {$private ne "" || [$self MatrixRoutes $chatJid]} {
                 $self QuickRoute edit $chatJid $asked opts
                 dict set args -body $opts(-body)
             }
         }
         if {$private ne ""} { return [$client $private Edit {*}$args] }
         if {[$self MatrixRoutes $chatJid]} { return [$client matrix Edit {*}$args] }
-        if {[$self MailRoutes $chatJid]} { return [$client chatmail Edit {*}$args] }
         set row [$self MessageRowAt $chatJid $opts(-timestamp)]
         if {$row eq ""} {
             return -code error -errorcode {TACKY_MESSAGE EDIT NO_MESSAGE} \
@@ -11927,7 +11912,6 @@ tacky::type tacky_message {
         # A Matrix chat's message is redacted through its gateway, and the
         # row here retracted with its history kept (matrix.tcl).
         if {[$self MatrixChat $chatJid]} { return [$client matrix Retract {*}$args] }
-        if {[$self MailRoutes $chatJid]} { return [$client chatmail Retract {*}$args] }
         # In a room the retraction names our message by the stanza-id the
         # room gave it, as a reaction or a reply does (XEP-0424 for a
         # groupchat; the origin-id until the room's echo brings one, which
@@ -12473,10 +12457,6 @@ tacky::type tacky_message {
             $client matrix React $chatJid $targetTs $old $emojis
             return
         }
-        if {[$self MailRoutes $chatJid]} {
-            $client chatmail React $chatJid $targetTs $old $emojis
-            return
-        }
         lassign [$self DeriveAddressing $chatJid] msgType toJid
         set rid [$self SendReactions $toJid $msgType $targetId $emojis]
         dict set ReactionSends $rid [dict create chat $chatJid target $targetId \
@@ -12565,7 +12545,7 @@ tacky::type tacky_message {
         return $argv
     }
 
-    # A send's args as a secret chat, Matrix or mail module takes them: the
+    # A send's args as a secret chat or the Matrix module takes them: the
     # reply's stamp (-reply_ts here) under their -reply_to_ts.
     proc ReplyTsOut {argv} {
         if {[dict exists $argv -reply_ts]} {
@@ -14494,16 +14474,8 @@ tacky::type tacky_message {
         set wireNode $msgNode
         # A Matrix event (matrix.tcl) opened first: a plaintext node, a
         # placeholder waiting for its key, or "" for what is no row.
-        # A Delta Chat mail (chatmail.tcl) likewise: opened, a placeholder,
-        # or "" for what is no row (a SecureJoin step, one being fetched).
-        if {[$client has chatmail]} {
-            set msgNode [$client chatmail decryptForwarded $msgNode $ts [list $chatJid $ids $clock]]
-            if {$msgNode eq ""} {
-                return [dict create verdict drop timestamp $ts]
-            }
-        }
         # A XEP-0374 message (ox.tcl): opened, or its notice.
-        if {[$client has ox] && ![dict exists $msgNode openpgp_decrypted]} {
+        if {[$client has ox]} {
             set msgNode [$client ox decryptForwarded $msgNode $ts]
         }
         if {[$client has matrix]} {
@@ -15093,11 +15065,10 @@ tacky::type tacky_message {
     # equal to that id is an occupant's choice and names nothing of the
     # room's.
     method RetractionAllowed {chatJid r row} {
-        # A Delta Chat row (chatmail.tcl, encryption openpgp) is retracted
-        # only by a mail that came encrypted itself (a decrypted
-        # Chat-Delete) and, when the row was signed, signed by the same
-        # key: a cleartext <retract/> (the gateway's rendering) or one from
-        # another key does not hide it. Our own
+        # An OpenPGP row (ox.tcl, or a 1.3 beta's Delta Chat row; encryption
+        # openpgp) is retracted only by a retraction that came encrypted
+        # itself and, when the row was signed, signed by the same key: a
+        # cleartext <retract/> or one from another key does not hide it. Our own
         # retraction is applied locally, never through here.
         if {[dict get $row encryption] eq "openpgp"} {
             if {[dict getdef $r encryption ""] ne "openpgp"} { return 0 }
@@ -15475,11 +15446,6 @@ tacky::type tacky_message {
     method MatrixRoutes {chatJid} {
         expr {[$client has matrix] && ![catch {$client matrix Routes $chatJid} r] && $r}
     }
-    # A Delta Chat chat (chatmail.tcl): a contact or room of a mail gateway
-    # (https://ns.another.im/mail/0), its sends the chatmail module's.
-    method MailRoutes {chatJid} {
-        expr {[$client has chatmail] && ![catch {$client chatmail Routes $chatJid} r] && $r}
-    }
 
     method RefuseSecret {chatJid what} {
         set private [$self PrivateChat $chatJid]
@@ -15631,7 +15597,7 @@ tacky::type tacky_message {
     # (-server_id/-own_id/-origin_id) from ExtractEnvelopeIds. Returns ""
     # for a displayless stanza (control type or bodyless payload).
     # What opened a node, as its row's `encryption`: `matrix` (matrix.tcl),
-    # `openpgp` (chatmail.tcl), `omemo`, or "" for one that came in the
+    # `openpgp` (ox.tcl), `omemo`, or "" for one that came in the
     # clear. Flags on the node dict alone, never serialised, so no peer can
     # set them.
     proc OpenedBy {node} {
@@ -17883,12 +17849,6 @@ proc ExtractSfsAttachments {msgNode {body ""}} {
         set url ""
         foreach target [xsearch $fs sources url-data -gather @target] {
             if {[is_remote_attachment_url $target]} {
-                set url $target
-                break
-            }
-            # A decrypted Delta Chat file (chatmail.tcl LandFile) is at
-            # rest under a p2p: url already; off the wire one names nothing.
-            if {[dict exists $msgNode openpgp_decrypted] && [is_p2p_url $target]} {
                 set url $target
                 break
             }

@@ -1,51 +1,29 @@
-# The fixture of the chatmail suites (test_chatmail.tcl, test_ox.tcl): two
-# accounts on mock connections -- ann@example.net (client c) and
-# bob@example.org (client e), each its domain's user -- and this file
-# playing both servers (PEP, disco, the upload service) and both domains'
-# Delta Chat gateways (delta.example.net, delta.example.org) as couriers of
-# https://ns.another.im/mail/0 (docs/protocol/mail-0.md): a <mail/> c writes to a
-# contact of delta.example.net is the mail the other gateway hands e, with
-# the envelope, the sender's Autocrypt header from its PEP and the
-# ciphertext or the cleartext MIME, and the other way round. The OpenPGP is
-# tacky::crypto::openpgp's (the binding when built, else
-# openpgp_standin.tcl).
+# The fixture of the OX suite (test_ox374.tcl): two accounts on mock
+# connections -- ann@example.net (client c) and bob@example.org (client e),
+# each its domain's user -- and this file playing both servers (PEP, disco,
+# the upload service); a message either writes is kept in ::mf::Dropped for
+# the test to hand on. The OpenPGP is tacky::crypto::openpgp's (the binding
+# when built, else openpgp_standin.tcl).
 package provide tacky::mailfixture 0.1
 
 package require tacky::testhelpers
 package require tacky::crypto
 package require tacky::openpgpstandin
-package require tacky::xmpp::chatmail
 
 namespace eval ::mf {
-    variable NS https://ns.another.im/mail/0
     variable Dev {
         c ann@example.net/phone
         e bob@example.org/laptop
     }
-    variable Gw {example.net delta.example.net example.org delta.example.org}
 }
 
 proc ::mf::full {cl} { dict get $::mf::Dev $cl }
 proc ::mf::bare {cl} { lindex [split [full $cl] /] 0 }
 proc ::mf::domainOf {cl} { lindex [split [bare $cl] @] 1 }
-proc ::mf::gwOf {cl} { dict get $::mf::Gw [domainOf $cl] }
-proc ::mf::clientOfAddr {addr} {
-    dict for {cl f} $::mf::Dev { if {[string match $addr/* $f]} { return $cl } }
-    return ""
-}
-proc ::mf::esc {addr} { string map {@ \\40} $addr }
-# The JID client CL writes to for the address ADDR.
-proc ::mf::contact {cl addr} { return "[esc $addr]@[gwOf $cl]" }
-
 proc ::mf::reset {} {
     # account -> node -> {id payload-node ...}
     set ::mf::Pep [dict create]
-    set ::mf::Hints {}
-    set ::mf::Mails {}
     set ::mf::Dropped {}
-    set ::mf::Features 1
-    set ::mf::Receipts 1
-    set ::mf::Deaf {}
     # The upload services' blobs (GET url -> bytes), the transfers answered.
     array unset ::mf::Blobs
     array set ::mf::Blobs {}
@@ -126,7 +104,6 @@ proc ::mf::iq {cl s} {
     set to [xsearch $s -get @to]
     set q [lindex [dict get $s children] 0]
     set ns [dict getdef $q ns ""]
-    set domain [lindex [split [lindex [split $to /] 0] @] end]
     # The account's upload service (XEP-0363): a slot per request.
     if {$to eq "upload.[domainOf $cl]"} {
         switch -- $ns {
@@ -152,24 +129,6 @@ proc ::mf::iq {cl s} {
         ::mf::server $cl $s $q $ns
         return
     }
-    if {$domain eq [gwOf $cl]} {
-        if {$ns eq "http://jabber.org/protocol/disco#info"} {
-            answer $cl $s result [j query -ns http://jabber.org/protocol/disco#info {
-                j identity -category gateway -type smtp -name "Delta Chat"
-                if {$::mf::Features} { j feature -var $::mf::NS }
-            }]
-            return
-        }
-        if {$ns eq $::mf::NS} {
-            lappend ::mf::Hints [list $cl $to $q]
-            if {[dict get $q tag] eq "prefs" && $type eq "get"} {
-                answer $cl $s result [j prefs -ns $::mf::NS -classic contacts -strangers true -mdn true]
-                return
-            }
-            answer $cl $s result
-            return
-        }
-    }
     # A contact's PEP (another account's): what it published.
     if {$ns eq "http://jabber.org/protocol/pubsub" && [string first @ $to] > 0} {
         ::mf::pepGet $cl $s $q [lindex [split $to /] 0]
@@ -182,7 +141,6 @@ proc ::mf::server {cl s q ns} {
     switch -- $ns {
         http://jabber.org/protocol/disco#items {
             answer $cl $s result [j query -ns http://jabber.org/protocol/disco#items {
-                j item -jid [::mf::gwOf $cl]
                 j item -jid upload.[::mf::domainOf $cl]
             }]
         }
@@ -237,88 +195,9 @@ proc ::mf::pubkeyOf {account} {
     binary decode base64 [xsearch $item pubkey data -get body]
 }
 
-# A message client CL wrote: a mail to a gateway's contact goes to the
-# recipient's device through the other gateway.
+# A message client CL wrote: kept for the test.
 proc ::mf::message {cl s} {
-    set to [xsearch $s -get @to]
-    set mail [xsearch $s mail -ns $::mf::NS -get node]
-    if {$mail eq ""} { lappend ::mf::Dropped [list $cl $s]; return }
-    lappend ::mf::Mails [list $cl $s]
-    set from [bare $cl]
-    set rcpts [xsearch $mail to -gather body]
-    if {![llength $rcpts]} {
-        set node [lindex [split $to @] 0]
-        set rcpts [list [string map {\\40 @} $node]]
-    }
-    foreach addr $rcpts {
-        set dest [clientOfAddr $addr]
-        if {$dest eq "" || $dest in $::mf::Deaf} continue
-        set msgid [xsearch $mail -get @id]
-        set key [pubkeyOf $from]
-        set out [j message -type chat -from [contact $dest $from] -to [bare $dest] -id $msgid {
-            j mail -ns $::mf::NS -id $msgid -from $from -date [clock format [clock seconds] \
-                    -format "%Y-%m-%dT%H:%M:%SZ" -timezone :UTC] -size 100 {
-                foreach a $rcpts { j to -body $a }
-                if {$key ne ""} {
-                    j header -name Autocrypt -body [::tacky::xmpp::chatmail::autocrypt header $from $key]
-                }
-                foreach h [xsearch $mail header -gather node] {
-                    j header -name [xsearch $h -get @name] -body [xsearch $h -get body]
-                }
-                j auth -spf pass -dkim pass -domain [lindex [split $from @] 1]
-                set enc [xsearch $mail encrypted -get node]
-                if {$enc ne "" && [xsearch $enc -get @url] ne ""} {
-                    # The gateway hands the device's url on as is: both
-                    # upload services' blobs are this fixture's.
-                    j encrypted -url [xsearch $enc -get @url] -size [xsearch $enc -get @size]
-                } elseif {$enc ne ""} {
-                    j encrypted -body [xsearch $enc -get body]
-                }
-            }
-            if {[xsearch $mail encrypted -get node] ne ""} {
-                j encryption -ns urn:xmpp:eme:0 -namespace urn:xmpp:openpgp:0 -name OpenPGP
-                j body -body "Encrypted message from Delta Chat"
-            } else {
-                set mime [xsearch $mail mime -get body]
-                set text [xsearch $s body -get body]
-                if {$text eq ""} { set text "(mail)" }
-                # No <mime/>: the gateway makes the mail of the plain XMPP
-                # form, fetching its files; the other side gets them as
-                # the gateway's own upload (here: the same url).
-                foreach u [xsearch $s x -ns jabber:x:oob url -gather body] {
-                    j x -ns jabber:x:oob { j url -body $u }
-                }
-                if {$mime ne ""} {
-                    set e [::tacky::xmpp::chatmail::mime parse [binary decode base64 $mime]]
-                    foreach l [::tacky::xmpp::chatmail::mime leaves $e] {
-                        if {[dict get $l type] eq "text/plain"} { set text [::tacky::xmpp::chatmail::mime text $l]; break }
-                    }
-                }
-                j body -body $text
-            }
-            j origin-id -ns urn:xmpp:sid:0 -id $msgid
-        }]
-        $dest conn feed $out
-    }
-    if {$::mf::Receipts && [xsearch $s request -ns urn:xmpp:receipts -get node] ne ""} {
-        $cl conn feed [j message -from $to -to [full $cl] -id r[clock microseconds] {
-            j received -ns urn:xmpp:receipts -id [xsearch $s -get @id]
-        }]
-    }
-}
-
-# The mails client CL wrote, as stanzas.
-proc ::mf::mails {cl} {
-    set out {}
-    foreach m $::mf::Mails { if {[lindex $m 0] eq $cl} { lappend out [lindex $m 1] } }
-    return $out
-}
-proc ::mf::hints {cl tag} {
-    set out {}
-    foreach h $::mf::Hints {
-        if {[lindex $h 0] eq $cl && [dict get [lindex $h 2] tag] eq $tag} { lappend out [lrange $h 1 2] }
-    }
-    return $out
+    lappend ::mf::Dropped [list $cl $s]
 }
 
 proc ::mf::rows {cl chat} {
