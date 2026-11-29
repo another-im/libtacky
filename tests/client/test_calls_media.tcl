@@ -1317,6 +1317,19 @@ test media-session-accept-naming-another-responder-is-refused \
             [llength [mockrtc::calls set-remote-description]]
     } -result {{{error {}} {set session-terminate}} 0 0}
 
+test media-session-accept-naming-us-its-responder-is-taken \
+    {a session-accept whose responder is our own JID (Movim 0.35 names the initiator there) is taken as one naming nobody: applied, acked} \
+    {*}$media_env -body {
+        set sid [media_caller]
+        set iq [media_session_accept $sid $::MEDIA_PEER]
+        set jingle [xsearch $iq jingle -get node]
+        dict set jingle attrs responder [c cget -jid]
+        dict set iq children [list $jingle]
+        c.conn feed $iq
+        list [lindex [media_written] 0] [dict exists [calls_state] $sid] \
+            [llength [mockrtc::calls set-remote-description]]
+    } -result {{result {}} 1 1}
+
 test media-session-accept-twice-is-out-of-order {a second session-accept is out of order, not applied again} \
     {*}$media_env -body {
         set sid [media_caller]

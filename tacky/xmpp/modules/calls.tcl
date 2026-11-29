@@ -4739,8 +4739,15 @@ tacky::type tacky_calls {
             return
         }
         # The responder attribute names who answered (§7.1): the
-        # resource we sent the initiate to, or nobody.
+        # resource we sent the initiate to, or nobody. Movim (0.35) names
+        # the initiator there, us: no third party, so taken as unnamed
+        # (tests/interop/movim, 2026-11-29); anyone else fails the call.
         set named [xsearch $jingle -get @responder]
+        if {$named ne "" && [jid valid $named]
+                && [jid norm $named] eq [jid norm [$client cget -jid]]} {
+            jlog debug "session-accept from $from (sid=$sid) names us its responder; taken as unnamed"
+            set named ""
+        }
         if {$named ne "" && (![jid valid $named] || [jid norm $named] ne [jid norm $from])} {
             jlog warn "session-accept from $from (sid=$sid) names responder $named"
             $self IqError $stanza bad-request
