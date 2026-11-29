@@ -16,7 +16,7 @@ package require tacky::olm
 package require tacky::xmpp::matrix
 
 namespace eval ::mxg {
-    variable NS https://ns.another.im/matrix-e2e/0
+    variable NS https://ns.another.im/megolm/0
     variable GW mx.example
     variable ME @juliet:capulet.lit
     variable BOB @bob:matrix.org
@@ -93,6 +93,47 @@ proc ::mxg::reset {} {
 
 # ---- the gateway's delivery to our devices -----------------------------------
 
+# The client whose device id is DEV ("" for none up).
+proc ::mxg::clientOfDev {dev} {
+    foreach cl {c e} {
+        if {[info commands ::$cl] ne "" && [$cl matrix OwnDevice] eq $dev} { return $cl }
+    }
+    return ""
+}
+
+# One megolm/0 to-device stanza for device DEV, from SENDER's JID.
+proc ::mxg::toDeviceStanza {dev type sender content} {
+    # A Matrix user @u:srv is u%srv@G (megolm-0 §1.1).
+    if {$sender eq $::mxg::ME} {
+        set from juliet@capulet.lit/elsewhere
+    } else {
+        regexp {^@([^:]+):(.+)$} $sender -> u srv
+        set from $u%$srv@$::mxg::GW
+    }
+    set txn t[incr ::mxg::Seq]
+    j message -from $from -to juliet@capulet.lit -type chat -id $txn {
+        j to-device -ns $::mxg::NS -type $type -txn $txn { j device -id $dev -body [M jtext $content] }
+        j store -ns urn:xmpp:hints
+    }
+}
+
+# A to-device message to our device DEV from SENDER, as the gateway
+# translates one (megolm-0 §10): a <message/> from the sender's JID to our
+# bare JID, which the server hands to every resource.
+proc ::mxg::toDevice {dev type sender content} {
+    set ::mxg::LastToDevice [list $dev $type $sender $content]
+    set st [toDeviceStanza $dev $type $sender $content]
+    foreach cl {c e} {
+        if {[info commands ::$cl] eq "" || $cl in $::mxg::Deaf} continue
+        if {$cl in $::mxg::Hold} {
+            dict lappend ::mxg::Held $cl $st
+            continue
+        }
+        $cl conn feed $st
+    }
+}
+
+# A stanza of the gateway's to CL (a test's own).
 proc ::mxg::deliver {cl payload} {
     set id gw[incr ::mxg::Iq]
     if {$cl in $::mxg::Deaf || [info commands ::$cl] eq ""} { return $id }
@@ -100,31 +141,20 @@ proc ::mxg::deliver {cl payload} {
     return $id
 }
 
-# A to-device message to our device (mxid dev) from SENDER.
-proc ::mxg::toDevice {dev type sender content} {
-    set cl ""
-    dict for {key full} $::mxg::Bound {
-        lassign $key m d
-        if {$m eq $::mxg::ME && $d eq $dev} { set cl [clientOf $full] }
+# The node's event from USER's JID: its devices changed.
+proc ::mxg::devicesChanged {{jid ""}} {
+    if {$jid eq ""} { set jid $::mxg::BOBJID }
+    foreach cl {c e} {
+        if {[info commands ::$cl] eq "" || $cl in $::mxg::Deaf} continue
+        $cl conn feed [j message -from $jid -to [full $cl] -type headline {
+            j event -ns http://jabber.org/protocol/pubsub#event { j items -node $::mxg::NS }
+        }]
     }
-    if {$cl eq ""} return
-    set ::mxg::LastToDevice [list $dev $type $sender $content]
-    set seq [incr ::mxg::Seq]
-    if {$cl in $::mxg::Hold} {
-        dict lappend ::mxg::Held $cl [list $seq $type $sender $content]
-        return
-    }
-    deliver $cl [j to-device -ns $::mxg::NS -seq $seq -type $type -sender $sender \
-        -message_id m$seq -body [M jtext $content]]
 }
 
 proc ::mxg::release {cl} {
     set ::mxg::Hold [lsearch -all -inline -not -exact $::mxg::Hold $cl]
-    foreach h [dict getdef $::mxg::Held $cl {}] {
-        lassign $h seq type sender content
-        deliver $cl [j to-device -ns $::mxg::NS -seq $seq -type $type -sender $sender \
-            -message_id m$seq -body [M jtext $content]]
-    }
+    foreach st [dict getdef $::mxg::Held $cl {}] { $cl conn feed $st }
     dict unset ::mxg::Held $cl
 }
 
@@ -248,24 +278,34 @@ proc ::mxg::server {cl s} {
             }]
         }
         http://jabber.org/protocol/pubsub {
-            # The account's PEP: items kept per node (megolm/0's keys are
-            # read back from it), any other node empty as before.
+            # The account's PEP. megolm/0's node is also kept as the
+            # Devices, Fallback and Xsign of our user (what the scripted
+            # peer and the tests read, and what a test changes to make the
+            # server lie about our node).
             set pub [xsearch $q publish -get node]
             if {$pub ne ""} {
                 set node [xsearch $pub -get @node]
                 foreach item [xsearch $pub item] {
                     dict set ::mxg::Pep $node [xsearch $item -get @id] $item
+                    if {$node eq $::mxg::NS} { ::mxg::tookItem $item }
                 }
                 answer $cl $s result
             } elseif {[xsearch $q retract -get node] ne ""} {
                 set r [xsearch $q retract -get node]
                 foreach item [xsearch $r item] {
                     catch {dict unset ::mxg::Pep [xsearch $r -get @node] [xsearch $item -get @id]}
+                    if {[xsearch $r -get @node] eq $::mxg::NS} {
+                        catch {dict unset ::mxg::Devices $::mxg::ME [xsearch $item -get @id]}
+                    }
                 }
                 answer $cl $s result
             } else {
                 set node [xsearch $q items -get @node]
-                set items [expr {[dict exists $::mxg::Pep $node] ? [dict values [dict get $::mxg::Pep $node]] : {}}]
+                if {$node eq $::mxg::NS} {
+                    set items [::mxg::nodeItems $::mxg::ME]
+                } else {
+                    set items [expr {[dict exists $::mxg::Pep $node] ? [dict values [dict get $::mxg::Pep $node]] : {}}]
+                }
                 if {![llength $items]} {
                     answer $cl $s error [j error -type cancel { j item-not-found -ns urn:ietf:params:xml:ns:xmpp-stanzas }]
                 } else {
@@ -315,95 +355,97 @@ proc ::mxg::iq {cl s} {
         refuse $cl $s {*}[dict get $::mxg::Refuse $tag]
         return
     }
+    # megolm-0 §10: a Matrix user's keys are the items of its node at
+    # u%srv@G, a one-time key a <claim/> to that JID.
+    if {$tag eq "pubsub"} {
+        set user [::mxg::userOfJid $to]
+        if {$user in $::mxg::Stale} { refuse $cl $s remote-server-timeout; return }
+        set items [::mxg::nodeItems $user]
+        if {![llength $items]} { refuse $cl $s item-not-found; return }
+        answer $cl $s result [j pubsub -ns http://jabber.org/protocol/pubsub {
+            j items -node $::mxg::NS { foreach item $items { j #as-is $item } }
+        }]
+        return
+    }
+    if {$tag eq "claim"} {
+        set user [::mxg::userOfJid $to]
+        answer $cl $s result [j claim -ns $::mxg::NS {
+            foreach k [xsearch $q key] {
+                set d [xsearch $k -get @device]
+                set c [::mxg::claimOne $user $d]
+                if {![llength $c]} { j missing -device $d; continue }
+                lassign $c id ko fb
+                j key -device $d -id $id -fallback $fb -body [::mxg::M jtext $ko]
+            }
+        }]
+        return
+    }
+    if {[info commands ::mxg::gw::$tag] eq ""} { refuse $cl $s feature-not-implemented; return }
     ::mxg::gw::$tag $cl $s $q $to
 }
 
-# The device a client registered.
-proc ::mxg::devOf {cl} {
-    dict for {key full} $::mxg::Bound {
-        if {$full eq [full $cl]} { return [lindex $key 1] }
-    }
-    return ""
+# The Matrix user a gateway JID names (u%srv@G).
+proc ::mxg::userOfJid {jid} {
+    set local [lindex [split [lindex [split $jid /] 0] @] 0]
+    set at [string last % $local]
+    if {$at < 1} { return "" }
+    return "@[string range $local 0 $at-1]:[string range $local $at+1 end]"
 }
 
-namespace eval ::mxg::gw {}
-
-proc ::mxg::gw::device {cl s q to} {
-    set dev [xsearch $q -get @id]
-    dict for {key full} $::mxg::Bound {
-        if {[lindex $key 1] eq $dev && $full ne [::mxg::full $cl]} {
-            ::mxg::refuse $cl $s conflict bound-elsewhere
-            return
-        }
-    }
-    dict set ::mxg::Bound [list $::mxg::ME $dev] [::mxg::full $cl]
-    ::mxg::answer $cl $s result [j device -ns $::mxg::NS -id $dev -user $::mxg::ME -stream_id 1]
-}
-
-proc ::mxg::gw::keys-upload {cl s q to} {
-    set dev [::mxg::devOf $cl]
-    if {$dev eq ""} { ::mxg::refuse $cl $s not-authorized; return }
-    set dk [xsearch $q device-keys -get body]
-    if {$dk ne ""} {
-        set t [::mxg::M jparse $dk]
-        if {[catch {::mxg::M check_device_keys $t $::mxg::ME $dev}]} {
-            ::mxg::refuse $cl $s not-acceptable bad-signature
-            return
-        }
-        dict set ::mxg::Devices $::mxg::ME $dev $t
-    }
-    set ed [::mxg::M jval [dict get $::mxg::Devices $::mxg::ME $dev] keys ed25519:$dev]
-    foreach {el fb} {one-time-keys 0 fallback-keys 1} {
-        set text [xsearch $q $el -get body]
-        if {$text eq ""} continue
-        set obj [::mxg::M jparse $text]
-        foreach k [::mxg::M jkeys $obj] {
-            set ko [::mxg::M jget $obj $k]
-            ::mxg::M check_key_object $ko $::mxg::ME $dev $ed
-            if {$fb} {
-                dict set ::mxg::Fallback "$::mxg::ME $dev" [list $k $ko]
-            } else {
-                dict lappend ::mxg::Otks "$::mxg::ME $dev" [list $k $ko]
+# A user's megolm/0 node as items (megolm-0 §2): its devices and, when it
+# has them, its cross-signing keys. Ours carry what our own items said
+# beside the keys (the fallback key, the OMEMO binding).
+proc ::mxg::nodeItems {user} {
+    set out {}
+    dict for {dev t} [dict getdef $::mxg::Devices $user {}] {
+        set mine [dict getdef [dict getdef $::mxg::Pep $::mxg::NS {}] $dev ""]
+        lappend out [j item -id $dev {
+            j device -ns $::mxg::NS -id $dev {
+                j keys -body [::mxg::M jtext $t]
+                if {$user eq $::mxg::ME && $mine ne ""} {
+                    foreach tag {fallback omemo} {
+                        set n [xsearch $mine device $tag -get node]
+                        if {$n ne ""} { j #as-is $n }
+                    }
+                }
             }
-        }
+        }]
     }
-    ::mxg::answer $cl $s result [j keys-upload -ns $::mxg::NS {
-        j count -algorithm signed_curve25519 -body [llength [dict getdef $::mxg::Otks "$::mxg::ME $dev" {}]]
-    }]
+    if {[dict exists $::mxg::Xsign $user]} {
+        set x [dict get $::mxg::Xsign $user]
+        lappend out [j item -id cross-signing {
+            j cross-signing -ns $::mxg::NS {
+                j master -body [::mxg::M jtext [dict get $x master]]
+                j self-signing -body [::mxg::M jtext [dict get $x self]]
+            }
+        }]
+    }
+    return $out
 }
 
-proc ::mxg::gw::signing-keys {cl s q to} {
-    set m [::mxg::M jparse [xsearch $q master -get body]]
-    set sk [::mxg::M jparse [xsearch $q self-signing -get body]]
-    set mpub [::mxg::M check_csk $m $::mxg::ME master]
-    if {![::mxg::M verify_json $sk $::mxg::ME ed25519:$mpub $mpub]} {
-        ::mxg::refuse $cl $s not-acceptable bad-signature
+# An item our device published to its megolm/0 node, as the facts of our user.
+proc ::mxg::tookItem {item} {
+    set id [xsearch $item -get @id]
+    if {$id eq "cross-signing"} {
+        set cs [xsearch $item cross-signing -get node]
+        dict set ::mxg::Xsign $::mxg::ME [dict create master [::mxg::M jparse [xsearch $cs master -get body]] \
+            self [::mxg::M jparse [xsearch $cs self-signing -get body]]]
         return
     }
-    dict set ::mxg::Xsign $::mxg::ME [dict create master $m self $sk]
-    ::mxg::answer $cl $s result
+    set d [xsearch $item device -get node]
+    dict set ::mxg::Devices $::mxg::ME $id [::mxg::M jparse [xsearch $d keys -get body]]
+    set fb [string trim [xsearch $d fallback -get body]]
+    if {$fb ne ""} {
+        set obj [::mxg::M jparse $fb]
+        set k [lindex [::mxg::M jkeys $obj] 0]
+        dict set ::mxg::Fallback "$::mxg::ME $id" [list $k [::mxg::M jget $obj $k]]
+    }
 }
 
-proc ::mxg::gw::keys-query {cl s q to} {
-    set users [xsearch $q user -gather @id]
-    ::mxg::answer $cl $s result [j keys-query -ns $::mxg::NS {
-        foreach u $users {
-            if {$u in $::mxg::Stale} {
-                j user -id $u -stream_id 1 -fresh 0 -body [::mxg::M jtext [::mxg::M jobj device_keys [::mxg::M jobj]]]
-                continue
-            }
-            set o [::mxg::M jobj]
-            set dk [::mxg::M jobj]
-            dict for {dev t} [dict getdef $::mxg::Devices $u {}] { set dk [::mxg::M jput $dk $dev $t] }
-            set o [::mxg::M jput $o device_keys $dk]
-            if {[dict exists $::mxg::Xsign $u]} {
-                set o [::mxg::M jput $o master_key [dict get $::mxg::Xsign $u master]]
-                set o [::mxg::M jput $o self_signing_key [dict get $::mxg::Xsign $u self]]
-            }
-            j user -id $u -stream_id 1 -fresh 1 -body [::mxg::M jtext $o]
-        }
-    }]
-}
+# A client's device id.
+proc ::mxg::devOf {cl} { $cl matrix OwnDevice }
+
+namespace eval ::mxg::gw {}
 
 # A one-time key of (mxid dev), else its fallback, else none.
 proc ::mxg::claimOne {m d} {
@@ -416,56 +458,6 @@ proc ::mxg::claimOne {m d} {
         return [list {*}[dict get $::mxg::Fallback "$m $d"] 1]
     }
     return {}
-}
-
-proc ::mxg::gw::keys-claim {cl s q to} {
-    set got {}
-    xsearch $q key -script k {
-        lappend got [list [xsearch $k -get @user] [xsearch $k -get @device]]
-    }
-    ::mxg::answer $cl $s result [j keys-claim -ns $::mxg::NS {
-        foreach g $got {
-            lassign $g m d
-            set c [::mxg::claimOne $m $d]
-            if {![llength $c]} {
-                j missing -user $m -device $d
-                continue
-            }
-            lassign $c id ko fb
-            j key -user $m -device $d -algorithm signed_curve25519 -id $id -fallback $fb \
-                -body [::mxg::M jtext $ko]
-        }
-    }]
-}
-
-# Our to-device messages: to our own devices through the queue, to bob's
-# devices into the scripted peer.
-proc ::mxg::gw::to-device {cl s q to} {
-    set type [xsearch $q -get @type]
-    set sender $::mxg::ME
-    set from [::mxg::devOf $cl]
-    # The gateway's limit: 64 KiB of JSON in one iq (<too-large/>).
-    set size 0
-    xsearch $q user device -script d { incr size [string length [xsearch $d -get body]] }
-    lappend ::mxg::ToDeviceSizes $size
-    if {$size > 65536} {
-        ::mxg::refuse $cl $s not-acceptable too-large
-        return
-    }
-    ::mxg::answer $cl $s result
-    xsearch $q user -script u {
-        set mxid [xsearch $u -get @id]
-        xsearch $u device -script d {
-            set dev [xsearch $d -get @id]
-            set content [::mxg::M jparse [xsearch $d -get body]]
-            lappend ::mxg::Events [list todevice $mxid $dev $type $content $from]
-            if {$mxid eq $::mxg::ME} {
-                ::mxg::toDevice $dev $type $sender $content
-            } elseif {$mxid eq $::mxg::BOB} {
-                ::mxg::peer::onToDevice $dev $type $sender $from $content
-            }
-        }
-    }
 }
 
 proc ::mxg::roomOfJid {jid} {
@@ -648,29 +640,37 @@ proc ::mxg::bkCount {} {
     return $n
 }
 
-proc ::mxg::gw::resume {cl s q to} {
-    set dev [::mxg::devOf $cl]
-    if {$dev eq ""} { ::mxg::refuse $cl $s not-authorized; return }
-    ::mxg::answer $cl $s result [j resume -ns $::mxg::NS -device $dev -queued 0 \
-        -count [llength [dict getdef $::mxg::Otks "$::mxg::ME $dev" {}]]]
-}
-
 # Our messages: a room event to bob's DM (to the peer, <sent/> back to the
 # sender, a carbon to the account's other device).
 proc ::mxg::message {cl s} {
     set to [xsearch $s -get @to]
-    if {$to eq "juliet@capulet.lit"} {
-        # A message to the account's own bare JID (megolm/0's to-device to
-        # our other devices): the server hands it to the other resources.
-        lappend ::mxg::OwnMsgs [list $cl $s]
-        foreach other {c e} {
-            if {$other eq $cl || [info commands ::$other] eq "" || $other in $::mxg::Deaf
-                || $other in $::mxg::Hold} continue
-            $other conn feed [dict replace $s attrs [dict merge [dict get $s attrs] \
-                [dict create from [full $cl]]]]
+    set td [xsearch $s to-device -ns $::mxg::NS -get node]
+    if {$td ne ""} {
+        # megolm-0 §3: to our own bare JID the server hands it to our other
+        # resources; to bob's JID the gateway hands each device its own.
+        lappend ::mxg::Got [list $cl $s]
+        set type [xsearch $td -get @type]
+        set size 0
+        foreach d [xsearch $td device] { incr size [string length [xsearch $d -get body]] }
+        lappend ::mxg::ToDeviceSizes $size
+        set user [expr {$to eq "juliet@capulet.lit" ? $::mxg::ME : [userOfJid $to]}]
+        foreach d [xsearch $td device] {
+            set dev [xsearch $d -get @id]
+            set content [M jparse [xsearch $d -get body]]
+            lappend ::mxg::Events [list todevice $user $dev $type $content [devOf $cl]]
+            if {$user eq $::mxg::BOB} { ::mxg::peer::onToDevice $dev $type $::mxg::ME [devOf $cl] $content }
+        }
+        if {$user eq $::mxg::ME} {
+            set st [dict replace $s attrs [dict merge [dict get $s attrs] [dict create from [full $cl]]]]
+            foreach other {c e} {
+                if {$other eq $cl || [info commands ::$other] eq "" || $other in $::mxg::Deaf} continue
+                if {$other in $::mxg::Hold} { dict lappend ::mxg::Held $other $st; continue }
+                $other conn feed $st
+            }
         }
         return
     }
+    if {$to eq "juliet@capulet.lit"} return
     if {[lindex [split [lindex [split $to /] 0] @] end] ne $::mxg::GW} return
     set ev [xsearch $s event -ns $::mxg::NS -get node]
     set id [xsearch $s -get @id]

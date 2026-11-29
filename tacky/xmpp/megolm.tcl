@@ -23,7 +23,9 @@
 #
 # Items (§2):
 #
-#   ::tacky::xmpp::megolm::check_device BARE ITEMID ATTRID KEYS_TEXT
+#   ::tacky::xmpp::megolm::check_device BARE ITEMID ATTRID KEYS_TEXT ?USER?
+#          (USER: the user id of a Matrix user's item a gateway serves,
+#          whose device ids are its homeserver's)
 #          -> {device_id D curve25519 B64 ed25519 B64 keys T name S}, T the
 #          DeviceKeys as typed JSON; {MEGOLM ITEM why} when the three ids
 #          are not one string, the user id is not BARE's, or the object
@@ -233,11 +235,16 @@ proc ::tacky::xmpp::megolm::event_id {oid} {
     return \$$oid
 }
 
-proc ::tacky::xmpp::megolm::check_device {bare itemId attrId text} {
+proc ::tacky::xmpp::megolm::check_device {bare itemId attrId text {user ""}} {
     set J ::tacky::xmpp::matrix
-    set user [user_id $bare]
+    # USER given: a Matrix user's item as a gateway serves it (megolm-0
+    # §10), whose device ids are its homeserver's.
+    set foreign [expr {$user ne ""}]
+    if {!$foreign} { set user [user_id $bare] }
     if {$user eq ""} { Fail ITEM user "the JID has no user id" }
-    if {$itemId eq "" || $itemId ne $attrId || ![regexp {^[A-Z2-7]{16}$} $itemId]} {
+    if {$itemId eq "" || $itemId ne $attrId
+        || (!$foreign && ![regexp {^[A-Z2-7]{16}$} $itemId])
+        || ($foreign && ![regexp {^[^\u0000-\u001f/]{1,255}$} $itemId])} {
         Fail ITEM id "the item's ids are not one device id"
     }
     if {[catch {${J}::jparse $text} t]} { Fail ITEM json "the device keys are not JSON" }

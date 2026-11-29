@@ -128,10 +128,12 @@
 #      was registered with before (Advertised).
 
 namespace eval ::tacky::xmpp::client::matrix {
-    variable NS https://ns.another.im/matrix-e2e/0
-    variable NS_MUX_MEGOLM https://ns.another.im/mux-megolm/0
-    # megolm/0 (docs/protocol/megolm-0.md): the transport between XMPP
-    # accounts, and the node of an account's keys.
+    # megolm/0 (docs/protocol/megolm-0.md). The protocol before it,
+    # matrix-e2e/0, is read in stored and archived stanzas only (NS_OLD).
+    variable NS https://ns.another.im/megolm/0
+    variable NS_OLD https://ns.another.im/matrix-e2e/0
+    # The node of an account's keys and the namespace of everything else:
+    # the same name (kept apart where the code means the node).
     variable NSM https://ns.another.im/megolm/0
     # The fallback key is replaced at least this often (megolm-0 §2.1).
     variable FALLBACK_ROTATE_MS 604800000
@@ -160,7 +162,7 @@ namespace eval ::tacky::xmpp::client::matrix {
     variable QUERY_MAX_AGE_MS 3600000
     variable QUERY_PAGE 50
     variable MEGOLM m.megolm.v1.aes-sha2
-    variable FALLBACK_BODY "Encrypted message (Matrix)"
+    variable FALLBACK_BODY "Encrypted message"
     variable PLACEHOLDER "Waiting for the key to this message."
     # Megolm rotation defaults (the m.room.encryption defaults).
     variable ROTATION_MS 604800000
@@ -254,11 +256,7 @@ tacky::type tacky_matrix {
     variable ClaimsBy {}
     # 1 once this session's <resume/> answered; 1 while a <device/> or a
     # <resume/> is out
-    variable Resumed 0
-    variable Registering 0
     # The new device ids drawn this connection on a bound-elsewhere.
-    variable Rebound 0
-    variable Resuming 0
     # 1 once the secrets list was read this connection
     variable SecretsRead 0
     # 1 once our own user's keys were asked this connection, 2 once answered
@@ -320,7 +318,7 @@ tacky::type tacky_matrix {
             set Driver [tacky_matrixcall %AUTO% -client $client -matrix $self]
         }
         set ns $::tacky::xmpp::client::matrix::NS
-        $client iq handler set $ns [mymethod OnIq]
+        $client iq handler set $::tacky::xmpp::client::matrix::NS_OLD [mymethod OnOldIq]
         $client iq handler get $::tacky::xmpp::client::matrix::NSM [mymethod OnNativeIq]
         $client pubsub handler $::tacky::xmpp::client::matrix::NSM -allowed [mymethod NotifyFrom] \
             [mymethod OnNodeEvent]
@@ -355,7 +353,7 @@ tacky::type tacky_matrix {
     }
 
     destructor {
-        catch {$client iq unhandler set $::tacky::xmpp::client::matrix::NS}
+        catch {$client iq unhandler set $::tacky::xmpp::client::matrix::NS_OLD}
         catch {$client iq unhandler get $::tacky::xmpp::client::matrix::NSM}
         catch {$client bus unsubscribe $self}
         if {$Driver ne ""} { catch {$Driver destroy} }
@@ -583,13 +581,6 @@ tacky::type tacky_matrix {
             $client caps removeFeature $nsm
             $client caps removeFeature ${nsm}+notify
         }
-        if {[$self Advertised]} {
-            $client caps addFeature $::tacky::xmpp::client::matrix::NS
-            $client caps addFeature $::tacky::xmpp::client::matrix::NS_MUX_MEGOLM
-        } else {
-            $client caps removeFeature $::tacky::xmpp::client::matrix::NS
-            $client caps removeFeature $::tacky::xmpp::client::matrix::NS_MUX_MEGOLM
-        }
         catch {$client matrixrtc Advertise}
         catch {$client mux MegolmGatewayKnown}
     }
@@ -674,11 +665,7 @@ tacky::type tacky_matrix {
 
     method OnReady {args} {
         set Live 1
-        set Rebound 0
-        set Resumed 0
         set Waiting ""
-        set Registering 0
-        set Resuming 0
         set OwnQueried 0
         set SecretsRead 0
         set Uploading 0
@@ -811,7 +798,6 @@ tacky::type tacky_matrix {
 
     method OnDisconnect {args} {
         set Live 0
-        set Resumed 0
         set SendBusy [dict create]
         set InfoOut {}
         set MembersDue {}
@@ -974,41 +960,23 @@ tacky::type tacky_matrix {
     # Registration and the queue, once a gateway is known and the session up.
     method Start {} {
         if {!$Live || ![$self Enabled]} return
+        # A gateway only translates (megolm-0 §10): nothing is registered
+        # with it and no key is given to it. What is kept is which one is
+        # the account's: the one pinned when a chat through it first
+        # existed, else the first the server lists.
         set gw [$self A gw]
-        if {$gw ne "" && [$self A mxid] eq "" && [llength $ServerGw]
-                && [jid norm $gw] ni $ServerGw && [$self ChooseGateway] ne ""} {
-            # Chosen but never registered with (no Matrix user yet), and the
-            # server lists another: the server's.
-            jlog inform "matrix: $gw was never registered with; the server's gateway is taken instead"
-            set gw ""
-        }
         if {$gw eq ""} {
             set gw [$self ChooseGateway]
             if {$gw eq ""} return
-            if {[$self A gw] ne ""} { $self SetA gw $gw }
-        } elseif {[dict getdef $Gw $gw ""] ne "1"} {
-            return
+            # The account's from now on (megolm-0 §10.1): what comes from
+            # it is known as a gateway's before any disco answers, at the
+            # next start too.
+            $self SetA gw $gw
         } elseif {!$PinWarned && $Walked && [llength $ServerGw] && [jid norm $gw] ni $ServerGw} {
-            # The gateway this account registered with is pinned: the
-            # server listing another changes nothing but this line, never
-            # a silent switch of where the keys go.
             set PinWarned 1
             jlog warn "matrix: the account's Matrix gateway $gw is not the one its server lists ([join $ServerGw {, }]); kept"
         }
-        # A gateway speaks Matrix: the account's lists are read, once a
-        # session.
-        catch {$client pte_seal want matrix-secrets}
-        catch {$client pte_seal want matrix-verified}
-        # SAS timeouts and the old fallback key's end, once a minute while
-        # a gateway is there (none without one).
-        if {$TickTimer eq ""} { $self ScheduleTick }
-        if {$Acc eq "" || [$self A device_id] eq ""} return
-        if {$Registering} return
-        if {![$self A registered 0] || [$self A gw] ne $gw} {
-            $self Register $gw
-            return
-        }
-        if {!$Resumed} { $self Resume }
+        dict for {chat q} $SendQ { $self Pump $chat }
     }
 
     method ScheduleTick {} {
@@ -1102,70 +1070,6 @@ tacky::type tacky_matrix {
     # This device: registration, keys, the queue
     # =====================================================================
 
-    # A new device: a new id and Olm account, everything of the old one gone
-    # (Matrix semantics: its sessions are lost).
-    method NewDevice {gw replaces} {
-        if {$Acc ne ""} { catch {::tacky::olm account free $Acc} }
-        set Acc [::tacky::olm account new]
-        set ops [list [$self AccountOp]]
-        foreach k [concat [$self Keys olm/*] [$self Keys megolm_out/*] [$self Keys inbox/*]] {
-            lappend ops [$self DelOp $k]
-        }
-        set retired [$self A retired {}]
-        if {[$self A device_id] ne ""} { set retired [lrange [linsert $retired 0 [$self A device_id]] 0 4] }
-        # The id megolm-0 §1.2 computes for the new account's key.
-        set newId [::tacky::xmpp::megolm::device_id [$client bare] [jid resource [$client cget -jid]] \
-            [dict get [::tacky::olm account identity $Acc] ed25519]]
-        set a [dict create device_id $newId \
-            mxid [$self A mxid] gw $gw registered 0 replaces $replaces fb_prev_at 0 uploaded 0 \
-            retired $retired]
-        if {[$self A device_id] ne ""} { dict set a pep_retract [$self A device_id] }
-        lappend ops [$self PutOp account $a]
-        $store commit $ops
-        set Resumed 0
-        $self PublishDevice
-    }
-
-    method Register {gw} {
-        set dev [$self A device_id]
-        set attrs [list -ns $::tacky::xmpp::client::matrix::NS -id $dev \
-            -name [jid resource [$client cget -jid]]]
-        set rep [$self A replaces]
-        if {$rep ne ""} { lappend attrs -replaces $rep }
-        set Registering 1
-        $self Iq set $gw [j device {*}$attrs] [mymethod OnRegistered $gw $dev]
-    }
-
-    method OnRegistered {gw dev verdict answer} {
-        set Registering 0
-        if {$dev ne [$self A device_id]} return
-        if {$verdict ne "ok"} {
-            lassign $answer cond app
-            if {$cond eq "conflict" && $app eq "bound-elsewhere" && [incr Rebound] <= 1} {
-                # The id is another live resource's: a new one, once a
-                # connection (a gateway that says so to every id must not
-                # keep us drawing).
-                jlog inform "matrix: device id $dev is bound elsewhere; a new one is drawn"
-                $self NewDevice $gw ""
-                $self Register $gw
-                return
-            }
-            jlog warn "matrix: $gw refused the device: [ErrorText $answer]"
-            return
-        }
-        set d [xsearch $answer device -ns $::tacky::xmpp::client::matrix::NS -get node]
-        # An empty result (no <device/>) names no user, as one without it.
-        set user [expr {$d eq "" ? "" : [xsearch $d -get @user]}]
-        if {![regexp {^@[^:]+:.+$} $user]} {
-            jlog warn "matrix: $gw answered no user id"
-            return
-        }
-        $self SetA mxid $user gw $gw registered 1 replaces "" uploaded 0
-        $self UploadKeys 1
-        $self Resume
-        $self QueryOwn
-    }
-
     # The device keys (cross-signed when the seeds are here), the one-time
     # keys topped up to OTK_TARGET, a fallback key when none is published.
     method DeviceKeys {} {
@@ -1177,101 +1081,6 @@ tacky::type tacky_matrix {
             set dk [::tacky::xmpp::matrix::sign_device_keys $xs $user $dk]
         }
         return $dk
-    }
-
-    # COUNT the unclaimed one-time keys the gateway holds, as it last said
-    # when not given.
-    method UploadKeys {withDevice {count ""}} {
-        if {$Uploading || $Acc eq "" || ![$self A registered 0]} {
-            if {$withDevice} { set UploadAgain 1 }
-            return
-        }
-        set user [$self OwnMxid]
-        set dev [$self OwnDevice]
-        if {$count eq ""} {
-            set count [$self A otk_count 0]
-        } elseif {$count != [$self A otk_count 0]} {
-            $self SetA otk_count $count
-        }
-        set need [expr {$::tacky::xmpp::client::matrix::OTK_TARGET - $count}]
-        if {$need > 0} {
-            set max [::tacky::olm account max_one_time_keys $Acc]
-            if {$need > $max} { set need $max }
-            ::tacky::olm account generate_one_time_keys $Acc $need
-        }
-        if {![llength [::tacky::olm account fallback_key $Acc]] && ![$self A fallback_published 0]} {
-            ::tacky::olm account generate_fallback_key $Acc
-        }
-        set otks [::tacky::xmpp::matrix::one_time_keys_json $Acc $user $dev]
-        set fbk [::tacky::xmpp::matrix::fallback_key_json $Acc $user $dev]
-        if {!$withDevice && ![llength [::tacky::xmpp::matrix::jkeys $otks]]
-                && ![llength [::tacky::xmpp::matrix::jkeys $fbk]]} return
-        set dk [expr {$withDevice ? [$self DeviceKeys] : ""}]
-        set payload [j keys-upload -ns $::tacky::xmpp::client::matrix::NS {
-            if {$dk ne ""} { j device-keys -body [::tacky::xmpp::matrix::jtext $dk] }
-            if {[llength [::tacky::xmpp::matrix::jkeys $otks]]} {
-                j one-time-keys -body [::tacky::xmpp::matrix::jtext $otks]
-            }
-            if {[llength [::tacky::xmpp::matrix::jkeys $fbk]]} {
-                j fallback-keys -body [::tacky::xmpp::matrix::jtext $fbk]
-            }
-        }]
-        set Uploading 1
-        $self Iq set [$self A gw] $payload [mymethod OnUploaded $withDevice]
-    }
-
-    method OnUploaded {withDevice verdict answer} {
-        set Uploading 0
-        if {$verdict ne "ok"} {
-            jlog warn "matrix: the keys upload was refused: [ErrorText $answer]"
-            return
-        }
-        ::tacky::olm account mark_published $Acc
-        set a [$self Get account]
-        dict set a fallback_published 1
-        if {$withDevice} { dict set a uploaded 1 }
-        set n [xsearch $answer keys-upload count -get body]
-        if {[string is integer -strict $n]} { dict set a otk_count $n }
-        $self SaveAccount account $a
-        if {$UploadAgain} {
-            set UploadAgain 0
-            $self UploadKeys 1
-        } elseif {[string is integer -strict $n] && $n < $::tacky::xmpp::client::matrix::OTK_LOW} {
-            $self UploadKeys 0 $n
-        }
-        if {$withDevice && [$self Get xsign] ne ""} {
-            # Our own keys asked again: this device's row says it is signed.
-            $self Query [list [$self OwnMxid]] [mymethod OnOwnSigned]
-        }
-    }
-
-    method Resume {} {
-        if {![$self A registered 0] || $Resuming} return
-        set Resuming 1
-        $self Iq set [$self A gw] [j resume -ns $::tacky::xmpp::client::matrix::NS] [mymethod OnResumed]
-    }
-
-    method OnResumed {verdict answer} {
-        set Resuming 0
-        if {$verdict ne "ok"} {
-            lassign $answer cond
-            if {$cond eq "not-authorized"} {
-                # The gateway lost our registration: again.
-                $self SetA registered 0
-                $self Register [$self A gw]
-                return
-            }
-            jlog inform "matrix: resume refused: [ErrorText $answer]"
-            return
-        }
-        set Resumed 1
-        set count [xsearch $answer resume -get @count]
-        if {[string is integer -strict $count] && $count < $::tacky::xmpp::client::matrix::OTK_LOW} {
-            $self UploadKeys 0 $count
-        }
-        if {!$OwnQueried} { $self QueryOwn }
-        $self Work
-        dict for {chat q} $SendQ { $self Pump $chat }
     }
 
     # =====================================================================
@@ -1293,51 +1102,18 @@ tacky::type tacky_matrix {
     # Ask the gateway for USERS' keys (pages of QUERY_PAGE); CMD hears 1|0.
     method Query {users cmd} {
         set users [lsort -unique $users]
-        # A user met at a JID that is no gateway's has its keys in its PEP
-        # node (megolm-0 §2.3); our own always.
-        set native {}
-        set rest {}
+        # Every user's keys are its PEP node's (megolm-0 §2.3): an XMPP
+        # account's own, a Matrix user's as the gateway serves it at
+        # u%srv@G (megolm-0 §10). One met at no JID has none to read.
+        set known {}
         foreach u $users {
-            if {$u eq [$self OwnMxid] || [$self IsNativeUser $u]} { lappend native $u } else { lappend rest $u }
+            if {[$self JidOf $u] ne ""} { lappend known $u }
         }
-        set users $rest
-        if {![$self A registered 0]} { set users {} }
-        if {![llength $users] && ![llength $native]} { {*}$cmd 0; return }
-        set pages {}
-        for {set i 0} {$i < [llength $users]} {incr i $::tacky::xmpp::client::matrix::QUERY_PAGE} {
-            lappend pages [lrange $users $i [expr {$i + $::tacky::xmpp::client::matrix::QUERY_PAGE - 1}]]
-        }
-        set left [expr {[llength $pages] + [llength $native]}]
-        set state [dict create left $left ok 1]
+        if {![llength $known]} { {*}$cmd 0; return }
+        set state [dict create left [llength $known] ok [expr {[llength $known] == [llength $users]}]]
         set token [incr ::tacky::xmpp::client::matrix::QuerySeq]
         set ::tacky::xmpp::client::matrix::QueryState($token) $state
-        foreach u $native { $self QueryNative $u [mymethod OnNativeQueried $token $cmd] }
-        foreach page $pages {
-            set payload [j keys-query -ns $::tacky::xmpp::client::matrix::NS {
-                foreach u $page { j user -id $u }
-            }]
-            $self Iq get [$self A gw] $payload [mymethod OnQueried $token $cmd]
-        }
-    }
-
-    method OnQueried {token cmd verdict answer} {
-        upvar #0 ::tacky::xmpp::client::matrix::QueryState($token) st
-        if {$verdict eq "ok"} {
-            xsearch $answer keys-query user -script u {
-                if {[catch {$self TakeUserKeys $u} err]} {
-                    jlog inform "matrix: keys of [xsearch $u -get @id] not taken: $err"
-                }
-            }
-        } else {
-            dict set st ok 0
-            jlog inform "matrix: keys query refused: [ErrorText $answer]"
-        }
-        dict incr st left -1
-        if {[dict get $st left] <= 0} {
-            set ok [dict get $st ok]
-            unset st
-            {*}$cmd $ok
-        }
+        foreach u $known { $self QueryNative $u [mymethod OnNativeQueried $token $cmd] }
     }
 
     method OnNativeQueried {token cmd ok} {
@@ -1529,49 +1305,7 @@ tacky::type tacky_matrix {
     # {mxid dev key} claimed (a KeyObject's key, its signature checked).
     method Claim {devs cmd} {
         if {![llength $devs]} { {*}$cmd {}; return }
-        # megolm-0 §4 for a device of an XMPP account; a gateway user's is
-        # asked of the gateway.
-        set native {}
-        set rest {}
-        foreach {m d} $devs {
-            if {[$self IsNativeUser $m]} { lappend native $m $d } else { lappend rest $m $d }
-        }
-        if {[llength $native]} {
-            if {![llength $rest]} { $self ClaimNative $native $cmd; return }
-            $self ClaimNative $native [mymethod ClaimRest $rest $cmd]
-            return
-        }
-        set payload [j keys-claim -ns $::tacky::xmpp::client::matrix::NS {
-            foreach {m d} $devs { j key -user $m -device $d -algorithm signed_curve25519 }
-        }]
-        $self Iq get [$self A gw] $payload [mymethod OnClaimed $cmd]
-    }
-
-    method ClaimRest {rest cmd got} {
-        $self Claim $rest [list apply {{cmd got more} { {*}$cmd [concat $got $more] }} $cmd $got]
-    }
-
-    method OnClaimed {cmd verdict answer} {
-        set out {}
-        if {$verdict eq "ok"} {
-            xsearch $answer keys-claim key -script k {
-                set m [xsearch $k -get @user]
-                set d [xsearch $k -get @device]
-                set dev [$self Get device/$m/$d]
-                if {$dev eq ""} continue
-                if {[catch {
-                    set obj [::tacky::xmpp::matrix::jparse [xsearch $k -get body]]
-                    ::tacky::xmpp::matrix::check_key_object $obj $m $d [dict get $dev ed25519]
-                } key]} {
-                    jlog inform "matrix: a claimed key of $m $d refused: $key"
-                    continue
-                }
-                lappend out [list $m $d $key]
-            }
-        } else {
-            jlog inform "matrix: keys claim refused: [ErrorText $answer]"
-        }
-        {*}$cmd $out
+        $self ClaimNative $devs $cmd
     }
 
     # =====================================================================
@@ -1670,77 +1404,9 @@ tacky::type tacky_matrix {
     # (AUDIT-B B6: one iq for every recipient of a room key, its refusal
     # ignored, every recipient marked as having the key).
     method ToDevice {etype msgs {cmd ""}} {
-        # To an XMPP account's devices: messages to its bare JID (megolm-0 §3).
-        set native {}
-        set rest {}
-        foreach m $msgs {
-            if {[$self IsNativeUser [lindex $m 0]]} { lappend native $m } else { lappend rest $m }
-        }
-        set nfailed {}
-        if {[llength $native]} { set nfailed [$self ToDeviceNative $etype $native] }
-        set msgs $rest
-        if {[llength $nfailed] && $cmd ne ""} {
-            set cmd [list apply {{cmd nfailed failed} { {*}$cmd [concat $nfailed $failed] }} $cmd $nfailed]
-        }
-        if {![llength $msgs]} {
-            if {$cmd ne ""} { {*}$cmd {} }
-            return
-        }
-        set max $::tacky::xmpp::client::matrix::TODEVICE_MAX
-        set chunks {}
-        set cur {}
-        set size 0
-        foreach m $msgs {
-            lassign $m mxid dev content
-            set text [::tacky::xmpp::matrix::jtext $content]
-            set n [expr {[string length [encoding convertto utf-8 $text]] + [string length $mxid] + [string length $dev]}]
-            if {[llength $cur] && $size + $n > $max} {
-                lappend chunks $cur
-                set cur {}
-                set size 0
-            }
-            lappend cur [list $mxid $dev $text]
-            incr size $n
-        }
-        lappend chunks $cur
-        set token [incr ToDevSeq]
-        dict set ToDevWait $token [dict create left [llength $chunks] failed {} cmd $cmd]
-        foreach chunk $chunks {
-            set by [dict create]
-            foreach e $chunk {
-                lassign $e mxid dev text
-                dict lappend by $mxid [list $dev $text]
-            }
-            set payload [j to-device -ns $::tacky::xmpp::client::matrix::NS -type $etype \
-                    -txn [::tacky::xmpp::matrix::txn_id] {
-                dict for {mxid list} $by {
-                    j user -id $mxid {
-                        foreach e $list { j device -id [lindex $e 0] -body [lindex $e 1] }
-                    }
-                }
-            }]
-            $self Iq set [$self A gw] $payload [mymethod OnToDeviceAnswer $token $etype $chunk]
-        }
-    }
-    variable ToDevSeq 0
-    variable ToDevWait {}
-
-    method OnToDeviceAnswer {token etype chunk verdict answer} {
-        if {![dict exists $ToDevWait $token]} return
-        set w [dict get $ToDevWait $token]
-        if {$verdict ne "ok"} {
-            jlog inform "matrix: a $etype to-device for [llength $chunk] device(s) was refused: [ErrorText $answer]"
-            set failed [dict get $w failed]
-            foreach e $chunk { lappend failed [lindex $e 0] [lindex $e 1] }
-            dict set w failed $failed
-        }
-        dict incr w left -1
-        if {[dict get $w left] > 0} {
-            dict set ToDevWait $token $w
-            return
-        }
-        dict unset ToDevWait $token
-        if {[dict get $w cmd] ne ""} { {*}[dict get $w cmd] [dict get $w failed] }
+        set failed {}
+        if {[llength $msgs]} { set failed [$self ToDeviceNative $etype $msgs] }
+        if {$cmd ne ""} { {*}$cmd $failed }
     }
 
     # TYPE CONTENT to every device in DEVS ({mxid dev ...}) Olm-encrypted;
@@ -1784,45 +1450,10 @@ tacky::type tacky_matrix {
         ::tacky::xmpp::fail $cond
     }
 
-    method OnIq {stanza} {
-        if {![$self Enabled]} { Fail service-unavailable }
-        set from [xsearch $stanza -get @from]
-        set gw [$self A gw]
-        if {$gw eq "" || [catch {jid norm $from} f] || $f ne [jid norm $gw]} { Fail not-allowed }
-        set child [lindex [dict getdef $stanza children {}] 0]
-        set tag [dict get $child tag]
-        set seq [xsearch $child -get @seq]
-        if {![string is wide -strict $seq] || $seq < 0} { Fail bad-request }
-        # An item for a device id this installation had before (NewDevice):
-        # taken and dropped, so the gateway's queue of that id drains
-        # (AUDIT-B B24: answered not-mine, it wedged there for good).
-        set named [if {$tag eq "device-deleted"} {xsearch $child -get @id} else {xsearch $child -get @device}]
-        if {$named ne "" && $named ne [$self OwnDevice] && $named in [$self A retired {}]} {
-            $client iq respond -for $stanza
-            return
-        }
-        switch -- $tag {
-            to-device {
-                set dev [xsearch $child -get @device]
-                if {$dev ne "" && $dev ne [$self OwnDevice]} { Fail not-acceptable not-mine }
-            }
-            devices-changed - keys-count {}
-            device-deleted {
-                if {[xsearch $child -get @id] ne [$self OwnDevice]} { Fail not-acceptable not-mine }
-            }
-            default { Fail feature-not-implemented }
-        }
-        # Taken: stored before the answer, worked through after (rule 5).
-        if {$seq <= [$self Get seq 0] || [$self Has inbox/[format %020d $seq]]} {
-            $client iq respond -for $stanza
-            return
-        }
-        set item [dict create tag $tag xml [::tacky::core::xml::write $child]]
-        $store commit [list [$self PutOp inbox/[format %020d $seq] $item] [$self PutOp seq $seq]]
-        $client iq respond -for $stanza
-        # Worked through at once: a room key the gateway queued before the
-        # room event it opens is in place when that event comes.
-        $self Work
+    method OnOldIq {stanza} {
+        # The gateway's per-device queue of the protocol before megolm/0
+        # (megolm-0 §11): not spoken any more.
+        Fail feature-not-implemented
     }
 
     # The taken items, oldest first, one at a time. An item whose work
@@ -1866,39 +1497,11 @@ tacky::type tacky_matrix {
 
     # One item; "wait" when it is not done yet (ItemDone ends it).
     method Item {tag node {key ""}} {
-        switch -- $tag {
-            to-device {
-                set etype [xsearch $node -get @type]
-                set sender [xsearch $node -get @sender]
-                set content [::tacky::xmpp::matrix::jparse [xsearch $node -get body]]
-                return [$self OnToDevice $etype $sender $content $key]
-            }
-            devices-changed {
-                set users {}
-                xsearch $node user -script u { lappend users [xsearch $u -get @id] }
-                foreach u $users { $self DevicesChangedFor $u }
-                $self Query $users [myproc Ignore]
-            }
-            keys-count {
-                set n [xsearch $node -get @count]
-                if {[string is true -strict [xsearch $node -get @fallback_used]]} {
-                    # A peer used our fallback key: a new one, the old kept a day.
-                    ::tacky::olm account generate_fallback_key $Acc
-                    set a [$self Get account]
-                    dict set a fallback_published 0
-                    dict set a fb_prev_at [tacky::clock milliseconds]
-                    $self SaveAccount account $a
-                    $self UploadKeys 0 [expr {[string is integer -strict $n] ? $n : 0}]
-                } elseif {[string is integer -strict $n] && $n < $::tacky::xmpp::client::matrix::OTK_LOW} {
-                    $self UploadKeys 0 $n
-                }
-            }
-            device-deleted {
-                jlog inform "matrix: this device was replaced on the gateway; a new one is registered"
-                $self NewDevice [$self A gw] ""
-                $self Register [$self A gw]
-            }
-        }
+        if {$tag ne "to-device"} { return "" }
+        set etype [xsearch $node -get @type]
+        set sender [xsearch $node -get @sender]
+        set content [::tacky::xmpp::matrix::jparse [xsearch $node -get body]]
+        return [$self OnToDevice $etype $sender $content $key]
     }
 
     # One to-device event for this device.
@@ -2502,6 +2105,7 @@ tacky::type tacky_matrix {
         set wasEnc [dict getdef $old encrypted 0]
         $self Put room/$id $r
         dict set JidRoom [Bare $chat] $id
+        if {[$self A gw] eq ""} { $self SetA gw [jid domain [Bare $chat]] }
         if {$old ne "" && [dict getdef $old members {}] ne $members} {
             $self MembersMoved $id [dict getdef $old members {}] $members
         }
@@ -2711,7 +2315,7 @@ tacky::type tacky_matrix {
         if {$own eq ""} {
             return -code error -errorcode {MATRIX NO_EVENT} "the message has no Matrix event id"
         }
-        $self Iq get [$self A gw] [j event-id -ns $::tacky::xmpp::client::matrix::NS -id $own] \
+        $self Iq get [$self OwnGateway] [j event-id -ns $::tacky::xmpp::client::matrix::NS -id $own] \
             [mymethod OnEventId $chat [dict get $row timestamp] $own]
     }
 
@@ -2898,7 +2502,7 @@ tacky::type tacky_matrix {
                 # Our reaction another device sent, known here by its XMPP
                 # id only (the gateway's <sent/> did not reach this
                 # device): its event id asked first.
-                $self Iq get [$self A gw] [j event-id -ns $::tacky::xmpp::client::matrix::NS -id $evid] \
+                $self Iq get [$self OwnGateway] [j event-id -ns $::tacky::xmpp::client::matrix::NS -id $evid] \
                     [mymethod OnReactionEventId $chat $evid]
                 continue
             }
@@ -3233,7 +2837,7 @@ tacky::type tacky_matrix {
             return
         }
         lassign [lindex $asks 0] which url
-        $self Iq get [$self A gw] [j media-id -ns $::tacky::xmpp::client::matrix::NS -url $url \
+        $self Iq get [$self OwnGateway] [j media-id -ns $::tacky::xmpp::client::matrix::NS -url $url \
             -mime application/octet-stream] \
             [mymethod Via OnMediaId $chat [$self Hold $job] [lrange $asks 1 end] $got $which]
     }
@@ -3355,11 +2959,11 @@ tacky::type tacky_matrix {
             {*}$cmd error "not a Matrix media url"
             return
         }
-        if {![$self Enabled] || [$self A gw] eq ""} {
+        if {![$self Enabled] || [$self OwnGateway] eq ""} {
             {*}$cmd error "no Matrix gateway serves this account"
             return
         }
-        $self Iq get [$self A gw] [j media-fetch -ns $::tacky::xmpp::client::matrix::NS \
+        $self Iq get [$self OwnGateway] [j media-fetch -ns $::tacky::xmpp::client::matrix::NS \
             -mxc [dict get $p mxc]] [mymethod ViaFirst OnMediaFetched [$self Hold $p] $cmd]
     }
 
@@ -3435,7 +3039,7 @@ tacky::type tacky_matrix {
     }
 
     method Pump {chat} {
-        if {[dict getdef $SendBusy $chat 0] || (!$Resumed && [$self IsMatrix $chat])} return
+        if {[dict getdef $SendBusy $chat 0] || !$Live} return
         set q [dict getdef $SendQ $chat {}]
         if {![llength $q]} return
         dict set SendBusy $chat 1
@@ -3775,11 +3379,10 @@ tacky::type tacky_matrix {
         # Through a gateway the event is the gateway protocol's; between
         # XMPP accounts megolm/0's (megolm-0 §6).
         set gw [$self IsMatrix $chat]
-        set evNs [expr {$gw ? $::tacky::xmpp::client::matrix::NS : $::tacky::xmpp::client::matrix::NSM}]
+        set evNs $::tacky::xmpp::client::matrix::NS
         set stanza [j message -to $to -type $mtype -id $oid {
-            j body -body [expr {$gw ? $::tacky::xmpp::client::matrix::FALLBACK_BODY : "Encrypted message"}]
-            j encryption -ns $::tacky::xmpp::client::matrix::NS_EME \
-                -namespace $evNs -name [expr {$gw ? "Matrix" : "Megolm"}]
+            j body -body $::tacky::xmpp::client::matrix::FALLBACK_BODY
+            j encryption -ns $::tacky::xmpp::client::matrix::NS_EME -namespace $evNs -name Megolm
             j event -ns $evNs -type m.room.encrypted \
                 -body [::tacky::xmpp::matrix::jtext $ev]
             j origin-id -ns urn:xmpp:sid:0 -id $oid
@@ -3960,7 +3563,8 @@ tacky::type tacky_matrix {
     proc EventNode {stanza} {
         set ev [lindex [xsearch $stanza event -ns $::tacky::xmpp::client::matrix::NS] 0]
         if {$ev ne ""} { return $ev }
-        lindex [xsearch $stanza event -ns $::tacky::xmpp::client::matrix::NSM] 0
+        # A stanza kept or archived under the protocol before (megolm-0 §11).
+        lindex [xsearch $stanza event -ns $::tacky::xmpp::client::matrix::NS_OLD] 0
     }
 
     # 1 for a stanza whose <event/> is megolm/0's between XMPP accounts: of
@@ -3968,8 +3572,11 @@ tacky::type tacky_matrix {
     # message) or a room's groupchat, and from no gateway.
     method NativeEvent {stanza} {
         set ev [EventNode $stanza]
-        if {$ev eq "" || [dict getdef $ev ns ""] ne $::tacky::xmpp::client::matrix::NSM} { return 0 }
+        if {$ev eq "" || [dict getdef $ev ns ""] ne $::tacky::xmpp::client::matrix::NS} { return 0 }
         if {[xsearch $ev -get @type] ne "m.room.encrypted" || [$self FromGateway $stanza]} { return 0 }
+        # A gateway names its events (megolm-0 §10); one between accounts
+        # names nothing.
+        if {[xsearch $ev -get @id] ne "" || [xsearch $ev -get @room] ne ""} { return 0 }
         if {[xsearch $stanza -get @type] eq "groupchat"} { return 1 }
         set peer [xsearch $stanza -get @from]
         if {[$self OwnStanza $stanza]} { set peer [xsearch $stanza -get @to] }
@@ -4001,7 +3608,7 @@ tacky::type tacky_matrix {
         if {[xsearch $stanza -get @type] eq "error"} { return 0 }
         if {[xsearch $stanza sent -ns $::tacky::xmpp::client::matrix::NS -get node] ne ""} {
             set from [xsearch $stanza -get @from]
-            if {![catch {jid norm [jid bare $from]} f] && $f eq [jid norm [$self A gw]]} {
+            if {![catch {jid norm [jid bare $from]} f] && $f eq [$self OwnGateway]} {
                 $self OnSent $stanza
             }
             return 1
@@ -5149,7 +4756,6 @@ tacky::type tacky_matrix {
         }
         set d [$self Get device/$me/[$self OwnDevice]]
         if {$d eq "" || ![dict get $d signed_by_ssk]} {
-            $self UploadKeys 1
             $self PublishDevice
         } else {
             $client emit matrix <OwnKeysReady>
@@ -5166,22 +4772,6 @@ tacky::type tacky_matrix {
         # keys again with the self-signing key's signature.
         $self PublishSigning
         $self PublishDevice
-        if {![$self A registered 0]} return
-        set pub [::tacky::xmpp::matrix::xsign_public [$self Get xsign] [$self OwnMxid]]
-        set payload [j signing-keys -ns $::tacky::xmpp::client::matrix::NS {
-            j master -body [::tacky::xmpp::matrix::jtext [dict get $pub master]]
-            j self-signing -body [::tacky::xmpp::matrix::jtext [dict get $pub self]]
-        }]
-        $self Iq set [$self A gw] $payload [mymethod OnSigningUploaded]
-    }
-
-    method OnSigningUploaded {verdict answer} {
-        if {$verdict ne "ok"} {
-            jlog warn "matrix: the cross-signing keys were refused: [ErrorText $answer]"
-            return
-        }
-        $self UploadKeys 1
-        $self Query [list [$self OwnMxid]] [myproc Ignore]
     }
 
     # The secrets list (pte_seal sync matrix-secrets): the seeds, and the
@@ -5399,7 +4989,18 @@ tacky::type tacky_matrix {
     # The bare JID a user id is reached at, as this device met it ("" when
     # it never did): the user id of that JID is checked to be MXID, so the
     # row can only say what MxidOfJid says.
-    method JidOf {mxid} { $self Get jid/$mxid }
+    method JidOf {mxid} {
+        set j [$self Get jid/$mxid]
+        if {$j ne "" || $mxid eq ""} { return $j }
+        # A Matrix user never met at a JID is at the account's gateway
+        # (megolm-0 §1.1), when it has one.
+        set gw ""
+        catch {set gw [$self OwnGateway]}
+        if {$gw eq "" || ![regexp {^@([^:]+):(.+)$} $mxid -> user srv]} { return "" }
+        set node [string map {{\\} {\5c} { } {\20} {"} {\22} & {\26} ' {\27} / {\2f} : {\3a} < {\3c} > {\3e} @ {\40}} $user]
+        if {[catch {jid norm $node%$srv@$gw} j] || [$self MxidOfJid $j] ne $mxid} { return "" }
+        return $j
+    }
 
     method NoteJid {mxid bare} {
         if {$mxid eq "" || $bare eq "" || [$self MxidOfJid $bare] ne $mxid} { return 0 }
@@ -5410,7 +5011,7 @@ tacky::type tacky_matrix {
     # 1 for a user whose keys are in PEP and whose to-device is a message:
     # one met at a JID that is no gateway's.
     method IsNativeUser {mxid} {
-        set j [$self JidOf $mxid]
+        set j [$self Get jid/$mxid]
         expr {$j ne "" && ![$self IsMatrix $j]}
     }
 
@@ -5599,6 +5200,7 @@ tacky::type tacky_matrix {
             set items [xsearch $answer pubsub items item]
         }
         set ns $::tacky::xmpp::client::matrix::NSM
+        set gwUser [$self IsMatrix $jid]
         set dks [${J}::jobj]
         set obj [${J}::jobj]
         set ops {}
@@ -5616,8 +5218,10 @@ tacky::type tacky_matrix {
             }
             set d [xsearch $item device -ns $ns -get node]
             if {$d eq ""} continue
+            # (A Matrix user's device ids are whatever its homeserver has;
+            # only an XMPP account's are megolm-0 §1.2's.)
             if {[catch {::tacky::xmpp::megolm::check_device $jid $id [xsearch $d -get @id] \
-                            [xsearch $d keys -get body]} dev]} {
+                            [xsearch $d keys -get body] [expr {$gwUser ? $mxid : ""}]} dev]} {
                 jlog inform "matrix: an item $id of $jid is no device: $dev"
                 continue
             }
@@ -5794,7 +5398,7 @@ tacky::type tacky_matrix {
         dict set ClaimWait $tok [dict create left [expr {[llength $devs] / 2}] out {} cmd $cmd]
         foreach {m d} $devs {
             set jid [$self JidOf $m]
-            if {$jid eq "" || [dict exists $NoClaim [jid domain $jid]]} {
+            if {$jid eq "" || (![$self IsMatrix $jid] && [dict exists $NoClaim [jid domain $jid]])} {
                 $self ClaimLive $tok $m $d
                 continue
             }
@@ -5852,8 +5456,10 @@ tacky::type tacky_matrix {
         } elseif {$how eq "server"} {
             # No claim service there (RFC 6121: service-unavailable for an
             # iq to a bare JID nobody answers): not asked again this session.
+            # (A gateway's user is asked every time: the gateway is the
+            # only way to its keys.)
             set jid [$self JidOf $m]
-            if {$jid ne ""} { dict set NoClaim [jid domain $jid] 1 }
+            if {$jid ne "" && ![$self IsMatrix $jid]} { dict set NoClaim [jid domain $jid] 1 }
         }
         if {$key eq "" && $how eq "server"} {
             $self ClaimLive $tok $m $d
