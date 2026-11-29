@@ -48,7 +48,9 @@ coverage-all: coverage-all-build coverage-all-run coverage-all-report
 
 # The crates' own tests, then the extensions built against an instrumented
 # FFI library: a target tree of its own, so the ordinary one keeps its
-# uninstrumented objects.
+# uninstrumented objects. A debug one whatever the default profile: line
+# counts over optimised code miss and merge lines, and the keyring's
+# test-kdf keeps the suites' derivations cheap.
 coverage-all-build: $(LIBRESSL_LIB)
 	rm -rf $(COV_DIR)/rust $(COV_DIR)/c $(COV_DIR)/tcl $(COV_DIR)/ext
 	mkdir -p $(COV_ALL_PROF) $(COV_DIR)/c $(COV_DIR)/tcl
@@ -64,7 +66,7 @@ coverage-all-build: $(LIBRESSL_LIB)
 	RUSTFLAGS='-C instrument-coverage' \
 	LLVM_PROFILE_FILE=$(COV_ALL_PROF)/build-%p-%m.profraw \
 	$(MAKE) -f $(firstword $(MAKEFILE_LIST)) EXT_DIR=$(COV_DIR)/ext \
-	    CARGO_TARGET_DIR=$(COV_ALL_TARGET) \
+	    CARGO_TARGET_DIR=$(COV_ALL_TARGET) CARGO_PROFILE=debug \
 	    TCLEXT_CFLAGS='$(subst $(HARDEN_O2),-O0 -g --coverage,$(TCLEXT_CFLAGS))' $(COV_EXTS)
 	@# Whatever the build itself ran (build scripts, a load check) is not a
 	@# suite's work.

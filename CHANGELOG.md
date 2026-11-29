@@ -127,6 +127,20 @@ Host-visible
   server applies no strangers filter: anotherim-server has none, and
   libtacky asks the server for nothing for this setting.
 
+Build
+- `CARGO_PROFILE` defaults to `release` (it was `debug`): a plain `make`
+  builds the Rust crates with `--release` into `target/release`, and
+  `_build/ext/` and `dist/libtacky.a` link that tacky-core. Hosts that
+  built libtacky without naming the profile shipped a debug tacky-core,
+  and sync and the UI were slow for it twice (2026-10-30, and the Slint
+  port's Android builds). `CARGO_PROFILE=debug` still gives the debug
+  build (with the keyring's cheap test KDF); `make rust` now honours the
+  profile too, `coverage-all` builds its instrumented tree in debug, a
+  change of profile relinks `_build/ext/core` and the archive (a stamp
+  under the target tree), and the dist line names the profile it merged,
+  with a warning for debug. The unit suites over the default tree derive
+  keys at the full Argon2 cost.
+
 ## 1.3.0-rc7 — 2026-11-28
 
 The 1.3 line's seventh release candidate: MUX channels are OMEMO

@@ -320,6 +320,24 @@ test_the_wasm_backend_builds_the_release_rust_core_by_default() {
     return 0
 }
 
+# The native Rust is release unless CARGO_PROFILE=debug is asked for (debug
+# was the default until 1.3.0, and hosts shipped a debug tacky-core): the
+# crates build with --release into target/release, the archive merges that
+# tacky-core, and the dist line names the profile.
+test_the_native_rust_core_is_release_by_default() {
+    out=$($MAKE -n -B rust 2>&1)
+    printf '%s\n' "$out" | grep 'cargo' | grep -q -e '--release' || { echo "rust: no --release: $out"; return 1; }
+    printf '%s\n' "$out" | grep -q 'test-kdf' && { echo "a release core with test-kdf: $out"; return 1; }
+    out=$($MAKE -n -B CARGO_PROFILE=debug rust 2>&1)
+    printf '%s\n' "$out" | grep 'cargo' | grep -q -e '--release' && { echo "CARGO_PROFILE=debug still built release: $out"; return 1; }
+    out=$($MAKE -n -B dist/libtacky.a 2>&1)
+    printf '%s\n' "$out" | grep -q 'ready: tacky-core release (.*/release/libtacky_core.a)' \
+        || { echo "dist names no release tacky-core: $(printf '%s\n' "$out" | grep ready)"; return 1; }
+    out=$($MAKE -n -B CARGO_PROFILE=debug dist/libtacky.a 2>&1)
+    printf '%s\n' "$out" | grep -q 'a debug tacky-core, not for shipping' \
+        || { echo "a debug dist says nothing: $(printf '%s\n' "$out" | grep ready)"; return 1; }
+}
+
 # tacky-keyring's fast-kdf (8 MiB, one pass) and test-kdf (the parameters
 # from TACKY_TEST_ARGON2) never build optimised or in release (review of
 # tacky-crypto and tacky-keyring, 2026-10-07, S4): its build script refuses,
