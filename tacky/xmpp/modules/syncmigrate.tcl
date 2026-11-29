@@ -452,9 +452,17 @@ tacky::type tacky_syncmigrate {
         if {[dict size $cv] && [dict getdef $cv hash ""] ne ""} {
             set bytes [$st module_get $acc cover_data [dict get $cv hash]]
             if {$bytes eq ""} { set bytes [dict getdef $cv bytes_remote ""] }
-            lappend out [list cover $cv [dict getdef $cv audience presence] $bytes [dict getdef $cv type image/jpeg]]
+            lappend out [list cover $cv [$self CoverAudience] $bytes [dict getdef $cv type image/jpeg]]
         }
         return $out
+    }
+
+    # The cover's audience as its old nodes had it: the profile's visibility
+    # gave them access model open (basic, public) or presence (vcard
+    # set_visibility, the cover module of 1.2).
+    method CoverAudience {} {
+        if {[catch {$client vcard visibility} v]} { return presence }
+        expr {$v in {basic public} ? "open" : "presence"}
     }
 
     method RemoteProfileStyle {} {
@@ -483,7 +491,7 @@ tacky::type tacky_syncmigrate {
         if {$info eq ""} { return {} }
         set h [xsearch $info -get @id]
         dict create hash $h type [xsearch $info -get @type] width [xsearch $info -get @width] \
-            height [xsearch $info -get @height] audience presence \
+            height [xsearch $info -get @height] \
             bytes_remote [$self RemoteBytes https://ns.another.im/cover/0#data $h]
     }
 

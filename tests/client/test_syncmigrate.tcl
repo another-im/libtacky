@@ -231,4 +231,25 @@ test syncmigrate-secret-chats-stay-on-the-device {this device's drafts, pins and
             [lindex [$::_client setting get -key draft:$v1] 1]
     } -result {0 0 0 0 {{"text":"plain"}} 1 {{"accent":"#222222"}} {secret one}}
 
+# Our cover as this device kept it (the 1.2 cover module): meta and bytes.
+proc sm_cover {bytes {meta {}}} {
+    set sha1 [::sha1::sha1 -hex $bytes]
+    set st [$::_client store]
+    set acc_id [$::_client account_id]
+    set ops [list [::tacky::core::storage::op_module_put_text $acc_id cover_meta $::acc \
+        [dict merge [dict create hash $sha1 type image/jpeg width 30 height 10] $meta]]]
+    if {$bytes ne ""} { lappend ops [::tacky::core::storage::op_module_put $acc_id cover_data $sha1 $bytes] }
+    $st commit $ops
+    return $sha1
+}
+
+test syncmigrate-a-public-profiles-cover-is-open {the cover of a profile whose visibility is basic or public was on open nodes, and becomes an open shared item; a contacts-only profile's, a presence one} \
+    {*}$sm_env -body {
+        sm_up
+        [$::_client store] commit [list [::tacky::core::storage::op_module_put_text [$::_client account_id] vcard visibility basic]]
+        sm_cover [string repeat C 300]
+        sm_reconnect
+        list [expr {[::drafts_srv item $acc $BASE/open cover] ne ""}] [expr {[::drafts_srv item $acc $BASE/presence cover] ne ""}]
+    } -result {1 0}
+
 cleanupTests
