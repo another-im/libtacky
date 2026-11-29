@@ -876,3 +876,280 @@ test avatar-disable-leaves-the-vcard-when-the-server-converts \
             xsearch $iq -get @type
         }
     } -result get
+
+# A shown contact with nothing cached has its node asked once (Probe): a
+# contact offline since before the session gets no +notify push of its last
+# metadata item (ejabberd 26.09), and had no picture at all.
+
+# The metadata asks written, as the JIDs asked, in order.
+proc probe_asks {} {
+    set out {}
+    foreach s [c.conn get_written] {
+        if {[xsearch $s pubsub items -get @node] eq "urn:xmpp:avatar:metadata"} {
+            lappend out [xsearch $s -get @to]
+        }
+    }
+    return $out
+}
+
+# The last stanza written to $to that $script (an xsearch path test) matches.
+proc probe_last {to node} {
+    foreach s [lreverse [c.conn get_written]] {
+        if {[xsearch $s -get @to] ne $to} continue
+        if {$node eq "vcard"} {
+            if {[xsearch $s vCard -ns vcard-temp] ne ""} { return $s }
+        } elseif {[xsearch $s pubsub items -get @node] eq $node} {
+            return $s
+        }
+    }
+    error "nothing asked of $to for $node"
+}
+
+proc probe_meta_answer {from hash} {
+    set req [probe_last $from urn:xmpp:avatar:metadata]
+    c.conn feed [j iq -type result -from $from -id [xsearch $req -get @id] {
+        j pubsub -ns http://jabber.org/protocol/pubsub {
+            j items -node urn:xmpp:avatar:metadata {
+                j item -id $hash {
+                    j metadata -ns urn:xmpp:avatar:metadata {
+                        j info -id $hash -type image/png -bytes 10 -width 64 -height 64
+                    }
+                }
+            }
+        }
+    }]
+}
+
+proc probe_error {from node cond} {
+    set req [probe_last $from $node]
+    c.conn feed [j iq -type error -from $from -id [xsearch $req -get @id] {
+        j error -type cancel {
+            j $cond -ns urn:ietf:params:xml:ns:xmpp-stanzas
+        }
+    }]
+}
+
+proc probe_data_answer {from data} {
+    set req [probe_last $from urn:xmpp:avatar:data]
+    c.conn feed [j iq -type result -from $from -id [xsearch $req -get @id] {
+        j pubsub -ns http://jabber.org/protocol/pubsub {
+            j items -node urn:xmpp:avatar:data {
+                j item -id [::sha1::sha1 -hex $data] {
+                    j data -ns urn:xmpp:avatar:data -body [binary encode base64 $data]
+                }
+            }
+        }
+    }]
+}
+
+test avatar-probe-offline-contact-gets-its-picture {a shown contact with nothing cached has its metadata node asked, and its picture arrives} \
+    {*}$avatar_ready_common \
+    -body {
+        set img offline-image
+        set hash [::sha1::sha1 -hex $img]
+        c.conn clear
+        avatar_watch
+        c avatar visible -jid alice@example.com
+        set asked [probe_asks]
+        probe_meta_answer alice@example.com $hash
+        probe_data_answer alice@example.com $img
+        list $asked $::avatar_updates [c avatar data -hash $hash]
+    } -result [list alice@example.com [list [list alice@example.com [::sha1::sha1 -hex offline-image]]] offline-image]
+
+test avatar-probe-bytes-not-the-hash-are-dropped {a probed data answer whose SHA-1 is not the announced id stores nothing} \
+    {*}$avatar_ready_common \
+    -body {
+        set hash [::sha1::sha1 -hex real-image]
+        c.conn clear
+        avatar_watch
+        c avatar visible -jid alice@example.com
+        probe_meta_answer alice@example.com $hash
+        probe_data_answer alice@example.com forged-image
+        list $::avatar_updates [c avatar HasBytes $hash]
+    } -result {{} 0}
+
+test avatar-probe-no-node-falls-back-to-vcard {a contact with no metadata node has its vCard asked, and its PHOTO arrives} \
+    {*}$avatar_ready_common \
+    -body {
+        set img vcard-image
+        c.conn clear
+        avatar_watch
+        c avatar visible -jid alice@example.com
+        probe_error alice@example.com urn:xmpp:avatar:metadata item-not-found
+        set req [probe_last alice@example.com vcard]
+        set r [vcard_result alice@example.com $img]
+        dict set r attrs id [xsearch $req -get @id]
+        c.conn feed [j iq -type result -from alice@example.com -id [xsearch $req -get @id] {
+            j vCard -ns vcard-temp {
+                j PHOTO {
+                    j TYPE -body image/png
+                    j BINVAL -body [binary encode base64 -maxlen 0 $img]
+                }
+            }
+        }]
+        list $::avatar_updates [lindex [avatar_row alice@example.com] 2]
+    } -result [list [list [list alice@example.com [::sha1::sha1 -hex vcard-image]]] vcard]
+
+test avatar-probe-empty-metadata-falls-back-to-vcard {an empty metadata answer asks the vCard too} \
+    {*}$avatar_ready_common \
+    -body {
+        c.conn clear
+        c avatar visible -jid alice@example.com
+        set req [probe_last alice@example.com urn:xmpp:avatar:metadata]
+        c.conn feed [j iq -type result -from alice@example.com -id [xsearch $req -get @id] {
+            j pubsub -ns http://jabber.org/protocol/pubsub {
+                j items -node urn:xmpp:avatar:metadata
+            }
+        }]
+        expr {[catch {probe_last alice@example.com vcard}] == 0}
+    } -result 1
+
+test avatar-probe-nothing-anywhere-is-not-asked-again {a contact with no avatar anywhere is asked once, however often it is shown, and not again after a reconnect} \
+    {*}$avatar_ready_common \
+    -body {
+        c.conn clear
+        avatar_watch
+        c avatar visible -jid alice@example.com
+        probe_error alice@example.com urn:xmpp:avatar:metadata item-not-found
+        c.conn feed [j iq -type result -from alice@example.com \
+            -id [xsearch [probe_last alice@example.com vcard] -get @id] {
+                j vCard -ns vcard-temp
+            }]
+        c.conn clear
+        c avatar invisible -jid alice@example.com
+        c avatar visible -jid alice@example.com
+        c avatar visible -jid alice@example.com
+        c bus publish <Disconnect>
+        c.conn fire_ready 0
+        c avatar visible -jid alice@example.com
+        list $::avatar_updates [probe_asks] [catch {probe_last alice@example.com vcard}] \
+            [avatar_row alice@example.com]
+    } -result {{} {} 1 {}}
+
+test avatar-probe-bounded {a long list of shown contacts has at most three asks out, the waiting ones marked last going first} \
+    {*}$avatar_ready_common \
+    -body {
+        for {set i 0} {$i < 10} {incr i} {
+            c roster StoreItem [j item -jid p$i@example.com -subscription both]
+        }
+        c.conn clear
+        for {set i 0} {$i < 10} {incr i} {
+            c avatar visible -jid p$i@example.com
+        }
+        set first [probe_asks]
+        # Of those waiting, p9 was marked last and goes first, but p5,
+        # marked again now, before it.
+        c avatar visible -jid p5@example.com
+        set p1 [probe_last p1@example.com urn:xmpp:avatar:metadata]
+        probe_error p0@example.com urn:xmpp:avatar:metadata item-not-found
+        set vc [probe_last p0@example.com vcard]
+        c.conn clear
+        c.conn feed [j iq -type result -from p0@example.com -id [xsearch $vc -get @id] {
+            j vCard -ns vcard-temp
+        }]
+        set next [probe_asks]
+        c.conn clear
+        c.conn feed [j iq -type error -from p1@example.com -id [xsearch $p1 -get @id] {
+            j error -type cancel { j item-not-found -ns urn:ietf:params:xml:ns:xmpp-stanzas }
+        }]
+        c.conn feed [j iq -type result -from p1@example.com \
+            -id [xsearch [probe_last p1@example.com vcard] -get @id] { j vCard -ns vcard-temp }]
+        list $first $next [probe_asks]
+    } -result {{p0@example.com p1@example.com p2@example.com} p5@example.com p9@example.com}
+
+test avatar-probe-unshown-at-its-turn-is-dropped {a JID no longer shown when its turn comes is not asked, and is asked when shown again} \
+    {*}$avatar_ready_common \
+    -body {
+        foreach who {p0 p1 p2 p3} {
+            c roster StoreItem [j item -jid $who@example.com -subscription both]
+        }
+        c.conn clear
+        foreach who {p0 p1 p2 p3} { c avatar visible -jid $who@example.com }
+        c avatar invisible -jid p3@example.com
+        probe_meta_answer p0@example.com [::sha1::sha1 -hex x]
+        set after [probe_asks]
+        c avatar visible -jid p3@example.com
+        list $after [lindex [probe_asks] end]
+    } -result {{p0@example.com p1@example.com p2@example.com} p3@example.com}
+
+test avatar-probe-cache-hit-asks-nothing {a shown contact the cache holds is not asked} \
+    {*}$avatar_ready_common \
+    -body {
+        avatar_seed alice@example.com abc123
+        c.conn clear
+        c avatar visible -jid alice@example.com
+        list [probe_asks] [avatar_vcard_requested] [avatar_data_requested]
+    } -result {{} 0 0}
+
+test avatar-probe-held-hash-fetches-no-bytes {a probed hash whose bytes the cache holds for another JID is served without a data ask} \
+    {*}$avatar_ready_common \
+    -body {
+        set hash [::sha1::sha1 -hex shared-image]
+        c avatar Cache bob@example.com $hash shared-image image/png 12 64 64 pubsub
+        c.conn clear
+        avatar_watch
+        c avatar visible -jid alice@example.com
+        probe_meta_answer alice@example.com $hash
+        list $::avatar_updates [avatar_data_requested]
+    } -result [list [list [list alice@example.com [::sha1::sha1 -hex shared-image]]] 0]
+
+test avatar-probe-skips-strangers-rooms-and-occupants {only contacts are asked: not a stranger, a room or an occupant} \
+    {*}$avatar_ready_common \
+    -body {
+        c.conn clear
+        c avatar visible -jid stranger@example.com
+        c avatar visible -jid room@muc.example.com
+        c avatar visible -jid room@muc.example.com/nick
+        list [probe_asks] [avatar_vcard_requested]
+    } -result {{} 0}
+
+test avatar-probe-offline-waits-for-the-session {a mark while no session is up is asked once one comes} \
+    {*}$avatar_ready_common \
+    -body {
+        c bus publish <Disconnect>
+        c.conn fire_state disconnected
+        c.conn clear
+        c avatar visible -jid alice@example.com
+        set before [probe_asks]
+        c.conn fire_ready 0
+        list $before [probe_asks]
+    } -result {{} alice@example.com}
+
+test avatar-probe-cut-by-a-disconnect-is-asked-again {an ask the connection dropped is asked on the next session, and its late answer is ignored} \
+    {*}$avatar_ready_common \
+    -body {
+        c.conn clear
+        c avatar visible -jid alice@example.com
+        set old [probe_last alice@example.com urn:xmpp:avatar:metadata]
+        c bus publish <Disconnect>
+        c.conn clear
+        c.conn fire_ready 0
+        set again [probe_asks]
+        # The old connection's error: no vCard asked for it.
+        c.conn clear
+        c.conn feed [j iq -type error -from alice@example.com -id [xsearch $old -get @id] {
+            j error -type cancel { j item-not-found -ns urn:ietf:params:xml:ns:xmpp-stanzas }
+        }]
+        list $again [avatar_vcard_requested]
+    } -result {alice@example.com 0}
+
+test avatar-probe-notified-is-not-asked {a contact whose node told of its avatar this session is not asked} \
+    {*}$avatar_ready_common \
+    -body {
+        c.conn feed [pep_metadata alice@example.com [::sha1::sha1 -hex img]]
+        c avatar Forget alice@example.com
+        c.conn clear
+        c avatar visible -jid alice@example.com
+        probe_asks
+    } -result {}
+
+test avatar-probe-marked-before-the-roster {a JID shown before the roster said it is a contact is asked once the roster is in} \
+    {*}$avatar_ready_common \
+    -body {
+        c.conn clear
+        c avatar visible -jid dave@example.com
+        set before [probe_asks]
+        c roster StoreItem [j item -jid dave@example.com -subscription both]
+        c bus publish roster:<Changed> -action clear
+        list $before [probe_asks]
+    } -result {{} dave@example.com}
