@@ -2612,6 +2612,42 @@
         "identities": {"type": "list<dict>"}
       }
     },
+    "SharedAudience": {
+      "doc": "Since 1.3.0. Who reads an audience's shared items (`shared audience`).",
+      "kind": "object",
+      "open": true,
+      "fields": {
+        "audience": {"type": "string", "required": true, "doc": "`open`, `presence`, `roster` or `whitelist`."},
+        "groups": {"type": "list<string>", "doc": "For `roster`: the roster groups allowed."},
+        "members": {"type": "list<jid>", "doc": "For `whitelist`: the JIDs allowed."}
+      }
+    },
+    "SharedBlob": {
+      "doc": "Since 1.3.0. Bytes a shared item names (module `shared`), kept in its audience's data node under their SHA-256.",
+      "kind": "object",
+      "open": true,
+      "fields": {
+        "bytes": {"type": "int", "doc": "Their size."},
+        "cached": {"type": "bool", "doc": "The bytes are held here (`shared blob` returns them)."},
+        "hash": {"type": "string", "required": true, "doc": "Lower-case hex SHA-256 of the bytes."},
+        "type": {"type": "string", "doc": "`image/png`, `image/jpeg`, `image/webp`, `image/gif` or `application/octet-stream`."}
+      }
+    },
+    "SharedItem": {
+      "doc": "Since 1.3.0. One item a JID shares (module `shared`, docs/protocol/sync-0.md section 5): a host's value under a key, readable by the audience it was published to.",
+      "kind": "object",
+      "open": true,
+      "fields": {
+        "audience": {"type": "string", "doc": "`open`, `presence`, `roster` or `whitelist`."},
+        "blobs": {"type": "list<SharedBlob>", "doc": "The bytes it names."},
+        "exists": {"type": "bool", "required": true, "doc": "False when the JID shares nothing under the key (or nothing is known yet)."},
+        "jid": {"type": "jid", "required": true, "doc": "Whose item it is: a contact, or our own account."},
+        "key": {"type": "string", "required": true, "doc": "The key."},
+        "ts": {"type": "timestamp_us", "doc": "When it was published, by its publisher's clock."},
+        "type": {"type": "string", "doc": "The value's media type, `application/json` by default."},
+        "value": {"type": "string", "doc": "The value as its publisher wrote it."}
+      }
+    },
     "SharedPin": {
       "doc": "Since 1.2.3. One message pinned for everyone in a chat (chats pin_shared / shared_pins), not the account's own pins (PinnedMessage): set by a message to the chat carrying https://ns.another.im/pin/0 (docs/protocol/pin-0.md), which everyone in it with a client that reads it sees. In a 1:1 chat either party pins while their subscription is mutual, in a room a moderator, admin or owner.",
       "kind": "object",
@@ -2776,6 +2812,44 @@
         "marker": {"type": "bool", "required": true},
         "styles": {"type": "list<string>", "required": true},
         "text": {"type": "string", "required": true}
+      }
+    },
+    "SyncEntry": {
+      "doc": "Since 1.3.0. One entry of the account's sync store (module `sync`, docs/protocol/sync-0.md): a host's value, sealed to the account's own devices, merged per key by the newest (ts, dev).",
+      "kind": "object",
+      "open": true,
+      "fields": {
+        "deleted": {"type": "bool", "doc": "The key was deleted (a tombstone, kept 90 days so the delete reaches every device)."},
+        "dev": {"type": "int", "doc": "The OMEMO device id of the device that wrote it; 0 for an absent key or one written before this device had an identity."},
+        "exists": {"type": "bool", "required": true, "doc": "False when the key was never written or is deleted."},
+        "key": {"type": "string", "required": true, "doc": "The key."},
+        "ns": {"type": "string", "required": true, "doc": "The entry's namespace."},
+        "ts": {"type": "timestamp_us", "doc": "When it was written, on the store's hybrid clock (microseconds); 0 for an absent key."},
+        "value": {"type": "string", "doc": "The value as the host wrote it; empty for a deleted or absent key."}
+      }
+    },
+    "SyncPage": {
+      "doc": "Since 1.3.0. A page of `sync list`, in key order.",
+      "kind": "object",
+      "open": true,
+      "fields": {
+        "entries": {"type": "list<SyncEntry>", "required": true, "doc": "The page's entries."},
+        "last": {"type": "string", "doc": "The last key of this page, for the next `-after`; empty for an empty page."},
+        "more": {"type": "bool", "required": true, "doc": "More entries follow: ask again with `-after` the last key."}
+      }
+    },
+    "SyncStatus": {
+      "doc": "Since 1.3.0. The state of an account's sync store (`sync status`).",
+      "kind": "object",
+      "open": true,
+      "fields": {
+        "bytes": {"type": "int", "required": true, "doc": "Bytes of keys and values held."},
+        "entries": {"type": "int", "required": true, "doc": "Entries held, tombstones included."},
+        "max_bytes": {"type": "int", "doc": "The account's limit of bytes (1 MiB)."},
+        "max_entries": {"type": "int", "doc": "The account's limit of entries (4096)."},
+        "migrated": {"type": "bool", "doc": "The one-time move of the older feature nodes is done for this account (docs/protocol/sync-0.md section 7)."},
+        "pending": {"type": "int", "doc": "Buckets changed here and not yet on the server."},
+        "state": {"type": "string", "required": true, "doc": "`local`: no OMEMO identity or no private PEP, entries stay on this device; `offline`: not connected; `reading`: the first read of this session is under way; `ready`: in step with the server."}
       }
     },
     "Tag": {
@@ -12884,6 +12958,162 @@
         }
       }
     },
+    "shared": {
+      "doc": "Items shared with contacts (https://ns.another.im/shared/0, docs/protocol/sync-0.md section 5): a host's value under a key -- a profile style, a cover -- in a PEP node per audience (open, presence, roster groups, whitelist), the bytes it names beside it under their SHA-256, as XEP-0084 keeps an avatar. libtacky never reads a value.",
+      "scope": "account",
+      "tcl": ["tacky/xmpp/modules/shared.tcl"],
+      "methods": {
+        "audience": {
+          "kind": "request",
+          "doc": "Who an audience of ours is: the roster groups or the whitelist members, as set here.",
+          "since": "1.3.0",
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
+            "audience": {"type": "string", "required": true, "doc": "`roster` or `whitelist` (the others have no members)."}
+          },
+          "reply": "SharedAudience"
+        },
+        "blob": {
+          "kind": "request",
+          "doc": "The bytes held under a hash; empty when none are (a contact's are fetched while `visible`, then <Blob>).",
+          "since": "1.3.0",
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
+            "hash": {"type": "string", "required": true, "doc": "The SHA-256, from SharedItem.blobs."}
+          },
+          "reply": "base64"
+        },
+        "get": {
+          "kind": "request",
+          "doc": "A JID's shared item as held here (`exists` false when none is known).",
+          "since": "1.3.0",
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
+            "jid": {"type": "jid", "required": true, "doc": "The JID the call is about: a contact, or our own account."},
+            "key": {"type": "string", "required": true, "doc": "The key, `[a-z0-9][a-z0-9._-]{0,63}` ({TACKY SHARED BAD_KEY})."}
+          },
+          "reply": "SharedItem"
+        },
+        "invisible": {
+          "kind": "notify",
+          "doc": "The host no longer shows the JID.",
+          "since": "1.3.0",
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
+            "jid": {"type": "jid", "required": true, "doc": "The JID the call is about: a contact, or our own account."}
+          }
+        },
+        "list": {
+          "kind": "request",
+          "doc": "Every shared item of a JID held here.",
+          "since": "1.3.0",
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
+            "jid": {"type": "jid", "required": true, "doc": "The JID the call is about: a contact, or our own account."}
+          },
+          "reply": "list<SharedItem>"
+        },
+        "publish": {
+          "kind": "request",
+          "doc": "Publish (or replace) a shared item of ours: the value under the key in the audience's node, with its access model in publish-options. A key published to another audience than before is retracted from the old one after. Answers once the server has it; <Update> follows for our own JID. A server whose PEP lacks the audience's access model answers {TACKY SHARED UNSUPPORTED}.",
+          "since": "1.3.0",
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
+            "audience": {"type": "string", "doc": "`open` (anyone), `presence` (contacts subscribed to our presence, the default), `roster` (the roster groups `set_audience` chose) or `whitelist` (the JIDs `set_audience` chose)."},
+            "blobs": {"type": "list<string>", "doc": "The hashes of bytes `put_blob` published to the same audience that the value names, at most 4."},
+            "key": {"type": "string", "required": true, "doc": "The key, `[a-z0-9][a-z0-9._-]{0,63}` ({TACKY SHARED BAD_KEY})."},
+            "type": {"type": "string", "doc": "Its media type, `application/json` by default."},
+            "value": {"type": "string", "required": true, "doc": "The value the host defines, at most 16384 bytes ({TACKY SHARED BAD_VALUE})."}
+          },
+          "reply": "SharedItem"
+        },
+        "put_blob": {
+          "kind": "request",
+          "doc": "Publish bytes for a shared item to name, in an audience's data node under their SHA-256. At most 73728 bytes ({TACKY SHARED TOO_LARGE}). Answers once the server has them; publish the item naming the hash with `-blobs` afterwards (bytes no item names are retracted after its next publish).",
+          "since": "1.3.0",
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
+            "audience": {"type": "string", "doc": "`open` (anyone), `presence` (contacts subscribed to our presence, the default), `roster` (the roster groups `set_audience` chose) or `whitelist` (the JIDs `set_audience` chose)."},
+            "data": {"type": "base64", "required": true, "doc": "The bytes."},
+            "type": {"type": "string", "doc": "`image/png`, `image/jpeg`, `image/webp`, `image/gif` or `application/octet-stream` (the default); anything else is refused ({TACKY SHARED TYPE})."}
+          },
+          "reply": "SharedBlob"
+        },
+        "refresh": {
+          "kind": "request",
+          "doc": "Read a JID's shared nodes again (the ones the server lets us read); <Update> for what changed. Answers once read.",
+          "since": "1.3.0",
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
+            "jid": {"type": "jid", "required": true, "doc": "The JID the call is about: a contact, or our own account."}
+          },
+          "reply": "list<SharedItem>"
+        },
+        "retract": {
+          "kind": "request",
+          "doc": "Take a shared item of ours away, with the bytes only it named. Answers once the server did.",
+          "since": "1.3.0",
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
+            "key": {"type": "string", "required": true, "doc": "The key, `[a-z0-9][a-z0-9._-]{0,63}` ({TACKY SHARED BAD_KEY})."}
+          },
+          "reply": "string"
+        },
+        "set_audience": {
+          "kind": "request",
+          "doc": "Choose who reads the `roster` or `whitelist` audience: the node's roster groups (pubsub#roster_groups_allowed) or its member affiliations (XEP-0060 section 8.9). Answers once the server took it; {TACKY SHARED UNSUPPORTED} where its PEP lacks it.",
+          "since": "1.3.0",
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
+            "audience": {"type": "string", "required": true, "doc": "`roster` or `whitelist`."},
+            "groups": {"type": "list<string>", "doc": "For `roster`: the groups."},
+            "members": {"type": "list<jid>", "doc": "For `whitelist`: the JIDs."}
+          },
+          "reply": "SharedAudience"
+        },
+        "visible": {
+          "kind": "notify",
+          "doc": "The host shows this JID's shared items (a profile page): bytes its items name are fetched and <Blob> told. Our own are always fetched.",
+          "since": "1.3.0",
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
+            "jid": {"type": "jid", "required": true, "doc": "The JID the call is about: a contact, or our own account."}
+          }
+        }
+      },
+      "events": {
+        "Blob": {
+          "doc": "Bytes a shared item names are now held (`shared blob`).",
+          "since": "1.3.0",
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account the event is about."},
+            "hash": {"type": "string", "required": true, "doc": "Their SHA-256."},
+            "jid": {"type": "jid", "required": true, "doc": "Whose item names them."}
+          }
+        },
+        "Failed": {
+          "doc": "A publish or retraction of ours the server refused after it answered (the retraction from the old audience, the stale bytes).",
+          "since": "1.3.0",
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account the event is about."},
+            "condition": {"type": "string", "doc": "The error condition."},
+            "key": {"type": "string", "doc": "The item's key."},
+            "op": {"type": "string", "required": true, "doc": "What was refused."}
+          }
+        },
+        "Update": {
+          "doc": "A JID's shared item came, changed or went (deleted true).",
+          "since": "1.3.0",
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account the event is about."},
+            "deleted": {"type": "bool", "doc": "It was taken away."},
+            "item": {"type": "SharedItem", "doc": "The item as now held."},
+            "jid": {"type": "jid", "required": true, "doc": "Whose."},
+            "key": {"type": "string", "required": true, "doc": "The key."}
+          }
+        }
+      }
+    },
     "spaces": {
       "doc": "XEP-0503 Server-side Spaces, since 1.2.0 (reserved at 0.9.9-alpha6): named groups of rooms kept as pubsub nodes (pubsub#type urn:xmpp:spaces:0) on the account's server's pubsub service (pubsub.<domain>), as communities. A space's JID is SERVICE/NODE, the service's JID with the node as its resource; the methods take the node's xmpp: URI (xmpp:service?;node=NODE) too. Since 1.3.0 the account's spaces are kept up to date by their nodes' notifications, other services' spaces are browsed, and a room's claimed space is checked against the space's items (ChatEntry.space_verified). A refusal is the service's, in words; nothing is advertised.",
       "scope": "account",
@@ -13457,6 +13687,110 @@
             "done": {"type": "int", "required": true, "doc": "Pieces done so far."},
             "step": {"type": "string", "required": true, "doc": "`columns` (adding the columns a release added to the history, one full read of it each, since 1.3.0-rc2), then `indexes`."},
             "total": {"type": "int", "required": true, "doc": "Pieces in all."}
+          }
+        }
+      }
+    },
+    "sync": {
+      "doc": "The account's sync store (https://ns.another.im/sync/0, docs/protocol/sync-0.md): a host's key/value entries for the account's own devices -- drafts, pinned messages, workspaces, preferences -- sealed to them and signed by the writing device (sealed-1), merged per key (last writer wins on a hybrid clock, tombstones), read by pages. libtacky never reads a value. Without an OMEMO identity the store stays on this device.",
+      "scope": "account",
+      "tcl": ["tacky/xmpp/modules/sync.tcl", "tacky/xmpp/modules/syncmigrate.tcl"],
+      "methods": {
+        "delete": {
+          "kind": "request",
+          "doc": "Delete a key: a tombstone stamped as a write, which every device of the account takes and keeps 90 days. Deleting an absent key does nothing. <Changed> follows with deleted true.",
+          "since": "1.3.0",
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
+            "key": {"type": "string", "required": true, "doc": "The key: UTF-8, 1 to 1024 bytes, no control characters ({TACKY SYNC BAD_KEY})."},
+            "ns": {"type": "string", "required": true, "doc": "The entry's namespace: `shared` for the well-known keys every host of the user reads (docs/protocol/sync-0.md section 7.2), or the host's own name, `[a-z0-9][a-z0-9.-]{0,63}` (a reverse-DNS name is a good choice). `tacky` is libtacky's and refused (errorcode {TACKY SYNC BAD_NS})."}
+          },
+          "reply": "SyncEntry"
+        },
+        "get": {
+          "kind": "request",
+          "doc": "One key of the account's sync store, as held here; `exists` false when absent or deleted.",
+          "since": "1.3.0",
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
+            "key": {"type": "string", "required": true, "doc": "The key: UTF-8, 1 to 1024 bytes, no control characters ({TACKY SYNC BAD_KEY})."},
+            "ns": {"type": "string", "required": true, "doc": "The entry's namespace: `shared` for the well-known keys every host of the user reads (docs/protocol/sync-0.md section 7.2), or the host's own name, `[a-z0-9][a-z0-9.-]{0,63}` (a reverse-DNS name is a good choice). `tacky` is libtacky's and refused (errorcode {TACKY SYNC BAD_NS})."}
+          },
+          "reply": "SyncEntry"
+        },
+        "list": {
+          "kind": "request",
+          "doc": "A page of a namespace's entries, in key order (bytewise).",
+          "since": "1.3.0",
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
+            "after": {"type": "string", "doc": "Start after this key (the previous page's `last`)."},
+            "deleted": {"type": "bool", "doc": "Include tombstones (false by default)."},
+            "max": {"type": "int", "doc": "At most this many entries, 1 to 500 (100 by default)."},
+            "ns": {"type": "string", "required": true, "doc": "The entry's namespace: `shared` for the well-known keys every host of the user reads (docs/protocol/sync-0.md section 7.2), or the host's own name, `[a-z0-9][a-z0-9.-]{0,63}` (a reverse-DNS name is a good choice). `tacky` is libtacky's and refused (errorcode {TACKY SYNC BAD_NS})."},
+            "prefix": {"type": "string", "doc": "Only keys that start with it."}
+          },
+          "reply": "SyncPage"
+        },
+        "set": {
+          "kind": "request",
+          "doc": "Write a key of the account's sync store: kept here at once, stamped on the store's hybrid clock, and published sealed to the account's own devices half a second later (writes to one bucket in that time go as one). Refused with errorcode {TACKY SYNC BAD_NS|BAD_KEY|BAD_VALUE|FULL} without changing anything. <Changed> follows with remote false.",
+          "since": "1.3.0",
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
+            "key": {"type": "string", "required": true, "doc": "The key: UTF-8, 1 to 1024 bytes, no control characters ({TACKY SYNC BAD_KEY})."},
+            "ns": {"type": "string", "required": true, "doc": "The entry's namespace: `shared` for the well-known keys every host of the user reads (docs/protocol/sync-0.md section 7.2), or the host's own name, `[a-z0-9][a-z0-9.-]{0,63}` (a reverse-DNS name is a good choice). `tacky` is libtacky's and refused (errorcode {TACKY SYNC BAD_NS})."},
+            "value": {"type": "string", "required": true, "doc": "UTF-8 text the host defines (JSON, say), at most 16384 bytes, only characters XML 1.0 allows ({TACKY SYNC BAD_VALUE})."}
+          },
+          "reply": "SyncEntry"
+        },
+        "status": {
+          "kind": "request",
+          "doc": "The account's sync store: its state, size and limits.",
+          "since": "1.3.0",
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."}
+          },
+          "reply": "SyncStatus"
+        }
+      },
+      "events": {
+        "Changed": {
+          "doc": "A key changed: written or deleted here (remote false), or by another device of the account (remote true). Not told for a write that changes nothing.",
+          "since": "1.3.0",
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account the event is about."},
+            "deleted": {"type": "bool", "doc": "The key was deleted."},
+            "key": {"type": "string", "required": true, "doc": "The key."},
+            "ns": {"type": "string", "required": true, "doc": "The namespace."},
+            "remote": {"type": "bool", "doc": "Another device wrote it."},
+            "ts": {"type": "timestamp_us", "doc": "Its stamp."},
+            "value": {"type": "string", "doc": "The new value; empty when deleted."}
+          }
+        },
+        "Failed": {
+          "doc": "The store could not be published: `reason` is `no_pep` (the server keeps nothing private), `full` (a merge from another device would pass a limit: the newest entries kept) or the error condition of a refused publish. The entries stay here and go up again at the next change or connect.",
+          "since": "1.3.0",
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account the event is about."},
+            "reason": {"type": "string", "required": true, "doc": "Why."}
+          }
+        },
+        "Migrated": {
+          "doc": "The one-time move of the older feature nodes into the store and shared items is done (docs/protocol/sync-0.md section 7): the entries are written and read back, and the old nodes deleted. Told once per account on the device that did it.",
+          "since": "1.3.0",
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account the event is about."},
+            "deleted": {"type": "list<string>", "doc": "The old nodes deleted."},
+            "left": {"type": "list<string>", "doc": "Old nodes left for another device: they hold items this one could not open."},
+            "moved": {"type": "int", "doc": "Entries and shared items written."}
+          }
+        },
+        "Synced": {
+          "doc": "This session's first read of the store is done (or the stream resumed): what `get` and `list` answer is in step with the server.",
+          "since": "1.3.0",
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account the event is about."}
           }
         }
       }
