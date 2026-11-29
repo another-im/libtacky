@@ -1,0 +1,362 @@
+# Tests for the account's sync store (sync.tcl, docs/protocol/sync-0.md):
+# entries kept here and published sealed to the account's own devices, one
+# bucket item per hash bucket and a head naming them; a connect reading the
+# head and only the buckets that changed; another device's bucket merged per
+# key by the newer (ts, dev), tombstones included, and a bucket this device
+# holds more of published back; the limits and the namespaces refused before
+# anything changes; paging; a replay and a stranger's item changing nothing.
+# protocols: omemo
+package require tcltest
+namespace import ::tcltest::*
+package require tacky::testhelpers
+package require tacky::draftsharness
+
+set acc user@example.com
+set NS_SYNC https://ns.another.im/sync/0
+
+set sync_env [tacky_env -mock conn -account $acc -extra-setup {
+    set ::sync_events {}
+    set ::sync_savedPublish $::tacky_sync::PUBLISH_MS
+    set ::sync_savedJitter $::tacky_sync::MERGE_JITTER_MS
+    set ::tacky_sync::PUBLISH_MS 0
+    set ::tacky_sync::MERGE_JITTER_MS {0 0}
+    set ::sync_savedReseal $::xmpp::client::pte_seal::RESEAL_JITTER_MS
+    set ::xmpp::client::pte_seal::RESEAL_JITTER_MS {0 0}
+    tacky listen sync <Changed> {apply {{ev} {
+        lappend ::sync_events [list [dict get $ev -ns] [dict get $ev -key] [dict get $ev -value] \
+            [dict get $ev -deleted] [dict get $ev -remote]]
+    }}}
+} -extra-cleanup {
+    set ::tacky_sync::PUBLISH_MS $::sync_savedPublish
+    set ::tacky_sync::MERGE_JITTER_MS $::sync_savedJitter
+    set ::xmpp::client::pte_seal::RESEAL_JITTER_MS $::sync_savedReseal
+    ::drafts_h::cleanup
+    unset -nocomplain ::sync_events ::sync_savedPublish ::sync_savedJitter
+}]
+
+proc sync_up {} { ::drafts_h::up $::_client $::acc laptop }
+proc sync_settle {} {
+    for {set i 0} {$i < 6} {incr i} {
+        after 5
+        update
+        ::drafts_h::settle $::acc
+    }
+}
+
+proc sync_bid {ns key} { ::tacky_sync::BidOf $ns $key }
+
+# The plaintext of item $id of the store as device $o opens it, "" for none.
+proc sync_open {id o} {
+    set item [::drafts_srv item $::acc $::NS_SYNC $id]
+    if {$item eq ""} { return "" }
+    ::xmpp::client::pte_seal::open [list $::NS_SYNC $id] [::drafts_h::stamp $item] \
+        [::drafts_h::inner $item] [dict get $o dev] [dict get $o priv]
+}
+
+# {ns key value del} of every entry of a bucket's plaintext.
+proc sync_entries {xml} {
+    if {$xml eq ""} { return {} }
+    set n [::tacky::core::xml::parse $xml]
+    lmap e [xsearch $n e] {
+        list [xsearch $e -get @space] [xsearch $e -get @k] [xsearch $e -get body] \
+            [expr {[xsearch $e -get @del] eq "1"}]
+    }
+}
+
+# A bucket of $entries {ns key value ts dev del} as device $o seals it.
+proc sync_bucket_xml {bid entries {gc 0}} {
+    set attrs [list -id $bid]
+    if {$gc} { lappend attrs -gc $gc }
+    ::tacky::core::xml::write [j bucket -ns $::NS_SYNC {*}$attrs {
+        foreach e $entries {
+            lassign $e ns key value ts dev del
+            if {$del} {
+                j e -space $ns -k $key -ts $ts -dev $dev -del 1
+            } else {
+                j e -space $ns -k $key -ts $ts -dev $dev -body $value
+            }
+        }
+    }]
+}
+proc sync_from_other {o id ts xml} {
+    ::drafts_h::pteFromOther $::_client $o $::NS_SYNC $id $ts $xml
+}
+proc sync_head_xml {lines} {
+    ::tacky::core::xml::write [j head -ns $::NS_SYNC -buckets 64 {
+        foreach l $lines {
+            lassign $l bid ts dev sha size
+            j b -id $bid -ts $ts -dev $dev -sha $sha -size $size
+        }
+    }]
+}
+proc sync_sha {xml} { ::tacky_sync::Sha $xml }
+proc sync_event {id payload} { ::drafts_h::event $::_client $::acc $::NS_SYNC $id $payload }
+
+proc sync_other {} {
+    set o [::drafts_h::other $::acc 777]
+    ::drafts_h::publishKey $::acc $o
+    return $o
+}
+
+proc sync_fetches {} {
+    set out {}
+    foreach st [$::_client conn get_written] {
+        if {[xsearch $st pubsub items -get @node] eq $::NS_SYNC} {
+            lappend out [lsort [xsearch $st pubsub items item -get @id]]
+        }
+    }
+    return $out
+}
+
+# -- writing -----------------------------------------------------------------
+
+test sync-set-is-published-sealed {a write is kept, told, and goes up sealed to this device and a trusted own device, in its bucket, then the head naming it; never in clear} \
+    {*}$sync_env -body {
+        set o [sync_other]
+        sync_up
+        $::_client conn clear
+        set r [$::_client sync set -ns shared -key draft/romeo@example.net -value {{"text":"See you at eight"}}]
+        sync_settle
+        set bid [sync_bid shared draft/romeo@example.net]
+        set clear 0
+        foreach st [$::_client conn get_written] {
+            if {[string first "See you" [::tacky::core::xml::write $st]] >= 0} { set clear 1 }
+        }
+        set head [::tacky::core::xml::parse [sync_open head $o]]
+        list [dict get $r exists] [sync_entries [sync_open $bid $o]] $clear \
+            [xsearch $head b -get @id] \
+            [expr {[xsearch $head b -get @sha] eq [sync_sha [sync_open $bid $o]]}] \
+            $::sync_events
+    } -match glob -result {1 {{shared draft/romeo@example.net {{"text":"See you at eight"}} 0}} 0 b* 1 {{shared draft/romeo@example.net {{"text":"See you at eight"}} 0 0}}}
+
+test sync-get-and-delete {get answers what was written; delete leaves a tombstone that is published and told} \
+    {*}$sync_env -body {
+        set o [sync_other]
+        sync_up
+        $::_client sync set -ns org.example.app -key theme -value dark
+        set g [dict get [$::_client sync get -ns org.example.app -key theme] value]
+        set d [$::_client sync delete -ns org.example.app -key theme]
+        sync_settle
+        set after [$::_client sync get -ns org.example.app -key theme]
+        list $g [dict get $d deleted] [dict get $after exists] \
+            [sync_entries [sync_open [sync_bid org.example.app theme] $o]] [lindex $::sync_events end]
+    } -result {dark 1 0 {{org.example.app theme {} 1}} {org.example.app theme {} 1 0}}
+
+test sync-same-value-writes-nothing {writing the value a key holds publishes nothing and tells nothing} \
+    {*}$sync_env -body {
+        sync_up
+        $::_client sync set -ns shared -key k -value v
+        sync_settle
+        set n [llength [::drafts_srv publishes]]
+        set ::sync_events {}
+        $::_client sync set -ns shared -key k -value v
+        sync_settle
+        list [expr {[llength [::drafts_srv publishes]] - $n}] $::sync_events
+    } -result {0 {}}
+
+test sync-refuses-bad-arguments {the reserved namespace, a malformed one, an empty or control-character key, a value too long or with a character XML cannot carry are refused, and nothing changes} \
+    {*}$sync_env -body {
+        sync_up
+        set out {}
+        foreach call [list {-ns tacky -key a -value b} {-ns Bad! -key a -value b} {-ns shared -key "" -value b} \
+                [list -ns shared -key "a\nb" -value b] [list -ns shared -key a -value [string repeat x 16385]] \
+                [list -ns shared -key a -value "x\x01y"]] {
+            catch {$::_client sync set {*}$call} m o
+            lappend out [lindex [dict get $o -errorcode] 2]
+        }
+        lappend out [dict get [$::_client sync status] entries]
+    } -result {BAD_NS BAD_NS BAD_KEY BAD_KEY BAD_VALUE BAD_VALUE 0}
+
+test sync-bucket-limit {a write that would take its bucket past 48 KiB is refused and the bucket stays as it was} \
+    {*}$sync_env -body {
+        sync_up
+        set bid [sync_bid shared a]
+        # Keys in one bucket.
+        set keys {}
+        for {set i 0} {[llength $keys] < 4} {incr i} {
+            if {[sync_bid shared k$i] eq $bid} { lappend keys k$i }
+        }
+        foreach k [lrange $keys 0 2] { $::_client sync set -ns shared -key $k -value [string repeat y 16000] }
+        set code [catch {$::_client sync set -ns shared -key [lindex $keys 3] -value [string repeat y 16000]} m o]
+        list $code [lindex [dict get $o -errorcode] 2] [dict get [$::_client sync get -ns shared -key [lindex $keys 3]] exists] \
+            [dict get [$::_client sync status] entries]
+    } -result {1 FULL 0 3}
+
+test sync-list-pages {list pages a namespace in key order, with a prefix, after a key, tombstones only when asked} \
+    {*}$sync_env -body {
+        sync_up
+        foreach k {draft/c draft/a pins/x draft/b} { $::_client sync set -ns shared -key $k -value v$k }
+        $::_client sync set -ns other.app -key draft/z -value z
+        $::_client sync delete -ns shared -key draft/b
+        set p1 [$::_client sync list -ns shared -prefix draft/ -max 1]
+        set p2 [$::_client sync list -ns shared -prefix draft/ -after [dict get $p1 last]]
+        set p3 [$::_client sync list -ns shared -prefix draft/ -deleted 1]
+        list [lmap e [dict get $p1 entries] {dict get $e key}] [dict get $p1 more] \
+            [lmap e [dict get $p2 entries] {dict get $e key}] [dict get $p2 more] \
+            [lmap e [dict get $p3 entries] {list [dict get $e key] [dict get $e deleted]}]
+    } -result {draft/a 1 draft/c 0 {{draft/a 0} {draft/b 1} {draft/c 0}}}
+
+test sync-writes-kept-across-restart {entries and their unsent state survive a reload of the module} \
+    {*}$sync_env -body {
+        $::_client sync set -ns shared -key k -value v
+        $::_client sync Load
+        list [dict get [$::_client sync get -ns shared -key k] value] [dict get [$::_client sync status] pending]
+    } -result {v 1}
+
+test sync-offline-write-goes-up-at-ready {a write made before the session is up goes up once the read settles} \
+    {*}$sync_env -body {
+        set o [sync_other]
+        $::_client sync set -ns shared -key early -value yes
+        sync_up
+        sync_settle
+        sync_entries [sync_open [sync_bid shared early] $o]
+    } -result {{shared early yes 0}}
+
+# -- reading -----------------------------------------------------------------
+
+test sync-connect-reads-head-then-changed-buckets {a connect asks for the head alone, then only the buckets whose digest differs from what this device read} \
+    {*}$sync_env -body {
+        set o [sync_other]
+        sync_up
+        set b1 [sync_bid shared one]
+        set x1 [sync_bucket_xml $b1 [list [list shared one 1 1000 777 0]]]
+        ::drafts_srv put $acc $NS_SYNC $b1 [sync_from_other $o $b1 1001 $x1]
+        ::drafts_srv put $acc $NS_SYNC head [sync_from_other $o head 1002 \
+            [sync_head_xml [list [list $b1 1001 777 [sync_sha $x1] 10]]]]
+        $::_client conn clear
+        $::_client conn fire_ready 0
+        sync_settle
+        set first [sync_fetches]
+        set v [dict get [$::_client sync get -ns shared -key one] value]
+        # Reconnect: the head unchanged, no bucket asked again.
+        $::_client conn clear
+        $::_client conn fire_ready 0
+        sync_settle
+        list $first $v [sync_fetches]
+    } -result [list [list head [sync_bid shared one]] 1 head]
+
+test sync-remote-bucket-merges-per-key {another device's bucket event takes its newer entries, keeps ours that are newer, and the merged bucket goes up again} \
+    {*}$sync_env -body {
+        set o [sync_other]
+        sync_up
+        set bid [sync_bid shared a]
+        set keys {}
+        for {set i 0} {[llength $keys] < 3} {incr i} {
+            if {[sync_bid shared k$i] eq $bid} { lappend keys k$i }
+        }
+        lassign $keys ka kb kc
+        $::_client sync set -ns shared -key $ka -value mine
+        $::_client sync set -ns shared -key $kb -value old
+        sync_settle
+        set ::sync_events {}
+        set now [tacky::clock microseconds]
+        set xml [sync_bucket_xml $bid [list [list shared $kb new [expr {$now + 10}] 777 0] \
+            [list shared $kc theirs [expr {$now + 11}] 777 0]]]
+        sync_event $bid [sync_from_other $o $bid [expr {$now + 12}] $xml]
+        sync_settle
+        list [lmap k [list $ka $kb $kc] {dict get [$::_client sync get -ns shared -key $k] value}] \
+            [lsort [lmap e [sync_entries [sync_open $bid $o]] {lindex $e 2}]] \
+            [lmap e $::sync_events {lindex $e 4}]
+    } -result {{mine new theirs} {mine new theirs} {1 1}}
+
+test sync-tie-goes-to-higher-device {two writes with one stamp: the higher device id wins on every device} \
+    {*}$sync_env -body {
+        set o [sync_other]
+        sync_up
+        set me [$::_client omemo device_id]
+        set bid [sync_bid shared t]
+        set ts [expr {[tacky::clock microseconds] + 1000000}]
+        $::_client sync put shared t mine $ts $me
+        set xml [sync_bucket_xml $bid [list [list shared t theirs $ts 777 0]]]
+        sync_event $bid [sync_from_other $o $bid [expr {$ts + 1}] $xml]
+        set want [expr {$me > 777 ? "mine" : "theirs"}]
+        expr {[dict get [$::_client sync get -ns shared -key t] value] eq $want}
+    } -result 1
+
+test sync-remote-delete-beats-older-write {a tombstone newer than the value here deletes it; an older one does not} \
+    {*}$sync_env -body {
+        set o [sync_other]
+        sync_up
+        $::_client sync set -ns shared -key gone -value x
+        $::_client sync set -ns shared -key stays -value y
+        set ts [dict get [$::_client sync get -ns shared -key stays] ts]
+        foreach {key t} [list gone [expr {[tacky::clock microseconds] + 50}] stays [expr {$ts - 5}]] {
+            set bid [sync_bid shared $key]
+            set xml [sync_bucket_xml $bid [list [list shared $key "" $t 777 1]]]
+            sync_event $bid [sync_from_other $o $bid [expr {$t + 1}] $xml]
+        }
+        list [dict get [$::_client sync get -ns shared -key gone] exists] \
+            [dict get [$::_client sync get -ns shared -key stays] value]
+    } -result {0 y}
+
+test sync-gc-horizon-drops-forgotten-entries {an entry here older than a bucket's gc and absent from it is dropped, unless it never went up} \
+    {*}$sync_env -body {
+        set o [sync_other]
+        sync_up
+        set bid [sync_bid shared a]
+        set keys {}
+        for {set i 0} {[llength $keys] < 2} {incr i} {
+            if {[sync_bid shared g$i] eq $bid} { lappend keys g$i }
+        }
+        lassign $keys published unsent
+        $::_client sync put shared $published old 1000
+        sync_settle
+        $::_client conn configure -bound-jid ""
+        $::_client sync OnDown
+        $::_client sync put shared $unsent old 1001
+        set now [tacky::clock microseconds]
+        set xml [sync_bucket_xml $bid [list [list shared other x $now 777 0]] 5000]
+        $::_client sync Merge $bid [::tacky_sync::ParseBucket $xml $bid]
+        list [dict get [$::_client sync get -ns shared -key $published] exists] \
+            [dict get [$::_client sync get -ns shared -key $unsent] value]
+    } -result {0 old}
+
+test sync-replay-changes-nothing {an older bucket served again (a replay of our own past) changes nothing here} \
+    {*}$sync_env -body {
+        set o [sync_other]
+        sync_up
+        set bid [sync_bid shared r]
+        set t0 [tacky::clock microseconds]
+        set old [sync_bucket_xml $bid [list [list shared r first $t0 777 0]]]
+        set item [sync_from_other $o $bid [expr {$t0 + 1}] $old]
+        sync_event $bid $item
+        $::_client sync set -ns shared -key r -value second
+        set ::sync_events {}
+        sync_event $bid $item
+        list [dict get [$::_client sync get -ns shared -key r] value] $::sync_events
+    } -result {second {}}
+
+test sync-refuses-foreign-and-unsealed-items {a bucket in clear, from another account, or signed by a device not ours changes nothing} \
+    {*}$sync_env -body {
+        set o [sync_other]
+        sync_up
+        set bid [sync_bid shared f]
+        set xml [sync_bucket_xml $bid [list [list shared f evil [expr {[tacky::clock microseconds] + 9}] 777 0]]]
+        sync_event $bid [::tacky::core::xml::parse $xml]
+        sync_event $bid [::drafts_h::pteFromOther $::_client $o $NS_SYNC $bid 5 $xml mallory@example.org]
+        set stranger [::drafts_h::other mallory@example.org 999]
+        sync_event $bid [::drafts_h::pteFromOther $::_client $stranger $NS_SYNC $bid 5 $xml $acc]
+        dict get [$::_client sync get -ns shared -key f] exists
+    } -result 0
+
+test sync-misfiled-entry-is-ignored {an entry inside a bucket its hash does not name is left out} \
+    {*}$sync_env -body {
+        set o [sync_other]
+        sync_up
+        set bid [sync_bid shared x]
+        set other [expr {$bid eq "b00" ? "b01" : "b00"}]
+        set xml [sync_bucket_xml $other [list [list shared x moved [expr {[tacky::clock microseconds] + 9}] 777 0]]]
+        sync_event $other [sync_from_other $o $other 5 $xml]
+        dict get [$::_client sync get -ns shared -key x] exists
+    } -result 0
+
+test sync-no-identity-stays-local {without an OMEMO identity the store keeps its entries and publishes nothing} \
+    {*}$sync_env -body {
+        $::_client sync set -ns shared -key k -value v
+        $::_client conn configure -bound-jid $acc/laptop
+        $::_client sync OnReady
+        update
+        list [dict get [$::_client sync status] state] [sync_fetches]
+    } -result {local {}}
+
+cleanupTests

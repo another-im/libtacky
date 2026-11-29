@@ -64,8 +64,8 @@ Every item is a sealed XEP-0477 item under `https://ns.another.im/sealed/1`
 
 ```xml
 <bucket xmlns='https://ns.another.im/sync/0' id='b1c' gc='1756600000000000'>
-  <e ns='shared' k='draft/romeo@example.net' ts='1764417787512077' dev='1288811541'>{"text":"See you at eight"}</e>
-  <e ns='org.example.app' k='theme' ts='1764417790000000' dev='402317001' del='1'/>
+  <e space='shared' k='draft/romeo@example.net' ts='1764417787512077' dev='1288811541'>{"text":"See you at eight"}</e>
+  <e space='org.example.app' k='theme' ts='1764417790000000' dev='402317001' del='1'/>
 </bucket>
 ```
 
@@ -75,7 +75,7 @@ Every item is a sealed XEP-0477 item under `https://ns.another.im/sealed/1`
 </head>
 ```
 
-- `<e/>` sorted by `ns`, then `k` (byte order); the text is the value.
+- `<e/>`: `space` the entry's `ns`, `k` its key; sorted by `space`, then `k` (byte order); the text is the value.
 - `gc`: entries (tombstones included) older than this stamp were dropped
   from the bucket (§4); absent: none.
 - `<b/>`: one per bucket item. `ts`/`dev`: the bucket's last write, `sha`:
@@ -115,11 +115,16 @@ newer one.
 - The head merges per bucket line the same way (higher `(ts, dev)`). A
   device whose knowledge of a bucket is newer than the node's head line
   publishes the head again after the same jitter.
-- Tombstones and entries are dropped from a bucket when older than 90 days
-  before the bucket's newest entry; the bucket's `gc` says up to where. A
-  local entry older than a bucket's `gc` and absent from it is dropped
-  here, never published back: a device away longer than 90 days does not
-  bring a deleted key back.
+- Tombstones are dropped from a bucket when older than 90 days before the
+  bucket's newest entry; the bucket's `gc` says up to where. A local entry
+  older than a bucket's `gc` and absent from it is dropped here, never
+  published back (a device away longer than 90 days does not bring a
+  deleted key back), unless it was written here and has not gone up yet.
+- A bucket or the head this device cannot open yet (sealed before it
+  joined, or signed by an own device whose identity is not in yet) is not
+  published over: the changes wait here until it opens (re-read when our
+  own devices change, or the copy another device seals again for us
+  arrives).
 - A replay of an older item changes nothing: each entry in it is older
   than or equal to what the device holds, or below `gc`.
 

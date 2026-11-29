@@ -318,7 +318,7 @@ tacky::type omemo_fake_server {
             set want [xsearch $items item -get @id]
             set out {}
             foreach it [dict get $Nodes [list $jid $node]] {
-                if {$want eq "" || [xsearch $it -get @id] eq $want} { lappend out $it }
+                if {$want eq "" || [xsearch $it -get @id] in $want} { lappend out $it }
             }
             return [j iq {*}$from -type result -id $id {
                 j pubsub -ns http://jabber.org/protocol/pubsub {
