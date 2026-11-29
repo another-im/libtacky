@@ -3,6 +3,14 @@
 ## Unreleased
 
 Removed (breaking)
+- The 1.3-only MUX Megolm channels (https://ns.another.im/mux-megolm/0)
+  are gone, megolm/0 replacing them: `mux megolm_invite`, `megolm_remove`
+  and `megolm_members`, the type MuxMegolmMember, ChatEntry `mux_megolm` and
+  `mux_channel`, MuxChannel and MuxChannelInfo `megolm`, `matrix_jid`,
+  `matrix_room` and `matrix_alias`; the device no longer advertises the
+  feature, a channel requiring it is listed and refused
+  feature-not-implemented, and the stored Matrix rooms of such channels
+  are dropped at the store's open.
 - `reply_to_ts` is gone from `message send`, `send_file`, `send_album` and
   `stickers send` (deprecated since 1.2.0): a call that gives it is refused,
   naming `reply_to_id`, which is the only way to name the message answered.

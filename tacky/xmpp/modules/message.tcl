@@ -3021,13 +3021,6 @@ tacky::type tacky_message {
                                 set inviteChat [$self InviteChat $msgNode]
                                 if {$inviteChat ne ""} {
                                     set iFrom [xsearch $msgNode -get @from]
-                                    # A MUX Megolm channel's room inviting us
-                                    # (mux.tcl, since 1.3.0-rc7): taken up live
-                                    # with no row, so none from the archive.
-                                    if {[$client has mux] && ![catch {$client mux MegolmInviter $iFrom} mg]
-                                            && $mg ne ""} {
-                                        continue
-                                    }
                                     if {![$client muc RoomKnownOrAdmitted $iFrom $msgNode]
                                             && ![$client muc ArchiveVetted $iFrom]} {
                                         if {!$replay && [$client muc ArchivedInvite $iFrom $msgNode $resultNode]} {

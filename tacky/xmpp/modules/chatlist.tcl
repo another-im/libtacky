@@ -320,19 +320,6 @@ tacky::type tacky_chatlist {
                 [$self Tally $tallies $chatJid] $pins $closed $dark $marks]
             dict set seen $chatJid 1
         }
-        # A MUX Megolm channel's Matrix room (mux.tcl, since 1.3.0-rc7): a
-        # row from the channel's listing on, before any message and with
-        # no bookmark.
-        if {[$client has mux] && ![catch {$client mux MegolmRooms} mms]} {
-            foreach m $mms {
-                set chatJid $m?join
-                if {[dict exists $seen $chatJid]} continue
-                lappend entries [$self MakeEntry $chatJid free {} \
-                    [$self Lookup $tails $chatJid] [$self Tally $tallies $chatJid] $pins $closed \
-                    [$self Lookup $darks $chatJid] $marks]
-                dict set seen $chatJid 1
-            }
-        }
         foreach room [$client muc SubscribedRooms] {
             set chatJid $room?join
             if {[dict exists $seen $chatJid]} continue
@@ -946,12 +933,11 @@ tacky::type tacky_chatlist {
             set base [$self RosterEntry $bare]
         }
         if {$base eq ""} {
-            # A Megolm channel's room or a MUC/Sub room is a row with no
-            # bookmark and no history, as `get` (List) lists it: without it
-            # here, any event on it (a presence, the bookmarks' sync) would
-            # say <Remove> for the row its maker had just been given.
-            if {$tail eq "" && $dark eq "" && !($isRoom && ([$client muc Subscribed $bare]
-                    || [$self IsMegolmRoom $bare]))} {
+            # A MUC/Sub room is a row with no bookmark and no history, as
+            # `get` (List) lists it: without it here, any event on it (a
+            # presence, the bookmarks' sync) would say <Remove> for the row
+            # its maker had just been given.
+            if {$tail eq "" && $dark eq "" && !($isRoom && [$client muc Subscribed $bare])} {
                 return ""
             }
             set source free
@@ -1011,19 +997,6 @@ tacky::type tacky_chatlist {
             # The heading its room lists it under, for
             # a workspace's category rules; "" for none or not known.
             dict set entry mux_category [dict getdef $m2 category ""]
-        }
-        # A MUX Megolm channel's Matrix room (mux MegolmOf, since
-        # 1.3.0-rc7): the row of M?join lives under its MUX room, naming
-        # the channel; its heading the channel's.
-        if {$isRoomEntry && ![dict exists $entry mux_room]
-                && ![catch {$client mux MegolmOf [regsub {\?join$} $chatJid {}]} mg] && $mg ne ""} {
-            dict set entry mux_room [dict get $mg room]
-            dict set entry mux_channel [dict get $mg channel]
-            dict set entry mux_megolm 1
-            dict set entry mux_kind text
-            set mc ""
-            catch {set mc [$client mux ChannelOf [dict get $mg channel]]}
-            dict set entry mux_category [expr {$mc eq "" ? "" : [dict getdef $mc category ""]}]
         }
         # A broadcast channel: the kind its https://ns.another.im/room/1 form names
         # (muc KindOf), kept across restarts.
@@ -1559,11 +1532,6 @@ tacky::type tacky_chatlist {
         if {[string first @ $bare] < 0} { return {0 0} }
         list [expr {![catch {$client otr capable $bare} c] && $c}] \
             [expr {![catch {$client mtproto DirectCapable $bare} c] && $c}]
-    }
-
-    # Whether $bare is a MUX Megolm channel's Matrix room (mux MegolmOf).
-    method IsMegolmRoom {bare} {
-        expr {[$client has mux] && ![catch {$client mux MegolmOf $bare} mg] && $mg ne ""}
     }
 
     method EmitIfChat {chatJid} {

@@ -1986,6 +1986,9 @@ proc ::tacky::core::storage::Migrate {db path {progress ""}} {
             # packages, replay marks): MLS is not in 1.3.0 (parked for 1.4),
             # and nothing reads it; dropped, so no key material lingers.
             $db eval {DELETE FROM module_state WHERE module = 'mls'}
+            # The 1.3 betas' Megolm channels (mux-megolm/0, gone in 1.3.0):
+            # their Matrix rooms and archive marks, read by nothing now.
+            $db eval {DELETE FROM module_state WHERE module = 'mux_megolm'}
             # The payment module's held invoices (XEP-0518, parked for 1.4
             # too): nothing reads them in 1.3.0.
             $db eval {DELETE FROM module_state WHERE module = 'payment'}

@@ -1977,21 +1977,10 @@ tacky::type tacky_muc {
         }
 
         # A MUX channel with requirements (mux-0 7.1) has no XEP-0045
-        # face: never joined as a room. Only a Megolm one is joined (by its
-        # Matrix room); any other (an MLS channel of a 1.3 beta: MLS is not
-        # in 1.3) is refused as not implemented.
+        # face: never joined as a room (an MLS or Megolm channel of a 1.3
+        # beta: neither is in 1.3); refused as not implemented.
         if {[$client has mux] && ![catch {$client mux NoMucFace $opts(-jid)} nf] && $nf} {
             set missing [$client mux Missing $opts(-jid)]
-            # A Megolm channel this client can use (since 1.3.0-rc7): its
-            # Matrix room is joined, as its room's listing joins it.
-            if {![llength $missing] && ![catch {$client mux IsMegolm $opts(-jid)} mm] && $mm} {
-                set m [$client mux MegolmJidOf $opts(-jid)]
-                jlog inform "muc join: $opts(-jid) is a Megolm channel: its Matrix room $m is joined"
-                if {[catch {$client mux MegolmJoinChannel $opts(-jid)} err]} {
-                    jlog warn "muc join: $opts(-jid): its Matrix room was not joined: $err"
-                }
-                return
-            }
             jlog inform "muc join: $opts(-jid) is a MUX channel with requirements; not joined as a room"
             if {$opts(-onerror) ne ""} {
                 {*}$opts(-onerror) [join [list no_muc_face {*}$missing] \n]
@@ -3511,10 +3500,9 @@ tacky::type tacky_muc {
     }
 
     # The room R of channel C joined natively for an invitation to C: the
-    # room bookmarked, then C as its room's list says it is: a Megolm one
-    # by its Matrix room, one with other requirements (an MLS channel of a
-    # 1.3 beta) not at all, any other as a room (its bookmark with
-    # autojoin).
+    # room bookmarked, then C as its room's list says it is: one with
+    # requirements (an MLS or Megolm channel of a 1.3 beta) not at all, any
+    # other as a room (its bookmark with autojoin).
     method AcceptedRoomOf {c r joined} {
         catch {$client bookmarks item -jid $r -autojoin 1 -password ""}
         if {[catch {$client mux channels -room $r \
@@ -3525,14 +3513,7 @@ tacky::type tacky_muc {
     }
 
     method AcceptedChannelListed {c items} {
-        # A Megolm channel (since 1.3.0-rc7): its Matrix room, which the
-        # room's listing joined already (mux MegolmListed).
-        if {![catch {$client mux IsMegolm $c} mm] && $mm} {
-            catch {$client mux MegolmJoinChannel $c}
-            return
-        }
-        # A channel with no XEP-0045 face and no Megolm: nothing here can
-        # join it.
+        # A channel with no XEP-0045 face: nothing here can join it.
         if {![catch {$client mux NoMucFace $c} nf] && $nf} {
             jlog inform "muc: the invite to $c: a channel with requirements this client lacks; not joined"
             return
@@ -5753,13 +5734,6 @@ tacky::type tacky_muc {
             if {$fromRoom && [llength $inviteNodes] > 0} {
                 # The sent carbon of an invitation of ours.
                 if {[$self IsOwn $from]} { return 1 }
-                # A MUX Megolm channel's room inviting us (its room's
-                # mirror, since 1.3.0-rc7): joined at once, no request,
-                # when a MUX room we are in lists it (mux TakeMegolmInvite).
-                if {$type_ ne "error" && [$client has mux]
-                        && ![catch {$client mux TakeMegolmInvite $from} took] && $took} {
-                    return 1
-                }
                 # Only the room vouches: the inner @from is the room's word
                 # when the room sent it, and anyone's when anyone did, so a
                 # contact named there proves nothing by itself.
