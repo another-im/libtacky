@@ -219,7 +219,11 @@ tacky::type tacky_syncmigrate {
         }
         dict set Run pending [llength $want]
         if {![llength $want]} {
+            # Nothing it names is an old node of ours: nothing to try again.
             set Run ""
+            if {$mode eq "retry"} {
+                catch {$client sync put tacky migrate-left "" [tacky::clock microseconds] [$client sync Dev] 1}
+            }
             return
         }
         foreach node $want { $self Fetch $serial $node }
@@ -378,8 +382,8 @@ tacky::type tacky_syncmigrate {
         return $out
     }
 
-    # A whole list at $ts taken (list $k): {1 floor} when newer than the
-    # one already taken.
+    # 1 when a whole list $k (pins, styles, publish) at $ts is newer than
+    # the one a move already took.
     method Newer {k ts} {
         expr {$ts > 0 && $ts > [dict getdef [$self Lists] $k 0]}
     }

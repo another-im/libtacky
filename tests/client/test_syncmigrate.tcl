@@ -481,4 +481,14 @@ test syncmigrate-waits-through-the-stores-grace {a bucket of the store not reada
         list [dict get [$::_client sync status] migrated] [llength $::sm_migrated]
     } -result {1 1}
 
+test syncmigrate-a-left-list-naming-no-old-node-is-cleared {tacky/migrate-left naming nothing the move knows is cleared at the next session rather than looked at in every one} \
+    {*}$sm_env -body {
+        sm_up
+        $::_client sync put tacky migrated {{"v":1}} [tacky::clock microseconds] 777
+        $::_client setting set -key draft:x@example.net -value ""
+        $::_client sync put tacky migrate-left {["urn:example:nothing"]} [expr {[tacky::clock microseconds] + 1}] 777
+        sm_reconnect
+        dict get [$::_client sync raw tacky migrate-left] del
+    } -result 1
+
 cleanupTests
