@@ -174,6 +174,31 @@ namespace eval ::test::groupcall_video {
         unset ::test::groupcall_video::_set
     }
 
+    # The room's messages on $acc's wire since setup (its console ring),
+    # for a call invite that never became a row: did it come at all?
+    proc roomWire {acc} {
+        variable ROOM
+        set out {}
+        catch {
+            foreach e [[tacky client $acc] conn console 1] {
+                set x [dict get $e xml]
+                if {![string match {<message*} [string trimleft $x]]
+                        || [string first [jid node $ROOM] $x] < 0} continue
+                lappend out "[dict get $e dir] [string range $x 0 600]"
+            }
+            [tacky client $acc] conn console 0
+        }
+        join $out \n
+    }
+
+    # A call invite row of $acc's, else the error says what the wire had.
+    proc awaitInviteRow {acc} {
+        variable ROMEO
+        if {[catch {waitUntil {[llength [callRows $acc]] > 0}} err]} {
+            error "$err\n$acc's wire:\n[roomWire $acc]\nromeo's wire:\n[roomWire $ROMEO]"
+        }
+    }
+
     proc callRows {acc} {
         variable ROOM
         set out {}
@@ -197,7 +222,7 @@ namespace eval ::test::groupcall_video {
         set call [dict get [lindex [events $ROMEO <Started>] 0] -jid]
         waitUntil {[has $ROMEO <Joined>]}
         foreach acc $order {
-            waitUntil {[llength [callRows $acc]] > 0}
+            awaitInviteRow $acc
             tacky groupcall join -acc $acc -chat $ROOM?join \
                 -message_id [row_id $acc $ROOM?join [lindex [callRows $acc] end 0]] -video [expr {$acc ni $audioOnly}]
             waitUntil {[has $acc <Joined>]}
@@ -231,6 +256,8 @@ namespace eval ::test::groupcall_video {
         wait_events [lmap {acc pass} $PASS {
             list conn <State> -acc $acc -state connected
         }]
+        # Every account's wire kept for a failure's report (roomWire).
+        foreach {acc pass} $PASS { catch {[tacky client $acc] conn console_backlog 3000} }
         foreach {acc pass} $PASS {
             foreach ev {<Joined> <PeerJoined> <PeerLeft> <Left> <Warning>
                         <Started> <StartFailed> <VideoPreview> <ScreenShare>} {

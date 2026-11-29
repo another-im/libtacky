@@ -339,6 +339,8 @@ namespace eval ::test::groupcall_int {
         wait_events [lmap {acc pass} $PASS {
             list conn <State> -acc $acc -state connected
         }]
+        # Every account's wire kept for a failure's report (roomWire).
+        foreach {acc pass} $PASS { catch {[tacky client $acc] conn console_backlog 3000} }
         foreach {acc pass} $PASS {
             foreach ev {<Changed> <Joined> <PeerJoined> <PeerLeft> <Left>
                         <Warning> <Invited> <Started> <StartFailed>} {
@@ -821,6 +823,31 @@ namespace eval ::test::groupcall_int {
     # == Call invites as messages ==============================================
 
     # The call rows $acc holds in the room's chat, as {timestamp content}.
+    # The room's messages on $acc's wire since setup (its console ring),
+    # for a call invite that never became a row: did it come at all?
+    proc roomWire {acc} {
+        variable ROOM
+        set out {}
+        catch {
+            foreach e [[tacky client $acc] conn console 1] {
+                set x [dict get $e xml]
+                if {![string match {<message*} [string trimleft $x]]
+                        || [string first [jid node $ROOM] $x] < 0} continue
+                lappend out "[dict get $e dir] [string range $x 0 600]"
+            }
+            [tacky client $acc] conn console 0
+        }
+        join $out \n
+    }
+
+    # A call invite row of $acc's, else the error says what the wire had.
+    proc awaitInviteRow {acc} {
+        variable ROMEO
+        if {[catch {waitUntil {[llength [callRows $acc]] > 0}} err]} {
+            error "$err\n$acc's wire:\n[roomWire $acc]\nromeo's wire:\n[roomWire $ROMEO]"
+        }
+    }
+
     proc callRows {acc} {
         variable ROOM
         set out {}
@@ -890,7 +917,7 @@ namespace eval ::test::groupcall_int {
 
     # $acc answers the newest call invite it holds in the chat.
     proc answerInvite {acc} {
-        waitUntil {[llength [callRows $acc]] > 0}
+        awaitInviteRow $acc
         set ts [lindex [callRows $acc] end 0]
         tacky groupcall join -acc $acc -chat $::test::groupcall_int::ROOM?join -message_id [row_id $acc $::test::groupcall_int::ROOM?join $ts]
     }

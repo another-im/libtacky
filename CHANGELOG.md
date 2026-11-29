@@ -3,6 +3,11 @@
 ## Unreleased
 
 Host-visible
+- A session-accept naming our own JID its responder (Movim 0.35 puts
+  the initiator there) is taken as one naming nobody instead of failing
+  the call ("session-accept names another responder"): every Muji leg we
+  dialled to a Movim participant failed that way, so we could never join
+  a Movim call. A responder naming anyone else still fails the call.
 - `groupcall set_screen_share` works on a Muji call: every leg's video
   sends the screen where the backend captures one in this process (webrtc's
   one portal screen feeds every leg; an audio leg gets a video content) and
@@ -386,9 +391,12 @@ Tests
   inside an OMEMO 2 envelope from a one-to-one chat, read off each sender's
   wire; ejabberd 26.09, Prosody 13, MongooseIM, Openfire. Two screen-share
   cases in test_groupcall_video (webrtc's synthetic screen).
-- tests/interop/dino: live Muji calls with Dino 0.5 on this machine (Dino
-  headless in a container beside the ejabberd rig, the rig suite
-  test_interop_dino.tcl on our side, sound checked both ways).
+- tests/interop/dino and tests/interop/movim: live Muji calls with Dino
+  0.5 (headless in a container) and Movim 0.35 (its daemon and pages in a
+  container, Chromium driven by Playwright) beside the ejabberd rig, the
+  rig suites test_interop_dino.tcl and test_interop_movim.tcl on our side,
+  sound checked both ways: Dino answers our call, three-way, Dino starts
+  in a private room; Movim starts in a group chat and we join, three-way.
 
 ## 1.3.0-rc7 — 2026-11-28
 
