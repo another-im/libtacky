@@ -1,15 +1,20 @@
-# Matrix end-to-end encryption (https://ns.another.im/matrix-e2e/0, docs/protocol/
-# matrix-e2e-0.md) against a real server: a gateway in the test itself
-# serves on the rig's component listener as component.example.local
-# (helpers.tcl: server_component), identity gateway/matrix, and stands in
-# for a Matrix homeserver and its user @bob:matrix.org at once: it keeps the
-# device keys and one-time keys romeo's device uploads, answers queries and
-# claims, and bob's device is real crypto (tacky::olm with the protocol
-# package, the code a device runs): he reads the room key romeo's device
-# shares by Olm, decrypts the Megolm event, shares his own session back to
-# romeo's device through the gateway's to-device queue and answers every
-# text with "echo: " and the text. Everything crosses the server: iqs
-# between the device's full JID and the gateway, room events as messages.
+# Matrix end-to-end encryption through a gateway that only translates
+# (https://ns.another.im/megolm/0, docs/protocol/megolm-0.md §10) against a
+# real server: a gateway in the test itself serves on the rig's component
+# listener (helpers.tcl: server_component), identity gateway/matrix, and
+# stands in for a Matrix homeserver and its user @bob:matrix.org at once.
+# Romeo's device publishes its keys in its own PEP (the real server's),
+# which the gateway reads as a homeserver's /keys/query would; bob's keys
+# are the items of the node at bob%matrix.org@<gateway>, and his one-time
+# key the answer to a <claim/> there. Bob's device is real crypto
+# (tacky::olm with the protocol package, the code a device runs): he reads
+# the room key romeo's device sends him by Olm in a <to-device/> message,
+# decrypts the Megolm event, sends his own session back the same way (to
+# romeo's bare JID, opened under romeo's fallback key, §4.3) and answers
+# every text with "echo: " and the text. Everything crosses the server:
+# to-device and room events as messages, the gateway's room iqs.
+# (Until 2026-11-29 this gateway spoke matrix-e2e/0: device registration,
+# key upload and the to-device queue by iq; megolm/0 has none of them.)
 # Since 1.3.0 also a forward (text and file), a location, a sticker and a
 # caption both ways, and a reaction known by its carbon's XMPP id getting
 # its event id from the gateway's <sent/> or <event-id/>; the device's own
@@ -31,7 +36,7 @@ package require tacky::mockmedia
 
 namespace eval ::test::mx_int {
 
-    variable NS https://ns.another.im/matrix-e2e/0
+    variable NS https://ns.another.im/megolm/0
     variable HOST "example.local"
     variable TIMEOUT 15000
     variable ROMEO "romeo@example.local"
@@ -60,7 +65,7 @@ namespace eval ::test::mx_int {
         variable G
         variable Bob
         catch {::tacky::olm account free [dict get $Bob acc]}
-        set G [dict create devices {} otks {} device "" full "" room "" encrypted 0 seq 0 \
+        set G [dict create device "" keys "" fallback "" full "" room "" encrypted 0 seq 0 \
             texts {} sent {} evseq 0 media {} blobs {} mxcs {} calls {} plain 0 reads {} redacts {}]
         set ::test::mx_int::Fetched {}
         set acc [::tacky::olm account new]
@@ -71,10 +76,66 @@ namespace eval ::test::mx_int {
             otks [lmap k [M jkeys $otks] { M jget $otks $k }] olm "" in {} out "" key0 ""]
     }
 
-    # The device's keys as the gateway holds them.
+    # Romeo's device as the gateway reads it from his PEP node (§2, as a
+    # homeserver's /keys/query is answered): the item of the device his
+    # client runs now (earlier suites' devices of romeo stay in the node).
+    proc readRomeo {} {
+        variable G
+        variable C
+        variable NS
+        variable ROMEO
+        set dev [dict getdef [[tacky client $ROMEO] matrix own_keys] device_id ""]
+        if {$dev eq ""} { return 0 }
+        set ::test::mx_int::_items ""
+        tacky::xmpp::component request $C [j iq -type get -to $ROMEO {
+            j pubsub -ns http://jabber.org/protocol/pubsub { j items -node $NS }
+        }] -command [list apply {{r} { set ::test::mx_int::_items $r }}]
+        set end [expr {[clock milliseconds] + 10000}]
+        while {$::test::mx_int::_items eq "" && [clock milliseconds] < $end} {
+            set tid [after 50 [list set [namespace current]::tick 0]]
+            vwait [namespace current]::tick
+            after cancel $tid
+        }
+        set r $::test::mx_int::_items
+        if {$r eq "" || ![dict get $r ok]} { return 0 }
+        foreach ps [xsearch [dict get $r node] pubsub] {
+            foreach its [xsearch $ps items] {
+                foreach it [xsearch $its item] {
+                    if {[attr $it id] ne $dev} continue
+                    set d [child $it]
+                    foreach c [dict get $d children] {
+                        switch -- [dict get $c tag] {
+                            keys { dict set G keys [M jparse [dict get $c body]] }
+                            fallback { dict set G fallback [M jparse [dict get $c body]] }
+                        }
+                    }
+                    dict set G device $dev
+                    return 1
+                }
+            }
+        }
+        return 0
+    }
     proc deviceKeys {} {
         variable G
-        dict get $G devices [dict get $G device]
+        if {[dict get $G keys] eq ""} { readRomeo }
+        dict get $G keys
+    }
+    # Bob's node at his JID on the gateway (§10): his one device.
+    proc bobNode {} {
+        variable NS
+        variable Bob
+        j pubsub -ns http://jabber.org/protocol/pubsub {
+            j items -node $NS {
+                j item -id BOBDEVICEX {
+                    j device -ns $NS -id BOBDEVICEX { j keys -body [M jtext [dict get $Bob keys]] }
+                }
+            }
+        }
+    }
+    proc onPubsub {h req} {
+        if {[attr $req to] ne [bobJid]} { tacky::xmpp::component fail item-not-found }
+        tacky::xmpp::component reply $h $req [bobNode]
     }
 
     proc onGet {h req} {
@@ -83,30 +144,17 @@ namespace eval ::test::mx_int {
         variable Bob
         set q [child $req]
         switch -- [dict get $q tag] {
-            keys-query {
-                tacky::xmpp::component reply $h $req [j keys-query -ns $NS {
-                    foreach u [lmap c [dict get $q children] { attr $c id }] {
-                        set dk [M jobj]
-                        if {$u eq $::test::mx_int::BOB} {
-                            set dk [M jput $dk BOBDEVICEX [dict get $Bob keys]]
-                        } elseif {$u eq $::test::mx_int::ME} {
-                            dict for {d t} [dict get $G devices] { set dk [M jput $dk $d $t] }
-                        }
-                        j user -id $u -stream_id 1 -fresh 1 -body [M jtext [M jobj device_keys $dk]]
-                    }
-                }]
-            }
-            keys-claim {
-                tacky::xmpp::component reply $h $req [j keys-claim -ns $NS {
+            claim {
+                # §4.1 at the gateway: bob's one-time keys, one per claim.
+                tacky::xmpp::component reply $h $req [j claim -ns $NS {
                     foreach k [dict get $q children] {
-                        if {[attr $k user] ne $::test::mx_int::BOB || ![llength [dict get $Bob otks]]} {
-                            j missing -user [attr $k user] -device [attr $k device]
+                        if {[attr $k device] ne "BOBDEVICEX" || ![llength [dict get $Bob otks]]} {
+                            j missing -device [attr $k device]
                             continue
                         }
                         set ko [lindex [dict get $Bob otks] 0]
                         dict set Bob otks [lrange [dict get $Bob otks] 1 end]
-                        j key -user $::test::mx_int::BOB -device BOBDEVICEX -algorithm signed_curve25519 \
-                            -id signed_curve25519:x -fallback 0 -body [M jtext $ko]
+                        j key -device BOBDEVICEX -id signed_curve25519:x -fallback 0 -body [M jtext $ko]
                     }
                 }]
             }
@@ -221,44 +269,6 @@ namespace eval ::test::mx_int {
         variable Bob
         set q [child $req]
         switch -- [dict get $q tag] {
-            device {
-                dict set G device [attr $q id]
-                dict set G full [attr $req from]
-                tacky::xmpp::component reply $h $req [j device -ns $NS -id [attr $q id] \
-                    -user $::test::mx_int::ME -stream_id 1]
-            }
-            keys-upload {
-                set dev [dict get $G device]
-                foreach c [dict get $q children] {
-                    set obj [M jparse [dict get $c body]]
-                    switch -- [dict get $c tag] {
-                        device-keys {
-                            if {[catch {M check_device_keys $obj $::test::mx_int::ME $dev}]} {
-                                tacky::xmpp::component fail not-acceptable -app [j bad-signature -ns $NS]
-                            }
-                            dict set G devices $dev $obj
-                        }
-                        one-time-keys {
-                            foreach k [M jkeys $obj] { dict lappend G otks [M jget $obj $k] }
-                        }
-                    }
-                }
-                tacky::xmpp::component reply $h $req [j keys-upload -ns $NS {
-                    j count -algorithm signed_curve25519 -body [llength [dict get $G otks]]
-                }]
-            }
-            signing-keys {
-                tacky::xmpp::component reply $h $req
-            }
-            to-device {
-                tacky::xmpp::component reply $h $req
-                foreach u [dict get $q children] {
-                    if {[attr $u id] ne $::test::mx_int::BOB} continue
-                    foreach d [dict get $u children] {
-                        bobToDevice [attr $q type] [M jparse [dict get $d body]]
-                    }
-                }
-            }
             encryption {
                 if {[dict get $G room] eq ""} { dict set G room "!dm[clock clicks]:matrix.org" }
                 tacky::xmpp::component reply $h $req [roomInfo]
@@ -266,10 +276,6 @@ namespace eval ::test::mx_int {
             redact {
                 dict lappend G redacts [attr $q event]
                 tacky::xmpp::component reply $h $req [j sent -ns $NS -event "\$red1"]
-            }
-            resume {
-                tacky::xmpp::component reply $h $req [j resume -ns $NS -device [dict get $G device] \
-                    -queued 0 -count [llength [dict get $G otks]]]
             }
             default { tacky::xmpp::component fail feature-not-implemented }
         }
@@ -299,6 +305,18 @@ namespace eval ::test::mx_int {
     proc onMessage {h node} {
         variable NS
         variable G
+        # Romeo's device's full JID, for the <sent/> to his devices.
+        if {[string match */* [attr $node from]]} { dict set G full [attr $node from] }
+        # A to-device message to bob (§3, §10): the content for his device.
+        foreach td [dict get $node children] {
+            if {[dict get $td tag] ne "to-device"} continue
+            foreach d [dict get $td children] {
+                if {[attr $d id] in {BOBDEVICEX *}} {
+                    after idle [list [namespace current]::bobToDevice [attr $td type] [M jparse [dict get $d body]]]
+                }
+            }
+            return
+        }
         set ev ""
         foreach c [dict get $node children] {
             if {[dict get $c tag] eq "event"} { set ev $c }
@@ -373,8 +391,9 @@ namespace eval ::test::mx_int {
             set dk [deviceKeys]
             set dev [M jval $dk device_id]
             set curve [M jval $dk keys curve25519:$dev]
-            set otk [M jval [lindex [dict get $G otks] 0] key]
-            dict set G otks [lrange [dict get $G otks] 1 end]
+            # Romeo's fallback key (§4.3): bob's server has no claim of his.
+            set fb [dict get $G fallback]
+            set otk [M jval $fb [lindex [M jkeys $fb] 0] key]
             set s [::tacky::olm session outbound [dict get $Bob acc] $curve $otk]
             set me [::tacky::olm account identity [dict get $Bob acc]]
             set plain [M olm_wrap $::test::mx_int::BOB [dict get $me ed25519] $::test::mx_int::ME \
@@ -383,10 +402,13 @@ namespace eval ::test::mx_int {
             set enc [::tacky::olm session encrypt $s [encoding convertto utf-8 $plain]]
             set olmc [M olm_event [dict get $me curve25519] $curve [dict get $enc type] [dict get $enc body]]
             dict incr G seq
-            tacky::xmpp::component request $C [j iq -type set -to [dict get $G full] {
-                j to-device -ns $NS -seq [dict get $G seq] -type m.room.encrypted \
-                    -sender $::test::mx_int::BOB -message_id m[dict get $G seq] -body [M jtext $olmc]
-            }] -command [list apply {{args} { lappend ::test::mx_int::IqAnswers $args }}]
+            tacky::xmpp::component send $C [j message -type chat -from [bobJid] -to $::test::mx_int::ROMEO \
+                    -id td[dict get $G seq] {
+                j to-device -ns $NS -type m.room.encrypted -txn t[dict get $G seq] {
+                    j device -id $dev -body [M jtext $olmc]
+                }
+                j store -ns urn:xmpp:hints
+            }]
         }
         set evid [bobEvent $type $content]
         if {$key ne ""} { dict set G bobEvents $key $evid }
@@ -470,6 +492,7 @@ namespace eval ::test::mx_int {
             tacky::xmpp::component disco $C entity [namespace current]::onUserDisco
             tacky::xmpp::component handle $C iq get $NS [namespace current]::onGet
             tacky::xmpp::component handle $C iq set $NS [namespace current]::onSet
+            tacky::xmpp::component handle $C iq get http://jabber.org/protocol/pubsub [namespace current]::onPubsub
             tacky::xmpp::component handle $C message [namespace current]::onMessage
             tacky::xmpp::component handle $C presence [namespace current]::onPresence
         }
@@ -531,8 +554,8 @@ namespace eval ::test::mx_int {
         # reconnect, the module walks the roster's transports.
         $acc matrix Disco [gw]
         if {[until { $acc matrix IsMatrix [bobJid] } 1] ne 1} { error "the gateway is not seen as Matrix" }
-        if {[until { expr {[dict get [$acc matrix own_keys] device_id] ne ""} } 1] ne 1} {
-            error "the device never registered"
+        if {[until { readRomeo } 1] ne 1} {
+            error "the device's item never reached its node"
         }
     }
 
@@ -559,9 +582,12 @@ namespace eval ::test::mx_int {
         httpDown
     }
 
+    # The rows of the case: earlier cases' events from the archive (no key
+    # here, a placeholder) are not.
     proc rows {acc chat} {
         lmap r [$acc message messagestore rows $chat] {
             if {[dict get $r kind] ne "message" || [dict get $r notice] ne ""} continue
+            if {[dict get $r unreadable] ne "" || [string match unreadable:* [dict get $r encryption]]} continue
             set r
         }
     }
@@ -581,22 +607,25 @@ namespace eval ::test::mx_int {
         -cleanup { ::test::mx_int::cleanup }
     }
 
-    test matrix-int-the-device-registers-and-uploads \
-        {romeo's device registers with the gateway on the rig and uploads its self-signed device keys and 50 one-time keys} \
+    test matrix-int-the-gateway-reads-the-device-from-pep \
+        {romeo's device registers nothing with the gateway: the gateway reads its self-signed keys and fallback key from romeo's PEP node (§2, §10), its id §1.2's sixteen letters, and romeo's device reads bob's devices from bob's node at the gateway} \
         {*}$common \
         -body {
             variable G
             variable ROMEO
             set acc [tacky client $ROMEO]
-            until { llength [dict get $G otks] } 50
             set dev [dict get $G device]
-            list [regexp {^[A-Z]{10}$} $dev] [string match romeo@example.local/* [dict get $G full]] \
+            set fb [dict get $G fallback]
+            $acc message send -chat [bobJid] -body "who is there"
+            until { llength [$acc matrix devices -mxid $::test::mx_int::BOB] } 1
+            list [regexp {^[A-Z2-7]{16}$} $dev] \
                 [dict exists [M check_device_keys [deviceKeys] $::test::mx_int::ME $dev] ed25519] \
-                [llength [dict get $G otks]] [expr {[dict get [$acc matrix own_keys] device_id] eq $dev}]
-        } -result {1 1 1 50 1}
+                [llength [M jkeys $fb]] [expr {[dict get [$acc matrix own_keys] device_id] eq $dev}] \
+                [lmap d [$acc matrix devices -mxid $::test::mx_int::BOB] { dict get $d device_id }]
+        } -result {1 1 1 1 BOBDEVICEX}
 
     test matrix-int-an-encrypted-dm-both-ways \
-        {romeo writes to bob: the DM is created encrypted, the room key reaches bob's device by Olm through the gateway, he reads the Megolm event and answers; his echo, keyed through the gateway's to-device queue, is a matrix row on romeo's device} \
+        {romeo writes to bob: the DM is created encrypted, the room key reaches bob's device by Olm in a <to-device/> message through the gateway, he reads the Megolm event and answers; his echo, his own key sent back the same way, is a matrix row on romeo's device} \
         {*}$common \
         -body {
             variable G
