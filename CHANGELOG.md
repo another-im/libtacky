@@ -34,6 +34,20 @@ Build
   multiply an attacker-chosen point wrongly. Only nightly or AVX-512
   target builds chose that backend; `make audit` passes again.
 
+Tests
+- Rig suite test_groupcall_omemo: Muji legs sealed with OMEMO between three
+  accounts of ours (in a room's call and a hosted three-way call, every leg
+  `omemo` both ways with one SAS per pair) and XEP-0482 invites and answers
+  inside an OMEMO 2 envelope from a one-to-one chat, read off each sender's
+  wire; ejabberd 26.09, Prosody 13, MongooseIM, Openfire. Two screen-share
+  cases in test_groupcall_video (webrtc's synthetic screen).
+- tests/interop/dino and tests/interop/movim: live Muji calls with Dino
+  0.5 (headless in a container) and Movim 0.35 (its daemon and pages in a
+  container, Chromium driven by Playwright) beside the ejabberd rig, the
+  rig suites test_interop_dino.tcl and test_interop_movim.tcl on our side,
+  sound checked both ways: Dino answers our call, three-way, Dino starts
+  in a private room; Movim starts in a group chat and we join, three-way.
+
 ## 1.3.0-rc8 — 2026-11-29
 
 The 1.3 line's eighth release candidate, the 1.3 clean-up: MLS, MIX,
@@ -383,20 +397,6 @@ Build
   under the target tree), and the dist line names the profile it merged,
   with a warning for debug. The unit suites over the default tree derive
   keys at the full Argon2 cost.
-
-Tests
-- Rig suite test_groupcall_omemo: Muji legs sealed with OMEMO between three
-  accounts of ours (in a room's call and a hosted three-way call, every leg
-  `omemo` both ways with one SAS per pair) and XEP-0482 invites and answers
-  inside an OMEMO 2 envelope from a one-to-one chat, read off each sender's
-  wire; ejabberd 26.09, Prosody 13, MongooseIM, Openfire. Two screen-share
-  cases in test_groupcall_video (webrtc's synthetic screen).
-- tests/interop/dino and tests/interop/movim: live Muji calls with Dino
-  0.5 (headless in a container) and Movim 0.35 (its daemon and pages in a
-  container, Chromium driven by Playwright) beside the ejabberd rig, the
-  rig suites test_interop_dino.tcl and test_interop_movim.tcl on our side,
-  sound checked both ways: Dino answers our call, three-way, Dino starts
-  in a private room; Movim starts in a group chat and we join, three-way.
 
 ## 1.3.0-rc7 — 2026-11-28
 
