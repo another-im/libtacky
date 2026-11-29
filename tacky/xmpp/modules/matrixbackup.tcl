@@ -316,6 +316,8 @@ tacky::type tacky_matrixbackup {
     method Start {} {
         if {![$self Ready]} return
         if {[$self B off 0]} { $self SetState off; return }
+        # A gateway that said it has no backup is not asked again this session.
+        if {$State eq "unavailable"} return
         if {$Asking || $Creating} return
         set Asking 1
         $self Iq get [j backup -ns $::tacky::xmpp::client::matrixbackup::NS { j version }] [mymethod OnVersion]
