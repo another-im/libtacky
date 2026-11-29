@@ -125,7 +125,7 @@ test syncmigrate-opens-1.2-items-under-their-own-mechanism {a 1.2 draft on urn:t
         list [dict get [sm_entry draft/juliet@example.net] value] [sm_has $URN_DRAFT]
     } -result {{{"text":"from 0.8"}} 0}
 
-test syncmigrate-keeps-a-node-it-cannot-open {an old node holding an item sealed to another device alone is left, and the marker is not written: a device that can open it moves it} \
+test syncmigrate-keeps-a-node-it-cannot-open {an old node holding an item sealed to another device alone is left, to be tried again (tacky/migrate-left), and the marker is written all the same: the move does not run again whole} \
     {*}$sm_env -body {
         set o [sm_other]
         sm_up
@@ -135,8 +135,9 @@ test syncmigrate-keeps-a-node-it-cannot-open {an old node holding an item sealed
             [::xmpp::client::pte_seal::seal [list $NS_DRAFT bob@example.net] $ts \
                 [::drafts_h::draftXml $ts hidden] $to777 [dict get $o h] https://ns.another.im/sealed/1]]
         sm_reconnect
-        list [sm_has $NS_DRAFT] [dict get [$::_client sync status] migrated] [lindex $::sm_migrated 0 2]
-    } -result [list 1 0 [list $NS_DRAFT]]
+        list [sm_has $NS_DRAFT] [dict get [$::_client sync status] migrated] [lindex $::sm_migrated 0 2] \
+            [dict get [$::_client sync raw tacky migrate-left] value]
+    } -result [list 1 1 [list $NS_DRAFT] "\[\"$NS_DRAFT\"\]"]
 
 test syncmigrate-a-kept-lists-1.2-node-goes-once-its-1.3-node-is-there {urn:tacky:mute:0 is deleted when the 1.3 mute node holds a list, and left when it does not} \
     {*}$sm_env -body {
@@ -150,7 +151,7 @@ test syncmigrate-a-kept-lists-1.2-node-goes-once-its-1.3-node-is-there {urn:tack
         sm_settle
         sm_reconnect
         list $first [sm_has $URN_MUTE] [dict get [$::_client sync status] migrated]
-    } -result {{1 0} 0 1}
+    } -result {{1 1} 0 1}
 
 test syncmigrate-the-profile-style-becomes-a-shared-item {our profile style kept here becomes the shared item profile-style with its wallpaper as a blob, open for a public one; the old nodes are deleted} \
     {*}$sm_env -body {
@@ -315,5 +316,121 @@ test syncmigrate-an-entry-the-store-refuses-keeps-its-node {a draft the store re
         sm_reconnect
         list [sm_has $NS_DRAFT] [lindex $::sm_unmoved 0]
     } -result {1 draft/juliet@example.net}
+
+# Our own shared item $key as another device (or the host) published it.
+proc sm_own_shared {aud key value ts} {
+    ::drafts_srv put $::acc $::BASE/$aud $key [j shared -ns $::BASE -ts $ts -type application/json {
+        j value -body $value
+    }]
+}
+
+# Our profile style as this device kept it (1.2's profilestyle module).
+proc sm_profile_style {accent} {
+    [$::_client store] commit [list [::tacky::core::storage::op_module_put_text [$::_client account_id] \
+        profilestyle_meta $::acc [dict create accent $accent access public]]]
+    ::drafts_srv put $::acc https://ns.another.im/profile-style/0 current \
+        [j style -ns https://ns.another.im/profile-style/0 -accent $accent -access public]
+}
+
+test syncmigrate-a-shared-item-there-already-is-not-published-over {our profile style is not published when we have a profile-style item already (newer, from another device or the host): the item stays as it was, and the old nodes go} \
+    {*}$sm_env -body {
+        sm_up
+        sm_profile_style #c9a0dc
+        sm_own_shared open profile-style {{"accent":"#000000"}} [clock microseconds]
+        sm_reconnect
+        list [xsearch [::drafts_srv item $acc $BASE/open profile-style] value -get body] \
+            [sm_has https://ns.another.im/profile-style/0]
+    } -result {{{"accent":"#000000"}} 0}
+
+test syncmigrate-a-left-node-alone-is-tried-again {once the account's move is done with a node left, a later session reads that node alone: what opens now is moved and the node deleted, and nothing else is done again (no shared item published over a newer one, no other old node read)} \
+    {*}$sm_env -body {
+        set o [sm_other]
+        sm_up
+        sm_profile_style #c9a0dc
+        set ts [expr {[clock microseconds] - 1000000}]
+        set to777 [list [list 777 [dict get $o pub]]]
+        ::drafts_srv put $acc $NS_DRAFT bob@example.net [::xmpp::client::pte::wrap $acc https://ns.another.im/sealed/1 \
+            [::xmpp::client::pte_seal::seal [list $NS_DRAFT bob@example.net] $ts \
+                [::drafts_h::draftXml $ts hidden] $to777 [dict get $o h] https://ns.another.im/sealed/1]]
+        sm_reconnect
+        set first [list [sm_has $NS_DRAFT] [llength $::sm_migrated] [dict get [sm_entry draft/bob@example.net] exists]]
+        # Device 777 seals it again for us; the host restyles the profile.
+        ::drafts_srv put $acc $NS_DRAFT bob@example.net [::drafts_h::draftFromOther $::_client $o bob@example.net $ts "now open"]
+        sm_own_shared open profile-style {{"accent":"#000000"}} [clock microseconds]
+        ::drafts_srv put $acc $NS_PINS current [::drafts_h::pteFromOther $::_client $o $NS_PINS current $ts \
+            "<pins xmlns='$NS_PINS'/>"]
+        $::_client conn clear
+        sm_reconnect
+        set asked {}
+        foreach st [$::_client conn get_written] {
+            set n [xsearch $st pubsub items -get @node]
+            if {$n in [list $NS_DRAFT $NS_PINS $URN_DRAFT]} { lappend asked $n }
+        }
+        list $first [sm_has $NS_DRAFT] [dict get [sm_entry draft/bob@example.net] value] \
+            [dict get [$::_client sync raw tacky migrate-left] del] \
+            [xsearch [::drafts_srv item $acc $BASE/open profile-style] value -get body] \
+            [lsort -unique $asked] [sm_has $NS_PINS] [llength $::sm_migrated]
+    } -result [list {1 1 0} 0 {{"text":"now open"}} 1 {{"accent":"#000000"}} [list $NS_DRAFT] 1 2]
+
+test syncmigrate-an-item-no-device-of-ours-can-open-is-given-up {an item signed by a device no longer ours can never open: its node is kept as it is (never deleted) but not tried again, and the move is done} \
+    {*}$sm_env -body {
+        sm_up
+        set gone [omemo_peer $acc 888]
+        set ts [expr {[clock microseconds] - 1000000}]
+        set me [::drafts_h::self $::_client]
+        ::drafts_srv put $acc $NS_DRAFT bob@example.net [::xmpp::client::pte::wrap $acc https://ns.another.im/sealed/1 \
+            [::xmpp::client::pte_seal::seal [list $NS_DRAFT bob@example.net] $ts \
+                [::drafts_h::draftXml $ts lost] [list [list [dict get $me dev] [dict get $me pub]]] $gone \
+                https://ns.another.im/sealed/1]]
+        sm_reconnect
+        set r [list [sm_has $NS_DRAFT] [dict get [$::_client sync status] migrated] [lindex $::sm_migrated 0 2] \
+            [$::_client sync raw tacky migrate-left]]
+        $gone destroy
+        set r
+    } -result [list 1 1 [list $NS_DRAFT] {}]
+
+# Item $id of $node as device $o seals it to itself alone (not to us).
+# A 1.2 node's item is sealed under urn:tacky:sealed:1.
+proc sm_sealed_to_other {o node id ts text} {
+    set mech [expr {[string match urn:tacky:* $node] ? "urn:tacky:sealed:1" : "https://ns.another.im/sealed/1"}]
+    ::xmpp::client::pte::wrap $::acc $mech [::xmpp::client::pte_seal::seal [list $node $id] $ts $text \
+        [list [list [dict get $o dev] [dict get $o pub]]] [dict get $o h] $mech]
+}
+
+proc sm_pins_xml {args} {
+    set x "<pins xmlns='$::NS_PINS'>"
+    foreach chat $args { append x "<chat jid='$chat'><message id='m-$chat' at='2026-10-21T13:58:02Z'/></chat>" }
+    append x "</pins>"
+}
+
+test syncmigrate-an-older-whole-list-does-not-bring-chats-back {a pins list opened only when tried again is taken only when newer than the list the move took (tacky/migrate-lists): an older one's chats do not come back; a newer one's replace it, a chat it lacks given a tombstone} \
+    {*}$sm_env -body {
+        set o [sm_other]
+        sm_up
+        set t1 [expr {[clock microseconds] - 3000000}]
+        set t2 [expr {$t1 + 1000000}]
+        set t3 [expr {$t2 + 1000000}]
+        sm_legacy chatsync_pins [dict create romeo@example.net [list [dict create id p1 at 1 also {}]]] chatsync_pins_ts $t2
+        ::drafts_srv put $acc $NS_PINS current [sm_sealed_to_other $o $NS_PINS current $t1 \
+            [sm_pins_xml romeo@example.net juliet@example.net]]
+        sm_reconnect
+        set first [list [dict get [sm_entry pins/romeo@example.net] exists] [sm_has $NS_PINS]]
+        # The older list opens for us now: not taken.
+        ::drafts_srv put $acc $NS_PINS current [::drafts_h::pteFromOther $::_client $o $NS_PINS current $t1 \
+            [sm_pins_xml romeo@example.net juliet@example.net]]
+        sm_reconnect
+        set older [list [dict get [sm_entry pins/juliet@example.net] exists] [sm_has $NS_PINS]]
+        # A newer one, left on the urn: name and opened later.
+        ::drafts_srv put $acc urn:tacky:pins:0 current [sm_sealed_to_other $o urn:tacky:pins:0 current $t3 \
+            [sm_pins_xml juliet@example.net]]
+        $::_client sync put tacky migrate-left {["urn:tacky:pins:0"]} [expr {[tacky::clock microseconds] + 1000}] 0
+        sm_reconnect
+        ::drafts_srv put $acc urn:tacky:pins:0 current [sm_urn_item $o urn:tacky:pins:0 current $t3 \
+            [string map [list $NS_PINS urn:tacky:pins:0] [sm_pins_xml juliet@example.net]]]
+        sm_reconnect
+        list $first $older [dict get [sm_entry pins/juliet@example.net] exists] \
+            [dict get [sm_entry pins/romeo@example.net] deleted] \
+            [expr {[dict get [sm_entry pins/romeo@example.net] ts] == $t3}] [sm_has urn:tacky:pins:0]
+    } -result {{1 1} {0 0} 1 1 1 0}
 
 cleanupTests

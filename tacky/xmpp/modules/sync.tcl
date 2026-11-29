@@ -45,6 +45,7 @@
 #       one-time move: an old item's own stamp); the newer wins as from a
 #       device; NS may be `tacky`; -> 1 when it changed something here
 #   $client sync raw NS KEY       -> {value V ts T dev D del 0|1} or ""
+#   $client sync entries NS       -> {KEY {value V ts T ...} ...} held here
 #   $client sync ready            -> 1 once this session's read settled
 #   $client sync verify ENTRIES CMD   read the node back and call
 #       {*}CMD 1|0: whether every {ns key ts} is there at ts or newer
@@ -822,6 +823,19 @@ tacky::type tacky_sync {
         set bid [BidOf $ns $key]
         if {![dict exists $Buckets $bid]} { return "" }
         dict getdef [dict get $Buckets $bid entries] [EKey $ns $key] ""
+    }
+
+    # Every entry of namespace $ns held here: {key {value V ts T dev D del
+    # 0|1 ...} ...}.
+    method entries {ns} {
+        set out {}
+        dict for {bid b} $Buckets {
+            dict for {k e} [dict get $b entries] {
+                lassign [split $k \x00] kns key
+                if {$kns eq $ns} { lappend out $key $e }
+            }
+        }
+        return $out
     }
 
     method put {ns key value ts {dev 0} {del 0}} {

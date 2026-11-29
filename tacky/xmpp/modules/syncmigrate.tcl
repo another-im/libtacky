@@ -11,16 +11,28 @@
 #      (drafts, pins, chat styles, the publish flag, the installation's
 #      tags list, our profile style and cover with their bytes).
 #   2. Write the well-known `shared` entries under the old stamps (section
-#      7.2) and publish the shared items (profile-style, cover).
+#      7.2); a whole list (pins, chat styles, the publish flag) only when
+#      newer than one a move took before (`tacky`/`migrate-lists`), a chat
+#      an older list put and it lacks given a tombstone. Publish the shared
+#      items (profile-style, cover) we have none of yet, never one without
+#      its image.
 #   3. Once the store is quiet, read it back (sync verify) and our shared
 #      items (shared refresh): every entry there at its stamp or newer, each
 #      item present.
-#   4. Only then delete each old node all of whose items opened here (or
-#      that holds none); a node with an item this device could not open is
-#      left for a device that can. The 1.2 names of the lists libtacky keeps
+#   4. Only then delete each old node all of whose items were taken (or
+#      that holds none). A node with an item another device of ours may
+#      open, an entry the store refused, a shared item not there, a read or
+#      a delete that failed, is left to be tried again; one with an item
+#      nobody can open or parse (signed by a device no longer ours, not
+#      sealed) is kept as it is. The 1.2 names of the lists libtacky keeps
 #      on their 1.3 nodes (mute, chatpins, ...) are deleted once that 1.3
 #      node holds an item.
-#   5. When nothing was left, `tacky`/`migrated` {"v":1}, and <Migrated>.
+#   5. `tacky`/`migrated` {"v":1} whatever was left, the nodes to try again
+#      in `tacky`/`migrate-left`, and <Migrated>.
+#
+# Later sessions read only the nodes `migrate-left` names (once a session):
+# what opens now is moved and the node deleted as above; nothing of this
+# device's and no shared item is written again.
 #
 # Two devices doing it at once write the same stamped entries; a delete
 # answered item-not-found counts as done. To be removed in 1.4 with the
@@ -68,11 +80,14 @@ tacky::type tacky_syncmigrate {
     variable Serial 0
     # The wait for the store to go quiet before it is read back.
     variable QuietToken ""
+    # 1 once this session tried the left nodes again.
+    variable Retried 0
 
     constructor args {
         $self configurelist $args
         set client $options(-client)
         $client bus subscribe $self sync:<Synced> [mymethod OnSynced]
+        $client bus subscribe $self <Ready> [mymethod OnReady]
         $client bus subscribe $self <Disconnect> [mymethod OnDown]
         $client bus subscribe $self <Interrupted> [mymethod OnDown]
     }
@@ -93,36 +108,73 @@ tacky::type tacky_syncmigrate {
         expr {$m ne "" && ![dict get $m del]}
     }
 
+    # A store entry of ours (ns tacky) as JSON parsed, or "" when absent.
+    method Raw {key} {
+        set e [$client sync raw tacky $key]
+        if {$e eq "" || [dict get $e del] || [catch {::tacky::core::json::parse [dict get $e value]} v]} {
+            return ""
+        }
+        return $v
+    }
+
+    # The old nodes the account's move left to try again (tacky/migrate-left).
+    method LeftNodes {} {
+        set v [$self Raw migrate-left]
+        if {[catch {llength $v}]} { return {} }
+        return $v
+    }
+
+    method OnReady {args} { set Retried 0 }
+
     method OnSynced {args} {
         if {!$::tacky_syncmigrate::ENABLED} return
-        if {$Run ne "" || [$self Done]} return
+        if {$Run ne ""} return
         if {![catch {$client anonymous} anon] && $anon} return
         if {[$client sync status] eq "" || [dict get [$client sync status] state] ne "ready"} return
-        $self start
+        if {![$self Done]} {
+            $self start
+            return
+        }
+        # The account's move is done: what it left is tried again once a
+        # session, nothing else.
+        set left [$self LeftNodes]
+        if {[llength $left] && !$Retried} {
+            set Retried 1
+            $self start retry $left
+        }
     }
 
     # -- 1. reading ----------------------------------------------------------
 
-    method start {} {
+    # $mode `all`: the account's move, every old node and this device's
+    # own copies; `retry`: only the old nodes $only, which an earlier move
+    # left (no copy of this device's, no shared item published).
+    method start {{mode all} {only {}}} {
         set serial [incr Serial]
-        set Run [dict create serial $serial pending 0 nodes {} items {} profile {} entries {} \
-            moved 0 deleted {} left {} unmoved {}]
-        # Every old node of the account, by name: {status present|absent|error
-        # unopened N items {...}}
+        set Run [dict create serial $serial mode $mode local [expr {$mode eq "all"}] pending 0 \
+            nodes {} profile {} moved 0 deleted {} left {} retry {} unmoved {} lists {}]
+        # The old nodes, by name: {status present|absent|error items {...}
+        # wait N dead N}
+        set want {}
         dict for {name pair} $MOVED {
-            foreach node $pair {
-                if {$node ne ""} { $self Fetch $serial $node }
-            }
+            foreach node $pair { if {$node ne ""} { lappend want $node } }
         }
-        dict for {key pair} $PROFILE_NODES { foreach node $pair { $self Fetch $serial $node } }
+        dict for {key pair} $PROFILE_NODES { lappend want {*}$pair }
         # A kept list's 1.3 node is read only when its 1.2 node is there
         # (OnFetched): an account that never had one asks nothing of it.
-        dict for {old new} $KEPT { $self Fetch $serial $old }
-        foreach node $DEAD { $self Fetch $serial $node }
+        lappend want {*}[dict keys $KEPT] {*}$DEAD
+        if {$mode eq "retry"} {
+            set want [lmap node $want { if {$node ni $only} continue; set node }]
+        }
+        dict set Run pending [llength $want]
+        if {![llength $want]} {
+            set Run ""
+            return
+        }
+        foreach node $want { $self Fetch $serial $node }
     }
 
     method Fetch {serial node} {
-        dict incr Run pending
         $client iq request -type get -payload [j pubsub -ns $NS_PUBSUB { j items -node $node }] \
             -command [mymethod OnFetched $serial $node]
     }
@@ -141,6 +193,7 @@ tacky::type tacky_syncmigrate {
         }
         dict set Run nodes $node $rec
         if {[dict exists $KEPT $node] && [dict get $rec status] eq "present"} {
+            dict incr Run pending
             $self Fetch $serial [dict get $KEPT $node]
         }
         dict incr Run pending -1
@@ -164,52 +217,133 @@ tacky::type tacky_syncmigrate {
         $client pte_seal openPte $node $id $enc
     }
 
-    # Every item of a moved node opened: {ts text id} each; the node's
-    # count of items that did not open is kept (they keep it from deletion).
+    # Every item of a moved node opened: {ts text id} each. An item that
+    # did not open keeps the node from deletion: one another device of ours
+    # may open (not sealed to this one, or signed by one of ours whose key
+    # is not in yet) is waited for (`wait`: the node is tried again), one
+    # nobody can (not sealed, or signed by a device no longer ours) is
+    # given up (`dead`: the node stays as it is, never tried again).
     method Opened {node} {
         set rec [dict getdef [dict get $Run nodes] $node {}]
         set out {}
-        set failed 0
         foreach it [dict getdef $rec items {}] {
-            if {[catch {$self OpenItem $node $it} r]} {
-                incr failed
+            if {[catch {$self OpenItem $node $it} r opts]} {
+                $self ItemFailed $node [$self Kind $it $opts]
                 continue
             }
             lassign $r ts text
             lappend out [list $ts $text [xsearch $it -get @id]]
         }
-        dict set Run nodes $node failed $failed
         return $out
+    }
+
+    # wait or dead for an item that did not open (Opened).
+    method Kind {itemNode opts} {
+        if {[lindex [dict getdef $opts -errorcode {}] 1] ni {UNREADABLE UNVERIFIED}} { return dead }
+        set signer ""
+        catch {
+            set enc [::xmpp::client::pte::find $itemNode]
+            set signer [xsearch [dict get [::xmpp::client::pte::unwrap $enc] inner] sig -get @by]
+        }
+        if {![string is entier -strict $signer]} { return dead }
+        if {[catch {$client omemo handle} h] || $h eq "" || [catch {$h mayBeOwn $signer} own]} { return wait }
+        expr {$own ? "wait" : "dead"}
     }
 
     # -- 2. writing ----------------------------------------------------------
 
     method Gathered {serial} {
+        $self Write
+        if {[dict get $Run mode] ne "all"} {
+            $self NextShared $serial
+            return
+        }
+        # Then the shared items, one after the other: each only when we have
+        # none under its key yet (our own items read afresh first).
+        $client shared refresh -jid [$client bare] -command [mymethod OnOwnShared $serial]
+    }
+
+    method OnOwnShared {serial items} {
+        if {![$self Live $serial]} return
+        set have [lmap i $items {dict get $i key}]
+        dict set Run profile [lmap it [$self ProfileItems] {
+            if {[lindex $it 0] in $have} continue
+            set it
+        }]
+        $self NextShared $serial
+    }
+
+    # The entries of the old data into the store, under their own stamps
+    # (a tombstone where a newer list or clear says the chat has none).
+    method Write {} {
         set entries {}
         foreach {k v} [$self Drafts] { lappend entries $k $v }
         foreach {k v} [$self Pins] { lappend entries $k $v }
         foreach {k v} [$self Styles] { lappend entries $k $v }
         foreach {k v} [$self Tags] { lappend entries $k $v }
-        # {key {value ts}} -> the store.
+        # {key {value ts ?del?}} -> the store.
         set check {}
         dict for {key vt} $entries {
-            lassign $vt value ts
-            if {[catch {$client sync put shared $key $value $ts} r]} {
+            lassign $vt value ts del
+            if {$del eq ""} { set del 0 }
+            if {[catch {$client sync put shared $key $value $ts 0 $del} r]} {
                 # Not in the store: the nodes it came from stay, its key told.
                 jlog inform "sync migrate: $key not moved: $r"
                 dict lappend Run unmoved $key
                 foreach node [dict get $MOVED [KeyGroup $key]] {
-                    if {$node ne ""} { $self ItemFailed $node }
+                    if {$node ne ""} { $self ItemFailed $node wait }
                 }
                 continue
             }
             lappend check shared $key $ts
-            dict incr Run moved
+            if {!$del && $r} { dict incr Run moved }
         }
         dict set Run check $check
-        # Then the shared items, one after the other.
-        dict set Run profile [$self ProfileItems]
-        $self NextShared $serial
+        # The newest whole lists taken, for every later move to go by.
+        set lists [$self Lists]
+        set raised 0
+        dict for {k ts} [dict get $Run lists] {
+            if {$ts > [dict getdef $lists $k 0]} {
+                dict set lists $k $ts
+                set raised 1
+            }
+        }
+        if {$raised} {
+            catch {$client sync put tacky migrate-lists [Json obj {*}$lists] \
+                [tacky::clock microseconds] [$client sync Dev]}
+        }
+    }
+
+    # The stamps of the newest whole lists (pins, styles, publish) a move
+    # took (tacky/migrate-lists): a list as old or older is not taken again,
+    # its chats would come back.
+    method Lists {} {
+        set v [$self Raw migrate-lists]
+        if {[catch {dict size $v}]} { return {} }
+        set out {}
+        dict for {k ts} $v {
+            if {[string is entier -strict $ts]} { dict set out $k $ts }
+        }
+        return $out
+    }
+
+    # A whole list at $ts taken (list $k): {1 floor} when newer than the
+    # one already taken.
+    method Newer {k ts} {
+        expr {$ts > 0 && $ts > [dict getdef [$self Lists] $k 0]}
+    }
+
+    # Tombstones at $ts for the store's live `shared` entries matching
+    # $match (a glob) older than $ts that the new whole list $keep lacks: a
+    # chat the newer list no longer has, put by an older one.
+    method Gone {match ts keep} {
+        set out {}
+        foreach {key e} [$client sync entries shared] {
+            if {![string match $match $key] || [dict exists $keep $key]} continue
+            if {[dict get $e del] || [dict get $e ts] >= $ts} continue
+            dict set out $key [list "" $ts 1]
+        }
+        return $out
     }
 
     # The old node group (MOVED) a well-known key's value comes from.
@@ -223,22 +357,26 @@ tacky::type tacky_syncmigrate {
         }
     }
 
-    # An item of $node that opened but was not taken (it did not parse, or
-    # what it gave did not go into the store): the node is not deleted.
-    method ItemFailed {node} {
+    # An item of $node not taken: it did not open (Opened, Kind), did not
+    # parse (dead), or what it gave did not go into the store (wait: tried
+    # again). The node is not deleted.
+    method ItemFailed {node kind} {
         set rec [dict getdef [dict get $Run nodes] $node {}]
-        dict set Run nodes $node [dict replace $rec failed [expr {[dict getdef $rec failed 0] + 1}]]
+        dict set Run nodes $node [dict replace $rec $kind [expr {[dict getdef $rec $kind 0] + 1}]]
     }
 
-    # Drafts: the newest of this device's own and each node's per chat; a
-    # clear newer than all of them leaves none.
+    # Drafts: the newest of this device's own (when the run takes them)
+    # and each node's per chat; a clear here newer than all of them, or an
+    # empty newest, is a tombstone, so an older copy put elsewhere goes.
     method Drafts {} {
         set best {}
-        foreach key [$client setting list] {
-            if {[string match "draft:*" $key]} {
-                set val [$client setting get -key $key]
-                if {[llength $val] == 2 && [string is entier -strict [lindex $val 0]]} {
-                    Better best [string range $key 6 end] [lindex $val 0] [lindex $val 1]
+        if {[dict get $Run local]} {
+            foreach key [$client setting list] {
+                if {[string match "draft:*" $key]} {
+                    set val [$client setting get -key $key]
+                    if {[llength $val] == 2 && [string is entier -strict [lindex $val 0]]} {
+                        Better best [string range $key 6 end] [lindex $val 0] [lindex $val 1]
+                    }
                 }
             }
         }
@@ -246,7 +384,7 @@ tacky::type tacky_syncmigrate {
             foreach r [$self Opened $node] {
                 lassign $r ts text chat
                 if {[catch {::tacky::core::xml::parse $text} n] || [dict get $n tag] ne "draft"} {
-                    $self ItemFailed $node
+                    $self ItemFailed $node dead
                     continue
                 }
                 Better best $chat $ts [xsearch $n body -get body]
@@ -255,10 +393,15 @@ tacky::type tacky_syncmigrate {
         set out {}
         dict for {chat d} $best {
             lassign $d ts text
-            if {$text eq "" || ![$self Movable $chat]} continue
+            if {![$self Movable $chat]} continue
             set cleared [$client setting get -key draft_cleared:$chat]
-            if {[string is entier -strict $cleared] && $cleared >= $ts} continue
-            dict set out draft/$chat [list [Json obj text [Json str $text]] $ts]
+            if {[string is entier -strict $cleared] && $cleared >= $ts} {
+                dict set out draft/$chat [list "" $cleared 1]
+            } elseif {$text eq ""} {
+                dict set out draft/$chat [list "" $ts 1]
+            } else {
+                dict set out draft/$chat [list [Json obj text [Json str $text]] $ts]
+            }
         }
         return $out
     }
@@ -285,17 +428,24 @@ tacky::type tacky_syncmigrate {
     }
 
     # Pinned messages: the newest whole list (this device's or a node's),
-    # one entry per chat under its stamp.
+    # one entry per chat under its stamp, when newer than the list a move
+    # took before; a chat an older list put and this one lacks, a
+    # tombstone.
     method Pins {} {
-        set ts [$client setting get -key chatsync_pins_ts]
-        if {![string is entier -strict $ts]} { set ts 0 }
-        set pins [$client setting get -key chatsync_pins]
-        if {[catch {dict size $pins}]} { set pins {} }
+        set ts 0
+        set pins {}
+        if {[dict get $Run local]} {
+            set ts [$client setting get -key chatsync_pins_ts]
+            if {![string is entier -strict $ts]} { set ts 0 }
+            set pins [$client setting get -key chatsync_pins]
+            if {[catch {dict size $pins}]} { set pins {} }
+            if {$ts <= 0 && [dict size $pins]} { set ts 1 }
+        }
         foreach node [dict get $MOVED pins] {
             foreach r [$self Opened $node] {
                 lassign $r rts text
                 if {[catch {ParsePins $text} rp]} {
-                    $self ItemFailed $node
+                    $self ItemFailed $node dead
                     continue
                 }
                 if {$rts <= $ts} continue
@@ -303,7 +453,7 @@ tacky::type tacky_syncmigrate {
                 set pins $rp
             }
         }
-        if {$ts <= 0} { set ts 1 }
+        if {![$self Newer pins $ts]} { return {} }
         set out {}
         dict for {chat list} $pins {
             if {![$self Movable $chat] || ![llength $list]} continue
@@ -313,7 +463,8 @@ tacky::type tacky_syncmigrate {
             }]
             dict set out pins/$chat [list [Json arr $items] $ts]
         }
-        return $out
+        dict set Run lists pins $ts
+        dict merge [$self Gone pins/* $ts $out] $out
     }
 
     proc ParsePins {text} {
@@ -336,17 +487,27 @@ tacky::type tacky_syncmigrate {
         return $out
     }
 
-    # Chat styles: the newest whole list; the publish flag on its own stamp.
+    # Chat styles: the newest whole list (as the pins); the publish flag on
+    # its own stamp.
     method Styles {} {
-        set ts [$client setting get -key chatsync_styles_ts]
-        if {![string is entier -strict $ts]} { set ts 0 }
-        set styles [$client setting get -key chatsync_styles]
-        if {[catch {dict size $styles}]} { set styles {} }
+        set ts 0
+        set styles {}
+        set pts 0
+        set on ""
+        if {[dict get $Run local]} {
+            set ts [$client setting get -key chatsync_styles_ts]
+            if {![string is entier -strict $ts]} { set ts 0 }
+            set styles [$client setting get -key chatsync_styles]
+            if {[catch {dict size $styles}]} { set styles {} }
+            set pts [$client setting get -key chatsync_style_publish_ts]
+            set on [$client setting get -key chatsync_style_publish]
+            if {![string is entier -strict $pts]} { set pts 0 }
+        }
         foreach node [dict get $MOVED chatstyle] {
             foreach r [$self Opened $node] {
                 lassign $r rts text
                 if {[catch {ParseStyles $text} rs]} {
-                    $self ItemFailed $node
+                    $self ItemFailed $node dead
                     continue
                 }
                 if {$rts <= $ts} continue
@@ -355,28 +516,28 @@ tacky::type tacky_syncmigrate {
             }
         }
         set out {}
-        if {$ts > 0} {
+        if {[$self Newer styles $ts]} {
             dict for {chat style} $styles {
                 set key [expr {$chat eq "" ? "chatstyle" : "chatstyle/$chat"}]
                 if {$chat ne "" && ![$self Movable $chat]} continue
                 dict set out $key [list [StyleJson $style] $ts]
             }
+            dict set Run lists styles $ts
+            set out [dict merge [$self Gone chatstyle/* $ts $out] [$self Gone chatstyle $ts $out] $out]
         }
-        set pts [$client setting get -key chatsync_style_publish_ts]
-        set on [$client setting get -key chatsync_style_publish]
-        if {![string is entier -strict $pts]} { set pts 0 }
         foreach r [$self Opened https://ns.another.im/style-publish/0] {
             lassign $r rts text
             if {[catch {::tacky::core::xml::parse $text} n] || [set v [xsearch $n -get @on]] ni {0 1}} {
-                $self ItemFailed https://ns.another.im/style-publish/0
+                $self ItemFailed https://ns.another.im/style-publish/0 dead
                 continue
             }
             if {$rts <= $pts} continue
             set pts $rts
             set on $v
         }
-        if {$pts > 0 && $on in {0 1}} {
+        if {[$self Newer publish $pts] && $on in {0 1}} {
             dict set out style-publish [list [Json obj on [expr {$on ? "true" : "false"}]] $pts]
+            dict set Run lists publish $pts
         }
         return $out
     }
@@ -432,10 +593,17 @@ tacky::type tacky_syncmigrate {
     method Tags {} {
         set backend [$client cget -owner]
         if {[info commands $backend] eq "" || [catch {$backend tags ts}]} { return {} }
+        if {![dict get $Run local]} {
+            set read 0
+            foreach node [dict get $MOVED tags] {
+                if {[dict exists $Run nodes $node items]} { set read 1 }
+            }
+            if {!$read} { return {} }
+        }
         foreach node [dict get $MOVED tags] {
             foreach r [$self Opened $node] {
                 lassign $r ts text
-                if {[catch {$backend tags applyRemote $ts $text ""}]} { $self ItemFailed $node }
+                if {[catch {$backend tags applyRemote $ts $text ""}]} { $self ItemFailed $node dead }
             }
         }
         set st [$backend tags exportState]
@@ -656,31 +824,50 @@ tacky::type tacky_syncmigrate {
         foreach key [dict getdef $Run shared {}] {
             if {$key ni $have} { lappend notOk $key }
         }
+        # Tried again: the old nodes go once we have the item (whoever
+        # published it).
+        if {[dict get $Run mode] ne "all"} {
+            foreach key [dict keys $PROFILE_NODES] {
+                if {$key ni $have} { lappend notOk $key }
+            }
+        }
         $self Delete $serial $notOk
     }
 
     # -- 4. deleting ---------------------------------------------------------
 
-    # $notOk: the shared items' keys whose old nodes stay.
+    # $notOk: the shared items' keys whose old nodes stay. A node left is
+    # tried again at a later session (`retry`: a read that failed, an item
+    # another device may open, an entry the store refused, a shared item
+    # not there yet, a kept list's 1.3 node still empty, a delete refused),
+    # or kept as it is for good (an item nobody can open or parse): never
+    # deleted either way.
     method Delete {serial notOk} {
         set nodes [dict get $Run nodes]
         set del {}
-        set left {}
+        set retry {}
+        set kept {}
         dict for {name pair} $MOVED {
             foreach node $pair {
                 if {$node eq ""} continue
                 set rec [dict getdef $nodes $node {}]
                 switch -- [dict getdef $rec status absent] {
                     absent { continue }
-                    error { lappend left $node; continue }
+                    error { lappend retry $node; continue }
                 }
-                if {[dict getdef $rec failed 0] > 0} { lappend left $node } else { lappend del $node }
+                if {[dict getdef $rec wait 0] > 0} {
+                    lappend retry $node
+                } elseif {[dict getdef $rec dead 0] > 0} {
+                    lappend kept $node
+                } else {
+                    lappend del $node
+                }
             }
         }
         dict for {key pair} $PROFILE_NODES {
             foreach node $pair {
                 if {[dict getdef [dict getdef $nodes $node {}] status absent] ne "present"} continue
-                if {$key ni $notOk} { lappend del $node } else { lappend left $node }
+                if {$key ni $notOk} { lappend del $node } else { lappend retry $node }
             }
         }
         dict for {old new} $KEPT {
@@ -689,13 +876,14 @@ tacky::type tacky_syncmigrate {
             if {[dict getdef $n status absent] eq "present" && [llength [dict get $n items]]} {
                 lappend del $old
             } else {
-                lappend left $old
+                lappend retry $old
             }
         }
         foreach node $DEAD {
             if {[dict getdef [dict getdef $nodes $node {}] status absent] eq "present"} { lappend del $node }
         }
-        dict set Run left $left
+        dict set Run retry $retry
+        dict set Run left [concat $retry $kept]
         dict set Run todo [llength $del]
         if {![llength $del]} {
             $self Finish $serial
@@ -713,18 +901,38 @@ tacky::type tacky_syncmigrate {
 
     method OnDeleted {serial node ok args} {
         if {![$self Live $serial]} return
-        if {$ok} { dict lappend Run deleted $node } else { dict lappend Run left $node }
+        if {$ok} {
+            dict lappend Run deleted $node
+        } else {
+            dict lappend Run left $node
+            dict lappend Run retry $node
+        }
         dict incr Run todo -1
         if {[dict get $Run todo] == 0} { $self Finish $serial }
     }
 
+    # The account's move is done once it went through, whatever it left:
+    # the marker is written, the nodes to try again kept beside it
+    # (tacky/migrate-left), which only a later session's retry reads.
     method Finish {serial} {
         set r $Run
         set Run ""
-        if {![llength [dict get $r left]]} {
-            catch {$client sync put tacky migrated {{"v":1}} [tacky::clock microseconds] [$client sync Dev]}
+        set now [tacky::clock microseconds]
+        set dev [$client sync Dev]
+        if {![$self Done]} {
+            catch {$client sync put tacky migrated {{"v":1}} $now $dev}
+        }
+        set retry [lsort -unique [dict get $r retry]]
+        if {$retry ne [lsort -unique [$self LeftNodes]]} {
+            if {[llength $retry]} {
+                catch {$client sync put tacky migrate-left [Json arr [lmap n $retry {Json str $n}]] $now $dev}
+            } else {
+                catch {$client sync put tacky migrate-left "" $now $dev 1}
+            }
         }
         set unmoved [lsort -unique [dict getdef $r unmoved {}]]
+        # A retry that changed nothing says nothing.
+        if {[dict get $r mode] ne "all" && ![dict get $r moved] && ![llength [dict get $r deleted]]} return
         $client emit sync <Migrated> -moved [dict get $r moved] -deleted [dict get $r deleted] \
             -left [dict get $r left] -unmoved $unmoved
         jlog inform "sync migrate: [dict get $r moved] moved, [llength [dict get $r deleted]] old node(s) deleted,\
