@@ -219,9 +219,6 @@ namespace eval ::tacky::core::wire {
         ox {
             backup ensure restore status
         }
-        payment {
-            dismiss get_invoice invoices pay
-        }
         polls {
             close results send vote
         }
@@ -793,10 +790,6 @@ namespace eval ::tacky::core::wire {
         ox/ensure {acc}
         ox/restore {acc code}
         ox/status {acc}
-        payment/dismiss {acc session}
-        payment/get_invoice {acc jid service}
-        payment/invoices {acc}
-        payment/pay {acc session}
         polls/close {acc id jid}
         polls/results {acc id jid}
         polls/send {acc jid options question}
@@ -1614,10 +1607,6 @@ namespace eval ::tacky::core::wire {
         ox/ensure {acc jid}
         ox/restore {acc jid}
         ox/status {acc jid}
-        payment/dismiss {acc jid}
-        payment/get_invoice {acc jid jid jid target jid}
-        payment/invoices {acc jid}
-        payment/pay {acc jid}
         polls/close {acc jid jid jid}
         polls/results {acc jid jid jid}
         polls/send {acc jid jid jid}

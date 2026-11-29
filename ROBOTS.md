@@ -2128,27 +2128,15 @@ any JID they chose our full JID and each time we come online (no
 phone-home). A claim of another service's space is decided from a kept
 space alone, else stays `space_verified` false with nothing sent. XEP-0462's feature is `urn:xmpp:pubsub-filter:0`
 (the specification's name).
-**XEP-0518 payments kept, IQ callers held (2026-11-17, since 1.3.0, lane
-OTH of r13).** Held invoices are module_state rows (module payment, key
-inv/<session>, the refused stanza and the <payment/> as XML), at most 64,
-read at <Ready> (payment.tcl Load); a refused message's goes once its row
-is no longer failed payment-required, and a CAPTCHA's is never written. A
-refused IQ's handler is held in iq.tcl (`iq hold`, the same answer keys
-as feed) for the paid retry: the caller hears the retry's answer, or the
-refusal on dismiss, lapse or the bound. Held only for a request the host
-asked for (FABLE-REVIEW M7, overturning OTH-1): iq.tcl marks a request
-made while a host's call runs (tacky_call counts ::tacky_host_calls) or
-with -payable 1, and disco's shared ask passes -payable 0; any other (a
-MAM page, a disco#info waiter) hears the refusal at once as in 1.2, the
-invoice held beside it, its paid retry's result a <Receipt>. A held
-request keeps its clock: its own timeout answers it with the refusal it
-was held on, and so do `iq failAll` and the iq module's destructor; `pay`
-takes the handler back (`iq unhold`) and the retry's request and clock
-take over, a retry refused again holding it on the retry's (`iq hold
-STANZA HANDLER`). A host call that issues its IQ only from a later
-answer (after a disco) is not marked: its caller hears the refusal at once. A XEP-0158 form's urn:xmpp:payment:0 field is answered by
-`pay` with the session in it and the <payment/> inside <captcha/>
-(captcha.tcl AnswerPaid); the challenge's other fields stay the host's.
+**XEP-0518 parked (2026-11-29, 1.3.0).** Payment Required (payment.tcl,
+the payer's side since 1.2.0) is out of 1.3.0 and parked for 1.4 (tag
+park/mls-1.4; the removal is one commit, revertible). Its couplings went
+with it rather than staying dead: client.tcl's Outgoing/Observe hooks,
+captcha.tcl's payment field (OfferPayment, AnswerPaid), message.tcl's
+payment-required condition, and iq.tcl's hold/unhold/answerHeld/take/peek
+machinery with the -payable option and tacky_call's ::tacky_host_calls
+counter, which nothing else used. The store drops module payment's
+module_state rows at its open.
 
 **WebXDC under OMEMO 2 (2026-11-17, since 1.3.0, lane OTH of r13).** An
 app's updates and realtime data in a chat or room whose OMEMO is on go in

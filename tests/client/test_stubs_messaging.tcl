@@ -1,8 +1,8 @@
 # What is left of the messaging features reserved in the wire API at
-# 0.9.9-alpha6: none of them is reserved any more. WebXDC (XEP-0491) and
-# XEP-0518 Payment Required are live since 1.2.0: test_webxdc.tcl,
-# test_payment.tcl; their wire forms test_skeletons_messaging.tcl reads,
-# and here only what is still not advertised is checked. (XEP-0514 custom emoji, reserved here
+# 0.9.9-alpha6: none of them is reserved any more. WebXDC (XEP-0491) is
+# live since 1.2.0: test_webxdc.tcl (XEP-0518 Payment Required, live from
+# 1.2.0, is parked for 1.4 since 1.3.0), and here only what is still not
+# advertised is checked. (XEP-0514 custom emoji, reserved here
 # once, are not supported: `message send -custom_emoji` is gone.) (XEP-0377's
 # blocking report is live
 # since 1.1.9: test_blocking.tcl; XEP-0466 ephemeral messages and XEP-0441 MAM
@@ -26,13 +26,13 @@ set common [tacky_env -mock conn -account $acc]
 
 
 test stubs-no-reserved-feature-is-advertised \
-    {our disco features name none of these (ephemeral messages, XEP-0466, are implemented since 1.1.9; XEP-0518's urn:xmpp:payment:0 is advertised since 1.2.0): custom emoji (XEP-0514, not supported), link metadata's vocabularies (XEP-0511 defines no feature), room mention notifications (XEP-0452; XEP-0513's explicit mentions are implemented), link metadata, reporting, WebXDC (XEP-0491 defines no feature; pins are implemented, chatsync's https://ns.another.im/pins/0+notify; polls and contact cards since 1.1.5), OTR, XEP-0065's bytestreams (only their Jingle transport is spoken)} \
+    {our disco features name none of these (ephemeral messages, XEP-0466, are implemented since 1.1.9; XEP-0518's urn:xmpp:payment:0, advertised in 1.2, is not since 1.3.0): custom emoji (XEP-0514, not supported), link metadata's vocabularies (XEP-0511 defines no feature), room mention notifications (XEP-0452; XEP-0513's explicit mentions are implemented), link metadata, reporting, WebXDC (XEP-0491 defines no feature; pins are implemented, chatsync's https://ns.another.im/pins/0+notify; polls and contact cards since 1.1.5), OTR, XEP-0065's bytestreams (only their Jingle transport is spoken)} \
     {*}$common -body {
         set hits {}
         foreach f [dict get [$::_client caps own] features] {
             foreach pat {*mmn* *link-metadata* *ogp.me*
                          *rdf-syntax* *reporting* *webxdc* *xmpp:otr* *bytestreams*
-                         *markup:emoji*} {
+                         *markup:emoji* *xmpp:payment*} {
                 if {[string match $pat $f]} { lappend hits $f }
             }
         }

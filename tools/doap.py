@@ -137,6 +137,8 @@ def xep_rows(features):
         m = _XEP.match(cells[0])
         if not m:
             continue
+        if re.search(r'\bNONE\b', cells[-1]):
+            continue  # removed or parked: not implemented, no DOAP entry
         desc = cells[1]
         t = _TITLE.match(desc)
         if not t:

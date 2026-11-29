@@ -275,8 +275,6 @@ tacky::type ::tacky::core::wire::jsonify_type {
         signal_status {linked bool device_id int}
         signal_device {device_id int registration_id int session bool}
         signal_safety_number {verified bool}
-        invoice     {expires int options {list payment_option}}
-        payment_option {}
         receipt     {settled int}
         mam_prefs   {always list never list}
         microblog_post {published int updated int links list categories list enclosures list verified bool lat double lon double}
@@ -500,8 +498,6 @@ tacky::type ::tacky::core::wire::jsonify_type {
         signal/status           signal_status
         signal/devices          {list signal_device}
         signal/fingerprint      signal_safety_number
-        payment/invoices        {list invoice}
-        payment/get_invoice     invoice
         pubsub/subscribe        {dict {}}
         pubsub/subscriptions    {list {dict {}}}
         pubsub/items            {dict {items {list {dict {}}}}}
@@ -814,9 +810,6 @@ tacky::type ::tacky::core::wire::jsonify_type {
         calls/<ConferenceInfo>  {dict {info conference_info}}
         meetings/<Invited>      {dict {meeting meeting}}
         webxdc/<Realtime>       {dict {data base64}}
-        payment/<InvoiceRequired> {dict {expires int options {list payment_option} retry_after int}}
-        payment/<PaymentPending> {dict {retry_after int}}
-        payment/<Receipt>       {dict {settled int}}
         pubsub/<Notification>   {dict {items {list {dict {}}} retracted list}}
         microblog/<Post>        {dict {post microblog_post}}
         microblog/<Comment>     {dict {comment microblog_post}}

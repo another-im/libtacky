@@ -10,7 +10,7 @@ tacky::type tacky_client {
         nick mood activity status tune geoloc chats chatlist author extdisco calls groupcall omemo file ibb jinglefile notify chatsync omemolink historytransfer historyrelay blocking clients push
         search adhoc disco captcha serverinfo mucsub mux
         ephemeral polls webxdc
-        stickers stories spaces otr mtproto matrix matrixrtc muxvoice signal ox chatmail payment microblog schedule
+        stickers stories spaces otr mtproto matrix matrixrtc muxvoice signal ox chatmail microblog schedule
         linkmeta meetings
     }
     variable _modules $mods
@@ -1067,9 +1067,6 @@ tacky::type tacky_client {
             jlog debug "write: a <message> to an MTProto secret chat dropped"
             return
         }
-        # XEP-0518 (payment.tcl): what a refusal will name is kept, and a
-        # payment the user made rides on the stanza it is for.
-        if {$payment ne ""} { set stanza [$payment Outgoing $stanza] }
         # Our available broadcast presence: one the stream carries already
         # (the server keeps it and its contacts have it) is not said again
         # -- a client that adopted its stream learning our vCard photo's
@@ -1893,14 +1890,6 @@ tacky::type tacky_client {
                 return
             }
             set stanza $addressed
-            # XEP-0518 (payment.tcl): a refusal asking a payment, or a
-            # message's receipt for one, is seen before the stanza's own
-            # handling, which goes on as ever.
-            if {$payment ne ""} {
-                if {[catch {$payment Observe $stanza} err]} {
-                    jlog warn "payment: $err"
-                }
-            }
         }
         switch -- $tag {
             iq       { $iq feed $stanza }

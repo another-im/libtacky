@@ -179,10 +179,7 @@ tacky::type ::tacky::xmpp::component::entity::Entity {
             return -code error -errorcode {TACKY COMPONENT ARG} \
                 "wrong # args: should be \"iq request -type get|set -to J -payload P ?-command CB? ?-timeout MS? ?-id ID?\""
         }
-        # -payable is the client's (iq.tcl: a host request a payment refusal
-        # may hold); a component holds none, and takes it so shared modules
-        # (disco.tcl) can pass it.
-        set o [dict create -type get -to "" -payload "" -command "" -id "" -payable 0 \
+        set o [dict create -type get -to "" -payload "" -command "" -id "" \
             -timeout [::tacky::xmpp::component::Opt $H request_timeout]]
         foreach {k v} $args {
             if {![dict exists $o $k]} {

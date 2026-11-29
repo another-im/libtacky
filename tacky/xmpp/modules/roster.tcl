@@ -1305,7 +1305,7 @@ tacky::type tacky_roster {
             want $want got {}]
         foreach which $want {
             set to [expr {$which eq "domain" ? $domain : $bare}]
-            $client iq request -type get -to $to -payable 0 -timeout $IDENTIFY_TIMEOUT_MS \
+            $client iq request -type get -to $to -timeout $IDENTIFY_TIMEOUT_MS \
                 -payload [j query -ns http://jabber.org/protocol/disco#info] \
                 -command [mymethod OnIdentifyInfo $bare $which]
         }

@@ -3434,9 +3434,6 @@ tacky::type tacky_message {
             if {$id ne ""} {
                 set serr [stanza_error $stanza]
                 set condition [dict get $serr condition]
-                # XEP-0518: refused until paid (payment.tcl holds the
-                # invoice and retries the row once `payment pay` is called).
-                if {[payreq::required $stanza] ne ""} { set condition payment-required }
                 if {$condition eq "unknown"} { set condition delivery }
                 # XEP-0191 3.5: refused because we block the addressee.
                 if {[::tacky_blocking::BlockedError $stanza]} { set condition blocked }

@@ -1037,22 +1037,6 @@
         "token": {"type": "string", "required": true, "doc": "The token, what revoke_invite takes."}
       }
     },
-    "Invoice": {
-      "doc": "A XEP-0518 invoice held for the account (payment invoices, get_invoice). Since 1.2.0 (reserved at 0.9.9-alpha6).",
-      "kind": "object",
-      "open": true,
-      "fields": {
-        "challenge": {"type": "string", "doc": "Since 1.3.0, for kind captcha: the XEP-0158 challenge's id (captcha <Challenge> -id) whose form offers the payment; '' otherwise."},
-        "description": {"type": "string", "doc": "The invoice's longer description, '' when none."},
-        "expires": {"type": "timestamp_s", "required": true, "doc": "When it lapses, 0 when it names no expiry."},
-        "from": {"type": "jid", "required": true, "doc": "The entity that issued it."},
-        "kind": {"type": "string", "required": true, "doc": "The refused stanza's kind (message, presence or iq), since 1.3.0 captcha for a CAPTCHA form's payment field (XEP-0518 section 7), '' for a get_invoice answer."},
-        "options": {"type": "list<PaymentOption>", "required": true, "doc": "The ways to pay, in the invoice's order."},
-        "purpose": {"type": "string", "required": true, "doc": "What it is for, as the service words it; '' when none."},
-        "session": {"type": "string", "required": true, "doc": "The service's session id, what pay and dismiss take."},
-        "target": {"type": "jid", "required": true, "doc": "The JID the refused stanza went to, or get_invoice's target."}
-      }
-    },
     "LastActivity": {
       "doc": "A XEP-0012 Last Activity answer (roster last_activity, since 1.1.5).",
       "kind": "object",
@@ -1318,7 +1302,7 @@
         "encryption": {"type": "string", "doc": "How the row is protected: `omemo` (OMEMO, either version: `omemo_profiles` says which), `otr` (since 1.1.0: a row of an OTR v3 secret chat, ChatEntry kind `secret`, kept on this device only: never archived, synced, backed up, searched or previewed in a notification), `mtproto` (since 1.1.3: a row of an MTProto secret chat, ChatEntry kind `mtproto`, kept the same way; its origin_id is the MTProto random_id), empty for cleartext, or `unreadable:<namespace>` for a message encrypted with a method tacky cannot read (XEP-0380; e.g. `unreadable:urn:xmpp:openpgp:0`), whose body is then tacky's notice naming the method, not the sender's fallback text. Since 1.2.0 also `matrix`: a Megolm row of a Matrix chat (sender_fp the sending device's Ed25519 key). Since 1.3.0 also `openpgp`: a Delta Chat mail (module `chatmail`), sender_fp `pgp:<fingerprint>` of a verified signer, untrusted_sender while that key is not one SecureJoin verified (a mail that does not open is `unreadable:urn:xmpp:openpgp:0`). `mls` only on a row a 1.3 beta stored (MLS, removed in 1.3.0): a room's or MUX channel's MLS row, readable as it was, never written now; a host that does not know a value shows the generic encrypted mark."},
         "error": {"type": "string", "doc": "What tacky said about a failed send, in words: the upload's reason (\"file exceeds server limit (N > M)\", an HTTP status), the server's error text, the encryption's; on a failed row only, absent when nothing said. Kept on the row since 1.1 (before, never set)."},
         "expires_at": {"type": "timestamp_us", "doc": "When the row's time ends and it is deleted. Since 1.1.3, on a row of an MTProto secret chat (encryption `mtproto`) whose self-destruct timer (`ttl`) runs: it starts when the message is read (ours by the peer, the peer's when we display it); at its end the row is retracted (`message <Retracted>`), what it said kept as its history (`has_history`, `message revisions`), and the peer's app deletes its copy. Since 1.1.9, on a row sent or received under a XEP-0466 timer (module `ephemeral`): ours from when it was sent, a received one from when it was displayed (absent until then; the row comes again as `<Edited>` when its countdown starts). At its end, while the installation setting `preserve_history` is on (the default), the row is retracted (`message <Retracted>`), what it said kept as its history (`has_history`, `message revisions`), and it keeps `ttl` and this field, by which a host words it as disappeared rather than retracted; while the setting is off it is deleted (`message <Expired>`). Under a timer another party set below 60 seconds our own rows' end is 60 seconds after the send (`ttl` the timer they went with). Absent otherwise."},
-        "fail_reason": {"type": "string", "doc": "On a `failed` row, why: `encrypt` (it could not be encrypted), `delivery` (the server or the peer's side bounced it, or it predates the archive's floor), `blocked` (we block the addressee), since 1.0.0-beta8 `upload` (its upload failed, or a restart cut it off; `retry_upload` runs it again and clears it), since 1.0.0-rc5 `too-large` (over the stanza size the server takes in one element, XEP-0478's max-bytes or 256 KiB; nothing was written and no retry sends it: shorten it and send again), since 1.1.0 `otr` (a secret chat's message its session could not carry: not encrypted, or secret chats turned off) and `otr_fingerprint_changed` (the secret chat's peer fingerprint changed and the user has not seen it yet, otr <State> `fingerprint_changed`), since 1.1.3 `mtproto` (an MTProto secret chat's message that could not go: the chat not ready, or the gateway refused it; a retry sends the same message again), since 1.2.0 `payment-required` (a service refused it until paid, XEP-0518: a payment <InvoiceRequired> came with it and `payment pay` sends it again), since 1.2.0 a stream error's condition (`invalid-from`, `policy-violation`, ...: the server ended the stream over it, so it is not sent again; sm <Refused>), a direct transfer's own reasons (`cancelled`, `expired`, ...: `declined` when the contact declined our direct file, which `retry_upload` offers to them again since 1.2.14, never uploads), and since 1.3.0-rc5 `not-in-room` (a room's private message, room@service/nick, that this client could not send from inside the room: a room takes one from its occupants only, so a client not in the room joins it first -- under the bookmark's nick, else its MUC/Sub subscription's -- and this says the join was refused, with the room's words as `error`, or the room refused the message as from outside it; Retry sends it again); '' otherwise."},
+        "fail_reason": {"type": "string", "doc": "On a `failed` row, why: `encrypt` (it could not be encrypted), `delivery` (the server or the peer's side bounced it, or it predates the archive's floor), `blocked` (we block the addressee), since 1.0.0-beta8 `upload` (its upload failed, or a restart cut it off; `retry_upload` runs it again and clears it), since 1.0.0-rc5 `too-large` (over the stanza size the server takes in one element, XEP-0478's max-bytes or 256 KiB; nothing was written and no retry sends it: shorten it and send again), since 1.1.0 `otr` (a secret chat's message its session could not carry: not encrypted, or secret chats turned off) and `otr_fingerprint_changed` (the secret chat's peer fingerprint changed and the user has not seen it yet, otr <State> `fingerprint_changed`), since 1.1.3 `mtproto` (an MTProto secret chat's message that could not go: the chat not ready, or the gateway refused it; a retry sends the same message again), since 1.2.0 `payment-required` (a service refused it until paid, XEP-0518; since 1.3.0 never set, the module parked for 1.4: a row a 1.3 beta failed so keeps it, and `retry` sends it again unpaid), since 1.2.0 a stream error's condition (`invalid-from`, `policy-violation`, ...: the server ended the stream over it, so it is not sent again; sm <Refused>), a direct transfer's own reasons (`cancelled`, `expired`, ...: `declined` when the contact declined our direct file, which `retry_upload` offers to them again since 1.2.14, never uploads), and since 1.3.0-rc5 `not-in-room` (a room's private message, room@service/nick, that this client could not send from inside the room: a room takes one from its occupants only, so a client not in the room joins it first -- under the bookmark's nick, else its MUC/Sub subscription's -- and this says the join was refused, with the room's words as `error`, or the room refused the message as from outside it; Retry sends it again); '' otherwise."},
         "fault": {"type": "string", "doc": "Since 1.2.14. `read` on a row tacky could not read in full: a bug in tacky, logged, the row kept as stored, so the version that fixes it reads it in full. `filed` on the row an archived message (a catch-up's) left in its place when tacky could not file it: a bug in tacky, logged, the archive's copy kept in the row; it has no text of its own. Either gives only plain fields (its ids, chat, sender, stamps, state, `is_outgoing`, `edited`, `retracted`); nothing derived from them (the reply's quote, reactions, the thread's root, `styled`, mentions). Its `content` is `text`: the body as stored when the row is a plain text message, else tacky's English line \"This message could not be displayed.\" (never a file's URL, which may hold its key); a tombstone stays one, with no content. Draw it in its place in the chat, marked as not shown in full; a host that words its own UI keys on this field and draws its own words for the English line, which is only the fallback for a host that knows no `fault`. A storage error (a locked, full or failing file) is never a fault: the call that met it fails, and a catch-up page that met it is read again at the next connect. Absent otherwise."},
         "forward_author": {"type": "string", "doc": "A XEP-0297 forward, as `messagestore` flattens its header: who wrote the original (the name the sender gave, else its JID; since 1.1.5 a name alone, from a XEP-0172 <nick/> on an inner message with no from: a gateway network's hidden author or a channel's signature), and when -- in seconds, unlike every other stamp here."},
         "forward_chat": {"type": "jid", "doc": "On a forward of ours, the chat the original is kept in on this device, for a view to go back to it; absent on a forward received."},
@@ -2326,17 +2310,6 @@
         "state": {"type": "OxKeyState", "required": true, "doc": "none: no key anywhere; ready: here and published; unpublished: here, PEP not yet in step; elsewhere: PEP lists a key this device has no secret for."}
       }
     },
-    "PaymentOption": {
-      "doc": "One way to pay a XEP-0518 invoice (its <option/>). Since 1.2.0 (reserved at 0.9.9-alpha6).",
-      "kind": "object",
-      "open": true,
-      "fields": {
-        "label": {"type": "string", "required": true, "doc": "Its display name, '' when none."},
-        "proof": {"type": "string", "required": true, "doc": "The proof type the service expects back, what pay's proof_type takes; '' when none."},
-        "qr": {"type": "string", "required": true, "doc": "A QR payload to show in place of the URI, '' when the URI is it."},
-        "uri": {"type": "string", "required": true, "doc": "The payment URI (the option's text), opened by the host."}
-      }
-    },
     "PendingUpload": {
       "doc": "A row of ours whose file has not reached the server (message pending_uploads): the local file it is, or will be, uploaded from.",
       "kind": "object",
@@ -2553,15 +2526,6 @@
       "fields": {
         "mine": {"type": "bool"},
         "reactors": {"type": "list<string>"}
-      }
-    },
-    "Receipt": {
-      "doc": "A XEP-0518 payment receipt (payment <Receipt>). Since 1.2.0 (reserved at 0.9.9-alpha6).",
-      "kind": "object",
-      "fields": {
-        "reference": {"type": "string", "required": true, "doc": "The payment network's reference, '' when none."},
-        "session": {"type": "string", "required": true, "doc": "The invoice's session."},
-        "settled": {"type": "timestamp_s", "required": true, "doc": "When it settled, 0 when none is named."}
       }
     },
     "ReportReason": {
@@ -12116,93 +12080,6 @@
             "acc": {"type": "jid", "required": true, "doc": "The account the event is about."},
             "fpr": {"type": "string", "required": true, "doc": "The fingerprint (40 hex digits), \"\" for none."},
             "state": {"type": "OxKeyState", "required": true, "doc": "As `status` says."}
-          }
-        }
-      }
-    },
-    "payment": {
-      "doc": "XEP-0518 Payment Required (Experimental, urn:xmpp:payment:0), as the payer, since 1.2.0 (reserved at 0.9.9-alpha6): a service that charges for something -- a room's entry fee, a bot's per-message charge, a server's anti-spam deposit or registration cost -- refuses a message, presence or IQ of ours with an invoice; it is held under its session and told as <InvoiceRequired> (a refused message's row fails with fail_reason `payment-required`); the user pays out of band through one of its options (Tacky never opens or parses a payment URI), and `pay` retries the refused stanza carrying the proof. Nothing is paid or retried unasked. We advertise urn:xmpp:payment:0. Since 1.3.0 the held invoices are kept in the account's store (at most 64; lapsed ones dropped), so a restart lists them and `pay` takes them; a refused IQ's caller waits for the paid retry's answer; and a XEP-0158 CAPTCHA form with the payment field is an invoice of kind captcha that `pay` answers.",
-      "scope": "account",
-      "tcl": ["tacky/xmpp/modules/payment.tcl"],
-      "methods": {
-        "dismiss": {
-          "kind": "request",
-          "doc": "Drop a held invoice unpaid (or a paid one still waiting); the stanza it refused is not retried.",
-          "since": "1.0.0-beta2",
-          "args": {
-            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
-            "session": {"type": "string", "required": true, "doc": "The invoice's session, as the service named it."}
-          },
-          "reply": "string"
-        },
-        "get_invoice": {
-          "kind": "request",
-          "doc": "Ask an entity for an invoice before anything is refused (<get-invoice service target/>, an IQ get to an entity advertising urn:xmpp:payment:0#invoice-request); the answer is held as the others are, and `pay` on it puts the payment on the next stanza sent to the target. Since 1.2.1 the entity's disco#info is asked first, and one that does not advertise the feature is an error ('the entity takes no invoice requests') with nothing sent; an entity that refuses the request answers an error, passed on with its text.",
-          "since": "1.0.0-beta2",
-          "args": {
-            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
-            "jid": {"type": "jid", "required": true, "doc": "The entity to ask (a room, a bot, the server)."},
-            "service": {"type": "string", "required": true, "doc": "What is to be paid for, from XEP-0518's registry: muc-entry, file-upload, message or registration."},
-            "target": {"type": "jid", "required": false, "doc": "The resource the payment is for, when not the entity itself."}
-          },
-          "reply": "Invoice"
-        },
-        "invoices": {
-          "kind": "request",
-          "doc": "The invoices held for the account, unpaid and not expired: each refused stanza waiting for `pay` or `dismiss`, each `get_invoice` answer and, since 1.3.0, each CAPTCHA challenge offering a payment. Since 1.3.0 kept in the account's store (at most 64, the oldest going first; a lapsed one dropped): a restart lists them again, and a refused message's invoice goes once its row is no longer failed payment-required (sent again by hand, deleted). A CAPTCHA's lives with its challenge, on its stream alone.",
-          "since": "1.0.0-beta2",
-          "args": {
-            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."}
-          },
-          "reply": "list<Invoice>"
-        },
-        "pay": {
-          "kind": "request",
-          "doc": "Retry the stanza the invoice refused, carrying <payment session><proof type>...</proof></payment>, once the user has paid through one of its options: a message row of ours goes again under its id (back to pending, as `message resend`), a room join is made again, since 1.3.0 an IQ is asked again under its id and its answer (result or error) goes to the request's caller, which waited since the refusal (after a restart, with nobody waiting, a result is <Receipt>), and a CAPTCHA (kind captcha) is answered with the session in the form's payment field and the <payment/> beside the form (an error when the challenge is gone); anything else is written again as it went; for an invoice `get_invoice` answered, the next stanza to its target carries the payment. A `dismiss`, or an invoice lapsing, answers a waiting IQ caller with the refusal. A retry answered payment-pending is <PaymentPending> and goes again by itself after its retry-after; one refused again is <InvoiceRequired> again with the reason; a <Receipt> ends it. An unknown session, or one past its expiry, is an error.",
-          "since": "1.0.0-beta2",
-          "args": {
-            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
-            "proof": {"type": "string", "required": false, "doc": "The proof token the payment network handed back, '' when the option needs none."},
-            "proof_type": {"type": "string", "required": false, "doc": "The proof's type, as the option paid through declared it (its proof attribute)."},
-            "session": {"type": "string", "required": true, "doc": "The invoice's session, as the service named it."}
-          },
-          "reply": "string"
-        }
-      },
-      "events": {
-        "InvoiceRequired": {
-          "doc": "A service refused one of the account's stanzas with <payment-required/> and an invoice (or refused a paid retry again, with the reason); it is held under the session for `pay` or `dismiss`. Show its options: each URI as a link or a QR code (its qr when it has one) and as text.",
-          "since": "1.0.0-beta2",
-          "args": {
-            "acc": {"type": "jid", "required": true, "doc": "The account the event is about."},
-            "challenge": {"type": "string", "doc": "Since 1.3.0, for kind captcha: the XEP-0158 challenge's id (captcha <Challenge> -id) whose form offers this payment in its urn:xmpp:payment:0 field; '' otherwise."},
-            "expires": {"type": "timestamp_s", "doc": "When the invoice lapses, 0 when it names no expiry."},
-            "kind": {"type": "string", "required": true, "doc": "The refused stanza's kind: message, presence or iq; since 1.3.0 captcha for a CAPTCHA form offering a payment instead of an answer (XEP-0518 section 7), whose other fields stay the host's to answer (captcha answer)."},
-            "options": {"type": "list<PaymentOption>", "required": true, "doc": "The ways to pay, in the invoice's order."},
-            "purpose": {"type": "string", "doc": "What the payment is for, as the service words it; '' when none."},
-            "reason": {"type": "string", "doc": "The <payment-required/> reason: payment-required, invalid-session, payment-expired, verification-failed or payment-insufficient."},
-            "retry_after": {"type": "int", "doc": "Seconds the service asks us to wait before retrying, 0 when it names none."},
-            "session": {"type": "string", "required": true, "doc": "The invoice's session, as the service named it."},
-            "target": {"type": "jid", "required": true, "doc": "The JID the refused stanza went to."}
-          }
-        },
-        "PaymentPending": {
-          "doc": "A paid stanza was answered payment-pending (an error of type wait): the payment is still settling, and the stanza goes again by itself after retry_after seconds (5 at least).",
-          "since": "1.0.0-beta2",
-          "args": {
-            "acc": {"type": "jid", "required": true, "doc": "The account the event is about."},
-            "retry_after": {"type": "int", "doc": "Seconds until the retry, 0 when the service names none."},
-            "session": {"type": "string", "required": true, "doc": "The invoice's session, as the service named it."}
-          }
-        },
-        "Receipt": {
-          "doc": "The service that issued a paid invoice sent its <receipt/>: the payment settled and the invoice is no longer held. Since 1.3.0 also a paid IQ retry or CAPTCHA answer the service took (a result) with no caller waiting for it: reference '' and settled 0.",
-          "since": "1.0.0-beta2",
-          "args": {
-            "acc": {"type": "jid", "required": true, "doc": "The account the event is about."},
-            "reference": {"type": "string", "doc": "The payment network's reference for it, '' when none."},
-            "session": {"type": "string", "required": true, "doc": "The invoice's session, as the service named it."},
-            "settled": {"type": "timestamp_s", "doc": "When it settled, 0 when the receipt names no time."}
           }
         }
       }

@@ -268,10 +268,6 @@ proc isArgs {module method} {
         otr/start                   { return [list acc $A jid $P/phone] }
         otr/state                   { return [list acc $A jid $P/phone] }
         otr/verify                  { return [list acc $A jid $P/phone value 1] }
-        payment/dismiss             { return [list acc $A session inv1] }
-        payment/get_invoice         { return [list acc $A jid $P service chat target $P] }
-        payment/invoices            { return [list acc $A] }
-        payment/pay                 { return [list acc $A session inv1 proof_type lightning-preimage proof abc] }
         polls/close                 { return [list acc $A jid $P id p1] }
         polls/results               { return [list acc $A jid $P id p1] }
         polls/send                  { return [list acc $A jid $P question Lunch? options {pizza sushi} allow_multiple 0] }
@@ -513,7 +509,7 @@ test wire-surface-requests-all-answered \
             return "unanswered: [join $silent {, }]"
         }
         return "all $answered answered"
-    } -result {all 634 answered}
+    } -result {all 630 answered}
 
 test wire-surface-no-internal-errors \
     {an error reply names a condition, not a Tcl internal} \

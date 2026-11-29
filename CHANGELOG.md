@@ -34,6 +34,15 @@ Removed (breaking)
   list), a channel the server keeps in the roster is an ordinary roster
   item, and `roster get` lists it again. `roster identify` still answers
   protocol `mix` for a MIX service or channel.
+- XEP-0518 Payment Required is out of 1.3.0, parked for 1.4 (tag
+  `park/mls-1.4`): the `payment` module with `dismiss`, `get_invoice`,
+  `invoices`, `pay` and the events `<InvoiceRequired>`, `<PaymentPending>`
+  and `<Receipt>`, the types Invoice, PaymentOption and Receipt, a CAPTCHA
+  form's payment field (no more `<InvoiceRequired>` kind `captcha`), and
+  the `urn:xmpp:payment:0` feature. A host's IQ is no longer held over a
+  payment refusal. A row a 1.3 beta failed `payment-required` keeps that
+  reason (none is set now: a refusal fails by its condition); the held
+  invoices are dropped at the store's open.
 
 Host-visible
 - A one-to-one call's media goes the instant the call ends, whatever the

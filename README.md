@@ -47,7 +47,7 @@ of it, with the Tcl reference and the guides under `docs/`. The handbook
 - Polls (Fluux's `urn:fluux:poll:0`), stickers, silent and scheduled
   messages
 - Publish-subscribe on any service, microblogging, stories
-- WebXDC apps, online meetings, payment requests (work in progress)
+- WebXDC apps, online meetings
 - HTTP upload and Jingle file transfer, encrypted
 - Audio and video calls, group calls (Muji)
 - XEP-0114 components for gateways and bots
