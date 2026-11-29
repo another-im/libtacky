@@ -278,6 +278,11 @@ proc ::mg::retract {acc id} {
     variable NS
     variable PUBSUB
     set r [raw $acc retract-[clock microseconds]]
+    # Available, so the server's PEP has a session of the owner to send
+    # the event from (ejabberd computes a PEP event's +notify recipients
+    # from the owner's available sessions).
+    $r write [j presence]
+    settle 500
     rawIq $r set "" [j pubsub -ns $PUBSUB { j retract -node $NS -notify 1 { j item -id $id } }]
     rawClose $r
 }
@@ -290,6 +295,11 @@ proc ::mg::touch {acc} {
     variable NS
     variable PUBSUB
     set r [raw $acc touch-[clock microseconds]]
+    # Available, so the server's PEP has a session of the owner to send
+    # the event from (ejabberd computes a PEP event's +notify recipients
+    # from the owner's available sessions).
+    $r write [j presence]
+    settle 500
     set st [rawIq $r get $acc [j pubsub -ns $PUBSUB { j items -node $NS }]]
     foreach ps [xsearch $st pubsub] {
         foreach its [xsearch $ps items] {
