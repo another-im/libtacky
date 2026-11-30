@@ -180,13 +180,11 @@ USERS=(
   "answerb:answerbpass"
   "answerc:answercpass"
   # test_megolm_*.tcl (megolm/0): three room members and a newcomer, each
-  # suite clearing their megolm/0 nodes first; mgmig the account of the
-  # migration fixture (a store matrix-e2e/0 wrote).
+  # suite clearing their megolm/0 nodes first.
   "mga:mgapass"
   "mgb:mgbpass"
   "mgc:mgcpass"
   "mgd:mgdpass"
-  "mgmig:mgmigpass"
   # test_two_devices.tcl: the two-device account and its contact.
   "twodev:twodevpass"
   "twopeer:twopeerpass"

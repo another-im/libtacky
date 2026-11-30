@@ -22,6 +22,9 @@ Docs
 - `mux create_channel` and `update_channel` no longer say Megolm channels
   are refused: only MLS and the retired mux-megolm/0 are; a channel
   requiring `https://ns.another.im/megolm/0` is made in Megolm mode.
+- matrix.tcl's header, the `matrix` module's doc, matrix-e2e-0.md and the
+  protocol table describe megolm/0 as it is (matrix-e2e/0 retired, neither
+  spoken nor read); the rigs no longer register the unused `mgmig`.
 
 ## 1.3.0-rc10 — 2026-11-30
 

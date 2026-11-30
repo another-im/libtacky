@@ -1,24 +1,33 @@
-# tacky_matrix - Matrix end-to-end encryption for one account's chats with
-# Matrix users and rooms through a gateway that speaks https://ns.another.im/matrix-e2e/0
-# (docs/protocol/matrix-e2e-0.md): the XMPP side of tacky::xmpp::matrix
-# (tacky/xmpp/matrix.tcl, the protocol in Tcl) over tacky::olm (vodozemac's
-# Olm, Megolm, SAS and Ed25519). libtacky names no gateway: a chat is a
-# Matrix chat when the domain of its JID advertises https://ns.another.im/matrix-e2e/0
-# and the identity gateway/matrix in its disco#info.
+# tacky_matrix - Olm and Megolm for one account's chats, the device side of
+# https://ns.another.im/megolm/0 (docs/protocol/megolm-0.md): between XMPP
+# accounts with no gateway (a 1:1 chat or a members-only, non-anonymous
+# room turned to Megolm, a MUX channel in Megolm mode), and with Matrix
+# users and rooms through a Matrix gateway (megolm-0 10). The XMPP side of
+# tacky::xmpp::matrix (tacky/xmpp/matrix.tcl, the protocol in Tcl) and
+# tacky::xmpp::megolm (tacky/xmpp/megolm.tcl, the rules that need no XMPP)
+# over tacky::olm (vodozemac's Olm, Megolm, SAS and Ed25519). libtacky names
+# no gateway: a chat is a gateway's Matrix chat when the domain of its JID
+# advertises https://ns.another.im/megolm/0 and the identity gateway/matrix
+# in its disco#info (the first one the server lists, pinned, 10.1).
 #
 # The courier model. Every private key -- the Olm account, the Olm sessions,
 # the Megolm sessions, the cross-signing seeds -- lives on this device only,
 # in the account's store (module_state rows of module `matrix`, the main
-# tier); the gateway keeps the public keys and relays ciphertext. One Matrix
-# device per installation: the device id is drawn once and kept, and the
-# gateway binds it to this resource (<device/>).
+# tier). The device's public keys are items of the account's PEP node
+# (megolm-0 2), its one-time keys are claimed through the server (4); a
+# gateway only translates and holds no key. One device per installation:
+# its id computed from the account, the resource and the identity key
+# (1.2).
 #
-# Matrix chats are ordinary chats: archived, synced, searched and backed up
+# Megolm chats are ordinary chats: archived, synced, searched and backed up
 # as any chat; their rows carry `encryption matrix` and `sender_fp` the
 # sending device's Ed25519 key. Room events ride on <message> both ways
-# (<event xmlns='https://ns.another.im/matrix-e2e/0'/>), so carbons give our other
-# devices our sends and the account's archive keeps the ciphertext; what is
-# addressed to one device rides on <iq> (to-device, the keys, the queue).
+# (<event xmlns='https://ns.another.im/megolm/0'/>, 6), so carbons give our
+# other devices our sends and the account's archive keeps the ciphertext;
+# what is addressed to one device rides on <message> too (<to-device/> to
+# the account's bare JID, 3), filed in the inbox and worked through in
+# order. The protocol before it, matrix-e2e/0 (registration, key upload
+# and the gateway's queue by iq), is neither spoken nor read (11).
 #
 # Public API (wire methods; schema module `matrix`):
 #   state -jid            -> MatrixChatState
@@ -66,8 +75,8 @@
 #                           call key out of Olm goes to matrixrtc OnKey, a
 #                           ring or decline out of Megolm to OnRoomEvent
 #   OnSetting KEY VALUE     matrix_e2e_enabled
-#   Advertised              1 while https://ns.another.im/matrix-e2e/0 is in our caps: on,
-#                           and a gateway registered with or found (matrixrtc.tcl)
+#   Advertised              1 while on and a Matrix gateway is pinned or found
+#                           (matrixrtc.tcl: MatrixRTC's feature follows it)
 #
 # Storage (module_state, module `matrix`, one row per key, text dicts):
 #   account               {device_id mxid gw registered fb_prev_at retired ...}
@@ -92,8 +101,8 @@
 #   reactev/<evid>        a reaction event {target mxid key attrs kids ns fp}
 #   xsign                 the cross-signing seeds {master self user ts}
 #   xsign_verified/<mxid> the master keys we verified {master signed ts}
-#   inbox/<seq>           a gateway item taken and not yet processed
-#   seq                   the newest gateway seq taken
+#   inbox/<seq>           a to-device message taken and not yet processed
+#   seq                   the newest inbox seq taken
 # A backup carries device/, user/ and xsign_verified/ only (backup.tcl).
 #
 # Rules kept:
@@ -109,23 +118,26 @@
 #      the room key (the trusted-session rule); the event's own sender_key
 #      and device_id are not trusted (sender_key only picks among the
 #      bindings of one session id, never re-bound).
-#   7. An <event/> is opened only from a gateway of ours (FromGateway), and
-#      a gateway is only a domain our server's items or the roster's
-#      transports name whose disco#info says so.
+#   7. An <event/> with a gateway's attributes (an id, a room), a <sent/>
+#      and a u%srv@ mapping are honoured only from the account's gateway
+#      (FromGateway: the one pinned, or a domain our server's items or the
+#      roster's transports name whose disco#info says so); an event naming
+#      neither is one between XMPP accounts (megolm-0 10.1).
 #   4. Room keys go to every device of every member, ours included, except
 #      blocked ones (withheld m.blacklisted); a forwarded key is taken only
 #      from an own verified device, and a key request is answered only to one.
-#   5. A gateway item is taken (stored) before its iq is answered and
-#      processed after; its seq deduplicates a redelivery.
-#   6. With matrix_e2e_enabled 0 nothing is advertised or registered, and
-#      the gateway's iqs are answered service-unavailable. Unset is 1 since
-#      1.3.0 (0 in 1.2), and on an account whose server has no Matrix
-#      gateway nothing happens either: no device, no keys, no timer, and
-#      neither https://ns.another.im/matrix-e2e/0 nor MatrixRTC's feature in our caps
-#      until a gateway is found through the server's items (the search
-#      walk every connect makes anyway) or the roster's transports (one
-#      disco#info each, shared through `disco ask` for the session), or
-#      was registered with before (Advertised).
+#   5. A to-device message is taken (stored in the inbox) before it is
+#      processed; a digest of its sender, type, txn, device and body
+#      deduplicates a redelivery (tdseen).
+#   6. With matrix_e2e_enabled 0 megolm/0 is not advertised and a claim
+#      asked of this device is answered service-unavailable. Unset is 1
+#      since 1.3.0 (0 in 1.2). megolm/0 needs no gateway; what is a Matrix
+#      gateway's (its chats, MatrixRTC's feature in our caps, the key
+#      backup) waits until one is found through the server's items (the
+#      search walk every connect makes anyway) or, only when the server
+#      lists none, the roster's transports (one disco#info each, shared
+#      through `disco ask` for the session), or was pinned before
+#      (Advertised).
 
 namespace eval ::tacky::xmpp::client::matrix {
     # megolm/0 (docs/protocol/megolm-0.md). The protocol before it,
@@ -282,9 +294,6 @@ tacky::type tacky_matrix {
     # OTK_LOW); the pause before the next few keys.
     variable PoolFilling 0
     variable PoolTimer ""
-    # 1 once this session's <resume/> answered; 1 while a <device/> or a
-    # <resume/> is out
-    # The new device ids drawn this connection on a bound-elsewhere.
     # 1 once the secrets list was read this connection
     variable SecretsRead 0
     # 1 once our own user's keys were asked this connection, 2 once answered
@@ -303,7 +312,7 @@ tacky::type tacky_matrix {
     variable TickTimer ""
     # The Matrix call driver (matrixcall.tcl), "" on a client with no calls.
     variable Driver ""
-    # domain -> 1 when the gateway carries calls (https://ns.another.im/matrix-e2e/0#calls).
+    # domain -> 1 when the gateway carries calls (https://ns.another.im/megolm/0#calls).
     variable GwCalls
     # domain -> the features of a gateway that speaks the protocol (its
     # disco#info or the services walk), for GatewayHas.
@@ -597,7 +606,7 @@ tacky::type tacky_matrix {
         expr {$v ne "0"}
     }
 
-    # Whether the account has a Matrix gateway: the one registered with, or
+    # Whether the account has a Matrix gateway: the one pinned to it, or
     # one found this run whose disco#info says so.
     method HasGateway {} {
         if {[$self A gw] ne ""} { return 1 }
@@ -605,10 +614,9 @@ tacky::type tacky_matrix {
         return 0
     }
 
-    # Whether https://ns.another.im/matrix-e2e/0 is in our caps: on, and a gateway
-    # there (since 1.3.0: on by default, an account with no Matrix gateway
-    # advertises nothing of it). MatrixRTC's feature follows (matrixrtc
-    # Advertise).
+    # Whether the account's Matrix gateway counts: on, and one pinned or
+    # found (megolm/0 itself is in our caps without one, Advertise).
+    # MatrixRTC's feature follows (matrixrtc Advertise).
     method Advertised {} { expr {[$self Enabled] && [$self HasGateway]} }
 
     method Advertise {} {
@@ -625,7 +633,7 @@ tacky::type tacky_matrix {
         catch {$client matrixrtc Advertise}
     }
 
-    # The account's own gateway: the one registered with, else the one
+    # The account's own gateway: the one pinned to it, else the one
     # ChooseGateway would take; "" for none yet.
     method OwnGateway {} {
         if {[$self A gw] ne ""} {
@@ -726,7 +734,7 @@ tacky::type tacky_matrix {
         set NoClaim [dict create]
         if {![$self Enabled]} return
         $self StartNative
-        # The domains to ask: the gateway we registered with and the
+        # The domains to ask: the account's pinned gateway and the
         # roster's transports (our server's items come as <Services>). A
         # gateway is only one of these whose disco#info says so, never a
         # domain merely seen in an <event/> or named by a chat we keep
@@ -929,7 +937,7 @@ tacky::type tacky_matrix {
     }
 
     # Whether CHAT can be rung: a Matrix 1:1 chat whose gateway carries
-    # calls (the feature `https://ns.another.im/matrix-e2e/0#calls`), on a client with
+    # calls (the feature `https://ns.another.im/megolm/0#calls`), on a client with
     # the call module and a media backend that carries audio calls. The
     # chat list's `callable` (chatlist.tcl) reads it beside the peer's caps.
     method Callable {chat} {
@@ -1001,7 +1009,7 @@ tacky::type tacky_matrix {
         $Driver OnEvent [Bare $chat] $room [dict get $f sender] $etype $content $stanza
     }
 
-    # Whether the account speaks Matrix here: a gateway registered with or
+    # Whether the account speaks Matrix here: a gateway pinned or
     # seen to speak the protocol, or cross-signing seeds or verified users
     # kept. Only then are its synced lists read at <Ready> (-lazy): an
     # account that never had a Matrix gateway has no such nodes to ask for,
@@ -3900,7 +3908,7 @@ tacky::type tacky_matrix {
 
     # Whether a stanza with an <event/> is a gateway's of ours: its sender's
     # domain (for our own copy, a carbon or the archive's, its addressee's)
-    # is the gateway we registered with or a domain whose disco#info says
+    # is the account's pinned gateway or a domain whose disco#info says
     # gateway/matrix, asked of our server's items and the roster's
     # transports only (AUDIT-B B3, B8).
     method FromGateway {stanza} {

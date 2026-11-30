@@ -1,8 +1,9 @@
 # tacky_matrixbackup - server-side key backup for the account's Matrix
 # chats (since 1.3.0): Matrix's m.megolm_backup.v1.curve25519-aes-sha2 on the
-# device, through the gateway of https://ns.another.im/matrix-e2e/0, which proxies the
-# homeserver's /room_keys API (docs/protocol/matrix-e2e-0.md, "Key
-# backup"). Owned by the matrix module (matrix.tcl's component Backup, as
+# device, through the account's Matrix gateway (megolm-0 10's <backup/>
+# under https://ns.another.im/megolm/0), which proxies the homeserver's
+# /room_keys API (the iqs as docs/protocol/matrix-e2e-0.md, "Key backup",
+# has them). Owned by the matrix module (matrix.tcl's component Backup, as
 # matrixcall.tcl's driver is), which hands it every inbound Megolm session it
 # stores (Noted) and every placeholder it asks a key for (Wanted), and
 # carries its sealed key in the matrix-secrets item (SealedNode, TakeSealed).

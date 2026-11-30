@@ -1,8 +1,8 @@
 # https://ns.another.im/megolm/0 — Olm and Megolm over XMPP
 
-Status: Implemented, the device side (branch feat/megolm-0, for 1.3.0;
-replaces [matrix-e2e-0.md](matrix-e2e-0.md), which is Legacy: read in
-stored stanzas, never written). Code: `tacky/xmpp/modules/matrix.tcl` (the
+Status: Implemented, the device side (since 1.3.0-rc9; replaces
+[matrix-e2e-0.md](matrix-e2e-0.md), which is retired: neither spoken nor
+read, §11). Code: `tacky/xmpp/modules/matrix.tcl` (the
 device; the module and its API keep the name `matrix`), `tacky/xmpp/megolm.tcl`
 (the rules of this document that need no XMPP: ids, items, the binding's
 bytes), `tacky/xmpp/matrix.tcl` (the Matrix JSON, no XMPP), `tacky::olm`

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# rig-megolm.sh -- run the megolm/0 rig suites (and the suites the retiring
-# matrix-e2e/0 and the MUX channels have) against one server, one server
+# rig-megolm.sh -- run the megolm/0 rig suites (with the Matrix gateway's
+# and the MUX channels') against one server, one server
 # start for the lot, each suite in its own run.tcl (run.tcl -integration
 # takes one suite), the chain the gate uses: with_<server>.sh, the OMEMO
 # bot (with_bot.sh), and for a test_mux_*/test_megolm_mux suite a MUX

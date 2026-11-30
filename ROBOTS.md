@@ -1677,9 +1677,10 @@ cross-signing from three Ed25519 seeds, the Olm and Megolm payload checks,
 the SAS machine for both roles and both transports; no XMPP, no clock) and
 `tacky/xmpp/modules/matrix.tcl`, the chats: since 1.3.0 the wire is
 `https://ns.another.im/megolm/0` (docs/protocol/megolm-0.md; matrix-e2e/0 is
-Legacy, read in stored stanzas only), with `tacky/xmpp/megolm.tcl`
-(`tacky::xmpp::megolm`, the rules that need no XMPP: the user id of a JID,
-the computed device id, items, the OMEMO binding's bytes). It needs no
+retired, neither spoken nor read since 1.3.0-rc9, megolm-0 §11), with
+`tacky/xmpp/megolm.tcl` (`tacky::xmpp::megolm`, the rules that need no
+XMPP: the user id of a JID, the computed device id, items, the OMEMO
+binding's bytes). It needs no
 gateway: the device's keys are items of the account's open PEP node,
 to-device messages go to the bare JID (carbons, the archive), one-time
 keys by the server's claim, a live claim or the fallback key, and Megolm
@@ -1796,7 +1797,8 @@ client replays the call inbox. Unit suite
 had none in v1; the r13 brief: the device side of
 `m.megolm_backup.v1.curve25519-aes-sha2` and the wire to a gateway that
 proxies the homeserver's `/room_keys` (docs/protocol/matrix-e2e-0.md, "Key
-backup"; the gateway half is anotherim-server's). Decided: **on by default
+backup", since 1.3.0 under megolm/0, §10; the gateway half is
+anotherim-server's). Decided: **on by default
 while Matrix E2EE is on**, as Element has it, with no setting of its own:
 the first cross-signed device that finds no backup, once it has read the
 account's secrets list, makes one, and its private key travels to the

@@ -1,13 +1,14 @@
 # https://ns.another.im/matrix-e2e/0 — Matrix end-to-end encryption through a gateway
 
-Status: Legacy since 1.3.0: replaced by [megolm-0.md](megolm-0.md)
+Status: Retired since 1.3.0-rc9: replaced by [megolm-0.md](megolm-0.md)
 (`https://ns.another.im/megolm/0`), under which the room events, `<sent/>`,
 the room iqs, media and the key backup below keep their shape and the
 device's registration, key upload, query and claim iqs, the iq
 `<to-device/>`, `<resume/>` and the per-device queue are gone. This
-namespace is read in stored and archived stanzas (an `<event/>` kept as a
-placeholder, an archive's copy) and never written. What follows is the
-protocol as it was.
+namespace is neither spoken nor read (megolm-0 §11): a stored or archived
+`<event/>` under it stays a placeholder, and a device that held a
+matrix-e2e/0 device deletes its state once and starts as a new one. What
+follows is the protocol as it was.
 
 A Matrix user `@u:srv` and a Matrix room are reached through a gateway `G`
 that is a Matrix homeserver for the XMPP server's users: each XMPP account

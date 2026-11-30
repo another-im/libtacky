@@ -584,8 +584,9 @@ tacky::type tacky_calls {
     # is kept on the call (`local_sdp`) for the driver to send as it is.
     # (matrix-e2ee-design.md §10.2.)
 
-    # Whether a peer is a Matrix chat: its domain is a gateway speaking
-    # https://ns.another.im/matrix-e2e/0. The call tier has no matrix module.
+    # Whether a peer is a Matrix chat: its domain is a Matrix gateway
+    # (https://ns.another.im/megolm/0, megolm-0 10). The call tier has no
+    # matrix module.
     method IsMatrixPeer {peer} {
         if {![$client has matrix]} { return 0 }
         expr {![catch {$client matrix IsMatrix [jid bare $peer]} m] && $m == 1}
