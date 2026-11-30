@@ -310,11 +310,17 @@ to. Its text stays as it is (plain, or XEP-0384 where that works).
   the user's choice.
 - A 1:1 chat or a XEP-0045 room: when the user turned it on
   (`matrix set_encrypted`), which needs every member to have at least one
-  device (`matrix state` says `can_encrypt`, and the `reason` when not);
-  the first Megolm event that opens in a chat that is none turns it on
-  there too (one that does not open changes nothing: anyone can send a
-  stanza). OMEMO stays the default end-to-end encryption between
-  XMPP accounts; this document adds a second one and removes none.
+  device (`matrix state` says `can_encrypt`, and the `reason` when not).
+  The first Megolm event that opens in a chat that is neither Megolm nor
+  OMEMO (plain) turns it on there too; one that does not open changes
+  nothing (anyone can send a stanza). A Megolm event that opens in a chat
+  whose OMEMO is on never switches it: it is read and shown, the chat
+  stays OMEMO, and the device offers the switch to the user (who may take
+  it with `matrix set_encrypted`). Otherwise whoever can send as a member
+  (the member's server, anyone holding the member's password) could take
+  a verified OMEMO chat out of OMEMO's trust with no word from the user.
+  OMEMO stays the default end-to-end encryption between XMPP accounts;
+  this document adds a second one and removes none.
 - One chat has one mode. A chat turned to Megolm sends Megolm only: its
   OMEMO switch is off and is not offered back. An OMEMO message that
   still comes from a peer's device without Megolm is read.
@@ -431,6 +437,18 @@ current outbound session (§4), and sends each `m.room_key` inside Olm in
 gets `m.room_key.withheld` `m.blacklisted`, one with no usable key
 `m.no_olm`. Then the event.
 
+- **Verified users, as OMEMO.** Once the user verified a member (§8: the
+  member's master key, or any device of theirs, by a SAS, a
+  cross-signing chain, a bound OMEMO device the user verified, or by
+  hand), that member's devices that are not verified get no room key:
+  `m.room_key.withheld` `m.unverified`, and the user is told. A device
+  verified later gets the session at its current index at the next send.
+  Our own account counts as verified once another device of ours is
+  (holding our own seeds is no decision of the user's). This is OMEMO's
+  rule (XEP-0384's trust after a verification: nobody new is trusted on
+  sight), so a device a member's server adds reads nothing until the user
+  looks at it.
+
 - **No history for newcomers.** A device gets the session **at its
   current index**: it opens what is sent from then on and nothing sent
   before, whatever the room's archive hands it. There is no setting that
@@ -455,7 +473,9 @@ gets `m.room_key.withheld` `m.blacklisted`, one with no usable key
 
 A device's trust is `verified`, `unverified` or `blocked`, and a chat
 shows attention when a member has a device that is neither verified nor
-blocked while the user has verified that member. Three things verify,
+blocked while the user has verified that member (such a device gets no
+room key, §7). A device new on a verified user, our own account
+included, is told to the user. Three things verify,
 and they feed one decision, so the user never verifies the same person
 twice:
 

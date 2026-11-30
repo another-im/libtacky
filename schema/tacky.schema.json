@@ -1127,12 +1127,13 @@
       "kind": "object",
       "fields": {
         "algorithm": {"type": "string", "required": true, "doc": "The room's algorithm, m.megolm.v1.aes-sha2; \"\" when not encrypted."},
-        "attention": {"type": "int", "required": true, "doc": "Devices waiting for the user: a changed key, a new device of a verified user."},
+        "attention": {"type": "int", "required": true, "doc": "Devices waiting for the user: a changed key, a new device of a verified user. Since 1.3.0 every device not verified of a member the user verified (its master key, or any device of theirs): such a device gets no room key (`<KeyWithheld>`)."},
         "can_encrypt": {"type": "bool", "required": false, "doc": "Since 1.3.0-rc9 (megolm/0). For a chat between XMPP accounts that is not Megolm yet: `set_encrypted` would turn it on now."},
         "direct": {"type": "bool", "required": true, "doc": "A DM."},
         "encrypted": {"type": "bool", "required": true, "doc": "Whether the room has m.room.encryption."},
         "gateway": {"type": "bool", "required": false, "doc": "Since 1.3.0-rc9 (megolm/0). The chat is one through a Matrix gateway."},
         "jid": {"type": "jid", "required": true, "doc": "The chat."},
+        "megolm_offer": {"type": "bool", "required": false, "doc": "Since 1.3.0 (megolm/0). A Megolm message came in this chat between XMPP accounts while its OMEMO was on, and the chat is not Megolm: it was read, the chat stayed OMEMO (`<MegolmOffer>`). `set_encrypted` switches it."},
         "members": {"type": "list<MatrixMember>", "required": true, "doc": "The members and their devices."},
         "own_device": {"type": "string", "required": true, "doc": "This device's Matrix device id."},
         "own_verified": {"type": "bool", "required": true, "doc": "This device is cross-signed by the account's self-signing key."},
@@ -7536,6 +7537,25 @@
             "mxid": {"type": "string", "required": true, "doc": "A Matrix user id, @user:server."}
           }
         },
+        "KeyWithheld": {
+          "doc": "A send gave the room key to no device in `devices`: they are devices not verified of a user the user verified (the master key, or any device of theirs), and got m.room_key.withheld m.unverified. They read nothing from then on until the user verifies them (`trust`, `verify_user`), which gives them the key at the next send. Told once per device per outbound session.",
+          "since": "1.3.0",
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account the event is about."},
+            "devices": {"type": "list<string>", "required": true, "doc": "The device ids."},
+            "jid": {"type": "jid", "required": true, "doc": "The chat the send was in."},
+            "mxid": {"type": "string", "required": true, "doc": "A Matrix user id, @user:server (our own for a device of our own account)."}
+          }
+        },
+        "MegolmOffer": {
+          "doc": "A Megolm message came in a 1:1 chat or a XEP-0045 room between XMPP accounts whose OMEMO is on. It was read and shown; the chat stays OMEMO, since a received message never switches it (megolm-0 §5.1). The host may offer the switch, which `set_encrypted` makes. Told once per chat until it switches; `state`'s `megolm_offer` keeps it.",
+          "since": "1.3.0",
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account the event is about."},
+            "jid": {"type": "jid", "required": true, "doc": "The chat: a contact's bare JID or a room's."},
+            "sender": {"type": "string", "required": true, "doc": "The bare JID of the member whose Megolm message it was, \"\" when not known."}
+          }
+        },
         "Members": {
           "doc": "A chat's members or their devices changed: ask `matrix members` again.",
           "since": "1.1.3",
@@ -7545,7 +7565,7 @@
           }
         },
         "NewDevice": {
-          "doc": "A device seen for the first time on a verified user.",
+          "doc": "A device seen for the first time on a verified user. Since 1.3.0 also on our own account, and on a user verified by a device of theirs alone; such a device gets no room key until verified (`<KeyWithheld>`).",
           "since": "1.1.3",
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account the event is about."},

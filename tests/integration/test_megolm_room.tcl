@@ -84,13 +84,15 @@ namespace eval ::test::megolm_room {
         -cleanup { ::mg::down }
     }
 
-    test megolm-room-three {§5: in mga's members-only non-anonymous room with mgb and mgc, Megolm on: each member's text is a groupchat Megolm event the other two read} \
+    test megolm-room-three {§5: in mga's members-only non-anonymous room with mgb and mgc, Megolm on by each (an event no longer switches a room whose OMEMO is on, since 1.3.0): each member's text is a groupchat Megolm event the other two read} \
         {*}$common -body {
             variable A
             variable B
             variable C
             set room [room [list $B $C]]
             set r [on $A $room]
+            on $B $room
+            on $C $room
             set out {}
             foreach w [list $A $B $C] {
                 set t [::mg::say "from [jid username $w]"]

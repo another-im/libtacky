@@ -49,6 +49,24 @@ Host-visible
   unpublished before (LiveKit reuses it) is the member's screen; before,
   on the webrtc backend, its picture stayed their camera's stream and the
   watch never said it (a MatrixRTC call and a voice channel alike).
+- Megolm trust works like OMEMO's (the owner's ruling of 2026-11-30,
+  FR13 C1 and C3). A Megolm message received in a 1:1 chat or a
+  XEP-0045 room whose OMEMO is on no longer switches the chat to Megolm:
+  it is read and shown, the chat stays OMEMO, and the host is told once
+  (`matrix <MegolmOffer>` jid, sender; `matrix state`'s `megolm_offer`)
+  to offer the switch, which `matrix set_encrypted` makes. Before, the
+  contact's server, or anyone holding the contact's password, could take
+  a verified OMEMO chat (or a room, for every member) out of OMEMO. A chat
+  without OMEMO still turns Megolm at the first message, and a MUX
+  channel's mode is still its item's. Once the user verified a member
+  (the master key, or any device: a SAS, cross-signing, a bound verified
+  OMEMO device, by hand), a send gives the room key to none of that
+  member's devices not verified: they get m.room_key.withheld
+  m.unverified, the host hears `matrix <KeyWithheld>` (jid, mxid,
+  devices), and `attention` counts them; a device verified later gets
+  the key at the next send. Our own account is such a member once
+  another device of ours is verified. A device new on our own account
+  is `matrix <NewDevice>` too.
 - A message sent again with `message resend -plaintext 1` into a MUX
   channel (not its lobby) is refused: the row stays failed with
   "a channel takes no message without encryption". The service refused

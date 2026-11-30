@@ -6,8 +6,10 @@
 #                             with <event type=m.room.encrypted/> (Megolm
 #                             ciphertext), the EME hint, an origin-id and a
 #                             fallback body that is not the text; mgb reads it
-#   megolm-dm-turns-on-there  §5.1 the first Megolm event mgb receives turns the
-#                             chat on on mgb's side: its answer goes Megolm
+#   megolm-dm-offered-there   §5.1 the first Megolm event mgb receives, its
+#                             chat's OMEMO on, is read and offers the switch
+#                             (since 1.3.0: it no longer turns the chat);
+#                             switched by mgb's word, its answer goes Megolm
 #   megolm-dm-edit            §6 an edit (m.replace) is a correction of the
 #                             row on mgb's side, never in the clear
 #   megolm-dm-reaction        §6 a reaction (m.reaction) reaches mgb
@@ -95,20 +97,22 @@ namespace eval ::test::megolm_dm {
                 [dict get [[::mg::c $A] matrix state -jid $B] encrypted]
         } -result [list ok chat m.room.encrypted $::mg::NS 1 1 m.megolm.v1.aes-sha2 1 1 matrix {} 1 1]
 
-    test megolm-dm-turns-on-there {§5.1: mgb never turned Megolm on; the first Megolm event it receives does, so its answer is a Megolm event mga reads} \
+    test megolm-dm-offered-there {§5.1: mgb never turned Megolm on; the first Megolm event it receives, its chat's OMEMO on, is read and offers the switch (megolm_offer, since 1.3.0) and changes nothing more; mgb switches, and its answer is a Megolm event mga reads} \
         {*}$common -body {
             variable A
             variable B
             on $A $B
             aSays [::mg::say "first"]
             set st [dict get [[::mg::c $B] matrix state -jid $A] encrypted]
+            lappend st [dict get [[::mg::c $B] matrix state -jid $A] megolm_offer]
+            on $B $A
             set back [::mg::say "answer"]
             [::mg::c $B] message send -chat $A -body $back
             set row [::mg::waitRow $A $B $back]
             set ev [lindex [::mg::eventsOut $B $A] end]
             list $st [dict get $ev evtype] [expr {[string first $back [dict get $ev xml]] < 0}] \
                 [dict get $row encryption]
-        } -result {1 m.room.encrypted 1 matrix}
+        } -result {{0 1} m.room.encrypted 1 matrix}
 
     test megolm-dm-edit {§6: mga's edit of its message is a correction of mgb's row (m.replace inside Megolm), the new text never on the wire in the clear} \
         {*}$common -body {
@@ -134,6 +138,7 @@ namespace eval ::test::megolm_dm {
             on $A $B
             set text [::mg::say "react"]
             set brow [aSays $text]
+            on $B $A
             tacky message react -acc $B -chat $A -id [idOf $B $A $brow] -emoji "❤"
             set ts [dict get [::mg::rowWith $A $B $text] timestamp]
             ::mg::waitUntil {[dict size [[::mg::c $A] message messagestore reactionsForMessage $B $ts]] > 0}

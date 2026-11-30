@@ -420,7 +420,7 @@ tacky::type ::tacky::core::wire::jsonify_type {
         mtproto/chats           {list {dict {mine bool}}}
         mtproto/set_ttl         int
         mtproto/verify          bool
-        matrix/state            {dict {encrypted bool direct bool own_verified bool attention int gateway bool can_encrypt bool members {list matrix_member}}}
+        matrix/state            {dict {encrypted bool direct bool own_verified bool attention int gateway bool can_encrypt bool megolm_offer bool members {list matrix_member}}}
         matrix/members          {list matrix_member}
         matrix/devices          {list matrix_device}
         matrix/verify_user      matrix_sas
@@ -724,6 +724,7 @@ tacky::type ::tacky::core::wire::jsonify_type {
         mtproto/<Request>       {dict {date int}}
         mtproto/<Screenshot>    {dict {ids list}}
         matrix/<State>          {dict {encrypted bool attention int}}
+        matrix/<KeyWithheld>    {dict {devices list}}
         matrix/<Sas>            {dict {emoji {list {dict {}}} decimal {list int}}}
         matrix/<BackupChanged>  {dict {enabled bool backed_up int total int key_held bool restored int}}
         blocking/<Changed>      {dict {list list}}
