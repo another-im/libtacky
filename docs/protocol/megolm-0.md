@@ -417,7 +417,7 @@ client writes for that type (`m.room.message` and its msgtypes,
   A picture's thumbnail (`info.thumbnail_file`, or a plain
   `thumbnail_url` at a gateway) is fetched by the receiver's library
   itself, under the rules an automatic download of the file has, the size
-  that counts being the thumbnail's own, at most 64 KiB; it is checked and
+  that counts being the thumbnail's own, at most 256 KiB; it is checked and
   decrypted as the file is, taken only as a PNG, JPEG or WebP picture by
   its bytes, and shown as the row's preview. Its url and key stay in the
   library. A larger thumbnail is not shown.

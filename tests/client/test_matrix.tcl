@@ -1121,13 +1121,13 @@ test matrix-a-received-thumbnail-follows-the-auto-download-rule \
     } -result {{} 0}
 
 test matrix-a-bad-received-thumbnail-is-dropped \
-    {no thumbnail on the row for one whose thumbnail_info says it is over 64 KiB (not fetched), one whose bytes are over it though the event says less (stopped at the cap), one that is no picture by its bytes (a "PNG" of text), one whose ciphertext was changed (its hash)} \
+    {no thumbnail on the row for one whose thumbnail_info says it is over 256 KiB (not fetched), one whose bytes are over it though the event says less (stopped at the cap), one that is no picture by its bytes (a "PNG" of text), one whose ciphertext was changed (its hash)} \
     {*}$::mxg::common -body {
         ::mxg::up
         set room [::mxg::dm]
         set out {}
-        ::mxg::peer::sendImage BOBPHONEAA $room a.png aaaa image/png [::mxg::png 100] image/png 70000
-        ::mxg::peer::sendImage BOBPHONEAA $room b.png bbbb image/png [::mxg::png 70000] image/png 1000
+        ::mxg::peer::sendImage BOBPHONEAA $room a.png aaaa image/png [::mxg::png 100] image/png 300000
+        ::mxg::peer::sendImage BOBPHONEAA $room b.png bbbb image/png [::mxg::png 300000] image/png 1000
         ::mxg::peer::sendImage BOBPHONEAA $room c.png cccc image/png [string repeat "not a picture " 20] image/png
         set turl [::mxg::peer::sendImage BOBPHONEAA $room d.png dddd image/png [::mxg::png 100] image/png]
         set b $::mxg::Blobs($turl)
@@ -1139,6 +1139,20 @@ test matrix-a-bad-received-thumbnail-is-dropped \
         }
         set out
     } -result {a.png {} b.png {} c.png {} d.png {}}
+
+test matrix-a-large-received-thumbnail-is-shown \
+    {a thumbnail of 200000 bytes, more than we attach ourselves and what another Matrix client's may be, is fetched and put on the row whole; the picture itself is not fetched} \
+    {*}$::mxg::common -body {
+        ::mxg::up
+        set room [::mxg::dm]
+        set tb [::mxg::png 200000]
+        set before [llength [lsearch -all -inline -index 0 $::mxg::Events media-fetch]]
+        ::mxg::peer::sendImage BOBPHONEAA $room big.png [string repeat "picture " 50] image/png $tb image/png 200000
+        ::mxg::pump
+        set att [lindex [dict getdef [lindex [::mxg::rows e $::mxg::BOBJID] end] attachments {}] 0]
+        list [expr {[dict getdef $att thumb ""] eq "data:image/png;base64,[binary encode base64 $tb]"}] \
+            [expr {[llength [lsearch -all -inline -index 0 $::mxg::Events media-fetch]] - $before}]
+    } -result {1 1}
 
 test matrix-a-received-thumbnail-is-fetched-once-per-row \
     {the same event again (an archive replay) on a row that has its thumbnail starts no download of it, and the row keeps it} \

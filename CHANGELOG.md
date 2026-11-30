@@ -6,7 +6,7 @@ Host-visible
 - A picture received in a Megolm chat (megolm/0, or a gateway's Matrix
   chat) shows its preview: the library fetches the event's thumbnail itself
   (its own encrypted file), under exactly the chat's automatic-download rule
-  and at most 64 KiB, checks and decrypts it, and puts it on the row's
+  and at most 256 KiB, checks and decrypts it, and puts it on the row's
   `Attachment.thumb` as a `data:` URI with its width and height, told by
   `<Edited>`. Before, such a row had no thumbnail until the picture itself
   was downloaded.
