@@ -51,6 +51,11 @@ Host-visible
   watch never said it (a MatrixRTC call and a voice channel alike).
 
 Fixed
+- An mtproto/1 secret chat's address whose rows are in the store is
+  claimed even when the chat is no longer the module's and the
+  transport's subscription is gone, or its domain's disco#info lacks the
+  feature: nothing typed into it goes to the gateway in clear
+  (FR13 C4).
 - OMEMO: each one-time pre-key a live key exchange spends is held for
   SPENT_GRACE_MS from its own exchange and then wiped. Before, every key
   exchange read, a forged one included, restarted one timer for all of

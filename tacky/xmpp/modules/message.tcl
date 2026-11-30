@@ -15654,8 +15654,16 @@ tacky::type tacky_message {
         # chat's rows is one even should its module not know it (any more),
         # so its writes still go there and are refused (RefuseOutside,
         # NotReady), never the ordinary path's cleartext. A room's chat is
-        # none.
-        if {[string first / $chatJid] < 0 || [string match {*\?join} $chatJid]} { return "" }
+        # none. So is a bare JID of mtproto/1's chat shape (<peer>+e2e-<n>@D)
+        # that holds its rows: a chat ended, its transport's subscription
+        # gone or its domain's feature not said, is still no chat to write
+        # to in clear (FR13 C4).
+        if {[string match {*\?join} $chatJid]} { return "" }
+        if {[string first / $chatJid] < 0} {
+            if {[regexp {^[^@/]+\+e2e--?[0-9]{1,11}@[^@/]+$} $chatJid]
+                    && [$messagestore hasEncryption $chatJid mtproto]} { return mtproto }
+            return ""
+        }
         foreach enc {otr mtproto} {
             if {[$messagestore hasEncryption $chatJid $enc]} { return $enc }
         }

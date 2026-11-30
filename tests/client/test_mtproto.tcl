@@ -1336,6 +1336,25 @@ test mtproto-a-version-0-chat-address-is-still-claimed \
         }]
     } -result {mtproto mtproto {} {} {MTPROTO REFUSED clear} {MTPROTO REFUSED clear} {MTPROTO NO_CHAT} 0 {}}
 
+test mtproto-a-chat-gone-from-the-module-with-its-transport-is-never-written-in-clear \
+    {since 1.3.0 (FR13 C4): a secret chat's address whose rows are here, the chat no longer held by the module and the transport's subscription gone, is still claimed: `client write` refuses a body to it and `message send` makes no row, so nothing reaches the gateway in clear} \
+    {*}$::mtg::common -body {
+        set cjid [::mtg::ready]
+        c message send -chat $cjid -body "sealed"
+        ::mtg::pump
+        set rows [llength [c message messagestore rows $cjid]]
+        c mtproto Drop $cjid
+        [c store] commit [list [::tacky::core::storage::op_roster_put [c account_id] tg.example -subscription none]]
+        c conn clear
+        set out [list $rows [c roster transportUser romeo@tg.example] [c privateChat $cjid] \
+            [::mtg::code {c write [j message -type chat -to $cjid { j body -body "in clear" }]}] \
+            [::mtg::code {c message send -chat $cjid -body "in clear"}] [llength [c message messagestore rows $cjid]]]
+        lappend out [lmap s [c conn get_written] {
+            if {[dict get $s tag] ne "message"} continue
+            xsearch $s -get @to
+        }]
+    } -result {1 0 mtproto {MTPROTO REFUSED clear} {MTPROTO NO_CHAT} 1 {}}
+
 # A file c sends d, downloaded by d: answers {rjid url path}.
 proc ::mtg::fileReceived {cjid name} {
     set rjid [::mtg::peerChat $cjid]

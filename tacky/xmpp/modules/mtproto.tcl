@@ -453,9 +453,18 @@ tacky::type tacky_mtproto {
         set p [ParseChat $jid]
         if {![llength $p]} { return 0 }
         set peer [lindex $p 0]
+        # A chat of this shape whose rows are here was a secret chat: ended,
+        # its transport's subscription gone or its domain's feature not
+        # said, it is still claimed, so nothing goes to it in clear (FR13 C4).
+        if {[$self HadRows $jid]} { return 1 }
         if {[catch {$client roster transportUser $peer} t] || !$t} { return 0 }
         if {[$self IsRoom $peer]} { return 0 }
         expr {[dict getdef $DomainFeat [jid domain $peer] 1] == 1}
+    }
+
+    # 1 when the store holds rows of a secret chat under JID.
+    method HadRows {jid} {
+        expr {![catch {$client message messagestore hasEncryption $jid mtproto} h] && $h}
     }
 
     # A room we are in, joining or have bookmarked.
