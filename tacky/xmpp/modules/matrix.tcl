@@ -192,6 +192,12 @@ namespace eval ::tacky::xmpp::client::matrix {
     # a minute.
     variable PENDING_MAX 64
     variable KEYREQ_PER_MIN 20
+    # A send to a room between XMPP accounts whose member list or disco#info
+    # is not in yet (asked at the join) waits for it this long at most from
+    # the first send that waited, looking again every NATIVE_RETRY_MS
+    # beside the muc module's word (NativeWait).
+    variable NATIVE_WAIT_MS 30000
+    variable NATIVE_RETRY_MS 1000
     # Incoming verification requests open at once, per user and in all; an
     # ended verification is forgotten this long after.
     variable SAS_OPEN_USER 3
@@ -352,6 +358,7 @@ tacky::type tacky_matrix {
         $client pubsub handler $::tacky::xmpp::client::matrix::NSM -allowed [mymethod NotifyFrom] \
             [mymethod OnNodeEvent]
         $client bus subscribe $self muc:<MembersChanged> [mymethod OnMucMembers]
+        $client bus subscribe $self muc:<RoomInfo> [mymethod OnMucRoomInfo]
         $client bus subscribe $self pubsub:<OwnInfo> [mymethod OnOwnInfo]
         # Our OMEMO identity is up (after ours at a first connect): the
         # item gets its binding (megolm-0 §8.3; nothing goes out when it
@@ -398,6 +405,9 @@ tacky::type tacky_matrix {
         if {$XsignTimer ne ""} { tacky::clock after cancel $XsignTimer }
         if {$PoolTimer ne ""} { tacky::clock after cancel $PoolTimer }
         foreach id $Afters { tacky::clock after cancel $id }
+        dict for {chat w} $NativeWaits {
+            if {[dict get $w timer] ne ""} { tacky::clock after cancel [dict get $w timer] }
+        }
         dict for {txn s} $Sas { catch {::tacky::xmpp::matrix::sas free [dict get $s s]} }
         if {$Acc ne ""} { catch {::tacky::olm account free $Acc} }
     }
@@ -837,6 +847,12 @@ tacky::type tacky_matrix {
     method OnDisconnect {args} {
         set Live 0
         set SendBusy [dict create]
+        # A parked send is still the head of its queue: planned again at
+        # the next <Ready> (Pump), its wait started afresh.
+        dict for {chat w} $NativeWaits {
+            if {[dict get $w timer] ne ""} { tacky::clock after cancel [dict get $w timer] }
+        }
+        set NativeWaits {}
         set InfoOut {}
         set MembersDue {}
         if {$TickTimer ne ""} { tacky::clock after cancel $TickTimer; set TickTimer "" }
@@ -3303,6 +3319,9 @@ tacky::type tacky_matrix {
     }
 
     variable Fresh {}
+    # chat -> {since MS job JOB timer ID}: a send parked for its room's facts
+    # (NativeWait)
+    variable NativeWaits {}
 
     method PlanRoom {chat job verdict {room ""}} {
         switch -- $verdict {
@@ -3320,6 +3339,8 @@ tacky::type tacky_matrix {
                 return
             }
             error {
+                if {$room in {no_members unknown_room} && ![$self IsMatrix $chat]
+                        && [$self NativeWait $chat $job $room]} return
                 $self Done $chat $job "the room: $room"
                 return
             }
@@ -6122,14 +6143,80 @@ tacky::type tacky_matrix {
             {*}$cmd error [dict get $f reason]
             return
         }
+        $self NativeWaitDone $chat
         dict set Fresh $id [tacky::clock milliseconds]
         {*}$cmd ok $id
     }
+
+    # The send JOB to CHAT, a room between XMPP accounts whose facts are not
+    # in yet (WHY no_members: its member lists, asked at the join, not
+    # answered; unknown_room: its disco#info not either), parked rather
+    # than failed: a message written at once after the join (the first
+    # words in a voice channel's chat, joined with the call running) is
+    # sent once the muc module has them (OnMucMembers, OnMucRoomInfo, or a
+    # look every NATIVE_RETRY_MS), the queue held behind it meanwhile.
+    # NATIVE_WAIT_MS from the first send that waited it fails as before,
+    # and so does each later one until the room's facts come. 1 parked, 0
+    # when the time is up.
+    method NativeWait {chat job why} {
+        set now [tacky::clock milliseconds]
+        if {![dict exists $NativeWaits $chat]} {
+            dict set NativeWaits $chat [dict create since $now job "" timer ""]
+        }
+        set w [dict get $NativeWaits $chat]
+        if {$now - [dict get $w since] >= $::tacky::xmpp::client::matrix::NATIVE_WAIT_MS} {
+            jlog warn "matrix: $chat did not say who its members are ($why) within\
+                [expr {$::tacky::xmpp::client::matrix::NATIVE_WAIT_MS / 1000}] s; not sent"
+            return 0
+        }
+        jlog debug "matrix: a send to $chat waits for the room ($why)"
+        if {[dict get $w timer] ne ""} { tacky::clock after cancel [dict get $w timer] }
+        dict set w job $job
+        dict set w timer [tacky::clock after $::tacky::xmpp::client::matrix::NATIVE_RETRY_MS \
+            [mymethod NativeWake $chat]]
+        dict set NativeWaits $chat $w
+        return 1
+    }
+
+    # The parked send of CHAT planned again (it parks again while the room
+    # still has not said).
+    method NativeWake {chat} {
+        if {![dict exists $NativeWaits $chat]} return
+        set w [dict get $NativeWaits $chat]
+        if {[dict get $w timer] ne ""} { tacky::clock after cancel [dict get $w timer] }
+        set job [dict get $w job]
+        dict set w job ""
+        dict set w timer ""
+        dict set NativeWaits $chat $w
+        if {$job eq "" || !$Live} return
+        $self Plan $chat $job
+    }
+
+    # CHAT's facts are in: the next wait starts afresh.
+    method NativeWaitDone {chat} {
+        if {![dict exists $NativeWaits $chat]} return
+        set w [dict get $NativeWaits $chat]
+        if {[dict get $w job] ne ""} return
+        if {[dict get $w timer] ne ""} { tacky::clock after cancel [dict get $w timer] }
+        dict unset NativeWaits $chat
+    }
+
+    # The muc module heard from room JID (its member lists, its
+    # disco#info): its parked sends planned again.
+    method NativeRoomHeard {jid} {
+        if {![dict size $NativeWaits] || [catch {Bare $jid} b]} return
+        foreach chat [dict keys $NativeWaits] {
+            if {[Bare $chat] eq $b} { $self Later NativeWake $chat }
+        }
+    }
+
+    method OnMucRoomInfo {args} { $self NativeRoomHeard [dict getdef $args -jid ""] }
 
     # A room's members changed (muc MemberList): the row follows, and a
     # member gone rotates (MembersMoved).
     method OnMucMembers {args} {
         set jid [dict getdef $args -jid ""]
+        $self NativeRoomHeard $jid
         if {$jid eq "" || [catch {Bare $jid} b] || ![$self IsMegolm $b?join]} return
         $self TakeNative $b?join
     }

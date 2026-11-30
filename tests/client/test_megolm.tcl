@@ -376,6 +376,50 @@ test megolm-a-room-is-a-megolm-room-of-its-members \
     } -result [list 1 0 1 groupchat orchard@rooms.capulet.lit {juliet@capulet.lit romeo@montague.lit} \
         {{under the trees}} {{under the trees}} {{under the trees}} matrix 1]
 
+test megolm-a-send-right-after-the-join-waits-for-the-member-list \
+    {since 1.3.0-rc9: a message written into a Megolm room at once after the join, its member lists asked and not answered yet, is not failed: it waits, and goes to the members once the lists come (romeo reads it); a room that never answers fails the send NATIVE_WAIT_MS after} \
+    {*}$::mgx::common -body {
+        ::mgx::up
+        ::mgx::room $::mgx::ROOM [dict create $::mgx::JULIET owner $::mgx::ROMEO member]
+        foreach cl {c e d} { ::mgx::join $cl $::mgx::ROOM }
+        c matrix set_encrypted -jid $::mgx::ROOM
+        ::mgx::pump
+        c muc leave -jid $::mgx::ROOM
+        ::mgx::pump
+        set ::mgx::HoldAdmin 1
+        ::mgx::join c $::mgx::ROOM
+        set list [dict get [c muc MemberList $::mgx::ROOM] list]
+        c message send -chat $::mgx::ROOM?join -body "the first words"
+        ::mgx::pump
+        set before [list [::mgx::bodies d $::mgx::ROOM?join] \
+            [lmap r [::mgx::rows c $::mgx::ROOM?join] { dict get $r server_status }]]
+        ::mgx::releaseAdmin
+        ::mgx::pump
+        after 1200 {set ::mgx::_w 1}
+        vwait ::mgx::_w
+        ::mgx::pump
+        set after [list [::mgx::bodies d $::mgx::ROOM?join] \
+            [lmap r [::mgx::rows c $::mgx::ROOM?join] { dict get $r encryption }]]
+        # Never answered: the send fails once the wait is over.
+        set keep [set ::tacky::xmpp::client::matrix::NATIVE_WAIT_MS]
+        set ::tacky::xmpp::client::matrix::NATIVE_WAIT_MS 300
+        c muc leave -jid $::mgx::ROOM
+        ::mgx::pump
+        set ::mgx::HoldAdmin 1
+        ::mgx::join c $::mgx::ROOM
+        # The room's members as asked for the first send are stale now.
+        set [lindex [c matrix info vars Fresh] 0] {}
+        c message send -chat $::mgx::ROOM?join -body "into the silence"
+        ::mgx::pump
+        after 1500 {set ::mgx::_w 1}
+        vwait ::mgx::_w
+        ::mgx::pump
+        set ::tacky::xmpp::client::matrix::NATIVE_WAIT_MS $keep
+        set last [lindex [::mgx::rows c $::mgx::ROOM?join] end]
+        list $list $before $after [dict get $last body] [dict get $last server_status] \
+            [lsearch -exact [::mgx::bodies d $::mgx::ROOM?join] "into the silence"]
+    } -result {pending {{} pending} {{{the first words}} matrix} {into the silence} failed -1}
+
 test megolm-no-megolm-in-a-semi-anonymous-room \
     {a room that hides its occupants' JIDs or is open cannot be turned on, and says why} \
     {*}$::mgx::common -body {

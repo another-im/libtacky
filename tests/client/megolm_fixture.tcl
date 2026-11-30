@@ -64,6 +64,8 @@ proc ::mgx::reset {} {
     # room -> {members {bareJid affiliation} occupants {client nick} log {stanza ...}}
     set ::mgx::Rooms [dict create]
     set ::mgx::StanzaSeq 0
+    set ::mgx::HoldAdmin 0
+    set ::mgx::HeldAdmin {}
 }
 
 proc ::mgx::answer {cl iq type {payload ""}} {
@@ -424,6 +426,12 @@ proc ::mgx::roomIq {cl s q to ns} {
             }]
         }
         http://jabber.org/protocol/muc#admin {
+            # ::mgx::HoldAdmin 1: the lists are not answered until
+            # ::mgx::releaseAdmin (a room slow to say who its members are).
+            if {$::mgx::HoldAdmin} {
+                lappend ::mgx::HeldAdmin [list $cl $s $q $to $ns]
+                return
+            }
             set want [xsearch $q item -get @affiliation]
             answer $cl $s result [j query -ns $ns {
                 dict for {jid affil} [dict get $r members] {
@@ -433,6 +441,14 @@ proc ::mgx::roomIq {cl s q to ns} {
         }
         default { answer $cl $s result }
     }
+}
+
+# The member-list iqs held under ::mgx::HoldAdmin answered now.
+proc ::mgx::releaseAdmin {} {
+    set ::mgx::HoldAdmin 0
+    set held $::mgx::HeldAdmin
+    set ::mgx::HeldAdmin {}
+    foreach h $held { roomIq {*}$h }
 }
 
 proc ::mgx::occPresence {room nick real affil {self 0} {type ""}} {
