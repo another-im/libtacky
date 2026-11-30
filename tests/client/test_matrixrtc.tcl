@@ -1260,6 +1260,26 @@ test matrixrtc-a-call-key-sent-again-before-the-join-is-held-once \
         list [llength $p] [lindex $p end]
     } -result [list 3 [string repeat E 32]]
 
+test matrixrtc-a-call-key-before-our-token-is-held \
+    {a live member's key that comes while our token is still asked (the session joining: our membership out, no SFU yet) is held for the JoinResponse, not dropped as one for a call we are not in} \
+    {*}$::mxr::env -body {
+        ::mxr::up
+        ::mxr::bobJoins $::mxg::BOBJID
+        set ::tacky::xmpp::client::matrixrtc::HttpPost [list apply {{url body private net cmd} {
+            lappend ::mxr::http::Asked [list $url $body $private $net]
+        }}]
+        c groupcall join -jid $::mxg::BOBJID
+        ::mxg::pump
+        set room [::mxg::roomOfJid $::mxg::BOBJID]
+        set M ::tacky::xmpp::matrix
+        set k [${M}::jobj index [${M}::jint 0] key [${M}::jstr [${M}::b64 [string repeat Q 32]]]]
+        c matrixrtc OnKey $::mxg::BOB BOBPHONEAA [${M}::jobj room_id [${M}::jstr $room] media_key $k \
+            member [${M}::jobj claimed_device_id [${M}::jstr BOBPHONEAA]]]
+        set s [dict get [set [c matrixrtc info vars Sess]] $::mxg::BOBJID]
+        list [dict get $s state] [llength $::mxr::http::Asked] [llength [dict get $s pending_keys]] \
+            [lindex [dict get $s pending_keys] end]
+    } -result [list joining 1 3 [string repeat Q 32]]
+
 test matrixrtc-a-pending-ring-is-missed-when-its-lifetime-runs-out \
     {a ring's row still pending past its lifetime and the clock slack reads missed} \
     {*}$::mxr::env -body {

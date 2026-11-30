@@ -1,7 +1,7 @@
 # tacky_matrixrtc - MatrixRTC calls (MSC4143: Element Call, Element X) in
 # the chats with Matrix users and rooms through a gateway that speaks
 # https://ns.another.im/matrix-rtc/0 (docs/protocol/matrix-rtc-0.md) beside
-# https://ns.another.im/matrix-e2e/0 (matrix.tcl). A MatrixRTC call is a group call to
+# https://ns.another.im/megolm/0 (matrix.tcl). A MatrixRTC call is a group call to
 # the host: `groupcall start|join|leave|decline|set_video|set_mute|set_screen_share|status|
 # participants|list|in_call|get` on a Matrix chat come here (groupcall.tcl
 # routes them by RtcRoute), and the groupcall events carry `-kind
@@ -1035,7 +1035,7 @@ tacky::type tacky_matrixrtc {
         dict set Ev $jid $keep
     }
 
-    # A matrix-e2e event matrix.tcl opened that is ours (a ring or a
+    # A room event matrix.tcl opened that is ours (a ring or a
     # decline inside Megolm).
     method OnRoomEvent {chat room f etype content ctx} {
         if {$ctx in {archive inplace} || ![$self Enabled]} return
@@ -1832,7 +1832,10 @@ tacky::type tacky_matrixrtc {
         dict for {j s} $Sess {
             if {[dict get $s room] eq $room && $room ne ""} { set jid $j }
         }
-        if {$jid eq "" || [dict get $Sess $jid state] ni {connecting joined resuming}} {
+        # joining: our membership is out and its members answer it with
+        # their keys while our token is still asked; held below like one
+        # before the JoinResponse.
+        if {$jid eq "" || [dict get $Sess $jid state] ni {joining connecting joined resuming}} {
             jlog inform "matrixrtc: a call key for $room, a call we are not in, dropped"
             incr Refused
             return
