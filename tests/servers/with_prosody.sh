@@ -398,9 +398,11 @@ if ! lib_pull_image "$IMAGE"; then
   echo ">>> The pull failed; running the local ${IMAGE}"
 fi
 
+# The host's network, or inside tests/servers/with_pod.sh the rig's pod,
+# where a suite may cut the calls' UDP (lib_net_args), as ejabberd's.
 "$CTR" run -d \
   --name "${CONTAINER_NAME}" \
-  --network host \
+  $(lib_net_args) \
   -v "${TEST_DIR}/conf/prosody.cfg.lua":/etc/prosody/prosody.cfg.lua:ro \
   -v "${TEST_DIR}/certs":/etc/prosody/certs:ro \
   -v "${MODULES_DIR}":/opt/prosody-modules:ro \

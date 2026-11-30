@@ -6,6 +6,10 @@
 # over chat lines (cx:call 0|1, cx:quit), telling each of its call events
 # back as "cx:ev <Event> <sid> ...". Without CX_PEER in the environment
 # (the peer's checkout) every case is skipped.
+# Romeo's microphone is a 440 Hz tone (webrtc's null audio module, read when
+# the engine starts; the peer's is 1000 Hz), so each side's level of what it
+# hears says whether sound arrives, beside the packets.
+set ::env(TACKY_MEDIA_WEBRTC_TONE_AUDIO) 440
 package require tcltest
 namespace import ::tcltest::*
 package require tacky::testhelpers::integration
@@ -37,9 +41,18 @@ namespace eval ::test::cx {
         lappend Mine [list [dict getdef $ev -sid ""] $name]
         if {$name eq "<Incoming>"} { set IncomingSid [dict get $ev -sid] }
     }
+    variable PeerStats
+    array set PeerStats {}
+    variable Encryption
+    array set Encryption {}
     proc heard {ev} {
         variable Peer
+        variable PeerStats
         set body [::test::helpers::msgText [dict getdef $ev -message {}]]
+        if {[string match "cx:st *" $body]} {
+            set PeerStats([lindex $body 1]) [lrange $body 2 end]
+            return
+        }
         if {![string match "cx:ev *" $body]} return
         lappend Peer [list [lindex $body 2] [lindex $body 1]]
     }
@@ -70,6 +83,9 @@ namespace eval ::test::cx {
             tacky listen -tag cx calls $e -acc $ROMEO [list ::test::cx::mine $e]
         }
         tacky listen -tag cx message <New> -acc $ROMEO ::test::cx::heard
+        tacky listen -tag cx calls <Encryption> -acc $ROMEO [list apply {{ev} {
+            set ::test::cx::Encryption([dict getdef $ev -sid ""]) [dict getdef $ev -encryption ""]
+        }}]
         tacky listen -tag cx roster <Subscribe> -acc $ROMEO [list apply {{ev} {
             if {[dict getdef $ev -type ""] eq "subscribe"} {
                 catch {tacky roster approve -acc romeo@example.local -jid juliet@example.local}
@@ -264,6 +280,120 @@ namespace eval ::test::cx {
         ::test::cx::udpCut 0
         ::test::cx::cleanup
     } -result {1 1 1 0 0 1 1}
+
+    # Sound both ways after the outage, as a host app's calls gate listens
+    # for it (2026-11-30: after PR 64 its peer was said to hear the app
+    # again while the app heard nothing): each side's own counters -- the
+    # packets it received over two seconds and the loudest level of what it
+    # heard, the other's test tone -- romeo's here, the peer's asked for
+    # over the chat (cx:stats: a peer from 1.3.0-rc8 on, which has calls
+    # stats). The call announces our OMEMO device, so its DTLS
+    # fingerprints go sealed both ways, and with noTurn the rig's TURN
+    # service is out of reach for the whole call (the gate's server offers
+    # none): every path is a host pair.
+    #
+    # That gate's silence was its microphone's (lane ICE): a PulseAudio
+    # pipe source fed as fast as it reads, about a hundred times real time,
+    # some 12 000 RTP packets a second each way, which no outage, restart
+    # or not, ever brings back. The same rig on a PulseAudio microphone
+    # written in real time comes back both ways, as these cases do on the
+    # tone.
+    proc tcRules {cutAll noTurn} {
+        catch {exec tc qdisc del dev lo root}
+        if {!$cutAll && !$noTurn} return
+        exec tc qdisc add dev lo root handle 1: prio bands 4 priomap 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0
+        exec tc qdisc add dev lo parent 1:4 handle 40: netem loss 100%
+        if {$cutAll} {
+            exec tc filter add dev lo parent 1:0 protocol ip u32 match ip protocol 17 0xff flowid 1:4
+            exec tc filter add dev lo parent 1:0 protocol ipv6 u32 match ip6 protocol 17 0xff flowid 1:4
+        } elseif {$noTurn} {
+            set port $::env(XMPP_TURN_PORT)
+            exec tc filter add dev lo parent 1:0 protocol ip u32 match ip protocol 17 0xff \
+                match ip dport $port 0xffff flowid 1:4
+        }
+    }
+    proc myStats {sid} {
+        variable ROMEO
+        if {[catch {tacky calls stats -acc $ROMEO -sid $sid} st]} { return {-2 -1} }
+        list [dict getdef $st packets_received -1] [dict getdef $st audio_level_received -1]
+    }
+    proc peerStats {sid} {
+        variable PeerStats
+        unset -nocomplain PeerStats($sid)
+        say "cx:stats $sid"
+        if {[catch {waitUntil {[info exists ::test::cx::PeerStats($sid)]} 10000}]} { return {-3 -1 -1 -} }
+        set PeerStats($sid)
+    }
+    # Over two seconds: {packets-received loudest-level} for romeo, then
+    # for the peer.
+    proc hearing {sid} {
+        set m0 [lindex [myStats $sid] 0]
+        set p0 [lindex [peerStats $sid] 0]
+        set ml 0; set pl 0
+        for {set i 0} {$i < 5} {incr i} {
+            after 400 {set ::test::cx::_w 1}; vwait ::test::cx::_w
+            set ml [expr {max($ml, [lindex [myStats $sid] 1])}]
+            set pl [expr {max($pl, [lindex [peerStats $sid] 1])}]
+        }
+        set m1 [lindex [myStats $sid] 0]
+        set p1 [lindex [peerStats $sid] 0]
+        list [expr {$m1 - $m0}] $ml [expr {$p1 - $p0}] $pl
+    }
+    # 1 where both hear: some 50 packets a second arrived each way, and a
+    # level above silence.
+    proc bothHear {h} {
+        lassign $h mr ml pr pl
+        list [expr {$mr > 50}] [expr {$ml > 0}] [expr {$pr > 50}] [expr {$pl > 0}]
+    }
+    proc outageHeard {noTurn} {
+        variable ROMEO
+        variable JULIET
+        set c [tacky client $ROMEO]
+        say cx:hello
+        waitUntil {[$c omemo usable $JULIET] && [$c omemo listed_device_id] != 0} 30000
+        tcRules 0 $noTurn
+        set sid [tacky calls start -acc $ROMEO -to $JULIET]
+        waitUntil {"<Active>" in [states Mine $sid] && "<Active>" in [states Peer $sid]} 45000
+        set sealed [expr {[info exists ::test::cx::Encryption($sid)] && $::test::cx::Encryption($sid) eq "omemo"}]
+        after 2000 {set ::test::cx::_w 1}; vwait ::test::cx::_w
+        set before [hearing $sid]
+        set ::test::cx::Mine {}
+        set ::test::cx::Peer {}
+        tcRules 1 $noTurn
+        try {
+            after 10000 {set ::test::cx::_w 1}; vwait ::test::cx::_w
+        } finally {
+            tcRules 0 $noTurn
+        }
+        catch {waitUntil {("<Active>" in [states Mine $sid] && "<Active>" in [states Peer $sid])
+            || "<Failed>" in [states Mine $sid] || "<Failed>" in [states Peer $sid]} 35000}
+        after 2000 {set ::test::cx::_w 1}; vwait ::test::cx::_w
+        set after [hearing $sid]
+        puts "CXHEARD noTurn=$noTurn sealed $sealed before $before after $after mine [states Mine $sid] peer [states Peer $sid]"
+        catch {tacky calls hangup -acc $ROMEO -sid $sid}
+        catch {waitUntil {"<Ended>" in [states Peer $sid] || "<Failed>" in [states Peer $sid]}}
+        tcRules 0 0
+        list {*}[bothHear $before] $sealed \
+            [expr {"<Active>" in [states Mine $sid]}] [expr {"<Active>" in [states Peer $sid]}] \
+            [expr {"<Failed>" in [states Mine $sid]}] [expr {"<Failed>" in [states Peer $sid]}] \
+            {*}[bothHear $after]
+    }
+
+    test cx-int-voice-heard-both-ways-after-a-udp-outage {an OMEMO call's UDP gone 10 s: <Active> again on both sides, and each side hears the other after it -- packets and the other's tone -- as before it} \
+        {*}$common -constraints {withServer realMedia crossPeer rigPod} -body {
+        outageHeard 0
+    } -cleanup {
+        ::test::cx::tcRules 0 0
+        ::test::cx::cleanup
+    } -result {1 1 1 1 1 1 1 0 0 1 1 1 1}
+
+    test cx-int-voice-heard-both-ways-after-a-udp-outage-host-pairs {the same with the rig's TURN out of reach for the whole call: host pairs alone, as on a server that offers no relay} \
+        {*}$common -constraints {withServer realMedia crossPeer rigPod turnRig} -body {
+        outageHeard 1
+    } -cleanup {
+        ::test::cx::tcRules 0 0
+        ::test::cx::cleanup
+    } -result {1 1 1 1 1 1 1 0 0 1 1 1 1}
 
     test cx-int-quit {the peer is told to go} {*}$common -body {
         tacky presence set -acc $ROMEO -show available -status cx:quit

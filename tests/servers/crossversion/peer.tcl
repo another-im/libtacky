@@ -6,6 +6,9 @@
 #   cx:call 0|1   -- call romeo (voice | video)
 #   cx:dump       -- print her stream as her console holds it (the MAM
 #                    pages left out) into the peer's log
+#   cx:stats SID  -- tell the call's media counters back as
+#                    "cx:st SID <packets_received> <audio_level_received>
+#                    <packets_sent> <connection>" (-1 where there is none)
 #   cx:quit       -- end this suite (as does romeo's presence with the
 #                    status cx:quit, which no OMEMO session can hold up)
 # Every call that rings at her is accepted after 1.5 s (romeo sees
@@ -14,7 +17,12 @@
 #   cx:ev <Event> <sid> <args...>
 # so the suite can assert on both sides. It approves romeo's subscription
 # and asks for his. It runs until cx:quit or 600 s. Only what libtacky 1.2.x
-# already has is used here.
+# already has is used here, but cx:stats (calls stats, since 1.3.0-rc8: an
+# older peer answers -2, the call unknown to it).
+# Her microphone is a 1000 Hz tone (webrtc's null audio module, read when the
+# engine starts), so what romeo hears of her has a level to measure; his is
+# 440 Hz (test_calls_crossversion.tcl).
+set ::env(TACKY_MEDIA_WEBRTC_TONE_AUDIO) 1000
 package require tcltest
 namespace import ::tcltest::*
 package require tacky::testhelpers::integration
@@ -69,6 +77,16 @@ namespace eval ::cxpeer {
                         if {[string match "*urn:xmpp:mam:2*" [dict get $e xml]]} continue
                         puts "CXPEERWIRE [dict get $e ts] [dict get $e dir] [string range [dict get $e xml] 0 400]"
                     }
+                }
+            }
+            "cx:stats *" {
+                set sid [lindex $body 1]
+                if {[catch {tacky calls stats -acc $JULIET -sid $sid} st]} {
+                    tell "cx:st $sid -2 -1 -1 gone"
+                } else {
+                    tell "cx:st $sid [dict getdef $st packets_received -1]\
+                        [dict getdef $st audio_level_received -1]\
+                        [dict getdef $st packets_sent -1] [dict getdef $st connection -]"
                 }
             }
             cx:quit { set done 1 }
