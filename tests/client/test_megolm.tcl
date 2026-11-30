@@ -587,7 +587,11 @@ test megolm-no-pool-without-a-claim-service \
 test megolm-the-pool-and-the-servers-claim \
     {the server advertises megolm/0#claim: each device keeps fifty signed one-time keys in the pool node, one item per key named device.key; a peer's claim to the bare JID takes one (the item gone) and the session opens, with the device offline} \
     {*}$::mgx::makeEnvClaim -body {
+        set was $::tacky::xmpp::client::matrix::POOL_PAUSE_MS
+        set ::tacky::xmpp::client::matrix::POOL_PAUSE_MS 0
         ::mgx::up {c d}
+        ::mgx::pump
+        set ::tacky::xmpp::client::matrix::POOL_PAUSE_MS $was
         set mine [lmap i [::mgx::items $::mgx::ROMEO $::mgx::NS#otk] { xsearch $i -get @id }]
         set k [xsearch [lindex [::mgx::items $::mgx::ROMEO $::mgx::NS#otk] 0] key -get node]
         set ok [expr {![catch {::mgx::M check_key_object [::mgx::M jparse [xsearch $k -get body]] [::mgx::mxid d] [::mgx::dev d] \
@@ -602,6 +606,20 @@ test megolm-the-pool-and-the-servers-claim \
         list [llength $mine] [lsort -unique [lmap m $mine { string match [::mgx::dev d].* $m }]] $ok $left \
             [::mgx::bodies d $::mgx::JULIET]
     } -result {50 1 1 49 {{claimed from the pool}}}
+
+test megolm-the-pool-is-filled-a-few-keys-at-a-time \
+    {at sign-in a device puts POOL_BATCH keys in the pool, not fifty at once, and the next few only after POOL_PAUSE_MS: the stream is not held up behind a hundred kilobytes of keys} \
+    {*}$::mgx::makeEnvClaim -body {
+        set was $::tacky::xmpp::client::matrix::POOL_PAUSE_MS
+        set ::tacky::xmpp::client::matrix::POOL_PAUSE_MS 150
+        ::mgx::up {d}
+        set first [llength [::mgx::items $::mgx::ROMEO $::mgx::NS#otk]]
+        after 250 {set ::mgx_waited 1}; vwait ::mgx_waited
+        ::mgx::pump
+        set second [llength [::mgx::items $::mgx::ROMEO $::mgx::NS#otk]]
+        set ::tacky::xmpp::client::matrix::POOL_PAUSE_MS $was
+        list $first $second
+    } -result {5 10}
 
 # ---- files (megolm-0 §6) ------------------------------------------------------------------
 

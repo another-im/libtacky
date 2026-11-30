@@ -158,6 +158,13 @@ namespace eval ::tacky::xmpp::client::matrix {
     # count falls under OTK_LOW.
     variable OTK_TARGET 50
     variable OTK_LOW 25
+    # The pool is filled a few keys at a time with a pause between: fifty
+    # at once are a hundred kilobytes written at sign-in, and a server
+    # that shapes a client's stream (3000 bytes a second is common) kept
+    # everything behind them waiting, the first service discovery
+    # eighteen seconds (2026-11-30).
+    variable POOL_BATCH 5
+    variable POOL_PAUSE_MS 3000
     # A replaced fallback key is kept this long for late pre-key messages.
     variable FALLBACK_KEEP_MS 86400000
     # A key request per session at most this often.
@@ -262,6 +269,10 @@ tacky::type tacky_matrix {
     variable GwSettled 0
     variable PoolLeft 0
     variable PoolOk 1
+    # 1 while the pool is being filled to OTK_TARGET (it fell under
+    # OTK_LOW); the pause before the next few keys.
+    variable PoolFilling 0
+    variable PoolTimer ""
     # 1 once this session's <resume/> answered; 1 while a <device/> or a
     # <resume/> is out
     # The new device ids drawn this connection on a bound-elsewhere.
@@ -381,6 +392,7 @@ tacky::type tacky_matrix {
         catch {$Backup destroy}
         if {$TickTimer ne ""} { tacky::clock after cancel $TickTimer }
         if {$XsignTimer ne ""} { tacky::clock after cancel $XsignTimer }
+        if {$PoolTimer ne ""} { tacky::clock after cancel $PoolTimer }
         foreach id $Afters { tacky::clock after cancel $id }
         dict for {txn s} $Sas { catch {::tacky::xmpp::matrix::sas free [dict get $s s]} }
         if {$Acc ne ""} { catch {::tacky::olm account free $Acc} }
@@ -825,6 +837,8 @@ tacky::type tacky_matrix {
         set MembersDue {}
         if {$TickTimer ne ""} { tacky::clock after cancel $TickTimer; set TickTimer "" }
         if {$XsignTimer ne ""} { tacky::clock after cancel $XsignTimer; set XsignTimer "" }
+        if {$PoolTimer ne ""} { tacky::clock after cancel $PoolTimer; set PoolTimer "" }
+        set PoolFilling 0
     }
 
     # The roster's transports we are registered with (subscription to or
@@ -5606,8 +5620,11 @@ tacky::type tacky_matrix {
         $self PoolCheck
     }
 
-    # The pool counted, and topped up to OTK_TARGET when under OTK_LOW.
+    # The pool counted, and topped up to OTK_TARGET when under OTK_LOW,
+    # POOL_BATCH keys at a time, POOL_PAUSE_MS between (each round counts
+    # again: what was claimed meanwhile is made up for).
     method PoolCheck {} {
+        set PoolTimer ""
         if {!$Live || $Uploading || [$self OwnDevice] eq ""} return
         set Uploading 1
         $self Iq get [$client bare] [j pubsub -ns http://jabber.org/protocol/pubsub {
@@ -5628,10 +5645,16 @@ tacky::type tacky_matrix {
                 if {[string match $dev.* [xsearch $item -get @id]]} { incr have }
             }
         }
-        if {$have >= $::tacky::xmpp::client::matrix::OTK_LOW} return
+        if {$have >= $::tacky::xmpp::client::matrix::OTK_TARGET
+                || (!$PoolFilling && $have >= $::tacky::xmpp::client::matrix::OTK_LOW)} {
+            set PoolFilling 0
+            return
+        }
+        set PoolFilling 1
         set need [expr {$::tacky::xmpp::client::matrix::OTK_TARGET - $have}]
         set max [::tacky::olm account max_one_time_keys $Acc]
         if {$need > $max} { set need $max }
+        if {$need > $::tacky::xmpp::client::matrix::POOL_BATCH} { set need $::tacky::xmpp::client::matrix::POOL_BATCH }
         # Keys of ours still unpublished (a live claim's in flight) are not
         # the pool's: only what is made here goes there.
         if {[llength [::tacky::olm account one_time_keys $Acc]]} return
@@ -5664,6 +5687,12 @@ tacky::type tacky_matrix {
         # in must never be handed out again by a live claim.
         catch {::tacky::olm account mark_published $Acc}
         $store commit [list [$self AccountOp]]
+        # The next few after a pause; a round that failed ends the filling
+        # until the next connect.
+        if {!$PoolOk} { set PoolFilling 0; return }
+        if {$PoolFilling && $Live && $PoolTimer eq ""} {
+            set PoolTimer [tacky::clock after $::tacky::xmpp::client::matrix::POOL_PAUSE_MS [mymethod PoolCheck]]
+        }
     }
 
     # ---- one-time keys (megolm-0 §4) ----------------------------------------------
