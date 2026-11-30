@@ -259,6 +259,11 @@ tacky::type tacky_chatlist {
 
         set entries {}
         set seen {}
+        # A store may hold rows under an empty chat JID (an unreadable run
+        # and a hole a catch-up filed with no chat): no chat to list, and
+        # MakeEntry's `jid resource ""` failed the whole `get` with
+        # "Invalid JID: ".
+        dict set seen "" 1
 
         foreach item [$client roster get] {
             set bare [dict get $item jid]
