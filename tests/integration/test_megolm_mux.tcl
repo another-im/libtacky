@@ -181,6 +181,27 @@ namespace eval ::test::megolm_mux {
             list [expr {$::mg::NS in [dict getdef $ch requires {}]}] [dict get $ch kind]
         } -result {1 text}
 
+    test megolm-mux-channel-rotation-periods {§5.2, since 1.3.0-rc11: create_channel's -rotation_period_ms and -rotation_period_msgs reach the service (mux-0's megolm-rotation-period-ms and -msgs) and come back in the channel's item (MuxChannel); out of the service's bounds the creation is refused; update_channel's change is refused in the service's words (chosen when a channel is made)} \
+        {*}$service -body {
+            variable A
+            set svc $::env(XMPP_COMPONENT_DOMAIN)
+            set r [::mg::call [::mg::c $A] mux create -service $svc -name "MR [clock milliseconds]" -join_model open]
+            if {[lindex $r 0] ne "ok"} { error "create: $r" }
+            set room [dict get [lindex $r 1] room]
+            set m [::mg::call [::mg::c $A] mux create_channel -room $room -slug mr[incr ::mg::Seq] \
+                -kind text -requires [list $::mg::NS] -rotation_period_ms 3600000 -rotation_period_msgs 25]
+            if {[lindex $m 0] ne "ok"} { error "create_channel: $m" }
+            set mg [dict get [lindex [dict get [lindex $m 1] channels] 0] jid]
+            set chans [lindex [::mg::call [::mg::c $A] mux channels -room $room] 1]
+            set ch [lindex [lmap c $chans { if {[dict get $c jid] eq $mg} { set c } else continue }] 0]
+            set bad [::mg::call [::mg::c $A] mux create_channel -room $room -slug mr[incr ::mg::Seq] \
+                -kind text -requires [list $::mg::NS] -rotation_period_ms 5]
+            set upd [::mg::call [::mg::c $A] mux update_channel -jid $mg -rotation_period_msgs 5]
+            list [dict getdef $ch rotation_period_ms ""] [dict getdef $ch rotation_period_msgs ""] \
+                [lindex $bad 0] [string match *megolm-rotation-period-ms* [lindex $bad 1]] \
+                [lindex $upd 0] [lindex $upd 1]
+        } -result {3600000 25 error 1 error {The rotation periods are chosen when a channel is made}}
+
     test megolm-mux-channel {§5.2: a channel made with requires megolm/0 is a Megolm channel: its item requires the namespace, mga's text is a groupchat Megolm event mgb reads} \
         {*}$common -body {
             variable A

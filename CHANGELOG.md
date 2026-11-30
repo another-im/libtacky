@@ -2,6 +2,17 @@
 
 ## Unreleased
 
+Host-visible
+- `mux create_channel` and `update_channel` take `rotation_period_ms`
+  and `rotation_period_msgs`, a Megolm channel's room key rotation periods
+  (the service's `megolm-rotation-period-ms` and `-msgs`); the MUX service
+  takes them at creation only and refuses a change in its own words.
+
+Docs
+- `mux create_channel` and `update_channel` no longer say Megolm channels
+  are refused: only MLS and the retired mux-megolm/0 are; a channel
+  requiring `https://ns.another.im/megolm/0` is made in Megolm mode.
+
 ## 1.3.0-rc10 — 2026-11-30
 
 The 1.3 line's tenth release candidate: two fixes on rc9.

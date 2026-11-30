@@ -355,6 +355,28 @@ test mux-a-voice-channel's-options-are-sent \
         list $created [submitted [Payload [asked update]]]
     } -result {{slug dev kind voice voice-max 12 voice-stage 1 voice-e2ee pairwise} {voice-video 0 voice-screen 1 voice-chat 0}}
 
+test mux-a-megolm-channel's-rotation-periods-are-sent \
+    {since 1.3.0-rc11 (megolm-0 5.2, mux-0's megolm-rotation-period-ms and -msgs): create_channel sends -rotation_period_ms and -rotation_period_msgs beside the megolm/0 requirement; update_channel sends them too and the service's refusal (not-acceptable: chosen when a channel is made) is the error in its own words; one not a positive whole number is refused before anything is sent; those not given are not sent} \
+    {*}$m2_env -body {
+        set MG https://ns.another.im/megolm/0
+        on create-channel {apply {{iq p} {
+            ok [j created -ns $::NS -room $::ROOM { j channel -jid $::DEV -kind text -name dev }]
+        }}}
+        call create_channel -room $ROOM -slug dev -requires [list $MG] \
+            -rotation_period_ms 3600000 -rotation_period_msgs 50
+        set created [submitted [Payload [asked create-channel]]]
+        call create_channel -room $ROOM -slug dev2 -requires [list $MG]
+        set plain [submitted [Payload [asked create-channel]]]
+        on update {apply {{iq p} { list error not-acceptable "The rotation periods are chosen when a channel is made" }}}
+        set upd [call update_channel -jid $DEV -rotation_period_msgs 7]
+        set sent [submitted [Payload [asked update]]]
+        set n [llength [dict getdef $::seen create-channel {}]]
+        set bad [catch {c mux create_channel -room $ROOM -slug dev3 -rotation_period_ms soon \
+            -command [list apply {{x} {}}] -onerror [list apply {{x} {}}]} err]
+        fake_run
+        list $created $plain $upd $sent $bad $err [expr {[llength [dict getdef $::seen create-channel {}]] == $n}]
+    } -result {{slug dev requires https://ns.another.im/megolm/0 megolm-rotation-period-ms 3600000 megolm-rotation-period-msgs 50} {slug dev2 requires https://ns.another.im/megolm/0} {ERROR: The rotation periods are chosen when a channel is made} {megolm-rotation-period-msgs 7} 1 {mux: -rotation_period_ms is a positive whole number} 1}
+
 test mux-a-channel's-requirements-are-read-sent-and-gate-muc {since 1.3.0-rc1 (mux-0 7.1): a channel item's <requires/> is its rows' requires; create_channel and update_channel send `requires` as a multi-valued field (an empty list clears it; MLS itself is refused since 1.3.0, the next case); such a channel has no XEP-0045 face: muc join refuses it before anything goes out, naming what this client lacks} \
     {*}$m2_env -body {
         set MLS https://ns.another.im/mls/1
@@ -397,7 +419,7 @@ test mux-a-channel's-requirements-are-read-sent-and-gate-muc {since 1.3.0-rc1 (m
             [c mux NoMucFace $ROOM] [c mux NoMucFace $DEV]
     } -result {{{proj@mux.test.example.com {} 0} {proj.dev@mux.test.example.com {https://ns.another.im/mls/1 urn:x:feeds} 0}} {slug dev requires urn:x:feeds} {requires {{}}} no_muc_face 1 0 0 1}
 
-test mux-mls-and-megolm-channels-are-off {since 1.3.0 (the OM round): create_channel or update_channel naming MLS or Megolm is refused before anything is sent; a channel whose item drops its requirements (the service migrated it) is an OMEMO channel again, its kept requirements gone; the lobby is no OMEMO channel} \
+test mux-mls-and-megolm-channels-are-off {since 1.3.0 (the OM round): create_channel or update_channel naming MLS or the retired mux-megolm/0 is refused before anything is sent (megolm/0 is sent, the next cases); a channel whose item drops its requirements (the service migrated it) is an OMEMO channel again, its kept requirements gone; the lobby is no OMEMO channel} \
     {*}$m2_env -body {
         set MLS https://ns.another.im/mls/1
         set MM https://ns.another.im/mux-megolm/0

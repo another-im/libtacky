@@ -36,12 +36,14 @@ if 0 {
             meeting's (-template meeting) with its invite link (invite)
         mux create_channel -room R -slug S ?-name? ?-kind? ?-privacy?
             ?-hats? ?-category? ?-position? ?-requires {FEATURE ..}?
+            ?-voice_*? ?-rotation_period_ms? ?-rotation_period_msgs?
                                             -> MuxCreated (<create-channel/>)
         mux update_room -room R ?-name? ?-description? ?-public?
             ?-join_model? ?-invite_create? ?-guests?
                                             -> "" (<update/> to the room)
         mux update_channel -jid C ?-name? ?-position? ?-category?
-            ?-privacy? ?-hats? ?-slug? ?-requires?
+            ?-privacy? ?-hats? ?-slug? ?-requires? ?-voice_*?
+            ?-rotation_period_ms? ?-rotation_period_msgs?
                                             -> "" (<update/> to the channel)
         mux delete_channel -jid C ?-reason? -> "" (<destroy/> to a channel;
             its disco#info is asked first, and a room's JID is refused: the
@@ -1185,7 +1187,8 @@ tacky::type tacky_mux {
     method create_channel {args} {
         set o [$self Opts create_channel {-name "" -kind "" -privacy "" -hats {}
             -category "" -position "" -requires {} -voice_max "" -voice_video "" -voice_screen ""
-            -voice_stage "" -voice_chat "" -voice_e2ee ""} $args]
+            -voice_stage "" -voice_chat "" -voice_e2ee "" -rotation_period_ms ""
+            -rotation_period_msgs ""} $args]
         set room [Bare create_channel room [dict get $o -room]]
         set slug [string trim [dict get $o -slug]]
         if {$slug eq ""} { error "mux create_channel: -slug is empty" }
@@ -1199,6 +1202,7 @@ tacky::type tacky_mux {
         # feature vars.
         OffRequirements create_channel [dict get $o -requires]
         if {[llength [dict get $o -requires]]} { lappend values requires [dict get $o -requires] }
+        lappend values {*}[RotationFields $o]
         set form [Submit ${NS}#channelconfig $values]
         $self Ask set $room [j create-channel -ns $NS { j #as-is $form }] \
             [mymethod OnCreated $room $room [dict get $o -command]] [dict get $o -onerror] \
@@ -1209,15 +1213,35 @@ tacky::type tacky_mux {
             }
     }
 
-    # MLS and Megolm channels are off (the OM round's ruling, 2026-11-28:
-    # every channel but the lobby is an OMEMO one): a -requires naming
-    # either is refused before anything is sent. The modules stay, for a
-    # channel a service has not migrated yet.
+    # A Megolm channel's room key rotation periods (megolm-0 5.2, mux-0's
+    # megolm-rotation-period-ms and -msgs, since 1.3.0-rc11), those given.
+    # The service judges them: out of its bounds, or on a channel that is
+    # no Megolm one, bad-request; on an update not-acceptable (they are
+    # chosen when the channel is made). Its text is the error's.
+    proc RotationFields {o} {
+        set out {}
+        foreach {opt var} {-rotation_period_ms megolm-rotation-period-ms
+                -rotation_period_msgs megolm-rotation-period-msgs} {
+            set v [dict get $o $opt]
+            if {$v eq ""} continue
+            if {![string is entier -strict $v] || $v < 1} {
+                error "mux: $opt is a positive whole number"
+            }
+            lappend out $var [list [expr {$v}]]
+        }
+        return $out
+    }
+
+    # MLS channels, and Megolm ones of the retired
+    # https://ns.another.im/mux-megolm/0, are off (the OM round's ruling,
+    # 2026-11-28): a -requires naming either is refused before anything is
+    # sent. A Megolm channel is one requiring https://ns.another.im/megolm/0
+    # (megolm-0 5.2, since 1.3.0-rc8), which is sent.
     proc OffRequirements {verb req} {
         foreach f $req {
             if {$f in [list $::tacky::mux::NS_MLS $::tacky::mux::NS_MM]} {
                 return -code error -errorcode {TACKY MUX ENCRYPTION_OFF} \
-                    "mux $verb: MLS and Megolm channels are off; a channel is end-to-end encrypted with OMEMO"
+                    "mux $verb: MLS and mux-megolm/0 channels are off; a channel is end-to-end encrypted with OMEMO or, requiring https://ns.another.im/megolm/0, with Megolm"
             }
         }
     }
@@ -1244,7 +1268,8 @@ tacky::type tacky_mux {
     method update_channel {args} {
         set o [$self Opts update_channel {-name "" -position "" -category "" -privacy ""
             -hats {} -slug "" -voice_max "" -voice_video "" -voice_screen ""
-            -voice_stage "" -voice_chat "" -voice_e2ee ""} $args]
+            -voice_stage "" -voice_chat "" -voice_e2ee "" -rotation_period_ms ""
+            -rotation_period_msgs ""} $args]
         set jid [Bare update_channel jid [dict get $o -jid]]
         set values {}
         foreach {opt var} {-name channel-name -position position -category category
@@ -1263,7 +1288,7 @@ tacky::type tacky_mux {
             OffRequirements update_channel $req
             lappend values requires [expr {[llength $req] ? $req : [list ""]}]
         }
-        lappend values {*}[VoiceFields $o]
+        lappend values {*}[VoiceFields $o] {*}[RotationFields $o]
         if {![llength $values]} { error "mux update_channel: nothing to change" }
         set form [Submit ${NS}#channelconfig $values]
         $self Ask set $jid [j update -ns $NS { j #as-is $form }] \
