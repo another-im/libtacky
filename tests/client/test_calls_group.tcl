@@ -32,6 +32,9 @@ set leg_env [tacky_env -mock conn -capture-emit 1 -backend-client {
             lappend ::accept_asked $args
             return $::accept_answer
         }
+        # The legs here are plaintext: the user's yes to an unencrypted
+        # call (groupcall's allow_clear) stands for every one of them.
+        if {$method eq "AllowsClear"} { return 1 }
         ::c.groupcall.real $method {*}$args
     }
 } -extra-cleanup {
@@ -140,7 +143,7 @@ test calls-group-leg-inbound-admitted {an initiate naming a call groupcall admit
             [dict get $row group] [dict get $row direction] [dict get $row video_local] \
             [leg_event_names]
     } -result [list {result {}} [list -room $ROOM -peer $BOB -sid bob-sid -video 0] \
-        $ROOM incoming 1 {}]
+        $ROOM incoming 1 {<Encryption> <Warning>}]
 
 test calls-group-leg-inbound-refused {an initiate groupcall refuses is an unknown session; one with no <muji/> is a plain call we never proceeded to, refused service-unavailable} \
     {*}$leg_env -body {
@@ -191,4 +194,4 @@ test calls-group-leg-ends-quietly {a leg that ends leaves no call row and sends 
         set db [[c store] db]
         list $kinds [leg_event_names] \
             [$db onecolumn {SELECT count(*) FROM chat_message WHERE kind='message'}]
-    } -result {iq <Ended> 0}
+    } -result {iq {<Encryption> <Warning> <Ended>} 0}

@@ -143,7 +143,7 @@ proc gc_owner_form {} {
 # Start a hosted call from $ROOM and see its room through creation; returns
 # the call room's JID. Our nick there is whatever start chose.
 proc gc_start_hosted {} {
-    c.groupcall start -chat $::ROOM?join
+    c.groupcall start -allow_clear 1 -chat $::ROOM?join
     set to [gc_last_join]
     set call [jid bare $to]
     c.conn feed [gc_presence [jid resource $to] -room $call -self 1 \
@@ -301,7 +301,7 @@ proc gc_wait {ms} {
 
 test groupcall-join-outside-room-is-hosted {joining a room we are not in enters it as a hosted call's} \
     {*}$groupcall_env -body {
-        c.groupcall join -jid call@muc.example.com
+        c.groupcall join -allow_clear 1 -jid call@muc.example.com
         set to [gc_last_join]
         list [jid bare $to] [regexp {^[0-9a-f]{8}$} [jid resource $to]]
     } -result {call@muc.example.com 1}
@@ -309,7 +309,7 @@ test groupcall-join-outside-room-is-hosted {joining a room we are not in enters 
 test groupcall-join-prepares {join announces preparation in the room, with our caps} \
     {*}$groupcall_env -body {
         gc_room
-        c.groupcall join -jid $ROOM
+        c.groupcall join -allow_clear 1 -jid $ROOM
         set w [lindex [c.conn get_written] end]
         list [xsearch $w -get @to] \
             [expr {[xsearch $w c -ns http://jabber.org/protocol/caps -get node] ne ""}] \
@@ -320,7 +320,7 @@ test groupcall-join-prepares {join announces preparation in the room, with our c
 test groupcall-first-in-announces-own-codecs {alone in the room, the echo announces our payload types and joins} \
     {*}$groupcall_env -body {
         gc_room
-        c.groupcall join -jid $ROOM -video 1
+        c.groupcall join -allow_clear 1 -jid $ROOM -video 1
         gc_echo_preparing
         list [gc_payloads [gc_muji_written]] [gc_event_names] \
             [c.groupcall status -jid $ROOM]
@@ -330,7 +330,7 @@ test groupcall-first-in-announces-own-codecs {alone in the room, the echo announ
 test groupcall-audio-only-announces-no-video {without -video the announcement has no video content} \
     {*}$groupcall_env -body {
         gc_room
-        c.groupcall join -jid $ROOM
+        c.groupcall join -allow_clear 1 -jid $ROOM
         gc_echo_preparing
         dict keys [gc_payloads [gc_muji_written]]
     } -result audio
@@ -339,7 +339,7 @@ test groupcall-joiner-adopts-room-codecs {with someone in, we announce the inter
     {*}$groupcall_env -body {
         gc_room [gc_presence bob -jid $BOB \
             -contents [list audio [list $OPUS_100 $PCMU] video [list $VP8_98]]]
-        c.groupcall join -jid $ROOM -video 1
+        c.groupcall join -allow_clear 1 -jid $ROOM -video 1
         gc_echo_preparing
         gc_payloads [gc_muji_written]
     } -result {audio {{100 opus}} video {{98 VP8}}}
@@ -347,7 +347,7 @@ test groupcall-joiner-adopts-room-codecs {with someone in, we announce the inter
 test groupcall-joiner-calls-those-in {the joiner initiates to everyone already announced} \
     {*}$groupcall_env -body {
         gc_room [gc_presence bob -jid $BOB -contents [list audio [list $OPUS_111]]]
-        c.groupcall join -jid $ROOM
+        c.groupcall join -allow_clear 1 -jid $ROOM
         gc_echo_preparing
         set sid [gc_sid_of bob]
         gc_answer_extdisco
@@ -406,7 +406,7 @@ proc gc_dino_presence {nick jid preparing {video 1}} {
 test groupcall-dino-shaped-participant-is-called {a participant announcing as Dino writes it is intersected by codec and called with <muji room/>} \
     {*}$groupcall_env -body {
         gc_room [gc_dino_presence 1a2b3c4d $BOB 0]
-        c.groupcall join -jid $ROOM -video 1
+        c.groupcall join -allow_clear 1 -jid $ROOM -video 1
         gc_echo_preparing
         set payloads [gc_payloads [gc_muji_written]]
         set sid [gc_sid_of 1a2b3c4d]
@@ -420,7 +420,7 @@ test groupcall-dino-shaped-participant-is-called {a participant announcing as Di
 test groupcall-dino-shaped-late-participant-is-let-in {a Dino participant joining after us (preparing in its join presence, then its contents) is let in on its <muji room/> initiate} \
     {*}$groupcall_env -body {
         gc_room
-        c.groupcall join -jid $ROOM
+        c.groupcall join -allow_clear 1 -jid $ROOM
         gc_echo_preparing
         c.conn feed [gc_dino_presence 0badf00d $BOB 1]
         c.conn feed [gc_dino_presence 0badf00d $BOB 0 0]
@@ -433,7 +433,7 @@ test groupcall-dino-shaped-late-participant-is-let-in {a Dino participant joinin
 test groupcall-leg-is-not-a-1to1-call {a leg emits no <Outgoing> and lists its room} \
     {*}$groupcall_env -body {
         gc_room [gc_presence bob -jid $BOB -contents [list audio [list $OPUS_111]]]
-        c.groupcall join -jid $ROOM
+        c.groupcall join -allow_clear 1 -jid $ROOM
         gc_echo_preparing
         list [calls_events] [dict get [lindex [c.calls list] 0] group] \
             [c.groupcall list]
@@ -444,7 +444,7 @@ test groupcall-video-only-when-peer-offers {a leg offers video only to a peer an
         gc_room [gc_presence bob -jid $BOB -contents [list audio [list $OPUS_111]]] \
             [gc_presence carol -jid $CAROL \
                 -contents [list audio [list $OPUS_111] video [list $VP8_96]]]
-        c.groupcall join -jid $ROOM -video 1
+        c.groupcall join -allow_clear 1 -jid $ROOM -video 1
         gc_echo_preparing
         set out {}
         foreach e [gc_events] {
@@ -459,7 +459,7 @@ test groupcall-set-video-reaches-every-leg {set_video turns the camera off and o
         gc_room [gc_presence bob -jid $BOB -contents [list audio [list $OPUS_111] video [list $VP8_96]]] \
             [gc_presence carol -jid $CAROL \
                 -contents [list audio [list $OPUS_111] video [list $VP8_96]]]
-        c.groupcall join -jid $ROOM -video 1
+        c.groupcall join -allow_clear 1 -jid $ROOM -video 1
         gc_echo_preparing
         # Each leg asked for its own STUN/TURN services: answer them all.
         foreach w [c.conn get_written] {
@@ -528,7 +528,7 @@ test groupcall-set-mute-reaches-every-leg {set_mute mutes our microphone on ever
     {*}$groupcall_env -body {
         gc_room [gc_presence bob -jid $BOB -contents [list audio [list $OPUS_111]]] \
             [gc_presence carol -jid $CAROL -contents [list audio [list $OPUS_111]]]
-        c.groupcall join -jid $ROOM
+        c.groupcall join -allow_clear 1 -jid $ROOM
         gc_echo_preparing
         gc_answer_services
         set sids [list [gc_sid_of bob] [gc_sid_of carol]]
@@ -574,7 +574,7 @@ proc gc_screen_events {} {
 proc gc_two_video_legs {} {
     gc_room [gc_presence bob -jid $::BOB -contents [list audio [list $::OPUS_111] video [list $::VP8_96]]] \
         [gc_presence carol -jid $::CAROL -contents [list audio [list $::OPUS_111] video [list $::VP8_96]]]
-    c.groupcall join -jid $::ROOM -video 1
+    c.groupcall join -allow_clear 1 -jid $::ROOM -video 1
     gc_echo_preparing
     gc_answer_services
     set sids [list [gc_sid_of bob] [gc_sid_of carol]]
@@ -609,7 +609,7 @@ test groupcall-set-screen-share-outside-a-call-is-an-error {set_screen_share on 
 test groupcall-set-screen-share-a-later-leg-is-shared {shared before a participant's leg could carry it: the leg is marked a screen once it is active} \
     {*}$groupcall_env -body {
         gc_room [gc_presence bob -jid $BOB -contents [list audio [list $OPUS_111] video [list $VP8_96]]]
-        c.groupcall join -jid $ROOM -video 1
+        c.groupcall join -allow_clear 1 -jid $ROOM -video 1
         gc_echo_preparing
         set sid [gc_sid_of bob]
         c.groupcall set_screen_share -jid $ROOM -enabled 1
@@ -635,7 +635,7 @@ test groupcall-peer-screen-share-is-told-with-their-nick {a participant marking 
 test groupcall-set-mute-a-later-leg-starts-muted {muted before a leg's session is on the wire: the leg starts silent, nothing said yet, and its participant is told as it goes active} \
     {*}$groupcall_env -body {
         gc_room [gc_presence bob -jid $BOB -contents [list audio [list $OPUS_111]]]
-        c.groupcall join -jid $ROOM
+        c.groupcall join -allow_clear 1 -jid $ROOM
         gc_echo_preparing
         set sid [gc_sid_of bob]
         c.groupcall set_mute -jid $ROOM -enabled 1
@@ -650,7 +650,7 @@ test groupcall-set-mute-a-later-leg-starts-muted {muted before a leg's session i
 test groupcall-hidden-jid-warns {a room hiding a participant's JID gets a warning, not a leg} \
     {*}$groupcall_env -body {
         gc_room [gc_presence bob -contents [list audio [list $OPUS_111]]]
-        c.groupcall join -jid $ROOM
+        c.groupcall join -allow_clear 1 -jid $ROOM
         gc_echo_preparing
         list [gc_event_names] [llength [c.calls list]] \
             [dict get [lindex [c.groupcall participants -jid $ROOM] 0] state]
@@ -661,7 +661,7 @@ test groupcall-hidden-jid-warns {a room hiding a participant's JID gets a warnin
 test groupcall-waits-for-preparing-peer {a peer still preparing holds our announcement} \
     {*}$groupcall_env -body {
         gc_room [gc_presence carol -jid $CAROL -preparing 1]
-        c.groupcall join -jid $ROOM
+        c.groupcall join -allow_clear 1 -jid $ROOM
         gc_echo_preparing
         set before [gc_event_names]
         c.conn feed [gc_presence carol -jid $CAROL -contents [list audio [list $OPUS_111]]]
@@ -672,7 +672,7 @@ test groupcall-preparing-wait-is-bounded {a peer stuck preparing is waited out} 
     {*}$groupcall_env -body {
         set ::tacky_groupcall::PREPARE_TIMEOUT_MS 50
         gc_room [gc_presence carol -jid $CAROL -preparing 1]
-        c.groupcall join -jid $ROOM
+        c.groupcall join -allow_clear 1 -jid $ROOM
         gc_echo_preparing
         set flag [testwait::Flag]
         after 200 [list set $flag 1]
@@ -685,7 +685,7 @@ test groupcall-preparing-wait-is-bounded {a peer stuck preparing is waited out} 
 test groupcall-late-peer-calls-us {a peer announcing after us is let in when they initiate} \
     {*}$groupcall_env -body {
         gc_room
-        c.groupcall join -jid $ROOM
+        c.groupcall join -allow_clear 1 -jid $ROOM
         gc_echo_preparing
         c.conn feed [gc_presence bob -jid $BOB -contents [list audio [list $OPUS_111]]]
         set before [llength [c.calls list]]
@@ -700,7 +700,7 @@ test groupcall-late-peer-calls-us {a peer announcing after us is let in when the
 test groupcall-late-peer-video-follows-ours {an inbound leg sends video only if we joined with it} \
     {*}$groupcall_env -body {
         gc_room
-        c.groupcall join -jid $ROOM -video 1
+        c.groupcall join -allow_clear 1 -jid $ROOM -video 1
         gc_echo_preparing
         c.conn feed [gc_presence bob -jid $BOB -contents [list audio [list $OPUS_111]]]
         c.conn feed [gc_session_initiate bob-sid $BOB $ROOM]
@@ -720,7 +720,7 @@ test groupcall-large-call-warns-once {a call grown to LARGE_AUDIO people, us cou
     {*}$groupcall_env -body {
         set ::tacky_groupcall::LARGE_AUDIO 3
         gc_room [gc_presence bob -jid $BOB -contents [list audio [list $OPUS_111]]]
-        c.groupcall join -jid $ROOM
+        c.groupcall join -allow_clear 1 -jid $ROOM
         gc_echo_preparing
         c.conn feed [gc_presence me -self 1 -jid user@test.example.com/res \
             -contents [list audio [list $OPUS_111]]]
@@ -735,7 +735,7 @@ test groupcall-large-call-with-video-warns-sooner {with our video the warning co
     {*}$groupcall_env -body {
         set ::tacky_groupcall::LARGE_VIDEO 2
         gc_room [gc_presence bob -jid $BOB -contents [list audio [list $OPUS_111] video [list $VP8_96]]]
-        c.groupcall join -jid $ROOM -video 1
+        c.groupcall join -allow_clear 1 -jid $ROOM -video 1
         gc_echo_preparing
         c.conn feed [gc_presence me -self 1 -jid user@test.example.com/res \
             -contents [list audio [list $OPUS_111] video [list $VP8_96]]]
@@ -747,7 +747,7 @@ test groupcall-full-call-gives-up {joining a call that already holds MAX_PARTICI
         set ::tacky_groupcall::MAX_PARTICIPANTS 2
         gc_room [gc_presence bob -jid $BOB -contents [list audio [list $OPUS_111]]] \
             [gc_presence carol -jid $CAROL -contents [list audio [list $OPUS_111]]]
-        c.groupcall join -jid $ROOM
+        c.groupcall join -allow_clear 1 -jid $ROOM
         gc_echo_preparing
         set left [lmap e [gc_events] {
             if {[lindex $e 0] ne "<Left>"} continue; dict get [lrange $e 1 end] -reason }]
@@ -758,7 +758,7 @@ test groupcall-full-call-refuses-one-more-leg {in a full call a newcomer's sessi
     {*}$groupcall_env -body {
         set ::tacky_groupcall::MAX_PARTICIPANTS 2
         gc_room
-        c.groupcall join -jid $ROOM
+        c.groupcall join -allow_clear 1 -jid $ROOM
         gc_echo_preparing
         c.conn feed [gc_presence bob -jid $BOB -contents [list audio [list $OPUS_111]]]
         c.conn feed [gc_session_initiate bob-sid $BOB $ROOM]
@@ -775,7 +775,7 @@ test groupcall-unknown-initiator-refused {a muji session-initiate from someone w
     {*}$groupcall_env -body {
         set ::tacky_groupcall::HOLD_MS 30
         gc_room
-        c.groupcall join -jid $ROOM
+        c.groupcall join -allow_clear 1 -jid $ROOM
         gc_echo_preparing
         c.conn feed [gc_session_initiate x-sid $CAROL $ROOM]
         set held [gc_written_id si1]
@@ -794,7 +794,7 @@ test groupcall-initiate-for-room-not-joined-refused {a muji session-initiate for
 test groupcall-one-leg-per-peer {a second session-initiate from a connected peer is refused} \
     {*}$groupcall_env -body {
         gc_room
-        c.groupcall join -jid $ROOM
+        c.groupcall join -allow_clear 1 -jid $ROOM
         gc_echo_preparing
         c.conn feed [gc_presence bob -jid $BOB -contents [list audio [list $OPUS_111]]]
         c.conn feed [gc_session_initiate bob-sid $BOB $ROOM]
@@ -809,7 +809,7 @@ test groupcall-one-leg-per-peer {a second session-initiate from a connected peer
 test groupcall-preparing-peer-cannot-initiate {a peer that has not announced contents is refused} \
     {*}$groupcall_env -body {
         gc_room
-        c.groupcall join -jid $ROOM
+        c.groupcall join -allow_clear 1 -jid $ROOM
         gc_echo_preparing
         set ::tacky_groupcall::HOLD_MS 30
         c.conn feed [gc_presence bob -jid $BOB -preparing 1]
@@ -823,7 +823,7 @@ test groupcall-preparing-peer-cannot-initiate {a peer that has not announced con
 test groupcall-peer-drops-muji {a peer clearing <muji> has its leg hung up} \
     {*}$groupcall_env -body {
         gc_room [gc_presence bob -jid $BOB -contents [list audio [list $OPUS_111]]]
-        c.groupcall join -jid $ROOM
+        c.groupcall join -allow_clear 1 -jid $ROOM
         gc_echo_preparing
         set sid [gc_sid_of bob]
         c.conn clear
@@ -840,7 +840,7 @@ test groupcall-peer-drops-muji {a peer clearing <muji> has its leg hung up} \
 test groupcall-peer-leaves-room {a peer leaving the room has its leg hung up} \
     {*}$groupcall_env -body {
         gc_room [gc_presence bob -jid $BOB -contents [list audio [list $OPUS_111]]]
-        c.groupcall join -jid $ROOM
+        c.groupcall join -allow_clear 1 -jid $ROOM
         gc_echo_preparing
         c.conn feed [gc_presence bob -jid $BOB -type unavailable]
         list [llength [c.calls list]] \
@@ -850,7 +850,7 @@ test groupcall-peer-leaves-room {a peer leaving the room has its leg hung up} \
 test groupcall-leg-ending-reports-peer {a leg the peer terminated is reported left, and the participant stays} \
     {*}$groupcall_env -body {
         gc_room [gc_presence bob -jid $BOB -contents [list audio [list $OPUS_111]]]
-        c.groupcall join -jid $ROOM
+        c.groupcall join -allow_clear 1 -jid $ROOM
         gc_echo_preparing
         set sid [gc_sid_of bob]
         c.conn feed [j iq -type set -from $BOB -to user@test.example.com/res -id t1 {
@@ -865,7 +865,7 @@ test groupcall-leg-ending-reports-peer {a leg the peer terminated is reported le
 test groupcall-refused-initiate-warns {a peer refusing our session is reported, with the likely cause} \
     {*}$groupcall_env -body {
         gc_room [gc_presence bob -jid $BOB -contents [list audio [list $OPUS_111]]]
-        c.groupcall join -jid $ROOM
+        c.groupcall join -allow_clear 1 -jid $ROOM
         gc_echo_preparing
         set sid [gc_sid_of bob]
         gc_answer_extdisco
@@ -896,7 +896,7 @@ test groupcall-refused-initiate-warns {a peer refusing our session is reported, 
 test groupcall-leave {leave clears our presence before hanging up, and reports it} \
     {*}$groupcall_env -body {
         gc_room [gc_presence bob -jid $BOB -contents [list audio [list $OPUS_111]]]
-        c.groupcall join -jid $ROOM
+        c.groupcall join -allow_clear 1 -jid $ROOM
         gc_echo_preparing
         c.conn clear
         c.groupcall leave -jid $ROOM
@@ -915,7 +915,7 @@ test groupcall-leave {leave clears our presence before hanging up, and reports i
 test groupcall-own-clear-echo-leaves {our muji-less echo from another device of ours ends the call} \
     {*}$groupcall_env -body {
         gc_room
-        c.groupcall join -jid $ROOM
+        c.groupcall join -allow_clear 1 -jid $ROOM
         gc_echo_preparing
         c.conn feed [gc_presence me -self 1 -jid user@test.example.com/res]
         list [lindex [gc_event_names] end-1] [c.groupcall list]
@@ -924,7 +924,7 @@ test groupcall-own-clear-echo-leaves {our muji-less echo from another device of 
 test groupcall-room-left-ends-call {being put out of the room ends the call} \
     {*}$groupcall_env -body {
         gc_room [gc_presence bob -jid $BOB -contents [list audio [list $OPUS_111]]]
-        c.groupcall join -jid $ROOM
+        c.groupcall join -allow_clear 1 -jid $ROOM
         gc_echo_preparing
         c.conn feed [gc_presence me -self 1 -jid user@test.example.com/res -type unavailable]
         list [expr {"<Left>" in [gc_event_names]}] [llength [c.calls list]] \
@@ -935,7 +935,7 @@ test groupcall-backend-failure-leaves {a backend that cannot name its payload ty
     {*}$groupcall_env -body {
         gc_room
         mockmedia::fail PayloadTypes "no payload types"
-        c.groupcall join -jid $ROOM
+        c.groupcall join -allow_clear 1 -jid $ROOM
         c.conn clear
         gc_echo_preparing
         list [gc_muji_written] [lsearch -inline [gc_events] {<Left>*}] \
@@ -947,7 +947,7 @@ test groupcall-backend-failure-leaves {a backend that cannot name its payload ty
 test groupcall-shared-nick-gives-up {another session of ours holding the nick ends the join} \
     {*}$groupcall_env -body {
         gc_room
-        c.groupcall join -jid $ROOM
+        c.groupcall join -allow_clear 1 -jid $ROOM
         c.conn clear
         # The room shows our other device's presence under the nick.
         c.conn feed [gc_presence me -self 1 -jid user@test.example.com/phone]
@@ -961,7 +961,7 @@ test groupcall-echo-timeout-gives-up {a <preparing/> the room never echoes ends 
     {*}$groupcall_env -body {
         set ::tacky_groupcall::ECHO_TIMEOUT_MS 50
         gc_room
-        c.groupcall join -jid $ROOM
+        c.groupcall join -allow_clear 1 -jid $ROOM
         after 100 { set ::_waited 1 }
         vwait ::_waited
         list [lsearch -inline [gc_events] {<Left>*}] [c.groupcall status -jid $ROOM]
@@ -972,7 +972,7 @@ test groupcall-echo-arrives-in-time {the echo timer does not fire once the room 
     {*}$groupcall_env -body {
         set ::tacky_groupcall::ECHO_TIMEOUT_MS 50
         gc_room
-        c.groupcall join -jid $ROOM
+        c.groupcall join -allow_clear 1 -jid $ROOM
         gc_echo_preparing
         after 100 { set ::_waited 1 }
         vwait ::_waited
@@ -982,7 +982,7 @@ test groupcall-echo-arrives-in-time {the echo timer does not fire once the room 
 test groupcall-fresh-stream-ends-call {a reconnect that could not resume ends the call we were in} \
     {*}$groupcall_env -body {
         gc_room [gc_presence bob -jid $BOB -contents [list audio [list $OPUS_111]]]
-        c.groupcall join -jid $ROOM
+        c.groupcall join -allow_clear 1 -jid $ROOM
         gc_echo_preparing
         c bus publish <Ready>
         list [lsearch -inline [gc_events] {<Left>*}] [c.groupcall list] \
@@ -992,7 +992,7 @@ test groupcall-fresh-stream-ends-call {a reconnect that could not resume ends th
 test groupcall-disconnect-while-preparing {losing the stream mid-join reports the join over} \
     {*}$groupcall_env -body {
         gc_room [gc_presence carol -jid $CAROL -preparing 1]
-        c.groupcall join -jid $ROOM
+        c.groupcall join -allow_clear 1 -jid $ROOM
         gc_echo_preparing
         c bus publish <Disconnect>
         list [lsearch -inline [gc_events] {<Left>*}] [c.groupcall list]
@@ -1031,7 +1031,7 @@ test groupcall-start-hosted {start makes a room of the call's own, lets the chat
 test groupcall-start-falls-back-to-own-service {a chat service that will not have us: our server's} \
     {*}$groupcall_env -body {
         gc_room
-        c.groupcall start -chat $ROOM
+        c.groupcall start -allow_clear 1 -chat $ROOM
         set first [jid bare [gc_last_join]]
         c.conn feed [j presence -type error -from [gc_last_join] {
             j error -type auth { j forbidden -ns urn:ietf:params:xml:ns:xmpp-stanzas }
@@ -1053,7 +1053,7 @@ test groupcall-start-falls-back-to-own-service {a chat service that will not hav
 
 test groupcall-start-fails-without-service {no room anywhere: <StartFailed>, nothing left behind} \
     {*}$groupcall_env -body {
-        c.groupcall start -chat bob@example.com
+        c.groupcall start -allow_clear 1 -chat bob@example.com
         set items [lindex [c.conn get_written] end]
         c.conn feed [j iq -type result -id [xsearch $items -get @id] -from test.example.com {
             j query -ns http://jabber.org/protocol/disco#items {}
@@ -1066,7 +1066,7 @@ test groupcall-start-offline {starting a call with no session up fails the reque
     {*}$groupcall_env -body {
         c iq live 0
         c.conn clear
-        set code [catch {c.groupcall start -chat bob@example.com} why]
+        set code [catch {c.groupcall start -allow_clear 1 -chat bob@example.com} why]
         update
         list $code $why [lsearch -inline [gc_events] {<StartFailed>*}] [llength [c.conn get_written]]
     } -result [list 1 "not connected" {} 0]
@@ -1075,7 +1075,7 @@ test groupcall-start-offline-answers-the-token {a host's request with a token he
     {*}$groupcall_env -body {
         c iq live 0
         set ::_reply {}
-        c.groupcall start -chat bob@example.com \
+        c.groupcall start -allow_clear 1 -chat bob@example.com \
             -command {apply {{r} { lappend ::_reply [list ok $r] }}} \
             -onerror {apply {{e} { lappend ::_reply [list error $e] }}}
         update
@@ -1085,7 +1085,7 @@ test groupcall-start-offline-answers-the-token {a host's request with a token he
 test groupcall-hosted-join-offline {joining a hosted call with no session up ends the join, saying so} \
     {*}$groupcall_env -body {
         c iq live 0
-        c.groupcall join -jid call@muc.example.com -chat bob@example.com
+        c.groupcall join -allow_clear 1 -jid call@muc.example.com -chat bob@example.com
         update
         list [lsearch -inline [gc_events] {<Left>*}] [c.groupcall list]
     } -result [list [list <Left> -jid call@muc.example.com -reason "not connected" \
@@ -1094,7 +1094,7 @@ test groupcall-hosted-join-offline {joining a hosted call with no session up end
 test groupcall-hosted-join {joining a hosted call: hidden, a nick of our own, and the chat told} \
     {*}$groupcall_env -body {
         gc_room
-        c.groupcall join -jid call@muc.example.com -chat $ROOM?join -id inv42
+        c.groupcall join -allow_clear 1 -jid call@muc.example.com -chat $ROOM?join -id inv42
         set to [gc_last_join]
         c.conn feed [gc_presence [jid resource $to] -room call@muc.example.com -self 1 \
             -jid user@test.example.com/res]
@@ -1105,7 +1105,7 @@ test groupcall-hosted-join {joining a hosted call: hidden, a nick of our own, an
 
 test groupcall-hosted-join-not-member {a hosted call we are not let into ends the join, saying why} \
     {*}$groupcall_env -body {
-        c.groupcall join -jid call@muc.example.com
+        c.groupcall join -allow_clear 1 -jid call@muc.example.com
         c.conn feed [j presence -type error -from [gc_last_join] {
             j error -type auth { j registration-required -ns urn:ietf:params:xml:ns:xmpp-stanzas }
         }]
@@ -1115,7 +1115,7 @@ test groupcall-hosted-join-not-member {a hosted call we are not let into ends th
 
 test groupcall-hosted-join-refused-feature-not-implemented {a call room whose service refuses the MUC join (feature-not-implemented, as a MUX voice channel's): the join ends with <Left> and <StartFailed>, saying why} \
     {*}$groupcall_env -body {
-        c.groupcall join -jid call@muc.example.com -chat bob@example.com
+        c.groupcall join -allow_clear 1 -jid call@muc.example.com -chat bob@example.com
         c.conn feed [j presence -type error -from [gc_last_join] {
             j error -type cancel { j feature-not-implemented -ns urn:ietf:params:xml:ns:xmpp-stanzas }
         }]
@@ -1129,7 +1129,7 @@ test groupcall-hosted-join-refused-feature-not-implemented {a call room whose se
 
 test groupcall-hosted-join-ended {a call whose room is gone: the fresh room is left, the call has ended} \
     {*}$groupcall_env -body {
-        c.groupcall join -jid call@muc.example.com
+        c.groupcall join -allow_clear 1 -jid call@muc.example.com
         set to [gc_last_join]
         c.conn feed [gc_presence [jid resource $to] -room call@muc.example.com -self 1 \
             -jid user@test.example.com/res -role moderator -affiliation owner -codes 201]
@@ -1151,7 +1151,7 @@ test groupcall-hosted-leave-alone-retracts {leaving a call of ours nobody came t
 test groupcall-hosted-leave-after-company {leaving once someone came says left, not retract} \
     {*}$groupcall_env -body {
         gc_room
-        c.groupcall join -jid call@muc.example.com -chat $ROOM -id inv42
+        c.groupcall join -allow_clear 1 -jid call@muc.example.com -chat $ROOM -id inv42
         set nick [jid resource [gc_last_join]]
         c.conn feed [gc_presence bob -room call@muc.example.com -jid $BOB \
             -contents [list audio [list $OPUS_111]]]
@@ -1224,7 +1224,7 @@ test groupcall-hosted-admits-chat-members {the chat's member list, once it comes
 # there $affil; its starter, alice, and bob are in it, and alice leaves.
 proc gc_join_hosted_as {affil} {
     set call call@muc.example.com
-    c.groupcall join -jid $call -chat $::ROOM?join -id inv42
+    c.groupcall join -allow_clear 1 -jid $call -chat $::ROOM?join -id inv42
     set nick [jid resource [gc_last_join]]
     c.conn feed [gc_presence a1ice -room $call -jid alice@example.com/x \
         -affiliation owner -contents [list audio [list $::OPUS_111]]]
@@ -1258,7 +1258,7 @@ test groupcall-hosted-member-admits-nobody {a participant that is only a member 
 test groupcall-in-room-shared-nick-any-item {a nick shared with another device is caught whichever item comes first} \
     {*}$groupcall_env -body {
         gc_room
-        c.groupcall join -jid $ROOM
+        c.groupcall join -allow_clear 1 -jid $ROOM
         # Our own JID listed first, the other device's second.
         c.conn feed [j presence -from $ROOM/me {
             j x -ns http://jabber.org/protocol/muc#user {
@@ -1300,7 +1300,7 @@ test groupcall-call-ending-in-room {the last participant leaving clears the room
 test groupcall-invite-sends {invite writes a call-invites message naming the room, with the id Dino needs} \
     {*}$groupcall_env -body {
         gc_room
-        c.groupcall join -jid $ROOM -video 1
+        c.groupcall join -allow_clear 1 -jid $ROOM -video 1
         gc_echo_preparing
         gc_clear_chats
         c.groupcall invite -jid $ROOM -to $BOB
@@ -1628,7 +1628,7 @@ proc gc_nicks_left {} {
 test groupcall-preview-video-join {a video call holds a preview of its own, named in <VideoPreview>} \
     {*}$groupcall_env -body {
         gc_room
-        c.groupcall join -jid $ROOM -video 1
+        c.groupcall join -allow_clear 1 -jid $ROOM -video 1
         gc_echo_preparing
         set pv [lindex [gc_event_args <VideoPreview>] 0]
         list [llength [mockmedia::calls OpenPreview]] [dict get $pv -jid] \
@@ -1639,7 +1639,7 @@ test groupcall-preview-video-join {a video call holds a preview of its own, name
 test groupcall-preview-audio-join-none {an audio call opens no camera} \
     {*}$groupcall_env -body {
         gc_room
-        c.groupcall join -jid $ROOM
+        c.groupcall join -allow_clear 1 -jid $ROOM
         gc_echo_preparing
         list [mockmedia::calls OpenPreview] [gc_event_args <VideoPreview>]
     } -result {{} {}}
@@ -1647,7 +1647,7 @@ test groupcall-preview-audio-join-none {an audio call opens no camera} \
 test groupcall-preview-leave-closes {leaving closes the preview we opened} \
     {*}$groupcall_env -body {
         gc_room
-        c.groupcall join -jid $ROOM -video 1
+        c.groupcall join -allow_clear 1 -jid $ROOM -video 1
         gc_echo_preparing
         c.groupcall leave -jid $ROOM
         list [expr {[mockmedia::calls ClosePreview] eq [list [lindex [mockmedia::calls OpenPreview] 0 0]]}] \
@@ -1658,7 +1658,7 @@ test groupcall-preview-outlives-peers {the preview stays while peers leave, in e
     {*}$groupcall_env -body {
         gc_room [gc_presence bob -jid $BOB -contents [list audio [list $OPUS_111] video [list $VP8_96]]] \
             [gc_presence carol -jid $CAROL -contents [list audio [list $OPUS_111] video [list $VP8_96]]]
-        c.groupcall join -jid $ROOM -video 1
+        c.groupcall join -allow_clear 1 -jid $ROOM -video 1
         gc_echo_preparing
         set legs [llength [gc_event_args <PeerJoined>]]
         c.conn feed [gc_presence carol -jid $CAROL -type unavailable]
@@ -1674,7 +1674,7 @@ test groupcall-preview-outlives-peers {the preview stays while peers leave, in e
 test groupcall-preview-camera-switch {a new preferred camera reaches the self-view while we are alone} \
     {*}$groupcall_env -body {
         gc_room
-        c.groupcall join -jid $ROOM -video 1
+        c.groupcall join -allow_clear 1 -jid $ROOM -video 1
         gc_echo_preparing
         c.groupcall apply_preferred_camera -id cam2
         list [expr {[lindex [mockmedia::calls SetVideoDevice] 0 0] eq [lindex [mockmedia::calls OpenPreview] 0 0]}] \
@@ -1685,7 +1685,7 @@ test groupcall-preview-give-up-closes {a join given up closes its preview} \
     {*}$groupcall_env -body {
         set ::tacky_groupcall::ECHO_TIMEOUT_MS 20
         gc_room
-        c.groupcall join -jid $ROOM -video 1
+        c.groupcall join -allow_clear 1 -jid $ROOM -video 1
         after 60 {set ::gc_wait 1}; vwait ::gc_wait
         list [llength [mockmedia::calls OpenPreview]] [llength [mockmedia::calls ClosePreview]] \
             [llength [gc_event_args <Left>]]
@@ -1694,7 +1694,7 @@ test groupcall-preview-give-up-closes {a join given up closes its preview} \
 test groupcall-preview-disconnect-closes {losing the stream closes the preview} \
     {*}$groupcall_env -body {
         gc_room
-        c.groupcall join -jid $ROOM -video 1
+        c.groupcall join -allow_clear 1 -jid $ROOM -video 1
         gc_echo_preparing
         c bus publish <Disconnect>
         list [llength [mockmedia::calls ClosePreview]] [c.groupcall list]
@@ -1709,7 +1709,7 @@ test groupcall-preview-without-capability {a backend with no preview leaves the 
         }
         ::tacky::media open mock
         gc_room
-        c.groupcall join -jid $ROOM -video 1
+        c.groupcall join -allow_clear 1 -jid $ROOM -video 1
         gc_echo_preparing
         list [mockmedia::calls OpenPreview] [gc_event_args <VideoPreview>] \
             [dict get [c.groupcall status -jid $ROOM] joined]
@@ -1719,7 +1719,7 @@ test groupcall-preview-no-camera-joins-anyway {a camera that will not open warns
     {*}$groupcall_env -body {
         mockmedia::fail OpenPreview "no camera could be opened"
         gc_room
-        c.groupcall join -jid $ROOM -video 1
+        c.groupcall join -allow_clear 1 -jid $ROOM -video 1
         gc_echo_preparing
         list [gc_event_args <Warning>] [dict get [c.groupcall status -jid $ROOM] joined] \
             [dict get [lindex [c.groupcall list] 0] preview]
@@ -1728,7 +1728,7 @@ test groupcall-preview-no-camera-joins-anyway {a camera that will not open warns
 test groupcall-preview-lost-mid-call {a preview the backend loses is closed once, and the call goes on} \
     {*}$groupcall_env -body {
         gc_room
-        c.groupcall join -jid $ROOM -video 1
+        c.groupcall join -allow_clear 1 -jid $ROOM -video 1
         gc_echo_preparing
         set name [lindex [mockmedia::calls OpenPreview] 0 0]
         ::tacky::media::emit $name error op openPreview reason "camera unplugged" fatal 1
@@ -1740,7 +1740,7 @@ test groupcall-preview-lost-mid-call {a preview the backend loses is closed once
 test groupcall-preview-fallback-warns {a preferred camera that is gone warns, the preview still comes} \
     {*}$groupcall_env -body {
         gc_room
-        c.groupcall join -jid $ROOM -video 1
+        c.groupcall join -allow_clear 1 -jid $ROOM -video 1
         set name [lindex [mockmedia::calls OpenPreview] 0 0]
         ::tacky::media::emit $name deviceFallback kind camera id cam9 reason gone
         list [gc_event_args <Warning>] [llength [gc_event_args <VideoPreview>]]
@@ -1749,8 +1749,8 @@ test groupcall-preview-fallback-warns {a preferred camera that is gone warns, th
 test groupcall-preview-per-call {two calls at once hold two previews, each closed with its call} \
     {*}$groupcall_env -body {
         gc_room
-        c.groupcall join -jid $ROOM -video 1
-        c.groupcall join -jid call@muc.example.com -video 1
+        c.groupcall join -allow_clear 1 -jid $ROOM -video 1
+        c.groupcall join -allow_clear 1 -jid call@muc.example.com -video 1
         gc_in_hosted call@muc.example.com
         set names [lmap c [mockmedia::calls OpenPreview] {lindex $c 0}]
         c.groupcall leave -jid $ROOM
@@ -2011,7 +2011,7 @@ test groupcall-start-joins-live-call {start with the chat's newest call's room t
     {*}$groupcall_env -body {
         gc_room [gc_presence bob -jid $BOB]
         c.conn feed [gc_call_invite $ROOM/bob groupchat -id inv3 -room call@muc.example.com]
-        c.groupcall start -chat $ROOM?join -video 1
+        c.groupcall start -allow_clear 1 -chat $ROOM?join -video 1
         gc_answer_room call@muc.example.com there
         set to [gc_last_join]
         gc_in_hosted call@muc.example.com [list [gc_presence bob -room call@muc.example.com \
@@ -2026,7 +2026,7 @@ test groupcall-start-waits-for-the-room {start waits on the room's answer, shari
     {*}$groupcall_env -body {
         gc_room [gc_presence bob -jid $BOB]
         c.conn feed [gc_call_invite $ROOM/bob groupchat -room call@muc.example.com]
-        c.groupcall start -chat $ROOM?join
+        c.groupcall start -allow_clear 1 -chat $ROOM?join
         set waiting [list [gc_last_join] [llength [gc_disco_asks call@muc.example.com]]]
         gc_answer_room call@muc.example.com there
         list {*}$waiting [jid bare [gc_last_join]]
@@ -2036,7 +2036,7 @@ test groupcall-start-after-call-over {start with the newest call's room gone mak
     {*}$groupcall_env -body {
         gc_room [gc_presence bob -jid $BOB]
         c.conn feed [gc_call_invite $ROOM/bob groupchat -room old@muc.example.com]
-        c.groupcall start -chat $ROOM?join
+        c.groupcall start -allow_clear 1 -chat $ROOM?join
         gc_answer_room old@muc.example.com item-not-found
         set to [gc_last_join]
         set call [jid bare $to]
@@ -2052,7 +2052,7 @@ test groupcall-start-room-unsure {a room answer that says neither: start makes a
     {*}$groupcall_env -body {
         gc_room [gc_presence bob -jid $BOB]
         c.conn feed [gc_call_invite $ROOM/bob groupchat -room old@muc.example.com]
-        c.groupcall start -chat $ROOM?join
+        c.groupcall start -allow_clear 1 -chat $ROOM?join
         gc_answer_room old@muc.example.com service-unavailable
         expr {[jid bare [gc_last_join]] ne "old@muc.example.com"}
     } -result 1
@@ -2079,7 +2079,7 @@ test groupcall-rejoin-after-leaving {left a call others are still in: start goes
         gc_answer_room call@muc.example.com there
         set out [list [gc_live $ROOM?join] [c.groupcall list]]
         c.conn clear
-        c.groupcall start -chat $ROOM?join
+        c.groupcall start -allow_clear 1 -chat $ROOM?join
         gc_answer_room call@muc.example.com there
         gc_in_hosted call@muc.example.com
         list {*}$out [jid bare [gc_last_join]] [dict get [lindex [c.groupcall list] 0] jid] \
@@ -2090,7 +2090,7 @@ test groupcall-start-live-in-contact-chat {a call going in a 1:1 chat is joined 
     {*}$groupcall_env -body {
         gc_clear_chats
         c.conn feed [gc_call_invite $BOB chat -id inv6 -room call@muc.example.com]
-        c.groupcall start -chat bob@example.com
+        c.groupcall start -allow_clear 1 -chat bob@example.com
         gc_answer_room call@muc.example.com there
         gc_in_hosted call@muc.example.com
         list [jid bare [gc_last_join]] [lrange [gc_invite_sent bob@example.com accept] 0 1]
@@ -2148,7 +2148,7 @@ test groupcall-three-joiner-calls-both {joining with two already in: we call bot
     {*}$groupcall_env -body {
         gc_room [gc_presence bob -jid $BOB -contents [list audio [list $OPUS_111]]] \
             [gc_presence carol -jid $CAROL -contents [list audio [list $OPUS_111]]]
-        c.groupcall join -jid $ROOM
+        c.groupcall join -allow_clear 1 -jid $ROOM
         gc_echo_preparing
         list [llength [gc_leg_sids]] [lsort [lmap e [gc_event_args <PeerJoined>] {dict get $e -nick}]]
     } -result {2 {bob carol}}
@@ -2201,7 +2201,7 @@ test groupcall-three-one-refuses {joining two, one refusing our session: the oth
     {*}$groupcall_env -body {
         gc_room [gc_presence bob -jid $BOB -contents [list audio [list $OPUS_111]]] \
             [gc_presence carol -jid $CAROL -contents [list audio [list $OPUS_111]]]
-        c.groupcall join -jid $ROOM
+        c.groupcall join -allow_clear 1 -jid $ROOM
         gc_echo_preparing
         set bobSid [gc_sid_of bob]
         set carolSid [gc_sid_of carol]
@@ -2227,7 +2227,7 @@ test groupcall-three-one-stuck-preparing {one of two stuck preparing: the other 
         set ::tacky_groupcall::PREPARE_TIMEOUT_MS 20
         gc_room [gc_presence bob -jid $BOB -contents [list audio [list $OPUS_111]]] \
             [gc_presence carol -jid $CAROL -preparing 1]
-        c.groupcall join -jid $ROOM
+        c.groupcall join -allow_clear 1 -jid $ROOM
         gc_echo_preparing
         set waiting [expr {"<Joined>" in [gc_event_names]}]
         after 60 {set ::gc_wait 1}; vwait ::gc_wait
@@ -2241,7 +2241,7 @@ test groupcall-three-one-hidden {one of two hiding their JID: a warning for them
     {*}$groupcall_env -body {
         gc_room [gc_presence bob -contents [list audio [list $OPUS_111]]] \
             [gc_presence carol -jid $CAROL -contents [list audio [list $OPUS_111]]]
-        c.groupcall join -jid $ROOM
+        c.groupcall join -allow_clear 1 -jid $ROOM
         gc_echo_preparing
         list [lmap e [gc_event_args <PeerJoined>] {dict get $e -nick}] \
             [llength [gc_event_args <Warning>]] [llength [gc_leg_sids]]
@@ -2313,7 +2313,7 @@ test groupcall-start-stale-answer-waits {start waits past a stale answer for the
     {*}$groupcall_env -body {
         gc_room [gc_presence bob -jid $BOB]
         c.conn feed [gc_call_invite $ROOM/bob groupchat -room old@muc.example.com]
-        c.groupcall start -chat $ROOM?join
+        c.groupcall start -allow_clear 1 -chat $ROOM?join
         c.conn feed [gc_call_answer $ROOM/bob groupchat left inv1]
         set first [lindex [gc_disco_asks old@muc.example.com] 0]
         c.conn feed [j iq -type result -from old@muc.example.com \
@@ -2354,7 +2354,7 @@ test groupcall-muji-keeps-show-and-status {the call's presence keeps the show an
     {*}$groupcall_env -body {
         gc_room
         c muc status -jid $ROOM -show away -status "in a meeting"
-        c.groupcall join -jid $ROOM
+        c.groupcall join -allow_clear 1 -jid $ROOM
         set w [lindex [c.conn get_written] end]
         list [xsearch $w show -get body] [xsearch $w status -get body] \
             [expr {[xsearch $w muji -ns $NS_MUJI preparing -get node] ne ""}]
@@ -2364,7 +2364,7 @@ test groupcall-muji-keeps-show-and-status {the call's presence keeps the show an
 test groupcall-initiate-before-presence-is-held {an initiate arriving before its sender's presence waits for it, then opens the leg} \
     {*}$groupcall_env -body {
         gc_room
-        c.groupcall join -jid $ROOM
+        c.groupcall join -allow_clear 1 -jid $ROOM
         gc_echo_preparing
         c.conn feed [gc_session_initiate bob-sid $BOB $ROOM]
         set before [list [gc_written_id si1] [llength [c.calls list]]]
@@ -2378,7 +2378,7 @@ test groupcall-held-initiates-are-bounded {at most MAX_HELD initiates wait at on
         set ::tacky_groupcall::MAX_HELD 2
         try {
             gc_room
-            c.groupcall join -jid $ROOM
+            c.groupcall join -allow_clear 1 -jid $ROOM
             gc_echo_preparing
             foreach n {1 2 3} {
                 c.conn feed [gc_session_initiate s$n x$n@example.com/r $ROOM]
@@ -2393,7 +2393,7 @@ test groupcall-held-initiates-are-bounded {at most MAX_HELD initiates wait at on
 test groupcall-held-strangers-cannot-crowd-out-occupants {senders not in the room hold at most MAX_HELD_UNSEEN slots, one per account; an occupant preparing is still held} \
     {*}$groupcall_env -body {
         gc_room [gc_presence bob -jid $BOB -preparing 1]
-        c.groupcall join -jid $ROOM
+        c.groupcall join -allow_clear 1 -jid $ROOM
         gc_echo_preparing
         set n 0
         foreach who {x1 x2 x3 x4 x5} {
@@ -2412,7 +2412,7 @@ test groupcall-held-strangers-cannot-crowd-out-occupants {senders not in the roo
 test groupcall-held-initiate-released-across-case {a held initiate is taken up when the room writes the sender's real JID in another case} \
     {*}$groupcall_env -body {
         gc_room [gc_presence bob -jid Bob@Example.COM/desk -preparing 1]
-        c.groupcall join -jid $ROOM
+        c.groupcall join -allow_clear 1 -jid $ROOM
         gc_echo_preparing
         c.conn feed [gc_session_initiate bob-sid $BOB $ROOM]
         set before [gc_written_id si1]
@@ -2423,7 +2423,7 @@ test groupcall-held-initiate-released-across-case {a held initiate is taken up w
 test groupcall-leave-refuses-held {leaving refuses what is held} \
     {*}$groupcall_env -body {
         gc_room
-        c.groupcall join -jid $ROOM
+        c.groupcall join -allow_clear 1 -jid $ROOM
         gc_echo_preparing
         c.conn feed [gc_session_initiate bob-sid $BOB $ROOM]
         c.groupcall leave -jid $ROOM
@@ -2437,7 +2437,7 @@ test groupcall-simultaneous-announce-still-connects {a peer announcing after us 
     {*}$groupcall_env -body {
         set ::tacky_groupcall::EXPECT_MS 20
         gc_room
-        c.groupcall join -jid $ROOM
+        c.groupcall join -allow_clear 1 -jid $ROOM
         gc_echo_preparing
         c.conn feed [gc_presence bob -jid $BOB -contents [list audio [list $OPUS_111]]]
         set before [gc_sid_of bob]
@@ -2453,7 +2453,7 @@ test groupcall-peer-who-calls-is-not-called {a peer announcing after us who call
     {*}$groupcall_env -body {
         set ::tacky_groupcall::EXPECT_MS 20
         gc_room
-        c.groupcall join -jid $ROOM
+        c.groupcall join -allow_clear 1 -jid $ROOM
         gc_echo_preparing
         c.conn feed [gc_presence bob -jid $BOB -contents [list audio [list $OPUS_111]]]
         c.conn feed [gc_session_initiate bob-sid $BOB $ROOM]
@@ -2466,7 +2466,7 @@ test groupcall-crossing-initiate-supersedes-ours {their initiate crossing our un
     {*}$groupcall_env -body {
         set ::tacky_groupcall::EXPECT_MS 20
         gc_room
-        c.groupcall join -jid $ROOM
+        c.groupcall join -allow_clear 1 -jid $ROOM
         gc_echo_preparing
         c.conn feed [gc_presence bob -jid $BOB -contents [list audio [list $OPUS_111]]]
         gc_wait 60
@@ -2481,7 +2481,7 @@ test groupcall-crossing-initiate-loses-to-a-lower-sid {a crossing initiate with 
     {*}$groupcall_env -body {
         set ::tacky_groupcall::EXPECT_MS 20
         gc_room
-        c.groupcall join -jid $ROOM
+        c.groupcall join -allow_clear 1 -jid $ROOM
         gc_echo_preparing
         c.conn feed [gc_presence bob -jid $BOB -contents [list audio [list $OPUS_111]]]
         gc_wait 60
@@ -2499,7 +2499,7 @@ test groupcall-crossing-initiate-loses-to-a-lower-sid {a crossing initiate with 
 test groupcall-redial-replaces-a-leg-not-up {a new initiate from a peer whose leg with us is not up yet replaces it, quietly} \
     {*}$groupcall_env -body {
         gc_room
-        c.groupcall join -jid $ROOM
+        c.groupcall join -allow_clear 1 -jid $ROOM
         gc_echo_preparing
         c.conn feed [gc_presence bob -jid $BOB -contents [list audio [list $OPUS_111]]]
         c.conn feed [gc_session_initiate bob-sid $BOB $ROOM]
@@ -2519,7 +2519,7 @@ test groupcall-no-shared-capture-warns {a video join on a backend without shared
         }
         ::tacky::media open mock
         gc_room
-        c.groupcall join -jid $ROOM -video 1
+        c.groupcall join -allow_clear 1 -jid $ROOM -video 1
         gc_echo_preparing
         list [lmap e [gc_event_args <Warning>] { dict get $e -reason }] \
             [dict keys [gc_payloads [gc_muji_written]]]
@@ -2531,7 +2531,7 @@ test groupcall-teardown-cancels-pending-timers {destroying the module leaves no 
     {*}$groupcall_env -body {
         c iq live 0
         c.groupcall Liveness call@muc.example.com
-        c.groupcall join -jid other@muc.example.com
+        c.groupcall join -allow_clear 1 -jid other@muc.example.com
         set gc [c.groupcall info vars Rooms]
         set ns [namespace qualifiers $gc]
         set before [llength [lmap id [tacky::clock after info] {
@@ -2549,7 +2549,7 @@ test groupcall-failed-leg-is-redialled {a leg that ends with both still in the c
     {*}$groupcall_env -body {
         set ::tacky_groupcall::EXPECT_MS 10
         gc_room [gc_presence bob -jid $BOB -contents [list audio [list $OPUS_111]]]
-        c.groupcall join -jid $ROOM
+        c.groupcall join -allow_clear 1 -jid $ROOM
         gc_echo_preparing
         set first [gc_sid_of bob]
         c.conn feed [j iq -type set -from $BOB -to user@test.example.com/res -id t1 {
@@ -2570,7 +2570,7 @@ test groupcall-redials-are-bounded {a peer that never answers is dialled MAX_RED
         set ::tacky_groupcall::MAX_REDIALS 2
         try {
             gc_room [gc_presence bob -jid $BOB -contents [list audio [list $OPUS_111]]]
-            c.groupcall join -jid $ROOM
+            c.groupcall join -allow_clear 1 -jid $ROOM
             gc_echo_preparing
             foreach round {1 2 3} {
                 set sid [lindex [c.calls list] 0 1]
@@ -2586,7 +2586,7 @@ test groupcall-left-peer-is-not-redialled {a leg that ends because the peer left
     {*}$groupcall_env -body {
         set ::tacky_groupcall::EXPECT_MS 5
         gc_room [gc_presence bob -jid $BOB -contents [list audio [list $OPUS_111]]]
-        c.groupcall join -jid $ROOM
+        c.groupcall join -allow_clear 1 -jid $ROOM
         gc_echo_preparing
         c.conn feed [gc_presence bob -jid $BOB]
         gc_wait 60
@@ -2601,7 +2601,7 @@ test groupcall-start-ignores-a-persistent-room {start in a chat whose newest inv
         c.conn feed [gc_call_invite $ROOM/bob groupchat -room trap@muc.example.com]
         set ::gc_room_features {muc_persistent muc_open muc_public}
         try {
-            c.groupcall start -chat $ROOM?join
+            c.groupcall start -allow_clear 1 -chat $ROOM?join
             gc_answer_room trap@muc.example.com there
         } finally { set ::gc_room_features {muc_temporary muc_membersonly muc_nonanonymous muc_hidden} }
         set joined [jid bare [gc_last_join]]
@@ -2613,7 +2613,7 @@ test groupcall-start-ignores-a-foreign-service {start never asks or follows a ro
     {*}$groupcall_env -body {
         gc_room [gc_presence bob -jid $BOB]
         c.conn feed [gc_call_invite $ROOM/bob groupchat -room trap@mallory.example]
-        c.groupcall start -chat $ROOM?join
+        c.groupcall start -allow_clear 1 -chat $ROOM?join
         list [llength [gc_disco_asks trap@mallory.example]] \
             [expr {[jid bare [gc_last_join]] ne "trap@mallory.example"}] \
             [dict exists [lindex [gc_call_rows $ROOM?join] 0 1] live]
@@ -2634,12 +2634,12 @@ test groupcall-in-room-call-liveness-from-presence {a call held in a room we are
 test groupcall-stale-leave-echo-spares-the-rejoin {the echo of a leave that lands during the next join does not end it} \
     {*}$groupcall_env -body {
         gc_room
-        c.groupcall join -jid $ROOM
+        c.groupcall join -allow_clear 1 -jid $ROOM
         gc_echo_preparing
         c.conn feed [gc_presence me -self 1 -jid user@test.example.com/res \
             -contents [list audio [list $OPUS_111]]]
         c.groupcall leave -jid $ROOM
-        c.groupcall join -jid $ROOM
+        c.groupcall join -allow_clear 1 -jid $ROOM
         # The old leave's muji-less echo.
         c.conn feed [gc_presence me -self 1 -jid user@test.example.com/res]
         set still [c.groupcall in_call -jid $ROOM]
@@ -2650,7 +2650,7 @@ test groupcall-stale-leave-echo-spares-the-rejoin {the echo of a leave that land
 test groupcall-other-device-clear-forgets-muji {a call ended by another device's clear leaves no <muji/> on our later presence} \
     {*}$groupcall_env -body {
         gc_room
-        c.groupcall join -jid $ROOM
+        c.groupcall join -allow_clear 1 -jid $ROOM
         gc_echo_preparing
         c.conn feed [gc_presence me -self 1 -jid user@test.example.com/res]
         c muc status -jid $ROOM -show away
@@ -2660,7 +2660,7 @@ test groupcall-other-device-clear-forgets-muji {a call ended by another device's
 test groupcall-room-left-forgets-muji {a call ended by a fresh stream leaves no <muji/> for the room's next presence} \
     {*}$groupcall_env -body {
         gc_room
-        c.groupcall join -jid $ROOM
+        c.groupcall join -allow_clear 1 -jid $ROOM
         gc_echo_preparing
         c.conn fire_ready 0
         c muc status -jid $ROOM -show away
@@ -2671,7 +2671,7 @@ test groupcall-room-left-forgets-muji {a call ended by a fresh stream leaves no 
 test groupcall-own-nick-change-counts-once {renaming ourselves in a call keeps one entry for us} \
     {*}$groupcall_env -body {
         gc_room
-        c.groupcall join -jid $ROOM
+        c.groupcall join -allow_clear 1 -jid $ROOM
         gc_echo_preparing
         c.conn feed [gc_presence me -self 1 -jid user@test.example.com/res \
             -contents [list audio [list $OPUS_111]]]
@@ -2743,7 +2743,7 @@ test groupcall-state-nothing-to-show {a room with no call in it has no state} \
 test groupcall-state-joining-then-live {join is joining until we announce, then live since then, with the self-view} \
     {*}$groupcall_env -body {
         gc_room
-        c.groupcall join -jid $ROOM -video 1
+        c.groupcall join -allow_clear 1 -jid $ROOM -video 1
         set joining [gc_state]
         set before [clock microseconds]
         gc_echo_preparing
@@ -2757,7 +2757,7 @@ test groupcall-state-legs {each participant's leg follows its calls events} \
     {*}$groupcall_env -body {
         gc_room [gc_presence bob -jid $BOB -contents [list audio [list $OPUS_111]]] \
             [gc_presence carol -jid $CAROL -contents [list audio [list $OPUS_111]]]
-        c.groupcall join -jid $ROOM
+        c.groupcall join -allow_clear 1 -jid $ROOM
         gc_echo_preparing
         set sid [gc_sid_of bob]
         set out [list [gc_legs [gc_state]]]
@@ -2778,7 +2778,7 @@ test groupcall-state-legs {each participant's leg follows its calls events} \
 test groupcall-state-leg-ended-then-new {a leg the peer hung up is ended while they stay; their next leg starts over} \
     {*}$groupcall_env -body {
         gc_room [gc_presence bob -jid $BOB -contents [list audio [list $OPUS_111]]]
-        c.groupcall join -jid $ROOM
+        c.groupcall join -allow_clear 1 -jid $ROOM
         gc_echo_preparing
         set sid [gc_sid_of bob]
         c emit calls <Active> -sid $sid -since 1
@@ -2792,7 +2792,7 @@ test groupcall-state-leg-ended-then-new {a leg the peer hung up is ended while t
 test groupcall-state-leg-stream-host {on the host backend a leg's stream is the track id} \
     {*}$groupcall_env -body {
         gc_room [gc_presence bob -jid $BOB -contents [list audio [list $OPUS_111]]]
-        c.groupcall join -jid $ROOM
+        c.groupcall join -allow_clear 1 -jid $ROOM
         gc_echo_preparing
         set sid [gc_sid_of bob]
         c emit calls <VideoTrack> -sid $sid -mid 1 -direction incoming -id t7
@@ -2802,7 +2802,7 @@ test groupcall-state-leg-stream-host {on the host backend a leg's stream is the 
 test groupcall-state-peer-mute {a participant's XEP-0167 mute on our leg with them (calls <PeerState>) is their row's audio_muted and video_muted} \
     {*}$groupcall_env -body {
         gc_room [gc_presence bob -jid $BOB -contents [list audio [list $OPUS_111]]]
-        c.groupcall join -jid $ROOM
+        c.groupcall join -allow_clear 1 -jid $ROOM
         gc_echo_preparing
         set sid [gc_sid_of bob]
         set out [list [dict filter [gc_who [gc_state] bob] key *_muted]]
@@ -2824,7 +2824,7 @@ test groupcall-audio-levels {while we are in the call each leg's audio level (ta
     {*}$groupcall_env -body {
         gc_room [gc_presence bob -jid $BOB -contents [list audio [list $OPUS_111]]] \
             [gc_presence carol -jid $CAROL -contents [list audio [list $OPUS_111]]]
-        c.groupcall join -jid $ROOM
+        c.groupcall join -allow_clear 1 -jid $ROOM
         gc_echo_preparing
         # Each leg asked for its own STUN/TURN services: answered, the pcs come.
         foreach w [c.conn get_written] {
@@ -2856,7 +2856,7 @@ test groupcall-audio-levels {while we are in the call each leg's audio level (ta
 test groupcall-state-a-leg-not-ours-is-no-news {calls events of a sid no group call holds leave the state alone} \
     {*}$groupcall_env -body {
         gc_room [gc_presence bob -jid $BOB -contents [list audio [list $OPUS_111]]]
-        c.groupcall join -jid $ROOM
+        c.groupcall join -allow_clear 1 -jid $ROOM
         gc_echo_preparing
         gc_state
         set n [llength [gc_states]]
@@ -2869,7 +2869,7 @@ test groupcall-state-a-leg-not-ours-is-no-news {calls events of a sid no group c
 test groupcall-state-hidden-jid {a participant the room hides is in the call, unreachable} \
     {*}$groupcall_env -body {
         gc_room [gc_presence bob -contents [list audio [list $OPUS_111]]]
-        c.groupcall join -jid $ROOM
+        c.groupcall join -allow_clear 1 -jid $ROOM
         gc_echo_preparing
         set st [gc_state]
         set bob [gc_who $st bob]
@@ -2881,7 +2881,7 @@ test groupcall-state-peer-leaves {a participant leaving the call leaves the stat
     {*}$groupcall_env -body {
         gc_room [gc_presence bob -jid $BOB -contents [list audio [list $OPUS_111]]] \
             [gc_presence carol -jid $CAROL -contents [list audio [list $OPUS_111]]]
-        c.groupcall join -jid $ROOM
+        c.groupcall join -allow_clear 1 -jid $ROOM
         gc_echo_preparing
         gc_state
         c.conn feed [gc_presence bob -jid $BOB]
@@ -2892,7 +2892,7 @@ test groupcall-state-peer-leaves {a participant leaving the call leaves the stat
 test groupcall-state-leave-with-others {our leave is one ended state, then the banner again} \
     {*}$groupcall_env -body {
         gc_room [gc_presence bob -jid $BOB -contents [list audio [list $OPUS_111]]]
-        c.groupcall join -jid $ROOM
+        c.groupcall join -allow_clear 1 -jid $ROOM
         gc_echo_preparing
         gc_state
         set n [llength [gc_states]]
@@ -2907,7 +2907,7 @@ test groupcall-state-leave-with-others {our leave is one ended state, then the b
 test groupcall-state-ended-comes-before-left {the ended state reaches the host ahead of <Left>, with the call's video and time} \
     {*}$groupcall_env -body {
         gc_room
-        c.groupcall join -jid $ROOM -video 1
+        c.groupcall join -allow_clear 1 -jid $ROOM -video 1
         gc_echo_preparing
         set since [dict get [gc_state] since]
         set ::_emitted {}
@@ -2924,7 +2924,7 @@ test groupcall-state-ended-comes-before-left {the ended state reaches the host a
 test groupcall-state-leave-alone {leaving a call nobody else is in: ended, then the empty one that says drop it} \
     {*}$groupcall_env -body {
         gc_room
-        c.groupcall join -jid $ROOM
+        c.groupcall join -allow_clear 1 -jid $ROOM
         gc_echo_preparing
         gc_state
         set n [llength [gc_states]]
@@ -2939,7 +2939,7 @@ test groupcall-state-leave-alone {leaving a call nobody else is in: ended, then 
 
 test groupcall-state-failed-join {a hosted call that is over: joining, then one ended state saying why} \
     {*}$groupcall_env -body {
-        c.groupcall join -jid call1@muc.example.com -chat bob@example.com -video 1
+        c.groupcall join -allow_clear 1 -jid call1@muc.example.com -chat bob@example.com -video 1
         set joining [gc_state]
         set join [gc_last_join]
         c.conn feed [j presence -from $join -type error {
@@ -2957,7 +2957,7 @@ test groupcall-state-failed-join {a hosted call that is over: joining, then one 
 test groupcall-state-camera {set_video turns the camera field, not video} \
     {*}$groupcall_env -body {
         gc_room
-        c.groupcall join -jid $ROOM -video 1
+        c.groupcall join -allow_clear 1 -jid $ROOM -video 1
         gc_echo_preparing
         c.groupcall set_video -jid $ROOM -on 0
         set st [gc_state]
@@ -3019,7 +3019,7 @@ test groupcall-state-json {<State> and get reach the host typed: bools, numbers,
 test groupcall-shutdown-leaves {the client going leaves the call while the link is up: the presence clear and the legs' terminates go out before the close} \
     {*}$groupcall_env -body {
         gc_room [gc_presence bob -jid $BOB -contents [list audio [list $OPUS_111]]]
-        c.groupcall join -jid $ROOM
+        c.groupcall join -allow_clear 1 -jid $ROOM
         gc_echo_preparing
         c.conn clear
         c shutdown "account disabled"
@@ -3037,7 +3037,7 @@ test groupcall-shutdown-leaves {the client going leaves the call while the link 
 
 test groupcall-shutdown-while-entering-hosted-room {a hosted call still being entered is reported left, and its room left} \
     {*}$groupcall_env -body {
-        c.groupcall join -jid call@muc.example.com -chat bob@example.com
+        c.groupcall join -allow_clear 1 -jid call@muc.example.com -chat bob@example.com
         c.conn clear
         c shutdown "account disabled"
         set left [lsearch -inline [gc_events] {<Left>*}]

@@ -201,7 +201,7 @@ namespace eval ::test::movim {
             lassign [movim start-call $room] rc out
             if {$rc != 0} { error "Movim did not start: $out" }
             waitUntil {[dict get [tacky groupcall status -acc $ROMEO -jid $room] count] >= 1} 60000
-            tacky groupcall join -acc $ROMEO -jid $room
+            tacky groupcall join -acc $ROMEO -jid $room -allow_clear 1
             waitUntil {[liveLeg $ROMEO $MOVIM] ne ""} $LIVE_TIMEOUT
             settle 8000
             set ours [expr {[heard $ROMEO $MOVIM] > 0.01}]
@@ -211,6 +211,28 @@ namespace eval ::test::movim {
             movim leave-call $room
             list $ours $rc [expr {[lindex $theirs 1] > 0.05}]
         } -result {1 0 1}
+
+    # The owner's ruling of 2026-11-30: Movim announces no OMEMO device, so
+    # its leg cannot be encrypted and is refused without the user's yes.
+    test movim-leg-refused-without-allow-clear \
+        {joining Movim's call without allow_clear: the leg with Movim fails closed, a <Warning> code unsealed names it, nothing went unencrypted} \
+        {*}$common -body {
+            variable ROMEO
+            variable MOVIM
+            variable LIVE_TIMEOUT
+            set room [privateRoom]
+            lassign [movim start-call $room] rc out
+            if {$rc != 0} { error "Movim did not start: $out" }
+            waitUntil {[dict get [tacky groupcall status -acc $ROMEO -jid $room] count] >= 1} 60000
+            tacky groupcall join -acc $ROMEO -jid $room
+            waitUntil {[llength [lmap w [events $ROMEO <Warning>] {
+                if {[dict getdef $w -code ""] ne "unsealed"} continue; set w}]] > 0} $LIVE_TIMEOUT
+            set st [lindex [tacky groupcall get -acc $ROMEO -jid $room] 0]
+            set live [liveLeg $ROMEO $MOVIM]
+            tacky groupcall leave -acc $ROMEO -jid $room
+            movim leave-call $room
+            list $live [dict get $st unencrypted]
+        } -result {{} 0}
 
     test movim-three-way \
         {Movim's call with two of ours: a live leg between every pair} \
@@ -223,9 +245,9 @@ namespace eval ::test::movim {
             lassign [movim start-call $room] rc out
             if {$rc != 0} { error "Movim did not start: $out" }
             waitUntil {[dict get [tacky groupcall status -acc $ROMEO -jid $room] count] >= 1} 60000
-            tacky groupcall join -acc $ROMEO -jid $room
+            tacky groupcall join -acc $ROMEO -jid $room -allow_clear 1
             waitUntil {[liveLeg $ROMEO $MOVIM] ne ""} $LIVE_TIMEOUT
-            tacky groupcall join -acc $JULIET -jid $room
+            tacky groupcall join -acc $JULIET -jid $room -allow_clear 1
             waitUntil {[liveLeg $JULIET $MOVIM] ne "" && [liveLeg $JULIET $ROMEO] ne ""
                        && [liveLeg $ROMEO $JULIET] ne ""} $LIVE_TIMEOUT
             settle 6000

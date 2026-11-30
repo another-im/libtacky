@@ -575,6 +575,8 @@ test video-peer-adds-its-screen {the peer's content-add of its screen is <Screen
 
 test video-group-leg-renegotiates {a group call's leg renegotiates as a 1:1 call does (since 1.3.0-rc9): the peer's content-add is an offer for the host, whose answer is a content-accept, and the page's offer goes out as a content-add} \
     {*}$video_env -body {
+        # A plaintext leg, as the user allowed (groupcall's allow_clear).
+        c.groupcall AllowClearNow room@conference.example.com
         set sid [c.calls StartGroupSession -room room@conference.example.com -peer $::VPEER]
         v_answer_extdisco
         c.calls local_description -sid $sid -sdp $::AUDIO_OFFER -type offer

@@ -2119,23 +2119,35 @@ tacky::type tacky_calls {
         # rewritten, and the call fails closed rather than verify DTLS
         # against it, as one carrying both did above.
         if {$verified eq "" && !$sealedAny && [dict exists $Calls $sid]
-                && [$self WantsOmemo $sid]} {
-            # A group call's leg the user let go unencrypted (groupcall's
-            # -allow_clear, after the host asked): taken as plaintext and
-            # said so, encryption `clear` on the leg and a <Warning>. Never
-            # on our own: without that consent it fails closed.
+                && [$self WantsOmemo $sid]
+                && [dict get $Calls $sid group] eq ""} {
+            return [list failed "the peer announced an OMEMO device but sent its DTLS fingerprint unsealed"]
+        }
+        # A group call's leg goes unencrypted only on the user's say (the
+        # owner's ruling of 2026-11-30): its first fingerprint, plaintext
+        # (the participant announced an OMEMO device and sent it unsealed,
+        # Dino 0.5 with no session with ours; or one of us announced none),
+        # fails the leg closed unless groupcall's -allow_clear let it, after
+        # the host asked; then it is taken and said so: encryption `clear`
+        # on the leg, a <Warning>, and the call marked unencrypted.
+        if {$verified eq "" && [dict exists $Calls $sid]
+                && [dict get $Calls $sid group] ne ""
+                && [dict getdef [dict get $Calls $sid] encryption ""] ni {omemo clear}
+                && [llength [calls_fingerprints $jingle]]} {
             set group [dict get $Calls $sid group]
-            if {$group eq "" || ![$client has groupcall]
+            set why [expr {[$self WantsOmemo $sid]
+                ? "the peer announced an OMEMO device but sent its DTLS fingerprint unsealed"
+                : "the leg cannot be encrypted: no OMEMO device of both of us in the call"}]
+            if {![$client has groupcall]
                     || [catch {$client groupcall AllowsClear $group $sid} ok] || !$ok} {
-                return [list failed "the peer announced an OMEMO device but sent its DTLS fingerprint unsealed"]
+                return [list failed $why]
             }
             dict set Calls $sid encryption clear
             $client emit calls <Encryption> -sid $sid -encryption clear \
                 -device "" -fingerprint "" -trust ""
-            $client emit calls <Warning> -sid $sid \
-                -reason "unencrypted: the peer announced an OMEMO device but sent its DTLS fingerprint unsealed"
+            $client emit calls <Warning> -sid $sid -reason "unencrypted: $why"
             catch {$client groupcall MarkUnencrypted $group \
-                "a participant's leg is unencrypted: their client sent its DTLS fingerprint without OMEMO"}
+                "a participant's leg is unencrypted: their client cannot encrypt the call with ours"}
         }
         if {$verified ne ""} {
             lassign $verified dev fp trust

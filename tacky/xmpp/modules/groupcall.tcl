@@ -135,8 +135,9 @@
 # there too and seals its legs' fingerprints with OMEMO 0.3 -- but sends
 # them in the clear when it has no session with the device we announced
 # (tests/interop/dino, 2026-11-29), which fails that leg closed here as
-# any unsealed answer to an announcement does. Movim announces nothing
-# and keeps getting plaintext fingerprints. Ours is decided once per join (OwnDevice:
+# any unsealed answer to an announcement does. Movim announces nothing,
+# and its legs are plaintext, taken only with the user's yes (Unencrypted
+# calls). Ours is decided once per join (OwnDevice:
 # an OMEMO identity on our published list, as calls OwnOmemoDevice asks),
 # so every presence of the call says the same. A participant's device is
 # taken only from the room's presence of them with their real full JID in
@@ -146,7 +147,8 @@
 # Such a leg's session-initiate and session-accept carry the fingerprint
 # sealed, a sealed one that will not open fails that leg closed
 # (security-error, as a 1:1 call does), the call going on with the others,
-# and a participant that announced nothing gets the plaintext.
+# and a participant that announced nothing gets the plaintext, its answer
+# taken only as Unencrypted calls says.
 # Each leg's verdict and SAS (calls <Encryption>, <Security>) stand in its
 # participant's row of <State>. A leg that failed closed on its seal, by
 # our security-error or the participant's (calls TakeSealFailure), is not
@@ -188,12 +190,19 @@
 # 1.3.0 meetings.tcl's XEP-0483 invitations and answers go the same way
 # (Post, Seal).
 #
-# Unencrypted calls (since 1.3.0-rc9, the owner's ruling of 2026-11-30).
-# Where a call cannot be encrypted -- an invite or answer to a chat whose
-# OMEMO is on and whose peer has OMEMO 0.3 alone (Dino's), or a leg whose
-# participant announced an OMEMO device and then sent its DTLS fingerprint
-# unsealed (Dino 0.5 with no OMEMO session with ours) -- the default stays
-# to refuse and fail closed, as above. Only `-allow_clear 1` on start,
+# Unencrypted calls (since 1.3.0-rc9, the owner's rulings of 2026-11-30).
+# No leg goes unencrypted without the user's yes, whatever the peer
+# supports. Where a call cannot be encrypted -- an invite or answer to a
+# chat whose OMEMO is on and whose peer has OMEMO 0.3 alone (Dino's); a leg
+# whose participant announced an OMEMO device and then sent its DTLS
+# fingerprint unsealed (Dino 0.5 with no OMEMO session with ours); a leg
+# where either of us announced no device (a client without OMEMO, Movim's)
+# -- the default is to refuse and fail closed. Where it can tell before
+# (RefuseClearLeg: this build has no OMEMO, or the contact shows no OMEMO
+# device at all), start, invite and join from a contact's chat refuse at
+# once ({TACKY GROUPCALL ENCRYPTED}), so the host asks first: once a
+# two-person call's only leg is refused the other side may leave (Dino
+# does), and a yes after that dials nobody. Only `-allow_clear 1` on start,
 # invite, join or decline, which a host passes after asking the user,
 # lets it go: the message goes in the clear (Post's `unsealed`), and such a
 # leg is taken as plaintext (calls OpenFingerprints asks AllowsClear), its
@@ -423,7 +432,10 @@ tacky::type tacky_groupcall {
         # The invite would go in the clear beside an OMEMO chat, or to no
         # device that can read it: refused before a room is made, unless
         # the user allowed it (Unencrypted calls).
-        if {!$allow} { $self Seal [$self SealKey $chat] }
+        if {!$allow} {
+            $self Seal [$self SealKey $chat]
+            $self RefuseClearLeg $chat
+        }
         set video [expr {$opts(-video) ? 1 : 0}]
         set spec [dict create chat $chat video $video \
             id [RandomHex 16] nick [RandomHex 4] allow_clear $allow]
@@ -486,6 +498,13 @@ tacky::type tacky_groupcall {
         if {$opts(-jid) eq ""} { error "join: -jid required" }
         if {![jid valid $opts(-jid)]} { error "join: \"$opts(-jid)\" is not a JID" }
         calls_require_media join
+        # A call from a contact whose legs could not be encrypted: asked
+        # first (Unencrypted calls), unless we are in it already.
+        if {!$allow && $opts(-chat) ne ""
+                && ![info exists Rooms([jid norm [jid bare $opts(-jid)]])]
+                && ![info exists Calls([jid norm [jid bare $opts(-jid)]])]} {
+            $self RefuseClearLeg [ChatBare $opts(-chat)]
+        }
         set room [jid norm [jid bare $opts(-jid)]]
         set video [expr {$opts(-video) ? 1 : 0}]
         if {[info exists Rooms($room)] || [info exists Calls($room)]} {
@@ -836,6 +855,7 @@ tacky::type tacky_groupcall {
         set to [jid norm [jid bare $opts(-to)]]
         if {!$allow} {
             $self Seal $to
+            $self RefuseClearLeg $to
         } elseif {[info exists Rooms($room)] || [info exists Calls($room)]} {
             set AllowClear($room) 1
         }
@@ -1575,9 +1595,9 @@ tacky::type tacky_groupcall {
                     if {$unsealed} {
                         dict set ClearAsk($room) $nick 1
                         $client emit groupcall <Warning> -jid $room -code unsealed \
-                            -nick $nick -reason "$nick's client sent its call keys\
-                                without encryption: no sound with them unless\
-                                you allow an unencrypted call"
+                            -nick $nick -reason "the call with $nick cannot be encrypted:\
+                                no sound with them unless you allow an\
+                                unencrypted call"
                     }
                 } else {
                     $self MaybeRedial $room $nick
@@ -2672,6 +2692,22 @@ tacky::type tacky_groupcall {
     method SealKey {chat} {
         expr {[$client muc is_joined -jid $chat] && ![$client muc IsHidden $chat]
               ? "$chat?join" : $chat}
+    }
+
+    # A contact's call whose legs we can tell would go unencrypted (this
+    # build has no OMEMO, or the contact shows no OMEMO device at all) is
+    # refused unless the user allowed it (Unencrypted calls): the host
+    # asks, and passes -allow_clear 1. A group chat's members are not
+    # judged here; their legs are, one by one, as they come.
+    method RefuseClearLeg {chat} {
+        if {$chat eq "" || ![jid valid $chat]} return
+        set chat [jid norm [jid bare $chat]]
+        if {[$client muc IsKnown $chat] || [$client muc is_joined -jid $chat]} return
+        if {[$client has omemo]} {
+            if {[catch {$client omemo PeerSupport $chat} sup] || $sup ne "no"} return
+        }
+        return -code error -errorcode {TACKY GROUPCALL ENCRYPTED} \
+            "the contact's client cannot encrypt a call, and it does not go unencrypted unless you allow it"
     }
 
     # Words a host can show for a call message that cannot go sealed.

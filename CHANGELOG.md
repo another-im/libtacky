@@ -16,6 +16,18 @@ Host-visible
   dials every leg refused that way again. Whatever went unencrypted says
   so: `<Warning>` code `unencrypted` each time, and `<State>`'s
   `unencrypted` for the rest of the call.
+- A Muji call leg is never plaintext without the user's yes, whatever the
+  peer supports (the owner's ruling of 2026-11-30, widening the one
+  above): a leg where either side announced no OMEMO device (a client
+  without OMEMO, as Movim) fails closed like Dino's unsealed one, with
+  `<Warning>` code `unsealed`, and is taken as `clear` only under
+  `allow_clear`. `start`, `invite` and `join` from a contact's chat refuse
+  at once ({TACKY GROUPCALL ENCRYPTED}, "the contact's client cannot
+  encrypt a call, ...") when the contact shows no OMEMO device at all or
+  the build has no OMEMO, so the host asks before the call rather than
+  after its only leg failed (the other side may have left by then; a yes
+  in the call helps calls of three or more). A participant's `encryption`
+  in a Muji call is `omemo`, `clear` or `failed`, no longer `none`.
 - A Muji `groupcall join` whose room refuses the MUC join (its error, such
   as a MUX voice channel's feature-not-implemented) says so with
   `<StartFailed>` beside its `<Left>`, as `start`'s failures do; a host
