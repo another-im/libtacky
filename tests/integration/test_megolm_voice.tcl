@@ -9,8 +9,8 @@
 # through the frame cryptor. Five rig accounts: mgv1 owns a room with the
 # Megolm voice channel `lounge`, mgv2 and mgv3 are members who join its
 # call, mgv4's device is blocked by the three, and mgv5 joins from a full
-# JID that is no published device of its user (its item taken off its
-# node just before it joins).
+# JID that is no published device of its user (its node closed to the
+# others just before it joins).
 #
 #   build        the client has the livekit route and a media backend
 #   room         a voice channel made with requires megolm/0: e2ee megolm
@@ -24,6 +24,9 @@
 #                occupancy names mgv3 to them, is held and taken there
 #   authenticated (d) mgv1's call is authenticated once it verified the
 #                other two's devices (matrix trust), not before; mgv2's not
+#   chat         (chat-in-voice) the three in the call and mgv4 outside it
+#                write and read the channel's chat, a Megolm timeline at the
+#                channel's JID; a plain body is refused
 #   blocked      (e) mgv4's device, blocked by the three, joins: no key to
 #                it, none of its taken, its frames not decoded; rows say
 #                trust blocked
@@ -276,13 +279,22 @@ namespace eval ::test::megolm_voice {
 
     # -- accounts --------------------------------------------------------------
 
-    # Bare JID ACC's megolm/0 device item ID taken off its node by a raw
-    # session, quietly (no notify, no presence): its device does not learn
-    # it and goes on as published, while every reader finds no such device
-    # (megolm-0 §1.2: its full JID is no published device of its user).
-    proc unpublish {acc id} {
+    # Bare JID ACC's megolm/0 node closed to everyone but its owner by a raw
+    # session (pubsub#owner configure, access model whitelist): its device
+    # still reads its own item there and goes on as published, while every
+    # other reader finds no device (megolm-0 §1.2: its full JID is no
+    # published device of its user). Taking the item off instead does not
+    # hold: the device reads its node again and puts it back.
+    proc unpublish {acc} {
         set r [::mg::raw $acc unpub-[clock microseconds]]
-        set st [::mg::rawIq $r set "" [j pubsub -ns $::mg::PUBSUB { j retract -node $::mg::NS { j item -id $id } }]]
+        set st [::mg::rawIq $r set "" [j pubsub -ns $::mg::OWNER {
+            j configure -node $::mg::NS {
+                j x -ns jabber:x:data -type submit {
+                    j field -var FORM_TYPE -type hidden { j value -body http://jabber.org/protocol/pubsub#node_config }
+                    j field -var pubsub#access_model { j value -body whitelist }
+                }
+            }
+        }]]
         ::mg::rawClose $r
         ::mg::errorOf $st
     }
@@ -489,6 +501,71 @@ namespace eval ::test::megolm_voice {
                 [dict getdef [dict getdef [anyGet $B $VC] -keys {}] authenticated ""]
         } -result {0 {unverified unverified} 1 {verified verified} 0}
 
+    # A raw session of ACC (no Megolm, no OMEMO) in channel CH's chat by a
+    # plain XEP-0045 join; its groupchat with a plain body: the error's
+    # conditions, "" when none came.
+    proc rawPlain {acc ch text} {
+        set r [::mg::raw $acc legacy-[clock microseconds]]
+        $r write [j presence]
+        $r write [j presence -to $ch/[jid username $acc]-legacy { j x -ns http://jabber.org/protocol/muc { j history -maxstanzas 0 } }]
+        set end [expr {[clock milliseconds] + 15000}]
+        while {[clock milliseconds] < $end} {
+            if {[llength [lmap s $::mg::RawIn($r) { expr {[dict get $s tag] eq "presence" && [jid bare [::mg::attr $s from]] eq $ch ? $s : [continue]} }]]} break
+            settle 200
+        }
+        set id rp[incr ::test::megolm_voice::Seq]
+        $r write [j message -type groupchat -to $ch -id $id { j body -body $text }]
+        settle 2500
+        set out ""
+        foreach s $::mg::RawIn($r) {
+            if {[dict get $s tag] ne "message" || [::mg::attr $s id] ne $id || [::mg::attr $s type] ne "error"} continue
+            set e [lindex [xsearch $s error] 0]
+            set out [lmap x [dict get $e children] { if {[dict get $x tag] eq "text"} continue; dict get $x tag }]
+        }
+        ::mg::rawClose $r
+        return $out
+    }
+
+    test megolm-voice-chat \
+        {(chat in a Megolm voice channel, mux-voice-0 §12) the three in the call and mgv4, who is not, join the channel's JID as a room (muc join) and the three stay in the call; each of the four writes, and the other three read it as a Megolm row; the stanza is a groupchat Megolm event without the words; the chat's room is the channel's room of megolm-0 §5, the call's; the row is a voice channel's (mux_kind voice) and the members are at mentions by default; a plain body there is refused not-acceptable with <not-encrypted/>} \
+        {*}$common -body {
+            variable A
+            variable B
+            variable C
+            variable X
+            variable U
+            variable VC
+            variable ROOM
+            variable TIMEOUT
+            set four [list $A $B $C $X]
+            foreach a $four { tacky muc join -acc $a -jid $VC -nick [jid username $a] }
+            wait_events [lmap a $four { list muc <Joined> -acc $a -jid $VC }] $TIMEOUT
+            set inCall [lmap a [list $A $B $C] { expr {[waitGet $a $VC [nIn 3] 5000] ne ""} }]
+            foreach a $four { catch {[c $a] conn console_backlog 600} }
+            set rows {}
+            foreach w $four {
+                set t [::mg::say "[jid username $w] in the lounge chat"]
+                tacky message send -acc $w -chat $VC?join -body $t
+                foreach r $four {
+                    if {$r eq $w} continue
+                    lappend rows [dict get [::mg::waitRow $r $VC?join $t] encryption]
+                }
+                if {$w eq $A} {
+                    set ev [lindex [::mg::eventsOut $A $VC] end]
+                    set wire [list [dict get $ev type] [dict get $ev evtype] [expr {[string first $t [dict get $ev xml]] < 0}]]
+                }
+            }
+            set room [dict get [[c $A] matrix state -jid $VC?join] room_id]
+            set kind [lmap e [tacky chatlist get -acc $A] {
+                expr {[string tolower [regsub {\?join$} [dict get $e jid] {}]] eq $VC ? [dict getdef $e mux_kind ""] : [continue]}
+            }]
+            set subs [callOk $X mux subscriptions -room $ROOM]
+            set lvl [lmap s $subs { expr {[dict get $s channel] eq $VC ? [list [dict get $s level] [dict get $s origin]] : [continue]} }]
+            set plain [rawPlain $U $VC "in the clear"]
+            list $inCall [lsort -unique $rows] [llength $rows] $wire [expr {$room eq [::mg::roomRoomId $VC]}] \
+                [lsort -unique $kind] $lvl $plain
+        } -result {{1 1 1} matrix 12 {groupchat m.room.encrypted 1} 1 voice {{mentions default}} {not-acceptable not-encrypted}}
+
     test megolm-voice-blocked \
         {(e) mgv4's device, blocked by the three in the call (matrix trust blocked), joins: each one's row of it says state ok trust blocked; none of them sends it a key or holds one of its; it holds none; talking alone it is heard by none of them, and it hears nothing of theirs; the three still hear each other} \
         {*}$sound -body {
@@ -538,7 +615,7 @@ namespace eval ::test::megolm_voice {
         } -result {ok blocked {} {} 1 ok blocked {} {} 1 ok blocked {} {} 1 0 1 1 1 1}
 
     test megolm-voice-unpublished \
-        {(e) mgv5 joins from a full JID that is no published device of its user (its item off its node): each one's row of it says state none; no key either way; talking alone it is heard by none of them, and it hears nothing of theirs} \
+        {(e) mgv5 joins from a full JID that is no published device of its user (its node closed to others): each one's row of it says state none; no key either way; talking alone it is heard by none of them, and it hears nothing of theirs} \
         {*}$sound -body {
             variable A
             variable B
@@ -546,12 +623,11 @@ namespace eval ::test::megolm_voice {
             variable U
             variable VC
             variable Oid
-            # mgv5's device off its node now, before anyone in the call reads it
-            # (its own device puts it back when it reads its node itself).
-            set err [unpublish $U [::mg::ownDevice $U]]
-            if {$err ne ""} { error "mgv5's item not retracted: $err" }
+            # mgv5's node closed now, before anyone in the call reads it.
+            set err [unpublish $U]
+            if {$err ne ""} { error "mgv5's node not closed: $err" }
             settle 3000
-            puts "    mgv5's item 3 s after the retraction: [expr {[dict exists [::mg::deviceItems $A $U] [::mg::ownDevice $U]] ? "back" : "gone"}]"
+            puts "    mgv5's item as mgv1 reads it 3 s after: [expr {[dict exists [::mg::deviceItems $A $U] [::mg::ownDevice $U]] ? "readable" : "not readable"}]; as mgv5 reads it: [expr {[dict exists [::mg::deviceItems $U $U] [::mg::ownDevice $U]] ? "there" : "gone"}]"
             set m [mark $U]
             tacky groupcall join -acc $U -jid $VC
             waitEvent $U $VC <Joined> {apply {{x} { return 1 }}} 20000 $m
