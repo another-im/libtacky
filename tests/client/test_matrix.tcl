@@ -1078,8 +1078,10 @@ test matrix-a-file-from-a-browser-worker \
         dict set ::mxg::MxcUrl mxc://matrix.org/plain https://upload.capulet.lit/get/plain
         lappend out [llength [lsearch -all -index 3 $evs PUT]] [expr {[llength [lsearch -all -index 3 $evs GET]] >= 1}] \
             [expr {[string first $frag [join $evs]] < 0}] \
+            [llength [lmap e $evs { if {[string first # [dict get $e -url]] >= 0} { set e } else continue }]] \
+            [regexp -nocase {[0-9a-f]{160}} [join $evs]] \
             [string match "failed: *no transfer backend" [::mxg::fetch e mxc://matrix.org/plain]]
-    } -result {1 1 1 1 1 1 1 1}
+    } -result {1 1 1 1 1 1 1 0 0 1}
 
 test matrix-an-mxc-from-outside-a-matrix-chat-is-not-fetched-by-itself \
     {an automatic download of an mxc:// url whose sender is no Matrix chat's (a plain XMPP contact's share) is held back without asking the gateway; the same url from the Matrix chat's sender is fetched (the review's B-L3)} \
