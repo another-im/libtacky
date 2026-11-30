@@ -425,6 +425,12 @@ namespace eval ::xmpp::client::omemo {
     # How long a MUX channel's sends wait for its disco#info and member
     # lists before they fail (PlanRoom ChannelWait).
     variable CHANNEL_WAIT_MS 30000
+    # XEP-0384 §6 outside the account's catch-up walk: a one-time pre-key a
+    # key exchange used is held this long after the last key exchange read
+    # (SpentGrace), so a second sender that drew the same one from the same
+    # bundle (1 in 100 a pair; two members writing their first words into a
+    # room at once) still opens; then the held ones are wiped.
+    variable SPENT_GRACE_MS 300000
     # Minimum interval between heals of one peer device, kept across
     # reconnects (HealAt), so two confused clients cannot re-key in a loop;
     # and how many devices may be inside their window at once.
@@ -1283,6 +1289,9 @@ tacky::type tacky_omemo {
     # while that walk runs.
     variable mamHadOmemo 0
     variable AccountWalk 0
+    # The timer that wipes the pre-keys held after a key exchange read
+    # outside the account walk (SpentGrace), "" when none is armed.
+    variable SpentGraceToken ""
     variable PostponedRepublish 0
     variable PostponedHeals
     variable PostponedBeats
@@ -1539,6 +1548,7 @@ tacky::type tacky_omemo {
         }
         tacky::clock after cancel $RepublishToken
         tacky::clock after cancel $SpkForgetToken
+        if {$SpentGraceToken ne ""} { tacky::clock after cancel $SpentGraceToken }
         tacky::clock after cancel $NewDeviceRetry
         tacky::clock after cancel $DecisionRetryToken
         tacky::clock after cancel $DecisionCompactToken
@@ -2150,8 +2160,32 @@ tacky::type tacky_omemo {
     method OnCatchupDone {args} {
         if {[dict getdef $args -jid ""] ne "" || !$AccountWalk} return
         set AccountWalk 0
-        $self HoldSpentPrekeys 0
+        # A live key exchange's grace runs on: its timer wipes them.
+        if {$SpentGraceToken eq ""} { $self HoldSpentPrekeys 0 }
         $self FlushPostponed
+    }
+
+    # A key exchange is about to be read outside the account walk (live, or
+    # a room's archive): the pre-key it spends is held (XEP-0384 §6, as in
+    # the walk) for SPENT_GRACE_MS after the last such exchange, when the
+    # held ones are wiped. Two members' first messages into a room drew
+    # one of a third member's pre-keys from the same bundle: the second
+    # read PREKEY, unreadable, until 1.3.0-rc9. A held pre-key opens only
+    # for a new base key (the store notes each one: a replay is STATE), and
+    # the store holds MAX_SPENT_PREKEYS (100) at most, the oldest wiped first.
+    method SpentGrace {} {
+        if {$Keys eq "" || $AccountWalk} return
+        $self HoldSpentPrekeys 1
+        if {$SpentGraceToken ne ""} { tacky::clock after cancel $SpentGraceToken }
+        set SpentGraceToken [tacky::clock after $::xmpp::client::omemo::SPENT_GRACE_MS \
+            [mymethod SpentGraceOver]]
+    }
+
+    method SpentGraceOver {} {
+        set SpentGraceToken ""
+        # The walk's settle wipes them (OnCatchupDone).
+        if {$AccountWalk} return
+        $self HoldSpentPrekeys 0
     }
 
     method OnMamQueryEnd {args} {
@@ -4347,9 +4381,11 @@ tacky::type tacky_omemo {
         }
         # A key exchange may start the session over and spends a pre-key, and
         # its key is checked against the pin only once the ratchet read it:
-        # what it moves is kept aside until then.
+        # what it moves is kept aside until then. The pre-key it spends is
+        # held a while (SpentGrace), the hold set before the store is kept.
         set kept ""
         if {$kex} {
+            $self SpentGrace
             set kept [list [tacky::omemo::ratchet store to_bytes $Keys] \
                 [expr {$sess eq "" ? "" : [tacky::omemo::ratchet session to_bytes $sess]}]]
         }

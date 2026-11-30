@@ -1232,14 +1232,31 @@ test omemo-walk-holds-a-prekey-two-senders-drew {two devices' key exchanges on o
             [expr {[dict get $b sender_fp] eq [$::R2 fingerprint]}] [dict getdef $c3 omemo_unreadable ""]
     } -result {{from the garden} {from the orchard} {} 1 crypto}
 
-test omemo-no-walk-a-prekey-two-senders-drew-opens-once {outside a catch-up walk the first key exchange on a pre-key uses it up, as before: the second device's is unreadable (crypto)} \
+test omemo-no-walk-a-prekey-two-senders-drew-opens-in-the-grace {since 1.3.0-rc9, outside a catch-up walk too: the first key exchange on a pre-key leaves it held for SPENT_GRACE_MS, so the second device's opens (two members' first words into a room at once); once that time has passed with no key exchange read, a third device's on it is unreadable (crypto)} \
+    {*}$common -body {
+        ::test::omemo::up
+        set keep $::xmpp::client::omemo::SPENT_GRACE_MS
+        set ::xmpp::client::omemo::SPENT_GRACE_MS 300
+        lassign [::test::omemo::twoOnOnePrekey 1] first second third
+        set a [c omemo decryptForwarded $first]
+        set b [c omemo decryptForwarded $second]
+        after 600 {set ::test::omemo::graced 1}
+        vwait ::test::omemo::graced
+        set c3 [c omemo decryptForwarded $third]
+        set ::xmpp::client::omemo::SPENT_GRACE_MS $keep
+        list [xsearch $a body -get body] [xsearch $b body -get body] [dict getdef $b omemo_unreadable ""] \
+            [expr {[dict get $b sender_fp] eq [$::R2 fingerprint]}] [dict getdef $c3 omemo_unreadable ""]
+    } -result {{from the garden} {from the orchard} {} 1 crypto}
+
+test omemo-a-held-prekey-opens-a-key-exchange-once {a key exchange read again while its pre-key is held is no second message: the replay is dropped (STATE), not shown} \
     {*}$common -body {
         ::test::omemo::up
         lassign [::test::omemo::twoOnOnePrekey] first second
         set a [c omemo decryptForwarded $first]
         set b [c omemo decryptForwarded $second]
-        list [xsearch $a body -get body] [dict getdef $b omemo_unreadable ""]
-    } -result {{from the garden} crypto}
+        set again [c omemo decryptForwarded $second]
+        list [xsearch $b body -get body] [xsearch $again body -get body] [dict getdef $again omemo_unreadable ""]
+    } -result {{from the orchard} {} {}}
 
 test omemo-mam-decrypts-forwarded {decryptForwarded yields a plaintext stanza that keeps stanza-id} \
     {*}$common -body {
@@ -2270,7 +2287,14 @@ test omemo-inbound-spent-prekey-under-a-new-identity-changes-no-trust {an exchan
         set ::R3 [omemo_peer $::test::omemo::ROMEO 5151]
         ::test::omemo::learnsJulietWithPrekey $::R3 0
         $::R3 set_device_list $::test::omemo::ROMEO legacy {5151}
+        set keep $::xmpp::client::omemo::SPENT_GRACE_MS
+        set ::xmpp::client::omemo::SPENT_GRACE_MS 100
         c feed [::test::omemo::romeoSends "spends it" legacy $::R3]
+        # Spent for good: the grace a live key exchange gives it is over
+        # (SpentGrace, since 1.3.0-rc9).
+        after 300 {set ::test::omemo::graced 1}
+        vwait ::test::omemo::graced
+        set ::xmpp::client::omemo::SPENT_GRACE_MS $keep
         # The strict case, where a key change would be recorded
         # (KeyChanged); the forged exchange below is read under blind trust,
         # where one would be taken (AutoAcceptKey).
