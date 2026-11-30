@@ -78,6 +78,9 @@
 #   live stanza-id, which nothing names in the archive, so a row deleted
 #   here comes back with it (each copy answered twice besides,
 #   test_message_delete); no XEP-0425 moderation (test_retraction).
+# And (2026-11-30, rc11): a room keeps stamping stanza-ids with
+#   muc#roomconfig_enablelogging 0, and its form has no other archive
+#   field, so no room here goes without them (test_muc_readers).
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"

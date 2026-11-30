@@ -512,25 +512,39 @@ namespace eval ::test::muc_rejoin {
         list [llength [pmRows $OWNER $r/me $body]] [pmRows $ME $r/owner $body]
     }
 
-    foreach {tag fresh} {resumed 0 fresh 1} {
-        test muc-rejoin-pm-while-down-$tag "a private message written while the link is down ($tag): it reaches the occupant once the client is in the room again, its row sent (interop #52)" \
-            {*}$common -body [string map [list @F@ $fresh] {
-                variable proxy
-                variable ME
-                set r [room pmdown]
-                bookmarkIn $r me
-                if {@F@} stallNextResume
-                $proxy down
-                $proxy kill
-                until {[[c $ME] conn state] ne "connected"} 15000
-                [c $ME] message send -chat [jid norm $r]/owner -body "pm while down"
-                sleep 2000
-                $proxy up
-                until {[[c $ME] conn state] eq "connected"} 30000
-                if {@F@} unstall
-                list [pmArrived $r "pm while down"] [dict get [[c $ME] conn status] link resumed]
-            }] -result [list {1 {{{} {}}}} [expr {!$fresh}]]
+    # notMongoose for the resumed case: MongooseIM 6.10.0 ends the old
+    # stream's process with "Shutdown by reason: resumed" and its rooms
+    # take that for the occupant leaving, so the resumed stream gets its
+    # own unavailable presence (status 110) right behind <resumed/>. The
+    # PM, written as the resume is answered, reaches the room after that
+    # and is refused (not-acceptable, "Only occupants are allowed ..."):
+    # its row fails not-in-room with Retry, while the client is back in
+    # the room 60 ms later (rig, rc11 lane T3). The server's fault, as
+    # test_groupcall.tcl's resumed call case found.
+    # The case's body; @F@ 1 for a fresh session (the resume stalled).
+    set pmWhileDown {
+        variable proxy
+        variable ME
+        set r [room pmdown]
+        bookmarkIn $r me
+        if {@F@} stallNextResume
+        $proxy down
+        $proxy kill
+        until {[[c $ME] conn state] ne "connected"} 15000
+        [c $ME] message send -chat [jid norm $r]/owner -body "pm while down"
+        sleep 2000
+        $proxy up
+        until {[[c $ME] conn state] eq "connected"} 30000
+        if {@F@} unstall
+        list [pmArrived $r "pm while down"] [dict get [[c $ME] conn status] link resumed]
     }
+
+    test muc-rejoin-pm-while-down-resumed {a private message written while the link is down (resumed): it reaches the occupant once the client is in the room again, its row sent (interop #52)} \
+        {*}$common -constraints {withServer notMongoose} \
+        -body [string map {@F@ 0} $pmWhileDown] -result {{1 {{{} {}}}} 1}
+
+    test muc-rejoin-pm-while-down-fresh {a private message written while the link is down (fresh): it reaches the occupant once the client is in the room again, its row sent (interop #52)} \
+        {*}$common -body [string map {@F@ 1} $pmWhileDown] -result {{1 {{{} {}}}} 0}
 
     test muc-rejoin-pm-into-a-dying-link-fresh {a private message written into a link that dies before the server has it, the session not resumed: replayed after the rejoin, it reaches the occupant, its row sent (interop #52)} \
         {*}$common -body {
@@ -638,7 +652,10 @@ namespace eval ::test::muc_rejoin {
 
     # The owner sets who may send private messages in $room (allowpm):
     # `none`, or `anyone` (Prosody's word for it is `visitor`, its
-    # restrict_pm ignoring any other).
+    # restrict_pm ignoring any other). MongooseIM's form has no allowpm
+    # but its own boolean allow_private_messages (6.10.0), which is set
+    # instead; a form with neither fails here, not later as a PM that
+    # was never refused.
     proc allowPm {room who} {
         variable OWNER
         if {$who eq "anyone" && [info exists ::env(XMPP_SERVER)] && $::env(XMPP_SERVER) eq "prosody"} {
@@ -646,8 +663,16 @@ namespace eval ::test::muc_rejoin {
         }
         lassign [call [c $OWNER] muc get_config -jid $room] ok form
         if {$ok ne "ok"} { error "no configuration form for $room: $form" }
+        set vars [lmap f [dict get $form fields] { dict get $f var }]
+        if {"muc#roomconfig_allowpm" in $vars} {
+            set values [list muc#roomconfig_allowpm $who]
+        } elseif {"allow_private_messages" in $vars} {
+            set values [list allow_private_messages [expr {$who ne "none"}]]
+        } else {
+            error "$room: the room's form has no field for private messages"
+        }
         lassign [call [c $OWNER] muc set_config -jid $room \
-            -form [::tacky::forms::apply $form [list muc#roomconfig_allowpm $who]]] ok err
+            -form [::tacky::forms::apply $form $values]] ok err
         if {$ok ne "ok"} { error "$room: allowpm $who not set: $err" }
     }
 

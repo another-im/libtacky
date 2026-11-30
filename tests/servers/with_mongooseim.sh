@@ -70,7 +70,15 @@
 # no occupant id, so a room's archived correction is tied to no author
 # (test_corrections; live ones go by the present occupant's nick); no
 # status 104 to the occupants for a changed configuration
-# (test_muc_config); no XEP-0425 (test_retraction).
+# (test_muc_config); no XEP-0425 (test_retraction). And (2026-11-30,
+# rc11): every room archived (no room form field turns it off, so no
+# room goes without stanza-ids: test_muc_readers); private messages are
+# the form's own boolean allow_private_messages, not
+# muc#roomconfig_allowpm (test_muc_rejoin sets either); the room presence
+# lost on a resume, above, is the room's unavailable presence (status
+# 110, "Shutdown by reason: resumed") right behind <resumed/>, so a
+# private message written as the resume is answered is refused
+# not-acceptable while the client rejoins (test_muc_rejoin).
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"

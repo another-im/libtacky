@@ -197,9 +197,15 @@ namespace eval ::test::muc_readers_int {
                 -id [row_id_of [tacky client $ROMEO] $CHAT [dict get $mine timestamp]]] { dict get $r nick }]
         } -result {0 juliet}
 
+    # notMongoose: MongooseIM 6.10.0 archives every room (mod_mam_muc) and
+    # its configuration form has no field to turn a room's archive off, so
+    # no room there goes without stanza-ids. notOpenfire: its form has
+    # none either, and a room with muc#roomconfig_enablelogging 0 still
+    # stamps one on every message (rig, rc11 lane T3: the read and the
+    # readers right, the row's server_id set).
     test muc-readers-int-a-room-without-archive-marks-by-the-message-id \
         {in a private room keeping no archive (no stanza-ids) juliet's read names romeo's message by its origin-id: his row turns read and its readers list juliet (since 1.3.0)} \
-        -constraints withServer \
+        -constraints {withServer notMongoose notOpenfire} \
         -setup { ::test::muc_readers_int::setup 1 0 } \
         -cleanup { ::test::muc_readers_int::cleanup } -body {
             variable ROMEO
