@@ -25,6 +25,22 @@ Docs
 - matrix.tcl's header, the `matrix` module's doc, matrix-e2e-0.md and the
   protocol table describe megolm/0 as it is (matrix-e2e/0 retired, neither
   spoken nor read); the rigs no longer register the unused `mgmig`.
+- `message history` and `message goto` refuse an empty `chat`
+  ({TACKY MESSAGE ARGS}). Asked so, the archive was queried with no
+  `with` and the account's whole newest page was filed under the empty
+  chat JID: the readable messages, a run of the unreadable ones and a
+  hole that every later catch-up placed again. This is where the rows
+  PR #70 skips in `chatlist get` came from. The store refuses such a row
+  now ({TACKY MESSAGESTORE NO_CHAT}), and the first open of a store moves
+  the rows an older build filed so into `message_archive` (nothing they
+  said is deleted). Their holes and unreadable bookkeeping are dropped.
+- OMEMO: a peer's bundle fetched more than 4 minutes ago
+  (BUNDLE_MAX_AGE_MS) is fetched again before a session is started from
+  it. A one-time pre-key it offered may have been spent since by another
+  sender's key exchange. The device holds a spent pre-key for 5 minutes
+  only (rc9's grace), after which the first message from the old bundle
+  read as unreadable until a heal. If the new fetch gets no answer, the
+  bundle fetched before is kept and used.
 
 ## 1.3.0-rc10 — 2026-11-30
 
