@@ -8,6 +8,12 @@ Host-visible
   is sent: it waits for the room's member lists and disco#info, asked at
   the join, for up to 30 s, where before it failed at once (`the room:
   no_members`) and no member had a row.
+- OMEMO: two members writing their first messages into a room at once no
+  longer lose one of them now and then. When two senders drew the same
+  one-time pre-key of a third member from its bundle (one in a hundred a
+  pair), the second key exchange was unreadable and healed; the pre-key a
+  key exchange spends is now held for 5 minutes after the last one also
+  outside the catch-up walk (XEP-0384 §6), a replay of it still refused.
 - `matrix RoomIdOf` of a MUX channel's bare JID (a voice channel no one
   joined as a room) is the channel's room id, as of its `?join` chat, not a
   1:1 chat's with the channel.
