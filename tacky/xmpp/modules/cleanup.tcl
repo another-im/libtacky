@@ -35,6 +35,7 @@ tacky::type tacky_cleanup {
     option -client -readonly yes
 
     typevariable MODULE cleanup
+    typevariable NS_OWNER http://jabber.org/protocol/pubsub#owner
     # Our own nodes of the 1.3 betas, deleted once.
     typevariable NODES {
         https://ns.another.im/drafts/0
@@ -134,21 +135,23 @@ tacky::type tacky_cleanup {
         set Left $NODES
         set Todo [llength $NODES]
         foreach node $NODES {
-            $client pubsub delete -node $node -command [mymethod OnDeleted $node] \
-                -onerror [mymethod OnFailed $node]
+            $client iq request -type set -to [$client bare] \
+                -payload [j pubsub -ns $NS_OWNER { j delete -node $node }] \
+                -command [mymethod OnAnswer $node]
         }
     }
 
-    method OnFailed {node msg} {
-        if {[regexp {item-not-found|feature-not-implemented|service-unavailable} $msg]} {
-            $self OnDeleted $node
-            return
+    # The condition is read from the stanza: a server's <text/> (ejabberd
+    # writes one) is no condition.
+    method OnAnswer {node stanza} {
+        if {[xsearch $stanza -get @type] ne "result"} {
+            set cond [dict get [stanza_error $stanza] condition]
+            if {$cond ni {item-not-found feature-not-implemented service-unavailable}} {
+                jlog inform "cleanup: $node was not deleted ($cond), tried again at the next session"
+                $self Answered
+                return
+            }
         }
-        jlog inform "cleanup: $node was not deleted, tried again at the next session: $msg"
-        $self Answered
-    }
-
-    method OnDeleted {node args} {
         set Left [lsearch -all -inline -not -exact $Left $node]
         $self Answered
     }

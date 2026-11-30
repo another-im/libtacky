@@ -62,8 +62,12 @@ proc cl_answer {id {cond ""}} {
     if {$cond eq ""} {
         $::_client conn feed [j iq -type result -id $id -from $::acc]
     } else {
+        # With a <text/> first, as ejabberd writes it: the condition counts.
         $::_client conn feed [j iq -type error -id $id -from $::acc {
-            j error -type cancel { j $cond -ns urn:ietf:params:xml:ns:xmpp-stanzas }
+            j error -type cancel {
+                j text -ns urn:ietf:params:xml:ns:xmpp-stanzas -body "Node not found"
+                j $cond -ns urn:ietf:params:xml:ns:xmpp-stanzas
+            }
         }]
     }
 }
