@@ -2456,7 +2456,7 @@ Group calls (XEP-0272 Muji, XEP-0482 call invites): a call is a MUC room -- a ro
     groupcall in_call {acc: jid, jid: jid}                      -> bool
     groupcall invite {acc: jid, jid: jid, to: jid, allow_clear?: bool} -> string
     groupcall join {acc: jid, allow_clear?: bool, allow_downgrade?: bool, chat?: jid, id?: string,
-                    jid?: jid, message_id?: string, video?: bool}   -> string
+                    in_call?: bool, jid?: jid, message_id?: string, video?: bool}   -> string
     groupcall leave {acc: jid, jid: jid}                        -> string
     groupcall list {acc: jid}                                   -> [GroupcallCall]
     groupcall participants {acc: jid, jid: jid}                 -> [GroupcallParticipant]

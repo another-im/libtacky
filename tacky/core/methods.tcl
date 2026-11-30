@@ -924,7 +924,7 @@ namespace eval ::tacky::core::wire {
         geoloc/set_allowed {jids list}
         groupcall/decline {allow_clear bool}
         groupcall/invite {allow_clear bool}
-        groupcall/join {allow_clear bool allow_downgrade bool video bool}
+        groupcall/join {allow_clear bool allow_downgrade bool in_call bool video bool}
         groupcall/set_deafen {enabled bool}
         groupcall/set_listen {enabled bool}
         groupcall/set_mute {enabled bool}

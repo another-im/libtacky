@@ -67,6 +67,12 @@ Host-visible
   the key at the next send. Our own account is such a member once
   another device of ours is verified. A device new on our own account
   is `matrix <NewDevice>` too.
+- `groupcall join` takes `in_call`: with `allow_clear`, the user's yes
+  given mid-call (a <Warning> code `unsealed` answered) for the call we
+  are in. Once we are out of that call (the yes raced its end) the join
+  is refused ({TACKY GROUPCALL NOT_IN_CALL}) and nothing is joined.
+  Without it a late yes joined the room afresh with unencrypted legs
+  allowed (FR13 A6). A join without `in_call` is unchanged.
 - A message sent again with `message resend -plaintext 1` into a MUX
   channel (not its lobby) is refused: the row stays failed with
   "a channel takes no message without encryption". The service refused
