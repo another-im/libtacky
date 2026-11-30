@@ -272,11 +272,13 @@ namespace eval ::test::StreamErrorReplay {
     proc onReady {args} { variable readies; incr readies }
     proc onEmit {module event args} {
         variable connErrors
+        if {"$module/$event" eq "conn/<ConnError>"} { lappend connErrors [dict get $args -message] }
+    }
+    # A stanza dropped unsent is conn's -onrefused since 1.3.0-rc5
+    # (05d91e767 took sm <Refused> off -emit).
+    proc onRefused {node tooLarge text condition} {
         variable refused
-        switch -- $module/$event {
-            conn/<ConnError> { lappend connErrors [dict get $args -message] }
-            sm/<Refused>     { lappend refused [dict get $args -condition] }
-        }
+        lappend refused $condition
     }
     proc onDebug {dir stanza} {
         variable forgedOut
@@ -294,7 +296,7 @@ namespace eval ::test::StreamErrorReplay {
         conn sec {*}[server_args] -host $HOST -username test -password testpass \
             -resource serr -autoreconnect 1 -backoff {1000 2000 4000} \
             -onready [namespace code onReady] -emit [namespace code onEmit] \
-            -ondebugstanza [namespace code onDebug]
+            -onrefused [namespace code onRefused] -ondebugstanza [namespace code onDebug]
     } -cleanup {
         catch {sec close}
         catch {sec destroy}
