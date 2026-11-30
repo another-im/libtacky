@@ -209,6 +209,17 @@ Host-visible
   device and trust (GroupcallKeyDevice), `keys.authenticated` is every one
   verified (no code in this mode). The channel's pin ranks `megolm` over
   `pairwise`. A device without Olm is refused (`<Warning>` no-e2ee).
+  On a real server and LiveKit (test_megolm_voice): the call keys go to
+  each device as matrix SendCallKey reads them, the channel's room id is
+  its room's of megolm-0 §5 for every participant (asked as the channel's
+  `?join` chat), what the room's list taught of the channel survives its
+  disco#info (so `mux IsMegolmChannel` stays 1), and a newcomer's key that
+  comes before the occupancy names it is held (at most 16 a call, 30 s)
+  and taken only once that very device is named and resolved with the
+  same identity key; before, nobody decoded a newcomer.
+- A Megolm voice channel's chat (mux-voice-0 §12) is its Megolm timeline:
+  `muc join` of the channel's JID joins it beside the call, and its
+  messages are Megolm events of the channel's room.
 - A MUX channel in Megolm mode (its requirements name
   `https://ns.another.im/megolm/0`, docs/protocol/megolm-0.md §5.2) keeps
   its XEP-0045 face (muc joins it; NoMucFace is 0), is no OMEMO channel,
@@ -232,6 +243,17 @@ Tests
   both sides see): vox1 waits in a pairwise voice channel for the app as
   vox2 and checks its side (keys ready, the peer's packets arriving, no
   frame without a key or failing to decrypt).
+- `tests/integration/test_megolm_voice.tcl`: a MUX voice channel in Megolm
+  mode on real Olm and the MUX service's real LiveKit with the test tone
+  (with_mux.sh, MUX_SRC, MUX_MEGOLM=1; accounts mgv1..mgv5): two hear
+  each other through the frame cryptor; a newcomer holds only the newest
+  key of each sender and everyone decodes everyone; its key is taken
+  though it beats the occupancy; `authenticated` once every device is
+  verified; a blocked device and a full JID that is no published device
+  get no key and are not heard; a leave rotates to those who stay; a full
+  rejoin and a signal resume keep the sound; the channel's chat is read
+  and written as Megolm by the three in the call and a member outside it,
+  a plain body refused.
 - `test_mux_voice.tcl` has the chat's two cases (`MUX_VOICE_CHAT=1`, set
   by `with_mux.sh` for a service from source, `MUX_SRC`; skipped on the
   0.2.0-rc2 image): three in the call join the channel as a room and read

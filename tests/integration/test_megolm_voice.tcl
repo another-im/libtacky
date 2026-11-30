@@ -24,14 +24,14 @@
 #                occupancy names mgv3 to them, is held and taken there
 #   authenticated (d) mgv1's call is authenticated once it verified the
 #                other two's devices (matrix trust), not before; mgv2's not
+#   unpublished  (e) mgv5's full JID is no published device: rows say state
+#                none, no key either way, not heard
 #   chat         (chat-in-voice) the three in the call and mgv4 outside it
 #                write and read the channel's chat, a Megolm timeline at the
 #                channel's JID; a plain body is refused
 #   blocked      (e) mgv4's device, blocked by the three, joins: no key to
-#                it, none of its taken, its frames not decoded; rows say
+#                it, none of its taken, not heard; rows say
 #                trust blocked
-#   unpublished  (e) mgv5's full JID is no published device: rows say state
-#                none, no key either way, its frames not decoded
 #   leave        (c) mgv3 leaves: mgv1 and mgv2 rotate, the new index goes
 #                to the other alone, none to mgv3, and they hear each other
 #   rejoin       (f) LiveKit asks mgv1 for a full rejoin: a new token from a
@@ -298,6 +298,18 @@ namespace eval ::test::megolm_voice {
         ::mg::rawClose $r
         ::mg::errorOf $st
     }
+    proc reopen {acc} {
+        set r [::mg::raw $acc reopen-[clock microseconds]]
+        ::mg::rawIq $r set "" [j pubsub -ns $::mg::OWNER {
+            j configure -node $::mg::NS {
+                j x -ns jabber:x:data -type submit {
+                    j field -var FORM_TYPE -type hidden { j value -body http://jabber.org/protocol/pubsub#node_config }
+                    j field -var pubsub#access_model { j value -body open }
+                }
+            }
+        }]
+        ::mg::rawClose $r
+    }
 
     proc up {} {
         variable Up
@@ -501,6 +513,53 @@ namespace eval ::test::megolm_voice {
                 [dict getdef [dict getdef [anyGet $B $VC] -keys {}] authenticated ""]
         } -result {0 {unverified unverified} 1 {verified verified} 0}
 
+    test megolm-voice-unpublished \
+        {(e) mgv5 joins from a full JID that is no published device of its user (its node closed to others): each one's row of it says state none; no key either way; talking alone it is heard by none of them, and it hears nothing of theirs} \
+        {*}$sound -body {
+            variable A
+            variable B
+            variable C
+            variable U
+            variable VC
+            variable Oid
+            # mgv5's node closed now, before anyone in the call reads it.
+            set err [unpublish $U]
+            if {$err ne ""} { error "mgv5's node not closed: $err" }
+            settle 3000
+            puts "    mgv5's item as mgv1 reads it 3 s after: [expr {[dict exists [::mg::deviceItems $A $U] [::mg::ownDevice $U]] ? "readable" : "not readable"}]; as mgv5 reads it: [expr {[dict exists [::mg::deviceItems $U $U] [::mg::ownDevice $U]] ? "there" : "gone"}]"
+            set m [mark $U]
+            tacky groupcall join -acc $U -jid $VC
+            waitEvent $U $VC <Joined> {apply {{x} { return 1 }}} 20000 $m
+            set st [waitGet $U $VC [live]]
+            set Oid($U) [dict getdef [dict getdef $st -voice {}] occupant_id ""]
+            tacky groupcall set_mute -acc $U -jid $VC -enabled 0
+            set rows [lmap a [list $A $B $C] {
+                waitRow $a $VC $Oid($U) {apply {{r} { expr {[dict get $r state] eq "none"} }}}
+            }]
+            settle 7000
+            set h [hearing $VC [list $A $B $C $U]]
+            puts "    hearing: $h"
+            puts "    mgv5's frames: [frames $U $VC]; its keys: [dict getdef [anyGet $U $VC] -keys {}]"
+            # Still off its node (its device never put it back).
+            set onNode [dict exists [::mg::deviceItems $A $U] [::mg::ownDevice $U]]
+            set hu [solo $VC $U [list $A $B $C $U] [list $A $B $C]]
+            puts "    mgv5 alone: $hu"
+            set out {}
+            foreach a [list $A $B $C] r $rows {
+                lappend out [dict getdef $r state ""] [dict getdef $r device_id ""] \
+                    [sentIdx $a $VC $Oid($U)] [peerIdx $a $VC $Oid($U)] [silent $hu $a]
+            }
+            lassign [dict get $h $U] up ul
+            set r [list $onNode {*}$out [llength [dict keys [sess $U $VC peer_keys]]] \
+                [expr {$up > 40 && $ul <= 0.01}] [hears $h $A 80] [hears $h $B 80] [hears $h $C 80]]
+            set m [mark $U]
+            tacky groupcall leave -acc $U -jid $VC
+            waitEvent $U $VC <Left> {apply {{a} { return 1 }}} 15000 $m
+            waitRetract $A $VC $Oid($U)
+            reopen $U
+            set r
+        } -result {0 none {} {} {} 1 none {} {} {} 1 none {} {} {} 1 0 1 1 1 1}
+
     # A raw session of ACC (no Megolm, no OMEMO) in channel CH's chat by a
     # plain XEP-0045 join; its groupchat with a plain body: the error's
     # conditions, "" when none came.
@@ -613,52 +672,6 @@ namespace eval ::test::megolm_voice {
             waitRetract $A $VC $Oid($X)
             set r
         } -result {ok blocked {} {} 1 ok blocked {} {} 1 ok blocked {} {} 1 0 1 1 1 1}
-
-    test megolm-voice-unpublished \
-        {(e) mgv5 joins from a full JID that is no published device of its user (its node closed to others): each one's row of it says state none; no key either way; talking alone it is heard by none of them, and it hears nothing of theirs} \
-        {*}$sound -body {
-            variable A
-            variable B
-            variable C
-            variable U
-            variable VC
-            variable Oid
-            # mgv5's node closed now, before anyone in the call reads it.
-            set err [unpublish $U]
-            if {$err ne ""} { error "mgv5's node not closed: $err" }
-            settle 3000
-            puts "    mgv5's item as mgv1 reads it 3 s after: [expr {[dict exists [::mg::deviceItems $A $U] [::mg::ownDevice $U]] ? "readable" : "not readable"}]; as mgv5 reads it: [expr {[dict exists [::mg::deviceItems $U $U] [::mg::ownDevice $U]] ? "there" : "gone"}]"
-            set m [mark $U]
-            tacky groupcall join -acc $U -jid $VC
-            waitEvent $U $VC <Joined> {apply {{x} { return 1 }}} 20000 $m
-            set st [waitGet $U $VC [live]]
-            set Oid($U) [dict getdef [dict getdef $st -voice {}] occupant_id ""]
-            tacky groupcall set_mute -acc $U -jid $VC -enabled 0
-            set rows [lmap a [list $A $B $C] {
-                waitRow $a $VC $Oid($U) {apply {{r} { expr {[dict get $r state] eq "none"} }}}
-            }]
-            settle 7000
-            set h [hearing $VC [list $A $B $C $U]]
-            puts "    hearing: $h"
-            puts "    mgv5's frames: [frames $U $VC]; its keys: [dict getdef [anyGet $U $VC] -keys {}]"
-            # Still off its node (its device never put it back).
-            set onNode [dict exists [::mg::deviceItems $A $U] [::mg::ownDevice $U]]
-            set hu [solo $VC $U [list $A $B $C $U] [list $A $B $C]]
-            puts "    mgv5 alone: $hu"
-            set out {}
-            foreach a [list $A $B $C] r $rows {
-                lappend out [dict getdef $r state ""] [dict getdef $r device_id ""] \
-                    [sentIdx $a $VC $Oid($U)] [peerIdx $a $VC $Oid($U)] [silent $hu $a]
-            }
-            lassign [dict get $h $U] up ul
-            set r [list $onNode {*}$out [llength [dict keys [sess $U $VC peer_keys]]] \
-                [expr {$up > 40 && $ul <= 0.01}] [hears $h $A 80] [hears $h $B 80] [hears $h $C 80]]
-            set m [mark $U]
-            tacky groupcall leave -acc $U -jid $VC
-            waitEvent $U $VC <Left> {apply {{a} { return 1 }}} 15000 $m
-            waitRetract $A $VC $Oid($U)
-            set r
-        } -result {0 none {} {} {} 1 none {} {} {} 1 none {} {} {} 1 0 1 1 1 1}
 
     test megolm-voice-leave \
         {(c) mgv3 leaves: mgv1 and mgv2 each draw a new key at once, sent to the other and not to mgv3 (no Olm to-device from mgv1 to mgv3 after its leave), take it, and still hear each other} \
