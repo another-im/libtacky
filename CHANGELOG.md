@@ -10,6 +10,14 @@ Host-visible
   `Attachment.thumb` as a `data:` URI with its width and height, told by
   `<Edited>`. Before, such a row had no thumbnail until the picture itself
   was downloaded.
+- A joined room answering a presence of ours item-not-found is asked with
+  a self-ping (XEP-0410) before we count ourselves out of it: one such
+  answer is no proof (MongooseIM under load sends it to an occupant now
+  and then, and the dropped room made a call's invite go to it as a chat
+  message, which it refused). not-acceptable to the ping, or
+  item-not-found from a room that is gone, still puts us out as before
+  (an involuntary `<Left>`); a pong keeps us in. A `join` waiting on a
+  nick change still fails at once.
 - A Muji call never goes unencrypted on its own (the owner's ruling of
   2026-11-30): a call invite or answer that cannot be sealed in a chat
   whose OMEMO is on (a peer with OMEMO 0.3 alone, as Dino) is still

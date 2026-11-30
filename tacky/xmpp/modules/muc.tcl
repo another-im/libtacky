@@ -5249,16 +5249,26 @@ tacky::type tacky_muc {
         }
 
         # A room we think we are in answering a presence of ours
-        # item-not-found does not have us: Prosody 13 says so
-        # to a non-occupant ("You are not currently connected to this
-        # chat"), ejabberd for a room that is not running. Out, as a room
-        # that put us out (bookmarks rejoins an autojoin room); a `join`
-        # waiting on a nick change fails with it.
+        # item-not-found may not have us: Prosody 13 says so to a
+        # non-occupant ("You are not currently connected to this chat"),
+        # ejabberd for a room that is not running. But one such answer is
+        # not proof -- MongooseIM under load answers a presence of an
+        # occupant so now and then, and dropping the room then sent a
+        # call's invite to it as a chat message -- so the room is asked
+        # with a self-ping first (XEP-0410), whose answer decides as it
+        # does for an idle room's (OnSelfPingResult): not-acceptable, or
+        # item-not-found from a room that is gone, puts us out (an
+        # involuntary <Left>; bookmarks rejoins an autojoin room); a pong
+        # keeps us in. A `join` waiting on a nick change fails with it
+        # at once, its nick change settled.
         if {$errorType eq "item-not-found" && [info exists Rooms($roomJid)]
                 && [dict get $Rooms($roomJid) joined]} {
-            jlog inform "$roomJid: the room answered a presence of ours item-not-found; we are not in it"
+            jlog inform "$roomJid: the room answered a presence of ours item-not-found; asking it with a self-ping"
             $self AnswerJoin $roomJid 1 "The room does not have us"
-            $self SelfLeft $roomJid 1 {}
+            if {[info exists Rooms($roomJid)]} {
+                dict set Rooms($roomJid) nickTo ""
+                $self SelfPing $roomJid
+            }
             $self emit muc <Error> -jid $roomJid -error $errorType -stanza $stanza
             return
         }

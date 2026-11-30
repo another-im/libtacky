@@ -8821,8 +8821,8 @@ test muc-join-right-after-a-fresh-stream-is-a-join \
         expr {[muc_join_presence_to room@muc.example.com/me] ne ""}
     } -result 1
 
-test muc-item-not-found-for-our-presence-means-we-are-out \
-    {a room we think we are in answering our nick change item-not-found (Prosody: "You are not currently connected to this chat") puts us out: <Left> involuntary, the join waiting on the nick failed} \
+test muc-item-not-found-for-our-presence-asks-then-out \
+    {a room we think we are in answering our nick change item-not-found (Prosody: "You are not currently connected to this chat") is asked with a self-ping first; not-acceptable to it puts us out: <Left> involuntary, the join waiting on the nick failed} \
     {*}$muc_common \
     -body {
         muc_join room@muc.example.com me
@@ -8830,9 +8830,50 @@ test muc-item-not-found-for-our-presence-means-we-are-out \
         set ::got {}
         c muc join -jid room@muc.example.com -nick me2 \
             -onerror [list apply {{e} { lappend ::got $e }}]
+        c.conn clear
         c.conn feed [muc_refusal room@muc.example.com me2 "" item-not-found]
-        list $::evlog $::got [c muc is_joined -jid room@muc.example.com]
-    } -result {{{<Left> me 0}} {{The room does not have us}} 0}
+        set before [list $::evlog [c muc is_joined -jid room@muc.example.com] \
+            [xsearch [muc_last_self_ping_iq] -get @to]]
+        muc_self_ping_error not-acceptable
+        list $before $::evlog $::got [c muc is_joined -jid room@muc.example.com]
+    } -result {{{} 1 room@muc.example.com/me} {{<Left> me 0}} {{The room does not have us}} 0}
+
+test muc-item-not-found-for-our-presence-answered-by-a-pong-keeps-us-in \
+    {one item-not-found to a presence of ours is no proof (MongooseIM under load): the self-ping that follows answered, we stay in the room, no <Left>; the join waiting on the nick still fails} \
+    {*}$muc_common \
+    -body {
+        muc_join room@muc.example.com me
+        muc_watch_events {<Left>}
+        set ::got {}
+        c muc join -jid room@muc.example.com -nick me2 \
+            -onerror [list apply {{e} { lappend ::got $e }}]
+        c.conn clear
+        c.conn feed [muc_refusal room@muc.example.com me2 "" item-not-found]
+        set id [xsearch [muc_last_self_ping_iq] -get @id]
+        c.conn feed [j iq -type result -id $id -from room@muc.example.com/me]
+        update idletasks
+        list $::evlog $::got [c muc is_joined -jid room@muc.example.com] \
+            [c muc my_nick -jid room@muc.example.com]
+    } -result {{} {{The room does not have us}} 1 me}
+
+test muc-item-not-found-for-our-presence-from-a-gone-room-is-out \
+    {item-not-found to a presence of ours, then to the self-ping, then to the room's disco#info: the room is gone and we with it} \
+    {*}$muc_common \
+    -body {
+        muc_join room@muc.example.com me
+        muc_watch_events {<Left>}
+        c.conn clear
+        c.conn feed [muc_refusal room@muc.example.com me "" item-not-found]
+        muc_self_ping_error item-not-found
+        set q [muc_last_room_info_iq room@muc.example.com]
+        c.conn feed [j iq -type error -id [xsearch $q -get @id] -from room@muc.example.com {
+            j error -type cancel {
+                j item-not-found -ns urn:ietf:params:xml:ns:xmpp-stanzas
+            }
+        }]
+        update idletasks
+        list $::evlog [c muc is_joined -jid room@muc.example.com]
+    } -result {{{<Left> me 0}} 0}
 
 test muc-join-while-our-leave-is-unanswered-joins \
     {a join asked while our leave of the room is unanswered (a room that does not have us ignores it) is a join, not answered as done} \
