@@ -3827,13 +3827,14 @@ proc form_media_max {} { return 1048576 }
 # it: an unusable type, something that is not base64, or one too big. Built
 # rather than passed through so a client can render the thumbnail with no
 # decoding, no second request and nothing of ours to get wrong.
-proc thumb_data_uri {mime b64} {
+proc thumb_data_uri {mime b64 {max ""}} {
     if {![is_thumb_mime $mime]} { return "" }
     set clean [string map {" " "" "\n" "" "\r" "" "\t" ""} $b64]
     if {![regexp {^[A-Za-z0-9+/]+={0,2}$} $clean]} { return "" }
     # Four base64 characters are three bytes; checked before decoding so an
     # enormous one is refused rather than decoded to find out.
-    if {[string length $clean] / 4 * 3 > [thumb_max_bytes]} { return "" }
+    if {$max eq ""} { set max [thumb_max_bytes] }
+    if {[string length $clean] / 4 * 3 > $max} { return "" }
     return "data:[string tolower $mime];base64,$clean"
 }
 

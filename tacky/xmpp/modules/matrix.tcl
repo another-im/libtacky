@@ -201,6 +201,10 @@ namespace eval ::tacky::xmpp::client::matrix {
     variable OLM_MAX 5
     # A thumbnail up to this many bytes goes with a file (thumbnail_file).
     variable THUMB_MAX 65536
+    # A received event's thumbnail up to this many bytes is fetched and
+    # shown (FetchThumb): more than we attach, since other Matrix clients'
+    # thumbnails run larger.
+    variable THUMB_FETCH_MAX 262144
     # Our events' ids other devices sent, remembered for a carbon still to
     # come (OwnEventId).
     variable EVOF_MAX 512
@@ -3149,7 +3153,7 @@ tacky::type tacky_matrix {
     # a room), so exactly the automatic-download rule of the chat's files
     # applies (file.tcl download -auto: the policy, the host rule, a gateway
     # fetch only for a Matrix chat's sender), the size that counts the
-    # thumbnail's own, at most THUMB_MAX (the most a sender attaches):
+    # thumbnail's own, at most THUMB_FETCH_MAX:
     # thumbnail_info's size first, then the bytes received. The file is
     # checked against its hash and decrypted as any (OpenFile); its bytes
     # must be a PNG, JPEG or WebP picture by their own signature. It goes
@@ -3158,7 +3162,7 @@ tacky::type tacky_matrix {
     # archive replay) is left alone. Anything else leaves no thumbnail and a
     # debug line; nothing reaches the user.
     method FetchThumb {chat from occ targetId author idx url info} {
-        set max $::tacky::xmpp::client::matrix::THUMB_MAX
+        set max $::tacky::xmpp::client::matrix::THUMB_FETCH_MAX
         set size [dict getdef $info size ""]
         if {[string is entier -strict $size] && $size > $max} {
             jlog debug "matrix: a received thumbnail of $size bytes is over $max: not fetched"
@@ -3216,7 +3220,7 @@ tacky::type tacky_matrix {
             jlog debug "matrix: a received thumbnail was not fetched (held back or gone)"
             return
         }
-        set max $::tacky::xmpp::client::matrix::THUMB_MAX
+        set max $::tacky::xmpp::client::matrix::THUMB_FETCH_MAX
         if {[string length $bytes] > $max} {
             jlog debug "matrix: a received thumbnail of [string length $bytes] bytes is over $max: dropped"
             return
@@ -3226,7 +3230,7 @@ tacky::type tacky_matrix {
             jlog debug "matrix: a received thumbnail is no PNG, JPEG or WebP picture: dropped"
             return
         }
-        set data [thumb_data_uri $mime [binary encode base64 $bytes]]
+        set data [thumb_data_uri $mime [binary encode base64 $bytes] $max]
         if {$data eq ""} return
         set row [$client message messagestore rowByTarget $chat $targetId]
         if {$row eq "" || [dict get $row from_jid] ne $author} return
