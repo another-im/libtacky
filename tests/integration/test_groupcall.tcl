@@ -341,6 +341,14 @@ namespace eval ::test::groupcall_int {
         }]
         # Every account's wire kept for a failure's report (roomWire).
         foreach {acc pass} $PASS { catch {[tacky client $acc] conn console_backlog 3000} }
+        # Each account's OMEMO device on its published list before any call:
+        # a join waits for it (groupcall Announce, OWN_DEVICE_WAIT_MS), which
+        # on a loaded rig right after sign-in can outlast a case's waits.
+        foreach {acc pass} $PASS {
+            set c [tacky client $acc]
+            if {![$c has omemo]} continue
+            catch {waitUntil {[$c omemo listed_device_id] != 0} 30000}
+        }
         foreach {acc pass} $PASS {
             foreach ev {<Changed> <Joined> <PeerJoined> <PeerLeft> <Left>
                         <Warning> <Invited> <Started> <StartFailed>} {
@@ -409,12 +417,29 @@ namespace eval ::test::groupcall_int {
 
     # == Joining ==============================================================
 
+    proc roomWire {acc} {
+        variable ROOM
+        set out {}
+        if {[catch {
+            foreach e [[tacky client $acc] conn console 1] {
+                set x [dict get $e xml]
+                if {[string first [jid username $ROOM] $x] < 0} continue
+                lappend out "[dict get $e dir] [dict getdef $e ts ""] [string range $x 0 600]"
+            }
+            [tacky client $acc] conn console 0
+        } err]} { lappend out "(no wire: $err)" }
+        join $out \n
+    }
+
     test groupcall-int-first-in-alone \
         {the first to join announces alone and is live with nobody to call} \
         {*}$common -body {
             variable ROMEO
+            variable ROOM
             joinCall $ROMEO
-            waitUntil {[has $ROMEO <Joined>]}
+            if {[catch {waitUntil {[has $ROMEO <Joined>]}} err]} {
+                error "$err\njoined [tacky muc is_joined -acc $ROMEO -jid $ROOM] listed [[tacky client $ROMEO] omemo listed_device_id]\nromeo's wire:\n[roomWire $ROMEO]"
+            }
             # <Joined> goes out as our contents are sent; `count` reads them
             # back from the room's echo, which lands on its own time.
             waitUntil {[dict get [status $ROMEO] count] == 1}
@@ -825,21 +850,6 @@ namespace eval ::test::groupcall_int {
     # The call rows $acc holds in the room's chat, as {timestamp content}.
     # The room's messages on $acc's wire since setup (its console ring),
     # for a call invite that never became a row: did it come at all?
-    proc roomWire {acc} {
-        variable ROOM
-        set out {}
-        if {[catch {
-            foreach e [[tacky client $acc] conn console 1] {
-                set x [dict get $e xml]
-                if {![string match {<message*} [string trimleft $x]]
-                        || [string first [jid username $ROOM] $x] < 0} continue
-                lappend out "[dict get $e dir] [string range $x 0 600]"
-            }
-            [tacky client $acc] conn console 0
-        } err]} { lappend out "(no wire: $err)" }
-        join $out \n
-    }
-
     # A call invite row of $acc's, else the error says what the wire had.
     proc awaitInviteRow {acc} {
         variable ROMEO

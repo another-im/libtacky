@@ -265,6 +265,14 @@ tacky::type tacky_groupcall {
 
     typevariable PREPARE_TIMEOUT_MS 5000
     typevariable ECHO_TIMEOUT_MS 10000
+    # How long Announce waits for our own OMEMO device to be listed, and
+    # how often it looks (Unencrypted calls).
+    typevariable OWN_DEVICE_WAIT_MS 15000
+    typevariable OWN_DEVICE_POLL_MS 250
+    # How long a call message to a group chat we are entering waits for the
+    # room's self-presence (SendToChat), and how often it looks.
+    typevariable JOIN_WAIT_MS 10000
+    typevariable JOIN_POLL_MS 250
     typevariable HOLD_MS 5000
     typevariable MAX_HELD 16
     # Of those, the most held for senders not in the room at all (Hold).
@@ -1314,6 +1322,24 @@ tacky::type tacky_groupcall {
     method Announce {room} {
         tacky::clock after cancel [dict get $Rooms($room) timer]
         dict set Rooms($room) timer ""
+        # Our OMEMO device not on our published list yet (a join right
+        # after signing in, the list's publish still on its way): announced
+        # without one, every leg would be plaintext and refused (Unencrypted
+        # calls). Waited for, OWN_DEVICE_WAIT_MS at most, then announced
+        # as it stands.
+        if {[dict get $Rooms($room) device] eq "" && [$client has omemo]} {
+            set dev [$self OwnDevice]
+            if {$dev ne ""} {
+                dict set Rooms($room) device $dev
+            } elseif {[dict getdef $Rooms($room) ownWait 0] * $OWN_DEVICE_POLL_MS < $OWN_DEVICE_WAIT_MS} {
+                dict incr Rooms($room) ownWait
+                dict set Rooms($room) timer \
+                    [tacky::clock after $OWN_DEVICE_POLL_MS [mymethod Announce $room]]
+                return
+            } else {
+                jlog warn "groupcall: $room: no OMEMO device of ours listed; announcing without one"
+            }
+        }
         # Nothing to announce without the backend's payload types. Take the
         # <preparing/> back and give up, or the join would wait forever.
         if {[catch {$self AgreedPayloads $room} payloads]} {
@@ -2531,11 +2557,26 @@ tacky::type tacky_groupcall {
     # the call's, for a <Warning> when the message is withheld (see the
     # header, "Sealed invites"). $clear 1: an answer to an invite that came
     # in the clear, sent in the clear (InviteClear).
-    method SendToChat {chat node {msgType ""} {room ""} {clear 0} {allowClear ""}} {
+    method SendToChat {chat node {msgType ""} {room ""} {clear 0} {allowClear ""} {waited 0}} {
         if {$chat eq ""} return
         if {$msgType eq ""} {
-            set msgType [expr {[$client muc is_joined -jid $chat]
-                            && ![$client muc IsHidden $chat] ? "groupchat" : "chat"}]
+            # A group chat of ours we are (re-)entering just now: never a
+            # type chat message to the room's bare JID (a room refuses it,
+            # MongooseIM with not-acceptable "private messages to the
+            # conference"); waited for, JOIN_WAIT_MS at most, then sent
+            # as a groupchat.
+            if {[$client muc IsKnown $chat] && ![$client muc IsHidden $chat]
+                    && ![$client muc is_joined -jid $chat]} {
+                if {$waited < $JOIN_WAIT_MS} {
+                    tacky::clock after $JOIN_POLL_MS [mymethod SendToChat $chat $node "" \
+                        $room $clear $allowClear [expr {$waited + $JOIN_POLL_MS}]]
+                    return
+                }
+                set msgType groupchat
+            } else {
+                set msgType [expr {[$client muc is_joined -jid $chat]
+                                && ![$client muc IsHidden $chat] ? "groupchat" : "chat"}]
+            }
         }
         if {$allowClear eq ""} { set allowClear [$self AllowsClear $room] }
         $self Deliver $chat $node $msgType $room 0 $clear $allowClear

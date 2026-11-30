@@ -28,6 +28,18 @@ Host-visible
   after its only leg failed (the other side may have left by then; a yes
   in the call helps calls of three or more). A participant's `encryption`
   in a Muji call is `omemo`, `clear` or `failed`, no longer `none`.
+- A Muji join right after signing in waits for our own OMEMO device to be
+  on our published list before announcing itself (15 s at most, polled,
+  per call; leaving ends the wait): announced without one, every leg of
+  the call would be plaintext and, by the rule above, refused.
+- A call invite or answer for a group chat we are still entering waits
+  for the room's self-presence (10 s at most) and goes as a groupchat.
+  Before, it went as a type chat message to the room's bare JID, which
+  MongooseIM refuses ("not allowed to send private messages to the
+  conference"), which is how the rig's MongooseIM-only "no invite row"
+  flake shows. Still open: under load MongooseIM answers a presence of
+  ours to the group chat item-not-found and we count ourselves out of it,
+  so the invite still goes as a chat message there.
 - A Muji `groupcall join` whose room refuses the MUC join (its error, such
   as a MUX voice channel's feature-not-implemented) says so with
   `<StartFailed>` beside its `<Left>`, as `start`'s failures do; a host

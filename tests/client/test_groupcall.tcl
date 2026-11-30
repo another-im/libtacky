@@ -16,6 +16,9 @@ set groupcall_env [tacky_env -mock conn -capture-emit 1 -backend-client {
     ::tacky::media open mock
     set ::tacky_groupcall::PREPARE_TIMEOUT_MS 5000
     set ::tacky_groupcall::ECHO_TIMEOUT_MS 10000
+    # This harness lists no OMEMO device of ours: announced at once.
+    set ::tacky_groupcall::OWN_DEVICE_WAIT_MS 0
+    set ::tacky_groupcall::JOIN_POLL_MS 250
     set ::tacky_groupcall::HOLD_MS 5000
     set ::tacky_groupcall::EXPECT_MS 4000
     set ::tacky_groupcall::ASK_TIMEOUT_MS 5000
@@ -326,6 +329,46 @@ test groupcall-first-in-announces-own-codecs {alone in the room, the echo announ
             [c.groupcall status -jid $ROOM]
     } -result [list {audio {{111 opus}} video {{96 VP8}}} \
         {<VideoPreview> <Changed> <Joined> <Changed>} {active 0 joined 1 count 0 mode mesh}]
+
+test groupcall-announce-waits-for-own-omemo-device {with OMEMO built but no device of ours listed yet, the announcement waits for it (OWN_DEVICE_WAIT_MS at most), then goes out as it stands} \
+    {*}$groupcall_env -body {
+        set ::tacky_groupcall::OWN_DEVICE_WAIT_MS 200
+        gc_room
+        c.groupcall join -allow_clear 1 -jid $ROOM
+        gc_echo_preparing
+        set before [lsearch -exact [gc_event_names] <Joined>]
+        gc_wait 400
+        list [expr {[c has omemo]}] $before [expr {[lsearch -exact [gc_event_names] <Joined>] >= 0}]
+    } -result {1 -1 1}
+
+test groupcall-announce-wait-ends-with-leave {leaving while the announcement waits for our OMEMO device cancels the wait: no <Joined>, no timer left behind} \
+    {*}$groupcall_env -body {
+        set ::tacky_groupcall::OWN_DEVICE_WAIT_MS 5000
+        gc_room
+        set timers [tacky::clock after info]
+        c.groupcall join -allow_clear 1 -jid $ROOM
+        gc_echo_preparing
+        set waiting [expr {[llength [tacky::clock after info]] > [llength $timers]}]
+        c.groupcall leave -jid $ROOM
+        gc_wait 400
+        set left [lmap t [tacky::clock after info] { if {$t in $timers} continue; set t }]
+        list $waiting [expr {[lsearch -exact [gc_event_names] <Joined>] >= 0}] \
+            [c.groupcall in_call -jid $ROOM] $left
+    } -result {1 0 0 {}}
+
+test groupcall-message-to-a-room-being-entered-waits {a call message for a group chat we are still entering waits for the room's self-presence and goes as a groupchat, never as a chat message to the room's bare JID (MongooseIM refuses that)} \
+    {*}$groupcall_env -body {
+        set ::tacky_groupcall::JOIN_POLL_MS 20
+        c muc join -jid $ROOM -nick me
+        c.conn clear
+        c.groupcall SendToChat $ROOM [j invite -ns urn:xmpp:call-invites:0 -id inv9]
+        gc_wait 100
+        set early [lmap w [gc_written_to $ROOM] { if {[dict get $w tag] ne "message"} continue; xsearch $w -get @type }]
+        c.conn feed [gc_presence me -self 1 -jid user@test.example.com/res]
+        gc_wait 100
+        set late [lmap w [gc_written_to $ROOM] { if {[dict get $w tag] ne "message"} continue; xsearch $w -get @type }]
+        list $early $late
+    } -result {{} groupchat}
 
 test groupcall-audio-only-announces-no-video {without -video the announcement has no video content} \
     {*}$groupcall_env -body {
