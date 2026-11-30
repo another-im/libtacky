@@ -9,6 +9,9 @@
 #                               devices, to-device: both see the same seven
 #                               emoji, both say they match, both end done and
 #                               the other's device verified
+#   megolm-trust-sas-in-the-chat §8.1 the same SAS run as events of the
+#                               Megolm 1:1 (verify_user -mxid with no device):
+#                               same emoji, both done, each device verified
 #   megolm-trust-sas-verifies-omemo  §8.3 the finished SAS verifies the bound
 #                               OMEMO device too: one decision
 #   megolm-trust-omemo-verifies-megolm  §8.3 the OMEMO device verified by
@@ -139,6 +142,33 @@ namespace eval ::test::megolm_trust {
                 [megolmTrust $A $B [::mg::ownDevice $B]] [megolmTrust $B $A [::mg::ownDevice $A]] \
                 [llength [lmap t [::mg::toDeviceOut $A] { if {[string match m.key.verification.* [dict get $t type]] || [dict get $t type] eq "m.room.encrypted"} { set t } else continue }]]
         } -match glob -result {7 1 verified verified [1-9]*}
+
+    test megolm-trust-sas-in-the-chat {§8.1: in the Megolm 1:1 (one message each way), verify_user -mxid with no device runs SAS as events of the chat: mgb accepts, the same seven emoji on both, both match, both done, each the other's device verified} \
+        {*}$common -body {
+            variable A
+            variable B
+            set r [::mg::call [::mg::c $A] matrix verify_user -mxid [::mg::userId $B]]
+            if {[lindex $r 0] ne "ok"} { error "verify_user: $r" }
+            # Both sides name it by the request's event id once it is in
+            # the chat: each side's own <Sas> are followed, not the txn
+            # verify_user answered.
+            ::mg::waitUntil {[set eb [lastSas $B]] ne "" && [dict get $eb -stage] eq "requested"}
+            set tb [dict get [lastSas $B] -txn]
+            ::mg::call [::mg::c $B] matrix sas_accept -txn $tb
+            ::mg::waitUntil {[dict getdef [lastSas $A] -stage ""] in {keys cancelled}
+                && [dict getdef [lastSas $B] -stage ""] in {keys cancelled}}
+            set ea [lastSas $A]
+            set eb [lastSas $B]
+            set ta [dict get $ea -txn]
+            set out [list [dict get $ea -stage] [dict get $eb -stage] [dict getdef $ea -reason ""] [dict getdef $eb -reason ""] \
+                [llength [dict get $ea -emoji]] [expr {[dict get $ea -emoji] eq [dict get $eb -emoji]}] \
+                [string match {$*} $tb]]
+            ::mg::call [::mg::c $A] matrix sas_match -txn $ta
+            ::mg::call [::mg::c $B] matrix sas_match -txn $tb
+            ::mg::waitUntil {[stage $A $ta] eq "done" && [stage $B $tb] eq "done"}
+            ::mg::settle 1000
+            lappend out [megolmTrust $A $B [::mg::ownDevice $B]] [megolmTrust $B $A [::mg::ownDevice $A]]
+        } -result {keys keys {} {} 7 1 1 verified verified}
 
     test megolm-trust-sas-verifies-omemo {§8.3: the finished SAS makes mgb's bound OMEMO device verified on mga's side, and mga's on mgb's} \
         {*}$common -body {

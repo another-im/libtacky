@@ -8,7 +8,9 @@
 #   megolm-keys-open          §2 the node is open: a stranger reads it
 #   megolm-keys-cross-signing §2.2 the cross-signing item: self-signing and
 #                             user-signing signed by the master, the device
-#                             signed by the self-signing key
+#                             signed by the self-signing key (made once the
+#                             account first uses Megolm: the case turns a
+#                             chat with mgb on)
 #   megolm-keys-read-by-peer  §2.3 the peer reads the node and knows the
 #                             device as (user id, device id, Ed25519, Curve25519)
 #   megolm-keys-notify        §2 the device advertises megolm/0+notify
@@ -101,7 +103,14 @@ namespace eval ::test::megolm_keys {
     test megolm-keys-cross-signing {§2.2: the cross-signing item's self-signing and user-signing keys are signed by its master, and mga's device by the self-signing key} \
         {*}$common -body {
             variable A
+            variable B
             set uid [::mg::userId $A]
+            # An account with no Megolm chat, no gateway, no second device
+            # and no cross-signing keys does not read its sealed lists and
+            # makes no keys (matrix InUse): a first Megolm chat does. Alone
+            # on a fresh server the case waited for nothing; it passed only
+            # after a suite that left Megolm chats of mga in the archive.
+            ::mg::on $A $B
             ::mg::waitUntil {[dict get [::mg::own $A] cross_signing_ready]}
             set xs ""
             foreach it [::mg::items $A $A] {
@@ -164,9 +173,16 @@ namespace eval ::test::megolm_keys {
             set uid [::mg::userId $A]
             set ed [dict get [::mg::own $A] ed25519]
             ::mg::waitUntil {[llength [::mg::items $B $A $::mg::OTK]] >= 50} 120000
+            puts "megolm-keys-server-claim: the pool of $A at 50 [expr {[clock milliseconds] - $::mg::EnabledAt($A)}] ms after its account was enabled"
             set ids [lmap it [::mg::items $B $A $::mg::OTK] { dict get $it id }]
             set k [keyOf [claim $B $A $dev]]
-            set item "$dev.[::mg::attr $k id]"
+            # The pool item's id is <device>.<key id>, the key id with or
+            # without its algorithm.
+            set kid [::mg::attr $k id]
+            set item "$dev.$kid"
+            foreach cand [list "$dev.$kid" "$dev.[lindex [split $kid :] end]"] {
+                if {$cand in $ids} { set item $cand }
+            }
             set after [lmap it [::mg::items $B $A $::mg::OTK] { dict get $it id }]
             list [expr {$item in $ids}] [expr {$item ni $after}] [::mg::attr $k fallback] \
                 [expr {![catch {::mg::M check_key_object [::mg::M jparse [::mg::text $k]] $uid $dev $ed}]}]

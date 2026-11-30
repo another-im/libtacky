@@ -14,7 +14,8 @@
 # Ports (RIG_BASE, default 57222 for ejabberd and 60222 for Prosody, outside
 # the continuous gate's 42000-44999): XMPP_PORT = base, HTTP base+58,
 # component base+125, the component domain mux.example.local. One log per suite in _build/l4logs/<server>-<suite>.log
-# and a summary line per suite on stdout. RIG_MATCH=GLOB runs only the
+# (RIG_LOGS=DIR elsewhere: two worktrees on one _build) and a summary line
+# per suite on stdout. RIG_MATCH=GLOB runs only the
 # matching cases (run.tcl -match) of the suites that need no MUX.
 set -euo pipefail
 root=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
@@ -45,7 +46,7 @@ export MUX_SRC=${MUX_SRC:-$(cd "$root/.." && pwd)/wt-mux-mg0-rig}
 if [ -L "$root/_build" ]; then
   export LIBTACKY_RUN_ARGS="${LIBTACKY_RUN_ARGS:+$LIBTACKY_RUN_ARGS }-v $(readlink -f "$root/_build"):/src/_build"
 fi
-logs=$root/_build/l4logs
+logs=${RIG_LOGS:-$root/_build/l4logs}
 mkdir -p "$logs"
 inner=$(mktemp /tmp/rig-megolm.XXXXXX.sh)
 trap 'rm -f "$inner"' EXIT

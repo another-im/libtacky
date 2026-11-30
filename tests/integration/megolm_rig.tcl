@@ -244,6 +244,7 @@ proc ::mg::account {acc args} {
     variable TIMEOUT
     set u [jid username $acc]
     tacky account add -acc $acc -password ${u}pass -domain [jid domain $acc] -username $u {*}$args
+    set ::mg::EnabledAt($acc) [clock milliseconds]
     tacky account enable -acc $acc
     catch {[c $acc] conn console_backlog 600}
     wait_events [list [list message <CatchupDone> -acc $acc -jid ""]] $TIMEOUT
@@ -266,7 +267,11 @@ proc ::mg::purge {acc} {
     variable OTK
     variable OWNER
     set r [raw $acc purge-[clock microseconds]]
-    foreach node [list $NS $OTK] {
+    # The account's sealed Matrix secrets and verified list too: a fresh
+    # device facing seeds sealed to a device of an earlier case waits for
+    # them, says cross-signing is unavailable and never cross-signs by
+    # itself (each case is a fresh account's first installation).
+    foreach node [list $NS $OTK https://ns.another.im/matrix-secrets/0 https://ns.another.im/matrix-verified/0] {
         rawIq $r set "" [j pubsub -ns $OWNER { j delete -node $node }]
     }
     rawClose $r
