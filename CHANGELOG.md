@@ -213,6 +213,11 @@ Build
   target builds chose that backend; `make audit` passes again.
 
 Tests
+- `tests/integration/test_mux_voice_peer.tcl`: a native participant for a
+  host app's MUX voice run (opt-in, `MUX_VOICE_PEER` names a directory
+  both sides see): vox1 waits in a pairwise voice channel for the app as
+  vox2 and checks its side (keys ready, the peer's packets arriving, no
+  frame without a key or failing to decrypt).
 - `test_mux_voice.tcl` has the chat's two cases (`MUX_VOICE_CHAT=1`, set
   by `with_mux.sh` for a service from source, `MUX_SRC`; skipped on the
   0.2.0-rc2 image): three in the call join the channel as a room and read
