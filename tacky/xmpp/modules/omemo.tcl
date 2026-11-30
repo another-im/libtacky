@@ -367,6 +367,16 @@ namespace eval ::xmpp::client::omemo {
     # waits a minute on its own: a server that swallows the IQ would wedge the
     # chat without this deadline.
     variable BUNDLE_FETCH_TIMEOUT_MS 10000
+    # A bundle fetched longer ago than this is fetched again before a
+    # session is started from it (Plan, Rekey): its one-time pre-keys may
+    # have been spent since, by another sender's key exchange, and the
+    # device holds a spent one for SPENT_GRACE_MS only (XEP-0384 §6), so a
+    # key exchange drawn from a bundle older than that can name one it no
+    # longer has (PREKEY: the first message unreadable, then a heal). A
+    # bundle younger than the grace cannot: whatever the device spent
+    # since we fetched it, it spent after we fetched it, and still holds.
+    # Less than the grace by a minute, for the message's own way there.
+    variable BUNDLE_MAX_AGE_MS 240000
     # Bundle fetches on the wire at once; the rest queue (FetchBundle). Asked
     # all together, an account's hundreds of devices answered past the
     # deadline and were left out of the send. The deadline runs from when a
@@ -1185,10 +1195,12 @@ tacky::type tacky_omemo {
     # jid -> device -> its row (the device/ rows), read with the identity and
     # written through.
     variable Devs {}
-    # {jid device profile} -> {bundle B failed F used U}: the bundle fetched
-    # this connection ("" while none), whether it could not be had (sends
-    # leave the device out rather than wait), and whether a session was built
-    # from it (a heal wants a bundle fetched after the session broke).
+    # {jid device profile} -> {bundle B failed F used U at T}: the bundle
+    # fetched this connection ("" while none), whether it could not be had
+    # (sends leave the device out rather than wait), whether a session was
+    # built from it (a heal wants a bundle fetched after the session broke),
+    # and when it was fetched, clock-ms (a session is started from one no
+    # older than BUNDLE_MAX_AGE_MS: BundleStale).
     variable Bundles {}
     # {jid device profile} -> why its bundle was last refused, and the pre-key
     # ids it was last read without: warned about once a run (WarnOnce), not at
@@ -3058,6 +3070,12 @@ tacky::type tacky_omemo {
     # the IQ layer's own timeout.
     method OnBundleFetchTimeout {jid dev p} {
         set waiters [$self TakeBundleWaiters [list $jid $dev $p]]
+        if {[$self KeepStaleBundle $jid $dev $p]} {
+            jlog debug "OMEMO bundle fetch $jid/$dev ($p): timed out, the bundle fetched before kept"
+            notify $waiters $jid $dev $p 1
+            $self ResolvedBundleFetch $jid
+            return
+        }
         jlog debug "OMEMO bundle fetch $jid/$dev ($p): timed out, giving up"
         dict set Bundles [list $jid $dev $p] failed 1
         if {$jid ne $accountJid} { $self PeerBundleUnavailable $jid $dev $p 0 }
@@ -3087,6 +3105,10 @@ tacky::type tacky_omemo {
                 set outcome [expr {[$self TakeBundle $jid $dev $p $bnode] ? "ok" : "refused"}]
             }
         }
+        # No answer to go by, where a bundle fetched before is at hand (a
+        # stale one fetched again: BundleStale): that one is kept, as it
+        # was before it went stale. A bundle refused or gone is not.
+        if {$outcome eq "failed" && [$self KeepStaleBundle $jid $dev $p]} { set outcome ok }
         set ok [expr {$outcome eq "ok"}]
         if {!$ok} { dict set Bundles [list $jid $dev $p] failed 1 }
         if {$jid ne $accountJid} {
@@ -3107,6 +3129,26 @@ tacky::type tacky_omemo {
         }
         notify $waiters $jid $dev $p $ok
         $self ResolvedBundleFetch $jid
+    }
+
+    # Whether the bundle in $slot ({jid device profile}) was fetched longer
+    # ago than BUNDLE_MAX_AGE_MS, so a session is not started from it before
+    # it is fetched again (Plan, Rekey).
+    method BundleStale {slot} {
+        expr {[tacky::clock milliseconds] - [dict getdef $Bundles $slot at 0]
+            > $::xmpp::client::omemo::BUNDLE_MAX_AGE_MS}
+    }
+
+    # A stale bundle's fetch again that had no answer to go by: the bundle
+    # fetched before is kept, fresh for another BUNDLE_MAX_AGE_MS, so the
+    # device is written to from it as it was before it went stale rather
+    # than left out of the send (1); 0 when there is none to keep.
+    method KeepStaleBundle {jid dev p} {
+        set slot [list $jid $dev $p]
+        if {[dict getdef $Bundles $slot bundle ""] eq ""
+                || [dict getdef $Bundles $slot failed 0]} { return 0 }
+        dict set Bundles $slot at [tacky::clock milliseconds]
+        return 1
     }
 
     # A fetched <bundle/> read and taken (SetBundle): 1, or 0 when it was
@@ -3958,7 +4000,8 @@ tacky::type tacky_omemo {
         if {$p eq "v2"} { dict set row key_v2 [binary encode hex $ik] }
         if {$row ne [$self Row $jid $dev]} { $self PutRow $jid $dev $row }
         if {$made} { $self NewRowMade $jid $dev }
-        dict set Bundles [list $jid $dev $p] [dict create bundle $bundle failed 0 used 0]
+        dict set Bundles [list $jid $dev $p] [dict create bundle $bundle failed 0 used 0 \
+            at [tacky::clock milliseconds]]
         if {$pending ne ""} {
             $client emit omemo <TrustChanged> -jid $jid -device $dev -state $pending
             $self EmitTrustList $jid
@@ -4085,7 +4128,8 @@ tacky::type tacky_omemo {
                 set slot [list $jid $dev $p]
                 if {$sess eq ""} {
                     if {[dict getdef $Bundles $slot failed 0]} continue
-                    if {[dict getdef $Bundles $slot bundle ""] eq ""} {
+                    if {[dict getdef $Bundles $slot bundle ""] eq ""
+                            || [$self BundleStale $slot]} {
                         lappend missingBundles $slot
                         continue
                     }
@@ -4234,7 +4278,8 @@ tacky::type tacky_omemo {
         if {$jid eq $accountJid && $dev == $Device} { return {status self} }
         if {[$self trustOf $jid $dev] in {untrusted compromised}} { return {status untrusted} }
         set slot [list $jid $dev $p]
-        if {[dict getdef $Bundles $slot bundle ""] eq "" || [dict getdef $Bundles $slot used 0]} {
+        if {[dict getdef $Bundles $slot bundle ""] eq "" || [dict getdef $Bundles $slot used 0]
+                || [$self BundleStale $slot]} {
             return {status not_ready}
         }
         dict set Bundles $slot used 1

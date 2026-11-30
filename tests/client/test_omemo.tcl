@@ -55,6 +55,8 @@ proc ::test::omemo::cleanup {} {
     set ::xmpp::client::omemo::PROVISIONAL_MAX 8
     set ::xmpp::client::omemo::UNLISTED_HOLD_MS 10000
     set ::xmpp::client::omemo::SPK_FORGET_DELAY_MS 300000
+    set ::xmpp::client::omemo::BUNDLE_MAX_AGE_MS 240000
+    if {[tacky::clock frozen]} { tacky::clock thaw -drop }
 }
 
 # ---- helpers ------------------------------------------------------------------
@@ -1257,6 +1259,90 @@ test omemo-a-held-prekey-opens-a-key-exchange-once {a key exchange read again wh
         set again [c omemo decryptForwarded $second]
         list [xsearch $b body -get body] [xsearch $again body -get body] [dict getdef $again omemo_unreadable ""]
     } -result {{from the orchard} {} {}}
+
+# A bundle of romeo's juliet fetched and has not started a session from
+# yet, offering one one-time pre-key alone; then another sender (mercutio)
+# takes that pre-key from the same bundle, romeo reads his key exchange and
+# spends it, refills and publishes his bundle again without it. Returns the
+# pre-key's id.
+proc ::test::omemo::romeoPrekeySpentAfterFetch {} {
+    variable ROMEO; variable RDEV
+    set one [$::R bundle legacy]
+    set pk [lindex [dict get $one prekeys] 0]
+    dict set one prekeys [list $pk]
+    srv put $ROMEO [::xmpp::client::omemo::devicesNode legacy] current \
+        [::xmpp::client::omemo::deviceListToNode legacy [list $RDEV]]
+    srv put $ROMEO [::xmpp::client::omemo::bundlesNode legacy $RDEV] current \
+        [::xmpp::client::omemo::bundleToNode $one]
+    # The first send fetches romeo's list and bundle; no session yet.
+    catch {c omemo encrypt $ROMEO first}
+    settle
+    set ::R2 [omemo_peer mercutio@verona.lit 777]
+    $::R2 set_device_list $ROMEO legacy [list $RDEV]
+    $::R2 set_bundle $ROMEO $RDEV $one
+    set enc [dict get [$::R2 encrypt legacy [list $ROMEO] [encoding convertto utf-8 hi]] enc]
+    set d [$::R decrypt mercutio@verona.lit $enc]
+    if {[dict get $d status] ne "ok"} { error "romeo cannot read mercutio: $d" }
+    srv put $ROMEO [::xmpp::client::omemo::bundlesNode legacy $RDEV] current \
+        [::xmpp::client::omemo::bundleToNode [$::R bundle legacy]]
+    return [dict get $pk id]
+}
+
+# juliet's message to romeo, encrypt asked again (as message.tcl does) while
+# it says the keys are being fetched; what romeo reads of it.
+proc ::test::omemo::romeoReadsSend {text} {
+    variable ROMEO; variable JBARE
+    for {set i 0} {$i < 3} {incr i} {
+        if {![catch {c omemo encrypt $ROMEO $text} node]} break
+        settle
+    }
+    if {$i == 3} { return "not sent: $node" }
+    dict get [$::R decrypt $JBARE [::xmpp::client::omemo::encFromNode $node]] status
+}
+
+test omemo-a-stale-bundle-is-fetched-again-before-a-session {a bundle fetched longer ago than BUNDLE_MAX_AGE_MS is fetched again before a session is started from it: a one-time pre-key it offered may have been spent since by another sender, and the device no longer holds it past its grace (PREKEY, the first message unreadable); a bundle younger than that is used as it is} \
+    {*}$common -body {
+        ::test::omemo::up
+        tacky::clock freeze
+        set node [::xmpp::client::omemo::bundlesNode legacy $::test::omemo::RDEV]
+        set ::xmpp::client::omemo::BUNDLE_MAX_AGE_MS 200
+        ::test::omemo::romeoPrekeySpentAfterFetch
+        set fresh [::test::omemo::fetchesOf $::test::omemo::ROMEO $node]
+        tacky::clock advance 300
+        set read [::test::omemo::romeoReadsSend "after a while"]
+        list $fresh [::test::omemo::fetchesOf $::test::omemo::ROMEO $node] $read
+    } -result {1 2 ok}
+
+test omemo-a-fresh-bundle-is-not-fetched-again {a bundle fetched within BUNDLE_MAX_AGE_MS starts the session as it is, with no second fetch} \
+    {*}$common -body {
+        ::test::omemo::up
+        ::test::omemo::romeoOffers legacy
+        set node [::xmpp::client::omemo::bundlesNode legacy $::test::omemo::RDEV]
+        catch {c omemo encrypt $::test::omemo::ROMEO first}
+        ::test::omemo::settle
+        set read [::test::omemo::romeoReadsSend "right away"]
+        list [::test::omemo::fetchesOf $::test::omemo::ROMEO $node] $read
+    } -result {1 ok}
+
+test omemo-a-stale-bundle-kept-when-its-fetch-again-times-out {a stale bundle's fetch again that is never answered keeps the bundle fetched before, and the device is written to from it rather than left out of the send} \
+    {*}$common -body {
+        ::test::omemo::up
+        ::test::omemo::romeoOffers legacy
+        set node [::xmpp::client::omemo::bundlesNode legacy $::test::omemo::RDEV]
+        catch {c omemo encrypt $::test::omemo::ROMEO first}
+        ::test::omemo::settle
+        tacky::clock freeze
+        set ::xmpp::client::omemo::BUNDLE_MAX_AGE_MS 200
+        set ::xmpp::client::omemo::BUNDLE_FETCH_TIMEOUT_MS 100
+        tacky::clock advance 300
+        srv mute $node
+        set e [::test::omemo::errcode {c omemo encrypt $::test::omemo::ROMEO again}]
+        ::test::omemo::settle
+        # The fetch's deadline: the bundle kept, fresh from now.
+        tacky::clock advance 150
+        set read [::test::omemo::romeoReadsSend "kept"]
+        list $e [::test::omemo::fetchesOf $::test::omemo::ROMEO $node] $read
+    } -result {TACKY_OMEMO_NOT_READY 2 ok}
 
 test omemo-mam-decrypts-forwarded {decryptForwarded yields a plaintext stanza that keeps stanza-id} \
     {*}$common -body {
