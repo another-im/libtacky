@@ -49,6 +49,10 @@ Host-visible
   unpublished before (LiveKit reuses it) is the member's screen; before,
   on the webrtc backend, its picture stayed their camera's stream and the
   watch never said it (a MatrixRTC call and a voice channel alike).
+- A message sent again with `message resend -plaintext 1` into a MUX
+  channel (not its lobby) is refused: the row stays failed with
+  "a channel takes no message without encryption". The service refused
+  such a message anyway, having read it (FR13 A1).
 
 Fixed
 - An mtproto/1 secret chat's address whose rows are in the store is
