@@ -299,6 +299,13 @@ USERS=(
   "vox1:vox1pass"
   "vox2:vox2pass"
   "vox3:vox3pass"
+  # test_megolm_voice.tcl: a MUX room's Megolm voice channel (megolm-0 §9):
+  # three in the call, a blocked device and an unpublished one.
+  "mgv1:mgv1pass"
+  "mgv2:mgv2pass"
+  "mgv3:mgv3pass"
+  "mgv4:mgv4pass"
+  "mgv5:mgv5pass"
 )
 if [ -n "${XMPP_USERS-}" ]; then
   read -ra USERS <<<"$XMPP_USERS"
