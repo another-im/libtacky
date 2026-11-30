@@ -293,9 +293,13 @@ What `tacky/xmpp/modules/matrixrtc.tcl` does with the above (`proc` and
   participant identity `unpadded_base64(sha256(canonical_json([sender,
   member.id])))`; generation A uses `livekit_alias` (else the room id) and
   `<mxid>:<device_id>`.
-- **Focus** (`ChooseFocus`): generation A `oldest_membership` takes the
-  oldest live member's first `foci_preferred` entry; `multi_sfu`, or no
-  live member, takes the first `livekit` entry of `<transports/>`;
+- **Focus** (`ChooseFocus`): generation A `oldest_membership` and
+  `multi_sfu` (Element Call since 0.28) take the oldest live member's first
+  `foci_preferred` entry with a `livekit_service_url`, and our membership
+  names that focus first, so a `multi_sfu` member, which subscribes on
+  each member's focus, finds us where it publishes (we hold one SFU
+  connection: a member publishing on a third SFU is not seen); no live
+  member, or none of those, takes the first `livekit` entry of `<transports/>`;
   generation B takes the oldest member's `transports.published` entry of a
   type we subscribe to, else ours. A focus URL must be `https` (`wss` for
   generation B), carry no credentials, and name no private or loopback

@@ -32,6 +32,11 @@ Host-visible
   `keys` as the same object as `media_key`, as Element Call writes it
   (Element Call before `media_key` read our array as no key at all), and a
   member's key is read from `keys` as an object too (theirs was dropped).
+- A MatrixRTC call whose members write `multi_sfu` (Element Call 0.28 and
+  later) is held on the oldest member's focus, the peer's in a DM, as for
+  `oldest_membership`, and our membership names it: before, the device
+  went to its gateway's own focus, and with the peer on another SFU
+  neither saw the other's media. A member on a third SFU is still not seen.
 - A Muji call never goes unencrypted on its own (the owner's ruling of
   2026-11-30): a call invite or answer that cannot be sealed in a chat
   whose OMEMO is on (a peer with OMEMO 0.3 alone, as Dino) is still

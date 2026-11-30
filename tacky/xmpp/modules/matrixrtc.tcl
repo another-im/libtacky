@@ -635,12 +635,17 @@ tacky::type tacky_matrixrtc {
     # The focus for a call in a room whose live members are LIVE (oldest
     # first, {key member ...}), given the gateway's TRANSPORTS: {gen A
     # type livekit livekit_service_url U alias A} or {gen B type m.livekit
-    # url U server_name S}, "" for none.
+    # url U server_name S}, "" for none. A generation A oldest member's
+    # first foci_preferred under oldest_membership, and under multi_sfu
+    # too: there each member publishes on its own focus and subscribes on
+    # everyone's, and with our one connection the oldest member's focus
+    # (the peer's, in a DM) is where we meet it; we name that focus in our
+    # membership, so the others subscribe to us there.
     proc ChooseFocus {live transports} {
         if {[llength $live]} {
             set oldest [lindex $live 1]
             if {[dict get $oldest gen] eq "A"} {
-                if {[dict get $oldest selection] in {"" oldest_membership}} {
+                if {[dict get $oldest selection] in {"" oldest_membership multi_sfu}} {
                     set f [lindex [dict get $oldest foci] 0]
                     if {$f ne "" && [dict get $f livekit_service_url] ne ""} {
                         return [dict merge {gen A} $f]

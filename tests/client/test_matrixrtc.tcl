@@ -456,8 +456,8 @@ test matrixrtc-a-membership-not-its-senders-fails-the-owner-check \
         list $a1 $a2 $a3 {*}$b
     } -result {1 0 0 1 0 0}
 
-test matrixrtc-the-focus-is-the-oldest-members-unless-multi-sfu \
-    {oldest_membership takes the oldest live member's first foci_preferred; multi_sfu, or nobody in the call, takes the gateway's livekit transport; a generation B member's published m.livekit transport is taken as is; no member and no transport is no focus} \
+test matrixrtc-the-focus-is-the-oldest-members \
+    {oldest_membership and multi_sfu take the oldest live member's first foci_preferred; nobody in the call takes the gateway's livekit transport; a generation B member's published m.livekit transport is taken as is; no member and no transport is no focus} \
     -body {
         set tr [list [dict create type livekit livekit_service_url https://ours/jwt]]
         set m1 [dict create gen A selection oldest_membership foci [list [dict create type livekit livekit_service_url https://theirs/jwt alias !r]]]
@@ -469,7 +469,48 @@ test matrixrtc-the-focus-is-the-oldest-members-unless-multi-sfu \
             [dict get [::mxr::P ChooseFocus [list k $m3] $tr] url] \
             [::mxr::P ChooseFocus {} {}] \
             [::mxr::P WriteGen {} sticky] [::mxr::P WriteGen [list k $m3] legacy] [::mxr::P WriteGen {} auto]
-    } -result {https://theirs/jwt https://ours/jwt https://ours/jwt wss://sfu.b {} B B A}
+    } -result {https://theirs/jwt https://theirs/jwt https://ours/jwt wss://sfu.b {} B B A}
+
+test matrixrtc-multi-sfu-follows-the-oldest-not-the-newest \
+    {under multi_sfu the oldest live member's focus is taken, not a newer member's, whatever order they are listed in by key} \
+    -body {
+        set tr [list [dict create type livekit livekit_service_url https://ours/jwt]]
+        proc m {url} { dict create gen A selection multi_sfu foci [list [dict create type livekit livekit_service_url $url alias ""]] }
+        dict get [::mxr::P ChooseFocus [list a [m https://first/jwt] b [m https://second/jwt]] $tr] livekit_service_url
+    } -result https://first/jwt
+
+test matrixrtc-multi-sfu-without-a-service-url-takes-ours \
+    {a multi_sfu member whose first livekit focus has no livekit_service_url (an MSC4195 url-only transport), or who names no livekit focus, leaves the gateway's transport to us} \
+    -body {
+        set tr [list [dict create type livekit livekit_service_url https://ours/jwt]]
+        set m1 [dict create gen A selection multi_sfu foci [list [dict create type livekit livekit_service_url "" alias ""]]]
+        set m2 [dict create gen A selection multi_sfu foci {}]
+        list [dict get [::mxr::P ChooseFocus [list k $m1] $tr] livekit_service_url] \
+            [dict get [::mxr::P ChooseFocus [list k $m2] $tr] livekit_service_url]
+    } -result {https://ours/jwt https://ours/jwt}
+
+test matrixrtc-an-unknown-focus-selection-takes-ours \
+    {a generation A member with a focus_selection we do not know leaves the gateway's transport to us} \
+    -body {
+        set tr [list [dict create type livekit livekit_service_url https://ours/jwt]]
+        set m [dict create gen A selection some_future foci [list [dict create type livekit livekit_service_url https://theirs/jwt alias ""]]]
+        dict get [::mxr::P ChooseFocus [list k $m] $tr] livekit_service_url
+    } -result https://ours/jwt
+
+test matrixrtc-joining-a-multi-sfu-call-uses-and-names-the-peers-focus \
+    {bob's DM call under multi_sfu (Element Call 0.28 and later): our token is asked of his focus's /sfu/get, and our membership names that focus first, so he subscribes to us where he publishes} \
+    {*}$::mxr::env -body {
+        ::mxr::up
+        ::mxr::bobJoins $::mxg::BOBJID 1000 https://sfu.bob.example/livekit/jwt multi_sfu
+        c groupcall join -jid $::mxg::BOBJID
+        ::mxg::pump
+        set m [lindex [lmap e [::mxr::sends org.matrix.msc3401.call.member] {
+            set c [lindex $e end]; if {![llength [::mxg::M jkeys $c]]} continue; set c
+        }] end]
+        list [lindex [lindex $::mxr::http::Asked 0] 0] \
+            [::mxg::M jval [lindex [::mxg::M jlist [::mxg::M jget $m foci_preferred]] 0] livekit_service_url] \
+            [::mxg::M jval $m focus_active focus_selection]
+    } -result {https://sfu.bob.example/livekit/jwt/sfu/get https://sfu.bob.example/livekit/jwt oldest_membership}
 
 test matrixrtc-a-focus-url-is-https-public-and-without-credentials \
     {the JWT service must be https, carry no user info and name no loopback, private or link-local address, unless matrix_rtc_private_focus allows private ones} \
