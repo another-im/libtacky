@@ -1973,6 +1973,9 @@ proc mg_setup {} {
     set ::mg(members) {}
     set ::mg(asked) {}
     set ::mg(devs) [dict create bob@test.example.com/phone {mxid @bob:test.example.com device BOBDEV trust verified}]
+    set ::mg(eds) [dict create @bob:test.example.com/BOBDEV BOBED @carol:test.example.com/CARDEV CARED \
+        @dave:test.example.com/DAVEDEV DAVEED @bob:test.example.com/OTHERDEV OTHERED]
+    set ::mg(roomasked) {}
     set ::mg(items) [list $::ME me user@test.example.com/res occ-bob bob bob@test.example.com/phone]
     on join {apply {{iq p} {
         set ::mg(joinkey) [llength [xsearch $p key]]
@@ -1992,7 +1995,19 @@ tacky::type::method tacky_matrix RoomIdOf {chat} {
     # A channel's room is asked as a room's chat (room?join): a bare JID
     # the matrix module does not know as a room is a 1:1 chat's.
     if {![string match {*\?join} $chat]} { error "RoomIdOf of $chat: not a room's chat" }
+    lappend ::mg(roomasked) $chat
     return $::mg(room)
+}
+# The devices the matrix module holds of MXID, from ::mg(eds) (MXID/DEVICE
+# -> its Ed25519 key): what a held key's identity is checked against.
+tacky::type::method tacky_matrix devices {args} {
+    set m [dict get $args -mxid]
+    set out {}
+    dict for {k ed} [dict getdef [array get ::mg] eds {}] {
+        lassign [split $k /] km kd
+        if {$km eq $m} { lappend out [dict create mxid $m device_id $kd ed25519 $ed trust unverified gone 0] }
+    }
+    return $out
 }
 tacky::type::method tacky_matrix ResolveDevice {full command} {
     lappend ::mg(asked) $full
@@ -2116,6 +2131,97 @@ test muxvoice-a-megolm-key-that-comes-before-its-device-is-resolved-is-held \
         mg_cleanup
         set r
     } -result {1 1 0 1 1 ready}
+
+test muxvoice-a-megolm-newcomers-key-before-its-item-is-held-then-taken \
+    {carol's key comes over Olm before the occupancy names her, with bob already in the call: held (not dropped); her item then arrives, she resolves to CARDEV, and the held key is set under her occupant id, so she is heard} \
+    {*}$vc_env -body {
+        mg_setup
+        dict set ::mg(devs) carol@test.example.com/laptop {mxid @carol:test.example.com device CARDEV trust unverified}
+        joined
+        pump
+        set k [string repeat c 32]
+        set r0 [mg_key 0 $k CARDEV @carol:test.example.com]
+        set held [llength [dict getdef [set [lindex [c muxvoice info vars HeldKeys] 0]] $VC {}]]
+        set before [expr {[list set_key occ-carol 0] in $::vk(e2ee)}]
+        notify $VC {}
+        c.conn feed [j message -from $VC -to user@test.example.com/res -type headline {
+            j event -ns http://jabber.org/protocol/pubsub#event {
+                j items -node $::NODE { j #as-is [mg_item occ-carol carol carol@test.example.com/laptop] }
+            }
+        }]
+        pump
+        set after [expr {[list set_key occ-carol 0] in $::vk(e2ee)}]
+        set left [llength [dict getdef [set [lindex [c muxvoice info vars HeldKeys] 0]] $VC {}]]
+        mg_cleanup
+        list $r0 $held $before $after $left
+    } -result {1 1 0 1 0}
+
+test muxvoice-a-megolm-key-of-a-device-never-named-expires-unused \
+    {dave's key comes while nobody is dave in the call: held; past MG_HELD_MS it is dropped (PruneHeld), and an item naming dave afterwards takes nothing of it} \
+    {*}$vc_env -body {
+        mg_setup
+        dict set ::mg(devs) dave@test.example.com/pc {mxid @dave:test.example.com device DAVEDEV trust unverified}
+        joined
+        pump
+        mg_key 0 [string repeat d 32] DAVEDEV @dave:test.example.com
+        set held [llength [dict getdef [set [lindex [c muxvoice info vars HeldKeys] 0]] $VC {}]]
+        tacky::clock shift [expr {$::tacky::xmpp::client::muxvoice::MG_HELD_MS + 1000}]
+        c muxvoice PruneHeld $VC
+        set left [llength [dict getdef [set [lindex [c muxvoice info vars HeldKeys] 0]] $VC {}]]
+        c.conn feed [j message -from $VC -to user@test.example.com/res -type headline {
+            j event -ns http://jabber.org/protocol/pubsub#event {
+                j items -node $::NODE { j #as-is [mg_item occ-dave dave dave@test.example.com/pc] }
+            }
+        }]
+        pump
+        tacky::clock shift [expr {-($::tacky::xmpp::client::muxvoice::MG_HELD_MS + 1000)}]
+        set used [expr {[lsearch -index 1 $::vk(e2ee) occ-dave] >= 0}]
+        mg_cleanup
+        list $held $left $used
+    } -result {1 0 0}
+
+test muxvoice-a-megolm-held-key-whose-identity-changed-is-refused \
+    {bob's key is held while his device is asked; before the answer the matrix module's Ed25519 key of BOBDEV changes: the occupancy names BOBDEV, but the held key's Olm sender was another identity, so it is refused, not set} \
+    {*}$vc_env -body {
+        mg_setup
+        set ::mg(late) {}
+        joined
+        pump
+        mg_key 0 [string repeat k 32]
+        dict set ::mg(eds) @bob:test.example.com/BOBDEV NEWBOBED
+        mg_resolve
+        pump
+        set r [list [expr {[lsearch -index 1 $::vk(e2ee) occ-bob] >= 0}] \
+            [llength [dict getdef [set [lindex [c muxvoice info vars HeldKeys] 0]] $VC {}]]]
+        mg_cleanup
+        set r
+    } -result {0 0}
+
+test muxvoice-a-megolm-call-holds-at-most-MG_HELD_MAX-keys \
+    {twenty keys from devices nobody in the call is: MG_HELD_MAX (16) are held, the newest; the four oldest are gone} \
+    {*}$vc_env -body {
+        mg_setup
+        joined
+        pump
+        for {set i 0} {$i < 20} {incr i} {
+            mg_key $i [string repeat [format %c [expr {65 + $i}]] 32] DEV$i @x$i:test.example.com
+        }
+        set held [dict getdef [set [lindex [c muxvoice info vars HeldKeys] 0]] $VC {}]
+        mg_cleanup
+        list [llength $held] [lindex $held 0 2] [lindex $held end 2]
+    } -result {16 DEV4 DEV19}
+
+test muxvoice-a-megolm-channel's-room-is-asked-as-a-room's-chat \
+    {the call's Megolm room id is asked of the matrix module as the channel's room?join chat (a bare JID the module does not know as a room is a 1:1 chat with its own room id): RoomIdOf of lounge?join, and the call's keys name that room} \
+    {*}$vc_env -body {
+        mg_setup
+        joined
+        pump
+        set c [lindex [lindex $::mg(sent) 0] 2]
+        set r [list [lsort -unique $::mg(roomasked)] [::tacky::xmpp::matrix::jval $c room_id]]
+        mg_cleanup
+        set r
+    } -result [list $::VC?join {!abc:mux.test.example.com}]
 
 test muxvoice-a-megolm-participant-that-is-no-published-device-gets-no-key \
     {carol's item names a full JID that ResolveDevice says is no device of hers: she is told to the policy never, no key goes to her and hers is dropped; her row says state none; a blocked device is left out the same way; the call is not authenticated} \

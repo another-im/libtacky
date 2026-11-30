@@ -81,7 +81,11 @@ if 0 {
     device known or gone, a new device for one, a block: the policy is told
     (a new key after its grace for one gone). A key of theirs comes from the
     matrix module as OnCallKey, taken only from the device the occupancy
-    names for its sender. The state's keys say mode megolm, each other
+    names for its sender. One that comes before the occupancy names its
+    device (a newcomer's key often beats its item) is held, at most
+    MG_HELD_MAX for MG_HELD_MS, and taken only once that very device is
+    named and resolved and its identity key is still the one the key came
+    under; else it expires unused. The state's keys say mode megolm, each other
     participant's device and its trust (`megolm`), and `authenticated` when
     every one is verified: Olm authenticates each key, there is no code.
 
@@ -235,6 +239,11 @@ namespace eval ::tacky::xmpp::client::muxvoice {
     # before our encryptor takes a new key (the others get it first).
     variable ROTATE_MS 3600000
     variable USE_DELAY_MS 1000
+    # A Megolm call's keys from a device the call names nobody by yet (its
+    # occupancy item, or its device's answer, still to come): how many are
+    # held per call and how long (OnCallKey, Resolved, PruneHeld).
+    variable MG_HELD_MAX 16
+    variable MG_HELD_MS 30000
     # Pairwise frame keys (§9.1): <key/>s per <keys/> IQ; keys whose
     # sender's occupancy item (its public key) has not come yet, how many
     # are held and how long.
@@ -1137,11 +1146,40 @@ tacky::type tacky_muxvoice {
             }
             if {[llength $mine]} {
                 dict set HeldKeys $jid $rest
-                foreach h $mine { tacky::clock after idle [list catch [mymethod OnCallKey {*}$h]] }
+                $self PruneHeld $jid
+                foreach h $mine {
+                    if {[dict get [lindex $h 4] at] < [tacky::clock milliseconds] - [V MG_HELD_MS]} continue
+                    tacky::clock after idle [list catch [mymethod OnCallKey {*}$h]]
+                }
             }
         }
         if {[dict exists $Syncing $jid]} return
         $self MegolmSync $jid
+    }
+
+    # The held keys of call JID older than MG_HELD_MS dropped (never used).
+    method PruneHeld {jid {now ""}} {
+        if {![dict exists $HeldKeys $jid]} return
+        if {$now eq ""} { set now [tacky::clock milliseconds] }
+        set keep {}
+        foreach h [dict get $HeldKeys $jid] {
+            if {$now - [dict get [lindex $h 4] at] <= [V MG_HELD_MS]} {
+                lappend keep $h
+            } else {
+                jlog inform "muxvoice: $jid: a held call key from [lindex $h 1] [lindex $h 2], whose device the call never named: dropped"
+            }
+        }
+        if {[llength $keep]} { dict set HeldKeys $jid $keep } else { dict unset HeldKeys $jid }
+    }
+
+    # The Ed25519 identity key the matrix module holds for MXID's DEVICE
+    # ("" for none).
+    method DeviceEd {mxid device} {
+        if {[catch {$client matrix devices -mxid $mxid} devs]} { return "" }
+        foreach d $devs {
+            if {[dict getdef $d device_id ""] eq $device && ![dict getdef $d gone 0]} { return [dict getdef $d ed25519 ""] }
+        }
+        return ""
     }
 
     # A user's devices changed (matrix <KeyChanged>, <NewDevice>, <DeviceTrust>):
@@ -1201,7 +1239,7 @@ tacky::type tacky_muxvoice {
     # An Olm-sealed call key from MXID's device DEVICE (the device the Olm
     # session authenticated) for the Megolm room ROOM: 1 when it is a key
     # of one of our MUX calls, taken; 0 when it is none of ours.
-    method OnCallKey {room mxid device content} {
+    method OnCallKey {room mxid device content {held ""}} {
         set jid ""
         dict for {j c} $Calls {
             if {[dict getdef $c megolm 0] && $room ne "" && [dict getdef $c room_id ""] eq $room} { set jid $j }
@@ -1223,20 +1261,32 @@ tacky::type tacky_muxvoice {
                     && [dict get $d dev trust] ne "blocked"} { set oid $k }
         }
         if {$oid eq ""} {
-            # A participant's key comes as soon as it sees us, often before
-            # its device is resolved here (the user's node is being read) or
-            # its occupancy item came: kept, a few, and taken when a
-            # participant resolves to that very device (Resolved), under the
-            # same rule; never taken on any other ground.
-            set asking 0
-            dict for {k d} [dict getdef $Devs $jid {}] { if {[dict get $d state] eq "asking"} { set asking 1 } }
-            if {$asking || [llength $live] < 2} {
-                set held [lrange [linsert [dict getdef $HeldKeys $jid {}] end [list $room $mxid $device $content]] end-15 end]
-                dict set HeldKeys $jid $held
+            if {$held ne ""} {
+                # A held key played again once its device was named: still
+                # no participant of that device (blocked, gone meanwhile).
+                jlog inform "muxvoice: $jid: a held call key from $mxid $device, which the call names for nobody: dropped"
                 return 1
             }
-            jlog inform "muxvoice: $jid: a call key from $mxid $device, which the call names for nobody: dropped"
+            # A participant's key comes as soon as it sees us, often before
+            # its occupancy item reaches us or its device is resolved here:
+            # held, a few for a while, with the identity key the device had
+            # when its Olm message came. Nothing is decided here: it is taken
+            # only when Resolved names that very device in the occupancy, by
+            # the rule above, and only while the device's identity key is
+            # still that one; never on any other ground.
+            set now [tacky::clock milliseconds]
+            $self PruneHeld $jid $now
+            set h [list $room $mxid $device $content [list at $now ed [$self DeviceEd $mxid $device]]]
+            dict set HeldKeys $jid [lrange [linsert [dict getdef $HeldKeys $jid {}] end $h] end-[expr {[V MG_HELD_MAX] - 1}] end]
+            tacky::clock after [expr {[V MG_HELD_MS] + 50}] [list catch [mymethod PruneHeld $jid]]
             return 1
+        }
+        if {$held ne ""} {
+            set ed [$self DeviceEd $mxid $device]
+            if {[dict get $held ed] eq "" || $ed ne [dict get $held ed]} {
+                jlog inform "muxvoice: $jid: a held call key from $mxid $device, whose identity key is not the device's now: refused"
+                return 1
+            }
         }
         set ik [CallKeyOf $content]
         if {$ik eq ""} {
