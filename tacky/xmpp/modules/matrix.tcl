@@ -6388,13 +6388,19 @@ tacky::type tacky_matrix {
             if {[catch {jid norm [jid bare $from]} fb]} { return "" }
             return [$self MxidOfJid $fb]
         }
+        # The room's own word first: the occupant list, which the room's
+        # presence set (the occupant id's real JID, the room's stamp that
+        # outlives a nick, then the nick's). The stanza's <x muc#user><item
+        # jid/> only after them (an archived message whose author left): it
+        # is what the sender wrote unless the room strips it, and taken
+        # first it let a member show another member's genuine event under
+        # its own nick (FR13 C6).
         set room [Bare $chat]
-        set real [xsearch $stanza x -ns http://jabber.org/protocol/muc#user item -get @jid]
+        set real ""
+        set occ [xsearch $stanza occupant-id -ns urn:xmpp:occupant-id:0 -get @id]
+        if {$occ ne ""} { catch {set real [$client muc OccupantJid $room $occ]} }
         if {$real eq ""} { catch {set real [$client muc RealJid $room [jid resource $from]]} }
-        if {$real eq ""} {
-            set occ [xsearch $stanza occupant-id -ns urn:xmpp:occupant-id:0 -get @id]
-            if {$occ ne ""} { catch {set real [$client muc OccupantJid $room $occ]} }
-        }
+        if {$real eq ""} { set real [xsearch $stanza x -ns http://jabber.org/protocol/muc#user item -get @jid] }
         if {$real eq "" || [catch {jid norm [jid bare $real]} rb]} { return "" }
         $self MxidOfJid $rb
     }

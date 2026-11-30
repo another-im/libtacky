@@ -94,6 +94,9 @@ Fixed
   them, so the hold had no bound (FR13 C5). `tacky::omemo::ratchet store
   spent_prekeys` and `wipe_spent_prekey` (`tacky_omemo_store_spent_prekeys`,
   `tacky_omemo_store_wipe_spent_prekey`) are new for it.
+- megolm/0: a room event's author is taken from the room's occupant list
+  (the occupant id, then the nick) before the stanza's own
+  `<x muc#user><item jid/>`, which a member writes (FR13 C6).
 
 Docs
 - `mux create_channel` and `update_channel` no longer say Megolm channels

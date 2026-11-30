@@ -474,6 +474,19 @@ test megolm-a-room-is-a-megolm-room-of-its-members \
     } -result [list 1 0 1 groupchat orchard@rooms.capulet.lit {juliet@capulet.lit romeo@montague.lit} \
         {{under the trees}} {{under the trees}} {{under the trees}} matrix 0 1]
 
+test megolm-a-room-authors-by-its-occupant-list \
+    {since 1.3.0 (FR13 C6): the author of a room's event is whom the room's presence showed behind the nick, not the <x muc#user><item jid/> the stanza carries: romeo naming juliet there is still romeo} \
+    {*}$::mgx::common -body {
+        ::mgx::up
+        ::mgx::room $::mgx::ROOM [dict create $::mgx::JULIET owner $::mgx::ROMEO member]
+        foreach cl {c e d} { ::mgx::join $cl $::mgx::ROOM }
+        set forged [j message -from $::mgx::ROOM/romeo-d -to [::mgx::full e] -type groupchat -id f1 {
+            j x -ns http://jabber.org/protocol/muc#user { j item -jid [::mgx::full c] }
+        }]
+        set plain [j message -from $::mgx::ROOM/romeo-d -to [::mgx::full e] -type groupchat -id f2]
+        list [e matrix NativeAuthor $forged $::mgx::ROOM?join] [e matrix NativeAuthor $plain $::mgx::ROOM?join]
+    } -result {@romeo:montague.lit @romeo:montague.lit}
+
 test megolm-a-send-right-after-the-join-waits-for-the-member-list \
     {since 1.3.0-rc9: a message written into a Megolm room at once after the join, its member lists asked and not answered yet, is not failed: it waits, and goes to the members once the lists come (romeo reads it); a room that never answers fails the send NATIVE_WAIT_MS after} \
     {*}$::mgx::common -body {
