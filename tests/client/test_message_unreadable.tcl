@@ -78,7 +78,7 @@ proc mam_result_with {id stamp msgNode} {
 }
 
 # The archive's answer to the MAM query $iq: $results, then its <fin/>.
-proc unr_mam_finish {iq results} {
+proc unr_mam_finish {iq results {complete true}} {
     set iqId [dict get $iq attrs id]
     set qid [xsearch $iq query -ns urn:xmpp:mam:2 -get @queryid]
     foreach rn $results {
@@ -88,7 +88,7 @@ proc unr_mam_finish {iq results} {
     set first [expr {[llength $results] ? [xsearch [lindex $results 0] -get @id] : ""}]
     set last [expr {[llength $results] ? [xsearch [lindex $results end] -get @id] : ""}]
     $::_client iq feed [j iq -type result -id $iqId {
-        j fin -ns urn:xmpp:mam:2 -complete true {
+        j fin -ns urn:xmpp:mam:2 -complete $complete {
             j set -ns http://jabber.org/protocol/rsm {
                 if {$first ne ""} { j first -body $first; j last -body $last }
             }
@@ -250,6 +250,59 @@ test message-unreadable-backfill-joins-and-returns-the-run \
                 ? "run:[dict get $m content count]" : [dict get $m content body]}}] \
             [unr_runs alice@example.com]
     } -result {{run:2 readable} {{2 1 1}}}
+
+# Where the rows under the empty chat JID came from (PR #70's store: an
+# unreadable run and a hole with no chat): `message history` asked with no
+# chat. The archive was asked with no `with`, so it answered with the
+# account's whole archive, and the page was filed under "": the readable
+# message, the unreadable one's run, and the hole at the page's far edge.
+# Refused since 1.3.0-rc11; before, this test's page went in.
+test message-unreadable-history-of-no-chat-files-nothing \
+    {message history with an empty chat is refused, asks no archive and files no row under the empty chat JID (a run, a message or a hole)} \
+    {*}$unr_common -body {
+        set before [unr_last_mam_iq]
+        set code [catch {$::_client message history -chat "" -limit 50 \
+            -command [list apply {{r} {}}]} err opts]
+        set iq [unr_last_mam_iq]
+        set asked [expr {$iq ne "" && $iq ne $before}]
+        if {$asked} {
+            unr_mam_finish $iq [list \
+                [unr_archived e1 2024-01-01T10:00:00Z not_for_us] \
+                [unr_archived e2 2024-01-01T10:30:00Z plain]] false
+        }
+        set db [[$::_client store] db]
+        set acct [$::_client account_id]
+        list $code [dict getdef $opts -errorcode ""] $asked \
+            [$db eval {SELECT kind || ':' || unreadable FROM chat_message
+                WHERE account_id=$acct AND chat_jid='' ORDER BY timestamp}] \
+            [$db eval {SELECT count(*) FROM chat_unreadable_msg
+                WHERE account_id=$acct AND chat_jid=''}]
+    } -result {1 {TACKY MESSAGE ARGS} 0 {} 0}
+
+test message-unreadable-goto-remote-of-no-chat-is-refused \
+    {message goto from the archive with an empty chat is refused and asks no archive} \
+    {*}$unr_common -body {
+        set before [unr_last_mam_iq]
+        set code [catch {$::_client message goto -chat "" -date [unr_us 2024-01-01T10:00:00Z] \
+            -source remote -command [list apply {{r} {}}]} err opts]
+        list $code [dict getdef $opts -errorcode ""] [expr {[unr_last_mam_iq] ne $before}]
+    } -result {1 {TACKY MESSAGE ARGS} 0}
+
+test message-unreadable-no-run-without-a-chat \
+    {messagestore counts no unreadable message in a run of no chat, and files no row there: absorbUnreadable and store refuse the empty chat JID, hole add places nothing} \
+    {*}$unr_common -body {
+        set ms [list $::_client message messagestore]
+        set m [dict create timestamp [unr_us 2024-01-01T10:00:00Z] chat_jid "" \
+            from_jid alice@example.com server_id x1 origin_id "" body hi]
+        set a [catch {{*}$ms absorbUnreadable "" $m not_for_us} e1 o1]
+        set b [catch {{*}$ms store [list $m]} e2 o2]
+        {*}$ms hole add "" older [unr_us 2024-01-01T10:00:00Z]
+        set db [[$::_client store] db]
+        set acct [$::_client account_id]
+        list $a [dict get $o1 -errorcode] $b [dict get $o2 -errorcode] \
+            [$db eval {SELECT count(*) FROM chat_message WHERE account_id=$acct AND chat_jid=''}] \
+            [$db eval {SELECT count(*) FROM chat_unreadable_msg WHERE account_id=$acct AND chat_jid=''}]
+    } -result {1 {TACKY MESSAGESTORE NO_CHAT} 1 {TACKY MESSAGESTORE NO_CHAT} 0 0}
 
 test message-unreadable-live-single-stays-a-placeholder \
     {one unreadable message arriving live is its placeholder row, never the preview, unread or notified} \

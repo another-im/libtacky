@@ -2018,6 +2018,50 @@ test storage-device-key-must-accompany-a-pin \
         set err
     } -result {-deviceKey goes with -pin, not with -passphrase}
 
+test storage-empty-chat-rows-archived-once {the rows an older build filed under the empty chat JID are moved out at the first open: its messages (a readable one, a run of unreadable ones) to message_archive, nothing of them deleted, its holes and unreadable bookkeeping deleted, the other chats untouched; the open marks it done and a later one does not look again} \
+    -setup {
+        package require sqlite3
+        set dir [file tempdir tacky-emptychat]
+        set path [file join $dir s.aps]
+    } -cleanup {
+        catch {::ec_s destroy}
+        catch {ec_db close}
+        file delete -force $dir
+    } -body {
+        tacky_store create ::ec_s -path $path
+        ::ec_s destroy
+        sqlite3 ec_db $path
+        ec_db eval {DELETE FROM app_state WHERE module = 'storage' AND key = 'empty_chat_archived'}
+        ec_db eval {INSERT INTO accounts (id, bare_jid, created_at) VALUES (1, 'a@example.com', 1)}
+        foreach {chat ts kind unreadable body sid} {
+            ""                   100 message ""  hello  s1
+            ""                   200 message run ""     ""
+            ""                   300 hole    ""  ""     ""
+            alice@example.com    100 message ""  kept   s2
+            alice@example.com    150 hole    ""  ""     ""
+        } {
+            ec_db eval {INSERT INTO chat_message (account_id, chat_jid, timestamp, kind, unreadable, body, server_id, id)
+                        VALUES (1, $chat, $ts, $kind, $unreadable, $body, $sid, $chat || $ts)}
+        }
+        ec_db eval {INSERT INTO chat_unreadable_msg (account_id, chat_jid, timestamp, server_id) VALUES (1, '', 200, 'u1')}
+        ec_db close
+        tacky_store create ::ec_s -path $path
+        ::ec_s destroy
+        sqlite3 ec_db $path
+        set left [ec_db eval {SELECT chat_jid || ':' || timestamp || ':' || kind FROM chat_message ORDER BY chat_jid, timestamp}]
+        set archived [ec_db eval {SELECT timestamp FROM message_archive WHERE account_id = 1 AND chat_jid = '' ORDER BY timestamp}]
+        set body [dict get [ec_db onecolumn {SELECT row FROM message_archive WHERE chat_jid = '' AND timestamp = 100}] body]
+        set unr [ec_db eval {SELECT count(*) FROM chat_unreadable_msg WHERE chat_jid = ''}]
+        set marked [ec_db exists {SELECT 1 FROM app_state WHERE module = 'storage' AND key = 'empty_chat_archived'}]
+        # A row written after the mark is not looked for again.
+        ec_db eval {INSERT INTO chat_message (account_id, chat_jid, timestamp, kind) VALUES (1, '', 400, 'hole')}
+        ec_db close
+        tacky_store create ::ec_s -path $path
+        ::ec_s destroy
+        sqlite3 ec_db $path
+        list $left $archived $body $unr $marked [ec_db eval {SELECT count(*) FROM chat_message WHERE chat_jid = ''}]
+    } -result {{alice@example.com:100:message alice@example.com:150:hole} {100 200} hello 0 1 1}
+
 test storage-parked-module-state-dropped-once {a 1.3 beta's state of the parked modules (mls, mux_megolm, payment, stories) is dropped at the first open, and the open marks it done: a later open does not scan module_state for them again} \
     -setup {
         package require sqlite3

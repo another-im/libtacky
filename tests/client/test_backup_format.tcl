@@ -1416,6 +1416,29 @@ test backup-format-a-row-stored-at-the-epoch-restores \
         }
     } -result {0 {at the epoch} 1000 later}
 
+test backup-format-a-row-under-no-chat-restores-out-of-the-chats \
+    {a row an older build filed under the empty chat JID, in a document it exported, ends in message_archive and not among the chats: the restored store's first open moves it there, as any store's (storage ArchiveEmptyChat)} \
+    -setup {
+        lassign [bf_dirs] root cfg data
+        set files [bf_small_installation $root pwe]
+        bf_with_db [dict get $files juliet@capulet.lit.aps] "" {
+            $db eval {INSERT INTO chat_message(account_id, chat_jid, timestamp, from_jid, body, server_id)
+                VALUES (1, '', 5000, 'romeo@montague.lit', 'in no chat', 'e-9')}
+        }
+    } -cleanup {
+        file delete -force $root
+    } -body {
+        set out [file join $root me.xml]
+        tacky_backup export $out "" $files -format plain
+        set t [bf_fresh $root restored]
+        tacky_backup import $out "" {*}$t [list [dict create kind passphrase secret pw]]
+        set dek [bf_restored_key $t [dict create kind passphrase secret pw]]
+        bf_with_db [file join [lindex $t 1] juliet@capulet.lit.aps] $dek {
+            list [$db eval {SELECT count(*) FROM chat_message WHERE chat_jid = ''}] \
+                [lmap r [$db eval {SELECT row FROM message_archive WHERE chat_jid = ''}] { dict get $r body }]
+        }
+    } -result {0 {{in no chat}}}
+
 test backup-format-stickers-travel {a sticker row's flag and pack, and the account's XEP-0449 packs -- a restricted one, which is on no node, included -- are in the document and back after a restore, the packs' stickers with them, and whether the server took each and the pack it replaces} \
     -setup {
         lassign [bf_dirs] root cfg data

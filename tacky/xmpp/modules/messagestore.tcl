@@ -282,6 +282,22 @@ tacky::type tacky_messagestore {
         }
     }
 
+    # A row is filed under a chat: one under the empty chat JID is in no
+    # chat a host can open, never shown, and was a catch-up's to bracket
+    # with a hole at every connect (message.tcl PlaceReconnectHoles over
+    # newestArchived). What asked for one is a bug of its caller's
+    # (message history with no chat asked the account's whole archive and
+    # filed it there, through 1.3.0-rc10): refused, {TACKY MESSAGESTORE
+    # NO_CHAT}; a catch-up's result that meets it is a fault of its own
+    # (message.tcl CatchupPage). The rows an older build filed so are moved
+    # out once (storage.tcl, empty_chat_archived).
+    proc NeedChat {what chatJid} {
+        if {$chatJid eq ""} {
+            return -code error -errorcode {TACKY MESSAGESTORE NO_CHAT} \
+                "messagestore $what: a row needs a chat JID"
+        }
+    }
+
     # Walk from $ts in steps of $step until a free microsecond.
     proc BumpTs {db account jid ts step} {
         while {[Exists $db {SELECT 1 FROM chat_message
@@ -295,6 +311,8 @@ tacky::type tacky_messagestore {
     # direction is `older` | `newer`. At most one per gap; landing outside the
     # gap (a packed run of stamps) means there is no gap to mark.
     method "hole add" {jid direction anchorTs} {
+        # No chat, no gap in it (NeedChat).
+        if {$jid eq ""} return
         set anchor [Int $anchorTs]
         $db transaction {
             lassign [GapBounds $db $account $jid $direction $anchor] lo hi
@@ -422,6 +440,7 @@ tacky::type tacky_messagestore {
     method store {messages} {
         if {[llength $messages] == 0} { return {} }
         set jid [dict get [lindex $messages 0] chat_jid]
+        NeedChat store $jid
         # An OTR secret chat holds OTR's rows and nothing else: a row of any
         # other encryption for its full JID (an
         # archive page, a carbon, an OMEMO message from that device) is
@@ -3078,6 +3097,7 @@ tacky::type tacky_messagestore {
         if {$reason ni {not_for_us crypto unknown_sender}} {
             error "absorbUnreadable: reason must be not_for_us, crypto or unknown_sender, got: $reason"
         }
+        NeedChat absorbUnreadable $chatJid
         set ts [Int [dict get $m timestamp]]
         set serverId [dict getdef $m server_id ""]
         set originId [dict getdef $m origin_id ""]

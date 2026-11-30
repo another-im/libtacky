@@ -77,15 +77,29 @@ test chatlist-get-unions-sources {get unions roster, bookmarks, and free chats} 
 # A store was found holding rows under an empty chat JID (an unreadable run
 # and a hole a catch-up had filed with no chat): get listed the empty chat
 # as a free one and MakeEntry's `jid resource ""` failed the whole request
-# with "Invalid JID: ".
+# with "Invalid JID: ". messagestore files no such row since 1.3.0-rc11
+# (NeedChat), and an open moves an older build's out once (storage.tcl
+# ArchiveEmptyChat); written here behind its back, as that build did.
+proc chatlist_empty_chat_insert {args} {
+    set db [[c store] db]
+    set acc [c account_id]
+    set ts [clock microseconds]
+    set id [::tacky::core::storage::new_message_id $db]
+    set unreadable [dict getdef $args unreadable ""]
+    set encryption [dict getdef $args encryption ""]
+    $db eval {INSERT INTO chat_message(account_id, timestamp, chat_jid, body, unreadable,
+            encryption, id)
+        VALUES ($acc, $ts, '', 'hello', $unreadable, $encryption, $id)}
+}
+
 test chatlist-get-skips-an-empty-chat-jid {rows stored under an empty chat JID, readable or not, are no chat and do not fail get} \
     {*}$chatlist_common \
     -body {
         chatlist_chat_insert stranger@example.com
         set first [by_jid [c chatlist get] source]
-        chatlist_chat_insert "" from_jid "" unreadable crypto encryption omemo
+        chatlist_empty_chat_insert unreadable crypto encryption omemo
         set dark [by_jid [c chatlist get] source]
-        chatlist_chat_insert "" from_jid ""
+        chatlist_empty_chat_insert
         list $first $dark [by_jid [c chatlist get] source]
     } -result {{stranger@example.com free} {stranger@example.com free} {stranger@example.com free}}
 

@@ -1856,6 +1856,35 @@ proc ::tacky::core::storage::NewerStore {db path version} {
         It is left as it was: open it with that version again"
 }
 
+# The rows of each account filed under the empty chat JID, which is no
+# chat: its messages -- the readable ones, a placeholder, a run of
+# unreadable ones -- moved to message_archive as messagestore clearChat
+# moves a chat's (out of every page, count and list; nothing of what they
+# said deleted), and its holes and unreadable bookkeeping deleted (they
+# say nothing but where no chat's archive was read). Asked by the
+# primary key, account by account, so a store with none reads one index
+# entry an account.
+proc ::tacky::core::storage::ArchiveEmptyChat {db} {
+    set now [::tacky::clock microseconds]
+    foreach acc [$db eval {SELECT id FROM accounts}] {
+        if {![$db exists {SELECT 1 FROM chat_message WHERE account_id = $acc AND chat_jid = ''}]
+                && ![$db exists {SELECT 1 FROM chat_unreadable_msg
+                                 WHERE account_id = $acc AND chat_jid = ''}]} continue
+        $db eval {SELECT * FROM chat_message WHERE account_id = $acc AND chat_jid = ''
+                  AND kind = 'message'} r {
+            set row {}
+            foreach c $r(*) { if {$c ne "account_id"} { dict set row $c $r($c) } }
+            set ts $r(timestamp)
+            $db eval {INSERT OR REPLACE INTO message_archive
+                      (account_id, chat_jid, timestamp, archived_at, row)
+                      VALUES ($acc, '', $ts, $now, $row)}
+        }
+        $db eval {DELETE FROM chat_message WHERE account_id = $acc AND chat_jid = ''}
+        $db eval {DELETE FROM chat_unreadable_msg WHERE account_id = $acc AND chat_jid = ''}
+        $db eval {DELETE FROM chat_archive_mark WHERE account_id = $acc AND chat_jid = ''}
+    }
+}
+
 proc ::tacky::core::storage::Migrate {db path {progress ""}} {
     variable SCHEMA_VERSION
     variable SCHEMA_SQL; variable HISTORY_SQL
@@ -2066,6 +2095,16 @@ proc ::tacky::core::storage::Migrate {db path {progress ""}} {
             # A table made by a build before read_at (1.2.22) gains it in place.
             if {![HasColumn $db chat_reader read_at]} {
                 $db eval {ALTER TABLE chat_reader ADD COLUMN read_at INTEGER NOT NULL DEFAULT 0}
+            }
+            # The rows a build through 1.3.0-rc10 filed under the empty chat
+            # JID (messagestore NeedChat says how), moved out once, with
+            # every table it touches made by now: no chat shows them, and
+            # every catch-up bracketed them with a hole again.
+            if {![$db exists {SELECT 1 FROM app_state WHERE module = 'storage'
+                              AND key = 'empty_chat_archived'}]} {
+                ArchiveEmptyChat $db
+                $db eval {INSERT OR REPLACE INTO app_state (module, key, value)
+                          VALUES ('storage', 'empty_chat_archived', CAST('1' AS BLOB))}
             }
             set packHas [$db eval {SELECT name FROM pragma_table_info('sticker_pack')}]
             foreach {col def} $STICKER_PACK_COLUMNS {

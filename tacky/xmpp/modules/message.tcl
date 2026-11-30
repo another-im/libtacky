@@ -12703,6 +12703,13 @@ tacky::type tacky_message {
         }
     }
 
+    # A chat's page asked with no chat: refused, {TACKY MESSAGE ARGS}.
+    proc NeedChat {verb chatJid} {
+        if {$chatJid eq ""} {
+            return -code error -errorcode {TACKY MESSAGE ARGS} "message $verb: -chat is required"
+        }
+    }
+
     # The scope list GetLocal takes, from a caller's option dict: no -thread
     # means every row, which is what a host that knows nothing of threads
     # asked for and what it drew before.
@@ -12728,6 +12735,14 @@ tacky::type tacky_message {
         set after [dict get $opts -after]
         set tag [dict get $opts -tag]
         set scope [ThreadScope $opts]
+
+        # A page of no chat: the archive asked with no `with` answers the
+        # account's whole archive, and every result of it was filed under
+        # the empty chat JID -- rows, runs of unreadable ones and a hole no
+        # chat shows, and that each catch-up bracketed again
+        # (PlaceReconnectHoles). Refused, as `fetch` and a remote `search`
+        # are.
+        NeedChat history $chatJid
 
         if {$tag ne ""} { $self TagStart $tag callback onerror }
 
@@ -13181,6 +13196,10 @@ tacky::type tacky_message {
         set tag      [dict get $opts -tag]
         set callback [dict get $opts -command]
         set onerror  [dict get $opts -onerror]
+
+        # A remote goto with no chat would file the account's archive under
+        # the empty chat JID, as `history` would (NeedChat).
+        NeedChat goto $chatJid
 
         if {$tag ne ""} { $self TagStart $tag callback onerror }
 
