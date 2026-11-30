@@ -74,6 +74,21 @@ test chatlist-get-unions-sources {get unions roster, bookmarks, and free chats} 
         by_jid [c chatlist get] source
     } -result {contact@example.com roster room@muc.example.com?join bookmarks stranger@example.com free}
 
+# A store was found holding rows under an empty chat JID (an unreadable run
+# and a hole a catch-up had filed with no chat): get listed the empty chat
+# as a free one and MakeEntry's `jid resource ""` failed the whole request
+# with "Invalid JID: ".
+test chatlist-get-skips-an-empty-chat-jid {rows stored under an empty chat JID, readable or not, are no chat and do not fail get} \
+    {*}$chatlist_common \
+    -body {
+        chatlist_chat_insert stranger@example.com
+        set first [by_jid [c chatlist get] source]
+        chatlist_chat_insert "" from_jid "" unreadable crypto encryption omemo
+        set dark [by_jid [c chatlist get] source]
+        chatlist_chat_insert "" from_jid ""
+        list $first $dark [by_jid [c chatlist get] source]
+    } -result {{stranger@example.com free} {stranger@example.com free} {stranger@example.com free}}
+
 test chatlist-groupchat-flag {bookmark rooms carry ?join and groupchat=1; contacts do not} \
     {*}$chatlist_common \
     -body {
