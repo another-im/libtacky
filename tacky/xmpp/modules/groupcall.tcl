@@ -2460,6 +2460,14 @@ tacky::type tacky_groupcall {
         if {$reason ne ""} {
             $client emit groupcall <Left> -jid $room -reason $reason \
                 {*}[$self ChatArgs $room]
+            # A room that refused us (a MUC join error, such as a MUX voice
+            # channel's feature-not-implemented): the join failed to start,
+            # said as `start`'s failures are, for a host that waits on it.
+            if {[dict exists $result error]} {
+                set chat [dict get $Calls($room) chat]
+                $client emit groupcall <StartFailed> \
+                    -chat [expr {$chat eq "" ? $room : $chat}] -reason $reason
+            }
             unset Calls($room)
             if {$reason eq "the call has ended"} {
                 set Live($room) 0

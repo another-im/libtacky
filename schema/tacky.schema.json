@@ -6490,7 +6490,7 @@
           }
         },
         "StartFailed": {
-          "doc": "`start` could not make a room for the call; nothing was joined.",
+          "doc": "`start` could not make a room for the call; nothing was joined. Since 1.3.0-rc9 also a Muji `join` whose room refused the MUC join (its error, such as a MUX voice channel's feature-not-implemented), beside its <Left>: `chat` is the call's chat, else the room.",
           "since": "1.0.0-beta2",
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account the event is about."},

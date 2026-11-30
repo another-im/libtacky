@@ -16,6 +16,10 @@ Host-visible
   dials every leg refused that way again. Whatever went unencrypted says
   so: `<Warning>` code `unencrypted` each time, and `<State>`'s
   `unencrypted` for the rest of the call.
+- A Muji `groupcall join` whose room refuses the MUC join (its error, such
+  as a MUX voice channel's feature-not-implemented) says so with
+  `<StartFailed>` beside its `<Left>`, as `start`'s failures do; a host
+  waiting on `<StartFailed>` heard nothing before.
 - A session-accept naming our own JID its responder (Movim 0.35 puts
   the initiator there) is taken as one naming nobody instead of failing
   the call ("session-accept names another responder"): every Muji leg we
