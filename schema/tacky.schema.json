@@ -137,7 +137,7 @@
         "path": {"type": "string", "required": true},
         "sfs_id": {"type": "string", "doc": "The XEP-0447 <file-sharing/> id: what a later <sources/> for the file names ('' for a share that had none)."},
         "size": {"type": "int", "required": true},
-        "thumb": {"type": "string", "required": true, "doc": "A `data:` URI for the XEP-0264 thumbnail the message carried, or `''`: a XEP-0231 `cid:` one resolved, or (since 1.1.5) an inline `data:image/png|jpeg|webp;base64` one of at most 16 KiB, as anotherim-desktop sends. Since 1.3.0 also a received Megolm or Matrix media event's thumbnail (thumbnail_file, or a gateway's plain thumbnail_url): fetched by the library itself under exactly the chat's automatic-download rule (`attachment_autofetch` and its host rule; the size that counts is the thumbnail's own, 256 KiB at most), checked against its hash, decrypted and taken only as a PNG, JPEG or WebP picture by its own bytes; it lands after the row, told by `<Edited>`, with `thumb_width` and `thumb_height` from the event."},
+        "thumb": {"type": "string", "required": true, "doc": "A `data:` URI for the XEP-0264 thumbnail the message carried, or `''`: a XEP-0231 `cid:` one resolved, or (since 1.1.5) an inline `data:image/png|jpeg|webp;base64` one of at most 16 KiB, as anotherim-desktop sends. Since 1.3.0-rc9 also a received Megolm or Matrix media event's thumbnail (thumbnail_file, or a gateway's plain thumbnail_url): fetched by the library itself under exactly the chat's automatic-download rule (`attachment_autofetch` and its host rule; the size that counts is the thumbnail's own, 256 KiB at most), checked against its hash, decrypted and taken only as a PNG, JPEG or WebP picture by its own bytes; it lands after the row, told by `<Edited>`, with `thumb_width` and `thumb_height` from the event."},
         "thumb_height": {"type": "int", "required": true},
         "thumb_width": {"type": "int", "required": true, "doc": "The thumbnail's size, as XEP-0264 defines those attributes."},
         "type": {"type": "string", "required": true},
@@ -926,7 +926,7 @@
       }
     },
     "HistoryDevice": {
-      "doc": "Since 1.3.0. Another device of the account that the user verified, as `history devices` lists it.",
+      "doc": "Since 1.3.0-rc9. Another device of the account that the user verified, as `history devices` lists it.",
       "kind": "object",
       "open": false,
       "fields": {
@@ -942,7 +942,7 @@
       }
     },
     "HistoryStatus": {
-      "doc": "Since 1.3.0. Where the asking of the account's other devices stands (`history status`).",
+      "doc": "Since 1.3.0-rc9. Where the asking of the account's other devices stands (`history status`).",
       "kind": "object",
       "open": false,
       "fields": {
@@ -1116,7 +1116,7 @@
       "kind": "object",
       "fields": {
         "encrypted": {"type": "bool", "required": true, "doc": "Whether the room has m.room.encryption."},
-        "gateway": {"type": "bool", "required": false, "doc": "Since 1.3.0 (megolm/0). True for a chat through a Matrix gateway, false for a Megolm chat between XMPP accounts."},
+        "gateway": {"type": "bool", "required": false, "doc": "Since 1.3.0-rc9 (megolm/0). True for a chat through a Matrix gateway, false for a Megolm chat between XMPP accounts."},
         "trust": {"type": "MatrixChatTrust", "required": true, "doc": "The members' devices in one word."}
       }
     },
@@ -1126,15 +1126,15 @@
       "fields": {
         "algorithm": {"type": "string", "required": true, "doc": "The room's algorithm, m.megolm.v1.aes-sha2; \"\" when not encrypted."},
         "attention": {"type": "int", "required": true, "doc": "Devices waiting for the user: a changed key, a new device of a verified user."},
-        "can_encrypt": {"type": "bool", "required": false, "doc": "Since 1.3.0 (megolm/0). For a chat between XMPP accounts that is not Megolm yet: `set_encrypted` would turn it on now."},
+        "can_encrypt": {"type": "bool", "required": false, "doc": "Since 1.3.0-rc9 (megolm/0). For a chat between XMPP accounts that is not Megolm yet: `set_encrypted` would turn it on now."},
         "direct": {"type": "bool", "required": true, "doc": "A DM."},
         "encrypted": {"type": "bool", "required": true, "doc": "Whether the room has m.room.encryption."},
-        "gateway": {"type": "bool", "required": false, "doc": "Since 1.3.0 (megolm/0). The chat is one through a Matrix gateway."},
+        "gateway": {"type": "bool", "required": false, "doc": "Since 1.3.0-rc9 (megolm/0). The chat is one through a Matrix gateway."},
         "jid": {"type": "jid", "required": true, "doc": "The chat."},
         "members": {"type": "list<MatrixMember>", "required": true, "doc": "The members and their devices."},
         "own_device": {"type": "string", "required": true, "doc": "This device's Matrix device id."},
         "own_verified": {"type": "bool", "required": true, "doc": "This device is cross-signed by the account's self-signing key."},
-        "reason": {"type": "string", "required": false, "doc": "Since 1.3.0 (megolm/0). Why `can_encrypt` is false, \"\" when it is true: `no_devices` (a member has no Megolm device), `anonymous_room`, `open_room`, `unknown_room` (the room has not said what it is), `no_members` (its member lists are not here yet), `no_user` (a JID with no user id)."},
+        "reason": {"type": "string", "required": false, "doc": "Since 1.3.0-rc9 (megolm/0). Why `can_encrypt` is false, \"\" when it is true: `no_devices` (a member has no Megolm device), `anonymous_room`, `open_room`, `unknown_room` (the room has not said what it is), `no_members` (its member lists are not here yet), `no_user` (a JID with no user id)."},
         "room_id": {"type": "string", "required": true, "doc": "The Matrix room id, \"\" before the room exists (a DM not yet created)."}
       }
     },
@@ -1147,16 +1147,16 @@
       "doc": "One Matrix device (`matrix devices`).",
       "kind": "object",
       "fields": {
-        "bound": {"type": "bool", "required": false, "doc": "Since 1.3.0 (megolm/0). The device's item binds it to the OMEMO device `omemo_device` and both signatures verify: the two are one device, with one trust decision."},
+        "bound": {"type": "bool", "required": false, "doc": "Since 1.3.0-rc9 (megolm/0). The device's item binds it to the OMEMO device `omemo_device` and both signatures verify: the two are one device, with one trust decision."},
         "curve25519": {"type": "string", "required": true, "doc": "Its Curve25519 key, unpadded base64."},
         "device_id": {"type": "string", "required": true, "doc": "The Matrix device id."},
         "ed25519": {"type": "string", "required": true, "doc": "Its Ed25519 key, unpadded base64 (Message.sender_fp of its messages)."},
         "first_seen": {"type": "timestamp_ms", "required": true, "doc": "When this device first saw it."},
-        "gone": {"type": "bool", "required": false, "doc": "Since 1.3.0 (megolm/0). The device is no longer in its user's node."},
+        "gone": {"type": "bool", "required": false, "doc": "Since 1.3.0-rc9 (megolm/0). The device is no longer in its user's node."},
         "last_used": {"type": "timestamp_ms", "required": true, "doc": "When a message last came from or went to it, 0 for never."},
         "mxid": {"type": "string", "required": true, "doc": "The owner."},
         "name": {"type": "string", "required": true, "doc": "Its display name, \"\" for none."},
-        "omemo_device": {"type": "int", "required": false, "doc": "Since 1.3.0 (megolm/0). The OMEMO device id its item names, 0 for none."},
+        "omemo_device": {"type": "int", "required": false, "doc": "Since 1.3.0-rc9 (megolm/0). The OMEMO device id its item names, 0 for none."},
         "signed_by_ssk": {"type": "bool", "required": true, "doc": "Its keys carry its owner's self-signing signature (cross-signed)."},
         "trust": {"type": "MatrixTrust", "required": true, "doc": "How it is trusted."}
       }
@@ -1166,7 +1166,7 @@
       "kind": "object",
       "fields": {
         "devices": {"type": "list<MatrixDevice>", "required": true, "doc": "Their devices."},
-        "jid": {"type": "string", "required": false, "doc": "Since 1.3.0 (megolm/0). The bare JID the member is reached at, \"\" when this device never met it."},
+        "jid": {"type": "string", "required": false, "doc": "Since 1.3.0-rc9 (megolm/0). The bare JID the member is reached at, \"\" when this device never met it."},
         "mxid": {"type": "string", "required": true, "doc": "The member's Matrix id."},
         "name": {"type": "string", "required": true, "doc": "Their display name, \"\" for none."},
         "verified": {"type": "bool", "required": true, "doc": "Their master key is verified here."}
@@ -1176,7 +1176,7 @@
       "doc": "This device's Matrix identity (`matrix own_keys`).",
       "kind": "object",
       "fields": {
-        "cross_signing": {"type": "string", "required": true, "doc": "Since 1.3.0. `ready` (as cross_signing_ready), `waiting` (not yet, or the seeds are awaited from another device of the account), `unavailable` (the account has cross-signing keys and no device of it gave this one the seeds in time: they may still come; `matrix reset_cross_signing` makes new ones, only on the user's word)."},
+        "cross_signing": {"type": "string", "required": true, "doc": "Since 1.3.0-rc9. `ready` (as cross_signing_ready), `waiting` (not yet, or the seeds are awaited from another device of the account), `unavailable` (the account has cross-signing keys and no device of it gave this one the seeds in time: they may still come; `matrix reset_cross_signing` makes new ones, only on the user's word)."},
         "cross_signing_ready": {"type": "bool", "required": true, "doc": "The account's cross-signing keys are here and this device is signed."},
         "curve25519": {"type": "string", "required": true, "doc": "Its Curve25519 key."},
         "device_id": {"type": "string", "required": true, "doc": "This device's id."},
@@ -2134,7 +2134,7 @@
         "jid": {"type": "jid", "doc": "The bare JID the device belongs to: the peer asked about, or for a room's list (trust_list with a room's JID) the member it is a device of."},
         "label": {"type": "string", "doc": "The device's own name for itself (its OMEMO 2 device list's label), when its labelsig verifies under the device's pinned identity key; empty otherwise. For this device, the label set_device_label keeps."},
         "last_active": {"type": "timestamp_s", "doc": "When the device was last heard from: the time of its latest message that decrypted on this device (the server's or the archive's stamp when there is one we can vouch for, else when it arrived), to within an hour; 0 when none has. What a host shows as \"last used\". Our own other devices that go 30 days with none, and were seen no later than that, are taken off our device lists."},
-        "megolm_device": {"type": "string", "doc": "Since 1.3.0 (megolm/0). The Megolm device id bound to this OMEMO device (its item's binding verifies both ways), \"\" for none: the two are one device with one trust decision."},
+        "megolm_device": {"type": "string", "doc": "Since 1.3.0-rc9 (megolm/0). The Megolm device id bound to this OMEMO device (its item's binding verifies both ways), \"\" for none: the two are one device with one trust decision."},
         "new_fingerprint": {"type": "string", "doc": "The fingerprint of the key the device now claims when its identity key changed: a `compromised` device, or a `trusted` or `untrusted` one, which keeps its trust while the change waits for the user (what accept_identity would accept); empty otherwise."},
         "pending": {"type": "string", "doc": "Since 1.0.0-rc7: `untrusted` when the user refused the device before its key was in (trust), kept for it and made its trust when its key first arrives, by a bundle or a message; `trust` still reads `undecided` meanwhile. Empty otherwise."},
         "profiles": {"type": "list<string>", "doc": "The OMEMO versions the device speaks, newest first: `v2` (urn:xmpp:omemo:2) and `legacy` (eu.siacs.conversations.axolotl, OMEMO 0.3). From its device lists this connection and, kept for good, from a bundle that verified or a message that decrypted under that version. A message goes to each device under the newest version it speaks that the chat's mode allows (one key per device), so a chat with a `v2`-only device and a `legacy`-only one carries both elements. Identity, pin and trust are one whichever versions it speaks."},
@@ -3298,7 +3298,7 @@
         },
         "link_device": {
           "kind": "request",
-          "doc": "Ask the server for a token a second device can sign in with (XEP-0484), answered as {jid token ua mech ws uri omemo_device omemo_fingerprint}. Signs in with the password or the OAuth token the account holds. Since 1.0.0-beta7, when this device has an OMEMO identity the URI also carries its device id, its identity key's fingerprint and a one-time secret (`;omemo=<id>;ofp=<hex>;osec=<base64url>`), and the two devices end up verified for each other's OMEMO identity once the new device signs in (omemolink; omemo <LinkVerified> on both). Since 1.3.0 a verified device may also be handed the account's encrypted history (history <Asked>, `history allow`), so a link gives away the past as well as what comes: a host should ask for the device's own unlock (biometry, PIN, passphrase) before it shows one.",
+          "doc": "Ask the server for a token a second device can sign in with (XEP-0484), answered as {jid token ua mech ws uri omemo_device omemo_fingerprint}. Signs in with the password or the OAuth token the account holds. Since 1.0.0-beta7, when this device has an OMEMO identity the URI also carries its device id, its identity key's fingerprint and a one-time secret (`;omemo=<id>;ofp=<hex>;osec=<base64url>`), and the two devices end up verified for each other's OMEMO identity once the new device signs in (omemolink; omemo <LinkVerified> on both). Since 1.3.0-rc9 a verified device may also be handed the account's encrypted history (history <Asked>, `history allow`), so a link gives away the past as well as what comes: a host should ask for the device's own unlock (biometry, PIN, passphrase) before it shows one.",
           "since": "0.18.0-alpha1",
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
@@ -6004,7 +6004,7 @@
           }
         },
         "Transfer": {
-          "doc": "The host backend: move these bytes. Under -transfer memory (the browser worker, since 1.0.1) only exchanges answered in memory come: path is empty and the host answers the response's text as transfer_done's body. Since 1.3.0 a backend made with -transfer-sealed 1 under -transfer memory also hands over a sealed file: the ciphertext of a Megolm or Matrix file (megolm/0, a gateway's encrypted mxc) that Tacky encrypted or will decrypt itself, never its key. path then names the file in Tacky's own file system: a PUT sends its bytes, a GET writes the response's body there (nothing in body), with progress as transfer_progress and the URL that answered as transfer_done's url (a PUT that answered from another origin fails). Every other transfer of a file still fails at once there.",
+          "doc": "The host backend: move these bytes. Under -transfer memory (the browser worker, since 1.0.1) only exchanges answered in memory come: path is empty and the host answers the response's text as transfer_done's body. Since 1.3.0-rc9 a backend made with -transfer-sealed 1 under -transfer memory also hands over a sealed file: the ciphertext of a Megolm or Matrix file (megolm/0, a gateway's encrypted mxc) that Tacky encrypted or will decrypt itself, never its key. path then names the file in Tacky's own file system: a PUT sends its bytes, a GET writes the response's body there (nothing in body), with progress as transfer_progress and the URL that answered as transfer_done's url (a PUT that answered from another origin fails). Every other transfer of a file still fails at once there.",
           "since": "0.18.0-alpha1",
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account the event is about."},
@@ -6014,7 +6014,7 @@
             "id": {"type": "string", "doc": "The transfer's id: transfer_progress, transfer_done and <TransferCancel> name it (since 1.0.1)."},
             "max_bytes": {"type": "int"},
             "method": {"type": "string", "doc": "GET, PUT or POST (since 1.0.1)."},
-            "path": {"type": "string", "doc": "The file a GET writes to or a PUT or POST sends, in the file system of the process Tacky runs in (under -transfer memory: a sealed file, since 1.3.0); '' when the answer is kept in memory (since 1.0.1)."},
+            "path": {"type": "string", "doc": "The file a GET writes to or a PUT or POST sends, in the file system of the process Tacky runs in (under -transfer memory: a sealed file, since 1.3.0-rc9); '' when the answer is kept in memory (since 1.0.1)."},
             "timeout_ms": {"type": "int"},
             "type": {"type": "string", "doc": "The request's Content-Type, '' for none (since 1.0.1)."},
             "url": {"type": "string", "doc": "The URL (since 1.0.1)."}
@@ -6238,7 +6238,7 @@
       }
     },
     "groupcall": {
-      "doc": "Group calls (XEP-0272 Muji, XEP-0482 call invites): a call is a MUC room -- a room of its own for a call started here (hosted), or a group chat for one started in it (in-room) -- and every participant holds one Jingle session (a `calls` leg) with every other: a mesh. This module decides who calls whom and when; the media of each leg is the calls module's. Since 1.2.1, in a chat whose OMEMO is on, our XEP-0482 invites and answers (start's and invite's <invite/>, join's accept, decline's reject, leave's left or retract) go inside an OMEMO 2 envelope (XEP-0420), nothing of them beside the ciphertext, never in the clear: to the chat's devices on an OMEMO 2 list and ours, a device on the OMEMO 0.3 list alone (Dino's today) left out, since 0.3 seals a body's text and nothing else. A chat with no OMEMO 2 device to reach gets nothing: `start` and `invite` refuse it (errorcode {TACKY GROUPCALL ENCRYPTED}), an answer is withheld with a <Warning>. A contact with no OMEMO at all, where the chat's default turned it off, and a chat whose OMEMO is off get them in the clear as before. An enveloped invite or answer is read as a clear one is, and clear ones are still read. Since 1.3.0 a call in a Matrix chat (a chat through a gateway whose disco#info carries https://ns.another.im/matrix-rtc/0, docs/protocol/matrix-rtc-0.md) is a MatrixRTC call, Element Call's and Element X's: the room's membership events, a LiveKit SFU (the call's focus) and frames encrypted end to end with keys sent over Olm; every verb here works on it with the chat's bare JID as `jid` (start, join, leave, decline, set_video, status, participants, list, in_call, get, since 1.3.0 set_mute and set_screen_share; invite is refused, a Matrix call has none), and its events carry `kind` `matrixrtc` and the `focus`. Work in progress: it needs the native tacky::matrixrtc and a media backend with frame access (media ABI 1.6); without them `start` and `join` refuse. Since 1.3.0-beta6 a MUX voice channel (a channel whose disco#info says https://ns.another.im/mux/voice/0, the MUX service's docs/protocol/mux-voice-0.md) is a group call the same way: its token from the channel (<join/>), its media on the LiveKit SFU the token names (the LiveKit client, tacky::livekit, as a MatrixRTC call's, without the MatrixRTC module: camera and screen share as there), its participants the channel's occupancy node, frame E2EE none (a channel that encrypts is refused); its events carry `kind` `muxvoice`, its <State> rows `voice` and `occupant_id`, and `invite` sends XEP-0482 with <voice/>. The voice-only verbs are module muxvoice's.",
+      "doc": "Group calls (XEP-0272 Muji, XEP-0482 call invites): a call is a MUC room -- a room of its own for a call started here (hosted), or a group chat for one started in it (in-room) -- and every participant holds one Jingle session (a `calls` leg) with every other: a mesh. This module decides who calls whom and when; the media of each leg is the calls module's. Since 1.2.1, in a chat whose OMEMO is on, our XEP-0482 invites and answers (start's and invite's <invite/>, join's accept, decline's reject, leave's left or retract) go inside an OMEMO 2 envelope (XEP-0420), nothing of them beside the ciphertext, never in the clear: to the chat's devices on an OMEMO 2 list and ours, a device on the OMEMO 0.3 list alone (Dino's today) left out, since 0.3 seals a body's text and nothing else. A chat with no OMEMO 2 device to reach gets nothing: `start` and `invite` refuse it (errorcode {TACKY GROUPCALL ENCRYPTED}), an answer is withheld with a <Warning>. A contact with no OMEMO at all, where the chat's default turned it off, and a chat whose OMEMO is off get them in the clear as before. An enveloped invite or answer is read as a clear one is, and clear ones are still read. Since 1.3.0 a call in a Matrix chat (a chat through a gateway whose disco#info carries https://ns.another.im/matrix-rtc/0, docs/protocol/matrix-rtc-0.md) is a MatrixRTC call, Element Call's and Element X's: the room's membership events, a LiveKit SFU (the call's focus) and frames encrypted end to end with keys sent over Olm; every verb here works on it with the chat's bare JID as `jid` (start, join, leave, decline, set_video, status, participants, list, in_call, get, since 1.3.0-rc9 set_mute and set_screen_share; invite is refused, a Matrix call has none), and its events carry `kind` `matrixrtc` and the `focus`. Work in progress: it needs the native tacky::matrixrtc and a media backend with frame access (media ABI 1.6); without them `start` and `join` refuse. Since 1.3.0-beta6 a MUX voice channel (a channel whose disco#info says https://ns.another.im/mux/voice/0, the MUX service's docs/protocol/mux-voice-0.md) is a group call the same way: its token from the channel (<join/>), its media on the LiveKit SFU the token names (the LiveKit client, tacky::livekit, as a MatrixRTC call's, without the MatrixRTC module: camera and screen share as there), its participants the channel's occupancy node, frame E2EE none (a channel that encrypts is refused); its events carry `kind` `muxvoice`, its <State> rows `voice` and `occupant_id`, and `invite` sends XEP-0482 with <voice/>. The voice-only verbs are module muxvoice's.",
       "scope": "account",
       "tcl": ["tacky/xmpp/modules/groupcall.tcl"],
       "methods": {
@@ -6606,7 +6606,7 @@
       }
     },
     "history": {
-      "doc": "Since 1.3.0. The archive of the account's own devices (https://ns.another.im/history/0, docs/protocol/history-0.md): a device asks another device of the account, as the server's archive is asked (a XEP-0313 query, by chat, time and pages, or by message ids), for the end-to-end encrypted messages it cannot read itself (sent before it had a key, or not encrypted to it), and keeps what comes marked as handed over (Message.transferred_from, its sender_fp cleared). It took the place of `historytransfer` and `historyrelay` of the 1.3.0 release candidates. The gate is OMEMO's verification of an own device by the user, on both sides (`omemo trust`, or a device link's, `account link_device`); blind trust never counts, and an unverified device is told nothing. No code is compared. The device that is asked says <Asked> the first time a verified device asks, and answers it only after `allow` (never after `deny`): show the user one question, \"Allow this device to fetch encrypted history from here?\", after the device's own unlock. The asking is automatic: 3 s after the last catch-up that stored something, at a session's start, when a verified device comes online or is verified, the messages the runs of unreadable messages count are asked for by ids (50 at a time, newest first), and once per verified device its whole history is pulled, the chats with the newest messages first, each from its newest page back (250 messages a page; where it stopped is kept, so it goes on in the next session). Only OMEMO messages are handed over (`encryption` omemo, or mls in a store that has such rows), never a secret chat's (OTR, MTProto). Queries and pages are sealed (https://ns.another.im/sealed/1), a page to a one-time key of its query. A device answers at most 600 queries and 60000 messages an hour per device. The setting `history_sync` \"0\" turns the asking and the answering off for the account; \"auto\" answers every verified device without <Asked>, for a host with nobody to ask; unset, they are on and each device needs its `allow`.",
+      "doc": "Since 1.3.0-rc9. The archive of the account's own devices (https://ns.another.im/history/0, docs/protocol/history-0.md): a device asks another device of the account, as the server's archive is asked (a XEP-0313 query, by chat, time and pages, or by message ids), for the end-to-end encrypted messages it cannot read itself (sent before it had a key, or not encrypted to it), and keeps what comes marked as handed over (Message.transferred_from, its sender_fp cleared). It took the place of `historytransfer` and `historyrelay` of the 1.3.0 release candidates. The gate is OMEMO's verification of an own device by the user, on both sides (`omemo trust`, or a device link's, `account link_device`); blind trust never counts, and an unverified device is told nothing. No code is compared. The device that is asked says <Asked> the first time a verified device asks, and answers it only after `allow` (never after `deny`): show the user one question, \"Allow this device to fetch encrypted history from here?\", after the device's own unlock. The asking is automatic: 3 s after the last catch-up that stored something, at a session's start, when a verified device comes online or is verified, the messages the runs of unreadable messages count are asked for by ids (50 at a time, newest first), and once per verified device its whole history is pulled, the chats with the newest messages first, each from its newest page back (250 messages a page; where it stopped is kept, so it goes on in the next session). Only OMEMO messages are handed over (`encryption` omemo, or mls in a store that has such rows), never a secret chat's (OTR, MTProto). Queries and pages are sealed (https://ns.another.im/sealed/1), a page to a one-time key of its query. A device answers at most 600 queries and 60000 messages an hour per device. The setting `history_sync` \"0\" turns the asking and the answering off for the account; \"auto\" answers every verified device without <Asked>, for a host with nobody to ask; unset, they are on and each device needs its `allow`.",
       "scope": "account",
       "tcl": ["tacky/xmpp/modules/history.tcl"],
       "methods": {
@@ -10181,11 +10181,11 @@
             "room": {"type": "jid", "required": true, "doc": "The room's bare JID (its lobby's)."},
             "slug": {"type": "string", "required": true, "doc": "Its address within the room."},
             "voice_chat": {"type": "bool", "doc": "Since 1.3.0-rc9. A voice channel has a chat (voice-chat, mux-voice-0 §12; the service's default is on): its JID is joined as a room too (muc join) and is an OMEMO channel."},
-            "voice_e2ee": {"type": "string", "doc": "Since 1.3.0. A voice channel's frame encryption (voice-e2ee, mux-voice-0 3.1): pairwise (the service's default) or none; a change takes everyone out of the call."},
-            "voice_max": {"type": "int", "doc": "Since 1.3.0. A voice channel's most participants (voice-max, 1..250)."},
-            "voice_screen": {"type": "bool", "doc": "Since 1.3.0. A voice channel allows screen sharing (voice-screen)."},
-            "voice_stage": {"type": "bool", "doc": "Since 1.3.0. A voice channel is a stage (voice-stage): only speakers publish, the audience raises hands (muxvoice set_hand)."},
-            "voice_video": {"type": "bool", "doc": "Since 1.3.0. A voice channel allows cameras (voice-video)."}
+            "voice_e2ee": {"type": "string", "doc": "Since 1.3.0-rc9. A voice channel's frame encryption (voice-e2ee, mux-voice-0 3.1): pairwise (the service's default) or none; a change takes everyone out of the call."},
+            "voice_max": {"type": "int", "doc": "Since 1.3.0-rc9. A voice channel's most participants (voice-max, 1..250)."},
+            "voice_screen": {"type": "bool", "doc": "Since 1.3.0-rc9. A voice channel allows screen sharing (voice-screen)."},
+            "voice_stage": {"type": "bool", "doc": "Since 1.3.0-rc9. A voice channel is a stage (voice-stage): only speakers publish, the audience raises hands (muxvoice set_hand)."},
+            "voice_video": {"type": "bool", "doc": "Since 1.3.0-rc9. A voice channel allows cameras (voice-video)."}
           },
           "reply": "MuxCreated"
         },
@@ -10490,11 +10490,11 @@
             "requires": {"type": "list<string>", "doc": "Since 1.3.0-rc1. The channel's requirements, the whole list (empty: none). Since 1.3.0-rc7 a list naming MLS (https://ns.another.im/mls/1) or Megolm is refused (errorcode TACKY MUX ENCRYPTION_OFF): those channels are off."},
             "slug": {"type": "string", "doc": "A new address (a rename: the old JID redirects)."},
             "voice_chat": {"type": "bool", "doc": "Since 1.3.0-rc9. A voice channel has a chat (voice-chat, mux-voice-0 §12; the service's default is on): its JID is joined as a room too (muc join) and is an OMEMO channel."},
-            "voice_e2ee": {"type": "string", "doc": "Since 1.3.0. A voice channel's frame encryption (voice-e2ee, mux-voice-0 3.1): pairwise (the service's default) or none; a change takes everyone out of the call."},
-            "voice_max": {"type": "int", "doc": "Since 1.3.0. A voice channel's most participants (voice-max, 1..250)."},
-            "voice_screen": {"type": "bool", "doc": "Since 1.3.0. A voice channel allows screen sharing (voice-screen)."},
-            "voice_stage": {"type": "bool", "doc": "Since 1.3.0. A voice channel is a stage (voice-stage): only speakers publish, the audience raises hands (muxvoice set_hand)."},
-            "voice_video": {"type": "bool", "doc": "Since 1.3.0. A voice channel allows cameras (voice-video)."}
+            "voice_e2ee": {"type": "string", "doc": "Since 1.3.0-rc9. A voice channel's frame encryption (voice-e2ee, mux-voice-0 3.1): pairwise (the service's default) or none; a change takes everyone out of the call."},
+            "voice_max": {"type": "int", "doc": "Since 1.3.0-rc9. A voice channel's most participants (voice-max, 1..250)."},
+            "voice_screen": {"type": "bool", "doc": "Since 1.3.0-rc9. A voice channel allows screen sharing (voice-screen)."},
+            "voice_stage": {"type": "bool", "doc": "Since 1.3.0-rc9. A voice channel is a stage (voice-stage): only speakers publish, the audience raises hands (muxvoice set_hand)."},
+            "voice_video": {"type": "bool", "doc": "Since 1.3.0-rc9. A voice channel allows cameras (voice-video)."}
           },
           "reply": "string",
           "notes": "Only the arguments given are sent; none is an error. Answers \"\"."

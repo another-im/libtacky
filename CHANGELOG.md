@@ -2,6 +2,30 @@
 
 ## Unreleased
 
+## 1.3.0-rc9 — 2026-11-30
+
+The 1.3 line's ninth release candidate. **Beta data from builds before
+1.3.0-rc9 is not migrated:** pins, wallpapers and workspaces must be set
+again and old Telegram secret chats started again. What the 1.3 betas
+kept is deleted once per device without being read; the 1.2 line's
+nodes are left to 1.2 devices, and no message is deleted. The one-time
+move into the sync store is gone with it (no `sync status` `migrated`,
+no `sync <Migrated>`). New: one archive of the account's own devices
+(https://ns.another.im/history/0, module `history`) in place of the
+history transfer and relay; Megolm between XMPP accounts with no gateway
+(https://ns.another.im/megolm/0, replacing matrix-e2e/0): text, files
+and their previews, the cross-signing reset, MUX channels in Megolm mode
+with their voice and chat; a MUX voice channel's chat; simulcast on
+LiveKit calls (tacky-media ABI 1.8); MatrixRTC calls under Element
+Call's `multi_sfu`. A Muji call never goes unencrypted without the
+user's yes (`-allow_clear`, and a refusal before the call when the
+contact cannot encrypt). Fixes: a room's item-not-found is checked with
+a self-ping before we count ourselves out, two invitations from one room
+are one row, the first message into a Megolm room right after the join
+is sent, and an OMEMO pre-key two senders drew is held 5 minutes outside
+the catch-up too. curve25519-dalek 5.1 for RUSTSEC-2026-0620. The rigs
+run on anotherim-server's ejabberd master image as on 26.09.
+
 Host-visible
 - Beta data from builds before 1.3.0-rc9 is not migrated: set pins,
   wallpapers and workspaces again; old Telegram secret chats must be
