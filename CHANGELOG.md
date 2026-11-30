@@ -3,6 +3,14 @@
 ## Unreleased
 
 Host-visible
+- The first message written into a Megolm room or MUX Megolm channel at
+  once after the join (a voice channel's chat, joined while its call runs)
+  is sent: it waits for the room's member lists and disco#info, asked at
+  the join, for up to 30 s, where before it failed at once (`the room:
+  no_members`) and no member had a row.
+- `matrix RoomIdOf` of a MUX channel's bare JID (a voice channel no one
+  joined as a room) is the channel's room id, as of its `?join` chat, not a
+  1:1 chat's with the channel.
 - A picture received in a Megolm chat (megolm/0, or a gateway's Matrix
   chat) shows its preview: the library fetches the event's thumbnail itself
   (its own encrypted file), under exactly the chat's automatic-download rule
