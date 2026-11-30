@@ -53,6 +53,8 @@ namespace eval ::test::megolm_trust {
         set t [::mg::say "hello"]
         [::mg::c $A] message send -chat $B -body $t
         ::mg::waitRow $B $A $t
+        # mgb's chat, OMEMO, switches by its word (megolm-0 §5.1, since 1.3.0).
+        ::mg::on $B $A
         set t [::mg::say "hello back"]
         [::mg::c $B] message send -chat $A -body $t
         ::mg::waitRow $A $B $t

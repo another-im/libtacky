@@ -1134,6 +1134,22 @@ tacky::type tacky_pte_list {
         incr Refetches
     }
 
+    # A read that failed, made again (OnResult): the same delays and
+    # attempts a connection as a refetch.
+    method ScheduleRetry {} {
+        if {$RefetchToken ne ""} return
+        set delays $::xmpp::client::pte_seal::REFETCH_MS
+        if {$Refetches >= [llength $delays]} return
+        set RefetchToken [tacky::clock after [lindex $delays $Refetches] [mymethod RetryRead]]
+        incr Refetches
+    }
+
+    method RetryRead {} {
+        set RefetchToken ""
+        if {!$Live || $Ready || $Asked} return
+        $self Read
+    }
+
     method Refetch {} {
         set RefetchToken ""
         if {!$Ready || !$Unread} return
@@ -1146,6 +1162,21 @@ tacky::type tacky_pte_list {
     }
 
     method OnResult {stanza} {
+        # A read that failed (a timeout, an error other than item-not-found)
+        # says nothing of the node: taken for an empty one, the list here
+        # would go up over whatever the node holds, and an owner would act
+        # on a list it never saw (FR13 C2: the Matrix seeds made anew). The
+        # node is read again REFETCH_MS later; nothing goes up meanwhile,
+        # and the waiters (-settled) are not held for it.
+        if {[xsearch $stanza -get @type] eq "error"
+                && [::xmpp::client::pte_seal::errorCondition $stanza] ne "item-not-found"} {
+            jlog inform "pte_seal: the $options(-what) were not read:\
+                [::xmpp::client::pte_seal::errorCondition $stanza]"
+            set Asked 0
+            $self ScheduleRetry
+            $self Settled
+            return
+        }
         set Ready 1
         set behind 0
         if {[xsearch $stanza -get @type] ne "error"} {

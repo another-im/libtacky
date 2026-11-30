@@ -32,7 +32,7 @@
 # `decline` of such an invite answers <reject> as for any call invite.
 #
 # tacky groupcall start        -acc A -chat $chat ?-video 0|1? ?-allow_clear 0|1?
-# tacky groupcall join         -acc A -jid $room ?-video 0|1? ?-chat $chat? ?-id $inviteId? ?-allow_clear 0|1?
+# tacky groupcall join         -acc A -jid $room ?-video 0|1? ?-chat $chat? ?-id $inviteId? ?-allow_clear 0|1? ?-in_call 0|1?
 # tacky groupcall join         -acc A -chat $chat -message_id $id ?-video 0|1? ?-allow_clear 0|1?
 # tacky groupcall decline      -acc A -chat $chat -id $id ?-allow_clear 0|1?
 # tacky groupcall leave        -acc A -jid $room
@@ -214,8 +214,11 @@
 # own. The permission is the call's (AllowClear), gone when we leave it.
 # A leg refused for want of it (the participant's fingerprint unsealed)
 # says so with a <Warning> code `unsealed` naming the nick: the host may
-# ask the user then, and `join -jid $room -allow_clear 1` on the call we
-# are in gives the permission and dials every such leg again (AllowClearNow).
+# ask the user then, and `join -jid $room -allow_clear 1 -in_call 1` on the
+# call we are in gives the permission and dials every such leg again
+# (AllowClearNow); with -in_call 1 a yes that comes once we are out of the
+# call (it raced the call's end) is refused {TACKY GROUPCALL NOT_IN_CALL}
+# and joins nothing (since 1.3.0, FR13 A6).
 #
 # Video needs one camera feeding every leg: the backend's sharedCapture
 # capability (webrtc, the host and remote backends, and datachannel since
@@ -474,9 +477,10 @@ tacky::type tacky_groupcall {
 
     tackymethod join {args} {
         set args [$client message RowArgs $args 0 -message_id]
-        array set opts {-jid "" -video 0 -chat "" -id "" -timestamp "" -allow_downgrade 0 -allow_clear 0}
+        array set opts {-jid "" -video 0 -chat "" -id "" -timestamp "" -allow_downgrade 0 -allow_clear 0 -in_call 0}
         array set opts $args
         set allow [expr {[string is true -strict $opts(-allow_clear)] ? 1 : 0}]
+        set inCall [expr {[string is true -strict $opts(-in_call)] ? 1 : 0}]
         if {[set why [$client calls Blocked]] ne ""} { error "join: $why" }
         # A MUX voice channel joined below its pinned frame encryption, as
         # the user chose (muxvoice.tcl's pin): muxvoice's alone.
@@ -522,6 +526,14 @@ tacky::type tacky_groupcall {
             # code unsealed, given mid-call (Unencrypted calls).
             if {$allow} { $self AllowClearNow $room }
             return
+        }
+        # -in_call 1: the user's yes is for the call we are in (a <Warning>
+        # code unsealed answered mid-call). One that raced the call's end
+        # would otherwise join the room afresh, unencrypted legs allowed
+        # (FR13 A6): refused, nothing joined.
+        if {$inCall} {
+            return -code error -errorcode {TACKY GROUPCALL NOT_IN_CALL} \
+                "join: not in the call of $room (any more)"
         }
         if {$allow} { set AllowClear($room) 1 } else { unset -nocomplain AllowClear($room) }
         if {[$client muc is_joined -jid $room] && ![$client muc IsHidden $room]} {

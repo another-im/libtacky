@@ -2,7 +2,7 @@
 
 Generated from `schema/tacky.schema.json` and `docs/` by `make handbook`. Do not edit.
 
-libtacky is a headless XMPP client: a host drives it with requests and gets back replies and events. Schema version 1: 72 modules, 680 methods, 237 events, 241 types.
+libtacky is a headless XMPP client: a host drives it with requests and gets back replies and events. Schema version 1: 72 modules, 680 methods, 239 events, 241 types.
 
 ## Contents
 
@@ -2456,7 +2456,7 @@ Group calls (XEP-0272 Muji, XEP-0482 call invites): a call is a MUC room -- a ro
     groupcall in_call {acc: jid, jid: jid}                      -> bool
     groupcall invite {acc: jid, jid: jid, to: jid, allow_clear?: bool} -> string
     groupcall join {acc: jid, allow_clear?: bool, allow_downgrade?: bool, chat?: jid, id?: string,
-                    jid?: jid, message_id?: string, video?: bool}   -> string
+                    in_call?: bool, jid?: jid, message_id?: string, video?: bool}   -> string
     groupcall leave {acc: jid, jid: jid}                        -> string
     groupcall list {acc: jid}                                   -> [GroupcallCall]
     groupcall participants {acc: jid, jid: jid}                 -> [GroupcallParticipant]
@@ -3208,7 +3208,8 @@ Since 1.2.0. Matrix end-to-end encryption (Olm and Megolm, cross-signing, SAS em
                      device_id: string, ed25519: string, master_key: string, mxid: string}
     MatrixChatState = {algorithm: string, attention: int, direct: bool, encrypted: bool, jid: jid,
                        members: [MatrixMember], own_device: string, own_verified: bool,
-                       room_id: string, can_encrypt?: bool, gateway?: bool, reason?: string}
+                       room_id: string, can_encrypt?: bool, gateway?: bool, megolm_offer?: bool,
+                       reason?: string}
     MatrixSas = {decimal: [int], device: string, emoji: [SasEmoji], mxid: string, reason: string,
                  stage: MatrixSasStage, txn: string}
     SasEmoji = {emoji: string, name: string}
@@ -3246,7 +3247,7 @@ Since 1.2.0. Matrix end-to-end encryption (Olm and Megolm, cross-signing, SAS em
 
 `MatrixOwnKeys`: This device's Matrix identity (`matrix own_keys`). `cross_signing`: Since 1.3.0-rc9. `ready` (as cross_signing_ready), `waiting` (not yet, or the seeds are awaited from another device of the account), `unavailable` (the account has cross-signing keys and no device of it gave this one the seeds in time: they may still come; `matrix reset_cross_signing` makes new ones, only on the user's word). `cross_signing_ready`: The account's cross-signing keys are here and this device is signed. `curve25519`: Its Curve25519 key. `device_id`: This device's id. `ed25519`: Its Ed25519 key. `master_key`: The master key, "" before cross-signing. `mxid`: The account's Matrix id.
 
-`MatrixChatState`: A Matrix chat's encryption (`matrix state`). `algorithm`: The room's algorithm, m.megolm.v1.aes-sha2; "" when not encrypted. `attention`: Devices waiting for the user: a changed key, a new device of a verified user. `can_encrypt`: Since 1.3.0-rc9 (megolm/0). For a chat between XMPP accounts that is not Megolm yet: `set_encrypted` would turn it on now. `direct`: A DM. `encrypted`: Whether the room has m.room.encryption. `gateway`: Since 1.3.0-rc9 (megolm/0). The chat is one through a Matrix gateway. `jid`: The chat. `members`: The members and their devices. `own_device`: This device's Matrix device id. `own_verified`: This device is cross-signed by the account's self-signing key. `reason`: Since 1.3.0-rc9 (megolm/0). Why `can_encrypt` is false, "" when it is true: `no_devices` (a member has no Megolm device), `anonymous_room`, `open_room`, `unknown_room` (the room has not said what it is), `no_members` (its member lists are not here yet), `no_user` (a JID with no user id). `room_id`: The Matrix room id, "" before the room exists (a DM not yet created).
+`MatrixChatState`: A Matrix chat's encryption (`matrix state`). `algorithm`: The room's algorithm, m.megolm.v1.aes-sha2; "" when not encrypted. `attention`: Devices waiting for the user: a changed key, a new device of a verified user. Since 1.3.0 every device not verified of a member the user verified (its master key, or any device of theirs): such a device gets no room key (`<KeyWithheld>`). `can_encrypt`: Since 1.3.0-rc9 (megolm/0). For a chat between XMPP accounts that is not Megolm yet: `set_encrypted` would turn it on now. `direct`: A DM. `encrypted`: Whether the room has m.room.encryption. `gateway`: Since 1.3.0-rc9 (megolm/0). The chat is one through a Matrix gateway. `jid`: The chat. `megolm_offer`: Since 1.3.0 (megolm/0). A Megolm message came in this chat between XMPP accounts while its OMEMO was on, and the chat is not Megolm: it was read, the chat stayed OMEMO (`<MegolmOffer>`). `set_encrypted` switches it. `members`: The members and their devices. `own_device`: This device's Matrix device id. `own_verified`: This device is cross-signed by the account's self-signing key. `reason`: Since 1.3.0-rc9 (megolm/0). Why `can_encrypt` is false, "" when it is true: `no_devices` (a member has no Megolm device), `anonymous_room`, `open_room`, `unknown_room` (the room has not said what it is), `no_members` (its member lists are not here yet), `no_user` (a JID with no user id). `room_id`: The Matrix room id, "" before the room exists (a DM not yet created).
 
 `MatrixSas`: An emoji verification (`matrix verify_user`; matrix \<Sas\> carries the same). `decimal`: The three numbers from stage `keys` on; empty before. `device`: Their device, "" until known (an in-room request). `emoji`: The seven emoji from stage `keys` on; empty before. `mxid`: The other user. `reason`: Why it was cancelled (the m.key.verification.cancel code), "" otherwise. `stage`: Where it stands. `txn`: The transaction id.
 
@@ -3263,6 +3264,8 @@ Events:
                             withheld?: string}
     matrix <DeviceTrust> {acc: jid, device: string, mxid: string, trust: MatrixTrust}
     matrix <KeyChanged> {acc: jid, device: string, mxid: string}
+    matrix <KeyWithheld> {acc: jid, devices: [string], jid: jid, mxid: string}
+    matrix <MegolmOffer> {acc: jid, jid: jid, sender: string}
     matrix <Members> {acc: jid, jid: jid}
     matrix <NewDevice> {acc: jid, device: string, mxid: string}
     matrix <OwnKeysReady> {acc: jid}
@@ -3275,8 +3278,10 @@ Events:
 - `<DecryptFailed>`: A Matrix message could not be read.
 - `<DeviceTrust>`: A device's trust changed: by the user's word, a finished verification, a cross-signing chain, a changed key, or the OMEMO device it is bound to.
 - `<KeyChanged>`: A device's Ed25519 key changed under its id: it is blocked until the user decides. Since 1.2.12 also with `device` "" when the master key of a user the user had verified changed: the user is no longer verified (nor any device of theirs that was so through it).
+- `<KeyWithheld>`: A send gave the room key to no device in `devices`: they are devices not verified of a user the user verified (the master key, or any device of theirs), and got m.room_key.withheld m.unverified. They read nothing from then on until the user verifies them (`trust`, `verify_user`), which gives them the key at the next send. Told once per device per outbound session.
+- `<MegolmOffer>`: A Megolm message came in a 1:1 chat or a XEP-0045 room between XMPP accounts whose OMEMO is on. It was read and shown; the chat stays OMEMO, since a received message never switches it (megolm-0 §5.1). The host may offer the switch, which `set_encrypted` makes. Told once per chat until it switches; `state`'s `megolm_offer` keeps it.
 - `<Members>`: A chat's members or their devices changed: ask `matrix members` again.
-- `<NewDevice>`: A device seen for the first time on a verified user.
+- `<NewDevice>`: A device seen for the first time on a verified user. Since 1.3.0 also on our own account, and on a user verified by a device of theirs alone; such a device gets no room key until verified (`<KeyWithheld>`).
 - `<OwnKeysReady>`: This device's Matrix keys are registered and cross-signed.
 - `<Sas>`: An emoji verification moved.
 - `<State>`: A Matrix chat's encryption changed.
@@ -7197,6 +7202,8 @@ PROFILE is `legacy` (OMEMO 0.3, the default wherever ?-profile? is optional) or 
                        free  STORE
   tacky::omemo::ratchet store hold_spent_prekeys STORE BOOL
                        -> {held N changed 0|1}  (since 1.3.0-beta6)
+  tacky::omemo::ratchet store spent_prekeys STORE  -> the held ids, oldest first
+  tacky::omemo::ratchet store wipe_spent_prekey STORE ID -> 1|0  (both since 1.3.0)
   tacky::omemo::ratchet store identity | bundle  STORE ?-profile PROFILE?
   tacky::omemo::ratchet store sign STORE BYTES ?-profile PROFILE?   -> SIG
   tacky::omemo::ratchet fingerprint KEY ?-profile PROFILE?          -> 64 hex digits
@@ -7236,7 +7243,7 @@ Errors raise with -errorcode {TACKY tacky::omemo \<code\> \<NAME\>}, the ABI's s
 
 Built with -DUSE_TCL_STUBS against the Tcl 9 stub library (ext/common.h, rule 1).
 
-Commands: `tacky::omemo::ratchet::fingerprint`, `tacky::omemo::ratchet::identity_convert`, `tacky::omemo::ratchet::payload::open`, `tacky::omemo::ratchet::payload::seal`, `tacky::omemo::ratchet::session::accept`, `tacky::omemo::ratchet::session::decrypt_key`, `tacky::omemo::ratchet::session::encrypt_key`, `tacky::omemo::ratchet::session::free`, `tacky::omemo::ratchet::session::from_bytes`, `tacky::omemo::ratchet::session::initiate`, `tacky::omemo::ratchet::session::lookahead`, `tacky::omemo::ratchet::session::prekey_identity`, `tacky::omemo::ratchet::session::prekey_lookahead`, `tacky::omemo::ratchet::session::profile`, `tacky::omemo::ratchet::session::remote_identity`, `tacky::omemo::ratchet::session::restart`, `tacky::omemo::ratchet::session::restart_pending`, `tacky::omemo::ratchet::session::to_bytes`, `tacky::omemo::ratchet::session::wants_heartbeat`, `tacky::omemo::ratchet::store::bundle`, `tacky::omemo::ratchet::store::forget_previous_signed_prekey`, `tacky::omemo::ratchet::store::free`, `tacky::omemo::ratchet::store::from_bytes`, `tacky::omemo::ratchet::store::hold_spent_prekeys`, `tacky::omemo::ratchet::store::identity`, `tacky::omemo::ratchet::store::new`, `tacky::omemo::ratchet::store::refill_prekeys`, `tacky::omemo::ratchet::store::rotate_signed_prekey`, `tacky::omemo::ratchet::store::sign`, `tacky::omemo::ratchet::store::to_bytes`, `tacky::omemo::ratchet::verify`
+Commands: `tacky::omemo::ratchet::fingerprint`, `tacky::omemo::ratchet::identity_convert`, `tacky::omemo::ratchet::payload::open`, `tacky::omemo::ratchet::payload::seal`, `tacky::omemo::ratchet::session::accept`, `tacky::omemo::ratchet::session::decrypt_key`, `tacky::omemo::ratchet::session::encrypt_key`, `tacky::omemo::ratchet::session::free`, `tacky::omemo::ratchet::session::from_bytes`, `tacky::omemo::ratchet::session::initiate`, `tacky::omemo::ratchet::session::lookahead`, `tacky::omemo::ratchet::session::prekey_identity`, `tacky::omemo::ratchet::session::prekey_lookahead`, `tacky::omemo::ratchet::session::profile`, `tacky::omemo::ratchet::session::remote_identity`, `tacky::omemo::ratchet::session::restart`, `tacky::omemo::ratchet::session::restart_pending`, `tacky::omemo::ratchet::session::to_bytes`, `tacky::omemo::ratchet::session::wants_heartbeat`, `tacky::omemo::ratchet::store::bundle`, `tacky::omemo::ratchet::store::forget_previous_signed_prekey`, `tacky::omemo::ratchet::store::free`, `tacky::omemo::ratchet::store::from_bytes`, `tacky::omemo::ratchet::store::hold_spent_prekeys`, `tacky::omemo::ratchet::store::identity`, `tacky::omemo::ratchet::store::new`, `tacky::omemo::ratchet::store::refill_prekeys`, `tacky::omemo::ratchet::store::rotate_signed_prekey`, `tacky::omemo::ratchet::store::sign`, `tacky::omemo::ratchet::store::spent_prekeys`, `tacky::omemo::ratchet::store::to_bytes`, `tacky::omemo::ratchet::store::wipe_spent_prekey`, `tacky::omemo::ratchet::verify`
 
 ## tacky::media::rtc (ext/media)
 

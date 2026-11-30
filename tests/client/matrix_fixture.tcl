@@ -47,6 +47,9 @@ proc ::mxg::reset {} {
     set ::mxg::Got {}
     set ::mxg::Events {}
     set ::mxg::Deaf {}
+    # Client -> the nodes of our own account whose read it gets answered
+    # remote-server-timeout (a read that failed, FR13 C2).
+    set ::mxg::FailRead [dict create]
     set ::mxg::Hold {}
     set ::mxg::Carbons 1
     set ::mxg::OwnMsgs {}
@@ -301,6 +304,10 @@ proc ::mxg::server {cl s} {
                 answer $cl $s result
             } else {
                 set node [xsearch $q items -get @node]
+                if {$node in [dict getdef $::mxg::FailRead $cl {}]} {
+                    answer $cl $s error [j error -type wait { j remote-server-timeout -ns urn:ietf:params:xml:ns:xmpp-stanzas }]
+                    return
+                }
                 if {$node eq $::mxg::NS} {
                     set items [::mxg::nodeItems $::mxg::ME]
                 } else {

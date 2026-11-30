@@ -9992,6 +9992,20 @@ tacky::type tacky_message {
         # "" (a store written before the refusal) carries the same keys.
         if {$opts(-plaintext)} {
             set raw [$messagestore rowByOwnId $chatJid $oid]
+            # Nor anything into a MUX channel: its service refuses a body
+            # without OMEMO (megolm-0 §5.2), and would have read it first
+            # (FR13 A1).
+            if {$raw ne "" && [$self IsMuxChannel $chatJid]} {
+                set why "a channel takes no message without encryption"
+                jlog warn "resend $chatJid oid=$oid: $why"
+                $messagestore setFailText $chatJid [dict get $raw timestamp] $why
+                $client emit message <Status> -jid $chatJid \
+                    -timestamp [dict get $raw timestamp] \
+                    -server_status [dict get $raw server_status] \
+                    -fail_reason [dict getdef $raw fail_reason ""] \
+                    -error $why
+                return
+            }
             if {$raw ne "" && [dict getdef [dict get $raw attach] form ""] eq "album"
                     && [RowCarriesAesgcm $raw]} {
                 jlog warn "resend $chatJid oid=$oid: an encrypted album is not sent without encryption"
@@ -15654,12 +15668,28 @@ tacky::type tacky_message {
         # chat's rows is one even should its module not know it (any more),
         # so its writes still go there and are refused (RefuseOutside,
         # NotReady), never the ordinary path's cleartext. A room's chat is
-        # none.
-        if {[string first / $chatJid] < 0 || [string match {*\?join} $chatJid]} { return "" }
+        # none. So is a bare JID of mtproto/1's chat shape (<peer>+e2e-<n>@D)
+        # that holds its rows: a chat ended, its transport's subscription
+        # gone or its domain's feature not said, is still no chat to write
+        # to in clear (FR13 C4).
+        if {[string match {*\?join} $chatJid]} { return "" }
+        if {[string first / $chatJid] < 0} {
+            if {[regexp {^[^@/]+\+e2e--?[0-9]{1,11}@[^@/]+$} $chatJid]
+                    && [$messagestore hasEncryption $chatJid mtproto]} { return mtproto }
+            return ""
+        }
         foreach enc {otr mtproto} {
             if {[$messagestore hasEncryption $chatJid $enc]} { return $enc }
         }
         return ""
+    }
+
+    # A MUX channel's own chat, its lobby not (the lobby takes plain text).
+    method IsMuxChannel {chatJid} {
+        if {![$client has mux] || [string first / $chatJid] >= 0} { return 0 }
+        if {[catch {jid norm [jid bare [regsub {\?join$} $chatJid ""]]} b]} { return 0 }
+        if {[catch {$client mux ChannelOf $b} c] || $c eq ""} { return 0 }
+        expr {[dict get $c room] ne $b}
     }
 
     method SecretChat {chatJid} {

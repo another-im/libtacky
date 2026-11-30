@@ -46,7 +46,9 @@
 # Events: matrix <State> -jid -encrypted -attention, <Sas> -txn -mxid
 # -device -stage -emoji -decimal -reason, <Members> -jid, <KeyChanged>
 # -mxid -device, <DecryptFailed> -jid -reason -code ?-withheld? -text, <NewDevice> -mxid
-# -device, <OwnKeysReady>, <CrossSigning> -state.
+# -device, <OwnKeysReady>, <CrossSigning> -state, <MegolmOffer> -jid -sender
+# (a Megolm message in a chat whose OMEMO is on, since 1.3.0), <KeyWithheld>
+# -jid -mxid -devices (unverified devices of a verified user, since 1.3.0).
 #
 # Internal (client.tcl's message chain, muc.tcl, message.tcl, messagestore,
 # chatlist.tcl, backup.tcl):
@@ -124,7 +126,10 @@
 #      roster's transports name whose disco#info says so); an event naming
 #      neither is one between XMPP accounts (megolm-0 10.1).
 #   4. Room keys go to every device of every member, ours included, except
-#      blocked ones (withheld m.blacklisted); a forwarded key is taken only
+#      blocked ones (withheld m.blacklisted) and, once the user verified a
+#      member (a master key, or any device of theirs), that member's
+#      devices not verified (withheld m.unverified, told <KeyWithheld>),
+#      as OMEMO trusts nobody blind after a verification; a forwarded key is taken only
 #      from an own verified device, and a key request is answered only to one.
 #   5. A to-device message is taken (stored in the inbox) before it is
 #      processed; a digest of its sender, type, txn, device and body
@@ -152,11 +157,16 @@ namespace eval ::tacky::xmpp::client::matrix {
     # seeds from another device of the account before it says they are
     # not to be had (own_keys cross_signing `unavailable`).
     variable XSIGN_WAIT_MS 30000
+    # A read of our own node that failed is asked again this much later
+    # (OnOwnQueried); nothing is bootstrapped meanwhile.
+    variable OWN_RETRY_MS 30000
     # How many to-device marks are kept against a second copy (a carbon,
     # the archive's).
     variable TDSEEN_MAX 4096
-    # Live claims answered with a fresh key, a minute per asking account.
+    # Live claims answered with a fresh key, a minute per asking account,
+    # and a minute in all (each is a store commit; askers are free to make).
     variable CLAIM_PER_MIN 10
+    variable CLAIM_ALL_PER_MIN 60
     variable MODULE matrix
     variable NS_EME urn:xmpp:eme:0
     variable NS_DISCO_INFO http://jabber.org/protocol/disco#info
@@ -286,6 +296,7 @@ tacky::type tacky_matrix {
     variable ClaimWait {}
     variable NoClaim {}
     variable ClaimsBy {}
+    variable ClaimsAll {}
     # 1 once GatewayKnown ran this session.
     variable GwSettled 0
     variable PoolLeft 0
@@ -1192,9 +1203,26 @@ tacky::type tacky_matrix {
         $self Query [list $me] [mymethod OnOwnQueried]
     }
 
+    # Our own node read (or not). A read that failed (a timeout, an error
+    # other than item-not-found) is not "no cross-signing item": taken for
+    # one, a device without our seeds would make new ones and replace the
+    # account's keys for every contact (FR13 C2). It is asked again
+    # OWN_RETRY_MS later, and nothing is made meanwhile.
     method OnOwnQueried {ok} {
+        if {!$ok} {
+            set OwnQueried 0
+            jlog inform "matrix: our own keys were not read; asked again in\
+                [expr {$::tacky::xmpp::client::matrix::OWN_RETRY_MS / 1000}] s"
+            lappend Afters [tacky::clock after $::tacky::xmpp::client::matrix::OWN_RETRY_MS \
+                [mymethod RetryOwn]]
+            return
+        }
         set OwnQueried 2
         $self MaybeBootstrap
+    }
+
+    method RetryOwn {} {
+        if {$Live && !$OwnQueried} { $self QueryOwn }
     }
 
     # Ask the gateway for USERS' keys (pages of QUERY_PAGE); CMD hears 1|0.
@@ -1304,6 +1332,13 @@ tacky::type tacky_matrix {
         lappend ops [$self PutOp user/$mxid $user]
         set seen {}
         set trustTold {}
+        # A user verified by a device of theirs alone (a SAS without the
+        # master key, a bound OMEMO device): as the rows stand before this.
+        set byDevice 0
+        foreach {dev d} [$self DevicesOf $mxid] {
+            if {[dict get $d trust] eq "verified" && [dict get $d verified_by] ne "master"
+                    && !($mxid eq [$self OwnMxid] && $dev eq [$self OwnDevice])} { set byDevice 1 }
+        }
         foreach dev [::tacky::xmpp::matrix::jkeys $dks] {
             set dk [::tacky::xmpp::matrix::jget $dks $dev]
             if {[catch {::tacky::xmpp::matrix::check_device_keys $dk $mxid $dev} keys]} {
@@ -1328,7 +1363,10 @@ tacky::type tacky_matrix {
                 dict set d trust blocked
                 dict set d verified_by ""
                 $client emit matrix <KeyChanged> -mxid $mxid -device $dev
-            } elseif {$old eq "" && [dict getdef $user verified 0] && !$ssk && $mxid ne [$self OwnMxid]} {
+            } elseif {$old eq "" && !$ssk && ([dict getdef $user verified 0] || $byDevice)
+                    && !($mxid eq [$self OwnMxid] && $dev eq [$self OwnDevice])} {
+                # Our own account's too: a device added to it reads nothing
+                # until verified (PlanSession), and the user is asked.
                 $client emit matrix <NewDevice> -mxid $mxid -device $dev
             }
             # A device that chains to a verified master key is verified.
@@ -3515,17 +3553,36 @@ tacky::type tacky_matrix {
         set shared [dict getdef $o shared {}]
         set targets {}
         set blocked {}
+        set unverified {}
+        set held [dict create]
         foreach m $members {
             set any 0
+            # Once the user verified this member, their devices not verified
+            # get no key (OMEMO's rule, omemo Usable): a new device the
+            # member's server adds reads nothing until the user decides.
+            set strict [$self UserVerified $m]
             foreach {dev d} [$self DevicesOf $m] {
                 if {$m eq $me && $dev eq [$self OwnDevice]} continue
                 set any 1
-                if {[dict exists $shared $m/$dev]} continue
+                set was [dict getdef $shared $m/$dev ""]
+                if {$was ni {"" unverified}} continue
                 if {[dict get $d trust] eq "blocked"} {
                     lappend blocked $m $dev
-                } else {
-                    lappend targets $m $dev
+                    continue
                 }
+                if {$strict && [dict get $d trust] ne "verified"} {
+                    # Its bound OMEMO device may verify it (megolm-0 §8.3).
+                    $self BindingOf $m $dev
+                    set d [$self Get device/$m/$dev]
+                }
+                if {$strict && [dict getdef $d trust ""] ne "verified"} {
+                    if {$was eq ""} {
+                        lappend unverified $m $dev
+                        dict lappend held $m $dev
+                    }
+                    continue
+                }
+                lappend targets $m $dev
             }
             if {!$any && $m ne $me} { jlog inform "matrix: $m has no device keys; skipped in $room" }
         }
@@ -3538,8 +3595,17 @@ tacky::type tacky_matrix {
             $self ToDevice m.room_key.withheld [lmap {m d} $blocked { list $m $d $w }]
             foreach {m d} $blocked { dict set shared $m/$d withheld }
         }
+        if {[llength $unverified]} {
+            set w [::tacky::xmpp::matrix::withheld $room [dict get $o sid] [dict get $id curve25519] m.unverified]
+            $self ToDevice m.room_key.withheld [lmap {m d} $unverified { list $m $d $w }]
+            foreach {m d} $unverified { dict set shared $m/$d unverified }
+        }
         dict set o shared $shared
         $self Put megolm_out/$room $o
+        dict for {m devs} $held {
+            jlog inform "matrix: the room key of $room withheld from [llength $devs] unverified device(s) of $m"
+            $client emit matrix <KeyWithheld> -jid [Bare $chat] -mxid $m -devices $devs
+        }
         if {![llength $targets]} {
             $self PlanEncrypt $chat $job $room {}
             return
@@ -4051,9 +4117,8 @@ tacky::type tacky_matrix {
                     }
                 }
                 set node [$self OpenMegolm $stanza $f $chat $room $ctx]
-                if {$native && $node ne "" && [dict getdef $node matrix_unreadable ""] eq ""
-                        && ![$self IsMegolm $chat]} {
-                    $self TakeNative $chat 1
+                if {$native && $node ne "" && [dict getdef $node matrix_unreadable ""] eq ""} {
+                    $self NativeOpened $chat $room $f
                 }
                 return $node
             }
@@ -4589,7 +4654,7 @@ tacky::type tacky_matrix {
             $self PlaceholderText $chat $evid "This message came under another id than its own."
             return
         }
-        if {[dict getdef $f native 0] && ![$self IsMegolm $chat]} { $self TakeNative $chat 1 }
+        if {[dict getdef $f native 0]} { $self NativeOpened $chat $room $f }
         $self NoteSeen $k [dict get $r index] [dict get $f id]
         set rowTs [dict get $row timestamp]
         set node [$self Plaintext $stanza $f $chat $room [dict get $r plain] [$self FpOf $rec] inplace]
@@ -5246,16 +5311,35 @@ tacky::type tacky_matrix {
         return unverified
     }
 
-    # Devices waiting for the user: a changed key, a new device of a
-    # verified user.
+    # Devices waiting for the user: a changed key, and a device not
+    # verified of a user the user verified (it gets no room key, PlanSession).
     method Attention {room} {
         set n 0
+        set me [$self OwnMxid]
         foreach m [Members [$self Get room/$room]] {
+            set strict [$self UserVerified $m]
             foreach {dev d} [$self DevicesOf $m] {
+                if {$m eq $me && $dev eq [$self OwnDevice]} continue
                 if {[dict get $d trust] eq "blocked" && [dict get $d verified_by] eq ""} { incr n }
+                if {$strict && [dict get $d trust] eq "unverified"} { incr n }
             }
         }
         return $n
+    }
+
+    # 1 when the user verified MXID: its master key, or any device of it (a
+    # SAS, a chain, a bound OMEMO device, by hand). Our own user by another
+    # device of ours verified alone: holding our own seeds is no decision of
+    # the user's, as OMEMO's own devices stay trusted blind until the user
+    # verifies one of them (omemo Usable).
+    method UserVerified {mxid} {
+        set me [$self OwnMxid]
+        if {$mxid ne $me && [dict getdef [$self Get user/$mxid] verified 0]} { return 1 }
+        foreach {dev d} [$self DevicesOf $mxid] {
+            if {$mxid eq $me && $dev eq [$self OwnDevice]} continue
+            if {[dict get $d trust] eq "verified"} { return 1 }
+        }
+        return 0
     }
 
     method EmitState {jid} {
@@ -5965,9 +6049,11 @@ tacky::type tacky_matrix {
 
     # An iq of megolm/0 to this device: a live claim (megolm-0 §4.2). One
     # fresh one-time key per <key/> naming this device, at most
-    # CLAIM_PER_MIN a minute per asking account, the fallback key over that
-    # or while keys of ours wait to be published; <missing/> for any other
-    # device.
+    # CLAIM_PER_MIN a minute per asking account and CLAIM_ALL_PER_MIN in
+    # all, the fallback key over that or while keys of ours wait to be
+    # published; <missing/> for any other device. The askers' table drops
+    # those with nothing in the last minute when it grows past 256 (a reset
+    # of it, until FR13 C7, gave 257 fresh askers a new allowance each).
     method OnNativeIq {stanza} {
         if {![$self Enabled] || $Acc eq "" || [$self OwnDevice] eq ""} { Fail service-unavailable }
         set claim [xsearch $stanza claim -ns $::tacky::xmpp::client::matrix::NSM -get node]
@@ -5975,6 +6061,7 @@ tacky::type tacky_matrix {
         if {[catch {jid norm [jid bare [xsearch $stanza -get @from]]} asker]} { Fail bad-request }
         set now [tacky::clock milliseconds]
         set recent [lmap t [dict getdef $ClaimsBy $asker {}] { if {$now - $t >= 60000} continue; set t }]
+        set ClaimsAll [lmap t $ClaimsAll { if {$now - $t >= 60000} continue; set t }]
         set own [$self OwnDevice]
         set me [$self OwnMxid]
         set ns $::tacky::xmpp::client::matrix::NSM
@@ -5989,6 +6076,7 @@ tacky::type tacky_matrix {
             }
             set fresh ""
             if {!$Uploading && [llength $recent] < $::tacky::xmpp::client::matrix::CLAIM_PER_MIN
+                    && [llength $ClaimsAll] < $::tacky::xmpp::client::matrix::CLAIM_ALL_PER_MIN
                     && ![llength [::tacky::olm account one_time_keys $Acc]]} {
                 ::tacky::olm account generate_one_time_keys $Acc 1
                 set otks [::tacky::xmpp::matrix::one_time_keys_json $Acc $me $own]
@@ -6000,6 +6088,7 @@ tacky::type tacky_matrix {
                 ::tacky::olm account mark_published $Acc
                 $store commit [list [$self AccountOp]]
                 lappend recent $now
+                lappend ClaimsAll $now
             }
             if {$fresh ne ""} {
                 lappend kids [j key -device $own -id [lindex $fresh 0] -fallback 0 -body [lindex $fresh 1]]
@@ -6011,7 +6100,11 @@ tacky::type tacky_matrix {
                 -body [::tacky::xmpp::matrix::jtext [::tacky::xmpp::matrix::jget $fb $id]]]
         }
         dict set ClaimsBy $asker $recent
-        if {[dict size $ClaimsBy] > 256} { set ClaimsBy [dict create $asker $recent] }
+        if {[dict size $ClaimsBy] > 256} {
+            set ClaimsBy [dict filter $ClaimsBy script {k v} {
+                expr {[llength $v] && $now - [lindex $v end] < 60000}
+            }]
+        }
         $client iq respond -for $stanza -payload [j claim -ns $ns { foreach kid $kids { j #as-is $kid } }]
     }
 
@@ -6129,6 +6222,44 @@ tacky::type tacky_matrix {
             }
         }
         return $id
+    }
+
+    # A Megolm event F opened in CHAT, a chat between XMPP accounts (ROOM
+    # its room id): the chat turns Megolm, unless it is already, or OMEMO is
+    # on there (megolm-0 §5.1). A received event never takes a chat out of
+    # OMEMO: anyone who can send as a member (the member's server, whoever
+    # holds the password) could otherwise end a verified OMEMO chat with no
+    # word from the user. The event was read all the same; the chat's row
+    # notes the offer (`offer`, MatrixChatState.megolm_offer) and the host
+    # hears <MegolmOffer> once, for the user to switch (set_encrypted). A MUX
+    # channel's mode is its item's (§5.2), never an event's.
+    method NativeOpened {chat room f} {
+        if {[$self IsMegolm $chat]} return
+        set b [Bare $chat]
+        if {[$client has mux] && ![catch {$client mux ChannelOf $b} ch] && $ch ne ""} {
+            if {![catch {$client mux IsMegolmChannel $b} is] && $is} { $self TakeNative $chat 1 }
+            return
+        }
+        if {![$self OmemoOn $chat]} {
+            $self TakeNative $chat 1
+            return
+        }
+        if {$room eq ""} { set room [dict getdef $JidRoom $b ""] }
+        set r [expr {$room eq "" ? "" : [$self Get room/$room]}]
+        if {$r eq "" || [dict getdef $r offer 0]} return
+        dict set r offer 1
+        $self Put room/$room $r
+        set sender [dict getdef $f sender ""]
+        set sj [expr {$sender eq "" ? "" : [$self JidOf $sender]}]
+        jlog inform "matrix: a Megolm event in $b, whose OMEMO is on; the chat stays OMEMO"
+        $client emit matrix <MegolmOffer> -jid $b -sender $sj
+    }
+
+    # 1 when a send to CHAT would go OMEMO (the user's switch, or the
+    # default that follows the peer).
+    method OmemoOn {chat} {
+        if {![$client has omemo]} { return 0 }
+        expr {![catch {$client omemo IsEnabled $chat} on] && $on}
     }
 
     # One chat, one mode (megolm-0 §5.1): the chat's OMEMO switch goes off
@@ -6269,13 +6400,19 @@ tacky::type tacky_matrix {
             if {[catch {jid norm [jid bare $from]} fb]} { return "" }
             return [$self MxidOfJid $fb]
         }
+        # The room's own word first: the occupant list, which the room's
+        # presence set (the occupant id's real JID, the room's stamp that
+        # outlives a nick, then the nick's). The stanza's <x muc#user><item
+        # jid/> only after them (an archived message whose author left): it
+        # is what the sender wrote unless the room strips it, and taken
+        # first it let a member show another member's genuine event under
+        # its own nick (FR13 C6).
         set room [Bare $chat]
-        set real [xsearch $stanza x -ns http://jabber.org/protocol/muc#user item -get @jid]
+        set real ""
+        set occ [xsearch $stanza occupant-id -ns urn:xmpp:occupant-id:0 -get @id]
+        if {$occ ne ""} { catch {set real [$client muc OccupantJid $room $occ]} }
         if {$real eq ""} { catch {set real [$client muc RealJid $room [jid resource $from]]} }
-        if {$real eq ""} {
-            set occ [xsearch $stanza occupant-id -ns urn:xmpp:occupant-id:0 -get @id]
-            if {$occ ne ""} { catch {set real [$client muc OccupantJid $room $occ]} }
-        }
+        if {$real eq ""} { set real [xsearch $stanza x -ns http://jabber.org/protocol/muc#user item -get @jid] }
         if {$real eq "" || [catch {jid norm [jid bare $real]} rb]} { return "" }
         $self MxidOfJid $rb
     }
@@ -6547,7 +6684,8 @@ tacky::type tacky_matrix {
             members $members own_device [$self OwnDevice] \
             own_verified [expr {$own ne "" && [dict get $own signed_by_ssk]}] \
             attention [expr {$room eq "" || ![$self Has room/$room] ? 0 : [$self Attention $room]}] \
-            gateway $gw can_encrypt [expr {!$gw && $reason eq ""}] reason $reason
+            gateway $gw can_encrypt [expr {!$gw && $reason eq ""}] reason $reason \
+            megolm_offer [expr {!$gw && $r ne "" && [dict getdef $r offer 0] && ![dict getdef $r encrypted 0]}]
     }
 
     method OnStateQueried {jid ok} { $client emit matrix <Members> -jid $jid }

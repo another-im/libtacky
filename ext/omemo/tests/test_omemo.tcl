@@ -39,7 +39,7 @@ namespace import ::tacky::omemo::ratchet::*
 puts "-- package and command surface"
 check "package version" {[package present tacky::omemo] eq "0.2"}
 check "tacky::omemo::ratchet is an ensemble of six" {[namespace ensemble exists ::tacky::omemo::ratchet] && [lsort [namespace eval ::tacky::omemo::ratchet {namespace export}]] eq {fingerprint identity_convert payload session store verify}}
-check "store has eleven subcommands" {[lsort [info commands ::tacky::omemo::ratchet::store::*]] eq [lsort [lmap c {bundle forget_previous_signed_prekey free from_bytes hold_spent_prekeys identity new refill_prekeys rotate_signed_prekey sign to_bytes} {string cat ::tacky::omemo::ratchet::store:: $c}]]}
+check "store has thirteen subcommands" {[lsort [info commands ::tacky::omemo::ratchet::store::*]] eq [lsort [lmap c {bundle forget_previous_signed_prekey free from_bytes hold_spent_prekeys identity new refill_prekeys rotate_signed_prekey sign spent_prekeys to_bytes wipe_spent_prekey} {string cat ::tacky::omemo::ratchet::store:: $c}]]}
 check "session has fifteen" {[lsort [info commands ::tacky::omemo::ratchet::session::*]] eq [lsort [lmap c {accept decrypt_key encrypt_key free from_bytes initiate lookahead prekey_identity prekey_lookahead profile remote_identity restart restart_pending to_bytes wants_heartbeat} {string cat ::tacky::omemo::ratchet::session:: $c}]]}
 check "payload has two" {[lsort [info commands ::tacky::omemo::ratchet::payload::*]] eq {::tacky::omemo::ratchet::payload::open ::tacky::omemo::ratchet::payload::seal}}
 check "the long names work" {[string length [::tacky::omemo::ratchet::fingerprint [string repeat \x09 32]]] == 64}
@@ -49,6 +49,7 @@ set arities {
     {store bundle} {store refill_prekeys} {store rotate_signed_prekey} {store sign x}
     {store forget_previous_signed_prekey} {session prekey_identity}
     {store hold_spent_prekeys x} {store hold_spent_prekeys x 1 2}
+    {store spent_prekeys} {store spent_prekeys x y} {store wipe_spent_prekey x} {store wipe_spent_prekey x 1 2}
     {fingerprint} {verify a b}
     {session initiate x} {session accept x} {session encrypt_key a b} {session decrypt_key a b c}
     {session wants_heartbeat} {session remote_identity} {session to_bytes}
@@ -68,6 +69,7 @@ foreach call {
     {store to_bytes nope} {store free nope} {store identity nope} {store bundle nope}
     {store refill_prekeys nope} {store rotate_signed_prekey nope} {store sign nope x}
     {store forget_previous_signed_prekey nope} {store hold_spent_prekeys nope 1}
+    {store spent_prekeys nope} {store wipe_spent_prekey nope 1}
     {session accept nope x} {session wants_heartbeat nope} {session remote_identity nope}
     {session to_bytes nope} {session free nope}
 } { lappend names [errname [list tacky::omemo::ratchet {*}$call]] }
@@ -206,6 +208,10 @@ check "the same key exchange again is STATE" {[errname {session accept $carol $f
 set kept [store to_bytes $carol]
 set back [store from_bytes $kept]
 check "the held pre-key is in the store's bytes" {[store to_bytes $back] eq $kept}
+check "spent_prekeys: the id held" {[store spent_prekeys $carol] eq [list [dict get $one used_prekey]]}
+check "wipe_spent_prekey of an id not held: 0, nothing changed" {[store wipe_spent_prekey $back 4242] == 0 && [store to_bytes $back] eq $kept}
+check "wipe_spent_prekey refuses an id out of range" {[errname {store wipe_spent_prekey $back -1}] eq "TCL"}
+check "wipe_spent_prekey of the one held: 1, none held, a second sender PREKEY" {[store wipe_spent_prekey $back [dict get $one used_prekey]] == 1 && [store spent_prekeys $back] eq {} && [errname {session accept $back $other}] eq "PREKEY"}
 check "hold_spent_prekeys 0: {held 0 changed 1}, the held one wiped" {[store hold_spent_prekeys $carol 0] eq {held 0 changed 1} && [store to_bytes $carol] ne $kept}
 check "and the second sender's is PREKEY from then on" {[errname {session accept $carol $other}] eq "PREKEY"}
 foreach h [list [dict get $one session] [dict get $two session]] { session free $h }

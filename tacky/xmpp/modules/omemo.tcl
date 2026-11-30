@@ -436,10 +436,13 @@ namespace eval ::xmpp::client::omemo {
     # lists before they fail (PlanRoom ChannelWait).
     variable CHANNEL_WAIT_MS 30000
     # XEP-0384 §6 outside the account's catch-up walk: a one-time pre-key a
-    # key exchange used is held this long after the last key exchange read
-    # (SpentGrace), so a second sender that drew the same one from the same
-    # bundle (1 in 100 a pair; two members writing their first words into a
-    # room at once) still opens; then the held ones are wiped.
+    # key exchange used is held this long after that exchange (SpentGrace),
+    # so a second sender that drew the same one from the same bundle (1 in
+    # 100 a pair; two members writing their first words into a room at
+    # once) still opens; then it is wiped. Each spent pre-key has its own
+    # deadline: a later exchange, a forged one included, holds no earlier
+    # one longer (until FR13 C5 every exchange read restarted one timer
+    # for them all, so the hold had no bound).
     variable SPENT_GRACE_MS 300000
     # Minimum interval between heals of one peer device, kept across
     # reconnects (HealAt), so two confused clients cannot re-key in a loop;
@@ -1302,8 +1305,12 @@ tacky::type tacky_omemo {
     variable mamHadOmemo 0
     variable AccountWalk 0
     # The timer that wipes the pre-keys held after a key exchange read
-    # outside the account walk (SpentGrace), "" when none is armed.
+    # outside the account walk (SpentGrace), "" when none is armed; each
+    # held pre-key's deadline (id -> ms), and the `after idle` that notes
+    # the deadline of the one an exchange just spent (NoteSpent).
     variable SpentGraceToken ""
+    variable SpentDue {}
+    variable SpentNoteToken ""
     variable PostponedRepublish 0
     variable PostponedHeals
     variable PostponedBeats
@@ -1561,6 +1568,7 @@ tacky::type tacky_omemo {
         tacky::clock after cancel $RepublishToken
         tacky::clock after cancel $SpkForgetToken
         if {$SpentGraceToken ne ""} { tacky::clock after cancel $SpentGraceToken }
+        if {$SpentNoteToken ne ""} { tacky::clock after cancel $SpentNoteToken }
         tacky::clock after cancel $NewDeviceRetry
         tacky::clock after cancel $DecisionRetryToken
         tacky::clock after cancel $DecisionCompactToken
@@ -2172,15 +2180,16 @@ tacky::type tacky_omemo {
     method OnCatchupDone {args} {
         if {[dict getdef $args -jid ""] ne "" || !$AccountWalk} return
         set AccountWalk 0
-        # A live key exchange's grace runs on: its timer wipes them.
-        if {$SpentGraceToken eq ""} { $self HoldSpentPrekeys 0 }
+        # The walk's held pre-keys go; one a live key exchange spent before
+        # keeps its own deadline (SpentGrace).
+        $self ExpireSpent
         $self FlushPostponed
     }
 
     # A key exchange is about to be read outside the account walk (live, or
     # a room's archive): the pre-key it spends is held (XEP-0384 §6, as in
-    # the walk) for SPENT_GRACE_MS after the last such exchange, when the
-    # held ones are wiped. Two members' first messages into a room drew
+    # the walk) for SPENT_GRACE_MS from then, its own deadline, and then
+    # wiped (ExpireSpent). Two members' first messages into a room drew
     # one of a third member's pre-keys from the same bundle: the second
     # read PREKEY, unreadable, until 1.3.0-rc9. A held pre-key opens only
     # for a new base key (the store notes each one: a replay is STATE), and
@@ -2188,8 +2197,29 @@ tacky::type tacky_omemo {
     method SpentGrace {} {
         if {$Keys eq "" || $AccountWalk} return
         $self HoldSpentPrekeys 1
+        if {$SpentNoteToken eq ""} {
+            set SpentNoteToken [tacky::clock after idle [mymethod NoteSpent]]
+        }
+    }
+
+    # The pre-keys held that have no deadline yet (the one an exchange just
+    # spent; one held from before a restart) get theirs; none moves.
+    method NoteSpent {} {
+        set SpentNoteToken ""
+        if {$Keys eq "" || [catch {tacky::omemo::ratchet store spent_prekeys $Keys} ids]} return
+        set due [expr {[tacky::clock milliseconds] + $::xmpp::client::omemo::SPENT_GRACE_MS}]
+        set keep [dict create]
+        foreach id $ids { dict set keep $id [dict getdef $SpentDue $id $due] }
+        set SpentDue $keep
+        $self ArmSpentExpiry
+    }
+
+    method ArmSpentExpiry {} {
         if {$SpentGraceToken ne ""} { tacky::clock after cancel $SpentGraceToken }
-        set SpentGraceToken [tacky::clock after $::xmpp::client::omemo::SPENT_GRACE_MS \
+        set SpentGraceToken ""
+        if {![dict size $SpentDue]} return
+        set next [tcl::mathfunc::min {*}[dict values $SpentDue]]
+        set SpentGraceToken [tacky::clock after [expr {max(0, $next - [tacky::clock milliseconds])}] \
             [mymethod SpentGraceOver]]
     }
 
@@ -2197,7 +2227,35 @@ tacky::type tacky_omemo {
         set SpentGraceToken ""
         # The walk's settle wipes them (OnCatchupDone).
         if {$AccountWalk} return
-        $self HoldSpentPrekeys 0
+        $self ExpireSpent
+    }
+
+    # Every held pre-key whose deadline passed, or that has none (held for
+    # a walk now settled), wiped; the hold ends with the last of them.
+    method ExpireSpent {} {
+        if {$Keys eq ""} return
+        if {[catch {tacky::omemo::ratchet store spent_prekeys $Keys} ids]} {
+            set SpentDue {}
+            $self HoldSpentPrekeys 0
+            return
+        }
+        set now [tacky::clock milliseconds]
+        set keep [dict create]
+        set changed 0
+        foreach id $ids {
+            set due [dict getdef $SpentDue $id ""]
+            if {$due ne "" && $due > $now} {
+                dict set keep $id $due
+                continue
+            }
+            if {![catch {tacky::omemo::ratchet store wipe_spent_prekey $Keys $id} w] && $w} { set changed 1 }
+        }
+        set SpentDue $keep
+        if {![dict size $keep]} {
+            $self HoldSpentPrekeys 0
+        }
+        if {$changed} { $self Save ratchet }
+        $self ArmSpentExpiry
     }
 
     method OnMamQueryEnd {args} {

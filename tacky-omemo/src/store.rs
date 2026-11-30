@@ -245,6 +245,20 @@ impl Store {
         self.spent.len()
     }
 
+    /// The ids of the spent one-time pre-keys held, oldest first: for a
+    /// host that gives each its own deadline.
+    pub fn spent_prekey_ids(&self) -> Vec<u32> {
+        self.spent.iter().map(|prekey| prekey.id).collect()
+    }
+
+    /// Wipe the held spent pre-key `id` (its own hold ran out), the others
+    /// held as they are. Whether there was one (persist the store).
+    pub fn wipe_spent_prekey(&mut self, id: u32) -> bool {
+        let before = self.spent.len();
+        self.spent.retain(|prekey| prekey.id != id);
+        self.spent.len() != before
+    }
+
     /// The signed pre-key `id`: the current one or the previous.
     pub fn signed_prekey(&self, id: u32) -> Option<&KeyPair> {
         std::iter::once(&self.signed).chain(&self.previous).find(|signed| signed.id == id).map(|signed| &signed.pair)

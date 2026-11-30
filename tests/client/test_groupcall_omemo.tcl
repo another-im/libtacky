@@ -1021,7 +1021,7 @@ test groupcall-omemo-unsealed-leg-asks-and-allow-clear-mid-call-dials-again {the
         }]
         set first [list [dict get [::test::gcomemo::row romeo] leg] [c.groupcall AllowsClear $::test::gcomemo::ROOM]]
         set inits0 [::test::gcomemo::initiatesTo $::test::gcomemo::RFULL]
-        c.groupcall join -jid $::test::gcomemo::ROOM -allow_clear 1
+        c.groupcall join -jid $::test::gcomemo::ROOM -allow_clear 1 -in_call 1
         ::test::gcomemo::settle
         set sids [lmap e $::_emitted {
             if {[lrange $e 0 1] ne {groupcall <PeerJoined>}} continue
@@ -1039,6 +1039,21 @@ test groupcall-omemo-unsealed-leg-asks-and-allow-clear-mid-call-dials-again {the
         list $asks $first [expr {$sid2 ne $sid}] $init [dict get $r leg] [dict get $r encryption] \
             [dict get [lindex [c.groupcall get -jid $::test::gcomemo::ROOM] 0] unencrypted]
     } -result {romeo {failed 0} 1 1 connecting clear 1}
+
+test groupcall-omemo-a-mid-call-yes-after-the-call-ended-joins-nothing {since 1.3.0 (FR13 A6): join -allow_clear 1 -in_call 1 once we left the call (the yes raced its end) is refused {TACKY GROUPCALL NOT_IN_CALL}: no presence to the room, no permission kept, not in the call} \
+    {*}$::test::gcomemo::env -body {
+        ::test::gcomemo::up
+        ::test::gcomemo::room [::test::gcomemo::presence romeo -jid $::test::gcomemo::RFULL]
+        ::test::gcomemo::join
+        c.groupcall leave -jid $::test::gcomemo::ROOM
+        ::test::gcomemo::settle
+        c conn clear
+        set r [catch {c.groupcall join -jid $::test::gcomemo::ROOM -allow_clear 1 -in_call 1} err opts]
+        ::test::gcomemo::settle
+        set out [lmap st [c conn get_written] { if {[dict get $st tag] ne "presence"} continue; xsearch $st -get @to }]
+        list $r [lrange [dict get $opts -errorcode] 0 2] $out [c.groupcall AllowsClear $::test::gcomemo::ROOM] \
+            [c.groupcall in_call -jid $::test::gcomemo::ROOM]
+    } -result {1 {TACKY GROUPCALL NOT_IN_CALL} {} 0 0}
 
 test groupcall-omemo-no-omemo-contact-asked-first {a contact who shows no OMEMO device at all: start, invite and join from their chat are refused ({TACKY GROUPCALL ENCRYPTED}, words a host can ask with) until -allow_clear 1, since every leg with them would be unencrypted} \
     {*}$::test::gcomemo::env -body {

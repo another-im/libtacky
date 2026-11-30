@@ -178,7 +178,8 @@ In short:
   archive's catch-up, as XEP-0384 §6 recommends: two senders that fetched
   the same bundle may have picked the same pre-key. A held one opens one
   key exchange per base key, at most 100 are held, and they are wiped when
-  the host stops holding.
+  the host stops holding, or one by one (`spent_prekey_ids`,
+  `wipe_spent_prekey`) for a host that gives each its own deadline.
 - Our heartbeat wraps empty key material. picomemo's wraps 32 zero bytes.
   Either is accepted; what marks a heartbeat is the missing `<payload>`.
 

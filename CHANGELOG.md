@@ -94,10 +94,71 @@ Host-visible
   unpublished before (LiveKit reuses it) is the member's screen; before,
   on the webrtc backend, its picture stayed their camera's stream and the
   watch never said it (a MatrixRTC call and a voice channel alike).
+- Megolm trust works like OMEMO's (the owner's ruling of 2026-11-30,
+  FR13 C1 and C3). A Megolm message received in a 1:1 chat or a
+  XEP-0045 room whose OMEMO is on no longer switches the chat to Megolm:
+  it is read and shown, the chat stays OMEMO, and the host is told once
+  (`matrix <MegolmOffer>` jid, sender; `matrix state`'s `megolm_offer`)
+  to offer the switch, which `matrix set_encrypted` makes. Before, the
+  contact's server, or anyone holding the contact's password, could take
+  a verified OMEMO chat (or a room, for every member) out of OMEMO. A chat
+  without OMEMO still turns Megolm at the first message, and a MUX
+  channel's mode is still its item's. Once the user verified a member
+  (the master key, or any device: a SAS, cross-signing, a bound verified
+  OMEMO device, by hand), a send gives the room key to none of that
+  member's devices not verified: they get m.room_key.withheld
+  m.unverified, the host hears `matrix <KeyWithheld>` (jid, mxid,
+  devices), and `attention` counts them; a device verified later gets
+  the key at the next send. Our own account is such a member once
+  another device of ours is verified. A device new on our own account
+  is `matrix <NewDevice>` too.
+- `groupcall join` takes `in_call`: with `allow_clear`, the user's yes
+  given mid-call (a <Warning> code `unsealed` answered) for the call we
+  are in. Once we are out of that call (the yes raced its end) the join
+  is refused ({TACKY GROUPCALL NOT_IN_CALL}) and nothing is joined.
+  Without it a late yes joined the room afresh with unencrypted legs
+  allowed (FR13 A6). A join without `in_call` is unchanged.
+- A message sent again with `message resend -plaintext 1` into a MUX
+  channel (not its lobby) is refused: the row stays failed with
+  "a channel takes no message without encryption". The service refused
+  such a message anyway, having read it (FR13 A1).
+
+Fixed
+- Cross-signing: a read of our own megolm/0 node that failed (a timeout,
+  an error other than item-not-found) is no longer taken for a node
+  without the account's keys. A device without the seeds made new ones
+  then, replaced the account's cross-signing item and its sealed seeds,
+  and every contact saw the master key change. The read is made again 30
+  s later and nothing is made meanwhile (FR13 C2). A synced list
+  (pte_seal) whose read failed is not taken as read either: nothing goes
+  up over the node, its owner is not told it was read (the Matrix seeds'
+  wait no longer ends `unavailable` on a failed read), and the node is
+  read again on the refetch delays.
+- An mtproto/1 secret chat's address whose rows are in the store is
+  claimed even when the chat is no longer the module's and the
+  transport's subscription is gone, or its domain's disco#info lacks the
+  feature: nothing typed into it goes to the gateway in clear
+  (FR13 C4).
+- OMEMO: each one-time pre-key a live key exchange spends is held for
+  SPENT_GRACE_MS from its own exchange and then wiped. Before, every key
+  exchange read, a forged one included, restarted one timer for all of
+  them, so the hold had no bound (FR13 C5). `tacky::omemo::ratchet store
+  spent_prekeys` and `wipe_spent_prekey` (`tacky_omemo_store_spent_prekeys`,
+  `tacky_omemo_store_wipe_spent_prekey`) are new for it.
+- megolm/0: a room event's author is taken from the room's occupant list
+  (the occupant id, then the nick) before the stanza's own
+  `<x muc#user><item jid/>`, which a member writes (FR13 C6).
+- megolm/0's live claim gives at most CLAIM_ALL_PER_MIN (60) fresh keys
+  a minute in all, and its table of askers drops those idle for a minute
+  instead of starting afresh past 256 askers, which gave each new asker a
+  new allowance and a store commit (FR13 C7).
 
 Docs
 - The `pte_seal` module's doc lists the synced lists 1.3 has (no `tags`;
   the auto-download senders since 1.3.0-beta6).
+- history-0 §5 says that the holder keeps the answered query ids and the
+  hourly bounds in memory only, and what a replay after its restart gets
+  (FR13 C8).
 - `mux create_channel` and `update_channel` no longer say Megolm channels
   are refused: only MLS and the retired mux-megolm/0 are; a channel
   requiring `https://ns.another.im/megolm/0` is made in Megolm mode.

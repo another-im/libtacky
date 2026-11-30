@@ -425,6 +425,18 @@ test omemo-muc-mux-channel-of-an-open-service-fails-closed {a channel its servic
         list [c omemo is_enabled -jid $::t::ROOM] $s [dict get $row server_status] [dict get $row fail_reason]
     } -result {1 {} failed encrypt}
 
+test omemo-muc-mux-channel-refuses-a-plaintext-resend {since 1.3.0 (FR13 A1): a channel's failed message sent again with -plaintext 1 goes nowhere: the service would refuse it having read it; the row stays failed and says why} \
+    {*}$::t::common -body {
+        ::t::channelRoom {http://jabber.org/protocol/muc muc_open muc_semianonymous}
+        ::t::say "never plain"
+        set row [lindex [::t::rows] end]
+        c conn clear
+        c message resend -chat $::t::ROOM?join -id [row_id_of c $::t::ROOM?join [dict get $row timestamp]] -plaintext 1
+        ::t::settle
+        set m [c message messagestore lastMessage $::t::ROOM?join]
+        list [llength [::t::sent]] [dict get $m server_status] [dict get $m encryption] [dict get $m error]
+    } -result {0 failed omemo {a channel takes no message without encryption}}
+
 test omemo-muc-mux-channel-not-yet-known-waits {a send to a channel known from its room's node, before its disco#info said who reads it, waits instead of going in the clear} \
     {*}$::t::common -body {
         ::t::up

@@ -52,7 +52,10 @@
 # decided about is told so (<pending xmlns=NS/> beside the <forbidden/>),
 # the host is asked (<Asked>), and on `allow` the device is told
 # <ready xmlns=NS/> (iq set), on which it asks again. At most REQUESTS_MAX
-# queries and MESSAGES_MAX messages in WINDOW_MS per device. The setting
+# queries and MESSAGES_MAX messages in WINDOW_MS per device. The answered
+# query ids (Seen) and those bounds (Served) live in memory only: a restart
+# lets a fresh query be answered again, its page sealed to the asker's
+# one-time key all the same (history-0 §5). The setting
 # "0" turns the answering and the asking off.
 #
 # The asker asks START_MS after a session starts and after the last

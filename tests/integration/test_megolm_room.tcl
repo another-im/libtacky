@@ -84,13 +84,15 @@ namespace eval ::test::megolm_room {
         -cleanup { ::mg::down }
     }
 
-    test megolm-room-three {§5: in mga's members-only non-anonymous room with mgb and mgc, Megolm on: each member's text is a groupchat Megolm event the other two read} \
+    test megolm-room-three {§5: in mga's members-only non-anonymous room with mgb and mgc, Megolm on by each (an event no longer switches a room whose OMEMO is on, since 1.3.0): each member's text is a groupchat Megolm event the other two read} \
         {*}$common -body {
             variable A
             variable B
             variable C
             set room [room [list $B $C]]
             set r [on $A $room]
+            on $B $room
+            on $C $room
             set out {}
             foreach w [list $A $B $C] {
                 set t [::mg::say "from [jid username $w]"]
@@ -160,6 +162,24 @@ namespace eval ::test::megolm_room {
                 if {[dict get $r unreadable] ne ""} { set r } else continue }]]
             list [dict get $r3 encryption] [llength $before] [expr {$placeholders <= 2}]
         } -result {matrix 0 1}
+
+    test megolm-room-the-author-is-whom-the-room-shows {FR13 C6: mgb writes a groupchat naming mgc in its own <x muc#user><item jid/>; whether the server strips it is logged, and mga takes mgb, whom the room's presence showed behind the nick, as the author} \
+        {*}$common -body {
+            variable A
+            variable B
+            variable C
+            set room [room [list $B $C]]
+            set mark [::mg::say "forged"]
+            [::mg::c $B] write [j message -to $room -type groupchat -id c6-[clock microseconds] {
+                j body -body $mark
+                j x -ns http://jabber.org/protocol/muc#user { j item -jid $C }
+            }]
+            ::mg::waitUntil {[llength [::mg::wire $A in "*$mark*"]]} 15000
+            set n [::mg::parse [lindex [::mg::wire $A in "*$mark*"] 0]]
+            set item [xsearch $n x -ns http://jabber.org/protocol/muc#user item -get @jid]
+            puts "FR13 C6: the member's <x muc#user><item jid/> as relayed: '$item'"
+            list [[::mg::c $A] matrix NativeAuthor $n $room?join]
+        } -result [list [::mg::userId $::test::megolm_room::B]]
 
     test megolm-room-anonymous {§5: a semi-anonymous room has no Megolm: turning it on is refused and matrix state says why (anonymous_room)} \
         {*}$common -body {
