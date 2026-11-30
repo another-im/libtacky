@@ -481,6 +481,41 @@ test mux-a-megolm-channel-is-a-muc-room-in-megolm-mode \
         lappend r [c mux MegolmRotation $DEV?join]
     } -result {0 1 3600000 7 1 0 0 {ms 3600000 msgs 7} 0 {} {ms 604800000 msgs 100}}
 
+test mux-a-channel's-bare-jid-is-its-megolm-room \
+    {since 1.3.0-rc9 (megolm-0 §5, §9): the matrix module's RoomIdOf of a MUX channel's bare JID, a voice channel's that no one joined as a room, is the channel's room id, as of its room?join chat, never a 1:1 chat's with the channel; the room's own JID too; a JID the mux module has not learnt stays a 1:1 chat} \
+    {*}$m2_env -body {
+        on pubsub {apply {{iq p} {
+            ok [j pubsub -ns http://jabber.org/protocol/pubsub {
+                j items -node urn:xmpp:spaces:0 {
+                    j item -id proj.voice@mux.test.example.com {
+                        j conference -ns urn:xmpp:bookmarks:1 -name Voice {
+                            j extensions {
+                                j channel -ns $::NS -kind voice -position 30 {
+                                    j requires -ns $::NS { j feature -var https://ns.another.im/megolm/0 }
+                                }
+                            }
+                        }
+                    }
+                    j item -id $::ROOM {
+                        j conference -ns urn:xmpp:bookmarks:1 -name general {
+                            j extensions { j channel -ns $::NS -kind text -position 1 }
+                        }
+                    }
+                }
+            }]
+        }}}
+        set VOICE proj.voice@mux.test.example.com
+        set before [c matrix RoomIdOf $VOICE]
+        call channels -room $ROOM
+        set G ::tacky::xmpp::megolm
+        set other other.voice@mux.test.example.com
+        list [expr {$before eq [${G}::dm_room_id [c bare] $VOICE]}] [c mux IsMegolmChannel $VOICE] \
+            [expr {[c matrix RoomIdOf $VOICE] eq [${G}::room_id $VOICE]}] \
+            [expr {[c matrix RoomIdOf $VOICE] eq [c matrix RoomIdOf $VOICE?join]}] \
+            [expr {[c matrix RoomIdOf $ROOM] eq [${G}::room_id $ROOM]}] \
+            [expr {[c matrix RoomIdOf $other] eq [${G}::dm_room_id [c bare] $other]}]
+    } -result {1 1 1 1 1 1}
+
 test mux-a-refusal-for-missing-features-names-them {the service's not-acceptable with <requires/> (mux-0 7.1) is the word missing_features and each feature it names, a line each; the native join carries our XEP-0115 caps, and a channel whose requirements we lack is not subscribed to} \
     {*}$m2_env -body {
         on pubsub {apply {{iq p} {

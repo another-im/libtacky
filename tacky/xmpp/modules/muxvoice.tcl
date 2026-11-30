@@ -1806,10 +1806,12 @@ tacky::type tacky_muxvoice {
         if {$e2ee eq "megolm"} {
             # A MatrixRTC session (§9.2, megolm-0 §9): our frame keys over
             # Olm to each participant's device, the channel's Megolm room
-            # id named in them (the channel's as a room's: its room?join
-            # chat, so every participant names the same room whether or
-            # not it joined the channel's chat). No Olm (the matrix
-            # module), no frame hook, no join.
+            # id named in them (the channel's as a room's, asked as its
+            # room?join chat: every participant names the same room
+            # whether or not it joined the channel's chat, and whether or
+            # not the mux module has learnt the channel yet, which the
+            # bare JID needs since 1.3.0-rc9). No Olm (the matrix module),
+            # no frame hook, no join.
             if {![$client has matrix] || ![$self FrameCapable]
                     || [catch {$client matrix RoomIdOf $jid?join} room] || $room eq ""} {
                 $self Failed $jid no-e2ee "this device cannot encrypt this voice channel's media"

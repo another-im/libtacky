@@ -5986,8 +5986,13 @@ tacky::type tacky_matrix {
         set me [$self OwnMxid]
         set members [dict create]
         set reason ""
+        # A room's chat (room?join), a room the muc module knows, or a MUX
+        # room or channel as the mux module learnt it: a channel's JID is
+        # never a 1:1 chat, joined as a room or not (a voice channel's
+        # call names the channel's room, megolm-0 §9).
         set isRoom [expr {[string match {*\?join} $chat]
-            || (![catch {$client muc IsKnown $b} known] && $known)}]
+            || (![catch {$client muc IsKnown $b} known] && $known)
+            || ([$client has mux] && ![catch {$client mux ChannelOf $b} ch] && $ch ne "")}]
         if {!$isRoom} {
             set peer [$self MxidOfJid $b]
             set id [::tacky::xmpp::megolm::dm_room_id [$client bare] $b]
@@ -6319,7 +6324,9 @@ tacky::type tacky_matrix {
     # ---- for a call's keys (megolm-0 §9; muxvoice.tcl) -------------------------------
 
     # The Megolm room id of a chat ("" for none): a gateway chat's own, a
-    # chat's between XMPP accounts as megolm-0 §5 computes it.
+    # chat's between XMPP accounts as megolm-0 §5 computes it. A MUX
+    # channel's bare JID is the channel's room (NativeFacts), as is its
+    # room?join chat.
     method RoomIdOf {chat} {
         if {[$self IsMatrix $chat]} { return [$self RoomOf $chat] }
         dict get [$self NativeFacts $chat] id
@@ -6354,8 +6361,10 @@ tacky::type tacky_matrix {
         return ""
     }
 
-    # A call's key content Olm-encrypted to DEVS ({mxid device ...}); CMD
-    # hears the devices not reached.
+    # A call's key content Olm-encrypted to DEVS, a flat list {mxid device
+    # mxid device ...}; CMD hears two lists, SendOlm's: UNREACHED (the
+    # devices with no Olm session to reach them by) and FAILED (those whose
+    # <to-device/> was refused), each a flat {mxid device ...}.
     method SendCallKey {devs room content cmd} {
         $self SendOlm $devs io.element.call.encryption_keys $content $cmd
     }

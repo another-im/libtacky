@@ -1992,8 +1992,9 @@ proc mg_cleanup {} { unset -nocomplain ::mg; vk_cleanup }
 proc mg_resolve {} { set l $::mg(late); unset ::mg(late); foreach c $l { {*}$c } }
 
 tacky::type::method tacky_matrix RoomIdOf {chat} {
-    # A channel's room is asked as a room's chat (room?join): a bare JID
-    # the matrix module does not know as a room is a 1:1 chat's.
+    # A channel's room is asked as a room's chat (room?join): the form
+    # that never depends on what the mux module has learnt (a bare JID it
+    # does not know as a channel is a 1:1 chat's).
     if {![string match {*\?join} $chat]} { error "RoomIdOf of $chat: not a room's chat" }
     lappend ::mg(roomasked) $chat
     return $::mg(room)
@@ -2212,7 +2213,7 @@ test muxvoice-a-megolm-call-holds-at-most-MG_HELD_MAX-keys \
     } -result {16 DEV4 DEV19}
 
 test muxvoice-a-megolm-channel's-room-is-asked-as-a-room's-chat \
-    {the call's Megolm room id is asked of the matrix module as the channel's room?join chat (a bare JID the module does not know as a room is a 1:1 chat with its own room id): RoomIdOf of lounge?join, and the call's keys name that room} \
+    {the call's Megolm room id is asked of the matrix module as the channel's room?join chat (the form that holds whether or not the mux module has learnt the channel): RoomIdOf of lounge?join, and the call's keys name that room} \
     {*}$vc_env -body {
         mg_setup
         joined
