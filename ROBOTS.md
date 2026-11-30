@@ -114,7 +114,13 @@ one exception is the browser tab: its worker has no sockets (`-transfer
 memory`) and the page keeps its own fetch, under the browser's TLS and
 trust; what Tacky itself must ask over HTTP and keeps in memory (OAuth's
 discovery, registration and token, ejabberd's page) is handed to the page
-as `file <Transfer>`, and a transfer of a file is refused.
+as `file <Transfer>`, and a transfer of a file is refused -- except, with
+`-transfer-sealed 1` (since 1.3.0), a sealed one (transfer.tcl `-sealed`):
+the ciphertext of a Megolm or Matrix file that matrix.tcl uploads
+(`file UploadSealed`) or file.tcl fetches for a keyed mxc:// or
+megolm+https:// url, handed over by its path in the worker's file system
+for the page to PUT or GET there. The key stays in Tacky; message
+HostUploads stays 0, so the page's seam for every other file is unchanged.
 
 **WebSocket.** `tacky::core::net::ws` (since 1.3, for MatrixRTC's
 LiveKit signalling and any later `wss://` need) is a generic RFC 6455

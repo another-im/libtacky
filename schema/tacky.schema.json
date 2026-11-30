@@ -6003,7 +6003,7 @@
           }
         },
         "Transfer": {
-          "doc": "The host backend: move these bytes. Under -transfer memory (the browser worker, since 1.0.1) only exchanges answered in memory come: path is empty and the host answers the response's text as transfer_done's body.",
+          "doc": "The host backend: move these bytes. Under -transfer memory (the browser worker, since 1.0.1) only exchanges answered in memory come: path is empty and the host answers the response's text as transfer_done's body. Since 1.3.0 a backend made with -transfer-sealed 1 under -transfer memory also hands over a sealed file: the ciphertext of a Megolm or Matrix file (megolm/0, a gateway's encrypted mxc) that Tacky encrypted or will decrypt itself, never its key. path then names the file in Tacky's own file system: a PUT sends its bytes, a GET writes the response's body there (nothing in body), with progress as transfer_progress and the URL that answered as transfer_done's url (a PUT that answered from another origin fails). Every other transfer of a file still fails at once there.",
           "since": "0.18.0-alpha1",
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account the event is about."},
@@ -6013,7 +6013,7 @@
             "id": {"type": "string", "doc": "The transfer's id: transfer_progress, transfer_done and <TransferCancel> name it (since 1.0.1)."},
             "max_bytes": {"type": "int"},
             "method": {"type": "string", "doc": "GET, PUT or POST (since 1.0.1)."},
-            "path": {"type": "string", "doc": "The file a GET writes to or a PUT or POST sends; '' when the answer is kept in memory (since 1.0.1)."},
+            "path": {"type": "string", "doc": "The file a GET writes to or a PUT or POST sends, in the file system of the process Tacky runs in (under -transfer memory: a sealed file, since 1.3.0); '' when the answer is kept in memory (since 1.0.1)."},
             "timeout_ms": {"type": "int"},
             "type": {"type": "string", "doc": "The request's Content-Type, '' for none (since 1.0.1)."},
             "url": {"type": "string", "doc": "The URL (since 1.0.1)."}

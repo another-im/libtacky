@@ -2854,7 +2854,7 @@ tacky::type tacky_matrix {
                 w [dict getdef $att thumb_width 0] h [dict getdef $att thumb_height 0] \
                 size [string length $tBytes]]
             set tok [$self Hold $job]
-            $client file upload -id ${ts}t -path $ttmp -encrypt 0 \
+            $client file UploadSealed -id ${ts}t -path $ttmp -encrypt 0 \
                 -command [mymethod Via OnThumbUp $chat $tok] -onerror [mymethod Via OnThumbUp $chat $tok ""]
             return
         }
@@ -2876,7 +2876,7 @@ tacky::type tacky_matrix {
 
     method UploadMain {chat job} {
         set tok [$self Hold $job]
-        $client file upload -id [dict get $job ts] -path [dict get $job tmp] -encrypt 0 \
+        $client file UploadSealed -id [dict get $job ts] -path [dict get $job tmp] -encrypt 0 \
             -command [mymethod Via OnFileUp $chat $tok] -onerror [mymethod Via OnFileUpError $chat $tok]
     }
 

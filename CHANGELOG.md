@@ -3,6 +3,14 @@
 ## Unreleased
 
 Host-visible
+- A browser worker can send and fetch the files of a Megolm chat (megolm/0,
+  and a gateway's encrypted Matrix files): a backend made with `-transfer
+  memory -transfer-sealed 1` hands the page their ciphertext as `file
+  <Transfer>` with the path in the worker's file system (a PUT reads it, a
+  GET writes the body there) and the usual `transfer_progress` /
+  `transfer_done`; the key never leaves Tacky. Before, such a file failed
+  with "PUT: no transfer backend". Every other transfer of a file under
+  `memory` is refused at once as before.
 - A session-accept naming our own JID its responder (Movim 0.35 puts
   the initiator there) is taken as one naming nobody instead of failing
   the call ("session-accept names another responder"): every Muji leg we

@@ -365,8 +365,11 @@ proc ::mgx::on {{cl c}} {
     pump
 }
 
-proc ::mgx::makeEnv {{setup {}}} {
-    tacky_env -mock conn -capture-emit 1 -backend-args {-transfer host} \
+# BACKEND the backend's transfer options: the host backend, or the browser
+# worker's shape ({-transfer memory -transfer-sealed 1}); the fixture plays
+# the host for either (::mgx::transfers).
+proc ::mgx::makeEnv {{setup {}} {backend {-transfer host}}} {
+    tacky_env -mock conn -capture-emit 1 -backend-args $backend \
         -backend-client {-host capulet.lit -port 5222 -username juliet -password pass -resource balcony \
             -owner ::mgx::owner} \
         -extra-setup [string cat {
