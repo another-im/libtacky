@@ -597,6 +597,15 @@ tacky::type tacky_message {
     # How long after a send a bounce (type=error with our id) still fails
     # the row once our server has acked it (OnMessage).
     typevariable BounceWindowUs [expr {10 * 60 * 1000000}]
+    # Our latest attempt to send each row (WriteOrFail, PmReplay): own id ->
+    # {when, on our clock; our full JID then}, memory-only. A refusal that
+    # names a send of the row older than this one is no word on it
+    # (StaleRefusal). SendTriesMax bounds it.
+    variable SendTries {}
+    typevariable SendTriesMax 2000
+    # The clocks' disagreement a <delay/> on a refusal is forgiven before it
+    # counts as older than our latest send (StaleRefusal).
+    typevariable StaleRefusalMarginUs 2000000
     # Our reaction sends a bounce may still name (SetReactions,
     # RevertReaction): stanza id -> {chat target target_ts sender label old
     # sent at}, the newest ReactionSendsMax of them.
@@ -10062,6 +10071,7 @@ tacky::type tacky_message {
     # would be refused again on every retry and every reconnect, so the row
     # fails with fail_reason too-large instead of staying pending.
     method WriteOrFail {chatJid oid stanza} {
+        $self NoteSendTry $oid
         # A room's private message, and since 1.3.0 a groupchat line, waits
         # until this client is in the room (PmHeld).
         if {[$self PmHeld $chatJid $oid $stanza]} return
@@ -10186,6 +10196,7 @@ tacky::type tacky_message {
         if {[llength $chats] != 1} { return 0 }
         set chatJid [lindex $chats 0]
         if {[string first / $chatJid] < 0 && ![IsRoomChatJid $chatJid]} { return 0 }
+        $self NoteSendTry $oid
         if {[$self PmHeld $chatJid $oid $node 1]} { return 1 }
         $self MarkWired $oid
         $client write $node
@@ -10235,6 +10246,13 @@ tacky::type tacky_message {
             break
         }
         if {$chat eq ""} { return 0 }
+        # A refusal relayed for an earlier send of the row fails no later
+        # one (StaleRefusal): taken, and nothing changes.
+        set stale [$self StaleRefusal $id $stanza]
+        if {$stale ne ""} {
+            jlog inform "$roomJid: a refusal of our private message $id ignored: $stale"
+            return 1
+        }
         set serr [stanza_error $stanza]
         set condition [dict get $serr condition]
         if {$condition eq "unknown"} { set condition delivery }
@@ -10249,6 +10267,55 @@ tacky::type tacky_message {
         dict unset PmWaiting $id
         $self MarkOutgoingFailed $chat $id $condition 1 [dict get $serr text]
         return 1
+    }
+
+    # Our attempt to send row $oid now, from the full JID we are bound to
+    # (SendTries).
+    method NoteSendTry {oid} {
+        if {$oid eq ""} return
+        dict unset SendTries $oid
+        dict set SendTries $oid [list [tacky::clock microseconds] [$client cget -jid]]
+        # Past the cap the newest half stays (a dict keeps its order).
+        if {[dict size $SendTries] > $SendTriesMax} {
+            set SendTries [lrange $SendTries end-[expr {$SendTriesMax - 1}] end]
+        }
+    }
+
+    # Whether the refusal $stanza (an error under our id $oid) was relayed
+    # for an earlier send of the row than our latest (SendTries): the
+    # reason as words, "" when it may be the latest's own answer. The row's
+    # id is kept when it is sent again (a Retry, a fresh stream's replay),
+    # and a server may hand the first send's refusal over again later:
+    # MongooseIM 6.10.0 relays a dead session's buffered stanzas, the
+    # carbon of that refusal among them, to the account's live session
+    # ten seconds on, which failed a retried PM the room had not refused
+    # yet (rc11). Two shapes say so:
+    #   - a XEP-0280 <received/> carbon of the error addressed to another
+    #     full JID of ours than the one the latest send went from: it is
+    #     that resource's refusal, of a send of the row from there;
+    #   - a <delay/> (the carbon's wrapper's first, UnwrapCarbon) earlier,
+    #     on our clock (FromServerClock) and less StaleRefusalMarginUs,
+    #     than the latest send: the server held it before that send went.
+    # A refusal of the latest send itself has neither, and fails the row
+    # as before; so does any refusal of a row this process never sent.
+    method StaleRefusal {oid stanza} {
+        if {![dict exists $SendTries $oid]} { return "" }
+        lassign [dict get $SendTries $oid] at from
+        if {[$client IsCarbon] eq "received"} {
+            set to [xsearch $stanza -get @to]
+            if {$to ne "" && ![catch {jid norm $to} to] && $from ne ""
+                    && ![catch {jid norm $from} from] && $to ne $from} {
+                return "a carbon of a refusal to $to, not to $from that sent it last"
+            }
+        }
+        set stamp [xsearch $stanza delay -ns urn:xmpp:delay -get @stamp]
+        if {$stamp ne ""} {
+            set us [ParseTimestamp $stamp]
+            if {$us ne "" && [$self FromServerClock $us] < $at - $StaleRefusalMarginUs} {
+                return "held by the server since $stamp, before the latest send"
+            }
+        }
+        return ""
     }
 
     # The room did not take us: the kept private message fails,

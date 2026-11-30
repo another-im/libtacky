@@ -5699,6 +5699,96 @@ test muc-held-pm-goes-once-when-the-room-takes-us-late \
         list [muc_pm_writes room@muc.example.com/bob] [lindex [muc_pm_row room@muc.example.com/bob] 0]
     } -result {1 pending}
 
+# rc11 (MongooseIM's muc-rejoin-pm-retry-at-connected-fresh-later): a row
+# sent again keeps its id, and a server may hand the FIRST send's refusal
+# over again later (MongooseIM relays a dead session's buffer, the
+# refusal's carbon among it). Such a refusal fails no later send of the
+# row (message StaleRefusal): one held since before the resend (its
+# <delay/>), or a <received/> carbon addressed to another resource of ours
+# than the one the resend went from. A refusal of the resend itself still
+# fails it.
+proc muc_pm_refusal {id args} {
+    set opts [dict merge {-to "" -delay "" -text "It is not allowed to send private messages"} $args]
+    set err [j message -type error -from room@muc.example.com/bob -id $id {
+        j x -ns http://jabber.org/protocol/muc#user
+        j body -body "psst"
+        j error -type auth {
+            j forbidden -ns urn:ietf:params:xml:ns:xmpp-stanzas
+            j text -ns urn:ietf:params:xml:ns:xmpp-stanzas -body [dict get $opts -text]
+        }
+    }]
+    if {[dict get $opts -to] ne ""} { dict set err attrs to [dict get $opts -to] }
+    if {[dict get $opts -delay] ne ""} {
+        dict set err children [linsert [dict get $err children] 0 \
+            [j delay -ns urn:xmpp:delay -from test.example.com -stamp [dict get $opts -delay]]]
+    }
+    return $err
+}
+# A PM to bob sent and refused live, then retried on the same stream: the
+# row's id, after the retry wrote it again.
+proc muc_pm_refused_then_retried {} {
+    muc_join room@muc.example.com me
+    c message send -chat room@muc.example.com/bob -body "psst"
+    set id [xsearch [muc_pm_sent room@muc.example.com/bob] -get @id]
+    c.conn feed [muc_pm_refusal $id]
+    set first [muc_pm_row room@muc.example.com/bob]
+    c.conn clear
+    set rid [dict get [lindex [c message messagestore rows room@muc.example.com/bob] end] id]
+    c message retry -chat room@muc.example.com/bob -id $rid
+    update
+    list $id $first [muc_pm_writes room@muc.example.com/bob]
+}
+
+test muc-pm-resent-a-delayed-refusal-of-the-earlier-send-fails-nothing \
+    {a refusal of our private message held by the server since before the row was sent again (its <delay/>) leaves the resent row pending} \
+    {*}$muc_common \
+    -body {
+        muc_stream_up 1
+        lassign [muc_pm_refused_then_retried] id first writes
+        set stamp [clock format [expr {[tacky::clock microseconds] / 1000000 - 60}] \
+            -format %Y-%m-%dT%H:%M:%SZ -gmt 1]
+        c.conn feed [muc_pm_refusal $id -delay $stamp]
+        list $first $writes [muc_pm_row room@muc.example.com/bob]
+    } -result {{failed forbidden} 1 {pending {}}}
+
+test muc-pm-resent-a-carbon-of-a-refusal-to-another-resource-fails-nothing \
+    {a <received/> carbon of a refusal of our private message, addressed to another resource of ours than the one the row was sent again from, leaves the resent row pending} \
+    {*}$muc_common \
+    -body {
+        muc_stream_up 1
+        lassign [muc_pm_refused_then_retried] id first writes
+        c.conn feed [j message -from user@test.example.com -to user@test.example.com/res -type error {
+            j received -ns urn:xmpp:carbons:2 {
+                j forwarded -ns urn:xmpp:forward:0 {
+                    j #as-is [muc_pm_refusal $id -to user@test.example.com/old]
+                }
+            }
+        }]
+        list $first $writes [muc_pm_row room@muc.example.com/bob]
+    } -result {{failed forbidden} 1 {pending {}}}
+
+test muc-pm-resent-a-refusal-of-the-resend-fails-it \
+    {the room's live refusal of the resent private message (no <delay/>, no carbon), and one held only since after the resend, fail the row as before} \
+    {*}$muc_common \
+    -body {
+        muc_stream_up 1
+        lassign [muc_pm_refused_then_retried] id first writes
+        c.conn feed [muc_pm_refusal $id -text "Still no"]
+        set live [list [muc_pm_row room@muc.example.com/bob] \
+            [dict get [lindex [c message messagestore rows room@muc.example.com/bob] end] fail_text]]
+        # Sent once more; refused again, held by the server a moment after.
+        c.conn clear
+        set rid [dict get [lindex [c message messagestore rows room@muc.example.com/bob] end] id]
+        c message retry -chat room@muc.example.com/bob -id $rid
+        update
+        set stamp [clock format [expr {[tacky::clock microseconds] / 1000000 + 1}] \
+            -format %Y-%m-%dT%H:%M:%SZ -gmt 1]
+        c.conn feed [muc_pm_refusal $id -delay $stamp -text "Held, still no"]
+        list $first $writes $live [muc_pm_writes room@muc.example.com/bob] \
+            [muc_pm_row room@muc.example.com/bob] \
+            [dict get [lindex [c message messagestore rows room@muc.example.com/bob] end] fail_text]
+    } -result {{failed forbidden} 1 {{failed forbidden} {Still no}} 1 {failed forbidden} {Held, still no}}
+
 # FX's leftover of interop #52 (since 1.3.0): a GROUPCHAT line the old
 # session wrote to an autojoin room, held by the fresh stream for the
 # rejoin, is gated as its private message is (muc LineGate): written once

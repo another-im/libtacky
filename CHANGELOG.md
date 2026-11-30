@@ -73,6 +73,15 @@ Docs
   only (rc9's grace), after which the first message from the old bundle
   read as unreadable until a heal. If the new fetch gets no answer, the
   bundle fetched before is kept and used.
+- A room's refusal of a private message that was relayed for an earlier
+  send of the row no longer fails it once it has been sent again (a
+  Retry, a fresh stream's replay: the id is kept). Such a refusal is one
+  the server held since before the latest send (its `<delay/>`), or a
+  XEP-0280 `<received/>` carbon addressed to another resource of ours
+  than the one the latest send went from. MongooseIM 6.10.0 relays a
+  dead session's buffer, the first send's refusal among it, to the live
+  session ten seconds on, and the retried PM failed with the first
+  refusal's words. A refusal of the latest send fails the row as before.
 
 ## 1.3.0-rc10 — 2026-11-30
 
