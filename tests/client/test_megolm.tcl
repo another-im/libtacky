@@ -587,7 +587,11 @@ test megolm-no-pool-without-a-claim-service \
 test megolm-the-pool-and-the-servers-claim \
     {the server advertises megolm/0#claim: each device keeps fifty signed one-time keys in the pool node, one item per key named device.key; a peer's claim to the bare JID takes one (the item gone) and the session opens, with the device offline} \
     {*}$::mgx::makeEnvClaim -body {
+        set was $::tacky::xmpp::client::matrix::POOL_PAUSE_MS
+        set ::tacky::xmpp::client::matrix::POOL_PAUSE_MS 0
         ::mgx::up {c d}
+        ::mgx::pump
+        set ::tacky::xmpp::client::matrix::POOL_PAUSE_MS $was
         set mine [lmap i [::mgx::items $::mgx::ROMEO $::mgx::NS#otk] { xsearch $i -get @id }]
         set k [xsearch [lindex [::mgx::items $::mgx::ROMEO $::mgx::NS#otk] 0] key -get node]
         set ok [expr {![catch {::mgx::M check_key_object [::mgx::M jparse [xsearch $k -get body]] [::mgx::mxid d] [::mgx::dev d] \
@@ -602,6 +606,20 @@ test megolm-the-pool-and-the-servers-claim \
         list [llength $mine] [lsort -unique [lmap m $mine { string match [::mgx::dev d].* $m }]] $ok $left \
             [::mgx::bodies d $::mgx::JULIET]
     } -result {50 1 1 49 {{claimed from the pool}}}
+
+test megolm-the-pool-is-filled-a-few-keys-at-a-time \
+    {at sign-in a device puts POOL_BATCH keys in the pool, not fifty at once, and the next few only after POOL_PAUSE_MS: the stream is not held up behind a hundred kilobytes of keys} \
+    {*}$::mgx::makeEnvClaim -body {
+        set was $::tacky::xmpp::client::matrix::POOL_PAUSE_MS
+        set ::tacky::xmpp::client::matrix::POOL_PAUSE_MS 150
+        ::mgx::up {d}
+        set first [llength [::mgx::items $::mgx::ROMEO $::mgx::NS#otk]]
+        after 250 {set ::mgx_waited 1}; vwait ::mgx_waited
+        ::mgx::pump
+        set second [llength [::mgx::items $::mgx::ROMEO $::mgx::NS#otk]]
+        set ::tacky::xmpp::client::matrix::POOL_PAUSE_MS $was
+        list $first $second
+    } -result {5 10}
 
 # ---- files (megolm-0 §6) ------------------------------------------------------------------
 
@@ -632,6 +650,43 @@ test megolm-a-file-is-an-encrypted-file-on-our-own-upload-service \
         set erow [lindex [::mgx::rows e $::mgx::ROMEO] 0]
         lappend out [string match "failed: *" [::mgx::fetchBytes e [dict get [lindex [dict get $erow attachments] 0] url]]]
     } -result {1 1 1 1 matrix letter.txt 1 matrix 0 1 1}
+
+# The browser worker's shape: -transfer memory, the page moving sealed files.
+set ::mgx::browser [::mgx::makeEnv {} {-transfer memory -transfer-sealed 1}]
+
+test megolm-a-file-from-a-browser-worker \
+    {under -transfer memory -transfer-sealed 1 (the browser worker) send_file in a Megolm chat goes as on any backend: the host is handed the ciphertext's path for the PUT (never the bytes, never the key) and romeo's device the path its GET writes; romeo decrypts the same bytes; a plain https file is still refused at once there, and the page's uploads stay its own (HostUploads 0)} \
+    {*}$::mgx::browser -body {
+        ::mgx::up
+        ::mgx::on
+        set bytes [string repeat "O happy dagger! " 200]
+        set path [::mgx::mkfile dagger.txt $bytes]
+        set ts [c message send_file -chat $::mgx::ROMEO -path $path -mime text/plain]
+        ::mgx::pump
+        set evs [lmap e $::_emitted {
+            if {[lindex $e 0] ne "file" || [lindex $e 1] ne "<Transfer>"} continue
+            lrange $e 2 end
+        }]
+        set put [lindex [lsearch -all -inline -index 3 $evs PUT] 0]
+        set get [lindex [::mgx::rows c $::mgx::ROMEO] 0]
+        set att [lindex [dict get $get attachments] 0]
+        set drow [lindex [::mgx::rows d $::mgx::JULIET] 0]
+        set datt [lindex [dict getdef $drow attachments {}] 0]
+        set blob $::mgx::Blobs([string map {/put/ /get/} [dict get $put -url]])
+        set out [list [dict get $get server_status] [expr {$blob ne $bytes}] \
+            [expr {[string first $bytes $blob] < 0}] [string match *.mxc [dict get $put -path]] \
+            [expr {[string first [lindex [split [dict get $att url] #] 1] [join $evs]] < 0}] \
+            [regexp {^megolm\+https://} [dict get $datt url]]]
+        set n [llength $evs]
+        lappend out [expr {[::mgx::fetchBytes d [dict get $datt url]] eq $bytes}]
+        set gets [lsearch -all -inline -index 3 [lmap e $::_emitted {
+            if {[lindex $e 0] ne "file" || [lindex $e 1] ne "<Transfer>"} continue
+            lrange $e 2 end
+        }] GET]
+        lappend out [llength $gets] [string match *.part [dict get [lindex $gets 0] -path]]
+        lappend out [::mgx::fetchBytes d https://upload.capulet.lit/get/plain.txt] \
+            [c message HostUploads]
+    } -result {{} 1 1 1 1 1 1 1 1 {failed: download: no transfer backend} 0}
 
 # ---- migration from matrix-e2e/0 (megolm-0 §11) -------------------------------------------
 

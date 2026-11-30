@@ -250,7 +250,10 @@ The pool is the node `https://ns.another.im/megolm/0#otk` (open, persist,
 `<key xmlns='…megolm/0' device='DEV' id='signed_curve25519:AAAAHg'>JSON</key>`.
 **A device publishes a pool only when its own server advertises the claim
 service**; without one a pool could only be misused. It keeps fifty keys
-there, counts its items at every connect and tops up under twenty-five.
+there, counts its items at every connect and tops up under twenty-five. A
+pool is filled a few keys at a time with a pause between (five, three
+seconds): fifty at once are a hundred kilobytes at sign-in, which a server
+shaping the stream makes everything else wait behind.
 
 Any other server answers the iq `service-unavailable` (RFC 6121 §8.5.2.1.1),
 and the claimer goes on.

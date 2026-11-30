@@ -391,7 +391,7 @@ tacky::type tacky_file {
             mediakey "" mediaiv "" tmpfile "" maxbytes $maxbytes \
             abortstate "" abortreason "" \
             transport http peer "" message 0 sid "" cancelcb "" auto 0 \
-            verified 0 from "" serial [incr Serial] phase ""]
+            verified 0 from "" serial [incr Serial] phase "" sealed 0]
         return $id
     }
 
@@ -1279,6 +1279,9 @@ tacky::type tacky_file {
             dict set Transfers($id) auto [expr {$opts(-auto) ? 1 : 0}]
             dict set Transfers($id) from $opts(-from)
             dict set Transfers($id) occupant_id $opts(-occupant_id)
+            # A keyed url's GET brings ciphertext only (OpenFile decrypts
+            # it here): a sealed transfer (transfer.tcl -sealed).
+            dict set Transfers($id) sealed [is_mxc_keyed_url $url]
             if {$opts(-auto) && [$self AutofetchPolicy] eq "never"} {
                 $self Terminal $id idle autofetch-blocked
                 return
@@ -1405,6 +1408,7 @@ tacky::type tacky_file {
             set tok [$self Transfer request -method GET -url [dict get $t fetchurl] \
                 -file $full.part -timeout $BACKSTOP_MS -max-bytes [dict get $t maxbytes] \
                 -progress [mymethod ProgressCb $id] {*}$rule \
+                -sealed [dict getdef $t sealed 0] \
                 -command [mymethod OnDownloaded $id $full]]
             dict set Transfers($id) httptoken $tok
         } err]} {
@@ -2591,7 +2595,16 @@ tacky::type tacky_file {
 
     # --- Upload (XEP-0363) ----------------------------------------------
 
-    method upload {args} {
+    method upload {args} { $self Upload 0 {*}$args }
+
+    # matrix.tcl's upload of a ciphertext it made (a Megolm or Matrix
+    # EncryptedFile, the key kept apart): the PUT goes as a sealed transfer
+    # (transfer.tcl -sealed), which a host that moves no other file (the
+    # browser worker's, -transfer-sealed) moves. Not a host's method: what a
+    # host uploads is its own business.
+    method UploadSealed {args} { $self Upload 1 {*}$args }
+
+    method Upload {sealed args} {
         array set opts {-id "" -path "" -name "" -command "" -onerror "" -encrypt 0 -personal 0 -peer ""
             -hide ""}
         array set opts $args
@@ -2603,6 +2616,7 @@ tacky::type tacky_file {
         }
 
         set id [$self NewTransfer upload "" $id]
+        dict set Transfers($id) sealed $sealed
         # -onerror hears why a failed upload failed (Terminal's words);
         # without it -command hears "".
         $self AddWaiter $id $cmd $opts(-onerror)
@@ -2971,6 +2985,7 @@ tacky::type tacky_file {
                 -progress [mymethod PutProgress $id $serial] \
                 -redirect-allowed [list tacky_http_same_origin $putUrl] \
                 -public [dict getdef $Transfers($id) public 0] \
+                -sealed [dict getdef $Transfers($id) sealed 0] \
                 -command [mymethod OnPutDone $id $serial $getUrl]]
             dict set Transfers($id) httptoken $tok
         } err]} {

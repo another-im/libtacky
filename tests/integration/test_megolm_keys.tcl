@@ -172,7 +172,7 @@ namespace eval ::test::megolm_keys {
             set dev [::mg::ownDevice $A]
             set uid [::mg::userId $A]
             set ed [dict get [::mg::own $A] ed25519]
-            ::mg::waitUntil {[llength [::mg::items $B $A $::mg::OTK]] >= 50}
+            ::mg::waitUntil {[llength [::mg::items $B $A $::mg::OTK]] >= 50} 120000
             set ids [lmap it [::mg::items $B $A $::mg::OTK] { dict get $it id }]
             set k [keyOf [claim $B $A $dev]]
             # The pool item's id is <device>.<key id>, the key id with or

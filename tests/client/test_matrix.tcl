@@ -1048,6 +1048,39 @@ test matrix-a-file-from-the-peer-is-fetched-checked-and-decrypted \
         lappend out [::mxg::fetch e [dict get $att2 url]]
     } -result {matrix image pic.png 950 image/png 640 480 1 1 1 1 2 {failed: decrypt: the file's SHA-256 does not match}}
 
+# The browser worker's shape: -transfer memory, the page moving sealed files.
+set ::mxg::browser [::mxg::makeEnv {-transfer memory -transfer-sealed 1}]
+
+test matrix-a-file-from-a-browser-worker \
+    {under -transfer memory -transfer-sealed 1 (the browser worker): our file in the encrypted DM is PUT by the host from the ciphertext's path, bob decrypts it; bob's file is fetched by the host into the path the download names (a keyed mxc) and decrypted here; the key is in no <Transfer>; a plain mxc's fetch is still refused at once} \
+    {*}$::mxg::browser -body {
+        ::mxg::up
+        set bytes [string repeat "Romeo, Romeo! " 300]
+        set ts [c message send_file -chat $::mxg::BOBJID -path [::mxg::mkfile letter.txt $bytes] -mime text/plain]
+        ::mxg::pump
+        set asked [lsearch -all -inline -index 0 $::mxg::Events media-id]
+        set putUrl [lindex [lindex $asked 0] 2]
+        set got [lindex [::mxg::peer::read BOBPHONEAA] end]
+        set fileObj [::mxg::M jget [lindex $got 1] file]
+        set out [list [llength $asked] [expr {$::mxg::Blobs($putUrl) ne $bytes}] \
+            [expr {[::mxg::M decrypt_file $fileObj $::mxg::Blobs($putUrl)] eq $bytes}]]
+        set room [::mxg::dm]
+        set pic [string repeat "\x89PNG picture bytes " 50]
+        ::mxg::peer::sendFile BOBPHONEAA $room pic.png $pic image/png 1 640 480
+        ::mxg::pump
+        set att [lindex [dict getdef [lindex [::mxg::rows e $::mxg::BOBJID] end] attachments {}] 0]
+        lappend out [expr {[::mxg::fetchBytes e [dict get $att url]] eq $pic}]
+        set evs [lmap e $::_emitted {
+            if {[lindex $e 0] ne "file" || [lindex $e 1] ne "<Transfer>"} continue
+            lrange $e 2 end
+        }]
+        set frag [lindex [split [dict get $att url] #] 1]
+        dict set ::mxg::MxcUrl mxc://matrix.org/plain https://upload.capulet.lit/get/plain
+        lappend out [llength [lsearch -all -index 3 $evs PUT]] [expr {[llength [lsearch -all -index 3 $evs GET]] >= 1}] \
+            [expr {[string first $frag [join $evs]] < 0}] \
+            [string match "failed: *no transfer backend" [::mxg::fetch e mxc://matrix.org/plain]]
+    } -result {1 1 1 1 1 1 1 1}
+
 test matrix-an-mxc-from-outside-a-matrix-chat-is-not-fetched-by-itself \
     {an automatic download of an mxc:// url whose sender is no Matrix chat's (a plain XMPP contact's share) is held back without asking the gateway; the same url from the Matrix chat's sender is fetched (the review's B-L3)} \
     {*}$::mxg::common -body {

@@ -39,6 +39,7 @@ proc count_events {name} {
 set host [tacky_env -capture-emit 1 -backend-args {-transfer host}]
 set none [tacky_env -stub-emit 1 -backend-args {-transfer none}]
 set memory [tacky_env -capture-emit 1 -backend-args {-transfer memory}]
+set sealed [tacky_env -capture-emit 1 -backend-args {-transfer memory -transfer-sealed 1}]
 
 # --- the host backend -------------------------------------------------------
 
@@ -237,6 +238,85 @@ test transfer-memory-leaves-uploads-to-the-page {-transfer memory, as none, is a
         }
         set out
     } -result {0 0 1 1}
+
+# --- memory with sealed files (-transfer-sealed 1) --------------------------------
+
+test transfer-sealed-files-go-to-the-host {-transfer memory -transfer-sealed 1: a sealed PUT and GET of a file are file <Transfer> events naming the path, progress and done as the host backend's, the url that answered in the result} \
+    {*}$sealed -body {
+        set ::_res {}
+        set ::_prog {}
+        set src [makeFile "ciphertext" sealed.bin]
+        set put [transfer request -method PUT -url https://up.example/put/a -file $src -sealed 1 \
+            -type application/octet-stream -headers {X-A b} \
+            -progress {apply {{tok r t} {lappend ::_prog $tok $r $t}}} \
+            -command {apply {{tok r} {lappend ::_res $tok $r}}}]
+        set ev1 [last_event Transfer]
+        set get [transfer request -method GET -url https://up.example/get/a -file /tmp/a.part -sealed 1 \
+            -max-bytes 100 -command {apply {{tok r} {lappend ::_res $tok $r}}}]
+        set ev2 [last_event Transfer]
+        tacky file transfer_progress -id $put -received 5 -total 10
+        tacky file transfer_done -id $put -status 201 -error "" -url https://up.example/put/a
+        tacky file transfer_done -id $get -status 200 -error ""
+        removeFile sealed.bin
+        list [dict get $ev1 -method] [expr {[dict get $ev1 -path] eq $src}] [dict get $ev1 -type] \
+            [dict get $ev1 -headers] [dict get $ev2 -method] [dict get $ev2 -path] [dict get $ev2 -max_bytes] \
+            $::_prog $::_res
+    } -result {PUT 1 application/octet-stream {X-A b} GET /tmp/a.part 100 {t1 5 10} {t1 {status ok code 201 url https://up.example/put/a} t2 {status ok code 200}}}
+
+test transfer-sealed-only-the-sealed-file {-transfer-sealed 1 moves a sealed file only: a file not marked sealed is refused at once as before, and a sealed one is refused without -transfer-sealed} \
+    -body {
+        set out {}
+        foreach args {{-transfer memory -transfer-sealed 1} {-transfer memory}} {
+            set e [tacky_env -capture-emit 1 -backend-args $args]
+            eval [dict get $e -setup]
+            set n [count_events Transfer]
+            set row {}
+            foreach mark {0 1} {
+                lappend row [catch {transfer request -method GET -url https://h/x -file /tmp/x \
+                    -sealed $mark -command {apply {{tok r} {}}}} err] $err
+            }
+            lappend row [expr {[count_events Transfer] - $n}]
+            lappend out $row
+            eval [dict get $e -cleanup]
+        }
+        set out
+    } -result {{1 {no transfer backend} 0 t1 1} {1 {no transfer backend} 1 {no transfer backend} 0}}
+
+test transfer-sealed-keeps-the-host-rules {a sealed transfer keeps the host backend's refusals: -public is refused, and -sealed must be a boolean} \
+    {*}$sealed -body {
+        list [catch {transfer request -method GET -url https://h/x -file /tmp/x -sealed 1 -public 1 \
+                -command {apply {{tok r} {}}}} err] $err \
+            [catch {transfer request -method GET -url https://h/x -file /tmp/x -sealed maybe \
+                -command {apply {{tok r} {}}}} err2] $err2
+    } -result {1 {a public-only transfer needs the builtin transfer backend} 1 {transfer request: -sealed must be a boolean}}
+
+test transfer-sealed-cancel-and-timeout {a sealed transfer is withdrawn with <TransferCancel> on a cancel and on its timeout} \
+    {*}$sealed -body {
+        set ::_res {}
+        set a [transfer request -method GET -url https://h/a -file /tmp/a -sealed 1 \
+            -command {apply {{tok r} {lappend ::_res [dict get $r error]}}}]
+        transfer cancel $a
+        set c1 [dict get [last_event TransferCancel] -id]
+        set b [transfer request -method GET -url https://h/b -file /tmp/b -sealed 1 -timeout 30 \
+            -command {apply {{tok r} {lappend ::_res [dict get $r error]}}}]
+        until {[llength $::_res] == 2}
+        list $c1 [dict get [last_event TransferCancel] -id] $::_res
+    } -result {t1 t2 {cancelled timeout}}
+
+test transfer-sealed-keeps-the-pages-uploads {-transfer-sealed 1 leaves message HostUploads at 0: the page keeps uploading every file it uploads today} \
+    -body {
+        set e [tacky_env -mock conn -account user@example.com -backend-args {-transfer memory -transfer-sealed 1}]
+        eval [dict get $e -setup]
+        set out [list [$::_client message HostUploads] [[the_backend] transfer cget -sealed-files]]
+        eval [dict get $e -cleanup]
+        set out
+    } -result {0 1}
+
+test transfer-sealed-bad-value {a -transfer-sealed that is no boolean is refused at construction} -body {
+    catch {tacky_driver create ::t3 -media-backend remote -transfer memory -transfer-sealed maybe} err
+    catch {::t3 destroy}
+    set err
+} -match glob -result {*-transfer-sealed must be 0 or 1*}
 
 test transfer-bad-backend {an unknown -transfer is refused at construction} -body {
     catch {tacky_driver create ::t2 -media-backend remote -transfer carrier} err
