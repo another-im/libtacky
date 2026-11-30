@@ -3,25 +3,17 @@
 ## Unreleased
 
 Host-visible
-- Sync store: a write to `workspaces`, `pins/<chat>`, `chatstyle` or
-  `chatstyle/<chat>` made before this device saw the account's one-time
-  move done is no longer lost to it, nor the move's value to it: the two
-  are merged (workspaces per workspace by their stamps, pins united by id,
-  a chat style per field; docs/protocol/sync-0.md section 4.1) under a
-  fresh stamp, here, from another device's bucket, and when the move reads
-  the store back. Such an entry carries `pre='1'` on the wire. `sync set`
-  then answers the merged value and `<Changed>` tells it with remote true.
-  Holding these writes until `sync status` says `migrated` (as the hosts
-  do since rc8) is now a choice of what to show, not what keeps them.
-- `sync status`'s `migrated` stays true once it was true on this device: a
-  store `local` for a while that then reached the server before the
-  account's move no longer turns it false until the move is done.
-- The move's old nodes left to try again (an item a device of ours that is
-  still listed sealed, which never opens here) are no longer read at every
-  connect: each is tried at the next session, then after an hour, doubling
-  up to a week, and given up on this device after ten tries (logged, kept
-  in the device's state; the node is never deleted, and another device may
-  still move it). `migrated` never waited for them.
+- Beta data from builds before 1.3.0-rc9 is not migrated: set pins,
+  wallpapers and workspaces again; old Telegram secret chats must be
+  started again. What 1.3 betas kept (their drafts, pins, tags and
+  workspaces, chat styles, profile style and cover nodes, the device's
+  copies of them, a matrix-e2e/0 device, version 0 secret chats' state) is
+  deleted once per device without being read (docs/protocol/sync-0.md
+  section 7.2); a delete that fails is tried at the next session and blocks
+  nothing. The 1.2 line's `urn:tacky:*` nodes are neither read nor deleted:
+  1.2 devices of the account keep using them. Messages are never deleted.
+  The one-time move into the sync store is gone with it: no `sync status`
+  `migrated`, no `sync <Migrated>`, nothing for a host to wait on.
 - The first message written into a Megolm room or MUX Megolm channel at
   once after the join (a voice channel's chat, joined while its call runs)
   is sent: it waits for the room's member lists and disco#info, asked at
@@ -214,7 +206,7 @@ Host-visible
   the next `mux permissions`.
 - Megolm between XMPP accounts, no gateway needed
   (`https://ns.another.im/megolm/0`, docs/protocol/megolm-0.md; it replaces
-  matrix-e2e/0, which is read in stored stanzas and never written). For a
+  matrix-e2e/0, which is neither read nor written). For a
   host no method is renamed: the module stays `matrix`, a Megolm row's
   `Message.encryption` stays `matrix`. What a host meets that is new:
   `matrix set_encrypted`, `state` and `members` take any chat (a contact's
@@ -236,11 +228,9 @@ Host-visible
   `matrix reset_cross_signing` there, which is never run unasked; seeds that
   come later make it `ready` by themselves. Before, such a device waited
   silently for good, never cross-signed and made no key backup.
-- Migration (megolm-0 §11): a store a matrix-e2e/0 device wrote keeps its
-  Olm account and sessions, its cross-signing seeds, its trust decisions
-  and its rows; its device id becomes the computed one, and at the first
-  connect it publishes its keys in the account's PEP node and registers
-  with no gateway. For operators: nothing is needed on the server for
+- A matrix-e2e/0 device is not carried over (megolm-0 §11): its rows are
+  deleted once and a new device is made (peers verify it again); its old
+  rows' messages stay. For operators: nothing is needed on the server for
   Megolm between XMPP accounts (PEP with open nodes, XEP-0280, XEP-0313);
   a server with anotherim-server's claim service (`megolm/0#claim`) lets a
   device keep a one-time-key pool there; a Matrix gateway of the old

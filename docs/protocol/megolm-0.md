@@ -599,25 +599,22 @@ it is known as a gateway's before any disco answers at the next start. An
 `u%srv@…` mapping are honoured only for that domain; an event that names
 an id or a room is never taken as one between XMPP accounts.
 
-## 11. Migration from matrix-e2e/0
+## 11. From matrix-e2e/0
 
-- The device's Olm account, its Olm and Megolm sessions, its trust
-  decisions and its cross-signing seeds stay (the store's module `matrix`
-  rows). Its device id becomes §1.2's; devices it knew stay under the ids
-  they had until their users' nodes are read.
-- At the first connect on this version the device publishes §2, and stops
-  speaking matrix-e2e/0: it registers with no gateway and answers a
-  gateway's old queue iqs `feature-not-implemented`. The account's sealed
-  lists (§8.2) are read only once Megolm is in use (a gateway, a Megolm
-  chat, a second device or cross-signing keys in the node), so an account
-  that uses none of it asks nothing more at a connect than its own node.
-- Stored and archived stanzas carrying `<event
-  xmlns='https://ns.another.im/matrix-e2e/0'/>` are read as before
-  (placeholders opened in place, archives decrypted); the old namespace is
-  never written.
-- A gateway of the old protocol and a device of the new one do not
-  interoperate: they are upgraded together (no deployment ran the old
-  gateway).
+Not carried over (since 1.3.0-rc9). A device whose store holds a
+matrix-e2e/0 device (a stored device id that is not §1.2's sixteen
+characters) deletes all of it once: the Olm account, its Olm and Megolm
+sessions, its trust decisions. It then starts as a new device (§1.2, §2):
+peers see a new device to verify, and messages its old sessions would
+have opened stay unreadable. The account's sealed lists (§8.2) are this
+protocol's and stay.
+
+The old namespace is neither spoken nor read: stored and archived stanzas
+carrying `<event xmlns='https://ns.another.im/matrix-e2e/0'/>` stay
+placeholders, and an old gateway's queue iqs are answered
+`service-unavailable`, as any iq nothing here handles. A gateway of the old protocol and a device of the new one do not
+interoperate: they are upgraded together (no deployment ran the old
+gateway).
 
 ## 12. Not here
 

@@ -2,9 +2,10 @@
 
 > **Removed in 1.3.0.** This node is no longer written or read by libtacky:
 > its data is the hosts', kept in the sync store or shared items
-> ([sync-0.md](sync-0.md)). The one-time move (sync-0.md section 7) reads
-> the node once, under this name and its 1.2 `urn:tacky:` name, and
-> deletes it. The rest of this file describes the format the move reads.
+> ([sync-0.md](sync-0.md)). Its data is not carried over: each device
+> deletes this node once, unread (sync-0.md section 7.2); the 1.2 line's
+> `urn:tacky:` node is left to 1.2 devices. The rest of this file describes
+> the format 1.3 betas wrote.
 
 | | |
 |---|---|

@@ -117,16 +117,12 @@ A clean switch, no transition period:
   account, so nothing there moves. A device still on /0 is offered and
   delivered nothing; its items stay queued until it runs a version that
   speaks /1 (same resource, same owner), then come as usual.
-- libtacky renames its rows whenever the store opens with a version 0
-  chat in it (storage.tcl `MigrateMtprotoJids`, no mark: a failed rename
-  is tried again, a chat an older build made since is renamed too): every
-  key `<peer>@D/e2e-<C>` of `mtproto_chat`, `mtproto_file`, the messages and
-  every chat-keyed table and module state becomes `<peer>+e2e-<C>@D`, by
-  the same machinery that prepares JIDs (`MigrateJids`). A file's
-  `mtproto:` url keeps the chat tag it was made with (urls are looked up,
-  never recomputed). A chat still under its old key when the module reads
-  the store is renamed then, or the chats are not loaded and the gateway's
-  iqs are answered `service-unavailable` (retried), never `<not-owner/>`.
+- libtacky does not carry version 0 chats over (since 1.3.0-rc9): each
+  device deletes their state once (`mtproto_chat` and `mtproto_file` rows
+  keyed `<peer>@D/e2e-<C>`; modules/cleanup.tcl), and a row of that shape
+  is never loaded. Their messages stay, read-only. The gateway's iqs for
+  such a chat (`<peer>+e2e-<C>@D`) are answered `<not-owner/>`, so the
+  gateway ends it on Telegram; the user starts the chat again.
 - Nothing goes in clear to an old address: `<peer>@D/e2e-<C>` of a
   transport's user is still claimed as a secret chat's (a message with
   content refused, a marker dropped), and the gateway bounces a message

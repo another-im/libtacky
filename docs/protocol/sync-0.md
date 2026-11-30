@@ -5,7 +5,7 @@
 | **Namespaces** | `https://ns.another.im/sync/0` (the private store: node and payloads), `https://ns.another.im/shared/0` (items shared with contacts: nodes and payloads; the bytes in `…#data`) |
 | **Status** | Implemented (docs/features.md: 🔵 MOSTLY) |
 | **Since** | v1.3.0 |
-| **Code** | `tacky/xmpp/modules/sync.tcl` (the store), `tacky/xmpp/modules/syncmerge.tcl` (§4.1's merge), `tacky/xmpp/modules/shared.tcl` (shared items), `tacky/xmpp/modules/syncmigrate.tcl` (the one-time move), `tacky/xmpp/modules/pte_seal.tcl` (the seal) |
+| **Code** | `tacky/xmpp/modules/sync.tcl` (the store), `tacky/xmpp/modules/shared.tcl` (shared items), `tacky/xmpp/modules/cleanup.tcl` (the 1.3 betas' data deleted once), `tacky/xmpp/modules/pte_seal.tcl` (the seal) |
 | **Disco feature** | `https://ns.another.im/sync/0+notify`; `https://ns.another.im/shared/0/open+notify`, `…/presence+notify`, `…/roster+notify`, `…/whitelist+notify` |
 | **Depends on** | XEP-0060, XEP-0163, XEP-0223, XEP-0477, [sealed-1.md](sealed-1.md), [drafts-keys-0.md](drafts-keys-0.md) |
 
@@ -25,8 +25,8 @@ one device, and nothing feature-specific:
 
 libtacky never reads a value. The host defines its JSON (or any text);
 libtacky stores, seals, merges, pages and publishes it. Before 1.3.0 each
-of these features had its own node and its own code in libtacky; §7 moves
-them over once.
+of these features had its own node and its own code in libtacky; that
+data is not carried over (§7.2).
 
 Standard XMPP where it exists: the store is a XEP-0223 private PEP node
 with XEP-0477 items; shared items are plain XEP-0060 PEP items under
@@ -37,9 +37,9 @@ XEP-0060 access models. Only the payloads are ours.
 An entry is `(ns, key) → value`, with a stamp and its writer:
 
 - `ns`: `shared` for keys every host of the user understands (the
-  well-known keys in §7.2), or a host's own name, `[a-z0-9][a-z0-9.-]{0,63}`
-  (a reverse-DNS name is a good choice). `tacky` is libtacky's own and
-  refused to hosts.
+  well-known keys in §7.1), or a host's own name, `[a-z0-9][a-z0-9.-]{0,63}`
+  (a reverse-DNS name is a good choice). `tacky` is refused to hosts
+  (rc8's move kept its marker there; nothing reads it).
 - `key`: UTF-8, 1 to 1024 bytes, no control characters.
 - `value`: UTF-8 text, 0 to 16384 bytes, only characters XML 1.0 allows.
 - `ts`: a hybrid logical clock in microseconds: a write takes
@@ -47,10 +47,6 @@ An entry is `(ns, key) → value`, with a stamp and its writer:
   writes after what it has seen.
 - `dev`: the writing device's OMEMO device id. It breaks a tie of `ts`.
 - `del`: a tombstone (a deleted key), kept 90 days.
-- `pre`: written before its device saw the account's move done (§7.3: its
-  own copies moved and `tacky`/`migrated` in its store), on a key §4.1
-  merges. Such an entry may lack what the move brings; §4.1 merges it with
-  that instead of letting either win.
 
 Limits per account: 1 MiB of keys and values together, 4096 entries
 (tombstones count), 48 KiB per bucket (§3). A write past one is refused
@@ -70,7 +66,6 @@ Every item is a sealed XEP-0477 item under `https://ns.another.im/sealed/1`
 <bucket xmlns='https://ns.another.im/sync/0' id='b1c' gc='1756600000000000'>
   <e space='shared' k='draft/romeo@example.net' ts='1764417787512077' dev='1288811541'>{"text":"See you at eight"}</e>
   <e space='org.example.app' k='theme' ts='1764417790000000' dev='402317001' del='1'/>
-  <e space='shared' k='pins/romeo@example.net' ts='1764417791000000' dev='402317001' pre='1'>[{"id":"5c1e","at":1764417791,"also":[]}]</e>
 </bucket>
 ```
 
@@ -80,7 +75,7 @@ Every item is a sealed XEP-0477 item under `https://ns.another.im/sealed/1`
 </head>
 ```
 
-- `<e/>`: `space` the entry's `ns`, `k` its key; sorted by `space`, then `k` (byte order); the text is the value; `pre='1'` for a `pre` entry (§2; since 1.3.0-rc9, absent otherwise; a reader that does not know it reads the entry as any other, and one of 1.3.0-rc8 publishing the bucket again drops it).
+- `<e/>`: `space` the entry's `ns`, `k` its key; sorted by `space`, then `k` (byte order); the text is the value.
 - `gc`: entries (tombstones included) older than this stamp were dropped
   from the bucket (§4); absent: none.
 - `<b/>`: one per bucket item. `ts`/`dev`: the bucket's last write, `sha`:
@@ -137,55 +132,6 @@ newer one.
   what the copy lacks when it is back.
 - A replay of an older item changes nothing: each entry in it is older
   than or equal to what the device holds, or below `gc`.
-
-### 4.1 Merging the well-known keys (since 1.3.0-rc9)
-
-The one-time move (§7) writes old values under their old stamps, some
-while after a device first opens the store. A write made before then,
-by a host that did not hold it, is newer and would win; the move's
-value would be lost once the old nodes are deleted. So, for these keys
-of `shared`, two versions that meet are merged instead where the newer
-was written without the older in view:
-
-| Key | Merge |
-|---|---|
-| `workspaces` | Per workspace: each at the version with the newer `ts`; one with a `removed` stamp no older than it is dropped; `removed` and `gone` united, the newest stamp per id or key; `enabled` as the newer `enabled_ts` set it; the order of the value with the newer stamps, a workspace only the other has after the one it follows there (first if it follows none); members nobody reads kept, the leading value's over the other's. A host's own rules on top (an automatic workspace of a `gone` key) are the host's when it reads. |
-| `pins/<chat>` | United by message `id`: the newer list in its order, a pin only the older has after the pin it follows there (first if it follows none). |
-| `chatstyle`, `chatstyle/<chat>` | Per field: the newer value's fields, and those only the older sets; `image` is one field. |
-
-Every other key (`draft/<chat>`, `style-publish`, a host's own) stays last
-writer wins: a draft typed before the move is newer by the user's own
-doing, and the rest is one value.
-
-When they merge:
-
-- The newer is `pre` and the older a live entry that is not (the move's,
-  or one written by a device that had seen the move): a value is merged;
-  a `pre` tombstone gives the older value back, since its writer deleted
-  only what it wrote itself. Wherever the two meet: a host's write, the
-  move's put, another device's bucket (§4), the move reading back (§7.3).
-- The move's own value meets a live entry: merged when the move's is
-  the newer (the old node was written after the store entry), when the
-  entry is `pre`, and for `workspaces` always (every part of it is
-  stamped, so its merge is exact whoever saw what). Otherwise the newer
-  entry wins: it was written with the moved value in view.
-
-A device writes `pre` only on these keys, and only until it has moved its
-own copies and holds `tacky`/`migrated`. A write in that time over a live
-value that is not `pre` is merged at once (the host learns the merged
-value); a delete then of a value that is not `pre` is a plain delete (its
-writer saw what it deleted). Within that window a pin taken away or a
-style field cleared from a value the move brought may come back: losing
-nothing is preferred to keeping such a removal, and a host that holds its
-writes until `sync status` says `migrated` never meets it.
-
-The merge is written by the device that made it under a fresh stamp from
-its own clock (`dev` its own, never `pre`), and published as any write:
-every device takes it as newer, and two devices merging the same two
-versions at once write the same value, the newer stamp winning. A merge
-that cannot be made (a value that is not the JSON its key holds, or a
-result over 16384 bytes) leaves the newer as it is; when the move's value
-was the one to merge, the move does not take it (§7.3, its old node stays).
 
 ## 5. Shared items on the wire
 
@@ -267,27 +213,12 @@ Rules:
 - Shared items are not encrypted: whoever the access model admits reads
   them, as an avatar.
 
-## 7. Moving the 1.2 and 1.3-beta nodes (one time)
+## 7. Well-known keys and the data of 1.3 betas
 
-### 7.1 What moves
+### 7.1 Well-known `shared` keys
 
-| From | To |
-|---|---|
-| `drafts/0` (per chat) | store `shared` `draft/<chat>` |
-| `pins/0` | store `shared` `pins/<chat>` |
-| `tags/0` (tags and workspaces) | store `shared` `workspaces` |
-| `chatstyle/0`, `style-publish/0` | store `shared` `chatstyle/<chat>`, `chatstyle`, `style-publish` |
-| `profile-style/0` (+ `#wallpaper`) | shared item `profile-style` (+ its blob), same audience |
-| `cover/0#metadata` (+ `#data`) | shared item `cover` (+ its blob), audience by the cover's access model |
-| the 1.2 names `urn:tacky:drafts:0`, `…:pins:0`, `…:tags:0` | as their 1.3 names above |
-| the 1.2 names `urn:tacky:mute:0`, `…:chatpins:0`, `…:chatunread:0`, `…:omemo-chats:0`, `…:omemo-trust:0`, `…:autofetch-senders:0`, `…:drafts-keys:0` | nothing new: their 1.3 nodes hold the same lists (an upgraded device kept them locally and publishes them); the old nodes are only deleted |
-
-`chatpins/0`, `chatunread/0`, `mute/0`, the OMEMO lists and
-`autofetch-senders/0` are libtacky's own state and stay on their nodes.
-
-### 7.2 Well-known `shared` keys (written by the move)
-
-The move writes these values; afterwards they are the hosts' to keep.
+The values every host of the user reads and writes under these keys; the
+hosts keep them, libtacky reads none of them.
 
 - `draft/<chat>`: `{"text": "…"}`. `<chat>` is the chat list's key (bare
   JID, `room@service?join`, `room@service/nick`).
@@ -307,92 +238,42 @@ The move writes these values; afterwards they are the hosts' to keep.
   each only when set.
 - `style-publish`: `{"on": bool}`.
 - Shared `profile-style`: `{"accent", "background", "wallpaper": hash}` with
-  its blob; audience `open` for an old public style, `whitelist` (the
-  account alone) for an old private one. Shared `cover`: `{"image": hash,
-  "width", "height"}` with its blob; audience `open` or `presence` as the
-  old cover's node had it (the profile's visibility: `open` for basic or
-  public). Hashes are SHA-256 (hex). Each is published only when the
-  account has no item under its key yet, and never without its image: an
-  image whose bytes are not on this device nor on the old data node, or
-  are over a shared item's 73728 bytes, leaves the item unpublished and
-  its old nodes in place (named in `<Migrated>`'s `unmoved`), for the host
-  to publish one that fits.
+  its blob, audience `open` for a public style, `whitelist` (the account
+  alone) for a private one. Shared `cover`: `{"image": hash, "width",
+  "height"}` with its blob, audience `open` or `presence`. Hashes are
+  SHA-256 (hex).
 
-Each entry is stamped with the old item's own stamp, so two devices
-moving the same data write the same entries, and a newer edit already in
-the store wins, but where §4.1 merges. The pins, the chat styles and the publish flag were whole
-lists: one is taken only when newer than the newest a move already took
-(`tacky`/`migrate-lists`, their stamps), and a chat an older list put that
-the newer one lacks gets a tombstone at the newer list's stamp. A draft
-cleared on this device after its newest copy (or an empty newest) is a
-tombstone too. A secret chat's draft, pins and style (an OTR chat, an
-MTProto secret chat, under either of its JID shapes) never move: they were
-the device's alone and stay in its settings.
+### 7.2 The data of 1.3 betas (not carried over)
 
-### 7.3 Procedure
+Builds before 1.3.0-rc9 kept drafts, pins, the chat-list tags and
+workspaces, chat styles, the publish flag, the profile style and the cover
+on nodes of their own, and rc8 moved them into the store once. That data
+is not carried over: the user sets pins, wallpapers and workspaces again.
+Each device deletes it once instead, without reading it:
 
-Per device, once (a mark in the device's own state, never synced), in any
-settled state of the store, `local` too (no OMEMO identity, no private
-PEP): this device's legacy copies (the settings the old modules kept:
-drafts, pins, chat styles, the publish flag, the tags list) are written
-into the store under their own stamps by §7.2's rules. Nothing is read
-from or deleted on the server; the store publishes them when it can.
+- the account's own PEP nodes of the 1.3 betas (XEP-0060 §8.4), each
+  `https://ns.another.im/…`: `drafts/0`, `pins/0`, `tags/0`,
+  `chatstyle/0`, `style-publish/0`, `profile-style/0` and its
+  `#wallpaper`, `cover/0#metadata` and `#data`, `autofetch/0`;
+  `item-not-found`, `feature-not-implemented` and `service-unavailable`
+  count as deleted;
+- the device's own copies the old modules kept (the account settings
+  `draft:*`, `draft_cleared:*`, `chatsync_pins*`, `chatsync_styles*`,
+  `chatsync_style_publish*`; the profile style's and the cover's state;
+  the move's own state; the installation's `tags_custom`, `tags_ts` and
+  `workspaces_default`).
 
-Per account, on the first settle once the store's own read is `ready`,
-unless the store holds `tacky`/`migrated` (another device did it):
+Done is marked on the device, never synced. A delete that fails otherwise
+is logged and tried again at the next session; nothing waits on it. A 1.3
+beta still running on another device of the account loses what it kept
+there. The `tacky` entries an rc8 move wrote (`tacky`/`migrated` and the
+rest) stay in the store unread; an rc8 device that finds no marker runs
+its move, finds nothing, and writes it.
 
-1. Read each old node (both names). Open each item with the mechanism it
-   was sealed under (`https://ns.another.im/sealed/1`, or
-   `urn:tacky:sealed:1` for a 1.2 item: the same seal key, its own
-   associated data). Also take this device's own legacy copies, as above.
-2. Write the entries (§7.2) and publish; publish the shared items the
-   account has none of yet (our own items read afresh first).
-3. Read the store back from the server and check every moved entry is
-   there at its stamp or newer, and each shared item exists. Waited for
-   past the store's grace for a bucket not readable here (§4), so the
-   move does not give up each session while one is. An entry found newer
-   but `pre` is merged here (§4.1); when that gives this device something
-   newer, it goes up and the store is read back again (three times at
-   most a session).
-4. Only then delete each old node (XEP-0060 §8.4) whose items were all
-   taken here or which was empty. A node is left:
-   - to be tried again: an item another device of ours may open (not
-     sealed to this one, or signed by a device of ours whose key is not
-     in yet), an entry the store refused, a shared item not there, a kept
-     list's 1.3 node still empty, a read or a delete that failed;
-   - for good, never deleted: an item nobody can open or parse (signed by
-     a device no longer in our device list, not sealed, not XML of its
-     kind).
-5. Write `tacky`/`migrated` `{"v":1}` whatever was left, and the nodes to
-   try again as `tacky`/`migrate-left` (a JSON array of node names), then
-   `<Migrated>`.
-
-A later session (once per stream) reads only the nodes `migrate-left`
-names that are due: what opens now is moved (its entries only: no device
-copies, no shared item published), and the node deleted by step 4's rule;
-a profile node goes once the account has the shared item, whoever
-published it. `migrate-left` is rewritten with what is still left, a
-tombstone once empty; `<Migrated>` is told only when something moved or
-was deleted. Each device keeps its own backoff per node (never synced):
-due at the next session after the account's move, then an hour after the
-try before, the wait doubling up to a week; after ten tries (some ten
-days at the least) the device gives the node up: it is logged, kept in
-the device's state, never deleted, and no longer read here. Another
-device may still move it: `migrate-left` keeps naming it.
-
-`sync status`'s `migrated` is this device's: its own copies moved, and
-the account's move done (the marker, nodes left or not) or the store
-`local`. Once true it stays true on this device (kept in its state), even
-when a store `local` for a while then reaches the server before the
-account's move is done: the writes its host makes meanwhile are `pre`
-and merged into what the move brings (§4.1). A host may hold its writes
-to the moved keys until `migrated` (what it shows is then whole); it no
-longer needs to for their sake.
-
-Safe to run on two devices at once: both write the same stamped entries;
-a delete answered `item-not-found` counts as done; a node already deleted
-reads as empty. A device of an older release still writing an old node
-after the move is not read again: its users upgrade.
+The 1.2 line's nodes (`urn:tacky:drafts:0`, `urn:tacky:pins:0`,
+`urn:tacky:tags:0`, `urn:tacky:mute:0` and the other `urn:tacky:*` lists)
+are neither read nor deleted: they are the data of 1.2 devices, which may
+run beside this one.
 
 ## 8. Interoperability
 

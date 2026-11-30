@@ -1567,8 +1567,8 @@ there) and `tacky/xmpp/modules/mtproto.tcl`, the chat: the wire is
 -0.md's iqs), iqs between
 the owning device's full JID and the gateway, so nothing reaches an archive,
 a carbon or an offline store; a chat's JID is a bare JID of its own at the
-gateway, `<peer>+e2e-<id>@D` (version 0's `<peer>@D/e2e-<id>` renamed once
-at the store's open, storage.tcl MigrateMtprotoJids), so a push, a
+gateway, `<peer>+e2e-<id>@D` (version 0's `<peer>@D/e2e-<id>` chats are
+not carried over: their state deleted once, cleanup.tcl), so a push, a
 notification, a read state and a block are the chat's by bare JID; its row
 `kind mtproto`. `client privateChat JID` names the module that keeps a
 private chat (`otr`, `mtproto` or ""): message.tcl, chatlist, author,
