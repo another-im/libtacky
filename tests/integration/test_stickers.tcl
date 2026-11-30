@@ -239,7 +239,9 @@ namespace eval ::test::stickers_int {
     # url of a copy romeo uploads encrypted for the send (the user,
     # 2026-10-25: Conversations showed our stickers as their names); juliet,
     # who has stickers, gets the sticker with its pack's https url and its
-    # name, the fallback dropped.
+    # name, the fallback dropped. The copy's slot hides its name since
+    # 1.3.0-rc6 (upload_hidden_slot: a random name, the extension kept only
+    # for a reader under OMEMO 0.3), so its url is never .../sticker.png.
     test stickers-int-encrypted-sticker-goes-with-a-picture-fallback {an OMEMO sticker from romeo arrives as a sticker row with the pack's https url and its name as caption, and the readable record of his send holds the aesgcm:// body and the fallbacks} \
         {*}$common -body {
             variable ROMEO
@@ -271,7 +273,8 @@ namespace eval ::test::stickers_int {
             set url [dict get [lindex [dict get $m content attachments] 0] url]
             list [dict get $m encryption] [dict get $m content caption] \
                 [string match "https://127.0.0.1:*/*" $url] \
-                [string match "aesgcm://127.0.0.1:*/*/sticker.png#*" $rawBody] \
+                [expr {[regexp {^aesgcm://127\.0\.0\.1:[0-9]+/[^#]+#[0-9a-f]+$} $rawBody]
+                    && ![string match */sticker.png#* $rawBody]}] \
                 [regexp -all -inline {for='urn:xmpp:[a-z]+:0'} $raw] \
                 [string match *jabber:x:oob* $raw] [dict get $ours body]
         } -result {omemo tulip 1 1 {for='urn:xmpp:sfs:0' for='urn:xmpp:stickers:0'} 0 tulip}
