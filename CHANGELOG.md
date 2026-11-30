@@ -97,6 +97,10 @@ Fixed
 - megolm/0: a room event's author is taken from the room's occupant list
   (the occupant id, then the nick) before the stanza's own
   `<x muc#user><item jid/>`, which a member writes (FR13 C6).
+- megolm/0's live claim gives at most CLAIM_ALL_PER_MIN (60) fresh keys
+  a minute in all, and its table of askers drops those idle for a minute
+  instead of starting afresh past 256 askers, which gave each new asker a
+  new allowance and a store commit (FR13 C7).
 
 Docs
 - `mux create_channel` and `update_channel` no longer say Megolm channels

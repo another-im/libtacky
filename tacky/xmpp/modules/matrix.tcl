@@ -163,8 +163,10 @@ namespace eval ::tacky::xmpp::client::matrix {
     # How many to-device marks are kept against a second copy (a carbon,
     # the archive's).
     variable TDSEEN_MAX 4096
-    # Live claims answered with a fresh key, a minute per asking account.
+    # Live claims answered with a fresh key, a minute per asking account,
+    # and a minute in all (each is a store commit; askers are free to make).
     variable CLAIM_PER_MIN 10
+    variable CLAIM_ALL_PER_MIN 60
     variable MODULE matrix
     variable NS_EME urn:xmpp:eme:0
     variable NS_DISCO_INFO http://jabber.org/protocol/disco#info
@@ -294,6 +296,7 @@ tacky::type tacky_matrix {
     variable ClaimWait {}
     variable NoClaim {}
     variable ClaimsBy {}
+    variable ClaimsAll {}
     # 1 once GatewayKnown ran this session.
     variable GwSettled 0
     variable PoolLeft 0
@@ -6046,9 +6049,11 @@ tacky::type tacky_matrix {
 
     # An iq of megolm/0 to this device: a live claim (megolm-0 §4.2). One
     # fresh one-time key per <key/> naming this device, at most
-    # CLAIM_PER_MIN a minute per asking account, the fallback key over that
-    # or while keys of ours wait to be published; <missing/> for any other
-    # device.
+    # CLAIM_PER_MIN a minute per asking account and CLAIM_ALL_PER_MIN in
+    # all, the fallback key over that or while keys of ours wait to be
+    # published; <missing/> for any other device. The askers' table drops
+    # those with nothing in the last minute when it grows past 256 (a reset
+    # of it, until FR13 C7, gave 257 fresh askers a new allowance each).
     method OnNativeIq {stanza} {
         if {![$self Enabled] || $Acc eq "" || [$self OwnDevice] eq ""} { Fail service-unavailable }
         set claim [xsearch $stanza claim -ns $::tacky::xmpp::client::matrix::NSM -get node]
@@ -6056,6 +6061,7 @@ tacky::type tacky_matrix {
         if {[catch {jid norm [jid bare [xsearch $stanza -get @from]]} asker]} { Fail bad-request }
         set now [tacky::clock milliseconds]
         set recent [lmap t [dict getdef $ClaimsBy $asker {}] { if {$now - $t >= 60000} continue; set t }]
+        set ClaimsAll [lmap t $ClaimsAll { if {$now - $t >= 60000} continue; set t }]
         set own [$self OwnDevice]
         set me [$self OwnMxid]
         set ns $::tacky::xmpp::client::matrix::NSM
@@ -6070,6 +6076,7 @@ tacky::type tacky_matrix {
             }
             set fresh ""
             if {!$Uploading && [llength $recent] < $::tacky::xmpp::client::matrix::CLAIM_PER_MIN
+                    && [llength $ClaimsAll] < $::tacky::xmpp::client::matrix::CLAIM_ALL_PER_MIN
                     && ![llength [::tacky::olm account one_time_keys $Acc]]} {
                 ::tacky::olm account generate_one_time_keys $Acc 1
                 set otks [::tacky::xmpp::matrix::one_time_keys_json $Acc $me $own]
@@ -6081,6 +6088,7 @@ tacky::type tacky_matrix {
                 ::tacky::olm account mark_published $Acc
                 $store commit [list [$self AccountOp]]
                 lappend recent $now
+                lappend ClaimsAll $now
             }
             if {$fresh ne ""} {
                 lappend kids [j key -device $own -id [lindex $fresh 0] -fallback 0 -body [lindex $fresh 1]]
@@ -6092,7 +6100,11 @@ tacky::type tacky_matrix {
                 -body [::tacky::xmpp::matrix::jtext [::tacky::xmpp::matrix::jget $fb $id]]]
         }
         dict set ClaimsBy $asker $recent
-        if {[dict size $ClaimsBy] > 256} { set ClaimsBy [dict create $asker $recent] }
+        if {[dict size $ClaimsBy] > 256} {
+            set ClaimsBy [dict filter $ClaimsBy script {k v} {
+                expr {[llength $v] && $now - [lindex $v end] < 60000}
+            }]
+        }
         $client iq respond -for $stanza -payload [j claim -ns $ns { foreach kid $kids { j #as-is $kid } }]
     }
 

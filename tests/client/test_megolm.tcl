@@ -266,6 +266,26 @@ test megolm-a-new-device-of-our-own-is-told \
 
 # ---- one-time keys (megolm-0 §4) ------------------------------------------------------
 
+test megolm-live-claims-are-bounded-in-all \
+    {since 1.3.0 (FR13 C7): fresh keys to live claims are CLAIM_ALL_PER_MIN a minute in all, whoever asks: an asker past that, a new one too, gets the fallback key} \
+    {*}$::mgx::common -body {
+        ::mgx::up c
+        set keep $::tacky::xmpp::client::matrix::CLAIM_ALL_PER_MIN
+        set ::tacky::xmpp::client::matrix::CLAIM_ALL_PER_MIN 3
+        set out {}
+        for {set i 0} {$i < 5} {incr i} {
+            c conn clear
+            c conn feed [j iq -type get -from asker$i@elsewhere.lit/r -to [::mgx::full c] -id cl$i {
+                j claim -ns $::mgx::NS { j key -device [::mgx::dev c] }
+            }]
+            update
+            set r [lindex [lmap s [c conn get_written] { if {[xsearch $s -get @id] ne "cl$i"} continue; set s }] 0]
+            lappend out [xsearch $r claim key -get @fallback]
+        }
+        set ::tacky::xmpp::client::matrix::CLAIM_ALL_PER_MIN $keep
+        set out
+    } -result {0 0 0 1 1}
+
 test megolm-a-live-claim-brings-a-fresh-key \
     {no claim service: the server answers service-unavailable once, then the claim goes to the device's full JID, which answers a key it never published (fallback 0)} \
     {*}$::mgx::common -body {
