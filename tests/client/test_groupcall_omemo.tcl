@@ -892,3 +892,126 @@ test groupcall-omemo-enveloped-invite-with-the-fallback-body-is-read {a sealed i
         }
         list $kinds $rang
     } -result {{call_invite inv6} 1}
+
+# -- Unencrypted calls, only on the user's say (since 1.3.0-rc9) ------------
+
+proc ::test::gcomemo::unencryptedWarnings {} {
+    lmap w [::test::gcomemo::warnings] {
+        if {[dict getdef $w -code ""] ne "unencrypted"} continue
+        set w
+    }
+}
+
+test groupcall-omemo-allow-clear-invite-to-a-legacy-only-peer {invite -allow_clear 1 to a peer with OMEMO 0.3 alone: the invite goes in the clear, a <Warning> code unencrypted says so; without it, refused as before; a call we are not in gets no permission for its legs from it} \
+    {*}$::test::gcomemo::env -body {
+        ::test::gcomemo::up
+        ::test::gcomemo::romeoOffers
+        c omemo envelope_check $::test::gcomemo::ROMEO
+        ::test::gcomemo::settle
+        set refused [catch {c.groupcall invite -jid $::test::gcomemo::CALL -to $::test::gcomemo::ROMEO} e o]
+        set before [llength [::test::gcomemo::toRomeo]]
+        c.groupcall invite -jid $::test::gcomemo::CALL -to $::test::gcomemo::ROMEO -allow_clear 1
+        ::test::gcomemo::settle
+        set m [lindex [::test::gcomemo::toRomeo] 0]
+        list $refused [dict get $o -errorcode] $before [lindex [::test::gcomemo::clearShape $m] 1] \
+            [llength [xsearch $m encrypted -ns urn:xmpp:omemo:2]] \
+            [llength [::test::gcomemo::unencryptedWarnings]] \
+            [c.groupcall AllowsClear $::test::gcomemo::CALL]
+    } -result {1 {TACKY GROUPCALL ENCRYPTED} 0 invite 0 1 0}
+
+test groupcall-omemo-allow-clear-start-to-a-legacy-only-peer {start -allow_clear 1 from a chat whose peer has OMEMO 0.3 alone is not refused; without it, it is} \
+    {*}$::test::gcomemo::env -body {
+        ::test::gcomemo::up
+        ::test::gcomemo::romeoOffers
+        c omemo envelope_check $::test::gcomemo::ROMEO
+        ::test::gcomemo::settle
+        set refused [catch {c.groupcall start -chat $::test::gcomemo::ROMEO} e o]
+        set allowed [catch {c.groupcall start -chat $::test::gcomemo::ROMEO -allow_clear 1} e2]
+        list $refused [dict get $o -errorcode] $allowed
+    } -result {1 {TACKY GROUPCALL ENCRYPTED} 0}
+
+test groupcall-omemo-unsealed-accept-fails-closed-by-default {a participant who announced a device and answers with its fingerprint unsealed: the leg fails closed (security-error), the call says nothing unencrypted} \
+    {*}$::test::gcomemo::env -body {
+        ::test::gcomemo::up
+        ::test::gcomemo::romeoOffers
+        ::test::gcomemo::room [::test::gcomemo::presence romeo \
+            -jid $::test::gcomemo::RFULL -device $::test::gcomemo::RDEV]
+        ::test::gcomemo::join
+        set sid [::test::gcomemo::offer romeo]
+        c conn feed [::test::gcomemo::session session-accept $sid $::test::gcomemo::RFULL \
+            [list [::test::gcomemo::plainFp DD:EE:FF active]]]
+        ::test::gcomemo::settle
+        set term [::test::gcomemo::jingleTo $::test::gcomemo::RFULL session-terminate]
+        list [xsearch $term reason * -get tag] [dict get [::test::gcomemo::row romeo] leg] \
+            [dict get [lindex [c.groupcall get -jid $::test::gcomemo::ROOM] 0] unencrypted] \
+            [llength [::test::gcomemo::unencryptedWarnings]]
+    } -result {security-error failed 0 0}
+
+test groupcall-omemo-unsealed-accept-taken-with-allow-clear {joined with -allow_clear 1, the same unsealed answer is taken: the leg goes on, its row's encryption clear, a <Warning> code unencrypted, the state unencrypted; leaving forgets the permission} \
+    {*}$::test::gcomemo::env -body {
+        ::test::gcomemo::up
+        ::test::gcomemo::romeoOffers
+        ::test::gcomemo::room [::test::gcomemo::presence romeo \
+            -jid $::test::gcomemo::RFULL -device $::test::gcomemo::RDEV]
+        c.groupcall join -jid $::test::gcomemo::ROOM -allow_clear 1
+        c conn feed [::test::gcomemo::presence me -self 1 -jid $::test::gcomemo::JFULL -contents 0]
+        set sid [::test::gcomemo::offer romeo]
+        c conn feed [::test::gcomemo::session session-accept $sid $::test::gcomemo::RFULL \
+            [list [::test::gcomemo::plainFp DD:EE:FF active]]]
+        ::test::gcomemo::settle
+        set term [::test::gcomemo::jingleTo $::test::gcomemo::RFULL session-terminate]
+        set r [::test::gcomemo::row romeo]
+        set st [lindex [c.groupcall get -jid $::test::gcomemo::ROOM] 0]
+        set out [list [expr {$term eq ""}] [dict get $r leg] [dict get $r encryption] \
+            [dict get $st unencrypted] [llength [::test::gcomemo::unencryptedWarnings]] \
+            [expr {$sid in [lmap c [c.calls list] { dict get $c sid }]}]]
+        c.groupcall leave -jid $::test::gcomemo::ROOM
+        lappend out [c.groupcall AllowsClear $::test::gcomemo::ROOM]
+    } -result {1 connecting clear 1 1 1 0}
+
+# How many session-initiates we wrote to $to.
+proc ::test::gcomemo::initiatesTo {to} {
+    set n 0
+    foreach w [c conn get_written] {
+        if {[xsearch $w -get @to] ne $to} continue
+        set jg [xsearch $w jingle -ns urn:xmpp:jingle:1 -get node]
+        if {$jg ne "" && [xsearch $jg -get @action] eq "session-initiate"} { incr n }
+    }
+    return $n
+}
+
+test groupcall-omemo-unsealed-leg-asks-and-allow-clear-mid-call-dials-again {the leg refused for an unsealed fingerprint says so with a <Warning> code unsealed naming the nick; join -allow_clear 1 on the call we are in dials them again, and the same unsealed answer is taken, encryption clear} \
+    {*}$::test::gcomemo::env -body {
+        ::test::gcomemo::up
+        ::test::gcomemo::romeoOffers
+        ::test::gcomemo::room [::test::gcomemo::presence romeo \
+            -jid $::test::gcomemo::RFULL -device $::test::gcomemo::RDEV]
+        ::test::gcomemo::join
+        set sid [::test::gcomemo::offer romeo]
+        c conn feed [::test::gcomemo::session session-accept $sid $::test::gcomemo::RFULL \
+            [list [::test::gcomemo::plainFp DD:EE:FF active]]]
+        ::test::gcomemo::settle
+        set asks [lmap w [::test::gcomemo::warnings] {
+            if {[dict getdef $w -code ""] ne "unsealed"} continue
+            dict get $w -nick
+        }]
+        set first [list [dict get [::test::gcomemo::row romeo] leg] [c.groupcall AllowsClear $::test::gcomemo::ROOM]]
+        set inits0 [::test::gcomemo::initiatesTo $::test::gcomemo::RFULL]
+        c.groupcall join -jid $::test::gcomemo::ROOM -allow_clear 1
+        ::test::gcomemo::settle
+        set sids [lmap e $::_emitted {
+            if {[lrange $e 0 1] ne {groupcall <PeerJoined>}} continue
+            dict get [lrange $e 2 end] -sid
+        }]
+        set sid2 [lindex $sids end]
+        ::test::gcomemo::answerExtdisco
+        mockmedia::drive localDescription [::test::gcomemo::pcOf $sid2] $::test::gcomemo::OFFER offer
+        ::test::gcomemo::settle
+        set init [expr {[::test::gcomemo::initiatesTo $::test::gcomemo::RFULL] - $inits0}]
+        c conn feed [::test::gcomemo::session session-accept $sid2 $::test::gcomemo::RFULL \
+            [list [::test::gcomemo::plainFp DD:EE:FF active]]]
+        ::test::gcomemo::settle
+        set r [::test::gcomemo::row romeo]
+        list $asks $first [expr {$sid2 ne $sid}] $init [dict get $r leg] [dict get $r encryption] \
+            [dict get [lindex [c.groupcall get -jid $::test::gcomemo::ROOM] 0] unencrypted]
+    } -result {romeo {failed 0} 1 1 connecting clear 1}

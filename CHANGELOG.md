@@ -3,6 +3,23 @@
 ## Unreleased
 
 Host-visible
+- A Muji call never goes unencrypted on its own (the owner's ruling of
+  2026-11-30): a call invite or answer that cannot be sealed in a chat
+  whose OMEMO is on (a peer with OMEMO 0.3 alone, as Dino) is still
+  refused, and a leg whose participant announced an OMEMO device but sent
+  its DTLS fingerprint unsealed (Dino 0.5 before any OMEMO session with
+  us) still fails closed, now with `groupcall <Warning>` code `unsealed`
+  naming the nick. `groupcall start`, `invite`, `join` and `decline` take
+  `-allow_clear 1`, which a host passes only after asking the user: the
+  message goes in the clear and such a leg is taken, its row's encryption
+  `clear`; on a call we are already in, `join -jid $room -allow_clear 1`
+  dials every leg refused that way again. Whatever went unencrypted says
+  so: `<Warning>` code `unencrypted` each time, and `<State>`'s
+  `unencrypted` for the rest of the call.
+- A Muji `groupcall join` whose room refuses the MUC join (its error, such
+  as a MUX voice channel's feature-not-implemented) says so with
+  `<StartFailed>` beside its `<Left>`, as `start`'s failures do; a host
+  waiting on `<StartFailed>` heard nothing before.
 - A browser worker can send and fetch the files of a Megolm chat (megolm/0,
   and a gateway's encrypted Matrix files): a backend made with `-transfer
   memory -transfer-sealed 1` hands the page their ciphertext as `file
@@ -58,6 +75,31 @@ Host-visible
   A host should ask for the device's own unlock before `account
   link_device` and `history allow`: a linked device is verified, and a
   verified, allowed device is handed the encrypted past.
+- A member can join a room's voice channel without listing the room's
+  channels first: `mux join` reads the room's channels itself again, so
+  every channel is known from the join on (a voice channel as one, a text
+  channel as an OMEMO channel before its first join), and while that
+  answer is out `groupcall join` on a channel of the room asks the
+  channel what it is. 1.3.0-rc8 dropped the read with the Megolm
+  channels: `groupcall join` on a voice channel never listed (`mux
+  channels`) nor asked (`muxvoice channel`) was made a Muji call, whose
+  room join the channel refuses, and the call never began.
+- `mux create_channel` and `mux update_channel` take a voice channel's
+  options (mux-voice-0 §3.1): `-voice_max`, `-voice_video`,
+  `-voice_screen`, `-voice_stage` and `-voice_e2ee`, sent as the
+  `voice-*` fields; until now a client could make no stage channel.
+- `muxvoice set_hand -raised 1` on a channel that is no stage is an
+  error. Before, the hand was kept and sent in every later `<state/>`,
+  which the service refuses whole off a stage: after one raised hand our
+  mute and deafen no longer reached the others, and nothing said so. A
+  refused `<state/>` is logged now.
+- A MUX channel member learns a change of its permissions at once:
+  `tacky::xmpp::mucservice` puts a member dict's `self` elements (the MUX
+  service's `<permissions/>`) into the member's presence to its own
+  sessions, so the service's refresh after a hat or overwrite change
+  reaches the client, whose mux module raises `<PermissionsChanged>` from
+  it. Before, the service's `self` was dropped and a change was learnt at
+  the next `mux permissions`.
 - Megolm between XMPP accounts, no gateway needed
   (`https://ns.another.im/megolm/0`, docs/protocol/megolm-0.md; it replaces
   matrix-e2e/0, which is read in stored stanzas and never written). For a
@@ -123,12 +165,37 @@ Build
   target builds chose that backend; `make audit` passes again.
 
 Tests
+- `tests/integration/test_mux_voice.tcl`: MUX voice channels in this
+  tree's own rigs, against the MUX service's real livekit-server
+  (`tests/servers/with_mux.sh`, now on the 0.2.0-rc2 image, runs it with
+  `MUX_VOICE=builtin`, the default, and gives every microphone the webrtc
+  backend's 440 Hz test tone): three members in a pairwise call, the OMEMO
+  binding, encrypted sound decoded both ways, mute for me, deafen,
+  camera, server mute, move, ban, a stage channel's hand and speaker, a
+  full rejoin with a new token, a signal resume, a 1.3 beta's `mls` pin.
+  `test_mux_perms.tcl`: `<PermissionsChanged>` without asking (with the
+  service from source, `MUX_SRC`). `tests/servers/sharded.sh` runs the
+  `test_mux_*` suites on one more ejabberd and Prosody rig with the MUX
+  component (`SHARD_MUX=0` leaves them out), and no longer takes
+  `with_mux.sh` for a server; `with_prosody.sh` takes a peer rig
+  (`XMPP_S2S_PEERS`, `XMPP_S2S_PEER_PORT`) as `with_ejabberd.sh` does.
+
 - Rig suite test_groupcall_omemo: Muji legs sealed with OMEMO between three
   accounts of ours (in a room's call and a hosted three-way call, every leg
   `omemo` both ways with one SAS per pair) and XEP-0482 invites and answers
   inside an OMEMO 2 envelope from a one-to-one chat, read off each sender's
   wire; ejabberd 26.09, Prosody 13, MongooseIM, Openfire. Two screen-share
   cases in test_groupcall_video (webrtc's synthetic screen).
+- Unencrypted Muji calls on the user's say: five unit cases in
+  test_groupcall_omemo (refused without allow_clear, an invite and a start
+  with it, an unsealed leg failed closed then taken, the mid-call yes
+  dialling again), four Dino rig cases (a first call fails closed by
+  default; with allow_clear it goes on unencrypted; Dino's room call
+  joined by a new device of ours is sealed, since we dial Dino; Dino
+  leaves once its only leg is refused, so a host should ask before
+  starting, not after). The Dino rig overlays its container's scripts
+  with the checkout's, opens the ringing chat before answering and leaves
+  a failed case's call.
 - tests/interop/dino and tests/interop/movim: live Muji calls with Dino
   0.5 (headless in a container) and Movim 0.35 (its daemon and pages in a
   container, Chromium driven by Playwright) beside the ejabberd rig, the

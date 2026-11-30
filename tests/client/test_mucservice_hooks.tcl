@@ -108,6 +108,26 @@ test mucservice-hooks-a-member-without-a-session-can-be-shown-and-taken-away {no
         [xsearch [item [lindex $a 0]] -get @affiliation] [brief $b]
 } -result {{{presence {} r1@muc.example.test/Juliet romeo@example.test/a}} 1 member {{presence unavailable r1@muc.example.test/Juliet romeo@example.test/a}}}
 
+test mucservice-hooks-self-elements-go-to-the-members-own-sessions-alone {a member dict's `self` (MUX's <permissions/>) is in the member's presence to its own session, with 110, and not in the presence the other occupant gets; a later occupant_changed with a new `self` replaces it} {*}$common -body {
+    up
+    enter $ROMEO Romeo
+    enter $JULIET Juliet
+    peer forget
+    tacky::xmpp::mucservice notify $::H occupant_changed $R1 romeo@example.test \
+        [dict create nick Romeo affiliation owner self [list [j permissions -ns urn:test:perm -version v1]]]
+    set a [gather]
+    tacky::xmpp::mucservice notify $::H occupant_changed $R1 romeo@example.test \
+        [dict create nick Romeo affiliation owner self [list [j permissions -ns urn:test:perm -version v2]]]
+    set b [gather]
+    set out {}
+    foreach set [list $a $b] {
+        foreach p $set {
+            lappend out [xsearch $p -get @to] [xsearch $p permissions -ns urn:test:perm -get @version]
+        }
+    }
+    set out
+} -result {romeo@example.test/a v1 juliet@example.test/b {} romeo@example.test/a v2 juliet@example.test/b {}}
+
 # -- round 3 -------------------------------------------------------------------------------
 
 proc bodies {nodes} {

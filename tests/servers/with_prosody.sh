@@ -121,6 +121,33 @@ export XMPP_UPLOAD_PORT="$UPLOAD_PORT_HOST"
 PROXY65_PORT_HOST="${XMPP_PROXY65_PORT:-$((PORT_HOST + 555))}"
 export XMPP_PROXY65_PORT="$PROXY65_PORT_HOST"
 
+# Federation with a peer rig on this host (the MUX service's e2e s2s suite,
+# the peer an ejabberd rig as with_ejabberd.sh's XMPP_S2S_PEERS has it):
+# XMPP_S2S_PEERS names the peer's domains, XMPP_S2S_PEER_PORT its s2s port,
+# which this server dials for each of them (the community
+# mod_s2sout_override: no SRV lookup), and its own s2s listener is
+# XMPP_S2S_PORT, else the client port plus 47, on the loopback. Without TLS
+# (each rig's CA is its own) and authenticated by dialback, as ejabberd's
+# rig does it. Without XMPP_S2S_PEERS: no s2s at all.
+S2S_PORT_HOST="${XMPP_S2S_PORT:-$((PORT_HOST + 47))}"
+S2S_CONFIG='-- No server-to-server: the rig is one domain, and the ejabberd rig may run
+-- beside this one on the same host network (both would take 5269).
+s2s_ports = { }'
+if [ -n "${XMPP_S2S_PEERS-}" ]; then
+  [ -n "${XMPP_S2S_PEER_PORT-}" ] || { echo "with_prosody.sh: XMPP_S2S_PEERS needs XMPP_S2S_PEER_PORT" >&2; exit 1; }
+  export XMPP_S2S_PORT="$S2S_PORT_HOST"
+  overrides=""
+  for h in $XMPP_S2S_PEERS; do overrides="$overrides  [\"$h\"] = \"tcp://127.0.0.1:${XMPP_S2S_PEER_PORT}\";
+"; done
+  S2S_CONFIG="-- The peer rig (XMPP_S2S_PEERS): s2s on the loopback, in the clear, dialback.
+s2s_ports = { ${S2S_PORT_HOST} }
+s2s_interfaces = { \"127.0.0.1\" }
+s2s_require_encryption = false
+s2s_secure_auth = false
+s2sout_override = {
+${overrides}}"
+fi
+
 export XMPP_SERVER="prosody"
 export XMPP_SERVER_CONTAINER="$CONTAINER_NAME"
 
@@ -193,6 +220,15 @@ OAUTH2_REGISTRATION_KEY=$(head -c 24 /dev/urandom | od -An -tx1 | tr -d ' \n')
 
 # ─── Prosody config ──────────────────────────────────────────────────────────
 
+S2S_MODULE=""
+S2S_COMPONENT_LINE=""
+if [ -n "${XMPP_S2S_PEERS-}" ]; then
+  S2S_MODULE='"s2sout_override";'
+  # A component takes no global module: its own s2s out (a dialback
+  # verify, its answers to the peer's users) is overridden only with the
+  # module on its host too.
+  S2S_COMPONENT_LINE='modules_enabled = { "s2sout_override" }'
+fi
 SM_MODULE=""
 if [ "$ENABLE_SM" = true ]; then
   # sasl2_sm: SM enable/resume inline in SASL2 and Bind 2; it needs smacks.
@@ -224,14 +260,13 @@ modules_enabled = {
   -- The rig's own (tests/servers/prosody/): ejabberd's kick_session,
   -- POST /api/kick_session from the loopback (mod_rig_api.lua).
   "rig_api";
+  ${S2S_MODULE}
 }
 allow_user_invites = true
 allow_contact_invites = true
 plugin_paths = { "/opt/rig-modules"; "/opt/prosody-modules" }
 c2s_ports = { ${PORT_HOST} }
--- No server-to-server: the rig is one domain, and the ejabberd rig may run
--- beside this one on the same host network (both would take 5269).
-s2s_ports = { }
+${S2S_CONFIG}
 
 -- XEP-0114 external components (tacky/xmpp/component's integration suite), on the
 -- loopback only, like HTTP below; the one component is declared at the end.
@@ -345,6 +380,7 @@ Component "proxy.${DOMAIN}" "proxy65"
 -- tacky/xmpp/component's integration suite (_lib.sh: XMPP_COMPONENT_SECRET).
 Component "${COMPONENT_DOMAIN}"
     component_secret = "${XMPP_COMPONENT_SECRET}"
+    ${S2S_COMPONENT_LINE}
 EOF
 
 # ─── Start & wait ────────────────────────────────────────────────────────────

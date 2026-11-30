@@ -110,6 +110,29 @@ def main():
             rej = [w for w in ws if re.search(r"^Reject$", w[0])]
             if not hit and rej:
                 hit = [(rej[-1][0] + "+88", rej[-1][1] + 88, rej[-1][2])]
+            # Nor does it read either button on the widget's light-blue band
+            # of an incoming group call ("Ring ring...!" above them): Accept
+            # is 192 px right of and 52 px under its "Ring".
+            ring = [w for w in ws if w[0] == "Ring" and w[1] > 305]
+            if not hit and ring:
+                # Taken once the ring line is gone; else the next guess.
+                for dy in (52, 44, 60, 36, 68):
+                    click_at(ring[-1][1] + 192, ring[-1][2] + dy)
+                    time.sleep(3)
+                    if not [w for w in words() if w[0] == "Ring" and w[1] > 305]:
+                        print("clicked Ring+192+%d" % dy, ring[-1][1] + 192, ring[-1][2] + dy)
+                        shot("accepted")
+                        return
+                continue
+            # The widget stands in the caller's conversation alone: another
+            # one open (a room of an earlier case), its row in the list
+            # says "Incoming call" and is opened first.
+            if not hit:
+                row = [w for w in ws if w[0] == "Incoming" and w[1] < 305]
+                if row:
+                    click_at(row[-1][1], row[-1][2])
+                    time.sleep(1)
+                    continue
             if hit:
                 click_at(hit[-1][1], hit[-1][2])
                 print("clicked", *hit[-1])

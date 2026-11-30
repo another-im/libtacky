@@ -301,7 +301,10 @@ def servers_of(root, marks):
     starts with (mongooseim runs as mongoose)."""
     names = set(marks.values())
     order = ['prosody', 'ejabberd', 'mongooseim', 'openfire']
+    # with_mux.sh is a component on a server's rig (sharded.sh's MUX rig,
+    # its log <server>-mux.log among the server's), not a server.
     found = [os.path.basename(p)[5:-3] for p in glob.glob(os.path.join(root, SERVERS, 'with_*.sh'))]
+    found = [s for s in found if s != 'mux']
     found = sorted(found, key=lambda s: (order.index(s) if s in order else len(order), s))
     out = []
     for s in found:

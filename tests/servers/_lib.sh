@@ -295,6 +295,10 @@ USERS=(
   # who owns the suite's room.
   "identa:identapass"
   "identb:identbpass"
+  # test_mux_voice.tcl: three members of one MUX room's voice channels.
+  "vox1:vox1pass"
+  "vox2:vox2pass"
+  "vox3:vox3pass"
 )
 if [ -n "${XMPP_USERS-}" ]; then
   read -ra USERS <<<"$XMPP_USERS"

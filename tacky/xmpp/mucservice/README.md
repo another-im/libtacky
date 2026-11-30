@@ -116,7 +116,10 @@ string the backend picks for a remote member (a gateway's "tg:42"); a
 may be left out: affiliation none, the role from the affiliation, hats a
 list of `{uri title ?hue?}`; `sees_jids 1|0` whether this member, as a
 receiver, is shown other occupants' real JIDs, and when left out the room's
-rule decides: a moderator, or anyone in a non-anonymous room).
+rule decides: a moderator, or anyone in a non-anonymous room). Since 1.3.0,
+`self` is a list of element node dicts put into this member's presence to
+its own sessions alone (MUX's `<permissions/>` in a channel, so a hat or
+overwrite change reaches the member with the refresh's presence).
 
 | method | answers | used for |
 |---|---|---|

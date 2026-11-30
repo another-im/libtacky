@@ -32,7 +32,7 @@ proc ::tacky::xmpp::mucservice::Entry {m info virtual} {
     dict create nick [Getd $m nick] jid [Getd $m jid] affiliation $aff role $role \
         hats [Getd $m hats] last [tacky::clock milliseconds] virtual $virtual show "" status "" \
         protected [expr {[string is true -strict [Getd $m protected 0]] ? 1 : 0}] \
-        seesjids [SeesKey $m]
+        seesjids [SeesKey $m] self [Getd $m self]
 }
 
 # A member dict's `sees_jids`: 1 or 0 as the backend says, "" when it says
@@ -131,6 +131,7 @@ proc ::tacky::xmpp::mucservice::OccPresence {H k mid to args} {
         set real [lindex [MidSessions $k $mid] 0]
     }
     set see [expr {$real ne "" && [SeesJid $k $to $mid]}]
+    set own [expr {$type eq "" && [MidOf $k $to] eq $mid}]
     j presence {*}$attrs {
         if {$type eq "" && [Getd $e show] ne ""} { j show -body [Getd $e show] }
         if {[dict get $o -status] ne ""} {
@@ -165,6 +166,11 @@ proc ::tacky::xmpp::mucservice::OccPresence {H k mid to args} {
                     j hat {*}$hattrs
                 }
             }
+        }
+        # The member dict's `self`: elements for the member's own sessions
+        # alone (a MUX channel's <permissions/>, its standing there).
+        if {$own} {
+            foreach n [Getd $e self] { j #as-is $n }
         }
     }
 }
@@ -678,7 +684,7 @@ proc ::tacky::xmpp::mucservice::Notified {H room viewer event pos opts} {
             if {[Getd $info nick] ne "" && [Getd $info nick] ne [dict get $e nick]} {
                 Renamed $H $k $mid [dict get $info nick]
             }
-            foreach f {jid affiliation role hats protected} {
+            foreach f {jid affiliation role hats protected self} {
                 if {[dict exists $info $f]} { RSet $k [list occ $mid $f] [dict get $info $f] }
             }
             if {[dict exists $info sees_jids]} { RSet $k [list occ $mid seesjids] [SeesKey $info] }
