@@ -155,9 +155,11 @@
 #          info.thumbnail_url or thumbnail_file and thumbnail_info.
 #          {MATRIX MEDIA src} for a SRC that is neither
 #   ::tacky::xmpp::matrix::media_of CONTENT -> {kind name mime size width
-#          height duration url thumb_url caption} of an m.image, m.video,
+#          height duration url thumb_url thumb_mime thumb_size thumb_width
+#          thumb_height caption} of an m.image, m.video,
 #          m.audio or m.file content with url or a well-formed file (url and
-#          thumb_url as media_url gives them, thumb_url "" without one; name
+#          thumb_url as media_url gives them, thumb_url "" without one, the
+#          thumb_* numbers and type thumbnail_info's, "" when absent; name
 #          filename, else body; caption the body when a filename is there
 #          and the body is another text, else ""; the numbers "" when
 #          absent), "" for any other content
@@ -981,15 +983,30 @@ proc ::tacky::xmpp::matrix::decrypt_file {t bytes} {
     ::tacky::crypto::aes_ctr [dict get $p key] [dict get $p iv] $bytes
 }
 
+# An https url an EncryptedFile's ciphertext may be at when no gateway
+# mints an mxc for it (megolm-0 §6: the sender's XEP-0363 service).
+proc ::tacky::xmpp::matrix::HttpsOk {url} {
+    expr {[string length $url] <= 2000 && [regexp {^https://[^\s#<>"\\]+$} $url]}
+}
+
 proc ::tacky::xmpp::matrix::media_url {mxc {t ""}} {
-    if {![MxcOk $mxc]} { Fail MEDIA mxc "not an mxc URI" }
-    if {$t eq ""} { return $mxc }
+    set https [HttpsOk $mxc]
+    if {![MxcOk $mxc] && !$https} { Fail MEDIA mxc "not an mxc URI" }
+    if {$t eq ""} {
+        # Only an encrypted file is told apart from any https share.
+        if {$https} { Fail MEDIA mxc "an https url without its EncryptedFile" }
+        return $mxc
+    }
     set p [FileParts $t]
-    return $mxc#[binary encode hex [dict get $p iv]][binary encode hex [dict get $p key]][binary encode hex [dict get $p sha256]]
+    return [expr {$https ? "megolm+" : ""}]$mxc#[binary encode hex [dict get $p iv]][binary encode hex [dict get $p key]][binary encode hex [dict get $p sha256]]
 }
 
 proc ::tacky::xmpp::matrix::media_parse {url} {
-    if {![regexp {^([^#]*)(#(.*))?$} $url -> mxc hash frag] || ![MxcOk $mxc]} { return "" }
+    if {![regexp {^([^#]*)(#(.*))?$} $url -> mxc hash frag]} { return "" }
+    # megolm+https://...#KEY: the ciphertext at an https url (always keyed).
+    set https [string match megolm+https://* $mxc]
+    if {$https} { set mxc [string range $mxc 7 end] }
+    if {$https ? (![HttpsOk $mxc] || $hash eq "") : ![MxcOk $mxc]} { return "" }
     if {$hash eq ""} { return [dict create mxc $mxc key "" iv "" sha256 ""] }
     if {![regexp {^[0-9a-fA-F]{160}$} $frag]} { return "" }
     set b [binary decode hex $frag]
@@ -1001,7 +1018,9 @@ proc ::tacky::xmpp::matrix::media_parse {url} {
 # EncryptedFile whose url the caller set; {MATRIX MEDIA src} otherwise.
 proc ::tacky::xmpp::matrix::MediaSrc {src} {
     if {[jkind $src] eq "object"} {
-        if {![MxcOk [JStr $src url]]} { Fail MEDIA src "the EncryptedFile has no mxc url" }
+        if {![MxcOk [JStr $src url]] && ![HttpsOk [JStr $src url]]} {
+            Fail MEDIA src "the EncryptedFile has no mxc or https url"
+        }
         FileParts $src
         return [list file $src]
     }
@@ -1117,6 +1136,10 @@ proc ::tacky::xmpp::matrix::media_of {content} {
         size [JCount $content info size] width [JCount $content info w] \
         height [JCount $content info h] duration [JCount $content info duration] \
         url $url thumb_url [MediaUrlOf $content {info thumbnail_url} {info thumbnail_file}] \
+        thumb_mime [JStr $content info thumbnail_info mimetype] \
+        thumb_size [JCount $content info thumbnail_info size] \
+        thumb_width [JCount $content info thumbnail_info w] \
+        thumb_height [JCount $content info thumbnail_info h] \
         caption $caption
 }
 

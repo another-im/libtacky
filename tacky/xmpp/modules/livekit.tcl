@@ -47,7 +47,9 @@
 #                          0 when the call cannot (it has left already)
 #   SessJoined JID         in the call, before the members are told
 #   SessPeers JID          the members already in were told
-#   TickHook JID NOW       each tick (MatrixRTC: the key policy's)
+#   TickHook JID NOW       each tick (the key policy's: PolicyTick)
+#   PolicySend JID TO I, PolicyUsed JID   a type running the key policy
+#                          (PolicyOpen; matrixrtc.tcl, muxvoice.tcl's megolm)
 #   LeaveSignal JID S      leaving: what the type tells its side
 #   LeaveDone JID S REASON torn down, before the last state goes out
 #   LeavePending JID       leave with no session yet (a token still asked)
@@ -167,6 +169,109 @@ tacky::type::macro livekit_engine {ns} {
 
     # Our own participant id in the SFU's room (the JoinResponse's).
     method SelfId {jid} { dict getdef [dict get $Sess $jid] self_identity "" }
+
+    # -- the per-member key policy (Olm-carried frame keys) -----------------
+    #
+    # A call whose every member sends its own frame key to the others'
+    # devices over Olm (a MatrixRTC call, matrixrtc.tcl; a MUX voice
+    # channel in Megolm mode, muxvoice.tcl) runs the native key policy
+    # (tacky-livekit keys.rs, `Lk policy`): told who is in the call and the
+    # time, it says when to make a key, whom to send which, and when to
+    # use it. The type answers
+    #   PolicySend JID TO INDEX  our key INDEX to member TO (its key in Live)
+    #   PolicyUsed JID           our encryptor took a new index (after `use`)
+    # and keeps the policy handle in Sess's `policy` (Teardown frees it).
+
+    method PolicyOpen {jid} {
+        dict set Sess $jid policy [$self Lk policy new [tacky::clock milliseconds]]
+    }
+
+    # WHO: the members' keys (ours left out) the policy is to know of now.
+    method PolicyMembers {jid who} {
+        if {![dict exists $Sess $jid] || [dict get $Sess $jid policy] eq ""} return
+        $self RunKeyActions $jid [$self Lk policy membership [dict get $Sess $jid policy] \
+            [tacky::clock milliseconds] $who]
+    }
+
+    method PolicyTick {jid now} {
+        if {![dict exists $Sess $jid] || [dict get $Sess $jid policy] eq ""} return
+        $self RunKeyActions $jid [$self Lk policy tick [dict get $Sess $jid policy] $now]
+    }
+
+    # The policy's actions: a new key drawn and set, a key sent to a
+    # member's device, the encryptor switched to an index.
+    method RunKeyActions {jid actions} {
+        foreach a $actions {
+            if {![dict exists $Sess $jid]} return
+            switch -- [dict get $a type] {
+                new_key {
+                    set i [dict get $a index]
+                    set key [::tacky::crypto::random 32]
+                    dict set Sess $jid keys $i $key
+                    $self E2ee set_key $jid [$self SelfId $jid] $i $key
+                }
+                send {
+                    # TO is a list of members: every member the policy
+                    # names at once gets the key.
+                    foreach to [dict get $a to] {
+                        if {![dict exists $Sess $jid]} return
+                        $self PolicySend $jid $to [dict get $a index]
+                    }
+                }
+                use {
+                    dict set Sess $jid key_index [dict get $a index]
+                    $self E2ee use_key $jid [$self SelfId $jid] [dict get $a index]
+                    $self PolicyUsed $jid
+                }
+            }
+        }
+    }
+
+    # The to-device content of `io.element.call.encryption_keys` handing
+    # our key INDEX (32 bytes) of ROOM out: Element Call's shape (the
+    # legacy media_key beside keys[], member.claimed_device_id), with
+    # member.user_id when USER is given (megolm-0 §9), member_id for
+    # generation B. B64 the key's encoding: std (unpadded standard base64,
+    # what Element Call writes and megolm-0 §9 has) or url; both are read.
+    proc CallKeyContent {room dev memberId gen index key now {user ""} {b64 std}} {
+        set enc [J b64 $key]
+        if {$b64 eq "url"} { set enc [string map {+ - / _} [string trimright $enc =]] }
+        set k [J jobj index [J jint $index] key [J jstr $enc]]
+        set member [J jobj claimed_device_id [J jstr $dev] id [J jstr $memberId]]
+        if {$user ne ""} {
+            set member [J jput $member user_id [J jstr $user]]
+            set member [J jput $member device_id [J jstr $dev]]
+        }
+        set c [J jobj room_id [J jstr $room] media_key $k keys [J jarr $k] \
+            member $member call_id [J jstr ""] device_id [J jstr $dev] sent_ts [J jint $now]]
+        if {$gen eq "B"} { set c [J jput $c member_id [J jstr $memberId]] }
+        return $c
+    }
+
+    # A call key content's key: {INDEX KEY} (media_key, else keys[0]; the
+    # key in standard or URL-safe base64, padded or not, 32 bytes), "" for
+    # a malformed one.
+    proc CallKeyOf {c} {
+        set k [J jget $c media_key]
+        if {$k eq ""} { set k [lindex [J jlist [J jget $c keys]] 0] }
+        if {$k eq ""} { return "" }
+        set index [J jval $k index]
+        set enc [string map {- + _ /} [J jval $k key]]
+        while {[string length $enc] % 4} { append enc = }
+        if {![string is integer -strict $index] || $index < 0 || $index > 255
+                || [catch {binary decode base64 -strict $enc} key] || [string length $key] != 32} {
+            return ""
+        }
+        return [list $index $key]
+    }
+
+    # The device a call key content claims: member.claimed_device_id, else
+    # its device_id.
+    proc CallKeyDevice {c} {
+        set claimed [J jval $c member claimed_device_id]
+        if {$claimed eq ""} { set claimed [J jval $c device_id] }
+        return $claimed
+    }
 
     # Whether URL may be a focus or a JWT service: SCHEME, no credentials,
     # a host that is no address of this machine or a private network's

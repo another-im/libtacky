@@ -137,7 +137,7 @@
         "path": {"type": "string", "required": true},
         "sfs_id": {"type": "string", "doc": "The XEP-0447 <file-sharing/> id: what a later <sources/> for the file names ('' for a share that had none)."},
         "size": {"type": "int", "required": true},
-        "thumb": {"type": "string", "required": true, "doc": "A `data:` URI for the XEP-0264 thumbnail the message carried, or `''`: a XEP-0231 `cid:` one resolved, or (since 1.1.5) an inline `data:image/png|jpeg|webp;base64` one of at most 16 KiB, as anotherim-desktop sends."},
+        "thumb": {"type": "string", "required": true, "doc": "A `data:` URI for the XEP-0264 thumbnail the message carried, or `''`: a XEP-0231 `cid:` one resolved, or (since 1.1.5) an inline `data:image/png|jpeg|webp;base64` one of at most 16 KiB, as anotherim-desktop sends. Since 1.3.0 also a received Megolm or Matrix media event's thumbnail (thumbnail_file, or a gateway's plain thumbnail_url): fetched by the library itself under exactly the chat's automatic-download rule (`attachment_autofetch` and its host rule; the size that counts is the thumbnail's own, 256 KiB at most), checked against its hash, decrypted and taken only as a PNG, JPEG or WebP picture by its own bytes; it lands after the row, told by `<Edited>`, with `thumb_width` and `thumb_height` from the event."},
         "thumb_height": {"type": "int", "required": true},
         "thumb_width": {"type": "int", "required": true, "doc": "The thumbnail's size, as XEP-0264 defines those attributes."},
         "type": {"type": "string", "required": true},
@@ -758,15 +758,29 @@
         "verify": {"type": "string", "required": true, "doc": "`none` (no binding came: a guest, an older client, or no key from them yet; or the room's channels never paired their occupant id with a real JID), `ok` (the signature verifies under the identity key we hold for that device), `bad` (it names another JID than the one the channel pairs with their occupant id, or it does not verify: a key swapped on the way, or a device whose identity changed since we pinned it), `unknown` (we hold no key for that device yet: its bundles are asked and <State> tells again)."}
       }
     },
+    "GroupcallKeyDevice": {
+      "doc": "Since 1.3.0-rc8. One participant of a megolm call, on GroupcallKeys.megolm: the device its occupancy item names (its full JID, mapped to its user's published Megolm device, docs/protocol/megolm-0.md §1.2) and that device's trust. Our frame key goes only to a device in state `ok` that is not blocked, and theirs is taken only from it.",
+      "kind": "object",
+      "open": false,
+      "fields": {
+        "device_id": {"type": "string", "required": true, "doc": "Its Matrix device id, \"\" unless `state` is ok."},
+        "jid": {"type": "string", "required": true, "doc": "The full JID the occupancy names for it, \"\" for none."},
+        "occupant_id": {"type": "string", "required": true, "doc": "The participant (their occupant id in the call)."},
+        "state": {"type": "string", "required": true, "doc": "`ok` (a published device of its user), `asking` (its user's devices being read), `none` (no JID named, or that JID is no published device of its user: no key goes to it, none is taken from it)."},
+        "trust": {"type": "string", "required": true, "doc": "`verified`, `unverified` or `blocked` (megolm-0 §8), \"\" unless `state` is ok."},
+        "user_id": {"type": "string", "required": true, "doc": "Its Matrix user id, \"\" unless `state` is ok."}
+      }
+    },
     "GroupcallKeys": {
       "doc": "Since 1.3.0-rc7. An encrypted MUX voice call's frame keys, on its <State> (`keys`).",
       "kind": "object",
       "open": false,
       "fields": {
-        "authenticated": {"type": "bool", "doc": "Since 1.3.0-rc7, with `omemo`: every other participant's call key is signed by an OMEMO device of theirs this account trusts (`verify` ok, `trust` trusted): the call is authenticated without comparing the code. False while anyone's is not (a guest's, a device without the binding, an untrusted or unknown one): compare the code with them."},
+        "authenticated": {"type": "bool", "doc": "Since 1.3.0-rc7, with `omemo`: every other participant's call key is signed by an OMEMO device of theirs this account trusts (`verify` ok, `trust` trusted): the call is authenticated without comparing the code. Since 1.3.0-rc8, with `megolm`: every other participant's device is verified (Olm authenticates each frame key to its device; there is no code). False while anyone's is not (a guest's, a device without the binding, an untrusted or unknown one): compare the code with them."},
         "index": {"type": "int", "required": true, "doc": "Our current key index (0..255), -1 before the first."},
+        "megolm": {"type": "list<GroupcallKeyDevice>", "doc": "Since 1.3.0-rc8, a megolm call (a MUX Megolm channel's, docs/protocol/megolm-0.md §9): each other participant's device as the occupancy names it, with its trust. Absent in the other modes."},
         "missing": {"type": "list<string>", "required": true, "doc": "The occupant ids of the participants whose key has not come."},
-        "mode": {"type": "string", "required": true, "doc": "`pairwise`, as the call's `e2ee` (`mls` in 1.3 betas only)."},
+        "mode": {"type": "string", "required": true, "doc": "`pairwise` or `megolm`, as the call's `e2ee` (`mls` in 1.3 betas only)."},
         "omemo": {"type": "list<GroupcallKeyBinding>", "doc": "Since 1.3.0-rc7, pairwise in a MUX channel whose members see each other's JIDs (not a room's lobby, not a guest's own call): each other participant's call key as their OMEMO identity vouches for it (libtacky's docs/protocol/mux-voice-omemo-0.md). Absent elsewhere: the code (`sas`) alone vouches there."},
         "sas": {"type": "list<int>", "doc": "Pairwise: the call's code, seven indices into the SAS emoji (calls <Security>'s table) over every participant's public key, ours included: everyone in the call sees the same seven unless a key was swapped on the way, which reading them aloud finds. It changes when someone joins or leaves."},
         "sas_emoji": {"type": "list<string>", "doc": "Pairwise: the code as emoji."},
@@ -817,11 +831,11 @@
         "chat": {"type": "jid", "required": true, "doc": "The chat the call belongs to (see GroupcallCall.chat); `\"\"` when none."},
         "count": {"type": "int", "required": true, "doc": "Occupants announcing the call (not merely preparing), us included."},
         "declined": {"type": "list<jid>", "doc": "Since 1.3.0, a MatrixRTC call in a room that we started: the members who declined our ring (MSC4310), their JIDs at the gateway; the call goes on. Absent for a Muji call."},
-        "e2ee": {"type": "string", "doc": "Since 1.3.0-beta6, a MUX voice channel's call: its media's end-to-end encryption, `none` (show that the SFU operator hears everything) or `pairwise` (frame keys sealed to each participant, since 1.3.0-rc7); `keys` says how far they came."},
+        "e2ee": {"type": "string", "doc": "Since 1.3.0-beta6, a MUX voice channel's call: its media's end-to-end encryption, `none` (show that the SFU operator hears everything), `pairwise` (frame keys sealed to each participant, since 1.3.0-rc7) or `megolm` (a MatrixRTC session, frame keys over Olm); `keys` says how far they came."},
         "focus": {"type": "GroupcallFocus", "doc": "Since 1.3.0, a MatrixRTC call's: the server the call runs on, once chosen."},
         "hosted": {"type": "bool", "required": true, "doc": "The call has a room of its own (see GroupcallCall.hosted)."},
         "jid": {"type": "jid", "required": true, "doc": "The call's room: the id every groupcall method and event uses."},
-        "keys": {"type": "GroupcallKeys", "doc": "Since 1.3.0-rc7, a MUX voice channel's encrypted call (`e2ee` pairwise) once we are in it: whose frame keys came and, pairwise, the call's code. Absent otherwise."},
+        "keys": {"type": "GroupcallKeys", "doc": "Since 1.3.0-rc7, a MUX voice channel's encrypted call (`e2ee` pairwise or megolm) once we are in it: whose frame keys came and, pairwise, the call's code. Absent otherwise."},
         "kind": {"type": "string", "doc": "Since 1.3.0-rc7. `matrixrtc` for a Matrix chat's call (MatrixRTC), `muxvoice` for a MUX voice channel's (muxvoice); absent for a Muji call."},
         "listen_off": {"type": "list<string>", "doc": "Since 1.3.0-rc7, a MUX voice channel's call: the occupant ids of the participants whose sound we turned off for ourselves (muxvoice set_listen); kept across a full rejoin, empty when none."},
         "muted": {"type": "bool", "doc": "Since 1.3.0-rc7: our microphone is muted (set_mute)."},
@@ -1102,6 +1116,7 @@
       "kind": "object",
       "fields": {
         "encrypted": {"type": "bool", "required": true, "doc": "Whether the room has m.room.encryption."},
+        "gateway": {"type": "bool", "required": false, "doc": "Since 1.3.0 (megolm/0). True for a chat through a Matrix gateway, false for a Megolm chat between XMPP accounts."},
         "trust": {"type": "MatrixChatTrust", "required": true, "doc": "The members' devices in one word."}
       }
     },
@@ -1111,12 +1126,15 @@
       "fields": {
         "algorithm": {"type": "string", "required": true, "doc": "The room's algorithm, m.megolm.v1.aes-sha2; \"\" when not encrypted."},
         "attention": {"type": "int", "required": true, "doc": "Devices waiting for the user: a changed key, a new device of a verified user."},
+        "can_encrypt": {"type": "bool", "required": false, "doc": "Since 1.3.0 (megolm/0). For a chat between XMPP accounts that is not Megolm yet: `set_encrypted` would turn it on now."},
         "direct": {"type": "bool", "required": true, "doc": "A DM."},
         "encrypted": {"type": "bool", "required": true, "doc": "Whether the room has m.room.encryption."},
+        "gateway": {"type": "bool", "required": false, "doc": "Since 1.3.0 (megolm/0). The chat is one through a Matrix gateway."},
         "jid": {"type": "jid", "required": true, "doc": "The chat."},
         "members": {"type": "list<MatrixMember>", "required": true, "doc": "The members and their devices."},
         "own_device": {"type": "string", "required": true, "doc": "This device's Matrix device id."},
         "own_verified": {"type": "bool", "required": true, "doc": "This device is cross-signed by the account's self-signing key."},
+        "reason": {"type": "string", "required": false, "doc": "Since 1.3.0 (megolm/0). Why `can_encrypt` is false, \"\" when it is true: `no_devices` (a member has no Megolm device), `anonymous_room`, `open_room`, `unknown_room` (the room has not said what it is), `no_members` (its member lists are not here yet), `no_user` (a JID with no user id)."},
         "room_id": {"type": "string", "required": true, "doc": "The Matrix room id, \"\" before the room exists (a DM not yet created)."}
       }
     },
@@ -1129,13 +1147,16 @@
       "doc": "One Matrix device (`matrix devices`).",
       "kind": "object",
       "fields": {
+        "bound": {"type": "bool", "required": false, "doc": "Since 1.3.0 (megolm/0). The device's item binds it to the OMEMO device `omemo_device` and both signatures verify: the two are one device, with one trust decision."},
         "curve25519": {"type": "string", "required": true, "doc": "Its Curve25519 key, unpadded base64."},
         "device_id": {"type": "string", "required": true, "doc": "The Matrix device id."},
         "ed25519": {"type": "string", "required": true, "doc": "Its Ed25519 key, unpadded base64 (Message.sender_fp of its messages)."},
         "first_seen": {"type": "timestamp_ms", "required": true, "doc": "When this device first saw it."},
+        "gone": {"type": "bool", "required": false, "doc": "Since 1.3.0 (megolm/0). The device is no longer in its user's node."},
         "last_used": {"type": "timestamp_ms", "required": true, "doc": "When a message last came from or went to it, 0 for never."},
         "mxid": {"type": "string", "required": true, "doc": "The owner."},
         "name": {"type": "string", "required": true, "doc": "Its display name, \"\" for none."},
+        "omemo_device": {"type": "int", "required": false, "doc": "Since 1.3.0 (megolm/0). The OMEMO device id its item names, 0 for none."},
         "signed_by_ssk": {"type": "bool", "required": true, "doc": "Its keys carry its owner's self-signing signature (cross-signed)."},
         "trust": {"type": "MatrixTrust", "required": true, "doc": "How it is trusted."}
       }
@@ -1145,6 +1166,7 @@
       "kind": "object",
       "fields": {
         "devices": {"type": "list<MatrixDevice>", "required": true, "doc": "Their devices."},
+        "jid": {"type": "string", "required": false, "doc": "Since 1.3.0 (megolm/0). The bare JID the member is reached at, \"\" when this device never met it."},
         "mxid": {"type": "string", "required": true, "doc": "The member's Matrix id."},
         "name": {"type": "string", "required": true, "doc": "Their display name, \"\" for none."},
         "verified": {"type": "bool", "required": true, "doc": "Their master key is verified here."}
@@ -1154,6 +1176,7 @@
       "doc": "This device's Matrix identity (`matrix own_keys`).",
       "kind": "object",
       "fields": {
+        "cross_signing": {"type": "string", "required": true, "doc": "Since 1.3.0. `ready` (as cross_signing_ready), `waiting` (not yet, or the seeds are awaited from another device of the account), `unavailable` (the account has cross-signing keys and no device of it gave this one the seeds in time: they may still come; `matrix reset_cross_signing` makes new ones, only on the user's word)."},
         "cross_signing_ready": {"type": "bool", "required": true, "doc": "The account's cross-signing keys are here and this device is signed."},
         "curve25519": {"type": "string", "required": true, "doc": "Its Curve25519 key."},
         "device_id": {"type": "string", "required": true, "doc": "This device's id."},
@@ -1705,7 +1728,9 @@
         "name": {"type": "string", "doc": "Its name."},
         "node": {"type": "string", "doc": "A feed channel's pubsub node; empty for others."},
         "position": {"type": "int", "doc": "Its place in the list."},
-        "requires": {"type": "list<string>", "doc": "Since 1.3.0-rc1. The feature vars a client needs to use the channel (mux-0 7.1); empty for a plain channel any XEP-0045 client may join."}
+        "requires": {"type": "list<string>", "doc": "Since 1.3.0-rc1. The feature vars a client needs to use the channel (mux-0 7.1); empty for a plain channel any XEP-0045 client may join."},
+        "rotation_period_ms": {"type": "int", "doc": "Since 1.3.0-rc8, a channel in Megolm mode (its requirements name https://ns.another.im/megolm/0, docs/protocol/megolm-0.md 5.2): its room key's rotation period in milliseconds (the item's <megolm/>, 604800000 when it says none). Absent for other channels."},
+        "rotation_period_msgs": {"type": "int", "doc": "Since 1.3.0-rc8, a channel in Megolm mode: its room key's rotation period in messages (100 when the item says none). Absent for other channels."}
       }
     },
     "MuxChannelInfo": {
@@ -1949,7 +1974,7 @@
       "open": true,
       "fields": {
         "chat": {"type": "bool", "required": true, "doc": "Since 1.3.0-rc9. The channel has a chat (voice#chat, mux-voice-0 §12): its own JID is a room too, joined with muc join whether or not one is in the call, an OMEMO channel as the room's text channels; 0 for a service that says nothing of it."},
-        "e2ee": {"type": "string", "required": true, "doc": "The media's end-to-end encryption: `none` (the SFU operator hears everything; show it), `pairwise` (frame keys sealed to each participant, since 1.3.0-rc7); another is refused at a join with code no-e2ee."},
+        "e2ee": {"type": "string", "required": true, "doc": "The media's end-to-end encryption: `none` (the SFU operator hears everything; show it), `pairwise` (frame keys sealed to each participant, since 1.3.0-rc7), `megolm` (a MatrixRTC session, frame keys over Olm); another is refused at a join with code no-e2ee."},
         "max": {"type": "int", "required": true, "doc": "How many it takes, 0 when not said."},
         "name": {"type": "string", "required": true, "doc": "Its name (the conference identity's)."},
         "participants": {"type": "int", "required": true, "doc": "How many are in it."},
@@ -2109,6 +2134,7 @@
         "jid": {"type": "jid", "doc": "The bare JID the device belongs to: the peer asked about, or for a room's list (trust_list with a room's JID) the member it is a device of."},
         "label": {"type": "string", "doc": "The device's own name for itself (its OMEMO 2 device list's label), when its labelsig verifies under the device's pinned identity key; empty otherwise. For this device, the label set_device_label keeps."},
         "last_active": {"type": "timestamp_s", "doc": "When the device was last heard from: the time of its latest message that decrypted on this device (the server's or the archive's stamp when there is one we can vouch for, else when it arrived), to within an hour; 0 when none has. What a host shows as \"last used\". Our own other devices that go 30 days with none, and were seen no later than that, are taken off our device lists."},
+        "megolm_device": {"type": "string", "doc": "Since 1.3.0 (megolm/0). The Megolm device id bound to this OMEMO device (its item's binding verifies both ways), \"\" for none: the two are one device with one trust decision."},
         "new_fingerprint": {"type": "string", "doc": "The fingerprint of the key the device now claims when its identity key changed: a `compromised` device, or a `trusted` or `untrusted` one, which keeps its trust while the change waits for the user (what accept_identity would accept); empty otherwise."},
         "pending": {"type": "string", "doc": "Since 1.0.0-rc7: `untrusted` when the user refused the device before its key was in (trust), kept for it and made its trust when its key first arrives, by a bundle or a message; `trust` still reads `undecided` meanwhile. Empty otherwise."},
         "profiles": {"type": "list<string>", "doc": "The OMEMO versions the device speaks, newest first: `v2` (urn:xmpp:omemo:2) and `legacy` (eu.siacs.conversations.axolotl, OMEMO 0.3). From its device lists this connection and, kept for good, from a bundle that verified or a message that decrypted under that version. A message goes to each device under the newest version it speaks that the chat's mode allows (one key per device), so a chat with a `v2`-only device and a `legacy`-only one carries both elements. Identity, pin and trust are one whichever versions it speaks."},
@@ -5979,7 +6005,7 @@
           }
         },
         "Transfer": {
-          "doc": "The host backend: move these bytes. Under -transfer memory (the browser worker, since 1.0.1) only exchanges answered in memory come: path is empty and the host answers the response's text as transfer_done's body.",
+          "doc": "The host backend: move these bytes. Under -transfer memory (the browser worker, since 1.0.1) only exchanges answered in memory come: path is empty and the host answers the response's text as transfer_done's body. Since 1.3.0 a backend made with -transfer-sealed 1 under -transfer memory also hands over a sealed file: the ciphertext of a Megolm or Matrix file (megolm/0, a gateway's encrypted mxc) that Tacky encrypted or will decrypt itself, never its key. path then names the file in Tacky's own file system: a PUT sends its bytes, a GET writes the response's body there (nothing in body), with progress as transfer_progress and the URL that answered as transfer_done's url (a PUT that answered from another origin fails). Every other transfer of a file still fails at once there.",
           "since": "0.18.0-alpha1",
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account the event is about."},
@@ -5989,7 +6015,7 @@
             "id": {"type": "string", "doc": "The transfer's id: transfer_progress, transfer_done and <TransferCancel> name it (since 1.0.1)."},
             "max_bytes": {"type": "int"},
             "method": {"type": "string", "doc": "GET, PUT or POST (since 1.0.1)."},
-            "path": {"type": "string", "doc": "The file a GET writes to or a PUT or POST sends; '' when the answer is kept in memory (since 1.0.1)."},
+            "path": {"type": "string", "doc": "The file a GET writes to or a PUT or POST sends, in the file system of the process Tacky runs in (under -transfer memory: a sealed file, since 1.3.0); '' when the answer is kept in memory (since 1.0.1)."},
             "timeout_ms": {"type": "int"},
             "type": {"type": "string", "doc": "The request's Content-Type, '' for none (since 1.0.1)."},
             "url": {"type": "string", "doc": "The URL (since 1.0.1)."}
@@ -6520,11 +6546,11 @@
             "chat": {"type": "jid", "required": true, "doc": "The chat the call belongs to (see GroupcallCall.chat); `\"\"` when none."},
             "count": {"type": "int", "required": true, "doc": "Occupants announcing the call (not merely preparing), us included."},
             "declined": {"type": "list<jid>", "doc": "Since 1.3.0, a MatrixRTC call in a room that we started: the members who declined our ring (MSC4310), their JIDs at the gateway; the call goes on. Absent for a Muji call."},
-            "e2ee": {"type": "string", "doc": "Since 1.3.0-beta6, a MUX voice channel's call: its media's end-to-end encryption, `none` (show that the SFU operator hears everything) or `pairwise` (frame keys sealed to each participant, since 1.3.0-rc7); `keys` says how far they came."},
+            "e2ee": {"type": "string", "doc": "Since 1.3.0-beta6, a MUX voice channel's call: its media's end-to-end encryption, `none` (show that the SFU operator hears everything), `pairwise` (frame keys sealed to each participant, since 1.3.0-rc7) or `megolm` (a MatrixRTC session, frame keys over Olm); `keys` says how far they came."},
             "focus": {"type": "GroupcallFocus", "doc": "Since 1.3.0, a MatrixRTC call's: the server the call runs on, once chosen."},
             "hosted": {"type": "bool", "required": true, "doc": "The call has a room of its own (see GroupcallCall.hosted)."},
             "jid": {"type": "jid", "required": true, "doc": "The call's room: the id every groupcall method and event uses."},
-            "keys": {"type": "GroupcallKeys", "doc": "Since 1.3.0-rc7, a MUX voice channel's encrypted call (`e2ee` pairwise) once we are in it: whose frame keys came and, pairwise, the call's code. Absent otherwise."},
+            "keys": {"type": "GroupcallKeys", "doc": "Since 1.3.0-rc7, a MUX voice channel's encrypted call (`e2ee` pairwise or megolm) once we are in it: whose frame keys came and, pairwise, the call's code. Absent otherwise."},
             "kind": {"type": "string", "doc": "Since 1.3.0. `matrixrtc` for a Matrix chat's call (MatrixRTC), `muxvoice` for a MUX voice channel's (muxvoice); absent for a Muji call."},
             "listen_off": {"type": "list<string>", "doc": "Since 1.3.0-rc7, a MUX voice channel's call: the occupant ids of the participants whose sound we turned off for ourselves (muxvoice set_listen); kept across a full rejoin, empty when none."},
             "muted": {"type": "bool", "doc": "Since 1.3.0: our microphone is muted (set_mute)."},
@@ -7444,6 +7470,14 @@
             "version": {"type": "string", "required": true, "doc": "As MatrixBackupStatus."}
           }
         },
+        "CrossSigning": {
+          "doc": "The account's cross-signing on this device changed (own_keys' cross_signing).",
+          "since": "1.3.0",
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account the event is about."},
+            "state": {"type": "string", "required": true, "doc": "`ready`, `waiting` or `unavailable`, as MatrixOwnKeys.cross_signing."}
+          }
+        },
         "DecryptFailed": {
           "doc": "A Matrix message could not be read.",
           "since": "1.1.3",
@@ -7452,6 +7486,16 @@
             "jid": {"type": "jid", "required": true, "doc": "The Matrix chat: a 1:1 contact u%srv@<gateway> or a room on the gateway."},
             "reason": {"type": "string", "required": true, "doc": "no_key, crypto, check or withheld."},
             "text": {"type": "string", "required": true, "doc": "Why, for the user."}
+          }
+        },
+        "DeviceTrust": {
+          "doc": "A device's trust changed: by the user's word, a finished verification, a cross-signing chain, a changed key, or the OMEMO device it is bound to.",
+          "since": "1.3.0",
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account the event is about."},
+            "device": {"type": "string", "required": true, "doc": "The device id."},
+            "mxid": {"type": "string", "required": true, "doc": "A Matrix user id, @user:server."},
+            "trust": {"type": "MatrixTrust", "required": true, "doc": "Its trust now."}
           }
         },
         "KeyChanged": {

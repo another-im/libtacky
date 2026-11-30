@@ -115,6 +115,10 @@ MODULES_URL="https://hg.prosody.im/prosody-modules/archive/tip.tar.gz"
 # run when it is set.
 UPLOAD_PORT_HOST="${XMPP_UPLOAD_PORT:-$((HTTP_PORT_HOST + 163))}"
 export XMPP_UPLOAD_PORT="$UPLOAD_PORT_HOST"
+# The host the upload slots name (XMPP_UPLOAD_HOST), as on the ejabberd
+# rig: 127.0.0.1 by default, the domain itself for a client that must see
+# the files on the account's own server (the certificate names both).
+UPLOAD_HOST="${XMPP_UPLOAD_HOST:-127.0.0.1}"
 # The XEP-0065 streamhost of mod_proxy65 (proxy.${DOMAIN}, loopback):
 # XMPP_PROXY65_PORT, else the client port plus 555, as on ejabberd's rig
 # (test_jinglefile_s5b.tcl runs when it is set).
@@ -368,7 +372,8 @@ Component "pubsub.${DOMAIN}" "pubsub"
 -- XEP-0363 on upload.${DOMAIN} (Prosody 13's mod_http_file_share), its
 -- slots on the https listener above.
 Component "upload.${DOMAIN}" "http_file_share"
-    http_external_url = "https://127.0.0.1:${UPLOAD_PORT_HOST}/"
+    http_external_url = "https://${UPLOAD_HOST}:${UPLOAD_PORT_HOST}/"
+    http_host = "${UPLOAD_HOST}"
     http_file_share_size_limit = 10485760
 
 -- XEP-0065 on proxy.${DOMAIN} (test_jinglefile_s5b.tcl), naming its

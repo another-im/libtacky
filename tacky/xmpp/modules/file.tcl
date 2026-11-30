@@ -391,7 +391,7 @@ tacky::type tacky_file {
             mediakey "" mediaiv "" tmpfile "" maxbytes $maxbytes \
             abortstate "" abortreason "" \
             transport http peer "" message 0 sid "" cancelcb "" auto 0 \
-            verified 0 from "" serial [incr Serial] phase ""]
+            verified 0 from "" serial [incr Serial] phase "" sealed 0]
         return $id
     }
 
@@ -1190,7 +1190,15 @@ tacky::type tacky_file {
         $self Terminal $id done
     }
 
-    method download {args} {
+    method download {args} { $self Download 0 {*}$args }
+
+    # A download under a size cap of the caller's (CAP bytes, 0 none) on
+    # top of the automatic one: matrix.tcl's fetch of a received event's
+    # thumbnail, an automatic download whose most is the thumbnail's own
+    # limit. Not a host's method.
+    method DownloadCapped {cap args} { $self Download $cap {*}$args }
+
+    method Download {cap args} {
         array set opts {-url "" -path "" -command "" -onerror "" -auto 0 -from ""
             -occupant_id ""}
         array set opts $args
@@ -1273,12 +1281,15 @@ tacky::type tacky_file {
                 $self ServeCached $srcKey $full $cmd $err
                 return
             }
-            set max [expr {$opts(-auto) ? [$self AutofetchMax] : 0}]
+            set max [download_cap [expr {$opts(-auto) ? [$self AutofetchMax] : 0}] $cap]
             set id [$self NewTransfer download $srcKey "" $max]
             $self AddWaiter $id $cmd $err
             dict set Transfers($id) auto [expr {$opts(-auto) ? 1 : 0}]
             dict set Transfers($id) from $opts(-from)
             dict set Transfers($id) occupant_id $opts(-occupant_id)
+            # A keyed url's GET brings ciphertext only (OpenFile decrypts
+            # it here): a sealed transfer (transfer.tcl -sealed).
+            dict set Transfers($id) sealed [is_mxc_keyed_url $url]
             if {$opts(-auto) && [$self AutofetchPolicy] eq "never"} {
                 $self Terminal $id idle autofetch-blocked
                 return
@@ -1287,7 +1298,9 @@ tacky::type tacky_file {
             # account's Matrix gateway by themselves: an mxc:// in any other
             # chat would have the gateway fetch from a homeserver the sender
             # chose. A download the user asks for goes.
-            if {$opts(-auto) && !([$client has matrix]
+            # (megolm/0's https form names the sender's own upload host,
+            # which the host rule judges below as it does any share's.)
+            if {$opts(-auto) && ![is_megolm_https_url $url] && !([$client has matrix]
                     && ![catch {$client matrix IsMatrix $opts(-from)} m] && $m)} {
                 $self Terminal $id idle autofetch-blocked
                 return
@@ -1337,7 +1350,7 @@ tacky::type tacky_file {
 
         # Fresh remote download. An aesgcm:// URL fetches its https:// form;
         # the ciphertext lands in .part and is decrypted in OnDownloaded.
-        set max [expr {$opts(-auto) ? [$self AutofetchMax] : 0}]
+        set max [download_cap [expr {$opts(-auto) ? [$self AutofetchMax] : 0}] $cap]
         set id [$self NewTransfer download $srcKey "" $max]
         $self AddWaiter $id $cmd $err
         dict set Transfers($id) auto [expr {$opts(-auto) ? 1 : 0}]
@@ -1403,6 +1416,7 @@ tacky::type tacky_file {
             set tok [$self Transfer request -method GET -url [dict get $t fetchurl] \
                 -file $full.part -timeout $BACKSTOP_MS -max-bytes [dict get $t maxbytes] \
                 -progress [mymethod ProgressCb $id] {*}$rule \
+                -sealed [dict getdef $t sealed 0] \
                 -command [mymethod OnDownloaded $id $full]]
             dict set Transfers($id) httptoken $tok
         } err]} {
@@ -2589,7 +2603,16 @@ tacky::type tacky_file {
 
     # --- Upload (XEP-0363) ----------------------------------------------
 
-    method upload {args} {
+    method upload {args} { $self Upload 0 {*}$args }
+
+    # matrix.tcl's upload of a ciphertext it made (a Megolm or Matrix
+    # EncryptedFile, the key kept apart): the PUT goes as a sealed transfer
+    # (transfer.tcl -sealed), which a host that moves no other file (the
+    # browser worker's, -transfer-sealed) moves. Not a host's method: what a
+    # host uploads is its own business.
+    method UploadSealed {args} { $self Upload 1 {*}$args }
+
+    method Upload {sealed args} {
         array set opts {-id "" -path "" -name "" -command "" -onerror "" -encrypt 0 -personal 0 -peer ""
             -hide ""}
         array set opts $args
@@ -2601,6 +2624,7 @@ tacky::type tacky_file {
         }
 
         set id [$self NewTransfer upload "" $id]
+        dict set Transfers($id) sealed $sealed
         # -onerror hears why a failed upload failed (Terminal's words);
         # without it -command hears "".
         $self AddWaiter $id $cmd $opts(-onerror)
@@ -2969,6 +2993,7 @@ tacky::type tacky_file {
                 -progress [mymethod PutProgress $id $serial] \
                 -redirect-allowed [list tacky_http_same_origin $putUrl] \
                 -public [dict getdef $Transfers($id) public 0] \
+                -sealed [dict getdef $Transfers($id) sealed 0] \
                 -command [mymethod OnPutDone $id $serial $getUrl]]
             dict set Transfers($id) httptoken $tok
         } err]} {
@@ -3777,6 +3802,13 @@ proc attachment_url_hash {url} {
 # is stored forever, so a generous cap is a way to be filled up.
 proc thumb_max_bytes {} { return 65536 }
 
+# The lower of two size caps, 0 meaning none.
+proc download_cap {a b} {
+    if {$a <= 0} { return $b }
+    if {$b <= 0} { return $a }
+    expr {min($a, $b)}
+}
+
 # What may be rendered from a `data:` URI. An allowlist, not a check for
 # `image/*`: this string reaches an <img src> in a client, and the set of
 # types that are pictures is small and known.
@@ -3795,13 +3827,14 @@ proc form_media_max {} { return 1048576 }
 # it: an unusable type, something that is not base64, or one too big. Built
 # rather than passed through so a client can render the thumbnail with no
 # decoding, no second request and nothing of ours to get wrong.
-proc thumb_data_uri {mime b64} {
+proc thumb_data_uri {mime b64 {max ""}} {
     if {![is_thumb_mime $mime]} { return "" }
     set clean [string map {" " "" "\n" "" "\r" "" "\t" ""} $b64]
     if {![regexp {^[A-Za-z0-9+/]+={0,2}$} $clean]} { return "" }
     # Four base64 characters are three bytes; checked before decoding so an
     # enormous one is refused rather than decoded to find out.
-    if {[string length $clean] / 4 * 3 > [thumb_max_bytes]} { return "" }
+    if {$max eq ""} { set max [thumb_max_bytes] }
+    if {[string length $clean] / 4 * 3 > $max} { return "" }
     return "data:[string tolower $mime];base64,$clean"
 }
 
@@ -3927,7 +3960,7 @@ proc is_media_key_url {url} {
 # Whether an attachment url off the wire is one we will fetch. A bare path, a
 # UNC share, file:// and data: are not.
 proc is_remote_attachment_url {url} {
-    foreach scheme {http:// https:// aesgcm:// aescbc:// mxc://} {
+    foreach scheme {http:// https:// aesgcm:// aescbc:// mxc:// megolm+https://} {
         if {[string match -nocase "$scheme*" $url]} { return 1 }
     }
     return 0
@@ -3937,14 +3970,21 @@ proc is_remote_attachment_url {url} {
 # encrypted one in its fragment: tacky::xmpp::matrix media_url), fetched
 # through the Matrix module, which asks the gateway where its copy is.
 proc is_mxc_url {url} {
-    return [string match -nocase "mxc://*" $url]
+    return [expr {[string match -nocase "mxc://*" $url] || [is_megolm_https_url $url]}]
+}
+
+# megolm/0's encrypted file with no gateway (megolm-0 §6): the ciphertext
+# at an https url of the sender's upload service, its key, iv and hash in
+# the fragment as an mxc's (tacky::xmpp::matrix media_url).
+proc is_megolm_https_url {url} {
+    return [string match -nocase "megolm+https://*" $url]
 }
 
 # An encrypted Matrix file's url: an mxc with the key, iv and hash in its
 # fragment (160 hex digits). Such a file is kept at rest as the mode says,
 # as an OMEMO or MTProto one is; a plain mxc as any plain share.
 proc is_mxc_keyed_url {url} {
-    return [regexp -nocase {^mxc://[^#]+#[0-9a-f]{160}$} $url]
+    return [regexp -nocase {^(mxc|megolm\+https)://[^#]+#[0-9a-f]{160}$} $url]
 }
 
 # Whether DATA is the plaintext of the encrypted Matrix file URL names:

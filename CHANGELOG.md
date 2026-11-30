@@ -3,6 +3,13 @@
 ## Unreleased
 
 Host-visible
+- A picture received in a Megolm chat (megolm/0, or a gateway's Matrix
+  chat) shows its preview: the library fetches the event's thumbnail itself
+  (its own encrypted file), under exactly the chat's automatic-download rule
+  and at most 256 KiB, checks and decrypts it, and puts it on the row's
+  `Attachment.thumb` as a `data:` URI with its width and height, told by
+  `<Edited>`. Before, such a row had no thumbnail until the picture itself
+  was downloaded.
 - A Muji call never goes unencrypted on its own (the owner's ruling of
   2026-11-30): a call invite or answer that cannot be sealed in a chat
   whose OMEMO is on (a peer with OMEMO 0.3 alone, as Dino) is still
@@ -44,6 +51,14 @@ Host-visible
   as a MUX voice channel's feature-not-implemented) says so with
   `<StartFailed>` beside its `<Left>`, as `start`'s failures do; a host
   waiting on `<StartFailed>` heard nothing before.
+- A browser worker can send and fetch the files of a Megolm chat (megolm/0,
+  and a gateway's encrypted Matrix files): a backend made with `-transfer
+  memory -transfer-sealed 1` hands the page their ciphertext as `file
+  <Transfer>` with the path in the worker's file system (a PUT reads it, a
+  GET writes the body there) and the usual `transfer_progress` /
+  `transfer_done`; the key never leaves Tacky. Before, such a file failed
+  with "PUT: no transfer backend". Every other transfer of a file under
+  `memory` is refused at once as before.
 - A session-accept naming our own JID its responder (Movim 0.35 puts
   the initiator there) is taken as one naming nobody instead of failing
   the call ("session-accept names another responder"): every Muji leg we
@@ -133,6 +148,63 @@ Host-visible
   reaches the client, whose mux module raises `<PermissionsChanged>` from
   it. Before, the service's `self` was dropped and a change was learnt at
   the next `mux permissions`.
+- Megolm between XMPP accounts, no gateway needed
+  (`https://ns.another.im/megolm/0`, docs/protocol/megolm-0.md; it replaces
+  matrix-e2e/0, which is read in stored stanzas and never written). For a
+  host no method is renamed: the module stays `matrix`, a Megolm row's
+  `Message.encryption` stays `matrix`. What a host meets that is new:
+  `matrix set_encrypted`, `state` and `members` take any chat (a contact's
+  bare JID, a members-only non-anonymous room); `set_encrypted` answers at
+  once and the chat turns Megolm (`<State>` encrypted 1) once the members'
+  nodes are read, so a host shows the switch from `<State>`, not from the
+  answer; `matrix state` says `can_encrypt` and a `reason` (`no_devices`,
+  `anonymous_room`, `open_room`); a chat turned Megolm has its OMEMO switch
+  off for good; `MatrixDevice` has `omemo_device`, `bound` and `gone`,
+  `MatrixMember` `jid`, `OmemoTrust` `megolm_device`, and a bound pair has
+  one trust word on both views (`matrix <DeviceTrust>`); a Megolm file's row
+  url is `megolm+https://…#<iv, key, hash>`. Device ids are sixteen base32
+  letters computed from the account, the resource and the Ed25519 key.
+- A device that cannot get the account's cross-signing seeds says so:
+  `matrix own_keys` has `cross_signing` (`ready`, `waiting`, `unavailable`)
+  and `matrix <CrossSigning>` tells each change. `unavailable` is an
+  account with cross-signing keys whose seeds no device of it gave this one
+  in thirty seconds (a reinstall with the old device gone): a host offers
+  `matrix reset_cross_signing` there, which is never run unasked; seeds that
+  come later make it `ready` by themselves. Before, such a device waited
+  silently for good, never cross-signed and made no key backup.
+- Migration (megolm-0 §11): a store a matrix-e2e/0 device wrote keeps its
+  Olm account and sessions, its cross-signing seeds, its trust decisions
+  and its rows; its device id becomes the computed one, and at the first
+  connect it publishes its keys in the account's PEP node and registers
+  with no gateway. For operators: nothing is needed on the server for
+  Megolm between XMPP accounts (PEP with open nodes, XEP-0280, XEP-0313);
+  a server with anotherim-server's claim service (`megolm/0#claim`) lets a
+  device keep a one-time-key pool there; a Matrix gateway of the old
+  protocol does not speak to devices of this one, so the gateway module
+  and the clients are upgraded together.
+- A MUX voice channel of a Megolm channel (voice#e2ee `megolm`, the
+  service's mux-voice-0 §9.2; docs/protocol/megolm-0.md §9) is a MatrixRTC
+  session: `groupcall join` runs the frame cryptor under the key policy
+  MatrixRTC's calls run, each frame key of ours sent over Olm to every
+  other participant's device (the matrix module's to-device), none through
+  the service. The devices are the occupancy's: each item's full JID,
+  mapped to its user's published device; one that is no published device,
+  or blocked, gets no key and none is taken from it; a participant gone,
+  blocked or on a new device starts a new key. <State>'s `e2ee` and
+  `keys.mode` say `megolm`, `keys.megolm` lists each other participant's
+  device and trust (GroupcallKeyDevice), `keys.authenticated` is every one
+  verified (no code in this mode). The channel's pin ranks `megolm` over
+  `pairwise`. A device without Olm is refused (`<Warning>` no-e2ee).
+- A MUX channel in Megolm mode (its requirements name
+  `https://ns.another.im/megolm/0`, docs/protocol/megolm-0.md §5.2) keeps
+  its XEP-0045 face (muc joins it; NoMucFace is 0), is no OMEMO channel,
+  and its MuxChannel row says `rotation_period_ms` and
+  `rotation_period_msgs` (the item's `<megolm/>`); `mux IsMegolmChannel` and
+  `mux MegolmRotation` tell the matrix module.
+- The key policy's driving (RunKeyActions, the membership and tick calls,
+  the encryption_keys content and its reading) is livekit.tcl's, shared by
+  matrixrtc.tcl and muxvoice.tcl; a call key's `key` is read in standard or
+  URL-safe base64.
 
 Build
 - curve25519-dalek 5.1 (x25519-dalek 3) in tacky-crypto, tacky-omemo

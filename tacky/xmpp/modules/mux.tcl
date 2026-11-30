@@ -148,6 +148,12 @@ if 0 {
         $client mux IsOmemoChannel $jid     -> 1 for a known channel that is
             not the lobby and has no requirements: an OMEMO channel (omemo
             keeps it encrypted, no switch; since the OM round, 2026-11-28)
+        $client mux IsMegolmChannel $jid    -> 1 for a known channel, not the
+            lobby, whose requirements name https://ns.another.im/megolm/0
+            (since 1.3.0-rc8): a Megolm chat (the matrix module's), joined on
+            its XEP-0045 face (NoMucFace is 0 for it)
+        $client mux MegolmRotation $jid     -> {ms MS msgs N}, its room key's
+            rotation periods (the item's <megolm/>), "" for another chat
         $client mux Unlisted $jid           -> 1 for a channel JID not known
             yet of a room whose channels, asked at our native join, are
             still to be answered (muxvoice Handles)
@@ -206,6 +212,11 @@ namespace eval ::tacky::mux {
     # A Megolm channel's (mux-megolm/0, 1.3 betas only; removed in 1.3.0,
     # megolm/0 replaces it): refused in -requires (OffRequirements).
     variable NS_MM https://ns.another.im/mux-megolm/0
+    # Megolm as a channel mode (since 1.3.0-rc8, docs/protocol/megolm-0.md
+    # §5.2): a channel whose <requires/> names it is a XEP-0045 room whose
+    # members speak Megolm (the matrix module's); its item's <megolm/>
+    # carries the room key's rotation periods.
+    variable NS_MG https://ns.another.im/megolm/0
 }
 
 proc ::tacky::mux::form_values {x} {
@@ -298,6 +309,7 @@ proc ::tacky::mux::channel_items {node room} {
 
 proc ::tacky::mux::Item {item domain} {
     variable NS
+    variable NS_MG
     variable NS_BOOKMARK
     variable NS_NODE_BOOKMARK
     set id [xsearch $item -get @id]
@@ -322,11 +334,27 @@ proc ::tacky::mux::Item {item domain} {
             if {$v ne "" && $v ni $requires} { lappend requires $v }
         }
     }
-    dict create jid $jid name [dict getdef $ba name ""] kind $kind \
+    set out [dict create jid $jid name [dict getdef $ba name ""] kind $kind \
         position [Int [dict getdef $ea position 0]] category [dict getdef $ea category ""] \
         requires $requires \
         autojoin [Bool [dict getdef $ba autojoin 0]] \
-        node [expr {$feed ne "" ? [dict getdef $ba node ""] : ""}]
+        node [expr {$feed ne "" ? [dict getdef $ba node ""] : ""}]]
+    # A Megolm channel's rotation periods (since 1.3.0-rc8): its
+    # <megolm xmlns='…megolm/0'/>, megolm-0 7's defaults when it says none.
+    if {$NS_MG in $requires} {
+        set mg [lindex [concat [xsearch $bm extensions megolm -ns $NS_MG] \
+            [xsearch $bm extensions channel megolm -ns $NS_MG]] 0]
+        set ma [expr {$mg eq "" ? {} : [dict get $mg attrs]}]
+        dict set out rotation_period_ms [Period [dict getdef $ma rotation_period_ms ""] 604800000]
+        dict set out rotation_period_msgs [Period [dict getdef $ma rotation_period_msgs ""] 100]
+    }
+    return $out
+}
+
+# A rotation period V (a positive integer), else DEF.
+proc ::tacky::mux::Period {v def} {
+    if {[string is entier -strict $v] && $v > 0} { return [expr {$v}] }
+    return $def
 }
 
 # The <subscription/> rows of a <subscriptions/> (mux-0 8, 8.2): a
@@ -891,10 +919,34 @@ tacky::type tacky_mux {
     method Supports {jid} { expr {![llength [$self Missing $jid]]} }
 
     # Whether $jid is a channel with requirements, which has no XEP-0045
-    # face (mux-0 7.1): muc never joins one.
+    # face (mux-0 7.1): muc never joins one. Megolm (megolm/0, since
+    # 1.3.0-rc8) is a channel mode with its face, not such a requirement.
     method NoMucFace {jid} {
         set c [$self ChannelOf $jid]
-        expr {$c ne "" && [llength [dict getdef $c requires {}]] > 0}
+        if {$c eq ""} { return 0 }
+        foreach v [dict getdef $c requires {}] {
+            if {$v ne $::tacky::mux::NS_MG} { return 1 }
+        }
+        return 0
+    }
+
+    # Whether $jid is a MUX channel in Megolm mode (since 1.3.0-rc8,
+    # megolm-0 5.2): a channel of a room, not its lobby, whose requirements
+    # name https://ns.another.im/megolm/0. Its chat is Megolm, never the
+    # user's choice (megolm-0 5.1); its MUC face is joined as any room's.
+    method IsMegolmChannel {jid} {
+        if {[catch {jid norm [jid bare [regsub {\?join$} $jid ""]]} jid]} { return 0 }
+        set c [$self ChannelOf $jid]
+        if {$c eq "" || [dict get $c room] eq $jid} { return 0 }
+        expr {$::tacky::mux::NS_MG in [dict getdef $c requires {}]}
+    }
+
+    # A Megolm channel's rotation periods: {ms MS msgs N} (its item's, or
+    # megolm-0 7's defaults), "" for another chat.
+    method MegolmRotation {jid} {
+        if {![$self IsMegolmChannel $jid]} { return "" }
+        set c [$self ChannelOf [jid norm [jid bare [regsub {\?join$} $jid ""]]]]
+        dict create ms [dict getdef $c rotation_period_ms 604800000] msgs [dict getdef $c rotation_period_msgs 100]
     }
 
     # Whether $jid is a MUX channel that is an OMEMO channel (the OM
@@ -961,6 +1013,12 @@ tacky::type tacky_mux {
             # Requirements the service dropped (its MLS and Megolm channels
             # migrated to OMEMO ones) go here too.
             set keep [dict remove $keep requires]
+        }
+        # A Megolm channel's rotation periods (since 1.3.0-rc8, MegolmRotation).
+        if {[dict exists $c rotation_period_ms]} {
+            set keep [dict merge $keep [dict filter $c key rotation_period_*]]
+        } else {
+            set keep [dict remove $keep rotation_period_ms rotation_period_msgs]
         }
         if {[dict get $c category] ne ""} {
             dict set keep category [dict get $c category]

@@ -68,13 +68,13 @@ if [ -n "${MUX_SRC:-}" ]; then
       "$engine" rm "$cid" >/dev/null
     fi
   fi
-  LIBTACKY_RUN_ARGS="--network host --name $name -v $src:$src:ro -v $data:$data -e COMPONENT_SECRET=$XMPP_COMPONENT_SECRET${box:+ -v $box:$box:ro -e MUX_LIVEKIT_BIN=$box/livekit-server}" \
+  LIBTACKY_RUN_ARGS="${LIBTACKY_RUN_ARGS:+$LIBTACKY_RUN_ARGS }--network host --name $name -v $src:$src:ro -v $data:$data -e COMPONENT_SECRET=$XMPP_COMPONENT_SECRET${box:+ -v $box:$box:ro -e MUX_LIVEKIT_BIN=$box/livekit-server}" \
     "$root/docker/run.sh" tclsh9.0 "$src/component/main.tcl" -data "$data" "${margs[@]}" \
     -libtacky /src >"$log" 2>&1 &
   trap 'cp "$log" "${MUX_LOG:-/dev/null}" 2>/dev/null || true; "$engine" stop -t 5 "$name" >/dev/null 2>&1 || true' EXIT
   logs() { cat "$log" 2>/dev/null || true; }
   secrets() {
-    LIBTACKY_RUN_ARGS="--network host -v $src:$src:ro -v $data:$data" \
+    LIBTACKY_RUN_ARGS="${LIBTACKY_RUN_ARGS:+$LIBTACKY_RUN_ARGS }--network host -v $src:$src:ro -v $data:$data" \
       "$root/docker/run.sh" tclsh9.0 "$src/component/main.tcl" export-secrets -data "$data" -out - -libtacky /src 2>/dev/null
   }
   what="source, $src"

@@ -441,6 +441,46 @@ test mux-mls-and-megolm-channels-are-off {since 1.3.0 (the OM round): create_cha
             [dict exists [c mux ChannelOf $DEV] mls] [c mux IsOmemoChannel $ROOM]
     } -result {1 ENCRYPTION_OFF 1 1 ENCRYPTION_OFF 1 0 0 0 0 1 0 0 0}
 
+test mux-a-megolm-channel-is-a-muc-room-in-megolm-mode \
+    {since 1.3.0-rc8 (megolm-0 5.2): create_channel with -requires megolm/0 is sent; an item requiring megolm/0 with <megolm rotation_period_ms rotation_period_msgs/> lists its periods (the defaults when it names none), is a Megolm channel (IsMegolmChannel, MegolmRotation) with its XEP-0045 face (NoMucFace 0), no OMEMO channel; an MLS one keeps no face; the lobby is no Megolm channel} \
+    {*}$m2_env -body {
+        set MG https://ns.another.im/megolm/0
+        set r [list [catch {c mux create_channel -room $ROOM -slug dev -requires [list $MG] \
+            -command [list apply {{x} {}}] -onerror [list apply {{x} {}}]}]]
+        fake_run
+        lappend r [llength [dict getdef $::seen create-channel {}]]
+        set ::mgattrs [list -rotation_period_ms 3600000 -rotation_period_msgs 7]
+        on pubsub {apply {{iq p} {
+            ok [j pubsub -ns http://jabber.org/protocol/pubsub {
+                j items -node urn:xmpp:spaces:0 {
+                    j item -id $::DEV {
+                        j conference -ns urn:xmpp:bookmarks:1 -name dev {
+                            j extensions {
+                                j channel -ns $::NS -kind text -position 10 {
+                                    j requires -ns $::NS { j feature -var https://ns.another.im/megolm/0 }
+                                    j megolm -ns https://ns.another.im/megolm/0 {*}$::mgattrs
+                                }
+                            }
+                        }
+                    }
+                    j item -id $::ROOM {
+                        j conference -ns urn:xmpp:bookmarks:1 -name general {
+                            j extensions { j channel -ns $::NS -kind text -position 1 }
+                        }
+                    }
+                }
+            }]
+        }}}
+        set out [call channels -room $ROOM]
+        set d [lindex [lmap c $out { expr {[dict get $c jid] eq $::DEV ? $c : [continue]} }] 0]
+        lappend r [dict get $d rotation_period_ms] [dict get $d rotation_period_msgs] \
+            [c mux IsMegolmChannel $DEV] [c mux NoMucFace $DEV] [c mux IsOmemoChannel $DEV] \
+            [c mux MegolmRotation $DEV] [c mux IsMegolmChannel $ROOM] [c mux MegolmRotation $ROOM]
+        set ::mgattrs {}
+        call channels -room $ROOM
+        lappend r [c mux MegolmRotation $DEV?join]
+    } -result {0 1 3600000 7 1 0 0 {ms 3600000 msgs 7} 0 {} {ms 604800000 msgs 100}}
+
 test mux-a-refusal-for-missing-features-names-them {the service's not-acceptable with <requires/> (mux-0 7.1) is the word missing_features and each feature it names, a line each; the native join carries our XEP-0115 caps, and a channel whose requirements we lack is not subscribed to} \
     {*}$m2_env -body {
         on pubsub {apply {{iq p} {

@@ -57,7 +57,7 @@
 
 namespace eval ::tacky::xmpp::client::matrixbackup {
     variable MODULE matrixbackup
-    variable NS https://ns.another.im/matrix-e2e/0
+    variable NS https://ns.another.im/megolm/0
     variable NS_SECRETS https://ns.another.im/matrix-secrets/0
     variable ALGORITHM m.megolm_backup.v1.curve25519-aes-sha2
     variable MEGOLM m.megolm.v1.aes-sha2
@@ -257,7 +257,7 @@ tacky::type tacky_matrixbackup {
     }
 
     # The gateway this device is registered with ("" before).
-    method Gw {} { $matrix A gw }
+    method Gw {} { $matrix OwnGateway }
 
     method Iq {kind payload cmd} {
         $client iq request -type $kind -to [$self Gw] -payload $payload \
@@ -294,7 +294,7 @@ tacky::type tacky_matrixbackup {
     # the master key); keeping one up, restoring and a typed recovery key
     # do not.
     method Ready {} {
-        expr {$Live && [$matrix Enabled] && [$matrix A registered 0]}
+        expr {$Live && [$matrix Enabled] && [$matrix OwnGateway] ne "" && [$matrix OwnDevice] ne ""}
     }
 
     # Retry CMD after the back-off.
@@ -316,6 +316,8 @@ tacky::type tacky_matrixbackup {
     method Start {} {
         if {![$self Ready]} return
         if {[$self B off 0]} { $self SetState off; return }
+        # A gateway that said it has no backup is not asked again this session.
+        if {$State eq "unavailable"} return
         if {$Asking || $Creating} return
         set Asking 1
         $self Iq get [j backup -ns $::tacky::xmpp::client::matrixbackup::NS { j version }] [mymethod OnVersion]
@@ -868,8 +870,8 @@ tacky::type tacky_matrixbackup {
         if {![$matrix Enabled]} {
             return -code error -errorcode {MATRIX OFF} "Matrix end-to-end encryption is off"
         }
-        if {![$matrix A registered 0]} {
-            return -code error -errorcode {MATRIX NOT_READY} "this device is not registered with a Matrix gateway yet"
+        if {[$matrix OwnGateway] eq "" || [$matrix OwnDevice] eq ""} {
+            return -code error -errorcode {MATRIX NOT_READY} "the account has no Matrix gateway to keep a backup"
         }
     }
 

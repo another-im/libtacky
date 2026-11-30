@@ -29,14 +29,19 @@
 #            registration, token and ejabberd's page probe -- goes to the
 #            host as with `host`, the page's fetch moving it; a transfer of
 #            a file fails at once as with `none`, the page keeping its own
-#            seam for those.
+#            seam for those. Since 1.3.0 a backend made with
+#            `-transfer-sealed 1` (this object's -sealed-files) hands the
+#            host a sealed transfer of a file too (-sealed 1, below): the
+#            event names the file in Tacky's own file system, which the
+#            host reads for a PUT and writes a GET's body to.
 #   none     every request fails at once with "no transfer backend": a
 #            browser worker whose page answers no `file <Transfer>`, and
 #            keeps its own seam (message upload_slot and its own fetch).
 #
 #   $transfer request -method GET|PUT|POST -url U ?-file PATH? ?-body TEXT? \
 #       ?-type MIME? ?-headers {name value ...}? ?-timeout MS? ?-max-bytes N? \
-#       ?-progress CMD? ?-redirect-allowed CMD? ?-acc JID? ?-public 0|1? -command CMD
+#       ?-progress CMD? ?-redirect-allowed CMD? ?-acc JID? ?-public 0|1? \
+#       ?-sealed 0|1? -command CMD
 #                                                             -> a token
 #   $transfer cancel $token       stops it; -command runs with error/cancelled
 #   $transfer forget $token       stops it silently (a module's destructor)
@@ -61,6 +66,14 @@
 # link-local or unique-local network, a redirect's neither); only the
 # builtin backend can keep that, so another refuses it at once, and an
 # account with a proxy has it refused by the dial.
+#
+# -sealed 1 says the file is ciphertext Tacky made or will open itself (a
+# Megolm or Matrix EncryptedFile: matrix.tcl's upload, file.tcl's GET of a
+# url carrying its key), the key never with it, so a host may move it where
+# it moves no other file: under `memory` with -sealed-files 1 it goes to the
+# host as with `host`; the other backends ignore it. Its rules are the host
+# backend's: -public and an account's proxy refused, the redirect judged by
+# the caller from done's `url`.
 #
 # -redirect-allowed is called as `{*}$CMD $url` with each redirect's
 # resolved URL before it is followed, and a false answer ends the transfer
@@ -120,6 +133,9 @@ tacky::type tacky_transfer {
     # builtin | host | memory | none (the backend's -transfer).
     option -backend -default builtin -readonly yes
     option -ca-file -default ""
+    # Under `memory`: 1 when the host moves sealed files too (the backend's
+    # -transfer-sealed).
+    option -sealed-files -default 0 -readonly yes
 
     typevariable DEFAULT_TIMEOUT_MS 60000
     # The builtin client has the same clock and reports first; ours is the
@@ -136,6 +152,9 @@ tacky::type tacky_transfer {
         $self configurelist $args
         if {$options(-backend) ni {builtin host memory none}} {
             error "-transfer must be builtin, host, memory or none, got \"$options(-backend)\""
+        }
+        if {![string is boolean -strict $options(-sealed-files)]} {
+            error "-transfer-sealed must be 0 or 1, got \"$options(-sealed-files)\""
         }
     }
 
@@ -156,7 +175,7 @@ tacky::type tacky_transfer {
     method request {args} {
         array set o [list -method "" -url "" -file "" -body "" -type "" -headers {} \
             -timeout $DEFAULT_TIMEOUT_MS -max-bytes 0 -progress "" -command "" \
-            -redirect-allowed "" -acc "" -public 0]
+            -redirect-allowed "" -acc "" -public 0 -sealed 0]
         foreach {k v} $args {
             if {![info exists o($k)]} { error "transfer request: unknown option $k" }
             set o($k) $v
@@ -184,8 +203,12 @@ tacky::type tacky_transfer {
                 error "transfer request: a header name or value must not contain CR or LF"
             }
         }
+        if {![string is boolean -strict $o(-sealed)]} {
+            error "transfer request: -sealed must be a boolean"
+        }
         if {$options(-backend) eq "none"
-                || ($options(-backend) eq "memory" && $o(-file) ne "")} {
+                || ($options(-backend) eq "memory" && $o(-file) ne ""
+                    && !([string is true $o(-sealed)] && [string is true -strict $options(-sealed-files)]))} {
             error "no transfer backend"
         }
         if {![string is boolean -strict $o(-public)]} {

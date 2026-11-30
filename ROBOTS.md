@@ -114,7 +114,13 @@ one exception is the browser tab: its worker has no sockets (`-transfer
 memory`) and the page keeps its own fetch, under the browser's TLS and
 trust; what Tacky itself must ask over HTTP and keeps in memory (OAuth's
 discovery, registration and token, ejabberd's page) is handed to the page
-as `file <Transfer>`, and a transfer of a file is refused.
+as `file <Transfer>`, and a transfer of a file is refused -- except, with
+`-transfer-sealed 1` (since 1.3.0), a sealed one (transfer.tcl `-sealed`):
+the ciphertext of a Megolm or Matrix file that matrix.tcl uploads
+(`file UploadSealed`) or file.tcl fetches for a keyed mxc:// or
+megolm+https:// url, handed over by its path in the worker's file system
+for the page to PUT or GET there. The key stays in Tacky; message
+HostUploads stays 0, so the page's seam for every other file is unchanged.
 
 **WebSocket.** `tacky::core::net::ws` (since 1.3, for MatrixRTC's
 LiveKit signalling and any later `wss://` need) is a generic RFC 6455
@@ -1669,9 +1675,19 @@ Three layers: `tacky-olm` (`tacky::olm`, above), `tacky/xmpp/matrix.tcl`
 a value keeps its JSON type, which signatures need --, signing, device keys,
 cross-signing from three Ed25519 seeds, the Olm and Megolm payload checks,
 the SAS machine for both roles and both transports; no XMPP, no clock) and
-`tacky/xmpp/modules/matrix.tcl`, the chats: the wire is
-`https://ns.another.im/matrix-e2e/0` (docs/protocol/matrix-e2e-0.md) with a gateway
-whose disco#info has the feature and `gateway/matrix`. Unlike OTR and
+`tacky/xmpp/modules/matrix.tcl`, the chats: since 1.3.0 the wire is
+`https://ns.another.im/megolm/0` (docs/protocol/megolm-0.md; matrix-e2e/0 is
+Legacy, read in stored stanzas only), with `tacky/xmpp/megolm.tcl`
+(`tacky::xmpp::megolm`, the rules that need no XMPP: the user id of a JID,
+the computed device id, items, the OMEMO binding's bytes). It needs no
+gateway: the device's keys are items of the account's open PEP node,
+to-device messages go to the bare JID (carbons, the archive), one-time
+keys by the server's claim, a live claim or the fallback key, and Megolm
+runs in 1:1 chats, members-only non-anonymous rooms and MUX Megolm
+channels. A gateway whose disco#info has the feature and `gateway/matrix`
+only translates (megolm-0 §10): nothing is registered with it. The rig
+suites are tests/integration/test_megolm_*.tcl (tools/rig-megolm.sh runs
+them with the gateway and MUX suites on one server start). Unlike OTR and
 MTProto a Matrix chat is no private chat (`client privateChat` answers ""):
 room events ride on messages, so carbons and the archive serve our other
 devices, which get every room key. The opened event becomes an ordinary
@@ -1764,7 +1780,7 @@ SendEvent`: Megolm in an encrypted DM, the plain `<event/>` otherwise) and
 come back from `Open`/`Plaintext` (`CallEvent`, never from the archive or
 a decryption in place); the message chain opens a Matrix event before
 `calls OnMessage`. Discovery adds one feature to the wire,
-`https://ns.another.im/matrix-e2e/0#calls` (`matrix Callable`, chatlist's `callable`);
+`https://ns.another.im/megolm/0#calls` (`matrix Callable`, chatlist's `callable`);
 the peer's MXID is read off the chat's JID when the room is not known yet.
 What is not mapped: Element Call / MatrixRTC, calls in rooms, DTMF,
 transfer, screen share, a direction-only `m.call.negotiate` (read as hold,
@@ -2863,7 +2879,11 @@ transfers trust that setting and not the sessions' `-tls-ca`. XEP-0363
 refuses a plain-http slot, so the ejabberd rig serves mod_http_upload on
 an https listener on 127.0.0.1 (`XMPP_UPLOAD_PORT`, default the HTTP port
 plus 163) and `tests/integration/test_stickers.tcl` sets `tls_ca_file` to
-the rig's CA. The XEP's example id `EpRv28DHHzFrE4zd+xaNpVb4` still cannot
+the rig's CA. `XMPP_UPLOAD_HOST` (both rigs, default 127.0.0.1) is the host
+the slots name: the domain, as `tools/rig-megolm.sh` sets it, makes them
+the account's own server, where an automatic download may go (a received
+Megolm picture's thumbnail); `tests/servers/in_image.sh` resolves that name
+to the loopback in the client's container. The XEP's example id `EpRv28DHHzFrE4zd+xaNpVb4` still cannot
 be checked (its items are elided); `MakePack` is pinned to the suite's
 independent hash of the two printed items. Since 1.1.0-beta1 a pack row has
 `published` and `replaces` (STICKER_PACK_COLUMNS, in place; a row from

@@ -3075,6 +3075,23 @@ tacky::type tacky_message {
                             }
                             continue
                         }
+                        # megolm/0's to-device message (matrix.tcl, megolm-0 §3) is no
+                        # message of a chat: the archive's copy is how a device that
+                        # was away gets a room key, from a contact or from a member of
+                        # a room alike. Taken there (once: a copy seen live changes
+                        # nothing) and never a row, ahead of the stranger rule, which
+                        # is about what is stored and shown, as the live chain has it.
+                        if {$fixedChatJid eq "" && !$roomCopy && [$client has matrix]
+                                && ![catch {$client matrix TakesArchived $msgNode} took] && $took} {
+                            set rts [$self FromServerClock [ParseTimestamp [xsearch $fwdNode delay -ns urn:xmpp:delay -get @stamp]]]
+                            if {$rts ne "" && ($archiveFloor eq "" || $rts < $archiveFloor)} {
+                                set archiveFloor $rts
+                            }
+                            if {$rts ne "" && ($archiveTop eq "" || $rts > $archiveTop)} {
+                                set archiveTop $rts
+                            }
+                            continue
+                        }
                         # The stranger rule (OnMessage) holds for what the archive kept
                         # while we were away as much as for what arrives live: a
                         # stranger's message is not stored, not alerted on and, sealed,
@@ -13832,6 +13849,12 @@ tacky::type tacky_message {
                 -stanza $resultNode
             return [dict create verdict drop timestamp $ts]
         }
+        # megolm/0's to-device message in the account's archive (matrix.tcl
+        # TakesArchived, as the catch-up's page loop has it): taken, no row.
+        if {!$roomCopy && !$gateway && ![IsRoomChatJid $chatJid] && [$client has matrix]
+                && ![catch {$client matrix TakesArchived $msgNode} took] && $took} {
+            return [dict create verdict drop timestamp $ts]
+        }
         # A room's own archive speaks for that room alone: a result whose
         # message is not from the room or one of its occupants (a chat
         # message "from" a contact, a groupchat from another room) is the
@@ -14548,6 +14571,17 @@ tacky::type tacky_message {
             set msgNode [$client matrix decryptForwarded $msgNode $ts]
             if {$msgNode eq ""} {
                 return [dict create verdict drop timestamp $ts]
+            }
+            # A Megolm event's row is known by its event id, which the
+            # opened node carries as its origin-id: between XMPP accounts
+            # that is "$" and the stanza's own origin-id (megolm-0 §6), not
+            # the wire's, and the live path files it so. The archive's copy
+            # must be the same row under the same id, or a key that comes
+            # after its event (always so at a catch-up, where the sender's
+            # keys are read first) finds no row to open.
+            if {[dict exists $msgNode matrix_decrypted]} {
+                set megolmId [xsearch $msgNode origin-id -ns urn:xmpp:sid:0 -get @id]
+                if {$megolmId ne ""} { set originId $megolmId }
             }
             if {[dict getdef $msgNode matrix_unreadable ""] ne ""} {
                 set msg [$self ParseMessage $msgNode \
@@ -15502,8 +15536,11 @@ tacky::type tacky_message {
     # A Matrix chat (matrix.tcl): one through a gateway that speaks
     # https://ns.another.im/matrix-e2e/0; MatrixRoutes when its sends are Megolm's.
     method MatrixChat {chatJid} {
-        expr {[$client has matrix] && ![catch {$client matrix IsMatrix $chatJid} m] && $m
-            && ![catch {$client matrix Enabled} e] && $e}
+        if {![$client has matrix] || [catch {$client matrix Enabled} e] || !$e} { return 0 }
+        # A gateway's chat, or one between XMPP accounts whose Megolm is on
+        # (megolm/0).
+        expr {(![catch {$client matrix IsMatrix $chatJid} m] && $m)
+            || (![catch {$client matrix IsMegolm $chatJid} g] && $g)}
     }
     method MatrixRoutes {chatJid} {
         expr {[$client has matrix] && ![catch {$client matrix Routes $chatJid} r] && $r}
@@ -16069,6 +16106,22 @@ tacky::type tacky_message {
         }
         set idx 0
         foreach att $attachments {
+            # A received Matrix event's thumbnail (MergeThumbnail): fetched
+            # by the library under the chat's automatic-download rule
+            # (matrix FetchThumb), once the row is stored; the url and its
+            # key never reach the row.
+            if {[dict exists $att thumb_mxc]} {
+                set targetId [dict getdef $parseArgs -origin_id ""]
+                if {$targetId eq ""} { set targetId [dict getdef $parseArgs -server_id ""] }
+                if {![$client has matrix]} { set targetId "" }
+                if {$targetId ne ""} {
+                    set att [lindex [$client matrix TakeThumbs $chatJid [list $att] $rawFrom \
+                        [$self OccupantIdOf $msgNode] $targetId [NormalizeAuthorJid $chatJid $rawFrom] $idx] 0]
+                } else {
+                    dict unset att thumb_mxc
+                    dict unset att thumb_mxc_info
+                }
+            }
             if {[dict exists $att thumb_cid]} {
                 set cid [dict get $att thumb_cid]
                 set mime [dict get $att thumb_cid_type]
@@ -18153,6 +18206,22 @@ proc MergeMediaKind {att length disposition} {
 proc MergeThumbnail {msgNode ms att} {
     set thumbs [xsearch $ms file thumbnail -ns urn:xmpp:thumbs:1]
     if {![llength $thumbs]} { return $att }
+    # A received Matrix event's thumbnail (matrix.tcl MediaShare: its
+    # mxc:// or megolm+https:// url, the key in the fragment), taken only
+    # from a node the matrix module made, never off the wire: kept for
+    # FetchThumbnails, which has the library fetch it (matrix FetchThumb)
+    # and never puts the url on the row.
+    if {[dict exists $msgNode matrix_decrypted] || [dict exists $msgNode matrix_media]} {
+        foreach t $thumbs {
+            set u [xsearch $t -get @uri]
+            if {![is_mxc_url $u]} continue
+            set info [dict create mime [xsearch $t -get @media-type]]
+            foreach a {size width height} { dict set info $a [xsearch $t -get @$a] }
+            dict set att thumb_mxc $u
+            dict set att thumb_mxc_info $info
+            break
+        }
+    }
     # A `cid:` whose bytes the stanza carries first, else an
     # inline `data:` picture of at most 16 KiB -- what anotherim-desktop
     # sends, and only that; the largest of several, as a share of ours

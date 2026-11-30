@@ -297,7 +297,7 @@ test search-keeps-every-identity {identities is every disco#info identity in ord
         }
     } -result {{irc.test.example.com gateway irc IRC {{category conference type text name {IRC channels}} {category gateway type irc name IRC} {category pubsub type service name {}}}} {sip.test.example.com gateway sip Telephone {{category gateway type sip name Telephone}}} {muc.test.example.com conference text Rooms {{category conference type text name Rooms} {category pubsub type service name {}}}}}
 
-test search-asks-four-at-a-time-and-keeps-the-order {disco#info goes out four at a time; answers out of order keep the server's order; a silent item drops out at its timeout without holding the rest} \
+test search-asks-eight-at-a-time-and-keeps-the-order {disco#info goes out eight at a time; answers out of order keep the server's order; a silent item drops out at its timeout without holding the rest} \
     {*}$search_common \
     -body {
         set ::svc_events {}
@@ -306,23 +306,23 @@ test search-asks-four-at-a-time-and-keeps-the-order {disco#info goes out four at
         set iq [search_iq_to test.example.com http://jabber.org/protocol/disco#items]
         c.conn clear
         set items {}
-        foreach n {1 2 3 4 5 6} { lappend items s$n.test.example.com "" }
+        foreach n {1 2 3 4 5 6 7 8 9 10} { lappend items s$n.test.example.com "" }
         c.conn feed [items_result $iq $items]
         update idletasks
         set out [list [llength [lmap iq [c.conn get_written] {
             if {[xsearch $iq query -ns http://jabber.org/protocol/disco#info] eq ""} continue
             set iq
         }]]]
-        # s2 answers first: one more goes out (s5), the walk is not over.
+        # s2 answers first: one more goes out (s9), the walk is not over.
         c.conn feed [info_result [lindex [search_info_iqs_to s2.test.example.com] 0] directory user S2 {}]
         update idletasks
-        lappend out [llength [search_info_iqs_to s5.test.example.com]] [llength $::svc_events]
-        # s4, s1, s5 answer; s3 stays silent; s6 goes out and answers.
-        foreach n {4 1 5} {
+        lappend out [llength [search_info_iqs_to s9.test.example.com]] [llength $::svc_events]
+        # The others answer out of order; s3 stays silent; s10 goes out and answers.
+        foreach n {4 1 5 8 6 7 9} {
             c.conn feed [info_result [lindex [search_info_iqs_to s$n.test.example.com] 0] directory user S$n {}]
             update idletasks
         }
-        c.conn feed [info_result [lindex [search_info_iqs_to s6.test.example.com] 0] directory user S6 {}]
+        c.conn feed [info_result [lindex [search_info_iqs_to s10.test.example.com] 0] directory user S10 {}]
         update idletasks
         lappend out [llength $::svc_events]
         # s3's timeout ends the walk without it.
@@ -330,7 +330,7 @@ test search-asks-four-at-a-time-and-keeps-the-order {disco#info goes out four at
         after 400 {set ::search_tick 1}
         vwait ::search_tick
         lappend out $::svc_events
-    } -result {4 1 0 0 {{s1.test.example.com s2.test.example.com s4.test.example.com s5.test.example.com s6.test.example.com}}}
+    } -result {8 1 0 0 {{s1.test.example.com s2.test.example.com s4.test.example.com s5.test.example.com s6.test.example.com s7.test.example.com s8.test.example.com s9.test.example.com s10.test.example.com}}}
 
 # -- gateway resolve -----------------------------------------------------------
 

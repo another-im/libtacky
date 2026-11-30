@@ -483,6 +483,12 @@ tacky::type tacky_type {
     # (the browser worker: its page fetches OAuth's exchanges and keeps
     # its own seam for files); `none`, every transfer fails at once.
     option -transfer -readonly yes -default builtin
+    # Under -transfer memory (since 1.3.0): 1 when the host also moves
+    # sealed files, the ciphertext of a Megolm or Matrix file Tacky
+    # encrypted or will decrypt itself (modules/transfer.tcl -sealed): such
+    # a transfer comes as `file <Transfer>` naming the file in Tacky's own
+    # file system, every other file transfer still failing at once.
+    option -transfer-sealed -readonly yes -default 0
 
     variable TransientRoot ""
     # The profile lock (::tacky::core::keyring::native::lock_profile), held for this instance's life.
@@ -635,7 +641,7 @@ tacky::type tacky_type {
             -onchange [mymethod SettingChanged]
         # Before the clients: their file modules transfer through it.
         install transfer using tacky_transfer ${selfns}::transfer -owner $self \
-            -backend $options(-transfer)
+            -backend $options(-transfer) -sealed-files $options(-transfer-sealed)
         install http using tacky_http ${selfns}::http -owner $self
         # The user's trust anchor reaches the transfers now and whenever it
         # changes; the XMPP sessions read it as they connect (connOptions).

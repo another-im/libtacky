@@ -16,51 +16,34 @@ set ::mxg::common [::mxg::makeEnv]
 
 # ---- registration and keys -------------------------------------------------------
 
-test matrix-registers-the-device-and-uploads-its-keys \
-    {at <Ready>: the gateway's disco, <device> with ten upper-case letters, the self-signed device keys, 50 one-time keys and a fallback key, then <resume/>} \
+test matrix-publishes-its-keys-and-registers-nothing \
+    {at <Ready>: the gateway's disco; the device's item in the account's own node (megolm-0 §2), its id the computed one; the gateway is asked what it is and for the key backup, and given nothing of the device (megolm-0 §10)} \
     {*}$::mxg::common -body {
         ::mxg::up c
-        set reg [lindex [::mxg::sent c device] 0]
-        set dev [xsearch $reg device -get @id]
-        set up [lindex [::mxg::sent c keys-upload] 0]
-        set dk [::mxg::M jparse [xsearch $up keys-upload device-keys -get body]]
         set own [c matrix own_keys]
-        list [regexp {^[A-Z]{10}$} $dev] [xsearch $reg -get @to] \
+        set dev [dict get $own device_id]
+        set dk [dict get $::mxg::Devices $::mxg::ME $dev]
+        set toGw [lmap g $::mxg::Got { dict get [lindex [dict get [lindex $g 1] children] 0] tag }]
+        list [regexp {^[A-Z2-7]{16}$} $dev] \
             [dict exists [::mxg::M check_device_keys $dk $::mxg::ME $dev] ed25519] \
-            [llength [dict get $::mxg::Otks "$::mxg::ME $dev"]] [dict exists $::mxg::Fallback "$::mxg::ME $dev"] \
-            [llength [::mxg::sent c resume]] [dict get $own mxid] [expr {[dict get $own device_id] eq $dev}] \
-            [expr {[dict get $own ed25519] eq [::mxg::M jval $dk keys ed25519:$dev]}]
-    } -result [list 1 mx.example 1 50 1 1 @juliet:capulet.lit 1 1]
-
-test matrix-keys-count-tops-up-the-one-time-keys \
-    {<keys-count count=10/> from the gateway: 40 more one-time keys uploaded; a used fallback key replaced} \
-    {*}$::mxg::common -body {
-        ::mxg::up c
-        set dev [::mxg::devOf c]
-        dict set ::mxg::Otks "$::mxg::ME $dev" [lrange [dict get $::mxg::Otks "$::mxg::ME $dev"] 0 9]
-        set fb [lindex [dict get $::mxg::Fallback "$::mxg::ME $dev"] 0]
-        set before [llength [::mxg::sent c keys-upload]]
-        ::mxg::deliver c [j keys-count -ns $::mxg::NS -seq 1 -algorithm signed_curve25519 -count 10 -fallback_used 1]
-        ::mxg::pump
-        set up [lindex [::mxg::sent c keys-upload] end]
-        list [expr {[llength [::mxg::sent c keys-upload]] - $before}] \
-            [llength [::mxg::M jkeys [::mxg::M jparse [xsearch $up keys-upload one-time-keys -get body]]]] \
-            [llength [dict get $::mxg::Otks "$::mxg::ME $dev"]] \
-            [expr {[lindex [dict get $::mxg::Fallback "$::mxg::ME $dev"] 0] ne $fb}]
-    } -result {1 40 50 1}
+            [dict exists $::mxg::Fallback "$::mxg::ME $dev"] \
+            [lsort -unique $toGw] [dict get $own mxid] \
+            [expr {[dict get $own ed25519] eq [::mxg::M jval $dk keys ed25519:$dev]}] [c matrix A gw]
+    } -result [list 1 1 1 {backup query} @juliet:capulet.lit 1 mx.example]
 
 # ---- a DM ------------------------------------------------------------------------------
 
 test matrix-first-send-in-a-new-dm-creates-it-encrypted-and-shares-the-key \
-    {message send to bob with no room yet: <encryption/> creates the DM, keys of both users asked, one-time keys claimed, the room key Olm-encrypted to bob's two devices and our other device in one <to-device/>, then the Megolm <event/>; bob reads it; <sent/> confirms the row} \
+    {message send to bob with no room yet: <encryption/> creates the DM, both users' nodes read, one-time keys claimed, the room key Olm-encrypted to bob's two devices (a <to-device/> message to his JID at the gateway) and to our other device (one to our own bare JID), then the Megolm <event/>; bob reads it; <sent/> confirms the row} \
     {*}$::mxg::common -body {
         ::mxg::up
         set ts [c message send -chat $::mxg::BOBJID -body "hello bob"]
         ::mxg::pump
-        set td [lindex [::mxg::sent c to-device] 0]
+        set tds [::mxg::sent c to-device]
+        set td [lindex $tds 0]
         set rcpts {}
-        xsearch $td to-device user -script u {
-            foreach d [xsearch $u device -gather @id] { lappend rcpts "[xsearch $u -get @id]/$d" }
+        foreach t $tds {
+            foreach d [xsearch $t to-device device -gather @id] { lappend rcpts "[xsearch $t -get @to]/$d" }
         }
         set row [lindex [::mxg::rows c $::mxg::BOBJID] 0]
         list [llength [::mxg::sent c encryption]] [xsearch $td to-device -get @type] [llength $rcpts] \
@@ -69,7 +52,7 @@ test matrix-first-send-in-a-new-dm-creates-it-encrypted-and-shares-the-key \
             [lmap g [::mxg::peer::read BOBLAPTOPB] { ::mxg::M jval [lindex $g 1] body }] \
             [dict get $row body] [dict get $row encryption] [dict get $row server_status] \
             [dict get [c matrix entryOf $::mxg::BOBJID] encrypted]
-    } -result {1 m.room.encrypted 3 {@bob:matrix.org @bob:matrix.org @juliet:capulet.lit} {{hello bob}} {{hello bob}} {hello bob} matrix {} 1}
+    } -result {1 m.room.encrypted 3 {bob%matrix.org@mx.example bob%matrix.org@mx.example juliet@capulet.lit} {{hello bob}} {{hello bob}} {hello bob} matrix {} 1}
 
 test matrix-our-other-device-reads-the-carbon-with-the-shared-key \
     {e, given the room key with bob's devices, reads c's send through its carbon as our own row} \
@@ -527,6 +510,67 @@ test matrix-cross-signing-is-made-once-and-signs-every-own-device \
         lappend out [dict get $d signed_by_ssk] [dict get $d trust]
     } -result {1 1 {} 0 1 1 1 1 verified}
 
+test matrix-cross-signing-seeds-that-do-not-come-are-said-unavailable \
+    {the account has a master key and the second device's secrets list gave it no seeds: it waits (cross_signing `waiting`), makes none of its own, and when the wait runs out says `unavailable` (own_keys and <CrossSigning>); the seeds coming after all make it ready with the account's master key} \
+    {*}$::mxg::common -body {
+        ::mxg::up c
+        set mpub [dict get [c matrix own_keys] master_key]
+        set was $::tacky::xmpp::client::matrix::XSIGN_WAIT_MS
+        set ::tacky::xmpp::client::matrix::XSIGN_WAIT_MS 50
+        # Both are devices of one account: from here on only the second's state moves.
+        set ::_emitted {}
+        set ::mxg::Deaf [lsearch -all -inline -not -exact $::mxg::Deaf e]
+        e conn fire_ready 0
+        ::mxg::pump
+        e matrix SecretsAhead 0
+        ::mxg::pump
+        set out [list [dict get [c matrix own_keys] cross_signing] [dict get [e matrix own_keys] cross_signing]]
+        after 200 {set ::mxg_waited 1}; vwait ::mxg_waited
+        ::mxg::pump
+        set ::tacky::xmpp::client::matrix::XSIGN_WAIT_MS $was
+        set k [e matrix own_keys]
+        lappend out [dict get $k cross_signing] [dict get $k cross_signing_ready] [dict get $k master_key] \
+            [llength [::mxg::sent e signing-keys]] \
+            [lmap ev [::mxg::events matrix <CrossSigning>] { dict get $ev -state }]
+        lassign [c matrix SecretsItem] ts xml
+        e matrix ApplySecrets $ts $xml ""
+        ::mxg::pump
+        set k [e matrix own_keys]
+        lappend out [dict get $k cross_signing] [expr {[dict get $k master_key] eq $mpub}] \
+            [dict get [::mxg::last matrix <CrossSigning>] -state]
+    } -result {ready waiting unavailable 0 {} 0 {waiting unavailable} ready 1 ready}
+
+test matrix-cross-signing-unavailable-is-reset-only-on-the-users-word \
+    {a device that said `unavailable` keeps saying so over a reconnect and makes no keys by itself; reset_cross_signing makes new ones: ready, another master key than the account had, published} \
+    {*}$::mxg::common -body {
+        ::mxg::up c
+        set mpub [dict get [c matrix own_keys] master_key]
+        set was $::tacky::xmpp::client::matrix::XSIGN_WAIT_MS
+        set ::tacky::xmpp::client::matrix::XSIGN_WAIT_MS 50
+        # Both are devices of one account: from here on only the second's state moves.
+        set ::_emitted {}
+        set ::mxg::Deaf [lsearch -all -inline -not -exact $::mxg::Deaf e]
+        e conn fire_ready 0
+        ::mxg::pump
+        e matrix SecretsAhead 0
+        ::mxg::pump
+        after 200 {set ::mxg_waited 1}; vwait ::mxg_waited
+        ::mxg::pump
+        set ::tacky::xmpp::client::matrix::XSIGN_WAIT_MS $was
+        e conn fire_ready 0
+        ::mxg::pump
+        e matrix SecretsAhead 0
+        ::mxg::pump
+        set k [e matrix own_keys]
+        set out [list [dict get $k cross_signing] [dict get $k master_key]]
+        e matrix reset_cross_signing
+        ::mxg::pump
+        set k [e matrix own_keys]
+        lappend out [dict get $k cross_signing] [dict get $k cross_signing_ready] \
+            [expr {[dict get $k master_key] ni [list "" $mpub]}] \
+            [dict get [::mxg::last matrix <CrossSigning>] -state]
+    } -result {unavailable {} ready 1 1 ready}
+
 # ---- the store, the switch -----------------------------------------------------------------
 
 test matrix-the-store-keeps-the-device-and-its-sessions \
@@ -564,7 +608,7 @@ test matrix-switched-off-advertises-nothing-and-refuses-the-gateway \
     } -result {0 0 service-unavailable 0 {}}
 
 test matrix-unset-is-on \
-    {matrix_e2e_enabled unset (on by default since 1.3.0): nothing of Matrix in our caps before a gateway is found, then the feature and MatrixRTC's advertised and the device registered} \
+    {matrix_e2e_enabled unset (on by default since 1.3.0): megolm/0 in our caps with no gateway (megolm-0 needs none), MatrixRTC's feature only once a gateway is found; the device's item published, nothing registered} \
     {*}$::mxg::common -body {
         [c cget -owner] setting set -key matrix_e2e_enabled -value ""
         c matrix OnSetting matrix_e2e_enabled ""
@@ -573,11 +617,11 @@ test matrix-unset-is-on \
         ::mxg::up c
         list [c matrix Enabled] $before [expr {$::mxg::NS in [eval $feats]}] \
             [expr {![c has matrixrtc] || "https://ns.another.im/matrix-rtc/0" in [eval $feats]}] \
-            [llength [::mxg::sent c device]] [expr {[llength [::mxg::sent c keys-upload]] > 0}] [c matrix Routes $::mxg::BOBJID]
-    } -result {1 {0 0} 1 1 1 1 1}
+            [llength [::mxg::sent c device]] [dict exists $::mxg::Devices $::mxg::ME [c matrix OwnDevice]] [c matrix Routes $::mxg::BOBJID]
+    } -result {1 {1 0} 1 1 0 1 1}
 
-test matrix-on-with-no-gateway-does-nothing \
-    {on (unset), and the server's item and the roster's transport answer no https://ns.another.im/matrix-e2e/0: one disco#info of the transport, nothing registered, no keys, no timer, nothing of Matrix in our caps, a send goes the ordinary way; the same at the next connect} \
+test matrix-on-with-no-gateway-needs-none \
+    {on (unset), and the server's item and the roster's transport are no Matrix gateway: one disco#info of the transport and nothing else sent there, no MatrixRTC in our caps, a chat at that domain is no Matrix chat; megolm/0 itself is up -- the feature in our caps, the device made and its item published (megolm-0 works with no gateway); the same at the next connect} \
     {*}$::mxg::common -body {
         [c cget -owner] setting set -key matrix_e2e_enabled -value ""
         c matrix OnSetting matrix_e2e_enabled ""
@@ -590,9 +634,9 @@ test matrix-on-with-no-gateway-does-nothing \
         set tags [lmap g $::mxg::Got { dict getdef [lindex [dict get [lindex $g 1] children] 0] ns "" }]
         list [c matrix Enabled] [lsort -unique $tags] [expr {[llength $tags] <= 4}] \
             [expr {$::mxg::NS in $feats}] [expr {"https://ns.another.im/matrix-rtc/0" in $feats}] \
-            [set [lindex [c.matrix info vars TickTimer] 0]] [c matrix A device_id] [c matrix Routes $::mxg::BOBJID] \
-            [c matrix InUse]
-    } -result {1 http://jabber.org/protocol/disco#info 1 0 0 {} {} 0 0}
+            [regexp {^[A-Z2-7]{16}$} [c matrix A device_id]] [c matrix A gw] [c matrix IsMatrix $::mxg::BOBJID] \
+            [c matrix Routes $::mxg::BOBJID] [dict exists $::mxg::Devices $::mxg::ME [c matrix OwnDevice]]
+    } -result {1 http://jabber.org/protocol/disco#info 1 1 0 1 {} 0 0 1}
 
 # ---- the chat list, a backup, the wire ---------------------------------------------------
 
@@ -614,10 +658,10 @@ test matrix-chat-entry-backup-and-state \
         set bob [lsearch -inline -index 1 [lmap m [dict get $st members] { list x [dict get $m mxid] [llength [dict get $m devices]] }] $::mxg::BOB]
         list [dict get $entry matrix] [lsort -unique $keys] [string match *hello* $xml] \
             [dict get $st encrypted] [dict get $st direct] [lindex $bob 2] [regexp {^![^:]+:} [dict get $st room_id]]
-    } -result {{encrypted 1 trust unverified} {device user} 1 1 1 2 1}
+    } -result {{encrypted 1 trust unverified gateway 1} {device user} 1 1 1 2 1}
 
 test matrix-wire-methods-answer \
-    {own_keys, devices, members, pull and the refusals of an unknown chat or verification} \
+    {own_keys, devices, members, pull and the refusals of what is no chat or no verification} \
     {*}$::mxg::common -body {
         ::mxg::up c
         c message send -chat $::mxg::BOBJID -body "x"
@@ -626,7 +670,7 @@ test matrix-wire-methods-answer \
         c matrix pull -event State -jid $::mxg::BOBJID
         list [llength [c matrix devices -mxid $::mxg::BOB]] [llength [c matrix members -jid $::mxg::BOBJID]] \
             [dict get [::mxg::last matrix <State>] -encrypted] \
-            [::mxg::code {c matrix state -jid romeo@montague.lit}] [::mxg::code {c matrix sas_match -txn nope}] \
+            [::mxg::code {c matrix state -jid montague.lit}] [::mxg::code {c matrix sas_match -txn nope}] \
             [::mxg::code {c matrix pull -event Nope}]
     } -result {2 2 1 {MATRIX NO_CHAT} {MATRIX NO_SAS} {MATRIX ARG}}
 
@@ -773,7 +817,7 @@ test matrix-a-synced-verification-verifies-the-users-devices \
     } -result {1 SIGNED verified UNSIGNED unverified}
 
 test matrix-a-device-list-change-reaches-the-new-device \
-    {bob adds a device: <devices-changed/> makes the device ask his keys again, the outbound session rotates, and the new device gets the next room key} \
+    {bob adds a device: his node's event makes the device read his keys again, and the new device gets the room key of the session as it stands (megolm-0 §7: a device gone rotates, one come does not)} \
     {*}$::mxg::common -body {
         ::mxg::up c
         c message send -chat $::mxg::BOBJID -body "before"
@@ -784,7 +828,7 @@ test matrix-a-device-list-change-reaches-the-new-device \
         dict set ::mxg::Devices $::mxg::BOB BOBTABLETC [::mxg::M device_keys $acc3 $::mxg::BOB BOBTABLETC]
         set otks [::mxg::M one_time_keys_json $acc3 $::mxg::BOB BOBTABLETC]
         foreach k [::mxg::M jkeys $otks] { dict lappend ::mxg::Otks "$::mxg::BOB BOBTABLETC" [list $k [::mxg::M jget $otks $k]] }
-        ::mxg::deliver c [j devices-changed -ns $::mxg::NS -seq 1 { j user -id $::mxg::BOB -stream_id 2 }]
+        ::mxg::devicesChanged
         ::mxg::pump
         set out [list [llength [c matrix devices -mxid $::mxg::BOB]]]
         c message send -chat $::mxg::BOBJID -body "after"
@@ -794,9 +838,8 @@ test matrix-a-device-list-change-reaches-the-new-device \
             lindex $x 2
         }]
         set sids [lmap x $::mxg::Events { if {[lindex $x 0] ne "message"} continue; ::mxg::M jval [lindex $x 5] session_id }]
-        lappend out [expr {"BOBTABLETC" in $keys}] [expr {[lindex $sids 0] ne [lindex $sids 1]}] \
-            [llength [::mxg::sent c keys-query]]
-    } -match glob -result {3 1 1 *}
+        lappend out [expr {"BOBTABLETC" in $keys}] [expr {[lindex $sids 0] eq [lindex $sids 1]}]
+    } -result {3 1 1}
 
 test matrix-a-thousand-events-with-rotations-and-late-keys \
     {the timeline gate: bob sends 1,000 Megolm events to both devices, his session rotating every 100 and every fifth session's key held back until its ten events came; all 1,000 rows on each device end decrypted, in order, none lost or doubled} \
@@ -1004,6 +1047,179 @@ test matrix-a-file-from-the-peer-is-fetched-checked-and-decrypted \
         set ::mxg::Blobs($url) [string replace $b 10 10 [expr {[string index $b 10] eq "a" ? "b" : "a"}]]
         lappend out [::mxg::fetch e [dict get $att2 url]]
     } -result {matrix image pic.png 950 image/png 640 480 1 1 1 1 2 {failed: decrypt: the file's SHA-256 does not match}}
+
+# The browser worker's shape: -transfer memory, the page moving sealed files.
+set ::mxg::browser [::mxg::makeEnv {-transfer memory -transfer-sealed 1}]
+
+test matrix-a-file-from-a-browser-worker \
+    {under -transfer memory -transfer-sealed 1 (the browser worker): our file in the encrypted DM is PUT by the host from the ciphertext's path, bob decrypts it; bob's file is fetched by the host into the path the download names (a keyed mxc) and decrypted here; the key is in no <Transfer>; a plain mxc's fetch is still refused at once} \
+    {*}$::mxg::browser -body {
+        ::mxg::up
+        set bytes [string repeat "Romeo, Romeo! " 300]
+        set ts [c message send_file -chat $::mxg::BOBJID -path [::mxg::mkfile letter.txt $bytes] -mime text/plain]
+        ::mxg::pump
+        set asked [lsearch -all -inline -index 0 $::mxg::Events media-id]
+        set putUrl [lindex [lindex $asked 0] 2]
+        set got [lindex [::mxg::peer::read BOBPHONEAA] end]
+        set fileObj [::mxg::M jget [lindex $got 1] file]
+        set out [list [llength $asked] [expr {$::mxg::Blobs($putUrl) ne $bytes}] \
+            [expr {[::mxg::M decrypt_file $fileObj $::mxg::Blobs($putUrl)] eq $bytes}]]
+        set room [::mxg::dm]
+        set pic [string repeat "\x89PNG picture bytes " 50]
+        ::mxg::peer::sendFile BOBPHONEAA $room pic.png $pic image/png 1 640 480
+        ::mxg::pump
+        set att [lindex [dict getdef [lindex [::mxg::rows e $::mxg::BOBJID] end] attachments {}] 0]
+        lappend out [expr {[::mxg::fetchBytes e [dict get $att url]] eq $pic}]
+        set evs [lmap e $::_emitted {
+            if {[lindex $e 0] ne "file" || [lindex $e 1] ne "<Transfer>"} continue
+            lrange $e 2 end
+        }]
+        set frag [lindex [split [dict get $att url] #] 1]
+        dict set ::mxg::MxcUrl mxc://matrix.org/plain https://upload.capulet.lit/get/plain
+        lappend out [llength [lsearch -all -index 3 $evs PUT]] [expr {[llength [lsearch -all -index 3 $evs GET]] >= 1}] \
+            [expr {[string first $frag [join $evs]] < 0}] \
+            [llength [lmap e $evs { if {[string first # [dict get $e -url]] >= 0} { set e } else continue }]] \
+            [regexp -nocase {[0-9a-f]{160}} [join $evs]] \
+            [string match "failed: *no transfer backend" [::mxg::fetch e mxc://matrix.org/plain]]
+    } -result {1 1 1 1 1 1 1 0 0 1}
+
+# A tiny PNG's bytes (its signature, an IHDR and filler): what the
+# thumbnail sniff takes for a picture.
+proc ::mxg::png {n} { return "\x89PNG\r\n\x1a\n\x00\x00\x00\x0dIHDR[string repeat \x07 $n]" }
+
+test matrix-a-received-image-gets-its-thumbnail \
+    {bob's m.image with a thumbnail_file: the library fetches the thumbnail itself (the gateway asked where it is, as for the file), checks and decrypts it, and the row's attachment gets it as a data: URI with thumbnail_info's width and height, told as a patch; the picture itself is not fetched; a second look changes nothing} \
+    {*}$::mxg::common -body {
+        ::mxg::up
+        set room [::mxg::dm]
+        set tb [::mxg::png 300]
+        set before [llength [lsearch -all -inline -index 0 $::mxg::Events media-fetch]]
+        set ::_emitted {}
+        ::mxg::peer::sendImage BOBPHONEAA $room pic.png [string repeat "big picture " 500] image/png $tb image/png
+        ::mxg::pump
+        set att [lindex [dict getdef [lindex [::mxg::rows e $::mxg::BOBJID] end] attachments {}] 0]
+        set fetched [expr {[llength [lsearch -all -inline -index 0 $::mxg::Events media-fetch]] - $before}]
+        set patched [llength [lmap ev $::_emitted { if {[lindex $ev 0] eq "message" && [lindex $ev 1] in {<Patch> <Edited> <Updated>}} { set ev } else continue }]]
+        list [expr {[dict getdef $att thumb ""] eq "data:image/png;base64,[binary encode base64 $tb]"}] \
+            [dict getdef $att thumb_width ""] [dict getdef $att thumb_height ""] $fetched \
+            [expr {![dict exists $att thumb_mxc] && ![string match *mxc* [dict getdef $att thumb ""]]}] \
+            [expr {$patched > 0}]
+    } -result {1 96 72 1 1 1}
+
+test matrix-a-received-thumbnail-follows-the-auto-download-rule \
+    {with attachment_autofetch never the thumbnail is not fetched (the gateway not even asked), as the file would not be; the row has no thumbnail} \
+    {*}$::mxg::common -body {
+        ::mxg::up
+        set room [::mxg::dm]
+        [c cget -owner] setting set -key attachment_autofetch -value never
+        set before [llength [lsearch -all -inline -index 0 $::mxg::Events media-fetch]]
+        ::mxg::peer::sendImage BOBPHONEAA $room pic.png [string repeat "big picture " 50] image/png [::mxg::png 100] image/png
+        ::mxg::pump
+        [c cget -owner] setting set -key attachment_autofetch -value ""
+        set att [lindex [dict getdef [lindex [::mxg::rows e $::mxg::BOBJID] end] attachments {}] 0]
+        list [dict getdef $att thumb ""] [expr {[llength [lsearch -all -inline -index 0 $::mxg::Events media-fetch]] - $before}]
+    } -result {{} 0}
+
+test matrix-a-bad-received-thumbnail-is-dropped \
+    {no thumbnail on the row for one whose thumbnail_info says it is over 256 KiB (not fetched), one whose bytes are over it though the event says less (stopped at the cap), one that is no picture by its bytes (a "PNG" of text), one whose ciphertext was changed (its hash)} \
+    {*}$::mxg::common -body {
+        ::mxg::up
+        set room [::mxg::dm]
+        set out {}
+        ::mxg::peer::sendImage BOBPHONEAA $room a.png aaaa image/png [::mxg::png 100] image/png 300000
+        ::mxg::peer::sendImage BOBPHONEAA $room b.png bbbb image/png [::mxg::png 300000] image/png 1000
+        ::mxg::peer::sendImage BOBPHONEAA $room c.png cccc image/png [string repeat "not a picture " 20] image/png
+        set turl [::mxg::peer::sendImage BOBPHONEAA $room d.png dddd image/png [::mxg::png 100] image/png]
+        set b $::mxg::Blobs($turl)
+        set ::mxg::Blobs($turl) [string replace $b 20 20 [expr {[string index $b 20] eq "a" ? "b" : "a"}]]
+        ::mxg::pump
+        foreach r [lrange [::mxg::rows e $::mxg::BOBJID] end-3 end] {
+            set att [lindex [dict getdef $r attachments {}] 0]
+            lappend out [dict get $att name] [dict getdef $att thumb ""]
+        }
+        set out
+    } -result {a.png {} b.png {} c.png {} d.png {}}
+
+test matrix-a-large-received-thumbnail-is-shown \
+    {a thumbnail of 200000 bytes, more than we attach ourselves and what another Matrix client's may be, is fetched and put on the row whole; the picture itself is not fetched} \
+    {*}$::mxg::common -body {
+        ::mxg::up
+        set room [::mxg::dm]
+        set tb [::mxg::png 200000]
+        set before [llength [lsearch -all -inline -index 0 $::mxg::Events media-fetch]]
+        ::mxg::peer::sendImage BOBPHONEAA $room big.png [string repeat "picture " 50] image/png $tb image/png 200000
+        ::mxg::pump
+        set att [lindex [dict getdef [lindex [::mxg::rows e $::mxg::BOBJID] end] attachments {}] 0]
+        list [expr {[dict getdef $att thumb ""] eq "data:image/png;base64,[binary encode base64 $tb]"}] \
+            [expr {[llength [lsearch -all -inline -index 0 $::mxg::Events media-fetch]] - $before}]
+    } -result {1 1}
+
+test matrix-a-received-thumbnail-is-fetched-once-per-row \
+    {the same event again (an archive replay) on a row that has its thumbnail starts no download of it, and the row keeps it} \
+    {*}$::mxg::common -body {
+        ::mxg::up
+        set room [::mxg::dm]
+        set tb [::mxg::png 120]
+        ::mxg::peer::sendImage BOBPHONEAA $room pic.png [string repeat "picture " 50] image/png $tb image/png
+        ::mxg::pump
+        set ups [llength [::mxg::events file <Update>]]
+        set gw [llength [lsearch -all -inline -index 0 $::mxg::Events media-fetch]]
+        foreach cl {c e} { $cl conn feed $::mxg::LastStanza }
+        ::mxg::pump
+        set att [lindex [dict getdef [lindex [::mxg::rows e $::mxg::BOBJID] end] attachments {}] 0]
+        list [expr {[llength [::mxg::events file <Update>]] - $ups}] \
+            [expr {[llength [lsearch -all -inline -index 0 $::mxg::Events media-fetch]] - $gw}] \
+            [expr {[dict getdef $att thumb ""] eq "data:image/png;base64,[binary encode base64 $tb]"}]
+    } -result {0 0 1}
+
+test matrix-a-received-thumbnail-after-a-late-key \
+    {bob's picture sent before its room key is a placeholder; when the key comes the row gets its attachment and the thumbnail is fetched onto it} \
+    {*}$::mxg::common -body {
+        ::mxg::up
+        set room [::mxg::dm]
+        set tb [::mxg::png 80]
+        ::mxg::peer::sendImage BOBLAPTOPB $room late.png [string repeat "late " 40] image/png $tb image/png "" 0
+        ::mxg::pump
+        set before [llength [dict getdef [lindex [::mxg::rows e $::mxg::BOBJID] end] attachments {}]]
+        ::mxg::peer::outbound BOBLAPTOPB $room
+        ::mxg::pump
+        set att [lindex [dict getdef [lindex [::mxg::rows e $::mxg::BOBJID] end] attachments {}] 0]
+        list $before [dict getdef $att name ""] \
+            [expr {[dict getdef $att thumb ""] eq "data:image/png;base64,[binary encode base64 $tb]"}] \
+            [dict getdef $att thumb_width ""]
+    } -result {0 late.png 1 96}
+
+test matrix-a-plain-thumbnail-url-in-a-gateway-chat \
+    {an m.image in the clear whose thumbnail is a plain thumbnail_url (an mxc, no key): fetched through the gateway's media path under the same rule (here attachment_autofetch anyone, carol being no contact), its bytes sniffed, the row's thumbnail its data: URI; under the default (contacts) carol's is not fetched} \
+    {*}$::mxg::common -body {
+        ::mxg::up
+        set plain carol%matrix.org@mx.example
+        set proom [::mxg::newRoom $plain 1 0 [dict create $::mxg::ME join @carol:matrix.org join]]
+        set tb [::mxg::png 60]
+        set out {}
+        foreach {n policy} {1 anyone 2 ""} {
+            set ::mxg::Blobs(https://upload.capulet.lit/get/ct$n/thumb) $tb
+            dict set ::mxg::MxcUrl mxc://matrix.org/clearthumb$n https://upload.capulet.lit/get/ct$n/thumb
+            set ::mxg::Blobs(https://upload.capulet.lit/get/cp$n/shot.png) "picture"
+            dict set ::mxg::MxcUrl mxc://matrix.org/clearpic$n https://upload.capulet.lit/get/cp$n/shot.png
+            set content [::mxg::M media_content image shot$n.png image/png 7 10 10 0 mxc://matrix.org/clearpic$n \
+                [dict create src mxc://matrix.org/clearthumb$n mime image/png size [string length $tb] w 30 h 20]]
+            [c cget -owner] setting set -key attachment_autofetch -value $policy
+            e conn feed [j message -type chat -from $plain -to juliet@capulet.lit -id xct$n {
+                j body -body "shot.png"
+                j event -ns $::mxg::NS -type m.room.message -id "\$clearthumb$n" -room $proom -sender @carol:matrix.org \
+                    -ts 1761390000000 -body [::mxg::M jtext $content]
+                j x -ns p1:matrix -room_id $proom
+            }]
+            ::mxg::pump
+            set att [lindex [dict getdef [lindex [::mxg::rows e $plain] end] attachments {}] 0]
+            lappend out [dict getdef $att name ""] \
+                [expr {[dict getdef $att thumb ""] eq "data:image/png;base64,[binary encode base64 $tb]"}] \
+                [dict getdef $att thumb_width ""]
+        }
+        [c cget -owner] setting set -key attachment_autofetch -value ""
+        set out
+    } -result {shot1.png 1 30 shot2.png 0 0}
 
 test matrix-an-mxc-from-outside-a-matrix-chat-is-not-fetched-by-itself \
     {an automatic download of an mxc:// url whose sender is no Matrix chat's (a plain XMPP contact's share) is held back without asking the gateway; the same url from the Matrix chat's sender is fetched (the review's B-L3)} \
@@ -1345,10 +1561,10 @@ test matrix-a-master-key-left-out-does-not-carry-the-verification-to-another \
         dict unset ::mxg::Xsign $::mxg::ME
         c matrix Query [list $::mxg::ME] {apply {ok {}}}
         ::mxg::pump
-        set acc [::mxg::forgeXsign $::mxg::ME EVILDEVICE]
+        set acc [::mxg::forgeXsign $::mxg::ME EVILDEVICEAAAAAA]
         c matrix Query [list $::mxg::ME] {apply {ok {}}}
         ::mxg::pump
-        lappend out [dict get [c matrix MemberView $::mxg::ME] verified] [::mxg::trustOf c $::mxg::ME EVILDEVICE]
+        lappend out [dict get [c matrix MemberView $::mxg::ME] verified] [::mxg::trustOf c $::mxg::ME EVILDEVICEAAAAAA]
         # Our own key back: verified again.
         dict set ::mxg::Xsign $::mxg::ME $ours
         c matrix Query [list $::mxg::ME] {apply {ok {}}}
@@ -1492,7 +1708,7 @@ test matrix-sas-verifies-the-key-it-proved-not-the-one-there-by-done \
         ::mxg::pump
         set acc [::tacky::olm account new]
         dict set ::mxg::Devices $::mxg::BOB BOBPHONEAA [::mxg::M device_keys $acc $::mxg::BOB BOBPHONEAA]
-        ::mxg::deliver c [j devices-changed -ns $::mxg::NS -seq [incr ::mxg::Seq] { j user -id $::mxg::BOB -stream_id 3 }]
+        ::mxg::devicesChanged
         ::mxg::pump
         ::mxg::sasBob
         ::tacky::olm account free $acc
@@ -1565,7 +1781,7 @@ test matrix-a-device-left-out-and-listed-again-keeps-what-we-knew \
         ::tacky::olm account free $tab
         c matrix Query [list $::mxg::BOB] {apply {ok {}}}
         ::mxg::pump
-        set out [list [llength [c matrix devices -mxid $::mxg::BOB]]]
+        set out [list [llength [lmap d [c matrix devices -mxid $::mxg::BOB] { if {[dict get $d gone]} continue; set d }]]]
         set acc [::tacky::olm account new]
         dict set ::mxg::Devices $::mxg::BOB [dict create BOBLAPTOPB [dict get $saved BOBLAPTOPB] \
             BOBPHONEAA [::mxg::M device_keys $acc $::mxg::BOB BOBPHONEAA]]
@@ -1676,8 +1892,8 @@ test matrix-a-forwarded-key-names-a-sender-only-by-both-its-keys \
         set out
     } -result {{} @bob:matrix.org}
 
-test matrix-ended-verifications-are-let-go-and-a-rebind-is-drawn-once \
-    {W2-14 and W2-15: a verification over and past its time leaves the module's table; a gateway answering bound-elsewhere to every device id gets one new id a connection, not an endless round} \
+test matrix-ended-verifications-are-let-go \
+    {W2-14: a verification over and past its time leaves the module's table} \
     {*}$::mxg::common -body {
         ::mxg::up c
         c matrix verify_user -mxid $::mxg::BOB -device BOBPHONEAA
@@ -1686,19 +1902,7 @@ test matrix-ended-verifications-are-let-go-and-a-rebind-is-drawn-once \
         set now [expr {[clock milliseconds] + 700000}]
         c matrix Tick $now
         lappend out [dict size [set $sas]]
-        rename ::mxg::gw::device ::mxg::gw::deviceReal
-        proc ::mxg::gw::device {cl s q to} { ::mxg::refuse $cl $s conflict bound-elsewhere }
-        try {
-            set n [llength [::mxg::sent c device]]
-            c matrix NewDevice mx.example ""
-            c matrix Register mx.example
-            ::mxg::pump
-            lappend out [expr {[llength [::mxg::sent c device]] - $n}]
-        } finally {
-            rename ::mxg::gw::device {}
-            rename ::mxg::gw::deviceReal ::mxg::gw::device
-        }
-    } -result {1 0 2}
+    } -result {1 0}
 
 test matrix-a-megolm-index-let-go-by-the-replay-record-is-not-taken-again \
     {W2-17: with the replay record at three indexes, bob's first event (index 0, let go once a fourth came) delivered again under a new event id is refused, not shown a second time} \
@@ -1814,16 +2018,3 @@ test matrix-an-empty-encryption-answer-fails-a-new-dms-message \
 # The same for the registration: a <device/> set answered with an empty
 # result names no user id (OnRegistered's "answered no user id"), where
 # the absent node threw.
-test matrix-an-empty-device-answer-registers-nothing \
-    {the gateway answers the device's <device/> registration with an empty result: no error, the device stays unregistered} \
-    {*}$::mxg::common -body {
-        rename ::mxg::gw::device ::mxg::gw::device_real
-        proc ::mxg::gw::device {cl s q to} { ::mxg::answer $cl $s result }
-        try {
-            set err [catch { ::mxg::up c } msg]
-        } finally {
-            rename ::mxg::gw::device ""
-            rename ::mxg::gw::device_real ::mxg::gw::device
-        }
-        list $err [expr {[c matrix A registered] eq "1"}] [c matrix A mxid]
-    } -result {0 0 {}}
