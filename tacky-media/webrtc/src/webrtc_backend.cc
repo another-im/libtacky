@@ -998,7 +998,7 @@ uint32_t Capabilities() {
            TACKY_MEDIA_CAP_DATA_CHANNEL | TACKY_MEDIA_CAP_ICE_RESTART |
            TACKY_MEDIA_CAP_AUDIO_CALLS | TACKY_MEDIA_CAP_VIDEO_CALLS | TACKY_MEDIA_CAP_RENEGOTIATE |
            TACKY_MEDIA_CAP_FRAME_TRANSFORM | TACKY_MEDIA_CAP_MULTI_RECEIVE |
-           TACKY_MEDIA_CAP_RECVONLY_OFFER | TACKY_MEDIA_CAP_SENDONLY |
+           TACKY_MEDIA_CAP_RECVONLY_OFFER | TACKY_MEDIA_CAP_SENDONLY | TACKY_MEDIA_CAP_SIMULCAST |
            (ScreenCompiled() || getenv("TACKY_MEDIA_WEBRTC_FAKE_SCREEN") != nullptr
                 ? TACKY_MEDIA_CAP_SCREEN_CAPTURE : 0u);
 }
@@ -1268,7 +1268,7 @@ int tacky_media_add_track(tacky_media_pc* pc, const char* track, tacky_media_med
         if (peer->local_tracks.count(track) != 0) return TACKY_MEDIA_E_EXISTS;
         if (kind == TACKY_MEDIA_VIDEO && pc->no_video) return TACKY_MEDIA_E_STATE;
         std::string err;
-        bool ok = kind == TACKY_MEDIA_VIDEO ? VideoAddTrack(peer, track)
+        bool ok = kind == TACKY_MEDIA_VIDEO ? VideoAddTrack(peer, track, nullptr, pc->video_layers)
                                             : AudioAddTrack(peer, track, nullptr, &err);
         if (!ok && err.empty()) err = "video track could not be created";
         if (ok) ok = SetDirection(peer, track, direction, &err);
@@ -1516,6 +1516,14 @@ int tacky_media_set_video_device(tacky_media_pc* pc, const char* id) {
 int tacky_media_restart_ice(tacky_media_pc* pc) {
     return OnPc(pc, [&](Peer* peer) {
         peer->pc()->RestartIce();
+        return TACKY_MEDIA_OK;
+    });
+}
+
+int tacky_media_set_video_layers(tacky_media_pc* pc, int layers) {
+    if (layers < 1 || layers > 3) return TACKY_MEDIA_E_INVALID;
+    return OnPc(pc, [&](Peer*) {
+        pc->video_layers = layers;
         return TACKY_MEDIA_OK;
     });
 }

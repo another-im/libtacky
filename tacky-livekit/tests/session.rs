@@ -116,6 +116,36 @@ fn join_and_subscriber_offer() {
 }
 
 #[test]
+fn a_video_track_is_announced_with_its_simulcast_layers() {
+    let mut s = joined();
+    events(&mut s);
+    s.add_track_layers("cam3", "camera", TrackKind::Video, track_source::CAMERA, 1280, 720, false, false, false, true, 3)
+        .unwrap();
+    s.add_track_layers("cam2", "camera", TrackKind::Video, track_source::CAMERA, 640, 480, false, false, false, true, 2)
+        .unwrap();
+    s.add_track_layers("cam1", "camera", TrackKind::Video, track_source::CAMERA, 640, 480, false, false, false, true, 1)
+        .unwrap();
+    // No layers, more than three, or layers of an audio track: refused, nothing pending.
+    for (cid, kind, layers) in [("x0", TrackKind::Video, 0), ("x4", TrackKind::Video, 4), ("xa", TrackKind::Audio, 2)] {
+        assert_eq!(s.add_track_layers(cid, "n", kind, 1, 640, 480, false, false, false, true, layers), Err(Error::Argument));
+    }
+    s.add_track_layers("xa", "mic", TrackKind::Audio, track_source::MICROPHONE, 0, 0, false, false, false, true, 1).unwrap();
+    let adds = sent(&mut s);
+    assert_eq!(adds.len(), 4);
+    let layers = |r: &SignalRequest| {
+        let SignalRequest::AddTrack(a) = r else { panic!() };
+        a.layers.iter().map(|l| (l.quality, l.width, l.height)).collect::<Vec<_>>()
+    };
+    use tacky_livekit::livekit::proto::video_quality::{HIGH, LOW, MEDIUM};
+    assert_eq!(layers(&adds[0]), [(LOW, 320, 180), (MEDIUM, 640, 360), (HIGH, 1280, 720)]);
+    assert_eq!(layers(&adds[1]), [(LOW, 320, 240), (MEDIUM, 640, 480)]);
+    assert_eq!(layers(&adds[2]), [(HIGH, 640, 480)]);
+    assert!(layers(&adds[3]).is_empty());
+    let SignalRequest::AddTrack(a) = &adds[0] else { panic!() };
+    assert_eq!((a.width, a.height), (1280, 720));
+}
+
+#[test]
 fn publisher_offer_waits_for_every_track() {
     let mut s = joined();
     events(&mut s);

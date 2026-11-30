@@ -1781,6 +1781,37 @@ proc vt_warns {} {
     lmap w [emitted <Warning>] { list [dict getdef $w -code ""] [dict getdef $w -track ""] }
 }
 
+test muxvoice-the-camera-goes-as-simulcast-layers-where-the-backend-sends-them \
+    {since 1.3.0-rc9: on a backend with the capability simulcast a video join adds the camera's track with -layers 2 (the microphone's without) and announces the camera with -layers 2 and the top layer's size; without the capability, no -layers anywhere} \
+    {*}$vc_env -body {
+        set r {}
+        foreach sim {1 0} {
+            mockmedia::reset
+            mockmedia::capabilities [dict replace $mockmedia::DEFAULT_CAPS renegotiate 1 simulcast $sim]
+            ::tacky::media open mock
+            vk_setup
+            set tracks [llength [::vc::lk::calls session add_track]]
+            joined {} 1
+            pump
+            set added {}
+            foreach c [mockmedia::calls AddTrack] {
+                dict set added [lindex $c 1] [dict getdef [lrange $c 2 end] -layers ""]
+            }
+            set cam {}
+            foreach c [lrange [::vc::lk::calls session add_track] $tracks end] {
+                set o [lrange $c 1 end]
+                if {[dict get $o -cid] eq "video"} {
+                    set cam [lmap k {-layers -width -height} { dict getdef $o $k "" }]
+                }
+            }
+            lappend r $added $cam
+            c groupcall leave -jid $VC
+            pump
+            vk_cleanup
+        }
+        set r
+    } -result {{audio {} video 2} {2 640 480} {audio {} video {}} {{} {} {}}}
+
 test muxvoice-a-camera-whose-encryption-is-refused-mid-call-stays-off \
     {set_video -on 1 in a pairwise call joined without video, the camera's bind refused: <Warning> e2ee-track camera, no <Left>, no offer, nothing announced, its line taken off, camera off, still in the call} \
     {*}$vc_env -body {

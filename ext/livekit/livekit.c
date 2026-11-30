@@ -21,6 +21,7 @@
  *   tacky::livekit session out SESSION                       -> {BYTES ...}
  *   tacky::livekit session add_track SESSION -cid CID -kind audio|video ?-name N?
  *       ?-source S? ?-width N? ?-height N? ?-muted B? ?-stereo B? ?-disable-dtx B? ?-encrypted B?
+ *       ?-layers 1|2|3?   (a video track's simulcast layers, lowest first)
  *   tacky::livekit session offer SESSION SDP                           -> ID
  *   tacky::livekit session answer SESSION SDP
  *   tacky::livekit session trickle SESSION publisher|subscriber|0|1 CANDIDATE ?-final?
@@ -502,10 +503,10 @@ SessionAddTrackCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const o
     static const char *const sources[] = {"unknown", "camera", "microphone", "screen_share", "screen_share_audio",
                                           NULL};
     static const char *const names[] = {"-source", "-width", "-height", "-muted", "-stereo", "-disable-dtx",
-                                        "-encrypted", "-cid", "-kind", "-name", NULL};
-    Tcl_Obj *v[10] = {NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL};
+                                        "-encrypted", "-cid", "-kind", "-name", "-layers", NULL};
+    Tcl_Obj *v[11] = {NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL};
     tacky_livekit_session_t *s;
-    long long source = 0, width = 0, height = 0;
+    long long source = 0, width = 0, height = 0, layers = 1;
     int kind, src, muted = 0, stereo = 0, dtx = 0, encrypted = 1, rc;
     (void) cd;
     if (objc < 2) return atcl_wrong_args(interp, 1, objv, "session -cid cid -kind audio|video ?option value ...?");
@@ -531,11 +532,13 @@ SessionAddTrackCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const o
         || (v[3] && bool_arg(interp, v[3], &muted) != TCL_OK)
         || (v[4] && bool_arg(interp, v[4], &stereo) != TCL_OK)
         || (v[5] && bool_arg(interp, v[5], &dtx) != TCL_OK)
-        || (v[6] && bool_arg(interp, v[6], &encrypted) != TCL_OK)) {
+        || (v[6] && bool_arg(interp, v[6], &encrypted) != TCL_OK)
+        || (v[10] && int_arg(interp, v[10], 1, 3, "layers", &layers) != TCL_OK)) {
         return TCL_ERROR;
     }
-    rc = tacky_livekit_session_add_track(s, Tcl_GetString(v[7]), Tcl_GetString(v[9] ? v[9] : v[7]), kind, (int) source,
-                                           (uint32_t) width, (uint32_t) height, muted, stereo, dtx, encrypted);
+    rc = tacky_livekit_session_add_track_layers(s, Tcl_GetString(v[7]), Tcl_GetString(v[9] ? v[9] : v[7]), kind,
+                                                  (int) source, (uint32_t) width, (uint32_t) height, muted, stereo,
+                                                  dtx, encrypted, (uint32_t) layers);
     return rc == 0 ? TCL_OK : fail(interp, objv, rc);
 }
 

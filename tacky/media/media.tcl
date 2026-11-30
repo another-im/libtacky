@@ -123,6 +123,12 @@
 #                 The host app and the page declare these three as they
 #                 announce them (opened with -sfu-caps naming them, since
 #                 1.3.0); unsaid, 0
+#   simulcast     addTrack -kind video -layers 2|3 sends the track as that
+#                 many simulcast layers, lowest first (rids q, h, f; each
+#                 half the size of the next), for an SFU's publisher
+#                 (webrtc: tacky_media_set_video_layers, tacky-media ABI
+#                 1.8; since 1.3.0-rc9). Asked only of a backend that
+#                 declares it
 #   frameTransform  every encoded frame of a pc passes through a transform
 #                 the caller sets (setFrameTransform, since 1.3.0): a C
 #                 function and its context, tacky-media's frame transform
@@ -352,6 +358,7 @@ namespace eval ::tacky::media {
         autoAnswer sdpSanitize trickleIce sharedCapture dataChannel
         audioCalls videoCalls iceRestart restartIce preview dataBackpressure
         renegotiate screenCapture multiReceive recvonlyOffer sendonly frameTransform frameCryptor
+        simulcast
     }
 
     # Key rings opened (frameCryptor): ring -> 1.

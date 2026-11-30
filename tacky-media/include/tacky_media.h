@@ -180,7 +180,7 @@ extern "C" {
 /* ------------------------------------------------------------------ */
 
 #define TACKY_MEDIA_ABI_MAJOR 1
-#define TACKY_MEDIA_ABI_MINOR 7
+#define TACKY_MEDIA_ABI_MINOR 8
 #define TACKY_MEDIA_ABI_VERSION ((uint32_t)((TACKY_MEDIA_ABI_MAJOR << 16) | TACKY_MEDIA_ABI_MINOR))
 
 /* The ABI the library implements: (major << 16) | minor. */
@@ -320,10 +320,14 @@ typedef enum {
                                             receives (the peer's answer brings no
                                             track), recvonly receives and sends
                                             nothing */
-    TACKY_MEDIA_CAP_FRAME_TRANSFORM = 1u << 20 /* ABI 1.6: tacky_media_set_frame_transform
+    TACKY_MEDIA_CAP_FRAME_TRANSFORM = 1u << 20, /* ABI 1.6: tacky_media_set_frame_transform
                                             works */
+    TACKY_MEDIA_CAP_SIMULCAST      = 1u << 21  /* ABI 1.8: tacky_media_set_video_layers
+                                            works: a video track of ours is sent
+                                            as 2 or 3 simulcast layers (an SFU's
+                                            publisher) */
 } tacky_media_cap;
-#define TACKY_MEDIA_CAP_COUNT 21
+#define TACKY_MEDIA_CAP_COUNT 22
 
 /* The name of one flag ("audioDevices", ...), NULL if it is not one. */
 TACKY_MEDIA_API const char *tacky_media_capability_name(tacky_media_cap flag);
@@ -709,6 +713,19 @@ TACKY_MEDIA_API int tacky_media_set_screen_parent(tacky_media_pc *pc, const char
  * (libjuice has no ICE restart) does not, so a caller resolves it by name
  * and goes on without. TACKY_MEDIA_E_CLOSED for a closed pc. */
 TACKY_MEDIA_API int tacky_media_restart_ice(tacky_media_pc *pc);
+
+/* Simulcast (ABI 1.8, TACKY_MEDIA_CAP_SIMULCAST): the video track the next
+ * tacky_media_add_track makes on this pc is sent as `layers` layers, 2 or
+ * 3, lowest first: rids "q", "h" (and "f"), each half the width and height
+ * of the next, the last the source's own size; the offer names them (a=rid,
+ * a=simulcast:send), for an SFU that forwards each subscriber one layer. 1:
+ * one layer, the default, as before. Read when the track is added: said
+ * before each add_track it is meant for (a camera with layers, a shared
+ * screen with one). A track answering a remote offer's line has one layer.
+ * TACKY_MEDIA_E_INVALID below 1 or above 3. An optional symbol outside the
+ * ABI's table, as tacky_media_set_screen_parent: libtackymedia_webrtc has
+ * it, libtackymedia does not. */
+TACKY_MEDIA_API int tacky_media_set_video_layers(tacky_media_pc *pc, int layers);
 
 /* RTP -> VP8 -> I420 into a frame stream (attachVideoReceiver):
  * videoChannel direction incoming, with the line's mid. One per pc; with

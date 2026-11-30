@@ -188,6 +188,14 @@ int tacky_livekit_session_next_frame(tacky_livekit_session_t *session, uint8_t *
 int tacky_livekit_session_add_track(tacky_livekit_session_t *session, const char *cid, const char *name,
                                       int video, int source, uint32_t width, uint32_t height, int muted,
                                       int stereo, int disable_dtx, int encrypted);
+/* The same, a video track sent as `layers` simulcast layers (1 to 3; audio
+ * takes 1 alone): the request names them lowest first, as the publisher's
+ * encodings go (rids q, h, f), quality LOW, MEDIUM, HIGH by their place,
+ * each half the width and height of the next, the last width x height. */
+int tacky_livekit_session_add_track_layers(tacky_livekit_session_t *session, const char *cid,
+                                             const char *name, int video, int source, uint32_t width,
+                                             uint32_t height, int muted, int stereo, int disable_dtx,
+                                             int encrypted, uint32_t layers);
 /* Our publisher offer; `*id` its id, which the server's answer repeats. */
 int tacky_livekit_session_offer(tacky_livekit_session_t *session, const char *sdp, uint32_t *id);
 /* Our answer to the server's last subscriber offer. */

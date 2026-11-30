@@ -124,6 +124,8 @@ check "a bad kind is ARG" {[ecode {tacky::livekit session add_track $s -cid x -k
 check "a source out of range is ARG" {[ecode {tacky::livekit session add_track $s -cid x -kind audio -source 9}] eq $ARG}
 check "an unknown source name is ARG" {[ecode {tacky::livekit session add_track $s -cid x -kind audio -source radio}] eq $ARG}
 check "an option with no value is ARG" {[ecode {tacky::livekit session add_track $s -cid x -kind audio -source}] eq $ARG}
+check "layers out of range is ARG" {[ecode {tacky::livekit session add_track $s -cid x -kind video -layers 4}] eq $ARG}
+check "layers of an audio track is ARGUMENT" {[ecode {tacky::livekit session add_track $s -cid x -kind audio -layers 2}] eq $ARGUMENT}
 check "the held offer's id" {[tacky::livekit session offer $s "v=0 pub"] == 1}
 tacky::livekit session mute $s TR_x 1
 tacky::livekit session subscribe $s {TR_b TR_c} 0

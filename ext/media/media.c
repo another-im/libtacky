@@ -311,6 +311,7 @@ typedef int (*SetCodecPreferenceFn)(tacky_media_pc *, tacky_media_media_kind, co
  * libtackymedia_webrtc, resolved by name; NULL elsewhere (taken as nothing
  * to do, the picker unparented). */
 typedef int (*SetScreenParentFn)(tacky_media_pc *, const char *);
+typedef int (*SetVideoLayersFn)(tacky_media_pc *, int);
 /* An ICE restart's next offer (libtacky 1.3.0): likewise optional, NULL
  * where the library has none (capabilities then say restartIce 0). */
 typedef int (*RestartIceFn)(tacky_media_pc *);
@@ -329,6 +330,7 @@ typedef struct Backend {
     SetCodecPreferenceFn set_codec_preference;
     SetScreenParentFn set_screen_parent;        /* or NULL */
     RestartIceFn restart_ice;                   /* or NULL */
+    SetVideoLayersFn set_video_layers;          /* ABI 1.8, or NULL */
     tacky_media_backend *b;
     Tcl_Obj *command;         /* the event callback prefix */
     int fd;                   /* tacky_media_poll_fd, -1: polled from `timer` */
@@ -882,6 +884,8 @@ LoadApi(Tcl_Interp *interp, const char *path, Backend *be)
     memcpy(&be->set_screen_parent, &sym, sizeof sym);
     sym = dlsym(be->dl, "tacky_media_restart_ice");
     memcpy(&be->restart_ice, &sym, sizeof sym);
+    sym = dlsym(be->dl, "tacky_media_set_video_layers");
+    memcpy(&be->set_video_layers, &sym, sizeof sym);
     be->api = &be->loaded;
     return TCL_OK;
 }
@@ -1015,6 +1019,7 @@ CapCount(uint32_t abi)
     if ((abi & 0xffffu) < 2) return 14;     /* DATA_BACKPRESSURE is 1.2's */
     if ((abi & 0xffffu) < 4) return 15;     /* RENEGOTIATE, SCREEN_CAPTURE are 1.4's */
     if ((abi & 0xffffu) < 6) return 17;     /* MULTI_RECEIVE .. FRAME_TRANSFORM are 1.6's */
+    if ((abi & 0xffffu) < 8) return 21;     /* SIMULCAST is 1.8's */
     return TACKY_MEDIA_CAP_COUNT;
 }
 
@@ -1268,15 +1273,19 @@ ClosePeerCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[])
     return TCL_OK;
 }
 
-/* tacky::media::rtc::add-track H PC TRACK ?-kind audio|video? ?-direction D? */
+/* tacky::media::rtc::add-track H PC TRACK ?-kind audio|video? ?-direction D?
+ *                              ?-layers 1|2|3?
+ * -layers: a video track's simulcast layers (tacky_media_set_video_layers,
+ * said to the library before each video track it has the symbol for; more
+ * than 1 is UNSUPPORTED where it has not). */
 static int
 AddTrackCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[])
 {
-    static const char *const opts[] = { "-kind", "-direction", NULL };
-    Tcl_Obj *v[2];
+    static const char *const opts[] = { "-kind", "-direction", "-layers", NULL };
+    Tcl_Obj *v[3];
     Backend *be;
     tacky_media_pc *pc;
-    int kind, dir, rc;
+    int kind, dir, rc, layers = 1;
     (void) cd;
     if (objc < 4) return atcl_wrong_args(interp, 1, objv, "handle pc track ?-kind k? ?-direction d?");
     if (GetPc(interp, objv, &be, &pc) != TCL_OK
@@ -1284,6 +1293,15 @@ AddTrackCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[])
         || Enum(interp, v[0], MEDIA_KINDS, "kind", 1, TACKY_MEDIA_AUDIO, &kind) != TCL_OK
         || Enum(interp, v[1], DIRECTIONS, "direction", 0, TACKY_MEDIA_SENDRECV, &dir) != TCL_OK) {
         return TCL_ERROR;
+    }
+    if (v[2] && Tcl_GetIntFromObj(interp, v[2], &layers) != TCL_OK) return TCL_ERROR;
+    if (layers < 1 || layers > 3 || (layers > 1 && kind != TACKY_MEDIA_VIDEO))
+        return Refused(interp, be, TACKY_MEDIA_E_INVALID, "add-track: -layers is 1 to 3, of a video track");
+    if (layers > 1 && be->set_video_layers == NULL)
+        return Refused(interp, be, TACKY_MEDIA_E_UNSUPPORTED, "add-track: this library sends no simulcast layers");
+    if (kind == TACKY_MEDIA_VIDEO && be->set_video_layers != NULL
+        && (rc = be->set_video_layers(pc, layers)) != TACKY_MEDIA_OK) {
+        return Refused(interp, be, rc, "add-track");
     }
     rc = be->api->tacky_media_add_track(pc, Tcl_GetString(objv[3]), (tacky_media_media_kind) kind,
                                         (tacky_media_direction) dir);

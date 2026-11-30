@@ -178,6 +178,12 @@ namespace eval ::tacky::xmpp::client::muxvoice {
     variable KEY_WAIT_MS 10000
     variable RESEND_MS 10000
     variable CODECS {video {vp8} audio {opus}}
+    # Simulcast (livekit.tcl CameraLayers, since 1.3.0-rc9): the camera's
+    # layers on a backend with the capability `simulcast` (1: none), and
+    # the top layer's size, the native backends' capture size.
+    variable SIMULCAST_LAYERS 2
+    variable CAMERA_WIDTH 640
+    variable CAMERA_HEIGHT 480
     variable LEVEL_MS 250
     variable SRC_SCREEN 3
     variable SRC_SCREEN_AUDIO 4

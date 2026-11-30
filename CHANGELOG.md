@@ -67,6 +67,16 @@ Host-visible
   A host should ask for the device's own unlock before `account
   link_device` and `history allow`: a linked device is verified, and a
   verified, allowed device is handed the encrypted past.
+- **Simulcast** in calls on a LiveKit SFU (MUX voice channels, MatrixRTC):
+  on a media backend with the new capability `simulcast` (webrtc,
+  tacky-media ABI 1.8) the camera is sent as two layers, 320x240 and
+  640x480, and the SFU forwards each subscriber the layer its link takes
+  instead of the full picture to everyone. `tacky::media addTrack` takes
+  `-layers 2|3` for a video track (`tacky_media_set_video_layers`, an
+  optional symbol), `tacky::livekit session add_track` takes `-layers`
+  (`tacky_livekit_session_add_track_layers`). Frames stay end-to-end
+  encrypted on every layer. A shared screen, and the host's and the
+  page's backends, send one layer as before.
 - A member can join a room's voice channel without listing the room's
   channels first: `mux join` reads the room's channels itself again, so
   every channel is known from the join on (a voice channel as one, a text

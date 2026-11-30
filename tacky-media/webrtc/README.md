@@ -37,6 +37,12 @@ Both keep the header; where the header leaves room, this one does:
   `tacky_media_set_screen_parent`): the pc's next offer is under new ICE
   credentials (`PeerConnection::RestartIce`), for a caller whose media
   path broke.
+- ABI 1.8: `simulcast` (`tacky_media_set_video_layers` 2 or 3, an
+  optional symbol): the next video track added goes as that many layers, rids `q`, `h`, `f`
+  lowest first, each half the size of the next
+  (`AddTrack` with `RtpEncodingParameters`), named in the offer
+  (`a=rid`, `a=simulcast:send`); the frame transform sees every layer's
+  frames. A track answering an offer keeps one layer.
 - ABI 1.7: `tacky_media_pc_stats` also fills the loss (inbound
   packetsLost summed, and remote-inbound's for ours), the inbound audio's
   jitter, the round trip (the selected pair's currentRoundTripTime, else

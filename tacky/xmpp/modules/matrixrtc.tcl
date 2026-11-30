@@ -177,6 +177,12 @@ namespace eval ::tacky::xmpp::client::matrixrtc {
     # The codecs a MatrixRTC call's pcs offer and answer first (design
     # section 9, risk 4: Element Call's and LiveKit's default is VP8).
     variable CODECS {video {vp8} audio {opus}}
+    # Simulcast (livekit.tcl CameraLayers, since 1.3.0-rc9): the camera's
+    # layers on a backend with the capability `simulcast` (1: none), and
+    # the top layer's size, the native backends' capture size.
+    variable SIMULCAST_LAYERS 2
+    variable CAMERA_WIDTH 640
+    variable CAMERA_HEIGHT 480
     # The speaking indicator: the SFU's speakers said as groupcall
     # <AudioLevels> at most once in LEVEL_MS.
     variable LEVEL_MS 250

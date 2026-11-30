@@ -359,6 +359,45 @@ pub unsafe extern "C" fn tacky_livekit_session_add_track(
     })
 }
 
+/// Announces a track to publish, a video one as simulcast layers.
+///
+/// # Safety
+/// As the header states for `tacky_livekit_session_add_track_layers`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn tacky_livekit_session_add_track_layers(
+    s: *mut SessionHandle,
+    cid: *const c_char,
+    name: *const c_char,
+    video: c_int,
+    source: c_int,
+    width: u32,
+    height: u32,
+    muted: c_int,
+    stereo: c_int,
+    disable_dtx: c_int,
+    encrypted: c_int,
+    layers: u32,
+) -> c_int {
+    run(|| {
+        // SAFETY: the header asks for a live handle and two strings.
+        let (h, cid, name) = unsafe { (get_mut(s)?, text(cid)?, text(name)?) };
+        let kind = if video != 0 { TrackKind::Video } else { TrackKind::Audio };
+        ok(h.session.add_track_layers(
+            cid,
+            name,
+            kind,
+            source,
+            width,
+            height,
+            muted != 0,
+            stereo != 0,
+            disable_dtx != 0,
+            encrypted != 0,
+            layers,
+        ))
+    })
+}
+
 /// Our publisher offer.
 ///
 /// # Safety

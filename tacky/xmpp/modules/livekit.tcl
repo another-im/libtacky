@@ -627,7 +627,7 @@ tacky::type::macro livekit_engine {ns} {
         # calls.tcl attaches a 1:1 call's (AttachMedia, AttachVideoSender).
         set camera [dict get $Sess $jid camera]
         Publish [list $self MediaCatch $jid] $pub [dict get $s video] $camera \
-            [$self MicOpts] [$self CameraId]
+            [$self MicOpts] [$self CameraId] [$self CameraLayers]
         if {![$self E2eeOrFail bind $jid $pub audio -direction send]} return
         # A microphone muted while joining starts muted (SetMute).
         set muted [dict get $Sess $jid muted]
@@ -637,7 +637,7 @@ tacky::type::macro livekit_engine {ns} {
         if {[dict get $s video]} {
             if {![$self E2eeOrFail bind $jid $pub video -direction send]} return
             $self Lk session add_track [dict get $Sess $jid lk] -cid video -kind video -source camera \
-                -muted [expr {!$camera}]
+                -muted [expr {!$camera}] {*}[$self CameraLayerOpts]
         }
         $self MediaCatch $jid setLocalDescription $pub -type offer
         dict set Sess $jid state joined
@@ -661,12 +661,14 @@ tacky::type::macro livekit_engine {ns} {
     # Our side of the call on the publisher PC through MEDIA (a
     # tacky::media prefix): the microphone on a sendonly audio track with
     # MIC's options (attachAudio's), and for a VIDEO call the camera CAM on
-    # a sendonly video track, disabled at once unless CAMERA is on.
-    proc Publish {media pc video camera mic cam} {
+    # a sendonly video track, disabled at once unless CAMERA is on, in
+    # LAYERS simulcast layers when more than one (CameraLayers).
+    proc Publish {media pc video camera mic cam {layers 1}} {
         {*}$media addTrack $pc audio -kind audio -direction sendonly
         {*}$media attachAudio $pc audio {*}$mic
         if {!$video} return
-        {*}$media addTrack $pc video -kind video -direction sendonly
+        {*}$media addTrack $pc video -kind video -direction sendonly \
+            {*}[expr {$layers > 1 ? [list -layers $layers] : {}}]
         {*}$media attachVideoSender $pc video -device-id $cam
         if {!$camera} { {*}$media setVideoEnabled $pc -on 0 }
     }
@@ -688,6 +690,26 @@ tacky::type::macro livekit_engine {ns} {
     }
 
     # The host's preferred camera, "" for the backend's default.
+    # Simulcast (since 1.3.0-rc9): on a backend that sends layers
+    # (capability `simulcast`: webrtc) the camera goes to the SFU as
+    # SIMULCAST_LAYERS layers, each half the size of the next, and the SFU
+    # forwards each subscriber the one its link and its view take; a
+    # shared screen stays one layer. Anywhere else one layer, as before.
+    method CameraLayers {} {
+        set n [V SIMULCAST_LAYERS]
+        if {$n < 2 || [catch {::tacky::media capability simulcast} can] || !$can} { return 1 }
+        return $n
+    }
+
+    # The camera's add_track options for its layers: their number and the
+    # top layer's size (the backend's capture size, the SFU's hint for
+    # which layer a subscriber's view takes).
+    method CameraLayerOpts {} {
+        set n [$self CameraLayers]
+        if {$n < 2} { return {} }
+        list -layers $n -width [V CAMERA_WIDTH] -height [V CAMERA_HEIGHT]
+    }
+
     method CameraId {} {
         set cam ""
         catch {set cam [[$client cget -owner] video get_preferred_camera]}
@@ -1436,7 +1458,9 @@ tacky::type::macro livekit_engine {ns} {
             $self Touch $jid
             return
         }
-        if {![$self MediaCatch $jid addTrack $pc video -kind video -direction sendonly]} return
+        set layers [$self CameraLayers]
+        if {![$self MediaCatch $jid addTrack $pc video -kind video -direction sendonly \
+                {*}[expr {$layers > 1 ? [list -layers $layers] : {}}]]} return
         dict set Sess $jid adding 1
         $self MediaCatch $jid attachVideoSender $pc video -device-id [$self CameraId]
         if {![$self E2ee bind $jid $pc video -direction send]} {
@@ -1467,7 +1491,7 @@ tacky::type::macro livekit_engine {ns} {
         dict set Sess $jid camera $want
         if {!$want} { $self MediaCatch $jid setVideoEnabled [$self Pc $jid pub] -on 0 }
         $self Lk session add_track [dict get $Sess $jid lk] -cid video -kind video -source camera \
-            -muted [expr {!$want}]
+            -muted [expr {!$want}] {*}[$self CameraLayerOpts]
         $self Touch $jid
     }
 

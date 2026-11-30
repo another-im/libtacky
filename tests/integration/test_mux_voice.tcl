@@ -524,7 +524,7 @@ namespace eval ::test::muxvoice_int {
         } -result {1 1 1 1 1 1 1}
 
     test mux-voice-camera \
-        {vox1's groupcall set_video 1: LiveKit lists a CAMERA track of vox1's, vox2 reads <camera/> in vox1's item and its row says camera 1; set_video 0: the camera goes from the item} \
+        {vox1's groupcall set_video 1: LiveKit lists a CAMERA track of vox1's, sent as two simulcast layers (the webrtc backend's; since 1.3.0-rc9) of which vox2 decodes one, vox2 reads <camera/> in vox1's item and its row says camera 1; set_video 0: the camera goes from the item} \
         {*}$common -body {
             variable A
             variable B
@@ -541,14 +541,36 @@ namespace eval ::test::muxvoice_int {
                 set srcs [lmap t [dict getdef $p tracks {}] { dict getdef $t source "" }]
                 if {"CAMERA" ni $srcs} { settle 300 }
             }
+            # Simulcast: LiveKit's own word for the track and its layers.
+            set sim {}
+            foreach t [dict getdef $p tracks {}] {
+                if {[dict getdef $t source ""] ne "CAMERA"} continue
+                set sim [list [dict getdef $t simulcast false] [llength [dict getdef $t layers {}]]]
+                puts "    the camera track at LiveKit: simulcast [lindex $sim 0], layers [dict getdef $t layers {}]"
+            }
             set st [waitGet $B $VC [list apply {{o a} {
                 set r [::test::muxvoice_int::row $a $o]
                 expr {$r ne "" && [dict getdef [dict getdef $r voice {}] camera 0]}
             }} $Oid($A)] 10000]
+            # A layer of it decodes at vox2: frames of the encrypted camera
+            # counted by its subscriber, at one of the two layers' sizes.
+            set seenV {}
+            set end [expr {[clock milliseconds] + 20000}]
+            while {[clock milliseconds] < $end} {
+                set pc [[c $B] muxvoice Pc $VC sub]
+                if {$pc ne "" && ![catch {::tacky::media::rtc::stats $::tacky::media::native::B $pc} vs]} {
+                    set seenV [list [dict getdef $vs videoFramesReceived -1] [dict getdef $vs videoWidthReceived -1] \
+                        [dict getdef $vs videoHeightReceived -1]]
+                    if {[lindex $seenV 0] > 5} break
+                }
+                settle 300
+            }
+            puts "    vox2's subscriber video: frames, width, height $seenV"
+            set decoded [expr {[lindex $seenV 0] > 5 && [lrange $seenV 1 2] in {{320 240} {640 480}}}]
             tacky groupcall set_video -acc $A -jid $VC -enabled 0
             set off [waitItem $B $VC $Oid($A) {apply {{p} { expr {[::test::muxvoice_int::kid $p camera] eq ""} }}} 20000]
-            list [expr {$item ne ""}] [expr {"CAMERA" in $srcs}] [expr {$st ne ""}] [expr {$off ne ""}]
-        } -result {1 1 1 1}
+            list [expr {$item ne ""}] [expr {"CAMERA" in $srcs}] [expr {$st ne ""}] [expr {$off ne ""}] $sim $decoded
+        } -result {1 1 1 1 {true 2} 1}
 
     test mux-voice-server-mute \
         {vox1 (owner) server-mutes vox2: vox2's item says <server-mute by=vox1/>, LiveKit takes MICROPHONE from its publish sources, vox2's own unmute is refused; lifted (-value 0), the microphone is allowed again} \

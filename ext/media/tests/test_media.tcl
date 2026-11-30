@@ -154,13 +154,13 @@ test tackymedia-status {status names the implementation, its ABI, its pcs and th
     set h [rtc open -command ev -frame-dir /tmp/tm-frames]
 } -body {
     rtc status $h
-} -cleanup { rtc close $h } -result {abi 1.7 name datachannel peers 0 frameDir /tmp/tm-frames}
+} -cleanup { rtc close $h } -result {abi 1.8 name datachannel peers 0 frameDir /tmp/tm-frames}
 
 test tackymedia-capabilities {every flag of the header, 0 or 1: datachannel's} -setup {
     set h [rtc open -command ev]
 } -body {
     rtc capabilities $h
-} -cleanup { rtc close $h } -result {audioDevices 1 audioVolume 1 cameras 1 videoDevice 1 videoChannel 1 autoAnswer 1 sdpSanitize 1 trickleIce 1 sharedCapture 1 dataChannel 1 audioCalls 1 videoCalls 1 iceRestart 0 preview 0 dataBackpressure 1 renegotiate 0 screenCapture 0 multiReceive 0 recvonlyOffer 0 sendonly 0 frameTransform 0 restartIce 0}
+} -cleanup { rtc close $h } -result {audioDevices 1 audioVolume 1 cameras 1 videoDevice 1 videoChannel 1 autoAnswer 1 sdpSanitize 1 trickleIce 1 sharedCapture 1 dataChannel 1 audioCalls 1 videoCalls 1 iceRestart 0 preview 0 dataBackpressure 1 renegotiate 0 screenCapture 0 multiReceive 0 recvonlyOffer 0 sendonly 0 frameTransform 0 simulcast 0 restartIce 0}
 
 test tackymedia-capabilities-older-minor {an ABI 1.1 library: the flags 1.1 defines, by its names, and no later one asked for; restartIce, no flag, 0} -constraints oldabi -setup {
     set h [rtc open -lib $OLDABI -command ev]
@@ -840,14 +840,14 @@ test tackymedia-frame-transform-webrtc {a call over libwebrtc with a toy frame c
     unset -nocomplain ::env(TACKY_MEDIA_WEBRTC_FAKE_CAMERA) ::env(TACKY_MEDIA_WEBRTC_DUMMY_AUDIO)
 } -result {1 1 0 1 1 0 0}
 
-test tackymedia-capabilities-webrtc {libtackymedia_webrtc is ABI 1.7 and declares 1.6's flags} -constraints webrtcLib -setup {
+test tackymedia-capabilities-webrtc {libtackymedia_webrtc is ABI 1.8 and declares 1.6's flags and 1.8's simulcast} -constraints webrtcLib -setup {
     set ::env(TACKY_MEDIA_WEBRTC_DUMMY_AUDIO) 1
     set h [rtc open -command ev -lib $::WEBRTC]
 } -body {
     set c [rtc capabilities $h]
     list [dict get [rtc status $h] abi] [dict get $c multiReceive] [dict get $c recvonlyOffer] \
-        [dict get $c sendonly] [dict get $c frameTransform]
-} -cleanup { rtc close $h } -result {1.7 1 1 1 1}
+        [dict get $c sendonly] [dict get $c frameTransform] [dict get $c simulcast]
+} -cleanup { rtc close $h } -result {1.8 1 1 1 1 1}
 
 test tackymedia-restart-ice-webrtc {libtackymedia_webrtc restarts ICE (tacky_media_restart_ice): restartIce 1, and an offer after restart-ice is under new credentials} -constraints webrtcLib -setup {
     set ::env(TACKY_MEDIA_WEBRTC_DUMMY_AUDIO) 1
@@ -867,6 +867,26 @@ test tackymedia-restart-ice-webrtc {libtackymedia_webrtc restarts ICE (tacky_med
     regexp {a=ice-ufrag:(\S+)} $second -> u2
     list [dict get [rtc capabilities $h] restartIce] [expr {$u1 ne $u2}]
 } -cleanup { rtc close $h; unset -nocomplain ::env(TACKY_MEDIA_WEBRTC_DUMMY_AUDIO) } -result {1 1}
+
+test tackymedia-simulcast-webrtc {libtackymedia_webrtc sends a video track as simulcast layers (ABI 1.8, add-track -layers): with 2 the offer's video line names the rids q and h and a=simulcast:send q;h, with 3 q;h;f; without the option or with 1 no rid, a pc's later track too; more than 3, and layers of an audio track, are refused} -constraints webrtcLib -setup {
+    set ::env(TACKY_MEDIA_WEBRTC_DUMMY_AUDIO) 1
+    reset
+    set h [rtc open -command relay -lib $::WEBRTC]
+} -body {
+    set out {}
+    foreach {pc opts} {s2 {-layers 2} s3 {-layers 3} s1 {} s0 {-layers 1}} {
+        rtc create-peer $h $pc -role offerer
+        rtc add-track $h $pc cam -kind video -direction sendonly {*}$opts
+        rtc set-local-description $h $pc
+        waitFor {[llength [events $pc localDescription]] >= 1}
+        set sdp [dict get [lindex [events $pc localDescription] 0] sdp]
+        lappend out [list [lsort [regexp -all -inline {a=rid:\S+ send} $sdp]] \
+            [regexp -inline {a=simulcast:send [^\r\n]+} $sdp]]
+    }
+    rtc create-peer $h s4 -role offerer
+    lappend out [catch {rtc add-track $h s4 cam -kind video -layers 4} e] [lrange $::errorCode 0 2] \
+        [catch {rtc add-track $h s4 mic -kind audio -layers 2} e] [lrange $::errorCode 0 2]
+} -cleanup { rtc close $h; unset -nocomplain ::env(TACKY_MEDIA_WEBRTC_DUMMY_AUDIO) } -result {{{{a=rid:h send} {a=rid:q send}} {{a=simulcast:send q;h}}} {{{a=rid:f send} {a=rid:h send} {a=rid:q send}} {{a=simulcast:send q;h;f}}} {{} {}} {{} {}} 1 {TACKY tacky::media::rtc -1} 1 {TACKY tacky::media::rtc -1}}
 
 test tackymedia-restart-ice-libtackymedia {libtackymedia has no ICE restart: restartIce 0, restart-ice UNSUPPORTED by name} -setup {
     set h [rtc open -command ev]

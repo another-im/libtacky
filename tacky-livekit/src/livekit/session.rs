@@ -651,7 +651,8 @@ impl Session {
 
     /// Announces a track we will publish, `cid` our own id for it until the
     /// server names it in [`Event::TrackPublished`]. Video goes with one
-    /// layer of its size (no simulcast); `encrypted` asks for GCM, LiveKit's
+    /// layer of its size (no simulcast, see [`Session::add_track_layers`]);
+    /// `encrypted` asks for GCM, LiveKit's
     /// frame encryption ([`crate::e2ee`]). An empty or repeated pending cid is
     /// [`Error::Argument`].
     #[allow(clippy::too_many_arguments)]
@@ -668,8 +669,35 @@ impl Session {
         disable_dtx: bool,
         encrypted: bool,
     ) -> Result<(), Error> {
+        self.add_track_layers(cid, name, kind, source, width, height, muted, stereo, disable_dtx, encrypted, 1)
+    }
+
+    /// [`Session::add_track`] for a video track sent as `layers` simulcast
+    /// layers (1 to 3; audio takes 1 alone): the request names them lowest
+    /// first, as the publisher's encodings go (rids `q`, `h`, `f`): quality
+    /// LOW, MEDIUM, HIGH by their place, each half the width and height of
+    /// the next, the last `width` x `height`. Anything else is
+    /// [`Error::Argument`].
+    #[allow(clippy::too_many_arguments)]
+    pub fn add_track_layers(
+        &mut self,
+        cid: &str,
+        name: &str,
+        kind: TrackKind,
+        source: i32,
+        width: u32,
+        height: u32,
+        muted: bool,
+        stereo: bool,
+        disable_dtx: bool,
+        encrypted: bool,
+        layers: u32,
+    ) -> Result<(), Error> {
         self.live()?;
         if cid.is_empty() || self.pending.iter().any(|c| c == cid) {
+            return Err(Error::Argument);
+        }
+        if layers == 0 || layers > 3 || (kind != TrackKind::Video && layers != 1) {
             return Err(Error::Argument);
         }
         let video = kind == TrackKind::Video;
@@ -683,7 +711,20 @@ impl Session {
             muted,
             disable_dtx: !video && disable_dtx,
             source,
-            layers: if video {
+            layers: if video && layers > 1 {
+                const QUALITIES: [i32; 3] = [video_quality::LOW, video_quality::MEDIUM, video_quality::HIGH];
+                (0..layers)
+                    .map(|i| {
+                        let shift = layers - 1 - i;
+                        VideoLayer {
+                            quality: QUALITIES[i as usize],
+                            width: width >> shift,
+                            height: height >> shift,
+                            ..Default::default()
+                        }
+                    })
+                    .collect()
+            } else if video {
                 vec![VideoLayer { quality: video_quality::HIGH, width, height, ..Default::default() }]
             } else {
                 Vec::new()

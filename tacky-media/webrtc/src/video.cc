@@ -566,7 +566,7 @@ PeerVideo* VideoOf(Peer* peer) {
 // The track is made on the shared camera, which opens at attachVideoSender.
 // A transceiver from the peer's offer is sent on instead of adding one.
 bool VideoAddTrack(Peer* peer, const std::string& track,
-                   scoped_refptr<RtpTransceiverInterface> transceiver) {
+                   scoped_refptr<RtpTransceiverInterface> transceiver, int layers) {
     Engine* b = E();
     PeerVideo* v = VideoOf(peer);
     if (v->sender != nullptr) return false;
@@ -584,7 +584,22 @@ bool VideoAddTrack(Peer* peer, const std::string& track,
         }
         v->sender = transceiver->sender();
     } else {
-        auto sender = peer->pc()->AddTrack(video_track, {"tacky"});
+        // Simulcast (tacky_media_set_video_layers): the encodings
+        // lowest first, rids q, h, f as LiveKit's and Element Call's
+        // clients name them, each half the size of the next.
+        std::vector<RtpEncodingParameters> encodings;
+        if (layers > 1) {
+            static const char* const kRids[] = {"q", "h", "f"};
+            for (int i = 0; i < layers; i++) {
+                RtpEncodingParameters e;
+                e.rid = kRids[i];
+                e.active = true;
+                e.scale_resolution_down_by = static_cast<double>(1 << (layers - 1 - i));
+                encodings.push_back(e);
+            }
+        }
+        auto sender = encodings.empty() ? peer->pc()->AddTrack(video_track, {"tacky"})
+                                        : peer->pc()->AddTrack(video_track, {"tacky"}, encodings);
         if (!sender.ok()) return false;
         v->sender = sender.value();
     }
