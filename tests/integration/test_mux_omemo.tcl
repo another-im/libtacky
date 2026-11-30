@@ -12,9 +12,13 @@
 #   mux-omemo-4  a member who left the room is dropped from the targets:
 #                the next message is not encrypted to her and never reaches her
 #   mux-omemo-5  the lobby stays in the clear
-#   mux-omemo-6  a guest (anonymous account) joins a channel, reads and
-#                writes encrypted, is encrypted to without anyone's say
-#                (blind trust off), leaves and is dropped from the targets
+#   mux-omemo-6  a declared guest (an account joining with <guest/>) joins
+#                a channel, reads and writes encrypted, is encrypted to
+#                without anyone's say (blind trust off), leaves and is
+#                dropped from the targets
+#   mux-omemo-6b an anonymous login's join of an OMEMO channel is refused at
+#                once, not-acceptable, the service's words reaching the host
+#                (mux-0 8.1: an OMEMO channel's MUC face is not for it)
 #   mux-omemo-7  over s2s (the peer rig: remy@remote.local): a remote member
 #                reads and writes the channel encrypted
 #
@@ -281,12 +285,54 @@ namespace eval ::test::mux_omemo_int {
         server_tacky_destroy
     } -result {0 0 {} 1}
 
-    test mux-omemo-6 {a guest joins a channel: encrypted to without anyone's say (blind trust off, marked a guest), reads and writes encrypted, leaves and is dropped from the targets} -constraints {muxRig anonRig} -setup {
+    # A declared guest: an account that joins with <guest/> (mux-0 8.1).
+    # libtacky declares it for an anonymous login only (client GuestMark),
+    # so the case's account declares it by a GuestMark of its own. Under
+    # mux-0 6.1 it is shown the members' JIDs in an OMEMO channel, as its
+    # OMEMO needs, and the members encrypt to it.
+    test mux-omemo-6 {a declared guest joins a channel: encrypted to without anyone's say (blind trust off, marked a guest), reads and writes encrypted, leaves and is dropped from the targets} -constraints {muxRig} -setup {
         bringUp
     } -body {
-        variable R; variable J; variable ANON; variable TIMEOUT
+        variable R; variable J; variable HOST; variable TIMEOUT
+        set G omemoa@$HOST
         lassign [roomWithChannel -guests 1] room chan
         tacky omemo set_blind_trust -acc $R -value 0
+        account $G
+        oo::objdefine [c $G] method GuestMark -export {} { return [j guest -ns https://ns.another.im/mux/0] }
+        set g [call [c $G] mux join -room $room -nick visitor]
+        if {[lindex $g 0] ne "ok"} { error "guest join: $g" }
+        tacky muc join -acc $G -jid $chan -nick visitor
+        waitUntil {[joined $G $chan]}
+        waitReady $R $chan [list $J $G] 40000
+        waitReady $G $chan [list $R $J] 40000
+        set mk [lsearch -inline -index 1 [lmap m [dict get [status $R $chan] members] { list [dict get $m guest] [dict get $m jid] }] $G]
+        say $R $chan "hello visitor"
+        waitRow $G $chan "hello visitor"
+        say $G $chan "hello from the guest"
+        waitRow $R $chan "hello from the guest"
+        set gdev [tacky omemo device_id -acc $G]
+        set rows [list [dict get [lindex [rowsWith $G $chan "hello visitor"] 0] encryption] \
+            [dict get [lindex [rowsWith $R $chan "hello from the guest"] 0] encryption] \
+            [expr {$gdev in [keyedDevices [lastSent $R $chan]]}]]
+        tacky account remove -acc $G
+        waitUntil {$G ni [lmap m [dict get [status $R $chan] members] { dict get $m jid }]} 30000
+        say $R $chan "after the guest"
+        settle 2000
+        list $mk {*}$rows [expr {$gdev in [keyedDevices [lastSent $R $chan]]}]
+    } -cleanup {
+        catch {tacky account remove -acc $G}
+        server_tacky_destroy
+    } -result {{1 *} omemo omemo 1 0} -match glob
+
+    # An anonymous login has no OMEMO identity a member could trust and is
+    # shown no JID: the service refuses its MUC join of an OMEMO channel
+    # (not-acceptable, cancel, "join it with an account"). The join ends
+    # at the refusal, its words reaching the host, and nothing is joined.
+    test mux-omemo-6b {an anonymous login's join of an OMEMO channel is refused at once, not-acceptable, with the service's words} -constraints {muxRig anonRig} -setup {
+        bringUp
+    } -body {
+        variable ANON; variable TIMEOUT
+        lassign [roomWithChannel -guests 1] room chan
         set v [namespace current]::_ready
         set $v ""
         set t [tacky listen account <Ready> -acc $ANON [list apply {{v ev} { set $v $ev }} $v]]
@@ -294,31 +340,22 @@ namespace eval ::test::mux_omemo_int {
         tacky account enable -acc $ANON
         wait_var $v $TIMEOUT
         tacky unlisten $t
-        set gjid [jid bare [dict get [set $v] -jid]]
-        waitUntil {[tacky omemo device_id -acc $ANON] ne ""}
         set g [call [c $ANON] mux join -room $room]
         if {[lindex $g 0] ne "ok"} { error "guest join: $g" }
-        tacky muc join -acc $ANON -jid $chan
-        waitUntil {[joined $ANON $chan]}
-        waitReady $R $chan [list $J $gjid] 40000
-        set mk [lsearch -inline -index 1 [lmap m [dict get [status $R $chan] members] { list [dict get $m guest] [dict get $m jid] }] $gjid]
-        say $R $chan "hello visitor"
-        waitRow $ANON $chan "hello visitor"
-        say $ANON $chan "hello from the guest"
-        waitRow $R $chan "hello from the guest"
-        set gdev [tacky omemo device_id -acc $ANON]
-        set rows [list [dict get [lindex [rowsWith $ANON $chan "hello visitor"] 0] encryption] \
-            [dict get [lindex [rowsWith $R $chan "hello from the guest"] 0] encryption] \
-            [expr {$gdev in [keyedDevices [lastSent $R $chan]]}]]
-        tacky account remove -acc $ANON
-        waitUntil {$gjid ni [lmap m [dict get [status $R $chan] members] { dict get $m jid }]} 30000
-        say $R $chan "after the guest"
-        settle 2000
-        list $mk {*}$rows [expr {$gdev in [keyedDevices [lastSent $R $chan]]}]
+        set ev [namespace current]::_muced
+        set $ev ""
+        set t [tacky listen muc <Error> -acc $ANON -jid $chan [list apply {{v e} { set $v [dict get $e -error] }} $ev]]
+        set t0 [clock milliseconds]
+        set r [call [c $ANON] muc join -jid $chan]
+        set took [expr {[clock milliseconds] - $t0}]
+        if {[set $ev] eq ""} { wait_var $ev 5000 }
+        tacky unlisten $t
+        list [lindex $r 0] [string match "*join it with an account*" [lindex $r 1]] \
+            [set $ev] [expr {$took < 10000}] [joined $ANON $chan]
     } -cleanup {
         catch {tacky account remove -acc $ANON}
         server_tacky_destroy
-    } -result {{1 *} omemo omemo 1 0} -match glob
+    } -result {error 1 not-acceptable 1 0}
 
     test mux-omemo-7 {over s2s: a member of another server joins the channel, reads and writes it encrypted} -constraints {muxRig s2sRig} -setup {
         bringUp
