@@ -1083,6 +1083,130 @@ test matrix-a-file-from-a-browser-worker \
             [string match "failed: *no transfer backend" [::mxg::fetch e mxc://matrix.org/plain]]
     } -result {1 1 1 1 1 1 1 0 0 1}
 
+# A tiny PNG's bytes (its signature, an IHDR and filler): what the
+# thumbnail sniff takes for a picture.
+proc ::mxg::png {n} { return "\x89PNG\r\n\x1a\n\x00\x00\x00\x0dIHDR[string repeat \x07 $n]" }
+
+test matrix-a-received-image-gets-its-thumbnail \
+    {bob's m.image with a thumbnail_file: the library fetches the thumbnail itself (the gateway asked where it is, as for the file), checks and decrypts it, and the row's attachment gets it as a data: URI with thumbnail_info's width and height, told as a patch; the picture itself is not fetched; a second look changes nothing} \
+    {*}$::mxg::common -body {
+        ::mxg::up
+        set room [::mxg::dm]
+        set tb [::mxg::png 300]
+        set before [llength [lsearch -all -inline -index 0 $::mxg::Events media-fetch]]
+        set ::_emitted {}
+        ::mxg::peer::sendImage BOBPHONEAA $room pic.png [string repeat "big picture " 500] image/png $tb image/png
+        ::mxg::pump
+        set att [lindex [dict getdef [lindex [::mxg::rows e $::mxg::BOBJID] end] attachments {}] 0]
+        set fetched [expr {[llength [lsearch -all -inline -index 0 $::mxg::Events media-fetch]] - $before}]
+        set patched [llength [lmap ev $::_emitted { if {[lindex $ev 0] eq "message" && [lindex $ev 1] in {<Patch> <Edited> <Updated>}} { set ev } else continue }]]
+        list [expr {[dict getdef $att thumb ""] eq "data:image/png;base64,[binary encode base64 $tb]"}] \
+            [dict getdef $att thumb_width ""] [dict getdef $att thumb_height ""] $fetched \
+            [expr {![dict exists $att thumb_mxc] && ![string match *mxc* [dict getdef $att thumb ""]]}] \
+            [expr {$patched > 0}]
+    } -result {1 96 72 1 1 1}
+
+test matrix-a-received-thumbnail-follows-the-auto-download-rule \
+    {with attachment_autofetch never the thumbnail is not fetched (the gateway not even asked), as the file would not be; the row has no thumbnail} \
+    {*}$::mxg::common -body {
+        ::mxg::up
+        set room [::mxg::dm]
+        [c cget -owner] setting set -key attachment_autofetch -value never
+        set before [llength [lsearch -all -inline -index 0 $::mxg::Events media-fetch]]
+        ::mxg::peer::sendImage BOBPHONEAA $room pic.png [string repeat "big picture " 50] image/png [::mxg::png 100] image/png
+        ::mxg::pump
+        [c cget -owner] setting set -key attachment_autofetch -value ""
+        set att [lindex [dict getdef [lindex [::mxg::rows e $::mxg::BOBJID] end] attachments {}] 0]
+        list [dict getdef $att thumb ""] [expr {[llength [lsearch -all -inline -index 0 $::mxg::Events media-fetch]] - $before}]
+    } -result {{} 0}
+
+test matrix-a-bad-received-thumbnail-is-dropped \
+    {no thumbnail on the row for one whose thumbnail_info says it is over 64 KiB (not fetched), one whose bytes are over it though the event says less (stopped at the cap), one that is no picture by its bytes (a "PNG" of text), one whose ciphertext was changed (its hash)} \
+    {*}$::mxg::common -body {
+        ::mxg::up
+        set room [::mxg::dm]
+        set out {}
+        ::mxg::peer::sendImage BOBPHONEAA $room a.png aaaa image/png [::mxg::png 100] image/png 70000
+        ::mxg::peer::sendImage BOBPHONEAA $room b.png bbbb image/png [::mxg::png 70000] image/png 1000
+        ::mxg::peer::sendImage BOBPHONEAA $room c.png cccc image/png [string repeat "not a picture " 20] image/png
+        set turl [::mxg::peer::sendImage BOBPHONEAA $room d.png dddd image/png [::mxg::png 100] image/png]
+        set b $::mxg::Blobs($turl)
+        set ::mxg::Blobs($turl) [string replace $b 20 20 [expr {[string index $b 20] eq "a" ? "b" : "a"}]]
+        ::mxg::pump
+        foreach r [lrange [::mxg::rows e $::mxg::BOBJID] end-3 end] {
+            set att [lindex [dict getdef $r attachments {}] 0]
+            lappend out [dict get $att name] [dict getdef $att thumb ""]
+        }
+        set out
+    } -result {a.png {} b.png {} c.png {} d.png {}}
+
+test matrix-a-received-thumbnail-is-fetched-once-per-row \
+    {the same event again (an archive replay) on a row that has its thumbnail starts no download of it, and the row keeps it} \
+    {*}$::mxg::common -body {
+        ::mxg::up
+        set room [::mxg::dm]
+        set tb [::mxg::png 120]
+        ::mxg::peer::sendImage BOBPHONEAA $room pic.png [string repeat "picture " 50] image/png $tb image/png
+        ::mxg::pump
+        set ups [llength [::mxg::events file <Update>]]
+        set gw [llength [lsearch -all -inline -index 0 $::mxg::Events media-fetch]]
+        foreach cl {c e} { $cl conn feed $::mxg::LastStanza }
+        ::mxg::pump
+        set att [lindex [dict getdef [lindex [::mxg::rows e $::mxg::BOBJID] end] attachments {}] 0]
+        list [expr {[llength [::mxg::events file <Update>]] - $ups}] \
+            [expr {[llength [lsearch -all -inline -index 0 $::mxg::Events media-fetch]] - $gw}] \
+            [expr {[dict getdef $att thumb ""] eq "data:image/png;base64,[binary encode base64 $tb]"}]
+    } -result {0 0 1}
+
+test matrix-a-received-thumbnail-after-a-late-key \
+    {bob's picture sent before its room key is a placeholder; when the key comes the row gets its attachment and the thumbnail is fetched onto it} \
+    {*}$::mxg::common -body {
+        ::mxg::up
+        set room [::mxg::dm]
+        set tb [::mxg::png 80]
+        ::mxg::peer::sendImage BOBLAPTOPB $room late.png [string repeat "late " 40] image/png $tb image/png "" 0
+        ::mxg::pump
+        set before [llength [dict getdef [lindex [::mxg::rows e $::mxg::BOBJID] end] attachments {}]]
+        ::mxg::peer::outbound BOBLAPTOPB $room
+        ::mxg::pump
+        set att [lindex [dict getdef [lindex [::mxg::rows e $::mxg::BOBJID] end] attachments {}] 0]
+        list $before [dict getdef $att name ""] \
+            [expr {[dict getdef $att thumb ""] eq "data:image/png;base64,[binary encode base64 $tb]"}] \
+            [dict getdef $att thumb_width ""]
+    } -result {0 late.png 1 96}
+
+test matrix-a-plain-thumbnail-url-in-a-gateway-chat \
+    {an m.image in the clear whose thumbnail is a plain thumbnail_url (an mxc, no key): fetched through the gateway's media path under the same rule (here attachment_autofetch anyone, carol being no contact), its bytes sniffed, the row's thumbnail its data: URI; under the default (contacts) carol's is not fetched} \
+    {*}$::mxg::common -body {
+        ::mxg::up
+        set plain carol%matrix.org@mx.example
+        set proom [::mxg::newRoom $plain 1 0 [dict create $::mxg::ME join @carol:matrix.org join]]
+        set tb [::mxg::png 60]
+        set out {}
+        foreach {n policy} {1 anyone 2 ""} {
+            set ::mxg::Blobs(https://upload.capulet.lit/get/ct$n/thumb) $tb
+            dict set ::mxg::MxcUrl mxc://matrix.org/clearthumb$n https://upload.capulet.lit/get/ct$n/thumb
+            set ::mxg::Blobs(https://upload.capulet.lit/get/cp$n/shot.png) "picture"
+            dict set ::mxg::MxcUrl mxc://matrix.org/clearpic$n https://upload.capulet.lit/get/cp$n/shot.png
+            set content [::mxg::M media_content image shot$n.png image/png 7 10 10 0 mxc://matrix.org/clearpic$n \
+                [dict create src mxc://matrix.org/clearthumb$n mime image/png size [string length $tb] w 30 h 20]]
+            [c cget -owner] setting set -key attachment_autofetch -value $policy
+            e conn feed [j message -type chat -from $plain -to juliet@capulet.lit -id xct$n {
+                j body -body "shot.png"
+                j event -ns $::mxg::NS -type m.room.message -id "\$clearthumb$n" -room $proom -sender @carol:matrix.org \
+                    -ts 1761390000000 -body [::mxg::M jtext $content]
+                j x -ns p1:matrix -room_id $proom
+            }]
+            ::mxg::pump
+            set att [lindex [dict getdef [lindex [::mxg::rows e $plain] end] attachments {}] 0]
+            lappend out [dict getdef $att name ""] \
+                [expr {[dict getdef $att thumb ""] eq "data:image/png;base64,[binary encode base64 $tb]"}] \
+                [dict getdef $att thumb_width ""]
+        }
+        [c cget -owner] setting set -key attachment_autofetch -value ""
+        set out
+    } -result {shot1.png 1 30 shot2.png 0 0}
+
 test matrix-an-mxc-from-outside-a-matrix-chat-is-not-fetched-by-itself \
     {an automatic download of an mxc:// url whose sender is no Matrix chat's (a plain XMPP contact's share) is held back without asking the gateway; the same url from the Matrix chat's sender is fetched (the review's B-L3)} \
     {*}$::mxg::common -body {

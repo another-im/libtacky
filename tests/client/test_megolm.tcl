@@ -651,6 +651,70 @@ test megolm-a-file-is-an-encrypted-file-on-our-own-upload-service \
         lappend out [string match "failed: *" [::mgx::fetchBytes e [dict get [lindex [dict get $erow attachments] 0] url]]]
     } -result {1 1 1 1 matrix letter.txt 1 matrix 0 1 1}
 
+# A tiny PNG's bytes (signature, IHDR, filler), and its data: URI.
+proc ::mgx::png {n} { return "\x89PNG\r\n\x1a\n\x00\x00\x00\x0dIHDR[string repeat \x07 $n]" }
+proc ::mgx::pngUri {n} { return "data:image/png;base64,[binary encode base64 [::mgx::png $n]]" }
+
+test megolm-a-received-image-gets-its-thumbnail \
+    {send_file of a picture with the host's thumbnail in a Megolm chat: the thumbnail goes as its own encrypted file (thumbnail_file); our other device (the upload on its own server) gets it on the row as a data: URI with its size, fetched under the automatic-download rule; romeo's device, on another server, does not, as it would not fetch the file: attachment_autofetch_foreign 0 (the default) keeps another server's files, and with 1 such a fetch must be public-only, which only the builtin transfer backend keeps (this suite's host backend refuses it)} \
+    {*}$::mgx::common -body {
+        ::mgx::up
+        ::mgx::on
+        set path [::mgx::mkfile balcony.png [string repeat "picture bytes " 400]]
+        set uri [::mgx::pngUri 200]
+        c message send_file -chat $::mgx::ROMEO -path $path -mime image/png -width 640 -height 480 \
+            -thumb $uri -thumb-width 64 -thumb-height 48
+        ::mgx::pump
+        set eatt [lindex [dict get [lindex [::mgx::rows e $::mgx::ROMEO] end] attachments] 0]
+        set datt [lindex [dict get [lindex [::mgx::rows d $::mgx::JULIET] end] attachments] 0]
+        set out [list [expr {[dict getdef $eatt thumb ""] eq $uri}] [dict getdef $eatt thumb_width ""] \
+            [dict getdef $eatt thumb_height ""] [dict getdef $datt thumb ""]]
+        [c cget -owner] setting set -key attachment_autofetch_foreign -value 1
+        set path2 [::mgx::mkfile orchard.png [string repeat "more picture " 400]]
+        c message send_file -chat $::mgx::ROMEO -path $path2 -mime image/png -thumb $uri -thumb-width 64 -thumb-height 48
+        ::mgx::pump
+        [c cget -owner] setting set -key attachment_autofetch_foreign -value ""
+        set datt2 [lindex [dict get [lindex [::mgx::rows d $::mgx::JULIET] end] attachments] 0]
+        lappend out [dict get $datt2 name] [expr {[dict getdef $datt2 thumb ""] eq $uri}]
+    } -result {1 64 48 {} orchard.png 0}
+
+proc ::mgx::gets {} {
+    llength [lmap e $::_emitted {
+        if {[lindex $e 0] ne "file" || [lindex $e 1] ne "<Transfer>"} continue
+        if {[dict get [lrange $e 2 end] -method] ne "GET"} continue
+        set e
+    }]
+}
+
+test megolm-a-received-thumbnail-once-and-under-the-rule \
+    {our other device has the thumbnail once: an archive replay of the event starts no second GET and the row keeps it; with attachment_autofetch never no thumbnail is fetched (no GET at all), as the file would not be; a thumbnail that is no picture by its bytes is dropped} \
+    {*}$::mgx::common -body {
+        ::mgx::up
+        ::mgx::on
+        set uri [::mgx::pngUri 90]
+        c message send_file -chat $::mgx::ROMEO -path [::mgx::mkfile one.png [string repeat "one " 300]] \
+            -mime image/png -thumb $uri -thumb-width 40 -thumb-height 30
+        ::mgx::pump
+        set g0 [::mgx::gets]
+        ::mgx::replay e
+        set att [lindex [dict get [lindex [::mgx::rows e $::mgx::ROMEO] end] attachments] 0]
+        set out [list [expr {[::mgx::gets] - $g0}] [expr {[dict getdef $att thumb ""] eq $uri}]]
+        [c cget -owner] setting set -key attachment_autofetch -value never
+        set g1 [::mgx::gets]
+        c message send_file -chat $::mgx::ROMEO -path [::mgx::mkfile two.png [string repeat "two " 300]] \
+            -mime image/png -thumb $uri -thumb-width 40 -thumb-height 30
+        ::mgx::pump
+        [c cget -owner] setting set -key attachment_autofetch -value ""
+        set att [lindex [dict get [lindex [::mgx::rows e $::mgx::ROMEO] end] attachments] 0]
+        lappend out [dict get $att name] [dict getdef $att thumb ""] [expr {[::mgx::gets] - $g1}]
+        set g2 [::mgx::gets]
+        c message send_file -chat $::mgx::ROMEO -path [::mgx::mkfile three.png [string repeat "three " 300]] \
+            -mime image/png -thumb "data:image/png;base64,[binary encode base64 [string repeat {not a picture } 20]]"
+        ::mgx::pump
+        set att [lindex [dict get [lindex [::mgx::rows e $::mgx::ROMEO] end] attachments] 0]
+        lappend out [dict get $att name] [dict getdef $att thumb ""] [expr {[::mgx::gets] - $g2}]
+    } -result {0 1 two.png {} 0 three.png {} 1}
+
 # The browser worker's shape: -transfer memory, the page moving sealed files.
 set ::mgx::browser [::mgx::makeEnv {} {-transfer memory -transfer-sealed 1}]
 
@@ -684,6 +748,15 @@ test megolm-a-file-from-a-browser-worker \
             lrange $e 2 end
         }] GET]
         lappend out [llength $gets] [string match *.part [dict get [lindex $gets 0] -path]]
+        # A picture with its thumbnail: our other device (its upload on its
+        # own server) fetches the thumbnail itself, as a sealed GET like any
+        # other, and has it on the row.
+        set uri [::mgx::pngUri 150]
+        c message send_file -chat $::mgx::ROMEO -path [::mgx::mkfile pic.png [string repeat P 3000]] \
+            -mime image/png -thumb $uri -thumb-width 32 -thumb-height 24
+        ::mgx::pump
+        set tatt [lindex [dict get [lindex [::mgx::rows e $::mgx::ROMEO] end] attachments] 0]
+        set ::mgx::thumbOk [expr {[dict getdef $tatt thumb ""] eq $uri}]
         # The key never crosses to the host: no <Transfer> (the PUT's or the
         # GET's) carries a fragment or any 160-hex run (iv, key and hash).
         set all [lmap e $::_emitted {
@@ -691,10 +764,11 @@ test megolm-a-file-from-a-browser-worker \
             lrange $e 2 end
         }]
         lappend out [llength [lmap e $all { if {[string first # [dict get $e -url]] >= 0} { set e } else continue }]] \
-            [regexp -nocase {[0-9a-f]{160}} [join $all]] [expr {[string first [lindex [split [dict get $datt url] #] 1] [join $all]] < 0}]
+            [regexp -nocase {[0-9a-f]{160}} [join $all]] [expr {[string first [lindex [split [dict get $datt url] #] 1] [join $all]] < 0}] \
+            $::mgx::thumbOk
         lappend out [::mgx::fetchBytes d https://upload.capulet.lit/get/plain.txt] \
             [c message HostUploads]
-    } -result {{} 1 1 1 1 1 1 1 1 0 0 1 {failed: download: no transfer backend} 0}
+    } -result {{} 1 1 1 1 1 1 1 1 0 0 1 1 {failed: download: no transfer backend} 0}
 
 # ---- migration from matrix-e2e/0 (megolm-0 §11) -------------------------------------------
 

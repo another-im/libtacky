@@ -3091,9 +3091,23 @@ tacky::type tacky_matrix {
 
     # The XEP-0447 share of a media event (media_of's dict): the XEP-0446
     # metadata and one <url-data/> source, the mxc with its key when
-    # encrypted, which message.tcl ingests as any share's attachment.
+    # encrypted, which message.tcl ingests as any share's attachment. The
+    # event's thumbnail (thumbnail_file, or a plain thumbnail_url) rides as
+    # a XEP-0264 <thumbnail/> whose uri is its Matrix url, with
+    # thumbnail_info's type, size and dimensions: message.tcl takes such a
+    # uri only from a node this module made (matrix_decrypted, matrix_media)
+    # and has the library fetch it (FetchThumb) rather than the host.
     proc MediaShare {m} {
         set fileKids {}
+        if {[dict getdef $m thumb_url ""] ne ""} {
+            set ta [dict create uri [dict get $m thumb_url]]
+            if {[dict getdef $m thumb_mime ""] ne ""} { dict set ta media-type [dict get $m thumb_mime] }
+            foreach {k a} {thumb_width width thumb_height height thumb_size size} {
+                set v [dict getdef $m $k ""]
+                if {[string is entier -strict $v] && $v > 0} { dict set ta $a $v }
+            }
+            lappend fileKids [Node thumbnail $ta {} "" urn:xmpp:thumbs:1]
+        }
         if {[dict get $m mime] ne ""} { lappend fileKids [Node media-type {} {} [dict get $m mime]] }
         if {[dict get $m name] ne ""} { lappend fileKids [Node name {} {} [dict get $m name]] }
         foreach k {width height} {
@@ -3122,8 +3136,121 @@ tacky::type tacky_matrix {
             lappend kids [Node origin-id [dict create id [dict get $f id]] {} "" urn:xmpp:sid:0]
         }
         set n [Node message [dict get $stanza attrs] $kids "" [StanzaNs $stanza]]
+        # Made here, never read off the wire: what lets message.tcl take
+        # the share's Matrix thumbnail (MergeThumbnail).
+        dict set n matrix_media 1
         if {[dict exists $stanza archived]} { dict set n archived [dict get $stanza archived] }
         return $n
+    }
+
+    # The thumbnail of a received media event (MediaShare's <thumbnail/>,
+    # message.tcl FetchThumbnails): fetched by the library itself as an
+    # automatic download of the chat's sender FROM (OCC its occupant id in
+    # a room), so exactly the automatic-download rule of the chat's files
+    # applies (file.tcl download -auto: the policy, the host rule, a gateway
+    # fetch only for a Matrix chat's sender), the size that counts the
+    # thumbnail's own, at most THUMB_MAX (the most a sender attaches):
+    # thumbnail_info's size first, then the bytes received. The file is
+    # checked against its hash and decrypted as any (OpenFile); its bytes
+    # must be a PNG, JPEG or WebP picture by their own signature. It goes
+    # on the row TARGETID of AUTHOR in CHAT, attachment IDX, as a data: URI
+    # with INFO's width and height, once: a row with a thumbnail already (an
+    # archive replay) is left alone. Anything else leaves no thumbnail and a
+    # debug line; nothing reaches the user.
+    method FetchThumb {chat from occ targetId author idx url info} {
+        set max $::tacky::xmpp::client::matrix::THUMB_MAX
+        set size [dict getdef $info size ""]
+        if {[string is entier -strict $size] && $size > $max} {
+            jlog debug "matrix: a received thumbnail of $size bytes is over $max: not fetched"
+            return
+        }
+        if {[$self RowThumbed $chat $targetId $author $idx]} return
+        if {[catch {$client file DownloadCapped $max -url $url -auto 1 -from $from -occupant_id $occ \
+                -command [mymethod OnThumbFetched $chat $targetId $author $idx $url $info] \
+                -onerror [mymethod OnThumbRefused $url]} err]} {
+            jlog debug "matrix: a received thumbnail was not fetched: $err"
+        }
+    }
+
+    # ATTS with the Matrix thumbnails MergeThumbnail kept (thumb_mxc) taken
+    # off -- their urls and keys never reach a row -- and each one's fetch
+    # started once the row is stored (FetchThumb), for the row TARGETID of
+    # AUTHOR that FROM sent (OCC its occupant id in a room); the first of
+    # ATTS is the row's attachment BASE.
+    method TakeThumbs {chat atts from occ targetId author {base 0}} {
+        set out {}
+        set idx $base
+        foreach att $atts {
+            if {[dict exists $att thumb_mxc]} {
+                set url [dict get $att thumb_mxc]
+                set info [dict get $att thumb_mxc_info]
+                dict unset att thumb_mxc
+                dict unset att thumb_mxc_info
+                if {$targetId ne ""} {
+                    tacky::clock after 0 [mymethod FetchThumb $chat $from $occ $targetId $author $idx $url $info]
+                }
+            }
+            lappend out $att
+            incr idx
+        }
+        return $out
+    }
+
+    # 1 when CHAT's row TARGETID of AUTHOR has a thumbnail on attachment IDX
+    # already, or is not that author's.
+    method RowThumbed {chat targetId author idx} {
+        set row [$client message messagestore rowByTarget $chat $targetId]
+        if {$row eq ""} { return 0 }
+        if {[dict get $row from_jid] ne $author} { return 1 }
+        set att [lindex [dict getdef $row attachments {}] $idx]
+        expr {$att eq "" || [dict getdef $att thumb ""] ne ""}
+    }
+
+    method OnThumbRefused {url why} {
+        jlog debug "matrix: a received thumbnail was not fetched: $why"
+    }
+
+    method OnThumbFetched {chat targetId author idx url info args} {
+        # An automatic download the rule held back ends with nothing held.
+        if {[catch {$client file read -url $url} bytes] || $bytes eq ""} {
+            jlog debug "matrix: a received thumbnail was not fetched (held back or gone)"
+            return
+        }
+        set max $::tacky::xmpp::client::matrix::THUMB_MAX
+        if {[string length $bytes] > $max} {
+            jlog debug "matrix: a received thumbnail of [string length $bytes] bytes is over $max: dropped"
+            return
+        }
+        set mime [ThumbSniff $bytes]
+        if {$mime eq ""} {
+            jlog debug "matrix: a received thumbnail is no PNG, JPEG or WebP picture: dropped"
+            return
+        }
+        set data [thumb_data_uri $mime [binary encode base64 $bytes]]
+        if {$data eq ""} return
+        set row [$client message messagestore rowByTarget $chat $targetId]
+        if {$row eq "" || [dict get $row from_jid] ne $author} return
+        set atts [dict get $row attachments]
+        if {$idx >= [llength $atts]} return
+        set att [lindex $atts $idx]
+        if {[dict getdef $att thumb ""] ne ""} return
+        dict set att thumb $data
+        foreach {k a} {width thumb_width height thumb_height} {
+            set v [dict getdef $info $k ""]
+            if {[string is entier -strict $v] && $v > 0} { dict set att $a $v }
+        }
+        $client message messagestore setP2pRow $chat [dict get $row timestamp] \
+            -attachments [lreplace $atts $idx $idx $att]
+        $client message EmitMessagePatch $chat [dict get $row timestamp]
+    }
+
+    # The type a picture's own bytes say: PNG, JPEG or WebP, "" for
+    # anything else (the event's mimetype is never taken on its word).
+    proc ThumbSniff {bytes} {
+        if {[string range $bytes 0 7] eq "\x89PNG\r\n\x1a\n"} { return image/png }
+        if {[string range $bytes 0 2] eq "\xff\xd8\xff"} { return image/jpeg }
+        if {[string range $bytes 0 3] eq "RIFF" && [string range $bytes 8 11] eq "WEBP"} { return image/webp }
+        return ""
     }
 
     # =====================================================================
@@ -4458,6 +4585,8 @@ tacky::type tacky_matrix {
             # A file's share: its attachment on the row too.
             set atts [ExtractSfsAttachments $node $body]
             if {[llength $atts]} {
+                set atts [$self TakeThumbs $chat $atts [xsearch $stanza -get @from] \
+                    [dict getdef $row occupant_id ""] $evid [dict get $row from_jid]]
                 $client message messagestore setP2pRow $chat $ts -attachments $atts
             }
             $client message EmitMessagePatch $chat $ts

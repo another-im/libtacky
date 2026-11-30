@@ -155,9 +155,11 @@
 #          info.thumbnail_url or thumbnail_file and thumbnail_info.
 #          {MATRIX MEDIA src} for a SRC that is neither
 #   ::tacky::xmpp::matrix::media_of CONTENT -> {kind name mime size width
-#          height duration url thumb_url caption} of an m.image, m.video,
+#          height duration url thumb_url thumb_mime thumb_size thumb_width
+#          thumb_height caption} of an m.image, m.video,
 #          m.audio or m.file content with url or a well-formed file (url and
-#          thumb_url as media_url gives them, thumb_url "" without one; name
+#          thumb_url as media_url gives them, thumb_url "" without one, the
+#          thumb_* numbers and type thumbnail_info's, "" when absent; name
 #          filename, else body; caption the body when a filename is there
 #          and the body is another text, else ""; the numbers "" when
 #          absent), "" for any other content
@@ -1134,6 +1136,10 @@ proc ::tacky::xmpp::matrix::media_of {content} {
         size [JCount $content info size] width [JCount $content info w] \
         height [JCount $content info h] duration [JCount $content info duration] \
         url $url thumb_url [MediaUrlOf $content {info thumbnail_url} {info thumbnail_file}] \
+        thumb_mime [JStr $content info thumbnail_info mimetype] \
+        thumb_size [JCount $content info thumbnail_info size] \
+        thumb_width [JCount $content info thumbnail_info w] \
+        thumb_height [JCount $content info thumbnail_info h] \
         caption $caption
 }
 

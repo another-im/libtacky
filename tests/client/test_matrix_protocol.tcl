@@ -197,7 +197,7 @@ test matrix-protocol-media-content-image-with-a-thumbnail-both-ways \
         [expr {[dict get $m thumb_url] eq [::t::media_url mxc://example.org/th $th]}]
 } -result [list {body file filename info msgtype} m.image cat.jpg cat.jpg \
     {{"body":"cat.jpg","filename":"cat.jpg","info":{"h":600,"mimetype":"image/jpeg","size":12345,"thumbnail_info":{"h":240,"mimetype":"image/jpeg","size":999,"w":320},"w":800},"msgtype":"m.image"}} \
-    1 1 {kind image name cat.jpg mime image/jpeg size 12345 width 800 height 600 duration {} caption {}} 1 1]
+    1 1 {kind image name cat.jpg mime image/jpeg size 12345 width 800 height 600 duration {} thumb_mime image/jpeg thumb_size 999 thumb_width 320 thumb_height 240 caption {}} 1 1]
 
 test matrix-protocol-media-content-plain-file-audio-and-video \
     {a plain file (url), an audio with its duration and a video by MIME under KIND file, each read back by media_of; a plain thumbnail_url} -body {
@@ -214,9 +214,9 @@ test matrix-protocol-media-content-plain-file-audio-and-video \
 } -result [list \
     {{"body":"report.pdf","filename":"report.pdf","info":{"mimetype":"application/pdf","size":4096},"msgtype":"m.file","url":"mxc://example.org/pdf"}} \
     m.audio {{"duration":7300,"mimetype":"audio/ogg","size":2048}} m.video mxc://example.org/mp4t \
-    {kind file name report.pdf mime application/pdf size 4096 width {} height {} duration {} url mxc://example.org/pdf thumb_url {} caption {}} \
-    {kind audio name voice.ogg mime audio/ogg size 2048 width {} height {} duration 7300 thumb_url {} caption {}} \
-    {kind video name clip.mp4 mime video/mp4 size 99999 width 1280 height 720 duration 15000 url mxc://example.org/mp4 thumb_url mxc://example.org/mp4t caption {}} \
+    {kind file name report.pdf mime application/pdf size 4096 width {} height {} duration {} url mxc://example.org/pdf thumb_url {} thumb_mime {} thumb_size {} thumb_width {} thumb_height {} caption {}} \
+    {kind audio name voice.ogg mime audio/ogg size 2048 width {} height {} duration 7300 thumb_url {} thumb_mime {} thumb_size {} thumb_width {} thumb_height {} caption {}} \
+    {kind video name clip.mp4 mime video/mp4 size 99999 width 1280 height 720 duration 15000 url mxc://example.org/mp4 thumb_url mxc://example.org/mp4t thumb_mime image/jpeg thumb_size 100 thumb_width 128 thumb_height 72 caption {}} \
     m.image m.image {{}}]
 
 test matrix-protocol-media-content-refuses-a-bad-source \
@@ -239,7 +239,7 @@ test matrix-protocol-media-of-reads-other-clients-and-refuses-no-media \
         [::t::media_of [::t::jparse {{"msgtype":"m.file","body":"x","url":"http://a.org/b"}}]] \
         [::t::media_of [::t::jparse {{"msgtype":"m.file","body":"x","url":5}}]] \
         [::t::media_of [::t::jparse {[1]}]] [::t::media_of garbage]
-} -result [list {kind image name IMG_1.png mime image/png size 5 width 10 height 20 duration {} url mxc://matrix.org/AbC thumb_url {} caption {}} {} {} {} {} {} {} {} {}]
+} -result [list {kind image name IMG_1.png mime image/png size 5 width 10 height 20 duration {} url mxc://matrix.org/AbC thumb_url {} thumb_mime {} thumb_size {} thumb_width {} thumb_height {} caption {}} {} {} {} {} {} {} {} {}]
 
 test matrix-protocol-a-caption-is-the-body-beside-the-filename \
     {MSC2530 (spec v1.10): media_content with a CAPTION writes it as the body and the name as filename; media_of reads a body beside a filename that differs as the caption, none when they are the same, when there is no filename (Element before 1.10: the body is the name) or when the body is empty} -body {
@@ -260,7 +260,7 @@ test matrix-protocol-a-sticker-both-ways \
         [::t::jtext [::t::sticker_content x "" "" 0 0 mxc://e.org/p]] \
         [::t::sticker_of [::t::jparse {{"body":"x","url":"https://a/b"}}]] [::t::sticker_of nope]
 } -result [list {body file info} {{"h":256,"mimetype":"image/png","size":1234,"w":256}} 1 \
-    {kind image name {Waving cat} mime image/png size 1234 width 256 height 256 duration {} thumb_url {} caption {}} 1 \
+    {kind image name {Waving cat} mime image/png size 1234 width 256 height 256 duration {} thumb_url {} thumb_mime {} thumb_size {} thumb_width {} thumb_height {} caption {}} 1 \
     {{"body":"x","info":{},"url":"mxc://e.org/p"}} {} {}]
 
 test matrix-protocol-a-location-both-ways \
