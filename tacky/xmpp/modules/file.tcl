@@ -1190,7 +1190,15 @@ tacky::type tacky_file {
         $self Terminal $id done
     }
 
-    method download {args} {
+    method download {args} { $self Download 0 {*}$args }
+
+    # A download under a size cap of the caller's (CAP bytes, 0 none) on
+    # top of the automatic one: matrix.tcl's fetch of a received event's
+    # thumbnail, an automatic download whose most is the thumbnail's own
+    # limit. Not a host's method.
+    method DownloadCapped {cap args} { $self Download $cap {*}$args }
+
+    method Download {cap args} {
         array set opts {-url "" -path "" -command "" -onerror "" -auto 0 -from ""
             -occupant_id ""}
         array set opts $args
@@ -1273,7 +1281,7 @@ tacky::type tacky_file {
                 $self ServeCached $srcKey $full $cmd $err
                 return
             }
-            set max [expr {$opts(-auto) ? [$self AutofetchMax] : 0}]
+            set max [download_cap [expr {$opts(-auto) ? [$self AutofetchMax] : 0}] $cap]
             set id [$self NewTransfer download $srcKey "" $max]
             $self AddWaiter $id $cmd $err
             dict set Transfers($id) auto [expr {$opts(-auto) ? 1 : 0}]
@@ -1342,7 +1350,7 @@ tacky::type tacky_file {
 
         # Fresh remote download. An aesgcm:// URL fetches its https:// form;
         # the ciphertext lands in .part and is decrypted in OnDownloaded.
-        set max [expr {$opts(-auto) ? [$self AutofetchMax] : 0}]
+        set max [download_cap [expr {$opts(-auto) ? [$self AutofetchMax] : 0}] $cap]
         set id [$self NewTransfer download $srcKey "" $max]
         $self AddWaiter $id $cmd $err
         dict set Transfers($id) auto [expr {$opts(-auto) ? 1 : 0}]
@@ -3793,6 +3801,13 @@ proc attachment_url_hash {url} {
 # The most we will take from a sender. A `<data/>` is inline in a stanza that
 # is stored forever, so a generous cap is a way to be filled up.
 proc thumb_max_bytes {} { return 65536 }
+
+# The lower of two size caps, 0 meaning none.
+proc download_cap {a b} {
+    if {$a <= 0} { return $b }
+    if {$b <= 0} { return $a }
+    expr {min($a, $b)}
+}
 
 # What may be rendered from a `data:` URI. An allowlist, not a check for
 # `image/*`: this string reaches an <img src> in a client, and the set of

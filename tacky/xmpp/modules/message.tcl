@@ -16106,6 +16106,22 @@ tacky::type tacky_message {
         }
         set idx 0
         foreach att $attachments {
+            # A received Matrix event's thumbnail (MergeThumbnail): fetched
+            # by the library under the chat's automatic-download rule
+            # (matrix FetchThumb), once the row is stored; the url and its
+            # key never reach the row.
+            if {[dict exists $att thumb_mxc]} {
+                set targetId [dict getdef $parseArgs -origin_id ""]
+                if {$targetId eq ""} { set targetId [dict getdef $parseArgs -server_id ""] }
+                if {![$client has matrix]} { set targetId "" }
+                if {$targetId ne ""} {
+                    set att [lindex [$client matrix TakeThumbs $chatJid [list $att] $rawFrom \
+                        [$self OccupantIdOf $msgNode] $targetId [NormalizeAuthorJid $chatJid $rawFrom] $idx] 0]
+                } else {
+                    dict unset att thumb_mxc
+                    dict unset att thumb_mxc_info
+                }
+            }
             if {[dict exists $att thumb_cid]} {
                 set cid [dict get $att thumb_cid]
                 set mime [dict get $att thumb_cid_type]
@@ -18190,6 +18206,22 @@ proc MergeMediaKind {att length disposition} {
 proc MergeThumbnail {msgNode ms att} {
     set thumbs [xsearch $ms file thumbnail -ns urn:xmpp:thumbs:1]
     if {![llength $thumbs]} { return $att }
+    # A received Matrix event's thumbnail (matrix.tcl MediaShare: its
+    # mxc:// or megolm+https:// url, the key in the fragment), taken only
+    # from a node the matrix module made, never off the wire: kept for
+    # FetchThumbnails, which has the library fetch it (matrix FetchThumb)
+    # and never puts the url on the row.
+    if {[dict exists $msgNode matrix_decrypted] || [dict exists $msgNode matrix_media]} {
+        foreach t $thumbs {
+            set u [xsearch $t -get @uri]
+            if {![is_mxc_url $u]} continue
+            set info [dict create mime [xsearch $t -get @media-type]]
+            foreach a {size width height} { dict set info $a [xsearch $t -get @$a] }
+            dict set att thumb_mxc $u
+            dict set att thumb_mxc_info $info
+            break
+        }
+    }
     # A `cid:` whose bytes the stanza carries first, else an
     # inline `data:` picture of at most 16 KiB -- what anotherim-desktop
     # sends, and only that; the largest of several, as a share of ours

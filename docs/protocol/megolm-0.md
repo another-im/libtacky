@@ -414,6 +414,13 @@ client writes for that type (`m.room.message` and its msgtypes,
   SHA-256 of the ciphertext before anything else and decrypts. (A row
   keeps it as `megolm+https://…#<iv, key, hash in hex>`, redacted from
   every log, as it keeps an mxc with its key.)
+  A picture's thumbnail (`info.thumbnail_file`, or a plain
+  `thumbnail_url` at a gateway) is fetched by the receiver's library
+  itself, under the rules an automatic download of the file has, the size
+  that counts being the thumbnail's own, at most 64 KiB; it is checked and
+  decrypted as the file is, taken only as a PNG, JPEG or WebP picture by
+  its bytes, and shown as the row's preview. Its url and key stay in the
+  library. A larger thumbnail is not shown.
 
 ## 7. Sharing and rotating the room key (decision 4)
 

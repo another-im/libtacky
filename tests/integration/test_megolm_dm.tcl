@@ -16,6 +16,9 @@
 #   megolm-dm-file            §6 a file: EncryptedFile on the sender's XEP-0363
 #                             service (https url, ciphertext there), downloaded
 #                             and decrypted to the bytes (httpsUpload)
+#   megolm-dm-image-preview   §6 a picture with its thumbnail: mgb's row has
+#                             the thumbnail (fetched by the library, its own
+#                             encrypted file) with no download of the picture
 #   megolm-dm-needs-devices   §5.1 Megolm can not be turned on with a contact
 #                             that has no device
 #   megolm-dm-never-plain     §5.1 once Megolm a chat never goes plain: what
@@ -33,6 +36,10 @@ namespace eval ::test::megolm_dm {
     variable B mgb@example.local
     variable TIMEOUT 30000
     ::tcltest::testConstraint httpsUpload [info exists ::env(XMPP_UPLOAD_PORT)]
+    # The upload slots on the account's own name (XMPP_UPLOAD_HOST, as
+    # tools/rig-megolm.sh sets it), where an automatic download may go.
+    ::tcltest::testConstraint uploadOnDomain [expr {[info exists ::env(XMPP_UPLOAD_HOST)]
+        && ![regexp {^[0-9.]+$} $::env(XMPP_UPLOAD_HOST)]}]
 
     proc up {} {
         variable A
@@ -189,6 +196,40 @@ namespace eval ::test::megolm_dm {
             list $::megolm_dm_got [expr {$back eq $bytes}] [dict get $m encryption] [dict get $ev evtype] \
                 [expr {[string first "verona.txt" [dict get $ev xml]] < 0}] [string match megolm+https://* $aurl]
         } -result {ok 1 matrix m.room.encrypted 1 1}
+
+    test megolm-dm-image-preview {§6: mga sends a picture with the host's thumbnail; the thumbnail goes as its own encrypted file (thumbnail_file) and mgb's row of it gets it as a data: URI with its width and height, fetched by the library under the automatic-download rule (a contact, the account's own upload service), with no download of the picture asked} \
+        -constraints {withServer megolm httpsUpload uploadOnDomain} -setup { ::test::megolm_dm::up } -cleanup { ::test::megolm_dm::down } -body {
+            variable A
+            variable B
+            variable TIMEOUT
+            on $A $B
+            set dir [file join [::tcltest::temporaryDirectory] megolm-dm-img-[pid]]
+            file mkdir $dir
+            set p [file join $dir balcony.png]
+            set f [open $p wb]; puts -nonewline $f [string repeat "a picture of a balcony " 400]; close $f
+            # A PNG by its signature and header: what the receiver's sniff takes.
+            set thumb "data:image/png;base64,[binary encode base64 "\x89PNG\r\n\x1a\n\x00\x00\x00\x0dIHDR[string repeat \x07 500]"]"
+            [::mg::c $A] message send_file -chat $B -path $p -mime image/png -width 640 -height 480 \
+                -thumb $thumb -thumb-width 64 -thumb-height 48
+            set thumbed {
+                set out ""
+                foreach r [::mg::rows $::test::megolm_dm::B $::test::megolm_dm::A] {
+                    set a [lindex [dict get $r attachments] 0]
+                    if {$a ne "" && [dict getdef $a name ""] eq "balcony.png" && [dict getdef $a thumb ""] ne ""} { set out $r }
+                }
+                set out
+            }
+            if {[catch {::mg::waitUntil "\[apply {{} [list $thumbed]}\] ne {}" $TIMEOUT} err]} {
+                error "$err; mgb's rows [lmap r [::mg::rows $B $A] { dict filter $r key body attachments encryption }][::mg::dump]"
+            }
+            set m [apply [list {} $thumbed]]
+            set a [lindex [dict get $m attachments] 0]
+            set url [dict get $a url]
+            file delete -force $dir
+            list [expr {[dict get $a thumb] eq $thumb}] [dict get $a thumb_width] [dict get $a thumb_height] \
+                [dict get $m encryption] [string match megolm+https://* $url] \
+                [dict get [[::mg::c $B] file describe -url $url] downloaded]
+        } -result {1 64 48 matrix 1 0}
 
     test megolm-dm-needs-devices {§5.1: Megolm cannot be turned on with a contact that has no device (the OMEMO bot, which speaks no megolm/0): matrix state says can_encrypt 0, reason no_devices, and a send stays as it was} \
         -constraints {withServer megolm} -setup { ::test::megolm_dm::up } -cleanup { ::test::megolm_dm::down } -body {

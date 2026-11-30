@@ -35,6 +35,11 @@ export XMPP_PORT=$base XMPP_HTTP_PORT=$((base + 58)) XMPP_COMPONENT_PORT=$((base
 # One component domain for the whole run: the server accepts the component
 # it names, MUX for the mux suites, the test's own gateway for the others.
 export XMPP_COMPONENT_DOMAIN=${XMPP_COMPONENT_DOMAIN:-mux.example.local}
+# Upload slots on the domain's own name (resolved to the loopback in the
+# client's container, in_image.sh), as a real deployment's: an automatic
+# download (a received picture's thumbnail) goes only to the account's own
+# server, and the loopback is none.
+export XMPP_UPLOAD_HOST=${XMPP_UPLOAD_HOST:-${XMPP_DOMAIN:-example.local}}
 export MUX_SRC=${MUX_SRC:-$(cd "$root/.." && pwd)/wt-mux-mg0-rig}
 # A _build kept elsewhere behind a symlink (heavy trees off /data) is
 # mounted where the image looks for it.

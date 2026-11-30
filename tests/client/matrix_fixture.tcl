@@ -865,6 +865,34 @@ proc ::mxg::peer::sendFile {dev room name bytes mime {share 1} {w 0} {h 0} {capt
     sayContent $dev $room m.room.message $content $g
 }
 
+# An m.image from bob's DEV with a thumbnail_file: BYTES the picture,
+# TBYTES the thumbnail (TMIME its type in thumbnail_info, TSIZE the size the
+# event states, its real size when ""; SHARE 0 keeps the room key back, a
+# late key). Answers the thumbnail's https url on the store, for a test to
+# tamper with.
+proc ::mxg::peer::sendImage {dev room name bytes mime tbytes tmime {tsize ""} {share 1}} {
+    set g [outbound $dev $room $share]
+    set enc [::mxg::M encrypt_file $bytes]
+    set n [incr ::mxg::NextBlob]
+    set url https://upload.capulet.lit/get/$n/$name
+    set mxc mxc://matrix.org/bob$n
+    set ::mxg::Blobs($url) [dict get $enc ciphertext]
+    dict set ::mxg::MxcUrl $mxc $url
+    set fileObj [::mxg::M jput [dict get $enc file] url [::mxg::M jstr $mxc]]
+    set tenc [::mxg::M encrypt_file $tbytes]
+    set tn [incr ::mxg::NextBlob]
+    set turl https://upload.capulet.lit/get/$tn/thumb
+    set tmxc mxc://matrix.org/bob$tn
+    set ::mxg::Blobs($turl) [dict get $tenc ciphertext]
+    dict set ::mxg::MxcUrl $tmxc $turl
+    set tObj [::mxg::M jput [dict get $tenc file] url [::mxg::M jstr $tmxc]]
+    if {$tsize eq ""} { set tsize [string length $tbytes] }
+    set thumb [dict create src $tObj w 96 h 72 mime $tmime size $tsize]
+    set content [::mxg::M media_content image $name $mime [string length $bytes] 640 480 0 $fileObj $thumb ""]
+    sayContent $dev $room m.room.message $content $g
+    return $turl
+}
+
 proc ::mxg::peer::sayContent {dev room type content g {plainRoom ""}} {
     if {$plainRoom eq ""} { set plainRoom $room }
     set ct [::tacky::olm group encrypt $g [encoding convertto utf-8 [::mxg::M megolm_wrap $plainRoom $type $content]]]
