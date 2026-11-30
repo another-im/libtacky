@@ -91,6 +91,13 @@ Host-visible
   A host should ask for the device's own unlock before `account
   link_device` and `history allow`: a linked device is verified, and a
   verified, allowed device is handed the encrypted past.
+- **A voice channel's chat** (mux-voice-0 §12, with a MUX service that has
+  it): a voice channel whose `muxvoice channel` says `chat` 1 is a room
+  too at its own JID. `muc join` of it joins the chat, in the call or not;
+  it is an OMEMO channel as the room's text channels, and `groupcall`'s
+  verbs on the JID stay the call's. `mux create_channel` and
+  `update_channel` take `-voice_chat` (the service's default is on).
+  Nothing joins the chat by itself: the host opens it when it shows it.
 - **Simulcast** in calls on a LiveKit SFU (MUX voice channels, MatrixRTC):
   on a media backend with the new capability `simulcast` (webrtc,
   tacky-media ABI 1.8) the camera is sent as two layers, 320x240 and
@@ -134,6 +141,11 @@ Build
   target builds chose that backend; `make audit` passes again.
 
 Tests
+- `test_mux_voice.tcl` has the chat's two cases (`MUX_VOICE_CHAT=1`, set
+  by `with_mux.sh` for a service from source, `MUX_SRC`; skipped on the
+  0.2.0-rc2 image): three in the call join the channel as a room and read
+  each other's words under OMEMO, and a member out of the call still
+  reads and writes there.
 - `tests/integration/test_mux_voice.tcl`: MUX voice channels in this
   tree's own rigs, against the MUX service's real livekit-server
   (`tests/servers/with_mux.sh`, now on the 0.2.0-rc2 image, runs it with

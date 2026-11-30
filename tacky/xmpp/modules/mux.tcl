@@ -618,12 +618,13 @@ tacky::type tacky_mux {
     proc BoolWord {v} { expr {[string is true -strict $v] ? 1 : 0} }
 
     # A voice channel's options given in O (-voice_max, _video, _screen,
-    # _stage, _e2ee; since 1.3.0, mux-voice-0 §3.1) as #channelconfig
+    # _stage, _e2ee; since 1.3.0, mux-voice-0 §3.1; _chat since 1.3.0-rc9,
+    # §12) as #channelconfig
     # fields; those left empty are not sent.
     proc VoiceFields {o} {
         set out {}
         foreach {opt var bool} {-voice_max voice-max 0 -voice_video voice-video 1 -voice_screen voice-screen 1
-                -voice_stage voice-stage 1 -voice_e2ee voice-e2ee 0} {
+                -voice_stage voice-stage 1 -voice_chat voice-chat 1 -voice_e2ee voice-e2ee 0} {
             set v [dict get $o $opt]
             if {$v eq ""} continue
             if {$bool} { set v [BoolWord $v] }
@@ -1126,7 +1127,7 @@ tacky::type tacky_mux {
     method create_channel {args} {
         set o [$self Opts create_channel {-name "" -kind "" -privacy "" -hats {}
             -category "" -position "" -requires {} -voice_max "" -voice_video "" -voice_screen ""
-            -voice_stage "" -voice_e2ee ""} $args]
+            -voice_stage "" -voice_chat "" -voice_e2ee ""} $args]
         set room [Bare create_channel room [dict get $o -room]]
         set slug [string trim [dict get $o -slug]]
         if {$slug eq ""} { error "mux create_channel: -slug is empty" }
@@ -1185,7 +1186,7 @@ tacky::type tacky_mux {
     method update_channel {args} {
         set o [$self Opts update_channel {-name "" -position "" -category "" -privacy ""
             -hats {} -slug "" -voice_max "" -voice_video "" -voice_screen ""
-            -voice_stage "" -voice_e2ee ""} $args]
+            -voice_stage "" -voice_chat "" -voice_e2ee ""} $args]
         set jid [Bare update_channel jid [dict get $o -jid]]
         set values {}
         foreach {opt var} {-name channel-name -position position -category category

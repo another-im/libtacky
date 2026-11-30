@@ -975,7 +975,7 @@ namespace eval ::tacky::core::wire {
         muc/set_registration {form dict}
         mucsub/subscribe {events list}
         mux/create {guests bool public bool rules_accepted bool}
-        mux/create_channel {hats list position int requires list voice_max int voice_screen bool voice_stage bool voice_video bool}
+        mux/create_channel {hats list position int requires list voice_chat bool voice_max int voice_screen bool voice_stage bool voice_video bool}
         mux/create_hat {hoist bool hue double mentionable bool permissions list position int}
         mux/invite {expire int hats list uses int}
         mux/join {subscriptions dict}
@@ -983,7 +983,7 @@ namespace eval ::tacky::core::wire {
         mux/set_default_subscriptions {rules list_dict}
         mux/set_overwrites {overwrites list_dict}
         mux/summary {since dict}
-        mux/update_channel {hats list position int requires list voice_max int voice_screen bool voice_stage bool voice_video bool}
+        mux/update_channel {hats list position int requires list voice_chat bool voice_max int voice_screen bool voice_stage bool voice_video bool}
         mux/update_room {guests bool public bool}
         muxvoice/moderate {until int value bool}
         muxvoice/set_deafen {enabled bool}

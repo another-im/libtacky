@@ -17,6 +17,11 @@
 #   keys       every one's keys ready, one seven-emoji code for all
 #   omemo      each key's OMEMO binding verifies (the other two's rows ok)
 #   sound      everyone decodes the other two's encrypted tone
+#   chat       the channel's chat (mux-voice-0 §12; a service that has it:
+#              MUX_VOICE_CHAT=1, which with_mux.sh sets for a service from
+#              source): the three, in the call, join lounge as a room and
+#              each reads the other two's words, encrypted with OMEMO
+#   chat-out   vox2, out of the call, still reads and writes lounge's chat
 #   listen     vox1's "mute for me" of vox2: vox2's audio stops for vox1
 #              alone, nobody is told; back on, it comes back
 #   deafen     vox3 deafened: told in its item (and muted), it receives
@@ -74,6 +79,7 @@ namespace eval ::test::muxvoice_int {
     array set LkRoom {}
 
     testConstraint muxVoiceRig [expr {[info exists ::env(MUX_E2E)] && $::env(MUX_E2E) eq "1" && $LK_API ne ""}]
+    testConstraint muxVoiceChat [expr {[info exists ::env(MUX_VOICE_CHAT)] && $::env(MUX_VOICE_CHAT) eq "1"}]
     testConstraint livekitClient [expr {![catch {package require tacky::livekit}]}]
     testConstraint toneAudio [expr {[info exists ::env(TACKY_MEDIA_WEBRTC_TONE_AUDIO)]
         && $::env(TACKY_MEDIA_WEBRTC_TONE_AUDIO) > 0}]
@@ -338,6 +344,52 @@ namespace eval ::test::muxvoice_int {
         return $s
     }
 
+    # -- the channel's chat ---------------------------------------------------------
+
+    proc waitUntil {script {ms 30000}} {
+        set deadline [expr {[clock milliseconds] + $ms}]
+        while {[clock milliseconds] < $deadline} {
+            if {[uplevel 1 [list expr $script]]} return
+            settle 150
+        }
+        error "never true within ${ms} ms: $script"
+    }
+    # Whether ACC's OMEMO status of CHAN lists every JID of WHO, the list complete.
+    proc chatReady {acc chan who} {
+        set st [tacky omemo room_status -acc $acc -jid $chan]
+        if {[dict get $st member_list] ne "complete"} { return 0 }
+        set have [lmap m [dict get $st members] { dict get $m jid }]
+        foreach w $who { if {$w ni $have} { return 0 } }
+        return 1
+    }
+    # ACC's stored rows of CHAN whose body is BODY.
+    proc chatRows {acc chan body} {
+        lmap r [[c $acc] message messagestore rows $chan?join] {
+            expr {[dict get $r body] eq $body ? $r : [continue]}
+        }
+    }
+    # ACC's one row of BODY in CHAN, waited for: its encryption ("" when it never came, said).
+    proc chatRead {acc chan body {ms 30000}} {
+        if {[catch {waitUntil "\[llength \[[list chatRows $acc $chan $body]\]\] == 1" $ms}]} {
+            puts "    $acc's rows of $chan: [lmap r [[c $acc] message messagestore rows $chan?join] {
+                list [dict get $r body] [dict get $r encryption] [dict get $r unreadable] }]"
+            return ""
+        }
+        dict get [lindex [chatRows $acc $chan $body] 0] encryption
+    }
+    # The groupchat stanza ACC last wrote to CHAN (its console ring).
+    proc chatSent {acc chan} {
+        set out ""
+        catch {
+            foreach f [[c $acc] conn console 1] {
+                if {[dict get $f dir] ne "out"} continue
+                set x [dict get $f xml]
+                if {[string match "<message*type='groupchat'*" $x] && [string match "*to='$chan'*" $x]} { set out $x }
+            }
+        }
+        return $out
+    }
+
     set common {
         -constraints {withServer muxVoiceRig livekitClient realMedia}
         -setup { ::test::muxvoice_int::up }
@@ -472,6 +524,35 @@ namespace eval ::test::muxvoice_int {
             }
             list [hears $h $A 80] [hears $h $B 80] [hears $h $C 80] $bad
         } -result {1 1 1 {}}
+
+    test mux-voice-chat \
+        {the channel's chat (mux-voice-0 §12): lounge says chat 1; the three, in the call, join lounge as a room (muc join) and stay in the call; each writes and reads the other two's words, every row OMEMO, the stanza on the wire with <encrypted/> and without the words} \
+        -constraints {withServer muxVoiceRig livekitClient realMedia muxVoiceChat} -setup { ::test::muxvoice_int::up } -body {
+            variable A
+            variable B
+            variable C
+            variable VC
+            variable TIMEOUT
+            set all [list $A $B $C]
+            set chat [dict getdef [callOk $B muxvoice channel -jid $VC] chat ""]
+            foreach a $all { catch {[c $a] conn console_backlog 400} }
+            foreach a $all { tacky muc join -acc $a -jid $VC -nick [jid username $a] }
+            wait_events [lmap a $all { list muc <Joined> -acc $a -jid $VC }] $TIMEOUT
+            foreach a $all {
+                waitUntil "\[[list ::test::muxvoice_int::chatReady $a $VC [lmap o $all { expr {$o eq $a ? [continue] : $o} }]]\]" 30000
+            }
+            foreach a $all { tacky message send -acc $a -chat $VC?join -body "in the call, [jid username $a]" }
+            set read {}
+            foreach a $all {
+                foreach w $all {
+                    if {$w eq $a} continue
+                    lappend read [chatRead $a $VC "in the call, [jid username $w]"]
+                }
+            }
+            set wire [chatSent $A $VC]
+            list $chat [lmap a $all { llength [callIds [anyGet $a $VC]] }] [lsort -unique $read] [llength $read] \
+                [string match *<encrypted* $wire] [string match "*in the call*" $wire]
+        } -result {1 {3 3 3} omemo 6 1 0}
 
     test mux-voice-listen \
         {vox1's muxvoice set_listen 0 of vox2 ("mute for me"): vox1's state lists vox2 in listen_off and vox1 receives about half the packets (vox3's alone), vox2 and vox3 hear as before and vox2's item says nothing new; set_listen 1 brings vox2's audio back} \
@@ -701,6 +782,21 @@ namespace eval ::test::muxvoice_int {
             set ids [lkIds $LkRoom($VC) [list apply {{o ids} { expr {$ids eq [list $o]} }} $Oid($A)]]
             list [expr {$left ne ""}] $gone [expr {$ids eq [list $Oid($A)]}]
         } -result {1 1 1}
+
+    test mux-voice-chat-out \
+        {out of the call, in the chat (mux-voice-0 §12): vox2 left the call and is still in lounge's room; it reads what vox1, in the call, writes there, and vox1 reads its answer, both OMEMO} \
+        -constraints {withServer muxVoiceRig livekitClient realMedia muxVoiceChat} -setup { ::test::muxvoice_int::up } -body {
+            variable A
+            variable B
+            variable VC
+            variable Oid
+            set inCall [callIds [anyGet $A $VC]]
+            tacky message send -acc $A -chat $VC?join -body "are you still reading?"
+            set r1 [chatRead $B $VC "are you still reading?"]
+            tacky message send -acc $B -chat $VC?join -body "yes, from outside the call"
+            set r2 [chatRead $A $VC "yes, from outside the call"]
+            list [expr {$Oid($B) ni $inCall}] [tacky muc is_joined -acc $B -jid $VC] $r1 $r2
+        } -result {1 1 omemo omemo}
 
     test mux-voice-delete \
         {vox1 deletes lounge with vox1 still in its call: LiveKit's room is gone and vox1's call ends (<Left>); den too, with vox3 in it} \

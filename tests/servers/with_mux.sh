@@ -97,6 +97,10 @@ suite_env="-e MUX_E2E=1"
 # 0.2.0-rc2 image.s pin does not yet. MUX_SELF_PERMS=1 by hand for an
 # image that does.
 if [ -n "${MUX_SRC:-}" ] || [ "${MUX_SELF_PERMS:-}" = 1 ]; then suite_env="$suite_env -e MUX_SELF_PERMS=1"; fi
+# A voice channel's chat (mux-voice-0 §12, test_mux_voice.tcl's chat
+# cases): the service from source has it, the 0.2.0-rc2 image does not
+# yet. MUX_VOICE_CHAT=1 by hand for an image that does.
+if [ -n "${MUX_SRC:-}" ] || [ "${MUX_VOICE_CHAT:-}" = 1 ]; then suite_env="$suite_env -e MUX_VOICE_CHAT=1"; fi
 if [ "$voice" = builtin ]; then
   lines=$(secrets || true)
   secret() { printf '%s\n' "$lines" | sed -n "s/.*\"name\":\"$1\",\"value\":\"\([^\"]*\)\".*/\1/p"; }

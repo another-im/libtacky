@@ -38,6 +38,15 @@ if 0 {
       invite   XEP-0482 <invite/> with a <voice channel/> child (message.tcl
                ParseCallInvite makes it a call row naming the channel)
 
+    The channel's chat (since 1.3.0-rc9, mux-voice-0 §12): a channel whose
+    #info form says voice#chat 1 (`chat` of muxvoice channel) is a room too
+    at its own JID: `muc join` of it joins the chat, in the call or not,
+    and it is an OMEMO channel as the room's text channels (mux
+    IsOmemoChannel: no switch, never a send in the clear). Nothing here
+    joins it: the chat and the call are independent, the host opens the
+    chat when it shows it. groupcall's verbs on the JID stay the call's
+    (Handles), whatever the room's own state.
+
     Frame E2EE: a channel whose voice#e2ee is `pairwise` (since 1.3.0-rc7,
     mux-voice-0 §9.1) runs LiveKit's frame cryptor (tacky::livekit's, as
     MatrixRTC's calls), our key 0 out before we publish, a new one every
@@ -240,6 +249,7 @@ proc ::tacky::muxvoice::info {query} {
         video [::tacky::mux::Bool [{*}$one voice#video 0]] \
         screen [::tacky::mux::Bool [{*}$one voice#screen 0]] \
         stage [::tacky::mux::Bool [{*}$one voice#stage 0]] \
+        chat [::tacky::mux::Bool [{*}$one voice#chat 0]] \
         e2ee [{*}$one voice#e2ee none]
 }
 

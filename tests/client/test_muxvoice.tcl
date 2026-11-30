@@ -278,7 +278,7 @@ test muxvoice-an-item-is-parsed-into-its-flags \
     } -result {occ-a ann 1 1 0 1 occ-mod 1 0 1 1 1 0 {}}
 
 test muxvoice-a-join-answer-and-an-info-form-are-read \
-    {answer reads url, token, identity, expires and e2ee; info reads the #info form and refuses a disco#info without the voice feature} \
+    {answer reads url, token, identity, expires and e2ee; info reads the #info form and refuses a disco#info without the voice feature; `chat` is its voice#chat (since 1.3.0-rc9, mux-voice-0 §12), 0 when the form does not say, 1 in a channel answered by its text face too (conference/text first, the MUC feature)} \
     -body {
         set a [::tacky::muxvoice::answer [j iq -type result { j join -ns $::NS -url wss://x -token T -identity I -expires 2026-11-22T10:10:00Z -e2ee none }]]
         set q [j query -ns http://jabber.org/protocol/disco#info {
@@ -288,10 +288,18 @@ test muxvoice-a-join-answer-and-an-info-form-are-read \
         }]
         set i [::tacky::muxvoice::info $q]
         set none [::tacky::muxvoice::info [j query -ns http://jabber.org/protocol/disco#info { j feature -var x }]]
+        set c [::tacky::muxvoice::info [j query -ns http://jabber.org/protocol/disco#info {
+            j identity -category conference -type text -name L
+            j identity -category conference -type audio-video -name L
+            j feature -var http://jabber.org/protocol/muc
+            j feature -var $::NS
+            j #as-is [form ${::NS}#info {voice#room r@s voice#e2ee pairwise voice#chat 1}]
+        }]]
+        lappend none [dict get $i chat] [dict get $c chat] [dict get $c e2ee] [dict get $c name]
         list [dict get $a url] [dict get $a token] [dict get $a identity] [expr {[dict get $a expires] > 0}] [dict get $a e2ee] \
             [dict get $i name] [dict get $i room] [dict get $i max] [dict get $i video] [dict get $i screen] \
             [dict get $i transport] [dict get $i e2ee] $none
-    } -result {wss://x T I 1 none L r@s 9 1 0 livekit none {}}
+    } -result {wss://x T I 1 none L r@s 9 1 0 livekit none {0 1 pairwise L}}
 
 # -- routing ------------------------------------------------------------------------
 
