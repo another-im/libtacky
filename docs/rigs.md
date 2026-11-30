@@ -157,12 +157,12 @@ The last recorded run of every rig (`tests/servers/sharded.sh`, then
 table.
 
 <!-- stats:rigs-measured -->
-Measured on 2026-11-30 at commit `3884429b` by tests/servers/sharded.sh: Prosody 4 rigs, ejabberd 4 rigs.
+Measured on 2026-11-30 at commit `9a943d1d` by tests/servers/sharded.sh: Prosody 4 rigs, ejabberd 4 rigs.
 
 | server | passed | failed | skipped |
 |---|---:|---:|---:|
-| Prosody | 655 | 3 | 120 |
-| ejabberd | 682 | 14 | 82 |
+| Prosody | 654 | 4 | 120 |
+| ejabberd | 684 | 12 | 82 |
 
 Per suite (passed / failed / skipped), with what the skips named:
 
@@ -172,7 +172,7 @@ Per suite (passed / failed / skipped), with what the skips named:
 | test_album.tcl | 9 / 0 / 0 | 9 / 0 / 0 |
 | test_anonymous.tcl | 1 / 0 / 6 (anonymousPowRig 1, anonymousRig 4, anonymousSasl2Rig 1) | 4 / 0 / 3 (anonymousPowRig 1, anonymousSasl2Rig 1, noAnonymousRig 1) |
 | test_apps.tcl | 3 / 0 / 0 | 3 / 0 / 0 |
-| test_avatar.tcl | 12 / 0 / 0 | 12 / 0 / 0 |
+| test_avatar.tcl | 11 / 1 / 0 | 12 / 0 / 0 |
 | test_avatar_offline.tcl | 1 / 0 / 0 | 1 / 0 / 0 |
 | test_blocking.tcl | 4 / 0 / 0 | 4 / 0 / 0 |
 | test_bookmarks.tcl | 5 / 0 / 0 | 5 / 0 / 0 |
@@ -198,12 +198,12 @@ Per suite (passed / failed / skipped), with what the skips named:
 | test_entity_answers.tcl | 7 / 0 / 0 | 7 / 0 / 0 |
 | test_ephemeral.tcl | 6 / 0 / 0 | 6 / 0 / 0 |
 | test_fast.tcl | 6 / 0 / 0 | 6 / 0 / 0 |
-| test_file.tcl | 9 / 0 / 0 | 8 / 1 / 0 |
+| test_file.tcl | 9 / 0 / 0 | 9 / 0 / 0 |
 | test_file_senders.tcl | 1 / 0 / 0 | 1 / 0 / 0 |
 | test_flaky_send.tcl | 18 / 0 / 0 | 18 / 0 / 0 |
 | test_gateway_register.tcl | 1 / 0 / 0 | 1 / 0 / 0 |
 | test_gateway_upload.tcl | 3 / 0 / 0 | 3 / 0 / 0 |
-| test_groupcall.tcl | 31 / 0 / 0 | 29 / 1 / 1 (withServer 1) |
+| test_groupcall.tcl | 31 / 0 / 0 | 30 / 0 / 1 (withServer 1) |
 | test_groupcall_omemo.tcl | 5 / 0 / 0 | 5 / 0 / 0 |
 | test_groupcall_video.tcl | 10 / 0 / 0 | 10 / 0 / 0 |
 | test_history.tcl | 4 / 0 / 0 | 4 / 0 / 0 |
@@ -243,7 +243,7 @@ Per suite (passed / failed / skipped), with what the skips named:
 | test_muc_rejoin.tcl | 25 / 0 / 0 | 25 / 0 / 0 |
 | test_muc_removal.tcl | 3 / 0 / 0 | 3 / 0 / 0 |
 | test_muc_server_joins.tcl | 10 / 0 / 5 (notProsody 5) | 9 / 0 / 6 (notEjabberd 6) |
-| test_mucservice.tcl | 5 / 1 / 0 | 6 / 0 / 0 |
+| test_mucservice.tcl | 6 / 0 / 0 | 6 / 0 / 0 |
 | test_mucsub.tcl | 0 / 0 / 14 (notProsody 14) | 14 / 0 / 0 |
 | test_mute_sync.tcl | 2 / 0 / 0 | 2 / 0 / 0 |
 | test_mux_create.tcl | 2 / 0 / 0 | 2 / 0 / 0 |
@@ -281,7 +281,7 @@ Per suite (passed / failed / skipped), with what the skips named:
 | test_sm_window.tcl | 1 / 0 / 1 (smShaped 1) | 1 / 0 / 1 (smShaped 1) |
 | test_spaces.tcl | 1 / 0 / 2 (notProsody 2) | 3 / 0 / 0 |
 | test_special_jids.tcl | 3 / 0 / 0 | 3 / 0 / 0 |
-| test_stickers.tcl | 7 / 1 / 0 | 7 / 1 / 0 |
+| test_stickers.tcl | 6 / 2 / 0 | 7 / 1 / 0 |
 | test_strangers.tcl | 4 / 0 / 0 | 4 / 0 / 0 |
 | test_stream_caps.tcl | 0 / 0 / 2 (ejabberdOnly 2) | 2 / 0 / 0 |
 | test_subscription_one_action.tcl | 1 / 0 / 0 | 1 / 0 / 0 |
@@ -356,12 +356,11 @@ Skipped on every rig measured (60):
 
 Failed in this run:
 
-- Prosody `test_mucservice.tcl` mucservice-int-the-owner-sets-the-subject
+- Prosody `test_avatar.tcl` avatar-int-jpeg-with-its-png
 - Prosody `test_otr.tcl` otr-int-secret-chat-beside-omemo-history
 - Prosody `test_stickers.tcl` stickers-int-encrypted-sticker-goes-with-a-picture-fallback
+- Prosody `test_stickers.tcl` stickers-int-omemo-room-sticker-as-a-reply
 - ejabberd `test_connection.tcl` stream-error-no-replay-loop
-- ejabberd `test_file.tcl` file-int-omemo-slot-hides-the-name
-- ejabberd `test_groupcall.tcl` groupcall-int-leave
 - ejabberd `test_matrix_gateway.tcl` matrix-int-an-encrypted-dm-both-ways
 - ejabberd `test_matrix_gateway.tcl` matrix-int-a-redaction-retracts-with-history
 - ejabberd `test_matrix_gateway.tcl` matrix-int-a-file-from-bob-is-fetched-and-decrypted

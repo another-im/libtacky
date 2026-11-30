@@ -2,6 +2,24 @@
 
 ## Unreleased
 
+## 1.3.0-rc10 — 2026-11-30
+
+The 1.3 line's tenth release candidate: two fixes on rc9.
+
+Host-visible
+- `chatlist get` lists the real chats when the store holds rows under an
+  empty chat JID (a run this device cannot read, a hole a catch-up filed
+  with no chat); before, the whole `get` failed with "Invalid JID: "
+  (PR #70, desa).
+
+Build
+- tacky-media's datachannel backend: libdatachannel 0.24.6's C API
+  globals are destroyed in the right order
+  (`tacky-media/patches/libdatachannel-capi-exit-order.patch`, desa), so a
+  process that exits with a call still open no longer crashes in the
+  state callback that closing the call fires (seen with glibc 2.43 and
+  gcc 16). The webrtc backend is unchanged.
+
 ## 1.3.0-rc9 — 2026-11-30
 
 The 1.3 line's ninth release candidate. **Beta data from builds before
