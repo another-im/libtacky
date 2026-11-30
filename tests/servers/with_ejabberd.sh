@@ -274,11 +274,14 @@ if [ -n "$SERVER_IMAGE" ] && { [ -z "${EJABBERD_MOD_SCHEDULE-}" ] || [ -z "${EJA
   if "$CTR" run --rm --user 0:0 --entrypoint sh -v "$beam_dir":/out "$SERVER_IMAGE" -c \
       "cp $ebin/mod_schedule*.beam $ebin/mod_client_access.beam /out/ \
        && { cp $ebin/mod_guests.beam $ebin/ejabberd_auth_anonymous.beam /out/ 2>/dev/null || true; } \
+       && { cp $ebin/mod_megolm.beam /out/ 2>/dev/null || true; } \
        && chmod 644 /out/*.beam" >/dev/null 2>&1; then
     [ -n "${EJABBERD_MOD_SCHEDULE-}" ] || [ ! -f "$beam_dir/mod_schedule.beam" ] \
       || EJABBERD_MOD_SCHEDULE="$beam_dir"
     [ -n "${EJABBERD_MOD_CLIENT_ACCESS-}" ] || [ ! -f "$beam_dir/mod_client_access.beam" ] \
       || EJABBERD_MOD_CLIENT_ACCESS="$beam_dir/mod_client_access.beam"
+    [ -n "${EJABBERD_MOD_MEGOLM-}" ] || [ ! -f "$beam_dir/mod_megolm.beam" ] \
+      || EJABBERD_MOD_MEGOLM="$beam_dir/mod_megolm.beam"
     echo ">>> anotherim-server's modules from ${SERVER_IMAGE}"
   else
     echo "WARNING: could not copy the modules out of ${SERVER_IMAGE}; the release's modules alone" >&2
@@ -331,6 +334,23 @@ if [ -n "${EJABBERD_MOD_CLIENT_ACCESS-}" ]; then
   CLIENT_ACCESS_YAML="  mod_client_access: {}"
   export XMPP_CLIENT_ACCESS=1
   export LIBTACKY_RUN_ARGS="${LIBTACKY_RUN_ARGS:+$LIBTACKY_RUN_ARGS }-e XMPP_CLIENT_ACCESS=1"
+fi
+
+# megolm/0's claim service (libtacky docs/protocol/megolm-0.md §4.1):
+# EJABBERD_MOD_MEGOLM names anotherim-server's mod_megolm.beam (taken out of
+# EJABBERD_SERVER_IMAGE above when that image has it), mounted into the
+# image's ebin and turned on with its defaults; MEGOLM_CLAIM=1 then tells
+# the suites (test_megolm_keys.tcl's claimRig: the pool and the server's
+# claim; noClaimRig cases skip).
+MEGOLM_YAML=""
+MEGOLM_MOUNT=()
+if [ -n "${EJABBERD_MOD_MEGOLM-}" ]; then
+  [ -f "$EJABBERD_MOD_MEGOLM" ] || {
+    echo "with_ejabberd.sh: EJABBERD_MOD_MEGOLM: no file $EJABBERD_MOD_MEGOLM" >&2; exit 1; }
+  MEGOLM_MOUNT=(-v "$(cd "$(dirname "$EJABBERD_MOD_MEGOLM")" && pwd)/$(basename "$EJABBERD_MOD_MEGOLM")":/opt/ejabberd-26.09/lib/ejabberd-26.9.0/ebin/mod_megolm.beam:ro)
+  MEGOLM_YAML="  mod_megolm: {}"
+  export MEGOLM_CLAIM=1
+  echo ">>> mod_megolm (megolm/0 claim service)"
 fi
 
 # Scheduled messages (https://ns.another.im/schedule/0, tests/integration/
@@ -534,6 +554,7 @@ modules:
 ${PRIVILEGE_YAML}
 ${SCHEDULE_YAML}
 ${CLIENT_ACCESS_YAML}
+${MEGOLM_YAML}
 ${GUESTS_YAML}
   mod_adhoc: {}
   mod_admin_extra: {}
@@ -701,6 +722,7 @@ lib_pull_image "$IMAGE"
   -v "${CAPTCHA_DIR}":/opt/ejabberd/captcha \
   ${SCHEDULE_MOUNT[@]+"${SCHEDULE_MOUNT[@]}"} \
   ${CLIENT_ACCESS_MOUNT[@]+"${CLIENT_ACCESS_MOUNT[@]}"} \
+  ${MEGOLM_MOUNT[@]+"${MEGOLM_MOUNT[@]}"} \
   ${GUESTS_MOUNT[@]+"${GUESTS_MOUNT[@]}"} \
   ${S2S_PEER_MOUNT[@]+"${S2S_PEER_MOUNT[@]}"} \
   "${IMAGE}" >/dev/null

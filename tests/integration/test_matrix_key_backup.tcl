@@ -9,7 +9,10 @@
 # session up through the server; a second installation, a new device with
 # a store of its own and no secrets, opens a message under that session
 # only once the user types the recovery key. A gateway without the feature
-# is no backup and changes nothing else.
+# is no backup and changes nothing else. A new installation whose account's
+# only cross-signed device is gone says cross-signing is unavailable after
+# a wait, makes nothing unasked, and after the user's reset and
+# backup_enable has a new identity and a new backup.
 # protocols: olm
 package require tcltest
 namespace import ::tcltest::*
@@ -19,6 +22,7 @@ package require tacky::xmpp::client
 package require tacky::xmpp::component
 package require tacky::olm
 package require tacky::xmpp::matrix
+package require tacky::testhelpers::megolm
 
 namespace eval ::test::mxb_int {
 
@@ -47,6 +51,7 @@ namespace eval ::test::mxb_int {
 
     # The gateway's tables (G), its /room_keys store (B) and bob's device.
     proc reset {} {
+        variable Installs 0
         variable G
         variable B
         variable Bob
@@ -341,6 +346,15 @@ namespace eval ::test::mxb_int {
         variable HOST
         variable ROMEO
         componentUp
+        # A first installation of romeo's in this suite starts from an
+        # account with no Matrix identity: an earlier suite's device left
+        # its cross-signing keys in romeo's megolm/0 node and their seeds
+        # sealed to itself, which a new device can neither use nor replace
+        # by itself (cross-signing unavailable until a reset), and with no
+        # cross-signing no backup is made. The second installation keeps
+        # what the first made.
+        variable Installs
+        if {[incr Installs] == 1} { ::mg::purge $ROMEO }
         server_tacky
         tacky setting set -key matrix_e2e_enabled -value 1
         tacky account add -acc $ROMEO -password romeopass -domain $HOST -username romeo
@@ -358,6 +372,10 @@ namespace eval ::test::mxb_int {
         }
         $acc matrix Disco [gw]
         if {[until { $acc matrix IsMatrix [bobJid] } 1] ne 1} { error "the gateway is not seen as Matrix" }
+        # The account's gateway chosen: not before the services walk is
+        # over (matrix ChooseGateway), which can be after bob's first
+        # message is in; backup_restore before it is NOT_READY.
+        if {[until { expr {[$acc matrix OwnGateway] ne ""} } 1] ne 1} { error "the device never chose its gateway" }
         if {[until { expr {[dict get [$acc matrix own_keys] device_id] ne ""} } 1] ne 1} {
             error "the device never had its keys"
         }
@@ -454,6 +472,61 @@ namespace eval ::test::mxb_int {
                 [until { dict get [$acc matrix backup_status] state } unavailable] \
                 [dict get [$acc matrix backup_status] enabled]
         } -result {{no backup} unavailable 1}
+
+    # The account's first installation cross-signs and makes the backup,
+    # then is gone for good (its store dropped, never online again). A
+    # fresh installation finds the account's cross-signing keys in its
+    # node and no seeds anywhere it can open: after the wait
+    # (XSIGN_WAIT_MS) it says `unavailable` and makes nothing unasked.
+    # The user's reset_cross_signing makes a new identity but leaves the
+    # account's backup alone (its recovery key may still be in the user's
+    # hands): only backup_enable replaces it. Only the first installation
+    # starts from a purged account (install); the second needs what the
+    # first left.
+    test matrix-int-backup-cross-signing-lost-and-reset \
+        {the account's only cross-signed device is gone: a new installation says cross-signing is unavailable after the wait and makes no keys and no backup on its own; reset_cross_signing makes a new master key and leaves the old backup; backup_enable then makes a new one} \
+        {*}$common \
+        -body {
+            variable B
+            set acc [::test::mxb_int::install]
+            set ready1 [until { dict get [$acc matrix backup_status] state } ready]
+            set master1 [dict get [$acc matrix own_keys] master_key]
+            set seq1 [dict get $B seq]
+            set cur1 [dict get $B cur]
+            uninstall
+            set acc [::test::mxb_int::install]
+            set t0 [clock milliseconds]
+            set word [until { dict get [$acc matrix own_keys] cross_signing } unavailable]
+            set waited [expr {[clock milliseconds] - $t0}]
+            set own [$acc matrix own_keys]
+            set before [list [dict get $own cross_signing_ready] [dict get $own master_key] \
+                [expr {[dict get $B seq] == $seq1}] [dict get [$acc matrix backup_status] state]]
+            puts "xsign-lost: unavailable after ${waited} ms (XSIGN_WAIT_MS $::tacky::xmpp::client::matrix::XSIGN_WAIT_MS), backup [$acc matrix backup_status]"
+            $acc matrix reset_cross_signing
+            set word2 [until { dict get [$acc matrix own_keys] cross_signing } ready]
+            set master2 [dict get [$acc matrix own_keys] master_key]
+            # No backup made unasked after the reset: still installation
+            # 1's version, its key not held, for a few seconds.
+            set kept 1
+            set end [expr {[clock milliseconds] + 5000}]
+            while {[clock milliseconds] < $end} {
+                set st [$acc matrix backup_status]
+                if {[dict get $B seq] != $seq1 || [dict get $B cur] ne $cur1
+                        || [dict get $st state] ne "waiting" || [dict get $st key_held] != 0} { set kept 0 }
+                set tid [after 100 [list set [namespace current]::tick 0]]
+                vwait [namespace current]::tick
+                after cancel $tid
+            }
+            puts "xsign-lost: after the reset backup [$acc matrix backup_status]"
+            $acc matrix backup_enable
+            set made [until { expr {[dict get [$acc matrix backup_status] state] eq "ready" && [dict get $B seq] > $seq1} } 1]
+            set st [$acc matrix backup_status]
+            puts "xsign-lost: after backup_enable $st, versions seq [dict get $B seq] cur [dict get $B cur] (first $cur1)"
+            list $ready1 [expr {$master1 ne ""}] $word $before $word2 \
+                [expr {$master2 ne "" && $master2 ne $master1}] \
+                [dict get [$acc matrix own_keys] cross_signing_ready] $kept $made \
+                [expr {[dict get $B cur] ne $cur1}] [dict get $st key_held]
+        } -result {ready 1 unavailable {0 {} 1 waiting} ready 1 1 1 1 1 1}
 
     cleanupTests
 }

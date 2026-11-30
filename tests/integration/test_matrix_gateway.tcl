@@ -733,6 +733,9 @@ namespace eval ::test::mx_int {
             set c [bobRead m.room.message]
             set out [list [M jval $c msgtype] [M jval $c body] [M jhas $c m.relates_to] \
                 [llength [lmap r [rows $acc [bobJid]] { if {[dict get $r forward] eq ""} continue; set r }]]]
+            # Bob echoes the forwarded words too: that row in first, or it
+            # lands after the file's and is taken for it.
+            until { llength [lmap r [rows $acc [bobJid]] { if {[dict get $r body] ne "echo: echo: o happy dagger"} continue; set r }] } 1
             bobSendsFile dagger.txt [string repeat "thy drugs are quick " 40] text/plain
             set n [llength [rows $acc [bobJid]]]
             until { llength [rows $acc [bobJid]] } [expr {$n + 1}]
