@@ -1113,6 +1113,20 @@ test groupcall-hosted-join-not-member {a hosted call we are not let into ends th
     } -result [list [list <Left> -jid call@muc.example.com \
         -reason "you are not on this call's guest list"] {}]
 
+test groupcall-hosted-join-refused-feature-not-implemented {a call room whose service refuses the MUC join (feature-not-implemented, as a MUX voice channel's): the join ends with <Left> and <StartFailed>, saying why} \
+    {*}$groupcall_env -body {
+        c.groupcall join -jid call@muc.example.com -chat bob@example.com
+        c.conn feed [j presence -type error -from [gc_last_join] {
+            j error -type cancel { j feature-not-implemented -ns urn:ietf:params:xml:ns:xmpp-stanzas }
+        }]
+        update
+        list [lsearch -all -inline [gc_events] {<Left>*}] [lsearch -all -inline [gc_events] {<StartFailed>*}] \
+            [c.groupcall list]
+    } -result [list [list [list <Left> -jid call@muc.example.com \
+        -reason "cannot enter the call: feature-not-implemented" -chat bob@example.com]] \
+        [list [list <StartFailed> -chat bob@example.com \
+        -reason "cannot enter the call: feature-not-implemented"]] {}]
+
 test groupcall-hosted-join-ended {a call whose room is gone: the fresh room is left, the call has ended} \
     {*}$groupcall_env -body {
         c.groupcall join -jid call@muc.example.com

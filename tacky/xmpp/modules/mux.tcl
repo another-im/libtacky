@@ -154,6 +154,9 @@ if 0 {
             its XEP-0045 face (NoMucFace is 0 for it)
         $client mux MegolmRotation $jid     -> {ms MS msgs N}, its room key's
             rotation periods (the item's <megolm/>), "" for another chat
+        $client mux Unlisted $jid           -> 1 for a channel JID not known
+            yet of a room whose channels, asked at our native join, are
+            still to be answered (muxvoice Handles)
         $client mux KeepChannel $jid $ch    -> a channel's {room R kind K}
             kept (muxvoice, from a voice channel's disco#info)
         $client mux JoinByLink ROOM TOKEN NICK COMMAND ONERROR
@@ -527,6 +530,9 @@ tacky::type tacky_mux {
     variable Seq 0
     # Rooms joined natively this session: room -> {nick N occupant_id ID}.
     variable Joined {}
+    # Rooms whose channel list, asked at our native join (ListJoined), is
+    # not answered yet: room -> the join's number.
+    variable Listing {}
     # An anonymous account's native joins this process (since
     # 1.3.0-rc1): room -> the token it joined with ("" for none), kept in
     # memory only, so that a guest the server gave a new JID after a lost
@@ -638,6 +644,21 @@ tacky::type tacky_mux {
     }
 
     proc BoolWord {v} { expr {[string is true -strict $v] ? 1 : 0} }
+
+    # A voice channel's options given in O (-voice_max, _video, _screen,
+    # _stage, _e2ee; since 1.3.0, mux-voice-0 §3.1) as #channelconfig
+    # fields; those left empty are not sent.
+    proc VoiceFields {o} {
+        set out {}
+        foreach {opt var bool} {-voice_max voice-max 0 -voice_video voice-video 1 -voice_screen voice-screen 1
+                -voice_stage voice-stage 1 -voice_e2ee voice-e2ee 0} {
+            set v [dict get $o $opt]
+            if {$v eq ""} continue
+            if {$bool} { set v [BoolWord $v] }
+            lappend out $var [list $v]
+        }
+        return $out
+    }
 
     # -- discovery -----------------------------------------------------------
 
@@ -1162,7 +1183,8 @@ tacky::type tacky_mux {
 
     method create_channel {args} {
         set o [$self Opts create_channel {-name "" -kind "" -privacy "" -hats {}
-            -category "" -position "" -requires {}} $args]
+            -category "" -position "" -requires {} -voice_max "" -voice_video "" -voice_screen ""
+            -voice_stage "" -voice_e2ee ""} $args]
         set room [Bare create_channel room [dict get $o -room]]
         set slug [string trim [dict get $o -slug]]
         if {$slug eq ""} { error "mux create_channel: -slug is empty" }
@@ -1171,6 +1193,7 @@ tacky::type tacky_mux {
             if {[dict get $o $opt] ne ""} { lappend values $var [list [dict get $o $opt]] }
         }
         if {[llength [dict get $o -hats]]} { lappend values hats [dict get $o -hats] }
+        lappend values {*}[VoiceFields $o]
         # What a client needs to join it (since 1.3.0-rc1, mux-0 7.1):
         # feature vars.
         OffRequirements create_channel [dict get $o -requires]
@@ -1219,7 +1242,8 @@ tacky::type tacky_mux {
 
     method update_channel {args} {
         set o [$self Opts update_channel {-name "" -position "" -category "" -privacy ""
-            -hats {} -slug ""} $args]
+            -hats {} -slug "" -voice_max "" -voice_video "" -voice_screen ""
+            -voice_stage "" -voice_e2ee ""} $args]
         set jid [Bare update_channel jid [dict get $o -jid]]
         set values {}
         foreach {opt var} {-name channel-name -position position -category category
@@ -1238,6 +1262,7 @@ tacky::type tacky_mux {
             OffRequirements update_channel $req
             lappend values requires [expr {[llength $req] ? $req : [list ""]}]
         }
+        lappend values {*}[VoiceFields $o]
         if {![llength $values]} { error "mux update_channel: nothing to change" }
         set form [Submit ${NS}#channelconfig $values]
         $self Ask set $jid [j update -ns $NS { j #as-is $form }] \
@@ -1309,6 +1334,7 @@ tacky::type tacky_mux {
     method Forget {room} {
         catch {$client pubsub ForgetKind $room $NS_SPACES mux}
         dict unset Joined $room
+        dict unset Listing $room
         dict unset GuestJoins $room
         dict unset RoomForms $room
     }
@@ -1407,9 +1433,52 @@ tacky::type tacky_mux {
         # member is subscribed to the space node implicitly (§7).
         catch {$client pubsub Remember $room $NS_SPACES mux}
         $client emit mux <Joined> -acc [$client bare] -room $room -nick $nick -occupant_id $oid
+        $self ListJoined $room
         $self TellPermissions $room $room $perms 1
         $self Reply $command [dict create room $room nick $nick occupant_id $oid \
             permissions $perms subscriptions $subs archives $archives]
+    }
+
+    # The room's channels read at our native join, whoever asks for them
+    # later: a member's client knows every channel of its room from the
+    # join on (ChannelOf) -- a voice channel as one, so groupcall's verbs
+    # on it go to muxvoice and not to a Muji call the channel refuses
+    # (a voice channel is joined by no MUC join, and no disco#info of it
+    # is read before its first call), and a text channel as an OMEMO
+    # channel before its first join (IsOmemoChannel). Until 1.3.0-rc7 the
+    # Megolm channels' listing did this at every join; 1.3.0-rc8 dropped
+    # it with them, and a member who had not listed the room's channels
+    # could not join its voice channels.
+    method ListJoined {room} {
+        set n [incr Seq]
+        dict set Listing $room $n
+        if {[catch {
+            $client iq request -type get -to $room -payload [j pubsub -ns $NS_PUBSUB { j items -node $NS_SPACES }] \
+                -command [mymethod OnJoinListed $room $n]
+        } err]} {
+            dict unset Listing $room
+            jlog inform "mux: $room: its channels were not asked at the join: $err"
+        }
+    }
+
+    method OnJoinListed {room n stanza} {
+        if {[dict getdef $Listing $room ""] eq $n} { dict unset Listing $room }
+        if {![dict exists $Joined $room]} return
+        if {[xsearch $stanza -get @type] ne "result"} {
+            jlog inform "mux: $room: its channels were not read at the join: [stanza_error_text $stanza]"
+            return
+        }
+        foreach c [::tacky::mux::channel_items $stanza $room] { $self LearnItem $room $c }
+    }
+
+    # 1 when JID is a channel's (room.channel@service, mux-0 §2) we do not
+    # know yet, of a room joined natively whose channels (ListJoined) are
+    # still to be answered: what it is, only its own disco#info says now.
+    method Unlisted {jid} {
+        if {![dict size $Listing] || [catch {jid norm $jid} jid]} { return 0 }
+        if {![regexp {^([^.@/]+)\.[^.@/]+@([^@/]+)$} $jid -> rlocal domain]} { return 0 }
+        if {![dict exists $Listing $rlocal@$domain]} { return 0 }
+        expr {[$self ChannelOf $jid] eq ""}
     }
 
     method leave {args} {

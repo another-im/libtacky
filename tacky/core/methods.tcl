@@ -919,11 +919,13 @@ namespace eval ::tacky::core::wire {
         gateway/register {form dict values dict}
         geoloc/publish {accuracy double lat double lon double timestamp int}
         geoloc/set_allowed {jids list}
-        groupcall/join {allow_downgrade bool video bool}
+        groupcall/decline {allow_clear bool}
+        groupcall/invite {allow_clear bool}
+        groupcall/join {allow_clear bool allow_downgrade bool video bool}
         groupcall/set_mute {enabled bool}
         groupcall/set_screen_share {audio bool enabled bool}
         groupcall/set_video {on bool}
-        groupcall/start {video bool}
+        groupcall/start {allow_clear bool video bool}
         groupcall/watch_stream {enabled bool}
         history/allow {device int}
         history/deny {device int}
@@ -973,7 +975,7 @@ namespace eval ::tacky::core::wire {
         muc/set_registration {form dict}
         mucsub/subscribe {events list}
         mux/create {guests bool public bool rules_accepted bool}
-        mux/create_channel {hats list position int requires list}
+        mux/create_channel {hats list position int requires list voice_max int voice_screen bool voice_stage bool voice_video bool}
         mux/create_hat {hoist bool hue double mentionable bool permissions list position int}
         mux/invite {expire int hats list uses int}
         mux/join {subscriptions dict}
@@ -981,7 +983,7 @@ namespace eval ::tacky::core::wire {
         mux/set_default_subscriptions {rules list_dict}
         mux/set_overwrites {overwrites list_dict}
         mux/summary {since dict}
-        mux/update_channel {hats list position int requires list}
+        mux/update_channel {hats list position int requires list voice_max int voice_screen bool voice_stage bool voice_video bool}
         mux/update_room {guests bool public bool}
         muxvoice/moderate {until int value bool}
         muxvoice/set_deafen {enabled bool}

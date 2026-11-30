@@ -684,9 +684,17 @@ test megolm-a-file-from-a-browser-worker \
             lrange $e 2 end
         }] GET]
         lappend out [llength $gets] [string match *.part [dict get [lindex $gets 0] -path]]
+        # The key never crosses to the host: no <Transfer> (the PUT's or the
+        # GET's) carries a fragment or any 160-hex run (iv, key and hash).
+        set all [lmap e $::_emitted {
+            if {[lindex $e 0] ne "file" || [lindex $e 1] ne "<Transfer>"} continue
+            lrange $e 2 end
+        }]
+        lappend out [llength [lmap e $all { if {[string first # [dict get $e -url]] >= 0} { set e } else continue }]] \
+            [regexp -nocase {[0-9a-f]{160}} [join $all]] [expr {[string first [lindex [split [dict get $datt url] #] 1] [join $all]] < 0}]
         lappend out [::mgx::fetchBytes d https://upload.capulet.lit/get/plain.txt] \
             [c message HostUploads]
-    } -result {{} 1 1 1 1 1 1 1 1 {failed: download: no transfer backend} 0}
+    } -result {{} 1 1 1 1 1 1 1 1 0 0 1 {failed: download: no transfer backend} 0}
 
 # ---- migration from matrix-e2e/0 (megolm-0 §11) -------------------------------------------
 

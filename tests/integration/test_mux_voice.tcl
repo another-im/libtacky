@@ -1,0 +1,777 @@
+# MUX voice channels through the client's own route against a real
+# livekit-server: the MUX image on the rig's component port runs the SFU
+# itself (tests/servers/with_mux.sh, MUX_VOICE=builtin, the default), and
+# the webrtc backend's test tone is every microphone
+# (TACKY_MEDIA_WEBRTC_TONE_AUDIO=440, which with_mux.sh sets), so the cases
+# check sound, not only signalling. Three rig accounts: vox1 owns a room
+# with two voice channels (lounge, den), vox2 and vox3 are its members;
+# the channels are pairwise (mux-voice-0 §9.1): each one's frame key
+# relayed sealed per participant, bound to the sender's OMEMO identity
+# (mux-voice-omemo-0) since the channels show members' JIDs.
+#
+#   build      the client has the livekit route and a media backend
+#   room       a room with two voice channels, pairwise, nobody in them
+#   pin        a stored `mls` pin of a 1.3 beta reads as pairwise, so the
+#              join of a pairwise channel is no downgrade
+#   three      three join; each sees three; LiveKit lists three
+#   keys       every one's keys ready, one seven-emoji code for all
+#   omemo      each key's OMEMO binding verifies (the other two's rows ok)
+#   sound      everyone decodes the other two's encrypted tone
+#   listen     vox1's "mute for me" of vox2: vox2's audio stops for vox1
+#              alone, nobody is told; back on, it comes back
+#   deafen     vox3 deafened: told in its item (and muted), it receives
+#              no audio; undeafened, it hears again, unmuted as before
+#   hand       vox2's raised hand is in its item at the other two
+#   camera     vox1's camera is a CAMERA track at LiveKit and <camera/>
+#   mute       vox1 server-mutes vox2: enforced at LiveKit, unmute refused
+#   move       vox1 moves vox3 to den: vox3 follows, LiveKit's den room has it
+#   ban        vox1 bans vox2: out of the call and LiveKit, a rejoin refused;
+#              lifted, vox2 joins again
+#   rejoin     the SFU asks vox1 for a full rejoin: a new token from a new
+#              <join/>, and the sound comes back
+#   resume     vox1's signal socket cut: resumed, the sound kept
+#   leave      vox2 leaves: retracted, gone from LiveKit
+#   delete     deleting the channel deletes LiveKit's room and ends the call
+#
+# Needs MUX_E2E=1 and MUX_LIVEKIT_API/_KEY/_SECRET (with_mux.sh); skipped
+# otherwise. The installation's matrix_rtc_private_focus is 1 here, so the
+# client dials the rig's ws://127.0.0.1 SFU.
+package require tcltest
+namespace import ::tcltest::*
+package require tacky::testhelpers::integration
+package require tacky::driver
+package require tacky::xmpp::client
+package require tacky::http
+
+namespace eval ::test::muxvoice_int {
+    variable D [expr {[info exists ::env(XMPP_COMPONENT_DOMAIN)] ? $::env(XMPP_COMPONENT_DOMAIN) : "mux.example.local"}]
+    variable TIMEOUT 20000
+    variable A vox1@example.local
+    variable B vox2@example.local
+    variable C vox3@example.local
+    variable ROOM vxr@$D
+    variable VC vxr.lounge@$D
+    variable VC2 vxr.den@$D
+    variable TALK vxr.talk@$D
+    variable VCP vxr.pin@$D
+    variable STAGE vxr.stage@$D
+    variable NODE https://ns.another.im/mux/voice/0#participants
+    variable LK_API [expr {[info exists ::env(MUX_LIVEKIT_API)] ? $::env(MUX_LIVEKIT_API) : ""}]
+    variable LK_KEY [expr {[info exists ::env(MUX_LIVEKIT_KEY)] ? $::env(MUX_LIVEKIT_KEY) : ""}]
+    variable LK_SECRET [expr {[info exists ::env(MUX_LIVEKIT_SECRET)] ? $::env(MUX_LIVEKIT_SECRET) : ""}]
+    variable Seq 0
+    variable Up 0
+    variable Tap {}
+    variable Taps
+    array set Taps {}
+    variable Events
+    array set Events {}
+    variable Listen {}
+    # occupant ids by account, LiveKit's room names by channel
+    variable Oid
+    array set Oid {}
+    variable LkRoom
+    array set LkRoom {}
+
+    testConstraint muxVoiceRig [expr {[info exists ::env(MUX_E2E)] && $::env(MUX_E2E) eq "1" && $LK_API ne ""}]
+    testConstraint livekitClient [expr {![catch {package require tacky::livekit}]}]
+    testConstraint toneAudio [expr {[info exists ::env(TACKY_MEDIA_WEBRTC_TONE_AUDIO)]
+        && $::env(TACKY_MEDIA_WEBRTC_TONE_AUDIO) > 0}]
+
+    proc settle {ms} {
+        set v [namespace current]::_settle[incr [namespace current]::Seq]
+        set $v 0
+        after $ms [list set $v 1]
+        vwait $v
+    }
+    proc attr {node name} {
+        if {[dict exists $node attrs $name]} { return [dict get $node attrs $name] }
+        return ""
+    }
+    proc kids {node tag} {
+        if {$node eq "" || ![dict exists $node children]} { return {} }
+        lmap c [dict get $node children] { expr {[dict get $c tag] eq $tag ? $c : [continue]} }
+    }
+    proc kid {node tag} { lindex [kids $node $tag] 0 }
+    proc c {acc} { tacky client $acc }
+
+    # `MODULE ARGS` (an asynchronous verb) as ACC: its answer, or "ERROR: words".
+    proc call {acc module args} {
+        variable TIMEOUT
+        set v [namespace current]::_c[incr [namespace current]::Seq]
+        set $v ""
+        [c $acc] $module {*}$args \
+            -command [list apply {{v r} { set $v [list ok $r] }} $v] \
+            -onerror [list apply {{v e} { set $v [list error $e] }} $v]
+        wait_var $v $TIMEOUT
+        lassign [set $v] how r
+        if {$how eq "error"} { return "ERROR: $r" }
+        return $r
+    }
+    proc callOk {acc module args} {
+        set r [call $acc $module {*}$args]
+        if {[string match "ERROR: *" $r]} { error "$module [lindex $args 0]: $r" }
+        return $r
+    }
+
+    proc tapOn {acc} {
+        variable Taps
+        set Taps($acc) {}
+        set t [tacky debugtap on -acc $acc]
+        set l [tacky listen debugtap <Stanza> [list apply {{acc ev} {
+            if {[dict get $ev -dir] ne "in"} return
+            lappend ::test::muxvoice_int::Taps($acc) [dict get $ev -stanza]
+        }} $acc]]
+        lappend ::test::muxvoice_int::Tap [list $t $l]
+    }
+    # The occupancy events ACC's session read from channel CH:
+    # {item ID PARTICIPANT} and {retract ID}.
+    proc occupancy {acc ch} {
+        variable Taps
+        variable NODE
+        set out {}
+        foreach s $Taps($acc) {
+            if {[dict get $s tag] ne "message"} continue
+            if {[jid bare [attr $s from]] ne $ch} continue
+            set items [kid [kid $s event] items]
+            if {$items eq "" || [attr $items node] ne $NODE} continue
+            foreach i [kids $items item] { lappend out [list item [attr $i id] [kid $i participant]] }
+            foreach r [kids $items retract] { lappend out [list retract [attr $r id]] }
+        }
+        return $out
+    }
+    # The last item of ID in CH that ACC read for which {*}MATCH PARTICIPANT holds, waited for.
+    proc waitItem {acc ch id {match {apply {{p} { return 1 }}}} {ms 15000}} {
+        set end [expr {[clock milliseconds] + $ms}]
+        while 1 {
+            set hit ""
+            foreach e [occupancy $acc $ch] {
+                if {[lindex $e 0] eq "item" && [lindex $e 1] eq $id && [{*}$match [lindex $e 2]]} { set hit $e }
+            }
+            if {$hit ne "" || [clock milliseconds] > $end} { return $hit }
+            settle 100
+        }
+    }
+    # Whether the last occupancy event of ID in CH at ACC is a retraction, waited for.
+    proc waitRetract {acc ch id {ms 15000}} {
+        set end [expr {[clock milliseconds] + $ms}]
+        while 1 {
+            set last ""
+            foreach e [occupancy $acc $ch] { if {[lindex $e 1] eq $id} { set last [lindex $e 0] } }
+            if {$last eq "retract" || [clock milliseconds] > $end} { return [expr {$last eq "retract"}] }
+            settle 100
+        }
+    }
+
+    proc onEvent {acc ev argsL} {
+        variable Events
+        lappend Events($acc) [list $ev $argsL]
+    }
+    proc mark {acc} {
+        variable Events
+        llength $Events($acc)
+    }
+    # The last EV event ACC heard about channel CH after FROM that {*}MATCH ARGS accepts, waited for.
+    proc waitEvent {acc ch ev {match {apply {{a} { return 1 }}}} {ms 20000} {from 0}} {
+        variable Events
+        set end [expr {[clock milliseconds] + $ms}]
+        while 1 {
+            set hit ""
+            foreach e [lrange $Events($acc) $from end] {
+                lassign $e name a
+                if {$name ne $ev} continue
+                if {[dict getdef $a -jid ""] ne $ch && [dict getdef $a -chat ""] ne $ch} continue
+                if {[{*}$match $a]} { set hit $a }
+            }
+            if {$hit ne "" || [clock milliseconds] > $end} { return $hit }
+            settle 100
+        }
+    }
+    # ACC's groupcall get of CH, dashed, waited for until {*}MATCH holds; "" at the deadline.
+    proc waitGet {acc ch match {ms 20000}} {
+        set end [expr {[clock milliseconds] + $ms}]
+        while 1 {
+            set out ""
+            if {![catch {lindex [tacky groupcall get -acc $acc -jid $ch] 0} st] && $st ne ""} {
+                set d {}
+                dict for {k v} $st { dict set d -$k $v }
+                if {[{*}$match $d]} { set out $d }
+            }
+            if {$out ne "" || [clock milliseconds] > $end} { return $out }
+            settle 200
+        }
+    }
+    proc anyGet {acc ch} { waitGet $acc $ch {apply {{a} { return 1 }}} 2000 }
+    # Everyone in the call: the participant rows and our own -voice.
+    proc callIds {st} {
+        set ids [lmap p [dict getdef $st -participants {}] { dict getdef $p occupant_id "" }]
+        if {[dict getdef $st -phase ""] eq "live"} { lappend ids [dict getdef [dict getdef $st -voice {}] occupant_id ""] }
+        lsort $ids
+    }
+    proc row {st oid} {
+        foreach p [dict getdef $st -participants {}] {
+            if {[dict getdef $p occupant_id ""] eq $oid} { return $p }
+        }
+        return ""
+    }
+    proc nIn {n} { list apply {{n a} { expr {[llength [::test::muxvoice_int::callIds $a]] == $n} }} $n }
+    proc live {} { return {apply {{a} { expr {[dict getdef $a -phase ""] eq "live"} }}} }
+
+    proc account {acc} {
+        set u [jid username $acc]
+        tacky account add -acc $acc -password ${u}pass -domain $::test::server::HOST -username $u
+        tacky account enable -acc $acc
+    }
+    proc up {} {
+        variable Up
+        variable A
+        variable B
+        variable C
+        variable TIMEOUT
+        variable Events
+        variable Listen
+        if {$Up} return
+        set Up 1
+        if {[info exists ::env(MUX_VOICE_DEBUG)]} { jlog configure -defaultlevel debug }
+        server_tacky
+        tacky setting set -key matrix_rtc_private_focus -value 1
+        foreach a [list $A $B $C] {
+            account $a
+            set Events($a) {}
+        }
+        wait_events [lmap a [list $A $B $C] { list message <CatchupDone> -acc $a -jid "" }] $TIMEOUT
+        foreach a [list $A $B $C] {
+            tapOn $a
+            foreach ev {<State> <Joined> <Left> <Warning> <Started> <StartFailed>} {
+                lappend Listen [tacky listen groupcall $ev -acc $a \
+                    [list apply {{acc ev a} { ::test::muxvoice_int::onEvent $acc $ev $a }} $a $ev]]
+            }
+            lappend Listen [tacky listen muxvoice <Moved> -acc $a \
+                [list apply {{acc a} { ::test::muxvoice_int::onEvent $acc <Moved> $a }} $a]]
+        }
+    }
+
+    # -- LiveKit from the test's side ---------------------------------------------
+
+    proc b64url {b} { string map {+ - / _ = ""} [binary encode base64 $b] }
+    proc adminJwt {video} {
+        variable LK_KEY
+        variable LK_SECRET
+        set J tacky::core::json
+        set now [clock seconds]
+        set h [b64url {{"alg":"HS256","typ":"JWT"}}]
+        set p [b64url [encoding convertto utf-8 [${J}::object iss [${J}::string $LK_KEY] sub [${J}::string e2e] \
+            nbf [expr {$now - 10}] exp [expr {$now + 60}] video $video]]]
+        return $h.$p.[b64url [::tacky::crypto::hmac sha-256 [encoding convertto utf-8 $LK_SECRET] $h.$p]]
+    }
+    proc lk {method body video} {
+        variable LK_API
+        variable TIMEOUT
+        set v [namespace current]::_lk[incr [namespace current]::Seq]
+        set $v ""
+        tacky::http::post $LK_API/twirp/livekit.RoomService/$method -body $body -type application/json \
+            -headers [list Authorization "Bearer [adminJwt $video]"] \
+            -command [list apply {{v d} { set $v $d }} $v]
+        wait_var $v $TIMEOUT
+        set d [set $v]
+        if {[dict get $d status] != 200} { error "$method: [dict get $d status] [dict get $d error] [dict get $d body]" }
+        tacky::core::json::parse [dict get $d body]
+    }
+    proc participants {room} {
+        set J tacky::core::json
+        if {$room eq ""} { return {} }
+        dict getdef [lk ListParticipants [${J}::object room [${J}::string $room]] \
+            [${J}::object roomAdmin true room [${J}::string $room]]] participants {}
+    }
+    proc rooms {} {
+        lmap r [dict getdef [lk ListRooms {{}} {{"roomList":true}}] rooms {}] { dict get $r name }
+    }
+    proc lkIds {room {match {apply {{ids} { return 1 }}}} {ms 15000}} {
+        set end [expr {[clock milliseconds] + $ms}]
+        while 1 {
+            set ids [lsort [lmap p [participants $room] { dict get $p identity }]]
+            if {[{*}$match $ids] || [clock milliseconds] > $end} { return $ids }
+            settle 200
+        }
+    }
+    proc lkParticipant {room oid} {
+        foreach p [participants $room] { if {[dict get $p identity] eq $oid} { return $p } }
+        return ""
+    }
+
+    # -- what a subscriber decodes ------------------------------------------------
+
+    # ACC's subscriber pc in CH: {packets level} of the audio it receives.
+    proc heard {acc ch} {
+        set pc [[c $acc] muxvoice Pc $ch sub]
+        if {$pc eq "" || [catch {::tacky::media::rtc::stats $::tacky::media::native::B $pc} st]} { return {-1 -1} }
+        list [dict getdef $st rtpPacketsReceived -1] [dict getdef $st audioLevelReceived -1]
+    }
+    # Over 2 s, per account of ACCS in CH: {packets loudest-level}.
+    proc hearing {ch accs} {
+        set p0 {}
+        set lv {}
+        foreach a $accs {
+            lassign [heard $a $ch] p l
+            dict set p0 $a $p
+            dict set lv $a $l
+        }
+        for {set i 0} {$i < 10} {incr i} {
+            settle 200
+            foreach a $accs {
+                lassign [heard $a $ch] p l
+                if {$l > [dict get $lv $a]} { dict set lv $a $l }
+                dict set last $a $p
+            }
+        }
+        set out {}
+        foreach a $accs { dict set out $a [list [expr {[dict get $last $a] - [dict get $p0 $a]}] [dict get $lv $a]] }
+        return $out
+    }
+    proc hears {h acc {min 40}} {
+        lassign [dict get $h $acc] p l
+        expr {$p > $min && $l > 0.01}
+    }
+    # ACC's frame E2EE status of each participant in CH (identity -> state).
+    proc frames {acc ch} {
+        if {[catch {::tacky::media::e2ee::status [[c $acc] muxvoice E2eeId $ch]} s]} { return {} }
+        return $s
+    }
+
+    set common {
+        -constraints {withServer muxVoiceRig livekitClient realMedia}
+        -setup { ::test::muxvoice_int::up }
+    }
+
+    test mux-voice-build \
+        {the client has the livekit route (its library lists the protocol) and a media backend that carries calls} \
+        {*}$common -body {
+            set lib [tacky library version]
+            puts "    library protocols [dict getdef $lib protocols {}]; media backend [server_media_backend]"
+            list [expr {"livekit" in [dict getdef $lib protocols {}]}] [expr {[::tacky::media backend] ne ""}]
+        } -result {1 1}
+
+    test mux-voice-room \
+        {vox1 makes a room with two voice channels; vox2 and vox3 join it; muxvoice channel reads livekit, pairwise, nobody in it for both} \
+        {*}$common -body {
+            variable A
+            variable B
+            variable C
+            variable D
+            variable ROOM
+            variable VC
+            variable VC2
+            callOk $A mux create -service $D -slug vxr -name {Voice rig} -public 1 -join_model open
+            callOk $A mux create_channel -room $ROOM -slug lounge -name Lounge -kind voice
+            callOk $A mux create_channel -room $ROOM -slug den -name Den -kind voice
+            callOk $A mux create_channel -room $ROOM -slug talk -name Talk
+            callOk $A mux create_channel -room $ROOM -slug pin -name Pin -kind voice
+            callOk $A mux create_channel -room $ROOM -slug stage -name Stage -kind voice -voice_stage 1
+            callOk $B mux join -room $ROOM -nick vox2
+            callOk $C mux join -room $ROOM -nick vox3
+            # Everyone in the room's OMEMO text channel, as an app is: its
+            # presences give each occupant id its member's JID, which the
+            # OMEMO binding of a call key is checked against.
+            variable TALK
+            variable TIMEOUT
+            foreach a [list $A $B $C] { tacky muc join -acc $a -jid $TALK -nick [jid username $a] }
+            wait_events [lmap a [list $A $B $C] { list muc <Joined> -acc $a -jid $TALK }] $TIMEOUT
+            set r {}
+            foreach ch [list $VC $VC2] {
+                set i [callOk $B muxvoice channel -jid $ch]
+                lappend r [dict get $i transport] [dict get $i e2ee] [dict get $i participants]
+            }
+            set r
+        } -result {livekit pairwise 0 livekit pairwise 0}
+
+    test mux-voice-three \
+        {vox1, vox2 and vox3 join lounge: each one's groupcall get lists the three occupant ids, LiveKit's room of the channel the three identities} \
+        {*}$common -body {
+            variable A
+            variable B
+            variable C
+            variable VC
+            variable Oid
+            variable LkRoom
+            set m [mark $A]
+            set before [rooms]
+            tacky groupcall join -acc $A -jid $VC
+            waitEvent $A $VC <Joined> {apply {{x} { return 1 }}} 20000 $m
+            set st [waitGet $A $VC [live]]
+            set LkRoom($VC) [lindex [lmap r [rooms] { expr {$r in $before ? [continue] : $r} }] 0]
+            set Oid($A) [dict getdef [dict getdef $st -voice {}] occupant_id ""]
+            foreach a [list $B $C] {
+                set m [mark $a]
+                tacky groupcall join -acc $a -jid $VC
+                waitEvent $a $VC <Joined> {apply {{x} { return 1 }}} 20000 $m
+                set st [waitGet $a $VC [live]]
+                set Oid($a) [dict getdef [dict getdef $st -voice {}] occupant_id ""]
+            }
+            set all [lsort [list $Oid($A) $Oid($B) $Oid($C)]]
+            set seen [lmap a [list $A $B $C] { expr {[callIds [waitGet $a $VC [nIn 3]]] eq $all} }]
+            if {0 in $seen} {
+                foreach a [list $A $B $C] {
+                    puts "    $a warnings: [lmap e $::test::muxvoice_int::Events($a) { expr {[lindex $e 0] in {<Warning> <StartFailed>} ? $e : [continue]} }]"
+                    puts "    $a occupancy read: [lmap e [occupancy $a $VC] { lrange $e 0 1 }]"
+                    puts "    $a members: [dict keys [dict getdef [set [lindex [[c $a] muxvoice info vars Members] 0]] $VC {}]]"
+                }
+            }
+            set ids [lkIds $LkRoom($VC) {apply {{ids} { expr {[llength $ids] == 3} }}}]
+            list $seen [expr {$ids eq $all}] [llength [lsort -unique $all]]
+        } -result {{1 1 1} 1 3}
+
+    test mux-voice-keys \
+        {pairwise with three: each one's keys reach ready and all three show the same seven-emoji code} \
+        {*}$common -body {
+            variable A
+            variable B
+            variable C
+            variable VC
+            set ready [list apply {{a} { expr {[dict getdef [dict getdef $a -keys {}] state ""] eq "ready"
+                && [llength [dict getdef [dict getdef $a -keys {}] unknown {}]] == 0} }}]
+            set ks [lmap a [list $A $B $C] { dict getdef [waitGet $a $VC $ready 30000] -keys {} }]
+            set sas [lmap k $ks { dict getdef $k sas {} }]
+            list [lmap k $ks { dict getdef $k mode "" }] [lmap k $ks { dict getdef $k state "" }] \
+                [llength [lindex $sas 0]] [llength [lsort -unique $sas]]
+        } -result {{pairwise pairwise pairwise} {ready ready ready} 7 1}
+
+    test mux-voice-omemo \
+        {mux-voice-omemo-0: the channel shows members' JIDs, so each one's keys carry an OMEMO row for each of the other two whose binding verifies (verify ok) and names the other's JID} \
+        {*}$common -body {
+            variable A
+            variable B
+            variable C
+            variable VC
+            set out {}
+            foreach a [list $A $B $C] {
+                set k [dict getdef [anyGet $a $VC] -keys {}]
+                set rows [dict getdef $k omemo {}]
+                if {[llength $rows] != 2} { puts "    $a keys: $k" }
+                lappend out [llength $rows] [lsort -unique [lmap r $rows { dict getdef $r verify "" }]]
+                puts "    $a: authenticated [dict getdef $k authenticated -] trust [lmap r $rows { dict getdef $r trust "" }]"
+            }
+            set out
+        } -result {2 ok 2 ok 2 ok}
+
+    test mux-voice-sound \
+        {with the test tone as every microphone, all unmuted: each one decodes sound from the other two (packets and audio level), and no one's frame E2EE status of anyone is decryptionFailed or missingKey} \
+        {*}$common -constraints {withServer muxVoiceRig livekitClient realMedia toneAudio} -body {
+            variable A
+            variable B
+            variable C
+            variable VC
+            variable Oid
+            foreach a [list $A $B $C] { tacky groupcall set_mute -acc $a -jid $VC -enabled 0 }
+            settle 4000
+            set h [hearing $VC [list $A $B $C]]
+            puts "    hearing: $h"
+            foreach a [list $A $B $C] { puts "    $a frames: [frames $a $VC]" }
+            set bad {}
+            foreach a [list $A $B $C] {
+                dict for {id s} [frames $a $VC] { if {$s in {decryptionFailed missingKey}} { lappend bad "$a:$id:$s" } }
+            }
+            list [hears $h $A 80] [hears $h $B 80] [hears $h $C 80] $bad
+        } -result {1 1 1 {}}
+
+    test mux-voice-listen \
+        {vox1's muxvoice set_listen 0 of vox2 ("mute for me"): vox1's state lists vox2 in listen_off and vox1 receives about half the packets (vox3's alone), vox2 and vox3 hear as before and vox2's item says nothing new; set_listen 1 brings vox2's audio back} \
+        {*}$common -constraints {withServer muxVoiceRig livekitClient realMedia toneAudio} -body {
+            variable A
+            variable B
+            variable C
+            variable VC
+            variable Oid
+            set h0 [hearing $VC [list $A]]
+            callOk $A muxvoice set_listen -jid $VC -occupant_id $Oid($B) -enabled 0
+            set st [waitGet $A $VC [list apply {{o a} { expr {$o in [dict getdef $a -listen_off {}]} }} $Oid($B)] 10000]
+            settle 2000
+            set h1 [hearing $VC [list $A $B $C]]
+            callOk $A muxvoice set_listen -jid $VC -occupant_id $Oid($B) -enabled 1
+            settle 3000
+            set h2 [hearing $VC [list $A]]
+            puts "    vox1 before $h0, off $h1, on again $h2"
+            set p0 [lindex [dict get $h0 $A] 0]
+            set p1 [lindex [dict get $h1 $A] 0]
+            set p2 [lindex [dict get $h2 $A] 0]
+            list [expr {$st ne ""}] [expr {$p1 < 0.75 * $p0}] [hears $h1 $A] [hears $h1 $B 80] [hears $h1 $C 80] \
+                [expr {$p2 > 0.75 * $p0}]
+        } -result {1 1 1 1 1 1}
+
+    test mux-voice-deafen \
+        {vox3's muxvoice set_deafen 1: vox1 and vox2 read <self-deaf/> and <self-mute/> in its item, vox3 receives no audio and the other two no longer hear it; set_deafen 0: it hears again and its microphone is back (unmuted, as before)} \
+        {*}$common -constraints {withServer muxVoiceRig livekitClient realMedia toneAudio} -body {
+            variable A
+            variable B
+            variable C
+            variable VC
+            variable Oid
+            callOk $C muxvoice set_deafen -jid $VC -enabled 1
+            set deaf {apply {{p} { expr {[::test::muxvoice_int::kid $p self-deaf] ne "" && [::test::muxvoice_int::kid $p self-mute] ne ""} }}}
+            set ia [waitItem $A $VC $Oid($C) $deaf]
+            set ib [waitItem $B $VC $Oid($C) $deaf]
+            settle 2000
+            set h1 [hearing $VC [list $A $C]]
+            callOk $C muxvoice set_deafen -jid $VC -enabled 0
+            set undeaf {apply {{p} { expr {[::test::muxvoice_int::kid $p self-deaf] eq "" && [::test::muxvoice_int::kid $p self-mute] eq ""} }}}
+            set ia2 [waitItem $A $VC $Oid($C) $undeaf]
+            settle 3000
+            set h2 [hearing $VC [list $A $B $C]]
+            puts "    deafened: $h1; undeafened: $h2"
+            # vox1 hears vox2 alone while vox3 is muted: about half.
+            list [expr {$ia ne ""}] [expr {$ib ne ""}] [expr {[lindex [dict get $h1 $C] 0] < 20}] \
+                [expr {[lindex [dict get $h1 $A] 0] < 0.75 * [lindex [dict get $h2 $A] 0]}] \
+                [expr {$ia2 ne ""}] [hears $h2 $C 80] [hears $h2 $A 80]
+        } -result {1 1 1 1 1 1 1}
+
+    test mux-voice-camera \
+        {vox1's groupcall set_video 1: LiveKit lists a CAMERA track of vox1's, vox2 reads <camera/> in vox1's item and its row says camera 1; set_video 0: the camera goes from the item} \
+        {*}$common -body {
+            variable A
+            variable B
+            variable VC
+            variable Oid
+            variable LkRoom
+            tacky groupcall set_video -acc $A -jid $VC -enabled 1
+            set cam {apply {{p} { expr {[::test::muxvoice_int::kid $p camera] ne ""} }}}
+            set item [waitItem $B $VC $Oid($A) $cam 30000]
+            set srcs {}
+            set end [expr {[clock milliseconds] + 15000}]
+            while {"CAMERA" ni $srcs && [clock milliseconds] < $end} {
+                set p [lkParticipant $LkRoom($VC) $Oid($A)]
+                set srcs [lmap t [dict getdef $p tracks {}] { dict getdef $t source "" }]
+                if {"CAMERA" ni $srcs} { settle 300 }
+            }
+            set st [waitGet $B $VC [list apply {{o a} {
+                set r [::test::muxvoice_int::row $a $o]
+                expr {$r ne "" && [dict getdef [dict getdef $r voice {}] camera 0]}
+            }} $Oid($A)] 10000]
+            tacky groupcall set_video -acc $A -jid $VC -enabled 0
+            set off [waitItem $B $VC $Oid($A) {apply {{p} { expr {[::test::muxvoice_int::kid $p camera] eq ""} }}} 20000]
+            list [expr {$item ne ""}] [expr {"CAMERA" in $srcs}] [expr {$st ne ""}] [expr {$off ne ""}]
+        } -result {1 1 1 1}
+
+    test mux-voice-server-mute \
+        {vox1 (owner) server-mutes vox2: vox2's item says <server-mute by=vox1/>, LiveKit takes MICROPHONE from its publish sources, vox2's own unmute is refused; lifted (-value 0), the microphone is allowed again} \
+        {*}$common -body {
+            variable A
+            variable B
+            variable C
+            variable VC
+            variable Oid
+            variable LkRoom
+            set r [call $A muxvoice moderate -jid $VC -occupant_id $Oid($B) -action server_mute]
+            set muted {apply {{p} { expr {[::test::muxvoice_int::kid $p server-mute] ne ""} }}}
+            set ic [waitItem $C $VC $Oid($B) $muted]
+            set src [dict getdef [dict getdef [lkParticipant $LkRoom($VC) $Oid($B)] permission {}] can_publish_sources {}]
+            waitGet $B $VC {apply {{a} { dict getdef [dict getdef $a -voice {}] server_mute 0 }}} 15000
+            set refused [catch {tacky groupcall set_mute -acc $B -jid $VC -enabled 0}]
+            set r2 [call $A muxvoice moderate -jid $VC -occupant_id $Oid($B) -action server_mute -value 0]
+            waitItem $C $VC $Oid($B) {apply {{p} { expr {[::test::muxvoice_int::kid $p server-mute] eq ""} }}}
+            set end [expr {[clock milliseconds] + 10000}]
+            while 1 {
+                set src2 [dict getdef [dict getdef [lkParticipant $LkRoom($VC) $Oid($B)] permission {}] can_publish_sources {}]
+                if {"MICROPHONE" in $src2 || [clock milliseconds] > $end} break
+                settle 200
+            }
+            list $r [expr {[attr [kid [lindex $ic 2] server-mute] by] eq $Oid($A)}] [expr {"MICROPHONE" in $src}] $refused \
+                $r2 [expr {"MICROPHONE" in $src2}]
+        } -result {{} 1 0 1 {} 1}
+
+    test mux-voice-move \
+        {vox1 moves vox3 to den (moderate -action move -to den): vox3 hears muxvoice <Moved> -to den and is live in den, lounge's node retracts it, LiveKit lists it in den's room and not in lounge's} \
+        {*}$common -body {
+            variable A
+            variable C
+            variable VC
+            variable VC2
+            variable Oid
+            variable LkRoom
+            set m [mark $C]
+            set before [rooms]
+            set r [call $A muxvoice moderate -jid $VC -occupant_id $Oid($C) -action move -to $VC2]
+            set mv [waitEvent $C $VC <Moved> {apply {{a} { return 1 }}} 15000 $m]
+            set st [waitGet $C $VC2 [live] 30000]
+            set gone [waitRetract $A $VC $Oid($C)]
+            set end [expr {[clock milliseconds] + 15000}]
+            while {[set LkRoom($VC2) [lindex [lmap x [rooms] { expr {$x in $before ? [continue] : $x} }] 0]] eq ""
+                    && [clock milliseconds] < $end} { settle 200 }
+            set den [lkIds $LkRoom($VC2) [list apply {{o ids} { expr {$o in $ids} }} $Oid($C)]]
+            set lounge [lkIds $LkRoom($VC) [list apply {{o ids} { expr {$o ni $ids} }} $Oid($C)]]
+            list $r [dict getdef $mv -to ""] [expr {$st ne ""}] $gone [expr {$Oid($C) in $den}] [expr {$Oid($C) in $lounge}]
+        } -result [list {} $::test::muxvoice_int::VC2 1 1 1 0]
+
+    test mux-voice-ban \
+        {vox1 bans vox2 from lounge: vox2's call ends (<Left>), its item is retracted, LiveKit lists it no more and its rejoin is refused (no <Joined>); the ban lifted (-value 0), vox2 joins again} \
+        {*}$common -body {
+            variable A
+            variable B
+            variable VC
+            variable Oid
+            variable LkRoom
+            set m [mark $B]
+            set r [call $A muxvoice moderate -jid $VC -occupant_id $Oid($B) -action ban]
+            set left [waitEvent $B $VC <Left> {apply {{a} { return 1 }}} 15000 $m]
+            set gone [waitRetract $A $VC $Oid($B)]
+            set ids [lkIds $LkRoom($VC) [list apply {{o ids} { expr {$o ni $ids} }} $Oid($B)]]
+            set m2 [mark $B]
+            catch {tacky groupcall join -acc $B -jid $VC}
+            set refused [expr {[waitEvent $B $VC <Joined> {apply {{a} { return 1 }}} 5000 $m2] eq ""}]
+            set why [waitEvent $B $VC <Warning> {apply {{a} { return 1 }}} 1 $m2]
+            catch {tacky groupcall leave -acc $B -jid $VC}
+            set r2 [call $A muxvoice moderate -jid $VC -occupant_id $Oid($B) -action ban -value 0]
+            set m3 [mark $B]
+            tacky groupcall join -acc $B -jid $VC
+            set back [waitEvent $B $VC <Joined> {apply {{a} { return 1 }}} 20000 $m3]
+            waitGet $A $VC [nIn 2] 20000
+            puts "    the banned rejoin: [dict getdef $why -code -] [dict getdef $why -reason -]"
+            list $r [expr {$left ne ""}] $gone [expr {$Oid($B) in $ids}] $refused $r2 [expr {$back ne ""}]
+        } -result {{} 1 1 0 1 {} 1}
+
+    test mux-voice-rejoin \
+        {the SFU's Leave with action RECONNECT at vox1 (as LiveKit asks for a full rejoin): a new <join/> to the channel gives a new token, vox1 is live again in the same channel with the keys ready, and vox1 and vox2 hear each other} \
+        {*}$common -constraints {withServer muxVoiceRig livekitClient realMedia toneAudio} -body {
+            variable A
+            variable B
+            variable VC
+            set cl [c $A]
+            set jwt0 [$cl muxvoice SG $VC jwt]
+            $cl muxvoice OnLk $VC {type Leave action RECONNECT}
+            set end [expr {[clock milliseconds] + 30000}]
+            while {([catch {$cl muxvoice SG $VC state} s] || $s ne "joined") && [clock milliseconds] < $end} { settle 200 }
+            set jwt1 [$cl muxvoice SG $VC jwt]
+            set ready [list apply {{a} { expr {[dict getdef [dict getdef $a -keys {}] state ""] eq "ready"} }}]
+            set k [waitGet $A $VC $ready 30000]
+            settle 4000
+            set h [hearing $VC [list $A $B]]
+            puts "    after the full rejoin ($s): $h"
+            list $s [expr {$jwt1 ne "" && $jwt1 ne $jwt0}] [expr {$k ne ""}] [hears $h $A] [hears $h $B]
+        } -result {joined 1 1 1 1}
+
+    test mux-voice-resume \
+        {vox1's SFU WebSocket cut (as a network change leaves it): the call resumes (joined again) and vox1 and vox2 still hear each other} \
+        {*}$common -constraints {withServer muxVoiceRig livekitClient realMedia toneAudio} -body {
+            variable A
+            variable B
+            variable VC
+            set cl [c $A]
+            catch {[$cl muxvoice SG $VC ws] close}
+            $cl muxvoice WsLost $VC "rig: the socket cut"
+            set end [expr {[clock milliseconds] + 30000}]
+            while {([catch {$cl muxvoice SG $VC state} s] || $s ne "joined") && [clock milliseconds] < $end} { settle 200 }
+            settle 4000
+            set h [hearing $VC [list $A $B]]
+            puts "    after the resume ($s): $h"
+            list $s [hears $h $A] [hears $h $B]
+        } -result {joined 1 1}
+
+    test mux-voice-leave \
+        {vox2's groupcall leave: <Left>; vox1 reads its retraction and LiveKit lists only vox1 in lounge} \
+        {*}$common -body {
+            variable A
+            variable B
+            variable VC
+            variable Oid
+            variable LkRoom
+            set m [mark $B]
+            tacky groupcall leave -acc $B -jid $VC
+            set left [waitEvent $B $VC <Left> {apply {{a} { return 1 }}} 15000 $m]
+            set gone [waitRetract $A $VC $Oid($B)]
+            set ids [lkIds $LkRoom($VC) [list apply {{o ids} { expr {$ids eq [list $o]} }} $Oid($A)]]
+            list [expr {$left ne ""}] $gone [expr {$ids eq [list $Oid($A)]}]
+        } -result {1 1 1}
+
+    test mux-voice-delete \
+        {vox1 deletes lounge with vox1 still in its call: LiveKit's room is gone and vox1's call ends (<Left>); den too, with vox3 in it} \
+        {*}$common -body {
+            variable A
+            variable C
+            variable VC
+            variable VC2
+            variable LkRoom
+            set ma [mark $A]
+            set mc [mark $C]
+            set d1 [call $A mux delete_channel -jid $VC -reason rig]
+            set d2 [call $A mux delete_channel -jid $VC2 -reason rig]
+            set end [expr {[clock milliseconds] + 15000}]
+            while {($LkRoom($VC) in [set rs [rooms]] || $LkRoom($VC2) in $rs) && [clock milliseconds] < $end} { settle 200 }
+            set la [waitEvent $A $VC <Left> {apply {{a} { return 1 }}} 20000 $ma]
+            set lc [waitEvent $C $VC2 <Left> {apply {{a} { return 1 }}} 20000 $mc]
+            catch {tacky groupcall leave -acc $A -jid $VC}
+            catch {tacky groupcall leave -acc $C -jid $VC2}
+            list [string match "ERROR: *" $d1] [string match "ERROR: *" $d2] [expr {$LkRoom($VC) in $rs}] \
+                [expr {$LkRoom($VC2) in $rs}] [expr {$la ne ""}] [expr {$lc ne ""}]
+        } -result {0 0 0 0 1 1}
+
+    test mux-voice-hand \
+        {stage (a voice channel made with -voice_stage 1): its #info says stage; vox2 joins it, and its set_hand 1 is <hand/> in its item at vox1, who watches the channel, and its groupcall row says hand 1; vox1 (owner) makes it a speaker (moderate -action speaker): <speaker/> in its item, the hand dropped; set_hand on a channel that is no stage is refused} \
+        {*}$common -body {
+            variable A
+            variable B
+            variable C
+            variable STAGE
+            variable VCP
+            set info [callOk $A muxvoice channel -jid $STAGE]
+            callOk $A muxvoice watch -jid $STAGE
+            set m [mark $B]
+            tacky groupcall join -acc $B -jid $STAGE
+            waitEvent $B $STAGE <Joined> {apply {{x} { return 1 }}} 20000 $m
+            set st [waitGet $B $STAGE [live]]
+            set oid [dict getdef [dict getdef $st -voice {}] occupant_id ""]
+            callOk $B muxvoice set_hand -jid $STAGE -raised 1
+            set up [waitItem $A $STAGE $oid {apply {{p} { expr {[::test::muxvoice_int::kid $p hand] ne ""} }}}]
+            set row [waitGet $A $STAGE [list apply {{o a} {
+                set r [::test::muxvoice_int::row $a $o]
+                expr {$r ne "" && [dict getdef [dict getdef $r voice {}] hand 0]}
+            }} $oid] 10000]
+            set r [call $A muxvoice moderate -jid $STAGE -occupant_id $oid -action speaker]
+            set spk [waitItem $A $STAGE $oid {apply {{p} {
+                expr {[::test::muxvoice_int::kid $p speaker] ne "" && [::test::muxvoice_int::kid $p hand] eq ""}
+            }}}]
+            tacky groupcall leave -acc $B -jid $STAGE
+            # A channel that is no stage: refused before anything is sent.
+            set m [mark $C]
+            tacky groupcall join -acc $C -jid $VCP
+            waitEvent $C $VCP <Joined> {apply {{x} { return 1 }}} 20000 $m
+            set refused [catch {callOk $C muxvoice set_hand -jid $VCP -raised 1}]
+            catch {tacky groupcall leave -acc $C -jid $VCP}
+            list [dict getdef $info stage ""] [expr {$up ne ""}] [expr {$row ne ""}] $r [expr {$spk ne ""}] $refused
+        } -result {1 1 1 {} 1 1}
+
+    test mux-voice-pin \
+        {a 1.3 beta's stored pin `mls` for the channel (MLS is not in 1.3) reads as pairwise when the module loads the account's pins, written back so; vox1's join of that pairwise channel (pin, a channel of its own) is then no downgrade: <Joined>, no e2ee-downgrade <Warning>; left again} \
+        {*}$common -body {
+            variable A
+            variable VCP
+            variable ROOM
+            set cl [c $A]
+            [$cl store] commit [list [::tacky::core::storage::op_module_put_text [$cl account_id] muxvoice pin:$VCP \
+                [dict create mode mls room $ROOM]]]
+            # What the next start reads: a module over the same store.
+            set mv [tacky_muxvoice %AUTO% -client $cl]
+            set read [$mv PinOf $VCP]
+            set pins [set [lindex [$mv info vars Pins] 0]]
+            # Its destructor took the client's muxvoice pubsub kind with it:
+            # the running module's handler put back.
+            $mv destroy
+            $cl pubsub kind muxvoice [list $cl muxvoice OnEvent]
+            set row [encoding convertfrom utf-8 [[$cl store] module_get_text [$cl account_id] muxvoice pin:$VCP]]
+            # ... and the running module takes the same pins.
+            set [lindex [$cl muxvoice info vars Pins] 0] $pins
+            set m [mark $A]
+            tacky groupcall join -acc $A -jid $VCP
+            set jn [waitEvent $A $VCP <Joined> {apply {{a} { return 1 }}} 20000 $m]
+            set w [waitEvent $A $VCP <Warning> {apply {{a} { return 1 }}} 1 $m]
+            catch {tacky groupcall leave -acc $A -jid $VCP}
+            if {$jn ne ""} { waitEvent $A $VCP <Left> {apply {{a} { return 1 }}} 15000 $m }
+            list $read [dict getdef $row mode ""] [expr {$jn ne ""}] [dict getdef $w -code ""] [$cl muxvoice PinOf $VCP]
+        } -result {pairwise pairwise 1 {} pairwise}
+
+    if {$Up} {
+        catch {callOk $A mux destroy -room $ROOM -reason rig}
+    }
+    foreach l $Listen { catch {tacky unlisten $l} }
+    foreach t $Tap { catch {tacky unlisten [lindex $t 1]}; catch {tacky debugtap off -tap [lindex $t 0]} }
+    catch {server_tacky_destroy}
+    cleanupTests
+}
+namespace delete ::test::muxvoice_int
