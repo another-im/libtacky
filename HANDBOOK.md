@@ -3251,7 +3251,8 @@ Events:
     matrix <BackupChanged> {acc: jid, backed_up: int, enabled: bool, error: string, key_held: bool,
                             restored: int, state: MatrixBackupState, total: int, version: string}
     matrix <CrossSigning> {acc: jid, state: string}
-    matrix <DecryptFailed> {acc: jid, jid: jid, reason: string, text: string}
+    matrix <DecryptFailed> {acc: jid, code: string, jid: jid, reason: string, text: string,
+                            withheld?: string}
     matrix <DeviceTrust> {acc: jid, device: string, mxid: string, trust: MatrixTrust}
     matrix <KeyChanged> {acc: jid, device: string, mxid: string}
     matrix <Members> {acc: jid, jid: jid}

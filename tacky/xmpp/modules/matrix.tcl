@@ -36,7 +36,7 @@
 #                         the server-side key backup: matrixbackup.tcl's (since 1.3.0)
 # Events: matrix <State> -jid -encrypted -attention, <Sas> -txn -mxid
 # -device -stage -emoji -decimal -reason, <Members> -jid, <KeyChanged>
-# -mxid -device, <DecryptFailed> -jid -reason -text, <NewDevice> -mxid
+# -mxid -device, <DecryptFailed> -jid -reason -code ?-withheld? -text, <NewDevice> -mxid
 # -device, <OwnKeysReady>, <CrossSigning> -state.
 #
 # Internal (client.tcl's message chain, muc.tcl, message.tcl, messagestore,
@@ -2040,15 +2040,26 @@ tacky::type tacky_matrix {
         dict set p withheld [dict create code $code reason ""]
         $self Put $k $p
         set text [WithheldText $code ""]
+        set word [WithheldCode $code]
         foreach e [dict getdef $p events {}] {
             lassign $e chat evid
             $self PlaceholderText $chat $evid $text
-            $client emit matrix <DecryptFailed> -jid $chat -reason withheld -text $text
+            $client emit matrix <DecryptFailed> -jid $chat -reason withheld -code withheld \
+                -withheld $word -text $text
         }
     }
 
     method OnWithheldQueried {sender c ok} {
         $self OnWithheld $sender $c 1
+    }
+
+    # An m.room_key.withheld code as <DecryptFailed>'s `withheld`: the
+    # spec's code as it came (m.blacklisted, m.unverified, m.unauthorised,
+    # m.unavailable, m.no_olm, or one of a later spec), "" for none or for
+    # anything that is no such word (peer data: letters, digits, . _ only).
+    proc WithheldCode {code} {
+        if {[string length $code] <= 64 && [regexp {^[A-Za-z0-9._]+$} $code]} { return $code }
+        return ""
     }
 
     proc WithheldText {code reason} {
@@ -2414,7 +2425,7 @@ tacky::type tacky_matrix {
     method OnEventId {chat ts own verdict answer} {
         if {$verdict ne "ok"} {
             jlog inform "matrix: no event id for $own in $chat: [ErrorText $answer]"
-            $client emit matrix <DecryptFailed> -jid [Bare $chat] -reason check \
+            $client emit matrix <DecryptFailed> -jid [Bare $chat] -reason check -code retract_unknown \
                 -text "The message could not be retracted: the gateway does not know it."
             return
         }
@@ -4154,7 +4165,7 @@ tacky::type tacky_matrix {
             # its sender's keys: the room key is most likely that one, a
             # moment behind its event, and the row opens in place.)
             if {($ctx eq "live" || $ctx eq "room") && ![$self KeyCount inbox]} {
-                $client emit matrix <DecryptFailed> -jid [Bare $chat] -reason no_key \
+                $client emit matrix <DecryptFailed> -jid [Bare $chat] -reason no_key -code no_session \
                     -text "The key to this message has not arrived yet."
             }
             return [$self Placeholder $stanza $evid]
@@ -4164,12 +4175,12 @@ tacky::type tacky_matrix {
         set r [$self DecryptWith $rec $b $room]
         if {[dict get $r verdict] ne "ok"} {
             $client emit matrix <DecryptFailed> -jid [Bare $chat] -reason [dict get $r verdict] \
-                -text [dict get $r text]
+                -code [dict get $r code] -text [dict get $r text]
             if {[dict get $r verdict] eq "crypto"} { return [$self Placeholder $stanza $evid] }
             return ""
         }
         set idx [dict get $r index]
-        lassign [$self Refusal $stanza $f $chat $room $rec $idx] why text
+        lassign [$self Refusal $stanza $f $chat $room $rec $idx] why text code
         if {$why eq "replay"} {
             jlog inform "matrix: a Megolm index replayed in $chat dropped"
             return ""
@@ -4180,17 +4191,17 @@ tacky::type tacky_matrix {
             # placeholder, opened if the binding that sender's device brings
             # comes later (AUDIT-B B4: never dropped). Under the binding's
             # own key it is refused (below).
-            $client emit matrix <DecryptFailed> -jid [Bare $chat] -reason check -text $text
+            $client emit matrix <DecryptFailed> -jid [Bare $chat] -reason check -code $code -text $text
             set pid [if {$evid ne ""} {string cat $evid} else {string cat [xsearch $stanza -get @id]}]
             if {$pid ne ""} { $self AddPending $room $sid $chat $pid [dict get $b sender_key] }
             return [$self Placeholder $stanza $evid]
         }
         if {$why ne ""} {
-            $client emit matrix <DecryptFailed> -jid [Bare $chat] -reason check -text $text
+            $client emit matrix <DecryptFailed> -jid [Bare $chat] -reason check -code $code -text $text
             return ""
         }
         if {![$self NativeIdOk $f [dict get $r plain]]} {
-            $client emit matrix <DecryptFailed> -jid [Bare $chat] -reason check \
+            $client emit matrix <DecryptFailed> -jid [Bare $chat] -reason check -code other_id \
                 -text "A message came under another id than its own."
             return ""
         }
@@ -4208,13 +4219,15 @@ tacky::type tacky_matrix {
     }
 
     # Why a decrypted Megolm event may not stand as its stanza has it, as
-    # {why text} ({} when it may): `replay` for its index seen under another
-    # event id; `sender` for a sender the gateway names otherwise than the
-    # binding's, or none but in our own copies (the row waits for another
-    # binding, AUDIT-B B3/B4); `check` for a room bound to another chat, an
-    # event with no id that is not our own carbon, or a stanza whose author (the DM's peer, the room
-    # occupant, us) is not the user whose device sent the room key (rule
-    # 3: the row must not show one user's words under another's name).
+    # {why text code} ({} when it may; CODE <DecryptFailed>'s `code`):
+    # `replay` for its index seen under another event id; `sender` for a
+    # sender the gateway names otherwise than the binding's, or none but
+    # in our own copies (the row waits for another binding, AUDIT-B
+    # B3/B4); `check` for a room bound to another chat, an event with no
+    # id that is not our own carbon, or a stanza whose author (the DM's
+    # peer, the room occupant, us) is not the user whose device sent the
+    # room key (rule 3: the row must not show one user's words under
+    # another's name).
     method Refusal {stanza f chat room rec idx} {
         set evid [dict get $f id]
         set sm [dict get $rec mxid]
@@ -4223,27 +4236,27 @@ tacky::type tacky_matrix {
         set fromOwn [expr {![catch {jid norm [jid bare $from]} fb] && $fb eq $me}]
         set rr [$self Get room/$room]
         if {$rr ne "" && [dict getdef $rr jid ""] ne "" && [dict get $rr jid] ne [Bare $chat]} {
-            return [list check "This message names another chat's room."]
+            return [list check "This message names another chat's room." other_chat]
         }
         set seen [dict getdef $rec seen {}]
         if {$evid ne "" && [dict exists $seen $idx] && [dict get $seen $idx] ne $evid} {
-            return [list replay ""]
+            return [list replay "" replay]
         }
         # An index at or below the highest one the record let go is not
         # known any more: refused as a replay could not be told from it.
         set floor [dict getdef $rec seen_floor -1]
         if {$evid ne "" && ![dict exists $seen $idx] && $idx <= $floor} {
-            return [list replay ""]
+            return [list replay "" replay]
         }
         if {$evid eq "" && !$fromOwn} {
-            return [list check "A message came without its event id."]
+            return [list check "A message came without its event id." no_event_id]
         }
         set sender [dict get $f sender]
         if {$sender eq "" && !$fromOwn} {
-            return [list sender "A message named no sender."]
+            return [list sender "A message named no sender." no_sender]
         }
         if {$sender ne "" && $sm ne "" && $sender ne $sm} {
-            return [list sender "A message claimed another sender than its key's."]
+            return [list sender "A message claimed another sender than its key's." other_sender]
         }
         if {$sm eq ""} { return {} }
         if {$fromOwn} {
@@ -4256,7 +4269,7 @@ tacky::type tacky_matrix {
             set author [JidMxid [jid norm [jid bare $from]]]
         }
         if {$author ne $sm} {
-            return [list check "A message came under another sender's name than its key's."]
+            return [list check "A message came under another sender's name than its key's." other_author]
         }
         return {}
     }
@@ -4306,18 +4319,29 @@ tacky::type tacky_matrix {
             && $f eq [jid norm [jid bare [$client cget -jid]]]}
     }
 
-    # {verdict ok plain P index I} | {verdict crypto|check text T}
+    # {verdict ok plain P index I} | {verdict crypto|check code C text T},
+    # C <DecryptFailed>'s `code`: session_damaged (the stored session does
+    # not load), unknown_index (the session we hold starts after this
+    # message: a key forwarded or shared from a later index), bad_message
+    # (it does not open under the session: altered, or not Megolm),
+    # other_room (its plaintext names another room).
     method DecryptWith {rec b room} {
         if {[catch {::tacky::olm inbound from_bytes [binary decode base64 [dict get $rec pickle]]} h]} {
-            return [dict create verdict crypto text "The key to this message is damaged."]
+            return [dict create verdict crypto code session_damaged text "The key to this message is damaged."]
         }
-        set err [catch {::tacky::olm inbound decrypt $h [dict get $b ciphertext]} r]
+        set err [catch {::tacky::olm inbound decrypt $h [dict get $b ciphertext]} r opts]
         ::tacky::olm inbound free $h
         if {$err} {
-            return [dict create verdict crypto text "This message could not be decrypted."]
+            # The binding's STATUS for an index before the session's first
+            # (vodozemac's UnknownMessageIndex, tacky_olm.h's E_STATE).
+            if {[lindex [dict getdef $opts -errorcode {}] end] eq "STATE"} {
+                return [dict create verdict crypto code unknown_index \
+                    text "This device holds the key to later messages only, not to this one."]
+            }
+            return [dict create verdict crypto code bad_message text "This message could not be decrypted."]
         }
         if {[catch {::tacky::xmpp::matrix::megolm_check [encoding convertfrom utf-8 [dict get $r plaintext]] $room} p]} {
-            return [dict create verdict check text "This message names another room."]
+            return [dict create verdict check code other_room text "This message names another room."]
         }
         dict create verdict ok plain $p index [dict get $r index]
     }
@@ -6546,7 +6570,7 @@ tacky::type tacky_matrix {
     method OnSetEncrypted {jid verdict {x ""}} {
         if {$verdict ne "ok"} {
             jlog inform "matrix: encryption of $jid refused: $x"
-            $client emit matrix <DecryptFailed> -jid [Bare $jid] -reason check \
+            $client emit matrix <DecryptFailed> -jid [Bare $jid] -reason check -code encryption_refused \
                 -text "Encryption could not be turned on: $x"
             # The host that waits for <State> after set_encrypted is told
             # it stayed off; `matrix state` has the reason.

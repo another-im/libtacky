@@ -152,7 +152,7 @@ test matrix-olm-checks-refuse-a-forged-room-key \
     } -result {matrix_key matrix_key matrix_key matrix_key {{Waiting for the key to this message.}}}
 
 test matrix-megolm-room-check-refuses-another-rooms-plaintext \
-    {a Megolm plaintext naming another room is refused (<DecryptFailed> check) and stores nothing} \
+    {a Megolm plaintext naming another room is refused (<DecryptFailed> check, code other_room since 1.3.0-rc11) and stores nothing} \
     {*}$::mxg::common -body {
         ::mxg::up c
         set room [::mxg::dm]
@@ -161,11 +161,12 @@ test matrix-megolm-room-check-refuses-another-rooms-plaintext \
         ::mxg::peer::sayContent BOBPHONEAA $room m.room.message \
             [::mxg::M jobj msgtype [::mxg::M jstr m.text] body [::mxg::M jstr moved]] $g "!other:matrix.org"
         ::mxg::pump
-        list [llength [::mxg::rows c $::mxg::BOBJID]] [dict get [::mxg::last matrix <DecryptFailed>] -reason]
-    } -result {0 check}
+        set df [::mxg::last matrix <DecryptFailed>]
+        list [llength [::mxg::rows c $::mxg::BOBJID]] [dict get $df -reason] [dict get $df -code]
+    } -result {0 check other_room}
 
 test matrix-a-placeholder-is-decrypted-in-place-when-its-key-comes \
-    {a message whose room key has not come is a placeholder row (unreadable matrix_key, the event kept); the key's arrival decrypts it in place (<Edited> with the text) and no row is added or removed} \
+    {a message whose room key has not come is a placeholder row (unreadable matrix_key, the event kept; <DecryptFailed> no_key, code no_session since 1.3.0-rc11); the key's arrival decrypts it in place (<Edited> with the text) and no row is added or removed} \
     {*}$::mxg::common -body {
         ::mxg::up c
         set room [::mxg::dm]
@@ -175,7 +176,7 @@ test matrix-a-placeholder-is-decrypted-in-place-when-its-key-comes \
         ::mxg::pump
         set before [::mxg::rows c $::mxg::BOBJID]
         set out [list [llength $before] [dict get [lindex $before 0] unreadable] \
-            [dict get [::mxg::last matrix <DecryptFailed>] -reason]]
+            [dict get [::mxg::last matrix <DecryptFailed>] -reason] [dict get [::mxg::last matrix <DecryptFailed>] -code]]
         set ::_emitted {}
         ::mxg::peer::outbound BOBPHONEAA $room 1
         ::mxg::pump
@@ -184,7 +185,7 @@ test matrix-a-placeholder-is-decrypted-in-place-when-its-key-comes \
         lappend out [llength $after] [dict get [lindex $after 0] body] [dict get [lindex $after 0] unreadable] \
             [expr {[dict get [lindex $after 0] timestamp] == [dict get [lindex $before 0] timestamp]}] \
             [dict exists [dict get $ed -message] unreadable] [dict get [dict get $ed -message] content body]
-    } -result {1 matrix_key no_key 1 {late key} {} 1 0 {late key}}
+    } -result {1 matrix_key no_key no_session 1 {late key} {} 1 0 {late key}}
 
 # ---- own devices: key requests -------------------------------------------------------
 
@@ -370,7 +371,7 @@ test matrix-our-edit-goes-as-an-m-replace \
     } -result {first m.replace 1 first}
 
 test matrix-a-withheld-key-says-why-on-the-placeholder \
-    {m.room_key.withheld m.blacklisted for the session of a placeholder: its body says so, <DecryptFailed> withheld} \
+    {m.room_key.withheld m.blacklisted for the session of a placeholder: its body says so, <DecryptFailed> withheld (since 1.3.0-rc11 code withheld, the spec's code as `withheld`)} \
     {*}$::mxg::common -body {
         ::mxg::up c
         set room [::mxg::dm]
@@ -381,8 +382,51 @@ test matrix-a-withheld-key-says-why-on-the-placeholder \
             [::tacky::olm group id $g] [dict get [::mxg::peer::id BOBPHONEAA] curve25519] m.blacklisted]
         ::mxg::pump
         set row [lindex [::mxg::rows c $::mxg::BOBJID] 0]
-        list [dict get $row unreadable] [dict get $row body] [dict get [::mxg::last matrix <DecryptFailed>] -reason]
-    } -result {matrix_key {The key to this message was withheld: the sender's device has blocked this device.} withheld}
+        set df [::mxg::last matrix <DecryptFailed>]
+        list [dict get $row unreadable] [dict get $row body] [dict get $df -reason] [dict get $df -code] [dict get $df -withheld]
+    } -result {matrix_key {The key to this message was withheld: the sender's device has blocked this device.} withheld withheld m.blacklisted}
+
+test matrix-a-withheld-code-that-is-no-word-is-not-passed-on \
+    {since 1.3.0-rc11: an m.room_key.withheld whose code is a later spec's word reaches <DecryptFailed>'s `withheld` as it came, the placeholder in the generic words; one that is no such word (peer data) is told as an empty `withheld`} \
+    {*}$::mxg::common -body {
+        ::mxg::up c
+        set room [::mxg::dm]
+        set out {}
+        foreach code [list m.later_code "m.<b>x</b>"] {
+            ::mxg::peer::rotate BOBPHONEAA $room
+            set g [::mxg::peer::outbound BOBPHONEAA $room 0]
+            ::mxg::peer::say BOBPHONEAA $room "withheld $code" {} 0
+            ::mxg::pump
+            ::mxg::toDevice [::mxg::devOf c] m.room_key.withheld $::mxg::BOB [::mxg::M withheld $room \
+                [::tacky::olm group id $g] [dict get [::mxg::peer::id BOBPHONEAA] curve25519] $code]
+            ::mxg::pump
+            set df [::mxg::last matrix <DecryptFailed>]
+            lappend out [dict get $df -code] [dict get $df -withheld] [dict get $df -text]
+        }
+        set out
+    } -result {withheld m.later_code {The key to this message was withheld: the sender's device did not share it.} withheld {} {The key to this message was withheld: the sender's device did not share it.}}
+
+test matrix-a-message-before-the-key's-first-index-is-told-unknown-index \
+    {since 1.3.0-rc11: a Megolm message whose index is before the first one the room key we hold opens (a key shared from a later index) stays a placeholder and is told as <DecryptFailed> crypto, code unknown_index, in words of its own} \
+    {*}$::mxg::common -body {
+        ::mxg::up c
+        set room [::mxg::dm]
+        set g [::mxg::peer::outbound BOBPHONEAA $room 0]
+        set me [::mxg::peer::id BOBPHONEAA]
+        set content [::mxg::M jobj msgtype [::mxg::M jstr m.text] body [::mxg::M jstr early]]
+        set ct [::tacky::olm group encrypt $g [encoding convertto utf-8 [::mxg::M megolm_wrap $room m.room.message $content]]]
+        set ev [::mxg::M megolm_event [dict get $me curve25519] BOBPHONEAA [::tacky::olm group id $g] $ct]
+        # The key from index 1 on: message 0 cannot be opened with it.
+        ::mxg::peer::olm BOBPHONEAA [::mxg::devOf c] m.room_key [::mxg::M room_key $room \
+            [::tacky::olm group id $g] [::tacky::olm group session_key $g]]
+        ::mxg::pump
+        ::mxg::fromBob $room m.room.encrypted $ev
+        ::mxg::pump
+        set df [::mxg::last matrix <DecryptFailed>]
+        set row [lindex [::mxg::rows c $::mxg::BOBJID] 0]
+        list [dict get $df -reason] [dict get $df -code] [dict exists $df -withheld] [dict get $df -text] \
+            [dict get $row unreadable]
+    } -result {crypto unknown_index 0 {This device holds the key to later messages only, not to this one.} matrix_key}
 
 test matrix-a-blocked-device-is-withheld-the-room-key \
     {trust blocked on bob's laptop: the next send's room key goes to his phone only, the laptop gets withheld m.blacklisted} \
@@ -1995,8 +2039,8 @@ test matrix-an-empty-encryption-answer-is-no-room-info \
         }
         set st [c matrix state -jid $::mxg::BOBJID]
         list $err [dict get [::mxg::last matrix <DecryptFailed>] -reason] \
-            [dict get $st room_id] [dict get $st encrypted]
-    } -result {0 check {} 0}
+            [dict get [::mxg::last matrix <DecryptFailed>] -code] [dict get $st room_id] [dict get $st encrypted]
+    } -result {0 check encryption_refused {} 0}
 
 test matrix-an-empty-encryption-answer-fails-a-new-dms-message \
     {a first message to a new DM asks the gateway to create it encrypted; an empty answer fails the row, and nothing goes in the clear} \

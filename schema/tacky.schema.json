@@ -7482,9 +7482,11 @@
           "since": "1.1.3",
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account the event is about."},
-            "jid": {"type": "jid", "required": true, "doc": "The Matrix chat: a 1:1 contact u%srv@<gateway> or a room on the gateway."},
+            "code": {"type": "string", "required": true, "doc": "Since 1.3.0-rc11. Why, as one word for a host to act on (`text` is English for the user, not to be matched): under `no_key` `no_session` (the room key has not arrived; the row is a placeholder and opens in place when it does); under `withheld` `withheld` (the sender's device said why, `withheld`); under `crypto` `unknown_index` (the room key this device holds starts after this message: a key shared or forwarded from a later index; the row stays a placeholder and an earlier export of the key, from our own devices or the key backup, opens it), `bad_message` (it does not open under the session: altered, or no Megolm message) or `session_damaged` (the stored session does not load); under `check` `other_room` (its plaintext names another room), `other_chat` (its room is bound to another chat), `no_event_id`, `other_id` (it came under another id than its own), `no_sender`, `other_sender` (the sender named is not the one whose device sent the key), `other_author` (the stanza's author is not that user), `encryption_refused` (set_encrypted failed: `matrix state`'s `reason` says why) or `retract_unknown` (a retraction of a message the gateway does not know). A word not listed here may come in a later release: show `text`."},
+            "jid": {"type": "jid", "required": true, "doc": "The Matrix chat: a 1:1 contact u%srv@<gateway>, a room on the gateway, or (megolm/0) a chat between XMPP accounts."},
             "reason": {"type": "string", "required": true, "doc": "no_key, crypto, check or withheld."},
-            "text": {"type": "string", "required": true, "doc": "Why, for the user."}
+            "text": {"type": "string", "required": true, "doc": "Why, for the user."},
+            "withheld": {"type": "string", "doc": "Since 1.3.0-rc11, with code `withheld`: the code of the sender's m.room_key.withheld as it came (m.blacklisted: its device blocked this one; m.unverified: it shares keys with verified devices only; m.unauthorised: this device may not have the key; m.unavailable: the key is not there; m.no_olm: no Olm session to this device; another word from a later spec), empty when it named none or something that is no such word."}
           }
         },
         "DeviceTrust": {

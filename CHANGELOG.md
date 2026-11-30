@@ -3,6 +3,16 @@
 ## Unreleased
 
 Host-visible
+- `matrix <DecryptFailed>` carries `code`, why in one word for a host to
+  act on (`text` stays English for the user): `no_session`, `withheld`,
+  `unknown_index` (the key this device holds starts after the message),
+  `bad_message`, `session_damaged`, `other_room`, `other_chat`,
+  `no_event_id`, `other_id`, `no_sender`, `other_sender`, `other_author`,
+  `encryption_refused`, `retract_unknown`; with `withheld`, the sender's
+  m.room_key.withheld code (`m.blacklisted`, `m.unverified`, ...) as
+  `withheld`. A message before the first index of the key we hold now
+  says so ("This device holds the key to later messages only") instead
+  of "could not be decrypted".
 - `mux create_channel` and `update_channel` take `rotation_period_ms`
   and `rotation_period_msgs`, a Megolm channel's room key rotation periods
   (the service's `megolm-rotation-period-ms` and `-msgs`); the MUX service

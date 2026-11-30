@@ -515,7 +515,7 @@ test matrix-protocol-megolm-round-trip-and-room-check \
 } -result {0 hi m.megolm.v1.aes-sha2 {MATRIX MEGOLM_CHECK room} {MATRIX MEGOLM shape} 1}
 
 test matrix-protocol-megolm-export-decrypts-from-its-index-only \
-    {a session exported at index 3 opens message 3 and later, not 2; forwarded_room_key carries the export} -body {
+    {a session exported at index 3 opens message 3 and later, not 2 (errorcode STATE, the unknown index <DecryptFailed> tells as unknown_index); forwarded_room_key carries the export} -body {
     set g [::tacky::olm group new]
     set in [::tacky::olm inbound new [::tacky::olm group session_key $g]]
     set cts {}
@@ -526,9 +526,9 @@ test matrix-protocol-megolm-export-decrypts-from-its-index-only \
     list [::tacky::olm inbound first_index $late] \
         [dict get [::tacky::olm inbound decrypt $late [lindex $cts 3]] plaintext] \
         [dict get [::tacky::olm inbound decrypt $late [lindex $cts 5]] plaintext] \
-        [catch {::tacky::olm inbound decrypt $late [lindex $cts 2]}] \
+        [catch {::tacky::olm inbound decrypt $late [lindex $cts 2]} e o] [lindex [dict get $o -errorcode] end] \
         [::t::jval $fwd sender_claimed_ed25519_key] [::t::jtext [::t::jget $fwd forwarding_curve25519_key_chain]]
-} -result {3 m3 m5 1 ED {[]}}
+} -result {3 m3 m5 1 STATE ED {[]}}
 
 test matrix-protocol-key-requests-and-withheld \
     {a request names the session; a cancellation has no body; withheld carries its code and a reason} -body {

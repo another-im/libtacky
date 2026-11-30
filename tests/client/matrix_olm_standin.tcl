@@ -414,7 +414,7 @@ proc ::tacky::olm::standin::Inbound {sub args} {
                 Err 2 OLM "not a Megolm message"
             }
             binary scan [string range $b 1 4] Iu i
-            if {$i < [dict get $s first]} { Err 2 OLM "unknown message index $i" }
+            if {$i < [dict get $s first]} { Err 3 STATE "unknown message index $i" }
             set r [Advance [unb64 [dict get $s r]] [dict get $s first] $i]
             set key [hmac $r megolm]
             set iv [string range [hmac $r iv] 0 11]
