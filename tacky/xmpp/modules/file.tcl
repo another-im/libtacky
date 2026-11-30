@@ -1647,8 +1647,15 @@ tacky::type tacky_file {
                 || ($st ne "ok" && [regexp {^(bad Content-Range: |cannot resume )} \
                     [dict getdef $result error ""]]))} {
             # Asked from the end of the .part: a 416 naming that length is
-            # the file whole already; any other, a 206 starting elsewhere or
-            # a .part that is no longer the one left start again, once.
+            # the file whole already (held to this transfer's cap, which the
+            # fetch that left the .part may not have had); any other, a 206
+            # starting elsewhere or a .part that is no longer the one left
+            # start again, once.
+            set max [dict get $Transfers($id) maxbytes]
+            if {$st eq "ok" && $max > 0 && [lindex $resume 0] > $max} {
+                $self Abort $id idle autofetch-too-large
+                return
+            }
             if {$st eq "ok" && [dict getdef $result length ""] eq [lindex $resume 0]} {
                 set nc 200
             } elseif {![dict getdef $Transfers($id) restarted 0]} {

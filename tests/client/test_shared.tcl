@@ -148,6 +148,30 @@ test shared-retract {retract takes our item away and tells it} \
             $::shared_events
     } -result [list {} 0 [list [list $acc cover 1]]]
 
+test shared-retract-of-an-item-already-gone-is-done-whatever-the-text {a retraction the server refuses item-not-found, with a <text/> of its own first as ejabberd writes it, is done: the item leaves the cache and is told, no failure} \
+    {*}$shared_env -body {
+        shared_up
+        $::_client shared publish -key cover -value a
+        shared_settle
+        set ::shared_events {}
+        set ::shared_r {}
+        $::_client conn clear
+        $::_client shared retract -key cover -command {apply {{r} {lappend ::shared_r ok}}} \
+            -onerror {apply {{e} {lappend ::shared_r [list error $e]}}}
+        set id ""
+        foreach st [$::_client conn get_written] {
+            if {[xsearch $st pubsub retract -get @node] ne ""} { set id [xsearch $st -get @id] }
+        }
+        $::_client conn feed [j iq -type error -id $id -from $acc {
+            j error -type cancel {
+                j text -ns urn:ietf:params:xml:ns:xmpp-stanzas -body "Node not found"
+                j item-not-found -ns urn:ietf:params:xml:ns:xmpp-stanzas
+            }
+        }]
+        update
+        list $::shared_r [dict get [$::_client shared get -jid $acc -key cover] exists] $::shared_events
+    } -result [list ok 0 [list [list $acc cover 1]]]
+
 test shared-contact-event-is-taken {a roster contact's item is kept and told; a stranger's is not} \
     {*}$shared_env -body {
         shared_up

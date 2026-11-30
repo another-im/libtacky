@@ -180,6 +180,15 @@ namespace eval ::tacky_backup {
     # travels in <module-state/>: the user's own decisions, never a cache and
     # never this device's keys. OMEMO is listed by key prefix.
     variable ModulesKept   {setting roster bookmarks}
+    # The sync store (sync.tcl): its buckets' entries (b:<bid>), what the
+    # hosts keep there since 1.3 (drafts, pins, workspaces, chat styles:
+    # docs/protocol/sync-0.md 7.1), the account settings of 1.2's place.
+    # The server's copy is sealed to the account's devices of then, which a
+    # restored installation is not one of: the entries go in as written
+    # here and not yet published (SyncBucketIn), so they go up from it and
+    # merge with the account's by the newer stamp. A secret chat's entry
+    # stays out (SyncBucketOut).
+    variable SyncKeysKept  {b:}
     variable OmemoKeysKept {device/ pending/}
     # Matrix (matrix.tcl): the devices and users seen and the master keys
     # we verified, never the Olm account, the sessions or the seeds.
@@ -854,6 +863,7 @@ proc ::tacky_backup::WriteUser {store settings passwords {emit ""}} {
     $db eval {SELECT module, key, value FROM module_state WHERE account_id = $acc ORDER BY module, key} r {
         if {![ModuleStateKept $r(module) $r(key)]} continue
         set value [WithoutSecret $r(module) $r(key) $r(value) $secret]
+        if {$r(module) eq "sync"} { set value [SyncBucketOut $value $secret] }
         if {$value eq "-"} continue
         lappend client [Node module-state $NS_AIM [dict create module $r(module) key $r(key)] [B64 $value]]
     }
@@ -908,11 +918,51 @@ proc ::tacky_backup::WithoutSecret {module key value secret} {
     return $value
 }
 
+# A sync store bucket (module state sync b:<bid>, a dict {entries {NS\0KEY
+# {value V ts T dev D del 0|1 u 0|1}} gc G seen S dirty 0|1}) as a backup
+# carries it: what this device last read of the node (seen, dirty) left
+# out, and every entry whose key names a secret chat ($secret: draft/J,
+# pins/J, chatstyle/J); "-" for a bucket left with nothing, the value as
+# it is when it does not parse.
+proc ::tacky_backup::SyncBucketOut {value secret} {
+    if {[catch {FromUtf8 $value} text] || [catch {dict get $text entries} entries]} { return $value }
+    set kept {}
+    dict for {k e} $entries {
+        set key [lindex [split $k \x00] 1]
+        if {[regexp {^[^/]+/(.+)$} $key -> jid] && $jid in $secret} continue
+        dict set kept $k $e
+    }
+    if {![dict size $kept]} { return "-" }
+    return [Utf8 [dict create entries $kept gc [dict getdef $text gc 0]]]
+}
+
+# A sync store bucket from a backup as the store keeps it on this new
+# device: every entry written here and not yet published (u 1), the bucket
+# dirty, nothing of the node read (no seen), so the store sends them up at
+# its first session and merges them with the account's by the newer stamp.
+proc ::tacky_backup::SyncBucketIn {value} {
+    if {[catch {FromUtf8 $value} text] || [catch {dict get $text entries} entries]
+            || [catch {dict size $entries}]} {
+        return ""
+    }
+    set out {}
+    dict for {k e} $entries {
+        if {[catch {dict size $e}]} continue
+        dict set out $k [dict replace $e u 1]
+    }
+    if {![dict size $out]} { return "" }
+    return [Utf8 [dict create entries $out gc [dict getdef $text gc 0] seen "" dirty 1]]
+}
+
 proc ::tacky_backup::ModuleStateKept {module key} {
     variable ModulesKept
     variable OmemoKeysKept
     variable MatrixKeysKept
+    variable SyncKeysKept
     if {$module in $ModulesKept} { return 1 }
+    if {$module eq "sync"} {
+        foreach p $SyncKeysKept { if {[string match "$p*" $key]} { return 1 } }
+    }
     if {$module eq "omemo"} {
         foreach p $OmemoKeysKept { if {[string match "$p*" $key]} { return 1 } }
     }
@@ -2187,6 +2237,10 @@ proc ::tacky_backup::ImportClientChild {el} {
             set key [Attr $el key]
             if {$key eq "" || ![ModuleStateKept $module $key]} return
             set value [UnB64 [Text $el]]
+            if {$module eq "sync"} {
+                set value [SyncBucketIn $value]
+                if {$value eq ""} return
+            }
             $db eval {INSERT OR REPLACE INTO module_state(account_id, module, key, value)
                 VALUES ($acc, $module, $key, @value)}
         }

@@ -616,19 +616,25 @@ tacky::type tacky_shared {
         set own [$self Own]
         set cur [$self Item $own $key]
         set aud [expr {$cur eq "" ? "presence" : [dict get $cur audience]}]
-        $client pubsub retract -node [Node $aud] -id $key \
-            -command [mymethod OnRetracted $key $cur $command] \
-            -onerror [mymethod OnRetractFailed $key $cur $command $onerror]
+        set node [Node $aud]
+        $client iq request -type set -to $own -payload [j pubsub -ns http://jabber.org/protocol/pubsub {
+            j retract -node $node -notify true { j item -id $key }
+        }] -command [mymethod OnRetractAnswer $key $cur $node $command $onerror]
         return
     }
 
-    # Already gone from the server counts as done.
-    method OnRetractFailed {key cur command onerror msg} {
-        if {[string match *item-not-found* $msg]} {
+    # Already gone from the server counts as done. The condition is read
+    # from the stanza: a server's <text/> (ejabberd writes one) is no
+    # condition.
+    method OnRetractAnswer {key cur node command onerror stanza} {
+        if {[xsearch $stanza -get @type] eq "result"
+                || [dict get [stanza_error $stanza] condition] eq "item-not-found"} {
             $self OnRetracted $key $cur $command ""
             return
         }
-        if {$onerror ne ""} { {*}$onerror $msg }
+        if {$onerror ne ""} {
+            {*}$onerror "Could not retract $key from $node: [stanza_error_text $stanza]"
+        }
     }
 
     method OnRetracted {key cur command args} {

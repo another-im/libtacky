@@ -2,7 +2,48 @@
 
 ## Unreleased
 
+Upgrading from 1.2 (the app's 0.8): an account's unsent drafts and pinned
+messages, which 1.2 keeps in the account's settings, go into the sync
+store once at the first start (`draft/<chat>`, `pins/<chat>`,
+docs/protocol/sync-0.md 7.3) before the cleanup deletes the settings;
+rc9 and rc10 deleted them unread. A secret chat's draft or pins are not
+carried. The cleanup still deletes the 1.3 betas' own nodes
+(`https://ns.another.im/drafts/0`, `pins/0`, `tags/0`, `chatstyle/0`,
+`style-publish/0`, `profile-style/0`, `cover/0`, `autofetch/0`), which a
+device of the account still on a 0.9 pre-release up to rc7 reads and
+writes: such a device loses what it kept there, its profile style and
+cover included.
+
 Host-visible
+- A backup carries the sync store again (drafts, pins, workspaces, chat
+  styles since 1.3; in 1.2 they were account settings, which it carries):
+  its buckets go into the document without what the device read of the
+  node, a secret chat's entry left out, and a restore writes them as not
+  yet published, so the new device sends them up and they merge with the
+  account's by the newer stamp.
+- `sync`: a stream that goes down while the connect's read of the store is
+  on its way and is resumed reads the store again; before, the resume
+  went `ready` with nothing read, and a later write here could publish
+  the stale bucket over a newer one. An entry dropped by a bucket's `gc`
+  is told as `sync <Changed> -deleted 1 -remote 1`. The tombstone horizon
+  is bounded at now: an entry stamped ahead by a device whose clock is
+  wrong no longer drops today's tombstones, and a `gc` set months ahead
+  no longer drops entries other devices wrote since. A bucket publish
+  refused for a reason that may pass is tried again (5 s, doubling up to
+  10 minutes) rather than at the next write.
+- `http download -resume` and `file download`: a 206 naming another
+  validator than the If-Range sent (a server that honours Range but not
+  If-Range, the file changed) and a 206 of unknown length read to the
+  close are not appended: the download starts again from 0. A 416 naming
+  the kept length is the file whole only within the call's size cap
+  (bytes another download of the url kept may be past it): beyond it the
+  download fails `too large` (an automatic fetch ends idle).
+- `shared retract` of an item the server no longer holds is done whatever
+  text the server's error carries (ejabberd's "Node not found" was taken
+  for a failure).
+- The one-time remote cleanup's failed deletes are tried again at the
+  next session (the next `<Ready>` after the stream went down), as its
+  docs said, not at the next start only.
 - `matrix <DecryptFailed>` carries `code`, why in one word for a host to
   act on (`text` stays English for the user): `no_session`, `withheld`,
   `unknown_index` (the key this device holds starts after the message),
@@ -51,6 +92,8 @@ Host-visible
   watch never said it (a MatrixRTC call and a voice channel alike).
 
 Docs
+- The `pte_seal` module's doc lists the synced lists 1.3 has (no `tags`;
+  the auto-download senders since 1.3.0-beta6).
 - `mux create_channel` and `update_channel` no longer say Megolm channels
   are refused: only MLS and the retired mux-megolm/0 are; a channel
   requiring `https://ns.another.im/megolm/0` is made in Megolm mode.

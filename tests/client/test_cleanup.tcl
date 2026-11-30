@@ -4,13 +4,17 @@
 # chats with them, what is current kept; the account's 1.3-beta nodes
 # deleted at a session, the 1.2 urn:tacky: nodes never; a failed delete
 # tried again at a later session; the installation's old tags settings.
+# The drafts and pins libtacky 1.2 kept in the account's settings go into
+# the sync store once before they are deleted (the 0.8 -> 0.9 upgrade).
 package require tcltest
 namespace import ::tcltest::*
 package require tacky::testhelpers
+package require tacky::draftsharness
 
 set acc user@example.com
 
 set cleanup_env [tacky_env -mock conn -account $acc]
+set cleanup_pep_env [tacky_env -mock conn -account $acc -extra-cleanup { ::drafts_h::cleanup }]
 
 proc cl_store {} { $::_client store }
 proc cl_acc {} { $::_client account_id }
@@ -173,5 +177,104 @@ test cleanup-installation-old-tags-settings-go {the installation's tags_custom, 
         ::tacky_cleanup::installation $db
         lmap k {tags_custom tags_ts workspaces_default tags_active} { tacky setting get -key $k }
     } -result {{} {} {} x}
+
+
+# The account settings exactly as libtacky v1.2.27's chatsync.tcl writes
+# them (SaveDraft, SaveCleared, PinsChanged): draft:<chat> a {TS TEXT}
+# list in microseconds, draft_cleared:<chat> the clear's microseconds,
+# chatsync_pins a dict chat -> [{id ID at SECS}...], chatsync_pins_ts.
+proc cl_v1227 {} {
+    set c $::_client
+    $c setting set -key draft:bob@example.com -value [list 1764000000000001 "half a thought – été"]
+    $c setting set -key draft:room@conference.example.com?join -value [list 1764000000000002 "to the room"]
+    $c setting set -key draft:carol@example.com -value [list 1764000000000003 "sent since"]
+    $c setting set -key draft_cleared:carol@example.com -value 1764000000000009
+    $c setting set -key draft:dave@example.com -value [list 1764000000000020 "typed after a clear"]
+    $c setting set -key draft_cleared:dave@example.com -value 1764000000000010
+    $c setting set -key draft:eve@example.com/phone -value [list 1764000000000004 "off the record"]
+    $c setting set -key draft:romeo+e2e-6@tg.example -value [list 1764000000000005 "secret"]
+    $c setting set -key draft:frank@example.com -value [list 1764000000000006 "older than the store"]
+    set pins [dict create \
+        bob@example.com [list [dict create id s1 at 1764000100] [dict create id s2 at 1764000200]] \
+        room@conference.example.com?join [list [dict create id r1 at 1764000300]] \
+        eve@example.com/phone [list [dict create id o1 at 1764000400]]]
+    $c setting set -key chatsync_pins -value $pins
+    $c setting set -key chatsync_pins_ts -value 1764000500000000
+    [cl_store] commit [list [::tacky::core::storage::op_module_put_text [cl_acc] otr chats eve@example.com/phone]]
+}
+
+# {exists deleted ts value} of a shared entry, the value parsed.
+proc cl_entry {key} {
+    set e [$::_client sync get -ns shared -key $key]
+    set v [dict get $e value]
+    if {$v ne ""} { set v [::tacky::core::json::parse $v] }
+    list [dict get $e exists] [dict get $e deleted] [dict get $e ts] $v
+}
+
+test cleanup-carries-the-1.2-drafts-and-pins-into-the-sync-store {an account's drafts and pinned messages as libtacky 1.2.27 kept them in its settings go into the sync store once, at their own stamps, before the settings go: a draft as draft/<chat> {"text"}, one cleared after it was written as a tombstone at the clear, pins as pins/<chat> in pin order; a secret chat's stay out; an entry the store holds newer stays} \
+    {*}$cleanup_env -body {
+        cl_v1227
+        $::_client sync put shared draft/frank@example.com {{"text":"newer"}} 1764000000000099 777
+        cl_local_again
+        set out {}
+        foreach k {draft/bob@example.com draft/room@conference.example.com?join draft/carol@example.com
+                draft/dave@example.com draft/eve@example.com/phone draft/romeo+e2e-6@tg.example
+                draft/frank@example.com pins/bob@example.com pins/room@conference.example.com?join
+                pins/eve@example.com/phone} {
+            lappend out $k [cl_entry $k]
+        }
+        lappend out pending [expr {[dict get [$::_client sync status] pending] > 0}]
+        lappend out left [lsearch -all -inline -regexp [cl_keys setting] {^(draft|chatsync_pins)}]
+    } -result [list \
+        draft/bob@example.com [list 1 0 1764000000000001 [list text "half a thought – été"]] \
+        draft/room@conference.example.com?join {1 0 1764000000000002 {text {to the room}}} \
+        draft/carol@example.com {0 1 1764000000000009 {}} \
+        draft/dave@example.com {1 0 1764000000000020 {text {typed after a clear}}} \
+        draft/eve@example.com/phone {0 0 0 {}} \
+        draft/romeo+e2e-6@tg.example {0 0 0 {}} \
+        draft/frank@example.com {1 0 1764000000000099 {text newer}} \
+        pins/bob@example.com {1 0 1764000500000000 {{id s1 at 1764000100} {id s2 at 1764000200}}} \
+        pins/room@conference.example.com?join {1 0 1764000500000000 {{id r1 at 1764000300}}} \
+        pins/eve@example.com/phone {0 0 0 {}} \
+        pending 1 left {}]
+
+test cleanup-carried-entries-go-up-at-the-first-session {what the upgrade carried into the sync store is published at the first session, sealed in its bucket} \
+    {*}$cleanup_pep_env -body {
+        cl_v1227
+        cl_local_again
+        ::drafts_h::up $::_client $::acc laptop
+        for {set i 0} {$i < 6} {incr i} { after 5; update; ::drafts_h::settle $::acc }
+        set bid [::tacky_sync::BidOf shared draft/bob@example.com]
+        expr {[::drafts_srv item $::acc https://ns.another.im/sync/0 $bid] ne ""}
+    } -result 1
+
+test cleanup-remote-retried-after-the-stream-went-down {a delete refused otherwise is not asked again in the same session, nor after a resume, which brings no <Ready>; once the stream went down the next <Ready> asks again; an answer of the earlier run counts for nothing} \
+    {*}$cleanup_env -body {
+        cl_session
+        set d [cl_deletes]
+        foreach x [lrange $d 1 end] { cl_answer [lindex $x 1] }
+        cl_answer [lindex $d 0 1] internal-server-error
+        update
+        set out [list [cl_get cleanup remote]]
+        cl_session
+        lappend out [llength [cl_deletes]]
+        $::_client bus publish <Interrupted>
+        $::_client bus publish <Resumed>
+        lappend out [llength [cl_deletes]]
+        $::_client bus publish <Disconnect>
+        cl_session
+        set d [cl_deletes]
+        lappend out [llength $d]
+        # A late answer of the first run is not this run's.
+        $::_client bus publish <Disconnect>
+        cl_session
+        set d2 [cl_deletes]
+        foreach x $d { cl_answer [lindex $x 1] }
+        update
+        lappend out [cl_get cleanup remote]
+        foreach x $d2 { cl_answer [lindex $x 1] }
+        update
+        lappend out [cl_get cleanup remote]
+    } -result {{} 0 0 10 {} 1}
 
 cleanupTests

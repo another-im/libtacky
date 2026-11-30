@@ -382,4 +382,117 @@ test sync-no-identity-stays-local {without an OMEMO identity the store keeps its
         list [dict get [$::_client sync status] state] [sync_fetches]
     } -result {local {}}
 
+# Keys {k0 k1 ...} of namespace shared that fall in bucket $bid, $n of them.
+proc sync_keys_in {bid n {stem k}} {
+    set keys {}
+    for {set i 0} {[llength $keys] < $n} {incr i} {
+        if {[sync_bid shared $stem$i] eq $bid} { lappend keys $stem$i }
+    }
+    return $keys
+}
+
+test sync-a-resume-during-the-first-read-reads-again {a stream that goes down while the connect's read of the store is on its way and is then resumed reads the store again: what another device wrote meanwhile is taken, not left unread for the session} \
+    {*}$sync_env -body {
+        set o [sync_other]
+        sync_up
+        set b1 [sync_bid shared late]
+        set x1 [sync_bucket_xml $b1 [list [list shared late theirs [expr {[tacky::clock microseconds] + 5}] 777 0]]]
+        ::drafts_srv put $acc $NS_SYNC $b1 [sync_from_other $o $b1 1001 $x1]
+        ::drafts_srv put $acc $NS_SYNC head [sync_from_other $o head 1002 \
+            [sync_head_xml [list [list $b1 1001 777 [sync_sha $x1] 10]]]]
+        $::_client conn clear
+        $::_client conn fire_ready 0
+        update
+        set mid [dict get [$::_client sync status] state]
+        $::_client OnInterrupted gone
+        $::_client conn fire_ready 1
+        sync_settle
+        list $mid [dict get [$::_client sync get -ns shared -key late] value] \
+            [dict get [$::_client sync status] state]
+    } -result {reading theirs ready}
+
+test sync-an-entry-ahead-of-now-moves-no-horizon {an entry stamped a year ahead (a device whose clock is wrong) does not move the tombstone horizon past now: a tombstone of ten days ago stays in the bucket and no gc goes up} \
+    {*}$sync_env -body {
+        set o [sync_other]
+        sync_up
+        set bid [sync_bid shared a]
+        lassign [sync_keys_in $bid 2 h] future tomb
+        set now [tacky::clock microseconds]
+        set day [expr {86400 * 1000000}]
+        $::_client sync put shared $tomb "" [expr {$now - 10 * $day}] 777 1
+        $::_client sync put shared $future x [expr {$now + 365 * $day}] 777
+        sync_settle
+        set xml [sync_open $bid $o]
+        list [expr {[lsort [lmap e [sync_entries $xml] {lindex $e 1}]] eq [lsort [list $future $tomb]]}] \
+            [xsearch [::tacky::core::xml::parse $xml] -get @gc]
+    } -result {1 {}}
+
+test sync-a-gc-ahead-of-now-drops-nothing-recent {a bucket whose gc a device with its clock ahead set months past now drops no entry of today that went up here and is missing from it: the entry stays and goes up again} \
+    {*}$sync_env -body {
+        set o [sync_other]
+        sync_up
+        set bid [sync_bid shared a]
+        lassign [sync_keys_in $bid 1 m] mine
+        $::_client sync set -ns shared -key $mine -value kept
+        sync_settle
+        set now [tacky::clock microseconds]
+        set gc [expr {$now + 275 * 86400 * 1000000}]
+        set xml [sync_bucket_xml $bid [list [list shared other x $now 777 0]] $gc]
+        sync_event $bid [sync_from_other $o $bid [expr {$now + 1}] $xml]
+        sync_settle
+        set up [sync_open $bid $o]
+        list [dict get [$::_client sync get -ns shared -key $mine] value] \
+            [expr {$mine in [lmap e [sync_entries $up] {lindex $e 1}]}] \
+            [expr {[xsearch [::tacky::core::xml::parse $up] -get @gc] < $gc}]
+    } -result {kept 1 1}
+
+test sync-an-entry-dropped-by-the-horizon-is-told-deleted {an entry gone from a bucket below its gc, dropped here, is told to the host as deleted (remote), so the host does not keep showing it or write it back} \
+    {*}$sync_env -body {
+        set o [sync_other]
+        sync_up
+        set bid [sync_bid shared a]
+        lassign [sync_keys_in $bid 1 d] gone
+        $::_client sync put shared $gone old 1000
+        sync_settle
+        set ::sync_events {}
+        set now [tacky::clock microseconds]
+        set xml [sync_bucket_xml $bid [list [list shared other x $now 777 0]] 5000]
+        sync_event $bid [sync_from_other $o $bid [expr {$now + 1}] $xml]
+        sync_settle
+        list [dict get [$::_client sync get -ns shared -key $gone] exists] \
+            [expr {[list shared $gone "" 1 1] in $::sync_events}]
+    } -result {0 1}
+
+test sync-a-publish-refused-for-now-is-tried-again {a bucket publish refused for a reason that may pass (resource-constraint) is tried again after a wait, and goes up once the server takes it; one refused for good (not-allowed) is not} \
+    {*}$sync_env -body {
+        set o [sync_other]
+        sync_up
+        set saved $::tacky_sync::RETRY_FIRST_MS
+        set ::tacky_sync::RETRY_FIRST_MS 400
+        try {
+            ::drafts_srv refuse $NS_SYNC resource-constraint
+            $::_client sync set -ns shared -key r -value v
+            sync_settle
+            set before [sync_open [sync_bid shared r] $o]
+            ::drafts_srv accept $NS_SYNC
+            for {set i 0} {$i < 50 && [sync_open [sync_bid shared r] $o] eq ""} {incr i} {
+                after 100
+                sync_settle
+            }
+            set after [sync_entries [sync_open [sync_bid shared r] $o]]
+            ::drafts_srv refuse $NS_SYNC not-allowed
+            $::_client conn clear
+            $::_client sync set -ns shared -key r -value w
+            sync_settle
+            ::drafts_srv accept $NS_SYNC
+            set n1 [llength [::drafts_srv publishes]]
+            after 600
+            sync_settle
+            set retried [expr {[llength [::drafts_srv publishes]] > $n1}]
+        } finally {
+            set ::tacky_sync::RETRY_FIRST_MS $saved
+        }
+        list $before $after $retried [dict get [$::_client sync status] pending]
+    } -result {{} {{shared r v 0}} 0 1}
+
 cleanupTests

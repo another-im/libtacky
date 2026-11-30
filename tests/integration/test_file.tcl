@@ -545,7 +545,10 @@ namespace eval ::test::file_int {
     #   - Prosody (mod_http_file_share): Last-Modified only, a 206 to a
     #     Range, If-Range not looked at (a 206 under another validator too;
     #     a slot's file never changes under its url), and a 416 with no
-    #     Content-Range, which the client takes for "start again".
+    #     Content-Range, which the client takes for "start again". A 206
+    #     naming another validator than the If-Range sent is not appended
+    #     (refused "bad Content-Range", since FR13 D10): the file stays as
+    #     kept, and the http and file modules ask again from 0.
     proc rangeGet {url path offset ifRange} {
         package require tacky::http
         set var [namespace current]::rg
@@ -567,7 +570,7 @@ namespace eval ::test::file_int {
     }
 
     test file-int-download-resumes-with-a-range \
-        {a download of the upload service's file resumed from 100000 bytes, under its validator, under another and from the end, ends whole each time, and the service answers as measured (ejabberd 200 to every Range, Prosody 206 and a 416)} \
+        {a download of the upload service's file resumed from 100000 bytes, under its validator, under another and from the end, ends whole each time, and the service answers as measured (ejabberd 200 to every Range, Prosody 206 and a 416; Prosody's 206 under another validator refused, the kept bytes untouched, and asked again from 0)} \
         {*}$common -body {
             set bytes ""
             for {set i 0} {$i < 5} {incr i} { append bytes [::tacky::crypto::random 60000] }
@@ -580,13 +583,20 @@ namespace eval ::test::file_int {
             set ok206 [expr {[slurp $p] eq $bytes}]
             cutTo $p 100000
             set r200 [rangeGet $url $p 100000 {"not-this-file"}]
+            set s200 [dict get $r200 status]
+            if {[string match "bad Content-Range: *" [dict get $r200 error]]} {
+                set s200 refused
+                set kept [expr {[file size $p] == 100000}]
+                rangeGet $url $p 0 ""
+                if {!$kept} { set s200 refused-but-touched }
+            }
             set ok200 [expr {[slurp $p] eq $bytes}]
             set r416 [rangeGet $url $p 300000 $v]
             set ok416 [expr {[slurp $p] eq $bytes}]
             file delete $p
             set seen [list [dict get $whole status] [expr {$v ne ""}] [dict get $r206 status] \
-                [dict getdef $r206 offset -] [dict get $r200 status] [dict get $r416 status]]
-            set known {ejabberd {200 1 200 0 200 200} prosody {200 1 206 100000 206 416}}
+                [dict getdef $r206 offset -] $s200 [dict get $r416 status]]
+            set known {ejabberd {200 1 200 0 200 200} prosody {200 1 206 100000 refused 416}}
             set srv [expr {[info exists ::env(XMPP_SERVER)] ? $::env(XMPP_SERVER) : ""}]
             list $ok206 $ok200 $ok416 [expr {![dict exists $known $srv]
                 || [dict get $known $srv] eq $seen ? "as measured" : $seen}]

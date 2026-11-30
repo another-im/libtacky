@@ -593,8 +593,15 @@ tacky::type tacky_http {
         set resume [dict get $r resume]
         if {$code == 416 && [llength $resume] == 2} {
             # Asked from the end of what is here: complete when the length
-            # the server names is that, else from the start again.
+            # the server names is that, else from the start again. Bytes
+            # kept by another call (Kept is by url) are held to this one's
+            # cap: past it the file is too large here.
             set have [lindex $resume 0]
+            set max [dict getdef [dict get $r req] -max-bytes 0]
+            if {[string is entier -strict $max] && $max > 0 && $have > $max} {
+                $self Fail $r "too large" $result
+                return
+            }
             if {[dict getdef $result length ""] eq $have
                     && ![catch {file size [dict get $r dest]} size] && $size == $have} {
                 set code 200

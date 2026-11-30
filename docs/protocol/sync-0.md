@@ -91,7 +91,8 @@ On `<Ready>` a device fetches `head` alone, then only the buckets whose
 (XEP-0060 §6.5.8). With nothing changed a connect costs one small item.
 A node with no `head` (its writer stopped between a bucket and the head),
 or a head this device cannot open, has every item read at once. A resumed
-stream (XEP-0198) reads nothing. PEP events (`+notify`) bring a
+stream (XEP-0198) reads nothing, unless it went down while the connect's
+read was on its way: then it reads again. PEP events (`+notify`) bring a
 bucket or the head as it changes; a bucket event is merged at once.
 
 ### 3.2 Writing
@@ -100,7 +101,13 @@ A write changes the local copy and is published after 500 ms, so a burst
 of writes to one bucket is one publish. The bucket goes first; once the
 server answers, the head with that bucket's new line. A head publish lost
 to a crash is repeated at the next `<Ready>` (kept as pending in the
-store).
+store). A bucket publish the server refuses for a reason that may pass (a
+`wait` condition, a timeout, an internal error) is tried again after 5 s,
+the wait doubling up to 10 minutes; one refused for good
+(`feature-not-implemented`, `service-unavailable`, `not-allowed`,
+`forbidden`, `not-authorized`, `not-acceptable`, `policy-violation`,
+`bad-request`, `precondition-not-met`, `conflict`) waits for the next
+write, merge or connect.
 
 ## 4. Merge
 
@@ -118,10 +125,15 @@ newer one.
   device whose knowledge of a bucket is newer than the node's head line
   publishes the head again after the same jitter.
 - Tombstones are dropped from a bucket when older than 90 days before the
-  bucket's newest entry; the bucket's `gc` says up to where. A local entry
-  older than a bucket's `gc` and absent from it is dropped here, never
-  published back (a device away longer than 90 days does not bring a
-  deleted key back), unless it was written here and has not gone up yet.
+  bucket's newest entry or now, whichever is earlier (an entry stamped
+  ahead by a device whose clock is wrong moves the horizon no further than
+  now); the bucket's `gc` says up to where. A local entry older than a
+  bucket's `gc` and absent from it is dropped here (and told to the host
+  as deleted), never published back (a device away longer than 90 days
+  does not bring a deleted key back), unless it was written here and has
+  not gone up yet. A `gc` later than now less 90 days by more than a day
+  was written by a device whose clock is ahead: it counts as now less 90
+  days plus a day.
 - A bucket or the head this device cannot open yet (sealed before it
   joined, or signed by an own device whose identity is not in yet) is not
   published over at first: the changes wait here until it opens (re-read
@@ -213,7 +225,7 @@ Rules:
 - Shared items are not encrypted: whoever the access model admits reads
   them, as an avatar.
 
-## 7. Well-known keys and the data of 1.3 betas
+## 7. Well-known keys and the data of earlier versions
 
 ### 7.1 Well-known `shared` keys
 
@@ -259,8 +271,9 @@ Each device deletes it once instead, without reading it:
   count as deleted;
 - the device's own copies the old modules kept (the account settings
   `draft:*`, `draft_cleared:*`, `chatsync_pins*`, `chatsync_styles*`,
-  `chatsync_style_publish*`; the profile style's and the cover's state;
-  the move's own state; the installation's `tags_custom`, `tags_ts` and
+  `chatsync_style_publish*`, the drafts and pins among them carried into
+  the store first, 7.3; the profile style's and the cover's state; the
+  move's own state; the installation's `tags_custom`, `tags_ts` and
   `workspaces_default`).
 
 Done is marked on the device, never synced. A delete that fails otherwise
@@ -274,6 +287,27 @@ The 1.2 line's nodes (`urn:tacky:drafts:0`, `urn:tacky:pins:0`,
 `urn:tacky:tags:0`, `urn:tacky:mute:0` and the other `urn:tacky:*` lists)
 are neither read nor deleted: they are the data of 1.2 devices, which may
 run beside this one.
+
+### 7.3 The drafts and pins of 1.2 (carried over once)
+
+libtacky 1.2 (the app's 0.8) keeps a user's unsent drafts and pinned
+messages in the account's settings: `draft:<chat>` a `{TS TEXT}` list
+(microseconds), `draft_cleared:<chat>` when the draft was last cleared,
+`chatsync_pins` every chat's pins (`{<chat> {{id ID at SECS} ...}}`) and
+`chatsync_pins_ts` the list's stamp. Before the cleanup deletes them
+(7.2), each device writes them once into the store at their own stamps,
+as the hosts keep them (7.1):
+
+- a draft as `draft/<chat>` `{"text": TEXT}` at TS; one cleared at or
+  after TS as a tombstone at the clear's stamp;
+- a chat's pins as `pins/<chat>` `[{"id": ID, "at": SECS}, ...]` in pin
+  order, at `chatsync_pins_ts` (else the chat's newest pin's time).
+
+An entry the store holds newer (another device's) wins as any write
+would; the entries go up at the first session. A secret chat's draft or
+pins (an OTR chat, an MTProto secret chat) are not carried: every device
+of the account reads the store. An entry the store refuses (larger than
+its limits) is logged by key and left out.
 
 ## 8. Interoperability
 

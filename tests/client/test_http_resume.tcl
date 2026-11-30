@@ -69,7 +69,10 @@ set ::CUT 70000
 
 # Serve NAME: its body, its validators (etag "" for none, lm a date or ""),
 # and the plan of its next requests, one word each ({cut N}, ignore, {416
-# LENGTH}, badrange, 503, serve; past the plan, serve).
+# LENGTH}, badrange, 503, serve, noifrange: a 206 to any Range whatever
+# If-Range names, {star N}: a 206 from the Range of N bytes, its
+# Content-Range's length `*` and no Content-Length, closed; past the plan,
+# serve).
 proc rs_file {name body {etag {"v1"}} {lm ""} {plan {}}} {
     set ::R($name) [dict create body $body etag $etag lm $lm plan $plan n 0]
 }
@@ -142,9 +145,20 @@ proc srv_read {ch} {
             catch {close $ch}
             return
         }
+        star {
+            set part [string range $body $range [expr {$range + [lindex $step 1] - 1}]]
+            set head "HTTP/1.1 206 Partial Content\r\nConnection: close\r\n"
+            foreach {k v} [concat $val [list Content-Range "bytes $range-[expr {$size - 1}]/*"]] {
+                append head "$k: $v\r\n"
+            }
+            puts -nonewline $ch "$head\r\n$part"
+            catch {close $ch}
+            return
+        }
         cut { set cut [lindex $step 1] }
     }
-    if {$range ne "" && [lindex $step 0] ne "ignore" && ($ifr eq "" || $ifr eq $current)
+    if {$range ne "" && [lindex $step 0] ne "ignore"
+            && ($ifr eq "" || $ifr eq $current || [lindex $step 0] eq "noifrange")
             && $range < $size} {
         set status "206 Partial Content"
         set extra [list Content-Range "bytes $range-[expr {$size - 1}]/$size"]
@@ -300,6 +314,53 @@ test http-resume-a-206-from-elsewhere-starts-again {a 206 whose Content-Range do
         list [lmap s [lrange $::_seen end-1 end] {lindex $s 1}] [lindex $r 0] \
             [dict get [lindex $r 1] status] [expr {$got eq $::FILE}]
     } -result {{70000 {}} ok 200 1}
+
+test http-resume-a-206-under-another-validator-starts-again {a server that honours Range but not If-Range answers a changed file's 206 under its new ETag: those bytes are not appended to the old ones, the download starts again from 0 and gives the new file whole} \
+    {*}$plainEnv -body {
+        set srv [srv_start]
+        rs_file ga $::FILE {"v1"} "" [list [list cut $::CUT] noifrange]
+        set out [file join [temporaryDirectory] rs-ga.bin]
+        stop_short ga1 ga $out
+        set new [bytes_of 200000 13]
+        dict set ::R(ga) body $new
+        dict set ::R(ga) etag {"v2"}
+        call download -id ga2 -url [url ga] -path $out -resume 1
+        set r [answer]
+        srv_stop $srv
+        set got [slurp $out]
+        file delete $out
+        list [lmap s [lrange $::_seen end-1 end] {lrange $s 1 2}] [lindex $r 0] \
+            [dict get [lindex $r 1] status] [dict get [lindex $r 1] resumed] [expr {$got eq $new}]
+    } -result {{{70000 {"v1"}} {{} {}}} ok 200 0 1}
+
+test http-resume-a-206-of-no-length-read-to-the-close-starts-again {a 206 naming no whole length (bytes N-M/*) with no Content-Length cannot tell a cut body from a whole one: it is not appended, the download starts again from 0} \
+    {*}$plainEnv -body {
+        set srv [srv_start]
+        rs_file gb $::FILE {"v1"} "" [list [list cut $::CUT] [list star 1000]]
+        set out [file join [temporaryDirectory] rs-gb.bin]
+        stop_short gb1 gb $out
+        call download -id gb2 -url [url gb] -path $out -resume 1
+        set r [answer]
+        srv_stop $srv
+        set got [slurp $out]
+        file delete $out
+        list [lmap s [lrange $::_seen end-1 end] {lindex $s 1}] [lindex $r 0] \
+            [dict get [lindex $r 1] status] [expr {$got eq $::FILE}]
+    } -result {{70000 {}} ok 200 1}
+
+test http-resume-a-416-is-held-to-the-cap {a 416 naming the kept length is the file whole only within this call's -max_bytes: bytes an uncapped download kept are too large for a capped one, and go} \
+    {*}$plainEnv -body {
+        set srv [srv_start]
+        rs_file gc $::FILE {"v1"} "" [list [list cut $::CUT] [list 416 $::CUT]]
+        set out [file join [temporaryDirectory] rs-gc.bin]
+        stop_short gc1 gc $out
+        call download -id gc2 -url [url gc] -path $out -resume 1 -max_bytes 50000
+        set r [answer]
+        srv_stop $srv
+        set left [file exists $out]
+        file delete $out
+        list [lindex $::_seen end 1] $r $left
+    } -result {70000 {error {too large}} 0}
 
 test http-resume-by-last-modified {with no ETag the Last-Modified date is the If-Range} \
     {*}$plainEnv -body {
@@ -584,6 +645,27 @@ test file-download-resumes-an-encrypted-share-and-checks-it-whole {an OMEMO shar
         list $good [lindex $::_seen end 1] [lindex $::_done 0] [string match decrypt:* [lindex $::_done 1]] \
             [file exists $full2.part] [file exists $full2] [$::_client file CachedFile [$::_client file UrlHash $share2]]
     } -result {{70000 70000 ok 1} 70000 error 1 0 0 {}}
+
+test file-download-a-416-is-held-to-the-cap {a .part another fetch of the url left, larger than this automatic fetch's cap, is not taken whole from a 416 naming its length: the fetch ends idle as one past its cap} \
+    {*}[tacky_env -mock conn -account $acc -capture-emit 1] -body {
+        set srv [srv_start]
+        rs_file ff $::FILE {"v1"} "" [list [list 416 $::CUT]]
+        set u [url ff]
+        set full [$::_client file AttachPath $u]
+        file mkdir [file dirname $full]
+        set ch [open $full.part wb]
+        puts -nonewline $ch [string range $::FILE 0 $::CUT-1]
+        close $ch
+        array set [$::_client file info vars Partials] [list $full.part \
+            [dict create size $::CUT validator {"v1"} fetchurl $u at [clock milliseconds]]]
+        set id [$::_client file NewTransfer download $u "" 50000]
+        $::_client file SetTransfer $id tmpfile $full.part
+        $::_client file SetTransfer $id fetchurl $u
+        $::_client file StartFetch $id $full
+        until {[lindex [fu_last] 0] in {idle failed done}}
+        srv_stop $srv
+        list [lindex $::_seen end 1] [lrange [fu_last] 0 1] [file exists $full]
+    } -result {70000 {idle {}} 0}
 
 test file-download-the-size-cap-keeps-no-part {an automatic fetch stopped by its size cap leaves no .part for a resume} \
     {*}[tacky_env -mock conn -account $acc -capture-emit 1] -body {

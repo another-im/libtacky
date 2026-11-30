@@ -11,7 +11,9 @@
 # item each (b00..b3f); item `head` lists each bucket's last write and the
 # SHA-256 of its plaintext, so a connect reads the head and then only the
 # buckets that changed (at most 8 per request). A resumed stream reads
-# nothing; PEP events bring each change.
+# nothing, PEP events bring each change, unless the stream went down while
+# the connect's read was on its way: its answers are dropped, so the
+# resume reads the store again.
 #
 #   <bucket xmlns='https://ns.another.im/sync/0' id='b1c' gc='TS'>
 #     <e space='NS' k='KEY' ts='TS' dev='DEV' ?del='1'?>VALUE</e> ...
@@ -26,10 +28,15 @@
 # entry; when this device then holds something the node's copy lacks it
 # publishes the merged bucket after a random MERGE_JITTER_MS, which two
 # devices writing one bucket at once converge through. Tombstones are
-# dropped from a bucket 90 days (GC_US) before its newest entry, the
-# bucket's `gc` saying up to where; an entry here older than a bucket's gc
-# and absent from it is dropped, unless it was written here and never
-# went up.
+# dropped from a bucket 90 days (GC_US) before its newest entry or now,
+# whichever is earlier, the bucket's `gc` saying up to where; an entry
+# here older than a bucket's gc and absent from it is dropped (and told
+# deleted), unless it was written here and never went up. A gc later than
+# now less GC_US, give or take GC_SKEW_US (a device whose clock is far
+# ahead wrote it), is taken as that bound. A bucket publish the server
+# refuses for a reason that may pass (a wait, a timeout, an internal
+# error) is tried again after RETRY_FIRST_MS, doubling up to
+# RETRY_MAX_MS.
 #
 # Tacky API (docs/protocol/sync-0.md; the schema's module sync):
 #   tacky sync set -acc A -ns NS -key K -value V   -> SyncEntry
@@ -63,8 +70,17 @@ tacky::type tacky_sync {
     typevariable MAX_BYTES 1048576
     typevariable MAX_ENTRIES 4096
     typevariable MAX_NS 64
-    # Tombstones are kept this long before the bucket's newest entry.
+    # Tombstones are kept this long before the bucket's newest entry (or
+    # now, when that is earlier); a gc is believed up to GC_SKEW_US past
+    # now less GC_US (Horizon).
     typevariable GC_US [expr {90 * 86400 * 1000000}]
+    typevariable GC_SKEW_US [expr {86400 * 1000000}]
+    # A bucket publish refused for good: nothing is tried again until the
+    # next write, merge or connect.
+    typevariable PUBLISH_FINAL {
+        feature-not-implemented service-unavailable not-allowed forbidden not-authorized
+        not-acceptable policy-violation bad-request precondition-not-met conflict
+    }
     # Buckets fetched per request.
     typevariable FETCH_BATCH 8
 
@@ -84,6 +100,9 @@ tacky::type tacky_sync {
     variable Hlc 0
     # local | offline | reading | ready
     variable State offline
+    # 1 when the stream went down during the connect's read: a resume
+    # reads again (OnResumed).
+    variable ReadCut 0
     # Buckets of this read still to come back.
     variable Fetching {}
     # Items of the node not openable here (not sealed to this device yet,
@@ -102,6 +121,10 @@ tacky::type tacky_sync {
     variable RereadWanted 0
     variable PublishToken ""
     variable MergeToken ""
+    # A refused bucket publish tried again (OnPublished): the token and the
+    # wait before the next try (0 while nothing failed).
+    variable RetryToken ""
+    variable RetryMs 0
     variable HeadToken ""
     variable ReadSerial 0
     # 1 once a publish was refused for want of PEP this connection.
@@ -125,7 +148,7 @@ tacky::type tacky_sync {
     }
 
     destructor {
-        foreach t [list $PublishToken $MergeToken $HeadToken $GraceToken] { tacky::clock after cancel $t }
+        foreach t [list $PublishToken $MergeToken $HeadToken $GraceToken $RetryToken] { tacky::clock after cancel $t }
         catch {$client pubsub unhandler $NODE}
         catch {$client bus unsubscribe $self}
     }
@@ -257,14 +280,15 @@ tacky::type tacky_sync {
 
     # The bucket's entries as published: tombstones older than GC_US before
     # the newest entry dropped, `gc` the horizon (kept from the node's when
-    # that is later).
+    # that is later). An entry stamped ahead of now (a device whose clock
+    # is ahead wrote it) moves the horizon no further than now.
     method Compact {bid} {
         set b [dict get $Buckets $bid]
         set entries [dict get $b entries]
         set newest 0
         dict for {k e} $entries { if {[dict get $e ts] > $newest} { set newest [dict get $e ts] } }
-        set horizon [expr {$newest - $GC_US}]
-        set gc [dict getdef $b gc 0]
+        set horizon [expr {min($newest, [tacky::clock microseconds]) - $GC_US}]
+        set gc [Horizon [dict getdef $b gc 0]]
         if {$horizon > $gc} {
             set kept {}
             set dropped 0
@@ -368,7 +392,11 @@ tacky::type tacky_sync {
 
     method OnReady {args} {
         incr ReadSerial
+        set ReadCut 0
         set NoPepTold 0
+        tacky::clock after cancel $RetryToken
+        set RetryToken ""
+        set RetryMs 0
         set Fetching {}
         set UnreadBids {}
         set HeadUnread 0
@@ -391,6 +419,13 @@ tacky::type tacky_sync {
     }
 
     method OnResumed {args} {
+        if {$ReadCut} {
+            # The read's answers were dropped with its serial (OnDown): the
+            # store was never read this session.
+            set ReadCut 0
+            $self OnReady
+            return
+        }
         if {$State eq "offline"} {
             set State [expr {[$self Dev] == 0 ? "local" : "ready"}]
         }
@@ -398,6 +433,7 @@ tacky::type tacky_sync {
     }
 
     method OnDown {args} {
+        if {$State eq "reading"} { set ReadCut 1 }
         if {$State ne "local"} { set State offline }
         set Fetching {}
         set InFlight {}
@@ -410,6 +446,9 @@ tacky::type tacky_sync {
         set HeadToken ""
         tacky::clock after cancel $GraceToken
         set GraceToken ""
+        tacky::clock after cancel $RetryToken
+        set RetryToken ""
+        set RetryMs 0
     }
 
     # An identity made after the read: the store can be sealed now.
@@ -592,8 +631,9 @@ tacky::type tacky_sync {
         set here [dict getdef $Buckets $bid [dict create entries {} gc 0]]
         set entries [dict get $here entries]
         set rentries [dict get $remote entries]
-        set rgc [dict get $remote gc]
+        set rgc [Horizon [dict get $remote gc]]
         set changed {}
+        set dropped {}
         set ahead 0
         dict for {k e} $rentries {
             $self Saw [dict get $e ts]
@@ -610,12 +650,13 @@ tacky::type tacky_sync {
             # Gone from the node below its horizon: deleted and forgotten
             # there, unless it was written here and never went up.
             if {[dict get $e ts] < $rgc && ![dict getdef $e u 0]} {
+                if {![dict get $e del]} { lappend dropped $k $e }
                 dict unset entries $k
                 continue
             }
             set ahead 1
         }
-        set gc [expr {max([dict get $here gc], $rgc)}]
+        set gc [expr {max([Horizon [dict get $here gc]], $rgc)}]
         if {[dict size $entries]} {
             dict set Buckets $bid [dict create entries $entries gc $gc]
         } else {
@@ -633,6 +674,19 @@ tacky::type tacky_sync {
             lassign [split $k \x00] ns key
             $self Tell $ns $key $e 1
         }
+        # Dropped by the horizon: deleted on the account's other devices.
+        foreach {k e} $dropped {
+            lassign [split $k \x00] ns key
+            $self Tell $ns $key [dict replace $e value "" del 1] 1
+        }
+    }
+
+    # A bucket's gc as believed here: at most now less GC_US, give or take
+    # GC_SKEW_US. A later one was set by a device whose clock is ahead and
+    # would drop what others wrote since.
+    proc Horizon {gc} {
+        set most [expr {[tacky::clock microseconds] - $GC_US + $GC_SKEW_US}]
+        expr {$gc > $most ? $most : $gc}
     }
 
     method Tell {ns key e remote} {
@@ -831,6 +885,20 @@ tacky::type tacky_sync {
         }
     }
 
+    # A refused publish tried again: the bucket is still dirty, and Flush
+    # sends every dirty bucket.
+    method ScheduleRetry {} {
+        if {$RetryToken ne "" || $State ne "ready"} return
+        set RetryMs [expr {$RetryMs == 0 ? $::tacky_sync::RETRY_FIRST_MS
+            : min($RetryMs * 2, $::tacky_sync::RETRY_MAX_MS)}]
+        set RetryToken [tacky::clock after $RetryMs [mymethod OnRetry]]
+    }
+
+    method OnRetry {} {
+        set RetryToken ""
+        $self Flush
+    }
+
     method ScheduleMerge {} {
         if {$MergeToken ne "" || $State ne "ready"} return
         lassign $::tacky_sync::MERGE_JITTER_MS lo hi
@@ -926,9 +994,11 @@ tacky::type tacky_sync {
                 set NoPepTold 1
             } else {
                 $client emit sync <Failed> -reason $cond
+                if {$cond ni $PUBLISH_FINAL} { $self ScheduleRetry }
             }
             return
         }
+        set RetryMs 0
         if {$f eq ""} return
         # Entries that changed while it was on its way stay dirty.
         set now [$self BucketXmlIfAny $bid]
@@ -1001,4 +1071,8 @@ namespace eval ::tacky_sync {
     # changes back (ForgetGoneSigners).
     variable UNREAD_GRACE_MS 120000
     variable MERGE_JITTER_MS {200 2000}
+    # A bucket publish refused for a reason that may pass is tried again
+    # after the first wait, doubling up to the most (OnPublished).
+    variable RETRY_FIRST_MS 5000
+    variable RETRY_MAX_MS 600000
 }

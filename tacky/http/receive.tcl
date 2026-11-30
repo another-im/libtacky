@@ -116,8 +116,13 @@ proc ::tacky::http::BodyStart {t eof} {
 # the whole body's length, 0 while unknown, as progress counts it (TOTAL,
 # the framing's, is this answer's). A 200 is the whole body from the start;
 # a 206 to a resume continues the file at the offset its Content-Range
-# must start at; with an offset anything else (a 416, an error page) goes
-# to memory, the file left as it was.
+# must start at, and only when it names the validator the kept bytes were
+# asked under or none (RFC 9110 §15.3.7.3: parts are combined only under
+# one strong validator; a server that honours Range but not If-Range would
+# splice two versions) and its end can be told (a length, its own or
+# Content-Range's: a read to the close of unknown length cannot tell a
+# cut body from a whole one); with an offset anything else (a 416, an
+# error page) goes to memory, the file left as it was.
 proc ::tacky::http::FileAnswer {t status total} {
     set offset [Get $t offset]
     set headers [Get $t rheaders]
@@ -126,9 +131,16 @@ proc ::tacky::http::FileAnswer {t status total} {
         if {$first eq "" || $first != $offset} {
             Abort "bad Content-Range: \"[Header $headers content-range]\" for bytes=$offset-"
         }
+        if {![SameValidator [Get $t if_range] $headers]} {
+            Abort "bad Content-Range: the 206 names another validator than \"[Get $t if_range]\""
+        }
+        set framing [lindex [Framing $headers] 0]
+        if {$whole eq "" && $framing eq "close"} {
+            Abort "bad Content-Range: \"[Header $headers content-range]\" of no length, read to the close"
+        }
         Put $t base $offset
         if {$whole eq ""} {
-            set whole [expr {[lindex [Framing $headers] 0] eq "length" ? $offset + $total : ""}]
+            set whole [expr {$framing eq "length" ? $offset + $total : ""}]
         }
         Put $t length $whole
     } elseif {$status == 200 || ($offset == 0 && $status == 206)} {
@@ -146,6 +158,17 @@ proc ::tacky::http::FileAnswer {t status total} {
     Put $t kept 1
     Put $t validator [Validator $headers]
     return [expr {[Get $t length] eq "" ? 0 : [Get $t length]}]
+}
+
+# 1 when a 206's HEADERS may continue bytes kept under validator V (what
+# was sent as If-Range): it names V as its ETag or its Last-Modified, or
+# names neither (nothing to compare; the Content-Range check holds).
+proc ::tacky::http::SameValidator {v headers} {
+    if {$v eq ""} { return 1 }
+    set etag [Header $headers etag]
+    set date [Header $headers last-modified]
+    if {$etag eq "" && $date eq ""} { return 1 }
+    expr {$v eq $etag || $v eq $date}
 }
 
 # What a resume sends as If-Range (RFC 9110 §13.1.5): the answer's ETag

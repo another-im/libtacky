@@ -504,6 +504,44 @@ test backup-format-restores-as-a-new-device \
         {attachments={url https://x/y.png type image name y.png}} forward=1 raw=1 \
         {reaction=❤️ 👍} read=4000000 muted=1 again=1]
 
+test backup-format-the-sync-store-travels-to-go-up-again \
+    {the sync store's buckets (drafts, pins, workspaces since 1.3) are in the document without what the device read of the node, a secret chat's entry left out, and restore as entries written here and not yet published (u 1, the bucket dirty, nothing seen), so the new device sends them up; the store's head and clock stay behind} \
+    -setup {
+        lassign [bf_dirs] root cfg data
+        set files [bf_small_installation $root pw]
+        set s [tacky_store %AUTO% -path [dict get $files juliet@capulet.lit.aps]]
+        set a [$s account_id juliet@capulet.lit]
+        set db [$s db]
+        set entries [dict create \
+            "shared\x00draft/romeo@montague.net" [dict create value {{"text":"hi"}} ts 100 dev 5 del 0 u 0] \
+            "shared\x00pins/romeo@montague.net/orchard" [dict create value {[]} ts 101 dev 5 del 0 u 0] \
+            "shared\x00workspaces" [dict create value "" ts 102 dev 5 del 1 u 0]]
+        foreach {m k v} [list sync b:b07 [dict create entries $entries gc 7 seen abc dirty 0] \
+                sync state {head {} head_dirty 0 hlc 5} otr chats romeo@montague.net/orchard] {
+            set v [bf_utf8 $v]
+            $db eval {INSERT INTO module_state(account_id, module, key, value) VALUES ($a, $m, $k, @v)}
+        }
+        $s destroy
+        set out [file join $root me.xml]
+        tacky_backup export $out "" $files -format plain -generator libtacky/test
+    } -cleanup {
+        file delete -force $root
+    } -body {
+        set target [bf_fresh $root new]
+        lassign $target accounts dataDir
+        tacky_backup import $out "ignored for a plain file" {*}$target \
+            [list [dict create kind passphrase secret "new pw"]]
+        set dek [bf_restored_key $target [dict create kind passphrase secret "new pw"]]
+        bf_with_db [file join $dataDir juliet@capulet.lit.aps] $dek {
+            set rows [$db eval {SELECT key FROM module_state WHERE module = 'sync' ORDER BY key}]
+            set b [encoding convertfrom utf-8 [$db onecolumn {SELECT value FROM module_state
+                WHERE module = 'sync' AND key = 'b:b07'}]]
+        }
+        list $rows [lsort [lmap {k e} [dict get $b entries] {
+            list [lindex [split $k \x00] 1] [dict get $e u] [dict get $e ts] [dict get $e del]
+        }]] [dict get $b gc] [dict get $b seen] [dict get $b dirty]
+    } -result {b:b07 {{draft/romeo@montague.net 1 100 0} {workspaces 1 102 1}} 7 {} 1}
+
 # -- the sealed file --------------------------------------------------------
 
 test backup-format-sealed-at-the-shipped-argon2-records-it-and-opens \
