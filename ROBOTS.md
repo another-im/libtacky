@@ -2879,7 +2879,11 @@ transfers trust that setting and not the sessions' `-tls-ca`. XEP-0363
 refuses a plain-http slot, so the ejabberd rig serves mod_http_upload on
 an https listener on 127.0.0.1 (`XMPP_UPLOAD_PORT`, default the HTTP port
 plus 163) and `tests/integration/test_stickers.tcl` sets `tls_ca_file` to
-the rig's CA. The XEP's example id `EpRv28DHHzFrE4zd+xaNpVb4` still cannot
+the rig's CA. `XMPP_UPLOAD_HOST` (both rigs, default 127.0.0.1) is the host
+the slots name: the domain, as `tools/rig-megolm.sh` sets it, makes them
+the account's own server, where an automatic download may go (a received
+Megolm picture's thumbnail); `tests/servers/in_image.sh` resolves that name
+to the loopback in the client's container. The XEP's example id `EpRv28DHHzFrE4zd+xaNpVb4` still cannot
 be checked (its items are elided); `MakePack` is pinned to the suite's
 independent hash of the two printed items. Since 1.1.0-beta1 a pack row has
 `published` and `replaces` (STICKER_PACK_COLUMNS, in place; a row from
