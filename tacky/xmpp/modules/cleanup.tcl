@@ -16,7 +16,13 @@
 #     chatsync_style_publish_ts (drafts, pins and chat styles), the
 #     drafts and pins first written once into the sync store (Carry,
 #     below): they are where libtacky 1.2 keeps a user's unsent drafts
-#     and pinned messages;
+#     and pinned messages. A secret chat's (an OTR chat, an MTProto secret
+#     chat of version 1 still here) never goes to the store, which every
+#     device reads: its draft:<chat> and draft_cleared:<chat> stay as they
+#     are, and chatsync_pins (with chatsync_pins_ts) stays holding those
+#     chats' pins alone, on this device only (a backup leaves them out,
+#     backup.tcl WithoutSecret), for the host to read with `setting get`
+#     (docs/protocol/sync-0.md 7.3);
 #   - the Telegram secret chats of version 0 (mtproto_chat rows keyed
 #     <peer>@D/e2e-<C>, with their mtproto_file rows); their messages stay;
 #   - a matrix-e2e/0 device: every module state matrix/* row when the
@@ -110,7 +116,26 @@ tacky::type tacky_cleanup {
                 lappend ops [::tacky::core::storage::op_module_delete $acc $m $k]
             }
         }
-        foreach k [dict keys [$st module_prefix $acc setting]] {
+        # A secret chat's draft and pins stay on this device (header).
+        set keep [lmap c [::tacky_cleanup::SecretChats $st $acc] {
+            if {[::tacky_cleanup::MtprotoV0 $c]} continue
+            set c
+        }]
+        set settings [$st module_prefix $acc setting]
+        set pins ""
+        if {[llength $keep] && [dict exists $settings chatsync_pins]} {
+            set pins [encoding convertfrom utf-8 [dict get $settings chatsync_pins]]
+            if {[catch {dict size $pins}]} { set pins "" }
+            set pins [dict filter $pins script {chat list} { expr {$chat in $keep} }]
+        }
+        foreach k [dict keys $settings] {
+            if {[regexp {^draft(?:_cleared)?:(.+)$} $k -> chat] && $chat in $keep} continue
+            if {[dict size $pins] && $k in {chatsync_pins chatsync_pins_ts}} {
+                if {$k eq "chatsync_pins"} {
+                    lappend ops [::tacky::core::storage::op_module_put_text $acc setting $k $pins]
+                }
+                continue
+            }
             if {$k in $SETTINGS || [string match draft:* $k] || [string match draft_cleared:* $k]} {
                 lappend ops [::tacky::core::storage::op_module_delete $acc setting $k]
             }

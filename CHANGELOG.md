@@ -6,8 +6,12 @@ Upgrading from 1.2 (the app's 0.8): an account's unsent drafts and pinned
 messages, which 1.2 keeps in the account's settings, go into the sync
 store once at the first start (`draft/<chat>`, `pins/<chat>`,
 docs/protocol/sync-0.md 7.3) before the cleanup deletes the settings;
-rc9 and rc10 deleted them unread. A secret chat's draft or pins are not
-carried. The cleanup still deletes the 1.3 betas' own nodes
+rc9 and rc10 deleted them unread. A secret chat's (OTR, MTProto) never
+goes into the store: its draft and pins stay in the account settings
+where 1.2 kept them (`draft:<chat>`, `draft_cleared:<chat>`,
+`chatsync_pins` with those chats alone), on the device and out of any
+backup, for the host to read with `setting get` and take over. The
+cleanup still deletes the 1.3 betas' own nodes
 (`https://ns.another.im/drafts/0`, `pins/0`, `tags/0`, `chatstyle/0`,
 `style-publish/0`, `profile-style/0`, `cover/0`, `autofetch/0`), which a
 device of the account still on a 0.9 pre-release up to rc7 reads and

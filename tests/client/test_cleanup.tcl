@@ -225,6 +225,7 @@ test cleanup-carries-the-1.2-drafts-and-pins-into-the-sync-store {an account's d
         }
         lappend out pending [expr {[dict get [$::_client sync status] pending] > 0}]
         lappend out left [lsearch -all -inline -regexp [cl_keys setting] {^(draft|chatsync_pins)}]
+        lappend out pins [$::_client setting get -key chatsync_pins]
     } -result [list \
         draft/bob@example.com [list 1 0 1764000000000001 [list text "half a thought – été"]] \
         draft/room@conference.example.com?join {1 0 1764000000000002 {text {to the room}}} \
@@ -236,7 +237,46 @@ test cleanup-carries-the-1.2-drafts-and-pins-into-the-sync-store {an account's d
         pins/bob@example.com {1 0 1764000500000000 {{id s1 at 1764000100} {id s2 at 1764000200}}} \
         pins/room@conference.example.com?join {1 0 1764000500000000 {{id r1 at 1764000300}}} \
         pins/eve@example.com/phone {0 0 0 {}} \
-        pending 1 left {}]
+        pending 1 left {chatsync_pins chatsync_pins_ts draft:eve@example.com/phone} \
+        pins {eve@example.com/phone {{id o1 at 1764000400}}}]
+
+test cleanup-a-secret-chats-1.2-draft-and-pins-stay-on-the-device {an OTR chat's and an MTProto secret chat's 1.2 drafts, their clears and pins stay in the account settings, the pins list holding those chats alone, while every other chat's go; a version 0 secret chat, gone with the cleanup, keeps nothing; none of it is in a backup's view of the settings} \
+    {*}$cleanup_env -body {
+        set c $::_client
+        cl_chat romeo+e2e-6@tg.example
+        cl_chat juliet@tg.example/e2e-7
+        [cl_store] commit [list [::tacky::core::storage::op_module_put_text [cl_acc] otr chats eve@example.com/phone]]
+        $c setting set -key draft:eve@example.com/phone -value [list 1764000000000004 "off the record"]
+        $c setting set -key draft_cleared:eve@example.com/phone -value 1764000000000001
+        $c setting set -key draft:romeo+e2e-6@tg.example -value [list 1764000000000005 "secret"]
+        $c setting set -key draft:juliet@tg.example/e2e-7 -value [list 1764000000000006 "version 0"]
+        $c setting set -key draft:bob@example.com -value [list 1764000000000007 "carried"]
+        $c setting set -key chatsync_pins -value [dict create \
+            bob@example.com [list [dict create id s1 at 1764000100]] \
+            eve@example.com/phone [list [dict create id o1 at 1764000400]] \
+            romeo+e2e-6@tg.example [list [dict create id m1 at 1764000500]]]
+        $c setting set -key chatsync_pins_ts -value 1764000500000000
+        cl_local_again
+        set secret [::tacky_backup::SecretChats [[cl_store] db] [cl_acc]]
+        set inBackup [lmap k [cl_keys setting] {
+            set v [[cl_store] module_get [cl_acc] setting $k]
+            set w [::tacky_backup::WithoutSecret setting $k $v $secret]
+            if {$w eq "-"} continue
+            if {$k eq "chatsync_pins"} { set w [dict keys [encoding convertfrom utf-8 $w]] }
+            list $k $w
+        }]
+        list [lsearch -all -inline -regexp [cl_keys setting] {^(draft|chatsync_pins)}] \
+            [$c setting get -key draft:eve@example.com/phone] \
+            [$c setting get -key draft:romeo+e2e-6@tg.example] \
+            [dict keys [$c setting get -key chatsync_pins]] [$c setting get -key chatsync_pins_ts] \
+            [dict get [$c sync get -ns shared -key draft/bob@example.com] exists] \
+            [dict get [$c sync get -ns shared -key pins/eve@example.com/phone] exists] \
+            [lsearch -all -inline -index 0 -regexp $inBackup {^(draft|chatsync_pins)}]
+    } -result [list \
+        {chatsync_pins chatsync_pins_ts draft:eve@example.com/phone draft:romeo+e2e-6@tg.example draft_cleared:eve@example.com/phone} \
+        {1764000000000004 {off the record}} {1764000000000005 secret} \
+        {eve@example.com/phone romeo+e2e-6@tg.example} 1764000500000000 1 0 \
+        {{chatsync_pins {}} {chatsync_pins_ts 1764000500000000}}]
 
 test cleanup-carried-entries-go-up-at-the-first-session {what the upgrade carried into the sync store is published at the first session, sealed in its bucket} \
     {*}$cleanup_pep_env -body {

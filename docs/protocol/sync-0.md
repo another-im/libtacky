@@ -304,10 +304,19 @@ as the hosts keep them (7.1):
   order, at `chatsync_pins_ts` (else the chat's newest pin's time).
 
 An entry the store holds newer (another device's) wins as any write
-would; the entries go up at the first session. A secret chat's draft or
-pins (an OTR chat, an MTProto secret chat) are not carried: every device
-of the account reads the store. An entry the store refuses (larger than
-its limits) is logged by key and left out.
+would; the entries go up at the first session. An entry the store
+refuses (larger than its limits) is logged by key and left out.
+
+A secret chat's draft and pins (an OTR chat, an MTProto secret chat still
+on the device) never go into the store, which every device of the
+account reads. They stay where 1.2 kept them, on this device alone: the
+cleanup leaves that chat's `draft:<chat>` and `draft_cleared:<chat>`, and
+leaves `chatsync_pins` holding those chats' pins only (with
+`chatsync_pins_ts`); the rest of these settings goes. A host reads them
+with `setting get -acc A -key K` (and `setting list`), takes them into its
+own place for a secret chat's draft and pins, and clears them
+(`setting set` with an empty value). A backup leaves them out, as it
+leaves out everything of a secret chat.
 
 ## 8. Interoperability
 
