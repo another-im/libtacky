@@ -57,6 +57,11 @@
 #   MuteChanged JID ON     after it changed
 #   GetKeys                the call JIDs the type knows beyond its sessions
 #   StateExtra JID ST      the type's fields of a GroupcallState
+#   SubFoci JID            {KEY FOCUS ..}: the other SFUs the members publish
+#                          on (MSC4143 multi_sfu), {} for a type whose call
+#                          has one SFU (Subs, below)
+#   SubToken JID FOCUS CMD a token for FOCUS: {*}CMD ok URL JWT, or
+#                          {*}CMD error WHY
 # and the procs Bare (a call JID from what a host passes) and IdentityOf.
 
 tacky::type::macro livekit_engine {ns} {
@@ -538,6 +543,8 @@ tacky::type::macro livekit_engine {ns} {
         $self CryptorEvents $jid $now
         $self RetryHeld $jid
         $self Flush $jid
+        $self SubsTick $jid $now
+        if {![dict exists $Sess $jid]} return
         $self ArmTick $jid
     }
 
@@ -766,6 +773,7 @@ tacky::type::macro livekit_engine {ns} {
             if {$k ne $own} { $self PeerJoined $jid $k $m }
         }
         $self SessPeers $jid
+        $self SubsSync $jid
         $self Touch $jid
     }
 
@@ -1445,6 +1453,7 @@ tacky::type::macro livekit_engine {ns} {
     # token. REJOIN (a full reconnect the SFU asked for) keeps the delayed
     # leave's restart and the membership's refresh running.
     method Teardown {jid {rejoin 0}} {
+        $self SubsClose $jid
         set s [dict get $Sess $jid]
         set timers [expr {$rejoin ? {resume tick} : {restart refresh resume tick}}]
         foreach t $timers {
@@ -1502,6 +1511,378 @@ tacky::type::macro livekit_engine {ns} {
             $client emit groupcall <ScreenShare> -jid $jid -nick $me -peer [jid bare [$client cget -jid]] \
                 -sid [dict getdef $s self_identity ""] -enabled 0 -self 1 -kind [$self Kind $jid]
         }
+    }
+
+    # =====================================================================
+    # The other members' SFUs (MSC4143 multi_sfu)
+    # =====================================================================
+    #
+    # Under multi_sfu (Element Call 0.28 and later) each member publishes
+    # on its own SFU and subscribes on every other member's. Beside the
+    # call's own connection (where we publish), the engine holds one
+    # subscriber-only connection per other SFU the type's SubFoci names:
+    # Sess `subs`, KEY -> {focus n state lk ws ws_error pc sub_sdp
+    # identities held tries lost_at timer}. Each has its own token
+    # (SubToken), WebSocket and LiveKit session, and a subscriber pc whose
+    # frames go through the call's one frame E2EE (tacky::media::e2ee keys
+    # by participant, so every member's key is on every connection with no
+    # more work, and our key only on the publisher: we send nothing
+    # there). Its tracks are played as the main subscriber's, behind the
+    # same gate: a participant with no membership is not subscribed, and a
+    # track nobody's is held for HOLD_MS and never played. A connection
+    # lost is dialled again, a new token first, after the next of
+    # RESUME_DELAYS_MS; past RESUME_BUDGET_MS it is given up (a <Warning>
+    # -code sfu-unreachable) until the members' foci change. Their
+    # speakers, shared screens and the deafen/listen gates are the call's
+    # own connection's only.
+
+    method SubsOf {jid} {
+        if {![dict exists $Sess $jid]} { return {} }
+        dict getdef [dict get $Sess $jid] subs {}
+    }
+
+    # The subscriber pcs: {KEY PC ..} of the connections up.
+    method SubPcs {jid} {
+        set out {}
+        dict for {key c} [$self SubsOf $jid] {
+            if {[dict get $c pc] ne ""} { lappend out $key [dict get $c pc] }
+        }
+        return $out
+    }
+
+    # The connections the members' foci want now: new ones opened, ones no
+    # member publishes on any more closed (given-up ones stay given up
+    # while still wanted).
+    method SubsSync {jid} {
+        if {![dict exists $Sess $jid] || [dict get $Sess $jid state] ni {joined resuming}} return
+        if {[catch {$self SubFoci $jid} want]} {
+            jlog warn "[$self LogTag]: $jid: the members' SFUs: $want"
+            return
+        }
+        set subs [$self SubsOf $jid]
+        dict for {key c} $subs {
+            if {![dict exists $want $key]} { $self SubClose $jid $key }
+        }
+        dict for {key focus} $want {
+            if {![dict exists [$self SubsOf $jid] $key]} { $self SubOpen $jid $key $focus }
+        }
+    }
+
+    method SubSet {jid key field value} {
+        if {![dict exists $Sess $jid] || ![dict exists [$self SubsOf $jid] $key]} return
+        dict set Sess $jid subs $key $field $value
+    }
+
+    method SubGet {jid key field} {
+        dict get [$self SubsOf $jid] $key $field
+    }
+
+    method SubCurrent {jid key n} {
+        expr {[dict exists $Sess $jid] && [dict exists [$self SubsOf $jid] $key]
+            && [dict get [$self SubsOf $jid] $key n] == $n}
+    }
+
+    method SubOpen {jid key focus} {
+        set c [dict create focus $focus n [incr Seq] state token lk "" ws "" ws_error "" pc "" \
+            sub_sdp "" identities {} held {} tries 0 lost_at "" timer "" url "" jwt ""]
+        dict set Sess $jid subs $key $c
+        jlog inform "[$self LogTag]: $jid: a member publishes on $key: subscribing there"
+        $self SubToken $jid $focus [mymethod SubOnToken $jid $key [dict get $c n]]
+    }
+
+    method SubOnToken {jid key n verdict args} {
+        if {![$self SubCurrent $jid $key $n]} return
+        if {$verdict ne "ok"} {
+            $self SubLost $jid $key "no token: [lindex $args 0]"
+            return
+        }
+        lassign $args url jwt
+        $self SubSet $jid $key url $url
+        $self SubSet $jid $key jwt $jwt
+        set lk [$self Lk session new -protocol [V PROTOCOL] -sdk tacky \
+            -version [package present tacky::xmpp::client] -auto-subscribe 1]
+        $self SubSet $jid $key lk $lk
+        $self SubSet $jid $key state connecting
+        set wsUrl [$self Lk session connect_url $lk $url $jwt]
+        if {[catch {$self WsConnect $wsUrl [mymethod SubWsOpen $jid $key $n] [mymethod SubWsEvent $jid $key $n]} h]} {
+            $self SubLost $jid $key [Redact $h]
+            return
+        }
+        $self SubSet $jid $key ws $h
+    }
+
+    method SubWsOpen {jid key n h r} {
+        if {![$self SubCurrent $jid $key $n] || [$self SubGet $jid $key ws] ne $h} return
+        if {![dict getdef $r ok 0]} {
+            $self SubSet $jid $key ws ""
+            $self SubLost $jid $key [dict getdef $r error "no connection"]
+            return
+        }
+        $self SubFlush $jid $key
+    }
+
+    method SubWsEvent {jid key n h ev} {
+        if {![$self SubCurrent $jid $key $n] || [$self SubGet $jid $key ws] ne $h} return
+        switch -- [dict get $ev type] {
+            binary {
+                foreach e [$self Lk session feed [$self SubGet $jid $key lk] [dict get $ev data]] {
+                    if {![$self SubCurrent $jid $key $n]} return
+                    $self SubLk $jid $key $e
+                }
+                if {[$self SubCurrent $jid $key $n]} { $self SubFlush $jid $key }
+            }
+            error { $self SubSet $jid $key ws_error [dict get $ev error] }
+            close {
+                set why [$self SubGet $jid $key ws_error]
+                if {$why eq ""} { set why [dict getdef $ev reason ""] }
+                if {$why eq ""} { set why "closed ([dict getdef $ev code 1006])" }
+                $self SubSet $jid $key ws ""
+                $self SubLost $jid $key $why
+            }
+        }
+    }
+
+    method SubFlush {jid key} {
+        set c [dict get [$self SubsOf $jid] $key]
+        if {[dict get $c lk] eq "" || [dict get $c ws] eq ""} return
+        foreach frame [$self Lk session out [dict get $c lk]] {
+            if {[catch {[dict get $c ws] send -binary $frame} err]} {
+                jlog inform "[$self LogTag]: a frame to $key not sent: $err"
+            }
+        }
+    }
+
+    method SubLk {jid key e} {
+        set c [dict get [$self SubsOf $jid] $key]
+        switch -- [dict get $e type] {
+            Joined {
+                set pc $self/[string map {/ _ @ _ : _} $jid]/sub/[dict get $c n]
+                set sealed [expr {[dict get $Sess $jid e2ee] ni {"" none}}]
+                set ice [IceUrls [dict getdef $e ice_servers {}]]
+                if {![$self MediaCatch $jid createPeer $pc -command [mymethod SubMedia $jid $key $pc] \
+                        -ice-servers $ice -sid "$jid#sub[dict get $c n]" -emit [list $client emit calls] \
+                        -video 0 -sfu subscriber -e2ee $sealed]} {
+                    $self SubLost $jid $key "its media could not start"
+                    return
+                }
+                dict for {kind codecs} [V CODECS] {
+                    catch {$self Media setCodecPreference $pc -kind $kind -codecs $codecs}
+                }
+                $self SubSet $jid $key pc $pc
+                if {$sealed && ![$self E2ee attach $jid $pc]} {
+                    $self SubLost $jid $key "its frames could not be decrypted here"
+                    return
+                }
+                $self SubSet $jid $key state joined
+                $self SubSet $jid $key tries 0
+                $self SubSet $jid $key lost_at ""
+                jlog inform "[$self LogTag]: $jid: subscribed on $key ([dict get $c url])"
+                $self SubParticipants $jid $key [dict getdef $e participants {}]
+            }
+            SubscriberOffer {
+                $self SubSet $jid $key sub_sdp [dict get $e sdp]
+                set pc [dict get $c pc]
+                if {$pc ne "" && [$self MediaCatch $jid setRemoteDescription $pc -sdp [dict get $e sdp] -type offer]} {
+                    $self MediaCatch $jid setLocalDescription $pc -type answer
+                }
+            }
+            Trickle {
+                set pc [dict get $c pc]
+                if {[dict get $e target] != 1 || $pc eq "" || [catch {J jparse [dict get $e candidate]} cand]} return
+                if {[J jval $cand candidate] eq ""} return
+                $self MediaCatch $jid addRemoteCandidate $pc -candidate [J jval $cand candidate] -mid [J jval $cand sdpMid]
+            }
+            ParticipantUpdate { $self SubParticipants $jid $key [dict getdef $e participants [list $e]] }
+            RefreshToken { $self SubSet $jid $key jwt [dict get $e jwt] }
+            Leave { $self SubLost $jid $key "the server asked us to leave" }
+            Timeout { $self SubLost $jid $key "the server stopped answering" }
+            default {}
+        }
+    }
+
+    method SubMedia {jid key pc ev} {
+        if {![dict exists $Sess $jid] || ![dict exists [$self SubsOf $jid] $key]
+                || [$self SubGet $jid $key pc] ne $pc} return
+        set lk [$self SubGet $jid $key lk]
+        switch -- [dict get $ev type] {
+            localDescription { $self Lk session answer $lk [dict get $ev sdp] }
+            iceCandidate {
+                $self Lk session trickle $lk 1 [J jtext [J jobj candidate [J jstr [dict get $ev candidate]] \
+                    sdpMid [J jstr [dict get $ev mid]]]]
+            }
+            track { $self SubTrack $jid $key $ev }
+            videoChannel { $self OnVideoChannel $jid sub $ev }
+            connectionState {
+                if {[dict get $ev state] eq "failed"} { $self SubLost $jid $key "its media connection failed" }
+            }
+            frameCryptorState { catch {::tacky::media::e2ee::frame_state [$self E2eeId $jid] $ev} }
+        }
+        if {[dict exists $Sess $jid] && [dict exists [$self SubsOf $jid] $key]} { $self SubFlush $jid $key }
+    }
+
+    # Who is at that SFU: the identities by sid, and the tracks of anyone
+    # with no membership of ours unsubscribed (the gate).
+    method SubParticipants {jid key list} {
+        set lk [$self SubGet $jid $key lk]
+        foreach p $list {
+            set sid [dict getdef $p sid ""]
+            set identity [dict getdef $p identity ""]
+            if {$sid eq "" || $identity eq ""} continue
+            if {[dict getdef $p state ""] eq "DISCONNECTED"} {
+                dict unset Sess $jid subs $key identities $sid
+                continue
+            }
+            dict set Sess $jid subs $key identities $sid $identity
+            foreach t [dict getdef $p tracks {}] {
+                set source [dict getdef $t source 0]
+                if {[dict getdef $t sid ""] ne ""} {
+                    dict set Sess $jid lktracks [dict get $t sid] \
+                        [expr {$source == [V SRC_SCREEN] || $source == [V SRC_SCREEN_AUDIO] ? "screen" : "camera"}]
+                }
+            }
+            if {![$self IdentityLive $jid $identity]} {
+                set sids {}
+                foreach t [dict getdef $p tracks {}] { lappend sids [dict getdef $t sid ""] }
+                if {[llength $sids]} { catch {$self Lk session subscribe $lk $sids 0} }
+                jlog inform "[$self LogTag]: $identity is in $key's SFU room with no membership; not subscribed"
+            }
+        }
+        $self SubRetryHeld $jid $key
+    }
+
+    method SubTrack {jid key ev} {
+        set c [dict get [$self SubsOf $jid] $key]
+        set psid [MsidParticipant [dict get $c sub_sdp] [dict getdef $ev mid ""]]
+        set identity [expr {$psid eq "" ? "" : [dict getdef [dict get $c identities] $psid ""]}]
+        if {$identity eq "" || ![$self IdentityLive $jid $identity]} {
+            set held [dict get $c held]
+            if {[llength $held] >= [V HOLD_MAX]} return
+            dict set Sess $jid subs $key held [linsert $held end \
+                [list [expr {[tacky::clock milliseconds] + [V HOLD_MS]}] $ev]]
+            return
+        }
+        set pc [dict get $c pc]
+        set track [dict get $ev track]
+        if {![$self E2ee bind $jid $pc $track -direction recv -participant $identity \
+                -mid [dict getdef $ev mid ""]]} return
+        if {[dict get $Sess $jid e2ee] eq "transform" && ![dict exists [dict get $Sess $jid got_keys] $identity]
+                && ![dict exists [dict get $Sess $jid key_wait] $identity]} {
+            dict set Sess $jid key_wait $identity [tacky::clock milliseconds]
+        }
+        set again [expr {[dict getdef [dict get $Sess $jid track_ids] $track ""] eq $identity}]
+        dict set Sess $jid track_ids $track $identity
+        if {[dict get $ev kind] eq "audio"} {
+            if {!$again} { $self MediaCatch $jid attachAudio $pc $track }
+        } else {
+            set tsid [MsidTrack [dict get $c sub_sdp] [dict getdef $ev mid ""]]
+            set field [expr {[dict getdef [dict get $Sess $jid lktracks] $tsid camera] eq "screen" ? "screens" : "streams"}]
+            dict set Sess $jid track_src $track $field
+            $self MediaCatch $jid attachVideoReceiver $pc $track
+            if {[catch {::tacky::media capability videoChannel} vc] || !$vc} {
+                dict set Sess $jid $field $identity $track
+                $self Touch $jid
+            }
+        }
+    }
+
+    method SubRetryHeld {jid key} {
+        if {![dict exists [$self SubsOf $jid] $key]} return
+        set held [$self SubGet $jid $key held]
+        if {![llength $held]} return
+        $self SubSet $jid $key held {}
+        set now [tacky::clock milliseconds]
+        foreach h $held {
+            lassign $h deadline ev
+            if {![dict exists [$self SubsOf $jid] $key]} return
+            set c [dict get [$self SubsOf $jid] $key]
+            set psid [MsidParticipant [dict get $c sub_sdp] [dict getdef $ev mid ""]]
+            set identity [expr {$psid eq "" ? "" : [dict getdef [dict get $c identities] $psid ""]}]
+            if {$identity ne "" && [$self IdentityLive $jid $identity]} {
+                $self SubTrack $jid $key $ev
+            } elseif {$now < $deadline} {
+                dict set Sess $jid subs $key held [linsert [$self SubGet $jid $key held] end $h]
+            } else {
+                jlog inform "[$self LogTag]: a track at $key of '$identity', who is not in $jid's call, not played"
+            }
+        }
+    }
+
+    # Each tick: the sessions' own ticks (pings), the held tracks, the
+    # foci the members want.
+    method SubsTick {jid now} {
+        dict for {key c} [$self SubsOf $jid] {
+            if {[dict get $c lk] eq ""} continue
+            foreach e [$self Lk session tick [dict get $c lk] $now] {
+                if {![dict exists [$self SubsOf $jid] $key]} break
+                $self SubLk $jid $key $e
+            }
+            if {![dict exists [$self SubsOf $jid] $key]} continue
+            $self SubRetryHeld $jid $key
+            if {[dict exists [$self SubsOf $jid] $key]} { $self SubFlush $jid $key }
+        }
+        $self SubsSync $jid
+    }
+
+    # A connection lost or refused: its native parts closed, dialled again
+    # (a new token) after the next delay while the budget lasts.
+    method SubLost {jid key why} {
+        if {![dict exists [$self SubsOf $jid] $key]} return
+        set why [Redact $why]
+        $self SubShut $jid $key
+        set c [dict get [$self SubsOf $jid] $key]
+        set now [tacky::clock milliseconds]
+        set lost [dict get $c lost_at]
+        if {$lost eq ""} { set lost $now; $self SubSet $jid $key lost_at $now }
+        set tries [dict get $c tries]
+        set delays [V RESUME_DELAYS_MS]
+        set delay [lindex $delays [expr {min($tries, [llength $delays] - 1)}]]
+        if {$now - $lost + $delay > [V RESUME_BUDGET_MS]} {
+            jlog warn "[$self LogTag]: $jid: the SFU at $key given up ($why)"
+            $self SubSet $jid $key state given_up
+            $client emit groupcall <Warning> -jid $jid -kind [$self Kind $jid] -code sfu-unreachable \
+                -reason "a member's server could not be reached; their sound and picture are missing"
+            return
+        }
+        jlog inform "[$self LogTag]: $jid: the SFU at $key lost ($why); again in $delay ms"
+        $self SubSet $jid $key tries [expr {$tries + 1}]
+        $self SubSet $jid $key state waiting
+        set n [incr Seq]
+        $self SubSet $jid $key n $n
+        $self SubSet $jid $key timer [tacky::clock after $delay [mymethod SubAgain $jid $key $n]]
+    }
+
+    method SubAgain {jid key n} {
+        if {![$self SubCurrent $jid $key $n]} return
+        $self SubSet $jid $key timer ""
+        $self SubSet $jid $key state token
+        $self SubToken $jid [$self SubGet $jid $key focus] [mymethod SubOnToken $jid $key $n]
+    }
+
+    # Its socket, session and pc closed (the entry stays).
+    method SubShut {jid key} {
+        set c [dict get [$self SubsOf $jid] $key]
+        if {[dict get $c timer] ne ""} { tacky::clock after cancel [dict get $c timer] }
+        if {[dict get $c ws] ne ""} { catch {[dict get $c ws] close} }
+        if {[dict get $c pc] ne ""} { catch {$self Media closePeer [dict get $c pc]} }
+        if {[dict get $c lk] ne ""} { catch {$self Lk session free [dict get $c lk]} }
+        foreach k {timer ws pc lk sub_sdp} { $self SubSet $jid $key $k "" }
+        $self SubSet $jid $key identities {}
+        $self SubSet $jid $key held {}
+    }
+
+    method SubClose {jid key} {
+        if {![dict exists [$self SubsOf $jid] $key]} return
+        if {[$self SubGet $jid $key lk] ne ""} {
+            catch {$self Lk session leave [$self SubGet $jid $key lk]}
+            catch {$self SubFlush $jid $key}
+        }
+        $self SubShut $jid $key
+        dict unset Sess $jid subs $key
+        jlog inform "[$self LogTag]: $jid: no member publishes on $key any more: left it"
+    }
+
+    method SubsClose {jid} {
+        foreach key [dict keys [$self SubsOf $jid]] { $self SubClose $jid $key }
     }
 
     # groupcall set_video: our camera on or off.

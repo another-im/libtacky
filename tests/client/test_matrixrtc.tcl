@@ -456,8 +456,8 @@ test matrixrtc-a-membership-not-its-senders-fails-the-owner-check \
         list $a1 $a2 $a3 {*}$b
     } -result {1 0 0 1 0 0}
 
-test matrixrtc-the-focus-is-the-oldest-members \
-    {oldest_membership and multi_sfu take the oldest live member's first foci_preferred; nobody in the call takes the gateway's livekit transport; a generation B member's published m.livekit transport is taken as is; no member and no transport is no focus} \
+test matrixrtc-the-focus-is-the-oldest-members-unless-multi-sfu \
+    {oldest_membership takes the oldest live member's first foci_preferred; multi_sfu (each publishes on its own) or nobody in the call takes the gateway's livekit transport; a generation B member's published m.livekit transport is taken as is; no member and no transport is no focus} \
     -body {
         set tr [list [dict create type livekit livekit_service_url https://ours/jwt]]
         set m1 [dict create gen A selection oldest_membership foci [list [dict create type livekit livekit_service_url https://theirs/jwt alias !r]]]
@@ -469,48 +469,86 @@ test matrixrtc-the-focus-is-the-oldest-members \
             [dict get [::mxr::P ChooseFocus [list k $m3] $tr] url] \
             [::mxr::P ChooseFocus {} {}] \
             [::mxr::P WriteGen {} sticky] [::mxr::P WriteGen [list k $m3] legacy] [::mxr::P WriteGen {} auto]
-    } -result {https://theirs/jwt https://theirs/jwt https://ours/jwt wss://sfu.b {} B B A}
+    } -result {https://theirs/jwt https://ours/jwt https://ours/jwt wss://sfu.b {} B B A}
 
-test matrixrtc-multi-sfu-follows-the-oldest-not-the-newest \
-    {under multi_sfu the oldest live member's focus is taken, not a newer member's, whatever order they are listed in by key} \
+test matrixrtc-multi-sfu-with-no-focus-of-ours-takes-the-oldests \
+    {under multi_sfu with no livekit transport from the gateway the oldest member's first focus is taken (the old way); a member naming no focus with a service URL, or a selection we do not know, leaves us the gateway's} \
     -body {
         set tr [list [dict create type livekit livekit_service_url https://ours/jwt]]
-        proc m {url} { dict create gen A selection multi_sfu foci [list [dict create type livekit livekit_service_url $url alias ""]] }
-        dict get [::mxr::P ChooseFocus [list a [m https://first/jwt] b [m https://second/jwt]] $tr] livekit_service_url
-    } -result https://first/jwt
+        proc m {sel url} { dict create gen A selection $sel foci [list [dict create type livekit livekit_service_url $url alias ""]] }
+        list [dict get [::mxr::P ChooseFocus [list a [m multi_sfu https://first/jwt] b [m multi_sfu https://second/jwt]] {}] livekit_service_url] \
+            [dict get [::mxr::P ChooseFocus [list k [m oldest_membership ""]] $tr] livekit_service_url] \
+            [dict get [::mxr::P ChooseFocus [list k [m some_future https://theirs/jwt]] $tr] livekit_service_url]
+    } -result {https://first/jwt https://ours/jwt https://ours/jwt}
 
-test matrixrtc-multi-sfu-without-a-service-url-takes-ours \
-    {a multi_sfu member whose first livekit focus has no livekit_service_url (an MSC4195 url-only transport), or who names no livekit focus, leaves the gateway's transport to us} \
-    -body {
-        set tr [list [dict create type livekit livekit_service_url https://ours/jwt]]
-        set m1 [dict create gen A selection multi_sfu foci [list [dict create type livekit livekit_service_url "" alias ""]]]
-        set m2 [dict create gen A selection multi_sfu foci {}]
-        list [dict get [::mxr::P ChooseFocus [list k $m1] $tr] livekit_service_url] \
-            [dict get [::mxr::P ChooseFocus [list k $m2] $tr] livekit_service_url]
-    } -result {https://ours/jwt https://ours/jwt}
+# bob's DM call under multi_sfu on his own focus, ours the gateway's; our
+# call up at both SFUs: the main connection's JoinResponse, then the one at
+# bob's (the newest socket). PA_bob2 is bob at his SFU.
+proc ::mxr::subsUp {} {
+    ::mxr::up
+    ::mxr::bobJoins $::mxg::BOBJID 1000 https://sfu.bob.example/livekit/jwt multi_sfu
+    c groupcall join -jid $::mxg::BOBJID
+    ::mxg::pump
+    ::mxr::sfu [dict create type Joined sid PA_me identity "$::mxg::ME:[::mxg::devOf c]" \
+        ice_servers {} participants {}]
+    ::mxg::pump
+    ::mxr::sfu [dict create type Joined sid PA_me2 identity "$::mxg::ME:[::mxg::devOf c]" \
+        ice_servers {} participants [list [dict create sid PA_bob2 identity "$::mxg::BOB:BOBPHONEAA"]]]
+    ::mxg::pump
+}
 
-test matrixrtc-an-unknown-focus-selection-takes-ours \
-    {a generation A member with a focus_selection we do not know leaves the gateway's transport to us} \
-    -body {
-        set tr [list [dict create type livekit livekit_service_url https://ours/jwt]]
-        set m [dict create gen A selection some_future foci [list [dict create type livekit livekit_service_url https://theirs/jwt alias ""]]]
-        dict get [::mxr::P ChooseFocus [list k $m] $tr] livekit_service_url
-    } -result https://ours/jwt
-
-test matrixrtc-joining-a-multi-sfu-call-uses-and-names-the-peers-focus \
-    {bob's DM call under multi_sfu (Element Call 0.28 and later): our token is asked of his focus's /sfu/get, and our membership names that focus first, so he subscribes to us where he publishes} \
+test matrixrtc-multi-sfu-we-publish-on-ours-and-subscribe-on-bobs \
+    {bob's call under multi_sfu (Element Call 0.28 and later): our token is asked of our gateway's focus and our membership names it with multi_sfu; in the call a second token is asked of bob's focus, a second socket dialled, and at its JoinResponse a subscriber-only pc made through the call's frame E2EE} \
     {*}$::mxr::env -body {
-        ::mxr::up
-        ::mxr::bobJoins $::mxg::BOBJID 1000 https://sfu.bob.example/livekit/jwt multi_sfu
-        c groupcall join -jid $::mxg::BOBJID
-        ::mxg::pump
+        ::mxr::subsUp
         set m [lindex [lmap e [::mxr::sends org.matrix.msc3401.call.member] {
             set c [lindex $e end]; if {![llength [::mxg::M jkeys $c]]} continue; set c
         }] end]
-        list [lindex [lindex $::mxr::http::Asked 0] 0] \
+        set pcs [c matrixrtc SubPcs $::mxg::BOBJID]
+        set peers [lmap x [mockmedia::calls CreatePeer] { lindex $x 0 }]
+        list [lmap a $::mxr::http::Asked { lindex $a 0 }] \
+            [::mxg::M jval $m focus_active focus_selection] \
             [::mxg::M jval [lindex [::mxg::M jlist [::mxg::M jget $m foci_preferred]] 0] livekit_service_url] \
-            [::mxg::M jval $m focus_active focus_selection]
-    } -result {https://sfu.bob.example/livekit/jwt/sfu/get https://sfu.bob.example/livekit/jwt oldest_membership}
+            [llength $::mxr::ws::Conns] [dict keys $pcs] [llength $peers] \
+            [llength [lmap c [mockmedia::calls CreatePeer] { if {[lindex $c 0] ne [dict get $pcs https://sfu.bob.example/livekit/jwt]} continue; set c }]] \
+            [llength [::mxr::lk::calls session new]]
+    } -result {{https://rtc.example.org/livekit/jwt/sfu/get https://sfu.bob.example/livekit/jwt/sfu/get} multi_sfu https://rtc.example.org/livekit/jwt 2 https://sfu.bob.example/livekit/jwt 3 1 2}
+
+test matrixrtc-a-track-at-bobs-sfu-is-bound-to-bob-and-played \
+    {a track on the subscriber pc at bob's SFU whose offer names PA_bob2 (bob there) is bound to bob's identity on that pc for decryption (the call's keys) and played} \
+    {*}$::mxr::env -body {
+        ::mxr::subsUp
+        set pc [dict get [c matrixrtc SubPcs $::mxg::BOBJID] https://sfu.bob.example/livekit/jwt]
+        ::mxr::sfu [dict create type SubscriberOffer sdp "v=0\r\nm=audio 9 x 0\r\na=mid:3\r\na=msid:PA_bob2|TR_3 TR_3\r\n"]
+        ::tacky::media::emit $pc track track tr3 kind audio mid 3
+        ::mxg::pump
+        set bound [lmap c [::mxr::lk::calls cryptor bind_track] { if {[lindex $c 1] ne "tr3"} continue; lrange $c 1 end }]
+        set played [llength [lmap c [mockmedia::calls AttachAudio] { if {[lindex $c 0] ne $pc} continue; set c }]]
+        list $bound $played
+    } -result [list [list [list tr3 "$::mxg::BOB:BOBPHONEAA"]] 1]
+
+test matrixrtc-bob-leaving-closes-the-connection-at-his-sfu \
+    {bob's membership gone, the next tick leaves the connection at his SFU: its socket closed, its pc closed, no subscriber pc there any more} \
+    {*}$::mxr::env -body {
+        ::mxr::subsUp
+        set pc [dict get [c matrixrtc SubPcs $::mxg::BOBJID] https://sfu.bob.example/livekit/jwt]
+        ::mxr::bobLeaves $::mxg::BOBJID
+        after [expr {$::tacky::xmpp::client::matrixrtc::TICK_MS + 100}] {set ::mxr::subwait 1}
+        vwait ::mxr::subwait
+        ::mxg::pump
+        list [dict size [c matrixrtc SubPcs $::mxg::BOBJID]] [dict get [lindex $::mxr::ws::Conns end] closed] \
+            [expr {$pc in [lmap x [mockmedia::calls ClosePeer] { lindex $x 0 }]}]
+    } -result {0 1 1}
+
+test matrixrtc-a-member-sfu-lost-past-the-budget-is-given-up \
+    {the socket at bob's SFU closing with no budget left: that connection is given up and said with <Warning> -code sfu-unreachable; the call itself goes on} \
+    {*}$::mxr::env -body {
+        ::mxr::subsUp
+        set ::tacky::xmpp::client::matrixrtc::RESUME_BUDGET_MS 100
+        ::mxr::ws::event [dict create type close code 1006 reason "" clean 0]
+        list [dict size [c matrixrtc SubPcs $::mxg::BOBJID]] [lmap e [::mxr::ev <Warning>] { dict get $e -code }] \
+            [lmap e [::mxr::ev <Left>] { dict get $e -kind }]
+    } -result {0 sfu-unreachable {}}
 
 test matrixrtc-a-focus-url-is-https-public-and-without-credentials \
     {the JWT service must be https, carry no user info and name no loopback, private or link-local address, unless matrix_rtc_private_focus allows private ones} \
@@ -635,7 +673,7 @@ test matrixrtc-joining-bobs-call-in-generation-a \
         lappend out [::mxr::ev <Joined>] [lmap e [::mxr::ev <PeerJoined>] { dict get $e -nick }] \
             [lmap r [::mxg::rows c $::mxg::BOBJID] { dict get $r invite_state }] \
             [c groupcall in_call -jid $::mxg::BOBJID] [dict get [c groupcall status -jid $::mxg::BOBJID] joined]
-    } -result {2 bob%matrix.org@mx.example 1 8000 {{}} 1 {} m.call 1 14400000 oldest_membership https://rtc.matrix.org/livekit/jwt https://rtc.matrix.org/livekit/jwt/sfu/get 1 OPENID-1 capulet.lit 1 0 wss://sfu.example.org/rtc?access_token=JWT-1&protocol=17 {{-jid bob%matrix.org@mx.example -chat bob%matrix.org@mx.example -kind matrixrtc -focus {type livekit url wss://sfu.example.org}}} @bob:matrix.org joined 1 1}
+    } -result {2 bob%matrix.org@mx.example 1 8000 {{}} 1 {} m.call 1 14400000 multi_sfu https://rtc.matrix.org/livekit/jwt https://rtc.matrix.org/livekit/jwt/sfu/get 1 OPENID-1 capulet.lit 1 0 wss://sfu.example.org/rtc?access_token=JWT-1&protocol=17 {{-jid bob%matrix.org@mx.example -chat bob%matrix.org@mx.example -kind matrixrtc -focus {type livekit url wss://sfu.example.org}}} @bob:matrix.org joined 1 1}
 
 test matrixrtc-in-the-call-the-pcs-carry-the-frame-function-and-the-sfus-signalling \
     {at the JoinResponse two pcs are made and the publisher given the cryptor's frame function with our first track (and the subscriber, before its first track: a page attaches its receivers' transforms as they come); our audio goes on the publisher (sendonly) and to the session's add_track, its offer to the session; the SFU's subscriber offer is answered through the session; the SFU's trickle reaches the pc it names; a local candidate goes to the session with its target} \

@@ -1382,6 +1382,11 @@ tacky::type tacky_muxvoice {
 
     method GetKeys {} { dict keys $Members }
 
+    # A voice channel has the service's one SFU: no other connections
+    # (livekit.tcl's Subs).
+    method SubFoci {jid} { return {} }
+    method SubToken {jid focus cmd} { {*}$cmd error "a voice channel has one SFU" }
+
     # The call's own voice state and its encryption; no ring was declined.
     method StateExtra {jid st} {
         dict unset st declined

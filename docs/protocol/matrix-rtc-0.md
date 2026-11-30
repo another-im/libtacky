@@ -293,13 +293,19 @@ What `tacky/xmpp/modules/matrixrtc.tcl` does with the above (`proc` and
   participant identity `unpadded_base64(sha256(canonical_json([sender,
   member.id])))`; generation A uses `livekit_alias` (else the room id) and
   `<mxid>:<device_id>`.
-- **Focus** (`ChooseFocus`): generation A `oldest_membership` and
-  `multi_sfu` (Element Call since 0.28) take the oldest live member's first
-  `foci_preferred` entry with a `livekit_service_url`, and our membership
-  names that focus first, so a `multi_sfu` member, which subscribes on
-  each member's focus, finds us where it publishes (we hold one SFU
-  connection: a member publishing on a third SFU is not seen); no live
-  member, or none of those, takes the first `livekit` entry of `<transports/>`;
+- **Focus** (`ChooseFocus`, `SubFoci`): generation A `oldest_membership`
+  takes the oldest live member's first `foci_preferred` entry (everyone is
+  on it). Under `multi_sfu` (Element Call since 0.28, and what we write)
+  each member publishes on its own focus and subscribes on everyone's: we
+  publish on the first `livekit` entry of `<transports/>` (the oldest
+  member's when the gateway names none) and hold one subscriber-only
+  connection per other focus the members publish on (a `multi_sfu`
+  member's first entry with a `livekit_service_url`, an
+  `oldest_membership` member's the oldest member's), each with its own
+  token from that focus's `/sfu/get` and its frames through the call's one
+  frame E2EE; one that cannot be reached within the resume budget is given
+  up with `groupcall <Warning>` `sfu-unreachable`. No live member takes
+  the first `livekit` entry of `<transports/>`;
   generation B takes the oldest member's `transports.published` entry of a
   type we subscribe to, else ours. A focus URL must be `https` (`wss` for
   generation B), carry no credentials, and name no private or loopback

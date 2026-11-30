@@ -636,14 +636,22 @@ tacky::type tacky_matrixrtc {
     # first, {key member ...}), given the gateway's TRANSPORTS: {gen A
     # type livekit livekit_service_url U alias A} or {gen B type m.livekit
     # url U server_name S}, "" for none. A generation A oldest member's
-    # first foci_preferred under oldest_membership, and under multi_sfu
-    # too: there each member publishes on its own focus and subscribes on
-    # everyone's, and with our one connection the oldest member's focus
-    # (the peer's, in a DM) is where we meet it; we name that focus in our
-    # membership, so the others subscribe to us there.
+    # first foci_preferred under oldest_membership (everyone is on it);
+    # under multi_sfu (Element Call 0.28 and later) each member publishes
+    # on its own focus and subscribes on everyone's, so we publish on our
+    # gateway's (the oldest's when the gateway names none) and subscribe on
+    # the others' (SubFoci).
     proc ChooseFocus {live transports} {
         if {[llength $live]} {
             set oldest [lindex $live 1]
+            if {[dict get $oldest gen] eq "A" && [dict get $oldest selection] eq "multi_sfu"} {
+                foreach t $transports {
+                    if {[dict get $t type] eq "livekit" && [dict getdef $t livekit_service_url ""] ne ""} {
+                        return [dict create gen A type livekit livekit_service_url \
+                            [dict get $t livekit_service_url] alias ""]
+                    }
+                }
+            }
             if {[dict get $oldest gen] eq "A"} {
                 if {[dict get $oldest selection] in {"" oldest_membership multi_sfu}} {
                     set f [lindex [dict get $oldest foci] 0]
@@ -698,7 +706,7 @@ tacky::type tacky_matrixrtc {
         J jobj application [J jstr m.call] call_id [J jstr ""] scope [J jstr m.room] \
             device_id [J jstr $dev] membershipID [J jstr $memberId] \
             created_ts [J jint $created] expires [J jint [V EXPIRES_MS]] \
-            focus_active [J jobj type [J jstr livekit] focus_selection [J jstr oldest_membership]] \
+            focus_active [J jobj type [J jstr livekit] focus_selection [J jstr multi_sfu]] \
             foci_preferred $foci m.call.intent [J jstr [expr {$video ? "video" : "audio"}]]
     }
 
@@ -1726,6 +1734,82 @@ tacky::type tacky_matrixrtc {
             return
         }
         $self Connect $jid $url $jwt
+    }
+
+    # The other SFUs the members publish on (the engine's Subs): a
+    # generation A member under multi_sfu on its first focus with a JWT
+    # service, one under oldest_membership on the oldest member's (where
+    # Element Call puts it); not ours, and only a URL this device dials
+    # (UrlOk). {URL FOCUS ..}. Generation B calls have one SFU here (1.3.x).
+    method SubFoci {jid} {
+        set s [dict get $Sess $jid]
+        set ours [dict get $s focus]
+        if {$ours eq "" || [dict get $ours gen] ne "A"} { return {} }
+        set ourUrl [dict get $ours livekit_service_url]
+        set live [$self Live $jid]
+        if {![llength $live]} { return {} }
+        lassign [$self Me] me dev
+        set oldest [lindex $live 1]
+        set private [$self PrivateFocus]
+        set out {}
+        foreach {k m} $live {
+            if {$k eq "$me|$dev" || [dict get $m gen] ne "A"} continue
+            set from [expr {[dict get $m selection] eq "multi_sfu" ? $m : $oldest}]
+            if {[dict get $from gen] ne "A"} continue
+            set f [lindex [dict get $from foci] 0]
+            if {$f eq ""} continue
+            set url [dict get $f livekit_service_url]
+            if {$url eq "" || $url eq $ourUrl || ![UrlOk $url {https} $private]} continue
+            dict set out $url [dict merge {gen A} $f]
+        }
+        return $out
+    }
+
+    # A token for one of those: our OpenID token from the gateway, then the
+    # focus's /sfu/get, {*}CMD ok URL JWT or {*}CMD error WHY.
+    method SubToken {jid focus cmd} {
+        $self Iq get [$self Gateway $jid] [j openid -ns $::tacky::xmpp::client::matrixrtc::NS] \
+            [mymethod SubOnOpenid $jid $focus $cmd]
+    }
+
+    method SubOnOpenid {jid focus cmd verdict answer} {
+        if {![dict exists $Sess $jid]} return
+        if {$verdict ne "ok"} { {*}$cmd error "the gateway gave no OpenID token ([Why $answer])"; return }
+        set o [xsearch $answer openid -ns $::tacky::xmpp::client::matrixrtc::NS -get node]
+        set exp [xsearch $o -get @expires_in]
+        set tok [J jobj access_token [J jstr [xsearch $o -get @access_token]] \
+            token_type [J jstr [xsearch $o -get @token_type]] \
+            matrix_server_name [J jstr [xsearch $o -get @matrix_server_name]] \
+            expires_in [J jint [expr {[string is wide -strict $exp] ? $exp : 3600}]]]
+        set lkRoom [dict getdef $focus alias ""]
+        if {$lkRoom eq ""} { set lkRoom [dict get $Sess $jid room] }
+        lassign [$self Me] me dev
+        set body [J jtext [J jobj room [J jstr $lkRoom] openid_token $tok device_id [J jstr $dev]]]
+        set url [string trimright [dict get $focus livekit_service_url] /]/sfu/get
+        jlog inform "matrixrtc: a token for $jid's call asked of $url (a member's SFU)"
+        set post $::tacky::xmpp::client::matrixrtc::HttpPost
+        if {$post eq "::tacky::xmpp::client::matrixrtc::HttpPostReal"
+                && ![catch {[$client cget -owner] transfer backend} backend] && $backend ne "builtin"} {
+            set post [list ::tacky::xmpp::client::matrixrtc::HttpPostHost \
+                [$client cget -owner] [jid bare [$client cget -jid]]]
+        }
+        {*}$post $url $body [$self PrivateFocus] [$self Net] [mymethod SubOnSfuGet $jid $cmd]
+    }
+
+    method SubOnSfuGet {jid cmd done} {
+        if {![dict exists $Sess $jid]} return
+        set status [dict getdef $done status 0]
+        if {$status != 200} {
+            set why [dict getdef $done error ""]
+            if {$why eq ""} { set why "HTTP $status" }
+            {*}$cmd error $why
+            return
+        }
+        if {[catch {J jparse [dict get $done body]} r]} { {*}$cmd error "no JSON"; return }
+        set url [J jval $r url]
+        set jwt [J jval $r jwt]
+        if {$jwt eq "" || ![UrlOk $url {wss} [$self PrivateFocus]]} { {*}$cmd error "no usable SFU: $url"; return }
+        {*}$cmd ok $url $jwt
     }
 
     # =====================================================================
