@@ -535,10 +535,15 @@ participant encrypting its frames under a key of its own (MSC4143's
 - **The frame keys.** A participant sends its key to every other
   participant's device as `io.element.call.encryption_keys` (stable
   `m.rtc.encryption_key`) inside Olm, in `<to-device/>` (§3), content
-  `{"keys":[{"index":N,"key":"BASE64"}],"device_id","call_id":"","room_id",
-  "member":{"id","user_id","device_id"},"sent_ts"}` (the key unpadded
-  standard base64 as Element Call writes it; the URL-safe alphabet is read
-  too); `room_id` is the channel's (§5). It makes a new key when a participant leaves (after the
+  `{"room_id","media_key":{"index":N,"key":"BASE64"},"keys":{"index":N,"key":"BASE64"},
+  "member":{"claimed_device_id","id","user_id","device_id"},"device_id","call_id":"","sent_ts"}`
+  as Element Call writes it: `keys` the same object as `media_key` (an
+  Element Call before `media_key` reads `keys` as that object), and
+  `member.claimed_device_id` the sender's device, which Element Call
+  requires. A reader takes `media_key`, else `keys` as an object or an
+  array's first element; the key in standard or URL-safe base64, padded
+  or not (Element Call writes padded standard base64, we write it
+  unpadded); `room_id` is the channel's (§5). It makes a new key when a participant leaves (after the
   key policy's delay) and sends its current key to one who joins. A key is
   taken only from the Olm session of the device the occupancy names for
   that participant.
