@@ -101,8 +101,13 @@ tacky::type tacky_search {
     variable Gen 0
     # How many disco#info requests are out at once. One at a time let a
     # single silent service stall the whole walk for an iq timeout; all at
-    # once is a burst the server may throttle.
-    typevariable CONCURRENCY 4
+    # once is a burst the server may throttle. Eight covers a usual
+    # server's whole list in one go, so the walk is written before the
+    # session's bulk (a fresh device's OMEMO bundles, tens of kilobytes):
+    # with four, the fifth ask of a server with five services was written
+    # after them and waited five seconds behind them on a shaped stream
+    # (2026-11-30), and with it the list and the gateway it names.
+    typevariable CONCURRENCY 8
 
     option -client -readonly yes
 
