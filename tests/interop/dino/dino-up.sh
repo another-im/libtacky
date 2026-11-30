@@ -52,7 +52,15 @@ dbus-monitor "interface='org.freedesktop.Notifications'" >"$OUT/notify.log" 2>&1
 # The account, straight into Dino's database: a first start makes the schema.
 db=$HOME/.local/share/dino/dino.db
 if [ ! -f "$db" ]; then
-  timeout 8 dino >/dev/null 2>&1 || true
+  dino >/dev/null 2>&1 &
+  first=$!
+  for i in $(seq 120); do
+    [ -f "$db" ] && sqlite3 "$db" 'select 1 from account limit 1' >/dev/null 2>&1 && break
+    sleep 0.5
+  done
+  sleep 1
+  kill "$first" 2>/dev/null || true
+  wait "$first" 2>/dev/null || true
 fi
 python - "$db" "$DINO_JID" "$DINO_PASS" <<'PY'
 import sqlite3, sys

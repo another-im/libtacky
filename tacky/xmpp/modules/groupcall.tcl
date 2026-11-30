@@ -31,16 +31,16 @@
 # tacky::livekit; `invite` on it sends XEP-0482 with a <voice channel/>, and
 # `decline` of such an invite answers <reject> as for any call invite.
 #
-# tacky groupcall start        -acc A -chat $chat ?-video 0|1?
-# tacky groupcall join         -acc A -jid $room ?-video 0|1? ?-chat $chat? ?-id $inviteId?
-# tacky groupcall join         -acc A -chat $chat -message_id $id ?-video 0|1?
-# tacky groupcall decline      -acc A -chat $chat -id $id
+# tacky groupcall start        -acc A -chat $chat ?-video 0|1? ?-allow_clear 0|1?
+# tacky groupcall join         -acc A -jid $room ?-video 0|1? ?-chat $chat? ?-id $inviteId? ?-allow_clear 0|1?
+# tacky groupcall join         -acc A -chat $chat -message_id $id ?-video 0|1? ?-allow_clear 0|1?
+# tacky groupcall decline      -acc A -chat $chat -id $id ?-allow_clear 0|1?
 # tacky groupcall leave        -acc A -jid $room
 # tacky groupcall set_video    -acc A -jid $room -on 0|1
 # tacky groupcall set_mute     -acc A -jid $room -enabled 0|1   ;# since 1.3.0
 # tacky groupcall set_screen_share -acc A -jid $room -enabled 0|1 ?-audio 0|1?   ;# since 1.3.0, MatrixRTC; -audio since 1.3.0-rc1; Muji since 1.3.0-rc9
 # tacky groupcall watch_stream -acc A -jid $channel (-occupant_id ID | -nick N) -enabled 0|1   ;# since 1.3.0-beta6, MUX voice
-# tacky groupcall invite       -acc A -jid $room -to $bareJid
+# tacky groupcall invite       -acc A -jid $room -to $bareJid ?-allow_clear 0|1?
 # tacky groupcall status       -acc A -jid $room   ;# GroupcallStatus
 # tacky groupcall participants -acc A -jid $room   ;# list<GroupcallParticipant>
 # tacky groupcall list         -acc A              ;# list<GroupcallCall>
@@ -188,6 +188,24 @@
 # 1.3.0 meetings.tcl's XEP-0483 invitations and answers go the same way
 # (Post, Seal).
 #
+# Unencrypted calls (since 1.3.0-rc9, the owner's ruling of 2026-11-30).
+# Where a call cannot be encrypted -- an invite or answer to a chat whose
+# OMEMO is on and whose peer has OMEMO 0.3 alone (Dino's), or a leg whose
+# participant announced an OMEMO device and then sent its DTLS fingerprint
+# unsealed (Dino 0.5 with no OMEMO session with ours) -- the default stays
+# to refuse and fail closed, as above. Only `-allow_clear 1` on start,
+# invite, join or decline, which a host passes after asking the user,
+# lets it go: the message goes in the clear (Post's `unsealed`), and such a
+# leg is taken as plaintext (calls OpenFingerprints asks AllowsClear), its
+# row's encryption `clear`. Each time a <Warning> code `unencrypted` says
+# what, and <State>'s `unencrypted` stays set for the call (MarkUnencrypted),
+# for the host to show during the call. libtacky never does this on its
+# own. The permission is the call's (AllowClear), gone when we leave it.
+# A leg refused for want of it (the participant's fingerprint unsealed)
+# says so with a <Warning> code `unsealed` naming the nick: the host may
+# ask the user then, and `join -jid $room -allow_clear 1` on the call we
+# are in gives the permission and dials every such leg again (AllowClearNow).
+#
 # Video needs one camera feeding every leg: the backend's sharedCapture
 # capability (webrtc, the host and remote backends, and datachannel since
 # 1.2.0). Without it the camera reaches one leg, the others only receive,
@@ -295,6 +313,17 @@ tacky::type tacky_groupcall {
     variable NoVideoWarned -array {}
     # room -> 1: the call-large <Warning> said for this join (Size).
     variable LargeWarned -array {}
+    # room -> 1: the user let this call go unencrypted where it cannot be
+    # sealed (-allow_clear 1 on start, invite or join; Unencrypted calls);
+    # Unencrypted(room) -> 1 once something of it did.
+    variable AllowClear -array {}
+    variable Unencrypted -array {}
+    # sid -> 1: a leg calls refused because its participant sent its
+    # fingerprint unsealed and the user had not allowed it (AllowsClear);
+    # ClearAsk(room) -> {nick 1 ..}: such legs, dialled again when the user
+    # allows it mid-call (join -allow_clear 1).
+    variable RefusedClear -array {}
+    variable ClearAsk -array {}
     # <State> (see there): what the snapshot needs beyond the call's own
     # state, the flush due per room and the last state sent.
     variable StateX -array {}
@@ -379,8 +408,9 @@ tacky::type tacky_groupcall {
     # =========================================================================
 
     tackymethod start {args} {
-        array set opts {-chat "" -video 0}
+        array set opts {-chat "" -video 0 -allow_clear 0}
         array set opts $args
+        set allow [expr {[string is true -strict $opts(-allow_clear)] ? 1 : 0}]
         if {$opts(-chat) eq ""} { error "start: -chat required" }
         # A Matrix chat's call is MatrixRTC's (matrixrtc.tcl, RtcRoute).
         $self RtcNotBuilt start $opts(-chat)
@@ -391,11 +421,12 @@ tacky::type tacky_groupcall {
         calls_require_media start
         set chat [ChatBare $opts(-chat)]
         # The invite would go in the clear beside an OMEMO chat, or to no
-        # device that can read it: refused before a room is made.
-        $self Seal [$self SealKey $chat]
+        # device that can read it: refused before a room is made, unless
+        # the user allowed it (Unencrypted calls).
+        if {!$allow} { $self Seal [$self SealKey $chat] }
         set video [expr {$opts(-video) ? 1 : 0}]
         set spec [dict create chat $chat video $video \
-            id [RandomHex 16] nick [RandomHex 4]]
+            id [RandomHex 16] nick [RandomHex 4] allow_clear $allow]
         # Offline, the room would wait on a stream that may be a while
         # coming: the request itself fails (its reply the error), as a
         # host's token expects; <StartFailed> is for what fails after the
@@ -421,8 +452,9 @@ tacky::type tacky_groupcall {
 
     tackymethod join {args} {
         set args [$client message RowArgs $args 0 -message_id]
-        array set opts {-jid "" -video 0 -chat "" -id "" -timestamp "" -allow_downgrade 0}
+        array set opts {-jid "" -video 0 -chat "" -id "" -timestamp "" -allow_downgrade 0 -allow_clear 0}
         array set opts $args
+        set allow [expr {[string is true -strict $opts(-allow_clear)] ? 1 : 0}]
         if {[set why [$client calls Blocked]] ne ""} { error "join: $why" }
         # A MUX voice channel joined below its pinned frame encryption, as
         # the user chose (muxvoice.tcl's pin): muxvoice's alone.
@@ -456,7 +488,13 @@ tacky::type tacky_groupcall {
         calls_require_media join
         set room [jid norm [jid bare $opts(-jid)]]
         set video [expr {$opts(-video) ? 1 : 0}]
-        if {[info exists Rooms($room)] || [info exists Calls($room)]} return
+        if {[info exists Rooms($room)] || [info exists Calls($room)]} {
+            # Already in it: -allow_clear 1 is the user's yes to a <Warning>
+            # code unsealed, given mid-call (Unencrypted calls).
+            if {$allow} { $self AllowClearNow $room }
+            return
+        }
+        if {$allow} { set AllowClear($room) 1 } else { unset -nocomplain AllowClear($room) }
         if {[$client muc is_joined -jid $room] && ![$client muc IsHidden $room]} {
             $client message SettleCall $room joined
             $self BeginJoin $room $video
@@ -502,7 +540,7 @@ tacky::type tacky_groupcall {
     # declined. Nothing for a row that is no pending call invite.
     tackymethod decline {args} {
         set args [$client message RowArgs $args]
-        array set opts {-chat "" -timestamp ""}
+        array set opts {-chat "" -timestamp "" -allow_clear 0}
         array set opts $args
         set at [$client message messagestore inviteAt $opts(-chat) $opts(-timestamp)]
         if {$at eq "" || [dict getdef [dict get $at invite] kind ""] ne "call"
@@ -518,7 +556,8 @@ tacky::type tacky_groupcall {
         if {$id eq ""} { set id [$client message CallInviteRef $opts(-chat) $opts(-timestamp)] }
         if {$id ne ""} {
             $self SendToChat [ChatBare $opts(-chat)] [j reject -ns $NS_INVITES -id $id] \
-                "" [dict get $at invite room] [dict getdef [dict get $at invite] clear 0]
+                "" [dict get $at invite room] [dict getdef [dict get $at invite] clear 0] \
+                [expr {[string is true -strict $opts(-allow_clear)] ? 1 : 0}]
         }
         return
     }
@@ -539,6 +578,7 @@ tacky::type tacky_groupcall {
         set room [jid norm [jid bare $opts(-jid)]]
         if {![info exists Rooms($room)]} {
             # Still entering a hosted call's room: stop there.
+            unset -nocomplain AllowClear($room)
             if {[info exists Calls($room)]} {
                 $client emit groupcall <Left> -jid $room -reason "left" \
                     {*}[$self ChatArgs $room]
@@ -777,11 +817,12 @@ tacky::type tacky_groupcall {
     }
 
     tackymethod invite {args} {
-        array set opts {-jid "" -to ""}
+        array set opts {-jid "" -to "" -allow_clear 0}
         array set opts $args
         if {$opts(-jid) eq "" || $opts(-to) eq ""} {
             error "invite: -jid and -to required"
         }
+        set allow [expr {[string is true -strict $opts(-allow_clear)] ? 1 : 0}]
         if {![jid valid $opts(-jid)] || ![jid valid $opts(-to)]} {
             error "invite: -jid and -to must be JIDs"
         }
@@ -793,13 +834,18 @@ tacky::type tacky_groupcall {
         }
         set room [jid norm [jid bare $opts(-jid)]]
         set to [jid norm [jid bare $opts(-to)]]
-        $self Seal $to
+        if {!$allow} {
+            $self Seal $to
+        } elseif {[info exists Rooms($room)] || [info exists Calls($room)]} {
+            set AllowClear($room) 1
+        }
         # A hosted call's room lets in only its members.
         if {[info exists Calls($room)]} { $self Admit $room [list $to] }
         set id ""
         if {[info exists Calls($room)]} { set id [dict get $Calls($room) id] }
         if {$id eq ""} { set id [RandomHex 16] }
-        $self SendToChat $to [$self InviteNode $room $id] chat $room
+        $self SendToChat $to [$self InviteNode $room $id] chat $room 0 \
+            [expr {$allow ? 1 : ""}]
         return
     }
 
@@ -1474,6 +1520,7 @@ tacky::type tacky_groupcall {
             $client emit groupcall <Left> -jid $room -reason $reason \
                 {*}[$self ChatArgs $room]
             unset Calls($room)
+            unset -nocomplain AllowClear($room)
             if {[$client muc IsKnown $room]} { $client muc leave -jid $room }
         }
         # And the MatrixRTC calls (matrixrtc.tcl), whose media could not
@@ -1496,6 +1543,8 @@ tacky::type tacky_groupcall {
         # middle would get as many tries as it likes.
         set sealFailed [expr {$how eq "failed"
             && ![catch {$client calls TakeSealFailure $sid} f] && $f}]
+        set unsealed [info exists RefusedClear($sid)]
+        unset -nocomplain RefusedClear($sid)
         if {[info exists Superseded($sid)]} {
             unset Superseded($sid)
             return
@@ -1521,6 +1570,15 @@ tacky::type tacky_groupcall {
                 }
                 if {$sealFailed} {
                     $self CancelExpect $room $nick
+                    # Refused only for want of the user's yes: the host may
+                    # ask it now (join -allow_clear 1 dials them again).
+                    if {$unsealed} {
+                        dict set ClearAsk($room) $nick 1
+                        $client emit groupcall <Warning> -jid $room -code unsealed \
+                            -nick $nick -reason "$nick's client sent its call keys\
+                                without encryption: no sound with them unless\
+                                you allow an unencrypted call"
+                    }
                 } else {
                     $self MaybeRedial $room $nick
                 }
@@ -1812,7 +1870,7 @@ tacky::type tacky_groupcall {
     method EmptyState {room} {
         return [dict create jid $room chat [$self ChatOf $room] \
             hosted [info exists Calls($room)] phase idle reason "" warning "" \
-            since 0 video 0 camera 0 muted 0 preview {} count 0 participants {}]
+            since 0 video 0 camera 0 muted 0 preview {} count 0 participants {} unencrypted 0]
     }
 
     # The room's call as it stands, "" when there is nothing to show: we
@@ -1861,6 +1919,7 @@ tacky::type tacky_groupcall {
         dict set st camera [dict getdef $x camera $video]
         dict set st muted [dict getdef $x muted 0]
         if {$inCall} { dict set st screen [dict getdef $x screen 0] }
+        dict set st unencrypted [info exists Unencrypted($room)]
         return $st
     }
 
@@ -1935,7 +1994,7 @@ tacky::type tacky_groupcall {
         tacky::clock after cancel [dict get $state timer]
         dict for {n t} [dict get $state expect] { tacky::clock after cancel $t }
         unset Rooms($room)
-        unset -nocomplain LargeWarned($room)
+        unset -nocomplain LargeWarned($room) AllowClear($room) Unencrypted($room) ClearAsk($room)
         $self DropHeld $room
         if {[dict get $state preview] ne ""} {
             catch {::tacky::media closePreview [dict get $state preview]}
@@ -2199,6 +2258,7 @@ tacky::type tacky_groupcall {
         set id [dict get $spec id]
         set Calls($room) [dict create chat $chat id $id ours 1 met 0 admitted {} \
             video [dict get $spec video]]
+        if {[dict getdef $spec allow_clear 0]} { set AllowClear($room) 1 }
         $client emit groupcall <Started> -jid $room -chat $chat
         $self AdmitChat $room
         $self BeginJoin $room [dict get $spec video]
@@ -2370,7 +2430,7 @@ tacky::type tacky_groupcall {
     method StartAsked {spec stored ts live} {
         if {$live eq "1"} {
             if {[catch {$self join -chat $stored -message_id [$client message messagestore idAt $stored $ts] \
-                    -video [dict get $spec video]} err]} {
+                    -video [dict get $spec video] -allow_clear [dict getdef $spec allow_clear 0]} err]} {
                 $self StartFailed $spec $err
             }
         } else {
@@ -2443,13 +2503,14 @@ tacky::type tacky_groupcall {
     # the call's, for a <Warning> when the message is withheld (see the
     # header, "Sealed invites"). $clear 1: an answer to an invite that came
     # in the clear, sent in the clear (InviteClear).
-    method SendToChat {chat node {msgType ""} {room ""} {clear 0}} {
+    method SendToChat {chat node {msgType ""} {room ""} {clear 0} {allowClear ""}} {
         if {$chat eq ""} return
         if {$msgType eq ""} {
             set msgType [expr {[$client muc is_joined -jid $chat]
                             && ![$client muc IsHidden $chat] ? "groupchat" : "chat"}]
         }
-        $self Deliver $chat $node $msgType $room 0 $clear
+        if {$allowClear eq ""} { set allowClear [$self AllowsClear $room] }
+        $self Deliver $chat $node $msgType $room 0 $clear $allowClear
     }
 
     # Whether the call invite a join answers (the row at $ts in $chat, else
@@ -2477,11 +2538,12 @@ tacky::type tacky_groupcall {
     # SendToChat's message, sealed in an OMEMO chat (Seal), tried again
     # while its keys are fetched; withheld, never sent in the clear, when
     # it cannot be sealed.
-    method Deliver {chat node msgType room tries {clear 0}} {
+    method Deliver {chat node msgType room tries {clear 0} {allowClear 0}} {
         set tag [dict get $node tag]
         $self Post $chat [list $node] $msgType [dict create id [RandomHex 8] \
             clear $clear ring [expr {$tag eq "invite"}] outer {} \
             withheld [mymethod Withheld $room $node] \
+            allow_clear $allowClear unsealed [mymethod SentClear $room $node] \
             store [expr {$msgType eq "chat" && $tag eq "invite"}]] $tries
     }
 
@@ -2489,7 +2551,10 @@ tacky::type tacky_groupcall {
     # the way Deliver sends one (see the header, "Sealed invites"): sealed
     # in an OMEMO 2 envelope when Seal says so, in the clear when it says
     # clear or $spec's `clear` is 1, tried again while its keys are fetched
-    # (SEAL_RETRY_MS, SEAL_TRIES), else withheld, never in the clear. $spec:
+    # (SEAL_RETRY_MS, SEAL_TRIES), else withheld, never in the clear --
+    # unless $spec's allow_clear is 1 (the user allowed it, Unencrypted
+    # calls): then it goes in the clear and its `unsealed` command (given
+    # the reason) says so. $spec:
     # id (the message's), ring (XEP-0384's fallback body beside the
     # ciphertext), outer (children beside the $nodes or the ciphertext
     # both, e.g. an origin-id), withheld (a command prefix given the reason),
@@ -2497,11 +2562,16 @@ tacky::type tacky_groupcall {
     # (XEP-0483 invitations and answers).
     method Post {chat nodes msgType spec {tries 0}} {
         set key [expr {$msgType eq "groupchat" ? "$chat?join" : $chat}]
+        set allow [dict getdef $spec allow_clear 0]
         if {[dict get $spec clear]} {
             set how clear
         } elseif {[catch {$self Seal $key} how]} {
-            {*}[dict get $spec withheld] $how
-            return
+            if {!$allow} {
+                {*}[dict get $spec withheld] $how
+                return
+            }
+            {*}[dict get $spec unsealed] $how
+            set how clear
         }
         set enc ""
         if {$how eq "seal"} {
@@ -2517,15 +2587,25 @@ tacky::type tacky_groupcall {
             } trap TACKY_OMEMO_NOT_READY {} {
                 set how wait
             } trap TACKY_OMEMO_TERMINAL {err} {
-                {*}[dict get $spec withheld] [Unreadable $key $err]
-                return
+                if {!$allow} {
+                    {*}[dict get $spec withheld] [Unreadable $key $err]
+                    return
+                }
+                {*}[dict get $spec unsealed] [Unreadable $key $err]
+                set how clear
             }
         }
         if {$how eq "wait"} {
             if {$tries >= $SEAL_TRIES} {
-                {*}[dict get $spec withheld] [Unreadable $key "its OMEMO keys did not come"]
-                return
+                if {!$allow} {
+                    {*}[dict get $spec withheld] [Unreadable $key "its OMEMO keys did not come"]
+                    return
+                }
+                {*}[dict get $spec unsealed] [Unreadable $key "its OMEMO keys did not come"]
+                set how clear
             }
+        }
+        if {$how eq "wait"} {
             tacky::clock after $SEAL_RETRY_MS [mymethod Post $chat $nodes $msgType $spec [incr tries]]
             return
         }
@@ -2594,6 +2674,59 @@ tacky::type tacky_groupcall {
             set who "the contact's client cannot receive an encrypted call invite"
         }
         return "$who, and it is not sent in the clear ($why)"
+    }
+
+    # Whether the user let $room's call go unencrypted (-allow_clear 1 on
+    # its start, invite or join): calls asks it for a leg whose participant
+    # announced an OMEMO device and sent its fingerprint unsealed (Dino 0.5
+    # with no session with ours).
+    # With $sid (calls' leg), a refusal is remembered for OnLegEnded's
+    # <Warning> code unsealed.
+    method AllowsClear {room {sid ""}} {
+        set ok [expr {$room ne "" && [jid valid $room]
+                      && [info exists AllowClear([jid norm [jid bare $room]])]}]
+        if {!$ok && $sid ne ""} { set RefusedClear($sid) 1 }
+        return $ok
+    }
+
+    # The user allowed $room's call to go unencrypted while in it (join
+    # -allow_clear 1 after a <Warning> code unsealed): from now on, and
+    # every leg refused for an unsealed fingerprint is dialled again.
+    method AllowClearNow {room} {
+        set AllowClear($room) 1
+        if {![info exists ClearAsk($room)]} return
+        set nicks [dict keys $ClearAsk($room)]
+        unset ClearAsk($room)
+        if {![info exists Rooms($room)] || ![info exists Muji($room)]
+                || [dict get $Rooms($room) state] ne "announced"} return
+        foreach nick $nicks {
+            if {![dict exists $Rooms($room) peers $nick]
+                    || [dict get $Rooms($room) peers $nick sid] ne ""
+                    || ![dict exists $Muji($room) $nick]
+                    || [dict get $Muji($room) $nick preparing]} continue
+            set real [dict get $Rooms($room) peers $nick jid]
+            if {$real eq ""} continue
+            dict set Rooms($room) peers $nick tries 0
+            $self Dial $room $nick $real
+        }
+    }
+
+    # A call message sent in the clear because the user allowed it: the
+    # call is marked unencrypted and a <Warning> code `unencrypted` says
+    # what went so.
+    method SentClear {room node why} {
+        jlog inform "groupcall: <[dict get $node tag]/> sent in the clear, as allowed: $why"
+        $self MarkUnencrypted $room "the call's <[dict get $node tag]/> went unencrypted: $why"
+    }
+
+    # $room's call has something unencrypted the user allowed: <State>'s
+    # `unencrypted`, and a <Warning> code unencrypted (each new reason).
+    method MarkUnencrypted {room why} {
+        if {$room eq ""} return
+        set room [jid norm [jid bare $room]]
+        set Unencrypted($room) 1
+        $client emit groupcall <Warning> -jid $room -code unencrypted -reason $why
+        $self Touch $room
     }
 
     # A call message that could not go sealed: not sent, and said so.

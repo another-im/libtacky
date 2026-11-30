@@ -140,19 +140,6 @@ namespace eval ::test::dino {
             tacky account enable -acc $acc
         }
         wait_events [lmap {acc pass} $PASS { list conn <State> -acc $acc -state connected }]
-        # Dino seals its legs' DTLS fingerprints with OMEMO 0.3 for the
-        # device our <muji/> announces, and sends them in the clear when it
-        # has no session with it ("Error while OMEMO-encrypting call keys"),
-        # which our side refuses (Sealed legs: announced, then unsealed).
-        # An OMEMO message from each of ours first gives Dino the sessions.
-        foreach {acc pass} $PASS {
-            set ::test::dino::_p 0
-            [tacky client $acc] omemo prepare_chat -jid $::test::dino::DINO \
-                -command [list apply {args { set ::test::dino::_p 1 }}]
-            waitUntil {$::test::dino::_p}
-            tacky message send -acc $acc -chat $::test::dino::DINO -body "hello from [lindex [split $acc @] 0]"
-        }
-        settle 5000
         foreach {acc pass} $PASS {
             foreach ev {<Joined> <PeerJoined> <PeerLeft> <Left> <Warning> <Invited>
                         <Started> <StartFailed> <AudioLevels>} {
@@ -166,16 +153,97 @@ namespace eval ::test::dino {
     }
 
     proc cleanup {} {
+        variable PASS
+        # A case that failed half way leaves its call: left here, so Dino
+        # hears the retract and does not ring on (or keep its phone grey)
+        # through the cases after it.
+        set left 0
+        foreach {acc pass} $PASS {
+            if {[catch {tacky groupcall list -acc $acc} calls]} continue
+            foreach c $calls {
+                if {![dict exists $c jid] || [dict getdef $c kind ""] ne ""} continue
+                if {![catch {tacky groupcall leave -acc $acc -jid [dict get $c jid]}]} { incr left }
+            }
+        }
+        if {$left} { settle 3000 }
         catch {tacky unlisten dino}
         server_tacky_destroy
     }
 
+    # Dino seals its legs' DTLS fingerprints with OMEMO 0.3 for the device
+    # our <muji/> announces, and sends them in the clear when it has no
+    # session with it ("Error while OMEMO-encrypting call keys"), which our
+    # side refuses unless the user allowed an unencrypted call (allow_clear).
+    # Each test's accounts are new devices, so every test is a first call;
+    # an OMEMO message from each of ours first gives Dino the sessions.
+    proc warmUp {} {
+        variable PASS
+        foreach {acc pass} $PASS {
+            set ::test::dino::_p 0
+            [tacky client $acc] omemo prepare_chat -jid $::test::dino::DINO \
+                -command [list apply {args { set ::test::dino::_p 1 }}]
+            waitUntil {$::test::dino::_p}
+            tacky message send -acc $acc -chat $::test::dino::DINO -body "hello from [lindex [split $acc @] 0]"
+        }
+        settle 5000
+    }
+
+    # Dino's own call: a private room (members only, real JIDs to all,
+    # Dino's condition for group calls) that romeo makes, Dino and juliet
+    # its members; Dino takes romeo's invitation and starts an audio call
+    # there, its XEP-0482 invite in the room.
+    proc dinoRoomCall {} {
+        variable ROMEO
+        variable JULIET
+        variable DINO
+        set room "dino[clock milliseconds]@conference.example.local"
+        tacky muc join -acc $ROMEO -jid $room -nick romeo
+        waitUntil {[tacky muc is_joined -acc $ROMEO -jid $room]}
+        [tacky client $ROMEO] muc get_config -jid $room \
+            -command [list apply {{f} { set ::test::dino::_form $f }}]
+        waitUntil {[info exists ::test::dino::_form]}
+        set form [::tacky::forms::apply $::test::dino::_form \
+            {muc#roomconfig_membersonly 1 muc#roomconfig_whois anyone muc#roomconfig_persistentroom 1}]
+        unset ::test::dino::_form
+        [tacky client $ROMEO] muc set_config -jid $room -form $form \
+            -command [list apply {{s} { set ::test::dino::_set 1 }}]
+        waitUntil {[info exists ::test::dino::_set]}
+        unset ::test::dino::_set
+        foreach who [list $JULIET $DINO] {
+            tacky muc affiliation -acc $ROMEO -jid $room -target $who -affiliation member
+        }
+        settle 1000
+        tacky muc join -acc $JULIET -jid $room -nick juliet
+        waitUntil {[tacky muc is_joined -acc $JULIET -jid $room]}
+        tacky muc direct_invite -acc $ROMEO -jid $room -to $DINO
+        lassign [dino notify "accept|join" 60] rc out
+        if {$rc != 0} { error "Dino took no invitation: $out" }
+        # Accept opens Dino's Join Channel dialog on the room, its Join
+        # 431 px right of Cancel (OCR reads the title's "Join", not the
+        # blue button's).
+        lassign [dino click "^Cancel$" 30 431 0] rc out
+        if {$rc != 0} { error "no Join in Dino's dialog: $out" }
+        waitUntil {[llength [tacky muc occupants -acc $ROMEO -jid $room]] >= 3} 60000
+        settle 3000
+        # Dino's phone in a private room's header, 263 px from the right
+        # edge of its 1280x800 window, then the popover's audio call.
+        # The phone stays grey until Dino has the room's features: tried
+        # again a few times on a loaded machine.
+        for {set i 0} {$i < 5} {incr i} {
+            lassign [dino click-at 1017 27] rc out
+            lassign [dino click "^Audio" 10] rc out
+            if {$rc == 0} break
+            settle 3000
+        }
+        if {$rc != 0} { error "no audio call in Dino's menu: $out" }
+    }
+
     # Romeo starts a call from his chat with Dino; Dino answers its ring.
-    proc dinoAnswers {} {
+    proc dinoAnswers {args} {
         variable ROMEO
         variable DINO
         variable LIVE_TIMEOUT
-        tacky groupcall start -acc $ROMEO -chat $DINO
+        tacky groupcall start -acc $ROMEO -chat $DINO {*}$args
         waitUntil {[has $ROMEO <Started>] || [has $ROMEO <StartFailed>]}
         if {[has $ROMEO <StartFailed>]} { error "start failed: [events $ROMEO <StartFailed>]" }
         set call [dict get [lindex [events $ROMEO <Started>] 0] -jid]
@@ -222,6 +290,7 @@ namespace eval ::test::dino {
     test dino-joins-our-call \
         {a call started here in the clear: Dino rings, answers, and the leg carries sound both ways} \
         {*}$common -body {
+            ::test::dino::warmUp
             variable ROMEO
             variable DINO
             tacky omemo set_enabled -acc $ROMEO -jid $DINO -value 0
@@ -242,6 +311,7 @@ namespace eval ::test::dino {
     test dino-three-way \
         {Dino and two of ours in one call: a live leg between every pair, Dino's sound at both of ours} \
         {*}$common -body {
+            ::test::dino::warmUp
             variable ROMEO
             variable JULIET
             variable DINO
@@ -271,44 +341,12 @@ namespace eval ::test::dino {
     test dino-starts-in-a-room \
         {a group call Dino starts in a private room: both of ours join from its invite, legs live with Dino and between them, Dino's sound at both} \
         {*}$common -body {
+            ::test::dino::warmUp
             variable ROMEO
             variable JULIET
             variable DINO
             variable LIVE_TIMEOUT
-            set room "dino[clock milliseconds]@conference.example.local"
-            tacky muc join -acc $ROMEO -jid $room -nick romeo
-            waitUntil {[tacky muc is_joined -acc $ROMEO -jid $room]}
-            [tacky client $ROMEO] muc get_config -jid $room \
-                -command [list apply {{f} { set ::test::dino::_form $f }}]
-            waitUntil {[info exists ::test::dino::_form]}
-            set form [::tacky::forms::apply $::test::dino::_form \
-                {muc#roomconfig_membersonly 1 muc#roomconfig_whois anyone muc#roomconfig_persistentroom 1}]
-            unset ::test::dino::_form
-            [tacky client $ROMEO] muc set_config -jid $room -form $form \
-                -command [list apply {{s} { set ::test::dino::_set 1 }}]
-            waitUntil {[info exists ::test::dino::_set]}
-            unset ::test::dino::_set
-            foreach who [list $JULIET $DINO] {
-                tacky muc affiliation -acc $ROMEO -jid $room -target $who -affiliation member
-            }
-            settle 1000
-            tacky muc join -acc $JULIET -jid $room -nick juliet
-            waitUntil {[tacky muc is_joined -acc $JULIET -jid $room]}
-            tacky muc direct_invite -acc $ROMEO -jid $room -to $DINO
-            lassign [dino notify "accept|join" 60] rc out
-            if {$rc != 0} { error "Dino took no invitation: $out" }
-            # Accept opens Dino's Join Channel dialog on the room, its Join
-            # 431 px right of Cancel (OCR reads the title's "Join", not the
-            # blue button's).
-            lassign [dino click "^Cancel$" 30 431 0] rc out
-            if {$rc != 0} { error "no Join in Dino's dialog: $out" }
-            waitUntil {[llength [tacky muc occupants -acc $ROMEO -jid $room]] >= 3} 60000
-            settle 3000
-            # Dino's phone in a private room's header, 263 px from the right
-            # edge of its 1280x800 window, then the popover's audio call.
-            lassign [dino click-at 1017 27] rc out
-            lassign [dino click "^Audio" 20] rc out
-            if {$rc != 0} { error "no audio call in Dino's menu: $out" }
+            ::test::dino::dinoRoomCall
             foreach acc [list $ROMEO $JULIET] {
                 waitUntil {[has $acc <Invited>]} 60000
                 set inv [lindex [events $acc <Invited>] end]
@@ -324,6 +362,107 @@ namespace eval ::test::dino {
             foreach acc [list $JULIET $ROMEO] { tacky groupcall leave -acc $acc -jid $call }
             list {*}$r $rc [lindex $theirs 0]
         } -result {1 1 0 tone}
+
+    # The owner's ruling of 2026-11-30: a first call with Dino (no OMEMO
+    # session between Dino and our new device) fails closed by default,
+    # and goes through unencrypted only with allow_clear, said so.
+    test dino-first-call-fails-closed-by-default \
+        {a first call with Dino, invite in the clear by the chat's choice: Dino answers with its fingerprint unsealed, the leg fails closed, nothing reads unencrypted} \
+        {*}$common -body {
+            variable ROMEO
+            variable DINO
+            variable LIVE_TIMEOUT
+            tacky omemo set_enabled -acc $ROMEO -jid $DINO -value 0
+            tacky groupcall start -acc $ROMEO -chat $DINO
+            waitUntil {[has $ROMEO <Joined>]}
+            set call [dict get [lindex [events $ROMEO <Started>] 0] -jid]
+            lassign [dino accept-call 90] rc out
+            if {$rc != 0} { error "Dino did not answer: $out" }
+            waitUntil {[llength [lmap e [events $ROMEO <PeerLeft>] {
+                if {![string match *unsealed* [dict get $e -reason]]} continue; set e}]] > 0} $LIVE_TIMEOUT
+            set st [lindex [tacky groupcall get -acc $ROMEO -jid $call] 0]
+            tacky groupcall leave -acc $ROMEO -jid $call
+            list [liveLeg $ROMEO $DINO] [dict getdef $st unencrypted 0]
+        } -result {{} 0}
+
+    test dino-first-call-with-allow-clear \
+        {a first call with Dino started with allow_clear (the user said yes): the invite goes in the clear to Dino's OMEMO 0.3 chat, Dino's unsealed leg is taken, the row reads clear, the call unencrypted, sound both ways} \
+        {*}$common -body {
+            variable ROMEO
+            variable DINO
+            set call [dinoAnswers -allow_clear 1]
+            settle 8000
+            set ours [expr {[heard $ROMEO $DINO] > 0.05}]
+            lassign [dino tone 440 6] rc theirs
+            set st [lindex [tacky groupcall get -acc $ROMEO -jid $call] 0]
+            set row {}
+            foreach p [dict get $st participants] { if {[dict get $p jid] eq $DINO} { set row $p } }
+            set warned [llength [lmap w [events $ROMEO <Warning>] {
+                if {[dict getdef $w -code ""] ne "unencrypted"} continue; set w}]]
+            tacky groupcall leave -acc $ROMEO -jid $call
+            list $ours $rc [lindex $theirs 0] [dict getdef $row encryption ""] \
+                [dict get $st unencrypted] [expr {$warned > 0}]
+        } -result {1 0 tone clear 1 1}
+
+    # Dino's own call in a room, a first call too (no warmUp): we join
+    # after Dino, so ours dials Dino, our initiate's sealed fingerprint
+    # gives Dino its OMEMO session with us, and Dino's accept comes sealed:
+    # the leg is encrypted, nothing asked.
+    test dino-room-call-first-time-sealed \
+        {Dino's call in a private room joined by a new device of ours: our leg to Dino goes omemo both ways, no <Warning> unsealed, nothing unencrypted} \
+        {*}$common -body {
+            variable ROMEO
+            variable DINO
+            variable LIVE_TIMEOUT
+            ::test::dino::dinoRoomCall
+            waitUntil {[has $ROMEO <Invited>]} 60000
+            set inv [lindex [events $ROMEO <Invited>] end]
+            set call [dict get $inv -jid]
+            tacky groupcall join -acc $ROMEO -chat [dict get $inv -chat] \
+                -message_id [row_id $ROMEO [dict get $inv -chat] [dict get $inv -timestamp]]
+            waitUntil {[liveLeg $ROMEO $DINO] ne ""} $LIVE_TIMEOUT
+            settle 3000
+            set st [lindex [tacky groupcall get -acc $ROMEO -jid $call] 0]
+            set row {}
+            foreach p [dict get $st participants] { if {[dict get $p jid] eq $DINO} { set row $p } }
+            set asked [llength [lmap w [events $ROMEO <Warning>] {
+                if {[dict getdef $w -code ""] ne "unsealed"} continue; set w}]]
+            tacky groupcall leave -acc $ROMEO -jid $call
+            list [dict getdef $row encryption ""] $asked [dict get $st unencrypted]
+        } -result {omemo 0 0}
+
+    # A first call where Dino dials us (it answers our call): its leg comes
+    # with the fingerprint unsealed and is refused with a <Warning> code
+    # unsealed naming Dino's nick. Dino 0.5 then leaves the call (we were
+    # its only leg), so a yes given in the call (join -allow_clear 1) finds
+    # nobody to dial again: a host asking after the fact should start the
+    # call again with allow_clear (dino-first-call-with-allow-clear).
+    test dino-unsealed-asks-and-dino-leaves \
+        {Dino answers a first call and its leg is refused with a <Warning> code unsealed naming its nick; Dino leaves the call, and join -allow_clear 1 in the call then dials nobody} \
+        {*}$common -body {
+            variable ROMEO
+            variable DINO
+            variable LIVE_TIMEOUT
+            tacky omemo set_enabled -acc $ROMEO -jid $DINO -value 0
+            tacky groupcall start -acc $ROMEO -chat $DINO
+            waitUntil {[has $ROMEO <Joined>]}
+            set call [dict get [lindex [events $ROMEO <Started>] 0] -jid]
+            lassign [dino accept-call 90] rc out
+            if {$rc != 0} { error "Dino did not answer: $out" }
+            waitUntil {[llength [lmap w [events $ROMEO <Warning>] {
+                if {[dict getdef $w -code ""] ne "unsealed"} continue; set w}]] > 0} $LIVE_TIMEOUT
+            set w [lindex [lmap w [events $ROMEO <Warning>] {
+                if {[dict getdef $w -code ""] ne "unsealed"} continue; set w}] 0]
+            set nick [dict get $w -nick]
+            waitUntil {[llength [lmap e [events $ROMEO <PeerLeft>] {
+                if {[dict get $e -nick] ne $nick || [dict get $e -reason] ne "left the call"} continue
+                set e}]] > 0} $LIVE_TIMEOUT
+            set err [catch {tacky groupcall join -acc $ROMEO -jid $call -allow_clear 1}]
+            settle 5000
+            set st [lindex [tacky groupcall get -acc $ROMEO -jid $call] 0]
+            tacky groupcall leave -acc $ROMEO -jid $call
+            list [expr {$nick ne ""}] $err [liveLeg $ROMEO $DINO] [dict get $st unencrypted]
+        } -result {1 0 {} 0}
 
     cleanupTests
 }

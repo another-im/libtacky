@@ -3,6 +3,19 @@
 ## Unreleased
 
 Host-visible
+- A Muji call never goes unencrypted on its own (the owner's ruling of
+  2026-11-30): a call invite or answer that cannot be sealed in a chat
+  whose OMEMO is on (a peer with OMEMO 0.3 alone, as Dino) is still
+  refused, and a leg whose participant announced an OMEMO device but sent
+  its DTLS fingerprint unsealed (Dino 0.5 before any OMEMO session with
+  us) still fails closed, now with `groupcall <Warning>` code `unsealed`
+  naming the nick. `groupcall start`, `invite`, `join` and `decline` take
+  `-allow_clear 1`, which a host passes only after asking the user: the
+  message goes in the clear and such a leg is taken, its row's encryption
+  `clear`; on a call we are already in, `join -jid $room -allow_clear 1`
+  dials every leg refused that way again. Whatever went unencrypted says
+  so: `<Warning>` code `unencrypted` each time, and `<State>`'s
+  `unencrypted` for the rest of the call.
 - A session-accept naming our own JID its responder (Movim 0.35 puts
   the initiator there) is taken as one naming nobody instead of failing
   the call ("session-accept names another responder"): every Muji leg we
@@ -64,6 +77,16 @@ Tests
   inside an OMEMO 2 envelope from a one-to-one chat, read off each sender's
   wire; ejabberd 26.09, Prosody 13, MongooseIM, Openfire. Two screen-share
   cases in test_groupcall_video (webrtc's synthetic screen).
+- Unencrypted Muji calls on the user's say: five unit cases in
+  test_groupcall_omemo (refused without allow_clear, an invite and a start
+  with it, an unsealed leg failed closed then taken, the mid-call yes
+  dialling again), four Dino rig cases (a first call fails closed by
+  default; with allow_clear it goes on unencrypted; Dino's room call
+  joined by a new device of ours is sealed, since we dial Dino; Dino
+  leaves once its only leg is refused, so a host should ask before
+  starting, not after). The Dino rig overlays its container's scripts
+  with the checkout's, opens the ringing chat before answering and leaves
+  a failed case's call.
 - tests/interop/dino and tests/interop/movim: live Muji calls with Dino
   0.5 (headless in a container) and Movim 0.35 (its daemon and pages in a
   container, Chromium driven by Playwright) beside the ejabberd rig, the

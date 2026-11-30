@@ -15,8 +15,12 @@ for a in romeo juliet test; do
   done
 done
 certs=$(dirname "$SPOOF_SSL_CERT")
+# The image's copies of dino-up.sh and dino-act.py are overlaid with this
+# checkout's, so a change to them needs no image rebuild.
+here=$root/tests/interop/dino
 podman run -d --name "$name" --network host --userns=keep-id:uid=0,gid=0 \
   -v "$run:$run" -v "$certs:$certs:ro" \
+  -v "$here/dino-up.sh:/usr/local/bin/dino-up.sh:ro" -v "$here/dino-act.py:/usr/local/bin/dino-act.py:ro" \
   -e DINO_JID=test@example.local -e DINO_PASS=testpass -e OUT="$run/dino" \
   -e RIG_CA="$SPOOF_SSL_CERT" -e DISPLAY_NUM="${DINO_DISPLAY:-77}" "$DINO_IMAGE" >/dev/null
 stop() {

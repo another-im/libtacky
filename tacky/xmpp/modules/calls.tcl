@@ -65,7 +65,7 @@
 #                                            ;#   (the peer's XEP-0167 hold and mute, whole state)
 # tacky listen calls <Encryption>      $cmd  ;# -sid $sid -encryption omemo -device D -fingerprint F -trust T
 #                                            ;#   (the peer's DTLS fingerprint was opened with OMEMO)
-# tacky listen calls <Security>        $cmd  ;# -sid $sid -encryption none|omemo -device D -fingerprint F -trust T
+# tacky listen calls <Security>        $cmd  ;# -sid $sid -encryption none|omemo|clear -device D -fingerprint F -trust T
 #                                            ;#   -sas {i0 .. i6} -sas_emoji {..} -sas_names {..} -dtls_local L -dtls_remote R
 #                                            ;#   (both DTLS fingerprints are known: the short authentication
 #                                            ;#   string the two sides compare aloud, see "The SAS" below;
@@ -2120,7 +2120,22 @@ tacky::type tacky_calls {
         # against it, as one carrying both did above.
         if {$verified eq "" && !$sealedAny && [dict exists $Calls $sid]
                 && [$self WantsOmemo $sid]} {
-            return [list failed "the peer announced an OMEMO device but sent its DTLS fingerprint unsealed"]
+            # A group call's leg the user let go unencrypted (groupcall's
+            # -allow_clear, after the host asked): taken as plaintext and
+            # said so, encryption `clear` on the leg and a <Warning>. Never
+            # on our own: without that consent it fails closed.
+            set group [dict get $Calls $sid group]
+            if {$group eq "" || ![$client has groupcall]
+                    || [catch {$client groupcall AllowsClear $group $sid} ok] || !$ok} {
+                return [list failed "the peer announced an OMEMO device but sent its DTLS fingerprint unsealed"]
+            }
+            dict set Calls $sid encryption clear
+            $client emit calls <Encryption> -sid $sid -encryption clear \
+                -device "" -fingerprint "" -trust ""
+            $client emit calls <Warning> -sid $sid \
+                -reason "unencrypted: the peer announced an OMEMO device but sent its DTLS fingerprint unsealed"
+            catch {$client groupcall MarkUnencrypted $group \
+                "a participant's leg is unencrypted: their client sent its DTLS fingerprint without OMEMO"}
         }
         if {$verified ne ""} {
             lassign $verified dev fp trust
