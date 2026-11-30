@@ -166,8 +166,9 @@ if 0 {
                           (or dropped as a forgery), 0 none of ours
     What a megolm call asks of the matrix module (megolm-0's device):
         matrix ResolveDevice FULLJID CMD   CMD {mxid M device D trust T} or {}
-        matrix RoomIdOf CHATJID            the channel's Megolm room id
-        matrix SendCallKey DEVS ROOMID CONTENT CMD   CMD the devices unreached
+        matrix RoomIdOf CHANNEL?join       the channel's Megolm room id
+        matrix SendCallKey DEVS ROOMID CONTENT CMD   DEVS {mxid device ..};
+                                           CMD UNREACHED FAILED
         matrix OwnMxid, matrix OwnDevice   ours
         OutOfRoom ROOM WHY ?CHANNELS?   our calls there left at once: on mux
                           <Left> (our leave, a destroy answered), <RoomChanged>
@@ -1177,7 +1178,7 @@ tacky::type tacky_muxvoice {
         set room [dict get $Calls $jid room_id]
         set c [CallKeyContent $room $mydev [$self SelfKey $jid] A $index $key \
             [tacky::clock milliseconds] $mymx std]
-        if {[catch {$client matrix SendCallKey [list [list $mxid $dev]] $room $c \
+        if {[catch {$client matrix SendCallKey [list $mxid $dev] $room $c \
                 [mymethod KeyUnreached $jid $k $index]} err]} {
             jlog warn "muxvoice: $jid: our frame key $index to $k not sent: $err"
             return
@@ -1187,9 +1188,12 @@ tacky::type tacky_muxvoice {
 
     method PolicyUsed {jid} { $self Touch $jid }
 
-    method KeyUnreached {jid k index unreached} {
-        if {[llength $unreached]} {
-            jlog inform "muxvoice: $jid: our frame key $index did not reach $k ($unreached)"
+    # matrix SendCallKey's answer: the devices with no Olm session to reach
+    # them by (UNREACHED), and those whose <to-device/> was refused (FAILED,
+    # matrix ToDevice's second word).
+    method KeyUnreached {jid k index unreached {failed {}}} {
+        if {[llength $unreached] || [llength $failed]} {
+            jlog inform "muxvoice: $jid: our frame key $index did not reach $k ($unreached $failed)"
             if {[dict exists $Sess $jid sent_to $k]} { dict unset Sess $jid sent_to $k }
         }
     }
@@ -1473,7 +1477,14 @@ tacky::type tacky_muxvoice {
         set room [dict get $info room]
         if {![catch {jid norm $room} room] && [jid valid $room] && [jid resource $room] eq ""
                 && [jid username $room] ne "" && [jid domain $room] eq [jid domain $jid]} {
-            catch {$client mux KeepChannel $jid [dict create room $room kind voice]}
+            # What the room's list taught of it (its requirements, a Megolm
+            # channel's rotation, its heading) is kept: a voice channel's
+            # disco#info names none of them.
+            set keep ""
+            catch {set keep [$client mux ChannelOf $jid]}
+            if {$keep eq "" || [dict getdef $keep room ""] ne $room} { set keep [dict create room $room] }
+            dict set keep kind voice
+            catch {$client mux KeepChannel $jid $keep}
         }
         return $info
     }
@@ -1740,10 +1751,12 @@ tacky::type tacky_muxvoice {
         if {$e2ee eq "megolm"} {
             # A MatrixRTC session (§9.2, megolm-0 §9): our frame keys over
             # Olm to each participant's device, the channel's Megolm room
-            # id named in them. No Olm (the matrix module), no frame hook,
-            # no join.
+            # id named in them (the channel's as a room's: its room?join
+            # chat, so every participant names the same room whether or
+            # not it joined the channel's chat). No Olm (the matrix
+            # module), no frame hook, no join.
             if {![$client has matrix] || ![$self FrameCapable]
-                    || [catch {$client matrix RoomIdOf $jid} room] || $room eq ""} {
+                    || [catch {$client matrix RoomIdOf $jid?join} room] || $room eq ""} {
                 $self Failed $jid no-e2ee "this device cannot encrypt this voice channel's media"
                 return
             }

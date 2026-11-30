@@ -326,6 +326,27 @@ test muxvoice-groupcall-routes-a-voice-channel-of-the-rooms-list-here \
             [dict get $s kind] [dict get $s mode] [c mux ChannelOf $VC]
     } -result {muxvoice {} muxvoice sfu {room proj@mux.test.example.com kind voice}}
 
+test muxvoice-a-channels-disco-info-keeps-what-the-rooms-list-said \
+    {the disco#info a join reads of a voice channel the room's list named with requires megolm/0 keeps that (mux IsMegolmChannel stays 1) and its rotation; a channel known from nothing else is kept as room and kind} \
+    {*}$vc_env -body {
+        set mgns https://ns.another.im/megolm/0
+        c mux KeepChannel $VC [list room $ROOM kind voice requires [list $mgns] rotation_period_ms 3600000 rotation_period_msgs 5]
+        c mux KeepChannel $VC2 ""
+        set q [j query -ns http://jabber.org/protocol/disco#info {
+            j identity -category conference -type audio-video -name L
+            j feature -var https://ns.another.im/mux/voice/0
+            j x -ns jabber:x:data -type result {
+                j field -var FORM_TYPE -type hidden { j value -body https://ns.another.im/mux/voice/0#info }
+                j field -var voice#room { j value -body $::ROOM }
+                j field -var voice#e2ee { j value -body megolm }
+            }
+        }]
+        foreach ch [list $VC $VC2] {
+            c muxvoice Learn $ch [j iq -type result -from $ch { j #as-is $q }]
+        }
+        list [c mux IsMegolmChannel $VC] [dict get [c mux MegolmRotation $VC] msgs] [c mux ChannelOf $VC2]
+    } -result [list 1 5 [list room $::ROOM kind voice]]
+
 # -- joining ---------------------------------------------------------------------------
 
 test muxvoice-a-join-asks-the-token-and-dials-the-sfu-with-it \
@@ -1967,7 +1988,12 @@ proc mg_setup {} {
 proc mg_cleanup {} { unset -nocomplain ::mg; vk_cleanup }
 proc mg_resolve {} { set l $::mg(late); unset ::mg(late); foreach c $l { {*}$c } }
 
-tacky::type::method tacky_matrix RoomIdOf {chat} { return $::mg(room) }
+tacky::type::method tacky_matrix RoomIdOf {chat} {
+    # A channel's room is asked as a room's chat (room?join): a bare JID
+    # the matrix module does not know as a room is a 1:1 chat's.
+    if {![string match {*\?join} $chat]} { error "RoomIdOf of $chat: not a room's chat" }
+    return $::mg(room)
+}
 tacky::type::method tacky_matrix ResolveDevice {full command} {
     lappend ::mg(asked) $full
     # ::mg(late): the answers wait until the case lets them go (mg_resolve).
@@ -1975,8 +2001,11 @@ tacky::type::method tacky_matrix ResolveDevice {full command} {
     after 0 [list {*}$command [dict getdef $::mg(devs) $full {}]]
 }
 tacky::type::method tacky_matrix SendCallKey {devs room content command} {
+    # DEVS flat, {mxid device ..}, as matrix SendOlm reads it.
+    if {[llength $devs] % 2} { error "SendCallKey: DEVS is {mxid device ..}, not $devs" }
     lappend ::mg(sent) [list $devs $room $content]
-    after 0 [list {*}$command {}]
+    # As matrix SendOlm answers: the devices unreached, then those refused.
+    after 0 [list {*}$command {} {}]
 }
 tacky::type::method tacky_matrix OwnMxid {} { return @user:test.example.com }
 tacky::type::method tacky_matrix OwnDevice {} { return USERDEV }
@@ -2046,7 +2075,7 @@ test muxvoice-a-megolm-call-sends-our-key-over-olm-to-the-occupancys-devices \
             [dict exists $keys sas] $::mg(members)]
         mg_cleanup
         set r
-    } -result [list 0 megolm [list [list use_key $ME 0]] 1 {{@bob:test.example.com BOBDEV}} {!abc:mux.test.example.com} \
+    } -result [list 0 megolm [list [list use_key $ME 0]] 1 {@bob:test.example.com BOBDEV} {!abc:mux.test.example.com} \
         {!abc:mux.test.example.com} USERDEV @user:test.example.com $ME 32 0 megolm partial occ-bob 1 \
         {{occ-bob @bob:test.example.com BOBDEV verified ok}} 0 {occ-bob|@bob:test.example.com|BOBDEV}]
 
@@ -2104,7 +2133,7 @@ test muxvoice-a-megolm-participant-that-is-no-published-device-gets-no-key \
         mg_cleanup
         set r
     } -result [list {bob@test.example.com/phone carol@test.example.com/laptop dan@test.example.com/pc} \
-        {occ-bob|@bob:test.example.com|BOBDEV} {{{@bob:test.example.com BOBDEV}}} 1 0 \
+        {occ-bob|@bob:test.example.com|BOBDEV} {{@bob:test.example.com BOBDEV}} 1 0 \
         {{occ-bob ok verified} {occ-carol none {}} {occ-dan ok blocked}} 0]
 
 test muxvoice-a-megolm-newcomer-gets-our-key-and-a-leaver-rotates \
@@ -2132,7 +2161,7 @@ test muxvoice-a-megolm-newcomer-gets-our-key-and-a-leaver-rotates \
             [lsearch -all -inline -index 0 $::vk(e2ee) use_key]]
         mg_cleanup
         set r
-    } -result [list {{{@carol:test.example.com CARDEV}}} 0 0 {{{@bob:test.example.com BOBDEV}}} 1 [list [list use_key $ME 0] [list use_key $ME 1]]]
+    } -result [list {{@carol:test.example.com CARDEV}} 0 0 {{@bob:test.example.com BOBDEV}} 1 [list [list use_key $ME 0] [list use_key $ME 1]]]
 
 test muxvoice-a-megolm-device-change-is-asked-again \
     {matrix <KeyChanged> for bob: his full JID is resolved again; now no published device, he is out of the policy (a rotation) and his row says none} \
