@@ -830,6 +830,7 @@
         "camera": {"type": "bool", "required": true, "doc": "Our camera is on: `video` at the join, then as set_video turns it. Since 1.3.0 a MatrixRTC call's camera turned on in a call joined without it is on only once the media backend's new offer carries it; a backend that cannot add it leaves it off with a <Warning>."},
         "chat": {"type": "jid", "required": true, "doc": "The chat the call belongs to (see GroupcallCall.chat); `\"\"` when none."},
         "count": {"type": "int", "required": true, "doc": "Occupants announcing the call (not merely preparing), us included."},
+        "deafened": {"type": "bool", "doc": "Since 1.3.0-rc11, a MatrixRTC call's: we hear nobody (groupcall set_deafen); a MUX voice channel's says it in `voice`.self_deaf."},
         "declined": {"type": "list<jid>", "doc": "Since 1.3.0, a MatrixRTC call in a room that we started: the members who declined our ring (MSC4310), their JIDs at the gateway; the call goes on. Absent for a Muji call."},
         "e2ee": {"type": "string", "doc": "Since 1.3.0-beta6, a MUX voice channel's call: its media's end-to-end encryption, `none` (show that the SFU operator hears everything), `pairwise` (frame keys sealed to each participant, since 1.3.0-rc7) or `megolm` (a MatrixRTC session, frame keys over Olm); `keys` says how far they came."},
         "focus": {"type": "GroupcallFocus", "doc": "Since 1.3.0, a MatrixRTC call's: the server the call runs on, once chosen."},
@@ -837,7 +838,7 @@
         "jid": {"type": "jid", "required": true, "doc": "The call's room: the id every groupcall method and event uses."},
         "keys": {"type": "GroupcallKeys", "doc": "Since 1.3.0-rc7, a MUX voice channel's encrypted call (`e2ee` pairwise or megolm) once we are in it: whose frame keys came and, pairwise, the call's code. Absent otherwise."},
         "kind": {"type": "string", "doc": "Since 1.3.0-rc7. `matrixrtc` for a Matrix chat's call (MatrixRTC), `muxvoice` for a MUX voice channel's (muxvoice); absent for a Muji call."},
-        "listen_off": {"type": "list<string>", "doc": "Since 1.3.0-rc7, a MUX voice channel's call: the occupant ids of the participants whose sound we turned off for ourselves (muxvoice set_listen); kept across a full rejoin, empty when none."},
+        "listen_off": {"type": "list<string>", "doc": "Since 1.3.0-rc7, a MUX voice channel's call: the occupant ids of the participants whose sound we turned off for ourselves (muxvoice set_listen, groupcall set_listen); since 1.3.0-rc11 a MatrixRTC call's too, by the occupant ids of their rows (groupcall set_listen). Kept across a full rejoin, empty when none."},
         "muted": {"type": "bool", "doc": "Since 1.3.0-rc7: our microphone is muted (set_mute)."},
         "participants": {"type": "list<GroupcallStateParticipant>", "required": true, "doc": "Every occupant announcing the call or preparing to, us left out; empty when ended."},
         "phase": {"type": "string", "required": true, "doc": "`idle`: a call in a group chat of ours that we are not in (the banner's); `joining`: we are entering its room or preparing; `live`: we have announced ourselves; `ended`: we are out, or never got in, sent once."},
@@ -865,19 +866,19 @@
         "joined": {"type": "bool", "required": true, "doc": "They have announced the call (past <preparing/>)."},
         "leg": {"type": "string", "required": true, "doc": "Our leg with them: `expected` (none yet, or we are not in the call), `connecting`, `active`, `ended` (it ended while they stay in the call) or `failed` (it failed, or the room hides their address)."},
         "nick": {"type": "string", "required": true, "doc": "Their nick in the call's room."},
-        "occupant_id": {"type": "string", "doc": "Since 1.3.0-beta6, a MUX voice channel's call: their occupant id, what muxvoice moderate takes."},
+        "occupant_id": {"type": "string", "doc": "Since 1.3.0-beta6, a MUX voice channel's call: their occupant id, what muxvoice moderate takes. Since 1.3.0-rc11 a MatrixRTC call's too: their member key (user|device). What watch_stream and set_listen take."},
         "reason": {"type": "string", "required": true, "doc": "With `ended` or `failed`, why; `\"\"` otherwise."},
         "sas": {"type": "list<int>", "doc": "Since 1.0.7. The leg's short authentication string once both DTLS fingerprints are known: seven indices into the SAS emoji, as calls <Security> gives them, sealed or not. Absent before."},
         "sas_emoji": {"type": "list<string>", "doc": "Since 1.0.7. The SAS as emoji (calls <Security> sas_emoji)."},
         "sas_names": {"type": "list<string>", "doc": "Since 1.0.7. The SAS emoji's names (calls <Security> sas_names)."},
-        "screen": {"type": "string", "doc": "Since 1.3.0, a MatrixRTC call's: their shared screen's incoming video, as `stream` names the camera's (a frame stream's name, or the page's track id); `\"\"` while they share none or before it plays. Since 1.3.0-beta6 a MUX voice channel's call's too, only while we watch it (`watching`)."},
+        "screen": {"type": "string", "doc": "Since 1.3.0, a MatrixRTC call's: their shared screen's incoming video, as `stream` names the camera's (a frame stream's name, or the page's track id); `\"\"` while they share none or before it plays. Since 1.3.0-beta6 a MUX voice channel's call's too, only while we watch it (`watching`); since 1.3.0-rc11 a MatrixRTC call's also only while we watch it."},
         "stream": {"type": "string", "required": true, "doc": "Their incoming video: a frame stream's name, or on the host backend the track's id, or (since 1.3.0, a MatrixRTC call) on the page the track id it reported with calls media_track; `\"\"` without."},
         "trust": {"type": "string", "doc": "Since 1.0.7. With `omemo`, that device's trust (calls <Security> trust); `\"\"` with `none`."},
         "video": {"type": "bool", "required": true, "doc": "They announced a video content."},
         "video_muted": {"type": "bool", "doc": "Since 1.3.0. They turned their camera off, as audio_muted says it of the microphone."},
         "voice": {"type": "GroupcallVoice", "doc": "Since 1.3.0-beta6, a MUX voice channel's call: their occupancy item (muted, deafened, by a moderator or themselves, camera, screen, hand, speaker)."},
         "warning": {"type": "string", "required": true, "doc": "The leg's last calls <Warning>, cleared when its media comes up again."},
-        "watching": {"type": "bool", "doc": "Since 1.3.0-beta6, a MUX voice channel's call: we watch their shared screen (groupcall watch_stream); their `screen` is empty otherwise."}
+        "watching": {"type": "bool", "doc": "Since 1.3.0-beta6, a MUX voice channel's call (since 1.3.0-rc11 a MatrixRTC call's too): we watch their shared screen (groupcall watch_stream); their `screen` is empty otherwise."}
       }
     },
     "GroupcallStatus": {
@@ -6344,6 +6345,29 @@
           },
           "reply": "list<GroupcallParticipant>"
         },
+        "set_deafen": {
+          "kind": "request",
+          "doc": "Hear nobody in the call, or hear them again (since 1.3.0-rc11), in a MatrixRTC call or a MUX voice channel's: every member's audio unsubscribed at the call's server (in a MatrixRTC call at every server its members publish on), tracks that come later included, and subscribed again on the undeafen, but for the members whose sound is off for us (set_listen) and screens not watched. Deafened is muted too: the microphone goes off with the deafen (set_mute) and the undeafen puts it back as it was, left off when it was muted before. A MUX voice channel's is muxvoice set_deafen (said in our <state/>); a MatrixRTC call's tells nobody. <State>'s `deafened` (MatrixRTC) or `voice`.self_deaf (MUX voice) says it. Errors: outside a call we are in, and on a Muji call (`set_deafen: a MatrixRTC or MUX voice call only`).",
+          "since": "1.3.0-rc11",
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
+            "enabled": {"type": "bool", "required": true, "doc": "true deafens, false undeafens."},
+            "jid": {"type": "jid", "required": true, "doc": "The voice channel's JID, or the MatrixRTC call's Matrix chat."}
+          },
+          "reply": "string"
+        },
+        "set_listen": {
+          "kind": "request",
+          "doc": "Mute one member for ourselves alone (\"mute for me\"), or hear them again (since 1.3.0-rc11), in a MatrixRTC call or a MUX voice channel's: their audio (microphone and their screen's sound) unsubscribed at the server they publish on, kept off for tracks of theirs that come later, through an undeafen and a watch of their screen; nobody is told. On again, subscribed unless we are deafened or it is a screen we do not watch. Kept across a full rejoin, cleared when the call ends; GroupcallState.listen_off lists them. A MUX voice channel's is muxvoice set_listen. Errors: outside a call we are in, for an occupant id that is no member of the call, and on a Muji call (`set_listen: a MatrixRTC or MUX voice call only`).",
+          "since": "1.3.0-rc11",
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
+            "enabled": {"type": "bool", "required": true, "doc": "false mutes them for us, true hears them again."},
+            "jid": {"type": "jid", "required": true, "doc": "The voice channel's JID, or the MatrixRTC call's Matrix chat."},
+            "occupant_id": {"type": "string", "required": true, "doc": "The member's occupant id, as their <State> row's occupant_id."}
+          },
+          "reply": "string"
+        },
         "set_mute": {
           "kind": "request",
           "doc": "Our microphone off or on in the call (since 1.3.0). In a Muji call every leg tells its participant with XEP-0167's <mute/> or <unmute/> for its audio (calls set_mute), a leg that comes up later starting muted; in a MatrixRTC call the call's server is told (LiveKit's mute of our microphone's track, which stays published), so the others' clients show us muted. A media backend that owns the microphone stops sending it; a host or page that owns its own track follows <State>'s `muted`. Nothing outside a call we are in.",
@@ -6403,12 +6427,12 @@
         },
         "watch_stream": {
           "kind": "request",
-          "doc": "Watch a member's shared screen in a MUX voice channel's call, or stop (since 1.3.0-beta6; Discord's \"Watch\"): a voice channel shows a screen only to whoever asks, while microphones and cameras come by themselves. The member is named by occupant_id (exact, as the <State> rows carry it) or by nick (the first member with it). Enabled, the member's screen tracks (its video and its sound, the sound not while deafened) are subscribed at the call's server, and <StreamWatch> -watching 1 names its stream once it plays; disabled, they are unsubscribed and <StreamWatch> -watching 0. A watch lasts until it is stopped, the share ends, the member or we leave, or a full rejoin; several screens may be watched at once. Errors: outside a call we are in, on another call (`watch_stream: a MUX voice channel's call only`), and `not-sharing` ({TACKY GROUPCALL NOT_SHARING}) when the member shares no screen.",
+          "doc": "Watch a member's shared screen in a MUX voice channel's call, or stop (since 1.3.0-beta6; Discord's \"Watch\"); since 1.3.0-rc11 in a MatrixRTC call too: such a call shows a screen only to whoever asks, while microphones and cameras come by themselves. The member is named by occupant_id (exact, as the <State> rows carry it) or by nick (the first member with it). Enabled, the member's screen tracks (its video and its sound, the sound not while deafened) are subscribed at the call's server (in a MatrixRTC call, the server the member publishes on), and <StreamWatch> -watching 1 names its stream once it plays; disabled, they are unsubscribed and <StreamWatch> -watching 0. A watch lasts until it is stopped, the share ends, the member or we leave, or a full rejoin; several screens may be watched at once. Errors: outside a call we are in, on a Muji call (`watch_stream: a MatrixRTC or MUX voice call only`; it shows every screen), and `not-sharing` ({TACKY GROUPCALL NOT_SHARING}) when the member shares no screen.",
           "since": "1.3.0-beta6",
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
             "enabled": {"type": "bool", "required": true, "doc": "Watch (1) or stop (0)."},
-            "jid": {"type": "jid", "required": true, "doc": "The voice channel's JID."},
+            "jid": {"type": "jid", "required": true, "doc": "The voice channel's JID, or the MatrixRTC call's Matrix chat."},
             "nick": {"type": "string", "doc": "The sharer's nick, as their <State> row and <ScreenShare> name them: the first member with it. One of nick and occupant_id is required; occupant_id wins."},
             "occupant_id": {"type": "string", "doc": "The sharer's occupant id, as their <State> row's occupant_id: exact, so two members with one nick are told apart. One of nick and occupant_id is required."}
           },
@@ -6545,6 +6569,7 @@
             "camera": {"type": "bool", "required": true, "doc": "Our camera is on: `video` at the join, then as set_video turns it. Since 1.3.0 a MatrixRTC call's camera turned on in a call joined without it is on only once the media backend's new offer carries it; a backend that cannot add it leaves it off with a <Warning>."},
             "chat": {"type": "jid", "required": true, "doc": "The chat the call belongs to (see GroupcallCall.chat); `\"\"` when none."},
             "count": {"type": "int", "required": true, "doc": "Occupants announcing the call (not merely preparing), us included."},
+            "deafened": {"type": "bool", "doc": "Since 1.3.0-rc11, a MatrixRTC call's: we hear nobody (groupcall set_deafen); a MUX voice channel's says it in `voice`.self_deaf."},
             "declined": {"type": "list<jid>", "doc": "Since 1.3.0, a MatrixRTC call in a room that we started: the members who declined our ring (MSC4310), their JIDs at the gateway; the call goes on. Absent for a Muji call."},
             "e2ee": {"type": "string", "doc": "Since 1.3.0-beta6, a MUX voice channel's call: its media's end-to-end encryption, `none` (show that the SFU operator hears everything), `pairwise` (frame keys sealed to each participant, since 1.3.0-rc7) or `megolm` (a MatrixRTC session, frame keys over Olm); `keys` says how far they came."},
             "focus": {"type": "GroupcallFocus", "doc": "Since 1.3.0, a MatrixRTC call's: the server the call runs on, once chosen."},
@@ -6552,7 +6577,7 @@
             "jid": {"type": "jid", "required": true, "doc": "The call's room: the id every groupcall method and event uses."},
             "keys": {"type": "GroupcallKeys", "doc": "Since 1.3.0-rc7, a MUX voice channel's encrypted call (`e2ee` pairwise or megolm) once we are in it: whose frame keys came and, pairwise, the call's code. Absent otherwise."},
             "kind": {"type": "string", "doc": "Since 1.3.0. `matrixrtc` for a Matrix chat's call (MatrixRTC), `muxvoice` for a MUX voice channel's (muxvoice); absent for a Muji call."},
-            "listen_off": {"type": "list<string>", "doc": "Since 1.3.0-rc7, a MUX voice channel's call: the occupant ids of the participants whose sound we turned off for ourselves (muxvoice set_listen); kept across a full rejoin, empty when none."},
+            "listen_off": {"type": "list<string>", "doc": "Since 1.3.0-rc7, a MUX voice channel's call: the occupant ids of the participants whose sound we turned off for ourselves (muxvoice set_listen, groupcall set_listen); since 1.3.0-rc11 a MatrixRTC call's too, by the occupant ids of their rows (groupcall set_listen). Kept across a full rejoin, empty when none."},
             "muted": {"type": "bool", "doc": "Since 1.3.0: our microphone is muted (set_mute)."},
             "participants": {"type": "list<GroupcallStateParticipant>", "required": true, "doc": "Every occupant announcing the call or preparing to, us left out; empty when ended."},
             "phase": {"type": "string", "required": true, "doc": "`idle`: a call in a group chat of ours that we are not in (the banner's); `joining`: we are entering its room or preparing; `live`: we have announced ourselves; `ended`: we are out, or never got in, sent once."},
@@ -6567,12 +6592,12 @@
           }
         },
         "StreamWatch": {
-          "doc": "A member's shared screen is watched or no longer (since 1.3.0-beta6, a MUX voice channel's call; watch_stream): watching 1 once its video plays, with the stream the host renders (the participant row's `screen`); watching 0 when the watch ends: we stopped it, the member stopped sharing (then also <ScreenShare> off), left, or we left the call or rejoined it.",
+          "doc": "A member's shared screen is watched or no longer (since 1.3.0-beta6, a MUX voice channel's call; since 1.3.0-rc11 a MatrixRTC call's too; watch_stream): watching 1 once its video plays, with the stream the host renders (the participant row's `screen`); watching 0 when the watch ends: we stopped it, the member stopped sharing (then also <ScreenShare> off), left, or we left the call or rejoined it.",
           "since": "1.3.0-beta6",
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account the event is about."},
-            "jid": {"type": "jid", "required": true, "doc": "The voice channel's JID."},
-            "kind": {"type": "string", "doc": "`muxvoice`."},
+            "jid": {"type": "jid", "required": true, "doc": "The voice channel's JID, or the MatrixRTC call's Matrix chat."},
+            "kind": {"type": "string", "doc": "`muxvoice`, or `matrixrtc` (since 1.3.0-rc11)."},
             "nick": {"type": "string", "required": true, "doc": "The sharer's nick, as their <State> row names them."},
             "occupant_id": {"type": "string", "required": true, "doc": "The sharer's occupant id, as their <State> row's occupant_id: the tile the stream belongs to when two members share a nick."},
             "stream": {"type": "string", "required": true, "doc": "Their screen's incoming video, as GroupcallStateParticipant.screen names it; `\"\"` with watching 0."},

@@ -28,6 +28,28 @@ Host-visible
   continues it at the next download of the url; an encrypted share's
   ciphertext is resumed as bytes and decrypted and checked only whole.
 
+- A MatrixRTC call has the MUX voice channel's controls (the owner's
+  ruling of 2026-11-30): `groupcall set_deafen` (deafened is muted too,
+  the undeafen puts the microphone back as it was) and `groupcall
+  set_listen` ("mute for me", by the member's `occupant_id`, which a
+  MatrixRTC call's <State> rows now carry: their member key
+  user|device), both also on a voice channel (muxvoice's own verbs
+  under groupcall); <State>'s new `deafened` and its `listen_off` say
+  them. A shared screen in a MatrixRTC call is watched by choice as in a
+  voice channel (`groupcall watch_stream`, <StreamWatch>, the rows'
+  `watching`): it is no longer received until watched.
+- A MatrixRTC call under `multi_sfu` covers every SFU of the call: a
+  member speaking at another member's SFU is in <AudioLevels>, a screen
+  shared there is <ScreenShare> and watched there, their mutes are their
+  row's, and the deafen and mute-for-me reach that SFU too. Before, all
+  four were the call's own connection's only. A member seen at our SFU as
+  a subscriber alone (no tracks) no longer hides what they publish
+  elsewhere.
+- A shared screen the call's server sends on the transceiver of a camera
+  unpublished before (LiveKit reuses it) is the member's screen; before,
+  on the webrtc backend, its picture stayed their camera's stream and the
+  watch never said it (a MatrixRTC call and a voice channel alike).
+
 Docs
 - `mux create_channel` and `update_channel` no longer say Megolm channels
   are refused: only MLS and the retired mux-megolm/0 are; a channel

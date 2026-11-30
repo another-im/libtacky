@@ -20,11 +20,16 @@
 # (SetListen), the subscription gate (a participant at
 # the SFU whose identity is no member's is not subscribed, a track of
 # theirs not played), the shared screens watched by choice where the type
-# says SCREEN_OPT_IN (WatchStream, ScreenGate: a voice channel's), the
+# says SCREEN_OPT_IN (WatchStream, ScreenGate), the
 # speakers (<AudioLevels>), the frame E2EE's
 # per-track binding (E2ee: tacky::media::e2ee, a no-op for e2ee `none`),
 # leaving and tearing down, and the host's view (Status, Participants,
-# List, Get, StateOf, <State>).
+# List, Get, StateOf, <State>). A call may hold more than one connection
+# (the members' other SFUs, "The other members' SFUs" below): the
+# speakers, the shared screens and their watch, the mutes, deafening and
+# SetListen cover every one, merged per member (MemberUpdate) into the
+# one <State>, a subscription asked of the connection that carries the
+# track (SubscribeSids).
 #
 # The session dict (Sess, per call JID) is the type's: its creator fills
 # every key matrixrtc.tcl's Join writes. The type defines, and the engine
@@ -929,37 +934,38 @@ tacky::type::macro livekit_engine {ns} {
     # sound for a microphone). Only where a screen is watched by choice
     # (SCREEN_OPT_IN, a voice channel's): there a screen taken for a
     # camera is never watched and its sound plays unasked.
-    method SourceUnknown {jid ev} {
+    method SourceUnknown {jid ev {conn ""}} {
         if {![V SCREEN_OPT_IN]} { return 0 }
-        set tsid [MsidTrack [dict get $Sess $jid sub_sdp] [dict getdef $ev mid ""]]
+        set tsid [MsidTrack [$self ConnSdp $jid $conn] [dict getdef $ev mid ""]]
         expr {$tsid ne "" && ![dict exists [dict get $Sess $jid lktracks] $tsid]}
     }
 
     # The participant of a subscribed track: the subscriber offer's msid
     # names its LiveKit sid, the SFU's ParticipantUpdate its identity; ""
-    # while either is missing.
-    method TrackIdentity {jid ev} {
-        set psid [MsidParticipant [dict get $Sess $jid sub_sdp] [dict getdef $ev mid ""]]
+    # while either is missing. CONN: the connection ("" the call's own).
+    method TrackIdentity {jid ev {conn ""}} {
+        set psid [MsidParticipant [$self ConnSdp $jid $conn] [dict getdef $ev mid ""]]
         if {$psid eq ""} { return "" }
-        dict getdef [dict get $Sess $jid identities] $psid ""
+        dict getdef [$self ConnIdentities $jid $conn] $psid ""
     }
 
     # A track of a live member: the cryptor told whose frames these are,
-    # then the speakers or a video channel.
-    method PlayTrack {jid ev identity} {
-        set pc [$self Pc $jid sub]
+    # then the speakers or a video channel. CONN: the connection whose
+    # subscriber pc it came on ("" the call's own).
+    method PlayTrack {jid ev identity {conn ""}} {
+        set pc [$self ConnPc $jid $conn]
         set track [dict get $ev track]
         # A screen nobody asked to watch (SCREEN_OPT_IN), come before the
         # SFU had our unsubscription: not played, kept for a watch (the
         # SFU's later subscription reuses its transceiver, and the media
         # says no new track for it).
-        if {[V SCREEN_OPT_IN] && [$self TrackSource $jid $ev] eq "screen"
+        if {[V SCREEN_OPT_IN] && [$self TrackSource $jid $ev $conn] eq "screen"
                 && ![dict exists [$self SG $jid watch] $identity]} {
             jlog debug "[$self LogTag]: $identity's screen in $jid not played: not watched"
-            set tsid [MsidTrack [dict get $Sess $jid sub_sdp] [dict getdef $ev mid ""]]
+            set tsid [MsidTrack [$self ConnSdp $jid $conn] [dict getdef $ev mid ""]]
             set kept [dict getdef [$self SG $jid gated] $identity {}]
             set kept [lmap e $kept { if {[dict get [lindex $e 1] track] eq $track} continue; set e }]
-            dict set Sess $jid gated $identity [lrange [linsert $kept end [list $tsid $ev]] end-3 end]
+            dict set Sess $jid gated $identity [lrange [linsert $kept end [list $tsid $ev $conn]] end-3 end]
             return
         }
         if {![$self E2ee bind $jid $pc $track -direction recv -participant $identity \
@@ -978,9 +984,27 @@ tacky::type::macro livekit_engine {ns} {
         } else {
             # Their camera's stream or their shared screen's, as the SFU
             # named the track's source.
-            set field [expr {[$self TrackSource $jid $ev] eq "screen" ? "screens" : "streams"}]
+            set field [expr {[$self TrackSource $jid $ev $conn] eq "screen" ? "screens" : "streams"}]
             dict set Sess $jid track_src $track $field
+            set prev [dict getdef [$self SG $jid track_chan] $track ""]
             $self MediaCatch $jid attachVideoReceiver $pc $track
+            # A track whose frame channel came already (the SFU reusing a
+            # transceiver: a camera unpublished, then a shared screen on
+            # it): what it showed before is not shown as that any more,
+            # and where the backend keeps its one stream per remote track
+            # and says no new channel (webrtc), the one it named is what
+            # the track shows now.
+            if {$prev ne ""} {
+                set other [expr {$field eq "screens" ? "streams" : "screens"}]
+                if {[dict getdef [dict get $Sess $jid $other] $identity ""] eq $prev} {
+                    dict unset Sess $jid $other $identity
+                }
+                if {[dict getdef [$self SG $jid track_chan] $track ""] eq $prev} {
+                    dict set Sess $jid $field $identity $prev
+                    if {$field eq "screens"} { $self ScreenStream $jid $identity }
+                }
+                $self Touch $jid
+            }
             # A backend with no video channel (the page: it reports each
             # track with calls media_track and renders it itself) has the
             # track's own id for the participant's tile.
@@ -995,8 +1019,10 @@ tacky::type::macro livekit_engine {ns} {
     # A frame channel came up: a participant's video on the subscriber
     # (the host's participants[].stream: a frame stream's name, or on the
     # host backend its track id), or our own self-view on the publisher
-    # (the state's preview).
-    method OnVideoChannel {jid which ev} {
+    # (the state's preview). CONN: the connection whose subscriber pc it
+    # came on ("" the call's own): a channel may come before its track was
+    # played (a screen not watched yet), named by that pc's offer.
+    method OnVideoChannel {jid which ev {conn ""}} {
         set view [dict filter [dict getdef $ev channel {}] key name id]
         if {$which eq "pub"} {
             if {[dict getdef $ev direction ""] eq "preview"} { dict set Sess $jid preview $view }
@@ -1004,19 +1030,21 @@ tacky::type::macro livekit_engine {ns} {
             return
         }
         set identity [dict getdef [dict get $Sess $jid track_ids] [dict getdef $ev track ""] ""]
-        if {$identity eq ""} { set identity [$self TrackIdentity $jid $ev] }
+        if {$identity eq ""} { set identity [$self TrackIdentity $jid $ev $conn] }
         if {$identity eq ""} return
         set field [dict getdef [dict get $Sess $jid track_src] [dict getdef $ev track ""] ""]
-        if {$field eq ""} { set field [expr {[$self TrackSource $jid $ev] eq "screen" ? "screens" : "streams"}] }
-        dict set Sess $jid $field $identity [dict getdef $view name [dict getdef $view id ""]]
+        if {$field eq ""} { set field [expr {[$self TrackSource $jid $ev $conn] eq "screen" ? "screens" : "streams"}] }
+        set chan [dict getdef $view name [dict getdef $view id ""]]
+        dict set Sess $jid $field $identity $chan
+        if {[dict getdef $ev track ""] ne ""} { dict set Sess $jid track_chan [dict get $ev track] $chan }
         if {$field eq "screens"} { $self ScreenStream $jid $identity }
         $self Touch $jid
     }
 
     # What a subscribed track shows, `screen` or `camera`: the offer's msid
     # names its LiveKit track sid, the SFU's ParticipantUpdate its source.
-    method TrackSource {jid ev} {
-        set tsid [MsidTrack [dict get $Sess $jid sub_sdp] [dict getdef $ev mid ""]]
+    method TrackSource {jid ev {conn ""}} {
+        set tsid [MsidTrack [$self ConnSdp $jid $conn] [dict getdef $ev mid ""]]
         dict getdef [dict get $Sess $jid lktracks] $tsid camera
     }
 
@@ -1047,6 +1075,81 @@ tacky::type::macro livekit_engine {ns} {
     # the screen watch's keys): its value, {} for none.
     method SG {jid key} { dict getdef [dict get $Sess $jid] $key {} }
 
+    # A connection of the call, CONN "" its own (where we publish), else a
+    # subscriber-only one at another member's SFU (SubsOf's key): its
+    # LiveKit session, subscriber pc, subscriber offer, participants by sid
+    # ("" or {} for one not there).
+    method ConnLk {jid conn} {
+        if {$conn eq ""} { return [dict get $Sess $jid lk] }
+        dict getdef [dict getdef [$self SubsOf $jid] $conn {}] lk ""
+    }
+    method ConnPc {jid conn} {
+        if {$conn eq ""} { return [$self Pc $jid sub] }
+        dict getdef [dict getdef [$self SubsOf $jid] $conn {}] pc ""
+    }
+    method ConnSdp {jid conn} {
+        if {$conn eq ""} { return [dict get $Sess $jid sub_sdp] }
+        dict getdef [dict getdef [$self SubsOf $jid] $conn {}] sub_sdp ""
+    }
+    method ConnIdentities {jid conn} {
+        if {$conn eq ""} { return [dict get $Sess $jid identities] }
+        dict getdef [dict getdef [$self SubsOf $jid] $conn {}] identities {}
+    }
+
+    # IDENTITY is at one of the call's SFUs at least.
+    method IdentityAt {jid identity} {
+        if {$identity in [dict values [dict get $Sess $jid identities]]} { return 1 }
+        dict for {key c} [$self SubsOf $jid] {
+            if {$identity in [dict values [dict get $c identities]]} { return 1 }
+        }
+        return 0
+    }
+
+    # IDENTITY's tracks at every SFU of the call, as their latest
+    # ParticipantUpdate there listed them (ptracks: CONN -> identity ->
+    # tracks).
+    method MemberTracks {jid identity} {
+        set out {}
+        dict for {conn ids} [$self SG $jid ptracks] {
+            lappend out {*}[dict getdef $ids $identity {}]
+        }
+        return $out
+    }
+
+    # Track SIDS subscribed (ON 1) or unsubscribed at the SFU of the
+    # connection that carries each (ptracks; one not listed anywhere is
+    # the call's own connection's). The frames go out with the next flush
+    # (FlushAll, or the caller's).
+    method SubscribeSids {jid sids on} {
+        set where {}
+        dict for {conn ids} [$self SG $jid ptracks] {
+            dict for {identity tracks} $ids {
+                foreach t $tracks {
+                    set sid [dict getdef $t sid ""]
+                    if {$sid ne ""} { dict set where $sid $conn }
+                }
+            }
+        }
+        set groups {}
+        foreach sid $sids {
+            if {$sid eq ""} continue
+            dict lappend groups [dict getdef $where $sid ""] $sid
+        }
+        dict for {conn group} $groups {
+            set lk [$self ConnLk $jid $conn]
+            if {$lk eq ""} continue
+            if {[catch {$self Lk session subscribe $lk $group $on} err]} {
+                jlog inform "[$self LogTag]: $jid: a subscription at [expr {$conn eq "" ? "the call's SFU" : $conn}] not asked: $err"
+            }
+        }
+    }
+
+    # Every connection's queued frames to its SFU.
+    method FlushAll {jid} {
+        $self Flush $jid
+        foreach key [dict keys [$self SubsOf $jid]] { $self SubFlush $jid $key }
+    }
+
     # Watching a shared screen by choice (a type whose
     # SCREEN_OPT_IN is 1, a voice channel's: Discord's "Watch"): the join
     # keeps auto_subscribe=1, so a member's microphone and camera come by
@@ -1070,7 +1173,7 @@ tacky::type::macro livekit_engine {ns} {
             dict set Sess $jid screen_sids $identity $ssids
             if {![dict exists [$self SG $jid watch] $identity]} {
                 set new [lmap x $ssids { if {$x in $had} continue; set x }]
-                if {[llength $new]} { $self Lk session subscribe [dict get $Sess $jid lk] $new 0 }
+                if {[llength $new]} { $self SubscribeSids $jid $new 0 }
             }
         }
         $self TheirScreen $jid $identity $tsid
@@ -1116,7 +1219,7 @@ tacky::type::macro livekit_engine {ns} {
         }
         if {$stream eq "" || [dict getdef [$self SG $jid watch_told] $identity ""] eq $stream} return
         dict set Sess $jid watch_told $identity $stream
-        $client emit groupcall <StreamWatch> -jid $jid -nick [dict get $Sess $jid watch $identity] -occupant_id $identity \
+        $client emit groupcall <StreamWatch> -jid $jid -nick [dict get $Sess $jid watch $identity] -occupant_id [$self WatchKey $jid $identity] \
             -watching 1 -stream $stream -kind [$self Kind $jid]
     }
 
@@ -1127,17 +1230,26 @@ tacky::type::macro livekit_engine {ns} {
     method WatchOff {jid identity {nick ""} {unsub 1}} {
         if {![dict exists [$self SG $jid watch] $identity]} return
         if {$nick eq ""} { set nick [dict get $Sess $jid watch $identity] }
+        set occ [$self WatchKey $jid $identity]
         dict unset Sess $jid watch $identity
-        dict unset Sess $jid watch_told $identity
+        if {[dict exists $Sess $jid watch_key]} { dict unset Sess $jid watch_key $identity }
+        if {[dict exists $Sess $jid watch_told]} { dict unset Sess $jid watch_told $identity }
         if {[dict exists $Sess $jid screens]} { dict unset Sess $jid screens $identity }
         set ssids [dict getdef [$self SG $jid screen_sids] $identity {}]
-        if {$unsub && [llength $ssids] && [dict get $Sess $jid lk] ne ""} {
-            catch {$self Lk session subscribe [dict get $Sess $jid lk] $ssids 0}
-            $self Flush $jid
+        if {$unsub && [llength $ssids]} {
+            $self SubscribeSids $jid $ssids 0
+            $self FlushAll $jid
         }
-        $client emit groupcall <StreamWatch> -jid $jid -nick $nick -occupant_id $identity -watching 0 -stream "" \
+        $client emit groupcall <StreamWatch> -jid $jid -nick $nick -occupant_id $occ -watching 0 -stream "" \
             -kind [$self Kind $jid]
         $self Touch $jid
+    }
+
+    # The member key a watch of IDENTITY was asked by (<StreamWatch>'s
+    # occupant_id, the <State> row's: a voice channel's identity itself, a
+    # MatrixRTC member's user|device).
+    method WatchKey {jid identity} {
+        dict getdef [$self SG $jid watch_key] $identity $identity
     }
 
     # groupcall watch_stream (a type with SCREEN_OPT_IN): the shared screen
@@ -1150,11 +1262,13 @@ tacky::type::macro livekit_engine {ns} {
         set jid [Bare $opts(-jid)]
         if {![dict exists $Sess $jid]} { error "watch_stream: not in a call in $jid" }
         set identity ""
+        set key ""
         set nick $opts(-nick)
         foreach {k m} [$self Live $jid] {
             if {$k eq [$self SelfKey $jid]} continue
             if {$opts(-occupant_id) ne "" ? $k eq $opts(-occupant_id) : [dict get $m user] eq $opts(-nick)} {
                 set identity [IdentityOf $m]
+                set key $k
                 set nick [dict get $m user]
                 break
             }
@@ -1171,6 +1285,7 @@ tacky::type::macro livekit_engine {ns} {
         }
         if {[dict exists [$self SG $jid watch] $identity]} return
         dict set Sess $jid watch $identity $nick
+        dict set Sess $jid watch_key $identity $key
         set sids [dict getdef [$self SG $jid screen_sids] $identity {}]
         if {[$self SoundOff $jid $identity]} {
             # Deafened, or their sound off for us (SetListen): the screen's
@@ -1178,9 +1293,9 @@ tacky::type::macro livekit_engine {ns} {
             set audio [dict getdef [$self SG $jid audio_sids] $identity {}]
             set sids [lmap x $sids { if {$x in $audio} continue; set x }]
         }
-        if {[llength $sids] && [dict get $Sess $jid lk] ne ""} {
-            $self Lk session subscribe [dict get $Sess $jid lk] $sids 1
-            $self Flush $jid
+        if {[llength $sids]} {
+            $self SubscribeSids $jid $sids 1
+            $self FlushAll $jid
         }
         # Its tracks come back on the transceivers they had: those of the
         # screen shared now (its tracks' sids, the video's and its sound's)
@@ -1191,11 +1306,12 @@ tacky::type::macro livekit_engine {ns} {
         set ssids [dict getdef [$self SG $jid screen_sids] $identity {}]
         set kept [lmap e [dict getdef [$self SG $jid gated] $identity {}] {
             if {[lindex $e 0] ni $ssids} continue
-            lindex $e 1
+            lrange $e 1 2
         }]
-        dict unset Sess $jid gated $identity
-        foreach ev $kept {
-            if {[dict get $Sess $jid pcs] ne ""} { $self PlayTrack $jid $ev $identity }
+        if {[dict exists $Sess $jid gated]} { dict unset Sess $jid gated $identity }
+        foreach e $kept {
+            lassign $e ev conn
+            if {[$self ConnPc $jid $conn] ne ""} { $self PlayTrack $jid $ev $identity $conn }
         }
         lassign [dict getdef [$self SG $jid screen_last] $identity {}] ltsid lstream
         if {![llength $kept] && $ltsid eq $tsid && $lstream ne ""
@@ -1264,79 +1380,122 @@ tacky::type::macro livekit_engine {ns} {
     }
 
     # The SFU's participants: sid -> identity, and who among them has no
-    # membership (Live: not subscribed, no key).
-    method OnParticipants {jid list} {
+    # membership (Live: not subscribed, no key). CONN: the connection whose
+    # SFU said it ("" the call's own); a member's view (MemberUpdate) is
+    # what every connection lists of them.
+    method OnParticipants {jid list {conn ""}} {
         foreach p $list {
+            if {![dict exists $Sess $jid] || ($conn ne "" && ![dict exists [$self SubsOf $jid] $conn])} return
             set sid [dict getdef $p sid ""]
             set identity [dict getdef $p identity ""]
             if {$sid eq "" || $identity eq ""} continue
             if {[dict getdef $p state ""] eq "DISCONNECTED"} {
-                dict unset Sess $jid identities $sid
-                dict unset Sess $jid mutes $identity
-                # The sharer gone: their screen no longer watched, nothing
-                # left to unsubscribe.
-                $self WatchOff $jid $identity "" 0
-                foreach k {screen_sids gated screen_last} {
-                    if {[dict exists $Sess $jid $k]} { dict unset Sess $jid $k $identity }
+                $self ConnIdentitySet $jid $conn $sid ""
+                # Their tracks there gone, unless they came back under a new
+                # sid before the old one's end was said.
+                if {$identity ni [dict values [$self ConnIdentities $jid $conn]]
+                        && [dict exists $Sess $jid ptracks $conn]} {
+                    dict unset Sess $jid ptracks $conn $identity
                 }
-                $self TheirScreen $jid $identity ""
+                if {[$self IdentityAt $jid $identity]} {
+                    # Still at another SFU of the call: what is left there.
+                    $self MemberUpdate $jid $identity
+                } else {
+                    $self MemberGone $jid $identity
+                }
                 continue
             }
-            dict set Sess $jid identities $sid $identity
-            # Their microphone's and camera's mute, as their tracks say; a
-            # shared screen (TrackSource SCREEN_SHARE) is a track of its
-            # own, apart from the camera's mute.
-            set mute {audio_muted 0 video_muted 0}
-            set screen ""
-            set asids {}
-            set ssids {}
-            foreach t [dict getdef $p tracks {}] {
-                if {[dict getdef $t kind audio] eq "audio" && [dict getdef $t sid ""] ne ""} {
-                    lappend asids [dict get $t sid]
-                }
-                # A shared screen's tracks: its video (SCREEN_SHARE) and its
-                # sound (SCREEN_SHARE_AUDIO).
+            $self ConnIdentitySet $jid $conn $sid $identity
+            set tracks [dict getdef $p tracks {}]
+            dict set Sess $jid ptracks $conn $identity $tracks
+            # What each track shows: a shared screen's tracks, its video
+            # (SCREEN_SHARE) and its sound (SCREEN_SHARE_AUDIO), or else
+            # a camera's or a microphone's.
+            foreach t $tracks {
                 set source [dict getdef $t source 0]
-                set src [expr {$source == [V SRC_SCREEN] || $source == [V SRC_SCREEN_AUDIO] ? "screen" : "camera"}]
                 if {[dict getdef $t sid ""] ne ""} {
-                    dict set Sess $jid lktracks [dict get $t sid] $src
-                    if {$src eq "screen"} { lappend ssids [dict get $t sid] }
-                }
-                if {$source == [V SRC_SCREEN_AUDIO]} continue
-                if {$src eq "screen"} {
-                    if {![dict getdef $t muted 0]} { set screen [dict getdef $t sid ""] }
-                    continue
-                }
-                if {[dict getdef $t muted 0]} {
-                    dict set mute [expr {[dict getdef $t kind audio] eq "video" ? "video_muted" : "audio_muted"}] 1
+                    dict set Sess $jid lktracks [dict get $t sid] \
+                        [expr {$source == [V SRC_SCREEN] || $source == [V SRC_SCREEN_AUDIO] ? "screen" : "camera"}]
                 }
             }
-            dict set Sess $jid mutes $identity $mute
-            if {$identity ne [dict getdef [dict get $Sess $jid] self_identity ""]} {
-                $self ScreenGate $jid $identity $ssids $screen
-                # Their sound, for a deafened call (SetDeafen) or theirs off
-                # for us (SetListen): new tracks of theirs unsubscribed as
-                # they come (a screen's sound not watched is ScreenGate's
-                # already).
-                set had [dict getdef [dict getdef [dict get $Sess $jid] audio_sids {}] $identity {}]
-                dict set Sess $jid audio_sids $identity $asids
-                if {[$self SoundOff $jid $identity]} {
-                    set new [$self Gated $jid $identity [lmap x $asids { if {$x in $had} continue; set x }]]
-                    if {[llength $new]} { $self Lk session subscribe [dict get $Sess $jid lk] $new 0 }
-                }
+            $self MemberUpdate $jid $identity
+        }
+        if {$conn eq ""} { $self RetryHeld $jid } else { $self SubRetryHeld $jid $conn }
+        $self Touch $jid
+    }
+
+    # CONN's participant SID is IDENTITY now ("" for gone).
+    method ConnIdentitySet {jid conn sid identity} {
+        set path [expr {$conn eq "" ? {identities} : [list subs $conn identities]}]
+        if {$identity eq ""} {
+            if {[dict exists $Sess $jid {*}$path]} { dict unset Sess $jid {*}$path $sid }
+        } else {
+            dict set Sess $jid {*}$path $sid $identity
+        }
+    }
+
+    # IDENTITY at no SFU of the call any more: their mute forgotten, their
+    # screen no longer watched (nothing left to unsubscribe) and its share
+    # over.
+    method MemberGone {jid identity} {
+        dict unset Sess $jid mutes $identity
+        $self WatchOff $jid $identity "" 0
+        foreach k {screen_sids gated screen_last} {
+            if {[dict exists $Sess $jid $k]} { dict unset Sess $jid $k $identity }
+        }
+        $self TheirScreen $jid $identity ""
+    }
+
+    # IDENTITY's tracks at every SFU of the call (MemberTracks) as one
+    # member: their microphone's and camera's mute, their shared screen
+    # (ScreenGate: a track of its own, apart from the camera's mute), their
+    # sound for a deafened call or one off for us, and the subscription
+    # gate for someone with no membership.
+    method MemberUpdate {jid identity} {
+        set tracks [$self MemberTracks $jid $identity]
+        set mute {audio_muted 0 video_muted 0}
+        set screen ""
+        set asids {}
+        set ssids {}
+        set sids {}
+        foreach t $tracks {
+            set tsid [dict getdef $t sid ""]
+            if {$tsid ne ""} { lappend sids $tsid }
+            if {[dict getdef $t kind audio] eq "audio" && $tsid ne ""} { lappend asids $tsid }
+            set source [dict getdef $t source 0]
+            set src [expr {$source == [V SRC_SCREEN] || $source == [V SRC_SCREEN_AUDIO] ? "screen" : "camera"}]
+            if {$src eq "screen" && $tsid ne ""} { lappend ssids $tsid }
+            if {$source == [V SRC_SCREEN_AUDIO]} continue
+            if {$src eq "screen"} {
+                if {![dict getdef $t muted 0]} { set screen $tsid }
+                continue
             }
-            if {![$self IdentityLive $jid $identity] && $identity ne [dict getdef [dict get $Sess $jid] self_identity ""]} {
-                set sids {}
-                foreach t [dict getdef $p tracks {}] { lappend sids [dict getdef $t sid ""] }
-                if {[llength $sids]} {
-                    $self Lk session subscribe [dict get $Sess $jid lk] $sids 0
-                    dict set Sess $jid unsubscribed $identity $sids
-                }
-                jlog inform "[$self LogTag]: $identity is in $jid's SFU room with no membership; not subscribed"
+            if {[dict getdef $t muted 0]} {
+                dict set mute [expr {[dict getdef $t kind audio] eq "video" ? "video_muted" : "audio_muted"}] 1
             }
         }
-        $self RetryHeld $jid
-        $self Touch $jid
+        dict set Sess $jid mutes $identity $mute
+        set self_identity [dict getdef [dict get $Sess $jid] self_identity ""]
+        if {$identity ne $self_identity} {
+            $self ScreenGate $jid $identity $ssids $screen
+            # Their sound, for a deafened call (SetDeafen) or theirs off
+            # for us (SetListen): new tracks of theirs unsubscribed as
+            # they come (a screen's sound not watched is ScreenGate's
+            # already).
+            set had [dict getdef [dict getdef [dict get $Sess $jid] audio_sids {}] $identity {}]
+            dict set Sess $jid audio_sids $identity $asids
+            if {[$self SoundOff $jid $identity]} {
+                set new [$self Gated $jid $identity [lmap x $asids { if {$x in $had} continue; set x }]]
+                if {[llength $new]} { $self SubscribeSids $jid $new 0 }
+            }
+        }
+        if {![$self IdentityLive $jid $identity] && $identity ne $self_identity} {
+            if {[llength $sids]} {
+                $self SubscribeSids $jid $sids 0
+                dict set Sess $jid unsubscribed $identity $sids
+            }
+            jlog inform "[$self LogTag]: $identity is in $jid's SFU room with no membership; not subscribed"
+        }
     }
 
     # Members whose membership came after the SFU named them: their tracks
@@ -1355,11 +1514,12 @@ tacky::type::macro livekit_engine {ns} {
             # A screen of theirs not watched stays off (WatchStream).
             set sids [$self Gated $jid $identity $sids]
             if {![llength $sids]} continue
-            $self Lk session subscribe [dict get $Sess $jid lk] $sids 1
+            $self SubscribeSids $jid $sids 1
             jlog inform "[$self LogTag]: $identity is a member of $jid's call now; subscribed"
         }
         $self RetryHeld $jid
-        $self Flush $jid
+        foreach key [dict keys [$self SubsOf $jid]] { $self SubRetryHeld $jid $key }
+        if {[dict exists $Sess $jid]} { $self FlushAll $jid }
     }
 
     method IdentityLive {jid identity} {
@@ -1453,7 +1613,7 @@ tacky::type::macro livekit_engine {ns} {
     # token. REJOIN (a full reconnect the SFU asked for) keeps the delayed
     # leave's restart and the membership's refresh running.
     method Teardown {jid {rejoin 0}} {
-        $self SubsClose $jid
+        $self SubsClose $jid 1
         set s [dict get $Sess $jid]
         set timers [expr {$rejoin ? {resume tick} : {restart refresh resume tick}}]
         foreach t $timers {
@@ -1498,7 +1658,8 @@ tacky::type::macro livekit_engine {ns} {
         # told each watch's end already).
         foreach identity [dict keys [$self SG $jid watch]] { $self WatchOff $jid $identity "" 0 }
         foreach k {held unsubscribed key_wait resent streams track_ids preview published speakers mutes
-                screen sharing screens lktracks track_src watch watch_told screen_sids gated screen_last} {
+                screen sharing screens lktracks track_src watch watch_told screen_sids gated screen_last ptracks
+                track_chan watch_key} {
             dict set Sess $jid $k {}
         }
         if {[dict exists $Sess $jid audio_sids]} { dict set Sess $jid audio_sids {} }
@@ -1532,9 +1693,12 @@ tacky::type::macro livekit_engine {ns} {
     # track nobody's is held for HOLD_MS and never played. A connection
     # lost is dialled again, a new token first, after the next of
     # RESUME_DELAYS_MS; past RESUME_BUDGET_MS it is given up (a <Warning>
-    # -code sfu-unreachable) until the members' foci change. Their
-    # speakers, shared screens and the deafen/listen gates are the call's
-    # own connection's only.
+    # -code sfu-unreachable) until the members' foci change. Its
+    # participants go through OnParticipants and its tracks through
+    # PlayTrack as the call's own connection's do (CONN its key), so the
+    # speakers there, the shared screens and their watch gate, the mutes
+    # and the deafen/listen gates are the same; a connection closed or lost
+    # takes what it carried out of the merged view.
 
     method SubsOf {jid} {
         if {![dict exists $Sess $jid]} { return {} }
@@ -1584,7 +1748,7 @@ tacky::type::macro livekit_engine {ns} {
 
     method SubOpen {jid key focus} {
         set c [dict create focus $focus n [incr Seq] state token lk "" ws "" ws_error "" pc "" \
-            sub_sdp "" identities {} held {} tries 0 lost_at "" timer "" url "" jwt ""]
+            sub_sdp "" identities {} held {} speakers {} tries 0 lost_at "" timer "" url "" jwt ""]
         dict set Sess $jid subs $key $c
         jlog inform "[$self LogTag]: $jid: a member publishes on $key: subscribing there"
         $self SubToken $jid $focus [mymethod SubOnToken $jid $key [dict get $c n]]
@@ -1693,6 +1857,7 @@ tacky::type::macro livekit_engine {ns} {
                 $self MediaCatch $jid addRemoteCandidate $pc -candidate [J jval $cand candidate] -mid [J jval $cand sdpMid]
             }
             ParticipantUpdate { $self SubParticipants $jid $key [dict getdef $e participants [list $e]] }
+            Speakers { $self OnSpeakers $jid [dict getdef $e speakers {}] $key }
             RefreshToken { $self SubSet $jid $key jwt [dict get $e jwt] }
             Leave { $self SubLost $jid $key "the server asked us to leave" }
             Timeout { $self SubLost $jid $key "the server stopped answering" }
@@ -1711,7 +1876,7 @@ tacky::type::macro livekit_engine {ns} {
                     sdpMid [J jstr [dict get $ev mid]]]]
             }
             track { $self SubTrack $jid $key $ev }
-            videoChannel { $self OnVideoChannel $jid sub $ev }
+            videoChannel { $self OnVideoChannel $jid sub $ev $key }
             connectionState {
                 if {[dict get $ev state] eq "failed"} { $self SubLost $jid $key "its media connection failed" }
             }
@@ -1720,69 +1885,32 @@ tacky::type::macro livekit_engine {ns} {
         if {[dict exists $Sess $jid] && [dict exists [$self SubsOf $jid] $key]} { $self SubFlush $jid $key }
     }
 
-    # Who is at that SFU: the identities by sid, and the tracks of anyone
-    # with no membership of ours unsubscribed (the gate).
+    # Who is at that SFU: as the call's own connection's (OnParticipants,
+    # CONN KEY), merged per member with every other SFU's.
     method SubParticipants {jid key list} {
-        set lk [$self SubGet $jid $key lk]
-        foreach p $list {
-            set sid [dict getdef $p sid ""]
-            set identity [dict getdef $p identity ""]
-            if {$sid eq "" || $identity eq ""} continue
-            if {[dict getdef $p state ""] eq "DISCONNECTED"} {
-                dict unset Sess $jid subs $key identities $sid
-                continue
-            }
-            dict set Sess $jid subs $key identities $sid $identity
-            foreach t [dict getdef $p tracks {}] {
-                set source [dict getdef $t source 0]
-                if {[dict getdef $t sid ""] ne ""} {
-                    dict set Sess $jid lktracks [dict get $t sid] \
-                        [expr {$source == [V SRC_SCREEN] || $source == [V SRC_SCREEN_AUDIO] ? "screen" : "camera"}]
-                }
-            }
-            if {![$self IdentityLive $jid $identity]} {
-                set sids {}
-                foreach t [dict getdef $p tracks {}] { lappend sids [dict getdef $t sid ""] }
-                if {[llength $sids]} { catch {$self Lk session subscribe $lk $sids 0} }
-                jlog inform "[$self LogTag]: $identity is in $key's SFU room with no membership; not subscribed"
-            }
-        }
-        $self SubRetryHeld $jid $key
+        $self OnParticipants $jid $list $key
     }
 
+    # A track on the subscriber pc there: played as the call's own
+    # connection's (PlayTrack), or held while its participant or its
+    # source is not known yet, as OnTrack holds.
     method SubTrack {jid key ev} {
-        set c [dict get [$self SubsOf $jid] $key]
-        set psid [MsidParticipant [dict get $c sub_sdp] [dict getdef $ev mid ""]]
-        set identity [expr {$psid eq "" ? "" : [dict getdef [dict get $c identities] $psid ""]}]
-        if {$identity eq "" || ![$self IdentityLive $jid $identity]} {
-            set held [dict get $c held]
-            if {[llength $held] >= [V HOLD_MAX]} return
-            dict set Sess $jid subs $key held [linsert $held end \
+        set identity [$self TrackIdentity $jid $ev $key]
+        if {$identity eq "" || ![$self IdentityLive $jid $identity] || [$self SourceUnknown $jid $ev $key]} {
+            set track [dict getdef $ev track ""]
+            set held [lmap h [$self SubGet $jid $key held] {
+                if {$track ne "" && [dict getdef [lindex $h 1] track ""] eq $track} continue
+                set h
+            }]
+            if {[llength $held] >= [V HOLD_MAX]} {
+                jlog inform "[$self LogTag]: a track of '$identity' at $key not played: too many held"
+                return
+            }
+            $self SubSet $jid $key held [linsert $held end \
                 [list [expr {[tacky::clock milliseconds] + [V HOLD_MS]}] $ev]]
             return
         }
-        set pc [dict get $c pc]
-        set track [dict get $ev track]
-        if {![$self E2ee bind $jid $pc $track -direction recv -participant $identity \
-                -mid [dict getdef $ev mid ""]]} return
-        if {[dict get $Sess $jid e2ee] eq "transform" && ![dict exists [dict get $Sess $jid got_keys] $identity]
-                && ![dict exists [dict get $Sess $jid key_wait] $identity]} {
-            dict set Sess $jid key_wait $identity [tacky::clock milliseconds]
-        }
-        set again [expr {[dict getdef [dict get $Sess $jid track_ids] $track ""] eq $identity}]
-        dict set Sess $jid track_ids $track $identity
-        if {[dict get $ev kind] eq "audio"} {
-            if {!$again} { $self MediaCatch $jid attachAudio $pc $track }
-        } else {
-            set tsid [MsidTrack [dict get $c sub_sdp] [dict getdef $ev mid ""]]
-            set field [expr {[dict getdef [dict get $Sess $jid lktracks] $tsid camera] eq "screen" ? "screens" : "streams"}]
-            dict set Sess $jid track_src $track $field
-            $self MediaCatch $jid attachVideoReceiver $pc $track
-            if {[catch {::tacky::media capability videoChannel} vc] || !$vc} {
-                dict set Sess $jid $field $identity $track
-                $self Touch $jid
-            }
-        }
+        $self PlayTrack $jid $ev $identity $key
     }
 
     method SubRetryHeld {jid key} {
@@ -1793,16 +1921,15 @@ tacky::type::macro livekit_engine {ns} {
         set now [tacky::clock milliseconds]
         foreach h $held {
             lassign $h deadline ev
-            if {![dict exists [$self SubsOf $jid] $key]} return
-            set c [dict get [$self SubsOf $jid] $key]
-            set psid [MsidParticipant [dict get $c sub_sdp] [dict getdef $ev mid ""]]
-            set identity [expr {$psid eq "" ? "" : [dict getdef [dict get $c identities] $psid ""]}]
-            if {$identity ne "" && [$self IdentityLive $jid $identity]} {
-                $self SubTrack $jid $key $ev
-            } elseif {$now < $deadline} {
-                dict set Sess $jid subs $key held [linsert [$self SubGet $jid $key held] end $h]
-            } else {
+            if {![dict exists [$self SubsOf $jid] $key] || [$self SubGet $jid $key pc] eq ""} return
+            set identity [$self TrackIdentity $jid $ev $key]
+            set live [expr {$identity ne "" && [$self IdentityLive $jid $identity]}]
+            if {$live && (![$self SourceUnknown $jid $ev $key] || $now >= $deadline)} {
+                $self PlayTrack $jid $ev $identity $key
+            } elseif {$now >= $deadline} {
                 jlog inform "[$self LogTag]: a track at $key of '$identity', who is not in $jid's call, not played"
+            } else {
+                dict set Sess $jid subs $key held [linsert [$self SubGet $jid $key held] end $h]
             }
         }
     }
@@ -1858,8 +1985,11 @@ tacky::type::macro livekit_engine {ns} {
         $self SubToken $jid [$self SubGet $jid $key focus] [mymethod SubOnToken $jid $key $n]
     }
 
-    # Its socket, session and pc closed (the entry stays).
-    method SubShut {jid key} {
+    # Its socket, session and pc closed (the entry stays), and what it
+    # carried out of the merged view: its members' tracks there (their
+    # mutes, screens and sound gates as the other SFUs have them; QUIET,
+    # the whole session going, leaves that to Teardown), its speakers.
+    method SubShut {jid key {quiet 0}} {
         set c [dict get [$self SubsOf $jid] $key]
         if {[dict get $c timer] ne ""} { tacky::clock after cancel [dict get $c timer] }
         if {[dict get $c ws] ne ""} { catch {[dict get $c ws] close} }
@@ -1868,21 +1998,35 @@ tacky::type::macro livekit_engine {ns} {
         foreach k {timer ws pc lk sub_sdp} { $self SubSet $jid $key $k "" }
         $self SubSet $jid $key identities {}
         $self SubSet $jid $key held {}
+        $self SubSet $jid $key speakers {}
+        set gone [dict keys [dict getdef [$self SG $jid ptracks] $key {}]]
+        if {[dict exists $Sess $jid ptracks $key]} { dict unset Sess $jid ptracks $key }
+        if {$quiet} return
+        foreach identity $gone {
+            if {![dict exists $Sess $jid]} return
+            if {[$self IdentityAt $jid $identity]} {
+                $self MemberUpdate $jid $identity
+            } else {
+                $self MemberGone $jid $identity
+            }
+        }
+        if {[llength [dict getdef $c speakers {}]]} { $self LevelsSoon $jid }
+        $self Touch $jid
     }
 
-    method SubClose {jid key} {
+    method SubClose {jid key {quiet 0}} {
         if {![dict exists [$self SubsOf $jid] $key]} return
         if {[$self SubGet $jid $key lk] ne ""} {
             catch {$self Lk session leave [$self SubGet $jid $key lk]}
             catch {$self SubFlush $jid $key}
         }
-        $self SubShut $jid $key
+        $self SubShut $jid $key $quiet
         dict unset Sess $jid subs $key
         jlog inform "[$self LogTag]: $jid: no member publishes on $key any more: left it"
     }
 
-    method SubsClose {jid} {
-        foreach key [dict keys [$self SubsOf $jid]] { $self SubClose $jid $key }
+    method SubsClose {jid {quiet 0}} {
+        foreach key [dict keys [$self SubsOf $jid]] { $self SubClose $jid $key $quiet }
     }
 
     # groupcall set_video: our camera on or off.
@@ -2057,20 +2201,18 @@ tacky::type::macro livekit_engine {ns} {
         set on [expr {$opts(-enabled) ? 1 : 0}]
         if {[dict getdef [dict get $Sess $jid] deaf 0] == $on} return
         dict set Sess $jid deaf $on
-        set lk [dict get $Sess $jid lk]
-        if {$lk ne ""} {
-            set off [dict getdef [dict get $Sess $jid] listen_off {}]
-            dict for {identity sids} [dict getdef [dict get $Sess $jid] audio_sids {}] {
-                # Whose sound is off for us (SetListen) stays off either way.
-                if {![llength $sids] || $identity in $off} continue
-                if {!$on && (![$self IdentityLive $jid $identity]
-                        || [dict exists [dict get $Sess $jid unsubscribed] $identity])} continue
-                if {!$on} { set sids [$self Gated $jid $identity $sids] }
-                if {![llength $sids]} continue
-                $self Lk session subscribe $lk $sids [expr {!$on}]
-            }
-            $self Flush $jid
+        # Every member's sound, at whichever of the call's SFUs it is.
+        set off [dict getdef [dict get $Sess $jid] listen_off {}]
+        dict for {identity sids} [dict getdef [dict get $Sess $jid] audio_sids {}] {
+            # Whose sound is off for us (SetListen) stays off either way.
+            if {![llength $sids] || $identity in $off} continue
+            if {!$on && (![$self IdentityLive $jid $identity]
+                    || [dict exists [dict get $Sess $jid unsubscribed] $identity])} continue
+            if {!$on} { set sids [$self Gated $jid $identity $sids] }
+            if {![llength $sids]} continue
+            $self SubscribeSids $jid $sids [expr {!$on}]
         }
+        $self FlushAll $jid
         $self Touch $jid
         return
     }
@@ -2101,18 +2243,18 @@ tacky::type::macro livekit_engine {ns} {
             lappend off $identity
         }
         dict set Sess $jid listen_off $off
-        set lk [dict get $Sess $jid lk]
+        # Their sound at whichever of the call's SFUs it is.
         set sids [dict getdef [dict getdef [dict get $Sess $jid] audio_sids {}] $identity {}]
-        if {$lk ne "" && [llength $sids]} {
+        if {[llength $sids]} {
             if {!$on} {
-                $self Lk session subscribe $lk $sids 0
-                $self Flush $jid
+                $self SubscribeSids $jid $sids 0
+                $self FlushAll $jid
             } elseif {![dict getdef [dict get $Sess $jid] deaf 0] && [$self IdentityLive $jid $identity]
                     && ![dict exists [dict get $Sess $jid unsubscribed] $identity]} {
                 set sids [$self Gated $jid $identity $sids]
                 if {[llength $sids]} {
-                    $self Lk session subscribe $lk $sids 1
-                    $self Flush $jid
+                    $self SubscribeSids $jid $sids 1
+                    $self FlushAll $jid
                 }
             }
         }
@@ -2255,18 +2397,27 @@ tacky::type::macro livekit_engine {ns} {
     # changed, theirs per mille and whether they speak), kept per LiveKit
     # sid and said as groupcall <AudioLevels> at most once in LEVEL_MS:
     # ours (our sid at the SFU) and every live member's who speaks; one
-    # left out is silent.
-    method OnSpeakers {jid list} {
+    # left out is silent. CONN: the connection whose SFU said it ("" the
+    # call's own; another member's SFU tells of those publishing there),
+    # kept per connection, a member's level the highest any SFU gives.
+    method OnSpeakers {jid list {conn ""}} {
+        if {$conn ne "" && ![dict exists [$self SubsOf $jid] $conn]} return
+        set path [expr {$conn eq "" ? {speakers} : [list subs $conn speakers]}]
         foreach sp $list {
             set sid [dict getdef $sp sid ""]
             if {$sid eq ""} continue
             set level [expr {[dict getdef $sp active 0] ? [dict getdef $sp level 0] / 1000.0 : 0.0}]
             if {$level <= 0} {
-                dict unset Sess $jid speakers $sid
+                if {[dict exists $Sess $jid {*}$path]} { dict unset Sess $jid {*}$path $sid }
             } else {
-                dict set Sess $jid speakers $sid [expr {$level > 1 ? 1.0 : $level}]
+                dict set Sess $jid {*}$path $sid [expr {$level > 1 ? 1.0 : $level}]
             }
         }
+        $self LevelsSoon $jid
+    }
+
+    # <AudioLevels> within LEVEL_MS.
+    method LevelsSoon {jid} {
         if {[dict get $Sess $jid level_timer] eq ""} {
             dict set Sess $jid level_timer [tacky::clock after [V LEVEL_MS] [mymethod SayLevels $jid [dict get $Sess $jid gen_n]]]
         }
@@ -2277,11 +2428,21 @@ tacky::type::macro livekit_engine {ns} {
         dict set Sess $jid level_timer ""
         set s [dict get $Sess $jid]
         set own [format %.2f [dict getdef [dict get $s speakers] [dict get $s sid] 0]]
+        # Each member's level at whichever SFU it publishes on.
+        set byId {}
+        foreach conn [concat [list ""] [dict keys [$self SubsOf $jid]]] {
+            set sp [expr {$conn eq "" ? [dict get $s speakers]
+                : [dict getdef [dict get $s subs $conn] speakers {}]}]
+            set ids [$self ConnIdentities $jid $conn]
+            dict for {psid level} $sp {
+                set identity [dict getdef $ids $psid ""]
+                if {$identity eq "" || $identity eq [dict getdef $s self_identity ""]} continue
+                if {$level > [dict getdef $byId $identity 0]} { dict set byId $identity $level }
+            }
+        }
         set levels {}
         set seen {}
-        dict for {psid level} [dict get $s speakers] {
-            set identity [dict getdef [dict get $s identities] $psid ""]
-            if {$identity eq "" || $identity eq [dict getdef $s self_identity ""]} continue
+        dict for {identity level} $byId {
             foreach {k m} [$self Live $jid] {
                 if {[IdentityOf $m] ne $identity || [dict get $m user] in $seen} continue
                 lappend seen [dict get $m user]
@@ -2393,7 +2554,7 @@ tacky::type::macro livekit_engine {ns} {
             if {$in} {
                 set s [dict get $Sess $jid]
                 if {[dict exists [dict get $s peers] $k]} { set leg connecting }
-                if {$identity in [dict values [dict get $s identities]]} { set leg active }
+                if {[$self IdentityAt $jid $identity]} { set leg active }
                 set enc [dict exists [dict get $s got_keys] $identity]
                 set stream [dict getdef [dict get $s streams] $identity ""]
                 set screen [dict getdef [dict get $s screens] $identity ""]
@@ -2405,7 +2566,8 @@ tacky::type::macro livekit_engine {ns} {
             lappend people [dict create nick [dict get $m user] \
                 jid [$self PeerJid $jid $m] joined 1 \
                 video [expr {[dict get $m intent] eq "video"}] leg $leg reason "" warning "" \
-                stream $stream screen $screen {*}$watch encrypted $enc {*}$mute {*}[dict getdef $m extra {}]]
+                stream $stream screen $screen {*}$watch encrypted $enc {*}$mute {*}[dict getdef $m extra {}] \
+                {*}[expr {[dict exists [dict getdef $m extra {}] occupant_id] ? {} : [list occupant_id $k]}]]
         }
         set phase idle
         set video 0

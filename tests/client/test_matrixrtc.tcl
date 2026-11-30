@@ -205,6 +205,7 @@ proc ::mxr::reset {} {
     set ::mxr::Transports [list [dict create type livekit livekit_service_url https://rtc.example.org/livekit/jwt]]
     set ::mxr::Format auto
     set ::mxr::FrameCap 1
+    set ::mxr::Named [dict create]
     set ::mxr::http::Asked {}
     set ::mxr::http::Answer {}
     ::mxr::lk::reset
@@ -493,7 +494,8 @@ proc ::mxr::subsUp {} {
         ice_servers {} participants {}]
     ::mxg::pump
     ::mxr::sfu [dict create type Joined sid PA_me2 identity "$::mxg::ME:[::mxg::devOf c]" \
-        ice_servers {} participants [list [dict create sid PA_bob2 identity "$::mxg::BOB:BOBPHONEAA"]]]
+        ice_servers {} participants [list [dict create sid PA_bob2 identity "$::mxg::BOB:BOBPHONEAA" \
+            tracks [list [dict create sid TR_3 kind audio source 2 muted 0]]]]]
     ::mxg::pump
 }
 
@@ -1464,10 +1466,19 @@ proc ::mxr::tick {} {
     ::mxg::pump
 }
 
-# A subscribed track on the subscriber pc whose offer line MID names
-# participant sid PSID.
-proc ::mxr::subTrack {psid mid kind} {
+# A track of PSID subscribed (MID its m-line, KIND audio or video): with
+# ANNOUNCE (and PSID bob's, PA_bob) the SFU's ParticipantUpdate lists it
+# first with its source (a camera's or a microphone's), as LiveKit does
+# before it sends the offer; a screen is watched by choice (SCREEN_OPT_IN),
+# and a track whose source is not named yet is held until it is.
+proc ::mxr::subTrack {psid mid kind {announce 1}} {
     lassign [lmap c [mockmedia::calls CreatePeer] { lindex $c 0 }] sub pub
+    if {$announce && $psid eq "PA_bob"} {
+        dict lappend ::mxr::Named $psid [dict create sid TR_$mid kind $kind \
+            source [expr {$kind eq "video" ? 1 : 2}] muted 0]
+        ::mxr::sfu [dict create type ParticipantUpdate participants [list [dict create sid $psid \
+            identity "$::mxg::BOB:BOBPHONEAA" tracks [dict get $::mxr::Named $psid]]]]
+    }
     ::mxr::sfu [dict create type SubscriberOffer sdp "v=0\r\nm=$kind 9 x 0\r\na=mid:$mid\r\na=msid:$psid|TR_$mid TR_$mid\r\n"]
     ::tacky::media::emit $sub track track tr$mid kind $kind mid $mid
     ::mxg::pump
@@ -1479,7 +1490,8 @@ test matrixrtc-a-track-before-its-participant-is-held-then-played \
         ::mxr::joined
         ::mxr::subTrack PA_bob2 7 audio
         set out [list [llength [::mxr::lk::calls cryptor bind_track]] [::mxr::played]]
-        ::mxr::sfu [dict create type ParticipantUpdate participants [list [dict create sid PA_bob2 identity "$::mxg::BOB:BOBPHONEAA"]]]
+        ::mxr::sfu [dict create type ParticipantUpdate participants [list [dict create sid PA_bob2 identity "$::mxg::BOB:BOBPHONEAA" \
+            tracks [list [dict create sid TR_7 kind audio source 2 muted 0]]]]]
         lappend out [lmap c [::mxr::lk::calls cryptor bind_track] { lrange $c 1 end }] [::mxr::played]
     } -result [list 0 0 [list [list tr7 "$::mxg::BOB:BOBPHONEAA"]] 1]
 
@@ -1727,6 +1739,8 @@ test matrixrtc-on-the-page-a-reported-track-is-the-participants-stream \
         set ::mxr::FrameCap 0
         ::tacky::media open remote -frame-e2ee cryptor -sfu-caps {multiReceive recvonlyOffer sendonly}
         ::mxr::joined
+        ::mxr::sfu [dict create type ParticipantUpdate participants [list [dict create sid PA_bob identity "$::mxg::BOB:BOBPHONEAA" \
+            tracks [list [dict create sid TR_5 kind video source 1 muted 0]]]]]
         ::mxr::sfu [dict create type SubscriberOffer sdp "v=0\r\nm=video 9 x 0\r\na=mid:5\r\na=msid:PA_bob|TR_5 TR_5\r\n"]
         c calls media_track -sid "$::mxg::BOBJID#sub" -track pg-5 -kind video -mid 5
         ::mxg::pump
@@ -2075,23 +2089,31 @@ test matrixrtc-on-webrtc-the-screen-takes-the-publishers-one-video-sender \
         set out
     } -result {{audio screen} {{-on 0} {-on 1}} {{-id {}} {-id screen}} {{TR_myscreen 1} {TR_myscreen 0}} {} {this device's media sends one video at a time: the shared screen holds it} {audio screen} 1 {set_screen_share: this device's media sends one video per call, the camera's}}
 
-test matrixrtc-a-participants-shared-screen-is-their-screen-in-the-state \
-    {bob's screen-share track (TrackSource SCREEN_SHARE in the SFU's ParticipantUpdate) is groupcall <ScreenShare> for bob; its video, once played, is his participant's screen in the state, not his stream; the track gone from his next update is <ScreenShare> off and the screen empty} \
+test matrixrtc-a-participants-shared-screen-is-their-screen-in-the-state-once-watched \
+    {bob's screen-share track (TrackSource SCREEN_SHARE in the SFU's ParticipantUpdate) is groupcall <ScreenShare> for bob and unsubscribed at the SFU (watched by choice since 1.3.0-rc11); its video, come before the SFU had the unsubscription, is not played; watch_stream subscribes it and plays it as his participant's screen in the state (not his stream), <StreamWatch> 1 with it; the track gone from his next update is <ScreenShare> off, <StreamWatch> 0 and the screen empty} \
     {*}$::mxr::env -body {
         ::mxr::joined
         set bob [dict create sid PA_bob identity "$::mxg::BOB:BOBPHONEAA" \
             tracks [list [dict create sid TR_7 kind video source 3 muted 0]]]
         ::mxr::sfu [dict create type ParticipantUpdate participants [list $bob]]
-        ::mxr::subTrack PA_bob 7 video
+        ::mxr::subTrack PA_bob 7 video 0
         ::mxg::pump
         set p [lindex [dict get [lindex [c groupcall get -jid $::mxg::BOBJID] 0] participants] 0]
-        set out [list [::mxr::screenEv] [string match /tmp/tv-mock*.sock [dict get $p screen]] [dict get $p stream]]
+        set out [list [::mxr::screenEv] [dict get $p screen] [dict get $p watching] [dict get $p occupant_id] \
+            [lmap c [::mxr::lk::calls session subscribe] { lrange $c 1 end }]]
+        c groupcall watch_stream -jid $::mxg::BOBJID -occupant_id [dict get $p occupant_id]
+        ::mxg::pump
+        set p [lindex [dict get [lindex [c groupcall get -jid $::mxg::BOBJID] 0] participants] 0]
+        lappend out [lrange [lindex [::mxr::lk::calls session subscribe] end] 1 end] \
+            [string match /tmp/tv-mock*.sock [dict get $p screen]] [dict get $p stream] [dict get $p watching] \
+            [lmap e [::mxr::ev <StreamWatch>] { list [dict get $e -nick] [dict get $e -watching] [dict get $e -kind] [dict get $e -occupant_id] }]
         dict set bob tracks {}
         ::mxr::sfu [dict create type ParticipantUpdate participants [list $bob]]
         ::mxg::pump
         set p [lindex [dict get [lindex [c groupcall get -jid $::mxg::BOBJID] 0] participants] 0]
-        lappend out [lindex [::mxr::screenEv] end] [dict get $p screen]
-    } -result {{{@bob:matrix.org 1 0}} 1 {} {@bob:matrix.org 0 0} {}}
+        lappend out [lindex [::mxr::screenEv] end] [dict get $p screen] \
+            [lmap e [lrange [::mxr::ev <StreamWatch>] end end] { dict get $e -watching }]
+    } -result {{{@bob:matrix.org 1 0}} {} 0 @bob:matrix.org|BOBPHONEAA {{TR_7 0}} {TR_7 1} 1 {} 1 {{@bob:matrix.org 1 matrixrtc @bob:matrix.org|BOBPHONEAA}} {@bob:matrix.org 0 0} {} 0}
 
 test matrixrtc-a-full-rejoin-says-our-screen-share-ended \
     {the SFU's Leave RECONNECT (a full rejoin, new pcs) while we share our screen tells <ScreenShare> for us off, since the new publisher carries no screen, and the state's screen reads 0} \
@@ -2105,3 +2127,172 @@ test matrixrtc-a-full-rejoin-says-our-screen-share-ended \
         ::mxg::pump
         list [::mxr::screenEv] [dict get [lindex [c groupcall get -jid $::mxg::BOBJID] 0] screen]
     } -result {{{@juliet:capulet.lit 1 1} {@juliet:capulet.lit 0 1}} 0}
+
+# ---- every connection of a multi_sfu call (since 1.3.0-rc11) ----------------
+
+# The SFU's next frame on connection I (0 the call's own, 1 bob's SFU in
+# subsUp): one event, ARGS its fields; and that connection's LiveKit
+# session.
+proc ::mxr::sfuAt {i args} {
+    set ::mxr::lk::Feed [list $args]
+    set c [lindex $::mxr::ws::Conns $i]
+    {*}[dict get [dict get $c opts] -event] [dict get $c handle] [dict create type binary data FRAME]
+    ::mxg::pump
+}
+proc ::mxr::lkAt {i} {
+    set s [dict get [set [c matrixrtc info vars Sess]] $::mxg::BOBJID]
+    if {$i == 0} { return [dict get $s lk] }
+    dict get [lindex [dict values [dict get $s subs]] [expr {$i - 1}]] lk
+}
+# The subscriptions asked of session LK: {sids on} each.
+proc ::mxr::subsOf {lk} {
+    lmap c [::mxr::lk::calls session subscribe] { if {[lindex $c 0] ne $lk} continue; lrange $c 1 end }
+}
+proc ::mxr::levels {} {
+    lmap e [::mxr::ev <AudioLevels>] { lmap l [dict get $e -levels] { list [dict get $l nick] [dict get $l level] } }
+}
+proc ::mxr::row {} {
+    lindex [dict get [lindex [c groupcall get -jid $::mxg::BOBJID] 0] participants] 0
+}
+
+test matrixrtc-multi-sfu-a-speaker-at-bobs-sfu-is-an-audio-level \
+    {bob speaking at his SFU (its speaker update, by his sid there) is his <AudioLevels> level as one at the call's own SFU is; that connection given up, his level goes with it} \
+    {*}$::mxr::env -body {
+        ::mxr::subsUp
+        ::mxr::sfuAt 1 type Speakers speakers [list [dict create sid PA_bob2 level 600 active 1]]
+        ::mxr::waitLevels
+        set out [::mxr::levels]
+        set ::tacky::xmpp::client::matrixrtc::RESUME_BUDGET_MS 100
+        ::mxr::ws::event [dict create type close code 1006 reason "" clean 0]
+        ::mxr::waitLevels
+        lappend out {*}[lrange [::mxr::levels] 1 end]
+    } -result [list [list [list $::mxg::BOB 0.60]] {}]
+
+test matrixrtc-multi-sfu-bobs-screen-at-his-sfu-is-watched-by-choice \
+    {bob shares his screen at his SFU: <ScreenShare> for him, its tracks unsubscribed at that SFU (not ours), its video not played; his subscriber-only presence at our SFU (no tracks) changes nothing of it; watch_stream subscribes it at his SFU and plays it from that connection's pc as his row's screen, <StreamWatch> 1; that connection given up ends the share and the watch} \
+    {*}$::mxr::env -body {
+        ::mxr::subsUp
+        set sublk [::mxr::lkAt 1]
+        set mainlk [::mxr::lkAt 0]
+        set pc [dict get [c matrixrtc SubPcs $::mxg::BOBJID] https://sfu.bob.example/livekit/jwt]
+        set bob [dict create sid PA_bob2 identity "$::mxg::BOB:BOBPHONEAA" tracks [list \
+            [dict create sid TR_3 kind audio source 2 muted 0] [dict create sid TR_8 kind video source 3 muted 0]]]
+        ::mxr::sfuAt 1 type ParticipantUpdate participants [list $bob]
+        ::mxr::sfuAt 1 type SubscriberOffer sdp "v=0\r\nm=video 9 x 0\r\na=mid:8\r\na=msid:PA_bob2|TR_8 TR_8\r\n"
+        ::tacky::media::emit $pc track track tr8 kind video mid 8
+        ::mxg::pump
+        ::mxr::sfuAt 0 type ParticipantUpdate participants [list [dict create sid PA_bobm identity "$::mxg::BOB:BOBPHONEAA"]]
+        set r [::mxr::row]
+        set out [list [::mxr::screenEv] [::mxr::subsOf $sublk] [::mxr::subsOf $mainlk] \
+            [dict get $r screen] [dict get $r watching] [dict get $r leg]]
+        c groupcall watch_stream -jid $::mxg::BOBJID -occupant_id [dict get $r occupant_id]
+        ::mxg::pump
+        set r [::mxr::row]
+        lappend out [lindex [::mxr::subsOf $sublk] end] [::mxr::subsOf $mainlk] \
+            [llength [lmap c [mockmedia::calls AttachVideoReceiver] { if {[lindex $c 0] ne $pc} continue; set c }]] \
+            [expr {[dict get $r screen] ne ""}] [dict get $r watching] \
+            [lmap e [::mxr::ev <StreamWatch>] { dict get $e -watching }]
+        set ::tacky::xmpp::client::matrixrtc::RESUME_BUDGET_MS 100
+        ::mxr::ws::event [dict create type close code 1006 reason "" clean 0]
+        set r [::mxr::row]
+        lappend out [lindex [::mxr::screenEv] end] [lmap e [::mxr::ev <StreamWatch>] { dict get $e -watching }] \
+            [dict get $r screen] [dict get $r watching]
+    } -result [list [list [list $::mxg::BOB 1 0]] {{TR_8 0}} {} {} 0 active \
+        {TR_8 1} {} 1 1 1 1 [list $::mxg::BOB 0 0] {1 0} {} 0]
+
+test matrixrtc-multi-sfu-deafen-and-listen-reach-bobs-sfu \
+    {groupcall set_deafen in a MatrixRTC call unsubscribes bob's audio at his SFU, mutes our microphone and says deafened; the undeafen subscribes it again and unmutes; a microphone muted before the deafen stays muted after; set_listen by his row's occupant_id turns his sound off and on at his SFU alone and lists him in listen_off; nothing of it is asked of our own SFU} \
+    {*}$::mxr::env -body {
+        ::mxr::subsUp
+        set sublk [::mxr::lkAt 1]
+        set mainlk [::mxr::lkAt 0]
+        set occ [dict get [::mxr::row] occupant_id]
+        set st {apply {{} { lindex [c groupcall get -jid $::mxg::BOBJID] 0 }}}
+        c groupcall set_deafen -jid $::mxg::BOBJID -enabled 1
+        set s [{*}$st]
+        set out [list [::mxr::subsOf $sublk] [dict get $s deafened] [dict get $s muted]]
+        c groupcall set_deafen -jid $::mxg::BOBJID -enabled 0
+        set s [{*}$st]
+        lappend out [lindex [::mxr::subsOf $sublk] end] [dict get $s deafened] [dict get $s muted]
+        c groupcall set_mute -jid $::mxg::BOBJID -enabled 1
+        c groupcall set_deafen -jid $::mxg::BOBJID -enabled 1
+        c groupcall set_deafen -jid $::mxg::BOBJID -enabled 0
+        lappend out [dict get [{*}$st] muted]
+        c groupcall set_listen -jid $::mxg::BOBJID -occupant_id $occ -enabled 0
+        lappend out [lindex [::mxr::subsOf $sublk] end] [dict get [{*}$st] listen_off]
+        c groupcall set_listen -jid $::mxg::BOBJID -occupant_id $occ -enabled 1
+        lappend out [lindex [::mxr::subsOf $sublk] end] [dict get [{*}$st] listen_off] [::mxr::subsOf $mainlk]
+    } -result [list {{TR_3 0}} 1 1 {TR_3 1} 0 0 1 {TR_3 0} [list "$::mxg::BOB|BOBPHONEAA"] {TR_3 1} {} {}]
+
+test matrixrtc-groupcall-deafen-listen-and-watch-errors \
+    {set_deafen and set_listen outside a MatrixRTC call we are in are errors, set_listen of an occupant id that is no member too; on a Muji call (no MatrixRTC, no voice channel) set_deafen, set_listen and watch_stream are errors} \
+    {*}$::mxr::env -body {
+        ::mxr::up
+        set out [list [catch {c groupcall set_deafen -jid $::mxg::BOBJID -enabled 1} e] $e]
+        ::mxr::bobJoins $::mxg::BOBJID
+        c groupcall join -jid $::mxg::BOBJID -video 0
+        ::mxg::pump
+        ::mxr::sfu [dict create type Joined sid PA_me identity "$::mxg::ME:[::mxg::devOf c]" \
+            ice_servers {} participants [list [dict create sid PA_bob identity "$::mxg::BOB:BOBPHONEAA"]]]
+        ::mxg::pump
+        lappend out [catch {c groupcall set_listen -jid $::mxg::BOBJID -occupant_id nobody|X -enabled 0} e] $e
+        foreach v {set_deafen set_listen watch_stream} {
+            lappend out [catch {c groupcall $v -jid room@conference.example.org -occupant_id x -enabled 1} e] $e
+        }
+        set out
+    } -result [list 1 "set_deafen: not in a call in $::mxg::BOBJID" 1 "set_listen: no participant nobody|X in $::mxg::BOBJID" \
+        1 {set_deafen: a MatrixRTC or MUX voice call only} 1 {set_listen: a MatrixRTC or MUX voice call only} \
+        1 {watch_stream: a MatrixRTC or MUX voice call only; a Muji call shows every shared screen}]
+
+test matrixrtc-a-screen-watched-before-its-track-came-plays-when-it-comes \
+    {bob's screen announced (ParticipantUpdate) with no track of it come yet (the SFU had our unsubscription first): watch_stream subscribes it, and the track that then comes plays as his screen, <StreamWatch> 1; unwatched, <StreamWatch> 0 and it is unsubscribed again} \
+    {*}$::mxr::env -body {
+        ::mxr::joined
+        set bob [dict create sid PA_bob identity "$::mxg::BOB:BOBPHONEAA" \
+            tracks [list [dict create sid TR_7 kind video source 3 muted 0]]]
+        ::mxr::sfu [dict create type ParticipantUpdate participants [list $bob]]
+        set occ [dict get [::mxr::row] occupant_id]
+        c groupcall watch_stream -jid $::mxg::BOBJID -occupant_id $occ
+        ::mxr::subTrack PA_bob 7 video 0
+        ::mxg::pump
+        set out [list [expr {[dict get [::mxr::row] screen] ne ""}] [dict get [::mxr::row] watching] \
+            [lmap e [::mxr::ev <StreamWatch>] { dict get $e -watching }]]
+        c groupcall watch_stream -jid $::mxg::BOBJID -occupant_id $occ -enabled 0
+        ::mxg::pump
+        lappend out [lmap e [::mxr::ev <StreamWatch>] { dict get $e -watching }] \
+            [lrange [lindex [::mxr::lk::calls session subscribe] end] 1 end] [dict get [::mxr::row] screen]
+    } -result {1 1 1 {1 0} {TR_7 0} {}}
+
+test matrixrtc-multi-sfu-a-video-channel-at-bobs-sfu-is-named-by-that-pcs-offer \
+    {a frame channel on the subscriber pc at bob's SFU for a track not played yet (a screen not watched: the backend's channel came first) is bob's, named by that pc's offer (its mid), not the call's own pc's: his screen's stream once watched} \
+    {*}$::mxr::env -body {
+        ::mxr::subsUp
+        set pc [dict get [c matrixrtc SubPcs $::mxg::BOBJID] https://sfu.bob.example/livekit/jwt]
+        set bob [dict create sid PA_bob2 identity "$::mxg::BOB:BOBPHONEAA" tracks [list \
+            [dict create sid TR_3 kind audio source 2 muted 0] [dict create sid TR_8 kind video source 3 muted 0]]]
+        ::mxr::sfuAt 1 type ParticipantUpdate participants [list $bob]
+        ::mxr::sfuAt 1 type SubscriberOffer sdp "v=0\r\nm=video 9 x 0\r\na=mid:8\r\na=msid:PA_bob2|TR_8 TR_8\r\n"
+        ::tacky::media::emit $pc videoChannel track native-8 direction incoming mid 8 channel {name /tmp/tv-bob8.sock}
+        ::mxg::pump
+        c groupcall watch_stream -jid $::mxg::BOBJID -occupant_id [dict get [::mxr::row] occupant_id]
+        ::mxg::pump
+        list [dict get [::mxr::row] screen] [lmap e [::mxr::ev <StreamWatch>] { list [dict get $e -watching] [dict get $e -stream] }]
+    } -result {/tmp/tv-bob8.sock {{1 /tmp/tv-bob8.sock}}}
+
+test matrixrtc-a-screen-on-the-cameras-reused-track-takes-its-channel \
+    {bob's camera played (his stream), then unpublished and his screen shared and watched on the same subscriber transceiver, reported as the same track: that track's channel is his screen now (the one the backend made for the track where it says no new one, as webrtc does), and no longer his stream} \
+    {*}$::mxr::env -body {
+        ::mxr::joined
+        ::mxr::subTrack PA_bob 5 video
+        set chan [dict get [::mxr::row] stream]
+        ::mxr::sfu [dict create type ParticipantUpdate participants [list [dict create sid PA_bob identity "$::mxg::BOB:BOBPHONEAA" \
+            tracks [list [dict create sid TR_9 kind video source 3 muted 0]]]]]
+        c groupcall watch_stream -jid $::mxg::BOBJID -occupant_id [dict get [::mxr::row] occupant_id]
+        lassign [lmap c [mockmedia::calls CreatePeer] { lindex $c 0 }] sub pub
+        ::mxr::sfu [dict create type SubscriberOffer sdp "v=0\r\nm=video 9 x 0\r\na=mid:5\r\na=msid:PA_bob|TR_9 TR_9\r\n"]
+        ::tacky::media::emit $sub track track tr5 kind video mid 5
+        ::mxg::pump
+        set r [::mxr::row]
+        list [expr {$chan ne ""}] [expr {[dict get $r screen] ne ""}] [dict get $r stream] \
+            [lmap e [::mxr::ev <StreamWatch>] { expr {[dict get $e -stream] eq [dict get $r screen]} }]
+    } -result {1 1 {} 1}

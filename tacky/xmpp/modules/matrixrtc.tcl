@@ -2,7 +2,7 @@
 # the chats with Matrix users and rooms through a gateway that speaks
 # https://ns.another.im/matrix-rtc/0 (docs/protocol/matrix-rtc-0.md) beside
 # https://ns.another.im/megolm/0 (matrix.tcl). A MatrixRTC call is a group call to
-# the host: `groupcall start|join|leave|decline|set_video|set_mute|set_screen_share|status|
+# the host: `groupcall start|join|leave|decline|set_video|set_mute|set_screen_share|watch_stream|set_deafen|set_listen|status|
 # participants|list|in_call|get` on a Matrix chat come here (groupcall.tcl
 # routes them by RtcRoute), and the groupcall events carry `-kind
 # matrixrtc` and the call's `-focus`. The call's id (`-jid`) is the chat's
@@ -92,11 +92,11 @@
 #   OnSetting KEY VALUE    matrix_e2e_enabled
 #   Advertise              our caps feature again (matrix.tcl, on finding a gateway)
 #   Start JoinVerb LeaveVerb Decline SetVideo SetMute SetScreenShare Status
-#   Participants List InCall Get
+#   Participants List InCall Get WatchStream Deafen Listen
 #                          groupcall's start, join, leave, decline,
 #                          set_video, set_mute, set_screen_share, status,
-#                          participants, list, in_call and get for a
-#                          Matrix chat
+#                          participants, list, in_call, get, watch_stream,
+#                          set_deafen and set_listen for a Matrix chat
 #   Busy CHAT Crossed JID WHY   matrixcall.tcl's side of a legacy call
 #                          crossing a MatrixRTC one in a DM
 #
@@ -190,8 +190,9 @@ namespace eval ::tacky::xmpp::client::matrixrtc {
     variable SRC_SCREEN 3
     variable SRC_SCREEN_AUDIO 4
     # A participant's shared screen is watched by choice (livekit.tcl
-    # WatchStream): no, every screen comes by itself
-    variable SCREEN_OPT_IN 0
+    # WatchStream, groupcall watch_stream): yes, as in a MUX voice channel
+    # (since 1.3.0-rc11; before, every screen came by itself)
+    variable SCREEN_OPT_IN 1
     variable HttpHandle ""
 }
 
@@ -368,7 +369,10 @@ tacky::type tacky_matrixrtc {
     method MuteHook {jid on} {}
     method MuteChanged {jid on} {}
 
-    # The members who declined our ring, at the gateway.
+    # The members who declined our ring, at the gateway; whether we are
+    # deafened, and whose sound we turned off for ourselves, by their
+    # occupant id (their member key, user|device, as their row's
+    # occupant_id) (since 1.3.0-rc11).
     method StateExtra {jid st} {
         if {![dict exists $Sess $jid]} { return $st }
         set declined {}
@@ -376,7 +380,61 @@ tacky::type tacky_matrixrtc {
             lappend declined [MxidJid $who [$self Gateway $jid]]
         }
         dict set st declined $declined
+        dict set st deafened [dict getdef [dict get $Sess $jid] deaf 0]
+        set off [dict getdef [dict get $Sess $jid] listen_off {}]
+        set keys {}
+        foreach {k m} [$self Live $jid] {
+            if {[IdentityOf $m] in $off} { lappend keys $k }
+        }
+        dict set st listen_off $keys
         return $st
+    }
+
+    # groupcall set_deafen on a MatrixRTC call (since 1.3.0-rc11), as a MUX
+    # voice channel's: nobody's sound reaches us (every member's audio
+    # unsubscribed at every SFU of the call, livekit.tcl SetDeafen), and
+    # deafened is muted too: the microphone goes off with the deafen, and
+    # the undeafen puts it back as it was (left off when it was muted
+    # before). Nothing is said to the room: MatrixRTC has no deafen.
+    method Deafen {args} {
+        array set opts {-jid "" -enabled 1}
+        array set opts $args
+        set jid [Bare $opts(-jid)]
+        if {![dict exists $Sess $jid]} { error "set_deafen: not in a call in $jid" }
+        set on [expr {$opts(-enabled) ? 1 : 0}]
+        if {[dict getdef [dict get $Sess $jid] deaf 0] == $on} return
+        set muted [dict get $Sess $jid muted]
+        $self SetDeafen -jid $jid -enabled $on
+        if {$on} {
+            dict set Sess $jid muted_before_deaf $muted
+            if {!$muted} { $self SetMute -jid $jid -enabled 1 }
+        } else {
+            set before [dict getdef [dict get $Sess $jid] muted_before_deaf 1]
+            dict unset Sess $jid muted_before_deaf
+            if {!$before && $muted} { $self SetMute -jid $jid -enabled 0 }
+        }
+        $self Touch $jid
+        return
+    }
+
+    # groupcall set_listen on a MatrixRTC call (since 1.3.0-rc11): the
+    # member OCCUPANT (their member key, user|device, as their row's
+    # occupant_id) heard (1) or not (0) by us alone, at whichever SFU they
+    # publish on (livekit.tcl SetListen); nothing goes to the room.
+    method Listen {args} {
+        array set opts {-jid "" -occupant_id "" -enabled 1}
+        array set opts $args
+        set jid [Bare $opts(-jid)]
+        if {![dict exists $Sess $jid]} { error "set_listen: not in a call in $jid" }
+        set occ $opts(-occupant_id)
+        if {$occ eq ""} { error "set_listen: -occupant_id required" }
+        set identity ""
+        foreach {k m} [$self Live $jid] {
+            if {$k eq $occ && $k ne [$self SelfKey $jid]} { set identity [IdentityOf $m]; break }
+        }
+        if {$identity eq ""} { error "set_listen: no participant $occ in $jid" }
+        $self SetListen $jid $identity [expr {$opts(-enabled) ? 1 : 0}]
+        return
     }
 
     # =====================================================================
@@ -1393,7 +1451,8 @@ tacky::type tacky_matrixrtc {
             tick "" left_sent 0 warning "" peers {} gen_n [incr Seq] verb $verb sid "" \
             camera $video adding "" muted 0 got_keys {} held {} unsubscribed {} key_wait {} resent {} \
             speakers {} mutes {} level_timer "" level_sent "" \
-            screen {} sharing {} screens {} lktracks {} track_src {}]
+            screen {} sharing {} screens {} lktracks {} track_src {} deaf 0 audio_sids {} listen_off {} \
+            watch {} watch_told {} screen_sids {} gated {} screen_last {} ptracks {}]
         $self Touch $jid
         if {![$self FrameCapable]} {
             # Element encrypts every call's frames; a backend that cannot

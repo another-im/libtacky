@@ -100,8 +100,9 @@ namespace eval ::tacky::core::wire {
             allowed fetch get list publish set_allowed stop
         }
         groupcall {
-            decline get in_call invite join leave list participants set_mute
-            set_screen_share set_video start status watch_stream
+            decline get in_call invite join leave list participants set_deafen
+            set_listen set_mute set_screen_share set_video start status
+            watch_stream
         }
         history {
             allow ask deny devices pull status
@@ -449,6 +450,8 @@ namespace eval ::tacky::core::wire {
         groupcall/leave {acc jid}
         groupcall/list {acc}
         groupcall/participants {acc jid}
+        groupcall/set_deafen {acc enabled jid}
+        groupcall/set_listen {acc enabled jid occupant_id}
         groupcall/set_mute {acc enabled jid}
         groupcall/set_screen_share {acc enabled jid}
         groupcall/set_video {acc jid on}
@@ -922,6 +925,8 @@ namespace eval ::tacky::core::wire {
         groupcall/decline {allow_clear bool}
         groupcall/invite {allow_clear bool}
         groupcall/join {allow_clear bool allow_downgrade bool video bool}
+        groupcall/set_deafen {enabled bool}
+        groupcall/set_listen {enabled bool}
         groupcall/set_mute {enabled bool}
         groupcall/set_screen_share {audio bool enabled bool}
         groupcall/set_video {on bool}
@@ -1212,6 +1217,8 @@ namespace eval ::tacky::core::wire {
         groupcall/leave {acc jid jid jid}
         groupcall/list {acc jid}
         groupcall/participants {acc jid jid jid}
+        groupcall/set_deafen {acc jid jid jid}
+        groupcall/set_listen {acc jid jid jid}
         groupcall/set_mute {acc jid jid jid}
         groupcall/set_screen_share {acc jid jid jid}
         groupcall/set_video {acc jid jid jid}

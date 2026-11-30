@@ -380,8 +380,23 @@ What `tacky/xmpp/modules/matrixrtc.tcl` does with the above (`proc` and
   video sender, the screen is shared only in a call joined without the
   camera, and stopping leaves the track muted and lets the screen go). A
   participant's track whose ParticipantUpdate `source` is SCREEN_SHARE,
-  unmuted, is their shared screen (`groupcall <ScreenShare>`, the
-  participant's `screen` stream once it plays).
+  unmuted, is their shared screen (`groupcall <ScreenShare>`). Since
+  1.3.0-rc11 it is watched by choice, as in a MUX voice channel: its
+  tracks are unsubscribed at the SFU as they appear, and `groupcall
+  watch_stream` subscribes them (`<StreamWatch>`, the participant's
+  `screen` stream once it plays).
+- **Deafen and mute for me** (`SetDeafen`, `SetListen`; `groupcall
+  set_deafen`, `set_listen`, since 1.3.0-rc11): LiveKit's alone, nothing
+  goes to the room. Deafened, every member's audio is unsubscribed at the
+  SFU (and our microphone muted until the undeafen); one member's sound
+  off for us unsubscribes their audio alone.
+- **Every SFU of the call** (multi_sfu, since 1.3.0-rc11): the speakers
+  (`<AudioLevels>`), the mutes, the shared screens and their watch, and
+  the deafen and mute-for-me gates cover the subscriber connections at
+  the other members' SFUs as the call's own: a member's view is what every
+  SFU lists of them (a member there only as a subscriber, with no tracks,
+  changes nothing), and each (un)subscription goes to the SFU that carries
+  the track. A connection given up takes what it carried with it.
 
 - **Keys** (`OnKey`, `RunKeyActions`): our media key is 32 random bytes,
   sent Olm-encrypted (`SendOlm` of the matrix module) as

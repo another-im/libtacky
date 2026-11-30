@@ -1133,7 +1133,7 @@ test muxvoice-watch-stream-refuses-no-screen-and-another-call \
         lappend a [watch_ev]
     } -result [list 1 "watch_stream: not-sharing: bob shares no screen in $VC" {TACKY GROUPCALL NOT_SHARING} \
         0 {} 1 "watch_stream: not in a call in $VC2" \
-        1 {watch_stream: a MUX voice channel's call only; other calls show every shared screen} {}]
+        1 {watch_stream: a MatrixRTC or MUX voice call only; a Muji call shows every shared screen} {}]
 
 test muxvoice-deafened-a-watched-screen-comes-without-its-sound \
     {watching while deafened subscribes the screen's video alone; undeafening subscribes the sound of a watched screen with the rest, but never that of a screen not watched} \
@@ -2313,3 +2313,23 @@ test muxvoice-a-megolm-channel-turned-pairwise-is-a-downgrade \
         vk_cleanup
         set r
     } -result {{{e2ee-downgrade megolm}} 0}
+
+test muxvoice-groupcall-set-deafen-and-set-listen-are-muxvoices \
+    {groupcall set_deafen and set_listen on a voice channel (since 1.3.0-rc11) are muxvoice set_deafen's and set_listen's: the deafen said in <state/> with the microphone, bob's sound off for us alone in listen_off} \
+    {*}$vc_env -body {
+        set ::ITEMS [list $::ME me occ-bob bob]
+        joined [list [bob]]
+        set n0 [llength [dict get $::seen state]]
+        c groupcall set_deafen -jid $VC -enabled 1
+        pump
+        set v1 [dict get [lindex [c groupcall get -jid $VC] 0] voice]
+        c groupcall set_deafen -jid $VC -enabled 0
+        pump
+        c groupcall set_listen -jid $VC -occupant_id occ-bob -enabled 0
+        pump
+        set off [dict get [lindex [c groupcall get -jid $VC] 0] listen_off]
+        c groupcall set_listen -jid $VC -occupant_id occ-bob -enabled 1
+        pump
+        set states [lmap s [lrange [dict get $::seen state] $n0 end] { lmap c [dict getdef [Payload $s] children {}] { dict get $c tag } }]
+        list $states [dict get $v1 self_deaf] $off [dict get [lindex [c groupcall get -jid $VC] 0] listen_off]
+    } -result {{{self-mute self-deaf} {}} 1 occ-bob {}}

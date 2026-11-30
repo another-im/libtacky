@@ -39,7 +39,9 @@
 # tacky groupcall set_video    -acc A -jid $room -on 0|1
 # tacky groupcall set_mute     -acc A -jid $room -enabled 0|1   ;# since 1.3.0
 # tacky groupcall set_screen_share -acc A -jid $room -enabled 0|1 ?-audio 0|1?   ;# since 1.3.0, MatrixRTC; -audio since 1.3.0-rc1; Muji since 1.3.0-rc9
-# tacky groupcall watch_stream -acc A -jid $channel (-occupant_id ID | -nick N) -enabled 0|1   ;# since 1.3.0-beta6, MUX voice
+# tacky groupcall watch_stream -acc A -jid $channel (-occupant_id ID | -nick N) -enabled 0|1   ;# since 1.3.0-beta6, MUX voice; MatrixRTC since 1.3.0-rc11
+# tacky groupcall set_deafen   -acc A -jid $room -enabled 0|1   ;# since 1.3.0-rc11, MatrixRTC and MUX voice
+# tacky groupcall set_listen   -acc A -jid $room -occupant_id ID -enabled 0|1   ;# since 1.3.0-rc11, MatrixRTC and MUX voice
 # tacky groupcall invite       -acc A -jid $room -to $bareJid ?-allow_clear 0|1?
 # tacky groupcall status       -acc A -jid $room   ;# GroupcallStatus
 # tacky groupcall participants -acc A -jid $room   ;# list<GroupcallParticipant>
@@ -808,22 +810,64 @@ tacky::type tacky_groupcall {
         $self Touch $room
     }
 
-    # Watch a member's shared screen, or stop (since 1.3.0-beta6): a MUX
-    # voice channel's call shows a screen only to whoever asks
-    # (muxvoice.tcl, livekit.tcl WatchStream); <StreamWatch> tells it,
+    # Watch a member's shared screen, or stop (since 1.3.0-beta6; a
+    # MatrixRTC call's since 1.3.0-rc11): a MUX voice channel's call and a
+    # MatrixRTC call show a screen only to whoever asks (muxvoice.tcl,
+    # matrixrtc.tcl, livekit.tcl WatchStream); <StreamWatch> tells it,
     # naming the sharer by nick and occupant id.
     # The member is -occupant_id (exact, as the <State> rows carry it), or
-    # -nick (the first member with it).
+    # -nick (the first member with it). A Muji call shows every screen.
     tackymethod watch_stream {args} {
         array set opts {-jid "" -nick "" -occupant_id "" -enabled 1}
         array set opts $args
         if {![jid valid $opts(-jid)]} { error "watch_stream: -jid required" }
         if {$opts(-nick) eq "" && $opts(-occupant_id) eq ""} { error "watch_stream: -occupant_id or -nick required" }
-        if {[$self Route $opts(-jid)] ne "muxvoice"} {
-            error "watch_stream: a MUX voice channel's call only; other calls show every shared screen"
+        set route [$self Route $opts(-jid)]
+        if {$route eq ""} {
+            error "watch_stream: a MatrixRTC or MUX voice call only; a Muji call shows every shared screen"
         }
-        return [$client muxvoice WatchStream -jid $opts(-jid) -nick $opts(-nick) \
+        return [$client $route WatchStream -jid $opts(-jid) -nick $opts(-nick) \
             -occupant_id $opts(-occupant_id) -enabled $opts(-enabled)]
+    }
+
+    # Hear nobody in the call, or hear them again (since 1.3.0-rc11): a
+    # MatrixRTC call's (matrixrtc.tcl Deafen) or a MUX voice channel's
+    # (muxvoice set_deafen, which also says it in the channel's <state/>);
+    # every member's audio unsubscribed at every SFU of the call, and
+    # deafened is muted too, the undeafen putting the microphone back as
+    # it was. A Muji call has none.
+    tackymethod set_deafen {args} {
+        array set opts {-jid "" -enabled 1}
+        array set opts $args
+        if {![jid valid $opts(-jid)]} { error "set_deafen: -jid required" }
+        set on [expr {[string is true -strict $opts(-enabled)] ? 1 : 0}]
+        switch -- [$self Route $opts(-jid)] {
+            matrixrtc { return [$client matrixrtc Deafen -jid $opts(-jid) -enabled $on] }
+            muxvoice  { return [$client muxvoice set_deafen -jid $opts(-jid) -enabled $on] }
+        }
+        error "set_deafen: a MatrixRTC or MUX voice call only"
+    }
+
+    # One member's sound off for us alone, or on again (since 1.3.0-rc11,
+    # "mute for me"): a MatrixRTC call's (matrixrtc.tcl Listen) or a MUX
+    # voice channel's (muxvoice set_listen); their audio unsubscribed at
+    # the SFU they publish on, nobody told. -occupant_id as the member's
+    # <State> row carries it. A Muji call has none.
+    tackymethod set_listen {args} {
+        array set opts {-jid "" -occupant_id "" -enabled 1}
+        array set opts $args
+        if {![jid valid $opts(-jid)]} { error "set_listen: -jid required" }
+        if {$opts(-occupant_id) eq ""} { error "set_listen: -occupant_id required" }
+        set on [expr {[string is true -strict $opts(-enabled)] ? 1 : 0}]
+        switch -- [$self Route $opts(-jid)] {
+            matrixrtc {
+                return [$client matrixrtc Listen -jid $opts(-jid) -occupant_id $opts(-occupant_id) -enabled $on]
+            }
+            muxvoice {
+                return [$client muxvoice set_listen -jid $opts(-jid) -occupant_id $opts(-occupant_id) -enabled $on]
+            }
+        }
+        error "set_listen: a MatrixRTC or MUX voice call only"
     }
 
     # The video module's hook after the preferred camera changes. The legs
