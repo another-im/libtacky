@@ -20,7 +20,6 @@ set sync_env [tacky_env -mock conn -account $acc -extra-setup {
     set ::sync_savedJitter $::tacky_sync::MERGE_JITTER_MS
     set ::tacky_sync::PUBLISH_MS 0
     set ::tacky_sync::MERGE_JITTER_MS {0 0}
-    set ::tacky_syncmigrate::ENABLED 0
     set ::sync_savedReseal $::xmpp::client::pte_seal::RESEAL_JITTER_MS
     set ::xmpp::client::pte_seal::RESEAL_JITTER_MS {0 0}
     tacky listen sync <Changed> {apply {{ev} {
@@ -30,7 +29,6 @@ set sync_env [tacky_env -mock conn -account $acc -extra-setup {
 } -extra-cleanup {
     set ::tacky_sync::PUBLISH_MS $::sync_savedPublish
     set ::tacky_sync::MERGE_JITTER_MS $::sync_savedJitter
-    set ::tacky_syncmigrate::ENABLED 1
     set ::xmpp::client::pte_seal::RESEAL_JITTER_MS $::sync_savedReseal
     ::drafts_h::cleanup
     unset -nocomplain ::sync_events ::sync_savedPublish ::sync_savedJitter

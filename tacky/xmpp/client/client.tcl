@@ -372,10 +372,6 @@ tacky::type tacky_type {
     # What the library is and what the build carries
     # (modules/library.tcl): pure, per process.
     component library -public library
-    # The installation's chat-list tags as 1.3 betas kept them
-    # (modules/tags.tcl): no verbs any more, read once by the move into the
-    # sync store (syncmigrate.tcl); workspaces are the hosts' since 1.3.0.
-    component tags
     component storage -public storage
     # `storage info` is the lock screen's request; snit keeps `info` for its
     # own introspection on every instance, so the module names the method
@@ -660,9 +656,9 @@ tacky::type tacky_type {
         install debugtap using tacky_debugtap ${selfns}::debugtap -owner $self
         install color using tacky_color ${selfns}::color
         install library using tacky_library ${selfns}::library
-        # The chat list's tags (modules/tags.tcl): the installation's, read
-        # from its settings; before the clients, whose synced tags list attaches here.
-        install tags using tacky_tags ${selfns}::tags -owner $self
+        # The old chat-list tags' installation settings, deleted once
+        # (modules/cleanup.tcl).
+        ::tacky_cleanup::installation $db
         foreach jid [$self account list] {
             $self emit account <Added> -acc $jid
         }

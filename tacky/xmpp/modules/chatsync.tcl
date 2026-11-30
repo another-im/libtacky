@@ -5,7 +5,7 @@
 #
 # Drafts, pinned messages, chat styles and the publish flag were here until
 # 1.3.0; they are the hosts' now, kept in the sync store (sync.tcl), and
-# their old nodes are moved there once (syncmigrate.tcl).
+# their old nodes are deleted once, unread (cleanup.tcl).
 #
 # A device without an OMEMO identity (or a build without OMEMO) cannot seal:
 # its mute list is published in clear, the element itself as the item's

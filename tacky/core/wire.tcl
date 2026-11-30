@@ -285,7 +285,7 @@ tacky::type ::tacky::core::wire::jsonify_type {
         avatar_meta {bytes int width int height int}
         sync_entry  {exists bool deleted bool ts int dev int}
         sync_page   {entries {list sync_entry} more bool}
-        sync_status {entries int bytes int max_entries int max_bytes int pending int migrated bool}
+        sync_status {entries int bytes int max_entries int max_bytes int pending int}
         shared_blob {bytes int cached bool}
         shared_item {exists bool ts int blobs {list shared_blob}}
         shared_audience {groups list members list}
@@ -798,7 +798,6 @@ tacky::type ::tacky::core::wire::jsonify_type {
         media/<HostCommand>     {dict {iceServers list on bool relayOnly bool e2ee bool volume double inputVolume double outputVolume double index int enabled bool ratchetWindowSize int failureTolerance int keyRingSize int sharedKey bool}}
         debugtap/<Stanza>       {dict {tap int stanza node}}
         sync/<Changed>          {dict {deleted bool ts int remote bool}}
-        sync/<Migrated>         {dict {moved int deleted list left list unmoved list}}
         shared/<Update>         {dict {deleted bool item shared_item}}
     } \
     -argschemas {

@@ -416,7 +416,7 @@
       }
     },
     "ChatStyle": {
-      "doc": "Since 1.3.0-rc8 the JSON shape of the sync store's well-known `shared` keys `chatstyle/<chat>` and `chatstyle` (docs/protocol/sync-0.md section 7.2), as the one-time move writes them; the hosts keep it, libtacky reads none of it. Before 1.3.0 (`chats style`): Since 1.3.0-rc8. A chat's style (`chats style`, `chats styles`, ChatEntry.style), the account's own and synced across its devices (docs/protocol/chatstyle-0.md). Each field only when chosen; the host draws the rest from the account's default, then its own.",
+      "doc": "Since 1.3.0-rc8 the JSON shape of the sync store's well-known `shared` keys `chatstyle/<chat>` and `chatstyle` (docs/protocol/sync-0.md section 7.1); the hosts keep it, libtacky reads none of it. Before 1.3.0 (`chats style`): Since 1.3.0-rc8. A chat's style (`chats style`, `chats styles`, ChatEntry.style), the account's own and synced across its devices (docs/protocol/chatstyle-0.md). Each field only when chosen; the host draws the rest from the account's default, then its own.",
       "kind": "object",
       "open": true,
       "fields": {
@@ -2838,7 +2838,6 @@
         "entries": {"type": "int", "required": true, "doc": "Entries held, tombstones included."},
         "max_bytes": {"type": "int", "doc": "The account's limit of bytes (1 MiB)."},
         "max_entries": {"type": "int", "doc": "The account's limit of entries (4096)."},
-        "migrated": {"type": "bool", "doc": "This device's one-time move of the older data is complete (docs/protocol/sync-0.md section 7): its own copies (drafts, pins, chat styles, the tags list) are in the store, and the account's old nodes were moved (by any device; nodes still left to delete do not count) or the store never reaches the server (`state` `local`: no OMEMO identity, no private PEP). False while offline before the account's move or during it: a host holds its writes to the moved keys until it is true (`<Migrated>` tells when). Once true on this device it stays true (since 1.3.0-rc9; in rc8 a store `local` for a while that then reached the server before the account's move turned it false again until the move was done): writes to the moved keys made before the account's move are merged into what it brings (`set`, docs/protocol/sync-0.md section 4.1), so holding them is the host's choice of what to show, not what keeps them. Always true for an anonymous session. Since 1.3.0-rc8."},
         "pending": {"type": "int", "doc": "Buckets changed here and not yet on the server."},
         "state": {"type": "string", "required": true, "doc": "`local`: no OMEMO identity or no private PEP, entries stay on this device; `offline`: not connected; `reading`: the first read of this session is under way; `ready`: in step with the server."}
       }
@@ -2854,7 +2853,7 @@
       }
     },
     "TagFilter": {
-      "doc": "Since 1.3.0-rc8 the JSON shape of a workspace's `filter` in the sync store's well-known `shared` key `workspaces` (docs/protocol/sync-0.md section 7.2), as the one-time move writes it from the tags lists of 1.3 betas; the hosts keep and match it, libtacky reads none of it. Before 1.3.0: The display filters a tag is made of, each optional (since 1.3.0-rc1 also the keys a host that draws tags as workspaces keeps: `symbol`, `color`, `notify`, `auto`, and the rules `skip_accounts` (checked first), `types`, `skip_types`, `domains`, `skip_domains` (after `chats`; `types` and `domains` are selectors); since 1.3.0-rc4 `room_categories`, channels of a MUX room shown by their heading as `chats` are). `exclude` (on the accounts `exclude_accounts` gives a chat, when it names it), `accounts`, `unread` and `muted` hold for every chat (a chosen one too); a chat in `chats` is then shown (only on the accounts `chat_accounts` gives it, when it names the chat); any other is shown when the selectors `groups`, `jid`, `kind`, `bot` and `channel` all hold (AND), and, with no selector, only when `chats` is empty (a tag of chosen chats alone is those chats; an empty filter matches everything). A host applies them to its chat rows (ChatEntry) as `tags match` does; a key this version does not know is kept as it came from another device and ignored here, so a newer client's filters survive a round trip.",
+      "doc": "Since 1.3.0-rc8 the JSON shape of a workspace's `filter` in the sync store's well-known `shared` key `workspaces` (docs/protocol/sync-0.md section 7.1); the hosts keep and match it, libtacky reads none of it. Before 1.3.0: The display filters a tag is made of, each optional (since 1.3.0-rc1 also the keys a host that draws tags as workspaces keeps: `symbol`, `color`, `notify`, `auto`, and the rules `skip_accounts` (checked first), `types`, `skip_types`, `domains`, `skip_domains` (after `chats`; `types` and `domains` are selectors); since 1.3.0-rc4 `room_categories`, channels of a MUX room shown by their heading as `chats` are). `exclude` (on the accounts `exclude_accounts` gives a chat, when it names it), `accounts`, `unread` and `muted` hold for every chat (a chosen one too); a chat in `chats` is then shown (only on the accounts `chat_accounts` gives it, when it names the chat); any other is shown when the selectors `groups`, `jid`, `kind`, `bot` and `channel` all hold (AND), and, with no selector, only when `chats` is empty (a tag of chosen chats alone is those chats; an empty filter matches everything). A host applies them to its chat rows (ChatEntry) as `tags match` does; a key this version does not know is kept as it came from another device and ignored here, so a newer client's filters survive a round trip.",
       "kind": "object",
       "open": true,
       "fields": {
@@ -13293,16 +13292,16 @@
     "sync": {
       "doc": "The account's sync store (https://ns.another.im/sync/0, docs/protocol/sync-0.md): a host's key/value entries for the account's own devices -- drafts, pinned messages, workspaces, preferences -- sealed to them and signed by the writing device (sealed-1), merged per key (last writer wins on a hybrid clock, tombstones), read by pages. libtacky never reads a value. Without an OMEMO identity the store stays on this device.",
       "scope": "account",
-      "tcl": ["tacky/xmpp/modules/sync.tcl", "tacky/xmpp/modules/syncmigrate.tcl"],
+      "tcl": ["tacky/xmpp/modules/sync.tcl"],
       "methods": {
         "delete": {
           "kind": "request",
-          "doc": "Delete a key: a tombstone stamped as a write, which every device of the account takes and keeps 90 days. Deleting an absent key does nothing. <Changed> follows with deleted true. Since 1.3.0-rc9, a delete of a well-known key made before this device saw the account's move done, of a value written then too, takes away only that value: should the move bring the key's older value afterwards, it stands (docs/protocol/sync-0.md section 4.1).",
+          "doc": "Delete a key: a tombstone stamped as a write, which every device of the account takes and keeps 90 days. Deleting an absent key does nothing. <Changed> follows with deleted true.",
           "since": "1.3.0",
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
             "key": {"type": "string", "required": true, "doc": "The key: UTF-8, 1 to 1024 bytes, no control characters ({TACKY SYNC BAD_KEY})."},
-            "ns": {"type": "string", "required": true, "doc": "The entry's namespace: `shared` for the well-known keys every host of the user reads (docs/protocol/sync-0.md section 7.2), or the host's own name, `[a-z0-9][a-z0-9.-]{0,63}` (a reverse-DNS name is a good choice). `tacky` is libtacky's and refused (errorcode {TACKY SYNC BAD_NS})."}
+            "ns": {"type": "string", "required": true, "doc": "The entry's namespace: `shared` for the well-known keys every host of the user reads (docs/protocol/sync-0.md section 7.1), or the host's own name, `[a-z0-9][a-z0-9.-]{0,63}` (a reverse-DNS name is a good choice). `tacky` is libtacky's and refused (errorcode {TACKY SYNC BAD_NS})."}
           },
           "reply": "SyncEntry"
         },
@@ -13313,7 +13312,7 @@
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
             "key": {"type": "string", "required": true, "doc": "The key: UTF-8, 1 to 1024 bytes, no control characters ({TACKY SYNC BAD_KEY})."},
-            "ns": {"type": "string", "required": true, "doc": "The entry's namespace: `shared` for the well-known keys every host of the user reads (docs/protocol/sync-0.md section 7.2), or the host's own name, `[a-z0-9][a-z0-9.-]{0,63}` (a reverse-DNS name is a good choice). `tacky` is libtacky's and refused (errorcode {TACKY SYNC BAD_NS})."}
+            "ns": {"type": "string", "required": true, "doc": "The entry's namespace: `shared` for the well-known keys every host of the user reads (docs/protocol/sync-0.md section 7.1), or the host's own name, `[a-z0-9][a-z0-9.-]{0,63}` (a reverse-DNS name is a good choice). `tacky` is libtacky's and refused (errorcode {TACKY SYNC BAD_NS})."}
           },
           "reply": "SyncEntry"
         },
@@ -13326,19 +13325,19 @@
             "after": {"type": "string", "doc": "Start after this key (the previous page's `last`)."},
             "deleted": {"type": "bool", "doc": "Include tombstones (false by default)."},
             "max": {"type": "int", "doc": "At most this many entries, 1 to 500 (100 by default)."},
-            "ns": {"type": "string", "required": true, "doc": "The entry's namespace: `shared` for the well-known keys every host of the user reads (docs/protocol/sync-0.md section 7.2), or the host's own name, `[a-z0-9][a-z0-9.-]{0,63}` (a reverse-DNS name is a good choice). `tacky` is libtacky's and refused (errorcode {TACKY SYNC BAD_NS})."},
+            "ns": {"type": "string", "required": true, "doc": "The entry's namespace: `shared` for the well-known keys every host of the user reads (docs/protocol/sync-0.md section 7.1), or the host's own name, `[a-z0-9][a-z0-9.-]{0,63}` (a reverse-DNS name is a good choice). `tacky` is libtacky's and refused (errorcode {TACKY SYNC BAD_NS})."},
             "prefix": {"type": "string", "doc": "Only keys that start with it."}
           },
           "reply": "SyncPage"
         },
         "set": {
           "kind": "request",
-          "doc": "Write a key of the account's sync store: kept here at once, stamped on the store's hybrid clock, and published sealed to the account's own devices half a second later (writes to one bucket in that time go as one). Refused with errorcode {TACKY SYNC BAD_NS|BAD_KEY|BAD_VALUE|FULL} without changing anything. <Changed> follows with remote false. Since 1.3.0-rc9, a write to a well-known key that merges (`workspaces`, `pins/<chat>`, `chatstyle`, `chatstyle/<chat>`; docs/protocol/sync-0.md section 4.1) made before this device saw the account's one-time move done is merged with what the store holds rather than written over it, when that is a value the writer had not seen (the move's, or another device's): the answer and <Changed> (remote true) then carry the merged value under a fresh stamp. A host that holds such writes until `sync status` says `migrated` never meets it.",
+          "doc": "Write a key of the account's sync store: kept here at once, stamped on the store's hybrid clock, and published sealed to the account's own devices half a second later (writes to one bucket in that time go as one). Refused with errorcode {TACKY SYNC BAD_NS|BAD_KEY|BAD_VALUE|FULL} without changing anything. <Changed> follows with remote false.",
           "since": "1.3.0",
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
             "key": {"type": "string", "required": true, "doc": "The key: UTF-8, 1 to 1024 bytes, no control characters ({TACKY SYNC BAD_KEY})."},
-            "ns": {"type": "string", "required": true, "doc": "The entry's namespace: `shared` for the well-known keys every host of the user reads (docs/protocol/sync-0.md section 7.2), or the host's own name, `[a-z0-9][a-z0-9.-]{0,63}` (a reverse-DNS name is a good choice). `tacky` is libtacky's and refused (errorcode {TACKY SYNC BAD_NS})."},
+            "ns": {"type": "string", "required": true, "doc": "The entry's namespace: `shared` for the well-known keys every host of the user reads (docs/protocol/sync-0.md section 7.1), or the host's own name, `[a-z0-9][a-z0-9.-]{0,63}` (a reverse-DNS name is a good choice). `tacky` is libtacky's and refused (errorcode {TACKY SYNC BAD_NS})."},
             "value": {"type": "string", "required": true, "doc": "UTF-8 text the host defines (JSON, say), at most 16384 bytes, only characters XML 1.0 allows ({TACKY SYNC BAD_VALUE})."}
           },
           "reply": "SyncEntry"
@@ -13355,7 +13354,7 @@
       },
       "events": {
         "Changed": {
-          "doc": "A key changed: written or deleted here (remote false), or by another device of the account (remote true). Not told for a write that changes nothing. Since 1.3.0-rc9 also told (remote true) for a merge the store made of a well-known key (docs/protocol/sync-0.md section 4.1): the value is then neither side's alone.",
+          "doc": "A key changed: written or deleted here (remote false), or by another device of the account (remote true). Not told for a write that changes nothing.",
           "since": "1.3.0",
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account the event is about."},
@@ -13373,17 +13372,6 @@
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account the event is about."},
             "reason": {"type": "string", "required": true, "doc": "Why."}
-          }
-        },
-        "Migrated": {
-          "doc": "The one-time move of the older data into the store and shared items is done (docs/protocol/sync-0.md section 7): on the device that moved the account's old nodes (the entries written and read back, the old nodes deleted but those `left`), and on every other device once it moved its own copies (`sync status` `migrated` true from then on). Told again only when a later session's retry of the left nodes moved or deleted something.",
-          "since": "1.3.0",
-          "args": {
-            "acc": {"type": "jid", "required": true, "doc": "The account the event is about."},
-            "deleted": {"type": "list<string>", "doc": "The old nodes deleted."},
-            "left": {"type": "list<string>", "doc": "Old nodes not deleted: an item another device of ours may open, an entry not moved, a shared item not there yet, a failed read or delete (tried again in later sessions), or an item nobody can open or parse (kept as it is)."},
-            "moved": {"type": "int", "doc": "Entries and shared items written."},
-            "unmoved": {"type": "list<string>", "doc": "The well-known keys (docs/protocol/sync-0.md section 7.2) whose old data was not moved: an entry the store refused, a shared item not published (`profile-style`, `cover`: refused, or an image whose bytes are not here or are over a shared item's 72 KiB, for the host to publish one that fits). The nodes it came from are left. Since 1.3.0-rc8."}
           }
         },
         "Synced": {

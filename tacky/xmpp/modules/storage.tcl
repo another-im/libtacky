@@ -1725,9 +1725,6 @@ tacky::type tacky_storage {
         set State unlocked
         set LockedBy ""
         $self Resume
-        # What the installation's settings hold came with the backup: the
-        # chat list's tags, read at construction, are read again.
-        catch {$options(-owner) tags Reload}
         $options(-owner) emit storage <Imported> -accounts [dict get $r accounts]
         return $r
     }

@@ -129,9 +129,8 @@
 
 namespace eval ::tacky::xmpp::client::matrix {
     # megolm/0 (docs/protocol/megolm-0.md). The protocol before it,
-    # matrix-e2e/0, is read in stored and archived stanzas only (NS_OLD).
+    # matrix-e2e/0, is neither spoken nor read (megolm-0 §11).
     variable NS https://ns.another.im/megolm/0
-    variable NS_OLD https://ns.another.im/matrix-e2e/0
     # The node of an account's keys and the namespace of everything else:
     # the same name (kept apart where the code means the node).
     variable NSM https://ns.another.im/megolm/0
@@ -353,7 +352,6 @@ tacky::type tacky_matrix {
             set Driver [tacky_matrixcall %AUTO% -client $client -matrix $self]
         }
         set ns $::tacky::xmpp::client::matrix::NS
-        $client iq handler set $::tacky::xmpp::client::matrix::NS_OLD [mymethod OnOldIq]
         $client iq handler get $::tacky::xmpp::client::matrix::NSM [mymethod OnNativeIq]
         $client pubsub handler $::tacky::xmpp::client::matrix::NSM -allowed [mymethod NotifyFrom] \
             [mymethod OnNodeEvent]
@@ -396,7 +394,6 @@ tacky::type tacky_matrix {
     }
 
     destructor {
-        catch {$client iq unhandler set $::tacky::xmpp::client::matrix::NS_OLD}
         catch {$client iq unhandler get $::tacky::xmpp::client::matrix::NSM}
         catch {$client bus unsubscribe $self}
         if {$Driver ne ""} { catch {$Driver destroy} }
@@ -1541,12 +1538,6 @@ tacky::type tacky_matrix {
             ::tacky::xmpp::fail $cond -app [j $app -ns $::tacky::xmpp::client::matrix::NS]
         }
         ::tacky::xmpp::fail $cond
-    }
-
-    method OnOldIq {stanza} {
-        # The gateway's per-device queue of the protocol before megolm/0
-        # (megolm-0 §11): not spoken any more.
-        Fail feature-not-implemented
     }
 
     # The taken items, oldest first, one at a time. An item whose work
@@ -3810,10 +3801,7 @@ tacky::type tacky_matrix {
     # =====================================================================
 
     proc EventNode {stanza} {
-        set ev [lindex [xsearch $stanza event -ns $::tacky::xmpp::client::matrix::NS] 0]
-        if {$ev ne ""} { return $ev }
-        # A stanza kept or archived under the protocol before (megolm-0 §11).
-        lindex [xsearch $stanza event -ns $::tacky::xmpp::client::matrix::NS_OLD] 0
+        lindex [xsearch $stanza event -ns $::tacky::xmpp::client::matrix::NS] 0
     }
 
     # 1 for a stanza whose <event/> is megolm/0's between XMPP accounts: of
@@ -5342,9 +5330,9 @@ tacky::type tacky_matrix {
         set a [$self Get account]
         set old [dict getdef $a device_id ""]
         if {$old ne $dev || [dict getdef $a mxid ""] ne $me} {
-            # A first run, a store of the protocol before this one, or a
-            # resource the server made us change: the id is the computed
-            # one, the keys and every session stay.
+            # A first run, or a resource the server made us change: the id
+            # is the computed one, the keys and every session stay. (A
+            # matrix-e2e/0 device's rows were deleted, cleanup.tcl.)
             if {$old ne ""} {
                 dict set a retired [lrange [linsert [dict getdef $a retired {}] 0 $old] 0 4]
                 dict set a pep_retract $old

@@ -1,12 +1,9 @@
 # The account's sync store and shared items (sync.tcl, shared.tcl,
-# syncmigrate.tcl; docs/protocol/sync-0.md) through a real server: an entry
+# cleanup.tcl; docs/protocol/sync-0.md) through a real server: an entry
 # written on device A reaches device B live and after B was away, a delete
 # too; an item shared with contacts (and its bytes) reaches a contact, in
-# the presence audience and in a whitelist naming the contact; the one-time
-# move takes an old sealed node, 1.3 and 1.2 names, into the store and
-# deletes it once the store reads back; a pin list written early on the
-# other device (before it saw the move done) is merged with the moved one
-# rather than lost to it, or it to the moved one.
+# the presence audience and in a whitelist naming the contact; the 1.3
+# betas' drafts node is deleted unread, the 1.2 urn:tacky: one left.
 #
 # Accounts no other suite uses (pinsync, twice; pinpeer, its contact;
 # tests/servers/_lib.sh). Device A is the `tacky` account, device B a
@@ -189,90 +186,36 @@ test shared-int-whitelist-names-the-reader {an item A shares with a whitelist na
         list [dict get [$p shared get -jid $ME -key profile-style] value] [dict get [$p shared get -jid $ME -key profile-style] audience]
     } -result {{{"accent":"#123456"}} whitelist}
 
-test sync-int-the-move-takes-old-nodes-and-deletes-them {a sealed draft on the 1.3 drafts node and one on the 1.2 name are moved into the store, read back, and both nodes deleted} \
+test sync-int-beta-nodes-deleted-unread-urn-left {since 1.3.0-rc9 the data of 1.3 betas is not carried over: the cleanup deletes the account's 1.3 drafts node without reading it (nothing reaches the store) and leaves the 1.2 line's urn:tacky:drafts:0 to 1.2 devices} \
     -constraints withServer -setup ::test::sync_store_int::setup -cleanup ::test::sync_store_int::cleanup -body {
         set a [A]
-        set ts [expr {[clock microseconds] - 1000000}]
-        set h [$a omemo handle]
-        set recipients [$a pte_seal SealRecipients]
         set new https://ns.another.im/drafts/0
         set urn urn:tacky:drafts:0
-        set newItem [::xmpp::client::pte::wrap [$a bare] https://ns.another.im/sealed/1 \
-            [::xmpp::client::pte_seal::seal [list $new romeo@example.local] $ts \
-                "<draft xmlns='$new'><body>from 1.3</body></draft>" $recipients $h https://ns.another.im/sealed/1]]
-        set urnItem [::xmpp::client::pte::wrap [$a bare] urn:tacky:sealed:1 \
-            [::xmpp::client::pte_seal::seal [list $urn juliet@example.local] $ts \
-                "<draft xmlns='$urn'><body>from 1.2</body></draft>" $recipients $h urn:tacky:sealed:1]]
         set ::ssi_pub 0
-        foreach {node id item} [list $new romeo@example.local $newItem $urn juliet@example.local $urnItem] {
-            $a pubsub publishPrivate $node [j item -id $id { j #as-is $item }] \
-                [::xmpp::client::pte_seal::privateOptions max] {apply {{st} { incr ::ssi_pub }}}
+        foreach node [list $new $urn] {
+            $a pubsub publishPrivate $node [j item -id romeo@example.local {
+                j draft -ns $node { j body -body "old" }
+            }] [::xmpp::client::pte_seal::privateOptions max] {apply {{st} { incr ::ssi_pub }}}
         }
         waitUntil {$::ssi_pub == 2}
-        # Run the move again on this account: the marker taken away.
-        $a sync put tacky migrated "" [expr {[clock microseconds] + 1}] 0 1
-        set ::ssi_moved ""
-        $a bus subscribe ::ssi sync:<Migrated> {apply {{args} { set ::ssi_moved $args }}}
-        set ::ssi_log {}
-        set savedLog [jlog cget -logproc]
-        jlog configure -logproc [list apply {{r} { lappend ::ssi_log [dict get $r -text] }}]
-        $a syncmigrate start
-        set code [catch {waitUntil {$::ssi_moved ne ""} 70000} err]
-        jlog configure -logproc $savedLog
-        if {$code} {
-            return [list timeout [$a sync status] [$a sync quiet] \
-                [set [$a sync info vars UnreadBids]] [set [$a sync info vars Dirty]] \
-                [set [$a sync info vars InFlight]] [set [$a sync info vars HeadUnread]] \
-                A=[$a omemo device_id] B=[$::test::sync_store_int::B omemo device_id] \
-                Brec=[$::test::sync_store_int::B pte_seal RecipientIds] Arec=[$a pte_seal RecipientIds] \
-                [lsearch -all -inline -regexp $::ssi_log {sync|pte_seal}]]
-        }
-        set ::ssi_left {}
+        # The cleanup again on this account: its mark taken away.
+        [$a store] commit [list [::tacky::core::storage::op_module_delete [$a account_id] cleanup remote]]
+        set [$a cleanup info vars Tried] 0
+        $a cleanup OnReady
+        waitUntil {[[$a store] module_get_text [$a account_id] cleanup remote] eq "1"}
         foreach node [list $new $urn] {
             set ::ssi_r($node) ""
             $a pubsub items -node $node -command [list apply {{n r} { set ::ssi_r($n) ok }} $node] \
                 -onerror [list apply {{n m} { set ::ssi_r($n) gone }} $node]
         }
         waitUntil {$::ssi_r($new) ne "" && $::ssi_r($urn) ne ""}
-        list [dict get [$a sync get -ns shared -key draft/romeo@example.local] value] \
-            [dict get [$a sync get -ns shared -key draft/juliet@example.local] value] \
-            $::ssi_r($new) $::ssi_r($urn) [dict get [$a sync status] migrated]
-    } -result {{{"text":"from 1.3"}} {{"text":"from 1.2"}} gone gone 1}
-
-test sync-int-the-move-merges-another-devices-early-pins {before the move, device B (no longer seeing it done) pins a message in a chat the old pins node has a pin for: B's entry goes up pre; A's move merges the old list into it instead of losing to it, both devices hold both pins, and the old node is deleted} \
-    -constraints withServer -setup ::test::sync_store_int::setup -cleanup ::test::sync_store_int::cleanup -body {
-        variable B
-        set a [A]
-        set ts [expr {[clock microseconds] - 1000000}]
-        set chat romeo-[clock microseconds]@example.local
-        set key pins/$chat
-        set ns https://ns.another.im/pins/0
-        set item [::xmpp::client::pte::wrap [$a bare] https://ns.another.im/sealed/1 \
-            [::xmpp::client::pte_seal::seal [list $ns current] $ts \
-                "<pins xmlns='$ns'><chat jid='$chat'><message id='old' at='2026-10-21T13:58:02Z'/></chat></pins>" \
-                [$a pte_seal SealRecipients] [$a omemo handle] https://ns.another.im/sealed/1]]
-        set ::ssi_pub 0
-        $a pubsub publishPrivate $ns [j item -id current { j #as-is $item }] \
-            [::xmpp::client::pte_seal::privateOptions max] {apply {{st} { incr ::ssi_pub }}}
-        waitUntil {$::ssi_pub == 1}
-        # The move not done any more, on both devices; B's host pins.
-        $a sync put tacky migrated "" [expr {[clock microseconds] + 1}] 0 1
-        waitUntil {[$B sync raw tacky migrated] ne "" && [dict get [$B sync raw tacky migrated] del]}
-        $B sync set -ns shared -key $key -value {[{"id":"new","at":1,"also":[]}]}
-        set pre [dict get [$B sync raw shared $key] pre]
-        waitUntil {[dict get [$a sync get -ns shared -key $key] exists]}
-        set ::ssi_moved ""
-        $a bus subscribe ::ssi sync:<Migrated> {apply {{args} { set ::ssi_moved $args }}}
-        $a syncmigrate start
-        waitUntil {$::ssi_moved ne ""} 70000
-        set want {[{"id":"old","at":1792591082,"also":[]},{"id":"new","at":1,"also":[]}]}
-        waitUntil {[bValue $key] eq $want}
-        set ::ssi_pins ""
-        $a pubsub items -node $ns -command {apply {{r} { set ::ssi_pins ok }}} -onerror {apply {{m} { set ::ssi_pins gone }}}
-        waitUntil {$::ssi_pins ne ""}
-        list $pre [expr {[dict get [$a sync get -ns shared -key $key] value] eq $want}] [bValue $key] \
-            [dict get [$a sync raw shared $key] pre] $::ssi_pins [dict get [$a sync status] migrated]
-    } -result {1 1 {[{"id":"old","at":1792591082,"also":[]},{"id":"new","at":1,"also":[]}]} 0 gone 1}
+        # The 1.2 node is the test's to remove.
+        set ::ssi_del ""
+        $a pubsub delete -node $urn -command {apply {{args} { set ::ssi_del ok }}} -onerror {apply {{m} { set ::ssi_del $m }}}
+        waitUntil {$::ssi_del ne ""}
+        list $::ssi_r($new) $::ssi_r($urn) \
+            [dict get [$a sync get -ns shared -key draft/romeo@example.local] exists]
+    } -result {gone ok 0}
 
 }
 

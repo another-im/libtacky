@@ -12,9 +12,10 @@
 #
 # A secret chat is a chat of its own beside the contact's ordinary one: its
 # chat JID is a bare JID of its own at the gateway, <peer>+e2e-<chat_id>@D
-# (Telegram's int32 chat id; version 0's <peer>@D/e2e-<chat_id> is renamed
-# by storage.tcl MigrateMtprotoJids), its chat-list row `kind mtproto` with
-# `peer` the contact.
+# (Telegram's int32 chat id), its chat-list row `kind mtproto` with `peer`
+# the contact. Version 0's chats (<peer>@D/e2e-<chat_id>, 1.3 betas) are
+# not carried over: their state is deleted once (cleanup.tcl), a row of that
+# shape is never loaded, and they are started again.
 # One device owns it (Telegram's own rule): the device that sent the request
 # or whose accept won. It is this device's alone: the key, the counters and
 # the rows live in the account's store (the main tier), the rows never in a
@@ -366,32 +367,21 @@ tacky::type tacky_mtproto {
         }
     }
 
-    # The store's chats, every one under its version 1 key: a chat still
-    # under version 0's, <peer>@D/e2e-<C> (the open's rename failed, or an
-    # older build made it since), is renamed in place (the store's
-    # mtproto_rename_v0) and the rows read again. One that stays raises:
-    # loaded under the old key it would be no chat the gateway's iqs name
-    # (<peer>+e2e-<C>@D), Owned would answer them <not-owner/>, and the
-    # gateway ends a chat so answered on Telegram, for good; unloaded
-    # (LoadFailed) they are answered service-unavailable, retried.
+    # The store's chats. A row under version 0's key, <peer>@D/e2e-<C>, is
+    # not loaded (an older build may have made one since cleanup.tcl deleted
+    # them): it is no chat of this version, and the gateway's iqs for it,
+    # which name <peer>+e2e-<C>@D, are answered <not-owner/>, so the gateway
+    # ends it on Telegram.
     method ReadChats {} {
-        set rows [$store mtproto_chats $accountId]
-        if {![$self HasV0 $rows]} { return $rows }
-        jlog warn "mtproto: version 0 secret chats in the store: renamed now"
-        $store mtproto_rename_v0
-        set rows [$store mtproto_chats $accountId]
-        if {[$self HasV0 $rows]} {
-            return -code error -errorcode {MTPROTO STORE V0} \
-                "version 0 secret chats were left under their old keys"
+        set rows {}
+        foreach row [$store mtproto_chats $accountId] {
+            if {[lindex [ParseOld [dict get $row chat_jid]] 0] eq "e2e"} {
+                jlog inform "mtproto: a version 0 secret chat is not loaded"
+                continue
+            }
+            lappend rows $row
         }
         return $rows
-    }
-
-    method HasV0 {rows} {
-        foreach row $rows {
-            if {[$store mtproto_v0 [dict get $row chat_jid]]} { return 1 }
-        }
-        return 0
     }
 
     method Save {jid} {
@@ -444,8 +434,8 @@ tacky::type tacky_mtproto {
     # is refused rather than put in the clear before the answer.
     #
     # An address of an earlier version's shape is claimed as well, though no
-    # chat of this build is keyed by it (storage.tcl MigrateMtprotoJids
-    # renames them): version 0's <peer>@D/e2e-<n> of a transport's user and
+    # chat of this build is keyed by it (they are not carried over):
+    # version 0's <peer>@D/e2e-<n> of a transport's user and
     # the parked direct mode's <peer>/mtproto-<n>, each no room we know. One
     # still comes from a host's state, a notification shown before the
     # upgrade or a link, and a version 1 gateway would take a message to it
