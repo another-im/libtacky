@@ -25,9 +25,9 @@
 #         -> {status N body TEXT url U}
 #   tacky http download -id ID -url U ?-path FILE? ?-max_bytes N? ?-headers {...}?
 #       ?-timeout_ms MS? ?-acc JID? ?-auto 0|1? ?-from JID? ?-occupant_id ID?
-#       ?-sticker 0|1?
+#       ?-sticker 0|1? ?-keep_partial 0|1? ?-resume 0|1?
 #       -command CB ?-onerror ECB?
-#         -> {status N size N url U path FILE data BYTES}
+#         -> {status N size N url U path FILE data BYTES resumed N}
 #   tacky http cancel   -id ID
 #   http <Progress>     -id ID -loaded N -total N   (total 0 while unknown)
 #
@@ -38,7 +38,27 @@
 # download without `-path` (its bytes in the answer's `data`) cross the
 # wire as base64 and are bounded (DATA_BOUND); anything larger names a
 # file. A download answered with a status outside 2xx keeps nothing either:
-# the answer says the status, and `size` is 0. The rules:
+# the answer says the status, and `size` is 0.
+#
+# Resuming (since 1.3.0, for a host that offers a retry of a large file):
+# `-keep_partial 1` (with -path) leaves what arrived at -path when the
+# download ends in a stall, a timeout, a network error or a cancel, if the
+# answer named a validator (a strong ETag, else a Last-Modified): the url
+# is noted with the file, its size and that validator (Kept, KEPT_MAX of
+# them, the oldest forgotten; the files are the host's). `-resume 1` (with
+# -path) continues such a file of the same -url, moved to this -path when
+# it is elsewhere and still the size noted: `Range: bytes=N-` with
+# `If-Range` (tacky/http's offset). A 206 starting at N is appended and
+# progress counts from N with the whole length; a 200 (the server ignores
+# ranges, or If-Range saw the file changed) is the whole file from the
+# start; a 416 whose Content-Range says the length is N is the file
+# complete, any other 416, a 206 starting elsewhere and a file that is no
+# longer what was noted start again from 0 (once). With no file noted for
+# the url the download starts from 0. The answer's `resumed` is the bytes
+# kept from before, 0 for a download from the start. A sticker's hash, as
+# any check of the whole, is judged on the whole file. Every other failure
+# (too large, a refused redirect, a hash mismatch, a status outside 2xx)
+# leaves nothing, as without the option. The rules:
 #
 # - https, or http to this machine (127.0.0.0/8, ::1, localhost) only:
 #   nothing a host asks for goes out in the clear, and redirects never go
@@ -112,9 +132,16 @@ tacky::type tacky_http {
     typevariable RETRY_AFTER_MAX_S 60
     # The private names of requests the host gave no id.
     typevariable Anon 0
+    # The partial files noted for a resume, at most.
+    typevariable KEPT_MAX 32
 
-    # id -> {kind token command onerror dest scratch timer stall ?stalled?}
+    # id -> {kind token command onerror dest scratch timer stall ?stalled?
+    #        judge req keep url resume restarted}: resume {} or {N V}, the
+    #        bytes at dest and the validator this try continues from.
     variable Running -array {}
+    # url -> {path P size N validator V}: a partial file -keep_partial left
+    # (the header's "Resuming").
+    variable Kept -array {}
 
     constructor {args} {
         $self configurelist $args
@@ -191,7 +218,8 @@ tacky::type tacky_http {
 
     method download {args} {
         array set o [$self Options download {-url "" -path "" -max_bytes 0 -headers {}
-            -timeout_ms 0 -acc "" -auto 0 -from "" -occupant_id "" -sticker 0 -id ""} $args]
+            -timeout_ms 0 -acc "" -auto 0 -from "" -occupant_id "" -sticker 0 -id ""
+            -keep_partial 0 -resume 0} $args]
         if {$o(-id) eq ""} { error "http download: -id is required" }
         $self Check download o
         if {![string is integer -strict $o(-max_bytes)] || $o(-max_bytes) < 0} {
@@ -204,6 +232,10 @@ tacky::type tacky_http {
             error "http download: -sticker must be a boolean"
         }
         if {$o(-sticker) && !$o(-auto)} { error "http download: -sticker needs -auto" }
+        foreach k {-keep_partial -resume} {
+            if {![string is boolean -strict $o($k)]} { error "http download: $k must be a boolean" }
+            if {$o($k) && $o(-path) eq ""} { error "http download: $k needs -path" }
+        }
         set rule {}
         set max $o(-max_bytes)
         if {$o(-auto) && $o(-sticker)} {
@@ -235,9 +267,18 @@ tacky::type tacky_http {
         }
         set judge {}
         if {$o(-sticker)} { set judge [list $o(-acc) $o(-url) $o(-from)] }
+        # A file noted for this url is continued (-resume) or forgotten: a
+        # download from the start may write over it.
+        set resume {}
+        if {[string is true $o(-resume)]} {
+            set resume [$self Resumable $o(-url) $dest]
+        } else {
+            unset -nocomplain Kept($o(-url))
+        }
         if {[catch {
             $self Start download $o(-id) $dest $scratch $o(-command) $o(-onerror) \
-                [expr {$o(-timeout_ms) == 0}] -judge $judge \
+                [expr {$o(-timeout_ms) == 0}] -judge $judge -resume $resume \
+                -keep [string is true $o(-keep_partial)] \
                 -method GET -url $o(-url) -file $dest -headers $o(-headers) \
                 -timeout [$self Deadline $o(-timeout_ms)] -max-bytes $max \
                 -acc $o(-acc) {*}$rule
@@ -259,8 +300,7 @@ tacky::type tacky_http {
             # Waiting to be asked again (RetryLater): nothing is on the wire.
             unset Running($o(-id))
             catch {tacky::clock after cancel [dict get $r timer]}
-            $self Discard $r 1
-            $self Answer $r error cancelled
+            $self Fail $r cancelled {}
             return
         }
         $options(-owner) transfer cancel [dict get $r token]
@@ -341,22 +381,127 @@ tacky::type tacky_http {
         if {$id eq ""} { set id "#[incr Anon]" }
         # -judge {ACC URL FROM}: a sticker's body is checked against what
         # FROM's share advertised for URL before it is answered (Done).
+        # -resume {} or {N V}: the bytes at dest this try continues from and
+        # their validator; -keep 1: a failure leaves them (Resuming).
         set judge {}
-        if {[lindex $args 0] eq "-judge"} {
-            set judge [lindex $args 1]
+        set resume {}
+        set keep 0
+        while {[lindex $args 0] in {-judge -resume -keep}} {
+            switch -- [lindex $args 0] {
+                -judge  { set judge [lindex $args 1] }
+                -resume { set resume [lindex $args 1] }
+                -keep   { set keep [lindex $args 1] }
+            }
             set args [lrange $args 2 end]
         }
         set Running($id) [dict create kind $kind token "" command $cmd onerror $ecb \
-            dest $dest scratch $scratch timer "" stall $stall judge $judge req $args]
+            dest $dest scratch $scratch timer "" stall $stall judge $judge req $args \
+            keep $keep url [dict getdef $args -url ""] resume $resume restarted 0]
         if {[catch {
-            set tok [$options(-owner) transfer request {*}$args \
-                -progress [mymethod Progress $id] -command [mymethod Done $id]]
+            set tok [$self Ask $id]
         } err opts]} {
             unset Running($id)
             return -options $opts $err
         }
         dict set Running($id) token $tok
         if {$stall} { $self Watch $id }
+    }
+
+    # The request of $id's current try: its own, from the offset it resumes.
+    method Ask {id} {
+        set r $Running($id)
+        set extra {}
+        if {[llength [dict get $r resume]] == 2} {
+            lassign [dict get $r resume] offset validator
+            set extra [list -offset $offset -if-range $validator]
+        }
+        return [$options(-owner) transfer request {*}[dict get $r req] {*}$extra \
+            -progress [mymethod Progress $id] -command [mymethod Done $id]]
+    }
+
+    # The {N V} a download of $url to $dest continues from, {} for none:
+    # the file -keep_partial noted for $url, still the size it was left at,
+    # moved to $dest when it lies elsewhere. The note is used up: a failure
+    # of this try notes it again (KeepPartial).
+    method Resumable {url dest} {
+        if {![info exists Kept($url)]} { return {} }
+        set k $Kept($url)
+        unset Kept($url)
+        set path [dict get $k path]
+        if {![file isfile $path] || [file size $path] != [dict get $k size]} { return {} }
+        if {[file normalize $path] ne [file normalize $dest]} {
+            if {[catch {file rename -force -- $path $dest}]} { return {} }
+        }
+        return [list [dict get $k size] [dict get $k validator]]
+    }
+
+    # Notes $r's partial file for a resume when the failure $why leaves one
+    # worth continuing (Resuming): 1 when it did. $result is the
+    # transfer's: its `validator` and `offset` say an answer wrote the
+    # file; without them the file is as this try found it.
+    method KeepPartial {r why result} {
+        if {![dict get $r keep] || [dict get $r kind] ne "download"} { return 0 }
+        if {$why in {"too large" "hash mismatch"} || [string match "redirect refused: *" $why]} {
+            return 0
+        }
+        set old [dict get $r resume]
+        if {[dict exists $result validator]} {
+            set v [dict get $result validator]
+            # A 206 that named none continues the file the old one named.
+            if {$v eq "" && [dict get $result offset] > 0 && [llength $old] == 2} {
+                set v [lindex $old 1]
+            }
+        } elseif {[llength $old] == 2} {
+            set v [lindex $old 1]
+        } else {
+            return 0
+        }
+        set dest [dict get $r dest]
+        if {$v eq "" || [catch {file size $dest} size] || $size == 0} { return 0 }
+        set url [dict get $r url]
+        unset -nocomplain Kept($url)
+        if {[array size Kept] >= $KEPT_MAX} {
+            set oldest [lindex [lsort -integer -index 1 [lmap {u k} [array get Kept] {
+                list $u [dict get $k at]}]] 0 0]
+            unset Kept($oldest)
+        }
+        set Kept($url) [dict create path $dest size $size validator $v \
+            at [tacky::clock milliseconds]]
+        jlog inform "http download: $size bytes kept for a resume"
+        return 1
+    }
+
+    # $r failed with $why: its partial file kept (KeepPartial) or deleted
+    # with the scratch, and the host told.
+    method Fail {r why result} {
+        if {[$self KeepPartial $r $why $result]} {
+            $self Discard $r
+        } else {
+            $self Discard $r 1
+        }
+        $self Answer $r error $why
+    }
+
+    # $id's resume did not hold (a 416 of another length, a 206 elsewhere,
+    # a file no longer the noted one): asked again from the start, once.
+    # 1 when it was.
+    method Restart {id r} {
+        if {[dict get $r restarted] || [llength [dict get $r resume]] != 2} { return 0 }
+        jlog inform "http download $id: the resume did not hold, from the start again"
+        dict set r restarted 1
+        dict set r resume {}
+        dict set r token ""
+        dict unset r stalled
+        set Running($id) $r
+        if {[catch {set tok [$self Ask $id]} err]} {
+            unset Running($id)
+            $self Discard $r 1
+            $self Answer $r error $err
+            return 1
+        }
+        dict set Running($id) token $tok
+        if {[dict get $r stall]} { $self Watch $id }
+        return 1
     }
 
     # Download $id ($r, out of Running) answered $code (429 or 503): put
@@ -371,7 +516,10 @@ tacky::type tacky_http {
         if {[string is entier -strict $ra]} {
             set ms [expr {max(min($ra, $RETRY_AFTER_MAX_S), 1) * 1000}]
         }
-        catch {file delete -- [dict get $r dest]}
+        # A resume's file is as it was (an answer other than 200 or 206 to
+        # a Range goes to memory) and is continued; any other was written
+        # with the answer's page.
+        if {[llength [dict get $r resume]] != 2} { catch {file delete -- [dict get $r dest]} }
         dict set r retries $tries
         dict set r token ""
         dict unset r stalled
@@ -385,8 +533,7 @@ tacky::type tacky_http {
         if {![info exists Running($id)]} return
         dict set Running($id) timer ""
         if {[catch {
-            set tok [$options(-owner) transfer request {*}[dict get $Running($id) req] \
-                -progress [mymethod Progress $id] -command [mymethod Done $id]]
+            set tok [$self Ask $id]
         } err]} {
             set r $Running($id)
             unset Running($id)
@@ -425,8 +572,12 @@ tacky::type tacky_http {
         if {[dict get $result status] ne "ok"} {
             set why [dict get $result error]
             if {[dict exists $r stalled]} { set why stalled }
-            $self Discard $r 1
-            $self Answer $r error $why
+            if {[dict get $r kind] eq "download"
+                    && ([string match "bad Content-Range: *" $why] || [string match "cannot resume *" $why])
+                    && [$self Restart $id $r]} {
+                return
+            }
+            $self Fail $r $why $result
             return
         }
         set code [dict get $result code]
@@ -438,7 +589,23 @@ tacky::type tacky_http {
             return
         }
         if {$code in {429 503} && [$self RetryLater $id $r $code $result]} return
-        set out [dict create status $code size 0 url $url path "" data ""]
+        set out [dict create status $code size 0 url $url path "" data "" resumed 0]
+        set resume [dict get $r resume]
+        if {$code == 416 && [llength $resume] == 2} {
+            # Asked from the end of what is here: complete when the length
+            # the server names is that, else from the start again.
+            set have [lindex $resume 0]
+            if {[dict getdef $result length ""] eq $have
+                    && ![catch {file size [dict get $r dest]} size] && $size == $have} {
+                set code 200
+                set out [dict create status 200 size 0 url $url path "" data "" resumed $have]
+            } elseif {[$self Restart $id $r]} {
+                return
+            }
+        }
+        if {$code == 206 && [llength $resume] == 2} {
+            dict set out resumed [dict getdef $result offset 0]
+        }
         if {$code < 200 || $code >= 300} {
             # An error page is not the file that was asked for.
             $self Discard $r 1
@@ -466,6 +633,7 @@ tacky::type tacky_http {
             return
         }
         $self Discard $r
+        unset -nocomplain Kept([dict get $r url])
         $self Answer $r ok $out
     }
 

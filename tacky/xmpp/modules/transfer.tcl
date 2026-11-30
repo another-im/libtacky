@@ -41,7 +41,7 @@
 #   $transfer request -method GET|PUT|POST -url U ?-file PATH? ?-body TEXT? \
 #       ?-type MIME? ?-headers {name value ...}? ?-timeout MS? ?-max-bytes N? \
 #       ?-progress CMD? ?-redirect-allowed CMD? ?-acc JID? ?-public 0|1? \
-#       ?-sealed 0|1? -command CMD
+#       ?-sealed 0|1? ?-offset N? ?-if-range V? -command CMD
 #                                                             -> a token
 #   $transfer cancel $token       stops it; -command runs with error/cancelled
 #   $transfer forget $token       stops it silently (a module's destructor)
@@ -60,6 +60,20 @@
 # the file may be partial and the caller deletes it. -max-bytes stops a
 # response whose Content-Length or received count passes it, with "too
 # large"; 0 is no limit.
+#
+# -offset N (a GET with -file) resumes a download whose first N bytes are
+# at -file already: the builtin client asks `Range: bytes=N-` with -if-range
+# as If-Range (tacky/http's spec `offset`, `if_range`): a 206 appends from
+# N, a 200 rewrites the file from its start, any other answer leaves the
+# file as it was. The other backends cannot ask for a range: there the
+# offset is dropped and the file written from its start, as a 200 would.
+# The error result (a cancel's and a timeout's too) of a GET with -file
+# whose 200 or 206 began writing the file carries `validator` (the If-Range
+# of a later resume: a strong ETag or a Last-Modified, "" for neither) and
+# `offset` (where its bytes begin: N for a 206, 0 for a 200): the file then
+# holds a resumable start of the body. A 206's result carries them too, and
+# `length`, the whole body's length when an answer said it, as a 416's
+# does (its Content-Range). Only the builtin backend reports these.
 #
 # -public 1 makes the transfer one to the public internet only (tacky/http's
 # `public`: https, no proxy, no address of this device or a private,
@@ -175,7 +189,7 @@ tacky::type tacky_transfer {
     method request {args} {
         array set o [list -method "" -url "" -file "" -body "" -type "" -headers {} \
             -timeout $DEFAULT_TIMEOUT_MS -max-bytes 0 -progress "" -command "" \
-            -redirect-allowed "" -acc "" -public 0 -sealed 0]
+            -redirect-allowed "" -acc "" -public 0 -sealed 0 -offset 0 -if-range ""]
         foreach {k v} $args {
             if {![info exists o($k)]} { error "transfer request: unknown option $k" }
             set o($k) $v
@@ -205,6 +219,12 @@ tacky::type tacky_transfer {
         }
         if {![string is boolean -strict $o(-sealed)]} {
             error "transfer request: -sealed must be a boolean"
+        }
+        if {![string is wideinteger -strict $o(-offset)] || $o(-offset) < 0} {
+            error "transfer request: -offset must be a non-negative integer"
+        }
+        if {$o(-offset) > 0 && ($o(-method) ne "GET" || $o(-file) eq "")} {
+            error "transfer request: -offset needs a GET with -file"
         }
         if {$options(-backend) eq "none"
                 || ($options(-backend) eq "memory" && $o(-file) ne ""
@@ -245,6 +265,10 @@ tacky::type tacky_transfer {
         }
         switch -- $options(-backend) {
             builtin {
+                if {$o(-offset) > 0} {
+                    dict set spec offset $o(-offset)
+                    dict set spec if_range $o(-if-range)
+                }
                 dict set spec tls_overrides [$self TlsOverrides $o(-acc)]
                 dict set spec proxy $route
                 dict set spec public [string is true $o(-public)]
@@ -270,8 +294,9 @@ tacky::type tacky_transfer {
 
     method cancel {tok} {
         if {![info exists Transfers($tok)]} return
-        $self Withdraw $tok
-        $self Finish $tok [dict create status error code 0 message cancelled error cancelled]
+        set info [$self Withdraw $tok]
+        $self Finish $tok [dict merge [dict create status error code 0 message cancelled \
+            error cancelled] $info]
     }
 
     method forget {tok} {
@@ -281,18 +306,25 @@ tacky::type tacky_transfer {
         unset Transfers($tok)
     }
 
+    # Stops the transfer where it runs; the builtin client answers what the
+    # file holds (its cancel's `validator`, `offset`, `length`), {} else.
     method Withdraw {tok} {
+        set info {}
         switch -- $options(-backend) {
-            builtin { if {$Http ne ""} { catch {tacky::http::cancel $Http $tok} } }
+            builtin {
+                if {$Http ne "" && [catch {tacky::http::cancel $Http $tok} info]} { set info {} }
+            }
             host - memory { catch {$options(-owner) emit file <TransferCancel> -id $tok} }
         }
+        return [dict filter $info key validator offset length]
     }
 
     method OnTimeout {tok} {
         if {![info exists Transfers($tok)]} return
         dict set Transfers($tok) timer ""
-        $self Withdraw $tok
-        $self Finish $tok [dict create status error code 0 message timeout error timeout]
+        set info [$self Withdraw $tok]
+        $self Finish $tok [dict merge [dict create status error code 0 message timeout \
+            error timeout] $info]
     }
 
     # --- the answers, from the host's notifies or the builtin client -------
@@ -315,6 +347,9 @@ tacky::type tacky_transfer {
     # -retry_after is a 429 or 503's Retry-After in seconds (the builtin
     # client's, or the host's), and rides as `retry_after` (file.tcl
     # OnDownloaded waits it).
+    # -validator, -offset and -length are the builtin client's word on the
+    # file (the request's header: what a resume needs), carried on the
+    # result whichever way it ended.
     method done {args} {
         array set o {-id "" -status 0 -error "" -body "" -url "" -retry_after ""}
         array set o $args
@@ -327,6 +362,13 @@ tacky::type tacky_transfer {
             if {[string is entier -strict $o(-retry_after)]} { dict set result retry_after $o(-retry_after) }
         } else {
             set result [dict create status error code 0 message $o(-error) error $o(-error)]
+        }
+        # Only where a caller needs them: an error (the file may be
+        # resumed), a 206 (where it continued), a 416 (the length).
+        if {$o(-error) ne "" || $o(-status) in {206 416}} {
+            foreach k {validator offset length} {
+                if {[info exists o(-$k)]} { dict set result $k $o(-$k) }
+            }
         }
         $self Finish $tok $result
         return
@@ -342,9 +384,14 @@ tacky::type tacky_transfer {
                     if {[dict exists $ev certificate]} {
                         $self CertificateRefused [dict get $ev id] [dict get $ev certificate]
                     }
+                    set resume {}
+                    foreach k {validator offset length} {
+                        if {[dict exists $ev $k]} { lappend resume -$k [dict get $ev $k] }
+                    }
                     $self done -id [dict get $ev id] -status [dict get $ev status] \
                         -error [dict get $ev error] -body [dict get $ev body] \
-                        -url [dict getdef $ev url ""] -retry_after [dict getdef $ev retry_after ""]
+                        -url [dict getdef $ev url ""] -retry_after [dict getdef $ev retry_after ""] \
+                        {*}$resume
                 }
             }
         }

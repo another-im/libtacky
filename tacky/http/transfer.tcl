@@ -63,6 +63,15 @@
 #   collected        a memory sink's bytes
 #   last_progress    when progress was last emitted (ms), or ""
 #   certificate      a refused certificate's report, or ""
+#   offset if_range  the spec's resume: the bytes already at `path` and
+#                    the If-Range validator (spec.tcl)
+#   base             where the body is being written in the file: `offset`
+#                    for a 206, 0 otherwise; progress and the bound count
+#                    from it
+#   kept             1 once a 200 or 206 to a file sink began writing it
+#   validator        that answer's strong ETag, else its Last-Modified, ""
+#   length           the whole body's length when known (a 206's or 416's
+#                    Content-Range, a 200's Content-Length), else ""
 
 namespace eval ::tacky::http {
     # Transfers by name: their state dicts. transferSeq names them.
@@ -139,7 +148,9 @@ proc ::tacky::http::NewTransfer {handle spec} {
         proxy [dict get $spec proxy] public [string is true [dict get $spec public]] timeout_ms [dict get $spec timeout_ms] timer "" begin "" \
         origin "" cur "" redirects 0 dial "" sock "" src "" out "" phase begin \
         bytes "" size 0 sent 0 buf "" interim 0 status 0 rheaders {} decoder {} \
-        bound 0 total 0 received 0 collected "" last_progress "" certificate ""]
+        bound 0 total 0 received 0 collected "" last_progress "" certificate "" \
+        offset [dict get $spec offset] if_range [dict get $spec if_range] \
+        base 0 kept 0 validator "" length ""]
     set ms [dict get $spec timeout_ms]
     if {$ms > 0} {
         # `after` takes an int: a deadline past 24 days is none in practice.
@@ -172,6 +183,14 @@ proc ::tacky::http::Begin {t} {
     Put $t begin ""
     CheckCaFile [Get $t ca_file]
     CheckHeaders [Get $t headers] [Get $t type]
+    if {[Get $t offset] > 0} {
+        foreach {name value} [Get $t headers] {
+            if {[string tolower $name] in {range if-range}} {
+                Abort "header $name is the client's own on a resume"
+            }
+        }
+        if {[regexp {[\x00-\x1f\x7f]} [Get $t if_range]]} { Abort "control byte in if_range" }
+    }
     set origin [ParseUrl [Get $t url]]
     if {![Allowed $origin]} { Abort "plain http only to this machine: [Get $t url]" }
     Put $t origin $origin
@@ -223,10 +242,29 @@ proc ::tacky::http::Finish {t status error body url} {
         if {$ra ne ""} { dict set done retry_after $ra }
     }
     if {$error ne "" && [Get $t certificate] ne ""} { dict set done certificate [Get $t certificate] }
+    set done [dict merge $done [ResumeInfo $t]]
     Discard $t
     # The id is free before its done is heard.
     if {[info exists Hactive($handle)]} { dict unset Hactive($handle) $id }
     Emit $handle $done
+}
+
+# What a resume needs to know of T's file, for its done (any done) and its
+# cancel: once a 200 or 206 began writing the file, `validator` (its
+# strong ETag, else its Last-Modified, "" for neither) and `offset` (where
+# this answer's bytes begin in the file: the spec's offset for a 206, 0
+# for a 200); without them the file is as the caller left it (nothing
+# written, or, without an offset, possibly an error page's bytes).
+# `length`, the whole body's length, when an answer said it (a 416's
+# Content-Range too).
+proc ::tacky::http::ResumeInfo {t} {
+    set out {}
+    if {[Get $t kept]} {
+        dict set out validator [Get $t validator]
+        dict set out offset [Get $t base]
+    }
+    if {[Get $t length] ne ""} { dict set out length [Get $t length] }
+    return $out
 }
 
 # Close whatever T holds and forget it, with no event.

@@ -119,3 +119,21 @@ test http-response-close-any-split {a body to the close is everything until the 
 test http-response-split-crlf {heads split at CRLF only; a bare LF stays in its line} -body {
     list [::tacky::http::SplitCrlf "a\r\nb\nc\r\n"] [::tacky::http::SplitCrlf ""] [::tacky::http::SplitCrlf "x"]
 } -result [list [list a "b\nc" ""] [list ""] [list x]]
+
+test http-response-content-range {a 206's Content-Range as {first last whole} (whole "" for *), a 416's as {"" "" whole}; anything else, a last before the first or past the whole, none} -body {
+    lmap v {"bytes 100-199/200" "bytes  0-0/1" "bytes 70000-199999/*" "bytes */70000"
+            "bytes 5-4/10" "bytes 0-10/10" "items 0-1/2" "bytes 1-2" "" "bytes */*"
+            "bytes 1234567890123456789-1234567890123456790/*"} {
+        ::tacky::http::ContentRange $v
+    }
+} -result {{100 199 200} {0 0 1} {70000 199999 {}} {{} {} 70000} {{} {} {}} {{} {} {}} {{} {} {}} {{} {} {}} {{} {} {}} {{} {} {}} {{} {} {}}}
+
+test http-response-validator {If-Range's validator: a strong ETag first, else Last-Modified, else none; a weak ETag is never one} -body {
+    lmap h {
+        {etag {"v1"} last-modified {Sun, 29 Nov 2026 10:00:00 GMT}}
+        {etag {W/"weak"} last-modified {Sun, 29 Nov 2026 10:00:00 GMT}}
+        {etag {W/"weak"}}
+        {last-modified {Sun, 29 Nov 2026 10:00:00 GMT}}
+        {}
+    } { ::tacky::http::Validator $h }
+} -result {{"v1"} {Sun, 29 Nov 2026 10:00:00 GMT} {} {Sun, 29 Nov 2026 10:00:00 GMT} {}}

@@ -10,9 +10,10 @@
 # The bounds: a head past HEAD_BOUND is "response head too large"; a body
 # past the transfer's bound is "too large", judged on Content-Length
 # before any of it is read and on the count as it arrives; the bound is
-# max_bytes for a file sink and at most MEMORY_BOUND for memory. A file
-# sink that ends in an error holds whatever had arrived: the caller removes
-# it.
+# max_bytes for a file sink and at most MEMORY_BOUND for memory, a
+# resume's counted over the whole file. A file sink that ends in an error
+# holds whatever had arrived: the caller removes it, or resumes it (the
+# done's validator and offset, transfer.tcl ResumeInfo; spec.tcl offset).
 
 # The answer is next: wait for its bytes.
 proc ::tacky::http::StartRead {t} {
@@ -82,6 +83,9 @@ proc ::tacky::http::BodyStart {t eof} {
         set framing [Framing [Get $t rheaders]]
     }
     set total [expr {[lindex $framing 0] eq "length" ? [lindex $framing 1] : 0}]
+    if {[Get $t sink] eq "file"} {
+        set total [FileAnswer $t $status $total]
+    }
     set max [Get $t max_bytes]
     if {[Get $t sink] eq "memory"} {
         set bound [expr {$max == 0 ? $MEMORY_BOUND : min($max, $MEMORY_BOUND)}]
@@ -107,9 +111,92 @@ proc ::tacky::http::BodyStart {t eof} {
     }
 }
 
-# The file sink, created or truncated.
+# A file sink's answer judged, for a resume (spec.tcl offset) and for the
+# done's resume fields (transfer.tcl ResumeInfo): STATUS and its headers ->
+# the whole body's length, 0 while unknown, as progress counts it (TOTAL,
+# the framing's, is this answer's). A 200 is the whole body from the start;
+# a 206 to a resume continues the file at the offset its Content-Range
+# must start at; with an offset anything else (a 416, an error page) goes
+# to memory, the file left as it was.
+proc ::tacky::http::FileAnswer {t status total} {
+    set offset [Get $t offset]
+    set headers [Get $t rheaders]
+    if {$offset > 0 && $status == 206} {
+        lassign [ContentRange [Header $headers content-range]] first last whole
+        if {$first eq "" || $first != $offset} {
+            Abort "bad Content-Range: \"[Header $headers content-range]\" for bytes=$offset-"
+        }
+        Put $t base $offset
+        if {$whole eq ""} {
+            set whole [expr {[lindex [Framing $headers] 0] eq "length" ? $offset + $total : ""}]
+        }
+        Put $t length $whole
+    } elseif {$status == 200 || ($offset == 0 && $status == 206)} {
+        Put $t length [expr {[lindex [Framing $headers] 0] eq "length" ? $total : ""}]
+    } elseif {$offset > 0} {
+        if {$status == 416} {
+            lassign [ContentRange [Header $headers content-range]] - - whole
+            Put $t length $whole
+        }
+        Put $t sink memory
+        return $total
+    } else {
+        return $total
+    }
+    Put $t kept 1
+    Put $t validator [Validator $headers]
+    return [expr {[Get $t length] eq "" ? 0 : [Get $t length]}]
+}
+
+# What a resume sends as If-Range (RFC 9110 §13.1.5): the answer's ETag
+# when it is a strong one, else its Last-Modified, else "".
+proc ::tacky::http::Validator {headers} {
+    set etag [Header $headers etag]
+    if {$etag ne "" && ![string match W/* $etag] && ![regexp {[\x00-\x1f\x7f]} $etag]} {
+        return $etag
+    }
+    set date [Header $headers last-modified]
+    if {$date ne "" && ![regexp {[\x00-\x1f\x7f]} $date]} { return $date }
+    return ""
+}
+
+# A Content-Range VALUE (RFC 9110 §14.4) -> {FIRST LAST WHOLE}: a 206's
+# `bytes FIRST-LAST/WHOLE` (WHOLE "" for `*`), a 416's `bytes */WHOLE`
+# ({"" "" WHOLE}); {"" "" ""} for anything else.
+proc ::tacky::http::ContentRange {value} {
+    set value [string trim $value]
+    if {[regexp {^bytes\s+([0-9]{1,18})-([0-9]{1,18})/([0-9]{1,18}|\*)$} $value -> a b w]} {
+        set a [scan $a %lld]
+        set b [scan $b %lld]
+        set w [expr {$w eq "*" ? "" : [scan $w %lld]}]
+        if {$b < $a || ($w ne "" && $b >= $w)} { return [list "" "" ""] }
+        return [list $a $b $w]
+    }
+    if {[regexp {^bytes\s+\*/([0-9]{1,18})$} $value -> w]} {
+        return [list "" "" [scan $w %lld]]
+    }
+    return [list "" "" ""]
+}
+
+# The file sink: created or truncated, or for a 206 to a resume opened at
+# its offset, the bytes past it cut (the file must hold the offset).
 proc ::tacky::http::OpenSink {t} {
     set path [Get $t path]
+    set base [Get $t base]
+    if {$base > 0} {
+        if {[catch {::open $path {WRONLY BINARY}} f]} {
+            Abort "cannot write $path: [PosixReason $f]"
+        }
+        Put $t out $f
+        if {[catch {
+            if {[file size $path] < $base} { error "it holds fewer than $base bytes" }
+            chan truncate $f $base
+            chan seek $f $base
+        } err]} {
+            Abort "cannot resume $path: $err"
+        }
+        return
+    }
     if {[catch {::open $path {WRONLY CREAT TRUNC BINARY}} f]} {
         Abort "cannot write $path: [PosixReason $f]"
     }
@@ -147,7 +234,7 @@ proc ::tacky::http::Sink {t bytes} {
 proc ::tacky::http::Received {t n} {
     set received [Bump $t received $n]
     set bound [Get $t bound]
-    if {$bound > 0 && $received > $bound} { Abort "too large" }
+    if {$bound > 0 && [Get $t base] + $received > $bound} { Abort "too large" }
 }
 
 # The next piece of a file sink's body, socket to file by fcopy: at most a
@@ -161,7 +248,7 @@ proc ::tacky::http::CopyBody {t} {
         set want [expr {min($want, [dict get $decoder left])}]
     }
     set bound [Get $t bound]
-    if {$bound > 0} { set want [expr {min($want, $bound - [Get $t received] + 1)}] }
+    if {$bound > 0} { set want [expr {min($want, $bound - [Get $t base] - [Get $t received] + 1)}] }
     fcopy [Get $t sock] [Get $t out] -size $want \
         -command [list [namespace current]::Step $t BodyCopied]
 }
@@ -185,11 +272,12 @@ proc ::tacky::http::BodyCopied {t copied {error ""}} {
     CopyBody $t
 }
 
-# A download's progress is its body's; a PUT's or POST's answer is a few
-# bytes nobody counts, and `0 of 0` after the upload's `n of n` would read
-# as the transfer starting over.
+# A download's progress is its body's, counted from where it is written
+# in the file (a resume's offset; TOTAL the whole length); a PUT's or
+# POST's answer is a few bytes nobody counts, and `0 of 0` after the
+# upload's `n of n` would read as the transfer starting over.
 proc ::tacky::http::BodyProgress {t received total} {
-    if {[Get $t method] eq "GET"} { Progress $t $received $total }
+    if {[Get $t method] eq "GET"} { Progress $t [expr {[Get $t base] + $received}] $total }
 }
 
 # The body is whole: the file closed, the last progress, the done.
@@ -201,7 +289,13 @@ proc ::tacky::http::Complete {t} {
     }
     set received [Get $t received]
     set total [Get $t total]
-    BodyProgress $t $received [expr {$total == 0 ? $received : $total}]
+    # A resumed body read to the close must reach the length its
+    # Content-Range named: a connection cut early is no whole file.
+    set length [Get $t length]
+    if {[Get $t base] > 0 && $length ne "" && [Get $t base] + $received != $length} {
+        Abort "truncated body"
+    }
+    BodyProgress $t $received [expr {$total == 0 ? [Get $t base] + $received : $total}]
     set body ""
     if {[Get $t sink] eq "memory"} {
         set body [encoding convertfrom -profile replace utf-8 [Get $t collected]]

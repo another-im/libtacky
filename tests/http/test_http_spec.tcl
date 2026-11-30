@@ -19,7 +19,7 @@ test http-spec-defaults {a minimal spec gets every key's default, no body and a 
     set s [spec]
     list [lsort [dict keys $s]] [dict get $s timeout_ms] [dict get $s headers] \
         [dict get $s body_kind] [dict get $s sink]
-} -result {{body body_kind ca_file headers id max_bytes method path proxy public redirect_allowed sink timeout_ms tls_overrides type url} 0 {} none memory}
+} -result {{body body_kind ca_file headers id if_range max_bytes method offset path proxy public redirect_allowed sink timeout_ms tls_overrides type url} 0 {} none memory}
 
 test http-spec-body-and-sink {the body a method sends and where its answer goes} -body {
     lmap {method path body} {
@@ -46,6 +46,10 @@ test http-spec-refusals {what start refuses, with its errorcode and words} -body
         {spec max_bytes -1}
         {spec timeout_ms -5}
         {spec headers {a}}
+        {spec offset -1}
+        {spec offset 10}
+        {spec offset 10 method PUT path /f}
+        {spec offset 10 path /f}
         {spec max_bytes 9223372036854775807 colour blue}
     } { code_of $script }] \n
 } -result {{TCL VALUE} {missing value to go with key}
@@ -62,6 +66,10 @@ tacky::http ARG {spec: a PUT needs a path or a body}
 tacky::http ARG {spec: max_bytes must not be negative, got -1}
 tacky::http ARG {spec: timeout_ms must not be negative, got -5}
 {TCL VALUE} {missing value to go with key}
+tacky::http ARG {spec: offset must not be negative, got -1}
+tacky::http ARG {spec: an offset needs a GET with a path}
+tacky::http ARG {spec: an offset needs a GET with a path}
+OK
 OK}
 
 test http-spec-the-api-raises-with-the-package-errorcode {open, start and close raise {TACKY tacky::http CODE NAME}} -body {

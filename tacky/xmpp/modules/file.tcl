@@ -67,6 +67,15 @@ catch {package require tacky::crypto}
 # they take an aesgcm:// file. Nothing decrypted is written on the way, and
 # a failure leaves nothing (the .part is the ciphertext, deleted).
 #
+# A remote download that stops short -- a stall (the watch), a cancel, a
+# network error -- after an answer that named a validator (a strong ETag or
+# a Last-Modified) keeps its .part (Partials, at most PARTIALS_MAX, all
+# deleted with the module), and the next download of the url continues it
+# with Range and If-Range (transfer.tcl -offset): the bytes, a ciphertext's
+# as any, are resumed as bytes, and judged, decrypted and checked only once
+# whole, exactly as a download in one go (OnDownloaded). A failure of that
+# check, the size cap or a refused redirect leaves nothing, as before.
+#
 # XEP-0454 (OMEMO media): `upload -encrypt 1` AES-256-GCMs the file, PUTs the
 # ciphertext, and returns an aesgcm:// URL carrying the key/iv in its fragment;
 # `download` recognises that scheme and fetches the https:// form.
@@ -185,6 +194,7 @@ tacky::type tacky_file {
     # the backstop behind it.
     typevariable TIMEOUT_MS 60000
     typevariable BACKSTOP_MS [expr {6 * 3600 * 1000}]
+    typevariable PARTIALS_MAX 16
     typevariable AUTOFETCH_DEFAULT contacts
     typevariable AUTOFETCH_MAX_DEFAULT 5242880
     # The trusted senders (SenderTrusted): their node, the most entries, an
@@ -216,6 +226,11 @@ tacky::type tacky_file {
     variable DownloadByUrl    ;# array: url -> id (active downloads, for coalescing)
     variable Counter 0
     variable Serial 0         ;# every transfer's own number (Current)
+    # The .part files of downloads that stopped short (a stall, a network
+    # error, a cancel) and may be resumed: .part path -> {size N validator V
+    # fetchurl U at MS} (KeepPartial, StartFetch). At most PARTIALS_MAX, the
+    # oldest deleted; all of them deleted with the module.
+    variable Partials -array {}
     variable ReadCache        ;# array: hash -> plaintext bytes (`read`, MEDIA.md §2)
     variable ReadOrder {}     ;# hashes, least recently read first
     variable ReadBytes 0
@@ -288,6 +303,7 @@ tacky::type tacky_file {
         if {$ScratchDir ne ""} {
             catch {file delete -force -- $ScratchDir}
         }
+        foreach part [array names Partials] { catch {file delete -- $part} }
         # The decrypted buffers go with the module: a `storage lock` destroys
         # the clients, so nothing decrypted outlives the key that opened it.
         $self ReadCacheClear
@@ -529,7 +545,8 @@ tacky::type tacky_file {
         dict set Transfers($id) error [expr {$state eq "failed" ? $reason : ""}]
         set t $Transfers($id)
         catch {tacky::clock after cancel [dict get $t timer]}
-        if {[dict get $t tmpfile] ne ""} {
+        if {[dict get $t tmpfile] ne ""
+                && !($state ne "done" && [$self KeepPartial $t])} {
             catch {file delete -- [dict get $t tmpfile]}
         }
         if {$reason ne "" && $state in {failed idle}} {
@@ -570,6 +587,30 @@ tacky::type tacky_file {
                 jlog error "file transfer $id: a completion callback failed: $cerr"
             }
         }
+    }
+
+    # Whether the .part of the download $t ended short is kept for a resume
+    # (Partials): OnDownloaded marked it (`keeppart`, the validator its
+    # answer named), and it holds bytes. A kept one is noted, the oldest
+    # past PARTIALS_MAX deleted.
+    method KeepPartial {t} {
+        set v [dict getdef $t keeppart ""]
+        set part [dict get $t tmpfile]
+        if {$v eq "" || [dict get $t direction] ne "download"
+                || [catch {file size $part} size] || $size == 0} {
+            return 0
+        }
+        unset -nocomplain Partials($part)
+        if {[array size Partials] >= $PARTIALS_MAX} {
+            set oldest [lindex [lsort -integer -index 1 [lmap {p k} [array get Partials] {
+                list $p [dict get $k at]}]] 0 0]
+            catch {file delete -- $oldest}
+            unset Partials($oldest)
+        }
+        set Partials($part) [dict create size $size validator $v \
+            fetchurl [dict getdef $t fetchurl ""] at [tacky::clock milliseconds]]
+        jlog inform "download of [log_url [dict get $t url]] stopped at $size bytes, kept for a resume"
+        return 1
     }
 
     method cancel {args} {
@@ -1411,6 +1452,19 @@ tacky::type tacky_file {
             set rule [list -redirect-allowed [mymethod AutofetchHop]]
             if {![$self OwnHost [dict get $t fetchurl]]} { lappend rule -public 1 }
         }
+        # The .part an earlier try of the same fetch left (KeepPartial) is
+        # continued from its end: its ciphertext or bytes resumed as bytes,
+        # and judged, decrypted and checked whole in OnDownloaded as any.
+        dict set Transfers($id) resume {}
+        if {[info exists Partials($full.part)]} {
+            set k $Partials($full.part)
+            unset Partials($full.part)
+            if {[dict get $k fetchurl] eq [dict get $t fetchurl]
+                    && ![catch {file size $full.part} size] && $size == [dict get $k size]} {
+                dict set Transfers($id) resume [list $size [dict get $k validator]]
+                lappend rule -offset $size -if-range [dict get $k validator]
+            }
+        }
         if {[catch {
             $self Watch $id
             set tok [$self Transfer request -method GET -url [dict get $t fetchurl] \
@@ -1444,7 +1498,16 @@ tacky::type tacky_file {
             set ms [expr {max(min($ra, $RETRY_AFTER_MAX_S), 1) * 1000}]
         }
         jlog inform "download of [log_url [dict get $Transfers($id) url]]: HTTP [dict get $result code], again in $ms ms ($tries of $RETRY_TRIES)"
-        catch {file delete -- $full.part}
+        # A resume's .part is as it was (an answer other than 200 or 206 to
+        # a Range is not written to it) and is continued by the next ask.
+        set resume [dict getdef $Transfers($id) resume {}]
+        if {[llength $resume] == 2} {
+            set Partials($full.part) [dict create size [lindex $resume 0] \
+                validator [lindex $resume 1] fetchurl [dict get $Transfers($id) fetchurl] \
+                at [tacky::clock milliseconds]]
+        } else {
+            catch {file delete -- $full.part}
+        }
         dict set Transfers($id) httptoken ""
         catch {tacky::clock after cancel [dict get $Transfers($id) timer]}
         dict set Transfers($id) timer [tacky::clock after $ms [mymethod Refetch $id [dict get $Transfers($id) serial] $full]]
@@ -1457,6 +1520,32 @@ tacky::type tacky_file {
         dict set Transfers($id) loaded 0
         dict set Transfers($id) lastfrac -1
         $self StartFetch $id $full
+    }
+
+    # A download that ended short ($result an error, $why its words): its
+    # .part marked to be kept for a resume (Terminal, KeepPartial) when the
+    # end was a stall, a cancel, a timeout or the network, and an answer
+    # named a validator for what it wrote (transfer.tcl's `validator`), or
+    # the .part this try resumed is as it was. Not for an end of the gates'
+    # (the size cap, a refused redirect) nor for one a check of the whole
+    # made.
+    method MarkPartial {id result why} {
+        set t $Transfers($id)
+        set reason [dict get $t abortreason]
+        if {$reason ni {"" cancelled timeout}} return
+        if {$why eq "too large" || [string match "redirect refused: *" $why]} return
+        set old [dict getdef $t resume {}]
+        if {[dict exists $result validator]} {
+            set v [dict get $result validator]
+            if {$v eq "" && [dict getdef $result offset 0] > 0 && [llength $old] == 2} {
+                set v [lindex $old 1]
+            }
+        } elseif {[llength $old] == 2} {
+            set v [lindex $old 1]
+        } else {
+            return
+        }
+        if {$v ne ""} { dict set Transfers($id) keeppart $v }
     }
 
     # The gateway's answer for an MTProto secret chat's file: the https url
@@ -1553,9 +1642,29 @@ tacky::type tacky_file {
             return
         }
         if {$st eq "ok" && $nc in {429 503} && [$self RetryLater $id $full $result]} return
+        set resume [dict getdef $Transfers($id) resume {}]
+        if {[llength $resume] == 2 && (($st eq "ok" && $nc == 416)
+                || ($st ne "ok" && [regexp {^(bad Content-Range: |cannot resume )} \
+                    [dict getdef $result error ""]]))} {
+            # Asked from the end of the .part: a 416 naming that length is
+            # the file whole already; any other, a 206 starting elsewhere or
+            # a .part that is no longer the one left start again, once.
+            if {$st eq "ok" && [dict getdef $result length ""] eq [lindex $resume 0]} {
+                set nc 200
+            } elseif {![dict getdef $Transfers($id) restarted 0]} {
+                jlog inform "download of [log_url [dict get $Transfers($id) url]]: the resume did not hold, from the start again"
+                dict set Transfers($id) restarted 1
+                dict set Transfers($id) httptoken ""
+                dict set Transfers($id) loaded 0
+                dict set Transfers($id) lastfrac -1
+                $self StartFetch $id $full
+                return
+            }
+        }
         if {$st ne "ok" || $nc < 200 || $nc >= 300} {
             set why [expr {[dict exists $result error]
                 ? [dict get $result error] : "http status=$st code=$nc"}]
+            if {$st ne "ok"} { $self MarkPartial $id $result $why }
             $self Terminal $id failed "download: $why"
             return
         }

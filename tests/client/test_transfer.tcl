@@ -623,6 +623,24 @@ test transfer-request-refuses-a-bad-max-bytes {-max-bytes that is not a non-nega
              [catch {transfer request -method GET -url http://127.0.0.1:1/x -max-bytes -1 -command $cb} m2] $m2
     } -result {1 {transfer request: -max-bytes must be a non-negative integer} 1 {transfer request: -max-bytes must be a non-negative integer}}
 
+test transfer-request-refuses-a-bad-offset {-offset is a non-negative integer, for a GET with -file only} \
+    {*}$builtin -body {
+        set cb {apply {{tok r} {}}}
+        list [catch {transfer request -method GET -url http://127.0.0.1:1/x -file /tmp/x -offset -1 -command $cb} m1] $m1 \
+             [catch {transfer request -method GET -url http://127.0.0.1:1/x -offset 10 -command $cb} m2] $m2 \
+             [catch {transfer request -method PUT -url http://127.0.0.1:1/x -file /tmp/x -offset 10 -command $cb} m3] $m3
+    } -result {1 {transfer request: -offset must be a non-negative integer} 1 {transfer request: -offset needs a GET with -file} 1 {transfer request: -offset needs a GET with -file}}
+
+set hostEnv [tacky_env -capture-emit 1 -backend-args {-transfer host}]
+test transfer-host-backend-drops-an-offset {the host backend cannot ask for a range: a resume's GET goes to the host whole, with no offset in its event} \
+    {*}$hostEnv -body {
+        set tok [transfer request -method GET -url https://h/x -file /tmp/x -offset 10 -if-range {"v1"} \
+            -command {apply {{tok r} {}}}]
+        set ev [last_event Transfer]
+        transfer forget $tok
+        list [dict get $ev -path] [dict exists $ev -offset] [dict exists $ev -if_range]
+    } -result {/tmp/x 0 0}
+
 # --- `http request`: the verb a host makes its small exchanges with -----------
 
 # Called on the backend itself, as `transfer` above is: the tacky front end

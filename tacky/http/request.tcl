@@ -12,6 +12,8 @@
 #   User-Agent: tacky
 #   Connection: close
 #   the caller's headers, sorted by name, to the origin only
+#   Range: bytes=N- and If-Range: V, a resume's (spec.tcl offset), to
+#   every hop
 #   Content-Length: N and Content-Type: T, when there is a body
 #
 # and nothing else: no Accept, no Accept-Encoding, no Expect.
@@ -78,6 +80,12 @@ proc ::tacky::http::RequestHead {method u headers bodyKind size type} {
 proc ::tacky::http::SendHead {t} {
     set u [Get $t cur]
     set headers [expr {[SameOrigin [Get $t origin] $u] ? [Get $t headers] : {}}]
+    # A resume asks for the rest on every hop: a redirect to a mirror is
+    # where the bytes come from, and the range and validator are no secret.
+    if {[Get $t offset] > 0} {
+        lappend headers Range "bytes=[Get $t offset]-"
+        if {[Get $t if_range] ne ""} { lappend headers If-Range [Get $t if_range] }
+    }
     set head [RequestHead [Get $t method] $u $headers [Get $t body_kind] [Get $t size] [Get $t type]]
     set s [Get $t sock]
     if {[catch {puts -nonewline $s [encoding convertto utf-8 $head]; flush $s} err]} {

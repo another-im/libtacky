@@ -43,6 +43,19 @@
 #                    (tacky::core::net::socket::connect's -public); such a
 #                    host fails as "cannot connect to HOST:PORT: ... has no
 #                    public address". 0 (the default): any address
+#   offset           a GET's resume: the first OFFSET bytes of the body are
+#                    already at `path` (a GET with a path only). The
+#                    request asks `Range: bytes=OFFSET-`, with `if_range`
+#                    as If-Range: a 206 whose Content-Range starts at
+#                    OFFSET is appended there (the file cut to OFFSET
+#                    first), a 200 is the whole body written from the start,
+#                    any other answer (a 416 among them) goes to memory and
+#                    leaves the file as it was; a 206 starting elsewhere is
+#                    the error "bad Content-Range: ...". 0 (the default):
+#                    no Range (receive.tcl)
+#   if_range         the validator sent as If-Range with `offset`: a strong
+#                    ETag or a Last-Modified date the first answer gave
+#                    (the done's `validator`); "" sends none
 #
 # Other keys are ignored. The body: a GET has none; a PUT sends `path` or
 # `body`, exactly one of them; a POST sends `path` when it has no `body`,
@@ -53,7 +66,7 @@ namespace eval ::tacky::http {
     variable SPEC_DEFAULTS {
         id "" method "" url "" path "" type "" body "" headers {}
         timeout_ms 0 max_bytes 0 ca_file "" tls_overrides {} redirect_allowed ""
-        proxy "" public 0
+        proxy "" public 0 offset 0 if_range ""
     }
 }
 
@@ -64,7 +77,7 @@ proc ::tacky::http::CheckSpec {spec} {
     # Not a dict: the plain Tcl error.
     dict size $spec
     set s [dict merge $SPEC_DEFAULTS $spec]
-    foreach key {timeout_ms max_bytes} { CheckCount $key [dict get $s $key] }
+    foreach key {timeout_ms max_bytes offset} { CheckCount $key [dict get $s $key] }
     if {![string is boolean -strict [dict get $s public]]} {
         Raise 1 ARG "spec: public must be a boolean"
     }
@@ -80,6 +93,9 @@ proc ::tacky::http::CheckSpec {spec} {
     set path [dict get $s path]
     dict set s body_kind [BodyKind $method $path [dict get $s body]]
     dict set s sink [expr {$method eq "GET" && $path ne "" ? "file" : "memory"}]
+    if {[dict get $s offset] > 0 && [dict get $s sink] ne "file"} {
+        Raise 1 ARG "spec: an offset needs a GET with a path"
+    }
     return $s
 }
 

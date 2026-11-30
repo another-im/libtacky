@@ -961,8 +961,9 @@
       "fields": {
         "data": {"type": "base64", "required": true, "doc": "The body, when no `path` was named and the status is 2xx; else empty."},
         "path": {"type": "string", "required": true, "doc": "Where the body was written: the `path` asked for, when the status is 2xx; else empty."},
-        "size": {"type": "int", "required": true, "doc": "The body's size in bytes; 0 for a status outside 2xx."},
-        "status": {"type": "int", "required": true, "doc": "The HTTP status."},
+        "resumed": {"type": "int", "required": false, "doc": "Since 1.3.0. With `resume`: the bytes kept from an earlier try that this download continued from (a 206, or a 416 that said the file was whole already, answered as status 200); 0 when it began at the start."},
+        "size": {"type": "int", "required": true, "doc": "The body's size in bytes (the whole file's, a resumed one's too); 0 for a status outside 2xx."},
+        "status": {"type": "int", "required": true, "doc": "The HTTP status: 206 for a resumed download, 200 for one from the start."},
         "url": {"type": "string", "required": true, "doc": "The URL that answered: the request's, or the last redirect's."}
       }
     },
@@ -6744,15 +6745,17 @@
             "from": {"type": "jid", "required": false, "doc": "Who sent the URL, for an automatic fetch (`auto`): the sender the `attachment_autofetch` policy (`attachment_autofetch_stickers` for a sticker) judges, and whose share's XEP-0300 hash a sticker is checked against."},
             "headers": {"type": "map<string>", "required": false, "doc": "Request headers, as a key/value object. They go to the URL's origin only, never to a redirect's other host."},
             "id": {"type": "string", "required": true, "doc": "The host's name for the transfer: `http <Progress>` carries it and `http cancel` takes it."},
-            "max_bytes": {"type": "int", "required": false, "doc": "Stop with `too large` once the announced or received size passes this; 0 or absent is no cap (16 MiB when the bytes come back in `data`)."},
+            "keep_partial": {"type": "bool", "required": false, "doc": "Since 1.3.0, with `path`. A download that ends in `stalled`, `timeout`, `cancelled` or a network error leaves what arrived at `path`, when the server named a validator (a strong ETag or a Last-Modified), and notes it for a later `resume` of the same `url`; the error frame is the same. The file is the host's: delete it when it will not be resumed. Any other failure (`too large`, a refused redirect, `hash mismatch`, a status outside 2xx) leaves nothing, as without it."},
+            "max_bytes": {"type": "int", "required": false, "doc": "Stop with `too large` once the announced or received size passes this (the whole file's, a resumed one's too); 0 or absent is no cap (16 MiB when the bytes come back in `data`)."},
             "occupant_id": {"type": "string", "required": false, "doc": "Since 1.3.0-beta6. For an automatic download of a room message's file, the message's occupant id (Message.occupant_id): the occupant is judged by the real JID the room showed with that id, or by a trust of that id in that room (`trust_sender`)."},
             "path": {"type": "string", "required": false, "doc": "Where to write the body, on the host running Tacky. Absent, the bytes come back as `data`."},
+            "resume": {"type": "bool", "required": false, "doc": "Since 1.3.0, with `path`. Continue the file an earlier `keep_partial` download of the same `url` left, when it is still the size it was left at (moved to this `path` when that names another file): asked with `Range: bytes=N-` and `If-Range`. A 206 from N is appended and the answer is status 206 with `resumed` N; `http <Progress>` counts from N with the whole size. A 200 (a server that ignores ranges, or a file changed since) is the whole file from the start; a 416 saying the length is N is the file whole already (status 200, `resumed` N); any other 416, a 206 starting elsewhere or a file no longer the one left starts again from 0, once. With no such file the download starts from 0, as without it. Only the bytes move in pieces: a check of the whole (a sticker's hash, the host's decryption) is made on the whole file."},
             "sticker": {"type": "bool", "required": false, "doc": "Since 1.1.5. With `auto`: an automatic sticker fetch, judged by the installation setting `attachment_autofetch_stickers` (`contacts`, the default when unset since 1.2.2 -- `everyone` before, which now reads and is stored as `contacts`: a sender who is a mutual contact of the account (subscription both, since 1.2.5; to or from before) (or the account itself, or since 1.2.2 a service of the account's own server such as the sticker catalogue's pubsub service, see `setting`), a room's occupant by the real JID the room shows (since 1.3.0-beta6; none from 1.2.2), or a sender trusted with `file trust_sender`, wherever the URL is -- since 1.1.9 a stranger's sticker on the account's own server is refused too; `never`; `anyone`: any sender, see `setting` for its risk) in place of `attachment_autofetch` and `attachment_autofetch_foreign`. It is https only, at most 512 KiB whatever `max_bytes` says, and made to the public internet only: no proxy (an account with one has it refused), no address of this device or of a private, shared, link-local, unique-local, multicast or reserved range, a redirect's neither (`cannot connect to HOST:PORT: HOST has no public address`). A body that does not hash to what `from`'s share advertised (XEP-0300) is the error `hash mismatch` and nothing is kept. Refused without `auto`."},
             "timeout_ms": {"type": "int", "required": false, "doc": "The whole transfer's deadline in milliseconds; absent or 0, it runs while bytes move and ends after 60 s without progress."},
             "url": {"type": "string", "required": true, "doc": "An https URL (plain http only to this machine)."}
           },
           "reply": "HttpDownloadReply",
-          "notes": "A status outside 2xx keeps nothing: the answer says the status and `size` is 0. Since 1.2.14 a 429 or 503 is asked again, twice at most, after the answer's Retry-After (1 to 60 s) or a few seconds doubling when it names none, and the last answer is the host's; `http cancel` while it waits ends it `cancelled`. Anything that did not complete is an error frame with the reason (`too large`, `cancelled`, `stalled`, `timeout`, `redirect refused: URL`, `autofetch refused: ...`, `hash mismatch`, a TLS or network error), and nothing is left at `path`."
+          "notes": "A status outside 2xx keeps nothing: the answer says the status and `size` is 0. Since 1.2.14 a 429 or 503 is asked again, twice at most, after the answer's Retry-After (1 to 60 s) or a few seconds doubling when it names none, and the last answer is the host's; `http cancel` while it waits ends it `cancelled`. Anything that did not complete is an error frame with the reason (`too large`, `cancelled`, `stalled`, `timeout`, `redirect refused: URL`, `autofetch refused: ...`, `hash mismatch`, a TLS or network error), and nothing is left at `path` unless `keep_partial` kept a resumable start there. A 429 or 503 to a resumed download keeps the file and asks again from where it was."
         },
         "request": {
           "kind": "request",
@@ -6796,7 +6799,7 @@
           "since": "1.0.0-beta2",
           "args": {
             "id": {"type": "string", "required": true, "doc": "The id the host gave the transfer."},
-            "loaded": {"type": "int", "required": true, "doc": "Bytes sent (an upload) or received (a download) so far."},
+            "loaded": {"type": "int", "required": true, "doc": "Bytes sent (an upload) or received (a download) so far; a resumed download's count the bytes it continued from (since 1.3.0)."},
             "total": {"type": "int", "required": true, "doc": "The size, when known; 0 while it is not."}
           }
         }

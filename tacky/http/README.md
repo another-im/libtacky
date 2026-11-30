@@ -14,9 +14,10 @@ first dial.
 It does what uploads and downloads need and no more: GET, PUT and POST, one
 request per connection, `Connection: close`, a body by Content-Length, a
 response body by Content-Length, chunked or to the close, redirects, 1xx
-skipped, a deadline, a cancel, progress, a size bound. No keep-alive, no
+skipped, a deadline, a cancel, progress, a size bound, a download resumed
+from an offset (`Range: bytes=N-` with `If-Range`). No keep-alive, no
 pipelining, no HTTP/2, no compression, no cookies, no proxies, no auth
-schemes, no ranges.
+schemes, no other ranges.
 
 ## The model
 
@@ -38,6 +39,8 @@ any number of **transfers** at once, each started by `start` with a
 | `tls_overrides` | `{{host H ?sha256 S? ?ignore_until EPOCH?} ...}`: certificates the user accepted for H although they do not verify |
 | `proxy` | `""` or `{host H port N ?username U? ?password W?}`: a SOCKS5 proxy every dial of the transfer goes through, redirects' included; the host is named to it and never looked up here, and nothing is dialled around it |
 | `redirect_allowed` | a command asked `{*}CMD URL` before each redirect is followed (true, false, or `public`: follow, public-only from there) |
+| `offset` | a GET's resume: the first N bytes of the body are at `path` already. `Range: bytes=N-` is asked (with `if_range` as If-Range) on every hop; a 206 starting at N is appended (a Content-Range starting elsewhere is the error `bad Content-Range: ...`), a 200 is written from the start, any other answer (a 416 among them) goes to memory and leaves the file as it was. Progress and `max_bytes` count the whole file |
+| `if_range` | the validator a resume sends as If-Range: a done's `validator` |
 | `public` | `1`: a fetch nobody asked for, to the public internet only: https, no proxy, and no dial (a redirect's neither) to an address of this device or a private, shared, link-local, unique-local, multicast or reserved range |
 
 A GET with `path` streams its body to that file and never holds it in
@@ -51,7 +54,8 @@ dicts, oldest first, always from the event loop and never from inside a
 call of the library:
 
     {type progress id ID received N total N}
-    {type done id ID status N error TEXT body TEXT url URL ?certificate C? ?retry_after S?}
+    {type done id ID status N error TEXT body TEXT url URL ?certificate C? ?retry_after S?
+     ?validator V offset N? ?length N?}
 
 Progress comes a few times a second at most and always at the end. The done
 comes exactly once per started transfer, last: `status` is the HTTP code of
@@ -60,7 +64,12 @@ a completed exchange (any code; the caller judges it) with `error` empty, or
 transfer whose certificate the TLS refused carries the refused leaf's report
 in `certificate`. A 429 or 503 whose `Retry-After` says when to ask again
 carries it in `retry_after`, whole seconds from now (an HTTP-date counted
-down), a day at most.
+down), a day at most. A download to a file whose 200 or 206 began writing
+it carries `validator` (the answer's strong ETag, else its Last-Modified,
+"" for neither) and `offset` (where that answer's bytes begin in the
+file), an error's done too, so a caller can resume the file from its size
+with `offset` and `if_range`; `cancel` answers the same fields at once.
+`length` is the whole body's length when an answer said it.
 
 **The TLS plug** is a command prefix, the handle's `-tls`. For an https URL
 the library calls it with the dialled socket:

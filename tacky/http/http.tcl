@@ -19,15 +19,19 @@
 #   tacky::http::start HANDLE SPEC                       -> ""
 #       Starts one transfer. SPEC is a dict: id method url ?path type body
 #       headers timeout_ms max_bytes ca_file tls_overrides
-#       redirect_allowed proxy? (spec.tcl documents each key and every
-#       refusal).
+#       redirect_allowed proxy public offset if_range? (spec.tcl documents
+#       each key and every refusal).
 #       Nothing is delivered from inside this call, not even the refusal of
 #       a URL: the work begins on the event loop. A spec that is wrong in
 #       shape is refused here, with ARG or a plain Tcl error; an id still
 #       running on the handle is ARG.
-#   tacky::http::cancel HANDLE ID                        -> ""
+#   tacky::http::cancel HANDLE ID                        -> INFO
 #       Ends transfer ID at once with error `cancelled`, delivered as any
-#       other done; an unknown or finished ID is nothing.
+#       other done; an unknown or finished ID is nothing. INFO is what that
+#       done carries of a download's file (`validator`, `offset`, `length`,
+#       below), {} when it carries none: a caller that stops hearing the
+#       transfer at its cancel still learns whether the file holds a
+#       resumable start.
 #   tacky::http::close HANDLE                            -> ""
 #       Cuts every transfer of the handle and forgets it: nothing more is
 #       delivered for it, queued events included.
@@ -46,7 +50,8 @@
 #       a few a second at most (PROGRESS_MS), and always at the end; total
 #       is 0 while unknown. An upload's progress counts the request body,
 #       a download's the response body.
-#   {type done id ID status N error TEXT body TEXT url URL ?certificate C? ?retry_after S?}
+#   {type done id ID status N error TEXT body TEXT url URL ?certificate C? ?retry_after S?
+#    ?validator V offset N? ?length N?}
 #       exactly once per started transfer, last. A completed exchange has
 #       `status` its HTTP code (any code: the caller judges it) and `error`
 #       empty; anything else has `status` 0 and `error` the reason
@@ -59,6 +64,15 @@
 #       subject issuer not_before not_after detail). `retry_after` rides
 #       on a 429 or 503 whose Retry-After says when to ask again: whole
 #       seconds from now (an HTTP-date counted down), a day at most.
+#       A download to a file whose answer, a 200 or a 206, began writing
+#       it carries `validator` (its strong ETag, else its Last-Modified, ""
+#       for neither: what a resume sends as If-Range) and `offset` (where
+#       that answer's bytes begin in the file: the spec's offset for a 206,
+#       0 for a 200), on an error too: the file then holds OFFSET plus the
+#       bytes received of the body, a resumable start when the validator is
+#       not empty. Without them the file was not written by an answer.
+#       `length` is the whole body's length when an answer said it (a
+#       206's or a 416's Content-Range, a 200's Content-Length).
 #
 # An error in CMD is the event loop's background error; delivery goes on.
 #
@@ -224,10 +238,13 @@ proc ::tacky::http::cancel {args} {
 proc ::tacky::http::CancelTransfer {handle id} {
     variable Hactive
     CheckHandle $handle
+    set info {}
     if {[dict exists $Hactive($handle) $id]} {
-        Fail [dict get $Hactive($handle) $id] cancelled
+        set t [dict get $Hactive($handle) $id]
+        set info [ResumeInfo $t]
+        Fail $t cancelled
     }
-    return
+    return $info
 }
 
 proc ::tacky::http::close {handle} {

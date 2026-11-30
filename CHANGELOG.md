@@ -17,6 +17,16 @@ Host-visible
   and `rotation_period_msgs`, a Megolm channel's room key rotation periods
   (the service's `megolm-rotation-period-ms` and `-msgs`); the MUX service
   takes them at creation only and refuses a change in its own words.
+- `http download` takes `keep_partial` and `resume` (both with `path`): a
+  download that stalls, times out, loses its connection or is cancelled
+  leaves what arrived when the server named a validator, and a resume of
+  the same url continues it with `Range: bytes=N-` and `If-Range` (a 206
+  appended; a 200, a changed file, is the whole file from the start; a
+  416 of the length already here is the file whole). The answer's
+  `resumed` says from where; `http <Progress>` counts from there with the
+  whole size. `file download` keeps its own .part the same way and
+  continues it at the next download of the url; an encrypted share's
+  ciphertext is resumed as bytes and decrypted and checked only whole.
 
 Docs
 - `mux create_channel` and `update_channel` no longer say Megolm channels

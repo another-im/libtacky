@@ -352,7 +352,7 @@ tacky::type ::tacky::core::wire::jsonify_type {
         message/history         {list message}
         http/request            {dict {status int body string url string}}
         http/upload             {dict {status int body string url string}}
-        http/download           {dict {status int size int url string path string data base64}}
+        http/download           {dict {status int size int url string path string data base64 resumed int}}
         message/goto            goto_result
         message/goto_reply      goto_result
         message/threads         {list {dict {count int first_ts int last_ts int root_ts int root message}}}
