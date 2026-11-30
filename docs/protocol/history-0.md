@@ -341,6 +341,12 @@ the account; "auto" is section 3.4's.
   two screens.
 - Reactions, read receipts, call logs and unencrypted messages are not
   handed over.
+- The holder keeps the query ids it answered and the hourly bounds in
+  memory only: after it restarts, a query it answered before can be
+  answered once more while still fresh (five minutes from its stamp),
+  and the hour's count starts again. Whoever replays one gets a page
+  sealed to the asker's one-time key, which only the asker could open,
+  so a replay costs the holder work and tells the replayer nothing.
 
 ## 6. What it replaces
 

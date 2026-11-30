@@ -103,6 +103,9 @@ Fixed
   new allowance and a store commit (FR13 C7).
 
 Docs
+- history-0 §5 says that the holder keeps the answered query ids and the
+  hourly bounds in memory only, and what a replay after its restart gets
+  (FR13 C8).
 - `mux create_channel` and `update_channel` no longer say Megolm channels
   are refused: only MLS and the retired mux-megolm/0 are; a channel
   requiring `https://ns.another.im/megolm/0` is made in Megolm mode.
