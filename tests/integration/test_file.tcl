@@ -531,4 +531,64 @@ namespace eval ::test::file_int {
             file delete -force $dir
             set out
         } -result {H.png image/png 1 -1 H application/octet-stream 1 -1}
+
+    # Since 1.3.0 (anotherim-js issue #183): a resumed download against the
+    # rig's own upload service, through tacky::http as `http download
+    # -resume` and file.tcl make it: 100000 bytes here and a Range from
+    # there under the validator the first GET named, under another
+    # validator, and from the end. Whatever the service answers, the file
+    # ends whole: a 206 appended, a 200 written from the start. What each
+    # service answers, measured on the rigs of 2026-11-30:
+    #   - ejabberd 26.09 (mod_http_upload): an ETag (unquoted, mtime and
+    #     size), and a 200 with the whole file to every Range: no ranges,
+    #     so a resume there is a download from the start;
+    #   - Prosody (mod_http_file_share): Last-Modified only, a 206 to a
+    #     Range, If-Range not looked at (a 206 under another validator too;
+    #     a slot's file never changes under its url), and a 416 with no
+    #     Content-Range, which the client takes for "start again".
+    proc rangeGet {url path offset ifRange} {
+        package require tacky::http
+        set var [namespace current]::rg
+        set $var ""
+        set h [tacky::http::open -command [list apply {{var h evs} {
+            foreach e $evs { if {[dict get $e type] eq "done"} { set $var $e } }
+        }} $var]]
+        tacky::http::start $h [dict create id g method GET url $url path $path \
+            ca_file [server_tls_ca] offset $offset if_range $ifRange timeout_ms 20000]
+        wait_var $var 25000
+        tacky::http::close $h
+        return [set $var]
+    }
+    proc cutTo {path n} {
+        set f [open $path r+b]; chan truncate $f $n; close $f
+    }
+    proc slurp {path} {
+        set f [open $path rb]; set b [read $f]; close $f; return $b
+    }
+
+    test file-int-download-resumes-with-a-range \
+        {a download of the upload service's file resumed from 100000 bytes, under its validator, under another and from the end, ends whole each time, and the service answers as measured (ejabberd 200 to every Range, Prosody 206 and a 416)} \
+        {*}$common -body {
+            set bytes ""
+            for {set i 0} {$i < 5} {incr i} { append bytes [::tacky::crypto::random 60000] }
+            set url [upload resume.bin $bytes]
+            set p [file join [::tcltest::temporaryDirectory] file-int-resume-[pid].bin]
+            set whole [rangeGet $url $p 0 ""]
+            set v [dict getdef $whole validator ""]
+            cutTo $p 100000
+            set r206 [rangeGet $url $p 100000 $v]
+            set ok206 [expr {[slurp $p] eq $bytes}]
+            cutTo $p 100000
+            set r200 [rangeGet $url $p 100000 {"not-this-file"}]
+            set ok200 [expr {[slurp $p] eq $bytes}]
+            set r416 [rangeGet $url $p 300000 $v]
+            set ok416 [expr {[slurp $p] eq $bytes}]
+            file delete $p
+            set seen [list [dict get $whole status] [expr {$v ne ""}] [dict get $r206 status] \
+                [dict getdef $r206 offset -] [dict get $r200 status] [dict get $r416 status]]
+            set known {ejabberd {200 1 200 0 200 200} prosody {200 1 206 100000 206 416}}
+            set srv [expr {[info exists ::env(XMPP_SERVER)] ? $::env(XMPP_SERVER) : ""}]
+            list $ok206 $ok200 $ok416 [expr {![dict exists $known $srv]
+                || [dict get $known $srv] eq $seen ? "as measured" : $seen}]
+        } -result {1 1 1 {as measured}}
 }
