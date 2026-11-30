@@ -243,6 +243,7 @@ namespace eval ::test::muxvoice_int {
         tacky setting set -key matrix_rtc_private_focus -value 1
         foreach a [list $A $B $C] {
             account $a
+            if {[info exists ::env(MUX_VOICE_DEBUG)]} { catch {[c $a] conn console_backlog 4000} }
             set Events($a) {}
         }
         wait_events [lmap a [list $A $B $C] { list message <CatchupDone> -acc $a -jid "" }] $TIMEOUT
@@ -373,9 +374,25 @@ namespace eval ::test::muxvoice_int {
         if {[catch {waitUntil "\[llength \[[list chatRows $acc $chan $body]\]\] == 1" $ms}]} {
             puts "    $acc's rows of $chan: [lmap r [[c $acc] message messagestore rows $chan?join] {
                 list [dict get $r body] [dict get $r encryption] [dict get $r unreadable] }]"
+            dumpWire
             return ""
         }
         dict get [lindex [chatRows $acc $chan $body] 0] encryption
+    }
+    # With MUX_VOICE_DEBUG: every account's messages and OMEMO iqs of its
+    # console ring, for a failure's log.
+    proc dumpWire {} {
+        if {![info exists ::env(MUX_VOICE_DEBUG)]} return
+        foreach acc [tacky account list] {
+            catch {
+                foreach f [[c $acc] conn console 1] {
+                    set x [dict get $f xml]
+                    if {![string match "<message*" $x] && ![string match "<iq*omemo*" $x]
+                        && ![string match "<presence*" $x]} continue
+                    puts "  WIRE $acc [dict getdef $f ts {}] [dict get $f dir]: [string range $x 0 1500]"
+                }
+            }
+        }
     }
     # The groupchat stanza ACC last wrote to CHAN (its console ring).
     proc chatSent {acc chan} {
