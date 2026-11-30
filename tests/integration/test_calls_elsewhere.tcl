@@ -462,8 +462,12 @@ namespace eval ::test::calls_elsewhere_int {
             server_unfriend $ROMEO $JULIET
             tacky setting set -key messages_from_strangers -value 0
             julietOff
+            # ejabberd master's API (v4) names the contact contactuser and
+            # contacthost; 26.09's names the owner localuser and localhost
             foreach {u p} {juliet romeo romeo juliet} {
-                api add_rosteritem [format {{"localuser":"%s","localhost":"example.local","user":"%s","host":"example.local","nick":"%s","groups":[],"subs":"both"}} $u $p $p]
+                if {[catch {api add_rosteritem [format {{"user":"%s","host":"example.local","contactuser":"%s","contacthost":"example.local","nick":"%s","groups":[],"subs":"both"}} $u $p $p]}]} {
+                    api add_rosteritem [format {{"localuser":"%s","localhost":"example.local","user":"%s","host":"example.local","nick":"%s","groups":[],"subs":"both"}} $u $p $p]
+                }
             }
             set sid [tacky calls start -acc $ROMEO -to $JULIET]
             settle 1500

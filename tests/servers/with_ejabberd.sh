@@ -66,6 +66,14 @@ DISPLAY_NAME="ejabberd"
 # change the ejabberd_service option syntax or a refusal under the suites
 # unnoticed. Move it on purpose.
 IMAGE="${XMPP_IMAGE:-ghcr.io/processone/ejabberd:26.09}"
+# The image's ebin, where the beams below are mounted: the release's
+# directory names its version (ProcessOne's 26.09 image
+# /opt/ejabberd-26.09/lib/ejabberd-26.9.0/ebin, anotherim-server's on
+# ejabberd master /opt/ejabberd-26.09.179/lib/ejabberd-26.09.179/ebin).
+image_ebin() {
+  "$CTR" run --rm --entrypoint sh "$1" -c \
+    'ls -d /opt/ejabberd-[0-9]*/lib/ejabberd-[0-9]*/ebin | head -n 1' 2>/dev/null
+}
 MAX_WAIT=90
 INTERVAL=2
 # The container is named after the rig's client port as well as this
@@ -264,17 +272,24 @@ fi
 # them on, so a whole run tests what production runs: mod_schedule with its
 # stores (test_schedule.tcl, below) and mod_client_access, XEP-0494 on
 # urn:xmpp:cam:0 (test_clients.tcl). EJABBERD_SERVER_IMAGE= (empty) runs
-# the release's modules alone, as before.
-SERVER_IMAGE="${EJABBERD_SERVER_IMAGE-dev.another.im/another-im/anotherim-server:latest}"
+# the release's modules alone, as before. They are mounted at RIG_EBIN, the
+# ebin of the image the rig runs. With XMPP_IMAGE given and no
+# EJABBERD_SERVER_IMAGE, the modules are XMPP_IMAGE's own (an
+# anotherim-server image carries them, built against its own ejabberd;
+# another image's are skipped when it has none): beams built against one
+# release never go over another's.
+SERVER_IMAGE="${EJABBERD_SERVER_IMAGE-${XMPP_IMAGE:-dev.another.im/another-im/anotherim-server:latest}}"
+RIG_EBIN=$(image_ebin "$IMAGE")
+[ -n "$RIG_EBIN" ] || { echo "with_ejabberd.sh: no /opt/ejabberd-*/lib/ejabberd-*/ebin in $IMAGE" >&2; exit 1; }
 if [ -n "$SERVER_IMAGE" ] && { [ -z "${EJABBERD_MOD_SCHEDULE-}" ] || [ -z "${EJABBERD_MOD_CLIENT_ACCESS-}" ]; } \
     && "$CTR" image inspect "$SERVER_IMAGE" >/dev/null 2>&1; then
   beam_dir="${TEST_DIR}/server-beams"
   mkdir -p "$beam_dir"
-  ebin=/opt/ejabberd-26.09/lib/ejabberd-26.9.0/ebin
   if "$CTR" run --rm --user 0:0 --entrypoint sh -v "$beam_dir":/out "$SERVER_IMAGE" -c \
-      "cp $ebin/mod_schedule*.beam $ebin/mod_client_access.beam /out/ \
-       && { cp $ebin/mod_guests.beam $ebin/ejabberd_auth_anonymous.beam /out/ 2>/dev/null || true; } \
-       && { cp $ebin/mod_megolm.beam /out/ 2>/dev/null || true; } \
+      "ebin=\$(ls -d /opt/ejabberd-[0-9]*/lib/ejabberd-[0-9]*/ebin | head -n 1) \
+       && cp \$ebin/mod_schedule*.beam \$ebin/mod_client_access.beam /out/ \
+       && { cp \$ebin/mod_guests.beam \$ebin/ejabberd_auth_anonymous.beam /out/ 2>/dev/null || true; } \
+       && { cp \$ebin/mod_megolm.beam /out/ 2>/dev/null || true; } \
        && chmod 644 /out/*.beam" >/dev/null 2>&1; then
     [ -n "${EJABBERD_MOD_SCHEDULE-}" ] || [ ! -f "$beam_dir/mod_schedule.beam" ] \
       || EJABBERD_MOD_SCHEDULE="$beam_dir"
@@ -303,7 +318,7 @@ GUESTS_YAML=""
 GUESTS_MOUNT=()
 if [ -n "${XMPP_ANON_POW-}" ]; then
   if [ -n "${beam_dir-}" ] && [ -f "$beam_dir/mod_guests.beam" ] && [ -f "$beam_dir/ejabberd_auth_anonymous.beam" ]; then
-    ebin=/opt/ejabberd-26.09/lib/ejabberd-26.9.0/ebin
+    ebin=$RIG_EBIN
     GUESTS_MOUNT=(-v "$beam_dir/mod_guests.beam:$ebin/mod_guests.beam:ro"
                   -v "$beam_dir/ejabberd_auth_anonymous.beam:$ebin/ejabberd_auth_anonymous.beam:ro")
     GUESTS_YAML="  mod_guests:
@@ -330,7 +345,7 @@ CLIENT_ACCESS_MOUNT=()
 if [ -n "${EJABBERD_MOD_CLIENT_ACCESS-}" ]; then
   [ -f "$EJABBERD_MOD_CLIENT_ACCESS" ] || {
     echo "with_ejabberd.sh: EJABBERD_MOD_CLIENT_ACCESS: no file $EJABBERD_MOD_CLIENT_ACCESS" >&2; exit 1; }
-  CLIENT_ACCESS_MOUNT=(-v "$(cd "$(dirname "$EJABBERD_MOD_CLIENT_ACCESS")" && pwd)/$(basename "$EJABBERD_MOD_CLIENT_ACCESS")":/opt/ejabberd-26.09/lib/ejabberd-26.9.0/ebin/mod_client_access.beam:ro)
+  CLIENT_ACCESS_MOUNT=(-v "$(cd "$(dirname "$EJABBERD_MOD_CLIENT_ACCESS")" && pwd)/$(basename "$EJABBERD_MOD_CLIENT_ACCESS")":$RIG_EBIN/mod_client_access.beam:ro)
   CLIENT_ACCESS_YAML="  mod_client_access: {}"
   export XMPP_CLIENT_ACCESS=1
   export LIBTACKY_RUN_ARGS="${LIBTACKY_RUN_ARGS:+$LIBTACKY_RUN_ARGS }-e XMPP_CLIENT_ACCESS=1"
@@ -347,7 +362,7 @@ MEGOLM_MOUNT=()
 if [ -n "${EJABBERD_MOD_MEGOLM-}" ]; then
   [ -f "$EJABBERD_MOD_MEGOLM" ] || {
     echo "with_ejabberd.sh: EJABBERD_MOD_MEGOLM: no file $EJABBERD_MOD_MEGOLM" >&2; exit 1; }
-  MEGOLM_MOUNT=(-v "$(cd "$(dirname "$EJABBERD_MOD_MEGOLM")" && pwd)/$(basename "$EJABBERD_MOD_MEGOLM")":/opt/ejabberd-26.09/lib/ejabberd-26.9.0/ebin/mod_megolm.beam:ro)
+  MEGOLM_MOUNT=(-v "$(cd "$(dirname "$EJABBERD_MOD_MEGOLM")" && pwd)/$(basename "$EJABBERD_MOD_MEGOLM")":$RIG_EBIN/mod_megolm.beam:ro)
   MEGOLM_YAML="  mod_megolm: {}"
   export MEGOLM_CLAIM=1
   echo ">>> mod_megolm (megolm/0 claim service)"
@@ -384,7 +399,7 @@ if [ -n "${EJABBERD_MOD_SCHEDULE-}" ]; then
     name=$(basename "$f")
     case $have in *" $name "*) continue ;; esac
     have="$have$name "
-    SCHEDULE_MOUNT+=(-v "$(cd "$(dirname "$f")" && pwd)/$name":/opt/ejabberd-26.09/lib/ejabberd-26.9.0/ebin/"$name":ro)
+    SCHEDULE_MOUNT+=(-v "$(cd "$(dirname "$f")" && pwd)/$name":$RIG_EBIN/"$name":ro)
   done
   case $have in *" mod_schedule.beam "*) ;; *)
     echo "with_ejabberd.sh: EJABBERD_MOD_SCHEDULE ($EJABBERD_MOD_SCHEDULE) holds no mod_schedule.beam" >&2; exit 1 ;;
@@ -736,9 +751,19 @@ lib_create_users "$CONTAINER_NAME" _register_user
 # sasl_auth is the scope X-OAUTH2 sign-in needs. in_image.sh passes XMPP_OAUTH_TOKEN through; EJABBERD_CONTAINER is
 # for a command run on the host.
 export EJABBERD_CONTAINER="$CONTAINER_NAME"
-XMPP_OAUTH_TOKEN=$("$CTR" exec "$CONTAINER_NAME" \
-  ejabberdctl oauth_issue_token "test@${DOMAIN}" 3600 sasl_auth 2>/dev/null \
-  | awk '{print $1; exit}')
+# ejabberd master's command (API v4) takes the user and the host apart,
+# 26.09's the JID: the first form that succeeds (a refusal is printed on
+# stdout too, so only a success's output is read).
+oauth_token() {
+  local out
+  for who in "test ${DOMAIN}" "test@${DOMAIN}"; do
+    # shellcheck disable=SC2086
+    out=$("$CTR" exec "$CONTAINER_NAME" ejabberdctl oauth_issue_token $who 3600 sasl_auth 2>/dev/null) || continue
+    printf '%s\n' "$out" | awk '{print $1; exit}'
+    return 0
+  done
+}
+XMPP_OAUTH_TOKEN=$(oauth_token || true)
 export XMPP_OAUTH_TOKEN
 if [ -z "$XMPP_OAUTH_TOKEN" ]; then
   echo "WARNING: ejabberdctl oauth_issue_token gave no token; the X-OAUTH2 test will fail" >&2
