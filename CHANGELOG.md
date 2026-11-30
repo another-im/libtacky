@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+## 1.3.0-rc11 — 2026-11-30
+
+The 1.3 line's eleventh release candidate and the last before 1.3.0:
+the final review's fixes (a 1.2 user's drafts and pins kept, the sync
+store in backups again, Megolm trust as OMEMO's, OMEMO pre-keys and
+mtproto/1 addresses held tighter, downloads that resume), a MatrixRTC
+call across every SFU of the call, and the rigs' long-standing reds
+fixed in the tests.
+
 Upgrading from 1.2 (the app's 0.8): an account's unsent drafts and pinned
 messages, which 1.2 keeps in the account's settings, go into the sync
 store once at the first start (`draft/<chat>`, `pins/<chat>`,
@@ -72,7 +81,6 @@ Host-visible
   whole size. `file download` keeps its own .part the same way and
   continues it at the next download of the url; an encrypted share's
   ciphertext is resumed as bytes and decrypted and checked only whole.
-
 - A MatrixRTC call has the MUX voice channel's controls (the owner's
   ruling of 2026-11-30): `groupcall set_deafen` (deafened is muted too,
   the undeafen puts the microphone back as it was) and `groupcall
@@ -152,19 +160,6 @@ Fixed
   a minute in all, and its table of askers drops those idle for a minute
   instead of starting afresh past 256 askers, which gave each new asker a
   new allowance and a store commit (FR13 C7).
-
-Docs
-- The `pte_seal` module's doc lists the synced lists 1.3 has (no `tags`;
-  the auto-download senders since 1.3.0-beta6).
-- history-0 §5 says that the holder keeps the answered query ids and the
-  hourly bounds in memory only, and what a replay after its restart gets
-  (FR13 C8).
-- `mux create_channel` and `update_channel` no longer say Megolm channels
-  are refused: only MLS and the retired mux-megolm/0 are; a channel
-  requiring `https://ns.another.im/megolm/0` is made in Megolm mode.
-- matrix.tcl's header, the `matrix` module's doc, matrix-e2e-0.md and the
-  protocol table describe megolm/0 as it is (matrix-e2e/0 retired, neither
-  spoken nor read); the rigs no longer register the unused `mgmig`.
 - `message history` and `message goto` refuse an empty `chat`
   ({TACKY MESSAGE ARGS}). Asked so, the archive was queried with no
   `with` and the account's whole newest page was filed under the empty
@@ -190,6 +185,36 @@ Docs
   dead session's buffer, the first send's refusal among it, to the live
   session ten seconds on, and the retried PM failed with the first
   refusal's words. A refusal of the latest send fails the row as before.
+
+Docs
+- The `pte_seal` module's doc lists the synced lists 1.3 has (no `tags`;
+  the auto-download senders since 1.3.0-beta6).
+- history-0 §5 says that the holder keeps the answered query ids and the
+  hourly bounds in memory only, and what a replay after its restart gets
+  (FR13 C8).
+- `mux create_channel` and `update_channel` no longer say Megolm channels
+  are refused: only MLS and the retired mux-megolm/0 are; a channel
+  requiring `https://ns.another.im/megolm/0` is made in Megolm mode.
+- matrix.tcl's header, the `matrix` module's doc, matrix-e2e-0.md and the
+  protocol table describe megolm/0 as it is (matrix-e2e/0 retired, neither
+  spoken nor read); the rigs no longer register the unused `mgmig`.
+
+Tests
+- The rigs' long-standing reds, each the test's own: stickers' encrypted
+  fallback asked for the file's name, which the hidden upload slot no
+  longer carries since rc6; ejabberd's stream-error replay case listened
+  for the refusal where rc5 no longer tells it (conn `-onrefused` now);
+  test_otr's case beside OMEMO history depended on the suites before it;
+  MongooseIM's and Openfire's test_muc_rejoin and test_muc_readers cases
+  (MongooseIM's own allow-PM field, its resumed stream's unavailable
+  presence, no archive switch in either server's room form), the server
+  facts written in the launchers' headers.
+- A rig case resumes a download from the rig's own upload service
+  (test_file file-int-download-resumes-with-a-range).
+- test_mux_omemo's guest cases follow the MUX service's ruling (JIDs
+  only in OMEMO channels): a declared guest reads and writes an OMEMO
+  channel; an anonymous login's join of one is refused at once,
+  not-acceptable, the service's words reaching the host.
 
 ## 1.3.0-rc10 — 2026-11-30
 
