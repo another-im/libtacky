@@ -38,9 +38,16 @@
 #   5. `tacky`/`migrated` {"v":1} whatever was left, the nodes to try again
 #      in `tacky`/`migrate-left`, and <Migrated>.
 #
-# Later sessions read only the nodes `migrate-left` names (once a session):
-# what opens now is moved and the node deleted as above; nothing of this
+# Later sessions read only the nodes `migrate-left` names (once a session,
+# each node with a backoff, RETRY_*: the next session, then an hour, two,
+# ... at most a week apart; after RETRY_TRIES tries this device gives the
+# node up, kept in module state syncmigrate/gaveup and never deleted): what
+# opens now is moved and the node deleted as above; nothing of this
 # device's and no shared item is written again.
+#
+# The entries are put with the store's merge for the move (sync put MOVE,
+# docs/protocol/sync-0.md section 4.1): a moved value meeting a newer entry
+# written before the move was seen is merged into it, not lost to it.
 #
 # Two devices doing it at once write the same stamped entries; a delete
 # answered item-not-found counts as done. To be removed in 1.4 with the
@@ -145,6 +152,80 @@ tacky::type tacky_syncmigrate {
             [$client account_id] syncmigrate local 1]]}
     }
 
+    # `sync status` said migrated on this device once (sync Migrated): it
+    # stays so.
+    method reached {} {
+        expr {[[$client store] module_get_text [$client account_id] syncmigrate reached] eq "1"}
+    }
+
+    method setReached {} {
+        catch {[$client store] commit [list [::tacky::core::storage::op_module_put_text \
+            [$client account_id] syncmigrate reached 1]]}
+    }
+
+    # This device's module state syncmigrate/$key as a dict ({} for none).
+    method State {key} {
+        set v [[$client store] module_get_text [$client account_id] syncmigrate $key]
+        if {[catch {dict size $v}]} { return {} }
+        return $v
+    }
+
+    method SetState {key value} {
+        set acc [$client account_id]
+        set op [expr {[dict size $value]
+            ? [::tacky::core::storage::op_module_put_text $acc syncmigrate $key $value]
+            : [::tacky::core::storage::op_module_delete $acc syncmigrate $key]}]
+        catch {[$client store] commit [list $op]}
+    }
+
+    # The left nodes due to be tried again this session: none this device
+    # gave up, each past its backoff (module state syncmigrate/retry, node ->
+    # {tries N next MS}).
+    method Due {left} {
+        set st [$self State retry]
+        set gave [$self State gaveup]
+        set now [tacky::clock milliseconds]
+        lmap node $left {
+            if {[dict exists $gave $node]} continue
+            if {[dict getdef [dict getdef $st $node {}] next 0] > $now} continue
+            set node
+        }
+    }
+
+    # After a run that tried $ran: each still to try again one try more and
+    # its next try put off (the next session after the first, then
+    # RETRY_FIRST_MS doubling up to RETRY_MAX_MS), given up after
+    # RETRY_TRIES tries (logged, kept in syncmigrate/gaveup, the node never
+    # deleted); one no longer left forgotten.
+    method Backoff {ran retry} {
+        set st [$self State retry]
+        set gave [$self State gaveup]
+        set now [tacky::clock milliseconds]
+        foreach node $ran {
+            if {$node ni $retry} {
+                dict unset st $node
+                continue
+            }
+            set tries [expr {[dict getdef [dict getdef $st $node {}] tries 0] + 1}]
+            if {$tries >= $::tacky_syncmigrate::RETRY_TRIES} {
+                jlog inform "sync migrate: $node still not moved after $tries tries; given up on this device, kept as it is"
+                dict unset st $node
+                dict set gave $node $now
+                continue
+            }
+            set wait [expr {$tries < 2 ? 0
+                : min($::tacky_syncmigrate::RETRY_FIRST_MS * (2 ** min($tries - 2, 30)), $::tacky_syncmigrate::RETRY_MAX_MS)}]
+            dict set st $node [dict create tries $tries next [expr {$now + $wait}]]
+        }
+        # A node given up that is no longer left (another device moved it).
+        set left [$self LeftNodes]
+        dict for {node at} $gave {
+            if {$node ni $left && $node ni $retry} { dict unset gave $node }
+        }
+        $self SetState retry $st
+        $self SetState gaveup $gave
+    }
+
     # At every settle of the store (sync onSettle), `ready` or `local`.
     method OnSettled {args} {
         if {!$::tacky_syncmigrate::ENABLED} return
@@ -166,11 +247,12 @@ tacky::type tacky_syncmigrate {
         # Another device did the account's: this device's copies.
         if {![$self localDone]} { $self LocalPart }
         # The account's move is done: what it left is tried again once a
-        # session, nothing else.
+        # session at most, each node after its backoff, nothing else.
         set left [$self LeftNodes]
         if {[llength $left] && !$Retried} {
             set Retried 1
-            $self start retry $left
+            set due [$self Due $left]
+            if {[llength $due]} { $self start retry $due }
         }
     }
 
@@ -203,7 +285,7 @@ tacky::type tacky_syncmigrate {
     method start {{mode all} {only {}}} {
         set serial [incr Serial]
         set Run [dict create serial $serial mode $mode local [expr {$mode eq "all"}] pending 0 \
-            nodes {} profile {} moved 0 deleted {} left {} retry {} unmoved {} lists {}]
+            nodes {} profile {} moved 0 deleted {} left {} retry {} unmoved {} lists {} only $only rounds 0]
         # The old nodes, by name: {status present|absent|error items {...}
         # wait N dead N}
         set want {}
@@ -219,10 +301,10 @@ tacky::type tacky_syncmigrate {
         }
         dict set Run pending [llength $want]
         if {![llength $want]} {
-            # Nothing it names is an old node of ours: nothing to try again.
+            # Nothing it names is an old node of ours: not to be tried again.
             set Run ""
             if {$mode eq "retry"} {
-                catch {$client sync put tacky migrate-left "" [tacky::clock microseconds] [$client sync Dev] 1}
+                $self SetLeft [lmap n [$self LeftNodes] { if {$n in $only} continue; set n }]
             }
             return
         }
@@ -341,7 +423,7 @@ tacky::type tacky_syncmigrate {
         dict for {key vt} $entries {
             lassign $vt value ts del
             if {$del eq ""} { set del 0 }
-            if {[catch {$client sync put shared $key $value $ts 0 $del} r]} {
+            if {[catch {$client sync put shared $key $value $ts 0 $del 1} r]} {
                 # Not in the store: the nodes it came from stay, its key told.
                 jlog inform "sync migrate: $key not moved: $r"
                 dict lappend Run unmoved $key
@@ -868,7 +950,14 @@ tacky::type tacky_syncmigrate {
 
     method OnVerified {serial ok} {
         if {![$self Live $serial]} return
-        if {!$ok} {
+        # A newer entry written before the move was seen, which this device
+        # merged the moved value into: up first, then read back again.
+        if {$ok eq "again" && [dict incr Run rounds] <= $::tacky_syncmigrate::VERIFY_ROUNDS} {
+            $self WaitQuiet $serial [expr {[tacky::clock milliseconds] + $::tacky_syncmigrate::QUIET_LIMIT_MS
+                + $::tacky_sync::UNREAD_GRACE_MS}]
+            return
+        }
+        if {$ok ne "1"} {
             jlog inform "sync migrate: the store did not read back whole; the old nodes stay"
             set Run ""
             return
@@ -981,15 +1070,20 @@ tacky::type tacky_syncmigrate {
         if {[dict get $r mode] eq "all"} {
             if {![$self Done]} { catch {$client sync put tacky migrated {{"v":1}} $now $dev} }
             $self SetLocalDone
+            # `migrated` from now on, kept (sync Migrated).
+            catch {$client sync Migrated}
         }
         set retry [lsort -unique [dict get $r retry]]
-        if {$retry ne [lsort -unique [$self LeftNodes]]} {
-            if {[llength $retry]} {
-                catch {$client sync put tacky migrate-left [Json arr [lmap n $retry {Json str $n}]] $now $dev}
-            } else {
-                catch {$client sync put tacky migrate-left "" $now $dev 1}
-            }
+        # A retry tried only the nodes due: the others stay as they were.
+        set ran [expr {[dict get $r mode] eq "all" ? $retry : [dict get $r only]}]
+        if {[dict get $r mode] ne "all"} {
+            set retry [lsort -unique [concat $retry [lmap n [$self LeftNodes] {
+                if {$n in $ran} continue
+                set n
+            }]]]
         }
+        $self SetLeft $retry
+        $self Backoff $ran $retry
         set unmoved [lsort -unique [dict getdef $r unmoved {}]]
         # A retry that changed nothing says nothing.
         if {[dict get $r mode] ne "all" && ![dict get $r moved] && ![llength [dict get $r deleted]]} return
@@ -997,6 +1091,19 @@ tacky::type tacky_syncmigrate {
             -left [dict get $r left] -unmoved $unmoved
         jlog inform "sync migrate: [dict get $r moved] moved, [llength [dict get $r deleted]] old node(s) deleted,\
             [llength [dict get $r left]] left"
+    }
+
+    # tacky/migrate-left as $nodes (a tombstone for none), when it changes.
+    method SetLeft {nodes} {
+        set nodes [lsort -unique $nodes]
+        if {$nodes eq [lsort -unique [$self LeftNodes]]} return
+        set now [tacky::clock microseconds]
+        set dev [$client sync Dev]
+        if {[llength $nodes]} {
+            catch {$client sync put tacky migrate-left [Json arr [lmap n $nodes {Json str $n}]] $now $dev}
+        } else {
+            catch {$client sync put tacky migrate-left "" $now $dev 1}
+        }
     }
 
     # -- JSON ----------------------------------------------------------------
@@ -1037,4 +1144,13 @@ namespace eval ::tacky_syncmigrate {
     variable QUIET_LIMIT_MS 60000
     # 0 keeps the move from running (a suite of the store alone).
     variable ENABLED 1
+    # Reading back again after a merge into a newer early entry (sync
+    # verify `again`), at most this many times a run.
+    variable VERIFY_ROUNDS 3
+    # The backoff of a left node: tried again at the next session after the
+    # first try, then this long after, doubling up to RETRY_MAX_MS; given up
+    # on this device after RETRY_TRIES tries (some ten days at the least).
+    variable RETRY_FIRST_MS 3600000
+    variable RETRY_MAX_MS [expr {7 * 86400 * 1000}]
+    variable RETRY_TRIES 10
 }

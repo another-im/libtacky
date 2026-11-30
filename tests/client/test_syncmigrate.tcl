@@ -491,4 +491,95 @@ test syncmigrate-a-left-list-naming-no-old-node-is-cleared {tacky/migrate-left n
         dict get [$::_client sync raw tacky migrate-left] del
     } -result 1
 
+test syncmigrate-a-write-before-the-move-is-merged-not-lost {the D1 race: before the move ran, the host pinned a message and restyled a chat the old nodes had pins and a style for; the move's older values are merged into the newer ones (pins united, the style per field), not lost to them, and only then are the old nodes deleted} \
+    {*}$sm_env -body {
+        set o [sm_other]
+        sm_up
+        set ts [expr {[clock microseconds] - 2000000}]
+        ::drafts_srv put $acc $NS_PINS current [::drafts_h::pteFromOther $::_client $o $NS_PINS current $ts \
+            [sm_pins_xml romeo@example.net]]
+        ::drafts_srv put $acc $NS_STYLE current [::drafts_h::pteFromOther $::_client $o $NS_STYLE current $ts \
+            "<styles xmlns='$NS_STYLE'><chat jid='romeo@example.net' wallpaper='plain' accent='#c9a0dc'/></styles>"]
+        # The host, not holding its writes: pins and a style made without
+        # what the old nodes hold.
+        $::_client sync set -ns shared -key pins/romeo@example.net -value {[{"id":"new","at":1792591999,"also":[]}]}
+        $::_client sync set -ns shared -key chatstyle/romeo@example.net -value {{"accent":"#000000"}}
+        sm_reconnect
+        list [dict get [sm_entry pins/romeo@example.net] value] [dict get [sm_entry chatstyle/romeo@example.net] value] \
+            [sm_has $NS_PINS] [sm_has $NS_STYLE] [dict get [$::_client sync status] migrated]
+    } -result {{[{"id":"m-romeo@example.net","at":1792591082,"also":[]},{"id":"new","at":1792591999,"also":[]}]} {{"wallpaper":"plain","accent":"#000000"}} 0 0 1}
+
+test syncmigrate-migrated-stays-once-reached {a store local for a while (no private PEP) says migrated once this device's copies are in; when it then reaches the server before the account's move is done, migrated stays true, the host's writes meanwhile are early (pre), and the move merges into them} \
+    {*}$sm_env -body {
+        set o [sm_other]
+        sm_up
+        ::drafts_srv refuse_read $NS_SYNC feature-not-implemented
+        sm_reconnect
+        set local [list [dict get [$::_client sync status] state] [dict get [$::_client sync status] migrated]]
+        # The server gets PEP; the move is held back a session.
+        ::drafts_srv accept $NS_SYNC
+        set ts [expr {[clock microseconds] - 2000000}]
+        ::drafts_srv put $acc $NS_PINS current [::drafts_h::pteFromOther $::_client $o $NS_PINS current $ts \
+            [sm_pins_xml romeo@example.net]]
+        set ::tacky_syncmigrate::ENABLED 0
+        sm_reconnect
+        set ready [list [dict get [$::_client sync status] state] [dict get [$::_client sync status] migrated]]
+        $::_client sync set -ns shared -key pins/romeo@example.net -value {[{"id":"new","at":1,"also":[]}]}
+        set pre [dict get [$::_client sync raw shared pins/romeo@example.net] pre]
+        set ::tacky_syncmigrate::ENABLED 1
+        sm_reconnect
+        list $local $ready $pre [dict get [sm_entry pins/romeo@example.net] value] [sm_has $NS_PINS] \
+            [dict get [$::_client sync status] migrated]
+    } -result {{local 1} {ready 1} 1 {[{"id":"m-romeo@example.net","at":1792591082,"also":[]},{"id":"new","at":1,"also":[]}]} 0 1}
+
+# Time goes by for the left nodes' backoff: each is due now.
+proc sm_time_passes {} {
+    set st [[$::_client store] module_get_text [$::_client account_id] syncmigrate retry]
+    dict for {node r} $st { dict set st $node next 0 }
+    [$::_client store] commit [list [::tacky::core::storage::op_module_put_text [$::_client account_id] \
+        syncmigrate retry $st]]
+}
+
+# The wait (ms) before $node is tried again, as kept.
+proc sm_backoff {node} {
+    set st [[$::_client store] module_get_text [$::_client account_id] syncmigrate retry]
+    expr {[dict get $st $node next] - [tacky::clock milliseconds]}
+}
+
+test syncmigrate-a-node-that-never-opens-backs-off-then-is-given-up {an item signed by a device still listed as ours that never opens here: its node is tried again at the next session, then after a wait that doubles up to a cap, and after RETRY_TRIES tries given up on this device (kept in syncmigrate/gaveup, the node never deleted, migrate-left kept for the other devices); `migrated` is true throughout} \
+    {*}$sm_env -body {
+        set o [sm_other]
+        sm_up
+        set saved [list $::tacky_syncmigrate::RETRY_FIRST_MS $::tacky_syncmigrate::RETRY_MAX_MS $::tacky_syncmigrate::RETRY_TRIES]
+        set ::tacky_syncmigrate::RETRY_FIRST_MS 60000
+        set ::tacky_syncmigrate::RETRY_MAX_MS 100000
+        set ::tacky_syncmigrate::RETRY_TRIES 4
+        set ts [expr {[clock microseconds] - 1000000}]
+        ::drafts_srv put $acc $NS_DRAFT bob@example.net [sm_sealed_to_other $o $NS_DRAFT bob@example.net $ts \
+            [::drafts_h::draftXml $ts hidden]]
+        set asked {}
+        set mig {}
+        set waits {}
+        # Try 1 (the move), due at the next session (a wait below 0); try
+        # 2, then 60 s; not due; try 3, then 100 s (120 capped); not due;
+        # try 4: given up; never again.
+        foreach passes {0 0 0 1 0 1 1 0} {
+            if {$passes} { sm_time_passes }
+            $::_client conn clear
+            sm_reconnect
+            set n 0
+            foreach st [$::_client conn get_written] {
+                if {[xsearch $st pubsub items -get @node] eq $NS_DRAFT} { incr n }
+            }
+            lappend asked $n
+            lappend mig [dict get [$::_client sync status] migrated]
+            if {![catch {sm_backoff $NS_DRAFT} w]} { lappend waits [expr {$w / 10000}] }
+        }
+        lassign $saved ::tacky_syncmigrate::RETRY_FIRST_MS ::tacky_syncmigrate::RETRY_MAX_MS ::tacky_syncmigrate::RETRY_TRIES
+        set st [[$::_client store] module_get_text [$::_client account_id] syncmigrate gaveup]
+        list $asked [lsort -unique $mig] [lsort -unique $waits] [dict keys $st] [sm_has $NS_DRAFT] \
+            [dict get [$::_client sync raw tacky migrate-left] value] \
+            [[$::_client store] module_get_text [$::_client account_id] syncmigrate retry]
+    } -result [list {1 1 0 1 0 1 0 0} 1 {-1 5 9} [list $NS_DRAFT] 1 "\[\"$NS_DRAFT\"\]" {}]
+
 cleanupTests

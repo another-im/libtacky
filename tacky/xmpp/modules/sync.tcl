@@ -6,7 +6,10 @@
 # An entry is (ns, key) -> value with a stamp `ts` on a hybrid logical
 # clock (microseconds: a write takes max(now, newest seen + 1)), its
 # writer's OMEMO device id `dev` breaking a tie, and `del` for a tombstone.
-# The newer (ts, dev) wins, a tombstone like any write. Entries are spread
+# The newer (ts, dev) wins, a tombstone like any write, except where an
+# entry written before the account's move was seen here (`pre`) meets one
+# of the well-known keys it never saw: the two are merged (syncmerge.tcl,
+# section 4.1 of the spec) under a fresh stamp. Entries are spread
 # over 64 buckets by the first byte of SHA-256(ns 0x00 key) modulo 64, one
 # item each (b00..b3f); item `head` lists each bucket's last write and the
 # SHA-256 of its plaintext, so a connect reads the head and then only the
@@ -14,7 +17,7 @@
 # nothing; PEP events bring each change.
 #
 #   <bucket xmlns='https://ns.another.im/sync/0' id='b1c' gc='TS'>
-#     <e space='NS' k='KEY' ts='TS' dev='DEV' ?del='1'?>VALUE</e> ...
+#     <e space='NS' k='KEY' ts='TS' dev='DEV' ?del='1'? ?pre='1'?>VALUE</e> ...
 #   </bucket>
 #   <head xmlns='https://ns.another.im/sync/0' buckets='64'>
 #     <b id='b1c' ts='TS' dev='DEV' sha='B64' size='N'/> ...
@@ -41,14 +44,19 @@
 #   events <Changed> <Synced> <Failed> <Migrated>
 #
 # Internal (syncmigrate.tcl):
-#   $client sync put NS KEY VALUE TS ?DEV?   an entry at a given stamp (the
-#       one-time move: an old item's own stamp); the newer wins as from a
-#       device; NS may be `tacky`; -> 1 when it changed something here
+#   $client sync put NS KEY VALUE TS ?DEV? ?DEL? ?MOVE?   an entry at a given
+#       stamp (the one-time move: an old item's own stamp); the newer wins
+#       as from a device, but with MOVE 1 (the move's own entry, written
+#       with nothing of the store in view) a well-known key merges where
+#       section 4.1 says; NS may be `tacky`; -> 1 when it changed something
+#       here; an error when a merge it needed could not be made
 #   $client sync raw NS KEY       -> {value V ts T dev D del 0|1} or ""
 #   $client sync entries NS       -> {KEY {value V ts T ...} ...} held here
 #   $client sync ready            -> 1 once this session's read settled
 #   $client sync verify ENTRIES CMD   read the node back and call
-#       {*}CMD 1|0: whether every {ns key ts} is there at ts or newer
+#       {*}CMD 1|0|again: whether every {ns key ts} is there at ts or newer;
+#       `again` when one is newer but was written before the move was seen
+#       and this device merged something into it that must go up first
 #   $client sync whenReady CMD    CMD once this session's read settled
 #   $client sync onSettle CMD     CMD at every settle, ready or local
 
@@ -72,7 +80,9 @@ tacky::type tacky_sync {
     typevariable FETCH_BATCH 8
 
     variable client
-    # bid -> {entries {NS\0KEY {value V ts T dev D del 0|1 u 0|1}} gc G}
+    # bid -> {entries {NS\0KEY {value V ts T dev D del 0|1 u 0|1 pre 0|1}} gc G}
+    # (`pre`: written by a device that had not seen the account's move
+    # done, section 4.1; absent in what an older build kept: 0)
     variable Buckets {}
     # bid -> the SHA-256 (base64) of the bucket's plaintext as last read
     # from or published to the node.
@@ -298,6 +308,7 @@ tacky::type tacky_sync {
                 set e [dict get $entries $k]
                 lassign [split $k \x00] ns key
                 set a [list -space $ns -k $key -ts [dict get $e ts] -dev [dict get $e dev]]
+                if {[dict getdef $e pre 0]} { lappend a -pre 1 }
                 if {[dict get $e del]} {
                     j e {*}$a -del 1
                 } else {
@@ -342,10 +353,11 @@ tacky::type tacky_sync {
             if {![string is entier -strict $dev] || $dev < 0} { set dev 0 }
             if {[BidOf $ns $key] ne $itemId} continue
             set del [expr {[xsearch $en -get @del] in {1 true}}]
+            set pre [expr {[xsearch $en -get @pre] in {1 true}}]
             set value [expr {$del ? "" : [xsearch $en -get body]}]
             if {!$del && ![ValidValue $value]} continue
             set k [EKey $ns $key]
-            set e [dict create value $value ts $ts dev $dev del $del u 0]
+            set e [dict create value $value ts $ts dev $dev del $del u 0 pre $pre]
             if {[Newer $e [dict getdef $entries $k ""]]} { dict set entries $k $e }
         }
         dict create entries $entries gc $gc
@@ -454,6 +466,8 @@ tacky::type tacky_sync {
     method Settle {} {
         if {![$self ready]} return
         foreach cmd $SettleHooks { catch {{*}$cmd} }
+        # `migrated` reached here is kept from now on (Migrated).
+        catch {$self Migrated}
         if {$State eq "ready"} {
             $client emit sync <Synced>
             $self Flush
@@ -614,15 +628,28 @@ tacky::type tacky_sync {
         set rentries [dict get $remote entries]
         set rgc [dict get $remote gc]
         set changed {}
+        set merged 0
         set ahead 0
         dict for {k e} $rentries {
             $self Saw [dict get $e ts]
+        }
+        dict for {k e} $rentries {
             set mine [dict getdef $entries $k ""]
-            if {[Newer $e $mine]} {
-                dict set entries $k $e
-                if {$mine eq "" ? ![dict get $e del] : 1} { lappend changed $k }
-            } elseif {$mine ne "" && [Newer $mine $e]} {
+            lassign [split $k \x00] ns key
+            set r [$self Resolve $ns $key $e $mine]
+            if {$r eq ""} {
+                if {$mine ne "" && [Newer $mine $e]} { set ahead 1 }
+                continue
+            }
+            lassign $r e m
+            dict set entries $k $e
+            if {$m} {
+                # A merge made here: new to every device, this one's host too.
+                lappend changed $k
+                set merged 1
                 set ahead 1
+            } elseif {$mine eq "" ? ![dict get $e del] : 1} {
+                lappend changed $k
             }
         }
         dict for {k e} $entries {
@@ -648,11 +675,85 @@ tacky::type tacky_sync {
             dict unset Dirty $bid
         }
         $self SaveBucket $bid
+        if {$merged} { $self SaveState }
         foreach k $changed {
             set e [dict get $entries $k]
             lassign [split $k \x00] ns key
             $self Tell $ns $key $e 1
         }
+    }
+
+    # -- merging (section 4.1) -------------------------------------------------
+
+    # What (ns, key) holds once entry $e meets $mine ("" for none): "" when
+    # $mine stays as it is, else {entry merged}: $e itself (merged 0), or a
+    # merge of the two under a fresh stamp from this device (merged 1).
+    # Last writer wins, but a well-known key (syncmerge.tcl's rule) merges
+    # where the newer was written without the older in view:
+    #   - the newer is `pre` (written before its device saw the account's
+    #     move done) and the older a live entry that is not: a value is
+    #     merged in, a tombstone gives the older value back (its writer
+    #     deleted only what it wrote itself);
+    #   - $e is the move's own live entry ($move 1, an old item's value
+    #     under its old stamp, which nobody writing the store saw): merged
+    #     with a live $mine when $e is the newer, or $mine is `pre`, or the
+    #     key is `workspaces` (every part of it stamped, so the merge is
+    #     exact whoever saw what).
+    # A merge that cannot be made (a value not the JSON its key holds, or
+    # one over 16 KiB merged) is last writer wins, and for the move an error
+    # (TACKY SYNC MERGE): what it moves is then not taken, its node kept.
+    method Resolve {ns key e mine {move 0}} {
+        if {[Newer $e $mine]} {
+            set win $e
+            set lose $mine
+            set incoming 1
+        } elseif {[Newer $mine $e]} {
+            set win $mine
+            set lose $e
+            set incoming 0
+        } else {
+            return ""
+        }
+        set keep [expr {$incoming ? [list $e 0] : ""}]
+        set rule [::tacky_syncmerge::rule $ns $key]
+        if {$rule eq "" || $lose eq "" || [dict get $lose del]} { return $keep }
+        set winPre [dict getdef $win pre 0]
+        set losePre [dict getdef $lose pre 0]
+        set moveLive [expr {$move && ![dict get $e del]}]
+        if {$winPre && !$losePre} {
+            set why pre
+        } elseif {$moveLive && $incoming} {
+            set why move
+        } elseif {$moveLive && ![dict get $win del] && ($winPre || $rule eq "workspaces")} {
+            set why move
+        } else {
+            return $keep
+        }
+        if {[dict get $win del]} {
+            set value [dict get $lose value]
+        } elseif {[catch {::tacky_syncmerge::merge $rule [dict get $win value] [dict get $lose value]} value]
+                || ![ValidValue $value]} {
+            jlog inform "sync: $ns/[string length $key]-byte key could not be merged ($why): [string range $value 0 199]"
+            if {$move} {
+                return -code error -errorcode {TACKY SYNC MERGE} \
+                    "sync: the moved value could not be merged into the store's newer one"
+            }
+            return $keep
+        }
+        # Nothing the newer lacks: it stands as it is.
+        if {![dict get $win del] && $value eq [dict get $win value]} { return $keep }
+        list [dict create value $value ts [$self Tick] dev [$self Dev] del 0 u 1 pre 0] 1
+    }
+
+    # 1 while an entry written here is `pre` (section 4.1): this device has
+    # not moved its own copies, or has not seen the account's move done
+    # (the marker `tacky`/`migrated` not in its store). Never in a client
+    # without the move, or an anonymous one.
+    method Early {} {
+        if {![catch {$client anonymous} anon] && $anon} { return 0 }
+        if {[catch {$client syncmigrate localDone} dev]} { return 0 }
+        set m [$self raw tacky migrated]
+        expr {!$dev || $m eq "" || [dict get $m del]}
     }
 
     method Tell {ns key e remote} {
@@ -699,13 +800,17 @@ tacky::type tacky_sync {
 
     # -- writing -----------------------------------------------------------
 
-    # Entry $e for (ns, key) here when it beats what is held; 1 if it did.
-    method Write {ns key e} {
+    # Entry $e for (ns, key) here when it beats what is held, or what it
+    # merges into (Resolve; $move: the move's own entry): "" when nothing
+    # changed, else {entry merged} as now held.
+    method Write {ns key e {move 0}} {
         set bid [BidOf $ns $key]
         set k [EKey $ns $key]
         set b [dict getdef $Buckets $bid [dict create entries {} gc 0]]
         set mine [dict getdef [dict get $b entries] $k ""]
-        if {![Newer $e $mine]} { return 0 }
+        set r [$self Resolve $ns $key $e $mine $move]
+        if {$r eq ""} { return "" }
+        lassign $r e merged
         # The limits, before anything changes.
         lassign [$self Totals] n bytes
         set add [EntrySize $k $e]
@@ -726,7 +831,7 @@ tacky::type tacky_sync {
         $self SaveBucket $bid
         $self SaveState
         $self SchedulePublish
-        return 1
+        list $e $merged
     }
 
     method Args {verb args} {
@@ -763,9 +868,12 @@ tacky::type tacky_sync {
         if {$cur ne "" && ![dict get $cur del] && [dict get $cur value] eq $value} {
             return [View $ns $key $cur]
         }
-        set e [dict create value $value ts [$self Tick] dev [$self Dev] del 0 u 1]
-        $self Write $ns $key $e
-        $self Tell $ns $key $e 0
+        # Written before this device saw the account's move: merged into
+        # what it never saw, rather than over it (section 4.1).
+        set pre [expr {[::tacky_syncmerge::rule $ns $key] ne "" && [$self Early]}]
+        set e [dict create value $value ts [$self Tick] dev [$self Dev] del 0 u 1 pre $pre]
+        lassign [$self Write $ns $key $e] e merged
+        $self Tell $ns $key $e $merged
         View $ns $key $e
     }
 
@@ -778,9 +886,13 @@ tacky::type tacky_sync {
         lassign [$self Args delete {*}$args] ns key
         set cur [$self raw $ns $key]
         if {$cur eq "" || [dict get $cur del]} { return [View $ns $key $cur] }
-        set e [dict create value "" ts [$self Tick] dev [$self Dev] del 1 u 1]
-        $self Write $ns $key $e
-        $self Tell $ns $key $e 0
+        # Early, the delete of a value written early too: it took away only
+        # what its writer wrote (section 4.1). Of any other, it saw what it
+        # deleted.
+        set pre [expr {[dict getdef $cur pre 0] && [::tacky_syncmerge::rule $ns $key] ne "" && [$self Early]}]
+        set e [dict create value "" ts [$self Tick] dev [$self Dev] del 1 u 1 pre $pre]
+        lassign [$self Write $ns $key $e] e merged
+        $self Tell $ns $key $e $merged
         View $ns $key $e
     }
 
@@ -827,15 +939,22 @@ tacky::type tacky_sync {
     # This device's move is complete (syncmigrate.tcl): its own copies
     # moved, and the account's old nodes moved (`tacky`/`migrated`, nodes
     # still to delete or not) or this store never reaching the server
-    # (`local`: no OMEMO identity, no private PEP). An anonymous session
+    # (`local`: no OMEMO identity, no private PEP). Once true on this
+    # device it stays true (kept, syncmigrate reached): a store `local` for
+    # a while that then reaches the server before the account's move is
+    # done does not take it back; what its host writes meanwhile is `pre`
+    # (Early) and merged into what the move brings. An anonymous session
     # has nothing to move.
     method Migrated {} {
         if {![catch {$client anonymous} anon] && $anon} { return 1 }
+        if {![catch {$client syncmigrate reached} r] && $r} { return 1 }
         set dev 1
         catch {set dev [$client syncmigrate localDone]}
         set m [$self raw tacky migrated]
         set account [expr {$m ne "" && ![dict get $m del]}]
-        expr {$dev && ($account || $State eq "local")}
+        if {!($dev && ($account || $State eq "local"))} { return 0 }
+        catch {$client syncmigrate setReached}
+        return 1
     }
 
     # -- internal ------------------------------------------------------------
@@ -859,14 +978,16 @@ tacky::type tacky_sync {
         return $out
     }
 
-    method put {ns key value ts {dev 0} {del 0}} {
+    method put {ns key value ts {dev 0} {del 0} {move 0}} {
         if {![ValidNs $ns 0] || ![ValidKey $key] || ![ValidValue $value]} {
             error "sync put: not an entry the store takes: $ns $key"
         }
         $self Saw $ts
-        set e [dict create value $value ts $ts dev $dev del $del u 1]
-        if {![$self Write $ns $key $e]} { return 0 }
-        $self Tell $ns $key $e 0
+        set e [dict create value $value ts $ts dev $dev del $del u 1 pre 0]
+        set r [$self Write $ns $key $e $move]
+        if {$r eq ""} { return 0 }
+        lassign $r e merged
+        $self Tell $ns $key $e $merged
         return 1
     }
 
@@ -1052,24 +1173,43 @@ tacky::type tacky_sync {
     method OnVerify {entries bids cmd stanza} {
         if {[xsearch $stanza -get @type] eq "error"} { {*}$cmd 0; return }
         set got {}
+        set xmls {}
         xsearch $stanza pubsub items item -script itemNode {
             set bid [xsearch $itemNode -get @id]
-            if {[catch {ParseBucket [$self Open $itemNode] $bid} b]} {
+            if {[catch {ParseBucket [set xml [$self Open $itemNode]] $bid} b]} {
                 jlog inform "sync: bucket $bid did not open on reading back: $b"
                 continue
             }
-            dict set got $bid [dict get $b entries]
+            dict set got $bid $b
+            dict set xmls $bid $xml
         }
+        set early {}
         foreach {ns key ts} $entries {
             set bid [BidOf $ns $key]
-            set e [dict getdef [dict getdef $got $bid {}] [EKey $ns $key] ""]
+            set e [dict getdef [dict getdef $got $bid {entries {}}] entries [EKey $ns $key] ""]
             if {$e eq "" || [dict get $e ts] < $ts} {
                 jlog inform "sync: bucket $bid did not read back with $ns/[string length $key]-byte key at its stamp"
                 {*}$cmd 0
                 return
             }
+            # Newer, but written before its device saw the move: it may
+            # lack what was moved (section 4.1).
+            if {[dict get $e ts] > $ts && [dict getdef $e pre 0] && [::tacky_syncmerge::rule $ns $key] ne ""} {
+                dict lappend early $bid [list $ns $key $e]
+            }
         }
-        {*}$cmd 1
+        # Merged here as a read of the node would: what this device holds of
+        # the moved value goes up over it before the move counts it there.
+        set again 0
+        dict for {bid list} $early {
+            dict set Seen $bid [Sha [dict get $xmls $bid]]
+            $self Merge $bid [dict get $got $bid]
+            foreach l $list {
+                lassign $l ns key e
+                if {[Newer [$self raw $ns $key] $e]} { set again 1 }
+            }
+        }
+        {*}$cmd [expr {$again ? "again" : 1}]
     }
 }
 

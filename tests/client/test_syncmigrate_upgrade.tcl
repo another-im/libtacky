@@ -164,9 +164,11 @@ test syncmigrate-upgrade-from-an-rc7-store {an rc7 store's move: ordinary chats'
             [up_has $PS] [up_has $COVER#metadata]]
 
         # 3. A device whose own copies are not moved yet (its mark not
-        # there; the account's marker is) moves its local-only draft.
+        # there, nor `migrated` ever reached; the account's marker is)
+        # moves its local-only draft.
         [$::_client store] commit [list [::tacky::core::storage::op_module_delete [$::_client account_id] \
-            syncmigrate local]]
+            syncmigrate local] [::tacky::core::storage::op_module_delete [$::_client account_id] \
+            syncmigrate reached]]
         $::_client setting set -key draft:dave@example.net -value [list [expr {$ts + 1}] "local only"]
         set before [dict get [$::_client sync status] migrated]
         up_reconnect
