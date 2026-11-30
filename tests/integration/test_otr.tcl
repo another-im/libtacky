@@ -166,6 +166,15 @@ namespace eval ::test::otr_int {
         llength [lmap m $page { expr {[dict getdef $m unreadable ""] ne "" ? 1 : [continue]} }]
     }
 
+    # The rows of a page that omemoHistory wrote, read here: its six
+    # messages, by their text.
+    proc ownOmemo {page} {
+        llength [lmap m $page {
+            expr {[dict getdef $m unreadable ""] eq ""
+                && [regexp {^omemo [123] from } [::test::helpers::msgText $m]] ? 1 : [continue]}
+        }]
+    }
+
     # The MAM queries ACC wrote whose `with` is WITH (its console).
     proc mamQueries {acc with} {
         set n 0
@@ -401,7 +410,13 @@ namespace eval ::test::otr_int {
     # waited for the other device for good. With OMEMO history archived:
     # both rows listed among the newest, the secret chat's page empty with
     # no archive query for it, the ordinary chat's page as it was, and the
-    # handshake done once romeo accepts.
+    # handshake done once romeo accepts. The plain chat's page may hold
+    # rows no device of this case can read: romeo and juliet's archive
+    # keeps every earlier suite's OMEMO, sealed for devices gone with their
+    # stores (a second run of this suite on one server is enough), which
+    # the catch-up files as "cannot be read on this device". So the case
+    # asks that no row turned unreadable and that its own six are read,
+    # not that the page has no unreadable row at all.
     test otr-int-secret-chat-beside-omemo-history \
         {after OMEMO both ways: both secret rows newest, its history empty and never asked of MAM, the plain chat unchanged, then encrypted on accept} \
         {*}$common -body {
@@ -431,10 +446,10 @@ namespace eval ::test::otr_int {
             }
             list $listed [llength $page] [mamQueries $JULIET $rfull] \
                 [expr {[llength $plainAfter] == [llength $plainBefore]}] \
-                [unreadable $plainAfter] [unreadable $plainBefore] \
+                [expr {[unreadable $plainAfter] - [unreadable $plainBefore]}] [ownOmemo $plainBefore] \
                 [llength [[tacky client $JULIET] message messagestore rows $rfull]] \
                 [dict get [tacky otr state -acc $ROMEO -jid $jfull] state]
-        } -result {{secret awaiting 1 secret pending 1} 0 0 1 0 0 0 encrypted}
+        } -result {{secret awaiting 1 secret pending 1} 0 0 1 0 6 0 encrypted}
 
     # Nobody answers: romeo's device holds the request and nobody accepts.
     # juliet gives up after AWAIT_TTL_MS with an error, not "waiting" for
