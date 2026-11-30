@@ -152,6 +152,9 @@ namespace eval ::tacky::xmpp::client::matrix {
     # seeds from another device of the account before it says they are
     # not to be had (own_keys cross_signing `unavailable`).
     variable XSIGN_WAIT_MS 30000
+    # A read of our own node that failed is asked again this much later
+    # (OnOwnQueried); nothing is bootstrapped meanwhile.
+    variable OWN_RETRY_MS 30000
     # How many to-device marks are kept against a second copy (a carbon,
     # the archive's).
     variable TDSEEN_MAX 4096
@@ -1192,9 +1195,26 @@ tacky::type tacky_matrix {
         $self Query [list $me] [mymethod OnOwnQueried]
     }
 
+    # Our own node read (or not). A read that failed (a timeout, an error
+    # other than item-not-found) is not "no cross-signing item": taken for
+    # one, a device without our seeds would make new ones and replace the
+    # account's keys for every contact (FR13 C2). It is asked again
+    # OWN_RETRY_MS later, and nothing is made meanwhile.
     method OnOwnQueried {ok} {
+        if {!$ok} {
+            set OwnQueried 0
+            jlog inform "matrix: our own keys were not read; asked again in\
+                [expr {$::tacky::xmpp::client::matrix::OWN_RETRY_MS / 1000}] s"
+            lappend Afters [tacky::clock after $::tacky::xmpp::client::matrix::OWN_RETRY_MS \
+                [mymethod RetryOwn]]
+            return
+        }
         set OwnQueried 2
         $self MaybeBootstrap
+    }
+
+    method RetryOwn {} {
+        if {$Live && !$OwnQueried} { $self QueryOwn }
     }
 
     # Ask the gateway for USERS' keys (pages of QUERY_PAGE); CMD hears 1|0.

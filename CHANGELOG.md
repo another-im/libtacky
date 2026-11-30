@@ -55,6 +55,16 @@ Host-visible
   such a message anyway, having read it (FR13 A1).
 
 Fixed
+- Cross-signing: a read of our own megolm/0 node that failed (a timeout,
+  an error other than item-not-found) is no longer taken for a node
+  without the account's keys. A device without the seeds made new ones
+  then, replaced the account's cross-signing item and its sealed seeds,
+  and every contact saw the master key change. The read is made again 30
+  s later and nothing is made meanwhile (FR13 C2). A synced list
+  (pte_seal) whose read failed is not taken as read either: nothing goes
+  up over the node, its owner is not told it was read (the Matrix seeds'
+  wait no longer ends `unavailable` on a failed read), and the node is
+  read again on the refetch delays.
 - An mtproto/1 secret chat's address whose rows are in the store is
   claimed even when the chat is no longer the module's and the
   transport's subscription is gone, or its domain's disco#info lacks the

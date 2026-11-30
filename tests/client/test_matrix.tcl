@@ -615,6 +615,52 @@ test matrix-cross-signing-unavailable-is-reset-only-on-the-users-word \
             [dict get [::mxg::last matrix <CrossSigning>] -state]
     } -result {unavailable {} ready 1 1 ready}
 
+test matrix-cross-signing-a-failed-read-of-our-own-node-makes-no-keys \
+    {since 1.3.0 (FR13 C2): the second device's read of our own node times out and its secrets list is read empty: it makes no keys of its own (an errored read is no empty node), asks the node again OWN_RETRY_MS later, finds the account's master key and waits for the seeds} \
+    {*}$::mxg::common -body {
+        ::mxg::up c
+        set mpub [dict get [c matrix own_keys] master_key]
+        set was $::tacky::xmpp::client::matrix::OWN_RETRY_MS
+        set ::tacky::xmpp::client::matrix::OWN_RETRY_MS 100
+        dict set ::mxg::FailRead e [list $::mxg::NS]
+        set ::mxg::Deaf [lsearch -all -inline -not -exact $::mxg::Deaf e]
+        e conn fire_ready 0
+        ::mxg::pump
+        e matrix SecretsAhead 0
+        ::mxg::pump
+        set k [e matrix own_keys]
+        set out [list [dict get $k master_key] [llength [::mxg::sent e signing-keys]] [dict get $k cross_signing]]
+        dict unset ::mxg::FailRead e
+        after 300 {set ::mxg_waited 1}; vwait ::mxg_waited
+        ::mxg::pump
+        set ::tacky::xmpp::client::matrix::OWN_RETRY_MS $was
+        set k [e matrix own_keys]
+        lappend out [dict get $k master_key] [llength [::mxg::sent e signing-keys]] [dict get $k cross_signing] \
+            [expr {[dict get [c matrix own_keys] master_key] eq $mpub}]
+    } -result {{} 0 waiting {} 0 waiting 1}
+
+test matrix-cross-signing-a-failed-read-of-the-secrets-is-no-empty-list \
+    {since 1.3.0 (FR13 C2): the second device's read of the sealed secrets list times out: it is not taken as read, so the wait for the seeds does not run out into `unavailable` (which offers the reset), and nothing goes up over the node} \
+    {*}$::mxg::common -body {
+        ::mxg::up c
+        set was $::tacky::xmpp::client::matrix::XSIGN_WAIT_MS
+        set ::tacky::xmpp::client::matrix::XSIGN_WAIT_MS 50
+        set ::_emitted {}
+        dict set ::mxg::FailRead e [list https://ns.another.im/matrix-secrets/0]
+        set ::mxg::Deaf [lsearch -all -inline -not -exact $::mxg::Deaf e]
+        e conn fire_ready 0
+        ::mxg::pump
+        e matrix WantLists
+        ::mxg::pump
+        after 200 {set ::mxg_waited 1}; vwait ::mxg_waited
+        ::mxg::pump
+        set ::tacky::xmpp::client::matrix::XSIGN_WAIT_MS $was
+        dict unset ::mxg::FailRead e
+        list [e matrix SecretsWereRead] [dict get [e matrix own_keys] cross_signing] \
+            [lmap ev [::mxg::events matrix <CrossSigning>] { dict get $ev -state }] \
+            [llength [::mxg::sent e signing-keys]]
+    } -result {0 waiting {} 0}
+
 # ---- the store, the switch -----------------------------------------------------------------
 
 test matrix-the-store-keeps-the-device-and-its-sessions \
