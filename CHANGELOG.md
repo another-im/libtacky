@@ -10,6 +10,12 @@ Host-visible
   `Attachment.thumb` as a `data:` URI with its width and height, told by
   `<Edited>`. Before, such a row had no thumbnail until the picture itself
   was downloaded.
+- Two invitations from one room waiting in its chat are one row: a second
+  pending mediated invitation from the same room is merged into the first,
+  which takes its reason and password where it had none, and the copy is
+  deleted locally (`message <Deleted>`). MongooseIM relays one of its own,
+  with no reason, when an owner makes us a member of a members-only room,
+  beside the owner's invitation.
 - A joined room answering a presence of ours item-not-found is asked with
   a self-ping (XEP-0410) before we count ourselves out of it: one such
   answer is no proof (MongooseIM under load sends it to an occupant now

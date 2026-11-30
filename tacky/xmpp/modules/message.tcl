@@ -15368,6 +15368,11 @@ tacky::type tacky_message {
             if {[dict get $row poll] ne "" && [$client has polls]} {
                 $client polls OnStored $chatJid $ts
             }
+            # A room's invitation in room?join while another from the same
+            # room still waits there: one row (FoldInvites).
+            if {[IsRoomChatJid $chatJid] && [dict get $row invite_room] ne ""} {
+                $self FoldInvites $chatJid [dict get $row invite_room]
+            }
             if {$caption} {
                 $self FoldCaption $chatJid $row 0
             } elseif {[llength [dict get $row attachments]] > 0} {
@@ -15376,6 +15381,48 @@ tacky::type tacky_message {
                 }
             }
         }
+    }
+
+    # A room's invitations waiting in its room?join are one row: a second
+    # one from the same room -- MongooseIM relays one of its own when an
+    # owner makes us a member of a members-only room, beside the owner's
+    # own mediated invitation -- is merged into the oldest, which takes its
+    # reason and password where it had none, and goes (a local delete, so
+    # the archive's copy of it is not stored again). Only invitations still
+    # pending (not turned down) are merged; the kept row is patched.
+    method FoldInvites {chatJid room} {
+        set pending {}
+        foreach at [$messagestore invitesToRoom $room room] {
+            lassign $at chat ts
+            if {$chat ne $chatJid} continue
+            set inv [$messagestore inviteAt $chatJid $ts]
+            if {$inv eq "" || [dict get $inv state] ne ""} continue
+            lappend pending [list $ts [dict get $inv invite]]
+        }
+        if {[llength $pending] < 2} return
+        set pending [lsort -integer -index 0 $pending]
+        lassign [lindex $pending 0] keepTs keep
+        set changed 0
+        set ids {}
+        foreach p [lrange $pending 1 end] {
+            lassign $p ts inv
+            foreach key {reason password} {
+                if {[dict getdef $keep $key ""] eq "" && [dict getdef $inv $key ""] ne ""} {
+                    dict set keep $key [dict get $inv $key]
+                    set changed 1
+                }
+            }
+            set row [$messagestore rowAt $chatJid $ts]
+            if {$row ne "" && [dict get $row id] ne ""} { lappend ids [dict get $row id] }
+        }
+        if {$changed} { $messagestore setInvite $chatJid $keepTs $keep }
+        if {[llength $ids]} {
+            set gone [dict get [$messagestore deleteRows $chatJid $ids] ids]
+            if {[llength $gone]} {
+                $client emit message <Deleted> -jid $chatJid -ids $gone
+            }
+        }
+        $self EmitMessagePatch $chatJid $keepTs
     }
 
     # Fold the caption row $cap (a column dict, attach_to set) into the media

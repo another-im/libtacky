@@ -3557,13 +3557,13 @@ tacky::type tacky_messagestore {
         set ts [Int $ts]
         set out ""
         $db eval {SELECT kind, from_jid, server_id, origin_id, own_id, wire_id, attach_to,
-                attached_ts, attachments, poll FROM chat_message WHERE account_id=$account
+                attached_ts, attachments, poll, invite_room FROM chat_message WHERE account_id=$account
                 AND chat_jid=$chatJid AND timestamp=$ts} r {
             set out [dict create kind $r(kind) from_jid $r(from_jid) \
                 server_id $r(server_id) origin_id $r(origin_id) own_id $r(own_id) \
                 wire_id $r(wire_id) \
                 attach_to $r(attach_to) attached_ts $r(attached_ts) \
-                attachments $r(attachments) poll $r(poll)]
+                attachments $r(attachments) poll $r(poll) invite_room $r(invite_room)]
         }
         return $out
     }
@@ -4370,6 +4370,15 @@ tacky::type tacky_messagestore {
             set found [dict create invite $r(invite) state $r(invite_state)]
         }
         return $found
+    }
+
+    # An invite row's invite dict rewritten in place (message.tcl
+    # FoldInvites: a second invitation from the same room merged into it).
+    method setInvite {chatJid ts invite} {
+        set ts [Int $ts]
+        $db eval {UPDATE chat_message SET invite=$invite
+            WHERE account_id=$account AND chat_jid=$chatJid AND timestamp=$ts
+              AND kind='message' AND invite != ''}
     }
 
     method setInviteState {chatJid ts state} {

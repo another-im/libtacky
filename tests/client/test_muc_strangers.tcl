@@ -593,3 +593,55 @@ test muc-strangers-decline-from-a-subscribed-room-passes \
         }]
         list [ms_events <Decline>] [ms_blocked]
     } -result {1 {}}
+
+# -- Two invitations from one room are one row --------------------------------
+# MongooseIM relays an invitation of its own (no reason) when an owner makes
+# us a member of a members-only room, beside the owner's own mediated one.
+
+proc ms_invite_reason {from inviter reason} {
+    set ::ms_reason $reason
+    $::_client conn feed [j message -from $from -id inv[incr ::ms_inv_seq] {
+        j x -ns http://jabber.org/protocol/muc#user {
+            j invite -from $inviter { if {$::ms_reason ne ""} { j reason -body $::ms_reason } }
+        }
+    }]
+}
+
+proc ms_invite_rows {chat} {
+    lmap m [dict get [$::_client message messagestore get latest $chat] messages] {
+        set ct [dict getdef $m content {}]
+        if {[dict getdef $ct type ""] ne "invite"} continue
+        list [dict get $ct reason] [dict get $ct state]
+    }
+}
+
+test muc-strangers-second-mediated-invite-from-a-room-folds-into-the-first \
+    {a second pending mediated invitation from the same room merges into the first row, which takes its reason; the duplicate is deleted locally (<Deleted>), one row stays} \
+    {*}$ms_common -body {
+        ms_open
+        ms_invite_reason new@muc.example.org friend@example.org ""
+        ms_invite_reason new@muc.example.org friend@example.org "the team"
+        set deleted [llength [lmap e $::_emitted {
+            if {[lrange $e 0 1] ne {message <Deleted>}} continue; set e}]]
+        list [ms_invite_rows new@muc.example.org?join] $deleted
+    } -result {{{{the team} pending}} 1}
+
+test muc-strangers-invites-from-two-rooms-stay-two-rows \
+    {invitations from two different rooms are not merged} \
+    {*}$ms_common -body {
+        ms_open
+        ms_invite_reason one@muc.example.org friend@example.org a
+        ms_invite_reason two@muc.example.org friend@example.org b
+        list [ms_invite_rows one@muc.example.org?join] [ms_invite_rows two@muc.example.org?join]
+    } -result {{{a pending}} {{b pending}}}
+
+test muc-strangers-a-declined-invite-is-not-merged-into \
+    {a new invitation after the last was turned down is a row of its own, the declined one kept as it was} \
+    {*}$ms_common -body {
+        ms_open
+        ms_invite_reason new@muc.example.org friend@example.org first
+        set ts [dict get [lindex [dict get [$::_client message messagestore get latest new@muc.example.org?join] messages] 0] timestamp]
+        $::_client message messagestore setInviteState new@muc.example.org?join $ts declined
+        ms_invite_reason new@muc.example.org friend@example.org again
+        lsort [ms_invite_rows new@muc.example.org?join]
+    } -result {{again pending} {first declined}}
