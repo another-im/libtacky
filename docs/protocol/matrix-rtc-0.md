@@ -7,8 +7,8 @@ signalling, the frame cryptor and the key policy: the LiveKit client
 `tacky-livekit` through `ext/livekit`),
 `tacky::core::net::ws` (the SFU's WebSocket). A gateway that speaks this
 extension is any XMPP service that federates with Matrix for the users of
-its server and already speaks [matrix-e2e-0.md](matrix-e2e-0.md); libtacky
-names none.
+its server and already is a Matrix gateway of
+[megolm-0.md](megolm-0.md) §10; libtacky names none.
 
 A MatrixRTC call is a call in a Matrix room (a DM or a group room) whose
 media runs through a LiveKit SFU (the "focus"), not between the clients.
@@ -25,27 +25,29 @@ The Matrix side is MSC4143 (MatrixRTC), MSC4354 (sticky events), MSC4140
 LiveKit), and the client-server API's OpenID endpoints of spec v1.19, as
 deployed on 2026-11-11 (Element Call, Element X, lk-jwt-service). This
 document is only the XMPP between the device and `G`. The legacy Matrix
-VoIP module (`m.call.*` in a DM) keeps riding on `matrix-e2e:0`'s
-`<event/>` (its "Calls" section); the two coexist.
+VoIP module (`m.call.*` in a DM) keeps riding on megolm-0.md's room
+`<event/>` (§6) under its `https://ns.another.im/megolm/0#calls` gate
+(§10); the two coexist.
 
 ## Addresses
 
-As in matrix-e2e-0.md: `G` the gateway's service JID, a Matrix user
+As in megolm-0.md §10: `G` the gateway's service JID, a Matrix user
 `@u:srv` is `u%srv@G`, a room is `!opaque%srv@G` or `#alias%srv@G` (a MUC
 room), a DM with `@u:srv` is the 1:1 chat with `u%srv@G`. The "chat JID"
 below is the room's JID or, for a DM, the peer's `u%srv@G`. A device is its
-full JID and the Matrix `device_id` it registered with `<device/>`
-(matrix-e2e-0.md); `G` binds that device id to the resource and is the only
-one to name it on the Matrix side.
+full JID and its Matrix `device_id`, computed from the account's
+`…megolm/0` PEP item and the resource (megolm-0.md §1.2); `G` binds the
+two the same way, stores nothing, and is the only one to name the device
+on the Matrix side.
 
 ## Discovery
 
 - `G`, every `u%srv@G` and every room JID advertise
-  `https://ns.another.im/matrix-rtc/0` in disco#info beside `https://ns.another.im/matrix-e2e/0`
+  `https://ns.another.im/matrix-rtc/0` in disco#info beside `https://ns.another.im/megolm/0`
   and the identity `gateway/matrix`. A Matrix chat on such a gateway is
   callable with MatrixRTC.
 - The device advertises `https://ns.another.im/matrix-rtc/0` in its XEP-0115 caps only
-  while it advertises `https://ns.another.im/matrix-e2e/0` (the installation setting
+  while it advertises `https://ns.another.im/megolm/0` (the installation setting
   `matrix_e2e_enabled` not `0`, on when unset since 1.3.0, and a Matrix
   gateway found) and was built with MatrixRTC.
 - **Capability gate.** `G` forwards the `<state/>` messages below only to
@@ -54,7 +56,7 @@ one to name it on the Matrix side.
   from a resource whose caps lack the feature is answered
   `feature-not-implemented`; one that is not from a full JID of a user of
   the gateway's server is `not-allowed`. The legacy `m.call.*` forwarding
-  keeps its own `https://ns.another.im/matrix-e2e/0#calls` gate.
+  keeps its own `https://ns.another.im/megolm/0#calls` gate.
 
 ## The Matrix event types carried
 
@@ -68,8 +70,14 @@ one to name it on the Matrix side.
 
 These are "the RTC types" below. Media keys are **not** among them: they
 travel as Olm to-device `io.element.call.encryption_keys` (stable name
-`m.rtc.encryption_key`) inside `m.room.encrypted`, through
-matrix-e2e-0.md's `<to-device/>` unchanged.
+`m.rtc.encryption_key`) inside `m.room.encrypted`, in megolm-0.md's
+`<to-device/>` messages (§3), each content object unchanged. The content
+is Element Call's: `room_id`, `media_key {index, key}` and the same object
+as `keys` (Element Call before `media_key` reads `keys` as that object),
+`member {claimed_device_id, id}`; the device reads `media_key`, else `keys`
+as an object or an array's first, the key in standard or URL-safe base64,
+padded or not (Element Call writes padded standard base64; the device
+writes it unpadded).
 
 ## Transport
 
@@ -108,7 +116,7 @@ user from this resource's device.
 
 - `type` is one of the RTC types; any other is `not-acceptable` +
   `<bad-type/>`. Plain timeline events keep going through
-  matrix-e2e-0.md's `<event/>`.
+  megolm-0.md's room `<event/>` (§6).
 - A `<send/>` with none of `state_key`, `sticky_ms` or `delay_ms` is
   accepted only for the notification and decline types (timeline events);
   for any other type it is `not-acceptable` + `<bad-type/>`.
@@ -134,7 +142,7 @@ user from this resource's device.
 - The content is at most 16 KiB of JSON (`not-acceptable` + `<too-large/>`).
 - In an encrypted room the RTC types are sent in the clear (membership is
   plaintext in MatrixRTC, as Element sends it). A notification the device
-  wants sealed goes as a Megolm `<event/>` of matrix-e2e-0.md instead.
+  wants sealed goes as a Megolm `<event/>` of megolm-0.md (§6) instead.
 - `txn` deduplicates: a second `<send/>` with the same `txn` from the same
   device within 5 minutes is answered with the first one's result and sends
   nothing.
@@ -259,7 +267,7 @@ does not do this yet answers `feature-not-implemented`.
   or whose `sticky_key` is not `member.id`, is stored (the room version
   allows it) and not forwarded. The device checks again.
 - An RTC event that arrives Megolm-encrypted (a notification in an
-  encrypted room) is an `m.room.encrypted` `<event/>` of matrix-e2e-0.md,
+  encrypted room) is an `m.room.encrypted` `<event/>` of megolm-0.md (§6),
   as before; the device opens it and treats it as if it came here.
 - Beyond 600 forwarded RTC events a minute from one remote server, the rest
   are stored and not forwarded.
@@ -343,7 +351,7 @@ What `tacky/xmpp/modules/matrixrtc.tcl` does with the above (`proc` and
   `<State>` with reason `declined`, the chat's call row `declined`,
   outgoing); in a room it only marks that member (`<State>` `declined`).
 - **A legacy call crossing** (`Crossing`, `Busy`; matrixcall.tcl's
-  `Invited`): a legacy call (`m.call.*`, matrix-e2e-0.md's "Calls") and a
+  `Invited`): a legacy call (`m.call.*` under megolm-0.md's `#calls` gate) and a
   MatrixRTC call in the same DM, the first one rings and the second is
   turned away, told as `groupcall <Warning>` `-code call-crossed`:
 

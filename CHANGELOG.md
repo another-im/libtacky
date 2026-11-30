@@ -24,6 +24,14 @@ Host-visible
   item-not-found from a room that is gone, still puts us out as before
   (an involuntary `<Left>`); a pong keeps us in. A `join` waiting on a
   nick change still fails at once.
+- A MatrixRTC call in a gateway's DM or room (megolm/0): a member's call
+  key that comes while our token is still asked (our membership already
+  out, as Element Call answers it at once) is held for the call instead of
+  dropped as one for a call we are not in; such a call used to show the
+  member's frames as `missingKey` for good. Our call key's content carries
+  `keys` as the same object as `media_key`, as Element Call writes it
+  (Element Call before `media_key` read our array as no key at all), and a
+  member's key is read from `keys` as an object too (theirs was dropped).
 - A Muji call never goes unencrypted on its own (the owner's ruling of
   2026-11-30): a call invite or answer that cannot be sealed in a chat
   whose OMEMO is on (a peer with OMEMO 0.3 alone, as Dino) is still

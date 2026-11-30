@@ -733,7 +733,7 @@ test matrixrtc-a-media-backend-without-frame-access-cannot-join \
 # ---- keys ------------------------------------------------------------------------------
 
 test matrixrtc-our-key-goes-to-bobs-device-over-olm \
-    {in the call the policy's key is drawn and set in the cryptor as ours, sent Olm-encrypted as io.element.call.encryption_keys to bob's device (room_id, media_key and keys, claimed_device_id our device), and used} \
+    {in the call the policy's key is drawn and set in the cryptor as ours, sent Olm-encrypted as io.element.call.encryption_keys to bob's device (room_id, media_key and keys the same object as Element Call writes them, claimed_device_id our device), and used} \
     {*}$::mxr::env -body {
         ::mxr::joined
         set got [lmap g $::mxg::peer::Got { if {[lindex $g 1] ne "io.element.call.encryption_keys"} continue; set g }]
@@ -741,11 +741,12 @@ test matrixrtc-our-key-goes-to-bobs-device-over-olm \
         set set [lindex [::mxr::lk::calls cryptor set_key] 0]
         list [llength $got] $dev [expr {[::mxg::M jval $c room_id] eq [::mxg::roomOfJid $::mxg::BOBJID]}] \
             [::mxg::M jval $c media_key index] [string length [::mxg::M unb64 [::mxg::M jval $c media_key key]]] \
-            [llength [::mxg::M jlist [::mxg::M jget $c keys]]] [expr {[::mxg::M jval $c member claimed_device_id] eq [::mxg::devOf c]}] \
+            [::mxg::M jkind [::mxg::M jget $c keys]] [expr {[::mxg::M jval $c keys key] eq [::mxg::M jval $c media_key key]}] \
+            [expr {[::mxg::M jval $c member claimed_device_id] eq [::mxg::devOf c]}] \
             [expr {[::mxg::M unb64 [::mxg::M jval $c media_key key]] eq [lindex $set 3]}] \
             [expr {[lindex $set 1] eq ""}] [lindex $set 2] \
             [lmap c [::mxr::lk::calls cryptor use] { lindex $c 1 }]
-    } -result {1 BOBPHONEAA 1 0 32 1 1 1 1 0 0}
+    } -result {1 BOBPHONEAA 1 0 32 object 1 1 1 1 0 0}
 
 test matrixrtc-our-key-goes-to-every-member-the-policy-names-at-once \
     {a policy send naming several members at once (bob's phone and laptop both in the call when we join) sends our key to each of their devices} \
@@ -788,6 +789,28 @@ test matrixrtc-bobs-key-is-taken-only-over-olm-from-his-member-device \
         set st [lindex [::mxr::ev <State>] end]
         list $theirs [dict get [lindex [dict get $st -participants] 0] encrypted]
     } -result {{{3 D}} 1}
+
+test matrixrtc-a-key-in-every-shape-element-call-writes-is-read \
+    {CallKeyOf reads media_key; else keys as an object (Element Call before media_key) or an array's first; the key in padded or unpadded, standard or URL-safe base64; a keys string or a short key is malformed} \
+    -body {
+        set J ::tacky::xmpp::matrix
+        set raw [binary format H* [string repeat fb 32]]
+        set std [binary encode base64 $raw]
+        set url [string map {+ - / _} [string trimright $std =]]
+        proc mk {J idx enc} { ${J}::jobj index [${J}::jint $idx] key [${J}::jstr $enc] }
+        set out {}
+        foreach c [list \
+                [${J}::jobj media_key [mk $J 1 $std] keys [mk $J 1 $std]] \
+                [${J}::jobj keys [mk $J 2 $std]] \
+                [${J}::jobj keys [${J}::jarr [mk $J 3 [string trimright $std =]]]] \
+                [${J}::jobj keys [mk $J 4 $url]] \
+                [${J}::jobj keys [${J}::jstr $std]] \
+                [${J}::jobj keys [mk $J 5 [binary encode base64 [string range $raw 0 15]]]]] {
+            set ik [::mxr::P CallKeyOf $c]
+            lappend out [expr {$ik eq "" ? "-" : [list [lindex $ik 0] [expr {[lindex $ik 1] eq $raw}]]}]
+        }
+        set out
+    } -result {{1 1} {2 1} {3 1} {4 1} - -}
 
 test matrixrtc-a-full-rejoin-keeps-the-members-keys \
     {the SFU's Leave RECONNECT (a full rejoin: a new token, a new session and frame E2EE) sets bob's key, taken before, in the new E2EE at the new JoinResponse: nobody sends it again for our reconnect} \

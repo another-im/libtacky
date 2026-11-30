@@ -2084,7 +2084,7 @@ test muxvoice-a-megolm-call-sends-our-key-over-olm-to-the-occupancys-devices \
         set r [list $::mg(joinkey) [dict get $st e2ee] [lsearch -all -inline -index 0 $::vk(e2ee) use_key] \
             [llength $::mg(sent)] [lindex $s 0] [lindex $s 1] [${J}::jval $c room_id] [${J}::jval $c device_id] \
             [${J}::jval $c member user_id] [${J}::jval $c member id] \
-            [string length [binary decode base64 [string map {- + _ /} [${J}::jval [lindex [${J}::jlist [${J}::jget $c keys]] 0] key]]=]] \
+            [string length [binary decode base64 [string map {- + _ /} [${J}::jval $c keys key]]=]] \
             [nasked keys] [dict get $keys mode] [dict get $keys state] [dict get $keys missing] \
             [dict get $keys authenticated] [lmap d [dict get $keys megolm] { list [dict get $d occupant_id] [dict get $d user_id] [dict get $d device_id] [dict get $d trust] [dict get $d state] }] \
             [dict exists $keys sas] $::mg(members)]
@@ -2262,8 +2262,8 @@ test muxvoice-a-megolm-newcomer-gets-our-key-and-a-leaver-rotates \
         notify $VC {} occ-carol
         set last [lrange $::mg(sent) $n1 end]
         set J ::tacky::xmpp::matrix
-        set r [list [lmap s $toCarol { lindex $s 0 }] [lmap s $toCarol { ${J}::jval [lindex [${J}::jlist [${J}::jget [lindex $s 2] keys]] 0] index }] \
-            $auth [lmap s $last { lindex $s 0 }] [lmap s $last { ${J}::jval [lindex [${J}::jlist [${J}::jget [lindex $s 2] keys]] 0] index }] \
+        set r [list [lmap s $toCarol { lindex $s 0 }] [lmap s $toCarol { ${J}::jval [lindex $s 2] keys index }] \
+            $auth [lmap s $last { lindex $s 0 }] [lmap s $last { ${J}::jval [lindex $s 2] keys index }] \
             [lsearch -all -inline -index 0 $::vk(e2ee) use_key]]
         mg_cleanup
         set r

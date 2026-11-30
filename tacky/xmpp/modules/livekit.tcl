@@ -228,8 +228,9 @@ tacky::type::macro livekit_engine {ns} {
     }
 
     # The to-device content of `io.element.call.encryption_keys` handing
-    # our key INDEX (32 bytes) of ROOM out: Element Call's shape (the
-    # legacy media_key beside keys[], member.claimed_device_id), with
+    # our key INDEX (32 bytes) of ROOM out: Element Call's shape (media_key
+    # and the same object as `keys`, which Element Call before media_key
+    # reads as an object, never an array; member.claimed_device_id), with
     # member.user_id when USER is given (megolm-0 §9), member_id for
     # generation B. B64 the key's encoding: std (unpadded standard base64,
     # what Element Call writes and megolm-0 §9 has) or url; both are read.
@@ -242,18 +243,23 @@ tacky::type::macro livekit_engine {ns} {
             set member [J jput $member user_id [J jstr $user]]
             set member [J jput $member device_id [J jstr $dev]]
         }
-        set c [J jobj room_id [J jstr $room] media_key $k keys [J jarr $k] \
+        set c [J jobj room_id [J jstr $room] media_key $k keys $k \
             member $member call_id [J jstr ""] device_id [J jstr $dev] sent_ts [J jint $now]]
         if {$gen eq "B"} { set c [J jput $c member_id [J jstr $memberId]] }
         return $c
     }
 
-    # A call key content's key: {INDEX KEY} (media_key, else keys[0]; the
-    # key in standard or URL-safe base64, padded or not, 32 bytes), "" for
-    # a malformed one.
+    # A call key content's key: {INDEX KEY} (media_key, else keys: an
+    # object as Element Call writes it, or an array's first; the key in
+    # standard or URL-safe base64, padded or not, 32 bytes), "" for a
+    # malformed one.
     proc CallKeyOf {c} {
         set k [J jget $c media_key]
-        if {$k eq ""} { set k [lindex [J jlist [J jget $c keys]] 0] }
+        if {$k eq ""} {
+            set k [J jget $c keys]
+            if {[J jkind $k] eq "array"} { set k [lindex [J jlist $k] 0] }
+        }
+        if {[J jkind $k] ne "object"} { return "" }
         if {$k eq ""} { return "" }
         set index [J jval $k index]
         set enc [string map {- + _ /} [J jval $k key]]
