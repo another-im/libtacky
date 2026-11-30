@@ -27,6 +27,29 @@ Host-visible
   `content-reject`, and `groupcall set_video -on 1` in a call joined
   without video adds our camera to every leg and names video in our
   `<muji/>` for later legs. datachannel still cannot renegotiate.
+- **One archive of the account's own devices takes the place of the history
+  transfer and the history relay** (https://ns.another.im/history/0,
+  docs/protocol/history-0.md; module `history`). A device asks another
+  device of the account as the server's archive is asked: a XEP-0313 query
+  (the form's `with`, `start`, `end`, RSM pages) for a range of a chat,
+  messages by their ids, or the list of chats; pages come gzipped, sealed
+  to a one-time key of the query. The gate is OMEMO's verification of an
+  own device on both sides and one yes per device on the device that is
+  asked (`history <Asked>`, `allow`, `deny`; setting `history_sync` "auto"
+  for no question, "0" for off). No code is compared any more. What a
+  catch-up left unreadable is asked for 3 s after it, and each verified
+  device's whole history is pulled once by itself, newest first, going on
+  across sessions (`history ask`, `pull`, `status`, `devices`; events
+  `<Received>`, `<Progress>`, `<Pulled>`, `<Waiting>`).
+  **Removed:** the modules `historytransfer` (all methods and events, the
+  type HistoryTransferDevice) and `historyrelay` (`ask`, `<Relayed>`), the
+  namespaces history-transfer/0 and history-relay/0. They shipped in
+  release candidates only; a
+  device of one is neither asked nor answered. The setting `history_relay`
+  "0" still turns the new module off where `history_sync` is unset.
+  A host should ask for the device's own unlock before `account
+  link_device` and `history allow`: a linked device is verified, and a
+  verified, allowed device is handed the encrypted past.
 - Megolm between XMPP accounts, no gateway needed
   (`https://ns.another.im/megolm/0`, docs/protocol/megolm-0.md; it replaces
   matrix-e2e/0, which is read in stored stanzas and never written). For a

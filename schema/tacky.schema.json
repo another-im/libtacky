@@ -924,17 +924,33 @@
         "uri": {"type": "string", "required": true, "doc": "What names the hat in its room."}
       }
     },
-    "HistoryTransferDevice": {
-      "doc": "Since 1.3.0. Another device of the account that can hand its history over (`historytransfer devices`).",
+    "HistoryDevice": {
+      "doc": "Since 1.3.0. Another device of the account that the user verified, as `history devices` lists it.",
       "kind": "object",
       "open": false,
       "fields": {
-        "device": {"type": "int", "required": true, "doc": "Its OMEMO device id, as it answered; 0 when it did not answer."},
-        "form": {"type": "string", "required": true, "doc": "Its client identity's type from its caps (pc, phone, web, ...), \"\" when not known."},
-        "jid": {"type": "jid", "required": true, "doc": "Its full JID."},
-        "label": {"type": "string", "required": true, "doc": "The name that device gave itself (its OMEMO 2 label, as `omemo device_label`), \"\" when it has none or did not answer."},
-        "name": {"type": "string", "required": true, "doc": "Its client's name from its caps, \"\" when not known."},
-        "resource": {"type": "string", "required": true}
+        "allowed": {"type": "string", "required": true, "doc": "Whether it may fetch from this device: yes, no, or ask (nobody decided)."},
+        "asked": {"type": "bool", "required": true, "doc": "It asked in this session and waits for `allow` or `deny`."},
+        "device": {"type": "int", "required": true, "doc": "Its OMEMO device id."},
+        "fingerprint": {"type": "string", "required": true, "doc": "Its identity key's fingerprint."},
+        "jid": {"type": "string", "required": true, "doc": "Its full JID when it is online and said which device it is, else \"\"."},
+        "kept": {"type": "int", "required": true, "doc": "Messages kept from the pull of its history."},
+        "label": {"type": "string", "required": true, "doc": "The name that device gave itself, \"\" for none."},
+        "pull": {"type": "string", "required": true, "doc": "The pull of its whole history here: none (not begun), list (its chats are being listed), chats (being walked) or done."},
+        "waiting": {"type": "bool", "required": true, "doc": "This device asked it and it has not been allowed to answer yet."}
+      }
+    },
+    "HistoryStatus": {
+      "doc": "Since 1.3.0. Where the asking of the account's other devices stands (`history status`).",
+      "kind": "object",
+      "open": false,
+      "fields": {
+        "mode": {"type": "string", "required": true, "doc": "off (the setting `history_sync` is \"0\"), ask (each device needs `allow`) or auto."},
+        "online": {"type": "int", "required": true, "doc": "The account's other devices online that speak this, verified or not."},
+        "pulling": {"type": "bool", "required": true, "doc": "A pull of a device's whole history is not finished."},
+        "unreadable": {"type": "int", "required": true, "doc": "Messages this device holds and cannot read, that another device may have (at most 1000 counted)."},
+        "verified": {"type": "int", "required": true, "doc": "The account's other devices the user verified. 0: nothing is asked of anyone; offer the user to verify a device."},
+        "waiting": {"type": "list<int>", "required": true, "doc": "Devices asked that wait for their user's yes."}
       }
     },
     "HttpDownloadReply": {
@@ -1319,7 +1335,7 @@
         "thread_root_id": {"type": "string", "doc": "Since 1.2.0. Beside `thread_root_ts`: the id (Message.id) of the message the thread was opened from."},
         "thread_root_ts": {"type": "timestamp_us", "doc": "Since 1.0.0-beta7. On a row in a thread: the stamp of the message the thread was opened from, the one of this chat whose stanza-id, origin-id or own id the thread id is. Absent when the chat holds no such message -- a thread another client started under an id of its own, as Cheogram does for every reply it sends in a room -- and such a row is then on the chat's timeline too (`message history -thread \"\"` pages it there, and `message <Tail>` names its scope `\"\"`), since there is no row on the timeline to open its thread from."},
         "timestamp": {"type": "timestamp_us", "required": true, "doc": "Microseconds: when it was said, and the chat's order. Not the row's identity (`id` is): the stamp may move while the row lives (a confirmed send of ours takes the server's, the store bumps a row a microsecond off a stamp taken). Until 1.2.0-rc4 also the row's key, and until 1.3.0 what the methods' deprecated `-timestamp` named a row by, removed then (use `-id`)."},
-        "transferred_from": {"type": "int", "doc": "Since 1.3.0. On a row another device of the account handed over (historytransfer, docs/protocol/history-transfer-0.md), that device's OMEMO device id. This device did not decrypt it: its `sender_fp` is empty and it never says `untrusted_sender`, so show it as handed over, not with the per-message trust mark of a row read here. Absent on every other row (and on a row a backup restored)."},
+        "transferred_from": {"type": "int", "doc": "Since 1.3.0. On a row another device of the account handed over (history, docs/protocol/history-0.md), that device's OMEMO device id. This device did not decrypt it: its `sender_fp` is empty and it never says `untrusted_sender`, so show it as handed over, not with the per-message trust mark of a row read here. Absent on every other row (and on a row a backup restored)."},
         "ttl": {"type": "int", "doc": "Since 1.1.3, on a row of an MTProto secret chat: the message's self-destruct timer in seconds, absent when it has none; `expires_at` says when it ends once it runs. Since 1.1.9 also on a row sent or received under a XEP-0466 timer (module `ephemeral`): the timer in seconds it came or went with."},
         "unreadable": {"type": "string", "doc": "Since 1.0.0-beta2. OMEMO messages this device cannot read. `not_for_us` (the sender's device did not encrypt for this one: sent before this device was added, or by a client that does not trust it yet) or `crypto` (keyed for this device but it would not decrypt; tacky repairs the session on its own) on a placeholder row, and since 1.0.0-alpha12 `unknown_sender` (a group chat's or a room private message's whose sender the room did not name, so there was no session to read it with): one such message that arrived live, while online, shown as itself, its body tacky's notice. `run` on the chat's run row for one day (content type `unreadable`): every other such message of that day -- what a catch-up, a backfilled page, a room's history or the offline queue brought, and a live one that follows a placeholder or the run from the same sender -- counted there rather than stored. Neither kind is ever a chat list entry's `last_message`, counted as unread or notified; absent on every other row. Since 1.2.0 also `matrix_key`: a Matrix placeholder waiting for its room key, decrypted in place (<Edited>) when the key comes; its body says why when the key was withheld. Since 1.2.0 also `sealed`: an OMEMO message a catch-up's first page (the archive's newest) could not open out of order, kept as it came and decrypted in place (<Edited>) when the catch-up's walk reaches it in order, or settled as one of the reasons above when a complete walk ends without opening it; a run that ends short (a drop, an archive error) leaves it sealed until a later complete one."},
         "untrusted_sender": {"type": "bool", "doc": "Since 1.0.0-beta4. True on an `omemo` row whose sending device (the one holding `sender_fp` as its key) is one the user does not trust now: `untrusted`, `compromised` (a message under the key pinned before the change; one under the key it now claims is never read), or `undecided` while blind trust does not decide for its JID (off, or a device of that JID verified) -- a device a send would not be encrypted to. Such messages are decrypted and stored like any other (as Conversations does); draw them marked, e.g. \"not trusted\" by the sender. Read when the row is served, so a trust decision made since counts: after omemo <TrustList> or <TrustChanged> a host reloading its rows gets the current value. On a `matrix` row: true when its sending device is blocked, or unverified on a user whose master key is verified, and since 1.3.0 on one with sender_fp `backup` (opened with a session restored from the key backup: its sender is vouched for by nothing; Element's \"authenticity cannot be guaranteed\"). Absent otherwise, and on a row whose key no device holds any more (forgotten, or replaced by accept_identity). The sender is looked up by its prepared bare JID (since 1.2.0), so a message from the contact's JID in another spelling meets the contact's own rows and is flagged like theirs, never read as an unknown device's."}
@@ -3281,7 +3297,7 @@
         },
         "link_device": {
           "kind": "request",
-          "doc": "Ask the server for a token a second device can sign in with (XEP-0484), answered as {jid token ua mech ws uri omemo_device omemo_fingerprint}. Signs in with the password or the OAuth token the account holds. Since 1.0.0-beta7, when this device has an OMEMO identity the URI also carries its device id, its identity key's fingerprint and a one-time secret (`;omemo=<id>;ofp=<hex>;osec=<base64url>`), and the two devices end up verified for each other's OMEMO identity once the new device signs in (omemolink; omemo <LinkVerified> on both).",
+          "doc": "Ask the server for a token a second device can sign in with (XEP-0484), answered as {jid token ua mech ws uri omemo_device omemo_fingerprint}. Signs in with the password or the OAuth token the account holds. Since 1.0.0-beta7, when this device has an OMEMO identity the URI also carries its device id, its identity key's fingerprint and a one-time secret (`;omemo=<id>;ofp=<hex>;osec=<base64url>`), and the two devices end up verified for each other's OMEMO identity once the new device signs in (omemolink; omemo <LinkVerified> on both). Since 1.3.0 a verified device may also be handed the account's encrypted history (history <Asked>, `history allow`), so a link gives away the past as well as what comes: a host should ask for the device's own unlock (biometry, PIN, passphrase) before it shows one.",
           "since": "0.18.0-alpha1",
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
@@ -6582,208 +6598,118 @@
         }
       }
     },
-    "historyrelay": {
-      "doc": "Since 1.3.0. Messages this device cannot read, asked of another device of the account and handed over without a question (https://ns.another.im/history-relay/0, docs/protocol/history-relay-0.md). Where `historytransfer` hands over everything at once on the word of two people at two screens, this answers a device the user already verified (OMEMO's own verification of an own device, needed on both): it asks for the messages its runs of unreadable messages count, by their ids, 50 at a time, 10 s after the last catch-up that stored something, when such a device comes online or is verified, once after a history transfer here ends (never during one) or on `ask`, and the other device answers by itself (at most 2000 messages an hour per device), sealed to a one-time key of the request. A device nobody verified is told nothing and asks nothing; a device that refuses or answers nothing usable is asked again after 10 minutes, one whose answer did not come in time (30 s) after a minute. Only OMEMO messages (`encryption` omemo, and `mls` rows a 1.3 beta stored) are handed over, never a secret chat's; a message of the holder's own that has no stanza-id yet is found by its origin-id; a message kept is marked `Message.transferred_from` with the device that handed it over. The setting `history_relay` \"0\" turns both the answering and the asking off for the account; unset, they are on. A request naming a channel (the members' relay of an MLS channel, 1.3 betas only) is refused.",
+    "history": {
+      "doc": "Since 1.3.0. The archive of the account's own devices (https://ns.another.im/history/0, docs/protocol/history-0.md): a device asks another device of the account, as the server's archive is asked (a XEP-0313 query, by chat, time and pages, or by message ids), for the end-to-end encrypted messages it cannot read itself (sent before it had a key, or not encrypted to it), and keeps what comes marked as handed over (Message.transferred_from, its sender_fp cleared). It took the place of `historytransfer` and `historyrelay` of the 1.3.0 release candidates. The gate is OMEMO's verification of an own device by the user, on both sides (`omemo trust`, or a device link's, `account link_device`); blind trust never counts, and an unverified device is told nothing. No code is compared. The device that is asked says <Asked> the first time a verified device asks, and answers it only after `allow` (never after `deny`): show the user one question, \"Allow this device to fetch encrypted history from here?\", after the device's own unlock. The asking is automatic: 3 s after the last catch-up that stored something, at a session's start, when a verified device comes online or is verified, the messages the runs of unreadable messages count are asked for by ids (50 at a time, newest first), and once per verified device its whole history is pulled, the chats with the newest messages first, each from its newest page back (250 messages a page; where it stopped is kept, so it goes on in the next session). Only OMEMO messages are handed over (`encryption` omemo, or mls in a store that has such rows), never a secret chat's (OTR, MTProto). Queries and pages are sealed (https://ns.another.im/sealed/1), a page to a one-time key of its query. A device answers at most 600 queries and 60000 messages an hour per device. The setting `history_sync` \"0\" turns the asking and the answering off for the account; \"auto\" answers every verified device without <Asked>, for a host with nobody to ask; unset, they are on and each device needs its `allow`.",
       "scope": "account",
-      "tcl": ["tacky/xmpp/modules/historyrelay.tcl"],
+      "tcl": ["tacky/xmpp/modules/history.tcl"],
       "methods": {
+        "allow": {
+          "kind": "request",
+          "doc": "The user says a verified device of the account may fetch encrypted history from this one. Kept for that device's identity key: after a key change it is asked again. A device that asked and waits is told, and asks again at once. A host should ask for the device's own unlock (biometry, PIN, passphrase) first: whoever holds this device unlocked could otherwise hand the history to a device of their own.",
+          "since": "1.3.0",
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
+            "device": {"type": "int", "required": true, "doc": "The OMEMO device id, from <Asked> or `devices`."}
+          },
+          "reply": "string",
+          "notes": "\"\". An error when the device is not a verified device of the account."
+        },
         "ask": {
           "kind": "request",
-          "doc": "Ask now, where it would otherwise wait for a catch-up to store something: the account's verified devices online that speak this are asked, one at a time, for the messages this device cannot read. Answers how many messages there are to ask for (at most one request's worth, 50); <Relayed> follows for each answer that brought any.",
+          "doc": "Ask now, where it would otherwise wait for a catch-up to store something: the account's verified devices online that speak this are asked, one at a time, for the messages this device cannot read; with `jid`, that chat's first. A device let be for a while (it refused, or did not answer) is asked again. Answers how many messages there are to ask for (at most one query's worth, 50); <Received> follows for each page that brought any.",
+          "since": "1.3.0",
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
+            "jid": {"type": "string", "required": false, "doc": "A chat to ask for first (its chat-list key), for the chat the user has open."}
+          },
+          "reply": "int"
+        },
+        "deny": {
+          "kind": "request",
+          "doc": "The user says a verified device of the account may not fetch from this one. It is told nothing, as a device nobody verified; `allow` changes it.",
+          "since": "1.3.0",
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
+            "device": {"type": "int", "required": true, "doc": "The OMEMO device id."}
+          },
+          "reply": "string"
+        },
+        "devices": {
+          "kind": "request",
+          "doc": "The account's other devices the user verified, with what was decided about each and how far its history is in: for a settings screen.",
           "since": "1.3.0",
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."}
           },
-          "reply": "int"
+          "reply": "list<HistoryDevice>"
+        },
+        "pull": {
+          "kind": "request",
+          "doc": "Pull the whole history again from every verified device (it is pulled once by itself): for a user who cleared chats, or restored an older store. <Progress> and <Pulled> follow.",
+          "since": "1.3.0",
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."}
+          },
+          "reply": "string"
+        },
+        "status": {
+          "kind": "request",
+          "doc": "Where the asking stands, for a line of status.",
+          "since": "1.3.0",
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."}
+          },
+          "reply": "HistoryStatus"
         }
       },
       "events": {
-        "Relayed": {
-          "doc": "Another device of the account handed over messages this one could not read; they are stored in place of the runs that counted them, and each chat has been told as a history transfer tells it (chats and chatlist events, and message <CatchupDone> with the count kept there, on which a host reads an open chat again). One per answer that brought any.",
+        "Asked": {
+          "doc": "On the device that is asked: a verified device of the account asks for history and nobody decided about it yet. Ask the user and call `allow` or `deny`; until then it is told to wait. Once per device in a session (`devices` says `asked` for one that waits).",
+          "since": "1.3.0",
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account the event is about."},
+            "device": {"type": "int", "doc": "Its OMEMO device id."},
+            "fingerprint": {"type": "string", "doc": "Its identity key's fingerprint."},
+            "label": {"type": "string", "doc": "The name that device gave itself, \"\" for none."}
+          }
+        },
+        "Progress": {
+          "doc": "A pull of one device's whole history moved on: after the chats were listed, and after each chat that is in.",
+          "since": "1.3.0",
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account the event is about."},
+            "device": {"type": "int", "doc": "The device pulled from."},
+            "done": {"type": "int", "doc": "Chats that are in."},
+            "kept": {"type": "int", "doc": "Messages kept so far."},
+            "total": {"type": "int", "doc": "Chats to walk."}
+          }
+        },
+        "Pulled": {
+          "doc": "A pull of one device's whole history ended.",
+          "since": "1.3.0",
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account the event is about."},
+            "device": {"type": "int", "doc": "The device pulled from."},
+            "kept": {"type": "int", "doc": "Messages kept."}
+          }
+        },
+        "Received": {
+          "doc": "Another device of the account handed over messages; they are stored, in place of the runs of unreadable messages that counted them, and each chat has been told as a catch-up tells it (chats and chatlist events, and message <CatchupDone> with the count kept there, on which a host reads an open chat again). One per page that brought any. A kept message never alerts.",
           "since": "1.3.0",
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account the event is about."},
             "chats": {"type": "list<string>", "doc": "The chats that gained messages."},
             "count": {"type": "int", "doc": "The messages kept."},
-            "device": {"type": "int", "doc": "Since 1.3.0. The OMEMO device id of our device that handed them over (each kept row's `transferred_from`). Since 1.3.0-rc1 a channel member's device too (`jid` says whose)."},
-            "jid": {"type": "jid", "doc": "Since 1.3.0-rc1. The bare JID of the device that handed them over: ours, or a channel member's."}
+            "device": {"type": "int", "doc": "The OMEMO device id of our device that handed them over (each kept row's `transferred_from`)."},
+            "jid": {"type": "jid", "doc": "The account's bare JID."}
           }
-        }
-      }
-    },
-    "historytransfer": {
-      "doc": "Since 1.3.0. The account's end-to-end encrypted history handed from one of its devices to another (https://ns.another.im/history-transfer/0, docs/protocol/history-transfer-0.md). A device that signed in later cannot read what was encrypted before it had a key; a device of ours that read it can hand it over. The device that wants the history calls `request` for another device of the account (`devices` lists the ones online that speak this); that device says <Requested>, this one <Accepted>, both with the same seven emoji when nothing sits between the two devices and each holds the other's real OMEMO key (the code comes from a key exchange of this transfer alone, so it is new each time). The user compares them and each host calls `confirm`, or `cancel`. A confirmation is the transfer's own check and nothing more: it leaves OMEMO trust as it was (the other device is not marked verified, and the account's other devices keep their blind trust). The asked device then writes the OMEMO messages it read (an allow-list, `encryption` omemo, and `mls` rows a 1.3 beta stored: never cleartext, a secret chat's (OTR, MTProto), Matrix's or any other kind) into gzipped parts sealed with AES-256-GCM under a key of the transfer, uploads them (XEP-0363) and sends the key and the URLs in a ticket sealed to the asking device's seal key alone and signed by its own OMEMO identity (https://ns.another.im/sealed/1). The asking device fetches the parts and keeps every message it does not have, in place of the runs of unreadable messages that counted them, marked as handed over (Message.transferred_from, its sender_fp cleared); what was handed over counts as read. One request at a time is answered; a request nobody confirms ends after five minutes. A host should ask for the store's own unlock (PIN, passphrase, the platform's prompt) before it calls `confirm` on the device that was asked: whoever holds that device unlocked could otherwise hand the history to a device of their own.",
-      "scope": "account",
-      "tcl": ["tacky/xmpp/modules/historytransfer.tcl"],
-      "methods": {
-        "cancel": {
-          "kind": "request",
-          "doc": "End a transfer on either device, at any stage; the other device is told. <Failed> with reason `cancelled` follows on both.",
-          "since": "1.3.0",
-          "args": {
-            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
-            "id": {"type": "string", "required": true, "doc": "The transfer's id, from `request` or <Requested>."}
-          },
-          "reply": "string",
-          "notes": "\"\"; an id that names no transfer is ignored."
         },
-        "confirm": {
-          "kind": "request",
-          "doc": "The user compared the code and says yes, on the device that asked (after <Accepted>) or the one that was asked (after <Requested>). OMEMO trust is left as it was (the other device is not marked verified). On the asked device the export starts; on the asking one the ticket is opened once it is there.",
-          "since": "1.3.0",
-          "args": {
-            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
-            "id": {"type": "string", "required": true, "doc": "The transfer's id."}
-          },
-          "reply": "string",
-          "notes": "\"\". An error when there is nothing to confirm. A key that changed since the code was shown ends the transfer (<Failed> `key_changed`)."
-        },
-        "devices": {
-          "kind": "request",
-          "doc": "The account's other devices that are online and speak https://ns.another.im/history-transfer/0 (their caps), each asked which OMEMO device it is so the list carries the name it gave itself; a device that does not answer in five seconds is listed without.",
-          "since": "1.3.0",
-          "args": {
-            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."}
-          },
-          "reply": "list<HistoryTransferDevice>"
-        },
-        "part_failed": {
-          "kind": "request",
-          "doc": "The host could not move a part it was handed by <Upload> or <Download>; the transfer ends (`upload` or `download`).",
-          "since": "1.3.0",
-          "args": {
-            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
-            "id": {"type": "string", "required": true, "doc": "The transfer's id."},
-            "index": {"type": "int", "required": true, "doc": "The part's index."},
-            "reason": {"type": "string", "required": false, "doc": "Why, for the log."}
-          },
-          "reply": "string"
-        },
-        "part_fetched": {
-          "kind": "request",
-          "doc": "The host fetched the part <Download> named: its bytes.",
-          "since": "1.3.0",
-          "args": {
-            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
-            "data": {"type": "base64", "required": true, "doc": "The body of the 2xx answer."},
-            "id": {"type": "string", "required": true, "doc": "The transfer's id."},
-            "index": {"type": "int", "required": true, "doc": "The part's index."}
-          },
-          "reply": "string"
-        },
-        "part_uploaded": {
-          "kind": "request",
-          "doc": "The host PUT the part <Upload> handed it, and the service answered 2xx.",
-          "since": "1.3.0",
-          "args": {
-            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
-            "id": {"type": "string", "required": true, "doc": "The transfer's id."},
-            "index": {"type": "int", "required": true, "doc": "The part's index."}
-          },
-          "reply": "string"
-        },
-        "request": {
-          "kind": "request",
-          "doc": "Ask another device of the account for the encrypted history it holds. Answers the transfer's id; <Accepted> or <Failed> follows.",
-          "since": "1.3.0",
-          "args": {
-            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
-            "jid": {"type": "jid", "required": true, "doc": "The other device's full JID, from `devices`."}
-          },
-          "reply": "string",
-          "notes": "An error with no OMEMO identity here, while another transfer this device asked for is under way, or for a JID that is not another device of the account."
-        }
-      },
-      "events": {
-        "Accepted": {
-          "doc": "On the device that asked: the other device took the request and is asking its user (the key exchange is done: the other device has <Requested>). Show the code, ask the user whether the other screen shows the same, then `confirm` or `cancel`.",
+        "Waiting": {
+          "doc": "On the device that asks: a verified device of the account has not been allowed to answer yet; its user is being asked there. Once per device in a session; <Received> or <Progress> follows the yes.",
           "since": "1.3.0",
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account the event is about."},
-            "device": {"type": "int", "doc": "The other device's OMEMO device id."},
-            "fingerprint": {"type": "string", "doc": "The fingerprint of the identity key OMEMO pinned for it (lowercase hex, as OmemoTrust's)."},
-            "id": {"type": "string", "doc": "The transfer's id."},
-            "jid": {"type": "jid", "doc": "The other device's full JID."},
-            "label": {"type": "string", "doc": "The name that device gave itself (its OMEMO 2 label, as `omemo device_label`), \"\" when it has none."},
-            "own_fingerprint": {"type": "string", "doc": "This device's own identity key's fingerprint, for a host that shows both keys beside the code: the other screen's `fingerprint` is this one when nothing is in between."},
-            "sas": {"type": "list<int>", "doc": "The code to compare: seven indices into the SAS emoji (the call SAS's table, calls <Security> `sas`), drawn from this transfer's own key exchange (docs/protocol/history-transfer-0.md 3.2: fresh keys, the receiver committed to its key first, both device ids and both identity fingerprints in the derivation). The other device shows the same seven only when nothing sits between the two and each holds the other's real identity key; every transfer shows a new code."},
-            "sas_emoji": {"type": "list<string>", "doc": "The seven as emoji, in order."},
-            "sas_names": {"type": "list<string>", "doc": "The emoji's English names, in the same order."},
-            "verified": {"type": "bool", "doc": "Whether the user verified that device before (OmemoTrust's `verified`); the code is the same either way."}
-          }
-        },
-        "Done": {
-          "doc": "The transfer ended well. On the device that asked, after the last message is stored: reload the chat list and the open chat. On the device that was asked, once the other device said it kept the rows (its <done/>), not when the ticket merely arrived.",
-          "since": "1.3.0",
-          "args": {
-            "acc": {"type": "jid", "required": true, "doc": "The account the event is about."},
-            "chats": {"type": "list<string>", "doc": "Receiver: the chats that gained messages. Sender: empty."},
-            "count": {"type": "int", "doc": "Receiver: the messages kept. Sender: the messages handed over."},
-            "id": {"type": "string", "doc": "The transfer's id."},
-            "role": {"type": "string", "doc": "`receiver` (this device asked) or `sender` (this device was asked)."},
-            "skipped": {"type": "int", "doc": "Receiver: the messages it had already, or would not keep (deleted here, not encrypted). Sender: 0."}
-          }
-        },
-        "Download": {
-          "doc": "Only where the backend moves no files (the browser worker, `-transfer memory` or `none`): fetch this part with the host's own HTTP and answer `part_fetched` with its bytes, or `part_failed`.",
-          "since": "1.3.0",
-          "args": {
-            "acc": {"type": "jid", "required": true, "doc": "The account the event is about."},
-            "id": {"type": "string", "doc": "The transfer's id."},
-            "index": {"type": "int", "doc": "The part's index."},
-            "max_bytes": {"type": "int", "doc": "The most the part may be."},
-            "url": {"type": "string", "doc": "Where it is, an https URL."}
-          }
-        },
-        "Failed": {
-          "doc": "The transfer ended without one.",
-          "since": "1.3.0",
-          "args": {
-            "acc": {"type": "jid", "required": true, "doc": "The account the event is about."},
-            "id": {"type": "string", "doc": "The transfer's id."},
-            "reason": {"type": "string", "doc": "One word: `cancelled` (here or there), `expired` (nobody confirmed in five minutes, or the transfer took over an hour), `busy` (the other device is answering another request, was asked too soon after one that ended unconfirmed: 30 s after any, and from the same device a gap that doubles each time, up to an hour, or answered 5 requests in the last 10 minutes), `unsupported` (it has no OMEMO identity or does not speak this), `offline`, `refused`, `unknown_device` (no key pinned for the other device yet; its bundle is asked for, try again), `key_changed`, `bad_commit` (sender: the key the asking device revealed is not the one it committed to; the asking device hears `refused`), `no_seal_key` (the asking device has published no seal key yet), `export`, `upload`, `download`, `bad_ticket`, `bad_part`, `import`."},
-            "role": {"type": "string", "doc": "`receiver` or `sender`, as in <Done>."}
-          }
-        },
-        "Progress": {
-          "doc": "How far a confirmed transfer is.",
-          "since": "1.3.0",
-          "args": {
-            "acc": {"type": "jid", "required": true, "doc": "The account the event is about."},
-            "done": {"type": "int"},
-            "id": {"type": "string", "doc": "The transfer's id."},
-            "phase": {"type": "string", "doc": "Sender: `export` (messages written), `upload` (parts uploaded), `wait` (since 1.3.0: the ticket is with the other device, which has yet to confirm, fetch and keep; <Done> follows only when it says it did). Receiver: `download` (parts fetched), `import` (messages stored)."},
-            "role": {"type": "string", "doc": "`receiver` or `sender`."},
-            "total": {"type": "int", "doc": "0 while not known."}
-          }
-        },
-        "Requested": {
-          "doc": "On the device that was asked: another device of the account wants the encrypted history. Show which device, the code, and ask the user whether the other screen shows the same; ask for the store's unlock; then `confirm` or `cancel`.",
-          "since": "1.3.0",
-          "args": {
-            "acc": {"type": "jid", "required": true, "doc": "The account the event is about."},
-            "device": {"type": "int", "doc": "The other device's OMEMO device id."},
-            "fingerprint": {"type": "string", "doc": "The fingerprint of the identity key OMEMO pinned for it (lowercase hex, as OmemoTrust's)."},
-            "id": {"type": "string", "doc": "The transfer's id."},
-            "jid": {"type": "jid", "doc": "The other device's full JID."},
-            "label": {"type": "string", "doc": "The name that device gave itself (its OMEMO 2 label, as `omemo device_label`), \"\" when it has none."},
-            "own_fingerprint": {"type": "string", "doc": "This device's own identity key's fingerprint, for a host that shows both keys beside the code: the other screen's `fingerprint` is this one when nothing is in between."},
-            "sas": {"type": "list<int>", "doc": "The code to compare: seven indices into the SAS emoji (the call SAS's table, calls <Security> `sas`), drawn from this transfer's own key exchange (docs/protocol/history-transfer-0.md 3.2: fresh keys, the receiver committed to its key first, both device ids and both identity fingerprints in the derivation). The other device shows the same seven only when nothing sits between the two and each holds the other's real identity key; every transfer shows a new code."},
-            "sas_emoji": {"type": "list<string>", "doc": "The seven as emoji, in order."},
-            "sas_names": {"type": "list<string>", "doc": "The emoji's English names, in the same order."},
-            "verified": {"type": "bool", "doc": "Whether the user verified that device before (OmemoTrust's `verified`); the code is the same either way."}
-          }
-        },
-        "Upload": {
-          "doc": "Only where the backend moves no files (the browser worker): PUT these bytes to the XEP-0363 slot named, with its headers and the content type application/octet-stream, and answer `part_uploaded`, or `part_failed`.",
-          "since": "1.3.0",
-          "args": {
-            "acc": {"type": "jid", "required": true, "doc": "The account the event is about."},
-            "data": {"type": "base64", "doc": "The part: ciphertext."},
-            "headers": {"type": "map<string>", "doc": "The slot's headers, name to value."},
-            "id": {"type": "string", "doc": "The transfer's id."},
-            "index": {"type": "int", "doc": "The part's index."},
-            "url": {"type": "string", "doc": "The slot's PUT URL."}
+            "device": {"type": "int", "doc": "The device that waits for its user's yes."}
           }
         }
       }

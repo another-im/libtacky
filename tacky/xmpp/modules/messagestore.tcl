@@ -1560,7 +1560,7 @@ tacky::type tacky_messagestore {
     # mark moves up to $ts, the newest row kept, but never past a message
     # that reached this device itself and is unread -- that one was not
     # handed over, and neither it nor what follows it is read by this
-    # (historytransfer.tcl Finish, review L1). A row that is never unread
+    # (history.tcl Tell, review L1). A row that is never unread
     # (a notice, a call, a retraction, a caption's attached row; unreadTally's
     # filter) does not stop it (review r13p2 L4). Answers markOwnRead's.
     method markTransferredRead {chatJid ts} {
@@ -3070,7 +3070,7 @@ tacky::type tacky_messagestore {
     # unknown_sender), making the run when the day has none. "" when it is counted already:
     # by its stanza-id, or without one by its origin-id from the same
     # sender; and "" when the chat holds it readable already by the same ids
-    # (one another device of ours handed over, historytransfer.tcl, that the
+    # (one another device of ours handed over, history.tcl, that the
     # archive brings again). Else {day LO timestamp T before B}: the day's start, the run's
     # stamp now, and its stamp before this message ("" when this one made
     # it).
@@ -3135,62 +3135,119 @@ tacky::type tacky_messagestore {
         return $out
     }
 
-    # --- history from another device of ours (historytransfer.tcl) ----------
+    # --- history from another device of ours (history.tcl) ------------------
 
-    # What this device hands another device of ours: the end-to-end
-    # encrypted messages it read, a page of the chat_message rows after the
-    # cursor {chat_jid timestamp} ("" from the start), at most $limit of
-    # them read, in the table's primary-key order (chat by chat, oldest
-    # first), so each page is one range of the key's index and not a scan
-    # and sort of the whole table. Answers {rows R
-    # cursor C more 0|1}: R row dicts (::tacky_backup::RowColumns), C the
-    # cursor of the last row read, more whether a page was full (the rows
-    # of a secret chat are read and left out, so R may be shorter). Only
-    # OMEMO and MLS rows (MLS: a 1.3 beta's; an allow-list: OTR, MTProto, Matrix, an unreadable:<ns>
-    # method and any kind added later stay out, and so does every row of a
-    # secret chat), not a run or a placeholder (this device could not read
-    # those either), a notice, a call, a send still on its way or failed,
-    # nor an ephemeral row whose end has passed.
-    method transferRows {cursor limit} {
-        set limit [Int $limit]
-        lassign $cursor curChat curTs
+    # What this device hands another device of ours (history.tcl,
+    # docs/protocol/history-0.md): the end-to-end encrypted messages it
+    # read. An allow-list: only OMEMO and MLS rows (MLS: a 1.3 beta's; OTR, MTProto, Matrix,
+    # an unreadable:<ns> method and any kind added later stay out, and so
+    # does every row of a secret chat, which the callers leave out by its
+    # chat), not a run or a placeholder (this device could not read those
+    # either), a notice, a call, a send still on its way or failed, nor
+    # an ephemeral row whose end has passed ($now the caller's variable).
+    proc TransferWhere {} {
+        return "kind='message' AND unreadable='' AND encryption IN ('omemo', 'mls')
+            AND notice='' AND call='' AND server_status=''
+            AND (eph_expires=0 OR eph_expires > \$now OR retracted != 0)"
+    }
+
+    # Whether nothing of $chatJid is ever handed over: a secret chat (OTR,
+    # MTProto).
+    method TransferShut {chatJid} {
+        expr {$chatJid in [::tacky_backup::SecretChats $db $account] || [$self OtrOnly $chatJid]}
+    }
+
+    # A page of $chatJid's messages of TransferWhere's kind stamped from
+    # $start to $end (microseconds, "" for no bound), as XEP-0313 pages an
+    # archive: $dir `before` the $max newest older than the cursor (""
+    # for the newest of all), `after` the $max oldest newer than it (""
+    # from the start). A cursor is a row's stamp. Answers {rows R first C
+    # last C complete 0|1}: R row dicts (::tacky_backup::RowColumns)
+    # oldest first, the cursors of the page's ends ("" for an empty page),
+    # and whether nothing lies further the way the walk goes. One range of
+    # the primary key per page.
+    method transferQuery {chatJid start end dir cursor max} {
+        set max [expr {max(1, [Int $max])}]
+        set out [dict create rows {} first "" last "" complete 1]
+        if {$chatJid eq "" || [$self TransferShut $chatJid]} { return $out }
+        foreach v {start end cursor} {
+            if {[set $v] ne "" && ![string is entier -strict [set $v]]} { return $out }
+        }
         set now [tacky::clock microseconds]
-        set secret [::tacky_backup::SecretChats $db $account]
+        set lo [expr {$start eq "" ? 0 : [Int $start]}]
+        set hi [expr {$end eq "" ? 9223372036854775807 : [Int $end]}]
+        if {$dir eq "before"} {
+            if {$cursor ne ""} { set hi [expr {min($hi, [Int $cursor] - 1)}] }
+            set order DESC
+        } else {
+            if {$cursor ne ""} { set lo [expr {max($lo, [Int $cursor] + 1)}] }
+            set order ASC
+        }
+        set limit [expr {$max + 1}]
         set cols $::tacky_backup::RowColumns
-        set out {}
-        set n 0
-        set last $cursor
-        $db eval [TransferSql $cols [expr {$cursor ne ""}]] r {
-            incr n
-            set last [list $r(chat_jid) $r(timestamp)]
-            if {$r(chat_jid) in $secret} continue
+        set rows {}
+        $db eval "SELECT [join $cols {, }] FROM chat_message
+            WHERE account_id=\$account AND chat_jid=\$chatJid
+              AND timestamp BETWEEN \$lo AND \$hi AND [TransferWhere]
+            ORDER BY timestamp $order LIMIT \$limit" r {
             set row [dict create]
             foreach c $cols { dict set row $c $r($c) }
-            lappend out $row
+            lappend rows $row
         }
-        dict create rows $out cursor $last more [expr {$n == $limit}]
+        if {[llength $rows] > $max} {
+            set rows [lrange $rows 0 end-1]
+            dict set out complete 0
+        }
+        if {$order eq "DESC"} { set rows [lreverse $rows] }
+        if {[llength $rows]} {
+            dict set out first [dict get [lindex $rows 0] timestamp]
+            dict set out last [dict get [lindex $rows end] timestamp]
+        }
+        dict set out rows $rows
+        return $out
     }
 
-    # transferRows' statement: $cols, after the cursor ($curChat, $curTs)
-    # when $after, in the primary key's order ($account, $now and $limit
-    # the caller's variables).
-    proc TransferSql {cols after} {
-        set where [expr {$after ? {AND (chat_jid, timestamp) > ($curChat, $curTs)} : ""}]
-        return "SELECT [join $cols {, }] FROM chat_message
-            WHERE account_id=\$account $where AND kind='message' AND unreadable=''
-              AND encryption IN ('omemo', 'mls') AND notice='' AND call=''
-              AND server_status='' AND (eph_expires=0 OR eph_expires > \$now OR retracted != 0)
-            ORDER BY chat_jid, timestamp LIMIT \$limit"
-    }
-
-    # How many rows transferRows hands out in all, the secret chats' few
-    # included: a progress bar's total.
-    method transferCount {} {
+    # The chats this device has messages of TransferWhere's kind in,
+    # stamped no later than $end ("" for no bound): {chats {{jid count
+    # first last} ...} complete 0|1}, at most $max of them in the order of
+    # their names after $after ("" from the start), never a secret chat.
+    method transferChats {end after max} {
+        set max [expr {max(1, [Int $max])}]
         set now [tacky::clock microseconds]
-        One $db {SELECT COUNT(*) FROM chat_message
-            WHERE account_id=$account AND kind='message' AND unreadable=''
-              AND encryption IN ('omemo', 'mls') AND notice='' AND call=''
-              AND server_status='' AND (eph_expires=0 OR eph_expires > $now OR retracted != 0)}
+        set hi [expr {[string is entier -strict $end] ? [Int $end] : 9223372036854775807}]
+        set secret [::tacky_backup::SecretChats $db $account]
+        set chats {}
+        set complete 1
+        set last $after
+        while 1 {
+            set n 0
+            set limit [expr {$max + 1}]
+            $db eval "SELECT chat_jid, COUNT(*) AS n, MIN(timestamp) AS lo, MAX(timestamp) AS hi2
+                FROM chat_message
+                WHERE account_id=\$account AND chat_jid > \$last AND timestamp <= \$hi
+                  AND [TransferWhere]
+                GROUP BY chat_jid ORDER BY chat_jid LIMIT \$limit" r {
+                incr n
+                if {[llength $chats] >= $max} { set complete 0; break }
+                set last $r(chat_jid)
+                if {$r(chat_jid) in $secret || [$self OtrOnly $r(chat_jid)]} continue
+                lappend chats [list $r(chat_jid) $r(n) $r(lo) $r(hi2)]
+            }
+            # A page the secret chats thinned is filled from the next.
+            if {!$complete || $n < $limit} break
+        }
+        dict create chats $chats complete $complete
+    }
+
+    # How many messages of TransferWhere's kind this device holds in
+    # $chatJid stamped no later than $end: what a pull compares with the
+    # holder's count (history.tcl).
+    method transferHeld {chatJid end} {
+        set now [tacky::clock microseconds]
+        set hi [expr {[string is entier -strict $end] ? [Int $end] : 9223372036854775807}]
+        $db onecolumn "SELECT COUNT(*) FROM chat_message
+            WHERE account_id=\$account AND chat_jid=\$chatJid AND timestamp <= \$hi
+              AND [TransferWhere]"
     }
 
     # A day's run row made to say what it still counts, after messages were
@@ -3260,7 +3317,7 @@ tacky::type tacky_messagestore {
     # ::tacky_backup::RowColumns, as RowFromResult makes it), kept unless it
     # is here already: the stamp it was stored at, or "" for a row this
     # device has (IsDuplicate), one the user deleted here (IsDeleted) or
-    # one that is no OMEMO or MLS message (the allow-list transferRows has) or is
+    # one that is no OMEMO or MLS message (the allow-list TransferWhere has) or is
     # in a secret chat here. A placeholder of the
     # same message goes, and a message counted in a run of unreadable ones
     # is taken out of the count, the run with it when it was the last.
@@ -3353,13 +3410,13 @@ tacky::type tacky_messagestore {
         return $out
     }
 
-    # One message of transferRows' kind, for a device of ours that asks
-    # for it by its ids (historyrelay.tcl): the row in $chatJid the archive
+    # One message of TransferWhere's kind, for a device of ours that asks
+    # for it by its ids (history.tcl): the row in $chatJid the archive
     # names $serverId; else (none asked, or none here by it) the row of
     # $originId from $from -- after a stanza-id that found nothing, only a
     # row that has no stanza-id itself, as our own send keeps until a
     # catch-up fills it; "" when this device has
-    # no such row it may hand over. TransferSql's WHERE, so a row handed
+    # no such row it may hand over. TransferWhere's rows, so a row handed
     # over to this device is handed on.
     method transferLookup {chatJid serverId originId from} {
         if {$serverId eq "" && $originId eq ""} { return "" }
@@ -3394,7 +3451,7 @@ tacky::type tacky_messagestore {
     # The messages this device holds and cannot read, newest first, at most
     # $limit: {chat server_id origin_id from_jid from_resource occupant_id}
     # each (a room's sender as it came: its nick and occupant id), the ones its runs
-    # count and then its placeholders (historyrelay.tcl asks for them).
+    # count and then its placeholders (history.tcl asks for them).
     # Never a secret chat's, nor one from a sender the room did not name
     # (unknown_sender): no device of ours could have read those.
     method unreadableList {limit} {
