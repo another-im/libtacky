@@ -244,6 +244,7 @@ proc ::mg::account {acc args} {
     variable TIMEOUT
     set u [jid username $acc]
     tacky account add -acc $acc -password ${u}pass -domain [jid domain $acc] -username $u {*}$args
+    set ::mg::EnabledAt($acc) [clock milliseconds]
     tacky account enable -acc $acc
     catch {[c $acc] conn console_backlog 600}
     wait_events [list [list message <CatchupDone> -acc $acc -jid ""]] $TIMEOUT
