@@ -14,6 +14,8 @@
  *                        free  STORE
  *   tacky::omemo::ratchet store hold_spent_prekeys STORE BOOL
  *                        -> {held N changed 0|1}  (since 1.3.0-beta6)
+ *   tacky::omemo::ratchet store spent_prekeys STORE  -> the held ids, oldest first
+ *   tacky::omemo::ratchet store wipe_spent_prekey STORE ID -> 1|0  (both since 1.3.0)
  *   tacky::omemo::ratchet store identity | bundle  STORE ?-profile PROFILE?
  *   tacky::omemo::ratchet store sign STORE BYTES ?-profile PROFILE?   -> SIG
  *   tacky::omemo::ratchet fingerprint KEY ?-profile PROFILE?          -> 64 hex digits
@@ -487,6 +489,51 @@ StoreHoldCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[])
     Tcl_ListObjAppendElement(NULL, out, Tcl_NewStringObj("changed", -1));
     Tcl_ListObjAppendElement(NULL, out, Tcl_NewBooleanObj(changed));
     Tcl_SetObjResult(interp, out);
+    return TCL_OK;
+}
+
+/* tacky::omemo::ratchet store spent_prekeys STORE -> the ids held, oldest
+ * first (at most 100: the store's cap) */
+static int
+StoreSpentCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[])
+{
+    tacky_omemo_store_t *store;
+    uint32_t ids[128];
+    size_t n = 0, i;
+    int rc;
+    Tcl_Obj *out;
+    (void) cd;
+    if (objc != 2) return atcl_wrong_args(interp, 1, objv, "store");
+    if ((store = store_arg(interp, objv[1])) == NULL) return TCL_ERROR;
+    rc = tacky_omemo_store_spent_prekeys(store, ids, sizeof ids / sizeof ids[0], &n);
+    if (rc != 0) return fail(interp, objv, rc);
+    out = Tcl_NewListObj(0, NULL);
+    for (i = 0; i < n; i++) {
+        Tcl_ListObjAppendElement(NULL, out, Tcl_NewWideIntObj((Tcl_WideInt) ids[i]));
+    }
+    Tcl_SetObjResult(interp, out);
+    return TCL_OK;
+}
+
+/* tacky::omemo::ratchet store wipe_spent_prekey STORE ID -> 1 when one was
+ * wiped (persist the store), else 0 */
+static int
+StoreWipeSpentCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[])
+{
+    tacky_omemo_store_t *store;
+    Tcl_WideInt id;
+    int wiped = 0, rc;
+    (void) cd;
+    if (objc != 3) return atcl_wrong_args(interp, 1, objv, "store id");
+    if ((store = store_arg(interp, objv[1])) == NULL) return TCL_ERROR;
+    if (Tcl_GetWideIntFromObj(interp, objv[2], &id) != TCL_OK) return TCL_ERROR;
+    if (id < 0 || id > 0xffffffffLL) {
+        Tcl_SetObjResult(interp, Tcl_NewStringObj("a pre-key id is 0 to 2^32-1", -1));
+        return TCL_ERROR;
+    }
+    rc = tacky_omemo_store_wipe_spent_prekey(store, (uint32_t) id, &wiped);
+    if (rc != 0) return fail(interp, objv, rc);
+    Tcl_SetObjResult(interp, Tcl_NewBooleanObj(wiped));
     return TCL_OK;
 }
 
@@ -1035,6 +1082,8 @@ Tackyomemo_Init(Tcl_Interp *interp)
         {"::tacky::omemo::ratchet::store::rotate_signed_prekey", StoreRotateCmd},
         {"::tacky::omemo::ratchet::store::forget_previous_signed_prekey", StoreForgetCmd},
         {"::tacky::omemo::ratchet::store::hold_spent_prekeys", StoreHoldCmd},
+        {"::tacky::omemo::ratchet::store::spent_prekeys", StoreSpentCmd},
+        {"::tacky::omemo::ratchet::store::wipe_spent_prekey", StoreWipeSpentCmd},
         {"::tacky::omemo::ratchet::store::sign",                 StoreSignCmd},
         {"::tacky::omemo::ratchet::fingerprint",                 FingerprintCmd},
         {"::tacky::omemo::ratchet::verify",                      VerifyCmd},

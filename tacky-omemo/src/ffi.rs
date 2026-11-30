@@ -387,6 +387,34 @@ pub unsafe extern "C" fn tacky_omemo_store_hold_spent_prekeys(store: *mut Store,
     })
 }
 
+/// The ids of the spent one-time pre-keys held, oldest first.
+///
+/// # Safety
+/// As the header states for `tacky_omemo_store_spent_prekeys`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn tacky_omemo_store_spent_prekeys(store: *const Store, out: *mut u32, out_cap: usize, out_len: *mut usize) -> c_int {
+    run(|| {
+        // SAFETY: the header asks for a live store.
+        let store = unsafe { get(store) }?;
+        // SAFETY: the header asks for `out` writable for `out_cap` ids and a writable `out_len`.
+        unsafe { deliver(&store.spent_prekey_ids(), out, out_cap, out_len) }
+    })
+}
+
+/// Wipe one held spent pre-key.
+///
+/// # Safety
+/// As the header states for `tacky_omemo_store_wipe_spent_prekey`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn tacky_omemo_store_wipe_spent_prekey(store: *mut Store, id: u32, wiped: *mut c_int) -> c_int {
+    run(|| {
+        // SAFETY: the header asks for a live store, not in use elsewhere, and a writable `wiped`.
+        let (store, wiped) = unsafe { (get_mut(store)?, get_mut(wiped)?) };
+        *wiped = store.wipe_spent_prekey(id).into();
+        Ok(())
+    })
+}
+
 /// The fingerprint of an identity key, 64 hex digits.
 ///
 /// # Safety

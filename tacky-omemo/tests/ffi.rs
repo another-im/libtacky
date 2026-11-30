@@ -480,7 +480,7 @@ fn header_and_source_name_the_same_functions() {
     let header = include_str!("../include/tacky_omemo.h");
     let code: String = header.split("/*").map(|s| s.split_once("*/").map_or(s, |(_, code)| code)).collect();
     let declared: BTreeSet<&str> = code.split('(').filter_map(|s| s.rsplit(ident).next()).filter(|name| name.starts_with("tacky_omemo_")).collect();
-    assert_eq!(defined.len(), 40);
+    assert_eq!(defined.len(), 42);
     assert_eq!(defined, declared);
 }
 
@@ -562,6 +562,17 @@ fn signing_and_forgetting_through_the_abi() {
         assert_eq!(tacky_omemo_store_hold_spent_prekeys(bob, 1, null_mut(), &mut changed), TACKY_OMEMO_E_NULL);
         assert_eq!(tacky_omemo_store_hold_spent_prekeys(bob, 1, &mut held, null_mut()), TACKY_OMEMO_E_NULL);
         assert_eq!(tacky_omemo_store_hold_spent_prekeys(null_mut(), 1, &mut held, &mut changed), TACKY_OMEMO_E_NULL);
+        // The ids held (none) and a wipe of one not held.
+        let (mut ids, mut n, mut wiped) = ([7u32; 4], 7usize, 7);
+        assert_eq!(tacky_omemo_store_spent_prekeys(bob, ids.as_mut_ptr(), ids.len(), &mut n), 0);
+        assert_eq!(n, 0);
+        assert_eq!(tacky_omemo_store_spent_prekeys(bob, null_mut(), 0, &mut n), 0);
+        assert_eq!(tacky_omemo_store_spent_prekeys(bob, null_mut(), 4, &mut n), TACKY_OMEMO_E_NULL);
+        assert_eq!(tacky_omemo_store_spent_prekeys(null(), ids.as_mut_ptr(), ids.len(), &mut n), TACKY_OMEMO_E_NULL);
+        assert_eq!(tacky_omemo_store_wipe_spent_prekey(bob, 5, &mut wiped), 0);
+        assert_eq!(wiped, 0);
+        assert_eq!(tacky_omemo_store_wipe_spent_prekey(bob, 5, null_mut()), TACKY_OMEMO_E_NULL);
+        assert_eq!(tacky_omemo_store_wipe_spent_prekey(null_mut(), 5, &mut wiped), TACKY_OMEMO_E_NULL);
         tacky_omemo_store_free(alice);
         tacky_omemo_store_free(bob);
     }

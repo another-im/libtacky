@@ -50,6 +50,14 @@ Host-visible
   on the webrtc backend, its picture stayed their camera's stream and the
   watch never said it (a MatrixRTC call and a voice channel alike).
 
+Fixed
+- OMEMO: each one-time pre-key a live key exchange spends is held for
+  SPENT_GRACE_MS from its own exchange and then wiped. Before, every key
+  exchange read, a forged one included, restarted one timer for all of
+  them, so the hold had no bound (FR13 C5). `tacky::omemo::ratchet store
+  spent_prekeys` and `wipe_spent_prekey` (`tacky_omemo_store_spent_prekeys`,
+  `tacky_omemo_store_wipe_spent_prekey`) are new for it.
+
 Docs
 - `mux create_channel` and `update_channel` no longer say Megolm channels
   are refused: only MLS and the retired mux-megolm/0 are; a channel

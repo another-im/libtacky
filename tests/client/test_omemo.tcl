@@ -1250,6 +1250,44 @@ test omemo-no-walk-a-prekey-two-senders-drew-opens-in-the-grace {since 1.3.0-rc9
             [expr {[dict get $b sender_fp] eq [$::R2 fingerprint]}] [dict getdef $c3 omemo_unreadable ""]
     } -result {{from the garden} {from the orchard} {} 1 crypto}
 
+test omemo-each-held-prekey-has-its-own-deadline {since 1.3.0 (FR13 C5): a later key exchange holds no earlier spent pre-key longer: the first pre-key's hold ends SPENT_GRACE_MS after its own exchange (a third device's exchange on it is then unreadable), while the second's, spent later, still opens a fourth's} \
+    {*}$common -body {
+        ::test::omemo::up
+        set keep $::xmpp::client::omemo::SPENT_GRACE_MS
+        set ::xmpp::client::omemo::SPENT_GRACE_MS 2000
+        ::test::omemo::romeoLearnsJuliet
+        set dev [c omemo device_id]
+        set bundle [::xmpp::client::omemo::bundleFromNode \
+            [srv item $::test::omemo::JBARE [::xmpp::client::omemo::bundlesNode legacy $dev] current] legacy]
+        set p1 [dict get [lindex [dict get $bundle prekeys] 0] id]
+        set p2 [dict get [lindex [dict get $bundle prekeys] 1] id]
+        set peers [list $::R]
+        foreach d {5151 6161 7171} {
+            set peer [omemo_peer $::test::omemo::ROMEO $d]
+            $peer set_device_list $::test::omemo::JBARE legacy [list $dev]
+            $peer set_device_list $::test::omemo::ROMEO legacy [list $d]
+            $peer set_bundle $::test::omemo::JBARE $dev $bundle
+            lappend peers $peer
+        }
+        set kex {}
+        foreach peer $peers pk [list $p1 $p2 $p1 $p2] text {first second third fourth} {
+            set ::omemo_test_peer_prekey $pk
+            lappend kex [::test::omemo::romeoSends $text legacy $peer]
+        }
+        unset ::omemo_test_peer_prekey
+        set a [c omemo decryptForwarded [lindex $kex 0]]
+        after 1200 {set ::test::omemo::graced 1}
+        vwait ::test::omemo::graced
+        set b [c omemo decryptForwarded [lindex $kex 1]]
+        after 1200 {set ::test::omemo::graced 1}
+        vwait ::test::omemo::graced
+        set c3 [c omemo decryptForwarded [lindex $kex 2]]
+        set c4 [c omemo decryptForwarded [lindex $kex 3]]
+        set ::xmpp::client::omemo::SPENT_GRACE_MS $keep
+        list [xsearch $a body -get body] [xsearch $b body -get body] [dict getdef $c3 omemo_unreadable ""] \
+            [xsearch $c4 body -get body]
+    } -result {first second crypto fourth}
+
 test omemo-a-held-prekey-opens-a-key-exchange-once {a key exchange read again while its pre-key is held is no second message: the replay is dropped (STATE), not shown} \
     {*}$common -body {
         ::test::omemo::up

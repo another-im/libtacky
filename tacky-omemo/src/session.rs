@@ -1249,6 +1249,31 @@ mod tests {
         }
     }
 
+    // Each spent pre-key its own deadline (FR13 C5): the host wipes one
+    // whose hold ran out, the others still open their second sender.
+    #[test]
+    fn a_held_prekey_wiped_alone_leaves_the_others_held() {
+        let mut bob = Store::generate().unwrap();
+        let bundle = bundle_of(&bob, true);
+        let second_prekey = bob.bundle().prekeys[1];
+        let other = PeerBundle { prekey: Some(second_prekey), ..bundle.clone() };
+        assert!(!bob.hold_spent_prekeys(true));
+        let send = |bundle: &PeerBundle, text: &[u8]| {
+            let sender = Store::generate().unwrap();
+            Omemo::initiate(&sender, bundle).unwrap().encrypt_key(&sender, text).unwrap().0
+        };
+        Omemo::accept(&mut bob, &send(&bundle, b"one")).unwrap();
+        Omemo::accept(&mut bob, &send(&other, b"two")).unwrap();
+        let (first, second) = (bundle.prekey.unwrap().0, second_prekey.0);
+        assert_eq!(bob.spent_prekey_ids(), vec![first, second], "oldest first");
+        assert!(bob.wipe_spent_prekey(first));
+        assert!(!bob.wipe_spent_prekey(first), "gone already");
+        assert_eq!(bob.spent_prekey_ids(), vec![second]);
+        assert_eq!(Omemo::accept(&mut bob, &send(&bundle, b"three")).unwrap_err(), Error::Prekey, "wiped");
+        assert_eq!(*Omemo::accept(&mut bob, &send(&other, b"four")).unwrap().1.key_material, b"four", "still held");
+        assert_eq!(Store::from_bytes(&bob.to_bytes()).unwrap().spent_prekey_ids(), vec![second], "the record keeps the rest");
+    }
+
     // A pre-key id past 127 (an implementation reading ids as a signed byte
     // finds no key for it): the id crosses the wire and the store as a u32
     // varint.

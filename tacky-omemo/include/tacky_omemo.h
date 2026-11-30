@@ -205,6 +205,20 @@ int tacky_omemo_store_forget_previous_signed_prekey(tacky_omemo_store_t *store,
 int tacky_omemo_store_hold_spent_prekeys(tacky_omemo_store_t *store, int on,
                                          size_t *held, int *changed);
 
+/* The ids of the spent one-time pre-keys held, oldest first, for a host
+ * that gives each its own deadline: `*out_len` their count, the ids in
+ * `out` when `out_cap` holds them, else TACKY_OMEMO_E_LENGTH with only the
+ * count written (at most 100). Since 1.3.0. */
+int tacky_omemo_store_spent_prekeys(const tacky_omemo_store_t *store,
+                                    uint32_t *out, size_t out_cap,
+                                    size_t *out_len);
+
+/* Wipe the held spent pre-key `id`, its own hold over; the others stay
+ * held, and the holding is unchanged. `*wiped` 1 when there was one
+ * (persist the store), else 0. Since 1.3.0. */
+int tacky_omemo_store_wipe_spent_prekey(tacky_omemo_store_t *store,
+                                        uint32_t id, int *wiped);
+
 /* The fingerprint of a raw identity key, as clients show it: 64 lowercase
  * hex digits, not NUL-terminated. Either profile's key: the hex of its 32
  * bytes (an OMEMO 2 key's fingerprint is the Ed25519 key's hex). */
