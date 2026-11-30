@@ -4726,6 +4726,13 @@ tacky::type tacky_matrix {
     method SasRoom {chat room f etype content} {
         set sender [dict get $f sender]
         if {$sender eq "" || $sender eq [$self OwnMxid]} return
+        # Between XMPP accounts every event names its stanza (megolm-0 §6),
+        # a field added under the verification's own content: the start
+        # that both sides hash for the commitment is the content without
+        # it (megolm-0 §8.1).
+        if {[dict getdef $f native 0]} {
+            set content [::tacky::xmpp::matrix::jdel $content net.process-one.xmpp-id]
+        }
         set now [tacky::clock milliseconds]
         if {$etype eq "m.room.message"} {
             if {[::tacky::xmpp::matrix::jval $content to] ne [$self OwnMxid]} return
@@ -6295,6 +6302,9 @@ tacky::type tacky_matrix {
             jlog inform "matrix: encryption of $jid refused: $x"
             $client emit matrix <DecryptFailed> -jid [Bare $jid] -reason check \
                 -text "Encryption could not be turned on: $x"
+            # The host that waits for <State> after set_encrypted is told
+            # it stayed off; `matrix state` has the reason.
+            $self EmitState [Bare $jid]
             return
         }
         $self EmitState [Bare $jid]

@@ -86,14 +86,16 @@ test megolm-state-of-a-chat-that-is-none \
     } -result {0 0 1 {} {@juliet:capulet.lit @romeo:montague.lit} {2 1} {}}
 
 test megolm-set-encrypted-needs-a-device \
-    {with romeo never up his node is empty: the chat is not turned on, and a send goes the ordinary way} \
+    {with romeo never up his node is empty: the chat is not turned on, the host is told so by <State> encrypted 0 once his node was read, and a send goes the ordinary way} \
     {*}$::mgx::common -body {
         ::mgx::up {c e}
+        set ::_emitted {}
         c matrix set_encrypted -jid $::mgx::ROMEO
         ::mgx::pump
         list [dict get [c matrix state -jid $::mgx::ROMEO] encrypted] [c matrix Routes $::mgx::ROMEO] \
-            [dict get [c matrix state -jid $::mgx::ROMEO] reason]
-    } -result {0 0 no_devices}
+            [dict get [c matrix state -jid $::mgx::ROMEO] reason] \
+            [lmap ev [::mgx::events matrix <State>] { if {[dict get $ev -jid] ne $::mgx::ROMEO} continue; dict get $ev -encrypted }]
+    } -result {0 0 no_devices 0}
 
 test megolm-a-dm-both-ways \
     {set_encrypted, then a send: the room key in <to-device/> messages to the bare JIDs, the event in the megolm/0 namespace with the EME hint, no gateway iq; romeo reads it as juliet's Megolm row, his chat turns on, and his answer comes back} \
@@ -474,6 +476,30 @@ test megolm-sas-between-two-accounts \
             [expr {[llength [::mgx::events matrix <DeviceTrust>]] >= 2}] \
             [llength [::mgx::wrote c to-device https://ns.another.im/matrix-e2e/0]]
     } -result {keys keys 1 done done verified verified 1 0}
+
+test megolm-sas-in-a-megolm-chat \
+    {in a Megolm 1:1, verify_user -mxid alone runs the verification as events of the chat: romeo accepts, the same emoji on both, both match, each device verified on the other; both sides name it by the request's event id} \
+    {*}$::mgx::common -body {
+        ::mgx::up {c d}
+        ::mgx::on
+        c message send -chat $::mgx::ROMEO -body hello
+        ::mgx::pump
+        set s [c matrix verify_user -mxid [::mgx::mxid d]]
+        ::mgx::pump
+        set theirs [::mgx::sasOf d]
+        d matrix sas_accept -txn [dict get $theirs -txn]
+        ::mgx::pump
+        set a [::mgx::sasOf c]
+        set b [::mgx::sasOf d]
+        set out [list [dict get $a -stage] [dict get $b -stage] [dict getdef $a -reason ""] [dict getdef $b -reason ""] \
+            [expr {[llength [dict get $a -emoji]] == 7 && [dict get $a -emoji] eq [dict get $b -emoji]}]]
+        c matrix sas_match -txn [dict get $a -txn]
+        d matrix sas_match -txn [dict get $b -txn]
+        ::mgx::pump
+        lappend out [dict get [::mgx::sasOf c] -stage] [dict get [::mgx::sasOf d] -stage] \
+            [::mgx::trustOf c [::mgx::mxid d] [::mgx::dev d]] [::mgx::trustOf d [::mgx::mxid c] [::mgx::dev c]] \
+            [expr {[dict get [::mgx::sasOf c] -txn] ne ""}] [string match {$*} [dict get [::mgx::sasOf d] -txn]]
+    } -result {keys keys {} {} 1 done done verified verified 1 1}
 
 test megolm-verify-user-without-a-device-picks-the-one-here \
     {from a 1:1 chat that is not Megolm, verify_user -mxid alone goes to the peer's device that is online} \

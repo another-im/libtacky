@@ -454,6 +454,9 @@ twice:
 `m.sas.v1` (seven emoji or three decimals; `hkdf-hmac-sha256.v2`),
 to-device (§3) or, in a 1:1 chat, as room events. A finished SAS verifies
 the device and, when the peer's master key was MACed, the user.
+The start whose text both sides hash for the commitment is the event's
+content without §6's `net.process-one.xmpp-id`, which is the stanza's
+binding and no part of the verification.
 
 ### 8.2 Cross-signing
 
