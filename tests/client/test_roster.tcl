@@ -268,6 +268,14 @@ test roster-accept-invite-sends-item-and-tokened-subscribe {accept_invite adds t
             [xsearch $pres nick -ns http://jabber.org/protocol/nick -get body]
     } -result {alice@example.com alice@example.com {Alice A} subscribe alice@example.com T0k3n_-x Me}
 
+test roster-accept-invite-numeric-looking-name-verbatim {a name that reads as a number names the contact as written} \
+    {*}$roster_common \
+    -body {
+        tacky roster accept_invite -acc user@example.com \
+            -uri "xmpp:alice@example.com?roster;preauth=T0k3n" -name 007
+        xsearch [lindex [$_client.conn get_written] 0] query item -get @name
+    } -result 007
+
 test roster-accept-invite-ibr-form-carries-the-token {the XEP-0445 ibr=y form of an invitation is accepted as any other: the subscribe carries <preauth xmlns='urn:xmpp:pars:0'/> with the token, and ibr goes nowhere} \
     {*}$roster_common \
     -body {

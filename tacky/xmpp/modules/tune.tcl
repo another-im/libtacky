@@ -124,7 +124,7 @@ tacky::type tacky_tune {
                     }
                 }
             }
-            dict set st $k [expr {$k in {length rating} ? int($v) : $v}]
+            dict set st $k [if {$k in {length rating}} {expr {int($v)}} else {string cat $v}]
         }
         if {[Empty $st]} {
             error "tune set: give at least one of -[join $FIELDS {, -}] (`tune clear` ends a tune)"

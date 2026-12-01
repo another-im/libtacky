@@ -229,8 +229,7 @@ tacky::type tacky_pubsub {
             }
             foreach sub [dict get $child children] {
                 if {[dict get $sub tag] ni $EVENT_KINDS} continue
-                set node [expr {[dict exists $sub attrs node]
-                    ? [dict get $sub attrs node] : ""}]
+                set node [dict getdef $sub attrs node ""]
                 if {$node eq ""} continue
                 if {[info exists PubSubHandlers($node)]} {
                     lappend parts $node [dict replace $child children [list $sub]]
@@ -755,7 +754,7 @@ tacky::type tacky_pubsub {
         }
         set values {}
         foreach {var value} $fields {
-            set field [expr {$form eq "" ? "" : [FormField $form $var]}]
+            set field [if {$form ne ""} {FormField $form $var}]
             if {$field eq ""} {
                 set form ""
             } elseif {$var eq "pubsub#max_items" && $value eq "max"
@@ -1248,7 +1247,7 @@ tacky::type tacky_pubsub {
                 j configure { j #as-is [SubmitForm $NS#node_config $config] }
             }
         }]
-        $self Ask set $service $payload "Could not create [expr {$node eq "" ? "a node" : $node}] on $service" \
+        $self Ask set $service $payload "Could not create [if {$node eq ""} {string cat "a node"} else {string cat $node}] on $service" \
             [list apply {{node stanza} {
                 set made [xsearch $stanza pubsub create -get @node]
                 if {$made eq ""} {string cat $node} else {string cat $made}

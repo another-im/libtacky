@@ -298,7 +298,7 @@ proc ::tacky::xmpp::sce::unwrap {envelope args} {
     if {![dict exists $seen rpad]} { Fail NO_RPAD "unwrap: no <rpad> (XEP-0384 requires one)" }
     set from ""
     if {[dict exists $seen from]} {
-        set fromAttr [expr {[dict exists $seen from attrs jid] ? [dict get $seen from attrs jid] : ""}]
+        set fromAttr [dict getdef $seen from attrs jid ""]
         set from [Bare $fromAttr]
         if {$from eq "" || [jid compared $from] ne [jid compared $wantFrom]} {
             Fail FROM_MISMATCH "unwrap: <from jid='$fromAttr'/> is not the sender $wantFrom"
@@ -309,7 +309,7 @@ proc ::tacky::xmpp::sce::unwrap {envelope args} {
 
     set to ""
     if {[dict exists $seen to]} {
-        set toAttr [expr {[dict exists $seen to attrs jid] ? [dict get $seen to attrs jid] : ""}]
+        set toAttr [dict getdef $seen to attrs jid ""]
         set to [Bare $toAttr]
         if {$to eq "" || [jid compared $to] ne [jid compared $wantTo]} {
             Fail TO_MISMATCH "unwrap: <to jid='$toAttr'/> is not $wantTo"
@@ -322,7 +322,7 @@ proc ::tacky::xmpp::sce::unwrap {envelope args} {
     set timeUs ""
     set exact 0
     if {[dict exists $seen time]} {
-        set s [expr {[dict exists $seen time attrs stamp] ? [dict get $seen time attrs stamp] : ""}]
+        set s [dict getdef $seen time attrs stamp ""]
         set time [Stamp $s]
         if {$time eq ""} { Fail BAD_TIME "unwrap: <time stamp='$s'/> is not a XEP-0082 DateTime" }
         set timeUs [expr {$time * 1000000}]

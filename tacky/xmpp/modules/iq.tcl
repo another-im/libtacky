@@ -356,7 +356,8 @@ tacky::type iq {
         set Refusals {}
         for {set round 0} {$round < 32} {incr round} {
             set keys [lmap key [array names ResponseHandlers] {
-                expr {[info exists Pending($key)] ? $key : [continue]}
+                if {![info exists Pending($key)]} continue
+                string cat $key
             }]
             if {![llength $keys]} return
             foreach key $keys {

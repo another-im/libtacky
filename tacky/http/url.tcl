@@ -94,7 +94,7 @@ proc ::tacky::http::Resolve {base location} {
     }
     set target [dict get $base target]
     set q [string first ? $target]
-    set path [expr {$q >= 0 ? [string range $target 0 $q-1] : $target}]
+    set path [if {$q >= 0} {string range $target 0 $q-1} else {string cat $target}]
     if {$location eq ""} {
         set next $target
     } elseif {[string index $location 0] eq "/"} {
@@ -164,7 +164,7 @@ proc ::tacky::http::HostHeader {u} {
     set host [dict get $u host]
     if {[string first : $host] >= 0} { set host \[$host\] }
     set default [expr {[dict get $u https] ? 443 : 80}]
-    expr {[dict get $u port] == $default ? $host : "$host:[dict get $u port]"}
+    if {[dict get $u port] == $default} {string cat $host} else {string cat "$host:[dict get $u port]"}
 }
 
 # A parsed URL written out again (what a done's `url` and the refusals say).

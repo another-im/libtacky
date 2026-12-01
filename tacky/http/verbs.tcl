@@ -55,7 +55,7 @@ proc ::tacky::http::Verb {verb method argv} {
         max_bytes [dict get $o -max-bytes] ca_file [dict get $o -ca-file] \
         tls_overrides [dict get $o -tls-overrides] proxy [dict get $o -proxy]]
     set Verbs($id) [dict create command [dict get $o -command] progress [dict get $o -progress] \
-        path [expr {$method eq "GET" ? [dict get $o -path] : ""}]]
+        path [if {$method eq "GET"} {dict get $o -path}]]
     return $id
 }
 

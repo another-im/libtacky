@@ -44,6 +44,14 @@ test caps-verstr-1 {XEP-0115 example verification string} {*}$caps_common -body 
     c.caps VerificationString $queryNode
 } -result "client/pc/el/\u03A8 0.11<client/pc/en/Psi 0.11<http://jabber.org/protocol/caps<http://jabber.org/protocol/disco#info<http://jabber.org/protocol/disco#items<http://jabber.org/protocol/muc<urn:xmpp:dataforms:softwareinfo<ip_version<ipv4<ipv6<os<Mac<os_version<10.5.1<software<Psi<software_version<0.11<"
 
+test caps-verstr-numeric-looking-identity {an identity whose words read as numbers enters the verification string as written} {*}$caps_common -body {
+    set queryNode [j query -ns http://jabber.org/protocol/disco#info {
+        j identity -xml:lang 007 -category 0x10 -name 1.50 -type 1e5
+        j feature -var http://jabber.org/protocol/caps
+    }]
+    c.caps VerificationString $queryNode
+} -result "0x10/1e5/007/1.50<http://jabber.org/protocol/caps<"
+
 test caps-hash-1 {XEP-0115 example hash} {*}$caps_common -body {
     set queryNode [j query -ns http://jabber.org/protocol/disco#info \
         -node {http://psi-im.org#q07IKJEyjvHSyhy//CH0CxmKi8w=} {

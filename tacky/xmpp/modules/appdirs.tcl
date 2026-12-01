@@ -15,19 +15,25 @@ proc appdirs {which {app ""}} {
         Linux {
             switch -- $which {
                 config {
-                    set base [expr {[info exists ::env(XDG_CONFIG_HOME)]
-                        ? $::env(XDG_CONFIG_HOME)
-                        : [file join $::env(HOME) .config]}]
+                    set base [if {[info exists ::env(XDG_CONFIG_HOME)]} {
+                        string cat $::env(XDG_CONFIG_HOME)
+                    } else {
+                        file join $::env(HOME) .config
+                    }]
                 }
                 data {
-                    set base [expr {[info exists ::env(XDG_DATA_HOME)]
-                        ? $::env(XDG_DATA_HOME)
-                        : [file join $::env(HOME) .local share]}]
+                    set base [if {[info exists ::env(XDG_DATA_HOME)]} {
+                        string cat $::env(XDG_DATA_HOME)
+                    } else {
+                        file join $::env(HOME) .local share
+                    }]
                 }
                 default {
-                    set base [expr {[info exists ::env(XDG_CACHE_HOME)]
-                        ? $::env(XDG_CACHE_HOME)
-                        : [file join $::env(HOME) .cache]}]
+                    set base [if {[info exists ::env(XDG_CACHE_HOME)]} {
+                        string cat $::env(XDG_CACHE_HOME)
+                    } else {
+                        file join $::env(HOME) .cache
+                    }]
                 }
             }
         }
@@ -40,7 +46,7 @@ proc appdirs {which {app ""}} {
         }
         default {
             # Data is not roaming: the OMEMO identity key is per-device.
-            set leaf [expr {$app eq "" ? {} : [list $app]}]
+            set leaf [if {$app ne ""} {list $app}]
             switch -- $which {
                 config  { return [file join $::env(APPDATA) libtacky {*}$leaf] }
                 data    { return [file join $::env(LOCALAPPDATA) libtacky {*}$leaf data] }

@@ -876,8 +876,8 @@ tacky::type tacky_caps {
                     break
                 }
             }
-            list [expr {[dict exists $attrs category] ? [dict get $attrs category] : ""}] \
-                 [expr {[dict exists $attrs type] ? [dict get $attrs type] : ""}] \
+            list [dict getdef $attrs category ""] \
+                 [dict getdef $attrs type ""] \
                  $lang \
                  [dict getdef $attrs name ""]
         }]
@@ -948,10 +948,10 @@ tacky::type tacky_caps {
             set attrs [dict get $identity attrs]
             set parts {}
             foreach key {category type {http://www.w3.org/XML/1998/namespace lang} xml:lang name} {
-                lappend parts [expr {[dict exists $attrs $key] ? [dict get $attrs $key] : ""}]
+                lappend parts [dict getdef $attrs $key ""]
             }
             lassign $parts category type_ lang1 lang2 name
-            set lang [expr {$lang1 ne "" ? $lang1 : $lang2}]
+            set lang [if {$lang1 ne ""} {string cat $lang1} else {string cat $lang2}]
             foreach v [list $category $type_ $lang] {
                 if {[string first / $v] >= 0 || [string first < $v] >= 0} {
                     return "a delimiter in an identity"

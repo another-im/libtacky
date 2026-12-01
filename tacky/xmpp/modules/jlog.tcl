@@ -395,7 +395,7 @@ tacky::type jlog_type {
         # line, which may also have split a UTF-8 sequence.
         if {$partial} {
             set nl [string first \n $data]
-            set data [expr {$nl < 0 ? "" : [string range $data $nl+1 end]}]
+            set data [if {$nl >= 0} {string range $data $nl+1 end}]
         }
         set text [encoding convertfrom -profile replace utf-8 $data]
         set text [string trimright $text \n]
@@ -691,7 +691,8 @@ tacky::type tacky_log {
     tackymethod get_file {args} { jlog get_file {*}$args }
     # Ours last too: a host reads the log, never a file it names.
     tackymethod read {args} {
-        jlog read {*}$args -fallback [expr {$options(-cache-dir) eq "" ? ""
-            : [file join $options(-cache-dir) tacky.log]}]
+        jlog read {*}$args -fallback [if {$options(-cache-dir) ne ""} {
+            file join $options(-cache-dir) tacky.log
+        }]
     }
 }

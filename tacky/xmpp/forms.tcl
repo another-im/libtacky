@@ -215,7 +215,7 @@ proc ::tacky::forms::Boolean {v} {
 proc ::tacky::forms::TableNodes {form} {
     if {![dict exists $form type] || [dict get $form type] ne "result"} { return {} }
     set nodes {}
-    set reported [expr {[dict exists $form reported] ? [dict get $form reported] : {}}]
+    set reported [dict getdef $form reported {}]
     if {[llength $reported]} {
         lappend nodes [j reported {
             foreach col $reported {
@@ -226,7 +226,7 @@ proc ::tacky::forms::TableNodes {form} {
             }
         }]
     }
-    foreach row [expr {[dict exists $form items] ? [dict get $form items] : {}}] {
+    foreach row [dict getdef $form items {}] {
         lappend nodes [j item {
             foreach f $row {
                 set f [dict merge {var "" value {}} $f]
@@ -247,7 +247,7 @@ proc ::tacky::forms::TableNodes {form} {
 # TableNodes above) -- a form-submitting entity may itself be answering a
 # search with results of its own (XEP-0055).
 proc ::tacky::forms::serialize {form} {
-    set type [expr {[dict exists $form type] ? [dict get $form type] : "submit"}]
+    set type [dict getdef $form type submit]
     if {$type eq "form"} {
         set type submit
     }
@@ -301,7 +301,7 @@ proc ::tacky::forms::MediaUris {field} {
     set var [dict get $field var]
     set uris {}
     if {[dict exists $media cid] && [dict get $media cid] ne ""} {
-        set type [expr {[dict exists $media type] ? [dict get $media type] : ""}]
+        set type [dict getdef $media type ""]
         lappend uris [dict create uri cid:[dict get $media cid] type $type]
     }
     if {[dict exists $media uris] && [llength [dict get $media uris]]} {
@@ -310,11 +310,11 @@ proc ::tacky::forms::MediaUris {field} {
                 error "offer: field \"$var\": every media uris entry needs a uri"
             }
             lappend uris [dict create uri [dict get $u uri] \
-                type [expr {[dict exists $u type] ? [dict get $u type] : ""}]]
+                type [dict getdef $u type ""]]
         }
     } elseif {[dict exists $media uri] && [dict get $media uri] ne ""} {
         lappend uris [dict create uri [dict get $media uri] \
-            type [expr {[dict exists $media uri_type] ? [dict get $media uri_type] : ""}]]
+            type [dict getdef $media uri_type ""]]
     }
     if {![llength $uris]} {
         error "offer: field \"$var\": its media names no cid, uri or uris"
@@ -338,7 +338,8 @@ proc ::tacky::forms::MediaUris {field} {
 }
 
 proc ::tacky::forms::offer {form} {
-    set type [expr {[dict exists $form type] && [dict get $form type] ne "" ? [dict get $form type] : "form"}]
+    set type [dict getdef $form type ""]
+    if {$type eq ""} { set type form }
     j x -ns jabber:x:data -type $type {
         if {[dict exists $form title] && [dict get $form title] ne ""} {
             j title -body [dict get $form title]
@@ -349,7 +350,7 @@ proc ::tacky::forms::offer {form} {
             }
         }
         # A field built by hand may leave out what parse always fills in.
-        foreach field [expr {[dict exists $form fields] ? [dict get $form fields] : {}}] {
+        foreach field [dict getdef $form fields {}] {
             set field [dict merge {var "" type text-single desc "" required 0 value {}} $field]
             set var [dict get $field var]
             set ftype [dict get $field type]
@@ -360,7 +361,7 @@ proc ::tacky::forms::offer {form} {
                     && [dict get $field label] ne ""} {
                 lappend opts -label [dict get $field label]
             }
-            set media [expr {[dict exists $field media] ? [MediaUris $field] : ""}]
+            set media [if {[dict exists $field media]} {MediaUris $field}]
             j field {*}$opts {
                 set desc [dict get $field desc]
                 if {$desc ne ""} { j desc -body $desc }

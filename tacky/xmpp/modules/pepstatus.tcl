@@ -125,7 +125,7 @@ tacky::type tacky_pep_status {
         if {$st eq ""} {
             $store commit [list [::tacky::core::storage::op_pep_remove $acc $jid $ns current]]
         } else {
-            set raw [expr {$options(-encode) eq "" ? $st : [{*}$options(-encode) $st]}]
+            set raw [if {$options(-encode) eq ""} {string cat $st} else {{*}$options(-encode) $st}]
             $store commit [list [::tacky::core::storage::op_pep_put $acc $jid $ns current \
                 [encoding convertto utf-8 $raw] $at]]
         }

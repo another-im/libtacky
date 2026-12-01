@@ -92,6 +92,12 @@ test tune-set-is-the-xeps-example {tune set publishes the XEP's example payload,
             $::tune_events
     } -result {current {<tune xmlns='http://jabber.org/protocol/tune'><artist>Yes</artist><length>686</length><rating>8</rating><source>Yessongs</source><title>Heart of the Sunrise</title><track>3</track><uri>http://www.yesworld.com/lyrics/Fragile.html#9</uri></tune>} 0 {ok {}} 1 686 8 3 {{user@test.example.com 1 Yes {Heart of the Sunrise}}}}
 
+test tune-set-numeric-looking-text-verbatim {a title, artist or track that reads as a number is published as written} \
+    {*}$tune_common -body {
+        c tune set -title 1e5 -artist 0x10 -track 007
+        tune_payload [lindex [tune_publishes] end]
+    } -result {<tune xmlns='http://jabber.org/protocol/tune'><artist>0x10</artist><title>1e5</title><track>007</track></tune>}
+
 test tune-set-refuses-bad-fields {no field, a length past 65535, a rating outside 1..10 or an oversized text is an error, and nothing is written} \
     {*}$tune_common -body {
         set r {}

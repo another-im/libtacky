@@ -286,7 +286,7 @@ proc ::tacky::vcardmap::parse4 {vcard} {
     }
     # An email written as a mailto: URI (Gajim and the RFC write text).
     dict set p email [lmap v [dict get $p email] {
-        expr {[string match -nocase mailto:* $v] ? [string range $v 7 end] : $v}
+        if {[string match -nocase mailto:* $v]} {string range $v 7 end} else {string cat $v}
     }]
     dict set p tel [lmap prop [Kids $vcard tel] { TelOf $prop }]
     set org [lindex [Kids $vcard org] 0]
@@ -672,7 +672,7 @@ proc ::tacky::vcardmap::TempList {children field values} {
     foreach c $children {
         if {[dict get $c tag] eq $tag} {
             if {$at < 0} { set at [llength $rest] }
-            set v [expr {$inner eq "" ? [string trim [dict get $c body]] : [Body $c $inner]}]
+            set v [if {$inner eq ""} {string trim [dict get $c body]} else {Body $c $inner}]
             if {![dict exists $old $v]} { dict set old $v $c }
             continue
         }

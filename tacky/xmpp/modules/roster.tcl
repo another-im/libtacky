@@ -1122,7 +1122,7 @@ tacky::type tacky_roster {
         array set opts $args
         set parsed [ParseInviteUri [dict get $args -uri]]
         set jid [dict get $parsed jid]
-        set name [expr {$opts(-name) ne "" ? $opts(-name) : [dict get $parsed name]}]
+        set name [if {$opts(-name) ne ""} {string cat $opts(-name)} else {dict get $parsed name}]
         set itemArgs [list -jid $jid]
         if {$name ne ""} { lappend itemArgs -name $name }
         $self item {*}$itemArgs

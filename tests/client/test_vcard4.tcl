@@ -135,6 +135,11 @@ test vcard4-parse-gajim-and-movim-shapes {tel as text, tz as an IANA name, prono
         list {*}[v4_pick $p {fn given family pronouns tel email tz locality postcode country bday impp desc title}] [dict get $q tz]
     } -result {{Ana Silva} Ana Silva she/her {{+351 21 000 0000}} ana@example.org Europe/Lisbon Lisboa 1000 Portugal 1990-02-03 xmpp:ana@example.org hi {} -0500}
 
+test vcard4-parse-numeric-looking-email-verbatim {an email written as text that reads as a number is read as written} \
+    -body {
+        dict get [::tacky::vcardmap::parse4 [::tacky::core::xml::parse {<vcard xmlns='urn:ietf:params:xml:ns:vcard-4.0'><email><text>0x10</text></email><email><text>007</text></email></vcard>}]] email
+    } -result {0x10 007}
+
 test vcard4-every-field-round-trips-through-vcard4 {a profile written to a new vCard4 card and read back is the profile} \
     -body {
         set changes {fn {Ana Silva} given Ana family Silva nickname ana email {a@x.org b@y.org}

@@ -598,7 +598,7 @@ tacky::type tacky_presence {
     method RoomChildren {args} {
         set show [dict getdef $args -show [dict get $Own show]]
         if {$show eq ""} { set show available }
-        set status [expr {[dict exists $args -status] ? [dict get $args -status] : [$self StatusSent]}]
+        set status [if {[dict exists $args -status]} {dict get $args -status} else {$self StatusSent}]
         set out {}
         if {$show ne "available"} { lappend out [j show -body $show] }
         if {$status ne ""} { lappend out [j status -body $status] }

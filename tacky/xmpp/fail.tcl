@@ -83,7 +83,7 @@ proc ::tacky::xmpp::fail::Parse {condition argv} {
 proc ::tacky::xmpp::fail {condition args} {
     lassign [::tacky::xmpp::fail::Parse $condition $args] type text app
     return -code error -errorcode [list TACKY XMPP FAIL $condition $type $text $app] \
-        [expr {$text eq "" ? $condition : $text}]
+        [if {$text eq ""} {string cat $condition} else {string cat $text}]
 }
 
 proc ::tacky::xmpp::fail::error_node {condition args} {

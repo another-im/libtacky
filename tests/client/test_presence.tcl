@@ -277,6 +277,15 @@ test presence-set-writes-the-stanza {set on a live stream sends show, status, pr
         own_presence_shape
     } -result {{} away {at lunch} 5 1}
 
+test presence-set-numeric-looking-status-verbatim {a status that reads as a number is sent as written} \
+    {*}$presence_common -body {
+        c.conn fire_state connected
+        lmap status {0x10 007 1e5 NaN} {
+            c presence set -show away -status $status
+            lindex [own_presence_shape] 2
+        }
+    } -result {0x10 007 1e5 NaN}
+
 test presence-set-available-omits-show {available is no <show/>, an empty status no <status/>} \
     {*}$presence_common -body {
         c.conn fire_state connected

@@ -74,6 +74,12 @@ test http-url-same-origin {scheme, host in any case and port} -body {
     }
 } -result {1 0 0 0}
 
+test http-url-host-header-numeric-looking-host {a host that reads as a number is the Host header as written} -body {
+    lmap u {https://0x7f000001/ http://007/ https://1e5:443/} {
+        ::tacky::http::HostHeader [P $u]
+    }
+} -result {0x7f000001 007 1e5}
+
 test http-url-host-header-and-render {Host has brackets for IPv6 and the port only when not the default; Render writes the URL back} -body {
     set out {}
     foreach u {https://h/a {https://[::1]:8443/x?y} http://h:443/ https://h:80/ http://LocalHost:80/p} {

@@ -32,7 +32,7 @@ proc ::tacky::http::ParseHead {text} {
     set lines [SplitCrlf $text]
     set statusLine [lindex $lines 0]
     set sp [string first " " $statusLine]
-    set version [expr {$sp >= 0 ? [string range $statusLine 0 $sp-1] : $statusLine}]
+    set version [if {$sp >= 0} {string range $statusLine 0 $sp-1} else {string cat $statusLine}]
     if {![string match HTTP/1.* $version]} { Abort "not an HTTP response: \"$statusLine\"" }
     set code [lindex [split [string range $statusLine $sp+1 end] " "] 0]
     if {$sp < 0 || ![regexp {^[0-9]{1,5}$} $code] || $code > 65535} {
