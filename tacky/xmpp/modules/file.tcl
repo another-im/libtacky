@@ -542,7 +542,7 @@ tacky::type tacky_file {
         }
         dict set Transfers($id) done 1
         dict set Transfers($id) state $state
-        dict set Transfers($id) error [expr {$state eq "failed" ? $reason : ""}]
+        dict set Transfers($id) error [if {$state eq "failed"} {string cat $reason}]
         set t $Transfers($id)
         catch {tacky::clock after cancel [dict get $t timer]}
         if {[dict get $t tmpfile] ne ""
@@ -556,10 +556,13 @@ tacky::type tacky_file {
         set res ""
         set err ""
         if {$state eq "done"} {
-            set res [expr {[dict get $t direction] eq "upload"
-                ? [dict get $t url] : [dict get $t localpath]}]
+            set res [if {[dict get $t direction] eq "upload"} {
+                dict get $t url
+            } else {
+                dict get $t localpath
+            }]
         } elseif {$state eq "failed"} {
-            set err [expr {$reason ne "" ? $reason : "transfer failed"}]
+            set err [if {$reason ne ""} {string cat $reason} else {string cat "transfer failed"}]
         } elseif {$reason eq "cancelled"} {
             set err cancelled
         }
@@ -643,8 +646,9 @@ tacky::type tacky_file {
         dict set Transfers($id) transport $opts(-transport)
         dict set Transfers($id) peer $opts(-peer)
         dict set Transfers($id) message $opts(-message)
-        dict set Transfers($id) message_id [expr {$opts(-chat) eq "" ? ""
-            : [$client message messagestore idAt $opts(-chat) $opts(-message)]}]
+        dict set Transfers($id) message_id [if {$opts(-chat) ne ""} {
+            $client message messagestore idAt $opts(-chat) $opts(-message)
+        }]
         dict set Transfers($id) sid $opts(-sid)
         dict set Transfers($id) localpath $opts(-path)
         dict set Transfers($id) cancelcb [list $client jinglefile cancel -sid $opts(-sid)]
@@ -1017,7 +1021,8 @@ tacky::type tacky_file {
         set kept [lmap e $list {
             set gone 0
             foreach d $drop { if {[SendersSame $e $d]} { set gone 1 } }
-            expr {$gone ? [continue] : $e}
+            if {$gone} continue
+            string cat $e
         }]
         if {[llength $kept] != [llength $list]} { $self SendersChangedHere $kept }
         return [$self SendersView]
@@ -1190,7 +1195,7 @@ tacky::type tacky_file {
     # url, or the local file when there is no url yet. Fixed by the pair, so a
     # caller can match an update without knowing which one we served.
     method SourceKey {url path} {
-        return [expr {$url ne "" ? $url : $path}]
+        return [if {$url ne ""} {string cat $url} else {string cat $path}]
     }
 
     # Resolve a download from one of our own files, served where it lies:
@@ -1669,8 +1674,7 @@ tacky::type tacky_file {
             }
         }
         if {$st ne "ok" || $nc < 200 || $nc >= 300} {
-            set why [expr {[dict exists $result error]
-                ? [dict get $result error] : "http status=$st code=$nc"}]
+            set why [dict getdef $result error "http status=$st code=$nc"]
             if {$st ne "ok"} { $self MarkPartial $id $result $why }
             $self Terminal $id failed "download: $why"
             return
@@ -2864,7 +2868,7 @@ tacky::type tacky_file {
             return
         }
         if {$putUrl eq "" || $getUrl eq ""} {
-            jlog inform "upload $id: $service at its gateway gave no slot ([expr {$why ne "" ? $why : "none"}]); the account's own service instead"
+            jlog inform "upload $id: $service at its gateway gave no slot ([if {$why ne ""} {string cat $why} else {string cat none}]); the account's own service instead"
             dict unset Transfers($id) gateway
             $self UploadOwn $id $path $name $mime $encrypt $personal
             return
@@ -3084,7 +3088,7 @@ tacky::type tacky_file {
         if {![$self Current $id $serial]} return
         lassign $slot putUrl getUrl headers why
         if {$putUrl eq "" || $getUrl eq ""} {
-            $self Terminal $id failed [expr {$why ne "" ? $why : "server returned no slot"}]
+            $self Terminal $id failed [if {$why ne ""} {string cat $why} else {string cat "server returned no slot"}]
             return
         }
         # The bytes to PUT are still there: a staged ciphertext lives in
@@ -3271,7 +3275,7 @@ tacky::type tacky_file {
         }
         if {$mime eq ""} { set mime [attachment_mime $name] }
         $self RequestSlot $serviceJid $name $size $mime \
-            [mymethod OnSlotForCaller $cmd $ecb $max [expr {$what eq "gateway" ? $serviceJid : ""}] $mime]
+            [mymethod OnSlotForCaller $cmd $ecb $max [if {$what eq "gateway"} {string cat $serviceJid}] $mime]
     }
 
     # A gateway's slot for a host that PUTs itself ($gateway the service):
@@ -3284,7 +3288,7 @@ tacky::type tacky_file {
     method OnSlotForCaller {cmd ecb max gateway mime slot} {
         lassign $slot putUrl getUrl headers why
         if {$putUrl eq "" || $getUrl eq ""} {
-            $self SlotFailed $ecb [expr {$why ne "" ? $why : "server returned no slot"}]
+            $self SlotFailed $ecb [if {$why ne ""} {string cat $why} else {string cat "server returned no slot"}]
             return
         }
         if {$gateway ne "" && ![$self GatewayPutHostOk $gateway $putUrl]} {

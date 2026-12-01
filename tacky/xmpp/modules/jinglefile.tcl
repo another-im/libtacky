@@ -3586,7 +3586,7 @@ tacky::type tacky_jinglefile {
         }
         $s5b proxies [list apply {{self cmd proxies} {
             set p [$self PickProxy $proxies]
-            {*}$cmd [expr {$p eq "" ? "" : [dict get $p jid]}]
+            {*}$cmd [if {$p ne ""} {dict get $p jid}]
         }} $self $opts(-command)]
     }
 

@@ -956,7 +956,7 @@ tacky::type tacky_register_session {
                 $self FireEvent <Error> -message "This server requires web registration at $url"
             } else {
                 set instr [string trim [xsearch $queryNode instructions -get body]]
-                $self FireEvent <Error> -message [expr {$instr ne "" ? $instr : "Server offered no registration fields"}]
+                $self FireEvent <Error> -message [if {$instr ne ""} {string cat $instr} else {string cat "Server offered no registration fields"}]
             }
             return
         }
@@ -992,14 +992,14 @@ tacky::type tacky_register_session {
                 set label [dict get $field label]
                 if {$label ne ""} {
                     set why [::tacky::hashcash::problem $label \
-                        [expr {$fromValue ne "" ? $fromValue : $options(-host)}]]
+                        [if {$fromValue ne ""} {string cat $fromValue} else {string cat $options(-host)}]]
                     if {$why ne ""} {
                         $self FireEvent <Error> -message "The server's proof-of-work challenge is $why"
                         return
                     }
                 }
                 set PowLabel [string tolower $label]
-                set PowPrefix [expr {$fromValue ne "" ? $fromValue : $options(-host)}]
+                set PowPrefix [if {$fromValue ne ""} {string cat $fromValue} else {string cat $options(-host)}]
                 dict set field type hidden
                 dict set field required 0
             }

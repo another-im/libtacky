@@ -1117,7 +1117,7 @@ tacky::type tacky_otr {
             server_status [expr {$ok ? "pending" : "failed"}] \
             encryption otr \
             sender_fp $senderFp \
-            fail_reason [expr {$ok ? "" : $reason}] \
+            fail_reason [if {!$ok} {string cat $reason}] \
             silent $silent]
         set result [$client message messagestore store [list $msg]]
         $client message HandleInsertion $jid [dict get $result inserted] 1

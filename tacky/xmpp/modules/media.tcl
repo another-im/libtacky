@@ -142,8 +142,7 @@ tacky::type tacky_media {
         ::tacky::media loader datachannel [mymethod ProbeDatachannel] [mymethod LoadDatachannel]
         if {[catch {$self OpenNamed $name} err opts]} {
             set code [dict get $opts -errorcode]
-            set reason [expr {[lindex $code 0] eq "TACKY_MEDIA"
-                ? [lindex $code 2] : $err}]
+            set reason [if {[lindex $code 0] eq "TACKY_MEDIA"} {lindex $code 2} else {string cat $err}]
             ::tacky::media::unavailable $name $reason
             jlog error "media is unavailable, calls are off: $err"
         }

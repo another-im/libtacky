@@ -616,7 +616,7 @@ tacky::type tacky_account {
             }
             $options(-owner) register HoldPreauth [dict get $link domain] \
                 [dict get $link preauth] [dict get $link username]
-            return [expr {[dict get $link jid] ne "" ? [dict get $link jid] : [dict get $link domain]}]
+            return [if {[dict get $link jid] ne ""} {dict get $link jid} else {dict get $link domain}]
         }
         set parsed [LoginUri parse $uri]
         set jid [dict get $parsed jid]
@@ -817,10 +817,10 @@ tacky::type tacky_account {
     # proxy dict connection.tcl's -proxy and the transfers take. A row
     # without the columns (register.tcl's would-be account) dials directly.
     method Route {row} {
-        set url [expr {[dict exists $row proxy] ? [dict get $row proxy] : ""}]
+        set url [dict getdef $row proxy ""]
         set tor [expr {[dict exists $row tor] && [dict get $row tor] ne "" && [dict get $row tor]}]
         set i2p [expr {[dict exists $row i2p] && [dict get $row i2p] ne "" && [dict get $row i2p]}]
-        set key [expr {[dict exists $row jid] ? [dict get $row jid] : ""}]
+        set key [dict getdef $row jid ""]
         if {$url eq "" && !$tor && !$i2p} { return "" }
         return [::tacky::xmpp::proxy::route $url $tor $key $i2p]
     }
@@ -1711,7 +1711,7 @@ tacky::type tacky_account {
             set url [string range $url 0 $hash-1]
         }
         set q [string first ? $url]
-        set query [expr {$q >= 0 ? [string range $url $q+1 end] : ""}]
+        set query [if {$q >= 0} {string range $url $q+1 end}]
         foreach part [list $query $frag] {
             foreach pair [split $part &] {
                 if {$pair eq ""} continue

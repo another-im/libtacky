@@ -644,8 +644,7 @@ tacky::type tacky_type {
         $self ApplyTlsCa
         # Before audio/video/any client: they all talk to whichever backend
         # this picks, and a call can start as soon as a client connects.
-        set frameDir [expr {$options(-cache-dir) eq "" ? ""
-            : [file join $options(-cache-dir) frames]}]
+        set frameDir [if {$options(-cache-dir) ne ""} {file join $options(-cache-dir) frames}]
         install media using tacky_media ${selfns}::media -owner $self \
             -backend [$self MediaBackendChoice] -webrtc-lib $options(-webrtc-lib) \
             -ice-restart $options(-media-ice-restart) -frame-dir $frameDir \

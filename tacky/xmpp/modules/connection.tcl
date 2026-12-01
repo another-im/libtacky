@@ -414,7 +414,7 @@ proc dial_endpoint {domain url connectHost port tls} {
 proc device_name {name} {
     if {$name ne ""} { return $name }
     set host [info hostname]
-    return [expr {$host eq "" ? "libtacky" : $host}]
+    return [if {$host eq ""} {string cat libtacky} else {string cat $host}]
 }
 
 proc tls_ca_pem {paths} {
@@ -1171,7 +1171,7 @@ tacky::type conn {
                     set retryAt ""
                     jlog inform "no network; holding the session"
                     $self SetConnState offline
-                    $self Interrupted [expr {$lastError ne "" ? $lastError : "no network"}]
+                    $self Interrupted [if {$lastError ne ""} {string cat $lastError} else {string cat "no network"}]
                 } else {
                     set retryIn ""
                     set retryAt ""

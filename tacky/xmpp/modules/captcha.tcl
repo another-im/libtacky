@@ -327,7 +327,7 @@ tacky::type tacky_captcha {
             if {[dict get $f var] eq "SHA-256"} { set label [dict get $f label] }
         }
         if {$label eq ""} { return 0 }
-        set prefix [expr {$about ne "" ? $about : $from}]
+        set prefix [if {$about ne ""} {string cat $about} else {string cat $from}]
         if {![$self PowPinned $from $about]} {
             jlog warn "captcha from $from: the proof of work is for \"[string range $about 0 127]\", not the room asking; the host is asked"
             return 0

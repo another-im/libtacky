@@ -670,11 +670,11 @@ proc ::tacky::xmpp::session::sm::Setup {S node} {
                     XEP-0198's 4000 bytes: not kept, this stream cannot be resumed"
                 set resumable 0
             }
-            P $S newid [expr {$resumable ? $id : ""}]
+            P $S newid [if {$resumable} {string cat $id}]
             P $S max [expr {$resumable ? [Attr $node max] : ""}]
             set max [U32 [G $S max]]
             P $S window [expr {$max ne "" && $max > 0 ? $max * 1000 : ""}]
-            P $S newloc [expr {$resumable ? [Where $S [Attr $node location]] : ""}]
+            P $S newloc [if {$resumable} {Where $S [Attr $node location]}]
             return enabled
         }
         resumed {
@@ -815,8 +815,8 @@ proc ::tacky::xmpp::session::sm::Settle {S resumed} {
         P $S id ""
         return -code error [CountError $S $old]
     }
-    P $S id [expr {[G $S enabled] ? [G $S newid] : ""}]
-    P $S location [expr {[G $S id] ne "" ? [G $S newloc] : ""}]
+    P $S id [if {[G $S enabled]} {G $S newid}]
+    P $S location [if {[G $S id] ne ""} {G $S newloc}]
     if {!$resumed} {
         # The new session's count starts past every h the host has been
         # given or reported, not at the last one delivered: a resume takes

@@ -1069,7 +1069,7 @@ proc ::tacky::xmpp::session::session::Ready {S resumed} {
     if {![Get $S ready]} return
     sm::AfterReplay $S
     csi::AfterReady $S $resumed
-    set effective [expr {$resumed ? [Get $S bound_jid] : $jid}]
+    set effective [if {$resumed} {Get $S bound_jid} else {string cat $jid}]
     if {$mode eq "component"} { set effective [dict get $cfg -domain] }
     set features [Features $S]
     SetState $S connected
@@ -1077,7 +1077,7 @@ proc ::tacky::xmpp::session::session::Ready {S resumed} {
         features $features inline [Get $S inline] \
         rejoins [lmap e $rejoins { lindex $e 0 }]]
     stream::DeliverEarly $S
-    set shown [expr {$effective eq "" ? "(no jid)" : $effective}]
+    set shown [if {$effective eq ""} {string cat "(no jid)"} else {string cat $effective}]
     Log $S info "ready as $shown ([expr {$resumed ? "resumed" : "fresh bind"}]); sm\
         [expr {[sm::Enabled $S] ? "on" : "off"}], encrypted\
         [expr {[Get $S encrypted] ? "yes" : "no"}], features: [join $features " "]"

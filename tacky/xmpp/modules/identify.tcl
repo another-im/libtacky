@@ -170,7 +170,7 @@ proc ::tacky::identify::classify {bare domainStanza {bareStanza ""}} {
     foreach e [list $derr $berr] {
         if {$e ne "" && [dict get $e condition] eq "jid-malformed"} {
             return [answer invalid reason jid-malformed \
-                text [expr {[dict get $e text] ne "" ? [dict get $e text] : "the server refused the address"}]]
+                text [if {[dict get $e text] ne ""} {dict get $e text} else {string cat "the server refused the address"}]]
         }
     }
     if {$derr ne "" && [dict get $derr condition] in $UNREACHABLE} {

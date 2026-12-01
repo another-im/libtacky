@@ -256,7 +256,7 @@ tacky::type tacky_s5b {
         if {$Probing} return
         set link {}
         catch {set link [dict get [$client conn status] link]}
-        set host [expr {[dict exists $link host] ? [dict get $link host] : ""}]
+        set host [dict getdef $link host ""]
         set port [expr {[dict exists $link port] ? [dict get $link port] : 0}]
         if {$host eq "" || ![string is integer -strict $port] || $port < 1 || ![$self available]} {
             $self LocalFound {}

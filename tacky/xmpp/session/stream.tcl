@@ -315,7 +315,7 @@ proc ::tacky::xmpp::session::stream::OnHeader {S node} {
         Fail $S "the server's stream header is <$tag/> in $ns, not a stream"
         return
     }
-    Set $S stream_id [expr {[dict exists $attrs id] ? [dict get $attrs id] : ""}]
+    Set $S stream_id [dict getdef $attrs id ""]
     if {$mode eq "component"} {
         # XEP-0114 §3: no features; the stream id is the challenge.
         set secret [dict get [Get $S config] -password]
@@ -326,10 +326,10 @@ proc ::tacky::xmpp::session::stream::OnHeader {S node} {
             body $digest tail {} children {}]
         return
     }
-    set version [expr {[dict exists $attrs version] ? [dict get $attrs version] : ""}]
+    set version [dict getdef $attrs version ""]
     set major [lindex [split $version .] 0]
     if {![string is entier -strict [string trim $major]] || [string trim $major] < 1} {
-        set shown [expr {$version eq "" ? "(none)" : $version}]
+        set shown [if {$version eq ""} {string cat "(none)"} else {string cat $version}]
         Fail $S "the server's stream is version $shown, and this client speaks 1.0"
         return
     }
@@ -557,7 +557,7 @@ proc ::tacky::xmpp::session::stream::Deliver {S node} {
         set cap [Refused $node]
         if {$cap ne ""} {
             if {[Get $S mode] eq "client"} { sm::Skipped $S $node }
-            set from [expr {[dict exists $node attrs] ? [dict getdef [dict get $node attrs] from ""] : ""}]
+            set from [if {[dict exists $node attrs]} {dict getdef [dict get $node attrs] from ""}]
             session::Log $S debug "dropped an over-cap <[dict get $node tag]/> from \"$from\" (parser cap: $cap); counted for stream management, not delivered"
             return
         }
@@ -572,7 +572,7 @@ proc ::tacky::xmpp::session::stream::Deliver {S node} {
 proc ::tacky::xmpp::session::stream::Refused {node} {
     foreach c [dict get $node children] {
         if {[dict get $c tag] eq "refused" && [dict get $c ns] eq "https://ns.another.im/refused/0"} {
-            return [expr {[dict exists $c attrs] ? [dict getdef [dict get $c attrs] cap "?"] : "?"}]
+            return [if {[dict exists $c attrs]} {dict getdef [dict get $c attrs] cap "?"} else {string cat "?"}]
         }
     }
     return ""
@@ -651,7 +651,7 @@ proc ::tacky::xmpp::session::stream::OnCert {S report} {
     }
     set ev [dict create type certificate_untrusted]
     foreach k {host reason sha256 subject issuer not_before not_after detail} {
-        dict set ev $k [expr {[dict exists $report $k] ? [dict get $report $k] : ""}]
+        dict set ev $k [dict getdef $report $k ""]
     }
     session::Emit $S $ev
 }

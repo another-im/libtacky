@@ -576,7 +576,7 @@ proc ::tacky::xmpp::session::sasl::Offered {node tag ns {trim 1}} {
     set out {}
     foreach m [Children $node $tag $ns] {
         set b [dict get $m body]
-        lappend out [expr {$trim ? [string trim $b] : $b}]
+        lappend out [if {$trim} {string trim $b} else {string cat $b}]
     }
     return $out
 }
@@ -1271,12 +1271,12 @@ proc ::tacky::xmpp::session::sasl::OAuthChallenge {S data} {
     # no object at all, and the ^A that ends the exchange goes out anyway.
     if {[catch {encoding convertfrom -profile strict utf-8 $data} text]} { set text "" }
     set c [JsonObject $text]
-    set status [expr {[dict exists $c status] ? [dict get $c status] : ""}]
+    set status [dict getdef $c status ""]
     Put $S bearer [dict create errored 1 status $status discovered [Bearer $S discovered]]
     if {![Take $S discover 0]} return
-    set url [expr {[dict exists $c openid-configuration] ? [dict get $c openid-configuration] : ""}]
+    set url [dict getdef $c openid-configuration ""]
     if {![DiscoveryUrlOk $url]} return
-    set scope [expr {[dict exists $c scope] ? [dict get $c scope] : ""}]
+    set scope [dict getdef $c scope ""]
     set b [Take $S bearer]
     dict set b discovered 1
     Put $S bearer $b
@@ -1386,7 +1386,7 @@ proc ::tacky::xmpp::session::sasl::Failure {S node} {
 proc ::tacky::xmpp::session::sasl::PowFailure {S node cond kind} {
     if {$kind ne "anonymous"} { return 0 }
     set t [Child $node text]
-    set text [expr {$t eq "" ? "" : [string trim [dict get $t body]]}]
+    set text [if {$t ne ""} {string trim [dict get $t body]}]
     if {[Take $S pow_sent 0]
             && ($cond eq "not-authorized" || [string match -nocase "*proof of work*" $text])} {
         Put $S mech ""
@@ -1421,7 +1421,7 @@ proc ::tacky::xmpp::session::sasl::OAuthFailure {S cond} {
         Refused $S $cond
         return 0
     }
-    set reported [expr {$cond eq "undefined-condition" && $status ne "" ? $status : $cond}]
+    set reported [if {$cond eq "undefined-condition" && $status ne ""} {string cat $status} else {string cat $cond}]
     Put $S oauth_dead [Cfg $S -oauth-token]
     Log $S "OAuth token refused: $reported"
     session::Emit $S [dict create type oauth_token_rejected condition $reported]

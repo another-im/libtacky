@@ -2413,7 +2413,7 @@ tacky::type tacky_omemo {
     # exchange under a fresh identity from a case-changed JID would be a
     # new TOFU row beside the verified contact's, read and shown in the
     # contact's chat with no KeyChanged and no untrusted_sender.
-    method SenderOf {from} { expr {$from eq "" ? $accountJid : [jid norm [jid bare $from]]} }
+    method SenderOf {from} { if {$from eq ""} {string cat $accountJid} else {jid norm [jid bare $from]} }
 
     # A query to $jid's PEP service, ours when $jid is our account.
     method PepGet {jid payload command} {
@@ -4298,7 +4298,7 @@ tacky::type tacky_omemo {
             }
             if {$jid ne $accountJid || $dev != $Device} { $self NoteWritten $jid $dev }
             lappend keys [dict create device $dev kex [dict get $w prekey] \
-                jid [expr {[prof $p byJid] ? $jid : ""}] data [dict get $w bytes]]
+                jid [if {[prof $p byJid]} {string cat $jid}] data [dict get $w bytes]]
             lappend saves [list session $jid $dev $p]
         }
         if {[llength $saves]} { $self Save {*}$saves }
@@ -4317,7 +4317,7 @@ tacky::type tacky_omemo {
         dict create profile $p sender_device $Device payload "" \
             iv [expr {[prof $p envelope] ? "" : [tacky::crypto::random 12]}] \
             keys [list [dict create device $dev kex [dict get $w prekey] \
-                jid [expr {[prof $p byJid] ? $jid : ""}] data [dict get $w bytes]]]
+                jid [if {[prof $p byJid]} {string cat $jid}] data [dict get $w bytes]]]
     }
 
     # A heal's re-key: a session from a bundle fetched since the old one broke
@@ -5176,7 +5176,7 @@ tacky::type tacky_omemo {
     # modern unless $anyMode.
     method LegacyPlan {chatJid {anyMode 0}} {
         set room [string match {*\?join} $chatJid]
-        set bare [expr {$room ? [roomOf $chatJid] : [jid bare $chatJid]}]
+        set bare [if {$room} {roomOf $chatJid} else {jid bare $chatJid}]
         if {!$anyMode && "legacy" ni [$self ModeProfiles $bare]} {
             return -code error -errorcode {TACKY_OMEMO_TERMINAL MODE} \
                 "$bare is set to OMEMO 2 alone, and this is sent under OMEMO 0.3"
@@ -5462,7 +5462,7 @@ tacky::type tacky_omemo {
     # {to plan} of encrypt_envelope.
     method EnvelopePlan {chatJid} {
         set room [string match {*\?join} $chatJid]
-        set to [expr {$room ? [roomOf $chatJid] : [jid bare $chatJid]}]
+        set to [if {$room} {roomOf $chatJid} else {jid bare $chatJid}]
         set ps [$self ModeProfiles $to]
         if {"v2" ni $ps} {
             return -code error -errorcode {TACKY_OMEMO_TERMINAL MODE} \
@@ -5820,7 +5820,7 @@ tacky::type tacky_omemo {
         # room's private message told under the occupant's room JID.
         if {![string is integer -strict $sid] || $sid <= 0} {
             jlog warn "OMEMO: invalid sid '$sid'; a placeholder in its place" -stanza $stanza
-            $self Failure $stanza [Malformed $encNode] [expr {$room ne "" ? $from : $peerJid}] $room
+            $self Failure $stanza [Malformed $encNode] [if {$room ne ""} {string cat $from} else {string cat $peerJid}] $room
             return 1
         }
         if {$Keys eq ""} {
@@ -6072,7 +6072,7 @@ tacky::type tacky_omemo {
             return [$self SynthesiseBodyless $stanza [dict get $r p]]
         }
         set out [$self SynthesisePlain $stanza [dict get $r body] [dict get $r fp] [dict get $r p] \
-            [dict get $r content] [expr {$kind in {decrypt_error sealed} ? [dict get $r reason] : ""}] \
+            [dict get $r content] [if {$kind in {decrypt_error sealed}} {dict get $r reason}] \
             [expr {$kind eq "sealed"}]]
         # A :2 envelope with no <body/> that names a XEP-0466 timer is that
         # timer's negotiation sealed (ephemeral.tcl), read bodiless as one in
@@ -6571,7 +6571,7 @@ tacky::type tacky_omemo {
         set o {}
         set oid [xsearch $stanza origin-id -ns urn:xmpp:sid:0 -get @id]
         set enc [$self FindEncrypted $stanza]
-        set dev [expr {$enc eq "" ? "" : [xsearch $enc header -get @sid]}]
+        set dev [if {$enc ne ""} {xsearch $enc header -get @sid}]
         if {$oid ne "" && [string is integer -strict $dev] && $dev > 0
                 && ![catch {jid norm [jid bare $peerJid]} bare]} {
             set o [list [list o $bare $oid $dev]]
@@ -7229,7 +7229,7 @@ tacky::type tacky_omemo {
             return ""
         }
         if {$kind eq "decrypt_error"} {
-            $self TellFailed $r [expr {$sender ne "" ? $sender : [xsearch $stanza -get @from]}] $room
+            $self TellFailed $r [if {$sender ne ""} {string cat $sender} else {xsearch $stanza -get @from}] $room
         }
         return [$self PlainOf $stanza $r]
     }
@@ -8759,7 +8759,7 @@ tacky::type tacky_omemo {
         switch -- $opts(-event) {
             <TrustList>  { $self EmitTrustList $opts(-jid) }
             <BlindTrust> { $client emit omemo <BlindTrust> -value [$self blind_trust] }
-            <NewDevice>  { $self PullNewDevice [expr {[info exists opts(-jid)] ? $opts(-jid) : ""}] }
+            <NewDevice>  { $self PullNewDevice [if {[info exists opts(-jid)]} {string cat $opts(-jid)}] }
             <Enabled>    {
                 $client emit omemo <Enabled> -jid $opts(-jid) -value [$self IsEnabled $opts(-jid)]
             }
@@ -8928,7 +8928,7 @@ tacky::type tacky_omemo {
     # The user's own choice for a device: trusted keeps its key as verified,
     # anything else forgets it.
     method NoteVerified {jid dev state} {
-        set fp [expr {$state eq "trusted" ? [$self Fingerprint $jid $dev] : ""}]
+        set fp [if {$state eq "trusted"} {$self Fingerprint $jid $dev}]
         catch {$self PutText $::xmpp::client::omemo::VERIFIED_MODULE "$jid $dev" $fp}
     }
 
@@ -10148,7 +10148,7 @@ tacky::type tacky_omemo {
             return -code error -errorcode {OMEMO NOT_READY} "OMEMO is not ready"
         }
         set jid [dict getdef $args -jid ""]
-        set jid [expr {$jid eq "" ? $accountJid : [jid norm [jid bare $jid]]}]
+        set jid [if {$jid eq ""} {string cat $accountJid} else {jid norm [jid bare $jid]}]
         set owner [$self AtmOwner $jid]
         if {![AtmHasKeys $owner]} {
             return -code error -errorcode {OMEMO NO_DEVICES} \

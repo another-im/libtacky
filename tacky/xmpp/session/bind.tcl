@@ -67,7 +67,7 @@ proc ::tacky::xmpp::session::bind::Body {node} {
 proc ::tacky::xmpp::session::bind::Software {S} {
     variable DEFAULT_SOFTWARE
     set s [dict get [Get $S config] -software]
-    return [expr {$s eq "" ? $DEFAULT_SOFTWARE : $s}]
+    return [if {$s eq ""} {string cat $DEFAULT_SOFTWARE} else {string cat $s}]
 }
 
 # The namespaces a SASL2 offer says the bind will do inline (XEP-0386 §3.1:
@@ -191,7 +191,7 @@ proc ::tacky::xmpp::session::bind::Handle {S node} {
         session::Log $S debug "an iq that is not the answer to the bind, held for the host"
         return 0
     }
-    set type [expr {[dict exists $attrs type] ? [dict get $attrs type] : ""}]
+    set type [dict getdef $attrs type ""]
     switch -- $type {
         result {}
         error {
@@ -200,7 +200,7 @@ proc ::tacky::xmpp::session::bind::Handle {S node} {
             return 1
         }
         default {
-            set shown [expr {$type eq "" ? "(none)" : $type}]
+            set shown [if {$type eq ""} {string cat "(none)"} else {string cat $type}]
             session::End $S transport \
                 "negotiation failed: the answer to the bind is of type $shown, neither result nor error" ""
             return 1
@@ -245,7 +245,7 @@ proc ::tacky::xmpp::session::bind::SessionRequired {features} {
 # answer of any other type ends the connection.
 proc ::tacky::xmpp::session::bind::SessionAnswer {S node} {
     Dset $S bind session ""
-    set type [expr {[dict exists $node attrs type] ? [dict get $node attrs type] : ""}]
+    set type [if {[dict exists $node attrs type]} {dict get $node attrs type}]
     if {$type eq "error"} {
         session::Log $S warning "the server refused the RFC 3921 session iq ([StanzaCondition $node]); going on without it"
         set type result
@@ -254,8 +254,8 @@ proc ::tacky::xmpp::session::bind::SessionAnswer {S node} {
         sm::Begin $S
         return 1
     }
-    set cond [expr {$type eq "error" ? [StanzaCondition $node] : "the answer is of type [expr {$type eq "" ? "(none)" : $type}]"}]
-    session::End $S transport "session establishment failed: $cond" [expr {$type eq "error" ? $cond : ""}]
+    set cond [if {$type eq "error"} {StanzaCondition $node} elseif {$type eq ""} {string cat "the answer is of type (none)"} else {string cat "the answer is of type $type"}]
+    session::End $S transport "session establishment failed: $cond" [if {$type eq "error"} {string cat $cond}]
     return 1
 }
 

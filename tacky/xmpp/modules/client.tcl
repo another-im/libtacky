@@ -1816,8 +1816,8 @@ tacky::type tacky_client {
         # every archived result (CatchupPage, ParseResultNode), passes here,
         # and a stanza that has both addresses (nearly every one) is
         # neither copied nor re-read.
-        set to [expr {[dict exists $stanza attrs to] ? [dict get $stanza attrs to] : ""}]
-        set from [expr {[dict exists $stanza attrs from] ? [dict get $stanza attrs from] : ""}]
+        set to [if {[dict exists $stanza attrs to]} {dict get $stanza attrs to}]
+        set from [if {[dict exists $stanza attrs from]} {dict get $stanza attrs from}]
         if {$to eq ""} {
             set to [jid bare $options(-jid)]
             dict set stanza attrs to $to

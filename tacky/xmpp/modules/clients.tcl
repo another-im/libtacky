@@ -259,8 +259,9 @@ tacky::type tacky_clients {
     method MarkSelf {clients} {
         set bound ""
         catch {set bound [$client conn cget -bound-jid]}
-        set resource [expr {[string first / $bound] >= 0
-            ? [string range $bound [expr {[string first / $bound] + 1}] end] : ""}]
+        set resource [if {[string first / $bound] >= 0} {
+            string range $bound [string first / $bound]+1 end
+        }]
         set sure ""
         if {$resource ne ""} {
             foreach r $clients {
