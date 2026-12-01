@@ -1354,7 +1354,7 @@ tacky::type tacky_history {
         }
         set fin [lindex [xsearch $doc fin -ns $NS_MAM] 0]
         set complete [expr {$fin eq "" || [xsearch $fin -get @complete] eq "true"}]
-        set first [expr {$fin eq "" ? "" : [xsearch $fin set first -get body]}]
+        set first [if {$fin ne ""} {xsearch $fin set first -get body}]
         set cursor [dict get $out cursor]
         dict incr p kept $count
         set queue [dict get $p queue]

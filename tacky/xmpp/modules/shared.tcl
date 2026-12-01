@@ -555,7 +555,7 @@ tacky::type tacky_shared {
         set own [$self Own]
         if {[xsearch $stanza -get @type] eq "error"} {
             set cond [Condition $stanza]
-            set why [expr {[$self Unsupported $cond] ? "UNSUPPORTED" : $cond}]
+            set why [if {[$self Unsupported $cond]} {string cat UNSUPPORTED} else {string cat $cond}]
             if {$onerror ne ""} { {*}$onerror "shared publish: the server refused it ($why): $cond" }
             return
         }
@@ -615,7 +615,7 @@ tacky::type tacky_shared {
         }
         set own [$self Own]
         set cur [$self Item $own $key]
-        set aud [expr {$cur eq "" ? "presence" : [dict get $cur audience]}]
+        set aud [if {$cur eq ""} {string cat presence} else {dict get $cur audience}]
         set node [Node $aud]
         $client iq request -type set -to $own -payload [j pubsub -ns http://jabber.org/protocol/pubsub {
             j retract -node $node -notify true { j item -id $key }

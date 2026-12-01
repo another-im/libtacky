@@ -669,8 +669,8 @@ tacky::type tacky_messagestore {
         dict set row eph_expires 0
         # An invite's room and id are the dict's, kept beside it as columns.
         set inv [dict get $row invite]
-        dict set row invite_room [expr {$inv eq "" ? "" : [dict getdef $inv room ""]}]
-        dict set row invite_id [expr {$inv eq "" ? "" : [dict getdef $inv id ""]}]
+        dict set row invite_room [if {$inv ne ""} {dict getdef $inv room ""}]
+        dict set row invite_id [if {$inv ne ""} {dict getdef $inv id ""}]
         # The media-kinds set (MEDIA.md §3) is derived here, once, from what
         # the row carries, so no caller that builds a message dict has to
         # know the column exists; a caller that computed it itself is
@@ -690,7 +690,7 @@ tacky::type tacky_messagestore {
         set rt [dict getdef $m retracted 0]
         dict set row retracted [expr {[string is true -strict $rt] ? 1 : 0}]
         foreach k {moderated_by retract_reason} {
-            dict set row $k [expr {[dict get $row retracted] ? [dict getdef $m $k ""] : ""}]
+            dict set row $k [if {[dict get $row retracted]} {dict getdef $m $k ""}]
         }
         return $row
     }
@@ -857,7 +857,7 @@ tacky::type tacky_messagestore {
     # page procs take the scope as a variable name: unset is no scope (the
     # statement's `$thread IS NULL`), set is the timeline or one thread.
     proc ThreadScope {args} {
-        expr {[dict exists $args -thread] ? [list [dict get $args -thread]] : {}}
+        if {[dict exists $args -thread]} {list [dict get $args -thread]}
     }
 
     # Messages older than cursor, truncated at the nearest older hole:
@@ -1638,8 +1638,9 @@ tacky::type tacky_messagestore {
         set now [Int $now]
         set out {}
         set body {
-            set id [expr {$r(server_id) ne "" ? $r(server_id)
-                : ($r(origin_id) ne "" ? $r(origin_id) : $r(own_id))}]
+            set id [if {$r(server_id) ne ""} {string cat $r(server_id)
+                } elseif {$r(origin_id) ne ""} {string cat $r(origin_id)
+                } else {string cat $r(own_id)}]
             lappend out [list $r(chat_jid) $r(timestamp) $id]
         }
         # As ephemeralNext: the live rows' index when ended ones stay.
@@ -1691,7 +1692,7 @@ tacky::type tacky_messagestore {
                 set key gone:$chatJid
                 set gone [$db onecolumn {SELECT value FROM module_state
                     WHERE account_id=$account AND module='ephemeral' AND key=$key}]
-                set gone [expr {$gone eq "" ? {} : [encoding convertfrom utf-8 $gone]}]
+                set gone [if {$gone ne ""} {encoding convertfrom utf-8 $gone}]
                 if {[catch {llength $gone}]} { set gone {} }
                 set gone [lrange [concat $gone $ids] end-[expr {$MaxGoneIds - 1}] end]
                 set value [encoding convertto utf-8 $gone]
@@ -2115,7 +2116,7 @@ tacky::type tacky_messagestore {
             foreach {sid oid own wid} [$db eval {SELECT server_id, origin_id, own_id, wire_id
                     FROM chat_message
                     WHERE account_id=$account AND chat_jid=$chatJid AND timestamp=$targetTs}] {
-                foreach id [expr {$room ? [list $sid] : [list $sid $oid $own $wid]}] {
+                foreach id [if {$room} {list $sid} else {list $sid $oid $own $wid}] {
                     if {$id ne ""} { lappend ids $id }
                 }
             }
@@ -2282,7 +2283,7 @@ tacky::type tacky_messagestore {
         if {[$self expired $chatJid $targetId]} return
         # So is one for a message deleted here (deleteRows).
         if {[$self deletedId $chatJid $targetId]} return
-        set sender [expr {[catch {dict getdef $patch sender_key ""} k] ? "" : $k}]
+        set sender [if {![catch {dict getdef $patch sender_key ""} k]} {string cat $k}]
         $db transaction {
             $db eval {INSERT INTO message_patch(account_id, chat_jid, target_id, kind, ts, patch)
                 VALUES ($account, $chatJid, $targetId, $kind, $ts, $patch)}
@@ -3348,7 +3349,7 @@ tacky::type tacky_messagestore {
     # read from it, no untrusted_sender), and transferred_from names
     # $device.
     method adoptTransferred {row device args} {
-        set secret [expr {[llength $args] ? [lindex $args 0] : [::tacky_backup::SecretChats $db $account]}]
+        set secret [if {[llength $args]} {lindex $args 0} else {::tacky_backup::SecretChats $db $account}]
         set jid [dict get $row chat_jid]
         set ts [dict get $row timestamp]
         if {$jid eq "" || ![string is entier -strict $ts] || $ts <= 0
@@ -4293,7 +4294,7 @@ tacky::type tacky_messagestore {
         }
         if {$originId eq "" || $fromJid eq ""} { return 0 }
         set anyResource [expr {![string match {*\?join} $jid]}]
-        set bh [expr {$anyResource ? [BodyHash $body] : ""}]
+        set bh [if {$anyResource} {BodyHash $body}]
         $db exists {SELECT 1 FROM message_deleted
             WHERE account_id=$account AND chat_jid=$jid AND wire_id=$originId
               AND kind='origin' AND from_jid=$fromJid
@@ -4844,8 +4845,9 @@ tacky::type tacky_messagestore {
               AND (server_id != '' OR wire_id != '' OR origin_id != '')
               AND own_id = '' AND timestamp <= $ts
             ORDER BY timestamp DESC LIMIT $limit} {
-            set id [expr {$server_id ne "" ? $server_id
-                : $origin_id ne "" ? $origin_id : $wire_id}]
+            set id [if {$server_id ne ""} {string cat $server_id
+                } elseif {$origin_id ne ""} {string cat $origin_id
+                } else {string cat $wire_id}]
             lappend out [list $id $timestamp $raw_xml]
         }
         return $out
@@ -5406,8 +5408,8 @@ tacky::type tacky_messagestore {
                 # reply-to attribute, which peer clients can get wrong.
                 set target [$self rowAt $chatJid $targetTs]
                 if {$target ne ""} { dict set d reply_to_id [dict get $target id] }
-                set targetFrom [expr {$target eq "" ? "" : [dict get $target from_jid]}]
-                set targetBody [expr {$target eq "" ? "" : [dict get $target body]}]
+                set targetFrom [if {$target ne ""} {dict get $target from_jid}]
+                set targetBody [if {$target ne ""} {dict get $target body}]
                 set author [ReplyAuthorJid $chatJid $targetFrom]
                 # A room's row with no nick in it (a MUX channel of ours
                 # sent before this session's native join said our nick,
@@ -5458,7 +5460,7 @@ tacky::type tacky_messagestore {
             set author [dict getdef $fw name ""]
             if {$author eq ""} { set author [dict getdef $fw from ""] }
             dict set d forward_author $author
-            dict set d forward_from [expr {[dict exists $fw from] ? [dict get $fw from] : ""}]
+            dict set d forward_from [dict getdef $fw from ""]
             dict set d forward_date [expr {[dict exists $fw date] ? [dict get $fw date] : 0}]
             # Our own forward knows where its original is kept here.
             if {[dict getdef $fw src_chat ""] ne ""} {
@@ -5545,8 +5547,11 @@ tacky::type tacky_messagestore {
                 set parts [lsearch -all -inline -not -exact [lmap k {street locality postalcode country} {
                     dict getdef $loc $k ""
                 }] ""]
-                dict set content address [expr {[llength $parts]
-                    ? [join $parts ", "] : [dict getdef $loc text ""]}]
+                dict set content address [if {[llength $parts]} {
+                    join $parts ", "
+                } else {
+                    dict getdef $loc text ""
+                }]
                 dict set content uri [dict getdef $loc uri ""]
                 foreach k {live_until heading} {
                     if {[dict getdef $loc $k ""] ne ""} { dict set content $k [dict get $loc $k] }
@@ -5558,8 +5563,11 @@ tacky::type tacky_messagestore {
             dict set d content $content
             # XEP-0393: `styled` beside the plain body, for the text the
             # bubble shows -- a share whose body is only its url has none.
-            set shownText [expr {[dict get $content type] eq "media"
-                ? [dict get $content caption] : [dict get $content body]}]
+            set shownText [if {[dict get $content type] eq "media"} {
+                dict get $content caption
+            } else {
+                dict get $content body
+            }]
             # XEP-0245: a /me action says so, and what is styled is the
             # text after the command, which the client draws after
             # "* <name> " (the body itself keeps it, as sent).
@@ -5755,7 +5763,7 @@ proc NoticeBody {n} {
         ephemeral_timer {
             # XEP-0466 (ephemeral.tcl): a chat's timer set or turned off.
             set s [dict getdef $n seconds 0]
-            set who [expr {[dict getdef $n own 0] ? "You" : [dict getdef $n by ""]}]
+            set who [if {[dict getdef $n own 0]} {string cat You} else {dict getdef $n by ""}]
             if {$who eq ""} { set who "The peer" }
             if {![string is entier -strict $s] || $s <= 0} {
                 return "$who turned disappearing messages off"
@@ -5906,7 +5914,7 @@ proc poll_view {row sets} {
             }
         }
         set counts $given
-        set voters [lmap g $givenVoters v $voters { expr {[llength $g] ? $g : $v} }]
+        set voters [lmap g $givenVoters v $voters { if {[llength $g]} {string cat $g} else {string cat $v} }]
         set sum [tcl::mathop::+ 0 {*}$counts]
         set total [expr {$multiple ? max($total, [tcl::mathfunc::max 0 {*}$counts]) : $sum}]
     }

@@ -323,7 +323,7 @@ tacky::type tacky_chats {
     # Log a refused sender once: keyed by chat and bare JID (a room's by
     # nick), at most SHARED_WARN_MAX kept.
     method WarnRefused {chat from} {
-        set who [expr {[string match {*\?join} $chat] ? [jid resource $from] : [jid bare $from]}]
+        set who [if {[string match {*\?join} $chat]} {jid resource $from} else {jid bare $from}]
         if {[dict exists $SharedWarned [list $chat $who]]} return
         if {[dict size $SharedWarned] >= $SHARED_WARN_MAX} { set SharedWarned {} }
         dict set SharedWarned [list $chat $who] 1
@@ -345,7 +345,7 @@ tacky::type tacky_chats {
             } else {
                 set ok [$client muc Moderates $room $nick $occ 0]
             }
-            return [expr {$ok ? $nick : ""}]
+            return [if {$ok} {string cat $nick}]
         }
         # A contact's own chat message alone: a groupchat-typed one (a relay)
         # speaks for others (S6).
@@ -496,7 +496,7 @@ tacky::type tacky_chats {
             lappend out [list [dict get $p at] [dict create id $id by [dict get $p by] \
                 own [dict get $p own] at [expr {[dict get $p at] / 1000000}] \
                 timestamp [expr {$ts eq "" ? 0 : $ts}] \
-                message_id [expr {$ts eq "" ? "" : [$client message messagestore idAt $chat $ts]}]]]
+                message_id [if {$ts ne ""} {$client message messagestore idAt $chat $ts}]]]
         }
         lmap e [lsort -integer -index 0 $out] { lindex $e 1 }
     }

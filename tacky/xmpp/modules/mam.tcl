@@ -173,8 +173,7 @@ tacky::type tacky_mam {
             ? $maxAsked + $RESULT_MARGIN : $DEFAULT_RESULT_CAP}]
         set Callbacks($queryId) [dict get $opts -command]
         set archiveTo [dict get $opts -to]
-        set Archives($queryId) [expr {$archiveTo eq "" \
-            ? "" : [jid norm [jid bare $archiveTo]]}]
+        set Archives($queryId) [if {$archiveTo ne ""} {jid norm [jid bare $archiveTo]}]
 
         set ftVal [dict get $opts -fulltext]
         set cacheKey [dict get $opts -to]
@@ -314,7 +313,7 @@ tacky::type tacky_mam {
         # and a query by id to one without the feature fails at once,
         # feature-not-implemented.
         if {[llength $idsVal] && ![dict exists $opts -extended]} {
-            set to [expr {$cacheKey eq "" ? [jid bare [$client cget -jid]] : $cacheKey}]
+            set to [if {$cacheKey eq ""} {jid bare [$client cget -jid]} else {string cat $cacheKey}]
             ::tacky::disco::ask $client $to [mymethod OnExtendedDisco $queryId $opts]
             return
         }
@@ -446,7 +445,7 @@ tacky::type tacky_mam {
             set FieldCache($cacheKey) ""
             return
         }
-        set to [expr {$cacheKey eq "" ? [jid bare [$client cget -jid]] : $cacheKey}]
+        set to [if {$cacheKey eq ""} {jid bare [$client cget -jid]} else {string cat $cacheKey}]
         ::tacky::disco::ask $client $to [mymethod OnFulltextDisco $cacheKey $then]
     }
 

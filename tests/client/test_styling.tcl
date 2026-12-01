@@ -42,6 +42,12 @@ test styling-ex2-spans-do-not-escape-blocks {Example 2: one plain block per line
     styling::parse "There are three blocks in this body, one per line,\nbut there is no *formatting\nas spans* may not escape blocks."
 } -result {{kind plain runs {{text {There are three blocks in this body, one per line,} styles {} marker 0}}} {kind plain runs {{text {but there is no *formatting} styles {} marker 0}}} {kind plain runs {{text {as spans* may not escape blocks.} styles {} marker 0}}}}
 
+test styling-numeric-body-stays-its-text {a body that reads as a number parses as its own text, not the number} -body {
+    lmap body {0x10 1e5 0b101 0o7 007 NaN 1.50 { 42 }} {
+        dict get [lindex [dict get [lindex [styling::parse $body] 0] runs] 0] text
+    }
+} -result {0x10 1e5 0b101 0o7 007 NaN 1.50 { 42 }}
+
 test styling-ex3-preformatted-block {Example 3: a fenced block with a language, the fences not in the text} -body {
     styling::parse "```ignored\n(println \"Hello, world!\")\n```\n\nThis should show up as monospace, preformatted text ⤴"
 } -result {{kind pre text {(println "Hello, world!")} lang ignored fence 1} {kind plain runs {}} {kind plain runs {{text {This should show up as monospace, preformatted text ⤴} styles {} marker 0}}}}

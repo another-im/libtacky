@@ -338,7 +338,7 @@ tacky::type tacky_polls {
     method OnAnswer {chatJid ts cb onerr stanza} {
         if {[xsearch $stanza -get @type] ne "result"} {
             set cond [xsearch $stanza error 0 -get node]
-            set why [expr {$cond eq "" ? "error" : [dict get $cond tag]}]
+            set why [if {$cond eq ""} {string cat error} else {dict get $cond tag}]
             if {$onerr ne ""} { {*}$onerr "polls results: the creator answered $why" }
             return
         }

@@ -82,6 +82,17 @@ test folders-private-set-groups-of-a-room-with-no-bookmark {bookmarks set_groups
         list $before $one [fp_groups $ROOM]
     } -result {{} {{Friends Work} {chan.mls@mux.example.com?join {Friends Work}} 0} {}}
 
+test folders-private-a-group-that-reads-as-a-number-stays-its-name {a group named 007 or 0x10 is that name on the row, not 7 or 16} \
+    {*}$fp_env -body {
+        fp_room $ROOM
+        set out {}
+        foreach g {007 0x10 1e5 NaN} {
+            $::_client bookmarks set_groups -jid $ROOM -groups [list $g]
+            lappend out [fp_groups $ROOM]
+        }
+        set out
+    } -result {007 0x10 1e5 NaN}
+
 test folders-private-a-room-not-listed-is-refused {set_groups of a room neither bookmarked nor listed is refused as before} \
     {*}$fp_env -body {
         list [catch {$::_client bookmarks set_groups -jid ghost@mux.example.com -groups Work} e] $e

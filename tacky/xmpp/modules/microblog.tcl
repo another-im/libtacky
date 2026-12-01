@@ -908,8 +908,8 @@ tacky::type tacky_microblog {
         } else {
             set list [lrange $all 0 $max-1]
         }
-        set first [expr {[llength $list] ? [dict get [lindex $list 0] id] : ""}]
-        set last [expr {[llength $list] ? [dict get [lindex $list end] id] : ""}]
+        set first [if {[llength $list]} {dict get [lindex $list 0] id}]
+        set last [if {[llength $list]} {dict get [lindex $list end] id}]
         dict create posts $list first $first last $last count [llength $all]
     }
 
@@ -1245,7 +1245,7 @@ tacky::type tacky_microblog {
 
     method OnRetractFetched {service node id command onerror page} {
         set old [lindex [$self Views $service $node $page] 0]
-        set comments [expr {$old eq "" ? "" : [dict get $old comments]}]
+        set comments [if {$old ne ""} {dict get $old comments}]
         $client pubsub Retract $service $node $id true \
             [mymethod OnRetracted $service $node $id $comments $command] $onerror
     }

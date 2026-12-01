@@ -387,7 +387,7 @@ tacky::type tacky_chatlist {
 
     # The pins the node carries: every one but a secret chat's.
     method Synced {pins} {
-        lmap jid $pins { expr {[$self Secret $jid] ? [continue] : $jid} }
+        lmap jid $pins { if {[$self Secret $jid]} continue; string cat $jid }
     }
 
     method PinArg {opts {verb pin/unpin}} {
@@ -688,7 +688,7 @@ tacky::type tacky_chatlist {
     method LooseGroups {bare} {
         set f [$self Folders]
         set k [string tolower $bare]
-        expr {[dict exists $f $k] ? [dict get $f $k] : {}}
+        dict getdef $f $k {}
     }
 
     # setLooseGroups ROOM GROUPS (bookmarks set_groups for a room with no
@@ -716,8 +716,8 @@ tacky::type tacky_chatlist {
         $client setting set -key chatlist_folders -value $f
         $client setting set -key chatlist_folders_ts -value $ts
         foreach k [lsort -unique [concat [dict keys $before] [dict keys $f]]] {
-            set was [expr {[dict exists $before $k] ? [dict get $before $k] : {}}]
-            set now [expr {[dict exists $f $k] ? [dict get $f $k] : {}}]
+            set was [dict getdef $before $k {}]
+            set now [dict getdef $f $k {}]
             if {$was ne $now} { $self EmitIfChat $k?join }
         }
     }
@@ -1169,7 +1169,7 @@ tacky::type tacky_chatlist {
     # colour).
     method ShowOf {bare} {
         set show [dict get [$client presence get -jid $bare] show]
-        return [expr {$show eq "offline" ? "" : $show}]
+        return [if {$show ne "offline"} {string cat $show}]
     }
 
     # -- source lookups -------------------------------------------------

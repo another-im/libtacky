@@ -75,6 +75,19 @@ test messagestore-basic-store-and-get {store a batch, get it back in chronologic
              [dict get [lindex $msgs 2] content body]
     } -result {first second third}
 
+test messagestore-numeric-body-reads-back {a row whose body or caption reads as a number reads back as its text (NaN threw)} \
+    {*}$ms_common -body {
+        set ts 1000000
+        set bodies {0x10 1e5 0b101 0o7 007 NaN 1.50 { 42 } 0xb0fe05a77cd019554564bb6fff3b3c90d7370ea3}
+        ms_batch [lmap b $bodies { ms_msg timestamp [incr ts] body $b }]
+        set url https://files.example.com/cat.png
+        ms_batch [list [ms_msg timestamp [incr ts] body NaN \
+            attachments [list [dict create url $url type image name 007 size 12 mime image/png]]]]
+        set rows [dict get [store get latest alice@example.com] messages]
+        list [lmap m [lrange $rows 0 end-1] { dict get $m content body }] \
+            [dict get [lindex $rows end] content caption]
+    } -result {{0x10 1e5 0b101 0o7 007 NaN 1.50 { 42 } 0xb0fe05a77cd019554564bb6fff3b3c90d7370ea3} NaN}
+
 test messagestore-basic-timestamp-bump {identical timestamps are bumped +1 preserving insertion order} \
     {*}$ms_common \
     -body {

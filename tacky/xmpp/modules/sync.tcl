@@ -359,7 +359,7 @@ tacky::type tacky_sync {
             if {![string is entier -strict $dev] || $dev < 0} { set dev 0 }
             if {[BidOf $ns $key] ne $itemId} continue
             set del [expr {[xsearch $en -get @del] in {1 true}}]
-            set value [expr {$del ? "" : [xsearch $en -get body]}]
+            set value [if {!$del} {xsearch $en -get body}]
             if {!$del && ![ValidValue $value]} continue
             set k [EKey $ns $key]
             set e [dict create value $value ts $ts dev $dev del $del u 0]
@@ -848,7 +848,7 @@ tacky::type tacky_sync {
             if {[llength $out] >= $max} { set more 1; break }
             lappend out [View $ns [lindex $r 1] [lindex $r 2]]
         }
-        set last [expr {[llength $out] ? [dict get [lindex $out end] key] : ""}]
+        set last [if {[llength $out]} {dict get [lindex $out end] key}]
         dict create entries $out more $more last $last
     }
 

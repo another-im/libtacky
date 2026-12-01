@@ -834,6 +834,15 @@ test mentions-uri-wire-form-is-rfc-5122 \
         set out
     } -result {xmpp:bob@example.com 1 xmpp:room@muc.example.com/Alice 1 xmpp:room@muc.example.com/Anna%20Bee 1 xmpp:room@muc.example.com/No%20%231%20100%25 1 xmpp:room@muc.example.com/%D0%90%D0%BD%D0%BD%D0%B0 1 xmpp:muc.example.com 1}
 
+test mentions-uri-wire-keeps-a-localpart-that-reads-as-a-number \
+    {a mention of a JID whose localpart reads as a number (007, 0x10) goes out and reads back with that localpart as written} \
+    -body {
+        lmap uri {xmpp:007@example.com xmpp:0x10@example.com xmpp:1e5@example.com/0b101} {
+            set w [MentionUriWire $uri]
+            list $w [MentionUriFromWire $w]
+        }
+    } -result {{xmpp:007@example.com xmpp:007@example.com} {xmpp:0x10@example.com xmpp:0x10@example.com} {xmpp:1e5@example.com/0b101 xmpp:1e5@example.com/0b101}}
+
 test mentions-uri-off-the-wire-cuts-query-and-fragment-and-takes-the-raw-form \
     {a mention uri read off the wire loses its ?query and #fragment, decodes its parts, takes a part that does not decode as it is (the raw form of older senders), and names nobody when it decodes to a '?' or to no JID} \
     -body {

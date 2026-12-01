@@ -2179,7 +2179,7 @@ tacky::type tacky_message {
         set ahead 0
         set stop ""
         if {$mode eq "forward"} {
-            set last [expr {[dict exists $mamResult last] ? [dict get $mamResult last] : ""}]
+            set last [dict getdef $mamResult last ""]
             if {![dict get $mamResult complete] && $last ne ""} {
                 set stop [$self ForwardStop [dict getdef $acc seen {}] \
                     [dict getdef $acc after ""] $last $page]
@@ -2799,7 +2799,7 @@ tacky::type tacky_message {
         # The next page is asked for before this one is processed, as the
         # account walk does (AheadAcc); the count it carries on is left
         # there once this page is stored.
-        set last [expr {[dict exists $mamResult last] ? [dict get $mamResult last] : ""}]
+        set last [dict getdef $mamResult last ""]
         set stop ""
         set ahead 0
         if {![dict get $mamResult complete] && $last ne ""} {
@@ -2942,8 +2942,9 @@ tacky::type tacky_message {
         # is filed (OwnRecipients): the written-to rule (IsStranger) asks
         # the store at each row, and a newest-first page put a reply ahead
         # of our own older message to its sender (RVL-TCL M4).
-        set pageWrote [expr {$fixedChatJid eq ""
-            ? [$self OwnRecipients [dict get $mamResult messages] $myBareJid] : {}}]
+        set pageWrote [if {$fixedChatJid eq ""} {
+            $self OwnRecipients [dict get $mamResult messages] $myBareJid
+        }]
         set perChatCount [dict create]
         set peerRows 0
         # The archive ids this page has brought so far, in its order.
@@ -3545,7 +3546,7 @@ tacky::type tacky_message {
         if {[$messagestore rowByOwnId $selfChat $id] ne ""} { return $selfChat }
         set chats [$messagestore ownIdChats $id \
             [expr {[tacky::clock microseconds] - $BounceWindowUs}]]
-        expr {[llength $chats] == 1 ? [lindex $chats 0] : $selfChat}
+        if {[llength $chats] == 1} {lindex $chats 0} else {string cat $selfChat}
     }
 
     method PeerChat {peer stanza} {
@@ -3744,8 +3745,11 @@ tacky::type tacky_message {
         array set opts {-action "" -jid ""}
         array set opts $args
         if {$opts(-action) eq "remove"} return
-        set jids [expr {$opts(-action) eq "clear" || $opts(-jid) eq ""
-            ? [$self StrangerDropped list] : [list [jid norm [jid bare $opts(-jid)]]]}]
+        set jids [if {$opts(-action) eq "clear" || $opts(-jid) eq ""} {
+            $self StrangerDropped list
+        } else {
+            list [jid norm [jid bare $opts(-jid)]]
+        }]
         foreach jid $jids {
             if {![$self StrangerDropped has $jid]} continue
             if {[catch {$client roster subscription -jid $jid} sub] || $sub ni {to from both}} continue
@@ -4305,7 +4309,7 @@ tacky::type tacky_message {
         # XEP-0085: a peer's or an occupant's state, beside a body or alone;
         # ours (an echo, a carbon) says nothing we do not know.
         if {!$isOwn} {
-            set nick [expr {[IsRoomChatJid $chatJid] ? [jid resource [xsearch $stanza -get @from]] : ""}]
+            set nick [if {[IsRoomChatJid $chatJid]} {jid resource [xsearch $stanza -get @from]}]
             $self NoteChatState $chatJid $stanza $nick
         }
         # The session is alive this moment (the next offline floor).
@@ -4554,7 +4558,7 @@ tacky::type tacky_message {
         # has handed over what it stored while we were away.
         if {$stamp eq ""} {
             set rawFrom [xsearch $stanza -get @from]
-            set fromBare [expr {[jid valid $rawFrom] ? [jid norm [jid bare $rawFrom]] : ""}]
+            set fromBare [if {[jid valid $rawFrom]} {jid norm [jid bare $rawFrom]}]
             if {[string match {*\?join} $chatJid]} {
                 dict unset JoinHistory [jid norm [jid bare [regsub {\?join$} $chatJid {}]]]
             } elseif {$fromBare ne [jid norm [jid bare $myJid]]
@@ -4622,7 +4626,7 @@ tacky::type tacky_message {
         set myBare [jid norm [jid bare $ownBare]]
         set domain [string tolower [jid domain $ownBare]]
         set rawFrom [xsearch $stanza -get @from]
-        set fromBare [expr {[jid valid $rawFrom] ? [jid norm [jid bare $rawFrom]] : ""}]
+        set fromBare [if {[jid valid $rawFrom]} {jid norm [jid bare $rawFrom]}]
         set chatJid [dict get $w chat]
         if {$chatJid eq ""} { set chatJid $fromBare }
         set offline [string is true -strict [dict get $w offline]]
@@ -5200,7 +5204,7 @@ tacky::type tacky_message {
                 set content [dict create type call_invite room $room \
                     id [dict getdef $inv id ""] inviter [dict getdef $inv inviter ""] \
                     video [dict getdef $inv video 0] \
-                    state [expr {$state eq "" ? "pending" : $state}] \
+                    state [if {$state eq ""} {string cat pending} else {string cat $state}] \
                     active [$self InCall $room] body [dict get $row body]]
                 # An invite to a direct Jingle session: its
                 # sid, the 1:1 call's (calls <Incoming>), and no room.
@@ -5384,7 +5388,7 @@ tacky::type tacky_message {
         if {![string match {*\?join} $chatJid]} { return "" }
         set room [jid bare [regsub {\?join$} $chatJid {}]]
         set real [$client muc RealJid $room [jid resource $rawFrom]]
-        return [expr {$real eq "" ? "" : [jid norm [jid bare $real]]}]
+        return [if {$real ne ""} {jid norm [jid bare $real]}]
     }
 
     # Our own call invite to a contact, as groupcall sent it: a 1:1 chat
@@ -5632,7 +5636,7 @@ tacky::type tacky_message {
             set ts [expr {min($at, $ts)}]
         }
         set myBare [jid norm [jid bare [$client cget -jid]]]
-        set from [expr {[dict get $call direction] eq "out" ? $myBare : $chatJid}]
+        set from [if {[dict get $call direction] eq "out"} {string cat $myBare} else {string cat $chatJid}]
         set msg [dict create \
             timestamp $ts chat_jid $chatJid from_jid $from body "" \
             server_status "" call $call]
@@ -5765,7 +5769,7 @@ tacky::type tacky_message {
         set before [dict get [$messagestore ownRead $chatJid] read_ts]
         if {![$self AdvanceOwnRead $chatJid $ts]} return
         if {[$self PrivateChat $chatJid] ne ""} return
-        set own [expr {[IsMucChatJid $chatJid] ? "" : [jid bare [$client cget -jid]]}]
+        set own [if {![IsMucChatJid $chatJid]} {jid bare [$client cget -jid]}]
         if {![llength [$messagestore inboundRowsBetween $chatJid $before $ts $own 1]]} return
         if {![dict exists $LocalReadFrom $chatJid]} { dict set LocalReadFrom $chatJid $before }
         # By its id (1.3.0: no -timestamp); a stamp with no row reads nothing.
@@ -6549,7 +6553,7 @@ tacky::type tacky_message {
     # as ever, since the gateway could not read the message that carries
     # its key.
     method UploadPeer {chatJid encMode} {
-        expr {$encMode eq "" ? $chatJid : ""}
+        if {$encMode eq ""} {string cat $chatJid}
     }
 
     # $meta 0 leaves the metadata out (an encrypted share in the clear
@@ -6870,8 +6874,8 @@ tacky::type tacky_message {
         CheckThreadParent opts
         # XEP-0439: the buttons the message offers, checked
         # before anything is stored (QuickFromArgs).
-        set quick [QuickFromArgs send [expr {[info exists opts(-responses)] ? $opts(-responses) : {}}] \
-            [expr {[info exists opts(-actions)] ? $opts(-actions) : {}}]]
+        set quick [QuickFromArgs send [if {[info exists opts(-responses)]} {string cat $opts(-responses)}] \
+            [if {[info exists opts(-actions)]} {string cat $opts(-actions)}]]
         array unset opts -responses
         array unset opts -actions
         set quick [$self QuickRoute send $opts(-chat) $quick opts]
@@ -6909,8 +6913,8 @@ tacky::type tacky_message {
         set wireBody $opts(-body)
         set fbEnd 0
         set encMode [$self OutgoingEncMode $opts(-chat) $msgType]
-        set thread [expr {[info exists opts(-thread)] ? $opts(-thread) : ""}]
-        set threadParent [expr {[info exists opts(-thread_parent)] ? $opts(-thread_parent) : ""}]
+        set thread [if {[info exists opts(-thread)]} {string cat $opts(-thread)}]
+        set threadParent [if {[info exists opts(-thread_parent)]} {string cat $opts(-thread_parent)}]
         if {$thread ne "" && (![info exists opts(-reply_ts)] || $opts(-reply_ts) eq "")} {
             set root [$messagestore rowByTarget $opts(-chat) $thread]
             if {$root ne ""} { set opts(-reply_ts) [dict get $root timestamp] }
@@ -6937,16 +6941,19 @@ tacky::type tacky_message {
         # (XEP-0367: its stanza-id in a room, else its origin-id), its row
         # folded into that one. Under encryption the push hint goes beside
         # the envelope, where the push service can read it.
-        set attachTs [expr {[info exists opts(-attach_ts)] ? $opts(-attach_ts) : ""}]
+        set attachTs [if {[info exists opts(-attach_ts)]} {string cat $opts(-attach_ts)}]
         set attachRef ""
         set more {}
         if {$attachTs ne ""} {
             set target [$self MessageRowAt $opts(-chat) $attachTs]
             if {$target ne ""} {
-                set attachRef [expr {[IsRoomChatJid $opts(-chat)]
-                    ? [dict get $target server_id]
-                    : [expr {[dict get $target origin_id] ne ""
-                        ? [dict get $target origin_id] : [dict get $target own_id]}]}]
+                set attachRef [if {[IsRoomChatJid $opts(-chat)]} {
+                    dict get $target server_id
+                } elseif {[dict get $target origin_id] ne ""} {
+                    dict get $target origin_id
+                } else {
+                    dict get $target own_id
+                }]
             }
             if {$attachRef eq ""} { error "send: nothing to attach the caption to" }
             set attachTs [dict get $target timestamp]
@@ -6960,7 +6967,7 @@ tacky::type tacky_message {
         # Content, like the body: inside an OMEMO envelope with it.
         set extra [MentionNodes $mentions $fbEnd]
         # send_location's place (internal: no host sends -location).
-        set location [expr {[info exists opts(-location)] ? $opts(-location) : ""}]
+        set location [if {[info exists opts(-location)]} {string cat $opts(-location)}]
         if {$location ne ""} {
             lappend extra [GeolocNode $location] \
                 [content::fallback_node http://jabber.org/protocol/geoloc]
@@ -6968,7 +6975,7 @@ tacky::type tacky_message {
         # A card, a poll (internal -content): its nodes
         # (the element and its XEP-0428 fallback) are content, inside an
         # OMEMO envelope with the body; its columns go on the row.
-        set contentOpt [expr {[info exists opts(-content)] ? $opts(-content) : ""}]
+        set contentOpt [if {[info exists opts(-content)]} {string cat $opts(-content)}]
         lappend extra {*}[dict getdef $contentOpt nodes {}]
         # Hints beside any encryption (a poll's <store/>).
         if {[dict exists $contentOpt outside]} {
@@ -6980,7 +6987,7 @@ tacky::type tacky_message {
         # the row's body is its name, the wire's its fallback.
         # In a room the <sticker/> names our bare JID (StickerJid): the
         # room's occupants cannot tell whose node the pack is on.
-        set sticker [expr {[info exists opts(-sticker)] ? $opts(-sticker) : ""}]
+        set sticker [if {[info exists opts(-sticker)]} {string cat $opts(-sticker)}]
         set stickerAtts ""
         set stickerUri ""
         # An encrypted sticker waits for its fallback's upload (below).
@@ -7115,7 +7122,7 @@ tacky::type tacky_message {
             location $location \
             attachments $stickerAtts \
             sticker [expr {$sticker ne ""}] \
-            sticker_pack [expr {$sticker ne "" ? [dict get $sticker pack] : ""}] \
+            sticker_pack [if {$sticker ne ""} {dict get $sticker pack}] \
             sticker_pack_uri $stickerUri \
             attach_to $attachRef \
             attached_ts [expr {$attachTs eq "" ? 0 : $attachTs}] \
@@ -7235,8 +7242,8 @@ tacky::type tacky_message {
     # before anything is stored.
     proc CheckThreadParent {optsVar} {
         upvar 1 $optsVar o
-        set t [expr {[info exists o(-thread)] ? $o(-thread) : ""}]
-        set p [expr {[info exists o(-thread_parent)] ? $o(-thread_parent) : ""}]
+        set t [if {[info exists o(-thread)]} {string cat $o(-thread)}]
+        set p [if {[info exists o(-thread_parent)]} {string cat $o(-thread_parent)}]
         if {$p ne "" && $p eq $t} {
             error "thread_parent is the thread itself"
         }
@@ -7384,7 +7391,7 @@ tacky::type tacky_message {
         }
         # A scheduled file is uploaded, never sent directly: nobody may be
         # there to take it when it goes.
-        set target [expr {$at ne "" ? "" : [$self P2pTarget $chatJid $opts(-path)]}]
+        set target [if {$at eq ""} {$self P2pTarget $chatJid $opts(-path)}]
         set sentAt [tacky::clock microseconds]
         set oid [new_wire_id]
         lassign [$self DeriveAddressing $chatJid] msgType toJid fromJid fromRes
@@ -8483,7 +8490,7 @@ tacky::type tacky_message {
             error "uploaded: no upload in progress at $opts(-timestamp)"
         }
         set att [dict remove [lindex [dict get $row content attachments] 0] url]
-        set encMode [expr {[dict exists $row encryption] ? [dict get $row encryption] : ""}]
+        set encMode [dict getdef $row encryption ""]
         $self OnUploaded $chatJid [dict get $row own_id] [dict get $row timestamp] \
             $att $encMode $opts(-url)
         return
@@ -9018,7 +9025,7 @@ tacky::type tacky_message {
     method OnUploadDone {chatJid oid ts path att encMode direct url {text ""}} {
         if {$url eq "" && $direct && $text ne "cancelled" && $path ne "" && [file isfile $path]} {
             set size [file size $path]
-            set why [expr {$text ne "" ? $text : "the upload failed"}]
+            set why [if {$text ne ""} {string cat $text} else {string cat "the upload failed"}]
             if {[$self DirectFallback]} {
                 set target [$self DirectTarget $chatJid $size 1]
                 if {$target ne "" && [$client jinglefile send -id $ts -chat $chatJid -oid $oid \
@@ -9046,8 +9053,8 @@ tacky::type tacky_message {
         lassign [$self DeriveAddressing $chatJid] msgType toJid
         lassign [RowThread $ownRow] thread threadParent
         # A file sent as a reply (send_file -reply_to_id with no caption).
-        set replyId [expr {$ownRow eq "" ? "" : [dict get $ownRow reply_id]}]
-        set replyTo [expr {$ownRow eq "" ? "" : [dict get $ownRow reply_to]}]
+        set replyId [if {$ownRow ne ""} {dict get $ownRow reply_id}]
+        set replyTo [if {$ownRow ne ""} {dict get $ownRow reply_to}]
         # OMEMO: the aesgcm:// fragment carries the media key, so the URL must
         # ride inside the OMEMO body, never a cleartext OOB. RetrySend encrypts
         # it and parks the row pending if the session isn't ready yet.
@@ -9170,8 +9177,7 @@ tacky::type tacky_message {
             return [$self ReofferDeclined $chatJid $row $att $path]
         }
         set oid [dict get $row own_id]
-        set encMode [expr {[dict exists $row encryption] \
-            ? [dict get $row encryption] : ""}]
+        set encMode [dict getdef $row encryption ""]
         $messagestore markUploading $chatJid $oid
         $client emit message <Status> -jid $chatJid \
             -timestamp $ts -server_status uploading -fail_reason ""
@@ -9224,7 +9230,7 @@ tacky::type tacky_message {
         set reason [lindex $args 0]
         if {$outcome eq "cancelled"} { set reason cancelled }
         $self MarkP2pSendFailed $chatJid $oid $ts declined \
-            [expr {$reason ni {declined decline ""} ? $reason : ""}]
+            [if {$reason ni {declined decline ""}} {string cat $reason}]
     }
 
     method OnSmAck {args} {
@@ -9655,10 +9661,8 @@ tacky::type tacky_message {
         # fallback isn't reconstructed (the stored body is the clean,
         # unquoted text), so fbEnd stays 0 - 0461-aware peers still see
         # the <reply> reference.
-        set replyId [expr {[dict exists $msg reply_id] \
-            ? [dict get $msg reply_id] : ""}]
-        set replyTo [expr {[dict exists $msg reply_to] \
-            ? [dict get $msg reply_to] : ""}]
+        set replyId [dict getdef $msg reply_id ""]
+        set replyTo [dict getdef $msg reply_to ""]
         lassign [$self DeriveAddressing $chatJid] msgType toJid _ _
         # A media row's share goes out with it: as OOB, SIMS and XEP-0447 in
         # the clear, or as XEP-0447 with its XEP-0448 key inside the OMEMO 2
@@ -9834,9 +9838,8 @@ tacky::type tacky_message {
             $self Hold $chatJid $oid $rowTs
             return
         }
-        set dbEnc [expr {$dbRow eq "" ? "" : [dict get $dbRow encryption]}]
-        set dictEnc [expr {[dict exists $msg encryption] \
-            ? [dict get $msg encryption] : ""}]
+        set dbEnc [if {$dbRow ne ""} {dict get $dbRow encryption}]
+        set dictEnc [dict getdef $msg encryption ""]
         set encMode [expr {($dbEnc eq "omemo" || $dictEnc eq "omemo") \
             ? "omemo" : ""}]
         # A row of a 1.3 beta that MLS was to seal, or a Delta Chat send
@@ -10486,7 +10489,7 @@ tacky::type tacky_message {
         # message), as a room's marker looks back (RoomDisplayed), unless
         # this process marked it already (Marked1).
         if {[dict get $row own_id] ne "" && $readFrom ne ""} {
-            set own [expr {[IsMucChatJid $opts(-chat)] ? "" : [jid bare [$client cget -jid]]}]
+            set own [if {![IsMucChatJid $opts(-chat)]} {jid bare [$client cget -jid]}]
             foreach r [$messagestore inboundRowsBetween $opts(-chat) $readFrom \
                     $opts(-timestamp) $own $RoomMarkLookback] {
                 if {![RowMarkable $r]} continue
@@ -10930,13 +10933,13 @@ tacky::type tacky_message {
             set bare [jid bare $itemId]
             set full [expr {[jid resource $itemId] ne ""}]
             if {$by eq ""} {
-                set by [expr {!$full && [$messagestore hasChat $bare?join] ? $bare : $myBare}]
+                set by [if {!$full && [$messagestore hasChat $bare?join]} {string cat $bare} else {string cat $myBare}]
             }
             if {[catch {jid norm $by} by]} continue
             if {$by eq $bare && $by ne $myBare && !$full} {
                 set chatJid $bare?join
             } elseif {$by eq $myBare} {
-                set chatJid [expr {$full ? $itemId : $bare}]
+                set chatJid [if {$full} {string cat $itemId} else {string cat $bare}]
                 if {$full && [$self PrivateChat $chatJid] ne ""} continue
             } else {
                 continue
@@ -11387,10 +11390,12 @@ tacky::type tacky_message {
         set heldQuick [RowQuick $rawRow]
         set quick $heldQuick
         if {[dict size $qArgs]} {
-            set rs [expr {[dict exists $qArgs -responses] ? [dict get $qArgs -responses]
-                : [lmap r [dict getdef $heldQuick responses {}] { dict get $r value }]}]
-            set as [expr {[dict exists $qArgs -actions] ? [dict get $qArgs -actions]
-                : [dict getdef $heldQuick actions {}]}]
+            set rs [if {[dict exists $qArgs -responses]} {dict get $qArgs -responses} else {
+                lmap r [dict getdef $heldQuick responses {}] { dict get $r value }
+            }]
+            set as [if {[dict exists $qArgs -actions]} {dict get $qArgs -actions} else {
+                dict getdef $heldQuick actions {}
+            }]
             set quick [$self QuickRoute edit $chatJid [QuickFromArgs edit $rs $as] opts]
         }
         set targetId [$self CorrectionAnchorId $chatJid $opts(-timestamp)]
@@ -11407,7 +11412,7 @@ tacky::type tacky_message {
         # A poll's close (polls close, internal -content): its element and
         # fallback go with the words, its columns on the row, the push hint
         # beside the encryption, and no revision is kept.
-        set contentOpt [expr {[info exists opts(-content)] ? $opts(-content) : ""}]
+        set contentOpt [if {[info exists opts(-content)]} {string cat $opts(-content)}]
         set cExtra [dict getdef $contentOpt nodes {}]
         set cMore [expr {[dict exists $contentOpt outside]
             ? [dict create outside [dict get $contentOpt outside]] : {}}]
@@ -11490,7 +11495,7 @@ tacky::type tacky_message {
         jlog inform "correction $id in $chatJid refused ($condition): the message back to what it said"
         $self EmitMessagePatch $chatJid $ts
         $client emit message <EditRefused> -jid $chatJid -timestamp $ts \
-            -condition $condition -error [expr {$text ne "" ? $text : $condition}]
+            -condition $condition -error [if {$text ne ""} {string cat $text} else {string cat $condition}]
         return 1
     }
 
@@ -11607,7 +11612,7 @@ tacky::type tacky_message {
         foreach share $shares {
             incr i
             set ts [$self ForwardOne $target $header \
-                [expr {$i == $n ? $origBody : ""}] $share $intoMatrix]
+                [if {$i == $n} {string cat $origBody}] $share $intoMatrix]
             dict set header orig_id ""
             dict set header orig_sid ""
             dict set header orig_by ""
@@ -11635,7 +11640,7 @@ tacky::type tacky_message {
         # with no words has none, and its fresh url stands in (ForwardNodes).
         if {$encMode ne "omemo"} {
             set origBody [ForwardPlainBody $origBody \
-                [expr {[dict size $share] > 0 ? [dict get $share url] : ""}]]
+                [if {[dict size $share] > 0} {dict get $share url}]]
         }
 
         if {[dict size $share] > 0 && $encMode ne "omemo" \
@@ -11687,8 +11692,7 @@ tacky::type tacky_message {
         }
 
         lassign [$self ForwardWire $header $origBody $share $encMode] wireBody extra
-        set oobUrl [expr {[dict size $share] > 0 && $encMode eq "" \
-            ? [dict get $share url] : ""}]
+        set oobUrl [if {[dict size $share] > 0 && $encMode eq ""} {dict get $share url}]
         set more {}
         set stanza ""
         set leftOut {}
@@ -11746,7 +11750,7 @@ tacky::type tacky_message {
     # reader sees ends in the name. The copy goes once the upload ends.
     method OnForwardFetched {target oid ts att header origBody url args} {
         if {[catch {$client file plain_copy -url $url} plain] || ![file isfile $plain]} {
-            set why [expr {[info exists plain] && $plain ne "" ? $plain : "file is not on disk"}]
+            set why [if {[info exists plain] && $plain ne ""} {string cat $plain} else {string cat "file is not on disk"}]
             $self OnForwardCopyFailed $target $oid $ts $why
             return
         }
@@ -11944,7 +11948,7 @@ tacky::type tacky_message {
         }
         if {$name eq "" && $nick ne ""} { set name $nick }
         set peer [xsearch $inner -get @to]
-        set peer [expr {$peer ne "" && [jid valid $peer] ? [jid bare $peer] : ""}]
+        set peer [if {$peer ne "" && [jid valid $peer]} {jid bare $peer}]
         # The original's id as the forwarder gave it (the inner message's),
         # its word, for a gateway that forwards natively.
         set origId [string range [xsearch $inner -get @id] 0 255]
@@ -12795,7 +12799,7 @@ tacky::type tacky_message {
     # means every row, which is what a host that knows nothing of threads
     # asked for and what it drew before.
     proc ThreadScope {opts} {
-        expr {[dict exists $opts -thread] ? [list [dict get $opts -thread]] : {}}
+        if {[dict exists $opts -thread]} {list [dict get $opts -thread]}
     }
 
     # history -chat $jid ?-before $ts | -after $ts? ?-limit 50? ?-thread $t?
@@ -13007,7 +13011,7 @@ tacky::type tacky_message {
         }
         lmap m $toStore {
             set at [$messagestore rowAt $chatJid [dict get $m timestamp]]
-            set atSid [expr {$at eq "" ? "" : [dict getdef $at server_id ""]}]
+            set atSid [if {$at ne ""} {dict getdef $at server_id ""}]
             if {$atSid ne ""} {
                 set mSid [dict getdef $m server_id ""]
                 if {[dict exists $order $atSid]} {
@@ -13029,8 +13033,7 @@ tacky::type tacky_message {
             # item-not-found means the cursor id was never archived (a poisoned
             # live stanza-id, or a wrong `by`): demote the row and retry from
             # the next citizen. Other errors just fall back to local.
-            set cond [expr {[dict exists $mamResult error_condition]
-                ? [dict get $mamResult error_condition] : ""}]
+            set cond [dict getdef $mamResult error_condition ""]
             if {$cond eq "item-not-found" && $cursorId ne ""
                 && $attempt < $MaxCursorRetries} {
                 $messagestore demote $chatJid $cursorId
@@ -13096,8 +13099,11 @@ tacky::type tacky_message {
         if {!$cancelled
             && [llength [dict get $local messages]] == 0
             && !$complete && $pageSize > 0 && $page < $MaxFillPages} {
-            set nextCursor [expr {$direction eq "older"
-                ? [dict get $mamResult first] : [dict get $mamResult last]}]
+            set nextCursor [if {$direction eq "older"} {
+                dict get $mamResult first
+            } else {
+                dict get $mamResult last
+            }]
             if {$nextCursor ne ""} {
                 set rsmFlag [expr {$direction eq "older" ? "-before" : "-after"}]
                 $client mam queryChat $chatJid -max $limit $rsmFlag $nextCursor \
@@ -13308,8 +13314,7 @@ tacky::type tacky_message {
             set result [$messagestore get around $chatJid $date $limit {*}$scopeOpt]
             # Nothing local to land on either, so the jump did not happen.
             if {$onerror ne "" && [llength [dict get $result messages]] == 0} {
-                set cond [expr {[dict exists $mamResult error_condition]
-                    ? [dict get $mamResult error_condition] : ""}]
+                set cond [dict getdef $mamResult error_condition ""]
                 {*}$onerror [$self ArchiveErrorText $cond]
                 return
             }
@@ -13423,7 +13428,7 @@ tacky::type tacky_message {
     method OnFetchAfter {chat id command result} {
         if {[dict exists $result error]} { $self FetchAnswer $chat $id $command; return }
         set next [lindex [dict get $result messages] 0]
-        set before [expr {$next eq "" ? "" : [xsearch $next -get @id]}]
+        set before [if {$next ne ""} {xsearch $next -get @id}]
         if {$next ne "" && ($before eq "" || $before eq $id)} { $self FetchAnswer $chat $id $command; return }
         if {[catch {$client mam queryChat $chat -before $before -max 1 \
                 -command [mymethod OnFetchPage $chat $id $command]}]} {
@@ -13496,9 +13501,11 @@ tacky::type tacky_message {
                     $self DescribeAttachment $att
                 }]
             }
-            set links [body_links [expr {[dict exists $row content caption]
-                ? [dict get $row content caption]
-                : [dict getdef $row content body ""]}]]
+            set links [body_links [if {[dict exists $row content caption]} {
+                dict get $row content caption
+            } else {
+                dict getdef $row content body ""
+            }]]
             if {[llength $links]} { dict set row links $links }
             set row
         }
@@ -13617,7 +13624,7 @@ tacky::type tacky_message {
         # -onerror, as `cancel` answers it; -source both falls back to the
         # store instead.
         set onerror [tacky_onerror $client message search $callback \
-            [expr {[info exists opts(-onerror)] ? $opts(-onerror) : ""}]]
+            [if {[info exists opts(-onerror)]} {string cat $opts(-onerror)}]]
         if {$tag ne ""} { $self TagStart $tag callback onerror }
 
         switch -exact -- $source {
@@ -13737,9 +13744,11 @@ tacky::type tacky_message {
         if {[dict exists $mamResult error]} {
             set cond [dict getdef $mamResult error_condition ""]
             if {$onerror ne ""} {
-                {*}$onerror [expr {$cond eq "fulltext-unsupported"
-                    ? "This server cannot search its archive"
-                    : [$self ArchiveErrorText $cond]}]
+                {*}$onerror [if {$cond eq "fulltext-unsupported"} {
+                    string cat "This server cannot search its archive"
+                } else {
+                    $self ArchiveErrorText $cond
+                }]
             }
             return
         }
@@ -13929,7 +13938,7 @@ tacky::type tacky_message {
     # result id is that archive's, no stanza-id of ours, so the message is
     # keyed by its own ids alone and never by the id.
     method ParseResultNode {resultNode chatJid {roomCopy 0} {gateway 0}} {
-        set serverId [expr {$gateway ? "" : [xsearch $resultNode -get @id]}]
+        set serverId [if {!$gateway} {xsearch $resultNode -get @id}]
         set fwdNode [lindex [xsearch $resultNode forwarded -ns urn:xmpp:forward:0] 0]
         # The archive's stamp, on the server's clock, becomes the row's
         # time on ours (LiveStamp's header, "One clock").
@@ -13999,8 +14008,8 @@ tacky::type tacky_message {
             set peer [jid norm [jid bare $chatJid]]
             set from [xsearch $msgNode -get @from]
             set to [xsearch $msgNode -get @to]
-            set fromBare [expr {[jid valid $from] ? [jid norm [jid bare $from]] : ""}]
-            set toBare [expr {$to ne "" && [jid valid $to] ? [jid norm [jid bare $to]] : ""}]
+            set fromBare [if {[jid valid $from]} {jid norm [jid bare $from]}]
+            set toBare [if {$to ne "" && [jid valid $to]} {jid norm [jid bare $to]}]
             set ok [expr {($fromBare eq $peer && $toBare in [list $me ""])
                 || ($fromBare eq $me && $toBare in [list $peer ""])}]
             if {!$ok} {
@@ -14318,7 +14327,7 @@ tacky::type tacky_message {
         if {$ownId eq ""} { set ownId [xsearch $msgNode origin-id -ns urn:xmpp:sid:0 -get @id] }
         if {$ownId eq ""} return
         set occ [$self OccupantIdOf $msgNode]
-        set myOcc [expr {[catch {$self MyOccupantIdFor $room} o] ? "" : $o}]
+        set myOcc [if {![catch {$self MyOccupantIdFor $room} o]} {string cat $o}]
         if {$occ ne "" && $myOcc ne ""} {
             if {$occ eq $myOcc} { $self RemarkArchivedOwn $chatJid $serverId $ownId $occ }
             return
@@ -14361,7 +14370,7 @@ tacky::type tacky_message {
                 }
                 continue
             }
-            set myOcc [expr {[catch {$self MyOccupantIdFor $room} o] ? "" : $o}]
+            set myOcc [if {![catch {$self MyOccupantIdFor $room} o]} {string cat $o}]
             if {$myOcc eq ""} continue
             dict unset ProvisionalOwn $chatJid
             foreach {serverId occ ownId} $held {
@@ -14395,8 +14404,8 @@ tacky::type tacky_message {
         regsub {\?join$} $chatJid {} roomBare
         if {[jid norm $fb] ne [jid norm $roomBare]} { return 0 }
         set nick [jid resource [xsearch $msgNode -get @from]]
-        set myNick [expr {[catch {$self MyNickFor $roomBare} n] ? "" : $n}]
-        set myOcc [expr {[catch {$self MyOccupantIdFor $roomBare} o] ? "" : $o}]
+        set myNick [if {![catch {$self MyNickFor $roomBare} n]} {string cat $n}]
+        set myOcc [if {![catch {$self MyOccupantIdFor $roomBare} o]} {string cat $o}]
         set byOcc [expr {$myOcc ne "" && $occ ne "" && $occ eq $myOcc}]
         expr {($myNick ne "" && $nick eq $myNick) || $byOcc}
     }
@@ -15105,8 +15114,7 @@ tacky::type tacky_message {
         }
         dict set sender from [xsearch $msgNode -get @from]
         set enc [OpenedBy $plainNode]
-        set senderFp [expr {[dict exists $plainNode sender_fp] \
-            ? [dict get $plainNode sender_fp] : ""}]
+        set senderFp [dict getdef $plainNode sender_fp ""]
         set corr [dict create target_id $targetId new_body $body \
             columns $columns norevision $norevision reply_fallback $replyFallback \
             encryption $enc sender_fp $senderFp sender $sender \
@@ -15884,7 +15892,7 @@ tacky::type tacky_message {
         # from. Any client's id is kept as it came; THREADS.md §2 says which
         # ids a thread opened here uses.
         set thread [string trim [xsearch $msgNode thread -get body]]
-        set threadParent [expr {$thread eq "" ? "" : [xsearch $msgNode thread -get @parent]}]
+        set threadParent [if {$thread ne ""} {xsearch $msgNode thread -get @parent}]
         set body [xsearch $msgNode body -get body]
         set wireBody $body
         set body [StripOtrTag $body]
@@ -15976,8 +15984,7 @@ tacky::type tacky_message {
             set attachTo [string range [xsearch $atNode -get @id] 0 255]
         }
         # An invitation may come bodyless; it is still something to show.
-        set ownId [expr {[dict exists $args -own_id] \
-            ? [dict get $args -own_id] : ""}]
+        set ownId [dict getdef $args -own_id ""]
         set invite [ParseInvite $msgNode]
         set rawNode $msgNode
         if {$invite ne ""} {
@@ -16188,7 +16195,7 @@ tacky::type tacky_message {
             own_id     $ownId \
             origin_id  $originId \
             wire_id    $wireId \
-            occupant_id [expr {$muxNotice ne "" ? "" : [$self OccupantIdOf $msgNode]}] \
+            occupant_id [if {$muxNotice eq ""} {$self OccupantIdOf $msgNode}] \
             reply_id   $replyId \
             reply_to   $replyTo \
             thread     $thread \
@@ -16394,7 +16401,7 @@ tacky::type tacky_message {
             occupant_id [$self OccupantIdOf $msgNode] \
             from_jid [NormalizeAuthorJid $chatJid $rawFrom] \
             encryption [OpenedBy $plainNode] \
-            sender_fp [expr {[dict exists $plainNode sender_fp] ? [dict get $plainNode sender_fp] : ""}]]
+            sender_fp [dict getdef $plainNode sender_fp ""]]
         set v [dict create target_id $targetId sources $sources author $author \
             sender [dict replace $sender from $rawFrom]]
         set rows [$messagestore rowsByTarget $chatJid $targetId]
@@ -16640,8 +16647,9 @@ tacky::type tacky_message {
     # room alone too, and names it: its uri, when the caller gave none, is
     # the room's, and one naming another room is an error.
     method ResolveMentions {chatJid mentions} {
-        set room [expr {[string match {*\?join} $chatJid]
-            ? [jid norm [regsub {\?join$} $chatJid {}]] : ""}]
+        set room [if {[string match {*\?join} $chatJid]} {
+            jid norm [regsub {\?join$} $chatJid {}]
+        }]
         set vouches [expr {$room ne ""
             && ![catch {$client muc TrustsOccupantId $room} t] && $t}]
         set shows [expr {$room ne ""
@@ -16732,8 +16740,9 @@ tacky::type tacky_message {
     # reference by uri alone, and takes the reference's span.
     method MessageMentions {chatJid msgNode wireBody fbRanges} {
         set refs [ParseMentions $msgNode $wireBody $fbRanges]
-        set room [expr {[string match {*\?join} $chatJid]
-            ? [jid norm [regsub {\?join$} $chatJid {}]] : ""}]
+        set room [if {[string match {*\?join} $chatJid]} {
+            jid norm [regsub {\?join$} $chatJid {}]
+        }]
         set exps {}
         foreach m [ParseExplicitMentions $msgNode $wireBody $fbRanges $room] {
             if {[dict get $m kind] ne "user"} {
@@ -17076,7 +17085,7 @@ proc MentionJidParts {who} {
         set res ""
     }
     set at [string first @ $bare]
-    set node [expr {$at >= 0 ? [string range $bare 0 [expr {$at - 1}]] : ""}]
+    set node [if {$at >= 0} {string range $bare 0 [expr {$at - 1}]}]
     list $node [string range $bare [expr {$at + 1}] end] $res [expr {$slash >= 0}]
 }
 
@@ -17115,7 +17124,7 @@ proc MentionUriFromWire {uri} {
         lappend parts $d
     }
     lassign $parts node domain res
-    set who [expr {$node ne "" ? "$node@$domain" : $domain}]
+    set who [if {$node ne ""} {string cat $node@$domain} else {string cat $domain}]
     if {$hasRes} { append who /$res }
     if {$who eq "" || [MentionUriJid xmpp:$who] ne $who} { return "" }
     return xmpp:$who
@@ -18718,7 +18727,7 @@ proc AnimationMime {path url name mime kind} {
     if {$path ne ""} { set m [attachment_mime $path] }
     if {$m in {"" application/octet-stream}} { set m [string tolower [string trim $mime]] }
     if {$m eq ""} {
-        set m [attachment_mime [expr {$name ne "" ? $name : [attachment_url_name $url]}]]
+        set m [attachment_mime [if {$name ne ""} {string cat $name} else {attachment_url_name $url}]]
     }
     if {$m ni {image/gif video/webm video/mp4}} {
         error "an animation is a GIF, WebM or MP4 file, not $m"

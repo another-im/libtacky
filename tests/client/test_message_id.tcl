@@ -254,6 +254,27 @@ test message-id-reply-to-id {send -reply_to_id answers the row the id names} \
         list [dict get $a reply_to_ts] [dict get $a reply_body]
     } -result {2000000 question}
 
+test message-id-reply-to-a-numeric-id-keeps-it {a reply to a message whose id reads as a number (007, 0x10) names that id as sent, and so does its retry} \
+    {*}$mx_common -body {
+        set out {}
+        foreach oid {007 0x10} {
+            $::_client message messagestore store [list [dict create timestamp [clock microseconds] \
+                chat_jid alice@example.com from_jid alice@example.com/phone body question \
+                server_id "" origin_id $oid own_id "" raw_xml ""]]
+            set q [lindex [mx_latest] end]
+            $::_client omemo set_enabled -jid alice@example.com -value 0
+            $::_client conn clear
+            tacky message send -acc $acc -chat alice@example.com -body answer -reply_to_id [dict get $q id]
+            set a [lindex [mx_latest] end]
+            set sent [xsearch [lindex [$::_client conn get_written] end] reply -ns urn:xmpp:reply:0 -get @id]
+            $::_client message messagestore markFailed alice@example.com [dict get $a own_id] delivery
+            $::_client conn clear
+            tacky message retry -acc $acc -chat alice@example.com -id [dict get $a id]
+            lappend out $sent [xsearch [lindex [$::_client conn get_written] end] reply -ns urn:xmpp:reply:0 -get @id]
+        }
+        set out
+    } -result {007 007 0x10 0x10}
+
 test message-id-select-action-by-message-id {select_action names the message by -message_id, -id staying the action's} \
     {*}$mx_common -body {
         $::_client message messagestore store [list [dict create timestamp 2000000 \

@@ -92,7 +92,7 @@ proc styling::parse {body {depth 0}} {
     variable MaxQuoteDepth
     # `split "" \n` is no lines at all; an empty body (or an empty quoted
     # line) is one empty line.
-    set lines [expr {$body eq "" ? [list ""] : [split $body \n]}]
+    set lines [if {$body eq ""} {list ""} else {split $body \n}]
     set n [llength $lines]
     set blocks {}
     set i 0

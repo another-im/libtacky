@@ -185,7 +185,7 @@ proc webxdc::parse_update {msgNode} {
         info [xsearch $msgNode body -get body] \
         document [xsearch $x document -ns $NS -get body] \
         summary [xsearch $x summary -ns $NS -get body] \
-        payload [expr {$json eq "" ? "" : [dict get $json body]}] \
+        payload [if {$json ne ""} {dict get $json body}] \
         has_payload [expr {$json ne ""}]
 }
 

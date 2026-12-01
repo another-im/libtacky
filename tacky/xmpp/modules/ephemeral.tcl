@@ -367,9 +367,9 @@ tacky::type tacky_ephemeral {
         if {!$own && ![$self MayTime $chat $msgNode $from]} return
         if {!$own && [$self StrangersNegotiation $chat $msgNode $from]} return
         if {[string match {*\?join} $chat]} {
-            set by [expr {$own ? [jid bare [$client cget -jid]] : $from}]
+            set by [if {$own} {jid bare [$client cget -jid]} else {string cat $from}]
         } else {
-            set by [expr {$own ? [jid bare [$client cget -jid]] : [jid norm [jid bare $from]]}]
+            set by [if {$own} {jid bare [$client cget -jid]} else {jid norm [jid bare $from]}]
         }
         $self Apply $chat $seconds $ts $by $own
         if {![catch {$client message HoldsForArchived $chatJid} hold] && $hold} {

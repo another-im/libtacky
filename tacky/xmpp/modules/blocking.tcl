@@ -378,7 +378,7 @@ tacky::type tacky_blocking {
     # presence, so its probe tells it nothing new.
     method GatewayCopies {op feature items} {
         set own [$client cget -jid]
-        set ownDomain [expr {$own eq "" ? "" : [jid compared [jid domain $own]]}]
+        set ownDomain [if {$own ne ""} {jid compared [jid domain $own]}]
         set byDomain {}
         foreach item $items {
             set j_ [dict get $item attrs jid]

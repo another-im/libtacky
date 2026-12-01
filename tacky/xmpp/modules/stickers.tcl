@@ -440,7 +440,7 @@ tacky::type tacky_stickers {
         lappend items {*}$got
         incr pages
         set page [::tacky::rsm::parse [xsearch $stanza pubsub -get node]]
-        set last [expr {$page eq {} ? "" : [dict get $page last]}]
+        set last [if {$page ne {}} {dict get $page last}]
         if {[llength $got] && $last ne "" && $last ne $after
                 && [::tacky::rsm::more $page [llength $items]]
                 && ($limit == 0 || $pages < $limit)} {
@@ -558,7 +558,7 @@ tacky::type tacky_stickers {
     proc CatalogueDomain {service} {
         set d [jid domain $service]
         set parts [split $d .]
-        expr {[llength $parts] > 2 ? [join [lrange $parts 1 end] .] : $d}
+        if {[llength $parts] > 2} {join [lrange $parts 1 end] .} else {string cat $d}
     }
 
     # Whether $owner may own the catalogue of $domain: the domain or a
@@ -811,7 +811,7 @@ tacky::type tacky_stickers {
         }
         if {[llength $items] == 0} {
             # Nothing new: the pack, and so its id, as it was.
-            Answer $command [expr {$multi ? [dict create ids $ids pack_id $packId] : [lindex $ids 0]}]
+            Answer $command [if {$multi} {dict create ids $ids pack_id $packId} else {lindex $ids 0}]
             return
         }
         if {[llength [xsearch $old item -ns $NS]] + [llength $items] > $MaxStickers} {
@@ -836,7 +836,7 @@ tacky::type tacky_stickers {
         # <Ready> publishes the new one again, OnOwnItems).
         $self Publish $newId $pack $replaces
         $client emit stickers <PacksChanged>
-        Answer $command [expr {$multi ? [dict create ids $ids pack_id $newId] : [lindex $ids 0]}]
+        Answer $command [if {$multi} {dict create ids $ids pack_id $newId} else {lindex $ids 0}]
     }
 
     # One sticker out of a pack: the pack without its item, hashed again,

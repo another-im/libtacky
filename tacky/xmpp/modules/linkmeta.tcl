@@ -459,7 +459,7 @@ tacky::type tacky_linkmeta {
             if {$lm ne ""} {
                 if {$command ne ""} { {*}$command $lm }
             } elseif {$onerror ne ""} {
-                {*}$onerror "linkmeta preview: [expr {$why eq "" ? "nothing to show" : $why}]"
+                {*}$onerror "linkmeta preview: [if {$why eq ""} {string cat "nothing to show"} else {string cat $why}]"
             }
         }} $command $onerror]
         return

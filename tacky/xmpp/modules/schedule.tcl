@@ -144,7 +144,7 @@ tacky::type tacky_schedule {
             if {[$self Trusted $domain]} { return $domain }
         }
         if {![dict exists $Info $own]} { return ? }
-        expr {[dict get $Info $own scheduler] ? $own : ""}
+        if {[dict get $Info $own scheduler]} {string cat $own}
     }
 
     # The scheduler of a chat, asking whatever is not known yet; then
@@ -548,7 +548,7 @@ tacky::type tacky_schedule {
             # A result with no <scheduled/> in it is the scheduler's bad answer,
             # as an id-less one is.
             set el [lindex [xsearch $stanza scheduled -ns $NS] 0]
-            set id [expr {$el eq "" ? "" : [xsearch $el -get @id]}]
+            set id [if {$el ne ""} {xsearch $el -get @id}]
             if {$id eq "" || [string length $id] > 256} {
                 $self Fail $chatJid $oid bad-answer "the scheduler answered no id"
                 return
@@ -750,11 +750,11 @@ tacky::type tacky_schedule {
             if {$id eq "" || [string length $id] > 256 || ![jid valid $to]
                     || [jid norm [jid bare $to]] ne $with} continue
             set type [xsearch $item -get @type]
-            set chat [expr {$type eq "groupchat" ? "$with?join" : $with}]
+            set chat [if {$type eq "groupchat"} {string cat $with?join} else {string cat $with}]
             set at [ParseTimestamp [xsearch $item -get @at]]
             if {$at eq ""} continue
             set failed [expr {[xsearch $item -get @status] eq "failed"}]
-            set error [expr {$failed ? [string trim "[xsearch $item -get @error] [xsearch $item -get @text]"] : ""}]
+            set error [if {$failed} {string trim "[xsearch $item -get @error] [xsearch $item -get @text]"}]
             set state [expr {$failed ? "failed" : "scheduled"}]
             set silentAttr [expr {[xsearch $item -get @silent] in {true 1}}]
             set originId [xsearch $item -get @origin-id]
@@ -823,7 +823,7 @@ tacky::type tacky_schedule {
                 continue
             }
             # Another device's, or one made in the network's own apps.
-            set oid [expr {$originId ne "" ? $originId : "s:$id"}]
+            set oid [if {$originId ne ""} {string cat $originId} else {string cat s:$id}]
             set row [expr {$fwd eq "" ? "" : [$self RowFromWire $chat $oid $fwd]}]
             if {$row eq ""} continue
             set xml [Serialize $fwd]
@@ -1039,8 +1039,11 @@ tacky::type tacky_schedule {
     tackymethod list {args} {
         set db [$self Db]; set acc [$self Acc]; set now [tacky::clock microseconds]
         set chat [dict getdef $args -chat ""]
-        set chats [expr {$chat eq "" ? [$db eval {SELECT DISTINCT chat_jid FROM scheduled_message
-                WHERE account_id = $acc}] : [list $chat]}]
+        set chats [if {$chat eq ""} {
+            $db eval {SELECT DISTINCT chat_jid FROM scheduled_message WHERE account_id = $acc}
+        } else {
+            list $chat
+        }]
         set out {}
         foreach r [$self RowsOf $chats {preparing submitting scheduled failed}] {
             lappend out [$self View $r]
