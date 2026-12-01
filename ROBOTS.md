@@ -2602,6 +2602,16 @@ them. Line numbers drift.
 The handbook's prose (`docs/`) is kept short for people; what an agent needs
 beyond it is here.
 
+**expr's ?: is for numbers.** `expr` answers a result that reads as a
+number as that number: `[expr {$c ? $body : ""}]` gives `16` for a body of
+`0x10`, `7` for `007`, `100000.0` for `1e5`, `42` for ` 42 `, and throws on
+`NaN`. A value that can be text (a body, a name, a nick, an id, a JID, a
+password, an error's words, an attribute) is chosen with `if`, which
+answers its branch as it is: `[if {$c} {string cat $body}]`,
+`[if {$c} {string cat $a} else {Cmd x}]`; `dict getdef` for a dict's
+default. A notification once showed an EVM address (`0xb0fe...`) as its
+decimal value this way.
+
 **The C API.** `libtacky.a` holds C++ (the archive's own runtime; the webrtc
 backend is loaded at run time), hence the C++ linker. The backend defaults
 to `-transient 1`, a profile deleted on exit. The emit callback's bytes are
