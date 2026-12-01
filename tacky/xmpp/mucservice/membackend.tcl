@@ -55,7 +55,7 @@ namespace eval ::tacky::xmpp::mucservice::mem {
 }
 
 proc ::tacky::xmpp::mucservice::mem::Fail {cond {text ""} {uri ""}} {
-    return -code error -errorcode [list TACKY XMPP FAIL $cond "" $text "" $uri] [expr {$text eq "" ? $cond : $text}]
+    return -code error -errorcode [list TACKY XMPP FAIL $cond "" $text "" $uri] [if {$text eq ""} {string cat $cond} else {string cat $text}]
 }
 
 proc ::tacky::xmpp::mucservice::mem::G {d key {default ""}} {

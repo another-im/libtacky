@@ -277,7 +277,7 @@ proc ::tacky::muxvoice::info {query} {
     set f [dict getdef [::tacky::mux::forms $query] ${NS}#info {}]
     set one [list apply {{f var def} {
         set v [dict getdef $f $var {}]
-        expr {[llength $v] ? [lindex $v 0] : $def}
+        if {[llength $v]} {lindex $v 0} else {string cat $def}
     }} $f]
     set name ""
     foreach i [xsearch $query identity] {
@@ -325,7 +325,7 @@ proc ::tacky::muxvoice::participant {item} {
     }
     set n [lindex [xsearch $p server-deaf -ns $NS] 0]
     dict set out server_deaf [expr {$n ne ""}]
-    dict set out server_deaf_by [expr {$n eq "" ? "" : [xsearch $n -get @by]}]
+    dict set out server_deaf_by [if {$n ne ""} {xsearch $n -get @by}]
     set h [lindex [xsearch $p hand -ns $NS] 0]
     dict set out hand [expr {$h ne ""}]
     dict set out hand_since [expr {$h eq "" ? 0 : [::tacky::mux::stamp [xsearch $h -get @since]]}]
@@ -1733,7 +1733,7 @@ tacky::type tacky_muxvoice {
     method JoinVerb {args} {
         array set opts {-jid "" -video 0 -chat "" -id "" -timestamp "" -allow_downgrade 0}
         array set opts $args
-        set jid [expr {$opts(-jid) ne "" ? $opts(-jid) : $opts(-chat)}]
+        set jid [if {$opts(-jid) ne ""} {string cat $opts(-jid)} else {string cat $opts(-chat)}]
         if {$jid eq ""} { error "join: -jid required" }
         $self Join [Bare $jid] [expr {$opts(-video) ? 1 : 0}] 0 join \
             [expr {[string is true -strict $opts(-allow_downgrade)] ? 1 : 0}]
@@ -1931,7 +1931,7 @@ tacky::type tacky_muxvoice {
             foreach a {channel-full sfu-down not-member banned} {
                 if {[llength [xsearch $stanza error $a -ns $NS]]} { set app $a }
             }
-            set code [expr {$app ne "" ? $app : $cond}]
+            set code [if {$app ne ""} {string cat $app} else {string cat $cond}]
             set why [stanza_error_text $stanza]
             if {$why eq "" || $why eq $cond} {
                 set why [dict getdef $JoinWords $code "the voice channel refused us ($cond)"]
@@ -2130,7 +2130,7 @@ tacky::type tacky_muxvoice {
 
     method OnInfoAsked {command onerror info why} {
         if {$info eq ""} {
-            {*}$onerror [expr {$why eq "" ? "That is no voice channel" : $why}]
+            {*}$onerror [if {$why eq ""} {string cat "That is no voice channel"} else {string cat $why}]
             return
         }
         $self Reply $command $info

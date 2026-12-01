@@ -502,8 +502,8 @@ tacky::type tacky_groupcall {
                 return [$client muxvoice JoinVerb -jid $opts(-jid) -video $opts(-video) {*}$down]
             }
         }
-        $self RtcNotBuilt join [expr {$opts(-jid) ne "" ? $opts(-jid) : $opts(-chat)}]
-        set target [expr {$opts(-jid) ne "" ? $opts(-jid) : $opts(-chat)}]
+        $self RtcNotBuilt join [if {$opts(-jid) ne ""} {string cat $opts(-jid)} else {string cat $opts(-chat)}]
+        set target [if {$opts(-jid) ne ""} {string cat $opts(-jid)} else {string cat $opts(-chat)}]
         if {[$self RtcRoute $target]} {
             set route [$self Route $target]
             return [$client $route JoinVerb -jid $opts(-jid) -video $opts(-video) -chat $opts(-chat) \
@@ -557,7 +557,7 @@ tacky::type tacky_groupcall {
             error "join: $room is not on a service this chat's calls use"
         }
         # A hosted call: its room, under a nick no other device of ours has.
-        set chat [expr {$opts(-chat) eq "" ? "" : [ChatBare $opts(-chat)]}]
+        set chat [if {$opts(-chat) ne ""} {ChatBare $opts(-chat)}]
         if {![$client iq IsLive]} {
             tacky::clock after idle [mymethod EmitLeftOffline $room $chat]
             return
@@ -937,7 +937,7 @@ tacky::type tacky_groupcall {
         array set opts {-jid ""}
         array set opts $args
         if {[$self RtcRoute $opts(-jid)]} { return [$client [$self Route $opts(-jid)] Status -jid $opts(-jid)] }
-        set room [expr {[jid valid $opts(-jid)] ? [jid norm [jid bare $opts(-jid)]] : ""}]
+        set room [if {[jid valid $opts(-jid)]} {jid norm [jid bare $opts(-jid)]}]
         set count [$self CallSize $room]
         set joined [expr {[info exists Rooms($room)]
                           && [dict get $Rooms($room) state] eq "announced"}]
@@ -1012,7 +1012,7 @@ tacky::type tacky_groupcall {
             set rooms [lsort -unique [concat [array names Rooms] \
                 [array names Calls] [array names Muji] [array names Sent]]]
         }
-        set chat [expr {$opts(-chat) eq "" ? "" : [ChatBare $opts(-chat)]}]
+        set chat [if {$opts(-chat) ne ""} {ChatBare $opts(-chat)}]
         # A Matrix chat's calls are MatrixRTC's, a voice channel's muxvoice's.
         if {[$client has matrixrtc] || [$client has muxvoice]} {
             if {$opts(-jid) ne ""} {
@@ -1655,8 +1655,11 @@ tacky::type tacky_groupcall {
             dict for {nick peer} [dict get $Rooms($room) peers] {
                 if {[dict get $peer sid] ne $sid} continue
                 dict set Rooms($room) peers $nick sid ""
-                set reason [expr {$how eq "failed" && [dict exists $args -reason]
-                                  ? [dict get $args -reason] : "session ended"}]
+                set reason [if {$how eq "failed" && [dict exists $args -reason]} {
+                    dict get $args -reason
+                } else {
+                    string cat "session ended"
+                }]
                 if {$sealFailed} { set SealFail($sid) 1 }
                 $client emit groupcall <PeerLeft> -jid $room -nick $nick \
                     -peer [dict get $peer jid] -sid $sid -reason $reason
@@ -1879,7 +1882,7 @@ tacky::type tacky_groupcall {
         set video [dict getdef $x video [expr {[info exists Calls($room)]
             ? [dict getdef $Calls($room) video 0] : 0}]]
         dict set st phase ended
-        dict set st reason [expr {$reason eq "left" ? "" : $reason}]
+        dict set st reason [if {$reason ne "left"} {string cat $reason}]
         dict set st since [dict getdef $x since 0]
         dict set st warning [dict getdef $x warning ""]
         dict set st video $video
@@ -1929,7 +1932,7 @@ tacky::type tacky_groupcall {
             if {$remote < 0} continue
             set real [$client muc RealJid $room $nick]
             lappend levels [dict create nick $nick \
-                jid [expr {$real eq "" ? "" : [jid bare $real]}] \
+                jid [if {$real ne ""} {jid bare $real}] \
                 level [format %.2f $remote]]
         }
         if {$own >= 0} { set own [format %.2f $own] }
@@ -2030,7 +2033,7 @@ tacky::type tacky_groupcall {
     method ParticipantOf {room nick info inCall} {
         set real [$client muc RealJid $room $nick]
         set p [dict create nick $nick \
-            jid [expr {$real eq "" ? "" : [jid bare $real]}] \
+            jid [if {$real ne ""} {jid bare $real}] \
             joined [expr {![dict get $info preparing]}] \
             video [dict exists [dict get $info contents] video] \
             leg expected reason "" warning "" stream "" audio_muted 0 video_muted 0]
@@ -2521,7 +2524,7 @@ tacky::type tacky_groupcall {
             set live ""
         }
         if {$live ne ""} {
-            set was [expr {[info exists Live($room)] ? $Live($room) : ""}]
+            set was [if {[info exists Live($room)]} {string cat $Live($room)}]
             set Live($room) $live
             if {$was ne $live} { $client message PatchCallRows $room }
         }
@@ -2568,7 +2571,7 @@ tacky::type tacky_groupcall {
             if {[dict exists $result error]} {
                 set chat [dict get $Calls($room) chat]
                 $client emit groupcall <StartFailed> \
-                    -chat [expr {$chat eq "" ? $room : $chat}] -reason $reason
+                    -chat [if {$chat eq ""} {string cat $room} else {string cat $chat}] -reason $reason
             }
             unset Calls($room)
             if {$reason eq "the call has ended"} {
@@ -2686,7 +2689,7 @@ tacky::type tacky_groupcall {
     # store (message StoreOwnInvite for our 1:1 invite). Also meetings.tcl's
     # (XEP-0483 invitations and answers).
     method Post {chat nodes msgType spec {tries 0}} {
-        set key [expr {$msgType eq "groupchat" ? "$chat?join" : $chat}]
+        set key [if {$msgType eq "groupchat"} {string cat "$chat?join"} else {string cat $chat}]
         set allow [dict getdef $spec allow_clear 0]
         if {[dict get $spec clear]} {
             set how clear
@@ -2787,8 +2790,11 @@ tacky::type tacky_groupcall {
 
     # The key Seal and Deliver take for a chat `start` names.
     method SealKey {chat} {
-        expr {[$client muc is_joined -jid $chat] && ![$client muc IsHidden $chat]
-              ? "$chat?join" : $chat}
+        if {[$client muc is_joined -jid $chat] && ![$client muc IsHidden $chat]} {
+            string cat "$chat?join"
+        } else {
+            string cat $chat
+        }
     }
 
     # A contact's call whose legs we can tell would go unencrypted (this

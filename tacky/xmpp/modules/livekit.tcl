@@ -381,7 +381,7 @@ tacky::type::macro livekit_engine {ns} {
             foreach o $q { if {$o > 255} { return "" } }
             set tail [list [expr {([lindex $q 0] << 8) | [lindex $q 1]}] [expr {([lindex $q 2] << 8) | [lindex $q 3]}]]
             # "::ffff:1.2.3.4" leaves "::ffff", "::1.2.3.4" leaves ":".
-            set host [expr {[string match *: $prefix] ? "$prefix:" : $prefix}]
+            set host [if {[string match *: $prefix]} {string cat "$prefix:"} else {string cat $prefix}]
         }
         set want [expr {8 - [llength $tail]}]
         if {[string first :: $host] >= 0} {
@@ -1139,7 +1139,7 @@ tacky::type::macro livekit_engine {ns} {
             set lk [$self ConnLk $jid $conn]
             if {$lk eq ""} continue
             if {[catch {$self Lk session subscribe $lk $group $on} err]} {
-                jlog inform "[$self LogTag]: $jid: a subscription at [expr {$conn eq "" ? "the call's SFU" : $conn}] not asked: $err"
+                jlog inform "[$self LogTag]: $jid: a subscription at [if {$conn eq ""} {string cat "the call's SFU"} else {string cat $conn}] not asked: $err"
             }
         }
     }
@@ -1273,7 +1273,7 @@ tacky::type::macro livekit_engine {ns} {
                 break
             }
         }
-        set who [expr {$opts(-occupant_id) ne "" ? $opts(-occupant_id) : $opts(-nick)}]
+        set who [if {$opts(-occupant_id) ne ""} {string cat $opts(-occupant_id)} else {string cat $opts(-nick)}]
         set on [expr {$opts(-enabled) ? 1 : 0}]
         if {!$on} {
             if {$identity ne ""} { $self WatchOff $jid $identity $nick }
@@ -1599,7 +1599,7 @@ tacky::type::macro livekit_engine {ns} {
         $self LeaveDone $jid $s $reason
         set st [$self StateOf $jid]
         dict set st phase ended
-        dict set st reason [expr {$reason eq "left" ? "" : $reason}]
+        dict set st reason [if {$reason ne "left"} {string cat $reason}]
         dict set st participants {}
         dict unset Sess $jid
         $self SendState $st

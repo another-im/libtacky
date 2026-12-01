@@ -283,7 +283,7 @@ tacky::type tacky_matrixrtc {
     method LeftMember {jid key} {
         lassign [split $key |] user dev
         set m [dict getdef [$self MembersOf $jid] $key ""]
-        set identity [expr {$m eq "" ? "$user:$dev" : [IdentityOf $m]}]
+        set identity [if {$m eq ""} {string cat "$user:$dev"} else {IdentityOf $m}]
         list $user $identity [MxidJid $user [$self Gateway $jid]]
     }
 
@@ -1332,7 +1332,7 @@ tacky::type tacky_matrixrtc {
         set chat [$self ChatOf $jid]
         set gw [$self Gateway $jid]
         set inviter [MxidJid $sender $gw]
-        set from [expr {[RoomShaped $jid] ? "$jid/[string range $sender 1 end]" : $inviter}]
+        set from [if {[RoomShaped $jid]} {string cat "$jid/[string range $sender 1 end]"} else {string cat $inviter}]
         set invite [dict create kind call room $jid id [$self InviteId $jid] video $video \
             inviter $inviter matrixrtc 1]
         # The ring's event id, what our decline relates to (MSC4310).
@@ -1375,7 +1375,7 @@ tacky::type tacky_matrixrtc {
     method OnDecline {jid ev} {
         lassign [$self Me] me
         set c [dict get $ev content]
-        set relates [expr {$c eq "" ? "" : [J jval $c m.relates_to event_id]}]
+        set relates [if {$c ne ""} {J jval $c m.relates_to event_id}]
         set sender [dict get $ev sender]
         if {$sender eq $me} {
             $self SettleRows $jid declined
@@ -1426,7 +1426,7 @@ tacky::type tacky_matrixrtc {
     method JoinVerb {args} {
         array set opts {-jid "" -video 0 -chat "" -id "" -timestamp ""}
         array set opts $args
-        set jid [expr {$opts(-jid) ne "" ? $opts(-jid) : $opts(-chat)}]
+        set jid [if {$opts(-jid) ne ""} {string cat $opts(-jid)} else {string cat $opts(-chat)}]
         if {$jid eq ""} { error "join: -jid required" }
         $self Join [Bare $jid] [expr {$opts(-video) ? 1 : 0}] 0 join
         return
@@ -1502,7 +1502,7 @@ tacky::type tacky_matrixrtc {
             return
         }
         set private [$self PrivateFocus]
-        set url [expr {[dict get $focus gen] eq "A" ? [dict get $focus livekit_service_url] : [dict get $focus url]}]
+        set url [if {[dict get $focus gen] eq "A"} {dict get $focus livekit_service_url} else {dict get $focus url}]
         set schemes [expr {[dict get $focus gen] eq "A" ? {https} : {wss}}]
         if {![UrlOk $url $schemes $private]} {
             $self Fail $jid focus-untrusted "the call's server is not one this device dials: $url"
@@ -1632,7 +1632,7 @@ tacky::type tacky_matrixrtc {
         if {[dict get $Sess $jid state] ne "joining"} return
         if {[dict get $Sess $jid ours] && ![dict exists $Sess $jid rang]} {
             dict set Sess $jid rang 1
-            set peer [expr {[RoomShaped $jid] ? "" : [[$self Matrix] PeerMxid $jid]}]
+            set peer [if {![RoomShaped $jid]} {[$self Matrix] PeerMxid $jid}]
             $self Send $jid [V W_NOTIFY] [RingContent $peer [dict get $Sess $jid event_id] \
                 [dict get $Sess $jid video] [tacky::clock milliseconds]] {} [mymethod OnRingSent $jid $n]
         }
@@ -1950,7 +1950,7 @@ tacky::type tacky_matrixrtc {
             return
         }
         lassign [$self Me] me mydev
-        set member [expr {[dict get $s gen] eq "A" ? "$me:$mydev" : [dict get $s member_id]}]
+        set member [if {[dict get $s gen] eq "A"} {string cat "$me:$mydev"} else {dict get $s member_id}]
         set c [CallKeyContent [dict get $s room] $mydev $member [dict get $s gen] $index \
             [dict get $s keys $index] [tacky::clock milliseconds]]
         $m SendOlm [list $user $dev] [V W_KEY] $c [mymethod KeySent $jid $to]

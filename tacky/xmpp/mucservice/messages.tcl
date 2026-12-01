@@ -241,9 +241,11 @@ proc ::tacky::xmpp::mucservice::Groupchat {H k from node} {
         }
         correct - retract {
             if {!$judge && $role eq "visitor" && $kind eq "correct"} { Fail forbidden -text "Visitors may not speak in this room." }
-            set target [expr {$kind eq "correct"
-                ? [xsearch $node replace -ns $NS_CORRECT -get @id]
-                : [xsearch $node retract -ns $NS_RETRACT -get @id]}]
+            set target [if {$kind eq "correct"} {
+                xsearch $node replace -ns $NS_CORRECT -get @id
+            } else {
+                xsearch $node retract -ns $NS_RETRACT -get @id
+            }]
             if {$target eq ""} { Fail bad-request -text "Name the message." }
             set author [AuthorOf $H $k $target $mid $from]
             if {$author eq ""} { Fail item-not-found -text "No such message in this room." }

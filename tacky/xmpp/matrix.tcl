@@ -1059,7 +1059,7 @@ proc ::tacky::xmpp::matrix::media_content {kind name mime size w h duration src 
         set info [jput $info thumbnail_info $ti]
     }
     lassign [MediaSrc $src] how value
-    set body [expr {$caption ne "" ? $caption : $name}]
+    set body [if {$caption ne ""} {string cat $caption} else {string cat $name}]
     jobj msgtype [jstr $msgtype] body [jstr $body] filename [jstr $name] $how $value info $info
 }
 
@@ -1117,7 +1117,7 @@ proc ::tacky::xmpp::matrix::MediaUrlOf {t urlKey fileKey} {
         return $url
     }
     set u [JStr $t {*}$urlKey]
-    expr {[MxcOk $u] ? $u : ""}
+    if {[MxcOk $u]} {string cat $u}
 }
 
 proc ::tacky::xmpp::matrix::media_of {content} {
@@ -1130,7 +1130,7 @@ proc ::tacky::xmpp::matrix::media_of {content} {
     set body [JStr $content body]
     # MSC2530 (spec v1.10): a body beside a filename that is another text
     # is the caption.
-    set caption [expr {$name ne "" && [string trim $body] ne "" && $body ne $name ? $body : ""}]
+    set caption [if {$name ne "" && [string trim $body] ne "" && $body ne $name} {string cat $body}]
     if {$name eq ""} { set name $body }
     dict create kind $kind name $name mime [JStr $content info mimetype] \
         size [JCount $content info size] width [JCount $content info w] \

@@ -215,7 +215,7 @@ proc ::tacky::xmpp::mucservice::Getd {d key {default ""}} {
 proc ::tacky::xmpp::mucservice::Fail {cond args} {
     return -code error -errorcode [list TACKY XMPP FAIL $cond \
         [Getd $args -type] [Getd $args -text] [Getd $args -app] [Getd $args -uri]] \
-        [expr {[Getd $args -text] ne "" ? [Getd $args -text] : $cond}]
+        [if {[Getd $args -text] ne ""} {Getd $args -text} else {string cat $cond}]
 }
 
 proc ::tacky::xmpp::mucservice::Live {H} {
@@ -324,7 +324,7 @@ proc ::tacky::xmpp::mucservice::K {H room viewer} { list $H [Ctx $H $room $viewe
 proc ::tacky::xmpp::mucservice::RoomOf {k} { lindex [lindex $k 1] end }
 proc ::tacky::xmpp::mucservice::ViewerOf {k} {
     set ctx [lindex $k 1]
-    expr {[llength $ctx] == 2 ? [lindex $ctx 0] : ""}
+    if {[llength $ctx] == 2} {lindex $ctx 0}
 }
 
 # XEP-0421: HMAC-SHA256 under the occupant key of "<room>\0<mid>", 24
@@ -636,7 +636,7 @@ proc ::tacky::xmpp::mucservice::ParkLapsed {H n} {
     set p [dict get $Svc($H) parked $n]
     dict unset Svc($H) parked $n
     set h [Hold $H [dict get $p viewer]]
-    set text [expr {$h ne {} ? [lindex $h 0] : ""}]
+    set text [if {$h ne {}} {lindex $h 0}]
     if {$text eq ""} { set text "The rooms are loading; try again shortly." }
     PresenceError $H [dict get $p node] service-unavailable $text wait
 }

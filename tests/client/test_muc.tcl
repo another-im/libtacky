@@ -8593,6 +8593,25 @@ test muc-person-anonymous {a sender the room never named is a nick; where the ro
         list [muc_person romeo occ-r] [muc_person romeo other-id] [muc_person ghost]
     } -result {{nick:romeo romeo {} 1 none} {nick:romeo romeo {} 1 none} {nick:ghost ghost {} 0 none}}
 
+test muc-person-numeric-nick {a nick that reads as a number is the nick, found among the room's occupants: 007 is not 7, NaN no error} \
+    {*}$muc_people_env -body {
+        muc_join room@muc.example.com me -features {http://jabber.org/protocol/muc}
+        set nicks {007 0x10 1e5 0b101 0o7 NaN 1.50}
+        foreach n $nicks { muc_person_occupant $n "" "" }
+        lmap n $nicks { muc_person $n }
+    } -result {{nick:007 007 {} 1 none} {nick:0x10 0x10 {} 1 none} {nick:1e5 1e5 {} 1 none} {nick:0b101 0b101 {} 1 none} {nick:0o7 0o7 {} 1 none} {nick:NaN NaN {} 1 none} {nick:1.50 1.50 {} 1 none}}
+
+test muc-people-numeric-occupant-id {an occupant id that reads as a number keys its person as written} \
+    {*}$muc_people_env -body {
+        muc_join room@muc.example.com me
+        muc_person_occupant romeo "" 0x10
+        muc_person_occupant juliet "" 007
+        lsort [lmap p [dict get [c muc people -jid room@muc.example.com] people] {
+            if {[dict get $p nick] ni {romeo juliet}} continue
+            dict get $p key
+        }]
+    } -result {occ:007 occ:0x10}
+
 test muc-person-not-joined {a room we are not in (left, or never joined) still names its senders from what is on file, all absent} \
     {*}$muc_people_env -body {
         muc_join room@muc.example.com me

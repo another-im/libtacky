@@ -1039,7 +1039,7 @@ proc ::tacky::xmpp::mtproto::Refuse {st id why} {
     set fails [dict get $st rekey_fail]
     lassign [Service $st [dict create _ decryptedMessageActionAbortKey exchange_id $id]] st body
     set st [ForgetExchange $st]
-    return [list $st [list $body] [expr {$fails >= 2 ? $why : ""}]]
+    return [list $st [list $body] [if {$fails >= 2} {string cat $why}]]
 }
 
 # Handles a re-keying action. -> {state bodies abort}

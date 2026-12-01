@@ -251,6 +251,14 @@ test mucservice-a-nick-change-is-303-then-the-new-presence {a joined session ask
         [llength [to $out $JULIET]]
 } -result {{{presence unavailable r1@muc.example.test/Romeo romeo@example.test/a {110 303}} {presence {} r1@muc.example.test/Rom romeo@example.test/a 110}} Rom n1 2}
 
+test mucservice-a-nick-change-echoes-a-numeric-id-and-takes-a-numeric-nick {an id and a nick that read as numbers are echoed and taken as written: 007 is not 7, 0x10 not 16} {*}$common -body {
+    up
+    enter $ROMEO Romeo
+    xml "<presence from='$ROMEO' to='$R1/0x10' id='007'/>"
+    set mine [to [gather] $ROMEO]
+    list [xsearch [item [lindex $mine 0]] -get @nick] [attr [lindex $mine 1] from] [attr [lindex $mine 1] id]
+} -result {0x10 r1@muc.example.test/0x10 007}
+
 test mucservice-a-nick-change-the-backend-refuses-is-not-acceptable {a backend that fixes nicks refuses the change: a presence error not-acceptable to that session, with the id, nothing to the others} {*}$common -body {
     up
     tacky::xmpp::mucservice::mem room $::M $R1 {locknicks 1}

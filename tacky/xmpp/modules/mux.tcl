@@ -340,7 +340,7 @@ proc ::tacky::mux::Item {item domain} {
         position [Int [dict getdef $ea position 0]] category [dict getdef $ea category ""] \
         requires $requires \
         autojoin [Bool [dict getdef $ba autojoin 0]] \
-        node [expr {$feed ne "" ? [dict getdef $ba node ""] : ""}]]
+        node [if {$feed ne ""} {dict getdef $ba node ""}]]
     # A Megolm channel's rotation periods (since 1.3.0-rc8): its
     # <megolm xmlns='…megolm/0'/>, megolm-0 7's defaults when it says none.
     if {$NS_MG in $requires} {
@@ -376,7 +376,7 @@ proc ::tacky::mux::subscriptions {node} {
         set origin [dict getdef $a origin ""]
         if {$origin ni {explicit default}} { set origin "" }
         lappend out [dict create channel $c level [dict getdef $a level none] origin $origin \
-            hat [expr {$origin eq "default" ? [dict getdef $a hat ""] : ""}]]
+            hat [if {$origin eq "default"} {dict getdef $a hat ""}]]
     }
     return $out
 }
@@ -805,7 +805,7 @@ tacky::type tacky_mux {
     method OnRoomStanding {jid info command stanza} {
         set p ""
         if {[xsearch $stanza -get @type] eq "result"} { set p [::tacky::mux::permissions $stanza] }
-        set aff [expr {$p eq "" ? "" : [dict get $p affiliation]}]
+        set aff [if {$p ne ""} {dict get $p affiliation}]
         if {$aff in {none outcast}} { set aff "" }
         dict set info member [expr {$aff ne ""}]
         dict set info affiliation $aff
@@ -875,7 +875,7 @@ tacky::type tacky_mux {
     # itself when unknown.
     method RoomOf {jid} {
         set c [$self ChannelOf $jid]
-        expr {$c eq "" ? $jid : [dict get $c room]}
+        if {$c eq ""} {string cat $jid} else {dict get $c room}
     }
 
     # Our native join of ROOM this session: {nick N occupant_id ID}, {}
@@ -1141,7 +1141,7 @@ tacky::type tacky_mux {
 
     method OnCreated {to room command stanza} {
         set c [lindex [xsearch $stanza created -ns $NS] 0]
-        set r [expr {$c eq "" ? "" : [xsearch $c -get @room]}]
+        set r [if {$c ne ""} {xsearch $c -get @room}]
         if {[catch {jid norm $r} r] || ![jid valid $r] || [jid domain $r] ne [jid domain $to]} {
             set r $room
         }
@@ -1286,7 +1286,7 @@ tacky::type tacky_mux {
         if {[dict exists $args -requires]} {
             set req [dict get $o -requires]
             OffRequirements update_channel $req
-            lappend values requires [expr {[llength $req] ? $req : [list ""]}]
+            lappend values requires [if {[llength $req]} {string cat $req} else {list ""}]
         }
         lappend values {*}[VoiceFields $o] {*}[RotationFields $o]
         if {![llength $values]} { error "mux update_channel: nothing to change" }
@@ -1896,7 +1896,11 @@ tacky::type tacky_mux {
             set status completed
         }
         if {$status eq "executing" && !$submitted} {
-            set action [expr {"complete" in [dict get $stage actions] ? "complete" : [dict get $stage default]}]
+            set action [if {"complete" in [dict get $stage actions]} {
+                string cat complete
+            } else {
+                dict get $stage default
+            }]
             set ex [list -jid $room -node [::tacky::hats::node $name] \
                 -sessionid [dict get $stage sessionid] -action $action]
             if {$form ne ""} {
@@ -1956,7 +1960,7 @@ tacky::type tacky_mux {
             set uri [lindex [dict getdef $r hats#uri {}] 0]
             if {$uri eq ""} continue
             set title [lindex [dict getdef $r hats#title {}] 0]
-            set hat [dict create uri $uri title [expr {$title eq "" ? $uri : $title}] \
+            set hat [dict create uri $uri title [if {$title eq ""} {string cat $uri} else {string cat $title}] \
                 position [::tacky::mux::Int [lindex [dict getdef $r mux#hat_position {}] 0]] \
                 permissions [concat {*}[lmap p [dict getdef $r mux#hat_permissions {}] {
                     regexp -all -inline {[a-z0-9-]+} $p }]]]

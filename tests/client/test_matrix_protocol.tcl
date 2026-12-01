@@ -219,6 +219,17 @@ test matrix-protocol-media-content-plain-file-audio-and-video \
     {kind video name clip.mp4 mime video/mp4 size 99999 width 1280 height 720 duration 15000 url mxc://example.org/mp4 thumb_url mxc://example.org/mp4t thumb_mime image/jpeg thumb_size 100 thumb_width 128 thumb_height 72 caption {}} \
     m.image m.image {{}}]
 
+test matrix-protocol-media-numeric-caption-and-name \
+    {a caption or a file name that reads as a number is the text, written and read back: 0x10 is not 16, 007 not 7, NaN no error} -body {
+    set out {}
+    foreach t {0x10 007 1e5 NaN} {
+        set c [::t::media_content image a.png image/png 1 0 0 0 mxc://e.org/a "" $t]
+        set n [::t::media_content file $t application/octet-stream 1 0 0 0 mxc://e.org/b]
+        lappend out [::t::jval $c body] [dict get [::t::media_of $c] caption] [::t::jval $n body]
+    }
+    set out
+} -result {0x10 0x10 0x10 007 007 007 1e5 1e5 1e5 NaN NaN NaN}
+
 test matrix-protocol-media-content-refuses-a-bad-source \
     {SRC neither an mxc nor an EncryptedFile with an mxc url is {MATRIX MEDIA src}, a malformed EncryptedFile {MATRIX FILE_KEY}} -body {
     list [::t::code {::t::media_content file a b 1 0 0 0 https://example.org/a}] \

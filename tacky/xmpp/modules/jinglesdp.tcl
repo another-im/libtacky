@@ -570,7 +570,7 @@ proc jinglesdp::HdrextToSdp {ext initiator} {
         if {$pn eq "" || [regexp {[ \t=]} $pn] || [regexp {[ \t]} $pv]} {
             error "rtp-hdrext parameter is not one word"
         }
-        lappend words [expr {$pv eq "" ? $pn : "$pn=$pv"}]
+        lappend words [if {$pv eq ""} {string cat $pn} else {string cat "$pn=$pv"}]
     }
     return [join $words " "]
 }
@@ -831,7 +831,7 @@ proc jinglesdp::BuildDescription {media sessionAttrs initiator} {
         if {[llength $parts] < 2} continue
         set id [lindex $parts 0]
         set type [lindex $parts 1]
-        set sub [expr {[llength $parts] >= 3 ? [lindex $parts 2] : ""}]
+        set sub [if {[llength $parts] >= 3} {lindex $parts 2}]
         if {$type eq "trr-int" && $sub ne ""} {
             set fb [j rtcp-fb-trr-int -ns $NS_RTP_FEEDBACK -value $sub]
         } else {
@@ -871,7 +871,7 @@ proc jinglesdp::BuildDescription {media sessionAttrs initiator} {
         set kv [split $rest ":"]
         set pn [lindex $kv 0]
         if {$pn eq ""} continue
-        set pv [expr {[llength $kv] >= 2 ? [join [lrange $kv 1 end] ":"] : ""}]
+        set pv [if {[llength $kv] >= 2} {join [lrange $kv 1 end] ":"}]
         if {![dict exists $sourceMap $sid]} {
             lappend sourceOrder $sid
             dict set sourceMap $sid {}

@@ -363,7 +363,7 @@ tacky::type tacky_matrixbackup {
             $self SetState waiting
             return
         }
-        set secret [expr {$typed ne "" ? $typed : [$self Secret]}]
+        set secret [if {$typed ne ""} {string cat $typed} else {$self Secret}]
         if {$secret ne "" && [::tacky::olm backup public $secret] eq $pub} {
             set Theirs ""
             set Error ""
@@ -847,7 +847,7 @@ tacky::type tacky_matrixbackup {
         set up [expr {$v ne "" ? [dict getdef $UpN $v 0] : 0}]
         set s [expr {![$matrix Enabled] ? "off" : ($State eq "ready" && $Busy ne "" ? $Busy : $State)}]
         dict create enabled [expr {![$self B off 0] && [$matrix Enabled]}] state $s \
-            version [expr {$State eq "ready" || $Theirs eq "" ? $v : $Theirs}] \
+            version [if {$State eq "ready" || $Theirs eq ""} {string cat $v} else {string cat $Theirs}] \
             backed_up $up total [$matrix KeyCount megolm_in] \
             key_held [expr {[$self Secret] ne ""}] error $Error
     }

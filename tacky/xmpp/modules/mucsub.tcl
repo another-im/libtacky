@@ -532,8 +532,7 @@ tacky::type tacky_mucsub {
             } elseif {$tag eq "event" && $ns eq $NS_EVENT} {
                 foreach sub [dict get $child children] {
                     if {[dict get $sub tag] ne "items"} continue
-                    set node [expr {[dict exists $sub attrs node]
-                        ? [dict get $sub attrs node] : ""}]
+                    set node [if {[dict exists $sub attrs node]} {dict get $sub attrs node}]
                     if {[string first $NODE_PREFIX $node] == 0} { lappend items $sub }
                 }
             }

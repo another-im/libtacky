@@ -2245,7 +2245,7 @@ tacky::type tacky_matrix {
         set r [dict create jid [Bare $chat] direct [expr {[xsearch $ri -get @direct] eq "1"}] \
             version [xsearch $ri -get @version] \
             encrypted [expr {$alg ne "" || [dict getdef $old encrypted 0]}] \
-            algorithm [expr {$alg ne "" ? $alg : [dict getdef $old algorithm ""]}] \
+            algorithm [if {$alg ne ""} {string cat $alg} else {dict getdef $old algorithm ""}] \
             rotation_period_ms [xsearch $ri -get @rotation_period_ms] \
             rotation_period_msgs [xsearch $ri -get @rotation_period_msgs] \
             power [xsearch $ri -get @power] members $members \
@@ -2336,7 +2336,7 @@ tacky::type tacky_matrix {
         set ts [dict get $row timestamp]
         set replyEvid [dict get $row reply_evid]
         # send_location's place (since 1.3.0): an m.location (LocationJob).
-        set loc [expr {[info exists opts(-location)] ? $opts(-location) : ""}]
+        set loc [if {[info exists opts(-location)]} {string cat $opts(-location)}]
         if {$loc ne ""} { dict set row location $loc }
         $client message messagestore store [list [dict remove $row reply_evid]]
         $client message HandleInsertion $chat [list $ts] 1
@@ -2661,7 +2661,7 @@ tacky::type tacky_matrix {
     }
 
     method OnReactionEventId {chat oid verdict answer} {
-        set evid [expr {$verdict eq "ok" ? [xsearch $answer event-id -get @event] : ""}]
+        set evid [if {$verdict eq "ok"} {xsearch $answer event-id -get @event}]
         if {[string index $evid 0] ne "\$"} {
             jlog inform "matrix: taking a reaction back in $chat: the gateway does not know $oid"
             return
@@ -2768,7 +2768,7 @@ tacky::type tacky_matrix {
             if {$target ne ""} {
                 set evid [$self EventOf $chat $target]
                 dict set row reply_evid $evid
-                dict set row reply_id [expr {$evid ne "" ? $evid : [RowId $target]}]
+                dict set row reply_id [if {$evid ne ""} {string cat $evid} else {RowId $target}]
                 dict set row reply_to [dict get $target from_jid]
             }
         }
@@ -3034,7 +3034,7 @@ tacky::type tacky_matrix {
             dict set rowAtt thumb_url [::tacky::xmpp::matrix::media_url [dict get $got thumb] $tObj]
         }
         set row [$client message messagestore rowAt $chat $ts]
-        set caption [expr {$row ne "" ? [string trim [dict get $row body]] : ""}]
+        set caption [if {$row ne ""} {string trim [dict get $row body]}]
         if {[dict get $job etype] eq "m.sticker"} {
             set content [$self StickerContent $rowAtt $fileObj]
         } else {
@@ -3080,7 +3080,7 @@ tacky::type tacky_matrix {
             set thumb [dict create src [::tacky::xmpp::matrix::encrypted_file [dict get $tp mxc] \
                     [dict get $tp key] [dict get $tp iv] [dict get $tp sha256]] \
                 w [dict getdef $att thumb_width 0] h [dict getdef $att thumb_height 0] \
-                mime [expr {$tMime ne "" ? $tMime : "image/jpeg"}] \
+                mime [if {$tMime ne ""} {string cat $tMime} else {string cat image/jpeg}] \
                 size [expr {$tData ne "" ? [string length [binary decode base64 $tData]] : 0}]]
         }
         if {[dict getdef $row sticker 0]} { return [$self StickerContent $att $src] }
@@ -3199,7 +3199,7 @@ tacky::type tacky_matrix {
     method MediaNode {stanza f chat m} {
         set kids [Kept $stanza]
         lappend kids [MediaShare $m]
-        lappend kids [Node body {} {} [expr {[dict get $m caption] ne "" ? [dict get $m caption] : [dict get $m url]}]]
+        lappend kids [Node body {} {} [if {[dict get $m caption] ne ""} {dict get $m caption} else {dict get $m url}]]
         if {[dict get $f id] ne ""} {
             lappend kids [Node origin-id [dict create id [dict get $f id]] {} "" urn:xmpp:sid:0]
         }
@@ -4003,7 +4003,7 @@ tacky::type tacky_matrix {
     # is parsed again for a decryption in place).
     proc StanzaNs {stanza} {
         set ns [dict getdef $stanza ns ""]
-        expr {$ns eq "" ? "jabber:client" : $ns}
+        if {$ns eq ""} {string cat jabber:client} else {string cat $ns}
     }
 
     proc Node {tag attrs children {body ""} {ns ""}} {
@@ -5291,7 +5291,7 @@ tacky::type tacky_matrix {
         if {!$gw && ![$self IsMegolm $chat]} { return "" }
         set room [$self RoomOf $chat]
         set enc [expr {$room ne "" && [dict getdef [$self Get room/$room] encrypted 0]}]
-        dict create encrypted $enc trust [expr {$enc ? [$self ChatTrust $room] : "none"}] gateway $gw
+        dict create encrypted $enc trust [if {$enc} {$self ChatTrust $room} else {string cat none}] gateway $gw
     }
 
     # The members' devices in one word (MatrixChatTrust).
@@ -5348,7 +5348,7 @@ tacky::type tacky_matrix {
         set enc [expr {$r ne "" && [dict getdef $r encrypted 0]}]
         $client emit matrix <State> -jid $jid -encrypted $enc \
             -attention [expr {$room eq "" ? 0 : [$self Attention $room]}]
-        set chat [expr {$r ne "" && ![dict getdef $r direct 1] ? "$jid?join" : $jid}]
+        set chat [if {$r ne "" && ![dict getdef $r direct 1]} {string cat "$jid?join"} else {string cat $jid}]
         catch {$client chatlist EmitEntry $chat}
     }
 
@@ -5644,7 +5644,7 @@ tacky::type tacky_matrix {
             # (A Matrix user's device ids are whatever its homeserver has;
             # only an XMPP account's are megolm-0 §1.2's.)
             if {[catch {::tacky::xmpp::megolm::check_device $jid $id [xsearch $d -get @id] \
-                            [xsearch $d keys -get body] [expr {$gwUser ? $mxid : ""}]} dev]} {
+                            [xsearch $d keys -get body] [if {$gwUser} {string cat $mxid}]} dev]} {
                 jlog inform "matrix: an item $id of $jid is no device: $dev"
                 continue
             }
@@ -5843,7 +5843,7 @@ tacky::type tacky_matrix {
         set m [$self MxidOfJid $fb]
         if {$m eq "" || [$self JidOf $m] ne $fb} return
         set td [xsearch $stanza to-device -ns $::tacky::xmpp::client::matrix::NSM -get node]
-        set named [expr {$td eq "" ? {} : [xsearch $td device -gather @id]}]
+        set named [if {$td ne ""} {xsearch $td device -gather @id}]
         set n 0
         foreach k [$self Keys megolm_out/*] {
             set o [$self Get $k]
@@ -6250,7 +6250,7 @@ tacky::type tacky_matrix {
         dict set r offer 1
         $self Put room/$room $r
         set sender [dict getdef $f sender ""]
-        set sj [expr {$sender eq "" ? "" : [$self JidOf $sender]}]
+        set sj [if {$sender ne ""} {$self JidOf $sender}]
         jlog inform "matrix: a Megolm event in $b, whose OMEMO is on; the chat stays OMEMO"
         $client emit matrix <MegolmOffer> -jid $b -sender $sj
     }
@@ -6427,7 +6427,7 @@ tacky::type tacky_matrix {
         if {$room eq "" || $evid eq ""} { return "" }
         dict set f id $evid
         dict set f room $room
-        dict set f sender [expr {[$self OwnStanza $stanza] ? [$self OwnMxid] : [$self NativeAuthor $stanza $chat]}]
+        dict set f sender [if {[$self OwnStanza $stanza]} {$self OwnMxid} else {$self NativeAuthor $stanza $chat}]
         dict set f native 1
         dict set f oid $oid
         dict set f redacts ""
@@ -6679,7 +6679,7 @@ tacky::type tacky_matrix {
         set own [$self Get device/[$self OwnMxid]/[$self OwnDevice]]
         dict create jid [Bare $jid] room_id $room \
             encrypted [expr {$r ne "" && [dict getdef $r encrypted 0]}] \
-            algorithm [expr {$r eq "" ? "" : [dict getdef $r algorithm ""]}] \
+            algorithm [if {$r ne ""} {dict getdef $r algorithm ""}] \
             direct [expr {$r eq "" ? ![RoomShaped [Bare $jid]] : [dict getdef $r direct 0]}] \
             members $members own_device [$self OwnDevice] \
             own_verified [expr {$own ne "" && [dict get $own signed_by_ssk]}] \

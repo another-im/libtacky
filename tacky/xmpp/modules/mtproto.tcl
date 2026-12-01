@@ -205,10 +205,10 @@ proc ::tacky::xmpp::client::mtproto::media_name {media mime} {
     } $mime ""]
     switch -- [dict getdef $media _ ""] {
         decryptedMessageMediaPhoto { return photo.jpg }
-        decryptedMessageMediaVideo { return video[expr {$ext eq "" ? ".mp4" : $ext}] }
-        decryptedMessageMediaAudio { return audio[expr {$ext eq "" ? ".ogg" : $ext}] }
+        decryptedMessageMediaVideo { return video[if {$ext eq ""} {string cat .mp4} else {string cat $ext}] }
+        decryptedMessageMediaAudio { return audio[if {$ext eq ""} {string cat .ogg} else {string cat $ext}] }
     }
-    return file[expr {$ext eq "" ? ".bin" : $ext}]
+    return file[if {$ext eq ""} {string cat .bin} else {string cat $ext}]
 }
 
 # An mtproto: url is mtproto:<file id>/<chat tag>/<name>, the tag the first
@@ -1262,7 +1262,7 @@ tacky::type tacky_mtproto {
         if {[llength $media]} {
             lassign [$self InboundMedia $jid $rid $media $fileRef] atts sticker extra duration
             if {$extra ne ""} {
-                set body [expr {$body eq "" ? $extra : "$body\n$extra"}]
+                set body [if {$body eq ""} {string cat $extra} else {string cat "$body\n$extra"}]
             }
             if {$duration > 0 && $ttl > 0} { set ttl [expr {max($duration + 1, $ttl)}] }
         }
@@ -1716,7 +1716,7 @@ tacky::type tacky_mtproto {
         set ttl [$self TtlFor $jid [dict getdef $p duration 0]]
         $self Track $jid $rid [dict create ts $ts dir out date $date ttl $ttl expires 0 \
             file [dict getdef $p file ""]]
-        set f [expr {$sent eq "" ? "" : [xsearch $sent file -get node]}]
+        set f [if {$sent ne ""} {xsearch $sent file -get node}]
         if {$f ne "" && [dict getdef $p file ""] ne ""} {
             $self SentFile $jid $rid $ts $p $f
         }
@@ -2418,7 +2418,7 @@ tacky::type tacky_mtproto {
     method OnRequested {bare engine cmd onerror verdict answer} {
         if {$verdict ne "ok"} {
             lassign $answer cond app
-            set why [expr {$app ne "" ? [dict get $app tag] : $cond}]
+            set why [if {$app ne ""} {dict get $app tag} else {string cat $cond}]
             $self StartFail $onerror [list MTPROTO GATEWAY $why] "request: [ErrorText $answer]"
             return
         }

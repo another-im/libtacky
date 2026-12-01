@@ -424,7 +424,7 @@ tacky::type tacky_meetings {
     method Lookup {chat ref} {
         if {$ref eq ""} { return "" }
         if {[dict exists $Invites $ref]} {
-            return [expr {[dict get $Invites $ref chat] eq $chat ? $ref : ""}]
+            return [if {[dict get $Invites $ref chat] eq $chat} {string cat $ref}]
         }
         dict for {id v} $Invites {
             if {[dict get $v chat] eq $chat && $ref in [dict getdef $v refs {}]} { return $id }
@@ -652,8 +652,11 @@ tacky::type tacky_meetings {
                 set clear 1
             }
         }
-        set ref [expr {[info exists known] && [dict getdef $known wire ""] ne ""
-            ? [dict get $known wire] : $id}]
+        set ref [if {[info exists known] && [dict getdef $known wire ""] ne ""} {
+            dict get $known wire
+        } else {
+            string cat $id
+        }]
         set wire [expr {$kind eq "leave" ? "left" : $kind}]
         $self Send $kind $chat [NewId] [list [meetings::answer_node $wire $ref $meeting]] $clear
         return ""
@@ -699,7 +702,7 @@ tacky::type tacky_meetings {
             set clear [expr {![dict exists $msgNode decrypted]
                 && ![dict exists $msgNode matrix_decrypted]}]
             $self Remember $id $chat [expr {$isOwn ? "out" : "in"}] [dict get $inv meeting] \
-                [expr {$isOwn ? "" : [$self Sender $chat $msgNode]}] $clear $aliases
+                [if {!$isOwn} {$self Sender $chat $msgNode}] $clear $aliases
             if {!$isOwn && $live} {
                 $client emit meetings <Invited> -jid $chat -id $id -meeting [dict get $inv meeting]
             }

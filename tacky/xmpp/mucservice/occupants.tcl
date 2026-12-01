@@ -118,7 +118,7 @@ proc ::tacky::xmpp::mucservice::OccPresence {H k mid to args} {
     if {$e eq ""} { set e [RGet $k [list occ $mid]] }
     set room [RoomOf $k]
     set type [dict get $o -type]
-    set role [expr {$type eq "unavailable" ? "none" : [Getd $e role participant]}]
+    set role [if {$type eq "unavailable"} {string cat none} else {Getd $e role participant}]
     set aff [Getd $e affiliation none]
     set attrs [list -from $room/[Getd $e nick] -to $to]
     if {$type ne ""} { lappend attrs -type $type }
@@ -551,7 +551,7 @@ proc ::tacky::xmpp::mucservice::NickChange {H k from node new} {
     if {![NickOk $room $got]} { Fail not-acceptable -text "That nick is not allowed here." }
     set holder [RGet $k [list nicks [Fold $got]]]
     if {$holder ne "" && $holder ne $mid} { Fail conflict -text "That nick is taken in this room." }
-    Renamed $H $k $mid $got [expr {$got ne $new ? $from : ""}] [Attr $node id]
+    Renamed $H $k $mid $got [if {$got ne $new} {string cat $from}] [Attr $node id]
 }
 
 # Occupant MID is NEW now: unavailable 303 under the old nick, then the
@@ -580,7 +580,7 @@ proc ::tacky::xmpp::mucservice::Renamed {H k mid new {asker ""} {id ""}} {
     foreach to [Sessions $k] {
         set own [expr {[MidOf $k $to] eq $mid}]
         set c [expr {$own ? ($to eq $asker ? {110 210} : {110}) : {}}]
-        Send $H [OccPresence $H $k $mid $to -codes $c -id [expr {$own ? $id : ""}]]
+        Send $H [OccPresence $H $k $mid $to -codes $c -id [if {$own} {string cat $id}]]
     }
 }
 

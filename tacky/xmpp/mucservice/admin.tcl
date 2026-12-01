@@ -487,8 +487,8 @@ proc ::tacky::xmpp::mucservice::VCardSetting {H req room viewer} {
         set me [Standing $H $k $from]
         if {[dict get $me affiliation] ne "owner"} { Fail forbidden -text "Only an owner sets the room's avatar." }
         set p [lindex [xsearch $req vCard -ns $NS_VCARD PHOTO] 0]
-        set type [expr {$p eq "" ? "" : [xsearch $p TYPE -get body]}]
-        set data [expr {$p eq "" ? "" : [string map {" " "" "\n" "" "\r" "" "\t" ""} [xsearch $p BINVAL -get body]]}]
+        set type [if {$p ne ""} {xsearch $p TYPE -get body}]
+        set data [if {$p ne ""} {string map {" " "" "\n" "" "\r" "" "\t" ""} [xsearch $p BINVAL -get body]}]
         if {$data ne "" && [catch {binary decode base64 -strict $data}]} {
             Fail bad-request -text "BINVAL is not base64."
         }

@@ -705,7 +705,7 @@ tacky::type tacky_muc {
             return ""
         }
         set x [lindex [xsearch $node x -ns http://jabber.org/protocol/muc] 0]
-        set password [expr {$x eq "" ? "" : [xsearch $x password -get body]}]
+        set password [if {$x eq ""} {} else {xsearch $x password -get body}]
         return [list join $room $nick $password]
     }
 
@@ -1513,7 +1513,7 @@ tacky::type tacky_muc {
         foreach f $RememberedFeatures {
             if {$f in $features} { lappend kept $f }
         }
-        set value [expr {[llength $kept] ? $kept : "-"}]
+        set value [if {[llength $kept]} {string cat $kept} else {string cat -}]
         if {[$self KeptFeatures $roomJid] eq $value} return
         if {![catch {[$client store] commit [list [::tacky::core::storage::op_module_put_text \
                 [$client account_id] muc_features $roomJid $value]]}]} {
@@ -1929,7 +1929,7 @@ tacky::type tacky_muc {
             set fields [dict get $row fields]
             set nick [dict getdef $fields nick ""]
             set j_ [dict get $row jid]
-            set j_ [expr {$j_ ne "" && [jid valid $j_] ? [jid norm [jid bare $j_]] : ""}]
+            set j_ [if {$j_ ne "" && [jid valid $j_]} {jid norm [jid bare $j_]}]
             if {$nick eq "" && $j_ eq ""} continue
             lappend out [dict create nick $nick jid $j_ \
                 affiliation [dict getdef $fields affiliation ""]]
@@ -2256,7 +2256,7 @@ tacky::type tacky_muc {
     # the join went again.
     method RetryUnderReservedNick {roomJid condition} {
         if {$condition ni {conflict not-acceptable}} { return 0 }
-        set reserved [expr {[info exists ReservedNick($roomJid)] ? $ReservedNick($roomJid) : ""}]
+        set reserved [if {[info exists ReservedNick($roomJid)]} {string cat $ReservedNick($roomJid)}]
         if {$reserved eq "" || [dict getdef $Rooms($roomJid) reservedTried 0]
                 || [dict get $Rooms($roomJid) nick] eq $reserved} { return 0 }
         jlog inform "$roomJid: the join's nick was refused ($condition);\
@@ -2764,7 +2764,7 @@ tacky::type tacky_muc {
         set occs [dict get $Rooms($roomJid) occupants]
         if {![dict exists $occs $nick]} { return "" }
         set real [dict get $occs $nick jid]
-        return [expr {$real ne "" && [jid valid $real] ? $real : ""}]
+        return [if {$real ne "" && [jid valid $real]} {string cat $real}]
     }
 
     # Who a XEP-0513 mention of $nick names: {occupantId realBareJid},
@@ -2842,7 +2842,7 @@ tacky::type tacky_muc {
     # while we are in it, or reporting it gone (its state already dropped):
     # a room we are subscribed to is never a hidden room's leftover.
     method emit {module event args} {
-        set room [expr {[dict exists $args -jid] ? [dict get $args -jid] : ""}]
+        set room [if {[dict exists $args -jid]} {dict get $args -jid}]
         if {$room ne "" && [info exists Hidden($room)]
                 && ([info exists Rooms($room)] || ![$self Subscribed $room])} {
             $client bus publish mucHidden:$event {*}$args
@@ -3267,7 +3267,7 @@ tacky::type tacky_muc {
             if {$now - [lindex $v 2] > 600000} { unset SentInvites($k) }
         }
         set id inv[incr InviteSeq]-[tacky::clock microseconds]
-        set room [expr {[jid valid $opts(-jid)] ? [jid norm [jid bare $opts(-jid)]] : $opts(-jid)}]
+        set room [if {[jid valid $opts(-jid)]} {jid norm [jid bare $opts(-jid)]} else {string cat $opts(-jid)}]
         set SentInvites($id) [list $room $opts(-to) $now]
         $client write [j message -to $opts(-jid) -id $id {
             j x -ns http://jabber.org/protocol/muc#user {
@@ -4299,9 +4299,12 @@ tacky::type tacky_muc {
         set people [lmap p $people {
             set nick [dict get $p nick]
             set real [dict get $p jid]
-            set occId [expr {$trusts ? [dict getdef $p occupant_id ""] : ""}]
-            dict set p key [expr {$real ne "" ? $real
-                : $occId ne "" ? "occ:$occId" : "nick:$nick"}]
+            set occId [if {$trusts} {dict getdef $p occupant_id ""}]
+            dict set p key [if {$real ne ""} {string cat $real} elseif {$occId ne ""} {
+                string cat "occ:$occId"
+            } else {
+                string cat "nick:$nick"
+            }]
             if {[dict exists $also $nick]} { dict set p also [dict get $also $nick] }
             set p
         }]
@@ -4331,7 +4334,7 @@ tacky::type tacky_muc {
         }
         foreach e $candidates {
             set real [dict get $e jid]
-            set occId [expr {$trusts ? [dict get $e occupant_id] : ""}]
+            set occId [if {$trusts} {dict get $e occupant_id}]
             set nick [dict get $e nick]
             if {$real eq $roomJid} continue
             # Ourselves, someone here, someone listed already.
@@ -4368,8 +4371,11 @@ tacky::type tacky_muc {
     # One occupant of $roomJid as `people` lists them, under $key.
     method PresentPerson {roomJid nick occ key} {
         set real [$self OccupantRealJid $occ]
-        set myNick [expr {[info exists Rooms($roomJid)]
-            ? [dict get $Rooms($roomJid) nick] : [$self SubscribedNick $roomJid]}]
+        set myNick [if {[info exists Rooms($roomJid)]} {
+            dict get $Rooms($roomJid) nick
+        } else {
+            $self SubscribedNick $roomJid
+        }]
         set p [$self WithCaps $roomJid $occ]
         dict set p key $key
         dict set p jid $real
@@ -4386,15 +4392,18 @@ tacky::type tacky_muc {
     # affiliation is the member list's where it has them, none else.
     method AbsentPerson {roomJid real nick} {
         set members [dict get [$self MemberList $roomJid] members]
-        set affil [expr {$real ne "" && [dict exists $members $real]
-            ? [dict get $members $real] : "none"}]
+        set affil [if {$real ne "" && [dict exists $members $real]} {
+            dict get $members $real
+        } else {
+            string cat none
+        }]
         set e [dict create jid $real affiliation $affil]
         set roster [$self AbsentOf $roomJid]
         set k [$self AbsentKey $roster $real "" $nick]
         if {$k ne ""} { set e [dict merge [dict get $roster $k] $e] }
         set p [dict create nick $nick jid $real role none affiliation $affil \
             show "" status "" occupant_id "" caps [$self AbsentCaps $roomJid $e] \
-            key [expr {$real ne "" ? $real : "nick:$nick"}] \
+            key [if {$real ne ""} {string cat $real} else {string cat "nick:$nick"}] \
             occupant "" present 0 self 0 group absent]
         if {[dict getdef $e left 0] > 0} { dict set p left [dict get $e left] }
         dict set p name [$self AbsentName $real $nick]
@@ -4414,9 +4423,8 @@ tacky::type tacky_muc {
         set roomJid [jid norm [dict get $args -jid]]
         set occupant [dict get $args -occupant]
         set slash [string first / $occupant]
-        set nick [expr {$slash < 0 ? "" : [string range $occupant $slash+1 end]}]
-        set occId [expr {[dict exists $args -occupant_id]
-            ? [dict get $args -occupant_id] : ""}]
+        set nick [if {$slash >= 0} {string range $occupant $slash+1 end}]
+        set occId [if {[dict exists $args -occupant_id]} {dict get $args -occupant_id}]
         set occs [expr {[info exists Hidden($roomJid)] ? {} : [$self OccupantsOf $roomJid]}]
         # An id only the sender vouched for matches nobody here (Shown).
         set liveId [if {[$self TrustsOccupantId $roomJid]} {string cat $occId} else {string cat ""}]
@@ -4440,13 +4448,13 @@ tacky::type tacky_muc {
     method PersonOf {roomJid nick occ} {
         set real [$self OccupantRealJid $occ]
         return [$self PresentPerson $roomJid $nick $occ \
-            [expr {$real ne "" ? $real : "nick:$nick"}]]
+            [if {$real ne ""} {string cat $real} else {string cat "nick:$nick"}]]
     }
 
     # An occupant's real bare JID, "" where the room shows none.
     method OccupantRealJid {occ} {
         set real [dict get $occ jid]
-        return [expr {$real ne "" && [jid valid $real] ? [jid norm [jid bare $real]] : ""}]
+        return [if {$real ne "" && [jid valid $real]} {jid norm [jid bare $real]}]
     }
 
     # The room vouched for an occupant's id and showed their real JID:
@@ -4627,7 +4635,13 @@ tacky::type tacky_muc {
     proc AbsentEntryKey {e} {
         set real [dict get $e jid]
         set occId [dict get $e occupant_id]
-        expr {$real ne "" ? $real : $occId ne "" ? "occ:$occId" : "nick:[dict get $e nick]"}
+        if {$real ne ""} {
+            string cat $real
+        } elseif {$occId ne ""} {
+            string cat "occ:$occId"
+        } else {
+            string cat "nick:[dict get $e nick]"
+        }
     }
 
     # The key of the roster entry for $real, else $occId, else (an entry
@@ -4772,8 +4786,9 @@ tacky::type tacky_muc {
         if {[info exists Rooms($roomJid)]} {
             return [list $me [dict get $Rooms($roomJid) nick] [dict get $Rooms($roomJid) myOccupantId]]
         }
-        set occ [expr {[info exists SubRooms($roomJid)]
-            ? [dict get $SubRooms($roomJid) myOccupantId] : ""}]
+        set occ [if {[info exists SubRooms($roomJid)]} {
+            dict get $SubRooms($roomJid) myOccupantId
+        }]
         list $me [$self SubscribedNick $roomJid] $occ
     }
 
@@ -4844,7 +4859,7 @@ tacky::type tacky_muc {
             set nick [dict get $a nick]
             set real [dict get $a jid]
             set name [dict getdef $a name $nick]
-            list [expr {$name ne "" ? $name : $real}] $real $nick $a
+            list [if {$name ne ""} {string cat $name} else {string cat $real}] $real $nick $a
         }]
         set rows [lsort -index 2 $rows]
         set rows [lsort -index 1 $rows]
@@ -4930,8 +4945,11 @@ tacky::type tacky_muc {
         set AbsentAsked($roomJid) 1
         set features [dict get $info features]
         set role [$self MyOccupantField $roomJid role]
-        set affil [expr {$joined ? [$self MyOccupantField $roomJid affiliation]
-            : [dict getdef $SubRooms($roomJid) affiliation none]}]
+        set affil [if {$joined} {
+            $self MyOccupantField $roomJid affiliation
+        } else {
+            dict getdef $SubRooms($roomJid) affiliation none
+        }]
         set serial $StreamSerial
         if {[$self SeesRealJids $roomJid] eq "0" && [$self AbsentHideJids $roomJid]} {
             $self PeopleChanged $roomJid
@@ -5562,7 +5580,7 @@ tacky::type tacky_muc {
             # The stray stay renamed (303) goes on under its new nick;
             # out of it otherwise.
             if {$nick eq [dict get $Rooms($roomJid) stray]} {
-                set renamed [expr {303 in $codes ? [xsearch $mucX item -get @nick] : ""}]
+                set renamed [if {303 in $codes} {xsearch $mucX item -get @nick}]
                 dict set Rooms($roomJid) stray $renamed
             }
             jlog debug "$roomJid: we left $nick (an earlier join's); the join as\
@@ -5995,7 +6013,7 @@ tacky::type tacky_muc {
     # drops. Our own copies (a carbon of an invitation we sent) pass.
     method Stranger {from stanza} {
         if {![$self StrangerFrom $from $stanza]} { return 0 }
-        set bare [expr {[jid valid $from] ? [jid norm [jid bare $from]] : $from}]
+        set bare [if {[jid valid $from]} {jid norm [jid bare $from]} else {string cat $from}]
         jlog debug "muc: $bare dropped by the stranger rule"
         $client emit message <Blocked> -from $bare -reason stranger
         return 1
@@ -6302,7 +6320,7 @@ tacky::type tacky_muc {
         }
         if {$real ne "" && [$self IsOwn $real]} return
         if {$real eq "" && $nick eq ""} return
-        set who [expr {$real ne "" ? $real : "nick:$nick"}]
+        set who [if {$real ne ""} {string cat $real} else {string cat "nick:$nick"}]
         set now [tacky::clock microseconds]
         set ts $now
         if {$opts(-stanza) ne ""} {
@@ -6563,7 +6581,7 @@ tacky::type tacky_muc {
         set password [xsearch $xNode -get @password]
         set continueFlag [xsearch $xNode -get @continue]
         set thread [xsearch $xNode -get @thread]
-        set continueThread [expr {$continueFlag in {true 1} ? $thread : ""}]
+        set continueThread [if {$continueFlag in {true 1}} {string cat $thread}]
 
         $self emit muc <Invite> \
             -jid $roomJid -from $inviterJid -reason $reason \
@@ -6928,8 +6946,8 @@ tacky::type tacky_muc {
         set nick [jid resource [xsearch $stanza -get @from]]
         set codes [$self ParseStatusCodes $mucX]
         set item [lindex [xsearch $mucX item] 0]
-        set itemJid [expr {$item eq "" ? "" : [xsearch $item -get @jid]}]
-        set affil [expr {$item eq "" ? "" : [xsearch $item -get @affiliation]}]
+        set itemJid [if {$item ne ""} {xsearch $item -get @jid}]
+        set affil [if {$item ne ""} {xsearch $item -get @affiliation}]
         set actor [xsearch $mucX item actor -get @nick]
         set reason [xsearch $mucX item reason -get body]
 
@@ -7303,7 +7321,7 @@ tacky::type tacky_muc {
         # A private message of ours the room refused is failed whether we
         # are in the room or not (message PmBounced, by our id): it is no
         # replayed groupchat the room took a first copy of.
-        set nick [expr {$fromOccupant ? [jid resource [xsearch $stanza -get @from]] : ""}]
+        set nick [if {$fromOccupant} {jid resource [xsearch $stanza -get @from]}]
         if {[$client has message]
                 && ![catch {$client message PmBounced $roomJid $nick $stanza} took] && $took} return
         if {![dict get $Rooms($roomJid) joined]} {
@@ -7465,8 +7483,9 @@ tacky::type tacky_muc {
 
     method LearnSpace {roomJid stanza} {
         set p [::tacky::spaces::parent $stanza]
-        set space [expr {$p eq "" ? "" : [::tacky::spaces::wire_jid \
-            [jid norm [dict get $p service]] [dict get $p node]]}]
+        set space [if {$p ne ""} {
+            ::tacky::spaces::wire_jid [jid norm [dict get $p service]] [dict get $p node]
+        }]
         if {$space eq [$self SpaceOf $roomJid]} return
         set SpaceOfRoom($roomJid) $space
         catch {
@@ -7653,7 +7672,7 @@ tacky::type tacky_muc {
         }
         set until [dict get $kept until]
         dict create asked 1 until $until \
-            list [expr {$until eq "" ? {} : [dict get $kept list]}] confirmed 0
+            list [if {$until ne ""} {dict get $kept list}] confirmed 0
     }
 
     # The room's disco#info said whether it versions its affiliations.
@@ -7995,8 +8014,11 @@ tacky::type tacky_muc {
         }
         if {$status eq "executing" && !$submitted} {
             # The room's form for this command: filled and sent back.
-            set action [expr {"complete" in [dict get $stage actions] ? "complete"
-                : [dict get $stage default]}]
+            set action [if {"complete" in [dict get $stage actions]} {
+                string cat complete
+            } else {
+                dict get $stage default
+            }]
             set ex [list -jid $room -node [::tacky::hats::node $name] \
                 -sessionid [dict get $stage sessionid] -action $action]
             if {[dict get $stage form] ne ""} {

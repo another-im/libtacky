@@ -86,7 +86,7 @@ proc ::tacky::xmpp::mucservice::MamQuerying {H req room} {
             regsub "^\\{$NS_MAM\\}(before-id|after-id|ids)\$" $var {\1} var
             dict set f $var [xsearch $fld value -gather body]
         }
-        set one {{f var} { expr {[dict exists $f $var] ? [lindex [dict get $f $var] 0] : ""} }}
+        set one {{f var} { if {[dict exists $f $var]} {lindex [dict get $f $var] 0} }}
         if {[apply $one $f FORM_TYPE] ni [list "" $NS_MAM]} { Fail bad-request -text "FORM_TYPE is not $NS_MAM" }
         if {[catch {
             set start [Seconds [apply $one $f start] up]
@@ -145,8 +145,8 @@ proc ::tacky::xmpp::mucservice::MamAnswer {H k req to qid msgs page flip bounded
     variable NS_FORWARD
     variable NS_DELAY
     set room [RoomOf $k]
-    set first [expr {[llength $msgs] ? [Getd [lindex $msgs 0] id] : ""}]
-    set last [expr {[llength $msgs] ? [Getd [lindex $msgs end] id] : ""}]
+    set first [if {[llength $msgs]} {Getd [lindex $msgs 0] id}]
+    set last [if {[llength $msgs]} {Getd [lindex $msgs end] id}]
     set order [expr {$flip ? [lreverse $msgs] : $msgs}]
     foreach m $order {
         set inner [Archived $H $k $m $to]

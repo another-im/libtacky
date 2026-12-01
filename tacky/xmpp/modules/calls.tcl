@@ -1260,7 +1260,7 @@ tacky::type tacky_calls {
         set pc [dict get $Calls $sid pc]
         set track $VIDEO_MID-[incr VideoSeq]
         dict set Calls $sid video_muted 0
-        dict set Calls $sid vsource [expr {$source eq "" ? "camera" : $source}]
+        dict set Calls $sid vsource [if {$source eq ""} {string cat camera} else {string cat $source}]
         ::tacky::media addTrack $pc $track -kind video -direction sendrecv
         if {![dict exists $Calls $sid]} { return 1 }
         $self AttachVideoSender $sid $track
@@ -3581,7 +3581,7 @@ tacky::type tacky_calls {
                 proceeds {} end "" filed 0 msg "" answered_by ""]
         }
         if {[dict get $e filed]} return
-        set peer [expr {$own ? $to : $from}]
+        set peer [if {$own} {string cat $to} else {string cat $from}]
         if {$peer ne "" && ![jid matches-bare $peer $myJid]} {
             # One call, one peer: a message naming another is not this
             # call's (a sid reused, or forged).
@@ -4040,7 +4040,7 @@ tacky::type tacky_calls {
             return
         }
         if {[$self Blocked] ne "" || [dict size $Calls] > 0} {
-            jlog inform "call invite $sid from $chat not rung: [expr {[dict size $Calls] ? "a call is up" : [$self Blocked]}]"
+            jlog inform "call invite $sid from $chat not rung: [if {[dict size $Calls]} {string cat "a call is up"} else {$self Blocked}]"
             return
         }
         set video [expr {[dict getdef $inv video 0] ? 1 : 0}]
@@ -6131,7 +6131,7 @@ proc calls_gateway_type {identities} {
     foreach id $identities {
         if {[dict getdef $id category ""] ne "gateway"} continue
         set type [dict getdef $id type ""]
-        return [expr {$type eq "" ? "gateway" : $type}]
+        return [if {$type eq ""} {string cat gateway} else {string cat $type}]
     }
     return ""
 }
@@ -6624,7 +6624,7 @@ proc calls_codecless {jingle filtered} {
             set after [llength [lsearch -all -index 1 \
                 [lmap e [dict get $fd children] { list x [dict get $e tag] }] payload-type]]
             if {$before > 0 && $after == 0} {
-                set media [expr {[dict exists $d attrs media] ? [dict get $d attrs media] : "rtp"}]
+                set media [if {[dict exists $d attrs media]} {dict get $d attrs media} else {string cat rtp}]
                 return $media
             }
         }

@@ -736,6 +736,18 @@ test mtproto-retract-deletes-at-the-peer-and-retracts-here \
             [lmap r [d message revisions -chat $rjid -id [row_id_of d $rjid $rts]] { dict get $r body }]
     } -result {{{} keep} {{} keep} {1 0} 1 0 1 {regret {}}}
 
+test mtproto-an-inbound-contact-or-link-that-reads-as-a-number-is-its-text \
+    {a contact card with no name (its phone number alone) and a web page link that read as numbers are stored as written: +15551234 keeps its plus, 0x10 is not 16} \
+    {*}$::mtg::common -body {
+        set cjid [::mtg::ready]
+        set rjid [::mtg::peerChat $cjid]
+        d mtproto StoreInbound $rjid {random_id 4241 message "" media {_ decryptedMessageMediaContact
+            first_name "" last_name "" phone_number +15551234}} [clock seconds] ""
+        d mtproto StoreInbound $rjid {random_id 4242 message "" media {_ decryptedMessageMediaWebPage
+            url 0x10}} [clock seconds] ""
+        lrange [::mtg::bodies d $rjid] end-1 end
+    } -result {{ +15551234} 0x10}
+
 test mtproto-what-a-secret-chat-cannot-carry-is-refused \
     {edit, a reaction, a forward, an album and a location are refused {MTPROTO REFUSED <what>}, nothing sent} \
     {*}$::mtg::common -body {
