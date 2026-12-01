@@ -299,6 +299,19 @@ test notify-carries-body {the alert carries the message text} \
         lindex [lindex $::alerts 0] 4
     } -result {are you around later?}
 
+# A body that reads as a number is still the text: expr's ?: answered
+# 0x10 as 16 and an EVM address as its decimal value, and threw on NaN.
+set notify_numeric_bodies {0x10 1e5 0b101 0o7 007 NaN Inf 1.50 { 42 } 0xb0fe05a77cd019554564bb6fff3b3c90d7370ea3}
+
+test notify-numeric-body-verbatim {a body that reads as a number alerts as its text} \
+    {*}$notify_common -body {
+        set i 0
+        foreach body $::notify_numeric_bodies {
+            notify_incoming $body m[incr i]
+        }
+        lmap a $::alerts {lindex $a 4}
+    } -result $notify_numeric_bodies
+
 test notify-room-mentions-off-silent {mentions=0 silences even a nick match} \
     {*}$notify_common -body {
         notify_join room@conf.example.com me
@@ -355,6 +368,20 @@ test notify-catchup-carries-body {a backlog alert carries its message text} \
         notify_catchup_done alice@example.com
         lmap a $::alerts {lindex $a 4}
     } -result {{backlog 0} {backlog 1} {backlog 2}}
+
+test notify-catchup-numeric-body-verbatim {a backlog body that reads as a number alerts as its text} \
+    {*}$notify_common -body {
+        set base [clock microseconds]
+        set msgs {}
+        foreach body $::notify_numeric_bodies {
+            lappend msgs [dict create timestamp [incr base] \
+                chat_jid alice@example.com from_jid alice@example.com/phone \
+                body $body server_id "" own_id "" raw_xml "" server_status ""]
+        }
+        $::_client message messagestore store $msgs
+        notify_catchup_done alice@example.com
+        lmap a $::alerts {lindex $a 4}
+    } -result $notify_numeric_bodies
 
 # The stored body of an attachment send is the URL itself, which is not
 # something to put in front of the user.

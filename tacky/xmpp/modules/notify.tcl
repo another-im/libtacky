@@ -353,9 +353,13 @@ tacky::type tacky_notify {
         set mention [$self Store mentionAt $opts(-jid) $ts]
         if {![$self ShouldNotify $opts(-jid) $mention]} return
         # A secret chat's text never reaches a notification (otr.tcl,
-        # mtproto.tcl).
-        set body [expr {[dict getdef $opts(-message) encryption ""] in {otr mtproto}
-            ? $::tacky::xmpp::client::otr::PREVIEW : [ContentPreview $opts(-message)]}]
+        # mtproto.tcl). Not expr's ?:, which answers a body that reads as a
+        # number as that number: 0x10 as 16, 007 as 7, NaN as an error.
+        set body [if {[dict getdef $opts(-message) encryption ""] in {otr mtproto}} {
+            string cat $::tacky::xmpp::client::otr::PREVIEW
+        } else {
+            ContentPreview $opts(-message)
+        }]
         # A silent message (docs/protocol/silent-0.md) alerts quietly: the
         # host posts it with no sound, vibration or banner.
         set silent [expr {[string is true -strict [dict getdef $opts(-message) silent 0]]
