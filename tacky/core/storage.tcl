@@ -2307,8 +2307,8 @@ tacky::type tacky_store {
         $self db
         $self settle
         if {[file exists $path]} { ::tacky::core::storage::fail OPEN "$path already exists" }
-        set rawkey [expr {[dict exists $args -rawkey] ? [dict get $args -rawkey] : ""}]
-        set passphrase [expr {[dict exists $args -passphrase] ? [dict get $args -passphrase] : ""}]
+        set rawkey [dict getdef $args -rawkey ""]
+        set passphrase [dict getdef $args -passphrase ""]
         set keyed [expr {$rawkey ne "" || $passphrase ne ""}]
         # Born private, like the store itself; ATTACH would create it 0644.
         ::tacky::core::storage::CreatePrivate $path

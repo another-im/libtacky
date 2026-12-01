@@ -196,6 +196,44 @@ test storage-backup-round-trip \
         relaunch=locked wrong-pin=1 {incorrect pin} \
         after-pin=unlocked {bar@example.com foo@example.com}]
 
+# A passphrase that reads as a number is still its text: until 1.3.0
+# export took -passphrase through expr's ?: and sealed the backup under the
+# number (0123 as 123), which import, taking the text, then refused. Such a
+# backup still opens to the text typed.
+test storage-backup-passphrase-that-reads-as-a-number \
+    {a backup sealed with a passphrase that reads as a number imports with that passphrase, and one an older version sealed under its number form opens to the text too, the restored store keyed to the text} \
+    -setup {
+        backuptest_stub_tacky
+        lassign [backuptest_newdirs] cfg data cache
+        lassign [backuptest_newdirs] cfg2 data2 cache2
+        lassign [backuptest_newdirs] cfg3 data3 cache3
+        tacky_type create ::t -media-backend remote -transient 0 -config-dir $cfg -data-dir $data -cache-dir $cache
+        backuptest_populate ::t $data
+        set bak [file join $cfg me.aimbak]
+        set old [file join $cfg old.aimbak]
+    } -cleanup {
+        catch {t destroy}
+        catch {t2 destroy}
+        catch {t3 destroy}
+        backuptest_unstub_tacky
+        file delete -force $cfg $cfg2 $cfg3
+    } -body {
+        set results {}
+        t storage export -path $bak -passphrase 0123
+        t storage export -path $old -passphrase 123
+        tacky_type create ::t2 -media-backend remote -transient 0 -config-dir $cfg2 -data-dir $data2 -cache-dir $cache2
+        lappend results new=[catch {t2 storage import -path $bak -passphrase 0123} err] [t2 storage status]
+        tacky_type create ::t3 -media-backend remote -transient 0 -config-dir $cfg3 -data-dir $data3 -cache-dir $cache3
+        lappend results old=[catch {t3 storage import -path $old -passphrase 0123} err] [t3 storage status]
+        t3 destroy
+        tacky_type create ::t3 -media-backend remote -transient 0 -config-dir $cfg3 -data-dir $data3 -cache-dir $cache3
+        lappend results number=[catch {t3 storage unlock -passphrase 123}]
+        t3 storage unlock -passphrase 0123
+        lappend results text=[t3 storage status] [backuptest_rows ::t3 $data3]
+        set results
+    } -result [list new=0 unlocked old=0 unlocked number=1 \
+        text=unlocked {x=hello ratchet= own= session/legacy/x@y/1= device/x@y/1=trust}]
+
 # -- the plain document: XEP-0227 for anyone, no passphrase ------------------
 
 test storage-backup-plain-document \

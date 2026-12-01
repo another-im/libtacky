@@ -397,7 +397,7 @@ proc ::tacky_backup::OpenTag {tag ns attrs} {
 # A MUC conversation's chat key is room?join; a MUC private chat's is room/nick.
 proc ::tacky_backup::IsRoomChat {chat} { string match "*?join" $chat }
 proc ::tacky_backup::RoomOf {chat} {
-    expr {[IsRoomChat $chat] ? [string range $chat 0 end-5] : $chat}
+    if {[IsRoomChat $chat]} {string range $chat 0 end-5} else {string cat $chat}
 }
 
 proc ::tacky_backup::IsOwn {row me} {
@@ -473,7 +473,7 @@ proc ::tacky_backup::MessageElement {row me} {
         dict lappend el children [Node origin-id $NS_SID [dict create id [dict get $row origin_id]]]
     }
     if {[dict get $row server_id] ne "" && [Child $el $NS_SID stanza-id] eq ""} {
-        set by [expr {$room ? [RoomOf $chat] : $me}]
+        set by [if {$room} {RoomOf $chat} else {string cat $me}]
         dict lappend el children [Node stanza-id $NS_SID \
             [dict create id [dict get $row server_id] by $by]]
     }
@@ -564,7 +564,7 @@ proc ::tacky_backup::RowExtension {row} {
 }
 
 proc ::tacky_backup::DictGet {d k {default ""}} {
-    expr {[dict exists $d $k] ? [dict get $d $k] : $default}
+    dict getdef $d $k $default
 }
 
 # A bookmark as the client stores it (jid name autojoin nick password
@@ -598,8 +598,8 @@ proc ::tacky_backup::ElementToBookmark {jid el} {
     set ext [Child $el $NS_BOOKMARKS extensions]
     Utf8 [dict create jid $jid name [Attr $el name] \
         autojoin [expr {[Attr $el autojoin] in {true 1} ? 1 : 0}] \
-        nick [expr {$nick eq "" ? "" : [Text $nick]}] \
-        password [expr {$password eq "" ? "" : [Text $password]}] \
+        nick [if {$nick ne ""} {Text $nick}] \
+        password [if {$password ne ""} {Text $password}] \
         extensions $ext]
 }
 
@@ -901,12 +901,12 @@ proc ::tacky_backup::SecretChats {db acc} {
 proc ::tacky_backup::WithoutSecret {module key value secret} {
     if {$module ne "setting" || ![llength $secret]} { return $value }
     if {[regexp {^draft(?:_cleared)?:(.*)$} $key -> jid]} {
-        return [expr {$jid in $secret ? "-" : $value}]
+        return [if {$jid in $secret} {string cat -} else {string cat $value}]
     }
     if {[catch {FromUtf8 $value} text]} { return $value }
     switch -- $key {
         chatlist_pinned - chatlist_closed {
-            if {[catch {lmap jid $text { expr {$jid in $secret ? [continue] : $jid} }} kept]} { return $value }
+            if {[catch {lmap jid $text { if {$jid in $secret} continue; string cat $jid }} kept]} { return $value }
             return [Utf8 $kept]
         }
         chatsync_mutes - chatsync_pins {
@@ -1318,7 +1318,7 @@ proc ::tacky_backup::ReadSealedHeader {bytes} {
         set dek [dict get $h dek]
         set header [dict create v [dict get $h v] created [dict get $h created] \
             accounts [dict get $h accounts] format [dict get $h format] \
-            compression [expr {[dict exists $h compression] ? [dict get $h compression] : ""}] \
+            compression [dict getdef $h compression ""] \
             kdf [dict create alg [dict get $kdf alg] m [dict get $kdf m] t [dict get $kdf t] \
                 p [dict get $kdf p] salt [UnB64 [dict get $kdf salt]]] \
             dek [dict create nonce [UnB64 [dict get $dek nonce]] ct [UnB64 [dict get $dek ct]]] \
@@ -1532,7 +1532,7 @@ proc ::tacky_backup::Walk {text modeCmd nodeCmd} {
         set decls [dict create]
         foreach {whole prefix dq sq} [regexp -all -inline \
                 {\sxmlns(?::([^\s=]+))?\s*=\s*(?:"([^"]*)"|'([^']*)')} " $attrText"] {
-            dict set decls $prefix [expr {$dq ne "" ? $dq : $sq}]
+            dict set decls $prefix [if {$dq ne ""} {string cat $dq} else {string cat $sq}]
         }
         set prefix ""
         set local $raw
@@ -2306,7 +2306,7 @@ proc ::tacky_backup::Prepared {jid} {
 proc ::tacky_backup::BareOf {jid} { lindex [split $jid /] 0 }
 proc ::tacky_backup::ResourceOf {jid} {
     set i [string first / $jid]
-    expr {$i < 0 ? "" : [string range $jid [expr {$i + 1}] end]}
+    if {$i >= 0} {string range $jid $i+1 end}
 }
 
 # One archived element -- a <result/>, a <hole/> or a <call/> -- into the
@@ -2370,7 +2370,7 @@ proc ::tacky_backup::InsertRow {row} {
         if {$timestamp != $base} { set st($bumpKey) $timestamp }
         # A message's id is this store's own (chat_message.id): not in the
         # document, made afresh.
-        set id [expr {$kind eq "message" ? [::tacky::core::storage::new_message_id $db] : ""}]
+        set id [if {$kind eq "message"} {::tacky::core::storage::new_message_id $db}]
         $db eval {INSERT INTO chat_message(account_id, chat_jid, timestamp, from_jid, from_resource, body,
             server_id, own_id, origin_id, occupant_id, edited_ts, retracted, reply_id, reply_to, raw_xml, kind,
             server_status, remote_status, encryption, sender_fp, fail_reason, mentions_me, attachments, call,
@@ -2410,7 +2410,7 @@ proc ::tacky_backup::RowFromResult {result me} {
     set delayUs [expr {$delay eq "" ? "" : [ParseStamp [Attr $delay stamp]]}]
     if {[catch {::tacky::core::xml::write $message} rawXml]} { Format "cannot serialise a message: $rawXml" }
     set bodyEl [Child $message $NS_CLIENT body]
-    set body [expr {$bodyEl eq "" ? "" : [Text $bodyEl]}]
+    set body [if {$bodyEl ne ""} {Text $bodyEl}]
     # XEP-0201: the stanza's own thread, for any export; our <row/> repeats
     # it and wins where present.
     set threadEl [Child $message $NS_CLIENT thread]
@@ -2420,7 +2420,7 @@ proc ::tacky_backup::RowFromResult {result me} {
         set stanzaParent [Attr $threadEl parent]
     }
     set originEl [Child $message $NS_SID origin-id]
-    set originId [expr {$originEl eq "" ? "" : [Attr $originEl id]}]
+    set originId [if {$originEl ne ""} {Attr $originEl id}]
     set stanzaIds [lmap c [Children $message $NS_SID stanza-id] { list [Attr $c by] [Attr $c id] }]
     set resultId [Attr $result id]
 
@@ -2447,31 +2447,31 @@ proc ::tacky_backup::RowFromResult {result me} {
         dict set row edited_ts [IntAttr $ext edited-ts 0]
         dict set row retracted [expr {[Attr $ext retracted] eq "1" ? 1 : 0}]
         foreach {col attr} {moderated_by moderated-by retract_reason retract-reason} {
-            dict set row $col [expr {[dict get $row retracted] ? [Attr $ext $attr] : ""}]
+            dict set row $col [if {[dict get $row retracted]} {Attr $ext $attr}]
         }
         dict set row mentions_me [expr {[Attr $ext mentions-me] eq "1" ? 1 : 0}]
         dict set row sticker [expr {[Attr $ext sticker] eq "1" ? 1 : 0}]
-        dict set row sticker_pack [expr {[dict get $row sticker] ? [Attr $ext sticker-pack] : ""}]
-        dict set row sticker_pack_uri [expr {[dict get $row sticker] ? [Attr $ext sticker-pack-uri] : ""}]
+        dict set row sticker_pack [if {[dict get $row sticker]} {Attr $ext sticker-pack}]
+        dict set row sticker_pack_uri [if {[dict get $row sticker]} {Attr $ext sticker-pack-uri}]
         set remote [Attr $ext remote-status]
-        dict set row remote_status [expr {$remote eq "" ? "none" : $remote}]
+        dict set row remote_status [if {$remote eq ""} {string cat none} else {string cat $remote}]
         set atts [Child $ext $NS_AIM attachments]
-        dict set row attachments [expr {$atts eq "" ? "" : [Text $atts]}]
+        dict set row attachments [if {$atts ne ""} {Text $atts}]
         set fwd [Child $ext $NS_AIM forward]
-        dict set row forward [expr {$fwd eq "" ? "" : [Text $fwd]}]
+        dict set row forward [if {$fwd ne ""} {Text $fwd}]
         dict set row silent [expr {[Attr $ext silent] eq "1" ? 1 : 0}]
         dict set row reply_fallback [expr {[Attr $ext reply-fallback] eq "1" ? 1 : 0}]
         foreach col {mentions invite poll contact spans notice location} {
             set el [Child $ext $NS_AIM $col]
-            dict set row $col [expr {$el eq "" ? "" : [Text $el]}]
+            dict set row $col [if {$el ne ""} {Text $el}]
         }
         dict set row attach_to [Attr $ext attach-to]
         dict set row attached_ts [IntAttr $ext attached-ts 0]
-        dict set row thread [expr {[HasAttr $ext thread] ? [Attr $ext thread] : $stanzaThread}]
-        dict set row thread_parent [expr {[HasAttr $ext thread-parent] ? [Attr $ext thread-parent] : $stanzaParent}]
+        dict set row thread [if {[HasAttr $ext thread]} {Attr $ext thread} else {string cat $stanzaThread}]
+        dict set row thread_parent [if {[HasAttr $ext thread-parent]} {Attr $ext thread-parent} else {string cat $stanzaParent}]
         foreach {col el} {quick quick link_metadata link-metadata} {
             set c [Child $ext $NS_AIM $el]
-            dict set row $col [expr {$c eq "" ? "" : [Text $c]}]
+            dict set row $col [if {$c ne ""} {Text $c}]
         }
         dict set row eph_ttl [expr {max(0, [IntAttr $ext eph-ttl 0])}]
         dict set row eph_expires [expr {max(0, [IntAttr $ext eph-expires 0])}]
@@ -2522,7 +2522,7 @@ proc ::tacky_backup::RowFromResult {result me} {
     if {!$own && !$groupchat && $messageId ne "" && $messageId ne $originId} {
         dict set row wire_id $messageId
     }
-    dict set row occupant_id [expr {$occupant eq "" ? "" : [Attr $occupant id]}]
+    dict set row occupant_id [if {$occupant ne ""} {Attr $occupant id}]
     dict set row thread $stanzaThread
     dict set row thread_parent $stanzaParent
     # A XEP-0466 timer on a foreign export's message: its end counted from

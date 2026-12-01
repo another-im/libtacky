@@ -1875,3 +1875,53 @@ test backup-format-wire-id-travels \
         }
         list $inDoc $ours $foreign
     } -result {{1 0} {w-1 in-o-1 in-1 w-2 in-2 {}} {f-1 in-3 f-2 {} f-3 {}}}
+
+# Text that reads as a number is still text: until 1.3.0 a restore read
+# bodies, threads, ids, a bookmark's nick and password through expr's ?:,
+# which answered 0x10 as 16, 007 as 7 and threw on NaN.
+test backup-format-text-that-reads-as-a-number-restores-verbatim \
+    {a body, a thread and its parent, an origin-id, the account's password and a bookmark's nick and password that read as numbers come back from a restore as the text they were} \
+    -setup {
+        lassign [bf_dirs] root cfg data
+        set files [bf_small_installation $root 0123]
+        set mark "jid orchard@muc.capulet.lit autojoin 0 nick 007 password 0x10"
+        bf_with_db [dict get $files juliet@capulet.lit.aps] "" {
+            set bytes [bf_utf8 $mark]
+            $db eval {INSERT INTO pep_items(account_id, publisher, node, item_id, payload, at)
+                VALUES (1, 'juliet@capulet.lit', 'urn:xmpp:bookmarks:1', 'orchard@muc.capulet.lit', @bytes, 1)}
+        }
+    } -cleanup {
+        file delete -force $root
+    } -body {
+        set results {}
+        set out [file join $root me.xml]
+        tacky_backup export $out "" $files -format plain
+        set t [bf_fresh $root restored]
+        tacky_backup import $out "" {*}$t [list [dict create kind passphrase secret pw]]
+        set dek [bf_restored_key $t [dict create kind passphrase secret pw]]
+        bf_with_db [lindex $t 0] $dek {
+            lappend results password=[$db onecolumn {SELECT password FROM accounts}]
+        }
+        bf_with_db [file join [lindex $t 1] juliet@capulet.lit.aps] $dek {
+            set m [encoding convertfrom utf-8 [$db onecolumn {SELECT payload FROM pep_items WHERE item_id = 'orchard@muc.capulet.lit'}]]
+            lappend results bookmark=[dict get $m nick] [dict get $m password]
+        }
+        set now [clock format [expr {[clock seconds] - 60}] -format %Y-%m-%dT%H:%M:%SZ -gmt 1]
+        set doc "<?xml version='1.0' encoding='UTF-8'?>
+<server-data xmlns='urn:xmpp:pie:0'><host jid='capulet.lit'><user name='juliet'>
+<archive xmlns='urn:xmpp:pie:0#mam'>
+<result xmlns='urn:xmpp:mam:2' id='f-1'><forwarded xmlns='urn:xmpp:forward:0'><delay xmlns='urn:xmpp:delay' stamp='$now'/>
+<message xmlns='jabber:client' from='juliet@capulet.lit/b' to='romeo@montague.lit' type='chat' id='in-1'><body>0x10</body><thread parent='1e5'>007</thread><origin-id xmlns='urn:xmpp:sid:0' id='0b101'/></message></forwarded></result>
+<result xmlns='urn:xmpp:mam:2' id='f-2'><forwarded xmlns='urn:xmpp:forward:0'><delay xmlns='urn:xmpp:delay' stamp='$now'/>
+<message xmlns='jabber:client' from='romeo@montague.lit/a' to='juliet@capulet.lit' type='chat' id='in-2'><body>NaN</body></message></forwarded></result>
+</archive></user></host></server-data>"
+        set in [file join $root foreign.xml]
+        bf_write_text $in $doc
+        set t2 [bf_fresh $root restored2]
+        tacky_backup import $in "" {*}$t2 [list [dict create kind passphrase secret pw]]
+        set dek [bf_restored_key $t2 [dict create kind passphrase secret pw]]
+        bf_with_db [file join [lindex $t2 1] juliet@capulet.lit.aps] $dek {
+            lappend results rows=[$db eval {SELECT body, thread, thread_parent, origin_id FROM chat_message ORDER BY server_id}]
+        }
+        set results
+    } -result {password=0123 bookmark=007 0x10 {rows=0x10 007 1e5 0b101 NaN {} {} {}}}

@@ -611,7 +611,7 @@ tacky::type tacky_storage {
         # One DEK for both tiers until the store is split; a split store's
         # main DEK is data.keys' to give (UnwrapMain), and only to a
         # main-tier secret.
-        set DekMain [expr {[$self IsSplit] ? "" : $dek}]
+        set DekMain [if {[$self IsSplit]} {} else {string cat $dek}]
         # accounts.db is under the DEK now, but the adoption is complete only
         # once every per-account store is too; the mark stays until then, and
         # only the passphrase the stores are still under can finish them. Run
@@ -948,6 +948,36 @@ tacky::type tacky_storage {
         return ""
     }
 
+    # UnwrapMain of MainSecret's choice `main`, from the -passphrase or -pin
+    # as typed. Until 1.3.0 an unlock read them through expr's ?:, which
+    # answers text that reads as a number as that number (a PIN 0123 as
+    # 123, 000000 as 0), and HealMainSlots wrote data.keys' slot under that
+    # form: when the typed text is refused and its old number form opens
+    # the slot, the slot is rewritten under the typed text.
+    method UnwrapMainTyped {main pass pin mainKey mainDeviceKey} {
+        if {![catch {$self UnwrapMain {*}$main} dek opts]} { return $dek }
+        set oldPass [ExprForm $pass]
+        set oldPin [ExprForm $pin]
+        if {$oldPass ne $pass || $oldPin ne $pin} {
+            set old [$self MainSecret $oldPass $oldPin $mainKey $mainDeviceKey]
+            if {[lindex $old 0] eq [lindex $main 0] && [lindex $old 0] in {passphrase pin}
+                    && ![catch {$self UnwrapMain {*}$old} dek]} {
+                if {[catch {::tacky::core::keyring::set_slot [$self MainKeyringPath] [lindex $main 1] $dek} err]} {
+                    catch {jlog warn "storage: could not rewrite the main keyring's [SlotOf [lindex $main 0]] slot under the typed text: $err"}
+                }
+                return $dek
+            }
+        }
+        return -options $opts $dek
+    }
+
+    # What expr's ?: made of a secret before 1.3.0: the number it reads as,
+    # or itself (UnwrapMainTyped).
+    proc ExprForm {s} {
+        if {$s eq "" || [catch {expr {$s}} n]} { return $s }
+        return $n
+    }
+
     # DekMain from data.keys under the secret MainSecret chose, a wrong one
     # in the client's words as Unwrap's are; records whether data.keys'
     # delay is vouched for (AutolockVerifiedMain).
@@ -1095,11 +1125,11 @@ tacky::type tacky_storage {
         }
         set LockedBy ""
         if {[$self IsSplit]} {
-            set pass [expr {$kind eq "passphrase" ? $secret : ""}]
-            set pin [expr {$kind eq "pin" ? $secret : ""}]
+            set pass [if {$kind eq "passphrase"} {string cat $secret}]
+            set pin [if {$kind eq "pin"} {string cat $secret}]
             set main [$self MainSecret $pass $pin $mainKey $mainDeviceKey]
             if {$main ne ""
-                    && ![catch {$self UnwrapMain {*}$main} dekMain mainOpts]} {
+                    && ![catch {$self UnwrapMainTyped $main $pass $pin $mainKey $mainDeviceKey} dekMain mainOpts]} {
                 set DekMain $dekMain
                 $self HealMainSlots $kind $pass $pin $device $mainKey $mainDeviceKey
                 set State unlocked
@@ -1149,8 +1179,8 @@ tacky::type tacky_storage {
     # 32 bytes and not a person's, is not looked at again.
     method UnlockMain {request} {
         lassign [$self SecretArg $request {passphrase pin key} 1] kind secret device mainKey mainDeviceKey
-        set pass [expr {$kind eq "passphrase" ? $secret : ""}]
-        set pin [expr {$kind eq "pin" ? $secret : ""}]
+        set pass [if {$kind eq "passphrase"} {string cat $secret}]
+        set pin [if {$kind eq "pin"} {string cat $secret}]
         set main [$self MainSecret $pass $pin $mainKey $mainDeviceKey]
         if {$main eq ""} {
             error "storage is in call state; a main-tier secret is required"
@@ -1162,7 +1192,7 @@ tacky::type tacky_storage {
             }
             set verified $kind
         }
-        set DekMain [$self UnwrapMain {*}$main]
+        set DekMain [$self UnwrapMainTyped $main $pass $pin $mainKey $mainDeviceKey]
         $self HealMainSlots $verified $pass $pin $device $mainKey $mainDeviceKey
         set State unlocked
         $self Resume call
@@ -1640,11 +1670,11 @@ tacky::type tacky_storage {
             error "storage is in call state; a main-tier secret is required"
         }
         set path [dict get $args -path]
-        set format [expr {[dict exists $args -format] ? [dict get $args -format] : "sealed"}]
+        set format [dict getdef $args -format sealed]
         if {$format ni {sealed plain}} { error "format must be sealed or plain" }
-        set passphrase [expr {[dict exists $args -passphrase] ? [dict get $args -passphrase] : ""}]
+        set passphrase [dict getdef $args -passphrase ""]
         if {$format eq "sealed" && $passphrase eq ""} { error "passphrase must not be empty" }
-        set passwords [expr {[dict exists $args -passwords] ? [dict get $args -passwords] : 1}]
+        set passwords [dict getdef $args -passwords 1]
         set files [dict create accounts.db [file join $options(-config-dir) accounts.db]]
         foreach row [$Store account_list] {
             set jid [dict get $row jid]
@@ -1708,13 +1738,22 @@ tacky::type tacky_storage {
         $options(-owner) DisconnectAllAccounts
         $self CloseStore
         $self DropOrphanMainKeyring
-        if {[catch {
-            $self Unwrapping passphrase {
-                set r [tacky_backup import $path $passphrase \
-                    [file join $options(-config-dir) accounts.db] \
-                    $options(-data-dir) $slots]
-            }
-        } err opts]} {
+        # Until 1.3.0 export sealed a backup under the number a passphrase
+        # that reads as one is to expr's ?: (0123 as 123): such a backup
+        # opens under that form when the text typed does not open it.
+        set tries [list $passphrase]
+        if {[ExprForm $passphrase] ne $passphrase} { lappend tries [ExprForm $passphrase] }
+        foreach archivePass $tries {
+            set failed [catch {
+                $self Unwrapping passphrase {
+                    set r [tacky_backup import $path $archivePass \
+                        [file join $options(-config-dir) accounts.db] \
+                        $options(-data-dir) $slots]
+                }
+            } err opts]
+            if {!$failed || $err ne [IncorrectMessage passphrase]} break
+        }
+        if {$failed} {
             $self OpenStore
             return -options $opts $err
         }
@@ -1933,7 +1972,7 @@ tacky::type tacky_storage {
             error "storage is still being re-keyed; unlock it with the passphrase first"
         }
         foreach name {passphrase pin} {
-            set $name [expr {[dict exists $args -$name] ? [dict get $args -$name] : ""}]
+            set $name [dict getdef $args -$name ""]
             if {[dict exists $args -$name] && [set $name] eq ""} {
                 error "$name must not be empty"
             }

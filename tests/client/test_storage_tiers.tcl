@@ -317,6 +317,47 @@ test storage-tiers-pin-with-both-device-keys-opens-both-tiers-at-once \
     } -result [list hardware=pin mainHardware=pin unlocked row=hello \
         {events={<Unlocked> -tier main}}]
 
+# A PIN that reads as a number (a leading zero) is its digits: until 1.3.0
+# an unlock took it through expr's ?: and tried data.keys with 12345 for
+# 012345, so a main slot set_pin wrote never opened.
+proc tierstest_split_pin {cfg data cache pin} {
+    tierstest_stub_tacky
+    tierstest_create $cfg $data $cache
+    t storage encrypt -pin $pin
+    tierstest_populate ::t $data
+    t storage split -pin $pin -mainKey $::tierstest_k2 -mainDeviceKey $::tierstest_k2
+    t storage set_pin -pin $pin -deviceKey $::tierstest_k1 -mainDeviceKey $::tierstest_k2
+    t storage set_device_key -key $::tierstest_k1 -mainKey $::tierstest_k2
+    t storage lock
+}
+
+test storage-tiers-pin-with-a-leading-zero-opens-both-tiers \
+    {from locked, a PIN with a leading zero with K1 and K2 opens both tiers, the main one too} \
+    -setup {
+        lassign [tierstest_newdirs] cfg data cache
+        tierstest_split_pin $cfg $data $cache 012345
+    } {*}$tierstest_common -body {
+        t storage unlock -pin 012345 -deviceKey $tierstest_k1 -mainDeviceKey $tierstest_k2
+        list [t storage status] row=[tierstest_row $data [t storage rawkey]]
+    } -result {unlocked row=hello}
+
+test storage-tiers-main-pin-slot-under-the-number-form-is-rewritten-to-the-digits \
+    {data.keys' PIN slot an older version wrote under the PIN's number form (12345 for 012345) opens to the PIN typed and is rewritten under it} \
+    -setup {
+        lassign [tierstest_newdirs] cfg data cache
+        tierstest_split_pin $cfg $data $cache 012345
+        set mainKeys [file join $cfg data.keys]
+        set dek [dict get [::tacky::core::keyring::unwrap $mainKeys \
+            [dict create kind pin_device secret 012345 device $tierstest_k2]] dek]
+        ::tacky::core::keyring::set_slot $mainKeys \
+            [dict create kind pin_device secret 12345 device $tierstest_k2] $dek
+    } {*}$tierstest_common -body {
+        t storage unlock -pin 012345 -deviceKey $tierstest_k1 -mainDeviceKey $tierstest_k2
+        list [t storage status] row=[tierstest_row $data [t storage rawkey]] \
+            [catch {::tacky::core::keyring::unwrap $mainKeys [dict create kind pin_device secret 012345 device $tierstest_k2]}] \
+            [catch {::tacky::core::keyring::unwrap $mainKeys [dict create kind pin_device secret 12345 device $tierstest_k2]}]
+    } -result {unlocked row=hello 0 1}
+
 # A split store's main PIN slot is bound to K2: set_pin without
 # -mainDeviceKey (a "change PIN" screen of a host not holding K2 then) is
 # refused before either keyring is written, and the bound slot stays, so a
