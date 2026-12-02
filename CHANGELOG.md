@@ -2,6 +2,36 @@
 
 ## Unreleased
 
+## 1.3.0 — 2026-12-02
+
+The 1.3 line: MUX rooms, channels and voice (with guests over anonymous
+accounts), Matrix through a gateway with Megolm and MatrixRTC calls,
+Telegram secret chats (MTProto) and OTR beside OMEMO, each end-to-end
+protocol a build option, the account's sync store (drafts, pins,
+workspaces, chat styles) and shared items, MLS as an experimental build
+option. The release candidates' sections below hold each change. Since
+1.3.0-rc11: text that reads as a number kept as written, the personal
+file storage removed, pictures as shared items, the chat with oneself
+holding our own notes alone.
+
+Upgrading from 1.2 (the app's 0.8): an account's unsent drafts and
+pinned messages, which 1.2 keeps in the account's settings, go into the
+sync store once at the first start (`draft/<chat>`, `pins/<chat>`,
+docs/protocol/sync-0.md 7.3) before the cleanup deletes the settings;
+rc9 and rc10 deleted them unread. A secret chat's (OTR, MTProto) never
+goes into the store: its draft and pins stay in the account settings
+where 1.2 kept them (`draft:<chat>`, `draft_cleared:<chat>`,
+`chatsync_pins` with those chats alone), on the device and out of any
+backup, for the host to read with `setting get` and take over. The
+cleanup still deletes the 1.3 betas' own nodes
+(`https://ns.another.im/drafts/0`, `pins/0`, `tags/0`, `chatstyle/0`,
+`style-publish/0`, `profile-style/0`, `cover/0`, `autofetch/0`), which a
+device of the account still on a 0.9 pre-release up to rc7 reads and
+writes: such a device loses what it kept there, its profile style and
+cover included. Pictures are not carried: a chat style's or a
+workspace's picture saved before 1.3.0 (an `aesgcm://` URL on a personal
+storage) is not read, and the user sets it again (sync-0 7.1).
+
 Host-visible
 - Text that reads as a number is kept as written. `expr`'s `?:`, which
   answers such a result as the number, chose some 300 values that can be
@@ -19,6 +49,18 @@ Host-visible
   under its number form, for a backup an earlier version sealed so: it
   therefore also takes other spellings of a numeric passphrase (`0x7b`,
   `+123` for `123`); the restored keyring is keyed to the text typed.
+- A chat style's or a workspace's picture is a shared item of the
+  account alone (docs/protocol/sync-0.md 7.1): `picture.<16 hex>`,
+  audience `whitelist` with no members, one blob the host seals with
+  AES-256-GCM, named by a `shared:` URL in the sealed store entry. Pictures
+  of before (`aesgcm://` URLs on a personal storage) are not read.
+
+Fixed
+- A 1:1 page of our own archive (`message history`, `goto`, search,
+  fetch) files only the messages between us and the chat it was asked
+  for, as a room's and a contact's archive already did: the chat with
+  oneself holds our own notes alone, and a peer chat's page keeps out a
+  note to ourselves and a third party's message (issue #71).
 
 Removed
 - The personal file storage (https://ns.another.im/storage/0) is gone:
@@ -40,6 +82,8 @@ Tests
   `-personal 1` to the rig's XEP-0363 service and reads it back.
 - test_calls_invite's held invite is stamped ten minutes ago, not on a
   fixed date that fell behind the 30-day offline floor.
+- test_mux_omemo's anonymous-refusal case waits for the room's error as
+  long as the suite's other waits (30 s, was 5 s).
 
 ## 1.3.0-rc11 — 2026-11-30
 
