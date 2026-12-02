@@ -396,14 +396,14 @@ test message-parseresultnode-basic {ParseResultNode extracts all fields} \
     -body {
         set rn [mam_result id sid42 from juliet@capulet.li/phone \
                     body "hello romeo" stamp 2024-06-15T12:30:00Z origin_id oid99]
-        set msg [dict get [$::_client message ParseResultNode $rn chat@example.com] msg]
+        set msg [dict get [$::_client message ParseResultNode $rn juliet@capulet.li] msg]
         list [dict get $msg server_id] \
              [dict get $msg from_jid] \
              [dict get $msg body] \
              [dict get $msg own_id] \
              [dict get $msg chat_jid] \
              [expr {[dict get $msg timestamp] > 0}]
-    } -result {sid42 juliet@capulet.li {hello romeo} {} chat@example.com 1}
+    } -result {sid42 juliet@capulet.li {hello romeo} {} juliet@capulet.li 1}
 
 test message-parseresultnode-keeps-muc-resource {ParseResultNode keeps resource on MUC chats (resource is the nick)} \
     {*}$msg_common \
@@ -2246,6 +2246,62 @@ test message-history-one-to-one-with-a-room-skips-its-invite \
              [$::_client message messagestore count room@muc.example.com message]
     } -result {1 0 0}
 
+# libtacky issue #71: Saved messages showed another 1:1 chat's messages,
+# the peer's and our replies to them, with the archive's stamps, our own
+# single-ticked and that chat's calls missing -- the shape of a page of the
+# account's archive filed under the chat it was asked for. A 1:1 page
+# (`with` the chat's JID) speaks for that chat alone: a result between us
+# and anyone else is never filed under it, whatever the archive answered.
+# Every server on the rigs (ejabberd, Prosody, Openfire, MongooseIM)
+# filters `with` by the peer; libtacky took their word for it, so one that
+# matches `with` against both ends of a message -- and every message of an
+# account's archive has the account at one end -- filled the chat with
+# oneself with the whole archive.
+test message-history-self-chat-keeps-another-chat-out \
+    {a page of the chat with oneself files our notes and nothing between us and someone else, which stays out of every chat} \
+    {*}$msg_common \
+    -body {
+        set me $::acc
+        msg_history -chat $me -limit 10
+        set iq [msg_last_mam_iq]
+        set qid [xsearch $iq query -ns urn:xmpp:mam:2 -get @queryid]
+        msg_mam_finish $iq [list \
+            [mam_result id s1 queryid $qid from $me/res to $me type chat body "a note" \
+                stamp 2024-01-01T00:00:01Z origin_id n1] \
+            [mam_result id s2 queryid $qid from alice@example.com/phone to $me type chat \
+                body "from alice" stamp 2024-01-01T00:00:02Z origin_id a1] \
+            [mam_result id s3 queryid $qid from $me/res to alice@example.com type chat \
+                body "to alice" stamp 2024-01-01T00:00:03Z origin_id r1]] true
+        list [lmap m [msg_store_latest $me] {dict get $m content body}] \
+            [llength [msg_store_latest alice@example.com]]
+    } -result {{{a note}} 0}
+
+# The same for a peer's chat: a note to ourselves, or a message with a
+# third party, on its page stays out of it. Our own message the archive
+# keeps with no `to` (Prosody's copy of a note to ourselves has none) is
+# the chat's as the archive filed it.
+test message-history-peer-chat-keeps-other-chats-out \
+    {a page of a 1:1 chat files that chat's messages both ways and not a note to ourselves or a third party's message} \
+    {*}$msg_common \
+    -body {
+        set me $::acc
+        msg_history -chat alice@example.com -limit 10
+        set iq [msg_last_mam_iq]
+        set qid [xsearch $iq query -ns urn:xmpp:mam:2 -get @queryid]
+        msg_mam_finish $iq [list \
+            [mam_result id p1 queryid $qid from alice@example.com/phone to $me type chat \
+                body "from alice" stamp 2024-01-01T00:00:01Z origin_id a1] \
+            [mam_result id p2 queryid $qid from $me/res type chat \
+                body "to alice, no to" stamp 2024-01-01T00:00:02Z origin_id r0] \
+            [mam_result id p3 queryid $qid from $me/res to alice@example.com type chat \
+                body "to alice" stamp 2024-01-01T00:00:03Z origin_id r1] \
+            [mam_result id p4 queryid $qid from $me/res to $me type chat body "a note" \
+                stamp 2024-01-01T00:00:04Z origin_id n1] \
+            [mam_result id p5 queryid $qid from bob@example.com/pc to $me type chat \
+                body "from bob" stamp 2024-01-01T00:00:05Z origin_id b1]] true
+        lsort [lmap m [msg_store_latest alice@example.com] {dict get $m content body}]
+    } -result {{from alice} {to alice} {to alice, no to}}
+
 # A room's archive speaks for that room alone (audit S1): a chat message it
 # claims is from a contact, or a groupchat from another room, is dropped
 # before anything files or opens it -- never filed in the room's chat, never
@@ -4086,8 +4142,8 @@ test message-history-mam-results-parsed-and-stored {MAM results are correctly pa
 
         # Feed two MAM result messages with full fields
         foreach {sid from body stamp oid} {
-            mam1 bob@example.com/phone  "first msg"  2024-01-01T10:00:00Z  orig1
-            mam2 bob@example.com/laptop "second msg" 2024-01-01T11:00:00Z  orig2
+            mam1 alice@example.com/phone  "first msg"  2024-01-01T10:00:00Z  orig1
+            mam2 alice@example.com/laptop "second msg" 2024-01-01T11:00:00Z  orig2
         } {
             set rn [mam_result id $sid queryid $qid from $from body $body \
                         stamp $stamp origin_id $oid]
@@ -4115,7 +4171,7 @@ test message-history-mam-results-parsed-and-stored {MAM results are correctly pa
              [expr {[dict get $m1 timestamp] > 0}] \
              [expr {[dict get $m1 raw_xml] ne ""}] \
              [dict get $m2 content body] [dict get $m2 server_id]
-    } -result {2 {first msg} bob@example.com mam1 {} alice@example.com 1 1 {second msg} mam2}
+    } -result {2 {first msg} alice@example.com mam1 {} alice@example.com 1 1 {second msg} mam2}
 
 # An archive stamping milliseconds (Openfire's) gives a burst one stamp; a
 # page paged back into that ends inside it holds the burst's older rows,
@@ -4364,7 +4420,7 @@ test message-history-demote-retry-recovers-older \
             set before -get body]
 
         # That page succeeds with an older archived message.
-        msg_mam_respond {{id arcA from bob@example.com body {older one} stamp 2024-01-01T09:00:00Z}} -complete true
+        msg_mam_respond {{id arcA from alice@example.com body {older one} stamp 2024-01-01T09:00:00Z}} -complete true
 
         set pSid [dict get [msg_row {chat_jid alice@example.com body p}] server_id]
 
@@ -4499,8 +4555,8 @@ test message-history-mam-drops-empty-body {empty-body MAM stanzas (receipts/mark
         tacky message history -acc $acc -chat alice@example.com -limit 50 \
             -command [list apply {{r} { set ::result $r }}]
         msg_mam_respond {
-            {id m1 from bob@example.com body "" stamp 2024-01-01T09:00:00Z}
-            {id m2 from bob@example.com body "real" stamp 2024-01-01T09:01:00Z}
+            {id m1 from alice@example.com body "" stamp 2024-01-01T09:00:00Z}
+            {id m2 from alice@example.com body "real" stamp 2024-01-01T09:01:00Z}
         } -complete true
         list [llength $result] \
              [dict get [lindex $result 0] content body] \
@@ -4517,9 +4573,9 @@ test message-history-mam-fill-loop-stops-on-progress {a page with any displayabl
         # 3 stanzas, 1 displayable, archive not exhausted: one message is
         # progress enough; scroll-back paging fetches the rest later
         msg_mam_respond {
-            {id e1 from bob@example.com body "" stamp 2024-01-01T09:00:00Z}
-            {id r1 from bob@example.com body "one" stamp 2024-01-01T09:01:00Z}
-            {id e2 from bob@example.com body "" stamp 2024-01-01T09:02:00Z}
+            {id e1 from alice@example.com body "" stamp 2024-01-01T09:00:00Z}
+            {id r1 from alice@example.com body "one" stamp 2024-01-01T09:01:00Z}
+            {id e2 from alice@example.com body "" stamp 2024-01-01T09:02:00Z}
         } -complete false
         list [lmap m $result { dict get $m content body }] \
             [expr {[mam_iq_count] == $pagesBefore}]
@@ -4533,7 +4589,7 @@ test message-history-mam-fill-loop-stops-on-complete {fill loop stops at archive
             -command [list apply {{r} { set ::result $r }}]
         set pagesBefore [mam_iq_count]
         msg_mam_respond {
-            {id r1 from bob@example.com body "only" stamp 2024-01-01T09:00:00Z}
+            {id r1 from alice@example.com body "only" stamp 2024-01-01T09:00:00Z}
         } -complete true
         list [llength $result] [expr {[mam_iq_count] == $pagesBefore}]
     } -result {1 1}
@@ -4546,13 +4602,13 @@ test message-history-mam-fill-loop-pages-through-empty {a wholly empty-body page
             -command [list apply {{r} { set ::result $r }}]
         # page 1: entirely receipts/markers, more behind them
         msg_mam_respond {
-            {id e1 from bob@example.com body "" stamp 2024-01-01T09:00:00Z}
-            {id e2 from bob@example.com body "" stamp 2024-01-01T09:01:00Z}
+            {id e1 from alice@example.com body "" stamp 2024-01-01T09:00:00Z}
+            {id e2 from alice@example.com body "" stamp 2024-01-01T09:01:00Z}
         } -complete false
         # page 2: the real messages
         msg_mam_respond {
-            {id r1 from bob@example.com body "x" stamp 2024-01-01T08:00:00Z}
-            {id r2 from bob@example.com body "y" stamp 2024-01-01T08:30:00Z}
+            {id r1 from alice@example.com body "x" stamp 2024-01-01T08:00:00Z}
+            {id r2 from alice@example.com body "y" stamp 2024-01-01T08:30:00Z}
         } -complete true
         lmap m $result { dict get $m content body }
     } -result {x y}

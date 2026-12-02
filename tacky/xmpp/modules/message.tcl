@@ -14017,6 +14017,28 @@ tacky::type tacky_message {
                 return [dict create verdict drop timestamp $ts]
             }
         }
+        # A 1:1 page of our own archive (asked `with` the chat's bare JID)
+        # speaks for that chat alone, as a room's archive and a contact's
+        # do above (libtacky issue #71): a message between us and anyone
+        # else is never filed under it, whatever the archive answered. The
+        # chat with oneself (Saved messages) holds our notes alone: a page
+        # of it that brought a peer's messages and our replies to them filed
+        # another chat's conversation there. Our own message with no `to`
+        # as the archive kept it (Prosody's copy of a note to ourselves has
+        # none) is the chat's, as the archive filed it.
+        if {!$roomCopy && !$gateway && ![IsMucChatJid $chatJid]} {
+            set me [jid norm [jid bare [$client cget -jid]]]
+            set peer [jid norm [jid bare $chatJid]]
+            set from [xsearch $msgNode -get @from]
+            set rawTo [xsearch [lindex [xsearch $fwdNode message] 0] -get @to]
+            set fromBare [expr {[jid valid $from] ? [jid norm [jid bare $from]] : ""}]
+            set toBare [expr {$rawTo ne "" && [jid valid $rawTo] ? [jid norm [jid bare $rawTo]] : ""}]
+            set ok [expr {$fromBare eq $me ? $toBare in [list $peer ""] : $fromBare eq $peer}]
+            if {!$ok} {
+                jlog warn "MAM: a page of $peer holds a message from '$from' to '$rawTo'; not filed there"
+                return [dict create verdict drop timestamp $ts]
+            }
+        }
         # A copy of a row stored already -- the rows the catch-up's newest
         # page stored, which the walk comes to again, or a page walked a
         # second time -- is a duplicate by its archive id alone, told
