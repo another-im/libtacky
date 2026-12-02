@@ -88,7 +88,7 @@ namespace eval ::tacky::core::wire {
             fetch
         }
         file {
-            accept cancel decline describe download export get_thumbnail keep
+            accept cancel decline describe download export get_thumbnail
             plain_copy read request_direct sender_admitted set_thumbnail slot
             transfer_done transfer_progress trust_sender trusted_senders
             uncache untrust_sender upload
@@ -417,18 +417,17 @@ namespace eval ::tacky::core::wire {
         file/download {acc url}
         file/export {acc to}
         file/get_thumbnail {acc}
-        file/keep {acc url}
         file/plain_copy {acc}
         file/read {acc}
         file/request_direct {acc chat}
         file/sender_admitted {acc from}
         file/set_thumbnail {acc data}
-        file/slot {acc mime name personal size}
+        file/slot {acc mime name size}
         file/trust_sender {acc}
         file/trusted_senders {acc}
         file/uncache {acc}
         file/untrust_sender {acc}
-        file/upload {acc encrypt id path personal}
+        file/upload {acc encrypt id path}
         gateway/prompt {acc jid}
         gateway/register {acc form jid}
         gateway/registration {acc jid}
@@ -915,10 +914,10 @@ namespace eval ::tacky::core::wire {
         file/download {auto bool}
         file/read {length int offset int}
         file/set_thumbnail {height int width int}
-        file/slot {personal bool size int}
+        file/slot {size int}
         file/transfer_done {retry_after int}
         file/transfer_progress {total int}
-        file/upload {encrypt bool personal bool}
+        file/upload {encrypt bool}
         gateway/register {form dict values dict}
         geoloc/publish {accuracy double lat double lon double timestamp int}
         geoloc/set_allowed {jids list}
@@ -1184,7 +1183,6 @@ namespace eval ::tacky::core::wire {
         file/download {acc jid from jid}
         file/export {acc jid}
         file/get_thumbnail {acc jid}
-        file/keep {acc jid}
         file/plain_copy {acc jid}
         file/read {acc jid}
         file/request_direct {acc jid chat jid}

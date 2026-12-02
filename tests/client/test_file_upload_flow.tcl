@@ -1097,7 +1097,7 @@ test file-upload-send-file-to-a-gateway-user-sends-the-gateways-url \
     {*}$upf_env -body {
         upf_gw_roster
         $::_client omemo set_enabled -jid $UPF_GWUSER -value 0
-        set ::tacky_message::UploadServicesForTest {upload "" upload_max 0 storage "" storage_max 0 discovered 1}
+        set ::tacky_message::UploadServicesForTest {upload "" upload_max 0 discovered 1}
         try {
             set ts [$::_client message send_file -chat $UPF_GWUSER -path [upf_file pic.png 2048]]
             upf_gw_info

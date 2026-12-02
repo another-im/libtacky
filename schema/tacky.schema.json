@@ -424,7 +424,7 @@
         "blur": {"type": "double", "doc": "How far the host blurs the wallpaper, from 0 to 1."},
         "color": {"type": "string", "doc": "The account's default only: the account's accent, `#rgb` or `#rrggbb`: the UI tint while the account is in focus, its marks among the user's accounts, and what is published when `publish` is on. An old default's `accent` is still read (the host moves it to `color`)."},
         "dim": {"type": "double", "doc": "How far the host darkens the wallpaper, from 0 to 1."},
-        "image": {"type": "ChatStyleImage", "doc": "The picture, with `wallpaper` `image`. Left out when its url's host is none of the account's (the storage service's domain, the upload service's or the account's: never fetched, logged once)."},
+        "image": {"type": "ChatStyleImage", "doc": "The picture, with `wallpaper` `image`. Left out when its url's host is none of the account's (the upload service's domain or the account's: never fetched, logged once)."},
         "jid": {"type": "string", "doc": "In `chats styles` and <ChatStyles> only: the chat, empty for the account's default."},
         "label": {"type": "string", "doc": "Since 1.3.0-rc6. The account's default only: the account's name among the user's accounts, what the host shows where it tells them apart in place of its own derivation; at most 64 characters, one line."},
         "look": {"type": "string", "doc": "Since 1.3.0-rc7. A chat only: which look the host draws the chat in, `theirs` (the contact's published profile style; one-to-one chats only), `default` (the account's) or `own` (this entry's wallpaper and accent). Absent: `own` when the entry has a wallpaper, accent, dim or blur, else `theirs` when the contact publishes a profile style, else `default` (chatstyle-0.md §3). An entry holding only `look` is an entry all the same."},
@@ -433,7 +433,7 @@
       }
     },
     "ChatStyleImage": {
-      "doc": "Since 1.3.0. A chat style's picture: encrypted (AES-256-GCM) on the account's personal storage, its key in the url's fragment. Fetched once into the file store by each device, checked against `hash` and its GCM tag.",
+      "doc": "Since 1.3.0. A chat style's picture: encrypted (AES-256-GCM) on the account's upload service, its key in the url's fragment. Fetched once into the file store by each device, checked against `hash` and its GCM tag.",
       "kind": "object",
       "open": true,
       "fields": {
@@ -2887,7 +2887,7 @@
         "theme": {"type": "string", "doc": "A workspace's light or dark while it is in front: `auto` (the system's), `light` or `dark`; absent, the app's. Since 1.3.0-rc5; an older version keeps the key and ignores it."},
         "types": {"type": "list<string>", "doc": "A selector: only these kinds of chat, any of them: `people`, `bots`, `groups`, `channels` (rooms by the row's `channel`), `rooms` (a MUX room's channels: the row's `mux_room`), `secret` (OTR and MTProto secret chats). Synced as one `<types/>` element, the words between spaces. Since 1.3.0-rc1; an older version keeps the key and ignores it."},
         "unread": {"type": "bool", "doc": "Only chats with unread messages or marked unread (`ChatEntry.marked_unread`, since 1.2.14) (true), or only chats with neither (false); absent for both."},
-        "wallpaper": {"type": "string", "doc": "A workspace's chat wallpaper: `pattern`, `plain`, `none`, or `image` and a space and the picture's aesgcm:// URL on the account's personal storage (the host uploads it with `file upload -encrypt 1 -personal 1`; the list is sealed to our own devices). A chat's own style wins over it. Since 1.3.0-rc5; an older version keeps the key and ignores it."}
+        "wallpaper": {"type": "string", "doc": "A workspace's chat wallpaper: `pattern`, `plain`, `none`, or `image` and a space and the picture's aesgcm:// URL on the account's upload service (the host uploads it with `file upload -encrypt 1`; the list is sealed to our own devices). A chat's own style wins over it. Since 1.3.0-rc5; an older version keeps the key and ignores it."}
       }
     },
     "TagMatch": {
@@ -5782,16 +5782,6 @@
           },
           "reply": "FileThumbnail"
         },
-        "keep": {
-          "kind": "request",
-          "doc": "Copy one of our transient URLs into the personal storage and answer the new URL. The storage service's answer is taken only as an https URL on a host within its domain, the upload service's or the account's, else the call fails (since 1.2.10; docs/protocol/storage-0.md).",
-          "since": "0.18.0-alpha1",
-          "args": {
-            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
-            "url": {"type": "string", "required": true, "doc": "A URL."}
-          },
-          "reply": "string"
-        },
         "p2p_land": {
           "kind": "notify",
           "doc": "Move a received direct file from its .part to the attachments directory.",
@@ -5872,7 +5862,7 @@
         },
         "services": {
           "kind": "notify",
-          "doc": "The upload and storage services this session discovered, with their limits.",
+          "doc": "The upload service this session discovered, with its limit. Since 1.3.0 without `storage` and `storage_max` (the personal storage is gone).",
           "since": "0.18.0-alpha1",
           "internal": true,
           "args": {
@@ -5896,13 +5886,12 @@
         },
         "slot": {
           "kind": "request",
-          "doc": "An upload slot for a caller that does the PUT itself.",
+          "doc": "An upload slot for a caller that does the PUT itself, from the account's XEP-0363 service. A size over the service's max-file-size fails `file exceeds server limit (SIZE > MAX)` before any slot is asked. Since 1.3.0 `personal` is gone with the personal storage (https://ns.another.im/storage/0): still passed, it is ignored with a log line, for this release only.",
           "since": "0.18.0-alpha1",
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
             "mime": {"type": "string", "required": true, "doc": "The MIME type."},
             "name": {"type": "string", "required": true, "doc": "A display name."},
-            "personal": {"type": "bool", "required": true, "doc": "Whether it is personal (0 or 1). Since 1.3.0-rc8 refused when the server offers no personal storage service, never put on the transient one: errorcode {TACKY FILE NO_PERSONAL_STORAGE} when refused at once (`upload` once the services are known), else a failure whose message starts NO_PERSONAL_STORAGE. `file services` says whether there is one (`storage`)."},
             "size": {"type": "int", "required": true, "doc": "A size in bytes."}
           },
           "reply": "string",
@@ -5980,7 +5969,7 @@
         },
         "upload": {
           "kind": "request",
-          "doc": "Upload a file through an HTTP upload slot and answer the GET URL; empty on failure.",
+          "doc": "Upload a file through an HTTP upload slot of the account's XEP-0363 service and answer the GET URL; empty on failure. A file over the service's max-file-size fails `file exceeds server limit (SIZE > MAX)` before any slot is asked. Since 1.3.0 `personal` is gone with the personal storage (https://ns.another.im/storage/0): still passed, it is ignored with a log line, for this release only.",
           "since": "0.18.0-alpha1",
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
@@ -5989,8 +5978,7 @@
             "id": {"type": "string", "required": true, "doc": "The id of the item the call is about."},
             "name": {"type": "string", "required": false, "doc": "Since 1.2.14. The name the slot is asked for, so the one the url ends in: the user's, kept in any script (control and bidi characters, anything up to a path separator and leading dots taken out, cut to 240 bytes of UTF-8 keeping the extension). Empty or absent: the path's own name. Since 1.3.0-rc6 a file uploaded encrypted (`encrypt` 1) does not ask for its name: its slot names 16 random hex digits, with no extension and application/octet-stream (`hide` 1), or with the file's extension and type (`hide` `name`)."},
             "path": {"type": "string", "required": true, "doc": "A file path on the host running Tacky."},
-            "peer": {"type": "jid", "required": false, "doc": "Since 1.2.11. The chat the file is for. When it is a user or a room behind a gateway the account is registered with (the gateway's domain a roster item at subscription to or both, whose disco#info names an identity of category gateway) and its own bare JID (a room's JID for a room or its occupant) lists urn:xmpp:http:upload:0 in its disco#info, the slot is asked of that JID, its max-file-size the limit; the gateway's domain is asked only whether it is a gateway, never for uploads (a gateway advertises uploads on its users' and rooms' JIDs only, so generic clients never take it for the server's upload service) (a file over it fails `file exceeds gateway limit (SIZE > MAX)`), and the file goes up in the clear whatever `encrypt` says: the gateway is the recipient's side and nothing of the file is stored on the account's server. A gateway that gives no slot leaves the file to the account's own service, encrypted as `encrypt` says, except for its XEP-0363 <file-too-large/>, which fails the upload `file exceeds gateway limit` (with ` (SIZE > MAX)` when it names its limit): the file would bounce at the gateway. A PUT to the gateway's slot that fails is tried once more through the account's own service, encrypted as `encrypt` says. Since 1.2.14 the PUT to a gateway's slot is public-only (https, no address of this device or a private network) unless its host is the account's server's; with the host's transfer backend, which cannot keep that, a slot on a host of neither the gateway's domain (below it, or the domain above it) nor the server's goes to the account's own service instead. Empty or absent: the account's own service."},
-            "personal": {"type": "bool", "required": true, "doc": "Whether it is personal (0 or 1). Since 1.3.0-rc8 refused when the server offers no personal storage service, never put on the transient one: errorcode {TACKY FILE NO_PERSONAL_STORAGE} when refused at once (`upload` once the services are known), else a failure whose message starts NO_PERSONAL_STORAGE. `file services` says whether there is one (`storage`)."}
+            "peer": {"type": "jid", "required": false, "doc": "Since 1.2.11. The chat the file is for. When it is a user or a room behind a gateway the account is registered with (the gateway's domain a roster item at subscription to or both, whose disco#info names an identity of category gateway) and its own bare JID (a room's JID for a room or its occupant) lists urn:xmpp:http:upload:0 in its disco#info, the slot is asked of that JID, its max-file-size the limit; the gateway's domain is asked only whether it is a gateway, never for uploads (a gateway advertises uploads on its users' and rooms' JIDs only, so generic clients never take it for the server's upload service) (a file over it fails `file exceeds gateway limit (SIZE > MAX)`), and the file goes up in the clear whatever `encrypt` says: the gateway is the recipient's side and nothing of the file is stored on the account's server. A gateway that gives no slot leaves the file to the account's own service, encrypted as `encrypt` says, except for its XEP-0363 <file-too-large/>, which fails the upload `file exceeds gateway limit` (with ` (SIZE > MAX)` when it names its limit): the file would bounce at the gateway. A PUT to the gateway's slot that fails is tried once more through the account's own service, encrypted as `encrypt` says. Since 1.2.14 the PUT to a gateway's slot is public-only (https, no address of this device or a private network) unless its host is the account's server's; with the host's transfer backend, which cannot keep that, a slot on a host of neither the gateway's domain (below it, or the domain above it) nor the server's goes to the account's own service instead. Empty or absent: the account's own service."}
           },
           "reply": "string"
         }
@@ -8406,7 +8394,7 @@
         },
         "upload_file": {
           "kind": "request",
-          "doc": "Since 1.3.0-beta5. Put a file up ahead of its send, as a composer does the moment a file is picked: the upload `send_file -path` would make for the chat now (encrypted as `upload_encrypt` says, to the chat's gateway's own service where `file upload`'s `peer` would name it, the personal storage for the chat with oneself), with no row written and nothing sent. `file <Update>` reports it under `id`, and `file cancel -id` stops it (the answer is then the error `cancelled`). Answers the url (an `aesgcm://` one when encrypted) for a later `send_file -url` or a `send_album` file's `url`, the plaintext's SHA-256 for its `hash`, and whether it went up encrypted; a failed upload is an error with the file module's words (`file not readable`, `file is empty`, `file exceeds server limit (N > M)`, a slot's refusal, a PUT's status). Refused at once with errorcode {MESSAGE UPLOAD_FILE ROUTE} for a chat whose file goes another way at `send_file`: a direct transfer to the contact's device (`p2p_target`), an MTProto secret chat, a Matrix chat or a mail chat; an OTR secret chat as `send_file` refuses a file. A file the host drops instead stays on the server (XEP-0363 has no delete): its url is simply never sent.",
+          "doc": "Since 1.3.0-beta5. Put a file up ahead of its send, as a composer does the moment a file is picked: the upload `send_file -path` would make for the chat now (encrypted as `upload_encrypt` says, to the chat's gateway's own service where `file upload`'s `peer` would name it, the account's upload service otherwise), with no row written and nothing sent. `file <Update>` reports it under `id`, and `file cancel -id` stops it (the answer is then the error `cancelled`). Answers the url (an `aesgcm://` one when encrypted) for a later `send_file -url` or a `send_album` file's `url`, the plaintext's SHA-256 for its `hash`, and whether it went up encrypted; a failed upload is an error with the file module's words (`file not readable`, `file is empty`, `file exceeds server limit (N > M)`, a slot's refusal, a PUT's status). Refused at once with errorcode {MESSAGE UPLOAD_FILE ROUTE} for a chat whose file goes another way at `send_file`: a direct transfer to the contact's device (`p2p_target`), an MTProto secret chat, a Matrix chat or a mail chat; an OTR secret chat as `send_file` refuses a file. A file the host drops instead stays on the server (XEP-0363 has no delete): its url is simply never sent.",
           "since": "1.3.0-beta5",
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},

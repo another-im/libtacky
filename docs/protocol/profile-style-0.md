@@ -230,7 +230,7 @@ node naming its members, not a change to `current`.
 
 | The user's choice | Who sees the accent and background | What the server sees |
 |---|---|---|
-| `publish` off (the default) | the account's own OMEMO devices only (chatstyle-0, sealed) | the sealed item's size, stamp and the own device ids it is sealed to; the picture as an encrypted file of N bytes on the personal storage. Not the colour, not the picture, not that a switch exists |
+| `publish` off (the default) | the account's own OMEMO devices only (chatstyle-0, sealed) | the sealed item's size, stamp and the own device ids it is sealed to; the picture as an encrypted file of N bytes on the upload service. Not the colour, not the picture, not that a switch exists |
 | `publish` on | everyone who can read the account's PEP (access `open`): contacts by `+notify`, anyone by `refresh` | everything public: the accent, the background word, the wallpaper's bytes and their SHA-1 |
 | turned off again (`withdraw`) | nobody, once contacts took the empty style or the delete | that the nodes were emptied and deleted; what a contact or the server kept from before is out of our hands |
 | per-chat `look` | the viewer's own devices only (chatstyle-0, sealed) | nothing: not which chats take whose look |

@@ -7,7 +7,8 @@
 # the modules already treat that chat right -- one row per note, no unread,
 # no presence subscription asked for, the row flagged `self` for the front
 # ends -- and the two things the contract adds: an upload in that chat goes
-# to the personal storage service, and a note from an account with no other
+# to the account's XEP-0363 service like any other (the personal storage
+# service it went to is gone since 1.3.0), and a note from an account with no other
 # device is still sealed: the omemo module's session with oneself gives the
 # sending device a key of its own, so nothing goes in clear, and a send that
 # cannot be sealed fails with a reason and is retried by `message retry`
@@ -59,25 +60,18 @@ proc self_carbon_of {inner} {
     }]
 }
 
-# Seed the file module's discovery with both slot services without a server:
-# the disco#items answer and one disco#info per item, as test_file does.
+# Seed the file module's discovery with the upload service without a server:
+# the disco#items answer and its disco#info, as test_file does.
 proc self_seed_services {} {
     $::_client file DiscoverService [list apply {{s} {}}]
     $::_client file OnDiscoItems [j iq -type result {
         j query -ns http://jabber.org/protocol/disco#items {
             j item -jid media.example.com
-            j item -jid storage.example.com
         }
     }]
-    $::_client file OnDiscoInfo media.example.com {storage.example.com} [j iq -type result {
+    $::_client file OnDiscoInfo media.example.com {} [j iq -type result {
         j query -ns http://jabber.org/protocol/disco#info {
             j feature -var urn:xmpp:http:upload:0
-        }
-    }]
-    $::_client file OnDiscoInfo storage.example.com {} [j iq -type result {
-        j query -ns http://jabber.org/protocol/disco#info {
-            j feature -var urn:xmpp:http:upload:0
-            j feature -var https://ns.another.im/storage/0
         }
     }]
 }
@@ -155,7 +149,7 @@ test selfchat-no-subscription-asked {sending to oneself writes no presence subsc
         set subs
     } -result 0
 
-test selfchat-upload-slot-asks-personal-storage {an upload in the chat with oneself asks storage.<domain> for its slot; any other chat asks media.<domain>} \
+test selfchat-upload-slot-asks-the-upload-service {an upload in the chat with oneself asks the account's XEP-0363 service for its slot, as any other chat does} \
     {*}$self_env -body {
         self_ready
         $::_client omemo set_enabled -jid user@example.com -value 0
@@ -173,7 +167,7 @@ test selfchat-upload-slot-asks-personal-storage {an upload in the chat with ones
             }
         }
         set tos
-    } -result {storage.example.com media.example.com}
+    } -result {media.example.com media.example.com}
 
 test selfchat-single-device-is-sealed {a note to oneself from an account with no other device is OMEMO-encrypted: one key, for this device, and no clear body} \
     {*}$self_env -constraints {[::xmpp::client::omemo::extension_present]} -body {

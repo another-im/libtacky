@@ -527,7 +527,7 @@ test file-discover-answer-from-before-a-drop-is-dropped \
 } -result {1 1 0 {old: new:}}
 
 test file-discover-asks-the-account-domain-first \
-    {the account's domain is probed for the upload feature before the disco#items it listed, and once only when it lists itself: an upload service on the VirtualHost itself (Prosody's mod_http_file_share) is found} \
+    {the account's domain is probed for the upload feature before the disco#items it listed, and once only when it lists itself: an upload service on the VirtualHost itself (Prosody's mod_http_file_share) is found, and the items after it are not asked} \
     {*}$file_env -body {
     set ::_svc NONE
     $::_client conn clear
@@ -545,15 +545,9 @@ test file-discover-asks-the-account-domain-first \
             j feature -var urn:xmpp:http:upload:0
         }
     }]
-    set second [lindex [$::_client conn get_written] end]
-    $::_client conn feed [j iq -type result -id [xsearch $second -get @id] -from muc.test.example.com {
-        j query -ns http://jabber.org/protocol/disco#info {
-            j feature -var http://jabber.org/protocol/muc
-        }
-    }]
-    list [xsearch $first -get @to] [xsearch $first query -get ns] [xsearch $second -get @to] \
+    list [xsearch $first -get @to] [xsearch $first query -get ns] \
         [llength [$::_client conn get_written]] $::_svc
-} -result {test.example.com http://jabber.org/protocol/disco#info muc.test.example.com 3 test.example.com}
+} -result {test.example.com http://jabber.org/protocol/disco#info 2 test.example.com}
 
 # RV26 L11: a disco#items the server refuses or never answers still leaves
 # the domain itself to ask (Prosody's mod_http_file_share on the
@@ -597,9 +591,17 @@ test file-discover-items-error-without-a-domain-service-is-not-kept \
     list $::_svc [expr {[llength [$::_client conn get_written]] - $before}]
 } -result {first: 1}
 
-# --- two slot services --------------------------------------------------
+# --- one slot service ------------------------------------------------------
+#
+# Since 1.3.0 every file goes to the account's XEP-0363 service: the personal
+# storage (https://ns.another.im/storage/0), its `keep` command and the
+# `-personal` option are gone. `-personal` is still taken for one release and
+# ignored with a log line.
 
-proc file_seed_two_services {} {
+# Discovery over muc, a service that also advertises the retired storage
+# feature, and a plain upload item after it: the first XEP-0363 item is the
+# service, whatever else it advertises.
+proc file_seed_services {} {
     $::_client conn clear
     $::_client file DiscoverService [list apply {{s} {}}]
     $::_client file OnDiscoItems [j iq -type result {
@@ -618,19 +620,10 @@ proc file_seed_two_services {} {
     $::_client file OnDiscoInfo upload.test.example.com {storage.test.example.com} [j iq -type result {
         j query -ns http://jabber.org/protocol/disco#info {
             j feature -var urn:xmpp:http:upload:0
-            j x -ns jabber:x:data -type result {
-                j field -var FORM_TYPE -type hidden { j value -body urn:xmpp:http:upload:0 }
-                j field -var max-file-size { j value -body 134217728 }
-            }
-        }
-    }]
-    $::_client file OnDiscoInfo storage.test.example.com {} [j iq -type result {
-        j query -ns http://jabber.org/protocol/disco#info {
-            j feature -var urn:xmpp:http:upload:0
             j feature -var https://ns.another.im/storage/0
             j x -ns jabber:x:data -type result {
                 j field -var FORM_TYPE -type hidden { j value -body urn:xmpp:http:upload:0 }
-                j field -var max-file-size { j value -body 4294967296 }
+                j field -var max-file-size { j value -body 1000 }
             }
         }
     }]
@@ -646,180 +639,76 @@ proc file_slot_targets {} {
     return $tos
 }
 
-test file-discover-two-services {every item is probed; the storage feature names the personal service, the first plain upload item the transient one, each with its own limit} {*}$file_env -body {
-    file_seed_two_services
-    set s [$::_client file services]
-    list [dict get $s upload] [dict get $s upload_max] [dict get $s storage] \
-        [dict get $s storage_max] [dict get $s discovered]
-} -result {upload.test.example.com 134217728 storage.test.example.com 4294967296 1}
-
-test file-discover-keeps-probing-past-the-first-match {the transient service found first does not end the probe: the storage item after it is still asked} {*}$file_env -body {
-    $::_client conn clear
-    $::_client file DiscoverService [list apply {{s} {}}]
-    $::_client file OnDiscoItems [j iq -type result {
-        j query -ns http://jabber.org/protocol/disco#items {
-            j item -jid upload.test.example.com
-            j item -jid storage.test.example.com
+proc file_disco_info_targets {} {
+    set tos {}
+    foreach st [$::_client conn get_written] {
+        if {[xsearch $st query -ns http://jabber.org/protocol/disco#info -get node] ne ""} {
+            lappend tos [xsearch $st -get @to]
         }
-    }]
-    $::_client file OnDiscoInfo upload.test.example.com {storage.test.example.com} [j iq -type result {
-        j query -ns http://jabber.org/protocol/disco#info {
-            j feature -var urn:xmpp:http:upload:0
-        }
-    }]
-    # items query, then one info per item: the second info went out.
-    set infos [llength [$::_client conn get_written]]
-    list $infos [dict get [$::_client file services] discovered]
-} -result {3 0}
-
-test file-slot-personal-routes-to-storage {-personal 1 asks the storage service, -personal 0 the upload service} {*}$file_env -body {
-    file_seed_two_services
-    $::_client conn clear
-    $::_client file slot -name a.png -size 10 -personal 1 -command [list apply {{s} {}}]
-    $::_client file slot -name b.png -size 10 -personal 0 -command [list apply {{s} {}}]
-    $::_client file slot -name c.png -size 10 -command [list apply {{s} {}}]
-    file_slot_targets
-} -result {storage.test.example.com upload.test.example.com upload.test.example.com}
-
-test file-slot-personal-limit-is-the-storage-one {a personal slot is checked against the storage service's max-file-size, not the upload service's} {*}$file_env -body {
-    file_seed_two_services
-    set ::_why {}
-    $::_client file slot -name big.bin -size 200000000 -personal 0 \
-        -command [list apply {{s} {}}] -onerror [list apply {{w} {lappend ::_why $w}}]
-    $::_client conn clear
-    $::_client file slot -name big.bin -size 200000000 -personal 1 \
-        -command [list apply {{s} {}}] -onerror [list apply {{w} {lappend ::_why $w}}]
-    list [llength $::_why] [file_slot_targets]
-} -result {1 storage.test.example.com}
-
-test file-personal-refused-without-storage {against a server with no storage service, -personal 1 is refused, never put on the transient service: a slot fails NO_PERSONAL_STORAGE, an upload is refused with errorcode {TACKY FILE NO_PERSONAL_STORAGE}, and nothing is asked of the upload service} {*}$file_env -body {
-    $::_client conn clear
-    $::_client file DiscoverService [list apply {{s} {}}]
-    $::_client file OnDiscoItems [j iq -type result {
-        j query -ns http://jabber.org/protocol/disco#items {
-            j item -jid upload.test.example.com
-        }
-    }]
-    $::_client file OnDiscoInfo upload.test.example.com {} [j iq -type result {
-        j query -ns http://jabber.org/protocol/disco#info {
-            j feature -var urn:xmpp:http:upload:0
-        }
-    }]
-    $::_client conn clear
-    set ::fp_err ""
-    $::_client file slot -name a.png -size 10 -personal 1 -command [list apply {{s} {}}] \
-        -onerror [list apply {{m} { set ::fp_err $m }}]
-    update
-    set path [file join [tcltest::temporaryDirectory] fp-[pid].png]
-    set f [open $path wb]; puts -nonewline $f x; close $f
-    set code [catch {$::_client file upload -id fp1 -path $path -personal 1} m o]
-    file delete -- $path
-    list [file_slot_targets] [string match NO_PERSONAL_STORAGE* $::fp_err] $code [dict get $o -errorcode]
-} -result {{} 1 1 {TACKY FILE NO_PERSONAL_STORAGE}}
-
-test file-keep-runs-the-command {keep sends the storage service's `keep` command with the https form of the URL and hands back the new URL with the aesgcm fragment restored} {*}$file_env -body {
-    file_seed_two_services
-    $::_client conn clear
-    set frag [string repeat "0a" 12][string repeat "ab" 32]
-    set ::_kept NONE
-    $::_client file keep -url "aesgcm://dl.test.example.com:5446/upload/s1/pic.png#$frag" \
-        -command [list apply {{u} {set ::_kept $u}}]
-    set iq [lindex [$::_client conn get_written] end]
-    set cmd [xsearch $iq command -ns http://jabber.org/protocol/commands -get node]
-    set sent [xsearch $cmd x field value -get body]
-    $::_client iq feed [j iq -type result -id [xsearch $iq -get @id] -from storage.test.example.com {
-        j command -ns http://jabber.org/protocol/commands -node keep -status completed {
-            j x -ns jabber:x:data -type result {
-                j field -var url { j value -body https://dl.test.example.com:5446/storage/h/s2/pic.png }
-            }
-        }
-    }]
-    list [xsearch $iq -get @to] [xsearch $cmd -get @node] $sent $::_kept
-} -result [list storage.test.example.com keep https://dl.test.example.com:5446/upload/s1/pic.png \
-    "aesgcm://dl.test.example.com:5446/storage/h/s2/pic.png#[string repeat "0a" 12][string repeat "ab" 32]"]
-
-test file-keep-of-an-aesgcm-url-refuses-a-plain-http-answer {XEP-0454: a kept aesgcm:// file whose new url is plain http is refused, never turned into an aesgcm:// link} {*}$file_env -body {
-    file_seed_two_services
-    $::_client conn clear
-    set frag [string repeat "0a" 12][string repeat "ab" 32]
-    set ::_kept NONE
-    set ::_why NONE
-    $::_client file keep -url "aesgcm://dl.test.example.com:5446/upload/s1/pic.png#$frag" \
-        -command [list apply {{u} {set ::_kept $u}}] -onerror [list apply {{w} {set ::_why $w}}]
-    set iq [lindex [$::_client conn get_written] end]
-    $::_client iq feed [j iq -type result -id [xsearch $iq -get @id] -from storage.test.example.com {
-        j command -ns http://jabber.org/protocol/commands -node keep -status completed {
-            j x -ns jabber:x:data -type result {
-                j field -var url { j value -body http://dl.test.example.com:5280/storage/h/s2/pic.png }
-            }
-        }
-    }]
-    list $::_kept $::_why
-} -result {NONE {keep answered with a url that is not https}}
-
-# The answer to a keep the last written command asked, naming $url.
-proc file_keep_answer {url} {
-    set iq [lindex [$::_client conn get_written] end]
-    $::_client iq feed [j iq -type result -id [xsearch $iq -get @id] -from storage.test.example.com {
-        j command -ns http://jabber.org/protocol/commands -node keep -status completed {
-            j x -ns jabber:x:data -type result {
-                j field -var url { j value -body $url }
-            }
-        }
-    }]
+    }
+    return $tos
 }
 
-test file-keep-refuses-another-hosts-url {a keep answer naming a host outside the storage service's, the upload service's and the account's domains is refused, an aesgcm key never put on it, and a plain http answer for a plain file too (interop #29 wave 3, storage-2)} {*}$file_env -body {
-    file_seed_two_services
-    set frag [string repeat "0a" 12][string repeat "ab" 32]
-    set out {}
-    foreach {sent answer} [list \
-            "aesgcm://dl.test.example.com:5446/upload/s1/pic.png#$frag" https://evil.example.net/kept/pic.png \
-            https://dl.test.example.com:5446/upload/s1/a.txt https://test.example.com.evil.net/a.txt \
-            https://dl.test.example.com:5446/upload/s1/a.txt http://dl.test.example.com:5280/storage/a.txt \
-            https://dl.test.example.com:5446/upload/s1/a.txt https://share.test.example.com/u/a.txt] {
-        set ::_kept NONE
-        set ::_why NONE
-        $::_client conn clear
-        $::_client file keep -url $sent \
-            -command [list apply {{u} {set ::_kept $u}}] -onerror [list apply {{w} {set ::_why $w}}]
-        file_keep_answer $answer
-        lappend out [list $::_kept $::_why]
+proc file_personal_log {record} { lappend ::fp_log [dict get $record -text] }
+
+test file-discover-stops-at-the-first-upload-service {the first item advertising XEP-0363 is the upload service, the retired storage feature beside it notwithstanding: the items after it are not asked, and `services` names it and its limit alone} {*}$file_env -body {
+    file_seed_services
+    list [file_disco_info_targets] [$::_client file services]
+} -result {{test.example.com upload.test.example.com} {upload upload.test.example.com upload_max 1000 discovered 1}}
+
+test file-personal-is-ignored {-personal, gone with the personal storage, is still taken and ignored: a slot and an upload with -personal 1 go to the XEP-0363 service like any other, and the option is named once in the log for each call} {*}$file_env -body {
+    file_seed_services
+    $::_client conn clear
+    set ::fp_log {}
+    set saved [list [jlog cget -logproc] [jlog cget -defaultlevel]]
+    jlog configure -logproc file_personal_log -defaultlevel debug
+    set path [file join [tcltest::temporaryDirectory] fp-[pid].png]
+    set f [open $path wb]; puts -nonewline $f [string repeat x 10]; close $f
+    try {
+        $::_client file slot -name a.png -size 10 -personal 1 -command [list apply {{s} {}}]
+        $::_client file slot -name b.png -size 10 -personal 0 -command [list apply {{s} {}}]
+        set code [catch {$::_client file upload -id fp1 -path $path -personal 1 \
+            -command [list apply {{u} {}}]} m]
+        update
+    } finally {
+        jlog configure -logproc [lindex $saved 0] -defaultlevel [lindex $saved 1]
+        file delete -- $path
     }
-    set out
-} -result {{NONE {keep answered with a url on another host}} {NONE {keep answered with a url on another host}} {NONE {keep answered with a url that is not https}} {https://share.test.example.com/u/a.txt NONE}}
+    list $code [file_slot_targets] \
+        [llength [lsearch -all -inline $::fp_log {file slot: -personal is gone*}]] \
+        [llength [lsearch -all -inline $::fp_log {file upload: -personal is gone*}]]
+} -result {0 {upload.test.example.com upload.test.example.com upload.test.example.com} 1 1}
 
-test file-keep-without-storage-fails {keep against a server with no storage service reports it} {*}$file_env -body {
-    $::_client conn clear
-    $::_client file DiscoverService [list apply {{s} {}}]
-    $::_client file OnDiscoItems [j iq -type result {
-        j query -ns http://jabber.org/protocol/disco#items { j item -jid upload.test.example.com }
-    }]
-    $::_client file OnDiscoInfo upload.test.example.com {} [j iq -type result {
-        j query -ns http://jabber.org/protocol/disco#info { j feature -var urn:xmpp:http:upload:0 }
-    }]
-    set ::_why NONE
-    $::_client file keep -url https://x/y.png -command [list apply {{u} {}}] \
-        -onerror [list apply {{w} {set ::_why $w}}]
-    set ::_why
-} -result {no personal storage advertised by server}
+test file-personal-passes-the-wire {a frame still carrying `personal` is admitted for `file upload` and `file slot`: the schema no longer names it, and the wire passes an argument it does not name on to the method} -body {
+    package require tacky::core::wire
+    list [::tacky::core::wire::refusal file upload {acc user@test.example.com encrypt 0 id 1 path /x personal 1}] \
+        [::tacky::core::wire::refusal file slot {acc user@test.example.com mime a/b name a size 1 personal 1}]
+} -result {{} {}}
 
-test file-keep-refusal-without-onerror-is-a-method-error {with a -command and no -onerror, keep against a server with no storage service is an error <MethodError> naming the method; it was only logged} {*}$file_env -body {
+test file-over-the-limit-fails-locally {the service's max-file-size is the quota, checked here: a slot or an upload over it fails `file exceeds server limit (SIZE > MAX)` and no slot is asked, -personal 1 or not} {*}$file_env -body {
+    file_seed_services
     $::_client conn clear
-    $::_client file DiscoverService [list apply {{s} {}}]
-    $::_client file OnDiscoItems [j iq -type result {
-        j query -ns http://jabber.org/protocol/disco#items { j item -jid upload.test.example.com }
-    }]
-    $::_client file OnDiscoInfo upload.test.example.com {} [j iq -type result {
-        j query -ns http://jabber.org/protocol/disco#info { j feature -var urn:xmpp:http:upload:0 }
-    }]
-    set ::got NONE
-    set me [method_errors {
-        $::_client file keep -url https://x/y.png -command [list apply {{u} { set ::got $u }}]
-    }]
-    set e [lindex $me 0]
-    list $::got [llength $me] [dict get $e -module] [dict get $e -method] [dict get $e -message]
-} -result {NONE 1 file keep {no personal storage advertised by server}}
+    set ::fp_why {}
+    set path [file join [tcltest::temporaryDirectory] fp-big-[pid].bin]
+    set f [open $path wb]; puts -nonewline $f [string repeat x 2000]; close $f
+    try {
+        $::_client file slot -name big.bin -size 2000 -personal 1 -command [list apply {{s} {}}] \
+            -onerror [list apply {{w} { lappend ::fp_why $w }}]
+        $::_client file upload -id fp2 -path $path -personal 1 -command [list apply {{u} {}}] \
+            -onerror [list apply {{w} { lappend ::fp_why $w }}]
+        update
+    } finally {
+        file delete -- $path
+    }
+    list $::fp_why [file_slot_targets]
+} -result {{{file exceeds server limit (2000 > 1000)} {file exceeds server limit (2000 > 1000)}} {}}
+
+test file-keep-is-gone {`file keep`, the storage service's command, is no method any more} {*}$file_env -body {
+    file_seed_services
+    $::_client conn clear
+    list [catch {$::_client file keep -url https://x/y.png -command [list apply {{u} {}}]}] \
+        [llength [$::_client conn get_written]]
+} -result {1 0}
 
 # --- storage round-trip ---------------------------------------------------
 

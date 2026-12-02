@@ -418,9 +418,9 @@ test jinglefile-target-off-falls-back-where-no-upload {with the switch off a fil
     ::ftt::give_caps c $::ftt::RFULL $::ftt::FEATS_DC
     tacky setting set -key file_transfer_p2p -value 0
     set unknown [c message p2p_target -chat $::ftt::RBARE -size 1000]
-    set ::tacky_message::UploadServicesForTest {upload "" upload_max 0 storage "" storage_max 0 discovered 1}
+    set ::tacky_message::UploadServicesForTest {upload "" upload_max 0 discovered 1}
     set none [c message p2p_target -chat $::ftt::RBARE -size 1000]
-    set ::tacky_message::UploadServicesForTest {upload upload.capulet.lit upload_max 5000 storage "" storage_max 0 discovered 1}
+    set ::tacky_message::UploadServicesForTest {upload upload.capulet.lit upload_max 5000 discovered 1}
     list $unknown $none [c message p2p_target -chat $::ftt::RBARE -size 1000] \
         [c message p2p_target -chat $::ftt::RBARE -size 6000] \
         [c message p2p_target -chat room@conference.capulet.lit?join -size 6000]
@@ -435,7 +435,7 @@ test jinglefile-upload-fails-for-want-of-a-service-goes-direct {with the switch 
     set ts [c message send_file -chat $::ftt::RBARE -path $path]
     set before [llength [::ftt::sids c]]
     # The probe has answered: no upload service. The upload fails so.
-    set ::tacky_message::UploadServicesForTest {upload "" upload_max 0 storage "" storage_max 0 discovered 1}
+    set ::tacky_message::UploadServicesForTest {upload "" upload_max 0 discovered 1}
     c file Abort $ts failed "no upload service advertised by server"
     update
     list $before [llength [::ftt::sids c]] [dict get [lindex [::ftt::rows c $::ftt::RBARE] 0] server_status]
@@ -448,7 +448,7 @@ test jinglefile-cancelled-upload-is-not-sent-direct {an upload the user cancelle
     tacky setting set -key file_transfer_p2p -value 0
     set path [::ftt::write_file g.bin 1000]
     set ts [c message send_file -chat $::ftt::RBARE -path $path]
-    set ::tacky_message::UploadServicesForTest {upload "" upload_max 0 storage "" storage_max 0 discovered 1}
+    set ::tacky_message::UploadServicesForTest {upload "" upload_max 0 discovered 1}
     c file cancel -id $ts
     update
     list [llength [::ftt::sids c]] [dict get [lindex [::ftt::rows c $::ftt::RBARE] 0] server_status]
@@ -564,7 +564,7 @@ test jinglefile-known-over-the-limit-is-not-tried {a file over the server's know
     ::ftt::contacts
     ::ftt::give_caps c $::ftt::RFULL $::ftt::FEATS_DC
     tacky setting set -key file_transfer_p2p -value 0
-    set ::tacky_message::UploadServicesForTest {upload upload.capulet.lit upload_max 500 storage "" storage_max 0 discovered 1}
+    set ::tacky_message::UploadServicesForTest {upload upload.capulet.lit upload_max 500 discovered 1}
     tacky setting set -key file_direct_fallback -value 0
     try {
         c conn clear

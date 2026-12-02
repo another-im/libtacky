@@ -1170,16 +1170,23 @@ beside the mute list and the pins: always sealed, signed, read under
 `-signer verified`, last stamp wins. The picture is not in PEP: an item is
 bounded by the stanza and read by every device at every connect, so the
 bytes go encrypted (a fresh AES-256-GCM key, as an OMEMO media share) to
-the personal storage, which exists for the user's own files that must not
-expire, and only the aesgcm:// URL rides in the sealed item; a fetch takes
-only a host of the account's own services (storage-0.md §6), checks the
-hash and keeps the file as any OMEMO file. "Transient service plus keep"
-is the fallback when the storage refuses the upload: keep is the storage
-service's own command, so with no storage service there is neither and
-the call says "no personal storage". Own-account only: a "set for both"
+the account's XEP-0363 service, and only the aesgcm:// URL rides in the
+sealed item; a fetch takes only a host of the account's own services,
+checks the hash and keeps the file as any OMEMO file. Own-account only: a "set for both"
 would be a message payload and another trust question, not asked. The row
 carries the chat's own style; the default stays a separate entry the host
 folds in (no copy of the default on every row).
+
+**One upload service (2026-12-02, since 1.3.0).** The owner: "We follow
+the standards as far as possible; quotas we can check locally." The
+personal storage (https://ns.another.im/storage/0: a second XEP-0363
+service with a `keep` command) is gone: no server offered it, and since
+1.3.0-rc8 refusing `-personal 1` without it broke Saved messages and
+every picture the hosts keep. file.tcl probes until the first XEP-0363
+item and sends every file there; its max-file-size is the quota, checked
+before any slot (OnServiceForUpload, SlotAt). `-personal` is taken and
+ignored with a log line (DropPersonal) for one release; drop it after
+1.3.
 
 **Social feeds (2026-11-17, since 1.3.0).** Round r13's lane SOC. The
 posts of the feeds the account reads as its own (its microblog, a

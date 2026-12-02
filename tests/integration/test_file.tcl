@@ -275,6 +275,39 @@ namespace eval ::test::file_int {
                 [string match */np.png#* $aurl]
         } -result {1 {} -1 -1 ok 1 1}
 
+    # Since 1.3.0 there is no personal storage: `-personal 1`, as a host
+    # written for it still passes, is ignored, and the file goes to the
+    # server's XEP-0363 service like any other.
+    test file-int-personal-goes-to-the-upload-service \
+        {romeo's `file upload -personal 1` goes up to the rig's XEP-0363 service, whose url gives back the same bytes, and `file services` names that service alone} \
+        {*}$common -body {
+            variable ROMEO
+            variable TIMEOUT
+            set dir [file join [::tcltest::temporaryDirectory] file-int-pers-[pid]]
+            file mkdir $dir
+            set plain [string repeat "a saved note's file " 300]
+            set p [file join $dir saved.txt]
+            set f [open $p wb]; puts -nonewline $f $plain; close $f
+            set c [tacky client $ROMEO]
+            set var [namespace current]::up
+            set $var ""
+            $c file upload -id pers[clock microseconds] -path $p -encrypt 0 -personal 1 \
+                -command [list apply {{var url} { set $var [list ok $url] }} $var] \
+                -onerror [list apply {{var m} { set $var [list error $m] }} $var]
+            wait_var $var $TIMEOUT
+            lassign [set $var] ok url
+            set var [namespace current]::landed
+            set $var ""
+            $c file download -url $url \
+                -command [list apply {{var args} { set $var ok }} $var] \
+                -onerror [list apply {{var m} { set $var $m }} $var]
+            wait_var $var $TIMEOUT
+            set back [$c file read -url $url]
+            set s [$c file services]
+            list $ok [string match https://127.0.0.1:*/*/saved.txt $url] [set $var] \
+                [expr {$back eq $plain}] [lsort [dict keys $s]] [expr {[dict get $s upload] ne ""}]
+        } -result {ok 1 ok 1 {discovered upload upload_max} 1}
+
     # Since 1.3.0: such a share (file_never_plain, a chat without OMEMO)
     # carries the host's tiny PNG (thumb-png, at most 32 px and 2 KiB) and
     # the picture's size in a sourceless SIMS, never its JPEG or hash: the

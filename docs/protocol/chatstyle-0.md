@@ -12,9 +12,9 @@
 | **Namespace** | `https://ns.another.im/chatstyle/0` (node and payload) |
 | **Status** | Implemented (docs/features.md: 🔵 MOSTLY) |
 | **Since** | libtacky v1.3.0 |
-| **Code** | `tacky/xmpp/modules/chatsync.tcl` (`set_style`, `clear_style`, `style`, `styles`, `StylesItem`, `ApplyStylesItem`, `StartImage`, `FetchImage`), `tacky/xmpp/modules/pte_seal.tcl` (`tacky_pte_list`), `tacky/xmpp/modules/file.tcl` (`upload -encrypt 1 -personal 1`, `keep`, `download`, `KeepHostOk`) |
+| **Code** | `tacky/xmpp/modules/chatsync.tcl` (`set_style`, `clear_style`, `style`, `styles`, `StylesItem`, `ApplyStylesItem`, `StartImage`, `FetchImage`), `tacky/xmpp/modules/pte_seal.tcl` (`tacky_pte_list`), `tacky/xmpp/modules/file.tcl` (`upload -encrypt 1`, `download`) |
 | **Disco feature** | `https://ns.another.im/chatstyle/0+notify` (XEP-0163 notification filter; `tacky/xmpp/modules/pte_seal.tcl:tacky_pte_list` constructor). No plain feature. |
-| **Depends on** | XEP-0060, XEP-0163, XEP-0223, XEP-0477, XEP-0363, XEP-0454 (aesgcm URLs), [sealed-1.md](sealed-1.md), [storage-0.md](storage-0.md) |
+| **Depends on** | XEP-0060, XEP-0163, XEP-0223, XEP-0477, XEP-0363, XEP-0454 (aesgcm URLs), [sealed-1.md](sealed-1.md) |
 
 ## 1. Purpose and requirements
 
@@ -128,9 +128,8 @@ On the node the item is a XEP-0477 item under `https://ns.another.im/sealed/1`, 
   whitelist. Published only through `pubsub.tcl:publishPrivate`.
 - Changes reach other devices as PEP notifications (`+notify` in caps),
   taken only from the account's own bare JID.
-- The picture: on the account's personal storage service
-  (`https://ns.another.im/storage/0`, [storage-0.md](storage-0.md)), an ordinary
-  XEP-0363 upload of the ciphertext.
+- The picture: on the account's XEP-0363 upload service, an ordinary
+  upload of the ciphertext.
 
 ## 5. Processing
 
@@ -148,15 +147,12 @@ Writer:
   publishes nothing (the same values, or only a secret chat's style).
 - `set_style -image PATH`: the file must be a JPEG, PNG or WebP by its own
   first bytes and at most 4 MiB. The other options apply and go up at
-  once. Then, when discovery found a personal storage service, the file is
-  encrypted like an OMEMO media share (AES-256-GCM, a fresh key and IV,
-  `file upload -encrypt 1 -personal 1`); when that service gives no slot or
-  takes no PUT, it goes to the transient upload service and is copied into
-  the storage with `file keep`. The `aesgcm://` URL, with the type, size,
+  once. Then the file is encrypted like an OMEMO media share (AES-256-GCM,
+  a fresh key and IV, `file upload -encrypt 1`) and goes to the upload
+  service. The `aesgcm://` URL, with the type, size,
   dimensions and the plaintext's hash, goes on the style with
-  `wallpaper='image'`, which is published again. Without a storage
-  service the call fails `no personal storage`; the rest of the style
-  stands. A wallpaper change for the chat while the picture goes up wins:
+  `wallpaper='image'`, which is published again. A failed upload fails
+  the call; the rest of the style stands. A wallpaper change for the chat while the picture goes up wins:
   the upload's end puts nothing on the style.
 
 Reader (`pte_seal.tcl:tacky_pte_list Apply`, then
@@ -179,9 +175,8 @@ Reader (`pte_seal.tcl:tacky_pte_list Apply`, then
    carries the whole list.
 5. Each picture not in the file store yet is fetched once (on the apply,
    after the upload here, and at every `<Ready>` for one still missing):
-   only when its URL's host is within the domain of the storage service,
-   of the upload service or of the account (`file KeepHostOk`, the rule of
-   storage-0.md §6), else it is never fetched, left out of what the host
+   only when its URL's host is within the domain of the upload service or
+   of the account, else it is never fetched, left out of what the host
    sees, and logged once. The bytes are checked against the GCM tag and
    the style's `hash` (`file ExpectHashes`) and kept as any OMEMO file is
    (encrypted at rest by default). The row and `<ChatStyles>` are said
@@ -205,7 +200,7 @@ Reader (`pte_seal.tcl:tacky_pte_list Apply`, then
   change that would pass it is refused in words.
 - One picture per chat. A changed picture is a new URL and is fetched
   again.
-- Nothing is ever deleted on the storage service: `-wallpaper` other than
+- Nothing is ever deleted on the upload service: `-wallpaper` other than
   `image`, and `clear_style`, drop the reference only; the service's own
   quota rules apply.
 - A host decodes the picture; libtacky reads only its first bytes for the
@@ -215,7 +210,7 @@ Reader (`pte_seal.tcl:tacky_pte_list Apply`, then
 
 - The server learns the node, the item's size, the stamp and the own
   device ids the item is sealed to (as for every sealed node), not which
-  chats have which style; from the storage service, that a file of N
+  chats have which style; from the upload service, that a file of N
   bytes was uploaded, its name `wallpaper.<ext>`. The key never leaves the
   sealed item.
 - The account's accent, background and every chat's
@@ -230,7 +225,7 @@ Reader (`pte_seal.tcl:tacky_pte_list Apply`, then
   older stamp than the one kept here is never applied.
 - A forged or altered item still could not make a device fetch from a
   third party: the picture's host must be the account's own services'.
-- A swapped file on the storage fails the GCM tag or the hash and is not
+- A swapped file on the upload service fails the GCM tag or the hash and is not
   kept.
 - It can withhold the item or the file, or delete the node; the styles
   here stay and go back up with the next change.
@@ -239,4 +234,4 @@ Reader (`pte_seal.tcl:tacky_pte_list Apply`, then
 
 No other client reads this node; it is whitelist, so contacts never see it.
 A device without an OMEMO identity neither reads nor writes it. A server
-without a personal storage service syncs the styles without pictures.
+without an upload service syncs the styles without pictures.

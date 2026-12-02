@@ -350,7 +350,6 @@ tacky::type tacky_schedule {
                 $client file upload -id [dict get $row timestamp] -path $path \
                     -encrypt [$client message UploadEncrypt [dict get $row encryption] $chatJid] \
                     -hide [$client message UploadHide [dict get $row encryption] $chatJid] \
-                    -personal [$client message IsSelfChat $chatJid] \
                     -command [mymethod OnUploaded $chatJid $oid $i] \
                     -onerror [mymethod OnUploadFailed $chatJid $oid]
                 return

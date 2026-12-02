@@ -66,7 +66,7 @@ namespace eval ::test::gwup_int {
         set size [attr $r size]
         lappend Slots [list [bare [attr $req from]] [attr $req to] $name $size]
         [tacky client $JULIET] file slot -name $name -size $size \
-            -mime [attr $r content-type] -personal 0 \
+            -mime [attr $r content-type] \
             -command [list apply {{h req d} {
                 set put [dict get $d put_url]
                 if {$::test::gwup_int::BreakPut} {

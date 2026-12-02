@@ -20,7 +20,24 @@ Host-visible
   therefore also takes other spellings of a numeric passphrase (`0x7b`,
   `+123` for `123`); the restored keyring is keyed to the text typed.
 
+Removed
+- The personal file storage (https://ns.another.im/storage/0) is gone:
+  no server offered it, and since 1.3.0-rc8 the refusal of `-personal 1`
+  without it (NO_PERSONAL_STORAGE) broke Saved messages and the pictures
+  hosts keep. Every file goes to the account's XEP-0363 service, the
+  first item that advertises it. `file keep` is gone, `file services`
+  answers no `storage` or `storage_max`, and `file upload` and `file
+  slot` take no `-personal`: still passed, it is ignored with a log line,
+  for this release only. A file over the service's max-file-size still
+  fails `file exceeds server limit (SIZE > MAX)` before any slot is
+  asked. docs/protocol/storage-0.md is removed.
+
 Tests
+- test_file's storage cases replaced: discovery stops at the first upload
+  service, `-personal 1` uploads there, an over-size file fails before
+  any slot, `file keep` is no method, a frame carrying `personal` is
+  still admitted; the integration suite test_file uploads with
+  `-personal 1` to the rig's XEP-0363 service and reads it back.
 - test_calls_invite's held invite is stamped ten minutes ago, not on a
   fixed date that fell behind the 30-day offline floor.
 

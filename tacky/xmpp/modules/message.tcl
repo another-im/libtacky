@@ -7755,7 +7755,6 @@ tacky::type tacky_message {
                     -name [dict getdef $att name ""] -encrypt [$self UploadEncrypt $enc $chatJid] \
                     -hide [$self UploadHide $enc $chatJid] \
                     -peer [$self UploadPeer $chatJid $enc] \
-                    -personal [$self IsSelfChat $chatJid] \
                     -command [mymethod OnAlbumUploaded $chatJid $oid $ts $i] \
                     -onerror [mymethod OnAlbumUploadError $chatJid $oid $ts $i]
                 return
@@ -8884,7 +8883,6 @@ tacky::type tacky_message {
             if {$hide ne "0"} { lassign [upload_hidden_slot $hide $name $mime] name mime }
         }
         $client file slot -name $name -size $size -mime $mime \
-            -personal [$self IsSelfChat $chatJid] \
             -onerror $ecb \
             -command [mymethod OnUploadSlot $encrypt $cmd]
     }
@@ -8899,8 +8897,8 @@ tacky::type tacky_message {
     # the moment a file is picked, with no row written and nothing sent.
     # The upload is the one send_file -path would make for the chat now
     # (StartUpload's): encrypted as UploadEncrypt says, to the chat's
-    # gateway's service where UploadPeer names one, the personal storage
-    # for the chat with oneself; under the host's ID (a negative number, so
+    # gateway's service where UploadPeer names one, the account's upload
+    # service otherwise; under the host's ID (a negative number, so
     # neither a row's stamp nor one NewTransfer counts out), so `file
     # <Update>` reports it by that and `file cancel -id` stops it. Answers {url
     # hash encrypt}: the url (aesgcm:// when encrypted) for a send_file
@@ -8948,7 +8946,6 @@ tacky::type tacky_message {
         catch {set hash [sha256_file_b64 $path]}
         $client file upload -id $opts(-id) -path $path -name $opts(-name) \
             -encrypt $encrypt -hide [$self UploadHide $encMode $chatJid] \
-            -personal [$self IsSelfChat $chatJid] \
             -peer [$self UploadPeer $chatJid $encMode] \
             -command [mymethod OnFileUploaded $opts(-command) $opts(-onerror) $hash $encrypt] \
             -onerror $opts(-onerror)
@@ -8984,7 +8981,6 @@ tacky::type tacky_message {
         $client file upload -id $ts -path $path -name [dict getdef $att name ""] \
             -encrypt [$self UploadEncrypt $encMode $chatJid] \
             -hide [$self UploadHide $encMode $chatJid] \
-            -personal [$self IsSelfChat $chatJid] \
             -peer [$self UploadPeer $chatJid $encMode] \
             -command [mymethod OnUploadDone $chatJid $oid $ts $path $att $encMode $direct] \
             -onerror [mymethod OnUploadError $chatJid $oid $ts $path $att $encMode $direct]
@@ -9604,7 +9600,6 @@ tacky::type tacky_message {
 
     method StickerFallbackUpload {chatJid oid dir path} {
         $client file upload -path $path -encrypt 1 -hide [$self UploadHideNow $chatJid] \
-            -personal [$self IsSelfChat $chatJid] \
             -command [mymethod StickerFallbackDone $chatJid $oid $dir] \
             -onerror [list apply {{self chatJid oid dir why} {
                 jlog warn "sticker $oid: its encrypted copy was not uploaded ($why); sent with its name"
@@ -11673,7 +11668,7 @@ tacky::type tacky_message {
                 $client file upload -id $ts -path $path -name [dict getdef $att name ""] \
                     -encrypt [$self UploadEncrypt "" $target] \
                     -hide [$self UploadHideNow $target] \
-                    -personal [$self IsSelfChat $target] -peer [$self UploadPeer $target ""] \
+                    -peer [$self UploadPeer $target ""] \
                     -command $done \
                     -onerror [mymethod OnForwardUploadError $target $oid $ts ""]
                 return $ts
@@ -11768,7 +11763,7 @@ tacky::type tacky_message {
         }
         $client file upload -id $ts -path $copy -encrypt [$self UploadEncrypt "" $target] \
             -hide [$self UploadHideNow $target] \
-            -personal [$self IsSelfChat $target] -peer [$self UploadPeer $target ""] \
+            -peer [$self UploadPeer $target ""] \
             -command [mymethod OnForwardCopyUploaded $dir $target $oid $ts $att $header $origBody] \
             -onerror [mymethod OnForwardUploadError $target $oid $ts $dir]
     }

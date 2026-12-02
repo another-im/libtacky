@@ -475,9 +475,9 @@ host's own.
   shows. Absent, the host's default (another.im: people round, rooms a
   rounded square).
 - `wallpaper`: `pattern`, `plain`, `none`, or `image`, a space and the
-  picture's `aesgcm://` URL (XEP-0454) on the account's personal storage
-  ([storage-0.md](storage-0.md)), which the host uploads encrypted
-  (`file upload -encrypt 1 -personal 1`) and every device fetches by that
+  picture's `aesgcm://` URL (XEP-0454) on the account's XEP-0363 upload
+  service, which the host uploads encrypted
+  (`file upload -encrypt 1`) and every device fetches by that
   URL; the key rides in the URL, and the list is sealed to the account's
   own devices.
 - None of them is a criterion: matching ignores them.

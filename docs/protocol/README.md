@@ -36,7 +36,7 @@ All private PEP nodes of the account, sealed to its own devices.
 | `https://ns.another.im/drafts/1` | The first sealed-draft envelope, before `sealed:1` | Legacy | v0.9.9-alpha3 | [drafts-1.md](drafts-1.md) |
 | `https://ns.another.im/chatpins/0` | The chats pinned to the top of the chat list, in pin order | Implemented (MOSTLY) | v1.0.0-beta1 | [chatpins-0.md](chatpins-0.md) |
 | `https://ns.another.im/chatlist-channels/0` | A MUX room's other channels shown as chat-list rows of their own, kept in the room's XEP-0402 bookmark extensions | Implemented | v1.3.0-rc2 | [chatlist-channels-0.md](chatlist-channels-0.md) |
-| `https://ns.another.im/chatstyle/0` | Each chat's style (wallpaper, accent, dim, blur, an encrypted picture on the personal storage) and the account's default; a newer list replaces them whole | Removed (since 1.3.0 the hosts' data in the sync store or shared items, [sync-0.md](sync-0.md); not carried over: each device deletes the old node once, unread) | v1.3.0 | [chatstyle-0.md](chatstyle-0.md) |
+| `https://ns.another.im/chatstyle/0` | Each chat's style (wallpaper, accent, dim, blur, an encrypted picture on the upload service) and the account's default; a newer list replaces them whole | Removed (since 1.3.0 the hosts' data in the sync store or shared items, [sync-0.md](sync-0.md); not carried over: each device deletes the old node once, unread) | v1.3.0 | [chatstyle-0.md](chatstyle-0.md) |
 | `https://ns.another.im/style-publish/0` | The account's "Publish appearance" switch, with its own stamp: the newest explicit flip wins | Removed (since 1.3.0 the hosts' data in the sync store or shared items, [sync-0.md](sync-0.md); not carried over: each device deletes the old node once, unread) | v1.3.0-rc7 | [style-publish-0.md](style-publish-0.md) |
 | `https://ns.another.im/chatunread/0` | The chats marked unread, each with the moment it was marked; a newer list replaces the marks whole | Implemented (MOSTLY) | v1.2.4 | [chatunread-0.md](chatunread-0.md) |
 | `https://ns.another.im/autofetch-senders/0` | The senders the user trusts for auto-download (a bare JID, or a room's occupant by its occupant id there); a newer list replaces them whole | Implemented (MOSTLY) | v1.3.0-beta6 | [autofetch-senders-0.md](autofetch-senders-0.md) |
@@ -97,7 +97,6 @@ All private PEP nodes of the account, sealed to its own devices.
 | `https://ns.another.im/profile-style/0` | The profile's look: the avatar's shape and ring, an accent, a wallpaper (its bytes in a data node as XEP-0084's); public or only for the account's own devices | Removed (since 1.3.0 the hosts' data in the sync store or shared items, [sync-0.md](sync-0.md); not carried over: each device deletes the old node once, unread) | v1.3.0 | [profile-style-0.md](profile-style-0.md) |
 | `https://ns.another.im/pep-expiry/0` | `<expires at/>` inside a XEP-0107 mood or XEP-0108 activity: a status that ends by itself | Implemented (MOSTLY) | v1.1.0-beta1 | [pep-expiry-0.md](pep-expiry-0.md) |
 | `https://ns.another.im/directory/0` | Listing oneself in a people directory (name, phone, personal code); the search is XEP-0055 | Implemented, client side (MOSTLY, under XEP-0055); the service left libtacky in 1.3.0 for anotherim-server's directory/, whose directory/docs/directory-0.md is the full spec | v1.1.0-beta1 | [directory-0.md](directory-0.md) (the client's two iqs) |
-| `https://ns.another.im/storage/0` | Marks a XEP-0363 service as the personal storage (quota-bound, never expiring), with its `keep` command | Implemented, client side (MOSTLY) | v0.9.9-alpha3 | [storage-0.md](storage-0.md) |
 | `https://ns.another.im/pie/0` | Client data inside a XEP-0227 portable backup, and the sealed backup file | Implemented (MOSTLY) | v0.9.9-alpha3 | [pie-0.md](pie-0.md) |
 | `https://ns.another.im/client-access/0` | A XEP-0494 client's sessions (resource, address, online or hibernated, since), push registrations and last address, from anotherim-server's mod_client_access | Implemented, client side (MOSTLY, under XEP-0494) | v1.1.8 | [client-access-0.md](client-access-0.md) |
 | `https://ns.another.im/mux/0` | MUX rooms and channels: creation, update, destruction, the native join and leave, subscriptions, participants, summary, the space node's channel extension, invite extensions and preview (module `mux`) | Implemented, client side (WIP) | v1.3.0 | the MUX service's own docs/protocol/mux-0.md (the service defines it; not copied here) |
@@ -188,7 +187,6 @@ workspace; libtacky's names:
 | `urn:tacky:service:0` | `https://ns.another.im/service/0` |
 | `urn:tacky:silent:0` | `https://ns.another.im/silent/0` |
 | `urn:tacky:spans:0` | `https://ns.another.im/spans/0` |
-| `urn:tacky:storage:0` | `https://ns.another.im/storage/0` |
 | `urn:tacky:stories-viewed:0` | `https://ns.another.im/stories-viewed/0` |
 | `urn:tacky:tags:0` | `https://ns.another.im/tags/0` |
 | `urn:tacky:test:deep` | `https://ns.another.im/test/deep` |

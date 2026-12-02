@@ -131,28 +131,25 @@ catch {package require tacky::crypto}
 #       -> {hash H downloaded 0|1 localpath P encrypted 0|1}
 #   $client file export   -url U | -path P -to DEST [-command {cb ok}]
 #   $client file plain_copy -url U | -path P [-command {cb $path}] ;# a scratch copy, for an external app
-#   $client file upload   -id ID -path P [-name N] [-encrypt 0|1] [-hide 0|1|name] [-personal 0|1] [-peer CHAT] \
+#   $client file upload   -id ID -path P [-name N] [-encrypt 0|1] [-hide 0|1|name] [-peer CHAT] \
 #       -command {cb $getUrl} [-onerror {cb $why}] ;# "" on failure, or $why with -onerror
-#   $client file slot     -name N -size BYTES [-mime M] [-personal 0|1] \
+#   $client file slot     -name N -size BYTES [-mime M] \
 #       -command {cb $slotDict} [-onerror {cb $why}]
-#   $client file keep     -url U -command {cb $newUrl} [-onerror {cb $why}]
-#   $client file services                                     ;# the two slot services
+#   $client file services                                     ;# the upload service
 #   $client file cancel   -id ID | -url U | -path P
 #   $client file uncache  -url U | -path P
 #   $client file set_thumbnail -url U | -path P -data BYTES [-mime M] \
 #       [-width W -height H]          ;# keep a thumbnail the host drew (see below)
 #   $client file get_thumbnail -url U | -path P  ;# -> {data mime width height}
 #
-# Two slot services (docs/protocol/storage-0.md). The domain's disco items are all
-# probed: the one advertising https://ns.another.im/storage/0 beside XEP-0363 is the
-# personal storage (storage.<domain>: quota-bound, never expiring), the first
-# other XEP-0363 item is the transient upload service (media.<domain>:
-# retention by size). `-personal 1` asks the storage service and is what the
-# chat with oneself (Saved messages) uses; against a server with no storage
-# service it falls back to the upload service and says so in the log. `keep`
-# is the storage service's XEP-0050 `keep` command: one of our transient URLs
-# copied into the personal storage, the new URL handed back -- with the
-# aesgcm fragment of the original carried over, since the bytes are the same.
+# One slot service: the account's domain, then its disco items, are probed
+# and the first that advertises XEP-0363 (and is no gateway) is the upload
+# service, every file of the account's going there, the chat with oneself's
+# too. Its max-file-size is the quota checked here, before any slot is
+# asked. Until 1.3.0 a second service marked https://ns.another.im/storage/0
+# was a personal storage with a `keep` command; no server offered it and it
+# is gone: `-personal`, still accepted for one release, is ignored with a
+# log line.
 #
 # A gateway's own upload service (since 1.2.11). `upload -peer CHAT` names
 # the chat the file is for; when CHAT is a user or a room behind a gateway
@@ -184,7 +181,6 @@ tacky::type tacky_file {
     option -client -readonly yes
 
     typevariable NS         urn:xmpp:http:upload:0
-    typevariable NS_STORAGE https://ns.another.im/storage/0
     typevariable DISCO_ITEMS http://jabber.org/protocol/disco#items
     typevariable DISCO_INFO  http://jabber.org/protocol/disco#info
     # An HTTP transfer fails when nothing moves for TIMEOUT_MS: the watch
@@ -209,8 +205,6 @@ tacky::type tacky_file {
     variable client
     variable ServiceJid  ""   ;# discovered upload component ("" = none/unknown)
     variable MaxFileSize 0    ;# bytes; 0 = unknown / no advertised limit
-    variable StorageJid  ""   ;# the personal storage service ("" = none)
-    variable StorageMaxFileSize 0
     variable Candidate   ""   ;# the transient service seen so far in a probe
     variable CandidateMax 0
     variable Discovered  0    ;# whether discovery has been attempted this session
@@ -319,8 +313,6 @@ tacky::type tacky_file {
     method OnDisconnect {args} {
         set ServiceJid ""
         set MaxFileSize 0
-        set StorageJid ""
-        set StorageMaxFileSize 0
         set Candidate ""
         set CandidateMax 0
         set Discovered 0
@@ -2733,15 +2725,13 @@ tacky::type tacky_file {
     method UploadSealed {args} { $self Upload 1 {*}$args }
 
     method Upload {sealed args} {
-        array set opts {-id "" -path "" -name "" -command "" -onerror "" -encrypt 0 -personal 0 -peer ""
+        array set opts {-id "" -path "" -name "" -command "" -onerror "" -encrypt 0 -peer ""
             -hide ""}
         array set opts $args
+        $self DropPersonal upload opts
         set id $opts(-id)
         set path $opts(-path)
         set cmd $opts(-command)
-        if {[string is true -strict $opts(-personal)] && $Discovered && $StorageJid eq ""} {
-            return -code error -errorcode {TACKY FILE NO_PERSONAL_STORAGE} "file upload: $NoPersonal"
-        }
 
         set id [$self NewTransfer upload "" $id]
         dict set Transfers($id) sealed $sealed
@@ -2798,10 +2788,10 @@ tacky::type tacky_file {
             $self EmitUpdate $id
             set serial [dict get $Transfers($id) serial]
             $self GatewayService $opts(-peer) [mymethod OnGatewayForUpload $id $serial \
-                $path $name $mime $opts(-encrypt) $opts(-personal)]
+                $path $name $mime $opts(-encrypt)]
             return
         }
-        $self UploadOwn $id $path $name $mime $opts(-encrypt) $opts(-personal)
+        $self UploadOwn $id $path $name $mime $opts(-encrypt)
     }
 
     # Upload $id to the account's own service: discovery, the service's
@@ -2811,7 +2801,7 @@ tacky::type tacky_file {
     # message's pre-check, and its way to this service (the gateway giving
     # no slot, a failed PUT) would otherwise encrypt a file of gigabytes to
     # a temp copy only for the limit to refuse it.
-    method UploadOwn {id path name mime encrypt personal} {
+    method UploadOwn {id path name mime encrypt} {
         if {![file isfile $path] || ![file readable $path]} {
             $self Terminal $id failed "file not readable"
             return
@@ -2825,15 +2815,15 @@ tacky::type tacky_file {
         $self Watch $id
         $self EmitUpdate $id
         $self DiscoverService [mymethod OnServiceForUpload $id \
-            [dict get $Transfers($id) serial] $path $size $name $mime $personal]
+            [dict get $Transfers($id) serial] $path $size $name $mime]
     }
 
     # The gateway's answer for upload $id: its service and limit, or ""
     # for none, then the account's own service.
-    method OnGatewayForUpload {id serial path name mime encrypt personal service max} {
+    method OnGatewayForUpload {id serial path name mime encrypt service max} {
         if {![$self Current $id $serial]} return
         if {$service eq ""} {
-            $self UploadOwn $id $path $name $mime $encrypt $personal
+            $self UploadOwn $id $path $name $mime $encrypt
             return
         }
         if {![file isfile $path] || ![file readable $path]} {
@@ -2848,9 +2838,9 @@ tacky::type tacky_file {
         dict set Transfers($id) gateway $service
         # What the account's own service takes if the PUT to the gateway
         # fails (GatewayPutFailed): the file as the caller asked for it.
-        dict set Transfers($id) gwfallback [list $path $name $mime $encrypt $personal]
+        dict set Transfers($id) gwfallback [list $path $name $mime $encrypt]
         $self RequestSlot $service $name $size $mime \
-            [mymethod OnGatewaySlot $id $serial $path $name $mime $encrypt $personal $service]
+            [mymethod OnGatewaySlot $id $serial $path $name $mime $encrypt $service]
     }
 
     # A gateway that gives no slot (it refused, or its answer was no
@@ -2859,7 +2849,7 @@ tacky::type tacky_file {
     # the gateway review): the recipient's network takes no file that
     # big, and one sent through our own service would only bounce when the
     # gateway fetched it.
-    method OnGatewaySlot {id serial path name mime encrypt personal service slot} {
+    method OnGatewaySlot {id serial path name mime encrypt service slot} {
         if {![$self Current $id $serial]} return
         lassign $slot putUrl getUrl headers why
         set tooLarge [$self GatewayTooLarge $why [dict get $Transfers($id) total]]
@@ -2870,7 +2860,7 @@ tacky::type tacky_file {
         if {$putUrl eq "" || $getUrl eq ""} {
             jlog inform "upload $id: $service at its gateway gave no slot ([if {$why ne ""} {string cat $why} else {string cat none}]); the account's own service instead"
             dict unset Transfers($id) gateway
-            $self UploadOwn $id $path $name $mime $encrypt $personal
+            $self UploadOwn $id $path $name $mime $encrypt
             return
         }
         if {[$self Transfer cget -backend] eq "builtin"} {
@@ -2880,7 +2870,7 @@ tacky::type tacky_file {
             jlog inform "upload $id: $service at its gateway gave a slot on [log_url $putUrl], a host of neither; the account's own service instead"
             dict unset Transfers($id) gateway
             dict unset Transfers($id) gwfallback
-            $self UploadOwn $id $path $name $mime $encrypt $personal
+            $self UploadOwn $id $path $name $mime $encrypt
             return
         }
         $self OnSlotForUpload $id $serial $path $mime $slot
@@ -3013,13 +3003,12 @@ tacky::type tacky_file {
         return [list $tmp $key $iv]
     }
 
-    method OnServiceForUpload {id serial path size name mime personal serviceJid} {
+    # The size check against the service's max-file-size is the quota,
+    # checked here before any slot is asked: a file over it fails at once
+    # with the two numbers, nothing sent.
+    method OnServiceForUpload {id serial path size name mime serviceJid} {
         if {![$self Current $id $serial]} return
-        lassign [$self PickService $personal $serviceJid] serviceJid max
-        if {$serviceJid eq "" && $personal && $ProbeError eq ""} {
-            $self Terminal $id failed $NoPersonal
-            return
-        }
+        set max $MaxFileSize
         if {$serviceJid eq ""} {
             $self Terminal $id failed [expr {$ProbeError ne ""
                 ? "upload service discovery failed: $ProbeError"
@@ -3059,28 +3048,22 @@ tacky::type tacky_file {
             [mymethod OnSlotForUpload $id $serial $putPath $mime]
     }
 
-    # {jid maxsize} of the service a transfer goes to: the personal storage
-    # for -personal 1, the transient service otherwise. Since 1.3.0 a
-    # personal upload with no storage service is refused (NoPersonal), never
-    # put on the transient service, whose files expire: {"" 0} then.
-    method PickService {personal fallback} {
-        if {$personal} {
-            if {$StorageJid ne ""} { return [list $StorageJid $StorageMaxFileSize] }
-            return [list "" 0]
+    # `-personal` of `upload` and `slot` (the personal storage, removed in
+    # 1.3.0): taken out of the options array $arrName and ignored, a host
+    # still passing it told once per call in the log. Gone next release.
+    method DropPersonal {verb arrName} {
+        upvar 1 $arrName opts
+        if {![info exists opts(-personal)]} return
+        if {[string is true -strict $opts(-personal)]} {
+            jlog inform "file $verb: -personal is gone since 1.3.0 (no personal storage); ignored, the file goes to the upload service"
         }
-        return [list $fallback $MaxFileSize]
+        unset opts(-personal)
     }
 
-    # The words a personal upload with no storage service fails with; the
-    # errorcode {TACKY FILE NO_PERSONAL_STORAGE} when refused at once.
-    typevariable NoPersonal "NO_PERSONAL_STORAGE: the server offers no personal storage service"
-
-    # The slot services as discovered this session, for a front end that
-    # shows the limits: {upload J upload_max N storage J storage_max N
-    # discovered 0|1}.
+    # The upload service as discovered this session, for a front end that
+    # shows the limit: {upload J upload_max N discovered 0|1}.
     method services {args} {
         return [dict create upload $ServiceJid upload_max $MaxFileSize \
-            storage $StorageJid storage_max $StorageMaxFileSize \
             discovered $Discovered]
     }
 
@@ -3136,7 +3119,7 @@ tacky::type tacky_file {
     method GatewayPutFailed {id why} {
         if {![dict exists $Transfers($id) gwfallback]} { return 0 }
         if {[dict get $Transfers($id) abortstate] ne ""} { return 0 }
-        lassign [dict get $Transfers($id) gwfallback] path name mime encrypt personal
+        lassign [dict get $Transfers($id) gwfallback] path name mime encrypt
         jlog inform "upload $id: the PUT to [dict get $Transfers($id) gateway] at its gateway failed ([log_redact $why]); the account's own service instead"
         dict unset Transfers($id) gwfallback
         dict unset Transfers($id) gateway
@@ -3150,7 +3133,7 @@ tacky::type tacky_file {
             $self Terminal $id failed "file not readable"
             return 1
         }
-        $self UploadOwn $id $path $name $mime $encrypt $personal
+        $self UploadOwn $id $path $name $mime $encrypt
         return 1
     }
 
@@ -3226,8 +3209,9 @@ tacky::type tacky_file {
     # which is where that adjustment belongs because that is where the decision
     # to encrypt is taken).
     method slot {args} {
-        array set opts {-name "" -size 0 -mime "" -command "" -onerror "" -personal 0}
+        array set opts {-name "" -size 0 -mime "" -command "" -onerror ""}
         array set opts $args
+        $self DropPersonal slot opts
         set opts(-onerror) [tacky_onerror $client file slot $opts(-command) $opts(-onerror)]
         set name $opts(-name)
         if {$name eq ""} {
@@ -3243,20 +3227,15 @@ tacky::type tacky_file {
         set mime $opts(-mime)
         if {$mime eq ""} { set mime [attachment_mime $name] }
         $self DiscoverService [mymethod OnServiceForSlot \
-            $name $opts(-size) $mime $opts(-command) $opts(-onerror) $opts(-personal)]
+            $name $opts(-size) $mime $opts(-command) $opts(-onerror)]
     }
 
-    method OnServiceForSlot {name size mime cmd ecb personal serviceJid} {
-        lassign [$self PickService $personal $serviceJid] serviceJid max
-        if {$serviceJid eq "" && $personal} {
-            $self SlotFailed $ecb $NoPersonal
-            return
-        }
+    method OnServiceForSlot {name size mime cmd ecb serviceJid} {
         if {$serviceJid eq ""} {
             $self SlotFailed $ecb "no upload service advertised by server"
             return
         }
-        $self SlotAt $serviceJid $max $name $size $mime $cmd $ecb
+        $self SlotAt $serviceJid $MaxFileSize $name $size $mime $cmd $ecb
     }
 
     # A slot of $serviceJid (limit $max, 0 for none) for a caller that
@@ -3298,99 +3277,6 @@ tacky::type tacky_file {
         if {$cmd eq ""} return
         {*}$cmd [dict create put_url $putUrl get_url $getUrl \
             headers $headers max_file_size $max content_type $mime]
-    }
-
-    # --- Keep (docs/protocol/storage-0.md) -------------------------------
-
-    # One of our transient URLs copied into the personal storage by the
-    # storage service's `keep` command; the callback gets the new URL. An
-    # aesgcm:// URL is sent as its https:// form (the fragment is the key,
-    # and the service must not see it) and the fragment is put back on the
-    # URL that comes out, since the ciphertext is copied byte for byte.
-    method keep {args} {
-        array set opts {-url "" -command "" -onerror ""}
-        array set opts $args
-        set opts(-onerror) [tacky_onerror $client file keep $opts(-command) $opts(-onerror)]
-        if {$opts(-url) eq ""} {
-            $self SlotFailed $opts(-onerror) "keep needs a url"
-            return
-        }
-        $self DiscoverService \
-            [mymethod OnServiceForKeep $opts(-url) $opts(-command) $opts(-onerror)]
-    }
-
-    method OnServiceForKeep {url cmd ecb serviceJid} {
-        if {$StorageJid eq ""} {
-            $self SlotFailed $ecb "no personal storage advertised by server"
-            return
-        }
-        set wire $url
-        if {[is_media_key_url $url]} {
-            set parsed [expr {[is_aesgcm_url $url] ? [aesgcm_parse $url] : [aescbc_parse $url]}]
-            if {$parsed eq ""} {
-                $self SlotFailed $ecb "malformed [lindex [split $url :] 0] url"
-                return
-            }
-            set wire [lindex $parsed 0]
-        }
-        $client adhoc execute -jid $StorageJid -node keep -values [list url $wire] \
-            -command [mymethod OnKeepStage $url $cmd $ecb] \
-            -onerror [mymethod SlotFailed $ecb]
-    }
-
-    method OnKeepStage {url cmd ecb stage} {
-        if {[dict get $stage status] ne "completed"} {
-            $self SlotFailed $ecb "keep did not complete ([dict get $stage status])"
-            return
-        }
-        set newUrl ""
-        if {[dict get $stage form] ne ""} {
-            foreach f [dict get [dict get $stage form] fields] {
-                if {[dict get $f var] eq "url"} {
-                    set newUrl [lindex [dict get $f value] 0]
-                }
-            }
-        }
-        if {$newUrl eq ""} {
-            $self SlotFailed $ecb "keep answered without a url"
-            return
-        }
-        # The kept copy is the storage service's (docs/protocol/storage-0.md
-        # §6): https only, on a host of the storage service's domain, the
-        # upload service's or the account's own, so an aesgcm:// file's key
-        # is never put on another host, nor a plain file on http://.
-        if {![string match -nocase https://* $newUrl]} {
-            $self SlotFailed $ecb "keep answered with a url that is not https"
-            return
-        }
-        if {![$self KeepHostOk [attachment_url_host $newUrl]]} {
-            jlog warn "keep: the storage service answered a url on another host: [log_url $newUrl]"
-            $self SlotFailed $ecb "keep answered with a url on another host"
-            return
-        }
-        if {[is_media_key_url $url]} {
-            # XEP-0454: no url but an https one becomes aesgcm:// (it is
-            # fetched as https://), as for an upload slot's (RequestSlot);
-            # an aescbc:// one stays aescbc://.
-            if {[is_aesgcm_url $url]} {
-                lassign [aesgcm_parse $url] _ iv key
-                set newUrl [aesgcm_url $newUrl $iv $key]
-            } else {
-                lassign [aescbc_parse $url] _ iv key
-                set newUrl [aescbc_url $newUrl $iv $key]
-            }
-        }
-        if {$cmd ne ""} { {*}$cmd $newUrl }
-    }
-
-    # Whether a kept copy's host is ours to believe: within the storage
-    # service's domain, the upload service's, or the account's.
-    method KeepHostOk {host} {
-        if {$host eq ""} { return 0 }
-        foreach owner [list $StorageJid $ServiceJid [$client cget -jid]] {
-            if {$owner ne "" && [host_within $host [jid domain $owner]]} { return 1 }
-        }
-        return 0
     }
 
     # A slot request has no transfer behind it, so there is no `file <Update>`
@@ -3473,8 +3359,6 @@ tacky::type tacky_file {
         if {[llength $ServiceWaiters] > 1} return
         set Candidate ""
         set CandidateMax 0
-        set StorageJid ""
-        set StorageMaxFileSize 0
         set domain [jid domain [$client cget -jid]]
         $client iq request -type get -to $domain \
             -payload [j query -ns $DISCO_ITEMS] \
@@ -3539,12 +3423,11 @@ tacky::type tacky_file {
         foreach cmd $waiters { {*}$cmd "" }
     }
 
-    # Probe the components one at a time, all of them: the first with the
-    # upload feature alone is the transient service, the one with the
-    # storage feature beside it the personal one. Caches the result for the
+    # Probe the components one at a time until one advertises the upload
+    # feature: the first is the upload service. Caches the result for the
     # rest of the session.
     method ProbeNext {items} {
-        if {[llength $items] == 0} {
+        if {[llength $items] == 0 || $Candidate ne ""} {
             $self ServiceResolved $Candidate $CandidateMax
             return
         }
@@ -3564,21 +3447,13 @@ tacky::type tacky_file {
         $self ProbeNext $rest
     }
 
-    # What $jidProbed's disco#info $stanza makes of it: the transient
-    # service (Candidate) or the personal one (StorageJid), or nothing.
+    # What $jidProbed's disco#info $stanza makes of it: the upload service
+    # (Candidate) when it is the first to advertise XEP-0363, or nothing.
     method Consider {jidProbed stanza} {
-        if {[llength [xsearch $stanza query feature @var $NS]] > 0
+        if {$Candidate eq "" && [llength [xsearch $stanza query feature @var $NS]] > 0
                 && "gateway" ni [xsearch $stanza query identity -gather @category]} {
-            set max [$self ReadMaxFileSize $stanza]
-            if {[llength [xsearch $stanza query feature @var $NS_STORAGE]] > 0} {
-                if {$StorageJid eq ""} {
-                    set StorageJid $jidProbed
-                    set StorageMaxFileSize $max
-                }
-            } elseif {$Candidate eq ""} {
-                set Candidate $jidProbed
-                set CandidateMax $max
-            }
+            set Candidate $jidProbed
+            set CandidateMax [$self ReadMaxFileSize $stanza]
         }
     }
 
