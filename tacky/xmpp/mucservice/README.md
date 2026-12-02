@@ -120,6 +120,13 @@ rule decides: a moderator, or anyone in a non-anonymous room). Since 1.3.0,
 `self` is a list of element node dicts put into this member's presence to
 its own sessions alone (MUX's `<permissions/>` in a channel, so a hat or
 overwrite change reaches the member with the refresh's presence).
+`avatar_hash` is the member's photo as XEP-0153 names it (the hex SHA-1
+of its vCard's PHOTO): its presence to every session carries
+`<x xmlns='vcard-temp:x:update'><photo>HASH</photo></x>`, an empty
+`<photo/>` for `""` (no photo), and nothing when the key is left out (a
+photo the backend does not know), so that clients ask `room@D/nick` for
+the vCard (the host's, as before serve); a later `occupant_changed` with
+another `avatar_hash` sends the presence again.
 
 | method | answers | used for |
 |---|---|---|

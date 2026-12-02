@@ -53,9 +53,10 @@
 #   tacky::xmpp::mucservice notify H EVENT ROOM ?ARG ..? ?-viewer JID? ?-option value ..?
 #       the backend's word that something changed outside the service:
 #         occupant_changed ROOM MID INFO   ?-codes {..}? ?-actor NICK? ?-reason R?
-#             INFO {nick jid affiliation role hats} (shown, or its presence
-#             again), "" gone (unavailable with the codes: 307 kicked, 301
-#             banned, 321 or 322 removed, 333 a technical removal)
+#             INFO {nick jid affiliation role hats ?avatar_hash?} (shown, or
+#             its presence again, XEP-0153's hash in it), "" gone
+#             (unavailable with the codes: 307 kicked, 301 banned, 321 or
+#             322 removed, 333 a technical removal)
 #         affiliation_changed ROOM JID AFF ?-actor NICK? ?-reason R?
 #         config_changed ROOM ?-codes {104}?
 #         destroyed ROOM ?-alternate JID? ?-reason R?
@@ -119,6 +120,7 @@ namespace eval ::tacky::xmpp::mucservice {
     variable NS_FORWARD   urn:xmpp:forward:0
     variable NS_PING      urn:xmpp:ping
     variable NS_VCARD     vcard-temp
+    variable NS_VCARD_UPDATE vcard-temp:x:update
     variable NS_MODERATE  urn:xmpp:message-moderate:1
     variable NS_RETRACT   urn:xmpp:message-retract:1
     variable NS_CORRECT   urn:xmpp:message-correct:0
