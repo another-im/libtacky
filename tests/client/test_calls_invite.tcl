@@ -74,7 +74,13 @@ proc inv_invite {id sid {jid ""} {video 0} {delayed 0}} {
         j invite -ns $::NS_CI -id $id -video [expr {$video ? "true" : "false"}] {
             if {$jid ne ""} { j jingle -ns $::NS_CI -sid $sid -jid $jid } else { j jingle -ns $::NS_CI -sid $sid }
         }
-        if {$delayed} { j delay -ns urn:xmpp:delay -from test.example.com -stamp 2026-11-01T10:00:00Z }
+        # Ten minutes ago, inside the offline floor (the session's start
+        # less 30 days): a fixed date fell out of it a month on, and the
+        # stamp was no longer believed.
+        if {$delayed} {
+            j delay -ns urn:xmpp:delay -from test.example.com \
+                -stamp [clock format [expr {[tacky::clock seconds] - 600}] -format %Y-%m-%dT%H:%M:%SZ -gmt 1]
+        }
     }
 }
 proc inv_rows {} {
