@@ -246,14 +246,27 @@ hosts keep them, libtacky reads none of them.
   `chats style` answered it in 1.3.0-rc7 without what is the device's own
   (no `jid`, the image without `path` or `encrypted`): `{"wallpaper",
   "accent", "dim", "blur", "look", "color", "label", "image": {"url":
-  "aesgcm://…", "type", "size", "width", "height", "hash": "sha-256:…"}}`,
-  each only when set.
+  "shared:…", "type", "size", "width", "height", "hash": "sha-256:…"}}`,
+  each only when set. `image.url` is
+  `shared:<owner bare JID>/picture.<16 hex>/<blob SHA-256 hex>#<IV hex><key hex>`
+  (12-byte IV, 32-byte key, the fragment as XEP-0454's `aesgcm://`); an
+  `aesgcm://` URL of the 0.9.0 release candidates is still read, never
+  written.
 - `style-publish`: `{"on": bool}`.
 - Shared `profile-style`: `{"accent", "background", "wallpaper": hash}` with
   its blob, audience `open` for a public style, `whitelist` (the account
   alone) for a private one. Shared `cover`: `{"image": hash, "width",
   "height"}` with its blob, audience `open` or `presence`. Hashes are
   SHA-256 (hex).
+- Shared `picture.<16 hex>` (the first 16 hex digits of its blob's hash):
+  `{}` with one `application/octet-stream` blob, audience `whitelist` with
+  no members (the account alone): a chat style's or a workspace's picture,
+  sealed by the host with AES-256-GCM under a fresh key, at most 73728
+  bytes with the tag (the host re-encodes the picture to fit one blob). The
+  server holds ciphertext only; the key and IV are in the sealed store
+  entry that names the picture (`chatstyle…` `image.url`, a workspace's
+  `wallpaper` `image shared:…`). The host retracts the item when no entry
+  names it any more.
 
 ### 7.2 The data of 1.3 betas (not carried over)
 
