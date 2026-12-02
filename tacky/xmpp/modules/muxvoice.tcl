@@ -250,6 +250,9 @@ namespace eval ::tacky::xmpp::client::muxvoice {
     variable KEYS_PER_IQ 50
     variable HELD_KEYS 64
     variable HELD_MS 30000
+    # The occupancy read again at most this often when a key comes from
+    # someone it does not name (Refetch).
+    variable REFETCH_MS 2000
     # A <moved/> that comes this long after the SFU ended our call there
     # (LiveKit's RemoveParticipant can overtake the component's headline)
     # is still followed.
@@ -523,6 +526,8 @@ tacky::type tacky_muxvoice {
     # channel JID -> the call keys (at most sixteen: {room mxid device
     # content}) that came from a device no participant has resolved to yet.
     variable HeldKeys {}
+    # channel JID -> when its occupancy was last read again (Refetch).
+    variable Refetched {}
     # channel JID -> occupant id -> nick, every participant seen there
     # while in its call (a member who left is named on <PeerLeft>).
     variable Seen {}
@@ -1039,6 +1044,36 @@ tacky::type tacky_muxvoice {
         lappend held [list [tacky::clock milliseconds] $sender $index [xsearch $k -get body] ""]
         dict set Sess $from held_keys [lrange $held end-[expr {[V HELD_KEYS] - 1}] end]
         $self HeldKeys $from
+        # A key from someone the occupancy has not named: their item's
+        # event is late or lost (a server's CSI queue keeps only the newest
+        # event of a node), so the node is read again.
+        if {![dict exists [dict getdef $Pubs $from {}] $sender]} { $self Refetch $from }
+    }
+
+    # The occupancy of JID read again (OnItems), at most once in
+    # REFETCH_MS: a participant's key came before anything named them.
+    # The service lists a newcomer only once the SFU has it, often after
+    # its key came: read again every REFETCH_MS while a key held for
+    # someone unnamed is still fresh (HELD_MS).
+    method Refetch {jid} {
+        set now [tacky::clock milliseconds]
+        if {$now - [dict getdef $Refetched $jid -[V REFETCH_MS]] < [V REFETCH_MS]} return
+        dict set Refetched $jid $now
+        if {[$client iq IsLive]} { $self Fetch $jid }
+        tacky::clock after [V REFETCH_MS] [list catch [mymethod RefetchHeld $jid]]
+    }
+
+    method RefetchHeld {jid} {
+        if {![dict exists $Sess $jid]} return
+        set now [tacky::clock milliseconds]
+        set pubs [dict getdef $Pubs $jid {}]
+        foreach h [dict getdef [dict get $Sess $jid] held_keys {}] {
+            if {$now - [lindex $h 0] < [V HELD_MS] && ![dict exists $pubs [lindex $h 1]]} {
+                $self Refetch $jid
+                return
+            }
+        }
+        if {[dict exists $HeldKeys $jid]} { $self Refetch $jid }
     }
 
     # Every held key whose sender's public key we hold now, opened; one
@@ -1279,6 +1314,9 @@ tacky::type tacky_muxvoice {
             set h [list $room $mxid $device $content [list at $now ed [$self DeviceEd $mxid $device]]]
             dict set HeldKeys $jid [lrange [linsert [dict getdef $HeldKeys $jid {}] end $h] end-[expr {[V MG_HELD_MAX] - 1}] end]
             tacky::clock after [expr {[V MG_HELD_MS] + 50}] [list catch [mymethod PruneHeld $jid]]
+            # The occupancy may not have named them yet because its event
+            # was held back or lost on the way (OnKeys): read it again.
+            $self Refetch $jid
             return 1
         }
         if {$held ne ""} {

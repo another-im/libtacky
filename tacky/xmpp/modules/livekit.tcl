@@ -463,6 +463,9 @@ tacky::type::macro livekit_engine {ns} {
                 -version [package present tacky::xmpp::client] -auto-subscribe 1]
         }
         set lk [dict get $Sess $jid lk]
+        # In a call the session stays active for the server (XEP-0352,
+        # client HoldActive) until Leave lets go.
+        catch {$client HoldActive "[$self LogTag] $jid" 1}
         set opts {}
         # The session resumes with the sid of its own Joined.
         if {$reconnect} { lappend opts -reconnect 1 }
@@ -1602,6 +1605,7 @@ tacky::type::macro livekit_engine {ns} {
         dict set st reason [if {$reason ne "left"} {string cat $reason}]
         dict set st participants {}
         dict unset Sess $jid
+        catch {$client HoldActive "[$self LogTag] $jid" 0}
         $self SendState $st
         dict set Sent $jid ended
         $client emit groupcall <Left> -jid $jid -chat [$self ChatOf $jid] -reason $reason -kind [$self Kind $jid]

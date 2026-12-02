@@ -901,6 +901,45 @@ namespace eval ::test::muxvoice_int {
             list $read [dict getdef $row mode ""] [expr {$jn ne ""}] [dict getdef $w -code ""] [$cl muxvoice PinOf $VCP]
         } -result {pairwise pairwise 1 {} pairwise}
 
+    # The production report of 2026-12-03: the second to join a voice
+    # channel waited for keys forever when the first had been in it alone
+    # with its app out of focus (XEP-0352 inactive after a minute). The
+    # server's CSI queue (ejabberd's mod_client_state, queue_pep) holds the
+    # occupancy node's item events from the channel JID like PEP and keeps
+    # only the newest per node, so the first never heard of the second
+    # and never sealed its key to it.
+    test mux-voice-inactive \
+        {vox1 alone in pin with its session inactive (XEP-0352), vox2 joins: both learn each other and both keys reach ready} \
+        {*}$common -body {
+            variable A
+            variable B
+            variable VCP
+            set m [mark $A]
+            tacky groupcall join -acc $A -jid $VCP
+            waitEvent $A $VCP <Joined> {apply {{x} { return 1 }}} 20000 $m
+            waitGet $A $VCP [live]
+            [c $A] set_active 0
+            settle 3000
+            set m [mark $B]
+            tacky groupcall join -acc $B -jid $VCP
+            waitEvent $B $VCP <Joined> {apply {{x} { return 1 }}} 20000 $m
+            set ready [list apply {{a} { expr {[dict getdef [dict getdef $a -keys {}] state ""] eq "ready"
+                && [llength [::test::muxvoice_int::callIds $a]] == 2} }}]
+            set kb [dict getdef [waitGet $B $VCP $ready 30000] -keys {}]
+            set ka [dict getdef [waitGet $A $VCP $ready 5000] -keys {}]
+            if {$ka eq "" || $kb eq ""} {
+                puts "    vox1: [anyGet $A $VCP]"
+                puts "    vox2: [anyGet $B $VCP]"
+            }
+            [c $A] set_active 1
+            foreach a [list $A $B] {
+                set m [mark $a]
+                catch {tacky groupcall leave -acc $a -jid $VCP}
+                waitEvent $a $VCP <Left> {apply {{x} { return 1 }}} 15000 $m
+            }
+            list [dict getdef $ka state ""] [dict getdef $kb state ""]
+        } -result {ready ready}
+
     if {$Up} {
         catch {callOk $A mux destroy -room $ROOM -reason rig}
     }

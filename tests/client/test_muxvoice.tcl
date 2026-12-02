@@ -1545,6 +1545,30 @@ test muxvoice-a-key-held-until-its-senders-item-comes \
         set r
     } -result {0 1}
 
+test muxvoice-a-key-from-someone-unnamed-reads-the-occupancy-again \
+    {a key from carol, whose item event never reached us (a server's CSI queue keeps only a node's newest event), has the occupancy read again, once within REFETCH_MS; the items read name her, so her key is set and ours is sealed to her} \
+    {*}$vc_env -body {
+        pk_setup
+        joined
+        set ::pk(occ-carol) $::pk(carol)
+        on pubsub:items {apply {{iq p} {
+            ok [j pubsub -ns http://jabber.org/protocol/pubsub {
+                j items -node $::NODE {
+                    j #as-is [pk_item $::ME me $::pk(mine)]
+                    j #as-is [pk_item occ-bob bob [lindex $::pk(bob) 1]]
+                    j #as-is [pk_item occ-carol carol [lindex $::pk(carol) 1]]
+                }
+            }]
+        }}}
+        set n0 [nasked pubsub:items]
+        pk_relay occ-carol 0 [string repeat c 32]
+        pk_relay occ-carol 1 [string repeat d 32]
+        set r [list [expr {[nasked pubsub:items] - $n0}] [expr {[list set_key occ-carol 0] in $::vk(e2ee)}] \
+            [expr {[list set_key occ-carol 1] in $::vk(e2ee)}] [llength [pk_got occ-carol]]]
+        vk_cleanup
+        set r
+    } -result {1 1 1 1}
+
 test muxvoice-a-newcomer-gets-our-key-and-a-leaver-makes-a-new-one \
     {carol's item arriving seals our current key (0) to her alone; her retraction makes key 1, sealed to bob (not carol), and taken a second later} \
     {*}$vc_env -body {

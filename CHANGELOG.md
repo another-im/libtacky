@@ -2,6 +2,19 @@
 
 ## Unreleased
 
+- MUX voice: the second to join a voice channel no longer waits for keys
+  forever when the first has been in it with the app out of focus. A
+  session in a LiveKit call (MUX voice, MatrixRTC) now tells the server
+  it is active (XEP-0352) whatever the host says, until the call ends
+  (client `HoldActive`). The host's own word is sent again then. Before
+  this, ejabberd's mod_client_state held the channel's occupancy events
+  like PEP and kept only the newest per node, so the first participant
+  never saw the newcomer and never sealed its frame key to it. A key from
+  someone the occupancy does not name yet now also has the occupancy
+  read again, every 2 s while that key is held (pairwise and Megolm).
+  Tests: test_mux_voice mux-voice-inactive (fails before), unit cases in
+  test_muxvoice and test_lifecycle.
+
 ## 1.3.0 — 2026-12-02
 
 The 1.3 line: MUX rooms, channels and voice (with guests over anonymous

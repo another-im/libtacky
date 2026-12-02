@@ -1026,10 +1026,27 @@ tacky::type tacky_client {
     # published as <Active> so chats can apply the views it held.
     variable Active 1
     method set_active {on} {
-        $conn set_active $on
+        if {![string is boolean -strict $on]} { $conn set_active $on }
+        $conn set_active [expr {$on || [dict size $Holds] > 0}]
         set was $Active
         set Active [expr {!!$on}]
         if {$Active && !$was} { $bus publish <Active> }
+    }
+    # While a call is up the session says active (XEP-0352) whatever the
+    # host said: a server's CSI queue holds back the stanzas a call lives
+    # on (ejabberd's mod_client_state takes a MUX voice channel's occupancy
+    # events for PEP and keeps only the newest per node, so a participant
+    # who joined while we were inactive was never seen and never got our
+    # frame key). KEY names the holder; the host's word is said again once
+    # the last holder lets go. `active` stays the host's word (the chats'
+    # looking gate).
+    variable Holds {}
+    method HoldActive {key on} {
+        set before [dict size $Holds]
+        if {$on} { dict set Holds $key 1 } elseif {[dict exists $Holds $key]} { dict unset Holds $key }
+        set now [dict size $Holds]
+        if {$Active || ($before > 0) == ($now > 0)} return
+        catch {$conn set_active [expr {$now > 0}]}
     }
     method active {} { return $Active }
     # The backend's remembered word for a client whose session has it

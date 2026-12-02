@@ -56,6 +56,27 @@ test lifecycle-set-active-fans-out-and-is-remembered {conn set_active reaches th
             [[conn_of c@example.com] get_active]
     } -result {2 0 0 0}
 
+test lifecycle-a-call-holds-the-session-active {while a call holds it (client HoldActive, a voice call's) the session says active whatever the host says; the host's word is said again once the last holder lets go, and `active` stays the host's word throughout} \
+    {*}$common \
+    -body {
+        set cl [tacky client a@example.com]
+        set c [conn_of a@example.com]
+        set r {}
+        $cl HoldActive {muxvoice v@mux.example} 1
+        tacky conn set_active -acc a@example.com -active 0
+        lappend r [$c get_active] [$cl active]
+        $cl HoldActive {matrixrtc !r:example} 1
+        $cl HoldActive {muxvoice v@mux.example} 0
+        lappend r [$c get_active]
+        $cl HoldActive {matrixrtc !r:example} 0
+        lappend r [$c get_active] [$cl active]
+        $cl HoldActive {muxvoice v@mux.example} 1
+        lappend r [$c get_active]
+        tacky conn set_active -acc a@example.com -active 1
+        $cl HoldActive {muxvoice v@mux.example} 0
+        lappend r [$c get_active] [$cl active]
+    } -result {1 0 1 0 0 1 1 1}
+
 test lifecycle-set-online-fans-out-and-is-remembered {conn set_online reaches the two live accounts, and one built later inherits it} \
     {*}$common \
     -body {
