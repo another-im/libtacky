@@ -2,6 +2,28 @@
 
 ## Unreleased
 
+Host-visible
+- Text that reads as a number is kept as written. `expr`'s `?:`, which
+  answers such a result as the number, chose some 300 values that can be
+  text: a `notify <Notify>` body `0x10` read 16 and an EVM address its
+  decimal value, `NaN` threw (no alert; a stored row of it could not be
+  read, a backup holding it did not restore), and nicks, names, statuses,
+  ids, JIDs, captions and error texts lost leading zeros, signs and hex.
+- A PIN or passphrase that reads as a number (`012345`, `0123`) is used as
+  typed by `split`, `unlock`, `export` and the main tier; before, its
+  number form was (`split -pin 012345` failed, a main slot `set_pin`
+  wrote never opened). A main slot an earlier version sealed under the
+  number form opens to the text the call keyring takes, and is resealed
+  under it; from `call` an alias the call keyring refuses (`0123456` for
+  `123456`) is refused. `import` tries a refused passphrase once more
+  under its number form, for a backup an earlier version sealed so: it
+  therefore also takes other spellings of a numeric passphrase (`0x7b`,
+  `+123` for `123`); the restored keyring is keyed to the text typed.
+
+Tests
+- test_calls_invite's held invite is stamped ten minutes ago, not on a
+  fixed date that fell behind the 30-day offline floor.
+
 ## 1.3.0-rc11 — 2026-11-30
 
 The 1.3 line's eleventh release candidate and the last before 1.3.0:
