@@ -2246,6 +2246,62 @@ test message-history-one-to-one-with-a-room-skips-its-invite \
              [$::_client message messagestore count room@muc.example.com message]
     } -result {1 0 0}
 
+# libtacky issue #71: Saved messages showed another 1:1 chat's messages,
+# the peer's and our replies to them, with the archive's stamps, our own
+# single-ticked and that chat's calls missing -- the shape of a page of the
+# account's archive filed under the chat it was asked for. A 1:1 page
+# (`with` the chat's JID) speaks for that chat alone: a result between us
+# and anyone else is never filed under it, whatever the archive answered.
+# Every server on the rigs (ejabberd, Prosody, Openfire, MongooseIM)
+# filters `with` by the peer; libtacky took their word for it, so one that
+# matches `with` against both ends of a message -- and every message of an
+# account's archive has the account at one end -- filled the chat with
+# oneself with the whole archive.
+test message-history-self-chat-keeps-another-chat-out \
+    {a page of the chat with oneself files our notes and nothing between us and someone else, which stays out of every chat} \
+    {*}$msg_common \
+    -body {
+        set me $::acc
+        msg_history -chat $me -limit 10
+        set iq [msg_last_mam_iq]
+        set qid [xsearch $iq query -ns urn:xmpp:mam:2 -get @queryid]
+        msg_mam_finish $iq [list \
+            [mam_result id s1 queryid $qid from $me/res to $me type chat body "a note" \
+                stamp 2024-01-01T00:00:01Z origin_id n1] \
+            [mam_result id s2 queryid $qid from alice@example.com/phone to $me type chat \
+                body "from alice" stamp 2024-01-01T00:00:02Z origin_id a1] \
+            [mam_result id s3 queryid $qid from $me/res to alice@example.com type chat \
+                body "to alice" stamp 2024-01-01T00:00:03Z origin_id r1]] true
+        list [lmap m [msg_store_latest $me] {dict get $m content body}] \
+            [llength [msg_store_latest alice@example.com]]
+    } -result {{{a note}} 0}
+
+# The same for a peer's chat: a note to ourselves, or a message with a
+# third party, on its page stays out of it. Our own message the archive
+# keeps with no `to` (Prosody's copy of a note to ourselves has none) is
+# the chat's as the archive filed it.
+test message-history-peer-chat-keeps-other-chats-out \
+    {a page of a 1:1 chat files that chat's messages both ways and not a note to ourselves or a third party's message} \
+    {*}$msg_common \
+    -body {
+        set me $::acc
+        msg_history -chat alice@example.com -limit 10
+        set iq [msg_last_mam_iq]
+        set qid [xsearch $iq query -ns urn:xmpp:mam:2 -get @queryid]
+        msg_mam_finish $iq [list \
+            [mam_result id p1 queryid $qid from alice@example.com/phone to $me type chat \
+                body "from alice" stamp 2024-01-01T00:00:01Z origin_id a1] \
+            [mam_result id p2 queryid $qid from $me/res type chat \
+                body "to alice, no to" stamp 2024-01-01T00:00:02Z origin_id r0] \
+            [mam_result id p3 queryid $qid from $me/res to alice@example.com type chat \
+                body "to alice" stamp 2024-01-01T00:00:03Z origin_id r1] \
+            [mam_result id p4 queryid $qid from $me/res to $me type chat body "a note" \
+                stamp 2024-01-01T00:00:04Z origin_id n1] \
+            [mam_result id p5 queryid $qid from bob@example.com/pc to $me type chat \
+                body "from bob" stamp 2024-01-01T00:00:05Z origin_id b1]] true
+        lsort [lmap m [msg_store_latest alice@example.com] {dict get $m content body}]
+    } -result {{from alice} {to alice} {to alice, no to}}
+
 # A room's archive speaks for that room alone (audit S1): a chat message it
 # claims is from a contact, or a groupchat from another room, is dropped
 # before anything files or opens it -- never filed in the room's chat, never

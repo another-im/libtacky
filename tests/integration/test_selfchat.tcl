@@ -116,4 +116,253 @@ namespace eval ::test::selfchat_int {
                 [llength $cleared] [expr {$cleared eq $want}]
         } -result {30 1 1 30 1}
 
+
+    # Issue #71: Saved messages showed another 1:1 chat's messages -- the
+    # peer's and our replies -- beside the notes. selfa writes notes to
+    # itself and chats with selfb; then a second device of selfa (a fresh
+    # store) catches up and opens both chats, and the self-chat pages back
+    # through the archive. No row of the selfa<->selfb chat may land in the
+    # chat with oneself.
+    variable SA selfa@example.local
+    variable SB selfb@example.local
+
+    proc acct {acc} {
+        variable HOST
+        set user [lindex [split $acc @] 0]
+        tacky account add -acc $acc -password ${user}pass -domain $HOST -username $user
+        tacky account enable -acc $acc
+    }
+
+    proc call {args} {
+        variable TIMEOUT
+        set v [namespace current]::_call[incr [namespace current]::_counter]
+        set $v ""
+        tacky {*}$args \
+            -command [list apply {{v r} { set $v [list ok $r] }} $v] \
+            -onerror [list apply {{v e} { set $v [list error $e] }} $v]
+        wait_var $v $TIMEOUT
+        lassign [set $v] how what
+        if {$how eq "error"} { error $what }
+        return $what
+    }
+
+    proc settle {ms} {
+        set v [namespace current]::_settle[incr [namespace current]::_counter]
+        set $v 0
+        after $ms [list set $v 1]
+        vwait $v
+    }
+
+    proc waitUntil {script {ms 15000}} {
+        set deadline [expr {[clock milliseconds] + $ms}]
+        while {![uplevel 1 [list expr $script]]} {
+            if {[clock milliseconds] > $deadline} { error "never true within $ms ms: $script" }
+            settle 100
+        }
+    }
+
+    proc rows {acc chat} {
+        dict get [[tacky client $acc] message messagestore get latest $chat 500] messages
+    }
+
+    proc has {acc chat body} {
+        expr {$body in [lmap m [rows $acc $chat] {::test::helpers::msgText $m}]}
+    }
+
+    proc tagged {acc chat tag} {
+        lmap m [rows $acc $chat] {
+            set b [::test::helpers::msgText $m]
+            if {![string match "$tag *" $b]} continue
+            set b
+        }
+    }
+
+    # The archive's own answer to `with=<own bare JID>`: the from/to of
+    # every result carrying $tag, for the log.
+    proc rawSelf {acc tag} {
+        set v [namespace current]::_raw[incr [namespace current]::_counter]
+        set $v ""
+        [tacky client $acc] mam query -with $acc -max 100 -before "" \
+            -command [list apply {{v r} { set $v $r }} $v]
+        wait_var $v 10000
+        set r [set $v]
+        if {[dict exists $r error]} { return [list error $r] }
+        set out {}
+        foreach n [dict get $r messages] {
+            set fwd [lindex [xsearch $n forwarded -ns urn:xmpp:forward:0] 0]
+            set m [lindex [xsearch $fwd message] 0]
+            set b [xsearch $m body -get body]
+            if {![string match "$tag *" $b]} continue
+            lappend out [list [xsearch $m -get @from] [xsearch $m -get @to] $b]
+        }
+        return $out
+    }
+
+    proc pairSetup {} {
+        variable SA
+        variable SB
+        variable TIMEOUT
+        server_tacky
+        acct $SA
+        acct $SB
+        wait_events [list \
+            [list message <CatchupDone> -acc $SA -jid ""] \
+            [list message <CatchupDone> -acc $SB -jid ""]] 20000
+        [tacky client $SA] omemo set_enabled -jid $SB -value 0
+        [tacky client $SB] omemo set_enabled -jid $SA -value 0
+        [tacky client $SA] omemo set_enabled -jid $SA -value 0
+    }
+
+    # selfa's notes and its chat with selfb, both ways, through the server.
+    proc writeAll {tag} {
+        variable SA
+        variable SB
+        for {set i 1} {$i <= 3} {incr i} {
+            tacky message send -acc $SA -chat $SA -body "$tag note $i"
+            waitUntil {[has $SA $SA "$tag note $i"]}
+        }
+        for {set i 1} {$i <= 4} {incr i} {
+            tacky message send -acc $SB -chat $SA -body "$tag peer $i"
+            waitUntil {[has $SA $SB "$tag peer $i"]}
+            tacky message send -acc $SA -chat $SB -body "$tag reply $i"
+            waitUntil {[has $SB $SA "$tag reply $i"]}
+        }
+        settle 1000
+    }
+
+    proc selfPageBack {acc tag} {
+        set page [historyWait -acc $acc -chat $acc -thread "" -limit 5]
+        set n 0
+        while {[llength $page] > 0 && [incr n] < 40} {
+            set oldest [tcl::mathfunc::min {*}[lmap m $page {dict get $m timestamp}]]
+            set page [historyWait -acc $acc -chat $acc -thread "" -limit 5 -before $oldest]
+        }
+    }
+
+    test selfchat-int-other-chat-never-in-saved-messages \
+        {issue #71: a second device of the account catches up, opens the chat with the peer and the chat with oneself, pages back; no message of the peer chat lands in Saved messages} \
+        -constraints withServer \
+        -setup { ::test::selfchat_int::pairSetup } \
+        -cleanup { ::test::selfchat_int::cleanup } \
+        -body {
+            variable SA
+            variable SB
+            set tag "lk[clock microseconds]"
+            writeAll $tag
+            puts "raw with=$SA: [rawSelf $SA $tag]"
+            set dev1 [tagged $SA $SA $tag]
+
+            # The second device: a fresh store of selfa only.
+            cleanup
+            server_tacky
+            acct $SA
+            wait_events [list [list message <CatchupDone> -acc $SA -jid ""]] 20000
+            set afterCatchup [tagged $SA $SA $tag]
+            historyWait -acc $SA -chat $SB -thread "" -limit 50
+            selfPageBack $SA $tag
+            set paged [tagged $SA $SA $tag]
+            # Jump to the start of the day in Saved messages, as a date
+            # picker does (goto, remote).
+            set day [expr {[clock seconds] - 3600}]
+            catch {call message goto -acc $SA -chat $SA -date [expr {$day * 1000000}] -source remote -limit 50}
+            set jumped [tagged $SA $SA $tag]
+            foreach {n v} [list dev1 $dev1 afterCatchup $afterCatchup paged $paged jumped $jumped] {
+                puts "self-chat $n: $v"
+            }
+            set leaked [lmap b $jumped { if {[string match "$tag note *" $b]} continue; set b }]
+            list [llength [lsearch -all $jumped "$tag note *"]] $leaked
+        } -result {3 {}}
+
+
+    variable TWIN ""
+
+    proc twinUp {} {
+        variable HOST
+        variable TWIN
+        set TWIN [tacky_client [namespace current]::devtwo -username selfa \
+            -password selfapass -host $HOST -resource devtwo -owner ::tacky \
+            -core [tacky::xmpp::session::core_open] {*}[server_args]]
+        $TWIN connect
+        waitUntil {[jid resource [$TWIN cget -jid]] ne "" && [$TWIN conn isReady]} 20000
+        settle 2000
+    }
+
+    proc twinRows {chat} {
+        variable TWIN
+        lmap m [dict get [$TWIN message messagestore get latest $chat 500] messages] {
+            ::test::helpers::msgText $m
+        }
+    }
+
+    proc rowsBrief {acc chat tag} {
+        lmap m [rows $acc $chat] {
+            set b [::test::helpers::msgText $m]
+            if {![string match "$tag*" $b] && ![string match "*$tag*" [dict getdef $m body ""]]} continue
+            list [dict get $m from_jid] $b [dict getdef $m encryption ""]
+        }
+    }
+
+    test selfchat-int-omemo-two-devices-never-in-saved-messages \
+        {issue #71 with OMEMO on (the default) and two devices of the account live: no message of the peer chat lands in Saved messages on either device, nor on a third that catches up} \
+        -constraints withServer \
+        -setup {
+            server_tacky
+            ::test::selfchat_int::acct $::test::selfchat_int::SA
+            ::test::selfchat_int::acct $::test::selfchat_int::SB
+            wait_events [list \
+                [list message <CatchupDone> -acc $::test::selfchat_int::SA -jid ""] \
+                [list message <CatchupDone> -acc $::test::selfchat_int::SB -jid ""]] 20000
+            ::test::selfchat_int::twinUp
+        } \
+        -cleanup {
+            catch {$::test::selfchat_int::TWIN destroy}
+            set ::test::selfchat_int::TWIN ""
+            ::test::selfchat_int::cleanup
+        } \
+        -body {
+            variable SA
+            variable SB
+            variable TWIN
+            set tag "om[clock microseconds]"
+            for {set i 1} {$i <= 2} {incr i} {
+                tacky message send -acc $SA -chat $SA -body "$tag note $i"
+                waitUntil {[has $SA $SA "$tag note $i"]}
+            }
+            for {set i 1} {$i <= 3} {incr i} {
+                tacky message send -acc $SB -chat $SA -body "$tag peer $i"
+                waitUntil {[has $SA $SB "$tag peer $i"]}
+                $TWIN message send -chat $SB -body "$tag twin $i"
+                waitUntil {[has $SB $SA "$tag twin $i"]}
+                tacky message send -acc $SA -chat $SB -body "$tag reply $i"
+                waitUntil {[has $SB $SA "$tag reply $i"]}
+            }
+            settle 2000
+            historyWait -acc $SA -chat $SA -thread "" -limit 50
+            selfPageBack $SA $tag
+            set d1 [rowsBrief $SA $SA $tag]
+            set d1peer [rowsBrief $SA $SB $tag]
+            set d2 [lsearch -all -inline [twinRows $SA] "$tag*"]
+            puts "dev1 self: $d1"
+            puts "dev1 peer: $d1peer"
+            puts "twin self: $d2"
+            puts "raw with=$SA: [rawSelf $SA $tag]"
+
+            catch {$TWIN destroy}
+            set TWIN ""
+            cleanup
+            server_tacky
+            acct $SA
+            wait_events [list [list message <CatchupDone> -acc $SA -jid ""]] 20000
+            historyWait -acc $SA -chat $SB -thread "" -limit 50
+            selfPageBack $SA $tag
+            set d3 [rowsBrief $SA $SA $tag]
+            puts "dev3 self: $d3"
+            set leaked {}
+            foreach r [concat $d1 $d3] {
+                if {[lindex $r 0] ne $SA || ![string match "* note *" [lindex $r 1]]} { lappend leaked $r }
+            }
+            foreach b $d2 { if {![string match "* note *" $b]} { lappend leaked [list twin $b] } }
+            set leaked
+        } -result {}
+
 }
