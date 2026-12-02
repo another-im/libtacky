@@ -953,19 +953,27 @@ tacky::type tacky_storage {
     # answers text that reads as a number as that number (a PIN 0123 as
     # 123, 000000 as 0), and HealMainSlots wrote data.keys' slot under that
     # form: when the typed text is refused and its old number form opens
-    # the slot, the slot is rewritten under the typed text.
-    method UnwrapMainTyped {main pass pin mainKey mainDeviceKey} {
+    # the slot, the slot is rewritten under the typed text. Only for a
+    # typed text the call keyring takes: every old path checked the text
+    # there before it wrote a slot under the number, while a mere alias
+    # (0123456 for 123456, 0x7b for 123) the call keyring refuses; taken
+    # from `call`, it would reseal the slot under the alias and lock the
+    # real PIN out. From `locked` the call tier has checked it already
+    # (CALLCHECKED 1); from `call` it is checked here, against DEVICE.
+    method UnwrapMainTyped {main pass pin mainKey mainDeviceKey {callChecked 1} {device ""}} {
         if {![catch {$self UnwrapMain {*}$main} dek opts]} { return $dek }
+        set kind [lindex $main 0]
         set oldPass [ExprForm $pass]
         set oldPin [ExprForm $pin]
-        if {$oldPass ne $pass || $oldPin ne $pin} {
+        set typed [if {$kind eq "passphrase"} {string cat $pass} else {string cat $pin}]
+        if {($oldPass ne $pass || $oldPin ne $pin) && $kind in {passphrase pin}
+                && ($callChecked || [$self AcceptedByCallKeyring "" $kind $typed $device])} {
             set old [$self MainSecret $oldPass $oldPin $mainKey $mainDeviceKey]
-            if {[lindex $old 0] eq [lindex $main 0] && [lindex $old 0] in {passphrase pin}
-                    && ![catch {$self UnwrapMain {*}$old} dek]} {
-                if {[catch {::tacky::core::keyring::set_slot [$self MainKeyringPath] [lindex $main 1] $dek} err]} {
-                    catch {jlog warn "storage: could not rewrite the main keyring's [SlotOf [lindex $main 0]] slot under the typed text: $err"}
+            if {[lindex $old 0] eq $kind && ![catch {$self UnwrapMain {*}$old} oldDek]} {
+                if {[catch {::tacky::core::keyring::set_slot [$self MainKeyringPath] [lindex $main 1] $oldDek} err]} {
+                    catch {jlog warn "storage: could not rewrite the main keyring's [SlotOf $kind] slot under the typed text: $err"}
                 }
-                return $dek
+                return $oldDek
             }
         }
         return -options $opts $dek
@@ -1192,7 +1200,8 @@ tacky::type tacky_storage {
             }
             set verified $kind
         }
-        set DekMain [$self UnwrapMainTyped $main $pass $pin $mainKey $mainDeviceKey]
+        set DekMain [$self UnwrapMainTyped $main $pass $pin $mainKey $mainDeviceKey \
+            [expr {[lindex $main 0] ne $kind}] $device]
         $self HealMainSlots $verified $pass $pin $device $mainKey $mainDeviceKey
         set State unlocked
         $self Resume call

@@ -358,6 +358,69 @@ test storage-tiers-main-pin-slot-under-the-number-form-is-rewritten-to-the-digit
             [catch {::tacky::core::keyring::unwrap $mainKeys [dict create kind pin_device secret 12345 device $tierstest_k2]}]
     } -result {unlocked row=hello 0 1}
 
+# The fallback to the old number form is for a typed text the call
+# keyring takes: from call, a mere alias of the secret (0123456 or +123456
+# for 123456, 0x7b for 123) is refused, data.keys is not resealed under
+# it, and the real secret still opens both tiers (the review of
+# 2026-12-02, H1).
+test storage-tiers-a-pin-that-only-reads-as-the-pin-is-refused-from-call \
+    {from call, 0123456 or +123456 for a PIN 123456 is refused and does not reseal data.keys; 123456 still opens both tiers} \
+    -setup {
+        lassign [tierstest_newdirs] cfg data cache
+        tierstest_split_pin $cfg $data $cache 123456
+        t storage unlock -key $tierstest_k1
+    } {*}$tierstest_common -body {
+        set r [list [t storage status]]
+        foreach alias {0123456 +123456} {
+            lappend r [catch {t storage unlock -pin $alias -deviceKey $tierstest_k1 \
+                -mainDeviceKey $tierstest_k2} err] $err [t storage status]
+        }
+        t storage lock
+        t storage unlock -pin 123456 -deviceKey $tierstest_k1 -mainDeviceKey $tierstest_k2
+        lappend r [t storage status] row=[tierstest_row $data [t storage rawkey]]
+    } -result {call 1 {incorrect pin} call 1 {incorrect pin} call unlocked row=hello}
+
+test storage-tiers-a-passphrase-that-only-reads-as-the-passphrase-is-refused-from-call \
+    {from call, 0x7b or 0123 for a passphrase 123 is refused and does not reseal data.keys; 123 still opens both tiers} \
+    -setup {
+        lassign [tierstest_newdirs] cfg data cache
+        tierstest_stub_tacky
+        tierstest_create $cfg $data $cache
+        t storage encrypt -passphrase 123
+        tierstest_populate ::t $data
+        t storage split -passphrase 123 -mainKey $tierstest_k2
+        t storage set_device_key -key $tierstest_k1 -mainKey $tierstest_k2
+        t storage lock
+        t storage unlock -key $tierstest_k1
+    } {*}$tierstest_common -body {
+        set r [list [t storage status]]
+        foreach alias {0x7b 0123} {
+            lappend r [catch {t storage unlock -passphrase $alias} err] $err [t storage status]
+        }
+        t storage lock
+        t storage unlock -passphrase 123
+        lappend r [t storage status] row=[tierstest_row $data [t storage rawkey]]
+    } -result {call 1 {incorrect passphrase} call 1 {incorrect passphrase} call unlocked row=hello}
+
+test storage-tiers-main-pin-slot-under-the-number-form-migrates-from-call \
+    {from call, data.keys' PIN slot an older version wrote under the number form (12345 for 012345) opens to the PIN typed and is rewritten under it} \
+    -setup {
+        lassign [tierstest_newdirs] cfg data cache
+        tierstest_split_pin $cfg $data $cache 012345
+        set mainKeys [file join $cfg data.keys]
+        set dek [dict get [::tacky::core::keyring::unwrap $mainKeys \
+            [dict create kind pin_device secret 012345 device $tierstest_k2]] dek]
+        ::tacky::core::keyring::set_slot $mainKeys \
+            [dict create kind pin_device secret 12345 device $tierstest_k2] $dek
+        t storage unlock -key $tierstest_k1
+    } {*}$tierstest_common -body {
+        set r [list [t storage status]]
+        t storage unlock -pin 012345 -deviceKey $tierstest_k1 -mainDeviceKey $tierstest_k2
+        lappend r [t storage status] row=[tierstest_row $data [t storage rawkey]] \
+            [catch {::tacky::core::keyring::unwrap $mainKeys [dict create kind pin_device secret 012345 device $tierstest_k2]}] \
+            [catch {::tacky::core::keyring::unwrap $mainKeys [dict create kind pin_device secret 12345 device $tierstest_k2]}]
+    } -result {call unlocked row=hello 0 1}
+
 # A split store's main PIN slot is bound to K2: set_pin without
 # -mainDeviceKey (a "change PIN" screen of a host not holding K2 then) is
 # refused before either keyring is written, and the bound slot stays, so a
