@@ -14026,7 +14026,7 @@ test message-extra-keeps-what-a-forward-wraps \
 # pointers ride inside the :2 envelope for its readers and beside the
 # ciphertext for the 0.3 ones, as each profile's reader looks for them.
 test message-omemo-double-envelope-on-the-wire \
-    {a double envelope goes out as its 0.3 element then its :2 one, one :2 marker, and the <replace/> and <reply/> both inside the envelope and beside the ciphertext} \
+    {a double envelope goes out as its 0.3 element then its :2 one, one :2 marker, and the <replace/> and <reply/> (a corrected reply's empty quote mark with them) both inside the envelope and beside the ciphertext} \
     {*}$msg_common -body {
         mock_rename ::tacky_omemo encrypt_message encrypt_message.real
         mock_proc ::tacky_omemo encrypt_message {chatJid plaintext {extra {}}} {
@@ -14047,7 +14047,7 @@ test message-omemo-double-envelope-on-the-wire \
             [xsearch $s replace -get @id] [xsearch $s reply -get @id] \
             [lmap n [lindex $::_enc_seen 1] {dict get $n tag}] \
             [expr {[xsearch $s body -get body] eq $::xmpp::client::omemo::FALLBACK_BODY}]
-    } -result {{eu.siacs.conversations.axolotl urn:xmpp:omemo:2} 1 urn:xmpp:omemo:2 m1 r1 {replace reply active request markable} 1}
+    } -result {{eu.siacs.conversations.axolotl urn:xmpp:omemo:2} 1 urn:xmpp:omemo:2 m1 r1 {replace reply fallback active request markable} 1}
 
 # An OMEMO wire never carries a cleartext XEP-0066 <x/>: the url is the
 # encrypted body's (BuildMessageStanza's own contract for oobUrl), and a

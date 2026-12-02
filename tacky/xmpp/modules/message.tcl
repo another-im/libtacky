@@ -6114,6 +6114,16 @@ tacky::type tacky_message {
                     j body -start 0 -end $fbEnd
                 }]
                 lappend pointers $fallbackNode
+            } elseif {$replaceId ne ""} {
+                # A correction of a reply names its reply again (a reader
+                # that takes a correction for the whole message keeps the
+                # link) and an empty quote: its words are what the composer
+                # held, so a `>` line at their start is the author's own,
+                # not a quote for the reader to strip.
+                set fallbackNode [j fallback -ns urn:xmpp:fallback:0 -for urn:xmpp:reply:0 {
+                    j body -start 0 -end 0
+                }]
+                lappend pointers $fallbackNode
             }
         }
         set attachNodes {}
@@ -11402,8 +11412,11 @@ tacky::type tacky_message {
         set oid [new_wire_id]
         lassign [$self DeriveAddressing $chatJid] msgType toJid
         set encMode [$self OutgoingEncMode $chatJid $msgType]
-        # A correction is the whole message again (XEP-0308), its thread with it.
-        lassign [RowThread [$messagestore rowAt $chatJid $opts(-timestamp)]] thread threadParent
+        # A correction is the whole message again (XEP-0308): its thread
+        # and the reply it is go with it.
+        lassign [RowThread $rawRow] thread threadParent
+        set replyId [dict getdef $rawRow reply_id ""]
+        set replyTo [dict getdef $rawRow reply_to ""]
         # A poll's close (polls close, internal -content): its element and
         # fallback go with the words, its columns on the row, the push hint
         # beside the encryption, and no revision is kept.
@@ -11424,7 +11437,7 @@ tacky::type tacky_message {
         }
         try {
             set stanza [$self BuildMessageStanza wire $chatJid $wireBody \
-                $oid $msgType $toJid $encMode "" "" 0 $targetId "" {} $cExtra $thread $threadParent $cMore]
+                $oid $msgType $toJid $encMode $replyId $replyTo 0 $targetId "" {} $cExtra $thread $threadParent $cMore]
         } trap TACKY_OMEMO_NOT_READY {emsg} {
             jlog debug "edit $chatJid: OMEMO not ready ($emsg), aborting edit"
             return -code error -errorcode {TACKY_MESSAGE EDIT ENCRYPTION} \
@@ -11436,7 +11449,7 @@ tacky::type tacky_message {
         }
         $client write $stanza
         set readable [::tacky::core::xml::write [$self BuildMessageStanza readable $chatJid \
-            $wireBody $oid $msgType $toJid $encMode "" "" 0 $targetId "" {} $cExtra $thread $threadParent $cMore]]
+            $wireBody $oid $msgType $toJid $encMode $replyId $replyTo 0 $targetId "" {} $cExtra $thread $threadParent $cMore]]
         # The row as it is before the correction, for a bounce to put back
         # (RevertEdit).
         set before [$messagestore editStateAt $chatJid $opts(-timestamp)]
@@ -15040,16 +15053,17 @@ tacky::type tacky_message {
         lassign [reply::parse $plainNode] replyId replyTo
         # Whether the corrected words hold no quote of the reply's left for
         # a host to strip (Message.reply_fallback): a
-        # correction with no <reply/> carries no reply fallback at all
-        # (ours never does: its words are what the composer held), so a
+        # correction with no <reply/> carries no reply fallback at all, so a
         # quote at its start is the sender's own; one with <reply/> holds
-        # none only when its marked range went (ReplyBody), and an unmarked
-        # quote stays the host's to strip.
+        # none when its marked range went (ReplyBody) or when it marks an
+        # empty one (ours since 1.3.1: its words are what the composer
+        # held), and an unmarked quote stays the host's to strip.
         set replyFallback 1
         if {$replyId ne ""} {
             set body [ReplyBody $plainNode $body]
-            if {$body eq $wireBody
-                    || ![llength [reply::fallback_ranges $plainNode $wireBody urn:xmpp:reply:0]]} {
+            set ranges [reply::fallback_ranges $plainNode $wireBody urn:xmpp:reply:0]
+            if {($body eq $wireBody || ![llength $ranges])
+                    && !(![llength $ranges] && [reply::fallback_explicit $plainNode])} {
                 set replyFallback 0
             }
         }

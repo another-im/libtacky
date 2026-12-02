@@ -229,6 +229,32 @@ test reply-fallback-our-correction-keeps-a-quote-put-first \
         list $before $after [lindex [rf_rows] end]
     } -result [list {{my answer} 0} [list "> a line of mine\nmy answer" 1] {{my answer} 0}]
 
+test reply-a-correction-of-a-reply-names-it-again \
+    {our correction of a reply carries the reply's <reply/> (to and id as the reply sent them) and an empty quote mark, so a reader taking the correction for the whole message keeps the link; the thread goes with it as before} \
+    {*}$common -body {
+        rf_reply r1 "> asked\nmine" {0 8}
+        $::_client omemo set_enabled -jid alice@example.com -value 0
+        set ts [dict get [lindex [dict get [$::_client message messagestore get latest alice@example.com] messages] end] timestamp]
+        tacky message send -acc $acc -chat alice@example.com -body "my answer" -reply_ts $ts
+        set sent [lindex [$::_client conn get_written] end]
+        set ownRow [lindex [dict get [$::_client message messagestore get latest alice@example.com] messages] end]
+        tacky message edit -acc $acc -chat alice@example.com -id [dict get $ownRow id] -body "my answer, edited"
+        set c [lindex [$::_client conn get_written] end]
+        list [expr {[llength [xsearch $c replace -ns urn:xmpp:message-correct:0]] == 1}] \
+            [expr {[reply::parse $c] eq [reply::parse $sent] && [lindex [reply::parse $c] 0] ne ""}] \
+            [xsearch $c fallback -ns urn:xmpp:fallback:0 -get @for] \
+            [xsearch $c fallback body -get @start] [xsearch $c fallback body -get @end] \
+            [xsearch $c body -get body]
+    } -result {1 1 urn:xmpp:reply:0 0 0 {my answer, edited}}
+
+test reply-fallback-a-correction-marking-an-empty-quote-keeps-its-words \
+    {a correction with <reply/> and a reply fallback marking an empty span (ours since 1.3.1) holds no quote: a > line put first is the author's own, kept and flagged} \
+    {*}$common -body {
+        rf_reply r1 "> asked\nmine" {0 8}
+        rf_correct c1 r1 "> my own quote\nmine" 1 {0 0}
+        rf_rows
+    } -result [list [list "> my own quote\nmine" 1]]
+
 test reply-fallback-naming-only-a-subject-keeps-the-body \
     {a <fallback for=reply/> whose only child is a <subject/> covers none of the body (XEP-0428 §2: only a childless one covers it all), and the live reply is stored} \
     {*}$common -body {
