@@ -396,14 +396,14 @@ test message-parseresultnode-basic {ParseResultNode extracts all fields} \
     -body {
         set rn [mam_result id sid42 from juliet@capulet.li/phone \
                     body "hello romeo" stamp 2024-06-15T12:30:00Z origin_id oid99]
-        set msg [dict get [$::_client message ParseResultNode $rn chat@example.com] msg]
+        set msg [dict get [$::_client message ParseResultNode $rn juliet@capulet.li] msg]
         list [dict get $msg server_id] \
              [dict get $msg from_jid] \
              [dict get $msg body] \
              [dict get $msg own_id] \
              [dict get $msg chat_jid] \
              [expr {[dict get $msg timestamp] > 0}]
-    } -result {sid42 juliet@capulet.li {hello romeo} {} chat@example.com 1}
+    } -result {sid42 juliet@capulet.li {hello romeo} {} juliet@capulet.li 1}
 
 test message-parseresultnode-keeps-muc-resource {ParseResultNode keeps resource on MUC chats (resource is the nick)} \
     {*}$msg_common \
@@ -4142,8 +4142,8 @@ test message-history-mam-results-parsed-and-stored {MAM results are correctly pa
 
         # Feed two MAM result messages with full fields
         foreach {sid from body stamp oid} {
-            mam1 bob@example.com/phone  "first msg"  2024-01-01T10:00:00Z  orig1
-            mam2 bob@example.com/laptop "second msg" 2024-01-01T11:00:00Z  orig2
+            mam1 alice@example.com/phone  "first msg"  2024-01-01T10:00:00Z  orig1
+            mam2 alice@example.com/laptop "second msg" 2024-01-01T11:00:00Z  orig2
         } {
             set rn [mam_result id $sid queryid $qid from $from body $body \
                         stamp $stamp origin_id $oid]
@@ -4171,7 +4171,7 @@ test message-history-mam-results-parsed-and-stored {MAM results are correctly pa
              [expr {[dict get $m1 timestamp] > 0}] \
              [expr {[dict get $m1 raw_xml] ne ""}] \
              [dict get $m2 content body] [dict get $m2 server_id]
-    } -result {2 {first msg} bob@example.com mam1 {} alice@example.com 1 1 {second msg} mam2}
+    } -result {2 {first msg} alice@example.com mam1 {} alice@example.com 1 1 {second msg} mam2}
 
 # An archive stamping milliseconds (Openfire's) gives a burst one stamp; a
 # page paged back into that ends inside it holds the burst's older rows,
@@ -4420,7 +4420,7 @@ test message-history-demote-retry-recovers-older \
             set before -get body]
 
         # That page succeeds with an older archived message.
-        msg_mam_respond {{id arcA from bob@example.com body {older one} stamp 2024-01-01T09:00:00Z}} -complete true
+        msg_mam_respond {{id arcA from alice@example.com body {older one} stamp 2024-01-01T09:00:00Z}} -complete true
 
         set pSid [dict get [msg_row {chat_jid alice@example.com body p}] server_id]
 
@@ -4555,8 +4555,8 @@ test message-history-mam-drops-empty-body {empty-body MAM stanzas (receipts/mark
         tacky message history -acc $acc -chat alice@example.com -limit 50 \
             -command [list apply {{r} { set ::result $r }}]
         msg_mam_respond {
-            {id m1 from bob@example.com body "" stamp 2024-01-01T09:00:00Z}
-            {id m2 from bob@example.com body "real" stamp 2024-01-01T09:01:00Z}
+            {id m1 from alice@example.com body "" stamp 2024-01-01T09:00:00Z}
+            {id m2 from alice@example.com body "real" stamp 2024-01-01T09:01:00Z}
         } -complete true
         list [llength $result] \
              [dict get [lindex $result 0] content body] \
@@ -4573,9 +4573,9 @@ test message-history-mam-fill-loop-stops-on-progress {a page with any displayabl
         # 3 stanzas, 1 displayable, archive not exhausted: one message is
         # progress enough; scroll-back paging fetches the rest later
         msg_mam_respond {
-            {id e1 from bob@example.com body "" stamp 2024-01-01T09:00:00Z}
-            {id r1 from bob@example.com body "one" stamp 2024-01-01T09:01:00Z}
-            {id e2 from bob@example.com body "" stamp 2024-01-01T09:02:00Z}
+            {id e1 from alice@example.com body "" stamp 2024-01-01T09:00:00Z}
+            {id r1 from alice@example.com body "one" stamp 2024-01-01T09:01:00Z}
+            {id e2 from alice@example.com body "" stamp 2024-01-01T09:02:00Z}
         } -complete false
         list [lmap m $result { dict get $m content body }] \
             [expr {[mam_iq_count] == $pagesBefore}]
@@ -4589,7 +4589,7 @@ test message-history-mam-fill-loop-stops-on-complete {fill loop stops at archive
             -command [list apply {{r} { set ::result $r }}]
         set pagesBefore [mam_iq_count]
         msg_mam_respond {
-            {id r1 from bob@example.com body "only" stamp 2024-01-01T09:00:00Z}
+            {id r1 from alice@example.com body "only" stamp 2024-01-01T09:00:00Z}
         } -complete true
         list [llength $result] [expr {[mam_iq_count] == $pagesBefore}]
     } -result {1 1}
@@ -4602,13 +4602,13 @@ test message-history-mam-fill-loop-pages-through-empty {a wholly empty-body page
             -command [list apply {{r} { set ::result $r }}]
         # page 1: entirely receipts/markers, more behind them
         msg_mam_respond {
-            {id e1 from bob@example.com body "" stamp 2024-01-01T09:00:00Z}
-            {id e2 from bob@example.com body "" stamp 2024-01-01T09:01:00Z}
+            {id e1 from alice@example.com body "" stamp 2024-01-01T09:00:00Z}
+            {id e2 from alice@example.com body "" stamp 2024-01-01T09:01:00Z}
         } -complete false
         # page 2: the real messages
         msg_mam_respond {
-            {id r1 from bob@example.com body "x" stamp 2024-01-01T08:00:00Z}
-            {id r2 from bob@example.com body "y" stamp 2024-01-01T08:30:00Z}
+            {id r1 from alice@example.com body "x" stamp 2024-01-01T08:00:00Z}
+            {id r2 from alice@example.com body "y" stamp 2024-01-01T08:30:00Z}
         } -complete true
         lmap m $result { dict get $m content body }
     } -result {x y}
