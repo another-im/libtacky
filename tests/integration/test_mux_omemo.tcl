@@ -348,7 +348,7 @@ namespace eval ::test::mux_omemo_int {
         set t0 [clock milliseconds]
         set r [call [c $ANON] muc join -jid $chan]
         set took [expr {[clock milliseconds] - $t0}]
-        if {[set $ev] eq ""} { wait_var $ev 5000 }
+        if {[set $ev] eq ""} { wait_var $ev $TIMEOUT }
         tacky unlisten $t
         list [lindex $r 0] [string match "*join it with an account*" [lindex $r 1]] \
             [set $ev] [expr {$took < 10000}] [joined $ANON $chan]
