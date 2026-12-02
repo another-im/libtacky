@@ -249,9 +249,8 @@ hosts keep them, libtacky reads none of them.
   "shared:…", "type", "size", "width", "height", "hash": "sha-256:…"}}`,
   each only when set. `image.url` is
   `shared:<owner bare JID>/picture.<16 hex>/<blob SHA-256 hex>#<IV hex><key hex>`
-  (12-byte IV, 32-byte key, the fragment as XEP-0454's `aesgcm://`); an
-  `aesgcm://` URL of the 0.9.0 release candidates is still read, never
-  written.
+  (12-byte IV, 32-byte key, the fragment as XEP-0454's `aesgcm://`). Pictures of
+  before (`aesgcm://` URLs on a personal storage) are not read.
 - `style-publish`: `{"on": bool}`.
 - Shared `profile-style`: `{"accent", "background", "wallpaper": hash}` with
   its blob, audience `open` for a public style, `whitelist` (the account
