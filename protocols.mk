@@ -78,6 +78,17 @@ endif
 proto-upper = $(subst a,A,$(subst c,C,$(subst e,E,$(subst i,I,$(subst k,K,$(subst l,L,$(subst m,M,$(subst o,O,$(subst p,P,$(subst r,R,$(subst s,S,$(subst t,T,$(subst v,V,$(subst x,X,$(1)))))))))))))))
 LIVEKIT_IN_TREE := $(and $(wildcard $(TACKY_DIR)/tacky-livekit/Cargo.toml),$(wildcard $(TACKY_DIR)/ext/livekit/livekit.c))
 PROTO_OMEMO     := $(filter 1,$(WITH_OMEMO))
+# OMEMO's third profile, PQ-OMEMO2 (monocles' urn:monocles:omemo-pq:1):
+# tacky-omemo's `pq` feature, on with OMEMO unless WITH_OMEMO_PQ=0. It links
+# Signal's spqr, which is AGPL-3.0-only, so a build with it is distributed
+# under the AGPL's terms; WITH_OMEMO_PQ=0 builds the crate without the
+# feature (OMEMO 0.3 and OMEMO 2 alone, GPL) and the binding without its
+# commands (`-profile pq` then a Tcl error, tacky::omemo::ratchet pq absent).
+# OMEMO_FEATURES is what every cargo call on tacky-omemo adds.
+WITH_OMEMO_PQ  ?= $(WITH_OMEMO)
+$(if $(filter-out 0 1,$(WITH_OMEMO_PQ)),$(error WITH_OMEMO_PQ=$(WITH_OMEMO_PQ): 1 builds PQ-OMEMO2, 0 leaves it out))
+PROTO_OMEMO_PQ := $(if $(PROTO_OMEMO),$(filter 1,$(WITH_OMEMO_PQ)))
+OMEMO_FEATURES := $(if $(PROTO_OMEMO_PQ),,--no-default-features)
 PROTO_OLM       := $(filter 1,$(WITH_OLM))
 PROTO_OTR       := $(filter 1,$(WITH_OTR))
 PROTO_MTPROTO   := $(filter 1,$(WITH_MTPROTO))

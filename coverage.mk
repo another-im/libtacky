@@ -51,14 +51,14 @@ coverage-all: coverage-all-build coverage-all-run coverage-all-report
 # uninstrumented objects. A debug one whatever the default profile: line
 # counts over optimised code miss and merge lines, and the keyring's
 # test-kdf keeps the suites' derivations cheap.
-coverage-all-build: $(LIBRESSL_LIB)
+coverage-all-build: $(LIBRESSL_LIB) | $(PROTOC_DEP)
 	rm -rf $(COV_DIR)/rust $(COV_DIR)/c $(COV_DIR)/tcl $(COV_DIR)/ext
 	mkdir -p $(COV_ALL_PROF) $(COV_DIR)/c $(COV_DIR)/tcl
 	: > $(COV_DIR)/rust/objects.txt
 	$(call cov-rust-crate,$(TACKY_KEYRING_DIR),--features fast-kdf)
 	$(call cov-rust-crate,$(TACKY_CORE_DIR),--features tacky-keyring/fast-kdf)
 	$(call cov-rust-crate,$(TACKY_CRYPTO_DIR),)
-	$(if $(PROTO_OMEMO),$(call cov-rust-crate,$(TACKY_OMEMO_DIR),--features oracle))
+	$(if $(PROTO_OMEMO),$(call cov-rust-crate,$(TACKY_OMEMO_DIR),$(OMEMO_FEATURES) --features oracle))
 	$(if $(PROTO_OLM),$(call cov-rust-crate,$(TACKY_OLM_DIR),))
 	$(if $(PROTO_OTR),$(call cov-rust-crate,$(TACKY_OTR_DIR),))
 	$(if $(PROTO_MTPROTO),$(call cov-rust-crate,$(TACKY_MTPROTO_DIR),))

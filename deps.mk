@@ -360,11 +360,16 @@ $(RUST_TARGET)/libtacky_core.a $(RUST_FFI_SO) &: $(RUST_FFI_SRCS)
 # build of it anyone steps through from here.
 TACKY_OMEMO_DIR        := $(TACKY_DIR)/tacky-omemo
 TACKY_OMEMO_A          := $(CARGO_TARGET_DIR)/release/libtacky_omemo.a
-TACKY_OMEMO_SRCS       := $(wildcard $(TACKY_OMEMO_DIR)/src/*.rs $(TACKY_DIR)/tacky-crypto/src/*.rs) \
+TACKY_OMEMO_SRCS       := $(wildcard $(TACKY_OMEMO_DIR)/src/*.rs $(TACKY_OMEMO_DIR)/src/pq/*.rs $(TACKY_DIR)/tacky-crypto/src/*.rs) \
                       $(TACKY_OMEMO_DIR)/Cargo.toml $(TACKY_OMEMO_DIR)/Cargo.lock $(TACKY_DIR)/tacky-crypto/Cargo.toml
 
-$(TACKY_OMEMO_A): $(TACKY_OMEMO_SRCS)
-	$(CARGO) build --manifest-path $(TACKY_OMEMO_DIR)/Cargo.toml $(CARGO_LOCKED) --release --lib
+# PQ-OMEMO2 (protocols.mk's WITH_OMEMO_PQ) needs a protoc for spqr's build
+# script: protox.mk builds one and exports PROTOC.
+include $(TACKY_DIR)/protox.mk
+PROTOX_CARGO := $(CARGO)
+
+$(TACKY_OMEMO_A): $(TACKY_OMEMO_SRCS) | $(PROTOC_DEP)
+	$(CARGO) build --manifest-path $(TACKY_OMEMO_DIR)/Cargo.toml $(CARGO_LOCKED) $(OMEMO_FEATURES) --release --lib
 	touch $@
 
 # tacky-olm, Olm and Megolm over vodozemac (Matrix's end-to-end encryption),
@@ -479,21 +484,21 @@ ws-test-server:
 ##   keyring, the backups, the portable backup or the Argon2 parameters -- what
 ##   would break a file a shipped build wrote -- and before a release.
 ##   tacky-omemo keeps `oracle`: the interop suite is the point of running it.
-test-rust:
+test-rust: | $(PROTOC_DEP)
 	$(CARGO) test $(TACKY_KEYRING_CARGO) --features fast-kdf
 	$(CARGO) test $(TACKY_CORE_CARGO) --features tacky-keyring/fast-kdf
 	$(CARGO) test $(TACKY_CRYPTO_CARGO)
-	$(if $(PROTO_OMEMO),$(CARGO) test $(call cargo-in,$(TACKY_OMEMO_DIR)) --features oracle)
+	$(if $(PROTO_OMEMO),$(CARGO) test $(call cargo-in,$(TACKY_OMEMO_DIR)) $(OMEMO_FEATURES) --features oracle)
 	$(if $(PROTO_OLM),$(CARGO) test $(call cargo-in,$(TACKY_OLM_DIR)))
 	$(if $(PROTO_OTR),$(CARGO) test $(call cargo-in,$(TACKY_OTR_DIR)))
 	$(if $(PROTO_MTPROTO),$(CARGO) test $(call cargo-in,$(TACKY_MTPROTO_DIR)))
 	$(if $(PROTO_LIVEKIT),$(CARGO) test $(call cargo-in,$(TACKY_LIVEKIT_DIR)))
 
-test-rust-full:
+test-rust-full: | $(PROTOC_DEP)
 	$(CARGO) test $(TACKY_KEYRING_CARGO)
 	$(CARGO) test $(TACKY_CORE_CARGO)
 	$(CARGO) test $(TACKY_CRYPTO_CARGO)
-	$(if $(PROTO_OMEMO),$(CARGO) test $(call cargo-in,$(TACKY_OMEMO_DIR)) --features oracle)
+	$(if $(PROTO_OMEMO),$(CARGO) test $(call cargo-in,$(TACKY_OMEMO_DIR)) $(OMEMO_FEATURES) --features oracle)
 	$(if $(PROTO_OLM),$(CARGO) test $(call cargo-in,$(TACKY_OLM_DIR)))
 	$(if $(PROTO_OTR),$(CARGO) test $(call cargo-in,$(TACKY_OTR_DIR)))
 	$(if $(PROTO_MTPROTO),$(CARGO) test $(call cargo-in,$(TACKY_MTPROTO_DIR)))
@@ -1672,13 +1677,13 @@ define cov-rust-crate
 	  >> $(COV_DIR)/rust/objects.txt
 endef
 
-coverage-rust:
+coverage-rust: | $(PROTOC_DEP)
 	rm -rf $(COV_DIR)/rust && mkdir -p $(COV_DIR)/rust/prof
 	: > $(COV_DIR)/rust/objects.txt
 	$(call cov-rust-crate,$(TACKY_KEYRING_DIR),--features fast-kdf)
 	$(call cov-rust-crate,$(TACKY_CORE_DIR),--features tacky-keyring/fast-kdf)
 	$(call cov-rust-crate,$(TACKY_CRYPTO_DIR),)
-	$(if $(PROTO_OMEMO),$(call cov-rust-crate,$(TACKY_OMEMO_DIR),--features oracle))
+	$(if $(PROTO_OMEMO),$(call cov-rust-crate,$(TACKY_OMEMO_DIR),$(OMEMO_FEATURES) --features oracle))
 	$(if $(PROTO_OLM),$(call cov-rust-crate,$(TACKY_OLM_DIR),))
 	$(if $(PROTO_OTR),$(call cov-rust-crate,$(TACKY_OTR_DIR),))
 	$(if $(PROTO_MTPROTO),$(call cov-rust-crate,$(TACKY_MTPROTO_DIR),))

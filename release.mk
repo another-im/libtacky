@@ -202,6 +202,7 @@ fetch:
 	$(MAKE) -f $(TACKY_DIR)/tcl.mk download
 	$(MAKE) $(LIBRESSL_TAR) $(SQLCIPHER_TAR)
 	for d in $(FETCH_CRATES); do $(CARGO) fetch --locked --manifest-path $$d/Cargo.toml || exit 1; done
+	$(if $(PROTOC_DEP),$(MAKE) $(PROTOC_DEP))
 	$(if $(MEDIA_WEBRTC),$(TACKY_MEDIA_MAKE) webrtc-fetch)
 
 ## vendor: dist/release/libtacky-<ver>-vendor.tar.zst -- what `fetch`
@@ -217,6 +218,8 @@ vendor: fetch
 	cp $(LIBRESSL_TAR) $(VENDOR_STAGE)/_build/libressl/
 	cp $(SQLCIPHER_TAR) $(VENDOR_STAGE)/_build/sqlcipher/
 	cp -R $${CARGO_HOME:-$$HOME/.cargo}/registry $(VENDOR_STAGE)/_build/cargo/
+	@# Git dependencies (spqr, PQ-OMEMO2's) are kept beside the registry.
+	if [ -d $${CARGO_HOME:-$$HOME/.cargo}/git ]; then cp -R $${CARGO_HOME:-$$HOME/.cargo}/git $(VENDOR_STAGE)/_build/cargo/; fi
 	rm -rf $(VENDOR_STAGE)/_build/cargo/registry/src
 	$(if $(and $(MEDIA_WEBRTC),$(filter 1,$(VENDOR_WEBRTC))),set -e; for r in $(WEBRTC_DIR)/*/download; do \
 	    r=$${r%/download}; v=$(VENDOR_STAGE)/_build/webrtc/$${r##*/}; mkdir -p $$v; \
