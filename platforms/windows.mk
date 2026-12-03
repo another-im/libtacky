@@ -98,6 +98,10 @@ NINJA ?= ninja
 # half, keep the deps, which are the expensive half).
 WIN_OUT  ?= $(TACKY_DIR)/_build/windows/deps
 W_OUT    := $(abspath $(WIN_OUT))
+# PQ-OMEMO2's protoc for spqr's build script (protox.mk), built in this
+# image for it, under W_OUT, with the image's CARGO_HOME (W_CARGO_HOME).
+PROTOX_ROOT ?= $(W_OUT)/protox
+include $(PROTOCOLS_MK_DIR)protox.mk
 W_PREFIX := $(W_OUT)/prefix
 
 # anotherim-desktop's own MinGW toolchain file, reused rather than duplicated: it is
@@ -287,6 +291,7 @@ W_CARGO_ENV := \
   AR_$(subst -,_,$(RUST_TRIPLE))=$(W_AR)
 
 CARGO ?= cargo
+PROTOX_CARGO := env CARGO_HOME=$(W_CARGO_HOME) $(CARGO)
 # Cargo.lock is the pin (deps.mk says why); CARGO_LOCKED= to re-resolve on purpose.
 CARGO_LOCKED ?= --locked
 
@@ -334,10 +339,10 @@ $(W_TACKY_CRYPTO): $(wildcard $(W_TACKY_CRYPTO_DIR)/src/*.rs) $(W_TACKY_CRYPTO_D
 omemo-win: $(W_OMEMO)
 
 $(W_OMEMO): $(shell find $(TACKY_OMEMO_DIR)/src $(TACKY_DIR)/tacky-crypto/src -name '*.rs' 2>/dev/null) \
-              $(TACKY_OMEMO_DIR)/Cargo.toml $(TACKY_OMEMO_DIR)/Cargo.lock $(TACKY_DIR)/tacky-crypto/Cargo.toml | check-mingw
+              $(TACKY_OMEMO_DIR)/Cargo.toml $(TACKY_OMEMO_DIR)/Cargo.lock $(TACKY_DIR)/tacky-crypto/Cargo.toml | check-mingw $(PROTOC_DEP)
 	$(check-rust-target)
 	mkdir -p $(W_CARGO_HOME)
-	env $(W_CARGO_ENV) $(CARGO) build $(CARGO_LOCKED) \
+	env $(W_CARGO_ENV) $(CARGO) build $(CARGO_LOCKED) $(OMEMO_FEATURES) \
 	    --manifest-path $(TACKY_OMEMO_DIR)/Cargo.toml --release --target $(RUST_TRIPLE) --lib
 
 # Olm and Megolm: tacky-olm over vodozemac, pure Rust.

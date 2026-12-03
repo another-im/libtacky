@@ -6,6 +6,9 @@
 # the shim is compiled with. Nothing here builds anything.
 #
 TACKY_DIR ?= .
+# This file's directory, the tree's root wherever it is included from: what
+# platforms/*.mk include protox.mk by.
+PROTOCOLS_MK_DIR := $(dir $(lastword $(MAKEFILE_LIST)))
 
 # The end-to-end encryption protocols, each its own knob
 # (the user, 2026-11-11: "make all the e2ee protocols optional ... during
