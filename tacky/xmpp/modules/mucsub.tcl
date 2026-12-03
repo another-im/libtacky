@@ -47,6 +47,10 @@ if 0 {
     module asks every conference service of the domain for the account's
     subscriptions and replaces its rows on that service with the answer.
 
+    A subscription follows our nick: joined under another nick than the
+    subscription's, or after a nick change of ours in the room, the room
+    is subscribed to again under the new one, its nodes kept (FollowNick).
+
     What the events carry goes where a joined room's would: messages to
     `message OnSubscribedRoomMessage $room $inner`, the subject to
     `muc OnSubscribedSubject`, affiliations and presence to
@@ -107,8 +111,10 @@ tacky::type tacky_mucsub {
         # A subscribe held for a join (Deferred) goes once the join ends,
         # whichever way.
         foreach ev {<Joined> <Left> <Destroyed> <Error>} {
-            $client bus subscribe $self muc:$ev [mymethod OnJoinEnded]
+            $client bus subscribe $self muc:$ev [mymethod OnJoinEnded $ev]
         }
+        # A subscription follows our nick in the room (FollowNick).
+        $client bus subscribe $self muc:<NickChanged> [mymethod OnNickChanged]
     }
 
     destructor {
@@ -261,14 +267,64 @@ tacky::type tacky_mucsub {
         return 1
     }
 
-    method OnJoinEnded {args} {
+    method OnJoinEnded {event args} {
         set room [jid norm [jid bare [dict getdef $args -jid ""]]]
-        if {$room eq "" || ![info exists Deferred($room)]} return
+        if {$room eq ""} return
+        if {![info exists Deferred($room)]} {
+            # Joined under another nick than the subscription's (FollowNick).
+            if {$event eq "<Joined>"} { $self FollowNick $room [dict getdef $args -nick ""] }
+            return
+        }
         if {![catch {$client muc IsJoining $room} joining] && $joining} return
         set calls $Deferred($room)
         unset Deferred($room)
         foreach callArgs $calls { $self subscribe {*}$callArgs }
     }
+
+    method OnNickChanged {args} {
+        if {![string is true -strict [dict getdef $args -self 0]]} return
+        set room [dict getdef $args -jid ""]
+        if {![jid valid $room]} return
+        $self FollowNick [jid norm [jid bare $room]] [dict getdef $args -newNick ""]
+    }
+
+    # Our nick in a room we are subscribed to is $nick (a join, or a nick
+    # change of ours, issue 74): a subscription under another nick is made
+    # again under this one, its nodes kept. ejabberd keeps a subscription's
+    # own nick, which a nick change in the room does not touch, and lists
+    # the subscriber under it beside the occupant: one person twice in the
+    # room's people, the old nick offline. A subscribe from a subscriber
+    # with a new nick renames the subscription in place (mod_muc_room
+    # process_iq_mucsub, set_subscriber); no unsubscribe first. Best
+    # effort: a refusal is logged, the row stays as it was.
+    method FollowNick {room nick} {
+        if {$nick eq ""} return
+        $self Load
+        if {![info exists Subs($room)] || [dict get $Subs($room) nick] eq $nick} return
+        if {[info exists Following($room)] && $Following($room) eq $nick} return
+        set events [lmap e [dict get $Subs($room) events] {
+            if {$e ni $NODES} continue
+            set e
+        }]
+        jlog inform "mucsub: $room has us as '$nick'; our subscription follows from\
+            '[dict get $Subs($room) nick]'"
+        set Following($room) $nick
+        $self subscribe -jid $room -nick $nick -events $events \
+            -command [mymethod OnFollowed $room $nick] \
+            -onerror [mymethod OnFollowed $room $nick]
+    }
+
+    method OnFollowed {room nick err} {
+        if {[info exists Following($room)] && $Following($room) eq $nick} {
+            unset Following($room)
+        }
+        if {$err ne ""} {
+            jlog warn "mucsub: $room kept our subscription's nick, not '$nick': $err"
+        }
+    }
+
+    # room -> the nick a FollowNick subscribe out to it asks for.
+    variable Following -array {}
 
     method OnSubscribed {room nick asked command onerror token stanza} {
         if {[info exists SubFailed($token)]} {

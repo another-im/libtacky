@@ -801,3 +801,96 @@ test mucsub-unknown-room-event-of-a-known-remote-mux-room-asks-its-service \
         list $to [c mucsub subscribed -jid $far] \
             [lmap call $::ms_calls { xsearch [lindex $call 3] body -get body }]
     } -result {mux.elsewhere.example 1 far}
+
+# Issue 74: ejabberd keeps a subscription's own nick, which a nick change in
+# the room does not touch, and lists the subscriber under it beside the
+# occupant (one person twice, the old nick offline). The subscription
+# follows our nick: a join under another nick, or a nick change of ours,
+# subscribes again under the new one, its nodes kept.
+proc ms_self_presence {room nick args} {
+    j presence -from $room/$nick {*}$args {
+        j x -ns http://jabber.org/protocol/muc#user {
+            j item -role participant -affiliation none
+            j status -code 110
+        }
+    }
+}
+
+test mucsub-a-join-under-another-nick-resubscribes-with-it \
+    {joined under another nick than the subscription's, the room is subscribed to again under the joined one, with the nodes it gave; the row takes the new nick} \
+    {*}$ms_common \
+    -body {
+        c mucsub subscribe -jid $ROOM -nick hag -events {messages subject}
+        ms_result [last_written] {
+            j subscribe -ns $::NS {
+                j event -node urn:xmpp:mucsub:nodes:messages
+                j event -node urn:xmpp:mucsub:nodes:subject
+            }
+        }
+        c muc join -jid $ROOM -nick crone
+        c.conn clear
+        c.conn feed [ms_self_presence $ROOM crone]
+        update idletasks
+        set iqs [ms_subscribe_iqs]
+        set iq [lindex $iqs 0]
+        set sent [list [llength $iqs] [xsearch $iq -get @to] \
+            [xsearch $iq subscribe -ns $NS -get @nick] \
+            [xsearch $iq subscribe -ns $NS event -gather @node]]
+        ms_result $iq
+        list $sent [c mucsub nick -jid $ROOM]
+    } -result [list [list 1 $ROOM crone {urn:xmpp:mucsub:nodes:messages urn:xmpp:mucsub:nodes:subject}] crone]
+
+test mucsub-a-join-under-the-same-nick-or-unsubscribed-sends-nothing \
+    {a join under the subscription's nick, or to a room we are not subscribed to, subscribes nothing} \
+    {*}$ms_common \
+    -body {
+        ms_subscribe $ROOM hag
+        c muc join -jid $ROOM -nick hag
+        set other other@conference.test.example.com
+        c muc join -jid $other -nick hag
+        c.conn clear
+        c.conn feed [ms_self_presence $ROOM hag]
+        c.conn feed [ms_self_presence $other hag]
+        update idletasks
+        list [llength [ms_subscribe_iqs]] [c mucsub nick -jid $ROOM] [c mucsub subscribed -jid $other]
+    } -result {0 hag 0}
+
+test mucsub-our-nick-change-resubscribes-with-the-new-nick \
+    {a nick change of ours in a subscribed room (303 with 110) subscribes again under the new nick, once; a refusal keeps the row and is only logged} \
+    {*}$ms_common \
+    -body {
+        ms_subscribe $ROOM Max
+        c muc join -jid $ROOM -nick Max
+        c.conn feed [ms_self_presence $ROOM Max]
+        update idletasks
+        c.conn clear
+        c.conn feed [j presence -from $ROOM/Max -type unavailable {
+            j x -ns http://jabber.org/protocol/muc#user {
+                j item -role participant -affiliation none -nick Maxx
+                j status -code 303
+                j status -code 110
+            }
+        }]
+        c.conn feed [ms_self_presence $ROOM Maxx]
+        update idletasks
+        set iqs [ms_subscribe_iqs]
+        set iq [lindex $iqs 0]
+        set sent [list [llength $iqs] [xsearch $iq subscribe -ns $NS -get @nick] \
+            [llength [xsearch $iq subscribe -ns $NS event -gather @node]]]
+        ms_error $iq conflict
+        set refused [c mucsub nick -jid $ROOM]
+        # Asked again on the next join: the refusal held nothing back.
+        c.conn clear
+        c.conn feed [j presence -from $ROOM/Maxx -type unavailable {
+            j x -ns http://jabber.org/protocol/muc#user {
+                j item -role none -affiliation none
+                j status -code 110
+            }
+        }]
+        c muc join -jid $ROOM -nick Maxx
+        c.conn feed [ms_self_presence $ROOM Maxx]
+        update idletasks
+        set again [ms_subscribe_iqs]
+        ms_result [lindex $again 0]
+        list $sent $refused [llength $again] [c mucsub nick -jid $ROOM]
+    } -result {{1 Maxx 6} Max 1 Maxx}

@@ -354,6 +354,41 @@ namespace eval ::test::mucsub_int {
             list $mine $theirs
         } -result {{juliet 1} {{mucsb@example.local juliet}}}
 
+    # Issue 74: ejabberd keeps a subscription's own nick when its occupant
+    # changes theirs; the subscription follows ours (mucsub FollowNick).
+    proc subscriberNick {} {
+        variable ROMEO
+        variable ROOM
+        variable JULIET
+        foreach s [call mucsub subscribers -acc $ROMEO -jid $ROOM] {
+            if {[jid bare [dict get $s jid]] eq $JULIET} { return [dict get $s nick] }
+        }
+        return ""
+    }
+
+    test mucsub-int-subscription-follows-our-nick \
+        {issue 74: joined under another nick than the subscription's, and after a nick change in the room, the room lists our subscription under the nick we hold; the owner's people show us once} \
+        {*}$common \
+        -body {
+            variable ROMEO
+            variable JULIET
+            variable ROOM
+            subscribe
+            joinRoom $JULIET jules
+            pollUntil {[::test::mucsub_int::subscriberNick] eq "jules"}
+            set joined [list [subscriberNick] [[tacky client $JULIET] mucsub nick -jid $ROOM]]
+            awaitEvent muc <NickChanged> -acc $JULIET -jid $ROOM {
+                [tacky client $JULIET] muc nick -jid $ROOM -nick julia
+            }
+            pollUntil {[::test::mucsub_int::subscriberNick] eq "julia"}
+            settle
+            set rows [lmap p [dict get [[tacky client $ROMEO] muc people -jid $ROOM] people] {
+                if {[dict get $p jid] ne $JULIET} continue
+                list [dict get $p nick] [dict get $p present]
+            }]
+            list $joined [subscriberNick] [[tacky client $JULIET] mucsub nick -jid $ROOM] $rows
+        } -result {{jules jules} julia julia {{julia 1}}}
+
     test mucsub-int-join-takes-over-and-leave-hands-back \
         {joined, the room's message arrives once by groupchat; after leaving, mucsub delivers again} \
         {*}$common \

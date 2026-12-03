@@ -4264,6 +4264,12 @@ tacky::type tacky_muc {
             lappend present [$self PresentPerson $roomJid $nick $occ ""]
         }
         set present [SortPeople $present]
+        # A subscriber known by nick alone under the nick of someone here
+        # is that one (AbsentLink): linked by their occupant id, they stay
+        # one person after a nick change.
+        if {$trusts && [$self AbsentLinkAll $roomJid $present]} {
+            set roster [$self AbsentOf $roomJid]
+        }
         # One person once: by real JID, else by the occupant id the room
         # vouches for; our own row is the one kept of ours.
         set primary [dict create]
@@ -4642,6 +4648,72 @@ tacky::type tacky_muc {
         } else {
             string cat "nick:[dict get $e nick]"
         }
+    }
+
+    # A MUC/Sub subscriber the room names by nick alone (a room that does
+    # not show us real JIDs) and an occupant under that nick are one
+    # person: ejabberd lets no one else take a subscriber's nick, nor a
+    # subscriber take an occupant's (mod_muc_room nick_collision). The
+    # subscription keeps its own nick when the occupant changes theirs
+    # (issue 74), so the entry is given the occupant id the room vouches
+    # for ($occId): `people` then knows them by it under their new nick,
+    # rather than listing the old one beside them as someone absent. An
+    # entry already under that id takes the subscription, under the
+    # subscription's nick, which the room's next subscriber list names.
+    # 1 when the roster changed.
+    method AbsentLink {roomJid nick occId} {
+        if {$nick eq "" || $occId eq ""} { return 0 }
+        set roster [$self AbsentOf $roomJid]
+        set kn ""
+        dict for {k e} $roster {
+            if {[dict get $e jid] eq "" && [dict get $e occupant_id] eq ""
+                    && [dict get $e nick] eq $nick && [dict get $e subscribed]} {
+                set kn $k
+                break
+            }
+        }
+        if {$kn eq ""} { return 0 }
+        set e [dict get $roster $kn]
+        dict set e occupant_id $occId
+        set ko [AbsentEntryKey $e]
+        set Absent($roomJid) {}
+        dict unset roster $kn
+        if {[dict exists $roster $ko]} {
+            set o [dict get $roster $ko]
+            dict set o nick $nick
+            dict set o subscribed 1
+            set lv {none 0 member 1 admin 2 owner 3}
+            if {[dict getdef $lv [dict get $e affiliation] 0]
+                    > [dict getdef $lv [dict get $o affiliation] 0]} {
+                dict set o affiliation [dict get $e affiliation]
+            }
+            set e $o
+        }
+        dict set roster $ko $e
+        set Absent($roomJid) $roster
+        $self AbsentSave $roomJid
+        return 1
+    }
+
+    # AbsentLink for each of $present (`people`'s rows) the room shows by
+    # nick and occupant id alone; 1 when the roster changed.
+    method AbsentLinkAll {roomJid present} {
+        set nicks [dict create]
+        dict for {k e} [$self AbsentOf $roomJid] {
+            if {[dict get $e jid] eq "" && [dict get $e occupant_id] eq ""
+                    && [dict get $e subscribed]} {
+                dict set nicks [dict get $e nick] 1
+            }
+        }
+        if {![dict size $nicks]} { return 0 }
+        set changed 0
+        foreach p $present {
+            set occId [dict getdef $p occupant_id ""]
+            if {[dict get $p jid] ne "" || $occId eq ""
+                    || ![dict exists $nicks [dict get $p nick]]} continue
+            if {[$self AbsentLink $roomJid [dict get $p nick] $occId]} { set changed 1 }
+        }
+        return $changed
     }
 
     # The key of the roster entry for $real, else $occId, else (an entry
@@ -5623,6 +5695,14 @@ tacky::type tacky_muc {
             set newNick [xsearch $mucX item -get @nick]
             if {!$isSelf && [dict get $Rooms($roomJid) joined]} {
                 $self UnavailableMembership $roomJid $nick $occupant $codes $mucX $stanza
+            }
+            # A subscriber under the old nick is this occupant (AbsentLink).
+            if {!$isSelf} {
+                set was [dict getdef [dict get $Rooms($roomJid) occupants] $nick $occupant]
+                if {[$self OccupantRealJid $was] eq ""
+                        && [dict get [$self Shown $roomJid $was] occupant_id] ne ""} {
+                    $self AbsentLink $roomJid $nick [dict get $was occupant_id]
+                }
             }
             # Remove old nick from occupants (in place, as below)
             dict unset Rooms($roomJid) occupants $nick

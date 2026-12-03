@@ -8430,6 +8430,92 @@ test muc-people-a-leave-is-a-sighting \
         expr {[clock seconds] - [dict get [muc_people_stored room@muc.example.com] nick:ghost seen] < 60}
     } -result 1
 
+# Issue 74: ejabberd keeps a MUC/Sub subscription's own nick when its
+# occupant changes theirs, and the room's subscriber list names them under
+# the old one: in a room that hides real JIDs, the old nick was listed as
+# someone absent beside them. A subscriber by nick alone under an
+# occupant's nick is that occupant (ejabberd lets no one else hold a
+# subscriber's nick), linked by the occupant id the room vouches for.
+proc muc_people_occ {nick occ args} {
+    c.conn feed [muc_presence from room@muc.example.com/$nick self 0 \
+        role participant affiliation none occupant $occ {*}$args]
+}
+
+proc muc_people_renamed {old new occ} {
+    c.conn feed [j presence -from room@muc.example.com/$old -type unavailable {
+        j occupant-id -ns urn:xmpp:occupant-id:0 -id $occ
+        j x -ns http://jabber.org/protocol/muc#user {
+            j item -role participant -affiliation none -nick $new
+            j status -code 303
+        }
+    }]
+    muc_people_occ $new $occ
+}
+
+test muc-people-a-renamed-subscriber-is-one-person \
+    {issue 74: an occupant who changes nick while subscribed under the old one is one person, present under the new nick; no absent row under the old one, nor after the room lists the subscription again} \
+    {*}$muc_people_sub_env -body {
+        muc_join room@muc.example.com me -features $::muc_ejabberd_features
+        muc_people_occ Max occ-max
+        update idletasks
+        mockmucsub::answer_subscribers room@muc.example.com {{jid "" nick Max events {messages}}}
+        update idletasks
+        muc_people_renamed Max Maxx occ-max
+        update idletasks
+        set after [muc_people_all]
+        # The room names the subscription Max again (its subscribers node).
+        c muc OnSubscriberChanged room@muc.example.com "" Max 1
+        list $after [muc_people_all] [dict keys [c muc AbsentOf room@muc.example.com]]
+    } -result {{{occ:occ-max Maxx participant 1} {nick:me me participant 1}} {{occ:occ-max Maxx participant 1} {nick:me me participant 1}} occ:occ-max}
+
+test muc-people-links-a-subscriber-seen-under-an-occupants-nick \
+    {issue 74: a read of the people while the subscriber is here under the subscription's nick links them by occupant id, so a nick change this device did not see still shows one person} \
+    {*}$muc_people_sub_env -body {
+        muc_join room@muc.example.com me -features $::muc_ejabberd_features
+        muc_people_occ Max occ-max
+        update idletasks
+        mockmucsub::answer_subscribers room@muc.example.com {{jid "" nick Max events {messages}}}
+        update idletasks
+        set before [muc_people_all]
+        set keys [dict keys [c muc AbsentOf room@muc.example.com]]
+        # Gone and back under another nick, unseen: the room's roster now.
+        c.conn feed [muc_presence from room@muc.example.com/Max self 0 \
+            role participant affiliation none occupant occ-max type unavailable codes 307]
+        muc_people_occ Maxx occ-max
+        update idletasks
+        list $before $keys [muc_people_all]
+    } -result {{{occ:occ-max Max participant 1} {nick:me me participant 1}} occ:occ-max {{occ:occ-max Maxx participant 1} {nick:me me participant 1}}}
+
+test muc-people-different-people-stay-apart \
+    {issue 74: a subscriber by nick alone is not merged with someone of another nick, nor where the room vouches for no occupant ids} \
+    {*}$muc_people_sub_env -body {
+        muc_join room@muc.example.com me -features $::muc_ejabberd_features
+        muc_people_occ Maxx occ-other
+        update idletasks
+        mockmucsub::answer_subscribers room@muc.example.com {{jid "" nick Max events {messages}}}
+        update idletasks
+        set one [muc_people_all]
+        # No XEP-0421 in the room: a nick change links nothing.
+        mockmucsub::subscribe plain@muc.example.com me
+        muc_join plain@muc.example.com me -features {http://jabber.org/protocol/muc urn:xmpp:mucsub:0}
+        c.conn feed [muc_presence from plain@muc.example.com/Max self 0 \
+            role participant affiliation none occupant occ-max]
+        update idletasks
+        mockmucsub::answer_subscribers plain@muc.example.com {{jid "" nick Max events {messages}}}
+        c.conn feed [j presence -from plain@muc.example.com/Max -type unavailable {
+            j x -ns http://jabber.org/protocol/muc#user {
+                j item -role participant -affiliation none -nick Maxx
+                j status -code 303
+            }
+        }]
+        c.conn feed [muc_presence from plain@muc.example.com/Maxx self 0 \
+            role participant affiliation none occupant occ-max]
+        update idletasks
+        list $one [lmap p [dict get [c muc people -jid plain@muc.example.com] people] {
+            list [dict get $p nick] [dict get $p present]
+        }]
+    } -result {{{occ:occ-other Maxx participant 1} {nick:me me participant 1} {nick:Max Max absent 0}} {{Maxx 1} {me 1} {Max 0}}}
+
 # -- The absent's caps and when they left (1.3.0) ----------------------------
 
 # {ban grant_membership revoke_membership make_member make_admin make_owner
