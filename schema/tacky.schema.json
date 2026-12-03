@@ -1196,7 +1196,7 @@
         "device": {"type": "string", "required": true, "doc": "Their device, \"\" until known (an in-room request)."},
         "emoji": {"type": "list<SasEmoji>", "required": true, "doc": "The seven emoji from stage `keys` on; empty before."},
         "mxid": {"type": "string", "required": true, "doc": "The other user."},
-        "reason": {"type": "string", "required": true, "doc": "Why it was cancelled (the m.key.verification.cancel code), \"\" otherwise."},
+        "reason": {"type": "string", "required": true, "doc": "Why it was cancelled (the m.key.verification.cancel code), \"\" otherwise. Since 1.3.1 also m.accepted: another device of ours answered (or ended) the request, which is over on this one; m.user too when an event of ours could not be sent (no chat or address to carry it): the verification ends here rather than wait. A to-device request whose timestamp is over ten minutes old or five minutes ahead (one read again from the archive) is not taken."},
         "stage": {"type": "MatrixSasStage", "required": true, "doc": "Where it stands."},
         "txn": {"type": "string", "required": true, "doc": "The transaction id."}
       }
@@ -7398,7 +7398,7 @@
         },
         "sas_cancel": {
           "kind": "request",
-          "doc": "Cancel a verification (m.user).",
+          "doc": "Cancel a verification (m.user); for a request asked of us, declining it: the requester is told (m.user) and leaves its wait.",
           "since": "1.1.3",
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
@@ -7578,7 +7578,7 @@
             "device": {"type": "string", "required": true, "doc": "Their device, \"\" until known."},
             "emoji": {"type": "list<SasEmoji>", "required": true, "doc": "The seven emoji from `keys` on."},
             "mxid": {"type": "string", "required": true, "doc": "A Matrix user id, @user:server."},
-            "reason": {"type": "string", "required": true, "doc": "Why it was cancelled."},
+            "reason": {"type": "string", "required": true, "doc": "Why it was cancelled (as MatrixSas.reason: since 1.3.1 m.accepted when another device of ours answered it)."},
             "stage": {"type": "MatrixSasStage", "required": true, "doc": "Where it stands."},
             "txn": {"type": "string", "required": true, "doc": "The verification's transaction id (MatrixSas.txn)."}
           }

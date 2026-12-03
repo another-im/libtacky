@@ -12,6 +12,11 @@
 #   megolm-trust-sas-in-the-chat §8.1 the same SAS run as events of the
 #                               Megolm 1:1 (verify_user -mxid with no device):
 #                               same emoji, both done, each device verified
+#   megolm-trust-sas-declined   §8.1 mgb declines mga's to-device request
+#                               (sas_cancel): mga's verification leaves its
+#                               wait, cancelled m.user (since 1.3.1)
+#   megolm-trust-sas-declined-in-the-chat  §8.1 the same for a request in the
+#                               Megolm 1:1
 #   megolm-trust-sas-verifies-omemo  §8.3 the finished SAS verifies the bound
 #                               OMEMO device too: one decision
 #   megolm-trust-omemo-verifies-megolm  §8.3 the OMEMO device verified by
@@ -171,6 +176,33 @@ namespace eval ::test::megolm_trust {
             ::mg::settle 1000
             lappend out [megolmTrust $A $B [::mg::ownDevice $B]] [megolmTrust $B $A [::mg::ownDevice $A]]
         } -result {keys keys {} {} 7 1 1 verified verified}
+
+    test megolm-trust-sas-declined {§8.1: mgb declines mga's to-device request (sas_cancel, m.user): mga's own verification leaves its wait, cancelled m.user, both told by <Sas>} \
+        {*}$common -body {
+            variable A
+            variable B
+            set r [::mg::call [::mg::c $A] matrix verify_user -mxid [::mg::userId $B] -device [::mg::ownDevice $B]]
+            if {[lindex $r 0] ne "ok"} { error "verify_user: $r" }
+            set txn [dict get [lindex $r 1] txn]
+            ::mg::waitUntil {[stage $B $txn] eq "requested"}
+            ::mg::call [::mg::c $B] matrix sas_cancel -txn $txn
+            ::mg::waitUntil {[stage $A $txn] eq "cancelled"} 15000
+            list [stage $B $txn] [dict get [lastSas $B $txn] -reason] [stage $A $txn] [dict get [lastSas $A $txn] -reason]
+        } -result {cancelled m.user cancelled m.user}
+
+    test megolm-trust-sas-declined-in-the-chat {§8.1: in the Megolm 1:1, mgb declines mga's request (sas_cancel): mga's verification leaves its wait, cancelled m.user} \
+        {*}$common -body {
+            variable A
+            variable B
+            set r [::mg::call [::mg::c $A] matrix verify_user -mxid [::mg::userId $B]]
+            if {[lindex $r 0] ne "ok"} { error "verify_user: $r" }
+            set ta [dict get [lindex $r 1] txn]
+            ::mg::waitUntil {[set eb [lastSas $B]] ne "" && [dict get $eb -stage] eq "requested"}
+            set tb [dict get [lastSas $B] -txn]
+            ::mg::call [::mg::c $B] matrix sas_cancel -txn $tb
+            ::mg::waitUntil {[stage $A $ta] eq "cancelled"} 15000
+            list [stage $B $tb] [stage $A $ta] [dict get [lastSas $A $ta] -reason]
+        } -result {cancelled cancelled m.user}
 
     test megolm-trust-sas-verifies-omemo {§8.3: the finished SAS makes mgb's bound OMEMO device verified on mga's side, and mga's on mgb's} \
         {*}$common -body {

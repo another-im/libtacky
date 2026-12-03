@@ -698,6 +698,30 @@ test matrix-protocol-sas-out-of-order-unknown-method-and-timeout \
         [llength [dict get [::t::sas tick $A [expr {$::t::NOW + 1000}]] out]]
 } -result {m.unexpected_message m.unknown_method m.timeout them m.user 0}
 
+test matrix-protocol-sas-a-request-not-answered-here-hears-only-its-end \
+    {a responder still at requested takes no start, accept, key or mac (they are the device's that answered): no step, nothing sent; a cancel ends it; elsewhere ends it m.accepted by elsewhere, nothing sent; a to-device request's timestamp ten minutes old or five ahead is stale} -body {
+    set B [::t::sas new responder room {$req:x} $::t::V {user @ann:example.org device ANNDEV} $::t::NOW]
+    set start [::t::jobj from_device [::t::jstr ANNDEV] method [::t::jstr m.sas.v1] \
+        key_agreement_protocols [::tacky::xmpp::matrix::StrArr curve25519-hkdf-sha256] hashes [::tacky::xmpp::matrix::StrArr sha256] \
+        message_authentication_codes [::tacky::xmpp::matrix::StrArr hkdf-hmac-sha256.v2] \
+        short_authentication_string [::tacky::xmpp::matrix::StrArr emoji]]
+    set out {}
+    foreach {type c} [list m.key.verification.start $start m.key.verification.accept [::t::jobj] \
+            m.key.verification.key [::t::jobj key [::t::jstr x]] m.key.verification.mac [::t::jobj]] {
+        set r [::t::sas receive $B $type $c $::t::NOW]
+        lappend out [dict get $r state stage] [llength [dict get $r out]]
+    }
+    set r [::t::sas elsewhere $B m.accepted "answered on another device"]
+    set d [::t::sas describe [dict get $r state]]
+    lappend out [dict get $d stage] [dict get $d code] [dict get $d by] [llength [dict get $r out]]
+    set r [::t::sas receive $B m.key.verification.cancel [::t::jobj code [::t::jstr m.user]] $::t::NOW]
+    lappend out [dict get $r state stage] [dict get $r state code]
+    foreach ago {700000 -400000 60000} {
+        lappend out [::t::sas stale [::t::jobj timestamp [::t::jint [expr {$::t::NOW - $ago}]]] $::t::NOW]
+    }
+    lappend out [::t::sas stale [::t::jobj] $::t::NOW]
+} -result {requested 0 requested 0 requested 0 requested 0 cancelled m.accepted elsewhere 0 cancelled m.user 1 1 0 0}
+
 test matrix-protocol-sas-crossing-starts-keep-the-smaller-user \
     {both sides start: the start of the smaller user id is kept, the other side accepts it, and the emoji agree} -body {
     set A [::t::sas new requester to_device T3 $::t::U $::t::V $::t::NOW]

@@ -19,6 +19,10 @@
 #   megolm-mux-legacy-omemo   §5.2 in an OMEMO channel our device speaks OMEMO to
 #                             the OMEMO bot, which reads it and answers encrypted
 #   megolm-mux-no-to-device   mux-0 §6.2 item 4: a <to-device/> to a channel is refused
+#   megolm-mux-sas-declined   §8.1 mgb, who met mga in the Megolm channel only,
+#                             asks to verify mga (no device named: the one
+#                             here); mga declines: mgb's verification leaves
+#                             its wait, cancelled m.user (since 1.3.1)
 #
 # Needs MUX_E2E=1 (tests/servers/with_mux.sh, MUX_SRC a checkout of mux's
 # feat/megolm-0) and MUX_MEGOLM=1, which says the service has the channel mode.
@@ -72,10 +76,14 @@ namespace eval ::test::megolm_mux {
 
     # mga's fresh open room with a Megolm text channel beside the template's
     # OMEMO one; mgb joined natively, both in the lobby and both channels
-    # (bookmarks with autojoin). {room megolm omemo}.
-    proc roomUp {} {
-        variable A
-        variable B
+    # (bookmarks with autojoin). {room megolm omemo}. OWNER and MEMBER the
+    # other way round make it mgb's (the service lets one user make ten
+    # rooms in a month, and mga makes ten in this suite).
+    proc roomUp {{owner ""} {member ""}} {
+        if {$owner eq ""} { set owner $::test::megolm_mux::A }
+        if {$member eq ""} { set member $::test::megolm_mux::B }
+        set A $owner
+        set B $member
         set svc $::env(XMPP_COMPONENT_DOMAIN)
         set r [::mg::call [::mg::c $A] mux create -service $svc -name "MG [clock milliseconds]" \
             -template team -join_model open]
@@ -90,7 +98,7 @@ namespace eval ::test::megolm_mux {
             -name Megolm -kind text -requires [list $::mg::NS]]
         if {[lindex $m 0] ne "ok"} { error "create_channel: $m" }
         set mg [dict get [lindex [dict get [lindex $m 1] channels] 0] jid]
-        set j [::mg::call [::mg::c $B] mux join -room $room -nick mgb]
+        set j [::mg::call [::mg::c $B] mux join -room $room -nick [jid username $B]]
         if {[lindex $j 0] ne "ok"} { error "mgb's join: $j" }
         foreach acc [list $A $B] {
             foreach x [list $room $omemo $mg] { tacky bookmarks item -acc $acc -jid $x -autojoin 1 }
@@ -290,6 +298,35 @@ namespace eval ::test::megolm_mux {
             set echo [echoRow $A $omemo $t]
             list [dict get $echo encryption] [llength [::mg::eventsOut $A $omemo]]
         } -result {omemo 0}
+
+    test megolm-mux-sas-declined {§8.1 in a MUX room: mgb, who knows mga from the Megolm channel alone, verifies mga (verify_user with no device: the one here, to-device); mga sees the request and declines (sas_cancel): mgb's verification is cancelled m.user, told by <Sas>} \
+        {*}$common -body {
+            variable A
+            variable B
+            # mgb's room: mga's ten are the suite's other cases'.
+            lassign [roomUp $B $A] room mg omemo
+            variable SasSeen {}
+            set tags {}
+            foreach acc [list $A $B] {
+                lappend tags [tacky listen matrix <Sas> -acc $acc \
+                    [list apply {{acc ev} { lappend ::test::megolm_mux::SasSeen [list $acc [dict get $ev -txn] [dict get $ev -stage] [dict get $ev -reason]] }} $acc]]
+            }
+            try {
+                set t [::mg::say "in the channel"]
+                tacky message send -acc $A -chat $mg?join -body $t
+                ::mg::waitRow $B $mg?join $t
+                set r [::mg::call [::mg::c $B] matrix verify_user -mxid [::mg::userId $A]]
+                if {[lindex $r 0] ne "ok"} { error "verify_user: $r" }
+                set txn [dict get [lindex $r 1] txn]
+                ::mg::waitUntil {[list $A $txn requested {}] in $::test::megolm_mux::SasSeen} 15000
+                ::mg::call [::mg::c $A] matrix sas_cancel -txn $txn
+                ::mg::waitUntil {[list $B $txn cancelled m.user] in $::test::megolm_mux::SasSeen} 15000
+                list [expr {[dict get [lindex $r 1] device] eq [::mg::ownDevice $A]}] \
+                    [lindex [lmap x $SasSeen { if {[lindex $x 0] eq $B} { lrange $x 2 3 } else continue }] end]
+            } finally {
+                foreach tg $tags { tacky unlisten $tg }
+            }
+        } -result {1 {cancelled m.user}}
 
     test megolm-mux-no-to-device {mux-0 §6.2 item 4: a <to-device/> sent to a channel is refused} \
         {*}$service -body {
