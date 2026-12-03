@@ -750,6 +750,60 @@ namespace eval ::test::megolm_voice {
             list $s [hears $h $A] [hears $h $B]
         } -result {joined 1 1}
 
+    # The late-joiner matrix of 2026-12-03 (lane VT): a second Megolm voice
+    # channel, `quiet`; mgv1 in its call with the host's word inactive
+    # (XEP-0352, as an app out of focus says), mgv2 joins; then mgv1 and
+    # mgv2 both inactive, mgv3 joins. The call holds the session active
+    # (client HoldActive), so each one learns each newcomer and sends it
+    # its key over Olm.
+    test megolm-voice-inactive \
+        {mgv1 alone in quiet, then inactive; mgv2 joins: keys ready, each hears the other; both inactive, mgv3 joins: all three ready and each hears the other two; mgv1's session said active throughout} \
+        {*}$sound -body {
+            variable A
+            variable B
+            variable C
+            variable D
+            variable ROOM
+            variable VC
+            set Q mgvr.quiet@$D
+            catch {foreach a [list $A $B] { tacky groupcall leave -acc $a -jid $VC }}
+            callOk $A mux create_channel -room $ROOM -slug quiet -name Quiet -kind voice -requires [list $::mg::NS]
+            catch {::mg::waitUntil {[[c $B] mux IsMegolmChannel $Q] && [[c $C] mux IsMegolmChannel $Q]} 15000}
+            set join {{acc ch} {
+                set m [::test::megolm_voice::mark $acc]
+                tacky groupcall join -acc $acc -jid $ch
+                ::test::megolm_voice::waitEvent $acc $ch <Joined> {apply {{x} { return 1 }}} 20000 $m
+                ::test::megolm_voice::waitGet $acc $ch [::test::megolm_voice::live]
+                tacky groupcall set_mute -acc $acc -jid $ch -enabled 0
+            }}
+            set readyN {{n a} { expr {[dict getdef [dict getdef $a -keys {}] state ""] eq "ready"
+                && [llength [::test::megolm_voice::callIds $a]] == $n} }}
+            apply $join $A $Q
+            [c $A] set_active 0
+            settle 3000
+            set S [[c $A] conn Handle]
+            set w1 [::tacky::xmpp::session::csi::IsActive $S]
+            apply $join $B $Q
+            set k2 [lmap a [list $B $A] { dict getdef [dict getdef [waitGet $a $Q [list apply $readyN 2] 30000] -keys {}] state "" }]
+            settle 7000
+            set h2 [hearing $Q [list $A $B]]
+            puts "    two, mgv1 inactive: $k2 $h2"
+            [c $B] set_active 0
+            settle 3000
+            apply $join $C $Q
+            set k3 [lmap a [list $C $A $B] { dict getdef [dict getdef [waitGet $a $Q [list apply $readyN 3] 30000] -keys {}] state "" }]
+            settle 7000
+            set h3 [hearing $Q [list $A $B $C]]
+            puts "    three, mgv1 and mgv2 inactive: $k3 $h3"
+            set w2 [::tacky::xmpp::session::csi::IsActive $S]
+            foreach a [list $C $B $A] { catch {tacky groupcall leave -acc $a -jid $Q} }
+            settle 1000
+            set w3 [::tacky::xmpp::session::csi::IsActive $S]
+            foreach a [list $A $B] { [c $a] set_active 1 }
+            catch {callOk $A mux delete_channel -jid $Q}
+            list $w1 $k2 [hears $h2 $A] [hears $h2 $B] $k3 [hears $h3 $A] [hears $h3 $B] [hears $h3 $C] $w2 $w3
+        } -result {1 {ready ready} 1 1 {ready ready ready} 1 1 1 1 0}
+
     if {$Up} {
         catch {foreach a [list $A $B] { tacky groupcall leave -acc $a -jid $VC }}
         catch {callOk $A mux destroy -room $ROOM -reason rig}

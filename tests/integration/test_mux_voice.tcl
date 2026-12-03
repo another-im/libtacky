@@ -940,8 +940,11 @@ namespace eval ::test::muxvoice_int {
             list [dict getdef $ka state ""] [dict getdef $kb state ""]
         } -result {ready ready}
 
-    # Helpers of the late-joiner cases (2026-12-03). `csi` is the word the
-    # session says to the server (XEP-0352: {1 1} active, and CSI offered).
+    # The late-joiner matrix of 2026-12-03 (lane VT), on the channel `pin`
+    # (pairwise): what the session tells the server (XEP-0352) while a
+    # call holds it, and the sound, not only the keys. `csi` is the word
+    # the session says ({1 1}: active, and the server offers CSI), the
+    # host's own word being 0 throughout.
     proc csi {acc} {
         set S [[c $acc] conn Handle]
         list [::tacky::xmpp::session::csi::IsActive $S] [::tacky::xmpp::session::csi::Offered $S]
@@ -983,6 +986,95 @@ namespace eval ::test::muxvoice_int {
         return $ok
     }
 
+    test mux-voice-inactive-sound \
+        {vox1 alone in pin, then inactive (the host's set_active 0): the session still says active while in the call; vox2 joins: keys ready and each hears the other; vox1's leave lets the session say inactive} \
+        {*}$common -constraints {withServer muxVoiceRig livekitClient realMedia toneAudio} -body {
+            variable A
+            variable B
+            variable VCP
+            joinLive $A $VCP
+            [c $A] set_active 0
+            settle 3000
+            set during [csi $A]
+            joinLive $B $VCP
+            set k [readyAll $VCP [list $B $A] 2]
+            settle 3000
+            set h [hearsAll $VCP [list $A $B]]
+            leaveAll $VCP [list $A]
+            settle 500
+            set after [csi $A]
+            [c $A] set_active 1
+            leaveAll $VCP [list $B]
+            list $during $k $h [lindex $after 0] [lindex [csi $A] 0]
+        } -result {{1 1} {ready ready} {1 1} 0 1}
+
+    test mux-voice-inactive-before \
+        {vox1's host says inactive before vox1 joins pin (a call answered from the background): the call holds the session active from its start; vox2 joins: keys ready and sound both ways} \
+        {*}$common -constraints {withServer muxVoiceRig livekitClient realMedia toneAudio} -body {
+            variable A
+            variable B
+            variable VCP
+            [c $A] set_active 0
+            settle 1500
+            set before [csi $A]
+            joinLive $A $VCP
+            settle 2000
+            set during [csi $A]
+            joinLive $B $VCP
+            set k [readyAll $VCP [list $B $A] 2]
+            settle 3000
+            set h [hearsAll $VCP [list $A $B]]
+            leaveAll $VCP [list $A $B]
+            [c $A] set_active 1
+            list [lindex $before 0] $during $k $h
+        } -result {0 {1 1} {ready ready} {1 1}}
+
+    test mux-voice-inactive-three \
+        {vox1 and vox2 in pin, both inactive; vox3 joins: all three see three, every key ready, each hears the other two} \
+        {*}$common -constraints {withServer muxVoiceRig livekitClient realMedia toneAudio} -body {
+            variable A
+            variable B
+            variable C
+            variable VCP
+            joinLive $A $VCP
+            joinLive $B $VCP
+            readyAll $VCP [list $A $B] 2
+            [c $A] set_active 0
+            [c $B] set_active 0
+            settle 3000
+            joinLive $C $VCP
+            set k [readyAll $VCP [list $C $A $B] 3]
+            settle 3000
+            set h [hearsAll $VCP [list $A $B $C]]
+            leaveAll $VCP [list $A $B $C]
+            [c $A] set_active 1
+            [c $B] set_active 1
+            list $k $h
+        } -result {{ready ready ready} {1 1 1}}
+
+    test mux-voice-inactive-rejoin \
+        {vox1 and vox2 in pin, vox1 inactive; vox1 leaves (its session says inactive) and joins again, still inactive: keys ready on both sides and sound both ways} \
+        {*}$common -constraints {withServer muxVoiceRig livekitClient realMedia toneAudio} -body {
+            variable A
+            variable B
+            variable VCP
+            joinLive $A $VCP
+            joinLive $B $VCP
+            readyAll $VCP [list $A $B] 2
+            [c $A] set_active 0
+            settle 2000
+            leaveAll $VCP [list $A]
+            settle 3000
+            set out [lindex [csi $A] 0]
+            joinLive $A $VCP
+            set k [readyAll $VCP [list $A $B] 2]
+            settle 3000
+            set h [hearsAll $VCP [list $A $B]]
+            leaveAll $VCP [list $A $B]
+            [c $A] set_active 1
+            list $out $k $h
+        } -result {0 {ready ready} {1 1}}
+
     # The app's own order (2026-12-03, lane VT): its channel list watches a
     # voice channel while its row is drawn, and that row turns into the
     # call's right after the join, so the host says `muxvoice unwatch`
@@ -1011,6 +1103,75 @@ namespace eval ::test::muxvoice_int {
             set after [[c $A] pubsub subscribed $VCP $NODE]
             list [expr {$held ne "-"}] $k [expr {$one ne ""}] $after
         } -result {1 {ready ready} 1 -}
+
+    # The first's session really inactive (the conn's own word, under the
+    # client's hold, as a client without the hold has it) while vox2 joins:
+    # what a call with a first participant on libtacky 1.3.0 or older does.
+    # On ejabberd vox1's occupancy refetch (this tree) brought both keys to
+    # ready; under Prosody's mod_csi_simple vox2's key itself can sit in the
+    # queue, so nothing triggers the refetch and both wait until vox1 is
+    # active again. Printed, not asserted: the hold is what 1.3.1 relies on.
+    test mux-voice-inactive-oldfirst \
+        {vox1's session inactive under the call (no hold), vox2 joins: printed whether the keys reach ready; once vox1 is active again they do} \
+        {*}$common -constraints {withServer muxVoiceRig livekitClient realMedia toneAudio} -body {
+            variable A
+            variable B
+            variable VCP
+            joinLive $A $VCP
+            [c $A] set_active 0
+            [c $A] conn set_active 0
+            settle 3000
+            set during [csi $A]
+            set st [joinLive $B $VCP]
+            set k [readyAll $VCP [list $B $A] 2 20000]
+            puts "    old first, inactive: session [lindex $during 0]; keys vox2/vox1 $k"
+            [c $A] set_active 1
+            set k2 [readyAll $VCP [list $B $A] 2 20000]
+            puts "    after vox1 comes back (active): keys $k2"
+            leaveAll $VCP [list $A $B]
+            list [lindex $during 0] [dict getdef $st -phase ""] $k2
+        } -result {0 live {ready ready}}
+
+    # A mode change in the middle of a call (mux-voice-0 §9): the service
+    # refuses Megolm after creation (not-acceptable); pairwise -> none is
+    # the owner's to make, and the service then ends the call for everyone
+    # in it (they rejoin under the new mode). Nobody hangs: both are told
+    # (<Left>), and a rejoin is refused by the pin (e2ee-downgrade), never
+    # taken into the clear without the user's yes.
+    test mux-voice-mode-change \
+        {vox1 and vox2 in a pairwise channel `mode`: the owner's change to Megolm is refused; its change to none ends the call for both (<Left>, the server's reason); vox1's rejoin is refused (e2ee-downgrade or no-e2ee) and nothing joined} \
+        {*}$common -constraints {withServer muxVoiceRig livekitClient realMedia toneAudio} -body {
+            variable A
+            variable B
+            variable C
+            variable D
+            variable ROOM
+            set VM vxr.mode@$D
+            callOk $A mux create_channel -room $ROOM -slug mode -name Mode -kind voice
+            joinLive $A $VM
+            joinLive $B $VM
+            set k0 [readyAll $VM [list $A $B] 2]
+            set mg [catch {callOk $A mux update_channel -jid $VM -requires https://ns.another.im/megolm/0} why]
+            set ma [mark $A]
+            set mb [mark $B]
+            set nn [catch {callOk $A mux update_channel -jid $VM -voice_e2ee none} why2]
+            set la [waitEvent $A $VM <Left> {apply {{x} { return 1 }}} 15000 $ma]
+            set lb [waitEvent $B $VM <Left> {apply {{x} { return 1 }}} 15000 $mb]
+            puts "    to Megolm: $why; to none: $nn; left: [dict getdef $la -reason -] / [dict getdef $lb -reason -]"
+            set m [mark $A]
+            set rj [catch {tacky groupcall join -acc $A -jid $VM}]
+            set w [waitEvent $A $VM <Warning> {apply {{x} { return 1 }}} 10000 $m]
+            settle 1000
+            set gst [anyGet $A $VM]
+            catch {tacky groupcall leave -acc $A -jid $VM}
+            catch {callOk $A mux delete_channel -jid $VM}
+            # The refusal's code: e2ee-downgrade when the channel's #info is
+            # read again, no-e2ee when the join's answer names the weaker mode
+            # (muxvoice's own words for each, both before anything is sent).
+            puts "    vox1's rejoin refused: [dict getdef $w -code -]"
+            list $k0 $mg $nn [expr {$la ne ""}] [expr {$lb ne ""}] [expr {[dict getdef $w -code ""] in {e2ee-downgrade no-e2ee}}] \
+                [expr {[dict getdef $gst -phase ""] ne "live"}]
+        } -result {{ready ready} 1 0 1 1 1 1}
 
     if {$Up} {
         catch {callOk $A mux destroy -room $ROOM -reason rig}

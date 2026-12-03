@@ -238,6 +238,13 @@ if [ "$ENABLE_SM" = true ]; then
   # sasl2_sm: SM enable/resume inline in SASL2 and Bind 2; it needs smacks.
   SM_MODULE='"smacks"; "sasl2_sm";'
 fi
+# XMPP_CSI=1: XEP-0352 with Prosody's own mod_csi_simple (a client's
+# <inactive/> holds back what is not urgent, pubsub events among it, until
+# something urgent or <active/> flushes it), as a deployment has it; the
+# late-joiner cases of the voice suites (mux-voice-inactive*) are meant to
+# run with it. Off by default: the rig's other suites never asked for it.
+CSI_MODULE=""
+if [ "${XMPP_CSI:-}" = 1 ]; then CSI_MODULE='"csi_simple";'; fi
 
 cat > "${TEST_DIR}/conf/prosody.cfg.lua" <<EOF
 admins = { }
@@ -251,6 +258,7 @@ modules_enabled = {
   "carbons";
   "cloud_notify"; "vcard_legacy";
   ${SM_MODULE}
+  ${CSI_MODULE}
   -- Sign-in (see the header): SASL2, Bind 2, FAST, SM inline, tokens,
   -- the OAuth 2 server and XEP-0494.
   "sasl2"; "sasl2_bind2"; "sasl2_fast"; "tokenauth";
