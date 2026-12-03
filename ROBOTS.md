@@ -592,6 +592,22 @@ browser build has `tacky::olm` since 1.3.0 (vodozemac's randomness there is
 getrandom over Emscripten's getentropy, the page's crypto.getRandomValues). Everything above the ratchets (JSON,
 devices, key sharing, trust) is Tcl.
 
+**PQ-OMEMO2, the crate's side (2026-12-03, branch feat/omemo-pq, lane R).**
+The third OMEMO profile, `pq` (monocles' `urn:monocles:omemo-pq:1`), is
+tacky-omemo's feature `pq` (default; protocols.mk `WITH_OMEMO_PQ`): libsignal's
+protocol version 4 with PQXDH and SPQR taken over in `src/pq/` (the fork reads
+our session records byte for byte), the hybrid ML-DSA-87 identity and the
+proto-XEP's transcripts and KMAC256 payload; primitives in tacky-crypto's
+feature `pq` (libcrux). It links Signal's spqr (AGPL-3.0-only): the README and
+the DOAP say so, and `WITH_OMEMO_PQ=0` builds without it. spqr's build script
+needs protoc: protox.mk builds protox from its crate for every platform. The C
+ABI's PQ functions exist in every build (`tacky_omemo_has_pq`), the Tcl surface
+is ext/omemo/README.md's "PQ-OMEMO2" section, and the interop oracle, monocles'
+libsignal fork, is the test-only crate `tacky-omemo/tests/libsignal-oracle`
+(`make test-omemo-oracle`), never in a lock libtacky ships or audits. One
+identity serves all three profiles; PreKeySignalMessages carry our device id as
+the registration id, as monocles does.
+
 **OMEMO (2026-10-07).** The ratchet is Rust, `tacky-omemo`: X3DH,
 the Double Ratchet, XEdDSA, OMEMO 0.3's framing and payload cipher, over
 tacky-crypto, with a C ABI bound by `ext/omemo`. Everything else (device

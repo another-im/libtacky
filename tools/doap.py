@@ -43,13 +43,20 @@ PROJECT = {
     'shortdesc': 'An XMPP client library',
     'homepage': 'https://dev.another.im/another-im/libtacky',
     'bug-database': 'https://dev.another.im/another-im/libtacky/issues',
-    'license': 'https://spdx.org/licenses/GPL-3.0-or-later.html',
+    # GPL-3.0-or-later, and AGPL-3.0-only for a build with PQ-OMEMO2 (on by
+    # default, protocols.mk's WITH_OMEMO_PQ): it links Signal's spqr, which is
+    # AGPL-3.0-only. Both are listed; LICENSE_NOTE says which is which.
+    'license': ('https://spdx.org/licenses/GPL-3.0-or-later.html',
+                'https://spdx.org/licenses/AGPL-3.0-only.html'),
     'languages': ('Tcl', 'Rust', 'C', 'C++'),
     'os': ('Linux', 'Windows', 'macOS', 'iOS', 'Android', 'Web'),
     'category': 'https://linkmauve.fr/ns/xmpp-doap#category-library',
     'browse': 'https://dev.another.im/another-im/libtacky',
     'location': 'ssh://git@dev.another.im:3022/another-im/libtacky.git',
 }
+
+LICENSE_NOTE = ('GPL-3.0-or-later; a build with PQ-OMEMO2 (WITH_OMEMO_PQ=1, the default) '
+                'links spqr (AGPL-3.0-only) and is distributed under the AGPL')
 
 STATUS = {
     'DONE': 'complete',
@@ -227,8 +234,9 @@ def render(features, readme, versions=None):
         '    <description>%s</description>' % xml_escape(first_paragraph(readme)),
         '    <homepage rdf:resource="%s"/>' % xml_escape(p['homepage']),
         '    <bug-database rdf:resource="%s"/>' % xml_escape(p['bug-database']),
-        '    <license rdf:resource="%s"/>' % xml_escape(p['license']),
+        '    <!-- %s -->' % LICENSE_NOTE,
     ]
+    out += ['    <license rdf:resource="%s"/>' % xml_escape(x) for x in p['license']]
     out += ['    <programming-language>%s</programming-language>' % xml_escape(x)
             for x in p['languages']]
     out += ['    <os>%s</os>' % xml_escape(x) for x in p['os']]
