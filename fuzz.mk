@@ -65,6 +65,7 @@ FUZZ_RUST_LIBS := -lpthread -ldl -lm -lgcc_s -lrt -lutil
 # crypto_otr and crypto_mtproto, tacky-crypto's, until 1.3).
 FUZZ_RUST_TARGETS := \
     $(if $(PROTO_OMEMO),omemo_protobuf omemo_wire omemo_store omemo_session_record omemo_decrypt) \
+    $(if $(PROTO_OMEMO_PQ),omemo_pq) \
     core_xml_reader core_xml_element core_hostmeta core_srv core_ws \
     keyring_file keyring_envelope \
     crypto_ffi \
@@ -98,7 +99,7 @@ fuzz-list:
 # Cargo.lock is its crate's with the fuzz package added, and every crate in
 # it is in CARGO_HOME's registry already.
 FUZZ_CRATES := $(sort $(foreach t,$(FUZZ_RUST_TARGETS),$(call fuzz-crate,$(t))))
-fuzz-rust-libs:
+fuzz-rust-libs: | $(PROTOC_DEP)
 	for c in $(FUZZ_CRATES); do \
 	    RUSTFLAGS='$(FUZZ_RUSTFLAGS)' $(CARGO) build --release --locked --offline --target $(FUZZ_RUST_TRIPLE) \
 	        --manifest-path $(abspath $(TACKY_DIR))/$$c/fuzz/Cargo.toml \
