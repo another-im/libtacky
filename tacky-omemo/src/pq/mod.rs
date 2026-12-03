@@ -23,6 +23,7 @@
 //! the one-time KEM pre-keys and the tracker of last-resort key exchanges.
 
 pub mod payload;
+pub mod wire;
 pub mod transcript;
 
 use crate::{Error, Key};
