@@ -279,14 +279,18 @@ namespace eval ::xmpp::client::omemo {
     # (message.tcl AlbumAnnouncement), %d its files.
     variable FALLBACK_ALBUM "I sent you an OMEMO encrypted album of %d files but your client doesn't support OMEMO."
 
-    # The profiles spoken, best first.
+    # The profiles spoken, best first: pq (PQ-OMEMO2) only in a build whose
+    # ratchet has it (pqBuilt; the constructor sets it), which no mode but
+    # its own writes in.
     variable PROFILES {v2 legacy}
     # The per-chat modes and the profiles each lets a message go out under,
-    # best first.
+    # best first. `auto` never picks pq: a chat is PQ-OMEMO2 only by the
+    # user's choice, and then nothing else (never a silent downgrade).
     variable MODES {
         auto   {v2 legacy}
         legacy {legacy}
         modern {v2}
+        pq     {pq}
     }
 
     # The private nodes the chats' choices and the trust decisions are synced
@@ -607,11 +611,28 @@ namespace eval ::xmpp::client::omemo {
             envelope  1
             ratchet   {-profile v2}
         }
+        pq {
+            ns        urn:monocles:omemo-pq:1
+            devices   urn:monocles:omemo-pq:1:devices
+            list      devices
+            bundles   urn:monocles:omemo-pq:1:bundles
+            perDevice 0
+            bundle    {ik ik spk spk spkid id sig spks pk pk pkid id}
+            kex       kex
+            byJid     1
+            labels    0
+            envelope  1
+            ratchet   {-profile pq}
+        }
     }
     dict set PROFILE legacy keyPrefix \x05
     dict set PROFILE v2     keyPrefix ""
     dict set PROFILE legacy empty ""
     dict set PROFILE v2     empty [binary format x32]
+    dict set PROFILE pq     keyPrefix ""
+    # A PQ-OMEMO2 empty message has a payload (§4.10.1): its key is a fresh
+    # message key, never a fixed one.
+    dict set PROFILE pq     empty ""
 
     proc prof {p what} {
         variable PROFILE
@@ -653,6 +674,325 @@ namespace eval ::xmpp::client::omemo {
             set key [tacky::omemo::ratchet identity_convert $key -from v2 -to legacy]
         }
         return [binary encode hex $key]
+    }
+
+    # ---- PQ-OMEMO2 (profile pq) ----
+    #
+    # monocles' PQ-OMEMO2 (proto-XEP OMEMO-PQXDH 0.0.15, urn:monocles:omemo-pq:1):
+    # OMEMO 2's element shapes under a namespace of its own, a bundle that adds
+    # ML-KEM-1024 pre-keys and a hybrid identity (ML-DSA-87 beside the
+    # classical key, both signing one transcript), a <pq-auth/> beside every
+    # key exchange, a committing payload (<commit/>) and a strict SCE affix
+    # profile. The cryptography is the ratchet's (`-profile pq`, the `pq`
+    # ensemble); the XML, the pins, the affixes and every check of an
+    # element's shape are these procs'. The spec's section numbers are given
+    # where a rule comes from. It is a stack of its own (§1.2): its own nodes,
+    # device list and sessions, read only for a container in its namespace.
+
+    # The bundle transcript version we publish (the unsigned `rev`, §4.3.1).
+    variable PQ_REV 4
+    # Wire lengths (§4.3.1, §5.1): a KEM key is the 0x0A tag and 1568 bytes.
+    variable PQ_KEM_LEN 1569
+    variable PQ_IK_LEN 2592
+    variable PQ_SIG_LEN 4627
+    variable PQ_KEM_ALG ML-KEM-1024
+    variable PQ_IK_ALG ML-DSA-87
+    # The <key/>s of one <keys/> block kept, as many as a list may name
+    # (§4.6.4, §6.19), and the most of them for our device tried (§4.6.4).
+    variable PQ_KEYS_PER_BLOCK 128
+    variable PQ_TRIALS 8
+    # The <time/> affix's window, both ways, and the future cap against our
+    # clock (§4.6.2).
+    variable PQ_SKEW [expr {7 * 86400}]
+    # The KEM signed pre-key's rotation, and how long a retired one is kept
+    # (§4.5.1: 30 days, 90 days).
+    variable PQ_KEM_ROTATE_S [expr {30 * 86400}]
+    variable PQ_KEM_KEEP_S [expr {90 * 86400}]
+    # XEP-0380's name for it (§4.7).
+    variable PQ_EME_NAME PQ-OMEMO2
+    # Its padding alphabet: one byte a character, nothing to escape.
+    variable PQ_RPAD_ALPHABET ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/
+
+    # Whether the ratchet speaks pq: the `pq` ensemble is there only in a
+    # build with tacky-omemo's `pq` feature.
+    proc pqBuilt {} {
+        expr {[llength [info commands ::tacky::omemo::ratchet::pq::*]] > 0}
+    }
+
+    # The profiles this build speaks, best first (PROFILES).
+    proc spokenProfiles {} {
+        expr {[pqBuilt] ? {pq v2 legacy} : {v2 legacy}}
+    }
+
+    # A refusal of a PQ-OMEMO2 element, $outdated when it reads as a peer on
+    # an older revision (the host says "the contact's client must be
+    # updated").
+    proc pqRefuse {why {outdated 0}} {
+        return -code error -level 2 \
+            -errorcode [list TACKY_OMEMO [expr {$outdated ? "OUTDATED" : "PQ_MALFORMED"}]] $why
+    }
+
+    # Padmé (§4.6.3): x for x < 2, else x rounded up to keep its top
+    # floor(log2 E) + 1 bits, E = floor(log2 x).
+    proc padme {x} {
+        if {$x < 2} { return $x }
+        set e [expr {[bitLength $x] - 1}]
+        set s [bitLength $e]
+        set m [expr {(1 << ($e - $s)) - 1}]
+        expr {($x + $m) & ~$m}
+    }
+    proc bitLength {x} {
+        set n 0
+        while {$x > 0} { set x [expr {$x >> 1}]; incr n }
+        return $n
+    }
+    # The size an envelope $len bytes long with an empty <rpad></rpad> is
+    # padded to (§4.6.3's P(L)): always longer, so <rpad/> is never empty.
+    proc pqPadded {len} {
+        set p [padme [expr {$len + 1}]]
+        expr {($p + 255) / 256 * 256}
+    }
+
+    # $n random padding characters.
+    proc pqRpad {n} {
+        variable PQ_RPAD_ALPHABET
+        set out ""
+        while {$n > 0} {
+            set k [expr {min($n, 4096)}]
+            binary scan [tacky::crypto::random $k] cu* bytes
+            foreach b $bytes { append out [string index $PQ_RPAD_ALPHABET [expr {$b & 63}]] }
+            incr n -$k
+        }
+        return $out
+    }
+
+    # The SCE envelope of a PQ-OMEMO2 payload, as bytes (§4.6): $content in
+    # <content/>, <rpad/> sized so the whole is exactly pqPadded bytes long,
+    # <time/> now (or at $at, epoch microseconds), <from/> $from and <to/>
+    # $to, bare JIDs (the peer, or the room for a room's message). An empty
+    # $content is an empty message's (§4.10.1).
+    proc pqEnvelope {content to from {at ""}} {
+        set opts [list -to $to -from $from -time 1 -rpad 0]
+        if {$at ne ""} { lappend opts -at $at }
+        set env [::tacky::xmpp::sce::wrap $content {*}$opts]
+        set kids [dict get $env children]
+        set i [lsearch -exact [lmap c $kids { dict get $c tag }] content]
+        set rpad [dict create tag rpad ns [dict get $env ns] attrs {} body x tail {} children {}]
+        dict set env children [linsert $kids [expr {$i + 1}] $rpad]
+        # One padding character measured, so the length with <rpad></rpad>
+        # is known whatever the writer does with an empty element.
+        set len [expr {[string length [::tacky::xmpp::sce::serialize $env]] - 1}]
+        set want [pqPadded $len]
+        dict set rpad body [pqRpad [expr {$want - $len}]]
+        dict set env children [linsert $kids [expr {$i + 1}] $rpad]
+        set bytes [::tacky::xmpp::sce::serialize $env]
+        if {[string length $bytes] != $want} {
+            error "PQ-OMEMO2 envelope padded to [string length $bytes] bytes, not $want"
+        }
+        return $bytes
+    }
+
+    # A PQ-OMEMO2 envelope's affixes checked (§4.6.0-§4.6.2) and its content
+    # read: sce::unwrap's dict. Every affix is required: <from/> $from, <to/>
+    # $to (both bare, compared prepared), <time/> within PQ_SKEW of $ref, the
+    # stanza's own time (epoch seconds: its trusted delay or archive stamp,
+    # else when it came), and not more than PQ_SKEW ahead of $now. Raises
+    # {TACKY_SCE REASON} as sce::unwrap does.
+    proc pqOpenEnvelope {bytes from to group ref now} {
+        variable PQ_SKEW
+        set env [::tacky::xmpp::sce::unwrap $bytes -from $from -to $to -groupchat $group \
+            -stamp $ref -skew $PQ_SKEW -behind $PQ_SKEW]
+        if {[dict get $env from] eq ""} {
+            return -code error -errorcode {TACKY_SCE NO_FROM} "sce: PQ-OMEMO2 envelope without <from/>"
+        }
+        if {[dict get $env to] eq ""} {
+            return -code error -errorcode {TACKY_SCE NO_TO} "sce: PQ-OMEMO2 envelope without <to/>"
+        }
+        if {[dict get $env time] eq ""} {
+            return -code error -errorcode {TACKY_SCE BAD_TIME} "sce: PQ-OMEMO2 envelope without <time/>"
+        }
+        if {[dict get $env time] - $now > $PQ_SKEW} {
+            return -code error -errorcode {TACKY_SCE TIME_SKEW} "sce: PQ-OMEMO2 <time/> in the future"
+        }
+        return $env
+    }
+
+    # Bytes of exactly $len (a list of lengths allowed) from base64 $text, or
+    # a refusal naming $what.
+    proc pqBytes {text len what} {
+        if {[catch {b64in $text} bytes]} { pqRefuse "$what is not base64" }
+        if {[string length $bytes] ni $len} {
+            pqRefuse "$what is [string length $bytes] bytes, not [join $len { or }]"
+        }
+        return $bytes
+    }
+    # A decorative `type` (§4.9.1.1): absent or the one algorithm, else the
+    # key is refused.
+    proc pqType {node alg what} {
+        set t [xsearch $node -get @type]
+        if {$t ne "" && $t ne $alg} { pqRefuse "$what names the algorithm '$t', not $alg" }
+    }
+    # A KEM public key's bytes (§5.1.1): 1569 bytes, the tag 0x0A; 0x08 is
+    # Round-3 Kyber, and refused.
+    proc pqKemKey {text what} {
+        variable PQ_KEM_LEN
+        set k [pqBytes $text $PQ_KEM_LEN $what]
+        if {[string index $k 0] ne "\x0a"} {
+            binary scan [string index $k 0] cu tag
+            pqRefuse [format "%s carries algorithm tag 0x%02X, not ML-KEM-1024's 0x0A" $what $tag]
+        }
+        return $k
+    }
+
+    # The PQ-OMEMO2 half of a <bundle/> (§4.3, §4.9.1): what bundleFromNode
+    # read, with every length, tag and type checked, and
+    #   kem_signed_prekey  {id N key KEMKEY signature SIG}
+    #   kem_prekeys        {{id N key KEMKEY signature SIG} ...}, document order
+    #   pq_identity pq_signature identity_signature   <pq-ik> <pq-sig> <ik-sig>
+    #   rev                the `rev` attribute as written (diagnostic only)
+    # A bundle with no KEM signed pre-key or no hybrid identity is refused
+    # (§4.3.2, §4.9.4), OUTDATED: a peer on an older revision. Unknown
+    # children are ignored (§4.3.2). The signatures are the ratchet's to check.
+    proc pqBundleFromNode {node out} {
+        variable PQ_IK_LEN; variable PQ_SIG_LEN; variable PQ_KEM_ALG; variable PQ_IK_ALG
+        variable PQ_REV
+        set rev [xsearch $node -get @rev]
+        set old [expr {$rev ne "" && $rev ne $PQ_REV}]
+        set ik [pqBytes [dict get [lindex [xsearch $node ik] 0] body] {32 33} <ik>]
+        if {[string length $ik] == 33 && [string index $ik 0] ne "\x05"} {
+            pqRefuse "<ik> of 33 bytes does not begin 0x05"
+        }
+        dict set out identity_key $ik
+        foreach {what key} {<spk> signed_pre_key} {
+            set k [dict get $out $key]
+            if {[string length $k] ni {32 33}
+                    || ([string length $k] == 33 && [string index $k 0] ne "\x05")} {
+                pqRefuse "$what is [string length $k] bytes, not a Curve25519 key"
+            }
+        }
+        if {[string length [dict get $out signature]] != 64} { pqRefuse "<spks> is not 64 bytes" }
+        dict set out prekeys [lmap k [dict get $out prekeys] {
+            if {[string length [dict get $k key]] ni {32 33}} continue
+            set k
+        }]
+        set spkNode [lindex [xsearch $node kem-spk] 0]
+        set spksNode [lindex [xsearch $node kem-spks] 0]
+        if {$spkNode eq "" || $spksNode eq ""} {
+            pqRefuse "the bundle has no <kem-spk/> and <kem-spks/>: no PQXDH (§4.3.2)" 1
+        }
+        foreach what {pq-ik pq-sig ik-sig} {
+            if {![llength [xsearch $node $what]]} {
+                pqRefuse "the bundle has no <$what/>: no hybrid identity (§4.9.4)" 1
+            }
+        }
+        set id [xsearch $spkNode -get @id]
+        if {![usableKeyId $id 0]} { pqRefuse "<kem-spk/> has an unusable id ('$id')" }
+        pqType $spkNode $PQ_KEM_ALG <kem-spk>
+        dict set out kem_signed_prekey [dict create id [expr {$id + 0}] \
+            key [pqKemKey [dict get $spkNode body] <kem-spk>] \
+            signature [pqBytes [dict get $spksNode body] 64 <kem-spks>]]
+        set kems {}
+        set seen {}
+        foreach k [xsearch $node kem-prekeys kem-pk] {
+            set id [xsearch $k -get @id]
+            if {![usableKeyId $id]} { pqRefuse "a <kem-pk/> has an unusable id ('$id')" }
+            set id [expr {$id + 0}]
+            if {[dict exists $seen $id]} { pqRefuse "<kem-pk/> id $id is given twice" }
+            dict set seen $id 1
+            pqType $k $PQ_KEM_ALG "<kem-pk id='$id'>"
+            lappend kems [dict create id $id key [pqKemKey [dict get $k body] "<kem-pk id='$id'>"] \
+                signature [pqBytes [xsearch $k -get @sig] 64 "<kem-pk id='$id'>'s sig"]]
+        }
+        dict set out kem_prekeys $kems
+        set pqik [lindex [xsearch $node pq-ik] 0]
+        pqType $pqik $PQ_IK_ALG <pq-ik>
+        dict set out pq_identity [pqBytes [dict get $pqik body] $PQ_IK_LEN <pq-ik>]
+        dict set out pq_signature [pqBytes [xsearch $node pq-sig -get body] $PQ_SIG_LEN <pq-sig>]
+        dict set out identity_signature [pqBytes [xsearch $node ik-sig -get body] 64 <ik-sig>]
+        dict set out rev $rev
+        dict set out outdated $old
+        return $out
+    }
+
+    # The ratchet's BUNDLE of a pq bundle dict (bundleFromNode's): keys raw.
+    proc pqRatchetBundle {b} {
+        dict create identity [raw [dict get $b identity_key]] \
+            signed_prekey [dict create id [dict get $b signed_pre_key_id] \
+                key [raw [dict get $b signed_pre_key]] signature [dict get $b signature]] \
+            prekeys [lmap k [dict get $b prekeys] { dict create id [dict get $k id] key [raw [dict get $k key]] }] \
+            kem_signed_prekey [dict get $b kem_signed_prekey] \
+            kem_prekeys [dict get $b kem_prekeys] \
+            pq_identity [dict get $b pq_identity] \
+            pq_signature [dict get $b pq_signature] \
+            identity_signature [dict get $b identity_signature]
+    }
+
+    # The pq bundle dict of the ratchet's BUNDLE (store bundle -profile pq),
+    # keys as monocles publishes them (raw), our `rev`.
+    proc pqBundleOfRatchet {b} {
+        variable PQ_REV
+        set spk [dict get $b signed_prekey]
+        dict create profile pq identity_key [dict get $b identity] \
+            signed_pre_key [dict get $spk key] signed_pre_key_id [dict get $spk id] \
+            signature [dict get $spk signature] \
+            prekeys [lmap k [dict get $b prekeys] { dict create id [dict get $k id] key [dict get $k key] }] \
+            kem_signed_prekey [dict get $b kem_signed_prekey] \
+            kem_prekeys [dict get $b kem_prekeys] \
+            pq_identity [dict get $b pq_identity] \
+            pq_signature [dict get $b pq_signature] \
+            identity_signature [dict get $b identity_signature] \
+            rev $PQ_REV outdated 0
+    }
+
+    # The <pq-auth/> of a header (§4.9.7) as {pq_identity pq_signature
+    # identity_signature}, "" when there is none; raises PQ_MALFORMED for one
+    # malformed (a length, a type).
+    proc pqAuthFromNode {header} {
+        variable PQ_IK_LEN; variable PQ_SIG_LEN; variable PQ_IK_ALG
+        set a [lindex [xsearch $header pq-auth] 0]
+        if {$a eq ""} { return "" }
+        set ik [lindex [xsearch $a pq-ik] 0]
+        if {$ik eq ""} { pqRefuse "<pq-auth/> has no <pq-ik/>" }
+        pqType $ik $PQ_IK_ALG "<pq-auth/>'s <pq-ik/>"
+        dict create pq_identity [pqBytes [dict get $ik body] $PQ_IK_LEN "<pq-auth/>'s <pq-ik/>"] \
+            pq_signature [pqBytes [xsearch $a pq-sig -get body] $PQ_SIG_LEN "<pq-auth/>'s <pq-sig/>"] \
+            identity_signature [pqBytes [xsearch $a ik-sig -get body] 64 "<pq-auth/>'s <ik-sig/>"]
+    }
+
+    # The handshake transcript's KEYS (§4.9.7 step 3): {JID RID BYTES} for
+    # every <key kex='true'/> of the header, every recipient's, taken as
+    # written: the <keys jid/> value with only a resource cut off, blocks of
+    # one JID not merged; one whose rid or content does not parse is left
+    # out, as the sender leaves it out. At most PQ_KEYS_PER_BLOCK a block.
+    proc pqKexEntries {header} {
+        variable PQ_KEYS_PER_BLOCK
+        set out {}
+        foreach group [xsearch $header keys] {
+            set jid [xsearch $group -get @jid]
+            set slash [string first / $jid]
+            if {$slash >= 0} { set jid [string range $jid 0 $slash-1] }
+            set n 0
+            foreach k [xsearch $group key] {
+                if {[incr n] > $PQ_KEYS_PER_BLOCK} break
+                if {[xsearch $k -get @kex] ne "true"} continue
+                set rid [xsearch $k -get @rid]
+                if {![string is entier -strict $rid] || $rid < 0 || $rid > 0xffffffff} continue
+                if {[catch {b64in [dict get $k body]} bytes] || $bytes eq ""} continue
+                lappend out [list $jid [expr {$rid + 0}] $bytes]
+            }
+        }
+        return $out
+    }
+
+    # The <pq-auth/> node of a signed {pq_identity pq_signature
+    # identity_signature}.
+    proc pqAuthToNode {auth} {
+        variable PQ_IK_ALG
+        j pq-auth {
+            j pq-ik -type $PQ_IK_ALG -body [b64out [dict get $auth pq_identity]]
+            j pq-sig -body [b64out [dict get $auth pq_signature]]
+            j ik-sig -body [b64out [dict get $auth identity_signature]]
+        }
     }
 
     # =====================================================================
@@ -859,6 +1199,7 @@ namespace eval ::xmpp::client::omemo {
                     "bundle's $what is empty"
             }
         }
+        if {$p eq "pq"} { return [pqBundleFromNode $node $out] }
         return $out
     }
 
@@ -872,6 +1213,7 @@ namespace eval ::xmpp::client::omemo {
     proc bundleToNode {bundle} {
         set p [dict get $bundle profile]
         set n [prof $p bundle]
+        if {$p eq "pq"} { return [pqBundleToNode $bundle] }
         j bundle -ns [ns $p] {
             j [dict get $n spk] -[dict get $n spkid] [dict get $bundle signed_pre_key_id] \
                 -body [b64out [dict get $bundle signed_pre_key]]
@@ -886,8 +1228,41 @@ namespace eval ::xmpp::client::omemo {
         }
     }
 
+    # A PQ-OMEMO2 <bundle/> (§4.3, §9): OMEMO 2's elements, the KEM pre-keys
+    # in the order given (which the KEM binding hashes), the hybrid identity
+    # and our `rev`.
+    proc pqBundleToNode {bundle} {
+        variable PQ_KEM_ALG; variable PQ_IK_ALG
+        j bundle -ns [ns pq] -rev [dict get $bundle rev] {
+            j spk -id [dict get $bundle signed_pre_key_id] -body [b64out [dict get $bundle signed_pre_key]]
+            j spks -body [b64out [dict get $bundle signature]]
+            j ik -body [b64out [dict get $bundle identity_key]]
+            j prekeys {
+                foreach k [dict get $bundle prekeys] {
+                    j pk -id [dict get $k id] -body [b64out [dict get $k key]]
+                }
+            }
+            set spk [dict get $bundle kem_signed_prekey]
+            j kem-spk -id [dict get $spk id] -body [b64out [dict get $spk key]]
+            j kem-spks -body [b64out [dict get $spk signature]]
+            j kem-prekeys {
+                foreach k [dict get $bundle kem_prekeys] {
+                    j kem-pk -id [dict get $k id] -sig [b64out [dict get $k signature]] \
+                        -body [b64out [dict get $k key]]
+                }
+            }
+            j pq-ik -type $PQ_IK_ALG -body [b64out [dict get $bundle pq_identity]]
+            j pq-sig -body [b64out [dict get $bundle pq_signature]]
+            j ik-sig -body [b64out [dict get $bundle identity_signature]]
+        }
+    }
+
     # Whether two bundles are the same publication: the bytes, whatever the
-    # pre-keys' order or the base64's line breaks.
+    # pre-keys' order or the base64's line breaks. A PQ-OMEMO2 bundle's two
+    # transcript signatures are made afresh at every signing (ML-DSA and
+    # XEdDSA are randomised), so they are not compared: the keys they cover
+    # are, and the caller checks the published ones verify
+    # (AfterFetchOwnBundle).
     proc sameBundle {a b} {
         expr {[canonBundle $a] eq [canonBundle $b]}
     }
@@ -897,11 +1272,20 @@ namespace eval ::xmpp::client::omemo {
         foreach k [dict get $b prekeys] {
             lappend pks [list [dict get $k id] [dict get $k key]]
         }
-        return [list [dict get $b identity_key] \
+        set out [list [dict get $b identity_key] \
                      [dict get $b signed_pre_key_id] \
                      [dict get $b signed_pre_key] \
                      [dict get $b signature] \
                      [lsort -integer -index 0 $pks]]
+        if {[dict get $b profile] eq "pq"} {
+            set kems [lmap k [dict get $b kem_prekeys] {
+                list [dict get $k id] [dict get $k key] [dict get $k signature]
+            }]
+            set spk [dict get $b kem_signed_prekey]
+            lappend out [list [dict get $spk id] [dict get $spk key] [dict get $spk signature]] \
+                [lsort -integer -index 0 $kems] [dict get $b pq_identity] [dict get $b rev]
+        }
+        return $out
     }
 
     # ---- encrypted ----
@@ -967,19 +1351,42 @@ namespace eval ::xmpp::client::omemo {
         set payload ""
         set pNode [lindex [xsearch $node payload] 0]
         if {$pNode ne ""} { set payload [b64in [dict get $pNode body]] }
-        return [dict create \
+        set out [dict create \
             profile       $p \
             sender_device [deviceId [xsearch $header -get @sid]] \
             keys          $keys \
             iv            $iv \
             payload       $payload \
             has_payload   [expr {$pNode ne ""}]]
+        if {$p eq "pq"} {
+            # §5.5.2: the commitment beside the payload, "" when there is
+            # none or it is not 64 bytes (the message is then refused);
+            # §4.9.7: <pq-auth/> ("" for none, `pq_auth_error` for one
+            # malformed) and every key exchange of the header, for its
+            # transcript.
+            set commit ""
+            set cNode [lindex [xsearch $node commit] 0]
+            if {$cNode ne "" && ![catch {b64in [dict get $cNode body]} c] && [string length $c] == 64} {
+                set commit $c
+            }
+            dict set out commit $commit
+            dict set out pq_auth_error ""
+            if {[catch {pqAuthFromNode $header} auth]} {
+                dict set out pq_auth ""
+                dict set out pq_auth_error $auth
+            } else {
+                dict set out pq_auth $auth
+            }
+            dict set out kex_entries [pqKexEntries $header]
+        }
+        return $out
     }
 
     proc encToNode {enc} {
         set p [dict get $enc profile]
         j encrypted -ns [ns $p] {
             j header -sid [dict get $enc sender_device] {
+                if {[dict getdef $enc pq_auth ""] ne ""} { j #as-is [pqAuthToNode [dict get $enc pq_auth]] }
                 if {[prof $p byJid]} {
                     set byJid [dict create]
                     foreach k [dict get $enc keys] { dict lappend byJid [dict get $k jid] $k }
@@ -995,8 +1402,11 @@ namespace eval ::xmpp::client::omemo {
                     }
                 }
             }
-            if {[dict get $enc payload] ne ""} {
+            if {[dict get $enc payload] ne "" || [dict getdef $enc commit ""] ne ""} {
                 j payload -body [b64out [dict get $enc payload]]
+            }
+            if {[dict getdef $enc commit ""] ne ""} {
+                j commit -body [b64out [dict get $enc commit]]
             }
         }
     }
