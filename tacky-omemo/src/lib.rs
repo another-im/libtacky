@@ -28,6 +28,8 @@
 
 pub mod ffi;
 pub mod payload;
+#[cfg(feature = "pq")]
+pub mod pq;
 pub mod protobuf;
 pub mod session;
 pub mod store;
