@@ -2094,12 +2094,12 @@
       "doc": "One identity our account has published (omemo own_devices): a device id on one of our device lists, or with a bundle on the server, under either OMEMO version.",
       "kind": "object",
       "fields": {
-        "bundles": {"type": "list<string>", "required": true, "doc": "The versions it has a bundle (its public keys) published under, `legacy` and/or `v2`."},
+        "bundles": {"type": "list<string>", "required": true, "doc": "The versions it has a bundle (its public keys) published under, `legacy`, `v2` and (since 1.4.0) `pq`."},
         "device": {"type": "int", "required": true, "doc": "The device id."},
         "fingerprint": {"type": "string", "required": true, "doc": "Its identity key's fingerprint, lowercase hex, as trust_list shows it: this device's own, else the key of its OMEMO 0.3 bundle, else the key on record for it; empty when none is known (a device with an OMEMO 2 bundle alone and never met)."},
         "label": {"type": "string", "required": true, "doc": "The name the OMEMO 2 list gives it, as published and unverified; empty when it has none."},
         "last_active": {"type": "timestamp_s", "required": true, "doc": "When the device was last heard from on this device: the time of its latest message that decrypted here (trust_list's `last_active`), to within an hour; 0 when none has, and for this device."},
-        "lists": {"type": "list<string>", "required": true, "doc": "Our device lists that name it, `legacy` and/or `v2`; empty for a bundle no list names any more."},
+        "lists": {"type": "list<string>", "required": true, "doc": "Our device lists that name it, `legacy`, `v2` and (since 1.4.0) `pq`; empty for a bundle no list names any more."},
         "resource": {"type": "string", "doc": "Since 1.3.0: the XMPP resource the device was last seen sending from, as trust_list's `resource` has it; for this device the resource bound now. \"\" when none is known. Display only."},
         "resource_seen": {"type": "timestamp_s", "doc": "Since 1.3.0: when the device was seen sending from `resource` (trust_list's `resource_seen`); for this device now while a resource is bound; 0 when none is known."},
         "this": {"type": "bool", "required": true, "doc": "It is this device. Listed whatever the server holds of it."},
@@ -2175,7 +2175,7 @@
         "bundle": {"type": "string", "required": true, "doc": "Its bundle: the legacy node of the device deleted, or its item on the OMEMO 2 bundles node retracted (the node deleted when nothing else is on it)."},
         "device": {"type": "int", "required": true, "doc": "The device id."},
         "list": {"type": "string", "required": true, "doc": "Our device list under that version, republished without the device and every other entry and label as they were (its node deleted when nothing is left on it)."},
-        "profile": {"type": "string", "required": true, "doc": "`legacy` or `v2`."},
+        "profile": {"type": "string", "required": true, "doc": "`legacy`, `v2` or (since 1.4.0) `pq`."},
         "this": {"type": "bool", "required": true, "doc": "It was this device."}
       }
     },
@@ -11033,7 +11033,7 @@
         },
         "own_devices": {
           "kind": "request",
-          "doc": "Every identity our account has published, read from the server now: each device id on our OMEMO 0.3 or OMEMO 2 device list or with a bundle under either, and this device. Fails when a device list or bundle node cannot be read (anything but its absence).",
+          "doc": "Every identity our account has published, read from the server now: each device id on our OMEMO 0.3, OMEMO 2 or (since 1.4.0, where it is spoken) PQ-OMEMO2 device list or with a bundle under one, and this device. Fails when a device list or bundle node cannot be read (anything but its absence).",
           "since": "1.0.0-beta2",
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."}
@@ -11205,7 +11205,7 @@
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
             "device": {"type": "int", "required": true, "doc": "The device id to wipe."},
-            "profile": {"type": "string", "required": false, "doc": "`legacy` (OMEMO 0.3), `v2` (OMEMO 2) or `both`, the default."}
+            "profile": {"type": "string", "required": false, "doc": "`legacy` (OMEMO 0.3), `v2` (OMEMO 2), `pq` (PQ-OMEMO2, since 1.4.0, where it is spoken) or `both`, the default: every version spoken, PQ-OMEMO2's among them (a \"remove all other devices\" clears every list that announces a device, proto-XEP OMEMO-PQXDH §6.18)."}
           },
           "reply": "OmemoWipe"
         },
@@ -11216,7 +11216,7 @@
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
             "include_self": {"type": "bool", "required": false, "doc": "Wipe this device too, under the versions it speaks, and make it a fresh identity. Off by default."},
-            "profile": {"type": "string", "required": false, "doc": "`legacy` (OMEMO 0.3), `v2` (OMEMO 2) or `both`, the default."}
+            "profile": {"type": "string", "required": false, "doc": "`legacy` (OMEMO 0.3), `v2` (OMEMO 2), `pq` (PQ-OMEMO2, since 1.4.0, where it is spoken) or `both`, the default: every version spoken, PQ-OMEMO2's among them (a \"remove all other devices\" clears every list that announces a device, proto-XEP OMEMO-PQXDH §6.18)."}
           },
           "reply": "OmemoWipe"
         }

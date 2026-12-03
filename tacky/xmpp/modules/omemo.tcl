@@ -1062,8 +1062,8 @@ namespace eval ::xmpp::client::omemo {
     # Every device id an inventory (TakeInventory) names, and $own unless 0.
     proc inventoryDevices {inv own} {
         set out [list]
-        foreach p {legacy v2} {
-            lappend out {*}[dict get $inv lists $p] {*}[dict get $inv bundles $p]
+        foreach p [dict keys [dict get $inv lists]] {
+            lappend out {*}[dict get $inv lists $p] {*}[dict getdef $inv bundles $p {}]
         }
         if {$own} { lappend out $own }
         lsort -unique -integer $out
@@ -8819,12 +8819,12 @@ tacky::type tacky_omemo {
             lappend rows [dict create \
                 device      $dev \
                 this        [expr {$dev == $own}] \
-                lists       [lmap p {legacy v2} {
-                    if {$dev ni [dict get $inv lists $p]} continue
+                lists       [lmap p {legacy v2 pq} {
+                    if {$dev ni [dict getdef $inv lists $p {}]} continue
                     set p
                 }] \
-                bundles     [lmap p {legacy v2} {
-                    if {$dev ni [dict get $inv bundles $p]} continue
+                bundles     [lmap p {legacy v2 pq} {
+                    if {$dev ni [dict getdef $inv bundles $p {}]} continue
                     set p
                 }] \
                 label       $label \
@@ -8875,13 +8875,17 @@ tacky::type tacky_omemo {
     }
 
     method WipeOwn {which profile includeSelf cb onerr} {
-        switch -- $profile {
-            legacy - v2 { set profiles [list $profile] }
-            both        { set profiles {legacy v2} }
-            default {
-                return -code error -errorcode {OMEMO BAD_ARGS} \
-                    "-profile must be legacy, v2 or both, not \"$profile\""
-            }
+        # `both` is every version spoken, PQ-OMEMO2's among them where it is:
+        # a "remove all other devices" clears every list that announces one
+        # (proto-XEP OMEMO-PQXDH §6.18).
+        set spoken [lmap p {legacy v2 pq} { if {$p ni $::xmpp::client::omemo::PROFILES} continue; set p }]
+        if {$profile eq "both"} {
+            set profiles $spoken
+        } elseif {$profile in $spoken} {
+            set profiles [list $profile]
+        } else {
+            return -code error -errorcode {OMEMO BAD_ARGS} \
+                "-profile must be [join $spoken {, }] or both, not \"$profile\""
         }
         if {$Keys eq ""} {
             return -code error -errorcode {OMEMO NOT_READY} "OMEMO is not ready"
@@ -8940,7 +8944,7 @@ tacky::type tacky_omemo {
             $self WipeOwnBundles $p [lmap d $targets {
                 if {$d ni $bundled} continue
                 set d
-            }] [dict get $inv v2items]
+            }] [dict getdef $inv items $p {}]
         }
         if {![dict size [dict get $Wipe results]]} {
             set Wipe {}
@@ -8993,7 +8997,7 @@ tacky::type tacky_omemo {
         $self WipeOpDone
     }
 
-    method WipeOwnBundles {p devices v2items} {
+    method WipeOwnBundles {p devices items} {
         if {![llength $devices]} return
         if {$p eq "legacy"} {
             foreach d $devices {
@@ -9003,9 +9007,9 @@ tacky::type tacky_omemo {
             }
             return
         }
-        set node [bundlesNode v2]
-        if {[llength [lmap id $v2items { if {$id in $devices} continue; set id }]] == 0} {
-            # Nothing would be left on the :2 bundles node: delete it.
+        set node [bundlesNode $p]
+        if {[llength [lmap id $items { if {$id in $devices} continue; set id }]] == 0} {
+            # Nothing would be left on the profile's bundles node: delete it.
             dict incr Wipe pending
             $client iq request -type set -payload \
                 [nodeDelete $node] \
@@ -9064,7 +9068,7 @@ tacky::type tacky_omemo {
         set offAll {}
         dict for {d ps} $gone {
             set listed 0
-            foreach q {legacy v2} {
+            foreach q [dict keys [dict get $inv lists]] {
                 if {$d in [dict getdef [dict get $w remaining] $q [dict get $inv lists $q]]} { set listed 1 }
             }
             if {!$listed} { lappend offAll $d }
@@ -9078,7 +9082,7 @@ tacky::type tacky_omemo {
                 # Still on our other profile's list: only this profile's state
                 # goes. On none: the device is forgotten.
                 set listed 0
-                foreach q {legacy v2} {
+                foreach q [dict keys [dict get $inv lists]] {
                     set now [dict getdef [dict get $w remaining] $q [dict get $inv lists $q]]
                     if {$d in $now} { set listed 1 }
                 }
@@ -9094,8 +9098,8 @@ tacky::type tacky_omemo {
             # None of the ids our publications hold, the old device's
             # included.
             set taken [list $own]
-            foreach q {legacy v2} {
-                lappend taken {*}[dict get $inv lists $q] {*}[dict get $inv bundles $q]
+            foreach q [dict keys [dict get $inv lists]] {
+                lappend taken {*}[dict get $inv lists $q] {*}[dict getdef $inv bundles $q {}]
             }
             $self RenewIdentity [lsort -unique -integer $taken] [dict get $w remaining]
         }
@@ -9146,16 +9150,23 @@ tacky::type tacky_omemo {
     #   labels   device -> {label L labelsig S}, the :2 list's
     #   bundles  profile -> devices with a bundle under it
     #   v2items  the item ids on the :2 bundles node
+    #   items    profile -> the item ids on its one bundles node (v2, pq)
     #   keys     device -> its 0.3 bundle's identity key
     method TakeInventory {cb} {
         set n [incr InventorySerial]
-        dict set Inventories $n [dict create cb $cb pending 0 phase 1 error "" \
-            lists {legacy {} v2 {}} labels {} bundles {legacy {} v2 {}} \
-            v2items {} keys {} nodes "unknown"]
-        foreach p {legacy v2} {
-            $self InventoryAsk $n [itemsQuery [devicesNode $p]] [list InventoryList $p]
+        set lists {}
+        foreach p {legacy v2 pq} {
+            if {$p in $::xmpp::client::omemo::PROFILES} { dict set lists $p {} }
         }
-        $self InventoryAsk $n [itemsQuery [bundlesNode v2]] InventoryV2Bundles
+        dict set Inventories $n [dict create cb $cb pending 0 phase 1 error "" \
+            lists $lists labels {} bundles $lists \
+            v2items {} items {} keys {} nodes "unknown"]
+        foreach p [dict keys $lists] {
+            $self InventoryAsk $n [itemsQuery [devicesNode $p]] [list InventoryList $p]
+            if {![prof $p perDevice]} {
+                $self InventoryAsk $n [itemsQuery [bundlesNode $p]] [list InventoryNodeBundles $p]
+            }
+        }
         $self InventoryAsk $n [j query -ns $::xmpp::client::omemo::NS_DISCO_ITEMS] \
             InventoryNodes $accountJid
     }
@@ -9210,20 +9221,22 @@ tacky::type tacky_omemo {
         if {[prof $p labels]} { dict set Inventories $n labels $labels }
     }
 
-    method InventoryV2Bundles {n stanza} {
+    # The items on a profile's one bundles node (OMEMO 2's, PQ-OMEMO2's).
+    method InventoryNodeBundles {p n stanza} {
         set cond [errorCondition $stanza]
         if {$cond eq "item-not-found"} return
-        if {$cond ne ""} { $self InventoryFailed $n "OMEMO 2 bundles" $stanza; return }
+        if {$cond ne ""} { $self InventoryFailed $n "$p bundles" $stanza; return }
         set ids {}
         set with {}
         foreach item [xsearch $stanza pubsub items item] {
             set id [xsearch $item -get @id]
             if {![string is entier -strict $id]} continue
             lappend ids $id
-            if {[llength [xsearch $item bundle -ns [ns v2]]]} { lappend with $id }
+            if {[llength [xsearch $item bundle -ns [ns $p]]]} { lappend with $id }
         }
-        dict set Inventories $n v2items $ids
-        dict set Inventories $n bundles v2 $with
+        dict set Inventories $n items $p $ids
+        if {$p eq "v2"} { dict set Inventories $n v2items $ids }
+        dict set Inventories $n bundles $p $with
     }
 
     # disco#items on our JID: the PEP nodes we own, the 0.3 bundle nodes among
@@ -9246,8 +9259,9 @@ tacky::type tacky_omemo {
         set own [expr {$Keys eq "" ? 0 : $Device}]
         set nodes [dict get $inv nodes]
         set want [lsort -unique -integer [concat \
-            [dict get $inv lists legacy] [dict get $inv lists v2] \
-            [dict get $inv bundles v2] [expr {$nodes eq "unknown" ? {} : $nodes}] \
+            {*}[dict values [dict get $inv lists]] \
+            {*}[lmap p [dict keys [dict get $inv bundles]] { if {$p eq "legacy"} continue
+                dict get $inv bundles $p }] [expr {$nodes eq "unknown" ? {} : $nodes}] \
             [expr {$own ? [list $own] : {}}]]]
         foreach dev $want {
             if {$nodes ne "unknown" && $dev ni $nodes} continue

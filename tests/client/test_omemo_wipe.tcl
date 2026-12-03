@@ -163,7 +163,8 @@ test omemo-own-devices-lists-both-profiles {own_devices names every device on ei
             if {[lindex $r 0] == $own} continue
             set r
         }]]
-        list $others [expr {[lsearch -inline -index 0 $rows $own] eq [list $own 1 {legacy v2} {legacy v2} {}]}]
+        # This device is on PQ-OMEMO2's list and node too.
+        list $others [expr {[lsearch -inline -index 0 $rows $own] eq [list $own 1 {legacy v2 pq} {legacy v2 pq} {}]}]
     } -result {{{111 0 {legacy v2} {legacy v2} {}} {222 0 v2 v2 Phone} {333 0 {} legacy {}}} 1}
 
 test omemo-own-devices-fingerprints {a device's fingerprint is its legacy bundle's key, this device's its own} \
@@ -414,7 +415,7 @@ test omemo-wipe-all-keeps-this-device {wiping everything keeps this device under
             [::test::omwipe::hasBundle legacy $own] \
             [expr {[::test::omwipe::ownRows] eq $own}] \
             [expr {[lmap r [::test::omwipe::listing] { lrange $r 0 3 }]
-                eq [list [list $own 1 {legacy v2} {legacy v2}]]}]
+                eq [list [list $own 1 {legacy v2 pq} {legacy v2 pq}]]}]
     } -result {{{111 legacy removed removed} {111 v2 removed removed} {222 v2 removed removed} {333 legacy absent removed}} 1 0 1 1 1 1 0 0 1 1 1}
 
 test omemo-wipe-all-under-v2-keeps-this-device {wiping everything under v2 alone keeps this device on the :2 list with its :2 bundle, and leaves the legacy publications as they were} \

@@ -803,4 +803,24 @@ test omemopq-pin-3 {our own hybrid fingerprint is the one our published bundle m
             [raw [dict get $b identity_key]] [dict get $b pq_identity]]}
     } -result 1
 
+# ---- our own devices (§6.18) ----
+
+test omemopq-wipe-1 {wiping every other device clears PQ-OMEMO2's list and bundles too, this device kept on it} \
+    {*}$common -body {
+        ::test::omemopq::up
+        set own [c omemo device_id]
+        srv put $::test::omemopq::JBARE [devicesNode pq] current [deviceListToNode pq [list $own 555]]
+        set other [omemo_peer $::test::omemopq::JBARE 555]
+        srv put $::test::omemopq::JBARE [bundlesNode pq] 555 [bundleToNode [$other bundle pq]]
+        $other destroy
+        set ::got ""
+        c omemo wipe_own_devices -command {apply {{r} {set ::got $r}}}
+        ::test::omemopq::settle
+        list [lmap r [dict get $::got results] { list [dict get $r device] [dict get $r profile] \
+                [dict get $r list] [dict get $r bundle] }] \
+            [expr {[deviceListFromNode [srv item $::test::omemopq::JBARE [devicesNode pq] current]] eq $own}] \
+            [expr {[srv item $::test::omemopq::JBARE [bundlesNode pq] 555] eq ""}] \
+            [expr {[srv item $::test::omemopq::JBARE [bundlesNode pq] $own] ne ""}]
+    } -result {{{555 pq removed removed}} 1 1 1}
+
 cleanupTests
