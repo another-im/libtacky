@@ -714,6 +714,11 @@ impl PqSession {
         &self.current.remote_identity
     }
 
+    /// The profile's number, [`super::ID`].
+    pub fn profile(&self) -> u32 {
+        super::ID
+    }
+
     /// The current state's origin.
     pub fn origin(&self) -> Origin {
         self.current.origin

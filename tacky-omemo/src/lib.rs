@@ -27,6 +27,7 @@
 #![deny(unsafe_code)]
 
 pub mod ffi;
+pub mod ffi_pq;
 pub mod payload;
 #[cfg(feature = "pq")]
 pub mod pq;

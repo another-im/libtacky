@@ -535,6 +535,9 @@ pub enum AnySession {
     Legacy(Session<crate::Legacy>),
     /// An OMEMO 2 session.
     V2(Session<crate::V2>),
+    /// A PQ-OMEMO2 session (feature `pq`).
+    #[cfg(feature = "pq")]
+    Pq(crate::pq::session::PqSession),
 }
 
 /// `$body` with `$s` the session inside `$any`, whichever profile it is.
@@ -543,13 +546,24 @@ macro_rules! each {
         match $any {
             AnySession::Legacy($s) => $body,
             AnySession::V2($s) => $body,
+            #[cfg(feature = "pq")]
+            AnySession::Pq($s) => $body,
         }
     };
+}
+
+/// The host's clock in seconds, for PQ-OMEMO2's pending key exchanges.
+#[cfg(feature = "pq")]
+fn now() -> u64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |since| since.as_secs())
 }
 
 impl AnySession {
     /// [`Session::initiate`] under the profile numbered `profile`
     /// ([`Error::Encoding`] for a number no profile has).
+    /// A PQ-OMEMO2 session takes its whole bundle
+    /// ([`crate::pq::session::PqSession::initiate`]): under its number this
+    /// is [`Error::Encoding`] too.
     pub fn initiate(profile: u32, store: &Store, bundle: &PeerBundle) -> Result<Self, Error> {
         match profile {
             crate::Legacy::ID => Ok(AnySession::Legacy(Session::initiate(store, bundle)?)),
@@ -560,9 +574,17 @@ impl AnySession {
 
     /// [`Session::accept`] under the profile numbered `profile`.
     pub fn accept(profile: u32, store: &mut Store, prekey_message: &[u8]) -> Result<(Self, Unwrapped), Error> {
+        Self::accept_used(profile, store, prekey_message).map(|(session, unwrapped, _)| (session, unwrapped))
+    }
+
+    /// [`AnySession::accept`], and the one-time KEM pre-key a PQ-OMEMO2 key
+    /// exchange consumed (none under the other profiles).
+    pub fn accept_used(profile: u32, store: &mut Store, prekey_message: &[u8]) -> Result<(Self, Unwrapped, Option<u32>), Error> {
         match profile {
-            crate::Legacy::ID => Session::accept(store, prekey_message).map(|(s, u)| (AnySession::Legacy(s), u)),
-            crate::V2::ID => Session::accept(store, prekey_message).map(|(s, u)| (AnySession::V2(s), u)),
+            crate::Legacy::ID => Session::accept(store, prekey_message).map(|(s, u)| (AnySession::Legacy(s), u, None)),
+            crate::V2::ID => Session::accept(store, prekey_message).map(|(s, u)| (AnySession::V2(s), u, None)),
+            #[cfg(feature = "pq")]
+            crate::pq::ID => crate::pq::session::PqSession::accept(store, prekey_message).map(|(s, u, used)| (AnySession::Pq(s), u, used.kem_prekey)),
             _ => Err(Error::Encoding),
         }
     }
@@ -573,23 +595,48 @@ impl AnySession {
         match record_profile(bytes)? {
             crate::Legacy::ID => Ok(AnySession::Legacy(Session::from_bytes(bytes)?)),
             crate::V2::ID => Ok(AnySession::V2(Session::from_bytes(bytes)?)),
+            #[cfg(feature = "pq")]
+            crate::pq::ID => Ok(AnySession::Pq(crate::pq::session::PqSession::from_bytes(bytes)?)),
             _ => Err(Error::Encoding),
         }
     }
 
-    /// [`Session::restart`].
+    /// [`Session::restart`]; a PQ-OMEMO2 session restarts from its whole
+    /// bundle ([`crate::pq::session::PqSession::restart`]): [`Error::Encoding`].
     pub fn restart(&mut self, store: &Store, bundle: &PeerBundle) -> Result<(), Error> {
-        each!(self, s => s.restart(store, bundle))
+        match self {
+            AnySession::Legacy(s) => s.restart(store, bundle),
+            AnySession::V2(s) => s.restart(store, bundle),
+            #[cfg(feature = "pq")]
+            AnySession::Pq(_) => Err(Error::Encoding),
+        }
     }
 
-    /// [`Session::encrypt_key`].
+    /// [`Session::encrypt_key`]; a PQ-OMEMO2 session's pending key exchange
+    /// ages by the system clock.
     pub fn encrypt_key(&mut self, store: &Store, key_material: &[u8]) -> Result<(Vec<u8>, bool), Error> {
-        each!(self, s => s.encrypt_key(store, key_material))
+        match self {
+            AnySession::Legacy(s) => s.encrypt_key(store, key_material),
+            AnySession::V2(s) => s.encrypt_key(store, key_material),
+            #[cfg(feature = "pq")]
+            AnySession::Pq(s) => s.encrypt_key(key_material, now()),
+        }
     }
 
     /// [`Session::decrypt_key`].
     pub fn decrypt_key(&mut self, store: &mut Store, bytes: &[u8], prekey: bool) -> Result<Unwrapped, Error> {
-        each!(self, s => s.decrypt_key(store, bytes, prekey))
+        self.decrypt_key_used(store, bytes, prekey).map(|(unwrapped, _)| unwrapped)
+    }
+
+    /// [`AnySession::decrypt_key`], and the one-time KEM pre-key a
+    /// PQ-OMEMO2 key exchange consumed.
+    pub fn decrypt_key_used(&mut self, store: &mut Store, bytes: &[u8], prekey: bool) -> Result<(Unwrapped, Option<u32>), Error> {
+        match self {
+            AnySession::Legacy(s) => s.decrypt_key(store, bytes, prekey).map(|u| (u, None)),
+            AnySession::V2(s) => s.decrypt_key(store, bytes, prekey).map(|u| (u, None)),
+            #[cfg(feature = "pq")]
+            AnySession::Pq(s) => s.decrypt_key(store, bytes, prekey).map(|(u, used)| (u, used.kem_prekey)),
+        }
     }
 
     /// [`Session::lookahead`].
@@ -602,6 +649,8 @@ impl AnySession {
         match profile {
             crate::Legacy::ID => Session::<crate::Legacy>::lookahead_fresh(bytes),
             crate::V2::ID => Session::<crate::V2>::lookahead_fresh(bytes),
+            #[cfg(feature = "pq")]
+            crate::pq::ID => crate::pq::session::PqSession::lookahead_fresh(bytes),
             _ => Err(Error::Encoding),
         }
     }
