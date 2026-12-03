@@ -2099,6 +2099,7 @@ tacky::type tacky_groupcall {
         tacky::clock after cancel [dict get $state timer]
         dict for {n t} [dict get $state expect] { tacky::clock after cancel $t }
         unset Rooms($room)
+        catch {$client HoldActive "muji $room" 0}
         unset -nocomplain LargeWarned($room) AllowClear($room) Unencrypted($room) ClearAsk($room)
         $self DropHeld $room
         if {[dict get $state preview] ne ""} {
@@ -2264,6 +2265,12 @@ tacky::type tacky_groupcall {
             device $device \
             timer [tacky::clock after $ECHO_TIMEOUT_MS [mymethod OnEchoTimeout $room]]]
         if {![info exists Muji($room)]} { set Muji($room) {} }
+        # In a call the session stays active for the server (XEP-0352,
+        # client HoldActive) until Leave: ejabberd's mod_client_state holds
+        # back a newcomer's <muji/> presence while we are inactive, and its
+        # session-initiate (an IQ, which flushes nothing) was then refused
+        # as from someone not in the call.
+        catch {$client HoldActive "muji $room" 1}
         $client muc SetPresenceExtension $room $NS [list [$self PreparingNode $device]]
         if {$video} { $self OpenPreview $room }
     }

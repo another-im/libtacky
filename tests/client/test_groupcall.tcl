@@ -955,6 +955,24 @@ test groupcall-leave {leave clears our presence before hanging up, and reports i
             [c.groupcall list]
     } -result {{presence-clear session-terminate} <Left> 0 {}}
 
+test groupcall-a-muji-call-holds-the-session-active {from the join to the leave the session says active (XEP-0352, client HoldActive) whatever the host said, and the host's inactive is said again once out; a join that ends by failure lets go too} \
+    {*}$groupcall_env -body {
+        c set_active 0
+        set r [list [c.conn get_active]]
+        gc_room [gc_presence bob -jid $BOB -contents [list audio [list $OPUS_111]]]
+        c.groupcall join -allow_clear 1 -jid $ROOM
+        lappend r [c.conn get_active] [c active]
+        gc_echo_preparing
+        c.groupcall leave -jid $ROOM
+        lappend r [c.conn get_active]
+        mockmedia::fail PayloadTypes "no payload types"
+        c.groupcall join -allow_clear 1 -jid $ROOM
+        gc_echo_preparing
+        lappend r [c.conn get_active] [expr {"<Left>" in [gc_event_names]}]
+        c set_active 1
+        set r
+    } -result {0 1 0 0 0 1}
+
 test groupcall-own-clear-echo-leaves {our muji-less echo from another device of ours ends the call} \
     {*}$groupcall_env -body {
         gc_room

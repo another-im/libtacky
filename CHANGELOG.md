@@ -2,6 +2,17 @@
 
 ## Unreleased
 
+- Group calls (Muji, XEP-0272): a participant who joins while another's
+  app is out of focus gets into the call. A Muji call now holds the
+  session active for the server (XEP-0352, client `HoldActive`) from its
+  join to its leave, by error too, as a LiveKit call does. Before this,
+  ejabberd's mod_client_state held back the newcomer's <muji/> presence at
+  the inactive participant, whose side then refused the newcomer's
+  session-initiate (an IQ, which flushes nothing) as from someone not in
+  the call, and the newcomer retried for ever. Tests: test_groupcall
+  a-muji-call-holds-the-session-active, test_groupcall_omemo
+  in-room-inactive and hosted-third-inactive (each fails before on the
+  ejabberd rig).
 - MUX voice: a host's `muxvoice unwatch` of a voice channel it is in the
   call of (or asking to join) no longer drops the channel's occupancy
   subscription. The app unwatches the channel about 100 ms after its join,

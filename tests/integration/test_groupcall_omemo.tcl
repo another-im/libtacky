@@ -372,6 +372,54 @@ namespace eval ::test::groupcall_omemo_int {
                        ne [dict get [rowOf $ROMEO $call $TEST] sas]}]
         } -result {{omemo omemo 1 1 1} {omemo omemo 1 1 1} {omemo omemo 1 1 1} 1}
 
+    # The late-joiner matrix of 2026-12-03 (lane VT): a participant whose
+    # app is out of focus says inactive (XEP-0352). ejabberd's
+    # mod_client_state then holds back a newcomer's <muji/> presence, and
+    # the newcomer's Jingle session-initiate (an IQ, which flushes nothing)
+    # was refused as from someone not in the call, retried for ever. A
+    # Muji call now holds the session active from its join to its leave
+    # (client HoldActive), as a LiveKit call does.
+    test groupcall-omemo-int-in-room-inactive \
+        {romeo in the room's own call, his host saying inactive (XEP-0352): the call holds his session active; juliet joins later: the leg goes live, sealed both ways, same SAS} \
+        {*}$common -body {
+            variable ROMEO
+            variable JULIET
+            variable ROOM
+            enterRoom $JULIET
+            tacky groupcall join -acc $ROMEO -jid $ROOM
+            waitUntil {[has $ROMEO <Joined>]}
+            [tacky client $ROMEO] set_active 0
+            settle 3000
+            set S [[tacky client $ROMEO] conn Handle]
+            set w [::tacky::xmpp::session::csi::IsActive $S]
+            tacky groupcall join -acc $JULIET -jid $ROOM
+            set v [pairVerdict $ROOM $ROMEO $JULIET]
+            [tacky client $ROMEO] set_active 1
+            list $w {*}$v
+        } -result {1 omemo omemo 1 1 1}
+
+    test groupcall-omemo-int-hosted-third-inactive \
+        {romeo and juliet in a hosted call, both hosts saying inactive (XEP-0352); test answers: the mesh of three goes live, every leg sealed} \
+        {*}$common -body {
+            variable ROMEO
+            variable JULIET
+            variable TEST
+            variable ROOM
+            variable LIVE_TIMEOUT
+            enterRoom $JULIET
+            enterRoom $TEST
+            set call [startHosted $ROMEO $ROOM]
+            answer $JULIET
+            waitUntil {[meshLive [list $ROMEO $JULIET]]} $LIVE_TIMEOUT
+            foreach a [list $ROMEO $JULIET] { [tacky client $a] set_active 0 }
+            settle 3000
+            answer $TEST
+            waitUntil {[meshLive [list $ROMEO $JULIET $TEST]]} $LIVE_TIMEOUT
+            set out [list [pairVerdict $call $ROMEO $TEST] [pairVerdict $call $JULIET $TEST]]
+            foreach a [list $ROMEO $JULIET] { [tacky client $a] set_active 1 }
+            set out
+        } -result {{omemo omemo 1 1 1} {omemo omemo 1 1 1}}
+
     # == Sealed invites ========================================================
 
     test groupcall-omemo-int-one-to-one-invite-sealed \
