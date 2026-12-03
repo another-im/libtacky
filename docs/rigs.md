@@ -59,7 +59,7 @@ resolve).
 | test_gateway_register.tcl | 1 | 1 / 0 / 0 | 1 / 0 / 0 | 1 / 0 / 0 | 1 / 0 / 0 | 1 / 0 / 0 |
 | test_gateway_upload.tcl | 3 | 0 / 0 / 3 | 0 / 0 / 3 | 0 / 0 / 3 | 0 / 0 / 3 | 0 / 0 / 3 |
 | test_groupcall.tcl | 29 | 0 / 0 / 29 | 0 / 1 / 28 | 0 / 2 / 27 | 0 / 1 / 28 | 0 / 0 / 29 |
-| test_groupcall_omemo.tcl | 5 | 0 / 0 / 5 | 0 / 0 / 5 | 0 / 0 / 5 | 0 / 0 / 5 | 0 / 0 / 5 |
+| test_groupcall_omemo.tcl | 7 | 0 / 0 / 7 | 0 / 0 / 7 | 0 / 0 / 7 | 0 / 0 / 7 | 0 / 0 / 7 |
 | test_groupcall_video.tcl | 10 | 0 / 0 / 10 | 0 / 0 / 10 | 0 / 0 / 10 | 0 / 0 / 10 | 0 / 0 / 10 |
 | test_history.tcl | 4 | 0 / 0 / 4 | 0 / 0 / 4 | 0 / 0 / 4 | 0 / 0 / 4 | 0 / 0 / 4 |
 | test_identify.tcl | 6 | 6 / 0 / 0 | 6 / 0 / 0 | 6 / 0 / 0 | 6 / 0 / 0 | 6 / 0 / 0 |
@@ -73,11 +73,11 @@ resolve).
 | test_mds.tcl | 6 | 6 / 0 / 0 | 6 / 0 / 0 | 2 / 4 / 0 | 1 / 5 / 0 | 6 / 0 / 0 |
 | test_megolm_dm.tcl | 9 | 0 / 0 / 9 | 0 / 0 / 9 | 0 / 0 / 9 | 0 / 0 / 9 | 0 / 0 / 9 |
 | test_megolm_keys.tcl | 10 | 0 / 0 / 10 | 0 / 0 / 10 | 0 / 0 / 10 | 0 / 0 / 10 | 0 / 0 / 10 |
-| test_megolm_mux.tcl | 10 | 0 / 0 / 10 | 0 / 0 / 10 | 0 / 0 / 10 | 0 / 0 / 10 | 0 / 0 / 10 |
+| test_megolm_mux.tcl | 11 | 0 / 0 / 11 | 0 / 0 / 11 | 0 / 0 / 11 | 0 / 0 / 11 | 0 / 0 / 11 |
 | test_megolm_room.tcl | 5 | 0 / 0 / 5 | 0 / 0 / 5 | 0 / 0 / 5 | 0 / 0 / 5 | 0 / 0 / 5 |
 | test_megolm_todevice.tcl | 4 | 0 / 0 / 4 | 0 / 0 / 4 | 0 / 0 / 4 | 0 / 0 / 4 | 0 / 0 / 4 |
-| test_megolm_trust.tcl | 7 | 0 / 0 / 7 | 0 / 0 / 7 | 0 / 0 / 7 | 0 / 0 / 7 | 0 / 0 / 7 |
-| test_megolm_voice.tcl | 12 | 0 / 0 / 12 | 0 / 0 / 12 | 0 / 0 / 12 | 0 / 0 / 12 | 0 / 0 / 12 |
+| test_megolm_trust.tcl | 9 | 0 / 0 / 9 | 0 / 0 / 9 | 0 / 0 / 9 | 0 / 0 / 9 | 0 / 0 / 9 |
+| test_megolm_voice.tcl | 13 | 0 / 0 / 13 | 0 / 0 / 13 | 0 / 0 / 13 | 0 / 0 / 13 | 0 / 0 / 13 |
 | test_message.tcl | 14 | 14 / 0 / 0 | 13 / 1 / 0 | 14 / 0 / 0 | 11 / 3 / 0 | 14 / 0 / 0 |
 | test_message_delete.tcl | 1 | 1 / 0 / 0 | 1 / 0 / 0 | 1 / 0 / 0 | 0 / 1 / 0 | 1 / 0 / 0 |
 | test_microblog.tcl | 5 | 5 / 0 / 0 | 5 / 0 / 0 | 0 / 5 / 0 | 2 / 3 / 0 | 5 / 0 / 0 |
@@ -105,7 +105,7 @@ resolve).
 | test_mux_omemo.tcl | 8 | 0 / 0 / 8 | 0 / 0 / 8 | 0 / 0 / 8 | 0 / 0 / 8 | 0 / 0 / 8 |
 | test_mux_perms.tcl | 1 | 0 / 0 / 1 | 0 / 0 / 1 | 0 / 0 / 1 | 0 / 0 / 1 | 0 / 0 / 1 |
 | test_mux_subreq.tcl | 1 | 0 / 0 / 1 | 0 / 0 / 1 | 0 / 0 / 1 | 0 / 0 / 1 | 0 / 0 / 1 |
-| test_mux_voice.tcl | 20 | 0 / 0 / 20 | 0 / 0 / 20 | 0 / 0 / 20 | 0 / 0 / 20 | 0 / 0 / 20 |
+| test_mux_voice.tcl | 28 | 0 / 0 / 28 | 0 / 0 / 28 | 0 / 0 / 28 | 0 / 0 / 28 | 0 / 0 / 28 |
 | test_mux_voice_peer.tcl | 1 | 0 / 0 / 1 | 0 / 0 / 1 | 0 / 0 / 1 | 0 / 0 / 1 | 0 / 0 / 1 |
 | test_oauth.tcl | 12 | 8 / 4 / 0 | 4 / 8 / 0 | 0 / 12 / 0 | 0 / 12 / 0 | 12 / 0 / 0 |
 | test_omemo.tcl | 11 | 11 / 0 / 0 | 11 / 0 / 0 | 11 / 0 / 0 | 11 / 0 / 0 | 11 / 0 / 0 |
@@ -145,7 +145,7 @@ resolve).
 | test_two_devices.tcl | 4 | 4 / 0 / 0 | 4 / 0 / 0 | 4 / 0 / 0 | 3 / 1 / 0 | 4 / 0 / 0 |
 | test_vcard4.tcl | 6 | 6 / 0 / 0 | 6 / 0 / 0 | 6 / 0 / 0 | 6 / 0 / 0 | 6 / 0 / 0 |
 | test_webxdc.tcl | 1 | 1 / 0 / 0 | 1 / 0 / 0 | 1 / 0 / 0 | 1 / 0 / 0 | 1 / 0 / 0 |
-| **total** | **765** | **436 / 45 / 284** | **459 / 14 / 292** | **375 / 115 / 275** | **376 / 116 / 273** | **472 / 0 / 293** |
+| **total** | **779** | **436 / 45 / 298** | **459 / 14 / 306** | **375 / 115 / 289** | **376 / 116 / 287** | **472 / 0 / 307** |
 
 Dead cases, marked off every server: none.
 <!-- /stats:rigs -->
@@ -157,12 +157,12 @@ The last recorded run of every rig (`tests/servers/sharded.sh`, then
 table.
 
 <!-- stats:rigs-measured -->
-Measured on 2026-12-02 at commit `675095c4` by tests/servers/sharded.sh: Prosody 4 rigs, ejabberd 4 rigs.
+Measured on 2026-12-03 at commit `12881de7` by tests/servers/sharded.sh: Prosody 4 rigs, ejabberd 4 rigs.
 
 | server | passed | failed | skipped |
 |---|---:|---:|---:|
-| Prosody | 650 | 14 | 121 |
-| ejabberd | 701 | 1 | 83 |
+| Prosody | 666 | 2 | 122 |
+| ejabberd | 704 | 2 | 84 |
 
 Per suite (passed / failed / skipped), with what the skips named:
 
@@ -198,11 +198,11 @@ Per suite (passed / failed / skipped), with what the skips named:
 | test_entity_answers.tcl | 7 / 0 / 0 | 7 / 0 / 0 |
 | test_ephemeral.tcl | 6 / 0 / 0 | 6 / 0 / 0 |
 | test_fast.tcl | 6 / 0 / 0 | 6 / 0 / 0 |
-| test_file.tcl | 11 / 0 / 0 | 11 / 0 / 0 |
+| test_file.tcl | 11 / 0 / 0 | 10 / 1 / 0 |
 | test_file_senders.tcl | 1 / 0 / 0 | 1 / 0 / 0 |
 | test_flaky_send.tcl | 18 / 0 / 0 | 18 / 0 / 0 |
 | test_gateway_register.tcl | 1 / 0 / 0 | 1 / 0 / 0 |
-| test_gateway_upload.tcl | 0 / 3 / 0 | 3 / 0 / 0 |
+| test_gateway_upload.tcl | 3 / 0 / 0 | 3 / 0 / 0 |
 | test_groupcall.tcl | 31 / 0 / 0 | 30 / 0 / 1 (withServer 1) |
 | test_groupcall_omemo.tcl | 5 / 0 / 0 | 5 / 0 / 0 |
 | test_groupcall_video.tcl | 10 / 0 / 0 | 10 / 0 / 0 |
@@ -213,15 +213,15 @@ Per suite (passed / failed / skipped), with what the skips named:
 | test_jinglefile_jet2.tcl | 2 / 0 / 0 | 2 / 0 / 0 |
 | test_jinglefile_p2p.tcl | 6 / 0 / 1 (turnRig 1) | 7 / 0 / 0 |
 | test_jinglefile_s5b.tcl | 3 / 0 / 0 | 3 / 0 / 0 |
-| test_matrix_gateway.tcl | 4 / 9 / 0 | 13 / 0 / 0 |
+| test_matrix_gateway.tcl | 13 / 0 / 0 | 13 / 0 / 0 |
 | test_matrix_key_backup.tcl | 3 / 0 / 0 | 3 / 0 / 0 |
 | test_mds.tcl | 6 / 0 / 0 | 6 / 0 / 0 |
 | test_megolm_dm.tcl | 8 / 0 / 1 (uploadOnDomain 1) | 8 / 0 / 1 (uploadOnDomain 1) |
 | test_megolm_keys.tcl | 9 / 0 / 1 (claimRig 1) | 9 / 0 / 1 (noClaimRig 1) |
-| test_megolm_mux.tcl | 0 / 0 / 10 (muxMegolm 10) | 0 / 0 / 10 (muxMegolm 10) |
+| test_megolm_mux.tcl | 0 / 0 / 11 (muxMegolm 11) | 0 / 0 / 11 (muxMegolm 11) |
 | test_megolm_room.tcl | 5 / 0 / 0 | 5 / 0 / 0 |
 | test_megolm_todevice.tcl | 4 / 0 / 0 | 4 / 0 / 0 |
-| test_megolm_trust.tcl | 7 / 0 / 0 | 7 / 0 / 0 |
+| test_megolm_trust.tcl | 9 / 0 / 0 | 9 / 0 / 0 |
 | test_megolm_voice.tcl | 0 / 0 / 12 (megolmVoiceRig 12) | 0 / 0 / 12 (megolmVoiceRig 12) |
 | test_message.tcl | 14 / 0 / 0 | 13 / 0 / 1 (notEjabberd 1) |
 | test_message_delete.tcl | 1 / 0 / 0 | 1 / 0 / 0 |
@@ -247,10 +247,10 @@ Per suite (passed / failed / skipped), with what the skips named:
 | test_mucsub.tcl | 0 / 0 / 14 (notProsody 14) | 14 / 0 / 0 |
 | test_mute_sync.tcl | 2 / 0 / 0 | 2 / 0 / 0 |
 | test_mux_create.tcl | 2 / 0 / 0 | 2 / 0 / 0 |
-| test_mux_omemo.tcl | 6 / 0 / 2 (anonRig 1, s2sRig 1) | 6 / 1 / 1 (s2sRig 1) |
+| test_mux_omemo.tcl | 6 / 0 / 2 (anonRig 1, s2sRig 1) | 7 / 0 / 1 (s2sRig 1) |
 | test_mux_perms.tcl | 0 / 0 / 1 (muxSelfPerms 1) | 0 / 0 / 1 (muxSelfPerms 1) |
 | test_mux_subreq.tcl | 1 / 0 / 0 | 1 / 0 / 0 |
-| test_mux_voice.tcl | 18 / 0 / 2 (muxVoiceChat 2) | 18 / 0 / 2 (muxVoiceChat 2) |
+| test_mux_voice.tcl | 20 / 0 / 2 (muxVoiceChat 2) | 20 / 0 / 2 (muxVoiceChat 2) |
 | test_mux_voice_peer.tcl | 0 / 0 / 1 (muxVoicePeer 1) | 0 / 0 / 1 (muxVoicePeer 1) |
 | test_oauth.tcl | 8 / 0 / 4 (notProsody 4) | 4 / 0 / 8 (notEjabberd 8) |
 | test_omemo.tcl | 11 / 0 / 0 | 11 / 0 / 0 |
@@ -272,7 +272,7 @@ Per suite (passed / failed / skipped), with what the skips named:
 | test_register.tcl | 3 / 0 / 3 (notProsody 3) | 6 / 0 / 0 |
 | test_register_invite.tcl | 2 / 0 / 1 (notProsody 1) | 2 / 0 / 1 (notEjabberd 1) |
 | test_replies.tcl | 6 / 0 / 0 | 6 / 0 / 0 |
-| test_retraction.tcl | 7 / 0 / 1 (notProsody 1) | 8 / 0 / 0 |
+| test_retraction.tcl | 7 / 0 / 1 (notProsody 1) | 7 / 1 / 0 |
 | test_room_resume.tcl | 0 / 0 / 4 (notProsody 4) | 4 / 0 / 0 |
 | test_roster.tcl | 2 / 0 / 0 | 2 / 0 / 0 |
 | test_schedule.tcl | 1 / 0 / 5 (scheduleServer 5) | 6 / 0 / 0 |
@@ -291,7 +291,7 @@ Per suite (passed / failed / skipped), with what the skips named:
 | test_vcard4.tcl | 6 / 0 / 0 | 6 / 0 / 0 |
 | test_webxdc.tcl | 1 / 0 / 0 | 1 / 0 / 0 |
 
-Skipped on every rig measured (60):
+Skipped on every rig measured (61):
 
 - `test_anonymous.tcl` anonymous-int-signs-in-over-sasl2-with-bind-2 (Prosody: anonymousSasl2Rig; ejabberd: anonymousSasl2Rig)
 - `test_anonymous.tcl` anonymous-int-solves-the-servers-proof-of-work (Prosody: anonymousPowRig; ejabberd: anonymousPowRig)
@@ -328,6 +328,7 @@ Skipped on every rig measured (60):
 - `test_megolm_mux.tcl` megolm-mux-omemo-refuses-megolm (Prosody: muxMegolm; ejabberd: muxMegolm)
 - `test_megolm_mux.tcl` megolm-mux-refuses-omemo (Prosody: muxMegolm; ejabberd: muxMegolm)
 - `test_megolm_mux.tcl` megolm-mux-refuses-plain (Prosody: muxMegolm; ejabberd: muxMegolm)
+- `test_megolm_mux.tcl` megolm-mux-sas-declined (Prosody: muxMegolm; ejabberd: muxMegolm)
 - `test_megolm_voice.tcl` megolm-voice-authenticated (Prosody: megolmVoiceRig; ejabberd: megolmVoiceRig)
 - `test_megolm_voice.tcl` megolm-voice-blocked (Prosody: megolmVoiceRig; ejabberd: megolmVoiceRig)
 - `test_megolm_voice.tcl` megolm-voice-build (Prosody: megolmVoiceRig; ejabberd: megolmVoiceRig)
@@ -356,19 +357,8 @@ Skipped on every rig measured (60):
 
 Failed in this run:
 
-- Prosody `test_gateway_upload.tcl` gwupload-int-a-gateway-users-file-goes-to-the-gateway-in-the-clear
-- Prosody `test_gateway_upload.tcl` gwupload-int-a-contacts-file-goes-to-the-server-encrypted
-- Prosody `test_gateway_upload.tcl` gwupload-int-a-refused-put-at-the-gateway-goes-through-our-service-encrypted
-- Prosody `test_matrix_gateway.tcl` matrix-int-an-encrypted-dm-both-ways
-- Prosody `test_matrix_gateway.tcl` matrix-int-a-redaction-retracts-with-history
-- Prosody `test_matrix_gateway.tcl` matrix-int-a-file-from-bob-is-fetched-and-decrypted
-- Prosody `test_matrix_gateway.tcl` matrix-int-a-forward-is-what-was-said
-- Prosody `test_matrix_gateway.tcl` matrix-int-a-location-both-ways
-- Prosody `test_matrix_gateway.tcl` matrix-int-a-sticker-both-ways
-- Prosody `test_matrix_gateway.tcl` matrix-int-a-caption-is-the-files-body
-- Prosody `test_matrix_gateway.tcl` matrix-int-a-reaction-known-by-its-xmpp-id
-- Prosody `test_matrix_gateway.tcl` matrix-int-a-call-to-bob-in-the-encrypted-dm
 - Prosody `test_stickers.tcl` stickers-int-encrypted-sticker-goes-with-a-picture-fallback
 - Prosody `test_stickers.tcl` stickers-int-omemo-room-sticker-as-a-reply
-- ejabberd `test_mux_omemo.tcl` mux-omemo-6b
+- ejabberd `test_file.tcl` file-int-upload-file-then-send-by-url
+- ejabberd `test_retraction.tcl` retraction-int-under-omemo-2-rides-inside-the-envelope
 <!-- /stats:rigs-measured -->

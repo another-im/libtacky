@@ -2,6 +2,29 @@
 
 ## Unreleased
 
+## 1.3.1 — 2026-12-03
+
+A patch of the 1.3 line. Calls no longer wait for keys for ever when
+someone's app was in the background, and a participant who leaves and
+joins again gets keys: a MUX voice, MatrixRTC or Muji call holds the
+session active for the server (XEP-0352) until it ends, and an unwatch
+of a voice channel during its call keeps the channel's occupancy. Also
+Megolm emoji verification ends cleanly on every side, and a correction
+of a reply keeps its reply.
+
+Host-visible
+- Megolm emoji verification (SAS): `MatrixSas.reason` (and `<Sas>`) may
+  read m.accepted: another device of ours answered or ended the request,
+  which is over on this one, nothing sent. An event of the flow that
+  cannot be sent (a 1:1 that cannot carry it, a user met at no JID) ends
+  the verification here, cancelled m.user with "not sent: <why>", rather
+  than both sides waiting. A to-device request over ten minutes old or
+  five minutes ahead (one read again from the archive at a catch-up) is
+  not taken. `sas_cancel` on a request asked of us declines it, and the
+  requester is told (m.user) in a 1:1 and in a MUX room; an unanswered
+  request times out at the requester after ten minutes.
+
+Fixed
 - Group calls (Muji, XEP-0272): a participant who joins while another's
   app is out of focus gets into the call. A Muji call now holds the
   session active for the server (XEP-0352, client `HoldActive`) from its
@@ -34,6 +57,18 @@
   read again, every 2 s while that key is held (pairwise and Megolm).
   Tests: test_mux_voice mux-voice-inactive (fails before), unit cases in
   test_muxvoice and test_lifecycle.
+- A correction of a reply keeps its reply: the correction carries the
+  XEP-0461 `<reply/>` the reply had, with an empty reply fallback, so a
+  reader that takes a correction for the whole message (XEP-0308) keeps
+  the link. A correction marking an empty quote is read as quoting
+  nothing, so a `>` line its author put first stays theirs
+  (anotherim-js #131).
+- Megolm emoji verification in a chat every device of the account reads
+  (a Megolm 1:1): a device of ours that had not answered a request no
+  longer takes the requester's start as its own and shows emoji of its
+  own beside the device that answered, nor cancels into the chat on an
+  accept, key or MAC it was never part of. One SAS timeout failing in
+  Tick no longer stops the others.
 
 ## 1.3.0 — 2026-12-02
 

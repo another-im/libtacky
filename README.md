@@ -4,7 +4,7 @@ An XMPP client library in Tcl 9, Rust and C. It holds the protocol, the
 local store, end-to-end encryption, calls and file transfer. Apps talk to it
 through one JSON API. Tcl programs and gateways load its packages directly.
 
-Version 1.3.0. Licence GPL-3.0-or-later.
+Version 1.3.1. Licence GPL-3.0-or-later.
 
 ## What you get
 
@@ -102,7 +102,7 @@ Calls use one native media backend per build, chosen by `MEDIA_BACKEND`.
 |---|---|---|---:|---:|---|
 | **core** | Tcl | `tacky/core`: the wire API dispatch, the per-account store, the keyring layer | 3,972 | 1,831 | 99.0 % procs |
 |  | C | `ext/core`: the Tcl binding of tacky-core and the keyring; the SQLCipher crypto provider | 4,707 | 3,898 | 97.5 % lines |
-|  | Rust | `tacky-core`: DNS, TCP, TLS (rustls), WebSocket, the XML stream, the C ABI; `tacky-keyring`: the key vault | 16,603 | 8,869 | 98.1 % lines |
+|  | Rust | `tacky-core`: DNS, TCP, TLS (rustls), WebSocket, the XML stream, the C ABI; `tacky-keyring`: the key vault | 16,603 | 8,869 | 98.2 % lines |
 | **crypto** | C | `ext/crypto`: the `tacky::crypto` binding | 739 | 593 | 97.5 % lines |
 |  | Rust | `tacky-crypto`: hashes, HMAC, HKDF, PBKDF2, AES, X25519 with a C ABI | 886 | 1,638 | 99.8 % lines |
 | **http** | Tcl | `tacky/http`: HTTP/1.1 client for uploads and downloads | 1,212 | 2,350 | 100.0 % procs |
@@ -119,11 +119,11 @@ Calls use one native media backend per build, chosen by `MEDIA_BACKEND`.
 |  | Rust | `tacky-omemo`: X3DH, Double Ratchet, XEdDSA; OMEMO 0.3 and OMEMO 2 | 2,272 | 4,391 | 99.7 % lines |
 | **otr** | C | `ext/otr`: the `tacky::otr` binding; the protocol is tacky/xmpp's | 662 | 154 | 99.1 % lines |
 |  | Rust | `tacky-otr`: OTR version 3's DSA keys, AKE keys, data keys and SMP, with a C ABI | 1,530 | 1,073 | 99.6 % lines |
-| **xmpp** | Tcl | `tacky/xmpp`: the session, the client modules, the XEP-0114 component, the in-process test driver | 117,304 | 214,248 | 98.5 % procs |
-| everything else | C, Tcl, Python, sh, make, CMake | embed/, examples/, tools/, test runner, build files; not in the total | 13,106 | 7,627 | -- |
-| **total** (without *everything else*) | Tcl 124,152 · C/C++ 25,411 · Rust 25,881 | | **175,444** | **257,801** | Tcl 98.5 % procs · Rust 98.6 % lines · C 97.7 % lines |
+| **xmpp** | Tcl | `tacky/xmpp`: the session, the client modules, the XEP-0114 component, the in-process test driver | 117,437 | 214,869 | 98.5 % procs |
+| everything else | C, Tcl, Python, sh, make, CMake | embed/, examples/, tools/, test runner, build files; not in the total | 13,106 | 7,630 | -- |
+| **total** (without *everything else*) | Tcl 124,285 · C/C++ 25,411 · Rust 25,881 | | **175,577** | **258,422** | Tcl 98.5 % procs · Rust 98.6 % lines · C 97.7 % lines |
 
-*code*: lines of code, no blanks, comments or generated files. *tests*: lines of test code for that part. The total leaves out *everything else*. *coverage*: Tcl counts procedures called, Rust and C count lines run, from the `make coverage-all` run on 2026-12-02 at commit `e7ec5e1a7`.
+*code*: lines of code, no blanks, comments or generated files. *tests*: lines of test code for that part. The total leaves out *everything else*. *coverage*: Tcl counts procedures called, Rust and C count lines run, from the `make coverage-all` run on 2026-12-03 at commit `a2f56c678`.
 <!-- /stats:architecture -->
 
 The media C and C++ have no coverage figure: the coverage run uses the
@@ -161,6 +161,20 @@ above is still the 1.3.0-rc1 runs.
 On 1.3.0-rc3 (2026-11-24) the new suite test_tags (the workspaces list
 between two devices of one account, 3 cases) and test_chat_unread ran
 on one rig each: Prosody 4 passed, 0 failed; ejabberd 4, 0.
+
+On 1.3.1 (2026-12-03) every integration suite ran on three rigs per
+server at 12881de7 (ejabberd 26.09 with anotherim-server's fx13 modules,
+mux 0.2.1): Prosody 666 passed, 2 failed, 122 skipped; ejabberd 704
+passed, 2 failed, 84 skipped. The failures: test_stickers' two OMEMO
+cases on Prosody (timeouts) and test_file's upload-then-send-by-url on
+ejabberd passed when both suites ran again on one rig per server, 19 of
+19 each; test_retraction's OMEMO 2 case on ejabberd is the known flake.
+On a2f56c67 (the Muji fix and the calls' late-joiner cases):
+test_groupcall, test_groupcall_omemo and test_groupcall_video passed on
+both (Prosody 48 of 48; ejabberd 47, 1 skipped), the Megolm and MUX
+suites (tools/rig-megolm.sh) on both, test_megolm_voice 13/13 on both
+and test_mux_voice 28/28 on ejabberd and on Prosody with XMPP_CSI=1
+(its mux-voice-inactive cases need the server's CSI).
 
 On 1.3.0 (2026-12-02) every integration suite ran on three rigs per
 server at 675095c4 (ejabberd 26.09 with anotherim-server's modules of the
@@ -288,14 +302,14 @@ Nothing has been checked by hand against public servers or other clients
 yet. That is why no feature is DONE.
 
 <!-- stats:summary -->
-175,444 lines of code, 257,801 lines of tests (35,685 of them integration suites), 13,659 test cases. Coverage: Tcl 98.5 % procs · Rust 98.6 % lines · C 97.7 % lines (`make coverage-all` on 2026-12-02 at commit `e7ec5e1a7`).
+175,577 lines of code, 258,422 lines of tests (36,052 of them integration suites), 13,686 test cases. Coverage: Tcl 98.5 % procs · Rust 98.6 % lines · C 97.7 % lines (`make coverage-all` on 2026-12-03 at commit `a2f56c678`).
 <!-- /stats:summary -->
 
 <!-- stats:tests -->
 | suite family | files | cases |
 |---|---:|---:|
-| Tacky unit suites (tests/client, tests/http, tests/tcl) | 305 | 10243 |
-| Tacky integration suites (tests/integration, need a server) | 122 | 765 |
+| Tacky unit suites (tests/client, tests/http, tests/tcl) | 305 | 10256 |
+| Tacky integration suites (tests/integration, need a server) | 122 | 779 |
 | Rust: tacky-core | 67 | 517 |
 | Rust: tacky-keyring | 6 | 54 |
 | Rust: tacky-crypto | 10 | 74 |
@@ -307,7 +321,7 @@ yet. That is why no feature is DONE.
 | Tcl extensions (ext/*) | 28 | 1611 |
 | C: tacky-media: libtackymedia, rtc-ma, rtc-mv (ctest programs) | 42 | 42 |
 | C++: tacky-media: webrtc (ctest programs) | 6 | 5 |
-| **total** | **639** | **13659** |
+| **total** | **639** | **13686** |
 <!-- /stats:tests -->
 
 `make docs` regenerates these numbers. Coverage comes from the last
