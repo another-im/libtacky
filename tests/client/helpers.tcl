@@ -6,6 +6,7 @@ package require tcltest
 package require tacky::driver
 package require tacky::xmpp::client
 package require tacky::omemov2standin
+package require tacky::omemopqstandin
 package require tacky::mockconn
 package require tacky::testwait
 package require tacky::testhelpers::mock

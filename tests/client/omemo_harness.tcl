@@ -32,6 +32,7 @@ package require tacky::core::type
 package require tacky::xmpp::client
 package require tacky::omemo 0.2
 package require tacky::omemov2standin
+package require tacky::omemopqstandin
 package require tcltest
 
 tacky::type omemo_test_client {

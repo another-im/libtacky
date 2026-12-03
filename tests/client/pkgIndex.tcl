@@ -18,6 +18,8 @@ package ifneeded tacky::mockstream 0.1 [list source [file join $dir mock_stream.
 package ifneeded tacky::sessionrig 0.1 [list source [file join $dir session_rig.tcl]]
 # Stand-ins for the OMEMO 2 binding and SCE codec until they are merged.
 package ifneeded tacky::omemov2standin 0.1 [list source [file join $dir omemo_v2_standin.tcl]]
+# A stand-in for the PQ-OMEMO2 ratchet (profile pq) until feat/omemo-pq is merged.
+package ifneeded tacky::omemopqstandin 0.1 [list source [file join $dir omemo_pq_standin.tcl]]
 # A stand-in for tacky::olm (ext/olm, the Matrix crypto binding) until it is merged.
 package ifneeded tacky::matrixolmstandin 0.1 [list source [file join $dir matrix_olm_standin.tcl]]
 # The Matrix suites' fixture: the fake gateway and the scripted peer.
