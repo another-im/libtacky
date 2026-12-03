@@ -944,4 +944,10 @@ test omemopq-api-3 {a device whose key exchange presented another post-quantum i
             [binary decode hex $ik] $other]}] [dict get $row pq_verified] [dict get $row pq_outdated]
     } -result {changed 1 0 0}
 
+test omemopq-build-1 {library version says whether OMEMO carries PQ-OMEMO2: the omemo_pq flag a host hides its switch by} \
+    -body {
+        tacky_library create ::pqlib
+        try { dict get [::pqlib version] omemo_pq } finally { ::pqlib destroy }
+    } -result 1
+
 cleanupTests

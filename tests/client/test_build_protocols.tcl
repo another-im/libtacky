@@ -44,12 +44,12 @@ test build-the-reported-set-is-what-make-built \
     } -result [list [lindex [array get ::env TACKY_EXPECT_PROTOCOLS] 1] {omemo olm otr mtproto livekit matrixrtc}]
 
 test build-library-version-names-the-release \
-    {library version answers the release XEP-0092 answers, and the protocols tacky::core::build has} \
+    {library version answers the release XEP-0092 answers, the protocols tacky::core::build has, and whether OMEMO carries PQ-OMEMO2} \
     {*}$::bp::plain -body {
         set v [tacky library version]
         list [expr {[dict get $v version] eq $::tacky::LibraryVersion}] \
             [expr {[dict get $v protocols] eq [::tacky::core::build::protocols]}] \
-            [expr {[lsort [dict keys $v]] eq {known protocols version}}]
+            [expr {[lsort [dict keys $v]] eq {known omemo_pq protocols version}}]
     } -result {1 1 1}
 
 test build-matrixrtc-only-with-olm \

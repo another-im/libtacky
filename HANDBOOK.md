@@ -3163,11 +3163,11 @@ Since 1.3.0. What this library is: its version and the end-to-end encryption pro
 
     library version {}                                          -> LibraryVersion
 
-    LibraryVersion = {known: [string], protocols: [string], version: string}
+    LibraryVersion = {known: [string], omemo_pq: bool, protocols: [string], version: string}
 
 - `version`: The library's version and the end-to-end encryption protocols built in.
 
-`LibraryVersion`: What `library version` answers (since 1.3.0). `known`: Every protocol this version of the library may carry; the ones not in `protocols` were left out of this build. `protocols`: The end-to-end encryption protocols this build carries, in the order of `known`: omemo (OMEMO 0.3 and 2), olm (Matrix's Olm and Megolm through a gateway), otr (OTR version 3 secret chats), mtproto (MTProto 2.0 secret chats), livekit (since 1.3.0-beta6, the LiveKit client calls on a LiveKit SFU run on: MatrixRTC's and MUX voice channels'), matrixrtc (MatrixRTC calls, over livekit; not built before tacky-livekit is in the tree). openpgp, OpenPGP for XEP-0373 and XEP-0374, was named by the 1.3.0 betas and removed in 1.3.0. A later library may name more. `version`: The release, as XEP-0092 answers it (::tacky::version when the host set one).
+`LibraryVersion`: What `library version` answers (since 1.3.0). `known`: Every protocol this version of the library may carry; the ones not in `protocols` were left out of this build. `omemo_pq`: Since 1.4.0. Whether OMEMO carries PQ-OMEMO2 (the omemo mode `pq`, monocles' urn:monocles:omemo-pq:1): tacky-omemo built with its `pq` feature (protocols.mk's WITH_OMEMO_PQ, on with OMEMO by default; off, the build has no AGPL code and set_mode pq is refused). A host hides its PQ-OMEMO2 switch when false. `protocols`: The end-to-end encryption protocols this build carries, in the order of `known`: omemo (OMEMO 0.3 and 2), olm (Matrix's Olm and Megolm through a gateway), otr (OTR version 3 secret chats), mtproto (MTProto 2.0 secret chats), livekit (since 1.3.0-beta6, the LiveKit client calls on a LiveKit SFU run on: MatrixRTC's and MUX voice channels'), matrixrtc (MatrixRTC calls, over livekit; not built before tacky-livekit is in the tree). openpgp, OpenPGP for XEP-0373 and XEP-0374, was named by the 1.3.0 betas and removed in 1.3.0. A later library may name more. `version`: The release, as XEP-0092 answers it (::tacky::version when the host set one).
 
 ## linkmeta
 

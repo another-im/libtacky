@@ -573,7 +573,7 @@ tacky::type ::tacky::core::wire::jsonify_type {
         geoloc/allowed          list
         color/of                {dict {angle double rgb {list int}}}
         color/batch             {map string}
-        library/version         {dict {known list protocols list}}
+        library/version         {dict {known list protocols list omemo_pq bool}}
         setting/get_many        {map string}
         vcard/nick              string
         vcard/get               {dict {fetched bool updated int email list tel list urls list impp list}}
