@@ -198,9 +198,10 @@ namespace eval ::tacky::core::wire {
             accept_identity account_jid apply_trust_uri auto_trust blind_trust
             chat_state device_id device_label device_list find_key
             forget_inactive is_enabled mode own_devices own_fingerprint
-            prepare_chat pull reset_sessions room_status set_auto_trust
-            set_blind_trust set_device_label set_enabled set_mode trust
-            trust_list trust_uri wipe_own_device wipe_own_devices
+            own_hybrid_fingerprint prepare_chat pull reset_sessions
+            room_status set_auto_trust set_blind_trust set_device_label
+            set_enabled set_mode trust trust_list trust_uri verify_hybrid
+            wipe_own_device wipe_own_devices
         }
         otr {
             accept decline end fingerprint forget pull resources smp_abort
@@ -707,6 +708,7 @@ namespace eval ::tacky::core::wire {
         omemo/mode {acc jid}
         omemo/own_devices {acc}
         omemo/own_fingerprint {acc}
+        omemo/own_hybrid_fingerprint {acc}
         omemo/prepare_chat {acc jid}
         omemo/pull {acc event}
         omemo/reset_sessions {acc jid}
@@ -719,6 +721,7 @@ namespace eval ::tacky::core::wire {
         omemo/trust {acc device jid state}
         omemo/trust_list {acc jid}
         omemo/trust_uri {acc}
+        omemo/verify_hybrid {acc device fingerprint jid}
         omemo/wipe_own_device {acc device}
         omemo/wipe_own_devices {acc}
         otr/accept {acc jid}
@@ -1001,6 +1004,7 @@ namespace eval ::tacky::core::wire {
         omemo/set_blind_trust {value bool}
         omemo/set_enabled {value bool}
         omemo/trust {blind bool device int}
+        omemo/verify_hybrid {device int}
         omemo/wipe_own_device {device int}
         omemo/wipe_own_devices {include_self bool}
         otr/verify {value bool}
@@ -1466,6 +1470,7 @@ namespace eval ::tacky::core::wire {
         omemo/mode {acc jid jid jid}
         omemo/own_devices {acc jid}
         omemo/own_fingerprint {acc jid}
+        omemo/own_hybrid_fingerprint {acc jid}
         omemo/prepare_chat {acc jid jid jid}
         omemo/pull {acc jid jid jid}
         omemo/reset_sessions {acc jid jid jid}
@@ -1478,6 +1483,7 @@ namespace eval ::tacky::core::wire {
         omemo/trust {acc jid jid jid}
         omemo/trust_list {acc jid jid jid}
         omemo/trust_uri {acc jid jid jid}
+        omemo/verify_hybrid {acc jid jid jid}
         omemo/wipe_own_device {acc jid}
         omemo/wipe_own_devices {acc jid}
         otr/accept {acc jid jid jid}

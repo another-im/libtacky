@@ -757,6 +757,7 @@ tacky::type ::tacky::core::wire::jsonify_type {
         history/<Asked>             {dict {device int}}
         history/<Waiting>           {dict {device int}}
         omemo/<FingerprintChanged> {dict {device int}}
+        omemo/<PqIdentityChanged>  {dict {device int}}
         omemo/<DecryptFailed>      {dict {device int}}
         omemo/<IdentityReady>      {dict {device int}}
         omemo/<NewDevice>          {dict {device int profiles list own bool}}
