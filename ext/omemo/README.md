@@ -120,6 +120,97 @@ as they were.
 | `tacky::omemo::ratchet payload seal PLAINTEXT -profile v2` | `{ciphertext BYTES key_material MATERIAL}`: OMEMO 2's payload (the SCE envelope): a fresh 32-byte key through HKDF-SHA-256 (info "OMEMO Payload") into an AES-256 key, an HMAC key and the IV, AES-256-CBC with PKCS #7, the HMAC-SHA-256 over the ciphertext cut to 16 bytes; MATERIAL 48 bytes (key and MAC). No IV: OMEMO 2 has no `<iv>` |
 | `tacky::omemo::ratchet payload open MATERIAL IV CIPHERTEXT ?-profile PROFILE?` | PLAINTEXT bytes. `legacy`: MATERIAL 32 bytes, or 16 with the tag at the ciphertext's end (clients before 2018); IV 12 or 16 bytes. `v2`: MATERIAL 48 bytes, IV `{}` (anything else is ENCODING), the MAC checked first (CRYPTO) |
 
+### PQ-OMEMO2 (profile `pq`)
+
+The third profile, `pq`: monocles' PQ-OMEMO2 (`urn:monocles:omemo-pq:1`,
+proto-XEP OMEMO-PQXDH 0.0.15). The ratchet is libsignal's protocol version 4
+byte for byte (PQXDH with ML-KEM-1024, the SPQR ratchet beside the Double
+Ratchet, libsignal's message framing and MAC); on top of it the hybrid
+identity (ML-DSA-87 next to the classical key), the bundle transcript v4,
+the handshake transcript (`<pq-auth>`) and the KMAC256 / AES-256-GCM payload
+with its key commitment. Present only in a build with tacky-omemo's `pq`
+feature (on by default; `tacky::omemo::ratchet pq` is then an ensemble,
+`info commands ::tacky::omemo::ratchet::pq::*` empty without it, and
+`-profile pq` a Tcl error). The XML, the pins and the trust are
+`omemo.tcl`'s; nothing here parses or builds XML.
+
+Values beyond the ones above:
+
+- KEY under `pq` is the 32-byte X25519 identity, the `<ik>`'s content as
+  monocles publishes it: the same bytes as `legacy`'s KEY (one identity for
+  every profile). A peer's `<ik>` of 33 bytes beginning 0x05 is cut to 32 by
+  the caller. The transcripts bind it as libsignal serialises it (0x05 ‖
+  KEY); the glue and the crate add the byte.
+- KEMKEY: 1569 bytes, the `<kem-spk>` / `<kem-pk>` content: the tag 0x0A
+  (ML-KEM-1024, FIPS 203) and the 1568-byte key. Any other tag (0x08 is
+  Round-3 Kyber) or length is ENCODING wherever a KEMKEY is taken.
+- PQKEY: the 2592-byte ML-DSA-87 public key (`<pq-ik>`); PQSIG: a 4627-byte
+  ML-DSA-87 signature (`<pq-sig>`), under the FIPS 204 context
+  `monocles:omemo2:pqid:v1`; SIG as above, 64 bytes (`<ik-sig>`, `<spks>`,
+  `<kem-spks>`, a `<kem-pk>`'s `sig`).
+- BUNDLE: the dict `store bundle STORE -profile pq` gives, which is also what
+  the caller builds from a peer's `<bundle>`:
+  `{identity KEY signed_prekey {id N key KEY signature SIG}
+  prekeys {{id N key KEY} ...} kem_signed_prekey {id N key KEMKEY signature SIG}
+  kem_prekeys {{id N key KEMKEY signature SIG} ...} pq_identity PQKEY
+  pq_signature PQSIG identity_signature SIG}`. `prekeys` and `kem_prekeys`
+  may be empty; `kem_prekeys` is in the `<bundle>`'s document order, which
+  the KEM binding (§4.9.1) hashes. Every signature is libsignal's XEdDSA by
+  the identity: `signed_prekey`'s over 0x05 ‖ key (the very signature
+  `legacy` publishes), each KEM key's over its 1569 bytes.
+- KEYS (for the handshake transcript): a list of `{JID RID BYTES}`, one per
+  `<key kex='true'>` of the `<header>`, every recipient's: JID the `<keys
+  jid>` value as written with only a resource removed (the crate lower-cases
+  it, Unicode default case mapping, and sorts; nothing else may be
+  normalised), RID the `rid`, BYTES the decoded `<key>` content. Entries
+  whose `rid` or content does not parse are left out by the caller.
+- JID arguments of the payload binding (§5.4.2) are bare JIDs as strings,
+  used as given (UTF-8); the empty string binds an empty segment.
+
+The device's keys under `pq`:
+
+| command | result |
+|---|---|
+| `tacky::omemo::ratchet store new` | as above; with `pq` built the store also holds the ML-DSA-87 identity, a KEM signed pre-key and 32 one-time KEM pre-keys |
+| `tacky::omemo::ratchet store identity STORE -profile pq` | KEY, the `<ik>` (the X25519 key, as `legacy`'s) |
+| `tacky::omemo::ratchet store pq_identity STORE` | PQKEY, the `<pq-ik>`. STATE when the store has no PQ keys yet (one kept before `pq` was built: `store refill_kem_prekeys` makes them) |
+| `tacky::omemo::ratchet store bundle STORE -profile pq` | BUNDLE to publish: the EC part as `legacy`'s (the same keys, ids and signature), the KEM signed pre-key, the one-time KEM pre-keys (at most 32), and the hybrid identity's two signatures over the v4 transcript of exactly this bundle, made afresh at each call (ML-DSA signing is randomised): publish `kem_prekeys` in the order given. STATE without PQ keys |
+| `tacky::omemo::ratchet store refill_kem_prekeys STORE` | N, the one-time KEM pre-keys made: 0 while at least 24 of 32 are left (§4.5.1: a top-up once a quarter is used), else back up to 32. A store without PQ keys gets them here (identity, KEM signed pre-key and 32 one-time keys). Republish the bundle and persist the store when N is not 0 |
+| `tacky::omemo::ratchet store rotate_kem_signed_prekey STORE ?-now SECONDS?` | empty: a new KEM signed pre-key; the old one is retired at SECONDS (default `clock seconds`) and kept, so key exchanges made against a bundle fetched before still open. Republish, persist. The host times it (30 days, as the EC signed pre-key) |
+| `tacky::omemo::ratchet store prune_kem_prekeys STORE -before SECONDS` | N, the retired KEM signed pre-keys retired before SECONDS that were wiped (§4.5.1: 90 days), each with its last-resort tuples (§6.4); persist when N is not 0 |
+| `tacky::omemo::ratchet store hold_spent_prekeys STORE BOOL` | as above; while held, a one-time KEM pre-key a key exchange used is held too (one exchange per base key), and wiped with the rest |
+| `tacky::omemo::ratchet fingerprint KEY -profile pq` | 64 hex digits of KEY, the `omemo-pq-sid-` value (§10.1) |
+| `tacky::omemo::ratchet verify KEY BYTES SIG -profile pq` | as `legacy`'s: libsignal's XEdDSA, under the X25519 KEY |
+| `tacky::omemo::ratchet pq fingerprint KEY PQKEY` | the hybrid fingerprint (§4.9.3): 128 lowercase hex digits of SHA3-512 over the label, 0x05 ‖ KEY and PQKEY, the `omemo-pq-hfp-` value |
+| `tacky::omemo::ratchet pq kem_binding -kem_signed_prekey {id N key BYTES ...} ?-kem_prekeys {{id N key BYTES ...} ...}?` | the 64-byte KEM-BINDING (§4.9.1) over the keys as given (any bytes; other dict keys ignored). For tests and diagnostics: `bundle_verify` and `session initiate` compute it themselves |
+| `tacky::omemo::ratchet pq bundle_verify BUNDLE` | 1 when every signature of a peer's bundle verifies: `signed_prekey`'s, `kem_signed_prekey`'s and each of `kem_prekeys`', and both `pq_signature` and `identity_signature` over the v4 transcript (§4.9.1) recomputed with the KEM binding over all of `kem_prekeys` in list order; 0 when any does not. ENCODING for a malformed BUNDLE (a field missing or of the wrong length, a KEMKEY whose tag is not 0x0A). `prekeys` is not looked at. §4.4.1 step 2, §4.9.2 step 1, and §4.9.6 and §10.1 reconciliation |
+| `tacky::omemo::ratchet pq kex_auth_sign STORE -sender JID -sid N -keys KEYS` | `{pq_identity PQKEY pq_signature PQSIG identity_signature SIG}`, the `<pq-auth>` of a `<header>` with a `<key kex='true'>` (§4.9.7): both signatures over the handshake transcript of our bare JID, our device id N and KEYS. STATE without PQ keys |
+| `tacky::omemo::ratchet pq kex_auth_verify -sender JID -sid N -identity KEY -pq_identity PQKEY -pq_signature PQSIG -identity_signature SIG -keys KEYS` | 1 when both signatures verify over the transcript recomputed from the sender's bare JID, the `<header sid>`, KEY (`session prekey_identity` of our key's bytes) and KEYS, else 0. ENCODING for a field of the wrong length (a malformed `<pq-auth>`). Call it, and pin PQKEY, before `session accept` or `decrypt_key` sees the pre-key message |
+
+Sessions under `pq` (every command not named here behaves as above, after
+the session's profile):
+
+| command | result |
+|---|---|
+| `tacky::omemo::ratchet session initiate STORE -profile pq -bundle BUNDLE ?-prekey ID? ?-kem_prekey ID? -registration N` | SESSION started from a peer's BUNDLE (libsignal's `process_prekey_bundle` with the hybrid identity): every check of `pq bundle_verify` is made again (CRYPTO when one fails, ENCODING when BUNDLE is malformed), then PQXDH. `-prekey` the id of the EC one-time pre-key picked at random from `prekeys` (absent: none); `-kem_prekey` the id of the one-time KEM pre-key picked at random from `kem_prekeys` (absent: the KEM signed pre-key, the last resort, §4.5.3). An id not in BUNDLE is ENCODING. N is our device id, which monocles sends as the registration id of every PreKeySignalMessage. Pin the bundle's `pq_identity` before calling (§4.9.7) |
+| `tacky::omemo::ratchet session restart SESSION STORE -bundle BUNDLE ?-prekey ID? ?-kem_prekey ID?` | under `pq`: as `initiate` over SESSION in place (its registration kept), the replaced state archived (libsignal keeps 40). IDENTITY when BUNDLE's identity is not the session's |
+| `tacky::omemo::ratchet session accept STORE BYTES -profile pq` | `{session SESSION key_material BYTES used_prekey N used_kem_prekey M}`: a session from a PreKeySignalMessage (version 4, with a KEM ciphertext; a version 3 one, X3DH alone, is ENCODING). M the one-time KEM pre-key it consumed, 0 when it used the KEM signed pre-key, whose (KEM id, signed pre-key id, base key) tuple is recorded: the same tuple again is STATE (§4.5.2, §6.4). PREKEY when it names a key the store does not have. Verify `<pq-auth>` and pin first. Persist store and session together |
+| `tacky::omemo::ratchet session encrypt_key SESSION STORE MATERIAL` | under `pq`: MATERIAL is the 32-byte message key `payload seal` gives (heartbeats and empty messages too: §4.10 sends an empty envelope). `{bytes BYTES prekey 0\|1}`, `prekey` 1 for a PreKeySignalMessage (`kex='true'`, which needs `<pq-auth>`). STALE when the session we started has had no answer for 30 days (libsignal's `MAX_UNACKNOWLEDGED_SESSION_AGE`): fetch the bundle and `initiate` anew |
+| `tacky::omemo::ratchet session decrypt_key SESSION STORE BYTES PREKEY` | under `pq`: `{key_material BYTES used_prekey N used_kem_prekey M}`. A PreKeySignalMessage with a base key the session (or an archived state) was accepted from is the retransmission it is, opened on that state; one whose base key is a session we started is refused, nothing changed (STATE, §4.4.2 step 4); one with a new base key accepts the session anew as `accept` does. Duplicates are STATE, a message more than 25000 keys ahead GAP (libsignal's limits: 2000 skipped keys per chain, 5 receiving chains, 40 archived states) |
+| `tacky::omemo::ratchet session prekey_identity BYTES -profile pq` | KEY the PreKeySignalMessage claims (its 33 bytes, 0x05 dropped), unverified: the IK of `pq kex_auth_verify` |
+| `tacky::omemo::ratchet session prekey_lookahead BYTES -profile pq` | as above |
+| `tacky::omemo::ratchet session profile SESSION` | `pq` for a PQ-OMEMO2 session |
+
+Payloads under `pq` (§5.4, §5.5):
+
+| command | result |
+|---|---|
+| `tacky::omemo::ratchet payload seal PLAINTEXT -profile pq -sender JID -recipient JID -sid N` | `{ciphertext BYTES key_material MATERIAL commit COMMIT}`: MATERIAL a fresh 32-byte message key (MK) to wrap for every device; the AES-256 key and the 12-byte IV are KMAC256(MK, binding, 352 bits, "monocles:omemo2:payload:v3"), the binding `"OMEMO2" 0 sender 0 recipient 0 u32_be(N)` also the GCM AAD; CIPHERTEXT is the GCM ciphertext and its 16-byte tag (`<payload>`), COMMIT the 64-byte KMAC256(MK, binding, 512 bits, "monocles:omemo2:key-commitment:v3") (`<commit>`). recipient: the peer's bare JID, a room's in a MUC; N our device id |
+| `tacky::omemo::ratchet payload open MATERIAL IV CIPHERTEXT -profile pq -commit COMMIT -sender JID -recipient JID -sid N` | PLAINTEXT. IV `{}`; MATERIAL 32 bytes and COMMIT 64, else ENCODING (a `<payload>` without `<commit>` is the caller's refusal); the commitment is compared, in constant time, before anything is decrypted: CRYPTO when it or the tag does not match |
+
+The `pq` additions to the errors: `STALE` (-11), above. A `pq` result
+dict's keys are fixed; a later addition only adds keys.
+
 ## Errors
 
 A refusal from the ratchet is a Tcl error with `-errorcode {TACKY tacky::omemo
@@ -138,6 +229,7 @@ the prefix; scripts match on NAME (`lindex $::errorCode 3`):
 | `GAP` | -8 | a message more than 2000 keys ahead of its chain, refused before its MAC (anyone can forge one). Real, the peer's chain ran away from ours: `session restart` mends it. Nothing changed |
 | `PREKEY` | -9 | a pre-key message naming a one-time or signed pre-key the store no longer has, refused before any check (anyone can forge one), under both profiles. Real, the peer holds a session we cannot have: `session restart` (or a fresh `initiate` where there is no session) mends it. Nothing changed |
 | `INTERNAL` | -10 | a panic caught in the crate: the ratchet's own fault, not the input's. Nothing changed |
+| `STALE` | -11 | `pq` only: `encrypt_key` on a session we started whose key exchange has had no answer for 30 days, which libsignal no longer sends on: start a new session from the peer's bundle. Nothing changed |
 | `OTHER` | the code | a status the glue does not know |
 | `BAD_HANDLE` | -1 | a STORE or SESSION this interpreter does not have (freed, or the other kind) |
 
