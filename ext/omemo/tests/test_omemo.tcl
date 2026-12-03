@@ -38,8 +38,11 @@ namespace import ::tacky::omemo::ratchet::*
 # =============================================================================
 puts "-- package and command surface"
 check "package version" {[package present tacky::omemo] eq "0.2"}
-check "tacky::omemo::ratchet is an ensemble of six" {[namespace ensemble exists ::tacky::omemo::ratchet] && [lsort [namespace eval ::tacky::omemo::ratchet {namespace export}]] eq {fingerprint identity_convert payload session store verify}}
-check "store has thirteen subcommands" {[lsort [info commands ::tacky::omemo::ratchet::store::*]] eq [lsort [lmap c {bundle forget_previous_signed_prekey free from_bytes hold_spent_prekeys identity new refill_prekeys rotate_signed_prekey sign spent_prekeys to_bytes wipe_spent_prekey} {string cat ::tacky::omemo::ratchet::store:: $c}]]}
+# PQ-OMEMO2 (profile pq, test_omemo_pq.tcl) adds the ensemble pq and four
+# store commands, in a build that has it.
+set pq [expr {[llength [info commands ::tacky::omemo::ratchet::pq::*]] > 0}]
+check "tacky::omemo::ratchet is an ensemble of six (seven with pq)" {[namespace ensemble exists ::tacky::omemo::ratchet] && [lsort [namespace eval ::tacky::omemo::ratchet {namespace export}]] eq [lsort [concat {fingerprint identity_convert payload session store verify} [expr {$pq ? "pq" : ""}]]]}
+check "store has thirteen subcommands (seventeen with pq)" {[lsort [info commands ::tacky::omemo::ratchet::store::*]] eq [lsort [lmap c [concat {bundle forget_previous_signed_prekey free from_bytes hold_spent_prekeys identity new refill_prekeys rotate_signed_prekey sign spent_prekeys to_bytes wipe_spent_prekey} [expr {$pq ? {pq_identity refill_kem_prekeys rotate_kem_signed_prekey prune_kem_prekeys} : {}}]] {string cat ::tacky::omemo::ratchet::store:: $c}]]}
 check "session has fifteen" {[lsort [info commands ::tacky::omemo::ratchet::session::*]] eq [lsort [lmap c {accept decrypt_key encrypt_key free from_bytes initiate lookahead prekey_identity prekey_lookahead profile remote_identity restart restart_pending to_bytes wants_heartbeat} {string cat ::tacky::omemo::ratchet::session:: $c}]]}
 check "payload has two" {[lsort [info commands ::tacky::omemo::ratchet::payload::*]] eq {::tacky::omemo::ratchet::payload::open ::tacky::omemo::ratchet::payload::seal}}
 check "the long names work" {[string length [::tacky::omemo::ratchet::fingerprint [string repeat \x09 32]]] == 64}
@@ -361,7 +364,7 @@ check "and back, the options in either order" {[identity_convert $ika2 -to legac
 check "into its own encoding, unchanged" {[identity_convert $ika -from legacy -to legacy] eq $ika && [identity_convert $ika2 -from v2 -to v2] eq $ika2}
 check "what is no key is ENCODING" {[errname {identity_convert [string repeat \x00 32] -from v2 -to legacy}] eq "ENCODING" && [errname {identity_convert [string repeat \x00 32] -from legacy -to v2}] eq "ENCODING"}
 check "a key that is not 32 bytes is ENCODING" {[errname {identity_convert x -from v2 -to legacy}] eq "ENCODING"}
-check "an unknown profile is Tcl's error" {[string match {bad profile "v3": must be legacy or v2} [errmsg {identity_convert $ika -from v3 -to v2}]]}
+check "an unknown profile is Tcl's error" {[string match [expr {$pq ? {bad profile "v3": must be legacy, v2, or pq} : {bad profile "v3": must be legacy or v2}}] [errmsg {identity_convert $ika -from v3 -to v2}]]}
 check "an unknown option is Tcl's error" {[string match {bad option "-into"*} [errmsg {identity_convert $ika -from v2 -into legacy}]]}
 check "both options are needed" {[string match {wrong # args*} [errmsg {identity_convert $ika -from v2 -from legacy}]]}
 check "fingerprint -profile v2: the Ed25519 key's hex" {[fingerprint $ika2 -profile v2] eq [binary encode hex $ika2]}

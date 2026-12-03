@@ -54,7 +54,7 @@ commands' shapes and the codes are unchanged.
 Everything lives in `::tacky::omemo::ratchet`; `store`, `session` and `payload` are
 ensembles over `::tacky::omemo::ratchet::store::*` and so on, and `::tacky::omemo::ratchet`
 is an ensemble over `store`, `session`, `payload`, `fingerprint`, `verify` and
-`identity_convert`.
+`identity_convert`, and `pq` in a build with PQ-OMEMO2 (below).
 
 ### The device's keys
 
@@ -241,6 +241,9 @@ not an integer, a boolean or bytes) are Tcl's own errors.
 `make omemo` builds `_build/ext/omemo/tackyomemo.so` from
 `omemo.c` and the crate's `libtacky_omemo.a`; `make test-omemo`
 runs `tests/test_omemo.tcl` (both profiles, a whole OMEMO 2 exchange
-among them, and a store kept before OMEMO 2 from the crate's fixtures) and
+among them, and a store kept before OMEMO 2 from the crate's fixtures),
+`tests/test_omemo_pq.tcl` (PQ-OMEMO2: the proto-XEP's known answers, the
+bundle published and verified, a whole exchange with its `<pq-auth>` and
+payload, every refusal; in a build without it, that nothing of it is there) and
 the fault half `tests/test_omemo_faults.tcl` under `tests/c/fault_shim.c`. In
 the build image (`docker/run.sh`), like everything else.

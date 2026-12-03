@@ -1067,7 +1067,8 @@ test-core: core sqlite3 $(filter omemo,$(PROTO_EXTS)) tls-test-server stream-rel
 	$(TCLSH9) $(TACKY_DIR)/tests/tcl/test_driver.tcl
 
 ## test-omemo: the ratchet's extension (ext/omemo/tests): every
-##   command and every refusal, Alice and Bob from a bundle through accept,
+##   command and every refusal (PQ-OMEMO2's in test_omemo_pq.tcl, which in a
+##   build without it checks that nothing of it is there), Alice and Bob from a bundle through accept,
 ##   replies, a heartbeat, both stores and sessions put away and restored,
 ##   through the Tcl commands alone; then, under the fault shim, the codes no
 ##   input makes the ratchet say (RANDOM, NULL, LENGTH, one it does not know).
@@ -1077,6 +1078,7 @@ test-core: core sqlite3 $(filter omemo,$(PROTO_EXTS)) tls-test-server stream-rel
 # two never drift apart.
 define tackyomemo-suite
 	$(TCLSH9) $(EXT_SRC)/omemo/tests/test_omemo.tcl $(1)
+	$(TCLSH9) $(EXT_SRC)/omemo/tests/test_omemo_pq.tcl $(1)
 	$(FAULT_RUN) $(EXT_SRC)/omemo/tests/test_omemo_faults.tcl $(1)
 endef
 
