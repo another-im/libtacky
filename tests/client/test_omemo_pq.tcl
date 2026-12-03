@@ -823,4 +823,45 @@ test omemopq-wipe-1 {wiping every other device clears PQ-OMEMO2's list and bundl
             [expr {[srv item $::test::omemopq::JBARE [bundlesNode pq] $own] ne ""}]
     } -result {{{555 pq removed removed}} 1 1 1}
 
+# ---- empty messages (§4.10) ----
+
+proc ::test::omemopq::emptiesTo {jid} {
+    lmap w [c written] {
+        if {[dict get $w tag] ne "message" || [xsearch $w -get @to] ne $jid} continue
+        if {[llength [xsearch $w body]]} continue
+        set w
+    }
+}
+
+test omemopq-empty-1 {the answer to romeo's key exchange is an empty message with a payload: an empty envelope, every affix, a commitment, stored for his archive} \
+    {*}$common -body {
+        ::test::omemopq::pqChat
+        c clear
+        c feed [::test::omemopq::romeoSends first]
+        set w [lindex [::test::omemopq::emptiesTo $::test::omemopq::ROMEO] 0]
+        set enc [encFromNode [lindex [xsearch $w encrypted] 0]]
+        set d [$::R decrypt $::test::omemopq::JBARE $enc $::test::omemopq::ROMEO]
+        set e [::xmpp::client::omemo::pqOpenEnvelope [dict get $d plaintext] $::test::omemopq::JBARE \
+            $::test::omemopq::ROMEO 0 [clock seconds] [clock seconds]]
+        list [dict get $enc has_payload] [string length [dict get $enc commit]] [dict get $d status] \
+            [llength [dict get $e content]] [llength [xsearch $w store]] [xsearch $w encryption -get @name]
+    } -result {1 64 ok 0 1 PQ-OMEMO2}
+
+test omemopq-empty-2 {the 53rd message read from romeo's chain is answered with a heartbeat: an empty PQ-OMEMO2 message with a payload and <no-store/>} \
+    {*}$common -body {
+        ::test::omemopq::pqChat
+        c feed [::test::omemopq::romeoSends first]
+        # Romeo reads the answer, so his next messages ride the session.
+        foreach w [::test::omemopq::emptiesTo $::test::omemopq::ROMEO] {
+            $::R decrypt $::test::omemopq::JBARE [encFromNode [lindex [xsearch $w encrypted] 0]] $::test::omemopq::ROMEO
+        }
+        c clear
+        for {set i 1} {$i <= 53} {incr i} { c feed [::test::omemopq::romeoSends "n$i"] }
+        set beats [::test::omemopq::emptiesTo $::test::omemopq::ROMEO]
+        set w [lindex $beats 0]
+        set enc [encFromNode [lindex [xsearch $w encrypted] 0]]
+        list [llength $beats] [dict get $enc has_payload] [llength [xsearch $w no-store]] \
+            [llength [xsearch $w store]] [dict get [$::R decrypt $::test::omemopq::JBARE $enc $::test::omemopq::ROMEO] status]
+    } -result {1 1 1 0 ok}
+
 cleanupTests
