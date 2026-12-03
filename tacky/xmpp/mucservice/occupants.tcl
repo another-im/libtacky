@@ -32,7 +32,14 @@ proc ::tacky::xmpp::mucservice::Entry {m info virtual} {
     dict create nick [Getd $m nick] jid [Getd $m jid] affiliation $aff role $role \
         hats [Getd $m hats] last [tacky::clock milliseconds] virtual $virtual show "" status "" \
         protected [expr {[string is true -strict [Getd $m protected 0]] ? 1 : 0}] \
-        seesjids [SeesKey $m] self [Getd $m self]
+        seesjids [SeesKey $m] self [Getd $m self] {*}[AvatarKey $m]
+}
+
+# A member dict's `avatar_hash`, as the entry's keys: {} when the backend
+# says nothing (no XEP-0153 child then), else the hash ("" for no photo).
+proc ::tacky::xmpp::mucservice::AvatarKey {m} {
+    if {![dict exists $m avatar_hash]} { return {} }
+    list avatar_hash [dict get $m avatar_hash]
 }
 
 # A member dict's `sees_jids`: 1 or 0 as the backend says, "" when it says
@@ -112,6 +119,7 @@ proc ::tacky::xmpp::mucservice::OccPresence {H k mid to args} {
     variable NS_OCC
     variable NS_HATS
     variable NS_MAV
+    variable NS_VCARD_UPDATE
     set o [dict merge {-type "" -codes {} -newnick "" -actor "" -reason "" -entry "" -id ""
         -destroy "" -mav "" -status ""} $args]
     set e [dict get $o -entry]
@@ -166,6 +174,12 @@ proc ::tacky::xmpp::mucservice::OccPresence {H k mid to args} {
                     j hat {*}$hattrs
                 }
             }
+        }
+        # XEP-0153: the member dict's `avatar_hash`, an empty <photo/> for
+        # "" (no photo), nothing when the backend did not say.
+        if {$type eq "" && [dict exists $e avatar_hash]} {
+            set sha [dict get $e avatar_hash]
+            j x -ns $NS_VCARD_UPDATE { if {$sha ne ""} { j photo -body $sha } else { j photo } }
         }
         # The member dict's `self`: elements for the member's own sessions
         # alone (a MUX channel's <permissions/>, its standing there).
@@ -684,7 +698,7 @@ proc ::tacky::xmpp::mucservice::Notified {H room viewer event pos opts} {
             if {[Getd $info nick] ne "" && [Getd $info nick] ne [dict get $e nick]} {
                 Renamed $H $k $mid [dict get $info nick]
             }
-            foreach f {jid affiliation role hats protected self} {
+            foreach f {jid affiliation role hats protected self avatar_hash} {
                 if {[dict exists $info $f]} { RSet $k [list occ $mid $f] [dict get $info $f] }
             }
             if {[dict exists $info sees_jids]} { RSet $k [list occ $mid seesjids] [SeesKey $info] }

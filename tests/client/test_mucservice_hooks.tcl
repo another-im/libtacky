@@ -128,6 +128,30 @@ test mucservice-hooks-self-elements-go-to-the-members-own-sessions-alone {a memb
     set out
 } -result {romeo@example.test/a v1 juliet@example.test/b {} romeo@example.test/a v2 juliet@example.test/b {}}
 
+test mucservice-hooks-an-occupants-avatar-hash-is-in-its-presence {a member dict's avatar_hash is XEP-0153's <photo/> in the occupant's presence to a joiner (empty for "", no vcard-temp:x:update without the key); occupant_changed with a new hash sends the presence again to every session with it, and the unavailable has none} {*}$common -body {
+    up
+    set sha 0123456789abcdef0123456789abcdef01234567
+    tacky::xmpp::mucservice::mem remote $::M $R1 tg:1 [list nick Alice avatar_hash $sha]
+    tacky::xmpp::mucservice::mem remote $::M $R1 tg:2 {nick Bob avatar_hash ""}
+    tacky::xmpp::mucservice::mem remote $::M $R1 tg:3 {nick Carol}
+    set photo {apply {{p} {
+        set x [xsearch $p x -ns vcard-temp:x:update]
+        if {![llength $x]} { return none }
+        list [llength [xsearch [lindex $x 0] photo]] [xsearch [lindex $x 0] photo -get body]
+    }}}
+    set out {}
+    foreach p [enter $ROMEO Romeo] {
+        if {[dict get $p tag] eq "presence"} { lappend out [jid resource [attr $p from]] [{*}$photo $p] }
+    }
+    enter $JULIET Juliet
+    peer forget
+    tacky::xmpp::mucservice notify $::H occupant_changed $R1 tg:3 {nick Carol avatar_hash fedcba9876543210fedcba9876543210fedcba98}
+    foreach p [gather] { lappend out [attr $p to] [{*}$photo $p] }
+    tacky::xmpp::mucservice notify $::H occupant_changed $R1 tg:1 ""
+    foreach p [gather] { lappend out [attr $p type] [{*}$photo $p] }
+    set out
+} -result {Alice {1 0123456789abcdef0123456789abcdef01234567} Bob {1 {}} Carol none Romeo none romeo@example.test/a {1 fedcba9876543210fedcba9876543210fedcba98} juliet@example.test/b {1 fedcba9876543210fedcba9876543210fedcba98} unavailable none unavailable none}
+
 # -- round 3 -------------------------------------------------------------------------------
 
 proc bodies {nodes} {

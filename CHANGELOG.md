@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+Host-visible
+- tacky::xmpp::mucservice: a member dict's `avatar_hash` puts the
+  occupant's XEP-0153 photo hash (`vcard-temp:x:update`) into its
+  presence, an empty `<photo/>` for `""`; `occupant_changed` with a new
+  one sends the presence again. Without the key nothing changes. A
+  gateway's occupants had no avatar in clients that ask an occupant's
+  vCard only once its presence names a hash (tackygram#15).
+
 ## 1.3.1 — 2026-12-03
 
 A patch of the 1.3 line. Calls no longer wait for keys for ever when
