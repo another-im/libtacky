@@ -401,7 +401,7 @@ impl State {
     /// `TripleRatchet::decrypt`); the state changes only on success.
     /// Whether the message was the first of its chain at or past
     /// [`HEARTBEAT_AFTER`] comes along.
-    fn decrypt(&mut self, message: &SignalMessage) -> Result<(Zeroizing<Vec<u8>>, bool), Error> {
+    fn decrypt(&mut self, message: &SignalMessage) -> Result<Opened, Error> {
         let mut next = self.clone();
         let index = next.ensure_receiver(&message.ratchet_key)?;
         let before = next.receivers[index].chain.index;
@@ -411,6 +411,7 @@ impl State {
             _ => Error::Crypto,
         })?;
         let keys = MessageKeys::derive(&seed, received.key.as_deref());
+        let pq_keyed = received.key.is_some();
         let expected = wire::mac(&keys.mac, &next.remote_identity, &next.local_identity, message.signed);
         if message.addresses || !tacky_crypto::ct_eq(&expected, &message.mac) {
             return Err(Error::Crypto);
@@ -423,14 +424,14 @@ impl State {
         }
         *self = next;
         let heartbeat = message.counter >= HEARTBEAT_AFTER && before <= HEARTBEAT_AFTER;
-        Ok((plaintext, heartbeat))
+        Ok(Opened { plaintext, heartbeat, pq_keyed })
     }
 
     /// Wrap `plaintext` (`message_encrypt`, `OutgoingTripleRatchet`): a
     /// `SignalMessage`, inside a `PreKeySignalMessage` while the key
     /// exchange is pending. [`Error::Stale`] once that exchange is
     /// [`MAX_UNACKNOWLEDGED_AGE`] old at `now`.
-    fn encrypt(&mut self, plaintext: &[u8], now: u64) -> Result<(Vec<u8>, bool), Error> {
+    fn encrypt(&mut self, plaintext: &[u8], now: u64) -> Result<(Vec<u8>, bool, bool), Error> {
         if let Some(pending) = &self.pending
             && pending.timestamp.saturating_add(MAX_UNACKNOWLEDGED_AGE) < now
         {
@@ -448,7 +449,7 @@ impl State {
         let sender = self.sender.as_mut().expect("checked above");
         sender.chain = sender.chain.next();
         self.pqr = sent.state;
-        Ok((bytes, self.pending.is_some()))
+        Ok((bytes, self.pending.is_some(), sent.key.is_some()))
     }
 
     /// What [`State::decrypt`] of a message with this header would derive.
@@ -471,6 +472,14 @@ impl State {
     }
 }
 
+/// What a message gave: the wrapped key, whether it called for a
+/// heartbeat, whether SPQR keyed it.
+struct Opened {
+    plaintext: Zeroizing<Vec<u8>>,
+    heartbeat: bool,
+    pq_keyed: bool,
+}
+
 /// The lookahead of a message on a chain not yet known: a step, its keys
 /// up to `counter` derived.
 fn step_lookahead(counter: u32, fresh: bool) -> Result<Lookahead, Error> {
@@ -488,6 +497,9 @@ pub struct PqSession {
     previous: Vec<State>,
     /// Whether a heartbeat is due (not in the record).
     heartbeat_due: bool,
+    /// How many messages since the session was made or read had a key from
+    /// SPQR mixed in (not in the record): what shows the braid at work.
+    pq_keyed: u64,
 }
 
 /// The states stay out of every debug print.
@@ -515,7 +527,7 @@ impl PqSession {
     /// exchange's age counts from it.
     pub fn initiate(store: &Store, bundle: &PqBundle, choice: Choice, registration: u32, now: u64) -> Result<Self, Error> {
         let Initiated { state } = State::initiate(store, bundle, choice, registration, now)?;
-        Ok(PqSession { current: state, previous: Vec::new(), heartbeat_due: false })
+        Ok(PqSession { current: state, previous: Vec::new(), heartbeat_due: false, pq_keyed: 0 })
     }
 
     /// Start over from the peer's bundle, the current state archived:
@@ -537,10 +549,10 @@ impl PqSession {
         let inner = wire::parse_signal_message(message.message)?;
         let mut next = store.clone();
         let (mut state, prekey, kem_prekey) = State::accept(&mut next, &message)?;
-        let (key_material, heartbeat) = state.decrypt(&inner)?;
+        let opened = state.decrypt(&inner)?;
         *store = next;
-        let session = PqSession { current: state, previous: Vec::new(), heartbeat_due: heartbeat };
-        Ok((session, Unwrapped { key_material, used_prekey: prekey }, Used { prekey, kem_prekey }))
+        let session = PqSession { current: state, previous: Vec::new(), heartbeat_due: opened.heartbeat, pq_keyed: opened.pq_keyed.into() };
+        Ok((session, Unwrapped { key_material: opened.plaintext, used_prekey: prekey }, Used { prekey, kem_prekey }))
     }
 
     /// The current state replaced by `state`, archived (its pending key
@@ -556,10 +568,11 @@ impl PqSession {
     /// `<key>` and whether they are a key exchange (`kex='true'`).
     pub fn encrypt_key(&mut self, key_material: &[u8], now: u64) -> Result<(Vec<u8>, bool), Error> {
         let mut state = self.current.clone();
-        let wrapped = state.encrypt(key_material, now)?;
+        let (bytes, prekey, pq_keyed) = state.encrypt(key_material, now)?;
         self.current = state;
         self.heartbeat_due = false;
-        Ok(wrapped)
+        self.pq_keyed += u64::from(pq_keyed);
+        Ok((bytes, prekey))
     }
 
     /// Unwrap a `<key>`: a key exchange when `prekey`. A key exchange whose
@@ -586,21 +599,34 @@ impl PqSession {
             if session.current.remote_identity != message.identity {
                 return Err(Error::Identity);
             }
-            let (key_material, heartbeat) = session.current.decrypt(&inner)?;
-            session.heartbeat_due = heartbeat;
+            let opened = session.current.decrypt(&inner)?;
+            session.opened(&opened);
             *self = session;
-            return Ok((Unwrapped { key_material, used_prekey: None }, Used::default()));
+            return Ok((Unwrapped { key_material: opened.plaintext, used_prekey: None }, Used::default()));
         }
         let mut next = store.clone();
         let (mut state, prekey, kem_prekey) = State::accept(&mut next, &message)?;
-        let (key_material, heartbeat) = state.decrypt(&inner)?;
+        let opened = state.decrypt(&inner)?;
         if state.remote_identity != self.current.remote_identity {
             return Err(Error::Identity);
         }
         self.promote(state);
-        self.heartbeat_due = heartbeat;
+        self.opened(&opened);
         *store = next;
-        Ok((Unwrapped { key_material, used_prekey: prekey }, Used { prekey, kem_prekey }))
+        Ok((Unwrapped { key_material: opened.plaintext, used_prekey: prekey }, Used { prekey, kem_prekey }))
+    }
+
+    /// What an opened message tells the session.
+    fn opened(&mut self, opened: &Opened) {
+        self.heartbeat_due = opened.heartbeat;
+        self.pq_keyed += u64::from(opened.pq_keyed);
+    }
+
+    /// How many messages, sent or received since the session was made or
+    /// read, had a key from SPQR in their message keys (its epochs at work;
+    /// none in the first exchanges, until the braid has agreed on one).
+    pub fn pq_keyed_messages(&self) -> u64 {
+        self.pq_keyed
     }
 
     /// libsignal's `promote_matching_session`: the state whose base key is
@@ -621,9 +647,9 @@ impl PqSession {
     /// current.
     fn decrypt_signal(&mut self, message: &SignalMessage) -> Result<Zeroizing<Vec<u8>>, Error> {
         let refused = match self.current.decrypt(message) {
-            Ok((key_material, heartbeat)) => {
-                self.heartbeat_due = heartbeat;
-                return Ok(key_material);
+            Ok(opened) => {
+                self.opened(&opened);
+                return Ok(opened.plaintext);
             }
             Err(Error::State) => return Err(Error::State),
             Err(error) => error,
@@ -631,11 +657,11 @@ impl PqSession {
         for index in 0..self.previous.len() {
             let mut state = self.previous[index].clone();
             match state.decrypt(message) {
-                Ok((key_material, heartbeat)) => {
+                Ok(opened) => {
                     self.previous.remove(index);
                     self.promote(state);
-                    self.heartbeat_due = heartbeat;
-                    return Ok(key_material);
+                    self.opened(&opened);
+                    return Ok(opened.plaintext);
                 }
                 Err(Error::State) => return Err(Error::State),
                 Err(_) => {}
@@ -745,7 +771,7 @@ impl PqSession {
         if previous.len() > ARCHIVED_STATES_MAX {
             return Err(Error::Encoding);
         }
-        Ok(PqSession { current, previous, heartbeat_due: false })
+        Ok(PqSession { current, previous, heartbeat_due: false, pq_keyed: 0 })
     }
 }
 
@@ -1018,8 +1044,10 @@ mod tests {
             if round == 20 {
                 for peer in [&mut alice, &mut bob] {
                     let session = peer.session.as_ref().unwrap();
+                    assert!(session.pq_keyed_messages() > 0, "SPQR's epochs key messages by now");
                     let back = PqSession::from_bytes(&session.to_bytes()).unwrap();
-                    assert_eq!(&back, session);
+                    assert_eq!(*back.to_bytes(), *session.to_bytes());
+                    assert_eq!(back.pq_keyed_messages(), 0, "not in the record");
                     assert_eq!(session.encoded_len(), session.to_bytes().len());
                     peer.session = Some(back);
                 }
