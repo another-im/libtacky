@@ -35,6 +35,7 @@ into the `sqlite3` package alongside SQLCipher's own amalgamation.
 | `src/hash.rs` | `Hash`, one-shot and streaming `Digest` and `Hmac`, `hkdf_sha256`, `pbkdf2` |
 | `src/aes.rs` | `Mode` (CBC with PKCS#7, CBC without padding, CTR), `encrypt`, `decrypt`, `gcm_seal`, `gcm_open` |
 | `src/curve.rs` | `x25519_public`, `x25519`, `ed25519_to_x25519` |
+| `src/pq.rs` | feature `pq` (off by default, on through tacky-omemo's `pq`): `kmac256` and `cshake256` (SP 800-185, its samples as tests), `ml_kem_1024` (FIPS 203) and `ml_dsa_87` (FIPS 204, with a context) over libcrux, their keys kept as seeds; the tests hold both against RustCrypto's `ml-kem` and `ml-dsa` |
 | `src/ffi.rs`, `include/tacky_crypto.h` | the same face for C: `tacky_crypto_*`, status codes, every result into a caller's buffer |
 | `tests/ffi.rs` | the C ABI called as C would, every code provoked, the header compiled with `-Werror` |
 | `tests/consumers.rs` | the three consumers' constructions rebuilt from the primitives |

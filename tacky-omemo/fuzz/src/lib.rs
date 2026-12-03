@@ -194,6 +194,46 @@ pub extern "C" fn tacky_fuzz_omemo_decrypt(data: *const u8, len: usize) -> i32 {
     0
 }
 
+/// PQ-OMEMO2's messages (libsignal's version 4): what parses encodes again
+/// to the same bytes' meaning, the pre-key message's inner message parses
+/// as a peer's, and a key exchange with no session behind it either opens
+/// on a fresh store or changes nothing. The first byte picks which (mod 3).
+#[unsafe(no_mangle)]
+pub extern "C" fn tacky_fuzz_omemo_pq(data: *const u8, len: usize) -> i32 {
+    use tacky_omemo::pq::session::PqSession;
+    use tacky_omemo::pq::wire as pq;
+    let Some((&selector, bytes)) = input(data, len).split_first() else { return 0 };
+    match selector % 3 {
+        0 => {
+            let Ok(message) = pq::parse_signal_message(bytes) else { return 0 };
+            let encoded = pq::encode_signal_message(&[7; 32], &[1; 32], &[2; 32], &message.ratchet_key, message.counter, message.previous_counter, message.ciphertext, message.pq_ratchet);
+            let again = pq::parse_signal_message(&encoded).expect("an encoded message parses");
+            assert_eq!((again.ratchet_key, again.counter, again.previous_counter, again.ciphertext, again.pq_ratchet), (message.ratchet_key, message.counter, message.previous_counter, message.ciphertext, message.pq_ratchet));
+            assert_eq!(again.mac, pq::mac(&[7; 32], &[1; 32], &[2; 32], again.signed));
+        }
+        1 => {
+            let Ok(message) = pq::parse_prekey_message(bytes) else { return 0 };
+            let encoded = pq::encode_prekey_message(message.registration_id, message.prekey_id, message.signed_prekey_id, message.kem_prekey_id, message.kem_ciphertext, &message.base_key, &message.identity, message.message);
+            assert_eq!(pq::parse_prekey_message(&encoded), Ok(message.clone()), "pre-key message round trip");
+            let _ = pq::parse_signal_message(message.message);
+            let _ = PqSession::lookahead_fresh(bytes);
+        }
+        _ => {
+            static STORE: OnceLock<Store> = OnceLock::new();
+            let store = STORE.get_or_init(|| Store::generate().expect("a store"));
+            let mut copy = store.clone();
+            match PqSession::accept(&mut copy, bytes) {
+                Ok((session, _, _)) => {
+                    let written = session.to_bytes();
+                    assert_eq!(*PqSession::from_bytes(&written).expect("an accepted session reads").to_bytes(), *written);
+                }
+                Err(_) => assert!(copy == *store, "a refused key exchange changed the store"),
+            }
+        }
+    }
+    0
+}
+
 #[cfg(test)]
 mod tests {
     #[test]

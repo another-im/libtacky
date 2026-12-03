@@ -6,7 +6,7 @@
  * {ATCL tackyomemo ...}.
  *
  * PROFILE is `legacy` (OMEMO 0.3, the default wherever ?-profile? is
- * optional) or `v2` (OMEMO 2).
+ * optional), `v2` (OMEMO 2) or `pq` (PQ-OMEMO2, below).
  *
  *   tacky::omemo::ratchet store new | from_bytes BYTES               -> STORE
  *   tacky::omemo::ratchet store to_bytes | refill_prekeys |
@@ -46,6 +46,33 @@
  *   tacky::omemo::ratchet payload seal PLAINTEXT -profile v2 -> {ciphertext BYTES key_material BYTES}
  *   tacky::omemo::ratchet payload open MATERIAL IV CIPHERTEXT ?-profile PROFILE? -> PLAINTEXT
  *
+ * PQ-OMEMO2, PROFILE `pq`, only when the crate has it (tacky_omemo_has_pq;
+ * README.md "PQ-OMEMO2" for BUNDLE and KEYS):
+ *
+ *   tacky::omemo::ratchet store pq_identity | refill_kem_prekeys  STORE
+ *   tacky::omemo::ratchet store rotate_kem_signed_prekey STORE ?-now SECONDS?
+ *   tacky::omemo::ratchet store prune_kem_prekeys STORE -before SECONDS -> N
+ *   tacky::omemo::ratchet store bundle STORE -profile pq            -> BUNDLE
+ *   tacky::omemo::ratchet pq fingerprint KEY PQKEY                  -> 128 hex digits
+ *   tacky::omemo::ratchet pq kem_binding -kem_signed_prekey {id N key BYTES}
+ *                        ?-kem_prekeys {{id N key BYTES} ...}?    -> 64 bytes
+ *   tacky::omemo::ratchet pq bundle_verify BUNDLE                   -> 1|0
+ *   tacky::omemo::ratchet pq kex_auth_sign STORE -sender JID -sid N -keys KEYS
+ *                        -> {pq_identity PQKEY pq_signature PQSIG identity_signature SIG}
+ *   tacky::omemo::ratchet pq kex_auth_verify -sender JID -sid N -identity KEY
+ *                        -pq_identity PQKEY -pq_signature PQSIG -identity_signature SIG
+ *                        -keys KEYS                                 -> 1|0
+ *   tacky::omemo::ratchet session initiate STORE -profile pq -bundle BUNDLE
+ *                        ?-prekey ID? ?-kem_prekey ID? -registration N -> SESSION
+ *   tacky::omemo::ratchet session restart SESSION STORE -bundle BUNDLE
+ *                        ?-prekey ID? ?-kem_prekey ID?  (a pq session)
+ *   tacky::omemo::ratchet session accept | decrypt_key ...  -> the dict, and
+ *                        used_kem_prekey N for a pq session
+ *   tacky::omemo::ratchet payload seal PLAINTEXT -profile pq -sender JID
+ *                        -recipient JID -sid N -> {ciphertext BYTES key_material MK commit BYTES}
+ *   tacky::omemo::ratchet payload open MK {} CIPHERTEXT -profile pq -commit BYTES
+ *                        -sender JID -recipient JID -sid N         -> PLAINTEXT
+ *
  * The contract, what each returns and when to persist what, is README.md
  * here and the header; everything OMEMO means beyond the ratchet is
  * tacky/xmpp/modules/omemo.tcl. This file converts: byte arrays to pointers
@@ -61,13 +88,15 @@
  *
  * Errors raise with -errorcode {TACKY tacky::omemo <code> <NAME>}, the ABI's
  * status and its TACKY_OMEMO_E_* name without the prefix (RANDOM,
- * ENCODING, CRYPTO, STATE, NULL, LENGTH, IDENTITY, GAP, PREKEY, INTERNAL;
+ * ENCODING, CRYPTO, STATE, NULL, LENGTH, IDENTITY, GAP, PREKEY, INTERNAL, STALE;
  * OTHER for a code this file does not know), and BAD_HANDLE for a handle this interpreter does not have.
  *
  * Built with -DUSE_TCL_STUBS against the Tcl 9 stub library (ext/common.h, rule 1).
  */
 #include <stdint.h>
 #include <stdio.h>
+#include <string.h>
+#include <time.h>
 
 #include "../common.h"
 #include "tacky_omemo.h"
@@ -89,6 +118,7 @@ code_name(int rc)
     case TACKY_OMEMO_E_GAP:      return "GAP";
     case TACKY_OMEMO_E_PREKEY:   return "PREKEY";
     case TACKY_OMEMO_E_INTERNAL: return "INTERNAL";
+    case TACKY_OMEMO_E_STALE:    return "STALE";
     default:                       return "OTHER";
     }
 }
@@ -108,6 +138,7 @@ code_text(int rc)
     case TACKY_OMEMO_E_GAP:      return "a message too far ahead of its chain";
     case TACKY_OMEMO_E_PREKEY:   return "a pre-key message naming a pre-key the store no longer has";
     case TACKY_OMEMO_E_INTERNAL: return "an internal failure of the ratchet";
+    case TACKY_OMEMO_E_STALE:    return "a key exchange unanswered for 30 days: start a new session";
     default:                       return "a status the binding does not know";
     }
 }
@@ -273,7 +304,11 @@ pair_dict(const char *k1, Tcl_Obj *v1, const char *k2, Tcl_Obj *v2)
 
 /* ---- profiles ------------------------------------------------------------ */
 
-static const char *const profile_names[] = {"legacy", "v2", NULL};
+/* The profiles' words, `pq` only when the crate was built with PQ-OMEMO2
+ * (tacky_omemo_has_pq): without it the word is Tcl's own error, as an
+ * unknown one is. */
+static const char *const profile_names[] = {"legacy", "v2", "pq", NULL};
+static const char *const profile_names_nopq[] = {"legacy", "v2", NULL};
 
 /* The profile a word names, as the ABI numbers it; Tcl's own error for
  * another word. */
@@ -281,9 +316,17 @@ static int
 get_profile(Tcl_Interp *interp, Tcl_Obj *obj, int *profile)
 {
     int i;
-    if (Tcl_GetIndexFromObj(interp, obj, profile_names, "profile", TCL_EXACT, &i) != TCL_OK) return TCL_ERROR;
-    *profile = i == 0 ? TACKY_OMEMO_PROFILE_LEGACY : TACKY_OMEMO_PROFILE_V2;
+    const char *const *names = tacky_omemo_has_pq() ? profile_names : profile_names_nopq;
+    if (Tcl_GetIndexFromObj(interp, obj, names, "profile", TCL_EXACT, &i) != TCL_OK) return TCL_ERROR;
+    *profile = i + 1;
     return TCL_OK;
+}
+
+/* The word of a profile number. */
+static const char *
+profile_word(int profile)
+{
+    return profile_names[profile >= 1 && profile <= 3 ? profile - 1 : 0];
 }
 
 /* A command of `fixed` words and an optional `-profile PROFILE` after them:
@@ -301,6 +344,14 @@ profile_tail(Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[], Tcl_Size 
     if (Tcl_GetIndexFromObj(interp, objv[fixed], options, "option", 0, &which) != TCL_OK) return TCL_ERROR;
     return get_profile(interp, objv[fixed + 1], profile);
 }
+
+/* PQ-OMEMO2's halves of commands below, defined further down. */
+static int StoreBundlePq(Tcl_Interp *interp, Tcl_Obj *const objv[], tacky_omemo_store_t *store);
+static int SessionInitiatePq(Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[], tacky_omemo_store_t *store);
+static int SessionRestartPq(Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[], tacky_omemo_session_t *session, tacky_omemo_store_t *store);
+static int PayloadSealPq(Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[]);
+static int PayloadOpenPq(Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[]);
+static int asks_pq(Tcl_Size objc, Tcl_Obj *const objv[], Tcl_Size first);
 
 /* ---- the store ----------------------------------------------------------- */
 
@@ -398,6 +449,7 @@ StoreBundleCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[
     (void) cd;
     if (profile_tail(interp, objc, objv, 2, "store ?-profile profile?", &profile) != TCL_OK) return TCL_ERROR;
     if ((store = store_arg(interp, objv[1])) == NULL) return TCL_ERROR;
+    if (profile == TACKY_OMEMO_PROFILE_PQ) return StoreBundlePq(interp, objv, store);
     rc = tacky_omemo_store_identity_profile(profile, store, identity);
     if (rc == 0) rc = tacky_omemo_store_bundle_profile(profile, store, &spk_id, spk, signature, NULL, 0, &n);
     if (rc == TACKY_OMEMO_E_LENGTH) {
@@ -675,6 +727,10 @@ SessionInitiateCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const o
     peer_bundle b;
     int rc, profile = TACKY_OMEMO_PROFILE_LEGACY;
     (void) cd;
+    if (objc >= 2 && asks_pq(objc, objv, 2) && tacky_omemo_has_pq()) {
+        if ((store = store_arg(interp, objv[1])) == NULL) return TCL_ERROR;
+        return SessionInitiatePq(interp, objc, objv, store);
+    }
     if (objc < 6) return atcl_wrong_args(interp, 1, objv, INITIATE_USAGE);
     if ((store = store_arg(interp, objv[1])) == NULL) return TCL_ERROR;
     if (bundle_args(interp, objc, objv, 2, INITIATE_USAGE, &b, &profile) != TCL_OK) return TCL_ERROR;
@@ -696,8 +752,14 @@ SessionRestartCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const ob
     tacky_omemo_session_t *session;
     tacky_omemo_store_t *store;
     peer_bundle b;
-    int rc;
+    int rc, profile = 0;
     (void) cd;
+    if (objc >= 3 && (session = session_arg(interp, objv[1])) != NULL
+        && tacky_omemo_session_profile(session, &profile) == 0 && profile == TACKY_OMEMO_PROFILE_PQ) {
+        if ((store = store_arg(interp, objv[2])) == NULL) return TCL_ERROR;
+        return SessionRestartPq(interp, objc, objv, session, store);
+    }
+    Tcl_ResetResult(interp);
     if (objc < 7) return atcl_wrong_args(interp, 1, objv, RESTART_USAGE);
     if ((session = session_arg(interp, objv[1])) == NULL) return TCL_ERROR;
     if ((store = store_arg(interp, objv[2])) == NULL) return TCL_ERROR;
@@ -720,15 +782,15 @@ SessionAcceptCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const obj
     Tcl_Obj *key = NULL, *result;
     uint8_t small[STEP_ROOM];
     size_t len = 0;
-    uint32_t used = 0;
+    uint32_t used = 0, used_kem = 0;
     int rc, profile;
     (void) cd;
     if (profile_tail(interp, objc, objv, 3, "store bytes ?-profile profile?", &profile) != TCL_OK) return TCL_ERROR;
     if ((store = store_arg(interp, objv[1])) == NULL) return TCL_ERROR;
     if ((message = atcl_bytes(interp, objv[2], &mlen)) == NULL) return TCL_ERROR;
-    rc = tacky_omemo_session_accept_profile(profile, store, message, (size_t) mlen, &session, small, sizeof small, &len, &used);
+    rc = tacky_omemo_session_accept_kem(profile, store, message, (size_t) mlen, &session, small, sizeof small, &len, &used, &used_kem);
     if (rc == TACKY_OMEMO_E_LENGTH) {
-        rc = tacky_omemo_session_accept_profile(profile, store, message, (size_t) mlen, &session, room(&key, len), len, &len, &used);
+        rc = tacky_omemo_session_accept_kem(profile, store, message, (size_t) mlen, &session, room(&key, len), len, &len, &used, &used_kem);
     }
     if (rc != 0) {
         wipe(small, sizeof small);
@@ -736,6 +798,7 @@ SessionAcceptCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const obj
     }
     result = pair_dict("session", atcl_handle_new(sessions(interp), session), "key_material", stepped(small, key, len));
     Tcl_DictObjPut(NULL, result, Tcl_NewStringObj("used_prekey", -1), Tcl_NewWideIntObj(used));
+    if (profile == TACKY_OMEMO_PROFILE_PQ) Tcl_DictObjPut(NULL, result, Tcl_NewStringObj("used_kem_prekey", -1), Tcl_NewWideIntObj(used_kem));
     Tcl_SetObjResult(interp, result);
     return TCL_OK;
 }
@@ -781,8 +844,9 @@ SessionDecryptCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const ob
     Tcl_Obj *key = NULL;
     uint8_t small[STEP_ROOM];
     size_t len = 0;
-    uint32_t used = 0;
-    int prekey, rc;
+    uint32_t used = 0, used_kem = 0;
+    int prekey, rc, profile = 0;
+    Tcl_Obj *result;
     (void) cd;
     if (objc != 5) return atcl_wrong_args(interp, 1, objv, "session store bytes prekey");
     if ((session = session_arg(interp, objv[1])) == NULL) return TCL_ERROR;
@@ -791,15 +855,19 @@ SessionDecryptCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const ob
      * byte array freed by the boolean conversion under `message`. */
     if (Tcl_GetBooleanFromObj(interp, objv[4], &prekey) != TCL_OK) return TCL_ERROR;
     if ((message = atcl_bytes(interp, objv[3], &mlen)) == NULL) return TCL_ERROR;
-    rc = tacky_omemo_session_decrypt_key(session, store, message, (size_t) mlen, prekey, small, sizeof small, &len, &used);
+    rc = tacky_omemo_session_decrypt_key_kem(session, store, message, (size_t) mlen, prekey, small, sizeof small, &len, &used, &used_kem);
     if (rc == TACKY_OMEMO_E_LENGTH) {
-        rc = tacky_omemo_session_decrypt_key(session, store, message, (size_t) mlen, prekey, room(&key, len), len, &len, &used);
+        rc = tacky_omemo_session_decrypt_key_kem(session, store, message, (size_t) mlen, prekey, room(&key, len), len, &len, &used, &used_kem);
     }
     if (rc != 0) {
         wipe(small, sizeof small);
         return fail_fetch(interp, objv, rc, key);
     }
-    Tcl_SetObjResult(interp, pair_dict("key_material", stepped(small, key, len), "used_prekey", Tcl_NewWideIntObj(used)));
+    result = pair_dict("key_material", stepped(small, key, len), "used_prekey", Tcl_NewWideIntObj(used));
+    if (tacky_omemo_session_profile(session, &profile) == 0 && profile == TACKY_OMEMO_PROFILE_PQ) {
+        Tcl_DictObjPut(NULL, result, Tcl_NewStringObj("used_kem_prekey", -1), Tcl_NewWideIntObj(used_kem));
+    }
+    Tcl_SetObjResult(interp, result);
     return TCL_OK;
 }
 
@@ -927,7 +995,7 @@ SessionProfileCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const ob
     if ((session = session_arg(interp, objv[1])) == NULL) return TCL_ERROR;
     rc = tacky_omemo_session_profile(session, &profile);
     if (rc != 0) return fail(interp, objv, rc);
-    Tcl_SetObjResult(interp, Tcl_NewStringObj(profile_names[profile == TACKY_OMEMO_PROFILE_V2], -1));
+    Tcl_SetObjResult(interp, Tcl_NewStringObj(profile_word(profile), -1));
     return TCL_OK;
 }
 
@@ -1014,6 +1082,7 @@ PayloadSealCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[
     size_t len = 0;
     int rc, profile;
     (void) cd;
+    if (asks_pq(objc, objv, 2) && tacky_omemo_has_pq()) return PayloadSealPq(interp, objc, objv);
     if (profile_tail(interp, objc, objv, 2, "plaintext ?-profile profile?", &profile) != TCL_OK) return TCL_ERROR;
     if ((plain = atcl_bytes(interp, objv[1], &plen)) == NULL) return TCL_ERROR;
     if (profile == TACKY_OMEMO_PROFILE_V2) return PayloadSealV2(interp, objv, plain, plen);
@@ -1041,6 +1110,7 @@ PayloadOpenCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[
     size_t len = 0;
     int rc, profile;
     (void) cd;
+    if (asks_pq(objc, objv, 4) && tacky_omemo_has_pq()) return PayloadOpenPq(interp, objc, objv);
     if (profile_tail(interp, objc, objv, 4, "material iv ciphertext ?-profile profile?", &profile) != TCL_OK) return TCL_ERROR;
     if ((material = atcl_bytes(interp, objv[1], &mlen)) == NULL
         || (iv = atcl_bytes(interp, objv[2], &ivlen)) == NULL
@@ -1056,6 +1126,608 @@ PayloadOpenCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[
         if (rc == TACKY_OMEMO_E_LENGTH) {
             rc = tacky_omemo_payload_open(material, (size_t) mlen, iv, (size_t) ivlen, ciphertext, (size_t) clen, room(&out, len), len, &len);
         }
+    }
+    if (rc != 0) return fail_fetch(interp, objv, rc, out);
+    Tcl_SetObjResult(interp, fetched(out, len));
+    return TCL_OK;
+}
+
+/* ---- PQ-OMEMO2 (profile pq) --------------------------------------------- */
+
+/* A list's elements; Tcl's own error when it is no list. */
+static int
+list_of(Tcl_Interp *interp, Tcl_Obj *obj, Tcl_Size *n, Tcl_Obj ***elems)
+{
+    return Tcl_ListObjGetElements(interp, obj, n, elems);
+}
+
+/* A field of exactly `size` bytes of a dict into `out`. */
+static int
+dict_bytes(Tcl_Interp *interp, Tcl_Obj *dict, const char *what, const char *key, uint8_t *out, Tcl_Size size)
+{
+    Tcl_Obj *v;
+    const unsigned char *p;
+    char name[96];
+    snprintf(name, sizeof name, "%s's %s", what, key);
+    if ((v = field(interp, dict, what, key)) == NULL || (p = fixed_bytes(interp, v, size, name)) == NULL) return TCL_ERROR;
+    memcpy(out, p, (size_t) size);
+    return TCL_OK;
+}
+
+static int
+dict_id(Tcl_Interp *interp, Tcl_Obj *dict, const char *what, uint32_t *id)
+{
+    Tcl_Obj *v;
+    if ((v = field(interp, dict, what, "id")) == NULL) return TCL_ERROR;
+    return get_id(interp, v, id);
+}
+
+static int
+kem_prekey_arg(Tcl_Interp *interp, Tcl_Obj *dict, const char *what, tacky_omemo_kem_prekey_t *out)
+{
+    if (dict_id(interp, dict, what, &out->id) != TCL_OK) return TCL_ERROR;
+    if (dict_bytes(interp, dict, what, "key", out->key, TACKY_OMEMO_KEM_KEY_LEN) != TCL_OK) return TCL_ERROR;
+    return dict_bytes(interp, dict, what, "signature", out->signature, 64);
+}
+
+/* A BUNDLE dict (README): its fixed part into *b, its pre-key lists into
+ * arrays the caller frees with Tcl_Free. `prekeys` NULL: that list is not
+ * read (bundle_verify). */
+typedef struct {
+    tacky_omemo_pq_bundle_t *fixed;
+    tacky_omemo_prekey_t *prekeys;
+    size_t n;
+    tacky_omemo_kem_prekey_t *kem;
+    size_t kn;
+} pq_bundle;
+
+static void
+pq_bundle_free(pq_bundle *b)
+{
+    Tcl_Free((char *) b->fixed);
+    Tcl_Free((char *) b->prekeys);
+    Tcl_Free((char *) b->kem);
+    b->fixed = NULL;
+    b->prekeys = NULL;
+    b->kem = NULL;
+}
+
+static int
+pq_bundle_arg(Tcl_Interp *interp, Tcl_Obj *dict, pq_bundle *b, int with_prekeys)
+{
+    Tcl_Obj *v, **elems;
+    Tcl_Size n, i;
+    tacky_omemo_pq_bundle_t *f;
+    b->fixed = f = (tacky_omemo_pq_bundle_t *) Tcl_Alloc(sizeof *f);
+    b->prekeys = NULL;
+    b->kem = NULL;
+    b->n = b->kn = 0;
+    memset(f, 0, sizeof *f);
+    if (dict_bytes(interp, dict, "the bundle", "identity", f->identity, 32) != TCL_OK) goto bad;
+    if ((v = field(interp, dict, "the bundle", "signed_prekey")) == NULL
+        || dict_id(interp, v, "signed_prekey", &f->signed_prekey_id) != TCL_OK
+        || dict_bytes(interp, v, "signed_prekey", "key", f->signed_prekey, 32) != TCL_OK
+        || dict_bytes(interp, v, "signed_prekey", "signature", f->signature, 64) != TCL_OK) goto bad;
+    if ((v = field(interp, dict, "the bundle", "kem_signed_prekey")) == NULL
+        || kem_prekey_arg(interp, v, "kem_signed_prekey", &f->kem_signed_prekey) != TCL_OK) goto bad;
+    if (dict_bytes(interp, dict, "the bundle", "pq_identity", f->pq_identity, TACKY_OMEMO_PQ_IDENTITY_LEN) != TCL_OK
+        || dict_bytes(interp, dict, "the bundle", "pq_signature", f->pq_signature, TACKY_OMEMO_PQ_SIGNATURE_LEN) != TCL_OK
+        || dict_bytes(interp, dict, "the bundle", "identity_signature", f->identity_signature, 64) != TCL_OK) goto bad;
+    if ((v = field(interp, dict, "the bundle", "kem_prekeys")) == NULL || list_of(interp, v, &n, &elems) != TCL_OK) goto bad;
+    b->kem = (tacky_omemo_kem_prekey_t *) Tcl_Alloc((size_t) (n > 0 ? n : 1) * sizeof *b->kem);
+    for (i = 0; i < n; i++) {
+        if (kem_prekey_arg(interp, elems[i], "a kem_prekeys entry", &b->kem[i]) != TCL_OK) goto bad;
+    }
+    b->kn = (size_t) n;
+    if (with_prekeys) {
+        Tcl_Obj *k = Tcl_NewStringObj("prekeys", -1);
+        int ok;
+        Tcl_IncrRefCount(k);
+        v = NULL;
+        ok = Tcl_DictObjGet(interp, dict, k, &v);
+        Tcl_DecrRefCount(k);
+        if (ok != TCL_OK) goto bad;
+        n = 0;
+        if (v != NULL && list_of(interp, v, &n, &elems) != TCL_OK) goto bad;
+        b->prekeys = (tacky_omemo_prekey_t *) Tcl_Alloc((size_t) (n > 0 ? n : 1) * sizeof *b->prekeys);
+        for (i = 0; i < n; i++) {
+            if (dict_id(interp, elems[i], "a prekeys entry", &b->prekeys[i].id) != TCL_OK
+                || dict_bytes(interp, elems[i], "a prekeys entry", "key", b->prekeys[i].key, 32) != TCL_OK) goto bad;
+        }
+        b->n = (size_t) n;
+    }
+    return TCL_OK;
+bad:
+    pq_bundle_free(b);
+    return TCL_ERROR;
+}
+
+static Tcl_Obj *
+kem_prekey_dict(const tacky_omemo_kem_prekey_t *k)
+{
+    Tcl_Obj *d = pair_dict("id", Tcl_NewWideIntObj(k->id), "key", atcl_new_bytes(k->key, TACKY_OMEMO_KEM_KEY_LEN));
+    Tcl_DictObjPut(NULL, d, Tcl_NewStringObj("signature", -1), atcl_new_bytes(k->signature, 64));
+    return d;
+}
+
+/* tacky::omemo::ratchet store bundle STORE -profile pq -> BUNDLE */
+static int
+StoreBundlePq(Tcl_Interp *interp, Tcl_Obj *const objv[], tacky_omemo_store_t *store)
+{
+    tacky_omemo_pq_bundle_t *f = (tacky_omemo_pq_bundle_t *) Tcl_Alloc(sizeof *f);
+    tacky_omemo_prekey_t *prekeys = (tacky_omemo_prekey_t *) Tcl_Alloc(128 * sizeof *prekeys);
+    tacky_omemo_kem_prekey_t *kem = (tacky_omemo_kem_prekey_t *) Tcl_Alloc(64 * sizeof *kem);
+    size_t n = 0, kn = 0, i;
+    Tcl_Obj *list, *kems, *spk, *bundle;
+    int rc = tacky_omemo_store_pq_bundle(store, f, prekeys, 128, &n, kem, 64, &kn);
+    if (rc != 0) {
+        Tcl_Free((char *) f);
+        Tcl_Free((char *) prekeys);
+        Tcl_Free((char *) kem);
+        return fail(interp, objv, rc);
+    }
+    list = Tcl_NewListObj(0, NULL);
+    for (i = 0; i < n; i++) {
+        Tcl_ListObjAppendElement(NULL, list, pair_dict("id", Tcl_NewWideIntObj(prekeys[i].id), "key", atcl_new_bytes(prekeys[i].key, 32)));
+    }
+    kems = Tcl_NewListObj(0, NULL);
+    for (i = 0; i < kn; i++) Tcl_ListObjAppendElement(NULL, kems, kem_prekey_dict(&kem[i]));
+    spk = pair_dict("id", Tcl_NewWideIntObj(f->signed_prekey_id), "key", atcl_new_bytes(f->signed_prekey, 32));
+    Tcl_DictObjPut(NULL, spk, Tcl_NewStringObj("signature", -1), atcl_new_bytes(f->signature, 64));
+    bundle = pair_dict("identity", atcl_new_bytes(f->identity, 32), "signed_prekey", spk);
+    Tcl_DictObjPut(NULL, bundle, Tcl_NewStringObj("prekeys", -1), list);
+    Tcl_DictObjPut(NULL, bundle, Tcl_NewStringObj("kem_signed_prekey", -1), kem_prekey_dict(&f->kem_signed_prekey));
+    Tcl_DictObjPut(NULL, bundle, Tcl_NewStringObj("kem_prekeys", -1), kems);
+    Tcl_DictObjPut(NULL, bundle, Tcl_NewStringObj("pq_identity", -1), atcl_new_bytes(f->pq_identity, TACKY_OMEMO_PQ_IDENTITY_LEN));
+    Tcl_DictObjPut(NULL, bundle, Tcl_NewStringObj("pq_signature", -1), atcl_new_bytes(f->pq_signature, TACKY_OMEMO_PQ_SIGNATURE_LEN));
+    Tcl_DictObjPut(NULL, bundle, Tcl_NewStringObj("identity_signature", -1), atcl_new_bytes(f->identity_signature, 64));
+    Tcl_Free((char *) f);
+    Tcl_Free((char *) prekeys);
+    Tcl_Free((char *) kem);
+    Tcl_SetObjResult(interp, bundle);
+    return TCL_OK;
+}
+
+/* tacky::omemo::ratchet store pq_identity STORE -> PQKEY */
+static int
+StorePqIdentityCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[])
+{
+    tacky_omemo_store_t *store;
+    uint8_t *key;
+    int rc;
+    (void) cd;
+    if (objc != 2) return atcl_wrong_args(interp, 1, objv, "store");
+    if ((store = store_arg(interp, objv[1])) == NULL) return TCL_ERROR;
+    key = (uint8_t *) Tcl_Alloc(TACKY_OMEMO_PQ_IDENTITY_LEN);
+    rc = tacky_omemo_store_pq_identity(store, key);
+    if (rc == 0) Tcl_SetObjResult(interp, atcl_new_bytes(key, TACKY_OMEMO_PQ_IDENTITY_LEN));
+    Tcl_Free((char *) key);
+    return rc != 0 ? fail(interp, objv, rc) : TCL_OK;
+}
+
+/* tacky::omemo::ratchet store refill_kem_prekeys STORE -> how many were made */
+static int
+StoreRefillKemCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[])
+{
+    tacky_omemo_store_t *store;
+    size_t made = 0;
+    int rc;
+    (void) cd;
+    if (objc != 2) return atcl_wrong_args(interp, 1, objv, "store");
+    if ((store = store_arg(interp, objv[1])) == NULL) return TCL_ERROR;
+    rc = tacky_omemo_store_refill_kem_prekeys(store, &made);
+    if (rc != 0) return fail(interp, objv, rc);
+    Tcl_SetObjResult(interp, Tcl_NewWideIntObj((Tcl_WideInt) made));
+    return TCL_OK;
+}
+
+/* A number of seconds, 0 or more. */
+static int
+get_seconds(Tcl_Interp *interp, Tcl_Obj *obj, uint64_t *out)
+{
+    Tcl_WideInt w;
+    if (Tcl_GetWideIntFromObj(interp, obj, &w) != TCL_OK) return TCL_ERROR;
+    if (w < 0) return bad_value(interp, "a time must be 0 seconds or later");
+    *out = (uint64_t) w;
+    return TCL_OK;
+}
+
+/* The host's clock in seconds, for an option left out. */
+static uint64_t
+clock_seconds(void)
+{
+    return (uint64_t) time(NULL);
+}
+
+/* tacky::omemo::ratchet store rotate_kem_signed_prekey STORE ?-now SECONDS? */
+static int
+StoreRotateKemCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[])
+{
+    static const char *const options[] = {"-now", NULL};
+    tacky_omemo_store_t *store;
+    uint64_t now = clock_seconds();
+    int which, rc;
+    (void) cd;
+    if (objc != 2 && objc != 4) return atcl_wrong_args(interp, 1, objv, "store ?-now seconds?");
+    if ((store = store_arg(interp, objv[1])) == NULL) return TCL_ERROR;
+    if (objc == 4 && (Tcl_GetIndexFromObj(interp, objv[2], options, "option", 0, &which) != TCL_OK
+                      || get_seconds(interp, objv[3], &now) != TCL_OK)) return TCL_ERROR;
+    rc = tacky_omemo_store_rotate_kem_signed_prekey(store, now);
+    if (rc != 0) return fail(interp, objv, rc);
+    Tcl_ResetResult(interp);
+    return TCL_OK;
+}
+
+/* tacky::omemo::ratchet store prune_kem_prekeys STORE -before SECONDS -> N */
+static int
+StorePruneKemCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[])
+{
+    static const char *const options[] = {"-before", NULL};
+    tacky_omemo_store_t *store;
+    uint64_t before = 0;
+    size_t pruned = 0;
+    int which, rc;
+    (void) cd;
+    if (objc != 4) return atcl_wrong_args(interp, 1, objv, "store -before seconds");
+    if ((store = store_arg(interp, objv[1])) == NULL) return TCL_ERROR;
+    if (Tcl_GetIndexFromObj(interp, objv[2], options, "option", 0, &which) != TCL_OK
+        || get_seconds(interp, objv[3], &before) != TCL_OK) return TCL_ERROR;
+    rc = tacky_omemo_store_prune_kem_prekeys(store, before, &pruned);
+    if (rc != 0) return fail(interp, objv, rc);
+    Tcl_SetObjResult(interp, Tcl_NewWideIntObj((Tcl_WideInt) pruned));
+    return TCL_OK;
+}
+
+/* tacky::omemo::ratchet pq fingerprint KEY PQKEY -> 128 hex digits */
+static int
+PqFingerprintCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[])
+{
+    const unsigned char *key, *pq;
+    char hex[128];
+    int rc;
+    (void) cd;
+    if (objc != 3) return atcl_wrong_args(interp, 1, objv, "key pq_identity");
+    if ((key = fixed_bytes(interp, objv[1], 32, "an identity key")) == NULL
+        || (pq = fixed_bytes(interp, objv[2], TACKY_OMEMO_PQ_IDENTITY_LEN, "an ML-DSA-87 key")) == NULL) return TCL_ERROR;
+    rc = tacky_omemo_pq_fingerprint(key, pq, hex);
+    if (rc != 0) return fail(interp, objv, rc);
+    Tcl_SetObjResult(interp, atcl_new_text(hex, sizeof hex));
+    return TCL_OK;
+}
+
+/* A {id N key BYTES ...} for the KEM binding: any bytes. */
+static int
+kem_entry_arg(Tcl_Interp *interp, Tcl_Obj *dict, const char *what, tacky_omemo_kem_entry_t *e)
+{
+    Tcl_Obj *v;
+    Tcl_Size len;
+    if (dict_id(interp, dict, what, &e->id) != TCL_OK) return TCL_ERROR;
+    if ((v = field(interp, dict, what, "key")) == NULL || (e->key = atcl_bytes(interp, v, &len)) == NULL) return TCL_ERROR;
+    e->len = (size_t) len;
+    return TCL_OK;
+}
+
+/* tacky::omemo::ratchet pq kem_binding -kem_signed_prekey {id N key BYTES}
+ *     ?-kem_prekeys {{id N key BYTES} ...}? -> 64 bytes */
+static int
+PqKemBindingCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[])
+{
+    static const char *const options[] = {"-kem_signed_prekey", "-kem_prekeys", NULL};
+    const char *usage = "-kem_signed_prekey {id n key bytes} ?-kem_prekeys {{id n key bytes} ...}?";
+    Tcl_Obj *given[2] = {NULL, NULL}, **elems = NULL;
+    Tcl_Size n = 0, i;
+    tacky_omemo_kem_entry_t spk, *list;
+    uint8_t out[64];
+    int which, rc;
+    (void) cd;
+    if (objc != 3 && objc != 5) return atcl_wrong_args(interp, 1, objv, usage);
+    for (i = 1; i < objc; i += 2) {
+        if (Tcl_GetIndexFromObj(interp, objv[i], options, "option", 0, &which) != TCL_OK) return TCL_ERROR;
+        given[which] = objv[i + 1];
+    }
+    if (given[0] == NULL) return atcl_wrong_args(interp, 1, objv, usage);
+    if (kem_entry_arg(interp, given[0], "-kem_signed_prekey", &spk) != TCL_OK) return TCL_ERROR;
+    if (given[1] != NULL && list_of(interp, given[1], &n, &elems) != TCL_OK) return TCL_ERROR;
+    list = (tacky_omemo_kem_entry_t *) Tcl_Alloc((size_t) (n > 0 ? n : 1) * sizeof *list);
+    for (i = 0; i < n; i++) {
+        if (kem_entry_arg(interp, elems[i], "a -kem_prekeys entry", &list[i]) != TCL_OK) {
+            Tcl_Free((char *) list);
+            return TCL_ERROR;
+        }
+    }
+    rc = tacky_omemo_pq_kem_binding(spk.id, spk.key, spk.len, list, (size_t) n, out);
+    Tcl_Free((char *) list);
+    if (rc != 0) return fail(interp, objv, rc);
+    Tcl_SetObjResult(interp, atcl_new_bytes(out, sizeof out));
+    return TCL_OK;
+}
+
+/* tacky::omemo::ratchet pq bundle_verify BUNDLE -> 1|0 */
+static int
+PqBundleVerifyCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[])
+{
+    pq_bundle b;
+    int rc;
+    (void) cd;
+    if (objc != 2) return atcl_wrong_args(interp, 1, objv, "bundle");
+    if (pq_bundle_arg(interp, objv[1], &b, 0) != TCL_OK) return TCL_ERROR;
+    rc = tacky_omemo_pq_bundle_verify(b.fixed, b.kem, b.kn);
+    pq_bundle_free(&b);
+    if (rc != 0 && rc != TACKY_OMEMO_E_CRYPTO) return fail(interp, objv, rc);
+    Tcl_SetObjResult(interp, Tcl_NewBooleanObj(rc == 0));
+    return TCL_OK;
+}
+
+/* KEYS, a list of {JID RID BYTES}, as the ABI's entries (the caller frees
+ * the array with Tcl_Free; the strings and bytes are the list's). */
+static int
+kex_entries_arg(Tcl_Interp *interp, Tcl_Obj *list, tacky_omemo_kex_entry_t **out, size_t *n)
+{
+    Tcl_Obj **elems, **triple;
+    Tcl_Size count, i, k, len;
+    tacky_omemo_kex_entry_t *e;
+    if (list_of(interp, list, &count, &elems) != TCL_OK) return TCL_ERROR;
+    e = (tacky_omemo_kex_entry_t *) Tcl_Alloc((size_t) (count > 0 ? count : 1) * sizeof *e);
+    for (i = 0; i < count; i++) {
+        if (list_of(interp, elems[i], &k, &triple) != TCL_OK) goto bad;
+        if (k != 3) {
+            bad_value(interp, "a -keys entry is {jid rid bytes}");
+            goto bad;
+        }
+        e[i].jid = Tcl_GetStringFromObj(triple[0], &len);
+        e[i].jid_len = (size_t) len;
+        if (get_id(interp, triple[1], &e[i].rid) != TCL_OK) goto bad;
+        if ((e[i].message = atcl_bytes(interp, triple[2], &len)) == NULL) goto bad;
+        e[i].message_len = (size_t) len;
+    }
+    *out = e;
+    *n = (size_t) count;
+    return TCL_OK;
+bad:
+    Tcl_Free((char *) e);
+    return TCL_ERROR;
+}
+
+/* Options by name into `given` (the index of each in `options`); every
+ * one in `required` must be there. */
+static int
+options_arg(Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[], Tcl_Size first, const char *const options[],
+            Tcl_Obj *given[], const char *required, const char *usage)
+{
+    Tcl_Size i;
+    int which;
+    if ((objc - first) % 2 != 0) return atcl_wrong_args(interp, 1, objv, usage);
+    for (i = first; i < objc; i += 2) {
+        if (Tcl_GetIndexFromObj(interp, objv[i], options, "option", 0, &which) != TCL_OK) return TCL_ERROR;
+        given[which] = objv[i + 1];
+    }
+    for (i = 0; required[i] != '\0'; i++) {
+        if (given[required[i] - '0'] == NULL) return atcl_wrong_args(interp, 1, objv, usage);
+    }
+    return TCL_OK;
+}
+
+/* tacky::omemo::ratchet pq kex_auth_sign STORE -sender JID -sid N -keys KEYS
+ *   -> {pq_identity PQKEY pq_signature PQSIG identity_signature SIG} */
+static int
+PqKexAuthSignCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[])
+{
+    static const char *const options[] = {"-sender", "-sid", "-keys", NULL};
+    const char *usage = "store -sender jid -sid n -keys {{jid rid bytes} ...}";
+    Tcl_Obj *given[3] = {NULL, NULL, NULL}, *result;
+    tacky_omemo_store_t *store;
+    tacky_omemo_kex_entry_t *entries = NULL;
+    size_t n = 0;
+    uint32_t sid;
+    Tcl_Size slen;
+    const char *sender;
+    uint8_t *pq_identity, *pq_signature, identity_signature[64];
+    int rc;
+    (void) cd;
+    if (objc < 2) return atcl_wrong_args(interp, 1, objv, usage);
+    if ((store = store_arg(interp, objv[1])) == NULL) return TCL_ERROR;
+    if (options_arg(interp, objc, objv, 2, options, given, "012", usage) != TCL_OK) return TCL_ERROR;
+    if (get_id(interp, given[1], &sid) != TCL_OK) return TCL_ERROR;
+    sender = Tcl_GetStringFromObj(given[0], &slen);
+    if (kex_entries_arg(interp, given[2], &entries, &n) != TCL_OK) return TCL_ERROR;
+    pq_identity = (uint8_t *) Tcl_Alloc(TACKY_OMEMO_PQ_IDENTITY_LEN);
+    pq_signature = (uint8_t *) Tcl_Alloc(TACKY_OMEMO_PQ_SIGNATURE_LEN);
+    rc = tacky_omemo_pq_kex_auth_sign(store, sender, (size_t) slen, sid, entries, n,
+                                        pq_identity,
+                                        pq_signature, identity_signature);
+    Tcl_Free((char *) entries);
+    if (rc == 0) {
+        result = pair_dict("pq_identity", atcl_new_bytes(pq_identity, TACKY_OMEMO_PQ_IDENTITY_LEN),
+                           "pq_signature", atcl_new_bytes(pq_signature, TACKY_OMEMO_PQ_SIGNATURE_LEN));
+        Tcl_DictObjPut(NULL, result, Tcl_NewStringObj("identity_signature", -1), atcl_new_bytes(identity_signature, 64));
+        Tcl_SetObjResult(interp, result);
+    }
+    Tcl_Free((char *) pq_identity);
+    Tcl_Free((char *) pq_signature);
+    return rc != 0 ? fail(interp, objv, rc) : TCL_OK;
+}
+
+/* tacky::omemo::ratchet pq kex_auth_verify -sender JID -sid N -identity KEY
+ *     -pq_identity PQKEY -pq_signature PQSIG -identity_signature SIG -keys KEYS -> 1|0 */
+static int
+PqKexAuthVerifyCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[])
+{
+    static const char *const options[] = {"-sender", "-sid", "-identity", "-pq_identity", "-pq_signature", "-identity_signature", "-keys", NULL};
+    const char *usage = "-sender jid -sid n -identity key -pq_identity pqkey -pq_signature pqsig -identity_signature sig -keys {{jid rid bytes} ...}";
+    Tcl_Obj *given[7] = {NULL, NULL, NULL, NULL, NULL, NULL, NULL};
+    tacky_omemo_kex_entry_t *entries = NULL;
+    size_t n = 0;
+    uint32_t sid;
+    Tcl_Size slen;
+    const char *sender;
+    const unsigned char *identity, *pq_identity, *pq_signature, *identity_signature;
+    int rc;
+    (void) cd;
+    if (options_arg(interp, objc, objv, 1, options, given, "0123456", usage) != TCL_OK) return TCL_ERROR;
+    if (get_id(interp, given[1], &sid) != TCL_OK) return TCL_ERROR;
+    if ((identity = fixed_bytes(interp, given[2], 32, "-identity")) == NULL
+        || (pq_identity = fixed_bytes(interp, given[3], TACKY_OMEMO_PQ_IDENTITY_LEN, "-pq_identity")) == NULL
+        || (pq_signature = fixed_bytes(interp, given[4], TACKY_OMEMO_PQ_SIGNATURE_LEN, "-pq_signature")) == NULL
+        || (identity_signature = fixed_bytes(interp, given[5], 64, "-identity_signature")) == NULL) return TCL_ERROR;
+    sender = Tcl_GetStringFromObj(given[0], &slen);
+    if (kex_entries_arg(interp, given[6], &entries, &n) != TCL_OK) return TCL_ERROR;
+    rc = tacky_omemo_pq_kex_auth_verify(sender, (size_t) slen, sid, identity,
+                                          pq_identity,
+                                          pq_signature,
+                                          identity_signature, entries, n);
+    Tcl_Free((char *) entries);
+    if (rc != 0 && rc != TACKY_OMEMO_E_CRYPTO) return fail(interp, objv, rc);
+    Tcl_SetObjResult(interp, Tcl_NewBooleanObj(rc == 0));
+    return TCL_OK;
+}
+
+/* The pre-key choice and the rest of initiate's and restart's options
+ * under pq: -bundle BUNDLE ?-prekey ID? ?-kem_prekey ID? and, for
+ * initiate, -registration N (and -profile pq, already read). */
+static int
+pq_session_args(Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[], Tcl_Size first, int initiate,
+                pq_bundle *b, uint32_t *prekey, uint32_t *kem_prekey, uint32_t *registration)
+{
+    static const char *const options[] = {"-bundle", "-prekey", "-kem_prekey", "-registration", "-profile", NULL};
+    const char *usage = initiate
+        ? "store -profile pq -bundle bundle ?-prekey id? ?-kem_prekey id? -registration n"
+        : "session store -bundle bundle ?-prekey id? ?-kem_prekey id?";
+    Tcl_Obj *given[5] = {NULL, NULL, NULL, NULL, NULL};
+    *prekey = *kem_prekey = *registration = 0;
+    if (options_arg(interp, objc, objv, first, options, given, initiate ? "03" : "0", usage) != TCL_OK) return TCL_ERROR;
+    if (!initiate && (given[3] != NULL || given[4] != NULL)) return atcl_wrong_args(interp, 1, objv, usage);
+    if (given[1] != NULL && get_id(interp, given[1], prekey) != TCL_OK) return TCL_ERROR;
+    if (given[2] != NULL && get_id(interp, given[2], kem_prekey) != TCL_OK) return TCL_ERROR;
+    if (given[3] != NULL && get_id(interp, given[3], registration) != TCL_OK) return TCL_ERROR;
+    return pq_bundle_arg(interp, given[0], b, 1);
+}
+
+/* tacky::omemo::ratchet session initiate STORE -profile pq -bundle BUNDLE
+ *     ?-prekey ID? ?-kem_prekey ID? -registration N -> SESSION */
+static int
+SessionInitiatePq(Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[], tacky_omemo_store_t *store)
+{
+    tacky_omemo_session_t *session = NULL;
+    pq_bundle b;
+    uint32_t prekey, kem_prekey, registration;
+    int rc;
+    if (pq_session_args(interp, objc, objv, 2, 1, &b, &prekey, &kem_prekey, &registration) != TCL_OK) return TCL_ERROR;
+    rc = tacky_omemo_session_initiate_pq(store, b.fixed, b.prekeys, b.n, b.kem, b.kn, prekey, kem_prekey, registration, clock_seconds(), &session);
+    pq_bundle_free(&b);
+    if (rc != 0) return fail(interp, objv, rc);
+    Tcl_SetObjResult(interp, atcl_handle_new(sessions(interp), session));
+    return TCL_OK;
+}
+
+/* tacky::omemo::ratchet session restart SESSION STORE -bundle BUNDLE
+ *     ?-prekey ID? ?-kem_prekey ID?, of a pq session */
+static int
+SessionRestartPq(Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[], tacky_omemo_session_t *session, tacky_omemo_store_t *store)
+{
+    pq_bundle b;
+    uint32_t prekey, kem_prekey, registration;
+    int rc;
+    if (pq_session_args(interp, objc, objv, 3, 0, &b, &prekey, &kem_prekey, &registration) != TCL_OK) return TCL_ERROR;
+    rc = tacky_omemo_session_restart_pq(session, store, b.fixed, b.prekeys, b.n, b.kem, b.kn, prekey, kem_prekey, clock_seconds());
+    pq_bundle_free(&b);
+    if (rc != 0) return fail(interp, objv, rc);
+    Tcl_ResetResult(interp);
+    return TCL_OK;
+}
+
+/* Whether objv[first..] name `-profile pq`. */
+static int
+asks_pq(Tcl_Size objc, Tcl_Obj *const objv[], Tcl_Size first)
+{
+    Tcl_Size i;
+    for (i = first; i + 1 < objc; i += 2) {
+        if (strcmp(Tcl_GetString(objv[i]), "-profile") == 0 && strcmp(Tcl_GetString(objv[i + 1]), "pq") == 0) return 1;
+    }
+    return 0;
+}
+
+/* The payload's binding options: -sender JID -recipient JID -sid N (and
+ * -commit BYTES when `commit` is not NULL), and -profile pq. */
+typedef struct {
+    const char *sender, *recipient;
+    Tcl_Size sender_len, recipient_len;
+    uint32_t sid;
+    const unsigned char *commit;
+    Tcl_Size commit_len;
+} pq_binding;
+
+static int
+pq_binding_args(Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[], Tcl_Size first, int open, pq_binding *p)
+{
+    static const char *const options[] = {"-sender", "-recipient", "-sid", "-commit", "-profile", NULL};
+    const char *usage = open
+        ? "material iv ciphertext -profile pq -commit bytes -sender jid -recipient jid -sid n"
+        : "plaintext -profile pq -sender jid -recipient jid -sid n";
+    Tcl_Obj *given[5] = {NULL, NULL, NULL, NULL, NULL};
+    if (options_arg(interp, objc, objv, first, options, given, open ? "0123" : "012", usage) != TCL_OK) return TCL_ERROR;
+    if (!open && given[3] != NULL) return atcl_wrong_args(interp, 1, objv, usage);
+    if (get_id(interp, given[2], &p->sid) != TCL_OK) return TCL_ERROR;
+    p->sender = Tcl_GetStringFromObj(given[0], &p->sender_len);
+    p->recipient = Tcl_GetStringFromObj(given[1], &p->recipient_len);
+    p->commit = NULL;
+    p->commit_len = 0;
+    if (open && (p->commit = atcl_bytes(interp, given[3], &p->commit_len)) == NULL) return TCL_ERROR;
+    return TCL_OK;
+}
+
+/* tacky::omemo::ratchet payload seal PLAINTEXT -profile pq -sender JID
+ *     -recipient JID -sid N -> {ciphertext BYTES key_material MK commit BYTES} */
+static int
+PayloadSealPq(Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[])
+{
+    const unsigned char *plain;
+    Tcl_Size plen;
+    pq_binding p;
+    uint8_t key[32], commit[64];
+    Tcl_Obj *out = NULL, *result;
+    size_t len = 0;
+    int rc;
+    if (pq_binding_args(interp, objc, objv, 2, 0, &p) != TCL_OK) return TCL_ERROR;
+    if ((plain = atcl_bytes(interp, objv[1], &plen)) == NULL) return TCL_ERROR;
+    rc = tacky_omemo_payload_seal_pq(plain, (size_t) plen, p.sender, (size_t) p.sender_len, p.recipient, (size_t) p.recipient_len,
+                                       p.sid, key, commit, NULL, 0, &len);
+    if (rc == TACKY_OMEMO_E_LENGTH) {
+        rc = tacky_omemo_payload_seal_pq(plain, (size_t) plen, p.sender, (size_t) p.sender_len, p.recipient, (size_t) p.recipient_len,
+                                           p.sid, key, commit, room(&out, len), len, &len);
+    }
+    if (rc != 0) {
+        wipe(key, sizeof key);
+        return fail_fetch(interp, objv, rc, out);
+    }
+    result = pair_dict("ciphertext", fetched(out, len), "key_material", atcl_new_bytes(key, sizeof key));
+    Tcl_DictObjPut(NULL, result, Tcl_NewStringObj("commit", -1), atcl_new_bytes(commit, sizeof commit));
+    wipe(key, sizeof key);
+    Tcl_SetObjResult(interp, result);
+    return TCL_OK;
+}
+
+/* tacky::omemo::ratchet payload open MATERIAL {} CIPHERTEXT -profile pq
+ *     -commit BYTES -sender JID -recipient JID -sid N -> PLAINTEXT */
+static int
+PayloadOpenPq(Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[])
+{
+    const unsigned char *material, *iv, *ciphertext;
+    Tcl_Size mlen, ivlen, clen;
+    pq_binding p;
+    Tcl_Obj *out = NULL;
+    size_t len = 0;
+    int rc;
+    if (pq_binding_args(interp, objc, objv, 4, 1, &p) != TCL_OK) return TCL_ERROR;
+    if ((material = atcl_bytes(interp, objv[1], &mlen)) == NULL
+        || (iv = atcl_bytes(interp, objv[2], &ivlen)) == NULL
+        || (ciphertext = atcl_bytes(interp, objv[3], &clen)) == NULL) return TCL_ERROR;
+    if (ivlen != 0) return bad_value(interp, "a PQ-OMEMO2 payload has no IV: pass {}");
+    rc = tacky_omemo_payload_open_pq(material, (size_t) mlen, p.commit, (size_t) p.commit_len, ciphertext, (size_t) clen,
+                                       p.sender, (size_t) p.sender_len, p.recipient, (size_t) p.recipient_len, p.sid, NULL, 0, &len);
+    if (rc == TACKY_OMEMO_E_LENGTH) {
+        rc = tacky_omemo_payload_open_pq(material, (size_t) mlen, p.commit, (size_t) p.commit_len, ciphertext, (size_t) clen,
+                                           p.sender, (size_t) p.sender_len, p.recipient, (size_t) p.recipient_len, p.sid,
+                                           room(&out, len), len, &len);
     }
     if (rc != 0) return fail_fetch(interp, objv, rc, out);
     Tcl_SetObjResult(interp, fetched(out, len));
@@ -1106,18 +1778,40 @@ Tackyomemo_Init(Tcl_Interp *interp)
         {"::tacky::omemo::ratchet::payload::seal",               PayloadSealCmd},
         {"::tacky::omemo::ratchet::payload::open",               PayloadOpenCmd},
     };
+    /* PQ-OMEMO2's, only in a build that has it. */
+    static const struct { const char *name; Tcl_ObjCmdProc2 *proc; } pq_commands[] = {
+        {"::tacky::omemo::ratchet::store::pq_identity",              StorePqIdentityCmd},
+        {"::tacky::omemo::ratchet::store::refill_kem_prekeys",       StoreRefillKemCmd},
+        {"::tacky::omemo::ratchet::store::rotate_kem_signed_prekey", StoreRotateKemCmd},
+        {"::tacky::omemo::ratchet::store::prune_kem_prekeys",        StorePruneKemCmd},
+        {"::tacky::omemo::ratchet::pq::fingerprint",                 PqFingerprintCmd},
+        {"::tacky::omemo::ratchet::pq::kem_binding",                 PqKemBindingCmd},
+        {"::tacky::omemo::ratchet::pq::bundle_verify",               PqBundleVerifyCmd},
+        {"::tacky::omemo::ratchet::pq::kex_auth_sign",               PqKexAuthSignCmd},
+        {"::tacky::omemo::ratchet::pq::kex_auth_verify",             PqKexAuthVerifyCmd},
+    };
     size_t i;
+    int pq = tacky_omemo_has_pq();
     TACKY_INIT_STUBS(interp, "9.0");
     for (i = 0; i < sizeof commands / sizeof commands[0]; i++) {
         Tcl_CreateObjCommand2(interp, commands[i].name, commands[i].proc, NULL, NULL);
     }
-    if (Tcl_EvalEx(interp,
-            "namespace eval ::tacky::omemo::ratchet {"
-            " foreach e {store session payload} {"
-            "  namespace eval $e {namespace export *; namespace ensemble create} };"
-            " unset e;"
-            " namespace export store session payload fingerprint verify identity_convert;"
-            " namespace ensemble create }", -1, TCL_EVAL_GLOBAL) != TCL_OK) {
+    for (i = 0; pq && i < sizeof pq_commands / sizeof pq_commands[0]; i++) {
+        Tcl_CreateObjCommand2(interp, pq_commands[i].name, pq_commands[i].proc, NULL, NULL);
+    }
+    if (Tcl_EvalEx(interp, pq
+            ? "namespace eval ::tacky::omemo::ratchet {"
+              " foreach e {store session payload pq} {"
+              "  namespace eval $e {namespace export *; namespace ensemble create} };"
+              " unset e;"
+              " namespace export store session payload pq fingerprint verify identity_convert;"
+              " namespace ensemble create }"
+            : "namespace eval ::tacky::omemo::ratchet {"
+              " foreach e {store session payload} {"
+              "  namespace eval $e {namespace export *; namespace ensemble create} };"
+              " unset e;"
+              " namespace export store session payload fingerprint verify identity_convert;"
+              " namespace ensemble create }", -1, TCL_EVAL_GLOBAL) != TCL_OK) {
         return TCL_ERROR;
     }
     return Tcl_PkgProvide(interp, PKG, PKG_VERSION);

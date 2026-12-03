@@ -475,12 +475,12 @@ fn payloads_refuse_null_and_wrong_lengths() {
 #[test]
 fn header_and_source_name_the_same_functions() {
     let ident = |c: char| !(c.is_ascii_alphanumeric() || c == '_');
-    let source = include_str!("../src/ffi.rs");
+    let source = concat!(include_str!("../src/ffi.rs"), include_str!("../src/ffi_pq.rs"));
     let defined: BTreeSet<&str> = source.split("#[unsafe(no_mangle)]").skip(1).filter_map(|s| s.split_once(" fn ")?.1.split('(').next()).collect();
     let header = include_str!("../include/tacky_omemo.h");
     let code: String = header.split("/*").map(|s| s.split_once("*/").map_or(s, |(_, code)| code)).collect();
     let declared: BTreeSet<&str> = code.split('(').filter_map(|s| s.rsplit(ident).next()).filter(|name| name.starts_with("tacky_omemo_")).collect();
-    assert_eq!(defined.len(), 42);
+    assert_eq!(defined.len(), 42 + 17);
     assert_eq!(defined, declared);
 }
 
@@ -508,6 +508,7 @@ fn header_codes_and_layout_match_the_source() {
         ("GAP", TACKY_OMEMO_E_GAP),
         ("PREKEY", TACKY_OMEMO_E_PREKEY),
         ("INTERNAL", TACKY_OMEMO_E_INTERNAL),
+        ("STALE", TACKY_OMEMO_E_STALE),
     ];
     assert_eq!(defined, source);
     assert!(header.contains("typedef struct tacky_omemo_prekey {\n    uint32_t id;\n    uint8_t key[32];\n} tacky_omemo_prekey_t;"));
@@ -765,7 +766,7 @@ fn identities_convert_between_the_profiles() {
         }
         assert_eq!(out, [9; 32], "nothing written");
         assert_eq!(tacky_omemo_identity_convert(0, 2, &legacy, &mut out), TACKY_OMEMO_E_ENCODING);
-        assert_eq!(tacky_omemo_identity_convert(1, 3, &legacy, &mut out), TACKY_OMEMO_E_ENCODING);
+        assert_eq!(tacky_omemo_identity_convert(1, 4, &legacy, &mut out), TACKY_OMEMO_E_ENCODING);
         assert_eq!(tacky_omemo_identity_convert(1, 2, null(), &mut out), TACKY_OMEMO_E_NULL);
         assert_eq!(tacky_omemo_identity_convert(1, 2, &legacy, null_mut()), TACKY_OMEMO_E_NULL);
         // The fingerprint of either is the hex of its bytes.
@@ -815,7 +816,7 @@ fn the_profile_functions_refuse_unknown_profiles_and_nulls() {
     unsafe {
         assert_eq!(tacky_omemo_store_identity_profile(0, alice, &mut key32), TACKY_OMEMO_E_ENCODING);
         assert_eq!(tacky_omemo_store_identity_profile(V2, null(), &mut key32), TACKY_OMEMO_E_NULL);
-        assert_eq!(tacky_omemo_store_bundle_profile(3, alice, &mut sid, &mut skey, &mut ssig, bundle_prekeys.as_mut_ptr(), 100, &mut len), TACKY_OMEMO_E_ENCODING);
+        assert_eq!(tacky_omemo_store_bundle_profile(4, alice, &mut sid, &mut skey, &mut ssig, bundle_prekeys.as_mut_ptr(), 100, &mut len), TACKY_OMEMO_E_ENCODING);
         assert_eq!(tacky_omemo_store_bundle_profile(V2, alice, &mut sid, &mut skey, &mut ssig, null_mut(), 0, &mut len), TACKY_OMEMO_E_LENGTH);
         assert_eq!(len, 100);
         let rc = tacky_omemo_session_initiate_profile(-1, alice, &identity_v2(bob), id, &key, &signature, prekeys[0].id, &prekeys[0].key, &mut session);
@@ -866,7 +867,7 @@ fn omemo2_payloads_refuse_null_and_wrong_lengths() {
 #[test]
 fn the_header_names_the_profiles_as_the_source_numbers_them() {
     let header = include_str!("../include/tacky_omemo.h");
-    for (name, value) in [("LEGACY", TACKY_OMEMO_PROFILE_LEGACY), ("V2", TACKY_OMEMO_PROFILE_V2)] {
+    for (name, value) in [("LEGACY", TACKY_OMEMO_PROFILE_LEGACY), ("V2", TACKY_OMEMO_PROFILE_V2), ("PQ", TACKY_OMEMO_PROFILE_PQ)] {
         let line = header.lines().find(|line| line.starts_with(&format!("#define TACKY_OMEMO_PROFILE_{name} "))).unwrap();
         assert_eq!(line.split_whitespace().nth(2).unwrap().parse::<c_int>().unwrap(), value);
     }

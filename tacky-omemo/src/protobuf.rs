@@ -44,6 +44,14 @@ impl Writer {
         self
     }
 
+    /// Bytes as they are, with no tag: the version byte libsignal puts in
+    /// front of a message.
+    pub fn raw(&mut self, data: &[u8]) -> &mut Self {
+        self.reserve(data.len());
+        self.0.extend_from_slice(data);
+        self
+    }
+
     /// An empty message with room for `capacity` bytes, so that one whose
     /// length is known ([`uint_len`], [`bytes_len`]) is written into one
     /// buffer, none outgrown.

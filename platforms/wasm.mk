@@ -99,6 +99,9 @@ TACKY_DIR ?= .
 # client's (tackylivekit.o, libtacky_livekit.a) carry it, Tackymatrixrtc_Init
 # beside Tackylivekit_Init (WASM_PROTO_EXTS leaves it out).
 include $(dir $(lastword $(MAKEFILE_LIST)))../protocols.mk
+# PQ-OMEMO2's protoc for spqr's build script (protox.mk), for the machine
+# the build runs on.
+include $(PROTOCOLS_MK_DIR)protox.mk
 WASM_PROTOCOLS := $(filter omemo olm otr mtproto livekit matrixrtc,$(PROTOCOLS))
 WASM_PROTO_EXTS := $(filter-out matrixrtc,$(WASM_PROTOCOLS))
 override TACKY_DIR := $(abspath $(TACKY_DIR))
@@ -426,10 +429,10 @@ $(CRYPTO_A): $(wildcard $(CRYPTO_RS)/src/*.rs) $(CRYPTO_RS)/Cargo.toml $(CRYPTO_
 # The OMEMO ratchet, a workspace of its own (tacky-crypto beside it by
 # path), with the same panic=abort, into the same shared target tree as the
 # two above; it declares no cdylib, so a plain build.
-$(TACKY_OMEMO_A): $(TACKY_OMEMO_SRCS) | $(EM_READY)
+$(TACKY_OMEMO_A): $(TACKY_OMEMO_SRCS) | $(EM_READY) $(PROTOC_DEP)
 	CARGO_TARGET_DIR=$(WASM_TARGET_DIR) \
 	    $(if $(WASM_RUSTC),RUSTC=$(WASM_RUSTC)) RUSTFLAGS="-C panic=abort" \
-	    $(WASM_CARGO) build $(CARGO_LOCKED) --manifest-path $(TACKY_OMEMO)/Cargo.toml --lib --target $(RUST_TGT) \
+	    $(WASM_CARGO) build $(CARGO_LOCKED) $(OMEMO_FEATURES) --manifest-path $(TACKY_OMEMO)/Cargo.toml --lib --target $(RUST_TGT) \
 	    $(if $(filter release,$(WASM_PROFILE)),--release)
 
 # OTR and MTProto, workspaces of their own with tacky-crypto beside them by

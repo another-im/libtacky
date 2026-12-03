@@ -360,11 +360,16 @@ $(RUST_TARGET)/libtacky_core.a $(RUST_FFI_SO) &: $(RUST_FFI_SRCS)
 # build of it anyone steps through from here.
 TACKY_OMEMO_DIR        := $(TACKY_DIR)/tacky-omemo
 TACKY_OMEMO_A          := $(CARGO_TARGET_DIR)/release/libtacky_omemo.a
-TACKY_OMEMO_SRCS       := $(wildcard $(TACKY_OMEMO_DIR)/src/*.rs $(TACKY_DIR)/tacky-crypto/src/*.rs) \
+TACKY_OMEMO_SRCS       := $(wildcard $(TACKY_OMEMO_DIR)/src/*.rs $(TACKY_OMEMO_DIR)/src/pq/*.rs $(TACKY_DIR)/tacky-crypto/src/*.rs) \
                       $(TACKY_OMEMO_DIR)/Cargo.toml $(TACKY_OMEMO_DIR)/Cargo.lock $(TACKY_DIR)/tacky-crypto/Cargo.toml
 
-$(TACKY_OMEMO_A): $(TACKY_OMEMO_SRCS)
-	$(CARGO) build --manifest-path $(TACKY_OMEMO_DIR)/Cargo.toml $(CARGO_LOCKED) --release --lib
+# PQ-OMEMO2 (protocols.mk's WITH_OMEMO_PQ) needs a protoc for spqr's build
+# script: protox.mk builds one and exports PROTOC.
+include $(TACKY_DIR)/protox.mk
+PROTOX_CARGO := $(CARGO)
+
+$(TACKY_OMEMO_A): $(TACKY_OMEMO_SRCS) | $(PROTOC_DEP)
+	$(CARGO) build --manifest-path $(TACKY_OMEMO_DIR)/Cargo.toml $(CARGO_LOCKED) $(OMEMO_FEATURES) --release --lib
 	touch $@
 
 # tacky-olm, Olm and Megolm over vodozemac (Matrix's end-to-end encryption),
@@ -479,21 +484,21 @@ ws-test-server:
 ##   keyring, the backups, the portable backup or the Argon2 parameters -- what
 ##   would break a file a shipped build wrote -- and before a release.
 ##   tacky-omemo keeps `oracle`: the interop suite is the point of running it.
-test-rust:
+test-rust: | $(PROTOC_DEP)
 	$(CARGO) test $(TACKY_KEYRING_CARGO) --features fast-kdf
 	$(CARGO) test $(TACKY_CORE_CARGO) --features tacky-keyring/fast-kdf
 	$(CARGO) test $(TACKY_CRYPTO_CARGO)
-	$(if $(PROTO_OMEMO),$(CARGO) test $(call cargo-in,$(TACKY_OMEMO_DIR)) --features oracle)
+	$(if $(PROTO_OMEMO),$(CARGO) test $(call cargo-in,$(TACKY_OMEMO_DIR)) $(OMEMO_FEATURES) --features oracle)
 	$(if $(PROTO_OLM),$(CARGO) test $(call cargo-in,$(TACKY_OLM_DIR)))
 	$(if $(PROTO_OTR),$(CARGO) test $(call cargo-in,$(TACKY_OTR_DIR)))
 	$(if $(PROTO_MTPROTO),$(CARGO) test $(call cargo-in,$(TACKY_MTPROTO_DIR)))
 	$(if $(PROTO_LIVEKIT),$(CARGO) test $(call cargo-in,$(TACKY_LIVEKIT_DIR)))
 
-test-rust-full:
+test-rust-full: | $(PROTOC_DEP)
 	$(CARGO) test $(TACKY_KEYRING_CARGO)
 	$(CARGO) test $(TACKY_CORE_CARGO)
 	$(CARGO) test $(TACKY_CRYPTO_CARGO)
-	$(if $(PROTO_OMEMO),$(CARGO) test $(call cargo-in,$(TACKY_OMEMO_DIR)) --features oracle)
+	$(if $(PROTO_OMEMO),$(CARGO) test $(call cargo-in,$(TACKY_OMEMO_DIR)) $(OMEMO_FEATURES) --features oracle)
 	$(if $(PROTO_OLM),$(CARGO) test $(call cargo-in,$(TACKY_OLM_DIR)))
 	$(if $(PROTO_OTR),$(CARGO) test $(call cargo-in,$(TACKY_OTR_DIR)))
 	$(if $(PROTO_MTPROTO),$(CARGO) test $(call cargo-in,$(TACKY_MTPROTO_DIR)))
@@ -1062,7 +1067,8 @@ test-core: core sqlite3 $(filter omemo,$(PROTO_EXTS)) tls-test-server stream-rel
 	$(TCLSH9) $(TACKY_DIR)/tests/tcl/test_driver.tcl
 
 ## test-omemo: the ratchet's extension (ext/omemo/tests): every
-##   command and every refusal, Alice and Bob from a bundle through accept,
+##   command and every refusal (PQ-OMEMO2's in test_omemo_pq.tcl, which in a
+##   build without it checks that nothing of it is there), Alice and Bob from a bundle through accept,
 ##   replies, a heartbeat, both stores and sessions put away and restored,
 ##   through the Tcl commands alone; then, under the fault shim, the codes no
 ##   input makes the ratchet say (RANDOM, NULL, LENGTH, one it does not know).
@@ -1072,11 +1078,26 @@ test-core: core sqlite3 $(filter omemo,$(PROTO_EXTS)) tls-test-server stream-rel
 # two never drift apart.
 define tackyomemo-suite
 	$(TCLSH9) $(EXT_SRC)/omemo/tests/test_omemo.tcl $(1)
+	$(TCLSH9) $(EXT_SRC)/omemo/tests/test_omemo_pq.tcl $(1)
 	$(FAULT_RUN) $(EXT_SRC)/omemo/tests/test_omemo_faults.tcl $(1)
 endef
 
 test-omemo: omemo $(FAULT_SHIM)
 	$(call tackyomemo-suite,$(abspath $(EXT_DIR)/omemo))
+
+## test-omemo-oracle: PQ-OMEMO2 against monocles' libsignal fork, the
+##   library the reference clients run (tacky-omemo/tests/libsignal-oracle, a
+##   crate of its own that nothing ships: the fork is AGPL and stays out of
+##   tacky-omemo's lock): sessions started either way, long conversations
+##   across SPQR's epochs, out-of-order delivery, a replayed last-resort key
+##   exchange refused by both, each side's bundle and <pq-auth> signatures
+##   verified by the other's code, each side's session record read by the
+##   other. The fork comes from codeberg by git on the first run (CARGO_HOME
+##   keeps it); its build scripts take protox through protoc.sh, which drops
+##   the one protoc flag protox does not know.
+test-omemo-oracle: | $(PROTOC_DEP)
+	$(if $(PROTO_OMEMO_PQ),cd $(TACKY_OMEMO_DIR)/tests/libsignal-oracle && PROTOX=$(PROTOX) PROTOC=$$PWD/protoc.sh \
+	    $(CARGO) test --release $(CARGO_LOCKED),@echo "test-omemo-oracle: PQ-OMEMO2 is not built (WITH_OMEMO_PQ=0)")
 
 ## test-olm: Olm and Megolm's extension (ext/olm/tests): every command and
 ##   every refusal, an Olm conversation both ways, a Megolm session shared,
@@ -1672,13 +1693,13 @@ define cov-rust-crate
 	  >> $(COV_DIR)/rust/objects.txt
 endef
 
-coverage-rust:
+coverage-rust: | $(PROTOC_DEP)
 	rm -rf $(COV_DIR)/rust && mkdir -p $(COV_DIR)/rust/prof
 	: > $(COV_DIR)/rust/objects.txt
 	$(call cov-rust-crate,$(TACKY_KEYRING_DIR),--features fast-kdf)
 	$(call cov-rust-crate,$(TACKY_CORE_DIR),--features tacky-keyring/fast-kdf)
 	$(call cov-rust-crate,$(TACKY_CRYPTO_DIR),)
-	$(if $(PROTO_OMEMO),$(call cov-rust-crate,$(TACKY_OMEMO_DIR),--features oracle))
+	$(if $(PROTO_OMEMO),$(call cov-rust-crate,$(TACKY_OMEMO_DIR),$(OMEMO_FEATURES) --features oracle))
 	$(if $(PROTO_OLM),$(call cov-rust-crate,$(TACKY_OLM_DIR),))
 	$(if $(PROTO_OTR),$(call cov-rust-crate,$(TACKY_OTR_DIR),))
 	$(if $(PROTO_MTPROTO),$(call cov-rust-crate,$(TACKY_MTPROTO_DIR),))
@@ -1908,7 +1929,7 @@ test-api-rust:
 	    $(CARGO) test $(call cargo-in,$(TACKY_DIR)/tools/api/rust) -q
 
 ## audit: every Cargo.lock of the crates (tacky-*/ and their fuzz/
-##   workspaces) against the RustSec advisory database, fetched afresh into
+##   workspaces; not tacky-omemo's test-only libsignal-oracle) against the RustSec advisory database, fetched afresh into
 ##   _build/advisory-db (tools/cargo-audit.sh; cargo-audit pinned in the
 ##   build image). A vulnerability fails, unmaintained, unsound and yanked
 ##   warn; audit.toml is the allow-list, each entry with a reason and a date.
@@ -1917,7 +1938,8 @@ test-api-rust:
 .PHONY: audit
 audit:
 	@cd $(TACKY_DIR) && tools/cargo-audit.sh \
-	    $$(find tacky-* tools/api/rust -name Cargo.lock -not -path '*/third_party/*' -not -path '*/target/*' | sort)
+	    $$(find tacky-* tools/api/rust -name Cargo.lock -not -path '*/third_party/*' -not -path '*/target/*' \
+	        -not -path '*/libsignal-oracle/*' | sort)
 
 ## stats: README.md's generated sections (tools/stats.py --readme): the
 ##   lines of code by part and the test cases the tree defines, always; the

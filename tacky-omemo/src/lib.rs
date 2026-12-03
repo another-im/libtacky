@@ -27,7 +27,10 @@
 #![deny(unsafe_code)]
 
 pub mod ffi;
+pub mod ffi_pq;
 pub mod payload;
+#[cfg(feature = "pq")]
+pub mod pq;
 pub mod protobuf;
 pub mod session;
 pub mod store;
@@ -110,6 +113,11 @@ pub enum Error {
     /// nothing changed, so that a new identity reaches the host's trust
     /// decision instead of replacing a session it trusts.
     Identity,
+    /// PQ-OMEMO2 only: a session we started whose key exchange has had no
+    /// answer for 30 days, which libsignal no longer sends on
+    /// (`MAX_UNACKNOWLEDGED_SESSION_AGE`): a new one is started from the
+    /// peer's bundle. Nothing changed.
+    Stale,
 }
 
 impl std::fmt::Display for Error {
@@ -122,6 +130,7 @@ impl std::fmt::Display for Error {
             Error::Gap => "a message too far ahead of its chain",
             Error::Prekey => "a pre-key message naming a pre-key the store no longer has",
             Error::Identity => "a key exchange under another identity than the session's",
+            Error::Stale => "a key exchange unanswered for too long",
         })
     }
 }
@@ -414,7 +423,7 @@ mod tests {
 
     #[test]
     fn errors_say_what_went_wrong() {
-        for (error, word) in [(Error::Random, "random"), (Error::Encoding, "malformed"), (Error::Crypto, "verify"), (Error::State, "past"), (Error::Gap, "ahead"), (Error::Prekey, "pre-key"), (Error::Identity, "identity")] {
+        for (error, word) in [(Error::Random, "random"), (Error::Encoding, "malformed"), (Error::Crypto, "verify"), (Error::State, "past"), (Error::Gap, "ahead"), (Error::Prekey, "pre-key"), (Error::Identity, "identity"), (Error::Stale, "unanswered")] {
             assert!(error.to_string().contains(word), "{error:?}: {error}");
         }
     }

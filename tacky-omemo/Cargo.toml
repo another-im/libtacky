@@ -35,13 +35,31 @@ subtle = "2"
 # up.
 tacky-crypto = { path = "../tacky-crypto", default-features = false }
 zeroize = { version = "1", features = ["derive"] }
+# The Sparse Post-Quantum Ratchet, exactly the release monocles' libsignal
+# fork pins (its Cargo.lock: v1.7.0, 3a69df8f). AGPL-3.0-only; see `pq`.
+spqr = { git = "https://github.com/signalapp/SparsePostQuantumRatchet.git", tag = "v1.7.0", optional = true }
+# spqr takes its randomness as a rand_core 0.9 CryptoRng; src/pq/ hands it
+# the operating system's through tacky-crypto.
+rand_core = { version = "0.9", optional = true }
 
 # `oracle`: compile the vendored picomemo (tests/picomemo, ISC) into the
 # test build, so the interop tests can hold this ratchet against an
 # independent one and an independent curve. Off by default: the library
 # itself has no C in it and needs no C compiler.
+#
+# `pq` (on by default): the third profile, PQ-OMEMO2 (monocles'
+# urn:monocles:omemo-pq:1): libsignal's protocol version 4, PQXDH with
+# ML-KEM-1024 and the Sparse Post-Quantum Ratchet, under a hybrid identity
+# with ML-DSA-87 (src/pq/). It brings in Signal's `spqr`, which is
+# AGPL-3.0-only: a build with `pq` is distributed under the AGPL's terms;
+# without it (default-features = false) the crate and libtacky are GPL alone
+# and the profile does not exist. spqr's build script compiles a protobuf
+# schema with prost-build, which needs a `protoc` on PATH or in PROTOC:
+# deps.mk builds protox, a protoc written in Rust, and points PROTOC at it.
 [features]
+default = ["pq"]
 oracle = ["dep:cc"]
+pq = ["dep:spqr", "dep:rand_core", "tacky-crypto/pq"]
 
 [build-dependencies]
 cc = { version = "1", optional = true }

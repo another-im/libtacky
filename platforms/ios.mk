@@ -84,6 +84,10 @@ TACKY_DIR    ?= .
 # The protocols the slices carry (WITH_OMEMO and the rest).
 include $(dir $(lastword $(MAKEFILE_LIST)))../protocols.mk
 I_OUT   := $(abspath $(IOS_OUT))
+# PQ-OMEMO2's protoc for spqr's build script (protox.mk), built for the Mac
+# itself under I_OUT, apart from a Linux build's in the same checkout.
+PROTOX_ROOT ?= $(I_OUT)/protox
+include $(PROTOCOLS_MK_DIR)protox.mk
 # Where ios-lib leaves each slice's libtacky-<sdk>.a; dist/ in the checkout by
 # default, elsewhere for a host that builds the nested checkout read-only.
 IOS_LIB_OUT ?= $(abspath $(TACKY_DIR)/dist)
@@ -259,10 +263,10 @@ $(call tacky_crypto_of,$(1)): $(CRYPTO_SRCS)
 
 # The OMEMO ratchet for the slice: pure Rust, nothing to point at the SDK
 # but what cc-rs would read, and nothing of the LibreSSL above.
-$(call omemo_of,$(1)): $(TACKY_OMEMO_SRCS)
+$(call omemo_of,$(1)): $(TACKY_OMEMO_SRCS) | $(PROTOC_DEP)
 	env CARGO_TARGET_DIR=$(I_OUT)/target \
 	    SDKROOT=$(call sdkroot,$(1)) IPHONEOS_DEPLOYMENT_TARGET=$(IOS_MIN) \
-	  $(CARGO) build $(CARGO_LOCKED) --manifest-path $(TACKY_OMEMO_DIR)/Cargo.toml --release --target $(call rust_triple,$(1)) --lib
+	  $(CARGO) build $(CARGO_LOCKED) $(OMEMO_FEATURES) --manifest-path $(TACKY_OMEMO_DIR)/Cargo.toml --release --target $(call rust_triple,$(1)) --lib
 
 # Olm and Megolm for the slice: pure Rust as well.
 $(call olm_of,$(1)): $(TACKY_OLM_SRCS)

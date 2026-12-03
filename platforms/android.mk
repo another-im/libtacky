@@ -94,6 +94,9 @@ A_CMAKE := -DCMAKE_TOOLCHAIN_FILE=$(ANDROID_NDK)/build/cmake/android.toolchain.c
 ANDROID_OUT ?= $(TACKY_DIR)/_build/android/deps
 A_OUT       := $(abspath $(ANDROID_OUT))
 A_PREFIX    := $(A_OUT)/prefix
+# PQ-OMEMO2's protoc for spqr's build script (protox.mk), for the machine
+# the build runs on.
+include $(PROTOCOLS_MK_DIR)protox.mk
 
 # ---------------------------------------------------------------------------
 # The sources, shared with the native build: the same checkouts and the same
@@ -257,8 +260,8 @@ $(A_TACKY_CRYPTO): $(wildcard $(A_TACKY_CRYPTO_DIR)/src/*.rs) $(A_TACKY_CRYPTO_D
 	    --release --lib --target $(ANDROID_TRIPLE)
 
 $(A_OMEMO): $(shell find $(TACKY_OMEMO_DIR)/src $(TACKY_DIR)/tacky-crypto/src -name '*.rs' 2>/dev/null) \
-              $(TACKY_OMEMO_DIR)/Cargo.toml $(TACKY_OMEMO_DIR)/Cargo.lock $(TACKY_DIR)/tacky-crypto/Cargo.toml
-	env $(A_CARGO_ENV) $(CARGO) build $(CARGO_LOCKED) \
+              $(TACKY_OMEMO_DIR)/Cargo.toml $(TACKY_OMEMO_DIR)/Cargo.lock $(TACKY_DIR)/tacky-crypto/Cargo.toml | $(PROTOC_DEP)
+	env $(A_CARGO_ENV) $(CARGO) build $(CARGO_LOCKED) $(OMEMO_FEATURES) \
 	    --manifest-path $(TACKY_OMEMO_DIR)/Cargo.toml --release --target $(ANDROID_TRIPLE) --lib
 
 $(A_OLM): $(wildcard $(TACKY_OLM_DIR)/src/*.rs) $(TACKY_OLM_DIR)/Cargo.toml $(TACKY_OLM_DIR)/Cargo.lock

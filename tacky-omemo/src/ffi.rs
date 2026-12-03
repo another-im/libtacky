@@ -43,35 +43,44 @@ pub const TACKY_OMEMO_E_PREKEY: c_int = -9;
 /// A panic was caught at the boundary: a fault of the ratchet's own, not
 /// of anything the caller passed.
 pub const TACKY_OMEMO_E_INTERNAL: c_int = -10;
+/// [`Error::Stale`].
+pub const TACKY_OMEMO_E_STALE: c_int = -11;
 
 /// OMEMO 0.3, `eu.siacs.conversations.axolotl` ([`Legacy::ID`]).
 pub const TACKY_OMEMO_PROFILE_LEGACY: c_int = 1;
 /// OMEMO 2, `urn:xmpp:omemo:2` ([`V2::ID`]).
 pub const TACKY_OMEMO_PROFILE_V2: c_int = 2;
+/// PQ-OMEMO2, `urn:monocles:omemo-pq:1` (`pq::ID`), in a build with the
+/// feature `pq`; [`TACKY_OMEMO_E_ENCODING`] as a profile elsewhere.
+pub const TACKY_OMEMO_PROFILE_PQ: c_int = 3;
 
 /// A session of either profile (`tacky_omemo_session_t`).
 type Omemo = AnySession;
 
-/// The profile a C caller names: one of the two numbers, else
+/// The profile a C caller names: one of the numbers built, else
 /// [`TACKY_OMEMO_E_ENCODING`].
-fn profile(number: c_int) -> Result<u32, c_int> {
+pub(crate) fn profile(number: c_int) -> Result<u32, c_int> {
     match number {
         TACKY_OMEMO_PROFILE_LEGACY => Ok(Legacy::ID),
         TACKY_OMEMO_PROFILE_V2 => Ok(V2::ID),
+        #[cfg(feature = "pq")]
+        TACKY_OMEMO_PROFILE_PQ => Ok(crate::pq::ID),
         _ => Err(TACKY_OMEMO_E_ENCODING),
     }
 }
 
-/// `$body` with `$p` the profile type numbered `$number` (checked).
+/// `$body` with `$p` the profile type numbered `$number` (checked): for the
+/// identity's encodings and signatures, PQ-OMEMO2's are OMEMO 0.3's (the
+/// X25519 key, libsignal's XEdDSA).
 macro_rules! with_profile {
     ($number:expr, $p:ident => $body:expr) => {
         match profile($number)? {
-            1 => {
-                type $p = Legacy;
+            2 => {
+                type $p = V2;
                 $body
             }
             _ => {
-                type $p = V2;
+                type $p = Legacy;
                 $body
             }
         }
@@ -103,7 +112,7 @@ pub struct Lookahead {
     pub fresh: c_int,
 }
 
-fn code(error: Error) -> c_int {
+pub(crate) fn code(error: Error) -> c_int {
     match error {
         Error::Random => TACKY_OMEMO_E_RANDOM,
         Error::Encoding => TACKY_OMEMO_E_ENCODING,
@@ -112,13 +121,14 @@ fn code(error: Error) -> c_int {
         Error::Gap => TACKY_OMEMO_E_GAP,
         Error::Prekey => TACKY_OMEMO_E_PREKEY,
         Error::Identity => TACKY_OMEMO_E_IDENTITY,
+        Error::Stale => TACKY_OMEMO_E_STALE,
     }
 }
 
 /// The status of a function body, as the header's codes. Unwind safety is
 /// asserted because what a panic interrupts is a copy or a value not yet
 /// handed to the caller: handles are written last.
-fn run(f: impl FnOnce() -> Result<(), c_int>) -> c_int {
+pub(crate) fn run(f: impl FnOnce() -> Result<(), c_int>) -> c_int {
     catch_unwind(AssertUnwindSafe(f)).map_or(TACKY_OMEMO_E_INTERNAL, |status| status.map_or_else(|code| code, |()| 0))
 }
 
@@ -126,7 +136,7 @@ fn run(f: impl FnOnce() -> Result<(), c_int>) -> c_int {
 ///
 /// # Safety
 /// A non-null `ptr` must point to a live `T` for the call.
-unsafe fn get<'a, T>(ptr: *const T) -> Result<&'a T, c_int> {
+pub(crate) unsafe fn get<'a, T>(ptr: *const T) -> Result<&'a T, c_int> {
     // SAFETY: by this function's contract.
     unsafe { ptr.as_ref() }.ok_or(TACKY_OMEMO_E_NULL)
 }
@@ -136,7 +146,7 @@ unsafe fn get<'a, T>(ptr: *const T) -> Result<&'a T, c_int> {
 /// # Safety
 /// A non-null `ptr` must point to a `T` writable and not otherwise borrowed
 /// for the call.
-unsafe fn get_mut<'a, T>(ptr: *mut T) -> Result<&'a mut T, c_int> {
+pub(crate) unsafe fn get_mut<'a, T>(ptr: *mut T) -> Result<&'a mut T, c_int> {
     // SAFETY: by this function's contract.
     unsafe { ptr.as_mut() }.ok_or(TACKY_OMEMO_E_NULL)
 }
@@ -145,7 +155,7 @@ unsafe fn get_mut<'a, T>(ptr: *mut T) -> Result<&'a mut T, c_int> {
 ///
 /// # Safety
 /// A non-null `ptr` must be readable for `len` bytes for the call.
-unsafe fn bytes<'a>(ptr: *const u8, len: usize) -> Result<&'a [u8], c_int> {
+pub(crate) unsafe fn bytes<'a>(ptr: *const u8, len: usize) -> Result<&'a [u8], c_int> {
     match (ptr.is_null(), len) {
         (_, 0) => Ok(&[]),
         (true, _) => Err(TACKY_OMEMO_E_NULL),
@@ -159,7 +169,7 @@ unsafe fn bytes<'a>(ptr: *const u8, len: usize) -> Result<&'a [u8], c_int> {
 /// # Safety
 /// A non-null `ptr` must be writable for `len` items and not otherwise
 /// borrowed for the call.
-unsafe fn slice_mut<'a, T>(ptr: *mut T, len: usize) -> Result<&'a mut [T], c_int> {
+pub(crate) unsafe fn slice_mut<'a, T>(ptr: *mut T, len: usize) -> Result<&'a mut [T], c_int> {
     match (ptr.is_null(), len) {
         (_, 0) => Ok(&mut []),
         (true, _) => Err(TACKY_OMEMO_E_NULL),
@@ -177,7 +187,7 @@ unsafe fn slice_mut<'a, T>(ptr: *mut T, len: usize) -> Result<&'a mut [T], c_int
 /// # Safety
 /// As [`slice_mut`] for `out` and `out_cap`; a non-null `out_len` must be
 /// writable.
-unsafe fn deliver<T: Copy>(result: &[T], out: *mut T, out_cap: usize, out_len: *mut usize) -> Result<(), c_int> {
+pub(crate) unsafe fn deliver<T: Copy>(result: &[T], out: *mut T, out_cap: usize, out_len: *mut usize) -> Result<(), c_int> {
     // SAFETY: by this function's contract.
     let out_len = unsafe { get_mut(out_len) }?;
     if out.is_null() && out_cap > 0 {
@@ -199,7 +209,7 @@ unsafe fn deliver<T: Copy>(result: &[T], out: *mut T, out_cap: usize, out_len: *
 ///
 /// # Safety
 /// As [`deliver`].
-unsafe fn deliver_sized(len: usize, write: impl FnOnce() -> Zeroizing<Vec<u8>>, out: *mut u8, out_cap: usize, out_len: *mut usize) -> Result<(), c_int> {
+pub(crate) unsafe fn deliver_sized(len: usize, write: impl FnOnce() -> Zeroizing<Vec<u8>>, out: *mut u8, out_cap: usize, out_len: *mut usize) -> Result<(), c_int> {
     // SAFETY: by this function's contract.
     let out_len_ref = unsafe { get_mut(out_len) }?;
     if out.is_null() && out_cap > 0 {
@@ -214,7 +224,7 @@ unsafe fn deliver_sized(len: usize, write: impl FnOnce() -> Zeroizing<Vec<u8>>, 
 }
 
 /// A handle for C to hold until it frees it.
-fn boxed<T>(value: T) -> *mut T {
+pub(crate) fn boxed<T>(value: T) -> *mut T {
     Box::into_raw(Box::new(value))
 }
 
@@ -491,7 +501,9 @@ pub unsafe extern "C" fn tacky_omemo_verify_profile(profile: c_int, identity: *c
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn tacky_omemo_identity_convert(from: c_int, to: c_int, identity: *const Key, out: *mut Key) -> c_int {
     run(|| {
-        let (from, to) = (profile(from)?, profile(to)?);
+        // PQ-OMEMO2's identity is in OMEMO 0.3's encoding.
+        let legacy_form = |id: u32| if id == V2::ID { V2::ID } else { Legacy::ID };
+        let (from, to) = (legacy_form(profile(from)?), legacy_form(profile(to)?));
         // SAFETY: the header asks for 32 readable bytes at `identity` and 32 writable ones at `out`.
         let (identity, out) = unsafe { (get(identity)?, get_mut(out)?) };
         *out = match (from, to) {
@@ -687,6 +699,11 @@ pub unsafe extern "C" fn tacky_omemo_prekey_message_identity_profile(profile: c_
     run(|| {
         // SAFETY: the header asks for `len` readable bytes at `message` and 32 writable ones at `out`.
         let (message, out) = unsafe { (bytes(message, len)?, get_mut(out)?) };
+        #[cfg(feature = "pq")]
+        if profile == TACKY_OMEMO_PROFILE_PQ {
+            *out = crate::pq::session::PqSession::prekey_message_identity(message).map_err(code)?;
+            return Ok(());
+        }
         *out = with_profile!(profile, P => wire::parse_prekey_message::<P>(message)).map_err(code)?.identity;
         Ok(())
     })
@@ -701,7 +718,7 @@ pub unsafe extern "C" fn tacky_omemo_session_profile(session: *const Omemo, out:
     run(|| {
         // SAFETY: the header asks for a live session and a writable `out`.
         let (session, out) = unsafe { (get(session)?, get_mut(out)?) };
-        *out = c_int::try_from(session.profile()).expect("1 or 2");
+        *out = c_int::try_from(session.profile()).expect("1, 2 or 3");
         Ok(())
     })
 }
@@ -856,7 +873,7 @@ mod tests {
 
     #[test]
     fn errors_map_to_their_codes() {
-        let codes = [Error::Random, Error::Encoding, Error::Crypto, Error::State, Error::Gap, Error::Prekey, Error::Identity].map(code);
-        assert_eq!(codes, [TACKY_OMEMO_E_RANDOM, TACKY_OMEMO_E_ENCODING, TACKY_OMEMO_E_CRYPTO, TACKY_OMEMO_E_STATE, TACKY_OMEMO_E_GAP, TACKY_OMEMO_E_PREKEY, TACKY_OMEMO_E_IDENTITY]);
+        let codes = [Error::Random, Error::Encoding, Error::Crypto, Error::State, Error::Gap, Error::Prekey, Error::Identity, Error::Stale].map(code);
+        assert_eq!(codes, [TACKY_OMEMO_E_RANDOM, TACKY_OMEMO_E_ENCODING, TACKY_OMEMO_E_CRYPTO, TACKY_OMEMO_E_STATE, TACKY_OMEMO_E_GAP, TACKY_OMEMO_E_PREKEY, TACKY_OMEMO_E_IDENTITY, TACKY_OMEMO_E_STALE]);
     }
 }

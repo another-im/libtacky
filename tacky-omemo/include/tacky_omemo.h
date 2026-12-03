@@ -92,12 +92,19 @@ extern "C" {
  * reaches the caller), not caused by the arguments as such. Nothing is
  * changed. */
 #define TACKY_OMEMO_E_INTERNAL (-10)
+/* PQ-OMEMO2 only: tacky_omemo_session_encrypt_key on a session we started
+ * whose key exchange has gone unanswered for 30 days (libsignal's
+ * MAX_UNACKNOWLEDGED_SESSION_AGE), which is no longer sent on: start a new
+ * session from the peer's bundle. Nothing changed. */
+#define TACKY_OMEMO_E_STALE    (-11)
 
 /* The two profiles, for the _profile functions' `profile` argument; any
  * other number is TACKY_OMEMO_E_ENCODING. The functions without the suffix
  * are OMEMO 0.3's, as they were before OMEMO 2 came. */
 #define TACKY_OMEMO_PROFILE_LEGACY 1   /* OMEMO 0.3, eu.siacs.conversations.axolotl */
 #define TACKY_OMEMO_PROFILE_V2     2   /* OMEMO 2, urn:xmpp:omemo:2 */
+#define TACKY_OMEMO_PROFILE_PQ     3   /* PQ-OMEMO2, urn:monocles:omemo-pq:1, when
+                                         tacky_omemo_has_pq() is 1; below */
 
 /* A device's keys: the identity, the signed pre-key (and the one before it,
  * kept through one rotation), and the one-time pre-keys. One store serves
@@ -489,6 +496,227 @@ int tacky_omemo_payload_seal_v2(const uint8_t *plaintext, size_t len,
  * (or the padding under it) does not verify. */
 int tacky_omemo_payload_open_v2(const uint8_t *key_material, size_t key_len,
                                   const uint8_t *ciphertext, size_t len,
+                                  uint8_t *out, size_t out_cap, size_t *out_len);
+
+/* ---- PQ-OMEMO2 (urn:monocles:omemo-pq:1, proto-XEP OMEMO-PQXDH 0.0.15) ----
+ *
+ * libsignal's protocol version 4 (PQXDH with ML-KEM-1024, SPQR) under a
+ * hybrid identity (ML-DSA-87 beside the store's one X25519 identity), the
+ * transcripts of the proto-XEP's §4.9 and its KMAC256 / AES-256-GCM payload
+ * with a key commitment (§5.4, §5.5). Every function below exists in every
+ * build; one without the profile (tacky-omemo built without its feature
+ * `pq`) answers TACKY_OMEMO_E_ENCODING from each and 0 from
+ * tacky_omemo_has_pq, and takes no TACKY_OMEMO_PROFILE_PQ anywhere.
+ *
+ * Under TACKY_OMEMO_PROFILE_PQ the functions above that take a profile
+ * behave as for TACKY_OMEMO_PROFILE_LEGACY where the identity is concerned
+ * (_identity_profile, _sign_profile, _verify_profile, _identity_convert,
+ * _bundle_profile's EC part: the X25519 key, libsignal's XEdDSA);
+ * _session_initiate_profile is TACKY_OMEMO_E_ENCODING (a session starts from
+ * the whole bundle, _session_initiate_pq), _session_accept_profile accepts a
+ * PreKeySignalMessage of version 4, _prekey_message_identity_profile and
+ * _prekey_message_lookahead_profile read one. The session functions follow a
+ * PQ-OMEMO2 session's profile: _encrypt_key wraps the 32-byte message key
+ * (TACKY_OMEMO_E_STALE as above, by the system clock), _decrypt_key unwraps,
+ * _session_restart is TACKY_OMEMO_E_ENCODING (_session_restart_pq),
+ * _session_profile answers 3. */
+
+#define TACKY_OMEMO_KEM_KEY_LEN      1569 /* 0x0A tag and the ML-KEM-1024 key */
+#define TACKY_OMEMO_PQ_IDENTITY_LEN  2592 /* an ML-DSA-87 public key */
+#define TACKY_OMEMO_PQ_SIGNATURE_LEN 4627 /* an ML-DSA-87 signature */
+
+/* A KEM pre-key as a bundle lists it: <kem-spk id> or <kem-pk id>, the key
+ * with its tag (any tag but 0x0A is TACKY_OMEMO_E_ENCODING wherever one is
+ * taken), and the identity's XEdDSA signature over those 1569 bytes. */
+typedef struct tacky_omemo_kem_prekey {
+    uint32_t id;
+    uint8_t key[TACKY_OMEMO_KEM_KEY_LEN];
+    uint8_t signature[64];
+} tacky_omemo_kem_prekey_t;
+
+/* A bundle's fixed part; its one-time EC pre-keys (tacky_omemo_prekey_t)
+ * and one-time KEM pre-keys travel beside it as arrays, the KEM ones in the
+ * <bundle>'s document order, which the KEM binding hashes. */
+typedef struct tacky_omemo_pq_bundle {
+    uint8_t identity[32];                  /* <ik> */
+    uint32_t signed_prekey_id;             /* <spk id> */
+    uint8_t signed_prekey[32];             /* <spk> */
+    uint8_t signature[64];                 /* <spks>: XEdDSA over 0x05 || spk */
+    tacky_omemo_kem_prekey_t kem_signed_prekey; /* <kem-spk>, <kem-spks> */
+    uint8_t pq_identity[TACKY_OMEMO_PQ_IDENTITY_LEN];   /* <pq-ik> */
+    uint8_t pq_signature[TACKY_OMEMO_PQ_SIGNATURE_LEN]; /* <pq-sig> */
+    uint8_t identity_signature[64];        /* <ik-sig> */
+} tacky_omemo_pq_bundle_t;
+
+/* A <key kex='true'> of a header, for the handshake transcript (§4.9.7):
+ * the <keys jid> as written with only a resource removed (UTF-8; the crate
+ * lower-cases it), the rid, the decoded <key>. */
+typedef struct tacky_omemo_kex_entry {
+    const char *jid;
+    size_t jid_len;
+    uint32_t rid;
+    const uint8_t *message;
+    size_t message_len;
+} tacky_omemo_kex_entry_t;
+
+/* A KEM key of any bytes, for tacky_omemo_pq_kem_binding. */
+typedef struct tacky_omemo_kem_entry {
+    uint32_t id;
+    const uint8_t *key;
+    size_t len;
+} tacky_omemo_kem_entry_t;
+
+/* 1 when this build has PQ-OMEMO2, else 0. */
+int tacky_omemo_has_pq(void);
+
+/* The ML-DSA-87 identity's public key (<pq-ik>). TACKY_OMEMO_E_STATE when
+ * the store has no PQ-OMEMO2 keys (kept before the profile was built:
+ * tacky_omemo_store_refill_kem_prekeys makes them). */
+int tacky_omemo_store_pq_identity(const tacky_omemo_store_t *store,
+                                    uint8_t out[TACKY_OMEMO_PQ_IDENTITY_LEN]);
+
+/* The bundle to publish: `out` (the EC part OMEMO 0.3's, the same keys and
+ * signature), the one-time EC pre-keys into `prekeys` and the one-time KEM
+ * pre-keys into `kem_prekeys`, each by the out_cap convention (both counts
+ * written whenever either does not fit, then TACKY_OMEMO_E_LENGTH), and the
+ * two signatures over the v4 transcript of exactly this bundle, made afresh
+ * at every call. TACKY_OMEMO_E_STATE without PQ keys. */
+int tacky_omemo_store_pq_bundle(const tacky_omemo_store_t *store,
+                                  tacky_omemo_pq_bundle_t *out,
+                                  tacky_omemo_prekey_t *prekeys, size_t prekeys_cap,
+                                  size_t *prekeys_len,
+                                  tacky_omemo_kem_prekey_t *kem_prekeys, size_t kem_cap,
+                                  size_t *kem_len);
+
+/* Top the one-time KEM pre-keys up to 32 once fewer than 24 are left
+ * (§4.5.1), `*made` how many; a store without PQ keys gets them all (and
+ * `*made` 32). Republish and persist when it is not 0. */
+int tacky_omemo_store_refill_kem_prekeys(tacky_omemo_store_t *store, size_t *made);
+
+/* A new KEM signed pre-key; the current one is retired at `now` (the
+ * host's seconds) and kept until pruned, so key exchanges made against an
+ * older bundle still open. TACKY_OMEMO_E_STATE without PQ keys. Persist. */
+int tacky_omemo_store_rotate_kem_signed_prekey(tacky_omemo_store_t *store, uint64_t now);
+
+/* Wipe the KEM signed pre-keys retired before `before`, with their
+ * last-resort tuples (§6.4); `*pruned` how many keys. Persist when not 0. */
+int tacky_omemo_store_prune_kem_prekeys(tacky_omemo_store_t *store, uint64_t before,
+                                          size_t *pruned);
+
+/* The hybrid fingerprint (§4.9.3) of an identity and an ML-DSA-87 key: 128
+ * lowercase hex digits, not NUL-terminated. */
+int tacky_omemo_pq_fingerprint(const uint8_t identity[32],
+                                 const uint8_t pq_identity[TACKY_OMEMO_PQ_IDENTITY_LEN],
+                                 char out[128]);
+
+/* The KEM binding (§4.9.1) over the keys as given, any bytes. */
+int tacky_omemo_pq_kem_binding(uint32_t signed_id, const uint8_t *signed_key,
+                                 size_t signed_len,
+                                 const tacky_omemo_kem_entry_t *one_time, size_t n,
+                                 uint8_t out[64]);
+
+/* Every check of a peer's bundle (§4.4.1, §4.9.2): the EC signed pre-key's
+ * signature, the KEM signed pre-key's and each one-time KEM pre-key's, and
+ * both signatures over the v4 transcript with the KEM binding over all of
+ * `kem_prekeys` in their order. 0 when all verify, TACKY_OMEMO_E_CRYPTO
+ * when any does not, TACKY_OMEMO_E_ENCODING for a KEM key whose tag is not
+ * 0x0A. */
+int tacky_omemo_pq_bundle_verify(const tacky_omemo_pq_bundle_t *bundle,
+                                   const tacky_omemo_kem_prekey_t *kem_prekeys, size_t n);
+
+/* The <pq-auth> of a header with a key exchange (§4.9.7): both identities'
+ * signatures over the handshake transcript of our bare JID `sender`
+ * (UTF-8), our device id `sid` and every <key kex='true'> of the header.
+ * TACKY_OMEMO_E_STATE without PQ keys, TACKY_OMEMO_E_ENCODING for a JID
+ * that is not UTF-8. */
+int tacky_omemo_pq_kex_auth_sign(const tacky_omemo_store_t *store,
+                                   const char *sender, size_t sender_len, uint32_t sid,
+                                   const tacky_omemo_kex_entry_t *entries, size_t n,
+                                   uint8_t pq_identity[TACKY_OMEMO_PQ_IDENTITY_LEN],
+                                   uint8_t pq_signature[TACKY_OMEMO_PQ_SIGNATURE_LEN],
+                                   uint8_t identity_signature[64]);
+
+/* Verify a <pq-auth>: 0 when both signatures verify over the transcript of
+ * the sender's bare JID, the <header sid>, the identity its pre-key message
+ * names and the header's key exchanges, TACKY_OMEMO_E_CRYPTO when either
+ * does not. Call it, and pin the ML-DSA key, before the key exchange is
+ * unwrapped. */
+int tacky_omemo_pq_kex_auth_verify(const char *sender, size_t sender_len, uint32_t sid,
+                                     const uint8_t identity[32],
+                                     const uint8_t pq_identity[TACKY_OMEMO_PQ_IDENTITY_LEN],
+                                     const uint8_t pq_signature[TACKY_OMEMO_PQ_SIGNATURE_LEN],
+                                     const uint8_t identity_signature[64],
+                                     const tacky_omemo_kex_entry_t *entries, size_t n);
+
+/* A session started from a peer's whole bundle (libsignal's
+ * process_prekey_bundle with the hybrid identity) into `*out`: every check
+ * of tacky_omemo_pq_bundle_verify again (TACKY_OMEMO_E_CRYPTO,
+ * TACKY_OMEMO_E_ENCODING), then PQXDH. `prekey_id` the one-time EC pre-key
+ * picked at random from `prekeys`, 0 for none; `kem_prekey_id` the one-time
+ * KEM pre-key picked at random from `kem_prekeys`, 0 for the KEM signed
+ * pre-key (the last resort); an id not in the arrays is
+ * TACKY_OMEMO_E_ENCODING. `registration` our device id (what monocles sends
+ * as the registration id), `now` the host's seconds. */
+int tacky_omemo_session_initiate_pq(const tacky_omemo_store_t *store,
+                                      const tacky_omemo_pq_bundle_t *bundle,
+                                      const tacky_omemo_prekey_t *prekeys, size_t prekeys_len,
+                                      const tacky_omemo_kem_prekey_t *kem_prekeys, size_t kem_len,
+                                      uint32_t prekey_id, uint32_t kem_prekey_id,
+                                      uint32_t registration, uint64_t now,
+                                      tacky_omemo_session_t **out);
+
+/* A PQ-OMEMO2 session started over in place from the peer's bundle, as
+ * _initiate_pq (its registration kept), the state it replaces archived.
+ * TACKY_OMEMO_E_IDENTITY when the bundle's identity is not the session's,
+ * TACKY_OMEMO_E_ENCODING for a session of another profile. */
+int tacky_omemo_session_restart_pq(tacky_omemo_session_t *session,
+                                     const tacky_omemo_store_t *store,
+                                     const tacky_omemo_pq_bundle_t *bundle,
+                                     const tacky_omemo_prekey_t *prekeys, size_t prekeys_len,
+                                     const tacky_omemo_kem_prekey_t *kem_prekeys, size_t kem_len,
+                                     uint32_t prekey_id, uint32_t kem_prekey_id, uint64_t now);
+
+/* tacky_omemo_session_accept_profile, and `*used_kem_prekey` the one-time
+ * KEM pre-key a PQ-OMEMO2 key exchange consumed: 0 for one against the KEM
+ * signed pre-key (its last-resort tuple recorded, the same one again
+ * TACKY_OMEMO_E_STATE) and under the other profiles. */
+int tacky_omemo_session_accept_kem(int profile, tacky_omemo_store_t *store,
+                                     const uint8_t *message, size_t len,
+                                     tacky_omemo_session_t **out,
+                                     uint8_t *key, size_t key_cap, size_t *key_len,
+                                     uint32_t *used_prekey, uint32_t *used_kem_prekey);
+
+/* tacky_omemo_session_decrypt_key, and `*used_kem_prekey` as above. Under
+ * PQ-OMEMO2 a key exchange naming a state we started is TACKY_OMEMO_E_STATE
+ * with nothing changed (§4.4.2 step 4). */
+int tacky_omemo_session_decrypt_key_kem(tacky_omemo_session_t *session,
+                                          tacky_omemo_store_t *store,
+                                          const uint8_t *message, size_t len, int prekey,
+                                          uint8_t *key, size_t key_cap, size_t *key_len,
+                                          uint32_t *used_prekey, uint32_t *used_kem_prekey);
+
+/* Seal a PQ-OMEMO2 payload (the SCE envelope) under a fresh 32-byte message
+ * key: KMAC256 of it over the binding "OMEMO2" 0 sender 0 recipient 0
+ * u32_be(sid) into the AES-256-GCM key and IV, the binding the AAD. The GCM
+ * ciphertext with its tag by the out_cap convention, the key to wrap for
+ * every device into `key`, the key commitment (<commit>) into `commit`.
+ * The JIDs are UTF-8 bare JIDs, used as given. */
+int tacky_omemo_payload_seal_pq(const uint8_t *plaintext, size_t len,
+                                  const char *sender, size_t sender_len,
+                                  const char *recipient, size_t recipient_len,
+                                  uint32_t sid, uint8_t key[32], uint8_t commit[64],
+                                  uint8_t *out, size_t out_cap, size_t *out_len);
+
+/* Open a PQ-OMEMO2 payload: the commitment is compared first, in constant
+ * time (TACKY_OMEMO_E_CRYPTO, nothing decrypted), then the tag
+ * (TACKY_OMEMO_E_CRYPTO). TACKY_OMEMO_E_ENCODING for a key of another length
+ * than 32 or a commitment of another than 64. */
+int tacky_omemo_payload_open_pq(const uint8_t *key, size_t key_len,
+                                  const uint8_t *commit, size_t commit_len,
+                                  const uint8_t *ciphertext, size_t len,
+                                  const char *sender, size_t sender_len,
+                                  const char *recipient, size_t recipient_len,
+                                  uint32_t sid,
                                   uint8_t *out, size_t out_cap, size_t *out_len);
 
 #ifdef __cplusplus
