@@ -203,7 +203,13 @@
 #   ::tacky::xmpp::matrix::sas cancel S CODE ?REASON?
 #   ::tacky::xmpp::matrix::sas receive S TYPE CONTENT NOW   one event of the
 #          peer's, any of them, driving the steps above; a step out of order
-#          cancels m.unexpected_message
+#          cancels m.unexpected_message; a request not answered here hears
+#          only a cancel (the flow is the device's that answered it)
+#   ::tacky::xmpp::matrix::sas elsewhere S CODE ?REASON?   ended by another
+#          device of ours (m.accepted: it answered): cancelled, `by`
+#          elsewhere, nothing sent
+#   ::tacky::xmpp::matrix::sas stale CONTENT NOW -> 1 when a to-device
+#          request's timestamp is over ten minutes old or five minutes ahead
 #   ::tacky::xmpp::matrix::sas tick S NOW    ten minutes after `new`, unless
 #          done: a cancel m.timeout
 #   ::tacky::xmpp::matrix::sas describe S -> {stage emoji decimal verified code
@@ -1435,9 +1441,34 @@ proc ::tacky::xmpp::matrix::sas::cancel {s code {reason ""}} {
         [Bound $s [${J}::jobj code [${J}::jstr $code] reason [${J}::jstr $reason]]]]]
 }
 
+# The verification ended on another device of ours (it answered the
+# request, or cancelled it): over here too, nothing sent.
+proc ::tacky::xmpp::matrix::sas::elsewhere {s code {reason ""}} {
+    if {[Ended $s]} { return [dict create state $s out {}] }
+    if {$reason eq ""} { set reason $code }
+    dict set s stage cancelled
+    dict set s code $code
+    dict set s reason $reason
+    dict set s by elsewhere
+    free $s
+    dict set s handle ""
+    dict create state $s out {}
+}
+
 proc ::tacky::xmpp::matrix::sas::tick {s now} {
     if {[Ended $s] || $now < [dict get $s deadline]} { return [dict create state $s out {}] }
     cancel $s m.timeout "the verification took too long"
+}
+
+# A to-device request too old or too far ahead to take (the spec's ten
+# minutes back, five ahead): one read again from the archive at a
+# catch-up, long over at the other end, is no verification under way. A
+# request without a timestamp is taken.
+proc ::tacky::xmpp::matrix::sas::stale {content now} {
+    namespace upvar ::tacky::xmpp::matrix SAS_TIMEOUT_MS t
+    set ts [::tacky::xmpp::matrix::jval $content timestamp]
+    if {![string is entier -strict $ts]} { return 0 }
+    expr {$ts < $now - $t || $ts > $now + 300000}
 }
 
 proc ::tacky::xmpp::matrix::sas::free {s} {
@@ -1465,6 +1496,14 @@ proc ::tacky::xmpp::matrix::sas::receive {s type content now} {
     if {[Ended $s]} { return [dict create state $s out {}] }
     if {$now >= [dict get $s deadline]} { return [cancel $s m.timeout "the verification took too long"] }
     set stage [dict get $s stage]
+    # A request we have not answered: the rest of the flow is another
+    # device's (one of ours that answered it, in a chat every device of
+    # the account reads), and this one only hears its end. Taking part
+    # here ran a second accept beside the one that answered (other emoji)
+    # and sent cancels into the chat for events out of turn.
+    if {[dict get $s role] eq "responder" && $stage eq "requested" && $type ne "m.key.verification.cancel"} {
+        return [dict create state $s out {}]
+    }
     switch -- $type {
         m.key.verification.ready {
             if {[dict get $s role] ne "requester" || $stage ne "requested"} {

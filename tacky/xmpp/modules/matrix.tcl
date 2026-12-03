@@ -1106,8 +1106,11 @@ tacky::type tacky_matrix {
                 }
                 continue
             }
-            set r [::tacky::xmpp::matrix::sas tick [dict get $s s] $now]
-            $self SasStep $txn $r
+            # One verification failing here (its cancel not written) stops
+            # neither the others' timeouts nor the next tick.
+            if {[catch {$self SasStep $txn [::tacky::xmpp::matrix::sas tick [dict get $s s] $now]} err]} {
+                jlog warn "matrix: a verification's timeout: $err"
+            }
             if {![dict exists $Sas $txn]} continue
             set st [dict get $Sas $txn s]
             if {[dict get $st stage] in {done cancelled} && $now >= [dict get $st deadline]} {
@@ -3348,6 +3351,12 @@ tacky::type tacky_matrix {
             jlog inform "matrix: a message to $chat failed: $why"
             $client message MarkOutgoingFailed $chat [dict get $job oid] matrix 0 $why
         }
+        # A verification's event that did not go: the verification ends
+        # here (a cancel that did not go ends nothing more).
+        if {$why ne "" && [dict get $job kind] eq "event" && [dict getdef $job sas ""] ne ""
+                && [dict getdef $job type ""] ne "m.key.verification.cancel"} {
+            $self SasUnsent [dict get $job sas] $why
+        }
         $self Later Pump $chat
     }
 
@@ -4897,13 +4906,20 @@ tacky::type tacky_matrix {
     method SasSend {e etype content} {
         set s [dict get $e s]
         if {[dict get $s transport] eq "to_device"} {
-            $self ToDevice $etype [list [list [dict get $s them user] [dict get $s them device] $content]]
+            $self ToDevice $etype [list [list [dict get $s them user] [dict get $s them device] $content]] \
+                [mymethod SasToDeviceSent [dict get $e key] $etype]
             return
         }
         set chat [dict get $e chat]
         set oid [tacky::clock microseconds]
         $self Enqueue $chat [dict create kind event oid $oid type $etype content $content \
             sas [dict get $e key]]
+    }
+
+    # FAILED the {mxid dev} our to-device verification event did not go to.
+    method SasToDeviceSent {key etype failed} {
+        if {![llength $failed] || $etype eq "m.key.verification.cancel"} return
+        $self SasUnsent $key "no address for [lindex $failed 0]"
     }
 
     method SasFind {mxid txn} {
@@ -4960,6 +4976,10 @@ tacky::type tacky_matrix {
         if {$txn eq ""} return
         set now [tacky::clock milliseconds]
         if {$etype eq "m.key.verification.request"} {
+            if {[::tacky::xmpp::matrix::sas stale $content $now]} {
+                jlog inform "matrix: a verification request from $sender too old or too far ahead (its timestamp), ignored"
+                return
+            }
             if {[$self SasFind $sender $txn] ne "" || ![$self SasAdmit $sender $txn]} return
             set dev [::tacky::xmpp::matrix::jval $content from_device]
             set s [::tacky::xmpp::matrix::sas new responder to_device $txn \
@@ -4978,13 +4998,17 @@ tacky::type tacky_matrix {
     # An in-room verification event (in a DM: §3.4).
     method SasRoom {chat room f etype content} {
         set sender [dict get $f sender]
-        if {$sender eq "" || $sender eq [$self OwnMxid]} return
+        if {$sender eq ""} return
         # Between XMPP accounts every event names its stanza (megolm-0 §6),
         # a field added under the verification's own content: the start
         # that both sides hash for the commitment is the content without
         # it (megolm-0 §8.1).
         if {[dict getdef $f native 0]} {
             set content [::tacky::xmpp::matrix::jdel $content net.process-one.xmpp-id]
+        }
+        if {$sender eq [$self OwnMxid]} {
+            $self SasOwnRoomEvent $etype $content
+            return
         }
         set now [tacky::clock milliseconds]
         if {$etype eq "m.room.message"} {
@@ -5002,6 +5026,53 @@ tacky::type tacky_matrix {
         set key [$self SasFind $sender $txn]
         if {$key eq ""} return
         $self SasStep $key [::tacky::xmpp::matrix::sas receive [dict get $Sas $key s] $etype $content $now]
+    }
+
+    # An in-room verification event of our own account, from another of
+    # our devices (every device of the account reads the chat, and each
+    # took the request in): the request it answered (ready, start) or
+    # ended (cancel, done) is over on this device, which never answered
+    # it -- told as cancelled m.accepted or with the cancel's code, nothing
+    # sent (the spec's "accepted elsewhere"). Until 1.3.1 the other
+    # devices kept showing the request, and took the requester's start as
+    # theirs.
+    method SasOwnRoomEvent {etype content} {
+        if {$etype ni {m.key.verification.ready m.key.verification.start
+                m.key.verification.cancel m.key.verification.done}} return
+        set dev [::tacky::xmpp::matrix::jval $content from_device]
+        if {$dev ne "" && $dev eq [$self OwnDevice]} return
+        set txn [::tacky::xmpp::matrix::jval $content m.relates_to event_id]
+        if {$txn eq ""} return
+        dict for {key e} $Sas {
+            set s [dict get $e s]
+            if {[dict get $s txn] ne $txn || [dict get $s role] ne "responder"
+                    || [dict get $s stage] ne "requested"} continue
+            if {$etype eq "m.key.verification.cancel"} {
+                set code [::tacky::xmpp::matrix::jval $content code]
+                if {$code eq ""} { set code m.user }
+                set r [::tacky::xmpp::matrix::sas elsewhere $s $code \
+                    [::tacky::xmpp::matrix::jval $content reason]]
+            } else {
+                set r [::tacky::xmpp::matrix::sas elsewhere $s m.accepted "answered on another device"]
+            }
+            $self SasStep $key $r
+        }
+    }
+
+    # A verification event of ours that could not go (no chat to carry it,
+    # no address for the peer): the verification ends here, cancelled with
+    # why, so neither the host nor the user waits for an answer that the
+    # peer was never asked for. Nothing more is sent.
+    method SasUnsent {key why} {
+        if {![dict exists $Sas $key]} return
+        set s [dict get $Sas $key s]
+        if {[dict get $s stage] in {done cancelled}} return
+        jlog inform "matrix: a verification event for [dict get $Sas $key mxid] could not be sent: $why"
+        dict set s stage cancelled
+        dict set s code m.user
+        dict set s reason "not sent: $why"
+        dict set s by us
+        $self SasStep $key [dict create state $s out {}]
     }
 
     # A verification done: what its MACs proved, trusted.

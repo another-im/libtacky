@@ -688,6 +688,144 @@ test megolm-verify-user-without-a-device-picks-the-one-here \
         list [dict get $s device] [expr {[dict get $s device] eq [::mgx::dev d]}] [dict get [::mgx::sasOf d] -stage]
     } -match glob -result {* 1 requested}
 
+# Juliet's <Sas> events by device: {client {txn stage reason emoji} ...},
+# the last each client emitted (c and e are one account: -acc is the same,
+# so they are told apart by the device the event names on romeo's side
+# and by what each holds).
+proc ::mgx::sasHeld {cl key} {
+    if {[catch {$cl matrix SasView $key} v]} { return "" }
+    list [dict get $v stage] [dict get $v reason] [llength [dict get $v emoji]]
+}
+proc ::mgx::sasKeys {cl} {
+    dict keys [set [lsearch -inline [$cl matrix info vars] *::Sas]]
+}
+
+test megolm-sas-a-request-answered-on-another-device-ends-there \
+    {in a Megolm 1:1 both of juliet's devices take romeo's request in; c accepts: e never takes romeo's start as its own (no accept, no emoji of its own), it ends m.accepted on c's ready, sending nothing; c and romeo reach the same seven emoji} \
+    {*}$::mgx::common -body {
+        ::mgx::up {c e d}
+        ::mgx::on
+        c message send -chat $::mgx::ROMEO -body hello
+        ::mgx::pump
+        ::mgx::on d
+        d message send -chat $::mgx::JULIET -body hi
+        ::mgx::pump
+        set s [d matrix verify_user -mxid [::mgx::mxid c]]
+        ::mgx::pump
+        set key [lindex [::mgx::sasKeys c] end]
+        set out [list [::mgx::sasHeld c $key] [::mgx::sasHeld e $key]]
+        set before [llength [::mgx::wrote e message]]
+        c matrix sas_accept -txn $key
+        ::mgx::pump
+        set dv [d matrix SasView [dict get $s txn]]
+        set cv [c matrix SasView $key]
+        lappend out [::mgx::sasHeld c $key] [::mgx::sasHeld e $key] [dict get $dv stage] \
+            [expr {[dict get $dv emoji] eq [dict get $cv emoji]}] \
+            [expr {[llength [::mgx::wrote e message]] - $before}]
+    } -result {{requested {} 0} {requested {} 0} {keys {} 7} {cancelled m.accepted 0} keys 1 0}
+
+test megolm-sas-a-request-declined-on-another-device-ends-there \
+    {juliet's c declines romeo's in-chat request (sas_cancel): romeo hears m.user, and e, which took the request in too, ends with the same code} \
+    {*}$::mgx::common -body {
+        ::mgx::up {c e d}
+        ::mgx::on
+        c message send -chat $::mgx::ROMEO -body hello
+        ::mgx::pump
+        ::mgx::on d
+        d message send -chat $::mgx::JULIET -body hi
+        ::mgx::pump
+        set s [d matrix verify_user -mxid [::mgx::mxid c]]
+        ::mgx::pump
+        set key [lindex [::mgx::sasKeys c] end]
+        c matrix sas_cancel -txn $key
+        ::mgx::pump
+        set dv [d matrix SasView [dict get $s txn]]
+        list [dict get $dv stage] [dict get $dv reason] [::mgx::sasHeld e $key]
+    } -result {cancelled m.user {cancelled m.user 0}}
+
+test megolm-sas-a-to-device-request-declined-reaches-the-requester \
+    {romeo's to-device request to c, declined there (sas_cancel): romeo's own verification leaves its wait, cancelled m.user, <Sas> told} \
+    {*}$::mgx::common -body {
+        ::mgx::up {c d}
+        d matrix state -jid $::mgx::JULIET
+        ::mgx::pump
+        set s [d matrix verify_user -mxid [::mgx::mxid c] -device [::mgx::dev c]]
+        ::mgx::pump
+        set txn [dict get $s txn]
+        set out [list [lindex [::mgx::sasHeld c $txn] 0]]
+        set ::_emitted {}
+        c matrix sas_cancel -txn $txn
+        ::mgx::pump
+        set told [lmap e [::mgx::events matrix <Sas>] {
+            if {[dict get $e -acc] ne $::mgx::ROMEO} continue
+            list [dict get $e -stage] [dict get $e -reason]
+        }]
+        lappend out [::mgx::sasHeld d $txn] [lindex $told end]
+    } -result {requested {cancelled m.user 0} {cancelled m.user}}
+
+test megolm-sas-a-request-nobody-answers-times-out-at-the-requester \
+    {ten minutes after romeo's request with no answer, romeo's verification is cancelled m.timeout, <Sas> told, and c hears the cancel} \
+    {*}$::mgx::common -body {
+        ::mgx::up {c d}
+        d matrix state -jid $::mgx::JULIET
+        ::mgx::pump
+        set s [d matrix verify_user -mxid [::mgx::mxid c] -device [::mgx::dev c]]
+        ::mgx::pump
+        set txn [dict get $s txn]
+        set ::_emitted {}
+        d matrix Tick [expr {[clock milliseconds] + 9 * 60000}]
+        set early [lindex [::mgx::sasHeld d $txn] 0]
+        d matrix Tick [expr {[clock milliseconds] + 10 * 60000 + 1000}]
+        ::mgx::pump
+        # Romeo's is let go in the same tick (over and past its time), once told.
+        set told [lmap e [::mgx::events matrix <Sas>] {
+            if {[dict get $e -acc] ne $::mgx::ROMEO} continue
+            list [dict get $e -txn] [dict get $e -stage] [dict get $e -reason]
+        }]
+        list $early [expr {$told eq [list [list $txn cancelled m.timeout]]}] [::mgx::sasHeld c $txn]
+    } -result {requested 1 {cancelled m.timeout 0}}
+
+test megolm-sas-a-stale-request-from-the-archive-is-not-taken \
+    {a to-device request whose timestamp is an hour old (read again from the archive at a catch-up), or ten minutes ahead, opens no verification; one of now does} \
+    {*}$::mgx::common -body {
+        ::mgx::up {c d}
+        set dev [::mgx::dev c]
+        set n 0
+        foreach ago [list 3600000 -600000 0] {
+            set txn stale[incr n]
+            set body [::mgx::M jtext [::mgx::M jobj from_device [::mgx::M jstr [::mgx::dev d]] \
+                methods [::mgx::M jarr [::mgx::M jstr m.sas.v1]] \
+                timestamp [::mgx::M jint [expr {[clock milliseconds] - $ago}]] transaction_id [::mgx::M jstr $txn]]]
+            c conn feed [j message -from [::mgx::full d] -to $::mgx::JULIET -type chat -id td$n {
+                j to-device -ns $::mgx::NS -type m.key.verification.request -txn td$n {
+                    j device -id $dev -body $body
+                }
+            }]
+            ::mgx::pump
+        }
+        lsort [::mgx::sasKeys c]
+    } -result {stale3}
+
+test megolm-sas-an-answer-that-cannot-go-ends-the-verification \
+    {romeo's in-chat request reaches e, whose own 1:1 with romeo is not Megolm: e's accept cannot go into the chat, so e's verification ends cancelled (m.user, not sent) instead of waiting for ever} \
+    {*}$::mgx::common -body {
+        ::mgx::up {c e d}
+        ::mgx::on
+        c message send -chat $::mgx::ROMEO -body hello
+        ::mgx::pump
+        ::mgx::on d
+        d message send -chat $::mgx::JULIET -body hi
+        ::mgx::pump
+        set s [d matrix verify_user -mxid [::mgx::mxid c]]
+        ::mgx::pump
+        set key [lindex [::mgx::sasKeys e] end]
+        set st [dict remove [e matrix state -jid $::mgx::ROMEO] members]
+        e matrix sas_accept -txn $key
+        ::mgx::pump
+        set v [e matrix SasView $key]
+        list [dict get $st encrypted] [dict get $v stage] [dict get $v reason]
+    } -result {0 cancelled m.user}
+
 test megolm-the-device-item-carries-the-omemo-binding \
     {the item names our OMEMO device with both signatures; romeo, holding our OMEMO key, reports the device bound} \
     {*}$::mgx::common -body {
