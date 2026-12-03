@@ -111,7 +111,11 @@ pub struct Store {
     /// than wiped. Kept in the record, so a store the host reads back (its
     /// own undo of a refused message, an app killed in the catch-up) holds
     /// as the one it replaces did, until the host lets go.
-    holding: bool,
+    pub(crate) holding: bool,
+    /// PQ-OMEMO2's keys ([`crate::pq::keys`]): none in a store kept before
+    /// the profile was built, until `refill_kem_prekeys` makes them.
+    #[cfg(feature = "pq")]
+    pub(crate) pq: Option<crate::pq::keys::PqKeys>,
 }
 
 impl Store {
@@ -120,8 +124,21 @@ impl Store {
     pub fn generate() -> Result<Self, Error> {
         let identity = KeyPair::generate()?;
         let signed = SignedPreKey::generate(1, &identity)?;
-        let mut store = Store { identity, signed, previous: None, prekeys: Vec::with_capacity(PREKEYS), next_id: 2, accepted: Vec::new(), spent: Vec::new(), holding: false };
+        let mut store = Store {
+            identity,
+            signed,
+            previous: None,
+            prekeys: Vec::with_capacity(PREKEYS),
+            next_id: 2,
+            accepted: Vec::new(),
+            spent: Vec::new(),
+            holding: false,
+            #[cfg(feature = "pq")]
+            pq: None,
+        };
         store.refill_prekeys()?;
+        #[cfg(feature = "pq")]
+        store.generate_pq()?;
         Ok(store)
     }
 
@@ -233,8 +250,15 @@ impl Store {
     /// for the host to keep it.
     pub fn hold_spent_prekeys(&mut self, on: bool) -> bool {
         self.holding = on;
-        if on || self.spent.is_empty() {
+        if on {
             return false;
+        }
+        #[cfg(feature = "pq")]
+        let kem = self.wipe_spent_kem_prekeys();
+        #[cfg(not(feature = "pq"))]
+        let kem = false;
+        if self.spent.is_empty() {
+            return kem;
         }
         self.spent.clear();
         true
@@ -294,6 +318,10 @@ impl Store {
         //      (since 1.3.0-beta6; absent, read as none)
         //   8  holding                    uint32 1 while spent pre-keys are
         //                                 held (since 1.3.0-beta6; absent: 0)
+        //   9  PQ-OMEMO2's keys           message, crate::pq::keys::PqKeys::write
+        //                                 (feature `pq`; absent: none yet. A
+        //                                 build without the feature ignores
+        //                                 it, and its to_bytes drops it)
         //
         // Written in one pass into one buffer of `encoded_len` bytes, each
         // nested message in place rather than in a buffer of its own.
@@ -319,6 +347,11 @@ impl Store {
         if self.holding {
             store.uint(8, 1);
         }
+        #[cfg(feature = "pq")]
+        if let Some(pq) = &self.pq {
+            store.nested(9, pq.encoded_len());
+            pq.write(&mut store);
+        }
         assert_eq!(store.len(), len, "the record's length as computed");
         store.finish_secret()
     }
@@ -334,6 +367,19 @@ impl Store {
             + self.accepted.iter().map(|(id, base)| bytes_len(6, accepted_len(*id, base))).sum::<usize>()
             + self.spent.iter().map(|prekey| bytes_len(7, prekey_len(prekey))).sum::<usize>()
             + if self.holding { uint_len(8, 1) } else { 0 }
+            + self.pq_encoded_len()
+    }
+
+    /// The length of field 9, PQ-OMEMO2's keys.
+    #[cfg(feature = "pq")]
+    fn pq_encoded_len(&self) -> usize {
+        self.pq.as_ref().map_or(0, |pq| protobuf::bytes_len(9, pq.encoded_len()))
+    }
+
+    /// No PQ-OMEMO2 keys without the feature.
+    #[cfg(not(feature = "pq"))]
+    fn pq_encoded_len(&self) -> usize {
+        0
     }
 
     /// The inverse of [`Store::to_bytes`]; anything else is
@@ -376,6 +422,8 @@ impl Store {
                 Some(1) => true,
                 Some(_) => return Err(Error::Encoding),
             },
+            #[cfg(feature = "pq")]
+            pq: protobuf::bytes(&fields, 9)?.map(|bytes| crate::pq::keys::PqKeys::read(bytes, &identity)).transpose()?,
         };
         store.check()?;
         Ok(store)
@@ -384,6 +432,8 @@ impl Store {
     /// What [`Store::from_bytes`] asks of a record beyond its encoding.
     fn check(&self) -> Result<(), Error> {
         let mut ids: Vec<u32> = self.prekeys.iter().chain(&self.spent).map(|prekey| prekey.id).chain(std::iter::once(&self.signed).chain(&self.previous).map(|signed| signed.id)).collect();
+        #[cfg(feature = "pq")]
+        ids.extend(self.pq.iter().flat_map(|pq| pq.ids()));
         ids.sort_unstable();
         let unique = ids.windows(2).all(|pair| pair[0] != pair[1]);
         if !unique || ids.first() == Some(&0) || ids.last().is_some_and(|&last| self.next_id <= last) {
@@ -410,6 +460,8 @@ impl Store {
             accepted: Vec::new(),
             spent: Vec::new(),
             holding: false,
+            #[cfg(feature = "pq")]
+            pq: None,
         }
     }
 
@@ -417,14 +469,22 @@ impl Store {
     /// `first`: for the tests of ids past a byte and up to 2^32 - 1.
     #[cfg(test)]
     pub(crate) fn renumber_prekeys(&mut self, first: u32) -> Result<(), Error> {
+        // PQ-OMEMO2's KEM ids come from the same counter: made again after.
+        #[cfg(feature = "pq")]
+        let pq = self.pq.take().is_some();
         self.prekeys.clear();
         self.next_id = first;
-        self.refill_prekeys().map(|_| ())
+        self.refill_prekeys()?;
+        #[cfg(feature = "pq")]
+        if pq {
+            self.generate_pq()?;
+        }
+        Ok(())
     }
 
     /// The next id, counted on. After 2^32 - 1 keys the counter wraps
     /// past 0, which no key may have; no device lives that long.
-    fn take_id(&mut self) -> u32 {
+    pub(crate) fn take_id(&mut self) -> u32 {
         let id = self.next_id;
         self.next_id = id.wrapping_add(1).max(1);
         id
@@ -655,6 +715,12 @@ mod tests {
             if store.holding {
                 out.uint(8, 1);
             }
+            #[cfg(feature = "pq")]
+            if let Some(pq) = &store.pq {
+                let mut message = Writer::new();
+                pq.write(&mut message);
+                out.bytes(9, &message.finish());
+            }
             out.finish()
         }
         // (2, not 1: the generated store's first signed pre-key has id 1,
@@ -848,6 +914,10 @@ mod tests {
     fn prekey_ids_past_a_byte_survive_to_bytes() {
         let wide = [127, 128, 255, 256, 300, 65_535, 65_536, (1 << 24) - 1, 1 << 24, (1 << 31) - 1, 1 << 31, u32::MAX - 1];
         let mut store = Store::generate().unwrap();
+        #[cfg(feature = "pq")]
+        {
+            store.pq = None;
+        }
         store.prekeys.truncate(wide.len());
         for (prekey, id) in store.prekeys.iter_mut().zip(wide) {
             prekey.id = id;

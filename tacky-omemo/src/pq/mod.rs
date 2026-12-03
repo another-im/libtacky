@@ -22,6 +22,7 @@
 //! KEM signed pre-key (with the ones it replaced, kept for a grace period),
 //! the one-time KEM pre-keys and the tracker of last-resort key exchanges.
 
+pub mod keys;
 pub mod payload;
 pub mod wire;
 pub mod transcript;
