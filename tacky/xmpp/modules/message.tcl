@@ -3981,7 +3981,7 @@ tacky::type tacky_message {
             if {$enc ne ""} {
                 j origin-id -ns urn:xmpp:sid:0 -id $rid
                 j #as-is $enc
-                j encryption -ns urn:xmpp:eme:0 -namespace [::xmpp::client::omemo::ns v2]
+                j #as-is [::xmpp::client::omemo::emeNode [::xmpp::client::omemo::profileOf $enc]]
             } else {
                 foreach n $content { j #as-is $n }
             }
@@ -5992,7 +5992,7 @@ tacky::type tacky_message {
     proc StanzaProfiles {stanza} {
         if {$stanza eq ""} { return {} }
         set ps [lmap n [xsearch $stanza encrypted] {::xmpp::client::omemo::profileOf $n}]
-        lmap p {v2 legacy} { if {$p ni $ps} continue; set p }
+        lmap p {pq v2 legacy} { if {$p ni $ps} continue; set p }
     }
 
     # The readable record of an OMEMO wire stanza: the stanza with its
@@ -6176,6 +6176,8 @@ tacky::type tacky_message {
             lappend signals [j markable -ns urn:xmpp:chat-markers:0]
         }
         set encNodes {}
+        set hintsOutside {}
+        set profiles {}
         set pointersInside 0
         set pointersOutside [expr {!$encWire}]
         if {$encWire} {
@@ -6219,6 +6221,16 @@ tacky::type tacky_message {
             # ciphertext at the write (WriteOrFail).
             set ttl [$self SendTimer $chatJid $oid $more]
             if {$ttl > 0} { lappend inside [ephemeral::node $ttl] }
+            # A chat on PQ-OMEMO2: the hints asking for a receipt and a
+            # marker stay beside the ciphertext, where its readers look
+            # (proto-XEP OMEMO-PQXDH §4.7); the rest of the signals go in.
+            set hintsOutside {}
+            if {![catch {$client omemo pq_chat $chatJid} pqChat] && $pqChat} {
+                set hintsOutside [lmap n $signals {
+                    if {[dict get $n tag] ni {request markable}} continue; set n }]
+                set signals [lmap n $signals {
+                    if {[dict get $n tag] in {request markable}} continue; set n }]
+            }
             set encNodes [$client omemo encrypt_message $chatJid $body \
                 [list {*}$inside {*}$extra {*}$pointers {*}$signals]]
             # Whom a room send leaves out, for the row (BuiltLeftOut).
@@ -6229,7 +6241,7 @@ tacky::type tacky_message {
             while {[dict size $BuiltProfiles] > $MaxBuiltProfiles} {
                 DropOldestKey BuiltProfiles
             }
-            set pointersInside [expr {"v2" in $profiles}]
+            set pointersInside [::xmpp::client::omemo::envelopeIn $profiles]
             set pointersOutside [expr {"legacy" in $profiles}]
             # What the envelope holds beside the body, for the record: the
             # nodes handed to encrypt_message when an OMEMO 2 element went
@@ -6315,10 +6327,11 @@ tacky::type tacky_message {
                 # by the <encrypted/> and never reads the marker beside it
                 # (omemo.tcl ForeignEncryption). No name: both namespaces
                 # are XEP-0380's own, for which it says none is sent.
-                j encryption -ns urn:xmpp:eme:0 -namespace \
-                    [::xmpp::client::omemo::ns [expr {$pointersInside ? "v2" : "legacy"}]]
+                # PQ-OMEMO2's names itself (it is no XEP's namespace).
+                j #as-is [::xmpp::client::omemo::emeNode $profiles]
                 # XEP-0334: keep it, archive and offline storage alike.
                 j store -ns urn:xmpp:hints
+                foreach n $hintsOutside { j #as-is $n }
             } else {
                 # The readable record keeps its marker and the real text.
                 # Nothing is encrypted here: the marker names the profile
@@ -6328,9 +6341,7 @@ tacky::type tacky_message {
                 # record written before any wire stanza (an upload's,
                 # which RetrySend rewrites once the wire is built).
                 if {$omemo} {
-                    j encryption -ns urn:xmpp:eme:0 -namespace \
-                        [::xmpp::client::omemo::ns [expr {
-                            "v2" in [dict getdef $BuiltProfiles $oid {}] ? "v2" : "legacy"}]]
+                    j #as-is [::xmpp::client::omemo::emeNode [dict getdef $BuiltProfiles $oid {}]]
                 }
                 if {!$nobody} { j body -body $body }
             }
@@ -8144,12 +8155,11 @@ tacky::type tacky_message {
                       j url-data -ns http://jabber.org/protocol/url-data -target $url }]}] \
             [j fallback -ns urn:xmpp:fallback:0 -for urn:xmpp:sfs:0 { j body }]]
         set encNodes [$client omemo encrypt_message $chatJid $url $inside]
-        set v2 [expr {"v2" in [lmap n $encNodes {::xmpp::client::omemo::profileOf $n}]}]
+        set profiles [lmap n $encNodes {::xmpp::client::omemo::profileOf $n}]
         return [j message -to $toJid -type $msgType -id $id {
             foreach n $encNodes { j #as-is $n }
             j body -body $::xmpp::client::omemo::FALLBACK_BODY
-            j encryption -ns urn:xmpp:eme:0 -namespace \
-                [::xmpp::client::omemo::ns [expr {$v2 ? "v2" : "legacy"}]]
+            j #as-is [::xmpp::client::omemo::emeNode $profiles]
             j no-push -ns https://ns.another.im/push-hint/0 -kind sources
             j store -ns urn:xmpp:hints
         }]
@@ -10107,7 +10117,7 @@ tacky::type tacky_message {
         # OMEMO 2 message inside its envelope alone (BuildMessageStanza), any
         # other beside its body or ciphertext, where a reader of the clear or
         # of OMEMO 0.3 (alone or in a double envelope) finds it.
-        if {$row ne "" && [dict getdef $row eph_ttl 0] > 0 && [StanzaProfiles $stanza] ne "v2"} {
+        if {$row ne "" && [dict getdef $row eph_ttl 0] > 0 && [StanzaProfiles $stanza] ni {v2 pq}} {
             set stanza [ephemeral::with $stanza [dict get $row eph_ttl]]
         }
         try {
@@ -12120,6 +12130,12 @@ tacky::type tacky_message {
                 $self ArmRetractionTimer
                 return
             }
+            # A chat on PQ-OMEMO2 sends nothing of it in the clear: its
+            # readers would not believe it, and the server would learn it.
+            if {![catch {$client omemo pq_chat $chatJid} pqChat] && $pqChat} {
+                jlog warn "message: retraction of $targetId in $chatJid not sent: it could not be sealed under PQ-OMEMO2 ($enc)"
+                return
+            }
             jlog debug "message: retraction of $targetId in $chatJid not sealed ($enc): the bare <retract/> alone"
             $self WriteRetraction $chatJid $targetId bare
             return
@@ -12160,7 +12176,9 @@ tacky::type tacky_message {
         $client write [j message -to $toJid -type $msgType -id $rid {
             j origin-id -ns urn:xmpp:sid:0 -id $rid
             if {$form eq "sealed"} { j #as-is $enc }
-            if {$form ne "sealed" || $hint} {
+            # Never beside a PQ-OMEMO2 element, whose readers believe only
+            # what it seals (proto-XEP OMEMO-PQXDH §4.7.1).
+            if {$form ne "sealed" || ($hint && [::xmpp::client::omemo::profileOf $enc] ne "pq")} {
                 j retract -ns urn:xmpp:message-retract:1 -id $targetId
             }
             if {$form eq "clear"} {
@@ -12168,8 +12186,7 @@ tacky::type tacky_message {
                 j fallback -ns urn:xmpp:fallback:0 -for urn:xmpp:message-retract:1
             }
             if {$form eq "sealed"} {
-                j encryption -ns urn:xmpp:eme:0 \
-                    -namespace [::xmpp::client::omemo::ns v2]
+                j #as-is [::xmpp::client::omemo::emeNode [::xmpp::client::omemo::profileOf $enc]]
             }
             j store -ns urn:xmpp:hints
         }]
@@ -12198,9 +12215,20 @@ tacky::type tacky_message {
     # fetched again after every sign-in) wait for them: the first receipt
     # after a sign-in would go in the clear. Any other chat goes on clear
     # while either is so.
+    #
+    # A chat on PQ-OMEMO2 (omemo pq_chat) seals every signal whatever the
+    # servers say, and never sends one in the clear (proto-XEP OMEMO-PQXDH
+    # §6.13): one that cannot be sealed waits for the keys, and is dropped
+    # at its deadline.
     method SealedSignal {chatJid content} {
         if {[IsMucChatJid $chatJid]} { return clear }
         if {[$self OutgoingEncMode $chatJid chat] ne "omemo"} { return clear }
+        if {![catch {$client omemo pq_chat [jid bare $chatJid]} pqChat] && $pqChat} {
+            if {[catch {$client omemo encrypt_bodiless [jid bare $chatJid] $content} enc] || $enc eq ""} {
+                return {wait keys}
+            }
+            return [list sealed $enc]
+        }
         set ours [$self SealedSignalsState [jid domain [$client cget -jid]]]
         set theirs [$self SealedSignalsState [jid domain $chatJid]]
         if {$ours eq "0" || $theirs eq "0"} { return clear }
@@ -12760,7 +12788,7 @@ tacky::type tacky_message {
             j origin-id -ns urn:xmpp:sid:0 -id $rid
             if {$enc ne ""} {
                 j #as-is $enc
-                j encryption -ns urn:xmpp:eme:0 -namespace [::xmpp::client::omemo::ns v2]
+                j #as-is [::xmpp::client::omemo::emeNode [::xmpp::client::omemo::profileOf $enc]]
             } else {
                 j #as-is $node
             }
@@ -15217,6 +15245,11 @@ tacky::type tacky_message {
         # names no identity.
         set targetFp [dict get $row sender_fp]
         if {$targetFp ni {"" backup} && [dict get $corr sender_fp] ne $targetFp} { return 0 }
+        # PQ-OMEMO2 (proto-XEP OMEMO-PQXDH §4.6.10): an original read or sent
+        # under it is corrected only by a correction sealed under it too,
+        # never under another profile, as never in the clear.
+        if {[dict getdef $row omemo_profiles ""] eq "pq"
+                && [dict getdef $corr omemo_profiles ""] ne "pq"} { return 0 }
         return 1
     }
 
@@ -15277,6 +15310,8 @@ tacky::type tacky_message {
             sender [$self resolveSender $chatJid $msgNode] \
             moderated_by $by reason $reason \
             encryption "" \
+            opened_by [OpenedBy $msgNode] \
+            omemo_profiles [dict getdef $msgNode omemo_profile ""] \
             sender_fp [dict getdef $msgNode sender_fp ""]]
         lassign [$self PatchTarget $chatJid retract $r] found row
         if {!$found} {
@@ -15321,10 +15356,13 @@ tacky::type tacky_message {
                 return [expr {$orig ne "" && $orig in [list [dict get $row server_id] \
                     [dict get $row origin_id] [dict get $row own_id]]}]
             }
+            if {![$self PqRetractionOk $r $row]} { return 0 }
             return [$self SameAuthor $chatJid [dict get $r sender] \
                 [dict get $row occupant_id] $targetFrom $targetOwn \
                 [dict get $row timestamp]]
-        } elseif {[IsMucChatJid $chatJid]} {
+        }
+        if {![$self PqRetractionOk $r $row]} { return 0 }
+        if {[IsMucChatJid $chatJid]} {
             # A PM: the partner retracts its own row (both room/nick), and
             # we ours (a carbon from any of our resources).
             set myBare [jid norm [jid bare [$client cget -jid]]]
@@ -15333,6 +15371,18 @@ tacky::type tacky_message {
                 : !$targetOwn && [jid norm $rawFrom] eq [jid norm $targetFrom]}]
         }
         return [expr {[jid bare $rawFrom] eq [jid bare $targetFrom]}]
+    }
+
+    # PQ-OMEMO2 (proto-XEP OMEMO-PQXDH §4.6.10): an original read or sent
+    # under it is retracted by its author only from inside an envelope of
+    # the same profile, under the same sender identity (the room's own
+    # moderation, a deletion alone, is RetractionAllowed's before this).
+    # Anything else leaves it as it is.
+    method PqRetractionOk {r row} {
+        if {[dict getdef $row omemo_profiles ""] ne "pq"} { return 1 }
+        if {[dict getdef $r opened_by ""] ne "omemo" || [dict getdef $r omemo_profiles ""] ne "pq"} { return 0 }
+        set fp [dict get $row sender_fp]
+        expr {$fp eq "" || [dict getdef $r sender_fp ""] eq $fp}
     }
 
     # Apply a `reaction` verdict to the store and, when the target
