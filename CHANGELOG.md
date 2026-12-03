@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+## 1.3.2 — 2026-12-04
+
+A patch of the 1.3 line: a renamed MUC/Sub subscriber is one person in
+`muc people`, a row gone already is no error (a delete, a view), and a
+mucservice backend can give its occupants' avatar hashes.
+
 Host-visible
 - message `delete`: an id no message of the chat has is a row gone
   already, skipped with the others deleted, no error (0 and no
@@ -18,6 +24,16 @@ Host-visible
   one sends the presence again. Without the key nothing changes. A
   gateway's occupants had no avatar in clients that ask an occupant's
   vCard only once its presence names a hash (tackygram#15).
+
+Fixed
+- A MUC/Sub subscriber who changed their nick is one person (issue 74):
+  ejabberd keeps a subscription's old nick, so `muc people` listed the
+  old nick as someone absent beside the occupant, one too many. Our own
+  subscription now follows our nick (mucsub subscribes again under the
+  new one with the nodes it holds), and another's subscription known by
+  nick alone is linked to the occupant id the room vouches for, so
+  `people` lists them once. Without real JIDs or trusted occupant ids,
+  people stay apart.
 
 ## 1.3.1 — 2026-12-03
 
