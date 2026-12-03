@@ -771,35 +771,44 @@ test omemopq-pin-1 {a bundle under another PQ identity than the pin is refused a
             [tacky::omemo::ratchet store identity [$::R store_handle] -profile pq] \
             [tacky::omemo::ratchet store pq_identity [$::R store_handle]]]
         set ::got ""
-        c omemo verify_hybrid -jid $::test::omemopq::ROMEO -device $::test::omemopq::RDEV -fingerprint $hfp \
-            -command {apply {{r} {set ::got $r}}} -onerror {apply {{e} {set ::got "error: $e"}}}
+        c omemo verify_hybrid -jid $::test::omemopq::ROMEO -device $::test::omemopq::RDEV -fingerprint $ik \
+            -hybrid $hfp -command {apply {{r} {set ::got $r}}} -onerror {apply {{e} {set ::got "error: $e"}}}
         ::test::omemopq::settle
         set after [lindex [c omemo trust_list -jid $::test::omemopq::ROMEO] 0]
         set second [::test::omemopq::send hi]
         list $first [dict get $row pq_pin] [dict get $row pq_refused] $::got [dict get $after pq_pin] \
             [expr {[dict get $after pq_fingerprint] eq $hfp}] [dict get $after trust] [dict get $after verified] \
-            [profileOf [lindex $second 0]]
-    } -result {TACKY_OMEMO_TERMINAL {} identity_changed verified pinned 1 trusted 1 pq}
+            [dict get $after pq_verified] [profileOf [lindex $second 0]]
+    } -result {TACKY_OMEMO_TERMINAL none identity_changed repinned pinned 1 trusted 1 1 pq}
 
-test omemopq-pin-2 {verify_hybrid with a fingerprint that matches neither the pin nor the bundle verifies and pins nothing} \
+test omemopq-pin-2 {verify_hybrid answers mismatch, changing nothing, for a hybrid fingerprint matching neither the pin nor the bundle or a classical key that is not the device's; verified for the pinned one} \
     {*}$common -body {
         ::test::omemopq::pqChat
         ::test::omemopq::send hi
         set before [lindex [c omemo trust_list -jid $::test::omemopq::ROMEO] 0]
+        set ik [dict get $before fingerprint]
+        set out {}
+        foreach {fp hybrid} [list $ik [string repeat ab 64] [string repeat cd 32] [dict get $before pq_fingerprint]] {
+            set ::got ""
+            c omemo verify_hybrid -jid $::test::omemopq::ROMEO -device $::test::omemopq::RDEV \
+                -fingerprint $fp -hybrid $hybrid -command {apply {{r} {set ::got $r}}} \
+                -onerror {apply {{e} {set ::got error}}}
+            ::test::omemopq::settle
+            lappend out $::got
+        }
+        # The pinned one matches: verified, from the pin, nothing fetched.
         set ::got ""
         c omemo verify_hybrid -jid $::test::omemopq::ROMEO -device $::test::omemopq::RDEV \
-            -fingerprint [string repeat ab 64] -command {apply {{r} {set ::got $r}}} \
-            -onerror {apply {{e} {set ::got error}}}
-        ::test::omemopq::settle
+            -fingerprint $ik -hybrid [dict get $before pq_fingerprint] -command {apply {{r} {set ::got $r}}}
         set after [lindex [c omemo trust_list -jid $::test::omemopq::ROMEO] 0]
-        list $::got [expr {[dict get $after pq_fingerprint] eq [dict get $before pq_fingerprint]}] [dict get $after verified]
-    } -result {error 1 0}
+        list $out [dict get $before verified] $::got [dict get $after verified] [dict get $after pq_verified]
+    } -result {{mismatch mismatch} 0 verified 1 1}
 
 test omemopq-pin-3 {our own hybrid fingerprint is the one our published bundle makes} \
     {*}$common -body {
         ::test::omemopq::up
         set b [bundleFromNode [srv item $::test::omemopq::JBARE [bundlesNode pq] [c omemo device_id]] pq]
-        expr {[c omemo own_hybrid_fingerprint] eq [tacky::omemo::ratchet pq fingerprint \
+        expr {[c omemo own_pq_fingerprint] eq [tacky::omemo::ratchet pq fingerprint \
             [raw [dict get $b identity_key]] [dict get $b pq_identity]]}
     } -result 1
 
@@ -893,5 +902,46 @@ test omemopq-envelope-alone-1 {a chat set to pq carries everything in the envelo
         ::test::omemopq::send warm
         list [c omemo EnvelopeAlone $::test::omemopq::ROMEO] [c omemo CarriesContent $::test::omemopq::ROMEO]
     } -result {1 1}
+
+# ---- lane A's API (REQUESTS-A.md) ----
+
+test omemopq-api-1 {a chat set to a mode this build does not know refuses its sends, never read as auto (the user's ruling of 2026-12-03)} \
+    {*}$common -body {
+        ::test::omemopq::up
+        srv put $::test::omemopq::ROMEO [devicesNode v2] current [deviceListToNode v2 [list $::test::omemopq::RDEV]]
+        srv put $::test::omemopq::ROMEO [bundlesNode v2] $::test::omemopq::RDEV [bundleToNode [$::R bundle v2]]
+        c setting set -key omemo.mode.$::test::omemopq::ROMEO -value pq-next
+        list [::test::omemopq::send hi] [c omemo mode -jid $::test::omemopq::ROMEO]
+    } -result {{TACKY_OMEMO_TERMINAL UNKNOWN_MODE} pq-next}
+
+test omemopq-api-2 {chat_state under pq names who has no PQ-OMEMO2 device (pq_missing) and whose post-quantum identity changed (pq_identity_changed)} \
+    {*}$common -body {
+        ::test::omemopq::up
+        srv put $::test::omemopq::ROMEO [devicesNode pq] current [deviceListToNode pq {}]
+        c omemo set_mode -jid $::test::omemopq::ROMEO -mode pq
+        set first [::test::omemopq::send hi]
+        set st1 [c omemo chat_state -jid $::test::omemopq::ROMEO]
+        ::test::omemopq::romeoOffers
+        set ik [binary encode hex [tacky::omemo::ratchet store identity [$::R store_handle] -profile pq]]
+        c omemo PutPqPin $::test::omemopq::ROMEO $ik [dict create pq [binary encode hex [tacky::crypto::random 2592]] \
+            at 0 how bundle]
+        c omemo FetchDevicelist $::test::omemopq::ROMEO pq
+        ::test::omemopq::settle
+        set second [::test::omemopq::send hi]
+        set st2 [c omemo chat_state -jid $::test::omemopq::ROMEO]
+        list $first [dict get $st1 pq_missing] $second [dict get $st2 pq_identity_changed]
+    } -result [list {TACKY_OMEMO_TERMINAL PQ_NO_DEVICE} romeo@montague.lit {TACKY_OMEMO_TERMINAL PQ_IDENTITY} romeo@montague.lit]
+
+test omemopq-api-3 {a device whose key exchange presented another post-quantum identity shows it as pq_new_fingerprint beside the pin} \
+    {*}$common -body {
+        ::test::omemopq::pqChat
+        c feed [::test::omemopq::romeoSends first]
+        set ik [binary encode hex [tacky::omemo::ratchet store identity [$::R store_handle] -profile pq]]
+        set other [tacky::crypto::random 2592]
+        c omemo PqChanged $::test::omemopq::ROMEO $::test::omemopq::RDEV $ik $other
+        set row [lindex [c omemo trust_list -jid $::test::omemopq::ROMEO] 0]
+        list [dict get $row pq_pin] [expr {[dict get $row pq_new_fingerprint] eq [tacky::omemo::ratchet pq fingerprint \
+            [binary decode hex $ik] $other]}] [dict get $row pq_verified] [dict get $row pq_outdated]
+    } -result {changed 1 0 0}
 
 cleanupTests

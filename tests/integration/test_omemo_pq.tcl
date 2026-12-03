@@ -142,8 +142,8 @@ namespace eval ::test::omemo_pq_int {
             list [string trimright [::test::helpers::msgText $m1]] [dict get $m1 encryption] \
                 [dict get $m1 omemo_profiles] \
                 [string trimright [::test::helpers::msgText $m2]] [dict get $m2 omemo_profiles] \
-                [expr {[lindex $rowA 0] eq [tacky omemo own_hybrid_fingerprint -acc $A]}] [lindex $rowA 2] \
-                [expr {[lindex $rowB 0] eq [tacky omemo own_hybrid_fingerprint -acc $B]}] [lindex $rowB 2]
+                [expr {[lindex $rowA 0] eq [tacky omemo own_pq_fingerprint -acc $A]}] [lindex $rowA 2] \
+                [expr {[lindex $rowB 0] eq [tacky omemo own_pq_fingerprint -acc $B]}] [lindex $rowB 2]
         } -result {{post-quantum hello} omemo pq {and back} pq 1 pinned 1 pinned}
 }
 

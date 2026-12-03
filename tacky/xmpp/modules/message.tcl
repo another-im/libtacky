@@ -5989,6 +5989,21 @@ tacky::type tacky_message {
     # the row's omemo_profiles: the profile of each <encrypted/> it carries
     # (omemo.tcl profileOf), best first -- `v2`, `legacy`, both for a double
     # envelope, or nothing for a stanza in the clear or none at all.
+    # A row's fail_reason for a send OMEMO refused for good ($opts, the
+    # error's options): `encrypt`, or what PQ-OMEMO2 and the modes say more
+    # precisely -- `pq_no_device` (no device of a recipient takes
+    # PQ-OMEMO2: their app must be updated), `pq_identity_changed` (a
+    # recipient's post-quantum identity changed), `mode_unsupported` (the
+    # chat's OMEMO mode is one this build does not speak).
+    proc OmemoFailReason {opts} {
+        switch -- [lindex [dict getdef $opts -errorcode {}] 1] {
+            PQ_NO_DEVICE - NO_KEY { return pq_no_device }
+            PQ_IDENTITY           { return pq_identity_changed }
+            UNKNOWN_MODE - PQ_UNAVAILABLE { return mode_unsupported }
+        }
+        return encrypt
+    }
+
     proc StanzaProfiles {stanza} {
         if {$stanza eq ""} { return {} }
         set ps [lmap n [xsearch $stanza encrypted] {::xmpp::client::omemo::profileOf $n}]
@@ -7104,13 +7119,13 @@ tacky::type tacky_message {
                 }
                 # Stays pending; warming kicks via encrypt side effect.
                 jlog debug "send $opts(-chat): OMEMO not ready ($emsg), parking pending oid=$oid"
-            } trap TACKY_OMEMO_TERMINAL {emsg} {
+            } trap TACKY_OMEMO_TERMINAL {emsg eopts} {
                 if {$at ne ""} {
                     return -code error -errorcode {SCHEDULE ENCRYPT} $emsg
                 }
                 jlog debug "send $opts(-chat): OMEMO terminal ($emsg), marking failed oid=$oid"
                 set status "failed"
-                set failReason "encrypt"
+                set failReason [OmemoFailReason $eopts]
                 set failText $emsg
             }
         }
@@ -9936,9 +9951,9 @@ tacky::type tacky_message {
             jlog debug "RetrySend $chatJid oid=$oid: still NOT_READY, staying pending"
             $self Hold $chatJid $oid $rowTs
             return
-        } trap TACKY_OMEMO_TERMINAL {emsg} {
+        } trap TACKY_OMEMO_TERMINAL {emsg eopts} {
             jlog debug "RetrySend $chatJid oid=$oid: TERMINAL, marking failed"
-            $self MarkOutgoingFailed $chatJid $oid encrypt 0 $emsg
+            $self MarkOutgoingFailed $chatJid $oid [OmemoFailReason $eopts] 0 $emsg
             return
         }
 
@@ -11730,10 +11745,10 @@ tacky::type tacky_message {
         } trap TACKY_OMEMO_NOT_READY {emsg} {
             # Parked like a send: RetrySend rebuilds the wrapper from the row.
             jlog debug "forward $target: OMEMO not ready ($emsg), parking pending oid=$oid"
-        } trap TACKY_OMEMO_TERMINAL {emsg} {
+        } trap TACKY_OMEMO_TERMINAL {emsg eopts} {
             jlog debug "forward $target: OMEMO terminal ($emsg), marking failed oid=$oid"
             set status failed
-            set failReason encrypt
+            set failReason [OmemoFailReason $eopts]
         }
         set msg [dict create timestamp $sentAt chat_jid $target \
             from_jid $fromJid from_resource $fromRes \

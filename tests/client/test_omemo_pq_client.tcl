@@ -199,4 +199,23 @@ test pqclient-retract-1 {a row read under pq is not retracted by a cleartext <re
         list [dict get $row body] [dict getdef $row retracted 0]
     } -result {{keep me} 0}
 
+test pqclient-fail-1 {a send in a chat set to pq whose peer has no PQ-OMEMO2 device fails as pq_no_device; one in a mode this build does not know as mode_unsupported} \
+    {*}$::test::pqclient::common -body {
+        set ROMEO $::test::pqclient::ROMEO
+        c conn configure -bound-jid $::test::pqclient::JFULL
+        c conn fire_ready 0
+        ::test::pqclient::settle
+        srv put $ROMEO [::xmpp::client::omemo::devicesNode pq] current [::xmpp::client::omemo::deviceListToNode pq {}]
+        c omemo set_enabled -jid $ROMEO -value 1
+        c omemo set_mode -jid $ROMEO -mode pq
+        c message send -chat $ROMEO -body one
+        ::test::pqclient::settle
+        set r1 [lindex [c message messagestore rows $ROMEO] end]
+        c setting set -key omemo.mode.$ROMEO -value pq-next
+        c message send -chat $ROMEO -body two
+        ::test::pqclient::settle
+        set r2 [lindex [c message messagestore rows $ROMEO] end]
+        list [dict get $r1 server_status] [dict get $r1 fail_reason] [dict get $r2 server_status] [dict get $r2 fail_reason]
+    } -result {failed pq_no_device failed mode_unsupported}
+
 cleanupTests

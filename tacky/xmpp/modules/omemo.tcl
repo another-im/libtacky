@@ -4356,8 +4356,15 @@ tacky::type tacky_omemo {
     # {pq_fingerprint F pq_pin S}, F the hybrid fingerprint (§4.9.3) of its
     # pinned keys, "" with no pin; S `pinned`, `changed` (it presented
     # another since: refused, until verify_hybrid) or "" for no pin.
+    #   pq_new_fingerprint  with `changed`, the hybrid fingerprint of the
+    #                       identity refused (what a scan must match), else ""
+    #   pq_verified         the pin came from a hybrid fingerprint the user
+    #                       scanned (verify_hybrid), not first sight alone
+    #   pq_outdated         its PQ-OMEMO2 bundle is refused as an older
+    #                       revision's (pq_refused outdated)
     method PqTrust {jid dev} {
-        set out [dict create pq_fingerprint "" pq_pin ""]
+        set out [dict create pq_fingerprint "" pq_pin none pq_new_fingerprint "" pq_verified 0 \
+            pq_outdated [expr {[$self PqRefusal $jid $dev] eq "outdated"}]]
         set ik [$self Fingerprint $jid $dev]
         if {$ik eq "" || ![pqBuilt]} { return $out }
         set pin [dict getdef $PqPins [list $jid $ik] {}]
@@ -4366,7 +4373,15 @@ tacky::type tacky_omemo {
             dict set out pq_fingerprint [tacky::omemo::ratchet pq fingerprint \
                 [binary decode hex $ik] [binary decode hex [dict get $pin pq]]]
         }
-        dict set out pq_pin [expr {[dict getdef $pin changed ""] ne "" ? "changed" : "pinned"}]
+        set new [dict getdef $pin changed ""]
+        if {$new ne ""} {
+            catch {
+                dict set out pq_new_fingerprint [tacky::omemo::ratchet pq fingerprint \
+                    [binary decode hex $ik] [binary decode hex $new]]
+            }
+        }
+        dict set out pq_pin [expr {$new ne "" ? "changed" : "pinned"}]
+        dict set out pq_verified [expr {[dict getdef $pin how ""] eq "verified"}]
         return $out
     }
 
@@ -6187,6 +6202,7 @@ tacky::type tacky_omemo {
             return -code error -errorcode {TACKY_OMEMO_TERMINAL DOWNGRADE} \
                 "no usable recipients for $chatJid: its OMEMO 2 keys are withheld"
         }
+        if {"pq" in $ps} { $self PqTerminal [list $chatJid] }
         return -code error -errorcode TACKY_OMEMO_TERMINAL "no usable recipients for $chatJid"
     }
 
@@ -6194,12 +6210,36 @@ tacky::type tacky_omemo {
     # sends (TACKY_OMEMO_TERMINAL PQ_UNAVAILABLE): nothing else may go out
     # in its place.
     method RequireSpoken {ps} {
+        if {![llength $ps]} {
+            return -code error -errorcode {TACKY_OMEMO_TERMINAL UNKNOWN_MODE} \
+                "the chat is set to an OMEMO mode this build does not know: nothing is sent in its place"
+        }
         foreach p $ps {
             if {$p ni $::xmpp::client::omemo::PROFILES} {
                 return -code error -errorcode {TACKY_OMEMO_TERMINAL PQ_UNAVAILABLE} \
                     "the chat is set to PQ-OMEMO2, which this build does not speak"
             }
         }
+    }
+
+    # A send under pq that reaches none of $jids' devices fails saying why:
+    # {TACKY_OMEMO_TERMINAL PQ_IDENTITY} when a device of theirs presented
+    # another post-quantum identity than the pin, else
+    # {TACKY_OMEMO_TERMINAL PQ_NO_DEVICE} (no PQ-OMEMO2 device to write to:
+    # none listed, or every bundle refused, the client outdated).
+    method PqTerminal {jids} {
+        foreach jid $jids {
+            set devs [concat [dict keys [dict getdef $Devs $jid {}]] \
+                [lmap k [dict keys [dict getdef $RefusedOf $jid {}]] { lindex $k 1 }]]
+            foreach dev [lsort -unique $devs] {
+                if {[$self PqRefusal $jid $dev] eq "identity_changed"} {
+                    return -code error -level 2 -errorcode {TACKY_OMEMO_TERMINAL PQ_IDENTITY} \
+                        "$jid's post-quantum identity changed: verify it again"
+                }
+            }
+        }
+        return -code error -level 2 -errorcode {TACKY_OMEMO_TERMINAL PQ_NO_DEVICE} \
+            "no PQ-OMEMO2 device of [join $jids {, }] can be written to: their app must be updated"
     }
 
     # Fetch what a plan said is missing; bundles first in the queue when
@@ -6561,6 +6601,7 @@ tacky::type tacky_omemo {
                 return -code error -errorcode TACKY_OMEMO_NOT_READY \
                     "device list fetched again for $chatJid ($again)"
             }
+            if {"pq" in $ps} { $self PqTerminal [list $chatJid] }
             return -code error -errorcode TACKY_OMEMO_TERMINAL \
                 "no devices on $chatJid's [join $ps { or }] device lists"
         }
@@ -9317,39 +9358,48 @@ tacky::type tacky_omemo {
     # classical and ML-DSA-87 identity keys), the `omemo-pq-hfp-` value of a
     # verification code (§10.1); "" without an identity or without
     # PQ-OMEMO2 in this build.
-    tackymethod own_hybrid_fingerprint {args} {
+    tackymethod own_pq_fingerprint {args} {
         if {$Keys eq "" || ![pqBuilt]} { return "" }
         if {[catch {tacky::omemo::ratchet pq fingerprint [tacky::omemo::ratchet store identity $Keys -profile pq] \
                 [tacky::omemo::ratchet store pq_identity $Keys]} fp]} { return "" }
         return $fp
     }
 
-    # verify_hybrid -jid J -device D -fingerprint F: the user scanned (or
-    # compared) device D of J's hybrid fingerprint F (an `omemo-pq-hfp-`
-    # value, §10.1). The device is recorded verified (trust trusted, as by
-    # `trust`) only once its post-quantum key matches F: the one pinned for
-    # (J, its classical key), or else the one its freshly fetched
-    # PQ-OMEMO2 bundle carries once both of the bundle's transcript
-    # signatures verified -- which is then pinned in place of any other.
-    # This is the one way a pin is replaced (§4.9.2 step 3). A mismatch
-    # verifies and pins nothing. -command gets `verified`; -onerror why not.
+    # verify_hybrid -jid J -device D -fingerprint IK -hybrid F: the user
+    # scanned device D of J's code: its classical key IK (the
+    # `omemo-pq-sid-`/`omemo-sid-` value, 64 hex) and its hybrid fingerprint
+    # F (`omemo-pq-hfp-`, 128 hex, §10.1). The device is recorded verified
+    # (trust trusted, as by `trust`) only once its keys match: `verified`
+    # when the PQ identity pinned for (J, IK) does; else `repinned` when
+    # the freshly fetched PQ-OMEMO2 bundle carries IK, both its transcript
+    # signatures verify and its PQ identity matches F -- pinned then in
+    # place of any other, the one way a pin is replaced (§4.9.2 step 3);
+    # else `mismatch`, nothing changed. -onerror: no identity (NOT_READY),
+    # malformed arguments (BAD_ARGS), no bundle to be had (NO_DEVICE).
     method verify_hybrid {args} {
-        array set opts {-command "" -onerror ""}
+        array set opts {-command "" -onerror "" -fingerprint ""}
         array set opts $args
         set opts(-onerror) [tacky_onerror $client omemo verify_hybrid $opts(-command) $opts(-onerror)]
         set jid [jid norm [jid bare $opts(-jid)]]
         set dev $opts(-device)
-        set want [string tolower [string map {" " "" ":" ""} $opts(-fingerprint)]]
-        set fail [list answerError $opts(-onerror) {OMEMO HYBRID}]
-        if {$Keys eq "" || ![pqBuilt]} { {*}$fail "PQ-OMEMO2 is not available"; return }
-        if {![regexp {^[0-9a-f]{128}$} $want]} { {*}$fail "not a hybrid fingerprint"; return }
-        # The classical key: the device's pin, else (a device whose bundle
-        # was refused at first sight, a PQ identity in the way) the one its
-        # bundle carries, which the hybrid fingerprint authenticates too.
-        set ik [$self Fingerprint $jid $dev]
-        set pinned [expr {$ik eq "" ? "" : [$self PqPinned $jid $ik]}]
+        set want [string tolower [string map {" " "" ":" ""} $opts(-hybrid)]]
+        set ik [string tolower [string map {" " "" ":" ""} $opts(-fingerprint)]]
+        if {$Keys eq "" || ![pqBuilt]} {
+            answerError $opts(-onerror) {OMEMO NOT_READY} "PQ-OMEMO2 is not available"
+            return
+        }
+        if {![regexp {^[0-9a-f]{128}$} $want] || ![regexp {^[0-9a-f]{64}$} $ik] || ![isDeviceId $dev]} {
+            answerError $opts(-onerror) {OMEMO BAD_ARGS} \
+                "verify_hybrid: -hybrid is 128 hex digits, -fingerprint 64, -device a device id"
+            return
+        }
+        # A device whose key is on record under another one is no match:
+        # the code names someone else's.
+        set known [$self Fingerprint $jid $dev]
+        if {$known ne "" && $known ne $ik} { answer $opts(-command) mismatch; return }
+        set pinned [$self PqPinned $jid $ik]
         if {$pinned ne "" && [tacky::omemo::ratchet pq fingerprint [binary decode hex $ik] \
-                [binary decode hex $pinned]] eq $want} {
+                    [binary decode hex $pinned]] eq $want} {
             $self HybridVerified $jid $dev $ik $pinned
             answer $opts(-command) verified
             return
@@ -9360,25 +9410,20 @@ tacky::type tacky_omemo {
 
     method OnHybridBundle {gen jid dev ik want cb onerr stanza} {
         if {[$self Stale $gen "hybrid fingerprint check of $jid/$dev"]} return
-        set fail [list answerError $onerr {OMEMO HYBRID}]
         set bnode [$self FindBundle $stanza pq $dev]
         if {[xsearch $stanza -get @type] eq "error" || $bnode eq ""} {
-            {*}$fail "no PQ-OMEMO2 bundle of $jid/$dev to check the fingerprint against"
+            answerError $onerr {OMEMO NO_DEVICE} "no PQ-OMEMO2 bundle of $jid/$dev to check the fingerprint against"
             return
         }
-        if {[catch {bundleFromNode $bnode pq} b] || ($ik ne "" && [pinOf pq [dict get $b identity_key]] ne $ik)
-                || [catch {tacky::omemo::ratchet pq bundle_verify [pqRatchetBundle $b]} ok] || !$ok} {
-            {*}$fail "the PQ-OMEMO2 bundle of $jid/$dev does not verify under its known identity key"
+        if {[catch {bundleFromNode $bnode pq} b] || [pinOf pq [dict get $b identity_key]] ne $ik
+                || [catch {tacky::omemo::ratchet pq bundle_verify [pqRatchetBundle $b]} ok] || !$ok
+                || [tacky::omemo::ratchet pq fingerprint [binary decode hex $ik] [dict get $b pq_identity]] ne $want} {
+            jlog inform "OMEMO pq $jid/$dev: a scanned hybrid fingerprint matches neither the pin nor the bundle"
+            answer $cb mismatch
             return
         }
-        set pq [binary encode hex [dict get $b pq_identity]]
-        set ik [pinOf pq [dict get $b identity_key]]
-        if {[tacky::omemo::ratchet pq fingerprint [binary decode hex $ik] [dict get $b pq_identity]] ne $want} {
-            {*}$fail "the hybrid fingerprint does not match $jid/$dev's keys: nothing verified"
-            return
-        }
-        $self HybridVerified $jid $dev $ik $pq $bnode
-        answer $cb verified
+        $self HybridVerified $jid $dev $ik [binary encode hex [dict get $b pq_identity]] $bnode
+        answer $cb repinned
     }
 
     # ($jid, $ik)'s PQ identity $pq (hex) authenticated by the user: pinned
@@ -9765,7 +9810,7 @@ tacky::type tacky_omemo {
     #                or is not reached under modern
     # From the lists as known; nothing is fetched.
     method ChatProfiles {jid} {
-        set out [dict create profiles {} legacy_jids {}]
+        set out [dict create profiles {} legacy_jids {} pq_missing {} pq_identity_changed {}]
         if {!$HaveExtension || $Keys eq ""} { return $out }
         if {[$self IsRoom $jid]} {
             set chat [roomOf $jid]
@@ -9796,6 +9841,31 @@ tacky::type tacky_omemo {
         dict set out profiles [lmap p $::xmpp::client::omemo::PROFILES {
             if {$p ni $used} continue; set p }]
         dict set out legacy_jids [lsort [dict keys $legacyJids]]
+        # Under mode pq: who has no PQ-OMEMO2 device a send would write to
+        # (their app must be updated), and who presented another
+        # post-quantum identity than the pin.
+        set missing {}
+        set changed {}
+        if {"pq" in $ps} {
+            foreach peer $peers {
+                if {$peer eq $accountJid} continue
+                set verified [$self AnyVerified $peer]
+                set any 0
+                foreach dev [dict getdef $Lists [list $peer pq] {}] {
+                    if {[$self PqRefusal $peer $dev] eq "identity_changed"} { lappend changed $peer }
+                    if {![$self Usable $peer $dev $verified $blind]} continue
+                    if {[$self DeviceProfile $peer $dev $ps] eq "pq"} { set any 1 }
+                }
+                foreach dev [dict keys [dict getdef $Devs $peer {}]] {
+                    if {[dict get [$self PqTrust $peer $dev] pq_pin] eq "changed"} {
+                        lappend changed $peer
+                    }
+                }
+                if {!$any} { lappend missing $peer }
+            }
+        }
+        dict set out pq_missing [lsort -unique $missing]
+        dict set out pq_identity_changed [lsort -unique $changed]
         return $out
     }
 
@@ -10812,15 +10882,21 @@ tacky::type tacky_omemo {
         return $bare
     }
 
+    #
+    # A mode this build does not know (one a newer device of ours synced, as
+    # `pq` reaches a build from before it) is never read as auto: ModeOf
+    # gives it as stored, and its chat's sends fail (ModeProfiles answers
+    # none, RequireSpoken says why) rather than go out under less than it
+    # asks (the user's ruling of 2026-12-03).
     method ModeOf {jid} {
         set v [$self Setting omemo.mode.[$self ModeKey $jid]]
-        if {![dict exists $::xmpp::client::omemo::MODES $v]} { return auto }
+        if {$v eq ""} { return auto }
         return $v
     }
 
     # The profiles a message to $jid may go out under, best first.
     method ModeProfiles {jid} {
-        dict get $::xmpp::client::omemo::MODES [$self ModeOf $jid]
+        dict getdef $::xmpp::client::omemo::MODES [$self ModeOf $jid] {}
     }
 
     # -- XEP-0450 Automatic Trust Management over XEP-0434 trust messages -----
