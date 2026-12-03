@@ -34,6 +34,10 @@ here stores, fetches or trusts anything.
 | `tests/picomemo/` | picomemo, vendored; `shim.c`, the sizes of its structs; `omemo2.c`, picomemo built a second time as OMEMO 2 with its names prefixed `omemo2` |
 | `tests/vectors/libsignal.rs` | libsignal's known answers for the X3DH and the first chains, included by `src/session.rs`'s tests |
 | `tests/fixtures/` | stores, sessions and messages written by the version 1 code, for the upgrade tests; `twomemo/`, the second oracle's |
+| `src/pq/` | PQ-OMEMO2 (feature `pq`, default): `transcript.rs` (KEM binding, bundle transcript v4, hybrid fingerprint, `<pq-auth>`'s transcript, `PqBundle::verify`), `payload.rs` (KMAC256, AES-256-GCM, key commitment), `wire.rs` (libsignal's version 4 messages), `keys.rs` (the store's ML-DSA identity and KEM pre-keys), `session.rs` (`PqSession`, libsignal's `SessionRecord` with SPQR) |
+| `src/ffi_pq.rs` | PQ-OMEMO2's C ABI, present in every build (ENCODING without the feature, `tacky_omemo_has_pq`) |
+| `tests/ffi_pq.rs` | PQ-OMEMO2 through the C ABI alone |
+| `tests/libsignal-oracle/` | the interop oracle of PQ-OMEMO2, monocles' libsignal fork, a test-only crate of its own (below) |
 
 The ratchet is generic over a `Profile`: OMEMO 2 differs from 0.3 in
 constants and encodings, not in the ratchet. `Legacy` and `V2` are its two
@@ -109,6 +113,61 @@ required), so other OMEMO 2 clients refuse ours: the host should always pick
 a pre-key from a bundle that has one. Our heartbeat wraps what the host
 gives; XEP-0384 0.8 has an OMEMO 2 empty message wrap 32 zero bytes, as
 picomemo's does.
+
+## PQ-OMEMO2
+
+The third profile, monocles' post-quantum OMEMO (`urn:monocles:omemo-pq:1`,
+proto-XEP OMEMO-PQXDH 0.0.15), feature `pq`, on by default. It is not a
+`Profile` of the one ratchet: its session is libsignal's protocol version 4,
+taken over function by function from monocles' fork of libsignal (0.94.1
+synced to 0.108.0), in `src/pq/session.rs` -- PQXDH with ML-KEM-1024 (FIPS
+203, tag 0x0A; Round-3 Kyber's 0x08 is refused), the Sparse Post-Quantum
+Ratchet through Signal's `spqr` 1.7.0 (version 1 required, libsignal's chain
+parameters), libsignal's KDF labels, MAC, version byte, five receiving
+chains, 2000 skipped seeds per chain, 25000-message jumps and 40 archived
+states, and the record itself as libsignal's `RecordStructure` (the fork
+reads ours and writes it back byte for byte), its `origin` field included,
+by which a key exchange naming a state we started is refused (§4.4.2 step
+4). A session we started and the peer never answered is no longer sent on
+after 30 days (`Error::Stale`). On top, the proto-XEP's additions: the
+hybrid identity (ML-DSA-87 under the context `monocles:omemo2:pqid:v1`
+beside the store's one X25519 identity, which this profile publishes as
+OMEMO 0.3 does), the bundle transcript v4 with its KEM binding, the
+handshake transcript of `<pq-auth>`, the hybrid fingerprint, and the
+payload: KMAC256 of a 32-byte message key into an AES-256-GCM key and IV
+under the context binding, with the key commitment checked first. Every
+known answer of the proto-XEP is a unit test. The primitives are
+tacky-crypto's (feature `pq`: libcrux's ML-KEM and ML-DSA, KMAC256 over
+cSHAKE256).
+
+The store gains (field 9 of its record) the ML-DSA identity, the KEM signed
+pre-key and the ones rotation retired (kept until the host prunes them),
+32 one-time KEM pre-keys, topped up once a quarter is used, and the
+tracker of last-resort key exchanges (KEM id, signed pre-key id, base key),
+pruned only with its key. A store from before has none until
+`refill_kem_prekeys`. The registration id a PreKeySignalMessage carries is
+the caller's device id, as monocles sends it.
+
+`spqr` is AGPL-3.0-only: a build with the feature is distributed under the
+AGPL; `--no-default-features` builds the crate without the profile, GPL
+alone. spqr's build script needs a `protoc` (deps.mk builds protox, a protoc
+in Rust, and sets `PROTOC`). ML-DSA-87 and ML-KEM-1024 in libcrux's portable
+code want about 256 KiB of stack in a release build (1 MiB in a debug one):
+more than Emscripten's default 64 KiB, which a browser build's link raises
+(`-sSTACK_SIZE`).
+
+`tests/libsignal-oracle/` holds the profile against the fork
+(codeberg.org/monocles/pq-omemo-2 at a01adafb, by git, feature
+`mlkem1024`), a crate of its own so the fork never enters this crate's lock
+or anything shipped (`make test-omemo-oracle`; its build scripts take
+protox through `protoc.sh`): sessions started either way from each other's
+bundles (the fork's `process_prekey_bundle` verifying all of ours, ML-DSA
+and KEM binding included), with one-time and last-resort KEM keys,
+conversations of hundreds of messages across SPQR's epochs, out-of-order
+delivery both ways, a replayed last-resort key exchange refused by each
+side, `<pq-auth>` transcripts equal byte for byte and each side's
+signatures verified by the other, and each side's session records read by
+the other.
 
 ## Where it parts from libsignal and picomemo
 
@@ -257,7 +316,7 @@ callbacks drop the keys it skips.
 licence (`tests/picomemo/LICENSE`). It is compiled only with `oracle`, for
 the tests; the library has no C in it.
 
-Coverage is measured the way `deps.mk`'s `coverage-rust` measures each of
+PQ-OMEMO2's fuzz target is `omemo_pq` (fuzz.mk). Coverage is measured the way `deps.mk`'s `coverage-rust` measures each of
 the four crates: `-C instrument-coverage`, `llvm-profdata-19` and
 `llvm-cov-19`, over every test binary with `--features oracle`. The result
 is 100 % of lines in every file of `src/`; regions fall short on `?` returns the tests

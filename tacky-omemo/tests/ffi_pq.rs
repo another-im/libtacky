@@ -365,6 +365,9 @@ mod built {
             assert_eq!((used, used_kem), (listed[0].id, 0));
             let second = wrap(legacy, alice, &key(5));
             assert_eq!(unwrap(legacy_bob, bob, &second).unwrap(), (key(5).to_vec(), 0, 0));
+            // Another profile's session restarted from a PQ-OMEMO2 bundle: refused.
+            let rc = tacky_omemo_session_restart_pq(legacy, alice, &*published.bundle, published.prekeys.as_ptr(), 100, published.kem.as_ptr(), 32, 0, 0, 1);
+            assert_eq!(rc, TACKY_OMEMO_E_ENCODING);
             // A PQ-OMEMO2 session started through the old function: refused.
             let mut refused = null_mut();
             assert_eq!(tacky_omemo_session_initiate_profile(PQ, alice, &identity, sid, &skey, &ssig, 0, null(), &mut refused), TACKY_OMEMO_E_ENCODING);

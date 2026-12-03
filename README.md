@@ -4,7 +4,9 @@ An XMPP client library in Tcl 9, Rust and C. It holds the protocol, the
 local store, end-to-end encryption, calls and file transfer. Apps talk to it
 through one JSON API. Tcl programs and gateways load its packages directly.
 
-Version 1.3.1. Licence GPL-3.0-or-later.
+Version 1.3.1. Licence GPL-3.0-or-later; a build with PQ-OMEMO2 (the
+default, `WITH_OMEMO_PQ=1`) links Signal's spqr and is distributed under
+AGPL-3.0-only. `WITH_OMEMO_PQ=0` builds it without, GPL alone.
 
 ## What you get
 
