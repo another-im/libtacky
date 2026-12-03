@@ -668,6 +668,39 @@ them, by design. Since 1.3.0 the catch-up reads the archive's trust
 messages as live ones (decryptForwarded), each stanza once by its
 SignalKeys (AtmOnce, row `seen` of omemo_atm), and `urn:xmpp:tm:1` and
 `urn:xmpp:atm:1` are advertised while auto trust is on (AtmAdvertise).
+PQ-OMEMO2 (2026-12-03, the PQ-OMEMO2 effort's lane T; brief and progress in
+/data/another-im/omemo-pq/): monocles' proto-XEP OMEMO-PQXDH 0.0.15
+(`urn:monocles:omemo-pq:1`) is the third profile, `pq`, in `PROFILE` and in
+`PROFILES` only where the ratchet has the `pq` ensemble (`pqBuilt`,
+`spokenProfiles`, set at construction). It is a stack of its own (spec
+§1.2): its own device list, bundles node and sessions
+(`session/pq/...`), read only for a container in its namespace
+(FindEncrypted). Only the mode `pq` writes it (`MODES`; `auto` never does,
+and a chat set to it never falls back: RequireSpoken, Plan). The XML and
+its every check are namespace procs (`pqBundleFromNode`, `pqAuthFromNode`,
+`pqKexEntries`, `pqEnvelope`/`pqOpenEnvelope`, Padmé `pqPadded`); the
+cryptography is the ratchet's. The post-quantum identity is pinned to the
+pair (bare JID, classical key) in `pqpin/<jid>/<key>` rows of module
+`omemo` (PqPin, PutPqPin; the backup carries them; EnsureAccount keeps
+them), at first sight from a verified bundle (SetBundle) or a key
+exchange's `<pq-auth/>` (PqAuthCheck, before the ratchet sees it); another
+one is refused and kept beside the pin as `changed` (PqChanged,
+`<PqIdentityChanged>`); only `verify_hybrid` (a scanned `omemo-pq-hfp-`)
+replaces a pin. Receive: UnwrapPq (pq-auth, the trial loop over our keys,
+8 at most), Unwrap's commitment check, OpenEnvelope's strict affixes;
+outside the element only SERVER_SIDE and PQ_OUTSIDE stand (outsideOk), and
+in a chat set to `pq` a cleartext stanza loses PQ_STRICT's metadata
+(PqStrip). Send: Seal (the context binding), Element (PqSign's
+`<pq-auth/>`, `<commit/>`, PqReached), pqEnvelope; message.tcl keeps the
+receipt and marker requests beside the element, names it in the EME
+marker (emeNode), seals every signal of a `pq` chat (`pq_chat`) and never
+sends one in the clear, and lets only a `pq`-sealed correction or
+retraction from the same identity touch a `pq` row. The unit suites run it
+over `tests/client/omemo_pq_standin.tcl` (the README's surface over the
+0.3 ratchet; it installs nothing once the real ensemble is there), loaded
+by every suite, so the existing suites see three profiles and iterate
+`[dict get $::xmpp::client::omemo::MODES auto]` where they mean "what a
+send uses". Requests to the ratchet's lane: omemo-pq/REQUESTS-T.md.
 A choice made for a listed device whose key is not in yet (issue #5,
 2026-10-16): `trust -state trusted`, blind or not, is refused
 (`{OMEMO TRUST_NO_KEY}`), since the key that lands is one the user never

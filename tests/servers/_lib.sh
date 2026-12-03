@@ -75,6 +75,9 @@ USERS=(
   "juliet:julietpass"
   "omemoa:omemoapass"
   "omemob:omemobpass"
+  # test_omemo_pq.tcl: a PQ-OMEMO2 pair no other suite writes to.
+  "pqa:pqapass"
+  "pqb:pqbpass"
   "search1a:search1apass"
   "search1b:search1bpass"
   "search2a:search2apass"
