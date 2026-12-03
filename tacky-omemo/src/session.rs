@@ -2570,4 +2570,21 @@ mod tests {
         deliver(&alice, &mut a, &mut bob, &mut b, b"answered");
         assert!(!b.restart_pending());
     }
+
+    /// AnySession's dispatch of what PQ-OMEMO2 added: another profile's
+    /// number is ENCODING, OMEMO 2's restart and fresh lookahead its own.
+    #[test]
+    fn any_session_dispatches_by_profile() {
+        let (alice, mut bob) = (Store::generate().unwrap(), Store::generate().unwrap());
+        assert_eq!(AnySession::accept(9, &mut bob, b"x").map(|_| ()), Err(Error::Encoding));
+        assert_eq!(AnySession::lookahead_fresh(9, b"x"), Err(Error::Encoding));
+        let bundle = bob.bundle_for::<crate::V2>();
+        let peer = PeerBundle { identity: bundle.identity, signed_prekey: (bundle.signed_prekey.0, bundle.signed_prekey.1), signature: bundle.signed_prekey.2, prekey: Some(bundle.prekeys[0]) };
+        let mut session = AnySession::initiate(crate::V2::ID, &alice, &peer).unwrap();
+        let (message, _) = session.encrypt_key(&alice, &[1; 48]).unwrap();
+        assert!(AnySession::lookahead_fresh(crate::V2::ID, &message).unwrap().fresh);
+        let peer = PeerBundle { prekey: Some(bundle.prekeys[1]), ..peer };
+        session.restart(&alice, &peer).unwrap();
+        assert!(session.restart_pending());
+    }
 }

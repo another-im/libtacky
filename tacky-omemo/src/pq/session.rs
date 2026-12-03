@@ -1351,4 +1351,129 @@ mod tests {
         assert_eq!(PqSession::from_record(&many.finish()), Err(Error::Encoding));
         assert!(format!("{session:?}").contains("PqSession"));
     }
+
+    /// Skipped keys and archived states are in the record: a session put
+    /// away with messages still to come out of order, and one with an
+    /// archive, read back and carried on.
+    #[test]
+    fn skipped_keys_and_archived_states_survive_the_record() {
+        let (mut alice, mut bob) = (device(), device());
+        start(&mut alice, &bob, false);
+        receive(&mut bob, &send(&mut alice, &key(0))).unwrap();
+        receive(&mut alice, &send(&mut bob, &key(1))).unwrap();
+        let batch: Vec<_> = (0..5).map(|i| send(&mut alice, &key(10 + i))).collect();
+        assert_eq!(receive(&mut bob, &batch[4]).unwrap(), key(14));
+        let session = bob.session.as_ref().unwrap();
+        assert_eq!(session.current.receivers.last().unwrap().skipped.len(), 4);
+        let back = PqSession::from_bytes(&session.to_bytes()).unwrap();
+        assert_eq!(*back.to_bytes(), *session.to_bytes());
+        bob.session = Some(back);
+        for i in [2, 0, 3, 1] {
+            assert_eq!(receive(&mut bob, &batch[i]).unwrap(), key(10 + i as u32));
+        }
+        // An archive: restarted, written and read with its previous state.
+        let bundle = bob.store.pq_bundle().unwrap();
+        alice.session.as_mut().unwrap().restart(&alice.store, &bundle, Choice { prekey: None, kem_prekey: None }, NOW).unwrap();
+        let session = alice.session.as_ref().unwrap();
+        let back = PqSession::from_bytes(&session.to_bytes()).unwrap();
+        assert_eq!(back.previous.len(), 1);
+        assert!(back.restart_pending());
+        // A record of a skipped key stored whole (from before SPQR), or too
+        // many of them, or a malformed archive entry, is not this profile's.
+        let mut state = session.current.clone();
+        state.receivers[0].skipped = (0..=MAX_MESSAGE_KEYS as u32).map(|index| Skipped { index, seed: [1; 32] }).collect();
+        assert_eq!(State::from_structure(&state.structure()).map(|_| ()), Err(Error::Encoding), "too many skipped keys");
+        let receiver = &session.current.receivers[0];
+        let whole = {
+            let mut key = Writer::new();
+            key.uint(1, 1).bytes(2, &[0; 32]).bytes(3, &[0; 32]).bytes(4, &[0; 16]);
+            let mut message = Writer::new();
+            message.bytes(1, &serialize_key(&receiver.ratchet)).bytes(3, &chain_key_message(&receiver.chain)).bytes(4, &key.finish());
+            message.finish()
+        };
+        assert_eq!(read_receiver(&whole).map(|_| ()), Err(Error::Encoding), "a key stored whole");
+        let mut varint = Writer::new();
+        varint.bytes(1, &serialize_key(&receiver.ratchet)).bytes(3, &chain_key_message(&receiver.chain)).uint(4, 1);
+        assert_eq!(read_receiver(&varint.finish()).map(|_| ()), Err(Error::Encoding));
+        let mut record = Writer::new();
+        record.bytes(1, &session.current.structure()).uint(2, 1);
+        assert_eq!(PqSession::from_record(&record.finish()).map(|_| ()), Err(Error::Encoding), "an archived state that is a number");
+    }
+
+    fn chain_key_message(chain: &ChainKey) -> Vec<u8> {
+        let mut key = Writer::new();
+        key.uint(1, chain.index.into()).bytes(2, &chain.key);
+        key.finish()
+    }
+
+    /// The states' fields of another shape: receiving chains as numbers or
+    /// too many, a pending KEM ciphertext not ML-KEM-1024's, origins
+    /// unknown, and the origin of a record from before the field.
+    #[test]
+    fn malformed_states_are_refused() {
+        let (mut alice, bob) = (device(), device());
+        start(&mut alice, &bob, false);
+        let state = alice.session.as_ref().unwrap().current.clone();
+        let with = |extra: &dyn Fn(&mut Writer)| {
+            let mut writer = Writer::new();
+            for (number, value) in protobuf::fields(&state.structure()).unwrap() {
+                match value {
+                    Value::Varint(v) => _ = writer.uint(number, v),
+                    Value::Bytes(b) => _ = writer.bytes(number, b),
+                }
+            }
+            extra(&mut writer);
+            State::from_structure(&writer.finish()).map(|state| state.origin)
+        };
+        assert_eq!(with(&|_| {}), Ok(Origin::LocalNew));
+        assert_eq!(with(&|w| _ = w.uint(16, 0)), Ok(Origin::Legacy), "the last field wins: from before the field");
+        assert_eq!(with(&|w| _ = w.uint(16, 3)), Ok(Origin::Remote));
+        assert_eq!(with(&|w| _ = w.uint(16, 2)), Ok(Origin::LocalAcked));
+        assert_eq!(with(&|w| _ = w.uint(16, 9)), Err(Error::Encoding));
+        assert_eq!(with(&|w| _ = w.uint(7, 1)), Err(Error::Encoding), "a receiving chain that is a number");
+        let chain = chain(&state.receivers[0].ratchet, None, &state.receivers[0].chain, &[]);
+        assert_eq!(with(&|w| for _ in 0..MAX_RECEIVER_CHAINS { w.bytes(7, &chain); }), Err(Error::Encoding), "six receiving chains");
+        let mut kem = Writer::new();
+        kem.uint(1, 5).bytes(2, &[0x08; super::super::KEM_CIPHERTEXT_LEN]);
+        let kem = kem.finish();
+        assert_eq!(with(&|w| _ = w.bytes(14, &kem)), Err(Error::Encoding), "a Round-3 ciphertext pending");
+        let mut corrupt = state.clone();
+        corrupt.pqr = vec![0xff; 8];
+        let message = wire::encode_signal_message(&[0; 32], &[1; 32], &[2; 32], &state.receivers[0].ratchet, 0, 0, &[0; 16], b"");
+        let mut session = PqSession { current: corrupt, previous: Vec::new(), heartbeat_due: false, pq_keyed: 0 };
+        assert_eq!(session.decrypt_key(&mut alice.store, &message, false).map(|_| ()), Err(Error::Encoding), "SPQR's state does not decode");
+    }
+
+    /// A key exchange naming the session's base key under another identity
+    /// is IDENTITY; a duplicate found in an archived state is STATE; a key
+    /// exchange too far ahead is GAP to the fresh lookahead too.
+    #[test]
+    fn retransmissions_archives_and_gaps() {
+        let (mut alice, mut bob, mallory) = (device(), device(), device());
+        start(&mut alice, &bob, false);
+        let first = send(&mut alice, &key(1));
+        receive(&mut bob, &first).unwrap();
+        let message = wire::parse_prekey_message(&first.0).unwrap();
+        let swapped = wire::encode_prekey_message(message.registration_id, message.prekey_id, message.signed_prekey_id, message.kem_prekey_id, message.kem_ciphertext, &message.base_key, &mallory.store.identity().public, message.message);
+        assert_eq!(receive(&mut bob, &(swapped, true)), Err(Error::Identity));
+        // A message Bob read, delivered again once his state is archived.
+        let reply = send(&mut bob, &key(2));
+        receive(&mut alice, &reply).unwrap();
+        let read = send(&mut alice, &key(3));
+        receive(&mut bob, &read).unwrap();
+        let mut alice2 = Peer { store: alice.store.clone(), session: None };
+        start(&mut alice2, &bob, false);
+        receive(&mut bob, &send(&mut alice2, &key(4))).unwrap();
+        assert_eq!(bob.session.as_ref().unwrap().previous.len(), 1);
+        assert_eq!(receive(&mut bob, &read), Err(Error::State), "a duplicate the archive knows");
+        let mut forged = send(&mut alice, &key(5));
+        let last = forged.0.len() - 1;
+        forged.0[last] ^= 1;
+        assert_eq!(receive(&mut bob, &forged), Err(Error::Crypto), "neither the current state nor the archive opens it");
+        // The fresh lookahead of a key exchange whose message is far ahead.
+        let state = &alice.session.as_ref().unwrap().current;
+        let inner = wire::encode_signal_message(&[0; 32], &[1; 32], &[2; 32], &state.sender.as_ref().unwrap().ratchet.public, MAX_FORWARD_JUMPS + 1, 0, &[0; 16], b"");
+        let far = wire::encode_prekey_message(1, None, message.signed_prekey_id, message.kem_prekey_id, message.kem_ciphertext, &[9; 32], &message.identity, &inner);
+        assert_eq!(PqSession::lookahead_fresh(&far), Err(Error::Gap));
+    }
 }
