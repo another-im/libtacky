@@ -41,9 +41,17 @@ crate-type = ["rlib", "staticlib"]
 #
 # `openpgp` (OpenPGP over rPGP, src/openpgp.rs, since 1.3.0-beta) was removed
 # in 1.3.0 and is parked for 1.4 (the tag park/mls-1.4 holds it).
+#
+# `pq`: the post-quantum primitives of src/pq.rs -- ML-KEM-1024 (FIPS 203),
+# ML-DSA-87 (FIPS 204) and KMAC256 (SP 800-185) -- for tacky-omemo's PQ-OMEMO2
+# profile, which turns it on. Off by default, so a build without that profile
+# carries no lattice code. libcrux's, the formally verified crates monocles'
+# libsignal fork uses (and SPQR, beside it in tacky-omemo, runs its own ML-KEM
+# on the same libcrux-ml-kem): one implementation of each algorithm in a build.
 [features]
 default = ["capi"]
 capi = []
+pq = ["dep:libcrux-ml-kem", "dep:libcrux-ml-dsa"]
 
 [dependencies]
 # `zeroize` on the cipher crates: a key schedule, a CBC or CTR state and a
@@ -82,12 +90,23 @@ sha3 = "0.10"
 blake2 = "0.10.6"
 subtle = "2"
 x25519-dalek = { version = "3", features = ["static_secrets"] }
-zeroize = "1"
+zeroize = { version = "1", features = ["derive"] }
+# The `pq` feature's (see above). 0.0.10 at least: libcrux-secrets 0.0.6's
+# constant-time select on aarch64 (RUSTSEC-2026-0212) and libcrux-sha3's
+# fixes (RUSTSEC-2026-0207, -0208), the versions the fork pins.
+libcrux-ml-kem = { version = "0.0.10", default-features = false, features = ["mlkem1024"], optional = true }
+libcrux-ml-dsa = { version = "0.0.10", default-features = false, features = ["mldsa87"], optional = true }
 
 [dev-dependencies]
 # tests/wipe.rs computes the inner HMAC state of a known key with SHA-256's
 # bare compression function, to look for it in freed memory.
 sha2 = { version = "0.10", features = ["compress"] }
+# src/pq.rs's tests hold libcrux's ML-KEM-1024 and ML-DSA-87 against
+# RustCrypto's, an independent implementation of each standard: the same
+# keys from the same seeds, each side's ciphertexts and signatures taken by
+# the other.
+ml-kem = { version = "0.2", features = ["deterministic"] }
+ml-dsa = "0.0.4"
 
 [lints.rust]
 missing_debug_implementations = "warn"

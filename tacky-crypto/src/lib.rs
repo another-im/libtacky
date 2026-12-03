@@ -34,6 +34,8 @@ pub mod curve;
 #[cfg(feature = "capi")]
 pub mod ffi;
 pub mod hash;
+#[cfg(feature = "pq")]
+pub mod pq;
 pub mod random;
 
 /// What can go wrong. Primitives do not fail for other reasons: a wrong
