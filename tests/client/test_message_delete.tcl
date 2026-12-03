@@ -309,25 +309,35 @@ test message-delete-takes-the-folded-caption \
         list $n [del_bodies] [expr {[dict get [lindex [del_emitted message <Deleted>] 0] -ids] eq $ids}]
     } -result {2 m2000000 1}
 
-test message-delete-unknown-id-is-an-error \
-    {an id no message of the chat has fails the call and deletes nothing} \
+test message-delete-unknown-id-is-gone-already \
+    {an id no message of the chat has is a row gone already: skipped, the others deleted, no error} \
     {*}$del_common -body {
         del_seed
-        set r [catch {tacky message delete -acc $acc -chat alice@example.com \
-            -ids [list [del_id s1000000] no-such-id]} err]
-        list $r [string match "*no message no-such-id in alice@example.com*" $err] \
-            [llength [del_rows]] [del_emitted message <Deleted>]
-    } -result {1 1 3 {}}
+        set first [del_id s1000000]
+        set n [tacky message delete -acc $acc -chat alice@example.com -ids [list $first no-such-id]]
+        list $n [llength [del_rows]] [expr {[dict get [lindex [del_emitted message <Deleted>] 0] -ids] eq [list $first]}]
+    } -result {1 2 1}
 
-test message-delete-another-chats-id-is-an-error \
-    {an id of another chat's message is no message of this chat} \
+test message-delete-only-unknown-ids-deletes-nothing \
+    {ids no message of the chat has, a delete said twice among them: 0, no <Deleted>, no error} \
+    {*}$del_common -body {
+        del_seed
+        set first [del_id s1000000]
+        set once [tacky message delete -acc $acc -chat alice@example.com -ids [list $first]]
+        set ::_emitted {}
+        set again [tacky message delete -acc $acc -chat alice@example.com -ids [list $first no-such-id]]
+        list $once $again [llength [del_rows]] [del_emitted message <Deleted>]
+    } -result {1 0 2 {}}
+
+test message-delete-another-chats-id-deletes-nothing \
+    {an id of another chat's message is no message of this chat: nothing of either chat goes} \
     {*}$del_common -body {
         del_seed
         del_store [list [del_msg 4000000 chat_jid bob@example.com from_jid bob@example.com/pc]]
-        set r [catch {tacky message delete -acc $acc -chat alice@example.com \
-            -ids [list [del_id s4000000 bob@example.com]]} err]
-        list $r [llength [del_rows bob@example.com]]
-    } -result {1 1}
+        set n [tacky message delete -acc $acc -chat alice@example.com \
+            -ids [list [del_id s4000000 bob@example.com]]]
+        list $n [llength [del_rows bob@example.com]] [llength [del_rows]]
+    } -result {0 1 3}
 
 test message-delete-an-empty-list-is-an-error \
     {naming no message is refused} \
@@ -790,16 +800,16 @@ test message-delete-files-not-back-from-the-archive \
     } -result {{https://x/a.jpg https://x/c.pdf}}
 
 test message-delete-files-bad-places-are-errors \
-    {no files, a place out of range or negative, an unknown id: the call fails and the message keeps every file} \
+    {no files, a place out of range or negative: the call fails; an unknown id (a row gone already) deletes nothing and answers 0; the message keeps every file} \
     {*}$del_common -body {
         del_album
         set id [del_id s1000000]
         set out {}
         foreach {i files} [list $id {} $id {3} $id {-1} $id {0 nine} no-such-id {0}] {
-            lappend out [catch {tacky message delete_files -acc $acc -chat alice@example.com -id $i -files $files}]
+            lappend out [catch {tacky message delete_files -acc $acc -chat alice@example.com -id $i -files $files} r] $r
         }
-        list $out [del_urls] [del_emitted message <Edited>]
-    } -result {{1 1 1 1 1} {{https://x/a.jpg https://x/b.jpg https://x/c.pdf}} {}}
+        list [lmap {c r} $out {set c}] [lindex $out end] [del_urls] [del_emitted message <Edited>]
+    } -result {{1 1 1 1 0} 0 {{https://x/a.jpg https://x/b.jpg https://x/c.pdf}} {}}
 
 test message-delete-files-own-send-on-its-way-is-refused \
     {some files of our own message still uploading are refused; the send keeps them} \

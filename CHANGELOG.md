@@ -3,6 +3,15 @@
 ## Unreleased
 
 Host-visible
+- message `delete`: an id no message of the chat has is a row gone
+  already, skipped with the others deleted, no error (0 and no
+  <Deleted> when none is known); `delete_files` of such an id answers
+  0; `chats view` naming one reads nothing, quietly. A view's or a
+  delete's row gone since the host drew it failed with "no message <id>
+  in <chat>", a background error a host showed over an unrelated chat.
+- The tidy of a 1:1 chat with a room's JID (TidyRoomChats) tells a view
+  open on it `message <Cleared>`, so its rows, gone from the store, are
+  no longer read or deleted by id.
 - tacky::xmpp::mucservice: a member dict's `avatar_hash` puts the
   occupant's XEP-0153 photo hash (`vcard-temp:x:update`) into its
   presence, an empty `<photo/>` for `""`; `occupant_changed` with a new

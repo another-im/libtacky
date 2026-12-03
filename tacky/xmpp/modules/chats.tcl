@@ -511,7 +511,14 @@ tacky::type tacky_chats {
         dict unset Shown $opts(-jid)
     }
 
+    # A view whose row the store has no more (deleted, folded or expired
+    # since the host drew it) reads nothing and is no error (since 1.3.2):
+    # a host says it on its own as its reader scrolls, often as a word with
+    # no answer, and its error was a background one shown over whatever
+    # chat was open ("no message <id> in <room>").
     tackymethod view {args} {
+        set id [dict getdef $args -id ""]
+        if {$id ne "" && [$client message messagestore stampOf [dict getdef $args -jid ""] $id] eq ""} return
         set args [$client message RowArgs $args 1 -id -timestamp -jid]
         array set opts $args
         set chatJid $opts(-jid)

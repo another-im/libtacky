@@ -5496,6 +5496,9 @@ tacky::type tacky_message {
             }
             if {!$relayed} continue
             $messagestore clearChat $chat
+            # A view open on it drops its rows (since 1.3.2): kept, they were
+            # rows the store had no more, which a read or a delete named.
+            $client emit message <Cleared> -jid $chat
             $client chats Forget $chat
             $client chatlist EmitEntry $chat
             lappend dropped $chat
@@ -5591,6 +5594,9 @@ tacky::type tacky_message {
         # Archived even with preserve_history off: the room's words were
         # never the user's to lose by our tidy.
         set n [$messagestore clearChat $chat 1]
+        # As in the invites' tidy: a view open on the 1:1 chat drops its
+        # rows (since 1.3.2), whose ids name nothing here any more.
+        $client emit message <Cleared> -jid $chat
         $client chats Forget $chat
         $client chatlist EmitEntry $chat
         if {$moved} { $client chatlist EmitEntry $roomChat }
@@ -11028,8 +11034,10 @@ tacky::type tacky_message {
     # deleted with them, their files uncached. Unlike clear_history's rows
     # they do not come back: the ids they went by are kept, and a copy the
     # archive, a carbon or a room's reflection brings again is dropped.
-    # Local only, nothing is retracted. Every id must name a message of the
-    # chat, or nothing is deleted. Answers the count of rows that went;
+    # Local only, nothing is retracted. An id no row of the chat has (since
+    # 1.3.2) is a row gone already, deleted, folded or expired since the
+    # host drew it: skipped, the others deleted, no error, as a delete
+    # said twice deletes once. Answers the count of rows that went;
     # emits message <Deleted> -jid $chat -ids {...} once, which the chat
     # list hears to re-emit the chat's row (its preview and tallies).
     tackymethod delete {args} {
@@ -11047,16 +11055,19 @@ tacky::type tacky_message {
         }
         if {![llength $ids]} { error "delete: -ids names no message" }
         set sending {}
+        set known {}
         foreach id $ids {
             set ts [$messagestore stampOf $chatJid $id]
             set row [expr {$ts eq "" ? "" : [$self MessageRowAt $chatJid $ts]}]
-            if {$row eq ""} { error "no message $id in $chatJid" }
+            if {$row eq ""} continue
+            lappend known $id
             if {[dict get $row own_id] ne ""
                     && [dict get $row server_status] in {uploading pending}} {
                 lappend sending [list $ts [dict get $row own_id]]
             }
         }
-        set out [$messagestore deleteRows $chatJid $ids]
+        if {![llength $known]} { return 0 }
+        set out [$messagestore deleteRows $chatJid $known]
         $self UncacheUrls [dict get $out urls]
         set gone [dict get $out ids]
         # A send of ours still on its way stops here: its upload or direct
@@ -11090,7 +11101,8 @@ tacky::type tacky_message {
     # every file. Every file chosen is the row deleted, as `delete` deletes
     # it. Our own message still on its way (uploading, pending) is
     # refused: its files are the send's. Answers the count of files that
-    # went.
+    # went: 0 for an id no row of the chat has (since 1.3.2), a row gone
+    # already, as `delete` takes it.
     tackymethod delete_files {args} {
         array set opts {-chat "" -id "" -files {}}
         array set opts $args
@@ -11098,7 +11110,7 @@ tacky::type tacky_message {
         set chatJid [jid norm $opts(-chat)]
         set ts [$messagestore stampOf $chatJid $opts(-id)]
         set row [expr {$ts eq "" ? "" : [$self MessageRowAt $chatJid $ts]}]
-        if {$row eq ""} { error "no message $opts(-id) in $chatJid" }
+        if {$row eq ""} { return 0 }
         set chosen [ChosenAttachments $row $opts(-files) delete_files]
         set atts [dict get $row attachments]
         if {[llength $chosen] == [llength $atts]} {

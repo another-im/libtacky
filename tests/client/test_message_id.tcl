@@ -321,12 +321,16 @@ foreach {mod meth extra} {
             list [catch {tacky $mod $meth -acc $::acc -chat alice@example.com -id nope {*}$extra} err] $err
         }} $mod $meth $extra] -result {1 {no message nope in alice@example.com}}
 }
-foreach {mod meth} {chats view} {
-    test message-id-refused-by-$mod-$meth "$mod $meth names its message by -id" \
-        {*}$mx_common -body [list apply {{mod meth} {
-            list [catch {tacky $mod $meth -acc $::acc -jid alice@example.com -id nope} err] $err
-        }} $mod $meth] -result {1 {no message nope in alice@example.com}}
-}
+# A view (the host's own word as its reader scrolls) of a row gone since
+# the host drew it reads nothing and is no error (since 1.3.2); a removed
+# -timestamp is still refused.
+test message-id-chats-view-of-a-row-gone {chats view of an id no row has does nothing, quietly} \
+    {*}$mx_common -body {
+        $::_client conn clear
+        list [catch {tacky chats view -acc $::acc -jid alice@example.com -id nope} err] $err \
+            [llength [$::_client conn get_written]] \
+            [catch {tacky chats view -acc $::acc -jid alice@example.com -timestamp 5} err2] $err2
+    } -result {0 {} 0 1 {-timestamp was removed in 1.3.0: name the message by -id}}
 foreach {mod meth} {message select_action groupcall join} {
     test message-id-refused-by-$mod-$meth "$mod $meth names its message by -message_id" \
         {*}$mx_common -body [list apply {{mod meth} {

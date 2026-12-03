@@ -1658,17 +1658,19 @@ test muc-tidy-room-chat-comes-back-as-the-rooms {a 1:1 chat with a room's JID ho
                                               WHERE chat_jid='room@muc.example.com?join'}]]
     } -result {{2 0} room@muc.example.com 0 2 {alice@example.com invites you to the room room@muc.example.com} pending 1 -1}
 
-test muc-tidy-room-chat-of-a-known-room {a 1:1 chat with a bookmarked room's JID holding only our sends is archived and removed at once, nobody asked} \
+test muc-tidy-room-chat-of-a-known-room {a 1:1 chat with a bookmarked room's JID holding only our sends is archived and removed at once, nobody asked, and a view open on it told it is cleared} \
     {*}$muc_common \
     -body {
         c message messagestore store [list [muc_own_row room@muc.example.com 1000005 hi sent]]
         c bookmarks Put [dict create jid room@muc.example.com name "" \
             autojoin 0 nick me password "" extensions ""]
         set ::removed {}
+        set ::cleared {}
         tacky listen chatlist <Remove> {apply {{ev} { lappend ::removed [dict get $ev -jid] }}}
+        tacky listen message <Cleared> {apply {{ev} { lappend ::cleared [dict get $ev -jid] }}}
         c message TidyRoomChats
-        list $::removed [muc_rows room@muc.example.com] [muc_info_query room@muc.example.com]
-    } -result {room@muc.example.com 0 {}}
+        list $::removed [muc_rows room@muc.example.com] [muc_info_query room@muc.example.com] $::cleared
+    } -result {room@muc.example.com 0 {} room@muc.example.com}
 
 test muc-tidy-room-chat-keeps-what-is-in-doubt {a 1:1 chat with a room's JID is kept when it holds anyone's other word, and when the JID answers as no conference} \
     {*}$muc_common \
