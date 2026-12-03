@@ -1,0 +1,29 @@
+# The interop oracle of tacky-omemo's PQ-OMEMO2 profile: monocles' libsignal
+# fork (codeberg.org/monocles/pq-omemo-2, AGPL-3.0-only), the library both
+# reference clients run, as a test-only crate of its own. It is never a
+# dependency of tacky-omemo or of anything libtacky ships: cargo cannot make
+# a dev-dependency optional, and a crate apart keeps the fork (and its
+# dependency tree) out of tacky-omemo's Cargo.lock and the release's audit.
+# Its tests (tests/interop.rs) hold the profile against the fork in both
+# directions; run it in the build image with
+#
+#   cd tacky-omemo/tests/libsignal-oracle && cargo test --release
+#
+# (PROTOC pointing at a protoc for spqr's build script, as deps.mk's
+# test-omemo-oracle does).
+[workspace]
+
+[package]
+name = "tacky-omemo-libsignal-oracle"
+version = "0.0.0"
+edition = "2024"
+publish = false
+license = "AGPL-3.0-only"
+
+[dependencies]
+tacky-omemo = { path = "../.." }
+# The fork at the commit monocles' clients build (2026-11, libsignal 0.94.1
+# synced to 0.108.0, SPQR 1.7.0).
+libsignal-protocol = { git = "https://codeberg.org/monocles/pq-omemo-2", rev = "a01adafbfbb528b39c211746b8a77606afc09857", features = ["mlkem1024"] }
+futures = "0.3"
+rand = "0.9"

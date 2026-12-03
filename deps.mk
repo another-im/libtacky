@@ -1083,6 +1083,20 @@ endef
 test-omemo: omemo $(FAULT_SHIM)
 	$(call tackyomemo-suite,$(abspath $(EXT_DIR)/omemo))
 
+## test-omemo-oracle: PQ-OMEMO2 against monocles' libsignal fork, the
+##   library the reference clients run (tacky-omemo/tests/libsignal-oracle, a
+##   crate of its own that nothing ships: the fork is AGPL and stays out of
+##   tacky-omemo's lock): sessions started either way, long conversations
+##   across SPQR's epochs, out-of-order delivery, a replayed last-resort key
+##   exchange refused by both, each side's bundle and <pq-auth> signatures
+##   verified by the other's code, each side's session record read by the
+##   other. The fork comes from codeberg by git on the first run (CARGO_HOME
+##   keeps it); its build scripts take protox through protoc.sh, which drops
+##   the one protoc flag protox does not know.
+test-omemo-oracle: | $(PROTOC_DEP)
+	$(if $(PROTO_OMEMO_PQ),cd $(TACKY_OMEMO_DIR)/tests/libsignal-oracle && PROTOX=$(PROTOX) PROTOC=$$PWD/protoc.sh \
+	    $(CARGO) test --release $(CARGO_LOCKED),@echo "test-omemo-oracle: PQ-OMEMO2 is not built (WITH_OMEMO_PQ=0)")
+
 ## test-olm: Olm and Megolm's extension (ext/olm/tests): every command and
 ##   every refusal, an Olm conversation both ways, a Megolm session shared,
 ##   exported and imported, a SAS between two handles, the cross-signing
@@ -1913,7 +1927,7 @@ test-api-rust:
 	    $(CARGO) test $(call cargo-in,$(TACKY_DIR)/tools/api/rust) -q
 
 ## audit: every Cargo.lock of the crates (tacky-*/ and their fuzz/
-##   workspaces) against the RustSec advisory database, fetched afresh into
+##   workspaces; not tacky-omemo's test-only libsignal-oracle) against the RustSec advisory database, fetched afresh into
 ##   _build/advisory-db (tools/cargo-audit.sh; cargo-audit pinned in the
 ##   build image). A vulnerability fails, unmaintained, unsound and yanked
 ##   warn; audit.toml is the allow-list, each entry with a reason and a date.
@@ -1922,7 +1936,8 @@ test-api-rust:
 .PHONY: audit
 audit:
 	@cd $(TACKY_DIR) && tools/cargo-audit.sh \
-	    $$(find tacky-* tools/api/rust -name Cargo.lock -not -path '*/third_party/*' -not -path '*/target/*' | sort)
+	    $$(find tacky-* tools/api/rust -name Cargo.lock -not -path '*/third_party/*' -not -path '*/target/*' \
+	        -not -path '*/libsignal-oracle/*' | sort)
 
 ## stats: README.md's generated sections (tools/stats.py --readme): the
 ##   lines of code by part and the test cases the tree defines, always; the
