@@ -9,7 +9,7 @@
 use tacky_crypto::hash::{self, Hash};
 use tacky_crypto::pq::ml_dsa_87;
 
-use super::{KEM_KEY_LEN, PQ_CONTEXT, PQ_IDENTITY_LEN, PQ_SIGNATURE_LEN, check_kem_key, serialize_key};
+use super::{PQ_CONTEXT, PQ_IDENTITY_LEN, PQ_SIGNATURE_LEN, check_kem_key, serialize_key};
 use crate::{Error, Key, Signature, xeddsa};
 
 /// The bundle transcript's label, version 4 (signed by both identity keys).
@@ -243,7 +243,7 @@ impl PqBundle {
 
 /// `KEM_KEY_LEN`, for the tests' keys.
 #[cfg(test)]
-const _: () = assert!(KEM_KEY_LEN == 1569);
+const _: () = assert!(super::KEM_KEY_LEN == 1569);
 
 #[cfg(test)]
 mod tests {

@@ -43,6 +43,8 @@ pub const TACKY_OMEMO_E_PREKEY: c_int = -9;
 /// A panic was caught at the boundary: a fault of the ratchet's own, not
 /// of anything the caller passed.
 pub const TACKY_OMEMO_E_INTERNAL: c_int = -10;
+/// [`Error::Stale`].
+pub const TACKY_OMEMO_E_STALE: c_int = -11;
 
 /// OMEMO 0.3, `eu.siacs.conversations.axolotl` ([`Legacy::ID`]).
 pub const TACKY_OMEMO_PROFILE_LEGACY: c_int = 1;
@@ -112,6 +114,7 @@ fn code(error: Error) -> c_int {
         Error::Gap => TACKY_OMEMO_E_GAP,
         Error::Prekey => TACKY_OMEMO_E_PREKEY,
         Error::Identity => TACKY_OMEMO_E_IDENTITY,
+        Error::Stale => TACKY_OMEMO_E_STALE,
     }
 }
 

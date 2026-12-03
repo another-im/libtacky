@@ -24,6 +24,7 @@
 
 pub mod keys;
 pub mod payload;
+pub mod session;
 pub mod wire;
 pub mod transcript;
 
