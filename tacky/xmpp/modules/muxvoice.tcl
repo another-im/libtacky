@@ -528,6 +528,9 @@ tacky::type tacky_muxvoice {
     variable HeldKeys {}
     # channel JID -> when its occupancy was last read again (Refetch).
     variable Refetched {}
+    # channel JID -> 1: the host unwatched it while we were in its call;
+    # the subscription goes when the call ends (DropUnwatched).
+    variable Unwatched {}
     # channel JID -> occupant id -> nick, every participant seen there
     # while in its call (a member who left is named on <PeerLeft>).
     variable Seen {}
@@ -1390,6 +1393,7 @@ tacky::type tacky_muxvoice {
         dict unset Seen $jid
         dict unset Devs $jid
         dict unset HeldKeys $jid
+        tacky::clock after 0 [list catch [mymethod DropUnwatched $jid]]
     }
 
     # Still asking for the token: no further.
@@ -1397,6 +1401,7 @@ tacky::type tacky_muxvoice {
         if {![dict exists $Calls $jid]} return
         dict unset Calls $jid
         $client emit groupcall <Left> -jid $jid -chat $jid -reason left -kind $KIND
+        tacky::clock after 0 [list catch [mymethod DropUnwatched $jid]]
     }
 
     # A server mute holds our microphone: our own unmute is refused, so the
@@ -1605,6 +1610,7 @@ tacky::type tacky_muxvoice {
     # member is subscribed by the service itself), our own subscription
     # asked as well (a visitor's), and the items read.
     method Watch {jid {cmd ""} {onerror ""}} {
+        dict unset Unwatched $jid
         catch {$client pubsub Remember $jid $NODE $KIND}
         if {![$client iq IsLive]} {
             if {$cmd ne ""} { {*}$cmd [$self Rows $jid] }
@@ -2008,6 +2014,7 @@ tacky::type tacky_muxvoice {
         if {![dict exists $Calls $jid]} return
         set c [dict get $Calls $jid]
         dict unset Calls $jid
+        tacky::clock after 0 [list catch [mymethod DropUnwatched $jid]]
         jlog inform "muxvoice: $jid: $why"
         $client emit groupcall <Warning> -jid $jid -reason $why -kind $KIND \
             {*}[expr {$code eq "" ? {} : [list -code $code]}] {*}$more
@@ -2148,6 +2155,23 @@ tacky::type tacky_muxvoice {
     method unwatch {args} {
         set o [$self Opts unwatch {} $args]
         set jid [dict get $o -jid]
+        # In the channel's call (or asking to be) the occupancy is the
+        # call's too: who joins, whom our frame key goes to, who left. A
+        # host that stops looking at the channel then (its list's row
+        # turning from the channel's into the call's, right after the join)
+        # leaves the subscription in place; it goes when the call ends
+        # (DropUnwatched).
+        if {[$self InCallOrAsking $jid]} {
+            dict set Unwatched $jid 1
+            $self Reply [dict get $o -command] ""
+            return
+        }
+        $self Unwatch $jid
+        $self Reply [dict get $o -command] ""
+    }
+
+    method Unwatch {jid} {
+        dict unset Unwatched $jid
         catch {$client pubsub ForgetKind $jid $NODE $KIND}
         if {[$client iq IsLive]} {
             $client pubsub Unsubscribe $jid $NODE "" [list apply {{args} {}}] [list apply {{args} {}}]
@@ -2158,7 +2182,13 @@ tacky::type tacky_muxvoice {
             dict unset Pubs $jid
             if {[llength $before]} { $self Moved $jid $before }
         }
-        $self Reply [dict get $o -command] ""
+    }
+
+    # A call over: the unwatch its host said during it, done now (unless
+    # a join or a watch came meanwhile).
+    method DropUnwatched {jid} {
+        if {![dict exists $Unwatched $jid] || [$self InCallOrAsking $jid]} return
+        $self Unwatch $jid
     }
 
     method channel {args} {

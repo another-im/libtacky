@@ -472,6 +472,28 @@ test muxvoice-the-calls-state-goes-out-as-groupcall-events \
         list [expr {"live" in $live}] [expr {{muxvoice ended} in $all}]
     } -result {1 1}
 
+test muxvoice-an-unwatch-in-the-call-keeps-the-occupancy-until-it-ends \
+    {the host's unwatch while we are in the channel's call (its list's row turning into the call's) unsubscribes nothing and keeps the kind; the call's end unsubscribes then; an unwatch out of any call unsubscribes at once} \
+    {*}$vc_env -body {
+        joined
+        pump
+        set u0 [nasked pubsub:unsubscribe]
+        c muxvoice unwatch -jid $VC
+        pump
+        set during [list [expr {[nasked pubsub:unsubscribe] - $u0}] [c pubsub subscribed $VC $NODE]]
+        c groupcall leave -jid $VC
+        pump
+        after 10
+        update
+        pump
+        set after [list [expr {[nasked pubsub:unsubscribe] - $u0}] [c pubsub subscribed $VC $NODE]]
+        c muxvoice watch -jid $VC
+        pump
+        c muxvoice unwatch -jid $VC
+        pump
+        list $during $after [expr {[nasked pubsub:unsubscribe] - $u0}]
+    } -result {{0 muxvoice} {1 -} 2}
+
 # -- the occupancy gate --------------------------------------------------------------------
 
 test muxvoice-a-participant-not-in-the-occupancy-is-not-subscribed \

@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+- MUX voice: a host's `muxvoice unwatch` of a voice channel it is in the
+  call of (or asking to join) no longer drops the channel's occupancy
+  subscription. The app unwatches the channel about 100 ms after its join,
+  as its list's row turns into the call's, and the call then heard nobody
+  join or leave: a newcomer's key waited on the occupancy refetch, a
+  leaver stayed listed, and a participant who left and joined again got
+  no key from the others. The unwatch now waits for the call's end.
+  Tests: test_muxvoice an-unwatch-in-the-call-keeps-the-occupancy-until-it-ends,
+  test_mux_voice mux-voice-unwatch-in-call (each fails before).
 - MUX voice: the second to join a voice channel no longer waits for keys
   forever when the first has been in it with the app out of focus. A
   session in a LiveKit call (MUX voice, MatrixRTC) now tells the server

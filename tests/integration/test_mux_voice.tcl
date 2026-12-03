@@ -940,6 +940,78 @@ namespace eval ::test::muxvoice_int {
             list [dict getdef $ka state ""] [dict getdef $kb state ""]
         } -result {ready ready}
 
+    # Helpers of the late-joiner cases (2026-12-03). `csi` is the word the
+    # session says to the server (XEP-0352: {1 1} active, and CSI offered).
+    proc csi {acc} {
+        set S [[c $acc] conn Handle]
+        list [::tacky::xmpp::session::csi::IsActive $S] [::tacky::xmpp::session::csi::Offered $S]
+    }
+    proc joinLive {acc ch} {
+        set m [mark $acc]
+        tacky groupcall join -acc $acc -jid $ch
+        waitEvent $acc $ch <Joined> {apply {{x} { return 1 }}} 20000 $m
+        set st [waitGet $acc $ch [live]]
+        # A call starts muted: the tone on, so each one is heard.
+        catch {tacky groupcall set_mute -acc $acc -jid $ch -enabled 0}
+        return $st
+    }
+    proc leaveAll {ch accs} {
+        foreach a $accs {
+            set m [mark $a]
+            if {![catch {tacky groupcall leave -acc $a -jid $ch}]} {
+                waitEvent $a $ch <Left> {apply {{x} { return 1 }}} 15000 $m
+            }
+        }
+    }
+    # Each of ACCS's keys in CH ready with N in the call: their states.
+    proc readyAll {ch accs n {ms 30000}} {
+        set ready [list apply {{n a} { expr {[dict getdef [dict getdef $a -keys {}] state ""] eq "ready"
+            && [llength [::test::muxvoice_int::callIds $a]] == $n} }} $n]
+        set out {}
+        foreach a $accs {
+            set st [waitGet $a $ch $ready $ms]
+            if {$st eq ""} { puts "    $a not ready: [anyGet $a $ch]" }
+            lappend out [dict getdef [dict getdef $st -keys {}] state ""]
+            set ms 5000
+        }
+        return $out
+    }
+    proc hearsAll {ch accs} {
+        if {[catch {hearing $ch $accs} h]} { puts "    hearing: $h"; return [lmap a $accs { list 0 }] }
+        set ok [lmap a $accs { hears $h $a }]
+        if {0 in $ok} { puts "    hearing: $h" }
+        return $ok
+    }
+
+    # The app's own order (2026-12-03, lane VT): its channel list watches a
+    # voice channel while its row is drawn, and that row turns into the
+    # call's right after the join, so the host says `muxvoice unwatch`
+    # about 100 ms into its call. The occupancy subscription is the call's
+    # too: it stays until the call ends, else the call never hears who
+    # joins after it, nor who leaves.
+    test mux-voice-unwatch-in-call \
+        {vox1 joins pin and unwatches it at once (as the app's list does); vox2 joins: both list two, keys ready; vox2 leaves: vox1 lists one again within 10 s; vox1 leaves: its subscription to the occupancy is gone then} \
+        {*}$common -body {
+            variable A
+            variable B
+            variable VCP
+            variable NODE
+            joinLive $A $VCP
+            callOk $A muxvoice unwatch -jid $VCP
+            settle 1500
+            set held [[c $A] pubsub subscribed $VCP $NODE]
+            joinLive $B $VCP
+            set k [readyAll $VCP [list $B $A] 2]
+            set ma [mark $A]
+            leaveAll $VCP [list $B]
+            set one [waitGet $A $VCP [nIn 1] 10000]
+            if {$one eq ""} { puts "    vox1 after vox2 left: [anyGet $A $VCP]" }
+            leaveAll $VCP [list $A]
+            settle 1500
+            set after [[c $A] pubsub subscribed $VCP $NODE]
+            list [expr {$held ne "-"}] $k [expr {$one ne ""}] $after
+        } -result {1 {ready ready} 1 -}
+
     if {$Up} {
         catch {callOk $A mux destroy -room $ROOM -reason rig}
     }
