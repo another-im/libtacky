@@ -864,4 +864,34 @@ test omemopq-empty-2 {the 53rd message read from romeo's chain is answered with 
             [llength [xsearch $w store]] [dict get [$::R decrypt $::test::omemopq::JBARE $enc $::test::omemopq::ROMEO] status]
     } -result {1 1 1 0 ok}
 
+# ---- what a build without PQ-OMEMO2 makes of it, and the features ----
+
+test omemopq-features-1 {PQ-OMEMO2's revision features are advertised (diagnostics, §11 item 3)} \
+    {*}$common -body {
+        lsort [lsearch -all -inline -glob [c features] urn:monocles:*]
+    } -result {urn:monocles:omemo-pq:1 urn:monocles:omemo-pq:1:bundle-v4 urn:monocles:omemo-pq:1:devices+notify urn:monocles:omemo-pq:1:kex-auth urn:monocles:omemo-pq:1:pqxdh urn:monocles:omemo-pq:1:spqr}
+
+test omemopq-foreign-1 {where PQ-OMEMO2 is not spoken, a PQ-OMEMO2 message is a notice naming it, not an OMEMO placeholder} \
+    {*}$common -body {
+        set saved $::xmpp::client::omemo::PROFILES
+        try {
+            ::test::omemopq::pqChat
+            set m [::test::omemopq::romeoSends "unreadable here"]
+            set ::xmpp::client::omemo::PROFILES {v2 legacy}
+            c clear
+            c feed $m
+            set s [::test::omemopq::delivered]
+            list [xsearch $s body -get body] [dict getdef $s unreadable ""]
+        } finally {
+            set ::xmpp::client::omemo::PROFILES $saved
+        }
+    } -result {{[PQ-OMEMO2] This message is encrypted in a way this client cannot read.} unreadable:urn:monocles:omemo-pq:1}
+
+test omemopq-envelope-alone-1 {a chat set to pq carries everything in the envelope: an upload goes under a hidden name, a link preview rides} \
+    {*}$common -body {
+        ::test::omemopq::pqChat
+        ::test::omemopq::send warm
+        list [c omemo EnvelopeAlone $::test::omemopq::ROMEO] [c omemo CarriesContent $::test::omemopq::ROMEO]
+    } -result {1 1}
+
 cleanupTests

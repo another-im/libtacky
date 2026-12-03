@@ -368,7 +368,7 @@ test omemo-selfready-on-bus {own lists settled publishes omemo:<SelfReady>} \
 
 test omemo-notify-features-registered {caps advertises +notify for every device list node spoken, PQ-OMEMO2's among them} \
     {*}$common -body {
-        lsort [c features]
+        lsort [lsearch -all -inline -glob [c features] *+notify]
     } -result {eu.siacs.conversations.axolotl.devicelist+notify urn:monocles:omemo-pq:1:devices+notify urn:xmpp:omemo:2:devices+notify}
 
 test omemo-identity-persists-across-clients {a second client on the same store has the same identity without <Ready>} \

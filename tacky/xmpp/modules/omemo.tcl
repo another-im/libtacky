@@ -719,6 +719,16 @@ namespace eval ::xmpp::client::omemo {
     variable PQ_KEM_KEEP_S [expr {90 * 86400}]
     # XEP-0380's name for it (§4.7).
     variable PQ_EME_NAME PQ-OMEMO2
+    # The disco#info features naming what we implement (§11 item 3).
+    variable PQ_FEATURES {
+        urn:monocles:omemo-pq:1 urn:monocles:omemo-pq:1:pqxdh urn:monocles:omemo-pq:1:spqr
+        urn:monocles:omemo-pq:1:bundle-v4 urn:monocles:omemo-pq:1:kex-auth
+    }
+    # §7.7 (serialise session access): every bundle processing, encryption
+    # and decryption here runs on the event loop's one thread, each ratchet
+    # call loading, advancing and storing a session with no wait in between
+    # (no vwait, no coroutine yield), and a session's row is written in the
+    # same call (Save): two can never interleave.
     # Its padding alphabet: one byte a character, nothing to escape.
     variable PQ_RPAD_ALPHABET ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/
 
@@ -1525,6 +1535,7 @@ namespace eval ::xmpp::client::omemo {
         eu.siacs.conversations.axolotl  OMEMO
         urn:xmpp:omemo:1                {OMEMO 1}
         urn:xmpp:omemo:2                {OMEMO 2}
+        urn:monocles:omemo-pq:1         PQ-OMEMO2
     }
     # The longest name (characters) an unreadable notice shows of a method
     # the peer names (SynthesiseUnreadable); a longer one is cut.
@@ -1534,6 +1545,7 @@ namespace eval ::xmpp::client::omemo {
         urn:xmpp:openpgp:0              openpgp
         jabber:x:encrypted              x
         urn:xmpp:omemo:1                encrypted
+        urn:monocles:omemo-pq:1         encrypted
     }
 
     # Whether a message has anything decryptForwarded would act on: an
@@ -1998,6 +2010,11 @@ tacky::type tacky_omemo {
             $client pubsub handler $node -allowed [mymethod DevicelistFrom] \
                 [mymethod OnDevicelistEvent $p]
             $client caps addFeature ${node}+notify
+        }
+        # PQ-OMEMO2's revision features, a diagnostic aid for a peer
+        # (proto-XEP OMEMO-PQXDH §11 item 3); never a security gate.
+        if {"pq" in $::xmpp::client::omemo::PROFILES} {
+            foreach f $::xmpp::client::omemo::PQ_FEATURES { $client caps addFeature $f }
         }
         # XEP-0434 and XEP-0450 advertised while auto trust is on.
         $self AtmAdvertise 1
@@ -6570,7 +6587,10 @@ tacky::type tacky_omemo {
         set byProfile [dict create]
         foreach n [xsearch $stanza encrypted] {
             set p [profileOf $n]
-            if {$p ne ""} { dict lappend byProfile $p $n }
+            # A profile this build does not speak (PQ-OMEMO2 without the
+            # ratchet's pq) is a foreign encryption: its notice, not a
+            # placeholder (ForeignEncryption, EME_NAMES).
+            if {$p ne "" && $p in $::xmpp::client::omemo::PROFILES} { dict lappend byProfile $p $n }
         }
         dict for {p nodes} $byProfile {
             if {[llength $nodes] > 1} {
@@ -9763,10 +9783,12 @@ tacky::type tacky_omemo {
             if {$peer eq $accountJid} continue
             set verified [$self AnyVerified $peer]
             set v2 [dict getdef $Lists [list $peer v2] {}]
-            set devs [lsort -unique [concat $v2 [dict getdef $Lists [list $peer legacy] {}]]]
+            set legacy [dict getdef $Lists [list $peer legacy] {}]
+            set devs [lsort -unique [concat {*}[lmap q $::xmpp::client::omemo::PROFILES {
+                dict getdef $Lists [list $peer $q] {} }]]]
             foreach dev $devs {
                 if {![$self Usable $peer $dev $verified $blind]} continue
-                if {$dev ni $v2} { dict set legacyJids $peer 1 }
+                if {$dev in $legacy && $dev ni $v2} { dict set legacyJids $peer 1 }
                 set p [$self DeviceProfile $peer $dev $ps]
                 if {$p ne "" && $p ni $used} { lappend used $p }
             }
@@ -9794,11 +9816,12 @@ tacky::type tacky_omemo {
                 dict getdef $Lists [list $me $p] {} }]]]
             foreach dev $devs {
                 if {$dev eq $Device || ![$self Usable $me $dev $verified]} continue
-                if {[$self DeviceProfile $me $dev $ps] eq "v2"} { return 1 }
+                if {[$self DeviceProfile $me $dev $ps] in {v2 pq}} { return 1 }
             }
             return 0
         }
-        expr {"v2" in [dict get [$self ChatProfiles $chatJid] profiles]}
+        set ps [dict get [$self ChatProfiles $chatJid] profiles]
+        expr {"v2" in $ps || "pq" in $ps}
     }
 
     # Whether a message to $chatJid would now go out in an OMEMO 2 envelope
@@ -9823,6 +9846,8 @@ tacky::type tacky_omemo {
             return 0
         }
         set ps [$self ModeProfiles $chat]
+        # PQ-OMEMO2 alone (mode pq) has nothing but its envelope.
+        if {$ps eq "pq"} { return 1 }
         if {"v2" ni $ps} { return 0 }
         if {"legacy" ni $ps} { return 1 }
         # A room whose member list is not in yet is not known: PlanRoom
