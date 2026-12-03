@@ -27,7 +27,7 @@ namespace eval ::os {
 
 # The profile romeo writes in (omemo.tcl PROFILES); the rule is the same
 # under either.
-set ::os::P [lindex $::xmpp::client::omemo::PROFILES 0]
+set ::os::P [lindex [dict get $::xmpp::client::omemo::MODES auto] 0]
 
 # `omemo_fake_server answer` asks a client for what it wrote and feeds it
 # replies; the real client keeps both on its connection.

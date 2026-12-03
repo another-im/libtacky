@@ -99,7 +99,7 @@ proc ::test::omemo::romeoOffers {{p legacy}} {
     variable ROMEO; variable RDEV
     srv put $ROMEO [::xmpp::client::omemo::devicesNode $p] current \
         [::xmpp::client::omemo::deviceListToNode $p [list $RDEV]]
-    srv put $ROMEO [::xmpp::client::omemo::bundlesNode $p $RDEV] [expr {$p eq "v2" ? $RDEV : "current"}] \
+    srv put $ROMEO [::xmpp::client::omemo::bundlesNode $p $RDEV] [expr {$p ne "legacy" ? $RDEV : "current"}] \
         [::xmpp::client::omemo::bundleToNode [$::R bundle $p]]
 }
 
@@ -111,7 +111,7 @@ proc ::test::omemo::romeoLearnsJuliet {{p legacy} {acct ""}} {
     set dev [c omemo device_id]
     $acct set_device_list $JBARE $p [list $dev]
     $acct set_device_list $ROMEO $p [list $RDEV]
-    set bundle [srv item $JBARE [::xmpp::client::omemo::bundlesNode $p $dev] [expr {$p eq "v2" ? $dev : "current"}]]
+    set bundle [srv item $JBARE [::xmpp::client::omemo::bundlesNode $p $dev] [expr {$p ne "legacy" ? $dev : "current"}]]
     if {$bundle eq ""} { error "juliet published no $p bundle" }
     $acct set_bundle $JBARE $dev [::xmpp::client::omemo::bundleFromNode $bundle $p]
 }
@@ -122,14 +122,17 @@ proc ::test::omemo::romeoLearnsJuliet {{p legacy} {acct ""}} {
 proc ::test::omemo::romeoSends {text {p legacy} {acct ""} {outer {}}} {
     variable JULIET; variable JBARE; variable ROMEO
     if {$acct eq ""} { set acct $::R }
-    # Under :2 the text rides in an SCE envelope addressed to juliet.
+    # Under :2 the text rides in an SCE envelope addressed to juliet; under
+    # PQ-OMEMO2 in its own, every affix in it.
     set pt [expr {$p eq "v2" ? [$acct envelope $text $JBARE]
+        : $p eq "pq" ? [$acct pq_envelope $text $JBARE]
         : [encoding convertto utf-8 $text]}]
     set r [$acct encrypt $p [list $JBARE] $pt]
     set enc [::xmpp::client::omemo::encToNode [dict get $r enc]]
     return [j message -from $ROMEO/garden -to $JULIET -type chat -id m[incr ::test::omemo::seq] {
         j #as-is $enc
-        j encryption -ns urn:xmpp:eme:0 -namespace [::xmpp::client::omemo::ns $p] -name OMEMO
+        j encryption -ns urn:xmpp:eme:0 -namespace [::xmpp::client::omemo::ns $p] \
+            -name [expr {$p eq "pq" ? "PQ-OMEMO2" : "OMEMO"}]
         j body -body "I sent you an OMEMO encrypted message but your client doesn't support OMEMO."
         j stanza-id -ns urn:xmpp:sid:0 -id sid-$::test::omemo::seq -by $JBARE
         foreach n $outer { j #as-is $n }
@@ -363,10 +366,10 @@ test omemo-selfready-on-bus {own lists settled publishes omemo:<SelfReady>} \
         expr {[llength [::test::omemo::busEvents omemo:<SelfReady>]] > 0}
     } -result 1
 
-test omemo-notify-features-registered {caps advertises +notify for both device list nodes} \
+test omemo-notify-features-registered {caps advertises +notify for every device list node spoken, PQ-OMEMO2's among them} \
     {*}$common -body {
         lsort [c features]
-    } -result {eu.siacs.conversations.axolotl.devicelist+notify urn:xmpp:omemo:2:devices+notify}
+    } -result {eu.siacs.conversations.axolotl.devicelist+notify urn:monocles:omemo-pq:1:devices+notify urn:xmpp:omemo:2:devices+notify}
 
 test omemo-identity-persists-across-clients {a second client on the same store has the same identity without <Ready>} \
     {*}$common -body {
@@ -645,10 +648,9 @@ proc ::test::omemo::refuseOwnLists {rounds type cond} {
             set id [xsearch $s -get @id]
             if {[info exists done($id)]} continue
             set done($id) 1
-            # Both lists are refused; the legacy one's fetches are counted.
+            # Every list is refused; the legacy one's fetches are counted.
             set node [xsearch $s pubsub items -get @node]
-            if {$node in [list [::xmpp::client::omemo::devicesNode legacy] \
-                        [::xmpp::client::omemo::devicesNode v2]]
+            if {$node in [lmap p $::xmpp::client::omemo::PROFILES { ::xmpp::client::omemo::devicesNode $p }]
                     && [xsearch $s -get @type] eq "get"} {
                 if {$node eq [::xmpp::client::omemo::devicesNode legacy]} { incr fetches }
                 c feed [j iq -type error -id $id {
@@ -688,7 +690,7 @@ test omemo-new-account-own-list-failing-gets-identity-after-retries {a new accou
         list [expr {$dev != 0}] [expr {$fetches == $::xmpp::client::omemo::NEW_DEVICE_RETRIES + 1}] \
             [lsort -unique [lmap pub [srv publishes] {
                 expr {[lindex $pub 1] in [list [::xmpp::client::omemo::bundlesNode legacy $dev] \
-                    [::xmpp::client::omemo::bundlesNode v2]] ? "bundle" : "list"}
+                    [::xmpp::client::omemo::bundlesNode v2] [::xmpp::client::omemo::bundlesNode pq]] ? "bundle" : "list"}
             }]]
     } -result {1 1 bundle}
 
@@ -3394,11 +3396,11 @@ test omemo-outer-content-dropped {OOB, SIMS, BOB, reactions and retractions besi
                 [llength [xsearch $s file-sharing -ns urn:xmpp:sfs:0 sources]]
         }
         set out
-    } -result {v2 {authentic text} {body encryption stanza-id} 0 legacy {authentic text} {body encryption fallback file-sharing stanza-id} 0}
+    } -result {pq {authentic text} {body encryption stanza-id} 0 v2 {authentic text} {body encryption stanza-id} 0 legacy {authentic text} {body encryption fallback file-sharing stanza-id} 0}
 
-test omemo-outer-routing-kept {the server's side of the stanza and a peer's signalling still stand beside the ciphertext (under the first profile spoken)} \
+test omemo-outer-routing-kept {the server's side of the stanza and a peer's signalling still stand beside the ciphertext (under OMEMO 2; PQ-OMEMO2's stricter rule is test_omemo_pq.tcl's)} \
     {*}$common -body {
-        set p [lindex $::xmpp::client::omemo::PROFILES 0]
+        set p v2
         ::test::omemo::up
         ::test::omemo::romeoLearnsJuliet $p
         c clear
@@ -3967,7 +3969,9 @@ test omemo-v2-first-connect-publishes-both-generations {both device lists and bo
                 [list [::xmpp::client::omemo::devicesNode legacy] current] \
                 [list [::xmpp::client::omemo::bundlesNode legacy $dev] current] \
                 [list [::xmpp::client::omemo::devicesNode v2] current] \
-                [list [::xmpp::client::omemo::bundlesNode v2] $dev]]]}] \
+                [list [::xmpp::client::omemo::bundlesNode v2] $dev] \
+                [list [::xmpp::client::omemo::devicesNode pq] current] \
+                [list [::xmpp::client::omemo::bundlesNode pq] $dev]]]}] \
              [dict get $opts pubsub#max_items] [dict get $opts pubsub#access_model] \
              [expr {[::xmpp::client::omemo::deviceListFromNode \
                 [srv item $::test::omemo::JBARE [::xmpp::client::omemo::devicesNode v2] current]] eq $dev}] \
@@ -4692,7 +4696,7 @@ test omemo-v2-rx-malformed-v2-does-not-fall-back {a :2 element that does not par
         ::test::omemo::readAs
     } -result {{{[OMEMO] Could not read message payload}} urn:xmpp:omemo:2 malformed}
 
-test omemo-v2-retire-leaves-both-lists {retireDevice republishes both device lists without this device} \
+test omemo-v2-retire-leaves-both-lists {retireDevice republishes every device list without this device} \
     {*}$common -body {
         ::test::omemo::up
         set dev [c omemo device_id]
@@ -4710,7 +4714,7 @@ test omemo-v2-retire-leaves-both-lists {retireDevice republishes both device lis
              [::xmpp::client::omemo::deviceListFromNode \
                 [srv item $::test::omemo::JBARE [::xmpp::client::omemo::devicesNode v2] current]] \
              [llength [srv publishes]]
-    } -result {777 777 2}
+    } -result {777 777 3}
 
 test omemo-v2-devicelist-carries-our-signed-label {our :2 list names this device by its label, signed with the identity key (Ed25519 form); set_device_label republishes it, other devices' labels kept as published} \
     {*}$common -body {

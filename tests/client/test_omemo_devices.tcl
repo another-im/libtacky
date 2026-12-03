@@ -175,7 +175,7 @@ proc ::test::omdev::romeoOffers {p {devices ""}} {
     variable ROMEO; variable RDEV
     if {$devices eq ""} { set devices [list $RDEV] }
     srv put $ROMEO [::xmpp::client::omemo::devicesNode $p] current [listNode $p $devices]
-    srv put $ROMEO [::xmpp::client::omemo::bundlesNode $p $RDEV] [expr {$p eq "v2" ? $RDEV : "current"}] \
+    srv put $ROMEO [::xmpp::client::omemo::bundlesNode $p $RDEV] [expr {$p ne "legacy" ? $RDEV : "current"}] \
         [::xmpp::client::omemo::bundleToNode [$::R bundle $p]]
 }
 
@@ -197,7 +197,7 @@ test omemo-devicelist-prefers-the-current-item {of two items on a device list no
 
 test omemo-devicelist-opaque-item-id-is-read {a list published under an item id other than current is read when the node has no current} \
     {*}$common -body {
-        set p [lindex $::xmpp::client::omemo::PROFILES 0]
+        set p [lindex [dict get $::xmpp::client::omemo::MODES auto] 0]
         ::test::omdev::up
         srv put $::test::omdev::ROMEO [::xmpp::client::omemo::devicesNode $p] 2026-10-01T10:00:00Z \
             [::test::omdev::listNode $p {4242 4243}]
@@ -496,13 +496,13 @@ test omemo-warm-still-fetches-our-own-known-devices {our own other device is war
 # +notify reaches us: the warm-up fetch is told item-not-found.
 proc ::test::omdev::romeoListsBeforeHisBundle {} {
     variable ROMEO; variable RDEV
-    set p [lindex $::xmpp::client::omemo::PROFILES 0]
+    set p [lindex [dict get $::xmpp::client::omemo::MODES auto] 0]
     srv put $ROMEO [dnode $p] current [listNode $p [list $RDEV]]
     c feed [event $ROMEO [j items -node [dnode $p] {
         j item -id current { j #as-is [::test::omdev::listNode $p [list $::test::omdev::RDEV]] }
     }]]
     # His other list, empty: known, so a send waits for nothing else.
-    foreach q [lrange $::xmpp::client::omemo::PROFILES 1 end] {
+    foreach q [lrange [dict get $::xmpp::client::omemo::MODES auto] 1 end] {
         c feed [event $ROMEO [j items -node [dnode $q] {
             j item -id current { j #as-is [::test::omdev::listNode $q {}] }
         }]]
@@ -575,8 +575,8 @@ test omemo-new-device-id-on-the-legacy-list-is-drawn-again {a fresh identity dra
         list [c omemo device_id] $bundles \
             [::test::omdev::served $::test::omdev::JBARE legacy] \
             [::test::omdev::served $::test::omdev::JBARE v2]
-    } -result [list 999 [list [::xmpp::client::omemo::bundlesNode v2] [::xmpp::client::omemo::bundlesNode legacy 999]] \
-        {777 999} {888 999}]
+    } -result [list 999 [list [::xmpp::client::omemo::bundlesNode pq] [::xmpp::client::omemo::bundlesNode v2] \
+        [::xmpp::client::omemo::bundlesNode legacy 999]] {777 999} {888 999}]
 
 test omemo-new-device-id-on-the-v2-list-is-drawn-again {a fresh identity draws again over an id on our :2 list} \
     {*}$common -body {
@@ -598,7 +598,7 @@ test omemo-new-device-waits-for-both-lists {a fresh identity is made only once b
 test omemo-new-device-retries-a-list-that-failed {a fresh identity whose own list fetch failed for a passing reason asks again, and is made once it can check} \
     {*}$common -body {
         # The :2 list, the first profile spoken.
-        set p [lindex $::xmpp::client::omemo::PROFILES 0]
+        set p [lindex [dict get $::xmpp::client::omemo::MODES auto] 0]
         set ::xmpp::client::omemo::NEW_DEVICE_RETRY_MS 50
         srv put $::test::omdev::JBARE [::test::omdev::dnode $p] current [::test::omdev::listNode $p {888}]
         ::test::omdev::draws {888 999}
@@ -637,7 +637,7 @@ test omemo-new-device-publishes-its-bundle-before-its-list {a fresh identity's d
 
 test omemo-new-device-list-waits-for-an-unanswered-bundle-publish {while the new device's bundle publish is unanswered its list is not published, and it goes out once the bundle is} \
     {*}$common -body {
-        set p [lindex $::xmpp::client::omemo::PROFILES 0]
+        set p [lindex [dict get $::xmpp::client::omemo::MODES auto] 0]
         ::test::omdev::draws {999}
         srv hold [::xmpp::client::omemo::bundlesNode $p 999]
         ::test::omdev::up
@@ -782,7 +782,7 @@ proc ::test::omdev::failOwnListFetches {p} {
 # profile and how many fetches were failed.
 proc ::test::omdev::newDeviceWithUnreadList {} {
     variable JBARE
-    set p [lindex $::xmpp::client::omemo::PROFILES 0]
+    set p [lindex [dict get $::xmpp::client::omemo::MODES auto] 0]
     set ::xmpp::client::omemo::NEW_DEVICE_RETRY_MS 2
     srv put $JBARE [dnode $p] current [listNode $p {888}]
     srv mute [dnode $p]
@@ -858,7 +858,7 @@ test omemo-new-device-own-list-is-asked-for-again-until-it-is-read {the list the
 test omemo-own-list-that-failed-at-a-reconnect-is-asked-for-again {a reconnect whose own list fetch fails for a passing reason publishes nothing, asks again on its own, and applies the list once it is read, our other device kept on it and parked sends woken} \
     {*}$common -body {
         set ::xmpp::client::omemo::LIST_RETRY_MS 30
-        set p [lindex $::xmpp::client::omemo::PROFILES 0]
+        set p [lindex [dict get $::xmpp::client::omemo::MODES auto] 0]
         set node [::test::omdev::dnode $p]
         ::test::omdev::up
         set dev [c omemo device_id]
@@ -917,7 +917,7 @@ proc ::test::omdev::timeoutReply {jid id} {
 # refuses the resume: a fresh <Ready> with no <Disconnect> before it.
 proc ::test::omdev::bundleFetchAcrossReconnect {{disconnect 1}} {
     variable ROMEO; variable RDEV
-    set p [lindex $::xmpp::client::omemo::PROFILES 0]
+    set p [lindex [dict get $::xmpp::client::omemo::MODES auto] 0]
     set bnode [::xmpp::client::omemo::bundlesNode $p $RDEV]
     up
     romeoOffers $p
@@ -966,7 +966,7 @@ test omemo-bundle-fetch-answered-after-a-fresh-ready-without-a-disconnect-is-ign
 
 test omemo-devicelist-fetch-answered-after-a-reconnect-is-ignored {a peer's device list fetch in flight at <Disconnect> and answered after the next <Ready> is not the peer's list on the new connection, whose own fetch is} \
     {*}$common -body {
-        set p [lindex $::xmpp::client::omemo::PROFILES 0]
+        set p [lindex [dict get $::xmpp::client::omemo::MODES auto] 0]
         ::test::omdev::up
         ::test::omdev::romeoOffers $p
         srv mute [::test::omdev::dnode $p]
@@ -991,7 +991,7 @@ test omemo-devicelist-fetch-answered-after-a-reconnect-is-ignored {a peer's devi
 
 test omemo-own-list-fetch-answered-after-a-reconnect-is-ignored {our own device list fetch in flight at <Disconnect> and answered after the next <Ready> with a list lacking this device republishes nothing: the new connection's own fetch says what the server holds} \
     {*}$common -body {
-        set p [lindex $::xmpp::client::omemo::PROFILES 0]
+        set p [lindex [dict get $::xmpp::client::omemo::MODES auto] 0]
         ::test::omdev::up
         set dev [c omemo device_id]
         srv mute [::test::omdev::dnode $p]

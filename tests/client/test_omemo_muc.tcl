@@ -44,7 +44,7 @@ namespace eval ::t {
 
 # The profile a room is written in (omemo.tcl PROFILES). The tests about
 # rooms rather than about a profile run under it.
-set ::t::P [lindex $::xmpp::client::omemo::PROFILES 0]
+set ::t::P [lindex [dict get $::xmpp::client::omemo::MODES auto] 0]
 
 tacky::type omemo_client_probe {
     option -client -default ""
@@ -902,7 +902,7 @@ test omemo-muc-room-of-a-plain-service-stays-on {an eligible room whose service 
 
 # -- Sending ------------------------------------------------------------------
 
-foreach ::p $::xmpp::client::omemo::PROFILES {
+foreach ::p [dict get $::xmpp::client::omemo::MODES auto] {
     test omemo-muc-sends-to-every-device-of-every-member-$::p \
         "a room message is encrypted to each device of each member, not to this device ($::p)" \
         {*}$::t::common -body {
@@ -1242,7 +1242,7 @@ test omemo-muc-new-member-from-presence {an occupant the room makes a member is 
 
 # -- Receiving ----------------------------------------------------------------
 
-foreach ::p $::xmpp::client::omemo::PROFILES {
+foreach ::p [dict get $::xmpp::client::omemo::MODES auto] {
     test omemo-muc-receives-from-an-occupant-$::p \
         "a member's room message is decrypted as the real JID its presence gave ($::p)" \
         {*}$::t::common -body {
@@ -1292,7 +1292,7 @@ test omemo-muc-occupant-id-mismatch-is-not-decrypted {a message under a nick who
             [dict get [lindex [::t::events <DecryptFailed>] end] -reason]
     } -result {{[OMEMO] Could not decrypt message: the room did not say who sent it} unknown_sender}
 
-foreach ::p $::xmpp::client::omemo::PROFILES {
+foreach ::p [dict get $::xmpp::client::omemo::MODES auto] {
     test omemo-muc-own-reflection-confirms-the-row-$::p \
         "our own message coming back from the room confirms its row and keeps its text ($::p)" \
         {*}$::t::common -body {
@@ -1364,7 +1364,7 @@ proc ::t::messagesTo {jid} {
     }]
 }
 
-foreach ::p $::xmpp::client::omemo::PROFILES {
+foreach ::p [dict get $::xmpp::client::omemo::MODES auto] {
     test omemo-muc-forged-key-exchange-changes-no-pin-$::p \
         "a room message a room says a member's listed device wrote, under another identity than that device's bundle, is refused: the pin, the trust and the session stay, blind trust takes nothing, nothing is told but the claimed key ($::p)" \
         {*}$::t::common -body {
@@ -1572,7 +1572,7 @@ proc ::t::mamPage {msgs} {
     settle
 }
 
-foreach ::p $::xmpp::client::omemo::PROFILES {
+foreach ::p [dict get $::xmpp::client::omemo::MODES auto] {
     test omemo-muc-archive-is-read-by-occupant-id-$::p \
         "the room's archive is decrypted by the occupant-id the room vouched for, never the nick ($::p)" \
         {*}$::t::common -body {
@@ -1777,7 +1777,7 @@ proc ::t::pm {h real nick text p} {
     }]
 }
 
-foreach ::p $::xmpp::client::omemo::PROFILES {
+foreach ::p [dict get $::xmpp::client::omemo::MODES auto] {
     test omemo-muc-private-message-is-read-as-the-occupant-$::p \
         "a room's private message is decrypted as the occupant's real JID and filed under room/nick, and nothing is pinned or answered under the room's JID ($::p)" \
         {*}$::t::common -body {

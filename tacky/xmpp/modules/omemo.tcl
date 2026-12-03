@@ -116,6 +116,12 @@
 #   resource/<dev>           {resource R at SECS}: the resource our own
 #                            device <dev> was last seen sending from, and
 #                            when (NoteResource); display only
+#   pqpin/<jid>/<key>        {pq P at SECS how H}: the PQ-OMEMO2 identity
+#                            (ML-DSA-87 key, hex) pinned to the bare JID and
+#                            classical identity key (pinOf hex) <key>, at
+#                            first sight (H bundle, kex or reconcile) or by a
+#                            scanned hybrid fingerprint (H verified), the only
+#                            way one is replaced (§4.9.2, §10.1)
 #   pending/<jid>/<dev>      untrusted: the user's refusal of a device whose
 #                            key is not in yet, made the device row's trust
 #                            when its key first arrives, by whatever path
@@ -351,6 +357,9 @@ namespace eval ::xmpp::client::omemo {
         unknown_sender {[OMEMO] Could not decrypt message: the room did not say who sent it}
         no_key     {[OMEMO] Could not decrypt message: no key for this device yet}
         sce        {[OMEMO] Message refused: written for another conversation}
+        outdated   {[OMEMO] Message refused: the sender's client must be updated (PQ-OMEMO2)}
+        pq_auth    {[OMEMO] Message refused: its post-quantum handshake signature does not verify}
+        pq_identity {[OMEMO] Message refused: the contact's post-quantum identity changed - verify it again}
     }
 
     # ---- times and limits ----
@@ -984,6 +993,23 @@ namespace eval ::xmpp::client::omemo {
         return $out
     }
 
+    # XEP-0380's <encryption/> for a message whose elements are under
+    # $profiles (a list): PQ-OMEMO2's, named (it is no XEP's), when one is,
+    # else OMEMO 2's, else 0.3's (both XEP-0380's own, which names neither).
+    proc emeNode {profiles} {
+        variable NS_EME; variable PQ_EME_NAME
+        if {"pq" in $profiles} {
+            return [j encryption -ns $NS_EME -namespace [ns pq] -name $PQ_EME_NAME]
+        }
+        j encryption -ns $NS_EME -namespace [ns [expr {"v2" in $profiles ? "v2" : "legacy"}]]
+    }
+
+    # Whether a message under $profiles carries its content in an envelope
+    # (OMEMO 2 or PQ-OMEMO2), where the pointers and signals ride.
+    proc envelopeIn {profiles} {
+        expr {"v2" in $profiles || "pq" in $profiles}
+    }
+
     # The <pq-auth/> node of a signed {pq_identity pq_signature
     # identity_signature}.
     proc pqAuthToNode {auth} {
@@ -1536,12 +1562,52 @@ namespace eval ::xmpp::client::omemo {
         return 0
     }
 
+    # PQ-OMEMO2's outer stanza (§4.7, §4.7.1): beside the server's own
+    # (SERVER_SIDE) only the two hints asking for a receipt and a marker.
+    # Everything else -- chat states, receipts, markers, a correction or
+    # retraction, a timer, a file, a subject -- is believed only from inside
+    # the envelope; a copy beside it was added on the way.
+    variable PQ_OUTSIDE {
+        urn:xmpp:receipts                     request
+        urn:xmpp:chat-markers:0               markable
+    }
+    # What an unencrypted stanza in a chat set to PQ-OMEMO2 loses before
+    # any handler reads it (§4.7.1's strict mode): the metadata about the
+    # conversation its contact's client only ever sends sealed. A body stays,
+    # and shows as the cleartext message it is.
+    variable PQ_STRICT {
+        http://jabber.org/protocol/chatstates {active composing paused inactive gone}
+        urn:xmpp:receipts                     received
+        urn:xmpp:chat-markers:0               {received displayed acknowledged}
+        urn:xmpp:reactions:0                  reactions
+        urn:xmpp:ephemeral:0                  {ephemeral i-want-out}
+        urn:xmpp:webxdc:0                     {x data}
+        https://ns.another.im/live-location/0 *
+        urn:xmpp:live-location:0              *
+    }
+
     proc inTable {table node} {
-        return [expr {[dict get $node tag] in [dict getdef $table [dict get $node ns] {}]}]
+        set tags [dict getdef $table [dict get $node ns] {}]
+        return [expr {$tags eq "*" || [dict get $node tag] in $tags}]
+    }
+    # $stanza with what PQ_STRICT names taken off, and what went.
+    proc pqStrict {stanza goneVar} {
+        variable PQ_STRICT
+        upvar 1 $goneVar gone
+        set gone {}
+        dict set stanza children [lmap c [dict get $stanza children] {
+            if {[inTable $PQ_STRICT $c]} { lappend gone [dict get $c tag]; continue }
+            set c
+        }]
+        return $stanza
     }
     # Whether an outer child of a message decrypted under $p is kept.
     proc outsideOk {node p} {
         variable SERVER_SIDE; variable PEER_SIGNALS; variable LEGACY_OUTSIDE; variable EITHER_SIDE
+        variable PQ_OUTSIDE
+        if {$p eq "pq"} {
+            return [expr {[inTable $SERVER_SIDE $node] || [inTable $PQ_OUTSIDE $node]}]
+        }
         if {[inTable $SERVER_SIDE $node] || [inTable $PEER_SIGNALS $node]
                 || [inTable $EITHER_SIDE $node]} { return 1 }
         if {$p ne "legacy" || ![inTable $LEGACY_OUTSIDE $node]} { return 0 }
@@ -1593,8 +1659,10 @@ tacky::type tacky_omemo {
     # (AwaitOwnListsForNewDevice).
     variable Keys ""
     variable Device 0
-    # When the signed pre-key was last rotated (the `own` row).
+    # When the signed pre-key was last rotated (the `own` row), and the
+    # PQ-OMEMO2 KEM signed pre-key (its kem_rotated, 0 until the first).
     variable Rotated 0
+    variable KemRotated 0
     # {jid device profile} -> the session, as read from the store or made this
     # run: the store's row is the session, this its cache.
     variable Sessions {}
@@ -1608,6 +1676,8 @@ tacky::type tacky_omemo {
     # jid -> device -> its row (the device/ rows), read with the identity and
     # written through.
     variable Devs {}
+    # {jid key} -> the PQ-OMEMO2 pin's row (pqpin/ rows), read with them.
+    variable PqPins {}
     # {jid device profile} -> {bundle B failed F used U at T}: the bundle
     # fetched this connection ("" while none), whether it could not be had
     # (sends leave the device out rather than wait), whether a session was
@@ -1920,6 +1990,8 @@ tacky::type tacky_omemo {
             set HaveExtension 0
             return
         }
+        # PQ-OMEMO2 is spoken only where the ratchet has it (pqBuilt).
+        set ::xmpp::client::omemo::PROFILES [spokenProfiles]
         $self LoadAccount
         foreach p $::xmpp::client::omemo::PROFILES {
             set node [devicesNode $p]
@@ -2076,7 +2148,7 @@ tacky::type tacky_omemo {
                 }
                 own {
                     set key own
-                    set value [dict create device $Device rotated $Rotated]
+                    set value [dict create device $Device rotated $Rotated kem_rotated $KemRotated]
                 }
                 session {
                     set key session/$p/$jid/$dev
@@ -2140,6 +2212,7 @@ tacky::type tacky_omemo {
         set Keys [tacky::omemo::ratchet store from_bytes $bytes]
         set Device [dict get $own device]
         set Rotated [dict get $own rotated]
+        set KemRotated [dict getdef $own kem_rotated 0]
         $self LoadDevices
         return 1
     }
@@ -2168,6 +2241,7 @@ tacky::type tacky_omemo {
                 set Keys $keys
                 set Device [dict get $own device]
                 set Rotated [dict get $own rotated]
+                set KemRotated [dict getdef $own kem_rotated 0]
             }
             $self LoadDevices
         } err]} {
@@ -2206,7 +2280,7 @@ tacky::type tacky_omemo {
         set RefusedKept {}
         set RefusedOf {}
         foreach {key value} [$store module_prefix $accountId $::xmpp::client::omemo::MODULE refused/] {
-            if {![regexp {^refused/(v2|legacy)/(.+)/([0-9]+)$} $key -> p jid dev]} continue
+            if {![regexp {^refused/(v2|legacy|pq)/(.+)/([0-9]+)$} $key -> p jid dev]} continue
             set v [encoding convertfrom utf-8 $value]
             if {[catch {dict get $v at}]} continue
             dict set RefusedKept [list $jid $dev $p] $v
@@ -2219,6 +2293,22 @@ tacky::type tacky_omemo {
             if {[catch {dict get $v resource}] || [catch {dict get $v at}]} continue
             dict set OwnResources $dev $v
         }
+        set PqPins {}
+        set pinsMoved {}
+        foreach {key value} [$store module_prefix $accountId $::xmpp::client::omemo::MODULE pqpin/] {
+            if {![regexp {^pqpin/(.+)/([0-9a-f]{64})$} $key -> jid ik]} continue
+            set v [encoding convertfrom utf-8 $value]
+            if {[catch {dict get $v pq}] || ![regexp {^[0-9a-f]+$} [dict get $v pq]]} continue
+            if {![catch {jid norm $jid} norm] && $norm ne $jid} {
+                # An older spelling of the JID: kept under the prepared one
+                # unless a pin is there already, which wins.
+                lappend pinsMoved [list $jid $norm $ik $v]
+                if {[dict exists $PqPins [list $norm $ik]]} continue
+                set jid $norm
+            }
+            dict set PqPins [list $jid $ik] $v
+        }
+        if {[llength $pinsMoved]} { $self MigratePins $pinsMoved }
         set PendingTrust {}
         foreach {key value} [$store module_prefix $accountId $::xmpp::client::omemo::MODULE pending/] {
             if {![regexp {^pending/(.+)/([0-9]+)$} $key -> jid dev]} continue
@@ -2302,13 +2392,15 @@ tacky::type tacky_omemo {
         }
         set gone {}
         foreach {key value} [$store module_prefix $accountId $::xmpp::client::omemo::MODULE] {
-            if {![string match device/* $key] && ![string match pending/* $key]} { lappend gone $key }
+            if {![string match device/* $key] && ![string match pending/* $key]
+                    && ![string match pqpin/* $key]} { lappend gone $key }
         }
         $self DeleteRows $::xmpp::client::omemo::MODULE $gone
         set Unheard {}
         set Keys [tacky::omemo::ratchet store new]
         set Device $dev
         set Rotated [tacky::clock seconds]
+        set KemRotated $Rotated
         $self Save ratchet own
         $self LoadDevices
         # device_id answered 0 until now, and a new account's lists can answer
@@ -2338,7 +2430,36 @@ tacky::type tacky_omemo {
                 [mymethod ForgetPreviousSpk $Generation]]
         }
         if {[tacky::omemo::ratchet store refill_prekeys $Keys]} { set changed 1 }
+        if {[pqBuilt] && [$self MaintainKem $now]} { set changed 1 }
         if {$changed} { $self Save ratchet own }
+    }
+
+    # PQ-OMEMO2's keys at a connect (§4.5.1, §7.2): a store from before the
+    # profile gets them (refill_kem_prekeys makes them), the one-time KEM
+    # pre-keys are topped up once a quarter of them is spent (the
+    # ratchet's rule: retained keys stay, only the shortfall is new), the
+    # KEM signed pre-key is rotated every PQ_KEM_ROTATE_S (the same one is
+    # reused until then, however often the bundle is published) and a
+    # retired one is kept PQ_KEM_KEEP_S for key exchanges against an older
+    # bundle, then wiped with its last-resort tuples. Whether the store
+    # changed.
+    method MaintainKem {now} {
+        set changed 0
+        if {[tacky::omemo::ratchet store refill_kem_prekeys $Keys]} { set changed 1 }
+        if {$KemRotated > $now || $KemRotated == 0} {
+            set KemRotated $now
+            set changed 1
+        }
+        if {$now - $KemRotated >= $::xmpp::client::omemo::PQ_KEM_ROTATE_S} {
+            tacky::omemo::ratchet store rotate_kem_signed_prekey $Keys -now $now
+            set KemRotated $now
+            set changed 1
+        }
+        if {[tacky::omemo::ratchet store prune_kem_prekeys $Keys \
+                -before [expr {$now - $::xmpp::client::omemo::PQ_KEM_KEEP_S}]]} {
+            set changed 1
+        }
+        return $changed
     }
 
     # Forget the signed pre-key before the current one (armed by Maintain);
@@ -3110,11 +3231,14 @@ tacky::type tacky_omemo {
 
     # A bundle refused (TakeBundle), kept so the next connects do not fetch
     # it again. A send to the device still fetches it (Plan, RefetchForSend).
-    method KeepRefusal {jid dev p reason} {
+    method KeepRefusal {jid dev p reason {code ""}} {
         set k [list $jid $dev $p]
         if {[dict exists $RefusedKept $k]
                 && [dict get $RefusedKept $k reason] eq $reason} return
         set v [dict create reason $reason at [tacky::clock seconds]]
+        # A PQ-OMEMO2 refusal's kind (OUTDATED, PQ_IDENTITY, CRYPTO,
+        # PQ_MALFORMED), which trust_list's pq_refused shows.
+        if {$code ne ""} { dict set v code $code }
         dict set RefusedKept $k $v
         dict set RefusedOf $jid $k 1
         $self PutText $::xmpp::client::omemo::MODULE refused/$p/$jid/$dev $v
@@ -3348,8 +3472,13 @@ tacky::type tacky_omemo {
             return
         }
         set server [$self FindBundle $stanza $p $Device]
+        # PQ-OMEMO2 (§7.2's reconciliation): a node that holds our keys as
+        # they are here stays, but only when its signatures still verify
+        # (they are not compared, being made afresh at each signing).
         if {$server ne "" && ![catch {bundleFromNode $server $p} published]
-            && [sameBundle $published $local]} {
+            && [sameBundle $published $local]
+            && ($p ne "pq" || (![catch {tacky::omemo::ratchet pq bundle_verify \
+                    [pqRatchetBundle $published]} ok] && $ok))} {
             if {$holdList} { $self ReleaseOwnList $p }
             return
         }
@@ -3360,6 +3489,9 @@ tacky::type tacky_omemo {
     # its wire form (keyPrefix), the identity in the profile's own (Ed25519
     # under :2) and the signature the profile's.
     method OwnBundle {p} {
+        if {$p eq "pq"} {
+            return [pqBundleOfRatchet [tacky::omemo::ratchet store bundle $Keys -profile pq]]
+        }
         set popt [popt $p]
         set b [tacky::omemo::ratchet store bundle $Keys {*}$popt]
         set spk [dict get $b signed_prekey]
@@ -3650,7 +3782,9 @@ tacky::type tacky_omemo {
                 $self WarnOnce RefusedBundles $k $err "OMEMO bundle fetch $jid/$dev ($p): $err"
                 # Public key material, and what a refusal is diagnosed by.
                 jlog debug "OMEMO bundle fetch $jid/$dev ($p): refused $bnode"
-                $self KeepRefusal $jid $dev $p $err
+                $self KeepRefusal $jid $dev $p $err \
+                    [expr {$p eq "pq" && [lindex $ec 0] eq "TACKY_OMEMO" ? [lindex $ec 1] : ""}]
+                if {$p eq "pq"} { $self EmitTrustList $jid }
             }
             return 0
         }
@@ -4146,6 +4280,95 @@ tacky::type tacky_omemo {
         dict getdef [$self Row $jid $dev] key ""
     }
 
+    # ---- PQ-OMEMO2 pins (§4.9.2, §4.9.6, §4.9.7, §10.1) ----
+    #
+    # A peer's PQ-OMEMO2 identity (its ML-DSA-87 key) is pinned to the pair
+    # (bare JID, classical identity key), never to the key alone (§4.9.2 step
+    # 2, §6.6): whoever republishes another's classical key under their own
+    # JID pins only under their own JID. The first one seen is trusted on
+    # first use, from a bundle whose signatures verified or from a key
+    # exchange's <pq-auth/>, before the ratchet takes either; another one
+    # under the same pair is an identity change and is refused, whatever the
+    # classical key's trust (§4.9.2 step 3). Only the user's scan of a hybrid
+    # fingerprint replaces a pin (verify_hybrid, §10.1).
+
+    # The pinned PQ identity (hex) of $jid's classical key $ik (pinOf hex),
+    # "" for none.
+    method PqPinned {jid ik} {
+        dict getdef $PqPins [list $jid $ik] pq ""
+    }
+
+    # Pin $pq (bytes) for ($jid, $ik), unless a pin is there: `pinned` (made
+    # now, kept in the same breath as it is read, so a concurrent path never
+    # overwrites one: §4.9.7 step 6), `same`, or `changed` (another is
+    # pinned, nothing written). $how says where it came from.
+    method PqPin {jid ik pq how} {
+        set hex [binary encode hex $pq]
+        set have [$self PqPinned $jid $ik]
+        if {$have eq $hex} { return same }
+        if {$have ne ""} { return changed }
+        $self PutPqPin $jid $ik [dict create pq $hex at [tacky::clock seconds] how $how]
+        return pinned
+    }
+
+    method PutPqPin {jid ik row} {
+        set key pqpin/$jid/$ik
+        $store commit [list [::tacky::core::storage::op_module_put_text $accountId \
+            $::xmpp::client::omemo::MODULE $key $row]]
+        dict set PqPins [list $jid $ik] $row
+    }
+
+    # The pins found under an older spelling of their JID, rewritten under the
+    # prepared one ({old norm ik row} each); a pin there already stays.
+    method MigratePins {moved} {
+        set m $::xmpp::client::omemo::MODULE
+        set ops {}
+        foreach e $moved {
+            lassign $e old norm ik row
+            lappend ops [::tacky::core::storage::op_module_delete $accountId $m pqpin/$old/$ik]
+            if {[dict get $PqPins [list $norm $ik]] eq $row} {
+                lappend ops [::tacky::core::storage::op_module_put_text $accountId $m pqpin/$norm/$ik $row]
+            }
+        }
+        if {[catch {$store commit $ops} err]} {
+            jlog warn "OMEMO: PQ-OMEMO2 pins under an unprepared JID spelling could not be re-keyed: $err"
+        }
+    }
+
+    # What trust_list shows of a device's PQ-OMEMO2 identity:
+    # {pq_fingerprint F pq_pin S}, F the hybrid fingerprint (§4.9.3) of its
+    # pinned keys, "" with no pin; S `pinned`, `changed` (it presented
+    # another since: refused, until verify_hybrid) or "" for no pin.
+    method PqTrust {jid dev} {
+        set out [dict create pq_fingerprint "" pq_pin ""]
+        set ik [$self Fingerprint $jid $dev]
+        if {$ik eq "" || ![pqBuilt]} { return $out }
+        set pin [dict getdef $PqPins [list $jid $ik] {}]
+        if {$pin eq ""} { return $out }
+        catch {
+            dict set out pq_fingerprint [tacky::omemo::ratchet pq fingerprint \
+                [binary decode hex $ik] [binary decode hex [dict get $pin pq]]]
+        }
+        dict set out pq_pin [expr {[dict getdef $pin changed ""] ne "" ? "changed" : "pinned"}]
+        return $out
+    }
+
+    # Another PQ identity than the pin was presented for ($jid, $ik): kept
+    # beside the pin (never in its place) for trust_list and verify_hybrid,
+    # and told once per key.
+    method PqChanged {jid dev ik pq} {
+        set key [list $jid $ik]
+        if {![dict exists $PqPins $key]} return
+        set hex [binary encode hex $pq]
+        set row [dict get $PqPins $key]
+        if {[dict getdef $row changed ""] eq $hex} return
+        dict set row changed $hex
+        $self PutPqPin $jid $ik $row
+        jlog warn "OMEMO pq $jid/$dev: its post-quantum identity changed; refused until verified again"
+        $client emit omemo <PqIdentityChanged> -jid $jid -device $dev
+        $self EmitTrustList $jid
+    }
+
     # Every device of $jid known here, a row's, or a listed one's or one with
     # a choice pending whose key is not in yet, as
     #   {device trust pending active fingerprint new_fingerprint proven listed
@@ -4354,10 +4577,13 @@ tacky::type tacky_omemo {
     # A session from a device's bundle, in place of the one there is (how a
     # heal re-keys where there is none, or one under another identity); a
     # bundle the ratchet refuses raises and leaves the old one.
-    method StartSession {jid dev bundle} {
+    method StartSession {jid dev bundle {oneTime 1}} {
         set p [dict get $bundle profile]
-        set sess [tacky::omemo::ratchet session initiate $Keys {*}[BundleOpts $bundle] \
-            {*}[popt $p]]
+        # PQ-OMEMO2: our device id is the registration id monocles sends
+        # (§4.4.1 step 5).
+        set reg [expr {$p eq "pq" ? [list -registration $Device] : {}}]
+        set sess [tacky::omemo::ratchet session initiate $Keys {*}[BundleOpts $bundle $oneTime] \
+            {*}[popt $p] {*}$reg]
         $self SetSession $jid $dev $sess $p
         $self Save [list session $jid $dev $p]
         return $sess
@@ -4383,7 +4609,24 @@ tacky::type tacky_omemo {
     # -signed_prekey, and -prekey one of its one-time pre-keys taken at
     # random, not the first: every client taking the first would drain one
     # key and share the rest.
-    proc BundleOpts {bundle} {
+    #
+    # A PQ-OMEMO2 bundle goes whole (-bundle, the ratchet checks every
+    # signature again) with the ids of a one-time EC pre-key and a one-time
+    # KEM pre-key drawn at random (§4.4.1 steps 3 and 4), the KEM signed
+    # pre-key, the last resort, when it has none (§4.5.3). With $oneTime 0
+    # neither (our own session with ourselves).
+    proc BundleOpts {bundle {oneTime 1}} {
+        if {[dict get $bundle profile] eq "pq"} {
+            set opts [list -bundle [pqRatchetBundle $bundle]]
+            if {!$oneTime} { return $opts }
+            foreach {what opt} {prekeys -prekey kem_prekeys -kem_prekey} {
+                set ks [dict get $bundle $what]
+                if {![llength $ks]} continue
+                binary scan [tacky::crypto::random 4] Iu r
+                lappend opts $opt [dict get [lindex $ks [expr {$r % [llength $ks]}]] id]
+            }
+            return $opts
+        }
         set spk [dict create id [dict get $bundle signed_pre_key_id] \
             key [raw [dict get $bundle signed_pre_key]] \
             signature [dict get $bundle signature]]
@@ -4404,6 +4647,9 @@ tacky::type tacky_omemo {
     method SelfSession {p} {
         set sess [$self Session $accountJid $Device $p]
         if {$sess ne ""} { return $sess }
+        # A PQ-OMEMO2 bundle is signed whole: none of its pre-keys is taken
+        # out of it, none is used.
+        if {$p eq "pq"} { return [$self StartSession $accountJid $Device [$self OwnBundle $p] 0] }
         return [$self StartSession $accountJid $Device [dict replace [$self OwnBundle $p] prekeys {}]]
     }
 
@@ -4434,14 +4680,28 @@ tacky::type tacky_omemo {
                 beginning 0x05, where OMEMO 2 publishes a 32-byte Ed25519 key)"
         }
         set ik [raw $ik]
-        # 0.3 signs the key with its 0x05 byte (XEdDSA); :2 the 32 bytes
-        # (Ed25519 under the identity's Ed25519 form).
-        set spk [prof $p keyPrefix][raw [dict get $bundle signed_pre_key]]
-        if {[catch {tacky::omemo::ratchet verify $ik $spk [dict get $bundle signature] \
-                {*}[popt $p]} ok] || !$ok
-                || [catch {pinOf $p $ik} key]} {
-            return -code error -errorcode {TACKY_OMEMO CRYPTO} \
-                "the signed pre-key's signature does not verify under the identity key"
+        if {$p eq "pq"} {
+            # Every signature of the bundle, the two over its v4 transcript
+            # among them, before anything of it is pinned or kept (§4.4.1
+            # step 2, §4.9.2 step 1). One that does not verify from a peer
+            # on another revision is told as an outdated client (§4.3.1).
+            set outdated [dict getdef $bundle outdated 0]
+            if {[catch {tacky::omemo::ratchet pq bundle_verify [pqRatchetBundle $bundle]} ok] || !$ok} {
+                return -code error -errorcode [list TACKY_OMEMO [expr {$outdated ? "OUTDATED" : "CRYPTO"}]] \
+                    "its PQ-OMEMO2 bundle's signatures do not verify[expr {$outdated
+                        ? " (it is of revision [dict get $bundle rev]: the contact's client must be updated)" : ""}]"
+            }
+            set key [pinOf pq $ik]
+        } else {
+            # 0.3 signs the key with its 0x05 byte (XEdDSA); :2 the 32 bytes
+            # (Ed25519 under the identity's Ed25519 form).
+            set spk [prof $p keyPrefix][raw [dict get $bundle signed_pre_key]]
+            if {[catch {tacky::omemo::ratchet verify $ik $spk [dict get $bundle signature] \
+                    {*}[popt $p]} ok] || !$ok
+                    || [catch {pinOf $p $ik} key]} {
+                return -code error -errorcode {TACKY_OMEMO CRYPTO} \
+                    "the signed pre-key's signature does not verify under the identity key"
+            }
         }
         set row [$self Row $jid $dev]
         if {$row ne "" && [dict get $row key] ne $key} {
@@ -4453,6 +4713,14 @@ tacky::type tacky_omemo {
         }
         if {[dict getdef $row trust ""] eq "compromised"} {
             return -code error -errorcode {TACKY_OMEMO UNTRUSTED} "the device is compromised"
+        }
+        # PQ-OMEMO2: its ML-DSA-87 key pinned to (JID, classical key) now,
+        # before any session is built from the bundle (§4.9.7's initiator
+        # rule), or refused as an identity change (§4.9.2 step 3).
+        if {$p eq "pq" && [$self PqPin $jid $key [dict get $bundle pq_identity] bundle] eq "changed"} {
+            $self PqChanged $jid $dev $key [dict get $bundle pq_identity]
+            return -code error -errorcode {TACKY_OMEMO PQ_IDENTITY} \
+                "its post-quantum identity changed: refused until the hybrid fingerprint is verified again"
         }
         set pending ""
         if {$row eq ""} {
@@ -4701,7 +4969,21 @@ tacky::type tacky_omemo {
         foreach t $targets {
             lassign $t jid dev q sess
             if {$q ne $p} continue
-            set w [tacky::omemo::ratchet session encrypt_key $sess $Keys $material]
+            try {
+                set w [tacky::omemo::ratchet session encrypt_key $sess $Keys $material]
+            } trap {TACKY tacky::omemo -11 STALE} {} {
+                # PQ-OMEMO2: a session we started that has had no answer
+                # for 30 days, which libsignal no longer sends on. It goes,
+                # and the send waits for a fresh bundle to start anew.
+                jlog inform "OMEMO pq $jid/$dev: our key exchange unanswered for 30 days; a new session"
+                $self SetSession $jid $dev "" $p
+                dict unset Bundles [list $jid $dev $p]
+                if {[llength $saves]} { $self Save {*}$saves }
+                $self Save [list session $jid $dev $p]
+                $self FetchBundle $jid $dev $p {} 1
+                return -code error -errorcode TACKY_OMEMO_NOT_READY \
+                    "the session with $jid/$dev is stale; fetching its bundle"
+            }
             dict set Answered [list $jid $dev $p] 1
             if {$jid eq $accountJid && $dev != $Device} {
                 $self NoteOwnKex $dev $p [dict get $w prekey]
@@ -4719,7 +5001,22 @@ tacky::type tacky_omemo {
     # a heartbeat, the answer to a key exchange. The empty key material is
     # PROFILE's; a 0.3 one carries a random <iv/> all the same, since some
     # readers refuse one without. No <payload/> is what marks it.
+    #
+    # Under pq an empty message has a <payload/> all the same (§4.10.1): an
+    # empty envelope, every affix in it, under a fresh message key and its
+    # commitment, with <pq-auth/> when the key is a key exchange.
     method EmptyMessage {jid dev p} {
+        if {$p eq "pq"} {
+            set sealed [$self Seal [$self SceSeal {} $jid 1 pq] pq $jid]
+            set w [tacky::omemo::ratchet session encrypt_key [$self Session $jid $dev $p] $Keys \
+                [dict get $sealed key_material]]
+            dict set Answered [list $jid $dev $p] 1
+            $self Save [list session $jid $dev $p]
+            set enc [dict create profile pq sender_device $Device iv "" \
+                payload [dict get $sealed ciphertext] commit [dict get $sealed commit] \
+                keys [list [dict create device $dev kex [dict get $w prekey] jid $jid data [dict get $w bytes]]]]
+            return [$self PqSign $enc]
+        }
         set material [prof $p empty]
         set w [tacky::omemo::ratchet session encrypt_key [$self Session $jid $dev $p] $Keys $material]
         dict set Answered [list $jid $dev $p] 1
@@ -5056,11 +5353,30 @@ tacky::type tacky_omemo {
             if {[dict get $r used_prekey] && [tacky::omemo::ratchet store refill_prekeys $Keys]} {
                 dict set d bundle_changed 1
             }
+            # PQ-OMEMO2: a one-time pre-key spent (EC or KEM) leaves our
+            # published node at once, as both reference clients do it
+            # (§4.5.1), the KEM ones topped up once a quarter is gone.
+            if {$p eq "pq" && ([dict get $r used_prekey] || [dict getdef $r used_kem_prekey 0])} {
+                tacky::omemo::ratchet store refill_kem_prekeys $Keys
+                dict set d bundle_changed 1
+            }
         }
         set material [dict get $r key_material]
         if {![dict getdef $enc has_payload [expr {[dict get $enc payload] ne ""}]]} {
             dict set d is_key_transport 1
             dict set d key $material
+        } elseif {$p eq "pq"} {
+            # §5.5.2: no <commit/>, or one that does not match, and the
+            # payload is not decrypted at all; the binding is ours to
+            # recompute from the sender's and recipient's bare JIDs and the
+            # header's sid (§5.4.2).
+            if {[dict get $enc commit] eq "" || [catch {tacky::omemo::ratchet payload open $material {} \
+                    [dict get $enc payload] -profile pq -commit [dict get $enc commit] \
+                    -sender $jid -recipient [dict getdef $enc pq_recipient $accountJid] -sid $dev} pt]} {
+                dict set d status payload
+            } else {
+                dict set d plaintext $pt
+            }
         } elseif {[catch {tacky::omemo::ratchet payload open $material [dict get $enc iv] \
                 [dict get $enc payload] {*}$popt} pt]} {
             dict set d status payload
@@ -5124,6 +5440,141 @@ tacky::type tacky_omemo {
         return $d
     }
 
+    # A PQ-OMEMO2 <encrypted/> (encFromNode's dict) from $jid through the
+    # ratchet, as Unwrap reads one, with what the profile adds before it:
+    #   - the keys for this device are every one in a <keys/> block of our
+    #     bare JID (compared prepared, §4.6.4), tried in turn until one
+    #     unwraps, PQ_TRIALS at most: a wrapped key that does not open is
+    #     the next one's turn, a payload that does not is the end (Unwrap's
+    #     `payload`), since its key already moved the ratchet;
+    #   - with a key exchange among them, <pq-auth/> is required and both
+    #     its signatures verified over the handshake transcript, and its
+    #     PQ identity pinned (or matched against the pin) for (sender, the
+    #     identity the exchange names), all before the ratchet sees the
+    #     exchange (§4.9.7). Refused: `outdated` (no <pq-auth/>, or one
+    #     malformed: an older client), `pq_auth` (it does not verify),
+    #     `pq_identity` (another than the pin).
+    # $recipient is the bare JID the payload was bound to (§5.4.2): ours,
+    # the peer's for our own message from another device, the room's.
+    method UnwrapPq {jid enc when relayed peek recipient} {
+        set dev [dict get $enc sender_device]
+        set cands [$self OurKeys $enc]
+        if {[llength $cands] <= 1 || ($jid eq $accountJid && $dev == $Device) || ![isDeviceId $dev]} {
+            set first [dict replace $enc keys $cands pq_recipient $recipient]
+            if {[llength $cands] && [isDeviceId $dev] && !($jid eq $accountJid && $dev == $Device)} {
+                set why [$self PqAuthCheck $jid $dev $enc $cands $relayed]
+                if {$why ne ""} { return [$self PqRefused $dev $why] }
+            }
+            return [$self Unwrap $jid $first $when $relayed $peek]
+        }
+        set why [$self PqAuthCheck $jid $dev $enc $cands $relayed]
+        if {$why ne ""} { return [$self PqRefused $dev $why] }
+        set n 0
+        foreach k $cands {
+            incr n
+            # A key that is no message at all (ENCODING) is a wrong key too.
+            if {[catch {$self Unwrap $jid [dict replace $enc keys [list $k] pq_recipient $recipient] \
+                    $when $relayed $peek} d opts]} {
+                if {$n == [llength $cands] || [lindex [dict get $opts -errorcode] 0] ne "TACKY"} {
+                    return -options $opts $d
+                }
+                jlog debug "OMEMO pq from $jid/$dev: key $n of [llength $cands] is malformed ($d); the next"
+                continue
+            }
+            if {$n == [llength $cands] || [dict get $d status] ni {crypto duplicate}
+                    || [dict get $d refused] eq "internal"} {
+                return $d
+            }
+            jlog debug "OMEMO pq from $jid/$dev: key $n of [llength $cands] did not unwrap\
+                ([dict get $d status]); the next"
+        }
+    }
+
+    # §4.9.6: a message read from a PQ-OMEMO2 device with no PQ identity
+    # pinned for ($jid, its key $ik) -- a session made before the pin, or
+    # one whose pin was lost -- has the device's bundle fetched, which pins
+    # its PQ identity when the bundle carries that key and verifies
+    # (SetBundle; it never replaces a pin). Once per device a run, whatever
+    # comes of it.
+    variable PqReconciled {}
+    method PqReconcile {jid dev ik} {
+        if {$ik eq "" || [$self PqPinned $jid $ik] ne ""} return
+        if {[dict exists $PqReconciled [list $jid $dev]]} return
+        dict set PqReconciled [list $jid $dev] 1
+        jlog debug "OMEMO pq $jid/$dev: no post-quantum identity pinned; its bundle is fetched to pin one"
+        $self FetchBundle $jid $dev pq
+    }
+
+    # Unwrap's answer for a pq element refused before the ratchet saw it.
+    method PqRefused {dev why} {
+        dict create status $why sender_device $dev sender_fingerprint "" sender_trust "" \
+            refused "" trust_changed 0 key_changed 0 is_key_transport 0 plaintext "" key "" \
+            session_established 0 session_new 0 bundle_changed 0 heartbeat_due 0 ack_due 0
+    }
+
+    # The <key/>s of a parsed <encrypted/> that are this device's: in a block
+    # of our bare JID, compared prepared (case folded), however many blocks
+    # name it; PQ_TRIALS at most, the rest ignored as if never sent (§4.6.4).
+    method OurKeys {enc} {
+        set out {}
+        foreach k [dict get $enc keys] {
+            if {[dict get $k device] ne $Device} continue
+            if {[catch {jid norm [jid bare [dict get $k jid]]} to] || $to ne [jid norm $accountJid]} continue
+            lappend out $k
+            if {[llength $out] >= $::xmpp::client::omemo::PQ_TRIALS} break
+        }
+        return $out
+    }
+
+    # §4.9.7 for the keys $cands of ours a pq element from $jid/$dev carries:
+    # "" when none is a key exchange, or when its <pq-auth/> verifies and its
+    # PQ identity is (or is now) pinned for ($jid, the identity the
+    # exchanges name, which must be one); else why not: outdated, pq_auth or
+    # pq_identity. $relayed: a room named $jid (invariant 6): the pin is
+    # checked, but one is only made for a classical key already pinned for
+    # the device from its owner's bundle.
+    method PqAuthCheck {jid dev enc cands relayed} {
+        set iks {}
+        foreach k $cands {
+            if {[catch {tacky::omemo::ratchet session prekey_identity [dict get $k data] -profile pq} ik]} continue
+            if {$ik ni $iks} { lappend iks $ik }
+        }
+        if {![llength $iks]} { return "" }
+        if {[dict get $enc pq_auth] eq ""} {
+            jlog warn "OMEMO pq from $jid/$dev: a key exchange without [expr {
+                [dict get $enc pq_auth_error] ne "" ? "a well-formed" : "a"}] <pq-auth/>; refused (an outdated client)"
+            return outdated
+        }
+        if {[llength $iks] > 1} {
+            jlog warn "OMEMO pq from $jid/$dev: key exchanges naming [llength $iks] identities; refused"
+            return pq_auth
+        }
+        set ik [lindex $iks 0]
+        set a [dict get $enc pq_auth]
+        if {[catch {tacky::omemo::ratchet pq kex_auth_verify -sender $jid -sid $dev -identity $ik \
+                -pq_identity [dict get $a pq_identity] -pq_signature [dict get $a pq_signature] \
+                -identity_signature [dict get $a identity_signature] \
+                -keys [dict get $enc kex_entries]} ok] || !$ok} {
+            jlog warn "OMEMO pq from $jid/$dev: its <pq-auth/> does not verify; refused"
+            return pq_auth
+        }
+        set key [pinOf pq $ik]
+        set have [$self PqPinned $jid $key]
+        if {$have ne "" && $have ne [binary encode hex [dict get $a pq_identity]]} {
+            $self PqChanged $jid $dev $key [dict get $a pq_identity]
+            return pq_identity
+        }
+        if {$have eq ""} {
+            set row [$self Row $jid $dev]
+            if {$relayed && ($row eq "" || [dict get $row key] ne $key)} { return "" }
+            if {[$self PqPin $jid $key [dict get $a pq_identity] kex] eq "changed"} {
+                $self PqChanged $jid $dev $key [dict get $a pq_identity]
+                return pq_identity
+            }
+        }
+        return ""
+    }
+
     # Whether the peek (DoDecrypt's $isMam 3: the catch-up's newest page,
     # read before the walk brings the older messages in order) may unwrap
     # $data, a key for us, now: "" to go on, else why the row stays sealed
@@ -5169,7 +5620,7 @@ tacky::type tacky_omemo {
     # answered exchange; with no profile all of them and its row, so the id's
     # next sighting is a first one.
     method ForgetDevice {jid dev {p ""}} {
-        foreach q [expr {$p eq "" ? {legacy v2} : [list $p]}] {
+        foreach q [expr {$p eq "" ? $::xmpp::client::omemo::PROFILES : [list $p]}] {
             dict unset Bundles [list $jid $dev $q]
             dict unset HealAt [list $jid $dev $q]
             dict unset HealResends [list $jid $dev $q]
@@ -5203,7 +5654,7 @@ tacky::type tacky_omemo {
         set sid [expr {$sid + 0}]
         if {$sid == $Device} return
         set listed 0
-        foreach p {legacy v2} {
+        foreach p $::xmpp::client::omemo::PROFILES {
             if {$sid in [dict getdef $Lists [list $accountJid $p] {}]} { set listed 1 }
         }
         if {!$listed} return
@@ -5362,7 +5813,7 @@ tacky::type tacky_omemo {
         if {$row eq ""} { return 0 }
         set before [dict get $row trust]
         if {$before eq "untrusted" || ($before eq "trusted" && ![dict getdef $row blind 0])} { return 0 }
-        foreach q {legacy v2} { $self ForgetDevice $jid $dev $q }
+        foreach q $::xmpp::client::omemo::PROFILES { $self ForgetDevice $jid $dev $q }
         $self PutRow $jid $dev [dict remove [dict replace $row key $key trust undecided new_key ""] key_v2 blind]
         $self NoteVerified $jid $dev undecided
         $self RetryDecisions $jid $dev
@@ -5509,15 +5960,15 @@ tacky::type tacky_omemo {
         }
         set out {}
         set ps [lsort -unique [lmap t [dict get $r targets] { lindex $t 2 }]]
-        foreach p {legacy v2} {
+        foreach p {legacy v2 pq} {
             if {$p ni $ps} continue
             if {[prof $p envelope]} {
                 set payload [$self SceSeal \
-                    [list [j body -ns $::xmpp::client::omemo::NS_CLIENT -body $plaintext] {*}$extra] $to]
+                    [list [j body -ns $::xmpp::client::omemo::NS_CLIENT -body $plaintext] {*}$extra] $to 1 $p]
             } else {
                 set payload [encoding convertto utf-8 $plaintext]
             }
-            lappend out [$self Element $r $p [tacky::omemo::ratchet payload seal $payload {*}[popt $p]]]
+            lappend out [$self Element $r $p [$self Seal $payload $p $to]]
         }
         set LastLeftOut [dict getdef $r left_out {}]
         return $out
@@ -5552,8 +6003,9 @@ tacky::type tacky_omemo {
                 dict set r targets $kept
             }
         }
-        if {[lsort -unique [lmap t [dict get $r targets] { lindex $t 2 }]] ne "v2"} { return "" }
-        $self Element $r v2 [tacky::omemo::ratchet payload seal [$self SceSeal $content $to] {*}[popt v2]]
+        set p [lsort -unique [lmap t [dict get $r targets] { lindex $t 2 }]]
+        if {$p ni {v2 pq}} { return "" }
+        $self Element $r $p [$self Seal [$self SceSeal $content $to 1 $p] $p $to]
     }
 
     # The members the last encrypt_message to a room left out (PlanRoom), as
@@ -5563,11 +6015,63 @@ tacky::type tacky_omemo {
     method last_left_out {} { return $LastLeftOut }
 
     # The <encrypted/> under $p of what `payload seal` made, its key wrapped
-    # for the plan's targets.
+    # for the plan's targets. Under pq the commitment goes beside the
+    # payload (§5.5.2), <pq-auth/> into a header with a key exchange
+    # (§4.9.7), and an element that would reach none of its recipients'
+    # devices is refused rather than sent (§4.6.9).
     method Element {r p sealed} {
-        encToNode [dict create profile $p sender_device $Device \
-            keys [$self Wrap [dict get $r targets] $p [dict get $sealed key_material]] \
+        set keys [$self Wrap [dict get $r targets] $p [dict get $sealed key_material]]
+        set enc [dict create profile $p sender_device $Device keys $keys \
             iv [dict getdef $sealed iv ""] payload [dict get $sealed ciphertext]]
+        if {$p eq "pq"} {
+            set enc [$self PqSign $enc]
+            dict set enc commit [dict get $sealed commit]
+            $self PqReached $r $keys
+        }
+        encToNode $enc
+    }
+
+    # A payload sealed under $p for $to (the peer's bare JID, or the room's):
+    # under pq bound to us, $to and our device (§5.4.2).
+    method Seal {payload p to} {
+        if {$p eq "pq"} {
+            return [tacky::omemo::ratchet payload seal $payload -profile pq \
+                -sender $accountJid -recipient $to -sid $Device]
+        }
+        tacky::omemo::ratchet payload seal $payload {*}[popt $p]
+    }
+
+    # $enc (a pq element's dict) with its <pq-auth/> when a key of it is a
+    # key exchange: both our identities' signatures over the handshake
+    # transcript of our bare JID, our device and every key exchange in it as
+    # its <keys jid/> is written (§4.9.7).
+    method PqSign {enc} {
+        set kex [lmap k [dict get $enc keys] {
+            if {![dict get $k kex]} continue
+            list [dict get $k jid] [dict get $k device] [dict get $k data]
+        }]
+        if {[llength $kex]} {
+            dict set enc pq_auth [tacky::omemo::ratchet pq kex_auth_sign $Keys \
+                -sender $accountJid -sid $Device -keys $kex]
+        }
+        return $enc
+    }
+
+    # §4.6.9: the keys a pq element carries, counted: one for no device of
+    # anyone but us, where the plan named someone else, is a message nobody
+    # reads, and fails the send (TACKY_OMEMO_TERMINAL NO_KEY). A note to
+    # ourselves, and a room with no one else in it, are the two exceptions.
+    method PqReached {r keys} {
+        set others 0
+        foreach k $keys {
+            if {[dict get $k jid] ne $accountJid} { incr others }
+        }
+        if {$others} return
+        set peers [lsearch -all -inline -not -exact \
+            [lsort -unique [lmap t [dict get $r targets] { lindex $t 0 }]] $accountJid]
+        if {![llength $peers] && ![dict getdef $r expects_others 0]} return
+        return -code error -errorcode {TACKY_OMEMO_TERMINAL NO_KEY} \
+            "no recipient device would get a key for this message"
     }
 
     # One <encrypted/> under OMEMO 0.3, for what has no envelope: a call's
@@ -5599,7 +6103,11 @@ tacky::type tacky_omemo {
     # <content/> with the affixes XEP-0384 asks for, <rpad/>, <from/> us,
     # <to/> $to (the peer or the room) and <time/> (Contract B,
     # tacky::xmpp::sce).
-    method SceSeal {content to {time 1}} {
+    #
+    # Under pq its own envelope (§4.6): every affix, <rpad/> padding it to
+    # its size class.
+    method SceSeal {content to {time 1} {p v2}} {
+        if {$p eq "pq"} { return [pqEnvelope $content $to $accountJid] }
         set env [::tacky::xmpp::sce::wrap $content -to $to -from $accountJid -time $time -rpad 1]
         return [::tacky::xmpp::sce::serialize $env]
     }
@@ -5624,6 +6132,7 @@ tacky::type tacky_omemo {
     # device is asked for its bundles once more before the send fails
     # (RefetchForSend).
     method PlanWith {chatJid ps} {
+        $self RequireSpoken $ps
         if {$Keys eq ""} {
             return -code error -errorcode TACKY_OMEMO_NOT_READY "OMEMO account not initialised yet"
         }
@@ -5662,6 +6171,18 @@ tacky::type tacky_omemo {
                 "no usable recipients for $chatJid: its OMEMO 2 keys are withheld"
         }
         return -code error -errorcode TACKY_OMEMO_TERMINAL "no usable recipients for $chatJid"
+    }
+
+    # A chat set to PQ-OMEMO2 in a build whose ratchet lacks it fails its
+    # sends (TACKY_OMEMO_TERMINAL PQ_UNAVAILABLE): nothing else may go out
+    # in its place.
+    method RequireSpoken {ps} {
+        foreach p $ps {
+            if {$p ni $::xmpp::client::omemo::PROFILES} {
+                return -code error -errorcode {TACKY_OMEMO_TERMINAL PQ_UNAVAILABLE} \
+                    "the chat is set to PQ-OMEMO2, which this build does not speak"
+            }
+        }
     }
 
     # Fetch what a plan said is missing; bundles first in the queue when
@@ -5770,6 +6291,14 @@ tacky::type tacky_omemo {
             if {[dict getdef $row key_v2 ""] ne ""} { return 1 }
         }
         return 0
+    }
+
+    # Whether $chatJid (a contact's bare JID, or a room's) is a chat on
+    # PQ-OMEMO2: set to mode pq, and encrypted. message.tcl seals every
+    # signal of such a chat and sends nothing of it in the clear.
+    method pq_chat {chatJid} {
+        if {!$HaveExtension || [catch {$self ModeOf $chatJid} mode] || $mode ne "pq"} { return 0 }
+        expr {![catch {$self IsEnabled $chatJid} on] && $on}
     }
 
     # The trust in a device of a peer, "" for one never seen.
@@ -6050,8 +6579,20 @@ tacky::type tacky_omemo {
                 return $n
             }
         }
+        # A PQ-OMEMO2 element is read by its own stack alone (§1.2): taken
+        # when it holds a key for this device (or does not parse, to fail as
+        # malformed), or when nothing else is there.
+        set pq [lindex [dict getdef $byProfile pq {}] 0]
+        if {$pq ne ""} {
+            if {[catch {encFromNode $pq $Device} enc]
+                    || ![string is integer -strict [dict get $enc sender_device]]
+                    || [$self KeyedForUs $enc]} {
+                return $pq
+            }
+        }
         set v2 [lindex [dict getdef $byProfile v2 {}] 0]
         set legacy [lindex [dict getdef $byProfile legacy {}] 0]
+        if {$v2 eq "" && $legacy eq ""} { return $pq }
         if {$v2 eq ""} { return $legacy }
         if {$legacy eq ""} { return $v2 }
         if {[catch {encFromNode $v2 $Device} enc]
@@ -6076,7 +6617,7 @@ tacky::type tacky_omemo {
         set byJid [prof [dict get $enc profile] byJid]
         foreach k [dict get $enc keys] {
             if {[dict get $k device] ne $Device} continue
-            if {!$byJid || (![catch {jid norm [dict get $k jid]} to]
+            if {!$byJid || (![catch {jid norm [jid bare [dict get $k jid]]} to]
                     && $to eq [jid norm $accountJid])} {
                 return $k
             }
@@ -6188,7 +6729,14 @@ tacky::type tacky_omemo {
         }
         if {$encNode eq ""} {
             set foreign [$self ForeignEncryption $stanza]
-            if {$foreign eq ""} { return 0 }
+            if {$foreign eq ""} {
+                # §4.7.1's strict mode: in a chat on PQ-OMEMO2 a cleartext
+                # stanza's conversation metadata is the server's forgery.
+                set strict [$self PqStrip $stanza]
+                if {$strict eq ""} { return 0 }
+                $client message OnMessage $strict
+                return 1
+            }
             lassign $foreign ns name
             jlog debug "OMEMO: a message from [xsearch $stanza -get @from] encrypted with $name ($ns), unreadable here"
             $client message OnMessage [$self SynthesiseUnreadable $stanza $ns $name]
@@ -6257,6 +6805,30 @@ tacky::type tacky_omemo {
         return 1
     }
 
+    # An unencrypted $stanza with what §4.7.1's strict mode takes off it, ""
+    # when it is not in a chat on PQ-OMEMO2 (mode pq, switched on) or has
+    # nothing to take off. The chat is the room of a groupchat, else the
+    # peer: the sender's bare JID, or for our own message from another
+    # device the one it went to.
+    method PqStrip {stanza} {
+        if {!$HaveExtension || ![pqBuilt]} { return "" }
+        set strict [pqStrict $stanza gone]
+        if {![llength $gone]} { return "" }
+        set from [xsearch $stanza -get @from]
+        if {[xsearch $stanza -get @type] eq "groupchat"} {
+            set chat [roomOf [jid bare $from]]
+        } else {
+            set chat [$self SenderOf $from]
+            if {$chat eq $accountJid} {
+                set to [xsearch $stanza -get @to]
+                if {$to eq "" || [catch {jid norm [jid bare $to]} chat]} { return "" }
+            }
+        }
+        if {$chat eq "" || [$self ModeOf $chat] ne "pq" || ![$self IsEnabled $chat]} { return "" }
+        jlog debug "OMEMO pq: unencrypted <[join $gone {/> <}]/> in $chat ignored (strict mode)"
+        return $strict
+    }
+
     # When a live message was sent, in seconds, as far as we can vouch: its
     # <delay/> when the party that may stamp it did (message.tcl
     # TrustedStamp), else 0, now. A peer's own stamp would date a device's
@@ -6306,7 +6878,7 @@ tacky::type tacky_omemo {
         }
         if {[$self HoldUnlisted $stanza $encNode $peerJid $relayed $r]} return
         if {$kind eq "decrypt_error"} { $self TellFailed $r $peerJid }
-        if {$kind eq "plaintext" && [dict get $r p] eq "v2"
+        if {$kind eq "plaintext" && [dict get $r p] in {v2 pq}
                 && ![dict get [dict getdef $r envelope {has_body 1}] has_body]} {
             $self NoteSignal $stanza $peerJid
         }
@@ -6486,13 +7058,17 @@ tacky::type tacky_omemo {
             [expr {$kind eq "sealed"}]]
         # A :2 envelope with no <body/> that names a XEP-0466 timer is that
         # timer's negotiation sealed (ephemeral.tcl), read bodiless as one in
-        # the clear is: an empty text would make a message of it.
-        if {$kind eq "plaintext" && [dict get $r p] eq "v2"
+        # the clear is: an empty text would make a message of it. A
+        # PQ-OMEMO2 envelope with no <body/> is never a text of its own
+        # (§4.6.6, §4.10.2): a heartbeat's, a session's heal, a receipt, a
+        # marker, a reaction; what it carries is read as it would be in
+        # the clear, and no empty message is made of it.
+        if {$kind eq "plaintext" && [dict get $r p] in {v2 pq}
                 && ![dict get [dict getdef $r envelope {has_body 1}] has_body]
-                && [llength [lmap c [dict get $r content] {
+                && ([dict get $r p] eq "pq" || [llength [lmap c [dict get $r content] {
                     if {![inTable $::xmpp::client::omemo::EITHER_SIDE $c]} continue
                     set c
-                }]]} {
+                }]])} {
             dict set out children [lmap c [dict get $out children] {
                 if {[dict get $c tag] eq "body"} continue
                 set c
@@ -6558,8 +7134,15 @@ tacky::type tacky_omemo {
             set r [expr {$hasPayload ? [Failed not_for_us "" $p $dev] : [Result keytransport "" "" $p $dev]}]
             return [dict replace $r status not_for_us]
         }
-        if {[catch {$self Unwrap $peerJid [encFromNode $encNode $Device] $when $relayed \
-                [expr {$isMam == 3}]} d opts]} {
+        set recipient [expr {$sceTo in {"" "*"} ? $accountJid : $sceTo}]
+        if {[catch {
+            set enc [encFromNode $encNode $Device]
+            if {$p eq "pq"} {
+                $self UnwrapPq $peerJid $enc $when $relayed [expr {$isMam == 3}] $recipient
+            } else {
+                $self Unwrap $peerJid $enc $when $relayed [expr {$isMam == 3}]
+            }
+        } d opts]} {
             if {[dict get $opts -errorcode] eq {TACKY_OMEMO STORAGE}} {
                 jlog error "OMEMO $p from $peerJid: not read, the store failed: $d"
             } else {
@@ -6575,6 +7158,9 @@ tacky::type tacky_omemo {
             $self EmitTrustList $peerJid
         }
         if {$isMam} { set mamHadOmemo 1 }
+        if {$p eq "pq" && $status eq "ok" && !$relayed} {
+            $self PqReconcile $peerJid $dev [dict get $d sender_fingerprint]
+        }
         jlog debug "OMEMO $p from $peerJid/$dev: $status[expr {$isMam ? " (mam)" : ""}][expr {
             $status eq "sealed" ? ", [dict get $d refused]: for the walk" : ""}]"
         if {$p eq "legacy" && $status in {ok payload}} {
@@ -6674,7 +7260,7 @@ tacky::type tacky_omemo {
                 if {[dict get $d is_key_transport]} {
                     return [Result keytransport [dict get $d key] $fp $p $dev]
                 }
-                if {[prof $p envelope]} { return [$self OpenEnvelope $d $peerJid $sceTo $sceGroup $when] }
+                if {[prof $p envelope]} { return [$self OpenEnvelope $d $peerJid $sceTo $sceGroup $when $p] }
                 # 0.3's privacy padding is trailing whitespace.
                 if {[catch {encoding convertfrom -profile strict utf-8 [dict get $d plaintext]} body]} {
                     return [Failed malformed $fp $p $dev]
@@ -6693,6 +7279,7 @@ tacky::type tacky_omemo {
             }
             no_session { return [Failed crypto $fp $p $dev] }
             unattributed { return [Failed sce $fp $p $dev] }
+            outdated - pq_auth - pq_identity { return [Failed $status $fp $p $dev] }
             not_for_us - unlisted - no_key - payload - crypto { return [Failed $status $fp $p $dev] }
         }
         return {}
@@ -6715,10 +7302,29 @@ tacky::type tacky_omemo {
     # and a message encrypted that long before it was sent is a replay. With
     # no stamp to vouch for, the past is not bounded: a message may wait in
     # offline storage for as long as its reader stays away.
-    method OpenEnvelope {d peerJid sceTo {group 0} {when 0}} {
+    #
+    # A PQ-OMEMO2 envelope ($p pq) has the profile's own rules
+    # (pqOpenEnvelope): every affix required, and <time/> within seven days
+    # of the stanza's time either way (now for one we cannot vouch a stamp
+    # for), never seven days ahead of our clock.
+    method OpenEnvelope {d peerJid sceTo {group 0} {when 0} {p v2}} {
         set dev [dict get $d sender_device]
         set fp [dict get $d sender_fingerprint]
         if {$sceTo eq ""} { set sceTo $accountJid }
+        if {$p eq "pq"} {
+            set now [tacky::clock seconds]
+            set ref [expr {[string is wide -strict $when] && $when > 0 ? $when : $now}]
+            if {[catch {pqOpenEnvelope [dict get $d plaintext] $peerJid $sceTo $group $ref $now} env opts]} {
+                set ec [dict getdef $opts -errorcode ""]
+                jlog warn "OMEMO pq from $peerJid/$dev: envelope refused ($ec): $env"
+                if {[lindex $ec 0] eq "TACKY_SCE" && [lindex $ec 1] in {
+                        NO_FROM FROM_MISMATCH NO_TO TO_MISMATCH BAD_TIME TIME_SKEW}} {
+                    return [Failed sce $fp pq $dev]
+                }
+                return [Failed malformed $fp pq $dev]
+            }
+            return [$self EnvelopeResult $env $fp pq $dev]
+        }
         if {$sceTo eq "*"} {
             # An item of our own (decrypt_item): addressed to whomever it was
             # for.
@@ -6743,6 +7349,11 @@ tacky::type tacky_omemo {
             }
             return [Failed malformed $fp v2 $dev]
         }
+        return [$self EnvelopeResult $env $fp v2 $dev]
+    }
+
+    # The plaintext result of an unwrapped envelope (OpenEnvelope).
+    method EnvelopeResult {env fp p dev} {
         set body ""
         set hasBody 0
         set content {}
@@ -6760,7 +7371,7 @@ tacky::type tacky_omemo {
         # microseconds, time_exact 1 when it had a fraction), its <to/> (""
         # for none, which unwrap allows a 1:1 message) and whether <content/>
         # held a <body/> at all, empty or not.
-        return [dict merge [Result plaintext $body $fp v2 $dev "" $content] \
+        return [dict merge [Result plaintext $body $fp $p $dev "" $content] \
             [dict create envelope [dict create time [dict get $env time] \
                 time_us [dict getdef $env time_us ""] time_exact [dict getdef $env time_exact 0] \
                 to [dict get $env to] has_body $hasBody]]]
@@ -6820,8 +7431,9 @@ tacky::type tacky_omemo {
         # HasBody). What has no message at all is SynthesiseBodyless.
         set bodyChild [dict create tag body body $plaintext tail {} children {} ns {} attrs {}]
         set emeNs [expr {$p eq "" ? [ns legacy] : [ns $p]}]
+        set emeName [expr {$p eq "pq" ? $::xmpp::client::omemo::PQ_EME_NAME : "OMEMO"}]
         set emeChild [dict create tag encryption body {} tail {} children {} \
-            ns $::xmpp::client::omemo::NS_EME attrs [dict create namespace $emeNs name OMEMO]]
+            ns $::xmpp::client::omemo::NS_EME attrs [dict create namespace $emeNs name $emeName]]
         set children [list $bodyChild $emeChild]
         set droppedIn {}
         set inside {}
@@ -6894,11 +7506,17 @@ tacky::type tacky_omemo {
         set mam [expr {$mode eq "peek" ? 3 : $mode ? 2 : 1}]
         # An archived bounce is still a bounce (OnMessage).
         if {[xsearch $msgNode -get @type] eq "error"} { return $msgNode }
-        if {![::xmpp::client::omemo::hasSealParts $msgNode]} { return $msgNode }
+        if {![::xmpp::client::omemo::hasSealParts $msgNode]} {
+            set strict [$self PqStrip $msgNode]
+            return [expr {$strict eq "" ? $msgNode : $strict}]
+        }
         set encNode [$self FindEncrypted $msgNode]
         if {$encNode eq ""} {
             set foreign [$self ForeignEncryption $msgNode]
-            if {$foreign eq ""} { return $msgNode }
+            if {$foreign eq ""} {
+                set strict [$self PqStrip $msgNode]
+                return [expr {$strict eq "" ? $msgNode : $strict}]
+            }
             return [$self SynthesiseUnreadable $msgNode {*}$foreign]
         }
         set p [profileOf $encNode]
@@ -7692,6 +8310,7 @@ tacky::type tacky_omemo {
     # their own best profile, so a room of mixed members gets the double
     # envelope.
     method PlanRoom {room ps} {
+        $self RequireSpoken $ps
         if {$Keys eq ""} {
             return -code error -errorcode TACKY_OMEMO_NOT_READY \
                 "OMEMO account not initialised yet"
@@ -7819,7 +8438,7 @@ tacky::type tacky_omemo {
                         # send is told: a device that came in this burst
                         # waits for idle otherwise (RoomChanged).
                         $self FlushRoom $room
-                        $self RoomSent $room [expr {"v2" in $used ? "v2" : "legacy"}] $left
+                        $self RoomSent $room [expr {"pq" in $used ? "pq" : "v2" in $used ? "v2" : "legacy"}] $left
                         dict set r left_out [lsort [dict keys $left]]
                         return $r
                     }
@@ -8117,14 +8736,20 @@ tacky::type tacky_omemo {
     # nothing of the kind, a device offline takes the same step from our
     # next message, and every stored heartbeat is a row each of our devices
     # reads again at every catch-up.
+    #
+    # A PQ-OMEMO2 one names PQ-OMEMO2 (§4.7), and a heartbeat says
+    # <no-store/> (§4.10.2); the answer to a key exchange and a heal's re-key
+    # stay stored, for the device that is offline.
     method SendEmpty {jid p enc {stored 1}} {
         if {$p eq "legacy"} { set stored 1 }
         $client write [j message -to $jid -type chat {
             j #as-is [encToNode $enc]
-            if {$p eq "v2"} {
-                j encryption -ns $::xmpp::client::omemo::NS_EME -namespace [ns v2]
+            if {$p ne "legacy"} { j #as-is [emeNode $p] }
+            if {$stored} {
+                j store -ns $::xmpp::client::omemo::NS_HINTS
+            } elseif {$p eq "pq"} {
+                j no-store -ns $::xmpp::client::omemo::NS_HINTS
             }
-            if {$stored} { j store -ns $::xmpp::client::omemo::NS_HINTS }
         }]
     }
 
@@ -8654,6 +9279,93 @@ tacky::type tacky_omemo {
         return [binary encode hex [tacky::omemo::ratchet store identity $Keys]]
     }
 
+    # Our PQ-OMEMO2 hybrid fingerprint (§4.9.3: 128 hex digits over our
+    # classical and ML-DSA-87 identity keys), the `omemo-pq-hfp-` value of a
+    # verification code (§10.1); "" without an identity or without
+    # PQ-OMEMO2 in this build.
+    tackymethod own_hybrid_fingerprint {args} {
+        if {$Keys eq "" || ![pqBuilt]} { return "" }
+        if {[catch {tacky::omemo::ratchet pq fingerprint [tacky::omemo::ratchet store identity $Keys -profile pq] \
+                [tacky::omemo::ratchet store pq_identity $Keys]} fp]} { return "" }
+        return $fp
+    }
+
+    # verify_hybrid -jid J -device D -fingerprint F: the user scanned (or
+    # compared) device D of J's hybrid fingerprint F (an `omemo-pq-hfp-`
+    # value, §10.1). The device is recorded verified (trust trusted, as by
+    # `trust`) only once its post-quantum key matches F: the one pinned for
+    # (J, its classical key), or else the one its freshly fetched
+    # PQ-OMEMO2 bundle carries once both of the bundle's transcript
+    # signatures verified -- which is then pinned in place of any other.
+    # This is the one way a pin is replaced (§4.9.2 step 3). A mismatch
+    # verifies and pins nothing. -command gets `verified`; -onerror why not.
+    method verify_hybrid {args} {
+        array set opts {-command "" -onerror ""}
+        array set opts $args
+        set opts(-onerror) [tacky_onerror $client omemo verify_hybrid $opts(-command) $opts(-onerror)]
+        set jid [jid norm [jid bare $opts(-jid)]]
+        set dev $opts(-device)
+        set want [string tolower [string map {" " "" ":" ""} $opts(-fingerprint)]]
+        set fail [list answerError $opts(-onerror) {OMEMO HYBRID}]
+        if {$Keys eq "" || ![pqBuilt]} { {*}$fail "PQ-OMEMO2 is not available"; return }
+        if {![regexp {^[0-9a-f]{128}$} $want]} { {*}$fail "not a hybrid fingerprint"; return }
+        # The classical key: the device's pin, else (a device whose bundle
+        # was refused at first sight, a PQ identity in the way) the one its
+        # bundle carries, which the hybrid fingerprint authenticates too.
+        set ik [$self Fingerprint $jid $dev]
+        set pinned [expr {$ik eq "" ? "" : [$self PqPinned $jid $ik]}]
+        if {$pinned ne "" && [tacky::omemo::ratchet pq fingerprint [binary decode hex $ik] \
+                [binary decode hex $pinned]] eq $want} {
+            $self HybridVerified $jid $dev $ik $pinned
+            answer $opts(-command) verified
+            return
+        }
+        $self PepGet $jid [bundleQuery pq $dev] \
+            [mymethod OnHybridBundle $Generation $jid $dev $ik $want $opts(-command) $opts(-onerror)]
+    }
+
+    method OnHybridBundle {gen jid dev ik want cb onerr stanza} {
+        if {[$self Stale $gen "hybrid fingerprint check of $jid/$dev"]} return
+        set fail [list answerError $onerr {OMEMO HYBRID}]
+        set bnode [$self FindBundle $stanza pq $dev]
+        if {[xsearch $stanza -get @type] eq "error" || $bnode eq ""} {
+            {*}$fail "no PQ-OMEMO2 bundle of $jid/$dev to check the fingerprint against"
+            return
+        }
+        if {[catch {bundleFromNode $bnode pq} b] || ($ik ne "" && [pinOf pq [dict get $b identity_key]] ne $ik)
+                || [catch {tacky::omemo::ratchet pq bundle_verify [pqRatchetBundle $b]} ok] || !$ok} {
+            {*}$fail "the PQ-OMEMO2 bundle of $jid/$dev does not verify under its known identity key"
+            return
+        }
+        set pq [binary encode hex [dict get $b pq_identity]]
+        set ik [pinOf pq [dict get $b identity_key]]
+        if {[tacky::omemo::ratchet pq fingerprint [binary decode hex $ik] [dict get $b pq_identity]] ne $want} {
+            {*}$fail "the hybrid fingerprint does not match $jid/$dev's keys: nothing verified"
+            return
+        }
+        $self HybridVerified $jid $dev $ik $pq $bnode
+        answer $cb verified
+    }
+
+    # ($jid, $ik)'s PQ identity $pq (hex) authenticated by the user: pinned
+    # (in place of any other), its refusal dropped, the device trusted.
+    #
+    # A device with no row yet (its bundle was refused at first sight) gets
+    # it from the bundle taken again now, and its trust then.
+    method HybridVerified {jid dev ik pq {bnode ""}} {
+        $self PutPqPin $jid $ik [dict create pq $pq at [tacky::clock seconds] how verified]
+        $self DropRefusal $jid $dev pq
+        dict unset Bundles [list $jid $dev pq]
+        jlog inform "OMEMO pq $jid/$dev: hybrid fingerprint verified, its post-quantum identity pinned"
+        if {[$self Row $jid $dev] eq "" && $bnode ne ""} { $self TakeBundle $jid $dev pq $bnode }
+        if {[$self Row $jid $dev] ne "" && [dict get [$self Row $jid $dev] key] eq $ik} {
+            if {[catch {$self trust -jid $jid -device $dev -state trusted} err]} {
+                jlog warn "OMEMO pq $jid/$dev: verified, but its trust was not set: $err"
+            }
+        }
+        $self EmitTrustList $jid
+    }
+
     # 0 until the identity exists (XEP-0384's ids start at 1).
     tackymethod device_id {args} {
         if {$Keys eq ""} { return 0 }
@@ -8697,11 +9409,16 @@ tacky::type tacky_omemo {
             dict with PrepareState $peerJid { lappend cbs $opts(-command) }
             return
         }
+        # The lists the chat's mode writes in: a PQ-OMEMO2 one only for a
+        # chat set to it.
+        set ps [lmap p [$self ModeProfiles $peerJid] {
+            if {$p ni $::xmpp::client::omemo::PROFILES} continue; set p }]
         dict set PrepareState $peerJid \
-            [dict create pending [llength $::xmpp::client::omemo::PROFILES] cbs [list $opts(-command)]]
-        foreach p $::xmpp::client::omemo::PROFILES {
+            [dict create pending [llength $ps] cbs [list $opts(-command)]]
+        foreach p $ps {
             $self FetchDevicelist $peerJid $p [mymethod AfterPrepareChat]
         }
+        if {![llength $ps]} { $self AnswerPrepared $peerJid }
     }
     # peerJid -> {pending N cbs {C ...}}: the prepare_chat calls waiting.
     variable PrepareState {}
@@ -8773,7 +9490,24 @@ tacky::type tacky_omemo {
                 last_active     [dict get $row last_active] \
                 verified        [expr {[dict get $row trust] eq "trusted"
                     && [$self Verified $jid [dict get $row device] [dict get $row fingerprint]]}] \
-                megolm_device   [$self MegolmDeviceOf $jid [dict get $row device]]
+                megolm_device   [$self MegolmDeviceOf $jid [dict get $row device]] \
+                {*}[$self PqTrust $jid [dict get $row device]] \
+                pq_refused      [$self PqRefusal $jid [dict get $row device]]
+        }
+    }
+
+    # Why the device's PQ-OMEMO2 bundle was last refused, as trust_list's
+    # pq_refused: outdated (no KEM keys or no hybrid identity, or signatures
+    # of another revision: its client must be updated), identity_changed
+    # (another post-quantum identity than the pin), invalid (a signature or
+    # an element that does not check); "" when it was not.
+    method PqRefusal {jid dev} {
+        set k [list $jid $dev pq]
+        if {![dict exists $RefusedKept $k]} { return "" }
+        switch -- [dict getdef [dict get $RefusedKept $k] code ""] {
+            OUTDATED    { return outdated }
+            PQ_IDENTITY { return identity_changed }
+            default     { return invalid }
         }
     }
 
@@ -8889,9 +9623,13 @@ tacky::type tacky_omemo {
         if {$peerJid eq $accountJid} { return yes }
         if {[dict size [dict getdef $Devs $peerJid {}]]} { return yes }
         set unknown 0
+        # A list the chat's mode does not write in is not waited for (a
+        # PQ-OMEMO2 list is read only for a chat set to it), but one known
+        # to name a device still counts.
+        set ps [$self ModeProfiles $peerJid]
         foreach p $::xmpp::client::omemo::PROFILES {
             if {![dict exists $Lists [list $peerJid $p]]} {
-                set unknown 1
+                if {$p in $ps} { set unknown 1 }
                 continue
             }
             if {[llength [dict getdef $Lists [list $peerJid $p] {}]]} { return yes }
@@ -9395,7 +10133,7 @@ tacky::type tacky_omemo {
         set row [$self Row $peerJid $peerDev]
         set before [dict get $row trust]
         set trust [expr {$before eq "untrusted" ? "untrusted" : "undecided"}]
-        foreach q {legacy v2} { $self ForgetDevice $peerJid $peerDev $q }
+        foreach q $::xmpp::client::omemo::PROFILES { $self ForgetDevice $peerJid $peerDev $q }
         $self PutRow $peerJid $peerDev [dict remove [dict replace $row key $newKey trust $trust new_key ""] key_v2]
         $self NoteVerified $peerJid $peerDev $trust
         if {$trust ne $before} {
@@ -9742,6 +10480,9 @@ tacky::type tacky_omemo {
         if {[dict get $d state] in {trusted untrusted undecided}} { return 0 }
         if {$jid eq $accountJid && $dev == $Device} { return 0 }
         foreach p $::xmpp::client::omemo::PROFILES {
+            # A PQ-OMEMO2 list is read only for a chat set to it: unknown,
+            # it holds back only a device known to speak it.
+            if {$p eq "pq" && "pq" ni [dict getdef [$self Row $jid $dev] proven {}]} continue
             if {![dict exists $Lists [list $jid $p]]} { return 0 }
         }
         expr {![llength [$self ListedProfiles $jid $dev]]}
@@ -9992,19 +10733,27 @@ tacky::type tacky_omemo {
         $self PutDecision $jid $dev [dict replace $d done 1]
     }
 
-    # set_mode -jid J -mode auto|legacy|modern, mode -jid J: which profiles a
+    # set_mode -jid J -mode auto|legacy|modern|pq, mode -jid J: which profiles a
     # chat's messages go out under:
     #   auto    both, each device under the best it speaks, the default
     #   legacy  OMEMO 0.3 alone: a device on the :2 list alone is not reached
     #   modern  OMEMO 2 alone: a device on a 0.3 list alone is not reached (a
     #           peer or member with nothing else fails the send)
+    #   pq      PQ-OMEMO2 alone (urn:monocles:omemo-pq:1): a device on no
+    #           PQ-OMEMO2 list is not reached, and the chat's cleartext
+    #           metadata is not believed (strict mode, PqStrip); refused by
+    #           a build without it
     # Kept per chat (omemo.mode.<jid>, a room under its bare JID). Reading is
     # never limited by it.
     tackymethod set_mode {args} {
         set mode [dict get $args -mode]
         if {![dict exists $::xmpp::client::omemo::MODES $mode]} {
             return -code error -errorcode {OMEMO BAD_ARGS} \
-                "-mode must be legacy, modern or auto, not \"$mode\""
+                "-mode must be legacy, modern, pq or auto, not \"$mode\""
+        }
+        if {$mode eq "pq" && ![pqBuilt]} {
+            return -code error -errorcode {OMEMO PQ_UNAVAILABLE} \
+                "this build does not speak PQ-OMEMO2"
         }
         set key [$self ModeKey [dict get $args -jid]]
         $client setting set -key omemo.mode.$key \

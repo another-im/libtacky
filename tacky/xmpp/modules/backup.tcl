@@ -189,7 +189,9 @@ namespace eval ::tacky_backup {
     # merge with the account's by the newer stamp. A secret chat's entry
     # stays out (SyncBucketOut).
     variable SyncKeysKept  {b:}
-    variable OmemoKeysKept {device/ pending/}
+    # pqpin/: the PQ-OMEMO2 identities pinned to others' (JID, key) pairs,
+    # which the user's verifications rest on as the device rows' pins do.
+    variable OmemoKeysKept {device/ pending/ pqpin/}
     # Matrix (matrix.tcl): the devices and users seen and the master keys
     # we verified, never the Olm account, the sessions or the seeds.
     variable MatrixKeysKept {device/ user/ xsign_verified/}

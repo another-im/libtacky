@@ -487,6 +487,7 @@ tacky::type omemo_test_peer {
 
     method account_jid {} { return $options(-jid) }
     method device_id {} { return $options(-device) }
+    method store_handle {} { return $Store }
     method fingerprint {} { binary encode hex [tacky::omemo::ratchet store identity $Store] }
     method sign {bytes {p legacy}} {
         tacky::omemo::ratchet store sign $Store $bytes {*}[::xmpp::client::omemo::popt $p]
@@ -499,6 +500,9 @@ tacky::type omemo_test_peer {
     # The bundle it publishes under profile $p (the keys are the same; 0.3
     # writes them with the 0x05 type byte, :2 as the 32 bytes).
     method bundle {p} {
+        if {$p eq "pq"} {
+            return [::xmpp::client::omemo::pqBundleOfRatchet [tacky::omemo::ratchet store bundle $Store -profile pq]]
+        }
         set popt [::xmpp::client::omemo::popt $p]
         set t [expr {$p eq "v2" ? "" : "\x05"}]
         set b [tacky::omemo::ratchet store bundle $Store {*}$popt]
@@ -535,6 +539,18 @@ tacky::type omemo_test_peer {
             foreach k $pks { if {[dict get $k id] == $::omemo_test_peer_prekey} { set pk $k } }
         }
         dict lappend ::omemo_test_peer_taken $ident [dict get $pk id]
+        if {$p eq "pq"} {
+            set kem [list]
+            if {[llength [dict get $b kem_prekeys]]} {
+                set kem [list -kem_prekey [dict get [lindex [dict get $b kem_prekeys] \
+                    [expr {int(rand() * [llength [dict get $b kem_prekeys]])}]] id]]
+            }
+            set s [tacky::omemo::ratchet session initiate $Store -profile pq \
+                -bundle [::xmpp::client::omemo::pqRatchetBundle $b] -prekey [dict get $pk id] {*}$kem \
+                -registration $options(-device)]
+            dict set Sessions [list $jid $dev $p] $s
+            return $s
+        }
         set s [tacky::omemo::ratchet session initiate $Store \
             -identity [::xmpp::client::omemo::raw [dict get $b identity_key]] \
             -signed_prekey [dict create id [dict get $b signed_pre_key_id] \
@@ -548,11 +564,46 @@ tacky::type omemo_test_peer {
     # {status ok enc E}: $plaintext (bytes) for every device of $jids and of
     # its own account under $p. Under :2 $plaintext is the payload as it is
     # sealed, an SCE envelope for a message (envelope).
-    method encrypt {p jids plaintext} {
+    #
+    # Under pq the payload is bound to this peer, $to (the first of $jids,
+    # else its own JID: §5.4.2) and its device, the commitment goes beside
+    # it and <pq-auth/> into a header with a key exchange (pq_sign).
+    method encrypt {p jids plaintext {to ""}} {
+        if {$p eq "pq"} {
+            if {$to eq ""} { set to [expr {[llength $jids] ? [lindex $jids 0] : $options(-jid)}] }
+            set sealed [tacky::omemo::ratchet payload seal $plaintext -profile pq \
+                -sender $options(-jid) -recipient $to -sid $options(-device)]
+            set enc [$self Wrap $p $jids [dict get $sealed key_material]]
+            set enc [dict replace $enc payload [dict get $sealed ciphertext] commit [dict get $sealed commit]]
+            return [dict create status ok enc [$self pq_sign $enc]]
+        }
         set sealed [tacky::omemo::ratchet payload seal $plaintext {*}[::xmpp::client::omemo::popt $p]]
         set enc [$self Wrap $p $jids [dict get $sealed key_material]]
         dict create status ok enc [dict replace $enc iv [dict getdef $sealed iv ""] \
             payload [dict get $sealed ciphertext]]
+    }
+
+    # $enc with its <pq-auth/> when a key in it is a key exchange.
+    method pq_sign {enc} {
+        set kex [lmap k [dict get $enc keys] {
+            if {![dict get $k kex]} continue
+            list [dict get $k jid] [dict get $k device] [dict get $k data]
+        }]
+        if {[llength $kex]} {
+            dict set enc pq_auth [tacky::omemo::ratchet pq kex_auth_sign $Store \
+                -sender $options(-jid) -sid $options(-device) -keys $kex]
+        }
+        return $enc
+    }
+
+    # The PQ-OMEMO2 envelope of a message from this peer to $to: every affix,
+    # padded (omemo.tcl pqEnvelope); -at a time (epoch microseconds).
+    method pq_envelope {text to {extra {}} {at ""}} {
+        set content $extra
+        if {$text ne "" || ![llength $extra]} {
+            set content [list [j body -ns jabber:client -body $text] {*}$extra]
+        }
+        ::xmpp::client::omemo::pqEnvelope $content $to $options(-jid) $at
     }
 
     # The SCE envelope bytes of a message from this peer to $to (Contract
@@ -577,6 +628,14 @@ tacky::type omemo_test_peer {
         $self heartbeat $jid $dev $p
     }
     method heartbeat {jid dev {p legacy}} {
+        if {$p eq "pq"} {
+            set sealed [tacky::omemo::ratchet payload seal \
+                [::xmpp::client::omemo::pqEnvelope {} $jid $options(-jid)] -profile pq \
+                -sender $options(-jid) -recipient $jid -sid $options(-device)]
+            set enc [$self Wrap pq {} [dict get $sealed key_material] [list [list $jid $dev]]]
+            set enc [dict replace $enc payload [dict get $sealed ciphertext] commit [dict get $sealed commit]]
+            return [dict create status ok enc [$self pq_sign $enc]]
+        }
         set material [expr {$p eq "v2" ? [binary format x32] : ""}]
         dict create status ok enc [dict replace [$self Wrap $p {} $material [list [list $jid $dev]]] \
             iv [expr {$p eq "v2" ? "" : [string repeat \x02 12]}]]
@@ -596,7 +655,7 @@ tacky::type omemo_test_peer {
             lassign $t jid dev
             set w [tacky::omemo::ratchet session encrypt_key [$self Session $jid $dev $p] $Store $material]
             lappend keys [dict create device $dev kex [dict get $w prekey] \
-                jid [expr {$p eq "v2" ? $jid : ""}] data [dict get $w bytes]]
+                jid [expr {$p in {v2 pq} ? $jid : ""}] data [dict get $w bytes]]
         }
         dict create profile $p sender_device $options(-device) keys $keys iv "" payload ""
     }
@@ -606,7 +665,8 @@ tacky::type omemo_test_peer {
     #  session_established E}, S ok, not_for_us, no_session, crypto or
     # duplicate. Under :2 the plaintext is the payload's bytes, the
     # envelope (read_envelope parses one).
-    method decrypt {jid enc} {
+    method decrypt {jid enc {pqTo ""}} {
+        if {$pqTo eq ""} { set pqTo $options(-jid) }
         set p [dict get $enc profile]
         set popt [::xmpp::client::omemo::popt $p]
         set d [dict create status ok profile $p plaintext "" \
@@ -614,7 +674,7 @@ tacky::type omemo_test_peer {
         set mine ""
         foreach k [dict get $enc keys] {
             if {[dict get $k device] != $options(-device)} continue
-            if {$p eq "v2" && [dict get $k jid] ne $options(-jid)} continue
+            if {$p in {v2 pq} && [dict get $k jid] ne $options(-jid)} continue
             set mine $k
         }
         if {$mine eq ""} { return [dict set d status not_for_us] }
@@ -638,6 +698,16 @@ tacky::type omemo_test_peer {
         if {[dict get $r used_prekey]} { tacky::omemo::ratchet store refill_prekeys $Store }
         if {[dict get $mine kex]} { dict set d session_established 1 }
         set material [dict get $r key_material]
+        if {$p eq "pq"} {
+            # The payload as bound to the sender, us (or $pqTo) and its device.
+            dict set d pq_auth [expr {[dict getdef $enc pq_auth ""] ne ""}]
+            if {[catch {tacky::omemo::ratchet payload open $material {} [dict get $enc payload] -profile pq \
+                    -commit [dict getdef $enc commit ""] -sender [jid norm [jid bare $jid]] \
+                    -recipient $pqTo -sid [dict get $enc sender_device]} pt]} {
+                return [dict set d status payload]
+            }
+            return [dict set d plaintext $pt]
+        }
         if {[dict get $enc payload] eq ""} {
             return [dict replace $d is_key_transport 1 key $material]
         }

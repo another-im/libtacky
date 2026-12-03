@@ -296,4 +296,511 @@ test omemopq-enc-1 {an element with <pq-auth/>, keys, <payload/> and <commit/> i
         [expr {[dict get $back pq_auth] eq $auth}] [dict get $back kex_entries] [llength [dict get $back keys]]
 } -result {pq ciphertext 1 1 {{bob@example.org 12 abc}} 2}
 
+# =====================================================================
+# The module: juliet (the client under test) and romeo's device, both on
+# PQ-OMEMO2.
+# =====================================================================
+
+namespace eval ::test::omemopq {
+    variable JULIET  juliet@capulet.lit/balcony
+    variable JBARE   juliet@capulet.lit
+    variable ROMEO   romeo@montague.lit
+    variable RDEV    4242
+    variable seq 0
+    variable events {}
+}
+
+# The module's procs by their bare names, for the bodies below.
+foreach cmd {bundlesNode devicesNode encFromNode encToNode profileOf bundleFromNode bundleToNode
+        deviceListFromNode deviceListToNode pqRatchetBundle raw} {
+    if {![llength [info commands ::$cmd]]} { interp alias {} ::$cmd {} ::xmpp::client::omemo::$cmd }
+}
+
+set common [list -setup {
+    omemo_fake_server create srv
+    omemo_test_client create c -jid $::test::omemopq::JULIET
+    set ::R [omemo_peer $::test::omemopq::ROMEO $::test::omemopq::RDEV]
+    set ::test::omemopq::events {}
+} -cleanup {
+    foreach v {::R ::R2} { if {[info exists $v]} { catch {[set $v] destroy} } }
+    catch {c destroy}
+    catch {srv destroy}
+    unset -nocomplain ::R ::R2
+    if {[tacky::clock frozen]} { tacky::clock thaw -drop }
+}]
+
+proc ::test::omemopq::settle {} {
+    variable JBARE
+    for {set i 0} {$i < 12} {incr i} {
+        update
+        if {[srv answer c $JBARE] == 0} {
+            update
+            if {[srv answer c $JBARE] == 0} return
+        }
+    }
+}
+proc ::test::omemopq::up {} { c ready; settle }
+proc ::test::omemopq::watch {event} {
+    c bus subscribe test-$event $event [list apply {{event args} {
+        lappend ::test::omemopq::events [list $event {*}$args]
+    }} $event]
+}
+proc ::test::omemopq::busEvents {event} {
+    lmap e $::test::omemopq::events { if {[lindex $e 0] ne $event} continue; lrange $e 1 end }
+}
+
+# Romeo's PQ-OMEMO2 device list and bundle on his PEP (only those).
+proc ::test::omemopq::romeoOffers {{peer ""} {dev ""}} {
+    variable ROMEO; variable RDEV
+    if {$peer eq ""} { set peer $::R }
+    if {$dev eq ""} { set dev $RDEV }
+    srv put $ROMEO [devicesNode pq] current [deviceListToNode pq [list $dev]]
+    srv put $ROMEO [bundlesNode pq] $dev [bundleToNode [$peer bundle pq]]
+}
+# Romeo reads juliet's published PQ-OMEMO2 bundle.
+proc ::test::omemopq::romeoLearnsJuliet {} {
+    variable JBARE; variable ROMEO; variable RDEV
+    set dev [c omemo device_id]
+    $::R set_device_list $JBARE pq [list $dev]
+    $::R set_device_list $ROMEO pq [list $RDEV]
+    set bundle [srv item $JBARE [bundlesNode pq] $dev]
+    if {$bundle eq ""} { error "juliet published no pq bundle" }
+    $::R set_bundle $JBARE $dev [bundleFromNode $bundle pq]
+}
+# A message from romeo: $enc (encFromNode's dict) as he would wrap it.
+proc ::test::omemopq::message {enc {outer {}} {body 1}} {
+    variable JULIET; variable ROMEO
+    j message -from $ROMEO/garden -to $JULIET -type chat -id m[incr ::test::omemopq::seq] {
+        j #as-is [encToNode $enc]
+        j encryption -ns urn:xmpp:eme:0 -namespace urn:monocles:omemo-pq:1 -name PQ-OMEMO2
+        if {$body} { j body -body "I sent you an OMEMO encrypted message but your client doesn't support OMEMO." }
+        j stanza-id -ns urn:xmpp:sid:0 -id sid-$::test::omemopq::seq -by $::test::omemopq::JBARE
+        foreach n $outer { j #as-is $n }
+    }
+}
+# Romeo's PQ-OMEMO2 message carrying $text (an envelope to juliet).
+proc ::test::omemopq::romeoSends {text {outer {}} {extra {}}} {
+    variable JBARE
+    set r [$::R encrypt pq [list $JBARE] [$::R pq_envelope $text $JBARE $extra]]
+    message [dict get $r enc] $outer
+}
+# Juliet's PQ-OMEMO2 chat with romeo: mode pq, both sides know the keys.
+proc ::test::omemopq::pqChat {} {
+    variable ROMEO
+    up
+    romeoOffers
+    romeoLearnsJuliet
+    c omemo set_mode -jid $ROMEO -mode pq
+}
+proc ::test::omemopq::delivered {} { lindex [c delivered] end }
+proc ::test::omemopq::failed {} {
+    lmap e [c events <DecryptFailed>] { dict get $e -reason }
+}
+proc ::test::omemopq::childTags {s} { lsort [lmap ch [dict get $s children] { dict get $ch tag }] }
+
+# Juliet's send to romeo under the chat's mode: the <encrypted/> nodes, or
+# the error code.
+proc ::test::omemopq::send {text {extra {}}} {
+    variable ROMEO
+    catch {c omemo encrypt_message $ROMEO $text $extra}
+    settle
+    if {[catch {c omemo encrypt_message $ROMEO $text $extra} nodes]} { return $::errorCode }
+    return $nodes
+}
+
+# ---- publication (§4.2, §4.3, §4.5, §7.2) ----
+
+test omemopq-publish-1 {our PQ-OMEMO2 list and bundle go to the profile's own nodes: rev 4, 32 one-time KEM keys, signatures that verify} \
+    {*}$common -body {
+        ::test::omemopq::up
+        set dev [c omemo device_id]
+        set b [srv item $::test::omemopq::JBARE [bundlesNode pq] $dev]
+        set parsed [bundleFromNode $b pq]
+        list [expr {[deviceListFromNode [srv item $::test::omemopq::JBARE [devicesNode pq] current]] eq $dev}] \
+            [xsearch $b -get @rev] [llength [dict get $parsed kem_prekeys]] \
+            [tacky::omemo::ratchet pq bundle_verify [pqRatchetBundle $parsed]] \
+            [expr {$dev in [deviceListFromNode [srv item $::test::omemopq::JBARE [devicesNode v2] current]]}]
+    } -result [list 1 4 32 1 1]
+
+test omemopq-publish-2 {a reconnect with our keys as published republishes nothing, though the transcript is signed afresh} \
+    {*}$common -body {
+        ::test::omemopq::up
+        c disconnect
+        srv clear_publishes
+        ::test::omemopq::up
+        lmap pub [srv publishes] { lindex $pub 1 }
+    } -result {}
+
+test omemopq-publish-3 {a published bundle whose signatures no longer verify is put right at the next connect (§7.2, §7.6)} \
+    {*}$common -body {
+        ::test::omemopq::up
+        set dev [c omemo device_id]
+        set b [bundleFromNode [srv item $::test::omemopq::JBARE [bundlesNode pq] $dev] pq]
+        dict set b pq_signature [string repeat \x00 4627]
+        srv put $::test::omemopq::JBARE [bundlesNode pq] $dev [bundleToNode $b]
+        c disconnect
+        srv clear_publishes
+        ::test::omemopq::up
+        list [lmap pub [srv publishes] { lindex $pub 1 }] \
+            [tacky::omemo::ratchet pq bundle_verify [pqRatchetBundle \
+                [bundleFromNode [srv item $::test::omemopq::JBARE [bundlesNode pq] $dev] pq]]]
+    } -result {urn:monocles:omemo-pq:1:bundles 1}
+
+test omemopq-publish-4 {the KEM signed pre-key is kept across connects and rotated after 30 days, the old one kept (§4.5.1)} \
+    {*}$common -body {
+        tacky::clock freeze
+        ::test::omemopq::up
+        set dev [c omemo device_id]
+        set spk0 [dict get [bundleFromNode [srv item $::test::omemopq::JBARE [bundlesNode pq] $dev] pq] kem_signed_prekey id]
+        c disconnect
+        tacky::clock advance [expr {29 * 86400 * 1000}]
+        ::test::omemopq::up
+        set spk1 [dict get [bundleFromNode [srv item $::test::omemopq::JBARE [bundlesNode pq] $dev] pq] kem_signed_prekey id]
+        c disconnect
+        tacky::clock advance [expr {2 * 86400 * 1000}]
+        ::test::omemopq::up
+        set spk2 [dict get [bundleFromNode [srv item $::test::omemopq::JBARE [bundlesNode pq] $dev] pq] kem_signed_prekey id]
+        list [expr {$spk0 == $spk1}] [expr {$spk2 != $spk1}]
+    } -result {1 1}
+
+# ---- the mode (explicit only, never a downgrade) ----
+
+test omemopq-mode-1 {auto never writes PQ-OMEMO2: a peer on a PQ-OMEMO2 list alone gets nothing under it} \
+    {*}$common -body {
+        ::test::omemopq::up
+        ::test::omemopq::romeoOffers
+        set r [::test::omemopq::send hi]
+        list [lindex $r 0] [c omemo mode -jid $::test::omemopq::ROMEO]
+    } -result {TACKY_OMEMO_TERMINAL auto}
+
+test omemopq-mode-2 {a chat set to pq whose peer has OMEMO 2 alone fails the send, never written in OMEMO 2 instead} \
+    {*}$common -body {
+        ::test::omemopq::up
+        srv put $::test::omemopq::ROMEO [devicesNode v2] current [deviceListToNode v2 [list $::test::omemopq::RDEV]]
+        srv put $::test::omemopq::ROMEO [bundlesNode v2] $::test::omemopq::RDEV [bundleToNode [$::R bundle v2]]
+        c omemo set_mode -jid $::test::omemopq::ROMEO -mode pq
+        lindex [::test::omemopq::send hi] 0
+    } -result TACKY_OMEMO_TERMINAL
+
+test omemopq-mode-3 {set_mode takes pq; mode answers it} \
+    {*}$common -body {
+        c omemo set_mode -jid $::test::omemopq::ROMEO -mode pq
+        list [c omemo mode -jid $::test::omemopq::ROMEO] [catch {c omemo set_mode -jid x@y -mode pqq}]
+    } -result {pq 1}
+
+# ---- sending (§4.4.1, §4.6, §4.9.7, §5.5.2, §4.7) ----
+
+test omemopq-send-1 {a message under pq: one PQ-OMEMO2 element, its key exchange signed (<pq-auth/>), a <commit/>, and romeo reads it} \
+    {*}$common -body {
+        ::test::omemopq::pqChat
+        set nodes [::test::omemopq::send "post-quantum hello"]
+        set n [lindex $nodes 0]
+        set enc [encFromNode $n]
+        set d [$::R decrypt $::test::omemopq::JBARE $enc]
+        lassign [$::R read_envelope [dict get $d plaintext] $::test::omemopq::JBARE] body
+        list [llength $nodes] [profileOf $n] [expr {[dict get $enc pq_auth] ne ""}] \
+            [string length [dict get $enc commit]] [dict get $d status] $body \
+            [expr {[string length [dict get $d plaintext]] % 256}]
+    } -result {1 pq 1 64 ok {post-quantum hello} 0}
+
+test omemopq-send-2 {the key exchange's <pq-auth/> verifies over the handshake transcript of every key exchange in the header} \
+    {*}$common -body {
+        ::test::omemopq::pqChat
+        set enc [encFromNode [lindex [::test::omemopq::send hi] 0]]
+        set k [lindex [dict get $enc kex_entries] 0]
+        set a [dict get $enc pq_auth]
+        tacky::omemo::ratchet pq kex_auth_verify -sender $::test::omemopq::JBARE -sid [c omemo device_id] \
+            -identity [tacky::omemo::ratchet session prekey_identity [lindex $k 2] -profile pq] \
+            -pq_identity [dict get $a pq_identity] -pq_signature [dict get $a pq_signature] \
+            -identity_signature [dict get $a identity_signature] -keys [dict get $enc kex_entries]
+    } -result 1
+
+test omemopq-send-3 {romeo's bundle is pinned when it is taken: trust_list shows its hybrid fingerprint} \
+    {*}$common -body {
+        ::test::omemopq::pqChat
+        ::test::omemopq::send hi
+        set row [lindex [c omemo trust_list -jid $::test::omemopq::ROMEO] 0]
+        list [dict get $row pq_pin] [expr {[dict get $row pq_fingerprint] eq [tacky::omemo::ratchet pq fingerprint \
+            [tacky::omemo::ratchet store identity [$::R store_handle] -profile pq] \
+            [tacky::omemo::ratchet store pq_identity [$::R store_handle]]]}] [dict get $row profiles]
+    } -result {pinned 1 pq}
+
+# ---- receiving (§4.4.2, §4.9.7, §5.5.2, §4.6.x) ----
+
+test omemopq-recv-1 {romeo's key exchange with a valid <pq-auth/> is read, and pins his PQ identity first} \
+    {*}$common -body {
+        ::test::omemopq::pqChat
+        c clear
+        c feed [::test::omemopq::romeoSends "from romeo"]
+        set s [::test::omemopq::delivered]
+        list [xsearch $s body -get body] [xsearch $s encryption -get @name] [dict get $s omemo_profile] \
+            [dict get [lindex [c omemo trust_list -jid $::test::omemopq::ROMEO] 0] pq_pin]
+    } -result {{from romeo} PQ-OMEMO2 pq pinned}
+
+test omemopq-recv-2 {a key exchange without <pq-auth/> is refused before the ratchet sees it: the sender's client must be updated} \
+    {*}$common -body {
+        ::test::omemopq::pqChat
+        set r [$::R encrypt pq [list $::test::omemopq::JBARE] [$::R pq_envelope hi $::test::omemopq::JBARE]]
+        set enc [dict remove [dict get $r enc] pq_auth]
+        c clear
+        c feed [::test::omemopq::message $enc]
+        list [::test::omemopq::failed] [c omemo trust_list -jid $::test::omemopq::ROMEO]
+    } -result {outdated {}}
+
+test omemopq-recv-3 {a <pq-auth/> whose signature does not verify is refused} \
+    {*}$common -body {
+        ::test::omemopq::pqChat
+        set r [$::R encrypt pq [list $::test::omemopq::JBARE] [$::R pq_envelope hi $::test::omemopq::JBARE]]
+        set enc [dict get $r enc]
+        dict set enc pq_auth identity_signature [string repeat \x01 64]
+        c clear
+        c feed [::test::omemopq::message $enc]
+        ::test::omemopq::failed
+    } -result pq_auth
+
+test omemopq-recv-4 {a key exchange signed by another identity than the one it names is refused} \
+    {*}$common -body {
+        ::test::omemopq::pqChat
+        set r [$::R encrypt pq [list $::test::omemopq::JBARE] [$::R pq_envelope second $::test::omemopq::JBARE]]
+        set enc [dict get $r enc]
+        set other [tacky::omemo::ratchet store new]
+        tacky::omemo::ratchet store refill_kem_prekeys $other
+        dict set enc pq_auth [tacky::omemo::ratchet pq kex_auth_sign $other -sender $::test::omemopq::ROMEO \
+            -sid $::test::omemopq::RDEV -keys [dict get [encFromNode [encToNode $enc]] kex_entries]]
+        tacky::omemo::ratchet store free $other
+        c clear
+        c feed [::test::omemopq::message $enc]
+        list [::test::omemopq::failed] [c omemo trust_list -jid $::test::omemopq::ROMEO]
+    } -result {pq_auth {}}
+
+test omemopq-recv-4b {a key exchange under another PQ identity than the one pinned for (romeo, his key) is an identity change: refused, told, shown} \
+    {*}$common -body {
+        ::test::omemopq::pqChat
+        ::test::omemopq::watch omemo:<PqIdentityChanged>
+        set ik [binary encode hex [tacky::omemo::ratchet store identity [$::R store_handle] -profile pq]]
+        c omemo PutPqPin $::test::omemopq::ROMEO $ik [dict create pq [binary encode hex [tacky::crypto::random 2592]] \
+            at 0 how bundle]
+        c clear
+        c feed [::test::omemopq::romeoSends hi]
+        list [::test::omemopq::failed] [llength [::test::omemopq::busEvents omemo:<PqIdentityChanged>]] \
+            [c omemo Session $::test::omemopq::ROMEO $::test::omemopq::RDEV pq]
+    } -result {pq_identity 1 {}}
+
+test omemopq-recv-5 {a payload without <commit/>, or with one that does not match, is refused undecrypted} \
+    {*}$common -body {
+        ::test::omemopq::pqChat
+        c feed [::test::omemopq::romeoSends first]
+        set out {}
+        foreach commit [list "" [string repeat \x00 64]] {
+            set r [$::R encrypt pq [list $::test::omemopq::JBARE] [$::R pq_envelope x $::test::omemopq::JBARE]]
+            set enc [dict replace [dict get $r enc] commit $commit]
+            c clear
+            c feed [::test::omemopq::message $enc]
+            lappend out [::test::omemopq::failed]
+        }
+        set out
+    } -result {payload payload}
+
+test omemopq-recv-6 {the envelope's affixes are the profile's: another <to/>, or a <time/> eight days old, is refused} \
+    {*}$common -body {
+        ::test::omemopq::pqChat
+        c feed [::test::omemopq::romeoSends first]
+        set out {}
+        set old [expr {([clock seconds] - 8 * 86400) * 1000000}]
+        foreach {to at} [list rosaline@capulet.lit "" $::test::omemopq::JBARE $old] {
+            set r [$::R encrypt pq [list $::test::omemopq::JBARE] [$::R pq_envelope x $to {} $at] $::test::omemopq::JBARE]
+            c clear
+            c feed [::test::omemopq::message [dict get $r enc]]
+            lappend out [::test::omemopq::failed]
+        }
+        set out
+    } -result {sce sce}
+
+test omemopq-recv-7 {a key for our device in another JID's <keys/> block is not ours; a block naming us in another case is} \
+    {*}$common -body {
+        ::test::omemopq::pqChat
+        c feed [::test::omemopq::romeoSends first]
+        set out {}
+        foreach jid {tybalt@capulet.lit JULIET@Capulet.LIT} {
+            set r [$::R encrypt pq [list $::test::omemopq::JBARE] [$::R pq_envelope x $::test::omemopq::JBARE]]
+            set enc [dict get $r enc]
+            dict set enc keys [lmap k [dict get $enc keys] { dict set k jid $jid }]
+            c clear
+            c feed [::test::omemopq::message $enc]
+            lappend out [::test::omemopq::failed] [xsearch [::test::omemopq::delivered] body -get body]
+        }
+        set out
+    } -result {not_for_us {[OMEMO] Message not encrypted for this device} {} x}
+
+test omemopq-recv-8 {keys for our device are tried in turn: a broken one first, then the one that unwraps} \
+    {*}$common -body {
+        ::test::omemopq::pqChat
+        c feed [::test::omemopq::romeoSends first]
+        set r [$::R encrypt pq [list $::test::omemopq::JBARE] [$::R pq_envelope second $::test::omemopq::JBARE]]
+        set enc [dict get $r enc]
+        set mine [lindex [dict get $enc keys] 0]
+        # Not marked a key exchange: one that were would be in the
+        # <pq-auth/> transcript, which the sender signed without it.
+        set junk [dict replace $mine data [string repeat \x04 80] kex 0]
+        dict set enc keys [linsert [dict get $enc keys] 0 $junk]
+        c clear
+        c feed [::test::omemopq::message $enc]
+        xsearch [::test::omemopq::delivered] body -get body
+    } -result second
+
+test omemopq-recv-9 {at most eight of a block's keys for our device are tried} \
+    {*}$common -body {
+        ::test::omemopq::pqChat
+        c feed [::test::omemopq::romeoSends first]
+        set r [$::R encrypt pq [list $::test::omemopq::JBARE] [$::R pq_envelope ninth $::test::omemopq::JBARE]]
+        set enc [dict get $r enc]
+        set mine [lindex [dict get $enc keys] 0]
+        set junk [dict replace $mine data [string repeat \x04 80] kex 0]
+        dict set enc keys [list {*}[lrepeat 8 $junk] $mine]
+        c clear
+        c feed [::test::omemopq::message $enc]
+        expr {[xsearch [::test::omemopq::delivered] body -get body] ne "ninth"}
+    } -result 1
+
+test omemopq-recv-10 {nothing outside the element is believed but the server's routing and the receipt and marker requests (§4.7.1)} \
+    {*}$common -body {
+        ::test::omemopq::pqChat
+        c clear
+        c feed [::test::omemopq::romeoSends "authentic" [list \
+            [j replace -ns urn:xmpp:message-correct:0 -id earlier] \
+            [j retract -ns urn:xmpp:message-retract:1 -id earlier] \
+            [j active -ns http://jabber.org/protocol/chatstates] \
+            [j ephemeral -ns urn:xmpp:ephemeral:0 -timer 60] \
+            [j x -ns jabber:x:oob { j url -body https://attacker.example/x }] \
+            [j thread -body t1] \
+            [j subject -body forged] \
+            [j request -ns urn:xmpp:receipts] \
+            [j markable -ns urn:xmpp:chat-markers:0] \
+            [j origin-id -ns urn:xmpp:sid:0 -id o1] \
+            [j store -ns urn:xmpp:hints]]]
+        ::test::omemopq::childTags [::test::omemopq::delivered]
+    } -result {body encryption markable origin-id request stanza-id store}
+
+test omemopq-recv-11 {what the envelope carries beside the body is read} \
+    {*}$common -body {
+        ::test::omemopq::pqChat
+        c clear
+        c feed [::test::omemopq::romeoSends "fixed" {} [list [j replace -ns urn:xmpp:message-correct:0 -id earlier] \
+            [j active -ns http://jabber.org/protocol/chatstates]]]
+        set s [::test::omemopq::delivered]
+        list [xsearch $s replace -get @id] [llength [xsearch $s active]]
+    } -result {earlier 1}
+
+test omemopq-recv-12 {an envelope with no body (a receipt, a heartbeat) makes no empty message} \
+    {*}$common -body {
+        ::test::omemopq::pqChat
+        c feed [::test::omemopq::romeoSends first]
+        set r [$::R encrypt pq [list $::test::omemopq::JBARE] \
+            [::xmpp::client::omemo::pqEnvelope [list [j received -ns urn:xmpp:receipts -id m1]] \
+                $::test::omemopq::JBARE $::test::omemopq::ROMEO]]
+        c clear
+        c feed [::test::omemopq::message [dict get $r enc] {} 0]
+        set s [::test::omemopq::delivered]
+        list [llength [xsearch $s body]] [xsearch $s received -get @id]
+    } -result {0 m1}
+
+# ---- strict mode (§4.7.1) ----
+
+test omemopq-strict-1 {in a chat set to pq a cleartext stanza loses its chat states, receipts, markers and reactions; its body stays} \
+    {*}$common -body {
+        ::test::omemopq::pqChat
+        c clear
+        c feed [j message -from $::test::omemopq::ROMEO/garden -to $::test::omemopq::JULIET -type chat -id p1 {
+            j body -body "in the clear"
+            j composing -ns http://jabber.org/protocol/chatstates
+            j received -ns urn:xmpp:receipts -id m1
+            j displayed -ns urn:xmpp:chat-markers:0 -id m1
+            j reactions -ns urn:xmpp:reactions:0 -id m1 { j reaction -body x }
+            j markable -ns urn:xmpp:chat-markers:0
+        }]
+        ::test::omemopq::childTags [::test::omemopq::delivered]
+    } -result {body markable}
+
+test omemopq-strict-2 {a chat not set to pq is left as it is} \
+    {*}$common -body {
+        ::test::omemopq::up
+        c clear
+        c feed [j message -from $::test::omemopq::ROMEO/garden -to $::test::omemopq::JULIET -type chat -id p1 {
+            j composing -ns http://jabber.org/protocol/chatstates
+        }]
+        ::test::omemopq::childTags [::test::omemopq::delivered]
+    } -result composing
+
+# ---- separation (§1.2) ----
+
+test omemopq-separate-1 {an OMEMO 2 message from a device we hold a PQ-OMEMO2 session with uses OMEMO 2's session, never the PQ one} \
+    {*}$common -body {
+        ::test::omemopq::pqChat
+        c feed [::test::omemopq::romeoSends first]
+        set pqBefore [tacky::omemo::ratchet session to_bytes [c omemo Session $::test::omemopq::ROMEO $::test::omemopq::RDEV pq]]
+        set dev [c omemo device_id]
+        srv put $::test::omemopq::ROMEO [devicesNode v2] current [deviceListToNode v2 [list $::test::omemopq::RDEV]]
+        $::R set_device_list $::test::omemopq::JBARE v2 [list $dev]
+        $::R set_bundle $::test::omemopq::JBARE $dev [bundleFromNode [srv item $::test::omemopq::JBARE [bundlesNode v2] $dev] v2]
+        set r [$::R encrypt v2 [list $::test::omemopq::JBARE] [$::R envelope "via omemo 2" $::test::omemopq::JBARE]]
+        c clear
+        c feed [j message -from $::test::omemopq::ROMEO/garden -to $::test::omemopq::JULIET -type chat -id v2m {
+            j #as-is [encToNode [dict get $r enc]]
+        }]
+        list [xsearch [::test::omemopq::delivered] body -get body] \
+            [expr {[tacky::omemo::ratchet session to_bytes [c omemo Session $::test::omemopq::ROMEO $::test::omemopq::RDEV pq]] eq $pqBefore}] \
+            [tacky::omemo::ratchet session profile [c omemo Session $::test::omemopq::ROMEO $::test::omemopq::RDEV v2]]
+    } -result {{via omemo 2} 1 v2}
+
+# ---- pins (§4.9.2, §10.1) ----
+
+test omemopq-pin-1 {a bundle under another PQ identity than the pin is refused and shown as changed; verify_hybrid with the bundle's hybrid fingerprint re-pins it, trusted and verified} \
+    {*}$common -body {
+        ::test::omemopq::up
+        ::test::omemopq::romeoOffers
+        ::test::omemopq::romeoLearnsJuliet
+        c omemo set_mode -jid $::test::omemopq::ROMEO -mode pq
+        # A key exchange with a legacy session made romeo's row; a pin of
+        # another ML-DSA key stands for him.
+        set ik [binary encode hex [tacky::omemo::ratchet store identity [$::R store_handle] -profile pq]]
+        c omemo PutPqPin $::test::omemopq::ROMEO $ik [dict create pq [binary encode hex [tacky::crypto::random 2592]] \
+            at 0 how bundle]
+        set first [lindex [::test::omemopq::send hi] 0]
+        set row [lindex [c omemo trust_list -jid $::test::omemopq::ROMEO] 0]
+        set hfp [tacky::omemo::ratchet pq fingerprint \
+            [tacky::omemo::ratchet store identity [$::R store_handle] -profile pq] \
+            [tacky::omemo::ratchet store pq_identity [$::R store_handle]]]
+        set ::got ""
+        c omemo verify_hybrid -jid $::test::omemopq::ROMEO -device $::test::omemopq::RDEV -fingerprint $hfp \
+            -command {apply {{r} {set ::got $r}}} -onerror {apply {{e} {set ::got "error: $e"}}}
+        ::test::omemopq::settle
+        set after [lindex [c omemo trust_list -jid $::test::omemopq::ROMEO] 0]
+        set second [::test::omemopq::send hi]
+        list $first [dict get $row pq_pin] [dict get $row pq_refused] $::got [dict get $after pq_pin] \
+            [expr {[dict get $after pq_fingerprint] eq $hfp}] [dict get $after trust] [dict get $after verified] \
+            [profileOf [lindex $second 0]]
+    } -result {TACKY_OMEMO_TERMINAL {} identity_changed verified pinned 1 trusted 1 pq}
+
+test omemopq-pin-2 {verify_hybrid with a fingerprint that matches neither the pin nor the bundle verifies and pins nothing} \
+    {*}$common -body {
+        ::test::omemopq::pqChat
+        ::test::omemopq::send hi
+        set before [lindex [c omemo trust_list -jid $::test::omemopq::ROMEO] 0]
+        set ::got ""
+        c omemo verify_hybrid -jid $::test::omemopq::ROMEO -device $::test::omemopq::RDEV \
+            -fingerprint [string repeat ab 64] -command {apply {{r} {set ::got $r}}} \
+            -onerror {apply {{e} {set ::got error}}}
+        ::test::omemopq::settle
+        set after [lindex [c omemo trust_list -jid $::test::omemopq::ROMEO] 0]
+        list $::got [expr {[dict get $after pq_fingerprint] eq [dict get $before pq_fingerprint]}] [dict get $after verified]
+    } -result {error 1 0}
+
+test omemopq-pin-3 {our own hybrid fingerprint is the one our published bundle makes} \
+    {*}$common -body {
+        ::test::omemopq::up
+        set b [bundleFromNode [srv item $::test::omemopq::JBARE [bundlesNode pq] [c omemo device_id]] pq]
+        expr {[c omemo own_hybrid_fingerprint] eq [tacky::omemo::ratchet pq fingerprint \
+            [raw [dict get $b identity_key]] [dict get $b pq_identity]]}
+    } -result 1
+
 cleanupTests

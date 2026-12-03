@@ -83,7 +83,7 @@ proc ::test::omemoclient::romeoOffers {{p legacy}} {
     srv put $ROMEO [::xmpp::client::omemo::devicesNode $p] current \
         [::xmpp::client::omemo::deviceListToNode $p [list $RDEV]]
     srv put $ROMEO [::xmpp::client::omemo::bundlesNode $p $RDEV] \
-        [expr {$p eq "v2" ? $RDEV : "current"}] \
+        [expr {$p ne "legacy" ? $RDEV : "current"}] \
         [::xmpp::client::omemo::bundleToNode [$::R bundle $p]]
 }
 
@@ -447,7 +447,7 @@ proc ::test::omemoclient::envelope {text from to} {
     }]
 }
 
-foreach ::p $::xmpp::client::omemo::PROFILES {
+foreach ::p [dict get $::xmpp::client::omemo::MODES auto] {
     test omemo-client-received-carbon-$::p "a received carbon of romeo's message to our other resource is decrypted ($::p)" \
         {*}$::test::omemoclient::common -body {
             ::test::omemoclient::up
@@ -1321,7 +1321,7 @@ proc ::test::omemoclient::noteToSelf {p text} {
     }]
 }
 
-foreach ::p $::xmpp::client::omemo::PROFILES {
+foreach ::p [dict get $::xmpp::client::omemo::MODES auto] {
     foreach ::order {direct-first carbon-first} {
         test omemo-client-note-to-self-twice-is-one-row-$::p-$::order \
             "an OMEMO note to self delivered directly and as a sent carbon is one row with its text, no placeholder ($::p, $::order)" \
@@ -1375,7 +1375,7 @@ proc ::test::omemoclient::versions {} {
     list [dict get $st profiles] [dict get $st legacy_jids]
 }
 
-foreach ::p $::xmpp::client::omemo::PROFILES {
+foreach ::p [dict get $::xmpp::client::omemo::MODES auto] {
     test omemo-client-received-row-records-the-profile-that-decrypted-it-$::p \
         "a message received under $::p is stored with that profile as its OMEMO version" \
         {*}$::test::omemoclient::common -body {
@@ -1839,7 +1839,7 @@ proc ::test::omemoclient::ttlOfLast {} {
         [c ephemeral get_timer -jid $::test::omemoclient::ROMEO]
 }
 
-foreach ::p $::xmpp::client::omemo::PROFILES {
+foreach ::p [dict get $::xmpp::client::omemo::MODES auto] {
     test omemo-client-ephemeral-beside-the-ciphertext-$::p \
         "a peer's live message under $::p with the timer beside the ciphertext keeps it: its row has the ttl and the chat the timer" \
         {*}$::test::omemoclient::common -body {
