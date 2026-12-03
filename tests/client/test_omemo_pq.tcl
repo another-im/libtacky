@@ -847,7 +847,7 @@ test omemopq-empty-1 {the answer to romeo's key exchange is an empty message wit
             [llength [dict get $e content]] [llength [xsearch $w store]] [xsearch $w encryption -get @name]
     } -result {1 64 ok 0 1 PQ-OMEMO2}
 
-test omemopq-empty-2 {the 53rd message read from romeo's chain is answered with a heartbeat: an empty PQ-OMEMO2 message with a payload and <no-store/>} \
+test omemopq-empty-2 {a message of romeo's at counter 53 of its chain (the 54th, counters counting from 0) is answered with one heartbeat: an empty PQ-OMEMO2 message with a payload and <no-store/>} \
     {*}$common -body {
         ::test::omemopq::pqChat
         c feed [::test::omemopq::romeoSends first]
@@ -856,7 +856,7 @@ test omemopq-empty-2 {the 53rd message read from romeo's chain is answered with 
             $::R decrypt $::test::omemopq::JBARE [encFromNode [lindex [xsearch $w encrypted] 0]] $::test::omemopq::ROMEO
         }
         c clear
-        for {set i 1} {$i <= 53} {incr i} { c feed [::test::omemopq::romeoSends "n$i"] }
+        for {set i 1} {$i <= 54} {incr i} { c feed [::test::omemopq::romeoSends "n$i"] }
         set beats [::test::omemopq::emptiesTo $::test::omemopq::ROMEO]
         set w [lindex $beats 0]
         set enc [encFromNode [lindex [xsearch $w encrypted] 0]]
