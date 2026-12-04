@@ -116,6 +116,9 @@ tacky::type tacky_message {
 
     # The most emoji one reactor's set keeps (ParseReaction).
     typevariable MaxReactions 20
+    # What a request only the server can answer says while the host says
+    # there is no network (NoSession).
+    typevariable NotConnected "the account is not connected"
 
     # Syncs that have emitted <CatchupStarted> and still owe a
     # <CatchupDone>, keyed by room chat jid or "" for the account archive;
@@ -12940,8 +12943,34 @@ tacky::type tacky_message {
             return
         }
 
+        # No network (NoSession): the archive's page would wait for a
+        # session (iq -offline-timeout) that is not coming, so the store's
+        # rows answer now, as when the archive fails (OnFetch): a short
+        # page, or the error when there is none, never an empty page,
+        # which reads as the start of the chat. The host asks again once
+        # the account is connected.
+        if {[$self NoSession]} {
+            if {$onerror ne "" && ![llength $localMessages]} {
+                {*}$onerror $NotConnected
+                return
+            }
+            {*}$callback $localMessages
+            return
+        }
+
         $self QueryServer $chatJid $before $after $limit $callback $onerror \
             $tag $bounded 0 $scope
+    }
+
+    # Whether the account has no session and dials none until the network
+    # is back: the host said there is none (conn state `offline`, `conn
+    # set_online 0`). A request to the server then waits for a session
+    # (iq -offline-timeout); one the store can answer need not. An account
+    # switched off has its requests refused at once already (`account
+    # disable`), and `disconnected` is also the state before a first dial.
+    method NoSession {} {
+        if {[catch {$client conn state} state]} { return 0 }
+        expr {$state eq "offline"}
     }
 
     # The answer to a top-hole fetch (`history`): the next open may ask
@@ -13619,6 +13648,9 @@ tacky::type tacky_message {
     # pages locally: a -before cursor means the caller is walking a result set
     # already fetched, so it skips the remote leg.
     # -before with -before_chat_jid pages the store, -before_id the archive.
+    # While the host says there is no network (NoSession) `both` is
+    # `local` and `remote` fails at once with "the account is not
+    # connected", rather than waiting for a session.
     # Callback receives dict: messages, complete, last, last_chat_jid, last_id
     method search {args} {
         array set opts {-limit 20 -tag "" -field "" -source local -chat "" \
@@ -13646,6 +13678,17 @@ tacky::type tacky_message {
         set onerror [tacky_onerror $client message search $callback \
             [if {[info exists opts(-onerror)]} {string cat $opts(-onerror)}]]
         if {$tag ne ""} { $self TagStart $tag callback onerror }
+
+        # With no network (NoSession) the archive's half would wait for a
+        # session that is not coming: `both` is the store's search at once, and
+        # `remote` fails at once.
+        if {[$self NoSession]} {
+            if {$source eq "both"} { set source local }
+            if {$source eq "remote"} {
+                if {$onerror ne ""} { {*}$onerror $NotConnected }
+                return
+            }
+        }
 
         switch -exact -- $source {
             local {

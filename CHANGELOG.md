@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+Host-visible
+- No network (conn state `offline`, the host's `conn set_online 0`):
+  `message search -source both` answers from the store at once and
+  `-source remote` fails at once, "the account is not connected";
+  `message history` answers a page the archive would have to fill with
+  the stored rows at once, or fails with the same words when there are
+  none, never an empty page. Both used to wait for a session, up to
+  the two minutes of iq's -offline-timeout, behind a spinner.
+
 ## 1.3.2 — 2026-12-04
 
 A patch of the 1.3 line: a renamed MUC/Sub subscriber is one person in

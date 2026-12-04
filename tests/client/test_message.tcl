@@ -7029,6 +7029,79 @@ test message-search-both-cancel-suppresses-callback {cancelling during the remot
         set ::result
     } -result UNTOUCHED
 
+# Search and history with no network (conn state offline): the store
+# answers at once, the archive is not asked and nothing waits for a session.
+
+test message-search-both-offline-answers-from-store {with no network, both answers from the store at once and asks no archive} \
+    {*}$msg_common \
+    -body {
+        msg_prime_search
+        msg_store [list [msg_msg timestamp 100 body {a local needle}]]
+        $::_client conn fire_state offline
+        set ::result {}
+        tacky message search -source both -acc $acc -chat alice@example.com \
+            -query "needle" -limit 10 \
+            -command [list apply {{r} { set ::result $r }}]
+        list [mam_query_count] \
+             [lmap m [dict get $::result messages] {dict get $m content body}]
+    } -result {0 {{a local needle}}}
+
+test message-search-remote-offline-fails-at-once {with no network, a remote search fails at once, saying so} \
+    {*}$msg_common \
+    -body {
+        msg_prime_search
+        $::_client conn fire_state offline
+        set ::result NEVER
+        tacky message search -source remote -acc $acc -chat alice@example.com \
+            -query "needle" -limit 10 \
+            -command [list apply {{r} { set ::result $r }}] \
+            -onerror [list apply {{e} { set ::result [list error $e] }}]
+        list [mam_query_count] $::result
+    } -result {0 {error {the account is not connected}}}
+
+test message-search-both-online-again-asks-the-archive {back online, both asks the archive again} \
+    {*}$msg_common \
+    -body {
+        msg_prime_search
+        $::_client conn fire_state offline
+        $::_client conn fire_state connected
+        tacky message search -source both -acc $acc -chat alice@example.com \
+            -query "needle" -limit 10 -command [list apply {{r} {}}]
+        mam_query_count
+    } -result {1}
+
+test message-history-offline-empty-page-fails-at-once {with no network, a page only the archive could fill fails at once and asks nothing} \
+    {*}$msg_common \
+    -body {
+        msg_store [list [msg_msg timestamp 500 server_id s1 body anchor]]
+        $::_client conn fire_state offline
+        set ::result NEVER
+        tacky message history -acc $acc -chat alice@example.com \
+            -before 500 -limit 50 \
+            -command [list apply {{r} { set ::result [list page $r] }}] \
+            -onerror [list apply {{e} { set ::result [list error $e] }}]
+        list [mam_query_count] $::result
+    } -result {0 {error {the account is not connected}}}
+
+test message-history-offline-short-page-from-the-store {with no network, a page above a hole answers the stored rows at once} \
+    {*}$msg_common \
+    -body {
+        set t 1704103200500000
+        set m [expr {$t + 2000}]
+        set c [expr {$t + 5000}]
+        msg_store [list [msg_msg timestamp $t server_id w1 body "walk one"] \
+                       [msg_msg timestamp $m server_id m1 body "above the hole"] \
+                       [msg_msg timestamp $c server_id c1 body "cursor"]]
+        $::_client message messagestore hole add alice@example.com older $m
+        $::_client conn fire_state offline
+        set ::result NEVER
+        tacky message history -acc $acc -chat alice@example.com -before $c -limit 5 \
+            -command [list apply {{r} { set ::result $r }}] \
+            -onerror [list apply {{e} { set ::result [list error $e] }}]
+        if {[lindex $::result 0] in {error NEVER}} { return $::result }
+        list [mam_query_count] [lmap m $::result { dict get $m content body }]
+    } -result {0 {{above the hole}}}
+
 # XEP-0461 replies: ingest parsing + goto_reply
 
 test message-live-reply-fields {reply target id + author parsed into stored fields} \
