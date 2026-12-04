@@ -323,4 +323,36 @@ namespace eval ::test::muc_edit_int {
             }]
             list $aliased [llength $mine] [dict keys [dict get $row reactions]]
         } -result {1 1 👍}
+    # A room's private chat (room/nick): the room is semi-anonymous and
+    # Juliet no moderator, so she sees no real JID, and the room need stamp
+    # no occupant-id on a private message. Romeo's correction, from the
+    # same occupant JID as his message, patches it on Juliet's side
+    # (2026-12-04: it showed as a second message).
+    test muc-int-pm-correction-patches-the-message \
+        {a correction in a room's private chat patches the message for a non-moderator in a semi-anonymous room} \
+        {*}$common \
+        -body {
+            variable ROMEO
+            variable JULIET
+            variable ROOM
+            set toJuliet $ROOM/juliet
+            set fromRomeo $ROOM/romeo
+            awaitEvent message <New> -acc $JULIET -jid $fromRomeo {
+                [tacky client $ROMEO] message send -chat $toJuliet -body "pm helo"
+            }
+            set rRow ""
+            foreach m [dict get [[tacky client $ROMEO] message messagestore get latest $toJuliet] messages] {
+                if {[::test::helpers::msgText $m] eq "pm helo"} { set rRow $m }
+            }
+            set ev [awaitEvent message <Edited> -acc $JULIET -jid $fromRomeo {
+                [tacky client $ROMEO] message edit -chat $toJuliet \
+                    -id [row_id_of [tacky client $ROMEO] $toJuliet [dict get $rRow timestamp]] \
+                    -body "pm hello"
+            }]
+            set jMsgs [dict get [[tacky client $JULIET] message messagestore get latest $fromRomeo] messages]
+            list [llength $jMsgs] [::test::helpers::msgText [lindex $jMsgs 0]] \
+                [dict get [lindex $jMsgs 0] edited] \
+                [[tacky client $ROMEO] muc ShowsRealJids $ROOM] \
+                [[tacky client $JULIET] muc my_role -jid $ROOM]
+        } -result {1 {pm hello} 1 0 participant}
 }

@@ -14957,9 +14957,16 @@ tacky::type tacky_message {
         # present now when the stanza is live (LiveNickSender: XEP-0308 §5,
         # XEP-0424 and XEP-0444 go by the full JID there); else "" - a
         # remote sender with no stable identity, which the caller drops.
+        # A room's live stanza with an occupant-id also says since when its
+        # nick has been that occupant's (nick_since): a row the room
+        # stamped no id on (read before its disco#info answered) is
+        # matched by that nick, as in a room that vouches for none.
         set since ""
         if {$occ ne ""} {
             set senderId $occ
+            if {!$isOwn && [IsRoomChatJid $chatJid]} {
+                set nickSince [$self LiveNickSender $roomJid $nick $msgNode 1]
+            }
         } elseif {$isOwn} {
             set senderId $nick
         } else {
@@ -14968,6 +14975,10 @@ tacky::type tacky_message {
         }
         set d [dict create sender_id $senderId is_own $isOwn]
         if {$since ne ""} { dict set d here_since $since }
+        if {[info exists nickSince] && $nickSince ne ""} {
+            dict set d nick $nick
+            dict set d nick_since $nickSince
+        }
         return $d
     }
 
@@ -14978,11 +14989,12 @@ tacky::type tacky_message {
     # since then: XEP-0308 §5 lets a room's correction go by the nick for a
     # message received since its sender joined, and no earlier one (a nick
     # left and taken again is somebody else). History and the archive
-    # cannot say who held the nick, and stay dropped.
-    method LiveNickSender {roomJid nick msgNode} {
+    # cannot say who held the nick, and stay dropped. $anyRoom 1 asks it
+    # of a room that vouches for ids too (resolveSender's nick_since).
+    method LiveNickSender {roomJid nick msgNode {anyRoom 0}} {
         if {$nick eq "" || [dict getdef $msgNode archived 0]
                 || [llength [xsearch $msgNode delay -ns urn:xmpp:delay]]} { return "" }
-        if {[catch {$client muc TrustsOccupantId $roomJid} t] || $t} { return "" }
+        if {!$anyRoom && ([catch {$client muc TrustsOccupantId $roomJid} t] || $t)} { return "" }
         if {[catch {$client muc HereSince -jid $roomJid -nick $nick} since]} { return "" }
         return $since
     }
@@ -15016,7 +15028,9 @@ tacky::type tacky_message {
     }
 
     # True iff a stanza from $chatJid may correct/retract a stored target:
-    # same occupant-id in a MUC, same bare jid in 1:1. `sender` is a
+    # same occupant-id in a room, the same occupant JID in a room's private
+    # chat (and the same occupant-id where both carry one), same bare jid
+    # in 1:1. `sender` is a
     # resolveSender dict for the incoming stanza. Also authorizes our own
     # correction of our own message via is_own - our sent messages may carry
     # no stored occupant_id yet (backfilled only when their echo confirms).
@@ -15025,12 +15039,38 @@ tacky::type tacky_message {
     # sender did ($targetTs, the row's timestamp).
     method SameAuthor {chatJid sender targetOcc targetFrom targetOwn {targetTs ""}} {
         if {[dict get $sender is_own] && $targetOwn} { return 1 }
+        if {[IsMucChatJid $chatJid] && ![IsRoomChatJid $chatJid]} {
+            # A room's private chat (room/nick): all of it is the one
+            # occupant JID the chat is, which the room may stamp no
+            # occupant-id on (XEP-0308 §5: the same full JID), so a
+            # correction from that JID patches the partner's row, and one
+            # carrying an occupant-id must carry the row's when it has one.
+            # From our own bare JID (a carbon of our other device's) it
+            # patches ours alone.
+            set from [dict getdef $sender from ""]
+            if {![jid valid $from]} { return 0 }
+            if {[jid norm [jid bare $from]] eq [jid norm [jid bare [$client cget -jid]]]} {
+                return $targetOwn
+            }
+            if {$targetOwn || [jid norm $from] ne [jid norm $targetFrom]} { return 0 }
+            set sid [dict get $sender sender_id]
+            if {![dict exists $sender here_since] && $sid ne "" && $targetOcc ne ""} {
+                return [expr {$sid eq $targetOcc}]
+            }
+            return 1
+        }
         if {[IsMucChatJid $chatJid]} {
             set sid [dict get $sender sender_id]
             if {[dict exists $sender here_since]} {
                 return [expr {$sid ne "" && $targetOcc eq "" && !$targetOwn
                     && $targetTs ne "" && $targetTs >= [dict get $sender here_since]
                     && [jid resource $targetFrom] eq $sid}]
+            }
+            if {$targetOcc eq "" && !$targetOwn && [dict exists $sender nick_since]} {
+                # A row with no occupant-id in a room that vouches for them:
+                # the occupant present under its nick since before it came.
+                return [expr {$targetTs ne "" && $targetTs >= [dict get $sender nick_since]
+                    && [jid resource $targetFrom] eq [dict get $sender nick]}]
             }
             return [expr {$sid ne "" && $sid eq $targetOcc}]
         }

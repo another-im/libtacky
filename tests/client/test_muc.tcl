@@ -4614,6 +4614,133 @@ test muc-noids-live-reaction-by-present-nick \
         list $gone [dict get [lindex [muc_msgs] 0] reactions]
     } -result {1 {👍 {reactors other mine 0}}}
 
+# A room's private chat (room/nick): every message in it comes from that
+# one occupant JID, which XEP-0308 §5 has a correction match; the room
+# need not stamp an occupant-id on a private message, and where both carry
+# one they must agree. 2026-12-04: a partner's correction showed as a
+# second message.
+proc muc_pm_original {args} {
+    muc_join room@muc.example.com me -occupant occ-me
+    c.conn feed [muc_presence from room@muc.example.com/other self 0 occupant occ-other]
+    c.conn feed [j message -type chat -id p1 -from room@muc.example.com/other {
+        j x -ns http://jabber.org/protocol/muc#user
+        if {[llength $args]} { j occupant-id -ns urn:xmpp:occupant-id:0 -id [lindex $args 0] }
+        j body -body "helo"
+    }]
+}
+
+proc muc_pm_msgs {} {
+    dict get [c message messagestore get latest room@muc.example.com/other] messages
+}
+
+test muc-pm-correction-without-occupant-id \
+    {a correction in a room's private chat from the partner's occupant JID patches its row} \
+    {*}$muc_common \
+    -body {
+        muc_pm_original
+        c.conn feed [j message -type chat -id p2 -from room@muc.example.com/other {
+            j x -ns http://jabber.org/protocol/muc#user
+            j replace -ns urn:xmpp:message-correct:0 -id p1
+            j body -body "hello"
+        }]
+        set m [lindex [muc_pm_msgs] 0]
+        list [dict get $m content body] [dict get $m edited] [llength [muc_pm_msgs]]
+    } -result {hello 1 1}
+
+test muc-pm-correction-with-occupant-id \
+    {a correction in a room's private chat carrying the original's occupant-id patches its row} \
+    {*}$muc_common \
+    -body {
+        muc_pm_original occ-other
+        c.conn feed [j message -type chat -id p2 -from room@muc.example.com/other {
+            j x -ns http://jabber.org/protocol/muc#user
+            j occupant-id -ns urn:xmpp:occupant-id:0 -id occ-other
+            j replace -ns urn:xmpp:message-correct:0 -id p1
+            j body -body "hello"
+        }]
+        set m [lindex [muc_pm_msgs] 0]
+        list [dict get $m content body] [dict get $m edited] [llength [muc_pm_msgs]]
+    } -result {hello 1 1}
+
+test muc-pm-correction-from-another-occupant-refused \
+    {a correction in a room's private chat whose occupant-id is not the original's leaves it alone} \
+    {*}$muc_common \
+    -body {
+        muc_pm_original occ-other
+        c.conn feed [j message -type chat -id p2 -from room@muc.example.com/other {
+            j x -ns http://jabber.org/protocol/muc#user
+            j occupant-id -ns urn:xmpp:occupant-id:0 -id occ-evil
+            j replace -ns urn:xmpp:message-correct:0 -id p1
+            j body -body "HACKED"
+        }]
+        set m [lindex [muc_pm_msgs] 0]
+        list [dict get $m content body] [dict get $m edited]
+    } -result {helo 0}
+
+test muc-pm-correction-of-our-message-refused \
+    {the partner in a room's private chat may not correct a message we sent there} \
+    {*}$muc_common \
+    -body {
+        muc_join room@muc.example.com me -occupant occ-me
+        c message send -chat room@muc.example.com/other -body "mine"
+        set oid [dict get [lindex [muc_pm_msgs] 0] own_id]
+        c.conn feed [j message -type chat -id p2 -from room@muc.example.com/other {
+            j x -ns http://jabber.org/protocol/muc#user
+            j replace -ns urn:xmpp:message-correct:0 -id $oid
+            j body -body "HACKED"
+        }]
+        set mine ""
+        foreach msg [muc_pm_msgs] { if {[dict get $msg own_id] eq $oid} { set mine $msg } }
+        list [dict get $mine content body] [dict get $mine edited]
+    } -result {mine 0}
+
+test muc-pm-our-correction-names-the-sent-id \
+    {our correction in a room's private chat names the id and origin-id the original went out with} \
+    {*}$muc_common \
+    -body {
+        muc_join room@muc.example.com me -occupant occ-me
+        c.conn clear
+        c message send -chat room@muc.example.com/other -body "helo"
+        set sent [lindex [c.conn get_written] end]
+        set ts [dict get [lindex [muc_pm_msgs] 0] timestamp]
+        c message edit -chat room@muc.example.com/other \
+            -id [row_id_of c room@muc.example.com/other $ts] -body "hello"
+        set corr [lindex [c.conn get_written] end]
+        set rid [xsearch $corr replace -ns urn:xmpp:message-correct:0 -get @id]
+        list [expr {$rid eq [xsearch $sent -get @id]}] \
+            [expr {$rid eq [xsearch $sent origin-id -ns urn:xmpp:sid:0 -get @id]}] \
+            [xsearch $corr -get @type] [llength [muc_pm_msgs]] \
+            [dict get [lindex [muc_pm_msgs] 0] content body]
+    } -result {1 1 chat 1 hello}
+
+# A room that vouches for occupant ids, and a row of a message it stamped
+# none on, or that was read before the room's disco#info answered: the
+# occupant present under that nick since before the message came is its
+# author, as in a room that vouches for none.
+test muc-edit-by-nick-when-the-original-has-no-occupant-id \
+    {a live correction from the present author's nick patches a row stored with no occupant-id} \
+    {*}$muc_common \
+    -body {
+        c muc join -jid room@muc.example.com -nick me
+        c.conn feed [muc_presence from room@muc.example.com/other self 0 occupant occ-other]
+        c.conn feed [muc_presence from room@muc.example.com/me self 1 occupant occ-me]
+        after 2
+        c.conn feed [j message -type groupchat -id m1 -from room@muc.example.com/other {
+            j stanza-id -ns urn:xmpp:sid:0 -id srv1 -by room@muc.example.com
+            j occupant-id -ns urn:xmpp:occupant-id:0 -id occ-other
+            j body -body "helo"
+        }]
+        set before [dict get [lindex [muc_msgs] 0] occupant_id]
+        muc_info_answer room@muc.example.com $::muc_features
+        c.conn feed [j message -type groupchat -id m2 -from room@muc.example.com/other {
+            j occupant-id -ns urn:xmpp:occupant-id:0 -id occ-other
+            j replace -ns urn:xmpp:message-correct:0 -id m1
+            j body -body "hello"
+        }]
+        set m [lindex [muc_msgs] 0]
+        list $before [dict get $m content body] [dict get $m edited] [llength [muc_msgs]]
+    } -result {{} hello 1 1}
+
 test muc-own-retract-goes-out \
     {retract of our own room message sends a groupchat <retract> naming the room's stanza-id and tombstones it} \
     {*}$muc_common \
