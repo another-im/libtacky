@@ -2,6 +2,22 @@
 
 ## Unreleased
 
+Added
+- A Conversations backup (.ceb, from Android's Conversations or a fork
+  that keeps its format: Monocles, Cheogram, blabber.im) is imported into
+  an account: `account inspect_conversations_backup` reads its header
+  without the password, `account import_conversations_backup` makes the
+  account (or uses the one here), stores its 1:1 and room history beside
+  what is there, never twice, and carries its OMEMO 0.3 device over whole
+  -- the same device id and identity, its pre-keys, its sessions
+  (libsignal's records converted) and the peers' keys with their trust --
+  so its peers' sessions go on; `<ConversationsImported>` says what was
+  done. Both file versions Conversations has written are read (JSON rows,
+  and the older SQL statements as data, never run); another OMEMO identity
+  on the account is replaced only with `replace_omemo`. Tested against
+  files written as Conversations writes them, not yet one a real
+  Conversations wrote (tacky/xmpp/modules/cebimport.tcl).
+
 Fixed
 - OMEMO 0.3: a reaction, and a retraction with its `<fallback/>`, in
   the clear beside a 0.3 ciphertext (the only place 0.3 has for them,

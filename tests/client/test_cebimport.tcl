@@ -1,0 +1,736 @@
+# A Conversations backup (.ceb) imported (cebimport.tcl, account
+# import_conversations_backup): the file read in both versions Conversations
+# has written, every refusal of a file that is not one, and the OMEMO device
+# it carries made this account's -- proved end to end, a peer whose session
+# with the Conversations device was under way reading and being read after
+# the move, and one who fetched that device's bundle before it starting a
+# session with the device here.
+#
+# The fixtures are written here, as Conversations writes them
+# (ExportBackupWorker.java, ExportBackupService.java of 2.12.0; see
+# cebimport.tcl's header): the DataOutputStream header, PBKDF2-HMAC-SHA1 of
+# the password (1024 iterations, 16 bytes), AES-128-GCM with the tag after
+# the ciphertext, gzip, and inside either Gson's JSON rows (version 2) or
+# the INSERT statements (version 1). The OMEMO rows are libsignal-protocol-
+# java's records, encoded here from LocalStorageProtocol.proto's field
+# numbers, out of the keys and the session of a stand-in device (an
+# omemo_test_peer: the same ratchet libsignal's wire behaviour is held to in
+# tacky-omemo's tests). No file a real Conversations wrote is among them.
+# protocols: omemo
+
+package require tcltest
+namespace import ::tcltest::*
+package require tacky::driver
+package require tacky::xmpp::client
+package require tacky::mockconn
+package require tacky::omemoharness
+
+namespace eval ::ceb {
+    variable NULL "\x00null"
+    variable ME alice@example.com
+    variable ROMEO romeo@montague.lit
+    variable CAROL carol@example.net
+    variable ROOM room@conference.example.com
+    variable PASSWORD "s3cret 'pässwörd'"
+    variable DEVICE 1111
+    variable RDEV 4242
+    variable CDEV 5555
+    # When the backup's newest signed pre-key was made (ms): a year and more
+    # before the clock, so the first connect rotates it, unless a test sets
+    # it to now.
+    variable SpkStamp 1764000000000
+}
+
+# ---- writing a .ceb as Conversations does ----------------------------------
+
+proc ::ceb::utf {s} {
+    set b [encoding convertto utf-8 $s]
+    string cat [binary format Su [string length $b]] $b
+}
+
+proc ::ceb::header {version app jid ts iv salt} {
+    string cat [binary format I $version] [utf $app] [utf $jid] [binary format W $ts] $iv $salt
+}
+
+# The whole file: the header, then gzip(content) sealed under the password.
+proc ::ceb::seal {version content {password ""} {app Conversations} {jid ""}} {
+    variable PASSWORD
+    variable ME
+    if {$password eq ""} { set password $PASSWORD }
+    if {$jid eq ""} { set jid $ME }
+    set iv [tacky::crypto::random 12]
+    set salt [tacky::crypto::random 16]
+    set key [tacky::crypto::pbkdf2 sha-1 [encoding convertto utf-8 $password] $salt 1024 16]
+    set zipped [zlib gzip [encoding convertto utf-8 $content]]
+    string cat [header $version $app $jid 1764000000000 $iv $salt] \
+        [tacky::crypto::aead_seal $key $iv "" $zipped]
+}
+
+proc ::ceb::write {bytes} {
+    set path [file join [temporaryDirectory] ceb-[incr ::ceb::seq].ceb]
+    set fh [open $path wb]
+    puts -nonewline $fh $bytes
+    close $fh
+    return $path
+}
+
+# Version 2's rows: Gson's JsonWriter over the cursor -- every value a string
+# or null, the account's `options` a number.
+proc ::ceb::json {rows} {
+    variable NULL
+    set out {}
+    foreach {table values} $rows {
+        set vs {}
+        foreach {c v} $values {
+            if {$v eq $NULL} {
+                lappend vs $c null
+            } elseif {$c eq "options" && $table eq "accounts"} {
+                lappend vs $c $v
+            } else {
+                lappend vs $c [tacky::core::json::string $v]
+            }
+        }
+        lappend out [tacky::core::json::object table [tacky::core::json::string $table] \
+            values [tacky::core::json::object {*}$vs]]
+    }
+    tacky::core::json::array {*}$out
+}
+
+# Version 1's statements: the account's one INSERT (a value quoted unless
+# NULL or the options' number), then each table's rows 20 to a statement,
+# a value of digits alone bare, the identities' `trusted` left out.
+proc ::ceb::sql {rows} {
+    variable NULL
+    set q [list apply {{v} { string cat ' [string map {' ''} $v] ' }}]
+    set out ""
+    set byTable [dict create]
+    foreach {table values} $rows { dict lappend byTable $table $values }
+    dict for {table list} $byTable {
+        if {$table eq "accounts"} {
+            foreach values $list {
+                set vals [lmap {c v} $values {
+                    expr {$v eq $NULL ? "NULL" : $c eq "options" ? $v : [{*}$q $v]}
+                }]
+                append out "INSERT INTO accounts([join [dict keys $values] ,]) VALUES([join $vals ,]);\n"
+            }
+            continue
+        }
+        for {set i 0} {$i < [llength $list]} {incr i 20} {
+            set page [lrange $list $i $i+19]
+            set cols [lsearch -all -inline -not -exact [dict keys [lindex $page 0]] trusted]
+            set tuples [lmap values $page {
+                set vals [lmap c $cols {
+                    set v [dict get $values $c]
+                    expr {$v eq $NULL ? "NULL" : [regexp {^[0-9]+$} $v] ? $v : [{*}$q $v]}
+                }]
+                string cat ( [join $vals ,] )
+            }]
+            append out "INSERT INTO $table\([join $cols ,]) VALUES[join $tuples ,];\n"
+        }
+    }
+    return $out
+}
+
+# ---- libsignal's records (LocalStorageProtocol.proto) ------------------------
+
+proc ::ceb::varint {v} {
+    set out ""
+    while {$v >= 0x80} {
+        append out [binary format c [expr {($v & 0x7f) | 0x80}]]
+        set v [expr {$v >> 7}]
+    }
+    append out [binary format c $v]
+}
+proc ::ceb::pbu {num v} { string cat [varint [expr {$num << 3}]] [varint $v] }
+proc ::ceb::pbb {num data} {
+    string cat [varint [expr {($num << 3) | 2}]] [varint [string length $data]] $data
+}
+proc ::ceb::pbf64 {num v} { string cat [varint [expr {($num << 3) | 1}]] [binary format w $v] }
+proc ::ceb::pub {secret} {
+    string cat \x05 [tacky::crypto::x25519 $secret [binary format c1x31 9]]
+}
+# android.util.Base64.DEFAULT: lines of 76, each ending in a newline.
+proc ::ceb::b64 {bytes} {
+    set t [binary encode base64 $bytes]
+    set out ""
+    for {set i 0} {$i < [string length $t]} {incr i 76} {
+        append out [string range $t $i $i+75] "\n"
+    }
+    return $out
+}
+
+# The fields of a protobuf message (tacky-omemo's records): num -> values.
+proc ::ceb::fields {bytes} {
+    set out [dict create]
+    foreach {n t v} [::tacky_ceb::PbFields $bytes test] { dict lappend out $n $v }
+    return $out
+}
+proc ::ceb::f1 {fields n {default ""}} {
+    if {![dict exists $fields $n]} { return $default }
+    lindex [dict get $fields $n] 0
+}
+
+# A stand-in device's store (store.rs to_bytes) as Conversations' rows:
+# {identity {pub priv} signed {{id pub priv sig}..} prekeys {{id pub priv}..}}.
+proc ::ceb::deviceKeys {peer} {
+    set f [fields [$peer store_bytes]]
+    set idSec [f1 $f 1]
+    set signed {}
+    foreach n {2 3} {
+        if {![dict exists $f $n]} continue
+        set s [fields [f1 $f $n]]
+        lappend signed [list [f1 $s 1] [pub [f1 $s 2]] [f1 $s 2] [f1 $s 3]]
+    }
+    set prekeys [lmap p [dict getdef $f 4 {}] {
+        set p [fields $p]
+        list [f1 $p 1] [pub [f1 $p 2]] [f1 $p 2]
+    }]
+    dict create identity [list [pub $idSec] $idSec] signed $signed prekeys $prekeys
+}
+
+# A tacky-omemo session (session.rs to_bytes) as libsignal's SessionRecord,
+# from the side of the device whose identity is $localPub: the current
+# state, with an older receiving chain before the newest and a skipped
+# message key in it (what libsignal keeps and the import cannot use), and a
+# previous state as libsignal archives one.
+proc ::ceb::sessionRecord {bytes localPub localReg remoteReg} {
+    set f [fields $bytes]
+    set state [string cat [pbu 1 3] [pbb 2 $localPub] [pbb 3 \x05[f1 $f 1]] [pbb 4 [f1 $f 2]] \
+        [pbu 5 [f1 $f 6 0]]]
+    set ratchetSec [f1 $f 3]
+    append state [pbb 6 [string cat [pbb 1 [pub $ratchetSec]] [pbb 2 $ratchetSec] \
+        [pbb 3 [string cat [pbu 1 [f1 $f 5 0]] [pbb 2 [f1 $f 4]]]]]]
+    # An old chain first (libsignal appends: the newest is the last).
+    set oldKey [tacky::crypto::random 32]
+    append state [pbb 7 [string cat [pbb 1 [pub [tacky::crypto::random 32]]] \
+        [pbb 3 [string cat [pbu 1 7] [pbb 2 $oldKey]]] \
+        [pbb 4 [string cat [pbu 1 3] [pbb 2 [tacky::crypto::random 32]] \
+            [pbb 3 [tacky::crypto::random 32]] [pbb 4 [tacky::crypto::random 16]]]]]]
+    if {[f1 $f 7] ne ""} {
+        append state [pbb 7 [string cat [pbb 1 \x05[f1 $f 7]] \
+            [pbb 3 [string cat [pbu 1 [f1 $f 9 0]] [pbb 2 [f1 $f 8]]]]]]
+    }
+    if {[f1 $f 11] ne ""} {
+        set p [fields [f1 $f 11]]
+        set pp [string cat [pbb 2 \x05[f1 $p 1]] [pbu 3 [f1 $p 3]]]
+        if {[f1 $p 2] ne ""} { append pp [pbu 1 [f1 $p 2]] }
+        append state [pbb 9 $pp]
+    }
+    append state [pbu 10 $remoteReg] [pbu 11 $localReg]
+    if {[f1 $f 12] ne ""} { append state [pbb 13 \x05[f1 $f 12]] }
+    # An archived state of an older session with another peer key: left out.
+    set old [string cat [pbu 1 3] [pbb 3 [pub [tacky::crypto::random 32]]] [pbb 4 [tacky::crypto::random 32]]]
+    string cat [pbb 1 $state] [pbb 2 $old]
+}
+
+# ---- the account Conversations had -------------------------------------------
+
+# The device of the backup (an omemo_test_peer standing in for
+# Conversations'), romeo with a session acknowledged both ways, and carol
+# who fetched its bundle and has sent nothing yet.
+proc ::ceb::devices {} {
+    variable ME; variable ROMEO; variable CAROL; variable DEVICE; variable RDEV; variable CDEV
+    set ::D [omemo_peer $ME $DEVICE]
+    set ::R [omemo_peer $ROMEO $RDEV]
+    set ::C [omemo_peer $CAROL $CDEV]
+    $::R set_device_list $ME legacy [list $DEVICE]
+    $::R set_bundle $ME $DEVICE [$::D bundle legacy]
+    $::D set_device_list $ROMEO legacy [list $RDEV]
+    # Romeo starts it; Conversations' device reads it and answers; romeo
+    # reads the answer: both sides past the key exchange.
+    set enc [dict get [$::R encrypt legacy [list $ME] [encoding convertto utf-8 hello]] enc]
+    set d [$::D decrypt $ROMEO $enc]
+    if {[dict get $d status] ne "ok"} { error "the stand-in device did not read romeo: $d" }
+    set enc [dict get [$::D encrypt legacy [list $ROMEO] [encoding convertto utf-8 hi]] enc]
+    set d [$::R decrypt $ME $enc]
+    if {[dict get $d status] ne "ok"} { error "romeo did not read the stand-in device: $d" }
+    $::C set_device_list $ME legacy [list $DEVICE]
+    $::C set_bundle $ME $DEVICE [$::D bundle legacy]
+}
+
+# Conversations' rows for the account (cursor order: accounts,
+# conversations, messages, prekeys, signed_prekeys, sessions, identities),
+# OMEMO's out of ::D when it is there. $extra rows are appended.
+proc ::ceb::rows {{omemo 1} {extra {}}} {
+    variable NULL; variable ME; variable ROMEO; variable CAROL; variable ROOM
+    variable PASSWORD; variable DEVICE; variable RDEV
+    set acc acc-1
+    set keys [expr {$omemo ? "{\"axolotl_cur_prekey_id\":101,\"axolotl_reg_id\":$DEVICE}" : "{}"}]
+    set rows [list accounts [list uuid $acc username alice server example.com password $PASSWORD \
+        rosterversion $NULL options 2 avatar $NULL keys $keys hostname "" port 5222 \
+        status online status_message $NULL resource Conversations.AbCd]]
+    lappend rows conversations [list uuid c-romeo name Romeo contactUuid $NULL accountUuid $acc \
+        contactJid $ROMEO created 1700000000000 status 0 mode 0 attributes "{}"]
+    lappend rows conversations [list uuid c-room name Room contactUuid $NULL accountUuid $acc \
+        contactJid $ROOM/alice created 1700000000000 status 0 mode 1 attributes "{}"]
+    set m [list apply {{uuid conv counterpart body time status type enc args} {
+        list messages [dict merge [dict create uuid $uuid conversationUuid $conv counterpart $counterpart \
+            trueCounterpart $::ceb::NULL body $body bodyLanguage $::ceb::NULL timeSent $time \
+            encryption $enc status $status type $type carbon 0 oob 0 edited $::ceb::NULL \
+            remoteMsgId $::ceb::NULL serverMsgId $::ceb::NULL relativeFilePath $::ceb::NULL \
+            sharedStorage 0 axolotl_fingerprint $::ceb::NULL read 1 errorMsg $::ceb::NULL \
+            readByMarkers $::ceb::NULL markable 0 deleted 0 occupantId $::ceb::NULL \
+            reactions $::ceb::NULL] $args]
+    }}]
+    set pin [expr {[info exists ::R] && $::R ne "" ? "05[$::R fingerprint]" : ""}]
+    lappend rows {*}[{*}$m m1 c-romeo $ROMEO/garden "first, it's here" 1700000001000 0 0 5 \
+        remoteMsgId rid-1 serverMsgId sid-1 axolotl_fingerprint $pin]
+    lappend rows {*}[{*}$m m2 c-romeo $ROMEO "a reply" 1700000002000 8 0 5 serverMsgId sid-2]
+    lappend rows {*}[{*}$m m3 c-romeo $ROMEO/garden "two\nlines, 'quoted'" 1700000003000 0 0 0 \
+        remoteMsgId rid-3 serverMsgId sid-3 read 0]
+    lappend rows {*}[{*}$m m4 c-romeo $ROMEO/garden "https://up.example.com/x/cat.jpg|12345|800|600" \
+        1700000004000 0 1 0 serverMsgId sid-4 read 0]
+    lappend rows {*}[{*}$m m5 c-romeo $ROMEO/garden "12345|800|600" 1700000005000 0 2 0]
+    lappend rows {*}[{*}$m m6 c-romeo $ROMEO "status line" 1700000006000 0 3 0]
+    lappend rows {*}[{*}$m m7 c-romeo $ROMEO "{\"duration\":3}" 1700000007000 0 6 0]
+    lappend rows {*}[{*}$m m8 c-romeo $ROMEO/garden "gone" 1700000008000 0 0 0 deleted 1]
+    lappend rows {*}[{*}$m m9 c-romeo $ROMEO/garden "" 1700000009000 0 0 6]
+    lappend rows {*}[{*}$m m10 c-room $ROOM/romeo "in the room" 1700000010000 0 0 0 \
+        remoteMsgId rid-10 serverMsgId room-sid-10 occupantId occ-romeo]
+    lappend rows {*}[{*}$m m11 c-room $ROOM/alice "me in the room" 1700000011000 2 0 0 \
+        serverMsgId room-sid-11]
+    lappend rows {*}[{*}$m m12 c-elsewhere $ROMEO "not this account's" 1700000012000 0 0 0]
+    if {$omemo} {
+        set k [deviceKeys $::D]
+        foreach p [dict get $k prekeys] {
+            lassign $p id pub sec
+            lappend rows prekeys [list account $acc id $id \
+                key [b64 [string cat [pbu 1 $id] [pbb 2 $pub] [pbb 3 $sec]]]]
+        }
+        set stamp $::ceb::SpkStamp
+        foreach s [dict get $k signed] {
+            lassign $s id pub sec sig
+            lappend rows signed_prekeys [list account $acc id $id \
+                key [b64 [string cat [pbu 1 $id] [pbb 2 $pub] [pbb 3 $sec] [pbb 4 $sig] [pbf64 5 $stamp]]]]
+            incr stamp -1000
+        }
+        lassign [dict get $k identity] idPub idSec
+        lappend rows sessions [list account $acc name $ROMEO device_id $RDEV \
+            key [b64 [sessionRecord [$::D session_bytes $ROMEO $RDEV] $idPub $DEVICE $RDEV]]]
+        lappend rows identities [list account $acc name $ME ownkey 1 \
+            fingerprint [binary encode hex $idPub] certificate $NULL trust VERIFIED active 1 \
+            last_activation $NULL key [b64 [string cat [pbb 1 $idPub] [pbb 2 $idSec]]] trusted 0]
+        set rk \x05[binary decode hex [$::R fingerprint]]
+        lappend rows identities [list account $acc name $ROMEO ownkey 0 \
+            fingerprint [binary encode hex $rk] certificate $NULL trust VERIFIED active 1 \
+            last_activation 1764000000000 key [b64 $rk] trusted 0]
+        set ck \x05[binary decode hex [$::C fingerprint]]
+        lappend rows identities [list account $acc name $CAROL ownkey 0 \
+            fingerprint [binary encode hex $ck] certificate $NULL trust TRUSTED active 1 \
+            last_activation 1764000000000 key [b64 $ck] trusted 0]
+    }
+    concat $rows $extra
+}
+
+# A tacky_type of its own (the account module's import), stubbing `tacky
+# emit`: events land in ::ceb::events.
+proc ::ceb::install {} {
+    catch {rename ::tacky {}}
+    set ::ceb::events {}
+    proc ::tacky {verb args} {
+        if {$verb eq "emit"} { lappend ::ceb::events $args }
+    }
+    set cfg [file tempdir tacky-ceb-test]
+    file mkdir [file join $cfg data] [file join $cfg cache]
+    tacky_type create ::t -media-backend remote -transient 0 -config-dir $cfg \
+        -data-dir [file join $cfg data] -cache-dir [file join $cfg cache]
+    return $cfg
+}
+proc ::ceb::uninstall {cfg} {
+    catch {t destroy}
+    catch {rename ::tacky {}}
+    file delete -force $cfg
+    foreach v {::D ::R ::C} {
+        if {[info exists $v] && [set $v] ne ""} { catch {[set $v] destroy} }
+        unset -nocomplain $v
+    }
+}
+
+# The rows the account's store holds: {chat from body own server enc} each.
+proc ::ceb::stored {} {
+    set db [[[t client $::ceb::ME] store] db]
+    $db eval {SELECT chat_jid, from_jid, body, own_id != '', server_id, encryption
+        FROM chat_message WHERE kind='message' ORDER BY timestamp}
+}
+
+proc ::ceb::errorcode {script} {
+    if {![catch {uplevel 1 $script} msg opts]} { return "no error: $msg" }
+    lrange [dict get $opts -errorcode] 0 2
+}
+
+# ---- reading the file -----------------------------------------------------------
+
+test cebimport-inspect-reads-the-header-without-the-password \
+    {inspect answers the app, account, stamp and version of a file without its password, and says whether the account is here} \
+    -setup { set cfg [::ceb::install] } -cleanup { ::ceb::uninstall $cfg } -body {
+        set path [::ceb::write [::ceb::seal 2 [::ceb::json [::ceb::rows 0]] "" Monocles Alice@Example.com]]
+        set a [t account inspect_conversations_backup -path $path]
+        t account add -acc alice@example.com
+        set b [t account inspect_conversations_backup -path $path]
+        list [dict get $a app] [dict get $a jid] [dict get $a created] [dict get $a version] \
+            [dict get $a exists] [dict get $b exists]
+    } -result {Monocles alice@example.com 1764000000 2 0 1}
+
+test cebimport-a-version-it-does-not-read-is-refused-by-name \
+    {a file of version 3, or 0, is refused as VERSION naming the app, before any password} \
+    -body {
+        set p3 [::ceb::write [::ceb::seal 3 {[]}]]
+        set p0 [::ceb::write [::ceb::seal 0 {[]}]]
+        list [::ceb::errorcode { ::tacky_ceb inspect $p3 }] \
+            [catch {::tacky_ceb read $p3 x} msg] $msg [::ceb::errorcode { ::tacky_ceb read $p0 x }]
+    } -result {{TACKY CEB VERSION} 1 {a backup of version 3 (Conversations), which this does not read (it reads versions 1 and 2)} {TACKY CEB VERSION}}
+
+test cebimport-a-wrong-password-is-said-not-crashed \
+    {the GCM tag that does not verify under a wrong password is PASSWORD, with words for the user} \
+    -body {
+        set path [::ceb::write [::ceb::seal 2 [::ceb::json [::ceb::rows 0]]]]
+        list [::ceb::errorcode { ::tacky_ceb read $path "wrong" }] \
+            [catch {::tacky_ceb read $path "wrong"} msg] $msg
+    } -result {{TACKY CEB PASSWORD} 1 {the password does not open this backup (or the file is damaged)}}
+
+test cebimport-a-cut-file-is-truncated-or-fails-its-tag \
+    {a file cut inside its header is TRUNCATED; one cut inside its ciphertext fails the GCM tag (PASSWORD, "or the file is damaged"); an empty one is TRUNCATED} \
+    -body {
+        set full [::ceb::seal 2 [::ceb::json [::ceb::rows 0]]]
+        set out {}
+        foreach n {3 10 40 61} {
+            lappend out [::ceb::errorcode { ::tacky_ceb read [::ceb::write [string range $full 0 $n]] x }]
+        }
+        lappend out [::ceb::errorcode {
+            ::tacky_ceb read [::ceb::write [string range $full 0 end-30]] $::ceb::PASSWORD
+        }]
+        lappend out [::ceb::errorcode { ::tacky_ceb read [::ceb::write ""] x }]
+    } -result {{TACKY CEB TRUNCATED} {TACKY CEB TRUNCATED} {TACKY CEB TRUNCATED} {TACKY CEB TRUNCATED} {TACKY CEB PASSWORD} {TACKY CEB TRUNCATED}}
+
+test cebimport-what-is-not-a-header-is-refused \
+    {a first word no version is, a header naming no account, and a header string that is no text are FORMAT} \
+    -body {
+        set iv [string repeat a 12]; set salt [string repeat b 16]
+        list \
+            [::ceb::errorcode { ::tacky_ceb inspect [::ceb::write [string cat PK\x03\x04 [string repeat x 64]]] }] \
+            [::ceb::errorcode { ::tacky_ceb inspect [::ceb::write [::ceb::header 2 C example.com 0 $iv $salt]] }] \
+            [::ceb::errorcode { ::tacky_ceb inspect [::ceb::write [string cat [binary format I 2] \
+                [binary format Su 2] \xc0\x80 [::ceb::utf a@b.c] [binary format W 0] $iv $salt]] }]
+    } -result {{TACKY CEB FORMAT} {TACKY CEB FORMAT} {TACKY CEB FORMAT}}
+
+test cebimport-the-bounds-hold \
+    {a file past MaxFile is refused before it is read, content inflating past MaxPlain is refused as it inflates, a JSON row past MaxRow is refused} \
+    -cleanup {
+        set ::tacky_ceb::MaxFile [expr {256 * 1024 * 1024}]
+        set ::tacky_ceb::MaxPlain [expr {512 * 1024 * 1024}]
+        set ::tacky_ceb::MaxRow [expr {16 * 1024 * 1024}]
+    } -body {
+        set path [::ceb::write [::ceb::seal 2 [::ceb::json [::ceb::rows 0]]]]
+        set ::tacky_ceb::MaxFile 100
+        set a [::ceb::errorcode { ::tacky_ceb read $path $::ceb::PASSWORD }]
+        set ::tacky_ceb::MaxFile [expr {256 * 1024 * 1024}]
+        set bomb [::ceb::write [::ceb::seal 2 "\[[string repeat { } 3000000]\]"]]
+        set ::tacky_ceb::MaxPlain 1000000
+        set b [::ceb::errorcode { ::tacky_ceb read $bomb $::ceb::PASSWORD }]
+        set ::tacky_ceb::MaxPlain [expr {512 * 1024 * 1024}]
+        set ::tacky_ceb::MaxRow 200
+        set c [::ceb::errorcode { ::tacky_ceb read $path $::ceb::PASSWORD }]
+        list $a $b $c
+    } -result {{TACKY CEB TOO_LARGE} {TACKY CEB TOO_LARGE} {TACKY CEB TOO_LARGE}}
+
+test cebimport-json-that-is-not-rows-is-refused \
+    {version 2: a table Conversations does not export, a column that is no identifier, a value that is an object, rows cut short, something after the array, and a row without its table are each refused} \
+    -body {
+        set acc [::ceb::json [::ceb::rows 0]]
+        set out {}
+        foreach content [list \
+                {[{"table":"sqlite_master","values":{"a":"b"}}]} \
+                {[{"table":"messages","values":{"a b":"c"}}]} \
+                {[{"table":"messages","values":{"body":{"x":"y"}}}]} \
+                {[{"table":"messages","values":{"body":["x"]}}]} \
+                [string range $acc 0 end-20] \
+                "$acc \[\]" \
+                {[{"values":{"a":"b"}}]} \
+                {{"table":"accounts"}}] {
+            lappend out [lindex [::ceb::errorcode {
+                ::tacky_ceb read [::ceb::write [::ceb::seal 2 $content]] $::ceb::PASSWORD
+            }] 2]
+        }
+        set out
+    } -result {FORMAT FORMAT FORMAT FORMAT TRUNCATED FORMAT FORMAT FORMAT}
+
+test cebimport-sql-is-read-as-data-never-run \
+    {version 1: a statement that is not an INSERT, an INSERT into a table not exported, a value that is an expression or a subquery, a row whose values do not match its columns, a Tcl substitution in a string -- each refused or kept as text, nothing evaluated} \
+    -body {
+        set acc [::ceb::sql [::ceb::rows 0]]
+        set out {}
+        foreach content [list \
+                "${acc}DROP TABLE messages;\n" \
+                "${acc}INSERT INTO sqlite_master(a) VALUES('x');\n" \
+                "${acc}INSERT INTO messages(body) VALUES(1+1);\n" \
+                "${acc}INSERT INTO messages(body) VALUES((SELECT 1));\n" \
+                "${acc}INSERT INTO messages(body,uuid) VALUES('x');\n" \
+                "${acc}INSERT INTO messages(body) VALUES('x'); DELETE FROM accounts;\n" \
+                "${acc}INSERT INTO messages(body) VALUES('it''s" ] {
+            lappend out [lindex [::ceb::errorcode {
+                ::tacky_ceb read [::ceb::write [::ceb::seal 1 $content]] $::ceb::PASSWORD
+            }] 2]
+        }
+        # A string with a Tcl substitution in it is text, and so is a
+        # number Conversations wrote bare.
+        set ::ceb::ran 0
+        set content "${acc}INSERT INTO conversations(uuid,accountUuid,contactJid,mode) VALUES('c','acc-1','x@y.z',0);\n"
+        append content "INSERT INTO messages(uuid,conversationUuid,counterpart,body,timeSent,encryption,status,type,read,deleted)\
+            VALUES('m','c','x@y.z/r','\[set ::ceb::ran 1\] \$::ceb::ran',1700000000000,0,0,0,1,0),\
+            ('n','c','x@y.z/r',0123,1700000001000,0,0,0,1,0);\n"
+        set plan [::tacky_ceb read [::ceb::write [::ceb::seal 1 $content]] $::ceb::PASSWORD]
+        lappend out $::ceb::ran [lmap r [dict get $plan chats x@y.z] { dict get $r body }]
+    } -result {FORMAT FORMAT FORMAT FORMAT FORMAT FORMAT TRUNCATED 0 {{[set ::ceb::ran 1] $::ceb::ran} 0123}}
+
+test cebimport-the-account-row-must-be-the-header-s \
+    {an account row of another JID than the header's, one whose password is not the one that opened the file, and a file with no account row are ACCOUNT} \
+    -body {
+        set rows [::ceb::rows 0]
+        set other [lreplace $rows 1 1 [dict replace [lindex $rows 1] username mallory]]
+        set pw [lreplace $rows 1 1 [dict replace [lindex $rows 1] password other]]
+        set none [lrange $rows 2 end]
+        lmap r [list $other $pw $none] {
+            ::ceb::errorcode { ::tacky_ceb read [::ceb::write [::ceb::seal 2 [::ceb::json $r]]] $::ceb::PASSWORD }
+        }
+    } -result {{TACKY CEB ACCOUNT} {TACKY CEB ACCOUNT} {TACKY CEB ACCOUNT}}
+
+# ---- importing -----------------------------------------------------------------
+
+foreach version {2 1} {
+    test cebimport-v$version-makes-the-account-with-its-history \
+        "version $version: a new account is made with the backup's password, its 1:1 and room messages stored as the client stores them (ours and theirs, ids, a file by its url, OMEMO marked), the rest counted as skipped, the read point set, <ConversationsImported> emitted" \
+        -setup { set cfg [::ceb::install] } -cleanup { ::ceb::uninstall $cfg } -body {
+            set ::R ""
+            set rows [::ceb::rows 0]
+            set content [expr {$version == 2 ? [::ceb::json $rows] : [::ceb::sql $rows]}]
+            set path [::ceb::write [::ceb::seal $version $content]]
+            set r [t account import_conversations_backup -path $path -password $::ceb::PASSWORD -enable 0]
+            set acc [t account get -acc alice@example.com]
+            set ms [list [t client alice@example.com] message messagestore]
+            list [dict get $r created] [dict get $r messages] [dict get $r chats] [dict get $r skipped] \
+                [dict get $r omemo] [dict get $acc password] [dict get $acc enabled] \
+                [::ceb::stored] \
+                [dict get [{*}$ms ownRead romeo@montague.lit] read_ts] \
+                [lsearch -inline -index 1 $::ceb::events <ConversationsImported>]
+        } -result [list 1 6 2 6 none $::ceb::PASSWORD 0 \
+            [list romeo@montague.lit romeo@montague.lit "first, it's here" 0 sid-1 omemo \
+                  romeo@montague.lit alice@example.com "a reply" 1 sid-2 omemo \
+                  romeo@montague.lit romeo@montague.lit "two\nlines, 'quoted'" 0 sid-3 {} \
+                  romeo@montague.lit romeo@montague.lit https://up.example.com/x/cat.jpg 0 sid-4 {} \
+                  room@conference.example.com?join room@conference.example.com/romeo "in the room" 0 room-sid-10 {} \
+                  room@conference.example.com?join room@conference.example.com/alice "me in the room" 1 room-sid-11 {}] \
+            1700000001000999 \
+            {account <ConversationsImported> -acc alice@example.com -messages 6 -chats 2 -omemo none -device 0}]
+}
+
+test cebimport-a-file-is-its-url-and-its-size \
+    {a file message keeps its url as an attachment the client can fetch, with the size and dimensions Conversations had, and no file} \
+    -setup { set cfg [::ceb::install] } -cleanup { ::ceb::uninstall $cfg } -body {
+        set ::R ""
+        set path [::ceb::write [::ceb::seal 2 [::ceb::json [::ceb::rows 0]]]]
+        t account import_conversations_backup -path $path -password $::ceb::PASSWORD -enable 0
+        set db [[[t client alice@example.com] store] db]
+        set atts [$db onecolumn {SELECT attachments FROM chat_message WHERE server_id='sid-4'}]
+        set a [lindex $atts 0]
+        list [llength $atts] [dict get $a url] [dict get $a size] [dict get $a width] [dict get $a height] \
+            [dict get $a path] [$db onecolumn {SELECT media FROM chat_message WHERE server_id='sid-4'}]
+    } -result {1 https://up.example.com/x/cat.jpg 12345 800 600 {} image}
+
+test cebimport-a-second-import-adds-nothing-twice \
+    {importing the same backup again into the account adds no message twice (each found by its ids) and keeps the OMEMO identity the account has from the first} \
+    -setup { set cfg [::ceb::install]; ::ceb::devices } -cleanup { ::ceb::uninstall $cfg } -body {
+        set path [::ceb::write [::ceb::seal 2 [::ceb::json [::ceb::rows]]]]
+        set a [t account import_conversations_backup -path $path -password $::ceb::PASSWORD -enable 0]
+        set b [t account import_conversations_backup -path $path -password $::ceb::PASSWORD -enable 0]
+        list [dict get $a messages] [dict get $a omemo] [dict get $b messages] [dict get $b duplicates] \
+            [dict get $b omemo] [dict get $b created] [llength [::ceb::stored]]
+    } -result {6 imported 0 6 kept 0 36}
+
+test cebimport-an-other-identity-here-is-not-replaced-unasked \
+    {an account here with an OMEMO identity of another device: the import is refused OMEMO_CONFLICT and changes nothing; with -replace_omemo 1 the backup's device replaces it} \
+    -setup { set cfg [::ceb::install]; ::ceb::devices } -cleanup { ::ceb::uninstall $cfg } -body {
+        t account add -acc alice@example.com -password other
+        set cl [t client alice@example.com]
+        set keys [tacky::omemo::ratchet store new]
+        [$cl store] commit [list \
+            [::tacky::core::storage::op_module_put [$cl account_id] omemo ratchet \
+                [tacky::omemo::ratchet store to_bytes $keys]] \
+            [::tacky::core::storage::op_module_put_text [$cl account_id] omemo own {device 77 rotated 0}]]
+        tacky::omemo::ratchet store free $keys
+        $cl omemo reloadIdentity
+        set path [::ceb::write [::ceb::seal 2 [::ceb::json [::ceb::rows]]]]
+        set refused [::ceb::errorcode {
+            t account import_conversations_backup -path $path -password $::ceb::PASSWORD -enable 0
+        }]
+        set before [list [llength [::ceb::stored]] [$cl omemo device_id]]
+        set r [t account import_conversations_backup -path $path -password $::ceb::PASSWORD \
+            -enable 0 -replace_omemo 1]
+        list $refused $before [dict get $r omemo] [dict get $r device] [$cl omemo device_id] \
+            [expr {[$cl omemo own_fingerprint] eq [$::D fingerprint]}] \
+            [dict get [t account get -acc alice@example.com] password]
+    } -result {{TACKY CEB OMEMO_CONFLICT} {0 77} imported 1111 1111 1 other}
+
+test cebimport-omemo-rows-are-the-device-s \
+    {the import writes the device's identity and pre-keys as one ratchet record (a pre-key whose id a signed pre-key has left out), our device id and the signed pre-key's age, romeo's session, and his device row with its key and the trust the user gave it; carol's identity, with no session to bind it to a device, is counted} \
+    -setup { set cfg [::ceb::install]; ::ceb::devices } -cleanup { ::ceb::uninstall $cfg } -body {
+        # A one-time pre-key numbered as the signed one: tacky-omemo counts
+        # both with one counter, so it cannot come.
+        set sec [tacky::crypto::random 32]
+        set extra [list prekeys [list account acc-1 id 1 \
+            key [::ceb::b64 [string cat [::ceb::pbu 1 1] [::ceb::pbb 2 [::ceb::pub $sec]] [::ceb::pbb 3 $sec]]]]]
+        set plan [::tacky_ceb read [::ceb::write [::ceb::seal 2 [::ceb::json [::ceb::rows 1 $extra]]]] $::ceb::PASSWORD]
+        set o [dict get $plan omemo]
+        set r [t account import_conversations_backup -path [::ceb::write [::ceb::seal 2 [::ceb::json [::ceb::rows]]]] \
+            -password $::ceb::PASSWORD -enable 0]
+        set cl [t client alice@example.com]
+        set st [$cl store]
+        set acc [$cl account_id]
+        set row [encoding convertfrom utf-8 [$st module_get $acc omemo device/romeo@montague.lit/4242]]
+        list [dict get $o dropped_prekeys] [dict get $o unbound] [dict get $o rotated] \
+            [dict get $r sessions] [dict get $r devices] \
+            [dict get [$st module_get_text $acc omemo own] device] \
+            [expr {[$st module_get $acc omemo session/legacy/romeo@montague.lit/4242] ne ""}] \
+            [dict get $row trust] [expr {[dict get $row key] eq [$::R fingerprint]}] [dict get $row proven] \
+            [$cl omemo trustOf romeo@montague.lit 4242]
+    } -result {1 1 1764000000 1 1 1111 1 trusted 1 legacy trusted}
+
+test cebimport-omemo-key-material-that-does-not-hold-is-refused \
+    {an identity whose private key is not its public key's, a signed pre-key whose signature is not the identity's, and an identity that is no base64 refuse the import as OMEMO, before anything is written} \
+    -setup { set cfg [::ceb::install]; ::ceb::devices } -cleanup { ::ceb::uninstall $cfg } -body {
+        set rows [::ceb::rows]
+        set out {}
+        set i [lsearch -exact $rows identities]
+        set own [lindex $rows $i+1]
+        set f [::ceb::fields [::tacky_ceb::UnB64 [dict get $own key] x]]
+        set bad [string cat [::ceb::pbb 1 [::ceb::pub [tacky::crypto::random 32]]] [::ceb::pbb 2 [::ceb::f1 $f 2]]]
+        lappend out [::ceb::errorcode {
+            ::tacky_ceb read [::ceb::write [::ceb::seal 2 [::ceb::json \
+                [lreplace $rows $i+1 $i+1 [dict replace $own key [::ceb::b64 $bad]]]]]] $::ceb::PASSWORD
+        }]
+        set j [lsearch -exact $rows signed_prekeys]
+        set spk [lindex $rows $j+1]
+        set g [::ceb::fields [::tacky_ceb::UnB64 [dict get $spk key] x]]
+        set forged [string cat [::ceb::pbu 1 [::ceb::f1 $g 1]] [::ceb::pbb 2 [::ceb::f1 $g 2]] \
+            [::ceb::pbb 3 [::ceb::f1 $g 3]] [::ceb::pbb 4 [tacky::crypto::random 64]]]
+        lappend out [::ceb::errorcode {
+            ::tacky_ceb read [::ceb::write [::ceb::seal 2 [::ceb::json \
+                [lreplace $rows $j+1 $j+1 [dict replace $spk key [::ceb::b64 $forged]]]]]] $::ceb::PASSWORD
+        }]
+        lappend out [::ceb::errorcode {
+            ::tacky_ceb read [::ceb::write [::ceb::seal 2 [::ceb::json \
+                [lreplace $rows $i+1 $i+1 [dict replace $own key "not*base64"]]]]] $::ceb::PASSWORD
+        }]
+        lappend out [t account exists -acc alice@example.com]
+    } -result {{TACKY CEB OMEMO} {TACKY CEB OMEMO} {TACKY CEB OMEMO} 0}
+
+# ---- the device goes on: OMEMO end to end -------------------------------------------
+
+# The account's OMEMO module over the harness (omemo_harness.tcl), the
+# backup's device written into its store as the import writes it.
+proc ::ceb::importedClient {} {
+    variable ME
+    omemo_fake_server create ::srv
+    omemo_test_client create ::c -jid $ME/tacky
+    set plan [::tacky_ceb read [::ceb::write [::ceb::seal 2 [::ceb::json [::ceb::rows]]]] $::ceb::PASSWORD]
+    ::tacky_ceb::WriteOmemo ::c [dict get $plan omemo]
+}
+proc ::ceb::settle {} {
+    for {set i 0} {$i < 12} {incr i} {
+        update
+        if {[srv answer c $::ceb::ME] == 0} {
+            update
+            if {[srv answer c $::ceb::ME] == 0} return
+        }
+    }
+}
+proc ::ceb::offers {peer} {
+    srv put [$peer account_jid] [::xmpp::client::omemo::devicesNode legacy] current \
+        [::xmpp::client::omemo::deviceListToNode legacy [list [$peer device_id]]]
+    srv put [$peer account_jid] [::xmpp::client::omemo::bundlesNode legacy [$peer device_id]] current \
+        [::xmpp::client::omemo::bundleToNode [$peer bundle legacy]]
+}
+proc ::ceb::sends {peer text} {
+    set r [$peer encrypt legacy [list $::ceb::ME] [encoding convertto utf-8 $text]]
+    j message -from [$peer account_jid]/res -to $::ceb::ME/tacky -type chat -id m[incr ::ceb::seq] {
+        j #as-is [::xmpp::client::omemo::encToNode [dict get $r enc]]
+        j body -body "I sent you an OMEMO encrypted message but your client doesn't support OMEMO."
+    }
+}
+proc ::ceb::bodies {} { lmap s [c delivered] { xsearch $s body -get body } }
+proc ::ceb::cleanupOmemo {} {
+    catch {c destroy}
+    catch {srv destroy}
+    foreach v {::D ::R ::C} {
+        if {[info exists $v] && [set $v] ne ""} { catch {[set $v] destroy} }
+        unset -nocomplain $v
+    }
+}
+
+test cebimport-omemo-a-session-under-way-goes-on-both-ways \
+    {romeo, whose session with the Conversations device was acknowledged both ways, writes after the move and the device here reads it on that session (no key exchange); the device here writes to romeo and he reads it on the same session} \
+    -setup { ::ceb::devices; ::ceb::importedClient } -cleanup { ::ceb::cleanupOmemo } -body {
+        c ready
+        ::ceb::settle
+        c feed [::ceb::sends $::R "after the move"]
+        set read [::ceb::bodies]
+        ::ceb::offers $::R
+        set node ""
+        for {set i 0} {$i < 4} {incr i} {
+            if {![catch {c omemo encrypt $::ceb::ROMEO "from the new home"} node]} break
+            ::ceb::settle
+        }
+        set enc [::xmpp::client::omemo::encFromNode $node]
+        set kex [lmap k [dict get $enc keys] { dict get $k kex }]
+        set d [$::R decrypt $::ceb::ME $enc]
+        list $read $kex [dict get $d status] [encoding convertfrom utf-8 [dict get $d plaintext]]
+    } -result {{{after the move}} 0 ok {from the new home}}
+
+test cebimport-omemo-a-bundle-fetched-before-the-move-opens-here \
+    {carol, who fetched the Conversations device's bundle before the move, starts a session from it after: the device here opens her key exchange with the identity, signed pre-key and one-time pre-key the backup brought, though the first connect rotated that signed pre-key (it was a year old) and kept it as the previous one} \
+    -setup { ::ceb::devices; ::ceb::importedClient } -cleanup { ::ceb::cleanupOmemo } -body {
+        c ready
+        ::ceb::settle
+        c feed [::ceb::sends $::C "hello from before"]
+        ::ceb::bodies
+    } -result {{hello from before}}
+
+test cebimport-omemo-the-device-is-published-under-its-id \
+    {at the first connect the device here publishes itself under the backup's device id: its 0.3 bundle with the backup's identity key and signed pre-key (one made recently, not rotated yet), and the id on its device list} \
+    -setup {
+        set ::ceb::SpkStamp [tacky::clock milliseconds]
+        ::ceb::devices; ::ceb::importedClient
+    } -cleanup { ::ceb::cleanupOmemo; set ::ceb::SpkStamp 1764000000000 } -body {
+        c ready
+        ::ceb::settle
+        set b [::xmpp::client::omemo::bundleFromNode \
+            [srv item $::ceb::ME [::xmpp::client::omemo::bundlesNode legacy 1111] current] legacy]
+        set list [srv item $::ceb::ME [::xmpp::client::omemo::devicesNode legacy] current]
+        list [c omemo device_id] \
+            [expr {[::xmpp::client::omemo::raw [dict get $b identity_key]] eq [binary decode hex [$::D fingerprint]]}] \
+            [dict get $b signed_pre_key_id] \
+            [expr {1111 in [::xmpp::client::omemo::deviceListFromNode $list]}]
+    } -result {1111 1 1 1}
+
+test cebimport-nothing-secret-is-logged \
+    {an import logs what it did in counts: never the password, a body, or a key of the device (its identity, as hex or base64), at any level, a wrong password's attempt included} \
+    -setup { set cfg [::ceb::install]; ::ceb::devices } -cleanup { ::ceb::uninstall $cfg } -body {
+        set path [::ceb::write [::ceb::seal 2 [::ceb::json [::ceb::rows]]]]
+        set lines {}
+        set old [list [jlog cget -logproc] [jlog cget -defaultlevel]]
+        jlog configure -defaultlevel debug -logproc [list apply {{r} {
+            lappend ::ceb::lines [dict get $r -text]
+        }}]
+        set ::ceb::lines {}
+        try {
+            catch {t account import_conversations_backup -path $path -password wrong -enable 0}
+            t account import_conversations_backup -path $path -password $::ceb::PASSWORD -enable 0
+        } finally {
+            jlog configure -logproc [lindex $old 0] -defaultlevel [lindex $old 1]
+        }
+        set k [::ceb::deviceKeys $::D]
+        lassign [dict get $k identity] idPub idSec
+        set secrets [list $::ceb::PASSWORD "first, it's here" "a reply" "in the room" \
+            [binary encode hex $idSec] [binary encode base64 $idSec] [string range [binary encode base64 $idSec] 0 20]]
+        list [expr {[llength $::ceb::lines] > 0}] \
+            [lmap s $secrets { expr {[string first $s [join $::ceb::lines \n]] >= 0} }]
+    } -result {1 {0 0 0 0 0 0 0}}

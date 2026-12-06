@@ -1761,6 +1761,18 @@ tacky::type tacky_omemo {
         return 1
     }
 
+    # The identity read from the store again, after a Conversations backup's
+    # import (cebimport.tcl) wrote the module's rows with the account
+    # offline: the ratchet and the sessions cached go, and LoadAccount reads
+    # the ratchet, our device id and the device rows the import wrote, so
+    # the next connect publishes that device as an identity of ours.
+    method reloadIdentity {} {
+        $self CloseKeys
+        if {[$self LoadAccount]} {
+            $client emit omemo <IdentityReady> -device $Device -fingerprint [$self own_fingerprint]
+        }
+    }
+
     # A burst's commit failed and rolled back what it wrote (client.tcl
     # RolledBack): the sessions in memory are past the rows the store
     # holds, and a message the server delivers again would meet a chain

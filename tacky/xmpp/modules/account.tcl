@@ -77,6 +77,16 @@
 #   enabled account reconnects for it. Answers 0 when there is no token.
 # tacky::backend account remove -acc $jid
 #   error: account doesn't exist
+# tacky::backend account inspect_conversations_backup -path $file
+#   what a Conversations backup (.ceb) says before its password:
+#   {version app jid created exists} (cebimport.tcl)
+# tacky::backend account import_conversations_backup -path $file -password $pw
+#                            ?-replace_omemo 0|1? ?-enable 0|1?
+#   the account, its history and its OMEMO device out of a Conversations
+#   backup (cebimport.tcl); an OMEMO identity of another device here is
+#   kept and the import refused ({TACKY CEB OMEMO_CONFLICT}) unless
+#   -replace_omemo 1. Answers {acc created app messages duplicates chats
+#   skipped omemo device sessions devices}; <ConversationsImported>.
 # tacky::backend account get -acc $jid ?-field $name? ?-command $cmd?
 #   error: account doesn't exist, invalid field
 # tacky::backend account set -acc $jid ?-password ...? ?-domain ...? ?-username ...?
@@ -404,6 +414,86 @@ tacky::type tacky_account {
     tackymethod exists {args} {
         set jid [dict get $args -acc]
         expr {[$self Id $jid] ne "" || [$self IsAnonymous $jid]}
+    }
+
+    # ---- a Conversations backup (cebimport.tcl) ----------------------------
+
+    # What a Conversations backup (.ceb) says of itself before its password:
+    # {version app jid created exists}, `exists` whether the account is
+    # here already.
+    tackymethod inspect_conversations_backup {args} {
+        set info [::tacky_ceb inspect [dict get $args -path]]
+        dict set info exists [$self exists -acc [dict get $info jid]]
+        return $info
+    }
+
+    # A Conversations backup read into an account: the account made when it
+    # is not here (with the backup's password, which is the account's), its
+    # chats' messages added to whatever the account holds (a row here
+    # already, by its ids, is not added twice), and the backup's OMEMO
+    # device -- the same device id and identity, its pre-keys, sessions and
+    # the trust of the peers' keys -- made this account's. An account here
+    # that has an OMEMO identity of its own keeps it, and the import is
+    # refused ({TACKY CEB OMEMO_CONFLICT}), unless -replace_omemo 1 says to
+    # replace it; one that has the backup's identity already keeps its own
+    # state of it. The account is taken off the network while its store is
+    # written (disable) and, with -enable 1 (the default), enabled after:
+    # the first connect publishes the device's bundle and list. The backup
+    # is read and checked whole before anything here changes.
+    tackymethod import_conversations_backup {args} {
+        set path [dict get $args -path]
+        set password [dict get $args -password]
+        set replace [string is true -strict [dict getdef $args -replace_omemo 0]]
+        set enable [string is true -strict [dict getdef $args -enable 1]]
+        if {[$options(-owner) storage state] ni {plaintext unlocked}} {
+            error "storage is locked"
+        }
+        set plan [::tacky_ceb read $path $password]
+        set jid [dict get $plan jid]
+        set exists [$self exists -acc $jid]
+        if {$exists && [$self IsAnonymous $jid]} {
+            error "$jid is a guest account here"
+        }
+        set omemo [dict get $plan omemo]
+        set mode [expr {$omemo eq "" ? "skip" : "replace"}]
+        set wasEnabled 0
+        if {$exists} {
+            set client [$options(-owner) client $jid]
+            set here [::tacky_ceb omemo_here $client]
+            if {$here ne "" && $mode eq "replace"} {
+                if {[dict get $here device] == [dict get $omemo device]
+                        && [dict get $here public] eq [dict get $omemo public]} {
+                    set mode keep
+                } elseif {!$replace} {
+                    return -code error -errorcode {TACKY CEB OMEMO_CONFLICT} \
+                        "$jid has an OMEMO identity here (device [dict get $here device]) that is not\
+                        the backup's (device [dict get $omemo device]); importing would replace it"
+                }
+            }
+            set wasEnabled [dict get [$self Row $jid] enabled]
+            if {$wasEnabled} { $self disable -acc $jid }
+        } else {
+            set fields [list -password $password]
+            if {[dict get $plan host] ne ""} {
+                lappend fields -host [dict get $plan host]
+                if {[dict get $plan port] ne ""} { lappend fields -port [dict get $plan port] }
+            }
+            $self add -acc $jid {*}$fields
+        }
+        set client [$options(-owner) client $jid]
+        set summary [::tacky_ceb apply $client $plan -omemo $mode]
+        dict set summary acc $jid
+        dict set summary created [expr {!$exists}]
+        dict set summary app [dict get $plan app]
+        if {$enable} {
+            $self enable -acc $jid
+        } elseif {!$exists} {
+            $self disable -acc $jid
+        }
+        $options(-owner) emit account <ConversationsImported> -acc $jid \
+            -messages [dict get $summary messages] -chats [dict get $summary chats] \
+            -omemo [dict get $summary omemo] -device [dict get $summary device]
+        return $summary
     }
 
     # The key an anonymous account is kept under: the domain as `jid norm`

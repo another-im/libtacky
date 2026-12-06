@@ -1188,6 +1188,26 @@ before any slot (OnServiceForUpload, SlotAt). `-personal` is taken and
 ignored with a log line (DropPersonal) for one release; drop it after
 1.3.
 
+**A Conversations backup is imported whole (2026-12-06, since 1.4.0).**
+`account import_conversations_backup` (cebimport.tcl) reads the .ceb that
+Conversations and its forks write per account -- the format read from
+Conversations' own source, not guessed: PBKDF2-HMAC-SHA1 of the account's
+password at 1024 iterations into a 128-bit key (not 256), AES-GCM, gzip,
+and inside JSON rows (version 2) or INSERT statements (version 1, which
+Conversations itself no longer reads; tokenised as data, never run). The
+OMEMO device moves too, against the XEP-0227 backup's rule that a restored
+install is a new device: a user leaving Conversations keeps the device its
+peers have sessions with. libsignal's records become tacky-omemo's here, in
+Tcl, and go through `store from_bytes` / `session from_bytes` before
+anything is written, so the ratchet vouches for every record; skipped
+message keys and older receiving chains do not convert (libsignal keeps
+derived keys, tacky-omemo seeds) and are lost. A different identity on the
+account is replaced only on `replace_omemo` (the user's word); the same one
+is kept as it is here. The account is disabled while its store is written
+(omemo reloadIdentity reads the rows again) and enabled after. Tested
+against fixtures written as Conversations writes them and a stand-in
+device whose sessions go on after the move, not a real Conversations file.
+
 **Social feeds (2026-11-17, since 1.3.0).** Round r13's lane SOC. The
 posts of the feeds the account reads as its own (its microblog, a
 contact's, one followed) are kept in the existing pep_items table (the
