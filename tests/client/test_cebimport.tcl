@@ -734,3 +734,121 @@ test cebimport-nothing-secret-is-logged \
         list [expr {[llength $::ceb::lines] > 0}] \
             [lmap s $secrets { expr {[string first $s [join $::ceb::lines \n]] >= 0} }]
     } -result {1 {0 0 0 0 0 0 0}}
+
+# ---- progress, and the event loop kept turning ----------------------------------
+
+# The progress events emitted: {phase done total} each.
+proc ::ceb::progress {} {
+    lmap e $::ceb::events {
+        if {[lindex $e 1] ne "<ConversationsImportProgress>"} continue
+        set a [lrange $e 2 end]
+        list [dict get $a -phase] [dict get $a -done] [dict get $a -total]
+    }
+}
+
+# Whether $events go through the phases in order, each's done never down
+# nor past its total.
+proc ::ceb::sane {events} {
+    set order {decrypt read omemo accounts messages finishing}
+    set at -1
+    set last ""
+    foreach e $events {
+        lassign $e phase done total
+        set i [lsearch -exact $order $phase]
+        if {$i < $at} { return "phase $phase after [lindex $order $at]" }
+        if {$i > $at} { set at $i; set last -1 }
+        if {$done < $last} { return "$phase went back from $last to $done" }
+        if {$total > 0 && $done > $total} { return "$phase: $done past $total" }
+        set last $done
+    }
+    return ok
+}
+
+test cebimport-progress-goes-through-the-phases-in-order \
+    {an import tells <ConversationsImportProgress> for each phase in order (decrypt, read, omemo, accounts, messages, finishing), naming the account and the file, done never going back or past total, the messages ending at all the backup had to store} \
+    -setup {
+        set cfg [::ceb::install]; ::ceb::devices
+        set ::tacky_ceb::ProgressMs 0
+    } -cleanup {
+        set ::tacky_ceb::ProgressMs 250
+        ::ceb::uninstall $cfg
+    } -body {
+        set path [::ceb::write [::ceb::seal 2 [::ceb::json [::ceb::rows]]]]
+        t account import_conversations_backup -path $path -password $::ceb::PASSWORD -enable 0
+        set p [::ceb::progress]
+        set first [lsearch -inline -index 1 $::ceb::events <ConversationsImportProgress>]
+        set phases [lsort -unique -command {apply {{a b} {
+            expr {[lsearch {decrypt read omemo accounts messages finishing} $a] -
+                  [lsearch {decrypt read omemo accounts messages finishing} $b]}}}} [lmap e $p { lindex $e 0 }]]
+        set msgs [lmap e $p { if {[lindex $e 0] ne "messages"} continue; set e }]
+        set reads [lmap e $p { if {[lindex $e 0] ne "read"} continue; set e }]
+        list $phases [::ceb::sane $p] [dict get [lrange $first 2 end] -acc] \
+            [expr {[dict get [lrange $first 2 end] -path] eq $path}] \
+            [lindex $msgs end] [expr {[llength $reads] > 2}] \
+            [expr {[lindex $reads end 1] == [lindex $reads end 2]}]
+    } -result {{decrypt read omemo accounts messages finishing} ok alice@example.com 1 {messages 6 6} 1 1}
+
+test cebimport-progress-is-throttled \
+    {within a phase progress is told at most every ProgressMs: at its default a small backup tells little more than each phase once} \
+    -setup { set cfg [::ceb::install]; ::ceb::devices } -cleanup { ::ceb::uninstall $cfg } -body {
+        set path [::ceb::write [::ceb::seal 2 [::ceb::json [::ceb::rows]]]]
+        t account import_conversations_backup -path $path -password $::ceb::PASSWORD -enable 0
+        expr {[llength [::ceb::progress]] <= 12}
+    } -result 1
+
+test cebimport-the-loop-turns-while-an-import-runs \
+    {with -command the import is a job: the call returns at once, a timer set after it fires before the import answers, a second import meanwhile is refused BUSY, and -command gets the summary at the end with <ConversationsImported>} \
+    -setup {
+        set cfg [::ceb::install]; ::ceb::devices
+        set ::tacky_ceb::SliceMs 0
+        set ::ceb::order {}
+    } -cleanup {
+        set ::tacky_ceb::SliceMs 15
+        ::ceb::uninstall $cfg
+    } -body {
+        set path [::ceb::write [::ceb::seal 2 [::ceb::json [::ceb::rows]]]]
+        t account import_conversations_backup -path $path -password $::ceb::PASSWORD -enable 0 \
+            -command {apply {{r} { lappend ::ceb::order [list done [dict get $r messages]]; set ::ceb::over 1 }}} \
+            -onerror {apply {{e} { lappend ::ceb::order [list failed $e]; set ::ceb::over 1 }}}
+        lappend ::ceb::order returned
+        set busy [::ceb::errorcode {
+            t account import_conversations_backup -path $path -password $::ceb::PASSWORD -enable 0 \
+                -command {apply {{r} { lappend ::ceb::order second }}}
+        }]
+        tacky::clock after 0 { lappend ::ceb::order [list other [t account exists -acc nobody@example.com]] }
+        vwait ::ceb::over
+        list $::ceb::order $busy \
+            [llength [lsearch -all -index 1 $::ceb::events <ConversationsImported>]] \
+            [::ceb::sane [::ceb::progress]]
+    } -result {{returned {other 0} {done 6}} {TACKY CEB BUSY} 1 ok}
+
+test cebimport-a-failure-mid-way-leaves-the-store-whole \
+    {an import that fails among its messages answers the error, leaves the OMEMO rows whole and the messages stored so far, takes the busy flag down, and the same file imported again adds the rest and nothing twice} \
+    -setup {
+        set cfg [::ceb::install]; ::ceb::devices
+        set ::tacky_ceb::Batch 2
+        rename ::tacky_ceb::Tick ::tacky_ceb::Tick.real
+        set ::ceb::broke 0
+        proc ::tacky_ceb::Tick {done {total ""}} {
+            if {!$::ceb::broke && [dict get $::tacky_ceb::Job phase] eq "messages" && $done ne "" && $done >= 2} {
+                set ::ceb::broke 1
+                error "the disk is full"
+            }
+            ::tacky_ceb::Tick.real $done $total
+        }
+    } -cleanup {
+        rename ::tacky_ceb::Tick {}
+        rename ::tacky_ceb::Tick.real ::tacky_ceb::Tick
+        set ::tacky_ceb::Batch 200
+        ::ceb::uninstall $cfg
+    } -body {
+        set path [::ceb::write [::ceb::seal 2 [::ceb::json [::ceb::rows]]]]
+        set first [catch {t account import_conversations_backup -path $path -password $::ceb::PASSWORD -enable 0} msg]
+        set cl [t client alice@example.com]
+        set partial [llength [::ceb::stored]]
+        set omemo [list [$cl omemo device_id] \
+            [expr {[[$cl store] module_get [$cl account_id] omemo session/legacy/romeo@montague.lit/4242] ne ""}]]
+        set r [t account import_conversations_backup -path $path -password $::ceb::PASSWORD -enable 0]
+        list $first $msg $partial $omemo [dict get $r messages] [dict get $r duplicates] \
+            [expr {[llength [::ceb::stored]] / 6}]
+    } -result {1 {the disk is full} 12 {1111 1} 4 2 6}

@@ -575,7 +575,7 @@ tacky::type ::tacky::core::wire::jsonify_type {
         geoloc/allowed          list
         color/of                {dict {angle double rgb {list int}}}
         color/batch             {map string}
-        library/version         {dict {known list protocols list}}
+        library/version         {dict {known list protocols list features list}}
         setting/get_many        {map string}
         vcard/nick              string
         vcard/get               {dict {fetched bool updated int email list tel list urls list impp list}}
@@ -666,6 +666,7 @@ tacky::type ::tacky::core::wire::jsonify_type {
         account/<CertificateUntrusted> {dict {not_before int not_after int changed bool exception_ended bool registration bool}}
         account/<XmlConsole>    {dict {bytes int ts int}}
         account/<ConversationsImported> {dict {messages int chats int device int}}
+        account/<ConversationsImportProgress> {dict {done int total int}}
         account/<ServiceOutage> {dict {active bool planned bool beginning int expected_end int}}
         account/<Ready>         {dict {guest bool}}
         setting/<CertificateUntrusted> {dict {not_before int not_after int changed bool exception_ended bool}}

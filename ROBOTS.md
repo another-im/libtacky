@@ -1204,7 +1204,11 @@ message keys and older receiving chains do not convert (libsignal keeps
 derived keys, tacky-omemo seeds) and are lost. A different identity on the
 account is replaced only on `replace_omemo` (the user's word); the same one
 is kept as it is here. The account is disabled while its store is written
-(omemo reloadIdentity reads the rows again) and enabled after. Tested
+(omemo reloadIdentity reads the rows again) and enabled after. It runs
+as a job (account.tcl CebJob, a coroutine, the request answered at the
+end like link_device's): cebimport.tcl's loops call Tick, which yields
+every SliceMs and tells <ConversationsImportProgress> at most every
+ProgressMs; a host waits for the reply untimed. Tested
 against fixtures written as Conversations writes them and a stand-in
 device whose sessions go on after the move, not a real Conversations file.
 

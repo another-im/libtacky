@@ -86,7 +86,11 @@
 #   backup (cebimport.tcl); an OMEMO identity of another device here is
 #   kept and the import refused ({TACKY CEB OMEMO_CONFLICT}) unless
 #   -replace_omemo 1. Answers {acc created app messages duplicates chats
-#   skipped omemo device sessions devices}; <ConversationsImported>.
+#   skipped omemo device sessions devices}; <ConversationsImported>. With
+#   -command (the wire's) it runs as a job that yields to the event loop
+#   between slices of rows and answers -command when it is over,
+#   <ConversationsImportProgress> {acc path phase done total} meanwhile;
+#   one at a time ({TACKY CEB BUSY})
 # tacky::backend account get -acc $jid ?-field $name? ?-command $cmd?
 #   error: account doesn't exist, invalid field
 # tacky::backend account set -acc $jid ?-password ...? ?-domain ...? ?-username ...?
@@ -370,6 +374,10 @@ tacky::type tacky_account {
     # (1.3.0-rc1): enabled in the row, held off here until `connect`,
     # `enable` or the next start.
     variable Disconnected -array {}
+    # A Conversations import is running (import_conversations_backup), and
+    # the count its jobs' coroutines are named by.
+    variable CebBusy 0
+    variable CebSeq 0
 
     constructor args {
         $self configurelist $args
@@ -440,16 +448,75 @@ tacky::type tacky_account {
     # written (disable) and, with -enable 1 (the default), enabled after:
     # the first connect publishes the device's bundle and list. The backup
     # is read and checked whole before anything here changes.
-    tackymethod import_conversations_backup {args} {
-        set path [dict get $args -path]
-        set password [dict get $args -password]
-        set replace [string is true -strict [dict getdef $args -replace_omemo 0]]
-        set enable [string is true -strict [dict getdef $args -enable 1]]
+    #
+    # A plain method with its own delivery, as link_device: with -command
+    # (the wire always gives one) the import runs as a job in a coroutine
+    # (CebJob), yielding to the event loop between slices of rows
+    # (cebimport.tcl Tick), so the connections and the host's other
+    # requests go on; <ConversationsImportProgress> tells where it is and
+    # -command gets the summary when it is over. One at a time: a second
+    # is refused while one runs. Without -command or -onerror (a caller in
+    # Tcl) it runs in one call and answers the summary, the progress told
+    # all the same.
+    method import_conversations_backup {args} {
+        array set o {-command "" -onerror "" -replace_omemo 0 -enable 1}
+        array set o $args
+        foreach k {-path -password} {
+            if {![info exists o($k)]} { error "$k is required" }
+        }
+        if {$CebBusy} {
+            return -code error -errorcode {TACKY CEB BUSY} "a Conversations import is already running"
+        }
         if {[$options(-owner) storage state] ni {plaintext unlocked}} {
             error "storage is locked"
         }
+        set CebBusy 1
+        if {$o(-command) eq "" && $o(-onerror) eq ""} {
+            ::tacky_ceb::Begin [list $self CebProgress $o(-path)]
+            try {
+                return [$self CebImport [array get o]]
+            } finally {
+                ::tacky_ceb::End
+                set CebBusy 0
+            }
+        }
+        coroutine ${selfns}::ceb[incr CebSeq] $self CebJob [array get o]
+        return
+    }
+
+    # The import as a job: its answer to -command, or its refusal to
+    # -onerror (else as error <MethodError>, as tacky_call would).
+    method CebJob {o} {
+        ::tacky_ceb::Begin [list $self CebProgress [dict get $o -path]]
+        set failed [catch {$self CebImport $o} r opts]
+        ::tacky_ceb::End
+        set CebBusy 0
+        if {!$failed} {
+            if {[dict get $o -command] ne ""} { {*}[dict get $o -command] $r }
+            return
+        }
+        jlog warn "the Conversations import failed: $r"
+        if {[dict get $o -onerror] ne ""} {
+            {*}[dict get $o -onerror] $r
+        } else {
+            $options(-owner) emit error <MethodError> -module account \
+                -method import_conversations_backup -message $r -errorinfo $r
+        }
+    }
+
+    method CebProgress {path acc phase done total} {
+        $options(-owner) emit account <ConversationsImportProgress> -acc $acc -path $path \
+            -phase $phase -done $done -total $total
+    }
+
+    method CebImport {o} {
+        set path [dict get $o -path]
+        set password [dict get $o -password]
+        set replace [string is true -strict [dict get $o -replace_omemo]]
+        set enable [string is true -strict [dict get $o -enable]]
         set plan [::tacky_ceb read $path $password]
         set jid [dict get $plan jid]
+        ::tacky_ceb::Phase accounts 1
         set exists [$self exists -acc $jid]
         if {$exists && [$self IsAnonymous $jid]} {
             error "$jid is a guest account here"
@@ -480,8 +547,18 @@ tacky::type tacky_account {
             }
             $self add -acc $jid {*}$fields
         }
-        set client [$options(-owner) client $jid]
-        set summary [::tacky_ceb apply $client $plan -omemo $mode]
+        ::tacky_ceb::Tick 1
+        try {
+            set client [$options(-owner) client $jid]
+            set summary [::tacky_ceb apply $client $plan -omemo $mode]
+        } on error {msg eo} {
+            # What was written stays (the OMEMO rows whole or not at all,
+            # the messages so far: a second import adds the rest); the
+            # account goes back on the network as it was.
+            if {$wasEnabled && [$self exists -acc $jid]} { catch {$self enable -acc $jid} }
+            return -options $eo $msg
+        }
+        ::tacky_ceb::Phase finishing 1
         dict set summary acc $jid
         dict set summary created [expr {!$exists}]
         dict set summary app [dict get $plan app]
@@ -490,6 +567,7 @@ tacky::type tacky_account {
         } elseif {!$exists} {
             $self disable -acc $jid
         }
+        ::tacky_ceb::Tick 1
         $options(-owner) emit account <ConversationsImported> -acc $jid \
             -messages [dict get $summary messages] -chats [dict get $summary chats] \
             -omemo [dict get $summary omemo] -device [dict get $summary device]

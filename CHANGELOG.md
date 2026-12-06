@@ -17,6 +17,17 @@ Added
   on the account is replaced only with `replace_omemo`. Tested against
   files written as Conversations writes them, not yet one a real
   Conversations wrote (tacky/xmpp/modules/cebimport.tcl).
+- The Conversations import runs as a job: the request is answered when
+  it is over, the event loop turning between slices of rows meanwhile
+  (connections, timers and other requests go on), and `account
+  <ConversationsImportProgress>` tells the phase (decrypt, read, omemo,
+  accounts, messages, finishing) with `done` of `total`, at most every
+  250 ms within a phase. A second import while one runs is refused
+  (BUSY); one that fails part of the way keeps the OMEMO rows whole and
+  the messages stored so far, and importing again adds the rest.
+- `library version` answers `features`, the optional APIs this library
+  has (`conversations_backup` now), so a host built against several
+  releases offers only what is there.
 
 Fixed
 - OMEMO 0.3: a reaction, and a retraction with its `<fallback/>`, in

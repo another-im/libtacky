@@ -78,6 +78,23 @@
 #   tacky_ceb omemo_here CLIENT       {device D public P} of the identity
 #                                     the account has here, "" for none
 #
+# Progress. Inside a job (Begin .. End: account.tcl runs one at a time, in
+# a coroutine, and answers its request when it is over) every loop here
+# calls Tick, which gives the event loop a turn every SliceMs (the
+# connection, the timers and the host's other requests go on meanwhile)
+# and reports where it is: the job's -emit prefix gets {phase done total}
+# at each new phase and at most every ProgressMs within one. The phases,
+# in order: decrypt (the compressed bytes inflated of all of them; the
+# AES-GCM open before it is one call), read (the characters of the rows
+# parsed of all of them), omemo (the sessions checked of all of them),
+# accounts (the account made or taken off the network, the OMEMO rows
+# written: 0 of 1, then 1 of 1), messages (the messages stored of all
+# the backup has to store) and finishing. Outside a job (the suites, a
+# caller in Tcl) nothing yields and nothing is told. An error mid-way
+# leaves the OMEMO rows as they were (one commit, the last thing before
+# the messages) and the messages stored so far in place: a second import
+# adds the rest and nothing twice.
+#
 # Errors: -errorcode {TACKY CEB <NAME>}, NAME one of IO, FORMAT, TRUNCATED,
 # VERSION (a version this does not read), PASSWORD (the GCM tag does not
 # verify: the password is wrong, or the file was altered), TOO_LARGE,
@@ -117,7 +134,7 @@ namespace eval ::tacky_ceb {
     # is 20).
     variable MaxTuples 1000
     # Message rows stored per messagestore call.
-    variable Batch 500
+    variable Batch 200
     # Conversations' FingerprintStatus.Trust to a device row's trust, and
     # whether that trust is blind (TRUSTED: set by hand or by Conversations'
     # blind trust before verification; VERIFIED: a scanned fingerprint).
@@ -130,6 +147,72 @@ namespace eval ::tacky_ceb {
         UNDECIDED     {undecided 0}
     }
     variable Basepoint [binary format c1x31 9]
+    # A job's yield and report pacing (ms); variables so a suite can make
+    # every Tick yield and report.
+    variable SliceMs 15
+    variable ProgressMs 250
+    # The job running: {emit PREFIX phase P done D total T told MS slice MS},
+    # "" outside one.
+    variable Job ""
+}
+
+# A job begins: Tick and Phase report through $emit ({*}$emit acc phase
+# done total; acc the header's account once read) and yield inside a
+# coroutine.
+proc ::tacky_ceb::Begin {emit} {
+    variable Job
+    set now [tacky::clock milliseconds]
+    set Job [dict create emit $emit phase "" done 0 total 0 told 0 tolddone -1 slice $now]
+}
+proc ::tacky_ceb::End {} {
+    variable Job
+    set Job ""
+}
+proc ::tacky_ceb::Running {} {
+    variable Job
+    expr {$Job ne ""}
+}
+
+# A new phase, told at once.
+proc ::tacky_ceb::Phase {phase {total 0}} {
+    variable Job
+    if {$Job eq ""} return
+    dict set Job phase $phase
+    dict set Job done 0
+    dict set Job total $total
+    Tell
+}
+
+# Progress within the phase: told at most every ProgressMs (and when the
+# phase's total is reached), and a turn of the event loop every SliceMs.
+proc ::tacky_ceb::Tick {done {total ""}} {
+    variable Job
+    variable SliceMs
+    variable ProgressMs
+    if {$Job eq ""} return
+    if {$done ne ""} { dict set Job done $done }
+    if {$total ne ""} { dict set Job total $total }
+    set now [tacky::clock milliseconds]
+    set done [dict get $Job done]
+    if {$done != [dict get $Job tolddone]
+            && ($now - [dict get $Job told] >= $ProgressMs || ($done == [dict get $Job total] && $done > 0))} {
+        Tell
+    }
+    if {[info coroutine] ne "" && $now - [dict get $Job slice] >= $SliceMs} {
+        tacky::clock after 0 [list [info coroutine]]
+        yield
+        if {$Job ne ""} { dict set Job slice [tacky::clock milliseconds] }
+    }
+}
+
+proc ::tacky_ceb::Tell {} {
+    variable Job
+    dict set Job told [tacky::clock milliseconds]
+    set done [dict get $Job done]
+    dict set Job tolddone $done
+    set total [dict get $Job total]
+    if {$total > 0 && $done > $total} { set done $total }
+    {*}[dict get $Job emit] [dict getdef $Job acc ""] [dict get $Job phase] $done $total
 }
 
 proc ::tacky_ceb::Fail {name msg} {
@@ -256,6 +339,7 @@ proc ::tacky_ceb::Gunzip {bytes} {
             while {[set piece [$s get]] ne "" && [string length $out] <= $MaxPlain} {
                 append out $piece
             }
+            Tick [expr {min($pos + 65536, $n)}] $n
         }
         if {![$s eof] && [string length $out] <= $MaxPlain} {
             $s finalize
@@ -352,6 +436,7 @@ proc ::tacky_ceb::ParseJson {text varName} {
             }
             Row doc [dict get $obj table] [dict get $obj values]
             set pos [SkipWs $text [expr {$end + 1}]]
+            Tick $pos $n
             set c [string index $text $pos]
             if {$c eq ","} {
                 set pos [SkipWs $text [expr {$pos + 1}]]
@@ -363,6 +448,7 @@ proc ::tacky_ceb::ParseJson {text varName} {
         }
     }
     if {[SkipWs $text $pos] != $n} { Format "something after the rows" }
+    Tick $n $n
 }
 
 # Version 1: INSERT statements read as data. The grammar, case-insensitive
@@ -438,6 +524,7 @@ proc ::tacky_ceb::ParseSql {text varName} {
             set values {}
             foreach c $cols v $vals { dict set values $c $v }
             Row doc $table $values
+            Tick $pos $n
             if {![regexp -start $pos -indices {\A\s*([,;])} $text m sep]} {
                 if {[SkipWs $text $pos] >= $n} { Fail TRUNCATED "the statements end inside a statement" }
                 Format "a statement that does not end"
@@ -446,6 +533,7 @@ proc ::tacky_ceb::ParseSql {text varName} {
             if {[string range $text {*}$sep] eq ";"} break
         }
     }
+    Tick $n $n
 }
 
 # One row, kept by its table. A table Conversations does not export, or a
@@ -598,13 +686,17 @@ proc ::tacky_ceb::Uint32 {v what} {
 #   skipped   rows not imported (calls, status lines, private messages,
 #             unreadable or deleted messages, files never uploaded)
 proc ::tacky_ceb::Read {path password} {
+    variable Job
     if {$password eq ""} { Fail PASSWORD "the backup's password must not be empty" }
     set bytes [ReadFile $path]
     set header [ReadHeader $bytes]
     CheckVersion $header
+    if {[Running] && ![catch {jid norm [dict get $header jid]} n]} { dict set Job acc $n }
+    Phase decrypt [expr {[string length $bytes] - [dict get $header offset]}]
     set text [Open $bytes $header $password]
     unset bytes
     set doc [dict create]
+    Phase read [string length $text]
     if {[dict get $header version] == 2} {
         ParseJson $text doc
     } else {
@@ -683,7 +775,9 @@ proc ::tacky_ceb::Messages {planVar convs rows me} {
     set unreadFrom [dict create]
     set seen [dict create]
     set skipped 0
+    set i 0
     foreach m $rows {
+        if {[incr i] % 200 == 0} { Tick "" }
         set row [MessageRow $m $convs $me]
         if {$row eq ""} { incr skipped; continue }
         lassign $row chat r isRead displayed
@@ -933,7 +1027,10 @@ proc ::tacky_ceb::Omemo {acc me prekeys signed sessions identities} {
     set devs {}
     set bound [dict create]
     set skippedSessions 0
+    Phase omemo [llength $sessions]
+    set checked 0
     foreach r $sessions {
+        Tick [incr checked]
         set dev [dict getdef $r device_id ""]
         if {[catch {jid norm [dict getdef $r name ""]} jid] || [jid resource $jid] ne ""
                 || ![regexp {^[0-9]{1,10}$} $dev] || $dev < 1 || $dev > 0x7fffffff} {
@@ -1096,6 +1193,9 @@ proc ::tacky_ceb::Apply {client plan args} {
         dict set summary omemo kept
     }
     set ms [list $client message messagestore]
+    set total [MessageCount $plan]
+    set done 0
+    Phase messages $total
     dict for {chat rows} [dict get $plan chats] {
         set stored 0
         for {set i 0} {$i < [llength $rows]} {incr i $Batch} {
@@ -1103,6 +1203,7 @@ proc ::tacky_ceb::Apply {client plan args} {
             set r [{*}$ms store $batch]
             incr stored [llength [dict get $r inserted]]
             dict incr summary duplicates [expr {[llength $batch] - [llength [dict get $r inserted]]}]
+            Tick [incr done [llength $batch]]
         }
         dict incr summary messages $stored
         if {$stored} { dict incr summary chats }
