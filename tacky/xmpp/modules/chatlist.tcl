@@ -249,6 +249,17 @@ tacky::type tacky_chatlist {
         tacky_setting_memo { $self List }
     }
 
+    # The row's `notify` word for a policy (notify get): `all` unmuted,
+    # `mentions` a room muted with mentions through, `none` muted outright.
+    # A 1:1 chat has no mention to let through (notify ownLevel), so its
+    # mute is `none` whatever its kept mentions flag says: a host reading
+    # `mentions` there would let its pushes through as a room's.
+    proc NotifyWord {chatJid policy} {
+        if {![dict get $policy muted]} { return all }
+        if {[string match {*\?join} $chatJid] && [dict get $policy mentions]} { return mentions }
+        return none
+    }
+
     method List {} {
         set tails [$client message messagestore lastMessages]
         set darks [$client message messagestore lastUnreadables]
@@ -997,8 +1008,7 @@ tacky::type tacky_chatlist {
         set policy [$client notify get -chat $chatJid]
         dict set entry muted [dict get $policy muted]
         dict set entry muted_until [dict get $policy until]
-        dict set entry notify [expr {![dict get $policy muted] ? "all"
-            : [dict get $policy mentions] ? "mentions" : "none"}]
+        dict set entry notify [NotifyWord $chatJid $policy]
         dict set entry quiet [dict getdef $policy quiet 0]
         if {![dict exists $entry name]} { dict set entry name "" }
         # A room whose bookmark names none (one accept_invite or a host's
@@ -1135,8 +1145,7 @@ tacky::type tacky_chatlist {
         set policy [$client notify get -chat $chatJid]
         dict set entry muted [dict get $policy muted]
         dict set entry muted_until [dict get $policy until]
-        dict set entry notify [expr {![dict get $policy muted] ? "all"
-            : [dict get $policy mentions] ? "mentions" : "none"}]
+        dict set entry notify [NotifyWord $chatJid $policy]
         dict set entry quiet [dict getdef $policy quiet 0]
         if {![dict exists $entry name]} { dict set entry name "" }
         if {[dict get $entry name] eq ""

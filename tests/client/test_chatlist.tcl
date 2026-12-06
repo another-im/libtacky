@@ -1574,6 +1574,15 @@ test chatlist-notify-words {notify is all for an unmuted chat, mentions for a ro
         list $defaults [by_jid [c chatlist get] notify]
     } -result {{alice@example.com all room@muc.example.com?join mentions} {alice@example.com none room@muc.example.com?join all}}
 
+test chatlist-notify-muted-one-to-one-is-none {a 1:1 chat muted with its mentions flag kept (chats mute keeps it, the default has it on) reads none, never mentions: it has no mention to let through, and a host reading mentions let its pushes through} \
+    {*}$chatlist_common \
+    -body {
+        roster_insert alice@example.com name Alice
+        c notify set -chat alice@example.com -muted 1 -mentions 1
+        list [by_jid [c chatlist get] notify] \
+            [dict get [c notify ownLevel alice@example.com] level]
+    } -result {{alice@example.com none} none}
+
 test chatlist-notify-follows-the-mute {a mute change re-emits the row with notify moved} \
     {*}$chatlist_common \
     -body {
