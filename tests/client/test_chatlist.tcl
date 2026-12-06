@@ -1637,3 +1637,145 @@ test chatlist-mucsub-subscription-change-emits-the-row \
         c bus publish mucsub:<Changed> -jid room@muc.example.com
         set ::got
     } -result {item room@muc.example.com?join remove room@muc.example.com?join}
+
+# --- A room we are in, with nothing else to list it (anotherim-js#202) -------
+#
+# A guest of a MUX room keeps no bookmark, and the room refuses it the
+# archive and a subscription: the room is a row for our being in it, from
+# our self-presence until we leave.
+
+# Joined to ROOM as NICK (our self-presence, 110).
+proc chatlist_join {room {nick me}} {
+    c muc join -jid $room -nick $nick
+    set from $room/$nick
+    c.conn feed [j presence -from $from {
+        j x -ns http://jabber.org/protocol/muc#user {
+            j item -affiliation none -role participant
+            j status -code 110
+        }
+    }]
+}
+
+# The room's unavailable presence for us, with status CODES beside 110.
+proc chatlist_out {room {nick me} {codes {}}} {
+    set from $room/$nick
+    c.conn feed [j presence -from $from -type unavailable {
+        j x -ns http://jabber.org/protocol/muc#user {
+            j item -affiliation none -role none
+            foreach code $codes { j status -code $code }
+            j status -code 110
+        }
+    }]
+}
+
+# Every chatlist <Item> and <Remove> from now on, in ::rowlog as {item JID}
+# and {remove JID}.
+proc chatlist_watch_rows {} {
+    set ::rowlog {}
+    tacky listen chatlist <Item> {apply {{ev} { lappend ::rowlog [list item [dict get $ev -jid]] }}}
+    tacky listen chatlist <Remove> {apply {{ev} { lappend ::rowlog [list remove [dict get $ev -jid]] }}}
+}
+
+test chatlist-a-joined-room-is-a-row \
+    {a room we are in with no bookmark, no message and no subscription is listed by get, as a free group chat, and its join is told as its <Item>, the last word on it} \
+    {*}$chatlist_common \
+    -body {
+        chatlist_watch_rows
+        chatlist_join lobby@mux.example.com
+        set e [dict get [by_jid [c chatlist get]] lobby@mux.example.com?join]
+        list [dict get $e source] [dict get $e groupchat] [dict get $e kind] \
+            [lindex $::rowlog end] [c chatlist pin -jid lobby@mux.example.com?join]
+    } -result {free 1 muc {item lobby@mux.example.com?join} lobby@mux.example.com?join}
+
+test chatlist-a-joined-room-goes-when-we-leave \
+    {our leave of a room listed only for our being in it removes its row: one <Remove>, no <Item> for the leave, and get lists it no more} \
+    {*}$chatlist_common \
+    -body {
+        chatlist_join lobby@mux.example.com
+        chatlist_watch_rows
+        c muc leave -jid lobby@mux.example.com
+        chatlist_out lobby@mux.example.com
+        list $::rowlog [dict exists [by_jid [c chatlist get]] lobby@mux.example.com?join]
+    } -result {{{remove lobby@mux.example.com?join}} 0}
+
+test chatlist-a-joined-room-goes-when-the-room-puts-us-out \
+    {a kick from a room listed only for our being in it removes its row; get lists it no more} \
+    {*}$chatlist_common \
+    -body {
+        chatlist_join lobby@mux.example.com
+        chatlist_watch_rows
+        chatlist_out lobby@mux.example.com me 307
+        list [lindex $::rowlog end] [dict exists [by_jid [c chatlist get]] lobby@mux.example.com?join]
+    } -result {{remove lobby@mux.example.com?join} 0}
+
+test chatlist-a-joined-room-with-a-bookmark-or-history-stays-when-we-leave \
+    {leaving a room that is bookmarked, or that has a message, keeps its row as it was: its <Item>s alone, no <Remove>, the same source} \
+    {*}$chatlist_common \
+    -body {
+        bookmark_insert book@muc.example.com name Book
+        chatlist_chat_insert said@muc.example.com?join
+        chatlist_join book@muc.example.com
+        chatlist_join said@muc.example.com
+        chatlist_watch_rows
+        foreach room {book@muc.example.com said@muc.example.com} {
+            c muc leave -jid $room
+            chatlist_out $room
+        }
+        set rows [by_jid [c chatlist get] source]
+        list [lsort -unique [lmap r $::rowlog { lindex $r 0 }]] \
+            [dict get $rows book@muc.example.com?join] [dict get $rows said@muc.example.com?join]
+    } -result {item bookmarks free}
+
+test chatlist-a-guests-room-stays-through-a-fresh-stream-and-its-rejoin \
+    {an anonymous account's room keeps its row when the stream comes back fresh (the stale stay ended, muc joining it again) and when the stream went with a <Disconnect>: no <Remove>, listed by get all along, and the rejoin told as its <Item>} \
+    {*}$chatlist_common \
+    -body {
+        c.conn configure -anonymous 1 -bound-jid 4f2a9c@test.example.com/r1
+        chatlist_join lobby@mux.example.com Guest
+        chatlist_watch_rows
+        # A fresh stream: the old stay is left (LeaveStale) and joined again.
+        c.conn fire_ready 0
+        for {set i 0} {$i < 5} {incr i} { update }
+        set mid [dict exists [by_jid [c chatlist get]] lobby@mux.example.com?join]
+        chatlist_join lobby@mux.example.com Guest
+        # The link gone with a <Disconnect>, then a fresh stream.
+        c.conn fire_disconnect "link lost"
+        set gone [dict exists [by_jid [c chatlist get]] lobby@mux.example.com?join]
+        c.conn fire_ready 0
+        for {set i 0} {$i < 5} {incr i} { update }
+        chatlist_join lobby@mux.example.com Guest
+        list $mid $gone [lsearch -all -inline -index 0 $::rowlog remove] [lindex $::rowlog end] \
+            [c muc is_joined -jid lobby@mux.example.com] \
+            [dict exists [by_jid [c chatlist get]] lobby@mux.example.com?join]
+    } -result {1 1 {} {item lobby@mux.example.com?join} 1 1}
+
+test chatlist-a-registered-accounts-joined-room-goes-with-the-stream \
+    {a registered account's room with no bookmark is joined again by nothing: a <Disconnect> ends the stay and removes its row, a bookmarked room's row stays} \
+    {*}$chatlist_common \
+    -body {
+        bookmark_insert book@muc.example.com name Book
+        chatlist_join lobby@muc.example.com
+        chatlist_join book@muc.example.com
+        chatlist_watch_rows
+        c.conn fire_disconnect "link lost"
+        set rows [by_jid [c chatlist get]]
+        list $::rowlog [dict exists $rows lobby@muc.example.com?join] \
+            [dict exists $rows book@muc.example.com?join]
+    } -result {{{remove lobby@muc.example.com?join}} 0 1}
+
+test chatlist-a-hidden-room-is-no-row \
+    {a room tacky joins for itself (a group call's, muc JoinHidden) is no row: get leaves it out and its join tells the list nothing} \
+    {*}$chatlist_common \
+    -body {
+        chatlist_watch_rows
+        c muc JoinHidden -jid call@muc.example.com -nick h1 -history {maxstanzas 0}
+        set from call@muc.example.com/h1
+        c.conn feed [j presence -from $from {
+            j x -ns http://jabber.org/protocol/muc#user {
+                j item -affiliation none -role participant
+                j status -code 110
+            }
+        }]
+        list [c muc is_joined -jid call@muc.example.com] \
+            [dict exists [by_jid [c chatlist get]] call@muc.example.com?join] $::rowlog
+    } -result {1 0 {}}

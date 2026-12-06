@@ -2,6 +2,20 @@
 
 ## Unreleased
 
+Host-visible
+- A room we are in is a chat-list row though no bookmark, message or
+  MUC/Sub subscription names it (source `free`): from our self-presence
+  (bookmarks <RoomState> `joined` tells it as chatlist <Item>, and `get`
+  lists it) until a leave of ours, a removal that was the room's
+  decision (kick, ban, members-only), a destroy or a failed rejoin, when
+  it goes as <Remove> unless something else lists it. An anonymous
+  account's rooms keep their rows through a stream that came back fresh
+  (muc joins them again); a registered account's unbookmarked room,
+  which nothing joins again, goes with the stream. A group call's hidden
+  room is never a row. A MUX guest's lobby had no row until its first
+  message, and a host waiting for it showed "Loading..." for good
+  (anotherim-js#202).
+
 ## 1.3.3 — 2026-12-06
 
 A patch of the 1.3 line: a correction in a room's private chat patches

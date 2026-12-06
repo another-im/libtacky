@@ -2,12 +2,27 @@
 #
 # The list is the union of roster contacts, bookmarked rooms, rooms we are
 # subscribed to (ejabberd's MUC/Sub: their messages come without a join),
-# and any chat with message history. Each entry is keyed by its chat JID
-# and carries a `source`:
+# rooms we are in, and any chat with message history. Each entry is keyed
+# by its chat JID and carries a `source`:
 #   roster     - a roster contact (bare JID)
 #   bookmarks  - a bookmarked room (room@muc?join)
-#   free       - has chat history, or is a subscribed room, but is in
-#                neither roster nor bookmarks
+#   free       - has chat history, or is a subscribed room or one we are
+#                in, but is in neither roster nor bookmarks
+#
+# A room we are in (our self-presence came, muc <Joined>; never a hidden
+# one, a group call's) is a row though nothing else names it, since 1.3.4:
+# an anonymous account keeps no bookmarks, and a MUX room refuses a guest
+# its archive and a subscription, so a guest's lobby had no row until its
+# first message (anotherim-js#202). The stay is the row's for as long as
+# it lasts (`Present`): a leave of ours (muc `leave`, or a <Left> not
+# involuntary), a removal the room gave a status code for (a kick, a ban,
+# members-only, a shutdown), a destroy or a join that failed ends it, and
+# the row goes (<Remove>) unless something else lists the room. A stream
+# that went is no leave when the room is joined again by itself: an
+# anonymous account's rooms are (muc LeaveStale and GuestRooms, then
+# GuestRejoin), so they keep their rows through it; a registered
+# account's room with no bookmark is not, and its row goes with the
+# stream.
 #
 # Every jid is a chat JID, opened verbatim: bare = 1:1, room@muc?join = group
 # chat, room@muc/nick = MUC PM. The ?join suffix is the tell for group vs 1:1.
@@ -203,6 +218,13 @@ tacky::type tacky_chatlist {
         # bookmark names none (muc NameOf).
         $client bus subscribe $self muc:<Name> [mymethod OnRoomState]
         $client bus subscribe $self caps:<Bot> [mymethod OnBot]
+        # A room we are in is a row while we are (the header).
+        $client bus subscribe $self muc:<Joined> [mymethod OnMucJoined]
+        $client bus subscribe $self muc:<Leaving> [mymethod OnMucLeaving]
+        $client bus subscribe $self muc:<Left> [mymethod OnMucLeft]
+        $client bus subscribe $self muc:<Error> [mymethod OnMucError]
+        $client bus subscribe $self muc:<Destroyed> [mymethod OnMucDestroyed]
+        $client bus subscribe $self <Disconnect> [mymethod OnDisconnect]
         $client pte_seal sync chatpins -node $NS_PINS -what "pinned chats" \
             -list "a pinned chats list" -signer verified -stamp [mymethod pinsTs] \
             -snapshot [mymethod PinsItem] -apply [mymethod ApplyPinsItem] \
@@ -233,6 +255,10 @@ tacky::type tacky_chatlist {
     # be said, and the host's row stay offline while `presence get` said
     # online.
     variable Told -array {}
+    # Normalised room bare JID -> 1: the rooms we were taken into (muc
+    # <Joined>) and are still in, or are to be joined again by themselves
+    # after the stream that went (the header). Memory only.
+    variable Present {}
     # The state of a row with no presence: not callable, no dot, no offer.
     typevariable NoPresence {0 {{} 0} 0}
 
@@ -304,6 +330,14 @@ tacky::type tacky_chatlist {
             dict set seen $chatJid 1
         }
         foreach room [$client muc SubscribedRooms] {
+            set chatJid $room?join
+            if {[dict exists $seen $chatJid]} continue
+            lappend entries [$self MakeEntry $chatJid free {} "" \
+                [$self Tally $tallies $chatJid] $pins $closed "" $marks]
+            dict set seen $chatJid 1
+        }
+        # A room we are in that nothing above lists (the header).
+        foreach room [$self PresentRooms] {
             set chatJid $room?join
             if {[dict exists $seen $chatJid]} continue
             lappend entries [$self MakeEntry $chatJid free {} "" \
@@ -876,8 +910,9 @@ tacky::type tacky_chatlist {
             # A MUC/Sub room is a row with no bookmark and no history, as
             # `get` (List) lists it: without it here, any event on it (a
             # presence, the bookmarks' sync) would say <Remove> for the row
-            # its maker had just been given.
-            if {$tail eq "" && $dark eq "" && !($isRoom && [$client muc Subscribed $bare])} {
+            # its maker had just been given. So is a room we are in.
+            if {$tail eq "" && $dark eq "" && !($isRoom
+                    && ([$client muc Subscribed $bare] || [$self IsPresent $bare]))} {
                 return ""
             }
             set source free
@@ -1443,6 +1478,88 @@ tacky::type tacky_chatlist {
     method OffersOf {bare} {
         if {[string first @ $bare] < 0} { return {0} }
         list [expr {![catch {$client otr capable $bare} c] && $c}]
+    }
+
+    # -- rooms we are in ------------------------------------------------
+
+    # The rooms we are in or are to be in again (Present), with any room
+    # muc counts us in whose <Joined> this module has not heard yet (the
+    # join's answer goes to its caller first): normalised bare JIDs.
+    method PresentRooms {} {
+        set rooms [dict keys $Present]
+        if {![catch {$client muc rooms} joined]} { lappend rooms {*}$joined }
+        lsort -unique $rooms
+    }
+
+    # Whether room $bare is a row for our being in it: in Present, or
+    # joined and not hidden (a group call's room is no chat of the list's).
+    method IsPresent {bare} {
+        if {[catch {jid norm $bare} bare]} { return 0 }
+        if {[dict exists $Present $bare]} { return 1 }
+        expr {![catch {$client muc is_joined -jid $bare} in] && $in
+            && ![catch {$client muc IsHidden $bare} hidden] && !$hidden}
+    }
+
+    # The row was told by bookmarks' <RoomState> for the same join (it
+    # hears muc <Joined> first and IsPresent reads muc's state).
+    method OnMucJoined {args} {
+        set room [dict getdef $args -jid ""]
+        if {$room eq "" || [catch {jid norm $room} room]} return
+        dict set Present $room 1
+    }
+
+    # A leave of ours asked (bus only, ahead of the room's echo): the stay
+    # ends here, so the echo's <RoomState> already finds the row gone.
+    method OnMucLeaving {args} {
+        set room [dict getdef $args -jid ""]
+        if {$room eq "" || [catch {jid norm $room} room]} return
+        dict unset Present $room
+    }
+
+    # Out of the room: the stay ends unless the room is to be joined again
+    # by itself -- an anonymous account's, put out by no decision of the
+    # room's (a stream gone: muc LeaveStale, GuestRejoin).
+    method OnMucLeft {args} {
+        set room [dict getdef $args -jid ""]
+        if {$room eq "" || [catch {jid norm $room} room] || ![dict exists $Present $room]} return
+        set codes [dict getdef $args -codes {}]
+        if {[dict getdef $args -involuntary 0] && ![dict getdef $args -failed 0]
+                && ![llength $codes] && ![catch {$client anonymous} a] && $a} return
+        $self Absent $room
+    }
+
+    # A join that failed (a guest's rejoin refused, the room gone): not in
+    # it. A refusal in a room we are in (a nick change) changes nothing.
+    method OnMucError {args} {
+        set room [dict getdef $args -jid ""]
+        if {$room eq "" || [catch {jid norm $room} room] || ![dict exists $Present $room]} return
+        if {![catch {$client muc is_joined -jid $room} in] && $in} return
+        $self Absent $room
+    }
+
+    method OnMucDestroyed {args} {
+        set room [dict getdef $args -jid ""]
+        if {$room eq "" || [catch {jid norm $room} room] || ![dict exists $Present $room]} return
+        $self Absent $room
+    }
+
+    # The stream went with no resume: an anonymous account's rooms are
+    # joined again at the next stream (muc GuestRooms) and keep their rows;
+    # a registered account's room is joined again only by its bookmark,
+    # which lists it anyway, so every stay ends here.
+    method OnDisconnect {args} {
+        if {![catch {$client anonymous} a] && $a} return
+        foreach room [dict keys $Present] { $self Absent $room }
+    }
+
+    # The stay in $room ended: its row goes, unless the room is listed for
+    # anything else (a bookmark, history, a subscription), whose row the
+    # event that ended the stay has told already (bookmarks <RoomState>).
+    method Absent {room} {
+        dict unset Present $room
+        if {[$self EntryFor $room?join] eq ""} {
+            $client emit chatlist <Remove> -jid $room?join
+        }
     }
 
     method EmitIfChat {chatJid} {
