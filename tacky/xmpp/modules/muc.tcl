@@ -4695,6 +4695,40 @@ tacky::type tacky_muc {
         return 1
     }
 
+    # Our own nick in $roomJid went from $old to $new (303 with 110): a
+    # MUC/Sub subscriber the room names by nick alone under $old is our
+    # subscription (ejabberd lets no one else hold a subscriber's nick),
+    # which mucsub's FollowNick moves to $new. Left under $old, `people`
+    # listed it as someone absent beside us (the own-rename half of issue
+    # 74, interop#88 bug 3): the entry takes $new, which `people` knows
+    # for ours, and the room's next subscriber list finds it by that nick.
+    # In a room that shows us real JIDs the entry has ours and nothing
+    # moves. 1 when the roster changed.
+    method AbsentSelfRenamed {roomJid old new} {
+        if {$old eq "" || $new eq "" || $old eq $new} { return 0 }
+        set roster [$self AbsentOf $roomJid]
+        set ko ""
+        dict for {k e} $roster {
+            if {[dict get $e jid] eq "" && [dict get $e occupant_id] eq ""
+                    && [dict get $e nick] eq $old && [dict get $e subscribed]} {
+                set ko $k
+                break
+            }
+        }
+        if {$ko eq ""} { return 0 }
+        set e [dict get $roster $ko]
+        set Absent($roomJid) {}
+        dict unset roster $ko
+        dict set e nick $new
+        set kn [AbsentEntryKey $e]
+        # An entry under the new nick already (the room told the moved
+        # subscription first) stands; the old one goes.
+        if {![dict exists $roster $kn]} { dict set roster $kn $e }
+        set Absent($roomJid) $roster
+        $self AbsentSave $roomJid
+        return 1
+    }
+
     # AbsentLink for each of $present (`people`'s rows) the room shows by
     # nick and occupant id alone; 1 when the roster changed.
     method AbsentLinkAll {roomJid present} {
@@ -5710,6 +5744,11 @@ tacky::type tacky_muc {
             if {$newNick ne "" && [jid valid $roomJid/$newNick]} {
                 if {$isSelf} {
                     dict set Rooms($roomJid) nick $newNick
+                    # Our subscription under the old nick is us under the
+                    # new one (AbsentSelfRenamed).
+                    if {[$self AbsentSelfRenamed $roomJid $nick $newNick]} {
+                        $self PeopleChanged $roomJid
+                    }
                 }
                 $self emit muc <NickChanged> -jid $roomJid -oldNick $nick -newNick $newNick -self $isSelf
                 return

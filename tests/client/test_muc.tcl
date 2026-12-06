@@ -8643,6 +8643,34 @@ test muc-people-different-people-stay-apart \
         }]
     } -result {{{occ:occ-other Maxx participant 1} {nick:me me participant 1} {nick:Max Max absent 0}} {{Maxx 1} {me 1} {Max 0}}}
 
+# interop#88 bug 3, the own-rename half of issue 74: our subscription, which
+# a room that hides real JIDs lists by nick alone, is us under our new nick
+# after a nick change of ours; it was listed as someone absent under the
+# old one, one person too many.
+test muc-people-our-own-rename-leaves-no-ghost \
+    {interop#88 bug 3: after a nick change of ours in a room that hides real JIDs, our subscription under the old nick is no absent person, nor once the room lists the subscription under the new nick} \
+    {*}$muc_people_sub_env -body {
+        muc_join room@muc.example.com me -features {http://jabber.org/protocol/muc urn:xmpp:mucsub:0}
+        update idletasks
+        mockmucsub::answer_subscribers room@muc.example.com \
+            {{jid "" nick me events {messages}} {jid "" nick Max events {messages}}}
+        update idletasks
+        set before [muc_people_all]
+        c.conn feed [j presence -from room@muc.example.com/me -type unavailable {
+            j x -ns http://jabber.org/protocol/muc#user {
+                j item -role participant -affiliation member -nick me2
+                j status -code 303
+                j status -code 110
+            }
+        }]
+        c.conn feed [muc_presence from room@muc.example.com/me2]
+        update idletasks
+        set after [muc_people_all]
+        # The room names the moved subscription (its subscribers node).
+        c muc OnSubscriberChanged room@muc.example.com "" me2 1
+        list $before $after [muc_people_all] [lsort [dict keys [c muc AbsentOf room@muc.example.com]]]
+    } -result {{{nick:me me participant 1} {nick:Max Max absent 0}} {{nick:me2 me2 participant 1} {nick:Max Max absent 0}} {{nick:me2 me2 participant 1} {nick:Max Max absent 0}} {nick:Max nick:me2}}
+
 # -- The absent's caps and when they left (1.3.0) ----------------------------
 
 # {ban grant_membership revoke_membership make_member make_admin make_owner

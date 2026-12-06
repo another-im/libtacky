@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+Fixed
+- Our own nick change in a room that hides real JIDs leaves no ghost
+  in `muc people` (interop#88 bug 3, the own-rename half of issue 74):
+  the room's MUC/Sub subscriber list names our subscription by nick
+  alone, and after the rename that entry stayed under the old nick and
+  was listed as someone absent, one person too many. It now takes the
+  new nick, which is ours.
+
 ## 1.3.3 — 2026-12-06
 
 A patch of the 1.3 line: a correction in a room's private chat patches
