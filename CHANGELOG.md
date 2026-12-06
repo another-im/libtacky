@@ -57,6 +57,13 @@ Host-visible
   room is never a row. A MUX guest's lobby had no row until its first
   message, and a host waiting for it showed "Loading..." for good
   (anotherim-js#202).
+- An album sent to a chat with an OMEMO 0.3 device (Conversations,
+  Monocles, Dino) is one album row on our side, as in a plain chat:
+  the wire is unchanged (each file a message of its own, then the
+  caption attached to the last), but the sender kept three file rows
+  and drew three pictures (interop#88 bug 9). The archive's copies of
+  those file messages are the album row's, never rows of their own.
+  A room's album sent file by file is still a row per file.
 
 ## 1.3.3 — 2026-12-06
 

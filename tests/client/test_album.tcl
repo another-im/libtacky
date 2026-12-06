@@ -410,7 +410,7 @@ test album-needs-two-files {one file is send_file's} \
     } -result {send_album: an album is two files or more}
 
 test album-into-omemo-goes-file-by-file \
-    {an encrypted chat gets a message per file, the caption attached to the last} -constraints omemoBuilt \
+    {an encrypted chat gets a message per file, the caption attached to the last, and the album is one row here (interop#88 bug 9)} -constraints omemoBuilt \
     {*}$common -body {
         $::_client omemo set_enabled -jid bob@example.com -value 1
         tacky message send_album -acc $acc -chat bob@example.com -files [album_files] -caption hi
@@ -419,7 +419,7 @@ test album-into-omemo-goes-file-by-file \
             list [dict get $r content type] [llength [dict getdef [dict get $r content] attachments {}]] \
                 [dict get $r content caption]
         }
-    } -result {{media 1 {}} {media 1 hi}}
+    } -result {{media 2 hi}}
 
 test album-url-file-without-hash-goes-file-by-file \
     {a url file with no hash cannot be announced (the desktop would show nothing): the files go one by one, the caption attached to the last} \

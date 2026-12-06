@@ -6993,6 +6993,11 @@ tacky::type tacky_message {
                     dict get $target own_id
                 }]
             }
+            # Internal (SendAttachTail, an album sent file by file): the
+            # caption names the last file's message, not the row's own.
+            if {$attachRef ne "" && [info exists opts(-attach_ref)] && $opts(-attach_ref) ne ""} {
+                set attachRef $opts(-attach_ref)
+            }
             if {$attachRef eq ""} { error "send: nothing to attach the caption to" }
             set attachTs [dict get $target timestamp]
             dict set more attach_to $attachRef
@@ -7571,8 +7576,13 @@ tacky::type tacky_message {
     # the sources alone (ResendSources). The row is encrypted `omemo`, and a
     # retry of one not out yet rebuilds and seals the announcement (RowParts). Into any other
     # encrypted chat -- one with a device on OMEMO 0.3, which has no
-    # envelope to carry an announcement -- each file goes as a send_file
-    # of its own, the caption one encrypted message attached to the last.
+    # envelope to carry an announcement -- each file goes as a message of
+    # its own, the caption one encrypted message attached to the last. In
+    # a one-to-one chat that is still one row here (form `files`): its
+    # own message the first file's, the others and the caption following
+    # it as an album's sources do (SendAttachTail, FileSourceStanza), each
+    # an alias of the row. In a room each file is a send_file row of its
+    # own, the caption on the last.
     # Should a device on 0.3 turn up
     # between the send and the last upload, its element of each message
     # seals the body alone: it gets the files' urls and the caption, and
@@ -7581,7 +7591,7 @@ tacky::type tacky_message {
     # one-message form (AlbumWire).
     #
     # Answers the album row's stamp (the last file's when they went one by
-    # one; a scheduled album's key).
+    # one as rows of their own; a scheduled album's key).
     tackymethod send_album {args} {
         set args [$self RowArgs $args 0 -reply_to_id -reply_ts]
         array set opts {-chat "" -files {} -caption "" -thread "" -thread_parent "" \
@@ -7667,7 +7677,17 @@ tacky::type tacky_message {
                 if {($u eq "" && !$atGateway) || [is_media_key_url $u]} { set sealed 1 }
             }
         }
-        if {$at eq "" && ($sealed || $hashless || !$referable
+        # An OMEMO one-to-one chat that has a device on 0.3: the files go
+        # one by one on the wire, each as send_file sends one, the caption
+        # attached to the last; here the album stays one row (form
+        # `files`: AlbumSend, SendAttachTail), as in a plain chat. Kept
+        # as three rows, the sender's own chat showed the album as three
+        # pictures (interop#88 bug 9). A room's go as their own rows
+        # still: the caption there names the last file's stanza-id, which
+        # only its reflection brings.
+        set byFile [expr {$at eq "" && $sealed && $encMode eq "omemo" && !$room
+            && ![$self MatrixRoutes $chatJid]}]
+        if {$at eq "" && !$byFile && ($sealed || $hashless || !$referable
                 || [$self MatrixRoutes $chatJid])} {
             # One by one, the caption attached to the last, a reply on the
             # caption (or the first file when there is no caption).
@@ -7752,14 +7772,14 @@ tacky::type tacky_message {
             lassign [$self BuildReplyTarget $chatJid $replyTs] replyId replyTo
             set replyTs ""
         }
-        set attach [dict create state wait form album caption $caption \
-            reply_ts $replyTs silent $silent mentions $mentions]
+        set attach [dict create state wait form [expr {$byFile ? "files" : "album"}] \
+            caption $caption reply_ts $replyTs silent $silent mentions $mentions]
         set msg [dict create \
             timestamp $sentAt chat_jid $chatJid \
             from_jid $fromJid from_resource $fromRes \
             body "" server_id "" own_id $oid origin_id $oid raw_xml "" \
             reply_id $replyId reply_to $replyTo \
-            encryption [expr {$envelope ? "omemo" : ""}] attachments $atts attach $attach \
+            encryption [expr {$envelope || $byFile ? "omemo" : ""}] attachments $atts attach $attach \
             thread $opts(-thread) thread_parent $opts(-thread_parent) \
             server_status uploading silent $silent]
         set inserted [dict get [$messagestore store [list $msg]] inserted]
@@ -7838,6 +7858,27 @@ tacky::type tacky_message {
         set caption [dict get $row body]
         lassign [$self DeriveAddressing $chatJid] msgType toJid
         lassign [RowThread $row] thread threadParent
+        if {[dict getdef [dict get $row attach] form ""] eq "files"} {
+            # File by file (send_album's `files`): the row's own message is
+            # the first file's, as send_file's in an OMEMO chat (OnUploaded):
+            # its url the body, sealed by RetrySend (RowParts takes the
+            # first attachment as the share of an encrypted row). The other
+            # files and the caption follow it (AfterWrite, SendAttachTail).
+            set first [lindex $atts 0]
+            set url [dict get $first url]
+            $messagestore markUploaded $chatJid $oid $url \
+                [::tacky::core::xml::write [$self BuildMessageStanza readable $chatJid $url $oid \
+                    $msgType $toJid omemo [dict get $row reply_id] [dict get $row reply_to] 0 "" "" \
+                    $first {} $thread $threadParent]] \
+                $atts omemo
+            $self EmitMessagePatch $chatJid $ts
+            $client emit message <Status> -jid $chatJid \
+                -timestamp $ts -server_status pending
+            $self RetrySend [dict create chat_jid $chatJid body $url \
+                own_id $oid encryption omemo reply_id [dict get $row reply_id] \
+                reply_to [dict get $row reply_to]]
+            return
+        }
         if {[dict get $row encryption] eq "omemo"} {
             lassign [$self AlbumAnnouncement $atts omemo] body extra more
             $messagestore markUploaded $chatJid $oid $caption \
@@ -8008,6 +8049,23 @@ tacky::type tacky_message {
             }
             dict set attach src_ids [lmap s $srcs { dict get $s id }]
             dict set attach src_pending $srcs
+        } elseif {[dict getdef $attach form ""] eq "files"} {
+            # File by file: every file after the first is a message of its
+            # own, as send_file sends one (FileSourceStanza), `idx` its
+            # attachment; its id an alias of the row, so a reaction, a
+            # reply or the archive's copy of it is the album's, and
+            # retracting the album retracts it. The caption names the last.
+            set i 0
+            foreach att [dict get $row attachments] {
+                if {[incr i] == 1} continue
+                set url [dict getdef $att url ""]
+                if {$url eq ""} continue
+                set id [new_wire_id]
+                lappend srcs [dict create id $id idx [expr {$i - 1}] url $url ref $ref]
+                $messagestore addAlias $chatJid $id $ref
+            }
+            dict set attach src_ids [lmap s $srcs { dict get $s id }]
+            dict set attach src_pending $srcs
         }
         set caption [dict getdef $attach caption ""]
         set replyTs [dict getdef $attach reply_ts ""]
@@ -8017,7 +8075,10 @@ tacky::type tacky_message {
         $messagestore setAttach $chatJid $ts $attach
         foreach s $srcs { $self SourceWrite $chatJid $ts $s $silent }
         if {$caption ne ""} {
-            $self send -chat $chatJid -body $caption -attach_ts $ts \
+            set last [if {[dict getdef $attach form ""] eq "files" && [llength $srcs]} {
+                list -attach_ref [dict get [lindex $srcs end] id]
+            }]
+            $self send -chat $chatJid -body $caption -attach_ts $ts {*}$last \
                 -reply_ts $replyTs -silent $silent -mentions $mentions
         }
     }
@@ -8104,7 +8165,13 @@ tacky::type tacky_message {
         set url [dict get $src url]
         set row [$messagestore rowAt $chatJid $ts]
         if {$row ne "" && [dict get $row encryption] eq "omemo"} {
-            if {[catch {$self SealedSourceStanza $chatJid $msgType $toJid $src} stanza opts]} {
+            if {[catch {
+                if {[dict exists $src idx]} {
+                    $self FileSourceStanza $chatJid $msgType $toJid $row $src
+                } else {
+                    $self SealedSourceStanza $chatJid $msgType $toJid $src
+                }
+            } stanza opts]} {
                 if {[lindex [dict get $opts -errorcode] 0] eq "TACKY_OMEMO_NOT_READY"} {
                     # Kept in src_pending: it goes once OMEMO has the keys
                     # (FlushSealedSources), or on the next connect
@@ -8181,6 +8248,19 @@ tacky::type tacky_message {
             j no-push -ns https://ns.another.im/push-hint/0 -kind sources
             j store -ns urn:xmpp:hints
         }]
+    }
+
+    # A file of an album sent file by file (SendAttachTail, form `files`):
+    # the message send_file sends for an OMEMO chat's file (OnUploaded,
+    # RetrySend), its url the body and its share inside the encryption.
+    # Raises as BuildMessageStanza does.
+    method FileSourceStanza {chatJid msgType toJid row src} {
+        set att [lindex [dict get $row attachments] [dict get $src idx]]
+        set url [dict get $src url]
+        lassign [RowThread $row] thread threadParent
+        return [$self BuildMessageStanza wire $chatJid $url [dict get $src id] \
+            $msgType $toJid omemo "" "" 0 "" "" [dict replace $att url $url] {} \
+            $thread $threadParent {}]
     }
 
     # A source message that cannot go now. Its row, when there still is
@@ -10042,7 +10122,7 @@ tacky::type tacky_message {
                     -error $why
                 return
             }
-            if {$raw ne "" && [dict getdef [dict get $raw attach] form ""] eq "album"
+            if {$raw ne "" && [dict getdef [dict get $raw attach] form ""] in {album files}
                     && [RowCarriesAesgcm $raw]} {
                 jlog warn "resend $chatJid oid=$oid: an encrypted album is not sent without encryption"
                 # Kept as the row's `error` too, as the <Status> says it.

@@ -3350,18 +3350,63 @@ test omemo-client-album-from-a-v2-peer-is-one-album-row {an album romeo seals in
             [dict get $row content caption]
     } -result {1 omemo 1 {our trip}}
 
-test omemo-client-album-to-a-chat-with-a-legacy-device-goes-file-by-file {a peer with a device on the 0.3 list alone beside his :2 one has no envelope on it: the album goes file by file, three rows, the caption attached to the last} \
+test omemo-client-album-to-a-chat-with-a-legacy-device-goes-file-by-file {a peer with a device on the 0.3 list alone beside his :2 one has no envelope on it: the album goes file by file, three file messages and the caption attached to the last, and is one album row here with the three files and the caption (interop#88 bug 9)} \
+    {*}$::test::omemoclient::common -body {
+        set ROMEO $::test::omemoclient::ROMEO
+        set h [::test::omemoclient::romeoDevice 5151]
+        ::test::omemoclient::albumUp [list 5151] [list $::test::omemoclient::RDEV]
+        set files [::test::omemoclient::albumFiles]
+        c message send_album -chat $ROMEO -files $files -caption "our trip"
+        ::test::omemoclient::settleClient
+        set rows [::test::omemoclient::said $ROMEO]
+        set row [lindex $rows 0]
+        set ss [::test::omemoclient::toRomeoAll]
+        ::test::omemoclient::learnJuliet $h legacy
+        set reads [lmap s $ss { ::test::omemoclient::readsAs $h $s legacy }]
+        set ids [lmap s $ss { xsearch $s -get @id }]
+        set cap [lindex [::test::omemoclient::contents $ss] 3]
+        list [llength $rows] [dict get $row encryption] \
+            [expr {[lmap a [dict get $row content attachments] { dict get $a url }]
+                eq [lmap f $files { dict get $f url }]}] \
+            [dict get $row content caption] \
+            [llength $ss] [llength [lsort -unique $ids]] \
+            [expr {[lrange $reads 0 2] eq [lmap f $files { dict get $f url }]}] [lindex $reads 3] \
+            [expr {[xsearch $cap attach-to -get @id] eq [lindex $ids 2]}] \
+            [expr {[lindex $ids 0] eq [dict get [lindex [::test::omemoclient::romeoRows] 0] own_id]}]
+    } -result {1 omemo 1 {our trip} 4 4 1 {our trip} 1 1}
+
+test omemo-client-album-file-by-file-retract-retracts-every-message {retracting an album that went file by file to a chat with a 0.3 device retracts its three file messages and its caption (interop#88 bug 9)} \
     {*}$::test::omemoclient::common -body {
         set ROMEO $::test::omemoclient::ROMEO
         ::test::omemoclient::romeoDevice 5151
         ::test::omemoclient::albumUp [list 5151] [list $::test::omemoclient::RDEV]
         c message send_album -chat $ROMEO -files [::test::omemoclient::albumFiles] -caption "our trip"
         ::test::omemoclient::settleClient
-        lmap r [lsort -index 0 -integer [lmap r [::test::omemoclient::said $ROMEO] {
-            list [dict get $r timestamp] [llength [dict get $r content attachments]] \
-                [dict get $r content caption] [dict get $r encryption]
-        }]] { lrange $r 1 end }
-    } -result {{1 {} omemo} {1 {} omemo} {1 {our trip} omemo}}
+        set sent [lmap s [::test::omemoclient::toRomeoAll] { xsearch $s -get @id }]
+        c conn clear
+        c message retract -chat $ROMEO -id [dict get [lindex [::test::omemoclient::said $ROMEO] 0] id]
+        ::test::omemoclient::settleClient
+        set ss [lmap s [::test::omemoclient::toRomeoAll] { if {![llength [xsearch $s retract]]} continue; set s }]
+        set named [lmap s $ss { xsearch $s retract -ns urn:xmpp:message-retract:1 -get @id }]
+        list [llength $ss] [expr {[lsort $named] eq [lsort $sent]}] \
+            [dict get [lindex [::test::omemoclient::said $ROMEO] 0] retracted]
+    } -result {4 1 1}
+
+test omemo-client-album-file-by-file-archived-copy-is-the-album {the archive's copy of a file message an album of ours went out as, file by file, is the album row's duplicate: no row of its own and nothing unreadable (interop#88 bug 9)} \
+    {*}$::test::omemoclient::common -body {
+        set ROMEO $::test::omemoclient::ROMEO
+        ::test::omemoclient::romeoDevice 5151
+        ::test::omemoclient::albumUp [list 5151] [list $::test::omemoclient::RDEV]
+        c message send_album -chat $ROMEO -files [::test::omemoclient::albumFiles]
+        ::test::omemoclient::settleClient
+        set ss [::test::omemoclient::toRomeoAll]
+        set second [lindex $ss 1]
+        set id [xsearch $second -get @id]
+        set v [c message Classify $ROMEO $second [clock microseconds] [list mam-f2 $id $id] server 1]
+        list [llength $ss] [dict get $v verdict] \
+            [expr {[dict get $v stored_ts] == [dict get [lindex [::test::omemoclient::said $ROMEO] 0] timestamp]}] \
+            [llength [::test::omemoclient::romeoRows]]
+    } -result {3 duplicate 1 1}
 
 test omemo-client-album-under-modern-keeps-its-form {a chat set to OMEMO 2 alone leaves a device on 0.3 alone out of every send, so the album keeps its sealed form} \
     {*}$::test::omemoclient::common -body {
@@ -3517,6 +3562,31 @@ test omemo-client-album-from-paths-uploads-encrypted-then-goes-sealed {an album 
             [lmap c [lrange $cs 1 end] { string match aesgcm://up.example/p/* [xsearch $c body -get body] }] \
             [dict get [::test::omemoclient::albumRow] encryption]
     } -result {1 {1 1 1} 4 v2 1 {1 1 1} omemo}
+
+test omemo-client-album-from-paths-to-a-legacy-device-uploads-then-goes-file-by-file {an album of files on this device to a peer with a device on 0.3: one row while the files go up encrypted, one after another; once the last is up, three file messages each the 0.3 device reads as its aesgcm url, the row's own the first (interop#88 bug 9)} \
+    {*}$::test::omemoclient::common -body {
+        set ROMEO $::test::omemoclient::ROMEO
+        set h [::test::omemoclient::romeoDevice 5151]
+        ::test::omemoclient::albumUp [list 5151] [list $::test::omemoclient::RDEV]
+        ::test::omemoclient::stubUploads
+        try {
+            c message send_album -chat $ROMEO -files [::test::omemoclient::albumPaths]
+            ::test::omemoclient::settleClient
+            set uploading [lmap r [::test::omemoclient::said $ROMEO] { dict get $r server_status }]
+            set before [llength [::test::omemoclient::toRomeoAll]]
+            foreach i {0 1 2} { ::test::omemoclient::upDone $i }
+        } finally {
+            ::test::omemoclient::unstubUploads
+        }
+        set ss [::test::omemoclient::toRomeoAll]
+        ::test::omemoclient::learnJuliet $h legacy
+        set reads [lmap s $ss { ::test::omemoclient::readsAs $h $s legacy }]
+        set rows [::test::omemoclient::said $ROMEO]
+        list $uploading $before [lmap u $::test::omemoclient::uploads { dict get $u -encrypt }] \
+            [lmap r $reads { string match aesgcm://up.example/p/p?.jpg#* $r }] \
+            [llength $rows] [llength [dict get [lindex $rows 0] content attachments]] \
+            [expr {[xsearch [lindex $ss 0] -get @id] eq [dict get [lindex [::test::omemoclient::romeoRows] 0] own_id]}]
+    } -result {uploading 0 {1 1 1} {1 1 1} 1 3 1}
 
 test omemo-client-album-a-legacy-device-mid-send-gets-bodies-alone {a device on 0.3 alone that turns up while the album's files go up gets each message's 0.3 element: an empty announcement and the files' urls, nothing in the clear; the :2 device gets the album (r14 AR L3)} \
     {*}$::test::omemoclient::common -body {
