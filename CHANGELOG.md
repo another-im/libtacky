@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+## 1.3.3 — 2026-12-06
+
+A patch of the 1.3 line: a correction in a room's private chat patches
+its message, search and history answer from the store at once with no
+network, and mutes reach the push server after a resumed stream.
+
 Host-visible
 - No network (conn state `offline`, the host's `conn set_online 0`):
   `message search -source both` answers from the store at once and
@@ -17,6 +23,15 @@ Host-visible
 - push: the apush mute lists are checked again on a resumed stream. A
   mute, an unmute or a timed mute's end while the stream was down went
   to the server only at the next change or fresh session.
+
+Fixed
+- A correction in a room's private chat patches the message it names
+  (XEP-0308 goes by the full occupant JID there): the partner's
+  correction was refused where the room stamps no occupant id on a
+  private message, and shown as a second message. A carbon of our own
+  other device's correction patches our rows alone. In a room that
+  vouches for occupant ids, a row stored before its disco#info answered
+  is patched by the live nick of the occupant present since before it.
 
 ## 1.3.2 — 2026-12-04
 
