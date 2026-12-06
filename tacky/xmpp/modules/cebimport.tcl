@@ -506,7 +506,13 @@ proc ::tacky_ceb::ParseSql {text varName} {
                 } elseif {[regexp -nocase -start $pos -indices {\ANULL\M} $text m]} {
                     lappend vals ""
                     set pos [expr {[lindex $m 1] + 1}]
-                } elseif {[regexp -start $pos -indices {\A-?[0-9]{1,40}(?:\.[0-9]{1,40})?} $text m]} {
+                } elseif {[regexp -start $pos -indices {\A-?[0-9]+(?:\.[0-9]+)?} $text m]} {
+                    # Any run of digits: Conversations writes a value bare
+                    # when it is all digits (value.matches("[0-9]+")),
+                    # however long -- a message that is one long number.
+                    if {[lindex $m 1] - [lindex $m 0] > $MaxRow} {
+                        Fail TOO_LARGE "a value is larger than [expr {$MaxRow >> 20}] MiB"
+                    }
                     lappend vals [string range $text {*}$m]
                     set pos [expr {[lindex $m 1] + 1}]
                 } else {

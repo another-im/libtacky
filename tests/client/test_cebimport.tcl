@@ -455,7 +455,7 @@ test cebimport-json-that-is-not-rows-is-refused \
     } -result {FORMAT FORMAT FORMAT FORMAT TRUNCATED FORMAT FORMAT FORMAT}
 
 test cebimport-sql-is-read-as-data-never-run \
-    {version 1: a statement that is not an INSERT, an INSERT into a table not exported, a value that is an expression or a subquery, a row whose values do not match its columns, a Tcl substitution in a string -- each refused or kept as text, nothing evaluated} \
+    {version 1: a statement that is not an INSERT, an INSERT into a table not exported, a value that is an expression or a subquery, a row whose values do not match its columns, a Tcl substitution in a string -- each refused or kept as text, nothing evaluated; a message that is all digits, written bare however long (sixty of them), is its text} \
     -body {
         set acc [::ceb::sql [::ceb::rows 0]]
         set out {}
@@ -477,10 +477,12 @@ test cebimport-sql-is-read-as-data-never-run \
         set content "${acc}INSERT INTO conversations(uuid,accountUuid,contactJid,mode) VALUES('c','acc-1','x@y.z',0);\n"
         append content "INSERT INTO messages(uuid,conversationUuid,counterpart,body,timeSent,encryption,status,type,read,deleted)\
             VALUES('m','c','x@y.z/r','\[set ::ceb::ran 1\] \$::ceb::ran',1700000000000,0,0,0,1,0),\
-            ('n','c','x@y.z/r',0123,1700000001000,0,0,0,1,0);\n"
+            ('n','c','x@y.z/r',0123,1700000001000,0,0,0,1,0),\
+            ('o','c','x@y.z/r',[string repeat 1234567890 6],1700000002000,0,0,0,1,0);\n"
         set plan [::tacky_ceb read [::ceb::write [::ceb::seal 1 $content]] $::ceb::PASSWORD]
         lappend out $::ceb::ran [lmap r [dict get $plan chats x@y.z] { dict get $r body }]
-    } -result {FORMAT FORMAT FORMAT FORMAT FORMAT FORMAT TRUNCATED 0 {{[set ::ceb::ran 1] $::ceb::ran} 0123}}
+    } -result [list FORMAT FORMAT FORMAT FORMAT FORMAT FORMAT TRUNCATED 0 \
+        [list {[set ::ceb::ran 1] $::ceb::ran} 0123 [string repeat 1234567890 6]]]
 
 test cebimport-the-account-row-must-be-the-header-s \
     {an account row of another JID than the header's, one whose password is not the one that opened the file, and a file with no account row are ACCOUNT} \
