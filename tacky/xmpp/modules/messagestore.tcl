@@ -2998,6 +2998,24 @@ tacky::type tacky_messagestore {
                     lassign [list $ts $st $sid [expr {$ur eq "sealed"}]] dupTs status rowSid sealed
                 }
             }
+            # The archive's copy of a message of ours that is an alias of
+            # a row here: one of the files an album of ours went out as
+            # one by one (message.tcl SendAttachTail, form `files`), which
+            # the album's row stands for. Already stored; never a row of
+            # its own, nor a copy this device could open (it was never
+            # encrypted to it).
+            if {$dupTs eq "" && $archivedOwn && $ownId ne ""} {
+                set orig [CanonicalId $db $account $jid $ownId]
+                if {$orig ne $ownId} {
+                    set ts [One $db {SELECT timestamp FROM chat_message
+                        WHERE account_id=$account AND chat_jid=$jid AND kind='message'
+                          AND own_id != '' AND own_id=$orig
+                        ORDER BY +timestamp LIMIT 1}]
+                    if {$ts ne ""} {
+                        return [dict create verdict duplicate stored_ts $ts sid_filled 0 sealed 0]
+                    }
+                }
+            }
             if {$dupTs eq ""} { return [dict create verdict new] }
             if {$status eq "pending" && [$self EarlierAttempt $ownId $timestamp]} {
                 return [dict create verdict duplicate stored_ts $dupTs sid_filled 0 sealed 0]
