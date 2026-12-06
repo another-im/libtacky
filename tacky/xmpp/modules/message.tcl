@@ -1799,7 +1799,13 @@ tacky::type tacky_message {
     # seconds): else an archive run whose first pages were filed before
     # this session's answer and the rest after it stores a burst of one
     # chat's messages out of order by the few milliseconds the answer moved
-    # it. Agreement to the deadband is no skew to correct.
+    # it. Agreement to the deadband is no skew to correct, and so is an
+    # $old within it of none: this rule never makes one, so it was kept
+    # from an earlier build or measurement (180 ms held while the session
+    # measured -74 ms filed our own delayed messages 180 ms early,
+    # interop#88 bug 5), and held against a measurement now settled to 0
+    # it was never let go. It counts as 0, and a measurement within the
+    # deadband of none replaces it.
     proc settle_offset {us old} {
         # Past OffsetMaxUs it is no clock skew a device that can still
         # check our server's certificate has, but a server's broken
@@ -1807,6 +1813,7 @@ tacky::type tacky_message {
         if {![plausible_offset $us]} { return "" }
         set band $::tacky_message::OffsetDeadbandUs
         if {abs($us) < $band} { set us 0 }
+        if {[string is wide -strict $old] && abs($old) < $band} { set old 0 }
         if {[string is wide -strict $old] && abs($us - $old) < $band} { return $old }
         return $us
     }
