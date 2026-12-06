@@ -1362,29 +1362,26 @@ test jinglefile-peer-error-falls-back-to-http {a transport failure the peer repo
         [llength [::ftt::sids c]]
 } -result {uploading 1 http active 0}
 
-test jinglefile-ice-failure-replaces-with-ibb {ICE failing as the initiator asks for IBB} \
+test jinglefile-ice-failure-replaces-with-ibb {ICE failing as the initiator asks for IBB at once, never for a second data channel (interop#88 bug 14)} \
     {*}$::ftt::common -body {
     ::ftt::contacts
     ::ftt::give_caps c $::ftt::RFULL $::ftt::FEATS_DC
     set path [::ftt::write_file pic.png 3000]
     set sid [::ftt::start_send $path]
+    # romeo taps Accept; his answer is still on its way when ours fails.
+    ::ftt::pump
     set firstPc [::ftt::pc c $sid]
     mockrtc::fire $firstPc connectionState state failed
-    ::ftt::pump
-    # The one retry: a fresh pc, its offer as a transport-replace carrying a
-    # wrapped ice-udp transport, which romeo answers with transport-accept.
-    set secondPc [::ftt::pc c $sid]
-    mockrtc::fire $secondPc localDescription sdp [::ftt::sdp offer] sdpType offer
-    ::ftt::pump
-    set dcReplace [lindex [::ftt::jingles c transport-replace] 0]
-    set dcReplaced [llength [xsearch $dcReplace content transport -ns $::ftt::NS_DC]]
-    mockrtc::fire [::ftt::pc d $sid] localDescription sdp [::ftt::sdp answer] sdpType answer
-    ::ftt::pump
-    set dcAccepts [llength [::ftt::jingles d transport-accept]]
-    # The retry fails too: now IBB.
-    mockrtc::fire $secondPc connectionState state failed
     ::ftt::until {[llength [::ftt::sids c]] == 0 && [llength [::ftt::sids d]] == 0} 400
-    set replace [lindex [::ftt::jingles c transport-replace] 1]
+    # One transport-replace, to IBB: none names the data channel again
+    # (Conversations 2.21.2 and Monocles 2.3.1 crash on that), and no
+    # second pc was asked for.
+    set replaces [::ftt::jingles c transport-replace]
+    set dcReplaces 0
+    foreach r $replaces {
+        incr dcReplaces [llength [xsearch $r content transport -ns $::ftt::NS_DC]]
+    }
+    set replace [lindex $replaces 0]
     set ibb [xsearch $replace content transport -ns $::ftt::NS_IBB -get node]
     # romeo took it: transport-accept came back, the stream opened and the
     # whole file crossed over IBB.
@@ -1392,20 +1389,17 @@ test jinglefile-ice-failure-replaces-with-ibb {ICE failing as the initiator asks
     set datt [lindex [dict get [lindex [::ftt::rows d $::ftt::JBARE] 0] attachments] 0]
     set stored [d file describe -url [dict get $datt url]]
     set same [expr {[::ftt::read_file [dict get $stored localpath]] eq [::ftt::read_file $path]}]
-    # A fresh pc: the binding was asked for one again after the first was
-    # closed (the handle names the session, so the name may repeat).
-    set ops [lmap e [mockrtc::log] {
-        if {[lindex $e 1] ne $secondPc} continue
-        lindex $e 0
-    }]
-    set fresh [expr {[lsearch -exact $ops close-peer] < [lsearch -exact -start 1 $ops create-peer]}]
-    list retry=$dcReplaced/$dcAccepts/$fresh \
+    set creates [llength [lmap e [mockrtc::log] {
+        if {[lindex $e 0] ne "create-peer" || [lindex $e 1] ne $firstPc} continue
+        set e
+    }]]
+    list replaces=[llength $replaces] dc=$dcReplaces pcs=$creates \
         initiates=[llength [::ftt::jingles c session-initiate]] \
         [xsearch $ibb -get @block-size] [expr {[xsearch $ibb -get @sid] ne ""}] \
         [expr {$accept ne ""}] same=$same \
         [dict get [::ftt::last_update c] -transport]/[dict get [::ftt::last_update c] -state] \
         [dict get [::ftt::last_update d] -transport]/[dict get [::ftt::last_update d] -state]
-} -result {retry=1/1/1 initiates=1 4096 1 1 same=1 ibb/done ibb/done}
+} -result {replaces=1 dc=0 pcs=1 initiates=1 4096 1 1 same=1 ibb/done ibb/done}
 
 test jinglefile-ibb-after-some-bytes-starts-the-file-over {a transfer replaced by IBB after some bytes crossed starts the file over and completes} \
     {*}$::ftt::common -body {
@@ -2037,13 +2031,13 @@ test jinglefile-accept-crossing-the-replace-is-taken-for-its-range {a session-ac
     ::ftt::give_caps c $::ftt::RFULL $::ftt::FEATS_DC
     set path [::ftt::write_file pic.png 3000]
     set sid [::ftt::start_send $path]
-    # The initiate's pc fails before romeo's answer: the one retry goes
-    # out, and the answer to the first pc arrives while it is in flight.
+    # The initiate's pc fails before romeo's answer: the replace to IBB
+    # goes out, and the answer to the first pc arrives while it is in
+    # flight.
     set firstPc [::ftt::pc c $sid]
     mockrtc::fire $firstPc connectionState state failed
-    ::ftt::pump
+    update
     set state [dict get [::ftt::session c $sid] state]
-    set secondPc [dict get [::ftt::session c $sid] pc]
     set applied [llength [mockrtc::calls set-remote-description]]
     c conn clear
     c conn feed [j iq -type set -from $::ftt::RFULL -to $::ftt::JFULL -id acc-x {
@@ -2063,9 +2057,9 @@ test jinglefile-accept-crossing-the-replace-is-taken-for-its-range {a session-ac
     }
     set s [::ftt::session c $sid]
     list $state $answer [dict get $s state] [dict get $s range_offset] \
-        [expr {[dict get $s pc] eq $secondPc}] \
+        [dict get $s transport] pc=[dict get $s pc] \
         applied=[expr {[llength [mockrtc::calls set-remote-description]] - $applied}]
-} -result {replacing result replacing 2000 1 applied=0}
+} -result {replacing result replacing 2000 ibb pc= applied=0}
 
 test jinglefile-crossing-transport-replaces-tie-break {a responder's transport-replace crossing the initiator's own is refused conflict with the Jingle tie-break condition, and the initiator's replace stays in charge} \
     {*}$::ftt::common -body {
@@ -2073,10 +2067,10 @@ test jinglefile-crossing-transport-replaces-tie-break {a responder's transport-r
     ::ftt::give_caps c $::ftt::RFULL $::ftt::FEATS_DC
     set path [::ftt::write_file pic.png 3000]
     set sid [::ftt::start_send $path]
-    # The initiate's pc fails: the one retry goes out as a transport-replace,
-    # and romeo's request for IBB crosses it.
+    # The initiate's pc fails: the replace to IBB goes out, and romeo's own
+    # request for IBB crosses it.
     mockrtc::fire [::ftt::pc c $sid] connectionState state failed
-    ::ftt::pump
+    update
     set before [dict get [::ftt::session c $sid] state]
     c conn clear
     c conn feed [j iq -type set -from $::ftt::RFULL -to $::ftt::JFULL -id rep-x {
@@ -2095,9 +2089,9 @@ test jinglefile-crossing-transport-replaces-tie-break {a responder's transport-r
     }
     set s [::ftt::session c $sid]
     list $before $answer [dict get $s state] [dict get $s transport]
-} -result {replacing error/cancel/conflict/tie-break replacing datachannel}
+} -result {replacing error/cancel/conflict/tie-break replacing ibb}
 
-test jinglefile-transport-reject-of-the-retry-ends-the-transfer {romeo refusing the initiator's transport-replace is acked and ends the transfer with failed-transport; a transport-reject with no replace pending is out of order} \
+test jinglefile-transport-reject-of-the-last-transport-ends-the-transfer {romeo refusing the initiator's transport-replace to IBB, the last transport of its order, is acked and ends the transfer with failed-transport; a transport-reject with no replace pending is out of order} \
     {*}$::ftt::common -body {
     ::ftt::contacts
     ::ftt::give_caps c $::ftt::RFULL $::ftt::FEATS_DC
@@ -2117,10 +2111,9 @@ test jinglefile-transport-reject-of-the-retry-ends-the-transfer {romeo refusing 
         }
     }
     set before [dict get [::ftt::session c $sid] state]
-    # The pc fails: the one retry goes out as a transport-replace, which
-    # romeo refuses.
+    # The pc fails: the replace to IBB goes out, which romeo refuses.
     mockrtc::fire [::ftt::pc c $sid] connectionState state failed
-    ::ftt::pump
+    update
     set replacing [dict get [::ftt::session c $sid] state]
     c conn clear
     c conn feed [j iq -type set -from $::ftt::RFULL -to $::ftt::JFULL -id rej-x $reject]
