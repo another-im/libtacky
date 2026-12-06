@@ -9,6 +9,12 @@ Fixed
   alone, and after the rename that entry stayed under the old nick and
   was listed as someone absent, one person too many. It now takes the
   new nick, which is ours.
+- A sealed (OMEMO 2) delivery receipt carries `<store
+  xmlns='urn:xmpp:hints'/>` outside the envelope, as XEP-0420 asks of
+  the sender of one and as a sealed marker or reaction already did
+  (interop#88 bug 4). A receipt in the clear still carries none.
+  Receipts are sealed only where our server and the peer's both name
+  https://ns.another.im/push/sealed-signals/0.
 
 ## 1.3.3 — 2026-12-06
 

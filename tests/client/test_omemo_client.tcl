@@ -2950,7 +2950,7 @@ proc ::test::omemoclient::signalsUp {ours theirs} {
     return $first
 }
 
-test omemo-client-signals-sealed-when-both-servers-say-so {in a chat on OMEMO 2, with our server and romeo's both naming https://ns.another.im/push/sealed-signals/0, a receipt, a displayed marker and a reaction go sealed: beside the ciphertext only the origin-id, the marker and (displayed, reaction) <store/>; the ones sent before romeo's server answered wait for it and go sealed then, none in the clear (interop#9 S15, interop#34)} \
+test omemo-client-signals-sealed-when-both-servers-say-so {in a chat on OMEMO 2, with our server and romeo's both naming https://ns.another.im/push/sealed-signals/0, a receipt, a displayed marker and a reaction go sealed: beside the ciphertext only the origin-id, the marker and <store/> (XEP-0420, interop#88 bug 4); the ones sent before romeo's server answered wait for it and go sealed then, none in the clear (interop#9 S15, interop#34)} \
     {*}$::test::omemoclient::common -body {
         set first [::test::omemoclient::signalsUp 1 1]
         set sent [lmap s [c conn get_written] {
@@ -2959,7 +2959,27 @@ test omemo-client-signals-sealed-when-both-servers-say-so {in a chat on OMEMO 2,
         }]
         list $first $::test::omemoclient::answered [::test::omemoclient::signalsToRomeo] \
             [lmap s $sent { ::test::omemoclient::tags [::test::omemoclient::v2Content $s] }]
-    } -result {{} {{origin-id encrypted encryption} {origin-id encrypted encryption store} {origin-id encrypted encryption store}} {{origin-id encrypted encryption} {origin-id encrypted encryption store} {origin-id encrypted encryption store}} {{received received} displayed reactions}}
+    } -result {{} {{origin-id encrypted encryption store} {origin-id encrypted encryption store} {origin-id encrypted encryption store}} {{origin-id encrypted encryption store} {origin-id encrypted encryption store} {origin-id encrypted encryption store}} {{received received} displayed reactions}}
+
+# interop#88 bug 4: XEP-0420's business rules have the sender of an
+# envelope add <store/> outside it, the server seeing nothing within; a
+# sealed receipt went without one, as the clear receipt does.
+test omemo-client-a-sealed-receipt-carries-the-store-hint \
+    {interop#88 bug 4: a sealed <received/> has <store xmlns='urn:xmpp:hints'/> outside the envelope; the clear one still has none} \
+    {*}$::test::omemoclient::common -body {
+        ::test::omemoclient::signalsUp 1 1
+        c conn clear
+        c message SendMarker $::test::omemoclient::ROMEO/garden received urn:xmpp:receipts m2 $::test::omemoclient::ROMEO
+        update
+        set sealed [lindex [c conn get_written] end]
+        c conn clear
+        c message SendMarker $::test::omemoclient::ROMEO/garden received urn:xmpp:receipts m3
+        set clear [lindex [c conn get_written] end]
+        list [llength [xsearch $sealed store -ns urn:xmpp:hints]] \
+            [llength [xsearch $sealed received -ns urn:xmpp:receipts]] \
+            [::test::omemoclient::tags [::test::omemoclient::v2Content $sealed]] \
+            [llength [xsearch $clear store -ns urn:xmpp:hints]]
+    } -result {1 0 received 0}
 
 test omemo-client-signals-clear-when-the-peer-server-does-not-say-so {romeo's server not naming the feature: the signals stay in the clear as before, the first ones once it answered (S15)} \
     {*}$::test::omemoclient::common -body {
@@ -3005,7 +3025,7 @@ test omemo-client-signals-asked-again-on-a-new-stream {the servers' answers last
         set one [::test::omemoclient::signalsToRomeo]
         ::test::omemoclient::answerDisco montague.lit 1
         list $held $one [::test::omemoclient::signalsToRomeo]
-    } -result {{{} 2} {} {{origin-id encrypted encryption} {origin-id encrypted encryption store} {origin-id encrypted encryption store}}}
+    } -result {{{} 2} {} {{origin-id encrypted encryption store} {origin-id encrypted encryption store} {origin-id encrypted encryption store}}}
 
 # interop#34 (S15 note): after every sign-in the peer's device lists are
 # fetched again, and the first receipt went in the clear meanwhile.
@@ -3025,7 +3045,7 @@ test omemo-client-signals-held-for-keys-then-sealed {both servers naming the fea
             ::test::omemoclient::unstubSeal
         }
         list $before [::test::omemoclient::signalsToRomeo]
-    } -result {{} {{origin-id encrypted encryption} {origin-id encrypted encryption store} {origin-id encrypted encryption store}}}
+    } -result {{} {{origin-id encrypted encryption store} {origin-id encrypted encryption store} {origin-id encrypted encryption store}}}
 
 test omemo-client-a-signal-dropped-for-its-keys-is-a-warning {a signal given up because the chat's keys never came is said at the warning level (the host's default), naming the chat and what was lost} \
     {*}$::test::omemoclient::common -body {
