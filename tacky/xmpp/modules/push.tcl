@@ -304,6 +304,11 @@ tacky::type tacky_push {
         # they're keyed by is exactly what a resume preserves) -- no need to
         # re-flush. A target declared *during* this resumed session (a new
         # set_target call) still gets sent immediately by set_target itself.
+        # The mute lists are another matter: a mute, an unmute or a timed
+        # mute's end while the stream was down went nowhere (MuteFire waits
+        # for ready), so they are checked again here; unchanged lists send
+        # nothing.
+        $self MuteChanged
     }
 
     method Probe {} {

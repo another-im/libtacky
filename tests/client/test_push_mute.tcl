@@ -156,6 +156,29 @@ test push-mute-room-mute-and-unmute-re-enable-an-apush-target-once \
             [mute_field [lindex $unmuted 0 1] apushMuted]
     } -result {0 fp {bob@example.com room@conf.example.com} fp bob@example.com}
 
+test push-mute-a-change-while-down-goes-out-on-resume \
+    {a mute set while the stream was down sends nothing then, and the resumed stream enables the apush target again with it; a resume with the lists unchanged sends nothing} \
+    {*}$mute_common -body {
+        apush_target fp
+        $::_client notify set -chat alice@example.com -muted 1
+        mute_await 2 "the enable and the re-send with the first mute"
+        $::_client conn clear
+        $::_client bus publish <Disconnect>
+        $::_client notify set -chat bob@example.com -muted 1
+        mute_quiet
+        set down [llength [mute_enables]]
+        $::_client bus publish <Resumed>
+        mute_await 1 "the re-send on resume"
+        mute_quiet
+        set resumed [mute_enables]
+        $::_client conn clear
+        $::_client bus publish <Disconnect>
+        $::_client bus publish <Resumed>
+        mute_quiet
+        list $down [llength $resumed] [lsort [mute_field [lindex $resumed 0 1] apushMuted]] \
+            [llength [mute_enables]]
+    } -result {0 1 {alice@example.com bob@example.com} 0}
+
 test push-mute-an-ending-mute-re-enables-without-its-entry \
     {when a mute's end passes the apush target is enabled again without that chat, the field left out once it is empty} \
     {*}$mute_common -body {

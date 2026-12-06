@@ -10,6 +10,13 @@ Host-visible
   the stored rows at once, or fails with the same words when there are
   none, never an empty page. Both used to wait for a session, up to
   the two minutes of iq's -offline-timeout, behind a spinner.
+- A muted 1:1 chat's row says `notify` `none`, never `mentions`: the
+  chat keeps its mentions flag through `chats mute`, and a host that
+  read `mentions` let the chat's pushes through as a mentions-only
+  room's.
+- push: the apush mute lists are checked again on a resumed stream. A
+  mute, an unmute or a timed mute's end while the stream was down went
+  to the server only at the next change or fresh session.
 
 ## 1.3.2 — 2026-12-04
 
