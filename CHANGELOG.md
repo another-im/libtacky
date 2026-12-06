@@ -35,6 +35,15 @@ Fixed
   was held for good, so delayed and archived messages were filed off by
   it. An offset in the deadband now counts as none; one past it still
   holds against a measurement's noise.
+- A direct file whose data channel fails (UDP blocked) goes on to
+  SOCKS5 (XEP-0260), then IBB (XEP-0261), by transport-replace when the
+  peer speaks them, as features.md says. The sender first replaced the
+  failed data channel with a second one, which Conversations 2.21.2 and
+  Monocles 2.3.1 crash on, so no answer came and the file was uploaded
+  after a minute with SOCKS5 and IBB never tried (interop#88 bug 14);
+  no transport-replace names the data channel again. A replace the
+  peer refuses, by transport-reject or an iq error, moves on to the
+  next transport too, rather than ending in the upload.
 
 ## 1.3.3 — 2026-12-06
 

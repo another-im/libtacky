@@ -669,6 +669,77 @@ test s5b-through-the-servers-proxy {with no direct candidate, both sides use the
         [::s5t::delivered $path] [::s5t::ends]
 } -result {proxy proxy.capulet.lit proxy proxy.montague.lit 1 1 1 1 1 {socks5/done socks5/done}}
 
+# A relay that hands each side's bytes on $size at a time, waiting
+# $gap ms between two (the activation's copy, in place of fcopy's), as a
+# proxy that reads and relays in pieces does: Prosody's mod_proxy65 reads
+# 4096 bytes a time from either end. The receiver must take the stream
+# over any number of reads, past its channel's 4096-byte buffer.
+proc ::s5t::chunked_relay {size gap} {
+    set ::s5t::ChunkSize $size
+    set ::s5t::ChunkGap $gap
+    set ::s5t::ChunkWrites {}
+    rename ::s5t::relay_activate ::s5t::relay_activate.real
+    proc ::s5t::relay_activate {from sid target} {
+        variable Parked
+        set dst [string tolower [::sha1::sha1 -hex "$sid$from$target"]]
+        lappend ::s5t::Activations [list $from $sid $target]
+        if {![info exists Parked($dst)] || [llength $Parked($dst)] != 2} { return 0 }
+        lassign $Parked($dst) a b
+        unset Parked($dst)
+        fileevent $a readable [list ::s5t::chunk_move $a $b]
+        fileevent $b readable [list ::s5t::chunk_move $b $a]
+        return 1
+    }
+}
+
+proc ::s5t::chunked_relay_off {} {
+    rename ::s5t::relay_activate {}
+    rename ::s5t::relay_activate.real ::s5t::relay_activate
+}
+
+proc ::s5t::chunk_move {from to} {
+    if {[catch {read $from $::s5t::ChunkSize} data] || ($data eq "" && [eof $from])} {
+        ::s5t::relay_done $from $to
+        return
+    }
+    if {$data eq ""} return
+    if {[catch {puts -nonewline $to $data; flush $to}]} {
+        ::s5t::relay_done $from $to
+        return
+    }
+    lappend ::s5t::ChunkWrites [string length $data]
+    fileevent $from readable {}
+    after $::s5t::ChunkGap [list ::s5t::chunk_resume $from $to]
+}
+
+proc ::s5t::chunk_resume {from to} {
+    if {[catch {fileevent $from readable [list ::s5t::chunk_move $from $to]}]} return
+}
+
+foreach {size gap} {4096 40 7000 40 1000 5} {
+    test s5b-mediated-receive-in-pieces-of-$size "a file received through a proxy that relays it $size bytes a write, with a pause between two, is whole and done (interop#88 bug 8)" \
+        {*}$::s5t::common -body {
+        # Only the proxies: the stream is the relay's, as through
+        # Prosody's mod_proxy65.
+        tacky setting set -key file_transfer_p2p -value 0
+        set ::s5t::ProxyOn 1
+        ::s5t::chunked_relay $size $gap
+        try {
+            ::s5t::contacts
+            ::s5t::give_caps c $::s5t::RFULL $::s5t::FEATS
+            set path [::s5t::write_file pic.png 20000]
+            c jinglefile send -id 41 -chat $::s5t::RBARE -to $::s5t::RFULL -path $path -encrypt 0
+            ::s5t::until {[::s5t::both_idle]} 20000
+        } finally {
+            ::s5t::chunked_relay_off
+        }
+        set biggest 0
+        foreach n $::s5t::ChunkWrites { if {$n > $biggest} { set biggest $n } }
+        list [expr {[llength $::s5t::ChunkWrites] >= 20000 / $size}] [expr {$biggest <= $size}] \
+            [llength $::s5t::Activations] [::s5t::delivered $path] [::s5t::ends]
+    } -result {1 1 1 1 {socks5/done socks5/done}}
+}
+
 # Since 1.2.18 an accepted offer is `active` from the accept on (the
 # tap in the suite's helpers is the user's accept): the receiver's updates
 # go offered, then active from loaded 0, then done, over SOCKS5 direct and
@@ -805,7 +876,7 @@ proc ::s5t::sdp {type} {
         "a=sctp-port:5000" "a=max-message-size:262144"] "\r\n"]\r\n
 }
 
-test s5b-data-channel-failure-moves-to-socks5 {a data channel that fails (and its one retry) is replaced by SOCKS5 before IBB, and the file crosses it} \
+test s5b-data-channel-failure-moves-to-socks5 {a data channel that fails is replaced by SOCKS5 at once, never by a second data channel, and the file crosses it (interop#88 bug 14)} \
     {*}$::s5t::common -body {
     ::s5t::contacts
     ::s5t::give_caps c $::s5t::RFULL [list $::s5t::NS_FT $::s5t::NS_DC $::s5t::NS_S5B $::s5t::NS_IBB]
@@ -817,21 +888,68 @@ test s5b-data-channel-failure-moves-to-socks5 {a data channel that fails (and it
     mockrtc::fire $pc localDescription sdp [::s5t::sdp offer] sdpType offer
     ::s5t::pump
     mockrtc::fire $pc connectionState state failed
-    ::s5t::pump
-    set pc2 [dict get [::s5t::session c $sid] pc]
-    mockrtc::fire $pc2 localDescription sdp [::s5t::sdp offer] sdpType offer
-    ::s5t::pump
-    mockrtc::fire [dict get [::s5t::session d $sid] pc] localDescription sdp [::s5t::sdp answer] sdpType answer
-    ::s5t::pump
-    mockrtc::fire $pc2 connectionState state failed
     ::s5t::until {[::s5t::both_idle]}
+    # One pc on each side: none offered again.
     set replaces [::s5t::jingles c transport-replace]
     list [llength $replaces] \
-        [llength [xsearch [lindex $replaces end] content transport -ns $::s5t::NS_S5B]] \
+        [llength [xsearch [lindex $replaces 0] content transport -ns $::s5t::NS_S5B]] \
+        [llength [xsearch [lindex $replaces 0] content transport -ns $::s5t::NS_DC]] \
+        pcs=[llength [mockrtc::calls create-peer]] \
         [llength [::s5t::jingles d transport-accept]] \
         [::s5t::delivered $path] [::s5t::ends]
-} -result {2 1 2 1 {socks5/done socks5/done}}
+} -result {1 1 0 pcs=2 1 1 {socks5/done socks5/done}}
 
+# The peer answers our transport-replace to SOCKS5 with $how: `reject` a
+# transport-reject, `error` an iq error; any other replace as it would.
+proc ::s5t::refuse_s5b_replace {how} {
+    set ::s5t::RefuseHow $how
+    mock_rename ::tacky_jinglefile HandleTransportReplace HandleTransportReplace.real
+    mock_proc ::tacky_jinglefile HandleTransportReplace {stanza jingle sid from} {
+        if {[llength [xsearch $jingle content transport -ns urn:xmpp:jingle:transports:s5b:1]] == 0} {
+            return [$self HandleTransportReplace.real $stanza $jingle $sid $from]
+        }
+        if {$::s5t::RefuseHow eq "error"} {
+            $self IqError $stanza feature-not-implemented
+            return
+        }
+        $self AckIq $stanza
+        $self SendTransportVerdict $sid transport-reject ""
+    }
+}
+
+proc ::s5t::refuse_s5b_replace_off {} {
+    mock_rename ::tacky_jinglefile HandleTransportReplace {}
+    mock_rename ::tacky_jinglefile HandleTransportReplace.real HandleTransportReplace
+}
+
+foreach {how what} {reject {a transport-reject} error {an iq error}} {
+    test s5b-refused-socks5-replace-moves-to-ibb-$how "a peer refusing our replace of a failed data channel with SOCKS5 by $what gets IBB next, and the file crosses it (interop#88 bug 14)" \
+        {*}$::s5t::common -body {
+        ::s5t::contacts
+        ::s5t::give_caps c $::s5t::RFULL [list $::s5t::NS_FT $::s5t::NS_DC $::s5t::NS_S5B $::s5t::NS_IBB]
+        ::s5t::refuse_s5b_replace $how
+        try {
+            set path [::s5t::write_file pic.png 30000]
+            c message send_file -chat $::s5t::RBARE -path $path
+            ::s5t::pump
+            set sid [lindex [::s5t::sids c] 0]
+            set pc [dict get [::s5t::session c $sid] pc]
+            mockrtc::fire $pc localDescription sdp [::s5t::sdp offer] sdpType offer
+            ::s5t::pump
+            mockrtc::fire $pc connectionState state failed
+            ::s5t::until {[::s5t::both_idle]}
+        } finally {
+            ::s5t::refuse_s5b_replace_off
+        }
+        set kinds [lmap r [::s5t::jingles c transport-replace] {
+            lindex [lmap ns [list $::s5t::NS_DC $::s5t::NS_S5B $::s5t::NS_IBB] w {dc s5b ibb} {
+                if {[llength [xsearch $r content transport -ns $ns]] == 0} continue
+                set w
+            }] 0
+        }]
+        list $kinds [::s5t::delivered $path] [::s5t::ends]
+    } -result {{s5b ibb} 1 {ibb/done ibb/done}}
+}
 
 test s5b-stream-broken-mid-file-moves-to-ibb {a SOCKS5 stream the receiver closes before the last byte is a transport that died: IBB takes over and the file is whole} \
     {*}$::s5t::common -body {

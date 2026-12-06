@@ -62,11 +62,13 @@
 #   may hold the file); <- session-terminate <media-error/> -> the receiver
 #   refused bytes that did not verify, and the file goes by upload
 #
-#   ICE failed as the initiator (after one retry with a fresh pc): the next
-#   transport of the session's order both ends have, by transport-replace
+#   ICE failed as the initiator: the next transport of the session's
+#   order both ends have, by transport-replace (never a second data
+#   channel: a replace to the transport the session has crashes some peers)
 #   -- s5b with our candidates (the peer's come in its transport-accept),
 #   or ibb when the peer speaks IBB and the file is small enough -- and
-#   SOCKS5 that comes to nothing goes on to ibb the same way;
+#   SOCKS5 that comes to nothing goes on to ibb the same way, as does a
+#   replace the peer refuses (transport-reject, or an iq error);
 #   transport-accept restarts the bytes over the new transport. Anything else that ends the session
 #   before the last byte ends it `failed`, and the caller falls back to
 #   HTTP unless the peer said `decline` or `cancel`.
@@ -707,12 +709,11 @@ tacky::type tacky_jinglefile {
     # A relay-only data channel with no TURN service to go over, as the
     # initiator. Nothing sent yet (the first offer): the session starts on
     # the next transport of its order, SOCKS5 or IBB; none left, the file
-    # goes by upload. A retry or a replace on the way: the next transport
-    # by transport-replace, as when a data channel fails (OnTransportFailed).
+    # goes by upload. A replace on the way: the next transport by
+    # transport-replace, as when a data channel fails (OnTransportFailed).
     method NoRelayToOffer {sid} {
         set s [dict get $Sessions $sid]
         set why "ice_relay_only and no TURN service for a data channel"
-        dict set Sessions $sid dc_retried 1
         if {[dict get $s state] ne "offering"} {
             $self OnTransportFailed $sid $why
             return
@@ -2085,8 +2086,9 @@ tacky::type tacky_jinglefile {
             return
         }
         set content [lindex [xsearch $jingle content -gather node] 0]
-        # A fresh data channel from the initiator (its one retry): a new
-        # pc of ours, the new offer applied, the answer as transport-accept.
+        # A fresh data channel from the initiator (the one retry a libtacky
+        # up to 1.3.3 sent): a new pc of ours, the new offer applied, the
+        # answer as transport-accept.
         set wrapped [xsearch $content transport -ns $NS_DC -get node]
         if {$wrapped ne "" && [dict get $s state] ne "offered"} {
             if {![$self HaveDataChannel] || [::jinglesdp::unwrap_transport $wrapped] eq ""} {
@@ -2223,7 +2225,7 @@ tacky::type tacky_jinglefile {
             return
         }
         $self AckIq $stanza
-        $self Fail $sid "transport-replace rejected" failed-transport 1
+        $self ReplaceRefused $sid "the peer rejected [$self TransportName [dict get $s transport]]"
     }
 
     method SendTransportVerdict {sid action transportNode} {
@@ -2471,16 +2473,14 @@ tacky::type tacky_jinglefile {
             return
         }
         set transport [xsearch $content transport -ns $NS_DC -get node]
-        # A second data pc's offer or answer is a transport-replace or a
-        # transport-accept under the content name the session already has
-        # (JINGLE-FT.md §9, T's addendum), never a new initiate.
-        # Each goes out with its DTLS fingerprint sealed when the session
-        # seals (WithSealed).
+        # The answer of a second data pc (the responder's, to a peer's
+        # replaced data channel) is a transport-accept under the content
+        # name the session already has (JINGLE-FT.md §9, T's addendum),
+        # never a new accept; it goes out with its DTLS fingerprint sealed
+        # when the session seals (WithSealed). We never offer a second one.
         if {[dict get $s replacing_dc]} {
             dict set Sessions $sid replacing_dc 0
-            if {$sdpType eq "offer"} {
-                $self WithSealed $sid $transport [mymethod SendTransportVerdict $sid transport-replace]
-            } elseif {$sdpType eq "answer"} {
+            if {$sdpType eq "answer"} {
                 $self WithSealed $sid $transport [mymethod SendTransportVerdict $sid transport-accept]
             }
             return
@@ -3193,7 +3193,8 @@ tacky::type tacky_jinglefile {
                         j #as-is $node
                     }
                 }]
-                $client iq request -type set -to [dict get $s peer] -payload $jingle
+                $client iq request -type set -to [dict get $s peer] -payload $jingle \
+                    -command [mymethod OnOwnReplaceAnswer $sid socks5]
             }
             transport-accept {
                 $self SendTransportVerdict $sid transport-accept $node
@@ -3640,26 +3641,15 @@ tacky::type tacky_jinglefile {
         if {![dict exists $Sessions $sid]} return
         set s [dict get $Sessions $sid]
         if {[dict get $s state] in {complete done verifying}} return
-        # A data pc that failed before its channel ever opened is tried
-        # once more with a fresh pc (transport-replace with a new wrapped
-        # ice-udp transport); a peer connection that dies this early on a
-        # LAN is a gathering or ordering race, not a path that will not
-        # connect. Once. Then IBB, then HTTP, as below.
-        if {[dict get $s initiator] && [dict get $s senders] eq "initiator"
-                && [dict get $s transport] eq "datachannel"
-                && ![dict get $s dc_retried] && ![dict get $s channel_open]
-                && [dict get $s state] ni {active flushing}} {
-            jlog inform "direct transfer $sid: $why; retrying the data channel once"
-            $self DropPc $sid
-            dict set Sessions $sid dc_retried 1
-            dict set Sessions $sid replacing_dc 1
-            dict set Sessions $sid state replacing
-            $self ArmConnectTimer $sid
-            $client extdisco fetch -command [mymethod StartOffer $sid]
-            return
-        }
-        # Then the next transport of the session's order: SOCKS5 after the
-        # data channel, IBB after either.
+        # The next transport of the session's order: SOCKS5 after the data
+        # channel, IBB after either. A failed data channel is never
+        # replaced by another one: a transport-replace naming the transport
+        # the session already has crashes Conversations 2.21.2 and Monocles
+        # 2.3.1 (IllegalStateException in WebRTCDataChannelTransport),
+        # which then answer nothing, and with UDP blocked a second pc fails
+        # as the first did. Up to 1.3.3 one such retry went first, and its
+        # unanswered minute ended in the upload, SOCKS5 and IBB never tried
+        # (interop#88 bug 14).
         set next [$self NextTransport $sid]
         if {[dict get $s initiator] && [dict get $s senders] eq "initiator"
                 && [dict get $s transport] in {datachannel socks5}
@@ -3697,10 +3687,39 @@ tacky::type tacky_jinglefile {
                     j #as-is [$self IbbTransportNode $sid]
                 }
             }]
-            $client iq request -type set -to [dict get $s peer] -payload $jingle
+            $client iq request -type set -to [dict get $s peer] -payload $jingle \
+                -command [mymethod OnOwnReplaceAnswer $sid ibb]
             return
         }
         $self Fail $sid $why connectivity-error [expr {[dict get $s direction] eq "send"}]
+    }
+
+    # The iq answer to a transport-replace of ours (the initiator's, to
+    # $transport). An error is the peer refusing it as a transport-reject
+    # would (ReplaceRefused); a result says nothing yet, the
+    # transport-accept or transport-reject is what decides.
+    method OnOwnReplaceAnswer {sid transport stanza} {
+        if {![dict exists $Sessions $sid]} return
+        set s [dict get $Sessions $sid]
+        if {[xsearch $stanza -get @type] ne "error" || ![dict get $s initiator]
+                || [dict get $s state] ne "replacing" || [dict get $s transport] ne $transport} return
+        set cond [dict get [::tacky::xmpp::stanza_error $stanza] condition]
+        $self ReplaceRefused $sid "the peer refused [$self TransportName $transport] ($cond)"
+    }
+
+    # Our transport-replace refused, by a transport-reject or an error:
+    # the next transport of the session's order, as when the transport
+    # itself failed; none left, the session fails and the sender uploads.
+    # A peer that offers s5b and ibb and takes no SOCKS5 still gets IBB.
+    method ReplaceRefused {sid why} {
+        if {[$self NextTransport $sid] eq ""} {
+            $self Fail $sid $why failed-transport 1
+            return
+        }
+        # The replace is answered: no longer `replacing`, so
+        # OnTransportFailed may replace again.
+        dict set Sessions $sid state connecting
+        $self OnTransportFailed $sid $why
     }
 
     # The session is over without the file. $jingleReason names what we
@@ -3862,7 +3881,7 @@ tacky::type tacky_jinglefile {
             wire_hash "" verify_timer "" content_creator initiator \
             senders initiator range_offset 0 keep_part 0 resume_key "" \
             timer "" offer_timer "" done_timer "" term_timer "" peer_ended 0 cmd "" \
-            dc_retried 0 replacing_dc 0 relay_only 0 \
+            replacing_dc 0 relay_only 0 \
             s5b_sid "" s5b_route "" s5b_local {} s5b_remote {} s5b_dst_ours "" \
             s5b_dst_theirs "" s5b_used "" s5b_peer_used "" s5b_dial "" s5b_queue {} \
             s5b_dialed "" s5b_inbound "" s5b_chan "" s5b_gen 0 s5b_gather "" \
