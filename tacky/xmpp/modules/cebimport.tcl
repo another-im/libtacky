@@ -1173,8 +1173,10 @@ proc ::tacky_ceb::OmemoHere {client} {
 
 # Write $plan into $client's store. -omemo: replace (the backup's identity
 # goes in, any here before it goes: every row of the omemo module but the
-# device/ and pending/ rows the backup has none for), keep (the identity
-# here stays and the backup's is left out), skip (no OMEMO in the plan).
+# device/ and pending/ rows the backup has none for; a device the user
+# refused here, untrusted or compromised, stays refused whatever the
+# backup says of it), keep (the identity here stays and the backup's is
+# left out), skip (no OMEMO in the plan).
 # The summary: {messages N duplicates N chats N omemo imported|kept|none
 # device D sessions N devices N}.
 proc ::tacky_ceb::Apply {client plan args} {
@@ -1230,12 +1232,31 @@ proc ::tacky_ceb::WriteOmemo {client omemo} {
         lassign $d jid dev row
         dict set incoming device/$jid/$dev 1
     }
+    # What the user refused here stays refused: a device row here that is
+    # untrusted or compromised, or a refusal made before the device's key
+    # came (pending/), keeps its word over the backup's TRUSTED or VERIFIED
+    # for that device. The import lowers a trust; it never raises one the
+    # user took away here.
+    set refused [dict create]
     foreach {key value} [$store module_prefix $acc $m] {
         # A device row stays unless the backup's takes its place; a choice
-        # made before a device's key came goes once the backup brings it.
-        if {[string match device/* $key]} continue
-        if {[regexp {^pending/(.+)/([0-9]+)$} $key -> pj pd]
-                && ![dict exists $incoming device/$pj/$pd]} continue
+        # made before a device's key came is the row's once the backup
+        # brings it.
+        if {[string match device/* $key]} {
+            if {[dict exists $incoming $key]
+                    && ![catch {dict getdef [encoding convertfrom utf-8 $value] trust ""} t]
+                    && $t in {untrusted compromised}} {
+                dict set refused $key $t
+            }
+            continue
+        }
+        if {[regexp {^pending/(.+)/([0-9]+)$} $key -> pj pd]} {
+            if {![dict exists $incoming device/$pj/$pd]} continue
+            set t [encoding convertfrom utf-8 $value]
+            if {$t in {untrusted compromised} && ![dict exists $refused device/$pj/$pd]} {
+                dict set refused device/$pj/$pd $t
+            }
+        }
         lappend ops [::tacky::core::storage::op_module_delete $acc $m $key]
     }
     lappend ops [::tacky::core::storage::op_module_put $acc $m ratchet [dict get $omemo store]]
@@ -1247,6 +1268,9 @@ proc ::tacky_ceb::WriteOmemo {client omemo} {
     }
     foreach d [dict get $omemo devices] {
         lassign $d jid dev row
+        if {[dict exists $refused device/$jid/$dev] && [dict get $row trust] ne "compromised"} {
+            set row [dict remove [dict replace $row trust [dict get $refused device/$jid/$dev]] blind]
+        }
         lappend ops [::tacky::core::storage::op_module_put_text $acc $m device/$jid/$dev $row]
     }
     $store commit $ops

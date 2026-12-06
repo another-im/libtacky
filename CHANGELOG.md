@@ -14,7 +14,9 @@ Added
   so its peers' sessions go on; `<ConversationsImported>` says what was
   done. Both file versions Conversations has written are read (JSON rows,
   and the older SQL statements as data, never run); another OMEMO identity
-  on the account is replaced only with `replace_omemo`. Tested against
+  on the account is replaced only with `replace_omemo`, and a peer device
+  the user refused here (untrusted, compromised, or refused before its key
+  came) stays refused whatever the backup says of it. Tested against
   files written as Conversations writes them, not yet one a real
   Conversations wrote (tacky/xmpp/modules/cebimport.tcl).
 - The Conversations import runs as a job: the request is answered when

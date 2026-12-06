@@ -594,6 +594,47 @@ test cebimport-omemo-rows-are-the-device-s \
             [$cl omemo trustOf romeo@montague.lit 4242]
     } -result {1 1 1764000000 1 1 1111 1 trusted 1 legacy trusted}
 
+test cebimport-a-device-refused-here-is-not-trusted-by-the-backup \
+    {a peer device the user refused here keeps that word though the backup has it VERIFIED: a compromised row under an identity the import replaces, an untrusted row of an account with no identity yet (a restored one, where no -replace_omemo is asked), and a refusal still waiting for the device's key (pending/), which becomes the row's; the session and the key come all the same} \
+    -setup { set cfg [::ceb::install]; ::ceb::devices } -cleanup { ::ceb::uninstall $cfg } -body {
+        set path [::ceb::write [::ceb::seal 2 [::ceb::json [::ceb::rows]]]]
+        set key device/romeo@montague.lit/4242
+        set out {}
+        foreach {case replace} {compromised 1 untrusted 0 pending 0} {
+            t account add -acc alice@example.com -password other
+            set cl [t client alice@example.com]
+            set st [$cl store]
+            set acc [$cl account_id]
+            set ops {}
+            if {$case eq "pending"} {
+                lappend ops [::tacky::core::storage::op_module_put_text $acc omemo \
+                    pending/romeo@montague.lit/4242 untrusted]
+            } else {
+                lappend ops [::tacky::core::storage::op_module_put_text $acc omemo $key \
+                    [dict create key [$::R fingerprint] trust $case new_key "" proven {legacy} \
+                        first_seen 1 last_active 1]]
+            }
+            if {$replace} {
+                set keys [tacky::omemo::ratchet store new]
+                lappend ops [::tacky::core::storage::op_module_put $acc omemo ratchet \
+                        [tacky::omemo::ratchet store to_bytes $keys]] \
+                    [::tacky::core::storage::op_module_put_text $acc omemo own {device 77 rotated 0}]
+                tacky::omemo::ratchet store free $keys
+            }
+            $st commit $ops
+            $cl omemo reloadIdentity
+            set r [t account import_conversations_backup -path $path -password $::ceb::PASSWORD \
+                -enable 0 -replace_omemo $replace]
+            set row [$st module_get_text $acc omemo $key]
+            lappend out [list [dict get $r omemo] [dict get $row trust] [dict exists $row blind] \
+                [expr {[dict get $row key] eq [$::R fingerprint]}] \
+                [expr {[$st module_get $acc omemo session/legacy/romeo@montague.lit/4242] ne ""}] \
+                [$st module_get_text $acc omemo pending/romeo@montague.lit/4242]]
+            t account remove -acc alice@example.com
+        }
+        set out
+    } -result {{imported compromised 0 1 1 {}} {imported untrusted 0 1 1 {}} {imported untrusted 0 1 1 {}}}
+
 test cebimport-omemo-key-material-that-does-not-hold-is-refused \
     {an identity whose private key is not its public key's, a signed pre-key whose signature is not the identity's, and an identity that is no base64 refuse the import as OMEMO, before anything is written} \
     -setup { set cfg [::ceb::install]; ::ceb::devices } -cleanup { ::ceb::uninstall $cfg } -body {
