@@ -99,6 +99,38 @@ test senders-room-contact-by-the-occupant-id-after-they-left \
             unknownId=[s_allowed $::ROOM/fr occ-zz]
     } -result {here=1 gone=1 renamed=1 nickAlone=0 newHolder=0 oldId=1 unknownId=0}
 
+test senders-room-semi-anonymous-shows-us-the-owner-a-contact \
+    {in a semi-anonymous room whose owner we are, the real JID the room gives us admits a mutual contact's file over the wire, by the occupant id and by the nick (one with a space); a stranger there is refused until trusted, and then kept by their JID (interop#88 bug 13: ejabberd, Prosody)} \
+    {*}$senv -body {
+        s_policy contacts
+        s_contact friend@test.example.com
+        s_join {http://jabber.org/protocol/muc urn:xmpp:occupant-id:0 muc_semianonymous}
+        # Our own presence as the room's owner: the room shows us real JIDs.
+        $::_client conn feed [j presence -from $::ROOM/me {
+            j occupant-id -ns $::NS_OCC -id occ-me
+            j x -ns $::NS_MUC_USER {
+                j item -role moderator -affiliation owner -jid $::acc/res
+                j status -code 110
+            }
+        }]
+        $::_client conn feed [j presence -from "$::ROOM/Friend Kiwi" {
+            j occupant-id -ns $::NS_OCC -id occ-f
+            j x -ns $::NS_MUC_USER {
+                j item -role participant -affiliation none -jid {friend@test.example.com/monocles chat.x1}
+            }
+        }]
+        s_presence st 0 occ-s stranger@elsewhere.example/x
+        set admitted {apply {{from {occ ""}} {
+            tacky file sender_admitted -acc $::acc -from $from \
+                {*}[if {$occ ne ""} {list -occupant_id $occ}]
+        }}}
+        set out [list byId=[{*}$admitted "$::ROOM/Friend Kiwi" occ-f] \
+            byNick=[{*}$admitted "$::ROOM/Friend Kiwi"] \
+            stranger=[{*}$admitted $::ROOM/st occ-s]]
+        lappend out [tacky file trust_sender -acc $::acc -room $::ROOM -occupant_id occ-s -nick st] \
+            trusted=[{*}$admitted $::ROOM/st occ-s]
+    } -result {byId=1 byNick=1 stranger=0 {{jid stranger@elsewhere.example room {} occupant_id {} nick {}}} trusted=1}
+
 test senders-room-contact-half-subscription-is-no-contact \
     {an occupant the room shows to be a contact at subscription to or from is refused, as in a one-to-one chat} \
     {*}$senv -body {
