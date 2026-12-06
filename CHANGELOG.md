@@ -2,6 +2,21 @@
 
 ## Unreleased
 
+Fixed
+- OMEMO 0.3: a reaction, and a retraction with its `<fallback/>`, in
+  the clear beside a 0.3 ciphertext (the only place 0.3 has for them,
+  where Conversations and Monocles put them) are applied as a
+  correction is, from the device the envelope authenticates and only
+  to the sender's own message; they were dropped, and the sealed
+  fallback text shown as a message of its own. In 1:1 chats and rooms
+  (issue 75).
+- OMEMO 0.3: our retraction in a chat or room with a device on 0.3
+  alone goes as a correction does there, its fallback body sealed and
+  the `<retract/>` and `<fallback/>` beside the ciphertext (the :2
+  element of a double envelope holding all of it); it went wholly in
+  the clear, which Conversations and Monocles refused as not encrypted
+  like the message it named (issue 75).
+
 ## 1.3.3 — 2026-12-06
 
 A patch of the 1.3 line: a correction in a room's private chat patches

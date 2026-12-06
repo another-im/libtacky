@@ -1258,6 +1258,42 @@ foreach ::p $::xmpp::client::omemo::PROFILES {
 }
 unset ::p
 
+test omemo-muc-legacy-reaction-and-retraction-beside-the-ciphertext {in a room on OMEMO 0.3 a member's reaction and his retraction of his own message, in the clear beside a ciphertext that opened, are applied, and neither fallback text is a row (issue 75)} \
+    {*}$::t::common -body {
+        ::t::privateRoom legacy
+        ::t::learnJuliet $::t::H($::t::ROMEO,11) legacy
+        set first [::t::groupchat $::t::H($::t::ROMEO,11) $::t::ROMEO romeo occ-romeo "hello lab" legacy]
+        c conn feed $first
+        ::t::settle
+        set target [xsearch $first stanza-id -get @id]
+        c conn feed [::t::groupchat $::t::H($::t::ROMEO,11) $::t::ROMEO romeo occ-romeo "👍" legacy "" [list \
+            [j reactions -ns urn:xmpp:reactions:0 -id $target { j reaction -body 👍 }]]]
+        ::t::settle
+        set ts [dict get [lindex [::t::rows] 0] timestamp]
+        set out [list [::t::bodies] \
+            [dict keys [c message messagestore reactionsForMessage $::t::ROOM?join $ts]]]
+        c conn feed [::t::groupchat $::t::H($::t::ROMEO,11) $::t::ROMEO romeo occ-romeo \
+            "This message was retracted." legacy "" [list \
+            [j retract -ns urn:xmpp:message-retract:1 -id $target] \
+            [j fallback -ns urn:xmpp:fallback:0 -for urn:xmpp:message-retract:1]]]
+        ::t::settle
+        lappend out [lmap r [::t::rows] { dict get $r retracted }]
+    } -result {{{hello lab}} 👍 1}
+
+test omemo-muc-legacy-own-retraction-goes-as-a-correction-does {our retraction in a room on OMEMO 0.3 goes as a correction does: its fallback body sealed to the members under 0.3, the <retract/> and its <fallback/> beside the ciphertext, never the whole retraction in the clear (issue 75)} \
+    {*}$::t::common -body {
+        ::t::privateRoom legacy
+        ::t::say "mango"
+        set ts [dict get [lindex [::t::rows] end] timestamp]
+        c conn clear
+        c message retract -chat $::t::ROOM?join -id [row_id_of c $::t::ROOM?join $ts]
+        ::t::settle
+        set s [lindex [::t::sent] end]
+        list [lmap e [xsearch $s encrypted] { ::xmpp::client::omemo::profileOf $e }] \
+            [lmap c [dict get $s children] { dict get $c tag }] \
+            [xsearch $s fallback -get @for] [::t::readAs $::t::H($::t::ROMEO,11) $s]
+    } -result {legacy {origin-id encrypted retract body fallback encryption store} urn:xmpp:message-retract:1 {{This message was retracted.}}}
+
 test omemo-muc-unknown-real-jid-is-not-decrypted {a message from an occupant whose real JID the room never gave is a placeholder and a <DecryptFailed>} \
     {*}$::t::common -body {
         ::t::privateRoom legacy

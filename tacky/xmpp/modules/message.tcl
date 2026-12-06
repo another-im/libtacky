@@ -12108,12 +12108,20 @@ tacky::type tacky_message {
     # envelope takes nothing from beside it (omemo.tcl outsideOk). The
     # server learns which message went, as it does by the deletion anyway.
     # Where a device of the peer side is on 0.3 alone (no envelope to read;
-    # encrypt_bodiless gives nothing) the whole retraction goes in the
-    # clear, the one place such a reader looks. A device of our own
+    # encrypt_bodiless gives nothing) it goes as a correction does there
+    # (issue 75): the fallback body sealed by encrypt_message, under 0.3
+    # (and :2 beside it, holding the <retract/> and <fallback/> too, for a
+    # double envelope), with the <retract/> and its <fallback/> beside the
+    # ciphertext, the one place a 0.3 reader looks for them, and XEP-0384's
+    # fallback body in the clear (`legacy`). Conversations and its forks
+    # (Monocles) check a retraction as they check a correction, the same
+    # sender and the same encryption as the message it names, and kept the
+    # line when it came in the clear, as it did before; one that cannot be
+    # sealed so still goes in the clear. A device of our own
     # account on 0.3 alone does not count: it is left out of the envelope
     # and applies the bare <retract/> beside it, which reaches it by
     # carbon -- with retract_hint on only, since at "0" no such copy goes,
-    # and such a chat keeps the clear retraction then. While the keys
+    # and such a chat has the 0.3 form above then. While the keys
     # are not there yet it is held, as a message is, and sent once they
     # come (FlushHeldRetractions, on the omemo events a parked send waits
     # for); one that still cannot be sealed after RetractionHoldMs, or that
@@ -12149,7 +12157,17 @@ tacky::type tacky_message {
             return
         }
         if {$enc eq ""} {
-            $self WriteRetraction $chatJid $targetId clear
+            set content [lmap n [RetractionContent $targetId] {
+                if {[dict get $n tag] eq "body"} continue
+                set n
+            }]
+            if {[catch {$client omemo encrypt_message $chatJid \
+                    "This message was retracted." $content} encs]} {
+                jlog debug "message: retraction of $targetId in $chatJid not sealed for 0.3 ($encs): in the clear"
+                $self WriteRetraction $chatJid $targetId clear
+            } else {
+                $self WriteRetraction $chatJid $targetId legacy $encs
+            }
         } else {
             $self WriteRetraction $chatJid $targetId sealed $enc
         }
@@ -12164,8 +12182,11 @@ tacky::type tacky_message {
     }
 
     # Write a retraction of $targetId: `clear` (all of it in the clear),
-    # `sealed` ($enc, the :2 element, with the bare copy beside it) or
-    # `bare` (the <retract/> alone, nothing of the fallback).
+    # `sealed` ($enc, the :2 element, with the bare copy beside it),
+    # `legacy` ($enc, encrypt_message's elements, the fallback body sealed
+    # under 0.3, with the <retract/> and its <fallback/> beside them for a
+    # 0.3 reader whatever retract_hint says, and XEP-0384's fallback body)
+    # or `bare` (the <retract/> alone, nothing of the fallback).
     #
     # The account setting `retract_hint` (since 1.2.4; unset or anything
     # but "0" is on) says whether the bare <retract/> stands beside a
@@ -12181,19 +12202,28 @@ tacky::type tacky_message {
         }
         lassign [$self DeriveAddressing $chatJid] msgType toJid
         set rid [new_wire_id]
+        set emeProfile v2
+        if {$form eq "legacy" && "v2" ni [lmap n $enc {::xmpp::client::omemo::profileOf $n}]} {
+            set emeProfile legacy
+        }
         $client write [j message -to $toJid -type $msgType -id $rid {
             j origin-id -ns urn:xmpp:sid:0 -id $rid
             if {$form eq "sealed"} { j #as-is $enc }
+            if {$form eq "legacy"} { foreach n $enc { j #as-is $n } }
             if {$form ne "sealed" || $hint} {
                 j retract -ns urn:xmpp:message-retract:1 -id $targetId
             }
             if {$form eq "clear"} {
                 j body -body "This message was retracted."
+            } elseif {$form eq "legacy"} {
+                j body -body $::xmpp::client::omemo::FALLBACK_BODY
+            }
+            if {$form in {clear legacy}} {
                 j fallback -ns urn:xmpp:fallback:0 -for urn:xmpp:message-retract:1
             }
-            if {$form eq "sealed"} {
+            if {$form in {sealed legacy}} {
                 j encryption -ns urn:xmpp:eme:0 \
-                    -namespace [::xmpp::client::omemo::ns v2]
+                    -namespace [::xmpp::client::omemo::ns $emeProfile]
             }
             j store -ns urn:xmpp:hints
         }]
