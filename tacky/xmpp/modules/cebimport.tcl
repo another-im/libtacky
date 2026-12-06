@@ -676,7 +676,7 @@ proc ::tacky_ceb::Uint32 {v what} {
 # ---------------------------------------------------------------------------
 
 # The whole backup under $password, checked, as a plan for `apply`:
-#   jid app version created password host port
+#   jid app version created password host port tls
 #   omemo     "" (none in the backup) or {device D public P store BYTES
 #             rotated SECS sessions {{jid dev bytes}..} devices {{jid dev
 #             row}..} unbound N dropped_prekeys N sessions_skipped N}
@@ -740,11 +740,15 @@ proc ::tacky_ceb::Plan {doc header password} {
     if {$host eq "" || ![regexp {^[0-9]{1,5}$} $port] || $port < 1 || $port > 65535} {
         set port ""
     }
+    # A host named by hand is dialled with TLS from the first byte on 443
+    # and 5223, as Conversations dials it (Resolver.fromHardCoded:
+    # useDirectTls(port)), and with STARTTLS on any other port.
+    set tls [expr {$host ne "" && $port in {443 5223} ? "direct" : ""}]
     if {$port eq "5222" && $host ne ""} { set port "" }
 
     set plan [dict create jid $me app [dict get $header app] version [dict get $header version] \
         created [expr {[dict get $header created_ms] / 1000}] password $password \
-        host $host port $port skipped 0 omemo ""]
+        host $host port $port tls $tls skipped 0 omemo ""]
     set convs [dict create]
     foreach c [dict getdef $doc conversations {}] {
         if {[dict getdef $c accountUuid ""] ne $uuid} continue

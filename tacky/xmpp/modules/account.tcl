@@ -544,6 +544,7 @@ tacky::type tacky_account {
             if {[dict get $plan host] ne ""} {
                 lappend fields -host [dict get $plan host]
                 if {[dict get $plan port] ne ""} { lappend fields -port [dict get $plan port] }
+                if {[dict get $plan tls] ne ""} { lappend fields -tls [dict get $plan tls] }
             }
             $self add -acc $jid {*}$fields
         }

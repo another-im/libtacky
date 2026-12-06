@@ -523,6 +523,23 @@ foreach version {2 1} {
             {account <ConversationsImported> -acc alice@example.com -messages 6 -chats 2 -omemo none -device 0}]
 }
 
+test cebimport-a-host-set-by-hand-comes-with-its-port-and-its-tls \
+    {an account Conversations dialled at a host named by hand is made with that host: on 5223 or 443 with TLS from the first byte, as Conversations dials those ports (Resolver.useDirectTls), on another port with it and STARTTLS, on 5222 with the host alone; a port without a host is the lookup's, as there} \
+    -setup { set cfg [::ceb::install] } -cleanup { ::ceb::uninstall $cfg } -body {
+        set ::R ""
+        set out {}
+        foreach {host port} {xmpp.example.org 5223 xmpp.example.org 443 xmpp.example.org 5280 xmpp.example.org 5222 "" 5223} {
+            set rows [::ceb::rows 0]
+            set rows [lreplace $rows 1 1 [dict replace [lindex $rows 1] hostname $host port $port]]
+            set path [::ceb::write [::ceb::seal 2 [::ceb::json $rows]]]
+            t account import_conversations_backup -path $path -password $::ceb::PASSWORD -enable 0
+            set acc [t account get -acc alice@example.com]
+            lappend out [list [dict get $acc host] [dict get $acc port] [dict get $acc tls]]
+            t account remove -acc alice@example.com
+        }
+        set out
+    } -result {{xmpp.example.org 5223 direct} {xmpp.example.org 443 direct} {xmpp.example.org 5280 {}} {xmpp.example.org {} {}} {{} {} {}}}
+
 test cebimport-a-file-is-its-url-and-its-size \
     {a file message keeps its url as an attachment the client can fetch, with the size and dimensions Conversations had, and no file} \
     -setup { set cfg [::ceb::install] } -cleanup { ::ceb::uninstall $cfg } -body {
