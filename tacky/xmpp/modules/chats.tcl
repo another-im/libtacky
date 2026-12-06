@@ -504,6 +504,8 @@ tacky::type tacky_chats {
     tackymethod show {args} {
         array set opts $args
         if {![dict exists $Shown $opts(-jid)]} { dict set Shown $opts(-jid) 0 }
+        # Bus only: the user is at this device (notify's grace period ends).
+        $client bus publish chats:<Shown> -jid $opts(-jid)
     }
 
     tackymethod hide {args} {

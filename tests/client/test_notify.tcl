@@ -709,14 +709,86 @@ test notify-grace-expires {once the grace period is over, alerts come again} \
         lmap a $::alerts {lindex $a 4}
     } -result {after}
 
-test notify-grace-not-reannounced {a message held back in the grace period does not alert at catch-up} \
+test notify-grace-held-alerts-at-catchup {a message held back in the grace period is not counted as announced: the catch-up after it tells of it} \
     {*}$notify_common -body {
         notify_sent_elsewhere alice@example.com "busy here"
         notify_incoming_bob "hello"
+        set during [notify_jids]
         [$::_client cget -owner] setting set -key notify_grace_ms -value 0
         $::_client bus publish message:<CatchupDone> -jid bob@example.com -count 0
+        list $during [lmap a $::alerts {lindex $a 4}]
+    } -result {{} hello}
+
+# Helper: a sent carbon of ours whose copy the server held, stamped
+# $agoSec seconds ago by our own account (a resumed queue's replay, the
+# offline flush): the stamp TrustedStamp believes.
+proc notify_sent_elsewhere_stamped {chat body agoSec {id s1}} {
+    set stamp [clock format [expr {[clock seconds] - $agoSec}] \
+        -format %Y-%m-%dT%H:%M:%SZ -gmt 1]
+    $::_client conn feed [j message -type chat -from $::acc {
+        j sent -ns urn:xmpp:carbons:2 {
+            j forwarded -ns urn:xmpp:forward:0 {
+                j message -type chat -id $id -from $::acc/desktop -to $chat {
+                    j body -body $body
+                    j delay -ns urn:xmpp:delay -from $::acc -stamp $stamp
+                }
+            }
+        }
+    }]
+}
+
+test notify-grace-not-from-stale-carbon {a carbon of ours an hour old, replayed now, starts no grace period} \
+    {*}$notify_common -body {
+        notify_sent_elsewhere_stamped alice@example.com "an hour ago" 3600
+        notify_incoming_bob "hello"
+        notify_jids
+    } -result {bob@example.com}
+
+test notify-grace-from-recent-stamped-carbon {a carbon of ours stamped a few seconds ago still starts the grace period} \
+    {*}$notify_common -body {
+        notify_sent_elsewhere_stamped alice@example.com "just now" 5
+        notify_incoming_bob "hello"
         notify_jids
     } -result {}
+
+test notify-grace-not-from-stale-own-marker {another device's displayed marker an hour old, replayed now, starts no grace period} \
+    {*}$notify_common -body {
+        notify_incoming "first"
+        set ::alerts {}
+        set stamp [clock format [expr {[clock seconds] - 3600}] \
+            -format %Y-%m-%dT%H:%M:%SZ -gmt 1]
+        $::_client conn feed [j message -type chat -from $::acc {
+            j sent -ns urn:xmpp:carbons:2 {
+                j forwarded -ns urn:xmpp:forward:0 {
+                    j message -type chat -from $::acc/desktop -to alice@example.com {
+                        j displayed -ns urn:xmpp:chat-markers:0 -id m1
+                        j delay -ns urn:xmpp:delay -from $::acc -stamp $stamp
+                    }
+                }
+            }
+        }]
+        notify_incoming_bob "hello"
+        notify_jids
+    } -result {bob@example.com}
+
+# Using this device ends the grace period another device started.
+foreach {name here} {
+    chat-shown {tacky chats show -acc $::acc -jid carol@example.com}
+    app-active {
+        tacky conn set_active -acc $::acc -active 0
+        tacky conn set_active -acc $::acc -active 1
+    }
+    local-send {tacky message send -acc $::acc -chat carol@example.com -body "here"}
+} {
+    test notify-grace-ended-by-$name "using this device ($name) ends the grace period" \
+        {*}$notify_common -body [string map [list @HERE@ $here] {
+            notify_sent_elsewhere alice@example.com "busy here"
+            notify_incoming_bob "during" b1
+            @HERE@
+            notify_incoming_bob "after" b2
+            lmap a $::alerts {lindex $a 4}
+        }] -result {after}
+}
 
 test notify-grace-not-from-own-send {a send from this device starts no grace period} \
     {*}$notify_common -body {

@@ -57,8 +57,10 @@
 #   <Edited>    re-send a full row to redraw an edited message in place
 #   <Retracted> flip a displayed entry to a tombstone (jid + timestamp only)
 #   <OwnRead>   our own read watermark moved (this device or another one)
-#   <Elsewhere> (bus only, never on the wire) -jid J: another device of
-#               ours wrote in J or displayed it, live
+#   <Elsewhere> (bus only, never on the wire) -jid J -at US: another
+#               device of ours wrote in J or displayed it, at US (the
+#               stanza's trusted stamp, or "" for now)
+#   <SentHere>  (bus only) -jid J: a send from this device in J (ReadBySend)
 #   <ReadHere>  (bus only) -jid J: the user read J on this device
 #               (mark_own_read, chats view), whether the read point moved
 #
@@ -4298,7 +4300,10 @@ tacky::type tacky_message {
         if {$targetId eq ""} { return 0 }
         set ts [$messagestore resolveTargetTs $chatJid $targetId]
         if {$ts ne ""} { $self AdvanceOwnRead $chatJid $ts }
-        $client bus publish message:<Elsewhere> -jid $chatJid
+        # When that device read, by the stamp the server put on a copy it
+        # held (TrustedStamp), so a replayed old marker starts no grace.
+        $client bus publish message:<Elsewhere> -jid $chatJid \
+            -at [$self TrustedStamp $chatJid $stanza]
         return 1
     }
 
@@ -5752,12 +5757,14 @@ tacky::type tacky_message {
     # device of the account wrote in the chat just now. Bus only, for
     # notify's grace period; a live displayed marker of ours says the same
     # from HandleOwnMarker. Archive pages are history and say nothing
-    # about now.
+    # about now; and a carbon the server held (a resumed queue, the offline
+    # flush) is from when its row is stamped, which notify weighs.
     method NoteElsewhere {chatJid inserted} {
         if {[llength $inserted] == 0} return
         set dbMsg [lindex [$messagestore get ids $chatJid $inserted] 0]
         if {$dbMsg eq "" || ![dict get $dbMsg is_outgoing]} return
-        $client bus publish message:<Elsewhere> -jid $chatJid
+        $client bus publish message:<Elsewhere> -jid $chatJid \
+            -at [dict get $dbMsg timestamp]
     }
 
     method AdvanceOwnRead {chatJid ts} {
@@ -5775,6 +5782,8 @@ tacky::type tacky_message {
     # takes our markers), and the XEP-0490 item for our other devices. A
     # secret chat's read point moves alone.
     method ReadBySend {chatJid ts} {
+        # The user is at this device (notify's grace period ends).
+        $client bus publish message:<SentHere> -jid $chatJid
         set before [dict get [$messagestore ownRead $chatJid] read_ts]
         if {![$self AdvanceOwnRead $chatJid $ts]} return
         if {[$self PrivateChat $chatJid] ne ""} return
