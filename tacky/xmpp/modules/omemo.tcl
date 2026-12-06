@@ -1045,8 +1045,20 @@ namespace eval ::xmpp::client::omemo {
     # every 0.3 client puts them (message.tcl BuildMessageStanza). They are
     # kept for that profile alone: pointers, not content, the body still the
     # ratchet's and ParseCorrection holding the pointer to the peer's own
-    # messages. Anything that adds to what the ratchet covered (a reaction, a
-    # retraction, a fallback span over the text) is dropped even here.
+    # messages. Anything else that adds to what the ratchet covered (a
+    # fallback span over the text but a reply's quote) is dropped even here.
+    #
+    # A reaction and a retraction too (issue 75): 0.3 has nowhere else for
+    # them, and Conversations and its forks (Monocles) send a 0.3 envelope
+    # with the fallback text sealed and the <reactions/>, or the <retract/>
+    # and its <fallback/>, beside it, as our own retraction in a 0.3 chat
+    # does (message.tcl SendRetraction). Pointers as <replace/> is, taken
+    # (LEGACY_PATCHES) only beside an envelope that opened, from the device
+    # it authenticates: message.tcl's ParseReaction and RetractionAllowed
+    # hold them to the sender's own reaction and own message as they do a
+    # clear one, which a 1:1 chat takes anyway, and the sealed fallback
+    # body is never a row (a retraction's or a reaction's verdict is no
+    # message).
     # <thread/> is jabber:client, which arrives as the stream's namespace or,
     # built in-process, as none.
     #
@@ -1079,6 +1091,15 @@ namespace eval ::xmpp::client::omemo {
         urn:xmpp:jinglepub:1                  jinglepub
         urn:xmpp:fallback:0                   fallback
         https://ns.another.im/pin/0                       pin
+        urn:xmpp:reactions:0                  reactions
+        urn:xmpp:message-retract:1            retract
+    }
+    # What of LEGACY_OUTSIDE patches another message, kept only beside a
+    # ciphertext that opened (outsideOk's $opened): an unreadable envelope,
+    # a duplicate or our own send coming back brings none.
+    variable LEGACY_PATCHES {
+        urn:xmpp:reactions:0                  reactions
+        urn:xmpp:message-retract:1            retract
     }
 
     # XEP-0380's names for the methods a message may say it is encrypted with.
@@ -1129,19 +1150,25 @@ namespace eval ::xmpp::client::omemo {
     proc inTable {table node} {
         return [expr {[dict get $node tag] in [dict getdef $table [dict get $node ns] {}]}]
     }
-    # Whether an outer child of a message decrypted under $p is kept.
-    proc outsideOk {node p} {
+    # Whether an outer child of a message decrypted under $p is kept;
+    # $opened 0 for a message whose ciphertext did not open to a sender's
+    # device (LEGACY_PATCHES).
+    proc outsideOk {node p {opened 1}} {
         variable SERVER_SIDE; variable PEER_SIGNALS; variable LEGACY_OUTSIDE; variable EITHER_SIDE
+        variable LEGACY_PATCHES
         if {[inTable $SERVER_SIDE $node] || [inTable $PEER_SIGNALS $node]
                 || [inTable $EITHER_SIDE $node]} { return 1 }
         if {$p ne "legacy" || ![inTable $LEGACY_OUTSIDE $node]} { return 0 }
+        if {!$opened && [inTable $LEGACY_PATCHES $node]} { return 0 }
         # A reply's fallback is taken only as a quote: without it 0.3 has
         # nowhere to mark one, and the quote stayed in the text under the
         # reply. Marked `outside` (SynthesisePlain), reply::fallback_ranges
         # cuts nothing but `>` lines at the body's start, so a forged one
-        # hides no word.
+        # hides no word. A retraction's marks its body as the fallback it
+        # is (XEP-0424 6.1: never shown beside a <retract/> anyway).
         if {[dict get $node tag] eq "fallback"} {
-            return [expr {[dict getdef [dict get $node attrs] for ""] in {urn:xmpp:sfs:0 urn:xmpp:reply:0}}]
+            return [expr {[dict getdef [dict get $node attrs] for ""] in {
+                urn:xmpp:sfs:0 urn:xmpp:reply:0 urn:xmpp:message-retract:1}}]
         }
         # A <reference/> only as a SIMS share.
         if {[dict get $node tag] eq "reference"} {
@@ -6437,7 +6464,7 @@ tacky::type tacky_omemo {
                 lappend droppedOut [dict get $c tag]
                 continue
             }
-            if {[outsideOk $c $p]} {
+            if {[outsideOk $c $p [expr {$fp ne "" && $failed eq "" && !$sealed}]]} {
                 if {$p eq "legacy" && [dict get $c tag] in {file-sharing reference}} {
                     set c [legacyShare $c]
                 }

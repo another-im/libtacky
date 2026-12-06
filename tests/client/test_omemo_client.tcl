@@ -2425,13 +2425,21 @@ test omemo-client-retraction-rides-inside-the-v2-envelope {in a chat on OMEMO 2 
         {origin-id encrypted retract encryption store} 1 0 urn:xmpp:omemo:2 \
         {retract body fallback} 1 {This message was retracted.} urn:xmpp:message-retract:1]
 
-test omemo-client-retraction-stays-clear-for-omemo-0.3 {to a peer on OMEMO 0.3, which has no envelope, a retraction goes in the clear as before: its readers look nowhere else (interop#9 S14)} \
+test omemo-client-retraction-to-omemo-0.3-goes-as-a-correction-does {to a peer on OMEMO 0.3, which has no envelope, a retraction goes as a correction does there: its fallback body sealed under 0.3, the <retract/> and its <fallback/> beside the ciphertext, XEP-0384's fallback body and the 0.3 marker; the clear retraction Conversations and Monocles refused, its encryption not the message's (issue 75)} \
     {*}$::test::omemoclient::common -body {
         ::test::omemoclient::up
         ::test::omemoclient::romeoOffers legacy
         set s [::test::omemoclient::retractRomeo]
-        ::test::omemoclient::tags $s
-    } -result {origin-id retract body fallback store}
+        set target [dict get [lindex [::test::omemoclient::romeoRows] end] origin_id]
+        list [::test::omemoclient::shape $s] [::test::omemoclient::tags $s] \
+            [expr {[xsearch $s retract -ns urn:xmpp:message-retract:1 -get @id] eq $target}] \
+            [xsearch $s fallback -ns urn:xmpp:fallback:0 -get @for] \
+            [expr {[xsearch $s body -get body] eq $::xmpp::client::omemo::FALLBACK_BODY}] \
+            [xsearch $s encryption -ns urn:xmpp:eme:0 -get @namespace] \
+            [::test::omemoclient::readsAs $::R $s legacy]
+    } -result [list [list [list legacy [list $::test::omemoclient::RDEV]]] \
+        {origin-id encrypted retract body fallback encryption store} 1 \
+        urn:xmpp:message-retract:1 1 eu.siacs.conversations.axolotl {This message was retracted.}]
 
 # The user's ruling of 2026-11-10 (interop#25 S14): whether a retraction can
 # go sealed is the peer side's to decide. Our own other device on 0.3 alone
@@ -2463,7 +2471,7 @@ test omemo-client-retraction-sealed-past-our-own-0.3-device {in a chat on OMEMO 
     } -result [list [list [list v2 [list $::test::omemoclient::RDEV]]] \
         {origin-id encrypted retract encryption store} 1 {retract body fallback}]
 
-test omemo-client-retraction-clear-past-our-own-0.3-device-without-the-hint {with retract_hint "0" no bare <retract/> would reach our own 0.3-only device, so the retraction stays in the clear for it as before (interop#25 S14)} \
+test omemo-client-retraction-double-envelope-past-our-own-0.3-device-without-the-hint {with retract_hint "0" no bare <retract/> would reach our own 0.3-only device, so the retraction goes in a double envelope as a correction does: the :2 element holds it all, the 0.3 one its fallback body, with the <retract/> and <fallback/> beside them for that device, no clear retraction (issue 75; interop#25 S14)} \
     {*}$::test::omemoclient::common -body {
         ::test::omemoclient::up
         c setting set -key retract_hint -value 0
@@ -2481,18 +2489,28 @@ test omemo-client-retraction-clear-past-our-own-0.3-device-without-the-hint {wit
         ::test::omemoclient::settleClient
         ::test::omemoclient::romeoOffers v2
         set s [::test::omemoclient::retractRomeo]
+        set out [list [::test::omemoclient::shape $s] [::test::omemoclient::tags $s] \
+            [::test::omemoclient::readsAs $J2 $s legacy] \
+            [::test::omemoclient::tags [::test::omemoclient::v2Content $s]] \
+            [xsearch $s encryption -ns urn:xmpp:eme:0 -get @namespace]]
         $J2 destroy
-        list [::test::omemoclient::shape $s] [::test::omemoclient::tags $s]
-    } -result {{} {origin-id retract body fallback store}}
+        set out
+    } -result [list [list [list legacy 777] [list v2 [list $::test::omemoclient::RDEV]]] \
+        {origin-id encrypted encrypted retract body fallback encryption store} \
+        {This message was retracted.} {body retract fallback} urn:xmpp:omemo:2]
 
-test omemo-client-retraction-stays-clear-for-a-peer-0.3-device {a peer's device on 0.3 alone beside his :2 one still sends the whole retraction in the clear: only our own 0.3 devices are left out of that choice (interop#25 S14)} \
+test omemo-client-retraction-double-envelope-for-a-peer-0.3-device {a peer's device on 0.3 alone beside his :2 one gets the retraction as a correction goes to him: a double envelope, the :2 element holding it all, the 0.3 one its fallback body, the <retract/> and <fallback/> beside them; only our own 0.3 devices are left out of the :2-only choice (issue 75; interop#25 S14)} \
     {*}$::test::omemoclient::common -body {
         ::test::omemoclient::up
         ::test::omemoclient::romeoDevice 4343
         ::test::omemoclient::romeoLists [list $::test::omemoclient::RDEV 4343] [list $::test::omemoclient::RDEV]
         set s [::test::omemoclient::retractRomeo]
-        list [::test::omemoclient::shape $s] [::test::omemoclient::tags $s]
-    } -result {{} {origin-id retract body fallback store}}
+        list [::test::omemoclient::shape $s] [::test::omemoclient::tags $s] \
+            [::test::omemoclient::readsAs $::test::omemoclient::RH(4343) $s legacy] \
+            [::test::omemoclient::tags [::test::omemoclient::v2Content $s]]
+    } -result [list [list [list legacy 4343] [list v2 [list $::test::omemoclient::RDEV]]] \
+        {origin-id encrypted encrypted retract body fallback encryption store} \
+        {This message was retracted.} {body retract fallback}]
 
 test omemo-client-reads-a-retraction-inside-the-v2-envelope {a retraction romeo sends inside an OMEMO 2 envelope retracts his message and makes no row of its fallback body (interop#9 S14)} \
     {*}$::test::omemoclient::common -body {
@@ -2503,6 +2521,69 @@ test omemo-client-reads-a-retraction-inside-the-v2-envelope {a retraction romeo 
         ::test::omemoclient::settleClient
         lmap r [::test::omemoclient::romeoRows] { list [dict get $r retracted] [dict get $r encryption] }
     } -result {{1 omemo}}
+
+# ---- a reaction or a retraction beside a 0.3 ciphertext (issue 75) ------------
+#
+# Monocles (as Conversations) sends a 0.3 envelope sealing the fallback text
+# with the <reactions/>, or the <retract/> and its <fallback/>, in the clear
+# beside it: the only place 0.3 has for them. They were dropped, and the
+# fallback text shown as a message of its own.
+
+test omemo-client-reads-a-reaction-beside-a-0.3-ciphertext {a reaction romeo sends in the clear beside a 0.3 ciphertext lands on his message, and its sealed fallback text makes no row (issue 75)} \
+    {*}$::test::omemoclient::common -body {
+        set first [::test::omemoclient::romeoUpAndSends legacy "mango"]
+        c conn feed [::test::omemoclient::romeoSends "👍" legacy [list \
+            [j reactions -ns urn:xmpp:reactions:0 -id [xsearch $first -get @id] { j reaction -body 👍 }]]]
+        ::test::omemoclient::settleClient
+        set rows [::test::omemoclient::romeoRows]
+        list [lmap r $rows { dict get $r body }] \
+            [dict keys [dict get [lindex [::test::omemoclient::said $::test::omemoclient::ROMEO] 0] reactions]]
+    } -result {mango 👍}
+
+test omemo-client-reads-a-retraction-beside-a-0.3-ciphertext {a retraction of his own message romeo sends beside a 0.3 ciphertext, the <retract/> and its <fallback/> in the clear and the fallback text sealed, retracts it and makes no row of the fallback (issue 75)} \
+    {*}$::test::omemoclient::common -body {
+        set first [::test::omemoclient::romeoUpAndSends legacy "mango"]
+        c conn feed [::test::omemoclient::romeoSends "This message was retracted." legacy [list \
+            [j retract -ns urn:xmpp:message-retract:1 -id [xsearch $first -get @id]] \
+            [j fallback -ns urn:xmpp:fallback:0 -for urn:xmpp:message-retract:1] \
+            [j store -ns urn:xmpp:hints]]]
+        ::test::omemoclient::settleClient
+        lmap r [::test::omemoclient::romeoRows] { list [dict get $r retracted] [dict get $r encryption] }
+    } -result {{1 omemo}}
+
+test omemo-client-a-retraction-beside-a-0.3-ciphertext-of-our-message-is-refused {a retraction romeo sends beside a 0.3 ciphertext naming our message retracts nothing and makes no row of its fallback: a sender retracts his own messages alone, as in the clear (issue 75)} \
+    {*}$::test::omemoclient::common -body {
+        ::test::omemoclient::up
+        ::test::omemoclient::romeoOffers legacy
+        ::test::omemoclient::sendRomeo "mango"
+        ::test::omemoclient::romeoLearnsJuliet legacy
+        set ours [dict get [lindex [::test::omemoclient::romeoRows] end] origin_id]
+        c conn feed [::test::omemoclient::romeoSends "This message was retracted." legacy [list \
+            [j retract -ns urn:xmpp:message-retract:1 -id $ours] \
+            [j fallback -ns urn:xmpp:fallback:0 -for urn:xmpp:message-retract:1]]]
+        ::test::omemoclient::settleClient
+        lmap r [::test::omemoclient::romeoRows] { list [dict get $r body] [dict get $r retracted] }
+    } -result {{mango 0}}
+
+test omemo-client-a-retraction-beside-an-unreadable-0.3-ciphertext-applies-nothing {a <retract/> beside a 0.3 ciphertext that is not for us retracts nothing: it is taken only beside an envelope that opened, from the device it authenticates (issue 75)} \
+    {*}$::test::omemoclient::common -body {
+        set first [::test::omemoclient::romeoUpAndSends legacy "mango"]
+        set s [::test::omemoclient::romeoSends "This message was retracted." legacy [list \
+            [j retract -ns urn:xmpp:message-retract:1 -id [xsearch $first -get @id]] \
+            [j fallback -ns urn:xmpp:fallback:0 -for urn:xmpp:message-retract:1]]]
+        set enc [lindex [xsearch $s encrypted] 0]
+        set encD [::xmpp::client::omemo::encFromNode $enc]
+        dict set encD keys [lmap k [dict get $encD keys] { dict set k device 7; set k }]
+        set s [dict set s children [lmap ch [dict get $s children] {
+            if {[dict get $ch tag] eq "encrypted"} { set ch [::xmpp::client::omemo::encToNode $encD] }
+            set ch
+        }]]
+        c conn feed $s
+        ::test::omemoclient::settleClient
+        set rows [::test::omemoclient::romeoRows]
+        list [dict get [lindex $rows 0] body] [dict get [lindex $rows 0] retracted] \
+            [expr {"This message was retracted." in [lmap r $rows { dict get $r body }]}]
+    } -result {mango 0 0}
 
 # ---- peer signals inside a :2 envelope, as a sender that seals them sends them
 # (interop#9 S15: what our reader does with them, whatever we send) ----------

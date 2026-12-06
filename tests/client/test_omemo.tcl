@@ -3370,7 +3370,7 @@ proc ::test::omemo::childTags {s} {
 }
 
 
-test omemo-outer-content-dropped {OOB, SIMS, BOB, reactions and retractions beside the ciphertext are dropped under both profiles; the legacy profile keeps the share, without its sources, and a reply's fallback, which reply.tcl takes only as a quote (test_message_reply.tcl), so this one, over the sender's own words, cuts nothing; :2 keeps neither} \
+test omemo-outer-content-dropped {OOB, SIMS and BOB beside the ciphertext are dropped under both profiles, reactions and retractions under :2; the legacy profile keeps the share, without its sources, a reaction and a retraction, which it has nowhere else for (issue 75), and a reply's fallback, which reply.tcl takes only as a quote (test_message_reply.tcl), so this one, over the sender's own words, cuts nothing; :2 keeps none of them} \
     {*}$common -body {
         ::test::omemo::up
         set out {}
@@ -3394,7 +3394,7 @@ test omemo-outer-content-dropped {OOB, SIMS, BOB, reactions and retractions besi
                 [llength [xsearch $s file-sharing -ns urn:xmpp:sfs:0 sources]]
         }
         set out
-    } -result {v2 {authentic text} {body encryption stanza-id} 0 legacy {authentic text} {body encryption fallback file-sharing stanza-id} 0}
+    } -result {v2 {authentic text} {body encryption stanza-id} 0 legacy {authentic text} {body encryption fallback file-sharing reactions retract stanza-id} 0}
 
 test omemo-outer-routing-kept {the server's side of the stanza and a peer's signalling still stand beside the ciphertext (under the first profile spoken)} \
     {*}$common -body {
@@ -3430,6 +3430,23 @@ test omemo-legacy-outer-pointers-kept {under legacy an outer <replace/> and <rep
         set s [lindex [c delivered] 0]
         list [xsearch $s body -get body] [xsearch $s replace -get @id] [xsearch $s reply -get @id]
     } -result {{fixed text} earlier earlier}
+
+test omemo-legacy-outer-reaction-and-retraction-kept {under legacy an outer <reactions/>, and an outer <retract/> with its <fallback/>, are kept beside a ciphertext that opened: 0.3 has no other place for them (issue 75)} \
+    {*}$common -body {
+        ::test::omemo::up
+        ::test::omemo::romeoLearnsJuliet
+        c clear
+        c feed [::test::omemo::romeoSends "👍" legacy "" [list \
+            [j reactions -ns urn:xmpp:reactions:0 -id earlier { j reaction -body 👍 }]]]
+        set s [lindex [c delivered] 0]
+        set out [list [xsearch $s reactions -get @id] [xsearch $s reactions reaction -get body]]
+        c clear
+        c feed [::test::omemo::romeoSends "This message was retracted." legacy "" [list \
+            [j retract -ns urn:xmpp:message-retract:1 -id earlier] \
+            [j fallback -ns urn:xmpp:fallback:0 -for urn:xmpp:message-retract:1]]]
+        set s [lindex [c delivered] 0]
+        lappend out [xsearch $s retract -get @id] [xsearch $s fallback -get @for]
+    } -result {earlier 👍 earlier urn:xmpp:message-retract:1}
 
 
 test omemo-legacy-outer-thread-kept {under legacy an outer XEP-0201 <thread/> is kept, a pointer like <reply/>} \
