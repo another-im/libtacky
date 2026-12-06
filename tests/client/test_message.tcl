@@ -2756,6 +2756,26 @@ test message-server-offset-ignores-the-noise-of-its-measurement \
         lappend out [$::_client message ServerOffset]
     } -result {0 -120000000 -120000000 -60000000}
 
+# interop#88 bug 5: an offset within the deadband of none, kept from an
+# earlier build, was held against every later measurement (settled to 0,
+# within the deadband of it) and never let go.
+test message-server-offset-held-within-the-deadband-gives-way \
+    {a kept offset of 180 ms (within the deadband of none) gives way to this session's measurement of -74 ms: the offset is none, and so is the one stored; a kept one past the deadband still holds against noise} \
+    {*}$msg_common \
+    -body {
+        [$::_client store] commit [list [::tacky::core::storage::op_module_put_text \
+            [$::_client account_id] message server_offset 180000]]
+        set held [$::_client message ServerOffset]
+        $::_client message OnServerTime [dict create offset_ms -74]
+        set now [$::_client message ServerOffset]
+        set kept [[$::_client store] module_get_text [$::_client account_id] message server_offset]
+        list $held $now $kept \
+            [::tacky_message::settle_offset -74000 180000] \
+            [::tacky_message::settle_offset 30200000 30000000] \
+            [::tacky_message::settle_offset -74000 -4999999] \
+            [::tacky_message::settle_offset 2000000 ""]
+    } -result {180000 0 0 0 30000000 0 0}
+
 test message-server-offset-measured-during-a-run-waits-for-its-end \
     {an answer that moves the offset while the account's archive run is out is held, the run's pages filed by the offset they began with, and goes in when the run ends} \
     {*}$msg_common \
