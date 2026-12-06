@@ -414,6 +414,20 @@ test notify-catchup-no-realert {settling twice does not announce the backlog aga
         list $first [llength $::alerts]
     } -result {3 3}
 
+test notify-catchup-carries-the-message-ids {a backlog alert names the message's origin-id and archive id, as a live one does} \
+    {*}$notify_common -body {
+        set ::ids {}
+        tacky listen notify <Notify> {apply {{ev} {
+            lappend ::ids [dict get $ev -id] [dict get $ev -server_id]
+        }}}
+        $::_client message messagestore store [list [dict create \
+            timestamp [clock microseconds] chat_jid alice@example.com \
+            from_jid alice@example.com/phone body "backlog" \
+            server_id arch-9 own_id "" origin_id orig-9 raw_xml "" server_status ""]]
+        notify_catchup_done alice@example.com
+        set ::ids
+    } -result {orig-9 arch-9}
+
 test notify-catchup-respects-mute {a muted chat's backlog stays silent} \
     {*}$notify_common -body {
         tacky notify set -acc $acc -chat alice@example.com -muted 1

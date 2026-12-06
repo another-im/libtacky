@@ -480,11 +480,14 @@ tacky::type tacky_notify {
         set rows [$self Store unreadTail \
             $opts(-jid) [$self Floor] $CatchupBurstMax]
         foreach row [lreverse $rows] {
-            lassign $row ts mention fromJid body attachments silent
+            lassign $row ts mention fromJid body attachments silent originId serverId
             if {![$self ShouldNotify $opts(-jid) $mention]} continue
+            # The ids, as a live alert's (OnNew): a host that showed the
+            # push for the message tells of it once.
             $self Notify [dict create jid $opts(-jid) ts $ts mention $mention \
                 from $fromJid body [RowPreview $body $attachments] \
-                silent [expr {$silent eq "1"}] quiet [$self QuietFor $opts(-jid) $mention]]
+                silent [expr {$silent eq "1"}] quiet [$self QuietFor $opts(-jid) $mention] \
+                id $originId server_id $serverId]
         }
     }
 
