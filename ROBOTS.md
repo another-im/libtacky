@@ -2562,6 +2562,28 @@ them. Line numbers drift.
   transaction of the first (Rekey) writes `<old>.aps-journal`, which the
   second never sees as hot, and an older build under the old name makes an
   empty `<old>.aps`. Needs two processes.
+- **Prosody's mod_proxy65 holds a relayed stream's tail** (interop#88
+  bug 8, 2026-12-06; not ours). libtacky receiving 7000 bytes that
+  slixmpp wrote in one piece through Prosody 13.0.7's proxy stopped at
+  4096, then "no byte moved for 60 s". mod_proxy65 links the two ends
+  with net.server_epoll's `link(from, to, 4096)`: `onincoming` pauses
+  `from` and writes to `to`, and `to`'s drain resumes `from` with
+  `set(true)` alone, while LuaSocket's `receive(4096)` had read up to its
+  8 KiB buffer from the socket; the rest waits in that buffer
+  (`conn:dirty()`, checked in `onreadable` only while reading is wanted,
+  which the pause has just turned off) until the sender's socket is
+  readable again: more bytes, or its close. The receiver's read path is
+  the same as 1.2.12's (S5bReady, S5bReadable), the same run's T1 took
+  8000 bytes in one write directly, and the stand's proxy (ejabberd)
+  passes; 1.2.12's pass was timing (the bytes reaching Prosody in more
+  than one read). Nothing on the receiving side moves them; as the
+  sender libtacky writes 4 KiB at a time and half-closes after the last
+  byte (S5B_WRITE, S5bHalfClose, since 1.2.10), and a sender that writes
+  more at once and waits for `<received/>` before closing stalls there.
+  test_jinglefile_s5b's s5b-mediated-receive-in-pieces-* hold the
+  receiver to taking a relayed stream in any number of pieces. Worth a
+  report to Prosody (server_epoll `resume` could check `dirty()` as
+  `pausefor` does).
 - **By design, noted.** `account link_device` and `oauth_begin` with junk
   device or client names dial and answer after the 20 s connect timeout.
   The 16-sender cap on expected hashes fails open to "unverified"
