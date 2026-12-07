@@ -2,6 +2,25 @@
 
 ## Unreleased
 
+Host-visible
+- Calls: the SAS is committed with peers that do it too (eight emoji,
+  `sas_committed` in `<Security>` and `list`); the older seven say
+  `sas_committed` false, to be shown as weaker.
+- Calls: a peer that sealed a call before and now sends in the clear
+  gets a `<Warning>` (`unsealed: ...`).
+
+Fixed
+- Calls: a muted or held call no longer sends the microphone or plays
+  the peer on a line the peer's content-add brings; a peer-offered video
+  line sends no camera before attachVideoSender (webrtc).
+- Group calls: a leg that comes up after the camera was turned off, or
+  while muted, starts that way (a newcomer's leg lost the mute too).
+- An archived JMI retract or finish ends a call only from the caller.
+- A message the call tier kept is filed at its arrival there, not at a
+  `<delay/>` its sender wrote.
+- WebSocket connect with more than 16 strings (headers, overrides, a
+  proxy's login) no longer corrupts the heap (LiveKit with pinned hosts).
+
 ## 1.3.4 — 2026-12-07
 
 A patch of the 1.3 line: alerts after reading elsewhere and after a

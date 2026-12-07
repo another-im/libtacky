@@ -2557,6 +2557,16 @@ with a test that fails without it). tacky-xmpp's findings are left out: the
 stream core rework replaces that code, and its requirements R1..R24 carry
 them. Line numbers drift.
 
+- **A second audio content is still taken** (the audit of 2026-12-07,
+  H1, left on purpose): a peer's content-add of audio beside the call's
+  audio is answered with a second microphone line. Since the fix round
+  of 2026-12-07 it starts muted with the call and hold reaches it, so
+  nothing leaks; refusing it would turn away a peer that means it.
+- **The call SAS commitment does not cover the callee's certificate**
+  (2026-12-07): the callee's fingerprint comes last, in its
+  session-accept, so a party in the middle can still grind its own
+  certificate against the fixed eight emoji (2^48 tries during the
+  setup). Covering it needs a certificate made before the proceed.
 - **Encrypted files are opened whole.** A plain download is hashed and
   landed in 64 KiB pieces (`tacky::crypto::digest_file`), but an OMEMO or
   aesgcm one is still decrypted in memory, since the AES-GCM open is
