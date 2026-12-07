@@ -23,6 +23,8 @@ Fixed
 - Chat states go 1:1 only to a party that sees our presence, as
   receipts do; `<gone/>` is not sent to rooms nor told from occupants.
 - Clear receipts, markers and chat states carry an origin-id.
+- In a room without occupant ids, a waiting correction or retraction
+  no longer lands on a later holder's message under the same nick.
 - Time and version answer only contacts who see our presence (from or
   both), no longer a `to` contact.
 

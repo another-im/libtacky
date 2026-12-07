@@ -15893,6 +15893,15 @@ tacky::type tacky_message {
             if {$row eq ""} return
             dict set patch timestamp $pts
             dict set patch target_ts $ts
+            # A patch authorised by a nick's tenure (a room that vouches
+            # for no occupant ids: here_since, nick_since) names a message
+            # its sender had sent: one that came after the patch is a
+            # later holder's of the nick, who may have reused the id.
+            if {$kind in {edit retract} && $ts > $pts
+                    && ([dict exists $patch sender here_since] || [dict exists $patch sender nick_since])} {
+                jlog debug "patch $chatJid: a waiting $kind by a nick's tenure does not reach a later message"
+                continue
+            }
             switch -- $kind {
                 edit {
                     if {![$self CorrectionAllowed $chatJid $patch $row]} continue

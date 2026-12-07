@@ -4611,6 +4611,29 @@ test muc-noids-delayed-correction-dropped \
         list [dict get $m content body] [dict get $m edited]
     } -result {helo 0}
 
+test muc-noids-deferred-correction-not-applied-to-the-nicks-next-holder \
+    {in a room without occupant ids a live correction (and a retraction) naming an id not stored waits; when its author left and someone else, under the same nick, sends a message under that id, the waiting patches do not touch it} \
+    {*}$muc_common \
+    -body {
+        muc_noids_room
+        c.conn feed [j message -type groupchat -id c1 -from room@muc.example.com/other {
+            j replace -ns urn:xmpp:message-correct:0 -id later
+            j body -body "HACKED"
+        }]
+        c.conn feed [j message -type groupchat -from room@muc.example.com/other {
+            j retract -ns urn:xmpp:message-retract:1 -id later
+        }]
+        c.conn feed [muc_presence from room@muc.example.com/other self 0 type unavailable]
+        after 2
+        c.conn feed [muc_presence from room@muc.example.com/other self 0]
+        after 2
+        c.conn feed [j message -type groupchat -id later -from room@muc.example.com/other {
+            j stanza-id -ns urn:xmpp:sid:0 -id srv9 -by room@muc.example.com
+            j body -body "the newcomer's own words"
+        }]
+        lmap r [muc_msgs] { list [dict getdef [dict getdef $r content {}] body ""] [dict get $r edited] [dict get $r retracted] }
+    } -result {{helo 0 0} {{the newcomer's own words} 0 0}}
+
 test muc-noids-live-retraction-by-present-nick \
     {in a room without occupant ids the present author's live retraction tombstones its row} \
     {*}$muc_common \
