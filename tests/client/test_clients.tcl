@@ -391,6 +391,18 @@ test clients-self-1-by-software-and-device \
         }]
     } -result {{a 1} {b 0} {c 0} {d 0}}
 
+test clients-self-1-on-a-hidden-route-is-libtacky \
+    {an unnamed device on a proxied account said libtacky as its device (no hostname, audit 2026-12-07 I5): that row is self 1, one named after the machine 0} \
+    {*}$clients_common \
+    -body {
+        c.conn configure -device-name "" -proxy {host 127.0.0.1 port 9050}
+        set mine [info hostname]
+        selves [clients_list_of [string map [list @HOST@ $mine] {
+            j client -connected true -id a -type session { j user-agent { j software -body libtacky; j device -body libtacky } }
+            j client -connected true -id b -type session { j user-agent { j software -body libtacky; j device -body @HOST@ } }
+        }]]
+    } -result {{a 1} {b 0}}
+
 test clients-self-1-needs-exactly-one-candidate \
     {two connected rows that could each be this device: neither is marked} \
     {*}$clients_common \

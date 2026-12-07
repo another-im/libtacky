@@ -415,11 +415,24 @@ proc dial_endpoint {domain url connectHost port tls} {
 # connect, which is where a wrong path should be noticed.
 # The XEP-0388 <device/> name: what the host said, else the machine's own
 # name -- a session list the user reads should say something, and the
-# hostname is the one name every host has.
-proc device_name {name} {
+# hostname is the one name every host has. HIDDEN (device_hidden): an
+# account reached through a proxy or over Tor or I2P, where the machine's
+# name would say who is behind it (audit 2026-12-07 I5): libtacky then.
+proc device_name {name {hidden 0}} {
     if {$name ne ""} { return $name }
-    set host [info hostname]
+    set host [expr {$hidden ? "" : [info hostname]}]
     return [if {$host eq ""} {string cat libtacky} else {string cat $host}]
+}
+
+# Whether an account's route hides where it comes from: a proxy, or a
+# server, host or WebSocket URL that is a .onion or .i2p name.
+proc device_hidden {proxy args} {
+    if {$proxy ne ""} { return 1 }
+    foreach h $args {
+        regexp {^[a-zA-Z]+://(?:[^@/]*@)?([^:/?#]*)} $h -> h
+        if {[regexp -nocase {\.(onion|i2p)\.?$} $h]} { return 1 }
+    }
+    return 0
 }
 
 proc tls_ca_pem {paths} {
@@ -910,7 +923,8 @@ tacky::type conn {
             -tls-overrides $options(-tls-overrides) \
             -proxy $options(-proxy) \
             -user-agent-id $options(-user-agent-id) \
-            -device-name [device_name $options(-device-name)] \
+            -device-name [device_name $options(-device-name) [device_hidden $options(-proxy) \
+                $options(-host) $options(-connect-host) $options(-url)]] \
             -software $options(-software) \
             -fast-token $options(-fast-token) \
             -fast-token-mechanism $options(-fast-token-mechanism) \
