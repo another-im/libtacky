@@ -21,6 +21,9 @@
  *             percent-encoded, IPv6) accepted, one nobody parses refused
  *   relay     relay_only (1.5) with a STUN server and no TURN one: no
  *             candidate gathered, none in the offer
+ *   certificate (ABI 1.9) a certificate made before the pc: the pc made
+ *             with it offers its fingerprint, another pc does not, one
+ *             that does not parse is refused
  *   call      audio both ways and video A -> B: offer and answer, trickle
  *             ICE, track and videoChannel events, frames read off B's
  *             stream, the stats
@@ -640,6 +643,51 @@ static void t_relay(void)
     CHECK(ld && ld->text);
     CHECK(strstr(ld->text, "a=candidate:") == NULL);
     EQ(tacky_media_close_peer(pc), TACKY_MEDIA_OK);
+}
+
+/* ABI 1.9: a certificate made before the pc, and the pc made with it
+ * offers exactly its fingerprint (a call binds that fingerprint in its
+ * signalling before the pc exists); another pc's own is another one, and
+ * one that does not parse fails create_peer. */
+static void t_certificate(void)
+{
+    uint32_t caps = 0;
+    EQ(tacky_media_capabilities(A.b, &caps), TACKY_MEDIA_OK);
+    CHECK(caps & TACKY_MEDIA_CAP_CERTIFICATE);
+    char *pem = NULL, *fp = NULL;
+    EQ(tacky_media_generate_certificate(A.b, &pem, &fp), TACKY_MEDIA_OK);
+    CHECK(pem && fp && strstr(pem, "BEGIN CERTIFICATE") && strstr(pem, "PRIVATE KEY") && strlen(fp) == 95);
+    char want[160];
+    snprintf(want, sizeof(want), "a=fingerprint:sha-256 %s", fp);
+    int from = g_nrec;
+    tacky_media_peer_config c = local_cfg(0, TACKY_MEDIA_ROLE_OFFERER);
+    c.certificate = pem;
+    tacky_media_pc *pc, *other;
+    EQ(tacky_media_create_peer(A.b, "cert", &c, &pc), TACKY_MEDIA_OK);
+    EQ(tacky_media_add_track(pc, "mic", TACKY_MEDIA_AUDIO, TACKY_MEDIA_SENDRECV), TACKY_MEDIA_OK);
+    EQ(tacky_media_set_local_description(pc, NULL, "offer"), TACKY_MEDIA_OK);
+    g_pc = "cert";
+    CHECK(pump(15.0, described, from));
+    rec *ld = find_last(&A, "cert", TACKY_MEDIA_EV_LOCAL_DESCRIPTION, from);
+    CHECK(ld && ld->text);
+    printf("  certificate: %s, in the offer: %d\n", fp, strcasestr(ld->text, want) != NULL);
+    CHECK(strcasestr(ld->text, want) != NULL);
+    EQ(tacky_media_close_peer(pc), TACKY_MEDIA_OK);
+    tacky_media_peer_config d = local_cfg(0, TACKY_MEDIA_ROLE_OFFERER);
+    int f2 = g_nrec;
+    EQ(tacky_media_create_peer(A.b, "cert2", &d, &other), TACKY_MEDIA_OK);
+    EQ(tacky_media_add_track(other, "mic", TACKY_MEDIA_AUDIO, TACKY_MEDIA_SENDRECV), TACKY_MEDIA_OK);
+    EQ(tacky_media_set_local_description(other, NULL, "offer"), TACKY_MEDIA_OK);
+    g_pc = "cert2";
+    CHECK(pump(15.0, described, f2));
+    ld = find_last(&A, "cert2", TACKY_MEDIA_EV_LOCAL_DESCRIPTION, f2);
+    CHECK(ld && ld->text && strcasestr(ld->text, want) == NULL);
+    EQ(tacky_media_close_peer(other), TACKY_MEDIA_OK);
+    c.certificate = "-----BEGIN CERTIFICATE-----\nnot one\n-----END CERTIFICATE-----\n-----BEGIN PRIVATE KEY-----\nno\n-----END PRIVATE KEY-----\n";
+    CHECK(tacky_media_create_peer(A.b, "cert3", &c, &other) != TACKY_MEDIA_OK);
+    memset(pem, 0, strlen(pem));
+    tacky_media_free(pem);
+    tacky_media_free(fp);
 }
 
 /* ------------------------------------------------------------------ */
@@ -2109,6 +2157,7 @@ static void t_refused(void)
  * and caps, which every other one needs). */
 static const struct { const char *name; void (*fn)(void); } tests[] = {
     { "handles", t_handles }, { "preview", t_preview }, { "ice", t_ice }, { "relay", t_relay },
+    { "certificate", t_certificate },
     { "call", t_call }, { "transform", t_transform }, { "multi", t_multi }, { "codecs", t_codecs },
     { "glare", t_glare }, { "repeat", t_repeat }, { "redact", t_redact }, { "logsink", t_logsink },
     { "callback", t_callback }, { "refused", t_refused },

@@ -51,7 +51,12 @@ namespace eval mockrtc {
         set-audio-volume attach-video-sender attach-video-receiver
         set-video-enabled set-video-device open-preview close-preview stats
         set-frame-transform set-codec-preference set-screen-parent restart-ice
+        generate-certificate
     }
+    # What generate-certificate answers (the `certificate` capability, off
+    # unless a suite plays it with mockrtc::caps): a fingerprint per call,
+    # in order, the last one again once they run out (mockrtc::certs).
+    variable Certs {AA:BB:CC}
 }
 
 proc mockrtc::install {} {
@@ -101,6 +106,14 @@ proc mockrtc::reset {} {
     set Caps $DEFAULT_CAPS
     variable Stats
     array unset Stats
+    variable Certs
+    set Certs {AA:BB:CC}
+}
+
+# The fingerprints generate-certificate answers from now on, one per call.
+proc mockrtc::certs {fps} {
+    variable Certs
+    set Certs $fps
 }
 
 # The flags capabilities answers from now on, over libtackymedia's; the
@@ -209,6 +222,12 @@ proc mockrtc::Dispatch {name args} {
             return [list [dict create name "Mock cam" id cam1 facing 0]]
         }
         buffered-amount { return $Buffered }
+        generate-certificate {
+            variable Certs
+            set fp [lindex $Certs 0]
+            if {[llength $Certs] > 1} { set Certs [lrange $Certs 1 end] }
+            return [dict create pem "MOCK PEM $fp" fingerprint $fp]
+        }
         stats {
             variable Stats
             set pc [lindex $args 0]

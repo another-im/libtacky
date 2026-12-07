@@ -107,9 +107,16 @@ proc calls_sas_nonce {} {
     return $hex
 }
 
-# The commitment to a nonce: SHA-256 over its hex text, lower-case hex.
-proc calls_sas_commitment {nonce} {
-    return [::sha2::sha256 -hex [string tolower $nonce]]
+# The caller's commitment (calls.tcl, "The SAS commitment"): SHA-256 over
+# its nonce (lower-case hex), a newline and its DTLS fingerprint as
+# calls_fp_normalise has it, as lower-case hex.
+proc calls_sas_commitment {nonce fp} {
+    return [::sha2::sha256 -hex "[string tolower $nonce]\n[calls_fp_normalise $fp]"]
+}
+
+# A normalised fingerprint with its colons back: "AB:CD:...".
+proc calls_fp_colons {fp} {
+    return [join [regexp -all -inline {..} [calls_fp_normalise $fp]] :]
 }
 
 proc calls_sas_emoji {sas} {

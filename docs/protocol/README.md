@@ -55,7 +55,7 @@ All private PEP nodes of the account, sealed to its own devices.
 | `https://ns.another.im/mls/1` | MLS in a MUX text channel, the channel's service as Delivery Service | Removed in 1.3.0, parked for 1.4 (tag `park/mls-1.4`, where mls-1.md is) | v1.3.0-rc1 | - |
 | `https://ns.another.im/jingle/jet-omemo/2` | XEP-0391 envelope: the JET transport secret inside an OMEMO 2 / XEP-0420 envelope | Implemented (MOSTLY) | v1.1.0-beta1 | [jingle-jet-omemo-2.md](jingle-jet-omemo-2.md), full text [../proposals/jet-omemo-2.md](../proposals/jet-omemo-2.md) |
 | `https://ns.another.im/jingle/dtls-omemo/0` | Disco feature: a file transfer's data-channel DTLS fingerprints are sealed with OMEMO | Implemented (MOSTLY) | v1.1.0-beta1 | [jingle-dtls-omemo-0.md](jingle-dtls-omemo-0.md) |
-| `https://ns.another.im/jingle/sas-commit/0` | A call's SAS commitment: the caller's hash of a nonce in its propose, the callee's nonce in its proceed, the caller's nonce revealed in its session-initiate; the code then eight emoji over both nonces and every fingerprint | Implemented | v1.3.5 | [jingle-sas-commit-0.md](jingle-sas-commit-0.md) |
+| `https://ns.another.im/jingle/sas-commit/0` | A call's SAS commitment: the caller's hash of a nonce and its DTLS fingerprint in its propose, the callee's nonce and fingerprint in its proceed, the caller's nonce revealed in its session-initiate, each side's certificate made before its pc; the code then eight emoji over both nonces and every fingerprint | Implemented | v1.3.5 | [jingle-sas-commit-0.md](jingle-sas-commit-0.md) |
 | `https://ns.another.im/p2p/0` | Session-id marker on an older build's direct-file announcement | Legacy | v0.9.9-alpha3 | [p2p-0.md](p2p-0.md) |
 
 ## Messages

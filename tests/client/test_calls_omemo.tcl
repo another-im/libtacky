@@ -955,81 +955,187 @@ proc ::test::callsomemo::sentSas {action tag} {
     return $found
 }
 
-test calls-sas-commitment-caller {the caller commits to a nonce in its propose, takes the callee's from the proceed, reveals its own in the session-initiate, and the SAS is the committed one: eight emoji over both nonces and both fingerprints} \
+# The peer's certificate as a 32-byte fingerprint, and another.
+set ::test::callsomemo::FPB [join [lrepeat 32 DD] :]
+set ::test::callsomemo::FPX [join [lrepeat 32 EE] :]
+
+# The backend makes certificates ahead (webrtc's and datachannel's
+# `certificate`), its next ones those of $fps.
+proc ::test::callsomemo::certs {fps} {
+    mockrtc::caps {certificate 1}
+    mockrtc::certs $fps
+    tacky_media_reopen
+}
+
+# Romeo's proceed answering a commitment: his nonce and the fingerprint he
+# binds ("" leaves either out).
+proc ::test::callsomemo::proceedBinding {sid nonce fp} {
+    variable RFULL; variable JFULL; variable NS_JMI; variable NS_SAS
+    return [j message -from $RFULL -to $JFULL -type chat {
+        j proceed -ns $NS_JMI -id $sid {
+            if {$nonce ne ""} { j nonce -ns $NS_SAS -body $nonce }
+            if {$fp ne ""} { j fingerprint -ns $NS_SAS -hash sha-256 -body $fp }
+        }
+    }]
+}
+
+# Juliet calls romeo with certificates made ahead; romeo's proceed binds
+# $fp with nonce $nB. Returns the sid once the session-initiate is out.
+proc ::test::callsomemo::juliet_calls_bound {nB fp} {
+    variable ROMEO; variable OFFER
+    certs {AA:BB:CC}
+    set sid [c.calls start -to $ROMEO]
+    c conn feed [proceedBinding $sid $nB $fp]
+    answerExtdisco
+    mockrtc::fire [pc $sid] localDescription sdp $OFFER sdpType offer
+    settle
+    return $sid
+}
+
+proc ::test::callsomemo::failReason {} {
+    set f [lindex [eventsNamed <Failed>] 0]
+    if {$f eq ""} { return "" }
+    return [dict get $f -reason]
+}
+
+test calls-sas-commitment-caller {the caller commits in its propose to a nonce and the fingerprint of a certificate made before its pc, takes the callee's nonce and bound fingerprint from the proceed, makes its pc with that certificate, reveals its nonce, and shows the committed SAS: eight emoji} \
     {*}$::test::callsomemo::env -body {
+        ::test::callsomemo::up
+        set nB [string repeat b 64]
+        set sid [::test::callsomemo::juliet_calls_bound $nB $::test::callsomemo::FPB]
+        set commit [::test::callsomemo::sentSas propose commit]
+        set nA [xsearch [::test::callsomemo::jingleSent session-initiate] reveal -ns $::test::callsomemo::NS_SAS -get body]
+        set cp [lindex [mockrtc::calls create-peer] end]
+        c conn feed [::test::callsomemo::session session-accept $sid \
+            [list [::test::callsomemo::plainFp $::test::callsomemo::FPB active]]]
+        set ev [lindex [::test::callsomemo::eventsNamed <Security>] 0]
+        list [xsearch $commit -get @hash] [expr {[xsearch $commit -get body] eq [calls_sas_commitment $nA AA:BB:CC]}] \
+            [dict get [lrange $cp 1 end] -certificate] \
+            [dict get $ev -sas_committed] [llength [dict get $ev -sas]] \
+            [expr {[dict get $ev -sas] eq [calls_sas_committed [list $nA $nB] {AA:BB:CC} [list $::test::callsomemo::FPB]]}] \
+            [dict get [lindex [c.calls list] 0] sas_committed]
+    } -result {sha-256 1 {MOCK PEM AA:BB:CC} 1 8 1 1}
+
+test calls-sas-commitment-caller-fingerprint-swapped-after-proceed-fails-closed {a session-accept whose fingerprint is not the one the proceed bound (a party in the middle grinding a certificate of its own after the caller's nonce was out) fails the call with security-error, and no SAS is shown} \
+    {*}$::test::callsomemo::env -body {
+        ::test::callsomemo::up
+        set sid [::test::callsomemo::juliet_calls_bound [string repeat b 64] $::test::callsomemo::FPB]
+        c conn feed [::test::callsomemo::session session-accept $sid \
+            [list [::test::callsomemo::plainFp $::test::callsomemo::FPX active]]]
+        list [::test::callsomemo::failReason] \
+            [xsearch [::test::callsomemo::jingleSent session-terminate] reason security-error -get tag] \
+            [llength [::test::callsomemo::eventsNamed <Security>]]
+    } -result {{the peer's DTLS fingerprint is not the one its proceed bound} security-error 0}
+
+test calls-sas-commitment-caller-without-a-binding-back {a proceed with no nonce, or a nonce and no fingerprint (an older peer, or a server that stripped them): nothing revealed, the older seven, sas_committed false} \
+    {*}$::test::callsomemo::env -body {
+        ::test::callsomemo::up
+        set out {}
+        foreach {nB fp} [list "" "" [string repeat b 64] ""] {
+            set ::_emitted {}
+            c conn clear
+            set sid [::test::callsomemo::juliet_calls_bound $nB $fp]
+            set revealed [xsearch [::test::callsomemo::jingleSent session-initiate] reveal -ns $::test::callsomemo::NS_SAS -get node]
+            c conn feed [::test::callsomemo::session session-accept $sid \
+                [list [::test::callsomemo::plainFp DD:EE:FF active]]]
+            set ev [lindex [::test::callsomemo::eventsNamed <Security>] 0]
+            lappend out [list $revealed [dict get $ev -sas_committed] [expr {[dict get $ev -sas] eq [calls_sas AA:BB:CC DD:EE:FF]}]]
+            c.calls hangup -sid $sid
+        }
+        set out
+    } -result {{{} 0 1} {{} 0 1}}
+
+test calls-sas-commitment-caller-backend-without-certificates {a backend that makes no certificate ahead (the host's, the page's): no commitment in the propose, the older SAS} \
+    {*}$::test::callsomemo::env -body {
+        tacky_media_reopen
         ::test::callsomemo::up
         set sid [c.calls start -to $::test::callsomemo::ROMEO]
-        set commit [::test::callsomemo::sentSas propose commit]
-        set nB [string repeat b 64]
-        c conn feed [::test::callsomemo::jmiSas proceed $sid nonce $nB]
-        ::test::callsomemo::answerExtdisco
-        mockrtc::fire [::test::callsomemo::pc $sid] localDescription sdp $::test::callsomemo::OFFER sdpType offer
-        ::test::callsomemo::settle
-        set nA [xsearch [::test::callsomemo::jingleSent session-initiate] reveal -ns $::test::callsomemo::NS_SAS -get body]
-        c conn feed [::test::callsomemo::session session-accept $sid \
-            [list [::test::callsomemo::plainFp DD:EE:FF active]]]
-        set ev [lindex [::test::callsomemo::eventsNamed <Security>] 0]
-        list [xsearch $commit -get @hash] [expr {[xsearch $commit -get body] eq [calls_sas_commitment $nA]}] \
-            [string length $nA] [dict get $ev -sas_committed] [llength [dict get $ev -sas]] \
-            [expr {[dict get $ev -sas] eq [calls_sas_committed [list $nA $nB] {AA:BB:CC} {DD:EE:FF}]}] \
-            [dict get [lindex [c.calls list] 0] sas_committed]
-    } -result {sha-256 1 64 1 8 1 1}
+        ::test::callsomemo::sentSas propose commit
+    } -result {}
 
-test calls-sas-commitment-caller-without-a-nonce-back {a proceed with no nonce (an older peer, or a server that stripped it): nothing revealed, the older seven, sas_committed false} \
-    {*}$::test::callsomemo::env -body {
-        ::test::callsomemo::up
-        set sid [::test::callsomemo::juliet_calls 0]
-        set revealed [xsearch [::test::callsomemo::jingleSent session-initiate] reveal -ns $::test::callsomemo::NS_SAS -get node]
-        c conn feed [::test::callsomemo::session session-accept $sid \
-            [list [::test::callsomemo::plainFp DD:EE:FF active]]]
-        set ev [lindex [::test::callsomemo::eventsNamed <Security>] 0]
-        list $revealed [dict get $ev -sas_committed] [expr {[dict get $ev -sas] eq [calls_sas AA:BB:CC DD:EE:FF]}]
-    } -result {{} 0 1}
+# Romeo rings juliet with a commitment to nonce $nA and fingerprint $fpA;
+# she accepts with certificates made ahead ($mine).
+proc ::test::callsomemo::romeo_rings_committed {sid nA fpA mine} {
+    certs [list $mine]
+    c conn feed [jmiSas propose $sid commit [calls_sas_commitment $nA $fpA]]
+    settle
+    c.calls accept -sid $sid
+}
 
-test calls-sas-commitment-callee {the callee answers a commitment with its nonce in the proceed, checks the revealed nonce against it, and shows the committed SAS} \
+test calls-sas-commitment-callee {the callee answers a commitment with its nonce and the fingerprint of a certificate made before its pc, makes the pc with it, checks the caller's revealed nonce and fingerprint against the commitment, and shows the committed SAS} \
     {*}$::test::callsomemo::env -body {
         ::test::callsomemo::up
         set sid tk-sasc1
         set nA [string repeat a 64]
-        c conn feed [::test::callsomemo::jmiSas propose $sid commit [calls_sas_commitment $nA]]
-        ::test::callsomemo::settle
-        c.calls accept -sid $sid
+        ::test::callsomemo::romeo_rings_committed $sid $nA AA:BB:CC DD:EE:FF
         set nB [xsearch [::test::callsomemo::sentSas proceed nonce] -get body]
+        set bound [xsearch [::test::callsomemo::sentSas proceed fingerprint] -get body]
         c conn feed [::test::callsomemo::initiateRevealing $sid $nA]
         catch {::test::callsomemo::answerExtdisco}
         ::test::callsomemo::settle
+        set cp [lindex [mockrtc::calls create-peer] end]
         mockrtc::fire [::test::callsomemo::pc $sid] localDescription sdp $::test::callsomemo::ANSWER sdpType answer
         ::test::callsomemo::settle
         set ev [lindex [::test::callsomemo::eventsNamed <Security>] 0]
-        list [string length $nB] [llength [::test::callsomemo::eventsNamed <Failed>]] [dict get $ev -sas_committed] \
+        list [string length $nB] $bound [dict get [lrange $cp 1 end] -certificate] [::test::callsomemo::failReason] \
+            [dict get $ev -sas_committed] \
             [expr {[dict get $ev -sas] eq [calls_sas_committed [list $nA $nB] {DD:EE:FF} {AA:BB:CC}]}]
-    } -result {64 0 1 1}
+    } -result {64 DD:EE:FF {MOCK PEM DD:EE:FF} {} 1 1}
 
 test calls-sas-commitment-callee-wrong-reveal-fails-closed {a revealed nonce that is not the committed one fails the call with security-error} \
     {*}$::test::callsomemo::env -body {
         ::test::callsomemo::up
-        set sid tk-sasc2
-        c conn feed [::test::callsomemo::jmiSas propose $sid commit [calls_sas_commitment [string repeat a 64]]]
-        ::test::callsomemo::settle
-        c.calls accept -sid $sid
-        c conn feed [::test::callsomemo::initiateRevealing $sid [string repeat c 64]]
-        set f [lindex [::test::callsomemo::eventsNamed <Failed>] 0]
-        list [dict get $f -reason] [xsearch [::test::callsomemo::jingleSent session-terminate] reason security-error -get tag]
-    } -result {{the caller's SAS nonce does not match its commitment} security-error}
+        ::test::callsomemo::romeo_rings_committed tk-sasc2 [string repeat a 64] AA:BB:CC DD:EE:FF
+        c conn feed [::test::callsomemo::initiateRevealing tk-sasc2 [string repeat c 64]]
+        list [::test::callsomemo::failReason] [xsearch [::test::callsomemo::jingleSent session-terminate] reason security-error -get tag]
+    } -result {{the caller's SAS nonce and DTLS fingerprint do not match its commitment} security-error}
+
+test calls-sas-commitment-callee-fingerprint-not-committed-fails-closed {the right nonce beside a fingerprint the commitment did not cover (a party in the middle that swapped the caller's) fails the call} \
+    {*}$::test::callsomemo::env -body {
+        ::test::callsomemo::up
+        set nA [string repeat a 64]
+        ::test::callsomemo::romeo_rings_committed tk-sasc4 $nA 11:22:33 DD:EE:FF
+        c conn feed [::test::callsomemo::initiateRevealing tk-sasc4 $nA]
+        ::test::callsomemo::failReason
+    } -result {the caller's SAS nonce and DTLS fingerprint do not match its commitment}
 
 test calls-sas-commitment-callee-no-reveal-fails-closed {a caller that committed and then revealed nothing (a server stripping it, to force the older SAS) fails the call} \
     {*}$::test::callsomemo::env -body {
         ::test::callsomemo::up
-        set sid tk-sasc3
-        c conn feed [::test::callsomemo::jmiSas propose $sid commit [calls_sas_commitment [string repeat a 64]]]
-        ::test::callsomemo::settle
-        c.calls accept -sid $sid
-        c conn feed [::test::callsomemo::initiateRevealing $sid ""]
-        dict get [lindex [::test::callsomemo::eventsNamed <Failed>] 0] -reason
+        ::test::callsomemo::romeo_rings_committed tk-sasc3 [string repeat a 64] AA:BB:CC DD:EE:FF
+        c conn feed [::test::callsomemo::initiateRevealing tk-sasc3 ""]
+        ::test::callsomemo::failReason
     } -result {the caller committed to a SAS nonce and did not reveal it}
 
-test calls-sas-committed-is-eight-and-order-free {the committed SAS: eight indices, the same whichever side is local and whatever order the nonces come in, and not the older seven} -body {
+test calls-sas-commitment-callee-backend-not-using-the-certificate-fails {our answer carrying another fingerprint than the one the proceed bound (a backend that did not use the certificate) fails the call rather than show a SAS over it} \
+    {*}$::test::callsomemo::env -body {
+        ::test::callsomemo::up
+        set nA [string repeat a 64]
+        ::test::callsomemo::romeo_rings_committed tk-sasc5 $nA AA:BB:CC 11:22:33
+        c conn feed [::test::callsomemo::initiateRevealing tk-sasc5 $nA]
+        catch {::test::callsomemo::answerExtdisco}
+        ::test::callsomemo::settle
+        mockrtc::fire [::test::callsomemo::pc tk-sasc5] localDescription sdp $::test::callsomemo::ANSWER sdpType answer
+        ::test::callsomemo::settle
+        list [::test::callsomemo::failReason] [llength [::test::callsomemo::eventsNamed <Security>]]
+    } -result {{our DTLS fingerprint is not the one bound for the call} 0}
+
+test calls-sas-commitment-callee-without-certificates-answers-none {a callee whose backend makes no certificate ahead sends no nonce, expects no reveal, and shows the older SAS} \
+    {*}$::test::callsomemo::env -body {
+        tacky_media_reopen
+        ::test::callsomemo::up
+        c conn feed [::test::callsomemo::jmiSas propose tk-sasc6 commit [calls_sas_commitment [string repeat a 64] AA:BB:CC]]
+        ::test::callsomemo::settle
+        c.calls accept -sid tk-sasc6
+        set n [::test::callsomemo::sentSas proceed nonce]
+        c conn feed [::test::callsomemo::initiateRevealing tk-sasc6 ""]
+        list $n [::test::callsomemo::failReason]
+    } -result {{} {}}
+
+test calls-sas-committed-is-eight-and-order-free {the committed SAS: eight indices, the same whichever side is local and whatever order the nonces come in, and not the older seven; the commitment covers the nonce and the fingerprint} -body {
     set a [calls_sas_committed {n1 n2} {AA:BB} {CC:DD}]
     list [llength $a] [expr {$a eq [calls_sas_committed {n2 n1} {cc:dd} {AA:BB}]}] \
-        [expr {[lrange $a 0 6] eq [calls_sas AA:BB CC:DD]}] [expr {$a eq [calls_sas_committed {n1 n3} {AA:BB} {CC:DD}]}]
-} -result {8 1 0 0}
+        [expr {[lrange $a 0 6] eq [calls_sas AA:BB CC:DD]}] [expr {$a eq [calls_sas_committed {n1 n3} {AA:BB} {CC:DD}]}] \
+        [expr {[calls_sas_commitment n1 AA:BB] eq [calls_sas_commitment n1 aabb]}] \
+        [expr {[calls_sas_commitment n1 AA:BB] eq [calls_sas_commitment n1 AA:BC]}]
+} -result {8 1 0 0 1 0}

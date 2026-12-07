@@ -3,9 +3,13 @@
 ## Unreleased
 
 Host-visible
-- Calls: the SAS is committed with peers that do it too (eight emoji,
+- Calls: the SAS is committed with peers that do it too, each side's
+  DTLS certificate made before its pc and bound in the JMI (eight emoji,
   `sas_committed` in `<Security>` and `list`); the older seven say
   `sas_committed` false, to be shown as weaker.
+- tacky-media ABI 1.9: `tacky_media_generate_certificate`,
+  `tacky_media_peer_config.certificate`, capability `certificate`
+  (webrtc and datachannel); `tacky::media generateCertificate`.
 - Calls: a peer that sealed a call before and now sends in the clear
   gets a `<Warning>` (`unsealed: ...`).
 

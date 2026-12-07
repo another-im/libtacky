@@ -117,8 +117,18 @@ proc ::tacky::media::native::CreatePeer {h args} {
         dict set opts -relay-only 1
     }
     if {$BindAddress ne ""} { dict set opts -bind-address $BindAddress }
+    # A certificate the call bound in its signalling (calls.tcl, "The SAS
+    # commitment"): the pc uses exactly it.
+    if {[dict exists $args -certificate] && [dict get $args -certificate] ne ""} {
+        dict set opts -certificate [dict get $args -certificate]
+    }
     ::tacky::media::rtc::create-peer $B $h {*}$opts
     return
+}
+
+proc ::tacky::media::native::GenerateCertificate {} {
+    variable B
+    return [::tacky::media::rtc::generate-certificate $B]
 }
 
 proc ::tacky::media::native::OpenPreview {name args} {
