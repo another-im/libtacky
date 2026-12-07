@@ -15,6 +15,10 @@ package require tacky::testhelpers::integration
 package require tacky::driver
 package require tacky::xmpp::client
 
+# FAST is SASL2's: a rig without SASL2 (with_prosody.sh --no-sasl2,
+# Openfire) issues no token.
+::tcltest::testConstraint sasl2Rig [expr {!([info exists ::env(XMPP_NO_SASL2)] && $::env(XMPP_NO_SASL2) eq "1")}]
+
 namespace eval ::test::account_password_int {
 
     variable HOST example.local
@@ -160,7 +164,7 @@ namespace eval ::test::account_password_int {
     # stream of its own signed in with the current password.
     test account-password-int-a-change-after-a-fast-sign-in \
         {signed in again by the FAST token (a reconnect, a restart), the change with the current password given goes through, and the new password signs in (#59)} \
-        -constraints {withServer notMongoose notOpenfire} \
+        -constraints {withServer notMongoose notOpenfire sasl2Rig} \
         -setup { ::test::account_password_int::setup } \
         -cleanup { ::test::account_password_int::cleanup } \
         -body {
