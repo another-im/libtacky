@@ -139,6 +139,43 @@ test mucservice-admin-a-ban-is-301-and-the-banned-cannot-return {an owner's outc
     list [lsort [lmap n $out { codes $n }]] [xsearch [item [lindex [to $out $ROMEO] 0]] -get @affiliation] [condition $back]
 } -result {{{} {110 301} 301} outcast {auth forbidden}}
 
+test mucservice-admin-the-last-owner-keeps-ownership-and-nobody-bans-themselves {an owner who is the room's only owner cannot give ownership up (conflict, XEP-0045 10.6), with a second owner it can; an owner or an admin banning their own JID is conflict too; none of the refused reaches the backend} {*}$common -body {
+    up
+    tacky::xmpp::mucservice::mem member $::M $R1 juliet@example.test admin
+    enter $OWNER Boss
+    enter $JULIET Jules
+    set out {}
+    lappend out [condition [lindex [iq set $OWNER $R1 "<query xmlns='$ADM'><item jid='owner@example.test' affiliation='admin'/></query>"] 0]]
+    lappend out [condition [lindex [iq set $OWNER $R1 "<query xmlns='$ADM'><item jid='owner@example.test' affiliation='outcast'/></query>"] 0]]
+    lappend out [condition [lindex [iq set $JULIET $R1 "<query xmlns='$ADM'><item jid='juliet@example.test' affiliation='outcast'/></query>"] 0]]
+    lappend out [condition [lindex [iq set $OWNER $R1 "<query xmlns='$ADM'><item jid='owner@example.test' affiliation='member'/><item jid='juliet@example.test' affiliation='member'/></query>"] 0]]
+    lappend out [llength [tacky::xmpp::mucservice::mem calls $::M set_affiliation]]
+    iq set $OWNER $R1 "<query xmlns='$ADM'><item jid='juliet@example.test' affiliation='owner'/></query>"
+    set r [lsearch -inline -index 1 [lmap n [iq set $OWNER $R1 "<query xmlns='$ADM'><item jid='owner@example.test' affiliation='admin'/></query>"] { list $n [dict get $n tag] }] iq]
+    set r [lindex $r 0]
+    lappend out [attr $r type] [llength [tacky::xmpp::mucservice::mem calls $::M set_affiliation]]
+} -result {{cancel conflict} {cancel conflict} {cancel conflict} {cancel conflict} 0 result 2}
+
+test mucservice-admin-a-room-made-members-only-removes-the-non-members-with-322 {a configuration making an open room members-only takes every occupant without an affiliation out with 322 (XEP-0045 10.2): its own unavailable with 110 and 322, the others' with 322; members, admins and owners stay; so does the backend's word config_changed} {*}$common -body {
+    up
+    tacky::xmpp::mucservice::mem member $::M $R1 juliet@example.test member
+    enter $OWNER Boss
+    enter $JULIET Juliet
+    enter $ROMEO Romeo
+    set out [iq set $OWNER $R1 "<query xmlns='http://jabber.org/protocol/muc#owner'><x xmlns='jabber:x:data' type='submit'><field var='FORM_TYPE'><value>http://jabber.org/protocol/muc#roomconfig</value></field><field var='muc#roomconfig_membersonly'><value>1</value></field></x></query>"]
+    set gone [lsort [lmap n $out { expr {[attr $n type] eq "unavailable" ? [list [attr $n to] [codes $n]] : [continue]} }]]
+    set left [lsort [lmap o [tacky::xmpp::mucservice occupants $::H $R1] { dict get $o nick }]]
+    # the backend's own change: an occupant without affiliation joined meanwhile is taken out too
+    tacky::xmpp::mucservice::mem room $::M $R1 {membersonly 0}
+    tacky::xmpp::mucservice notify $::H config_changed $R1
+    gather
+    enter $ROMEO Romeo
+    tacky::xmpp::mucservice::mem room $::M $R1 {membersonly 1}
+    tacky::xmpp::mucservice notify $::H config_changed $R1
+    set n [lsort [lmap n [gather] { expr {[attr $n type] eq "unavailable" ? [codes $n] : [continue]} }]]
+    list $gone $left $n
+} -result {{{juliet@example.test/b 322} {owner@example.test/o 322} {romeo@example.test/a {110 322}}} {Boss Juliet} {{110 322} 322 322}}
+
 test mucservice-admin-leaving-a-members-only-room-by-affiliation-is-321 {in a members-only room an admin's affiliation none for a joined member removes it with 321} {*}$common -body {
     up
     tacky::xmpp::mucservice::mem room $::M $R1 {membersonly 1}
