@@ -107,6 +107,26 @@ proc ::tacky::xmpp::mucservice::KindStrip {kind kids} {
     return $out
 }
 
+# The children KIDS of a visitor's groupchat of KIND (reaction, marker or
+# chatstate) that may go out: the element of its kind, a chat state, the
+# client's origin-id and XEP-0334 hints; nothing else it carried.
+proc ::tacky::xmpp::mucservice::VisitorKids {kind kids} {
+    variable NS_REACTIONS
+    variable NS_MARKERS
+    variable NS_STATES
+    variable NS_SID
+    variable NS_HINTS
+    set own [dict get {reaction NS_REACTIONS marker NS_MARKERS chatstate NS_STATES} $kind]
+    set own [set $own]
+    lmap c $kids {
+        set ns [dict get $c ns]
+        set tag [dict get $c tag]
+        if {!(($ns eq $own && ($kind ne "reaction" || $tag eq "reactions"))
+                || $ns in [list $NS_STATES $NS_HINTS] || ($ns eq $NS_SID && $tag eq "origin-id"))} continue
+        set c
+    }
+}
+
 # Runs SCRIPT in the caller's frame: a `fail` raised in it bounces NODE.
 proc ::tacky::xmpp::mucservice::MessageGuard {H node script} {
     set code [catch {uplevel 1 $script} msg opts]
@@ -254,6 +274,11 @@ proc ::tacky::xmpp::mucservice::Groupchat {H k from node} {
     }
     # The room's own identity elements, never the client's.
     set kids [KindStrip $kind [Strip $room [dict get $node children]]]
+    # A visitor may react, mark and show its chat state, not speak: only
+    # that element goes out, never a payload beside it (XEP-0045 7.4).
+    if {!$judge && $role eq "visitor" && $kind in {reaction marker chatstate}} {
+        set kids [VisitorKids $kind $kids]
+    }
     set out [dict create tag message ns "" body "" tail "" \
         attrs [dict create type groupchat from $room/[dict get $who nick]] children $kids]
     if {[Attr $node id] ne ""} { dict set out attrs id [Attr $node id] }
