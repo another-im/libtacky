@@ -654,6 +654,34 @@ test cebimport-a-device-refused-here-is-not-trusted-by-the-backup \
         set out
     } -result {{imported compromised 0 1 1 {}} {imported untrusted 0 1 1 {}} {imported untrusted 0 1 1 {}}}
 
+test cebimport-a-key-pinned-here-is-not-replaced-by-the-backup \
+    {a peer device pinned here to another identity key than the backup's keeps its pin and the user's trust though the backup has it VERIFIED: the backup's key is recorded as new_key (an undecided row becomes compromised, as a key change does) and the backup's session with it is left out; a row with the same key keeps its OMEMO 2 key, the protocols that proved it and its earlier first sighting} \
+    -setup { set cfg [::ceb::install]; ::ceb::devices } -cleanup { ::ceb::uninstall $cfg } -body {
+        set path [::ceb::write [::ceb::seal 2 [::ceb::json [::ceb::rows]]]]
+        set key device/romeo@montague.lit/4242
+        set other 05[binary encode hex [tacky::crypto::random 32]]
+        set out {}
+        foreach {case pin trust} [list other $other trusted undecided $other undecided same [$::R fingerprint] trusted] {
+            t account add -acc alice@example.com -password other
+            set cl [t client alice@example.com]
+            set st [$cl store]
+            set acc [$cl account_id]
+            $st commit [list [::tacky::core::storage::op_module_put_text $acc omemo $key \
+                [dict create key $pin trust $trust new_key "" proven {legacy 2} key_v2 abcd \
+                    first_seen 5 last_active 5]]]
+            $cl omemo reloadIdentity
+            set r [t account import_conversations_backup -path $path -password $::ceb::PASSWORD -enable 0]
+            set row [$st module_get_text $acc omemo $key]
+            lappend out [list $case [dict get $r omemo] [dict get $row trust] \
+                [expr {[dict get $row key] eq $pin}] \
+                [expr {[dict get $row new_key] eq ($case eq "same" ? "" : [$::R fingerprint])}] \
+                [dict getdef $row key_v2 ""] [lsort [dict get $row proven]] [dict get $row first_seen] \
+                [expr {[$st module_get $acc omemo session/legacy/romeo@montague.lit/4242] ne ""}]]
+            t account remove -acc alice@example.com
+        }
+        set out
+    } -result {{other imported trusted 1 1 abcd {2 legacy} 5 0} {undecided imported compromised 1 1 abcd {2 legacy} 5 0} {same imported trusted 1 1 abcd {2 legacy} 5 1}}
+
 test cebimport-omemo-key-material-that-does-not-hold-is-refused \
     {an identity whose private key is not its public key's, a signed pre-key whose signature is not the identity's, and an identity that is no base64 refuse the import as OMEMO, before anything is written} \
     -setup { set cfg [::ceb::install]; ::ceb::devices } -cleanup { ::ceb::uninstall $cfg } -body {

@@ -16,7 +16,9 @@ Added
   and the older SQL statements as data, never run); another OMEMO identity
   on the account is replaced only with `replace_omemo`, and a peer device
   the user refused here (untrusted, compromised, or refused before its key
-  came) stays refused whatever the backup says of it. Tested against
+  came) stays refused whatever the backup says of it, and a peer device
+  pinned here to another key keeps its pin and trust, the backup's key
+  recorded beside it as a key change. Tested against
   files written as Conversations writes them, not yet one a real
   Conversations wrote (tacky/xmpp/modules/cebimport.tcl).
 - The Conversations import runs as a job: the request is answered when

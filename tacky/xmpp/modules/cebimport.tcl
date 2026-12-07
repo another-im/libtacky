@@ -1248,15 +1248,19 @@ proc ::tacky_ceb::WriteOmemo {client omemo} {
     # for that device. The import lowers a trust; it never raises one the
     # user took away here.
     set refused [dict create]
+    set here [dict create]
     foreach {key value} [$store module_prefix $acc $m] {
         # A device row stays unless the backup's takes its place; a choice
         # made before a device's key came is the row's once the backup
         # brings it.
         if {[string match device/* $key]} {
             if {[dict exists $incoming $key]
-                    && ![catch {dict getdef [encoding convertfrom utf-8 $value] trust ""} t]
-                    && $t in {untrusted compromised}} {
-                dict set refused $key $t
+                    && ![catch {encoding convertfrom utf-8 $value} hr]
+                    && ![catch {dict size $hr}]} {
+                dict set here $key $hr
+                if {[dict getdef $hr trust ""] in {untrusted compromised}} {
+                    dict set refused $key [dict get $hr trust]
+                }
             }
             continue
         }
@@ -1272,16 +1276,61 @@ proc ::tacky_ceb::WriteOmemo {client omemo} {
     lappend ops [::tacky::core::storage::op_module_put $acc $m ratchet [dict get $omemo store]]
     lappend ops [::tacky::core::storage::op_module_put_text $acc $m own \
         [dict create device [dict get $omemo device] rotated [dict get $omemo rotated]]]
-    foreach s [dict get $omemo sessions] {
-        lassign $s jid dev bytes
-        lappend ops [::tacky::core::storage::op_module_put $acc $m session/legacy/$jid/$dev $bytes]
-    }
+    # A device pinned here to another key than the backup's keeps its pin
+    # and the user's trust (omemo.tcl invariant 1: only the user, or blind
+    # trust, replaces a pinned key): the backup's key is recorded beside it
+    # as new_key, where none is yet, an undecided row becomes compromised,
+    # as KeyChanged does, and the backup's session with that device, bound
+    # to the other key, is left out. A row with the same key keeps what the
+    # backup does not know: its OMEMO 2 key, the protocols that proved it,
+    # its earlier first sighting and a key change it recorded.
+    set changed [dict create]
+    set rows {}
     foreach d [dict get $omemo devices] {
         lassign $d jid dev row
-        if {[dict exists $refused device/$jid/$dev] && [dict get $row trust] ne "compromised"} {
-            set row [dict remove [dict replace $row trust [dict get $refused device/$jid/$dev]] blind]
+        set k device/$jid/$dev
+        set old [dict getdef $here $k ""]
+        set pin [expr {$old eq "" ? "" : [dict getdef $old key ""]}]
+        if {$pin ne "" && $pin ne [dict get $row key]} {
+            dict set changed $k 1
+            set theirs [dict get $row key]
+            set row $old
+            if {[dict getdef $row new_key ""] eq ""} { dict set row new_key $theirs }
+            if {[dict getdef $row trust undecided] eq "undecided"} { dict set row trust compromised }
+            jlog warn "Conversations backup: OMEMO $jid/$dev has another identity key here;\
+                the pin and its trust kept, the backup's key recorded as new_key, its session left out"
+            lappend rows [list $k $row]
+            continue
         }
-        lappend ops [::tacky::core::storage::op_module_put_text $acc $m device/$jid/$dev $row]
+        if {[dict exists $refused $k] && [dict get $row trust] ne "compromised"} {
+            set row [dict remove [dict replace $row trust [dict get $refused $k]] blind]
+        }
+        if {$pin ne ""} {
+            foreach f {key_v2 new_key} {
+                if {[dict getdef $old $f ""] ne ""} { dict set row $f [dict get $old $f] }
+            }
+            dict set row proven [lsort -unique [concat [dict getdef $row proven {}] \
+                [dict getdef $old proven {}]]]
+            set a [dict getdef $old first_seen 0]
+            if {[string is entier -strict $a] && $a > 0
+                    && ($a < [dict getdef $row first_seen 0] || [dict getdef $row first_seen 0] == 0)} {
+                dict set row first_seen $a
+            }
+            set a [dict getdef $old last_active 0]
+            if {[string is entier -strict $a] && $a > [dict getdef $row last_active 0]} {
+                dict set row last_active $a
+            }
+        }
+        lappend rows [list $k $row]
+    }
+    foreach s [dict get $omemo sessions] {
+        lassign $s jid dev bytes
+        if {[dict exists $changed device/$jid/$dev]} continue
+        lappend ops [::tacky::core::storage::op_module_put $acc $m session/legacy/$jid/$dev $bytes]
+    }
+    foreach r $rows {
+        lassign $r k row
+        lappend ops [::tacky::core::storage::op_module_put_text $acc $m $k $row]
     }
     $store commit $ops
     # The module reads the identity from its rows again (a new account's has

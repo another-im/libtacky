@@ -1203,7 +1203,9 @@ anything is written, so the ratchet vouches for every record; skipped
 message keys and older receiving chains do not convert (libsignal keeps
 derived keys, tacky-omemo seeds) and are lost. A different identity on the
 account is replaced only on `replace_omemo` (the user's word); the same one
-is kept as it is here. The account is disabled while its store is written
+is kept as it is here. A peer device pinned here to another key keeps
+its pin and trust, the backup's key recorded as new_key and its session
+left out (omemo.tcl invariant 1). The account is disabled while its store is written
 (omemo reloadIdentity reads the rows again) and enabled after. It runs
 as a job (account.tcl CebJob, a coroutine, the request answered at the
 end like link_device's): cebimport.tcl's loops call Tick, which yields
@@ -2708,6 +2710,27 @@ them. Line numbers drift.
   own disco#info says otherwise; only a JID already known as another
   room's (or as a room) is refused (mux.tcl LearnItem). mucservice's 322
   removal is the service's only without `-judge backend`.
+- **Conversations backup import, left by the review of 2026-12-07** (M1,
+  a pinned key moved by the backup, and L1, a same-key row losing its
+  OMEMO 2 state, are fixed in cebimport.tcl WriteOmemo). L2: an account
+  that exists is imported into without checking the backup's password
+  against its own, and an account with no identity yet takes the
+  backup's without `replace_omemo`, so a .ceb under a password its author
+  chose installs an identity that author knows (social engineering: the
+  user picks the file and types the password). L3: the TACKY CEB codes
+  do not reach a host over the wire (CebJob's `-onerror` passes the
+  message alone): keep the messages stable. L4: the PBKDF2/AES-GCM open
+  of up to 256 MiB is one call, Messages sorts a chat with `lsort
+  -command` and no Tick, inspect reads the whole file for its header,
+  peak memory is several times the file, and the MaxPlain check can
+  overshoot by about 64 MiB. L5: a 1:1 incoming row's `counterpart` is
+  not checked against the chat's JID. L6: an account removed during the
+  decrypt or read yields is made again; `::tacky_ceb::Job` is
+  namespace-global while CebBusy is per instance; an outgoing row with
+  no uuid and no remoteMsgId counts as incoming for the read point. L7:
+  not checked whether `replace_omemo` takes the replaced device's id out
+  of our PEP device list. L8: the backup's `hostname` is taken without
+  validation for a new account.
 
 ## Details the handbook leaves out
 
