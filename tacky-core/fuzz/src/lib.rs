@@ -40,7 +40,10 @@ enum Seen {
 /// until the stream ends or errs (a stream error tears the stream down, so
 /// nothing after it is read).
 fn read_all<'a>(framing: Framing, chunks: impl Iterator<Item = &'a [u8]>) -> Vec<Seen> {
-    let mut reader = Reader::new(framing);
+    read_with(Reader::new(framing), chunks)
+}
+
+fn read_with<'a>(mut reader: Reader, chunks: impl Iterator<Item = &'a [u8]>) -> Vec<Seen> {
     let mut seen = Vec::new();
     for chunk in chunks {
         reader.feed(chunk);
@@ -110,6 +113,37 @@ pub extern "C" fn tacky_fuzz_core_xml_reader(data: *const u8, len: usize) -> i32
     for seen in &split {
         if let Seen::Stanza(el) = seen {
             roundtrip(el);
+        }
+    }
+    0
+}
+
+/// The live stream's reader (`Reader::new_stream`), which skips a stanza
+/// over a cap (depth, elements, attributes, bytes) to its foot and hands
+/// back a stub instead of ending the stream: the skip's own machinery
+/// (enter_skip, skip_body, finish_skip and the namespace bookkeeping they
+/// restore) is reached only here. The items do not depend on where the
+/// reads fell, a stub is the stanza's start tag and its `<refused/>`
+/// alone, and everything else read is as `core_xml_reader` holds it.
+#[unsafe(no_mangle)]
+pub extern "C" fn tacky_fuzz_core_xml_stream(data: *const u8, len: usize) -> i32 {
+    let Some((framing, points, bytes)) = splits(input(data, len)) else { return 0 };
+    let split = read_with(Reader::new_stream(framing), chunks(bytes, &points));
+    if framing == Framing::Open {
+        let whole = read_with(Reader::new_stream(framing), std::iter::once(bytes));
+        assert_eq!(split, whole, "the stream reader's items depend on where the reads fell");
+        if bytes.len() <= 4096 {
+            let single = read_with(Reader::new_stream(framing), bytes.chunks(1));
+            assert_eq!(single, whole, "the stream reader's items depend on one-byte reads");
+        }
+    }
+    for seen in &split {
+        if let Seen::Stanza(el) = seen {
+            if el.get_child("refused", xml::NS_REFUSED).is_some() {
+                assert_eq!(el.children().count(), 1, "a stub carries its <refused/> alone: {el:?}");
+            } else {
+                roundtrip(el);
+            }
         }
     }
     0
