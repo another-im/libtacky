@@ -457,6 +457,8 @@ tacky::type tacky_calls {
     # write: an end counts only from our own account or the propose's
     # sender (ArchivedEnd; the audit of 2026-12-07, F2).
     variable ArchivedEnds [dict create]
+    # bare -> 1: peers a 1:1 call was sealed with this session (NoteSealed).
+    variable SealedPeers [dict create]
     # sid -> {msg from age child at}: an archived propose a forward walk's
     # page left open, waiting for the next page (ObserveArchive's $more),
     # and the timer that rings them if it does not come.
@@ -2042,6 +2044,26 @@ tacky::type tacky_calls {
                       && [$client omemo usableAnnounced [jid bare [dict get $call peer]]]}]
     }
 
+    # Peers a 1:1 call of ours was sealed with (OpenFingerprints): kept in
+    # the account's store where there is one (not on the call tier), and
+    # for the session here.
+    method NoteSealed {bare} {
+        set bare [jid norm $bare]
+        dict set SealedPeers $bare 1
+        catch {
+            [$client store] commit [list [::tacky::core::storage::op_module_put_text \
+                [$client account_id] calls_sealed [list $bare] 1]]
+        }
+    }
+
+    method SealedBefore {bare} {
+        set bare [jid norm $bare]
+        if {[dict exists $SealedPeers $bare]} { return 1 }
+        set v ""
+        catch {set v [[$client store] module_get_text [$client account_id] calls_sealed [list $bare]]}
+        return [expr {$v ne ""}]
+    }
+
     # The <device/> a peer's JMI child carries, or "".
     method AnnouncedDevice {child} {
         set dev [xsearch $child device -ns $NS_OMEMO_DTLS -get @id]
@@ -2158,8 +2180,23 @@ tacky::type tacky_calls {
             catch {$client groupcall MarkUnencrypted $group \
                 "a participant's leg is unencrypted: their client cannot encrypt the call with ours"}
         }
+        # A peer that sealed a call with us before, now announcing no
+        # device and sending in the clear: a server on the way can strip
+        # the JMI <device/> and so the seal with it (the audit of
+        # 2026-12-07, E5). The peer's client may simply have lost OMEMO,
+        # so the call goes on, but not silently.
+        if {$verified eq "" && !$sealedAny && [dict exists $Calls $sid]
+                && [dict get $Calls $sid group] eq ""
+                && [dict get $Calls $sid omemo_device] eq ""
+                && [llength [calls_fingerprints $jingle]]
+                && [$self SealedBefore [jid bare $from]]} {
+            $client emit calls <Warning> -sid $sid -reason "unsealed: [jid bare $from] sealed its calls with us before and announced no OMEMO device this time (a server on the way may have removed it); compare the SAS"
+        }
         if {$verified ne ""} {
             lassign $verified dev fp trust
+            if {[dict exists $Calls $sid] && [dict get $Calls $sid group] eq ""} {
+                $self NoteSealed [jid bare $from]
+            }
             dict set Calls $sid encryption omemo
             dict set Calls $sid omemo_device $dev
             dict set Calls $sid omemo_fingerprint $fp

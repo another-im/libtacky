@@ -466,6 +466,32 @@ test calls-omemo-accept-is-opened {romeo's sealed accept reaches the backend in 
              [dict get [lindex [c.calls list] 0] encryption]
     } -result [list 1 omemo $::test::callsomemo::RDEV 1 undecided omemo]
 
+test calls-omemo-a-peer-that-sealed-before-unannounced-is-warned {a peer whose call was sealed once, now with no device in its proceed (a server may have stripped it) and a plaintext accept: the call goes on in the clear with a <Warning> saying so, not silently (the audit of 2026-12-07, E5)} \
+    {*}$::test::callsomemo::env -body {
+        ::test::callsomemo::up
+        ::test::callsomemo::romeoOffers
+        set sid [::test::callsomemo::juliet_calls]
+        ::test::callsomemo::romeoLearnsJuliet
+        c conn feed [::test::callsomemo::session session-accept $sid \
+            [list [::test::callsomemo::sealedFp [::test::callsomemo::romeoSeals DD:EE:FF] active]]]
+        c.calls hangup -sid $sid
+        set ::_emitted {}
+        set sid2 [::test::callsomemo::juliet_calls 0]
+        c conn feed [::test::callsomemo::session session-accept $sid2 \
+            [list [::test::callsomemo::plainFp DD:EE:FF active]]]
+        set warns [lmap e [::test::callsomemo::eventsNamed <Warning>] { dict get $e -reason }]
+        list [dict get [lindex [c.calls list] 0] encryption] [llength [lsearch -all $warns "unsealed:*"]]
+    } -result {none 1}
+
+test calls-omemo-a-peer-never-sealed-unannounced-is-not-warned {a peer that never sealed a call gets the plaintext call with no warning} \
+    {*}$::test::callsomemo::env -body {
+        ::test::callsomemo::up
+        set sid [::test::callsomemo::juliet_calls 0]
+        c conn feed [::test::callsomemo::session session-accept $sid \
+            [list [::test::callsomemo::plainFp DD:EE:FF active]]]
+        lsearch -all -inline [lmap e [::test::callsomemo::eventsNamed <Warning>] { dict get $e -reason }] "unsealed:*"
+    } -result {}
+
 test calls-omemo-accept-from-a-new-device-is-undecided {a device listed but never seen before opens a session as any first message does, and is reported undecided} \
     {*}$::test::callsomemo::env -body {
         ::test::callsomemo::up
