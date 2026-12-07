@@ -855,6 +855,13 @@ tacky::type tacky_register_session {
         set tokenFeature [xsearch $stanza register -ns urn:xmpp:ibr-token:0 -get node]
         if {$options(-preauth) ne ""} {
             if {$tokenFeature ne ""} {
+                # The token stands for an account as a password does
+                # (XEP-0445 §7): the same stream rule (PasswordRefusal).
+                set why [::tacky_register::PasswordRefusal [$conn status]]
+                if {$why ne ""} {
+                    $self FireEvent <Error> -message "The invitation was not sent: [string map {"no password is sent" "no invitation is sent"} $why]"
+                    return
+                }
                 set PreauthId pars-[incr idCounter]
                 $conn writeStanza [j iq -type set -to $options(-host) -id $PreauthId {
                     j preauth -ns urn:xmpp:pars:0 -token $options(-preauth)
@@ -990,6 +997,15 @@ tacky::type tacky_register_session {
         foreach field [dict get $form fields] {
             if {[dict get $field var] eq "SHA-256"} {
                 set label [dict get $field label]
+                # The prefix is what the digest proves: one naming another
+                # JID than the server asked is someone else's proof of work
+                # to have us solve and relay (captcha.tcl PowPinned).
+                if {$label ne "" && $fromValue ne ""
+                        && ([catch {jid norm $fromValue} pinned]
+                            || $pinned ne [jid norm $options(-host)])} {
+                    $self FireEvent <Error> -message "The server's proof-of-work challenge names another server ($fromValue)"
+                    return
+                }
                 if {$label ne ""} {
                     set why [::tacky::hashcash::problem $label \
                         [if {$fromValue ne ""} {string cat $fromValue} else {string cat $options(-host)}]]

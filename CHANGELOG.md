@@ -11,6 +11,9 @@ Fixed
   with ß, final sigma or İ in its fully case-folded form (strasse).
 - A `<delay/>` stamp in non-ASCII digits (Arabic-Indic, fullwidth) is
   no stamp; it threw in the message handler.
+- Registration: an invitation token is sent only where a password
+  would be (encrypted, no certificate exception); a proof of work whose
+  prefix names another JID than the server is refused.
 - Time and version answer only contacts who see our presence (from or
   both), no longer a `to` contact.
 
