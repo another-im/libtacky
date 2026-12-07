@@ -12,6 +12,7 @@ Fixed
 - OMEMO: the base keys remembered against replayed key exchanges are
   kept per sender (64 each, 2000 in all), so one peer's flood no longer
   pushes another's out.
+- OTR: the long-term DSA key's Debug no longer prints its private part.
 
 ## 1.3.4 — 2026-12-07
 
