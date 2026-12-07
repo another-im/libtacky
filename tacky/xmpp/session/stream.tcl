@@ -459,7 +459,10 @@ proc ::tacky::xmpp::session::stream::OnFeatures {S node} {
 # stream: the core refuses a longer one at `send`, nothing written, which
 # the session's `send` hands its caller as the error it is (ARG), rather
 # than the server ending the stream with policy-violation. `max_bytes`
-# keeps it for `send` to check a stanza held while no stream is ready.
+# keeps it for this stream; session.tcl's Ready copies it to `held_max`,
+# what `send` checks a stanza held while no stream is ready against, so
+# a limit advertised before authentication on a stream that never got
+# that far is not kept past it.
 # Each set of features replaces the last, so the one in force once signed
 # in is the post-authentication set's (after a SASL2 sign-in that announces
 # none, the set it began with). A component's stream has no features and
@@ -496,6 +499,9 @@ proc ::tacky::xmpp::session::stream::Limits {S node} {
         session::Log $S verbose "stream limits (XEP-0478): $said bytes in one element"
     }
     Set $S max_bytes $max
+    # Features after Ready (Bind 2's stand-in replaced) are a signed-in
+    # stream's: held stanzas meet them too.
+    if {[Get $S ready]} { Set $S held_max $max }
 }
 
 proc ::tacky::xmpp::session::stream::OnHandshake {S node} {
