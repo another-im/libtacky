@@ -2588,6 +2588,13 @@ with a test that fails without it). tacky-xmpp's findings are left out: the
 stream core rework replaces that code, and its requirements R1..R24 carry
 them. Line numbers drift.
 
+- **`sasl2` 1 does not hold on a WebSocket** (2026-12-07, left on
+  purpose): over RFC 7395 an account requiring SASL2 still falls back to
+  RFC 6120 SASL when SASL2 is not offered, since ejabberd 26.09 offers no
+  SASL2 on its WebSocket listener (the browser build would not sign in
+  there) and that TLS binds to nothing. The LDAP shape (PLAIN alone with
+  channel-binding types named) is the session suite's only: no rig server
+  offers it.
 - **A second audio content is still taken** (the audit of 2026-12-07,
   H1, left on purpose): a peer's content-add of audio beside the call's
   audio is answered with a second microphone line. Since the fix round
