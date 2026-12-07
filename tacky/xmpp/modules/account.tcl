@@ -170,9 +170,12 @@
 # RFC 6120 SASL only (-sasl2 off), for a server that cannot pass SASL2's
 # rules (ejabberd with LDAP auth offers PLAIN alone yet names its
 # channel-binding types), at the cost of FAST, Bind 2 and the inline
-# resume. Nothing records how an account signed in before the column, so
-# every existing account starts at 1 and one whose server needs 0 says so
-# at its first sign-in. A connection column: a change reaches an enabled
+# resume. Over a WebSocket (`websocket_url`, the browser build) 1 takes
+# SASL2 when offered and RFC 6120 SASL otherwise, as before the column:
+# ejabberd offers no SASL2 there, and that TLS binds to nothing anyway
+# (sasl.tcl's header). Nothing records how an account signed in before the
+# column, so every existing account starts at 1 and one whose server needs
+# 0 says so at its first sign-in. A connection column: a change reaches an enabled
 # account's next dial, at once when it is offline. `link_device` is
 # refused under 0 (its token is SASL2's). An anonymous account takes no
 # `sasl2` (its session signs in as it always did).

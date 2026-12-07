@@ -2000,6 +2000,19 @@ test sasl2-require-refuses-a-server-without-sasl2-before-any-credential {under -
     set r
 } -result {0 sasl2-required 1 disconnected 0 0 sasl2-required 1 disconnected 0 0 sasl2-required 1 disconnected 0}
 
+test sasl2-require-is-auto-on-a-websocket {on a WebSocket stream (RFC 7395) -sasl2 require takes RFC 6120 SASL where SASL2 is not offered, as ejabberd's WebSocket listener offers none, and SASL2 where it is; -sasl2 off still keeps to RFC 6120 SASL there} -body {
+    set r {}
+    foreach {which f} [list require [mechs SCRAM-SHA-256 PLAIN] \
+                            require "[offer2 {SCRAM-SHA-256 PLAIN} absent][mechs SCRAM-SHA-256 PLAIN]" \
+                            off "[offer2 {SCRAM-SHA-256 PLAIN} absent][mechs SCRAM-SHA-256 PLAIN]"] {
+        arig::new -sasl2 $which -url wss://example.test/xmpp-websocket
+        arig::open {transport websocket}
+        feats $f
+        lappend r [shape [out]]
+    }
+    set r
+} -result {auth:SCRAM-SHA-256 authenticate:SCRAM-SHA-256 auth:SCRAM-SHA-256}
+
 test sasl2-require-signs-in-over-sasl2-with-the-rules {under -sasl2 require a SASL2 offer is signed in to as under auto (-PLUS bound to the exporter, a token asked for), and XEP-0440's rule 5 still refuses types named without -PLUS} -body {
     set ex [dict create exporter $::arig::EX]
     arig::new -sasl2 require

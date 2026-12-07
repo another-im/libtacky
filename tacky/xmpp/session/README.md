@@ -117,7 +117,8 @@ resumption (sm.tcl EnableNode). `-sasl2` (since 1.3.7) picks the SASL:
 SASL2 or an `auth_error` with the condition `sasl2-required` before any
 credential goes out; `off` RFC 6120 SASL even when SASL2 is offered
 (`sasl2-only` when it alone is), never pipelined. An anonymous or
-OAuth-discovery dial is `auto` whatever it says.
+OAuth-discovery dial is `auto` whatever it says, and `require` is `auto`
+on a WebSocket stream (ejabberd offers no SASL2 there; sasl.tcl's header).
 
 ## Files and owners
 

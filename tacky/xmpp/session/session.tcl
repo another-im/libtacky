@@ -41,7 +41,7 @@ namespace eval ::tacky::xmpp::session {
     # require SASL2 or nothing, refused before a credential goes out when
     # it is not offered; off RFC 6120 SASL even when SASL2 is offered
     # (sasl.tcl's header). An anonymous or OAuth-discovery dial is auto
-    # whatever it says.
+    # whatever it says, and require is auto on a WebSocket stream.
     variable Defaults {
         -domain "" -host "" -port "" -tls starttls -url ""
         -username "" -password "" -resource "" -mode client

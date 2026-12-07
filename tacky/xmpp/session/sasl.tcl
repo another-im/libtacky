@@ -126,7 +126,13 @@
 # `sasl2-only` (code SASL2_ONLY), nothing sent. Neither touches an
 # anonymous or OAuth-discovery dial (no credential goes out), which stay
 # `auto`; XEP-0509 pipelining (iap.tcl) is SASL2's and never runs under
-# `off`.
+# `off`. Nor does `require` hold on a WebSocket stream (RFC 7395), which
+# takes SASL2 when offered and RFC 6120 SASL otherwise as before: ejabberd
+# 26.09 offers no SASL2 over its WebSocket listener at all, so the browser
+# build (wss:// alone) could not sign in there, and what `require` keeps
+# -- rule 5 over a TLS that ends at the XMPP server -- has no hold on a
+# WebSocket, whose TLS is the HTTP server's (the browser's or a proxy's) and
+# binds to nothing (the header's `n`). `off` holds there too.
 #
 # SASL2 is one round trip after TLS: the <authenticate/> carries the first
 # message, the <user-agent/>, Bind 2 with its inline requests (bind.tcl), the
@@ -707,10 +713,13 @@ proc ::tacky::xmpp::session::sasl::Begin {S features} {
 }
 
 # The SASL this dial signs in with: the session's -sasl2, `auto` for an
-# anonymous or OAuth-discovery dial (the header).
+# anonymous or OAuth-discovery dial, and `require` as `auto` on a WebSocket
+# stream (the header).
 proc ::tacky::xmpp::session::sasl::Which {S} {
     if {[Cfg $S -anonymous] || [Cfg $S -oauth-discover]} { return auto }
-    return [Cfg $S -sasl2]
+    set which [Cfg $S -sasl2]
+    if {$which eq "require" && [Get $S framed] eq "1"} { return auto }
+    return $which
 }
 
 # Answer an RFC 6120 <mechanisms/> offer with one <auth/>.

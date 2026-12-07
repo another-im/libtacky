@@ -8,6 +8,7 @@ Host-visible
   <AuthError> `code` SASL2_REQUIRED); 0 over RFC 6120 SASL only (for
   ejabberd with LDAP: PLAIN alone, channel-binding types named), no FAST,
   Bind 2 or inline resume, SASL2_ONLY when a server offers SASL2 alone.
+  Over a WebSocket 1 still falls back (ejabberd offers no SASL2 there).
   Existing accounts start at 1. `link_device` is refused under 0.
   Session option `-sasl2 auto|require|off`.
 
