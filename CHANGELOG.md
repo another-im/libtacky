@@ -7,6 +7,8 @@ Fixed
   deletes them unless a decrypt left it so (`.storage-decrypted`): they
   are moved aside (`*.keys.orphan-<us>`), the store opens plaintext and
   says so (`storage info` foundPlaintext, `storage <FoundPlaintext>`).
+- OMEMO: a one-time pre-key held as spent during a catch-up no longer
+  leaves its secret in a buffer the held list outgrew.
 
 ## 1.3.4 — 2026-12-07
 

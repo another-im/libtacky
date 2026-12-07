@@ -205,6 +205,9 @@ impl Store {
                 if self.spent.len() >= MAX_SPENT_PREKEYS {
                     self.spent.remove(0);
                 }
+                // Grown by a buffer of its own, the one it outgrows wiped:
+                // a plain push would free that one with the held secrets.
+                crate::reserve_wiped(&mut self.spent, 1);
                 self.spent.push(prekey.clone());
             }
             return Some(prekey.pair.clone());
