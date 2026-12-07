@@ -224,4 +224,15 @@ test iap-stored-state-for-another-server-is-dropped {a stored version learned fr
     lappend r [told] [::tacky::xmpp::session::iap::Kept $::arig::S]
 } -result {{{}} 0 {{}} 0 {{}} 0 {{}} 0 {{}} {}}
 
+test iap-never-pipelines-under-sasl2-off {a session with a version kept that is configured -sasl2 off (RFC 6120 SASL only) writes nothing behind its header on the next dial, and signs in with <auth/> from the features} -body {
+    first V1 -iap 1
+    tacky::xmpp::session::configure $::arig::S -domain example.test -host 127.0.0.1 -port 1 \
+        -username me -password secret -resource desk -iap 1 -sasl2 off
+    set kept [expr {[::tacky::xmpp::session::iap::Kept $::arig::S] ne ""}]
+    set early [redial_open]
+    mockstream::header [arig::h]
+    feats "[sasl2 1][cv V1]<mechanisms xmlns='urn:ietf:params:xml:ns:xmpp-sasl'><mechanism>PLAIN</mechanism></mechanisms>"
+    list $kept [llength $early] [shape [out]]
+} -result {1 0 auth:PLAIN}
+
 cleanupTests

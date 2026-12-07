@@ -584,6 +584,13 @@ tacky_test link-device-needs-a-password {an account signed in by token alone can
         wait_call_error tacky account link_device -acc new@example.com
     } -result {Account holds no password or OAuth token: linking a device needs one}
 
+tacky_test link-device-needs-sasl2 {an account set to sign in over RFC 6120 SASL (sasl2 0) cannot link another device: the token is SASL2's, and nothing is dialled} \
+    -modes direct \
+    -body {
+        tacky account add -acc user@example.com -password secret -sasl2 0
+        list [wait_call_error tacky account link_device -acc user@example.com] [info commands *::link*]
+    } -result {{Account signs in over RFC 6120 SASL (sasl2 0): linking a device needs SASL2} {}}
+
 
 tacky_test link-uri-parse-is-strict {a device link is read by the one RFC 5122 reader: its fragment dropped, an unescaped + and = kept, a malformed % refused} \
     -modes direct \

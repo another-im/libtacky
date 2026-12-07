@@ -208,6 +208,11 @@
 #                          once when the stream goes; `pull -event <Bound>`
 #                          re-sends it.
 #   -emit cmd              Event callback: {*}$cmd conn <Event> ...
+#   -sasl2 auto|require|off  Which SASL to sign in with (the session's
+#                          -sasl2, sasl.tcl's header; since 1.3.7): auto
+#                          SASL2 when offered, require SASL2 or nothing
+#                          (an account's default, account.tcl's `sasl2`),
+#                          off RFC 6120 SASL always. Read at each connect.
 #   -user-agent-id uuid    XEP-0388: this device's id for this account, made
 #                          once and kept (account.tcl user_agent_id). FAST
 #                          tokens are issued per id, so it is never shared.
@@ -599,6 +604,7 @@ tacky::type conn {
     option -username -default ""
     option -password -default ""
     option -anonymous -default 0
+    option -sasl2 -default auto
     # Handed to a configured session at once, for its own redial (-onreplaced).
     option -resource -default "" -configuremethod SetLive
     # XEP-0388 / XEP-0484; see the header. Read at each connect, as the
@@ -882,6 +888,7 @@ tacky::type conn {
         if {$options(-oauth-discover)} { lappend oauth -oauth-discover 1 }
         if {$options(-lang) ne ""} { lappend oauth -lang $options(-lang) }
         if {$options(-anonymous)} { lappend oauth -anonymous 1 }
+        lappend oauth -sasl2 $options(-sasl2)
         tacky::xmpp::session::configure [$self Handle] \
             -domain $options(-host) {*}$endpoint \
             -username $options(-username) -password $options(-password) \
@@ -1451,10 +1458,16 @@ tacky::type conn {
                 # session on a server that offers no SASL ANONYMOUS;
                 # POW_REQUIRED when its server asks for a proof of work
                 # none was sent for (or this client could not solve it),
-                # POW_REJECTED when the one sent was refused.
+                # POW_REJECTED when the one sent was refused. Since 1.3.7:
+                # SASL2_REQUIRED for an account that requires SASL2 (its
+                # `sasl2`, on by default) on a server that offers none,
+                # nothing sent; SASL2_ONLY for one with `sasl2` off on a
+                # server that offers SASL2 alone.
                 set code ""
                 switch -- [dict getdef $ev condition ""] {
                     no-anonymous { set code NO_ANONYMOUS }
+                    sasl2-required { set code SASL2_REQUIRED }
+                    sasl2-only { set code SASL2_ONLY }
                     pow-required { set code POW_REQUIRED }
                     pow-rejected { set code POW_REJECTED }
                 }

@@ -487,7 +487,7 @@ tacky::type ::tacky::core::wire::jsonify_type {
         mucsub/supported        bool
         account/list            list
         account/exists          bool
-        account/get             {dict {enabled bool port int fast_token_count int tor bool i2p bool anonymous bool guest bool disconnected bool}}
+        account/get             {dict {enabled bool port int fast_token_count int tor bool i2p bool sasl2 bool anonymous bool guest bool disconnected bool}}
         account/disconnected    bool
         account/link_device     {dict {omemo_device int}}
         account/add_from_uri    string

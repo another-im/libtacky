@@ -22,11 +22,11 @@
 # the session across its redials, is dropped when the server stops
 # advertising a version, and is never used on a stream that is not
 # encrypted, nor by a component, bare, OAuth-discovery or (since
-# 1.3.0-rc1) anonymous dial. Since 1.3.0 it also outlives the process:
-# each change is told as an `iap_kept` event
-# (the kept dict, or "" once dropped), which the host stores (the client's
-# conn keeps it in the account's store, module state `account` `iap`) and
-# hands back as `-iap-kept` at the next configure, so a new process's first
+# 1.3.0-rc1) anonymous dial, nor (since 1.3.7) under `-sasl2 off`.
+# Since 1.3.0 it also outlives the process: each change is told as an
+# `iap_kept` event (the kept dict, or "" once dropped), which the host
+# stores (the client's conn keeps it in the account's store, module state
+# `account` `iap`) and hands back as `-iap-kept` at the next configure, so a new process's first
 # dial pipelines too. A kept dict names the server it was learned from
 # (`for`: the domain and the endpoint dialled); one handed in for another
 # server, or that does not read as one, is dropped and told as "" (so the
@@ -162,6 +162,8 @@ proc ::tacky::xmpp::session::iap::Wanted {S} {
     # An anonymous sign-in answers the stream's own proof of work, which a
     # kept offer cannot carry (sasl.tcl).
     if {[dict get $cfg -anonymous]} { return 0 }
+    # SASL2's, so never under RFC 6120 SASL (sasl.tcl's -sasl2 off).
+    if {[dict get $cfg -sasl2] eq "off"} { return 0 }
     if {[Get $S encrypted] ne "1" || [Get $S authenticated]} { return 0 }
     return [expr {[Kept $S] ne ""}]
 }

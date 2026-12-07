@@ -109,6 +109,25 @@
 # no t= has nothing to check, as with h=; the proof signs the server-first,
 # so a t= rewritten to match is refused by the server.
 #
+# Which SASL (`-sasl2`, since 1.3.7). `auto` takes SASL2 when the
+# features offer it and RFC 6120 SASL otherwise. That leaves rules 4 and 5
+# above to whoever can strip the SASL2 offer: the same server reached
+# without it gets RFC 6120 SASL, where rule 5 is a SHOULD and PLAIN under
+# TLS is taken. `require` (an account's default, account.tcl's `sasl2`)
+# signs in over SASL2 or not at all: features offering no SASL2 end the
+# authentication before any credential goes out, the condition
+# `sasl2-required` (connection.tcl's code SASL2_REQUIRED). `off` signs in
+# over RFC 6120 SASL even when SASL2 is offered -- a server whose only
+# mechanism is PLAIN (an LDAP backend has no SCRAM) but whose TLS layer
+# names its channel-binding types anyway fails rule 5 over SASL2 every
+# time -- with the policy above unchanged (-PLUS, then SCRAM, then PLAIN
+# under TLS; the exception rule) and so no FAST, no Bind 2 and no inline
+# resume; features offering SASL2 alone end it with the condition
+# `sasl2-only` (code SASL2_ONLY), nothing sent. Neither touches an
+# anonymous or OAuth-discovery dial (no credential goes out), which stay
+# `auto`; XEP-0509 pipelining (iap.tcl) is SASL2's and never runs under
+# `off`.
+#
 # SASL2 is one round trip after TLS: the <authenticate/> carries the first
 # message, the <user-agent/>, Bind 2 with its inline requests (bind.tcl), the
 # XEP-0198 <resume/> when one is held and the offer has room for it, and the
@@ -655,6 +674,23 @@ proc ::tacky::xmpp::session::sasl::Begin {S features} {
             && [Child $features mechanisms $NS_SASL] ne ""} {
         set offer ""
     }
+    switch -- [Which $S] {
+        off {
+            if {$offer ne "" && [Child $features mechanisms $NS_SASL] eq ""} {
+                Fail $S "authentication failed: the server offers only SASL2 (XEP-0388), and this account signs in with RFC 6120 SASL (its modern sign-in protocol is off)" \
+                    sasl2-only
+                return 1
+            }
+            set offer ""
+        }
+        require {
+            if {$offer eq ""} {
+                Fail $S "authentication failed: the server offers no SASL2 (XEP-0388), which this account requires; nothing was sent (its modern sign-in protocol can be turned off for a server without it)" \
+                    sasl2-required
+                return 1
+            }
+        }
+    }
     set cbtypes [CbTypes $features]
     Put $S cbtypes $cbtypes
     # No restart follows a SASL2 sign-in: what else these offer stays the
@@ -668,6 +704,13 @@ proc ::tacky::xmpp::session::sasl::Begin {S features} {
     if {$mechs eq ""} { return 0 }
     Start $S [Offered $mechs mechanism $NS_SASL 0]
     return 1
+}
+
+# The SASL this dial signs in with: the session's -sasl2, `auto` for an
+# anonymous or OAuth-discovery dial (the header).
+proc ::tacky::xmpp::session::sasl::Which {S} {
+    if {[Cfg $S -anonymous] || [Cfg $S -oauth-discover]} { return auto }
+    return [Cfg $S -sasl2]
 }
 
 # Answer an RFC 6120 <mechanisms/> offer with one <auth/>.

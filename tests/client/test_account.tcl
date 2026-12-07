@@ -691,6 +691,58 @@ test account-remove-closes-in-order {remove says <Closing> with its reason while
         list $::_closing [info commands $::_client]
     } -result {{{{account removed} closed=0}} {}}
 
+# -- sasl2 (the sign-in protocol, since 1.3.7) -------------------------------
+
+tacky_test account-sasl2-on-by-default-set-off-and-on {a new account requires SASL2 (sasl2 1); set -sasl2 0 signs it in over RFC 6120 SASL, -sasl2 1 back, and "" is the default again} \
+    {*}$common \
+    -body {
+        set r [dict get [wait_call tacky account get -acc user@example.com] sasl2]
+        tacky account set -acc user@example.com -sasl2 0
+        lappend r [wait_call tacky account get -acc user@example.com -field sasl2]
+        tacky account set -acc user@example.com -sasl2 1
+        lappend r [wait_call tacky account get -acc user@example.com -field sasl2]
+        tacky account set -acc user@example.com -sasl2 0
+        tacky account set -acc user@example.com -sasl2 ""
+        lappend r [wait_call tacky account get -acc user@example.com -field sasl2]
+    } -result {1 0 1 1}
+
+tacky_test account-sasl2-bad-values-are-refused {a sasl2 that is no boolean is refused, and nothing is written} \
+    {*}$common \
+    -body {
+        list [wait_call_error tacky account set -acc user@example.com -sasl2 2] \
+            [wait_call_error tacky account add -acc other@example.com -sasl2 maybe] \
+            [wait_call tacky account exists -acc other@example.com] \
+            [wait_call tacky account get -acc user@example.com -field sasl2]
+    } -result {{Invalid sasl2: 2 (0 or 1)} {Invalid sasl2: maybe (0 or 1)} 0 1}
+
+tacky_test account-sasl2-reaches-the-conn {the conn of an account signs in with -sasl2 require by default and off once sasl2 is 0, on add, on a set reaching a live client, and on enable} \
+    -modes direct -mock conn \
+    -body {
+        tacky account add -acc user@example.com -password pw
+        set c [tacky client user@example.com]
+        set r [$c.conn cget -sasl2]
+        tacky account set -acc user@example.com -sasl2 0
+        lappend r [$c.conn cget -sasl2]
+        tacky account enable -acc user@example.com
+        lappend r [$c.conn cget -sasl2]
+        tacky account add -acc off@example.com -password pw -sasl2 0
+        lappend r [[tacky client off@example.com].conn cget -sasl2]
+    } -result {require off off off}
+
+tacky_test account-sasl2-set-dials-an-offline-account-again {sasl2 set on an enabled account that is waiting after a refused sign-in dials again at once, now over RFC 6120 SASL; on a connected one it waits for the next dial} \
+    -modes direct -mock conn \
+    -body {
+        tacky account add -acc user@example.com -password pw -enabled 1
+        set c [tacky client user@example.com]
+        $c.conn fire_state connected
+        set n0 [llength [$c.conn get_connect_routes]]
+        tacky account set -acc user@example.com -sasl2 0
+        set n1 [llength [$c.conn get_connect_routes]]
+        $c.conn fire_state disconnected
+        tacky account set -acc user@example.com -sasl2 1
+        list [expr {$n1 - $n0}] [expr {[llength [$c.conn get_connect_routes]] - $n1}] [$c.conn cget -sasl2]
+    } -result {0 1 require}
+
 # -- i2p (proxy.tcl, the route through I2P's SOCKS proxy) ------------------
 
 tacky_test account-i2p-is-stored-and-read-back {add -i2p 1 is stored, and get and get -field answer it} \

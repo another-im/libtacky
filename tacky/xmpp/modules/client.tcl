@@ -134,6 +134,9 @@ tacky::type tacky_client {
     # XEP-0388 / XEP-0484 (connection.tcl's header): the device's id and
     # name, and the FAST token it signs in with instead of the password.
     delegate option -user-agent-id to conn
+    # Which SASL to sign in with (connection.tcl's header): the account's
+    # `sasl2` at each enable (account.tcl SignInOptions).
+    delegate option -sasl2 to conn
     delegate option -device-name to conn
     delegate option -software to conn
     # What this client calls itself (backend's -client-name, e.g. "Example

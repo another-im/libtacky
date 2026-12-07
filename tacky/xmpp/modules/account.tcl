@@ -3,7 +3,7 @@
 # tacky::backend account add -acc $jid ?-password ...? ?-domain ...? ?-username ...?
 #                            ?-websocket_url ...? ?-host ...? ?-port ...?
 #                            ?-tls starttls|direct? ?-proxy socks5://...? ?-tor 0|1?
-#                            ?-i2p 0|1?
+#                            ?-i2p 0|1? ?-sasl2 0|1?
 #   creates account if new; updates fields if it already exists
 # tacky::backend account add -acc $jid -token $t -token-mechanism $m -user-agent-id $ua
 #                            ?-websocket-url ...?
@@ -96,10 +96,10 @@
 # tacky::backend account set -acc $jid ?-password ...? ?-domain ...? ?-username ...?
 #                            ?-websocket_url ...? ?-host ...? ?-port ...?
 #                            ?-tls starttls|direct? ?-proxy socks5://...? ?-tor 0|1?
-#                            ?-i2p 0|1?
+#                            ?-i2p 0|1? ?-sasl2 0|1?
 #   error: account doesn't exist, invalid field, invalid port, invalid tls,
 #   invalid proxy, invalid tor, invalid i2p (also a row left with tor and
-#   i2p both set)
+#   i2p both set), invalid sasl2
 # tacky::backend account enable -acc $jid
 # tacky::backend account disable -acc $jid
 # tacky::backend account disconnect -acc $jid
@@ -159,6 +159,23 @@
 # sends UDP, which a SOCKS5 CONNECT cannot carry, so the media would go
 # around the proxy (calls.tcl CallsBlocked). A change restarts an enabled
 # account's connection, so nothing keeps running on the old route.
+#
+# `sasl2` (since 1.3.7) is the sign-in protocol, the host's "modern
+# sign-in" switch: 1, the default and what a row stored before the column
+# reads as, signs in over XEP-0388 SASL2 only (the session's -sasl2
+# require), so a server offering none is refused before any credential is
+# sent (conn <AuthError> -code SASL2_REQUIRED) and a SASL2 offer stripped
+# on the way cannot move the account to RFC 6120 SASL, where XEP-0440's
+# rule 5 is only a SHOULD and PLAIN under TLS is taken; 0 signs in over
+# RFC 6120 SASL only (-sasl2 off), for a server that cannot pass SASL2's
+# rules (ejabberd with LDAP auth offers PLAIN alone yet names its
+# channel-binding types), at the cost of FAST, Bind 2 and the inline
+# resume. Nothing records how an account signed in before the column, so
+# every existing account starts at 1 and one whose server needs 0 says so
+# at its first sign-in. A connection column: a change reaches an enabled
+# account's next dial, at once when it is offline. `link_device` is
+# refused under 0 (its token is SASL2's). An anonymous account takes no
+# `sasl2` (its session signs in as it always did).
 #
 # Device linking (XEP-0388 SASL2 + XEP-0484 FAST). A second device signs in
 # without ever seeing the password: the signed-in device opens a short-lived
@@ -331,14 +348,14 @@ tacky::type tacky_account {
     # -username and -domain are accepted and ignored (derived from the JID);
     # the rest are stored.
     variable valid_columns {username domain password resource enabled websocket_url
-                            host port tls proxy tor i2p
+                            host port tls proxy tor i2p sasl2
                             user_agent_id fast_token fast_token_mechanism fast_token_expiry
                             fast_token_count
                             oauth_token oauth_refresh_token oauth_token_endpoint oauth_client_id
                             oauth_client_secret}
     variable derived_columns {username domain}
     # The columns a built client dials with: `set` hands them on (see set).
-    variable connection_columns {password websocket_url host port tls proxy tor i2p}
+    variable connection_columns {password websocket_url host port tls proxy tor i2p sasl2}
     # Added by the transport when a request carries a token, not fields.
     variable transport_opts {-command -onerror -tag}
     # The linked-device add form spells its fields as the URI does; these are
@@ -881,7 +898,7 @@ tacky::type tacky_account {
             if {$field eq "proxy"} {
                 ::tacky::xmpp::proxy::parse $value
             }
-            if {$field in {tor i2p} && $value ne "" && ![string is boolean -strict $value]} {
+            if {$field in {tor i2p sasl2} && $value ne "" && ![string is boolean -strict $value]} {
                 error "Invalid $field: $value (0 or 1)"
             }
         }
@@ -973,7 +990,7 @@ tacky::type tacky_account {
         set client [$self live_client -acc $jid]
         if {$client ne ""} {
             $client configure -password [dict get $row password] \
-                {*}[$self endpointOptions $row]
+                {*}[$self endpointOptions $row] {*}[$self SignInOptions $row]
         }
         if {$moved} { $self RouteChanged $jid $row $client $before $after }
         if {$client ne "" && $connect && [dict get $row enabled] && ![info exists Disconnected($jid)] &&
@@ -1054,6 +1071,14 @@ tacky::type tacky_account {
         if {$tls eq ""} { set tls starttls }
         list -url [dict get $row websocket_url] \
             -connect-host $host -port $port -tls $tls -proxy [$self Route $row]
+    }
+
+    # The session's -sasl2 for a row (the header's `sasl2`): require unless
+    # the row says 0. A row without the column (an anonymous one) is
+    # require too, which its session does not read.
+    method SignInOptions {row} {
+        set v [dict getdef $row sasl2 ""]
+        list -sasl2 [expr {$v ne "" && !$v ? "off" : "require"}]
     }
 
     # Stable per-account resource. With a -client-name it is that name
@@ -1280,6 +1305,11 @@ tacky::type tacky_account {
         if {[dict get $row password] eq "" && [dict get $row oauth_token] eq ""} {
             error "Account holds no password or OAuth token: linking a device needs one"
         }
+        # The token is SASL2's (XEP-0484): an account signing in over RFC
+        # 6120 SASL has nothing to ask it with.
+        if {[lindex [$self SignInOptions $row] 1] eq "off"} {
+            error "Account signs in over RFC 6120 SASL (sasl2 0): linking a device needs SASL2"
+        }
         set ua [GenUserAgentId]
         set ws [dict get $row websocket_url]
         set link ${selfns}::link[incr LinkSeq]
@@ -1295,7 +1325,7 @@ tacky::type tacky_account {
             -tls-overrides [$self TlsOverrides $jid] \
             -autoreconnect 0 \
             {*}[$self ExtraConnOptions] \
-            {*}[$self endpointOptions $row] \
+            {*}[$self endpointOptions $row] {*}[$self SignInOptions $row] \
             -device-name $opts(-device-name) \
             -onfasttoken [mymethod LinkToken $link] \
             -onready [mymethod LinkReady $link $opts(-timeout)] \
@@ -2435,7 +2465,7 @@ tacky::type tacky_account {
         # reach the next connect, not the one after a restart. The FAST token
         # counts as a credential; the user-agent id is made here on first use.
         $client configure -enabled 1 -password [dict get $row password] \
-            {*}[$self endpointOptions $row] \
+            {*}[$self endpointOptions $row] {*}[$self SignInOptions $row] \
             -user-agent-id [$self user_agent_id -acc $jid] \
             -fast-token [dict get $row fast_token] \
             -fast-token-mechanism [dict get $row fast_token_mechanism] \

@@ -67,6 +67,7 @@ test anonymous-add-refuses-what-it-cannot-be {an anonymous add needs a domain an
             {-acc user@example.com -anonymous 1 -nick Guest}
             {-acc example.com -anonymous 1 -nick Guest -password secret}
             {-acc example.com -anonymous 1 -nick Guest -token t}
+            {-acc example.com -anonymous 1 -nick Guest -sasl2 0}
             {-acc user@example.com -password pw -nick Guest}
         } {
             set failed [catch {tacky account add {*}$args} msg]
@@ -74,7 +75,7 @@ test anonymous-add-refuses-what-it-cannot-be {an anonymous add needs a domain an
             lappend out $failed [expr {$colon < 0 ? $msg : [string range $msg 0 $colon]}]
         }
         lappend out [tacky account list]
-    } -result {1 {-nick is required:} 1 {Invalid nick:} 1 {Invalid domain:} 1 {Invalid field:} 1 {Invalid field:} 1 {-nick is an anonymous account's (-anonymous 1)} {}}
+    } -result {1 {-nick is required:} 1 {Invalid nick:} 1 {Invalid domain:} 1 {Invalid field:} 1 {Invalid field:} 1 {Invalid field:} 1 {-nick is an anonymous account's (-anonymous 1)} {}}
 
 test anonymous-enable-signs-in-anonymously-on-a-throwaway-store {the client of an anonymous account signs in with -anonymous 1 and no username or password, its store a temporary file of its own deleted with it, and its JID the domain until the server binds one} \
     {*}$guest_env -body {

@@ -112,7 +112,12 @@ header, a proof of work the features ask for solved first: Ready
 checks only the bound JID's domain, the server having picked the
 localpart, and an offer without ANONYMOUS ends in `auth_error` with the
 condition `no-anonymous` (sasl.tcl's header); its `<enable/>` asks for no
-resumption (sm.tcl EnableNode).
+resumption (sm.tcl EnableNode). `-sasl2` (since 1.3.7) picks the SASL:
+`auto` (the default) SASL2 when offered, else RFC 6120 SASL; `require`
+SASL2 or an `auth_error` with the condition `sasl2-required` before any
+credential goes out; `off` RFC 6120 SASL even when SASL2 is offered
+(`sasl2-only` when it alone is), never pipelined. An anonymous or
+OAuth-discovery dial is `auto` whatever it says.
 
 ## Files and owners
 

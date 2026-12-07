@@ -36,6 +36,12 @@ namespace eval ::tacky::xmpp::session {
     # -anonymous 1
     # signs in with SASL ANONYMOUS (RFC 4505) and nothing else, no
     # username, the server naming the JID (sasl.tcl, Ready).
+    # -sasl2 auto|require|off (since 1.3.7): which SASL a client session
+    # signs in with -- auto XEP-0388 SASL2 when offered, else RFC 6120 SASL;
+    # require SASL2 or nothing, refused before a credential goes out when
+    # it is not offered; off RFC 6120 SASL even when SASL2 is offered
+    # (sasl.tcl's header). An anonymous or OAuth-discovery dial is auto
+    # whatever it says.
     variable Defaults {
         -domain "" -host "" -port "" -tls starttls -url ""
         -username "" -password "" -resource "" -mode client
@@ -49,6 +55,7 @@ namespace eval ::tacky::xmpp::session {
         -fast-token-expiry "" -fast-token-invalidate 0 -fast-request-mechanism ""
         -oauth-token "" -oauth-discover 0 -sm 1
         -iap 0 -iap-kept "" -happy-eyeballs 1 -lang "" -anonymous 0
+        -sasl2 auto
     }
     variable BACKLOG_BYTES [expr {2 * 1024 * 1024}]
     # Flush sends while the stream holds less than this not yet on the wire
@@ -207,6 +214,9 @@ proc ::tacky::xmpp::session::Settings {args} {
             }
             -tls {
                 if {$val ni {starttls direct}} { Arg "-tls must be starttls or direct" }
+            }
+            -sasl2 {
+                if {$val ni {auto require off}} { Arg "-sasl2 must be auto, require or off" }
             }
             -lang {
                 # A BCP 47 tag (RFC 5646's shape, loosely), or "" for none.

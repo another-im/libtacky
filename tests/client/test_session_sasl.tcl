@@ -1972,3 +1972,113 @@ test anonymous-asks-for-acks-not-resumption {an anonymous session enables stream
     }
     set r
 } -result {enable {} enable true}
+
+# -- -sasl2: require, off (since 1.3.7) -----------------------------------------
+
+# The auth_error's condition, "" when none.
+proc auth_condition {events} {
+    set e [lindex [of $events auth_error] 0]
+    if {$e eq ""} { return "" }
+    return [dict get $e condition]
+}
+
+test sasl2-require-refuses-a-server-without-sasl2-before-any-credential {under -sasl2 require, features offering RFC 6120 SASL alone (a server without SASL2, or one whose SASL2 offer was stripped on the way, its channel-binding types and -PLUS gone with it or left) get nothing sent: an auth error with the condition sasl2-required and a reason saying the server offers no SASL2, the session disconnected and not redialling under -autoreconnect} -body {
+    set ex [dict create exporter $::arig::EX end-point $::arig::EP]
+    set r {}
+    foreach f [list [mechs SCRAM-SHA-256 PLAIN] \
+                    "[mechs SCRAM-SHA-256-PLUS SCRAM-SHA-256 PLAIN][cbtypes tls-exporter]" \
+                    "[mechs PLAIN][cbtypes tls-exporter tls-server-end-point]"] {
+        arig::new -sasl2 require -autoreconnect 1
+        arig::open {} $ex
+        feats $f
+        set w [out]
+        set ev [notable]
+        mockstream::advance 600000
+        lappend r [llength $w] [auth_condition $ev] [string match "*offers no SASL2*" [auth_reason $ev]] \
+            [st state] [llength [mockstream::handles]]
+    }
+    set r
+} -result {0 sasl2-required 1 disconnected 0 0 sasl2-required 1 disconnected 0 0 sasl2-required 1 disconnected 0}
+
+test sasl2-require-signs-in-over-sasl2-with-the-rules {under -sasl2 require a SASL2 offer is signed in to as under auto (-PLUS bound to the exporter, a token asked for), and XEP-0440's rule 5 still refuses types named without -PLUS} -body {
+    set ex [dict create exporter $::arig::EX]
+    arig::new -sasl2 require
+    arig::open {} $ex
+    feats "[offer2 {SCRAM-SHA-256 SCRAM-SHA-256-PLUS} {tls-exporter}][mechs PLAIN]"
+    set a [lindex [out] 0]
+    set r [list [dict get $a tag]:[attr $a mechanism]:[lindex [split [encoding convertfrom utf-8 [initial $a]] ,] 0]]
+    arig::new -sasl2 require
+    arig::open {} $ex
+    feats "[offer2 {PLAIN} {tls-exporter tls-server-end-point}][mechs PLAIN]"
+    lappend r [llength [out]] [lindex [regexp -inline {rule [45]} [auth_reason [notable]]] 0]
+} -result {authenticate:SCRAM-SHA-256-PLUS:p=tls-exporter 0 {rule 5}}
+
+test sasl2-off-takes-rfc-6120-plain-beside-a-sasl2-offer-naming-types {under -sasl2 off a server offering PLAIN alone on both paths and naming tls-exporter and tls-server-end-point (ejabberd with LDAP auth, which fails XEP-0440 rule 5 over SASL2) gets the RFC 6120 <auth/> PLAIN under TLS: no <authenticate/>, the restart, the bind, ready with sasl2 0 and fast 0 in the link and no token presented though one is held} -body {
+    set ex [dict create exporter $::arig::EX end-point $::arig::EP]
+    arig::new -sasl2 off -fast-token tok-0 -fast-token-mechanism HT-SHA-256-EXPR
+    arig::open {} $ex
+    feats "[offer2 {PLAIN} {tls-exporter tls-server-end-point}][mechs PLAIN]"
+    set w [out]
+    set r [list [shape $w] [encoding convertfrom utf-8 [initial [lindex $w 0]]]]
+    el "<success xmlns='$NS_SASL'/>"
+    mockstream::header [arig::h] {id s2}
+    feats "<bind xmlns='urn:ietf:params:xml:ns:xmpp-bind'/>"
+    set iq [lindex [out] 0]
+    el "<iq type='result' id='[attr $iq id]'><bind xmlns='urn:ietf:params:xml:ns:xmpp-bind'><jid>me@example.test/desk</jid></bind></iq>"
+    set ev [notable]
+    lappend r [lmap e $ev {dict get $e type}] [dict get [st link] sasl2] [dict get [st link] fast] \
+        [dict get [st link] sasl_mechanism]
+} -result [list auth:PLAIN "\x00me\x00secret" ready 0 0 PLAIN]
+
+test sasl2-off-keeps-the-rfc-6120-policy {under -sasl2 off beside a SASL2 offer the RFC 6120 policy is the one it always was: -PLUS bound to the exporter first, SCRAM with y where -PLUS is not offered on a stream that could bind, PLAIN refused in the clear, and under an exception nothing but -PLUS} -body {
+    set ex [dict create exporter $::arig::EX]
+    set r {}
+    foreach {mechs types link} [list \
+            {SCRAM-SHA-256 SCRAM-SHA-256-PLUS PLAIN} {tls-exporter} {} \
+            {SCRAM-SHA-256 PLAIN} absent {} \
+            {PLAIN} absent {encrypted 0 tls_version ""} \
+            {PLAIN SCRAM-SHA-256} {tls-exporter} {exception 1}] {
+        arig::new -sasl2 off -allow-plain 1
+        arig::open $link $ex
+        set cb [expr {$types eq "absent" ? "" : [cbtypes {*}$types]}]
+        feats "<authentication xmlns='$NS_SASL2'><mechanism>PLAIN</mechanism></authentication>[mechs {*}$mechs]$cb"
+        set a [lindex [out] 0]
+        if {$a eq ""} {
+            lappend r refused:[expr {[auth_reason [notable]] ne ""}]
+        } else {
+            lappend r [dict get $a tag]:[attr $a mechanism]:[lindex [split [encoding convertfrom utf-8 [initial $a]] ,] 0]
+        }
+    }
+    set r
+} -result {auth:SCRAM-SHA-256-PLUS:p=tls-exporter auth:SCRAM-SHA-256:y refused:1 refused:1}
+
+test sasl2-off-refuses-a-server-offering-sasl2-alone {under -sasl2 off, features offering SASL2 and no RFC 6120 <mechanisms/> end the authentication with the condition sasl2-only before anything is sent} -body {
+    arig::new -sasl2 off -autoreconnect 1
+    arig::open
+    feats [offer2 {SCRAM-SHA-256 PLAIN} absent]
+    set w [out]
+    set ev [notable]
+    list [llength $w] [auth_condition $ev] [string match "*offers only SASL2*" [auth_reason $ev]] [st state]
+} -result {0 sasl2-only 1 disconnected}
+
+test sasl2-switch-leaves-anonymous-and-oauth-discovery-alone {an anonymous session signs in as it always did whatever -sasl2 says (RFC 6120 ANONYMOUS under require, SASL2 ANONYMOUS under off), and so does an OAuth discovery dial (RFC 6120 OAUTHBEARER under require)} -body {
+    set r {}
+    arig::new -anonymous 1 -username "" -password "" -sasl2 require
+    arig::open
+    feats [mechs PLAIN ANONYMOUS]
+    lappend r [shape [out]]
+    arig::new -anonymous 1 -username "" -password "" -sasl2 off
+    arig::open
+    feats [anon_sasl2 ANONYMOUS]
+    lappend r [shape [out]]
+    arig::new -password "" -oauth-token "" -oauth-discover 1 -sasl2 require
+    arig::open
+    feats [mechs OAUTHBEARER]
+    lappend r [shape [out]]
+} -result {auth:ANONYMOUS authenticate:ANONYMOUS auth:OAUTHBEARER}
+
+test sasl2-option-takes-auto-require-or-off {configure takes -sasl2 auto, require or off, auto by default, and refuses another word} -body {
+    arig::new
+    set r [dict get [::tacky::xmpp::session::Get $::arig::S config] -sasl2]
+    lappend r [catch {arig::new -sasl2 yes} e] $e
+} -result {auto 1 {-sasl2 must be auto, require or off}}

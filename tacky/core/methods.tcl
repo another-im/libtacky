@@ -874,11 +874,11 @@ namespace eval ::tacky::core::wire {
         webxdc/updates {acc app_id jid}
     }
     variable argtypes {
-        account/add {anonymous bool i2p bool tor bool}
+        account/add {anonymous bool i2p bool sasl2 bool tor bool}
         account/import_conversations_backup {enable bool replace_omemo bool}
         account/link_device {device int timeout int}
         account/list {enabled int}
-        account/set {i2p bool tor bool}
+        account/set {i2p bool sasl2 bool tor bool}
         account/xml_console {enabled bool}
         activity/set {expires int}
         adhoc/execute {form dict values dict}

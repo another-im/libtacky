@@ -147,6 +147,9 @@ set ::tacky::core::storage::SCHEMA_SQL {
         proxy TEXT,
         tor  INTEGER CHECK (tor IS NULL OR tor IN (0,1)),
         i2p  INTEGER CHECK (i2p IS NULL OR i2p IN (0,1)),
+        -- The sign-in protocol (since 1.3.7): 0 RFC 6120 SASL only, 1 or
+        -- NULL (every row stored before it) XEP-0388 SASL2 only.
+        sasl2 INTEGER CHECK (sasl2 IS NULL OR sasl2 IN (0,1)),
         -- This device's XEP-0388 user-agent id and its XEP-0484 FAST token
         -- with the mechanism it was issued for, the server's expiry and the
         -- count of its last presentation (the next one sends one more).
@@ -1942,7 +1945,7 @@ proc ::tacky::core::storage::Migrate {db path {progress ""}} {
                 $db eval "ALTER TABLE accounts ADD COLUMN $col TEXT"
             }
         }
-        foreach col {tor i2p} {
+        foreach col {tor i2p sasl2} {
             if {![$db onecolumn {SELECT count(*) FROM pragma_table_info('accounts') WHERE name = $col}]} {
                 $db eval "ALTER TABLE accounts ADD COLUMN $col INTEGER CHECK ($col IS NULL OR $col IN (0,1))"
             }
@@ -2461,7 +2464,7 @@ tacky::type tacky_store {
                         lappend sets {port = $port}
                     }
                 }
-                foreach f {tor i2p} {
+                foreach f {tor i2p sasl2} {
                     if {![dict exists $fields $f]} continue
                     if {[dict get $fields $f] eq ""} {
                         lappend sets "$f = NULL"
@@ -2605,7 +2608,7 @@ tacky::type tacky_store {
 
     # Every account with its settings, in creation order, as a list of dicts:
     # {account N jid J resource R enabled 0|1 password P websocket_url U
-    #  host H port P tls starttls|direct proxy X tor 0|1 i2p 0|1
+    #  host H port P tls starttls|direct proxy X tor 0|1 i2p 0|1 sasl2 0|1
     #  user_agent_id I fast_token T fast_token_mechanism M fast_token_expiry E
     #  fast_token_count N oauth_token T oauth_refresh_token R
     #  oauth_token_endpoint U oauth_client_id C oauth_client_secret S}
@@ -2616,7 +2619,7 @@ tacky::type tacky_store {
         set out {}
         $db eval {
             SELECT id, bare_jid, resource, enabled, password, websocket_url,
-                   host, port, tls, proxy, tor, i2p,
+                   host, port, tls, proxy, tor, i2p, sasl2,
                    user_agent_id, fast_token, fast_token_mechanism, fast_token_expiry,
                    fast_token_count,
                    oauth_token, oauth_refresh_token, oauth_token_endpoint, oauth_client_id,
@@ -2632,7 +2635,7 @@ tacky::type tacky_store {
         $self db
         $db eval {
             SELECT id, bare_jid, resource, enabled, password, websocket_url,
-                   host, port, tls, proxy, tor, i2p,
+                   host, port, tls, proxy, tor, i2p, sasl2,
                    user_agent_id, fast_token, fast_token_mechanism, fast_token_expiry,
                    fast_token_count,
                    oauth_token, oauth_refresh_token, oauth_token_endpoint, oauth_client_id,
@@ -2646,7 +2649,7 @@ tacky::type tacky_store {
 
     method NormalizeAccount {row} {
         set out [dict create account [dict get $row id] jid [dict get $row bare_jid]]
-        foreach k {resource enabled password websocket_url host port tls proxy tor i2p
+        foreach k {resource enabled password websocket_url host port tls proxy tor i2p sasl2
                    user_agent_id fast_token fast_token_mechanism fast_token_expiry
                    fast_token_count
                    oauth_token oauth_refresh_token oauth_token_endpoint oauth_client_id
@@ -2657,6 +2660,8 @@ tacky::type tacky_store {
         foreach k {tor i2p} {
             dict set out $k [expr {[dict get $row $k] eq "" ? 0 : [dict get $row $k] != 0}]
         }
+        # On unless set off: a row from before the column requires SASL2 too.
+        dict set out sasl2 [expr {[dict get $row sasl2] eq "" ? 1 : [dict get $row sasl2] != 0}]
         return $out
     }
 
@@ -2939,7 +2944,8 @@ proc ::tacky::core::storage::op_module_delete {account module key} {
 # empty string for resource/password clears it. That distinction is why the
 # op carries only the fields given: toggling `enabled` at startup must not
 # wipe a saved password. `-port` is a numeric column: a number goes
-# through as one, "" as NULL; `-tor` and `-i2p` boolean ones, "" NULL (off).
+# through as one, "" as NULL; `-tor` and `-i2p` boolean ones, "" NULL (off);
+# `-sasl2` a boolean one, "" NULL (on).
 # The account's OTR key on this device (otr_key), replaced whole.
 proc ::tacky::core::storage::op_otr_key_put {account key created} {
     dict create op put_otr_key account $account key $key created $created
@@ -2987,7 +2993,7 @@ proc ::tacky::core::storage::op_otr_fingerprint_put {account peer fp trust first
 proc ::tacky::core::storage::op_account_settings {account args} {
     set op [dict create op set_account_settings account $account]
     foreach {opt name} {-resource resource -password password -websocket_url websocket_url
-                        -host host -port port -tls tls -proxy proxy -tor tor -i2p i2p
+                        -host host -port port -tls tls -proxy proxy -tor tor -i2p i2p -sasl2 sasl2
                         -user_agent_id user_agent_id -fast_token fast_token
                         -fast_token_mechanism fast_token_mechanism
                         -fast_token_expiry fast_token_expiry

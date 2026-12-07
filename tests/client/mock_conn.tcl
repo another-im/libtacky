@@ -33,6 +33,7 @@ tacky::type mock_conn {
     option -password -default ""
     # SASL ANONYMOUS (an anonymous account's conn, since 1.3.0-rc1).
     option -anonymous -default 0
+    option -sasl2 -default auto
     option -resource -default ""
     # The device credentials the real conn takes (connection.tcl's header).
     option -user-agent-id -default ""

@@ -34,8 +34,9 @@ namespace eval ::test::quitclose {
         set hs {}
         foreach jid $ACCS {
             set before [mockstream::handles]
+            # The scripted server offers RFC 6120 SASL alone (below).
             tacky account add -acc $jid -password secret -domain example.test \
-                -username [lindex [split $jid @] 0]
+                -username [lindex [split $jid @] 0] -sasl2 0
             tacky account enable -acc $jid
             set h [lindex [lmap x [mockstream::handles] { if {$x in $before} continue; set x }] 0]
             mockstream::onsend $h [list ::test::quitclose::serveAs $jid]

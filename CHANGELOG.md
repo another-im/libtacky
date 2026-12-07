@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+Host-visible
+- Accounts take `sasl2` (bool, default 1): 1 signs in over SASL2 only, a
+  server without it refused before any credential is sent (conn
+  <AuthError> `code` SASL2_REQUIRED); 0 over RFC 6120 SASL only (for
+  ejabberd with LDAP: PLAIN alone, channel-binding types named), no FAST,
+  Bind 2 or inline resume, SASL2_ONLY when a server offers SASL2 alone.
+  Existing accounts start at 1. `link_device` is refused under 0.
+  Session option `-sasl2 auto|require|off`.
+
 ## 1.3.6 — 2026-12-07
 
 A patch of the 1.3 line: the fixes of the 2026-12-07 audit and the
