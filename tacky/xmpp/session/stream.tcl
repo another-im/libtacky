@@ -662,7 +662,8 @@ proc ::tacky::xmpp::session::stream::OnCert {S report} {
 # (`uri` 0) or RFC 7395's <close see-other-uri/>. Followed at once, up to
 # MAX_REDIRECTS in a row, under the rules of the dial it replaces: the same
 # domain in the header and on the certificate, STARTTLS stays STARTTLS,
-# direct TLS stays direct, and wss:// never becomes ws://. The resume id is
+# direct TLS stays direct, wss:// never becomes ws://, and a certificate
+# exception's rules hold on every stream it leads to. The resume id is
 # kept: the session was never reached.
 proc ::tacky::xmpp::session::stream::Redirect {S to uri} {
     variable MAX_REDIRECTS
@@ -688,6 +689,12 @@ proc ::tacky::xmpp::session::stream::Redirect {S to uri} {
     }
     incr n
     Set $S redirects $n
+    # A stream whose certificate was accepted only by an exception hands
+    # that on: whoever held the excepted key could otherwise send the
+    # session to a host of its own with a certificate that verifies, and
+    # have the password or token the exception keeps back (sasl.tcl
+    # Exception). Cleared by the next dial of the configured endpoint.
+    if {[sasl::Exception $S]} { Set $S excepted_origin 1 }
     session::Log $S info "the server redirects the connection to [session::EndpointText $what]:\
         redialling there ($n of at most $MAX_REDIRECTS)"
     Set $S redirect $what

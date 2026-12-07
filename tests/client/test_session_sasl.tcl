@@ -521,6 +521,43 @@ test exception-select-bound-cases {the exception's other refusals and passes: no
         [pick [mechs OAUTHBEARER SCRAM-SHA-256-PLUS] {} $both -oauth-token tok]
 } -result {1 1 1 1 SCRAM-SHA-256-PLUS SCRAM-SHA-256-PLUS SCRAM-SHA-256 PLAIN OAUTHBEARER}
 
+# The redirected dial, opened over LINK2 after the first stream (opened over
+# LINK1) was sent elsewhere by see-other-host or <close see-other-uri/>.
+proc redirected_open {how link1 link2} {
+    if {$how eq "uri"} {
+        arig::new -url wss://example.test/xmpp-websocket
+        arig::open [dict merge {transport websocket} $link1]
+        mockstream::footer [arig::h] {tag close ns urn:ietf:params:xml:ns:xmpp-framing attrs {see-other-uri wss://elsewhere.example/x} body {} tail {} children {}}
+    } else {
+        arig::new
+        arig::open $link1
+        arig::el "<stream:error><see-other-host xmlns='urn:ietf:params:xml:ns:xmpp-streams'>elsewhere.example</see-other-host></stream:error>"
+    }
+    arig::drain
+    set h [arig::h]
+    mockstream::opened $h [arig::link [expr {$how eq "uri" ? [dict merge {transport websocket} $link2] : $link2}]]
+    mockstream::header $h
+    arig::drain
+    mockstream::take $h
+    arig::notable
+}
+
+test exception-survives-a-redirect {a stream accepted only by an exception that the server redirects (see-other-host or <close see-other-uri/>) keeps the exception's rules on the redialled stream even when that one's certificate verifies: PLAIN gets no password there; a verified stream redirected stays verified, and the next dial of the configured endpoint starts from its own link} -body {
+    set out {}
+    foreach how {host uri} {
+        redirected_open $how {exception 1} {}
+        feats [mechs PLAIN]
+        lappend out [llength [out]] [refused_for_exception]
+        redirected_open $how {} {}
+        feats [mechs PLAIN]
+        lappend out [shape [out]]
+    }
+    redirected_open host {exception 1} {}
+    arig::open {}
+    feats [mechs PLAIN]
+    lappend out [shape [out]]
+} -result {0 1 auth:PLAIN 0 1 auth:PLAIN auth:PLAIN}
+
 test exception-scram-few-iterations-gets-no-proof {under an exception, a server-first asking for fewer than 4096 SCRAM iterations ends the authentication with the reason and no proof goes out, so whoever holds the stream cannot have a proof that is cheap to guess the password from; 4096 is answered, and a verified or pinned certificate still answers any count from 1 (since 1.2.11)} -body {
     set b [dict create exporter $::arig::EX end-point $::arig::EP]
     set out {}

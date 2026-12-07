@@ -2091,6 +2091,70 @@ static void t_close(void)
     A.b = NULL;
 }
 
+/* ------------------------------------------------------------------ */
+/* the peer's candidates and the ICE URLs                               */
+/* ------------------------------------------------------------------ */
+
+/* Errors of `op` on `pc` since `from` whose text has `needle`. */
+static int errors_with(const char *pc, const char *op, const char *needle, int from)
+{
+    int n = 0;
+    for (int i = from; i < g_nrec; i++)
+        if (g_rec[i].s == &A && g_rec[i].type == TACKY_MEDIA_EV_ERROR && strcmp(g_rec[i].pc, pc) == 0 &&
+            strcmp(g_rec[i].a, op) == 0 && g_rec[i].text && strstr(g_rec[i].text, needle))
+            n++;
+    return n;
+}
+
+static void t_candidates(void)
+{
+    tacky_media_backend *b = A.b;
+    tacky_media_pc *pc = NULL, *relay = NULL;
+    tacky_media_peer_config c = local_cfg(0, TACKY_MEDIA_ROLE_AUTO);
+
+    /* An ICE URL past 1024 bytes never reaches libdatachannel's regex. */
+    static char longurl[1200];
+    snprintf(longurl, sizeof(longurl), "stun:%01090d.example.org:3478", 0);
+    const char *urls[] = { longurl };
+    c.ice_servers = urls;
+    c.ice_server_count = 1;
+    EQ(tacky_media_create_peer(b, "cand", &c, &pc), TACKY_MEDIA_E_INVALID);
+    c.ice_servers = NULL;
+    c.ice_server_count = 0;
+
+    EQ(tacky_media_create_peer(b, "cand", &c, &pc), TACKY_MEDIA_OK);
+    c.relay_only = 1;
+    EQ(tacky_media_create_peer(b, "relay", &c, &relay), TACKY_MEDIA_OK);
+    int from = g_nrec;
+    /* a host name: never looked up; an mDNS name only off relay-only; IP
+     * literals pass (libdatachannel may refuse them for its own reasons) */
+    EQ(tacky_media_add_remote_candidate(pc, "candidate:1 1 UDP 1 leak.example.com 9 typ host", NULL), TACKY_MEDIA_OK);
+    EQ(tacky_media_add_remote_candidate(pc, "a=candidate:1 1 UDP 1 leak2.example.com 9 typ host", NULL), TACKY_MEDIA_OK);
+    EQ(tacky_media_add_remote_candidate(pc, "candidate:1 1 UDP 1 192.0.2.300 9 typ host", NULL), TACKY_MEDIA_OK);
+    EQ(tacky_media_add_remote_candidate(pc, "candidate:1 1 UDP 1 0e7b5f6c-1d2e.local 9 typ host", NULL), TACKY_MEDIA_OK);
+    EQ(tacky_media_add_remote_candidate(pc, "candidate:1 1 UDP 1 192.0.2.1 9 typ host", NULL), TACKY_MEDIA_OK);
+    EQ(tacky_media_add_remote_candidate(pc, "candidate:1 1 UDP 1 2001:db8::1 9 typ host", NULL), TACKY_MEDIA_OK);
+    EQ(tacky_media_add_remote_candidate(relay, "candidate:1 1 UDP 1 0e7b5f6c-1d2e.local 9 typ host", NULL), TACKY_MEDIA_OK);
+    EQ(tacky_media_add_remote_candidate(relay, "candidate:1 1 UDP 1 203.0.113.9 9 typ relay", NULL), TACKY_MEDIA_OK);
+    settle(0.2);
+    EQ(errors_with("cand", "addRemoteCandidate", "host name is not looked up", from), 3);
+    EQ(errors_with("relay", "addRemoteCandidate", "relay-only pc is not looked up", from), 1);
+    EQ(errors_with("relay", "addRemoteCandidate", "host name", from), 0);
+    /* the pc's 256 candidates, then no more: what is left of its count
+     * (the two IP literals and the mDNS name above took three) */
+    from = g_nrec;
+    char cand[96];
+    for (int i = 0; i < 300; i++) {
+        snprintf(cand, sizeof(cand), "candidate:%d 1 UDP 1 192.0.2.%d %d typ host", i, i % 250 + 1, 1000 + i);
+        EQ(tacky_media_add_remote_candidate(pc, cand, NULL), TACKY_MEDIA_OK);
+    }
+    settle(0.2);
+    EQ(errors_with("cand", "addRemoteCandidate", "more candidates from the peer", from), 300 - (256 - 3));
+    EQ(tacky_media_close_peer(pc), TACKY_MEDIA_OK);
+    EQ(tacky_media_close_peer(relay), TACKY_MEDIA_OK);
+    printf("  candidates: no host name looked up, %d at most\n", 256);
+}
+
 int main(void)
 {
     setvbuf(stdout, NULL, _IOLBF, 0);
@@ -2123,6 +2187,7 @@ int main(void)
     printf("sdp\n");     t_sdp();
     printf("orphans\n"); t_orphans();
     printf("errors\n");  t_errors();
+    printf("candidates\n"); t_candidates();
     printf("threads\n"); t_threads();
     printf("close\n");   t_close();
 

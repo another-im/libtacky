@@ -166,6 +166,14 @@ def core():
     put("tacky-core", "core_xml_reader", "component", reader(0, COMPONENT, (17, 90)))
     put("tacky-core", "core_xml_reader", "framed", reader(1, FRAMED, (88, 158, 225)))
     put("tacky-core", "core_xml_reader", "dup-attr", reader(0, STREAM[:200] + "<message to='a' to='b'/>"))
+    # core_xml_stream: the live stream's reader, whose over-cap stanzas are
+    # skipped to a stub: too deep (framed too) and too many attributes, each
+    # with a stanza behind it (an element bomb is 264 KiB: not a seed).
+    head = STREAM[:STREAM.index("<stream:features>")]
+    after = "<message id='after'><body>ok</body></message>"
+    put("tacky-core", "core_xml_stream", "deep", reader(0, head + "<message id='d'>" + "<a>" * 102 + "</a>" * 102 + "</message>" + after, (60, 300)))
+    put("tacky-core", "core_xml_stream", "attributes", reader(0, head + "<message id='x' " + " ".join(f"a{i}='v'" for i in range(300)) + "/>" + after))
+    put("tacky-core", "core_xml_stream", "framed-deep", reader(1, "<message xmlns='jabber:client' id='d'>" + "<a>" * 102 + "</a>" * 102 + "</message>"))
     for i, el in enumerate([
         "<message xmlns='jabber:client' to='a@b' type='chat'><body>hi</body></message>",
         "<iq xmlns='jabber:client' type='set' id='1'><bind xmlns='urn:ietf:params:xml:ns:xmpp-bind'><resource>r</resource></bind></iq>",
@@ -424,6 +432,9 @@ def livekit():
     put(home, t, "refresh", pb_len(16, "a.b.c"))
     put(home, t, "reconnect", pb_len(19, pb_len(1, ice)))
     put(home, t, "pong", pb_len(20, pb_int(1, 1000) + pb_int(2, 2000)))
+    # Empty repeated elements, two bytes each: a participant of 2000 empty
+    # tracks, past proto.rs's MAX_REPEATED.
+    put(home, t, "empty-tracks", pb_len(5, pb_len(1, b"".join(pb_len(4, b"") for _ in range(2000)))))
     t = "livekit_frame"
     codecs = {"opus": 1, "vp8": 2, "vp9": 3, "h264": 4}
     with open(os.path.join(ROOT, home, "tests", "vectors", "livekit-e2ee.json")) as f:

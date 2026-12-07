@@ -144,7 +144,7 @@ framing, masking, fragments, the automatic pong and the close handshake;
 `permessage-deflate` is never offered. Bounds: 1 MiB per message and frame
 (1009 past it), 125-byte pings, close codes 1000 or 3000-4999 and 123-byte
 reasons, `OUTPUT_CAP` 8 MiB unsent (FULL), `INPUT_CAP` 16 MiB unpolled
-(the thread stops reading), `CLOSE_WAIT` 5 s for the server's close frame
+(the thread stops reading, within one message of it since 1.3.5), `CLOSE_WAIT` 5 s for the server's close frame
 (then 1006). The browser build (`browser` on Emscripten) is the page's
 WebSocket through `emscripten/websocket.h` (`net/ws/browser/sys.rs`, its
 logic tested natively over `browser/fake.rs`): the same events and ABI;
@@ -2025,7 +2025,12 @@ media_remote.tcl, so any module's pc reports). `tacky::media::e2ee`
 (given the library's cryptor as `-cryptor`) over cryptor, answers "" for
 neither (the caller warns and refuses an encrypted call), feeds keys and
 bindings, and reports a participant's frames going bad and back once each
-(`-on-state`, for the key policy to ask again). Research of 2026-11-11:
+(`-on-state`, for the key policy to ask again). On the host the transform's
+context outlives the hook (since 1.3.5, audit M3 of 2026-12-07): a hook
+taken off (setFrameTransform 0, a replacement, closePeer) owes a
+`host_event` `frameTransformOff`, and the cryptor's close waits for every
+one owed (media_host.tcl WhenUnhooked; counted per pc, so a pc named
+again by the next call is not freed by the last call's answer). Research of 2026-11-11:
 stock WebRTC builds for iOS (stasel, Google's ObjC SDK) have neither; LiveKit's `LiveKitWebRTC`
 xcframework (MIT, LKRTC* classes) has `LKRTCFrameCryptor`, which needs HKDF
 and keyRingSize 256 passed (its defaults PBKDF2 and 16 do not interoperate),
@@ -2614,6 +2619,17 @@ them. Line numbers drift.
   sends a correction under an id before its author's own correction of
   that id is applied here (held while its target is not stored) takes it
   first. Keying the table by author needs a migration.
+- **Lane NET of 2026-12-07, left open.** A host media app that never
+  answers `frameTransformOff` keeps every call's LiveKit cryptor, keys
+  included, until the process ends (media_host.tcl WhenUnhooked): the
+  apps must send it (outside this tree). The peer's candidates in a
+  remote SDP are filtered in Tcl (tacky::media setRemoteDescription, for
+  every backend); libtackymedia's own check covers trickled ones only.
+  Untested: a peer's frame key under our own LiveKit identity being
+  dropped (matrixrtc.tcl, muxvoice.tcl: no fixture sends an Olm key
+  from our own device), and the stream reader's release_temporaries
+  after a skip. The audit's unconfirmed std::regex overflow did not
+  reproduce at 1100 bytes; URLs are capped at 1024 anyway.
 - **By design, noted.** `account link_device` and `oauth_begin` with junk
   device or client names dial and answer after the 20 s connect timeout.
   The 16-sender cap on expected hashes fails open to "unverified"

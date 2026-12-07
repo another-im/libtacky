@@ -14,7 +14,10 @@
 //!   remains.
 //! - A new key is used only after the use delay (5 s by default; Element
 //!   Call sets 1 s), so its recipients have it; membership changes meanwhile
-//!   wait for that, as the js-sdk's rollouts queue.
+//!   wait for that, as the js-sdk's rollouts queue -- except a leave of one
+//!   who was sent the waiting key: that key is never used, and a new one is
+//!   made and sent at once to who remains, so a leaver keeps access for one
+//!   use delay, not two.
 //! - Indices count up modulo 256.
 //! - With a participant limit, from that many members on (ourselves
 //!   included) nothing rotates: joiners get the current key.
@@ -130,8 +133,16 @@ impl Policy {
             }
         }
         if self.pending_use.is_some() {
-            self.queued = Some(list);
-            return;
+            let suppressed =
+                self.params.participant_limit > 0 && list.len().saturating_add(1) >= self.params.participant_limit;
+            if suppressed || self.shared_with.iter().all(|m| list.contains(m)) {
+                self.queued = Some(list);
+                return;
+            }
+            // Someone who has the waiting key left: it is stale before it
+            // was ever used. The next index takes its place now.
+            self.pending_use = None;
+            self.queued = None;
         }
         self.rollout(now_ms, list);
     }
@@ -280,6 +291,33 @@ mod tests {
         // A rejoin under a new name is a leave and a join.
         p.membership(2000, &["carol", "dave|2"]);
         assert_eq!(drain(&mut p), [Action::NewKey { index: 2 }, send(2, &["carol", "dave|2"])]);
+    }
+
+    #[test]
+    fn a_leave_during_the_use_delay_skips_the_waiting_key() {
+        let mut p = Policy::new(Params::default());
+        p.membership(0, &["bob", "carol"]);
+        drain(&mut p);
+        p.membership(10_000, &["bob", "carol", "dave"]);
+        assert_eq!(drain(&mut p), [Action::NewKey { index: 1 }, send(1, &["bob", "carol", "dave"])]);
+        // Dave leaves while key 1 waits: key 1, which he has, is never
+        // used; key 2 goes to the others at once and is used one delay on.
+        p.membership(11_000, &["bob", "carol"]);
+        assert_eq!(drain(&mut p), [Action::NewKey { index: 2 }, send(2, &["bob", "carol"])]);
+        p.tick(15_000);
+        assert_eq!(drain(&mut p), []);
+        p.tick(16_000);
+        assert_eq!(drain(&mut p), [Action::Use { index: 2 }]);
+        // The last one with the waiting key leaving: nobody to send to, the
+        // waiting key dropped, the next joiner gets a fresh key.
+        p.membership(22_000, &["bob", "carol", "erin"]);
+        assert_eq!(drain(&mut p), [Action::NewKey { index: 3 }, send(3, &["bob", "carol", "erin"])]);
+        p.membership(22_500, &[]);
+        assert_eq!(drain(&mut p), []);
+        p.tick(30_000);
+        assert_eq!(drain(&mut p), []);
+        p.membership(31_000, &["frank"]);
+        assert_eq!(drain(&mut p), [Action::NewKey { index: 4 }, send(4, &["frank"])]);
     }
 
     #[test]

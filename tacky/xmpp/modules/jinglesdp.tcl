@@ -666,11 +666,18 @@ proc jinglesdp::IsUint {v max} {
     expr {[regexp {^[0-9]{1,10}$} $v] && $v <= $max}
 }
 
-# An IPv4 or IPv6 address, or a host name (an mDNS .local one among
-# them): the characters those are made of, and nothing that could end a
-# word or a line.
+# An IPv4 or IPv6 literal, or an mDNS name (<label>.local): nothing that
+# could end a word or a line, and no other host name, which the ICE agent
+# would look up and so tell the resolver whom the call is with.
 proc jinglesdp::IsAddress {v} {
-    regexp {^[0-9A-Za-z.:_%-]{1,255}$} $v
+    if {[regexp {^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$} $v -> a b c d]} {
+        foreach x [list $a $b $c $d] { if {[scan $x %d] > 255} { return 0 } }
+        return 1
+    }
+    if {[string first : $v] >= 0} {
+        return [expr {[string length $v] <= 45 && [regexp {^[0-9A-Fa-f:.]+$} $v]}]
+    }
+    regexp -nocase {^[a-z0-9-]{1,63}\.local$} $v
 }
 
 # --- from_sdp: SDP string -> jingle stanza --------------------------------

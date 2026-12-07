@@ -117,6 +117,12 @@ pub const NS_REFUSED: &str = "https://ns.another.im/refused/0";
 /// [`MAX_STANZA_BYTES`]: far above any legitimate stanza, far below anything
 /// that threatens the process.
 pub const SKIP_CEILING: usize = 16 * MAX_STANZA_BYTES;
+/// The deepest a stanza being skipped may nest below the stream root: the
+/// parser keeps one name per open element to match its foot, so a skipped
+/// stanza of nothing but start tags would otherwise hold millions of them
+/// (some 134 MB under [`SKIP_CEILING`]). Past it the stream ends as past the
+/// ceiling.
+pub const SKIP_MAX_DEPTH: usize = 1024;
 
 /// A parser with the token bound of [`MAX_TOKEN_BYTES`], for every
 /// document this module reads: the stream's, each WebSocket frame, and
@@ -862,7 +868,15 @@ impl Reader {
                 Err(rxml::error::EndOrError::Error(e)) => return Err(Error::Xml(e.to_string())),
             };
             match event {
-                RawEvent::ElementHeadOpen(..) => self.skip_nest += 1,
+                RawEvent::ElementHeadOpen(..) => {
+                    self.skip_nest += 1;
+                    if self.skip_nest - content_depth > SKIP_MAX_DEPTH {
+                        self.oversize = true;
+                        return Err(Error::Xml(format!(
+                            "a stanza nested more than {SKIP_MAX_DEPTH} deep, past which it is not skipped"
+                        )));
+                    }
+                }
                 RawEvent::ElementFoot(..) => {
                     self.skip_nest -= 1;
                     if self.skip_nest == content_depth {
@@ -924,6 +938,10 @@ impl Reader {
         self.stanza_bytes = 0;
         self.stanza_elements = 0;
         self.skip_nest = 0;
+        // The parser's element stack and buffers grew with the stanza (up
+        // to SKIP_MAX_DEPTH names); a stream that lives on should not keep
+        // that peak.
+        self.parser.release_temporaries();
         Incoming::Stanza(stub)
     }
 
@@ -1195,6 +1213,26 @@ mod tests {
         };
         assert!(err.contains("ceiling"), "got {err}");
         assert!(r.refused_oversize(), "the stream reports it apart, not to be resumed");
+    }
+
+    #[test]
+    fn a_skipped_stanza_nested_past_the_skip_depth_ends_the_stream() {
+        // Over MAX_DEPTH the stanza is skipped; its start tags go on
+        // without a foot. The parser keeps a name for each, so past
+        // SKIP_MAX_DEPTH the stream ends, reported apart, long before the
+        // byte ceiling; at SKIP_MAX_DEPTH it is still a stub.
+        let mut r = opened_stream();
+        feed_str(&mut r, &format!("<message id='deep'>{}", "<a>".repeat(SKIP_MAX_DEPTH + 1)));
+        let err = match r.next() {
+            Err(e) => e.to_string(),
+            other => panic!("a stanza nested past SKIP_MAX_DEPTH must end the stream, got {other:?}"),
+        };
+        assert!(err.contains("deep"), "got {err}");
+        assert!(r.refused_oversize());
+        let mut r = opened_stream();
+        let n = SKIP_MAX_DEPTH - 1;
+        feed_str(&mut r, &format!("<message id='deep'>{}{}</message>", "<a>".repeat(n), "</a>".repeat(n)));
+        assert!(matches!(r.next(), Ok(Some(Incoming::Stanza(el))) if refused_cap(&el).as_deref() == Some("depth")));
     }
 
     #[test]

@@ -323,8 +323,48 @@ test frame-e2ee-driver-transform-mode \
         ::tacky::media::e2ee::sif call1 S
         ::tacky::media::e2ee::unbind call1 p1 TR_2
         ::tacky::media::e2ee::close call1
+        fe_host_send type frameTransformOff
         list $::fe_crypt $::fe_host
     } -cleanup fe_cleanup -result {{{set_key ann 0 K} transform {bind p1 audio ann send} {bind p1 TR_2 bob recv} {use_key ann 0} {ratchet bob 1} {sif S} {unbind p1 TR_2} close} {{-op setFrameTransform -pc p1 -fn 140000000001 -ctx 140000000002} {-op setFrameTransform -pc p1 -fn 0 -ctx 0}}}
+
+test frame-e2ee-host-transform-context-outlives-the-apps-last-call \
+    {on the host the cryptor (and the contexts the hooks were given) is released only once the app answers frameTransformOff for every hook taken off, by setFrameTransform 0 or by closePeer; an answer for an earlier hook of a pc named again does not release the later one, and the page's is released at once} -body {
+        fe_host_setup {transform}
+        ::tacky::media createPeer p2 -command fe_pc
+        ::tacky::media::e2ee::open call1 -self ann -cryptor fe_cryptor
+        ::tacky::media::e2ee::attach call1 p1
+        ::tacky::media::e2ee::attach call1 p2
+        # As a call's teardown does: the pcs first, then the frame E2EE.
+        ::tacky::media closePeer p2
+        ::tacky::media::e2ee::close call1
+        set out [list [lsearch -inline $::fe_crypt close]]
+        fe_host_send type frameTransformOff
+        lappend out [lsearch -inline $::fe_crypt close]
+        ::tacky::media::host::event [dict create pc p2 type frameTransformOff]
+        lappend out [lsearch -inline $::fe_crypt close] [llength $::fe_events]
+        # p1 named again for the next call before the old hook's answer.
+        set ::fe_crypt {}
+        ::tacky::media::e2ee::open call2 -self ann -cryptor fe_cryptor
+        ::tacky::media::e2ee::attach call2 p1
+        ::tacky::media::e2ee::open call3 -self ann -cryptor fe_cryptor
+        ::tacky::media::e2ee::close call2
+        ::tacky::media::e2ee::attach call3 p1
+        ::tacky::media::e2ee::close call3
+        fe_host_send type frameTransformOff
+        lappend out [lsearch -all -inline $::fe_crypt close]
+        fe_host_send type frameTransformOff
+        lappend out [lsearch -all -inline $::fe_crypt close]
+        # The page runs a frame only under a context still held: at once.
+        set was $::fe_was
+        ::tacky::media close
+        fe_page_setup {transform}
+        set ::fe_was $was
+        set ::fe_crypt {}
+        ::tacky::media::e2ee::open call4 -self ann -cryptor fe_cryptor
+        ::tacky::media::e2ee::attach call4 p1
+        ::tacky::media::e2ee::close call4
+        lappend out [lsearch -inline $::fe_crypt close]
+    } -cleanup fe_cleanup -result {{} {} close 0 close {close close} close}
 
 test frame-e2ee-driver-states-tell-the-edges \
     {the policy hears a participant go bad once and come back once; keyRatcheted between changes nothing} -body {

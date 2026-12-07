@@ -209,6 +209,8 @@ struct tacky_media_pc {
     int            data;
     tacky_media_role     role;
     int            no_video;
+    int            relay_only;
+    unsigned       remote_cands;  /* the peer's candidates taken (TM_MAX_REMOTE_CANDIDATES) */
     track_ent     *tracks;
     size_t         ntracks, captracks;
     /* audio: rtc-ma puts both ends on one track */
@@ -766,6 +768,11 @@ static void finish_section(section *s, const char *start, const char *end)
  * line by the thousand, each line's mid checked against every track
  * (have_mid), under the backend's lock. */
 #define TM_MAX_MLINES 64
+/* The most candidates of the peer's one pc takes (tacky_media.h). */
+#define TM_MAX_REMOTE_CANDIDATES 256
+/* The longest ICE server URL a pc takes: libdatachannel parses each with a
+ * std::regex, whose recursion grows with the input. */
+#define TM_MAX_ICE_URL 1024
 
 static size_t count_mlines(const char *sdp)
 {
@@ -1473,7 +1480,7 @@ int tacky_media_create_peer(tacky_media_backend *b, const char *id, const tacky_
         (unsigned)c->role > TACKY_MEDIA_ROLE_ANSWERER || c->ice_server_count > 64)
         return TACKY_MEDIA_E_INVALID;
     for (size_t i = 0; i < c->ice_server_count; i++)
-        if (!c->ice_servers[i]) return TACKY_MEDIA_E_INVALID;
+        if (!c->ice_servers[i] || strlen(c->ice_servers[i]) > TM_MAX_ICE_URL) return TACKY_MEDIA_E_INVALID;
     pthread_mutex_lock(&b->lock);
     int rc = TACKY_MEDIA_OK;
     tacky_media_pc *pc = NULL;
@@ -1491,6 +1498,7 @@ int tacky_media_create_peer(tacky_media_backend *b, const char *id, const tacky_
     pc->data = c->data ? 1 : 0;
     pc->role = c->role;
     pc->no_video = c->disable_video ? 1 : 0;
+    pc->relay_only = (b->cfg.abi & 0xffffu) >= 5 && c->relay_only;
     pc->dc = -1;
     pc->audio_tr = -1;
     pc->vol_cap = pc->vol_play = 1.0f;
@@ -1773,10 +1781,88 @@ int tacky_media_set_remote_description(tacky_media_pc *pc, const char *sdp, cons
     PC_LEAVE(TACKY_MEDIA_OK);
 }
 
+/* An IPv4 literal: four decimal numbers 0-255, dotted. */
+static int is_ipv4(const char *a, size_t n)
+{
+    int parts = 0, digits = 0, v = 0;
+    for (size_t i = 0; i <= n; i++) {
+        if (i == n || a[i] == '.') {
+            if (!digits || v > 255) return 0;
+            parts++;
+            digits = v = 0;
+        } else if (a[i] >= '0' && a[i] <= '9') {
+            if (++digits > 3) return 0;
+            v = v * 10 + (a[i] - '0');
+        } else {
+            return 0;
+        }
+    }
+    return parts == 4;
+}
+
+/* An IPv6 literal as a candidate writes it: hex digits, colons and an
+ * IPv4 tail's dots, at least one colon, no zone. */
+static int is_ipv6(const char *a, size_t n)
+{
+    int colon = 0;
+    if (n == 0 || n > 45) return 0;
+    for (size_t i = 0; i < n; i++) {
+        if (a[i] == ':') colon = 1;
+        else if (!isxdigit((unsigned char)a[i]) && a[i] != '.') return 0;
+    }
+    return colon;
+}
+
+/* An mDNS name: one label of letters, digits and hyphens, then ".local". */
+static int is_mdns(const char *a, size_t n)
+{
+    static const char suffix[] = ".local";
+    const size_t sl = sizeof(suffix) - 1;
+    if (n <= sl || n - sl > 63) return 0;
+    for (size_t i = 0; i < sl; i++)
+        if (tolower((unsigned char)a[n - sl + i]) != suffix[i]) return 0;
+    for (size_t i = 0; i < n - sl; i++)
+        if (!isalnum((unsigned char)a[i]) && a[i] != '-') return 0;
+    return 1;
+}
+
+/* Why the peer's candidate is not handed to the ICE agent, NULL when it is:
+ * its address (the fifth word, after an optional "a=" and "candidate:")
+ * must be an IP literal, or an mDNS name on a pc that is not relay-only.
+ * libjuice resolves any other name, which tells the resolver whom the call
+ * is with, and does so on a thread of its own per name. A candidate with
+ * fewer words is libdatachannel's to refuse. */
+static const char *candidate_refused(const tacky_media_pc *pc, const char *cand)
+{
+    if (strncmp(cand, "a=", 2) == 0) cand += 2;
+    if (strncmp(cand, "candidate:", 10) == 0) cand += 10;
+    const char *p = cand;
+    for (int word = 0; *p; word++) {
+        while (*p == ' ' || *p == '\t') p++;
+        const char *start = p;
+        while (*p && *p != ' ' && *p != '\t' && *p != '\r' && *p != '\n') p++;
+        if (p == start) break;
+        if (word == 4) {
+            size_t n = (size_t)(p - start);
+            if (is_ipv4(start, n) || is_ipv6(start, n)) return NULL;
+            if (!is_mdns(start, n)) return "a candidate whose address is a host name is not looked up";
+            return pc->relay_only ? "an mDNS candidate on a relay-only pc is not looked up" : NULL;
+        }
+    }
+    return NULL;
+}
+
 int tacky_media_add_remote_candidate(tacky_media_pc *pc, const char *candidate, const char *mid)
 {
     if (empty(candidate)) return TACKY_MEDIA_E_INVALID;
     PC_ENTER(pc);
+    const char *why = candidate_refused(pc, candidate);
+    if (!why && pc->remote_cands >= TM_MAX_REMOTE_CANDIDATES) why = "more candidates from the peer than a pc takes";
+    if (why) {
+        emit_error(pc, "addRemoteCandidate", why, 0, TACKY_MEDIA_DEVICE_NONE, NULL);
+        PC_LEAVE(TACKY_MEDIA_OK);
+    }
+    pc->remote_cands++;
     ldc_clear();
     int rc = rtcAddRemoteCandidate(pc->pc, candidate, empty(mid) ? NULL : mid);
     /* Stale, duplicate, another ufrag: the others may still connect. */

@@ -10,9 +10,71 @@
 //! bytes, a length past the end, a group (wire types 3 and 4, which proto3
 //! never writes) and text that is not UTF-8. proto3's defaults (zero, empty,
 //! false) are not written, as protoc's code does not write them.
+//!
+//! What a decode builds is bounded, not just what it reads: an empty
+//! element of a repeated field is two bytes on the wire and a whole struct
+//! in memory, so one 1 MiB frame of empty `TrackInfo`s would be half a
+//! million of them. A repeated or map field takes at most [`MAX_REPEATED`]
+//! elements, and one decode (a frame, or a message decoded on its own) at
+//! most [`MAX_ELEMENTS`] nested messages, repeated elements and map
+//! entries together; past either it is [`Error::Encoding`].
 
 use crate::Error;
+use std::cell::Cell;
 use std::collections::BTreeMap;
+
+/// The most elements a repeated or map field takes in one decode: a room's
+/// participants, a participant's tracks, the speakers, the ICE servers.
+pub const MAX_REPEATED: usize = 1024;
+
+/// The most nested messages, repeated elements and map entries one decode
+/// builds together.
+pub const MAX_ELEMENTS: usize = 65_536;
+
+thread_local! {
+    /// What the decode under way may still build; `None` outside one.
+    static BUDGET: Cell<Option<usize>> = const { Cell::new(None) };
+}
+
+/// The outermost decode's hold on [`BUDGET`]: set full on entry, cleared on
+/// the way out (an error or a panic too); a nested decode holds nothing.
+struct Budget(bool);
+
+impl Budget {
+    fn enter() -> Self {
+        Budget(BUDGET.with(|b| {
+            if b.get().is_some() {
+                return false;
+            }
+            b.set(Some(MAX_ELEMENTS));
+            true
+        }))
+    }
+}
+
+impl Drop for Budget {
+    fn drop(&mut self) {
+        if self.0 {
+            BUDGET.with(|b| b.set(None));
+        }
+    }
+}
+
+/// One more element built, `len` already in its field (`None` for a single
+/// message field).
+fn charge(len: Option<usize>) -> Result<(), Error> {
+    if len.is_some_and(|n| n >= MAX_REPEATED) {
+        return Err(Error::Encoding);
+    }
+    BUDGET.with(|b| match b.get() {
+        Some(0) => Err(Error::Encoding),
+        Some(n) => {
+            b.set(Some(n - 1));
+            Ok(())
+        }
+        None => Ok(()),
+    })
+}
 
 /// One field's value as the wire carries it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -105,8 +167,9 @@ pub trait Message: Default {
     /// Appends the message's fields to `out`.
     fn write(&self, out: &mut Vec<u8>);
 
-    /// The message in `bytes`.
+    /// The message in `bytes`, under the bounds of the module header.
     fn decode(bytes: &[u8]) -> Result<Self, Error> {
+        let _budget = Budget::enter();
         let mut m = Self::default();
         for f in fields(bytes) {
             let (number, field) = f?;
@@ -179,6 +242,7 @@ fn m_float(dst: &mut f32, f: Field<'_>) -> Result<(), Error> {
 fn m_msg<T: Message>(dst: &mut Option<T>, f: Field<'_>) -> Result<(), Error> {
     // A message field seen twice merges, as protobuf says.
     let b = len_of(f)?;
+    charge(None)?;
     let m = dst.get_or_insert_with(T::default);
     for f in fields(b) {
         let (number, field) = f?;
@@ -187,14 +251,17 @@ fn m_msg<T: Message>(dst: &mut Option<T>, f: Field<'_>) -> Result<(), Error> {
     Ok(())
 }
 fn m_rep<T: Message>(dst: &mut Vec<T>, f: Field<'_>) -> Result<(), Error> {
+    charge(Some(dst.len()))?;
     dst.push(T::decode(len_of(f)?)?);
     Ok(())
 }
 fn m_rep_string(dst: &mut Vec<String>, f: Field<'_>) -> Result<(), Error> {
+    charge(Some(dst.len()))?;
     dst.push(text(len_of(f)?)?);
     Ok(())
 }
 fn m_map_string(dst: &mut BTreeMap<String, String>, f: Field<'_>) -> Result<(), Error> {
+    charge(Some(dst.len()))?;
     let mut entry = (String::new(), String::new());
     for f in fields(len_of(f)?) {
         match f? {
@@ -893,6 +960,9 @@ impl SignalResponse {
     /// The message in one WebSocket frame. An empty frame or one with no
     /// field at all is [`Error::Encoding`].
     pub fn decode(bytes: &[u8]) -> Result<Self, Error> {
+        // One budget for the frame: a frame of many messages, each one
+        // replacing the last, builds them all.
+        let _budget = Budget::enter();
         let mut last = None;
         for f in fields(bytes) {
             let (n, field) = f?;
@@ -1001,16 +1071,69 @@ mod tests {
     }
 
     #[test]
-    fn a_map_of_many_entries_decodes_in_linear_time() {
-        // A hostile SFU's offer with 100 000 mids: decoded in well under a
-        // second (each entry searched the ones before it: minutes).
-        let (keys, vals): (Vec<String>, Vec<String>) = (0..100_000).map(|i| (format!("{i:x}"), "T".to_string())).unzip();
-        let mut m = Vec::new();
-        w_map_string(&mut m, 4, keys.iter().zip(vals.iter()));
+    fn a_map_of_many_entries_is_refused_at_once() {
+        // A hostile SFU's offer with 100 000 mids: refused past
+        // MAX_REPEATED, in well under a second (each entry searched the
+        // ones before it took minutes once); MAX_REPEATED of them decode.
+        let map = |n: usize| {
+            let (keys, vals): (Vec<String>, Vec<String>) = (0..n).map(|i| (format!("{i:x}"), "T".to_string())).unzip();
+            let mut m = Vec::new();
+            w_map_string(&mut m, 4, keys.iter().zip(vals.iter()));
+            m
+        };
         let t0 = std::time::Instant::now();
-        let sd = SessionDescription::decode(&m).unwrap();
-        assert_eq!(sd.mid_to_track_id.len(), 100_000);
+        assert_eq!(SessionDescription::decode(&map(100_000)), Err(Error::Encoding));
         assert!(t0.elapsed() < std::time::Duration::from_secs(3), "{:?}", t0.elapsed());
+        assert_eq!(SessionDescription::decode(&map(MAX_REPEATED)).unwrap().mid_to_track_id.len(), MAX_REPEATED);
+        assert_eq!(SessionDescription::decode(&map(MAX_REPEATED + 1)), Err(Error::Encoding));
+    }
+
+    #[test]
+    fn empty_repeated_elements_are_bounded() {
+        // One 1 MiB frame of empty TrackInfos (two bytes each on the wire)
+        // was half a million structs: refused past MAX_REPEATED in one
+        // field, and past MAX_ELEMENTS across fields and messages.
+        let mut p = Vec::new();
+        for _ in 0..(1 << 19) {
+            put_len(&mut p, 4, &[]);
+        }
+        let mut u = Vec::new();
+        put_len(&mut u, 1, &p);
+        let mut frame = Vec::new();
+        put_len(&mut frame, 5, &u);
+        assert!(frame.len() <= 1 << 21);
+        assert_eq!(SignalResponse::decode(&frame), Err(Error::Encoding));
+        // Many participants of few tracks each, under every field's bound
+        // and over the whole's.
+        let mut one = Vec::new();
+        for _ in 0..(MAX_REPEATED - 1) {
+            put_len(&mut one, 4, &[]);
+        }
+        let mut u = Vec::new();
+        for _ in 0..(MAX_ELEMENTS / MAX_REPEATED + 1) {
+            put_len(&mut u, 1, &one);
+        }
+        let mut frame = Vec::new();
+        put_len(&mut frame, 5, &u);
+        assert_eq!(SignalResponse::decode(&frame), Err(Error::Encoding));
+        // A large room that is real still decodes: 1024 participants with
+        // three tracks of three layers each, and the bound is the
+        // decode's: the next frame starts afresh.
+        let room = ParticipantUpdate {
+            participants: (0..MAX_REPEATED)
+                .map(|i| ParticipantInfo {
+                    sid: format!("PA_{i}"),
+                    tracks: (0..3)
+                        .map(|t| TrackInfo { sid: format!("TR_{i}_{t}"), ..Default::default() })
+                        .collect(),
+                    ..Default::default()
+                })
+                .collect(),
+        };
+        let frame = SignalResponse::Update(room.clone()).encode();
+        for _ in 0..3 {
+            assert_eq!(SignalResponse::decode(&frame), Ok(SignalResponse::Update(room.clone())));
+        }
     }
 
     #[test]

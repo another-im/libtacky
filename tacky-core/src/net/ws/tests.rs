@@ -532,6 +532,110 @@ mod native {
         assert_eq!(next(&ws), Event::Binary(vec![9; 1000]));
     }
 
+    /// A socket of the bytes a server wrote, then WouldBlock, as a
+    /// non-blocking one with nothing more to read; what the client writes
+    /// is kept.
+    struct Mem {
+        rx: std::io::Cursor<Vec<u8>>,
+        tx: Vec<u8>,
+    }
+
+    impl Read for Mem {
+        fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+            match self.rx.read(buf)? {
+                0 => Err(std::io::ErrorKind::WouldBlock.into()),
+                n => Ok(n),
+            }
+        }
+    }
+
+    impl Write for Mem {
+        fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+            self.tx.extend_from_slice(buf);
+            Ok(buf.len())
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+
+    /// A client session over the frames `messages`, as the server wrote them.
+    fn mem_session(messages: Vec<tungstenite::Message>) -> super::session::Session<Mem> {
+        use tungstenite::protocol::Role;
+        let mut srv = tungstenite::WebSocket::from_raw_socket(
+            Mem { rx: std::io::Cursor::new(Vec::new()), tx: Vec::new() },
+            Role::Server,
+            None,
+        );
+        for m in messages {
+            srv.write(m).unwrap();
+        }
+        srv.flush().unwrap();
+        let bytes = srv.get_ref().tx.clone();
+        let ws = tungstenite::WebSocket::from_raw_socket(
+            Mem { rx: std::io::Cursor::new(bytes), tx: Vec::new() },
+            Role::Client,
+            Some(super::session::config()),
+        );
+        super::session::Session::new(ws)
+    }
+
+    #[test]
+    fn a_read_turn_stops_at_the_hosts_room() {
+        // Ten messages of 1000 bytes and room for 2500: three are read (the
+        // one that crosses the room is the last), the rest wait for the
+        // next turn, which is asked for.
+        let mut s = mem_session((0..10).map(|_| tungstenite::Message::binary(vec![1u8; 1000])).collect());
+        let mut out = Vec::new();
+        let p = s.pump(Vec::new(), true, 64, 2500, &mut out);
+        assert_eq!(out.len(), 3);
+        assert!(p.more);
+        let mut out = Vec::new();
+        let p = s.pump(Vec::new(), true, 64, 1 << 20, &mut out);
+        assert_eq!(out.len(), 7);
+        assert!(!p.more, "the socket is empty");
+    }
+
+    #[test]
+    fn a_read_turn_of_pings_alone_asks_for_another() {
+        // More pings than one turn's budget, then a text: the turn queues
+        // no event, yet the text is already in tungstenite's buffer, where
+        // no poll of the socket would announce it.
+        let mut msgs: Vec<_> = (0..100).map(|_| tungstenite::Message::Ping(vec![0u8; 4].into())).collect();
+        msgs.push(tungstenite::Message::text("after the pings"));
+        let mut s = mem_session(msgs);
+        let mut out = Vec::new();
+        let p = s.pump(Vec::new(), true, 64, 1 << 20, &mut out);
+        assert!(out.is_empty());
+        assert!(p.more, "a turn cut short by its budget must say so");
+        let mut out = Vec::new();
+        s.pump(Vec::new(), true, 64, 1 << 20, &mut out);
+        assert_eq!(out, vec![Event::Text("after the pings".into())]);
+    }
+
+    #[test]
+    fn the_thread_reads_at_most_one_message_past_the_input_cap() {
+        // A host that never polls: the reading stops within one message
+        // of INPUT_CAP, however much the server has sent by then.
+        let count = INPUT_CAP / MAX_MESSAGE + 40;
+        let s = server(None, None, None, Box::new(move |ws| {
+            for _ in 0..count {
+                if ws.send(tungstenite::Message::binary(vec![3u8; MAX_MESSAGE])).is_err() {
+                    return;
+                }
+            }
+            while ws.read().is_ok() {}
+        }));
+        let (ws, _) = open(&format!("ws://127.0.0.1:{}/", s.port), Options::default());
+        let end = Instant::now() + Duration::from_secs(20);
+        while ws.held() < INPUT_CAP && Instant::now() < end {
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        std::thread::sleep(Duration::from_millis(500));
+        let held = ws.held();
+        assert!(held >= INPUT_CAP && held <= INPUT_CAP + MAX_MESSAGE, "{held}");
+    }
+
     #[test]
     fn a_host_that_stops_polling_holds_the_reading_back() {
         // Enough messages to pass INPUT_CAP: the thread stops at the cap,

@@ -65,7 +65,7 @@ FUZZ_RUST_LIBS := -lpthread -ldl -lm -lgcc_s -lrt -lutil
 # crypto_otr and crypto_mtproto, tacky-crypto's, until 1.3).
 FUZZ_RUST_TARGETS := \
     $(if $(PROTO_OMEMO),omemo_protobuf omemo_wire omemo_store omemo_session_record omemo_decrypt) \
-    core_xml_reader core_xml_element core_hostmeta core_srv core_ws \
+    core_xml_reader core_xml_stream core_xml_element core_hostmeta core_srv core_ws \
     keyring_file keyring_envelope \
     crypto_ffi \
     $(if $(PROTO_OTR),otr) $(if $(PROTO_MTPROTO),mtproto) \

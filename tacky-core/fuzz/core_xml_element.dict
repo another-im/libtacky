@@ -1,4 +1,4 @@
-# XML and XMPP stream tokens for core_xml_reader and core_xml_element.
+# XML and XMPP stream tokens for core_xml_reader, core_xml_stream and core_xml_element.
 "<?xml version='1.0'?>"
 "<stream:stream"
 "</stream:stream>"

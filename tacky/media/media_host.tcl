@@ -50,7 +50,16 @@
 #        (tacky_media.h: int fn(void *ctx, int direction, const char
 #        *track, tacky_media_frame *f)), on the media thread. ADDR is a
 #        decimal string; fn "0" takes it off. The function returns 0 (use
-#        out), 1 (pass in unchanged) or <0 (drop the frame)
+#        out), 1 (pass in unchanged) or <0 (drop the frame). A
+#        hook is taken off by setFrameTransform fn "0", by another
+#        setFrameTransform for the pc, or by closePeer, whichever comes
+#        first; ctx stays valid until the app has answered that it is off
+#     <- {pc PC type frameTransformOff} once for each hook taken off, when
+#        the media thread will call it no more (since 1.3.5). Tacky
+#        releases the context only then: an app that never answers keeps
+#        the call's cryptor, its keys included, in memory until the
+#        process ends, and one that answers before its last call to fn
+#        has returned lets that call read freed memory
 #   {op openKeyRing ring R keyDerivation HKDF ratchetSalt LKFrameEncryptionKey
 #        ratchetWindowSize N failureTolerance N keyRingSize N sharedKey 0}
 #     -> a LiveKit key provider under R with those parameters (the salt as
@@ -112,7 +121,18 @@ namespace eval ::tacky::media::host {
         dataLow          {}
         frameCryptorState {track participant state}
         audioLevel       {local remote}
+        frameTransformOff {}
     }
+
+    # Frame hooks the app was given and has not answered off yet (since
+    # 1.3.5; the file header): Hooked pc -> 1 while one is set; Offs pc ->
+    # how many were taken off, Acked pc -> how many the app said are off;
+    # Waiting {targets script ...}: a script to run once Acked reaches the
+    # targets ({pc n ...}), a frame E2EE's release (WhenUnhooked).
+    variable Hooked {}
+    variable Offs {}
+    variable Acked {}
+    variable Waiting {}
 
     # Whether the app has data channels: `open
     # -data-channel 1` says so; an app that never said is taken to have none,
@@ -207,8 +227,18 @@ proc ::tacky::media::host::Open {args} {
 
 proc ::tacky::media::host::Close {} {
     variable Mid
+    variable Hooked
+    variable Offs
+    variable Acked
+    variable Waiting
     Command close
     set Mid {}
+    # The app may still be calling a hook as it closes and says nothing
+    # more: what waits for its word is never released (the file header).
+    set Hooked {}
+    set Offs {}
+    set Acked {}
+    set Waiting {}
     return
 }
 
@@ -295,6 +325,7 @@ proc ::tacky::media::host::CloseData {h} {
 proc ::tacky::media::host::ClosePeer {h} {
     variable Mid
     dict unset Mid $h
+    Unhook $h
     Command closePeer -pc $h
     return
 }
@@ -411,7 +442,56 @@ proc ::tacky::media::host::SetVideoDevice {h args} {
 # Frame E2EE (since 1.3.0). tacky::media has checked the arguments.
 
 proc ::tacky::media::host::SetFrameTransform {h args} {
+    variable Hooked
+    Unhook $h
+    if {[dict get $args -fn] ne "0"} { dict set Hooked $h 1 }
     Command setFrameTransform -pc $h -fn [dict get $args -fn] -ctx [dict get $args -ctx]
+    return
+}
+
+# PC's hook, if one is set, taken off by the command about to go out: one
+# more frameTransformOff owed.
+proc ::tacky::media::host::Unhook {pc} {
+    variable Hooked
+    variable Offs
+    if {![dict exists $Hooked $pc]} return
+    dict unset Hooked $pc
+    dict incr Offs $pc
+    return
+}
+
+# SCRIPT at global level once the app has answered frameTransformOff for
+# every hook of PCS taken off so far, and for the one each still has (since
+# 1.3.5): a frame transform's context released only when no call into it
+# can come. At once when nothing is owed.
+proc ::tacky::media::host::WhenUnhooked {pcs script} {
+    variable Hooked
+    variable Offs
+    variable Waiting
+    set targets {}
+    foreach pc [lsort -unique $pcs] {
+        set n [expr {[dict getdef $Offs $pc 0] + [dict exists $Hooked $pc]}]
+        if {$n > 0} { dict set targets $pc $n }
+    }
+    lappend Waiting $targets $script
+    RunUnhooked
+    return
+}
+
+proc ::tacky::media::host::RunUnhooked {} {
+    variable Acked
+    variable Waiting
+    set keep {}
+    set run {}
+    foreach {targets script} $Waiting {
+        set owed 0
+        dict for {pc n} $targets {
+            if {[dict getdef $Acked $pc 0] < $n} { set owed 1; break }
+        }
+        if {$owed} { lappend keep $targets $script } else { lappend run $script }
+    }
+    set Waiting $keep
+    foreach script $run { catch {uplevel #0 $script} }
     return
 }
 
@@ -511,6 +591,14 @@ proc ::tacky::media::host::event {ev} {
         return
     }
     set args [dict remove $ev pc type]
+    if {$type eq "frameTransformOff"} {
+        # Tacky's own bookkeeping, for no caller (the pc may be gone).
+        variable Acked
+        variable Offs
+        if {[dict getdef $Acked $pc 0] < [dict getdef $Offs $pc 0]} { dict incr Acked $pc }
+        RunUnhooked
+        return
+    }
     if {$type eq "iceCandidate"
             && (![dict exists $args mid] || [dict get $args mid] eq "")} {
         dict set args mid $DEFAULT_MID

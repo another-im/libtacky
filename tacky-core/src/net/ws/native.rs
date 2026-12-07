@@ -95,6 +95,10 @@ impl Native {
         }
         e
     }
+    #[cfg(test)]
+    pub(super) fn held(&self) -> usize {
+        self.shared.held()
+    }
 }
 
 impl Drop for Native {
@@ -252,8 +256,9 @@ fn run(shared: &Shared, link: &Link, req: &Request, t: &Target, opts: &Options, 
             };
         }
         let mut out = Vec::new();
-        let read = !shared.input_full();
-        let p = session.pump(commands, read, READ_BUDGET, &mut out);
+        let room = shared.input_room();
+        let read = room > 0;
+        let p = session.pump(commands, read, READ_BUDGET, room, &mut out);
         if p.flushed {
             shared.written(unflushed);
             unflushed = 0;
@@ -267,15 +272,17 @@ fn run(shared: &Shared, link: &Link, req: &Request, t: &Target, opts: &Options, 
             session.expire(&mut out);
         }
         let ended = session.ended();
-        let more = !out.is_empty() && !ended && read;
+        // A read cut short by the budget or the room may leave messages
+        // in the socket or in TLS's buffer, which no poll would announce
+        // (a turn of pings alone queues no event); one that produced
+        // events may have more behind them too.
+        let more = !ended && read && (p.more || !out.is_empty());
         shared.push(out);
         if ended {
             let _ = sock.shutdown(Shutdown::Both);
             return;
         }
-        if more {
-            // A full budget may leave messages in the socket or in TLS's
-            // buffer, which no poll would announce: read again first.
+        if more && !shared.input_full() {
             continue;
         }
         let timeout = closing.map(|d| d.saturating_duration_since(Instant::now()));

@@ -51,7 +51,10 @@
 #          participant, and -on-state told of a change for the worse or back
 #   ::tacky::media::e2ee::status S
 #       -> participant -> its last state (ok once a frame decrypted)
-#   ::tacky::media::e2ee::close S        ;# keys gone, cryptors off; twice is harmless
+#   ::tacky::media::e2ee::close S        ;# keys gone, cryptors off; twice is harmless.
+#       In transform mode on the host backend the cryptor's close (its
+#       contexts released, its keys freed) waits for the app's
+#       frameTransformOff of every hook it had (media_host.tcl)
 #   ::tacky::media::e2ee::sessions       -> the calls open
 
 package provide tacky::media::e2ee 0.1
@@ -254,7 +257,19 @@ proc ::tacky::media::e2ee::close {s} {
         foreach pc [dict get $sess transformed] {
             catch {::tacky::media setFrameTransform $pc -fn 0 -ctx 0}
         }
-        catch {{*}[dict get $sess cryptor] close}
+        # The cryptor's close releases the contexts the hooks were given.
+        # A native backend calls a hook no more once it is cleared or its
+        # pc closed; the host app's media thread may still be inside one
+        # when the command reaches it, so the release waits for its
+        # frameTransformOff of each (media_host.tcl WhenUnhooked). The
+        # page's frames run only under a context still held (livekit.c
+        # live_ctx), so its release is at once.
+        set release [list {*}[dict get $sess cryptor] close]
+        if {[::tacky::media backend] eq "host"} {
+            ::tacky::media::host::WhenUnhooked [dict get $sess transformed] [list catch $release]
+        } else {
+            catch {{*}$release}
+        }
     } else {
         dict for {pc tracks} [dict get $sess bound] {
             dict for {track how} $tracks {

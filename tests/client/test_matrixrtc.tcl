@@ -1663,6 +1663,97 @@ test matrixrtc-the-pcs-are-named-sfu-legs-and-take-livekits-ice-servers-as-urls 
         }
     } -result {{subscriber {turn:1700000000%3Au%2F1:p%2Bw%3D%3D@turn.example.org:3478?transport=udp turns:1700000000%3Au%2F1:p%2Bw%3D%3D@turn.example.org:443?transport=tcp stun:stun.example.org:3478}} {publisher {turn:1700000000%3Au%2F1:p%2Bw%3D%3D@turn.example.org:3478?transport=udp turns:1700000000%3Au%2F1:p%2Bw%3D%3D@turn.example.org:443?transport=tcp stun:stun.example.org:3478}}}
 
+test matrixrtc-an-ice-url-past-its-bound-is-left-out \
+    {a JoinResponse's ICE URL longer than 1024 bytes once built is left out (libdatachannel parses each with a std::regex whose recursion grows with it); the others stay} \
+    {*}$::mxr::env -body {
+        ::mxr::up
+        ::mxr::bobJoins $::mxg::BOBJID
+        c groupcall join -jid $::mxg::BOBJID
+        ::mxg::pump
+        ::mxr::sfu [dict create type Joined sid PA_me identity "$::mxg::ME:[::mxg::devOf c]" \
+            ice_servers [list \
+                [dict create urls [list "turn:[string repeat a 1100].example.org:3478"] username u credential c] \
+                [dict create urls {stun:stun.example.org:3478} username "" credential ""]] \
+            participants {}]
+        ::mxg::pump
+        lmap c [mockmedia::calls CreatePeer] { dict get [lrange $c 1 end] -ice-servers }
+    } -result {stun:stun.example.org:3478 stun:stun.example.org:3478}
+
+test matrixrtc-relay-only-makes-the-sfus-pcs-relay-only \
+    {under ice_relay_only the SFU's pcs are made relay-only over the JoinResponse's TURN services alone, and neither our offer's candidates nor a trickled one tell the SFU a host or server-reflexive address} \
+    {*}$::mxr::env -body {
+        [c cget -owner] setting set -key ice_relay_only -value 1
+        try {
+        ::mxr::up
+        ::mxr::bobJoins $::mxg::BOBJID
+        c groupcall join -jid $::mxg::BOBJID
+        ::mxg::pump
+        ::mxr::sfu [dict create type Joined sid PA_me identity "$::mxg::ME:[::mxg::devOf c]" \
+            ice_servers [list \
+                [dict create urls {turn:turn.example.org:3478?transport=udp} username u credential c] \
+                [dict create urls {stun:stun.example.org:3478} username "" credential ""]] \
+            participants {}]
+        ::mxg::pump
+        set out [lmap c [mockmedia::calls CreatePeer] {
+            list [dict get [lrange $c 1 end] -relay-only] [dict get [lrange $c 1 end] -ice-servers]
+        }]
+        lassign [lmap c [mockmedia::calls CreatePeer] { lindex $c 0 }] sub pub
+        mockmedia::drive localDescription $pub "v=0\r\na=candidate:1 1 udp 1 192.168.1.2 5000 typ host\r\na=candidate:2 1 udp 1 203.0.113.9 6000 typ relay raddr 198.51.100.1 rport 7\r\n" offer
+        mockmedia::drive iceCandidate $pub "candidate:3 1 udp 1 198.51.100.1 9 typ srflx raddr 192.168.1.2 rport 9" audio
+        mockmedia::drive iceCandidate $pub "candidate:4 1 udp 1 203.0.113.9 6001 typ relay raddr 198.51.100.1 rport 8" audio
+        ::mxg::pump
+        lappend out [lmap c [::mxr::lk::calls session offer] { lindex $c 1 }] \
+            [lmap c [::mxr::lk::calls session trickle] { lindex $c 2 }]
+        } finally {
+            [c cget -owner] setting set -key ice_relay_only -value ""
+        }
+    } -result [list {1 turn:u:c@turn.example.org:3478?transport=udp} {1 turn:u:c@turn.example.org:3478?transport=udp} \
+        [list "v=0\r\na=candidate:2 1 udp 1 203.0.113.9 6000 typ relay raddr 0.0.0.0 rport 0\r\n"] \
+        {{{"candidate":"candidate:4 1 udp 1 203.0.113.9 6001 typ relay raddr 0.0.0.0 rport 0","sdpMid":"audio"}}}]
+
+test matrixrtc-relay-only-with-no-turn-service-does-not-dial-direct \
+    {under ice_relay_only a JoinResponse naming no TURN service makes no pc: the call warns relay-unavailable and leaves} \
+    {*}$::mxr::env -body {
+        [c cget -owner] setting set -key ice_relay_only -value 1
+        try {
+        ::mxr::up
+        ::mxr::bobJoins $::mxg::BOBJID
+        c groupcall join -jid $::mxg::BOBJID
+        ::mxg::pump
+        ::mxr::sfu [dict create type Joined sid PA_me identity "$::mxg::ME:[::mxg::devOf c]" \
+            ice_servers [list [dict create urls {stun:stun.example.org:3478} username "" credential ""]] \
+            participants {}]
+        ::mxg::pump
+        list [llength [mockmedia::calls CreatePeer]] [lmap e [::mxr::ev <Warning>] { dict getdef $e -code "" }] \
+            [c groupcall in_call -jid $::mxg::BOBJID]
+        } finally {
+            [c cget -owner] setting set -key ice_relay_only -value ""
+        }
+    } -result {0 relay-unavailable 0}
+
+test matrixrtc-the-sfu-does-not-choose-our-key-ring \
+    {an SFU naming us after a member (its JoinResponse's identity bob's) does not make bob's keys ours: our keys are filed under the identity we derive, bob's under his, and frames go out under ours alone} \
+    {*}$::mxr::env -body {
+        ::mxr::up
+        ::mxr::bobJoins $::mxg::BOBJID
+        c groupcall join -jid $::mxg::BOBJID -video 0
+        ::mxg::pump
+        set dev [::mxg::devOf c]
+        set room [::mxg::roomOfJid $::mxg::BOBJID]
+        ::mxr::sfu [dict create type Joined sid PA_me identity "$::mxg::BOB:BOBPHONEAA" \
+            ice_servers {} participants {}]
+        ::mxg::pump
+        set k [::mxg::M jobj index [::mxg::M jint 2] key [::mxg::M jstr [::mxg::M b64 [string repeat B 32]]]]
+        ::mxg::peer::olm BOBPHONEAA $dev io.element.call.encryption_keys [::mxg::M jobj room_id [::mxg::M jstr $room] \
+            media_key $k keys [::mxg::M jarr $k] member [::mxg::M jobj claimed_device_id [::mxg::M jstr BOBPHONEAA]]]
+        ::mxg::pump
+        list [lmap c [::mxr::lk::calls cryptor set_key] {
+            if {[lindex $c 3] ne [string repeat B 32]} continue
+            lindex $c 1
+        }] [llength [lmap c [::mxr::lk::calls cryptor set_key] { if {[lindex $c 1] ne ""} continue; set c }]] \
+            [lmap c [::mxr::lk::calls cryptor use] { lindex $c 1 }]
+    } -result [list "$::mxg::BOB:BOBPHONEAA" 1 0]
+
 test matrixrtc-a-participants-video-is-their-stream-in-the-state \
     {a live member's subscribed video track, once played, names its frame channel as that participant's stream in the state, and the stream goes when they leave} \
     {*}$::mxr::env -body {

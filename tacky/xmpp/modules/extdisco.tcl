@@ -475,7 +475,11 @@ tacky::type tacky_extdisco {
         if {[string match *:* $host] && ![string match {\[*} $host]} {
             set host "\[$host\]"
         }
-        return "$type_:$userinfo$host:$port$query"
+        # 1024 bytes at most (tacky_media.h): libdatachannel parses each
+        # URL with a std::regex whose recursion grows with its length.
+        set url "$type_:$userinfo$host:$port$query"
+        if {[string length $url] > 1024} { return "" }
+        return $url
     }
 
     # Percent-encode per RFC 3986 unreserved set. TURN userinfo from

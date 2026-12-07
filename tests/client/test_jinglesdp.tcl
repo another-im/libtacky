@@ -380,6 +380,16 @@ test jinglesdp-CandidateToSdp-non-udp "non-udp candidate is rejected" -body {
         -protocol tcp -priority 2122260223 -ip 192.0.2.1 -port 9 -type host]
 } -returnCodes error -result {'tcp' is not a supported protocol}
 
+test jinglesdp-CandidateToSdp-names-no-host-to-look-up "a candidate's address is an IP literal or an mDNS name, never another host name, which the ICE agent would resolve" -body {
+    set out {}
+    foreach ip {192.0.2.1 2001:db8::1 abcd-ef01.local leak.example.com 192.0.2.256 bad%zone::1} {
+        lappend out [catch {jinglesdp::CandidateToSdp [j candidate -foundation 1 -component 1 \
+            -protocol udp -priority 1 -ip $ip -port 9 -type host]}]
+    }
+    lappend out [catch {jinglesdp::CandidateToSdp [j candidate -foundation 1 -component 1 \
+        -protocol udp -priority 1 -ip 192.0.2.1 -port 9 -type srflx -rel-addr turn.example.com -rel-port 9]}]
+} -result {0 0 0 1 1 1 1}
+
 test jinglesdp-CandidateToSdp-missing-field "candidate without a port is rejected" -body {
     jinglesdp::CandidateToSdp [j candidate -foundation 1 -component 1 \
         -protocol udp -priority 2122260223 -ip 192.0.2.1 -type host]

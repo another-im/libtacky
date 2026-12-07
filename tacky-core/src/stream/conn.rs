@@ -1630,31 +1630,36 @@ fn await_footer(ctx: &Ctx, t: &mut Transport, framing: Framing, deadline: Instan
 /// framing namespace (RFC 7395), so another namespace's `<close/>` (XEP-0047's IBB
 /// close inside an iq) does not end the wait for the real one (RV26 L7).
 /// A start tag cut off by the end of `seen` does not match yet; the caller
-/// keeps [`TAIL_KEEP`] bytes, more than such a tag.
+/// keeps [`TAIL_KEEP`] bytes, more than such a tag. One pass: each byte is
+/// looked at a bounded number of times, however many `<close` a flood
+/// holds without a `>` behind them.
 fn holds_footer(seen: &[u8], framing: Framing) -> bool {
+    fn find(hay: &[u8], needle: &[u8]) -> Option<usize> {
+        hay.windows(needle.len()).position(|w| w == needle)
+    }
     match framing {
-        Framing::Open => {
-            let footer: &[u8] = b"</stream:stream>";
-            seen.windows(footer.len()).any(|w| w == footer)
-        }
+        Framing::Open => find(seen, b"</stream:stream>").is_some(),
         Framing::Framed => {
             let open: &[u8] = b"<close";
-            (0..seen.len().saturating_sub(open.len() - 1)).any(|i| {
-                if &seen[i..i + open.len()] != open {
-                    return false;
-                }
-                let rest = &seen[i + open.len()..];
+            let ns = NS_FRAMING.as_bytes();
+            let mut i = 0;
+            while let Some(off) = seen.get(i..).and_then(|s| find(s, open)) {
+                let after = i + off + open.len();
+                let rest = &seen[after..];
                 if !matches!(rest.first(), Some(b' ' | b'\t' | b'\r' | b'\n' | b'/' | b'>')) {
-                    return false;
+                    i = after;
+                    continue;
                 }
-                match rest.iter().position(|&b| b == b'>') {
-                    Some(end) => {
-                        let ns = NS_FRAMING.as_bytes();
-                        rest[..end].windows(ns.len()).any(|w| w == ns)
-                    }
-                    None => false,
+                // No `>` behind this one: none behind any later one either.
+                let Some(end) = rest.iter().position(|&b| b == b'>') else { return false };
+                if find(&rest[..end], ns).is_some() {
+                    return true;
                 }
-            })
+                // A `<close` inside this tag ends at the same `>`, with less
+                // of the tag before it: it cannot name the namespace.
+                i = after + end + 1;
+            }
+            false
         }
     }
 }
@@ -1677,6 +1682,22 @@ mod tests {
         assert!(!holds_footer(b"<closed xmlns='urn:ietf:params:xml:ns:xmpp-framing'/>", Framing::Framed));
         assert!(holds_footer(b"<a/></stream:stream>", Framing::Open));
         assert!(!holds_footer(b"<close xmlns='urn:ietf:params:xml:ns:xmpp-framing'/>", Framing::Open));
+        // A `<close` inside another's tag, and one right at the end.
+        assert!(holds_footer(b"<close a='<close' xmlns='urn:ietf:params:xml:ns:xmpp-framing'/>", Framing::Framed));
+        assert!(!holds_footer(b"<close a='x'><close", Framing::Framed));
+    }
+
+    #[test]
+    fn a_flood_of_unclosed_close_tags_is_scanned_once() {
+        // Many `<close ` and never a `>`: each searched the rest of the
+        // buffer for one, quadratic in a read's size (RV L11).
+        let flood = b"<close ".repeat(256 * 1024 / 7);
+        let t0 = Instant::now();
+        assert!(!holds_footer(&flood, Framing::Framed));
+        let mut many = b"<close a='b'>".repeat(20_000);
+        many.extend_from_slice(b"<close xmlns='urn:ietf:params:xml:ns:xmpp-framing'/>");
+        assert!(holds_footer(&many, Framing::Framed));
+        assert!(t0.elapsed() < Duration::from_secs(2), "{:?}", t0.elapsed());
     }
 
     /// The restart's premise: a header right behind `<success/>` in one
