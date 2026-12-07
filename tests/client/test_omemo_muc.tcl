@@ -598,7 +598,7 @@ test omemo-muc-mux-channel-copy-names-its-sender-by-item {a channel's copy of a 
         list [expr {"by item" in [::t::bodies]}] [expr {"by a stranger" in [::t::bodies]}]
     } -result {1 0}
 
-test omemo-muc-mux-guest-device-is-encrypted-to-unasked {blind trust off, a channel member the room marks a guest (its item's <guest/>, presence or member list) has its undecided device encrypted to there, is named a guest, and is asked about as a new device like anyone's (the mark speaks for that channel alone); the mark goes when an item without it comes, and a member's undecided device is still left out} \
+test omemo-muc-mux-guest-device-is-encrypted-to-unasked {blind trust off, a channel member the room marks a guest (its item's <guest/>, presence or member list) has its undecided device encrypted to there, is named a guest, is never asked about as a new device (no contact of ours); the mark goes when an item without it comes, and a member's undecided device is still left out} \
     {*}$::t::common -body {
         set G 7777777777777777@guest.capulet.lit
         ::t::up
@@ -624,7 +624,7 @@ test omemo-muc-mux-guest-device-is-encrypted-to-unasked {blind trust off, a chan
         ::t::settle
         list $keys [dict get [lindex [::t::rows] end] omemo_left_out] $guestRow \
             [expr {$G in $newDev}] [c muc IsGuest $::t::ROOM $G]
-    } -result [list 31 $::t::MERC [list 1 7777777777777777@guest.capulet.lit] 1 0]
+    } -result [list 31 $::t::MERC [list 1 7777777777777777@guest.capulet.lit] 0 0]
 
 test omemo-muc-guest-mark-of-a-plain-room-makes-no-guest {blind trust off, a room that is no MUX channel marking a member a guest (its member list's <guest/>) makes no guest: their undecided device is left out, asked about, still an untrusted sender's, and they are named no guest} \
     {*}$::t::common -body {
@@ -642,6 +642,24 @@ test omemo-muc-guest-mark-of-a-plain-room-makes-no-guest {blind trust off, a roo
             [c omemo Usable $::t::MERC 21 0] [c omemo senderUntrusted $::t::MERC $fp] \
             [expr {$::t::MERC in [lmap e [::t::events <NewDevice>] { dict get $e -jid }]}]
     } -result {0 0 0 0 1 1}
+
+test omemo-muc-mux-guest-mark-never-silences-a-contact {blind trust off, a roster contact a channel marks a guest still has a new device of theirs asked about} \
+    {*}$::t::common -body {
+        set G 7777777777777777@guest.capulet.lit
+        ::t::up
+        c omemo set_blind_trust -value 0
+        c conn feed [j iq -type set -id push1 -from $::t::JBARE {
+            j query -ns jabber:iq:roster { j item -jid $G -subscription both }
+        }]
+        ::t::settle
+        ::t::device $G 31; ::t::publish $G v2 {31}
+        set ::t::MEMBERS [list $::t::JBARE owner $G member]
+        set ::t::GUESTS [list $G]
+        ::t::joinChannel $::t::PRIVATE {}
+        ::t::say "hello contact"
+        list [c muc IsGuest $::t::ROOM $G] [expr {[c roster itemOf $G] ne ""}] \
+            [expr {$G in [lmap e [::t::events <NewDevice>] { dict get $e -jid }]}]
+    } -result {1 1 1}
 
 test omemo-muc-mux-guest-mark-stays-in-its-channel {blind trust off, a channel's guest mark does not reach a one-to-one chat (a chat with the guest is encrypted to no undecided device of theirs, a key of theirs is an untrusted sender's) nor holds once a device of theirs is verified (an undecided one is left out of the channel's send)} \
     {*}$::t::common -body {

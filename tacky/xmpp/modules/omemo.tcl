@@ -3833,6 +3833,20 @@ tacky::type tacky_omemo {
         expr {!$verified}
     }
 
+    # Whether a new device of $jid goes unannounced (DeviceWaits): a guest
+    # of a MUX channel we hold (muc IsGuestInSomeRoom) who is no roster
+    # contact of ours, under any subscription, and has no device the user
+    # verified. A big channel's guests come and go, each with a fresh
+    # device; a contact's prompt is never silenced by a room's mark. Whom a
+    # send reaches and a sender's trust do not read this (IsGuestIn).
+    method QuietGuest {jid} {
+        if {$jid eq "" || $jid eq $accountJid} { return 0 }
+        if {[catch {jid norm [jid bare $jid]} bare]} { return 0 }
+        if {[catch {$client muc IsGuestInSomeRoom $bare} g] || !$g} { return 0 }
+        if {[catch {$client roster itemOf $bare} item] || $item ne ""} { return 0 }
+        expr {![$self AnyVerified $bare]}
+    }
+
     # Whether the user verified a device of $jid: one trusted blind does not
     # count.
     method AnyVerified {jid} {
@@ -3881,6 +3895,7 @@ tacky::type tacky_omemo {
     # device, and blind trust not deciding for it.
     method DeviceWaits {jid dev} {
         if {$Keys eq "" || ($jid eq $accountJid && $dev == $Device)} { return 0 }
+        if {[$self QuietGuest $jid]} { return 0 }
         set row [$self Row $jid $dev]
         if {$row eq "" || [dict get $row trust] ne "undecided"} { return 0 }
         expr {![$self blind_trust] || [$self AnyVerified $jid]}

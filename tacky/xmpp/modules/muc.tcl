@@ -136,6 +136,8 @@
 #     ;# (<guest xmlns='https://ns.another.im/mux/0'/> in their item:
 #     ;# presence, muc#admin lists), since the OM round; a mark from any
 #     ;# other room counts for nothing (since 1.3.5)
+#   $client muc IsGuestInSomeRoom $realBareJid
+#     ;# 1 when some such room or channel we hold marked them a guest
 #   $client muc IsHidden $room
 #   $client muc MemberList $room
 #     ;# {list L members {bareJid affiliation ...}}: who reads a private
@@ -7181,6 +7183,16 @@ tacky::type tacky_muc {
         if {[catch {$client has mux} m] || !$m} { return 0 }
         expr {(![catch {$client mux IsMuxRoom $roomJid} r] && $r)
             || (![catch {$client mux IsOmemoChannel $roomJid} c] && $c)}
+    }
+
+    # Whether some MUX room or channel we hold marked $real a guest
+    # (IsGuest): omemo asks it only to keep a guest's devices from being
+    # announced as new ones (DeviceWaits), never for whom it encrypts to.
+    method IsGuestInSomeRoom {real} {
+        foreach roomJid [array names Guests] {
+            if {[$self IsGuest $roomJid $real]} { return 1 }
+        }
+        return 0
     }
 
     method ParseItem {mucX nick stanza} {

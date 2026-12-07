@@ -5,8 +5,9 @@
 Fixed
 - OMEMO: a room's guest mark counts only in a MUX room or channel we are
   in, and only for that room's sends and status; a chat with that JID,
-  the untrusted-sender check and the new-device prompt treat their
-  devices as anyone's, and a JID with a verified device is no guest.
+  and the untrusted-sender check treat their devices as anyone's, a JID
+  with a verified device is no guest, and a roster contact's new device
+  is always asked about.
 - Private PEP items (bookmarks, XEP-0490 read points, the sync store,
   sealed items) wait for our server's disco#info to name publish-options
   and are refused when it does not or does not answer; before, they went
