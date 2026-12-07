@@ -212,9 +212,66 @@ test pubsub-private-publish-refused-without-publish-options \
         list [llength [c.conn get_written]] [dict get [stanza_error $::ans] condition]
     } -result {0 feature-not-implemented}
 
+# The publishes of the tests' nodes written so far: {node item} each.
+proc answer_condition {} {
+    if {$::ans eq ""} { return none }
+    dict get [stanza_error $::ans] condition
+}
+
+proc publishes_written {} {
+    set out {}
+    foreach iq [c.conn get_written] {
+        set n [xsearch $iq pubsub publish -get @node]
+        if {[string match test:* $n]} { lappend out [list $n [xsearch $iq pubsub publish item -get @id]] }
+    }
+    return $out
+}
+
+test pubsub-private-publish-waits-for-publish-options-to-be-known \
+    {XEP-0223: a private publish made before our own disco#info answered writes nothing until it says publish-options, then goes out once, in order} \
+    {*}$ps_common -body {
+        c pubsub publishPrivate test:a [j item -id x] $::PRIVATE {}
+        c pubsub publishPrivate test:b [j item -id y] $::PRIVATE {}
+        update
+        set before [publishes_written]
+        own_disco_answer 1 {http://jabber.org/protocol/pubsub#publish-options}
+        update
+        list $before [publishes_written]
+    } -result {{} {{test:a x} {test:b y}}}
+
+test pubsub-private-publish-waiting-is-refused-without-publish-options \
+    {XEP-0223: a private publish waiting for our disco#info is refused, nothing written, when it names no publish-options} \
+    {*}$ps_common -body {
+        set ::ans ""
+        c pubsub publishPrivate test:a [j item -id x] $::PRIVATE {apply {{s} { set ::ans $s }}}
+        own_disco_answer 1 {}
+        update
+        list [publishes_written] [answer_condition]
+    } -result {{} feature-not-implemented}
+
+test pubsub-private-publish-refused-while-publish-options-stays-unknown \
+    {XEP-0223: when our disco#info fails with no answer to read (a timeout, an odd error) private data is not published that session: the publish waiting and a later one are refused, an open item still goes} \
+    {*}$ps_common -body {
+        set ::ans ""
+        c pubsub publishPrivate test:a [j item -id x] $::PRIVATE {apply {{s} { set ::ans $s }}}
+        set iq [own_disco_iq]
+        c.conn feed [j iq -type error -id [xsearch $iq -get @id] -from user@test.example.com {
+            j error -type wait { j internal-server-error -ns urn:ietf:params:xml:ns:xmpp-stanzas }
+        }]
+        update
+        set first [answer_condition]
+        set ::ans ""
+        c pubsub publishPrivate test:b [j item -id y] $::PRIVATE {apply {{s} { set ::ans $s }}}
+        update
+        set second [answer_condition]
+        c pubsub publishItem test:b [j item -id open] {} {}
+        list [c pubsub ownFeature http://jabber.org/protocol/pubsub#publish-options] $first $second [publishes_written]
+    } -result {unknown feature-not-implemented feature-not-implemented {{test:b open}}}
+
 test pubsub-private-publish-carries-its-options \
     {a private publish goes out with the publish-options form, FORM_TYPE first} \
     {*}$ps_common -body {
+        own_disco_answer 1 {http://jabber.org/protocol/pubsub#publish-options}
         c.conn clear
         c pubsub publishPrivate test:a [j item -id x] $::PRIVATE {}
         set iq [lindex [c.conn get_written] end]
@@ -253,6 +310,7 @@ proc config_form_answer {} {
 test pubsub-private-precondition-configures-the-node-and-republishes \
     {precondition-not-met: the node is configured to whitelist with the largest max_items offered, and the item is published again with the options the node now has} \
     {*}$ps_common -body {
+        own_disco_answer 1 {http://jabber.org/protocol/pubsub#publish-options}
         set ::ans ""
         c pubsub publishPrivate test:a [j item -id x] $::PRIVATE {apply {{s} { set ::ans $s }}}
         answer_last error [precondition_error]
@@ -280,6 +338,7 @@ test pubsub-private-precondition-configures-the-node-and-republishes \
 test pubsub-private-precondition-after-our-configuration-publishes-bare \
     {publish-options refused again after the server took our configuration: the item is published without options, and the caller hears that answer} \
     {*}$ps_common -body {
+        own_disco_answer 1 {http://jabber.org/protocol/pubsub#publish-options}
         set ::ans ""
         c pubsub publishPrivate test:a [j item -id x] $::PRIVATE {apply {{s} { set ::ans $s }}}
         answer_last error [precondition_error]
@@ -323,6 +382,7 @@ proc field_values {x} {
 test pubsub-private-precondition-never-publishes-bare \
     {a node the server will not configure stays unwritten: its own form refused, then our fields alone, the caller hears the refusal, and no publish without options goes out} \
     {*}$ps_common -body {
+        own_disco_answer 1 {http://jabber.org/protocol/pubsub#publish-options}
         set ::ans ""
         c pubsub publishPrivate test:a [j item -id x] $::PRIVATE {apply {{s} { set ::ans $s }}}
         answer_last error [precondition_error]
@@ -372,6 +432,7 @@ test pubsub-own-form-refused-submits-our-fields-alone \
 test pubsub-private-precondition-with-a-text-max-items-falls-back-to-a-number \
     {a server that refuses max_items=max in the configuration form is asked again with a number} \
     {*}$ps_common -body {
+        own_disco_answer 1 {http://jabber.org/protocol/pubsub#publish-options}
         c pubsub publishPrivate test:a [j item -id x] $::PRIVATE {}
         answer_last error [precondition_error]
         answer_last result {
@@ -398,6 +459,7 @@ test pubsub-private-precondition-with-a-text-max-items-falls-back-to-a-number \
 test pubsub-private-form-fetch-refused-submits-our-fields-alone \
     {a refused configuration fetch: the node is configured with a form of our fields alone, whitelist among them, and after the server took it a publish refused again goes out bare} \
     {*}$ps_common -body {
+        own_disco_answer 1 {http://jabber.org/protocol/pubsub#publish-options}
         set ::ans ""
         c pubsub publishPrivate test:a [j item -id x] $::PRIVATE {apply {{s} { set ::ans $s }}}
         answer_last error [precondition_error]
@@ -417,6 +479,7 @@ test pubsub-private-form-fetch-refused-submits-our-fields-alone \
 test pubsub-private-never-bare-when-the-fields-alone-are-refused \
     {the form of our fields alone refused (max_items max, then a number): nothing goes out bare, and the caller hears the first refusal} \
     {*}$ps_common -body {
+        own_disco_answer 1 {http://jabber.org/protocol/pubsub#publish-options}
         set ::ans ""
         c pubsub publishPrivate test:a [j item -id x] $::PRIVATE {apply {{s} { set ::ans $s }}}
         answer_last error [precondition_error]
@@ -431,6 +494,7 @@ test pubsub-private-never-bare-when-the-fields-alone-are-refused \
 test pubsub-private-form-without-access-model-submits-our-fields-alone \
     {a form that offers no access_model field is not trusted to make the node private: our fields alone go up, whitelist among them} \
     {*}$ps_common -body {
+        own_disco_answer 1 {http://jabber.org/protocol/pubsub#publish-options}
         c pubsub publishPrivate test:a [j item -id x] $::PRIVATE {}
         answer_last error [precondition_error]
         answer_last result {

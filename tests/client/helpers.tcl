@@ -215,6 +215,14 @@ proc tacky_test {name desc args} {
     }
 }
 
+# Our own PEP's features as $client would have read them from its disco#info
+# (pubsub SetOwn, nothing told on the bus): PEP with publish-options, unless
+# already known.
+proc tacky_own_pep_known {client} {
+    if {[$client pubsub ownFeature http://jabber.org/protocol/pubsub#publish-options] ne "unknown"} return
+    $client pubsub SetOwn supported {http://jabber.org/protocol/pubsub#publish-options}
+}
+
 # tacky_env — returns {-setup body -cleanup body} for a tcltest test.
 #
 # Layers are applied bottom-up. Each layer's undo is pushed onto
@@ -243,6 +251,9 @@ proc tacky_test {name desc args} {
 #   -account JID                  `tacky account add -acc JID`; sets ::_client.
 #   -backend-client {opts...}        `tacky_client c {*}$opts`.
 #   -bound-jid JID                After client creation, configure bound-jid + fire_ready.
+#   -own-pep 0|1                  The mock answers each fresh ready's disco#info of
+#                                 our bare JID at once: PEP with publish-options, so
+#                                 private publishes (pubsub publishPrivate) go out.
 #   -avatarcache CLASS            `CLASS create avatarcache`; teardown destroys it.
 #   -backend-args LIST               Extra tacky_type options for the ::tacky it
 #                                 builds (direct mode), e.g. {-media remote}.
@@ -260,6 +271,7 @@ proc tacky_env {args} {
         -backend-client   ""
         -backend-args     ""
         -bound-jid     ""
+        -own-pep       0
         -avatarcache   ""
         -extra-setup   ""
         -extra-cleanup ""
@@ -341,6 +353,11 @@ proc tacky_env {args} {
             lappend layers [list {mockconn::install} {mockconn::uninstall}]
         }
     }
+    if {$opts(-own-pep)} {
+        lappend layers [list \
+            {set ::mockconn::OwnPep {http://jabber.org/protocol/pubsub#publish-options}} \
+            {set ::mockconn::OwnPep ""}]
+    }
 
     set clientRef ""
     if {$opts(-account) ne ""} {
@@ -364,6 +381,11 @@ proc tacky_env {args} {
         set bj $opts(-bound-jid)
         lappend layers [list "$clientRef.conn configure -bound-jid $bj
 $clientRef.conn fire_ready 0" {}]
+    }
+
+    # A client that has had no ready yet knows our own PEP's features too.
+    if {$opts(-own-pep) && $clientRef ne ""} {
+        lappend layers [list "tacky_own_pep_known $clientRef" {}]
     }
 
     if {$opts(-avatarcache) ne ""} {

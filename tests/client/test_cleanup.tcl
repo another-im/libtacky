@@ -13,8 +13,8 @@ package require tacky::draftsharness
 
 set acc user@example.com
 
-set cleanup_env [tacky_env -mock conn -account $acc]
-set cleanup_pep_env [tacky_env -mock conn -account $acc -extra-cleanup { ::drafts_h::cleanup }]
+set cleanup_env [tacky_env -mock conn -own-pep 1 -account $acc]
+set cleanup_pep_env [tacky_env -mock conn -own-pep 1 -account $acc -extra-cleanup { ::drafts_h::cleanup }]
 
 proc cl_store {} { $::_client store }
 proc cl_acc {} { $::_client account_id }

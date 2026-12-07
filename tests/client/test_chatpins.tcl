@@ -18,7 +18,7 @@ set NS_PINS https://ns.another.im/chatpins/0
 
 proc chatpins_log {record} { lappend ::chatpins_log [dict get $record -text] }
 
-set chatpins_env [tacky_env -mock conn -account $acc -extra-setup {
+set chatpins_env [tacky_env -mock conn -own-pep 1 -account $acc -extra-setup {
     set ::chatpins_log {}
     set ::chatpins_savedLogproc [jlog cget -logproc]
     set ::chatpins_savedLevel [jlog cget -defaultlevel]

@@ -85,7 +85,12 @@
 #     $client pubsub publishPrivate $node $itemNode $fields $command ?$live?
 #         XEP-0223 private storage: $fields must carry access_model whitelist
 #         and persist_items. Refused once the server is known to lack PEP or
-#         publish-options (§4: private data MUST NOT be stored then). A
+#         publish-options (§4: private data MUST NOT be stored then). Until
+#         our disco#info has said publish-options it waits (Waiting): it
+#         goes out once the answer names it, is refused when the answer
+#         does not or no answer can be read (a timeout, an odd error; then
+#         every later one this session is refused at once), so it is never
+#         written to a server that may ignore the options (since 1.3.5). A
 #         precondition-not-met (a node that exists with another
 #         configuration, or a server that does not take max_items=max) is
 #         recovered by configuring the node to $fields -- max_items falling
@@ -177,6 +182,21 @@ tacky::type tacky_pubsub {
     variable Pep unknown
     variable OwnFeatures {}
     variable OwnKnown 0
+    # 1 once our disco#info failed with nothing to read this session: what
+    # it would have said stays unknown, and a private publish is refused.
+    variable OwnUnsure 0
+    # Private publishes made before our disco#info answered, oldest first:
+    # id -> {node item fields command live timer} (publishPrivate), at most
+    # MaxWaiting. Each waits as long as an iq made now would (the iq
+    # layer's -default-timeout, its -offline-timeout without a stream),
+    # then is refused, type wait (WaitedOut).
+    variable Waiting {}
+    variable WaitingSeq 0
+    # Refusals not yet told (Refuse), id -> timer: dropped with the module,
+    # whose callers go with it (the client's end refuses what waited).
+    variable Refusals {}
+    variable RefusalSeq 0
+    typevariable MaxWaiting 256
 
     # A client's roster as this session fetched it: 0 until the fetch has
     # landed (roster <Changed> -action clear), and again from a disconnect.
@@ -216,6 +236,8 @@ tacky::type tacky_pubsub {
     destructor {
         catch {$client bus unsubscribe $self}
         catch {tacky::clock after cancel $RecheckTimer}
+        dict for {id w} $Waiting { catch {tacky::clock after cancel [lindex $w 5]} }
+        dict for {id t} $Refusals { catch {tacky::clock after cancel $t} }
     }
 
     method OnMessage {stanza} {
@@ -394,6 +416,7 @@ tacky::type tacky_pubsub {
         set Pep unknown
         set OwnFeatures {}
         set OwnKnown 0
+        set OwnUnsure 0
         ::tacky::disco::ask $client [jid bare [$client cget -jid]] [mymethod OnOwnInfo]
         $self StopRecheck
         if {[$client kind] eq "client" && [llength $Kept]
@@ -473,6 +496,7 @@ tacky::type tacky_pubsub {
         set Pep unknown
         set OwnFeatures {}
         set OwnKnown 0
+        set OwnUnsure 0
         if {[$client kind] eq "client"} {
             set RosterKnown 0
             set Held {}
@@ -482,11 +506,14 @@ tacky::type tacky_pubsub {
     method OnOwnInfo {stanza} {
         if {[xsearch $stanza -get @type] ne "result"} {
             # Only an answer that says "nothing here" is a no; a timeout
-            # leaves it unknown, and publishing is still tried. The modules
+            # leaves it unknown: an item is still published, a private one
+            # is not (OwnUnsure, publishPrivate). The modules
             # waiting on the answer still hear that it came (-pep unknown):
             # bookmarks fetches its list then, from the store it last used.
             set condition [dict get [stanza_error $stanza] condition]
             if {$condition ni {feature-not-implemented service-unavailable item-not-found}} {
+                set OwnUnsure 1
+                $self FlushWaiting
                 $client bus publish pubsub:<OwnInfo> -pep unknown -features {}
                 return
             }
@@ -503,11 +530,51 @@ tacky::type tacky_pubsub {
                 set var [xsearch $f -get @var]
                 if {$var ne ""} { lappend feats $var }
             }
-            set Pep [expr {$pep ? "supported" : "unsupported"}]
-            set OwnFeatures [lsort -unique $feats]
-            set OwnKnown 1
+            $self SetOwn [expr {$pep ? "supported" : "unsupported"}] $feats
+            $client bus publish pubsub:<OwnInfo> -pep $Pep -features $OwnFeatures
+            return
         }
+        $self FlushWaiting
         $client bus publish pubsub:<OwnInfo> -pep $Pep -features $OwnFeatures
+    }
+
+    # What our disco#info said: $pep and $features known, and the private
+    # publishes waiting for it decided (the suites set it with no answer).
+    method SetOwn {pep features} {
+        set Pep $pep
+        set OwnFeatures [lsort -unique $features]
+        set OwnKnown 1
+        set OwnUnsure 0
+        $self FlushWaiting
+    }
+
+    # A private publish waited as long as an iq would for our disco#info:
+    # refused, type wait, so a caller that tries again later does.
+    method WaitedOut {id} {
+        if {![dict exists $Waiting $id]} return
+        lassign [dict get $Waiting $id] node _ _ command
+        dict unset Waiting $id
+        jlog warn "pubsub: $node not published: the server's features did not come in time"
+        $self Refuse $command remote-server-timeout \
+            "Not known in time whether the server can keep a PEP node private (publish-options)" wait
+    }
+
+    # Our disco#info answered: the private publishes waiting for it go out
+    # or are refused, as publishPrivate now decides.
+    method FlushWaiting {} {
+        set waiting $Waiting
+        set Waiting {}
+        dict for {id w} $waiting {
+            lassign $w node item fields command live timer
+            catch {tacky::clock after cancel $timer}
+            if {$live ne "" && ![{*}$live]} {
+                # Its caller still hears an answer, as a chain Stopped does.
+                jlog inform "pubsub: $node private publish superseded while it waited"
+                $self Refuse $command undefined-condition "Superseded before it was sent" wait
+                continue
+            }
+            $self publishPrivate $node $item $fields $command $live
+        }
     }
 
     method pep {} { return $Pep }
@@ -643,10 +710,40 @@ tacky::type tacky_pubsub {
                 "The server offers no PEP service"
             return
         }
-        if {[$self ownFeature $PUBLISH_OPTIONS] eq "unsupported"} {
-            $self Refuse $command feature-not-implemented \
-                "The server cannot keep a PEP node private (no publish-options)"
-            return
+        switch -- [$self ownFeature $PUBLISH_OPTIONS] {
+            unsupported {
+                jlog warn "pubsub: $node not published: the server names no publish-options,\
+                    so it cannot keep the node private"
+                $self Refuse $command feature-not-implemented \
+                    "The server cannot keep a PEP node private (no publish-options)"
+                return
+            }
+            unknown {
+                # Not before our disco#info has said publish-options
+                # (XEP-0223 §5): a server ignoring the options would keep
+                # the item at its default access model (presence).
+                if {$OwnUnsure} {
+                    jlog warn "pubsub: $node not published: whether the server takes\
+                        publish-options is not known (its disco#info did not answer)"
+                    $self Refuse $command feature-not-implemented \
+                        "Not known whether the server can keep a PEP node private (publish-options)" wait
+                    return
+                }
+                if {[dict size $Waiting] >= $MaxWaiting} {
+                    $self Refuse $command resource-constraint \
+                        "Too many private publishes waiting for the server's features" wait
+                    return
+                }
+                set id [incr WaitingSeq]
+                set ms 60000
+                catch {
+                    set ms [$client iq cget [expr {[$client iq IsLive] ? "-default-timeout" : "-offline-timeout"}]]
+                }
+                set timer ""
+                if {$ms > 0} { set timer [tacky::clock after $ms [mymethod WaitedOut $id]] }
+                dict set Waiting $id [list $node $item $fields $command $live $timer]
+                return
+            }
         }
         $self SendPublish $node $item $fields \
             [mymethod OnOptionsPublished $node $item $fields 1 $command $live]
@@ -663,14 +760,21 @@ tacky::type tacky_pubsub {
 
     # A refusal answers after the caller's own call has returned, as an iq
     # answer would.
-    method Refuse {command condition text} {
+    method Refuse {command condition text {type cancel}} {
         if {$command eq ""} return
-        tacky::clock after idle [list {*}$command [ErrorStanza $condition $text]]
+        set id [incr RefusalSeq]
+        dict set Refusals $id [tacky::clock after idle [mymethod Refused $id $command \
+            [ErrorStanza $condition $text $type]]]
     }
 
-    proc ErrorStanza {condition text} {
+    method Refused {id command stanza} {
+        dict unset Refusals $id
+        {*}$command $stanza
+    }
+
+    proc ErrorStanza {condition text {type cancel}} {
         j iq -type error {
-            j error -type cancel {
+            j error -type $type {
                 j $condition -ns $NS_STANZAS
                 j text -ns $NS_STANZAS -body $text
             }

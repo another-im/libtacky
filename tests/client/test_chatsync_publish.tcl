@@ -14,7 +14,7 @@ proc csp_log {record} {
     lappend ::csp_log [dict get $record -text]
 }
 
-set csp_env [tacky_env -mock conn -account $acc -bound-jid $acc/res -extra-setup {
+set csp_env [tacky_env -mock conn -own-pep 1 -account $acc -bound-jid $acc/res -extra-setup {
     set ::csp_log {}
     set ::csp_savedLogproc [jlog cget -logproc]
     set ::csp_savedLevel [jlog cget -defaultlevel]

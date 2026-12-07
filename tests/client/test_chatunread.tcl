@@ -18,7 +18,7 @@ package require tacky::draftsharness
 set acc user@example.com
 set NS_UNREAD https://ns.another.im/chatunread/0
 
-set chatunread_env [tacky_env -mock conn -account $acc -extra-setup {
+set chatunread_env [tacky_env -mock conn -own-pep 1 -account $acc -extra-setup {
     set ::chatunread_events {}
     tacky listen chatlist <Item> {apply {{ev} {
         lappend ::chatunread_events [dict get $ev -jid] \

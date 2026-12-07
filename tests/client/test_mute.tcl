@@ -8,7 +8,7 @@ package require tacky::testhelpers
 set acc user@example.com
 set NS_MUTE https://ns.another.im/mute/0
 
-set mute_env [tacky_env -mock conn -account $acc -extra-setup {
+set mute_env [tacky_env -mock conn -own-pep 1 -account $acc -extra-setup {
     set ::settings {}
     tacky listen notify <Settings> {apply {{ev} {
         lappend ::settings [list [dict get $ev -jid] [dict get $ev -muted] \

@@ -17,7 +17,7 @@ set NS_OL https://ns.another.im/omemo-link/0
 
 proc ol_log {record} { lappend ::ol_log [dict get $record -text] }
 
-set ol_env [tacky_env -mock conn -account $acc -extra-setup {
+set ol_env [tacky_env -mock conn -own-pep 1 -account $acc -extra-setup {
     set ::ol_log {}
     set ::ol_savedLogproc [jlog cget -logproc]
     set ::ol_savedLevel [jlog cget -defaultlevel]

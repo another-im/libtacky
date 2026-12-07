@@ -7,6 +7,10 @@ Fixed
   in, and only for that room's sends and status; a chat with that JID,
   the untrusted-sender check and the new-device prompt treat their
   devices as anyone's, and a JID with a verified device is no guest.
+- Private PEP items (bookmarks, XEP-0490 read points, the sync store,
+  sealed items) wait for our server's disco#info to name publish-options
+  and are refused when it does not or does not answer; before, they went
+  out while that was unknown (XEP-0223).
 ## 1.3.4 — 2026-12-07
 
 A patch of the 1.3 line: alerts after reading elsewhere and after a

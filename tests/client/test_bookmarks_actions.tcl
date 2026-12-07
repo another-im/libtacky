@@ -4,7 +4,7 @@ package require tcltest
 namespace import ::tcltest::*
 package require tacky::testhelpers
 
-set bookmarks_common [tacky_env -mock conn -backend-client {
+set bookmarks_common [tacky_env -mock conn -own-pep 1 -backend-client {
     -host test.example.com -port 5222
     -username user -password pass -resource res
 }]
@@ -357,6 +357,8 @@ test bookmarks-compat-reads-the-accounts-feature \
     {*}$bookmarks_common \
     -body {
         c configure -jid user@test.example.com/res
+        # Our own disco#info not answered yet on this stream.
+        c pubsub OnDisconnect
         set before [c bookmarks compat]
         c pubsub OnOwnInfo [j iq -type result {
             j query -ns http://jabber.org/protocol/disco#info {
@@ -535,10 +537,13 @@ proc bma_new_stream {} {
     c bus publish <Disconnect>
     c.conn clear
     c bus publish <Ready>
+    # Our own disco#info answered on the new stream: a private publish
+    # waits for it (pubsub publishPrivate).
+    bma_on_pep
 }
 
 test bookmarks-publish-cut-mid-chain-is-sent-again-and-kept \
-    {a publish cut off after the server refused its publish-options and gave the node's form (MongooseIM's chain) goes again on the next stream, before its fetch, and the fetch does not drop the room} \
+    {a publish cut off after the server refused its publish-options and gave the node's form (MongooseIM's chain) goes again on the next stream once our disco#info says publish-options (after its fetch), and the fetch does not drop the room} \
     {*}$bookmarks_common \
     -body {
         bma_on_pep
@@ -567,7 +572,7 @@ test bookmarks-publish-cut-mid-chain-is-sent-again-and-kept \
         }]
         bma_fetch_answer {other@muc.example.com}
         list $step3 $sent [lmap r [c bookmarks Rows] { dict get $r jid }]
-    } -result {set {{publish room@muc.example.com} fetch} {other@muc.example.com room@muc.example.com}}
+    } -result {set {fetch {publish room@muc.example.com}} {other@muc.example.com room@muc.example.com}}
 
 test bookmarks-pending-write-is-kept-in-the-store \
     {the unanswered write is noted in the store, so a restart has it, and the server's answer settles it} \

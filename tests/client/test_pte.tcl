@@ -27,7 +27,7 @@ set NS_SEALED1 https://ns.another.im/sealed/1
 
 proc pte_log {record} { lappend ::pte_log [dict get $record -text] }
 
-set pte_env [tacky_env -mock conn -account $acc -extra-setup {
+set pte_env [tacky_env -mock conn -own-pep 1 -account $acc -extra-setup {
     set ::pte_log {}
     set ::pte_savedLogproc [jlog cget -logproc]
     set ::pte_savedLevel [jlog cget -defaultlevel]
