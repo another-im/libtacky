@@ -11,7 +11,7 @@
 #   tacky::xmpp::mucservice::mem room M ROOM ?INFO?   make or update a room (INFO
 #       merged into its info: name description subject lang public membersonly
 #       moderated anonymity allowpm allowinvites changesubject maxhistory
-#       features forms roominfo password locknicks undiscoverable: a room
+#       features forms roominfo password persistent locknicks undiscoverable: a room
 #       refused to disco when serve's -context 1 says the purpose; invite_relay 0
 #       and invite_to J: the invite answer {relay 0} or {to J}; ban_status T:
 #       set_affiliation outcast answers {status T}; list_extra NODES:
@@ -229,6 +229,9 @@ proc ::tacky::xmpp::mucservice::mem::M_room {m room viewer {ctx {}}} {
     set r [R $m $room]
     set info [dict get $r info]
     if {[G $info undiscoverable 0] && [G $ctx purpose] in {disco items}} { Fail item-not-found "No such room." }
+    # whether a password is needed, never the password
+    dict set info passwordprotected [expr {[G $info password] ne ""}]
+    dict unset info password
     set av [dict get $r avatar]
     if {[G $av data] ne ""} {
         dict set info avatar_hash [binary encode hex [::tacky::crypto::digest sha-1 [binary decode base64 [dict get $av data]]]]

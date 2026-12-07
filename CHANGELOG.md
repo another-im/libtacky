@@ -2,6 +2,31 @@
 
 ## Unreleased
 
+Wire
+- MUX: a feed channel's bookmark is
+  `https://ns.another.im/mux/pubsub-node-bookmark/0`; the old
+  `urn:xmpp:pubsub-node-bookmark:0` is not read (the MUX service writes
+  the new name from its branch chore/pubsub-node-bookmark-ns).
+
+Fixed
+- Room service (tacky::xmpp::mucservice, XEP-0045): a visitor's
+  reaction, marker or chat state goes out with that element, its ids and
+  hints only, never a payload beside it.
+- Room service: a room made members-only takes its occupants without an
+  affiliation out with 322.
+- Room service: the last owner cannot give ownership up, and nobody bans
+  themselves (`conflict`).
+- Room service: only a routing error (gone, item-not-found,
+  recipient-unavailable, redirect, remote-server-not-found or -timeout,
+  service-unavailable) makes an occupant a ghost.
+- Room service: a room's disco says `muc_passwordprotected` and
+  `muc_temporary` from ROOMINFO `passwordprotected` and `persistent`; the
+  memory backend no longer hands the service a room's password.
+- Component lease, file backend: a dead holder's lock is broken by one
+  process alone, never under another's live lock.
+- MUX: a room's space node cannot claim another room, or another room's
+  channel, as its own.
+
 ## 1.3.4 — 2026-12-07
 
 A patch of the 1.3 line: alerts after reading elsewhere and after a

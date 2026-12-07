@@ -273,7 +273,7 @@ proc ::tacky::xmpp::mucservice::PresenceIn {H room viewer node} {
             if {$here} { Leave $H $k $from 1 [lindex [xsearch $node status -get body] 0] }
         }
         error {
-            if {$here && ![BouncedOurs $H $node]} { Ghost $H $k $from }
+            if {$here && [Ghostly $H $node]} { Ghost $H $k $from }
             Tell $H bounced $room $node
         }
     }
@@ -285,13 +285,28 @@ proc ::tacky::xmpp::mucservice::Tidy {k} {
     if {[dict size [RGet $k sessions]] == 0} { Forget $k }
 }
 
-# 1 when the error stanza NODE is the server refusing one of ours as
-# malformed (a nick it would not route): logged, the session kept.
-proc ::tacky::xmpp::mucservice::BouncedOurs {H node} {
-    set e [::tacky::xmpp::stanza_error $node]
-    if {[dict get $e condition] ne "jid-malformed"} { return 0 }
-    Log $H warn "the server refused a room stanza to [Attr $node from] as jid-malformed"
-    return 1
+# 1 when the error stanza NODE says its sender is gone (XEP-0045 18.1:
+# a routing error, the server's word that the session or its server is
+# unreachable), so its session is a ghost. An error its own client
+# answered (feature-not-implemented, not-acceptable, forbidden, ...) keeps
+# it; so does the server refusing one of ours as malformed (a nick it
+# would not route), which is logged.
+proc ::tacky::xmpp::mucservice::Ghostly {H node} {
+    variable GHOST_CONDITIONS
+    set cond [dict get [::tacky::xmpp::stanza_error $node] condition]
+    if {$cond eq "jid-malformed"} {
+        Log $H warn "the server refused a room stanza to [Attr $node from] as jid-malformed"
+        return 0
+    }
+    expr {$cond in $GHOST_CONDITIONS}
+}
+
+namespace eval ::tacky::xmpp::mucservice {
+    # The routing errors that make a session a ghost.
+    variable GHOST_CONDITIONS {
+        gone item-not-found recipient-unavailable redirect remote-server-not-found
+        remote-server-timeout service-unavailable
+    }
 }
 
 proc ::tacky::xmpp::mucservice::Kicked {H k from node} {

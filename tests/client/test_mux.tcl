@@ -270,7 +270,7 @@ test mux-a-channel-naming-a-room-of-another-domain-is-not-believed \
     } -result {evil@elsewhere.example {}}
 
 test mux-channels-reads-the-space-node-in-position-order \
-    {channels asks the room's urn:xmpp:spaces:0 items and answers each channel's kind, place and bookmark, the avatar item and another domain's left out} \
+    {channels asks the room's urn:xmpp:spaces:0 items and answers each channel's kind, place and bookmark (a feed's the <pubsub-node/> of https://ns.another.im/mux/pubsub-node-bookmark/0, not of the retired urn:xmpp: name), the avatar item and another domain's left out} \
     {*}$m2_env -body {
         on pubsub {apply {{iq p} {
             ok [j pubsub -ns http://jabber.org/protocol/pubsub {
@@ -286,9 +286,15 @@ test mux-channels-reads-the-space-node-in-position-order \
                         }
                     }
                     j item -id proj.news@mux.test.example.com {
-                        j pubsub-node -ns urn:xmpp:pubsub-node-bookmark:0 -jid proj.news@mux.test.example.com \
+                        j pubsub-node -ns https://ns.another.im/mux/pubsub-node-bookmark/0 -jid proj.news@mux.test.example.com \
                             -node urn:xmpp:pubsub-social-feed:1 {
                             j extensions { j channel -ns $::NS -kind feed -position 20 }
+                        }
+                    }
+                    j item -id proj.old@mux.test.example.com {
+                        j pubsub-node -ns urn:xmpp:pubsub-node-bookmark:0 -jid proj.old@mux.test.example.com \
+                            -node urn:xmpp:pubsub-social-feed:1 {
+                            j extensions { j channel -ns $::NS -kind feed -position 25 }
                         }
                     }
                     j item -id urn:xmpp:spaces:avatar:metadata:0 { j metadata -ns urn:xmpp:avatar:metadata }
@@ -740,6 +746,46 @@ test mux-the-space-node-tells-channels-changed-after-the-join \
         set e [lindex $::ev(ChannelsChanged) 0]
         list [llength $::ev(ChannelsChanged)] [dict get $e -room] [dict get $e -changed] [dict get $e -removed]
     } -result {1 proj@mux.test.example.com proj.dev@mux.test.example.com proj.old@mux.test.example.com}
+
+test mux-a-room-cannot-claim-another-room-or-its-channels \
+    {a room's space node listing another room of the service, or a channel known as another room's, is not believed: neither is kept as this room's (its kind and requirements unchanged, the other room still a MUX room), channels leaves them out and a notification names neither in <ChannelsChanged>; the room's own new channel is learnt} \
+    {*}$m2_env -body {
+        set OTHER other@mux.test.example.com
+        set ODEV other.dev@mux.test.example.com
+        c mux KeepChannel $OTHER [dict create room $OTHER kind text]
+        c mux KeepChannel $ODEV [dict create room $OTHER kind text]
+        set claim [list apply {{other odev} {
+            j item -id $other {
+                j conference -ns urn:xmpp:bookmarks:1 -name lobby {
+                    j extensions { j channel -ns $::NS -kind voice -position 1 }
+                }
+            }
+            j item -id $odev {
+                j conference -ns urn:xmpp:bookmarks:1 -name dev {
+                    j extensions { j channel -ns $::NS -kind text -position 2; j requires -ns $::NS { j feature -var urn:x:feeds } }
+                }
+            }
+        }} $OTHER $ODEV]
+        on pubsub [list apply {{claim iq p} {
+            ok [j pubsub -ns http://jabber.org/protocol/pubsub {
+                j items -node urn:xmpp:spaces:0 {
+                    {*}$claim
+                    j item -id $::DEV { j conference -ns urn:xmpp:bookmarks:1 -name dev }
+                }
+            }]
+        }} $claim]
+        set listed [lmap ch [call channels -room $ROOM] { dict get $ch jid }]
+        joined_answer
+        call join -room $ROOM
+        events ChannelsChanged
+        c.conn feed [j message -type headline -from $ROOM {
+            j event -ns http://jabber.org/protocol/pubsub#event {
+                j items -node urn:xmpp:spaces:0 { {*}$claim; j retract -id $ODEV }
+            }
+        }]
+        list $listed [c mux ChannelOf $OTHER] [c mux ChannelOf $ODEV] [c mux IsMuxRoom $OTHER] \
+            [c mux ChannelOf $DEV] [lmap e $::ev(ChannelsChanged) { list [dict get $e -changed] [dict get $e -removed] }]
+    } -result {proj.dev@mux.test.example.com {room other@mux.test.example.com kind text} {room other@mux.test.example.com kind text} 1 {room proj@mux.test.example.com kind text} {{{} {}}}}
 
 test mux-a-channel's-heading-is-learnt-and-follows-a-move {since 1.3.0-rc4: a channel's heading (category) is kept from the room's list, from a space node item published after the join (a channel moved to another heading) and from its disco#info, and is its chat row's mux_category; a channel listed with no heading is kept too (since 1.3.0, the OM round: it is an OMEMO channel before its first join)} \
     {*}$m2_env -body {

@@ -154,7 +154,8 @@ another `avatar_hash` sends the presence again.
 | `reflected ROOM STANZA LIVE MENTIONS` | ignored, not waited for | after every groupchat the service reflected: STANZA as it went out (from room/nick, the room's stanza-id, occupant-id and nick; no `to`), LIVE the full JIDs that got it, MENTIONS what the service read in it (below); for the backend's own fan-out (MUC/Sub, XEP-0452), which the service does not do; the room's own XEP-0425 retraction after `moderate` is not reported here (the backend answered it) |
 
 ROOMINFO keys (all optional): `name description subject subject_nick lang`,
-`public membersonly moderated changesubject allowinvites` (booleans),
+`public membersonly moderated changesubject allowinvites passwordprotected`
+(booleans), `persistent` (a boolean, 1 when not given),
 `anonymity semi|non`, `allowpm anyone|participants|moderators|none`,
 `maxhistory`, `avatar_hash`, `contacts` (JIDs), `occupants_count`,
 `identities` (extra disco identities beside conference/text, `{{category C

@@ -158,6 +158,8 @@ proc ::tacky::xmpp::mucservice::AdminSetting {H req room viewer} {
                 if {$bare eq ""} { Fail bad-request -text "Name the JID." }
                 if {![Judge $H]} {
                     if {$mine ni {owner admin}} { Fail forbidden -text "Only admins change affiliations." }
+                    # nobody bans themselves (XEP-0045 9.1)
+                    if {$aff eq "outcast" && $bare eq [Bare $from]} { Fail conflict -text "You cannot ban yourself." }
                     set t [Call $H member $room $viewer jid $bare]
                     set taff none
                     if {[dict get $t ok] && [dict get $t value] ne ""} { set taff [Getd [dict get $t value] affiliation none] }
@@ -170,6 +172,7 @@ proc ::tacky::xmpp::mucservice::AdminSetting {H req room viewer} {
                 Fail bad-request -text "An item names a role or an affiliation."
             }
         }
+        if {![Judge $H]} { KeepAnOwner $H $room $viewer $from $acts }
         foreach a $acts {
             lassign $a what target value reason
             if {$what eq "role"} {
@@ -185,6 +188,27 @@ proc ::tacky::xmpp::mucservice::AdminSetting {H req room viewer} {
         tacky::xmpp::component reply $H $req
     }
     Tidy $k
+}
+
+# Fails conflict when the affiliation changes ACTS would leave the room
+# with no owner (XEP-0045 10.6: the last owner cannot give ownership up).
+proc ::tacky::xmpp::mucservice::KeepAnOwner {H room viewer from acts} {
+    set changes [dict create]
+    foreach a $acts {
+        lassign $a what target value
+        if {$what eq "affiliation"} { dict set changes $target $value }
+    }
+    if {![llength [dict values $changes]] || "owner" in [dict values $changes]} return
+    set owners {}
+    lassign [AffAnswer [V $H affiliations $room $viewer {*}[Cx $H purpose admin from $from affiliation owner]]] list
+    foreach a $list {
+        if {[Getd $a affiliation] eq "owner" && [Bare [Getd $a jid]] ne ""} { lappend owners [Bare [Getd $a jid]] }
+    }
+    if {![llength $owners]} return
+    foreach o $owners {
+        if {![dict exists $changes $o]} return
+    }
+    Fail conflict -text "The room needs an owner: make another owner first."
 }
 
 # {list extra} of an affiliations answer: the list as it is, or
@@ -402,16 +426,30 @@ proc ::tacky::xmpp::mucservice::OwnerSetting {H req room viewer} {
 # The room's configuration changed: its info fetched again, and the status
 # message with CODES (104, 172, 173) to every session; WAS the anonymity
 # before the change, when known: 172 or 173 added when the new info's
-# differs.
+# differs. A room made members-only takes every joined occupant without
+# an affiliation out with 322 first (XEP-0045 10.2; under -judge backend
+# that is the backend's to do, by notify occupant_changed).
 proc ::tacky::xmpp::mucservice::ConfigChanged {H k codes {was ""}} {
     variable NS_USER
     if {[dict size [RGet $k sessions]] == 0} { Forget $k; return }
     set room [RoomOf $k]
+    set before [RGet $k info]
     set r [Call $H room $room [ViewerOf $k] {*}[Cx $H purpose refresh from ""]]
     if {[dict get $r ok]} {
         RSet $k info [dict get $r value]
         set now [Getd [dict get $r value] anonymity semi]
         if {$was ne "" && $now ne $was} { lappend codes [expr {$now eq "non" ? 172 : 173}] }
+        set b {{v} { expr {[string is true -strict $v] ? 1 : 0} }}
+        if {![Judge $H] && [apply $b [Getd [dict get $r value] membersonly 0]]
+                && !($before ne "" && [apply $b [Getd $before membersonly 0]])} {
+            set mids [lsort -unique [lmap {f s} [RGet $k sessions] { dict get $s mid }]]
+            foreach mid $mids {
+                if {[RGet $k [list occ $mid affiliation]] in {"" none}} {
+                    Remove $H $k $mid {322} -affiliation none
+                }
+            }
+            if {[dict size [RGet $k sessions]] == 0} { Forget $k; return }
+        }
     }
     foreach to [Sessions $k] {
         Send $H [j message -type groupchat -from $room -to $to {

@@ -127,6 +127,7 @@ namespace eval ::tacky::xmpp::mucservice {
     variable NS_REACTIONS urn:xmpp:reactions:0
     variable NS_MARKERS   urn:xmpp:chat-markers:0
     variable NS_STATES    http://jabber.org/protocol/chatstates
+    variable NS_HINTS     urn:xmpp:hints
     variable NS_HATS      urn:xmpp:hats:0
     variable NS_NICK      http://jabber.org/protocol/nick
     variable NS_MENTIONS  urn:xmpp:mentions:0

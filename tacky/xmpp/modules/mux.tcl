@@ -204,7 +204,9 @@ namespace eval ::tacky::mux {
     variable NS_TOKEN urn:xmpp:muc-token-invite:0
     variable NS_SPACES urn:xmpp:spaces:0
     variable NS_BOOKMARK urn:xmpp:bookmarks:1
-    variable NS_NODE_BOOKMARK urn:xmpp:pubsub-node-bookmark:0
+    # A feed channel's bookmark (MUX's own, renamed from urn:xmpp:
+    # pubsub-node-bookmark:0 in 1.3.5: no own name in the XSF's space).
+    variable NS_NODE_BOOKMARK https://ns.another.im/mux/pubsub-node-bookmark/0
     variable NS_HATS urn:xmpp:hats:0
     variable NS_INFO http://jabber.org/protocol/disco#info
     variable NS_DATA jabber:x:data
@@ -986,10 +988,9 @@ tacky::type tacky_mux {
         # A voice channel is joined by no MUC join, so no disco#info of it
         # passes LearnInfo: its kind is learnt from the room's own list
         # (its items are of the room's domain, channel_items), for
-        # groupcall to route its verbs (muxvoice Handles).
-        foreach c $items {
-            $self LearnItem $room $c
-        }
+        # groupcall to route its verbs (muxvoice Handles). Another room's
+        # channel, or another room, listed here is left out (LearnItem).
+        set items [lmap c $items { expr {[$self LearnItem $room $c] ? $c : [continue]} }]
         $self Reply $command $items
     }
 
@@ -998,11 +999,13 @@ tacky::type tacky_mux {
     # 1.3.0-rc1) and its heading (since 1.3.0-rc4), for a channel known
     # already (its row, ChatEntry mux_category: a workspace's category
     # rules follow a channel moved to another heading) or one these make
-    # worth keeping.
+    # worth keeping. A JID known as another room's channel, or as another
+    # room, is not ROOM's to claim (its own disco#info names its room, and
+    # a room's node is its owner's to fill): 0, nothing kept; else 1.
     method LearnItem {room c} {
         set jid [dict get $c jid]
+        if {[$self Foreign $room $jid]} { return 0 }
         set keep [$self ChannelOf $jid]
-        if {$keep ne "" && [dict get $keep room] ne $room} { set keep "" }
         # Every channel is kept (since the OM round, 2026-11-28): a text
         # channel known from the node is an OMEMO channel before its first
         # join (IsOmemoChannel), so nothing written to it before goes in the
@@ -1028,6 +1031,14 @@ tacky::type tacky_mux {
             dict unset keep category
         }
         $self KeepChannel $jid $keep
+        return 1
+    }
+
+    # 1 when JID is known as another room's than ROOM (a channel of it, or
+    # that room itself).
+    method Foreign {room jid} {
+        set known [$self ChannelOf $jid]
+        expr {$known ne "" && [dict get $known room] ne $room}
     }
 
     # A notification of a room's space node (the pubsub module's generic
@@ -1042,7 +1053,8 @@ tacky::type tacky_mux {
                 foreach i [dict get $sub children] {
                     set id [xsearch $i -get @id]
                     if {[catch {jid norm $id} id] || ![jid valid $id]
-                            || [jid domain $id] ne [jid domain $room]} continue
+                            || [jid domain $id] ne [jid domain $room]
+                            || [$self Foreign $room $id]} continue
                     switch -- [dict get $i tag] {
                         item {
                             lappend changed $id

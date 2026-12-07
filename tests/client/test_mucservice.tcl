@@ -240,6 +240,23 @@ test mucservice-a-bounced-stanza-removes-the-ghost-with-333 {an error bounced fr
     list [llength $kept] [brief $out] [llength [tacky::xmpp::mucservice occupants $::H $R1]]
 } -result {0 {{presence unavailable r1@muc.example.test/Romeo juliet@example.test/b 333}} 1}
 
+test mucservice-only-a-routing-error-makes-a-ghost {an error a joined session's own client answers (feature-not-implemented, not-acceptable, forbidden, or no condition) leaves it in the room; remote-server-not-found, recipient-unavailable or gone takes it out (XEP-0045 18.1)} {*}$common -body {
+    up
+    enter $JULIET Juliet
+    set out {}
+    foreach cond {feature-not-implemented not-acceptable forbidden "" remote-server-not-found recipient-unavailable gone} {
+        enter $ROMEO Romeo
+        set e [expr {$cond eq "" ? "" : "<$cond xmlns='urn:ietf:params:xml:ns:xmpp-stanzas'/>"}]
+        xml "<message type='error' from='$ROMEO' to='$R1/Juliet' id='x'><error type='cancel'>$e</error></message>"
+        gather
+        lappend out [llength [tacky::xmpp::mucservice sessions $::H $R1]]
+        xml "<presence type='error' from='$ROMEO' to='$R1/Romeo'><error type='cancel'>$e</error></presence>"
+        gather
+        lappend out [llength [tacky::xmpp::mucservice sessions $::H $R1]]
+    }
+    set out
+} -result {2 2 2 2 2 2 2 2 1 1 1 1 1 1}
+
 test mucservice-a-nick-change-is-303-then-the-new-presence {a joined session asking for another nick: everyone gets unavailable 303 naming the new nick, then the presence under it (110 on its own, the id echoed there)} {*}$common -body {
     up
     enter $JULIET Juliet
@@ -311,6 +328,26 @@ test mucservice-a-visitor-may-not-speak-but-may-react {in a moderated room a vis
     set c [lindex [gather] 0]
     list [attr $e type] [condition $e] [attr $e id] [attr $r type] [attr $r from] [attr $c from]
 } -result {error {auth forbidden} v1 groupchat r1@muc.example.test/Romeo r1@muc.example.test/Romeo}
+
+test mucservice-a-visitor's-reaction-carries-nothing-else {in a moderated room a visitor's reaction, marker or chat state is reflected with that element, its ids and hints only: an OMEMO payload, an out-of-band URL or a file beside it is not reflected (XEP-0045 7.4); a participant's goes as it came} {*}$common -body {
+    up
+    tacky::xmpp::mucservice::mem room $::M $R1 {moderated 1}
+    tacky::xmpp::mucservice::mem member $::M $R1 juliet@example.test member
+    enter $JULIET Juliet
+    enter $ROMEO Romeo
+    set smuggle "<encrypted xmlns='urn:xmpp:omemo:2'><payload>AAAA</payload></encrypted><x xmlns='jabber:x:oob'><url>https://evil.example/x</url></x><file-sharing xmlns='urn:xmpp:sfs:0'/><origin-id xmlns='urn:xmpp:sid:0' id='o1'/><store xmlns='urn:xmpp:hints'/>"
+    set out {}
+    foreach {id el} [list v2 "<reactions xmlns='urn:xmpp:reactions:0' id='1'><reaction>👍</reaction></reactions>" \
+            v3 "<composing xmlns='http://jabber.org/protocol/chatstates'/>" \
+            v4 "<displayed xmlns='urn:xmpp:chat-markers:0' id='1'/>"] {
+        xml "<message type='groupchat' from='$ROMEO' to='$R1' id='$id'>$el$smuggle</message>"
+        set m [lindex [to [gather] $JULIET] 0]
+        lappend out [lsort [lmap c [dict get $m children] { dict get $c tag }]]
+    }
+    xml "<message type='groupchat' from='$JULIET' to='$R1' id='p1'><composing xmlns='http://jabber.org/protocol/chatstates'/>$smuggle</message>"
+    set m [lindex [to [gather] $ROMEO] 0]
+    lappend out [llength [dict get $m children]]
+} -result {{occupant-id origin-id reactions stanza-id store} {composing occupant-id origin-id store} {displayed occupant-id origin-id store} 7}
 
 test mucservice-an-outsider-may-not-post-a-member-without-a-session-may {a groupchat from someone neither joined nor a member is not-acceptable; a member with no session posts (MUC/Sub's rule) and the occupants get it} {*}$common -body {
     up

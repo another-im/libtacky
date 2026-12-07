@@ -25,8 +25,6 @@ namespace eval ::tacky::xmpp::mucservice {
         urn:xmpp:message-retract:1
         urn:xmpp:muc:affiliations:1
         vcard-temp
-        muc_persistent
-        muc_unsecured
     }
 }
 
@@ -92,6 +90,8 @@ proc ::tacky::xmpp::mucservice::RoomInfo {H k info} {
     variable ROOM_FEATURES
     set b {{v} { expr {[string is true -strict $v] ? 1 : 0} }}
     set features $ROOM_FEATURES
+    lappend features [expr {[apply $b [Getd $info persistent 1]] ? "muc_persistent" : "muc_temporary"}]
+    lappend features [expr {[apply $b [Getd $info passwordprotected 0]] ? "muc_passwordprotected" : "muc_unsecured"}]
     lappend features [expr {[apply $b [Getd $info public 1]] ? "muc_public" : "muc_hidden"}]
     lappend features [expr {[apply $b [Getd $info membersonly 0]] ? "muc_membersonly" : "muc_open"}]
     lappend features [expr {[apply $b [Getd $info moderated 0]] ? "muc_moderated" : "muc_unmoderated"}]
