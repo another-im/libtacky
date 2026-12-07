@@ -309,6 +309,19 @@ namespace eval ::test::calls_int {
                     [set ::test::calls_int::JulietWarnings]"
             }
 
+            # The SAS both see: the committed one (the native backends make
+            # their certificates ahead, docs/protocol/jingle-sas-commit-0.md),
+            # eight emoji, the same on both sides.
+            set rows {}
+            foreach acc [list $ROMEO $JULIET] {
+                foreach c [tacky calls list -acc $acc] {
+                    if {[dict get $c sid] eq $sid} { lappend rows $c }
+                }
+            }
+            lassign $rows rr jr
+            set sas [list [dict get $rr sas_committed] [dict get $jr sas_committed] \
+                [llength [dict get $rr sas]] [expr {[dict get $rr sas] eq [dict get $jr sas]}]]
+
             tacky calls hangup -acc $ROMEO -sid $sid
 
             waitUntil {
@@ -316,7 +329,7 @@ namespace eval ::test::calls_int {
                 "ended" in [::test::calls_int::states Juliet $sid]
             }
 
-            list \
+            list $sas \
                 [expr {"active" in [::test::calls_int::states Romeo $sid]}] \
                 [expr {"active" in [::test::calls_int::states Juliet $sid]}] \
                 [expr {"ended"  in [::test::calls_int::states Romeo $sid]}] \
@@ -324,7 +337,7 @@ namespace eval ::test::calls_int {
                 [llength [set ::test::calls_int::RomeoWarnings]] \
                 [llength [set ::test::calls_int::JulietWarnings]] \
                 [loggedCalls $ROMEO $JULIET $sid] [loggedCalls $JULIET $ROMEO $sid]
-        } -result {1 1 1 1 0 0 {{ended out 1}} {{ended in 1}}}
+        } -result {{1 1 8 1} 1 1 1 1 0 0 {{ended out 1}} {{ended in 1}}}
 
     # --- Hang-up after an answered XEP-0353 call, at each point ---
     #
