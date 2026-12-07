@@ -718,6 +718,18 @@ test closemain-the-replay-stamp-goes-first-unless-ours-is-there \
             [llength [xsearch [::tacky::callinbox::stamped $own 1000000 example.com alice@example.com] delay -ns urn:xmpp:delay]]
     } -result {{example.com p@x.example} 1 1}
 
+test closemain-the-replay-stamp-is-our-arrival-not-a-written-one \
+    {the audit of 2026-12-07, F3: a <delay/> naming our domain, or our bare JID on someone else's message, is anyone's to write: the replay files the stanza at our arrival, its stamp ours; our own account's own delay stays} \
+    -body {
+        set srv [j message -from p@x.example/r { j delay -ns urn:xmpp:delay -from example.com -stamp 2020-01-01T00:00:00Z }]
+        set own [j message -from p@x.example/r { j delay -ns urn:xmpp:delay -from alice@example.com -stamp 2020-01-01T00:00:00Z }]
+        set mine [j message -from alice@example.com/phone { j delay -ns urn:xmpp:delay -from alice@example.com -stamp 2020-01-01T00:00:00Z }]
+        lmap m [list $srv $own $mine] {
+            lmap d [xsearch [::tacky::callinbox::stamped $m 1000000 example.com alice@example.com] delay -ns urn:xmpp:delay] {
+                list [xsearch $d -get @from] [xsearch $d -get @stamp] }
+        }
+    } -result {{{example.com 1970-01-01T00:00:01.000000Z}} {{example.com 1970-01-01T00:00:01.000000Z}} {{alice@example.com 2020-01-01T00:00:00Z}}}
+
 test closemain-a-receipt-in-the-call-tier-moves-the-sent-message \
     {a delivery receipt the call tier kept marks our send delivered once the main tier opens, and tells no notice} \
     {*}$tiers_env -body {

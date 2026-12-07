@@ -54,6 +54,12 @@ TACKY_MEDIA_API int tacky_media_test_streams(tacky_media_pc *pc, uint64_t *previ
 TACKY_MEDIA_API int tacky_media_test_add_video(tacky_media_pc *pc, const char *track,
                                                tacky_media_direction direction);
 
+/* The pc's own tracks (the caller's and those sent on the peer's lines),
+ * by kind: how many, and how many of them enabled (sending what they
+ * capture). TACKY_MEDIA_E_CLOSED for a closed pc. */
+TACKY_MEDIA_API int tacky_media_test_tracks(tacky_media_pc *pc, int *audio_on, int *audio,
+                                            int *video_on, int *video);
+
 #ifdef __cplusplus
 }
 #endif

@@ -194,6 +194,11 @@
 #     ;# encrypted, so a pc whose frame hook never came must not carry
 #     ;# media (createPeer's `e2ee`, <MediaOpen>'s -e2ee); the native
 #     ;# backends ignore it
+#     ;# -certificate <pem> (since 1.3.5, the `certificate` capability):
+#     ;# the DTLS certificate generateCertificate made, used by the pc
+#   tacky::media generateCertificate         -> {pem P fingerprint F}
+#     ;# (since 1.3.5, the `certificate` capability: the native backends)
+#     ;# a DTLS certificate made before its pc, F its SHA-256 fingerprint
 #   tacky::media closePeer  <pc>
 #   tacky::media addTrack   <pc> <track> -kind audio|video ?-direction <d>?
 #   tacky::media removeTrack <pc> <track>
@@ -358,7 +363,7 @@ namespace eval ::tacky::media {
         autoAnswer sdpSanitize trickleIce sharedCapture dataChannel
         audioCalls videoCalls iceRestart restartIce preview dataBackpressure
         renegotiate screenCapture multiReceive recvonlyOffer sendonly frameTransform frameCryptor
-        simulcast
+        simulcast certificate
     }
 
     # Key rings opened (frameCryptor): ring -> 1.
@@ -379,7 +384,7 @@ namespace eval ::tacky::media {
 
     namespace export register loader backends init unavailable status available open backend capabilities capability \
         redact \
-        codecs payloadTypes close createPeer closePeer addTrack removeTrack setLocalDescription \
+        codecs payloadTypes close createPeer generateCertificate closePeer addTrack removeTrack setLocalDescription \
         setRemoteDescription addRemoteCandidate attachAudio setAudioDevice \
         setAudioVolume attachVideoSender attachVideoReceiver setVideoEnabled \
         setVideoDevice openPreview closePreview enumerateAudioDevices enumerateCameras \
@@ -685,6 +690,18 @@ proc ::tacky::media::createPeer {pc args} {
         error $err
     }
     return
+}
+
+# A DTLS certificate made before its pc (the `certificate` capability, the
+# native backends): {pem P fingerprint F}, F as a description's
+# a=fingerprint carries it. createPeer -certificate P makes the pc use it,
+# so a call can bind F in its signalling first (calls.tcl, "The SAS
+# commitment").
+proc ::tacky::media::generateCertificate {} {
+    if {![capability certificate]} {
+        error "generateCertificate: the [backend] media backend makes no certificate ahead"
+    }
+    return [Dispatch GenerateCertificate]
 }
 
 proc ::tacky::media::closePeer {pc} {

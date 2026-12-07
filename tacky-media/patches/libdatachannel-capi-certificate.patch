@@ -1,0 +1,95 @@
+libdatachannel 0.24.6, include/rtc/rtc.h and src/capi.cpp: the C API cannot
+give a peer connection a certificate of the caller's, though the C++
+Configuration takes one (certificatePemFile and keyPemFile, PEM text or a
+path), and cannot make one ahead of the connection. tacky-media needs both
+(tacky_media_generate_certificate, ABI 1.9): a call binds its DTLS
+fingerprint in its signalling before the peer connection exists, then the
+connection must use exactly that certificate. Here rtcConfiguration gains
+certificatePem and keyPem at its end, passed through as PEM text, and
+rtcGenerateCertificatePem makes a certificate as a connection would and
+writes it, its key and its SHA-256 fingerprint as text (OpenSSL builds;
+RTC_ERR_NOT_AVAIL otherwise). Applied by the Makefile's libdatachannel rule.
+
+--- a/include/rtc/rtc.h
++++ b/include/rtc/rtc.h
+@@ -199,9 +199,18 @@ typedef struct {
+ 	uint16_t portRangeEnd;   // 0 means automatic
+ 	int mtu;                 // <= 0 means automatic
+ 	int maxMessageSize;      // <= 0 means default
++	const char *certificatePem; // the DTLS certificate, PEM; NULL: one generated (both or neither)
++	const char *keyPem;         // its private key, PEM
+ } rtcConfiguration;
+ 
+ RTC_C_EXPORT int rtcCreatePeerConnection(const rtcConfiguration *config); // returns pc id
++// A DTLS certificate as a peer connection would generate it, for
++// rtcConfiguration.certificatePem and keyPem: the certificate and its key
++// as PEM and its SHA-256 fingerprint ("AB:CD:..."), each NUL-terminated
++// into its buffer. RTC_ERR_TOO_SMALL when a buffer is too small,
++// RTC_ERR_NOT_AVAIL without OpenSSL.
++RTC_C_EXPORT int rtcGenerateCertificatePem(char *crt, int crtSize, char *key, int keySize,
++                                           char *fingerprint, int fingerprintSize);
+ RTC_C_EXPORT int rtcClosePeerConnection(int pc);
+ RTC_C_EXPORT int rtcDeletePeerConnection(int pc);
+ 
+--- a/src/capi.cpp
++++ b/src/capi.cpp
+@@ -10,6 +10,7 @@
+ #include "rtc.hpp"
+ 
+ #include "impl/internals.hpp"
++#include "impl/certificate.hpp"
+ 
+ #include <algorithm>
+ #include <chrono>
+@@ -422,10 +423,51 @@ int rtcCreatePeerConnection(const rtcConfiguration *config) {
+ 		if (config->maxMessageSize)
+ 			c.maxMessageSize = size_t(config->maxMessageSize);
+ 
++		if (config->certificatePem && config->keyPem) {
++			c.certificatePemFile.emplace(config->certificatePem);
++			c.keyPemFile.emplace(config->keyPem);
++		}
++
+ 		return emplacePeerConnection(std::make_shared<PeerConnection>(std::move(c)));
+ 	});
+ }
+ 
++int rtcGenerateCertificatePem(char *crt, int crtSize, char *key, int keySize, char *fingerprint,
++                              int fingerprintSize) {
++#if !USE_GNUTLS && !USE_MBEDTLS
++	return wrap([&] {
++		auto cert = impl::Certificate::Generate(CertificateType::Default, "libdatachannel");
++		auto [x509, pkey] = cert.credentials();
++		auto pem = [](auto write) {
++			unique_ptr<BIO, decltype(&BIO_free)> bio(BIO_new(BIO_s_mem()), BIO_free);
++			if (!bio || !write(bio.get()))
++				throw std::runtime_error("PEM output failed");
++			char *data = nullptr;
++			long len = BIO_get_mem_data(bio.get(), &data);
++			return string(data, size_t(len));
++		};
++		string crtPem = pem([&](BIO *b) { return PEM_write_bio_X509(b, x509) == 1; });
++		string keyPem = pem([&](BIO *b) {
++			return PEM_write_bio_PrivateKey(b, pkey, nullptr, nullptr, 0, nullptr, nullptr) == 1;
++		});
++		string fp = cert.fingerprint().value;
++		if (int(crtPem.size()) >= crtSize || int(keyPem.size()) >= keySize ||
++		    int(fp.size()) >= fingerprintSize)
++			return int(RTC_ERR_TOO_SMALL);
++		std::copy(crtPem.begin(), crtPem.end(), crt);
++		crt[crtPem.size()] = '\0';
++		std::copy(keyPem.begin(), keyPem.end(), key);
++		key[keyPem.size()] = '\0';
++		std::copy(fp.begin(), fp.end(), fingerprint);
++		fingerprint[fp.size()] = '\0';
++		OPENSSL_cleanse(keyPem.data(), keyPem.size());
++		return int(RTC_ERR_SUCCESS);
++	});
++#else
++	return RTC_ERR_NOT_AVAIL;
++#endif
++}
++
+ int rtcClosePeerConnection(int pc) {
+ 	return wrap([pc] {
+ 		auto peerConnection = getPeerConnection(pc);

@@ -288,6 +288,23 @@
 # description or transport-info) fails the call closed, as one changed
 # on the first content always did.
 #
+# The SAS commitment (since 1.3.5, docs/protocol/jingle-sas-commit-0.md;
+# the audit of 2026-12-07). Seven emoji over the fingerprints alone are 42
+# bits, and a party in the middle picks its fingerprints after seeing the
+# others'. So each side makes its DTLS certificate before its pc (the
+# media backend's `certificate`: webrtc and datachannel) and binds it
+# first: the caller's <propose/> carries SHA-256 over a fresh nonce and its
+# fingerprint (<commit/>), the callee's <proceed/> its own nonce and
+# fingerprint (<nonce/>, <fingerprint/>), and the caller's
+# session-initiate reveals its nonce (<reveal/>). The callee checks the
+# reveal and the initiate's fingerprint against the commitment, the caller
+# the accept's fingerprint against the bound one, each its own description
+# against its certificate (CheckSasBinding, CheckOwnBinding): any mismatch,
+# or no reveal, fails the call closed. The SAS is then eight emoji over
+# both nonces and every fingerprint (calls_sas_committed). A peer or a
+# backend without it gets the older seven, and <Security> and `list` say
+# which (sas_committed) for the host to show the older code as weaker.
+#
 # A gateway's SAS. A call to a gateway's user (tackygram, a Telegram user
 # behind <id>@telegram.example/tg) has its DTLS leg end at the gateway, not
 # at the person, who compares the emoji their own network shows for its key
@@ -419,6 +436,8 @@ tacky::type tacky_calls {
     typevariable NS_DTLS       urn:xmpp:jingle:apps:dtls:0
     # The draft's namespace, typo included: it is what is on the wire.
     typevariable NS_OMEMO_DTLS http://gultsch.de/xmpp/drafts/omemo/dlts-srtp-verification
+    # The SAS commitment (the file header, "The SAS commitment").
+    typevariable NS_SAS_COMMIT https://ns.another.im/jingle/sas-commit/0
     # How long a description waits for the peer's OMEMO keys before the call
     # fails closed: this many steps of this many milliseconds. The keys were
     # asked for when the device was announced, so the wait is for a fetch
@@ -450,11 +469,15 @@ tacky::type tacky_calls {
     # queue the server resends at a timeout, the archive's copy
     # (ObserveArchive) -- never rings a second time.
     variable Settled [dict create]
-    # sid -> {outcome O reason R at US from F}: how the archive says a call
-    # we never saw ended (another device of ours took or declined it, or the
-    # caller gave up), for its propose found in a page read after this one
-    # (ObserveArchive).
+    # sid -> list of {outcome O reason R at US from F}: how the archive says
+    # a call we never saw ended (another device of ours took or declined it,
+    # or the caller gave up), for its propose found in a page read after
+    # this one (ObserveArchive). A list, since the sid alone is anyone's to
+    # write: an end counts only from our own account or the propose's
+    # sender (ArchivedEnd; the audit of 2026-12-07, F2).
     variable ArchivedEnds [dict create]
+    # bare -> 1: peers a 1:1 call was sealed with this session (NoteSealed).
+    variable SealedPeers [dict create]
     # sid -> {msg from age child at}: an archived propose a forward walk's
     # page left open, waiting for the next page (ObserveArchive's $more),
     # and the timer that rings them if it does not come.
@@ -677,6 +700,8 @@ tacky::type tacky_calls {
             answered 0 our_setup "" reneg "" sdp_version 2 \
             omemo_device "" encryption none omemo_fingerprint "" omemo_trust "" \
             dtls_local "" dtls_remote "" dtls_local_all {} dtls_remote_all {} sas {} \
+            sas_nonce "" sas_peer_commit "" sas_peer_nonce "" sas_committed 0 \
+            sas_cert "" sas_cert_fp "" sas_peer_fp "" \
             gateway "" \
             started_ts [tacky::clock microseconds] answered_ts "" ring_timer ""]
     }
@@ -1083,6 +1108,7 @@ tacky::type tacky_calls {
                 encryption   [dict get $call encryption] \
                 omemo_trust  [dict get $call omemo_trust] \
                 gateway      [dict get $call gateway] \
+                sas_committed [dict get $call sas_committed] \
                 {*}[$self CategoryField $sid $call] \
                 {*}[$self SasFields $call]]
         }
@@ -1187,7 +1213,12 @@ tacky::type tacky_calls {
             }
         }
         if {![dict exists $Calls $sid]} return
-        if {[dict get $Calls $sid pc] eq -1} return
+        # No media yet: the camera's word is kept for when it comes
+        # (AttachVideoSender), as a group call's later leg needs (H2).
+        if {[dict get $Calls $sid pc] eq -1} {
+            $self SetMuted $sid video [expr {$opts(-on) ? 0 : 1}]
+            return
+        }
         if {$source eq "screen" && $opts(-on)} { $self ScreenParent [dict get $Calls $sid pc] $opts(-parent_window) }
         if {$opts(-on) && [$self NativeVideoOn $sid $source]} return
         if {!$opts(-on)} {
@@ -1274,6 +1305,7 @@ tacky::type tacky_calls {
     method NativeCameraUp {sid} {
         if {![$self NativeBackend] || ![::tacky::media capability renegotiate]} return
         set call [dict get $Calls $sid]
+        if {[dict get $call pc] eq -1} return
         if {[dict get $call vsend] || ![llength [$self ContentsOf $sid video]]} return
         if {![$self MaySend $sid video]} return
         set track [dict get $call vtrack]
@@ -1698,7 +1730,9 @@ tacky::type tacky_calls {
             -command [mymethod OnMediaEvent $sid] -ice-servers $iceServers \
             -relay-only [dict getdef $Calls $sid relay_only 0] \
             -sid $sid -emit [list $client emit calls] \
-            -video [dict get $Calls $sid video_local] {*}$group
+            -video [dict get $Calls $sid video_local] {*}$group \
+            {*}[expr {[dict get $Calls $sid sas_cert] ne ""
+                ? [list -certificate [dict get $Calls $sid sas_cert]] : ""}]
         dict set Calls $sid pc $pc
         return $pc
     }
@@ -1900,6 +1934,11 @@ tacky::type tacky_calls {
         # every content's, the first also on its own for
         # <Security>'s -dtls_local.
         set ownFps [calls_fingerprints $jingle]
+        set why [$self CheckOwnBinding $sid $ownFps]
+        if {$why ne ""} {
+            $self FailCall $sid $why security-error
+            return
+        }
         if {[llength $ownFps]} {
             dict set Calls $sid dtls_local [lindex $ownFps 0]
             dict set Calls $sid dtls_local_all $ownFps
@@ -1916,6 +1955,13 @@ tacky::type tacky_calls {
                 # XEP-0272: a session of a Muji conference says which.
                 dict set jingle children [linsert [dict get $jingle children] 0 \
                     [j muji -ns urn:xmpp:jingle:muji:0 -room [dict get $call group]]]
+            }
+            # Our SAS nonce, committed to in the propose, revealed now the
+            # callee's is in (the file header, "The SAS commitment").
+            set call [dict get $Calls $sid]
+            if {[dict get $call sas_nonce] ne "" && [dict get $call sas_peer_nonce] ne ""} {
+                dict lappend jingle children \
+                    [j reveal -ns $NS_SAS_COMMIT -body [dict get $call sas_nonce]]
             }
         } elseif {$sdpType eq "answer"} {
             dict set jingle attrs action session-accept
@@ -2034,6 +2080,133 @@ tacky::type tacky_calls {
                       && [$client omemo usableAnnounced [jid bare [dict get $call peer]]]}]
     }
 
+    # -- The SAS commitment (the file header) ------------------------------
+
+    # A DTLS certificate made now for call $sid, before its pc, so that its
+    # fingerprint can be bound in the JMI first (the backend's
+    # `certificate` capability; the native ones): 1 when it was, 0 when
+    # this backend cannot, or the call is a group leg, a Matrix call or a
+    # gateway's, which take no commitment.
+    method SasCertificate {sid} {
+        set call [dict get $Calls $sid]
+        if {[dict get $call group] ne "" || [dict get $call matrix]} { return 0 }
+        if {[dict get $call sas_cert] ne ""} { return 1 }
+        if {[catch {::tacky::media capability certificate} has] || !$has} { return 0 }
+        if {[catch {::tacky::media generateCertificate} cert]} {
+            jlog warn "call $sid: no certificate made ahead, the SAS is the older one: $cert"
+            return 0
+        }
+        dict set Calls $sid sas_cert [dict get $cert pem]
+        dict set Calls $sid sas_cert_fp [calls_fp_normalise [dict get $cert fingerprint]]
+        return 1
+    }
+
+    # The elements our JMI $action of call $sid carries for it: the
+    # caller's propose its commitment, SHA-256 over a fresh nonce and the
+    # fingerprint of the certificate made for the call; the callee's
+    # proceed, when the propose carried one, its own nonce and the
+    # fingerprint of its certificate, both fixed before it learns the
+    # caller's nonce. None where no certificate could be made ahead.
+    method SasJmiElements {action sid} {
+        if {$action ni {propose proceed} || ![dict exists $Calls $sid]} { return {} }
+        if {$action eq "proceed" && [dict get $Calls $sid sas_peer_commit] eq ""} { return {} }
+        if {![$self SasCertificate $sid]} { return {} }
+        if {[dict get $Calls $sid sas_nonce] eq ""} {
+            dict set Calls $sid sas_nonce [calls_sas_nonce]
+        }
+        set call [dict get $Calls $sid]
+        if {$action eq "propose"} {
+            return [list [j commit -ns $NS_SAS_COMMIT -hash sha-256 \
+                -body [calls_sas_commitment [dict get $call sas_nonce] [dict get $call sas_cert_fp]]]]
+        }
+        return [list [j nonce -ns $NS_SAS_COMMIT -body [dict get $call sas_nonce]] \
+            [j fingerprint -ns $NS_SAS_COMMIT -hash sha-256 -body [calls_fp_colons [dict get $call sas_cert_fp]]]]
+    }
+
+    # The callee: the commitment in the caller's propose, when well formed.
+    method NoteSasCommit {sid child} {
+        set c [xsearch $child commit -ns $NS_SAS_COMMIT -get node]
+        if {$c eq "" || [xsearch $c -get @hash] ne "sha-256"} return
+        set h [string tolower [string trim [xsearch $c -get body]]]
+        if {![regexp {^[0-9a-f]{64}$} $h]} return
+        dict set Calls $sid sas_peer_commit $h
+    }
+
+    # The caller: the callee's nonce and bound fingerprint in its proceed,
+    # answering our commitment. From here the SAS is the committed one, and
+    # the callee's description must carry exactly that fingerprint.
+    method NoteSasNonce {sid child} {
+        if {[dict get $Calls $sid sas_nonce] eq ""} return
+        set n [string tolower [string trim [xsearch $child nonce -ns $NS_SAS_COMMIT -get body]]]
+        set f [xsearch $child fingerprint -ns $NS_SAS_COMMIT -get node]
+        if {![regexp {^[0-9a-f]{64}$} $n] || $f eq "" || [xsearch $f -get @hash] ne "sha-256"} return
+        set fp [calls_fp_normalise [xsearch $f -get body]]
+        if {[string length $fp] != 64} return
+        dict set Calls $sid sas_peer_nonce $n
+        dict set Calls $sid sas_peer_fp $fp
+        dict set Calls $sid sas_committed 1
+    }
+
+    # The binding checked against a description of the peer's, once its
+    # fingerprints are in the clear (OpenFingerprints): the caller's revealed
+    # nonce and its fingerprint against its commitment (the callee, at the
+    # session-initiate), or the callee's fingerprint against the one its
+    # proceed bound (the caller, at the session-accept). "" when all is well
+    # or nothing was bound, else why the call fails closed.
+    method CheckSasBinding {sid jingle} {
+        set call [dict get $Calls $sid]
+        set fps [lsort -unique [lmap fp [calls_fingerprints $jingle] { calls_fp_normalise $fp }]]
+        if {[dict get $call initiator]} {
+            if {[dict get $call sas_peer_fp] eq "" || ![llength $fps]} { return "" }
+            if {$fps ne [list [dict get $call sas_peer_fp]]} {
+                return "the peer's DTLS fingerprint is not the one its proceed bound"
+            }
+            return ""
+        }
+        if {[dict get $call sas_peer_commit] eq "" || [dict get $call sas_nonce] eq ""
+                || [dict get $call sas_committed]} { return "" }
+        set n [string tolower [string trim [xsearch $jingle reveal -ns $NS_SAS_COMMIT -get body]]]
+        if {$n eq ""} { return "the caller committed to a SAS nonce and did not reveal it" }
+        if {![regexp {^[0-9a-f]{64}$} $n] || [llength $fps] != 1
+                || [calls_sas_commitment $n [lindex $fps 0]] ne [dict get $call sas_peer_commit]} {
+            return "the caller's SAS nonce and DTLS fingerprint do not match its commitment"
+        }
+        dict set Calls $sid sas_peer_nonce $n
+        dict set Calls $sid sas_committed 1
+        return ""
+    }
+
+    # Our own description's fingerprints against the certificate bound for
+    # the call: a backend that did not use it would have us show a SAS over
+    # a fingerprint the peer was never promised. "" or why.
+    method CheckOwnBinding {sid fps} {
+        set bound [dict get $Calls $sid sas_cert_fp]
+        if {$bound eq "" || ![dict get $Calls $sid sas_committed]} { return "" }
+        set mine [lsort -unique [lmap fp $fps { calls_fp_normalise $fp }]]
+        if {$mine ne [list $bound]} { return "our DTLS fingerprint is not the one bound for the call" }
+        return ""
+    }
+
+    # Peers a 1:1 call of ours was sealed with (OpenFingerprints): kept in
+    # the account's store where there is one (not on the call tier), and
+    # for the session here.
+    method NoteSealed {bare} {
+        set bare [jid norm $bare]
+        dict set SealedPeers $bare 1
+        catch {
+            [$client store] commit [list [::tacky::core::storage::op_module_put_text \
+                [$client account_id] calls_sealed [list $bare] 1]]
+        }
+    }
+
+    method SealedBefore {bare} {
+        set bare [jid norm $bare]
+        if {[dict exists $SealedPeers $bare]} { return 1 }
+        set v ""
+        catch {set v [[$client store] module_get_text [$client account_id] calls_sealed [list $bare]]}
+        return [expr {$v ne ""}]
+    }
+
     # The <device/> a peer's JMI child carries, or "".
     method AnnouncedDevice {child} {
         set dev [xsearch $child device -ns $NS_OMEMO_DTLS -get @id]
@@ -2150,8 +2323,23 @@ tacky::type tacky_calls {
             catch {$client groupcall MarkUnencrypted $group \
                 "a participant's leg is unencrypted: their client cannot encrypt the call with ours"}
         }
+        # A peer that sealed a call with us before, now announcing no
+        # device and sending in the clear: a server on the way can strip
+        # the JMI <device/> and so the seal with it (the audit of
+        # 2026-12-07, E5). The peer's client may simply have lost OMEMO,
+        # so the call goes on, but not silently.
+        if {$verified eq "" && !$sealedAny && [dict exists $Calls $sid]
+                && [dict get $Calls $sid group] eq ""
+                && [dict get $Calls $sid omemo_device] eq ""
+                && [llength [calls_fingerprints $jingle]]
+                && [$self SealedBefore [jid bare $from]]} {
+            $client emit calls <Warning> -sid $sid -reason "unsealed: [jid bare $from] sealed its calls with us before and announced no OMEMO device this time (a server on the way may have removed it); compare the SAS"
+        }
         if {$verified ne ""} {
             lassign $verified dev fp trust
+            if {[dict exists $Calls $sid] && [dict get $Calls $sid group] eq ""} {
+                $self NoteSealed [jid bare $from]
+            }
             dict set Calls $sid encryption omemo
             dict set Calls $sid omemo_device $dev
             dict set Calls $sid omemo_fingerprint $fp
@@ -2167,6 +2355,12 @@ tacky::type tacky_calls {
         # the two gets the backend verifying DTLS against a value the SAS
         # the host shows was not computed from. The same one again is
         # nothing new.
+        # What the peer bound for the SAS (the file header, "The SAS
+        # commitment"), before its fingerprint counts.
+        if {[dict exists $Calls $sid]} {
+            set why [$self CheckSasBinding $sid $jingle]
+            if {$why ne ""} { return [list failed $why] }
+        }
         set peerFps [calls_fingerprints $jingle]
         if {[llength $peerFps] && [dict exists $Calls $sid]} {
             set peerFp [lindex $peerFps 0]
@@ -2194,7 +2388,12 @@ tacky::type tacky_calls {
         set call [dict get $Calls $sid]
         if {[dict get $call dtls_local] eq "" || [dict get $call dtls_remote] eq ""
                 || [llength [dict get $call sas]] > 0} return
-        set sas [calls_sas_from [dict get $call dtls_local_all] [dict get $call dtls_remote_all]]
+        if {[dict get $call sas_committed]} {
+            set sas [calls_sas_committed [list [dict get $call sas_nonce] [dict get $call sas_peer_nonce]] \
+                [dict get $call dtls_local_all] [dict get $call dtls_remote_all]]
+        } else {
+            set sas [calls_sas_from [dict get $call dtls_local_all] [dict get $call dtls_remote_all]]
+        }
         dict set Calls $sid sas $sas
         $self EmitSecurity $sid
     }
@@ -2232,7 +2431,8 @@ tacky::type tacky_calls {
             -fingerprint [dict get $call omemo_fingerprint] \
             -trust [dict get $call omemo_trust] \
             {*}$fields -gateway [dict getdef $call gateway ""] \
-            -dtls_local [dict get $call dtls_local] -dtls_remote [dict get $call dtls_remote]
+            -dtls_local [dict get $call dtls_local] -dtls_remote [dict get $call dtls_remote] \
+            -sas_committed [dict get $call sas_committed]
     }
 
     # The call's SAS as <Security> and `list` carry it: sas, sas_emoji,
@@ -3115,6 +3315,7 @@ tacky::type tacky_calls {
         dict set Calls $sid video_remote $hasVideo
         $self LearnGateway $sid
         $self NoteAnnouncedDevice $sid $child
+        $self NoteSasCommit $sid $child
         # We answer video symmetrically: if they offered it, we intend to
         # send it too (the GUI can still mute the camera).
         dict set Calls $sid video_local $hasVideo
@@ -3196,6 +3397,8 @@ tacky::type tacky_calls {
             dict set Calls $sid state proceeded
             $self ArmSetupTimer $sid
             $self NoteAnnouncedDevice $sid \
+                [xsearch $stanza proceed -ns urn:xmpp:jingle-message:0 -get node]
+            $self NoteSasNonce $sid \
                 [xsearch $stanza proceed -ns urn:xmpp:jingle-message:0 -get node]
             $client extdisco fetch -command [mymethod StartOutgoingMedia $sid]
         }
@@ -3328,6 +3531,19 @@ tacky::type tacky_calls {
         $self Finish $sid [$self Outcome $sid $ifUnanswered] finished
     }
 
+    # The archive's end of call $sid proposed by $from: the first one
+    # written from our own account (another device's answer) or by the
+    # propose's sender (its retract or finish); "" for none. A retract or
+    # finish from anyone else names a sid only, and ends nothing.
+    method ArchivedEnd {sid from myJid} {
+        if {![dict exists $ArchivedEnds $sid]} { return "" }
+        foreach end [dict get $ArchivedEnds $sid] {
+            set by [dict get $end from]
+            if {[jid matches-bare $by $myJid] || [jid matches-bare $by $from]} { return $end }
+        }
+        return ""
+    }
+
     # The archive's JMI messages (XEP-0353 §5, the <store/> hint every one
     # carries): the account walk's pages (message.tcl OnPeek, OnCatchup) and
     # the call tier's (client.tcl OnCallInboxWalk), their <result/> nodes as
@@ -3370,8 +3586,9 @@ tacky::type tacky_calls {
         set ringMs [$self RingMs]
         set horizon [expr {$ringMs * 1000}]
         set reach [$self StaleLimitUs]
-        dict for {s end} $ArchivedEnds {
-            if {$now - [dict get $end at] > $horizon} { dict unset ArchivedEnds $s }
+        dict for {s ends} $ArchivedEnds {
+            set ends [lmap end $ends { if {$now - [dict get $end at] > $horizon} continue; set end }]
+            if {[llength $ends]} { dict set ArchivedEnds $s $ends } else { dict unset ArchivedEnds $s }
         }
         set ns urn:xmpp:jingle-message:0
         set proposes {}
@@ -3449,9 +3666,9 @@ tacky::type tacky_calls {
                     # to a sibling's full JID is that device's (OnMessage).
                     set end [list missed retracted]
                 }
-                if {$end ne "" && ![dict exists $ArchivedEnds $sid]} {
+                if {$end ne ""} {
                     lassign $end outcome reason
-                    dict set ArchivedEnds $sid [dict create outcome $outcome \
+                    dict lappend ArchivedEnds $sid [dict create outcome $outcome \
                         reason $reason at $now from $from]
                 }
                 break
@@ -3482,19 +3699,18 @@ tacky::type tacky_calls {
                 $self NoteSettled $sid
                 continue
             }
-            if {[dict exists $ArchivedEnds $sid]
-                    && [dict get $ArchivedEnds $sid outcome] eq "self"} {
+            set end [$self ArchivedEnd $sid $from $myJid]
+            if {$end ne "" && [dict get $end outcome] eq "self"} {
                 jlog inform "call $sid from [jid bare $from]: answered here before, not ringing"
                 dict unset ArchivedEnds $sid
                 $self NoteSettled $sid
                 continue
             }
-            if {[dict exists $ArchivedEnds $sid]} {
+            if {$end ne ""} {
                 if {[jid resource $from] ne "" && [$self FromRoomOccupant $from $msg]} continue
                 set bare [jid bare $from]
                 if {[$client has message]
                         && ![catch {$client message CallStrangerBlocked $bare $msg} blocked] && $blocked} continue
-                set end [dict get $ArchivedEnds $sid]
                 dict unset ArchivedEnds $sid
                 set video [$self ProposeHasVideo $child]
                 dict set Calls $sid [$self NewCallDict $from 0 ringing 0]
@@ -4122,6 +4338,7 @@ tacky::type tacky_calls {
         # the other side knows whom to seal its fingerprint for.
         set device ""
         if {$action in {propose proceed}} { set device [$self OwnOmemoDevice $to] }
+        set sasEls [$self SasJmiElements $action $sid]
         if {$reason eq "" && $action eq "retract"} { set reason cancel }
         return [j message -to $to -type chat {
             j $action -ns $ns -id $sid {
@@ -4138,6 +4355,7 @@ tacky::type tacky_calls {
                 if {$device ne ""} {
                     j device -ns $NS_OMEMO_DTLS -id $device
                 }
+                foreach el $sasEls { j #as-is $el }
                 if {$reason ne ""} {
                     j reason -ns urn:xmpp:jingle:1 { j $reason }
                 }
@@ -4625,8 +4843,9 @@ tacky::type tacky_calls {
             $self Finish $sid failed "session-initiate names another initiator" Failed
             return
         }
-        # A sealed fingerprint is opened first; one that will not open ends
-        # the call here, with the peer told why, before any media exists.
+        # A sealed fingerprint is opened first, then held against what the
+        # caller committed to (CheckSasBinding); either failing ends the
+        # call here, with the peer told why, before any media exists.
         set opened [$self OpenFingerprints $sid $jingle $from]
         if {[lindex $opened 0] eq "failed"} {
             dict set Calls $sid peer $from
@@ -5179,6 +5398,9 @@ tacky::type tacky_calls {
         if {![catch {$client groupcall PeerDevice -room $room -peer $from} dev]} {
             $self NoteLegDevice $sid $dev
         }
+        # The call's mute and camera, as on a leg we dial.
+        catch {$client groupcall LegOpened -room $room -sid $sid}
+        if {![dict exists $Calls $sid]} { return "" }
         $self ArmSetupTimer $sid
         return opened
     }
@@ -5789,6 +6011,11 @@ tacky::type tacky_calls {
     method PeerRenegotiationAnswer {sid sdp} {
         set reneg [dict get $Calls $sid reneg]
         dict set Calls $sid reneg ""
+        # The peer's offer may have given the pc a track of ours or its own
+        # (a content-add's new audio line starts with the microphone live
+        # and the speaker at full volume): hold and mute apply to it as to
+        # the others.
+        $self ApplyLocalMedia $sid
         if {[dict get $reneg kind] ne "add"} {
             $self Renegotiated $sid
             return

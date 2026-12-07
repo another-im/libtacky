@@ -677,13 +677,13 @@ test calls-list-outgoing {a call we placed reports outgoing, proposed and a bare
         set sid [c.calls start -to peer@example.com/phone]
         set rows [c.calls list]
         string map [list $sid SID] [list [llength $rows] [lindex $rows 0]]
-    } -result {1 {sid SID peer peer@example.com direction outgoing state proposed peer_ringing 0 group {} video_local 0 video_remote 0 held 0 audio_muted 0 video_muted 0 peer_held 0 peer_audio_muted 0 peer_video_muted 0 encryption none omemo_trust {} gateway {} sas {} sas_emoji {} sas_names {}}}
+    } -result {1 {sid SID peer peer@example.com direction outgoing state proposed peer_ringing 0 group {} video_local 0 video_remote 0 held 0 audio_muted 0 video_muted 0 peer_held 0 peer_audio_muted 0 peer_video_muted 0 encryption none omemo_trust {} gateway {} sas_committed 0 sas {} sas_emoji {} sas_names {}}}
 
 test calls-list-incoming {a call rung at us reports incoming, in tacky's own word for it} \
     {*}$calls_env -body {
         c.conn feed [calls_jmi_in propose tk-in20 $::PEER]
         lindex [c.calls list] 0
-    } -result {sid tk-in20 peer peer@example.com direction incoming state ringing peer_ringing 0 group {} video_local 0 video_remote 0 held 0 audio_muted 0 video_muted 0 peer_held 0 peer_audio_muted 0 peer_video_muted 0 encryption none omemo_trust {} gateway {} sas {} sas_emoji {} sas_names {}}
+    } -result {sid tk-in20 peer peer@example.com direction incoming state ringing peer_ringing 0 group {} video_local 0 video_remote 0 held 0 audio_muted 0 video_muted 0 peer_held 0 peer_audio_muted 0 peer_video_muted 0 encryption none omemo_trust {} gateway {} sas_committed 0 sas {} sas_emoji {} sas_names {}}
 
 test calls-list-peer-ringing {a peer device alerting is recorded, and moves no state} \
     {*}$calls_env -body {
@@ -1226,6 +1226,25 @@ test calls-archive-a-retract-to-another-device-is-not-ours {the caller's retract
             [calls_archived [calls_jmi_out retract tk-ar4 $::PEER user@test.example.com/desktop] 2]]
         list [lindex [calls_events] end 0] [dict get [calls_state] tk-ar4 state]
     } -result {<Incoming> ringing}
+
+test calls-archive-a-stranger-s-retract-or-finish-ends-nothing {a retract or finish in the archive from someone other than the caller says nothing of the call: it rings, and the caller's own retract after it still ends it (the audit of 2026-12-07, F2)} \
+    {*}$calls_env -body {
+        set other mallory@example.net/x
+        c.calls ObserveArchive [list \
+            [calls_archived [dict replace [calls_jmi_in retract tk-ar9 $other] attrs \
+                [dict create from $other to user@test.example.com type chat]] 3] \
+            [calls_archived [dict replace [calls_jmi_in finish tk-ar9 $other] attrs \
+                [dict create from $other to user@test.example.com type chat]] 3]]
+        c.calls ObserveArchive [list [calls_archived [calls_propose_to_bare tk-ar9 $::PEER] 4]]
+        set rang [list [lindex [calls_events] end 0] [dict get [calls_state] tk-ar9 state]]
+        c.calls ObserveArchive [list \
+            [calls_archived [calls_propose_to_bare tk-ar10 $::PEER] 6] \
+            [calls_archived [dict replace [calls_jmi_in retract tk-ar10 $other] attrs \
+                [dict create from $other to user@test.example.com type chat]] 3] \
+            [calls_archived [dict replace [calls_jmi_in retract tk-ar10 $::PEER] attrs \
+                [dict create from $::PEER to user@test.example.com type chat]] 2]]
+        list $rang [lindex [calls_events] end]
+    } -result {{<Incoming> ringing} {<Ended> -sid tk-ar10 -outcome missed -direction in -duration_ms 0 -video 0}}
 
 test calls-archive-a-call-still-ringing-rings-for-what-is-left {a propose the archive shows nothing ended rings as a live one (<ringing/>, <Incoming>), only for what is left of the caller's ring, and our other device's proceed then stops it} \
     {*}$calls_env -body {

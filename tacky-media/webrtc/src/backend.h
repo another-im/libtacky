@@ -119,6 +119,11 @@ class Peer : public webrtc::PeerConnectionObserver {
     // Tracks the caller added, under the handle it chose. Under g_ops.
     std::map<std::string, webrtc::scoped_refptr<webrtc::MediaStreamTrackInterface>> local_tracks;
 
+    // The microphone muted (capture volume 0: mute or hold): every audio
+    // track of ours is disabled, the ones a renegotiation adds later too
+    // (AudioAddTrack). Under g_ops.
+    bool capture_muted = false;
+
     // Tracks the peer added, under libwebrtc's own track id. OnTrack adds them
     // on the signaling thread while the ops look them up, so they are
     // reached through these.
@@ -126,6 +131,11 @@ class Peer : public webrtc::PeerConnectionObserver {
     webrtc::scoped_refptr<webrtc::MediaStreamTrackInterface> FindRemoteTrack(
         const std::string& id) const;
     std::vector<webrtc::scoped_refptr<webrtc::MediaStreamTrackInterface>> RemoteTracks() const;
+    // The playback gain (the peer's audio tracks' source volume): set on
+    // every audio track the peer has and kept for those it adds later
+    // (AddRemoteTrack), so a renegotiation's new line is not heard at full
+    // volume on hold.
+    void SetRemoteAudioGain(double gain);
 
     PeerVideo* video = nullptr;  // owned by video.cc
 
@@ -174,6 +184,7 @@ class Peer : public webrtc::PeerConnectionObserver {
     webrtc::scoped_refptr<webrtc::PeerConnectionInterface> pc_;
     mutable std::mutex remote_mu_;
     std::map<std::string, webrtc::scoped_refptr<webrtc::MediaStreamTrackInterface>> remote_tracks_;
+    double remote_gain_ = -1.0;  // under remote_mu_; < 0: never set, libwebrtc's own
     mutable std::mutex channel_mu_;
     webrtc::scoped_refptr<webrtc::DataChannelInterface> channel_;
     std::shared_ptr<ChannelObs> channel_obs_;

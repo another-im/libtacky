@@ -145,6 +145,20 @@ check "no compression is offered" {![string match "*sec-websocket-extensions*" $
 $h send -text "close 4001 bye"
 check "the server's close code and reason" {[nth $h 2] eq {type close code 4001 reason bye clean 1 tag E}}
 
+# More strings than connect's first block of 16 (the URL, 24 header
+# names and values, 8 overrides' hosts and fingerprints): the strings
+# already handed out must stay where they are when the block grows.
+set many {}
+for {set i 0} {$i < 12} {incr i} { lappend many X-Many-$i v$i }
+set ovs {}
+for {set i 0} {$i < 8} {incr i} { lappend ovs [list host h$i.example sha256 [string repeat ab 32]] }
+set h [tacky::core::net::ws::connect $url -headers $many -overrides $ovs -command cb]
+check "more than 16 strings: the connection opens" {[dict get [nth $h 0] ok] == 1}
+$h send -text headers
+set hd [dict get [nth $h 1] data]
+check "more than 16 strings: every header reaches the server" {[string match "*x-many-0: v0\n*" $hd] && [string match "*x-many-11: v11\n*" $hd] && [string match "*host: 127.0.0.1:$port\n*" $hd]}
+$h close
+
 set h [tacky::core::net::ws::connect $url -command cb]
 nth $h 0
 $h send -text close

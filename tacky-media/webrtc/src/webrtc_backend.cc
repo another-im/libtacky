@@ -27,6 +27,11 @@
 #include "api/stats/rtcstats_objects.h"
 #include "pc/session_description.h"
 #include "rtc_base/event.h"
+#include "rtc_base/message_digest.h"
+#include "rtc_base/rtc_certificate.h"
+#include "rtc_base/rtc_certificate_generator.h"
+#include "rtc_base/ssl_fingerprint.h"
+#include "rtc_base/ssl_identity.h"
 #include "rtc_base/logging.h"
 
 extern "C" {
@@ -425,9 +430,28 @@ void Peer::OnDataChannel(scoped_refptr<DataChannelInterface> channel) {
     SetChannel(std::move(channel));
 }
 
+namespace {
+
+// Under remote_mu_: the source volume is set under the same lock the gain is
+// kept by, so a track arriving while the gain changes gets the newer one.
+void ApplyRemoteGain(MediaStreamTrackInterface* track, double gain) {
+    if (gain < 0.0 || track->kind() != MediaStreamTrackInterface::kAudioKind) return;
+    auto* audio = static_cast<AudioTrackInterface*>(track);
+    if (audio->GetSource() != nullptr) audio->GetSource()->SetVolume(gain);
+}
+
+}  // namespace
+
 void Peer::AddRemoteTrack(scoped_refptr<MediaStreamTrackInterface> track) {
     std::lock_guard<std::mutex> guard(remote_mu_);
+    ApplyRemoteGain(track.get(), remote_gain_);
     remote_tracks_[track->id()] = std::move(track);
+}
+
+void Peer::SetRemoteAudioGain(double gain) {
+    std::lock_guard<std::mutex> guard(remote_mu_);
+    remote_gain_ = gain;
+    for (const auto& [id, track] : remote_tracks_) ApplyRemoteGain(track.get(), gain);
 }
 
 scoped_refptr<MediaStreamTrackInterface> Peer::FindRemoteTrack(const std::string& id) const {
@@ -669,6 +693,8 @@ bool AudioAddTrack(Peer* peer, const std::string& track,
     // The peer's track already has that id.
     auto audio = e->factory->CreateAudioTrack(
         transceiver != nullptr ? "tacky-audio" : track, source.get());
+    // Muted or on hold, a new line's microphone is too.
+    audio->set_enabled(!peer->capture_muted);
     if (transceiver != nullptr) {
         if (!transceiver->sender()->SetTrack(audio.get())) {
             *err = "audio track could not be set";
@@ -999,6 +1025,7 @@ uint32_t Capabilities() {
            TACKY_MEDIA_CAP_AUDIO_CALLS | TACKY_MEDIA_CAP_VIDEO_CALLS | TACKY_MEDIA_CAP_RENEGOTIATE |
            TACKY_MEDIA_CAP_FRAME_TRANSFORM | TACKY_MEDIA_CAP_MULTI_RECEIVE |
            TACKY_MEDIA_CAP_RECVONLY_OFFER | TACKY_MEDIA_CAP_SENDONLY | TACKY_MEDIA_CAP_SIMULCAST |
+           TACKY_MEDIA_CAP_CERTIFICATE |
            (ScreenCompiled() || getenv("TACKY_MEDIA_WEBRTC_FAKE_SCREEN") != nullptr
                 ? TACKY_MEDIA_CAP_SCREEN_CAPTURE : 0u);
 }
@@ -1225,6 +1252,23 @@ int tacky_media_create_peer(tacky_media_backend* b, const char* id,
     if ((b->cfg.abi & 0xffffu) >= 5 && c->relay_only != 0) {
         cfg.type = PeerConnectionInterface::kRelay;
     }
+    // certificate is 1.9's: tacky_media_generate_certificate's PEM, the
+    // certificate's block first and the key's after it.
+    if ((b->cfg.abi & 0xffffu) >= 9 && !Empty(c->certificate)) {
+        std::string all(c->certificate);
+        static const std::string kEnd = "-----END CERTIFICATE-----";
+        size_t end = all.find(kEnd);
+        size_t key = end == std::string::npos ? end : all.find("-----BEGIN", end);
+        scoped_refptr<RTCCertificate> cert;
+        if (key != std::string::npos) {
+            cert = RTCCertificate::FromPEM(RTCCertificatePEM(all.substr(key), all.substr(0, end + kEnd.size())));
+        }
+        if (cert == nullptr) {
+            RTC_LOG(LS_ERROR) << "pc " << id << ": the certificate does not parse";
+            return TACKY_MEDIA_E_INVALID;
+        }
+        cfg.certificates.push_back(cert);
+    }
     // Registered before the pc exists, so nothing it says is lost.
     RegAdd(pc.get());
     pc->peer = std::make_unique<Peer>(pc->tag, pc->id, pc->data);
@@ -1238,6 +1282,33 @@ int tacky_media_create_peer(tacky_media_backend* b, const char* id,
     e->live++;
     if (out != nullptr) *out = pc.get();
     b->pcs.push_back(std::move(pc));
+    return TACKY_MEDIA_OK;
+}
+
+int tacky_media_generate_certificate(tacky_media_backend* b, char** pem, char** fingerprint) {
+    if (b == nullptr || pem == nullptr || fingerprint == nullptr) return TACKY_MEDIA_E_INVALID;
+    *pem = *fingerprint = nullptr;
+    // ECDSA P-256, as a pc of libwebrtc's makes its own.
+    scoped_refptr<RTCCertificate> cert =
+        RTCCertificateGenerator::GenerateCertificate(KeyParams::ECDSA(), std::nullopt);
+    if (cert == nullptr) return TACKY_MEDIA_E_FAILURE;
+    std::unique_ptr<SSLFingerprint> fp = SSLFingerprint::Create(DIGEST_SHA_256, *cert->identity());
+    if (fp == nullptr) return TACKY_MEDIA_E_FAILURE;
+    RTCCertificatePEM out = cert->ToPEM();
+    std::string all = out.certificate() + out.private_key();
+    std::string f = fp->GetRfc4572Fingerprint();
+    for (char& ch : f) ch = static_cast<char>(toupper(static_cast<unsigned char>(ch)));
+    *pem = static_cast<char*>(malloc(all.size() + 1));
+    *fingerprint = static_cast<char*>(malloc(f.size() + 1));
+    if (*pem == nullptr || *fingerprint == nullptr) {
+        free(*pem);
+        free(*fingerprint);
+        *pem = *fingerprint = nullptr;
+        return TACKY_MEDIA_E_NOMEM;
+    }
+    memcpy(*pem, all.c_str(), all.size() + 1);
+    memcpy(*fingerprint, f.c_str(), f.size() + 1);
+    std::fill(all.begin(), all.end(), '\0');
     return TACKY_MEDIA_OK;
 }
 
@@ -1780,6 +1851,21 @@ int tacky_media_test_add_video(tacky_media_pc* pc, const char* track, tacky_medi
         }
         ApplyCodecPrefs(peer);
         TransformInstall(peer);
+        return TACKY_MEDIA_OK;
+    });
+}
+
+int tacky_media_test_tracks(tacky_media_pc* pc, int* audio_on, int* audio, int* video_on, int* video) {
+    if (audio_on == nullptr || audio == nullptr || video_on == nullptr || video == nullptr) {
+        return TACKY_MEDIA_E_INVALID;
+    }
+    return OnPc(pc, [&](Peer* peer) {
+        *audio_on = *audio = *video_on = *video = 0;
+        for (const auto& [handle, track] : peer->local_tracks) {
+            bool is_audio = track->kind() == MediaStreamTrackInterface::kAudioKind;
+            ++*(is_audio ? audio : video);
+            if (track->enabled()) ++*(is_audio ? audio_on : video_on);
+        }
         return TACKY_MEDIA_OK;
     });
 }

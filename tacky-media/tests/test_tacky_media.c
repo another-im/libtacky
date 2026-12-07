@@ -508,12 +508,12 @@ static void t_names(void)
         "videoDevice", "videoChannel", "autoAnswer", "sdpSanitize", "trickleIce",
         "sharedCapture", "dataChannel", "audioCalls", "videoCalls", "iceRestart", "preview",
         "dataBackpressure", "renegotiate", "screenCapture", "multiReceive", "recvonlyOffer",
-        "sendonly", "frameTransform", "simulcast" };
+        "sendonly", "frameTransform", "simulcast", "certificate" };
     for (int i = 0; i < TACKY_MEDIA_CAP_COUNT; i++)
         CHECK(strcmp(tacky_media_capability_name((tacky_media_cap)(1u << i)), caps[i]) == 0);
     CHECK(tacky_media_capability_name(0) == NULL);
     CHECK(tacky_media_capability_name((tacky_media_cap)3) == NULL);
-    CHECK(tacky_media_capability_name((tacky_media_cap)(1u << 22)) == NULL);
+    CHECK(tacky_media_capability_name((tacky_media_cap)(1u << 23)) == NULL);
 }
 
 /* ------------------------------------------------------------------ */
@@ -650,7 +650,7 @@ static void t_open(void)
               TACKY_MEDIA_CAP_VIDEO_DEVICE | TACKY_MEDIA_CAP_VIDEO_CHANNEL | TACKY_MEDIA_CAP_AUTO_ANSWER |
               TACKY_MEDIA_CAP_SDP_SANITIZE | TACKY_MEDIA_CAP_TRICKLE_ICE | TACKY_MEDIA_CAP_DATA_CHANNEL |
               TACKY_MEDIA_CAP_AUDIO_CALLS | TACKY_MEDIA_CAP_VIDEO_CALLS | TACKY_MEDIA_CAP_DATA_BACKPRESSURE |
-              TACKY_MEDIA_CAP_SHARED_CAPTURE);
+              TACKY_MEDIA_CAP_SHARED_CAPTURE | TACKY_MEDIA_CAP_CERTIFICATE);
     EQ(tacky_media_capability(b, TACKY_MEDIA_CAP_TRICKLE_ICE), 1);
     EQ(tacky_media_capability(b, TACKY_MEDIA_CAP_SHARED_CAPTURE), 1);
     EQ(tacky_media_capability(b, TACKY_MEDIA_CAP_ICE_RESTART), 0);

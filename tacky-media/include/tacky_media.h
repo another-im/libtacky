@@ -155,6 +155,10 @@
  *        audio_level_received at its end
  *   1.7  tacky_media_stats' loss, jitter, round trip and video frame
  *        fields at its end
+ *   1.8  TACKY_MEDIA_CAP_SIMULCAST and tacky_media_set_video_layers
+ *   1.9  TACKY_MEDIA_CAP_CERTIFICATE, tacky_media_generate_certificate and
+ *        tacky_media_peer_config.certificate (a DTLS certificate made
+ *        before the pc, for a fingerprint bound in the signalling first)
  */
 
 #ifndef TACKY_MEDIA_H
@@ -180,7 +184,7 @@ extern "C" {
 /* ------------------------------------------------------------------ */
 
 #define TACKY_MEDIA_ABI_MAJOR 1
-#define TACKY_MEDIA_ABI_MINOR 8
+#define TACKY_MEDIA_ABI_MINOR 9
 #define TACKY_MEDIA_ABI_VERSION ((uint32_t)((TACKY_MEDIA_ABI_MAJOR << 16) | TACKY_MEDIA_ABI_MINOR))
 
 /* The ABI the library implements: (major << 16) | minor. */
@@ -322,12 +326,16 @@ typedef enum {
                                             nothing */
     TACKY_MEDIA_CAP_FRAME_TRANSFORM = 1u << 20, /* ABI 1.6: tacky_media_set_frame_transform
                                             works */
-    TACKY_MEDIA_CAP_SIMULCAST      = 1u << 21  /* ABI 1.8: tacky_media_set_video_layers
+    TACKY_MEDIA_CAP_SIMULCAST      = 1u << 21, /* ABI 1.8: tacky_media_set_video_layers
                                             works: a video track of ours is sent
                                             as 2 or 3 simulcast layers (an SFU's
                                             publisher) */
+    TACKY_MEDIA_CAP_CERTIFICATE    = 1u << 22  /* ABI 1.9: tacky_media_generate_certificate
+                                            works and a pc made with
+                                            tacky_media_peer_config.certificate
+                                            uses that certificate for DTLS */
 } tacky_media_cap;
-#define TACKY_MEDIA_CAP_COUNT 22
+#define TACKY_MEDIA_CAP_COUNT 23
 
 /* The name of one flag ("audioDevices", ...), NULL if it is not one. */
 TACKY_MEDIA_API const char *tacky_media_capability_name(tacky_media_cap flag);
@@ -542,7 +550,28 @@ typedef struct tacky_media_peer_config {
                                   gathers nothing and never connects. Read only
                                   from a backend whose config.abi names 1.5 or
                                   later (an older caller's struct ends before it) */
+    const char *certificate;   /* ABI 1.9, TACKY_MEDIA_CAP_CERTIFICATE: the DTLS
+                                  certificate and key as
+                                  tacky_media_generate_certificate wrote them
+                                  (PEM); the pc uses exactly it, so its
+                                  descriptions carry the fingerprint generate
+                                  gave. NULL: one of the pc's own. One that
+                                  will not parse fails create_peer. Read
+                                  only from a backend whose config.abi names
+                                  1.9 or later */
 } tacky_media_peer_config;
+
+/* A DTLS certificate made now, before any pc (ABI 1.9,
+ * TACKY_MEDIA_CAP_CERTIFICATE): *pem the certificate and its private key as
+ * PEM, for tacky_media_peer_config.certificate; *fingerprint its SHA-256
+ * fingerprint as a description's a=fingerprint carries it ("AB:CD:...", upper
+ * case). A call binds that fingerprint in its signalling before the pc
+ * exists. Two allocations: tacky_media_free each (the PEM holds a private
+ * key: the caller clears it first). TACKY_MEDIA_E_UNSUPPORTED without the
+ * capability. An optional symbol outside the ABI's table, as
+ * tacky_media_restart_ice: a caller resolves it by name. */
+TACKY_MEDIA_API int tacky_media_generate_certificate(tacky_media_backend *b, char **pem,
+                                                     char **fingerprint);
 
 /* Create pc `id`; NULL config: the defaults. The
  * strings are copied. TACKY_MEDIA_E_EXISTS while a live pc has the id,

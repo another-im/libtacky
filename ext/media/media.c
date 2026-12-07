@@ -67,6 +67,12 @@
  *                                   over (`wayland:<handle>`, `x11:<XID>`,
  *                                   "" for none); nothing where the library
  *                                   has no tacky_media_set_screen_parent
+ *   tacky::media::rtc::generate-certificate H  (ABI 1.9) -> dict pem
+ *                                   fingerprint: a DTLS certificate made
+ *                                   before its pc (create-peer
+ *                                   -certificate); UNSUPPORTED where the
+ *                                   library has no
+ *                                   tacky_media_generate_certificate
  *   tacky::media::rtc::restart-ice H PC  the next offer under new ICE
  *                                   credentials; UNSUPPORTED where the
  *                                   library has no tacky_media_restart_ice
@@ -315,6 +321,7 @@ typedef int (*SetVideoLayersFn)(tacky_media_pc *, int);
 /* An ICE restart's next offer (libtacky 1.3.0): likewise optional, NULL
  * where the library has none (capabilities then say restartIce 0). */
 typedef int (*RestartIceFn)(tacky_media_pc *);
+typedef int (*GenerateCertificateFn)(tacky_media_backend *, char **, char **);
 
 /* One open backend. */
 typedef struct Backend {
@@ -331,6 +338,7 @@ typedef struct Backend {
     SetScreenParentFn set_screen_parent;        /* or NULL */
     RestartIceFn restart_ice;                   /* or NULL */
     SetVideoLayersFn set_video_layers;          /* ABI 1.8, or NULL */
+    GenerateCertificateFn generate_certificate; /* ABI 1.9, or NULL */
     tacky_media_backend *b;
     Tcl_Obj *command;         /* the event callback prefix */
     int fd;                   /* tacky_media_poll_fd, -1: polled from `timer` */
@@ -886,6 +894,8 @@ LoadApi(Tcl_Interp *interp, const char *path, Backend *be)
     memcpy(&be->restart_ice, &sym, sizeof sym);
     sym = dlsym(be->dl, "tacky_media_set_video_layers");
     memcpy(&be->set_video_layers, &sym, sizeof sym);
+    sym = dlsym(be->dl, "tacky_media_generate_certificate");
+    memcpy(&be->generate_certificate, &sym, sizeof sym);
     be->api = &be->loaded;
     return TCL_OK;
 }
@@ -920,6 +930,7 @@ OpenCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[])
     be->api = &linkedApi;
     be->set_frame_transform = tacky_media_set_frame_transform;
     be->set_codec_preference = tacky_media_set_codec_preference;
+    be->generate_certificate = tacky_media_generate_certificate;
 #endif
     if (v[1] != NULL && LoadApi(interp, Tcl_GetString(v[1]), be) != TCL_OK) {
         Tcl_Free((char *) be);
@@ -941,6 +952,7 @@ OpenCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[])
     /* An older minor's library may have a function of that name; the
      * ABI spoken says whether it is the header's. */
     if ((be->abi & 0xffffu) < 6) be->set_frame_transform = NULL, be->set_codec_preference = NULL;
+    if ((be->abi & 0xffffu) < 9) be->generate_certificate = NULL;
     cfg.frame_dir = Str(v[2]);
     cfg.on_event = OnEvent;
     cfg.user = be;
@@ -1020,6 +1032,7 @@ CapCount(uint32_t abi)
     if ((abi & 0xffffu) < 4) return 15;     /* RENEGOTIATE, SCREEN_CAPTURE are 1.4's */
     if ((abi & 0xffffu) < 6) return 17;     /* MULTI_RECEIVE .. FRAME_TRANSFORM are 1.6's */
     if ((abi & 0xffffu) < 8) return 21;     /* SIMULCAST is 1.8's */
+    if ((abi & 0xffffu) < 9) return 22;     /* CERTIFICATE is 1.9's */
     return TACKY_MEDIA_CAP_COUNT;
 }
 
@@ -1222,9 +1235,10 @@ static int
 CreatePeerCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[])
 {
     static const char *const opts[] = {
-        "-ice-servers", "-data", "-role", "-disable-video", "-bind-address", "-relay-only", NULL
+        "-ice-servers", "-data", "-role", "-disable-video", "-bind-address", "-relay-only",
+        "-certificate", NULL
     };
-    Tcl_Obj *v[6], **servers = NULL;
+    Tcl_Obj *v[7], **servers = NULL;
     const char *urls[64];
     tacky_media_peer_config pcfg;
     tacky_media_pc *pc;
@@ -1256,6 +1270,11 @@ CreatePeerCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[]
      * gather every address: refused rather than leak them. */
     if (pcfg.relay_only && (be->abi & 0xffffu) < 5)
         return Refused(interp, be, TACKY_MEDIA_E_INVALID, "create-peer: -relay-only needs ABI 1.5");
+    /* A certificate a call bound in its signalling: a library that would
+     * ignore it (before 1.9) is refused rather than offer another. */
+    pcfg.certificate = Str(v[6]);
+    if (pcfg.certificate && (be->abi & 0xffffu) < 9)
+        return Refused(interp, be, TACKY_MEDIA_E_INVALID, "create-peer: -certificate needs ABI 1.9");
     rc = be->api->tacky_media_create_peer(be->b, Tcl_GetString(objv[2]), &pcfg, &pc);
     return rc == TACKY_MEDIA_OK ? TCL_OK : Refused(interp, be, rc, "create-peer");
 }
@@ -1705,6 +1724,32 @@ SetScreenParentCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const o
     return rc == TACKY_MEDIA_OK ? TCL_OK : Refused(interp, be, rc, "set-screen-parent");
 }
 
+/* tacky::media::rtc::generate-certificate H -> {pem P fingerprint F} */
+static int
+GenerateCertificateCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[])
+{
+    Backend *be;
+    char *pem = NULL, *fp = NULL;
+    Tcl_Obj *d;
+    int rc;
+    (void) cd;
+    if (objc != 2) return atcl_wrong_args(interp, 1, objv, "handle");
+    if ((be = GetBackend(interp, objv[1])) == NULL) return TCL_ERROR;
+    if (be->generate_certificate == NULL)
+        return atcl_error(interp, PKG, TACKY_MEDIA_E_UNSUPPORTED, "UNSUPPORTED",
+                          "generate-certificate: the implementation makes no certificate ahead");
+    rc = be->generate_certificate(be->b, &pem, &fp);
+    if (rc != TACKY_MEDIA_OK) return Refused(interp, be, rc, "generate-certificate");
+    d = Tcl_NewListObj(0, NULL);
+    Put(d, "pem", Text(pem));
+    Put(d, "fingerprint", Text(fp));
+    memset(pem, 0, strlen(pem));
+    be->api->tacky_media_free(pem);
+    be->api->tacky_media_free(fp);
+    Tcl_SetObjResult(interp, d);
+    return TCL_OK;
+}
+
 /* tacky::media::rtc::restart-ice H PC: the pc's next offer is under new ICE
  * credentials. UNSUPPORTED where the library has no tacky_media_restart_ice. */
 static int
@@ -1905,6 +1950,7 @@ Tackymedia_Init(Tcl_Interp *interp)
         { "set-codec-preference", SetCodecPreferenceCmd },
         { "set-screen-parent", SetScreenParentCmd },
         { "restart-ice", RestartIceCmd },
+        { "generate-certificate", GenerateCertificateCmd },
         { "stats", StatsCmd },
         { "test-camera", TestCameraCmd },
         { "test-screen", TestScreenCmd },

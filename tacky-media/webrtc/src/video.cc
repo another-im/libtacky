@@ -542,6 +542,12 @@ struct PeerVideo {
     scoped_refptr<RtpSenderInterface> sender;
     std::string local_handle;
     bool holds_camera = false;
+    // setVideoEnabled's last word (on until told otherwise). The track is
+    // made disabled and follows this only once attachVideoSender holds its
+    // camera or screen: the camera is the process's, so one open for
+    // another pc or a preview would otherwise go out on a line the peer
+    // offered before the caller asked for any video here.
+    bool want_on = true;
     // The peer's video, one stream per track attached (ABI 1.6,
     // TACKY_MEDIA_CAP_MULTI_RECEIVE), keyed by the name it was attached
     // with. The sink is declared after the stream it publishes into, so it
@@ -576,6 +582,7 @@ bool VideoAddTrack(Peer* peer, const std::string& track,
     auto video_track = b->factory->CreateVideoTrack(
         v->camera, transceiver != nullptr ? "tacky-video" : track);
     if (video_track == nullptr) return false;
+    video_track->set_enabled(v->holds_camera && v->want_on);
     if (transceiver != nullptr) {
         if (!transceiver->sender()->SetTrack(video_track.get())) return false;
         transceiver->sender()->SetStreams({"tacky"});
@@ -710,6 +717,7 @@ void VideoAttachSender(Peer* peer, const std::string& track, const std::string& 
     if (v->holds_camera || v->holds_screen) return;
     if (device == TACKY_MEDIA_SCREEN_DEVICE) {
         UseScreen(peer, dir, "attachVideoSender");
+        if (v->holds_screen && v->local_track != nullptr) v->local_track->set_enabled(v->want_on);
         return;
     }
     std::string why;
@@ -718,6 +726,7 @@ void VideoAttachSender(Peer* peer, const std::string& track, const std::string& 
         return;
     }
     v->holds_camera = true;
+    if (v->local_track != nullptr) v->local_track->set_enabled(v->want_on);
     if (Cam().preview == nullptr) {
         EmitError(peer->tag(), "attachVideoSender", "frame stream could not be created", false);
         return;
@@ -804,8 +813,11 @@ void VideoAttachReceiver(Peer* peer, const std::string& track, const std::string
 }
 
 void VideoSetEnabled(Peer* peer, bool on) {
-    if (peer->video == nullptr) return;
-    if (peer->video->local_track != nullptr) peer->video->local_track->set_enabled(on);
+    PeerVideo* v = VideoOf(peer);
+    v->want_on = on;
+    // Not attached yet: the track stays off until attachVideoSender.
+    if (!v->holds_camera && !v->holds_screen) return;
+    if (v->local_track != nullptr) v->local_track->set_enabled(on);
 }
 
 void VideoSetDevice(Peer* peer, const std::string& id, const std::string& dir) {

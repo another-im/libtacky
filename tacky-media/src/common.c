@@ -101,7 +101,7 @@ const char *tacky_media_capability_name(tacky_media_cap flag)
         "videoDevice", "videoChannel", "autoAnswer", "sdpSanitize", "trickleIce",
         "sharedCapture", "dataChannel", "audioCalls", "videoCalls", "iceRestart", "preview",
         "dataBackpressure", "renegotiate", "screenCapture", "multiReceive", "recvonlyOffer",
-        "sendonly", "frameTransform", "simulcast" };
+        "sendonly", "frameTransform", "simulcast", "certificate" };
     unsigned f = (unsigned)flag;
     if (f == 0 || (f & (f - 1)) != 0) return NULL;
     for (int i = 0; i < TACKY_MEDIA_CAP_COUNT; i++)

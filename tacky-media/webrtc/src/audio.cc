@@ -140,17 +140,14 @@ void SetMicrophoneGain(double volume) {
     });
 }
 
-// Playback gain is the remote source's volume.
-void SetPlaybackGain(Peer* peer, double gain) {
-    for (const auto& track : peer->RemoteTracks()) {
-        if (track->kind() != MediaStreamTrackInterface::kAudioKind) continue;
-        auto* audio = static_cast<AudioTrackInterface*>(track.get());
-        if (audio->GetSource() != nullptr) audio->GetSource()->SetVolume(gain);
-    }
-}
+// Playback gain is the remote source's volume, kept for the peer's tracks
+// to come.
+void SetPlaybackGain(Peer* peer, double gain) { peer->SetRemoteAudioGain(gain); }
 
-// Volume 0 disables the track, so nothing is sent.
+// Volume 0 disables the track, so nothing is sent; a track added later
+// (AudioAddTrack) starts the same.
 void MuteLocalAudio(Peer* peer, bool muted) {
+    peer->capture_muted = muted;
     for (auto& [handle, track] : peer->local_tracks) {
         if (track->kind() == MediaStreamTrackInterface::kAudioKind) {
             track->set_enabled(!muted);

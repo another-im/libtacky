@@ -1245,7 +1245,7 @@ static uint32_t caps_of(const tacky_media_backend *b)
                  TACKY_MEDIA_CAP_VIDEO_DEVICE | TACKY_MEDIA_CAP_VIDEO_CHANNEL | TACKY_MEDIA_CAP_AUTO_ANSWER |
                  TACKY_MEDIA_CAP_TRICKLE_ICE | TACKY_MEDIA_CAP_DATA_CHANNEL | TACKY_MEDIA_CAP_AUDIO_CALLS |
                  TACKY_MEDIA_CAP_VIDEO_CALLS | TACKY_MEDIA_CAP_DATA_BACKPRESSURE |
-                 TACKY_MEDIA_CAP_SHARED_CAPTURE;
+                 TACKY_MEDIA_CAP_SHARED_CAPTURE | TACKY_MEDIA_CAP_CERTIFICATE;
     if (!(b->cfg.flags & TACKY_MEDIA_FLAG_SANITIZE_SDP)) c |= TACKY_MEDIA_CAP_SDP_SANITIZE;
     return c;
 }
@@ -1368,6 +1368,36 @@ int tacky_media_capabilities(tacky_media_backend *b, uint32_t *flags)
     return TACKY_MEDIA_OK;
 }
 
+int tacky_media_generate_certificate(tacky_media_backend *b, char **pem, char **fingerprint)
+{
+    enum { CRT = 4096, KEY = 4096, FP = 160 };
+    if (!b || !pem || !fingerprint) return TACKY_MEDIA_E_INVALID;
+    *pem = *fingerprint = NULL;
+    char *buf = xcalloc(CRT + KEY), *fp = xcalloc(FP);
+    if (!buf || !fp) {
+        free(buf);
+        free(fp);
+        return TACKY_MEDIA_E_NOMEM;
+    }
+    ldc_clear();
+    int r = rtcGenerateCertificatePem(buf, CRT, buf + CRT, KEY, fp, FP);
+    if (r < 0) {
+        flog(TACKY_MEDIA_LOG_ERROR, "certificate: %s", ldc_reason(r));
+        free(buf);
+        free(fp);
+        return r == RTC_ERR_NOT_AVAIL ? TACKY_MEDIA_E_UNSUPPORTED : TACKY_MEDIA_E_FAILURE;
+    }
+    /* One PEM: the certificate's block, then the key's. */
+    size_t cl = strlen(buf), kl = strlen(buf + CRT);
+    memmove(buf + cl, buf + CRT, kl + 1);
+    memset(buf + cl + kl + 1, 0, CRT + KEY - (cl + kl + 1));
+    for (char *p = fp; *p; p++)
+        if (*p >= 'a' && *p <= 'f') *p = (char)(*p - 'a' + 'A');
+    *pem = buf;
+    *fingerprint = fp;
+    return TACKY_MEDIA_OK;
+}
+
 int tacky_media_capability(tacky_media_backend *b, tacky_media_cap flag)
 {
     if (!b || !tacky_media_capability_name(flag)) return TACKY_MEDIA_E_INVALID;
@@ -1472,8 +1502,28 @@ int tacky_media_create_peer(tacky_media_backend *b, const char *id, const tacky_
     /* relay_only is 1.5's: an older caller's config ends before it. */
     if ((b->cfg.abi & 0xffffu) >= 5 && c->relay_only)
         cfg.iceTransportPolicy = RTC_TRANSPORT_POLICY_RELAY;
+    /* certificate is 1.9's: tacky_media_generate_certificate's PEM, the
+     * certificate's block first and the key's after it, handed to
+     * libdatachannel apart (patches/libdatachannel-capi-certificate.patch). */
+    char *crt_pem = NULL;
+    if ((b->cfg.abi & 0xffffu) >= 9 && !empty(c->certificate)) {
+        const char *k = strstr(c->certificate, "-----END CERTIFICATE-----");
+        if (k) k = strstr(k, "-----BEGIN");
+        if (!k || !(crt_pem = xstrdup(c->certificate))) {
+            reg_del(pc->tag);
+            free(pc->id);
+            free(pc);
+            pc = NULL;
+            rc = k ? TACKY_MEDIA_E_NOMEM : TACKY_MEDIA_E_INVALID;
+            goto out;
+        }
+        crt_pem[k - c->certificate] = '\0';
+        cfg.certificatePem = crt_pem;
+        cfg.keyPem = k;
+    }
     ldc_clear();
     pc->pc = rtcCreatePeerConnection(&cfg);
+    free(crt_pem);
     if (pc->pc < 0) {
         flog(TACKY_MEDIA_LOG_ERROR, "pc %s: %s", id, ldc_reason(pc->pc));
         reg_del(pc->tag);

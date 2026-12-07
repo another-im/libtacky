@@ -74,6 +74,51 @@ proc calls_sas_from {local remote} {
     return [calls_sas {*}$fps]
 }
 
+# The committed SAS (calls.tcl, "The SAS commitment", since 1.3.5): eight
+# indices (48 bits) from SHA-256 over a label, each side's fingerprints as
+# calls_sas_from takes them (deduplicated, then all sorted) and the two
+# nonces (sorted, lower-case hex), one per line. Order-free as the older
+# one is.
+proc calls_sas_committed {nonces local remote} {
+    set fps {}
+    foreach side [list $local $remote] {
+        set seen {}
+        foreach fp $side {
+            set n [calls_fp_normalise $fp]
+            if {$n eq "" || [dict exists $seen $n]} continue
+            dict set seen $n 1
+            lappend fps $n
+        }
+    }
+    set nonces [lsort [lmap n $nonces { string tolower $n }]]
+    set input [join [concat [list tacky-sas-commit/0] [lsort $fps] $nonces] "\n"]
+    set digest [::sha2::sha256 -bin $input]
+    binary scan $digest B48 bits
+    set out {}
+    for {set i 0} {$i < 8} {incr i} {
+        lappend out [scan [string range $bits [expr {$i * 6}] [expr {$i * 6 + 5}]] %b]
+    }
+    return $out
+}
+
+# A fresh SAS nonce: 32 random bytes, lower-case hex.
+proc calls_sas_nonce {} {
+    binary scan [tacky::omemo::random 32] H* hex
+    return $hex
+}
+
+# The caller's commitment (calls.tcl, "The SAS commitment"): SHA-256 over
+# its nonce (lower-case hex), a newline and its DTLS fingerprint as
+# calls_fp_normalise has it, as lower-case hex.
+proc calls_sas_commitment {nonce fp} {
+    return [::sha2::sha256 -hex "[string tolower $nonce]\n[calls_fp_normalise $fp]"]
+}
+
+# A normalised fingerprint with its colons back: "AB:CD:...".
+proc calls_fp_colons {fp} {
+    return [join [regexp -all -inline {..} [calls_fp_normalise $fp]] :]
+}
+
 proc calls_sas_emoji {sas} {
     lmap i $sas { lindex $::tacky_calls::SAS_EMOJI $i 0 }
 }

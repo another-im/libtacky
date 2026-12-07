@@ -689,17 +689,44 @@ tacky::type tacky_groupcall {
         return
     }
 
+    # A new leg as the call stands: muted already, its microphone starts
+    # silent, and with the camera turned off its camera starts off (the
+    # audit of 2026-12-07, H2: it went out live), its participant told
+    # where its session is on the wire (else at <Active>). From
+    # <PeerJoined>, and for a leg the peer opened from LegOpened, its call
+    # made only after <PeerJoined>.
+    method LegState {room sid} {
+        if {![info exists StateX($room)]} return
+        if {[dict getdef $StateX($room) muted 0]} { $self MuteLeg $room $sid }
+        if {![dict getdef $StateX($room) camera 1]} { $self MuteLeg $room $sid video }
+    }
+
+    # calls.tcl OpenGroupLeg: the call of a leg the peer opened is made.
+    method LegOpened {args} {
+        array set opts {-room "" -sid ""}
+        array set opts $args
+        if {![jid valid $opts(-room)]} return
+        $self LegState [jid norm [jid bare $opts(-room)]] $opts(-sid)
+    }
+
     # A leg's audio as the call's mute has it (calls MuteLeg). A leg whose
     # session is not on the wire yet starts silent, and its participant
     # is told once the leg is active (Untold, OnLegActive).
-    method MuteLeg {room sid} {
+    # With $media video, the leg's camera as set_video left it.
+    method MuteLeg {room sid {media audio}} {
         if {$sid eq ""} return
-        set on [expr {[info exists StateX($room)] ? [dict getdef $StateX($room) muted 0] : 0}]
-        if {[catch {$client calls MuteLeg $sid audio $on} told]} {
-            jlog debug "groupcall: mute of leg $sid in $room not set: $told"
+        if {$media eq "video"} {
+            set on [expr {[info exists StateX($room)] ? ![dict getdef $StateX($room) camera 1] : 0}]
+        } else {
+            set on [expr {[info exists StateX($room)] ? [dict getdef $StateX($room) muted 0] : 0}]
+        }
+        if {[catch {$client calls MuteLeg $sid $media $on} told]} {
+            jlog debug "groupcall: $media mute of leg $sid in $room not set: $told"
             return
         }
-        if {$told} { unset -nocomplain Untold($sid) } else { set Untold($sid) 1 }
+        set left [lsearch -all -inline -not -exact [expr {[info exists Untold($sid)] ? $Untold($sid) : {}}] $media]
+        if {!$told} { lappend left $media }
+        if {[llength $left]} { set Untold($sid) $left } else { unset -nocomplain Untold($sid) }
     }
 
     # Share our screen in the call, or stop (since 1.3.0): a MatrixRTC
@@ -1720,8 +1747,8 @@ tacky::type tacky_groupcall {
                     # A mute (or unmute) set before this leg's session was
                     # on the wire, told now (MuteLeg).
                     if {[info exists Untold($sid)]} {
+                        foreach media $Untold($sid) { catch {$client calls TellMute $sid $media} }
                         unset Untold($sid)
-                        catch {$client calls TellMute $sid audio}
                     }
                     # Our screen shared before this leg came up.
                     if {[info exists ShareDue($sid)]
@@ -1785,9 +1812,7 @@ tacky::type tacky_groupcall {
                 if {[info exists LegEnd($room)]} {
                     dict unset LegEnd($room) [dict get $args -nick]
                 }
-                # Muted already: the new leg's microphone starts silent
-                # where its session is on the wire (else at <Active>).
-                if {[info exists StateX($room)] && [dict getdef $StateX($room) muted 0]} { $self MuteLeg $room $sid }
+                $self LegState $room $sid
             }
             <PeerLeft> {
                 set sid [dict get $args -sid]
