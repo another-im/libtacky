@@ -248,6 +248,65 @@ test lease-file-a-stale-lock-is-broken {a lock file left by a holder that died m
     list [{*}$a acquire A 3000] [file exists $p.lock]
 } -result {ok 0}
 
+test lease-file-processes-breaking-one-stale-lock-hold-it-one-at-a-time {four processes that find the same dead holder's lock at once each break it and take the lock, but never two of them hold it together: the first to claim the dead lock breaks it, the others wait for the lock it then takes} -setup {
+    set p [store file]
+    set ch [open $p.lock w]; puts $ch dead; close $ch
+    file mtime $p.lock [expr {[clock seconds] - 60}]
+    set start [expr {[clock milliseconds] + 1000}]
+    set child [makeFile [subst -nocommands {
+        set auto_path [list $::auto_path]
+        package require tacky::xmpp::component::lease
+        while {[clock milliseconds] < $start} {}
+        set out {}
+        for {set i 0} {\$i < 4} {incr i} {
+            set l [::tacky::xmpp::component::lease::Lock [list $p]]
+            if {[catch {close [open [list $p.owner] {WRONLY CREAT EXCL}]}]} { lappend out overlap }
+            after 20
+            file delete [list $p.owner]
+            ::tacky::xmpp::component::lease::Unlock \$l
+            lappend out ok
+        }
+        puts \$out
+    }] lease-race.tcl]
+} -body {
+    set chans [lmap i {1 2 3 4} { open |[list [info nameofexecutable] $child 2>@1] r }]
+    set out [lmap ch $chans { string trim [read $ch] }]
+    foreach ch $chans { catch {close $ch} }
+    list [lsort -unique [concat {*}$out]] [llength [concat {*}$out]] [file exists $p.lock] \
+        [llength [glob -nocomplain $p.lock.*]]
+} -cleanup {
+    removeFile lease-race.tcl
+} -result {ok 16 0 0}
+
+# Two breakers of one dead lock, interleaved by hand: between our look at
+# its age and our break, the other broke it and took the lock anew (a
+# tacky::clock in the lease's namespace runs the other's turn).
+test lease-file-a-breaker-never-breaks-the-lock-another-took-meanwhile {a stale lock that another process broke and took again while we judged it stays the other's: we do not take it, and the other's lock is still there with its token} -setup {
+    set p [store file]
+    set ch [open $p.lock w]; puts -nonewline $ch dead; close $ch
+    file mtime $p.lock [expr {[clock seconds] - 60}]
+    set ::turn [list apply {{lock} {
+        ::file delete $lock
+        set ch [open $lock {WRONLY CREAT EXCL}]; puts -nonewline $ch other; close $ch
+    }} $p.lock]
+    namespace eval ::tacky::xmpp::component::lease::tacky {}
+    proc ::tacky::xmpp::component::lease::tacky::clock {args} {
+        if {[lindex $args 0] eq "seconds" && $::turn ne ""} {
+            set t $::turn
+            set ::turn ""
+            {*}$t
+        }
+        ::tacky::clock {*}$args
+    }
+} -body {
+    set took [expr {![catch {::tacky::xmpp::component::lease::Lock $p}]}]
+    set ch [open $p.lock r]; set held [read $ch]; close $ch
+    list $took $held [llength [glob -nocomplain $p.lock.*]]
+} -cleanup {
+    namespace delete ::tacky::xmpp::component::lease::tacky
+    file delete -force $p.lock
+} -result {0 other 0}
+
 test lease-file-a-garbled-file-is-no-holder {a lease file that does not read as holder and expiry is taken as free} {*}$common -body {
     set p [store file]
     set ch [open $p w]; puts $ch "\{ not a list"; close $ch

@@ -47,8 +47,9 @@
 #
 #   tacky::xmpp::component::lease file PATH ?-clock CMD?           -> B
 #       a file of one line (holder, expiry), for the instances of one host:
-#       each call under a lock file made exclusively beside it, the file
-#       written whole and renamed into place
+#       each call under a lock file made exclusively beside it (a dead
+#       holder's broken after 10 s by one process alone), the file written
+#       whole and renamed into place
 #   tacky::xmpp::component::lease sqlite PATH ?-name default? ?-table component_lease?
 #           ?-clock CMD?                                           -> B
 #       a row of a SQLite table (its own connection, WAL, a busy timeout),
@@ -341,30 +342,64 @@ proc ::tacky::xmpp::component::lease::Clock {clk} {
     return [{*}$clk]
 }
 
-# The lock beside PATH, made exclusively; one older than 10 s is a dead
-# holder's and broken.
+# The lock beside PATH, made exclusively and holding a token of its own;
+# answers {LOCK TOKEN} for Unlock. One older than 10 s is a dead holder's
+# and broken, without a check-then-delete race between processes: the
+# lock is read (its token, then its age, so both are of one file), and
+# only the breaker whose hard link of it under a name made of that token
+# and age is first may delete it, once the link proves it is still that
+# file; the others wait for the lock as for a live one. A link left by a
+# breaker that died is removed after 10 s.
 proc ::tacky::xmpp::component::lease::Lock {path} {
     set lock $path.lock
+    set token [pid].[binary encode hex [tacky::crypto::random 8]]
     for {set i 0} {$i < 500} {incr i} {
         if {![catch {::open $lock {WRONLY CREAT EXCL}} ch]} {
+            puts -nonewline $ch $token
             ::close $ch
-            return $lock
+            return [list $lock $token]
         }
-        if {![::file exists $lock]} continue
+        set seen [ReadLock $lock]
         if {![catch {::file mtime $lock} m] && [tacky::clock seconds] - $m > 10} {
-            catch {::file delete $lock}
-            continue
+            set claim $lock.break.[string range [binary encode hex $seen] 0 63].$m
+            if {![catch {::file link -hard $claim $lock}]} {
+                if {[ReadLock $claim] eq $seen && ![catch {::file mtime $claim} cm] && $cm == $m} {
+                    catch {::file delete $lock}
+                }
+                catch {::file delete $claim}
+                continue
+            }
+            # another breaker is at it; one that died left its link
+            if {![catch {::file stat $claim st}] && [tacky::clock seconds] - $st(ctime) > 10} {
+                catch {::file delete $claim}
+            }
         }
         tacky::clock after 2
     }
     error "the lease file $path is locked"
 }
 
+# What the lock file LOCK holds, "" when it is gone or unreadable.
+proc ::tacky::xmpp::component::lease::ReadLock {lock} {
+    if {[catch {
+        set ch [::open $lock r]
+        try { read $ch } finally { ::close $ch }
+    } s]} { return "" }
+    return $s
+}
+
+# The lock Lock answered given up: deleted only while it is still ours
+# (a lock broken as stale and taken by another is that one's).
+proc ::tacky::xmpp::component::lease::Unlock {held} {
+    lassign $held lock token
+    if {[ReadLock $lock] eq $token} { catch {::file delete $lock} }
+}
+
 proc ::tacky::xmpp::component::lease::File {path clk op args} {
     if {$op eq "close"} return
     set holder [lindex $args 0]
     set ttl [lindex $args 1]
-    set lock [Lock $path]
+    set held [Lock $path]
     try {
         set now [Clock $clk]
         set cur ""
@@ -396,7 +431,7 @@ proc ::tacky::xmpp::component::lease::File {path clk op args} {
             default { error "lease file: unknown operation \"$op\"" }
         }
     } finally {
-        catch {::file delete $lock}
+        Unlock $held
     }
 }
 
