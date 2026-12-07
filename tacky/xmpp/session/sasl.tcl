@@ -727,6 +727,13 @@ proc ::tacky::xmpp::session::sasl::Start {S offered} {
     variable NS_SASL
     Put $S sasl2 0
     Put $S offered $offered
+    # A device linked by a FAST token holds nothing RFC 6120 SASL can
+    # present: say so under -sasl2 off rather than run SCRAM with an empty
+    # password to a not-authorized.
+    if {[Which $S] eq "off" && [Cfg $S -password] eq "" && [OAuth $S] eq "" && [fast::Held $S] ne ""} {
+        Fail $S "authentication failed: this account holds a FAST token alone, which needs SASL2 (XEP-0388), and signs in with RFC 6120 SASL (its modern sign-in protocol is off)"
+        return
+    }
     if {[catch {Pick $S $offered [Take $S cbtypes absent]} pick popts]} {
         PickFailed $S $pick $popts
         return

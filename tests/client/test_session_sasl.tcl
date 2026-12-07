@@ -2065,6 +2065,17 @@ test sasl2-off-keeps-the-rfc-6120-policy {under -sasl2 off beside a SASL2 offer 
     set r
 } -result {auth:SCRAM-SHA-256-PLUS:p=tls-exporter auth:SCRAM-SHA-256:y refused:1 refused:1}
 
+test sasl2-off-says-a-token-alone-needs-sasl2 {under -sasl2 off an account holding a FAST token and no password sends nothing and says the token needs SASL2, beside a SASL2 offer or without one} -body {
+    set r {}
+    foreach f [list "[offer2 {SCRAM-SHA-256 PLAIN} absent][mechs SCRAM-SHA-256 PLAIN]" [mechs SCRAM-SHA-256 PLAIN]] {
+        arig::new -sasl2 off -password "" -fast-token tok-0 -fast-token-mechanism HT-SHA-256-NONE
+        arig::open
+        feats $f
+        lappend r [llength [out]] [string match "*FAST token alone, which needs SASL2*" [auth_reason [notable]]]
+    }
+    set r
+} -result {0 1 0 1}
+
 test sasl2-off-refuses-a-server-offering-sasl2-alone {under -sasl2 off, features offering SASL2 and no RFC 6120 <mechanisms/> end the authentication with the condition sasl2-only before anything is sent} -body {
     arig::new -sasl2 off -autoreconnect 1
     arig::open
