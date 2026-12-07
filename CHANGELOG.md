@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+Fixed
+- Caps: a XEP-0232 form whose FORM_TYPE is not hidden (outside the
+  XEP-0115 hash) no longer sets a peer's software or OS.
+- Time and version answer only contacts who see our presence (from or
+  both), no longer a `to` contact.
+
 ## 1.3.4 — 2026-12-07
 
 A patch of the 1.3 line: alerts after reading elsewhere and after a

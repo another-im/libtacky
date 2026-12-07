@@ -625,13 +625,15 @@ tacky::type tacky_caps {
     }
 
     # Whether $from (a version or time query's sender) is our own account
-    # or a roster contact with a subscription either way.
+    # or a roster contact who sees our presence (subscription from or
+    # both): one we only follow (to) has not been let in, so it learns no
+    # more than a stranger, as with receipts and chat states.
     method MayKnowVersion {from} {
         if {$from eq "" || ![jid valid $from]} { return 0 }
         if {[jid matches-bare $from [$client cget -jid]]} { return 1 }
         set bare [jid norm [jid bare $from]]
         if {[catch {$client roster subscription -jid $bare} sub]} { return 0 }
-        expr {$sub in {to from both}}
+        expr {$sub in {from both}}
     }
 
     # XEP-0092's audience: the installation setting
@@ -786,11 +788,14 @@ tacky::type tacky_caps {
     # The XEP-0232 software information form of a disco#info answer as
     # {software S software_version V os O os_version OV}, each field only
     # when given, its first value trimmed and cut at SoftwareFieldMax
-    # characters; {} when the answer has none. The form is part of what the
-    # caps hash covers, so a verified answer's form is the peer's own word.
+    # characters; {} when the answer has none. Only a form with a hidden
+    # FORM_TYPE is read: that is what the caps hash covers (§5.4 3.6), so
+    # a verified answer's form is the peer's own word, while one without
+    # could be appended to any popular ver's answer.
     typevariable SoftwareFieldMax 256
     proc SoftwareInfoOf {queryNode} {
         foreach x [xsearch $queryNode x -ns jabber:x:data] {
+            if {![HasFormType $x]} continue
             if {[GetFormType $x] ne "urn:xmpp:dataforms:softwareinfo"} continue
             set out {}
             foreach var {software software_version os os_version} {
