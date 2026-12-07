@@ -16,6 +16,8 @@ Fixed
   prefix names another JID than the server is refused.
 - Logs and the debug tap blank an HTTP upload slot's PUT URL and its
   Authorization and Cookie headers.
+- Avatars: only PNG, JPEG, WebP, GIF and AVIF reach the host; an SVG
+  or other type is no avatar.
 - Time and version answer only contacts who see our presence (from or
   both), no longer a `to` contact.
 

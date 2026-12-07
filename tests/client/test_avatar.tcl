@@ -304,6 +304,17 @@ test avatar-vcard-keeps-pubsub {a vCard result never overwrites a PEP avatar} \
         list [avatar_row alice@example.com] $::avatar_updates
     } -result {{pephash 64 pubsub} {}}
 
+test avatar-vcard-svg-is-no-avatar {a vCard PHOTO whose TYPE is image/svg+xml is not stored or told to the host; one of image/jpeg is} \
+    {*}$avatar_common \
+    -body {
+        avatar_watch
+        set svg {<svg xmlns="http://www.w3.org/2000/svg"><script>alert(1)</script></svg>}
+        c avatar OnVCardResult bob@example.com [string map {image/png image/svg+xml} [vcard_result bob@example.com $svg]]
+        c avatar OnVCardResult carol@example.com [string map {image/png image/jpeg} [vcard_result carol@example.com "\xff\xd8\xffjpeg"]]
+        update idletasks
+        list [avatar_row bob@example.com] [lmap u $::avatar_updates { lindex $u 0 }]
+    } -result {{} carol@example.com}
+
 test avatar-vcard-presence-no-wipe {an empty vCard photo does not clear a PEP avatar} \
     {*}$avatar_common \
     -body {

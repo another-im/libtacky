@@ -383,6 +383,28 @@ proc av_data_answer {from req id bytes} {
     }]
 }
 
+test avatar-reader-takes-only-raster-image-types \
+    {of an SVG info listed before a PNG one, the PNG is taken; metadata naming only an SVG (or text/html) is no avatar: nothing is asked and nothing reaches the host, whose image view would run the SVG's script} \
+    {*}$av_common -body {
+        set svg {<svg xmlns="http://www.w3.org/2000/svg"><script>alert(1)</script></svg>}
+        set hsvg [::sha1::sha1 -hex $svg]
+        c avatar visible -jid alice@example.com
+        c avatar visible -jid bob@example.com
+        c.conn clear
+        c.conn feed [av_metadata alice@example.com [list \
+            [list -id $hsvg -type image/svg+xml -bytes [string length $svg]] \
+            [list -id $::av_hpng -type image/png -bytes [string length $::av_png]]]]
+        set req [av_last]
+        av_data_answer alice@example.com $req $::av_hpng $::av_png
+        set out [list [dict get [c avatar metadata -jid alice@example.com] type]]
+        c.conn clear
+        foreach type {image/svg+xml text/html} {
+            c.conn feed [av_metadata bob@example.com [list \
+                [list -id $hsvg -type $type -bytes [string length $svg]]]]
+        }
+        lappend out [llength [c.conn get_written]] [c avatar metadata -jid bob@example.com]
+    } -result {image/png 0 {}}
+
 test avatar-reader-takes-the-jpeg-when-the-data-node-kept-only-it \
     {metadata naming a PNG and a JPEG, from a data node whose newest (and only) item is the JPEG, gives the JPEG rendition as the avatar at once: its hash, its type, its bytes, one <Update>} \
     {*}$av_common -body {
