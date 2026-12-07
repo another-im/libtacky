@@ -56,6 +56,7 @@ All private PEP nodes of the account, sealed to its own devices.
 | `https://ns.another.im/jingle/jet-omemo/2` | XEP-0391 envelope: the JET transport secret inside an OMEMO 2 / XEP-0420 envelope | Implemented (MOSTLY) | v1.1.0-beta1 | [jingle-jet-omemo-2.md](jingle-jet-omemo-2.md), full text [../proposals/jet-omemo-2.md](../proposals/jet-omemo-2.md) |
 | `https://ns.another.im/jingle/dtls-omemo/0` | Disco feature: a file transfer's data-channel DTLS fingerprints are sealed with OMEMO | Implemented (MOSTLY) | v1.1.0-beta1 | [jingle-dtls-omemo-0.md](jingle-dtls-omemo-0.md) |
 | `https://ns.another.im/p2p/0` | Session-id marker on an older build's direct-file announcement | Legacy | v0.9.9-alpha3 | [p2p-0.md](p2p-0.md) |
+| `https://ns.another.im/jingle/gateway-sas/0` | A gateway's call SAS: the emoji the other network shows for a bridged call's key, in a Jingle session-info, taken only from a gateway's user | Implemented (read) | v1.1.15 | [jingle-gateway-sas-0.md](jingle-gateway-sas-0.md) |
 
 ## Messages
 
@@ -73,6 +74,7 @@ All private PEP nodes of the account, sealed to its own devices.
 | `https://ns.another.im/spans/0` | Hidden links and spoilers over a message's text, with a fallback range | Implemented (read only) | v1.1.5 | [spans-0.md](spans-0.md) |
 | `https://ns.another.im/push/register/0` | The XEP-0357 `secret` for a push through a public App Server of ours (push.another.im) from an account on another server: an ad-hoc command, then the enable's publish-options | Implemented (the client side) | v1.2.17 | [push-register-0.md](push-register-0.md) |
 | `https://ns.another.im/push-hint/0` | `<no-push/>` beside an album's sources or an encrypted caption (before v1.2.0 also a vote or a poll's results): the push service skips it | Implemented | v1.1.5 | [push-hint-0.md](push-hint-0.md) |
+| `https://ns.another.im/push/sealed-signals/0` | A server's disco#info feature: its push service tells a sealed receipt, marker or reaction from a message, so a 1:1 OMEMO 2 chat's signals may go sealed | Implemented (read) | v1.2.4 | [push-sealed-signals-0.md](push-sealed-signals-0.md) |
 
 ## Gateways
 
@@ -87,6 +89,7 @@ All private PEP nodes of the account, sealed to its own devices.
 | `https://ns.another.im/mux-megolm/0` | A MUX channel that was a Matrix room on the account's own gateway (1.3 betas) | Removed in 1.3.0 (megolm/0 replaces it) | v1.3.0-rc7 | - |
 | `https://ns.another.im/matrix-rtc/0` | MatrixRTC calls through a Matrix gateway (MSC4143, generations A and B): membership, slot and ring events of a room sent by iq (state keys checked, sticky and delayed events, the delayed leave as a dead man's switch) and forwarded on messages, the room's call state read by iq, the gateway's foci, OpenID tokens for lk-jwt-service and MSC4195 tokens; media keys ride megolm/0's Olm to-device (matrix-e2e/0's before 1.3.0) | Implemented (the device side, WIP) | v1.3.0 | [matrix-rtc-0.md](matrix-rtc-0.md) |
 | `https://ns.another.im/mail/0` | Delta Chat through the domain's mail gateway: the device the Delta Chat client (chatmail MIME, OpenPGP, Autocrypt, SecureJoin), the gateway a courier | Removed in 1.3.0, parked for 1.4 (tag `park/mls-1.4`, where mail-0.md is) | v1.3.0-beta1 | - |
+| `https://ns.another.im/room/1` | A gateway room's kind on the other network (group, supergroup, forum, channel, gigagroup) in a XEP-0128 form of its disco#info | Implemented (read only) | v1.2.0-beta5 | [room-1.md](room-1.md) |
 
 ## Presence, services and files
 
@@ -104,6 +107,7 @@ All private PEP nodes of the account, sealed to its own devices.
 | `https://ns.another.im/mux/policy/0` | A MUX service's creation policy form, read by `mux services` | Implemented, client side (WIP) | v1.3.0 | the MUX service's docs/protocol/mux-policy-0.md |
 | `https://ns.another.im/mux/voice/0` | A MUX voice channel: its `#info` form, the `<join/>` token for its LiveKit SFU, the occupancy node `#participants`, `<state/>`, `<moderate/>`, `<leave/>`, the `<moved/>` notice, XEP-0482's `<voice/>` invite child and (since 1.3.0-rc7) the pairwise frame keys: `<key pub/>` in `<join/>` and the item, `<keys/>` (module `muxvoice`, groupcall's verbs on the channel) | Implemented, client side (WIP) | v1.3.0-beta6 | the MUX service's docs/protocol/mux-voice-0.md |
 | `https://ns.another.im/mux-voice-omemo/0` | A pairwise MUX voice call's X25519 key bound to its owner's OMEMO identity in a channel whose members see each other's JIDs: a signature by the OMEMO device sealed after each frame key, so a trusted OMEMO identity authenticates the call without the code; no element on the wire (an identifier inside the sealed key) | Implemented, client side (WIP) | v1.3.0 | [mux-voice-omemo-0.md](mux-voice-omemo-0.md) |
+| `https://ns.another.im/pow/0` | A SHA-256 proof of work a server asks before an anonymous (guest) session, answered in the ANONYMOUS trace | Implemented (the client side) | v1.3.0-rc1 | [pow-0.md](pow-0.md) |
 
 ## Test-only
 
