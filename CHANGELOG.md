@@ -18,6 +18,8 @@ Fixed
   Authorization and Cookie headers.
 - Avatars: only PNG, JPEG, WebP, GIF and AVIF reach the host; an SVG
   or other type is no avatar.
+- Microblog posts hand the host only http(s) and xmpp: links,
+  enclosures and via; javascript:, file: or data: ones are dropped.
 - Time and version answer only contacts who see our presence (from or
   both), no longer a `to` contact.
 

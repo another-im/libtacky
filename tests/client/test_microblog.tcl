@@ -311,6 +311,21 @@ test microblog-a-post-s-comments-and-reply-to-are-xmpp-uris-only \
         list [dict get $v1 comments] [dict get $v1 reply_to] [expr {[dict get $v2 comments] eq $::CURI}]
     } -result {{} {} 1}
 
+test microblog-a-posts-links-reach-the-host-only-as-http-or-xmpp \
+    {a post's alternate, related, enclosure and via links reach the host only when they are http(s) or xmpp: URIs: javascript:, file: and data: ones are left out} \
+    {*}$common -body {
+        set links {}
+        foreach {rel href} {
+            alternate javascript:alert(1) alternate https://ok.example/a related file:///etc/passwd
+            related xmpp:bob@test.example.com enclosure data:text/html,x enclosure http://up.example/p.png
+            via JavaScript:steal()
+        } { lappend links [dict create rel $rel href $href] }
+        set item [mb_wire [j item -id l1 { j #as-is [microblog::entry_node [dict create title Links \
+            published 2026-11-01T10:00:00Z updated 2026-11-01T10:00:00Z atom_id tag:x,2026:l1 links $links]] }]]
+        set v [$::_client.microblog PostView alice@test.example.com $::MB $item]
+        list [dict get $v links] [dict get $v enclosures] [dict get $v via]
+    } -result {{https://ok.example/a xmpp:bob@test.example.com} http://up.example/p.png {}}
+
 test microblog-publish-refuses-what-it-cannot-send \
     {no title, an -access no service knows, or a reply_to that is no xmpp: item URI is refused before anything is written} \
     {*}$common -body {

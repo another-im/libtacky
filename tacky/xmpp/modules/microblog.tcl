@@ -222,6 +222,14 @@ proc microblog::XhtmlAttr {name value} {
     }
 }
 
+# A post's link a host may be handed (links, enclosures, via): an http(s)
+# URL or an xmpp: URI, at most 2048 characters; a javascript:, file: or
+# data: one, which a host's link view could run or open, is none.
+proc microblog::HostHref {href} {
+    expr {$href ne "" && [string length $href] <= 2048
+        && [regexp -nocase {^(https?://|xmpp:)[^\s<>"]+$} $href]}
+}
+
 proc microblog::XhtmlNode {tag attrs pieces} {
     variable NS_XHTML
     set body ""
@@ -633,7 +641,7 @@ tacky::type tacky_microblog {
         set enclosures {}
         foreach l [dict get $e links] {
             set href [dict getdef $l href ""]
-            if {$href eq ""} continue
+            if {![microblog::HostHref $href]} continue
             switch -- [dict getdef $l rel ""] {
                 alternate - related { lappend links $href }
                 enclosure { lappend enclosures $href }
@@ -667,7 +675,7 @@ tacky::type tacky_microblog {
             updated [Seconds [dict get $e updated]] \
             categories [dict get $e categories] links $links enclosures $enclosures \
             comments $comments \
-            reply_to $replyTo via [microblog::link $e via] \
+            reply_to $replyTo via [expr {[microblog::HostHref [set via [microblog::link $e via]]] ? $via : ""}] \
             uri [microblog::item_uri $service $node $id]]
         if {$place ne ""} {
             dict set v lat [dict get $place lat]
