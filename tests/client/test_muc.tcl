@@ -4463,6 +4463,29 @@ test muc-reaction-by-a-corrections-stanza-id-lands-on-its-authors-row \
         }
     } -result {0 1}
 
+test muc-a-correction-id-reused-by-another-occupant-keeps-its-alias \
+    {occ-2 sends a correction of its own message under the id occ-1's correction carried: the alias stays on occ-1's message, so occ-1's next correction of its correction still rewrites its own row} \
+    {*}$muc_common \
+    -body {
+        muc_join room@muc.example.com me -occupant occ-me
+        muc_said srv1 occ-1 o1 "helo"
+        muc_said srv2 occ-2 o2 "mine"
+        foreach {sid occ origin names body} {
+            srv3 occ-1 c1 o1 "hello"
+            srv4 occ-2 c1 o2 "theirs"
+            srv5 occ-1 c2 c1 "hello world"
+        } {
+            c.conn feed [j message -type groupchat -id $origin -from room@muc.example.com/$occ {
+                j stanza-id -ns urn:xmpp:sid:0 -id $sid -by room@muc.example.com
+                j occupant-id -ns urn:xmpp:occupant-id:0 -id $occ
+                j origin-id -ns urn:xmpp:sid:0 -id $origin
+                j replace -ns urn:xmpp:message-correct:0 -id $names
+                j body -body $body
+            }]
+        }
+        muc_bodies
+    } -result {{{hello world} 1 0} {theirs 1 0}}
+
 test muc-occupant-retract-own-message-honoured \
     {a <retract> from an occupant naming its own message, by its occupant-id, tombstones it} \
     {*}$muc_common \

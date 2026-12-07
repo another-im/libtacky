@@ -5,6 +5,8 @@
 Fixed
 - Caps: a XEP-0232 form whose FORM_TYPE is not hidden (outside the
   XEP-0115 hash) no longer sets a peer's software or OS.
+- A correction's id reused by another room occupant no longer
+  re-points the first author's correction chain.
 - Time and version answer only contacts who see our presence (from or
   both), no longer a `to` contact.
 
