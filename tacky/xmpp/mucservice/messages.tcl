@@ -146,7 +146,7 @@ proc ::tacky::xmpp::mucservice::MessageIn {H room viewer node} {
     set from [Full [Attr $node from]]
     set type [Attr $node type]
     if {$type eq "error"} {
-        if {[RGet $k [list sessions $from]] ne "" && ![BouncedOurs $H $node]} { Ghost $H $k $from }
+        if {[RGet $k [list sessions $from]] ne "" && [Ghostly $H $node]} { Ghost $H $k $from }
         Tidy $k
         # the backend sees it too (its condition may mean more to it)
         Tell $H bounced $room $node

@@ -240,6 +240,23 @@ test mucservice-a-bounced-stanza-removes-the-ghost-with-333 {an error bounced fr
     list [llength $kept] [brief $out] [llength [tacky::xmpp::mucservice occupants $::H $R1]]
 } -result {0 {{presence unavailable r1@muc.example.test/Romeo juliet@example.test/b 333}} 1}
 
+test mucservice-only-a-routing-error-makes-a-ghost {an error a joined session's own client answers (feature-not-implemented, not-acceptable, forbidden, or no condition) leaves it in the room; remote-server-not-found, recipient-unavailable or gone takes it out (XEP-0045 18.1)} {*}$common -body {
+    up
+    enter $JULIET Juliet
+    set out {}
+    foreach cond {feature-not-implemented not-acceptable forbidden "" remote-server-not-found recipient-unavailable gone} {
+        enter $ROMEO Romeo
+        set e [expr {$cond eq "" ? "" : "<$cond xmlns='urn:ietf:params:xml:ns:xmpp-stanzas'/>"}]
+        xml "<message type='error' from='$ROMEO' to='$R1/Juliet' id='x'><error type='cancel'>$e</error></message>"
+        gather
+        lappend out [llength [tacky::xmpp::mucservice sessions $::H $R1]]
+        xml "<presence type='error' from='$ROMEO' to='$R1/Romeo'><error type='cancel'>$e</error></presence>"
+        gather
+        lappend out [llength [tacky::xmpp::mucservice sessions $::H $R1]]
+    }
+    set out
+} -result {2 2 2 2 2 2 2 2 1 1 1 1 1 1}
+
 test mucservice-a-nick-change-is-303-then-the-new-presence {a joined session asking for another nick: everyone gets unavailable 303 naming the new nick, then the presence under it (110 on its own, the id echoed there)} {*}$common -body {
     up
     enter $JULIET Juliet
