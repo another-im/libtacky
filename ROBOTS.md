@@ -1188,7 +1188,7 @@ before any slot (OnServiceForUpload, SlotAt). `-personal` is taken and
 ignored with a log line (DropPersonal) for one release; drop it after
 1.3.
 
-**A Conversations backup is imported whole (2026-12-06, since 1.4.0).**
+**A Conversations backup is imported whole (2026-12-06, since 1.3.6).**
 `account import_conversations_backup` (cebimport.tcl) reads the .ceb that
 Conversations and its forks write per account -- the format read from
 Conversations' own source, not guessed: PBKDF2-HMAC-SHA1 of the account's

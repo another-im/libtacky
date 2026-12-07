@@ -10,7 +10,7 @@
 #         mtproto, livekit, matrixrtc), known (every protocol a build may carry, the
 #         ones not in protocols left out by the build: protocols.mk's WITH_*
 #         knobs). The same set as tacky_protocols() (embed/tacky.h) answers.
-#         features (since 1.4.0): the optional APIs this library has,
+#         features (since 1.3.6): the optional APIs this library has,
 #         for a host built against several releases to offer only what is
 #         there: conversations_backup (account inspect_ and
 #         import_conversations_backup, cebimport.tcl).
