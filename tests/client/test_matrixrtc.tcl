@@ -1663,6 +1663,29 @@ test matrixrtc-the-pcs-are-named-sfu-legs-and-take-livekits-ice-servers-as-urls 
         }
     } -result {{subscriber {turn:1700000000%3Au%2F1:p%2Bw%3D%3D@turn.example.org:3478?transport=udp turns:1700000000%3Au%2F1:p%2Bw%3D%3D@turn.example.org:443?transport=tcp stun:stun.example.org:3478}} {publisher {turn:1700000000%3Au%2F1:p%2Bw%3D%3D@turn.example.org:3478?transport=udp turns:1700000000%3Au%2F1:p%2Bw%3D%3D@turn.example.org:443?transport=tcp stun:stun.example.org:3478}}}
 
+test matrixrtc-the-sfu-does-not-choose-our-key-ring \
+    {an SFU naming us after a member (its JoinResponse's identity bob's) does not make bob's keys ours: our keys are filed under the identity we derive, bob's under his, and frames go out under ours alone} \
+    {*}$::mxr::env -body {
+        ::mxr::up
+        ::mxr::bobJoins $::mxg::BOBJID
+        c groupcall join -jid $::mxg::BOBJID -video 0
+        ::mxg::pump
+        set dev [::mxg::devOf c]
+        set room [::mxg::roomOfJid $::mxg::BOBJID]
+        ::mxr::sfu [dict create type Joined sid PA_me identity "$::mxg::BOB:BOBPHONEAA" \
+            ice_servers {} participants {}]
+        ::mxg::pump
+        set k [::mxg::M jobj index [::mxg::M jint 2] key [::mxg::M jstr [::mxg::M b64 [string repeat B 32]]]]
+        ::mxg::peer::olm BOBPHONEAA $dev io.element.call.encryption_keys [::mxg::M jobj room_id [::mxg::M jstr $room] \
+            media_key $k keys [::mxg::M jarr $k] member [::mxg::M jobj claimed_device_id [::mxg::M jstr BOBPHONEAA]]]
+        ::mxg::pump
+        list [lmap c [::mxr::lk::calls cryptor set_key] {
+            if {[lindex $c 3] ne [string repeat B 32]} continue
+            lindex $c 1
+        }] [llength [lmap c [::mxr::lk::calls cryptor set_key] { if {[lindex $c 1] ne ""} continue; set c }]] \
+            [lmap c [::mxr::lk::calls cryptor use] { lindex $c 1 }]
+    } -result [list "$::mxg::BOB:BOBPHONEAA" 1 0]
+
 test matrixrtc-a-participants-video-is-their-stream-in-the-state \
     {a live member's subscribed video track, once played, names its frame channel as that participant's stream in the state, and the stream goes when they leave} \
     {*}$::mxr::env -body {

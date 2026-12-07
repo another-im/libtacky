@@ -718,7 +718,7 @@ tacky::type tacky_muxvoice {
         dict set Sess $jid keys $index $key
         dict set Sess $jid key_last $index
         dict set Sess $jid key_made [tacky::clock milliseconds]
-        $self E2ee set_key $jid [$self SelfId $jid] $index $key
+        $self E2ee set_key $jid [$self KeyId $jid] $index $key
         $self SendKey $jid $index
         if {$now} {
             $self UseKey $jid $index
@@ -734,7 +734,7 @@ tacky::type tacky_muxvoice {
         if {![dict exists $Sess $jid]} return
         if {$key ne "" && [dict getdef [dict get $Sess $jid keys] $index ""] ne $key} return
         dict set Sess $jid key_index $index
-        $self E2ee use_key $jid [$self SelfId $jid] $index
+        $self E2ee use_key $jid [$self KeyId $jid] $index
     }
 
     # Our key INDEX, sealed to every participant whose key we know (a
@@ -753,6 +753,11 @@ tacky::type tacky_muxvoice {
     method OnFrameKey {jid identity index key} {
         if {![dict exists $Sess $jid]} {
             jlog inform "muxvoice: a frame key for $jid, a call we are not in: dropped"
+            return
+        }
+        if {$identity eq [$self SelfIdentity $jid]} {
+            # Our own sending ring is filled by us alone.
+            jlog inform "muxvoice: a frame key for $jid under our own identity dropped"
             return
         }
         if {[dict get $Sess $jid e2ee] eq ""} {

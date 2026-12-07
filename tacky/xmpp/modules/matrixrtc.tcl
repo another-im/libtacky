@@ -266,13 +266,20 @@ tacky::type tacky_matrixrtc {
     method Kind {jid} { return matrixrtc }
     method LogTag {} { return matrixrtc }
 
-    # Our member key (user|device), our LiveKit identity when the SFU names
-    # none (user:device), our nick (the Matrix user).
+    # Our member key (user|device), our LiveKit identity as a member's is
+    # derived (IdentityOf: user:device, generation B's [user, member id]
+    # hashed), our nick (the Matrix user).
     method SelfKey {jid} {
         lassign [$self Me] me dev
         return $me|$dev
     }
-    method SelfIdentity {jid} { join [$self Me] : }
+    method SelfIdentity {jid} {
+        lassign [$self Me] me dev
+        if {[dict exists $Sess $jid] && [dict getdef [dict get $Sess $jid] gen A] eq "B"} {
+            return [RtcIdentity $me [dict get $Sess $jid member_id]]
+        }
+        return "$me:$dev"
+    }
     method MeNick {jid} { lindex [$self Me] 0 }
 
     # A member's JID: the Matrix user's at the gateway.
@@ -2008,6 +2015,12 @@ tacky::type tacky_matrixrtc {
             return
         }
         set identity [IdentityOf $m]
+        if {$identity eq [$self SelfIdentity $jid]} {
+            # Our own sending ring is filled by us alone.
+            jlog inform "matrixrtc: a call key from $sender $dev under our own identity dropped"
+            incr Refused
+            return
+        }
         if {[dict getdef [dict get $Sess $jid] e2ee ""] eq ""} {
             # Before the JoinResponse: set once the frame E2EE is open; one
             # key per sender and index (a resend replaces it).

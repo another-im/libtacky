@@ -42,7 +42,9 @@
 #                          identity IdentityOf's (a type's proc); its
 #                          `extra` dict, if any, rides on its <State> row
 #   SelfKey JID            our own key among them
-#   SelfIdentity JID       our LiveKit identity when the SFU names none
+#   SelfIdentity JID       our LiveKit identity as we derive it: our own
+#                          keys' (KeyId), and our participant's when the
+#                          SFU names none
 #   PeerJid JID MEMBER     a member's JID for the host
 #   LeftMember JID KEY     {user identity peer} of a member who left
 #   MeNick JID             our own nick
@@ -180,6 +182,10 @@ tacky::type::macro livekit_engine {ns} {
     # Our own participant id in the SFU's room (the JoinResponse's).
     method SelfId {jid} { dict getdef [dict get $Sess $jid] self_identity "" }
 
+    # The identity our own frame keys are filed under (OnJoined): derived
+    # here, not the SFU's word.
+    method KeyId {jid} { dict getdef [dict get $Sess $jid] key_identity "" }
+
     # -- the per-member key policy (Olm-carried frame keys) -----------------
     #
     # A call whose every member sends its own frame key to the others'
@@ -218,7 +224,7 @@ tacky::type::macro livekit_engine {ns} {
                     set i [dict get $a index]
                     set key [::tacky::crypto::random 32]
                     dict set Sess $jid keys $i $key
-                    $self E2ee set_key $jid [$self SelfId $jid] $i $key
+                    $self E2ee set_key $jid [$self KeyId $jid] $i $key
                 }
                 send {
                     # TO is a list of members: every member the policy
@@ -230,7 +236,7 @@ tacky::type::macro livekit_engine {ns} {
                 }
                 use {
                     dict set Sess $jid key_index [dict get $a index]
-                    $self E2ee use_key $jid [$self SelfId $jid] [dict get $a index]
+                    $self E2ee use_key $jid [$self KeyId $jid] [dict get $a index]
                     $self PolicyUsed $jid
                 }
             }
@@ -704,9 +710,19 @@ tacky::type::macro livekit_engine {ns} {
     method OnJoined {jid e} {
         set s [dict get $Sess $jid]
         dict set Sess $jid sid [dict getdef $e sid ""]
-        set me [dict getdef $e identity ""]
-        if {$me eq ""} { set me [$self SelfIdentity $jid] }
-        dict set Sess $jid self_identity $me
+        # Who the SFU says we are names our own participant in its
+        # updates; which key ring our frames are sent under is ours to
+        # say: the identity we derive (SelfIdentity), never the SFU's, or
+        # an SFU naming us after a member would have that member's keys
+        # land in our sending ring.
+        set me [$self SelfIdentity $jid]
+        set said [dict getdef $e identity ""]
+        if {$me eq ""} { set me $said }
+        if {$said ne "" && $said ne $me} {
+            jlog inform "[$self LogTag]: $jid: the SFU names us \"$said\", not \"$me\"; our keys stay under \"$me\""
+        }
+        dict set Sess $jid self_identity [expr {$said ne "" ? $said : $me}]
+        dict set Sess $jid key_identity $me
         # LiveKit's RTCIceServer dicts as the backends take ICE servers:
         # stun:/turn: URLs, a TURN server's credentials in the URL.
         set ice [IceUrls [dict getdef $e ice_servers {}]]
