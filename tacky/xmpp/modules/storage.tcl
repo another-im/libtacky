@@ -181,6 +181,11 @@ tacky::type tacky_storage {
     # Why the store is locked: startup (found locked at construction),
     # manual (the host's `lock`), or "" while not locked.
     variable LockedBy ""
+    # The keyrings OpenStore moved aside in this process, found beside an
+    # accounts.db that opens with no key and that no decrypt left so (their
+    # new names); `storage info` foundPlaintext while there are any, until
+    # the store is encrypted, restored or destroyed.
+    variable FoundPlaintext {}
     # Whether the last unlock in this process found the keyring's delay
     # vouched for by the key (the keyring's `autolock_verified`); 1 before
     # any unlock and for a keyring this process wrote.
@@ -213,6 +218,11 @@ tacky::type tacky_storage {
         # deleting it.
         set State [$self OpenStore]
         if {$State eq "locked"} { set LockedBy startup }
+        if {[llength $FoundPlaintext]} {
+            # After the constructor, so the client that is being built is
+            # there to carry it.
+            tacky::clock after idle [list $options(-owner) emit storage <FoundPlaintext> -keyrings $FoundPlaintext]
+        }
         $self CleanStaleMarker
         set Booted [expr {[$self status] ni {locked pending-encrypt}}]
     }
@@ -539,19 +549,32 @@ tacky::type tacky_storage {
     #   the store under the DEK once the secret has been checked. Nothing on
     #   disk is deleted or created before then.
     # - A keyring beside a file that exists, has content, and opens with no
-    #   key: the keyring is stale -- a decrypt migration that crashed after
-    #   swapping the file and before deleting the keyring -- so it goes and
-    #   the store is plaintext.
+    #   key: the keyring is stale only when `.storage-decrypted` says a
+    #   decrypt reached its swap (a decrypt that crashed after swapping the
+    #   file and before deleting the keyring); then it goes and the store is
+    #   plaintext. Without that mark the file is one restored or put there
+    #   by something else (or left by a decrypt of a version before the
+    #   mark), and the keyrings are the only copies of the DEKs the
+    #   per-account files are under: both are moved aside, never deleted
+    #   (`<name>.orphan-<microseconds>`, MoveKeyringAside), the store opens
+    #   plaintext, and the host is told -- `storage info` `foundPlaintext`
+    #   and `storage <FoundPlaintext>` -- so its policy can encrypt the
+    #   store again and tell the person. (Until 1.3.5 the keyrings were
+    #   deleted on sight, silently.) A keyring that cannot be moved leaves
+    #   the store locked.
     # - No keyring and an encrypted file: a store keyed by a passphrase
     #   directly, from before the keyring. Locked; `unlock -passphrase`
     #   adopts it.
     #
     # The main keyring (data.keys) follows the call keyring's rule: beside an
-    # accounts.db with content that opens with no key it is stale -- the same
-    # decrypt, which deletes data.keys before accounts.db.keys, cut short
-    # before either went -- and goes too, first. Beside a missing or empty
-    # accounts.db it stays, as the call keyring does: it is the only copy of
-    # the key every per-account store is under. One beside an encrypted
+    # accounts.db with content that opens with no key, and the decrypt's mark,
+    # it is stale -- the same decrypt, which deletes data.keys before
+    # accounts.db.keys, cut short before either went -- and goes too, first.
+    # Alone beside such a file with no mark (accounts.db and its keyring lost
+    # and a fresh one made since) it is moved aside the same way, and told
+    # the same way: it is the only copy of the key the per-account stores
+    # are under. Beside a missing or empty
+    # accounts.db it stays, as the call keyring does. One beside an encrypted
     # accounts.db with no call keyring is not repaired here; `unlock` says so.
     method OpenStore {} {
         $self CloseStore
@@ -561,25 +584,80 @@ tacky::type tacky_storage {
             set Store [tacky_store ${selfns}::store]
             return plaintext
         }
+        # The decrypt's mark is read once and goes whatever follows: past
+        # this open it is either used or stale (a decrypt that crashed in
+        # its staging, the live files still encrypted).
+        set decrypted [$self DecryptedMarkRead]
+        $self DecryptedMarkDelete
         if {[$self HasKeyring]} {
             if {![HasContent $path]} { return locked }
             switch -- [$self Probe $path] {
                 opens {
-                    if {[$self HasMainKeyring]} {
-                        ::tacky::core::keyring::delete [$self MainKeyringPath]
+                    if {!$decrypted} {
+                        # data.keys first, as every removal goes.
+                        if {[$self HasMainKeyring]
+                                && ![$self MoveKeyringAside [$self MainKeyringPath]]} {
+                            return locked
+                        }
+                        if {![$self MoveKeyringAside [$self KeyringPath]]} { return locked }
+                    } else {
+                        if {[$self HasMainKeyring]} {
+                            ::tacky::core::keyring::delete [$self MainKeyringPath]
+                        }
+                        ::tacky::core::keyring::delete [$self KeyringPath]
                     }
-                    ::tacky::core::keyring::delete [$self KeyringPath]
                 }
                 wrong { return locked }
             }
         } elseif {[HasContent $path]} {
             if {[$self Probe $path] eq "wrong"} { return locked }
             if {[$self HasMainKeyring]} {
-                ::tacky::core::keyring::delete [$self MainKeyringPath]
+                if {$decrypted} {
+                    ::tacky::core::keyring::delete [$self MainKeyringPath]
+                } elseif {![$self MoveKeyringAside [$self MainKeyringPath]]} {
+                    return locked
+                }
             }
         }
         set Store [tacky_store ${selfns}::store -path $path]
         return plaintext
+    }
+
+    # Rename the keyring at `path` to `<path>.orphan-<microseconds>`, beside
+    # it, and note the new name in FoundPlaintext; whether it moved.
+    method MoveKeyringAside {path} {
+        set to $path.orphan-[tacky::clock microseconds]
+        if {[catch {file rename -- $path $to} err]} {
+            catch {jlog warn "storage: could not move the keyring $path aside: $err"}
+            return 0
+        }
+        catch {jlog warn "storage: accounts.db opens without a key beside its keyring, and no decrypt left it so; the keyring is kept as $to"}
+        lappend FoundPlaintext $to
+        return 1
+    }
+
+    # `.storage-decrypted` in the config directory: written by a decrypt
+    # before its swap and deleted after its keyrings went (FinishMigration),
+    # it is what tells OpenStore that a keyring beside an accounts.db that
+    # opens with no key was left by that decrypt cut short, rather than a
+    # plaintext file restored or put beside the keyring.
+    method DecryptedMarkPath {} {
+        return [file join $options(-config-dir) .storage-decrypted]
+    }
+
+    method DecryptedMarkRead {} {
+        expr {$options(-config-dir) ne "" && [file isfile [$self DecryptedMarkPath]]}
+    }
+
+    method DecryptedMarkWrite {} {
+        set fh [open [$self DecryptedMarkPath] w]
+        try { puts -nonewline $fh decrypt } finally { close $fh }
+    }
+
+    method DecryptedMarkDelete {} {
+        if {$options(-config-dir) ne ""} {
+            catch {file delete -- [$self DecryptedMarkPath]}
+        }
     }
 
     # Open accounts.db under `dek`, the DEK a keyring slot just unwrapped;
@@ -817,7 +895,8 @@ tacky::type tacky_storage {
         dict create status [$self status] slots [dict get $li slots] \
             hardware [dict get $li hardware] autolock $autolock lockedBy $LockedBy \
             autolockVerified $verified split $split tier $tier \
-            mainSlots [dict get $mi slots] mainHardware [dict get $mi hardware]
+            mainSlots [dict get $mi slots] mainHardware [dict get $mi hardware] \
+            {*}[if {[llength $FoundPlaintext]} {list foundPlaintext 1}]
     }
 
     # The one secret among -passphrase, -pin and -key in $args, as {kind
@@ -1450,6 +1529,7 @@ tacky::type tacky_storage {
         }
         $self MarkerDelete
         set LockedBy ""
+        set FoundPlaintext {}
         # Reopen at the same path so the backend is usable again rather than
         # needing a restart: what the client finds is a fresh, empty store.
         set State [$self OpenStore]
@@ -1772,6 +1852,7 @@ tacky::type tacky_storage {
         $self OpenWithDek $dek passphrase $passphrase
         set State unlocked
         set LockedBy ""
+        set FoundPlaintext {}
         $self Resume
         $options(-owner) emit storage <Imported> -accounts [dict get $r accounts]
         return $r
@@ -1867,13 +1948,27 @@ tacky::type tacky_storage {
         # failed part-way, and a leftover manifest is not ours to restage.
         $self RefuseUnfinishedSwap
         $options(-owner) DisconnectAllAccounts
-        set staged [$self Migrate $direction $secretKind $secret $plan]
+        if {$direction eq "decrypt"} {
+            # The mark goes down before the swap, so a crash between the
+            # swap and the keyrings' deletion below is told, at the next
+            # start, from a plaintext file somebody else put beside them.
+            $self DecryptedMarkWrite
+        }
+        if {[catch {$self Migrate $direction $secretKind $secret $plan} staged opts]} {
+            # A staging that failed left the live files as they were; a swap
+            # that failed part-way is finished at the next start, which
+            # needs the mark.
+            if {![file exists [file join $options(-config-dir) .storage-migrate manifest]]} {
+                $self DecryptedMarkDelete
+            }
+            return -options $opts $staged
+        }
         if {$direction eq "decrypt"} {
             # The plaintext files are live; the keyrings that opened the
             # encrypted ones are the last thing to go, the main one first
             # (DestroyStore's order). A crash before these lines is caught
             # by the store, which drops a keyring found beside a file that
-            # opens with no key.
+            # opens with no key while the mark is down.
             if {$options(-config-dir) ne ""} {
                 file delete -force -- [$self MainKeyringPath]
             }
@@ -1919,6 +2014,7 @@ tacky::type tacky_storage {
         lassign [$self SecretArg $args {passphrase pin key}] kind secret
         $self DropOrphanMainKeyring
         $self FinishMigration encrypt $kind $secret unlocked
+        set FoundPlaintext {}
         $options(-owner) emit storage <Unlocked> -tier main
         return
     }

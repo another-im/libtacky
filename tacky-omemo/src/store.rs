@@ -36,8 +36,17 @@ use crate::{Error, Key, KeyPair, Legacy, Profile, Signature, V2, wire};
 pub const PREKEYS: usize = 100;
 
 /// How many base keys of key exchanges without a one-time pre-key a store
-/// remembers ([`Store::note_accepted_base`]), oldest forgotten first.
+/// remembers ([`Store::note_accepted_base`]). Past it the oldest of the
+/// sender that has the most goes, so senders who stay within
+/// [`MAX_ACCEPTED_BASES_PER_SENDER`] lose theirs only to a crowd of others.
 pub const MAX_ACCEPTED_BASES: usize = 2000;
+
+/// How many of those base keys one sender (one identity key) keeps, its
+/// oldest forgotten first: one peer repeating key exchanges pushes out only
+/// its own, never another's (audit 2026-12-07 L7). A device that starts
+/// over that many times within one signed pre-key's life is not one that
+/// needs its oldest key exchange refused as a replay.
+pub const MAX_ACCEPTED_BASES_PER_SENDER: usize = 64;
 
 /// How many spent one-time pre-keys a store holds at most while the host
 /// holds them ([`Store::hold_spent_prekeys`]), the oldest wiped first: a
@@ -95,12 +104,13 @@ pub struct Store {
     /// pre-keys 2 to 101.
     next_id: u32,
     /// The base keys of the key exchanges accepted without a one-time
-    /// pre-key, each with the signed pre-key it was made against, oldest
-    /// first: such a key exchange consumes nothing, so without these it
-    /// could be accepted again once the host has dropped the session it
-    /// made. An entry goes with its signed pre-key, and the oldest past
-    /// [`MAX_ACCEPTED_BASES`].
-    accepted: Vec<(u32, Key)>,
+    /// pre-key, each with the signed pre-key it was made against and the
+    /// sender's identity key, oldest first: such a key exchange consumes
+    /// nothing, so without these it could be accepted again once the host
+    /// has dropped the session it made. An entry goes with its signed
+    /// pre-key, and past [`MAX_ACCEPTED_BASES_PER_SENDER`] or
+    /// [`MAX_ACCEPTED_BASES`] as [`Store::note_accepted_base`] says.
+    accepted: Vec<(u32, Key, Key)>,
     /// The one-time pre-keys key exchanges used while the host held them
     /// ([`Store::hold_spent_prekeys`]), oldest first: out of the bundle,
     /// their secrets kept for another sender's key exchange made against
@@ -164,7 +174,7 @@ impl Store {
     pub fn rotate_signed_prekey(&mut self) -> Result<(), Error> {
         let next = SignedPreKey::generate(self.take_id(), &self.identity)?;
         if let Some(forgotten) = self.previous.replace(std::mem::replace(&mut self.signed, next)) {
-            self.accepted.retain(|(id, _)| *id != forgotten.id);
+            self.accepted.retain(|(id, _, _)| *id != forgotten.id);
         }
         Ok(())
     }
@@ -175,21 +185,36 @@ impl Store {
     /// window rather than until the next rotation. Whether there was one.
     pub fn forget_previous_signed_prekey(&mut self) -> bool {
         let Some(forgotten) = self.previous.take() else { return false };
-        self.accepted.retain(|(id, _)| *id != forgotten.id);
+        self.accepted.retain(|(id, _, _)| *id != forgotten.id);
         true
     }
 
-    /// Note that a key exchange with base key `base` against the signed
-    /// pre-key `signed_prekey_id` and without a one-time pre-key was
-    /// accepted: [`Error::State`] when it was noted before, the key
-    /// exchange being a replay.
-    pub fn note_accepted_base(&mut self, signed_prekey_id: u32, base: &Key) -> Result<(), Error> {
-        if self.accepted.iter().any(|(_, seen)| seen == base) {
+    /// Note that a key exchange from the identity key `sender` with base
+    /// key `base` against the signed pre-key `signed_prekey_id` and without
+    /// a one-time pre-key was accepted: [`Error::State`] when it was noted
+    /// before, the key exchange being a replay. The sender's oldest goes
+    /// past [`MAX_ACCEPTED_BASES_PER_SENDER`] of its own; past
+    /// [`MAX_ACCEPTED_BASES`] in all, the oldest of the sender with the
+    /// most.
+    pub fn note_accepted_base(&mut self, signed_prekey_id: u32, sender: &Key, base: &Key) -> Result<(), Error> {
+        if self.accepted.iter().any(|(_, _, seen)| seen == base) {
             return Err(Error::State);
         }
-        self.accepted.push((signed_prekey_id, *base));
-        let excess = self.accepted.len().saturating_sub(MAX_ACCEPTED_BASES);
-        self.accepted.drain(..excess);
+        if self.accepted.iter().filter(|(_, from, _)| from == sender).count() >= MAX_ACCEPTED_BASES_PER_SENDER {
+            let oldest = self.accepted.iter().position(|(_, from, _)| from == sender).expect("counted");
+            self.accepted.remove(oldest);
+        }
+        self.accepted.push((signed_prekey_id, *sender, *base));
+        while self.accepted.len() > MAX_ACCEPTED_BASES {
+            let mut counts: std::collections::HashMap<&Key, usize> = std::collections::HashMap::new();
+            for (_, from, _) in &self.accepted {
+                *counts.entry(from).or_default() += 1;
+            }
+            // The first sender (oldest entry first) among those with the most.
+            let most = counts.values().copied().max().unwrap_or(0);
+            let oldest = self.accepted.iter().position(|(_, from, _)| counts[from] == most).expect("not empty");
+            self.accepted.remove(oldest);
+        }
         Ok(())
     }
 
@@ -205,6 +230,9 @@ impl Store {
                 if self.spent.len() >= MAX_SPENT_PREKEYS {
                     self.spent.remove(0);
                 }
+                // Grown by a buffer of its own, the one it outgrows wiped:
+                // a plain push would free that one with the held secrets.
+                crate::reserve_wiped(&mut self.spent, 1);
                 self.spent.push(prekey.clone());
             }
             return Some(prekey.pair.clone());
@@ -212,17 +240,18 @@ impl Store {
         self.spent.iter().find(|prekey| prekey.id == id).map(|prekey| prekey.pair.clone())
     }
 
-    /// [`Store::take_prekey`] for a key exchange with base key `base`
-    /// against the signed pre-key `signed_prekey_id`: a pre-key held as
+    /// [`Store::take_prekey`] for a key exchange from the identity key
+    /// `sender` with base key `base` against the signed pre-key
+    /// `signed_prekey_id`: a pre-key held as
     /// spent, or taken while the host holds them, has the base key noted,
     /// and a base key noted before is [`Error::State`] (the same key
     /// exchange again, a replay). [`Error::Prekey`] when there is no such
     /// pre-key.
-    pub fn take_prekey_for(&mut self, id: u32, signed_prekey_id: u32, base: &Key) -> Result<KeyPair, Error> {
+    pub fn take_prekey_for(&mut self, id: u32, signed_prekey_id: u32, sender: &Key, base: &Key) -> Result<KeyPair, Error> {
         let held = self.holding || self.spent.iter().any(|prekey| prekey.id == id);
         let pair = self.take_prekey(id).ok_or(Error::Prekey)?;
         if held {
-            self.note_accepted_base(signed_prekey_id, base)?;
+            self.note_accepted_base(signed_prekey_id, sender, base)?;
         }
         Ok(pair)
     }
@@ -288,8 +317,10 @@ impl Store {
         //   3  previous signed pre-key    the same message, absent when none
         //   4  one-time pre-key, repeated message: 1 id, 2 secret
         //   5  next id                    uint32
-        //   6  accepted base key, repeated message: 1 signed pre-key id, 2 base key
-        //      (absent from records before 2026-10-07, read as none)
+        //   6  accepted base key, repeated message: 1 signed pre-key id, 2 base key,
+        //      3 the sender's identity key (absent from records before
+        //      2026-10-07, read as none; 3 since 1.3.5, absent read as 32
+        //      zero bytes, one sender of its own)
         //   7  held spent one-time pre-key, repeated message: 1 id, 2 secret
         //      (since 1.3.0-beta6; absent, read as none)
         //   8  holding                    uint32 1 while spent pre-keys are
@@ -310,8 +341,8 @@ impl Store {
             store.nested(4, prekey_len(prekey)).uint(1, prekey.id.into()).bytes(2, &prekey.pair.secret);
         }
         store.uint(5, self.next_id.into());
-        for (id, base) in &self.accepted {
-            store.nested(6, accepted_len(*id, base)).uint(1, (*id).into()).bytes(2, base);
+        for (id, sender, base) in &self.accepted {
+            store.nested(6, accepted_len(*id, sender, base)).uint(1, (*id).into()).bytes(2, base).bytes(3, sender);
         }
         for prekey in &self.spent {
             store.nested(7, prekey_len(prekey)).uint(1, prekey.id.into()).bytes(2, &prekey.pair.secret);
@@ -331,7 +362,7 @@ impl Store {
             + self.previous.as_ref().map_or(0, |previous| bytes_len(3, previous.encoded_len()))
             + self.prekeys.iter().map(|prekey| bytes_len(4, prekey_len(prekey))).sum::<usize>()
             + uint_len(5, self.next_id.into())
-            + self.accepted.iter().map(|(id, base)| bytes_len(6, accepted_len(*id, base))).sum::<usize>()
+            + self.accepted.iter().map(|(id, sender, base)| bytes_len(6, accepted_len(*id, sender, base))).sum::<usize>()
             + self.spent.iter().map(|prekey| bytes_len(7, prekey_len(prekey))).sum::<usize>()
             + if self.holding { uint_len(8, 1) } else { 0 }
     }
@@ -355,7 +386,11 @@ impl Store {
         let accepted = crate::read_repeated(&fields, 6, |value| match value {
             Value::Bytes(message) => {
                 let fields = protobuf::fields(message)?;
-                Ok((id(protobuf::uint(&fields, 1)?)?, array(protobuf::bytes(&fields, 2)?)?))
+                let sender = match protobuf::bytes(&fields, 3)? {
+                    None => [0; 32],
+                    sender => array(sender)?,
+                };
+                Ok((id(protobuf::uint(&fields, 1)?)?, sender, array(protobuf::bytes(&fields, 2)?)?))
             }
             Value::Varint(_) => Err(Error::Encoding),
         })?;
@@ -453,8 +488,8 @@ fn prekey_len(prekey: &PreKey) -> usize {
 
 /// The length of an accepted base key's message in field 6 of
 /// [`Store::to_bytes`].
-fn accepted_len(id: u32, base: &Key) -> usize {
-    protobuf::uint_len(1, id.into()) + protobuf::bytes_len(2, base.len())
+fn accepted_len(id: u32, sender: &Key, base: &Key) -> usize {
+    protobuf::uint_len(1, id.into()) + protobuf::bytes_len(2, base.len()) + protobuf::bytes_len(3, sender.len())
 }
 
 impl SignedPreKey {
@@ -557,13 +592,42 @@ mod tests {
         assert_eq!(Store::from_bytes(&store.to_bytes()).unwrap(), store);
         // And with base keys of key exchanges noted, which a second note
         // refuses.
-        store.note_accepted_base(store.signed.id, &[9; 32]).unwrap();
-        store.note_accepted_base(store.previous.as_ref().unwrap().id, &[8; 32]).unwrap();
-        assert_eq!(store.note_accepted_base(store.signed.id, &[8; 32]), Err(Error::State));
+        store.note_accepted_base(store.signed.id, &[3; 32], &[9; 32]).unwrap();
+        store.note_accepted_base(store.previous.as_ref().unwrap().id, &[4; 32], &[8; 32]).unwrap();
+        assert_eq!(store.note_accepted_base(store.signed.id, &[3; 32], &[8; 32]), Err(Error::State));
         assert_eq!(Store::from_bytes(&store.to_bytes()).unwrap(), store);
         // The rotation that forgets a signed pre-key forgets its base keys.
         store.rotate_signed_prekey().unwrap();
         assert_eq!(store.accepted.len(), 1);
+    }
+
+    /// One peer's key exchanges cannot push another's base keys out of
+    /// the list (audit 2026-12-07 L7): a flood from one sender evicts only
+    /// its own, so the other's earlier key exchange is still a replay.
+    #[test]
+    fn one_sender_cannot_evict_another_senders_base_keys() {
+        let mut store = Store::generate().unwrap();
+        let signed = store.signed.id;
+        store.note_accepted_base(signed, &[0xa1; 32], &[1; 32]).unwrap();
+        for n in 0..MAX_ACCEPTED_BASES as u32 + 5 {
+            let mut base = [2; 32];
+            base[..4].copy_from_slice(&n.to_le_bytes());
+            store.note_accepted_base(signed, &[0xb2; 32], &base).unwrap();
+        }
+        assert_eq!(store.note_accepted_base(signed, &[0xa1; 32], &[1; 32]), Err(Error::State), "the other sender's key exchange is still refused");
+        assert_eq!(store.accepted.len(), 1 + MAX_ACCEPTED_BASES_PER_SENDER, "the flooding sender keeps its own cap's worth");
+        // A crowd of senders filling the store pushes out the biggest
+        // sender's oldest first, the lone one's last.
+        for n in 0..MAX_ACCEPTED_BASES as u32 {
+            let mut sender = [0xc3; 32];
+            sender[..4].copy_from_slice(&n.to_le_bytes());
+            let mut base = [4; 32];
+            base[..4].copy_from_slice(&n.to_le_bytes());
+            store.note_accepted_base(signed, &sender, &base).unwrap();
+        }
+        assert_eq!(store.accepted.len(), MAX_ACCEPTED_BASES);
+        assert!(store.accepted.iter().all(|(_, from, _)| *from != [0xb2; 32]), "the flooder's went first");
+        assert_eq!(Store::from_bytes(&store.to_bytes()).unwrap(), store, "senders are in the record");
     }
 
     /// Held spent pre-keys: kept while held, returned again, at most a
@@ -581,8 +645,8 @@ mod tests {
         let pair = (pair, store.take_prekey(held).unwrap());
         assert!(store.bundle().prekeys.iter().all(|(id, _)| *id != held), "out of the bundle");
         assert_eq!(store.take_prekey(held).as_ref(), Some(&pair.1), "held: there again");
-        assert_eq!(store.take_prekey_for(held, store.signed.id, &[7; 32]).unwrap(), pair.1);
-        assert_eq!(store.take_prekey_for(held, store.signed.id, &[7; 32]), Err(Error::State), "one key exchange once");
+        assert_eq!(store.take_prekey_for(held, store.signed.id, &[6; 32], &[7; 32]).unwrap(), pair.1);
+        assert_eq!(store.take_prekey_for(held, store.signed.id, &[6; 32], &[7; 32]), Err(Error::State), "one key exchange once");
         let back = Store::from_bytes(&store.to_bytes()).unwrap();
         assert_eq!((back.spent_prekeys(), back.holding), (1, true), "the record holds as the store did");
         for _ in 0..MAX_SPENT_PREKEYS + 5 {
@@ -642,9 +706,9 @@ mod tests {
                 out.bytes(4, &message.finish());
             }
             out.uint(5, store.next_id.into());
-            for (id, base) in &store.accepted {
+            for (id, sender, base) in &store.accepted {
                 let mut message = Writer::new();
-                message.uint(1, (*id).into()).bytes(2, base);
+                message.uint(1, (*id).into()).bytes(2, base).bytes(3, sender);
                 out.bytes(6, &message.finish());
             }
             for prekey in &store.spent {
@@ -664,8 +728,8 @@ mod tests {
                 let mut store = Store::generate().unwrap();
                 store.renumber_prekeys(first).unwrap();
                 store.rotate_signed_prekey().unwrap();
-                store.note_accepted_base(store.signed.id, &[9; 32]).unwrap();
-                store.note_accepted_base(store.previous.as_ref().unwrap().id, &[8; 32]).unwrap();
+                store.note_accepted_base(store.signed.id, &[3; 32], &[9; 32]).unwrap();
+                store.note_accepted_base(store.previous.as_ref().unwrap().id, &[4; 32], &[8; 32]).unwrap();
                 if held {
                     store.hold_spent_prekeys(true);
                     let (one, two) = (store.bundle().prekeys[0].0, store.bundle().prekeys[1].0);
@@ -833,7 +897,7 @@ mod tests {
         assert!(!store.forget_previous_signed_prekey(), "none yet");
         let first = store.signed.id;
         store.rotate_signed_prekey().unwrap();
-        store.note_accepted_base(first, &[4; 32]).unwrap();
+        store.note_accepted_base(first, &[5; 32], &[4; 32]).unwrap();
         assert!(store.signed_prekey(first).is_some());
         assert!(store.forget_previous_signed_prekey());
         assert_eq!((store.signed_prekey(first), store.accepted.len()), (None, 0));

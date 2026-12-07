@@ -142,11 +142,17 @@ fn invert_mod_q(a: &Narrow, q: &Narrow, params: MontyParams<{ Narrow::LIMBS }>) 
     MontyForm::new(a, params).pow_bounded_exp(&q.wrapping_sub(&Narrow::from_u8(2)), Q_BITS).retrieve()
 }
 
-/// Our long-term key: the public part and x. Wiped when dropped.
-#[derive(Debug)]
+/// Our long-term key: the public part and x. Wiped when dropped; its
+/// Debug shows the public part and never x.
 pub struct DsaKey {
     public: Public,
     x: Narrow,
+}
+
+impl std::fmt::Debug for DsaKey {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("DsaKey").field("public", &self.public).field("x", &"<redacted>").finish()
+    }
 }
 
 impl Zeroize for DsaKey {
@@ -405,6 +411,17 @@ pub(crate) mod tests {
             bytes.extend(mpi::encode(part));
         }
         DsaKey::from_bytes(&bytes).unwrap()
+    }
+
+    /// `{:?}` of our key shows its public part and never x (audit
+    /// 2026-12-07 L8): a derived Debug printed the long-term private key
+    /// into any log or panic message that formatted it.
+    #[test]
+    fn debug_never_prints_the_private_key() {
+        let key = rfc6979_key();
+        let shown = format!("{key:?} {key:#?}").to_lowercase();
+        assert!(!shown.contains("411602cb19a6ccc34494d79d98ef1e7ed5af25f7"), "{shown}");
+        assert!(shown.contains("dsakey") && shown.contains("5df5e01ded31d029"), "{shown}");
     }
 
     fn sha256(data: &[u8]) -> [u8; 32] {

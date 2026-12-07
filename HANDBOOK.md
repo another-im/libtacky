@@ -2,7 +2,7 @@
 
 Generated from `schema/tacky.schema.json` and `docs/` by `make handbook`. Do not edit.
 
-libtacky is a headless XMPP client: a host drives it with requests and gets back replies and events. Schema version 1: 72 modules, 679 methods, 239 events, 241 types.
+libtacky is a headless XMPP client: a host drives it with requests and gets back replies and events. Schema version 1: 72 modules, 679 methods, 240 events, 241 types.
 
 ## Contents
 
@@ -391,9 +391,9 @@ The encrypted store: lock screen, unlock, encryption on and off, PIN and device 
     BackupFormat = "sealed" | "plain"
     BackupSummary = {accounts: [string], bytes: int, entries?: [BackupEntry], ...}
     BackupEntry = {size?: int, ...}
-    StorageInfoReply = {autolock?: int, autolockVerified?: bool, hardware?: [string],
-                        mainHardware?: [string], mainSlots?: [string], slots?: [string],
-                        split?: bool, tier?: string, ...}
+    StorageInfoReply = {autolock?: int, autolockVerified?: bool, foundPlaintext?: bool,
+                        hardware?: [string], lockedBy?: string, mainHardware?: [string],
+                        mainSlots?: [string], slots?: [string], split?: bool, tier?: string, ...}
     BackupInfo = {created: int, entries: int, version: int, encrypted?: bool, format?: string, ...}
     StorageStatus = "locked" | "plaintext" | "call" | "unlocked" | "pending-encrypt" | "pending-decrypt"
 
@@ -427,7 +427,7 @@ The encrypted store: lock screen, unlock, encryption on and off, PIN and device 
 
 `BackupEntry`: One store inside a backup.
 
-`StorageInfoReply`: A reply or event object; fields not listed arrive as strings. `autolockVerified`: Whether the last unlock found the autolock delay set with the key. False when it was edited in the keyring file, changed by a slot deleted from it, set while locked, or carried over from an older keyring. libtacky runs no timer: the host locks after `autolock` itself, and decides whether to trust an unvouched value (ask the user, lock sooner). True before any unlock in this process. `mainHardware`: Since 1.0.4. The main keyring's slots that need the 32 bytes the device holds (K2); on a store not split, `hardware`. `mainSlots`: Since 1.0.4. The main keyring's slots; on a store not split, `slots`. `split`: Since 1.0.4. Whether the store is in two tiers: accounts.db (the call tier) and the per-account stores (the main tier, keyring data.keys) under keys of their own. `tier`: Since 1.0.4. What is open: `none` (plaintext or locked), `call` (accounts.db only) or `main` (everything; an unlocked store that is not split).
+`StorageInfoReply`: A reply or event object; fields not listed arrive as strings. `autolockVerified`: Whether the last unlock found the autolock delay set with the key. False when it was edited in the keyring file, changed by a slot deleted from it, set while locked, or carried over from an older keyring. libtacky runs no timer: the host locks after `autolock` itself, and decides whether to trust an unvouched value (ask the user, lock sooner). True before any unlock in this process. `foundPlaintext`: Since 1.3.5; present, and true, only when this start found accounts.db opening with no key beside its keyring(s) though no decrypt left it so (a file restored or put there, or a decrypt of an older version cut short): the keyrings were moved aside, never deleted (`<name>.orphan-<microseconds>` beside them, so the keys stay recoverable), and the store opened plaintext; told as `storage <FoundPlaintext>` too. A host that keeps its stores encrypted encrypts again and tells the person. Gone again once the store is encrypted, restored or destroyed. `lockedBy`: Why the store is locked: `startup` (found locked at start), `manual` (the host's `lock`), "" while not locked. `mainHardware`: Since 1.0.4. The main keyring's slots that need the 32 bytes the device holds (K2); on a store not split, `hardware`. `mainSlots`: Since 1.0.4. The main keyring's slots; on a store not split, `slots`. `split`: Since 1.0.4. Whether the store is in two tiers: accounts.db (the call tier) and the per-account stores (the main tier, keyring data.keys) under keys of their own. `tier`: Since 1.0.4. What is open: `none` (plaintext or locked), `call` (accounts.db only) or `main` (everything; an unlocked store that is not split).
 
 `BackupInfo`: What a backup file says about itself.
 
@@ -438,6 +438,7 @@ Events:
     storage <Destroyed> {}
     storage <Exported> {accounts?: [string], bytes?: int, entries?: int, format?: string,
                         path?: string}
+    storage <FoundPlaintext> {keyrings: [string]}
     storage <Imported> {accounts?: [string]}
     storage <Locked> {reason?: string}
     storage <MigrateProgress> {done?: int, total?: int}         reserved, not emitted yet
@@ -448,6 +449,7 @@ Events:
 
 - `<Destroyed>`: The store was destroyed.
 - `<Exported>`: A backup was written.
+- `<FoundPlaintext>`: Since 1.3.5. At start, accounts.db opened with no key beside its keyring(s) though no decrypt left it so: the keyrings were moved aside (not deleted) and the store is plaintext now (`storage info` foundPlaintext). Until 1.3.5 the keyrings were deleted without a word. A host that keeps its stores encrypted encrypts again and tells the person; per-account stores still under the old key stay unreadable unless the person restores the keyrings by hand.
 - `<Imported>`: A backup was restored.
 - `<Locked>`: The store locked.
 - `<MigrateProgress>`: Progress of a store migration. Both clients listen for it (StorageController.cpp, state/storage.ts) and the web mock sends it; no Tacky module emits it today.

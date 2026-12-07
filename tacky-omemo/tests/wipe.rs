@@ -335,3 +335,37 @@ fn the_look_finds_what_is_left_behind() {
     });
     assert!(found >= 1, "{found}");
 }
+
+/// Pre-keys key exchanges use while the host holds them are kept among the
+/// spent ones; the list they are kept in grows by pushing, and the buffers
+/// it outgrows must not take their secrets with them (audit 2026-12-07 L6).
+#[test]
+fn holding_spent_prekeys_leaves_no_secret_in_freed_memory() {
+    let _case = case();
+    let mut store = Store::generate().unwrap();
+    let record = store.to_bytes();
+    let prekeys: Vec<(u32, Key)> = protobuf::fields(&record)
+        .unwrap()
+        .iter()
+        .filter(|(number, _)| *number == 4)
+        .take(9)
+        .map(|(_, value)| match value {
+            Value::Bytes(entry) => {
+                let entry = protobuf::fields(entry).unwrap();
+                (protobuf::uint(&entry, 1).unwrap().unwrap() as u32, key_field(&entry, 2))
+            }
+            Value::Varint(_) => unreachable!(),
+        })
+        .collect();
+    let secrets: Vec<Key> = prekeys.iter().map(|(_, secret)| *secret).collect();
+    store.hold_spent_prekeys(true);
+    let found = found_while(&secrets, || {
+        for (id, _) in &prekeys {
+            drop(store.take_prekey(*id).unwrap());
+        }
+        assert_eq!(store.spent_prekeys(), prekeys.len());
+        store.hold_spent_prekeys(false);
+        drop(store);
+    });
+    assert_eq!(found, 0, "a held pre-key's secret was freed unwiped");
+}

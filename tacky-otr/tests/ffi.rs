@@ -396,3 +396,45 @@ fn header_compiles_as_c() {
         Err(e) => panic!("no cc to compile the header with ({e}); set TACKY_CRYPTO_NO_CC to skip this check"),
     }
 }
+
+/// A call that changes an object's state checks every output before it
+/// does (audit 2026-12-07, the contract slip): a NULL `out` or `out_len`
+/// is TACKY_OTR_E_NULL with the object as it was, so the same call with
+/// good outputs still succeeds after.
+#[test]
+fn a_null_output_leaves_the_state_unchanged() {
+    unsafe {
+        let mut dh = null_mut();
+        assert_eq!(tacky_otr_dh_new(&mut dh), 0);
+        let mut big = [0u8; TACKY_OTR_MPI_MAX];
+        let mut hash = [0u8; 32];
+        let mut len = 0;
+        assert_eq!(tacky_otr_dh_commit(dh, big.as_mut_ptr(), big.len(), null_mut(), hash.as_mut_ptr()), TACKY_OTR_E_NULL);
+        assert_eq!(hash, [0; 32], "nothing written on a failure");
+        assert_eq!(tacky_otr_dh_commit(dh, null_mut(), big.len(), &mut len, hash.as_mut_ptr()), TACKY_OTR_E_NULL);
+        assert_eq!(tacky_otr_dh_commit(dh, big.as_mut_ptr(), big.len(), &mut len, hash.as_mut_ptr()), 0, "not committed by the failures");
+        tacky_otr_dh_free(dh);
+
+        // SMP up to message 3, then step 4 with a NULL out_len, then again.
+        let (fa, fb, ssid, secret) = ([1u8; 20], [2u8; 20], [3u8; 8], b"secret");
+        let (mut a, mut b) = (null_mut(), null_mut());
+        assert_eq!(tacky_otr_smp_new(&mut a), 0);
+        assert_eq!(tacky_otr_smp_new(&mut b), 0);
+        let m1 = smp_call(|o, c, l| tacky_otr_smp_step1(a, fa.as_ptr(), fb.as_ptr(), ssid.as_ptr(), secret.as_ptr(), secret.len(), o, c, l));
+        assert_eq!(tacky_otr_smp_step2a(b, m1.as_ptr(), m1.len()), 0);
+        let m2 = smp_call(|o, c, l| tacky_otr_smp_step2b(b, fb.as_ptr(), fa.as_ptr(), ssid.as_ptr(), secret.as_ptr(), secret.len(), o, c, l));
+        let m3 = smp_call(|o, c, l| tacky_otr_smp_step3(a, m2.as_ptr(), m2.len(), o, c, l));
+        let mut out = vec![0u8; TACKY_OTR_SMP_MAX];
+        let mut matched = -1;
+        assert_eq!(tacky_otr_smp_step4(b, m3.as_ptr(), m3.len(), out.as_mut_ptr(), out.len(), null_mut(), &mut matched), TACKY_OTR_E_NULL);
+        assert_eq!(matched, -1, "nothing written on a failure");
+        assert_eq!(tacky_otr_smp_step4(b, m3.as_ptr(), m3.len(), null_mut(), out.len(), &mut len, &mut matched), TACKY_OTR_E_NULL);
+        let m4 = smp_call(|o, c, l| tacky_otr_smp_step4(b, m3.as_ptr(), m3.len(), o, c, l, &mut matched));
+        assert_eq!(matched, 1);
+        let mut alice = -1;
+        assert_eq!(tacky_otr_smp_step5(a, m4.as_ptr(), m4.len(), &mut alice), 0);
+        assert_eq!(alice, 1);
+        tacky_otr_smp_free(a);
+        tacky_otr_smp_free(b);
+    }
+}
