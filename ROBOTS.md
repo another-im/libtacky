@@ -2358,6 +2358,10 @@ there that does not reach Ready is followed at once by one to the configured
 endpoint ("the standard XMPP connection algorithm applies"); a resume puts
 it back in play, a fresh session takes its own `<enabled/>`'s. A host's own
 `connect` while a location is untried spends it. Not for a WebSocket URL.
+Since the audit of 2026-12-07 (B6) a location's dial, like a redirect's,
+goes with the stream core's `public_only` (none of the target's loopback,
+private, link-local or unique-local addresses) unless the configured
+endpoint is itself private (stream.tcl ServerNamed, PrivateHost).
 The `<a/>` §4 recommends before a graceful close carries the durable count,
 as every `<a/>` does (the ack is the host's to release): the server sends
 again what was not stored rather than this device losing it. An SM-ID over
@@ -2595,6 +2599,13 @@ them. Line numbers drift.
   there) and that TLS binds to nothing. The LDAP shape (PLAIN alone with
   channel-binding types named) is the session suite's only: no rig server
   offers it.
+- **A LAN server behind a public name cannot redirect inside the LAN**
+  (2026-12-07, B6, left on purpose): a redirect's or `<enabled location/>`'s
+  target is dialled public-only unless the configured endpoint is private
+  by its own text (an address literal, a local name); a configured domain
+  whose SRV or A records point into the LAN is not told apart, so its
+  server's redirect to a private address fails as a resolve and the next
+  dial takes the configured endpoint.
 - **A second audio content is still taken** (the audit of 2026-12-07,
   H1, left on purpose): a peer's content-add of audio beside the call's
   audio is answered with a second microphone line. Since the fix round
