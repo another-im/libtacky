@@ -3858,6 +3858,8 @@ tacky::type tacky_message {
             set state [dict get $n tag]
             if {$state in {active composing paused inactive gone}} {
                 if {![IsRoomChatJid $chatJid]} { $self NoteStatesSeen $chatJid 1 }
+                # XEP-0085 §5.5: <gone/> is no state of a room's occupant.
+                if {$state eq "gone" && $nick ne "" && [IsRoomChatJid $chatJid]} return
                 if {[llength [xsearch $stanza delay -ns urn:xmpp:delay]]
                         || [$self Syncing $chatJid]} return
                 if {$nick ne ""} {
@@ -3921,7 +3923,10 @@ tacky::type tacky_message {
     # when the setting turns it off, to a room we are not in, and to a 1:1
     # peer (or a PM's occupant) not known to take them (§5.1: a standalone
     # notification only once the peer said it does; until then our
-    # messages' <active/> asks).
+    # messages' <active/> asks). Like a receipt, it goes only to a party
+    # that sees our presence (IfMarkerParty): typing says we are online and
+    # at the chat. <gone/> is never sent to a room (§5.5). Each carries an
+    # origin-id (XEP-0359), its id.
     tackymethod chat_state {args} {
         array set opts {-chat "" -state ""}
         array set opts $args
@@ -3939,17 +3944,27 @@ tacky::type tacky_message {
         set state $opts(-state)
         if {[IsRoomChatJid $opts(-chat)]} {
             regsub {\?join$} $opts(-chat) {} roomJid
+            if {$state eq "gone"} return
             if {[catch {$client muc is_joined -jid $roomJid} joined] || !$joined} return
-            $client write [j message -to $roomJid -type groupchat -id [new_wire_id] {
+            set rid [new_wire_id]
+            $client write [j message -to $roomJid -type groupchat -id $rid {
                 j $state -ns http://jabber.org/protocol/chatstates
                 j no-store -ns urn:xmpp:hints
+                j origin-id -ns urn:xmpp:sid:0 -id $rid
             }]
             return
         }
         if {[$self ChatStatesSupported $opts(-chat)] ne "1"} return
-        $client write [j message -to $opts(-chat) -type chat -id [new_wire_id] {
+        $self IfMarkerParty $opts(-chat) [list $self WriteChatState $opts(-chat) $state]
+    }
+
+    # A 1:1 chat state, once IfMarkerParty let it go.
+    method WriteChatState {to state} {
+        set rid [new_wire_id]
+        $client write [j message -to $to -type chat -id $rid {
             j $state -ns http://jabber.org/protocol/chatstates
             j no-store -ns urn:xmpp:hints
+            j origin-id -ns urn:xmpp:sid:0 -id $rid
         }]
     }
 
@@ -3999,6 +4014,7 @@ tacky::type tacky_message {
                 j encryption -ns urn:xmpp:eme:0 -namespace [::xmpp::client::omemo::ns v2]
             } else {
                 foreach n $content { j #as-is $n }
+                j origin-id -ns urn:xmpp:sid:0 -id $rid
             }
             if {$element eq "displayed" || $enc ne ""} {
                 j store -ns urn:xmpp:hints
@@ -10710,9 +10726,11 @@ tacky::type tacky_message {
             if {$lastId eq $serverId || $at <= $lastAt} return
         }
         dict set RoomMarked $chatJid [list $serverId $at]
-        $client write [j message -to $roomJid -type groupchat -id [new_wire_id] {
+        set rid [new_wire_id]
+        $client write [j message -to $roomJid -type groupchat -id $rid {
             j displayed -ns urn:xmpp:chat-markers:0 -id $serverId
             j store -ns urn:xmpp:hints
+            j origin-id -ns urn:xmpp:sid:0 -id $rid
         }]
     }
 

@@ -10071,6 +10071,7 @@ proc msg_peer_states {jid} {
 test message-chatstate-out {chat_state sends a bodyless typing notice with a no-store hint} \
     {*}$msg_common \
     -body {
+        msg_contact alice@example.com
         msg_peer_states alice@example.com
         tacky message chat_state -acc $acc -chat alice@example.com -state composing
         set s [lindex [$::_client conn get_written] end]
@@ -10078,6 +10079,48 @@ test message-chatstate-out {chat_state sends a bodyless typing notice with a no-
             [llength [xsearch $s composing -ns http://jabber.org/protocol/chatstates]] \
             [llength [xsearch $s no-store -ns urn:xmpp:hints]] [llength [xsearch $s body]]
     } -result {chat alice@example.com 1 1 0}
+
+test message-chatstate-out-only-to-who-sees-our-presence \
+    {a typing notice says we are online and at the chat, so like a receipt it goes only to a party that sees our presence: not to a stranger or a contact of subscription to or none, though they said they take chat states} \
+    {*}$msg_common \
+    -body {
+        set out {}
+        foreach {jid sub} {stranger@example.com "" idol@example.com to pending@example.com none fan@example.com from} {
+            if {$sub ne ""} { msg_contact $jid $sub }
+            msg_peer_states $jid
+            $::_client conn clear
+            tacky message chat_state -acc $acc -chat $jid -state composing
+            lappend out [llength [$::_client conn get_written]]
+        }
+        set out
+    } -result {0 0 0 1}
+
+test message-chatstate-receipt-and-marker-carry-an-origin-id \
+    {a chat state (1:1 and to a room) and a receipt sent in the clear each carry an origin-id equal to the stanza's id (XEP-0359), as a marker does by the same writer} \
+    {*}$msg_common \
+    -body {
+        msg_ready
+        msg_contact alice@example.com
+        msg_peer_states alice@example.com
+        $::_client conn clear
+        tacky message chat_state -acc $acc -chat alice@example.com -state composing
+        $::_client conn feed [j message -type chat -id r1 -from alice@example.com/phone {
+            j body -body "receipt please"
+            j request -ns urn:xmpp:receipts
+            j markable -ns urn:xmpp:chat-markers:0
+        }]
+        msg_muc_join room@muc.example.com me
+        tacky message chat_state -acc $acc -chat room@muc.example.com?join -state composing
+        set out {}
+        foreach st [$::_client conn get_written] {
+            if {[xsearch $st body] ne "" || [xsearch $st -get tag] ne "message"} continue
+            if {[xsearch $st * -ns http://jabber.org/protocol/chatstates] eq ""
+                    && [xsearch $st received] eq ""} continue
+            lappend out [expr {[xsearch $st origin-id -ns urn:xmpp:sid:0 -get @id] eq [xsearch $st -get @id]
+                && [xsearch $st -get @id] ne ""}]
+        }
+        set out
+    } -result {1 1 1}
 
 test message-chatstate-out-rejects-garbage {chat_state wants one of the five states} \
     {*}$msg_common \
@@ -10148,6 +10191,23 @@ test message-chatstate-in-from-a-room-occupant \
         list [msg_emitted message <ChatState>] \
             [$::_client message messagestore count room@muc.example.com?join message]
     } -result {{{-jid room@muc.example.com?join -state composing -nick alice}} 0}
+
+test message-chatstate-gone-not-to-rooms-and-ignored-from-occupants \
+    {<gone/> is for one-to-one chats (XEP-0085 §5.5): chat_state gone says nothing to a room we are in, and an occupant's <gone/> is not told} \
+    {*}$msg_emit_common \
+    -body {
+        msg_ready
+        msg_catchup_finish {}
+        msg_muc_join room@muc.example.com me
+        msg_mam_finish [mam_iq_to room@muc.example.com] {}
+        $::_client conn clear
+        tacky message chat_state -acc $acc -chat room@muc.example.com?join -state gone
+        set sent [llength [$::_client conn get_written]]
+        $::_client conn feed [j message -type groupchat -from room@muc.example.com/alice {
+            j gone -ns http://jabber.org/protocol/chatstates
+        }]
+        list $sent [msg_emitted message <ChatState>]
+    } -result {0 {}}
 
 test message-chatstate-out-not-in-rooms {chat_state says nothing to a room we are not in} \
     {*}$msg_common \

@@ -20,6 +20,9 @@ Fixed
   or other type is no avatar.
 - Microblog posts hand the host only http(s) and xmpp: links,
   enclosures and via; javascript:, file: or data: ones are dropped.
+- Chat states go 1:1 only to a party that sees our presence, as
+  receipts do; `<gone/>` is not sent to rooms nor told from occupants.
+- Clear receipts, markers and chat states carry an origin-id.
 - Time and version answer only contacts who see our presence (from or
   both), no longer a `to` contact.
 
