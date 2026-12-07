@@ -238,8 +238,11 @@ proc ::tacky::xmpp::session::sasl::Bearer {S key} {
 proc ::tacky::xmpp::session::sasl::Encrypted {S} { return [expr {[Get $S encrypted] eq "1"}] }
 
 # A certificate accepted only by an exception; a pin is not one. fast.tcl
-# asks this too.
+# asks this too. A stream that a stream accepted by an exception redirected
+# to is held to the same rules, whatever its own certificate (stream.tcl
+# Redirect).
 proc ::tacky::xmpp::session::sasl::Exception {S} {
+    if {[Get $S excepted_origin 0]} { return 1 }
     set link [Get $S link]
     return [expr {[dict exists $link exception] && [string is true -strict [dict get $link exception]]
                   && !([dict exists $link pinned] && [string is true -strict [dict get $link pinned]])}]
