@@ -9,6 +9,9 @@ Fixed
   says so (`storage info` foundPlaintext, `storage <FoundPlaintext>`).
 - OMEMO: a one-time pre-key held as spent during a catch-up no longer
   leaves its secret in a buffer the held list outgrew.
+- OMEMO: the base keys remembered against replayed key exchanges are
+  kept per sender (64 each, 2000 in all), so one peer's flood no longer
+  pushes another's out.
 
 ## 1.3.4 — 2026-12-07
 

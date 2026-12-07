@@ -41,7 +41,8 @@
 //!   none left) could otherwise be replayed after the peer restarted,
 //!   showing its message again and replacing the live session with one the
 //!   peer no longer has. The store keeps the same for a session the host
-//!   dropped ([`Store`]'s accepted base keys, per signed pre-key).
+//!   dropped ([`Store`]'s accepted base keys, per signed pre-key and
+//!   per sender).
 //!
 //! A refused message changes nothing: every decrypt works on a copy of the
 //! session (and of the store, whose one-time pre-key an X3DH consumes) and
@@ -787,11 +788,11 @@ impl State {
         let prekey = match message.prekey_id {
             // A pre-key held as spent (the host's catch-up, XEP-0384 §6)
             // opens one key exchange per base key.
-            Some(id) => Some(store.take_prekey_for(id, message.signed_prekey_id, &message.base)?),
+            Some(id) => Some(store.take_prekey_for(id, message.signed_prekey_id, &message.identity, &message.base)?),
             // Nothing is consumed, so the store remembers the base key
             // instead, for as long as the signed pre-key lives.
             None => {
-                store.note_accepted_base(message.signed_prekey_id, &message.base)?;
+                store.note_accepted_base(message.signed_prekey_id, &message.identity, &message.base)?;
                 None
             }
         };
