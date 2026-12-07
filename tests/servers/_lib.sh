@@ -210,7 +210,7 @@ USERS=(
   # test_reactions, test_retraction, test_replies, test_chatstates,
   # test_carbons, test_delay): a set each, on no other suite's roster or
   # archive. rcptc and the state pair statea/stateb stay strangers to
-  # their peers; statec/stated are made contacts.
+  # their peers; statec/stated are made contacts; statee follows statef.
   "rcpta:rcptapass"
   "rcptb:rcptbpass"
   "rcptc:rcptcpass"
@@ -226,6 +226,8 @@ USERS=(
   "stateb:statebpass"
   "statec:statecpass"
   "stated:statedpass"
+  "statee:stateepass"
+  "statef:statefpass"
   "carba:carbapass"
   "carbb:carbbpass"
   # test_selfchat.tcl (issue #71): an account that writes notes to itself

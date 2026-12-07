@@ -6,8 +6,10 @@
 # 1.3.5); a message with a body and no state at all says the peer's
 # client takes none (§5.1).
 # statec and stated are contacts, and stated's caps name the chatstates
-# feature, which is enough. In a room every occupant's client decides, so a
-# state goes to a joined room at once. send_chat_states 0 sends none.
+# feature, which is enough; statee only follows statef (statef does not
+# see statee's presence), so statee's typing does not reach it. In a room
+# every occupant's client decides, so a state goes to a joined room at
+# once. send_chat_states 0 sends none.
 package require tcltest
 namespace import ::tcltest::*
 package require tacky::testhelpers::integration
@@ -126,7 +128,10 @@ namespace eval ::test::chatstates_int {
     }
 
     # $acc joins ROOM as $nick; the first joiner creates it (an instant
-    # room: the empty owner form unlocks it for the second).
+    # room: the empty owner form unlocks it for the second). It returns
+    # once the join's catch-up of the room is over: a state that lands
+    # while a sync runs is not told (message-chatstate-in-not-told-during-
+    # sync), so a case typing earlier would race it.
     proc joinRoom {acc nick {create 0}} {
         variable ROOM
         variable TIMEOUT
@@ -141,6 +146,8 @@ namespace eval ::test::chatstates_int {
             wait_var $done $TIMEOUT
         }
         [tacky client $acc] omemo set_enabled -jid $ROOM?join -value 0
+        set c [tacky client $acc]
+        waitUntil {![$c message Syncing $ROOM?join] && ![$c message RoomSyncing $ROOM?join]}
     }
 
 
@@ -189,6 +196,40 @@ namespace eval ::test::chatstates_int {
             [tacky client $acc] omemo set_enabled -jid $peer -value 0
         }
         waitUntil {![catch {[tacky client $C] caps peerHas $D http://jabber.org/protocol/chatstates} has] && $has} 20000
+    }
+
+    variable E statee@example.local
+    variable F statef@example.local
+
+    # statee follows statef (statee's roster says `to`, statef's `from`):
+    # statee sees statef's presence and caps, statef does not see statee's.
+    proc setupFollower {} {
+        variable E
+        variable F
+        variable TIMEOUT
+        server_tacky
+        account $E
+        account $F
+        wait_events [list \
+            [list message <CatchupDone> -acc $E -jid ""] \
+            [list message <CatchupDone> -acc $F -jid ""]] $TIMEOUT
+        set asked [namespace current]::_asked[incr [namespace current]::Seq]
+        set $asked 0
+        set tag [tacky listen roster <Subscribe> -acc $F -jid $E -type subscribe \
+            [list apply {{var args} { set $var 1 }} $asked]]
+        try {
+            tacky roster subscribe -acc $E -jid $F
+            waitUntil {[set $asked]}
+            tacky roster approve -acc $F -jid $E -reciprocate 0
+        } finally {
+            tacky unlisten $tag
+        }
+        foreach {acc peer} [list $E $F $F $E] {
+            [tacky client $acc] omemo set_enabled -jid $peer -value 0
+        }
+        waitUntil {[tacky roster subscription -acc $E -jid $F] eq "to"
+            && [tacky roster subscription -acc $F -jid $E] eq "from"}
+        waitUntil {![catch {[tacky client $E] caps peerHas $F http://jabber.org/protocol/chatstates} has] && $has} 20000
     }
 
     set common {
@@ -250,6 +291,21 @@ namespace eval ::test::chatstates_int {
                 tacky message chat_state -acc $C -chat $D -state composing
             }
         } -result {{composing {}}}
+
+    # Following a contact is not enough: statef does not see statee's
+    # presence, so statee's typing would tell it statee is online.
+    test chatstates-int-typing-never-reaches-whom-we-only-follow \
+        {typing does not reach a contact who does not see our presence, though its caps name the feature} \
+        -constraints withServer \
+        -setup { ::test::chatstates_int::setupFollower } \
+        -cleanup { ::test::chatstates_int::cleanup } \
+        -body {
+            variable E
+            variable F
+            statesDuring $F $E 1500 {
+                tacky message chat_state -acc $E -chat $F -state composing
+            }
+        } -result {}
 
     # In a room the state goes to the room at once, and the other occupant
     # is told it under the writer's nick; a late state the room replays
