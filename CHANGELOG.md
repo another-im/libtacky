@@ -24,8 +24,10 @@ Security
 - `set -sasl2 0` on an account that used SASL2 needs `confirm_downgrade`
   1 and forgets the pin; `account reset_sasl_pin`; a changed endpoint
   forgets the pin. `account get` answers `sasl2_used` and `sasl_floor`.
-- A TCP account put on a WebSocket by the host-meta fallback is held to
-  `sasl2` 1 and its pin there.
+- A TCP account put on a WebSocket by the host-meta fallback (XMPP ports
+  blocked) is held to an explicit `sasl2` 1 there, and to its pin as far
+  as a WebSocket can: SCRAM at least where the pin has SCRAM or better, no
+  SASL2 or channel binding asked; nothing is recorded from it.
 - SCRAM below 4096 iterations is refused whatever the certificate, and an
   XEP-0480 upgrade below 4096 or below the SCRAM count just used.
 - The password-change stream signs in with the account's `sasl2` and pin.

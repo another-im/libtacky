@@ -192,8 +192,9 @@
 # account names (`websocket_url`, the browser build) 1 takes SASL2 when
 # offered and RFC 6120 SASL otherwise: ejabberd offers no SASL2 there, and
 # that TLS binds to nothing (sasl.tcl's header); a TCP account moved to a
-# WebSocket by the resolver's host-meta fallback is held to 1 and to its
-# pin. A connection column: a change reaches an enabled account's next
+# WebSocket by the resolver's host-meta fallback is held to an explicit 1,
+# and to its pin as far as that transport can (the mechanism floor capped
+# at SCRAM; no SASL2, -PLUS or binding asked; nothing recorded). A connection column: a change reaches an enabled account's next
 # dial, at once when it is offline. `link_device` is refused under 0 (its
 # token is SASL2's). An anonymous account takes no `sasl2` and no pin (its
 # session signs in as it always did).

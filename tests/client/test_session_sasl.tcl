@@ -2308,3 +2308,56 @@ test upgrade-few-iterations-refused {XEP-0480 task data asking for fewer than 40
 } -cleanup {
     cut
 } -result {0 1 0 1 0 0}
+
+# A stream the resolver's host-meta fallback framed (RFC 7395) for a session
+# with -url URL ("" for a TCP account, whose fallback it is), its TLS this
+# client's own, the server's header read.
+proc framed_open {{link {}}} {
+    tacky::xmpp::session::connect $::arig::S
+    set h [arig::h]
+    dict set ::mockstream::H($h) config endpoint websocket
+    mockstream::opened $h [arig::link [dict merge {transport websocket} $link]]
+    mockstream::header $h
+    arig::drain
+    mockstream::take $h
+}
+
+test pin-fallback-websocket-holds-the-pin-as-far-as-it-can {a TCP account pinned to SASL2, -PLUS, the exporter and h= that the resolver's host-meta fallback put on a WebSocket (the XMPP ports blocked): RFC 6120 SCRAM without -PLUS or h= signs in there; a PLAIN-only offer is refused as a downgrade; a PLAIN pin takes PLAIN; a configured WebSocket (-url) is held to the whole pin} -body {
+    set pin {sasl2 1 mechanism plus cb tls-exporter ssdp 1}
+    set r {}
+    foreach {url p f} [list "" $pin [mechs SCRAM-SHA-256 PLAIN] \
+                            "" $pin [mechs PLAIN] \
+                            "" {sasl2 0 mechanism plain} [mechs PLAIN] \
+                            wss://example.test/ws $pin [mechs SCRAM-SHA-256 PLAIN]] {
+        arig::new -sasl-pin $p -url $url
+        framed_open
+        feats $f
+        set w [out]
+        lappend r [shape $w] [auth_condition [notable]]
+        if {[shape $w] eq "auth:SCRAM-SHA-256"} {
+            el [challenge [lindex $w 0] $NS_SASL]
+            lappend r [shape [out]] [auth_condition [notable]]
+        }
+    }
+    set r
+} -result {auth:SCRAM-SHA-256 {} response {} {} downgrade auth:PLAIN {} {} downgrade}
+
+test pin-fallback-websocket-records-nothing {a sign-in over the resolver's WebSocket fallback neither raises nor lowers the pin: no sasl_pin event and the session's pin as it was, a fresh account's included (it records at its next TCP sign-in, not from the fallback's offer)} -body {
+    set r {}
+    foreach p [list "" {sasl2 1 mechanism plain}] {
+        arig::new -sasl-pin $p
+        framed_open
+        feats [mechs PLAIN]
+        out
+        el "<success xmlns='$NS_SASL'/>"
+        lappend r [pins [arig::events]] [dict get [::tacky::xmpp::session::Get $::arig::S config] -sasl-pin]
+    }
+    set r
+} -result {{} {} {} {sasl2 1 mechanism plain}}
+
+test pin-fallback-websocket-explicit-require-refuses {sasl2 1 set explicitly (-sasl2 require) stays the user's word on the resolver's WebSocket fallback: a server without SASL2 there is refused, sasl2-required} -body {
+    arig::new -sasl2 require -sasl-pin {sasl2 1 mechanism plus}
+    framed_open
+    feats [mechs SCRAM-SHA-256 PLAIN]
+    list [shape [out]] [auth_condition [notable]]
+} -result {{} sasl2-required}

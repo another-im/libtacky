@@ -2597,10 +2597,16 @@ them. Line numbers drift.
   and every account at its first sign-in after 1.3.8) records what it
   reached, so a downgrade already in place then is recorded as the norm,
   and a pin is lowered only by the host (`reset_sasl_pin`, an endpoint
-  change, `sasl2` 0 with `confirm_downgrade`). A legitimate network that
-  blocks the XMPP ports and leaves a TCP account to the host-meta
-  WebSocket is refused DOWNGRADE_REFUSED where that WebSocket offers less
-  (ejabberd 26.09 offers no SASL2 there): that is the rule. Over a
+  change, `sasl2` 0 with `confirm_downgrade`). On the resolver's
+  host-meta WebSocket fallback (a network blocking the XMPP ports) a TCP
+  pin holds only as far as that transport can: the mechanism floor capped
+  at SCRAM, no SASL2, -PLUS, channel binding or h= asked (ejabberd 26.09
+  offers no SASL2 there and a WebSocket binds to nothing; h= because
+  Prosody 13 sends none over its WebSocket, ejabberd 26.09 does, 2026-12-08),
+  and nothing recorded from it; so whoever can block the ports and serve that
+  WebSocket with a valid certificate gets SCRAM without the binding. The
+  fallback itself is not a rig case (no rig serves the domain's
+  host-meta); test_sasl2_switch dials the rig's wss:// as one. Over a
   WebSocket the account names (`websocket_url`, the browser build)
   `sasl2` 1 still falls back to RFC 6120 SASL when SASL2 is not offered,
   since ejabberd 26.09 offers no SASL2 on its WebSocket listener and that

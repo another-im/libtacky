@@ -136,8 +136,8 @@
 # ejabberd 26.09 offers no SASL2 over its WebSocket listener at all, and
 # that TLS is the HTTP server's and binds to nothing (the header's `n`). A
 # TCP account (no -url) that the resolver's host-meta fallback put on a
-# WebSocket is held to `require` there (since 1.3.8): blocking the XMPP
-# ports must not buy a weaker sign-in. `off` holds everywhere.
+# WebSocket is held to an explicit `require` there (since 1.3.8). `off`
+# holds everywhere.
 #
 # The pin (`-sasl-pin`, since 1.3.8; account.tcl's `sasl_pin`): what the
 # account signed in with before, {sasl2 0|1 mechanism plain|scram|plus cb
@@ -159,6 +159,13 @@
 # row. "" is no pin yet: the first sign-in records on trust, which is how an
 # account stored before the pin, or on a server without SASL2, goes on
 # signing in. Neither an anonymous dial nor an OAuth discovery is pinned.
+# On a resolver's WebSocket fallback (Fallback: a TCP account, no -url, the
+# XMPP ports blocked on the way) the pin holds as far as that transport
+# can: a WebSocket binds to nothing and ejabberd 26.09 offers no SASL2
+# there, so its mechanism floor is capped at SCRAM (a pin of SCRAM or
+# -PLUS still refuses PLAIN, and a PLAIN pin takes PLAIN), and SASL2, the
+# channel binding and h= are not asked (FALLBACK_SSDP); nothing a fallback
+# sign-in reaches is recorded, so it neither raises nor lowers the pin.
 #
 # SASL2 is one round trip after TLS: the <authenticate/> carries the first
 # message, the <user-agent/>, Bind 2 with its inline requests (bind.tcl), the
@@ -230,6 +237,11 @@ namespace eval ::tacky::xmpp::session::sasl {
     variable PIN_RANK {"" 0 plain 1 scram 2 plus 3}
     variable PIN_CB_RANK {"" 0 tls-server-end-point 1 tls-exporter 2}
     variable DOWNGRADE "the server now offers less than this account signed in with before"
+    # Whether a resolver's WebSocket fallback is held to the pin's XEP-0474
+    # h= (Fallback): only when every server the rigs run sends it over
+    # their WebSocket listeners (the header). 2026-12-08: ejabberd 26.09
+    # does, Prosody 13 does not (test_sasl2_switch's fallback case).
+    variable FALLBACK_SSDP 0
     # The <failure/> conditions that are no verdict on the credential
     # (Refused), and how many of them in a row are retried.
     variable TRANSIENT {temporary-auth-failure aborted malformed-request}
@@ -686,6 +698,17 @@ proc ::tacky::xmpp::session::sasl::Note {S mech cbtype sasl2} {
 
 # -- the pin (since 1.3.8) -------------------------------------------------------
 
+# A WebSocket the resolver's host-meta fallback put a TCP account on (no
+# -url), its TLS this client's own: the XMPP ports blocked on the way (a
+# hotel's, an office's network). Such a stream cannot bind (the HTTP
+# server's TLS) and ejabberd 26.09 offers no SASL2 there, so the pin a TCP
+# sign-in recorded holds as far as the transport can: its mechanism floor
+# capped at SCRAM, no SASL2, -PLUS or channel binding asked, and nothing
+# recorded from it (the header).
+proc ::tacky::xmpp::session::sasl::Fallback {S} {
+    return [expr {[Get $S framed] eq "1" && [Cfg $S -url] eq "" && [OwnTls $S]}]
+}
+
 # The session's -sasl-pin as a full dict {sasl2 0|1 mechanism ""|plain|scram|plus
 # cb ""|tls-server-end-point|tls-exporter ssdp 0|1}, or "" for a dial no pin
 # holds: an anonymous one, an OAuth discovery (neither sends a credential).
@@ -763,9 +786,16 @@ proc ::tacky::xmpp::session::sasl::PinCheck {S offered cbtypes sasl2} {
     if {$pin eq ""} { Put $S pin_seen ""; return 1 }
     set class [OfferClass $S $offered $cbtypes]
     set cb [OfferCb $S $offered $cbtypes]
-    Put $S pin_seen [dict create sasl2 $sasl2 mechanism $class cb $cb]
     Put $S ssdp_seen 0
     set want [dict get $pin mechanism]
+    set fallback [Fallback $S]
+    if {$fallback} {
+        # Held as far as the transport can (Fallback), recorded never.
+        Put $S pin_seen ""
+        if {$want eq "plus"} { set want scram }
+    } else {
+        Put $S pin_seen [dict create sasl2 $sasl2 mechanism $class cb $cb]
+    }
     if {[dict get $PIN_RANK $class] < [dict get $PIN_RANK $want]} {
         set best [expr {$class eq "" ? "nothing it can use" : [PinWord $class]}]
         PinFail $S "$DOWNGRADE: the best mechanism it offers this stream is $best, where [PinWord $want] was used"
@@ -774,7 +804,7 @@ proc ::tacky::xmpp::session::sasl::PinCheck {S offered cbtypes sasl2} {
     # The binding pinned, where this stream could compute it again: an
     # end point taken where the exporter was is a weaker binding.
     set pcb [dict get $pin cb]
-    if {[dict get $PIN_CB_RANK $cb] < [dict get $PIN_CB_RANK $pcb] && [Binding $S [PinBindingType $pcb]] ne ""} {
+    if {!$fallback && [dict get $PIN_CB_RANK $cb] < [dict get $PIN_CB_RANK $pcb] && [Binding $S [PinBindingType $pcb]] ne ""} {
         PinFail $S "$DOWNGRADE: it no longer names the $pcb channel binding"
         return 0
     }
@@ -858,7 +888,7 @@ proc ::tacky::xmpp::session::sasl::Begin {S features} {
     # The pin (the header): an account that signed in over SASL2 before is
     # not moved off it by an offer without it, `off` aside (the host's
     # explicit word, which lowered the pin).
-    if {$offer eq "" && [Which $S] ne "off"} {
+    if {$offer eq "" && [Which $S] ne "off" && ![Fallback $S]} {
         set pin [Pin $S]
         if {$pin ne "" && [dict get $pin sasl2]} {
             variable DOWNGRADE
@@ -1467,12 +1497,14 @@ proc ::tacky::xmpp::session::sasl::CheckServerFirst {S text} {
     }
     # The pin: a server that sent XEP-0474's hash before sends it again.
     set pin [Pin $S]
-    if {!$ssdp && $pin ne "" && [dict get $pin ssdp]} {
+    variable FALLBACK_SSDP
+    if {!$ssdp && $pin ne "" && [dict get $pin ssdp] && ($FALLBACK_SSDP || ![Fallback $S])} {
         variable DOWNGRADE
         Fail $S "authentication failed: $DOWNGRADE: its SCRAM challenge carries no XEP-0474 downgrade protection (h=), which it sent before; this may be an attack on the connection, and no proof was sent" downgrade
         return 0
     }
     Put $S ssdp_seen $ssdp
+    if {[Fallback $S]} { Log $S "a WebSocket fallback's SCRAM challenge [expr {$ssdp ? {carries} : {carries no}}] XEP-0474 h=" }
     foreach part [split $text ,] {
         if {[string match t=* $part]} {
             set theirs [string range $part 2 end]

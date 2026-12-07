@@ -115,6 +115,52 @@ namespace eval ::test::sasl2_switch_int {
             wait_events [list [list conn <State> -acc $TEST -state connected]] $TIMEOUT
             lappend r [dict get [link] sasl2]
         } -result {SASL2_REQUIRED {} 0}
+
+    # The resolver's host-meta fallback (the XMPP ports blocked on the way)
+    # cannot be made on a rig: its host-meta is fetched from the domain's
+    # https://, which no rig serves. The rig's own wss:// is dialled in its
+    # place, the session taking any WebSocket of its own TLS for the
+    # fallback (sasl.tcl Fallback), so what the real servers offer there is
+    # what the pin meets.
+    test sasl2-int-fallback-websocket-keeps-a-tcp-pin \
+        {an account pinned over TCP (SASL2, SCRAM or better) moved to the server's WebSocket as the resolver's fallback signs in there with SCRAM (ejabberd: RFC 6120 SASL, no -PLUS; Prosody: SASL2), and its pin is neither raised nor lowered} \
+        {*}$common -constraints {withServer sasl2Rig} -body {
+            variable TEST
+            variable TIMEOUT
+            up
+            set before [lmap k {sasl2_used sasl_floor} {dict get [tacky account get -acc $TEST] $k}]
+            rename ::tacky::xmpp::session::sasl::Fallback ::tacky::xmpp::session::sasl::Fallback.real
+            proc ::tacky::xmpp::session::sasl::Fallback {S} {
+                return [expr {[Get $S framed] eq "1" && [OwnTls $S]}]
+            }
+            set ::test::sasl2_switch_int::ssdp ""
+            trace add execution ::tacky::xmpp::session::sasl::Log enter {apply {{cmd op} {
+                if {[string match "*fallback's SCRAM challenge*" [lindex $cmd 2]]} {
+                    set ::test::sasl2_switch_int::ssdp [lindex $cmd 2]
+                }
+            }}}
+            try {
+                set c [tacky client $TEST]
+                # The password's SCRAM, not the FAST token Prosody's
+                # WebSocket also takes: what the floor is about.
+                $c conn configure -url wss://127.0.0.1:$::env(XMPP_UPLOAD_PORT)/ws -fast-token ""
+                $c conn connect
+                wait_events [list [list conn <State> -acc $TEST -state connected]] $TIMEOUT
+                set l [link]
+                puts "fallback over [dict get $l transport]: [dict get $l sasl_mechanism] sasl2 [dict get $l sasl2]; $::test::sasl2_switch_int::ssdp"
+                list [dict get $l transport] [string match SCRAM-* [dict get $l sasl_mechanism]] \
+                    [expr {[lmap k {sasl2_used sasl_floor} {dict get [tacky account get -acc $TEST] $k}] eq $before}] \
+                    [lindex $before 0]
+            } finally {
+                trace remove execution ::tacky::xmpp::session::sasl::Log enter {apply {{cmd op} {
+                if {[string match "*fallback's SCRAM challenge*" [lindex $cmd 2]]} {
+                    set ::test::sasl2_switch_int::ssdp [lindex $cmd 2]
+                }
+            }}}
+                rename ::tacky::xmpp::session::sasl::Fallback {}
+                rename ::tacky::xmpp::session::sasl::Fallback.real ::tacky::xmpp::session::sasl::Fallback
+            }
+        } -result {websocket 1 1 1}
 }
 
 cleanupTests
