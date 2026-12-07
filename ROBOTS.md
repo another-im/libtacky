@@ -2596,7 +2596,9 @@ them. Line numbers drift.
   device or client names dial and answer after the 20 s connect timeout.
   The 16-sender cap on expected hashes fails open to "unverified"
   (file.tcl). Room eligibility and membership rest on the room's word
-  (omemo.tcl header). A trust row that does not decode is pinned afresh at
+  (omemo.tcl header); so does a MUX channel's `<guest/>` mark, which lifts
+  manual trust for that JID's devices in that channel's sends alone (muc
+  IsGuest, omemo IsGuestIn; since the fix of 2026-12-07, H1). A trust row that does not decode is pinned afresh at
   the next sighting (omemo.tcl LoadDevices).
 - **Media, untested parts of the fixes.** webrtc's LocalObs release on the
   signaling thread has no ASAN test; the log sink's cross-thread case is
