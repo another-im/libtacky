@@ -241,8 +241,11 @@ fi
 # XMPP_CSI=1: XEP-0352 with Prosody's own mod_csi_simple (a client's
 # <inactive/> holds back what is not urgent, pubsub events among it, until
 # something urgent or <active/> flushes it), as a deployment has it; the
-# late-joiner cases of the voice suites (mux-voice-inactive*) are meant to
-# run with it. Off by default: the rig's other suites never asked for it.
+# late-joiner cases of the voice suites (mux-voice-inactive*) run with it:
+# tests/servers/sharded.sh sets it for its MUX rigs, and without it the
+# cases that assert the CSI word skip (test_mux_voice.tcl's serverCsi).
+# Off by default: test_connection_interrupts.tcl's noServerCsi case wants
+# the rig without it.
 CSI_MODULE=""
 if [ "${XMPP_CSI:-}" = 1 ]; then CSI_MODULE='"csi_simple";'; fi
 

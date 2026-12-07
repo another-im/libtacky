@@ -154,7 +154,11 @@ rig() {
     # with_mux.sh passes the leading run.tcl options on.
     shift
     chain=(tests/servers/with_mux.sh -skips ${run_args[@]+"${run_args[@]}"})
-    env=(XMPP_COMPONENT_DOMAIN=mux.example.local "MUX_LOG=${log%.log}.component")
+    # XMPP_CSI=1: Prosody's mod_csi_simple (with_prosody.sh), as a
+    # deployment has XEP-0352; the voice suites' late-joiner cases
+    # (mux-voice-inactive-*) need a server that offers it. ejabberd's rig
+    # has mod_client_state anyway.
+    env=(XMPP_COMPONENT_DOMAIN=mux.example.local "MUX_LOG=${log%.log}.component" XMPP_CSI=1)
   fi
   for attempt in 1 2; do
     env XMPP_PORT=$((block + 222)) XMPP_HTTP_PORT=$((block + 280)) \
