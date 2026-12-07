@@ -6847,7 +6847,7 @@ core.c - the `tackycore` Tcl 9 extension, the binding of tacky-core, which provi
   tacky::core::stream now                                 -> monotonic ms
 ```
 
-One handle is one connection of the stream core (tacky_core.h): CONFIG is tacky_stream_config_t as a dict (domain, endpoint srv\|tcp\|websocket, host, port, url, direct_tls, tls required\|prefer\|none, ca_pem, overrides as a list of {host sha256 ignore_until ignore_sha256} dicts, discover_websocket, happy_eyeballs, step_timeout_ms, lang), ATTRS the header's attribute dict, NODE the {tag ns attrs children body tail} dict, which crosses as the element view (view.c), never as text. Events are delivered as
+One handle is one connection of the stream core (tacky_core.h): CONFIG is tacky_stream_config_t as a dict (domain, endpoint srv\|tcp\|websocket, host, port, url, direct_tls, tls required\|prefer\|none, ca_pem, overrides as a list of {host sha256 ignore_until ignore_sha256} dicts, discover_websocket, happy_eyeballs, public_only, step_timeout_ms, lang), ATTRS the header's attribute dict, NODE the {tag ns attrs children body tail} dict, which crosses as the element view (view.c), never as text. Events are delivered as
 
 ```
   {*}PREFIX HANDLE KIND DATA

@@ -139,6 +139,7 @@ pub struct Cfg {
     pub discover_websocket: bool,
     pub step_timeout_ms: u32,
     pub lang: String,
+    pub public_only: bool,
 }
 
 impl Cfg {
@@ -156,6 +157,7 @@ impl Cfg {
             discover_websocket: false,
             step_timeout_ms: 0,
             lang: String::new(),
+            public_only: false,
         }
     }
 
@@ -225,6 +227,7 @@ impl Client {
             proxy_password: tacky_str_t::EMPTY,
             happy_eyeballs: 0,
             lang: tacky_str_t::of(&c.lang),
+            public_only: c_int::from(c.public_only),
         };
         // SAFETY: a live handle and a config readable for the call.
         unsafe { tacky_stream_connect(self.s, &cfg) }

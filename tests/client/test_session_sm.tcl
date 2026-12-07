@@ -154,6 +154,20 @@ test sm-a-resume-goes-first-to-the-enabled-location {an <enabled location/> is w
     lappend out [{*}$where]
 } -result {{node2.example.test 5299 example.test} 1 1 {node2.example.test 5299 example.test} {srv - example.test} 1 1 {srv - example.test}}
 
+test sm-the-enabled-location-is-dialled-on-the-public-internet-only {the resume dial to an <enabled location/> goes with public_only (the core dials none of its private or loopback addresses), the usual endpoint after it without (audit 2026-12-07 B6)} -body {
+    set S [rig::new -autoreconnect 1 -backoff {100} -host ""]
+    set ::rig::Server(location) 10.0.0.2:5222
+    rig::connect
+    set out [list [dict getdef [mockstream::config [rig::h]] public_only 0]]
+    rig::events
+    drop
+    rig::advance 100
+    lappend out [dict get [mockstream::config [rig::h]] host] [dict getdef [mockstream::config [rig::h]] public_only 0]
+    mockstream::closed [rig::h] resolve "10.0.0.2 has no public address"
+    rig::drain
+    lappend out [dict getdef [mockstream::config [rig::h]] host srv] [dict getdef [mockstream::config [rig::h]] public_only 0]
+} -result {0 10.0.0.2 1 srv 0}
+
 test sm-the-enabled-location-gives-way-to-a-named-host-or-proxy {an account that names its host, or a proxy, resumes where it always dials, not at the <enabled location/>; and a certificate refused at the location asks nothing of the host, the usual endpoint following at once (RV26 L2)} -body {
     set where {apply {{} {
         set c [mockstream::config [rig::h]]

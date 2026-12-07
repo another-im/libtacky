@@ -439,19 +439,21 @@ fn dial_bounded(
     try_each(host, port, &addrs, left, stop, trace)
 }
 
-/// [`dial_bounded`], or through `proxy` when there is one: the proxy
-/// dialled as any host is and asked for `host`:`port`, which it resolves
-/// itself ([`super::socks5`]). Never both: a proxy that fails fails the
-/// dial.
+/// [`dial_bounded`] ([`dial_public`] with `public_only`), or through
+/// `proxy` when there is one: the proxy dialled as any host is and asked
+/// for `host`:`port`, which it resolves itself ([`super::socks5`]). Never
+/// both: a proxy that fails fails the dial.
 fn open(
     host: &str,
     port: u16,
     proxy: Option<&super::socks5::Proxy>,
+    public_only: bool,
     step: Duration,
     stop: &dyn Fn() -> bool,
     trace: &dyn Fn(String),
 ) -> Result<TcpStream, Error> {
     match proxy {
+        None if public_only => dial_public(host, port, step, stop, trace),
         None => dial_bounded(host, port, step, stop, trace),
         Some(p) => super::socks5::connect(p, host, port, step, stop, trace, &|h, pt, s| dial_bounded(h, pt, s, stop, trace)),
     }
@@ -471,7 +473,7 @@ pub(crate) fn dial_via(
     stop: &dyn Fn() -> bool,
     trace: &dyn Fn(String),
 ) -> Result<TcpStream, Error> {
-    open(host, port, proxy, step, stop, trace)
+    open(host, port, proxy, false, step, stop, trace)
 }
 
 /// Whether a connect to `ip` reaches this device itself: the loopback
@@ -1469,19 +1471,21 @@ impl Transport {
         step: Duration,
         stop: &dyn Fn() -> bool,
     ) -> Result<Self, Error> {
-        Self::connect_via(endpoint, domain, trust, None, trace, dialled, step, stop)
+        Self::connect_via(endpoint, domain, trust, None, false, trace, dialled, step, stop)
     }
 
     /// [`Transport::connect_bounded`] through `proxy` when there is one:
     /// every candidate's host, a WebSocket URL's among them, is named to
     /// the proxy and dialled through it, never directly. The TLS above is
-    /// the same, end to end with the server.
+    /// the same, end to end with the server. `public_only`: none of the
+    /// host's non-public addresses is dialled ([`dial_public`]).
     #[allow(clippy::too_many_arguments)]
     pub fn connect_via(
         endpoint: &Candidate,
         domain: &str,
         trust: &TlsTrust,
         proxy: Option<&super::socks5::Proxy>,
+        public_only: bool,
         trace: &dyn Fn(String),
         dialled: &dyn Fn(&TcpStream),
         step: Duration,
@@ -1492,13 +1496,13 @@ impl Transport {
         let inner = match endpoint {
             Candidate::StartTls { host, port } => {
                 peer = (host.clone(), *port);
-                let tcp = open(host, *port, proxy, step, stop, trace)?;
+                let tcp = open(host, *port, proxy, public_only, step, stop, trace)?;
                 dialled(&tcp);
                 Inner::Plain(tcp)
             }
             Candidate::DirectTls { host, port } => {
                 peer = (host.clone(), *port);
-                let tcp = open(host, *port, proxy, step, stop, trace)?;
+                let tcp = open(host, *port, proxy, public_only, step, stop, trace)?;
                 dialled(&tcp);
                 Inner::Tls(wrap_tls(tcp, domain, trust, true, &verdicts)?)
             }
@@ -1550,7 +1554,7 @@ impl Transport {
                 };
                 let port = uri.port_u16().unwrap_or(if secure { 443 } else { 80 });
                 peer = (host.to_owned(), port);
-                let tcp = open(host, port, proxy, step, stop, trace)?;
+                let tcp = open(host, port, proxy, public_only, step, stop, trace)?;
                 let _ = tcp.set_nodelay(true);
                 dialled(&tcp);
                 // The TLS and HTTP Upgrade exchange below are blocking
@@ -2327,6 +2331,31 @@ mod cov_tests {
         let text = format!("{r:?}");
         let Err(Error::Io(_, m)) = r else { panic!("expected an io error, got {text}") };
         m
+    }
+
+    /// A target the server named is dialled on the public internet only:
+    /// with `public_only` a host whose addresses are this machine's (or
+    /// the LAN's) is not connected to at all and fails as a resolve; the
+    /// same dial without it connects (audit 2026-12-07 B6).
+    #[test]
+    fn public_only_dials_no_loopback_or_private_address() {
+        let l = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = l.local_addr().unwrap().port();
+        l.set_nonblocking(true).unwrap();
+        let step = std::time::Duration::from_secs(5);
+        let c = Candidate::StartTls { host: "127.0.0.1".into(), port };
+        let dial = |public_only: bool| {
+            Transport::connect_via(&c, "example.org", &TlsTrust::native(), None, public_only, &|_| (), &|_| (), step, &|| false)
+        };
+        let r = dial(true);
+        assert!(matches!(&r, Err(Error::Io(Kind::Resolve, m)) if m.contains("no public address")), "{:?}", r.map(|_| ()));
+        assert!(l.accept().is_err(), "nothing connected");
+        for host in ["10.0.0.1", "192.168.1.1", "169.254.1.1", "::1", "fd00::1", "fe80::1"] {
+            let c = Candidate::DirectTls { host: host.into(), port: 5223 };
+            let r = Transport::connect_via(&c, "example.org", &TlsTrust::native(), None, true, &|_| (), &|_| (), step, &|| false);
+            assert!(matches!(&r, Err(Error::Io(Kind::Resolve, _))), "{host}: {:?}", r.map(|_| ()));
+        }
+        dial(false).unwrap();
     }
 
     #[test]

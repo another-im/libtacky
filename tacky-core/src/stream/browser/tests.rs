@@ -275,6 +275,7 @@ fn trust_the_native_build_refuses_is_refused_in_the_browser_too() {
             proxy_password: tacky_str_t::EMPTY,
             happy_eyeballs: 0,
             lang: tacky_str_t::EMPTY,
+            public_only: 0,
         };
         // SAFETY: a config readable for the call.
         unsafe { trust_of(&c) }.map(|_| ())
