@@ -2592,6 +2592,23 @@ them. Line numbers drift.
   receiver to taking a relayed stream in any number of pieces. Worth a
   report to Prosody (server_epoll `resume` could check `dirty()` as
   `pausefor` does).
+- **A cleartext retraction of an OMEMO row (audit 2026-12-07 E3, left
+  on purpose).** RetractionAllowed takes a `<retract/>` in the clear for
+  an OMEMO row from its author, where CorrectionAllowed asks a
+  correction for the row's encryption and sending device. The clear form
+  is the documented fallback ("Bodyless signals under OMEMO 2" above):
+  ours goes bare after RetractionHoldMs when the chat's keys never came,
+  `retract_hint` keeps a bare `<retract id/>` beside the ciphertext for
+  the server's archive, and other clients send one; a bare retraction
+  names no device, so asking for the row's would refuse all of them. It
+  hides a message (a tombstone, the text kept as a revision), never
+  shows forged words.
+- **A correction id first used by someone else (audit 2026-12-07 M-3,
+  the rest).** message_alias keeps the first original an id named
+  (addAlias): another occupant can no longer re-point it, but one who
+  sends a correction under an id before its author's own correction of
+  that id is applied here (held while its target is not stored) takes it
+  first. Keying the table by author needs a migration.
 - **By design, noted.** `account link_device` and `oauth_begin` with junk
   device or client names dial and answer after the 20 s connect timeout.
   The 16-sender cap on expected hashes fails open to "unverified"
