@@ -144,7 +144,7 @@ framing, masking, fragments, the automatic pong and the close handshake;
 `permessage-deflate` is never offered. Bounds: 1 MiB per message and frame
 (1009 past it), 125-byte pings, close codes 1000 or 3000-4999 and 123-byte
 reasons, `OUTPUT_CAP` 8 MiB unsent (FULL), `INPUT_CAP` 16 MiB unpolled
-(the thread stops reading), `CLOSE_WAIT` 5 s for the server's close frame
+(the thread stops reading, within one message of it since 1.3.5), `CLOSE_WAIT` 5 s for the server's close frame
 (then 1006). The browser build (`browser` on Emscripten) is the page's
 WebSocket through `emscripten/websocket.h` (`net/ws/browser/sys.rs`, its
 logic tested natively over `browser/fake.rs`): the same events and ABI;
@@ -2597,6 +2597,17 @@ them. Line numbers drift.
   receiver to taking a relayed stream in any number of pieces. Worth a
   report to Prosody (server_epoll `resume` could check `dirty()` as
   `pausefor` does).
+- **Lane NET of 2026-12-07, left open.** A host media app that never
+  answers `frameTransformOff` keeps every call's LiveKit cryptor, keys
+  included, until the process ends (media_host.tcl WhenUnhooked): the
+  apps must send it (outside this tree). The peer's candidates in a
+  remote SDP are filtered in Tcl (tacky::media setRemoteDescription, for
+  every backend); libtackymedia's own check covers trickled ones only.
+  Untested: a peer's frame key under our own LiveKit identity being
+  dropped (matrixrtc.tcl, muxvoice.tcl: no fixture sends an Olm key
+  from our own device), and the stream reader's release_temporaries
+  after a skip. The audit's unconfirmed std::regex overflow did not
+  reproduce at 1100 bytes; URLs are capped at 1024 anyway.
 - **By design, noted.** `account link_device` and `oauth_begin` with junk
   device or client names dial and answer after the 20 s connect timeout.
   The 16-sender cap on expected hashes fails open to "unverified"

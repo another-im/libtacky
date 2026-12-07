@@ -2,6 +2,32 @@
 
 ## Unreleased
 
+Host-visible
+- A host media app answers `host_event` `frameTransformOff` once a
+  frame hook it was given (setFrameTransform) is off; the hook's
+  context is released only then (none: kept until the process ends).
+- `ice_relay_only` covers MatrixRTC and MUX voice calls: their SFU pcs
+  are relay-only, and an SFU with no TURN service gives groupcall
+  `<Warning>` `relay-unavailable`.
+
+Fixed
+- A redirect (`<see-other-host/>`, `<close see-other-uri/>`) from a
+  stream accepted by a certificate exception keeps the exception's SASL
+  rules on the next stream: no PLAIN, token or unbound SCRAM there.
+- A peer's ICE candidate naming a host name is never looked up; an mDNS
+  name only off relay-only; 256 per pc.
+- ICE server URLs longer than 1024 bytes are left out.
+- LiveKit: our frame keys are filed under the identity we derive, never
+  the SFU's; a peer's key under our own identity is dropped.
+- LiveKit: a member who leaves while a new key waits its use delay gets
+  that key skipped and a fresh one sent at once.
+- LiveKit signalling decodes at most 1024 elements per repeated field
+  and 65,536 per frame.
+- WebSocket: reading stops within one message of the 16 MiB input bound,
+  and a read turn of pings alone no longer leaves messages waiting.
+- Stream reader: a skipped stanza nested deeper than 1024 ends the
+  stream; the footer search after our close is one pass.
+
 ## 1.3.4 — 2026-12-07
 
 A patch of the 1.3 line: alerts after reading elsewhere and after a
