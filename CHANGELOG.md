@@ -14,6 +14,8 @@ Fixed
 - Registration: an invitation token is sent only where a password
   would be (encrypted, no certificate exception); a proof of work whose
   prefix names another JID than the server is refused.
+- Logs and the debug tap blank an HTTP upload slot's PUT URL and its
+  Authorization and Cookie headers.
 - Time and version answer only contacts who see our presence (from or
   both), no longer a `to` contact.
 

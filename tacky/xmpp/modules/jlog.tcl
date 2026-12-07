@@ -71,6 +71,15 @@ proc log_redact_node {node} {
     if {$ns eq "urn:xmpp:pars:0" && $tag eq "preauth" && [dict exists $node attrs token]} {
         dict set node attrs token {[redacted]}
     }
+    # A XEP-0363 slot's PUT URL (a signed one on many services) and its
+    # Authorization and Cookie headers let whoever holds them write the
+    # upload.
+    if {$tag eq "slot" && $ns in {urn:xmpp:http:upload:0 urn:xmpp:http:upload}
+            && [dict exists $node children]} {
+        dict set node children [lmap c [dict get $node children] {
+            if {[dict getdef $c tag ""] eq "put"} { log_redact_put $c } else { set c }
+        }]
+    }
     if {$tag eq "field" && [log_private_field $node]} {
         dict set node children [lmap c [dict getdef $node children {}] {
             if {[dict getdef $c tag ""] eq "value"} { log_blank_node $c } else { set c }
@@ -88,6 +97,22 @@ proc log_redact_node {node} {
         dict set node children [lmap c [dict get $node children] {log_redact_node $c}]
     }
     return $node
+}
+
+# A XEP-0363 <put/>: its url (or, in version 0.2, its text) and its
+# Authorization and Cookie headers blanked, the other headers kept.
+proc log_redact_put {put} {
+    if {[dict exists $put attrs url]} { dict set put attrs url {[redacted]} }
+    if {[string trim [dict getdef $put body ""]] ne ""} { dict set put body {[redacted]} }
+    if {[dict exists $put children]} {
+        dict set put children [lmap c [dict get $put children] {
+            if {[dict getdef $c tag ""] eq "header"
+                    && [string tolower [dict getdef [dict getdef $c attrs {}] name ""]] in {authorization cookie}} {
+                log_blank_node $c 1
+            } else { set c }
+        }]
+    }
+    return $put
 }
 
 # A data form's field that holds a secret: one that says so
@@ -550,6 +575,9 @@ tacky::type jlog_type {
         set xml [regsub -all -nocase {(\s(?:pwd|password|passwd|credential|secret)=)('[^']*'|"[^"]*")} $xml {\1'[redacted]'}]
         set out ""
         set xml [$self RedactMuxTokens $xml]
+        # A XEP-0363 slot's PUT URL and its Authorization and Cookie headers.
+        set xml [regsub -all {(<put\s[^>]*?url=)('[^']*'|"[^"]*")} $xml {\1'[redacted]'}]
+        set xml [regsub -all -nocase {(<header\s[^>]*?name=['"](?:authorization|cookie)['"][^>]*>)[^<]*(</header>)} $xml {\1[redacted]\2}]
         set re {<field\s[^>]*?(?:var=['"](?:[^'"]*(?:password|passphrase|secret|token)[^'"]*|pin)['"]|type=['"]text-private['"])[^>]*>.*?</field>}
         while {[regexp -nocase -indices $re $xml m]} {
             lassign $m a b
