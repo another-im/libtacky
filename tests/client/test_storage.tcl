@@ -1778,11 +1778,12 @@ test storage-interrupted-adoption-rekeys-the-account-stores-on-the-next-unlock \
     } -result {unlocked 0 hello}
 
 # The other half of a decrypt cut short: accounts.db already rewritten in
-# clear, the keyring not yet deleted. A keyring beside a store that opens
-# with no key is stale; it goes at the next start and the store is plaintext
-# (OpenStore), rather than a lock screen asking for a secret nothing needs.
+# clear, the keyring not yet deleted, the decrypt's mark down. A keyring
+# beside a store that opens with no key is then stale; it goes at the next
+# start and the store is plaintext (OpenStore), rather than a lock screen
+# asking for a secret nothing needs.
 test storage-a-stale-keyring-beside-a-plaintext-store-goes \
-    {a keyring beside an accounts.db that opens without a key is deleted at start, and storage comes up plaintext with its rows} \
+    {a keyring beside an accounts.db that opens without a key, with the decrypt's mark, is deleted at start, and storage comes up plaintext with its rows} \
     -setup {
         storagetest_stub_tacky
         lassign [storagetest_newdirs] cfg data cache
@@ -1791,6 +1792,7 @@ test storage-a-stale-keyring-beside-a-plaintext-store-goes \
         ::_plain account_id foo@example.com
         ::_plain destroy
         ::tacky::core::keyring::new $keys [dict create kind passphrase secret stalepw]
+        close [open [file join $cfg .storage-decrypted] w]
     } -cleanup {
         catch {t destroy}
         storagetest_unstub_tacky
@@ -1800,8 +1802,101 @@ test storage-a-stale-keyring-beside-a-plaintext-store-goes \
         tacky_type create ::t -media-backend remote -transient 0 \
             -config-dir $cfg -data-dir $data -cache-dir $cache
         list $before [t storage status] [file exists $keys] [::tacky::core::keyring::exists $keys] \
-            [expr {[t client foo@example.com] ne ""}]
-    } -result {1 plaintext 0 0 1}
+            [expr {[t client foo@example.com] ne ""}] \
+            [file exists [file join $cfg .storage-decrypted]]
+    } -result {1 plaintext 0 0 1 0}
+
+# Without the mark a plaintext accounts.db beside the keyring was not left by
+# a decrypt (or by one of a version before the mark): a file restored from an
+# old copy, or put there. The keyrings are the only copies of the keys the
+# per-account stores are under, so they are moved aside, never deleted; the
+# store opens plaintext and the host is told, so its policy can encrypt it
+# again (audit 2026-12-07 L1).
+test storage-keyrings-beside-a-plaintext-store-without-the-mark-are-moved-aside \
+    {keyrings beside an accounts.db that opens without a key, and no decrypt's mark, are renamed aside with their bytes, storage comes up plaintext with its rows, foundPlaintext and <FoundPlaintext> say so, and an encrypt clears it} \
+    -setup {
+        storagetest_record_tacky
+        lassign [storagetest_newdirs] cfg data cache
+        set keys [file join $cfg accounts.db.keys]
+        set mainKeys [file join $cfg data.keys]
+        tacky_store ::_plain -path [file join $cfg accounts.db]
+        ::_plain account_id foo@example.com
+        ::_plain destroy
+        ::tacky::core::keyring::new $keys [dict create kind passphrase secret keptpw]
+        ::tacky::core::keyring::new $mainKeys [dict create kind passphrase secret keptpw]
+        set bytes [lmap f [list $mainKeys $keys] {
+            set fh [open $f rb]; set b [read $fh]; close $fh; set b
+        }]
+    } -cleanup {
+        catch {t destroy}
+        storagetest_unstub_tacky
+        file delete -force $cfg
+    } -body {
+        tacky_type create ::t -media-backend remote -transient 0 \
+            -config-dir $cfg -data-dir $data -cache-dir $cache
+        update
+        set moved [lsort [glob -nocomplain -directory $cfg *.keys.orphan-*]]
+        set events [lmap e $::storagetest_emits {
+            if {[lrange $e 0 2] ne {emit storage <FoundPlaintext>}} continue
+            llength [dict get [lrange $e 3 end] -keyrings]
+        }]
+        set kept [lmap f $moved { set fh [open $f rb]; set b [read $fh]; close $fh; set b }]
+        set r [list [t storage status] [file exists $keys] [file exists $mainKeys] \
+            [llength $moved] [expr {[lsort $kept] eq [lsort $bytes]}] \
+            [dict getdef [t storage info] foundPlaintext 0] $events \
+            [expr {[t client foo@example.com] ne ""}]]
+        t storage encrypt -passphrase newpw
+        lappend r [t storage status] [dict getdef [t storage info] foundPlaintext 0] \
+            [llength [glob -nocomplain -directory $cfg *.keys.orphan-*]]
+    } -result {plaintext 0 0 2 1 1 2 1 unlocked 0 2}
+
+# The mark is written before the swap and is gone once the keyrings are.
+test storage-decrypt-marks-its-swap-and-clears-the-mark-after \
+    {decrypt writes .storage-decrypted before its swap and deletes it with the keyrings} \
+    -setup {
+        lassign [storagetest_newdirs] cfg data cache
+        tacky_driver create ::tacky -media-backend remote -transient 0 \
+            -config-dir $cfg -data-dir $data -cache-dir $cache
+        tacky storage encrypt -passphrase markpw
+        rename ::tacky_storage_resume ::_real_storage_resume
+        set ::_markAtSwap {}
+        proc ::tacky_storage_resume {dir} {
+            lappend ::_markAtSwap [file exists [file join $dir .storage-decrypted]]
+            ::_real_storage_resume $dir
+        }
+    } -cleanup {
+        rename ::tacky_storage_resume {}
+        rename ::_real_storage_resume ::tacky_storage_resume
+        catch {tacky destroy}
+        file delete -force $cfg
+    } -body {
+        tacky storage decrypt
+        list $::_markAtSwap [tacky storage status] \
+            [file exists [file join $cfg .storage-decrypted]] \
+            [file exists [file join $cfg accounts.db.keys]]
+    } -result {1 plaintext 0 0}
+
+# A mark left by a decrypt that crashed while staging, the live files still
+# encrypted, is dropped at the next start; a plaintext file put beside the
+# keyring later does not find it.
+test storage-a-stale-decrypt-mark-beside-an-encrypted-store-goes \
+    {a .storage-decrypted beside an encrypted accounts.db is deleted at start and the store is locked as usual} \
+    -setup {
+        lassign [storagetest_newdirs] cfg data cache
+        tacky_driver create ::tacky -media-backend remote -transient 0 \
+            -config-dir $cfg -data-dir $data -cache-dir $cache
+        tacky storage encrypt -passphrase stalemarkpw
+        tacky destroy
+        close [open [file join $cfg .storage-decrypted] w]
+    } -cleanup {
+        catch {tacky destroy}
+        file delete -force $cfg
+    } -body {
+        tacky_driver create ::tacky -media-backend remote -transient 0 \
+            -config-dir $cfg -data-dir $data -cache-dir $cache
+        list [tacky storage status] [dict get [tacky storage info] lockedBy] \
+            [file exists [file join $cfg .storage-decrypted]]
+    } -result {locked startup 0}
 
 test storage-passphrase-unlock-rekeys-an-account-store-left-without-a-mark \
     {an account store an earlier version left under the passphrase, its mark already cleared, is rekeyed at the next passphrase unlock} \

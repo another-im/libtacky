@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+Fixed
+- Storage: a plaintext accounts.db found beside its keyrings no longer
+  deletes them unless a decrypt left it so (`.storage-decrypted`): they
+  are moved aside (`*.keys.orphan-<us>`), the store opens plaintext and
+  says so (`storage info` foundPlaintext, `storage <FoundPlaintext>`).
+
 ## 1.3.4 — 2026-12-07
 
 A patch of the 1.3 line: alerts after reading elsewhere and after a

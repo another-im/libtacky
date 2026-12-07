@@ -2770,7 +2770,9 @@
       "fields": {
         "autolock": {"type": "int"},
         "autolockVerified": {"type": "bool", "doc": "Whether the last unlock found the autolock delay set with the key. False when it was edited in the keyring file, changed by a slot deleted from it, set while locked, or carried over from an older keyring. libtacky runs no timer: the host locks after `autolock` itself, and decides whether to trust an unvouched value (ask the user, lock sooner). True before any unlock in this process."},
+        "foundPlaintext": {"type": "bool", "doc": "Since 1.3.5; present, and true, only when this start found accounts.db opening with no key beside its keyring(s) though no decrypt left it so (a file restored or put there, or a decrypt of an older version cut short): the keyrings were moved aside, never deleted (`<name>.orphan-<microseconds>` beside them, so the keys stay recoverable), and the store opened plaintext; told as `storage <FoundPlaintext>` too. A host that keeps its stores encrypted encrypts again and tells the person. Gone again once the store is encrypted, restored or destroyed."},
         "hardware": {"type": "list<string>"},
+        "lockedBy": {"type": "string", "doc": "Why the store is locked: `startup` (found locked at start), `manual` (the host's `lock`), \"\" while not locked."},
         "mainHardware": {"type": "list<string>", "doc": "Since 1.0.4. The main keyring's slots that need the 32 bytes the device holds (K2); on a store not split, `hardware`."},
         "mainSlots": {"type": "list<string>", "doc": "Since 1.0.4. The main keyring's slots; on a store not split, `slots`."},
         "slots": {"type": "list<string>"},
@@ -13274,6 +13276,13 @@
             "entries": {"type": "int"},
             "format": {"type": "string"},
             "path": {"type": "string"}
+          }
+        },
+        "FoundPlaintext": {
+          "doc": "Since 1.3.5. At start, accounts.db opened with no key beside its keyring(s) though no decrypt left it so: the keyrings were moved aside (not deleted) and the store is plaintext now (`storage info` foundPlaintext). Until 1.3.5 the keyrings were deleted without a word. A host that keeps its stores encrypted encrypts again and tells the person; per-account stores still under the old key stay unreadable unless the person restores the keyrings by hand.",
+          "since": "1.3.5",
+          "args": {
+            "keyrings": {"type": "list<string>", "required": true, "doc": "Where the keyrings were moved."}
           }
         },
         "Imported": {

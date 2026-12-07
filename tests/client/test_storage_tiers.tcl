@@ -968,7 +968,7 @@ test storage-tiers-destroy-takes-the-main-keyring-too \
     } -result [list plaintext keys=0 main-keys=0 aps=0 split=0 {events=<Destroyed>}]
 
 test storage-tiers-a-stale-main-keyring-beside-a-plaintext-store-goes \
-    {data.keys beside an accounts.db that opens with no key -- a decrypt cut short before the keyrings went -- is deleted at the start, as the call keyring is} \
+    {data.keys beside an accounts.db that opens with no key -- a decrypt cut short before the keyrings went, its mark down -- is deleted at the start, as the call keyring is; alone and without the mark it is moved aside, never deleted} \
     -setup {
         tierstest_stub_tacky
         lassign [tierstest_newdirs] cfg data cache
@@ -978,6 +978,7 @@ test storage-tiers-a-stale-main-keyring-beside-a-plaintext-store-goes \
         # One with the call keyring beside it, one without.
         ::tacky::core::keyring::new [file join $cfg data.keys] [dict create kind passphrase secret x]
         ::tacky::core::keyring::new [file join $cfg accounts.db.keys] [dict create kind passphrase secret x]
+        close [open [file join $cfg .storage-decrypted] w]
     } {*}$tierstest_common -body {
         set results {}
         tierstest_create $cfg $data $cache
@@ -987,9 +988,28 @@ test storage-tiers-a-stale-main-keyring-beside-a-plaintext-store-goes \
         ::tacky::core::keyring::new [file join $cfg data.keys] [dict create kind passphrase secret x]
         tierstest_create $cfg $data $cache
         lappend results [t storage status] main-keys=[file exists [file join $cfg data.keys]] \
+            orphans=[llength [glob -nocomplain -directory $cfg data.keys.orphan-*]] \
             [t account list]
         set results
-    } -result [list plaintext keys=0 main-keys=0 plaintext main-keys=0 foo@example.com]
+    } -result [list plaintext keys=0 main-keys=0 plaintext main-keys=0 orphans=1 foo@example.com]
+
+test storage-tiers-keyrings-beside-a-plaintext-store-without-the-mark-are-moved-aside \
+    {both keyrings beside an accounts.db that opens with no key, and no decrypt's mark, are moved aside, never deleted, and the store is plaintext (audit 2026-12-07 L1)} \
+    -setup {
+        tierstest_stub_tacky
+        lassign [tierstest_newdirs] cfg data cache
+        tierstest_create $cfg $data $cache
+        t account add -acc foo@example.com
+        t destroy
+        ::tacky::core::keyring::new [file join $cfg data.keys] [dict create kind passphrase secret x]
+        ::tacky::core::keyring::new [file join $cfg accounts.db.keys] [dict create kind passphrase secret x]
+    } {*}$tierstest_common -body {
+        tierstest_create $cfg $data $cache
+        list [t storage status] keys=[file exists [file join $cfg accounts.db.keys]] \
+            main-keys=[file exists [file join $cfg data.keys]] \
+            orphans=[llength [glob -nocomplain -directory $cfg *.keys.orphan-*]] \
+            found=[dict get [t storage info] foundPlaintext] [t account list]
+    } -result [list plaintext keys=0 main-keys=0 orphans=2 found=1 foo@example.com]
 
 test storage-tiers-a-main-keyring-without-the-call-keyring-is-refused \
     {data.keys beside an encrypted accounts.db with no call keyring is never repaired: unlock says what is missing and changes nothing} \

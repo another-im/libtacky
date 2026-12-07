@@ -653,7 +653,7 @@ tacky::type ::tacky::core::wire::jsonify_type {
         notify/get              {dict {muted bool mentions bool quiet bool}}
         push/support            {dict {tacky {list {dict {features list}}}}}
         push/decrypt_envelope   {dict {v int kind string account string chat string name string nick string count int id string archive_id string media {list string} mention bool silent bool quiet bool}}
-        storage/info            {dict {autolock int autolockVerified bool slots list hardware list split bool mainSlots list mainHardware list}}
+        storage/info            {dict {autolock int autolockVerified bool slots list hardware list split bool mainSlots list mainHardware list foundPlaintext bool}}
         storage/export          {dict {bytes int accounts list entries {list {dict {size int}}}}}
         storage/import          {dict {bytes int accounts list entries {list {dict {size int}}}}}
         storage/inspect_backup  {dict {version int created int entries int encrypted bool}}
@@ -741,6 +741,7 @@ tacky::type ::tacky::core::wire::jsonify_type {
         search/<Services>       {dict {services {list service}}}
         storage/<Exported>      {dict {bytes int entries int accounts list}}
         storage/<Imported>      {dict {accounts list}}
+        storage/<FoundPlaintext> {dict {keyrings list}}
 
         omemo/<TrustList>          {dict {trustList {list omemo_trust}}}
         omemo/<RoomStatus>         {dict {status omemo_room_status}}
