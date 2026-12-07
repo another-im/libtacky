@@ -15,8 +15,11 @@
 # FAST token's `token`, the XEP-0198 resume id (<enabled id/>, <resume
 # previd/>, <resumed previd/>), a component's <handshake/>, and anywhere a
 # <password/> or <secret/>, a data form's private field or one named for a
-# secret, a password attribute (XEP-0249's direct invitation), an upload
-# slot's Authorization and Cookie headers, and the invitation credentials an
+# secret, a password attribute (XEP-0249's direct invitation, a Jingle ICE
+# pwd, a credential), an upload slot's PUT URL and its Authorization and
+# Cookie headers, the capabilities jlog blanks too by the same rules
+# (SECRET_ELEMENTS: XEP-0445's preauth token, XEP-0488's invitation token,
+# a MUX join's token, XEP-0448's key and iv), and the invitation credentials an
 # xmpp: URI carries in any text or attribute (`preauth=`, `ibr-token=`,
 # `password=`: XEP-0401's invitation in an ad-hoc result, a room's join
 # link). Each is replaced by REDACTED. The size given is the element's
@@ -44,6 +47,24 @@ namespace eval ::tacky::xmpp::session::console {
     variable NS_UPLOAD urn:xmpp:http:upload:0
     variable NS_FRAMING urn:ietf:params:xml:ns:xmpp-framing
     variable NS_STREAM http://etherx.jabber.org/streams
+    # The capabilities a stanza carries, by namespace and tag: one rule
+    # set, read by Rule here and by jlog's log_redact_node
+    # (tacky/xmpp/modules/jlog.tcl), so the console hides what the log
+    # blanks (audit 2026-12-07 B5). `text` hides the element's text,
+    # `attrs NAMES` those attributes. A child element inherits its
+    # parent's namespace (a node built with `j` carries none of its own).
+    variable SECRET_ELEMENTS {
+        urn:xmpp:http:upload:0 {put {attrs url}}
+        urn:xmpp:http:upload {put text}
+        urn:xmpp:pars:0 {preauth {attrs token}}
+        urn:xmpp:muc-token-invite:0 {token text revoke text}
+        https://ns.another.im/mux/0 {token text}
+        urn:xmpp:esfs:0 {key text iv text}
+    }
+    # Attributes hidden on any element (a Jingle ICE transport's pwd, an
+    # XEP-0215 service's password or credential, XEP-0249's password),
+    # matched without regard to case; jlog's list too.
+    variable SECRET_ATTRS {pwd password passwd credential secret}
 }
 
 proc ::tacky::xmpp::session::console::Init {S} {
@@ -294,10 +315,40 @@ proc ::tacky::xmpp::session::console::Rule {node {ns ""}} {
                 return keep
             }
         }
+    set rule [SecretElement $ns $name]
+    if {$rule ne ""} {
+        if {[lindex $rule 0] eq "text" && [Text $node] ne ""} { return text }
+        if {[lindex $rule 0] eq "attrs"} {
+            set names [lmap n [lrange $rule 1 end] {
+                if {[dict exists $a $n] && [dict get $a $n] ne ""} { set n } else continue
+            }]
+            if {[llength $names]} { return [list attrs {*}$names] }
+        }
+    }
     if {$name in {password secret handshake}} { return text }
-    if {[dict exists $a password] && [dict get $a password] ne ""} { return {attrs password} }
+    set names [SecretAttrs $a]
+    if {[llength $names]} { return [list attrs {*}$names] }
     if {[UriSecret $node]} { return uri }
     return keep
+}
+
+# SECRET_ELEMENTS' rule for an element NAME in NS, "" when it has none.
+proc ::tacky::xmpp::session::console::SecretElement {ns name} {
+    variable SECRET_ELEMENTS
+    if {![dict exists $SECRET_ELEMENTS $ns]} { return "" }
+    set byTag [dict get $SECRET_ELEMENTS $ns]
+    if {![dict exists $byTag $name]} { return "" }
+    return [dict get $byTag $name]
+}
+
+# The names of ATTRS (an attrs dict) SECRET_ATTRS hides that hold anything.
+proc ::tacky::xmpp::session::console::SecretAttrs {attrs} {
+    variable SECRET_ATTRS
+    set out {}
+    dict for {k v} $attrs {
+        if {$v ne "" && [string tolower $k] in $SECRET_ATTRS} { lappend out $k }
+    }
+    return $out
 }
 
 # An xmpp: URI's invitation credential (XEP-0147 query keys, XEP-0401's
@@ -334,11 +385,12 @@ proc ::tacky::xmpp::session::console::MayNeedRedaction {xml} {
     variable NS_SM
     variable NS_DATA
     variable NS_UPLOAD
+    variable SECRET_ELEMENTS
     foreach needle [list $NS_SASL $NS_SASL2 $NS_SCRAM_UPGRADE $NS_FAST $NS_SM $NS_DATA \
-            $NS_UPLOAD <password <secret <handshake] {
+            $NS_UPLOAD <password <secret <handshake {*}[dict keys $SECRET_ELEMENTS]] {
         if {[string first $needle $xml] >= 0} { return 1 }
     }
-    regexp -nocase {password=|preauth=|ibr-token=} $xml
+    regexp -nocase {password=|preauth=|ibr-token=|pwd=|passwd=|credential=|secret=} $xml
 }
 
 proc ::tacky::xmpp::session::console::NeedsRedaction {node {ns ""}} {

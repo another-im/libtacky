@@ -2,6 +2,9 @@ package require tacky::core::type
 # ::tacky::media::redact: the ICE password, TURN credential and STUN/TURN
 # URL userinfo redaction the media layer applies to the engines' own lines.
 package require tacky::media
+# The capability rules (SECRET_ELEMENTS, SECRET_ATTRS) the XML console
+# applies too: one rule set, console.tcl's.
+package require tacky::xmpp::session
 
 # What every log line, trace and debug view has blanked before it is
 # written or handed to a sink (an embedder's -logproc as much as the file):
@@ -34,10 +37,10 @@ proc log_redact {text} {
 # `decrypted`) keeps only its outer attributes and the shape of its
 # children: their text and attribute values are end-to-end plaintext, the
 # body first of all, and are blanked whatever they hold.
-proc log_redact_node {node} {
+proc log_redact_node {node {ns ""}} {
     if {[dict exists $node attrs]} {
         dict set node attrs [dict map {k v} [dict get $node attrs] {
-            if {[string tolower $k] in {pwd password passwd credential secret}} {
+            if {[string tolower $k] in $::tacky::xmpp::session::console::SECRET_ATTRS} {
                 string cat {[redacted]}
             } else {
                 log_redact $v
@@ -54,47 +57,31 @@ proc log_redact_node {node} {
     if {$tag in {password secret}} {
         return [log_blank_node $node 1]
     }
-    # Invitation tokens are capabilities (room membership, an account on
-    # the server): XEP-0488's <token/> and <revoke/> text, XEP-0445's
-    # <preauth token/>.
-    set ns [dict getdef $node ns ""]
-    if {$ns eq "urn:xmpp:muc-token-invite:0" && $tag in {token revoke}} {
-        return [log_blank_node $node 1]
-    }
-    # A MUX service's native join and preview carry the same token as a
-    # <token/> child of their own namespace.
-    if {$ns eq "https://ns.another.im/mux/0" && $tag in {join preview} && [dict exists $node children]} {
-        dict set node children [lmap c [dict get $node children] {
-            if {[dict getdef $c tag ""] eq "token"} { log_blank_node $c } else { set c }
-        }]
-    }
-    if {$ns eq "urn:xmpp:pars:0" && $tag eq "preauth" && [dict exists $node attrs token]} {
-        dict set node attrs token {[redacted]}
-    }
-    # A XEP-0363 slot's PUT URL (a signed one on many services) and its
-    # Authorization and Cookie headers let whoever holds them write the
-    # upload.
-    if {$tag eq "slot" && $ns in {urn:xmpp:http:upload:0 urn:xmpp:http:upload}
-            && [dict exists $node children]} {
-        dict set node children [lmap c [dict get $node children] {
-            if {[dict getdef $c tag ""] eq "put"} { log_redact_put $c } else { set c }
-        }]
+    # The capabilities the console hides too, by its rules (console.tcl's
+    # SECRET_ELEMENTS): invitation tokens (XEP-0488's <token/> and
+    # <revoke/>, a MUX join's or preview's <token/>, XEP-0445's <preauth
+    # token/>: room membership, an account on the server), a XEP-0363
+    # slot's PUT URL (a signed one on many services lets whoever holds it
+    # write the upload), a XEP-0448 source's key and iv. A child inherits
+    # its parent's namespace, as a node built with `j` carries none.
+    if {[dict getdef $node ns ""] ne ""} { set ns [dict get $node ns] }
+    set rule [::tacky::xmpp::session::console::SecretElement $ns $tag]
+    switch -- [lindex $rule 0] {
+        text { return [log_blank_node $node 1] }
+        attrs {
+            foreach name [lrange $rule 1 end] {
+                if {[dict exists $node attrs $name]} { dict set node attrs $name {[redacted]} }
+            }
+            if {$tag eq "put"} { set node [log_redact_put $node] }
+        }
     }
     if {$tag eq "field" && [log_private_field $node]} {
         dict set node children [lmap c [dict getdef $node children {}] {
             if {[dict getdef $c tag ""] eq "value"} { log_blank_node $c } else { set c }
         }]
     }
-    # A XEP-0448 source holds the file's key and iv as elements of their
-    # own, base64 beside the https URL, wherever the stanza came from.
-    if {$tag eq "encrypted" && [dict getdef $node ns ""] eq "urn:xmpp:esfs:0"
-            && [dict exists $node children]} {
-        dict set node children [lmap c [dict get $node children] {
-            if {[dict getdef $c tag ""] in {key iv}} { log_blank_node $c } else { set c }
-        }]
-    }
     if {[dict exists $node children]} {
-        dict set node children [lmap c [dict get $node children] {log_redact_node $c}]
+        dict set node children [lmap c [dict get $node children] {log_redact_node $c $ns}]
     }
     return $node
 }

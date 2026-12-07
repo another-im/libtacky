@@ -202,3 +202,28 @@ test log-secrets-refused-redirect {log_redact shows a refused redirect's URL as 
         [log_redact {redirect refused: nothing}]
 } -result [list {PUT status=error code=0 (redirect refused: https://cdn.example.net:8443/…)} \
     {not fetching: redirect refused: http://evil.example} {redirect refused: nothing}]
+
+# The capabilities the XML console hides (console.tcl's SECRET_ELEMENTS and
+# SECRET_ATTRS, one rule set) are blanked in a stanza dump by the same
+# rules: a built MUX preview's <token/>, which carries no namespace of its
+# own, included (audit 2026-12-07 B5).
+test log-secrets-the-consoles-capabilities {log_redact_node blanks an upload PUT URL, XEP-0445's preauth token, XEP-0488's token and revoke, a MUX token (built, inheriting the namespace), XEP-0448's key and iv and an ICE pwd; the names around them kept} -body {
+    set out {}
+    foreach {xml secret keep} {
+        "<slot xmlns='urn:xmpp:http:upload:0'><put url='https://up.example/SIGNEDPUT'/><get url='https://up.example/get'/></slot>" SIGNEDPUT up.example/get
+        "<slot xmlns='urn:xmpp:http:upload'><put>https://up.example/SIGNEDPUT</put><get>https://up.example/get</get></slot>" SIGNEDPUT up.example/get
+        "<preauth xmlns='urn:xmpp:pars:0' token='PARSTOKEN'/>" PARSTOKEN urn:xmpp:pars:0
+        "<x xmlns='urn:xmpp:muc-token-invite:0' jid='room@muc.example'><token>INVITETOKEN</token></x>" INVITETOKEN room@muc.example
+        "<revoke xmlns='urn:xmpp:muc-token-invite:0'>REVOKETOKEN</revoke>" REVOKETOKEN revoke
+        "<join xmlns='https://ns.another.im/mux/0'><token>MUXTOKEN</token></join>" MUXTOKEN join
+        "<encrypted xmlns='urn:xmpp:esfs:0' cipher='c'><key>FILEKEY</key><iv>FILEIV</iv></encrypted>" FILEKEY cipher
+        "<transport xmlns='urn:xmpp:jingle:transports:ice-udp:1' ufrag='uf' pwd='ICEPWD'/>" ICEPWD uf
+    } {
+        set node [lindex [dict get [tacky::core::xml::parse "<w xmlns='jabber:client'>$xml</w>"] children] 0]
+        set x [tacky::core::xml::write [log_redact_node $node]]
+        lappend out [list [string match *$secret* $x] [string match *$keep* $x]]
+    }
+    set built [dict create tag preview ns https://ns.another.im/mux/0 attrs {} body {} tail {} \
+        children [list [dict create tag token ns {} attrs {} body BUILTTOKEN tail {} children {}]]]
+    lappend out [string match *BUILTTOKEN* [tacky::core::xml::write [log_redact_node $built]]]
+} -result {{0 1} {0 1} {0 1} {0 1} {0 1} {0 1} {0 1} {0 1} 0}
