@@ -83,6 +83,34 @@ namespace eval ::test::muxvoice_int {
     testConstraint livekitClient [expr {![catch {package require tacky::livekit}]}]
     testConstraint toneAudio [expr {[info exists ::env(TACKY_MEDIA_WEBRTC_TONE_AUDIO)]
         && $::env(TACKY_MEDIA_WEBRTC_TONE_AUDIO) > 0}]
+    # `serverCsi`: the server offers XEP-0352 (ejabberd's mod_client_state;
+    # Prosody's mod_csi_simple, which with_prosody.sh loads with XMPP_CSI=1
+    # and tests/servers/sharded.sh asks for on its MUX rigs), learnt at load
+    # from one login, as test_connection_interrupts.tcl learns it. The cases
+    # that assert the session's CSI word to the server need it: a server
+    # without CSI is never told, and queues nothing for a late joiner.
+    testConstraint serverCsi 0
+    if {[testConstraint withServer] && [testConstraint muxVoiceRig]} {
+        variable CsiReady 0
+        proc csiPoll {script ms} {
+            set end [expr {[clock milliseconds] + $ms}]
+            while {![uplevel 1 $script]} {
+                if {[clock milliseconds] > $end} { return 0 }
+                after 50 [list set [namespace current]::CsiTick 1]
+                vwait [namespace current]::CsiTick
+            }
+            return 1
+        }
+        conn csiProbe {*}[server_args] -host $::test::server::HOST -port $::test::server::PORT \
+            -username vox1 -password vox1pass \
+            -onready [list apply {{ns resumed} { incr ${ns}::CsiReady }} [namespace current]]
+        csiProbe connect
+        testConstraint serverCsi [expr {[csiPoll {expr {$CsiReady > 0}} 8000]
+            && [csiPoll {dict getdef [csiProbe status] csi 0} 2000]}]
+        catch {csiProbe close}
+        catch {csiProbe destroy}
+        puts "    the server offers CSI (XEP-0352): [testConstraint serverCsi]"
+    }
 
     proc settle {ms} {
         set v [namespace current]::_settle[incr [namespace current]::Seq]
@@ -988,7 +1016,7 @@ namespace eval ::test::muxvoice_int {
 
     test mux-voice-inactive-sound \
         {vox1 alone in pin, then inactive (the host's set_active 0): the session still says active while in the call; vox2 joins: keys ready and each hears the other; vox1's leave lets the session say inactive} \
-        {*}$common -constraints {withServer muxVoiceRig livekitClient realMedia toneAudio} -body {
+        {*}$common -constraints {withServer muxVoiceRig livekitClient realMedia toneAudio serverCsi} -body {
             variable A
             variable B
             variable VCP
@@ -1010,7 +1038,7 @@ namespace eval ::test::muxvoice_int {
 
     test mux-voice-inactive-before \
         {vox1's host says inactive before vox1 joins pin (a call answered from the background): the call holds the session active from its start; vox2 joins: keys ready and sound both ways} \
-        {*}$common -constraints {withServer muxVoiceRig livekitClient realMedia toneAudio} -body {
+        {*}$common -constraints {withServer muxVoiceRig livekitClient realMedia toneAudio serverCsi} -body {
             variable A
             variable B
             variable VCP
