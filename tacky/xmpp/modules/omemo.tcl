@@ -3562,7 +3562,7 @@ tacky::type tacky_omemo {
     # (UnheardStale). A peer keeps them all when no other usable device of
     # its is left, so the rule never makes a send fail; our own account has
     # this device besides. Each is told once a connection.
-    method UnheardOf {jid devs verified} {
+    method UnheardOf {jid devs verified {room ""}} {
         set out {}
         foreach dev $devs {
             if {$jid eq $accountJid && $dev == $Device} continue
@@ -3572,7 +3572,7 @@ tacky::type tacky_omemo {
         if {$jid ne $accountJid} {
             set kept 0
             foreach dev $devs {
-                if {$dev ni $out && [$self Usable $jid $dev $verified]} { set kept 1; break }
+                if {$dev ni $out && [$self Usable $jid $dev $verified "" $room]} { set kept 1; break }
             }
             if {!$kept} { return {} }
         }
@@ -3805,24 +3805,32 @@ tacky::type tacky_omemo {
 
     # Blind Trust Before Verification in one predicate: once the user verified
     # a device of a peer, the rest are not trusted on sight. $blind: the
-    # setting, when the caller read it already.
-    method Usable {jid dev verified {blind ""}} {
+    # setting, when the caller read it already. $room: the room a send or
+    # a status is for, "" for anything else (a chat, a sender's check).
+    method Usable {jid dev verified {blind ""} {room ""}} {
         switch -- [$self trustOf $jid $dev] {
             trusted { return 1 }
             untrusted - compromised { return 0 }
         }
-        # A guest's device (a MUX room's mark, IsGuest) is always new and
-        # never verified: encrypted to as it is, whatever blind trust says,
-        # so a guest never holds a channel up (the OM round's G2).
-        if {[$self IsGuest $jid]} { return 1 }
+        # A guest's device in the MUX room that marked them (IsGuestIn) is
+        # always new and never verified: encrypted to there as it is,
+        # whatever blind trust says, so a guest never holds a channel up
+        # (the OM round's G2). Only there: in a chat with them, a sender's
+        # check or another room their devices are weighed as anyone's.
+        if {$room ne "" && [$self IsGuestIn $room $jid $verified]} { return 1 }
         if {$blind eq ""} { set blind [$self blind_trust] }
         expr {$blind && !$verified}
     }
 
-    # Whether a MUX room we are in marked $jid a guest (muc IsGuest).
-    method IsGuest {jid} {
-        if {$jid eq "" || $jid eq $accountJid} { return 0 }
-        expr {![catch {$client muc IsGuestAnywhere $jid} g] && $g}
+    # Whether $room, a MUX room or channel we are in, marked $jid a guest
+    # (muc IsGuest). A JID with a device the user verified is no guest: the
+    # mark does not speak for their other devices. $verified: AnyVerified,
+    # when the caller read it already.
+    method IsGuestIn {room jid {verified ""}} {
+        if {$jid eq "" || $jid eq $accountJid || $room eq ""} { return 0 }
+        if {[catch {$client muc IsGuest $room $jid} g] || !$g} { return 0 }
+        if {$verified eq ""} { set verified [$self AnyVerified $jid] }
+        expr {!$verified}
     }
 
     # Whether the user verified a device of $jid: one trusted blind does not
@@ -3873,8 +3881,6 @@ tacky::type tacky_omemo {
     # device, and blind trust not deciding for it.
     method DeviceWaits {jid dev} {
         if {$Keys eq "" || ($jid eq $accountJid && $dev == $Device)} { return 0 }
-        # A guest's device is no new device of a member's to ask about.
-        if {[$self IsGuest $jid]} { return 0 }
         set row [$self Row $jid $dev]
         if {$row eq "" || [dict get $row trust] ne "undecided"} { return 0 }
         expr {![$self blind_trust] || [$self AnyVerified $jid]}
@@ -4124,7 +4130,7 @@ tacky::type tacky_omemo {
     #   no_recipients  unreached {jid ...}, left: peers none of whose
     #                  devices can be reached; every peer is reached or
     #                  nothing is sent, and our devices alone make no send
-    method Plan {jids ps} {
+    method Plan {jids ps {room ""}} {
         set peers [lsearch -all -inline -not -exact $jids $accountJid]
         set targets {}
         set left {}
@@ -4168,7 +4174,7 @@ tacky::type tacky_omemo {
                 set order [concat [lmap q $ps { if {$q ni $used} continue; set q }] \
                     [lmap q $ps { if {$q in $used} continue; set q }]]
             }
-            set unheard [$self UnheardOf $jid $devs $verified]
+            set unheard [$self UnheardOf $jid $devs $verified $room]
             foreach dev $devs {
                 if {$jid eq $accountJid && $dev == $Device} continue
                 # The best profile it is listed under; past :2 to 0.3 only for
@@ -4206,7 +4212,7 @@ tacky::type tacky_omemo {
                     lappend left [list $jid $dev downgrade]
                     continue
                 }
-                if {![$self Usable $jid $dev $verified]} continue
+                if {![$self Usable $jid $dev $verified "" $room]} continue
                 if {$jid eq $accountJid && [$self OwnKexSilent $dev $p]} continue
                 if {$dev in $unheard} continue
                 set sess [$self Session $jid $dev $p]
@@ -7401,7 +7407,7 @@ tacky::type tacky_omemo {
         }
         # A room of us alone is planned for our own devices.
         if {[llength $reach] || ![llength $members]} {
-            set r [$self Plan $reach $ps]
+            set r [$self Plan $reach $ps $room]
             if {[dict get $r status] eq "no_recipients"} {
                 # As for a chat: a member reached by no device is asked once
                 # more; the send waits for that, and leaves out whom it
@@ -7416,7 +7422,7 @@ tacky::type tacky_omemo {
                         "fetching keys for $room's members again"
                 }
                 set reach [lmap m $reach { if {[dict exists $left $m]} continue; set m }]
-                if {[llength $reach]} { set r [$self Plan $reach $ps] }
+                if {[llength $reach]} { set r [$self Plan $reach $ps $room] }
             }
             switch -- [dict get $r status] {
                 not_ready {
@@ -7554,7 +7560,7 @@ tacky::type tacky_omemo {
     # compromised.
     method MemberKeys {room member {blind ""}} {
         set k [dict create jid $member keys 0 trusted 0 undecided 0 \
-            untrusted 0 compromised 0 guest [$self IsGuest $member]]
+            untrusted 0 compromised 0 guest [$self IsGuestIn $room $member]]
         set usable 0
         set held 0
         if {$Keys ne ""} {
@@ -7564,7 +7570,7 @@ tacky::type tacky_omemo {
                 set trust [dict get $row trust]
                 dict incr k keys
                 dict incr k $trust
-                if {[$self Usable $member [dict get $row device] $verified $blind]} {
+                if {[$self Usable $member [dict get $row device] $verified $blind $room]} {
                     incr usable
                 } elseif {$trust eq "undecided"} {
                     incr held
@@ -8612,8 +8618,10 @@ tacky::type tacky_omemo {
     method ChatProfiles {jid} {
         set out [dict create profiles {} legacy_jids {}]
         if {!$HaveExtension || $Keys eq ""} { return $out }
+        set room ""
         if {[$self IsRoom $jid]} {
             set chat [roomOf $jid]
+            set room $chat
             set peers [$self RoomMembers $chat]
         } else {
             if {[catch {jid bare $jid} chat]} { set chat $jid }
@@ -8630,7 +8638,7 @@ tacky::type tacky_omemo {
             set v2 [dict getdef $Lists [list $peer v2] {}]
             set devs [lsort -unique [concat $v2 [dict getdef $Lists [list $peer legacy] {}]]]
             foreach dev $devs {
-                if {![$self Usable $peer $dev $verified $blind]} continue
+                if {![$self Usable $peer $dev $verified $blind $room]} continue
                 if {$dev ni $v2} { dict set legacyJids $peer 1 }
                 set p [$self DeviceProfile $peer $dev $ps]
                 if {$p ne "" && $p ni $used} { lappend used $p }
@@ -8707,7 +8715,7 @@ tacky::type tacky_omemo {
             set devs [lsort -unique [concat {*}[lmap p $ps { dict get $Lists [list $jid $p] }]]]
             foreach dev $devs {
                 if {$own && $dev == $Device} continue
-                if {![$self Usable $jid $dev $verified]} continue
+                if {![$self Usable $jid $dev $verified "" [expr {$room ? $chat : ""}]]} continue
                 set p [$self DeviceProfile $jid $dev $ps]
                 if {$p eq "legacy"} { return 0 }
                 if {$p eq "v2" && (!$own || $selfChat)} { set any 1 }

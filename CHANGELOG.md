@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+Fixed
+- OMEMO: a room's guest mark counts only in a MUX room or channel we are
+  in, and only for that room's sends and status; a chat with that JID,
+  the untrusted-sender check and the new-device prompt treat their
+  devices as anyone's, and a JID with a verified device is no guest.
 ## 1.3.4 — 2026-12-07
 
 A patch of the 1.3 line: alerts after reading elsewhere and after a
