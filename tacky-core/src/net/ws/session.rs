@@ -101,6 +101,10 @@ pub struct Pumped {
     pub peer_closed: bool,
     /// The connection is over; its last events are out.
     pub ended: bool,
+    /// The read stopped on its budget or its room, not on an empty
+    /// socket: what tungstenite or TLS holds already no poll announces,
+    /// so read again before waiting.
+    pub more: bool,
 }
 
 /// A WebSocket after its Upgrade.
@@ -158,9 +162,11 @@ impl<S: Read + Write> Session<S> {
     }
 
     /// Hand `commands` to the socket, read what is there when `read`
-    /// (until the socket would block, or `budget` messages), and flush.
-    /// Events go to `out`.
-    pub fn pump(&mut self, commands: Vec<Command>, read: bool, budget: usize, out: &mut Vec<Event>) -> Pumped {
+    /// (until the socket would block, `budget` messages, or events that
+    /// weigh `room` bytes: the host's room under its input bound, checked
+    /// after each message so one message at most goes past it), and
+    /// flush. Events go to `out`.
+    pub fn pump(&mut self, commands: Vec<Command>, read: bool, budget: usize, room: usize, out: &mut Vec<Event>) -> Pumped {
         if self.ended {
             return Pumped { ended: true, ..Pumped::default() };
         }
@@ -185,12 +191,23 @@ impl<S: Read + Write> Session<S> {
                 return self.result(false);
             }
         }
+        let mut more = false;
         if read {
             let mut n = 0;
-            while n < budget {
+            let mut weight = 0usize;
+            loop {
+                if n >= budget || weight >= room {
+                    more = true;
+                    break;
+                }
                 match self.ws.read() {
                     Ok(m) => {
                         n += 1;
+                        weight = weight.saturating_add(match &m {
+                            tungstenite::Message::Text(t) => t.len(),
+                            tungstenite::Message::Binary(b) | tungstenite::Message::Pong(b) => b.len(),
+                            _ => 0,
+                        });
                         match m {
                             tungstenite::Message::Text(t) => out.push(Event::Text(t.as_str().to_owned())),
                             tungstenite::Message::Binary(b) => out.push(Event::Binary(b.to_vec())),
@@ -215,17 +232,25 @@ impl<S: Read + Write> Session<S> {
                 }
             }
         }
-        match self.ws.flush() {
+        let mut p = match self.ws.flush() {
             Ok(()) => self.result(true),
             Err(e) => {
                 let _ = self.failed(e, out);
                 self.result(false)
             }
-        }
+        };
+        p.more = more && !p.ended;
+        p
     }
 
     fn result(&self, flushed: bool) -> Pumped {
-        Pumped { want_write: !self.ended && !flushed, flushed, peer_closed: self.peer_close.is_some(), ended: self.ended }
+        Pumped {
+            want_write: !self.ended && !flushed,
+            flushed,
+            peer_closed: self.peer_close.is_some(),
+            ended: self.ended,
+            more: false,
+        }
     }
 
     /// The close handshake ran out of time ([`super::CLOSE_WAIT`]): the end

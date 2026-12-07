@@ -265,7 +265,8 @@ pub extern "C" fn tacky_fuzz_core_srv(data: *const u8, len: usize) -> i32 {
 /// Upgrade (`tacky_core::net::ws::session`, tungstenite's framing under the
 /// client's own bounds and endings), cut where the split prefix says, each
 /// cut a read that would block; bit 1 of the flags has the client send a
-/// text, a binary and a ping first, bit 2 start a close. Whatever comes,
+/// text, a binary and a ping first, bit 2 start a close, bit 3 leave the
+/// host 4 KiB of room under its input bound. Whatever comes,
 /// every event is one the module documents, at most one error comes, and
 /// nothing follows the end. The rest of the input is also read as a URL.
 #[unsafe(no_mangle)]
@@ -329,8 +330,11 @@ pub extern "C" fn tacky_fuzz_core_ws(data: *const u8, len: usize) -> i32 {
         first.push(Command::Close(1000, "bye".into()));
     }
     let mut commands = first;
+    // Bit 3: a host with little room left under INPUT_CAP, so a turn stops
+    // on its room as well as on its budget.
+    let room = if flags_byte & 8 != 0 { 4096 } else { usize::MAX };
     for _ in 0..=points.len() + 1 {
-        let p = s.pump(std::mem::take(&mut commands), true, 64, &mut out);
+        let p = s.pump(std::mem::take(&mut commands), true, 64, room, &mut out);
         if p.ended {
             break;
         }

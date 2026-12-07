@@ -547,6 +547,17 @@ impl Shared {
         lock(&self.state).held >= INPUT_CAP
     }
 
+    /// What the host may still be handed before [`INPUT_CAP`], in bytes.
+    pub(crate) fn input_room(&self) -> usize {
+        INPUT_CAP.saturating_sub(lock(&self.state).held)
+    }
+
+    /// The events' weight now (a test's look).
+    #[cfg(test)]
+    pub(crate) fn held(&self) -> usize {
+        lock(&self.state).held
+    }
+
     /// Queue a command for the native thread, under the phase and the
     /// output bound.
     pub(crate) fn command(&self, c: Command) -> Result<(), Refusal> {
@@ -655,6 +666,11 @@ impl Ws {
     /// The next event, if one is queued.
     pub fn poll(&self) -> Option<Event> {
         self.inner.poll()
+    }
+    /// The weight of the events queued (a test's look).
+    #[cfg(all(test, feature = "net", not(target_os = "emscripten")))]
+    pub(crate) fn held(&self) -> usize {
+        self.inner.held()
     }
 }
 
