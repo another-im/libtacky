@@ -456,9 +456,12 @@ ds_str(Tcl_DString *ds)
     return r;
 }
 
-/* The strings connect hands the library, kept until it has read them. */
+/* The strings connect hands the library, kept until it has read them. Each
+ * Tcl_DString is its own allocation: a short one points into itself
+ * (staticSpace), so the strings handed out stay put only if the DStrings
+ * never move; the array that grows holds pointers to them. */
 typedef struct {
-    Tcl_DString *ds;
+    Tcl_DString **ds;
     int n, cap;
 } strs;
 
@@ -468,9 +471,10 @@ strs_add(strs *a, Tcl_Obj *o, int *bad)
     Tcl_DString *d;
     if (a->n == a->cap) {
         a->cap = a->cap ? 2 * a->cap : 16;
-        a->ds = (Tcl_DString *) Tcl_Realloc((char *) a->ds, (size_t) a->cap * sizeof *a->ds);
+        a->ds = (Tcl_DString **) Tcl_Realloc((char *) a->ds, (size_t) a->cap * sizeof *a->ds);
     }
-    d = &a->ds[a->n++];
+    d = (Tcl_DString *) Tcl_Alloc(sizeof *d);
+    a->ds[a->n++] = d;
     Tcl_DStringInit(d);
     if (!strict_utf8(o, d, 0)) *bad = 1;
     return ds_str(d);
@@ -482,8 +486,9 @@ strs_free(strs *a)
     int i;
     for (i = 0; i < a->n; i++) {
         /* A proxy's login is among them: gone from memory with the call. */
-        memset(Tcl_DStringValue(&a->ds[i]), 0, (size_t) Tcl_DStringLength(&a->ds[i]));
-        Tcl_DStringFree(&a->ds[i]);
+        memset(Tcl_DStringValue(a->ds[i]), 0, (size_t) Tcl_DStringLength(a->ds[i]));
+        Tcl_DStringFree(a->ds[i]);
+        Tcl_Free((char *) a->ds[i]);
     }
     if (a->ds) Tcl_Free((char *) a->ds);
 }
