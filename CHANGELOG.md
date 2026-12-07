@@ -40,6 +40,12 @@ Wire
   the new name from its branch chore/pubsub-node-bookmark-ns).
 
 Fixed
+- OMEMO: a peer's device list read empty is read again by a send that
+  reaches no one once the read is 30 s old, so a device a non-contact
+  lists after our read (no +notify comes) no longer stays unknown.
+- test_retraction (integration): the OMEMO 2 case waits for a :2 device
+  of the peer, not any device (it failed on ejabberd when the peer's
+  :2 list was read empty just before its new device listed itself).
 - Rigs: `tests/servers/with_mux.sh` runs the MUX service's 0.2.1 image
   (was 0.2.0-rc2, which let an anonymous login into an OMEMO channel and
   failed test_mux_omemo's mux-omemo-6b).

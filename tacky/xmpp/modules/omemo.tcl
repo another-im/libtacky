@@ -501,6 +501,12 @@ namespace eval ::xmpp::client::omemo {
     # block lifted since (XEP-0191 §3.4) gives no event to the blocked
     # side. A refusal newer than this fails the send.
     variable LIST_REFUSED_RECHECK_MS 30000
+    # A peer's list read empty (no device on it, or no node) is asked for
+    # again by a send that reaches no one once the read is this old: a peer
+    # we have no presence subscription with gets us no +notify, so a device
+    # it lists after our read would stay unknown for the whole connection.
+    # A newer read fails the send.
+    variable LIST_EMPTY_RECHECK_MS 30000
     # Peers' list fetches answered with one of these (the domain does not
     # resolve, or does not answer: ejabberd's wait-type remote-server-timeout
     # "host-unknown" for a gateway domain that is gone) vote the domain
@@ -5634,8 +5640,9 @@ tacky::type tacky_omemo {
     # Raises unless $chatJid's lists under $ps are all in and one names a
     # device: a list still unknown is fetched and holds the send
     # (TACKY_OMEMO_NOT_READY); a peer with none is TACKY_OMEMO_TERMINAL,
-    # unless a list is empty only by a refusal older than
-    # LIST_REFUSED_RECHECK_MS, which is asked for again and holds the send.
+    # unless a list is empty by a refusal older than LIST_REFUSED_RECHECK_MS
+    # or by a read older than LIST_EMPTY_RECHECK_MS, which is asked for
+    # again and holds the send.
     method RequirePeerDevices {chatJid ps} {
         set unknown [list]
         set any 0
@@ -5658,9 +5665,16 @@ tacky::type tacky_omemo {
                 set key [list $chatJid $p]
                 if {[dict exists $ListWaiters $key]} {
                     lappend again $p
-                } elseif {[dict exists $ListRefused $key] && $now - [dict get $ListRefused $key]
-                        >= $::xmpp::client::omemo::LIST_REFUSED_RECHECK_MS} {
-                    jlog debug "OMEMO $p device list of $chatJid: refused earlier; a send asks again"
+                } elseif {[dict exists $ListRefused $key]} {
+                    if {$now - [dict get $ListRefused $key]
+                            >= $::xmpp::client::omemo::LIST_REFUSED_RECHECK_MS} {
+                        jlog debug "OMEMO $p device list of $chatJid: refused earlier; a send asks again"
+                        lappend again $p
+                        $self FetchDevicelist $chatJid $p
+                    }
+                } elseif {[dict exists $ListAt $key] && $now - 1000 * [dict get $ListAt $key]
+                        >= $::xmpp::client::omemo::LIST_EMPTY_RECHECK_MS} {
+                    jlog debug "OMEMO $p device list of $chatJid: read empty earlier; a send asks again"
                     lappend again $p
                     $self FetchDevicelist $chatJid $p
                 }

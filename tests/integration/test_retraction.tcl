@@ -187,11 +187,16 @@ namespace eval ::test::retraction_int {
                 [tomb [rowById $B $A $bid]] [tomb [rowById $A $B $aid]] $kinds
         } -result {1 {} {1 0} {1 0} {{original {take it back}} {retract {}}}}
 
-    # Whether $acc knows a device of $peer, asking for its lists again
-    # while it knows none.
+    # Whether a message of $acc to $peer would go out under OMEMO 2 (a
+    # usable device on $peer's :2 list), asking for its lists again while
+    # not. Any device is not enough: the case before retired $peer's last
+    # device, so its :2 list on the server is empty until its new device
+    # lists itself, and a read in between, with no +notify between two
+    # accounts that share no subscription, stays empty while its 0.3 list,
+    # read a moment later, already names the new device.
     proc knowsDevice {acc peer} {
         set c [tacky client $acc]
-        if {[llength [$c omemo device_list -jid $peer]]} { return 1 }
+        if {"v2" in [dict get [$c omemo chat_state -jid $peer] profiles]} { return 1 }
         $c omemo prepare_chat -jid $peer
         return 0
     }
@@ -211,9 +216,9 @@ namespace eval ::test::retraction_int {
                 [tacky client $acc] omemo set_enabled -jid $peer -value 1
                 tacky omemo set_mode -acc $acc -jid $peer -mode modern
             }
-            # Each knows a device of the other first: a fresh account's
+            # Each knows a :2 device of the other first: a fresh device's
             # list may not be out when the setup ends, and a send to a
-            # peer with no known device fails at once.
+            # peer with no known :2 device fails at once.
             waitUntil {[knowsDevice $A $B] && [knowsDevice $B $A]} [expr {3 * $TIMEOUT}]
             set body "sealed and gone [clock microseconds]"
             tacky message send -acc $A -chat $B -body $body
