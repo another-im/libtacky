@@ -304,7 +304,7 @@ tacky::type ::tacky::core::wire::jsonify_type {
         omemo_wipe  {ok bool renewed bool device int results {list {dict {device int this bool}}}}
         audio_device {default bool}
         camera      {facing int}
-        call_row    {peer_ringing bool video_local bool video_remote bool sas {list int} sas_emoji list sas_names list held bool audio_muted bool video_muted bool peer_held bool peer_audio_muted bool peer_video_muted bool}
+        call_row    {peer_ringing bool video_local bool video_remote bool sas_committed bool sas {list int} sas_emoji list sas_names list held bool audio_muted bool video_muted bool peer_held bool peer_audio_muted bool peer_video_muted bool}
         ice_server  {}
         goto_result {messages {list message} anchor int bounded_before bool bounded_after bool}
         form        {legacy bool fields {list form_field} reported {list {dict {}}} items {list {list {dict {value list}}}}}
@@ -767,7 +767,7 @@ tacky::type ::tacky::core::wire::jsonify_type {
         calls/<Ended>           {dict {duration_ms int video bool}}
         calls/<Failed>          {dict {duration_ms int video bool}}
         calls/<Encryption>      {dict {device int}}
-        calls/<Security>        {dict {device int sas {list int} sas_emoji list sas_names list}}
+        calls/<Security>        {dict {device int sas_committed bool sas {list int} sas_emoji list sas_names list}}
         calls/<MediaOpen>       {dict {video bool data bool relay_only bool e2ee bool ice_servers {list ice_server}}}
         calls/<MediaAddScreen>  {dict {audio bool}}
         calls/<MediaKeyRingOpen> {dict {ratchet_window int failure_tolerance int key_ring_size int}}

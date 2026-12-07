@@ -288,6 +288,19 @@
 # description or transport-info) fails the call closed, as one changed
 # on the first content always did.
 #
+# The SAS commitment (since 1.3.5, docs/protocol/jingle-sas-commit-0.md;
+# the audit of 2026-12-07). Seven emoji over the fingerprints alone are 42
+# bits a party in the middle can match in about 2^21 tries when it knows
+# the callee's certificate ahead. So the caller's <propose/> carries
+# SHA-256 of a fresh nonce (<commit/>), the callee's <proceed/> its own
+# nonce (<nonce/>), and the caller's session-initiate reveals its nonce
+# (<reveal/>), which the callee checks against the commitment before
+# either fingerprint counts, failing the call closed on a mismatch or on
+# none; the SAS is then eight emoji over both nonces and every
+# fingerprint (calls_sas_committed). A peer without it (no commitment, or
+# no nonce back) gets the older seven, and <Security> and `list` say
+# which (sas_committed) for the host to show the older code as weaker.
+#
 # A gateway's SAS. A call to a gateway's user (tackygram, a Telegram user
 # behind <id>@telegram.example/tg) has its DTLS leg end at the gateway, not
 # at the person, who compares the emoji their own network shows for its key
@@ -419,6 +432,8 @@ tacky::type tacky_calls {
     typevariable NS_DTLS       urn:xmpp:jingle:apps:dtls:0
     # The draft's namespace, typo included: it is what is on the wire.
     typevariable NS_OMEMO_DTLS http://gultsch.de/xmpp/drafts/omemo/dlts-srtp-verification
+    # The SAS commitment (the file header, "The SAS commitment").
+    typevariable NS_SAS_COMMIT https://ns.another.im/jingle/sas-commit/0
     # How long a description waits for the peer's OMEMO keys before the call
     # fails closed: this many steps of this many milliseconds. The keys were
     # asked for when the device was announced, so the wait is for a fetch
@@ -681,6 +696,7 @@ tacky::type tacky_calls {
             answered 0 our_setup "" reneg "" sdp_version 2 \
             omemo_device "" encryption none omemo_fingerprint "" omemo_trust "" \
             dtls_local "" dtls_remote "" dtls_local_all {} dtls_remote_all {} sas {} \
+            sas_nonce "" sas_peer_commit "" sas_peer_nonce "" sas_committed 0 \
             gateway "" \
             started_ts [tacky::clock microseconds] answered_ts "" ring_timer ""]
     }
@@ -1087,6 +1103,7 @@ tacky::type tacky_calls {
                 encryption   [dict get $call encryption] \
                 omemo_trust  [dict get $call omemo_trust] \
                 gateway      [dict get $call gateway] \
+                sas_committed [dict get $call sas_committed] \
                 {*}[$self CategoryField $sid $call] \
                 {*}[$self SasFields $call]]
         }
@@ -1927,6 +1944,13 @@ tacky::type tacky_calls {
                 dict set jingle children [linsert [dict get $jingle children] 0 \
                     [j muji -ns urn:xmpp:jingle:muji:0 -room [dict get $call group]]]
             }
+            # Our SAS nonce, committed to in the propose, revealed now the
+            # callee's is in (the file header, "The SAS commitment").
+            set call [dict get $Calls $sid]
+            if {[dict get $call sas_nonce] ne "" && [dict get $call sas_peer_nonce] ne ""} {
+                dict lappend jingle children \
+                    [j reveal -ns $NS_SAS_COMMIT -body [dict get $call sas_nonce]]
+            }
         } elseif {$sdpType eq "answer"} {
             dict set jingle attrs action session-accept
             dict set jingle attrs sid $sid
@@ -2042,6 +2066,66 @@ tacky::type tacky_calls {
         }
         return [expr {[dict get $call omemo_device] ne ""
                       && [$client omemo usableAnnounced [jid bare [dict get $call peer]]]}]
+    }
+
+    # -- The SAS commitment (the file header) ------------------------------
+
+    # The element our JMI $action of call $sid carries for it, or "": the
+    # caller's propose its commitment (SHA-256 of a fresh nonce, hex), the
+    # callee's proceed its own nonce when the propose carried one. Not on
+    # a group call's legs (no JMI), a Matrix call or a gateway's.
+    method SasJmiElement {action sid} {
+        if {$action ni {propose proceed} || ![dict exists $Calls $sid]} { return "" }
+        set call [dict get $Calls $sid]
+        if {[dict get $call group] ne "" || [dict get $call matrix]} { return "" }
+        if {$action eq "propose"} {
+            if {[dict get $call sas_nonce] eq ""} {
+                dict set Calls $sid sas_nonce [calls_sas_nonce]
+            }
+            return [j commit -ns $NS_SAS_COMMIT -hash sha-256 \
+                -body [calls_sas_commitment [dict get $Calls $sid sas_nonce]]]
+        }
+        if {[dict get $call sas_peer_commit] eq ""} { return "" }
+        if {[dict get $call sas_nonce] eq ""} {
+            dict set Calls $sid sas_nonce [calls_sas_nonce]
+        }
+        return [j nonce -ns $NS_SAS_COMMIT -body [dict get $Calls $sid sas_nonce]]
+    }
+
+    # The callee: the commitment in the caller's propose, when well formed.
+    method NoteSasCommit {sid child} {
+        set c [xsearch $child commit -ns $NS_SAS_COMMIT -get node]
+        if {$c eq "" || [xsearch $c -get @hash] ne "sha-256"} return
+        set h [string tolower [string trim [xsearch $c -get body]]]
+        if {![regexp {^[0-9a-f]{64}$} $h]} return
+        dict set Calls $sid sas_peer_commit $h
+    }
+
+    # The caller: the callee's nonce in its proceed, answering our
+    # commitment. From here the SAS is the committed one.
+    method NoteSasNonce {sid child} {
+        if {[dict get $Calls $sid sas_nonce] eq ""} return
+        set n [string tolower [string trim [xsearch $child nonce -ns $NS_SAS_COMMIT -get body]]]
+        if {![regexp {^[0-9a-f]{64}$} $n]} return
+        dict set Calls $sid sas_peer_nonce $n
+        dict set Calls $sid sas_committed 1
+    }
+
+    # The callee, at the session-initiate: the caller's revealed nonce
+    # against its commitment. "" when all is well (or no commitment came,
+    # the older SAS then), else why the call fails closed.
+    method CheckSasReveal {sid jingle} {
+        set call [dict get $Calls $sid]
+        if {[dict get $call sas_peer_commit] eq "" || [dict get $call sas_nonce] eq ""} { return "" }
+        set n [string tolower [string trim [xsearch $jingle reveal -ns $NS_SAS_COMMIT -get body]]]
+        if {$n eq ""} { return "the caller committed to a SAS nonce and did not reveal it" }
+        if {![regexp {^[0-9a-f]{64}$} $n]
+                || [calls_sas_commitment $n] ne [dict get $call sas_peer_commit]} {
+            return "the caller's SAS nonce does not match its commitment"
+        }
+        dict set Calls $sid sas_peer_nonce $n
+        dict set Calls $sid sas_committed 1
+        return ""
     }
 
     # Peers a 1:1 call of ours was sealed with (OpenFingerprints): kept in
@@ -2239,7 +2323,12 @@ tacky::type tacky_calls {
         set call [dict get $Calls $sid]
         if {[dict get $call dtls_local] eq "" || [dict get $call dtls_remote] eq ""
                 || [llength [dict get $call sas]] > 0} return
-        set sas [calls_sas_from [dict get $call dtls_local_all] [dict get $call dtls_remote_all]]
+        if {[dict get $call sas_committed]} {
+            set sas [calls_sas_committed [list [dict get $call sas_nonce] [dict get $call sas_peer_nonce]] \
+                [dict get $call dtls_local_all] [dict get $call dtls_remote_all]]
+        } else {
+            set sas [calls_sas_from [dict get $call dtls_local_all] [dict get $call dtls_remote_all]]
+        }
         dict set Calls $sid sas $sas
         $self EmitSecurity $sid
     }
@@ -2277,7 +2366,8 @@ tacky::type tacky_calls {
             -fingerprint [dict get $call omemo_fingerprint] \
             -trust [dict get $call omemo_trust] \
             {*}$fields -gateway [dict getdef $call gateway ""] \
-            -dtls_local [dict get $call dtls_local] -dtls_remote [dict get $call dtls_remote]
+            -dtls_local [dict get $call dtls_local] -dtls_remote [dict get $call dtls_remote] \
+            -sas_committed [dict get $call sas_committed]
     }
 
     # The call's SAS as <Security> and `list` carry it: sas, sas_emoji,
@@ -3160,6 +3250,7 @@ tacky::type tacky_calls {
         dict set Calls $sid video_remote $hasVideo
         $self LearnGateway $sid
         $self NoteAnnouncedDevice $sid $child
+        $self NoteSasCommit $sid $child
         # We answer video symmetrically: if they offered it, we intend to
         # send it too (the GUI can still mute the camera).
         dict set Calls $sid video_local $hasVideo
@@ -3241,6 +3332,8 @@ tacky::type tacky_calls {
             dict set Calls $sid state proceeded
             $self ArmSetupTimer $sid
             $self NoteAnnouncedDevice $sid \
+                [xsearch $stanza proceed -ns urn:xmpp:jingle-message:0 -get node]
+            $self NoteSasNonce $sid \
                 [xsearch $stanza proceed -ns urn:xmpp:jingle-message:0 -get node]
             $client extdisco fetch -command [mymethod StartOutgoingMedia $sid]
         }
@@ -4180,6 +4273,7 @@ tacky::type tacky_calls {
         # the other side knows whom to seal its fingerprint for.
         set device ""
         if {$action in {propose proceed}} { set device [$self OwnOmemoDevice $to] }
+        set sasEl [$self SasJmiElement $action $sid]
         if {$reason eq "" && $action eq "retract"} { set reason cancel }
         return [j message -to $to -type chat {
             j $action -ns $ns -id $sid {
@@ -4196,6 +4290,7 @@ tacky::type tacky_calls {
                 if {$device ne ""} {
                     j device -ns $NS_OMEMO_DTLS -id $device
                 }
+                if {$sasEl ne ""} { j #as-is $sasEl }
                 if {$reason ne ""} {
                     j reason -ns urn:xmpp:jingle:1 { j $reason }
                 }
@@ -4683,9 +4778,16 @@ tacky::type tacky_calls {
             $self Finish $sid failed "session-initiate names another initiator" Failed
             return
         }
-        # A sealed fingerprint is opened first; one that will not open ends
-        # the call here, with the peer told why, before any media exists.
-        set opened [$self OpenFingerprints $sid $jingle $from]
+        # The caller's SAS nonce against its commitment, before either
+        # fingerprint counts for the SAS; then a sealed fingerprint is
+        # opened. Either failing ends the call here, with the peer told
+        # why, before any media exists.
+        set why [$self CheckSasReveal $sid $jingle]
+        if {$why ne ""} {
+            set opened [list failed $why]
+        } else {
+            set opened [$self OpenFingerprints $sid $jingle $from]
+        }
         if {[lindex $opened 0] eq "failed"} {
             dict set Calls $sid peer $from
             dict set Calls $sid jingle 1
