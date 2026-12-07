@@ -1227,6 +1227,25 @@ test calls-archive-a-retract-to-another-device-is-not-ours {the caller's retract
         list [lindex [calls_events] end 0] [dict get [calls_state] tk-ar4 state]
     } -result {<Incoming> ringing}
 
+test calls-archive-a-stranger-s-retract-or-finish-ends-nothing {a retract or finish in the archive from someone other than the caller says nothing of the call: it rings, and the caller's own retract after it still ends it (the audit of 2026-12-07, F2)} \
+    {*}$calls_env -body {
+        set other mallory@example.net/x
+        c.calls ObserveArchive [list \
+            [calls_archived [dict replace [calls_jmi_in retract tk-ar9 $other] attrs \
+                [dict create from $other to user@test.example.com type chat]] 3] \
+            [calls_archived [dict replace [calls_jmi_in finish tk-ar9 $other] attrs \
+                [dict create from $other to user@test.example.com type chat]] 3]]
+        c.calls ObserveArchive [list [calls_archived [calls_propose_to_bare tk-ar9 $::PEER] 4]]
+        set rang [list [lindex [calls_events] end 0] [dict get [calls_state] tk-ar9 state]]
+        c.calls ObserveArchive [list \
+            [calls_archived [calls_propose_to_bare tk-ar10 $::PEER] 6] \
+            [calls_archived [dict replace [calls_jmi_in retract tk-ar10 $other] attrs \
+                [dict create from $other to user@test.example.com type chat]] 3] \
+            [calls_archived [dict replace [calls_jmi_in retract tk-ar10 $::PEER] attrs \
+                [dict create from $::PEER to user@test.example.com type chat]] 2]]
+        list $rang [lindex [calls_events] end]
+    } -result {{<Incoming> ringing} {<Ended> -sid tk-ar10 -outcome missed -direction in -duration_ms 0 -video 0}}
+
 test calls-archive-a-call-still-ringing-rings-for-what-is-left {a propose the archive shows nothing ended rings as a live one (<ringing/>, <Incoming>), only for what is left of the caller's ring, and our other device's proceed then stops it} \
     {*}$calls_env -body {
         set ::tacky_calls::RING_TIMEOUT_MS 4000

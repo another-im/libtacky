@@ -450,10 +450,12 @@ tacky::type tacky_calls {
     # queue the server resends at a timeout, the archive's copy
     # (ObserveArchive) -- never rings a second time.
     variable Settled [dict create]
-    # sid -> {outcome O reason R at US from F}: how the archive says a call
-    # we never saw ended (another device of ours took or declined it, or the
-    # caller gave up), for its propose found in a page read after this one
-    # (ObserveArchive).
+    # sid -> list of {outcome O reason R at US from F}: how the archive says
+    # a call we never saw ended (another device of ours took or declined it,
+    # or the caller gave up), for its propose found in a page read after
+    # this one (ObserveArchive). A list, since the sid alone is anyone's to
+    # write: an end counts only from our own account or the propose's
+    # sender (ArchivedEnd; the audit of 2026-12-07, F2).
     variable ArchivedEnds [dict create]
     # sid -> {msg from age child at}: an archived propose a forward walk's
     # page left open, waiting for the next page (ObserveArchive's $more),
@@ -3334,6 +3336,19 @@ tacky::type tacky_calls {
         $self Finish $sid [$self Outcome $sid $ifUnanswered] finished
     }
 
+    # The archive's end of call $sid proposed by $from: the first one
+    # written from our own account (another device's answer) or by the
+    # propose's sender (its retract or finish); "" for none. A retract or
+    # finish from anyone else names a sid only, and ends nothing.
+    method ArchivedEnd {sid from myJid} {
+        if {![dict exists $ArchivedEnds $sid]} { return "" }
+        foreach end [dict get $ArchivedEnds $sid] {
+            set by [dict get $end from]
+            if {[jid matches-bare $by $myJid] || [jid matches-bare $by $from]} { return $end }
+        }
+        return ""
+    }
+
     # The archive's JMI messages (XEP-0353 §5, the <store/> hint every one
     # carries): the account walk's pages (message.tcl OnPeek, OnCatchup) and
     # the call tier's (client.tcl OnCallInboxWalk), their <result/> nodes as
@@ -3376,8 +3391,9 @@ tacky::type tacky_calls {
         set ringMs [$self RingMs]
         set horizon [expr {$ringMs * 1000}]
         set reach [$self StaleLimitUs]
-        dict for {s end} $ArchivedEnds {
-            if {$now - [dict get $end at] > $horizon} { dict unset ArchivedEnds $s }
+        dict for {s ends} $ArchivedEnds {
+            set ends [lmap end $ends { if {$now - [dict get $end at] > $horizon} continue; set end }]
+            if {[llength $ends]} { dict set ArchivedEnds $s $ends } else { dict unset ArchivedEnds $s }
         }
         set ns urn:xmpp:jingle-message:0
         set proposes {}
@@ -3455,9 +3471,9 @@ tacky::type tacky_calls {
                     # to a sibling's full JID is that device's (OnMessage).
                     set end [list missed retracted]
                 }
-                if {$end ne "" && ![dict exists $ArchivedEnds $sid]} {
+                if {$end ne ""} {
                     lassign $end outcome reason
-                    dict set ArchivedEnds $sid [dict create outcome $outcome \
+                    dict lappend ArchivedEnds $sid [dict create outcome $outcome \
                         reason $reason at $now from $from]
                 }
                 break
@@ -3488,19 +3504,18 @@ tacky::type tacky_calls {
                 $self NoteSettled $sid
                 continue
             }
-            if {[dict exists $ArchivedEnds $sid]
-                    && [dict get $ArchivedEnds $sid outcome] eq "self"} {
+            set end [$self ArchivedEnd $sid $from $myJid]
+            if {$end ne "" && [dict get $end outcome] eq "self"} {
                 jlog inform "call $sid from [jid bare $from]: answered here before, not ringing"
                 dict unset ArchivedEnds $sid
                 $self NoteSettled $sid
                 continue
             }
-            if {[dict exists $ArchivedEnds $sid]} {
+            if {$end ne ""} {
                 if {[jid resource $from] ne "" && [$self FromRoomOccupant $from $msg]} continue
                 set bare [jid bare $from]
                 if {[$client has message]
                         && ![catch {$client message CallStrangerBlocked $bare $msg} blocked] && $blocked} continue
-                set end [dict get $ArchivedEnds $sid]
                 dict unset ArchivedEnds $sid
                 set video [$self ProposeHasVideo $child]
                 dict set Calls $sid [$self NewCallDict $from 0 ringing 0]
