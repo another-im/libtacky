@@ -502,6 +502,27 @@ test message-live-unparseable-stamp-uses-arrival \
              [expr {[dict get $msg timestamp] >= $before}]
     } -result {{bad stamp} 1}
 
+test message-live-stamp-in-other-digits-uses-arrival \
+    {a delay stamp written in Arabic-Indic or fullwidth digits (Unicode digits, not XEP-0082's 0-9) is no stamp: the message is stored at its arrival, nothing throws} \
+    {*}$msg_common \
+    -body {
+        set before [clock microseconds]
+        set out {}
+        foreach {n stamp} [list 1 "\u0662\u0660\u0662\u0664-01-01T10:00:00Z" \
+                2 "2024-01-01T10:00:00.\u0661\u0662Z" \
+                3 "\uff12\uff10\uff12\uff14-01-01T10:00:00+01:00"] {
+            $::_client conn feed [j message -type chat -from alice@example.com/phone -id d$n {
+                j body -body "stamp $n"
+                j delay -ns urn:xmpp:delay -from test.example.com -stamp $stamp
+            }]
+        }
+        foreach msg [lsort -command {apply {{a b} {string compare [dict get $a content body] [dict get $b content body]}}} \
+                [msg_store_latest alice@example.com]] {
+            lappend out [dict get $msg content body] [expr {[dict get $msg timestamp] >= $before}]
+        }
+        lappend out [ParseTimestamp "\u0662\u0660\u0662\u0664-01-01T10:00:00Z"]
+    } -result {{stamp 1} 1 {stamp 2} 1 {stamp 3} 1 {}}
+
 test message-live-sender-stamp-in-the-future-uses-arrival \
     {a stamp of 2099 the sender wrote itself is not the row time, so it cannot pin the chat} \
     {*}$msg_common \
