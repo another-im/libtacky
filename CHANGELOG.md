@@ -2,68 +2,40 @@
 
 ## Unreleased
 
-Fixed
-- OMEMO 0.3: a reaction, and a retraction with its `<fallback/>`, in
-  the clear beside a 0.3 ciphertext (the only place 0.3 has for them,
-  where Conversations and Monocles put them) are applied as a
-  correction is, from the device the envelope authenticates and only
-  to the sender's own message; they were dropped, and the sealed
-  fallback text shown as a message of its own. In 1:1 chats and rooms
-  (issue 75).
-- OMEMO 0.3: our retraction in a chat or room with a device on 0.3
-  alone goes as a correction does there, its fallback body sealed and
-  the `<retract/>` and `<fallback/>` beside the ciphertext (the :2
-  element of a double envelope holding all of it); it went wholly in
-  the clear, which Conversations and Monocles refused as not encrypted
-  like the message it named (issue 75).
-- Our own nick change in a room that hides real JIDs leaves no ghost
-  in `muc people` (interop#88 bug 3, the own-rename half of issue 74):
-  the room's MUC/Sub subscriber list names our subscription by nick
-  alone, and after the rename that entry stayed under the old nick and
-  was listed as someone absent, one person too many. It now takes the
-  new nick, which is ours.
-- A sealed (OMEMO 2) delivery receipt carries `<store
-  xmlns='urn:xmpp:hints'/>` outside the envelope, as XEP-0420 asks of
-  the sender of one and as a sealed marker or reaction already did
-  (interop#88 bug 4). A receipt in the clear still carries none.
-  Receipts are sealed only where our server and the peer's both name
-  https://ns.another.im/push/sealed-signals/0.
-- A server clock offset kept from an earlier build within the 5 s
-  deadband of none (180 ms, say) gives way to this session's XEP-0202
-  measurement (interop#88 bug 5): a measurement within the deadband
-  settles to 0, and the kept value, within the deadband of that too,
-  was held for good, so delayed and archived messages were filed off by
-  it. An offset in the deadband now counts as none; one past it still
-  holds against a measurement's noise.
-- A direct file whose data channel fails (UDP blocked) goes on to
-  SOCKS5 (XEP-0260), then IBB (XEP-0261), by transport-replace when the
-  peer speaks them, as features.md says. The sender first replaced the
-  failed data channel with a second one, which Conversations 2.21.2 and
-  Monocles 2.3.1 crash on, so no answer came and the file was uploaded
-  after a minute with SOCKS5 and IBB never tried (interop#88 bug 14);
-  no transport-replace names the data channel again. A replace the
-  peer refuses, by transport-reject or an iq error, moves on to the
-  next transport too, rather than ending in the upload.
+## 1.3.4 — 2026-12-07
+
+A patch of the 1.3 line: alerts after reading elsewhere and after a
+catch-up, OMEMO 0.3 reactions, retractions and albums, file transfer
+fallback, and a joined room's chat-list row.
+
 Host-visible
-- A room we are in is a chat-list row though no bookmark, message or
-  MUC/Sub subscription names it (source `free`): from our self-presence
-  (bookmarks <RoomState> `joined` tells it as chatlist <Item>, and `get`
-  lists it) until a leave of ours, a removal that was the room's
-  decision (kick, ban, members-only), a destroy or a failed rejoin, when
-  it goes as <Remove> unless something else lists it. An anonymous
-  account's rooms keep their rows through a stream that came back fresh
-  (muc joins them again); a registered account's unbookmarked room,
-  which nothing joins again, goes with the stream. A group call's hidden
-  room is never a row. A MUX guest's lobby had no row until its first
-  message, and a host waiting for it showed "Loading..." for good
-  (anotherim-js#202).
-- An album sent to a chat with an OMEMO 0.3 device (Conversations,
-  Monocles, Dino) is one album row on our side, as in a plain chat:
-  the wire is unchanged (each file a message of its own, then the
-  caption attached to the last), but the sender kept three file rows
-  and drew three pictures (interop#88 bug 9). The archive's copies of
-  those file messages are the album row's, never rows of their own.
-  A room's album sent file by file is still a row per file.
+- A catch-up's `<Notify>` names the message's `id` and `server_id`, as
+  a live one does, so a push already shown rings once.
+- `message:<Elsewhere>` carries `-at`, the stanza's trusted stamp.
+- A room we are in is a chat-list row (source `free`) though no
+  bookmark, message or subscription names it, until we leave or the
+  room removes us; a MUX guest's lobby no longer shows "Loading..."
+  for good (anotherim-js#202). A group call's hidden room is never a row.
+- An album to a chat with an OMEMO 0.3 device is one album row on our
+  side; the wire is unchanged (interop#88 bug 9).
+
+Fixed
+- The "read elsewhere" grace (`notify_grace_ms`) no longer swallows
+  alerts: a held-back message is told of by the chat's next alert or
+  catch-up while unread; the grace runs from the stanza's own stamp and
+  ends when this device is used.
+- OMEMO 0.3: a reaction or a retraction in the clear beside a 0.3
+  ciphertext is applied; our retraction in a 0.3 chat or room goes
+  sealed as a correction does (issue 75).
+- A direct file whose data channel fails goes on to SOCKS5, then IBB,
+  never a second data channel (Conversations and Monocles crashed on
+  it); a refused replace moves on too (interop#88 bug 14).
+- Our own nick change in a room that hides real JIDs leaves no ghost in
+  `muc people` (interop#88 bug 3).
+- A sealed (OMEMO 2) delivery receipt carries the `<store/>` hint
+  (interop#88 bug 4).
+- A kept server clock offset within the 5 s deadband gives way to a
+  fresh XEP-0202 measurement (interop#88 bug 5).
 
 ## 1.3.3 — 2026-12-06
 
