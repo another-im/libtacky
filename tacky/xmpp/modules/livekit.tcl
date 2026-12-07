@@ -443,6 +443,32 @@ tacky::type::macro livekit_engine {ns} {
         return $out
     }
 
+    # ice_relay_only (extdisco.tcl) for an SFU's pcs as for a 1:1 call's
+    # (calls.tcl RelayServers): {0 ICE} when it is off; {1 TURN} with the
+    # TURN services of ICE alone, the pc to be relay-only; "-" when ICE
+    # lists none, and the pc is not to be made at all.
+    method RelayIce {ice} {
+        if {[catch {$client extdisco relayOnly} on] || !$on} { return [list 0 $ice] }
+        set turn [extdisco_turn_only $ice]
+        if {![llength $turn]} { return - }
+        return [list 1 $turn]
+    }
+
+    # A relay-only pc's event as the SFU may hear it (calls.tcl's
+    # OnMediaEvent): its SDP's candidates and each trickled one a TURN
+    # relay's, the related address hidden; "" for a candidate that is not.
+    proc RelayOnlyEvent {ev} {
+        switch -- [dict get $ev type] {
+            localDescription { dict set ev sdp [extdisco_relay_sdp [dict get $ev sdp]] }
+            iceCandidate {
+                set c [extdisco_relay_candidate [dict get $ev candidate]]
+                if {$c eq ""} { return "" }
+                dict set ev candidate $c
+            }
+        }
+        return $ev
+    }
+
     # TEXT's UTF-8 bytes outside RFC 3986's unreserved set as %XX
     # (extdisco.tcl's UrlEncode).
     proc PctEncode {text} {
@@ -728,8 +754,15 @@ tacky::type::macro livekit_engine {ns} {
         dict set Sess $jid self_identity [expr {$said ne "" ? $said : $me}]
         dict set Sess $jid key_identity $me
         # LiveKit's RTCIceServer dicts as the backends take ICE servers:
-        # stun:/turn: URLs, a TURN server's credentials in the URL.
-        set ice [IceUrls [dict getdef $e ice_servers {}]]
+        # stun:/turn: URLs, a TURN server's credentials in the URL; under
+        # ice_relay_only its TURN ones alone, the pcs relay-only.
+        set relay [$self RelayIce [IceUrls [dict getdef $e ice_servers {}]]]
+        if {$relay eq "-"} {
+            $self Fail $jid relay-unavailable "ice_relay_only, and the SFU lists no TURN service"
+            return
+        }
+        lassign $relay relay ice
+        dict set Sess $jid relay_only $relay
         # The frame E2EE, the type's (JoinE2ee): 0 when the call cannot go
         # on (it has left already).
         if {![$self JoinE2ee $jid $e $me]} return
@@ -745,7 +778,7 @@ tacky::type::macro livekit_engine {ns} {
             # everyone's and sends nothing); -e2ee 1 that its frames are
             # encrypted, so a pc that never got its frame hook carries none.
             if {![$self MediaCatch $jid createPeer $pc -command [mymethod OnMedia $jid $which] \
-                    -ice-servers $ice -sid "$jid#$which" -emit [list $client emit calls] \
+                    -ice-servers $ice -relay-only $relay -sid "$jid#$which" -emit [list $client emit calls] \
                     -video [expr {$which eq "pub" && [dict get $s video]}] \
                     -sfu [expr {$which eq "pub" ? "publisher" : "subscriber"}] -e2ee $sealed]} {
                 $self Fail $jid "" "the call's media could not start"
@@ -885,6 +918,7 @@ tacky::type::macro livekit_engine {ns} {
     method OnMedia {jid which ev} {
         if {![dict exists $Sess $jid]} return
         set lk [dict get $Sess $jid lk]
+        if {[dict getdef [dict get $Sess $jid] relay_only 0] && [set ev [RelayOnlyEvent $ev]] eq ""} return
         switch -- [dict get $ev type] {
             localDescription {
                 if {$which eq "pub"} {
@@ -1846,9 +1880,15 @@ tacky::type::macro livekit_engine {ns} {
             Joined {
                 set pc $self/[string map {/ _ @ _ : _} $jid]/sub/[dict get $c n]
                 set sealed [expr {[dict get $Sess $jid e2ee] ni {"" none}}]
-                set ice [IceUrls [dict getdef $e ice_servers {}]]
+                set relay [$self RelayIce [IceUrls [dict getdef $e ice_servers {}]]]
+                if {$relay eq "-"} {
+                    $self SubLost $jid $key "ice_relay_only, and its SFU lists no TURN service"
+                    return
+                }
+                lassign $relay relay ice
+                $self SubSet $jid $key relay_only $relay
                 if {![$self MediaCatch $jid createPeer $pc -command [mymethod SubMedia $jid $key $pc] \
-                        -ice-servers $ice -sid "$jid#sub[dict get $c n]" -emit [list $client emit calls] \
+                        -ice-servers $ice -relay-only $relay -sid "$jid#sub[dict get $c n]" -emit [list $client emit calls] \
                         -video 0 -sfu subscriber -e2ee $sealed]} {
                     $self SubLost $jid $key "its media could not start"
                     return
@@ -1893,6 +1933,8 @@ tacky::type::macro livekit_engine {ns} {
         if {![dict exists $Sess $jid] || ![dict exists [$self SubsOf $jid] $key]
                 || [$self SubGet $jid $key pc] ne $pc} return
         set lk [$self SubGet $jid $key lk]
+        if {[dict getdef [dict get [$self SubsOf $jid] $key] relay_only 0]
+                && [set ev [RelayOnlyEvent $ev]] eq ""} return
         switch -- [dict get $ev type] {
             localDescription { $self Lk session answer $lk [dict get $ev sdp] }
             iceCandidate {
