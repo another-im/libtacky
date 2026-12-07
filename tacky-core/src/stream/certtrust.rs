@@ -282,6 +282,9 @@ pub struct TrustingVerifier {
     excepted: ExceptionFlag,
     pinned: PinnedFlag,
     xmpp_ids: bool,
+    /// The roots `inner` verifies against, read for their nameConstraints
+    /// on the XMPP identity path; with none set, that path is closed.
+    anchors: Option<Arc<rustls::RootCertStore>>,
 }
 
 /// `host` as TLS names it: an ASCII name as it is, a Unicode (U-label)
@@ -312,7 +315,7 @@ impl TrustingVerifier {
                 o.host = ascii;
             }
         }
-        Self { inner, overrides, slot, excepted: ExceptionFlag::default(), pinned: PinnedFlag::default(), xmpp_ids: false }
+        Self { inner, overrides, slot, excepted: ExceptionFlag::default(), pinned: PinnedFlag::default(), xmpp_ids: false, anchors: None }
     }
 
     /// Accept, for an XMPP client stream, the identities RFC 6120
@@ -321,6 +324,14 @@ impl TrustingVerifier {
     /// URL's host.
     pub fn with_xmpp_ids(mut self, on: bool) -> Self {
         self.xmpp_ids = on;
+        self
+    }
+
+    /// The roots `inner` was built over: `xmpp_identity` refuses a chain one
+    /// of them carrying nameConstraints may have issued, and is closed
+    /// without them.
+    pub fn with_anchors(mut self, roots: Arc<rustls::RootCertStore>) -> Self {
+        self.anchors = Some(roots);
         self
     }
 
@@ -434,10 +445,12 @@ impl TrustingVerifier {
     /// chain, the validity, the usage and the revocation answer exactly as
     /// for the domain, only the name is the other identity's. A certificate
     /// with no DNS-ID to verify the chain against is left refused (a pin
-    /// still accepts it), and so is one under an intermediate carrying
-    /// nameConstraints: webpki applies those to the DNS-IDs alone, so a
-    /// sub-CA constrained to its own names could otherwise vouch for any
-    /// domain in an otherName.
+    /// still accepts it), and so is one under an intermediate or a trust
+    /// anchor carrying nameConstraints: webpki applies those to the DNS-IDs
+    /// alone, so a CA constrained to its own names could otherwise vouch
+    /// for any domain in an otherName. The anchor is not in the chain, so
+    /// any root named as the issuer of a certificate in it counts, and the
+    /// path is closed when the roots were not handed over.
     fn xmpp_identity(
         &self,
         end_entity: &CertificateDer<'_>,
@@ -452,6 +465,18 @@ impl TrustingVerifier {
             return None;
         }
         if intermediates.iter().any(|c| has_name_constraints(c.as_ref())) {
+            return None;
+        }
+        let anchors = self.anchors.as_ref()?;
+        let constrained_issuer = |der: &[u8]| {
+            parse_certificate(der).is_none_or(|i| {
+                anchors
+                    .roots
+                    .iter()
+                    .any(|a| a.name_constraints.is_some() && a.subject.as_ref() == i.issuer_der.as_slice())
+            })
+        };
+        if std::iter::once(end_entity).chain(intermediates).any(|c| constrained_issuer(c.as_ref())) {
             return None;
         }
         san.dns.iter().find_map(|dns| {
@@ -837,9 +862,10 @@ mod tests {
             let (ca, _) = ca_and_leaf(&["unrelated.test"], |_| ());
             roots.add(CertificateDer::from(ca)).unwrap();
         }
-        let inner = WebPkiServerVerifier::builder(Arc::new(roots)).build().unwrap();
+        let roots = Arc::new(roots);
+        let inner = WebPkiServerVerifier::builder(roots.clone()).build().unwrap();
         let slot = RejectionSlot::default();
-        (TrustingVerifier::new(inner, overrides, slot.clone()), slot)
+        (TrustingVerifier::new(inner, overrides, slot.clone()).with_anchors(roots), slot)
     }
 
     fn check(v: &TrustingVerifier, der: &[u8], host: &str, now: u64) -> Result<(), TlsError> {
@@ -1081,6 +1107,47 @@ mod tests {
         // The provider's own name, inside the constraint, is still its own.
         at(&root, &inter, &leaf, "xmpp.provider.example").unwrap();
         assert!(at(&root, &inter, &leaf, "victim.example").is_err());
+    }
+
+    /// The same, with the constraint on the trust anchor itself (a private
+    /// CA the user or an MDM installed, limited to the company's names):
+    /// webpki applies the anchor's nameConstraints to DNS-IDs alone too, so
+    /// its leaf naming another domain as an SRV-ID is not that domain.
+    #[test]
+    fn an_srv_id_under_a_name_constrained_anchor_is_not_the_domain() {
+        let chain = |constrained: bool| {
+            let mut root = rcgen::CertificateParams::new(Vec::<String>::new()).unwrap();
+            root.is_ca = rcgen::IsCa::Ca(rcgen::BasicConstraints::Unconstrained);
+            root.distinguished_name.push(rcgen::DnType::CommonName, "Company Root");
+            if constrained {
+                root.name_constraints = Some(rcgen::NameConstraints {
+                    permitted_subtrees: vec![rcgen::GeneralSubtree::DnsName("provider.example".into())],
+                    excluded_subtrees: vec![],
+                });
+            }
+            let root_key = rcgen::KeyPair::generate().unwrap();
+            let root_cert = root.self_signed(&root_key).unwrap();
+            let root_issuer = rcgen::Issuer::new(root, root_key);
+            let mut p = rcgen::CertificateParams::new(Vec::<String>::new()).unwrap();
+            p.distinguished_name.push(rcgen::DnType::CommonName, "xmpp.provider.example");
+            p.custom_extensions
+                .push(san(&["xmpp.provider.example"], &[(OID_DNS_SRV, 0x16, "_xmpp-client.victim.example")]));
+            let k = rcgen::KeyPair::generate().unwrap();
+            let leaf = p.signed_by(&k, &root_issuer).unwrap();
+            (root_cert.der().to_vec(), leaf.der().to_vec())
+        };
+        let at = |root: &[u8], leaf: &[u8], host: &str| {
+            let (v, _) = verifier(Some(root), vec![]);
+            let v = v.with_xmpp_ids(true);
+            let name = server_name(host).unwrap();
+            v.verify_server_cert(&CertificateDer::from(leaf.to_vec()), &[], &name, &[], UnixTime::now()).map(|_| ())
+        };
+        let (root, leaf) = chain(false);
+        at(&root, &leaf, "victim.example").unwrap();
+        let (root, leaf) = chain(true);
+        assert!(has_name_constraints(&root));
+        at(&root, &leaf, "xmpp.provider.example").unwrap();
+        assert!(at(&root, &leaf, "victim.example").is_err());
     }
 
     #[test]

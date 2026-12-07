@@ -283,13 +283,15 @@ pub(crate) fn tls_config_flagged(trust: &TlsTrust, verdicts: &Verdicts) -> Resul
     if roots.is_empty() {
         return Err(Error::tls("no trusted root certificates found"));
     }
-    let webpki = rustls::client::WebPkiServerVerifier::builder(Arc::new(roots))
+    let roots = Arc::new(roots);
+    let webpki = rustls::client::WebPkiServerVerifier::builder(roots.clone())
         .build()
         .map_err(|e| Error::tls(format!("tls verifier: {e}")))?;
     let verifier = super::certtrust::TrustingVerifier::new(webpki, trust.overrides.clone(), trust.rejected.clone())
         .with_exception_flag(verdicts.excepted.clone())
         .with_pin_flag(verdicts.pinned.clone())
-        .with_xmpp_ids(verdicts.xmpp_ids);
+        .with_xmpp_ids(verdicts.xmpp_ids)
+        .with_anchors(roots);
     let mut config = rustls::ClientConfig::builder()
         .dangerous()
         .with_custom_certificate_verifier(Arc::new(verifier))
