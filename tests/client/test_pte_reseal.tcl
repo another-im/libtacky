@@ -29,7 +29,7 @@ set NS_CHATS https://ns.another.im/omemo-chats/0
 set NS_KEYS https://ns.another.im/drafts-keys/0
 set NS_SEALED1 https://ns.another.im/sealed/1
 
-set rs_env [tacky_env -mock conn -account $acc -extra-setup {
+set rs_env [tacky_env -mock conn -own-pep 1 -account $acc -extra-setup {
     set ::rs_savedJitter $::xmpp::client::pte_seal::RESEAL_JITTER_MS
     set ::xmpp::client::pte_seal::RESEAL_JITTER_MS {0 0}
     set ::rs_savedReread $::xmpp::client::pte_seal::KEYS_REREAD_MS

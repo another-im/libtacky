@@ -14,7 +14,7 @@ set acc user@example.com
 set NS_FOLDERS https://ns.another.im/folders/0
 set ROOM chan.mls@mux.example.com
 
-set fp_env [tacky_env -mock conn -account $acc -extra-setup {
+set fp_env [tacky_env -mock conn -own-pep 1 -account $acc -extra-setup {
     set ::fp_events {}
     tacky listen chatlist <Item> {apply {{ev} {
         lappend ::fp_events [dict get $ev -jid] [dict getdef [dict get $ev -item] groups NONE]

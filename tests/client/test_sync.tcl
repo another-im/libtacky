@@ -14,7 +14,7 @@ package require tacky::draftsharness
 set acc user@example.com
 set NS_SYNC https://ns.another.im/sync/0
 
-set sync_env [tacky_env -mock conn -account $acc -extra-setup {
+set sync_env [tacky_env -mock conn -own-pep 1 -account $acc -extra-setup {
     set ::sync_events {}
     set ::sync_savedPublish $::tacky_sync::PUBLISH_MS
     set ::sync_savedJitter $::tacky_sync::MERGE_JITTER_MS

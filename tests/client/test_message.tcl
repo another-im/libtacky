@@ -7423,6 +7423,7 @@ test message-send-with-nothing-received-above-sends-no-marker \
 test message-send-past-a-received-message-publishes-the-read-point \
     {a send that moves the read point past a received message with a stanza-id publishes it as our XEP-0490 read point} \
     {*}$msg_common -body {
+        tacky_own_pep_known $::_client
         msg_contact alice@example.com
         $::_client omemo set_enabled -jid alice@example.com -value 0
         $::_client conn feed [j message -type chat -id m1 -from alice@example.com/phone {
@@ -7471,6 +7472,7 @@ test message-autoreceipt-request \
     {incoming <request> triggers a XEP-0184 received echoing the message id} \
     {*}$msg_common \
     -body {
+        tacky_own_pep_known $::_client
         msg_contact alice@example.com
         $::_client conn feed [j message -type chat -id m1 -from alice@example.com/phone {
             j body -body hi
@@ -10281,6 +10283,7 @@ test message-chatstate-in-beside-a-body {an active state beside a body is told, 
 test message-mds-published-with-displayed {mark_displayed also publishes the read point to PEP, keyed by the chat and the stanza-id} \
     {*}$msg_common \
     -body {
+        tacky_own_pep_known $::_client
         msg_store [list [msg_msg timestamp 5100000 origin_id oid1 server_id sid1]]
         tacky message mark_displayed -acc $acc -chat alice@example.com -id [row_id $acc alice@example.com 5100000]
         set pubs {}
@@ -10326,6 +10329,7 @@ test message-quiet-a-read-during-a-sync-goes-at-once \
     -body {
         msg_two_markable
         msg_ready
+        $::_client conn AnswerOwnInfo http://jabber.org/protocol/pubsub#publish-options
         tacky message mark_displayed -acc $acc -chat alice@example.com -id [row_id $acc alice@example.com 5100000]
         set first [msg_displayed_out]
         tacky message mark_displayed -acc $acc -chat alice@example.com -id [row_id $acc alice@example.com 5100000]
@@ -10420,6 +10424,7 @@ test message-mds-published-when-markers-are-off \
     {send_chat_markers=0 stops the marker to the peer, not the read point our own devices sync} \
     {*}$msg_common \
     -body {
+        tacky_own_pep_known $::_client
         msg_contact alice@example.com
         [$::_client cget -owner] setting set -key send_chat_markers -value 0
         msg_store [list [msg_msg timestamp 5100000 origin_id oid1 server_id sid1 raw_xml $::msg_markable_xml]]
@@ -10431,6 +10436,7 @@ test message-mds-precondition-not-met-configures-the-node-and-publishes-again \
     {a node configured otherwise is configured to the XEP-0490 options (our fields alone, the form refused as MongooseIM may) and the item published again; refused again after that, as MongooseIM does, it goes out without options} \
     {*}$msg_common \
     -body {
+        tacky_own_pep_known $::_client
         msg_store [list [msg_msg timestamp 5100000 origin_id oid1 server_id sid1]]
         tacky message mark_displayed -acc $acc -chat alice@example.com -id [row_id $acc alice@example.com 5100000]
         set refuse {apply {{iq} {
@@ -10502,6 +10508,7 @@ test message-mds-read-up-to-our-reply-publishes-the-peers-message \
     {mark_displayed at our own reply publishes the stanza-id of the peer's message before it} \
     {*}$msg_common \
     -body {
+        tacky_own_pep_known $::_client
         msg_store [list [msg_msg timestamp 5100000 origin_id oid1 server_id sid1] \
             [msg_msg timestamp 5200000 from_jid $acc/res own_id own2 origin_id own2 body reply]]
         tacky message mark_displayed -acc $acc -chat alice@example.com -id [row_id $acc alice@example.com 5200000]
@@ -10512,6 +10519,7 @@ test message-mds-our-reply-with-a-stanza-id-is-not-the-read-point \
     {our own reply that the archive gave a stanza-id is still not published as displayed; the peer's message before it is} \
     {*}$msg_common \
     -body {
+        tacky_own_pep_known $::_client
         msg_store [list [msg_msg timestamp 5100000 origin_id oid1 server_id sid1] \
             [msg_msg timestamp 5200000 from_jid $acc/res own_id own2 origin_id own2 \
                 server_id sid-own body reply]]
@@ -10523,6 +10531,7 @@ test message-mds-room-read-up-to-our-message-publishes-the-occupants \
     {mark_displayed in a room at our own message publishes the room's stanza-id of the occupant's message before it} \
     {*}$msg_common \
     -body {
+        tacky_own_pep_known $::_client
         msg_store [list [msg_msg chat_jid room@muc.example.com?join from_jid room@muc.example.com/alice \
                 timestamp 5100000 origin_id oid1 server_id room-sid1] \
             [msg_msg chat_jid room@muc.example.com?join from_jid room@muc.example.com/me \
@@ -13936,6 +13945,7 @@ test message-mds-room-read-point-is-published \
     {mark_displayed in a room publishes the room's item with the room's stanza-id and sends no marker} \
     {*}$msg_common \
     -body {
+        tacky_own_pep_known $::_client
         msg_store [list [msg_msg chat_jid room@muc.example.com?join from_jid room@muc.example.com/alice \
             timestamp 5100000 origin_id oid1 server_id room-sid1]]
         tacky message mark_displayed -acc $acc -chat room@muc.example.com?join -id [row_id $acc room@muc.example.com?join 5100000]
@@ -13990,6 +14000,7 @@ test message-mds-pm-read-point-is-published \
     {mark_displayed in a room's private chat publishes the occupant's full JID with our account's stanza-id} \
     {*}$msg_common \
     -body {
+        tacky_own_pep_known $::_client
         msg_store [list [msg_msg chat_jid room@muc.example.com/alice from_jid room@muc.example.com/alice \
             timestamp 5100000 origin_id oid1 server_id ps1]]
         tacky message mark_displayed -acc $acc -chat room@muc.example.com/alice -id [row_id $acc room@muc.example.com/alice 5100000]
@@ -14075,6 +14086,7 @@ test message-mds-older-item-leaves-a-newer-pending-one {an item naming a message
 test message-mds-point-another-client-set-is-published-over {a read point we published is published again after another client of ours set an older one on the node, so the node does not keep the older point (the audit of 2026-10-27 N11)} \
     {*}$msg_common \
     -body {
+        tacky_own_pep_known $::_client
         msg_store [list [msg_msg timestamp 5100000 origin_id oid1 server_id sid1]]
         tacky message mark_displayed -acc $acc -chat alice@example.com -id [row_id $acc alice@example.com 5100000]
         set first [llength [mds_publishes]]
@@ -14087,6 +14099,7 @@ test message-mds-same-item-not-published-twice \
     {a read point already published is not published again; a refused one is, at the next read} \
     {*}$msg_common \
     -body {
+        tacky_own_pep_known $::_client
         msg_store [list [msg_msg timestamp 5100000 origin_id oid1 server_id sid1]]
         tacky message mark_displayed -acc $acc -chat alice@example.com -id [row_id $acc alice@example.com 5100000]
         tacky message mark_displayed -acc $acc -chat alice@example.com -id [row_id $acc alice@example.com 5100000]
@@ -14102,6 +14115,7 @@ test message-mds-never-published-behind-the-read-point \
     {mark_displayed of an older message still publishes the read point we hold, never one behind it} \
     {*}$msg_common \
     -body {
+        tacky_own_pep_known $::_client
         msg_store [list [msg_msg timestamp 5100000 origin_id oid1 server_id sid1] \
             [msg_msg timestamp 5200000 origin_id oid2 server_id sid2]]
         tacky message mark_own_read -acc $acc -chat alice@example.com -id [row_id $acc alice@example.com 5200000]

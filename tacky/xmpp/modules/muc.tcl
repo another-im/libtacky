@@ -132,8 +132,12 @@
 #     ;# {known {feature ...}} as the occupant's caps resolve, or unknown
 #     ;# (no caps named, not resolved, nobody under that nick)
 #   $client muc IsGuest $room $realBareJid
-#     ;# 1 when a MUX room marked them a guest (<guest xmlns='https://ns.another.im/mux/0'/>
-#     ;# in their item: presence, muc#admin lists), since the OM round
+#     ;# 1 when $room, a MUX room or channel we hold, marked them a guest
+#     ;# (<guest xmlns='https://ns.another.im/mux/0'/> in their item:
+#     ;# presence, muc#admin lists), since the OM round; a mark from any
+#     ;# other room counts for nothing (since 1.3.5)
+#   $client muc IsGuestInSomeRoom $realBareJid
+#     ;# 1 when some such room or channel we hold marked them a guest
 #   $client muc IsHidden $room
 #   $client muc MemberList $room
 #     ;# {list L members {bareJid affiliation ...}}: who reads a private
@@ -7167,18 +7171,26 @@ tacky::type tacky_muc {
         }
     }
 
-    # Whether the room marked $real a guest (NoteGuest).
+    # Whether the room marked $real a guest (NoteGuest). Only a MUX room or
+    # channel we hold says so: the mark is MUX's, and any other room could
+    # name anyone a guest (the audit of 2026-12-07, H1). The room is asked
+    # what it is here rather than when the mark came, as its disco#info may
+    # answer after its presences.
     method IsGuest {roomJid real} {
         if {[catch {jid norm $roomJid} roomJid] || [catch {jid norm [jid bare $real]} real]} { return 0 }
-        expr {[info exists Guests($roomJid)] && [dict exists $Guests($roomJid) $real]}
+        if {![info exists Guests($roomJid)] || ![dict exists $Guests($roomJid) $real]} { return 0 }
+        if {[$self MembersHome $roomJid] eq ""} { return 0 }
+        if {[catch {$client has mux} m] || !$m} { return 0 }
+        expr {(![catch {$client mux IsMuxRoom $roomJid} r] && $r)
+            || (![catch {$client mux IsOmemoChannel $roomJid} c] && $c)}
     }
 
-    # Whether a room we hold marked $real a guest (omemo Usable asks it
-    # for every device it weighs: only rooms that marked someone are read).
-    method IsGuestAnywhere {real} {
-        if {[catch {jid norm [jid bare $real]} real]} { return 0 }
+    # Whether some MUX room or channel we hold marked $real a guest
+    # (IsGuest): omemo asks it only to keep a guest's devices from being
+    # announced as new ones (DeviceWaits), never for whom it encrypts to.
+    method IsGuestInSomeRoom {real} {
         foreach roomJid [array names Guests] {
-            if {[dict exists $Guests($roomJid) $real] && [$self MembersHome $roomJid] ne ""} { return 1 }
+            if {[$self IsGuest $roomJid $real]} { return 1 }
         }
         return 0
     }

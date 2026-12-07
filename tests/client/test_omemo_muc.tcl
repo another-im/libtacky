@@ -598,7 +598,7 @@ test omemo-muc-mux-channel-copy-names-its-sender-by-item {a channel's copy of a 
         list [expr {"by item" in [::t::bodies]}] [expr {"by a stranger" in [::t::bodies]}]
     } -result {1 0}
 
-test omemo-muc-mux-guest-device-is-encrypted-to-unasked {blind trust off, a channel member the room marks a guest (its item's <guest/>, presence or member list) has its undecided device encrypted to, is named a guest, is never asked about as a new device; the mark goes when an item without it comes, and a member's undecided device is still left out} \
+test omemo-muc-mux-guest-device-is-encrypted-to-unasked {blind trust off, a channel member the room marks a guest (its item's <guest/>, presence or member list) has its undecided device encrypted to there, is named a guest, is never asked about as a new device (no contact of ours); the mark goes when an item without it comes, and a member's undecided device is still left out} \
     {*}$::t::common -body {
         set G 7777777777777777@guest.capulet.lit
         ::t::up
@@ -625,6 +625,67 @@ test omemo-muc-mux-guest-device-is-encrypted-to-unasked {blind trust off, a chan
         list $keys [dict get [lindex [::t::rows] end] omemo_left_out] $guestRow \
             [expr {$G in $newDev}] [c muc IsGuest $::t::ROOM $G]
     } -result [list 31 $::t::MERC [list 1 7777777777777777@guest.capulet.lit] 0 0]
+
+test omemo-muc-guest-mark-of-a-plain-room-makes-no-guest {blind trust off, a room that is no MUX channel marking a member a guest (its member list's <guest/>) makes no guest: their undecided device is left out, asked about, still an untrusted sender's, and they are named no guest} \
+    {*}$::t::common -body {
+        ::t::up
+        c omemo set_blind_trust -value 0
+        ::t::device $::t::MERC 21; ::t::publish $::t::MERC v2 {21}
+        set ::t::MEMBERS [list $::t::JBARE owner $::t::MERC member]
+        set ::t::GUESTS [list $::t::MERC]
+        ::t::join $::t::PRIVATE {}
+        set s [::t::say "hello plain room"]
+        set row [lsearch -inline -index 1 [lmap m [dict get [c omemo room_status -jid $::t::ROOM] members] {
+            list [dict get $m guest] [dict get $m jid] }] $::t::MERC]
+        set fp [dict get [c omemo Row $::t::MERC 21] key]
+        list [llength [::t::sent]] [lindex $row 0] [c muc IsGuest $::t::ROOM $::t::MERC] \
+            [c omemo Usable $::t::MERC 21 0] [c omemo senderUntrusted $::t::MERC $fp] \
+            [expr {$::t::MERC in [lmap e [::t::events <NewDevice>] { dict get $e -jid }]}]
+    } -result {0 0 0 0 1 1}
+
+test omemo-muc-mux-guest-mark-never-silences-a-contact {blind trust off, a roster contact a channel marks a guest still has a new device of theirs asked about} \
+    {*}$::t::common -body {
+        set G 7777777777777777@guest.capulet.lit
+        ::t::up
+        c omemo set_blind_trust -value 0
+        c conn feed [j iq -type set -id push1 -from $::t::JBARE {
+            j query -ns jabber:iq:roster { j item -jid $G -subscription both }
+        }]
+        ::t::settle
+        ::t::device $G 31; ::t::publish $G v2 {31}
+        set ::t::MEMBERS [list $::t::JBARE owner $G member]
+        set ::t::GUESTS [list $G]
+        ::t::joinChannel $::t::PRIVATE {}
+        ::t::say "hello contact"
+        list [c muc IsGuest $::t::ROOM $G] [expr {[c roster itemOf $G] ne ""}] \
+            [expr {$G in [lmap e [::t::events <NewDevice>] { dict get $e -jid }]}]
+    } -result {1 1 1}
+
+test omemo-muc-mux-guest-mark-stays-in-its-channel {blind trust off, a channel's guest mark does not reach a one-to-one chat (a chat with the guest is encrypted to no undecided device of theirs, a key of theirs is an untrusted sender's) nor holds once a device of theirs is verified (an undecided one is left out of the channel's send)} \
+    {*}$::t::common -body {
+        set G 7777777777777777@guest.capulet.lit
+        ::t::up
+        c omemo set_blind_trust -value 0
+        ::t::device $G 31; ::t::device $G 32; ::t::device $::t::MERC 21
+        ::t::publish $G v2 {31}; ::t::publish $::t::MERC v2 {21}
+        set ::t::MEMBERS [list $::t::JBARE owner $::t::MERC member $G member]
+        set ::t::GUESTS [list $G]
+        ::t::joinChannel $::t::PRIVATE {}
+        c omemo trust -jid $::t::MERC -device 21 -state trusted
+        set inChannel [::t::keyed [::t::say "hello guest"]]
+        set plan [c omemo Plan [list $G] v2]
+        set fp [dict get [c omemo Row $G 31] key]
+        set untrusted [c omemo senderUntrusted $G $fp]
+        set usable [c omemo Usable $G 31 0]
+        # A device of the guest's verified: the mark no longer speaks for
+        # their other devices.
+        ::t::publish $G v2 {31 32}
+        c omemo trust -jid $G -device 31 -state trusted
+        c omemo FetchDevicelist $G v2
+        ::t::settle
+        set after [::t::keyed [::t::say "after the check"]]
+        list $inChannel [dict get $plan status] $untrusted $usable $after
+    } -result {{21 31} no_recipients 1 0 {21 31}}
 
 test omemo-muc-voice-binding-signs-and-vouches {a call key's binding is signed by this device and vouched for under its own key (ok, trusted); a tampered one is bad; a device whose key is not held is unknown} \
     {*}$::t::common -body {

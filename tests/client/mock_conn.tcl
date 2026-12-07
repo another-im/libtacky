@@ -14,6 +14,8 @@ tacky::type mock_conn {
     # (as -onstanza returns), and that count at each durable.
     variable fed 0
     variable durableMarks {}
+    # The ids of our own disco#info already answered (AnswerOwnInfo).
+    variable ownAnswered -array {}
 
     # Connection options (stored, not used)
     option -host -default ""
@@ -383,6 +385,33 @@ tacky::type mock_conn {
         if {$options(-onready) ne ""} {
             {*}$options(-onready) $resumed
         }
+        if {$::mockconn::OwnPep ne ""} { $self AnswerOwnInfo $::mockconn::OwnPep }
+    }
+
+    # Our own server answering the disco#info of our bare JID asked at the
+    # ready just fired: a PEP service with $features (tacky_env -own-pep).
+    # pubsub publishPrivate waits for this answer to say publish-options.
+    method AnswerOwnInfo {features} {
+        if {$options(-bound-jid) ne ""} {
+            set own [jid bare $options(-bound-jid)]
+        } else {
+            set own $options(-username)@$options(-host)
+        }
+        foreach st $written {
+            if {[dict get $st tag] ne "iq" || [xsearch $st -get @type] ne "get"
+                    || [xsearch $st -get @to] ne $own
+                    || [xsearch $st query -ns http://jabber.org/protocol/disco#info] eq ""} continue
+            set id [xsearch $st -get @id]
+            if {[info exists ownAnswered($id)]} continue
+            set ownAnswered($id) 1
+            $self feed [j iq -type result -id $id -from $own {
+                j query -ns http://jabber.org/protocol/disco#info {
+                    j identity -category account -type registered
+                    j identity -category pubsub -type pep
+                    foreach f $features { j feature -var $f }
+                }
+            }]
+        }
     }
 
     # The session issued or refused a FAST token, as the real conn reports
@@ -512,6 +541,9 @@ tacky::type mock_conn {
 # a namespace-local command and leave the real conn in place at global scope.
 namespace eval mockconn {
     variable Installed 0
+    # The features a fresh ready's own disco#info is answered with at once
+    # (mock_conn AnswerOwnInfo); "" leaves it unanswered (tacky_env -own-pep).
+    variable OwnPep ""
 }
 
 proc mockconn::install {} {

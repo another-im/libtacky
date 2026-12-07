@@ -69,7 +69,15 @@ Fixed
 - OTR C ABI: `tacky_otr_dh_commit` and the SMP steps that answer a
   message refuse a NULL `out` or `out_len` before they change the
   object, as the header promises.
-
+- OMEMO: a room's guest mark counts only in a MUX room or channel we are
+  in, and only for that room's sends and status; a chat with that JID,
+  and the untrusted-sender check treat their devices as anyone's, a JID
+  with a verified device is no guest, and a roster contact's new device
+  is always asked about.
+- Private PEP items (bookmarks, XEP-0490 read points, the sync store,
+  sealed items) wait for our server's disco#info to name publish-options
+  and are refused when it does not or does not answer; before, they went
+  out while that was unknown (XEP-0223).
 ## 1.3.4 — 2026-12-07
 
 A patch of the 1.3 line: alerts after reading elsewhere and after a
