@@ -1008,6 +1008,30 @@ proc ::tacky::xmpp::session::session::Queued {S} {
 
 # -- ready ---------------------------------------------------------------------------
 
+# $s as a nodeprep server compares it (RFC 3454 B.2, then NFKC): Tcl's
+# `string tolower` is the simple mapping, which leaves ß and final sigma
+# as they are and makes İ a bare i, where the servers' full case folding
+# writes ss, σ and i + U+0307. So an account typed straße that the server
+# binds as strasse is the same account; the bound JID is the server's
+# word and is what the session goes on with. The full-folding pairs Tcl
+# lacks are the ones a localpart can meet (B.2's multi-character and
+# final-sigma rows, the Latin ligatures); NFKC needs the core's tables.
+namespace eval ::tacky::xmpp::session::session {
+    variable FOLD [list \
+        \u00DF ss \u1E9E ss \u03C2 \u03C3 \u0130 i\u0307 \u0149 \u02BCn \u01F0 j\u030C \
+        \uFB00 ff \uFB01 fi \uFB02 fl \uFB03 ffi \uFB04 ffl \uFB05 st \uFB06 st]
+}
+proc ::tacky::xmpp::session::session::Folded {s} {
+    if {[string is ascii $s]} { return [string tolower $s] }
+    variable FOLD
+    set s [string tolower [string map $FOLD $s]]
+    if {[info commands ::tacky::core::text::normalize] ne ""
+            && ![catch {::tacky::core::text::normalize nfkc $s} n]} {
+        set s $n
+    }
+    return $s
+}
+
 # The stream is bound (or resumed): the JID checked, stream management's
 # books settled against what the server says it had, the replay and the
 # queue sent, the CSI word said, and the host told.
@@ -1021,13 +1045,13 @@ proc ::tacky::xmpp::session::session::Ready {S resumed} {
     # An anonymous session (-anonymous 1, RFC 4505) asked for no name: the
     # server picks the localpart, and only the domain is ours to check.
     if {$mode eq "client" && !$resumed} {
-        set got [string tolower [lindex [split $jid /] 0]]
+        set got [Folded [lindex [split $jid /] 0]]
         if {[dict get $cfg -anonymous]} {
-            set want [string tolower [dict get $cfg -domain]]
+            set want [Folded [dict get $cfg -domain]]
             set at [string first @ $got]
             set ok [expr {$at > 0 && [string range $got [expr {$at + 1}] end] eq $want}]
         } else {
-            set want [string tolower "[dict get $cfg -username]@[dict get $cfg -domain]"]
+            set want [Folded "[dict get $cfg -username]@[dict get $cfg -domain]"]
             set ok [expr {$got eq $want}]
         }
         if {$jid eq "" || !$ok} {

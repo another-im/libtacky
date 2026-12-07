@@ -162,6 +162,22 @@ test bind-peer-case-difference-is-fine {against the peer binding Me@Example.TEST
     cut
 } -result {1 me@example.test/desk}
 
+test bind-nodeprep-case-folding-is-the-same-account {a server preparing with nodeprep folds case fully (RFC 3454 B.2): an account typed straße, οδυσσευς or İzmir bound as strasse, οδυσσευσ or i\u0307zmir is ready, the server's JID adopted; a localpart that differs beyond the folding is still refused} -body {
+    set r {}
+    foreach {user bound} [list straße strasse \u03bf\u03b4\u03c5\u03c3\u03c3\u03b5\u03c5\u03c2 \u03bf\u03b4\u03c5\u03c3\u03c3\u03b5\u03c5\u03c3 \
+            \u0130zmir i\u0307zmir strase strasse] {
+        set iq [to_bind -username $user]
+        el "<iq type='result' id='[attr $iq id]'><bind xmlns='$NS_BIND'><jid>$bound@example.test/desk</jid></bind></iq>"
+        el "<enabled xmlns='$NS_SM' id='sm-1' resume='true'/>"
+        set ev [lindex [notable] 0]
+        lappend r [dict get $ev type]
+        if {[dict get $ev type] eq "ready"} {
+            lappend r [expr {[dict get $ev jid] eq "$bound@example.test/desk"}]
+        }
+    }
+    set r
+} -result {ready 1 ready 1 ready 1 auth_error}
+
 test bind-conflict-stream-error-is-retried-under-the-backoff {a <conflict/> stream error is the server closing this stream for another that took its place: a conn_error naming it, retried under the backoff (PA2 M3: no instant reroll that kicks another device); any other stream error is a conn_error with its condition, retried} -body {
     arig::new -autoreconnect 1 -backoff {20}
     set p [peer]

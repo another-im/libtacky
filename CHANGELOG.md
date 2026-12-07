@@ -7,6 +7,8 @@ Fixed
   XEP-0115 hash) no longer sets a peer's software or OS.
 - A correction's id reused by another room occupant no longer
   re-points the first author's correction chain.
+- Sign-in no longer fails when a nodeprep server binds a localpart
+  with ß, final sigma or İ in its fully case-folded form (strasse).
 - Time and version answer only contacts who see our presence (from or
   both), no longer a `to` contact.
 
