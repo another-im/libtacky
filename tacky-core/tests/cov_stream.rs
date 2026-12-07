@@ -93,6 +93,7 @@ fn connect_refuses_a_config_that_cannot_work() {
         proxy_password: tacky_core::view::tacky_str_t::EMPTY,
         happy_eyeballs: 0,
         lang: tacky_core::view::tacky_str_t::EMPTY,
+        public_only: 0,
     };
     // SAFETY: a live handle and a readable config.
     assert_eq!(unsafe { tacky_core::ffi::stream::tacky_stream_connect(c.s, &raw) }, E_ARG);

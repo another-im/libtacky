@@ -153,7 +153,7 @@ proc ::tacky::xmpp::session::open {args} {
         pending {} opseq 0 attempt 0 last_error "" \
         conn 0 opened 0 ready 0 resumed 0 framed 0 flush_at "" \
         dialled "" redirect "" redirects 0 excepted_origin 0 relink 0 bound_jid "" dying {} bury {} \
-        max_bytes "" early {}]
+        max_bytes "" held_max "" early {}]
     sm::Init $S
     liveness::Init $S
     console::Init $S
@@ -362,7 +362,7 @@ proc ::tacky::xmpp::session::send {S node} {
         # stream.tcl's Limits; the fallback before any), which the stream
         # would refuse it by once this call had returned; the probe is the
         # stream's own text. A component's stream has no such limit.
-        set over [session::OverLimit $S $err]
+        set over [session::OverLimit $S $err 1]
         if {$over ne ""} {
             return -code error -errorcode {TACKY tacky::core 1 ARG TOO_LARGE} \
                 [session::TooLarge $node $over]
@@ -390,10 +390,15 @@ proc ::tacky::xmpp::session::send {S node} {
 # {length limit} when TEXT, an element written, is over the server's
 # XEP-0478 limit (the last features set's, stream.tcl's Limits; the
 # fallback before any), "" when it is not or the session is a component's,
-# whose stream is never limited.
-proc ::tacky::xmpp::session::session::OverLimit {S text} {
+# whose stream is never limited. HELD: a stanza held while no stream is
+# ready, checked against the limit of the last stream that became Ready
+# (`held_max`), never one a stream advertised before authentication and
+# did not get past: a man in the middle on an excepted certificate could
+# otherwise have every held stanza refused with max-bytes 1 (audit
+# 2026-12-07 B4).
+proc ::tacky::xmpp::session::session::OverLimit {S text {held 0}} {
     if {[Get $S mode] eq "component"} { return "" }
-    set max [Get $S max_bytes]
+    set max [Get $S [expr {$held ? "held_max" : "max_bytes"}]]
     if {$max eq ""} { set max $::tacky::xmpp::session::stream::FALLBACK_MAX_BYTES }
     set len [string length [encoding convertto utf-8 $text]]
     if {$len > $max} { return [list $len $max] }
@@ -643,6 +648,8 @@ proc ::tacky::xmpp::session::session::Dial {S} {
     }
     Set $S redirect ""
     Set $S dialled $ep
+    # Each dial's stream sets its own limit from its own features.
+    Set $S max_bytes ""
     Set $S conn 1
     Set $S opened 0
     Set $S ready 0
@@ -1070,6 +1077,9 @@ proc ::tacky::xmpp::session::session::Ready {S resumed} {
             return
         }
     }
+    # The limit a held stanza is checked against from now on: a stream
+    # that got this far.
+    Set $S held_max [Get $S max_bytes]
     if {[catch {sm::Settle $S $resumed} acked]} {
         # A count above what was ever sent: sm.tcl wrote the stream error
         # and dropped the id; the connection ends on it.

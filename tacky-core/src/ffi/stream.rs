@@ -79,6 +79,8 @@ pub struct tacky_stream_config_t {
     pub happy_eyeballs: c_int,
     /// xml:lang on the header the core writes itself; "" none.
     pub lang: tacky_str_t,
+    /// 1: dial none of a host's non-public addresses (a server-named target).
+    pub public_only: c_int,
 }
 
 /// `tacky_stream_link_t`.
@@ -348,6 +350,7 @@ unsafe fn config_of(c: &tacky_stream_config_t) -> Result<Config, String> {
     #[cfg(not(target_os = "emscripten"))]
     {
         cfg.happy_eyeballs = c.happy_eyeballs != 0;
+        cfg.public_only = c.public_only != 0;
     }
     if c.step_timeout_ms != 0 {
         cfg.step_timeout = Duration::from_millis(c.step_timeout_ms.into());
@@ -838,9 +841,11 @@ mod tests {
         assert_eq!(offset_of!(tacky_stream_config_t, proxy_username), 136);
         assert_eq!(offset_of!(tacky_stream_config_t, proxy_password), 152);
         // happy_eyeballs (int, padded) after the login, since 1.2.0.
-        assert_eq!((size_of::<tacky_stream_config_t>(), offset_of!(tacky_stream_config_t, happy_eyeballs)), (192, 168));
+        assert_eq!(offset_of!(tacky_stream_config_t, happy_eyeballs), 168);
         // lang after it, since 1.3.0.
         assert_eq!(offset_of!(tacky_stream_config_t, lang), 176);
+        // public_only (int, padded) after it, since 1.3.8.
+        assert_eq!((size_of::<tacky_stream_config_t>(), offset_of!(tacky_stream_config_t, public_only)), (200, 192));
         // Five strings, then the port and five flags packed into the next
         // eight bytes, then the report.
         assert_eq!(offset_of!(tacky_stream_link_t, port), 5 * size_of::<tacky_str_t>());
@@ -960,6 +965,7 @@ mod tests {
             proxy_password: tacky_str_t::of("p"),
             happy_eyeballs: 0,
             lang: tacky_str_t::EMPTY,
+            public_only: 0,
         };
         // SAFETY: a config readable for the call.
         let cfg = unsafe { config_of(&c) }.unwrap();

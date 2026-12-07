@@ -101,6 +101,11 @@ pub struct Config {
     /// A BCP 47 tag, xml:lang on the header the core writes itself (the
     /// STARTTLS preamble's; RFC 6120 §4.7.4); "" none.
     pub lang: String,
+    /// Dial none of a host's non-public addresses
+    /// ([`super::transport::is_public`]): a target the server named (a
+    /// redirect, a resume location), which must not reach the user's own
+    /// machine or network. Ignored through a proxy, which resolves.
+    pub public_only: bool,
     /// A SOCKS5 proxy every candidate is dialled through, named to it and
     /// never resolved here. Through one, [`Endpoint::Srv`] looks nothing
     /// up -- neither SRV nor XEP-0156's host-meta, both of which would ask
@@ -128,6 +133,7 @@ impl Config {
             step_timeout: STEP_TIMEOUT,
             happy_eyeballs: false,
             lang: String::new(),
+            public_only: false,
             proxy: None,
             srv_lookup: None,
             host_meta_at: None,
@@ -1142,7 +1148,17 @@ fn attempt(ctx: &Ctx, c: &Candidate) -> Result<(Transport, Option<Vec<u8>>), Fai
         })
     };
     let stop = || ctx.cut();
-    let mut t = match Transport::connect_via(c, &cfg.domain, &cfg.trust, cfg.proxy.as_ref(), &trace, &dialled, cfg.step_timeout, &stop) {
+    let mut t = match Transport::connect_via(
+        c,
+        &cfg.domain,
+        &cfg.trust,
+        cfg.proxy.as_ref(),
+        cfg.public_only,
+        &trace,
+        &dialled,
+        cfg.step_timeout,
+        &stop,
+    ) {
         Ok(t) => t,
         Err(e) => {
             return Err(refused().unwrap_or_else(|| Fail::new(code_of(&e), e.to_string())));

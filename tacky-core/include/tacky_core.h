@@ -368,7 +368,7 @@ typedef void (*tacky_stream_wake_fn)(void *ud);
  * config with a domain looks the domain up and requires TLS. The struct
  * has no size or version field: new fields are appended at its end
  * (happy_eyeballs in 1.2.0, 168 to 176 bytes; lang in 1.3.0, 176 to 192
- * bytes on LP64), and a host built against an older tacky_core.h must be
+ * bytes; public_only in 1.3.8, 192 to 200 bytes on LP64), and a host built against an older tacky_core.h must be
  * rebuilt against the new one, since tacky_stream_connect reads every
  * field this header declares. */
 typedef struct {
@@ -433,6 +433,17 @@ typedef struct {
                                              * itself (the STARTTLS
                                              * preamble's); "" none. Since
                                              * 1.3.0 */
+    int public_only;                        /* 1 to dial none of a host's
+                                             * loopback, private,
+                                             * link-local, unique-local or
+                                             * other special-purpose
+                                             * addresses: a target the
+                                             * server named (a redirect, a
+                                             * resume location); a host
+                                             * with no other address fails
+                                             * as a resolve. Ignored
+                                             * through a proxy. Since
+                                             * 1.3.8 */
 } tacky_stream_config_t;
 
 /* What the connection is, as the host reports it. Valid until destroy. */

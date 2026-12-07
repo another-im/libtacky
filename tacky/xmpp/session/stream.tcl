@@ -91,6 +91,7 @@ proc ::tacky::xmpp::session::stream::ConnectDict {S} {
             if {[dict get $cfg -happy-eyeballs]} { dict set d happy_eyeballs 1 }
         }
     }
+    if {[ServerNamed $S]} { dict set d public_only 1 }
     if {[dict get $cfg -mode] eq "client"} {
         # The header the core writes itself (the STARTTLS preamble) names
         # the language too (Header, RFC 6120 §4.7.4).
@@ -104,6 +105,63 @@ proc ::tacky::xmpp::session::stream::ConnectDict {S} {
         dict set d tls required
     }
     return $d
+}
+
+# Whether this dial goes where the server said rather than where the
+# account does (a <see-other-host/>, a <close see-other-uri/>, an <enabled
+# location/>) and must stay on the public internet: the core then dials
+# none of the target's loopback, private, link-local or unique-local
+# addresses (tacky-core's is_public), so a server, or anyone who can write
+# a stream error before TLS, cannot point the client at a service on the
+# user's own machine or network (audit 2026-12-07 B6). Not when the
+# configured endpoint is private itself (a server on the LAN may name its
+# neighbour), nor through a proxy, which resolves the name itself.
+proc ::tacky::xmpp::session::stream::ServerNamed {S} {
+    if {[Get $S redirects] == 0 && ![Get $S at_location 0]} { return 0 }
+    set cfg [Get $S config]
+    if {[dict get $cfg -proxy] ne ""} { return 0 }
+    set ep [dict get $cfg endpoint]
+    switch -- [dict get $ep kind] {
+        starttls - directtls { set host [dict get $ep host] }
+        websocket {
+            if {![regexp {^wss?://(?:[^@/]*@)?(\[[^\]]*\]|[^:/?#]*)} [dict get $ep url] -> host]} {
+                set host ""
+            }
+            set host [string trim $host {[]}]
+        }
+        default { set host [dict get $cfg -domain] }
+    }
+    return [expr {![PrivateHost $host]}]
+}
+
+# Whether HOST, a name or an address literal, is one of the user's own
+# network rather than the public internet: an IPv4 literal in 0/8,
+# 10/8, 100.64/10, 127/8, 169.254/16, 172.16/12 or 192.168/16, an IPv6 one
+# that is ::1, link-local (fe80::/10) or unique-local (fc00::/7), or a name
+# DNS keeps local (localhost, a single label, .local, .localhost,
+# .home.arpa, .internal, .lan). A public name that resolves to a private
+# address is not told apart here.
+proc ::tacky::xmpp::session::stream::PrivateHost {host} {
+    set h [string tolower [string trimright [string trim $host] .]]
+    if {$h eq ""} { return 0 }
+    if {[regexp {^(\d+)\.(\d+)\.(\d+)\.(\d+)$} $h -> a b c d]} {
+        foreach o [list $a $b $c $d] { if {$o > 255} { return 0 } }
+        return [expr {$a == 0 || $a == 10 || $a == 127 || ($a == 100 && ($b & 0xc0) == 64)
+            || ($a == 169 && $b == 254) || ($a == 172 && ($b & 0xf0) == 16)
+            || ($a == 192 && $b == 168)}]
+    }
+    if {[string first : $h] >= 0} {
+        if {$h in {::1 0:0:0:0:0:0:0:1}} { return 1 }
+        set first [lindex [split $h :] 0]
+        if {$first eq "" || ![regexp {^[0-9a-f]{1,4}$} $first]} { return 0 }
+        scan $first %x w
+        return [expr {($w & 0xfe00) == 0xfc00 || ($w & 0xffc0) == 0xfe80}]
+    }
+    if {[string first . $h] < 0} { return 1 }
+    foreach tld {.local .localhost .home.arpa .internal .lan} {
+        if {[string match *$tld $h]} { return 1 }
+    }
+    return 0
 }
 
 # Give up the live handle: politely (the footer, the core waiting for the
@@ -459,7 +517,10 @@ proc ::tacky::xmpp::session::stream::OnFeatures {S node} {
 # stream: the core refuses a longer one at `send`, nothing written, which
 # the session's `send` hands its caller as the error it is (ARG), rather
 # than the server ending the stream with policy-violation. `max_bytes`
-# keeps it for `send` to check a stanza held while no stream is ready.
+# keeps it for this stream; session.tcl's Ready copies it to `held_max`,
+# what `send` checks a stanza held while no stream is ready against, so
+# a limit advertised before authentication on a stream that never got
+# that far is not kept past it.
 # Each set of features replaces the last, so the one in force once signed
 # in is the post-authentication set's (after a SASL2 sign-in that announces
 # none, the set it began with). A component's stream has no features and
@@ -496,6 +557,9 @@ proc ::tacky::xmpp::session::stream::Limits {S node} {
         session::Log $S verbose "stream limits (XEP-0478): $said bytes in one element"
     }
     Set $S max_bytes $max
+    # Features after Ready (Bind 2's stand-in replaced) are a signed-in
+    # stream's: held stanzas meet them too.
+    if {[Get $S ready]} { Set $S held_max $max }
 }
 
 proc ::tacky::xmpp::session::stream::OnHandshake {S node} {

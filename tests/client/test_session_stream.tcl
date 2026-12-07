@@ -73,6 +73,27 @@ test stream-r19-a-loop-is-followed-only-so-far {five redirects in a row are foll
     lappend out [lindex [dialled] 2]
 } -result {1 see-other-host {tcp host 127.0.0.1 port 1 direct_tls 0 tls required} loop.example.test}
 
+test stream-r19-a-server-named-target-is-dialled-on-the-public-internet-only {a host a redirect names is dialled with public_only (the core dials none of its private, loopback, link-local or unique-local addresses), unless the configured endpoint is itself private or a proxy carries the dial; the configured endpoint never is (audit 2026-12-07 B6)} -body {
+    set out {}
+    foreach {configured to} {
+        {-host xmpp.example.test -port 5222} 10.0.0.1
+        {-host xmpp.example.test -port 5222} {[fd00::1]:5222}
+        {-host xmpp.example.test -port 5222} xmpp2.example.test
+        {-host ""} 127.0.0.1:6379
+        {-host 192.168.1.10 -port 5222} 192.168.1.11
+        {-host xmpp.local -port 5222} 10.0.0.1
+        {-host xmpp.example.test -port 5222 -proxy {host 127.0.0.1 port 9050}} 10.0.0.1
+    } {
+        set S [rig::new {*}$configured]
+        rig::events
+        tacky::xmpp::session::connect $S
+        lappend out [dict getdef [mockstream::config [rig::h]] public_only 0]
+        redirected $to
+        lappend out [dict getdef [mockstream::config [rig::h]] public_only 0]
+    }
+    set out
+} -result {0 1 0 1 0 1 0 1 0 0 0 0 0 0}
+
 test stream-r19-not-a-host-is-not-followed {a redirect to something that is no host is not followed} -body {
     set out {}
     foreach bad {{} {bad host} a:b:c host:0 host:99999 {[::1}} {

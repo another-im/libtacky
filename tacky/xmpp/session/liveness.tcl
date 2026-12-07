@@ -35,8 +35,8 @@
 # last_wall, last_mono, heard_wall, slept, ping_id, pings, online, timer,
 # timer_at, hold_until (when the server's resumption window of an offline
 # hold ends), hold_n (the hedges of the hold so far), streak {attempt
-# condition until} or "" (Ready after a stream error: what Ended counts on
-# from when the same error comes again before `until`).
+# until} or "" (Ready after a failed attempt: what Ended counts on from
+# when the stream ends again, however, before `until`).
 #
 # heard_wall is the wall clock (milliseconds) of the last read that proved
 # the server alive at that moment, and slept whether the process has slept
@@ -119,10 +119,10 @@ namespace eval ::tacky::xmpp::session::liveness {
     # rand(). mock_stream.tcl sets one answering 0, so the session suites
     # read the backoff's entries as they are.
     variable DrawCmd {}
-    # A stream that a server ends with the same stream error as the one
-    # before it, within this long of its bind, did not recover: the redial
-    # counts on from the attempts before that bind (RFC 6120 §3.3's back
-    # off), not from the first, and waits the whole entry.
+    # A stream that ends within this long of its bind, however it ends (a
+    # stream error, the same as before or another, a drop), did not recover:
+    # the redial counts on from the attempts before that bind (RFC 6120
+    # §3.3's back off), not from the first, and waits the whole entry.
     variable STREAM_ERROR_SETTLE 60000
     # A stream the server ends with <conflict/> (RFC 6120 §4.9.3.3: another
     # session took this one's place, or the server allows only so many) is
@@ -225,12 +225,12 @@ proc ::tacky::xmpp::session::liveness::Overdue {S {link 1}} {
 
 proc ::tacky::xmpp::session::liveness::Ready {S} {
     variable STREAM_ERROR_SETTLE
-    set serr [Get $S last_serr ""]
-    # Keyed on the condition, "" for an end with none (an EOF, a reset): a
-    # server that binds and then drops the connection each time is backed
-    # off as one that ends each stream with the same error is.
+    # Whatever ends the stream next (a stream error, a drop, each time
+    # another): a server that binds and then ends every stream is backed
+    # off, however it ends them (audit 2026-12-07 B3; keyed on the
+    # condition before, a loop alternating two never climbed).
     if {[Get $S attempt] > 0} {
-        P $S streak [list [Get $S attempt] $serr [expr {[Now] + $STREAM_ERROR_SETTLE}]]
+        P $S streak [list [Get $S attempt] [expr {[Now] + $STREAM_ERROR_SETTLE}]]
     } else {
         P $S streak ""
     }
@@ -478,14 +478,14 @@ proc ::tacky::xmpp::session::liveness::Ended {S kind {serr ""}} {
     set attempt [Get $S attempt]
     set t0 [G $S started]
     set fast [expr {$t0 ne "" && $now - $t0 < $FAST_FAILURE}]
-    # The same stream error again soon after the bind the last one was
-    # followed by: the bind recovered nothing, so its attempt count stands
-    # and the wait is no instant failure's either.
+    # The stream ended soon after the bind a failed attempt was followed
+    # by: the bind recovered nothing, so its attempt count stands and the
+    # wait is no instant failure's either.
     set streak [G $S streak]
     P $S streak ""
     if {$streak ne ""} {
-        lassign $streak was cond until
-        if {$cond eq $serr && $now < $until} {
+        lassign $streak was until
+        if {$now < $until} {
             set attempt $was
             set fast 0
         }

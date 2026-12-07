@@ -127,6 +127,29 @@ test console-upload-slot {an upload slot's Authorization header is hidden, Expir
     list [string match *Zm9vOmJhcg* $x] [string match *Tue* $x]
 } -result {0 1}
 
+test console-capabilities-jlog-blanks-are-hidden-too {what the log blanks the console hides too, by the same rules (audit 2026-12-07 B5): an upload slot's PUT URL (0.3 attribute, 0.2 text), XEP-0445's preauth token, XEP-0488's invitation token and revocation, a MUX join's or preview's token (built children inheriting the namespace too), XEP-0448's key and iv, a Jingle ICE password; the names around them kept} -body {
+    set out {}
+    foreach {xml secret keep} {
+        "<slot xmlns='urn:xmpp:http:upload:0'><put url='https://up.example/SIGNEDPUT'/><get url='https://up.example/get'/></slot>" SIGNEDPUT up.example/get
+        "<slot xmlns='urn:xmpp:http:upload'><put>https://up.example/SIGNEDPUT</put><get>https://up.example/get</get></slot>" SIGNEDPUT up.example/get
+        "<preauth xmlns='urn:xmpp:pars:0' token='PARSTOKEN'/>" PARSTOKEN urn:xmpp:pars:0
+        "<x xmlns='urn:xmpp:muc-token-invite:0' jid='room@muc.example'><token>INVITETOKEN</token></x>" INVITETOKEN room@muc.example
+        "<revoke xmlns='urn:xmpp:muc-token-invite:0'>REVOKETOKEN</revoke>" REVOKETOKEN revoke
+        "<join xmlns='https://ns.another.im/mux/0'><token>MUXTOKEN</token></join>" MUXTOKEN join
+        "<encrypted xmlns='urn:xmpp:esfs:0' cipher='urn:xmpp:ciphers:aes-256-gcm-nopadding:0'><key>FILEKEY</key><iv>FILEIV</iv></encrypted>" FILEKEY cipher
+        "<transport xmlns='urn:xmpp:jingle:transports:ice-udp:1' ufrag='uf' pwd='ICEPWD'/>" ICEPWD uf
+    } {
+        set x [shown $xml]
+        lappend out [list [string match *$secret* $x] [string match *$keep* $x] [string match {*\[redacted\]*} $x]]
+    }
+    set built [dict create tag preview ns https://ns.another.im/mux/0 attrs {} body {} tail {} \
+        children [list [dict create tag token ns {} attrs {} body BUILTTOKEN tail {} children {}]]]
+    namespace eval ::tacky::xmpp::session::console [list set node $built]
+    lappend out [string match *BUILTTOKEN* [namespace eval ::tacky::xmpp::session::console {
+        expr {[NeedsRedaction $node] ? [Write [Redact $node]] : [Write $node]}
+    }]]
+} -result {{0 1 1} {0 1 1} {0 1 1} {0 1 1} {0 1 1} {0 1 1} {0 1 1} {0 1 1} 0}
+
 test console-a-plain-message-as-it-is {a message with nothing secret in it is shown as it is} -body {
     set xml "<message xmlns='jabber:client' to='you@example.test' id='m1'><body>a password is fine in a body? no: hello</body></message>"
     expr {[shown $xml] eq [tacky::core::xml::write [mockstream::Parse $xml]]}

@@ -300,7 +300,11 @@ tacky::type tacky_clients {
             set software libtacky
             catch {set software $::tacky::xmpp::session::bind::DEFAULT_SOFTWARE}
         }
-        catch {set device [device_name [$client conn cget -device-name]]}
+        catch {
+            set hidden [device_hidden [$client conn cget -proxy] [$client conn cget -host] \
+                [$client conn cget -connect-host] [$client conn cget -url]]
+            set device [device_name [$client conn cget -device-name] $hidden]
+        }
         list [string trim $software] [string trim $device]
     }
 

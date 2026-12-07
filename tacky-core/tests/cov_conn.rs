@@ -223,3 +223,22 @@ fn the_bindings_debug_says_which_there_are_never_the_bytes() {
     let d = format!("{b:?}");
     assert_eq!(d, "Bindings { exporter: true, tls12_exporter: false, end_point: true }");
 }
+
+/// tacky_stream_config_t's public_only (since 1.3.8): a target the server
+/// named is dialled on the public internet only, so a loopback host is
+/// never connected to and the stream closes as a resolve, while the same
+/// config without it connects (audit 2026-12-07 B6).
+#[test]
+fn public_only_through_the_c_abi_dials_no_loopback_address() {
+    let (l, port) = listener();
+    l.set_nonblocking(true).unwrap();
+    let c = Client::new();
+    c.connect(&Cfg { public_only: true, ..Cfg::tcp(port, TLS_NONE) });
+    let (code, reason) = c.expect_closed();
+    assert_eq!(code, CLOSED_RESOLVE, "{reason}");
+    assert!(reason.contains("no public address"), "{reason}");
+    assert!(l.accept().is_err(), "nothing connected");
+    let c = Client::new();
+    c.connect(&Cfg::tcp(port, TLS_NONE));
+    c.expect_open();
+}

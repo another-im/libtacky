@@ -174,9 +174,12 @@ A session handle `S` is `tackysessionN`. Its state is one dict,
                 configured password (fast::Configure drops it when -password changes)
     mode        client | bare | component, from `config` (-mode)
     encrypted   1 when the link is under TLS (the `open` event's link says)
-    max_bytes   the server's XEP-0478 limit the last features set (stream.tcl's
-                Limits; 262144 when they advertised none), "" before any; kept
-                across dials for `send` to check a held stanza against
+    max_bytes   the server's XEP-0478 limit this dial's last features set
+                (stream.tcl's Limits; 262144 when they advertised none), "" before
+                any; cleared at each dial
+    held_max    max_bytes as the last stream to become Ready had it (and its
+                features after Ready), what `send` checks a held stanza against;
+                "" (the fallback) before any
 
 Namespaces: the seam's commands and `Get`/`Set` are `::tacky::xmpp::session::*`
 (session.tcl); every other call above lives in its file's namespace, session.tcl's

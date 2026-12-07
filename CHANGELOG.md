@@ -2,7 +2,23 @@
 
 ## Unreleased
 
+Security
+- A name-constrained trust anchor no longer vouches for an XMPP domain
+  through an SRV-ID or XmppAddr.
+- Android trusts the Conscrypt APEX roots alone (Android 14+) and never a
+  root the user turned off.
+- A redirect's or `<enabled location/>`'s target is dialled on the public
+  internet only, unless the account's own endpoint is private
+  (`tacky_stream_config_t.public_only`, ext/core key `public_only`).
+- The XML console hides what the log blanks: upload PUT URLs, invitation
+  and MUX tokens, XEP-0448 keys, ICE passwords.
+- No machine hostname as the SASL2 device on a proxied, Tor or I2P account.
+
 Fixed
+- A server that ends each stream right after the bind is backed off
+  however it ends them.
+- A pre-authentication `<limits/>` no longer holds for stanzas sent while
+  offline.
 - webrtc: a call's sound that stopped by itself (Windows after a resume
   from sleep, a headset or a monitor's speakers gone) comes back: the
   device module is watched and its playout or recording restarted,

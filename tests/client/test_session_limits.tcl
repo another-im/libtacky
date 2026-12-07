@@ -128,6 +128,19 @@ test limits-a-stanza-held-while-not-ready-is-checked-against-the-last-limit {sen
     lset out 2 [string match "*5000 bytes written, over the 4096*" [lindex $out 2]]
 } -result {1 {ARG TOO_LARGE} 1 0 1 1}
 
+test limits-a-pre-auth-limit-does-not-outlive-its-stream {a stream that advertises max-bytes 1 before authentication and ends there (a man in the middle on an excepted certificate) leaves the stanzas held while down checked against the last signed-in stream's limit, during its negotiation and after it (audit 2026-12-07 B4)} -body {
+    set S [ready "" [limits 4096] -autoreconnect 1 -backoff {100}]
+    drop
+    rig::advance 100
+    rig::open
+    set ::rig::Server(auto) 0
+    mockstream::features [rig::h] "$::MECHS[limits 1]"
+    rig::drain
+    set out [list [mockstream::limit [rig::h]] [lindex [try_send $S [sized during 4000]] 0]]
+    drop
+    lappend out [lindex [try_send $S [sized after 4000]] 0] [lrange [try_send $S [sized big 5000]] 0 1]
+} -result {1 0 0 {1 {ARG TOO_LARGE}}}
+
 test limits-a-held-stanza-the-next-stream-refuses-is-told {held under the last stream's 8192, a 6000-byte stanza meets the next stream's 4096 at the flush: nothing written, a refused event with its op, TOO_LARGE and send's words, the one under it still goes (audit 2026-10-27 core M2)} -body {
     set S [ready "" [limits 8192] -autoreconnect 1 -backoff {100}]
     drop

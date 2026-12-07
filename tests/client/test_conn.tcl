@@ -876,6 +876,25 @@ test conn-device-name-defaults-to-the-host {an unnamed device is called after th
         list [expr {$name ne ""}] [dict get [mocksession::config [h]] -fast-token]
     } -result {1 {}}
 
+test conn-device-name-is-no-hostname-over-tor-i2p-or-a-proxy {an unnamed device on an account dialled through a proxy, or whose server, host or WebSocket is a .onion or .i2p name, is called libtacky, never after the machine; a name the host gives is kept (audit 2026-12-07 I5)} \
+    {*}$common \
+    -body {
+        set out {}
+        foreach opts {
+            {-proxy {host 127.0.0.1 port 9050}}
+            {-connect-host abcdefghijklmnop.onion}
+            {-url ws://xmppserver.i2p/ws}
+        } {
+            c configure -proxy "" -connect-host "" -url "" {*}$opts
+            c connect
+            lappend out [dict get [mocksession::config [h]] -device-name]
+            c close
+        }
+        c configure -proxy {host 127.0.0.1 port 9050} -connect-host "" -url "" -device-name Desk
+        c connect
+        lappend out [dict get [mocksession::config [h]] -device-name]
+    } -result {libtacky libtacky libtacky Desk}
+
 # -- XEP-0493: an OAuth token, and the dial that discovers where to get one ---
 
 test conn-oauth-options-reach-the-session {an OAuth token and a discovery dial go to the session, and neither is named when unset} \

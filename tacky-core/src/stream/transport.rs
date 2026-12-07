@@ -235,15 +235,32 @@ pub fn roots_from_dir(dir: &std::path::Path) -> Vec<Vec<u8>> {
 }
 
 /// Where Android keeps the system's root certificates: since Android 14 in
-/// the Conscrypt APEX, before that under /system. rustls-native-certs (through
-/// openssl-probe) knows neither, so a phone would trust nothing and every
-/// connection fail with "no trusted root certificates found". Both are read,
-/// in this order; a certificate present in both is added once.
+/// the Conscrypt APEX, which is updated apart from the system image (a
+/// distrusted root goes from there first), before that under /system.
+/// rustls-native-certs (through openssl-probe) knows neither, so a phone
+/// would trust nothing and every connection fail with "no trusted root
+/// certificates found". The APEX store is read alone when it holds any:
+/// the /system copy it replaces may still carry roots it has dropped.
 #[cfg(target_os = "android")]
-const ANDROID_CA_DIRS: &[&str] = &[
-    "/apex/com.android.conscrypt/cacerts",
-    "/system/etc/security/cacerts",
-];
+const ANDROID_CA_APEX: &str = "/apex/com.android.conscrypt/cacerts";
+#[cfg(target_os = "android")]
+const ANDROID_CA_SYSTEM: &str = "/system/etc/security/cacerts";
+
+/// Android's system roots as the platform's own TrustedCertificateStore
+/// reads them: `apex` when it holds any certificate, else `system`, less
+/// every certificate the user turned off in Settings (a copy of it in
+/// `removed`, /data/misc/user/<user>/cacerts-removed). A `removed` that
+/// cannot be read removes nothing.
+#[cfg(any(test, target_os = "android"))]
+fn android_roots(apex: &std::path::Path, system: &std::path::Path, removed: &std::path::Path) -> Vec<Vec<u8>> {
+    let mut roots = roots_from_dir(apex);
+    if roots.is_empty() {
+        roots = roots_from_dir(system);
+    }
+    let off = roots_from_dir(removed);
+    roots.retain(|r| !off.contains(r));
+    roots
+}
 
 /// The rustls client configuration every TLS connection this crate makes is
 /// built from: the platform's roots (Android's directories, Mozilla's with
@@ -283,13 +300,15 @@ pub(crate) fn tls_config_flagged(trust: &TlsTrust, verdicts: &Verdicts) -> Resul
     if roots.is_empty() {
         return Err(Error::tls("no trusted root certificates found"));
     }
-    let webpki = rustls::client::WebPkiServerVerifier::builder(Arc::new(roots))
+    let roots = Arc::new(roots);
+    let webpki = rustls::client::WebPkiServerVerifier::builder(roots.clone())
         .build()
         .map_err(|e| Error::tls(format!("tls verifier: {e}")))?;
     let verifier = super::certtrust::TrustingVerifier::new(webpki, trust.overrides.clone(), trust.rejected.clone())
         .with_exception_flag(verdicts.excepted.clone())
         .with_pin_flag(verdicts.pinned.clone())
-        .with_xmpp_ids(verdicts.xmpp_ids);
+        .with_xmpp_ids(verdicts.xmpp_ids)
+        .with_anchors(roots);
     let mut config = rustls::ClientConfig::builder()
         .dangerous()
         .with_custom_certificate_verifier(Arc::new(verifier))
@@ -337,8 +356,17 @@ fn platform_roots() -> Arc<rustls::RootCertStore> {
         let _ = roots.add(cert);
     }
     #[cfg(target_os = "android")]
-    for dir in ANDROID_CA_DIRS {
-        for der in roots_from_dir(std::path::Path::new(dir)) {
+    {
+        // An app's Android user is its uid's hundred-thousands (AID_USER_OFFSET).
+        // SAFETY: getuid(2) cannot fail and touches no memory.
+        let user = unsafe { libc::getuid() } / 100_000;
+        let removed = format!("/data/misc/user/{user}/cacerts-removed");
+        let found = android_roots(
+            std::path::Path::new(ANDROID_CA_APEX),
+            std::path::Path::new(ANDROID_CA_SYSTEM),
+            std::path::Path::new(&removed),
+        );
+        for der in found {
             let _ = roots.add(rustls::pki_types::CertificateDer::from(der));
         }
     }
@@ -411,19 +439,21 @@ fn dial_bounded(
     try_each(host, port, &addrs, left, stop, trace)
 }
 
-/// [`dial_bounded`], or through `proxy` when there is one: the proxy
-/// dialled as any host is and asked for `host`:`port`, which it resolves
-/// itself ([`super::socks5`]). Never both: a proxy that fails fails the
-/// dial.
+/// [`dial_bounded`] ([`dial_public`] with `public_only`), or through
+/// `proxy` when there is one: the proxy dialled as any host is and asked
+/// for `host`:`port`, which it resolves itself ([`super::socks5`]). Never
+/// both: a proxy that fails fails the dial.
 fn open(
     host: &str,
     port: u16,
     proxy: Option<&super::socks5::Proxy>,
+    public_only: bool,
     step: Duration,
     stop: &dyn Fn() -> bool,
     trace: &dyn Fn(String),
 ) -> Result<TcpStream, Error> {
     match proxy {
+        None if public_only => dial_public(host, port, step, stop, trace),
         None => dial_bounded(host, port, step, stop, trace),
         Some(p) => super::socks5::connect(p, host, port, step, stop, trace, &|h, pt, s| dial_bounded(h, pt, s, stop, trace)),
     }
@@ -443,7 +473,7 @@ pub(crate) fn dial_via(
     stop: &dyn Fn() -> bool,
     trace: &dyn Fn(String),
 ) -> Result<TcpStream, Error> {
-    open(host, port, proxy, step, stop, trace)
+    open(host, port, proxy, false, step, stop, trace)
 }
 
 /// Whether a connect to `ip` reaches this device itself: the loopback
@@ -1441,19 +1471,21 @@ impl Transport {
         step: Duration,
         stop: &dyn Fn() -> bool,
     ) -> Result<Self, Error> {
-        Self::connect_via(endpoint, domain, trust, None, trace, dialled, step, stop)
+        Self::connect_via(endpoint, domain, trust, None, false, trace, dialled, step, stop)
     }
 
     /// [`Transport::connect_bounded`] through `proxy` when there is one:
     /// every candidate's host, a WebSocket URL's among them, is named to
     /// the proxy and dialled through it, never directly. The TLS above is
-    /// the same, end to end with the server.
+    /// the same, end to end with the server. `public_only`: none of the
+    /// host's non-public addresses is dialled ([`dial_public`]).
     #[allow(clippy::too_many_arguments)]
     pub fn connect_via(
         endpoint: &Candidate,
         domain: &str,
         trust: &TlsTrust,
         proxy: Option<&super::socks5::Proxy>,
+        public_only: bool,
         trace: &dyn Fn(String),
         dialled: &dyn Fn(&TcpStream),
         step: Duration,
@@ -1464,13 +1496,13 @@ impl Transport {
         let inner = match endpoint {
             Candidate::StartTls { host, port } => {
                 peer = (host.clone(), *port);
-                let tcp = open(host, *port, proxy, step, stop, trace)?;
+                let tcp = open(host, *port, proxy, public_only, step, stop, trace)?;
                 dialled(&tcp);
                 Inner::Plain(tcp)
             }
             Candidate::DirectTls { host, port } => {
                 peer = (host.clone(), *port);
-                let tcp = open(host, *port, proxy, step, stop, trace)?;
+                let tcp = open(host, *port, proxy, public_only, step, stop, trace)?;
                 dialled(&tcp);
                 Inner::Tls(wrap_tls(tcp, domain, trust, true, &verdicts)?)
             }
@@ -1522,7 +1554,7 @@ impl Transport {
                 };
                 let port = uri.port_u16().unwrap_or(if secure { 443 } else { 80 });
                 peer = (host.to_owned(), port);
-                let tcp = open(host, port, proxy, step, stop, trace)?;
+                let tcp = open(host, port, proxy, public_only, step, stop, trace)?;
                 let _ = tcp.set_nodelay(true);
                 dialled(&tcp);
                 // The TLS and HTTP Upgrade exchange below are blocking
@@ -2269,7 +2301,7 @@ AAAA
 /// the WebSocket frames other than Text a server may send.
 #[cfg(test)]
 mod cov_tests {
-    use super::{ALPN_XMPP_CLIENT, Candidate, Inner, TlsTrust, Transport, roots_from_dir, tls_config, wrap_tls};
+    use super::{ALPN_XMPP_CLIENT, Candidate, Inner, TlsTrust, Transport, android_roots, roots_from_dir, tls_config, wrap_tls};
     use crate::stream::error::{Error, Kind};
     use std::io::Read;
     use std::net::{TcpListener, TcpStream};
@@ -2299,6 +2331,31 @@ mod cov_tests {
         let text = format!("{r:?}");
         let Err(Error::Io(_, m)) = r else { panic!("expected an io error, got {text}") };
         m
+    }
+
+    /// A target the server named is dialled on the public internet only:
+    /// with `public_only` a host whose addresses are this machine's (or
+    /// the LAN's) is not connected to at all and fails as a resolve; the
+    /// same dial without it connects (audit 2026-12-07 B6).
+    #[test]
+    fn public_only_dials_no_loopback_or_private_address() {
+        let l = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = l.local_addr().unwrap().port();
+        l.set_nonblocking(true).unwrap();
+        let step = std::time::Duration::from_secs(5);
+        let c = Candidate::StartTls { host: "127.0.0.1".into(), port };
+        let dial = |public_only: bool| {
+            Transport::connect_via(&c, "example.org", &TlsTrust::native(), None, public_only, &|_| (), &|_| (), step, &|| false)
+        };
+        let r = dial(true);
+        assert!(matches!(&r, Err(Error::Io(Kind::Resolve, m)) if m.contains("no public address")), "{:?}", r.map(|_| ()));
+        assert!(l.accept().is_err(), "nothing connected");
+        for host in ["10.0.0.1", "192.168.1.1", "169.254.1.1", "::1", "fd00::1", "fe80::1"] {
+            let c = Candidate::DirectTls { host: host.into(), port: 5223 };
+            let r = Transport::connect_via(&c, "example.org", &TlsTrust::native(), None, true, &|_| (), &|_| (), step, &|| false);
+            assert!(matches!(&r, Err(Error::Io(Kind::Resolve, _))), "{host}: {:?}", r.map(|_| ()));
+        }
+        dial(false).unwrap();
     }
 
     #[test]
@@ -2502,6 +2559,35 @@ mod cov_tests {
         let roots = roots_from_dir(&dir);
         std::fs::remove_dir_all(&dir).unwrap();
         assert_eq!(roots, vec![vec![0, 1, 2, 3, 4, 5]]);
+    }
+
+    /// Android's system roots: the APEX store alone when it holds any (the
+    /// /system copy may still carry a root it dropped), /system without
+    /// it, and never a root the user turned off (its copy in
+    /// cacerts-removed).
+    #[test]
+    fn android_roots_are_the_apex_store_alone_less_what_the_user_turned_off() {
+        let base = std::env::temp_dir().join(format!("axs-android-roots-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let (apex, system, removed) = (base.join("apex"), base.join("system"), base.join("removed"));
+        for d in [&apex, &system, &removed] {
+            std::fs::create_dir_all(d).unwrap();
+        }
+        let pem = |b64: &str| format!("-----BEGIN CERTIFICATE-----\n{b64}\n-----END CERTIFICATE-----\n");
+        std::fs::write(apex.join("a.0"), pem("AAECAwQF")).unwrap();
+        std::fs::write(apex.join("b.0"), pem("BgcICQoL")).unwrap();
+        std::fs::write(system.join("a.0"), pem("AAECAwQF")).unwrap();
+        std::fs::write(system.join("dropped.0"), pem("DA0ODxAR")).unwrap();
+        assert_eq!(android_roots(&apex, &system, &removed), vec![vec![0, 1, 2, 3, 4, 5], vec![6, 7, 8, 9, 10, 11]]);
+        std::fs::write(removed.join("b.0"), pem("BgcICQoL")).unwrap();
+        assert_eq!(android_roots(&apex, &system, &removed), vec![vec![0, 1, 2, 3, 4, 5]], "turned off");
+        let none = base.join("no-apex");
+        assert_eq!(
+            android_roots(&none, &system, &base.join("no-removed")),
+            vec![vec![0, 1, 2, 3, 4, 5], vec![12, 13, 14, 15, 16, 17]],
+            "before Android 14"
+        );
+        std::fs::remove_dir_all(&base).unwrap();
     }
 
     /// Run in a child process whose environment points the native store at
