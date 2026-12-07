@@ -301,23 +301,37 @@ proc ::tacky::callinbox::remove {callStore jid keys} {
     dict unset Known [list $callStore $acc]
 }
 
-# The stanza with a <delay/> of AT (microseconds) from DOMAIN, first of its
-# delays, unless it carries one from DOMAIN or OWNBARE already (the server's,
-# on an offline or resumed copy). A delay anyone else wrote (a peer's, a
-# bridge's backfill) is no reason to leave ours out: the replay would file
-# that message at "now", as live, and close the offline window under every
-# later row.
+# The stanza with a <delay/> of AT (microseconds, our arrival on the
+# server's clock) from DOMAIN, first of its delays. A delay naming DOMAIN
+# or OWNBARE already in it is dropped (the audit of 2026-12-07, F3): the
+# sender writes the stanza, so one of those is anyone's to forge, and kept
+# it filed the message at whatever time its sender chose; nothing on the
+# stanza tells our server's offline mark from a forged one, so the call
+# tier's own arrival is the time, the server held it or not. Our own
+# account's delay on a stanza from our own account (another device of
+# ours) stays and is the time. A delay anyone else wrote (a peer's, a
+# bridge's backfill) stays beside ours: the replay would otherwise file
+# that message at "now", as live, and close the offline window under
+# every later row.
 proc ::tacky::callinbox::stamped {stanza at domain {ownBare ""}} {
-    set ours [list [string tolower $domain]]
-    if {$ownBare ne ""} { lappend ours [jid norm [jid bare $ownBare]] }
-    foreach d [xsearch $stanza delay -ns urn:xmpp:delay] {
-        set by [xsearch $d -get @from]
-        if {$by ne "" && [jid valid $by] && [jid norm [jid bare $by]] in $ours} { return $stanza }
+    set domain [string tolower $domain]
+    set own [expr {$ownBare ne "" ? [jid norm [jid bare $ownBare]] : ""}]
+    set from [xsearch $stanza -get @from]
+    set fromOwn [expr {$own ne "" && [jid valid $from] && [jid norm [jid bare $from]] eq $own}]
+    set kept {}
+    foreach c [dict get $stanza children] {
+        if {[dict get $c tag] eq "delay" && [dict getdef $c attrs xmlns ""] in {"" urn:xmpp:delay}} {
+            set by [dict getdef [dict get $c attrs] from ""]
+            set byBare [expr {$by ne "" && [jid valid $by] ? [jid norm [jid bare $by]] : ""}]
+            if {$fromOwn && $byBare eq $own} { return $stanza }
+            if {$byBare ne "" && ($byBare eq $domain || $byBare eq $own)} continue
+        }
+        lappend kept $c
     }
     set secs [expr {$at / 1000000}]
     set frac [format %06d [expr {$at % 1000000}]]
     set stamp "[clock format $secs -format %Y-%m-%dT%H:%M:%S -gmt 1].${frac}Z"
-    dict set stanza children [linsert [dict get $stanza children] 0 \
+    dict set stanza children [linsert $kept 0 \
         [j delay -ns urn:xmpp:delay -from $domain -stamp $stamp]]
     return $stanza
 }
