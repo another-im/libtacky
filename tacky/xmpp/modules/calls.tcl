@@ -1187,7 +1187,12 @@ tacky::type tacky_calls {
             }
         }
         if {![dict exists $Calls $sid]} return
-        if {[dict get $Calls $sid pc] eq -1} return
+        # No media yet: the camera's word is kept for when it comes
+        # (AttachVideoSender), as a group call's later leg needs (H2).
+        if {[dict get $Calls $sid pc] eq -1} {
+            $self SetMuted $sid video [expr {$opts(-on) ? 0 : 1}]
+            return
+        }
         if {$source eq "screen" && $opts(-on)} { $self ScreenParent [dict get $Calls $sid pc] $opts(-parent_window) }
         if {$opts(-on) && [$self NativeVideoOn $sid $source]} return
         if {!$opts(-on)} {
@@ -1274,6 +1279,7 @@ tacky::type tacky_calls {
     method NativeCameraUp {sid} {
         if {![$self NativeBackend] || ![::tacky::media capability renegotiate]} return
         set call [dict get $Calls $sid]
+        if {[dict get $call pc] eq -1} return
         if {[dict get $call vsend] || ![llength [$self ContentsOf $sid video]]} return
         if {![$self MaySend $sid video]} return
         set track [dict get $call vtrack]
@@ -5179,6 +5185,9 @@ tacky::type tacky_calls {
         if {![catch {$client groupcall PeerDevice -room $room -peer $from} dev]} {
             $self NoteLegDevice $sid $dev
         }
+        # The call's mute and camera, as on a leg we dial.
+        catch {$client groupcall LegOpened -room $room -sid $sid}
+        if {![dict exists $Calls $sid]} { return "" }
         $self ArmSetupTimer $sid
         return opened
     }

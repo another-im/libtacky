@@ -690,6 +690,44 @@ test groupcall-set-mute-a-later-leg-starts-muted {muted before a leg's session i
         list $before [gc_audio_muted [list $sid]] [lmap m [gc_mutes_written] { lrange $m 1 2 }]
     } -result {{1 {}} 1 {{mute audio}}}
 
+proc gc_video_muted {sids} {
+    set muted {}
+    foreach row [c.calls list] { dict set muted [dict get $row sid] [dict get $row video_muted] }
+    lmap sid $sids { dict getdef $muted $sid "" }
+}
+
+test groupcall-camera-off-a-later-leg-starts-off {the camera turned off: a participant who announces after gets a leg of ours with the camera muted, told as it goes active (the audit of 2026-12-07, H2: it went out live)} \
+    {*}$groupcall_env -body {
+        gc_room [gc_presence carol -jid $CAROL -preparing 1]
+        c.groupcall join -allow_clear 1 -jid $ROOM -video 1
+        gc_echo_preparing
+        c.groupcall set_video -jid $ROOM -on 0
+        c.conn feed [gc_presence carol -jid $CAROL -contents [list audio [list $OPUS_111] video [list $VP8_96]]]
+        set carol [gc_sid_of carol]
+        set early [gc_video_muted [list $carol]]
+        gc_answer_services
+        mockmedia::drive localDescription [gc_pc_of $carol] [gc_offer_sdp_video] offer
+        c.conn clear
+        c emit calls <Active> -sid $carol
+        set told [lmap m [gc_mutes_written] { lrange $m 1 2 }]
+        c.groupcall set_video -jid $ROOM -on 1
+        list [expr {$carol ne ""}] $early $told [gc_video_muted [list $carol]]
+    } -result {1 1 {{mute video}} 0}
+
+test groupcall-camera-off-a-newcomers-leg-starts-off {the camera turned off and the microphone muted: the leg a newcomer opens to us starts with both muted} \
+    {*}$groupcall_env -body {
+        gc_room
+        c.groupcall join -allow_clear 1 -jid $ROOM -video 1
+        gc_echo_preparing
+        c.groupcall set_video -jid $ROOM -on 0
+        c.groupcall set_mute -jid $ROOM -enabled 1
+        c.conn feed [gc_presence bob -jid $BOB -contents [list audio [list $OPUS_111] video [list $VP8_96]]]
+        c.conn feed [gc_session_initiate bob-sid $BOB $ROOM]
+        set early [list [gc_video_muted bob-sid] [gc_audio_muted bob-sid]]
+        c.groupcall set_video -jid $ROOM -on 1
+        list [xsearch [gc_written_id si1] -get @type] $early [gc_video_muted bob-sid]
+    } -result {result {1 1} 0}
+
 test groupcall-hidden-jid-warns {a room hiding a participant's JID gets a warning, not a leg} \
     {*}$groupcall_env -body {
         gc_room [gc_presence bob -contents [list audio [list $OPUS_111]]]
