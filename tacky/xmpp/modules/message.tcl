@@ -12063,7 +12063,9 @@ tacky::type tacky_message {
     # (ParseTimestamp: fractional seconds and an offset are XEP-0082 too),
     # 0 when there is none. The author is the inner message's `from`: a room
     # participant's room/nick for a groupchat original, whose `name` is the
-    # nick, else the bare JID with our roster's name for it. `peer` is the
+    # nick, else the bare JID, named only by the forwarder's own <nick/>:
+    # never by our roster's name for it, which would dress the forwarder's
+    # unverified claim (XEP-0297 §6) as our contact's word. `peer` is the
     # chat the original went to, when the inner message says (its `to`),
     # and `id` stays "": a forward names no message of ours. All of it is
     # the forwarder's word, and a view shows it as such.
@@ -12084,7 +12086,6 @@ tacky::type tacky_message {
             set name [jid resource $innerFrom]
         } else {
             set from [jid bare $innerFrom]
-            catch {set name [$client roster nameOf $from]}
         }
         if {$name eq "" && $nick ne ""} { set name $nick }
         set peer [xsearch $inner -get @to]

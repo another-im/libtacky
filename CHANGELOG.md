@@ -25,6 +25,8 @@ Fixed
 - Clear receipts, markers and chat states carry an origin-id.
 - In a room without occupant ids, a waiting correction or retraction
   no longer lands on a later holder's message under the same nick.
+- A received forward's author is no longer named with our roster's
+  name for the claimed JID (the forwarder's unverified word).
 - Time and version answer only contacts who see our presence (from or
   both), no longer a `to` contact.
 

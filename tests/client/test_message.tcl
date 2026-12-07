@@ -11098,6 +11098,17 @@ proc fwd_received_from_dave {ts inner {who carol@example.com}} {
     msg_store [list $m]
 }
 
+test message-received-forward-claims-no-roster-name \
+    {a forward received names its author as the forwarder said (XEP-0297 §6: unverified): our roster's name for the claimed JID is not put on it, so a view shows the address or the forwarder's own nick} \
+    {*}$msg_common -body {
+        $::_client roster StoreItem [j item -jid carol@example.com -name "Carol C" -subscription both]
+        fwd_received_from_dave 3000000 {
+            j message -ns jabber:client -type chat -from carol@example.com/phone { j body -body "see you" }
+        }
+        set row [lindex [msg_store_latest dave@example.com] 0]
+        list [dict get $row forward_author] [dict get $row forward_from]
+    } -result {carol@example.com carol@example.com}
+
 test message-forward-of-a-received-forward-keeps-the-original \
     {forwarding a forward we received names its original author, date and id on the wire, not the forwarder} \
     {*}$msg_common -body {
