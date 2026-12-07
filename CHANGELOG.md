@@ -2,165 +2,57 @@
 
 ## Unreleased
 
+## 1.3.6 — 2026-12-07
+
+A patch of the 1.3 line: the fixes of the 2026-12-07 audit and the
+import of a Conversations backup. 1.3.5 was not released.
+
 Added
-- A Conversations backup (.ceb, from Android's Conversations or a fork
-  that keeps its format: Monocles, Cheogram, blabber.im) is imported into
-  an account: `account inspect_conversations_backup` reads its header
-  without the password, `account import_conversations_backup` makes the
-  account (or uses the one here), stores its 1:1 and room history beside
-  what is there, never twice, and carries its OMEMO 0.3 device over whole
-  -- the same device id and identity, its pre-keys, its sessions
-  (libsignal's records converted) and the peers' keys with their trust --
-  so its peers' sessions go on; `<ConversationsImported>` says what was
-  done. Both file versions Conversations has written are read (JSON rows,
-  and the older SQL statements as data, never run); another OMEMO identity
-  on the account is replaced only with `replace_omemo`, and a peer device
-  the user refused here (untrusted, compromised, or refused before its key
-  came) stays refused whatever the backup says of it, and a peer device
-  pinned here to another key keeps its pin and trust, the backup's key
-  recorded beside it as a key change. Tested against
-  files written as Conversations writes them, not yet one a real
-  Conversations wrote (tacky/xmpp/modules/cebimport.tcl).
-- The Conversations import runs as a job: the request is answered when
-  it is over, the event loop turning between slices of rows meanwhile
-  (connections, timers and other requests go on), and `account
-  <ConversationsImportProgress>` tells the phase (decrypt, read, omemo,
-  accounts, messages, finishing) with `done` of `total`, at most every
-  250 ms within a phase. A second import while one runs is refused
-  (BUSY); one that fails part of the way keeps the OMEMO rows whole and
-  the messages stored so far, and importing again adds the rest.
-- `library version` answers `features`, the optional APIs this library
-  has (`conversations_backup` now), so a host built against several
-  releases offers only what is there.
+- A Conversations backup (.ceb, from Conversations, Monocles, Cheogram,
+  blabber.im; file versions 1 and 2) is imported into an account with its
+  history and its OMEMO 0.3 device (same id, identity, sessions):
+  `account inspect_conversations_backup`, `import_conversations_backup`
+  (a job: `<ConversationsImportProgress>`, then `<ConversationsImported>`).
+  A peer device refused here stays refused; another OMEMO identity is
+  replaced only with `replace_omemo`.
+- `library version` answers `features` (`conversations_backup`).
+
+Host-visible
+- Calls: the SAS is committed (each side's DTLS certificate made before
+  its pc, eight emoji, `sas_committed`); a peer that sealed calls before
+  and now sends in the clear gets a `<Warning>`. tacky-media ABI 1.9
+  (`tacky_media_generate_certificate`, capability `certificate`).
+- `ice_relay_only` covers MatrixRTC and MUX voice calls.
+- Storage: a plaintext accounts.db beside its keyrings moves them aside
+  instead of deleting them (`storage <FoundPlaintext>`).
 
 Wire
 - MUX: a feed channel's bookmark is
-  `https://ns.another.im/mux/pubsub-node-bookmark/0`; the old
-  `urn:xmpp:pubsub-node-bookmark:0` is not read (the MUX service writes
-  the new name from its branch chore/pubsub-node-bookmark-ns).
+  `https://ns.another.im/mux/pubsub-node-bookmark/0` (needs the MUX
+  service 0.2.2).
 
 Fixed
-- OMEMO: a peer's device list read empty is read again by a send that
-  reaches no one once the read is 30 s old, so a device a non-contact
-  lists after our read (no +notify comes) no longer stays unknown.
-- test_retraction (integration): the OMEMO 2 case waits for a :2 device
-  of the peer, not any device (it failed on ejabberd when the peer's
-  :2 list was read empty just before its new device listed itself).
-- Rigs: `tests/servers/with_mux.sh` runs the MUX service's 0.2.1 image
-  (was 0.2.0-rc2, which let an anonymous login into an OMEMO channel and
-  failed test_mux_omemo's mux-omemo-6b).
-- Room service (tacky::xmpp::mucservice, XEP-0045): a visitor's
-  reaction, marker or chat state goes out with that element, its ids and
-  hints only, never a payload beside it.
-- Room service: a room made members-only takes its occupants without an
-  affiliation out with 322.
-- Room service: the last owner cannot give ownership up, and nobody bans
-  themselves (`conflict`).
-- Room service: only a routing error (gone, item-not-found,
-  recipient-unavailable, redirect, remote-server-not-found or -timeout,
-  service-unavailable) makes an occupant a ghost.
-- Room service: a room's disco says `muc_passwordprotected` and
-  `muc_temporary` from ROOMINFO `passwordprotected` and `persistent`; the
-  memory backend no longer hands the service a room's password.
-- Component lease, file backend: a dead holder's lock is broken by one
-  process alone, never under another's live lock.
-- MUX: a room's space node cannot claim another room, or another room's
-  channel, as its own.
-- Caps: a XEP-0232 form whose FORM_TYPE is not hidden (outside the
-  XEP-0115 hash) no longer sets a peer's software or OS.
-- A correction's id reused by another room occupant no longer
-  re-points the first author's correction chain.
-- Sign-in no longer fails when a nodeprep server binds a localpart
-  with ß, final sigma or İ in its fully case-folded form (strasse).
-- A `<delay/>` stamp in non-ASCII digits (Arabic-Indic, fullwidth) is
-  no stamp; it threw in the message handler.
-- Registration: an invitation token is sent only where a password
-  would be (encrypted, no certificate exception); a proof of work whose
-  prefix names another JID than the server is refused.
-- Logs and the debug tap blank an HTTP upload slot's PUT URL and its
-  Authorization and Cookie headers.
-- Avatars: only PNG, JPEG, WebP, GIF and AVIF reach the host; an SVG
-  or other type is no avatar.
-- Microblog posts hand the host only http(s) and xmpp: links,
-  enclosures and via; javascript:, file: or data: ones are dropped.
-- Chat states go 1:1 only to a party that sees our presence, as
-  receipts do; `<gone/>` is not sent to rooms nor told from occupants.
-- Clear receipts, markers and chat states carry an origin-id.
-- In a room without occupant ids, a waiting correction or retraction
-  no longer lands on a later holder's message under the same nick.
-- A received forward's author is no longer named with our roster's
-  name for the claimed JID (the forwarder's unverified word).
-- Time and version answer only contacts who see our presence (from or
-  both), no longer a `to` contact.
-- Storage: a plaintext accounts.db found beside its keyrings no longer
-  deletes them unless a decrypt left it so (`.storage-decrypted`): they
-  are moved aside (`*.keys.orphan-<us>`), the store opens plaintext and
-  says so (`storage info` foundPlaintext, `storage <FoundPlaintext>`).
-- OMEMO: a one-time pre-key held as spent during a catch-up no longer
-  leaves its secret in a buffer the held list outgrew.
-- OMEMO: the base keys remembered against replayed key exchanges are
-  kept per sender (64 each, 2000 in all), so one peer's flood no longer
-  pushes another's out.
-- OMEMO 0.3: a key exchange that would start a session under an identity
-  key pinned for another JID is refused (`sce`), a key transport too, as
-  OMEMO 2's without <from/> was: a replayed exchange no longer reads as
-  another's or pins their key under another JID.
-- OTR: the long-term DSA key's Debug no longer prints its private part.
-- OTR C ABI: `tacky_otr_dh_commit` and the SMP steps that answer a
-  message refuse a NULL `out` or `out_len` before they change the
-  object, as the header promises.
-- OMEMO: a room's guest mark counts only in a MUX room or channel we are
-  in, and only for that room's sends and status; a chat with that JID,
-  and the untrusted-sender check treat their devices as anyone's, a JID
-  with a verified device is no guest, and a roster contact's new device
-  is always asked about.
-- Private PEP items (bookmarks, XEP-0490 read points, the sync store,
-  sealed items) wait for our server's disco#info to name publish-options
-  and are refused when it does not or does not answer; before, they went
-  out while that was unknown (XEP-0223).
-- Calls: a muted or held call no longer sends the microphone or plays
-  the peer on a line the peer's content-add brings; a peer-offered video
-  line sends no camera before attachVideoSender (webrtc).
-- Group calls: a leg that comes up after the camera was turned off, or
-  while muted, starts that way (a newcomer's leg lost the mute too).
-- An archived JMI retract or finish ends a call only from the caller.
-- A message the call tier kept is filed at its arrival there, not at a
-  `<delay/>` its sender wrote.
-- WebSocket connect with more than 16 strings (headers, overrides, a
-  proxy's login) no longer corrupts the heap (LiveKit with pinned hosts).
-- A redirect (`<see-other-host/>`, `<close see-other-uri/>`) from a
-  stream accepted by a certificate exception keeps the exception's SASL
-  rules on the next stream: no PLAIN, token or unbound SCRAM there.
-- A peer's ICE candidate naming a host name is never looked up; an mDNS
-  name only off relay-only; 256 per pc.
-- ICE server URLs longer than 1024 bytes are left out.
-- LiveKit: our frame keys are filed under the identity we derive, never
-  the SFU's; a peer's key under our own identity is dropped.
-- LiveKit: a member who leaves while a new key waits its use delay gets
-  that key skipped and a fresh one sent at once.
-- LiveKit signalling decodes at most 1024 elements per repeated field
-  and 65,536 per frame.
-- WebSocket: reading stops within one message of the 16 MiB input bound,
-  and a read turn of pings alone no longer leaves messages waiting.
-- Stream reader: a skipped stanza nested deeper than 1024 ends the
-  stream; the footer search after our close is one pass.
+- Security audit 2026-12-07: OMEMO guest marks only in MUX rooms,
+  identity keys pinned per JID in 0.3, per-sender replay lists and wiped
+  spent pre-keys; a certificate exception survives no redirect;
+  registration tokens only where a password may go; private PEP waits
+  for publish-options; upload URLs, OTR keys and non-raster avatars no
+  longer leak; ICE host names never looked up; bounded WebSocket,
+  stream-reader and LiveKit decodes; a WebSocket heap corruption with
+  more than 16 strings fixed.
+- Room service (mucservice): visitors, members-only, last owner, ghosts
+  and disco follow XEP-0045; the component lease breaks a dead lock
+  safely; a MUX space node cannot claim another room.
+- Messages: corrections and retractions keep to their author in rooms
+  without occupant ids; forwards no longer take our roster's names;
+  chat states and time/version only to parties who see our presence;
+  non-ASCII `<delay/>` digits are no stamp.
+- Calls: mute and hold hold on a peer's added line; group legs keep
+  camera-off and mute; archived JMI retracts only from the caller.
+- Sign-in with a nodeprep server that folds ß, final sigma or İ.
+- OMEMO: a peer's device list read empty is read again after 30 s by a
+  send that reaches no one.
 
-Host-visible
-- Calls: the SAS is committed with peers that do it too, each side's
-  DTLS certificate made before its pc and bound in the JMI (eight emoji,
-  `sas_committed` in `<Security>` and `list`); the older seven say
-  `sas_committed` false, to be shown as weaker.
-- tacky-media ABI 1.9: `tacky_media_generate_certificate`,
-  `tacky_media_peer_config.certificate`, capability `certificate`
-  (webrtc and datachannel); `tacky::media generateCertificate`.
-- Calls: a peer that sealed a call before and now sends in the clear
-  gets a `<Warning>` (`unsealed: ...`).
-- A host media app answers `host_event` `frameTransformOff` once a
-  frame hook it was given (setFrameTransform) is off; the hook's
-  context is released only then (none: kept until the process ends).
-- `ice_relay_only` covers MatrixRTC and MUX voice calls: their SFU pcs
-  are relay-only, and an SFU with no TURN service gives groupcall
-  `<Warning>` `relay-unavailable`.
 ## 1.3.4 — 2026-12-07
 
 A patch of the 1.3 line: alerts after reading elsewhere and after a
