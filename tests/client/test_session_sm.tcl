@@ -1601,7 +1601,7 @@ test sm-serr-unacked-queue-policy-violation-keeps-the-queue {a policy-violation 
     lappend out [regexp {id='m1'.*id='m2'} $w]
 } -result {{} 1}
 
-test sm-serr-the-backoff-grows-across-the-same-stream-error {the same stream error again soon after each bind: the waits climb the backoff instead of starting over at every bind, and the instant-failure cap does not shorten them; a stream that outlived the settle time, or another condition, starts over} -body {
+test sm-serr-the-backoff-grows-across-the-same-stream-error {the same stream error again soon after each bind: the waits climb the backoff instead of starting over at every bind, and the instant-failure cap does not shorten them, nor does another condition; a stream that outlived the settle time starts over} -body {
     set S [ready -autoreconnect 1 -backoff {100 200 6000 9000} -ping-interval 0]
     set out {}
     serr policy-violation
@@ -1617,17 +1617,17 @@ test sm-serr-the-backoff-grows-across-the-same-stream-error {the same stream err
     lappend out [retry_of [rig::notable]] [rig::st attempt]
     redial_fresh 6000
     rig::events
-    # Another condition: no streak.
+    # Another condition: the streak holds all the same.
     serr not-well-formed
     lappend out [retry_of [rig::notable]]
-    redial_fresh 100
+    redial_fresh 9000
     rig::events
     # The same one again, but after the stream stood for a minute.
     rig::advance 60000
     rig::events
     serr not-well-formed
     lappend out [retry_of [rig::notable]]
-} -result {100 1 200 2 6000 3 100 100}
+} -result {100 1 200 2 6000 3 9000 100}
 
 test sm-the-backoff-grows-across-drops-right-after-the-bind {a server that binds and then drops the connection without a stream error, again and again: the waits climb the backoff instead of starting over at every bind; a stream that stood past the settle time starts over (the review's A-L3)} -body {
     set S [ready -autoreconnect 1 -backoff {100 200 6000 9000} -ping-interval 0]
@@ -1649,6 +1649,25 @@ test sm-the-backoff-grows-across-drops-right-after-the-bind {a server that binds
     drop
     lappend out [retry_of [rig::notable]]
 } -result {100 200 6000 100}
+
+test sm-the-backoff-grows-whatever-ends-the-stream-after-the-bind {a server that binds and then ends the stream each time a different way (a drop, a stream error, another one): the waits climb the backoff all the same instead of starting over whenever the condition changes (audit 2026-12-07 B3)} -body {
+    set S [ready -autoreconnect 1 -backoff {100 200 6000 9000} -ping-interval 0]
+    set out {}
+    drop
+    lappend out [retry_of [rig::notable]]
+    redial_fresh 100
+    rig::events
+    serr policy-violation
+    lappend out [retry_of [rig::notable]]
+    redial_fresh 200
+    rig::events
+    drop
+    lappend out [retry_of [rig::notable]]
+    redial_fresh 6000
+    rig::events
+    serr not-well-formed
+    lappend out [retry_of [rig::notable]]
+} -result {100 200 6000 9000}
 
 # -- elements that are no stanza ------------------------------------------------------
 
