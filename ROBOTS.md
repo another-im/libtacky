@@ -2633,6 +2633,17 @@ them. Line numbers drift.
   generation; the fixed leaks are 0.7-line code). libtacky's own C is built with `_FORTIFY_SOURCE=2` and
   `-fstack-protector-strong` (deps.mk `HARDEN_O2`); vendored CMake builds
   and the wasm and MinGW targets are not.
+- **Room service and lease, left by the fix round of 2026-12-07.** The
+  component lease's file backend breaks a dead holder's lock by a hard
+  link claimed under the lock's token and age (lease.tcl Lock), but a
+  holder that stalls past 10 s inside its few-millisecond section can
+  still find its lock broken and taken (the lock is a timeout lock; the
+  SQLite backend has no such window). A breaker's claim link left by a
+  crash is removed after 10 s by a check-then-delete. mux: a JID first
+  seen in a room's space node is kept as that room's channel until its
+  own disco#info says otherwise; only a JID already known as another
+  room's (or as a room) is refused (mux.tcl LearnItem). mucservice's 322
+  removal is the service's only without `-judge backend`.
 
 ## Details the handbook leaves out
 
