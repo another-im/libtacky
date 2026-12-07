@@ -113,6 +113,9 @@ UPLOAD_PORT_HOST="${XMPP_UPLOAD_PORT:-$((HTTP_PORT_HOST + 163))}"
 export XMPP_UPLOAD_PORT="$UPLOAD_PORT_HOST"
 
 export XMPP_SERVER="openfire"
+# No SASL2 in Openfire (5.1.2): the accounts sign in with sasl2 0
+# (helpers.tcl server_tacky).
+export XMPP_NO_SASL2=1
 export XMPP_SERVER_CONTAINER="$CONTAINER_NAME"
 
 # ─── Callbacks ───────────────────────────────────────────────────────────────

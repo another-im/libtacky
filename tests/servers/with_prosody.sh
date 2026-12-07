@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # with_prosody.sh — spin up a Prosody XMPP server for integration testing.
-# Usage: tests/servers/with_prosody.sh [--no-sm] <command> [args...]
+# Usage: tests/servers/with_prosody.sh [--no-sm] [--no-sasl2] <command> [args...]
 #   e.g. tests/servers/with_prosody.sh tclsh9.0 tests/run.tcl -integration
 # Run from the libtacky root. Needs podman or docker; nothing needs
 # root (see _lib.sh).
@@ -11,6 +11,12 @@
 #            offers SM, ejabberd's rig has it on, and authorized-int-003
 #            asserts the session enabled it. The legacy rig had it opt-in
 #            (--sm), and its test accepted a passthrough session.
+#   --no-sasl2  Start without XEP-0388 SASL2 (no mod_sasl2, Bind 2, FAST or
+#            SM inline, nor XEP-0494's mod_client_management, which
+#            loads FAST): RFC 6120 SASL alone, as a server before them
+#            offers. XMPP_NO_SASL2=1 tells the suites, whose accounts then
+#            sign in with sasl2 0 unless a case says otherwise
+#            (helpers.tcl server_tacky; test_sasl2_switch.tcl).
 #
 # Sign-in (2026-10-05). Prosody 13.0 has OAUTHBEARER (util.sasl.oauthbearer,
 # through mod_tokenauth) in core, but not SASL2 and its friends: XEP-0388
@@ -105,6 +111,7 @@ INTERVAL=1
 CONTAINER_NAME="prosody-rig-${PORT_HOST}-$$"
 TEST_DIR="/tmp/prosody-test-$$"
 ENABLE_SM=true
+ENABLE_SASL2=true
 MODULES_CACHE="${PROSODY_MODULES_CACHE:-/tmp/prosody-modules-cache}"
 MODULES_URL="https://hg.prosody.im/prosody-modules/archive/tip.tar.gz"
 
@@ -165,6 +172,10 @@ for arg in "$@"; do
       ;;
     --no-sm)
       ENABLE_SM=false
+      ;;
+    --no-sasl2)
+      ENABLE_SASL2=false
+      export XMPP_NO_SASL2=1
       ;;
     *)
       args+=("$arg")
@@ -237,7 +248,12 @@ SM_MODULE=""
 if [ "$ENABLE_SM" = true ]; then
   # sasl2_sm: SM enable/resume inline in SASL2 and Bind 2; it needs smacks.
   SM_MODULE='"smacks"; "sasl2_sm";'
+  [ "$ENABLE_SASL2" = true ] || SM_MODULE='"smacks";'
 fi
+SASL2_MODULES='"sasl2"; "sasl2_bind2"; "sasl2_fast";'
+# mod_client_management depends on mod_sasl2_fast, which would load SASL2.
+CLIENT_MANAGEMENT='"client_management";'
+if [ "$ENABLE_SASL2" != true ]; then SASL2_MODULES=""; CLIENT_MANAGEMENT=""; fi
 # XMPP_CSI=1: XEP-0352 with Prosody's own mod_csi_simple (a client's
 # <inactive/> holds back what is not urgent, pubsub events among it, until
 # something urgent or <active/> flushes it), as a deployment has it; the
@@ -264,8 +280,8 @@ modules_enabled = {
   ${CSI_MODULE}
   -- Sign-in (see the header): SASL2, Bind 2, FAST, SM inline, tokens,
   -- the OAuth 2 server and XEP-0494.
-  "sasl2"; "sasl2_bind2"; "sasl2_fast"; "tokenauth";
-  "http"; "http_oauth2"; "client_management";
+  ${SASL2_MODULES} "tokenauth";
+  "http"; "http_oauth2"; ${CLIENT_MANAGEMENT}
   -- XEP-0401 (integration/test_register_invite.tcl): Prosody's own
   -- invitation commands, any user inviting a contact.
   "invites"; "invites_adhoc";
