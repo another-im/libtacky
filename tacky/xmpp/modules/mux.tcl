@@ -204,7 +204,9 @@ namespace eval ::tacky::mux {
     variable NS_TOKEN urn:xmpp:muc-token-invite:0
     variable NS_SPACES urn:xmpp:spaces:0
     variable NS_BOOKMARK urn:xmpp:bookmarks:1
-    variable NS_NODE_BOOKMARK urn:xmpp:pubsub-node-bookmark:0
+    # A feed channel's bookmark (MUX's own, renamed from urn:xmpp:
+    # pubsub-node-bookmark:0 in 1.3.5: no own name in the XSF's space).
+    variable NS_NODE_BOOKMARK https://ns.another.im/mux/pubsub-node-bookmark/0
     variable NS_HATS urn:xmpp:hats:0
     variable NS_INFO http://jabber.org/protocol/disco#info
     variable NS_DATA jabber:x:data

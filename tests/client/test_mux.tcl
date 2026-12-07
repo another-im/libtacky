@@ -270,7 +270,7 @@ test mux-a-channel-naming-a-room-of-another-domain-is-not-believed \
     } -result {evil@elsewhere.example {}}
 
 test mux-channels-reads-the-space-node-in-position-order \
-    {channels asks the room's urn:xmpp:spaces:0 items and answers each channel's kind, place and bookmark, the avatar item and another domain's left out} \
+    {channels asks the room's urn:xmpp:spaces:0 items and answers each channel's kind, place and bookmark (a feed's the <pubsub-node/> of https://ns.another.im/mux/pubsub-node-bookmark/0, not of the retired urn:xmpp: name), the avatar item and another domain's left out} \
     {*}$m2_env -body {
         on pubsub {apply {{iq p} {
             ok [j pubsub -ns http://jabber.org/protocol/pubsub {
@@ -286,9 +286,15 @@ test mux-channels-reads-the-space-node-in-position-order \
                         }
                     }
                     j item -id proj.news@mux.test.example.com {
-                        j pubsub-node -ns urn:xmpp:pubsub-node-bookmark:0 -jid proj.news@mux.test.example.com \
+                        j pubsub-node -ns https://ns.another.im/mux/pubsub-node-bookmark/0 -jid proj.news@mux.test.example.com \
                             -node urn:xmpp:pubsub-social-feed:1 {
                             j extensions { j channel -ns $::NS -kind feed -position 20 }
+                        }
+                    }
+                    j item -id proj.old@mux.test.example.com {
+                        j pubsub-node -ns urn:xmpp:pubsub-node-bookmark:0 -jid proj.old@mux.test.example.com \
+                            -node urn:xmpp:pubsub-social-feed:1 {
+                            j extensions { j channel -ns $::NS -kind feed -position 25 }
                         }
                     }
                     j item -id urn:xmpp:spaces:avatar:metadata:0 { j metadata -ns urn:xmpp:avatar:metadata }
