@@ -780,7 +780,9 @@ if {[info commands ::tacky::rsm::parse] eq ""} {
     source [file join [file dirname [info script]] rsm.tcl]
 }
 
-# Parse XEP-0203 delay timestamp (ISO 8601) to epoch microseconds
+# Parse XEP-0203 delay timestamp (ISO 8601) to epoch microseconds. Digits
+# are 0-9 alone: `string is digit` and the regexp's \d take any Unicode
+# digit (Arabic-Indic, fullwidth), which scan then cannot read.
 proc ParseTimestamp {stamp} {
     # XEP-0082 DateTime: 2002-09-10T23:08:25Z, with optional fractional
     # seconds (.123456) and a zone of Z or +hh:mm / -hh:mm (a stamp with no
@@ -793,13 +795,13 @@ proc ParseTimestamp {stamp} {
             && [string index $stamp 4] eq "-" && [string index $stamp 7] eq "-"
             && [string index $stamp 10] eq "T" && [string index $stamp 13] eq ":"
             && [string index $stamp 16] eq ":"
-            && [string is digit -strict [string range $stamp 0 3][string range $stamp 5 6][string range $stamp 8 9][string range $stamp 11 12][string range $stamp 14 15][string range $stamp 17 18]]
+            && [regexp {^[0-9]{12}$} [string range $stamp 0 3][string range $stamp 5 6][string range $stamp 8 9][string range $stamp 11 12][string range $stamp 14 15][string range $stamp 17 18]]
             && ([string length $stamp] == 20 || ([string index $stamp 19] eq "."
-                && [string is digit -strict [string range $stamp 20 end-1]]))} {
+                && [regexp {^[0-9]+$} [string range $stamp 20 end-1]]))} {
         set base [string range $stamp 0 18]
         set frac [string range $stamp 20 end-1]
         set sign ""
-    } elseif {![regexp {^(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d)(?:\.(\d+))?(Z|([+-])(\d\d):(\d\d))?$} \
+    } elseif {![regexp {^([0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2})(?:\.([0-9]+))?(Z|([+-])([0-9]{2}):([0-9]{2}))?$} \
             $stamp -> base frac zone sign oh om]} {
         return ""
     }
@@ -829,7 +831,7 @@ proc ParseTimestamp {stamp} {
 # came out two days early) and rolled 02-31 into March; this is the
 # days-from-civil count instead, with nothing to look up.
 proc CivilSeconds {base} {
-    scan $base "%4d-%2d-%2dT%2d:%2d:%2d" y mo d h mi sec
+    if {[scan $base "%4d-%2d-%2dT%2d:%2d:%2d" y mo d h mi sec] != 6} { return "" }
     if {$y < 1 || $mo < 1 || $mo > 12 || $d < 1 || $h > 23 || $mi > 59 || $sec > 59} {
         return ""
     }

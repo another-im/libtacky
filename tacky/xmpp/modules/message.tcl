@@ -3858,6 +3858,8 @@ tacky::type tacky_message {
             set state [dict get $n tag]
             if {$state in {active composing paused inactive gone}} {
                 if {![IsRoomChatJid $chatJid]} { $self NoteStatesSeen $chatJid 1 }
+                # XEP-0085 §5.5: <gone/> is no state of a room's occupant.
+                if {$state eq "gone" && $nick ne "" && [IsRoomChatJid $chatJid]} return
                 if {[llength [xsearch $stanza delay -ns urn:xmpp:delay]]
                         || [$self Syncing $chatJid]} return
                 if {$nick ne ""} {
@@ -3921,7 +3923,10 @@ tacky::type tacky_message {
     # when the setting turns it off, to a room we are not in, and to a 1:1
     # peer (or a PM's occupant) not known to take them (§5.1: a standalone
     # notification only once the peer said it does; until then our
-    # messages' <active/> asks).
+    # messages' <active/> asks). Like a receipt, it goes only to a party
+    # that sees our presence (IfMarkerParty): typing says we are online and
+    # at the chat. <gone/> is never sent to a room (§5.5). Each carries an
+    # origin-id (XEP-0359), its id.
     tackymethod chat_state {args} {
         array set opts {-chat "" -state ""}
         array set opts $args
@@ -3939,17 +3944,27 @@ tacky::type tacky_message {
         set state $opts(-state)
         if {[IsRoomChatJid $opts(-chat)]} {
             regsub {\?join$} $opts(-chat) {} roomJid
+            if {$state eq "gone"} return
             if {[catch {$client muc is_joined -jid $roomJid} joined] || !$joined} return
-            $client write [j message -to $roomJid -type groupchat -id [new_wire_id] {
+            set rid [new_wire_id]
+            $client write [j message -to $roomJid -type groupchat -id $rid {
                 j $state -ns http://jabber.org/protocol/chatstates
                 j no-store -ns urn:xmpp:hints
+                j origin-id -ns urn:xmpp:sid:0 -id $rid
             }]
             return
         }
         if {[$self ChatStatesSupported $opts(-chat)] ne "1"} return
-        $client write [j message -to $opts(-chat) -type chat -id [new_wire_id] {
+        $self IfMarkerParty $opts(-chat) [list $self WriteChatState $opts(-chat) $state]
+    }
+
+    # A 1:1 chat state, once IfMarkerParty let it go.
+    method WriteChatState {to state} {
+        set rid [new_wire_id]
+        $client write [j message -to $to -type chat -id $rid {
             j $state -ns http://jabber.org/protocol/chatstates
             j no-store -ns urn:xmpp:hints
+            j origin-id -ns urn:xmpp:sid:0 -id $rid
         }]
     }
 
@@ -3999,6 +4014,7 @@ tacky::type tacky_message {
                 j encryption -ns urn:xmpp:eme:0 -namespace [::xmpp::client::omemo::ns v2]
             } else {
                 foreach n $content { j #as-is $n }
+                j origin-id -ns urn:xmpp:sid:0 -id $rid
             }
             if {$element eq "displayed" || $enc ne ""} {
                 j store -ns urn:xmpp:hints
@@ -10710,9 +10726,11 @@ tacky::type tacky_message {
             if {$lastId eq $serverId || $at <= $lastAt} return
         }
         dict set RoomMarked $chatJid [list $serverId $at]
-        $client write [j message -to $roomJid -type groupchat -id [new_wire_id] {
+        set rid [new_wire_id]
+        $client write [j message -to $roomJid -type groupchat -id $rid {
             j displayed -ns urn:xmpp:chat-markers:0 -id $serverId
             j store -ns urn:xmpp:hints
+            j origin-id -ns urn:xmpp:sid:0 -id $rid
         }]
     }
 
@@ -12045,7 +12063,9 @@ tacky::type tacky_message {
     # (ParseTimestamp: fractional seconds and an offset are XEP-0082 too),
     # 0 when there is none. The author is the inner message's `from`: a room
     # participant's room/nick for a groupchat original, whose `name` is the
-    # nick, else the bare JID with our roster's name for it. `peer` is the
+    # nick, else the bare JID, named only by the forwarder's own <nick/>:
+    # never by our roster's name for it, which would dress the forwarder's
+    # unverified claim (XEP-0297 §6) as our contact's word. `peer` is the
     # chat the original went to, when the inner message says (its `to`),
     # and `id` stays "": a forward names no message of ours. All of it is
     # the forwarder's word, and a view shows it as such.
@@ -12066,7 +12086,6 @@ tacky::type tacky_message {
             set name [jid resource $innerFrom]
         } else {
             set from [jid bare $innerFrom]
-            catch {set name [$client roster nameOf $from]}
         }
         if {$name eq "" && $nick ne ""} { set name $nick }
         set peer [xsearch $inner -get @to]
@@ -15875,6 +15894,15 @@ tacky::type tacky_message {
             if {$row eq ""} return
             dict set patch timestamp $pts
             dict set patch target_ts $ts
+            # A patch authorised by a nick's tenure (a room that vouches
+            # for no occupant ids: here_since, nick_since) names a message
+            # its sender had sent: one that came after the patch is a
+            # later holder's of the nick, who may have reused the id.
+            if {$kind in {edit retract} && $ts > $pts
+                    && ([dict exists $patch sender here_since] || [dict exists $patch sender nick_since])} {
+                jlog debug "patch $chatJid: a waiting $kind by a nick's tenure does not reach a later message"
+                continue
+            }
             switch -- $kind {
                 edit {
                     if {![$self CorrectionAllowed $chatJid $patch $row]} continue

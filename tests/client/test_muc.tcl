@@ -4463,6 +4463,29 @@ test muc-reaction-by-a-corrections-stanza-id-lands-on-its-authors-row \
         }
     } -result {0 1}
 
+test muc-a-correction-id-reused-by-another-occupant-keeps-its-alias \
+    {occ-2 sends a correction of its own message under the id occ-1's correction carried: the alias stays on occ-1's message, so occ-1's next correction of its correction still rewrites its own row} \
+    {*}$muc_common \
+    -body {
+        muc_join room@muc.example.com me -occupant occ-me
+        muc_said srv1 occ-1 o1 "helo"
+        muc_said srv2 occ-2 o2 "mine"
+        foreach {sid occ origin names body} {
+            srv3 occ-1 c1 o1 "hello"
+            srv4 occ-2 c1 o2 "theirs"
+            srv5 occ-1 c2 c1 "hello world"
+        } {
+            c.conn feed [j message -type groupchat -id $origin -from room@muc.example.com/$occ {
+                j stanza-id -ns urn:xmpp:sid:0 -id $sid -by room@muc.example.com
+                j occupant-id -ns urn:xmpp:occupant-id:0 -id $occ
+                j origin-id -ns urn:xmpp:sid:0 -id $origin
+                j replace -ns urn:xmpp:message-correct:0 -id $names
+                j body -body $body
+            }]
+        }
+        muc_bodies
+    } -result {{{hello world} 1 0} {theirs 1 0}}
+
 test muc-occupant-retract-own-message-honoured \
     {a <retract> from an occupant naming its own message, by its occupant-id, tombstones it} \
     {*}$muc_common \
@@ -4587,6 +4610,29 @@ test muc-noids-delayed-correction-dropped \
         set m [lindex [muc_msgs] 0]
         list [dict get $m content body] [dict get $m edited]
     } -result {helo 0}
+
+test muc-noids-deferred-correction-not-applied-to-the-nicks-next-holder \
+    {in a room without occupant ids a live correction (and a retraction) naming an id not stored waits; when its author left and someone else, under the same nick, sends a message under that id, the waiting patches do not touch it} \
+    {*}$muc_common \
+    -body {
+        muc_noids_room
+        c.conn feed [j message -type groupchat -id c1 -from room@muc.example.com/other {
+            j replace -ns urn:xmpp:message-correct:0 -id later
+            j body -body "HACKED"
+        }]
+        c.conn feed [j message -type groupchat -from room@muc.example.com/other {
+            j retract -ns urn:xmpp:message-retract:1 -id later
+        }]
+        c.conn feed [muc_presence from room@muc.example.com/other self 0 type unavailable]
+        after 2
+        c.conn feed [muc_presence from room@muc.example.com/other self 0]
+        after 2
+        c.conn feed [j message -type groupchat -id later -from room@muc.example.com/other {
+            j stanza-id -ns urn:xmpp:sid:0 -id srv9 -by room@muc.example.com
+            j body -body "the newcomer's own words"
+        }]
+        lmap r [muc_msgs] { list [dict getdef [dict getdef $r content {}] body ""] [dict get $r edited] [dict get $r retracted] }
+    } -result {{helo 0 0} {{the newcomer's own words} 0 0}}
 
 test muc-noids-live-retraction-by-present-nick \
     {in a room without occupant ids the present author's live retraction tombstones its row} \

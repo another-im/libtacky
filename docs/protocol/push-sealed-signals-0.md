@@ -1,0 +1,56 @@
+# Sealed signals and push (`https://ns.another.im/push/sealed-signals/0`)
+
+| | |
+|---|---|
+| **Namespace** | `https://ns.another.im/push/sealed-signals/0` (a disco#info feature of a server) |
+| **Status** | Implemented (the client reads it; anotherim-server's `mod_apush` names it) |
+| **Since** | v1.2.4 |
+| **Code** | `tacky/xmpp/modules/message.tcl` (`SEALED_SIGNALS_FEATURE`, `SealedSignal`, `SealedSignalsState`, `OnSealedSignalsInfo`, `SendSignal`, `GiveUpSignal`, `FlushHeldSignals`, `SignalHoldMs`, `WriteMarker`, `WriteReactions`) |
+| **Disco feature** | named by a server, never by a client |
+| **Depends on** | XEP-0384 (OMEMO 2), XEP-0420, XEP-0357; XEP-0184, XEP-0333, XEP-0444 for the signals |
+
+## 1. Purpose
+
+A push service that counts any OMEMO payload as a message wakes the
+recipient's phone, and counts an unread, for every receipt, marker and
+reaction sealed in OMEMO 2. A server names this feature to say its push
+service tells a bodyless sealed signal from a message. Only then does a
+client seal those signals; elsewhere they stay in the clear, as before.
+
+## 2. Wire format
+
+The feature in the server's (the domain's) disco#info:
+
+```xml
+<query xmlns='http://jabber.org/protocol/disco#info'>
+  ...
+  <feature var='https://ns.another.im/push/sealed-signals/0'/>
+</query>
+```
+
+A sealed signal is an ordinary OMEMO 2 message whose XEP-0420 content is
+the receipt, marker or reaction; outside the envelope it carries an
+`origin-id`, the XEP-0380 `<encryption/>` and the `<store/>` hint
+(XEP-0420's business rules have the sender add it outside).
+
+## 3. Processing (sender)
+
+A receipt, chat marker or reaction to a 1:1 chat goes sealed only when:
+
+- the chat is on OMEMO (`OutgoingEncMode` omemo), with no device of the
+  peer's on 0.3 alone (`omemo encrypt_bodiless` succeeds);
+- our server and the peer's server both name the feature (asked with
+  `disco ask` once per domain on each stream, at most 1024 domains kept).
+
+Else it goes in the clear: a room or a room's private chat, a server not
+naming it, a device on 0.3 alone.
+
+While a domain has not answered, or the keys are not ready, a signal of a
+chat known to be on OMEMO 2 is held (at most 256, for `SignalHoldMs`,
+15 s). At the deadline it goes in the clear when the servers never
+answered, and is dropped when the keys never came (both servers take
+sealed signals, so the clear form would tell the server what the envelope
+hides). Any other chat goes on in the clear meanwhile.
+
+The receiver needs nothing new: a sealed receipt, marker or reaction is
+read as any OMEMO 2 content.

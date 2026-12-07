@@ -3066,13 +3066,13 @@ test omemo-client-signals-clear-when-the-peer-server-does-not-say-so {romeo's se
     {*}$::test::omemoclient::common -body {
         set first [::test::omemoclient::signalsUp 1 0]
         list $first $::test::omemoclient::answered [::test::omemoclient::signalsToRomeo]
-    } -result {{} {{received received} {displayed store} {origin-id reactions store}} {{received received} {displayed store} {origin-id reactions store}}}
+    } -result {{} {{received received origin-id} {displayed origin-id store} {origin-id reactions store}} {{received received origin-id} {displayed origin-id store} {origin-id reactions store}}}
 
 test omemo-client-signals-clear-when-our-server-does-not-say-so {our server not naming the feature: the signals stay in the clear as before (S15)} \
     {*}$::test::omemoclient::common -body {
         ::test::omemoclient::signalsUp 0 1
         ::test::omemoclient::signalsToRomeo
-    } -result {{received received} {displayed store} {origin-id reactions store}}
+    } -result {{received received origin-id} {displayed origin-id store} {origin-id reactions store}}
 
 test omemo-client-signals-clear-to-a-legacy-device {both servers naming the feature, a chat with a device on 0.3 alone still gets them in the clear: it has no envelope to read (S15)} \
     {*}$::test::omemoclient::common -body {
@@ -3086,7 +3086,7 @@ test omemo-client-signals-clear-to-a-legacy-device {both servers naming the feat
         c conn clear
         ::test::omemoclient::sendSignals
         ::test::omemoclient::signalsToRomeo
-    } -result {{received received} {displayed store} {origin-id reactions store}}
+    } -result {{received received origin-id} {displayed origin-id store} {origin-id reactions store}}
 
 test omemo-client-signals-asked-again-on-a-new-stream {the servers' answers last one stream: after a reconnect the servers are asked again and the first signals wait for their answers, none in the clear; answered, they go sealed (S15, interop#34)} \
     {*}$::test::omemoclient::common -body {
@@ -3184,7 +3184,7 @@ test omemo-client-signals-whose-keys-never-come-are-dropped {a signal still wait
             set ::tacky_message::SignalHoldMs $hold
         }
         list $keys [::test::omemoclient::signalsToRomeo]
-    } -result {{} {{received received} {displayed store} {origin-id reactions store}}}
+    } -result {{} {{received received origin-id} {displayed origin-id store} {origin-id reactions store}}}
 
 # ---- albums sealed in OMEMO 2 envelopes (since 1.3.0-rc1) --------------------
 #

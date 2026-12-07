@@ -707,6 +707,23 @@ test reg-pow-refused-over-an-unprotected-stream-before-solving {a registration t
         set out
     } -result {0 1 0}
 
+test reg-pow-prefix-must-be-the-server {a proof of work whose form names another JID in `from` (the prefix the digest proves) is someone else's to solve: <Error> and no form; the server's own name in any case is taken} \
+    {*}$common \
+    -body {
+        set out {}
+        foreach from {victim.example.net Example.COM} {
+            tacky register connect -host example.com
+            $::_mock_conn inject [make_reg_features]
+            set r [make_reg_result_pow a]
+            set ::_events {}
+            $::_mock_conn inject [string map [list "body example.com" "body $from"] $r]
+            lappend out [lsearch -inline -index 0 -all -subindices $::_events <Error>] \
+                [expr {![catch {tacky register form} f] && $f ne ""}]
+            catch {tacky register cancel}
+        }
+        set out
+    } -result {<Error> 0 {} 1}
+
 test reg-pow-no-field-no-solving {a form without the field submits at once, as before} \
     {*}$common \
     -body {
@@ -845,7 +862,7 @@ proc submitted {} {
 test reg-both-challenges-pow-by-default {a form offering a proof of work and a CAPTCHA answers the proof of work: <Form> names both and pow, the ocr field, its image and the fallback fields are left out, no <MediaReady>, and the submit carries the solution and no ocr} \
     {*}$common \
     -body {
-        tacky register connect -host example.com
+        tacky register connect -host draugr.de
         drive_to_both_form
         set form [lindex $::_events 0]
         set vars [form_vars]
@@ -862,7 +879,7 @@ test reg-both-challenges-pow-by-default {a form offering a proof of work and a C
 test reg-both-challenges-captcha-when-asked {connect -challenge captcha answers the CAPTCHA: the SHA-256 field is left out, the image arrives, and the submit is the typed answer with no proof of work} \
     {*}$common \
     -body {
-        tacky register connect -host example.com -challenge captcha
+        tacky register connect -host draugr.de -challenge captcha
         drive_to_both_form
         set form [lrange [lindex $::_events 0] 1 end]
         set vars [form_vars]
@@ -879,7 +896,7 @@ test reg-both-challenges-captcha-when-asked {connect -challenge captcha answers 
 test reg-set-challenge-switches {set_challenge rebuilds the form for the other challenge and fires <Form> again (and <MediaReady> for the image); back to pow, the proof of work is solved again} \
     {*}$common \
     -body {
-        tacky register connect -host example.com
+        tacky register connect -host draugr.de
         drive_to_both_form
         set ::_events {}
         tacky register set_challenge -challenge captcha
@@ -1086,6 +1103,24 @@ test reg-preauth-sent-first-where-the-server-takes-it {with -preauth and urn:xmp
             [xsearch $iq preauth -ns urn:xmpp:pars:0 -get @token] \
             [llength [xsearch $iq query]]
     } -result {1 set example.com 1 T0k3n+/= 0}
+
+test reg-preauth-token-not-sent-over-an-unprotected-stream {the invitation's token stands for an account as a password does: over a stream that is not encrypted, or a certificate taken only by an exception, it is not sent, and <Error> says why} \
+    {*}$common \
+    -body {
+        set out {}
+        foreach trust {{encrypted 0 cert_exception 0} {encrypted 1 cert_exception 1}} {
+            tacky register connect -host example.com -preauth tok
+            set ::_mock_trust $trust
+            set ::_events {}
+            $::_mock_conn inject [make_preauth_features]
+            set ev [lsearch -inline -index 0 $::_events <Error>]
+            lappend out [llength [$::_mock_conn get_written]] \
+                [string match "*not sent*" [dict getdef [lrange $ev 1 end] -message ""]]
+            unset ::_mock_trust
+            catch {tacky register cancel}
+        }
+        set out
+    } -result {0 1 0 1}
 
 test reg-preauth-accepted-then-the-form {the token's result asks for the form, which arrives as <Form>} \
     {*}$common \

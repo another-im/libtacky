@@ -502,6 +502,27 @@ test message-live-unparseable-stamp-uses-arrival \
              [expr {[dict get $msg timestamp] >= $before}]
     } -result {{bad stamp} 1}
 
+test message-live-stamp-in-other-digits-uses-arrival \
+    {a delay stamp written in Arabic-Indic or fullwidth digits (Unicode digits, not XEP-0082's 0-9) is no stamp: the message is stored at its arrival, nothing throws} \
+    {*}$msg_common \
+    -body {
+        set before [clock microseconds]
+        set out {}
+        foreach {n stamp} [list 1 "\u0662\u0660\u0662\u0664-01-01T10:00:00Z" \
+                2 "2024-01-01T10:00:00.\u0661\u0662Z" \
+                3 "\uff12\uff10\uff12\uff14-01-01T10:00:00+01:00"] {
+            $::_client conn feed [j message -type chat -from alice@example.com/phone -id d$n {
+                j body -body "stamp $n"
+                j delay -ns urn:xmpp:delay -from test.example.com -stamp $stamp
+            }]
+        }
+        foreach msg [lsort -command {apply {{a b} {string compare [dict get $a content body] [dict get $b content body]}}} \
+                [msg_store_latest alice@example.com]] {
+            lappend out [dict get $msg content body] [expr {[dict get $msg timestamp] >= $before}]
+        }
+        lappend out [ParseTimestamp "\u0662\u0660\u0662\u0664-01-01T10:00:00Z"]
+    } -result {{stamp 1} 1 {stamp 2} 1 {stamp 3} 1 {}}
+
 test message-live-sender-stamp-in-the-future-uses-arrival \
     {a stamp of 2099 the sender wrote itself is not the row time, so it cannot pin the chat} \
     {*}$msg_common \
@@ -10050,6 +10071,7 @@ proc msg_peer_states {jid} {
 test message-chatstate-out {chat_state sends a bodyless typing notice with a no-store hint} \
     {*}$msg_common \
     -body {
+        msg_contact alice@example.com
         msg_peer_states alice@example.com
         tacky message chat_state -acc $acc -chat alice@example.com -state composing
         set s [lindex [$::_client conn get_written] end]
@@ -10057,6 +10079,48 @@ test message-chatstate-out {chat_state sends a bodyless typing notice with a no-
             [llength [xsearch $s composing -ns http://jabber.org/protocol/chatstates]] \
             [llength [xsearch $s no-store -ns urn:xmpp:hints]] [llength [xsearch $s body]]
     } -result {chat alice@example.com 1 1 0}
+
+test message-chatstate-out-only-to-who-sees-our-presence \
+    {a typing notice says we are online and at the chat, so like a receipt it goes only to a party that sees our presence: not to a stranger or a contact of subscription to or none, though they said they take chat states} \
+    {*}$msg_common \
+    -body {
+        set out {}
+        foreach {jid sub} {stranger@example.com "" idol@example.com to pending@example.com none fan@example.com from} {
+            if {$sub ne ""} { msg_contact $jid $sub }
+            msg_peer_states $jid
+            $::_client conn clear
+            tacky message chat_state -acc $acc -chat $jid -state composing
+            lappend out [llength [$::_client conn get_written]]
+        }
+        set out
+    } -result {0 0 0 1}
+
+test message-chatstate-receipt-and-marker-carry-an-origin-id \
+    {a chat state (1:1 and to a room) and a receipt sent in the clear each carry an origin-id equal to the stanza's id (XEP-0359), as a marker does by the same writer} \
+    {*}$msg_common \
+    -body {
+        msg_ready
+        msg_contact alice@example.com
+        msg_peer_states alice@example.com
+        $::_client conn clear
+        tacky message chat_state -acc $acc -chat alice@example.com -state composing
+        $::_client conn feed [j message -type chat -id r1 -from alice@example.com/phone {
+            j body -body "receipt please"
+            j request -ns urn:xmpp:receipts
+            j markable -ns urn:xmpp:chat-markers:0
+        }]
+        msg_muc_join room@muc.example.com me
+        tacky message chat_state -acc $acc -chat room@muc.example.com?join -state composing
+        set out {}
+        foreach st [$::_client conn get_written] {
+            if {[xsearch $st body] ne "" || [xsearch $st -get tag] ne "message"} continue
+            if {[xsearch $st * -ns http://jabber.org/protocol/chatstates] eq ""
+                    && [xsearch $st received] eq ""} continue
+            lappend out [expr {[xsearch $st origin-id -ns urn:xmpp:sid:0 -get @id] eq [xsearch $st -get @id]
+                && [xsearch $st -get @id] ne ""}]
+        }
+        set out
+    } -result {1 1 1}
 
 test message-chatstate-out-rejects-garbage {chat_state wants one of the five states} \
     {*}$msg_common \
@@ -10127,6 +10191,23 @@ test message-chatstate-in-from-a-room-occupant \
         list [msg_emitted message <ChatState>] \
             [$::_client message messagestore count room@muc.example.com?join message]
     } -result {{{-jid room@muc.example.com?join -state composing -nick alice}} 0}
+
+test message-chatstate-gone-not-to-rooms-and-ignored-from-occupants \
+    {<gone/> is for one-to-one chats (XEP-0085 §5.5): chat_state gone says nothing to a room we are in, and an occupant's <gone/> is not told} \
+    {*}$msg_emit_common \
+    -body {
+        msg_ready
+        msg_catchup_finish {}
+        msg_muc_join room@muc.example.com me
+        msg_mam_finish [mam_iq_to room@muc.example.com] {}
+        $::_client conn clear
+        tacky message chat_state -acc $acc -chat room@muc.example.com?join -state gone
+        set sent [llength [$::_client conn get_written]]
+        $::_client conn feed [j message -type groupchat -from room@muc.example.com/alice {
+            j gone -ns http://jabber.org/protocol/chatstates
+        }]
+        list $sent [msg_emitted message <ChatState>]
+    } -result {0 {}}
 
 test message-chatstate-out-not-in-rooms {chat_state says nothing to a room we are not in} \
     {*}$msg_common \
@@ -11016,6 +11097,17 @@ proc fwd_received_from_dave {ts inner {who carol@example.com}} {
         -timestamp $ts -server_id ""]
     msg_store [list $m]
 }
+
+test message-received-forward-claims-no-roster-name \
+    {a forward received names its author as the forwarder said (XEP-0297 §6: unverified): our roster's name for the claimed JID is not put on it, so a view shows the address or the forwarder's own nick} \
+    {*}$msg_common -body {
+        $::_client roster StoreItem [j item -jid carol@example.com -name "Carol C" -subscription both]
+        fwd_received_from_dave 3000000 {
+            j message -ns jabber:client -type chat -from carol@example.com/phone { j body -body "see you" }
+        }
+        set row [lindex [msg_store_latest dave@example.com] 0]
+        list [dict get $row forward_author] [dict get $row forward_from]
+    } -result {carol@example.com carol@example.com}
 
 test message-forward-of-a-received-forward-keeps-the-original \
     {forwarding a forward we received names its original author, date and id on the wire, not the forwarder} \

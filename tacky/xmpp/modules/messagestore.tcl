@@ -2240,6 +2240,17 @@ tacky::type tacky_messagestore {
             if {[DirectTargetTs $db $account $chatJid $aliasId] ne ""} return
             set orig [CanonicalId $db $account $chatJid $targetId]
             if {$orig eq $aliasId} return
+            # An alias already naming a different stored message stays: the
+            # id is the sender's to choose, so another author's correction
+            # under it must not re-point the first author's chain. Moving
+            # it to another id of the same row (its stanza-id, once known)
+            # is fine.
+            set prev [One $db {SELECT target_id FROM message_alias
+                WHERE account_id=$account AND chat_jid=$chatJid AND alias_id=$aliasId}]
+            if {$prev ne "" && $prev ne $orig} {
+                set prevTs [DirectTargetTs $db $account $chatJid $prev]
+                if {$prevTs ne "" && $prevTs ne [DirectTargetTs $db $account $chatJid $orig]} return
+            }
             $db eval {INSERT OR REPLACE INTO message_alias(account_id, chat_jid, alias_id, target_id)
                 VALUES ($account, $chatJid, $aliasId, $orig)}
         }

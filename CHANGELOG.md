@@ -26,6 +26,32 @@ Fixed
   process alone, never under another's live lock.
 - MUX: a room's space node cannot claim another room, or another room's
   channel, as its own.
+- Caps: a XEP-0232 form whose FORM_TYPE is not hidden (outside the
+  XEP-0115 hash) no longer sets a peer's software or OS.
+- A correction's id reused by another room occupant no longer
+  re-points the first author's correction chain.
+- Sign-in no longer fails when a nodeprep server binds a localpart
+  with ß, final sigma or İ in its fully case-folded form (strasse).
+- A `<delay/>` stamp in non-ASCII digits (Arabic-Indic, fullwidth) is
+  no stamp; it threw in the message handler.
+- Registration: an invitation token is sent only where a password
+  would be (encrypted, no certificate exception); a proof of work whose
+  prefix names another JID than the server is refused.
+- Logs and the debug tap blank an HTTP upload slot's PUT URL and its
+  Authorization and Cookie headers.
+- Avatars: only PNG, JPEG, WebP, GIF and AVIF reach the host; an SVG
+  or other type is no avatar.
+- Microblog posts hand the host only http(s) and xmpp: links,
+  enclosures and via; javascript:, file: or data: ones are dropped.
+- Chat states go 1:1 only to a party that sees our presence, as
+  receipts do; `<gone/>` is not sent to rooms nor told from occupants.
+- Clear receipts, markers and chat states carry an origin-id.
+- In a room without occupant ids, a waiting correction or retraction
+  no longer lands on a later holder's message under the same nick.
+- A received forward's author is no longer named with our roster's
+  name for the claimed JID (the forwarder's unverified word).
+- Time and version answer only contacts who see our presence (from or
+  both), no longer a `to` contact.
 
 ## 1.3.4 — 2026-12-07
 

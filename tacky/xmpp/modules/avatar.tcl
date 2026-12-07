@@ -61,6 +61,10 @@ tacky::type tacky_avatar {
     # few kilobytes to a few hundred; anything past this is refused rather
     # than decoded and stored.
     typevariable MaxBytes 1048576
+    # The image types a peer's avatar may have: raster formats a host can
+    # draw without running anything. An SVG (script, external loads) or any
+    # other type is no avatar.
+    typevariable Mimes {image/png image/jpeg image/webp image/gif image/avif}
     # The renditions besides the picked one a metadata item's other <info/>s
     # may name that are kept to try (NextRendition).
     typevariable MaxAlternates 4
@@ -614,6 +618,15 @@ tacky::type tacky_avatar {
             $self Forget $from
             return
         }
+        set infos [lmap i $infos {
+            if {[string tolower [xsearch $i -get @type]] ni $Mimes} continue
+            set i
+        }]
+        if {![llength $infos]} {
+            jlog inform "avatar: $from's metadata names no image type we take ([join $Mimes {, }]); no avatar"
+            $self Forget $from
+            return
+        }
         set info [PickInfo $infos]
 
         lassign [xsearch $info -get {@id @type @bytes @width @height @url}] \
@@ -1147,8 +1160,12 @@ tacky::type tacky_avatar {
             return
         }
 
-        set type_ [xsearch $stanza vCard PHOTO TYPE -get body]
+        set type_ [string tolower [string trim [xsearch $stanza vCard PHOTO TYPE -get body]]]
         if {$type_ eq ""} { set type_ "image/png" }
+        if {$type_ ni $Mimes} {
+            jlog inform "avatar: $jid's vCard photo is $type_, no image type we take"
+            return
+        }
 
         set rawData [$self Decode $jid $base64Data]
         if {$rawData eq ""} return

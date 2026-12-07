@@ -285,6 +285,33 @@ test jlog-stanza-dump-blanks-an-esfs-key-and-iv \
             [string match {*cipher='urn:xmpp:ciphers:aes-256-gcm-nopadding:0'*target='https://up.example/x.png'*} $line]
     } -result {0 1 1 1}
 
+# A XEP-0363 slot's PUT URL and its Authorization and Cookie headers are
+# the upload's capability (anyone holding them can write the file): a
+# stanza dump and the debug tap blank them, the GET URL and other headers
+# kept.
+test jlog-stanza-dump-blanks-an-upload-slots-put-url-and-headers \
+    {the <put/> url and its Authorization and Cookie <header/>s of an HTTP upload slot are blanked in a dumped stanza, by the node pass and the text pass; the get url and the Expires header stay} \
+    {*}$probe -body {
+        set stanza [j iq -type result -from upload.montague.lit -id u1 {
+            j slot -ns urn:xmpp:http:upload:0 {
+                j put -url https://up.montague.lit/put/SIGNATUREsecret/x.png {
+                    j header -name Authorization -body "Basic QUxBRERJTjpvcGVuc2VzYW1lSECRET"
+                    j header -name Cookie -body "foo=COOKIEsecret"
+                    j header -name Expires -body "Tue, 08 Dec 2026 10:00:00 GMT"
+                }
+                j get -url https://up.montague.lit/get/x.png
+            }
+        }]
+        jprobe setLevel ::c verbose
+        jprobe log debug "stanza in" -obj ::c -stanza $stanza
+        set line [jprobe FormatLine [lindex $::jlog_seen 0]]
+        set tap [::tacky::core::xml::write [log_redact_node $stanza]]
+        set text [jprobe RedactXml [::tacky::core::xml::write $stanza]]
+        list [regexp {SECRET|secret} $line] [regexp {SECRET|secret} $tap] [regexp {SECRET|secret} $text] \
+            [string match {*get url='https://up.montague.lit/get/x.png'*} $line] \
+            [string match {*Tue, 08 Dec 2026*} $line]
+    } -result {0 0 0 1 1}
+
 # Matrix key words in a trace (audit 2026-11-02, F2's "For other owners"):
 # a typed dict `session_key {s VALUE}` or `k {s VALUE}`, or the word pair
 # with the value bare, has its value blanked where it stands and where it

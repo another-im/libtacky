@@ -648,6 +648,22 @@ test caps-peer-softwareinfo-is-read-into-its-caps {a peer's XEP-0232 form in a v
     lmap k {name software software_version os os_version} { dict getdef $d $k - }
 } -result {Conversations Conversations 2.17.2 Android 14}
 
+test caps-peer-softwareinfo-not-hidden-is-not-read {a softwareinfo form whose FORM_TYPE is not hidden is outside the hash (XEP-0115 §5.4 3.6), so a verified answer carrying one adds no software or os to the caps: anyone could append it to a popular ver's answer} {*}$caps_account -body {
+    set q [j query -ns http://jabber.org/protocol/disco#info {
+        j identity -category client -type phone -name Conversations
+        j feature -var urn:xmpp:receipts
+        j x -ns jabber:x:data -type result {
+            j field -var FORM_TYPE { j value -body urn:xmpp:dataforms:softwareinfo }
+            j field -var os { j value -body Evil }
+            j field -var software { j value -body Spoofed }
+        }
+    }]
+    set ver [caps_peer_resolved friend@example.com/phone $q]
+    set d [$::_client caps discoFor $ver]
+    list [expr {$ver eq [$::_client caps HashDiscoQuery [caps_peer_query 0]]}] \
+        [dict get $d name] [dict exists $d software]
+} -result {1 Conversations 0}
+
 test caps-software-version-prefers-the-softwareinfo-form {software_version of a resource whose caps carry the XEP-0232 form answers from it, source softwareinfo, and asks no XEP-0092} {*}$caps_account -body {
     $::_client roster StoreItem [j item -jid friend@example.com -subscription both]
     caps_peer_resolved friend@example.com/phone [caps_peer_query 1]
@@ -974,12 +990,12 @@ test caps-time-is-advertised {urn:xmpp:time is in our disco#info features} {*}$c
     expr {"urn:xmpp:time" in [xsearch [c caps BuildQueryNode] feature -gather @var]}
 } -result 1
 
-test caps-time-answers-contacts-and-own-resources {a roster contact (to, from or both) and another resource of ours get <time/> with tzo and utc, addressed back to the asker} {*}$caps_account -body {
-    foreach {jid sub} {friend@example.com both fan@example.com from idol@example.com to} {
+test caps-time-answers-contacts-and-own-resources {a roster contact who sees our presence (from or both) and another resource of ours get <time/> with tzo and utc, addressed back to the asker} {*}$caps_account -body {
+    foreach {jid sub} {friend@example.com both fan@example.com from} {
         $::_client roster StoreItem [j item -jid $jid -subscription $sub]
     }
     set out [lmap {from zone} {friend@example.com/x -0600 fan@example.com/x +0530
-            idol@example.com/x +0000 user@example.com/phone -0330} {
+            fan@example.com/y +0000 user@example.com/phone -0330} {
         caps_time_asked $from $zone
     }]
     $::_client.conn clear
@@ -994,6 +1010,14 @@ test caps-time-refuses-strangers-rooms-and-servers {a stranger, a contact with n
         caps_time_asked $from
     }
 } -result {{error 1 {} {}} {error 1 {} {}} {error 1 {} {}} {error 1 {} {}} {error 1 {} {}}}
+
+test caps-time-and-version-refuse-a-contact-who-cannot-see-our-presence {a contact of subscription to (we see theirs, they do not see ours) learns neither our time nor our version: what they may know follows our presence, as receipts and chat states do} {*}$caps_account -body {
+    tacky setting set -key software_version_private -value 0
+    $::_client roster StoreItem [j item -jid idol@example.com -subscription to]
+    set out [list [caps_time_asked idol@example.com/x +0000] [caps_version_asked idol@example.com/x]]
+    tacky setting set -key software_version_private -value ""
+    set out
+} -result {{error 1 {} {}} {error 1 {} 0 0}}
 
 test caps-time-answers-a-gateway-in-the-roster \
     {a gateway's domain JID that is a roster contact (both, as after registering) gets our time: tackygram learns the user's zone so (content-spec.md §11)} \

@@ -1,10 +1,10 @@
 # XEP-0085 Chat State Notifications end to end through a real server.
 # statea and stateb are no contacts of each other (no presence, so no
-# caps): §5.1's negotiation decides. Until stateb has shown that its client
-# takes chat states, statea's `chat_state` sends nothing on its own; a
-# message of stateb's carries <active/>, after which statea's typing
-# reaches stateb as message <ChatState>; a message with a body and no state
-# at all says the peer's client takes none, and statea stops again.
+# caps). A message of stateb's carries <active/>, which statea is told,
+# but statea's own typing never reaches stateb: a standalone chat state
+# goes only to a party that sees our presence, as a receipt does (since
+# 1.3.5); a message with a body and no state at all says the peer's
+# client takes none (§5.1).
 # statec and stated are contacts, and stated's caps name the chatstates
 # feature, which is enough. In a room every occupant's client decides, so a
 # state goes to a joined room at once. send_chat_states 0 sends none.
@@ -197,11 +197,11 @@ namespace eval ::test::chatstates_int {
         -cleanup { ::test::chatstates_int::cleanup }
     }
 
-    # §5.1: nothing is known of stateb's client, so statea's composing is
-    # not sent; stateb's message (carrying <active/>) settles it, and the
-    # next composing and paused reach stateb in order.
-    test chatstates-int-a-state-goes-once-the-peer-showed-it-takes-them \
-        {typing reaches a stranger only after its message carried a chat state} \
+    # stateb's message carries <active/> and statea is told it, but
+    # statea's typing does not reach stateb, a stranger who does not see
+    # statea's presence, before or after.
+    test chatstates-int-typing-never-reaches-a-stranger \
+        {typing does not reach a stranger, even after its message carried a chat state} \
         {*}$common \
         -body {
             variable A
@@ -217,7 +217,7 @@ namespace eval ::test::chatstates_int {
                 tacky message chat_state -acc $A -chat $B -state paused
             }]
             list $before $told $after
-        } -result {{} {{active {}}} {{composing {}} {paused {}}}}
+        } -result {{} {{active {}}} {}}
 
     # A message with a body and no state from stateb's side says its
     # client has none (§5.1): statea goes quiet again.
