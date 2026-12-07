@@ -600,7 +600,11 @@ TACKY_MEDIA_API int tacky_media_set_remote_description(tacky_media_pc *pc, const
 
 /* One candidate of the peer's (addRemoteCandidate); `mid` NULL or "" for the
  * bundle's first line. One libdatachannel refuses is
- * `error op addRemoteCandidate fatal 0`: the others may still connect. */
+ * `error op addRemoteCandidate fatal 0`: the others may still connect. In
+ * libtackymedia (since 1.3.5) so is one whose address is a host name other
+ * than an mDNS <label>.local, an mDNS one on a relay_only pc, and any past
+ * the pc's 256th: never handed to the ICE agent, which would look the
+ * name up. */
 TACKY_MEDIA_API int tacky_media_add_remote_candidate(tacky_media_pc *pc, const char *candidate, const char *mid);
 
 /* ------------------------------------------------------------------ */

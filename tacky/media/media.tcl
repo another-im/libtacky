@@ -206,6 +206,14 @@
 #   tacky::media setLocalDescription  <pc> ?-sdp <s>? ?-type offer|answer?
 #   tacky::media setRemoteDescription <pc> -sdp <s> -type offer|answer
 #   tacky::media addRemoteCandidate   <pc> -candidate <c> ?-mid <m>?
+#     ;# a peer's candidate (in the SDP's a=candidate lines or trickled) is
+#     ;# passed on only when its address is an IP literal, or an mDNS
+#     ;# name (<label>.local) on a pc that is not relay-only, and only the
+#     ;# first REMOTE_CANDIDATES of a pc (since 1.3.5): an ICE agent looks
+#     ;# a host name up, which tells the resolver (or the local network)
+#     ;# who we are about to talk to, under ice_relay_only too. One left
+#     ;# out is a non-fatal `error` event (op addRemoteCandidate) for a
+#     ;# trickled one, a line dropped from the SDP for the others
 #
 #   tacky::media attachAudio <pc> <track> ?-input <id>? ?-output <id>?
 #                                         ?-input-volume <v>? ?-output-volume <v>?
@@ -350,6 +358,10 @@ namespace eval ::tacky::media {
     array set Previews {}
     variable Levels        ;# pc -> {local L remote L}, the last audioLevel event
     array set Levels {}
+    variable Remote        ;# pc -> {relay 0|1 n N}: relay-only, candidates taken
+    array set Remote {}
+    # The most remote candidates a pc takes (addRemoteCandidate).
+    variable REMOTE_CANDIDATES 256
 
     # Every flag any backend may declare. An omitted one is 0; an unknown one
     # is a typo and throws at open time.
@@ -567,9 +579,11 @@ proc ::tacky::media::close {} {
     variable PcCb
     variable Previews
     variable Rings
+    variable Remote
     if {$Active eq ""} return
     catch {{*}$ActiveCmd Close}
     array unset PcCb
+    array unset Remote
     array unset Previews
     array unset Rings
     array unset Levels
@@ -684,14 +698,18 @@ proc ::tacky::media::createPeer {pc args} {
         unset -nocomplain PcCb($pc)
         error $err
     }
+    variable Remote
+    set relay [expr {[dict exists $opts -relay-only] && [string is true -strict [dict get $opts -relay-only]]}]
+    set Remote($pc) [dict create relay $relay n 0]
     return
 }
 
 proc ::tacky::media::closePeer {pc} {
     variable PcCb
     variable Levels
+    variable Remote
     catch {Dispatch ClosePeer $pc}
-    unset -nocomplain PcCb($pc) Levels($pc)
+    unset -nocomplain PcCb($pc) Levels($pc) Remote($pc)
     return
 }
 
@@ -714,13 +732,67 @@ proc ::tacky::media::setLocalDescription {pc args} {
 }
 
 proc ::tacky::media::setRemoteDescription {pc args} {
-    Dispatch SetRemoteDescription $pc {*}[dict merge {-sdp "" -type ""} $args]
+    set opts [dict merge {-sdp "" -type ""} $args]
+    # The SDP's own candidates, held to addRemoteCandidate's rules.
+    set out {}
+    foreach line [split [dict get $opts -sdp] \n] {
+        set l [string trimright $line \r]
+        if {[string match a=candidate:* $l] && [RemoteCandidateRefused $pc [string range $l 2 end]] ne ""} continue
+        lappend out $line
+    }
+    dict set opts -sdp [join $out \n]
+    Dispatch SetRemoteDescription $pc {*}$opts
     return
 }
 
 proc ::tacky::media::addRemoteCandidate {pc args} {
-    Dispatch AddRemoteCandidate $pc {*}[dict merge {-candidate "" -mid ""} $args]
+    set opts [dict merge {-candidate "" -mid ""} $args]
+    set why [RemoteCandidateRefused $pc [dict get $opts -candidate]]
+    if {$why ne ""} {
+        emit $pc error op addRemoteCandidate reason $why fatal 0
+        return
+    }
+    Dispatch AddRemoteCandidate $pc {*}$opts
     return
+}
+
+# Why a peer's candidate for PC is not passed on (addRemoteCandidate), ""
+# when it is, and then counted. Its address (the fifth word, after an
+# optional "candidate:") must be an IPv4 or IPv6 literal, or an mDNS name
+# where the pc is not relay-only. One with fewer words is the backend's to
+# refuse.
+proc ::tacky::media::RemoteCandidateRefused {pc cand} {
+    variable Remote
+    variable REMOTE_CANDIDATES
+    if {[string match candidate:* $cand]} { set cand [string range $cand 10 end] }
+    set f [regexp -inline -all {\S+} $cand]
+    set relay [expr {[info exists Remote($pc)] && [dict get $Remote($pc) relay]}]
+    if {[llength $f] >= 5} {
+        set addr [lindex $f 4]
+        if {![IsIpLiteral $addr]} {
+            if {![regexp -nocase {^[a-z0-9-]{1,63}\.local$} $addr]} {
+                return "a candidate whose address is a host name is not looked up"
+            }
+            if {$relay} { return "an mDNS candidate on a relay-only pc is not looked up" }
+        }
+    }
+    if {[info exists Remote($pc)]} {
+        if {[dict get $Remote($pc) n] >= $REMOTE_CANDIDATES} {
+            return "more than $REMOTE_CANDIDATES candidates from the peer"
+        }
+        dict incr Remote($pc) n
+    }
+    return ""
+}
+
+proc ::tacky::media::IsIpLiteral {addr} {
+    if {[regexp {^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$} $addr -> a b c d]} {
+        foreach x [list $a $b $c $d] { if {[scan $x %d] > 255} { return 0 } }
+        return 1
+    }
+    # IPv6: hex groups and colons, an IPv4 tail allowed; no zone.
+    return [expr {[string first : $addr] >= 0 && [string length $addr] <= 45
+                  && [regexp {^[0-9A-Fa-f:.]+$} $addr]}]
 }
 
 # ==========================================================================

@@ -6229,6 +6229,14 @@ Commands:
   tacky::media setLocalDescription  <pc> ?-sdp <s>? ?-type offer|answer?
   tacky::media setRemoteDescription <pc> -sdp <s> -type offer|answer
   tacky::media addRemoteCandidate   <pc> -candidate <c> ?-mid <m>?
+    ;# a peer's candidate (in the SDP's a=candidate lines or trickled) is
+    ;# passed on only when its address is an IP literal, or an mDNS
+    ;# name (<label>.local) on a pc that is not relay-only, and only the
+    ;# first REMOTE_CANDIDATES of a pc (since 1.3.5): an ICE agent looks
+    ;# a host name up, which tells the resolver (or the local network)
+    ;# who we are about to talk to, under ice_relay_only too. One left
+    ;# out is a non-fatal `error` event (op addRemoteCandidate) for a
+    ;# trickled one, a line dropped from the SDP for the others
 
   tacky::media attachAudio <pc> <track> ?-input <id>? ?-output <id>?
                                         ?-input-volume <v>? ?-output-volume <v>?

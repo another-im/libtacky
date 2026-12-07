@@ -103,6 +103,37 @@ test media-host-video-channel-uses-the-peers-mid \
         list [dict get $ev direction] [dict get $ev mid] [dict get $ev channel]
     } -result {incoming 1 {kind host id v7}}
 
+# -- a peer's candidates (tacky::media, every backend) ------------------------
+
+test media-a-peers-candidate-names-no-host-to-look-up \
+    {a peer's candidate reaches the backend only with an IP literal for its address, or an mDNS name on a pc that is not relay-only; any other is a non-fatal error on the pc, and an SDP's candidate lines are held to the same rule} \
+    {*}$host_env -body {
+        ::tacky::media createPeer p2 -command host_pc_sink -relay-only 1
+        set ::host_cmds {}
+        foreach {pc addr} {p1 192.0.2.1 p1 2001:db8::7 p1 resolver-leak.example.com p1 0e7b5f6c-1d2e.local
+                           p2 0e7b5f6c-1d2e.local p2 203.0.113.9 p1 192.0.2.300} {
+            ::tacky::media addRemoteCandidate $pc -candidate "candidate:1 1 udp 1 $addr 9 typ host" -mid 0
+        }
+        set out [list [lmap c $::host_cmds { list [dict get $c -pc] [lindex [dict get $c -candidate] 4] }] \
+            [lmap ev $::host_events { if {[dict get $ev type] ne "error"} continue; dict get $ev op }]]
+        set ::host_cmds {}
+        ::tacky::media setRemoteDescription p1 -type offer -sdp "v=0\r\na=candidate:1 1 udp 1 leak.example.com 9 typ host\r\na=candidate:2 1 udp 1 192.0.2.1 9 typ host\r\n"
+        lappend out [dict get [lindex $::host_cmds 0] -sdp]
+    } -result [list {{p1 192.0.2.1} {p1 2001:db8::7} {p1 0e7b5f6c-1d2e.local} {p2 203.0.113.9}} \
+        {addRemoteCandidate addRemoteCandidate addRemoteCandidate} \
+        "v=0\r\na=candidate:2 1 udp 1 192.0.2.1 9 typ host\r\n"]
+
+test media-a-pc-takes-a-bounded-number-of-peer-candidates \
+    {a pc takes the peer's first 256 candidates, trickled or in its SDP, and refuses the rest} \
+    {*}$host_env -body {
+        ::tacky::media setRemoteDescription p1 -type offer -sdp "v=0\r\na=candidate:1 1 udp 1 192.0.2.1 9 typ host\r\n"
+        for {set i 0} {$i < 300} {incr i} {
+            ::tacky::media addRemoteCandidate p1 -candidate "candidate:$i 1 udp 1 192.0.2.2 $i typ host" -mid 0
+        }
+        list [llength [lmap c $::host_cmds { if {[dict get $c -op] ne "addRemoteCandidate"} continue; set c }]] \
+            [llength [lmap ev $::host_events { if {[dict get $ev type] ne "error"} continue; set ev }]]
+    } -result {255 45}
+
 # -- events in --------------------------------------------------------------
 
 test media-host-event-reaches-the-pc {an answer lands on the pc that asked} \
