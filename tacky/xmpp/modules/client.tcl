@@ -137,6 +137,10 @@ tacky::type tacky_client {
     # Which SASL to sign in with (connection.tcl's header): the account's
     # `sasl2` at each enable (account.tcl SignInOptions).
     delegate option -sasl2 to conn
+    # What the account signed in with before (connection.tcl's header): the
+    # account's row at each enable (account.tcl SignInOptions), grown by
+    # OnSaslPin.
+    delegate option -sasl-pin to conn
     delegate option -device-name to conn
     delegate option -software to conn
     # What this client calls itself (backend's -client-name, e.g. "Example
@@ -403,7 +407,7 @@ tacky::type tacky_client {
     typevariable CONN_CALLBACKS {-emit -onbound -onready -onautherror
         -onresourceconflict -onreplaced -ondisconnect -oninterrupted -onclosed
         -onsuspended -onfasttoken -onfasttokenrejected -onfasttokenused
-        -onoauthtokenrejected -oncertificate -onstanza -oniapkept}
+        -onoauthtokenrejected -oncertificate -onstanza -oniapkept -onsaslpin}
     # At most this many presences in the ledger; the oldest go first.
     typevariable LEDGER_MAX 5000
     # The ledger: full JID -> its last available presence, as it came in.
@@ -800,6 +804,7 @@ tacky::type tacky_client {
             -onfasttokenrejected [mymethod OnFastTokenRejected] \
             -onfasttokenused [mymethod OnFastTokenUsed] \
             -oniapkept [mymethod OnIapKept] \
+            -onsaslpin [mymethod OnSaslPin] \
             -onoauthtokenrejected [mymethod OnOAuthTokenRejected] \
             -oncertificate [mymethod OnCertificateUntrusted] \
             -onstanza [mymethod OnStanza]]
@@ -1451,6 +1456,12 @@ tacky::type tacky_client {
         $options(-owner) account StoreIapKept [$self AccountKey] $kept
     }
 
+    # The sign-in reached more than the account's pin: stored in its row
+    # (account.tcl StoreSaslPin), never lowered there.
+    method OnSaslPin {pin} {
+        $options(-owner) account StoreSaslPin [$self AccountKey] $pin
+    }
+
     # XEP-0493: the server refused the OAuth access token. The account
     # object renews it with the refresh token when it holds one, and
     # forgets it otherwise.
@@ -1588,7 +1599,8 @@ tacky::type tacky_client {
 
     # The stream a password change goes over when the account's own cannot
     # carry it (change_password): the account's endpoint, TLS trust and
-    # proxy, signed in with $oldPassword under a resource of its own, no
+    # proxy, its sign-in protocol and pin (-sasl2, -sasl-pin: the old
+    # password is held to what the account's own stream is), signed in with $oldPassword under a resource of its own, no
     # FAST token (none presented, none asked for: no user-agent id), no
     # stream management, no reconnect. Given up after PwStreamMs.
     variable PwStream ""
@@ -1598,7 +1610,7 @@ tacky::type tacky_client {
     method PasswordStream {newPassword oldPassword command onerror} {
         $self PasswordStreamEnd
         set opts {}
-        foreach o {-host -port -tls -connect-host -url -tls-ca -tls-overrides -proxy -lang} {
+        foreach o {-host -port -tls -connect-host -url -tls-ca -tls-overrides -proxy -lang -sasl2 -sasl-pin} {
             lappend opts $o [$conn cget $o]
         }
         set done [list $newPassword $oldPassword $command $onerror]

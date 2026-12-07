@@ -91,8 +91,11 @@
 # and nothing else -- no PLAIN, no unbound SCRAM proof over a salt the peer
 # chose, no bearer token, no HT-SHA-256-NONE, no OAuth discovery; and a
 # server-first asking for fewer than 4096 SCRAM iterations (RFC 7677's floor)
-# ends the authentication before any proof is sent. A verified
-# or pinned certificate still answers any count from 1 to MAX_ITERATIONS.
+# ends the authentication before any proof is sent. Since 1.3.8 that floor
+# holds whatever the certificate (MIN_ITERATIONS): a verified or pinned one
+# answers 4096 to MAX_ITERATIONS, no fewer (a server may relay a SCRAM
+# exchange as any other may, and a proof over a few iterations is cheap to
+# guess the password from offline).
 #
 # XEP-0474: the first SCRAM challenge's h= must be the hash of what this
 # client saw offered (the mechanisms sorted and joined by U+001E, then U+001F
@@ -110,10 +113,12 @@
 # so a t= rewritten to match is refused by the server.
 #
 # Which SASL (`-sasl2`, since 1.3.7). `auto` takes SASL2 when the
-# features offer it and RFC 6120 SASL otherwise. That leaves rules 4 and 5
-# above to whoever can strip the SASL2 offer: the same server reached
+# features offer it and RFC 6120 SASL otherwise; alone, that leaves rules 4
+# and 5 above to whoever can strip the SASL2 offer (the same server reached
 # without it gets RFC 6120 SASL, where rule 5 is a SHOULD and PLAIN under
-# TLS is taken. `require` (an account's default, account.tcl's `sasl2`)
+# TLS is taken), and `require` alone does not help either: whoever can strip
+# the offer can as well offer SASL2 with PLAIN alone and no channel-binding
+# types, which rules 4 and 5 pass. The pin (below) is what holds. `require`
 # signs in over SASL2 or not at all: features offering no SASL2 end the
 # authentication before any credential goes out, the condition
 # `sasl2-required` (connection.tcl's code SASL2_REQUIRED). `off` signs in
@@ -126,13 +131,34 @@
 # `sasl2-only` (code SASL2_ONLY), nothing sent. Neither touches an
 # anonymous or OAuth-discovery dial (no credential goes out), which stay
 # `auto`; XEP-0509 pipelining (iap.tcl) is SASL2's and never runs under
-# `off`. Nor does `require` hold on a WebSocket stream (RFC 7395), which
-# takes SASL2 when offered and RFC 6120 SASL otherwise as before: ejabberd
-# 26.09 offers no SASL2 over its WebSocket listener at all, so the browser
-# build (wss:// alone) could not sign in there, and what `require` keeps
-# -- rule 5 over a TLS that ends at the XMPP server -- has no hold on a
-# WebSocket, whose TLS is the HTTP server's (the browser's or a proxy's) and
-# binds to nothing (the header's `n`). `off` holds there too.
+# `off`. `require` is `auto` on a WebSocket stream (RFC 7395) the account
+# names (-url) or whose TLS is not this client's (the browser's wss://):
+# ejabberd 26.09 offers no SASL2 over its WebSocket listener at all, and
+# that TLS is the HTTP server's and binds to nothing (the header's `n`). A
+# TCP account (no -url) that the resolver's host-meta fallback put on a
+# WebSocket is held to `require` there (since 1.3.8): blocking the XMPP
+# ports must not buy a weaker sign-in. `off` holds everywhere.
+#
+# The pin (`-sasl-pin`, since 1.3.8; account.tcl's `sasl_pin`): what the
+# account signed in with before, {sasl2 0|1 mechanism plain|scram|plus cb
+# tls-exporter|tls-server-end-point ssdp 0|1} -- SASL2 used; the strongest
+# mechanism class the offer gave this stream (OfferClass: PLAIN under TLS <
+# SCRAM < SCRAM-*-PLUS it can bind), whatever credential went out; the
+# channel binding -PLUS would bind to; a SCRAM challenge carrying XEP-0474's
+# h=. Before anything is sent an offer is held to it (PinCheck): no SASL2
+# where SASL2 was used (`off` aside, the host's explicit word), a class
+# below the pinned one, the exporter gone on a stream that computes it,
+# and, at the first SCRAM challenge, h= gone, each end the authentication
+# with the condition `downgrade` (connection.tcl's code DOWNGRADE_REFUSED),
+# a reason saying the server offers less than before and that this may be
+# an attack, and no advice to lower anything. An OAuth or FAST token is held
+# to the offer too: the token goes out only on an offer that still holds
+# what the pin says. A success joins what it reached to the pin
+# (PinRecord, never lowering any part), and a pin that grew is the
+# session's from then on and the host's `sasl_pin` event, for the account's
+# row. "" is no pin yet: the first sign-in records on trust, which is how an
+# account stored before the pin, or on a server without SASL2, goes on
+# signing in. Neither an anonymous dial nor an OAuth discovery is pinned.
 #
 # SASL2 is one round trip after TLS: the <authenticate/> carries the first
 # message, the <user-agent/>, Bind 2 with its inline requests (bind.tcl), the
@@ -141,7 +167,9 @@
 # restarts. A token refused as dead, or an OAuth token refused, is followed
 # on the same stream by the next credential, the server still holding its
 # offer. XEP-0480 upgrade tasks are asked for on a password login and
-# answered with the salted password, at most 1,000,000 iterations.
+# answered with the salted password, at most 1,000,000 iterations and, since
+# 1.3.8, at least 4096 and no fewer than the SCRAM exchange just used (the
+# upgrade's offer is outside XEP-0474's hash).
 #
 # A discovery dial (-oauth-discover 1) presents OAUTHBEARER with an empty
 # token, reports the RFC 7628 error's openid-configuration (https, or http
@@ -156,7 +184,8 @@
 #
 # The `sasl` key holds this file's state for the dial: mech kind sasl2 offer
 # offered cbtypes ssdp scram (hash clientfirst cb serversig) bearer (errored
-# status discovered) verified upgrades task done, and oauth_dead -- the OAuth
+# status discovered) verified upgrades task done, the pin's pin_seen and
+# ssdp_seen, scram_iterations, and oauth_dead -- the OAuth
 # token refused, kept across dials so that none presents it again. The
 # session's `scramkeys` key holds {hash salt iterations raw} -> {ClientKey
 # ServerKey} for the configured password, raw 1 for its unprepared bytes
@@ -191,11 +220,16 @@ namespace eval ::tacky::xmpp::session::sasl {
     variable POW_MAX_DIGITS 8
     variable UPGRADES {UPGR-SCRAM-SHA-256 UPGR-SCRAM-SHA-1}
     variable EXCEPTION_ONLY "the server's certificate is accepted only by an exception; only a channel-bound mechanism is used on it"
-    # R3's floor on SCRAM's iteration count (RFC 7677's 4096, a server
-    # SHOULD there): under an exception whoever ends the TLS may be the one
-    # asking, and a proof over few iterations is cheap to guess the password
-    # from offline, binding or not.
-    variable EXCEPTION_MIN_ITERATIONS 4096
+    # The floor on SCRAM's iteration count and on an XEP-0480 upgrade's
+    # (RFC 7677's 4096, a server SHOULD there), whatever the certificate
+    # (since 1.3.8; under an exception alone before): a proof or a salted
+    # password over few iterations is cheap to guess the password from
+    # offline, and a server that relays a SCRAM exchange can ask for one.
+    variable MIN_ITERATIONS 4096
+    # The pin's mechanism classes, weakest first (the header).
+    variable PIN_RANK {"" 0 plain 1 scram 2 plus 3}
+    variable PIN_CB_RANK {"" 0 tls-server-end-point 1 tls-exporter 2}
+    variable DOWNGRADE "the server now offers less than this account signed in with before"
     # The <failure/> conditions that are no verdict on the credential
     # (Refused), and how many of them in a row are retried.
     variable TRANSIENT {temporary-auth-failure aborted malformed-request}
@@ -650,6 +684,130 @@ proc ::tacky::xmpp::session::sasl::Note {S mech cbtype sasl2} {
     Set $S auth $auth
 }
 
+# -- the pin (since 1.3.8) -------------------------------------------------------
+
+# The session's -sasl-pin as a full dict {sasl2 0|1 mechanism ""|plain|scram|plus
+# cb ""|tls-server-end-point|tls-exporter ssdp 0|1}, or "" for a dial no pin
+# holds: an anonymous one, an OAuth discovery (neither sends a credential).
+proc ::tacky::xmpp::session::sasl::Pin {S} {
+    if {[Cfg $S -anonymous] || [Cfg $S -oauth-discover]} { return "" }
+    return [PinNorm [Cfg $S -sasl-pin]]
+}
+
+proc ::tacky::xmpp::session::sasl::PinNorm {pin} {
+    set out [dict create sasl2 0 mechanism "" cb "" ssdp 0]
+    foreach k {sasl2 mechanism cb ssdp} {
+        if {[dict exists $pin $k]} { dict set out $k [dict get $pin $k] }
+    }
+    foreach k {sasl2 ssdp} {
+        dict set out $k [expr {[string is true -strict [dict get $out $k]] ? 1 : 0}]
+    }
+    return $out
+}
+
+# The union of two pins: each part the stronger of the two. A pin is never
+# lowered by what a server offers; only the host lowers one.
+proc ::tacky::xmpp::session::sasl::PinMerge {a b} {
+    variable PIN_RANK
+    variable PIN_CB_RANK
+    set a [PinNorm $a]
+    set b [PinNorm $b]
+    set out $a
+    foreach k {sasl2 ssdp} { dict set out $k [expr {max([dict get $a $k], [dict get $b $k])}] }
+    if {[dict get $PIN_RANK [dict get $b mechanism]] > [dict get $PIN_RANK [dict get $a mechanism]]} {
+        dict set out mechanism [dict get $b mechanism]
+    }
+    if {[dict get $PIN_CB_RANK [dict get $b cb]] > [dict get $PIN_CB_RANK [dict get $a cb]]} {
+        dict set out cb [dict get $b cb]
+    }
+    return $out
+}
+
+# The strongest mechanism class OFFERED (with CBTYPES) lets this stream
+# sign in with a password: plus when it offers -PLUS this stream can bind
+# under the types named, scram for unbound SCRAM, plain for PLAIN under
+# TLS, "" for none of them. What the pin compares, whatever credential is
+# held: an OAuth token or a FAST token goes out on an offer that still
+# holds what was reached before, never on one stripped below it.
+proc ::tacky::xmpp::session::sasl::OfferClass {S offered cbtypes} {
+    if {[OfferCb $S $offered $cbtypes] ne ""} { return plus }
+    if {"SCRAM-SHA-256" in $offered || "SCRAM-SHA-1" in $offered} { return scram }
+    if {"PLAIN" in $offered && [Encrypted $S]} { return plain }
+    return ""
+}
+
+# The channel binding -PLUS in OFFERED would bind to on this stream (as
+# SelectWith picks it), "" when none is offered or none fits.
+proc ::tacky::xmpp::session::sasl::OfferCb {S offered cbtypes} {
+    if {![llength [lsearch -all -inline -glob $offered SCRAM-*-PLUS]]} { return "" }
+    set b [Bindable $S]
+    set exporter [expr {[dict get $b exporter] ne ""}]
+    set endPoint [expr {[dict get $b end-point] ne ""}]
+    if {$cbtypes eq "absent"} {
+        return [expr {$exporter ? "tls-exporter" : ""}]
+    }
+    if {$exporter && "tls-exporter" in $cbtypes} { return tls-exporter }
+    if {$endPoint && "tls-server-end-point" in $cbtypes} { return tls-server-end-point }
+    return ""
+}
+
+# The pin's check of an offer (OFFERED with CBTYPES, SASL2 when SASL2 is 1),
+# before anything is sent, and what the offer reaches, kept for the record
+# at the success (PinRecord). 0 when the authentication ended: an offer
+# below the pin ends it with the condition `downgrade`.
+proc ::tacky::xmpp::session::sasl::PinCheck {S offered cbtypes sasl2} {
+    variable PIN_RANK
+    variable PIN_CB_RANK
+    variable DOWNGRADE
+    set pin [Pin $S]
+    if {$pin eq ""} { Put $S pin_seen ""; return 1 }
+    set class [OfferClass $S $offered $cbtypes]
+    set cb [OfferCb $S $offered $cbtypes]
+    Put $S pin_seen [dict create sasl2 $sasl2 mechanism $class cb $cb]
+    Put $S ssdp_seen 0
+    set want [dict get $pin mechanism]
+    if {[dict get $PIN_RANK $class] < [dict get $PIN_RANK $want]} {
+        set best [expr {$class eq "" ? "nothing it can use" : [PinWord $class]}]
+        PinFail $S "$DOWNGRADE: the best mechanism it offers this stream is $best, where [PinWord $want] was used"
+        return 0
+    }
+    # The binding pinned, where this stream could compute it again: an
+    # end point taken where the exporter was is a weaker binding.
+    set pcb [dict get $pin cb]
+    if {[dict get $PIN_CB_RANK $cb] < [dict get $PIN_CB_RANK $pcb] && [Binding $S [PinBindingType $pcb]] ne ""} {
+        PinFail $S "$DOWNGRADE: it no longer names the $pcb channel binding"
+        return 0
+    }
+    return 1
+}
+
+proc ::tacky::xmpp::session::sasl::PinWord {class} {
+    return [dict get {plain PLAIN scram SCRAM plus "channel-bound SCRAM (-PLUS)"} $class]
+}
+
+# tacky::core::stream binding's word for an XEP-0440 type.
+proc ::tacky::xmpp::session::sasl::PinBindingType {cb} {
+    return [dict get {tls-exporter exporter tls-server-end-point end-point} $cb]
+}
+
+proc ::tacky::xmpp::session::sasl::PinFail {S why} {
+    Fail $S "authentication failed: $why; this may be an attack on the connection, and nothing was sent" downgrade
+}
+
+# The success: what this sign-in reached joins the pin. A pin that grew is
+# the session's from now on (its own redials) and goes to the host as
+# `sasl_pin`, for the account's row.
+proc ::tacky::xmpp::session::sasl::PinRecord {S} {
+    set seen [Take $S pin_seen]
+    if {$seen eq "" || [Pin $S] eq ""} return
+    dict set seen ssdp [Take $S ssdp_seen 0]
+    set old [PinNorm [Cfg $S -sasl-pin]]
+    set new [PinMerge $old $seen]
+    if {$new eq $old && [Cfg $S -sasl-pin] ne ""} return
+    Dset $S config -sasl-pin $new
+    session::Emit $S [dict create type sasl_pin pin $new]
+}
+
 # -- the start ---------------------------------------------------------------
 
 # The pre-authentication FEATURES: SASL2 when offered, else RFC 6120 SASL
@@ -691,10 +849,21 @@ proc ::tacky::xmpp::session::sasl::Begin {S features} {
         }
         require {
             if {$offer eq ""} {
-                Fail $S "authentication failed: the server offers no SASL2 (XEP-0388), which this account requires; nothing was sent (its modern sign-in protocol can be turned off for a server without it)" \
+                Fail $S "authentication failed: the server offers no SASL2 (XEP-0388), which this account requires; nothing was sent" \
                     sasl2-required
                 return 1
             }
+        }
+    }
+    # The pin (the header): an account that signed in over SASL2 before is
+    # not moved off it by an offer without it, `off` aside (the host's
+    # explicit word, which lowered the pin).
+    if {$offer eq "" && [Which $S] ne "off"} {
+        set pin [Pin $S]
+        if {$pin ne "" && [dict get $pin sasl2]} {
+            variable DOWNGRADE
+            PinFail $S "$DOWNGRADE: it offers no SASL2 (XEP-0388), which this account signed in with"
+            return 1
         }
     }
     set cbtypes [CbTypes $features]
@@ -714,11 +883,15 @@ proc ::tacky::xmpp::session::sasl::Begin {S features} {
 
 # The SASL this dial signs in with: the session's -sasl2, `auto` for an
 # anonymous or OAuth-discovery dial, and `require` as `auto` on a WebSocket
-# stream (the header).
+# stream the account was configured with (-url) or whose TLS is not this
+# client's (the browser's), never on one the resolver's host-meta fallback
+# moved a TCP account to (the header).
 proc ::tacky::xmpp::session::sasl::Which {S} {
     if {[Cfg $S -anonymous] || [Cfg $S -oauth-discover]} { return auto }
     set which [Cfg $S -sasl2]
-    if {$which eq "require" && [Get $S framed] eq "1"} { return auto }
+    if {$which eq "require" && [Get $S framed] eq "1" && ([Cfg $S -url] ne "" || ![OwnTls $S])} {
+        return auto
+    }
     return $which
 }
 
@@ -734,6 +907,7 @@ proc ::tacky::xmpp::session::sasl::Start {S offered} {
         Fail $S "authentication failed: this account holds a FAST token alone, which needs SASL2 (XEP-0388), and signs in with RFC 6120 SASL (its modern sign-in protocol is off)"
         return
     }
+    if {![PinCheck $S $offered [Take $S cbtypes absent] 0]} return
     if {[catch {Pick $S $offered [Take $S cbtypes absent]} pick popts]} {
         PickFailed $S $pick $popts
         return
@@ -910,6 +1084,7 @@ proc ::tacky::xmpp::session::sasl::Start2 {S offer allowToken} {
             [list [E initial-response $NS_SASL2 {} {} [B64 $initial]]]]
         return
     }
+    if {![PinCheck $S $offered [Take $S cbtypes absent] 1]} return
 
     set inline [Child $offer inline $NS_SASL2]
     set fastMechs [fast::Mechanisms $offer]
@@ -1272,11 +1447,13 @@ proc ::tacky::xmpp::session::sasl::CheckServerFirst {S text} {
         Fail $S "authentication failed: the server asks for $i SCRAM iterations; this client spends between 1 and $::tacky::xmpp::session::scram::MAX_ITERATIONS"
         return 0
     }
-    variable EXCEPTION_MIN_ITERATIONS
-    if {$i ne "" && $i < $EXCEPTION_MIN_ITERATIONS && [Exception $S]} {
-        Fail $S "authentication failed: the server asks for $i SCRAM iterations, fewer than $EXCEPTION_MIN_ITERATIONS; the server's certificate is accepted only by an exception, so no proof that cheap to guess from is sent"
+    variable MIN_ITERATIONS
+    if {$i ne "" && $i < $MIN_ITERATIONS} {
+        Fail $S "authentication failed: the server asks for $i SCRAM iterations, fewer than $MIN_ITERATIONS (RFC 7677); no proof that cheap to guess the password from is sent"
         return 0
     }
+    Put $S scram_iterations $i
+    set ssdp 0
     foreach part [split $text ,] {
         if {[string match h=* $part]} {
             set want [B64 [SsdpHash [Take $S mech] [Take $S offered] [Take $S cbtypes absent]]]
@@ -1284,9 +1461,18 @@ proc ::tacky::xmpp::session::sasl::CheckServerFirst {S text} {
                 Fail $S "authentication failed: SCRAM downgrade protection (XEP-0474): the server saw another mechanism list than this client did"
                 return 0
             }
+            set ssdp 1
             break
         }
     }
+    # The pin: a server that sent XEP-0474's hash before sends it again.
+    set pin [Pin $S]
+    if {!$ssdp && $pin ne "" && [dict get $pin ssdp]} {
+        variable DOWNGRADE
+        Fail $S "authentication failed: $DOWNGRADE: its SCRAM challenge carries no XEP-0474 downgrade protection (h=), which it sent before; this may be an attack on the connection, and no proof was sent" downgrade
+        return 0
+    }
+    Put $S ssdp_seen $ssdp
     foreach part [split $text ,] {
         if {[string match t=* $part]} {
             set theirs [string range $part 2 end]
@@ -1409,6 +1595,7 @@ proc ::tacky::xmpp::session::sasl::Success {S node} {
     }
     Put $S mech ""
     Put $S done 1
+    PinRecord $S
     Log $S "authenticated with [Dget $S auth sasl_mechanism]; the stream restarts"
     stream::Restart $S
 }
@@ -1595,6 +1782,16 @@ proc ::tacky::xmpp::session::sasl::TaskData {S node} {
         Fail $S "authentication failed: $task: $i iterations, more than the $max this client spends"
         return
     }
+    # The floor (MIN_ITERATIONS), and no fewer than the SCRAM exchange just
+    # used: the upgrade's offer is outside XEP-0474's hash, so a relay could
+    # ask for a cheap salted password there.
+    variable MIN_ITERATIONS
+    set used [Take $S scram_iterations]
+    if {$i < $MIN_ITERATIONS || ($used ne "" && $i < $used)} {
+        set floor [expr {$used ne "" && $used > $MIN_ITERATIONS ? $used : $MIN_ITERATIONS}]
+        Fail $S "authentication failed: $task: $i iterations, fewer than $floor; no salted password that cheap to guess from is sent"
+        return
+    }
     if {[catch {Unb64 [dict get $salt body]} bytes]} {
         Fail $S "authentication failed: $task: bad base64 salt"
         return
@@ -1641,6 +1838,7 @@ proc ::tacky::xmpp::session::sasl::Success2 {S node} {
     Put $S done 1
     Set $S authenticated 1
     iap::Done $S
+    PinRecord $S
     Log $S "authenticated with [Dget $S auth sasl_mechanism] (SASL2)"
     set token [Child $node token $NS_FAST]
     if {[Child $node resumed $NS_SM] ne "" || [Child $node bound urn:xmpp:bind:0] ne ""} {

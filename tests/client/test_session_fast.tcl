@@ -417,7 +417,7 @@ test life-peer-current-and-next-presented-only-once-stored {against ejabberd's c
     cut
 } -result {7 first 1 8 1 first 1 1 1 {}}
 
-test life-close-keeps-the-token-events {a close right after the <success/> keeps the token issued for the host, ahead of the one disconnected, and drops the rest (sasl2.rs a_close_keeps_the_token_events_the_host_has_not_drained)} -body {
+test life-close-keeps-the-token-events {a close right after the <success/> keeps the token issued and the sign-in pin grown (since 1.3.8) for the host, ahead of the one disconnected, and drops the rest (sasl2.rs a_close_keeps_the_token_events_the_host_has_not_drained)} -body {
     arig::new
     arig::open
     feats [sasl2 1]
@@ -425,9 +425,9 @@ test life-close-keeps-the-token-events {a close right after the <success/> keeps
     mockstream::element [arig::h] [bound_success]
     tacky::xmpp::session::close $::arig::S
     set ev [lsearch -all -inline -not -index 1 [events] log]
-    list [dict get [lindex $ev 0] type] [dict get [lindex $ev end] type] [dict get [lindex $ev end] state] \
+    list [lmap e [lrange $ev 0 1] {dict get $e type}] [dict get [lindex $ev end] type] [dict get [lindex $ev end] state] \
         [lsearch -index 1 $ev ready]
-} -result {fast_token state disconnected -1}
+} -result {{sasl_pin fast_token} state disconnected -1}
 
 test life-peer-refused-token-not-presented-again {against the peer with autoreconnect: a refused token is forgotten, so the redials after the password login present the token issued in its place and never the refused one (sasl2.rs a_refused_token_is_not_presented_again_by_the_redials_that_follow)} -body {
     set b [dict create exporter $::arig::EX end-point $::arig::EP]

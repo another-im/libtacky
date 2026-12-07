@@ -558,24 +558,22 @@ test exception-survives-a-redirect {a stream accepted only by an exception that 
     lappend out [shape [out]]
 } -result {0 1 auth:PLAIN 0 1 auth:PLAIN auth:PLAIN}
 
-test exception-scram-few-iterations-gets-no-proof {under an exception, a server-first asking for fewer than 4096 SCRAM iterations ends the authentication with the reason and no proof goes out, so whoever holds the stream cannot have a proof that is cheap to guess the password from; 4096 is answered, and a verified or pinned certificate still answers any count from 1 (since 1.2.11)} -body {
+test exception-scram-few-iterations-gets-no-proof {under an exception, a server-first asking for fewer than 4096 SCRAM iterations ends the authentication with the reason and no proof goes out, so whoever holds the stream cannot have a proof that is cheap to guess the password from; 4096 is answered (since 1.2.11; since 1.3.8 the floor holds whatever the certificate, scram-few-iterations-refused-whatever-the-certificate)} -body {
     set b [dict create exporter $::arig::EX end-point $::arig::EP]
     set out {}
     foreach {link offer i} [list \
             {exception 1} [mechs SCRAM-SHA-256-PLUS] 1 \
             {exception 1} [mechs SCRAM-SHA-256-PLUS] 4095 \
-            {exception 1} [mechs SCRAM-SHA-256-PLUS] 4096 \
-            {} [mechs SCRAM-SHA-256] 1 \
-            {exception 1 pinned 1} [mechs SCRAM-SHA-256] 1] {
+            {exception 1} [mechs SCRAM-SHA-256-PLUS] 4096] {
         arig::new
         arig::open $link $b
         feats $offer
         el [challenge [lindex [out] 0] $NS_SASL $i]
         set reason [auth_reason [notable]]
-        lappend out [shape [out]] [string match "*asks for $i SCRAM iterations*fewer than 4096*exception*" $reason]
+        lappend out [shape [out]] [string match "*asks for $i SCRAM iterations*fewer than 4096*" $reason]
     }
     set out
-} -result {{} 1 {} 1 response 0 response 0 response 0}
+} -result {{} 1 {} 1 response 0}
 
 test exception-peer-scram-plus-signs-in-bound {under an exception, a peer offering -PLUS gets the login bound to the exporter, checked by the peer (tls.rs a_peer_trusted_by_an_exception_that_offers_scram_plus_is_signed_in_to_bound)} -body {
     set b [dict create exporter $::arig::EX end-point $::arig::EP]
@@ -854,7 +852,7 @@ test scram-wrong-server-signature-refused {a <success/> whose v= is not the serv
     arig::new
     arig::open
     feats [mechs SCRAM-SHA-256]
-    el [challenge [lindex [out] 0] $NS_SASL 1]
+    el [challenge [lindex [out] 0] $NS_SASL]
     out
     set h [arig::h]
     el "<success xmlns='$NS_SASL'>[binary encode base64 v=AAAA]</success>"
@@ -2106,3 +2104,207 @@ test sasl2-option-takes-auto-require-or-off {configure takes -sasl2 auto, requir
     set r [dict get [::tacky::xmpp::session::Get $::arig::S config] -sasl2]
     lappend r [catch {arig::new -sasl2 yes} e] $e
 } -result {auto 1 {-sasl2 must be auto, require or off}}
+
+# -- the account's sign-in pin, -sasl-pin (since 1.3.8) ------------------------------
+
+# What the pin events said, in order.
+proc pins {events} { return [lmap e [of $events sasl_pin] {dict get $e pin}] }
+
+test pin-sasl2-plain-alone-is-a-downgrade {the audit's A1: an account that signed in over SASL2 with SCRAM (its pin) meets a SASL2 offer of PLAIN alone with no channel-binding types (rules 4 and 5 pass), under -sasl2 auto and require, a FAST token held or not: nothing is sent, the condition downgrade, a reason saying the server offers less than before, and no advice to turn anything off} -body {
+    set ex [dict create exporter $::arig::EX end-point $::arig::EP]
+    set r {}
+    foreach {which token} {auto "" require "" auto tok-0} {
+        arig::new -sasl2 $which -sasl-pin {sasl2 1 mechanism scram} -autoreconnect 1 \
+            -fast-token $token -fast-token-mechanism HT-SHA-256-EXPR
+        arig::open {} $ex
+        feats "<authentication xmlns='$NS_SASL2'><mechanism>PLAIN</mechanism></authentication>[mechs PLAIN]"
+        set w [out]
+        set ev [notable]
+        mockstream::advance 600000
+        set why [auth_reason $ev]
+        lappend r [llength $w] [auth_condition $ev] [string match "*offers less than*before*" $why] \
+            [string match "*turn*off*" $why] [st state] [llength [mockstream::handles]]
+    }
+    set r
+} -result [lrepeat 3 0 downgrade 1 0 disconnected 0]
+
+test pin-sasl2-gone-is-a-downgrade {an account whose pin says SASL2 was used meets features with RFC 6120 SASL alone under -sasl2 auto (the default, and what an account stored before the pin signs in with): nothing sent, the condition downgrade; under -sasl2 off (the host lowered it) the RFC 6120 <auth/> goes out} -body {
+    set r {}
+    foreach which {auto off} {
+        arig::new -sasl2 $which -sasl-pin {sasl2 1 mechanism scram}
+        arig::open
+        feats [mechs SCRAM-SHA-256 PLAIN]
+        lappend r [shape [out]] [auth_condition [notable]]
+    }
+    set r
+} -result {{} downgrade auth:SCRAM-SHA-256 {}}
+
+test pin-mechanism-below-the-record-is-a-downgrade {the offer's strongest mechanism this stream can use below the pin's (plain < scram < plus) ends the authentication before anything is sent, on SASL2 and RFC 6120 SASL; at or above it the sign-in goes on} -body {
+    set ex [dict create exporter $::arig::EX]
+    set r {}
+    foreach {pin f} [list \
+            {sasl2 0 mechanism scram} [mechs PLAIN] \
+            {sasl2 0 mechanism plus} [mechs SCRAM-SHA-256 PLAIN] \
+            {sasl2 1 mechanism plus} [offer2 {SCRAM-SHA-256 PLAIN} absent] \
+            {sasl2 0 mechanism scram} [mechs SCRAM-SHA-1 PLAIN] \
+            {sasl2 1 mechanism plus} [offer2 {SCRAM-SHA-256-PLUS SCRAM-SHA-256} {tls-exporter}] \
+            {sasl2 0 mechanism plain} [mechs PLAIN]] {
+        arig::new -sasl-pin $pin
+        arig::open {} $ex
+        feats $f
+        lappend r [shape [out]] [auth_condition [notable]]
+    }
+    set r
+} -result {{} downgrade {} downgrade {} downgrade auth:SCRAM-SHA-1 {} authenticate:SCRAM-SHA-256-PLUS {} auth:PLAIN {}}
+
+test pin-oauth-token-held-to-the-offer {an OAuth token is a credential too: an account pinned to SCRAM offered OAUTHBEARER beside PLAIN alone sends no token (downgrade); offered it beside SCRAM the token goes as before} -body {
+    set r {}
+    foreach f [list [offer2 {OAUTHBEARER PLAIN} absent] [offer2 {OAUTHBEARER SCRAM-SHA-256 PLAIN} absent]] {
+        arig::new -password "" -oauth-token tok -sasl-pin {sasl2 1 mechanism scram}
+        arig::open
+        feats $f
+        lappend r [shape [out]] [auth_condition [notable]]
+    }
+    set r
+} -result {{} downgrade authenticate:OAUTHBEARER {}}
+
+test pin-exporter-gone-is-a-downgrade {an account pinned to tls-exporter on a stream that computes the exporter meets an offer naming tls-server-end-point alone beside -PLUS: downgrade, nothing sent; on a stream without the exporter (TLS 1.2) the end point is taken} -body {
+    set r {}
+    foreach b [list [dict create exporter $::arig::EX end-point $::arig::EP] [dict create end-point $::arig::EP]] {
+        arig::new -sasl-pin {sasl2 1 mechanism plus cb tls-exporter}
+        arig::open {} $b
+        feats [offer2 {SCRAM-SHA-256-PLUS SCRAM-SHA-256} {tls-server-end-point}]
+        set a [lindex [out] 0]
+        lappend r [expr {$a eq "" ? "" : [lindex [split [encoding convertfrom utf-8 [initial $a]] ,] 0]}] \
+            [auth_condition [notable]]
+    }
+    set r
+} -result {{} downgrade p=tls-server-end-point {}}
+
+test pin-ssdp-gone-is-a-downgrade {an account pinned to XEP-0474 (a server-first with h= seen before) gets a server-first without h=: no proof goes out, the condition downgrade; with h= it is answered} -body {
+    set r {}
+    foreach extra [list "" ssdp] {
+        arig::new -sasl-pin {sasl2 0 mechanism scram ssdp 1}
+        arig::open
+        feats [mechs SCRAM-SHA-256]
+        set first [lindex [out] 0]
+        if {$extra eq ""} {
+            el [challenge $first $NS_SASL]
+        } else {
+            set h [binary encode base64 [::tacky::xmpp::session::sasl::SsdpHash SCRAM-SHA-256 {SCRAM-SHA-256} absent]]
+            el [challenge $first $NS_SASL 4096 ",h=$h"]
+        }
+        lappend r [shape [out]] [auth_condition [notable]]
+    }
+    set r
+} -result {{} downgrade response {}}
+
+test pin-anonymous-and-discovery-not-pinned {an anonymous session and an OAuth discovery dial are not held to a pin (no credential goes out)} -body {
+    set r {}
+    arig::new -anonymous 1 -username "" -password "" -sasl-pin {sasl2 1 mechanism plus}
+    arig::open
+    feats [mechs ANONYMOUS]
+    lappend r [shape [out]]
+    arig::new -password "" -oauth-discover 1 -sasl-pin {sasl2 1 mechanism plus}
+    arig::open
+    feats [mechs OAUTHBEARER]
+    lappend r [shape [out]]
+} -result {auth:ANONYMOUS auth:OAUTHBEARER}
+
+test pin-recorded-at-the-first-sign-in {an account with no pin (a new one, or one stored before the pin) signs in as auto and records what it reached, the event sasl_pin after the success: RFC 6120 PLAIN alone records sasl2 0 and plain, so a server without SASL2 keeps working (the audit's A4); SASL2 SCRAM-PLUS against the peer records sasl2 1, plus, the exporter and XEP-0474's h=} -body {
+    arig::new
+    arig::open
+    feats [mechs PLAIN]
+    out
+    el "<success xmlns='$NS_SASL'/>"
+    set r [list [pins [arig::events]]]
+    lappend r [dict get [::tacky::xmpp::session::Get $::arig::S config] -sasl-pin]
+    set b [dict create exporter $::arig::EX end-point $::arig::EP]
+    arig::new
+    set p [peer -offer-sasl2 1 -ssdp 1 -tls 1 -bindings $b -channel-binding-types {tls-exporter tls-server-end-point}]
+    linked $p {} $b
+    lappend r [until {[st ready]}] [pins [arig::events]]
+} -cleanup {
+    cut
+} -result {{{sasl2 0 mechanism plain cb {} ssdp 0}} {sasl2 0 mechanism plain cb {} ssdp 0} 1 {{sasl2 1 mechanism plus cb tls-exporter ssdp 1}}}
+
+test pin-never-lowered-by-the-server {a sign-in reaching less than the pin in some part (no h= this time) and more in another (SASL2 now) records the union, never less; one reaching nothing new records nothing} -body {
+    arig::new -sasl-pin {sasl2 0 mechanism scram ssdp 1 cb tls-server-end-point}
+    arig::open
+    feats [sasl2 0 "" PLAIN]
+    out
+    set r [list [auth_condition [notable]]]
+    arig::new -sasl-pin {sasl2 0 mechanism plain cb tls-exporter}
+    arig::open
+    feats [sasl2 0 "" PLAIN]
+    out
+    el [bound_success]
+    lappend r [pins [arig::events]]
+    arig::new -sasl-pin {sasl2 1 mechanism plain cb {} ssdp 0}
+    arig::open
+    feats [sasl2 0 "" PLAIN]
+    out
+    el [bound_success]
+    lappend r [pins [arig::events]]
+} -result {downgrade {{sasl2 1 mechanism plain cb tls-exporter ssdp 0}} {}}
+
+test pin-option-checked {configure takes -sasl-pin "" or a dict of sasl2, mechanism, cb and ssdp, and refuses another shape} -body {
+    arig::new -sasl-pin {sasl2 1 mechanism plus cb tls-exporter ssdp 1}
+    set r [catch {arig::new -sasl-pin {mechanism best}} e]
+    lappend r $e [catch {arig::new -sasl-pin {odd}} e] $e
+} -result {1 {-sasl-pin: mechanism must be plain, scram, plus or ""} 1 {-sasl-pin must be a dict of sasl2, mechanism, cb and ssdp}}
+
+test sasl2-require-holds-on-a-websocket-it-was-not-configured-with {the audit's A2: an account dialling TCP (no -url) moved to a WebSocket by the resolver's host-meta fallback, its TLS this client's own, is held to -sasl2 require there: RFC 6120 alone gets sasl2-required; the browser's wss:// (TLS not its own) and a configured -url stay auto} -body {
+    set r {}
+    foreach {url link} [list "" {transport websocket} \
+                             "" {transport websocket tls_version ""} \
+                             wss://example.test/xmpp-websocket {transport websocket}] {
+        arig::new -sasl2 require -url $url
+        tacky::xmpp::session::connect $::arig::S
+        set h [arig::h]
+        # The resolver's fallback: the stream core framed it (RFC 7395).
+        dict set ::mockstream::H($h) config endpoint websocket
+        mockstream::opened $h [arig::link $link]
+        mockstream::header $h
+        arig::drain
+        mockstream::take $h
+        feats [mechs SCRAM-SHA-256 PLAIN]
+        lappend r [shape [out]] [auth_condition [notable]]
+    }
+    set r
+} -result {{} sasl2-required auth:SCRAM-SHA-256 {} auth:SCRAM-SHA-256 {}}
+
+test scram-few-iterations-refused-whatever-the-certificate {the audit's A5 and S4: a server-first asking for fewer than 4096 iterations (RFC 7677's floor) gets no proof under a verified or pinned certificate too, not only under an exception; 4096 is answered} -body {
+    set r {}
+    foreach {link i} {{} 1 {} 4095 {exception 1 pinned 1} 1 {} 4096} {
+        arig::new
+        arig::open $link
+        feats [mechs SCRAM-SHA-256]
+        el [challenge [lindex [out] 0] $NS_SASL $i]
+        lappend r [shape [out]] [string match "*fewer than 4096*" [auth_reason [notable]]]
+    }
+    set r
+} -result {{} 1 {} 1 {} 1 response 0}
+
+test upgrade-few-iterations-refused {XEP-0480 task data asking for fewer than 4096 iterations, or fewer than the SCRAM exchange just used, is refused with no hash sent} -body {
+    set r {}
+    foreach i {1 4095} {
+        arig::new
+        arig::open
+        feats [upgrade_features]
+        out
+        el [continue_with UPGR-SCRAM-SHA-256]
+        out
+        el "<task-data xmlns='$NS_SASL2'><salt xmlns='$NS_SCRAM_UPGRADE' iterations='$i'>[binary encode base64 salt]</salt></task-data>"
+        lappend r [llength [out]] [string match "*fewer than*" [auth_reason [notable]]]
+    }
+    # The peer's upgrade asks for 4096, below the 10000 its SCRAM used.
+    arig::new
+    set p [peer -offer-sasl2 1 -iterations 10000 -offer-upgrades {UPGR-SCRAM-SHA-256} \
+        -password-mechanisms SCRAM-SHA-1]
+    linked $p
+    arig::wait auth_error
+    lappend r [st ready] [llength [lsearch -all -index 0 [$p events] upgraded]]
+} -cleanup {
+    cut
+} -result {0 1 0 1 0 0}

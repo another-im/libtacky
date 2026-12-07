@@ -14,9 +14,9 @@
 #   --no-sasl2  Start without XEP-0388 SASL2 (no mod_sasl2, Bind 2, FAST or
 #            SM inline, nor XEP-0494's mod_client_management, which
 #            loads FAST): RFC 6120 SASL alone, as a server before them
-#            offers. XMPP_NO_SASL2=1 tells the suites, whose accounts then
-#            sign in with sasl2 0 unless a case says otherwise
-#            (helpers.tcl server_tacky; test_sasl2_switch.tcl).
+#            offers. XMPP_NO_SASL2=1 tells the suites (test_sasl2_switch.tcl);
+#            an account added without `sasl2` signs in over RFC 6120 SASL
+#            there since 1.3.8 (its pin's trust on first use).
 #
 # Sign-in (2026-10-05). Prosody 13.0 has OAUTHBEARER (util.sasl.oauthbearer,
 # through mod_tokenauth) in core, but not SASL2 and its friends: XEP-0388

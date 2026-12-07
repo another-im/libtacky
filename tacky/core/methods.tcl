@@ -18,8 +18,8 @@ namespace eval ::tacky::core::wire {
             ignore_certificate_errors import_conversations_backup
             inspect_conversations_backup invalidate_fast_token link_device
             list oauth_begin oauth_finish outage_status parse_uri remove
-            server_info set trust_certificate unregister untrust_certificate
-            user_agent_id xml_console
+            reset_sasl_pin server_info set trust_certificate unregister
+            untrust_certificate user_agent_id xml_console
         }
         activity {
             clear get list set
@@ -300,6 +300,7 @@ namespace eval ::tacky::core::wire {
         account/outage_status {acc}
         account/parse_uri {uri}
         account/remove {acc}
+        account/reset_sasl_pin {acc}
         account/server_info {acc}
         account/set {acc}
         account/trust_certificate {acc host sha256}
@@ -874,11 +875,11 @@ namespace eval ::tacky::core::wire {
         webxdc/updates {acc app_id jid}
     }
     variable argtypes {
-        account/add {anonymous bool i2p bool sasl2 bool tor bool}
+        account/add {anonymous bool confirm_downgrade bool i2p bool sasl2 bool tor bool}
         account/import_conversations_backup {enable bool replace_omemo bool}
         account/link_device {device int timeout int}
         account/list {enabled int}
-        account/set {i2p bool sasl2 bool tor bool}
+        account/set {confirm_downgrade bool i2p bool sasl2 bool tor bool}
         account/xml_console {enabled bool}
         activity/set {expires int}
         adhoc/execute {form dict values dict}
@@ -1070,6 +1071,7 @@ namespace eval ::tacky::core::wire {
         account/oauth_finish {acc jid}
         account/outage_status {acc jid}
         account/remove {acc jid}
+        account/reset_sasl_pin {acc jid}
         account/server_info {acc jid}
         account/set {acc jid}
         account/trust_certificate {acc jid}

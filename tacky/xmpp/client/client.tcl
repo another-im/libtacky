@@ -1179,8 +1179,10 @@ tacky::type tacky_type {
             # The row's endpoint comes after connOptions: an account that
             # names its host outranks the process-wide -connect-host.
             lappend extra {*}[$account endpointOptions $row]
-            # Which SASL the account signs in with (account.tcl `sasl2`).
-            if {!$anonymous} { lappend extra {*}[$account SignInOptions $row] }
+            # Which SASL the account signs in with (account.tcl `sasl2`) and
+            # its pin, from the stored row (`get` reads NULL as 1 and holds
+            # no pin).
+            if {!$anonymous} { lappend extra {*}[$account SignInOptions [$account Row $jid]] }
             # The certificates the user accepted for the account (account.tcl's
             # CERTPIN), from accounts.db, which the call tier has open too:
             # every client dials with them, not only one an `enable` or an

@@ -3,7 +3,7 @@
 # tacky::backend account add -acc $jid ?-password ...? ?-domain ...? ?-username ...?
 #                            ?-websocket_url ...? ?-host ...? ?-port ...?
 #                            ?-tls starttls|direct? ?-proxy socks5://...? ?-tor 0|1?
-#                            ?-i2p 0|1? ?-sasl2 0|1?
+#                            ?-i2p 0|1? ?-sasl2 0|1|""? ?-confirm_downgrade 0|1?
 #   creates account if new; updates fields if it already exists
 # tacky::backend account add -acc $jid -token $t -token-mechanism $m -user-agent-id $ua
 #                            ?-websocket-url ...?
@@ -96,10 +96,15 @@
 # tacky::backend account set -acc $jid ?-password ...? ?-domain ...? ?-username ...?
 #                            ?-websocket_url ...? ?-host ...? ?-port ...?
 #                            ?-tls starttls|direct? ?-proxy socks5://...? ?-tor 0|1?
-#                            ?-i2p 0|1? ?-sasl2 0|1?
+#                            ?-i2p 0|1? ?-sasl2 0|1|""? ?-confirm_downgrade 0|1?
 #   error: account doesn't exist, invalid field, invalid port, invalid tls,
 #   invalid proxy, invalid tor, invalid i2p (also a row left with tor and
-#   i2p both set), invalid sasl2
+#   i2p both set), invalid sasl2, and {TACKY ACCOUNT DOWNGRADE} for
+#   `-sasl2 0` on an account that signed in over SASL2 without
+#   -confirm_downgrade 1 (see `sasl2` below)
+# tacky::backend account reset_sasl_pin -acc $jid
+#   forgets what the account signed in with before (its pin, see `sasl2`
+#   below): the next sign-in records it afresh. Since 1.3.8
 # tacky::backend account enable -acc $jid
 # tacky::backend account disable -acc $jid
 # tacky::backend account disconnect -acc $jid
@@ -161,24 +166,37 @@
 # account's connection, so nothing keeps running on the old route.
 #
 # `sasl2` (since 1.3.7) is the sign-in protocol, the host's "modern
-# sign-in" switch: 1, the default and what a row stored before the column
-# reads as, signs in over XEP-0388 SASL2 only (the session's -sasl2
-# require), so a server offering none is refused before any credential is
-# sent (conn <AuthError> -code SASL2_REQUIRED) and a SASL2 offer stripped
-# on the way cannot move the account to RFC 6120 SASL, where XEP-0440's
-# rule 5 is only a SHOULD and PLAIN under TLS is taken; 0 signs in over
-# RFC 6120 SASL only (-sasl2 off), for a server that cannot pass SASL2's
-# rules (ejabberd with LDAP auth offers PLAIN alone yet names its
-# channel-binding types), at the cost of FAST, Bind 2 and the inline
-# resume. Over a WebSocket (`websocket_url`, the browser build) 1 takes
-# SASL2 when offered and RFC 6120 SASL otherwise, as before the column:
-# ejabberd offers no SASL2 there, and that TLS binds to nothing anyway
-# (sasl.tcl's header). Nothing records how an account signed in before the
-# column, so every existing account starts at 1 and one whose server needs
-# 0 says so at its first sign-in. A connection column: a change reaches an enabled
-# account's next dial, at once when it is offline. `link_device` is
-# refused under 0 (its token is SASL2's). An anonymous account takes no
-# `sasl2` (its session signs in as it always did).
+# sign-in" switch, and the pin (since 1.3.8) is what keeps it. NULL, the
+# default and what every row stored before 1.3.8 reads as, signs in over
+# XEP-0388 SASL2 when offered and RFC 6120 SASL otherwise (the session's
+# -sasl2 auto), held to the account's pin: after each sign-in the row's
+# `sasl_pin` records the strongest the account reached -- SASL2 used, the
+# mechanism class (PLAIN < SCRAM < SCRAM-*-PLUS), the channel binding the
+# offer named, XEP-0474's h= -- and an offer below it (SASL2 gone, a weaker
+# mechanism, the exporter gone, no h=) ends the sign-in before anything is
+# sent, conn <AuthError> -code DOWNGRADE_REFUSED. That holds whatever
+# credential is held (a password, an OAuth token, a FAST token). The first
+# sign-in records on trust (a new account, and every account at its first
+# sign-in after 1.3.8), so a server without SASL2 keeps working (it is
+# recorded as such). A server never lowers a pin; the host does, with
+# `reset_sasl_pin`, by changing the account's endpoint (websocket_url,
+# host, port, tls) or by `set -sasl2 0`. 1 requires SASL2 (-sasl2
+# require): a server offering none is refused before any credential is
+# sent, conn <AuthError> -code SASL2_REQUIRED; the pin holds as under NULL.
+# 0 signs in over RFC 6120 SASL only (-sasl2 off), for a server that cannot
+# pass SASL2's rules (ejabberd with LDAP auth offers PLAIN alone yet names
+# its channel-binding types), at the cost of FAST, Bind 2 and the inline
+# resume; on an account whose pin says SASL2 was used it takes
+# -confirm_downgrade 1 (else {TACKY ACCOUNT DOWNGRADE}) and forgets the
+# pin, which RFC 6120 SASL then records afresh. Over a WebSocket the
+# account names (`websocket_url`, the browser build) 1 takes SASL2 when
+# offered and RFC 6120 SASL otherwise: ejabberd offers no SASL2 there, and
+# that TLS binds to nothing (sasl.tcl's header); a TCP account moved to a
+# WebSocket by the resolver's host-meta fallback is held to 1 and to its
+# pin. A connection column: a change reaches an enabled account's next
+# dial, at once when it is offline. `link_device` is refused under 0 (its
+# token is SASL2's). An anonymous account takes no `sasl2` and no pin (its
+# session signs in as it always did).
 #
 # Device linking (XEP-0388 SASL2 + XEP-0484 FAST). A second device signs in
 # without ever seeing the password: the signed-in device opens a short-lived
@@ -361,6 +379,10 @@ tacky::type tacky_account {
     variable connection_columns {password websocket_url host port tls proxy tor i2p sasl2}
     # Added by the transport when a request carries a token, not fields.
     variable transport_opts {-command -onerror -tag}
+    # Words of a write, not columns: `set -sasl2 0`'s confirmation.
+    variable control_opts {-confirm_downgrade}
+    # The endpoint columns: a change forgets the pin (the header's `sasl2`).
+    variable endpoint_columns {websocket_url host port tls}
     # The linked-device add form spells its fields as the URI does; these are
     # the columns they land in.
     variable field_aliases {-token -fast_token -token-mechanism -fast_token_mechanism
@@ -862,6 +884,12 @@ tacky::type tacky_account {
         dict set result guest [$self Field $row anonymous]
         dict set result nick [$self Field $row nick]
         dict set result disconnected [info exists Disconnected($jid)]
+        # What the account signed in with before (the header's `sasl2`):
+        # whether SASL2 was used, and the weakest mechanism class a sign-in
+        # may take.
+        set pin [$self PinOf $row]
+        dict set result sasl2_used [expr {$pin ne "" && [dict get $pin sasl2]}]
+        dict set result sasl_floor [expr {$pin eq "" ? "" : [dict get $pin mechanism]}]
         return $result
     }
 
@@ -872,6 +900,12 @@ tacky::type tacky_account {
             enabled  { return [expr {[dict get $row enabled] ? 1 : 0}] }
             anonymous { return [expr {[dict exists $row anonymous] ? 1 : 0}] }
             nick     { return [dict getdef $row nick ""] }
+            sasl2 {
+                # NULL (auto, held to the pin) and 1 both read as on.
+                if {[dict exists $row anonymous]} { return "" }
+                set v [dict getdef $row sasl2 ""]
+                return [expr {$v eq "" || $v ? 1 : 0}]
+            }
             default  { return [dict get $row $field] }
         }
     }
@@ -887,6 +921,10 @@ tacky::type tacky_account {
     method ValidateFields {fields {row {}}} {
         dict for {key value} $fields {
             if {$key eq "-acc" || $key in $transport_opts} continue
+            if {$key eq "-confirm_downgrade"} {
+                if {![string is boolean -strict $value]} { error "Invalid confirm_downgrade: $value (0 or 1)" }
+                continue
+            }
             set field [string range $key 1 end]
             if {$field ni $valid_columns} {
                 error "Invalid field: $field"
@@ -921,6 +959,21 @@ tacky::type tacky_account {
         if {[llength $on] == 2} {
             error "Invalid i2p: an account goes through Tor or through I2P, not both"
         }
+        if {[$self SaslDowngrade $fields $row]
+                && !([dict exists $fields -confirm_downgrade] && [dict get $fields -confirm_downgrade])} {
+            return -code error -errorcode {TACKY ACCOUNT DOWNGRADE} \
+                "Invalid sasl2: this account has signed in over SASL2 (XEP-0388); turning it off (RFC 6120 SASL, where PLAIN under TLS is taken) needs -confirm_downgrade 1"
+        }
+    }
+
+    # Whether FIELDS turn sasl2 off on ROW, an account whose pin says it
+    # signed in over SASL2.
+    method SaslDowngrade {fields row} {
+        if {![dict exists $fields -sasl2]} { return 0 }
+        set v [dict get $fields -sasl2]
+        if {$v eq "" || $v} { return 0 }
+        set pin [$self PinOf $row]
+        return [expr {$pin ne "" && [dict exists $pin sasl2] && [dict get $pin sasl2]}]
     }
 
     method set {args} {
@@ -939,7 +992,7 @@ tacky::type tacky_account {
         set changes {}
         set enable ""
         dict for {key value} $args {
-            if {$key eq "-acc" || $key in $transport_opts} continue
+            if {$key eq "-acc" || $key in $transport_opts || $key in $control_opts} continue
             set field [string range $key 1 end]
             # username/domain are derived from the JID. Accepting them keeps
             # the caller's contract; storing them would let them drift.
@@ -956,6 +1009,17 @@ tacky::type tacky_account {
         # enable last, so its connect dials with every column of the write
         # in place -- an `add -tor 1 -enabled 1` that dialled before the
         # route was stored went out directly, then again through Tor.
+        # The pin goes with `sasl2 0` confirmed (SaslDowngrade) and with an
+        # endpoint that changed: what another endpoint or RFC 6120 SASL
+        # offers is recorded afresh.
+        set forget [$self SaslDowngrade $args $row]
+        foreach f $endpoint_columns {
+            if {[dict exists $args -$f] && [dict get $args -$f] ne [dict get $row $f]} { set forget 1 }
+        }
+        if {$forget && [dict get $row sasl_pin] ne ""} {
+            lappend changes -sasl_pin ""
+            jlog inform "the account's sign-in pin is forgotten: the next sign-in records it afresh" -acc $jid
+        }
         if {$enable eq 0} { $self disable -acc $jid }
         if {[llength $changes]} {
             set before [$self Route [$self Require $jid]]
@@ -1076,12 +1140,54 @@ tacky::type tacky_account {
             -connect-host $host -port $port -tls $tls -proxy [$self Route $row]
     }
 
-    # The session's -sasl2 for a row (the header's `sasl2`): require unless
-    # the row says 0. A row without the column (an anonymous one) is
-    # require too, which its session does not read.
+    # The session's -sasl2 and -sasl-pin for a row (the header's `sasl2`):
+    # auto for NULL, require for 1, off for 0, and the row's pin. A row
+    # without the columns (an anonymous one) is auto with no pin, which its
+    # session does not read.
     method SignInOptions {row} {
         set v [dict getdef $row sasl2 ""]
-        list -sasl2 [expr {$v ne "" && !$v ? "off" : "require"}]
+        set which [expr {$v eq "" ? "auto" : ($v ? "require" : "off")}]
+        list -sasl2 $which -sasl-pin [$self PinOf $row]
+    }
+
+    # The row's pin as the session takes it, "" for none (or one that does
+    # not read, logged: the next sign-in records it afresh).
+    method PinOf {row} {
+        set text [dict getdef $row sasl_pin ""]
+        if {$text eq ""} { return "" }
+        if {[catch {::tacky::xmpp::session::sasl::PinNorm $text} pin]} {
+            jlog warn "the account's stored sign-in pin does not read; it is recorded afresh" -acc [dict getdef $row jid ""]
+            return ""
+        }
+        return $pin
+    }
+
+    # The account's session reached more than its pin said (client.tcl
+    # OnSaslPin): the union of the two stored, never less than the row's.
+    method StoreSaslPin {jid pin} {
+        set id [$self Id $jid]
+        if {$id eq ""} return
+        set row [$options(-store) account_get $id]
+        set old [$self PinOf $row]
+        set new [::tacky::xmpp::session::sasl::PinMerge $old $pin]
+        if {$old ne "" && $new eq $old} return
+        $options(-store) commit [list [::tacky::core::storage::op_account_settings $id -sasl_pin $new]]
+        set client [$self live_client -acc $jid]
+        if {$client ne ""} { catch {$client configure -sasl-pin $new} }
+    }
+
+    # Since 1.3.8: the host's word that what the account signed in with
+    # before is forgotten (the header's `sasl2`).
+    method reset_sasl_pin {args} {
+        set jid [dict get $args -acc]
+        $self Require $jid
+        if {[$self IsAnonymous $jid]} return
+        set id [$self Id $jid]
+        $options(-store) commit [list [::tacky::core::storage::op_account_settings $id -sasl_pin ""]]
+        jlog inform "the account's sign-in pin is forgotten by the host: the next sign-in records it afresh" -acc $jid
+        set client [$self live_client -acc $jid]
+        if {$client ne ""} { catch {$client configure -sasl-pin ""} }
+        return
     }
 
     # Stable per-account resource. With a -client-name it is that name

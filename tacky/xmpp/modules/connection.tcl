@@ -210,9 +210,18 @@
 #   -emit cmd              Event callback: {*}$cmd conn <Event> ...
 #   -sasl2 auto|require|off  Which SASL to sign in with (the session's
 #                          -sasl2, sasl.tcl's header; since 1.3.7): auto
-#                          SASL2 when offered, require SASL2 or nothing
-#                          (an account's default, account.tcl's `sasl2`),
-#                          off RFC 6120 SASL always. Read at each connect.
+#                          SASL2 when offered (an account's default since
+#                          1.3.8, held to its -sasl-pin), require SASL2 or
+#                          nothing (account.tcl's `sasl2` 1), off RFC 6120
+#                          SASL always. Read at each connect.
+#   -sasl-pin dict         What the account signed in with before (the
+#                          session's -sasl-pin, sasl.tcl's header; since
+#                          1.3.8): an offer below it is refused before
+#                          anything is sent (<AuthError> -code
+#                          DOWNGRADE_REFUSED). Follows the session's
+#                          `sasl_pin`, which only grows.
+#   -onsaslpin cmd         Called with the pin when a sign-in grew it, for
+#                          the host to store and hand back as -sasl-pin.
 #   -user-agent-id uuid    XEP-0388: this device's id for this account, made
 #                          once and kept (account.tcl user_agent_id). FAST
 #                          tokens are issued per id, so it is never shared.
@@ -618,6 +627,8 @@ tacky::type conn {
     option -password -default ""
     option -anonymous -default 0
     option -sasl2 -default auto
+    option -sasl-pin -default ""
+    option -onsaslpin -default ""
     # Handed to a configured session at once, for its own redial (-onreplaced).
     option -resource -default "" -configuremethod SetLive
     # XEP-0388 / XEP-0484; see the header. Read at each connect, as the
@@ -901,7 +912,7 @@ tacky::type conn {
         if {$options(-oauth-discover)} { lappend oauth -oauth-discover 1 }
         if {$options(-lang) ne ""} { lappend oauth -lang $options(-lang) }
         if {$options(-anonymous)} { lappend oauth -anonymous 1 }
-        lappend oauth -sasl2 $options(-sasl2)
+        lappend oauth -sasl2 $options(-sasl2) -sasl-pin $options(-sasl-pin)
         tacky::xmpp::session::configure [$self Handle] \
             -domain $options(-host) {*}$endpoint \
             -username $options(-username) -password $options(-password) \
@@ -1310,6 +1321,18 @@ tacky::type conn {
                     jlog warn "the session did not take the stored FAST token: $err"
                 }
             }
+            sasl_pin {
+                # The account's sign-in reached more than its pin said:
+                # here for the next configure, through -onsaslpin for the
+                # account's row. A store that fails leaves the row's pin
+                # where it was, never lower.
+                set options(-sasl-pin) [dict get $ev pin]
+                if {$options(-onsaslpin) ne ""} {
+                    if {[catch {{*}$options(-onsaslpin) $options(-sasl-pin)} err]} {
+                        jlog warn "the sign-in pin could not be stored: $err"
+                    }
+                }
+            }
             iap_kept {
                 # XEP-0509: what the session keeps for its next dial, here
                 # for the next configure and through -oniapkept for the next
@@ -1476,10 +1499,13 @@ tacky::type conn {
                 # SASL2_REQUIRED for an account that requires SASL2 (its
                 # `sasl2`, on by default) on a server that offers none,
                 # nothing sent; SASL2_ONLY for one with `sasl2` off on a
-                # server that offers SASL2 alone.
+                # server that offers SASL2 alone. Since 1.3.8
+                # DOWNGRADE_REFUSED for an offer below what the account
+                # signed in with before (its pin), nothing sent.
                 set code ""
                 switch -- [dict getdef $ev condition ""] {
                     no-anonymous { set code NO_ANONYMOUS }
+                    downgrade { set code DOWNGRADE_REFUSED }
                     sasl2-required { set code SASL2_REQUIRED }
                     sasl2-only { set code SASL2_ONLY }
                     pow-required { set code POW_REQUIRED }

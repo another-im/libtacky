@@ -66,7 +66,7 @@ check "settings round-trip" {[dict get $acc resource] eq "laptop" && [dict get $
 check "enabled decodes as a boolean" {[dict get $acc enabled] == 1}
 check "jid comes back" {[dict get $acc jid] eq "alice@example.com"}
 check "the account dict has exactly the keys it had, in order" \
-    {[dict keys $acc] eq {account jid resource enabled password websocket_url host port tls proxy tor i2p sasl2 user_agent_id fast_token fast_token_mechanism fast_token_expiry fast_token_count oauth_token oauth_refresh_token oauth_token_endpoint oauth_client_id oauth_client_secret}}
+    {[dict keys $acc] eq {account jid resource enabled password websocket_url host port tls proxy tor i2p sasl2 sasl_pin user_agent_id fast_token fast_token_mechanism fast_token_expiry fast_token_count oauth_token oauth_refresh_token oauth_token_endpoint oauth_client_id oauth_client_secret}}
 check "unset columns read as empty" {[dict get $acc websocket_url] eq "" && [dict get $acc port] eq "" && [dict get $acc fast_token] eq ""}
 
 # The trap this guards: toggling enabled must not wipe the password.
@@ -314,20 +314,28 @@ F commit [list [::tacky::core::storage::op_account_settings $fa -i2p ""]]
 check "  and an empty i2p is NULL, read as off" {[dict get [F account_get $fa] i2p] == 0
     && [[F db] onecolumn {SELECT i2p IS NULL FROM accounts WHERE id = $fa}] == 1}
 F destroy
-# And one made before the sasl2 column (1.3.7): it gains it, on for the
-# rows it has -- nothing recorded how they signed in, so each requires SASL2.
+# And one made before the sasl2 column (1.3.7) and the pin (1.3.8): it
+# gains both, NULL for the rows it has -- SASL2 when offered, held to a pin
+# the first sign-in records.
 sqlite3 mk $path
 mk eval {ALTER TABLE accounts DROP COLUMN sasl2}
+mk eval {ALTER TABLE accounts DROP COLUMN sasl_pin}
 mk close
 tacky_store create F -path $path
-check "a store without the sasl2 column gains it, on for its rows" \
-    {[dict get [F account_get $fa] sasl2] == 1
-     && "sasl2" in [[F db] eval {SELECT name FROM pragma_table_info('accounts')}]}
+check "a store without the sasl2 and sasl_pin columns gains them, NULL for its rows" \
+    {[dict get [F account_get $fa] sasl2] eq "" && [dict get [F account_get $fa] sasl_pin] eq ""
+     && "sasl2" in [[F db] eval {SELECT name FROM pragma_table_info('accounts')}]
+     && "sasl_pin" in [[F db] eval {SELECT name FROM pragma_table_info('accounts')}]}
+F commit [list [::tacky::core::storage::op_account_settings $fa -sasl_pin {sasl2 1 mechanism scram cb {} ssdp 0}]]
+check "  and takes a pin, and an empty one is NULL" \
+    {[dict get [F account_get $fa] sasl_pin] eq {sasl2 1 mechanism scram cb {} ssdp 0}
+     && [F commit [list [::tacky::core::storage::op_account_settings $fa -sasl_pin ""]]] eq ""
+     && [[F db] onecolumn {SELECT sasl_pin IS NULL FROM accounts WHERE id = $fa}] == 1}
 F commit [list [::tacky::core::storage::op_account_settings $fa -sasl2 0]]
 check "  and takes sasl2 0" {[dict get [F account_get $fa] sasl2] == 0
     && [dict get [lindex [F account_list] 0] sasl2] == 0}
 F commit [list [::tacky::core::storage::op_account_settings $fa -sasl2 ""]]
-check "  and an empty sasl2 is NULL, read as on" {[dict get [F account_get $fa] sasl2] == 1
+check "  and an empty sasl2 is NULL, read as such" {[dict get [F account_get $fa] sasl2] eq ""
     && [[F db] onecolumn {SELECT sasl2 IS NULL FROM accounts WHERE id = $fa}] == 1}
 F destroy
 check "a keyed transient store is refused" {[catch {tacky_store create T -transient 1 -rawkey [string repeat k 32]}] == 1}

@@ -121,17 +121,9 @@ proc server_tacky {args} {
     }
     tacky_init -transient 1 {*}[server_args backend] {*}$args
     # A rig without SASL2 (XMPP_NO_SASL2: with_prosody.sh --no-sasl2,
-    # Openfire): an account added without a word on it signs in over RFC
-    # 6120 SASL (sasl2 0), where it would require SASL2 and be refused.
-    if {[info exists ::env(XMPP_NO_SASL2)] && $::env(XMPP_NO_SASL2) eq "1"} {
-        oo::objdefine tacky method _send {module method args} {
-            if {$module eq "account" && $method eq "add" && [llength $args] % 2 == 0
-                    && ![dict exists $args -anonymous] && ![dict exists $args -sasl2]} {
-                lappend args -sasl2 0
-            }
-            next $module $method {*}$args
-        }
-    }
+    # Openfire) needs no word on the accounts since 1.3.8: one added without
+    # `sasl2` signs in over RFC 6120 SASL where SASL2 is not offered, its pin
+    # recording that (account.tcl's header; the audit's A4).
     # The stranger rule (message.tcl and calls.tcl StrangerBlocked) is
     # closed unless set, and the rig's accounts are no roster contacts of
     # each other: a message, a call propose or a room's invite between them

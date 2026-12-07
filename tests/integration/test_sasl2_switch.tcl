@@ -1,11 +1,14 @@
-# An account's `sasl2` (since 1.3.7, account.tcl's header) against a real
-# server: 1 (the default) signs in over XEP-0388 SASL2 only, 0 over RFC
-# 6120 SASL only. On a rig with SASL2 (ejabberd; Prosody with mod_sasl2)
-# both sign in, each over its own; on a rig without it (with_prosody.sh
-# --no-sasl2, Openfire: XMPP_NO_SASL2=1) an account that requires SASL2 is
-# refused before any credential is sent (conn <AuthError> code
-# SASL2_REQUIRED), and set to 0 it signs in at once. The policy's cases are
-# the session's, against the scripted server (test_session_sasl.tcl).
+# An account's `sasl2` (since 1.3.7, account.tcl's header) and its sign-in
+# pin (since 1.3.8) against a real server: unset (the default) signs in
+# over XEP-0388 SASL2 when offered and records the pin, 1 over SASL2 only,
+# 0 over RFC 6120 SASL only. On a rig with SASL2 (ejabberd; Prosody with
+# mod_sasl2) each signs in over its own, the default recording SASL2 in the
+# pin; on a rig without it (with_prosody.sh --no-sasl2, Openfire:
+# XMPP_NO_SASL2=1) the default signs in over RFC 6120 SASL (the pin's trust
+# on first use), an account that requires SASL2 is refused before any
+# credential is sent (conn <AuthError> code SASL2_REQUIRED), and set to 0 it
+# signs in at once. The policy's cases are the session's, against the
+# scripted server (test_session_sasl.tcl).
 package require tcltest
 namespace import ::tcltest::*
 package require tacky::testhelpers::integration
@@ -42,14 +45,39 @@ namespace eval ::test::sasl2_switch_int {
     }
 
     test sasl2-int-default-signs-in-over-sasl2 \
-        {an account added without a word on it requires SASL2 (sasl2 1) and signs in over it, with Bind 2} \
+        {an account added without a word on it (sasl2 reads 1) signs in over SASL2, with Bind 2, and its pin records SASL2 and SCRAM or better} \
         {*}$common -constraints {withServer sasl2Rig} -body {
             variable TEST
             up
             set l [link]
+            set g [tacky account get -acc $TEST]
             list [tacky account get -acc $TEST -field sasl2] [dict get $l sasl2] [dict get $l bind2] \
-                [expr {[dict get $l sasl_mechanism] ne ""}]
-        } -result {1 1 1 1}
+                [expr {[dict get $l sasl_mechanism] ne ""}] [dict get $g sasl2_used] \
+                [expr {[dict get $g sasl_floor] in {scram plus}}]
+        } -result {1 1 1 1 1 1}
+
+    test sasl2-int-pinned-off-needs-the-confirmation \
+        {an account whose pin says SASL2 was used is not turned off without confirm_downgrade (errorcode TACKY ACCOUNT DOWNGRADE, still signed in over SASL2); confirmed, it signs in over RFC 6120 SASL and its pin is recorded afresh without SASL2} \
+        {*}$common -constraints {withServer sasl2Rig} -body {
+            variable TEST
+            variable TIMEOUT
+            up
+            set r [list [catch {tacky account set -acc $TEST -sasl2 0}] [lrange $::errorCode 0 2] \
+                [tacky account get -acc $TEST -field sasl2]]
+            tacky account set -acc $TEST -sasl2 0 -confirm_downgrade 1
+            tacky account disable -acc $TEST
+            tacky account enable -acc $TEST
+            wait_events [list [list conn <State> -acc $TEST -state connected]] $TIMEOUT
+            lappend r [dict get [link] sasl2] [dict get [tacky account get -acc $TEST] sasl2_used]
+        } -result {1 {TACKY ACCOUNT DOWNGRADE} 1 0 0}
+
+    test sasl2-int-default-signs-in-without-sasl2 \
+        {the audit's A4: on a server without SASL2 an account added without a word on it signs in over RFC 6120 SASL at its first connect (the pin's trust on first use) and records no SASL2} \
+        {*}$common -constraints {withServer noSasl2Rig} -body {
+            variable TEST
+            up
+            list [dict get [link] sasl2] [dict get [tacky account get -acc $TEST] sasl2_used]
+        } -result {0 0}
 
     test sasl2-int-off-signs-in-over-rfc-6120 \
         {an account with sasl2 0 signs in over RFC 6120 SASL even where SASL2 is offered: no Bind 2, no FAST token asked for or stored, and a SCRAM or PLAIN mechanism under TLS} \

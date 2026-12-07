@@ -448,6 +448,17 @@ test client-password-not-allowed-goes-over-a-password-stream \
             [expr {[llength [$::_client.conn get_written]] == $mainWritten}]
     } -result {{test.example.com user oldpass {} {} 0 0 1 1} {set user newpass} {replied {}} newpass newpass 1 1}
 
+test client-password-stream-keeps-the-sign-in-protocol-and-pin \
+    {the password stream signs in as the account's own does (the audit's A6): its -sasl2 and its -sasl-pin, not auto with no pin} \
+    {*}$pw_common \
+    -body {
+        $::_client.conn configure -sasl2 require -sasl-pin {sasl2 1 mechanism plus cb tls-exporter ssdp 1}
+        $::_client change_password -password newpass -old_password oldpass
+        pw_not_allowed
+        set pw $::_client.pwconn
+        list [$pw cget -sasl2] [$pw cget -sasl-pin]
+    } -result {require {sasl2 1 mechanism plus cb tls-exporter ssdp 1}}
+
 test client-password-a-wrong-current-password-says-so \
     {the password stream's sign-in refused: the change fails saying the current password is not correct, and the stored password stays (#59)} \
     {*}$pw_common \

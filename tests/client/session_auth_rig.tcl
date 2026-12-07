@@ -96,10 +96,12 @@ proc arig::events {} {
     return $e
 }
 
+# The events but the chatter, and the sign-in pin (sasl.tcl's `sasl_pin`,
+# which the pin's own cases read from `events`).
 proc arig::notable {} {
     set out {}
     foreach e [events] {
-        if {[dict get $e type] ni {log console state}} { lappend out $e }
+        if {[dict get $e type] ni {log console state sasl_pin}} { lappend out $e }
     }
     return $out
 }

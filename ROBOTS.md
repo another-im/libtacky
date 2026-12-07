@@ -2592,13 +2592,21 @@ with a test that fails without it). tacky-xmpp's findings are left out: the
 stream core rework replaces that code, and its requirements R1..R24 carry
 them. Line numbers drift.
 
-- **`sasl2` 1 does not hold on a WebSocket** (2026-12-07, left on
-  purpose): over RFC 7395 an account requiring SASL2 still falls back to
-  RFC 6120 SASL when SASL2 is not offered, since ejabberd 26.09 offers no
-  SASL2 on its WebSocket listener (the browser build would not sign in
-  there) and that TLS binds to nothing. The LDAP shape (PLAIN alone with
-  channel-binding types named) is the session suite's only: no rig server
-  offers it.
+- **The sign-in pin is trust on first use** (2026-12-07, left on
+  purpose; sasl.tcl's header): the first sign-in of an account (a new one,
+  and every account at its first sign-in after 1.3.8) records what it
+  reached, so a downgrade already in place then is recorded as the norm,
+  and a pin is lowered only by the host (`reset_sasl_pin`, an endpoint
+  change, `sasl2` 0 with `confirm_downgrade`). A legitimate network that
+  blocks the XMPP ports and leaves a TCP account to the host-meta
+  WebSocket is refused DOWNGRADE_REFUSED where that WebSocket offers less
+  (ejabberd 26.09 offers no SASL2 there): that is the rule. Over a
+  WebSocket the account names (`websocket_url`, the browser build)
+  `sasl2` 1 still falls back to RFC 6120 SASL when SASL2 is not offered,
+  since ejabberd 26.09 offers no SASL2 on its WebSocket listener and that
+  TLS binds to nothing; the pin holds there. The LDAP shape (PLAIN alone
+  with channel-binding types named) is the session suite's only: no rig
+  server offers it.
 - **A LAN server behind a public name cannot redirect inside the LAN**
   (2026-12-07, B6, left on purpose): a redirect's or `<enabled location/>`'s
   target is dialled public-only unless the configured endpoint is private

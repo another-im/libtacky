@@ -13,6 +13,23 @@ Security
 - The XML console hides what the log blanks: upload PUT URLs, invitation
   and MUX tokens, XEP-0448 keys, ICE passwords.
 - No machine hostname as the SASL2 device on a proxied, Tor or I2P account.
+- Sign-in pin per account (`sasl_pin` in its row): after each sign-in the
+  strongest it reached is kept (SASL2 used, PLAIN < SCRAM < SCRAM-PLUS,
+  the channel binding named, XEP-0474's h=); an offer below it is refused
+  before anything is sent, for a password, an OAuth or a FAST token alike:
+  conn <AuthError> `code` DOWNGRADE_REFUSED. A server never lowers a pin.
+- `sasl2` unset is now SASL2 when offered, held to the pin; the first
+  sign-in records on trust, so accounts on servers without SASL2 sign in
+  again after the update. `sasl2` 1 set explicitly still requires SASL2.
+- `set -sasl2 0` on an account that used SASL2 needs `confirm_downgrade`
+  1 and forgets the pin; `account reset_sasl_pin`; a changed endpoint
+  forgets the pin. `account get` answers `sasl2_used` and `sasl_floor`.
+- A TCP account put on a WebSocket by the host-meta fallback is held to
+  `sasl2` 1 and its pin there.
+- SCRAM below 4096 iterations is refused whatever the certificate, and an
+  XEP-0480 upgrade below 4096 or below the SCRAM count just used.
+- The password-change stream signs in with the account's `sasl2` and pin.
+- SASL2_REQUIRED no longer suggests turning the protocol off.
 
 Fixed
 - A server that ends each stream right after the bind is backed off

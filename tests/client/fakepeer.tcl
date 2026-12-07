@@ -4,7 +4,8 @@
 # The Tcl twin of the Rust session's fakepeer.rs (until 2026-10-07): it listens on a
 # loopback port and plays the server side of exactly what the client
 # negotiates -- stream headers, SCRAM-SHA-256 verified for real (tcllib
-# sha256, one PBKDF2 iteration, which the client accepts), resource binding,
+# sha256, 4096 PBKDF2 iterations, the floor the client holds a server to),
+# resource binding,
 # XEP-0198 enable / resume / <r/> / <a/> -- then hands stanzas both ways to the
 # test. One connection at a time. No TLS (it never offers <starttls/>) and no
 # PLAIN (the client refuses PLAIN in the clear).
@@ -66,7 +67,7 @@
 #                            SCRAM-SHA-256 (and -PLUS first under -tls with a
 #                            binding): PLAIN, SCRAM-SHA-1, SCRAM-SHA-1-PLUS ...
 #                            each played for real
-#   -iterations N -salt S    the SCRAM count (1) and salt
+#   -iterations N -salt S    the SCRAM count (4096) and salt
 #   -tls 0|1                 the stream is encrypted (the relay's, or what the
 #                            test told the mock stream): -PLUS is offered when
 #                            -bindings has bytes for it, and PLAIN is played
@@ -201,7 +202,7 @@ tacky::type fakepeer {
     option -refuse-dials -default 0
     # The session's own negotiation (header); all off by default.
     option -password-mechanisms -default ""
-    option -iterations -default 1
+    option -iterations -default 4096
     option -salt -default "fixed-salt-for-tests"
     option -tls -default 0
     option -bindings -default {}

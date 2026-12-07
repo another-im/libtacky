@@ -715,7 +715,7 @@ tacky_test account-sasl2-bad-values-are-refused {a sasl2 that is no boolean is r
             [wait_call tacky account get -acc user@example.com -field sasl2]
     } -result {{Invalid sasl2: 2 (0 or 1)} {Invalid sasl2: maybe (0 or 1)} 0 1}
 
-tacky_test account-sasl2-reaches-the-conn {the conn of an account signs in with -sasl2 require by default and off once sasl2 is 0, on add, on a set reaching a live client, and on enable} \
+tacky_test account-sasl2-reaches-the-conn {the conn of an account signs in with -sasl2 auto by default (held to its pin, since 1.3.8) and off once sasl2 is 0, on add, on a set reaching a live client, and on enable} \
     -modes direct -mock conn \
     -body {
         tacky account add -acc user@example.com -password pw
@@ -727,7 +727,7 @@ tacky_test account-sasl2-reaches-the-conn {the conn of an account signs in with 
         lappend r [$c.conn cget -sasl2]
         tacky account add -acc off@example.com -password pw -sasl2 0
         lappend r [[tacky client off@example.com].conn cget -sasl2]
-    } -result {require off off off}
+    } -result {auto off off off}
 
 tacky_test account-sasl2-set-dials-an-offline-account-again {sasl2 set on an enabled account that is waiting after a refused sign-in dials again at once, now over RFC 6120 SASL; on a connected one it waits for the next dial} \
     -modes direct -mock conn \
@@ -742,6 +742,64 @@ tacky_test account-sasl2-set-dials-an-offline-account-again {sasl2 set on an ena
         tacky account set -acc user@example.com -sasl2 1
         list [expr {$n1 - $n0}] [expr {[llength [$c.conn get_connect_routes]] - $n1}] [$c.conn cget -sasl2]
     } -result {0 1 require}
+
+# -- the sign-in pin (since 1.3.8) ------------------------------------------
+
+# The pin the account's conn reports, as the session's sasl_pin event does.
+proc pin_reported {jid pin} {
+    set c [tacky client $jid]
+    {*}[$c.conn cget -onsaslpin] $pin
+}
+
+tacky_test account-pin-stored-grown-and-handed-back {a pin the conn reports is stored in the account's row and grows only: a weaker one later leaves the union; get answers sasl2_used and sasl_floor; the conn signs in with it at the next enable, and -sasl2 1 is require with the pin} \
+    -modes direct -mock conn \
+    -body {
+        tacky account add -acc user@example.com -password pw
+        set r [lmap k {sasl2 sasl2_used sasl_floor} {dict get [wait_call tacky account get -acc user@example.com] $k}]
+        pin_reported user@example.com {sasl2 1 mechanism plus cb tls-exporter ssdp 1}
+        pin_reported user@example.com {sasl2 0 mechanism plain cb {} ssdp 0}
+        lappend r {*}[lmap k {sasl2_used sasl_floor} {dict get [wait_call tacky account get -acc user@example.com] $k}]
+        tacky account enable -acc user@example.com
+        set c [tacky client user@example.com]
+        lappend r [$c.conn cget -sasl2] [$c.conn cget -sasl-pin]
+        tacky account set -acc user@example.com -sasl2 1
+        lappend r [$c.conn cget -sasl2] [dict get [$c.conn cget -sasl-pin] mechanism]
+    } -result {1 0 {} 1 plus auto {sasl2 1 mechanism plus cb tls-exporter ssdp 1} require plus}
+
+tacky_test account-pin-sasl2-off-needs-the-confirmation {sasl2 0 on an account whose pin says SASL2 was used is refused without -confirm_downgrade 1, nothing written; with it the account signs in over RFC 6120 SASL and its pin is forgotten; an account that never used SASL2 needs no confirmation} \
+    -modes direct -mock conn \
+    -body {
+        tacky account add -acc user@example.com -password pw
+        pin_reported user@example.com {sasl2 1 mechanism scram}
+        set r [list [catch {tacky account set -acc user@example.com -sasl2 0} e] $::errorCode \
+            [string match "*-confirm_downgrade 1*" $e] [wait_call tacky account get -acc user@example.com -field sasl2]]
+        tacky account set -acc user@example.com -sasl2 0 -confirm_downgrade 1
+        set g [wait_call tacky account get -acc user@example.com]
+        lappend r [dict get $g sasl2] [dict get $g sasl2_used] [dict get $g sasl_floor] \
+            [[tacky client user@example.com].conn cget -sasl-pin]
+        tacky account add -acc other@example.com -password pw
+        pin_reported other@example.com {sasl2 0 mechanism plain}
+        tacky account set -acc other@example.com -sasl2 0
+        lappend r [dict get [wait_call tacky account get -acc other@example.com] sasl_floor]
+    } -result {1 {TACKY ACCOUNT DOWNGRADE} 1 1 0 0 {} {} plain}
+
+tacky_test account-pin-forgotten-by-the-host-alone {reset_sasl_pin and a changed endpoint (websocket_url, host, port, tls) forget the pin; a password or proxy change, or the same endpoint written again, does not} \
+    -modes direct -mock conn \
+    -body {
+        tacky account add -acc user@example.com -password pw -host xmpp.example.com
+        set r {}
+        foreach change {{-password pw2} {-host xmpp.example.com} {-proxy socks5://127.0.0.1:9050} {-host other.example.com} {-port 5223} {-websocket_url wss://example.com/ws} RESET} {
+            pin_reported user@example.com {sasl2 1 mechanism scram}
+            if {$change eq "RESET"} {
+                tacky account reset_sasl_pin -acc user@example.com
+            } else {
+                tacky account set -acc user@example.com {*}$change
+                if {[string match -proxy* $change]} { tacky account set -acc user@example.com -proxy "" }
+            }
+            lappend r [dict get [wait_call tacky account get -acc user@example.com] sasl2_used]
+        }
+        set r
+    } -result {1 1 1 0 0 0 0}
 
 # -- i2p (proxy.tcl, the route through I2P's SOCKS proxy) ------------------
 
