@@ -1,5 +1,13 @@
 # Changes
 
+## Unreleased
+
+Fixed
+- webrtc: a call's sound that stopped by itself (Windows after a resume
+  from sleep, a headset or a monitor's speakers gone) comes back: the
+  device module is watched and its playout or recording restarted,
+  `deviceLost` said once when a first restart did not help.
+
 ## 1.3.7 — 2026-12-07
 
 A patch of the 1.3 line: the sign-in protocol is an account's own choice.

@@ -44,8 +44,10 @@
 # an advisory `error op attachAudio kind capture|playback fatal 0`; the pc
 # stays usable and setAudioDevice for that kind opens it. A device that stops
 # by itself mid-call (a headset unplugged) is `deviceLost`, its id "" for the
-# default; the side stays attached and silent until setAudioDevice for that
-# kind brings it back. A camera unplugged mid-call is `deviceLost` of kind
+# default; on datachannel the side stays attached and silent until
+# setAudioDevice for that kind brings it back, while webrtc reopens it by
+# itself (its README) and says `deviceLost` only when a first reopen did not
+# bring the sound back. A camera unplugged mid-call is `deviceLost` of kind
 # camera (datachannel); the sender stays attached, sending nothing, until
 # setVideoDevice opens one.
 #

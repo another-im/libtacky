@@ -7,6 +7,7 @@
 
 #include <atomic>
 #include <deque>
+#include <functional>
 #include <map>
 #include <memory>
 #include <mutex>
@@ -242,6 +243,23 @@ std::vector<AudioDevice> AudioDevices(webrtc::scoped_refptr<webrtc::AudioDeviceM
                                       bool capture);
 // Whether the device module records or plays now.
 bool AudioRunning(bool capture);
+// The index of device `id` among `adm`'s (its id, the part after another
+// backend's `<backend>:`, or its name), or -1; on the worker thread.
+int AudioDeviceIndex(webrtc::scoped_refptr<webrtc::AudioDeviceModule> adm, bool capture,
+                     const std::string& id);
+
+// audio_watch.cc: a side of the device module that stopped by itself and did
+// not come back at a first restart (audio_watch.h): its kind, the device the
+// caller picked ("" the default) and why. From the worker thread.
+using AudioLostFn = std::function<void(bool capture, const std::string& id, const std::string& why)>;
+// `inner` watched, on the worker thread (desktop; not the dummy module).
+webrtc::scoped_refptr<webrtc::AudioDeviceModule> WatchAdm(
+    webrtc::scoped_refptr<webrtc::AudioDeviceModule> inner, AudioLostFn on_lost);
+// On the worker thread, before the watched module is let go: no look after.
+void AudioWatchStop();
+// The device the caller picked for a side ("" the default), which a restart
+// opens again; from any thread.
+void AudioWatchPin(bool capture, const std::string& id);
 
 // facing: 0 unknown, 1 front, 2 back, as in rtc-mv.
 struct CameraInfo {

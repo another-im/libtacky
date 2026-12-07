@@ -220,6 +220,12 @@ if(NOT WEBRTC_ANDROID_NDK)
     target_include_directories(mic_gain_test PRIVATE ${CMAKE_CURRENT_LIST_DIR}/src)
     target_compile_features(mic_gain_test PRIVATE cxx_std_17)
     add_test(NAME mic_gain COMMAND mic_gain_test)
+    # The audio device watch (src/audio_watch.h): a side whose callbacks
+    # stopped is restarted, said lost once, retried while it is wanted.
+    add_executable(audio_watch_test ${CMAKE_CURRENT_LIST_DIR}/tests/audio_watch_test.cc)
+    target_include_directories(audio_watch_test PRIVATE ${CMAKE_CURRENT_LIST_DIR}/src)
+    target_compile_features(audio_watch_test PRIVATE cxx_std_17)
+    add_test(NAME audio_watch COMMAND audio_watch_test)
     # The data channel receive budget (src/recv_budget.h): bytes queued for
     # the host are counted, the cap trips once and closes the channel.
     add_executable(recv_budget_test ${CMAKE_CURRENT_LIST_DIR}/tests/recv_budget_test.cc)

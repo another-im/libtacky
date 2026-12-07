@@ -54,9 +54,13 @@ namespace {
 // part after the colon is matched too, and the human-readable name last: the
 // alternative was "output device unavailable, using default" on every call
 // after switching backends, for a device that is right there.
-int IndexOf(bool capture, const std::string& id) {
+int IndexOf(bool capture, const std::string& id) { return AudioDeviceIndex(E()->adm, capture, id); }
+
+}  // namespace
+
+int AudioDeviceIndex(scoped_refptr<AudioDeviceModule> adm, bool capture, const std::string& id) {
     if (id.empty()) return -1;
-    std::vector<AudioDevice> devices = AudioDevices(E()->adm, capture);
+    std::vector<AudioDevice> devices = AudioDevices(adm, capture);
     for (size_t i = 0; i < devices.size(); i++) {
         if (devices[i].id == id) return static_cast<int>(i);
     }
@@ -72,6 +76,8 @@ int IndexOf(bool capture, const std::string& id) {
     }
     return -1;
 }
+
+namespace {
 
 // Switching device needs the stream stopped and rebuilt around it. A device
 // that will not open gives way to the default (index 0) so the stream comes
@@ -110,10 +116,14 @@ void SelectDevice(uint64_t tag, bool capture, const std::string& id) {
     auto kind = capture ? TACKY_MEDIA_DEVICE_CAPTURE : TACKY_MEDIA_DEVICE_PLAYBACK;
     int index = IndexOf(capture, id);
     if (index < 0) {
+        AudioWatchPin(capture, "");
         EmitFallback(tag, kind, id, "no such device in this backend");
         return;
     }
-    if (!UseDevice(capture, index)) EmitFallback(tag, kind, id, "device could not be opened");
+    bool ok = UseDevice(capture, index);
+    // What a restart of the side opens again (audio_watch.cc).
+    AudioWatchPin(capture, ok ? id : "");
+    if (!ok) EmitFallback(tag, kind, id, "device could not be opened");
 }
 
 // Called under g_ops only (AudioAttach, AudioSetVolume), so the policy needs
@@ -210,6 +220,7 @@ void AudioSetDevice(Peer* peer, bool capture, const std::string& id) {
         SelectDevice(peer->tag(), capture, id);
         return;
     }
+    AudioWatchPin(capture, "");
     UseDevice(capture, 0);
 }
 

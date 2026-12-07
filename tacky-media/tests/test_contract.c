@@ -61,6 +61,12 @@
  *             audio and a video line to a muted call with the camera open
  *             for a preview: neither new track of ours sends until the
  *             volume and attach_video_sender say so
+ *   audio_resume (test_contract_webrtc only) the device module's playout,
+ *             then its recording, dead while it says it runs: silent for
+ *             good unwatched; watched, back by itself at the first restart
+ *             with nothing said, or, with the endpoint back only at the
+ *             fourth init, said deviceLost once on every pc with audio and
+ *             back after
  *   exit      a process that exits with a backend open, a pc sending
  *             audio and video on it, exits cleanly: no engine torn down by
  *             the static destructors under its own threads
@@ -1802,6 +1808,118 @@ static void t_muted(void)
     A.route = B.route = 0;
 }
 
+/* audio_resume: the device module's side that stops by itself (Windows
+ * after a resume: the render thread ended, Playing() still true) comes back
+ * by itself (src/audio_watch.cc), quietly when a first restart heals it,
+ * said once as deviceLost when the endpoint takes longer to come back. */
+static int g_aside;
+static uint64_t g_amark;
+static int audio_flows(int from)
+{
+    (void)from;
+    tacky_media_test_audio_side s;
+    if (tacky_media_test_audio(g_aside, &s) != TACKY_MEDIA_OK) return 0;
+    return s.wanted && s.beats > g_amark + 50;   /* half a second of callbacks */
+}
+static int losts(side *sd, const char *pc, tacky_media_device_kind kind, int from)
+{
+    int n = 0;
+    for (int i = from; i < g_nrec; i++) {
+        rec *r = &g_rec[i];
+        if (r->s == sd && r->type == TACKY_MEDIA_EV_DEVICE_LOST && strcmp(r->pc, pc) == 0 && r->i1 == (int)kind)
+            n++;
+    }
+    return n;
+}
+static int a_heard_lost(int from) { return losts(&A, "resume", TACKY_MEDIA_DEVICE_PLAYBACK, from) > 0; }
+
+static uint64_t audio_beats(int capture, tacky_media_test_audio_side *s)
+{
+    EQ(tacky_media_test_audio(capture, s), TACKY_MEDIA_OK);
+    return s->beats;
+}
+
+static void t_audio_resume(void)
+{
+    int from = g_nrec;
+    g_pc = "resume";
+    tacky_media_peer_config c = local_cfg(0, TACKY_MEDIA_ROLE_OFFERER);
+    tacky_media_pc *a;
+    EQ(tacky_media_create_peer(A.b, "resume", &c, &a), TACKY_MEDIA_OK);
+    EQ(tacky_media_add_track(a, "mic", TACKY_MEDIA_AUDIO, TACKY_MEDIA_SENDRECV), TACKY_MEDIA_OK);
+    EQ(tacky_media_attach_audio(a, "mic", NULL), TACKY_MEDIA_OK);
+    B.callee = local_cfg(0, TACKY_MEDIA_ROLE_AUTO);
+    A.route = B.route = 1;
+    EQ(tacky_media_set_local_description(a, NULL, NULL), TACKY_MEDIA_OK);
+    CHECK(pump(20.0, both_up, from));
+    tacky_media_pc *bp = tacky_media_peer(B.b, "resume");
+    CHECK(bp);
+    tacky_media_test_audio_side s;
+    for (g_aside = 0; g_aside < 2; g_aside++) {
+        g_amark = audio_beats(g_aside, &s);
+        CHECK(s.wanted && s.running);
+        CHECK(pump(5.0, audio_flows, from));
+    }
+
+    /* The watch off, as before: the dead device stays dead, the module
+     * saying all along that it plays. */
+    tacky_media_test_audio_watch(-1);
+    tacky_media_test_audio_fault(0, 1, 0);
+    settle(0.3);
+    uint64_t mark = audio_beats(0, &s);
+    settle(1.5);
+    EQ(audio_beats(0, &s), mark);
+    CHECK(s.wanted && s.running);
+    printf("  audio_resume: unwatched, the playout stays silent (%llu callbacks)\n", (unsigned long long)mark);
+
+    /* Watched: back by itself at the first restart, nothing said. */
+    int restarts = s.restarts;
+    int r0 = g_nrec;
+    tacky_media_test_audio_watch(400);
+    g_aside = 0;
+    g_amark = mark;
+    CHECK(pump(5.0, audio_flows, r0));
+    audio_beats(0, &s);
+    EQ(s.restarts, restarts + 1);
+    EQ(losts(&A, "resume", TACKY_MEDIA_DEVICE_PLAYBACK, r0), 0);
+    printf("  audio_resume: watched, the playout restarted once and plays\n");
+
+    /* The endpoint back only at the fourth init: said lost once, on every
+     * pc with audio, and the sound back by itself after. */
+    int r1 = g_nrec;
+    restarts = s.restarts;
+    tacky_media_test_audio_fault(0, 1, 3);
+    settle(0.3);
+    g_amark = audio_beats(0, &s);
+    CHECK(pump(10.0, a_heard_lost, r1));
+    CHECK(pump(20.0, audio_flows, r1));
+    audio_beats(0, &s);
+    printf("  audio_resume: the endpoint gone for three inits: %d restarts, lost said %d/%d (A/B)\n",
+           s.restarts - restarts, losts(&A, "resume", TACKY_MEDIA_DEVICE_PLAYBACK, r1),
+           losts(&B, "resume", TACKY_MEDIA_DEVICE_PLAYBACK, r1));
+    EQ(s.restarts - restarts, 4);
+    EQ(losts(&A, "resume", TACKY_MEDIA_DEVICE_PLAYBACK, r1), 1);
+    EQ(losts(&B, "resume", TACKY_MEDIA_DEVICE_PLAYBACK, r1), 1);
+    rec *l = find(&A, "resume", TACKY_MEDIA_EV_DEVICE_LOST, r1);
+    CHECK(l && strcmp(l->a, "") == 0 && l->text && strstr(l->text, "playback"));
+
+    /* The microphone the same. */
+    int r2 = g_nrec;
+    tacky_media_test_audio_fault(1, 1, 0);
+    settle(0.3);
+    g_aside = 1;
+    g_amark = audio_beats(1, &s);
+    CHECK(pump(5.0, audio_flows, r2));
+    EQ(losts(&A, "resume", TACKY_MEDIA_DEVICE_CAPTURE, r2), 0);
+    printf("  audio_resume: the recording restarted and records\n");
+
+    tacky_media_test_audio_watch(0);
+    EQ(fatal_errors("resume", from), 0);
+    EQ(tacky_media_close_peer(bp), TACKY_MEDIA_OK);
+    EQ(tacky_media_close_peer(a), TACKY_MEDIA_OK);
+    A.route = B.route = 0;
+}
+
 /* pump with A alone polled: B's events stay queued, as a host that does not
  * read leaves them. */
 static int a_only(double secs, int (*done)(int), int from)
@@ -2163,6 +2281,7 @@ static const struct { const char *name; void (*fn)(void); } tests[] = {
     { "callback", t_callback }, { "refused", t_refused },
 #ifdef TEST_WEBRTC_HOOKS
     { "hooks", t_hooks }, { "reap", t_reap }, { "screen_stop", t_screen_stop }, { "muted", t_muted },
+    { "audio_resume", t_audio_resume },
 #endif
     { "exit", t_exit }, { "flood", t_flood },
 };

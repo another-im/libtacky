@@ -68,8 +68,17 @@ Both keep the header; where the header leaves room, this one does:
   devices and levels, `tacky_media_set_audio_device` moves every pc's audio.
   Mute is the track disabled; the OS microphone level is written only for a
   new positive level (`src/mic_gain.h`). An id the module does not know, or
-  that will not open, is `deviceFallback`, as at attach. `deviceLost` never
-  comes: the module says nothing when a device goes. When no platform module
+  that will not open, is `deviceFallback`, as at attach. `deviceLost` comes
+  from a watch of the module (`src/audio_watch.h`, `.cc`, since 2026-12-07):
+  the module forwarded through one that counts its audio callbacks, and a
+  side libwebrtc started whose callbacks stop for 2 s (Windows' render
+  thread ended by a resume's invalidated endpoint, Playing() still true), or
+  that no longer runs, is stopped, its device chosen again (the one picked,
+  else the default, on Windows the communications endpoint as it is now),
+  initialised and started. A first restart that heals it says nothing; one
+  that did not is `deviceLost` on every pc with audio, once, and the
+  restarts go on (1 s doubling to 10 s) until the sound is back. Not on
+  Android, which routes its own audio. When no platform module
   opens at all (no sound server), libwebrtc's dummy stands in so calls still
   connect; it moves no audio, so every `tacky_media_attach_audio` says
   `error op attachAudio kind capture` and `kind playback fatal 0`, and the

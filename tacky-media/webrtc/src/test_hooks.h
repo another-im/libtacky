@@ -60,6 +60,34 @@ TACKY_MEDIA_API int tacky_media_test_add_video(tacky_media_pc *pc, const char *t
 TACKY_MEDIA_API int tacky_media_test_tracks(tacky_media_pc *pc, int *audio_on, int *audio,
                                             int *video_on, int *video);
 
+/* The device module's watch (src/audio_watch.h) of one side, capture
+ * nonzero for recording: the audio callbacks the module made so far,
+ * whether libwebrtc wants the side running and the module says it runs,
+ * the restarts the watch made and the losses it said (deviceLost).
+ * TACKY_MEDIA_E_FAILURE when no module is watched (no engine, Android, the
+ * dummy module). */
+typedef struct {
+    uint64_t beats;
+    int      wanted;
+    int      running;
+    int      restarts;
+    int      lost;
+} tacky_media_test_audio_side;
+TACKY_MEDIA_API int tacky_media_test_audio(int capture, tacky_media_test_audio_side *out);
+
+/* The watch's stall: 0 its default (2 s), > 0 that many ms, < 0 no watch at
+ * all (as before 2026-12-07: a side that stops stays silent). Process-wide. */
+TACKY_MEDIA_API void tacky_media_test_audio_watch(int stall_ms);
+
+/* TACKY_MEDIA_WEBRTC_DUMMY_AUDIO's module plays a device that goes, for one
+ * side (capture nonzero for recording): dead nonzero, its callbacks stop
+ * while the module still says it runs (Windows' render thread ended by
+ * AUDCLNT_E_DEVICE_INVALIDATED after a resume); the side's next
+ * `refuse_inits` inits fail (the endpoint not back yet), and the first init
+ * that succeeds brings the callbacks back. Process-wide; nothing on the
+ * platform modules. */
+TACKY_MEDIA_API void tacky_media_test_audio_fault(int capture, int dead, int refuse_inits);
+
 #ifdef __cplusplus
 }
 #endif

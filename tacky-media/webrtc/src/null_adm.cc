@@ -10,6 +10,7 @@
 // of full scale instead of silence: a native sender whose sound a receiver
 // can tell from nothing (an encrypted call's frames decoded, not concealed).
 #include "backend.h"
+#include "test_hooks.h"
 
 #include <atomic>
 #include <cmath>
@@ -23,6 +24,22 @@
 namespace tackywebrtc {
 namespace {
 using namespace webrtc;
+
+// tacky_media_test_audio_fault, per side ([0] playout, [1] recording): the
+// callbacks stopped while the side still says it runs, and inits to refuse.
+std::atomic<bool> g_dead[2] = {false, false};
+std::atomic<int> g_refuse_inits[2] = {0, 0};
+
+// An init of side `s`: refused while refusals are left, else the side's
+// device back.
+int32_t FaultInit(int s) {
+    int left = g_refuse_inits[s].load();
+    while (left > 0) {
+        if (g_refuse_inits[s].compare_exchange_weak(left, left - 1)) return -1;
+    }
+    g_dead[s] = false;
+    return 0;
+}
 
 class NullAdm : public AudioDeviceModule {
  public:
@@ -74,10 +91,10 @@ class NullAdm : public AudioDeviceModule {
     int32_t SetRecordingDevice(uint16_t) override { return 0; }
     int32_t SetRecordingDevice(WindowsDeviceType) override { return 0; }
     int32_t PlayoutIsAvailable(bool* available) override { *available = true; return 0; }
-    int32_t InitPlayout() override { return 0; }
+    int32_t InitPlayout() override { return FaultInit(0); }
     bool PlayoutIsInitialized() const override { return true; }
     int32_t RecordingIsAvailable(bool* available) override { *available = true; return 0; }
-    int32_t InitRecording() override { return 0; }
+    int32_t InitRecording() override { return FaultInit(1); }
     bool RecordingIsInitialized() const override { return true; }
     int32_t InitSpeaker() override { return 0; }
     bool SpeakerIsInitialized() const override { return true; }
@@ -136,7 +153,7 @@ class NullAdm : public AudioDeviceModule {
             std::this_thread::sleep_until(next);
             std::lock_guard<std::mutex> guard(mu_);
             if (transport_ == nullptr) continue;
-            if (recording_) {
+            if (recording_ && !g_dead[1]) {
                 uint32_t level = 0;
                 if (tone_hz_ > 0) {
                     for (size_t i = 0; i < kFrame; i++, phase_++) {
@@ -148,7 +165,7 @@ class NullAdm : public AudioDeviceModule {
                 transport_->RecordedDataIsAvailable(silence, kFrame, 2, 1, kRate, 0, 0, 0, false,
                                                     level);
             }
-            if (playing_) {
+            if (playing_ && !g_dead[0]) {
                 size_t got = 0;
                 int64_t elapsed = 0, ntp = 0;
                 transport_->NeedMorePlayData(kFrame, 2, 1, kRate, played, got, &elapsed, &ntp);
@@ -169,3 +186,9 @@ class NullAdm : public AudioDeviceModule {
 scoped_refptr<AudioDeviceModule> CreateNullAdm(int tone_hz) { return make_ref_counted<NullAdm>(tone_hz); }
 
 }  // namespace tackywebrtc
+
+void tacky_media_test_audio_fault(int capture, int dead, int refuse_inits) {
+    int s = capture ? 1 : 0;
+    tackywebrtc::g_refuse_inits[s] = refuse_inits > 0 ? refuse_inits : 0;
+    tackywebrtc::g_dead[s] = dead != 0;
+}

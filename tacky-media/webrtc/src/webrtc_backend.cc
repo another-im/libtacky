@@ -613,6 +613,38 @@ class AudioStatsCb : public RTCStatsCollectorCallback {
     std::string handle_;
 };
 
+// On the signaling thread: the device module's side stopped by itself and a
+// first restart did not bring it back (audio_watch.cc). The module is the
+// process's, so every pc with audio hears it: deviceLost (ABI 1.1), or an
+// older caller's advisory `error op attachAudio`. The watch goes on
+// restarting it; nothing for the caller to do but tell the user. g_ops is
+// only tried, as in AudioStatsTick, and the try made again shortly.
+void EmitAudioLost(bool capture, const std::string& id, const std::string& why) {
+    Engine* e = E();
+    std::unique_lock<std::mutex> ops(g_ops, std::try_to_lock);
+    if (!ops.owns_lock()) {
+        TaskQueueBase::Current()->PostDelayedTask(
+            [capture, id, why] { EmitAudioLost(capture, id, why); }, TimeDelta::Millis(50));
+        return;
+    }
+    auto kind = capture ? TACKY_MEDIA_DEVICE_CAPTURE : TACKY_MEDIA_DEVICE_PLAYBACK;
+    RTC_LOG(LS_WARNING) << "tacky-media: " << why;
+    for (tacky_media_backend* b : e->backends) {
+        for (auto& pc : b->pcs) {
+            if (pc->closed || pc->preview || !pc->audio) continue;
+            if ((b->cfg.abi & 0xffffu) < 1) {
+                EmitError(pc->tag, "attachAudio", why, false, kind);
+                continue;
+            }
+            auto it = NewItem(TACKY_MEDIA_EV_DEVICE_LOST);
+            it->ev.u.device_lost.kind = kind;
+            it->ev.u.device_lost.id = it->Keep(id);
+            it->ev.u.device_lost.reason = it->Keep(why);
+            Emit(pc->tag, std::move(it));
+        }
+    }
+}
+
 // On the signaling thread. g_ops is only tried: an op holding it may be
 // waiting on this very thread (BlockingCall), and a tick skipped is no loss.
 void AudioStatsTick() {
@@ -650,7 +682,20 @@ bool MakeFactory() {
     deps.signaling_thread = e->signaling.get();
     deps.env = CreateEnvironment();
     Environment env = *deps.env;
-    e->adm = e->worker->BlockingCall([&] { return CreateAdm(env); });
+    Thread* signaling = e->signaling.get();
+    e->adm = e->worker->BlockingCall([&] {
+        scoped_refptr<AudioDeviceModule> adm = CreateAdm(env);
+#if !defined(WEBRTC_ANDROID)
+        // A platform module (or the rigs' null one) watched: a side that
+        // stops by itself is started again (audio_watch.cc).
+        if (adm != nullptr && !E()->no_audio_device) {
+            adm = WatchAdm(adm, [signaling](bool capture, const std::string& id, const std::string& why) {
+                signaling->PostTask([capture, id, why] { EmitAudioLost(capture, id, why); });
+            });
+        }
+#endif
+        return adm;
+    });
     deps.adm = e->adm;
     EnableMediaWithDefaults(deps);
     e->factory = CreateModularPeerConnectionFactory(std::move(deps));
@@ -664,6 +709,7 @@ void StopEngine() {
     // What the signaling thread has queued runs first: a LocalObs's
     // release of its pc among it.
     if (e->factory != nullptr) e->signaling->BlockingCall([] {});
+    if (e->adm != nullptr) e->worker->BlockingCall([] { AudioWatchStop(); });
     e->factory = nullptr;
     e->adm = nullptr;
     e->signaling.reset();
@@ -1222,6 +1268,7 @@ int tacky_media_create_peer(tacky_media_backend* b, const char* id,
     if (e->factory == nullptr ||
         (e->live == 0 && e->adm != nullptr &&
          !e->worker->BlockingCall([&] { return e->adm->Initialized(); }))) {
+        if (e->adm != nullptr) e->worker->BlockingCall([] { AudioWatchStop(); });
         e->factory = nullptr;
         e->adm = nullptr;
         if (!MakeFactory()) return TACKY_MEDIA_E_FAILURE;
