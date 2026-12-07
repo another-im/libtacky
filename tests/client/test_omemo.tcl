@@ -4380,6 +4380,50 @@ test omemo-v2-fromless-key-exchange-under-another-jid-is-refused {a key exchange
         lappend got [::test::omemo::bodies]
     } -result {{{[OMEMO] Message refused: written for another conversation}} urn:xmpp:omemo:2 sce {} {{to juliet}}}
 
+# The same for OMEMO 0.3 (audit 2026-12-07 E2), which has no envelope at
+# all: nothing inside the encryption ever names the sender, so a key
+# exchange that makes a session where there was none, its identity key
+# pinned under another bare JID, is refused -- a message and a key transport
+# alike, since either would pin romeo's key under mallory.
+proc ::test::omemo::legacySendsAs {from enc} {
+    variable JULIET; variable JBARE
+    j message -from $from -to $JULIET -type chat -id m[incr ::test::omemo::seq] {
+        j #as-is [::xmpp::client::omemo::encToNode $enc]
+        j encryption -ns urn:xmpp:eme:0 -namespace [::xmpp::client::omemo::ns legacy] -name OMEMO
+        j body -body "I sent you an OMEMO encrypted message but your client doesn't support OMEMO."
+        j stanza-id -ns urn:xmpp:sid:0 -id sid-$::test::omemo::seq -by $JBARE
+    }
+}
+
+test omemo-legacy-key-exchange-under-another-jid-is-refused {a 0.3 key exchange sent on as mallory's, its identity key pinned under romeo, is refused, leaves mallory no session and no device, and romeo's own copy still opens} \
+    {*}$common -body {
+        ::test::omemo::up
+        ::test::omemo::romeoLearnsJuliet legacy
+        c feed [::test::omemo::romeoSends "romeo's own"]
+        $::R heal $::test::omemo::JBARE [c omemo device_id] legacy
+        c clear
+        set enc [dict get [$::R encrypt legacy [list $::test::omemo::JBARE] \
+            [encoding convertto utf-8 "to juliet"]] enc]
+        c feed [::test::omemo::legacySendsAs mallory@evil.lit/x $enc]
+        set got [list [::test::omemo::bodies] [c omemo Session mallory@evil.lit $::test::omemo::RDEV legacy] \
+            [c omemo Row mallory@evil.lit $::test::omemo::RDEV]]
+        c clear
+        c feed [::test::omemo::legacySendsAs $::test::omemo::ROMEO/garden $enc]
+        lappend got [::test::omemo::bodies]
+    } -result {{{[OMEMO] Message refused: written for another conversation}} {} {} {{to juliet}}}
+
+test omemo-legacy-key-transport-under-another-jid-is-refused {a 0.3 key transport that makes a session, sent on as mallory's under romeo's pinned identity key, shows nothing and leaves mallory no session and no device} \
+    {*}$common -body {
+        ::test::omemo::up
+        ::test::omemo::romeoLearnsJuliet legacy
+        c feed [::test::omemo::romeoSends "romeo's own"]
+        set enc [dict get [$::R heal $::test::omemo::JBARE [c omemo device_id] legacy] enc]
+        c clear
+        c feed [::test::omemo::legacySendsAs mallory@evil.lit/x $enc]
+        list [::test::omemo::bodies] [c omemo Session mallory@evil.lit $::test::omemo::RDEV legacy] \
+            [c omemo Row mallory@evil.lit $::test::omemo::RDEV]
+    } -result {{} {} {}}
+
 test omemo-v2-envelope-for-someone-else-is-refused {an envelope written for another recipient, delivered to juliet, is refused} \
     {*}$common -body {
         ::test::omemo::up

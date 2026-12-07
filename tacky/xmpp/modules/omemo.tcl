@@ -4692,13 +4692,17 @@ tacky::type tacky_omemo {
         # mallory's, and alice's text reads as mallory's). One whose
         # identity key is pinned under another bare JID is refused, and
         # nothing it moved stays; a message under a session there is, or a key
-        # exchange with <from/>, is read.
-        if {$kex && [lindex $kept 1] eq "" && $p eq "v2" && !$relayed
-                && [dict get $d status] eq "ok" && ![dict getdef $d is_key_transport 0]
+        # exchange with <from/>, is read. OMEMO 0.3 has no envelope, so
+        # nothing in it ever names the sender: there every such key exchange
+        # is refused, a key transport too, which would pin alice's key under
+        # mallory all the same (audit 2026-12-07 E2).
+        if {$kex && [lindex $kept 1] eq "" && !$relayed
+                && [dict get $d status] eq "ok"
                 && [$self KeyPinnedElsewhere $jid $key]
-                && ![EnvelopeNamesSender [dict get $d plaintext]]} {
+                && ($p eq "legacy" || (![dict getdef $d is_key_transport 0]
+                    && ![EnvelopeNamesSender [dict get $d plaintext]]))} {
             $self UndoMove $jid $dev $p $kept $sessBefore
-            jlog warn "OMEMO v2 from $jid/$dev: a key exchange without <from/> under an identity key pinned for another JID; refused"
+            jlog warn "OMEMO $p from $jid/$dev: a key exchange [expr {$p eq "v2" ? "without <from/> " : ""}]under an identity key pinned for another JID; refused"
             return [dict replace $d status unattributed sender_fingerprint $key]
         }
         if {[dict get $d status] eq "ok"} { set row [$self Active $row $when] }
@@ -6283,7 +6287,7 @@ tacky::type tacky_omemo {
         # A payload-less element that does not open has nothing to show: a
         # key transport for our other devices carries no key for us by
         # design.
-        if {!$hasPayload && $status in {not_for_us unlisted no_key no_session crypto}} {
+        if {!$hasPayload && $status in {not_for_us unlisted no_key no_session crypto unattributed}} {
             return [Result keytransport "" $fp $p $dev]
         }
         switch -- $status {
