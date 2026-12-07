@@ -48,6 +48,16 @@ test mucservice-disco-the-flags-follow-the-configuration {a hidden, members-only
     list [lrange [features $r] end-3 end] [dict get [roominfo $r] muc#roomconfig_whois]
 } -result {{muc_hidden muc_membersonly muc_moderated muc_nonanonymous} anyone}
 
+test mucservice-disco-says-whether-a-password-is-needed-and-whether-the-room-lasts {a room with a password says muc_passwordprotected, not muc_unsecured; one the backend calls not persistent says muc_temporary, not muc_persistent; the password itself is in no answer} {*}$common -body {
+    up
+    set flags {muc_passwordprotected muc_unsecured muc_persistent muc_temporary}
+    set a [lindex [iq get $ROMEO $R1 $DI] 0]
+    tacky::xmpp::mucservice::mem room $::M $R1 {password s3same persistent 0}
+    set b [lindex [iq get $ROMEO $R1 $DI] 0]
+    list [lmap f [features $a] { expr {$f in $flags ? $f : [continue]} }] \
+        [lmap f [features $b] { expr {$f in $flags ? $f : [continue]} }] [string match *s3same* $b]
+} -result {{muc_persistent muc_unsecured} {muc_temporary muc_passwordprotected} 0}
+
 test mucservice-disco-an-unknown-room-is-item-not-found-and-items-are-empty {disco#info of a room the backend does not have is item-not-found; a room's disco#items list no occupants} {*}$common -body {
     up
     enter $ROMEO Romeo
