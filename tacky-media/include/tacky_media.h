@@ -524,7 +524,8 @@ TACKY_MEDIA_API void tacky_media_free(void *p);
 typedef struct tacky_media_peer_config {
     const char *const *ice_servers;  /* URLs: stun:host:port, turn:user:pass@host:port
                                         (credentials percent-encoded), turns:... */
-    size_t      ice_server_count;    /* at most 64 */
+    size_t      ice_server_count;    /* at most 64, each at most 1024 bytes in
+                                        libtackymedia (TACKY_MEDIA_E_INVALID past it) */
     int         data;          /* 1: a data pc: one data channel, no media;
                                   needs TACKY_MEDIA_CAP_DATA_CHANNEL             */
     tacky_media_role  role;

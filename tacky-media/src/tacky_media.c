@@ -766,6 +766,11 @@ static void finish_section(section *s, const char *start, const char *end)
  * line by the thousand, each line's mid checked against every track
  * (have_mid), under the backend's lock. */
 #define TM_MAX_MLINES 64
+/* The most candidates of the peer's one pc takes (tacky_media.h). */
+#define TM_MAX_REMOTE_CANDIDATES 256
+/* The longest ICE server URL a pc takes: libdatachannel parses each with a
+ * std::regex, whose recursion grows with the input. */
+#define TM_MAX_ICE_URL 1024
 
 static size_t count_mlines(const char *sdp)
 {
@@ -1443,7 +1448,7 @@ int tacky_media_create_peer(tacky_media_backend *b, const char *id, const tacky_
         (unsigned)c->role > TACKY_MEDIA_ROLE_ANSWERER || c->ice_server_count > 64)
         return TACKY_MEDIA_E_INVALID;
     for (size_t i = 0; i < c->ice_server_count; i++)
-        if (!c->ice_servers[i]) return TACKY_MEDIA_E_INVALID;
+        if (!c->ice_servers[i] || strlen(c->ice_servers[i]) > TM_MAX_ICE_URL) return TACKY_MEDIA_E_INVALID;
     pthread_mutex_lock(&b->lock);
     int rc = TACKY_MEDIA_OK;
     tacky_media_pc *pc = NULL;

@@ -190,6 +190,21 @@ test media-ice-server-with-a-bad-port-transport-or-host-is-left-out {a service w
         media_opt [lindex [mockrtc::calls create-peer] 0] -ice-servers
     } -result {stun:stun.example.com:3478}
 
+test media-ice-server-url-past-its-bound-is-left-out {a service whose URL would pass 1024 bytes (a TURN password of 1100) is dropped, as libdatachannel's URL regex recurses with the length; the others kept} \
+    {*}$media_env -body {
+        set sid [c.calls start -to peer@example.com]
+        c.conn feed [calls_jmi_in proceed $sid $::MEDIA_PEER]
+        set id [xsearch [calls_last_written] -get @id]
+        c.conn feed [j iq -type result -from test.example.com \
+            -to user@test.example.com -id $id {
+            j services -ns urn:xmpp:extdisco:2 {
+                j service -type turn -host turn.example.com -port 3478 -username u -password [string repeat p 1100]
+                j service -type stun -host stun.example.com -port 3478
+            }
+        }]
+        media_opt [lindex [mockrtc::calls create-peer] 0] -ice-servers
+    } -result {stun:stun.example.com:3478}
+
 # Audit S10: a backend refusing the pc (an ICE URL it cannot parse, say)
 # fails the call at once, with <Failed> and a terminate, on either side,
 # rather than leave it to the setup timer a minute on.

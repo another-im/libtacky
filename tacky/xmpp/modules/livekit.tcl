@@ -415,8 +415,10 @@ tacky::type::macro livekit_engine {ns} {
     # stun:, stuns:, turn: or turns: URL per entry, a TURN server's
     # username and credential percent-encoded into it (turn:N:C@host:port
     # ?transport=udp; the remote backend moves them out again for the
-    # page). Another scheme, or a URL with credentials of its own, is
-    # left out; 64 at most (tacky_media.h).
+    # page). Another scheme, a URL with credentials of its own, or one
+    # longer than 1024 bytes once built (tacky_media.h's bound, which
+    # libdatachannel's URL regex would overflow its stack on), is left
+    # out; 64 at most (tacky_media.h).
     proc IceUrls {servers} {
         set out {}
         foreach srv $servers {
@@ -432,7 +434,9 @@ tacky::type::macro livekit_engine {ns} {
                     set userinfo "[PctEncode $user]:[PctEncode $pass]@"
                 }
                 if {$scheme in {stun stuns}} { set query "" }
-                lappend out "$scheme:$userinfo$hostport$query"
+                set u "$scheme:$userinfo$hostport$query"
+                if {[string length $u] > 1024} continue
+                lappend out $u
                 if {[llength $out] >= 64} { return $out }
             }
         }
