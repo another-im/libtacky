@@ -268,7 +268,12 @@ proc await_sole_device {acc peer {timeout 30000}} {
 # is a pre-approval (RFC 6121 §3.4), which a server need not keep and
 # MongooseIM drops; ejabberd and Prosody happened to take it. A side whose
 # roster already says `from` or `both` (an earlier test's) has nothing to
-# approve. Call it with the presence <Changed> waits already armed.
+# approve. Call it with the presence <Changed> waits already armed. It
+# returns once both rosters say `both`: an approval is only written when
+# `approve` returns, and a side still at `to` sees the other's presence
+# (and caps) while the other does not see its own, so what goes only to a
+# party that sees our presence (receipts, markers, chat states) would not
+# go yet.
 proc server_befriend {a b {timeout 10000}} {
     set ns ::test::helpers::befriend
     set tags {}
@@ -291,6 +296,15 @@ proc server_befriend {a b {timeout 10000}} {
                 vwait ${ns}(tick)
             }
             tacky roster approve -acc $acc -jid $peer
+        }
+        set deadline [expr {[clock milliseconds] + $timeout}]
+        while {[tacky roster subscription -acc $a -jid $b] ne "both"
+                || [tacky roster subscription -acc $b -jid $a] ne "both"} {
+            if {[clock milliseconds] > $deadline} {
+                error "$a and $b not subscribed both ways: [tacky roster subscription -acc $a -jid $b] / [tacky roster subscription -acc $b -jid $a]"
+            }
+            after 50 [list set ${ns}(tick) 1]
+            vwait ${ns}(tick)
         }
     } finally {
         foreach tag $tags { catch {tacky unlisten $tag} }
