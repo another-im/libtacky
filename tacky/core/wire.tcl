@@ -503,6 +503,8 @@ tacky::type ::tacky::core::wire::jsonify_type {
         account/server_info     server_info
         account/xml_console     {dict {enabled bool backlog {list {dict {bytes int ts int}}}}}
         account/outage_status   {dict {addresses list fetched_at int active bool planned bool beginning int expected_end int messages {map string}}}
+        account/inspect_conversations_backup {dict {version int created int exists bool}}
+        account/import_conversations_backup {dict {created bool messages int duplicates int chats int skipped int device int sessions int devices int}}
         setting/certificates    {list {dict {trusted_at int ignore_until int ignored_at int expired bool}}}
         setting/trust_certificate {dict {}}
         setting/ignore_certificate_errors int
@@ -573,7 +575,7 @@ tacky::type ::tacky::core::wire::jsonify_type {
         geoloc/allowed          list
         color/of                {dict {angle double rgb {list int}}}
         color/batch             {map string}
-        library/version         {dict {known list protocols list}}
+        library/version         {dict {known list protocols list features list}}
         setting/get_many        {map string}
         vcard/nick              string
         vcard/get               {dict {fetched bool updated int email list tel list urls list impp list}}
@@ -663,6 +665,8 @@ tacky::type ::tacky::core::wire::jsonify_type {
         conn/<State>            {dict {retry_in int attempt int}}
         account/<CertificateUntrusted> {dict {not_before int not_after int changed bool exception_ended bool registration bool}}
         account/<XmlConsole>    {dict {bytes int ts int}}
+        account/<ConversationsImported> {dict {messages int chats int device int}}
+        account/<ConversationsImportProgress> {dict {done int total int}}
         account/<ServiceOutage> {dict {active bool planned bool beginning int expected_end int}}
         account/<Ready>         {dict {guest bool}}
         setting/<CertificateUntrusted> {dict {not_before int not_after int changed bool exception_ended bool}}

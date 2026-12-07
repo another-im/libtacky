@@ -114,6 +114,8 @@ proc isArgs {module method} {
         account/untrust_certificate { return [list acc $A host example.com] }
         account/exists              { return [list acc $A] }
         account/get                 { return [list acc $A] }
+        account/import_conversations_backup { return [list path $::isDir/none.ceb password x enable 0] }
+        account/inspect_conversations_backup { return [list path $::isDir/none.ceb] }
         account/invalidate_fast_token { return [list acc $A] }
         account/link_device         { return [list acc $A timeout 500] }
         account/list                { return [list enabled 1] }
@@ -495,7 +497,7 @@ test wire-surface-requests-all-answered \
             return "unanswered: [join $silent {, }]"
         }
         return "all $answered answered"
-    } -result {all 576 answered}
+    } -result {all 578 answered}
 
 test wire-surface-no-internal-errors \
     {an error reply names a condition, not a Tcl internal} \

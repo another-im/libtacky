@@ -2,6 +2,35 @@
 
 ## Unreleased
 
+Added
+- A Conversations backup (.ceb, from Android's Conversations or a fork
+  that keeps its format: Monocles, Cheogram, blabber.im) is imported into
+  an account: `account inspect_conversations_backup` reads its header
+  without the password, `account import_conversations_backup` makes the
+  account (or uses the one here), stores its 1:1 and room history beside
+  what is there, never twice, and carries its OMEMO 0.3 device over whole
+  -- the same device id and identity, its pre-keys, its sessions
+  (libsignal's records converted) and the peers' keys with their trust --
+  so its peers' sessions go on; `<ConversationsImported>` says what was
+  done. Both file versions Conversations has written are read (JSON rows,
+  and the older SQL statements as data, never run); another OMEMO identity
+  on the account is replaced only with `replace_omemo`, and a peer device
+  the user refused here (untrusted, compromised, or refused before its key
+  came) stays refused whatever the backup says of it. Tested against
+  files written as Conversations writes them, not yet one a real
+  Conversations wrote (tacky/xmpp/modules/cebimport.tcl).
+- The Conversations import runs as a job: the request is answered when
+  it is over, the event loop turning between slices of rows meanwhile
+  (connections, timers and other requests go on), and `account
+  <ConversationsImportProgress>` tells the phase (decrypt, read, omemo,
+  accounts, messages, finishing) with `done` of `total`, at most every
+  250 ms within a phase. A second import while one runs is refused
+  (BUSY); one that fails part of the way keeps the OMEMO rows whole and
+  the messages stored so far, and importing again adds the rest.
+- `library version` answers `features`, the optional APIs this library
+  has (`conversations_backup` now), so a host built against several
+  releases offers only what is there.
+
 Wire
 - MUX: a feed channel's bookmark is
   `https://ns.another.im/mux/pubsub-node-bookmark/0`; the old

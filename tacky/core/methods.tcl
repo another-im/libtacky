@@ -15,8 +15,9 @@ namespace eval ::tacky::core::wire {
         account {
             add add_from_uri certificates change_password connect disable
             disconnect disconnected enable exists get
-            ignore_certificate_errors invalidate_fast_token link_device list
-            oauth_begin oauth_finish outage_status parse_uri remove
+            ignore_certificate_errors import_conversations_backup
+            inspect_conversations_backup invalidate_fast_token link_device
+            list oauth_begin oauth_finish outage_status parse_uri remove
             server_info set trust_certificate unregister untrust_certificate
             user_agent_id xml_console
         }
@@ -290,6 +291,8 @@ namespace eval ::tacky::core::wire {
         account/exists {acc}
         account/get {acc}
         account/ignore_certificate_errors {acc host}
+        account/import_conversations_backup {password path}
+        account/inspect_conversations_backup {path}
         account/invalidate_fast_token {acc}
         account/link_device {acc}
         account/oauth_begin {acc}
@@ -872,6 +875,7 @@ namespace eval ::tacky::core::wire {
     }
     variable argtypes {
         account/add {anonymous bool i2p bool tor bool}
+        account/import_conversations_backup {enable bool replace_omemo bool}
         account/link_device {device int timeout int}
         account/list {enabled int}
         account/set {i2p bool tor bool}

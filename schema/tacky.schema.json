@@ -545,6 +545,36 @@
       "kind": "enum",
       "values": ["camera", "screen"]
     },
+    "ConversationsBackupInfo": {
+      "doc": "What a Conversations backup (.ceb, Android's Conversations and its forks) says of itself before its password: account inspect_conversations_backup.",
+      "kind": "object",
+      "open": true,
+      "fields": {
+        "app": {"type": "string", "required": true, "doc": "The app that wrote it, as it named itself (Conversations, Monocles, Cheogram, blabber.im ...)."},
+        "created": {"type": "timestamp_s", "required": true, "doc": "When it was written."},
+        "exists": {"type": "bool", "required": true, "doc": "Whether the account is here already."},
+        "jid": {"type": "jid", "required": true, "doc": "The account it holds; its password is the backup's."},
+        "version": {"type": "int", "required": true, "doc": "The file's version: 2 (JSON rows, what Conversations writes now) or 1 (SQL statements, older releases)."}
+      }
+    },
+    "ConversationsImport": {
+      "doc": "What account import_conversations_backup did.",
+      "kind": "object",
+      "open": true,
+      "fields": {
+        "acc": {"type": "jid", "required": true, "doc": "The account imported into."},
+        "app": {"type": "string", "doc": "The app that wrote the backup."},
+        "chats": {"type": "int", "required": true, "doc": "Chats that had messages added."},
+        "created": {"type": "bool", "required": true, "doc": "Whether the account was made by the import (else it was here and kept its settings and password)."},
+        "device": {"type": "int", "required": true, "doc": "The OMEMO device id imported, 0 when none was."},
+        "devices": {"type": "int", "required": true, "doc": "Peer devices (ours among them) whose key and trust came with a session."},
+        "duplicates": {"type": "int", "required": true, "doc": "Messages left out because the account holds them already."},
+        "messages": {"type": "int", "required": true, "doc": "Messages added."},
+        "omemo": {"type": "string", "required": true, "doc": "`imported` (the backup's device is this account's now), `kept` (the account had the backup's identity already and kept its own state of it) or `none` (the backup has no OMEMO identity)."},
+        "sessions": {"type": "int", "required": true, "doc": "OMEMO sessions imported."},
+        "skipped": {"type": "int", "required": true, "doc": "Rows not imported: calls, status lines, private messages in rooms, messages Conversations could not read or had deleted, and files that were never uploaded."}
+      }
+    },
     "DataForm": {
       "doc": "A XEP-0004 data form as form.tcl encodes it.",
       "kind": "object",
@@ -1021,6 +1051,7 @@
       "doc": "What `library version` answers (since 1.3.0).",
       "kind": "object",
       "fields": {
+        "features": {"type": "list<string>", "doc": "Since 1.4.0: the optional APIs this library has, for a host built against several releases to offer only what is there (absent before 1.4.0: none of them): `conversations_backup` (account inspect_conversations_backup and import_conversations_backup)."},
         "known": {"type": "list<string>", "required": true, "doc": "Every protocol this version of the library may carry; the ones not in `protocols` were left out of this build."},
         "protocols": {"type": "list<string>", "required": true, "doc": "The end-to-end encryption protocols this build carries, in the order of `known`: omemo (OMEMO 0.3 and 2), olm (Matrix's Olm and Megolm through a gateway), otr (OTR version 3 secret chats), mtproto (MTProto 2.0 secret chats), livekit (since 1.3.0-beta6, the LiveKit client calls on a LiveKit SFU run on: MatrixRTC's and MUX voice channels'), matrixrtc (MatrixRTC calls, over livekit; not built before tacky-livekit is in the tree). openpgp, OpenPGP for XEP-0373 and XEP-0374, was named by the 1.3.0 betas and removed in 1.3.0. A later library may name more."},
         "version": {"type": "string", "required": true, "doc": "The release, as XEP-0092 answers it (::tacky::version when the host set one)."}
@@ -3292,6 +3323,28 @@
           "reply": "timestamp_s",
           "notes": "Since 1.2.0 the exception is bound to that certificate (before, it accepted any certificate on the host): another one there is refused before anything of the stream or the transfer goes over it, and `<CertificateUntrusted>` comes with changed and previous_sha256 naming the accepted one. An error when no `<CertificateUntrusted>` for the host was emitted since the backend started. A pin held for the host stays, so a changed certificate is flagged again once the week is over. After the end the next connect fails and `<CertificateUntrusted>` comes again with exception_ended. Since 1.2.11, on a stream the exception let through, a SCRAM server-first asking for fewer than 4096 iterations ends the sign-in with an auth error naming the count, before any proof is sent. The browser build cannot honour it."
         },
+        "import_conversations_backup": {
+          "kind": "request",
+          "doc": "Import a Conversations backup (.ceb, written by Android's Conversations or a fork that keeps its format: Monocles, Cheogram, blabber.im; file versions 1 and 2): the account, made when it is not here with the backup's password; its chats' messages (text, and files by their URL, never the file itself), added beside what the account holds and never twice; and its OMEMO 0.3 device, the same device id and identity with its signed and one-time pre-keys, its sessions and its peers' keys with the trust the user gave them, so the device goes on here and the sessions peers hold keep working. The backup is checked whole before anything changes. The account is taken off the network while its store is written and, with `enable` (the default), enabled after: the first connect publishes the device's bundle and device list. Conversations must not go on using the account on the old device: two devices with one id overwrite each other's bundle.",
+          "since": "1.4.0",
+          "args": {
+            "enable": {"type": "bool", "required": false, "doc": "Enable (connect) the account afterwards; default 1. 0 leaves a new account disabled and an existing one as the import left it (disabled when it was enabled)."},
+            "password": {"type": "string", "required": true, "doc": "The backup's password, which is the account's (Conversations encrypts each account's backup under its password)."},
+            "path": {"type": "string", "required": true, "doc": "The .ceb file, a path on the host running Tacky."},
+            "replace_omemo": {"type": "bool", "required": false, "doc": "Replace an OMEMO identity this account has here (another device's) with the backup's; default 0: such an import is refused with errorcode {TACKY CEB OMEMO_CONFLICT} and nothing changes."}
+          },
+          "reply": "ConversationsImport",
+          "notes": "Since 1.4.0 the reply comes when the import is over, which for years of history is minutes, not seconds: a host waits for it without a timeout of its own (anotherim-js lists it among its untimed requests). Meanwhile the import yields to the event loop between slices of rows, so the account's connections and the host's other requests are answered, and <ConversationsImportProgress> tells where it is. One import at a time: another asked meanwhile is refused (BUSY). An import that fails part of the way leaves the account's OMEMO rows as they were (they are written in one commit, just before the messages) and the messages stored so far in place, the account enabled again if it was; importing the same file again adds the rest, nothing twice. Errors (errorcode {TACKY CEB <NAME>}): BUSY, PASSWORD (the password does not open the file, or the file was altered: AES-GCM's tag does not verify), VERSION (a version this does not read), TRUNCATED, FORMAT, TOO_LARGE (256 MiB a file, 512 MiB inflated), ACCOUNT (the account row does not match the header or the password), OMEMO (key material that does not hold together), OMEMO_CONFLICT, IO. Not imported: the roster (not in the backup; the server's comes at the first connect), bookmarks (the server's), reactions, corrections' history, receipts beyond read state, calls, files' bytes, a session's skipped message keys and its older receiving chains (a message of an older ratchet chain still on its way when the backup was made does not open), trust of a peer key no session names, and a one-time pre-key whose id is also a signed pre-key's."
+        },
+        "inspect_conversations_backup": {
+          "kind": "request",
+          "doc": "What a Conversations backup (.ceb) says of itself before its password is asked for: the app that wrote it, the account, when, its version, and whether the account is here. A version this does not read is refused (errorcode {TACKY CEB VERSION}).",
+          "since": "1.4.0",
+          "args": {
+            "path": {"type": "string", "required": true, "doc": "The .ceb file, a path on the host running Tacky."}
+          },
+          "reply": "ConversationsBackupInfo"
+        },
         "invalidate_fast_token": {
           "kind": "request",
           "doc": "Have the next sign-in with the account's FAST token ask the server to invalidate it and issue a replacement (XEP-0484), for a token the user thinks leaked; an enabled account reconnects to do it at once. Answers whether there was a token.",
@@ -3536,6 +3589,28 @@
           "since": "1.3.0-rc1",
           "args": {
             "acc": {"type": "jid"}
+          }
+        },
+        "ConversationsImportProgress": {
+          "doc": "Where a running import_conversations_backup is: told at each new phase and at most every 250 ms within one. The phases, in order: `decrypt` (`done` of `total` compressed bytes inflated), `read` (characters of the rows parsed), `omemo` (OMEMO sessions checked), `accounts` (the account made or taken off the network and the OMEMO rows written: 0, then 1 of 1), `messages` (messages stored of all the backup has to store, duplicates included) and `finishing` (the account enabled); a phase may be left out (`omemo` for a backup with no OMEMO device). `done` never passes `total`; `total` 0 is not known.",
+          "since": "1.4.0",
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account the backup holds, as its header names it."},
+            "done": {"type": "int", "required": true},
+            "path": {"type": "string", "required": true, "doc": "The file being imported, as the request named it."},
+            "phase": {"type": "string", "required": true, "doc": "decrypt, read, omemo, accounts, messages or finishing."},
+            "total": {"type": "int", "required": true}
+          }
+        },
+        "ConversationsImported": {
+          "doc": "A Conversations backup was imported into the account (import_conversations_backup).",
+          "since": "1.4.0",
+          "args": {
+            "acc": {"type": "jid", "required": true},
+            "chats": {"type": "int", "required": true, "doc": "Chats that had messages added."},
+            "device": {"type": "int", "required": true, "doc": "The OMEMO device id imported, 0 for none."},
+            "messages": {"type": "int", "required": true, "doc": "Messages added."},
+            "omemo": {"type": "string", "required": true, "doc": "`imported`, `kept` or `none`, as the reply's."}
           }
         },
         "Disabled": {

@@ -508,6 +508,14 @@ tacky::type omemo_test_peer {
             prekeys [lmap k [dict get $b prekeys] { dict create id [dict get $k id] key $t[dict get $k key] }]
     }
 
+    # Its ratchet's records, as tacky-omemo writes them: the store, and its
+    # session with $jid/$dev (test_cebimport.tcl turns them into what a
+    # Conversations backup holds).
+    method store_bytes {} { tacky::omemo::ratchet store to_bytes $Store }
+    method session_bytes {jid dev {p legacy}} {
+        tacky::omemo::ratchet session to_bytes [dict get $Sessions [list $jid $dev $p]]
+    }
+
     method set_device_list {jid p devices} { dict set Lists [list $jid $p] $devices }
     # $bundle as bundleFromNode makes one; its profile says which it is.
     method set_bundle {jid dev bundle} {
