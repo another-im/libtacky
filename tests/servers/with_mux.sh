@@ -8,7 +8,10 @@
 # Leading run.tcl options (-v, -skips, -slowest N, -j N, -match P) are passed
 # on before -integration; the rest are suite patterns.
 #
-#   MUX_IMAGE  the image (default dev.another.im/another-im/mux:0.2.0-rc2)
+#   MUX_IMAGE  the image (default dev.another.im/another-im/mux:0.2.1; the
+#              suites follow the released service, so an older image fails
+#              cases on what it lacks, e.g. 0.2.0-rc2 admits an anonymous
+#              login to an OMEMO channel, test_mux_omemo's mux-omemo-6b)
 #   MUX_SRC    a mux checkout: that tree's component/main.tcl runs from
 #              source under this libtacky's build image (-libtacky /src),
 #              as the mux repository's tests/e2e/inside.sh does: a branch of
@@ -26,7 +29,7 @@
 #   MUX_LOG    where the component's log is copied at the end
 set -euo pipefail
 name="mw-mux-$$"
-img="${MUX_IMAGE:-dev.another.im/another-im/mux:0.2.0-rc2}"
+img="${MUX_IMAGE:-dev.another.im/another-im/mux:0.2.1}"
 voice="${MUX_VOICE:-builtin}"
 root=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
 engine=$(command -v podman >/dev/null 2>&1 && echo podman || echo docker)
@@ -94,12 +97,12 @@ echo ">>> mux ($what) connected as $XMPP_COMPONENT_DOMAIN"
 suite_env="-e MUX_E2E=1"
 # The service from source runs on this tree's mucservice, which puts a
 # member's <permissions/> into its own presence (test_mux_perms.tcl); the
-# 0.2.0-rc2 image.s pin does not yet. MUX_SELF_PERMS=1 by hand for an
-# image that does.
+# images are not assumed to. MUX_SELF_PERMS=1 by hand for an image that
+# does.
 if [ -n "${MUX_SRC:-}" ] || [ "${MUX_SELF_PERMS:-}" = 1 ]; then suite_env="$suite_env -e MUX_SELF_PERMS=1"; fi
 # A voice channel's chat (mux-voice-0 §12, test_mux_voice.tcl's chat
-# cases): the service from source has it, the 0.2.0-rc2 image does not
-# yet. MUX_VOICE_CHAT=1 by hand for an image that does.
+# cases): the service from source has it, as images since 0.2.0-rc3 do;
+# MUX_VOICE_CHAT=1 by hand for such an image.
 if [ -n "${MUX_SRC:-}" ] || [ "${MUX_VOICE_CHAT:-}" = 1 ]; then suite_env="$suite_env -e MUX_VOICE_CHAT=1"; fi
 if [ "$voice" = builtin ]; then
   lines=$(secrets || true)

@@ -9,6 +9,9 @@ Wire
   the new name from its branch chore/pubsub-node-bookmark-ns).
 
 Fixed
+- Rigs: `tests/servers/with_mux.sh` runs the MUX service's 0.2.1 image
+  (was 0.2.0-rc2, which let an anonymous login into an OMEMO channel and
+  failed test_mux_omemo's mux-omemo-6b).
 - Room service (tacky::xmpp::mucservice, XEP-0045): a visitor's
   reaction, marker or chat state goes out with that element, its ids and
   hints only, never a payload beside it.
