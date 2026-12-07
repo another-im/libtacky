@@ -13,6 +13,9 @@ Fixed
   kept per sender (64 each, 2000 in all), so one peer's flood no longer
   pushes another's out.
 - OTR: the long-term DSA key's Debug no longer prints its private part.
+- OTR C ABI: `tacky_otr_dh_commit` and the SMP steps that answer a
+  message refuse a NULL `out` or `out_len` before they change the
+  object, as the header promises.
 
 ## 1.3.4 — 2026-12-07
 

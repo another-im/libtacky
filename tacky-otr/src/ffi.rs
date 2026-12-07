@@ -237,8 +237,12 @@ unsafe fn set_flag(flag: *mut c_int, value: bool) -> Result<(), c_int> {
     Ok(())
 }
 
-/// Refuse a buffer smaller than `need` before a call that changes state.
-fn room(out_cap: usize, need: usize) -> Result<(), c_int> {
+/// Refuse a NULL `out` or `out_len`, or a buffer smaller than `need`,
+/// before a call that changes state: once it has run, nothing may fail.
+fn room(out: *mut u8, out_cap: usize, out_len: *mut usize, need: usize) -> Result<(), c_int> {
+    if out.is_null() || out_len.is_null() {
+        return Err(TACKY_OTR_E_NULL);
+    }
     if out_cap < need { Err(TACKY_OTR_E_LENGTH) } else { Ok(()) }
 }
 
@@ -380,7 +384,7 @@ pub unsafe extern "C" fn tacky_otr_dh_public(dh: *const TackyOtrDh, out: *mut u8
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn tacky_otr_dh_commit(dh: *mut TackyOtrDh, out: *mut u8, out_cap: usize, out_len: *mut usize, hash: *mut u8) -> c_int {
     run(|| {
-        room(out_cap, TACKY_OTR_MPI_MAX)?;
+        room(out, out_cap, out_len, TACKY_OTR_MPI_MAX)?;
         // SAFETY: the header asks for a live pair, a writable buffer and 32 writable bytes at `hash`.
         unsafe {
             let hash = bytes_mut(hash, 32)?;
@@ -676,7 +680,7 @@ pub unsafe extern "C" fn tacky_otr_smp_step1(
     out_len: *mut usize,
 ) -> c_int {
     run(|| {
-        room(out_cap, TACKY_OTR_SMP_MAX)?;
+        room(out, out_cap, out_len, TACKY_OTR_SMP_MAX)?;
         // SAFETY: as the header states.
         unsafe {
             let (o, t, s, k) = secrets(ours, theirs, ssid, secret, secret_len)?;
@@ -713,7 +717,7 @@ pub unsafe extern "C" fn tacky_otr_smp_step2b(
     out_len: *mut usize,
 ) -> c_int {
     run(|| {
-        room(out_cap, TACKY_OTR_SMP_MAX)?;
+        room(out, out_cap, out_len, TACKY_OTR_SMP_MAX)?;
         // SAFETY: as the header states.
         unsafe {
             let (o, t, s, k) = secrets(ours, theirs, ssid, secret, secret_len)?;
@@ -730,7 +734,7 @@ pub unsafe extern "C" fn tacky_otr_smp_step2b(
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn tacky_otr_smp_step3(smp: *mut TackyOtrSmp, payload: *const u8, len: usize, out: *mut u8, out_cap: usize, out_len: *mut usize) -> c_int {
     run(|| {
-        room(out_cap, TACKY_OTR_SMP_MAX)?;
+        room(out, out_cap, out_len, TACKY_OTR_SMP_MAX)?;
         // SAFETY: as the header states.
         unsafe {
             let payload = bytes(payload, len)?;
@@ -755,7 +759,7 @@ pub unsafe extern "C" fn tacky_otr_smp_step4(
     matched: *mut c_int,
 ) -> c_int {
     run(|| {
-        room(out_cap, TACKY_OTR_SMP_MAX)?;
+        room(out, out_cap, out_len, TACKY_OTR_SMP_MAX)?;
         // SAFETY: as the header states.
         unsafe {
             let payload = bytes(payload, len)?;
