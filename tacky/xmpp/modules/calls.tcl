@@ -5789,6 +5789,11 @@ tacky::type tacky_calls {
     method PeerRenegotiationAnswer {sid sdp} {
         set reneg [dict get $Calls $sid reneg]
         dict set Calls $sid reneg ""
+        # The peer's offer may have given the pc a track of ours or its own
+        # (a content-add's new audio line starts with the microphone live
+        # and the speaker at full volume): hold and mute apply to it as to
+        # the others.
+        $self ApplyLocalMedia $sid
         if {[dict get $reneg kind] ne "add"} {
             $self Renegotiated $sid
             return

@@ -737,6 +737,52 @@ test video-native-peer-adds-video {the peer's content-add: the backend applies i
             [dict get [lindex [c.calls list] 0] video_muted]
     } -result {{set-remote-description set-local-description} {{audio 9 0} {video 9 v1}} {{{content-accept v1} {session-info {}}} {{mute v1}} {{<Renegotiated> -sid SID -video_local 1 -video_remote 1}} 1 peer-v} {{unmute v1}} {{attach-video-sender peer-v -device-id {}}} 0}
 
+# An audio content of the peer's in a content-add: a second microphone
+# line, which the backend sends on with a new track of its own.
+proc vn_audio_content {name} {
+    j content -creator responder -name $name -senders both {
+        j description -ns urn:xmpp:jingle:apps:rtp:1 -media audio {
+            j payload-type -id 111 -name opus -clockrate 48000 -channels 2
+        }
+        j transport -ns urn:xmpp:jingle:transports:ice-udp:1 \
+            -ufrag def -pwd defdefdefdef {
+            j fingerprint -ns urn:xmpp:jingle:apps:dtls:0 \
+                -hash sha-256 -setup actpass -body EE:FF
+        }
+    }
+}
+
+# The peer adds an audio content to a call we muted or hold, answered by
+# the backend: the new line's track starts with the microphone live, so
+# the gains go to the backend again once the answer is made (the audit of
+# 2026-12-07, H1) -- the capture at 0, and on hold the speaker too.
+proc vn_peer_adds_audio {sid} {
+    set pc [vn_pc $sid]
+    c.conn feed [v_action $sid content-add [list [vn_audio_content a2]]]
+    set second [string map {a=mid:0 a=mid:a2 actpass active} $::AUDIO_SECTION]
+    set answer [vsdp [concat [vhead "0 a2" 3] [string map {actpass active} $::AUDIO_SECTION] $second]]
+    vn_mark
+    mockrtc::fire $pc localDescription sdp $answer sdpType answer
+    mockrtc::fire $pc track track peer-a2 kind audio mid a2
+    lmap c [vn_calls set-audio-volume] {lrange $c 1 end}
+}
+
+test video-native-peer-adds-audio-while-muted {the peer's audio content-add on a muted call: the answer is followed by the capture at 0 on every track, the speaker as it was} \
+    {*}$native_env -body {
+        set sid [vn_call]
+        c.calls set_mute -sid $sid -on 1 -media audio
+        set after [vn_peer_adds_audio $sid]
+        list [lsearch -inline [v_sent] {content-accept *}] $after
+    } -result {{content-accept a2} {{-kind capture -volume 0.0} {-kind playback -volume 1.0}}}
+
+test video-native-peer-adds-audio-on-hold {the peer's audio content-add on a held call: neither the mic nor the speaker comes back} \
+    {*}$native_env -body {
+        set sid [vn_call]
+        c.calls set_hold -sid $sid -on 1
+        set after [vn_peer_adds_audio $sid]
+        list [lsearch -inline [v_sent] {content-accept *}] $after
+    } -result {{content-accept a2} {{-kind capture -volume 0.0} {-kind playback -volume 0.0}}}
+
 test video-native-peer-removes-video {the peer's content-remove: the backend answers an offer with it rejected, the video flags fall and <VideoEnded> says the video is over} \
     {*}$native_env -body {
         set sid [vn_call]

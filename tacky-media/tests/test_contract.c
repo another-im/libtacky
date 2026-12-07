@@ -54,6 +54,10 @@
  *             the shared camera opened once for every sender and held while
  *             one is left; the receive cap's prefix, error and close, and
  *             the cap the pc's across a closed channel and its replacement
+ *   muted     (test_contract_webrtc only) the peer's renegotiation adds an
+ *             audio and a video line to a muted call with the camera open
+ *             for a preview: neither new track of ours sends until the
+ *             volume and attach_video_sender say so
  *   exit      a process that exits with a backend open, a pc sending
  *             audio and video on it, exits cleanly: no engine torn down by
  *             the static destructors under its own threads
@@ -1673,6 +1677,83 @@ static void t_screen_stop(void)
     settle(2.0);
 }
 
+/* The peer's renegotiation adds an audio and a video line to a call whose
+ * microphone and speaker are at 0 (mute, hold) and that sends no video,
+ * while the shared camera is open for a preview: A's answer sends on both
+ * lines, the new audio track disabled as the first one is and the video
+ * one disabled until attach_video_sender (the audit of 2026-12-07, H1 and
+ * H3: both went out live). The volume and the attach bring them up. */
+static int muted_answered(int from)
+{
+    for (int i = from; i < g_nrec; i++)
+        if (g_rec[i].s == &A && g_rec[i].type == TACKY_MEDIA_EV_LOCAL_DESCRIPTION &&
+            strcmp(g_rec[i].pc, "muted") == 0 && strcmp(g_rec[i].a, "answer") == 0)
+            return 1;
+    return 0;
+}
+
+static void t_muted(void)
+{
+    int from = g_nrec;
+    g_pc = "muted";
+    tacky_media_peer_config c = local_cfg(0, TACKY_MEDIA_ROLE_OFFERER);
+    tacky_media_pc *a;
+    EQ(tacky_media_create_peer(A.b, "muted", &c, &a), TACKY_MEDIA_OK);
+    EQ(tacky_media_add_track(a, "mic", TACKY_MEDIA_AUDIO, TACKY_MEDIA_SENDRECV), TACKY_MEDIA_OK);
+    tacky_media_audio_options o = TACKY_MEDIA_AUDIO_OPTIONS_INIT;
+    o.input_volume = 0.0f;
+    o.output_volume = 0.0f;
+    EQ(tacky_media_attach_audio(a, "mic", &o), TACKY_MEDIA_OK);
+    B.callee = local_cfg(0, TACKY_MEDIA_ROLE_AUTO);
+    A.route = B.route = 1;
+    EQ(tacky_media_set_local_description(a, NULL, NULL), TACKY_MEDIA_OK);
+    CHECK(pump(20.0, both_up, from));
+    EQ(tacky_media_open_preview(A.b, "muted-view", "test", NULL), TACKY_MEDIA_OK);
+    tacky_media_test_camera_state cam;
+    tacky_media_test_camera(&cam);
+    CHECK(cam.open == 1);
+
+    tacky_media_pc *b = tacky_media_peer(B.b, "muted");
+    CHECK(b);
+    int r0 = g_nrec;
+    EQ(tacky_media_add_track(b, "mic2", TACKY_MEDIA_AUDIO, TACKY_MEDIA_SENDRECV), TACKY_MEDIA_OK);
+    EQ(tacky_media_add_track(b, "cam2", TACKY_MEDIA_VIDEO, TACKY_MEDIA_SENDRECV), TACKY_MEDIA_OK);
+    EQ(tacky_media_set_local_description(b, NULL, NULL), TACKY_MEDIA_OK);
+    CHECK(pump(10.0, muted_answered, r0));
+    int aon = -1, an = -1, von = -1, vn = -1;
+    EQ(tacky_media_test_tracks(a, &aon, &an, &von, &vn), TACKY_MEDIA_OK);
+    printf("  muted: after the peer's lines: audio %d of %d on, video %d of %d on\n", aon, an, von, vn);
+    EQ(an, 2);
+    EQ(aon, 0);
+    EQ(vn, 1);
+    EQ(von, 0);
+
+    const char *vtrack = NULL;
+    for (int i = r0; i < g_nrec && !vtrack; i++)
+        if (g_rec[i].s == &A && g_rec[i].type == TACKY_MEDIA_EV_TRACK && strcmp(g_rec[i].pc, "muted") == 0 &&
+            g_rec[i].i1 == TACKY_MEDIA_VIDEO)
+            vtrack = g_rec[i].a;
+    CHECK(vtrack);
+    EQ(tacky_media_set_video_enabled(a, 1), TACKY_MEDIA_OK);
+    EQ(tacky_media_test_tracks(a, &aon, &an, &von, &vn), TACKY_MEDIA_OK);
+    EQ(von, 0);
+    EQ(tacky_media_attach_video_sender(a, vtrack, "test"), TACKY_MEDIA_OK);
+    EQ(tacky_media_set_audio_volume(a, TACKY_MEDIA_DEVICE_CAPTURE, 1.0f), TACKY_MEDIA_OK);
+    EQ(tacky_media_test_tracks(a, &aon, &an, &von, &vn), TACKY_MEDIA_OK);
+    printf("  muted: attached and unmuted: audio %d of %d on, video %d of %d on\n", aon, an, von, vn);
+    EQ(aon, 2);
+    EQ(von, 1);
+    EQ(tacky_media_set_video_enabled(a, 0), TACKY_MEDIA_OK);
+    EQ(tacky_media_test_tracks(a, &aon, &an, &von, &vn), TACKY_MEDIA_OK);
+    EQ(von, 0);
+
+    EQ(fatal_errors("muted", from), 0);
+    EQ(tacky_media_close_preview(A.b, "muted-view"), TACKY_MEDIA_OK);
+    EQ(tacky_media_close_peer(b), TACKY_MEDIA_OK);
+    EQ(tacky_media_close_peer(a), TACKY_MEDIA_OK);
+    A.route = B.route = 0;
+}
+
 /* pump with A alone polled: B's events stay queued, as a host that does not
  * read leaves them. */
 static int a_only(double secs, int (*done)(int), int from)
@@ -2032,7 +2113,7 @@ static const struct { const char *name; void (*fn)(void); } tests[] = {
     { "glare", t_glare }, { "repeat", t_repeat }, { "redact", t_redact }, { "logsink", t_logsink },
     { "callback", t_callback }, { "refused", t_refused },
 #ifdef TEST_WEBRTC_HOOKS
-    { "hooks", t_hooks }, { "reap", t_reap }, { "screen_stop", t_screen_stop },
+    { "hooks", t_hooks }, { "reap", t_reap }, { "screen_stop", t_screen_stop }, { "muted", t_muted },
 #endif
     { "exit", t_exit }, { "flood", t_flood },
 };

@@ -425,9 +425,28 @@ void Peer::OnDataChannel(scoped_refptr<DataChannelInterface> channel) {
     SetChannel(std::move(channel));
 }
 
+namespace {
+
+// Under remote_mu_: the source volume is set under the same lock the gain is
+// kept by, so a track arriving while the gain changes gets the newer one.
+void ApplyRemoteGain(MediaStreamTrackInterface* track, double gain) {
+    if (gain < 0.0 || track->kind() != MediaStreamTrackInterface::kAudioKind) return;
+    auto* audio = static_cast<AudioTrackInterface*>(track);
+    if (audio->GetSource() != nullptr) audio->GetSource()->SetVolume(gain);
+}
+
+}  // namespace
+
 void Peer::AddRemoteTrack(scoped_refptr<MediaStreamTrackInterface> track) {
     std::lock_guard<std::mutex> guard(remote_mu_);
+    ApplyRemoteGain(track.get(), remote_gain_);
     remote_tracks_[track->id()] = std::move(track);
+}
+
+void Peer::SetRemoteAudioGain(double gain) {
+    std::lock_guard<std::mutex> guard(remote_mu_);
+    remote_gain_ = gain;
+    for (const auto& [id, track] : remote_tracks_) ApplyRemoteGain(track.get(), gain);
 }
 
 scoped_refptr<MediaStreamTrackInterface> Peer::FindRemoteTrack(const std::string& id) const {
@@ -669,6 +688,8 @@ bool AudioAddTrack(Peer* peer, const std::string& track,
     // The peer's track already has that id.
     auto audio = e->factory->CreateAudioTrack(
         transceiver != nullptr ? "tacky-audio" : track, source.get());
+    // Muted or on hold, a new line's microphone is too.
+    audio->set_enabled(!peer->capture_muted);
     if (transceiver != nullptr) {
         if (!transceiver->sender()->SetTrack(audio.get())) {
             *err = "audio track could not be set";
@@ -1780,6 +1801,21 @@ int tacky_media_test_add_video(tacky_media_pc* pc, const char* track, tacky_medi
         }
         ApplyCodecPrefs(peer);
         TransformInstall(peer);
+        return TACKY_MEDIA_OK;
+    });
+}
+
+int tacky_media_test_tracks(tacky_media_pc* pc, int* audio_on, int* audio, int* video_on, int* video) {
+    if (audio_on == nullptr || audio == nullptr || video_on == nullptr || video == nullptr) {
+        return TACKY_MEDIA_E_INVALID;
+    }
+    return OnPc(pc, [&](Peer* peer) {
+        *audio_on = *audio = *video_on = *video = 0;
+        for (const auto& [handle, track] : peer->local_tracks) {
+            bool is_audio = track->kind() == MediaStreamTrackInterface::kAudioKind;
+            ++*(is_audio ? audio : video);
+            if (track->enabled()) ++*(is_audio ? audio_on : video_on);
+        }
         return TACKY_MEDIA_OK;
     });
 }
