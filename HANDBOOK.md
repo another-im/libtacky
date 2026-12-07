@@ -2607,7 +2607,7 @@ The media backend calls run on (webrtc, datachannel, host or remote, one per pro
 - `backend`: The media backend's name.
 - `backends`: Every media backend compiled into this build and how far along it is: open, available (registered) or loadable (in the build, registered once its library is loaded).
 - `capabilities`: What the media backend can do, flag to bool.
-- `host_event`: An event from the host's own media stack (the host backend). Since 1.3.0 also frameCryptorState (track, participant, state) for a frame cryptor, and audioLevel (local, remote: 0 to 1 linear, -1 unknown), optional, a pc's audio levels for a group call's speaking indicator.
+- `host_event`: An event from the host's own media stack (the host backend). Since 1.3.0 also frameCryptorState (track, participant, state) for a frame cryptor, and audioLevel (local, remote: 0 to 1 linear, -1 unknown), optional, a pc's audio levels for a group call's speaking indicator. Since 1.3.5 frameTransformOff (no other key): once for each frame hook taken off (setFrameTransform fn 0, another setFrameTransform for the pc, or closePeer, whichever comes first), when the media thread will call it no more; the hook's ctx is released only then (an app that never sends it keeps the call's cryptor and keys in memory until the process ends).
 - `list`: The media backends this build offers.
 - `status`: The media backend open, the one asked for (auto, when the build picked it) and why it would not open; fallback is always 0. A backend that would not open at startup does not stop the client: backend is "", reason says why, and calls are unavailable.
 
@@ -2618,7 +2618,7 @@ Events:
                          outputVolume?: double, ratchetWindowSize?: int, relayOnly?: bool,
                          sfu?: string, sharedKey?: bool, volume?: double}
 
-- `<HostCommand>`: A command for the host's media stack (the host backend). Since 1.3.0 also frame E2EE (setFrameTransform, openKeyRing, setFrameKey, setFrameKeyIndex, ratchetFrameKey, setSifTrailer, closeKeyRing, setFrameCryptor; tacky/media/media_host.tcl), with host_event frameCryptorState answering.
+- `<HostCommand>`: A command for the host's media stack (the host backend). Since 1.3.0 also frame E2EE (setFrameTransform, openKeyRing, setFrameKey, setFrameKeyIndex, ratchetFrameKey, setSifTrailer, closeKeyRing, setFrameCryptor; tacky/media/media_host.tcl), with host_event frameCryptorState answering. Since 1.3.5 a setFrameTransform's fn and ctx stay valid until the app answers host_event frameTransformOff for that hook: it must not call fn after sending it, and must send it only once no call to fn is under way.
 
 ## audio
 
@@ -6440,7 +6440,16 @@ Frame E2EE (since 1.3.0), for an app opened with -frame-e2ee naming the modes it
        (tacky_media.h: int fn(void *ctx, int direction, const char
        *track, tacky_media_frame *f)), on the media thread. ADDR is a
        decimal string; fn "0" takes it off. The function returns 0 (use
-       out), 1 (pass in unchanged) or <0 (drop the frame)
+       out), 1 (pass in unchanged) or <0 (drop the frame). A
+       hook is taken off by setFrameTransform fn "0", by another
+       setFrameTransform for the pc, or by closePeer, whichever comes
+       first; ctx stays valid until the app has answered that it is off
+    <- {pc PC type frameTransformOff} once for each hook taken off, when
+       the media thread will call it no more (since 1.3.5). Tacky
+       releases the context only then: an app that never answers keeps
+       the call's cryptor, its keys included, in memory until the
+       process ends, and one that answers before its last call to fn
+       has returned lets that call read freed memory
   {op openKeyRing ring R keyDerivation HKDF ratchetSalt LKFrameEncryptionKey
        ratchetWindowSize N failureTolerance N keyRingSize N sharedKey 0}
     -> a LiveKit key provider under R with those parameters (the salt as
@@ -6666,7 +6675,10 @@ A backend with both runs transform (when a -cryptor was given); one with neither
          participant, and -on-state told of a change for the worse or back
   ::tacky::media::e2ee::status S
       -> participant -> its last state (ok once a frame decrypted)
-  ::tacky::media::e2ee::close S        ;# keys gone, cryptors off; twice is harmless
+  ::tacky::media::e2ee::close S        ;# keys gone, cryptors off; twice is harmless.
+      In transform mode on the host backend the cryptor's close (its
+      contexts released, its keys freed) waits for the app's
+      frameTransformOff of every hook it had (media_host.tcl)
   ::tacky::media::e2ee::sessions       -> the calls open
 ```
 

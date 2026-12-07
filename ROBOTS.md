@@ -2025,7 +2025,12 @@ media_remote.tcl, so any module's pc reports). `tacky::media::e2ee`
 (given the library's cryptor as `-cryptor`) over cryptor, answers "" for
 neither (the caller warns and refuses an encrypted call), feeds keys and
 bindings, and reports a participant's frames going bad and back once each
-(`-on-state`, for the key policy to ask again). Research of 2026-11-11:
+(`-on-state`, for the key policy to ask again). On the host the transform's
+context outlives the hook (since 1.3.5, audit M3 of 2026-12-07): a hook
+taken off (setFrameTransform 0, a replacement, closePeer) owes a
+`host_event` `frameTransformOff`, and the cryptor's close waits for every
+one owed (media_host.tcl WhenUnhooked; counted per pc, so a pc named
+again by the next call is not freed by the last call's answer). Research of 2026-11-11:
 stock WebRTC builds for iOS (stasel, Google's ObjC SDK) have neither; LiveKit's `LiveKitWebRTC`
 xcframework (MIT, LKRTC* classes) has `LKRTCFrameCryptor`, which needs HKDF
 and keyRingSize 256 passed (its defaults PBKDF2 and 16 do not interoperate),
