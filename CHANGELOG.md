@@ -1,6 +1,11 @@
 # Changes
 
-## Unreleased
+## 1.3.7 — 2026-12-07
+
+A patch of the 1.3 line: the sign-in protocol is an account's own choice.
+After the update every account signs in over SASL2 only; a server without
+it (Openfire, Prosody without mod_sasl2, ejabberd with LDAP auth) answers
+SASL2_REQUIRED until the account's `sasl2` is set to 0.
 
 Host-visible
 - Accounts take `sasl2` (bool, default 1): 1 signs in over SASL2 only, a
@@ -11,6 +16,9 @@ Host-visible
   Over a WebSocket 1 still falls back (ejabberd offers no SASL2 there).
   Existing accounts start at 1. `link_device` is refused under 0.
   Session option `-sasl2 auto|require|off`.
+
+Security
+- serde_json 1.0.157 (RUSTSEC-2026-0649, RUSTSEC-2026-0650).
 
 ## 1.3.6 — 2026-12-07
 
