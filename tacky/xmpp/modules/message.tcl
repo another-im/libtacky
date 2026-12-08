@@ -5817,15 +5817,20 @@ tacky::type tacky_message {
     # XEP-0333 displayed for the newest received markable one, by the same
     # rules (the setting, a 1:1 peer that sees our presence, a room that
     # takes our markers), and the XEP-0490 item for our other devices. A
-    # secret chat's read point moves alone.
+    # secret chat's read point moves alone. Messages a mark_own_read of
+    # this device passed with no mark_displayed since (LocalReadFrom) are
+    # passed by the send too: a host that reads with mark_own_read alone
+    # and replies left our other devices unread through all of it
+    # (2026-12-08).
     method ReadBySend {chatJid ts} {
         # The user is at this device (notify's grace period ends).
         $client bus publish message:<SentHere> -jid $chatJid
         set before [dict get [$messagestore ownRead $chatJid] read_ts]
         if {![$self AdvanceOwnRead $chatJid $ts]} return
         if {[$self PrivateChat $chatJid] ne ""} return
+        set from [dict getdef $LocalReadFrom $chatJid $before]
         set own [if {![IsMucChatJid $chatJid]} {jid bare [$client cget -jid]}]
-        if {![llength [$messagestore inboundRowsBetween $chatJid $before $ts $own 1]]} return
+        if {![llength [$messagestore inboundRowsBetween $chatJid $from $ts $own 1]]} return
         if {![dict exists $LocalReadFrom $chatJid]} { dict set LocalReadFrom $chatJid $before }
         # By its id (1.3.0: no -timestamp); a stamp with no row reads nothing.
         set id [$messagestore idAt $chatJid $ts]

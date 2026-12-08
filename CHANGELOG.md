@@ -47,6 +47,10 @@ Fixed
   live ones due meanwhile) until the stream's fetch of the XEP-0490 node
   has answered, at most 10 s; ejabberd answered the archive walk first,
   so ten notices with the whole count went out before the read point came.
+- A send after a `mark_own_read` with no `mark_displayed` publishes the
+  XEP-0490 read point and the displayed marker for the messages it passed,
+  as a reply from a notification does; the account's other devices
+  stayed unread before.
 - A server that ends each stream right after the bind is backed off
   however it ends them.
 - A pre-authentication `<limits/>` no longer holds for stanzas sent while

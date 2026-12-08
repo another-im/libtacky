@@ -14123,6 +14123,18 @@ test message-mds-never-published-behind-the-read-point \
         mds_published_ids
     } -result {sid2}
 
+test message-mds-a-send-after-a-local-read-publishes-it \
+    {a send after a mark_own_read with no mark_displayed (a host that reads that way) publishes the peer's message it passed, as a reply from a notification does (2026-12-08: the other devices stayed unread through a chat answered here)} \
+    {*}$msg_common \
+    -body {
+        tacky_own_pep_known $::_client
+        msg_store [list [msg_msg timestamp 5100000 origin_id oid1 server_id sid1]]
+        tacky message mark_own_read -acc $acc -chat alice@example.com -id [row_id $acc alice@example.com 5100000]
+        set before [llength [mds_publishes]]
+        tacky message send -acc $acc -chat alice@example.com -body "a reply"
+        list $before [mds_published_ids]
+    } -result {0 sid1}
+
 # ---- the outside of an OMEMO message ------------------------------------------
 #
 # XEP-0384's fallback body (the user, 2026-10-01: "OMEMO message should
