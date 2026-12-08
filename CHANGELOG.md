@@ -32,6 +32,14 @@ Security
   XEP-0480 upgrade below 4096 or below the SCRAM count just used.
 - The password-change stream signs in with the account's `sasl2` and pin.
 - SASL2_REQUIRED no longer suggests turning the protocol off.
+- OMEMO: a contact sending fresh key exchanges without end no longer
+  floods our stream. Each spent pre-key republished both bundles at once
+  (~17 KB per exchange), past ejabberd's default shaper, so our own
+  messages waited ~30 s. Bundles now go up at most once in 5 minutes
+  (30 s past 50 spent), a spent pre-key held until the bundle without it
+  is up; one JID's live key exchanges spend at most 10 pre-keys in 10
+  minutes (a stranger's 3), the rest undone and healed; at most 8 heals
+  per JID a minute; a list re-read for unlisted devices once in 30 s.
 
 Fixed
 - A server that ends each stream right after the bind is backed off

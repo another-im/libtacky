@@ -456,6 +456,40 @@ namespace eval ::xmpp::client::omemo {
     # unreadable for good, and a forger keeps a working session's state
     # waiting at most this many heal windows.
     variable HEAL_RESENDS 3
+    # How many devices of one bare JID may be healed inside HEAL_WINDOW_MS:
+    # a JID lists as many devices as it likes (MAX_LIST_DEVICES), and each
+    # heal is a bundle fetch and a key exchange on our stream.
+    variable HEAL_JID_MAX 8
+    # Our bundle is put up again after a key exchange spent one of its
+    # one-time pre-keys (SchedulePublishBundle) at most once in
+    # REPUBLISH_MIN_MS, or once in REPUBLISH_URGENT_MS while
+    # REPUBLISH_URGENT_SPENT or more were spent since the last one. Each
+    # republish is both profiles' bundles, kilobytes each: one per key
+    # exchange let a contact that kept sending fresh ones fill the stream
+    # past the server's shaper (ejabberd's default c2s one, 3 KB/s), and
+    # every message we wrote waited behind it (tester's report,
+    # 2026-12-08). A pre-key spent and still on the server is held until
+    # the republish that drops it has been answered, and SPENT_GRACE_MS
+    # after (SpentPublished), so a key exchange drawn from it meanwhile
+    # still opens.
+    variable REPUBLISH_MIN_MS 300000
+    variable REPUBLISH_URGENT_MS 30000
+    variable REPUBLISH_URGENT_SPENT 50
+    # How many one-time pre-keys the live key exchanges of one bare JID may
+    # spend in KEX_BUDGET_MS (KexBudget): a contact's, a room member's, or
+    # KEX_BUDGET_STRANGER for anyone else; our own account's are not
+    # counted. A key exchange past it is undone (no pre-key spent, no
+    # session replaced) and read as unreadable, healed like one (Heal); an
+    # archived one is not counted (the catch-up holds what it spends and
+    # republishes once). A repeat of a key exchange spends nothing.
+    variable KEX_BUDGET 10
+    variable KEX_BUDGET_STRANGER 3
+    variable KEX_BUDGET_MS 600000
+    # A device list read again because a message came from a device it
+    # does not name (DoDecrypt: unlisted, a room's no_key) is read at most
+    # once in this long per JID and profile: each message would otherwise
+    # ask once the last read was answered.
+    variable LIST_REFETCH_MS 30000
     # How many devices of one JID a key exchange may make known before that
     # JID's list is (Unwrap's provisional devices).
     variable PROVISIONAL_MAX 8
@@ -1347,10 +1381,26 @@ tacky::type tacky_omemo {
     variable PostponedRepublish 0
     variable PostponedHeals
     variable PostponedBeats
-    # The `after idle` that coalesces bundle republishes, and the forgetting
-    # of the previous signed pre-key (armed at a connect).
+    # The timer of the next bundle republish, and the forgetting of the
+    # previous signed pre-key (armed at a connect).
     variable RepublishToken ""
     variable SpkForgetToken ""
+    # When the armed republish runs (clock-ms), when the last one ran, and
+    # how many pre-keys key exchanges spent since it (SchedulePublishBundle).
+    variable RepublishAt 0
+    variable LastRefill 0
+    variable SpentSince 0
+    # Spent pre-keys a published bundle of ours may still offer: id -> the
+    # profiles whose bundle has not been put up without it yet. They are
+    # held whatever their deadline until it has (SpentPublished).
+    variable Unpub {}
+    # bare JID -> the clock-ms of each pre-key its live key exchanges spent
+    # in KEX_BUDGET_MS, and JID -> the end of the window it was told past
+    # it in (logged once a window); {jid p} -> when a message last had its
+    # list read again (LIST_REFETCH_MS). Kept across reconnects.
+    variable KexSpent {}
+    variable KexTold {}
+    variable InboundListAt {}
     # Whether there is a ratchet behind us at all; see the constructor.
     variable HaveExtension 1
     # Counted up at each connection's end (<Disconnect>, or a fresh <Ready>
@@ -1628,6 +1678,9 @@ tacky::type tacky_omemo {
         if {$Keys ne ""} { catch {tacky::omemo::ratchet store free $Keys} }
         set Keys ""
         set Device 0
+        # The spent pre-keys were these keys'.
+        set Unpub {}
+        set SpentSince 0
     }
 
     method CancelBundleTimers {} {
@@ -2144,8 +2197,11 @@ tacky::type tacky_omemo {
         foreach peerJid [dict keys $PrepareState] { $self AnswerPrepared $peerJid }
         $self StoreWatched
         $self CancelBundleTimers
+        # A republish waiting goes with the connection: the next <Ready>
+        # puts our bundle up as it stands.
         tacky::clock after cancel $RepublishToken
         set RepublishToken ""
+        set RepublishAt 0
         tacky::clock after cancel $SpkForgetToken
         set SpkForgetToken ""
         $self StopAwaitingNewDevice
@@ -2248,22 +2304,52 @@ tacky::type tacky_omemo {
     }
 
     # The pre-keys held that have no deadline yet (the one an exchange just
-    # spent; one held from before a restart) get theirs; none moves.
+    # spent; one held from before a restart) get theirs; none moves. Each
+    # is on our published bundles until they are put up again (Unpub), and
+    # held until then whatever its deadline (SpentPublished).
     method NoteSpent {} {
         set SpentNoteToken ""
         if {$Keys eq "" || [catch {tacky::omemo::ratchet store spent_prekeys $Keys} ids]} return
         set due [expr {[tacky::clock milliseconds] + $::xmpp::client::omemo::SPENT_GRACE_MS}]
         set keep [dict create]
-        foreach id $ids { dict set keep $id [dict getdef $SpentDue $id $due] }
+        foreach id $ids {
+            if {![dict exists $SpentDue $id]} { dict set Unpub $id $::xmpp::client::omemo::PROFILES }
+            dict set keep $id [dict getdef $SpentDue $id $due]
+        }
         set SpentDue $keep
+        set Unpub [dict filter $Unpub script {id left} { dict exists $keep $id }]
         $self ArmSpentExpiry
     }
 
+    # Our $p bundle is on the server without the pre-keys $ids, spent
+    # before it was built (AfterFetchOwnBundle): one no published bundle
+    # offers any longer is held SPENT_GRACE_MS from now, if its own
+    # deadline is sooner, for a key exchange drawn from the bundle before
+    # (BUNDLE_MAX_AGE_MS, the message's way here), and then wiped.
+    method SpentPublished {p ids} {
+        set due [expr {[tacky::clock milliseconds] + $::xmpp::client::omemo::SPENT_GRACE_MS}]
+        foreach id $ids {
+            if {![dict exists $Unpub $id]} continue
+            set left [lsearch -all -inline -not -exact [dict get $Unpub $id] $p]
+            if {[llength $left]} {
+                dict set Unpub $id $left
+                continue
+            }
+            dict unset Unpub $id
+            if {[dict exists $SpentDue $id]} {
+                dict set SpentDue $id [expr {max([dict get $SpentDue $id], $due)}]
+            }
+        }
+        $self ArmSpentExpiry
+    }
+
+    # The next deadline of a held pre-key no published bundle offers.
     method ArmSpentExpiry {} {
         if {$SpentGraceToken ne ""} { tacky::clock after cancel $SpentGraceToken }
         set SpentGraceToken ""
-        if {![dict size $SpentDue]} return
-        set next [tcl::mathfunc::min {*}[dict values $SpentDue]]
+        set dues [dict values [dict filter $SpentDue script {id due} { expr {![dict exists $Unpub $id]} }]]
+        if {![llength $dues]} return
+        set next [tcl::mathfunc::min {*}$dues]
         set SpentGraceToken [tacky::clock after [expr {max(0, $next - [tacky::clock milliseconds])}] \
             [mymethod SpentGraceOver]]
     }
@@ -2276,11 +2362,13 @@ tacky::type tacky_omemo {
     }
 
     # Every held pre-key whose deadline passed, or that has none (held for
-    # a walk now settled), wiped; the hold ends with the last of them.
+    # a walk now settled), wiped, unless a published bundle of ours may
+    # still offer it (Unpub); the hold ends with the last of them.
     method ExpireSpent {} {
         if {$Keys eq ""} return
         if {[catch {tacky::omemo::ratchet store spent_prekeys $Keys} ids]} {
             set SpentDue {}
+            set Unpub {}
             $self HoldSpentPrekeys 0
             return
         }
@@ -2289,13 +2377,14 @@ tacky::type tacky_omemo {
         set changed 0
         foreach id $ids {
             set due [dict getdef $SpentDue $id ""]
-            if {$due ne "" && $due > $now} {
+            if {$due ne "" && ($due > $now || [dict exists $Unpub $id])} {
                 dict set keep $id $due
                 continue
             }
             if {![catch {tacky::omemo::ratchet store wipe_spent_prekey $Keys $id} w] && $w} { set changed 1 }
         }
         set SpentDue $keep
+        set Unpub [dict filter $Unpub script {id left} { dict exists $keep $id }]
         if {![dict size $keep]} {
             $self HoldSpentPrekeys 0
         }
@@ -2969,6 +3058,13 @@ tacky::type tacky_omemo {
     method AfterFetchOwnBundle {gen p holdList stanza} {
         if {[$self Stale $gen "own $p bundle"]} return
         if {$Keys eq ""} return
+        # The spent pre-keys the bundle built now leaves out (SpentPublished
+        # once it is up); one spent after this is still on it.
+        if {$SpentNoteToken ne ""} {
+            tacky::clock after cancel $SpentNoteToken
+            $self NoteSpent
+        }
+        set gone [dict keys [dict filter $Unpub script {id left} { expr {$p in $left} }]]
         set local [$self OwnBundle $p]
         if {[xsearch $stanza -get @type] eq "error"} {
             # No node yet: publish to create it. Anything else: leave it to
@@ -2979,16 +3075,17 @@ tacky::type tacky_omemo {
                 if {$holdList} { $self ReleaseOwnList $p }
                 return
             }
-            $self DoPublishBundle $p $local $holdList
+            $self DoPublishBundle $p $local $holdList $gone
             return
         }
         set server [$self FindBundle $stanza $p $Device]
         if {$server ne "" && ![catch {bundleFromNode $server $p} published]
             && [sameBundle $published $local]} {
+            $self SpentPublished $p $gone
             if {$holdList} { $self ReleaseOwnList $p }
             return
         }
-        $self DoPublishBundle $p $local $holdList
+        $self DoPublishBundle $p $local $holdList $gone
     }
 
     # Our bundle as bundleFromNode reads one: the ratchet's keys, each in
@@ -3009,19 +3106,24 @@ tacky::type tacky_omemo {
             }]
     }
 
-    method DoPublishBundle {p bundle {holdList 0}} {
+    # $gone: the spent pre-keys $bundle leaves out (AfterFetchOwnBundle).
+    method DoPublishBundle {p bundle {holdList 0} {gone {}}} {
         set perDevice [prof $p perDevice]
         $self Publish [bundlesNode $p $Device] [expr {$perDevice ? "current" : $Device}] \
             [bundleToNode $bundle] [expr {!$perDevice}] \
-            [mymethod OnBundlePublished $p $holdList]
+            [mymethod OnBundlePublished $p $holdList $gone]
     }
 
-    method OnBundlePublished {p holdList stanza} {
+    method OnBundlePublished {p holdList gone stanza} {
         if {[xsearch $stanza -get @type] eq "error"} {
+            # The server keeps the bundle before, and what it offers stays
+            # held until a later one is up.
             jlog warn "OMEMO $p bundle publish rejected\
                 ([xsearch $stanza error -get @type]: [xsearch $stanza error * -gather tag])"
         } elseif {$Keys eq ""} {
             return
+        } else {
+            $self SpentPublished $p $gone
         }
         # Refused: the list goes out all the same rather than leave this
         # device off it.
@@ -3056,14 +3158,35 @@ tacky::type tacky_omemo {
         if {$woken} { $client bus publish omemo:<SelfReady> }
     }
 
-    # One republish per burst of pre-key messages, not one per message.
+    # A key exchange spent one of our pre-keys: our bundles go up again,
+    # at once after a quiet REPUBLISH_MIN_MS, else once that long after the
+    # last time (REPUBLISH_URGENT_MS while REPUBLISH_URGENT_SPENT or more
+    # were spent since), one republish for all spent meanwhile. What a
+    # bundle still offers is held until then (SpentPublished).
     method SchedulePublishBundle {} {
-        if {$RepublishToken ne ""} return
-        set RepublishToken [tacky::clock after idle [mymethod FlushPublishBundle]]
+        incr SpentSince
+        set now [tacky::clock milliseconds]
+        set gap [expr {$SpentSince >= $::xmpp::client::omemo::REPUBLISH_URGENT_SPENT
+            ? $::xmpp::client::omemo::REPUBLISH_URGENT_MS : $::xmpp::client::omemo::REPUBLISH_MIN_MS}]
+        set at [expr {$LastRefill == 0 ? $now : max($now, $LastRefill + $gap)}]
+        if {$RepublishToken ne ""} {
+            if {$at >= $RepublishAt} return
+            tacky::clock after cancel $RepublishToken
+        }
+        set RepublishAt $at
+        if {$at <= $now} {
+            set RepublishToken [tacky::clock after idle [mymethod FlushPublishBundle]]
+        } else {
+            jlog debug "OMEMO $SpentSince pre-key(s) spent since our bundles went up; again in [expr {($at - $now) / 1000}] s"
+            set RepublishToken [tacky::clock after [expr {$at - $now}] [mymethod FlushPublishBundle]]
+        }
     }
 
     method FlushPublishBundle {} {
         set RepublishToken ""
+        set RepublishAt 0
+        set LastRefill [tacky::clock milliseconds]
+        set SpentSince 0
         foreach p $::xmpp::client::omemo::PROFILES { $self PublishBundle $p }
     }
 
@@ -3621,6 +3744,64 @@ tacky::type tacky_omemo {
         dict set UnlistedAsked $k 1
         jlog debug "OMEMO $jid/$dev ($p) wrote to us and is not on the list we hold; reading it again"
         $self FetchDevicelist $jid $p
+    }
+
+    # A device list read again for a message (DoDecrypt, HoldUnlisted):
+    # joins a read on the wire, else asks unless a message had it read
+    # LIST_REFETCH_MS ago or less, so a run of messages from devices the
+    # list does not name is not a read per message.
+    method InboundListFetch {jid p {cb ""}} {
+        set key [list $jid $p]
+        if {![dict exists $ListWaiters $key]} {
+            set now [tacky::clock milliseconds]
+            set last [dict getdef $InboundListAt $key ""]
+            if {$last ne "" && $last <= $now && $now - $last < $::xmpp::client::omemo::LIST_REFETCH_MS} {
+                jlog debug "OMEMO $p device list of $jid: read again for a message\
+                    [expr {($now - $last) / 1000}] s ago; not asked"
+                return
+            }
+            if {[dict size $InboundListAt] >= 512} {
+                set InboundListAt [dict filter $InboundListAt script {k t} {
+                    expr {$t <= $now && $now - $t < $::xmpp::client::omemo::LIST_REFETCH_MS}
+                }]
+            }
+            dict set InboundListAt $key $now
+        }
+        $self FetchDevicelist $jid $p $cb
+    }
+
+    # Whether a live key exchange from $jid may spend one of our one-time
+    # pre-keys: fewer than KEX_BUDGET (a contact, a room member) or
+    # KEX_BUDGET_STRANGER (anyone else) spent for $jid in KEX_BUDGET_MS;
+    # counted when it may. Our own account's devices are not counted.
+    method KexBudget {jid} {
+        if {$jid eq $accountJid} { return 1 }
+        set now [tacky::clock milliseconds]
+        set window $::xmpp::client::omemo::KEX_BUDGET_MS
+        set times [lmap t [dict getdef $KexSpent $jid {}] {
+            if {$t > $now || $now - $t >= $window} continue
+            set t
+        }]
+        set max [expr {[$self DecisionPeer $jid]
+            ? $::xmpp::client::omemo::KEX_BUDGET : $::xmpp::client::omemo::KEX_BUDGET_STRANGER}]
+        if {[llength $times] >= $max} {
+            dict set KexSpent $jid $times
+            if {[dict getdef $KexTold $jid 0] <= $now} {
+                dict set KexTold $jid [expr {[lindex $times 0] + $window}]
+                jlog warn "OMEMO $jid: its key exchanges spent [llength $times] of our pre-keys in\
+                    [expr {$window / 60000}] min; more are not taken for now"
+            }
+            return 0
+        }
+        if {[dict size $KexSpent] >= 512} {
+            set KexSpent [dict filter $KexSpent script {j ts} {
+                expr {[llength $ts] && $now - [lindex $ts end] < $window}
+            }]
+            set KexTold [dict filter $KexTold script {j until} { expr {$until > $now} }]
+        }
+        lappend times $now
+        dict set KexSpent $jid $times
+        return 1
     }
 
     # Our other devices on our $p list that went OWN_IDLE_DAYS without a sign
@@ -4462,7 +4643,9 @@ tacky::type tacky_omemo {
     #                       pin); duplicate; no_session, crypto (both
     #                       heal; crypto also for a message too far ahead
     #                       of its chain or a key exchange on a pre-key we
-    #                       do not hold, the ratchet's GAP and PREKEY);
+    #                       do not hold, the ratchet's GAP and PREKEY,
+    #                       and for a live key exchange past its JID's
+    #                       budget, KexBudget);
     #                       payload (the key opened, the payload did
     #                       not: altered on the way, the session is fine);
     #                       unlisted (a key exchange from a device its
@@ -4472,7 +4655,8 @@ tacky::type tacky_omemo {
     #   refused             with crypto, the ratchet's word when it refused
     #                       before checking anything (gap, prekey), or
     #                       internal for a fault of its own, which is not
-    #                       healed; else empty
+    #                       healed; budget for one past KexBudget; else
+    #                       empty
     #   trust_changed       what trust_list shows changed
     #   key_changed         it came under another key than the pin
     #   is_key_transport    no payload; `key` the material it carried
@@ -4486,7 +4670,8 @@ tacky::type tacky_omemo {
     # $relayed: a room named $jid as the sender (a room message, a room's
     # private message), so nothing in it is the word of $jid's server
     # (invariant 6): no key is pinned, taken or made a key change from it.
-    method Unwrap {jid enc when {relayed 0} {peek 0}} {
+    # $live: read as it came, not from an archive (KexBudget).
+    method Unwrap {jid enc when {relayed 0} {peek 0} {live 0}} {
         set dev [dict get $enc sender_device]
         set p [dict get $enc profile]
         set popt [popt $p]
@@ -4640,6 +4825,13 @@ tacky::type tacky_omemo {
                 }
             }
             return -options $opts $err
+        }
+        # A live key exchange that spent one of our pre-keys past its JID's
+        # budget (KexBudget) is undone: nothing spent, no session replaced,
+        # nothing to republish or answer; unreadable, and healed as such.
+        if {$kex && $live && [dict getdef $r used_prekey 0] && ![$self KexBudget $jid]} {
+            $self UndoMove $jid $dev $p $kept $sessBefore
+            return [dict replace $d status crypto refused budget]
         }
         set saves [list [list session $jid $dev $p]]
         set remote [tacky::omemo::ratchet session remote_identity $sess]
@@ -6012,8 +6204,9 @@ tacky::type tacky_omemo {
         if {$first} {
             dict set HeldUnlistedTimer $key [tacky::clock after $::xmpp::client::omemo::UNLISTED_HOLD_MS \
                 [mymethod ReplayUnlisted $peerJid $p]]
-            # Joins the read DoDecrypt asked for, or asks for one.
-            $self FetchDevicelist $peerJid $p [mymethod ReplayUnlisted $peerJid $p]
+            # Joins the read DoDecrypt asked for, or asks for one; one
+            # read lately (InboundListFetch) leaves it to the timer.
+            $self InboundListFetch $peerJid $p [mymethod ReplayUnlisted $peerJid $p]
         }
         return 1
     }
@@ -6227,7 +6420,7 @@ tacky::type tacky_omemo {
             return [dict replace $r status not_for_us]
         }
         if {[catch {$self Unwrap $peerJid [encFromNode $encNode $Device] $when $relayed \
-                [expr {$isMam == 3}]} d opts]} {
+                [expr {$isMam == 3}] [expr {!$isMam}]} d opts]} {
             if {[dict get $opts -errorcode] eq {TACKY_OMEMO STORAGE}} {
                 jlog error "OMEMO $p from $peerJid: not read, the store failed: $d"
             } else {
@@ -6289,7 +6482,7 @@ tacky::type tacky_omemo {
             || [$self RoomPeer $peerJid]}]
         # A held message read again (ReplayUnlisted) was read against the
         # list just fetched: not asked for once more.
-        if {$status eq "unlisted" && $mayFetch && !$ReplayingUnlisted} { $self FetchDevicelist $peerJid $p }
+        if {$status eq "unlisted" && $mayFetch && !$ReplayingUnlisted} { $self InboundListFetch $peerJid $p }
         # A room's message from a device we hold no row for: its key comes
         # from its bundle, asked for when its owner's own list names it, and
         # the device's next key exchange is read under it (it repeats one
@@ -6298,7 +6491,7 @@ tacky::type tacky_omemo {
             if {[dict exists $Lists [list $peerJid $p]]} {
                 $self FetchBundle $peerJid $dev $p
             } else {
-                $self FetchDevicelist $peerJid $p
+                $self InboundListFetch $peerJid $p
             }
         }
         # A broken session heals, but not for a key transport: the heal's
@@ -7692,6 +7885,12 @@ tacky::type tacky_omemo {
         }]
         if {!$force && [dict exists $HealAt $key]} {
             jlog debug "OMEMO heal $jid/$dev: inside the window, skipped"
+            return
+        }
+        if {!$force && [dict size [dict filter $HealAt script {k at} {
+                expr {[lindex $k 0] eq $jid}}]] >= $::xmpp::client::omemo::HEAL_JID_MAX} {
+            jlog debug "OMEMO heal $jid/$dev ($p): $::xmpp::client::omemo::HEAL_JID_MAX devices of $jid\
+                healed inside the window, skipped"
             return
         }
         if {![dict exists $HealAt $key] && [dict size $HealAt] >= $::xmpp::client::omemo::HEAL_MAX} {

@@ -56,6 +56,14 @@ proc ::test::omemo::cleanup {} {
     set ::xmpp::client::omemo::UNLISTED_HOLD_MS 10000
     set ::xmpp::client::omemo::SPK_FORGET_DELAY_MS 300000
     set ::xmpp::client::omemo::BUNDLE_MAX_AGE_MS 240000
+    set ::xmpp::client::omemo::SPENT_GRACE_MS 300000
+    set ::xmpp::client::omemo::REPUBLISH_MIN_MS 300000
+    set ::xmpp::client::omemo::REPUBLISH_URGENT_MS 30000
+    set ::xmpp::client::omemo::REPUBLISH_URGENT_SPENT 50
+    set ::xmpp::client::omemo::KEX_BUDGET 10
+    set ::xmpp::client::omemo::KEX_BUDGET_STRANGER 3
+    set ::xmpp::client::omemo::HEAL_JID_MAX 8
+    set ::xmpp::client::omemo::LIST_REFETCH_MS 30000
     if {[tacky::clock frozen]} { tacky::clock thaw -drop }
 }
 
@@ -874,6 +882,215 @@ test omemo-inbound-bounce-is-not-decrypted {a type='error' echo of our own messa
              [expr {[c omemo decryptForwarded $bounce] eq $bounce}]
     } -result {0 0 0 0 1}
 
+
+# ---- a contact's flood of key exchanges (tester's report, 2026-12-08) -------
+#
+# Every fresh key exchange spends one of our one-time pre-keys. Until the
+# fix each one had both profiles' bundles (a hundred pre-keys each) put up
+# again at once, and an answer sent, so a contact that kept sending fresh
+# ones (a "heal" button held down, a script) filled our stream past
+# ejabberd's default c2s shaper and every message we wrote waited behind it.
+
+# $k fresh key exchanges from romeo's one device, each on a session started
+# over from our bundle, read live one after the other with the server
+# answering in between; the number of each profile's bundle publishes, the
+# messages we wrote, the bytes we wrote, and the texts read.
+proc ::test::omemo::kexFlood {k {acct ""}} {
+    variable JBARE
+    if {$acct eq ""} { set acct $::R }
+    set dev [c omemo device_id]
+    srv clear_publishes
+    c clear
+    set read {}
+    for {set i 1} {$i <= $k} {incr i} {
+        $acct forget_session $JBARE $dev legacy
+        c feed [::test::omemo::romeoSends "flood $i" legacy $acct]
+        ::test::omemo::settle
+    }
+    foreach s [c delivered] {
+        set b [xsearch $s body -get body]
+        if {[string match "flood *" $b]} { lappend read $b }
+    }
+    set pubs [srv publishes]
+    set bytes 0
+    foreach s [c written] { incr bytes [string length [tacky::core::xml::write $s]] }
+    list [llength [lsearch -all -glob $pubs "* [::xmpp::client::omemo::bundlesNode legacy $dev] *"]] \
+         [llength [lsearch -all -glob $pubs "* [::xmpp::client::omemo::bundlesNode v2 $dev] *"]] \
+         [llength [lmap s [c written] { if {[dict get $s tag] ne "message"} continue; set s }]] \
+         $bytes [llength $read]
+}
+
+test omemo-kex-flood-is-bounded {thirty fresh key exchanges from a contact, read live one after the other: our bundles go up once, KEX_BUDGET of them are read and answered, the rest spend nothing; we write some 20 KB where each exchange cost 17 KB before (510 KB)} \
+    {*}$common -body {
+        ::test::omemo::up
+        c set_subscription $::test::omemo::ROMEO both
+        ::test::omemo::romeoOffers legacy
+        ::test::omemo::romeoLearnsJuliet
+        lassign [::test::omemo::kexFlood 30] legacy v2 messages bytes read
+        puts stderr "KEXFLOOD legacy-publishes $legacy v2-publishes $v2 messages $messages bytes $bytes read $read"
+        list $legacy $v2 $read [expr {$messages <= 12}] [expr {$bytes < 40000}]
+    } -result {1 1 10 1 1}
+
+# Our bundles go up at once after a quiet REPUBLISH_MIN_MS, then once that
+# long after: the exchanges between share one republish.
+test omemo-republish-waits-the-min-interval {the first key exchange puts our bundles up at once; the next two inside REPUBLISH_MIN_MS put them up once, when it has passed} \
+    {*}$common -body {
+        set ::xmpp::client::omemo::REPUBLISH_MIN_MS 600
+        ::test::omemo::up
+        c set_subscription $::test::omemo::ROMEO both
+        ::test::omemo::romeoOffers legacy
+        ::test::omemo::romeoLearnsJuliet
+        set first [::test::omemo::kexFlood 1]
+        set more [::test::omemo::kexFlood 2]
+        srv clear_publishes
+        ::test::omemo::pause 800
+        ::test::omemo::settle
+        set dev [c omemo device_id]
+        list [lrange $first 0 1] [lrange $more 0 1] [lindex $more 4] \
+            [llength [lsearch -all -glob [srv publishes] "* [::xmpp::client::omemo::bundlesNode legacy $dev] *"]] \
+            [llength [lsearch -all -glob [srv publishes] "* [::xmpp::client::omemo::bundlesNode v2 $dev] *"]]
+    } -result {{1 1} {0 0} 2 1 1}
+
+test omemo-republish-sooner-past-the-floor {REPUBLISH_URGENT_SPENT pre-keys spent since our bundles went up put them up again REPUBLISH_URGENT_MS after the last time, not REPUBLISH_MIN_MS} \
+    {*}$common -body {
+        set ::xmpp::client::omemo::REPUBLISH_URGENT_SPENT 3
+        set ::xmpp::client::omemo::REPUBLISH_URGENT_MS 300
+        ::test::omemo::up
+        c set_subscription $::test::omemo::ROMEO both
+        ::test::omemo::romeoOffers legacy
+        ::test::omemo::romeoLearnsJuliet
+        ::test::omemo::kexFlood 1
+        set two [::test::omemo::kexFlood 2]
+        ::test::omemo::pause 500
+        ::test::omemo::settle
+        set after2 [llength [srv publishes]]
+        ::test::omemo::kexFlood 1
+        ::test::omemo::pause 500
+        ::test::omemo::settle
+        set dev [c omemo device_id]
+        list [lrange $two 0 1] $after2 \
+            [llength [lsearch -all -glob [srv publishes] "* [::xmpp::client::omemo::bundlesNode legacy $dev] *"]]
+    } -result {{0 0} 0 1}
+
+# XEP-0384 §6 across the delay: a pre-key spent while our bundles still
+# offer it is held until the republish that drops it has been answered,
+# and SPENT_GRACE_MS after, whatever its own deadline.
+test omemo-spent-prekey-held-until-the-republish-drops-it {a pre-key spent while the republish waits still opens another device's exchange on it after its own grace; once the republish is up and the grace from it over, one more on it is unreadable} \
+    {*}$common -body {
+        set ::xmpp::client::omemo::SPENT_GRACE_MS 200
+        set ::xmpp::client::omemo::REPUBLISH_MIN_MS 1500
+        ::test::omemo::up
+        set dev [c omemo device_id]
+        c set_subscription $::test::omemo::ROMEO both
+        srv put $::test::omemo::ROMEO [::xmpp::client::omemo::devicesNode legacy] current \
+            [::xmpp::client::omemo::deviceListToNode legacy {4242 5151 6161 7171}]
+        ::test::omemo::romeoLearnsJuliet
+        # The first exchange puts our bundles up at once; the next waits.
+        c feed [::test::omemo::romeoSends first]
+        ::test::omemo::settle
+        set bundle [::xmpp::client::omemo::bundleFromNode \
+            [srv item $::test::omemo::JBARE [::xmpp::client::omemo::bundlesNode legacy $dev] current] legacy]
+        set ::omemo_test_peer_prekey [dict get [lindex [dict get $bundle prekeys] 0] id]
+        set peers {}
+        foreach {v d} {::R2 5151 ::R3 6161 ::J2 7171} {
+            set $v [omemo_peer $::test::omemo::ROMEO $d]
+            [set $v] set_device_list $::test::omemo::JBARE legacy [list $dev]
+            [set $v] set_device_list $::test::omemo::ROMEO legacy [list $d]
+            [set $v] set_bundle $::test::omemo::JBARE $dev $bundle
+        }
+        set m2 [::test::omemo::romeoSends "spends it" legacy $::R2]
+        set m3 [::test::omemo::romeoSends "in the delay" legacy $::R3]
+        set m4 [::test::omemo::romeoSends "too late" legacy $::J2]
+        unset ::omemo_test_peer_prekey
+        c clear
+        c feed $m2
+        ::test::omemo::settle
+        ::test::omemo::pause 400
+        c feed $m3
+        ::test::omemo::settle
+        set held [::test::omemo::bodies]
+        # The republish runs, is answered; the grace from it passes.
+        ::test::omemo::pause 1300
+        ::test::omemo::settle
+        ::test::omemo::pause 400
+        c clear
+        c feed $m4
+        ::test::omemo::settle
+        list $held [lindex [::test::omemo::bodies] 0]
+    } -result {{{spends it} {in the delay}} {[OMEMO] Could not decrypt message}}
+
+test omemo-kex-past-the-budget-spends-nothing {a key exchange past its JID's budget is unreadable, spends no pre-key and keeps the session there is: the next message on it reads} \
+    {*}$common -body {
+        set ::xmpp::client::omemo::KEX_BUDGET 2
+        ::test::omemo::up
+        c set_subscription $::test::omemo::ROMEO both
+        ::test::omemo::romeoOffers legacy
+        ::test::omemo::romeoLearnsJuliet
+        ::test::omemo::kexFlood 2
+        set dev [c omemo device_id]
+        set before [c omemo OwnBundle legacy]
+        set kept [$::R session_bytes $::test::omemo::JBARE $dev]
+        set flood [::test::omemo::kexFlood 1]
+        set after [c omemo OwnBundle legacy]
+        # Romeo goes back to the session juliet kept.
+        $::R forget_session $::test::omemo::JBARE $dev
+        dict set [$::R info vars Sessions] [list $::test::omemo::JBARE $dev legacy] \
+            [tacky::omemo::ratchet session from_bytes $kept]
+        c clear
+        c feed [::test::omemo::romeoSends "on the old one"]
+        list [lindex $flood 4] [expr {$before eq $after}] [lindex [::test::omemo::bodies] 0]
+    } -result {0 1 {on the old one}}
+
+test omemo-kex-budget-stranger-own-and-archive {a stranger's live key exchanges spend KEX_BUDGET_STRANGER pre-keys at most; our own account's are not counted, nor archived ones} \
+    {*}$common -body {
+        set ::xmpp::client::omemo::KEX_BUDGET_STRANGER 2
+        ::test::omemo::up
+        ::test::omemo::romeoOffers legacy
+        ::test::omemo::romeoLearnsJuliet
+        set stranger [lindex [::test::omemo::kexFlood 4] 4]
+        set dev [c omemo device_id]
+        set archived 0
+        for {set i 0} {$i < 3} {incr i} {
+            $::R forget_session $::test::omemo::JBARE $dev
+            set n [c omemo decryptForwarded [::test::omemo::romeoSends "old $i"]]
+            if {[xsearch $n body -get body] eq "old $i"} { incr archived }
+        }
+        list $stranger $archived [c omemo KexBudget $::test::omemo::JBARE] [c omemo KexBudget $::test::omemo::JBARE] \
+            [c omemo KexBudget $::test::omemo::JBARE]
+    } -result {2 3 1 1 1}
+
+test omemo-heal-per-jid-cap {no more than HEAL_JID_MAX devices of one JID are healed inside the window} \
+    {*}$common -body {
+        set ::xmpp::client::omemo::HEAL_JID_MAX 2
+        ::test::omemo::up
+        srv put $::test::omemo::ROMEO [::xmpp::client::omemo::devicesNode legacy] current \
+            [::xmpp::client::omemo::deviceListToNode legacy {4242 4243 4244 4245}]
+        c omemo FetchDevicelist $::test::omemo::ROMEO legacy [list apply {args {}}]
+        ::test::omemo::settle
+        foreach d {4242 4243 4244 4245} { c omemo Heal $::test::omemo::ROMEO $d legacy }
+        set n [llength [dict keys [set [c omemo info vars HealAt]]]]
+        # A reset goes past it.
+        c omemo Heal $::test::omemo::ROMEO 4245 legacy 1
+        list $n [llength [dict keys [set [c omemo info vars HealAt]]]]
+    } -result {2 3}
+
+test omemo-unlisted-list-read-once-per-interval {messages from a device romeo's list does not name have the list read once in LIST_REFETCH_MS, not once per message} \
+    {*}$common -body {
+        ::test::omemo::up
+        ::test::omemo::romeoOffers legacy
+        ::test::omemo::warm
+        set ::R2 [omemo_peer $::test::omemo::ROMEO 5151]
+        ::test::omemo::romeoLearnsJuliet legacy $::R2
+        $::R2 set_device_list $::test::omemo::ROMEO legacy {5151}
+        c clear
+        set node [::xmpp::client::omemo::devicesNode legacy]
+        for {set i 0} {$i < 5} {incr i} {
+            $::R2 forget_session $::test::omemo::JBARE [c omemo device_id]
+            c feed [::test::omemo::romeoSends "unlisted $i" legacy $::R2]
+            ::test::omemo::settle
+        }
+        ::test::omemo::fetchesOf $::test::omemo::ROMEO $node
+    } -result 1
 # XEP-0380, the cases the notice stays out of: an OTR query is a request in
 # clear, a hint on a message with no text hides nothing, and the archive gets
 # the same notice as the live path.
@@ -1269,9 +1486,15 @@ test omemo-no-walk-a-prekey-two-senders-drew-opens-in-the-grace {since 1.3.0-rc9
         ::test::omemo::up
         set keep $::xmpp::client::omemo::SPENT_GRACE_MS
         set ::xmpp::client::omemo::SPENT_GRACE_MS 300
+        srv put $::test::omemo::ROMEO [::xmpp::client::omemo::devicesNode legacy] current \
+            [::xmpp::client::omemo::deviceListToNode legacy {4242 5151 6161}]
         lassign [::test::omemo::twoOnOnePrekey 1] first second third
         set a [c omemo decryptForwarded $first]
         set b [c omemo decryptForwarded $second]
+        # The grace runs from the republish that drops the pre-key (since
+        # 2026-12-08: until then our bundle on the server still offers it).
+        c emit mam <QueryEnd> -id q1
+        ::test::omemo::settle
         after 600 {set ::test::omemo::graced 1}
         vwait ::test::omemo::graced
         set c3 [c omemo decryptForwarded $third]
@@ -1285,6 +1508,8 @@ test omemo-each-held-prekey-has-its-own-deadline {since 1.3.0 (FR13 C5): a later
         ::test::omemo::up
         set keep $::xmpp::client::omemo::SPENT_GRACE_MS
         set ::xmpp::client::omemo::SPENT_GRACE_MS 2000
+        srv put $::test::omemo::ROMEO [::xmpp::client::omemo::devicesNode legacy] current \
+            [::xmpp::client::omemo::deviceListToNode legacy {4242 5151 6161 7171}]
         ::test::omemo::romeoLearnsJuliet
         set dev [c omemo device_id]
         set bundle [::xmpp::client::omemo::bundleFromNode \
@@ -1305,10 +1530,17 @@ test omemo-each-held-prekey-has-its-own-deadline {since 1.3.0 (FR13 C5): a later
             lappend kex [::test::omemo::romeoSends $text legacy $peer]
         }
         unset ::omemo_test_peer_prekey
+        # Each read's republish lands at once (QueryEnd), so each grace
+        # runs from its own exchange (since 2026-12-08 from the republish that
+        # drops the pre-key).
         set a [c omemo decryptForwarded [lindex $kex 0]]
+        c emit mam <QueryEnd> -id q1
+        ::test::omemo::settle
         after 1200 {set ::test::omemo::graced 1}
         vwait ::test::omemo::graced
         set b [c omemo decryptForwarded [lindex $kex 1]]
+        c emit mam <QueryEnd> -id q2
+        ::test::omemo::settle
         after 1200 {set ::test::omemo::graced 1}
         vwait ::test::omemo::graced
         set c3 [c omemo decryptForwarded [lindex $kex 2]]
@@ -2443,9 +2675,16 @@ test omemo-inbound-spent-prekey-under-a-new-identity-changes-no-trust {an exchan
         $::R3 set_device_list $::test::omemo::ROMEO legacy {5151}
         set keep $::xmpp::client::omemo::SPENT_GRACE_MS
         set ::xmpp::client::omemo::SPENT_GRACE_MS 100
+        # Our bundles go up again at once (warm's own session spent one).
+        set ::xmpp::client::omemo::REPUBLISH_MIN_MS 0
+        # The impostor draws the same pre-key from the same bundle.
+        set ::R2 [omemo_peer $::test::omemo::ROMEO $::test::omemo::RDEV]
+        ::test::omemo::learnsJulietWithPrekey $::R2 0
         c feed [::test::omemo::romeoSends "spends it" legacy $::R3]
-        # Spent for good: the grace a live key exchange gives it is over
-        # (SpentGrace, since 1.3.0-rc9).
+        # Spent for good: our bundle went up without it and the grace a
+        # live key exchange gives it is over (SpentGrace, since 1.3.0-rc9;
+        # from the republish since 2026-12-08).
+        ::test::omemo::settle
         after 300 {set ::test::omemo::graced 1}
         vwait ::test::omemo::graced
         set ::xmpp::client::omemo::SPENT_GRACE_MS $keep
@@ -2453,8 +2692,6 @@ test omemo-inbound-spent-prekey-under-a-new-identity-changes-no-trust {an exchan
         # (KeyChanged); the forged exchange below is read under blind trust,
         # where one would be taken (AutoAcceptKey).
         c omemo set_blind_trust -value 0
-        set ::R2 [omemo_peer $::test::omemo::ROMEO $::test::omemo::RDEV]
-        ::test::omemo::learnsJulietWithPrekey $::R2 0
         set before [::test::omemo::romeoRow]
         c clear
         c feed [::test::omemo::romeoSends impostor legacy $::R2]
