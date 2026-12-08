@@ -9943,3 +9943,82 @@ test muc-join-refused-under-the-prepared-nick-fails {a join as an emoji nick wit
         update idletasks
         list [expr {$::got ne ""}] [c muc is_joined -jid room@muc.example.com]
     } -result {1 0}
+
+# -- A nick the server cannot read (since 1.3.8) -------------------------------
+#
+# ejabberd 26.09's c2s answers a join presence whose `to` holds an emoji after
+# Unicode 3.2 (its stringprep's) as tests/integration/test_muc_own_nick.tcl
+# met it: bad-request, the text before the condition, no `by`, our own
+# payload echoed, to our bare JID, the join's id kept.
+proc muc_ejabberd_bad_to {room nick id} {
+    j presence -from $room/$nick -id $id -type error -to user@test.example.com {
+        j x -ns http://jabber.org/protocol/muc
+        j error -type modify {
+            j text -ns urn:ietf:params:xml:ns:xmpp-stanzas -body \
+                "Bad value of attribute 'to' in tag <presence/> qualified by namespace 'jabber:client'"
+            j bad-request -ns urn:ietf:params:xml:ns:xmpp-stanzas
+        }
+    }
+}
+
+test muc-join-a-nick-the-server-cannot-read-is-nick-not-accepted \
+    {ejabberd's bad-request to a join as "🪚": the join fails nick_not_accepted, <Error> and the room's state say nick-not-accepted, the raw text nowhere, the nick as asked} \
+    {*}$muc_common \
+    -body {
+        set ::got {}
+        set ::why ""
+        tacky listen muc <Error> {apply {{ev} { set ::got $ev }}}
+        c muc join -jid room@muc.example.com -nick \U0001FA9A \
+            -onerror {apply {{e} { set ::why $e }}}
+        set p [muc_join_presence_to room@muc.example.com/\U0001FA9A]
+        c.conn feed [muc_ejabberd_bad_to room@muc.example.com \U0001FA9A [xsearch $p -get @id]]
+        update idletasks
+        list $::why [dict get $::got -error] \
+            [stanza_error [dict get $::got -stanza]] \
+            [c bookmarks ResolveMucError room@muc.example.com] \
+            [c bookmarks ResolveMucReason room@muc.example.com] \
+            [c muc is_joined -jid room@muc.example.com]
+    } -result [list nick_not_accepted nick-not-accepted \
+        {condition bad-request text {Bad value of attribute 'to' in tag <presence/> qualified by namespace 'jabber:client'}} \
+        nick-not-accepted {The server does not accept this nickname} 0]
+
+test muc-join-a-nick-refused-jid-malformed-is-nick-not-accepted \
+    {Prosody's jid-malformed ("Nickname must pass strict validation") to the join: nick_not_accepted as well} \
+    {*}$muc_common \
+    -body {
+        set ::got {}
+        set ::why ""
+        tacky listen muc <Error> {apply {{ev} { set ::got $ev }}}
+        c muc join -jid room@muc.example.com -nick "dev \U0001F469‍\U0001F4BB" \
+            -onerror {apply {{e} { set ::why $e }}}
+        set p [muc_join_presence_to "room@muc.example.com/dev \U0001F469‍\U0001F4BB"]
+        c.conn feed [muc_refusal room@muc.example.com "dev \U0001F469‍\U0001F4BB" \
+            [xsearch $p -get @id] jid-malformed modify]
+        update idletasks
+        list $::why [dict get $::got -error]
+    } -result {nick_not_accepted nick-not-accepted}
+
+test muc-nick-change-to-a-nick-the-server-cannot-read-is-nick-not-accepted \
+    {in the room as me, a join as "🪚" (a nick change) refused bad-request fails nick_not_accepted; still in as me} \
+    {*}$muc_common \
+    -body {
+        muc_join room@muc.example.com me
+        set ::why ""
+        c muc join -jid room@muc.example.com -nick \U0001FA9A \
+            -onerror {apply {{e} { set ::why $e }}}
+        c.conn feed [muc_ejabberd_bad_to room@muc.example.com \U0001FA9A ""]
+        update idletasks
+        list $::why [c muc is_joined -jid room@muc.example.com] [c muc my_nick -jid room@muc.example.com]
+    } -result {nick_not_accepted 1 me}
+
+test muc-a-bad-request-to-a-status-in-the-room-is-no-nick-refusal \
+    {in the room, a bad-request to a presence that is not a nick change stays bad-request} \
+    {*}$muc_common \
+    -body {
+        muc_join room@muc.example.com me
+        set ::got {}
+        tacky listen muc <Error> {apply {{ev} { set ::got $ev }}}
+        c.conn feed [muc_refusal room@muc.example.com me "" bad-request modify]
+        update idletasks
+        list [dict get $::got -error] [c muc is_joined -jid room@muc.example.com]
+    } -result {bad-request 1}

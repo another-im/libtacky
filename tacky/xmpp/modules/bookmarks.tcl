@@ -151,7 +151,7 @@ tacky::type tacky_bookmarks {
     typevariable JoinRetryMs {30000 60000 120000 300000 600000 1800000}
     typevariable JoinRetryFinal {forbidden registration-required conflict
         item-not-found gone jid-malformed not-acceptable not-allowed
-        bad-request feature-not-implemented}
+        bad-request feature-not-implemented nick-not-accepted}
 
     # A gateway's room (its service a gateway, XEP-0100: identity category
     # gateway, roster IfGateway) is no room on a MUC service: it is the
@@ -1062,6 +1062,7 @@ tacky::type tacky_bookmarks {
             remote-server-not-found -
             remote-server-timeout   { return "Room server unreachable" }
             jid-malformed           { return "Invalid nickname" }
+            nick-not-accepted       { return "The server does not accept this nickname" }
             gone                    { return "Room no longer exists" }
             default                 { return "Could not join room" }
         }

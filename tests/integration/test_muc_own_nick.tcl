@@ -221,11 +221,12 @@ namespace eval ::test::muc_own_nick_int {
         } -result [list {} 1 "romeo \u2764"]
 
     # A ZWJ emoji (code points newer than stringprep's Unicode 3.2): the
-    # join goes out; the servers refuse it (Prosody: "Nickname must pass
-    # strict validation"), from the nick as their resourceprep wrote it,
-    # and the join fails with that answer instead of waiting it out.
+    # join goes out; the servers refuse it (Prosody: jid-malformed,
+    # "Nickname must pass strict validation"), from the nick as their
+    # resourceprep wrote it, and the join fails with that answer instead
+    # of waiting it out: nick_not_accepted since 1.3.8.
     test muc-own-nick-int-a-refused-emoji-nick-fails-the-join \
-        {romeo joins as "dev 👩‍💻" (ZWJ, emoji after Unicode 3.2): the room's refusal fails the join at once, nothing left joined} \
+        {romeo joins as "dev 👩‍💻" (ZWJ, emoji after Unicode 3.2): the room's refusal fails the join at once as nick_not_accepted, nothing left joined} \
         {*}$common -constraints withServer -body {
             variable ROMEO
             variable ROOM
@@ -233,8 +234,39 @@ namespace eval ::test::muc_own_nick_int {
             set ::emoji_err ""
             $a muc join -jid $ROOM -nick "dev \U0001F469\u200D\U0001F4BB" -onerror [list apply {{e} { set ::emoji_err $e }}]
             waitUntil {[$a muc is_joined -jid $ROOM] || $::emoji_err ne ""} 10000
-            list [expr {$::emoji_err ne ""}] [$a muc is_joined -jid $ROOM]
-        } -result {1 0}
+            list $::emoji_err [$a muc is_joined -jid $ROOM]
+        } -result {nick_not_accepted 0}
+
+    # The report of 2026-12-08: a join as "🪚" (U+1FA9A, Unicode 13).
+    # ejabberd 26.09's c2s cannot read the presence's `to` and answers
+    # bad-request ("Bad value of attribute 'to' in tag <presence/> ...");
+    # Prosody jid-malformed. Either is told as nick-not-accepted, the
+    # room's row with it, and the nick goes out as asked.
+    test muc-own-nick-int-a-nick-the-server-cannot-read-is-nick-not-accepted \
+        {romeo joins as "🪚": the join fails nick_not_accepted, <Error> and the room's state say nick-not-accepted, the server's own answer a bad-request or jid-malformed} \
+        {*}$common -constraints withServer -body {
+            variable ROMEO
+            variable ROOM
+            set a [tacky client $ROMEO]
+            set ::emoji_err ""
+            set ::emoji_ev {}
+            set t [tacky listen muc <Error> -acc $ROMEO -jid $ROOM [list apply {{ev} { set ::emoji_ev $ev }}]]
+            $a conn console_backlog 200
+            $a muc join -jid $ROOM -nick \U0001FA9A -onerror [list apply {{e} { set ::emoji_err $e }}]
+            waitUntil {[$a muc is_joined -jid $ROOM] || ($::emoji_err ne "" && $::emoji_ev ne "")} 10000
+            tacky unlisten $t
+            set sent ""
+            foreach st [$a conn console 1] {
+                if {[dict get $st dir] eq "out" && [string match "<presence*<x xmlns='http://jabber.org/protocol/muc'/>*" [dict get $st xml]]} {
+                    set sent [dict get $st xml]
+                }
+            }
+            $a conn console 0
+            $a conn console_backlog 0
+            list [string match "*to='$ROOM/\U0001FA9A'*" $sent] $::emoji_err [$a muc is_joined -jid $ROOM] [dict get $::emoji_ev -error] \
+                [expr {[dict get [stanza_error [dict get $::emoji_ev -stanza]] condition] in {bad-request jid-malformed}}] \
+                [$a bookmarks ResolveMucError $ROOM]
+        } -result {1 nick_not_accepted 0 nick-not-accepted 1 nick-not-accepted}
 }
 
 cleanupTests

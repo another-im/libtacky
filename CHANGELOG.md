@@ -64,6 +64,10 @@ Security
   up again at once.
 
 Fixed
+- A room join under a nick the server cannot read (ejabberd and an emoji
+  after Unicode 3.2, such as "🪚") fails with `nick_not_accepted` and muc
+  <Error> / room_error `nick-not-accepted`, no longer with ejabberd's raw
+  "Bad value of attribute 'to' ..."; the nick is not altered.
 - A locked host no longer tells of a "new message" when a contact only
   reads, receives or reacts to ours in an OMEMO 2 chat: the call tier's
   notice (`callinbox::notice`) counts an OMEMO 2 payload as a message only

@@ -47,6 +47,10 @@
 #   told some of its occupants: they are gone with it; not a removal to
 #   rejoin on)
 # tacky listen muc <Error> $cmd              ;# -jid $room -error $errorType -stanza $stanza
+#   -error nick-not-accepted (since 1.3.8, no stanza condition): the server
+#   answered our join presence, or our nick change, bad-request or
+#   jid-malformed, so it cannot take the nick (ejabberd's stringprep and an
+#   emoji after Unicode 3.2); the join's -onerror says nick_not_accepted.
 # tacky listen muc <Presence> $cmd           ;# -jid $room -nick $nick -occupant $dict
 # tacky listen muc <Unavailable> $cmd        ;# -jid $room -nick $nick -reason $r -codes $codes -occupant $dict
 # tacky listen muc <Subject> $cmd            ;# -jid $room -nick $nick -subject $text
@@ -5356,6 +5360,23 @@ tacky::type tacky_muc {
             return
         }
 
+        # Our nick refused as unreadable (since 1.3.8): the server's answer
+        # to the join presence, or to a nick change, is bad-request or
+        # jid-malformed. ejabberd's stringprep knows Unicode 3.2 alone, so
+        # a nick with a later emoji ("🪚") makes the presence's `to`
+        # undecodable and its c2s answers bad-request ("Bad value of
+        # attribute 'to' ..."); Prosody says jid-malformed ("Nickname must
+        # pass strict validation"). Told as nick-not-accepted, its text
+        # nick_not_accepted, the server's answer still in -stanza; the
+        # nick is never altered to get in.
+        if {$errorType in {bad-request jid-malformed} && [info exists Rooms($roomJid)]
+                && (![dict get $Rooms($roomJid) joined]
+                    || ($nick ne "" && $nick eq [dict get $Rooms($roomJid) nickTo]))} {
+            jlog inform "$roomJid: the server does not accept the nick \"$nick\"\
+                ($errorType: [dict get [stanza_error $stanza] text])"
+            set errorType nick-not-accepted
+        }
+
         # A MUX channel with no XEP-0045 face (mux-0 7.1, an MLS channel of
         # a 1.3 beta) we did not know as one yet (a fresh device, its
         # bookmark's autojoin): the service refuses the join not-acceptable
@@ -5407,6 +5428,7 @@ tacky::type tacky_muc {
             dict set Rooms($roomJid) nickTo ""
             $self NickSettled $roomJid
             set text [dict get [stanza_error $stanza] text]
+            if {$errorType eq "nick-not-accepted"} { set text nick_not_accepted }
             if {$text eq "" && [catch {$client bookmarks JoinErrorText $errorType} text]} {
                 set text "Could not change the nickname"
             }
@@ -5424,6 +5446,7 @@ tacky::type tacky_muc {
             set text [dict get [stanza_error $stanza] text]
             # XEP-0488: a join whose password was an invite link's token.
             if {[::tacky::muctoken::expired $stanza]} { set text "The invite link has expired" }
+            if {$errorType eq "nick-not-accepted"} { set text nick_not_accepted }
             if {$text eq "" && [catch {$client bookmarks JoinErrorText $errorType} text]} {
                 set text "Could not join the room"
             }
