@@ -525,6 +525,15 @@ tacky::type tacky_message {
     # (SeedReadPoints). Memory only, both reset at <Ready>.
     variable MdsAnswered 0
     variable SeedOwn {}
+    # The number of this stream's fetch of the node while it is out
+    # (OnReady), 0 once it was answered in any way (a timeout too): notify
+    # holds its catch-up alerts while it is out (ReadPointsPending), since
+    # ejabberd answers the archive walk before the PEP fetch made beside
+    # it, and a chat another device read through would alert as unread
+    # (the owner's report, 2026-12-08: 62 messages answered on the laptop
+    # told on the phone). message:<ReadPointsIn> says it was answered.
+    variable MdsAsk 0
+    variable MdsAsking 0
     # Every item the node's reads brought, applied or not, keyed as
     # callinbox read_points keys one ({jid norm} of the item's id): what
     # readPointsKnown hands the call tier beside MdsPublished, so an item
@@ -824,11 +833,13 @@ tacky::type tacky_message {
         set SeedOwn {}
         # An anonymous account has no other device to
         # have read anything, and no archive of its own to walk (DoCatchup).
+        set MdsAsking 0
         if {[catch {$client anonymous} anon] || !$anon} {
+            set MdsAsking [incr MdsAsk]
             $client iq request -type get \
                 -payload [j pubsub -ns http://jabber.org/protocol/pubsub {
                     j items -node urn:xmpp:mds:displayed:0
-                }] -command [mymethod OnMdsItems]
+                }] -command [mymethod OnMdsItems $MdsAsking]
         }
         # RetryPending runs from OnCatchup, not here. Catchup confirms
         # whatever the server actually archived, so the retry only has to
@@ -5806,15 +5817,20 @@ tacky::type tacky_message {
     # XEP-0333 displayed for the newest received markable one, by the same
     # rules (the setting, a 1:1 peer that sees our presence, a room that
     # takes our markers), and the XEP-0490 item for our other devices. A
-    # secret chat's read point moves alone.
+    # secret chat's read point moves alone. Messages a mark_own_read of
+    # this device passed with no mark_displayed since (LocalReadFrom) are
+    # passed by the send too: a host that reads with mark_own_read alone
+    # and replies left our other devices unread through all of it
+    # (2026-12-08).
     method ReadBySend {chatJid ts} {
         # The user is at this device (notify's grace period ends).
         $client bus publish message:<SentHere> -jid $chatJid
         set before [dict get [$messagestore ownRead $chatJid] read_ts]
         if {![$self AdvanceOwnRead $chatJid $ts]} return
         if {[$self PrivateChat $chatJid] ne ""} return
+        set from [dict getdef $LocalReadFrom $chatJid $before]
         set own [if {![IsMucChatJid $chatJid]} {jid bare [$client cget -jid]}]
-        if {![llength [$messagestore inboundRowsBetween $chatJid $before $ts $own 1]]} return
+        if {![llength [$messagestore inboundRowsBetween $chatJid $from $ts $own 1]]} return
         if {![dict exists $LocalReadFrom $chatJid]} { dict set LocalReadFrom $chatJid $before }
         # By its id (1.3.0: no -timestamp); a stamp with no row reads nothing.
         set id [$messagestore idAt $chatJid $ts]
@@ -10979,8 +10995,25 @@ tacky::type tacky_message {
         $self ApplyMdsItems [xsearch $stanza event -ns http://jabber.org/protocol/pubsub#event items item]
     }
 
-    # The answer to OnReady's fetch of the whole node.
-    method OnMdsItems {stanza} {
+    # The answer to OnReady's fetch of the whole node, the fetch's number
+    # $ask: once it is applied (or found to say nothing), the catch-up
+    # alerts notify held for it go (message:<ReadPointsIn>). An answer to
+    # an older stream's fetch releases nothing.
+    method OnMdsItems {ask stanza} {
+        try {
+            $self ApplyMdsAnswer $stanza
+        } finally {
+            if {$ask == $MdsAsking} {
+                set MdsAsking 0
+                $client bus publish message:<ReadPointsIn>
+            }
+        }
+    }
+
+    # Whether this stream's fetch of the node is still out (notify.tcl).
+    method ReadPointsPending {} { expr {$MdsAsking != 0} }
+
+    method ApplyMdsAnswer {stanza} {
         if {[xsearch $stanza -get @type] ne "result"} {
             # No node yet (none of our devices ever published one), no PEP
             # to hold one, or a node the server will not show us (forbidden,
