@@ -50,6 +50,7 @@
 #define _GNU_SOURCE
 #include "tacky_media.h"
 #include "common.h"
+#include "audio_recover.h"
 
 #include <rtc/rtc.h>
 #include "rtcma.h"
@@ -220,6 +221,8 @@ struct tacky_media_pc {
     RtcmaPlayer   *play;
     char          *cap_id, *play_id;  /* the device each side has open, "" the default */
     float          vol_cap, vol_play;
+    tm_ar          ar[2];         /* the restarts of a side that stopped: [0] capture, [1] playback */
+    char          *lost_why[2];   /* why rtc-ma said it stopped, for deviceLost */
     /* video */
     RtcmvSender   *vsend;
     char          *vdev;      /* the camera the sender has open, "" the default */
@@ -245,6 +248,14 @@ struct tacky_media_backend {
     size_t          live;
     uint64_t        rng;
     tacky_media_backend *log_next; /* g_log_backends (g_log_lock) */
+    /* The audio watch (audio_recover.h): a thread of the backend's own,
+     * started by the first attachAudio, that looks every TM_AR_TICK_MS
+     * while a pc has audio and sleeps while none has. aw_lock is a leaf
+     * (taken under `lock`, never held while the watch takes `lock`). */
+    pthread_mutex_t aw_lock;
+    pthread_cond_t  aw_cond;
+    pthread_t       aw_thread;
+    int             aw_on, aw_quit, aw_active, aw_kick;
 };
 
 /* ------------------------------------------------------------------ */
@@ -485,6 +496,30 @@ TACKY_MEDIA_API long tacky_media_test_dc_pending(tacky_media_pc *pc)
     long n = pc->dc >= 0 ? (long)rtcGetAvailableAmount(pc->dc) : -1;
     pthread_mutex_unlock(&pc->b->lock);
     return n;
+}
+
+#endif
+
+/* How long a restarted side must run on to be back (audio_recover.h): rtc-ma's
+ * stall window and a second. */
+static _Atomic int64_t g_ar_confirm_ms = RTCMA_DEVICE_STALL_MS + 1000;
+
+#ifdef TACKY_MEDIA_TESTING
+/* The audio watch's confirm window; 0: the default. */
+TACKY_MEDIA_API void tacky_media_test_audio_recover(int confirm_ms)
+{
+    atomic_store(&g_ar_confirm_ms, confirm_ms > 0 ? (int64_t)confirm_ms : (int64_t)RTCMA_DEVICE_STALL_MS + 1000);
+}
+
+static void set_side_id(tacky_media_pc *pc, int capture, const char *id);
+
+/* The id a side has open, as if it had opened `id`: a pinned device that
+ * has gone away since, for the watch's fallback to the default. */
+TACKY_MEDIA_API void tacky_media_test_audio_pin(tacky_media_pc *pc, tacky_media_device_kind kind, const char *id)
+{
+    pthread_mutex_lock(&pc->b->lock);
+    set_side_id(pc, kind == TACKY_MEDIA_DEVICE_CAPTURE, id);
+    pthread_mutex_unlock(&pc->b->lock);
 }
 
 /* A pc's rtc-ma capturer (CAPTURE) or player (PLAYBACK), for rtc-ma's
@@ -951,13 +986,15 @@ static void tr_data_channel(tacky_media_pc *pc, item *it)
     if (rtcIsOpen(dc)) dc_open_events(pc, it);
 }
 
+static void aw_wake(tacky_media_backend *b);
+
 /* A side's device stopped by itself (rtc-ma's stopped callback): the
- * headset unplugged, the stream killed. Nothing to say if the side is gone
- * or up again since (detached, reopened, resumed). A caller that knows
- * deviceLost (ABI 1.1) gets it; one built against 1.0, which would not
- * know the event, gets what it knows for a side no device serves: the
- * advisory `error op attachAudio kind <k> fatal 0`. Either way
- * tacky_media_set_audio_device brings the side back. */
+ * headset unplugged, the stream killed or stalled, a resume from sleep.
+ * Nothing to do if the side is gone or up again since (detached, reopened,
+ * resumed). Else the reason is kept for deviceLost and the audio watch
+ * looks now: it restarts the side (audio_recover.h), quietly the first
+ * time, and says the loss (aw_lost) only when a restart did not bring it
+ * back. */
 static void tr_audio_stopped(tacky_media_backend *b, tacky_media_pc *pc, item *it)
 {
     tacky_media_device_kind kind = (tacky_media_device_kind)it->ival;
@@ -967,24 +1004,14 @@ static void tr_audio_stopped(tacky_media_backend *b, tacky_media_pc *pc, item *i
         return;
     const char *id = capture ? pc->cap_id : pc->play_id;
     if (!id) id = "";
-    char why[384];
-    snprintf(why, sizeof(why), "the %s device %s stopped: %s", tacky_media_device_kind_name(kind),
-             *id ? id : "(default)", it->s1 ? it->s1 : "");
-    flog(TACKY_MEDIA_LOG_WARNING, "pc %s: %s", pc->id, why);
-    tacky_media_event *ev = &it->ev[0];
-    if ((b->cfg.abi & 0xffffu) >= 1) {
-        ev->type = TACKY_MEDIA_EV_DEVICE_LOST;
-        ev->u.device_lost.kind = kind;
-        ev->u.device_lost.id = item_str(it, id);
-        ev->u.device_lost.reason = item_str(it, why);
-    } else {
-        ev->type = TACKY_MEDIA_EV_ERROR;
-        ev->u.error.op = "attachAudio";
-        ev->u.error.reason = item_str(it, why);
-        ev->u.error.fatal = 0;
-        ev->u.error.kind = kind;
+    flog(TACKY_MEDIA_LOG_WARNING, "pc %s: the %s device %s stopped: %s", pc->id, tacky_media_device_kind_name(kind),
+         *id ? id : "(default)", it->s1 ? it->s1 : "");
+    char **why = &pc->lost_why[capture ? 0 : 1];
+    if (it->s1) {
+        free(*why);
+        *why = xstrdup(it->s1);
     }
-    it->nev = 1;
+    aw_wake(b);
 }
 
 /* What an item that will never be translated holds of libdatachannel's: a
@@ -1271,8 +1298,12 @@ int tacky_media_open(const tacky_media_config *config, tacky_media_backend **out
     b->rng = ((uint64_t)ts.tv_sec << 32) ^ (uint64_t)ts.tv_nsec ^ (uint64_t)(uintptr_t)b;
     if (!b->rng) b->rng = 0x9e3779b97f4a7c15ull;
     pthread_mutex_init(&b->lock, NULL);
+    pthread_mutex_init(&b->aw_lock, NULL);
+    tm_cond_init_monotonic(&b->aw_cond);
     rc = arq_init(&b->q, (config->flags & TACKY_MEDIA_FLAG_EVENT_THREAD) != 0, dispatch, b);
     if (rc != TACKY_MEDIA_OK) {
+        pthread_mutex_destroy(&b->aw_lock);
+        pthread_cond_destroy(&b->aw_cond);
         pthread_mutex_destroy(&b->lock);
         free(b->frame_dir);
         free(b);
@@ -1300,11 +1331,13 @@ int tacky_media_open(const tacky_media_config *config, tacky_media_backend **out
 }
 
 static void pc_teardown(tacky_media_pc *pc);
+static void aw_stop(tacky_media_backend *b);
 
 int tacky_media_close(tacky_media_backend *b)
 {
     if (!b) return TACKY_MEDIA_OK;
     if (arq_stop(&b->q) != TACKY_MEDIA_OK) return TACKY_MEDIA_E_STATE;
+    aw_stop(b);
     pthread_mutex_lock(&b->q.deliver);
     pthread_mutex_lock(&b->lock);
     for (tacky_media_pc *pc = b->pcs; pc; pc = pc->next)
@@ -1340,6 +1373,8 @@ int tacky_media_close(tacky_media_backend *b)
     int level = g_log_level, sink = g_log_fn != NULL;
     pthread_mutex_unlock(&g_log_lock);
     if (owner) apply_log_level(level, sink);
+    pthread_mutex_destroy(&b->aw_lock);
+    pthread_cond_destroy(&b->aw_cond);
     pthread_mutex_destroy(&b->lock);
     free(b->frame_dir);
     free(b);
@@ -1581,6 +1616,11 @@ static void drop_audio(tacky_media_pc *pc)
     free(pc->cap_id);
     free(pc->play_id);
     pc->cap_id = pc->play_id = NULL;
+    for (int i = 0; i < 2; i++) {
+        free(pc->lost_why[i]);
+        pc->lost_why[i] = NULL;
+    }
+    memset(pc->ar, 0, sizeof(pc->ar));
     pc->audio = 0;
 }
 
@@ -2094,6 +2134,7 @@ int tacky_media_attach_audio(tacky_media_pc *pc, const char *track, const tacky_
         if (bad[i])
             emit_error(pc, "attachAudio", why[i], 0,
                        i == 0 ? TACKY_MEDIA_DEVICE_CAPTURE : TACKY_MEDIA_DEVICE_PLAYBACK, NULL);
+    aw_wake(b);
     PC_LEAVE(TACKY_MEDIA_OK);
 }
 
@@ -2140,6 +2181,175 @@ int tacky_media_set_audio_volume(tacky_media_pc *pc, tacky_media_device_kind kin
         emit_error(pc, "setAudioVolume", why, 0, kind, NULL);
     }
     PC_LEAVE(TACKY_MEDIA_OK);
+}
+
+/* ------------------------------------------------------------------ */
+/* The audio watch (audio_recover.h)                                    */
+/* ------------------------------------------------------------------ */
+
+static int64_t mono_ms(void)
+{
+    struct timespec t;
+    clock_gettime(CLOCK_MONOTONIC, &t);
+    return (int64_t)t.tv_sec * 1000 + t.tv_nsec / 1000000;
+}
+
+static int side_running(tacky_media_pc *pc, int capture)
+{
+    return capture ? rtcma_capturer_running(pc->cap) : rtcma_player_running(pc->play);
+}
+
+/* Reopen a side on `dev` (NULL: the default) and start it. rtc-ma's reopen
+ * leaves a device that opened but did not start installed and stopped,
+ * which the start retries. 0 once it runs. */
+static int side_reopen(tacky_media_pc *pc, int capture, const char *dev)
+{
+    int rc = capture ? rtcma_capturer_reopen(pc->cap, dev) : rtcma_player_reopen(pc->play, dev);
+    if (rc == 0 && !side_running(pc, capture))
+        rc = capture ? rtcma_capturer_start(pc->cap) : rtcma_player_start(pc->play);
+    return rc == 0 && side_running(pc, capture) ? 0 : -1;
+}
+
+/* A side that stopped by itself, restarted: on the device it had open, else
+ * (a pinned device gone) on the default, which is deviceFallback as at
+ * attach. 0 once it runs. Under the lock. */
+static int restart_side(tacky_media_pc *pc, tacky_media_device_kind kind)
+{
+    int capture = kind == TACKY_MEDIA_DEVICE_CAPTURE;
+    const char *id = capture ? pc->cap_id : pc->play_id;
+    if (side_reopen(pc, capture, empty(id) ? NULL : id) == 0) return 0;
+    if (empty(id) || side_reopen(pc, capture, NULL) != 0) return -1;
+    char why[384];
+    snprintf(why, sizeof(why), "the %s device %s stopped and does not open again",
+             tacky_media_device_kind_name(kind), id);
+    emit_fallback(pc, kind, id, why);
+    set_side_id(pc, capture, "");
+    return 0;
+}
+
+/* A side a restart did not bring back: deviceLost to a caller that knows it
+ * (ABI 1.1), and to one built against 1.0 what it knows for a side no
+ * device serves, the advisory `error op attachAudio kind <k> fatal 0`. */
+static void aw_lost(tacky_media_pc *pc, tacky_media_device_kind kind, const char *id, const char *why)
+{
+    item *it;
+    if ((pc->b->cfg.abi & 0xffffu) >= 1) {
+        it = ev_new(pc, TACKY_MEDIA_EV_DEVICE_LOST);
+        if (it) {
+            it->ev[0].u.device_lost.kind = kind;
+            it->ev[0].u.device_lost.id = item_str(it, id);
+            it->ev[0].u.device_lost.reason = item_str(it, why);
+        }
+    } else {
+        it = ev_new(pc, TACKY_MEDIA_EV_ERROR);
+        if (it) {
+            it->ev[0].u.error.op = "attachAudio";
+            it->ev[0].u.error.reason = item_str(it, why);
+            it->ev[0].u.error.fatal = 0;
+            it->ev[0].u.error.kind = kind;
+        }
+    }
+    ev_queue(it, NULL);
+}
+
+/* One look at every pc's audio at `now`; 1 while a pc has audio. Under the
+ * lock: rtc-ma's reopen and start run here as in setAudioDevice. */
+static int aw_look(tacky_media_backend *b, int64_t now)
+{
+    int any = 0;
+    int64_t confirm = atomic_load(&g_ar_confirm_ms);
+    for (tacky_media_pc *pc = b->pcs; pc; pc = pc->next) {
+        if (atomic_load(&pc->closed) || !pc->audio) continue;
+        any = 1;
+        for (int i = 0; i < 2; i++) {
+            int capture = i == 0;
+            tacky_media_device_kind kind = capture ? TACKY_MEDIA_DEVICE_CAPTURE : TACKY_MEDIA_DEVICE_PLAYBACK;
+            const char *what = tacky_media_device_kind_name(kind);
+            int have = capture ? pc->cap != NULL : pc->play != NULL;
+            int running = have && side_running(pc, capture);
+            tm_ar_verdict v = tm_ar_tick(&pc->ar[i], now, have, running, confirm);
+            if (v.back) flog(TACKY_MEDIA_LOG_WARNING, "pc %s: the %s device is back", pc->id, what);
+            if (!v.restart) continue;
+            const char *was = capture ? pc->cap_id : pc->play_id;
+            char id[256];
+            snprintf(id, sizeof(id), "%s", was ? was : "");
+            int ok = restart_side(pc, kind) == 0;
+            tm_ar_restarted(&pc->ar[i], mono_ms());
+            int attempt = pc->ar[i].attempts;
+            /* Every restart of a loss's first few said, then one in ten. */
+            if (attempt <= 3 || attempt % 10 == 0)
+                flog(TACKY_MEDIA_LOG_WARNING, "pc %s: the %s device %s stopped by itself, restart %d %s", pc->id,
+                     what, *id ? id : "(default)", attempt, ok ? "made" : "failed");
+            if (v.lost) {
+                const char *cause = pc->lost_why[i];
+                char why[512];
+                snprintf(why, sizeof(why), "the %s device %s stopped%s%s; reopening it", what, *id ? id : "(default)",
+                         cause ? ": " : "", cause ? cause : "");
+                aw_lost(pc, kind, id, why);
+            }
+        }
+    }
+    return any;
+}
+
+static void *aw_main(void *arg)
+{
+    tacky_media_backend *b = arg;
+    pthread_mutex_lock(&b->aw_lock);
+    while (!b->aw_quit) {
+        if (!b->aw_kick) {
+            if (!b->aw_active) {
+                pthread_cond_wait(&b->aw_cond, &b->aw_lock);
+            } else {
+                struct timespec dl;
+                clock_gettime(CLOCK_MONOTONIC, &dl);
+                dl.tv_nsec += (long)TM_AR_TICK_MS * 1000000L;
+                if (dl.tv_nsec >= 1000000000L) { dl.tv_sec++; dl.tv_nsec -= 1000000000L; }
+                tm_cond_wait_until(&b->aw_cond, &b->aw_lock, &dl);
+            }
+        }
+        if (b->aw_quit) break;
+        b->aw_kick = 0;
+        pthread_mutex_unlock(&b->aw_lock);
+        pthread_mutex_lock(&b->lock);
+        int any = aw_look(b, mono_ms());
+        pthread_mutex_unlock(&b->lock);
+        pthread_mutex_lock(&b->aw_lock);
+        /* A pc's audio attached meanwhile kicked: looked at next round. */
+        if (!b->aw_kick) b->aw_active = any;
+    }
+    pthread_mutex_unlock(&b->aw_lock);
+    return NULL;
+}
+
+/* The watch to look now, started first if it is not. Under the lock. A
+ * watch that will not start leaves a lost side to the host (setAudioDevice),
+ * as before 2026-12-08. */
+static void aw_wake(tacky_media_backend *b)
+{
+    pthread_mutex_lock(&b->aw_lock);
+    if (!b->aw_on && !b->aw_quit) {
+        if (!FAULT(F_THREAD) && pthread_create(&b->aw_thread, NULL, aw_main, b) == 0)
+            b->aw_on = 1;
+        else
+            flog(TACKY_MEDIA_LOG_WARNING, "the audio watch did not start: a device lost stays lost until one is picked");
+    }
+    b->aw_active = 1;
+    b->aw_kick = 1;
+    pthread_cond_signal(&b->aw_cond);
+    pthread_mutex_unlock(&b->aw_lock);
+}
+
+/* tacky_media_close's: the watch gone (it may be in a look: waited for). */
+static void aw_stop(tacky_media_backend *b)
+{
+    pthread_mutex_lock(&b->aw_lock);
+    b->aw_quit = 1;
+    int on = b->aw_on;
+    b->aw_on = 0;
+    pthread_cond_signal(&b->aw_cond);
+    pthread_mutex_unlock(&b->aw_lock);
+    if (on) pthread_join(b->aw_thread, NULL);
 }
 
 /* ------------------------------------------------------------------ */

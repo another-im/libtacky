@@ -26,6 +26,7 @@
 
 #include "tm_thread.h"
 #include <stdint.h>
+#include <time.h>
 
 #ifdef __cplusplus
 extern "C" {
@@ -103,6 +104,11 @@ typedef struct arq {
     arq_dispatch_fn  dispatch;
     void            *owner;
 } arq;
+
+/* A condition waited on with a deadline on CLOCK_MONOTONIC (the wall clock
+ * may jump), and that wait: 0, or ETIMEDOUT once `dl` has passed. */
+void tm_cond_init_monotonic(pthread_cond_t *c);
+int  tm_cond_wait_until(pthread_cond_t *c, pthread_mutex_t *m, const struct timespec *dl);
 
 /* The backend's queue: each implementation's. */
 arq *ar_queue(tacky_media_backend *b);

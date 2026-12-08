@@ -299,8 +299,18 @@ void arq_insert(arq *q, uint64_t mark, arq_node *list)
     pthread_mutex_unlock(&q->lock);
 }
 
-/* Wait on the queue until `dl`, a CLOCK_MONOTONIC time. */
-static int wait_until(arq *q, const struct timespec *dl)
+void tm_cond_init_monotonic(pthread_cond_t *c)
+{
+    pthread_condattr_t ca;
+    pthread_condattr_init(&ca);
+#ifndef __APPLE__
+    pthread_condattr_setclock(&ca, CLOCK_MONOTONIC);
+#endif
+    pthread_cond_init(c, &ca);
+    pthread_condattr_destroy(&ca);
+}
+
+int tm_cond_wait_until(pthread_cond_t *c, pthread_mutex_t *m, const struct timespec *dl)
 {
 #ifdef __APPLE__
     /* macOS has no pthread_condattr_setclock: its relative wait takes the
@@ -311,11 +321,14 @@ static int wait_until(arq *q, const struct timespec *dl)
     left.tv_nsec = dl->tv_nsec - now.tv_nsec;
     if (left.tv_nsec < 0) { left.tv_sec--; left.tv_nsec += 1000000000L; }
     if (left.tv_sec < 0) return ETIMEDOUT;
-    return pthread_cond_timedwait_relative_np(&q->cond, &q->lock, &left);
+    return pthread_cond_timedwait_relative_np(c, m, &left);
 #else
-    return pthread_cond_timedwait(&q->cond, &q->lock, dl);
+    return pthread_cond_timedwait(c, m, dl);
 #endif
 }
+
+/* Wait on the queue until `dl`, a CLOCK_MONOTONIC time. */
+static int wait_until(arq *q, const struct timespec *dl) { return tm_cond_wait_until(&q->cond, &q->lock, dl); }
 
 /* Take what is queued, waiting up to timeout_ms (< 0: for ever) for it. */
 static arq_node *take(arq *q, int timeout_ms)
@@ -367,13 +380,7 @@ int arq_init(arq *q, int event_thread_on, arq_dispatch_fn dispatch, void *owner)
     pthread_mutex_init(&q->lock, NULL);
     pthread_mutex_init(&q->deliver, NULL);
     /* The poll timeout is a duration: the wall clock may jump. */
-    pthread_condattr_t ca;
-    pthread_condattr_init(&ca);
-#ifndef __APPLE__
-    pthread_condattr_setclock(&ca, CLOCK_MONOTONIC);
-#endif
-    pthread_cond_init(&q->cond, &ca);
-    pthread_condattr_destroy(&ca);
+    tm_cond_init_monotonic(&q->cond);
 #ifndef _WIN32
     if (!event_thread_on) {
         int fds[2];

@@ -52,6 +52,7 @@
 #include "tacky_media.h"
 #include "rtcma.h"
 #include "rtcmv.h"
+#include "../src/audio_recover.h"
 
 #include <rtc/rtc.h>
 
@@ -90,10 +91,13 @@ extern void tacky_media_test_dc_error(tacky_media_pc *pc, const char *reason);
 extern size_t tacky_media_test_queued_bytes(tacky_media_backend *b);
 extern long tacky_media_test_dc_pending(tacky_media_pc *pc);
 extern void *tacky_media_test_audio_side(tacky_media_pc *pc, tacky_media_device_kind kind);
+extern void tacky_media_test_audio_recover(int confirm_ms);
+extern void tacky_media_test_audio_pin(tacky_media_pc *pc, tacky_media_device_kind kind, const char *id);
 /* src/common.c's (common.h). */
 extern size_t ar_redact(const char *in, char *out, size_t cap);
 /* rtc-ma's (rtcma_testnull, rtc-ma/src/rtcma_internal.h). */
 #define RTCMA_TEST_NOTIFY_STOPPED 1
+#define RTCMA_FAULT_DEVICE_START (1u << 3)
 #define RTCMA_FAULT_WATCH_THREAD (1u << 10)
 extern _Atomic unsigned rtcma_test_faults;
 extern void rtcma_test_player_notify(RtcmaPlayer *p, int type);
@@ -907,6 +911,122 @@ static void t_call(void)
 /* lost                                                                 */
 /* ------------------------------------------------------------------ */
 
+/* recover: the audio watch's decision (src/audio_recover.h) against a fake
+ * device, on a clock of its own: what tests/audio_watch_test.cc holds the
+ * libwebrtc backend's AudioWatch to. */
+typedef struct {
+    int     open, running;
+    int     fail;         /* restarts that fail from now on */
+    int     restarts, losts, backs;
+    int64_t now;
+    tm_ar   w;
+} fake_side;
+
+static void fake_tick(fake_side *f, int64_t confirm)
+{
+    tm_ar_verdict v = tm_ar_tick(&f->w, f->now, f->open, f->open && f->running, confirm);
+    f->backs += v.back;
+    if (v.lost) f->losts++;
+    if (!v.restart) return;
+    f->restarts++;
+    f->running = f->fail > 0 ? (f->fail--, 0) : 1;
+    tm_ar_restarted(&f->w, f->now);
+}
+
+/* Look every TM_AR_TICK_MS for `ms`. */
+static void fake_run(fake_side *f, int64_t ms, int64_t confirm)
+{
+    for (int64_t end = f->now + ms; f->now < end; f->now += TM_AR_TICK_MS) fake_tick(f, confirm);
+}
+
+static void t_recover(void)
+{
+    EQ(tm_ar_backoff(0), 0);
+    EQ(tm_ar_backoff(1), 1000);
+    EQ(tm_ar_backoff(2), 2000);
+    EQ(tm_ar_backoff(4), 8000);
+    EQ(tm_ar_backoff(5), TM_AR_MAX_BACKOFF_MS);
+    EQ(tm_ar_backoff(50), TM_AR_MAX_BACKOFF_MS);
+
+    /* A side that runs: nothing done. */
+    fake_side f = { .open = 1, .running = 1, .now = 1000 };
+    fake_run(&f, 10000, 4000);
+    EQ(f.restarts, 0);
+    EQ(f.losts, 0);
+
+    /* A glitch: the first restart brings it back, nothing said; back once
+     * it ran on for the confirm window. */
+    f.running = 0;
+    fake_run(&f, TM_AR_TICK_MS, 4000);
+    EQ(f.restarts, 1);
+    EQ(f.losts, 0);
+    CHECK(f.running);
+    fake_run(&f, 3750, 4000);
+    EQ(f.backs, 0);
+    fake_run(&f, 500, 4000);
+    EQ(f.backs, 1);
+    EQ(f.w.attempts, 0);
+
+    /* Windows after a resume: the endpoint back only at the fourth restart.
+     * deviceLost once, at the second; restarts 1 s, 2 s, 4 s apart. */
+    f.running = 0;
+    f.fail = 3;
+    int64_t t0 = f.now;
+    fake_run(&f, TM_AR_TICK_MS, 4000);
+    EQ(f.restarts, 2);
+    EQ(f.losts, 0);
+    fake_run(&f, 1000, 4000);
+    EQ(f.restarts, 3);
+    EQ(f.losts, 1);
+    fake_run(&f, 2000, 4000);
+    EQ(f.restarts, 4);
+    fake_run(&f, 4000, 4000);
+    EQ(f.restarts, 5);
+    CHECK(f.running);
+    CHECK(f.now - t0 <= 7500);
+    EQ(f.losts, 1);
+    fake_run(&f, 4250, 4000);
+    EQ(f.backs, 2);
+
+    /* A restart that runs but dies again before the confirm window (a
+     * reopened device that delivers nothing, latched lost by rtc-ma's
+     * stall watch) failed: said, once. */
+    f.running = 0;
+    fake_run(&f, TM_AR_TICK_MS, 4000);
+    EQ(f.restarts, 6);
+    EQ(f.losts, 1);
+    fake_run(&f, 3000, 4000);   /* rtc-ma's stall window */
+    f.running = 0;
+    fake_run(&f, TM_AR_TICK_MS, 4000);
+    EQ(f.restarts, 7);
+    EQ(f.losts, 2);
+    for (int i = 0; i < 5; i++) {
+        fake_run(&f, 2000, 4000);
+        f.running = 0;
+    }
+    EQ(f.losts, 2);
+    CHECK(f.restarts > 7);
+
+    /* Gone for good: restarts at most every TM_AR_MAX_BACKOFF_MS, one
+     * deviceLost. */
+    fake_side g = { .open = 1, .running = 0, .fail = 1000, .now = 0 };
+    fake_run(&g, 120000, 4000);
+    EQ(g.losts, 1);
+    CHECK(g.restarts >= 12 && g.restarts <= 16);
+
+    /* Closed on purpose: nothing restarted, and a next open begins afresh,
+     * its first restart quiet again. */
+    g.open = 0;
+    int r = g.restarts;
+    fake_run(&g, 5000, 4000);
+    EQ(g.restarts, r);
+    g.open = 1;
+    g.fail = 0;
+    fake_run(&g, TM_AR_TICK_MS, 4000);
+    EQ(g.restarts, r + 1);
+    EQ(g.losts, 1);
+}
+
 static int lost_seen(side *s, const char *pc, tacky_media_device_kind kind, int from)
 {
     for (int i = from; i < g_nrec; i++)
@@ -916,13 +1036,34 @@ static int lost_seen(side *s, const char *pc, tacky_media_device_kind kind, int 
     return 0;
 }
 static int lost_cap(int from) { return lost_seen(&A, "lost", TACKY_MEDIA_DEVICE_CAPTURE, from); }
-static int lost_play(int from) { return lost_seen(&A, "lost", TACKY_MEDIA_DEVICE_PLAYBACK, from); }
+
+static tacky_media_pc *g_lost_pc;
+static int cap_runs(int from)
+{
+    (void)from;
+    tacky_media_stats s;
+    return tacky_media_pc_stats(g_lost_pc, &s, sizeof(s)) == TACKY_MEDIA_OK && s.audio_capture;
+}
+static int play_runs(int from)
+{
+    (void)from;
+    tacky_media_stats s;
+    return tacky_media_pc_stats(g_lost_pc, &s, sizeof(s)) == TACKY_MEDIA_OK && s.audio_playback;
+}
+static int cap_fallback(int from)
+{
+    for (int i = from; i < g_nrec; i++)
+        if (g_rec[i].s == &A && g_rec[i].type == TACKY_MEDIA_EV_DEVICE_FALLBACK && strcmp(g_rec[i].pc, "lost") == 0)
+            return 1;
+    return 0;
+}
 
 static void t_lost(void)
 {
     tacky_media_pc *pc = NULL;
     tacky_media_peer_config c = local_cfg(0, TACKY_MEDIA_ROLE_AUTO);
     EQ(tacky_media_create_peer(A.b, "lost", &c, &pc), TACKY_MEDIA_OK);
+    g_lost_pc = pc;
     EQ(tacky_media_add_track(pc, "a", TACKY_MEDIA_AUDIO, TACKY_MEDIA_SENDRECV), TACKY_MEDIA_OK);
     tacky_media_audio_options o = TACKY_MEDIA_AUDIO_OPTIONS_INIT;
     o.input = "null:0";   /* the null backend's own: a pinned capture device */
@@ -934,50 +1075,99 @@ static void t_lost(void)
     RtcmaCapturer *cap = tacky_media_test_audio_side(pc, TACKY_MEDIA_DEVICE_CAPTURE);
     RtcmaPlayer *play = tacky_media_test_audio_side(pc, TACKY_MEDIA_DEVICE_PLAYBACK);
     CHECK(cap && play);
+    tacky_media_test_audio_recover(500);
 
-    /* The pinned microphone goes away: its device stops behind rtc-ma's
-     * back, the null backend notifies, and the host hears deviceLost. */
+    /* The pinned microphone stops behind rtc-ma's back (a resume, a
+     * glitch) and opens again: the watch restarts it on null:0 and nothing
+     * is said. */
     int from = g_nrec;
     rtcma_test_capturer_stop_device(cap);
-    CHECK(pump(5.0, lost_cap, from));
-    rec *r = find(&A, "lost", TACKY_MEDIA_EV_DEVICE_LOST, from);
-    CHECK(strcmp(r->a, "null:0") == 0 && strstr(r->text, "capture device null:0 stopped"));
-    printf("  lost: %s\n", r->text);
-    EQ(tacky_media_pc_stats(pc, &s, sizeof(s)), TACKY_MEDIA_OK);
-    CHECK(!s.audio_capture && s.audio_playback);
-    /* Brought back on the default; heard once. */
-    EQ(tacky_media_set_audio_device(pc, TACKY_MEDIA_DEVICE_CAPTURE, ""), TACKY_MEDIA_OK);
-    EQ(tacky_media_pc_stats(pc, &s, sizeof(s)), TACKY_MEDIA_OK);
-    CHECK(s.audio_capture && s.audio_playback);
-    settle(0.2);
-    EQ(count(&A, "lost", TACKY_MEDIA_EV_DEVICE_LOST, from), 1);
+    CHECK(pump(3.0, cap_runs, from));
+    settle(0.8);   /* past the confirm window: back */
+    CHECK(cap_runs(0));
+    EQ(count(&A, "lost", TACKY_MEDIA_EV_DEVICE_LOST, from), 0);
+    EQ(count(&A, "lost", TACKY_MEDIA_EV_DEVICE_FALLBACK, from), 0);
     EQ(count(&A, "lost", TACKY_MEDIA_EV_ERROR, from), 0);
+    printf("  lost: the capture side stopped and was restarted quietly\n");
 
-    /* The speaker (miniaudio's notification, as a backend posts it): the
-     * default's id is "". */
+    /* The speaker as miniaudio's notification posts it: the same. */
     from = g_nrec;
     rtcma_test_player_notify(play, RTCMA_TEST_NOTIFY_STOPPED);
-    CHECK(pump(5.0, lost_play, from));
-    r = find(&A, "lost", TACKY_MEDIA_EV_DEVICE_LOST, from);
-    CHECK(strcmp(r->a, "") == 0 && strstr(r->text, "playback device (default) stopped"));
-    EQ(tacky_media_pc_stats(pc, &s, sizeof(s)), TACKY_MEDIA_OK);
-    CHECK(s.audio_capture && !s.audio_playback);
-    EQ(tacky_media_set_audio_device(pc, TACKY_MEDIA_DEVICE_PLAYBACK, NULL), TACKY_MEDIA_OK);
-    EQ(tacky_media_pc_stats(pc, &s, sizeof(s)), TACKY_MEDIA_OK);
-    CHECK(s.audio_playback);
+    CHECK(pump(3.0, play_runs, from));
+    settle(0.8);
+    EQ(count(&A, "lost", TACKY_MEDIA_EV_DEVICE_LOST, from), 0);
 
-    /* A loss that is over before the host polls (brought back meanwhile)
-     * is not said; nor is one of a pc closed meanwhile. */
+    /* No device starts (Windows' endpoint not back yet after a resume):
+     * the first restart fails quietly, the second says deviceLost, of the
+     * id that was open, once; the restarts go on, and the side runs once a
+     * device starts again. */
+    from = g_nrec;
+    double t0 = now_s();
+    atomic_store(&rtcma_test_faults, RTCMA_FAULT_DEVICE_START);
+    rtcma_test_capturer_stop_device(cap);
+    CHECK(pump(4.0, lost_cap, from));
+    double t_lost_at = now_s() - t0;
+    rec *r = find(&A, "lost", TACKY_MEDIA_EV_DEVICE_LOST, from);
+    CHECK(strcmp(r->a, "null:0") == 0 && strstr(r->text, "capture device null:0 stopped"));
+    printf("  lost: after %.1f s: %s\n", t_lost_at, r->text);
+    CHECK(t_lost_at >= 0.9);   /* a restart, then 1 s of backoff */
+    EQ(tacky_media_pc_stats(pc, &s, sizeof(s)), TACKY_MEDIA_OK);
+    CHECK(!s.audio_capture && s.audio_playback);
+    settle(2.5);   /* two more restarts that fail */
+    EQ(count(&A, "lost", TACKY_MEDIA_EV_DEVICE_LOST, from), 1);
+    atomic_store(&rtcma_test_faults, 0);
+    CHECK(pump(5.0, cap_runs, from));
+    settle(0.8);
+    EQ(count(&A, "lost", TACKY_MEDIA_EV_DEVICE_LOST, from), 1);
+    EQ(count(&A, "lost", TACKY_MEDIA_EV_ERROR, from), 0);
+    /* Back, so the next loss is a new one, said again. */
+    from = g_nrec;
+    atomic_store(&rtcma_test_faults, RTCMA_FAULT_DEVICE_START);
+    rtcma_test_capturer_stop_device(cap);
+    CHECK(pump(4.0, lost_cap, from));
+    atomic_store(&rtcma_test_faults, 0);
+    CHECK(pump(5.0, cap_runs, from));
+    EQ(count(&A, "lost", TACKY_MEDIA_EV_DEVICE_LOST, from), 1);
+    settle(0.8);
+
+    /* A pinned device gone for good: the restart opens the default and
+     * says deviceFallback, as at attach; no deviceLost. */
+    from = g_nrec;
+    tacky_media_test_audio_pin(pc, TACKY_MEDIA_DEVICE_CAPTURE, "pulse:gone");
+    rtcma_test_capturer_stop_device(cap);
+    CHECK(pump(3.0, cap_fallback, from));
+    r = find(&A, "lost", TACKY_MEDIA_EV_DEVICE_FALLBACK, from);
+    CHECK(r->i1 == TACKY_MEDIA_DEVICE_CAPTURE && strcmp(r->a, "pulse:gone") == 0 &&
+          strstr(r->text, "does not open again"));
+    CHECK(pump(3.0, cap_runs, from));
+    EQ(count(&A, "lost", TACKY_MEDIA_EV_DEVICE_LOST, from), 0);
+    /* The default now: a loss of it is of id "". */
+    from = g_nrec;
+    atomic_store(&rtcma_test_faults, RTCMA_FAULT_DEVICE_START);
+    rtcma_test_capturer_stop_device(cap);
+    CHECK(pump(4.0, lost_cap, from));
+    atomic_store(&rtcma_test_faults, 0);
+    r = find(&A, "lost", TACKY_MEDIA_EV_DEVICE_LOST, from);
+    CHECK(strcmp(r->a, "") == 0 && strstr(r->text, "capture device (default) stopped"));
+    CHECK(pump(5.0, cap_runs, from));
+
+    /* setAudioDevice still moves a side. */
+    EQ(tacky_media_set_audio_device(pc, TACKY_MEDIA_DEVICE_CAPTURE, "null:0"), TACKY_MEDIA_OK);
+    EQ(tacky_media_pc_stats(pc, &s, sizeof(s)), TACKY_MEDIA_OK);
+    CHECK(s.audio_capture && s.audio_playback);
+    EQ(count(&A, "lost", TACKY_MEDIA_EV_ERROR, from), 0);
+
+    /* A loss of a pc closed meanwhile is not restarted nor said. */
     from = g_nrec;
     cap = tacky_media_test_audio_side(pc, TACKY_MEDIA_DEVICE_CAPTURE);
-    rtcma_test_capturer_notify(cap, RTCMA_TEST_NOTIFY_STOPPED);
-    EQ(tacky_media_set_audio_device(pc, TACKY_MEDIA_DEVICE_CAPTURE, NULL), TACKY_MEDIA_OK);
-    settle(0.2);
-    EQ(count(&A, "lost", TACKY_MEDIA_EV_DEVICE_LOST, from), 0);
+    atomic_store(&rtcma_test_faults, RTCMA_FAULT_DEVICE_START);
     rtcma_test_capturer_notify(cap, RTCMA_TEST_NOTIFY_STOPPED);
     EQ(tacky_media_close_peer(pc), TACKY_MEDIA_OK);
-    settle(0.2);
+    settle(1.5);
+    atomic_store(&rtcma_test_faults, 0);
     EQ(count(&A, "lost", TACKY_MEDIA_EV_DEVICE_LOST, from), 0);
+    g_lost_pc = NULL;
+    tacky_media_test_audio_recover(0);
 
     /* A caller built against 1.0 does not know deviceLost: it hears the
      * advisory attachAudio error, with the side's kind. Its sides have no
@@ -1001,6 +1191,7 @@ static void t_lost(void)
     CHECK(g_tacky_media_lines >= lines + 2);   /* the capturer's and the player's */
     CHECK(tacky_media_poll(lb, 50) >= 0);
     from = g_nrec;
+    atomic_store(&rtcma_test_faults, RTCMA_FAULT_DEVICE_START);   /* the restarts fail */
     rtcma_test_capturer_stop_device(tacky_media_test_audio_side(pc, TACKY_MEDIA_DEVICE_CAPTURE));
     rec *e = NULL;
     for (double end = now_s() + 5; now_s() < end && !(e = find_error(&L, "old", "attachAudio", from)); )
@@ -1009,6 +1200,7 @@ static void t_lost(void)
     EQ(count(&L, "old", TACKY_MEDIA_EV_DEVICE_LOST, from), 0);
     EQ(tacky_media_pc_stats(pc, &s, sizeof(s)), TACKY_MEDIA_OK);
     CHECK(!s.audio_capture && s.audio_playback);
+    atomic_store(&rtcma_test_faults, 0);
 
     /* The camera unplugged mid-call (the test camera's "test:unplug=N"):
      * a caller older than 1.3 hears the advisory attachVideoSender error. */
@@ -2181,6 +2373,7 @@ int main(void)
     open_backend(&B, 0, 0);
     printf("devices\n"); t_devices();
     printf("call\n");    t_call();
+    printf("recover\n"); t_recover();
     printf("lost\n");    t_lost();
     printf("data\n");    t_data();
     printf("flood\n");   t_flood();
