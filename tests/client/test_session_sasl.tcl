@@ -625,6 +625,20 @@ test pin-rule-plain-is-not-sent-the-password {under a pin, a server offering onl
     set out
 } -result {0 1 0 1}
 
+test pin-rule-plain-with-sasl2-off {owner's ruling 2026-12-08: an account whose modern sign-in protocol is off (-sasl2 off) takes PLAIN under a pin when the server offers nothing better (ejabberd with LDAP auth on a LAN, its self-signed certificate pinned), SCRAM still first; unset (auto) or require refuse that PLAIN-only offer with the condition pinned-certificate, nothing sent; an OAuth token stays unsent under off too} -body {
+    set out {}
+    foreach which {off auto require} {
+        arig::new -sasl2 $which
+        arig::open {pinned 1} [dict create exporter $::arig::EX end-point $::arig::EP]
+        feats [sasl2 0 "" {PLAIN}]
+        set e [lindex [of [notable] auth_error] 0]
+        lappend out $which [shape [out]] [expr {$e eq "" ? "" : [dict get $e condition]}]
+    }
+    set both [dict create exporter $::arig::EX end-point $::arig::EP]
+    lappend out [pick [mechs SCRAM-SHA-256 PLAIN] {pinned 1} $both -sasl2 off] \
+        [string match {*accepted only by a pin*} [pick [mechs OAUTHBEARER] {pinned 1} $both -sasl2 off -password "" -oauth-token tok]]
+} -result {off auth:PLAIN {} auto {} pinned-certificate require {} pinned-certificate SCRAM-SHA-256 1}
+
 test pin-rule-survives-a-redirect {a stream a pin let through that the server redirects keeps the pin's rule on the redialled stream even when that one's certificate verifies; the next dial of the configured endpoint starts from its own link} -body {
     set out {}
     redirected_open host {pinned 1} {}

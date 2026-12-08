@@ -496,6 +496,14 @@ test conn-auth-error-code-no-anonymous {an anonymous session's server that offer
         emitted <AuthError> -code
     } -result {NO_ANONYMOUS {}}
 
+test conn-auth-error-code-cert-pinned-only {since 1.3.8: the session's condition pinned-certificate (a certificate only a pin let through, and nothing offered the pin allows) is <AuthError> -code CERT_PINNED_ONLY} \
+    {*}$common \
+    -body {
+        c connect
+        mocksession::event [h] {type auth_error reason {authentication failed: the server's certificate is accepted only by a pin; no password or token goes out over it as it is, only SCRAM or a channel-bound token, and the server offers PLAIN} condition pinned-certificate}
+        emitted <AuthError> -code
+    } -result {CERT_PINNED_ONLY}
+
 test conn-pow-events-and-codes {an anonymous login's proof of work: the session's pow events are conn <PowProgress> (state, difficulty, tries, elapsed_ms), and its conditions pow-required and pow-rejected are <AuthError> -code POW_REQUIRED and POW_REJECTED} \
     {*}$common \
     -body {

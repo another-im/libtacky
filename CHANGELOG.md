@@ -42,7 +42,9 @@ Security
   per JID a minute; a list re-read for unlisted devices once in 30 s.
 - A pinned certificate no longer counts as verified for signing in: under
   a pin only SCRAM (-PLUS where it binds) or a channel-bound FAST token,
-  never PLAIN, an OAuth token, HT-SHA-256-NONE or OAuth discovery.
+  never an OAuth token, HT-SHA-256-NONE or OAuth discovery; PLAIN only
+  for an account with `sasl2` 0 (a LAN server with LDAP auth and a pinned
+  self-signed certificate). Else conn <AuthError> `code` CERT_PINNED_ONLY.
 - Pins are kept per use: one answering an HTTPS transfer's refusal no
   longer lets the account's XMPP connection through, and the other way
   round (`pin_use` in `account certificates`, `trust_certificate -source`).

@@ -1502,10 +1502,14 @@ tacky::type conn {
                 # server that offers SASL2 alone. Since 1.3.8
                 # DOWNGRADE_REFUSED for an offer below what the account
                 # signed in with before (its pin), nothing sent.
+                # CERT_PINNED_ONLY when the certificate only a pin let
+                # through and the offer has nothing the pin allows (sasl.tcl's
+                # certificate-pin rule: SCRAM, or PLAIN with `sasl2` 0), nothing sent.
                 set code ""
                 switch -- [dict getdef $ev condition ""] {
                     no-anonymous { set code NO_ANONYMOUS }
                     downgrade { set code DOWNGRADE_REFUSED }
+                    pinned-certificate { set code CERT_PINNED_ONLY }
                     sasl2-required { set code SASL2_REQUIRED }
                     sasl2-only { set code SASL2_ONLY }
                     pow-required { set code POW_REQUIRED }

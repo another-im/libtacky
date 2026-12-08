@@ -111,9 +111,14 @@
 # on one key, whose handshake signature is checked as always, and what an
 # impostor holding that key gets from SCRAM is a proof to guess the
 # password from offline at 4096 iterations or more, never the password.
-# An account on a self-hosted server that offers PLAIN alone (an LDAP
-# backend) cannot sign in under a pin: its CA (`tls_ca_file`) verifies
-# instead. Pins are kept per use since 1.3.8 (certtrust.tcl `pin_use`): one
+# One exception (owner's ruling 2026-12-08): an account whose modern
+# sign-in protocol is off (`-sasl2 off`, account `sasl2` 0, which the user
+# turned off past the PLAIN warning) takes PLAIN under a pin as well, after
+# SCRAM: the self-hosted LDAP-backed server on a LAN (ejabberd offering
+# PLAIN alone) with its self-signed certificate pinned. A bearer token,
+# HT-SHA-256-NONE and OAuth discovery stay refused there too; with `sasl2`
+# unset or 1, PLAIN under a pin is refused (its CA, `tls_ca_file`, is the
+# way then). Pins are kept per use since 1.3.8 (certtrust.tcl `pin_use`): one
 # taken for an HTTPS transfer does not let an XMPP connection through.
 #
 # XEP-0474: the first SCRAM challenge's h= must be the hash of what this
@@ -301,6 +306,12 @@ proc ::tacky::xmpp::session::sasl::Refuse {reason} {
     return -code error -level 2 -errorcode {TACKY SASL REFUSED} $reason
 }
 
+# Refuse for the certificate-pin rule: the dial ends with the condition
+# `pinned-certificate` (connection.tcl's code CERT_PINNED_ONLY).
+proc ::tacky::xmpp::session::sasl::RefusePinned {reason} {
+    return -code error -level 2 -errorcode {TACKY SASL PINNED} $reason
+}
+
 # The policy refused PICK (its error options POPTS): the dial ends. A
 # discovery dial that found ejabberd's X-OAUTH2 in place of OAUTHBEARER
 # first reports it as oauth_discovery with no URL and the mechanism, so the
@@ -314,6 +325,10 @@ proc ::tacky::xmpp::session::sasl::PickFailed {S pick popts} {
     # say guests cannot sign in there (connection.tcl's -code NO_ANONYMOUS).
     if {[dict get $popts -errorcode] eq {TACKY SASL NO_ANONYMOUS}} {
         Fail $S $pick no-anonymous
+        return
+    }
+    if {[dict get $popts -errorcode] eq {TACKY SASL PINNED}} {
+        Fail $S $pick pinned-certificate
         return
     }
     Fail $S $pick
@@ -574,15 +589,19 @@ proc ::tacky::xmpp::session::sasl::SelectBound {offered creds bindable cbtypes} 
 
 # SelectWith on a stream a pin let through (the certificate-pin rule): SCRAM, bound or
 # not, and nothing else -- no PLAIN, no OAuth token, whatever is held.
-proc ::tacky::xmpp::session::sasl::SelectPinned {offered creds bindable cbtypes} {
+# PLAIN 1 (the account's `-sasl2 off`, owner's ruling 2026-12-08) takes
+# PLAIN too, after SCRAM: the LDAP-backed server on a LAN that offers PLAIN
+# alone under a self-signed certificate the user pinned.
+proc ::tacky::xmpp::session::sasl::SelectPinned {offered creds bindable cbtypes {plain 0}} {
     variable PINNED_ONLY
     set scram [lsearch -all -inline -glob $offered SCRAM-*]
+    if {$plain && "PLAIN" in $offered} { lappend scram PLAIN }
     if {![llength $scram]} {
         set listed [expr {[llength $offered] ? [join $offered ", "] : "nothing"}]
-        Refuse "authentication failed: $PINNED_ONLY, and the server offers $listed"
+        RefusePinned "authentication failed: $PINNED_ONLY, and the server offers $listed"
     }
     if {[dict get $creds password] eq ""} {
-        Refuse "authentication failed: $PINNED_ONLY, and no password is held to prove with SCRAM"
+        RefusePinned "authentication failed: $PINNED_ONLY, and no password is held to prove with SCRAM"
     }
     dict set creds oauth ""
     return [SelectWith $scram $creds 1 $bindable $cbtypes]
@@ -657,7 +676,7 @@ proc ::tacky::xmpp::session::sasl::Pick {S offered cbtypes} {
         }
         if {[Pinned $S]} {
             variable PINNED_ONLY
-            Refuse "authentication failed: $PINNED_ONLY, and OAuth discovery is not"
+            RefusePinned "authentication failed: $PINNED_ONLY, and OAuth discovery is not"
         }
         if {"OAUTHBEARER" ni $offered} {
             # ejabberd: its own X-OAUTH2 and no XEP-0493 discovery. That is
@@ -676,7 +695,7 @@ proc ::tacky::xmpp::session::sasl::Pick {S offered cbtypes} {
         return [SelectBound $offered $creds [Bindable $S] $cbtypes]
     }
     if {[Pinned $S]} {
-        return [SelectPinned $offered $creds [Bindable $S] $cbtypes]
+        return [SelectPinned $offered $creds [Bindable $S] $cbtypes [expr {[Which $S] eq "off"}]]
     }
     return [SelectWith $offered $creds [Encrypted $S] [Bindable $S] $cbtypes]
 }
