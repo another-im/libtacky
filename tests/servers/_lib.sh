@@ -126,6 +126,10 @@ USERS=(
   # archives never hold a message of the first pair's cases.
   "strangerc:strangercpass"
   "strangerd:strangerdpass"
+  # test_omemo_flood.tcl: the account a contact floods with OMEMO key
+  # exchanges, and that contact; on no other suite's roster or archive.
+  "kexfloodv:kexfloodvpass"
+  "kexflooda:kexfloodapass"
   # test_omemo_trust_start.tcl: an account with two devices of its own and
   # the contact whose device one of them verifies.
   "trustpa:trustpapass"
