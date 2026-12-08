@@ -1,6 +1,16 @@
 # Changes
 
-## Unreleased
+## 1.3.8 — 2026-12-08
+
+A patch of the 1.3 line. Embedders rebuild: `tacky_stream_config_t` gains
+`public_only` at its end (an ABI append). Accounts remember how they
+signed in (the sign-in pin) and refuse a weaker offer before anything is
+sent, conn <AuthError> `code` DOWNGRADE_REFUSED; `account reset_sasl_pin`
+forgets that history for an account whose server really changed. An
+account whose `sasl2` was never set takes SASL2 when offered, so accounts
+on servers without SASL2 sign in again after the update. A certificate
+pinned by hand signs in with SCRAM or a bound FAST token only
+(CERT_PINNED_ONLY).
 
 Security
 - A name-constrained trust anchor no longer vouches for an XMPP domain

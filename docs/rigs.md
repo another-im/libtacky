@@ -23,7 +23,7 @@ resolve).
 
 | suite | cases | Prosody | ejabberd | MongooseIM | Openfire | pod |
 |---|---:|---:|---:|---:|---:|---:|
-| test_account_password.tcl | 4 | 3 / 1 / 0 | 4 / 0 / 0 | 2 / 2 / 0 | 2 / 2 / 0 | 4 / 0 / 0 |
+| test_account_password.tcl | 4 | 2 / 1 / 1 | 3 / 0 / 1 | 2 / 2 / 0 | 2 / 2 / 0 | 3 / 0 / 1 |
 | test_album.tcl | 9 | 0 / 0 / 9 | 0 / 0 / 9 | 0 / 1 / 8 | 0 / 1 / 8 | 0 / 0 / 9 |
 | test_anonymous.tcl | 7 | 0 / 1 / 6 | 0 / 0 / 7 | 0 / 1 / 6 | 0 / 1 / 6 | 0 / 0 / 7 |
 | test_apps.tcl | 3 | 3 / 0 / 0 | 3 / 0 / 0 | 3 / 0 / 0 | 3 / 0 / 0 | 3 / 0 / 0 |
@@ -92,7 +92,7 @@ resolve).
 | test_muc_membership.tcl | 2 | 2 / 0 / 0 | 2 / 0 / 0 | 2 / 0 / 0 | 2 / 0 / 0 | 2 / 0 / 0 |
 | test_muc_mention.tcl | 4 | 4 / 0 / 0 | 3 / 1 / 0 | 0 / 4 / 0 | 0 / 4 / 0 | 4 / 0 / 0 |
 | test_muc_moderation.tcl | 10 | 10 / 0 / 0 | 10 / 0 / 0 | 10 / 0 / 0 | 10 / 0 / 0 | 10 / 0 / 0 |
-| test_muc_own_nick.tcl | 5 | 5 / 0 / 0 | 5 / 0 / 0 | 3 / 2 / 0 | 4 / 1 / 0 | 5 / 0 / 0 |
+| test_muc_own_nick.tcl | 6 | 6 / 0 / 0 | 6 / 0 / 0 | 4 / 2 / 0 | 5 / 1 / 0 | 6 / 0 / 0 |
 | test_muc_own_presence.tcl | 2 | 2 / 0 / 0 | 2 / 0 / 0 | 2 / 0 / 0 | 2 / 0 / 0 | 2 / 0 / 0 |
 | test_muc_readers.tcl | 3 | 3 / 0 / 0 | 3 / 0 / 0 | 2 / 1 / 0 | 2 / 1 / 0 | 3 / 0 / 0 |
 | test_muc_rejoin.tcl | 19 | 19 / 0 / 0 | 19 / 0 / 0 | 18 / 1 / 0 | 19 / 0 / 0 | 19 / 0 / 0 |
@@ -110,6 +110,7 @@ resolve).
 | test_oauth.tcl | 12 | 8 / 4 / 0 | 4 / 8 / 0 | 0 / 12 / 0 | 0 / 12 / 0 | 12 / 0 / 0 |
 | test_omemo.tcl | 11 | 11 / 0 / 0 | 11 / 0 / 0 | 11 / 0 / 0 | 11 / 0 / 0 | 11 / 0 / 0 |
 | test_omemo2_interop.tcl | 22 | 0 / 0 / 22 | 0 / 0 / 22 | 0 / 0 / 22 | 0 / 0 / 22 | 0 / 0 / 22 |
+| test_omemo_flood.tcl | 1 | 0 / 0 / 1 | 0 / 0 / 1 | 0 / 0 / 1 | 0 / 0 / 1 | 0 / 0 / 1 |
 | test_omemo_link.tcl | 1 | 1 / 0 / 0 | 1 / 0 / 0 | 0 / 1 / 0 | 0 / 1 / 0 | 1 / 0 / 0 |
 | test_omemo_peers.tcl | 2 | 2 / 0 / 0 | 2 / 0 / 0 | 2 / 0 / 0 | 2 / 0 / 0 | 2 / 0 / 0 |
 | test_omemo_trust_start.tcl | 2 | 2 / 0 / 0 | 2 / 0 / 0 | 2 / 0 / 0 | 2 / 0 / 0 | 2 / 0 / 0 |
@@ -130,7 +131,7 @@ resolve).
 | test_retraction.tcl | 8 | 7 / 1 / 0 | 8 / 0 / 0 | 7 / 1 / 0 | 7 / 1 / 0 | 8 / 0 / 0 |
 | test_room_resume.tcl | 1 | 0 / 1 / 0 | 1 / 0 / 0 | 0 / 1 / 0 | 0 / 1 / 0 | 1 / 0 / 0 |
 | test_roster.tcl | 2 | 2 / 0 / 0 | 2 / 0 / 0 | 1 / 1 / 0 | 0 / 2 / 0 | 2 / 0 / 0 |
-| test_sasl2_switch.tcl | 3 | 1 / 0 / 2 | 1 / 0 / 2 | 1 / 0 / 2 | 1 / 0 / 2 | 1 / 0 / 2 |
+| test_sasl2_switch.tcl | 6 | 1 / 0 / 5 | 1 / 0 / 5 | 1 / 0 / 5 | 1 / 0 / 5 | 1 / 0 / 5 |
 | test_schedule.tcl | 6 | 1 / 0 / 5 | 1 / 0 / 5 | 1 / 0 / 5 | 1 / 0 / 5 | 1 / 0 / 5 |
 | test_selfchat.tcl | 3 | 3 / 0 / 0 | 3 / 0 / 0 | 3 / 0 / 0 | 3 / 0 / 0 | 3 / 0 / 0 |
 | test_shared_pins.tcl | 6 | 6 / 0 / 0 | 6 / 0 / 0 | 6 / 0 / 0 | 6 / 0 / 0 | 6 / 0 / 0 |
@@ -145,8 +146,9 @@ resolve).
 | test_tier_keep.tcl | 7 | 7 / 0 / 0 | 7 / 0 / 0 | 2 / 5 / 0 | 5 / 2 / 0 | 7 / 0 / 0 |
 | test_two_devices.tcl | 4 | 4 / 0 / 0 | 4 / 0 / 0 | 4 / 0 / 0 | 3 / 1 / 0 | 4 / 0 / 0 |
 | test_vcard4.tcl | 6 | 6 / 0 / 0 | 6 / 0 / 0 | 6 / 0 / 0 | 6 / 0 / 0 | 6 / 0 / 0 |
+| test_wake_unread.tcl | 7 | 7 / 0 / 0 | 7 / 0 / 0 | 7 / 0 / 0 | 7 / 0 / 0 | 7 / 0 / 0 |
 | test_webxdc.tcl | 1 | 1 / 0 / 0 | 1 / 0 / 0 | 1 / 0 / 0 | 1 / 0 / 0 | 1 / 0 / 0 |
-| **total** | **785** | **439 / 46 / 300** | **463 / 14 / 308** | **378 / 116 / 291** | **379 / 117 / 289** | **476 / 0 / 309** |
+| **total** | **797** | **446 / 46 / 305** | **470 / 14 / 313** | **386 / 116 / 295** | **387 / 117 / 293** | **483 / 0 / 314** |
 
 Dead cases, marked off every server: none.
 <!-- /stats:rigs -->
@@ -158,12 +160,12 @@ The last recorded run of every rig (`tests/servers/sharded.sh`, then
 table.
 
 <!-- stats:rigs-measured -->
-Measured on 2026-12-07 at commit `00581cfa` by tests/servers/sharded.sh: Prosody 4 rigs, ejabberd 4 rigs.
+Measured on 2026-12-08 at commit `0629f075` by tests/servers/sharded.sh: Prosody 4 rigs, ejabberd 4 rigs.
 
 | server | passed | failed | skipped |
 |---|---:|---:|---:|
-| Prosody | 679 | 1 | 125 |
-| ejabberd | 718 | 1 | 86 |
+| Prosody | 678 | 12 | 127 |
+| ejabberd | 728 | 1 | 88 |
 
 Per suite (passed / failed / skipped), with what the skips named:
 
@@ -173,7 +175,7 @@ Per suite (passed / failed / skipped), with what the skips named:
 | test_album.tcl | 9 / 0 / 0 | 9 / 0 / 0 |
 | test_anonymous.tcl | 1 / 0 / 6 (anonymousPowRig 1, anonymousRig 4, anonymousSasl2Rig 1) | 4 / 0 / 3 (anonymousPowRig 1, anonymousSasl2Rig 1, noAnonymousRig 1) |
 | test_apps.tcl | 3 / 0 / 0 | 3 / 0 / 0 |
-| test_avatar.tcl | 12 / 0 / 0 | 12 / 0 / 0 |
+| test_avatar.tcl | 7 / 5 / 0 | 12 / 0 / 0 |
 | test_avatar_offline.tcl | 1 / 0 / 0 | 1 / 0 / 0 |
 | test_blocking.tcl | 4 / 0 / 0 | 4 / 0 / 0 |
 | test_bookmarks.tcl | 5 / 0 / 0 | 5 / 0 / 0 |
@@ -204,7 +206,7 @@ Per suite (passed / failed / skipped), with what the skips named:
 | test_flaky_send.tcl | 18 / 0 / 0 | 18 / 0 / 0 |
 | test_gateway_register.tcl | 1 / 0 / 0 | 1 / 0 / 0 |
 | test_gateway_upload.tcl | 3 / 0 / 0 | 3 / 0 / 0 |
-| test_groupcall.tcl | 31 / 0 / 0 | 30 / 0 / 1 (withServer 1) |
+| test_groupcall.tcl | 31 / 0 / 0 | 29 / 1 / 1 (withServer 1) |
 | test_groupcall_omemo.tcl | 7 / 0 / 0 | 7 / 0 / 0 |
 | test_groupcall_video.tcl | 10 / 0 / 0 | 10 / 0 / 0 |
 | test_history.tcl | 4 / 0 / 0 | 4 / 0 / 0 |
@@ -215,7 +217,7 @@ Per suite (passed / failed / skipped), with what the skips named:
 | test_jinglefile_p2p.tcl | 6 / 0 / 1 (turnRig 1) | 7 / 0 / 0 |
 | test_jinglefile_s5b.tcl | 3 / 0 / 0 | 3 / 0 / 0 |
 | test_matrix_gateway.tcl | 13 / 0 / 0 | 13 / 0 / 0 |
-| test_matrix_key_backup.tcl | 3 / 0 / 0 | 2 / 1 / 0 |
+| test_matrix_key_backup.tcl | 3 / 0 / 0 | 3 / 0 / 0 |
 | test_mds.tcl | 6 / 0 / 0 | 6 / 0 / 0 |
 | test_megolm_dm.tcl | 8 / 0 / 1 (uploadOnDomain 1) | 8 / 0 / 1 (uploadOnDomain 1) |
 | test_megolm_keys.tcl | 9 / 0 / 1 (claimRig 1) | 9 / 0 / 1 (noClaimRig 1) |
@@ -238,13 +240,13 @@ Per suite (passed / failed / skipped), with what the skips named:
 | test_muc_membership.tcl | 2 / 0 / 0 | 2 / 0 / 0 |
 | test_muc_mention.tcl | 4 / 0 / 0 | 3 / 0 / 1 (notEjabberd 1) |
 | test_muc_moderation.tcl | 10 / 0 / 0 | 10 / 0 / 0 |
-| test_muc_own_nick.tcl | 5 / 0 / 0 | 5 / 0 / 0 |
+| test_muc_own_nick.tcl | 6 / 0 / 0 | 6 / 0 / 0 |
 | test_muc_own_presence.tcl | 2 / 0 / 0 | 2 / 0 / 0 |
 | test_muc_readers.tcl | 3 / 0 / 0 | 3 / 0 / 0 |
 | test_muc_rejoin.tcl | 25 / 0 / 0 | 25 / 0 / 0 |
 | test_muc_removal.tcl | 3 / 0 / 0 | 3 / 0 / 0 |
 | test_muc_server_joins.tcl | 10 / 0 / 5 (notProsody 5) | 9 / 0 / 6 (notEjabberd 6) |
-| test_mucservice.tcl | 6 / 0 / 0 | 6 / 0 / 0 |
+| test_mucservice.tcl | 4 / 2 / 0 | 6 / 0 / 0 |
 | test_mucsub.tcl | 0 / 0 / 15 (notProsody 15) | 15 / 0 / 0 |
 | test_mute_sync.tcl | 2 / 0 / 0 | 2 / 0 / 0 |
 | test_mux_create.tcl | 2 / 0 / 0 | 2 / 0 / 0 |
@@ -256,6 +258,7 @@ Per suite (passed / failed / skipped), with what the skips named:
 | test_oauth.tcl | 8 / 0 / 4 (notProsody 4) | 4 / 0 / 8 (notEjabberd 8) |
 | test_omemo.tcl | 11 / 0 / 0 | 11 / 0 / 0 |
 | test_omemo2_interop.tcl | 22 / 0 / 0 | 22 / 0 / 0 |
+| test_omemo_flood.tcl | 0 / 0 / 1 (c2sShaped 1) | 0 / 0 / 1 (c2sShaped 1) |
 | test_omemo_link.tcl | 1 / 0 / 0 | 1 / 0 / 0 |
 | test_omemo_peers.tcl | 2 / 0 / 0 | 2 / 0 / 0 |
 | test_omemo_trust_start.tcl | 2 / 0 / 0 | 2 / 0 / 0 |
@@ -263,7 +266,7 @@ Per suite (passed / failed / skipped), with what the skips named:
 | test_own_notify.tcl | 5 / 0 / 0 | 5 / 0 / 0 |
 | test_pep_access.tcl | 4 / 0 / 0 | 4 / 0 / 0 |
 | test_pep_statuses.tcl | 8 / 0 / 0 | 8 / 0 / 0 |
-| test_polls.tcl | 4 / 0 / 0 | 4 / 0 / 0 |
+| test_polls.tcl | 0 / 4 / 0 | 4 / 0 / 0 |
 | test_pte_reseal.tcl | 2 / 0 / 0 | 2 / 0 / 0 |
 | test_pubsub_generic.tcl | 2 / 0 / 0 | 2 / 0 / 0 |
 | test_push.tcl | 4 / 0 / 0 | 4 / 0 / 0 |
@@ -276,7 +279,7 @@ Per suite (passed / failed / skipped), with what the skips named:
 | test_retraction.tcl | 7 / 0 / 1 (notProsody 1) | 8 / 0 / 0 |
 | test_room_resume.tcl | 0 / 0 / 4 (notProsody 4) | 4 / 0 / 0 |
 | test_roster.tcl | 2 / 0 / 0 | 2 / 0 / 0 |
-| test_sasl2_switch.tcl | 2 / 0 / 1 (noSasl2Rig 1) | 2 / 0 / 1 (noSasl2Rig 1) |
+| test_sasl2_switch.tcl | 4 / 0 / 2 (noSasl2Rig 2) | 4 / 0 / 2 (noSasl2Rig 2) |
 | test_schedule.tcl | 1 / 0 / 5 (scheduleServer 5) | 6 / 0 / 0 |
 | test_selfchat.tcl | 3 / 0 / 0 | 3 / 0 / 0 |
 | test_shared_pins.tcl | 6 / 0 / 0 | 6 / 0 / 0 |
@@ -291,9 +294,10 @@ Per suite (passed / failed / skipped), with what the skips named:
 | test_tier_keep.tcl | 7 / 0 / 0 | 7 / 0 / 0 |
 | test_two_devices.tcl | 4 / 0 / 0 | 4 / 0 / 0 |
 | test_vcard4.tcl | 6 / 0 / 0 | 6 / 0 / 0 |
+| test_wake_unread.tcl | 7 / 0 / 0 | 7 / 0 / 0 |
 | test_webxdc.tcl | 1 / 0 / 0 | 1 / 0 / 0 |
 
-Skipped on every rig measured (63):
+Skipped on every rig measured (65):
 
 - `test_anonymous.tcl` anonymous-int-signs-in-over-sasl2-with-bind-2 (Prosody: anonymousSasl2Rig; ejabberd: anonymousSasl2Rig)
 - `test_anonymous.tcl` anonymous-int-solves-the-servers-proof-of-work (Prosody: anonymousPowRig; ejabberd: anonymousPowRig)
@@ -356,11 +360,24 @@ Skipped on every rig measured (63):
 - `test_mux_voice.tcl` mux-voice-chat (Prosody: muxVoiceChat; ejabberd: muxVoiceChat)
 - `test_mux_voice.tcl` mux-voice-chat-out (Prosody: muxVoiceChat; ejabberd: muxVoiceChat)
 - `test_mux_voice_peer.tcl` mux-voice-peer (Prosody: muxVoicePeer; ejabberd: muxVoicePeer)
+- `test_omemo_flood.tcl` omemo-flood-int-our-sends-not-held-up (Prosody: c2sShaped; ejabberd: c2sShaped)
+- `test_sasl2_switch.tcl` sasl2-int-default-signs-in-without-sasl2 (Prosody: noSasl2Rig; ejabberd: noSasl2Rig)
 - `test_sasl2_switch.tcl` sasl2-int-required-is-refused-without-sasl2-then-signs-in-turned-off (Prosody: noSasl2Rig; ejabberd: noSasl2Rig)
 - `test_sm_window.tcl` sm-window-shaped-server (Prosody: smShaped; ejabberd: smShaped)
 
 Failed in this run:
 
-- Prosody `test_stickers.tcl` stickers-int-omemo-room-sticker-as-a-reply
-- ejabberd `test_matrix_key_backup.tcl` matrix-int-backup-made-filled-and-read-by-a-new-installation
+- Prosody `test_avatar.tcl` avatar-int-jpeg-with-its-png
+- Prosody `test_avatar.tcl` avatar-int-vcard-mirror
+- Prosody `test_avatar.tcl` avatar-int-disable
+- Prosody `test_avatar.tcl` avatar-int-kept-after-set-name
+- Prosody `test_avatar.tcl` avatar-int-kept-after-vcard-set
+- Prosody `test_mucservice.tcl` mucservice-int-a-join-catches-up-from-the-rooms-archive
+- Prosody `test_mucservice.tcl` mucservice-int-the-owner-moderates-a-line
+- Prosody `test_polls.tcl` polls-int-a-poll-and-its-votes
+- Prosody `test_polls.tcl` polls-int-close-and-a-late-joiner
+- Prosody `test_polls.tcl` polls-int-the-room-archive-gives-a-message-by-its-id
+- Prosody `test_polls.tcl` polls-int-results-iq-asks-the-creator
+- Prosody `test_stickers.tcl` stickers-int-encrypted-sticker-goes-with-a-picture-fallback
+- ejabberd `test_groupcall.tcl` groupcall-int-leave
 <!-- /stats:rigs-measured -->
