@@ -2945,10 +2945,10 @@ tacky::type tacky_calls {
     }
 
     # The device a side had open stopped mid-call (a headset unplugged, a
-    # resume from sleep): on datachannel the side sends or plays nothing
-    # until a device is picked again (set_devices); webrtc keeps reopening it
-    # and says this once a first reopen did not help. Either way the user is
-    # told, as for a side that never opened.
+    # resume from sleep) and a first restart did not bring it back: both
+    # backends keep restarting it and say this once; a device picked again
+    # (set_devices) moves the side at once. The user is told, as for a side
+    # that never opened.
     method OnDeviceLost {sid ev} {
         if {[dict get $ev kind] eq "camera" && [dict get $ev id] eq "screen"} {
             $self ScreenLost $sid [dict get $ev reason]

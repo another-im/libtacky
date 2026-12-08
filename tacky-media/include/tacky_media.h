@@ -100,13 +100,19 @@
  *     handed to tacky_media_send_data and not yet followed by a dataLow, in
  *     chunks of TACKY_MEDIA_DATA_CHUNK.
  *   deviceLost        kind capture|playback|camera, id, reason   (ABI 1.1; camera 1.3)
- *     The device an audio side had open stopped by itself mid-call: the
- *     headset `id` names was unplugged ("" for the system default), the
- *     audio server killed or suspended the stream, it stopped delivering
- *     audio. The side stays attached but sends or plays nothing, and the
- *     stats say it is not running; tacky_media_set_audio_device for that
- *     kind (the same id once it is back, another, or "" for the default)
- *     brings it back. A caller whose config.abi names 1.0 gets, instead,
+ *     The device an audio side had open stopped by itself mid-call (the
+ *     headset `id` names was unplugged, "" for the system default; the
+ *     audio server killed or suspended the stream; it stopped delivering
+ *     audio; a resume from sleep invalidated the endpoint) and a restart did
+ *     not bring it back. Both libraries restart such a side by themselves:
+ *     reopened on its device (libtackymedia: a pinned one that no longer
+ *     opens gives way to the default, said as deviceFallback) and started;
+ *     a first restart that heals it says nothing. One that did not is this
+ *     event, once per loss, and the restarts go on, 1 s doubling to 10 s,
+ *     while the side is attached; meanwhile it sends or plays nothing and
+ *     the stats say it is not running. tacky_media_set_audio_device for
+ *     that kind (another id, or "" for the default) moves it at once. A
+ *     caller whose config.abi names 1.0 gets, instead,
  *     `error op attachAudio kind <k> fatal 0` with the same reason.
  *     Kind camera: the video sender's camera stopped (unplugged); the sender
  *     stays attached and sends nothing until tacky_media_set_video_device
@@ -896,7 +902,8 @@ typedef struct {
     char    remote_address[64];
     size_t  tracks;                 /* ours and the peer's */
     int     audio_capture;          /* 1 while that side is open and its device runs
-                                       (0 after deviceLost until it is brought back) */
+                                       (0 while its device is lost, until a restart
+                                       or tacky_media_set_audio_device brings it back) */
     int     audio_playback;
     int     video_sender;
     int     video_receiver;

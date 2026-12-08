@@ -72,6 +72,11 @@ Fixed
   from sleep, a headset or a monitor's speakers gone) comes back: the
   device module is watched and its playout or recording restarted,
   `deviceLost` said once when a first restart did not help.
+- datachannel: the same for its audio. A capture or playback side whose
+  device stopped by itself is reopened and started again (a pinned
+  device gone gives way to the default, said as `deviceFallback`), the
+  restarts 1 s doubling to 10 s apart; `deviceLost` is said once, when a
+  first restart did not bring the sound back, no longer at every glitch.
 
 ## 1.3.7 — 2026-12-07
 
