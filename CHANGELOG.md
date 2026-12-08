@@ -40,6 +40,26 @@ Security
   is up; one JID's live key exchanges spend at most 10 pre-keys in 10
   minutes (a stranger's 3), the rest undone and healed; at most 8 heals
   per JID a minute; a list re-read for unlisted devices once in 30 s.
+- A pinned certificate no longer counts as verified for signing in: under
+  a pin only SCRAM (-PLUS where it binds) or a channel-bound FAST token,
+  never PLAIN, an OAuth token, HT-SHA-256-NONE or OAuth discovery.
+- Pins are kept per use: one answering an HTTPS transfer's refusal no
+  longer lets the account's XMPP connection through, and the other way
+  round (`pin_use` in `account certificates`, `trust_certificate -source`).
+  Pins stored before hold for both.
+- XEP-0509 pipelining is held to the sign-in pin: a kept offer below it is
+  not signed in from, and live features below it end with
+  DOWNGRADE_REFUSED.
+- A sign-in with an HT-SHA-256-NONE token asks for its replacement, bound
+  where the stream can bind (its proof is the same at every sign-in).
+- `oauth_begin` for an account not made yet takes `proxy`, `tor` and
+  `i2p`: the discovery dial, the sign-in's HTTPS requests and the account
+  `oauth_finish` makes go that route (they went directly).
+- OMEMO: at the cap of 100 held spent pre-keys a key exchange no longer
+  pushes out one our published bundle still offers (another sender's
+  first message unreadable): room is made from those no bundle offers,
+  else the exchange is undone and healed; at 75 such held the bundles go
+  up again at once.
 
 Fixed
 - A server that ends each stream right after the bind is backed off

@@ -158,7 +158,7 @@ proc ::tacky::xmpp::session::open {args} {
         state disconnected events {} evhead 0 deliver "" \
         pending {} opseq 0 attempt 0 last_error "" \
         conn 0 opened 0 ready 0 resumed 0 framed 0 flush_at "" \
-        dialled "" redirect "" redirects 0 excepted_origin 0 relink 0 bound_jid "" dying {} bury {} \
+        dialled "" redirect "" redirects 0 excepted_origin 0 pinned_origin 0 relink 0 bound_jid "" dying {} bury {} \
         max_bytes "" held_max "" early {}]
     sm::Init $S
     liveness::Init $S
@@ -657,6 +657,7 @@ proc ::tacky::xmpp::session::session::Dial {S} {
     if {$ep eq ""} {
         Set $S redirects 0
         Set $S excepted_origin 0
+        Set $S pinned_origin 0
         set ep [dict get $cfg endpoint]
         # A resume goes first where the server's <enabled location/> said
         # the session is held (sm.tcl Where); a dial there that ends before

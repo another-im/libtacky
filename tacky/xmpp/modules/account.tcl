@@ -47,6 +47,7 @@
 # tacky::backend account oauth_begin -acc $jid ?-client_name N? ?-client_uri U?
 #                            ?-redirect_uri R? ?-client_id C? ?-authorization_endpoint URL?
 #                            -command $cb ?-onerror $ecb?
+#                            ?-proxy socks5://...? ?-tor 0|1? ?-i2p 0|1?
 #   learns the account's authorization server and answers {url state flow
 #   redirect_uri oauth_pending}: the URL for the host to open in a browser,
 #   the sign-in for a host restarted before the browser comes back to carry
@@ -333,7 +334,9 @@
 # core's certtrust.rs), so a pin cannot be satisfied by a copied certificate. Both
 # live in the account's encrypted store (module state `certificate`, one key
 # per host), go to the session with every connect (-tls-overrides) and to
-# the account's HTTPS transfers (transfer.tcl), and trusting or ignoring
+# the account's HTTPS transfers (transfer.tcl) -- a pin since 1.3.8 only to
+# the one of them whose refusal it answered (certtrust.tcl `pin_use`; one
+# taken before, or with nothing to tell, to both) -- and trusting or ignoring
 # reconnects an enabled account. `untrust_certificate` forgets both for the
 # host. A report is emitted once per host, fingerprint and reason until the
 # user answers or the account is enabled again: the session's own retries
@@ -1560,7 +1563,7 @@ tacky::type tacky_account {
         if {$uri eq ""} { set uri $LibtackyHome }
         array set o [list -command "" -onerror "" -client_name $name \
             -client_uri $uri -redirect_uri urn:ietf:wg:oauth:2.0:oob \
-            -client_id "" -authorization_endpoint ""]
+            -client_id "" -authorization_endpoint "" -proxy "" -tor "" -i2p ""]
         array set o $args
         if {$o(-authorization_endpoint) ne ""} {
             set why [tacky_http_url_refusal $o(-authorization_endpoint)]
@@ -1575,16 +1578,23 @@ tacky::type tacky_account {
         $self OAuthDrop $jid
         set d ${selfns}::oauth[incr LinkSeq]
         set row [$self Row $jid]
+        # The route of an account not made yet (since 1.3.8): the -proxy,
+        # -tor and -i2p `add` would take, carried through the sign-in -- the
+        # discovery dial, every HTTPS request of it, and the row oauth_finish
+        # makes -- so that nothing of it goes around the proxy the user
+        # asked for. An account's own row outranks them.
+        set via [$self OAuthVia $jid $row [array get o]]
         if {$row ne ""} {
             set endpoint [$self endpointOptions $row]
         } else {
             set endpoint [list -connect-host [$options(-owner) cget -connect-host] \
-                -port [$options(-owner) cget -connect-port]]
+                -port [$options(-owner) cget -connect-port] -proxy [dict get $via route]]
         }
         set OAuth($jid) [dict create seq $d conn $d timer "" \
             command $o(-command) onerror $o(-onerror) client_name $o(-client_name) \
             client_uri $o(-client_uri) redirect_uri $o(-redirect_uri) \
-            client_id $o(-client_id) authorization_endpoint $o(-authorization_endpoint)]
+            client_id $o(-client_id) authorization_endpoint $o(-authorization_endpoint) \
+            {*}$via]
         conn $d \
             -host [jid domain $jid] -username [jid username $jid] \
             -oauth-discover 1 -autoreconnect 0 \
@@ -1614,6 +1624,8 @@ tacky::type tacky_account {
             # to the authorization server in its own window): it stands in
             # for the one this process never had, or replaces the one it has.
             set p [OAuthPendingDecode $jid $o(-oauth_pending)]
+            set p [dict merge $p [$self OAuthVia $jid [$self Row $jid] \
+                [list -proxy [dict get $p proxy] -tor [dict get $p tor] -i2p [dict get $p i2p]]]]
             $self OAuthDrop $jid
             set OAuth($jid) $p
         }
@@ -1658,7 +1670,8 @@ tacky::type tacky_account {
                 error "The token's scope ([dict get $got scope]) does not include sasl_auth, which signing in needs"
             }
             unset OAuth($jid)
-            $self OAuthGranted $jid [dict create token_endpoint "" client_id "" client_secret ""] \
+            $self OAuthGranted $jid [dict merge [dict create token_endpoint "" client_id "" client_secret ""] \
+                    [dict filter $p key proxy tor i2p route]] \
                 $o(-command) $o(-onerror) [dict create access_token [dict get $got access_token]]
             return ""
         }
@@ -1668,18 +1681,26 @@ tacky::type tacky_account {
             redirect_uri [dict get $p redirect_uri] client_id [dict get $p client_id] \
             code_verifier [dict get $p verifier]] [dict get $p client_secret]] \
             [mymethod OAuthGranted $jid $p $o(-command) $o(-onerror)] \
-            [mymethod OAuthAnswerError $o(-command) $o(-onerror) oauth_finish $jid]
+            [mymethod OAuthAnswerError $o(-command) $o(-onerror) oauth_finish $jid] \
+            [dict getdef $p route ""]
         return ""
     }
 
     method OAuthGranted {jid p command onerror tokens} {
         if {[catch {
             set row [$self Row $jid]
+            # A new account dials as the sign-in did (OAuthVia).
+            set route {}
+            if {$row eq ""} {
+                foreach k {proxy tor i2p} {
+                    if {[dict getdef $p $k ""] ne ""} { lappend route -$k [dict get $p $k] }
+                }
+            }
             $self add -acc $jid -oauth_token [dict get $tokens access_token] \
                 -oauth_refresh_token [dict getdef $tokens refresh_token ""] \
                 -oauth_token_endpoint [dict get $p token_endpoint] \
                 -oauth_client_id [dict get $p client_id] \
-                -oauth_client_secret [dict get $p client_secret]
+                -oauth_client_secret [dict get $p client_secret] {*}$route
             jlog inform "signed in by OAuth" -acc $jid
             if {$row eq "" || [dict get $row enabled]} { $self enable -acc $jid }
         } err]} {
@@ -1900,7 +1921,8 @@ tacky::type tacky_account {
         append url [expr {[string first ? $url] >= 0 ? "&" : "?"}] [join $query &]
         set OAuth($jid) [dict create seq $d flow code verifier $verifier state $state \
             token_endpoint [dict get $st token_endpoint] client_id $clientId \
-            client_secret $clientSecret redirect_uri [dict get $st redirect_uri]]
+            client_secret $clientSecret redirect_uri [dict get $st redirect_uri] \
+            {*}[dict filter $st key proxy tor i2p route]]
         if {[dict get $st command] ne ""} {
             {*}[dict get $st command] [dict create url $url state $state flow code \
                 redirect_uri [dict get $st redirect_uri] \
@@ -1998,7 +2020,7 @@ tacky::type tacky_account {
         set url $endpoint
         append url [expr {[string first ? $url] >= 0 ? "&" : "?"}] [join $query &]
         set OAuth($jid) [dict create seq $d flow implicit state $state \
-            redirect_uri [dict get $st redirect_uri]]
+            redirect_uri [dict get $st redirect_uri] {*}[dict filter $st key proxy tor i2p route]]
         jlog inform "OAuth: ejabberd's authorization page is $endpoint" -acc $jid
         if {[dict get $st command] ne ""} {
             {*}[dict get $st command] [dict create url $url state $state flow implicit \
@@ -2040,18 +2062,45 @@ tacky::type tacky_account {
     # An exchange of the account's is made as its own (its certificate
     # answers apply); one for an account not made yet, as the installation's.
     method HttpAcc {jid} {
-        if {[$self Id $jid] eq ""} { return {} }
-        list -acc $jid
+        if {[$self Id $jid] ne ""} { return [list -acc $jid] }
+        # An OAuth sign-in of an account not made yet goes the route it
+        # was begun with (OAuthVia).
+        if {[info exists OAuth($jid)] && [dict getdef $OAuth($jid) route ""] ne ""} {
+            return [list -route [dict get $OAuth($jid) route]]
+        }
+        return {}
+    }
+
+    # oauth_begin's -proxy, -tor and -i2p (ARGS, an `array get`) for $jid,
+    # checked as `add` checks them: {proxy P tor T i2p I route R}, R the
+    # route they make ("" for none, and for an account that has a ROW,
+    # whose own route the sign-in takes).
+    method OAuthVia {jid row argv} {
+        set via [dict create proxy "" tor "" i2p "" route ""]
+        if {$row ne ""} { return $via }
+        set fields {}
+        foreach k {proxy tor i2p} {
+            set v [dict getdef $argv -$k ""]
+            dict set via $k $v
+            if {$v ne ""} { lappend fields -$k $v }
+        }
+        if {![llength $fields]} { return $via }
+        $self ValidateFields $fields
+        dict set via route [$self Route [dict create jid [jid bare $jid] \
+            proxy [dict get $via proxy] tor [dict get $via tor] i2p [dict get $via i2p]]]
+        return $via
     }
 
     # POST a form to a token endpoint (RFC 6749 §3.2) as the account's
     # HTTPS, and hand -command the answer's fields, or -onerror the reason.
-    method TokenRequest {jid endpoint form command onerror} {
+    method TokenRequest {jid endpoint form command onerror {route ""}} {
         set body [join [lmap {k v} $form {
             string cat [::tacky::UriEncode $k] = [::tacky::UriEncode $v]
         }] &]
+        set via [$self HttpAcc $jid]
+        if {![llength $via] && $route ne ""} { set via [list -route $route] }
         if {[catch {
-            $options(-owner) http request -method POST -url $endpoint {*}[$self HttpAcc $jid] \
+            $options(-owner) http request -method POST -url $endpoint {*}$via \
                 -type application/x-www-form-urlencoded -body $body \
                 -headers {Accept application/json} \
                 -command [mymethod TokenAnswer $command $onerror] -onerror $onerror
@@ -2188,8 +2237,10 @@ tacky::type tacky_account {
     # when it comes back (OAuthPendingDecode).
     proc OAuthPendingEncode {jid p} {
         set kv [list acc [jid bare $jid]]
-        foreach k {flow state verifier token_endpoint client_id client_secret redirect_uri} {
-            if {[dict exists $p $k]} { lappend kv $k [dict get $p $k] }
+        foreach k {flow state verifier token_endpoint client_id client_secret redirect_uri proxy tor i2p} {
+            if {[dict exists $p $k] && ($k ni {proxy tor i2p} || [dict get $p $k] ne "")} {
+                lappend kv $k [dict get $p $k]
+            }
         }
         set fields {}
         foreach {k v} $kv { lappend fields $k [::tacky::core::json::string $v] }
@@ -2217,6 +2268,9 @@ tacky::type tacky_account {
             if {[dict getdef $m $k ""] eq ""} { error "oauth_pending names no $k" }
             dict set p $k [dict get $m $k]
         }
+        # The route it was begun with (oauth_begin's -proxy, -tor, -i2p),
+        # checked again by the caller (OAuthVia).
+        foreach k {proxy tor i2p} { dict set p $k [dict getdef $m $k ""] }
         if {$flow eq "code"} {
             dict set p client_secret [dict getdef $m client_secret ""]
             set why [tacky_http_url_refusal [dict get $p token_endpoint]]
@@ -2762,9 +2816,10 @@ tacky::type tacky_account {
             [$self Id $jid] certificate $host $rec]]
     }
 
-    # What the session and the HTTPS transfers are given (::tacky_cert::overrides).
-    method TlsOverrides {jid} {
-        return [::tacky_cert::overrides [$self CertRecords $jid]]
+    # What the session (`use` xmpp) and the HTTPS transfers (https) are
+    # given (::tacky_cert::overrides): a pin taken for the other use left out.
+    method TlsOverrides {jid {use xmpp}} {
+        return [::tacky_cert::overrides [$self CertRecords $jid] $use]
     }
 
     # Whether a certificate method for $jid is a registration's: no account
@@ -2790,23 +2845,33 @@ tacky::type tacky_account {
 
     # Pin the certificate a <CertificateUntrusted> named: that one leaf is
     # accepted on the host from now on (an exception held there ends with
-    # it: the pin is the narrower answer). Reconnects an enabled account, or
-    # dials the registration again.
+    # it: the pin is the narrower answer), for the use the refusal came
+    # from (-source, else the source of the refusals emitted for that host
+    # and leaf; both when they do not tell; a registration's is xmpp).
+    # Reconnects an enabled account, or dials the registration again.
     tackymethod trust_certificate {args} {
         set jid [dict get $args -acc]
         set reg [$self ForRegistration $jid]
         if {!$reg} { $self Require $jid }
         set host [::tacky_cert::host {*}$args]
         set fp [::tacky_cert::fingerprint {*}$args]
-        set rec [::tacky_cert::pinned $fp]
+        set source [dict getdef $args -source ""]
+        if {$reg} {
+            set use [::tacky_cert::use {} $host $fp [expr {$source eq "" ? "xmpp" : $source}]]
+        } else {
+            set keys {}
+            if {[info exists LastCert($jid)]} { set keys $LastCert($jid) }
+            set use [::tacky_cert::use $keys $host $fp $source]
+        }
+        set rec [::tacky_cert::pinned $fp $use]
         if {$reg} {
             $options(-owner) register Hold $jid $host $rec
         } else {
             $self PutCert $jid $host $rec
-            jlog inform "certificate $fp pinned for $host" -acc $jid
+            jlog inform "certificate $fp pinned for $host[expr {$use eq "" ? "" : " ($use)"}]" -acc $jid
             $self CertAnswered $jid
         }
-        return [dict create host $host sha256 $fp]
+        return [dict create host $host sha256 $fp pin_use $use]
     }
 
     # Accept, for seven days, the certificate the last <CertificateUntrusted>

@@ -56,7 +56,7 @@ test ht-hmacs-known-answers {HMAC-SHA-256 initiator and responder proofs match a
         [binary encode hex [ht secret-token Initiator $cb]] [binary encode hex [ht secret-token Responder $cb]]
 } -result {3f6de92b45cddc50c601ad166458f7b5874565e399f3006b1afb03f0bb03ff88 5572a63e0496195609273c23be8a50b9bee64e0369324079e73245bf4472a5b1 ab6e3bb5c4f3d34b47daaff873868dc5de6e8de8c3481a25bc777b828430fb33 47e298013b0ab49dc75ef21fdbf377b0ee4b42b55d4102d8cfe98152a7ebe4de}
 
-test ht-none-signs-in-and-checks-the-proof {a token signs in under HT-SHA-256-NONE: authcid NUL the initiator proof (the known answer), <fast count=1/>, no request, Bind 2 inline; the right responder proof is accepted, the token event's mechanism the one issued for (sasl2_stream.rs a_token_signs_in_with_ht_sha_256_none_and_checks_the_servers_proof; auth.rs the_initial_response_is_authcid_nul_hmac)} -body {
+test ht-none-signs-in-and-checks-the-proof {a token signs in under HT-SHA-256-NONE: authcid NUL the initiator proof (the known answer), <fast count=1/>, a request for its replacement (since 1.3.8: -NONE again, the stream having no binding), Bind 2 inline; the right responder proof is accepted, the token event's mechanism the one issued for (sasl2_stream.rs a_token_signs_in_with_ht_sha_256_none_and_checks_the_servers_proof; auth.rs the_initial_response_is_authcid_nul_hmac)} -body {
     arig::new -password "" -fast-token secret-token -fast-token-mechanism HT-SHA-256-NONE
     arig::open
     feats [sasl2 1]
@@ -65,10 +65,34 @@ test ht-none-signs-in-and-checks-the-proof {a token signs in under HT-SHA-256-NO
     el [token_success secret-token]
     set ev [notable]
     list [attr $a mechanism] [binary encode base64 [initial $a]] [attr [child $a fast $NS_FAST] count] \
-        [attr [child $a fast $NS_FAST] invalidate] [child $a request-token $NS_FAST] [expr {[child $a bind $NS_BIND2] ne ""}] \
+        [attr [child $a fast $NS_FAST] invalidate] [attr [child $a request-token $NS_FAST] mechanism] [expr {[child $a bind $NS_BIND2] ne ""}] \
         [lmap e $used {dict get $e type}] [dict get [lindex $used 0] count] \
         [lmap e $ev {dict get $e type}] [st sm_enabled] [dict get [lindex $ev 0] inline] [dict get [st link] fast]
-} -result {HT-SHA-256-NONE bWUAP23pK0XN3FDGAa0WZFj3tYdFZeOZ8wBrGvsD8LsD/4g= 1 {} {} 1 fast_token_used 1 ready 0 urn:xmpp:carbons:2 1}
+} -result {HT-SHA-256-NONE bWUAP23pK0XN3FDGAa0WZFj3tYdFZeOZ8wBrGvsD8LsD/4g= 1 {} HT-SHA-256-NONE 1 fast_token_used 1 ready 0 urn:xmpp:carbons:2 1}
+
+test ht-none-token-login-asks-for-a-bound-replacement {since 1.3.8 (audit 2026-12-07 I4): a -NONE token's proof is the same bytes at every sign-in, so a login with one asks for its replacement, bound where the stream can bind (-EXPR with the exporter); a login with a bound token asks for none} -body {
+    set out {}
+    foreach m {HT-SHA-256-NONE HT-SHA-256-EXPR} {
+        arig::new -password "" -fast-token secret-token -fast-token-mechanism $m
+        arig::open {} [dict create exporter $::arig::EX]
+        feats [sasl2 1]
+        set a [lindex [out] 0]
+        lappend out [attr $a mechanism] [attr [child $a request-token $NS_FAST] mechanism]
+    }
+    set out
+} -result {HT-SHA-256-NONE HT-SHA-256-EXPR HT-SHA-256-EXPR {}}
+
+test ht-pinned-presents-no-none-token {since 1.3.8, under a certificate only a pin let through: a -NONE token is not presented (the same proof each time, which whoever holds the pinned key could replay), the password is proved with SCRAM instead and no -NONE token is asked for; an -EXPR one is presented} -body {
+    set out {}
+    foreach m {HT-SHA-256-NONE HT-SHA-256-EXPR} {
+        arig::new -fast-token the-token -fast-token-mechanism $m
+        arig::open {pinned 1} [dict create exporter $::arig::EX]
+        feats [sasl2 1 "" {SCRAM-SHA-256 PLAIN}]
+        set a [lindex [out] 0]
+        lappend out [attr $a mechanism] [expr {[attr [child $a request-token $NS_FAST] mechanism] ne "HT-SHA-256-NONE"}]
+    }
+    set out
+} -result {SCRAM-SHA-256 1 HT-SHA-256-EXPR 1}
 
 test ht-wrong-or-missing-responder-proof-refused {a <success/> with another token's responder proof, or none, is refused and nothing is ready (sasl2_stream.rs a_wrong_or_missing_responder_proof_is_refused)} -body {
     set out {}

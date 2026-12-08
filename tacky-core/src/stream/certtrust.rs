@@ -373,11 +373,14 @@ impl ServerCertVerifier for TrustingVerifier {
         let mine = || self.overrides.iter().filter(|o| o.host.eq_ignore_ascii_case(&host));
         // A pin first, across all of the host's overrides, so that a pinned
         // leaf is never counted as excepted because an exception entry came
-        // first. A pin does not raise the flag: it names one leaf, and the
-        // handshake signature (checked by `inner` as always) proves the peer
-        // holds that leaf's key, so a pinned connection is authenticated as
-        // well as a CA-verified one -- and the self-hosted servers that pins
-        // are for are the ones most likely to offer no `-PLUS`.
+        // first. A pin raises its own flag, not the exception's: it names
+        // one leaf, and the handshake signature (checked by `inner` as
+        // always) proves the peer holds that leaf's key. It is still the
+        // user's word on first sight (the leaf shown may have been an
+        // attacker's), so the stream keeps to SCRAM or a channel-bound token
+        // on it (session/sasl.tcl's certificate-pin rule) -- looser than an
+        // exception's -PLUS alone, since the self-hosted servers pins are
+        // for are the ones most likely to offer no `-PLUS`.
         if mine().any(|o| o.sha256 == Some(digest)) {
             self.pinned.set();
             return Ok(ServerCertVerified::assertion());

@@ -13,8 +13,12 @@
 #                        into that account's store (register.tcl)
 #
 # A record is a dict {sha256 trusted_at ignore_until ignored_at
-# ignore_sha256}, "" for what is not set: sha256 the pinned leaf
-# (AB:CD:...), ignore_until the end of an ignore_certificate_errors
+# ignore_sha256 pin_use}, "" for what is not set: sha256 the pinned leaf
+# (AB:CD:...), pin_use what the pin is for (since 1.3.8: `xmpp`, the
+# account's XMPP connection, or `https`, its HTTPS transfers -- the source
+# of the <CertificateUntrusted> it answered -- and "" for both: a pin taken
+# before 1.3.8, or with no refusal to tell, keeps meaning both, so no stored
+# pin stops working), ignore_until the end of an ignore_certificate_errors
 # exception, ignore_sha256 the one leaf that exception accepts -- the one
 # the last <CertificateUntrusted> for the host showed the user (`shown`),
 # since an exception for any certificate would accept an attacker's as
@@ -27,7 +31,7 @@ namespace eval ::tacky_cert {}
 
 # A record with nothing set.
 proc ::tacky_cert::blank {} {
-    return [dict create sha256 "" trusted_at "" ignore_until "" ignored_at "" ignore_sha256 ""]
+    return [dict create sha256 "" trusted_at "" ignore_until "" ignored_at "" ignore_sha256 "" pin_use ""]
 }
 
 # A record as it came out of a store (UTF-8 bytes of a dict), completed.
@@ -42,6 +46,8 @@ proc ::tacky_cert::decode {raw} {
 # The record `rec` with an exception bound to no leaf ended: it ends when
 # it was taken (at 1 when that is unknown), and the listing says expired.
 proc ::tacky_cert::complete {rec} {
+    # A use that is neither (a document's text) pins for both, as before.
+    if {[dict getdef $rec pin_use ""] ni {xmpp https}} { dict set rec pin_use "" }
     if {[dict get $rec ignore_until] eq ""} { return $rec }
     if {[dict get $rec ignore_sha256] ne ""
             && ![catch {fingerprint -sha256 [dict get $rec ignore_sha256]} fp]} {
@@ -83,10 +89,35 @@ proc ::tacky_cert::fingerprint {args} {
     return [join [regexp -all -inline {..} $hex] :]
 }
 
-# trust_certificate's record: the pin, an exception held there ended (the
-# pin is the narrower answer).
-proc ::tacky_cert::pinned {fp} {
-    return [dict merge [blank] [dict create sha256 $fp trusted_at [tacky::clock seconds]]]
+# trust_certificate's record: the pin, for `use` (xmpp, https, "" for
+# both), an exception held there ended (the pin is the narrower answer).
+proc ::tacky_cert::pinned {fp {use ""}} {
+    return [dict merge [blank] [dict create sha256 $fp trusted_at [tacky::clock seconds] pin_use $use]]
+}
+
+# What a pin is for, as a record's pin_use takes it: `source` (xmpp or
+# https) when the caller named one, else the one source the refusals the
+# holder emitted for the host and the leaf `fp` came from (`keys`, the
+# holder's list of `key`s), "" (both) when they name none or both.
+proc ::tacky_cert::use {keys host fp {source ""}} {
+    if {$source ne ""} {
+        if {$source ni {xmpp https}} { error "-source must be xmpp or https: $source" }
+        return $source
+    }
+    set host [string tolower $host]
+    set seen {}
+    foreach k $keys {
+        lassign $k src h sha
+        if {$h eq $host && [same $sha $fp] && $src in {xmpp https} && $src ni $seen} { lappend seen $src }
+    }
+    return [expr {[llength $seen] == 1 ? [lindex $seen 0] : ""}]
+}
+
+# Whether the record `r` pins a leaf for `use` ("" asks for any use).
+proc ::tacky_cert::pins_for {r use} {
+    if {[dict get $r sha256] eq ""} { return 0 }
+    set u [dict getdef $r pin_use ""]
+    expr {$use eq "" || $u eq "" || $u eq $use}
 }
 
 # The fingerprint of the certificate last shown to the user for the host:
@@ -153,12 +184,13 @@ proc ::tacky_cert::ignored {records host fp} {
 
 # What the session and the HTTPS client take: a list of dicts {host sha256
 # ignore_until ignore_sha256}, an ended exception included (the verifier
-# compares the clock itself, so one that ends while connected ends).
-proc ::tacky_cert::overrides {records} {
+# compares the clock itself, so one that ends while connected ends). `use`
+# (xmpp or https) leaves out a pin taken for the other use; "" keeps all.
+proc ::tacky_cert::overrides {records {use ""}} {
     set out {}
     dict for {host r} $records {
         set o [dict create host $host]
-        if {[dict get $r sha256] ne ""} { dict set o sha256 [dict get $r sha256] }
+        if {[pins_for $r $use]} { dict set o sha256 [dict get $r sha256] }
         if {[dict get $r ignore_until] ne ""} { dict set o ignore_until [dict get $r ignore_until] }
         if {[dict get $r ignore_sha256] ne ""} { dict set o ignore_sha256 [dict get $r ignore_sha256] }
         lappend out $o
@@ -182,7 +214,7 @@ proc ::tacky_cert::listing {records} {
         lappend out [dict create host $host sha256 [dict get $r sha256] \
             trusted_at $v(trusted_at) ignore_until $v(ignore_until) \
             ignored_at $v(ignored_at) ignore_sha256 [dict get $r ignore_sha256] \
-            expired $expired]
+            pin_use [dict getdef $r pin_use ""] expired $expired]
     }
     return $out
 }
@@ -205,7 +237,7 @@ proc ::tacky_cert::judge {records source report args} {
         if {$until ne "" && $until <= [tacky::clock seconds]} {
             set ended 1
         }
-        if {[dict get $r sha256] ne "" && [dict get $r sha256] ne $fp} {
+        if {[pins_for $r $source] && [dict get $r sha256] ne $fp} {
             set changed 1
             set previous [dict get $r sha256]
             set held pinned

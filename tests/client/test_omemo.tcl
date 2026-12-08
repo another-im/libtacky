@@ -60,6 +60,8 @@ proc ::test::omemo::cleanup {} {
     set ::xmpp::client::omemo::REPUBLISH_MIN_MS 300000
     set ::xmpp::client::omemo::REPUBLISH_URGENT_MS 30000
     set ::xmpp::client::omemo::REPUBLISH_URGENT_SPENT 50
+    set ::xmpp::client::omemo::SPENT_FULL_UNPUB 75
+    set ::xmpp::client::omemo::SPENT_FULL_REPUBLISH_MS 5000
     set ::xmpp::client::omemo::KEX_BUDGET 10
     set ::xmpp::client::omemo::KEX_BUDGET_STRANGER 3
     set ::xmpp::client::omemo::HEAL_JID_MAX 8
@@ -1018,6 +1020,95 @@ test omemo-spent-prekey-held-until-the-republish-drops-it {a pre-key spent while
         ::test::omemo::settle
         list $held [lindex [::test::omemo::bodies] 0]
     } -result {{{spends it} {in the delay}} {[OMEMO] Could not decrypt message}}
+
+# ---- the spent pre-keys' cap (since 1.3.8, audit 2026-12-07 BUNDLE tail) ----
+#
+# The store holds 100 spent pre-keys at most and wipes its oldest to hold
+# another. Until 1.3.8 a flood of fresh key exchanges inside one republish
+# delay could so wipe a pre-key our bundle on the server still offered and
+# another sender had drawn: that sender's first message unreadable.
+
+# One fresh key exchange from $peer (romeo's device by default) on a
+# pre-key our store holds now, read live: 1 when its text was read.
+proc ::test::omemo::spendFresh {text {peer ""}} {
+    variable JBARE
+    if {$peer eq ""} { set peer $::R }
+    set dev [c omemo device_id]
+    $peer set_bundle $JBARE $dev [c omemo OwnBundle legacy]
+    $peer forget_session $JBARE $dev legacy
+    c clear
+    c feed [::test::omemo::romeoSends $text legacy $peer]
+    ::test::omemo::settle
+    expr {$text in [::test::omemo::bodies]}
+}
+
+# The ids of the spent pre-keys our store holds.
+proc ::test::omemo::heldIds {} {
+    tacky::omemo::ratchet store spent_prekeys [set [lindex [c omemo info vars Keys] 0]]
+}
+
+test omemo-spent-cap-keeps-what-our-bundle-offers {at the store's cap a live key exchange first makes room by wiping a held pre-key no published bundle offers any longer; with every held one still on our bundle it is undone (unreadable, nothing spent) rather than push one out, so another sender's exchange on a pre-key it drew from that bundle still opens} \
+    {*}$common -body {
+        set ::xmpp::client::omemo::KEX_BUDGET 1000
+        set ::xmpp::client::omemo::REPUBLISH_MIN_MS 100000000
+        set ::xmpp::client::omemo::REPUBLISH_URGENT_SPENT 1000000
+        set ::xmpp::client::omemo::SPENT_FULL_UNPUB 1000
+        ::test::omemo::up
+        c set_subscription $::test::omemo::ROMEO both
+        set dev [c omemo device_id]
+        ::test::omemo::romeoOffers legacy
+        srv put $::test::omemo::ROMEO [::xmpp::client::omemo::devicesNode legacy] current \
+            [::xmpp::client::omemo::deviceListToNode legacy [list $::test::omemo::RDEV 5151]]
+        ::test::omemo::romeoLearnsJuliet
+        # A second device of romeo's fetched the bundle and drew a pre-key
+        # from it, to write later.
+        set ::R2 [omemo_peer $::test::omemo::ROMEO 5151]
+        $::R2 set_device_list $::test::omemo::JBARE legacy [list $dev]
+        $::R2 set_device_list $::test::omemo::ROMEO legacy [list 5151]
+        # The first exchange puts our bundles up at once: its pre-key leaves
+        # them, held for its grace alone. The rest stay on them (Unpub).
+        set read [::test::omemo::spendFresh "flood 1"]
+        set drawn [dict get [lindex [dict get [c omemo OwnBundle legacy] prekeys] 0] id]
+        set ::omemo_test_peer_prekey $drawn
+        incr read [::test::omemo::spendFresh "flood 2"]
+        unset ::omemo_test_peer_prekey
+        for {set i 3} {$i <= 100} {incr i} { incr read [::test::omemo::spendFresh "flood $i"] }
+        set held [llength [::test::omemo::heldIds]]
+        set r101 [::test::omemo::spendFresh "flood 101"]
+        set r102 [::test::omemo::spendFresh "flood 102"]
+        set ::omemo_test_peer_prekey $drawn
+        $::R2 set_bundle $::test::omemo::JBARE $dev [::xmpp::client::omemo::bundleFromNode \
+            [srv item $::test::omemo::JBARE [::xmpp::client::omemo::bundlesNode legacy $dev] current] legacy]
+        c clear
+        c feed [::test::omemo::romeoSends "the one drawn" legacy $::R2]
+        ::test::omemo::settle
+        unset ::omemo_test_peer_prekey
+        list $read $held $r101 $r102 [::test::omemo::bodies] \
+            [llength [::test::omemo::heldIds]] \
+            [expr {$drawn in [::test::omemo::heldIds]}]
+    } -result {100 100 1 0 {{the one drawn}} 100 1}
+
+test omemo-spent-near-the-cap-republishes-now {once SPENT_FULL_UNPUB of the held pre-keys are still on our bundles, the bundles go up again at once, not REPUBLISH_MIN_MS after the last time; that publish takes them off the bundles} \
+    {*}$common -body {
+        set ::xmpp::client::omemo::KEX_BUDGET 1000
+        set ::xmpp::client::omemo::REPUBLISH_MIN_MS 100000000
+        set ::xmpp::client::omemo::REPUBLISH_URGENT_SPENT 1000000
+        set ::xmpp::client::omemo::SPENT_FULL_UNPUB 4
+        set ::xmpp::client::omemo::SPENT_FULL_REPUBLISH_MS 0
+        ::test::omemo::up
+        c set_subscription $::test::omemo::ROMEO both
+        ::test::omemo::romeoOffers legacy
+        ::test::omemo::romeoLearnsJuliet
+        set dev [c omemo device_id]
+        ::test::omemo::spendFresh "first"
+        srv clear_publishes
+        set counts {}
+        for {set i 1} {$i <= 4} {incr i} {
+            ::test::omemo::spendFresh "more $i"
+            lappend counts [llength [lsearch -all -glob [srv publishes] "* [::xmpp::client::omemo::bundlesNode legacy $dev] *"]]
+        }
+        list $counts [dict size [set [lindex [c omemo info vars Unpub] 0]]]
+    } -result {{0 0 0 1} 0}
 
 test omemo-kex-past-the-budget-spends-nothing {a key exchange past its JID's budget is unreadable, spends no pre-key and keeps the session there is: the next message on it reads} \
     {*}$common -body {

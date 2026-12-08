@@ -146,7 +146,10 @@ proc ::tacky::xmpp::session::sm::Connected {S} {
         # the first durable on the resumed stream would ack every stanza up
         # to the old handled count before it is handled again.
         P $S handled_h [G $S durable_h]
-        # The id is a credential: its length says one is held, nothing more.
+        # The id is not logged: it is no credential (a server resumes it
+        # only for the account it authenticated, stream.tcl OnFeatures), but
+        # it ties this connection to the session before it; its length says
+        # one is held, nothing more.
         session::Log $S verbose "resuming session (id of [string length $id] chars) with inbound h=$h"
     } else {
         session::Log $S verbose "fresh session: no resume id"

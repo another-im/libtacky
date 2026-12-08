@@ -985,7 +985,7 @@ proc ::tacky_backup::CertOnImport {value} {
         return ""
     }
     set rec [dict merge [::tacky_cert::blank] [dict filter $text key \
-        sha256 trusted_at ignore_until ignored_at ignore_sha256]]
+        sha256 trusted_at ignore_until ignored_at ignore_sha256 pin_use]]
     set until [dict get $rec ignore_until]
     if {$until ne ""} {
         set now [tacky::clock seconds]

@@ -326,6 +326,66 @@ tacky_test cert-transfers-carry-the-accounts-overrides {a transfer naming the ac
     } -result {1 upload.example.com {}}
 
 
+# -- a pin is for the use it answered (since 1.3.8, audit 2026-12-07 I1) ----
+
+tacky_test cert-pin-scoped-to-xmpp {a pin answering the XMPP connection's refusal is the connection's alone: the session's dial carries it, the account's HTTPS transfers to the same host do not; the answer and the listing say xmpp} \
+    {*}$common \
+    -body {
+        refuse $::h $::SHA1
+        set r [wait_call tacky account trust_certificate -acc user@example.com -host example.com -sha256 $::SHA1]
+        set list [wait_call tacky account certificates -acc user@example.com]
+        list [dict get $r pin_use] [dict get [lindex $list 0] pin_use] \
+            [expr {[overrides $::h] eq [list [dict create host example.com sha256 $::SHA1]]}] \
+            [tacky transfer TlsOverrides user@example.com]
+    } -result {xmpp xmpp 1 {{host example.com}}}
+
+tacky_test cert-pin-scoped-to-https {a pin answering an HTTPS transfer's refusal is the transfers' alone: the XMPP connection to that host is not let through by it; a change seen by the connection under it is not flagged as one} \
+    {*}$common \
+    -body {
+        tacky account CertificateRejected user@example.com https [dict create host example.com \
+            reason self_signed sha256 $::SHA1 subject CN=x issuer CN=x not_before 0 not_after 0 detail d]
+        set r [wait_call tacky account trust_certificate -acc user@example.com -host example.com -sha256 $::SHA1]
+        set o [tacky transfer TlsOverrides user@example.com]
+        refuse $::h $::SHA2
+        list [dict get $r pin_use] [expr {$o eq [list [dict create host example.com sha256 $::SHA1]]}] \
+            [tacky account TlsOverrides user@example.com] [dict get [lindex [untrusted] end] -changed]
+    } -result {https 1 {{host example.com}} 0}
+
+tacky_test cert-pin-use-given-or-both {-source names the use whatever was refused; refusals from both uses for that certificate, or none at all, pin for both, as every pin before 1.3.8 does; a source that is neither is refused} \
+    {*}$common \
+    -body {
+        refuse $::h $::SHA1
+        set given [dict get [wait_call tacky account trust_certificate -acc user@example.com -host example.com \
+            -sha256 $::SHA1 -source https] pin_use]
+        refuse $::h $::SHA2
+        tacky account CertificateRejected user@example.com https [dict create host example.com \
+            reason self_signed sha256 $::SHA2 subject CN=x issuer CN=x not_before 0 not_after 0 detail d]
+        set both [dict get [wait_call tacky account trust_certificate -acc user@example.com -host example.com \
+            -sha256 $::SHA2] pin_use]
+        set none [dict get [wait_call tacky account trust_certificate -acc user@example.com -host none.example.com \
+            -sha256 $::SHA1] pin_use]
+        set err [wait_call_error tacky account trust_certificate -acc user@example.com -host example.com \
+            -sha256 $::SHA1 -source smtp]
+        list $given $both $none [expr {$err ne ""}] [string match *xmpp\ or\ https* $err] \
+            [llength [lsearch -all -glob [tacky transfer TlsOverrides user@example.com] *sha256*]] \
+            [llength [lsearch -all -glob [tacky account TlsOverrides user@example.com] *sha256*]]
+    } -result {https {} {} 1 1 2 2}
+
+tacky_test cert-pin-use-records {certtrust.tcl: a record stored before 1.3.8 (no pin_use) or with a use that reads as neither pins for both; one for xmpp or https only for that; an exception is for both whatever the pin's use} \
+    {*}$common \
+    -body {
+    set fp [join [lrepeat 32 AB] :]
+    set records [dict create \
+        old.example [dict create sha256 $fp trusted_at 1 ignore_until "" ignored_at "" ignore_sha256 ""] \
+        odd.example [::tacky_cert::decode [encoding convertto utf-8 [dict create sha256 $fp pin_use smtp]]] \
+        x.example [::tacky_cert::pinned $fp xmpp] \
+        h.example [dict merge [::tacky_cert::pinned $fp https] [dict create ignore_until 9999999999 ignore_sha256 $fp]]]
+    list [lmap o [::tacky_cert::overrides $records xmpp] { dict exists $o sha256 }] \
+        [lmap o [::tacky_cert::overrides $records https] { dict exists $o sha256 }] \
+        [lmap o [::tacky_cert::overrides $records] { dict exists $o sha256 }] \
+        [lmap o [::tacky_cert::overrides $records xmpp] { dict exists $o ignore_sha256 }]
+} -result {{1 1 1 0} {1 1 0 1} {1 1 1 1} {0 0 0 1}}
+
 # -- an in-band registration's certificate (register.tcl's CERTPIN) ---------
 #
 # The registration's bareconn over the same recording session: the refusal

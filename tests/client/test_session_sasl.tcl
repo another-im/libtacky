@@ -594,6 +594,56 @@ test exception-peer-pinned-is-not-held-to-binding {a pinned certificate is trust
     cut
 } -result {1 SCRAM-SHA-256}
 
+# -- the certificate-pin rule (since 1.3.8, audit 2026-12-07 I1) -------------------
+
+proc refused_for_pin {} {
+    set e [lindex [of [notable] auth_error] 0]
+    expr {$e ne "" && [string match "*accepted only by a pin*" [dict get $e reason]]}
+}
+
+test pin-rule-select-cases {a certificate only a pin let through: PLAIN alone is refused; SCRAM is taken, -PLUS where it binds and plain SCRAM where it cannot; an OAuth token held beside a password is left unsent; an OAuth token alone, OAUTHBEARER or X-OAUTH2, is not sent; OAuth discovery is not run; a verified stream is not held to any of it} -body {
+    set both [dict create exporter $::arig::EX end-point $::arig::EP]
+    list \
+        [string match {*accepted only by a pin*offers PLAIN*} [pick [mechs PLAIN] {pinned 1} $both]] \
+        [pick [mechs SCRAM-SHA-256-PLUS SCRAM-SHA-256 PLAIN] {pinned 1} $both] \
+        [pick [mechs SCRAM-SHA-1 PLAIN] {pinned 1} {}] \
+        [pick [mechs OAUTHBEARER SCRAM-SHA-256 PLAIN] {pinned 1} $both -oauth-token tok] \
+        [string match {*accepted only by a pin*no password*} [pick [mechs OAUTHBEARER X-OAUTH2 SCRAM-SHA-256] {pinned 1} $both -password "" -oauth-token tok]] \
+        [string match {*accepted only by a pin*OAuth discovery*} [pick [mechs OAUTHBEARER] {pinned 1} $both -oauth-discover 1]] \
+        [pick [mechs PLAIN] {pinned 0} $both] \
+        [pick [mechs OAUTHBEARER SCRAM-SHA-256] {} $both -oauth-token tok]
+} -result {1 SCRAM-SHA-256-PLUS SCRAM-SHA-1 SCRAM-SHA-256 1 1 PLAIN OAUTHBEARER}
+
+test pin-rule-plain-is-not-sent-the-password {under a pin, a server offering only PLAIN is refused with the reason and sent nothing, direct TLS or STARTTLS, RFC 6120 SASL or SASL2} -body {
+    set out {}
+    foreach direct {1 0} f [list [mechs PLAIN] [sasl2 0 "" {PLAIN}]] {
+        arig::new
+        arig::open [dict create pinned 1 direct_tls $direct] [dict create exporter $::arig::EX end-point $::arig::EP]
+        feats $f
+        lappend out [llength [out]] [refused_for_pin]
+    }
+    set out
+} -result {0 1 0 1}
+
+test pin-rule-survives-a-redirect {a stream a pin let through that the server redirects keeps the pin's rule on the redialled stream even when that one's certificate verifies; the next dial of the configured endpoint starts from its own link} -body {
+    set out {}
+    redirected_open host {pinned 1} {}
+    feats [mechs PLAIN]
+    lappend out [llength [out]] [refused_for_pin]
+    arig::open {}
+    feats [mechs PLAIN]
+    lappend out [shape [out]]
+} -result {0 1 auth:PLAIN}
+
+test pin-rule-peer-plain-only-refused {against the peer: a pinned certificate and a server offering only PLAIN, the password never goes out and nothing becomes ready} -body {
+    arig::new
+    set p [peer -tls 1 -password-mechanisms PLAIN]
+    linked $p {exception 0 pinned 1} [dict create exporter $::arig::EX]
+    list [until {[st ready]} 500] [refused_for_pin]
+} -cleanup {
+    cut
+} -result {0 1}
+
 test exception-peer-verified-plain-still-plain {a certificate that verifies: a server offering only PLAIN gets PLAIN on the encrypted stream, checked by the peer (tls.rs a_verified_peer_that_offers_only_plain_still_gets_plain)} -body {
     arig::new
     set p [peer -tls 1 -password-mechanisms PLAIN]

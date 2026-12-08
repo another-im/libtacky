@@ -879,6 +879,7 @@ namespace eval ::tacky::core::wire {
         account/import_conversations_backup {enable bool replace_omemo bool}
         account/link_device {device int timeout int}
         account/list {enabled int}
+        account/oauth_begin {i2p bool tor bool}
         account/set {confirm_downgrade bool i2p bool sasl2 bool tor bool}
         account/xml_console {enabled bool}
         activity/set {expires int}

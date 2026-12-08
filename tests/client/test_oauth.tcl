@@ -660,6 +660,44 @@ tacky_test oauth-pending-carries-ejabberds-flow {ejabberd's implicit grant is ca
         list $jid [wait_call tacky account get -acc o@example.com -field oauth_token] [llength [seen /token]]
     } -result {o@example.com TOK3 0}
 
+# An account not made yet signs in by OAuth over the route the host names
+# (since 1.3.8, audit 2026-12-07 I6): a SOCKS5 proxy on a closed port, so
+# that whatever goes through it fails and whatever went around it would
+# reach the in-process server.
+set ::DEAD_PROXY socks5://127.0.0.1:1
+
+tacky_test oauth-begin-new-account-dials-through-the-proxy {oauth_begin for an account not made yet with -proxy: the discovery dial is handed the route, and the metadata read goes through it too (the dead proxy fails it, and the server never sees the request); without -proxy both go directly as before; a proxy that does not read is refused at the call} \
+    {*}$flow \
+    -body {
+        set h [begin o@example.com -proxy $::DEAD_PROXY]
+        array set cfg [mocksession::config $h]
+        discover $h
+        set routed [list [expr {$cfg(-proxy) ne ""}] [string match "*metadata could not be read*" $::_begin_error] \
+            [llength [seen /meta]]]
+        set h [begin p@example.com]
+        array set cfg [mocksession::config $h]
+        discover $h
+        set bad [expr {[wait_call_error tacky account oauth_begin -acc q@example.com -proxy http://x] ne ""}]
+        list {*}$routed $cfg(-proxy) $::_begin_error [llength [seen /meta]] $bad
+    } -result {1 1 0 {} {} 1 1}
+
+tacky_test oauth-finish-new-account-keeps-the-route {an oauth_pending begun with -proxy carries the route: the code goes to the token endpoint through it (the dead proxy fails it, no account made), and ejabberd's implicit grant makes the account with that proxy} \
+    {*}$flow \
+    -body {
+        set pending [::tacky_account::OAuthPendingEncode o@example.com [dict create flow code state S1 \
+            verifier V1 token_endpoint http://127.0.0.1:$::_port/token client_id c client_secret s \
+            redirect_uri urn:ietf:wg:oauth:2.0:oob proxy $::DEAD_PROXY]]
+        set err [wait_call_error tacky account oauth_finish -acc o@example.com -oauth_pending $pending \
+            -code C1 -state S1]
+        set made [wait_call tacky account exists -acc o@example.com]
+        set pending [::tacky_account::OAuthPendingEncode e@example.com [dict create flow implicit state S2 \
+            redirect_uri http://127.0.0.1:9/callback proxy $::DEAD_PROXY]]
+        set jid [wait_call tacky account oauth_finish -acc e@example.com -oauth_pending $pending \
+            -url "http://127.0.0.1:9/callback?access_token=TOK&token_type=bearer&scope=sasl_auth&state=S2"]
+        list [expr {$err ne ""}] [llength [seen /token]] $made $jid \
+            [wait_call tacky account get -acc e@example.com -field proxy]
+    } -result {1 0 0 e@example.com socks5://127.0.0.1:1}
+
 tacky_test oauth-pending-refusals {oauth_pending that is not one, another account's, one whose state the redirect does not carry, or one naming a token endpoint the HTTP refuses, signs nobody in and sends no code} \
     {*}$flow \
     -body {

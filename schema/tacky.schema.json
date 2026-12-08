@@ -339,6 +339,7 @@
       "open": false,
       "fields": {
         "host": {"type": "string", "required": true},
+        "pin_use": {"type": "string", "required": false, "doc": "Since 1.3.8, `account trust_certificate` only: what the pin is for, `xmpp` (the account's XMPP connection) or `https` (its HTTPS transfers), empty for both."},
         "sha256": {"type": "string", "required": true}
       }
     },
@@ -352,6 +353,7 @@
         "ignore_sha256": {"type": "string", "required": true, "doc": "Since 1.2.0: the SHA-256 (AB:CD:...) of the one certificate the exception accepts, empty when there is none. An exception stored before 1.2.0-rc3 names none and reads as expired."},
         "ignore_until": {"type": "timestamp_s", "required": true, "doc": "The end of the exception, 0 when there is none."},
         "ignored_at": {"type": "timestamp_s", "required": true, "doc": "When the exception was taken, 0 when there is none."},
+        "pin_use": {"type": "string", "required": true, "doc": "Since 1.3.8: what the pin is for, `xmpp` (the account's XMPP connection) or `https` (its HTTPS transfers), the source of the `<CertificateUntrusted>` it answered; empty for both (a pin taken before 1.3.8, one whose refusal did not tell, and every one of the installation's list)."},
         "sha256": {"type": "string", "required": true, "doc": "The pinned leaf's SHA-256 (AB:CD:...), empty when none is pinned."},
         "trusted_at": {"type": "timestamp_s", "required": true, "doc": "When it was pinned, 0 when not."}
       }
@@ -3402,7 +3404,10 @@
             "client_id": {"type": "string", "required": false, "doc": "ejabberd's flow: the client_id sent to the page (a server that allow-lists clients, as anotherim-server's mod_oauth_guard, names the ones it takes); the client name when left out (since 1.0.0-beta7)."},
             "client_name": {"type": "string", "required": false, "doc": "The client's name shown on the consent page; the installation's client name, else libtacky."},
             "client_uri": {"type": "string", "required": false, "doc": "The client's home page (https); the installation's client URI (backend -client-uri), else libtacky's home page. With an https redirect_uri, Prosody's mod_http_oauth2 wants the redirect on this URL's host: a browser tab names its own origin (since 1.0.1)."},
-            "redirect_uri": {"type": "string", "required": false, "doc": "Where the authorization server sends the browser back: a loopback http URL (any port; the host listens on it), a private scheme the host catches, an https URL of the host's own (a browser tab's page on its origin; on XEP-0493 a web client is registered for it, since 1.0.1), or urn:ietf:wg:oauth:2.0:oob (the default), which Prosody shows as a code to copy and which only a host intercepting the window's navigation can use with ejabberd."}
+            "i2p": {"type": "bool", "required": false, "doc": "Since 1.3.8, for an account not made yet: go through I2P, as `add`'s `i2p` (the sign-in and the account it makes)."},
+            "proxy": {"type": "string", "required": false, "doc": "Since 1.3.8, for an account not made yet (an existing one goes its own route): the SOCKS5 proxy `add` would take (`socks5://[user:pass@]host:port`). The discovery dial, every HTTPS request of the sign-in and the account oauth_finish makes go through it; checked as `add` checks it."},
+            "redirect_uri": {"type": "string", "required": false, "doc": "Where the authorization server sends the browser back: a loopback http URL (any port; the host listens on it), a private scheme the host catches, an https URL of the host's own (a browser tab's page on its origin; on XEP-0493 a web client is registered for it, since 1.0.1), or urn:ietf:wg:oauth:2.0:oob (the default), which Prosody shows as a code to copy and which only a host intercepting the window's navigation can use with ejabberd."},
+            "tor": {"type": "bool", "required": false, "doc": "Since 1.3.8, for an account not made yet: go through Tor, as `add`'s `tor` (the sign-in and the account it makes)."}
           },
           "reply": "OAuthBegin",
           "notes": "Errors: the server offers neither OAUTHBEARER nor X-OAUTH2, the metadata cannot be read or lacks an endpoint, ejabberd's page was not found, client registration refused, timeout."
@@ -3520,15 +3525,16 @@
         },
         "trust_certificate": {
           "kind": "request",
-          "doc": "Pin the exact certificate a `<CertificateUntrusted>` named for its host, until removed; an exception held there ends, and an enabled account reconnects.",
+          "doc": "Pin the exact certificate a `<CertificateUntrusted>` named for its host, until removed, for the use it came from (since 1.3.8: the XMPP connection or the HTTPS transfers); an exception held there ends, and an enabled account reconnects.",
           "since": "0.19.0-alpha1",
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account's bare JID, or the domain an in-band registration is dialling while no account has it (what `<CertificateUntrusted>` gave with `registration`): the answer is then held for the registration, which dials again with it, and copied into the account `add` makes on that domain."},
             "host": {"type": "string", "required": true, "doc": "The host the certificate was checked against, as `<CertificateUntrusted>` named it (the XMPP domain, or an HTTPS transfer's host); ASCII case does not count."},
-            "sha256": {"type": "string", "required": true, "doc": "The leaf's SHA-256 as the event gave it (hex, colons and case optional)."}
+            "sha256": {"type": "string", "required": true, "doc": "The leaf's SHA-256 as the event gave it (hex, colons and case optional)."},
+            "source": {"type": "string", "required": false, "doc": "Since 1.3.8: the `source` of the `<CertificateUntrusted>` answered, `xmpp` or `https`: the pin holds for that use alone. When left out, the source of the refusals emitted for that host and certificate (both when they came from both, or none was emitted: the pin then holds for both, as before 1.3.8); a registration's is `xmpp`."}
           },
           "reply": "CertificatePin",
-          "notes": "Only that certificate is accepted on the host, whatever the verification said of it (issuer, expiry, name); the TLS handshake's signature is still checked. The browser build cannot honour it: the page's TLS is the browser's."
+          "notes": "Only that certificate is accepted on the host, whatever the verification said of it (issuer, expiry, name); the TLS handshake's signature is still checked. The browser build cannot honour it: the page's TLS is the browser's. Since 1.3.8 a pin does not count as verified for signing in: an XMPP connection whose certificate only a pin lets through signs in with SCRAM (-PLUS when it can bind) or a channel-bound FAST token, never PLAIN, an OAuth token or HT-SHA-256-NONE."
         },
         "unregister": {
           "kind": "request",

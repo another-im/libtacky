@@ -160,17 +160,19 @@ tacky::type tacky_http {
 
     # Plain methods with their own delivery (as account link_device is): the
     # answer comes from the transfer's callback, not from these bodies; a
-    # synchronous error still reaches -onerror through tacky_call.
+    # synchronous error still reaches -onerror through tacky_call. -route
+    # is account.tcl's, not the host's (not in the schema): the proxy route
+    # of an OAuth sign-in for an account not made yet (transfer.tcl).
     method request {args} {
         array set o [$self Options request {-method GET -url "" -headers {} -body ""
-            -type "" -timeout_ms "" -acc "" -id ""} $args]
+            -type "" -timeout_ms "" -acc "" -id "" -route ""} $args]
         if {$o(-timeout_ms) eq ""} { set o(-timeout_ms) $DEFAULT_TIMEOUT_MS }
         $self Check request o
         $self TypeFromHeaders o
         $self Start request $o(-id) "" "" $o(-command) $o(-onerror) 0 \
             -method $o(-method) -url $o(-url) -headers $o(-headers) \
             -body $o(-body) -type $o(-type) -timeout $o(-timeout_ms) \
-            -max-bytes $MAX_BODY -acc $o(-acc)
+            -max-bytes $MAX_BODY -acc $o(-acc) -route $o(-route)
         return
     }
 

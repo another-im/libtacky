@@ -475,6 +475,20 @@ namespace eval ::xmpp::client::omemo {
     variable REPUBLISH_MIN_MS 300000
     variable REPUBLISH_URGENT_MS 30000
     variable REPUBLISH_URGENT_SPENT 50
+    # The spent pre-keys a store holds at most (tacky-omemo's
+    # MAX_SPENT_PREKEYS, a bundle's worth), past which the store wipes its
+    # oldest held one to hold the next. Since 1.3.8 (SpentRoom) none a
+    # published bundle of ours may still offer (Unpub) is lost that way: at
+    # the cap a live key exchange first makes room by wiping the oldest
+    # held one no bundle offers any longer, and with none such it is
+    # undone (nothing spent; unreadable and healed, as one past its budget)
+    # rather than push out a key another sender may have drawn; and once
+    # SPENT_FULL_UNPUB of the held ones are on a published bundle, the
+    # bundles go up again at once (at most once in SPENT_FULL_REPUBLISH_MS),
+    # which takes them off it.
+    variable SPENT_MAX 100
+    variable SPENT_FULL_UNPUB 75
+    variable SPENT_FULL_REPUBLISH_MS 5000
     # How many one-time pre-keys the live key exchanges of one bare JID may
     # spend in KEX_BUDGET_MS (KexBudget): a contact's, a room member's, or
     # KEX_BUDGET_STRANGER for anyone else; our own account's are not
@@ -2319,6 +2333,58 @@ tacky::type tacky_omemo {
         set SpentDue $keep
         set Unpub [dict filter $Unpub script {id left} { dict exists $keep $id }]
         $self ArmSpentExpiry
+        if {[dict size $Unpub] >= $::xmpp::client::omemo::SPENT_FULL_UNPUB} {
+            $self RepublishNow
+        }
+    }
+
+    # The held pre-keys near the store's cap are mostly on our published
+    # bundles (SPENT_FULL_UNPUB): put them up again now, so that those
+    # leave Unpub and the room SpentRoom makes is theirs, not a key another
+    # sender may have drawn. At most once in SPENT_FULL_REPUBLISH_MS.
+    method RepublishNow {} {
+        set now [tacky::clock milliseconds]
+        if {$LastRefill != 0 && $now - $LastRefill < $::xmpp::client::omemo::SPENT_FULL_REPUBLISH_MS} return
+        if {$RepublishToken ne "" && $RepublishAt <= $now} return
+        if {$RepublishToken ne ""} { tacky::clock after cancel $RepublishToken }
+        jlog debug "OMEMO [dict size $Unpub] spent pre-keys still on our bundles, near the store's cap: up again now"
+        set RepublishAt $now
+        set RepublishToken [tacky::clock after idle [mymethod FlushPublishBundle]]
+    }
+
+    # Before a live key exchange is read: the store holds SPENT_MAX spent
+    # pre-keys at most and wipes its oldest to hold another, which may be
+    # one a published bundle still offers (Unpub) and another sender drew.
+    # At the cap the oldest held one that no bundle offers any longer (its
+    # deadline set, not in Unpub) is wiped first. Answers the held ids
+    # that must stay (Unpub, or spent so lately NoteSpent has not seen
+    # them), for Unwrap to check the read against (SpentLost).
+    method SpentRoom {} {
+        if {[catch {tacky::omemo::ratchet store spent_prekeys $Keys} ids]} { return {} }
+        set kept [lmap id $ids {
+            if {[dict exists $SpentDue $id] && ![dict exists $Unpub $id]} continue
+            set id
+        }]
+        if {[llength $ids] < $::xmpp::client::omemo::SPENT_MAX} { return $kept }
+        foreach id $ids {
+            if {$id in $kept} continue
+            if {![catch {tacky::omemo::ratchet store wipe_spent_prekey $Keys $id} w] && $w} {
+                dict unset SpentDue $id
+                $self Save ratchet
+            }
+            break
+        }
+        return $kept
+    }
+
+    # Whether the read just made pushed out of the store a held pre-key
+    # SpentRoom said must stay ($kept).
+    method SpentLost {kept} {
+        if {![llength $kept] || [catch {tacky::omemo::ratchet store spent_prekeys $Keys} ids]} { return 0 }
+        foreach id $kept {
+            if {$id ni $ids} { return 1 }
+        }
+        return 0
     }
 
     # Our $p bundle is on the server without the pre-keys $ids, spent
@@ -4738,8 +4804,10 @@ tacky::type tacky_omemo {
         # what it moves is kept aside until then. The pre-key it spends is
         # held a while (SpentGrace), the hold set before the store is kept.
         set kept ""
+        set mustStay {}
         if {$kex} {
             $self SpentGrace
+            if {$live && !$AccountWalk} { set mustStay [$self SpentRoom] }
             set kept [list [tacky::omemo::ratchet store to_bytes $Keys] \
                 [expr {$sess eq "" ? "" : [tacky::omemo::ratchet session to_bytes $sess]}]]
         }
@@ -4832,6 +4900,16 @@ tacky::type tacky_omemo {
         if {$kex && $live && [dict getdef $r used_prekey 0] && ![$self KexBudget $jid]} {
             $self UndoMove $jid $dev $p $kept $sessBefore
             return [dict replace $d status crypto refused budget]
+        }
+        # One that, at the store's cap, pushed out a held pre-key a
+        # published bundle may still offer (SpentRoom) is undone the same
+        # way, and our bundles go up again soon: the room is the next
+        # sender's once they have.
+        if {$kex && [dict getdef $r used_prekey 0] && [$self SpentLost $mustStay]} {
+            $self UndoMove $jid $dev $p $kept $sessBefore
+            jlog warn "OMEMO $p from $jid/$dev: a key exchange while every spent pre-key held is still on our bundles; not taken for now"
+            $self RepublishNow
+            return [dict replace $d status crypto refused full]
         }
         set saves [list [list session $jid $dev $p]]
         set remote [tacky::omemo::ratchet session remote_identity $sess]

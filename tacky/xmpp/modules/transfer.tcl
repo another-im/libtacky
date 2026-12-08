@@ -41,7 +41,7 @@
 #   $transfer request -method GET|PUT|POST -url U ?-file PATH? ?-body TEXT? \
 #       ?-type MIME? ?-headers {name value ...}? ?-timeout MS? ?-max-bytes N? \
 #       ?-progress CMD? ?-redirect-allowed CMD? ?-acc JID? ?-public 0|1? \
-#       ?-sealed 0|1? ?-offset N? ?-if-range V? -command CMD
+#       ?-sealed 0|1? ?-offset N? ?-if-range V? ?-route R? -command CMD
 #                                                             -> a token
 #   $transfer cancel $token       stops it; -command runs with error/cancelled
 #   $transfer forget $token       stops it silently (a module's destructor)
@@ -189,7 +189,7 @@ tacky::type tacky_transfer {
     method request {args} {
         array set o [list -method "" -url "" -file "" -body "" -type "" -headers {} \
             -timeout $DEFAULT_TIMEOUT_MS -max-bytes 0 -progress "" -command "" \
-            -redirect-allowed "" -acc "" -public 0 -sealed 0 -offset 0 -if-range ""]
+            -redirect-allowed "" -acc "" -public 0 -sealed 0 -offset 0 -if-range "" -route ""]
         foreach {k v} $args {
             if {![info exists o($k)]} { error "transfer request: unknown option $k" }
             set o($k) $v
@@ -238,6 +238,10 @@ tacky::type tacky_transfer {
             error "a public-only transfer needs the builtin transfer backend"
         }
         set route [$self ProxyRoute $o(-acc)]
+        # -route: the proxy route of a request of no account that will be
+        # one's (account.tcl's OAuth sign-in of an account not made yet,
+        # since 1.3.8); an account's own route outranks it.
+        if {$o(-acc) eq "" && $o(-route) ne ""} { set route $o(-route) }
         if {$route ne "" && $options(-backend) ne "builtin"} {
             error "the account's proxy cannot carry the host's transfer"
         }
@@ -418,7 +422,7 @@ tacky::type tacky_transfer {
         if {$acc eq ""} {
             set rc [catch {$options(-owner) setting TlsOverrides} out]
         } else {
-            set rc [catch {$options(-owner) account TlsOverrides $acc} out]
+            set rc [catch {$options(-owner) account TlsOverrides $acc https} out]
         }
         if {$rc} { return {} }
         return $out

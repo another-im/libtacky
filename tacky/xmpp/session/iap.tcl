@@ -22,7 +22,12 @@
 # the session across its redials, is dropped when the server stops
 # advertising a version, and is never used on a stream that is not
 # encrypted, nor by a component, bare, OAuth-discovery or (since
-# 1.3.0-rc1) anonymous dial, nor (since 1.3.7) under `-sasl2 off`.
+# 1.3.0-rc1) anonymous dial, nor (since 1.3.7) under `-sasl2 off`. Since
+# 1.3.8 it is held to the account's SASL pin (sasl.tcl PinShort): a kept
+# offer below the pin is dropped and not pipelined, and the server's live
+# features on a pipelined stream are checked against the pin as they come;
+# an offer below it ends the authentication with the condition `downgrade`
+# (DOWNGRADE_REFUSED), as on any stream.
 # Since 1.3.0 it also outlives the process: each change is told as an
 # `iap_kept` event (the kept dict, or "" once dropped), which the host
 # stores (the client's conn keeps it in the account's store, module state
@@ -165,7 +170,18 @@ proc ::tacky::xmpp::session::iap::Wanted {S} {
     # SASL2's, so never under RFC 6120 SASL (sasl.tcl's -sasl2 off).
     if {[dict get $cfg -sasl2] eq "off"} { return 0 }
     if {[Get $S encrypted] ne "1" || [Get $S authenticated]} { return 0 }
-    return [expr {[Kept $S] ne ""}]
+    set kept [Kept $S]
+    if {$kept eq ""} { return 0 }
+    # An offer kept that is below the account's SASL pin (sasl.tcl) is not
+    # signed in from (since 1.3.8): dropped, and the dial authenticates from
+    # the live features, held to the pin as any other.
+    set why [sasl::PinShort $S [dict get $kept features]]
+    if {$why ne ""} {
+        session::Log $S verbose "XEP-0509: the offer kept is below the sign-in pin; not pipelined ($why)"
+        Keep $S ""
+        return 0
+    }
+    return 1
 }
 
 # Pre-authentication features of a client stream: their version and SASL2
@@ -214,6 +230,17 @@ proc ::tacky::xmpp::session::iap::Features {S features} {
     Set $S provisional 0
     Set $S carried [bind::Carried $features]
     stream::Limits $S $features
+    # The live offer is held to the SASL pin as well (since 1.3.8): the
+    # pipelined <authenticate/> answered the kept one, and a server (or
+    # whoever is on the path) offering less now is a downgrade, ended
+    # before anything else goes out (DOWNGRADE_REFUSED).
+    set why [sasl::PinShort $S $features]
+    if {$why ne ""} {
+        Done $S
+        Keep $S ""
+        sasl::PinFail $S $why 1
+        return
+    }
     Dset $S iap features $features
     Learn $S $features
     if {[Dget $S iap retry 0]} {

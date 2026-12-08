@@ -497,8 +497,15 @@ proc ::tacky::xmpp::session::stream::OnFeatures {S node} {
         if {[dict get $c tag] eq "bind" && [dict get $c ns] eq $NS_BIND} { set bind 1 }
     }
     # Resume before binding: if it works there is no roster to fetch and no
-    # history to catch up. Offered only after authentication, so the resume
-    # id, a credential, never goes to a server that has not proved itself.
+    # history to catch up. Here (RFC 6120 SASL, or SASL2 whose offer had no
+    # room for it inline) it goes after the server has proved itself; over
+    # SASL2 it goes inline in the <authenticate/>, before any proof (sasl.tcl
+    # Authenticate2, XEP-0388 §2.6.1). Neither leaks a credential: a server
+    # resumes only for the account just authenticated (ejabberd looks the
+    # session up under the authenticated user; Prosody refuses another
+    # user's), so the id and h let whoever terminates TLS on the way learn
+    # that this device resumes that session and how far it read, and replay
+    # them nowhere without signing in as the account.
     if {$sm && [sm::Resumable $S]} {
         sm::Begin $S
         return
@@ -759,6 +766,8 @@ proc ::tacky::xmpp::session::stream::Redirect {S to uri} {
     # have the password or token the exception keeps back (sasl.tcl
     # Exception). Cleared by the next dial of the configured endpoint.
     if {[sasl::Exception $S]} { Set $S excepted_origin 1 }
+    # The same for a pin (sasl.tcl's certificate-pin rule).
+    if {[sasl::Pinned $S]} { Set $S pinned_origin 1 }
     session::Log $S info "the server redirects the connection to [session::EndpointText $what]:\
         redialling there ($n of at most $MAX_REDIRECTS)"
     Set $S redirect $what

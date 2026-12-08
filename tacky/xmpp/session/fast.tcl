@@ -178,10 +178,11 @@ proc ::tacky::xmpp::session::fast::Binding {S mechanism {request 0}} {
 }
 
 # Whether an unbound proof may go out: under TLS, and not under a certificate
-# only an exception let through (the same bytes every time could be
-# collected there and replayed to the real server).
+# only an exception or a pin let through (the same bytes every time could be
+# collected there and replayed to the real server; sasl.tcl's exception and
+# certificate-pin rules).
 proc ::tacky::xmpp::session::fast::NoneOk {S} {
-    return [expr {[Get $S encrypted] eq "1" && ![sasl::Exception $S]}]
+    return [expr {[Get $S encrypted] eq "1" && ![sasl::Exception $S] && ![sasl::Pinned $S]}]
 }
 
 # The stored token's mechanism when one is held, else "".
@@ -215,6 +216,12 @@ proc ::tacky::xmpp::session::fast::Present {S mechs} {
     return $t
 }
 
+# HT-SHA-256-NONE (since 1.3.8): a sign-in that presents such a token asks
+# for a new one too (sasl.tcl Authenticate2), bound when this stream can
+# bind: its proof is the same each time, so a token kept long is a proof
+# anyone who once read it can replay. The token issued goes the usual way
+# (stored once the host has it), and the NONE one is presented until then.
+#
 # The mechanism to ask a new token for, out of MECHS: the host's
 # -fast-request-mechanism when it asked for one (a token for another device,
 # which can present no binding it did not negotiate) and the server lists it,

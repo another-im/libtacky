@@ -235,4 +235,29 @@ test iap-never-pipelines-under-sasl2-off {a session with a version kept that is 
     list $kept [llength $early] [shape [out]]
 } -result {1 0 auth:PLAIN}
 
+test iap-kept-offer-below-the-sign-in-pin-is-not-pipelined {since 1.3.8 (audit 2026-12-07 I2): a kept offer below the account's SASL pin (PLAIN alone kept, SCRAM pinned) is not signed in from: the next dial writes nothing behind its header, what was kept is dropped (iap_kept "" for the host), and the live features are answered as on any stream} -body {
+    first V1 -iap 1
+    tacky::xmpp::session::configure $::arig::S -domain example.test -host 127.0.0.1 -port 1 \
+        -username me -password secret -resource desk -iap 1 -sasl-pin {sasl2 1 mechanism scram cb "" ssdp 0}
+    arig::events
+    set early [redial_open]
+    set told [lmap e [arig::events] { if {[dict get $e type] ne "iap_kept"} continue; dict get $e kept }]
+    mockstream::header [arig::h]
+    feats "[sasl2 1 "" {SCRAM-SHA-256 PLAIN}]"
+    list [llength $early] $told [::tacky::xmpp::session::iap::Kept $::arig::S] [shape [out]]
+} -result {0 {{}} {} authenticate:SCRAM-SHA-256}
+
+test iap-live-offer-below-the-sign-in-pin-is-a-downgrade {since 1.3.8: on a pipelined stream the server's live features are held to the SASL pin too: features without SASL2 for an account pinned to it end the authentication with the condition downgrade before anything more goes out, and nothing becomes ready} -body {
+    first V1 -iap 1
+    tacky::xmpp::session::configure $::arig::S -domain example.test -host 127.0.0.1 -port 1 \
+        -username me -password secret -resource desk -iap 1 -sasl-pin {sasl2 1 mechanism plain cb "" ssdp 0}
+    set early [redial_open]
+    mockstream::header [arig::h]
+    feats "<mechanisms xmlns='urn:ietf:params:xml:ns:xmpp-sasl'><mechanism>PLAIN</mechanism></mechanisms>[cv V1]"
+    set e [lindex [of [notable] auth_error] 0]
+    list [shape $early] [llength [out]] [dict get $e condition] \
+        [string match "*offers no SASL2*nothing more is sent" [dict get $e reason]] [st ready] \
+        [::tacky::xmpp::session::iap::Pipelining $::arig::S]
+} -result {authenticate:PLAIN 0 downgrade 1 0 0}
+
 cleanupTests
