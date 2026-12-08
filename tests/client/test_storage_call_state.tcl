@@ -1126,6 +1126,37 @@ test closemain-what-a-sealed-message-tells \
         {chat bob@example.com nick {} kind chat encrypted 1 silent 0 id {} server_id {}} \
         {} {} {} {} {} {}]
 
+# A receipt, marker or reaction sealed in OMEMO 2 (push-sealed-signals-0)
+# is a payload with no body beside it: no notice, as mod_apush counts it;
+# an OMEMO 2 message carries XEP-0384's fallback body and is told, its
+# text hidden (issue 76). Under OMEMO 0.3 any payload is a message.
+test closemain-a-sealed-signal-tells-nothing \
+    {notify <Sealed> tells nothing of an OMEMO 2 payload with no body beside it (a sealed receipt, marker or reaction) and tells of one with XEP-0384's fallback body, encrypted; an OMEMO 0.3 payload with no body is still told} \
+    -body {
+        set own alice@example.com/res
+        lmap m [list \
+            [j message -from bob@example.com/phone -type chat {
+                j encrypted -ns urn:xmpp:omemo:2 { j header -sid 1; j payload -body AAAA }
+                j store -ns urn:xmpp:hints
+                j encryption -ns urn:xmpp:eme:0 -namespace urn:xmpp:omemo:2
+            }] \
+            [j message -from bob@example.com/phone -type chat {
+                j encrypted -ns urn:xmpp:omemo:2 { j header -sid 1; j payload -body AAAA }
+                j body -body "  "
+            }] \
+            [j message -from bob@example.com/phone -type chat {
+                j encrypted -ns urn:xmpp:omemo:2 { j header -sid 1; j payload -body AAAA }
+                j body -body "I sent you an OMEMO encrypted message but your client doesn't seem to support that."
+            }] \
+            [j message -from bob@example.com/phone -type chat {
+                j encrypted -ns eu.siacs.conversations.axolotl { j header -sid 1; j payload -body AAAA }
+            }]] {
+            ::tacky::callinbox::notice $m $own ""
+        }
+    } -result [list {} {} \
+        {chat bob@example.com nick {} kind chat encrypted 1 silent 0 id {} server_id {}} \
+        {chat bob@example.com nick {} kind chat encrypted 1 silent 0 id {} server_id {}}]
+
 test closemain-what-changes-a-message-tells-nothing \
     {notify <Sealed> tells nothing of what changes a message already there -- a correction, a retraction (also moderated, also fastened), a reaction, each with a fallback body -- nor of a room's discussion history (a delay by the room); a room message delayed by anyone else is told, and a MUC/Sub event's wrapper tells nothing, so a room message is never counted twice} \
     -body {

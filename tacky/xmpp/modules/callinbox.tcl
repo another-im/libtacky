@@ -339,7 +339,8 @@ proc ::tacky::callinbox::stamped {stanza at domain {ownBare ""}} {
 # What a person would be told of a sealed message, from the stanza as the
 # chain sees it (a carbon unwrapped; CARBON its kind): "" for nothing, else
 # a dict {chat nick kind encrypted silent} for notify <Sealed>. A message with a
-# body, an OMEMO payload or an OTR body from someone else: a 1:1 (`chat`),
+# body, an OMEMO payload (under OMEMO 2 with a body beside it) or an OTR
+# body from someone else: a 1:1 (`chat`),
 # a room's private message (`pm`, the room's bare JID and the nick), a
 # room's message (`groupchat`), an OTR body (`secret`, the sender's full
 # JID: the secret chat's, since 1.2.0), a room's relayed invitation
@@ -381,10 +382,20 @@ proc ::tacky::callinbox::notice {stanza ownJid carbon} {
         }
     }
     set body [xsearch $stanza body -get body]
+    # An OMEMO payload is a message under OMEMO 0.3, which seals a body's
+    # text alone. Under OMEMO 2 only one with a body beside it is: a
+    # client's message carries XEP-0384's fallback body, while a receipt,
+    # a marker, a reaction or a chat state sealed in the envelope
+    # (docs/protocol/push-sealed-signals-0.md, Kaidan's) has none, as
+    # mod_apush counts it. Each counted was one more "new message" from the
+    # contact on a locked host when they only read ours (since 1.3.8).
     set encrypted 0
-    foreach ns {eu.siacs.conversations.axolotl urn:xmpp:omemo:2} {
-        set enc [xsearch $stanza encrypted -ns $ns -get node]
-        if {$enc ne "" && [xsearch $enc payload -get node] ne ""} { set encrypted 1 }
+    set enc [xsearch $stanza encrypted -ns eu.siacs.conversations.axolotl -get node]
+    if {$enc ne "" && [xsearch $enc payload -get node] ne ""} { set encrypted 1 }
+    set enc [xsearch $stanza encrypted -ns urn:xmpp:omemo:2 -get node]
+    if {$enc ne "" && [xsearch $enc payload -get node] ne ""
+            && [string trim $body] ne ""} {
+        set encrypted 1
     }
     set otr [string match ?OTR* $body]
     if {$otr} { set encrypted 1 }

@@ -64,6 +64,10 @@ Security
   up again at once.
 
 Fixed
+- A locked host no longer tells of a "new message" when a contact only
+  reads, receives or reacts to ours in an OMEMO 2 chat: the call tier's
+  notice (`callinbox::notice`) counts an OMEMO 2 payload as a message only
+  with a body beside it, as mod_apush does (issue 76).
 - A device back after another device of the account read a chat no
   longer alerts for it as unread: notify holds a catch-up's alerts (and
   live ones due meanwhile) until the stream's fetch of the XEP-0490 node
