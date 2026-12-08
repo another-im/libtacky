@@ -8,6 +8,12 @@
 # A live alert waits out notify_delay_ms first, so a read from another
 # device landing just after can still cancel it.
 #
+# On a fresh stream a chat's catch-up alerts only once the account's
+# XEP-0490 node has answered (message ReadPointsPending, or after
+# ReadPointsWaitMs): it is judged against the read points the node
+# brought, so what another device of ours read while this one was away is
+# not told as unread.
+#
 # Then a grace period, as Conversations keeps one: while the user is busy
 # on another device of the account -- a message of theirs from it, or its
 # displayed marker (message <Elsewhere>) -- nothing alerts here for
@@ -84,6 +90,18 @@ tacky::type tacky_notify {
     # [clock milliseconds] of the last live sign of another device of ours
     # at work, 0 for none since start.
     variable ElsewhereAt 0
+    # While the stream's fetch of the account's XEP-0490 node is out
+    # (message ReadPointsPending): the chats whose catch-up is done, held,
+    # so a chat another device of ours read through is not told as unread
+    # before its read point arrives. ejabberd answers
+    # the archive walk before the PEP fetch made beside it (the owner's
+    # report, 2026-12-08: 62 messages answered on the laptop, told on the
+    # phone as 62 unread). Released at message:<ReadPointsIn>, or after
+    # ReadPointsWaitMs whatever comes.
+    variable HeldChats {}
+    variable HeldToken ""
+    variable Releasing 0
+    typevariable ReadPointsWaitMs 10000
 
     constructor args {
         $self configurelist $args
@@ -94,6 +112,7 @@ tacky::type tacky_notify {
         $client bus subscribe $self message:<OwnRead> [mymethod OnOwnRead]
         $client bus subscribe $self message:<Elsewhere> [mymethod OnElsewhere]
         $client bus subscribe $self message:<CatchupDone> [mymethod OnCatchupDone]
+        $client bus subscribe $self message:<ReadPointsIn> [mymethod ReleaseHeld]
         $client bus subscribe $self calls:<Missed> [mymethod OnMissedCall]
         $client bus subscribe $self <Ready> [mymethod OnReady]
         $client bus subscribe $self <Active> [mymethod OnHere]
@@ -104,6 +123,7 @@ tacky::type tacky_notify {
     destructor {
         catch {$client bus unsubscribe $self}
         dict for {key token} $Pending { catch {tacky::clock after cancel $token} }
+        if {$HeldToken ne ""} { catch {tacky::clock after cancel $HeldToken} }
     }
 
     # -- policy ---------------------------------------------------------
@@ -402,6 +422,35 @@ tacky::type tacky_notify {
         $self Notify $alert
     }
 
+    # The node's answer is in (or never came in ReadPointsWaitMs): the
+    # catch-ups held are judged now, against the read points it brought.
+    # A live alert is not held: it waits out notify_delay_ms, and the
+    # node's answer comes well within that.
+    method ReleaseHeld {args} {
+        if {$HeldToken ne ""} {
+            catch {tacky::clock after cancel $HeldToken}
+            set HeldToken ""
+        }
+        set chats [dict keys $HeldChats]
+        set HeldChats {}
+        set Releasing 1
+        try {
+            foreach chatJid $chats { $self OnCatchupDone -jid $chatJid }
+        } finally {
+            set Releasing 0
+        }
+    }
+
+    method ArmHeld {} {
+        if {$HeldToken ne ""} return
+        set HeldToken [tacky::clock after $ReadPointsWaitMs [mymethod ReleaseHeld]]
+    }
+
+    method ReadPointsPending {} {
+        if {$Releasing} { return 0 }
+        expr {![catch {$client message ReadPointsPending} pending] && $pending}
+    }
+
     # Forward-only per chat, so a catch-up sweep and a live arrival can't
     # announce the same message twice. One held back by the grace period
     # is not marked announced: a later alert or catch-up still tells of it.
@@ -501,6 +550,11 @@ tacky::type tacky_notify {
         array set opts $args
         if {$opts(-jid) eq ""} return
         if {[$client chats looking -jid $opts(-jid)]} return
+        if {[$self ReadPointsPending]} {
+            dict set HeldChats $opts(-jid) 1
+            $self ArmHeld
+            return
+        }
         set rows [$self Store unreadTail \
             $opts(-jid) [$self Floor] $CatchupBurstMax]
         foreach row [lreverse $rows] {

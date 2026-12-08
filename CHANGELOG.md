@@ -42,6 +42,11 @@ Security
   per JID a minute; a list re-read for unlisted devices once in 30 s.
 
 Fixed
+- A device back after another device of the account read a chat no
+  longer alerts for it as unread: notify holds a catch-up's alerts (and
+  live ones due meanwhile) until the stream's fetch of the XEP-0490 node
+  has answered, at most 10 s; ejabberd answered the archive walk first,
+  so ten notices with the whole count went out before the read point came.
 - A server that ends each stream right after the bind is backed off
   however it ends them.
 - A pre-authentication `<limits/>` no longer holds for stanzas sent while

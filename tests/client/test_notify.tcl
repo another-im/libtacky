@@ -347,6 +347,94 @@ proc notify_catchup_done {jid} {
     $::_client bus publish message:<CatchupDone> -jid $jid -count 0
 }
 
+# A fresh stream whose XEP-0490 fetch is still out: the backlog a catch-up
+# brought is held until the node answers (the owner's report, 2026-12-08:
+# ejabberd answered the archive walk first, and 62 messages the laptop had
+# read alerted on the phone as 62 unread). Rows with stanza-ids by our
+# account, stored after the ready (notify_floor).
+proc notify_fresh_backlog {jid count} {
+    $::_client conn configure -bound-jid $::acc/res
+    $::_client conn fire_ready 0
+    set base [clock microseconds]
+    set msgs {}
+    for {set i 0} {$i < $count} {incr i} {
+        lappend msgs [dict create \
+            timestamp [expr {$base + 1000 + $i}] chat_jid $jid \
+            from_jid $jid/phone body "backlog $i" \
+            server_id s$i own_id "" raw_xml "" server_status ""]
+    }
+    $::_client message messagestore store $msgs
+}
+
+# The answer to the ready's fetch of the node: $jid read up to $sid.
+proc notify_mds_answer {jid sid} {
+    set id ""
+    foreach st [$::_client conn get_written] {
+        if {[xsearch $st pubsub items -get @node] eq "urn:xmpp:mds:displayed:0"} { set id [xsearch $st -get @id] }
+    }
+    $::_client iq feed [j iq -type result -id $id -from $::acc {
+        j pubsub -ns http://jabber.org/protocol/pubsub {
+            j items -node urn:xmpp:mds:displayed:0 {
+                j item -id $jid {
+                    j displayed -ns urn:xmpp:mds:displayed:0 {
+                        j stanza-id -ns urn:xmpp:sid:0 -id $sid -by $::acc
+                    }
+                }
+            }
+        }
+    }]
+}
+
+test notify-catchup-waits-for-the-read-points {a backlog settled before the node's answer alerts nothing while the fetch is out, and nothing once the answer reads the chat through} \
+    {*}$notify_common -body {
+        notify_fresh_backlog alice@example.com 3
+        notify_catchup_done alice@example.com
+        set held [llength $::alerts]
+        notify_mds_answer alice@example.com s2
+        list $held [llength $::alerts] \
+            [dict get [$::_client message own_read -chat alice@example.com] unread]
+    } -result {0 0 0}
+
+test notify-catchup-after-the-read-points-tells-the-rest {the node read the chat part way: once it answers, what lies past its read point alerts, carrying that count} \
+    {*}$notify_common -body {
+        notify_fresh_backlog alice@example.com 3
+        notify_catchup_done alice@example.com
+        notify_mds_answer alice@example.com s0
+        list [llength $::alerts] [lsort -unique [lmap a $::alerts {lindex $a 2}]] \
+            [lmap a $::alerts {lindex $a 4}]
+    } -result {2 2 {{backlog 1} {backlog 2}}}
+
+test notify-catchup-read-points-error-releases {a fetch the server refuses (no node yet) releases the held backlog} \
+    {*}$notify_common -body {
+        notify_fresh_backlog alice@example.com 3
+        notify_catchup_done alice@example.com
+        set held [llength $::alerts]
+        set id ""
+        foreach st [$::_client conn get_written] {
+            if {[xsearch $st pubsub items -get @node] eq "urn:xmpp:mds:displayed:0"} { set id [xsearch $st -get @id] }
+        }
+        $::_client iq feed [j iq -type error -id $id -from $::acc {
+            j error -type cancel { j item-not-found -ns urn:ietf:params:xml:ns:xmpp-stanzas }
+        }]
+        list $held [llength $::alerts]
+    } -result {0 3}
+
+test notify-catchup-read-points-never-answered {a fetch that never answers holds the backlog ReadPointsWaitMs at most} \
+    {*}$notify_common -body {
+        set waitMs $::tacky_notify::ReadPointsWaitMs
+        set ::tacky_notify::ReadPointsWaitMs 50
+        try {
+            notify_fresh_backlog alice@example.com 3
+            notify_catchup_done alice@example.com
+        } finally {
+            set ::tacky_notify::ReadPointsWaitMs $waitMs
+        }
+        set held [llength $::alerts]
+        after 200 { set ::_waited 1 }
+        vwait ::_waited
+        list $held [llength $::alerts]
+    } -result {0 3}
+
 test notify-catchup-alerts {a backlog alerts once settled, carrying the true total} \
     {*}$notify_common -body {
         notify_store_unread alice@example.com 3
