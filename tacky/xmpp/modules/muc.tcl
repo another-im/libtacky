@@ -6687,7 +6687,9 @@ tacky::type tacky_muc {
 
     method OnPrivateMessage {roomJid nick stanza} {
         if {[info exists Hidden($roomJid)]} return
-        $client message ingestLive ${roomJid}/${nick} $stanza
+        # The person's chat, which may be under a nick they held before
+        # (message PmChatOf).
+        $client message ingestLive [$client message PmChatOf $roomJid $nick $stanza] $stanza
     }
 
     # $request 1: from a room we do not know, passed on the contact it

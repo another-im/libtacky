@@ -1,5 +1,21 @@
 # Changes
 
+## Unreleased
+
+Added
+- chatlist <Moved> `from` `to`: a chat is another chat JID from now on,
+  told before its rows' <Remove> and <Item>.
+
+Fixed
+- A room's private chat follows its occupant to a new nick: a 303 moves
+  room/old to room/new (history, pin, unread mark, mute), and a private
+  message under another nick with the occupant-id (or, where the room
+  shows it, the real JID) of another private chat's other side joins that
+  chat; a nick alone joins nothing, and our own nick change moves no chat.
+  A correction under the new nick with the original's occupant-id patches
+  it (the report of 2026-12-09: a private message after a nick change
+  opened a new chat).
+
 ## 1.3.8 — 2026-12-08
 
 A patch of the 1.3 line. Embedders rebuild: `tacky_stream_config_t` gains

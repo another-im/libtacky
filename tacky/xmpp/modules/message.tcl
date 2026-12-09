@@ -654,6 +654,8 @@ tacky::type tacky_message {
         $client bus subscribe $self sm:<Ack>     [mymethod OnSmAck]
         $client bus subscribe $self sm:<Refused> [mymethod OnSmRefused]
         $client bus subscribe $self muc:<Joined> [mymethod OnMucJoined]
+        # An occupant's new nick: their private chat follows (MovePmChat).
+        $client bus subscribe $self muc:<NickChanged> [mymethod OnMucNickChanged]
         $client bus subscribe $self muc:<Left>   [mymethod OnMucLeft]
         # A destroyed room is left too, told as <Destroyed> alone, and for
         # good: no -involuntary, so its walk's frontier goes.
@@ -3578,9 +3580,216 @@ tacky::type tacky_message {
         if {$nick eq ""} { return $bare }
         if {[llength [xsearch $stanza x -ns http://jabber.org/protocol/muc#user]] > 0
             || [$self IsKnownRoom $bare]} {
-            return $bare/$nick
+            set from [xsearch $stanza -get @from]
+            set incoming [expr {[jid valid $from] && [jid norm [jid bare $from]] eq $bare}]
+            return [$self PmChatOf $bare $nick $stanza $incoming]
         }
         return $bare
+    }
+
+    # === A room's private chat follows its occupant ===
+    #
+    # A room's private chat is keyed by the other side's address,
+    # room/nick (PeerChat), and a nick is no person: it changes, and once
+    # left anyone may take it. The chat follows the person:
+    #   - by the room's word (XEP-0045 §7.6): an occupant's unavailable
+    #     presence with status 303 names its new nick (muc <NickChanged>),
+    #     and the chat moves to room/new (MovePmChat);
+    #   - by a private message from room/X whose occupant-id (XEP-0421, one
+    #     the room vouches for: OccupantIdOf) the other side of another
+    #     chat of the room, room/Y, wrote under: the same person, whose
+    #     303 we missed (we were away; an archived message). The chat
+    #     moves to the nick the person holds in the room now, and stays
+    #     where it is while they are not in it;
+    #   - likewise by the real JID where the room shows it (a
+    #     non-anonymous room, a semi-anonymous one we moderate:
+    #     muc SenderRealJid), remembered per room and person (module state
+    #     pm_peer, {room realBareJid} -> the chat).
+    # A nick alone joins nothing: room/X after a leave and a join may be
+    # someone else. A chat moves onto one that holds messages already only
+    # when the other side of both wrote under the same occupant-id; else
+    # both stay as they are.
+    # Our own nick change moves nothing: the chat's key is the other side's
+    # address, and our sends go to it from whatever nick we hold.
+    # A moved chat leaves an alias room/old -> room/new (module state
+    # pm_alias): a copy of a message the chat holds already that names the
+    # old address (the account's archive, a carbon) files under the new one
+    # by its ids, so it is no message of a chat of its own.
+
+    # room/nick -> the {occupantId realJid} the chat was found to be with
+    # (PmFollow), so the store is asked once per chat and person.
+    variable PmSeen {}
+    # room/old -> room/new or "" (pm_alias, read once).
+    variable PmAliases {}
+    # {room realJid} -> chat or "" (pm_peer, read once).
+    variable PmPeers {}
+
+    # The chat a stanza to or from the occupant room/nick files under:
+    # room/nick unless the section's header says the person's chat is
+    # another. $incoming 1 when the occupant sent it.
+    method PmChatOf {room nick stanza {incoming 1}} {
+        set chat $room/$nick
+        if {[catch {$self PmFollow $room $nick $stanza $incoming} to]} {
+            jlog warn "$chat: following its occupant failed: $to"
+            return $chat
+        }
+        return $to
+    }
+
+    method PmFollow {room nick stanza incoming} {
+        set chat $room/$nick
+        # A copy of a message a moved chat holds.
+        set alias [$self PmAliasEnd $chat]
+        if {$alias ne "" && [$messagestore holdsAnyId $alias [PmStanzaIds $stanza]]} {
+            return $alias
+        }
+        if {!$incoming} { return $chat }
+        set occ [$self OccupantIdOf $stanza]
+        set real ""
+        catch {set real [$client muc SenderRealJid $room $nick $occ]}
+        if {$occ eq "" && $real eq ""} { return $chat }
+        set key [list $occ $real]
+        if {[dict exists $PmSeen $chat] && [dict get $PmSeen $chat] eq $key} { return $chat }
+        # Another chat of the room with this person: by the occupant-id its
+        # other side wrote under, else by the real JID remembered for it.
+        set other ""
+        foreach c [$messagestore pmChatsOf $room $occ] {
+            if {$c ne $chat} { set other $c; break }
+        }
+        if {$other eq "" && $real ne ""} {
+            set c [$self PmPeerChat $room $real]
+            if {$c ne "" && $c ne $chat && [$messagestore hasChat $c]
+                    && ($occ eq "" || [$messagestore peerOccupantId $c] in [list "" $occ])} {
+                set other $c
+            }
+        }
+        set target $chat
+        if {$other ne ""} {
+            # Where the person is now; not in the room, their chat stays.
+            set now ""
+            catch {set now [$client muc NickOfMention $room $occ $real]}
+            set target [expr {$now ne "" ? "$room/$now" : $other}]
+            if {$other ne $target && ![$self MovePmChat $other $target]} {
+                set target $other
+            }
+            # This chat too, when it is the same person's (one split
+            # before this build followed nicks).
+            if {$chat ne $target && $occ ne ""
+                    && [$messagestore peerOccupantId $chat] eq $occ} {
+                $self MovePmChat $chat $target
+            }
+        }
+        if {$real ne ""} { $self NotePmPeer $room $real $target }
+        if {$target eq $chat} { dict set PmSeen $chat $key }
+        return $target
+    }
+
+    # The ids a stanza names its message by: its stanza-ids, its origin-id
+    # and its own id.
+    proc PmStanzaIds {stanza} {
+        set ids [xsearch $stanza stanza-id -ns urn:xmpp:sid:0 -get @id]
+        lappend ids {*}[xsearch $stanza origin-id -ns urn:xmpp:sid:0 -get @id]
+        lappend ids [xsearch $stanza -get @id]
+        lsort -unique [lmap id $ids { if {$id eq ""} continue; string cat $id }]
+    }
+
+    # An occupant's nick change (muc <NickChanged>, status 303): their
+    # private chat goes with them. Ours moves nothing (the header).
+    method OnMucNickChanged {args} {
+        if {[dict getdef $args -self 0]} return
+        set room [jid norm [dict get $args -jid]]
+        set old [dict getdef $args -oldNick ""]
+        set new [dict getdef $args -newNick ""]
+        if {$old eq "" || $new eq "" || $old eq $new} return
+        if {[catch {$self MovePmChat $room/$old $room/$new} err]} {
+            jlog warn "$room/$old: following the nick change to $new failed: $err"
+        }
+    }
+
+    # The chat $from moved whole to $to, the same person's: its rows
+    # (messagestore moveChat), its pin, unread mark and closing (chatlist
+    # moveChat, which tells the host chatlist <Moved>), its mute and its
+    # being shown. 1 when it moved; 0 when there was nothing to move, or
+    # $to holds messages whose other side is not proven the same person
+    # (the header).
+    method MovePmChat {from to} {
+        if {$from eq $to || ![$messagestore hasChat $from]} { return 0 }
+        if {[$messagestore hasChat $to]} {
+            set a [$messagestore peerOccupantId $from]
+            if {$a eq "" || $a ne [$messagestore peerOccupantId $to]} {
+                jlog inform "$from: the chat stays, $to holds another one"
+                return 0
+            }
+        }
+        set policy ""
+        if {![catch {$client chatsync hasPolicy $from} has] && $has} {
+            catch {set policy [$client notify OwnPolicy $from]}
+        }
+        $messagestore moveChat $from $to
+        dict unset PmSeen $from
+        dict unset PmSeen $to
+        $self NotePmAlias $from $to
+        if {[$client has chats]} { catch {$client chats moveChat $from $to} }
+        if {[$client has chatlist]} { $client chatlist moveChat $from $to }
+        if {$policy ne ""} {
+            catch {$client chatsync forgetChat $from}
+            catch {$client notify set -chat $to -muted [dict get $policy muted] \
+                -mentions [dict get $policy mentions] -quiet [dict get $policy quiet] \
+                -until [dict get $policy until]}
+        }
+        jlog inform "$from: the chat follows its occupant to $to"
+        return 1
+    }
+
+    method PmAliasOf {chat} {
+        if {![dict exists $PmAliases $chat]} {
+            set to ""
+            catch {set to [[$client store] module_get_text [$client account_id] pm_alias $chat]}
+            dict set PmAliases $chat $to
+        }
+        return [dict get $PmAliases $chat]
+    }
+
+    # The chat room/old's messages are in now: its alias, that one's, and
+    # so on (a person renamed more than once); "" when it has none.
+    method PmAliasEnd {chat} {
+        set seen [list $chat]
+        set end ""
+        while {[set next [$self PmAliasOf $chat]] ne "" && $next ni $seen} {
+            lappend seen $next
+            set end [set chat $next]
+        }
+        return $end
+    }
+
+    # room/old -> room/new kept; room/new, a chat again, is nobody's
+    # alias.
+    method NotePmAlias {from to} {
+        set ops [list [::tacky::core::storage::op_module_put_text \
+            [$client account_id] pm_alias $from $to]]
+        dict set PmAliases $from $to
+        if {[$self PmAliasOf $to] ne ""} {
+            lappend ops [::tacky::core::storage::op_module_delete [$client account_id] pm_alias $to]
+            dict set PmAliases $to ""
+        }
+        catch {[$client store] commit $ops}
+    }
+
+    method PmPeerChat {room real} {
+        set key [list $room $real]
+        if {![dict exists $PmPeers $key]} {
+            set c ""
+            catch {set c [[$client store] module_get_text [$client account_id] pm_peer $key]}
+            dict set PmPeers $key $c
+        }
+        return [dict get $PmPeers $key]
+    }
+
+    method NotePmPeer {room real chat} {
+        if {[$self PmPeerChat $room $real] eq $chat} return
+        dict set PmPeers [list $room $real] $chat
+        catch {[$client store] commit [list [::tacky::core::storage::op_module_put_text \
+            [$client account_id] pm_peer [list $room $real] $chat]]}
     }
 
     # The <nick xmlns='http://jabber.org/protocol/nick'/> (XEP-0172 §4.3)
@@ -15276,8 +15485,14 @@ tacky::type tacky_message {
             if {[jid norm [jid bare $from]] eq [jid norm [jid bare [$client cget -jid]]]} {
                 return $targetOwn
             }
-            if {$targetOwn || [jid norm $from] ne [jid norm $targetFrom]} { return 0 }
+            if {$targetOwn} { return 0 }
             set sid [dict get $sender sender_id]
+            # Another nick: the same person only by the occupant-id the
+            # room vouches for (the chat followed them, MovePmChat).
+            if {[jid norm $from] ne [jid norm $targetFrom]} {
+                return [expr {![dict exists $sender here_since] && $sid ne ""
+                    && $sid eq $targetOcc}]
+            }
             if {![dict exists $sender here_since] && $sid ne "" && $targetOcc ne ""} {
                 return [expr {$sid eq $targetOcc}]
             }

@@ -2381,6 +2381,66 @@ tacky::type tacky_messagestore {
             AND chat_jid=$chatJid LIMIT 1}
     }
 
+    # --- A room's private chat following its occupant (message.tcl
+    # MovePmChat) ---
+
+    # The chat $from moved whole to $to (storage.tcl move_chat: a message
+    # both hold kept once, any other row of $to standing), in one
+    # transaction, a server stamp noted for $from and not yet written going
+    # with it.
+    method moveChat {from to} {
+        if {$from eq $to} return
+        $db transaction {
+            $self FlushMarks
+            ::tacky::core::storage::move_chat $db $account $from $to
+        }
+    }
+
+    # The occupant-id on the newest message the other side of the room's
+    # private chat $chatJid wrote that carries one, "" when none does.
+    method peerOccupantId {chatJid} {
+        One $db {SELECT occupant_id FROM chat_message WHERE account_id=$account
+            AND chat_jid=$chatJid AND kind='message' AND own_id='' AND occupant_id != ''
+            ORDER BY timestamp DESC LIMIT 1}
+    }
+
+    # Whether the other side of $chatJid wrote any message in it.
+    method hasPeerRows {chatJid} {
+        Exists $db {SELECT 1 FROM chat_message WHERE account_id=$account
+            AND chat_jid=$chatJid AND kind='message' AND own_id='' LIMIT 1}
+    }
+
+    # The private chats of room $room (room/nick) in which an occupant
+    # under the occupant-id $occ wrote, the newest first. A range down the
+    # primary key: every room/... chat sorts between "room/" and "room0"
+    # ('0' follows '/').
+    method pmChatsOf {room occ} {
+        if {$occ eq ""} { return {} }
+        set lo $room/
+        set hi ${room}0
+        $db eval {SELECT chat_jid FROM chat_message WHERE account_id=$account
+            AND chat_jid >= $lo AND chat_jid < $hi AND kind='message' AND own_id=''
+            AND occupant_id=$occ
+            GROUP BY chat_jid ORDER BY MAX(timestamp) DESC}
+    }
+
+    # Whether a message of $chatJid carries one of $ids as its stanza-id,
+    # origin-id or own id.
+    method holdsAnyId {chatJid ids} {
+        foreach id $ids {
+            if {$id eq ""} continue
+            if {[Exists $db {SELECT 1 FROM chat_message WHERE account_id=$account
+                    AND chat_jid=$chatJid AND server_id != '' AND server_id=$id LIMIT 1}]
+                || [Exists $db {SELECT 1 FROM chat_message WHERE account_id=$account
+                    AND chat_jid=$chatJid AND origin_id != '' AND origin_id=$id LIMIT 1}]
+                || [Exists $db {SELECT 1 FROM chat_message WHERE account_id=$account
+                    AND chat_jid=$chatJid AND own_id != '' AND own_id=$id LIMIT 1}]} {
+                return 1
+            }
+        }
+        return 0
+    }
+
     # Whether $chatJid holds a row of ours: one with an own id, which our
     # sends carry and so does our own copy from another device, by carbons
     # or from the archive (message.tcl ExtractEnvelopeIds). The stranger

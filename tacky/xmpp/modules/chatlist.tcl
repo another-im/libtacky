@@ -1192,6 +1192,41 @@ tacky::type tacky_chatlist {
         return $entry
     }
 
+    # The chat $from is $to from now on (message.tcl MovePmChat: a room's
+    # private chat following its occupant to a new nick; its rows have
+    # moved already). Its pin keeps its place (a pin $to had goes), its
+    # unread mark and its closing go with it, and the host is told
+    # chatlist <Moved> -from F -to T before the rows: <Remove> for $from,
+    # <Item> for $to, so it carries what it keeps per chat (a draft, the
+    # open chat) over first.
+    method moveChat {from to} {
+        if {$from eq $to} return
+        $client emit chatlist <Moved> -from $from -to $to
+        set pins [$self Pins]
+        if {$from in $pins} {
+            set pins [lsearch -all -inline -not -exact $pins $to]
+            set at [lsearch -exact $pins $from]
+            $self PinsChangedHere [lreplace $pins $at $at $to]
+        }
+        set marks [$self Marks]
+        if {[dict exists $marks $from]} {
+            set ts [dict get $marks $from]
+            dict unset marks $from
+            if {![dict exists $marks $to] || [dict get $marks $to] < $ts} {
+                dict set marks $to $ts
+            }
+            $self MarksChangedHere $marks
+        }
+        set closed [$self Closed]
+        if {$from in $closed} {
+            set closed [lsearch -all -inline -not -exact $closed $from]
+            if {$to ni $closed} { lappend closed $to }
+            $client setting set -key chatlist_closed -value $closed
+        }
+        $self EmitEntry $from
+        $self EmitEntry $to
+    }
+
     # The pins, the marks and the closed chats forget a secret chat `otr
     # forget` wiped.
     method forgetChat {chatJid} {

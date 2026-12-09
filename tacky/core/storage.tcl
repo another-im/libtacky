@@ -64,6 +64,11 @@
 #   ::tacky::core::storage::prepare_jids DB     every JID of DB's rows in its
 #                                               prepared form (MigrateJids),
 #                                               whether or not it was done
+#   ::tacky::core::storage::move_chat DB ACCOUNT OLD NEW
+#                                               an account's chat OLD moved
+#                                               whole to the chat NEW (every
+#                                               table keyed by a chat), in
+#                                               the caller's transaction
 #   ::tacky::core::storage::fail NAME MESSAGE   raise with that errorcode, NAME
 #                                               one of ARG OPEN WRONG_KEY CORRUPT
 #                                               SCHEMA BACKEND NOT_FOUND
@@ -1216,6 +1221,46 @@ proc ::tacky::core::storage::MigrateJids {db} {
     $db eval {INSERT OR REPLACE INTO app_state (module, key, value) VALUES ($mm, $mk, CAST('1' AS BLOB))}
 }
 
+# The tables keyed by a chat (chat_jid), each with the rule its rows are
+# merged by when two chats become one (RekeyRow): the JID migration's
+# (MigrateJidsOnce) and a chat moved whole (move_chat).
+set ::tacky::core::storage::CHAT_KEYS {
+    chat_message        message
+    message_archive     message
+    chat_own_read       {newer read_ts}
+    chat_archive_mark   {newer ts}
+    chat_notify         kept
+    mtproto_chat        kept
+    webxdc_instance     kept
+    message_reaction    kept
+    message_patch       kept
+    message_alias       kept
+    webxdc_update       kept
+    scheduled_message   kept
+    chat_unreadable_msg kept
+    message_revision    kept
+    message_deleted     kept
+    mtproto_file        kept
+    chat_reader         kept
+}
+
+# Account $a's chat $old moved whole to the chat $new, in the caller's
+# transaction: every table keyed by a chat (CHAT_KEYS), by the rules the
+# JID migration merges two spellings of one chat by -- a message both hold
+# is kept once, a different one at the same instant moves a microsecond
+# on, a read point or archive mark keeps the newer, any other row of $new
+# stands. A room's private chat following its occupant to a new nick
+# (message.tcl MovePmChat). The rows keep their from_jid: a message is
+# still from the nick that wrote it.
+proc ::tacky::core::storage::move_chat {db a old new} {
+    variable CHAT_KEYS
+    if {$old eq $new} return
+    foreach {t rule} $CHAT_KEYS {
+        if {![HasColumn $db $t chat_jid]} continue
+        MoveKey $db $t chat_jid $a $old $new $rule
+    }
+}
+
 proc ::tacky::core::storage::MigrateJidsOnce {db} {
     MergeAccounts $db
     # Plain columns: no key, rewritten where they differ.
@@ -1227,24 +1272,11 @@ proc ::tacky::core::storage::MigrateJidsOnce {db} {
         if {[HasColumn $db $t $c]} { RekeyColumn $db $t $c plain }
     }
     # Keys: chat keys first, the rows of a chat merged by the table's rule.
+    variable CHAT_KEYS
+    foreach {t rule} $CHAT_KEYS {
+        if {[HasColumn $db $t chat_jid]} { RekeyColumn $db $t chat_jid $rule }
+    }
     foreach {t c rule} {
-        chat_message        chat_jid    message
-        message_archive     chat_jid    message
-        chat_own_read       chat_jid    {newer read_ts}
-        chat_archive_mark   chat_jid    {newer ts}
-        chat_notify         chat_jid    kept
-        mtproto_chat        chat_jid    kept
-        webxdc_instance     chat_jid    kept
-        message_reaction    chat_jid    kept
-        message_patch       chat_jid    kept
-        message_alias       chat_jid    kept
-        webxdc_update       chat_jid    kept
-        scheduled_message   chat_jid    kept
-        chat_unreadable_msg chat_jid    kept
-        message_revision    chat_jid    kept
-        message_deleted     chat_jid    kept
-        mtproto_file        chat_jid    kept
-        chat_reader         chat_jid    kept
         roster              bare_jid    kept
         pep_items           publisher   kept
         otr_fingerprint     peer_bare   kept
@@ -1361,15 +1393,19 @@ proc ::tacky::core::storage::RekeyColumn {db table col rule} {
         set n [JidKey $v]
         if {$n ne $v} { lappend moves $a $v $n }
     }
-    foreach {a v n} $moves {
-        if {$rule eq "message"} {
-            MoveMessages $db $table $a $v $n
-        } else {
-            $db eval "UPDATE OR IGNORE \"$table\" SET \"$col\" = \$n WHERE account_id = \$a AND \"$col\" = \$v"
-        }
-        set rest [$db eval "SELECT rowid FROM \"$table\" WHERE account_id = \$a AND \"$col\" = \$v ORDER BY rowid"]
-        foreach r $rest { RekeyRow $db $table $col $r $n $rule }
+    foreach {a v n} $moves { MoveKey $db $table $col $a $v $n $rule }
+}
+
+# Account $a's rows of $table under the key $v moved to $n under $rule:
+# those that meet nothing there in one statement, the rest one by one.
+proc ::tacky::core::storage::MoveKey {db table col a v n rule} {
+    if {$rule eq "message"} {
+        MoveMessages $db $table $a $v $n
+    } else {
+        $db eval "UPDATE OR IGNORE \"$table\" SET \"$col\" = \$n WHERE account_id = \$a AND \"$col\" = \$v"
     }
+    set rest [$db eval "SELECT rowid FROM \"$table\" WHERE account_id = \$a AND \"$col\" = \$v ORDER BY rowid"]
+    foreach r $rest { RekeyRow $db $table $col $r $n $rule }
 }
 
 # The message rows of account $a's chat $v that meet nothing in chat $n, moved to it in

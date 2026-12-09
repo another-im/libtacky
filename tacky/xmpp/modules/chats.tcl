@@ -513,6 +513,26 @@ tacky::type tacky_chats {
         dict unset Shown $opts(-jid)
     }
 
+    # The chat $from is $to from now on (message.tcl MovePmChat): its
+    # newest stamp and its being shown go with it.
+    method moveChat {from to} {
+        if {$from eq $to} return
+        if {[dict exists $MaxTimestamps $from]} {
+            set ts [dict get $MaxTimestamps $from]
+            if {![dict exists $MaxTimestamps $to] || [dict get $MaxTimestamps $to] < $ts} {
+                dict set MaxTimestamps $to $ts
+            }
+            dict unset MaxTimestamps $from
+        }
+        if {[dict exists $Shown $from]} {
+            set held [dict get $Shown $from]
+            if {![dict exists $Shown $to] || [dict get $Shown $to] < $held} {
+                dict set Shown $to $held
+            }
+            dict unset Shown $from
+        }
+    }
+
     # A view whose row the store has no more (deleted, folded or expired
     # since the host drew it) reads nothing and is no error (since 1.3.2):
     # a host says it on its own as its reader scrolls, often as a word with
