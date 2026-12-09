@@ -1,6 +1,12 @@
 # Changes
 
-## Unreleased
+## 1.3.9 — 2026-12-09
+
+A patch of the 1.3 line, no C ABI change: catch-up fixes (a room's history
+after an absence, offline messages behind a PEP notification, queued
+messages stamped to the second), a room's private chat following its
+occupant's nick, OMEMO 2 on Openfire before OF-3416, and debugtap write
+answering as a request.
 
 Added
 - debugtap write answers as a request: 1 once the stanza is handed to the
@@ -11,6 +17,13 @@ Added
   told before its rows' <Remove> and <Item>.
 
 Fixed
+- A room's history is no longer torn after an absence: the room's walk
+  starts below what our archive filed for the room while no device of
+  the account was in it (ejabberd MUC/Sub copies), and a stream that drops
+  and resumes asks again the room peeks and walks the drop cut (the
+  report of 2026-12-09: a room on a PC back after eight hours, the phone's
+  own messages and what was said around them missing). A store torn
+  before this is not mended by it.
 - Messages a server stored offline keep the time it stored them at when a
   contact's PEP notification comes before them: an untyped one (Openfire
   sends them so) no longer ends the offline window, which had the flush
