@@ -100,6 +100,11 @@
 #         too, after the server took our configuration (MongooseIM refuses
 #         publish-options on every existing node), never before, so the
 #         node never goes out at the server's default access model.
+#     Either asks max_items "max" only of a server whose disco#info names
+#     pubsub#config-node-max (or has not answered yet), else the fallback
+#     number: Openfire before OF-3416 never answers a request with "max"
+#     (since 1.3.9). One with "max" left unanswered before that disco#info
+#     is sent once more with the number.
 #     Every publish of ours with publish-options goes through one of the
 #     two (see "publishing" below). $live, a command prefix, is asked
 #     before each step after the first (since 1.2.1): once it answers 0
@@ -172,6 +177,12 @@ tacky::type tacky_pubsub {
     # max_items for a node that should hold "every item" when the server
     # does not take `max` (XEP-0060 §16.4.1 allows it; not every server does).
     typevariable MaxItemsFallback 1000
+    # What a service that takes `max` for max_items names (XEP-0060 §16.4.4).
+    # Openfire before OF-3416 (every release through 5.1.x, and 5.2.0 Alpha
+    # builds of its main branch before 2026-10-20) names it not and never
+    # answers a publish or configure that asks it: the iq is lost to a
+    # NumberFormatException in its PEP handler.
+    typevariable CONFIG_NODE_MAX http://jabber.org/protocol/pubsub#config-node-max
 
     variable client
     variable PubSubHandlers
@@ -686,8 +697,23 @@ tacky::type tacky_pubsub {
             $self SendPublish $node $item {} [list {*}$command]
             return
         }
+        set fields [$self MaxItemsFor $fields]
         $self SendPublish $node $item $fields \
             [mymethod OnOptionsPublished $node $item $fields 0 $command $live]
+    }
+
+    # $fields with max_items "max" made $MaxItemsFallback when our own
+    # disco#info has named no config-node-max: such a server may never
+    # answer the request at all (Openfire before OF-3416), so neither a
+    # refusal nor the configure that follows one would ever come.
+    method MaxItemsFor {fields} {
+        if {[dict getdef $fields pubsub#max_items ""] ne "max"
+                || [$self ownFeature $CONFIG_NODE_MAX] ne "unsupported"} {
+            return $fields
+        }
+        jlog debug "pubsub: the server names no config-node-max; max_items $MaxItemsFallback for max"
+        dict set fields pubsub#max_items $MaxItemsFallback
+        return $fields
     }
 
     # Whether $node is one of OMEMO's public nodes (either profile's
@@ -745,6 +771,7 @@ tacky::type tacky_pubsub {
                 return
             }
         }
+        set fields [$self MaxItemsFor $fields]
         $self SendPublish $node $item $fields \
             [mymethod OnOptionsPublished $node $item $fields 1 $command $live]
     }
@@ -827,6 +854,21 @@ tacky::type tacky_pubsub {
 
     # Step 1's answer.
     method OnOptionsPublished {node item fields private command live stanza} {
+        # Asked with max_items "max" before our disco#info said whether the
+        # server takes it, and no answer: once more with a number, unless
+        # the server has since named config-node-max (MaxItemsFor).
+        if {[dict getdef $fields pubsub#max_items ""] eq "max"
+                && [xsearch $stanza -get @type] eq "error"
+                && [dict get [stanza_error $stanza] condition] eq "remote-server-timeout"
+                && [$self ownFeature $CONFIG_NODE_MAX] ne "supported"} {
+            if {[$self Stopped $node $live $command $stanza]} return
+            jlog inform "pubsub: $node publish with max_items max went unanswered;\
+                again with max_items $MaxItemsFallback"
+            dict set fields pubsub#max_items $MaxItemsFallback
+            $self SendPublish $node $item $fields \
+                [mymethod OnOptionsPublished $node $item $fields $private $command $live]
+            return
+        }
         set recover [IsPrecondition $stanza]
         if {!$recover && !$private && [xsearch $stanza -get @type] eq "error"
                 && [$self ownFeature $PUBLISH_OPTIONS] eq "unsupported"} {

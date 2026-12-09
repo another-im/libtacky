@@ -1084,6 +1084,40 @@ namespace eval ::test::catchup_e2e {
             list [count $A $R $x] [count $R $A $y]
         } -result {1 1}
 
+    # OMEMO 2 alone between strangers across s2s (the report of 2026-12-09:
+    # a bot on Openfire 5.2.0 Alpha, before OF-3416, reachable over OMEMO
+    # 0.3 only): each side reads the other's device list and bundle with
+    # no presence subscription, so both must be published open, and the
+    # bundles node with a max_items the server answers.
+    test catchup-e2e-s2s-omemo-v2-without-subscription \
+        {across s2s, with no presence subscription either way, an OMEMO 2 only chat is built both ways and a message read each way} \
+        -constraints {withServer s2sRig} {*}$common -body {
+            variable B
+            variable REMOTE
+            set S e2es@$REMOTE
+            add $B
+            add $S
+            on $B
+            on $S
+            omemoReady $S $B [deviceOf $B] modern
+            omemoReady $B $S [deviceOf $S] modern
+            set x "$::test::catchup_e2e::Tag to local"
+            set y "$::test::catchup_e2e::Tag to remote"
+            tacky message send -acc $S -chat $B -body $x
+            tacky message send -acc $B -chat $S -body $y
+            waitUntil {[::test::catchup_e2e::count $::test::catchup_e2e::B $S $x] == 1
+                && [::test::catchup_e2e::count $S $::test::catchup_e2e::B $y] == 1}
+            set enc {}
+            foreach {acc chat body} [list $B $S $x $S $B $y] {
+                foreach r [msgRows $acc $chat] {
+                    if {[dict get $r body] eq $body} { lappend enc [dict get $r encryption] }
+                }
+            }
+            set unsubscribed [expr {[catch {tacky roster subscription -acc $B -jid $S} sub]
+                || $sub in {none {}}}]
+            list $unsubscribed $enc
+        } -result {1 {omemo omemo}}
+
     foreach {mode name} {legacy legacy modern v2} {
         test catchup-e2e-s2s-omemo-$name-remote-to-local-over-a-page \
             "a contact on another server writes 50 OMEMO ($name) messages while the account is away: all stored once each, in order, decrypted" \

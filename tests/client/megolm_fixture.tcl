@@ -179,6 +179,7 @@ proc ::mgx::iq {cl s} {
                     j identity -category pubsub -type pep
                     j identity -category account -type registered
                     j feature -var http://jabber.org/protocol/pubsub#publish-options
+                    j feature -var http://jabber.org/protocol/pubsub#config-node-max
                     if {$::mgx::ClaimService} { j feature -var $::mgx::NS#claim }
                 }]
             } else {

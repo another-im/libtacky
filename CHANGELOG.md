@@ -26,6 +26,15 @@ Fixed
   A correction under the new nick with the original's occupant-id patches
   it (the report of 2026-12-09: a private message after a nick change
   opened a new chat).
+- OMEMO 2 reaches an account on Openfire before OF-3416 (every release
+  through 5.1.x and 5.2.0 Alpha builds before 2026-10-20): such a server
+  never answers a publish asking pubsub#max_items "max", so the account's
+  OMEMO 2 bundle was never stored while its device list was, and a contact
+  in OMEMO 2 only got "no usable recipients". A publish now asks "max"
+  only of a server naming pubsub#config-node-max, else 1000, and one with
+  "max" left unanswered before the server's features were known is sent
+  once more with the number (the report of 2026-12-09: a bot on Openfire
+  5.2.0 Alpha reachable over OMEMO 0.3 only).
 
 ## 1.3.8 — 2026-12-08
 

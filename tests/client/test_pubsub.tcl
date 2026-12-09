@@ -64,6 +64,10 @@ proc precondition_error {} {
 }
 
 set PRIVATE {pubsub#persist_items true pubsub#max_items max pubsub#access_model whitelist}
+# A server's own features as ejabberd, Prosody and Openfire since OF-3416
+# name them: publish-options, and max_items "max" taken (config-node-max).
+set OPTIONS_MAX {http://jabber.org/protocol/pubsub#publish-options
+    http://jabber.org/protocol/pubsub#config-node-max}
 
 # -- events -------------------------------------------------------------
 
@@ -176,7 +180,7 @@ test pubsub-own-disco-reads-pep-identity-and-features \
     {*}$ps_common -body {
         set before [list [c pubsub pep] [c pubsub ownFeature \
             http://jabber.org/protocol/pubsub#publish-options]]
-        own_disco_answer 1 {http://jabber.org/protocol/pubsub#publish-options}
+        own_disco_answer 1 $::OPTIONS_MAX
         list $before [c pubsub pep] \
             [c pubsub ownFeature http://jabber.org/protocol/pubsub#publish-options] \
             [c pubsub ownFeature urn:xmpp:pep-vcard-conversion:0]
@@ -234,7 +238,7 @@ test pubsub-private-publish-waits-for-publish-options-to-be-known \
         c pubsub publishPrivate test:b [j item -id y] $::PRIVATE {}
         update
         set before [publishes_written]
-        own_disco_answer 1 {http://jabber.org/protocol/pubsub#publish-options}
+        own_disco_answer 1 $::OPTIONS_MAX
         update
         list $before [publishes_written]
     } -result {{} {{test:a x} {test:b y}}}
@@ -271,7 +275,7 @@ test pubsub-private-publish-refused-while-publish-options-stays-unknown \
 test pubsub-private-publish-carries-its-options \
     {a private publish goes out with the publish-options form, FORM_TYPE first} \
     {*}$ps_common -body {
-        own_disco_answer 1 {http://jabber.org/protocol/pubsub#publish-options}
+        own_disco_answer 1 $::OPTIONS_MAX
         c.conn clear
         c pubsub publishPrivate test:a [j item -id x] $::PRIVATE {}
         set iq [lindex [c.conn get_written] end]
@@ -310,7 +314,7 @@ proc config_form_answer {} {
 test pubsub-private-precondition-configures-the-node-and-republishes \
     {precondition-not-met: the node is configured to whitelist with the largest max_items offered, and the item is published again with the options the node now has} \
     {*}$ps_common -body {
-        own_disco_answer 1 {http://jabber.org/protocol/pubsub#publish-options}
+        own_disco_answer 1 $::OPTIONS_MAX
         set ::ans ""
         c pubsub publishPrivate test:a [j item -id x] $::PRIVATE {apply {{s} { set ::ans $s }}}
         answer_last error [precondition_error]
@@ -338,7 +342,7 @@ test pubsub-private-precondition-configures-the-node-and-republishes \
 test pubsub-private-precondition-after-our-configuration-publishes-bare \
     {publish-options refused again after the server took our configuration: the item is published without options, and the caller hears that answer} \
     {*}$ps_common -body {
-        own_disco_answer 1 {http://jabber.org/protocol/pubsub#publish-options}
+        own_disco_answer 1 $::OPTIONS_MAX
         set ::ans ""
         c pubsub publishPrivate test:a [j item -id x] $::PRIVATE {apply {{s} { set ::ans $s }}}
         answer_last error [precondition_error]
@@ -382,7 +386,7 @@ proc field_values {x} {
 test pubsub-private-precondition-never-publishes-bare \
     {a node the server will not configure stays unwritten: its own form refused, then our fields alone, the caller hears the refusal, and no publish without options goes out} \
     {*}$ps_common -body {
-        own_disco_answer 1 {http://jabber.org/protocol/pubsub#publish-options}
+        own_disco_answer 1 $::OPTIONS_MAX
         set ::ans ""
         c pubsub publishPrivate test:a [j item -id x] $::PRIVATE {apply {{s} { set ::ans $s }}}
         answer_last error [precondition_error]
@@ -432,7 +436,7 @@ test pubsub-own-form-refused-submits-our-fields-alone \
 test pubsub-private-precondition-with-a-text-max-items-falls-back-to-a-number \
     {a server that refuses max_items=max in the configuration form is asked again with a number} \
     {*}$ps_common -body {
-        own_disco_answer 1 {http://jabber.org/protocol/pubsub#publish-options}
+        own_disco_answer 1 $::OPTIONS_MAX
         c pubsub publishPrivate test:a [j item -id x] $::PRIVATE {}
         answer_last error [precondition_error]
         answer_last result {
@@ -459,7 +463,7 @@ test pubsub-private-precondition-with-a-text-max-items-falls-back-to-a-number \
 test pubsub-private-form-fetch-refused-submits-our-fields-alone \
     {a refused configuration fetch: the node is configured with a form of our fields alone, whitelist among them, and after the server took it a publish refused again goes out bare} \
     {*}$ps_common -body {
-        own_disco_answer 1 {http://jabber.org/protocol/pubsub#publish-options}
+        own_disco_answer 1 $::OPTIONS_MAX
         set ::ans ""
         c pubsub publishPrivate test:a [j item -id x] $::PRIVATE {apply {{s} { set ::ans $s }}}
         answer_last error [precondition_error]
@@ -479,7 +483,7 @@ test pubsub-private-form-fetch-refused-submits-our-fields-alone \
 test pubsub-private-never-bare-when-the-fields-alone-are-refused \
     {the form of our fields alone refused (max_items max, then a number): nothing goes out bare, and the caller hears the first refusal} \
     {*}$ps_common -body {
-        own_disco_answer 1 {http://jabber.org/protocol/pubsub#publish-options}
+        own_disco_answer 1 $::OPTIONS_MAX
         set ::ans ""
         c pubsub publishPrivate test:a [j item -id x] $::PRIVATE {apply {{s} { set ::ans $s }}}
         answer_last error [precondition_error]
@@ -494,7 +498,7 @@ test pubsub-private-never-bare-when-the-fields-alone-are-refused \
 test pubsub-private-form-without-access-model-submits-our-fields-alone \
     {a form that offers no access_model field is not trusted to make the node private: our fields alone go up, whitelist among them} \
     {*}$ps_common -body {
-        own_disco_answer 1 {http://jabber.org/protocol/pubsub#publish-options}
+        own_disco_answer 1 $::OPTIONS_MAX
         c pubsub publishPrivate test:a [j item -id x] $::PRIVATE {}
         answer_last error [precondition_error]
         answer_last result {
@@ -539,6 +543,68 @@ test pubsub-presence-item-never-bare-when-the-configuration-is-refused \
         clear_and_answer error { j error -type auth { j forbidden -ns urn:ietf:params:xml:ns:xmpp-stanzas } }
         list [llength [c.conn get_written]] [xsearch $::ans error precondition-not-met -get tag]
     } -result {0 precondition-not-met}
+
+# Openfire before OF-3416 (the report of 2026-12-09, a bot on 5.2.0 Alpha):
+# names no config-node-max and never answers a publish or configure asking
+# max_items "max", so OMEMO 2's bundle was never stored.
+proc max_items_written {} {
+    set iq [lindex [c.conn get_written] end]
+    xsearch $iq pubsub publish-options x field @var pubsub#max_items value -get body
+}
+
+test pubsub-max-items-max-only-to-a-server-naming-config-node-max \
+    {publishItem and publishPrivate ask max_items "max" of a server naming config-node-max, the fallback number of one naming publish-options alone} \
+    {*}$ps_common -body {
+        own_disco_answer 1 {http://jabber.org/protocol/pubsub#publish-options}
+        c.conn clear
+        c pubsub publishItem test:a [j item -id x] {pubsub#access_model open pubsub#max_items max} {}
+        set open [max_items_written]
+        c pubsub publishPrivate test:b [j item -id y] $::PRIVATE {}
+        set private [max_items_written]
+        c pubsub publishItem test:a [j item -id z] {pubsub#access_model open pubsub#max_items 5} {}
+        list $open $private [max_items_written]
+    } -result {1000 1000 5}
+
+test pubsub-max-items-max-kept-when-config-node-max-named \
+    {a server naming config-node-max is asked "max"} \
+    {*}$ps_common -body {
+        own_disco_answer 1 $::OPTIONS_MAX
+        c.conn clear
+        c pubsub publishItem test:a [j item -id x] {pubsub#access_model open pubsub#max_items max} {}
+        max_items_written
+    } -result max
+
+test pubsub-max-items-max-unanswered-before-disco-goes-again-with-a-number \
+    {a publish with max_items "max" sent before our disco#info answered and never answered (a timeout) goes once more with the fallback number, whose answer the caller hears} \
+    {*}$ps_common -body {
+        set ::ans ""
+        c pubsub publishItem test:a [j item -id x] {pubsub#access_model open pubsub#max_items max} \
+            {apply {{s} { set ::ans $s }}}
+        set first [max_items_written]
+        answer_last error {
+            j error -type wait {
+                j remote-server-timeout -ns urn:ietf:params:xml:ns:xmpp-stanzas
+            }
+        }
+        set second [max_items_written]
+        answer_last result
+        list $first $second [xsearch $::ans -get @type]
+    } -result {max 1000 result}
+
+test pubsub-max-items-max-unanswered-on-a-server-naming-it-reaches-the-caller \
+    {a timeout on a server that names config-node-max is the caller's, nothing sent again} \
+    {*}$ps_common -body {
+        own_disco_answer 1 $::OPTIONS_MAX
+        set ::ans ""
+        c pubsub publishItem test:a [j item -id x] {pubsub#access_model open pubsub#max_items max} \
+            {apply {{s} { set ::ans $s }}}
+        clear_and_answer error {
+            j error -type wait {
+                j remote-server-timeout -ns urn:ietf:params:xml:ns:xmpp-stanzas
+            }
+        }
+        list [llength [c.conn get_written]] [dict get [stanza_error $::ans] condition]
+    } -result {0 remote-server-timeout}
 
 test pubsub-item-other-refusal-reaches-the-caller \
     {publishItem refused otherwise than precondition-not-met by a service that may take publish-options: the caller hears it, nothing configured} \
