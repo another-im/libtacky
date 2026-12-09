@@ -314,6 +314,12 @@ USERS=(
   "mgv3:mgv3pass"
   "mgv4:mgv4pass"
   "mgv5:mgv5pass"
+  # test_catchup_e2e.tcl: the account that goes away (two devices of its
+  # own), its contact who writes, and the rooms' owner; on no other suite's
+  # roster, archive or room.
+  "e2ea:e2eapass"
+  "e2eb:e2ebpass"
+  "e2ec:e2ecpass"
 )
 if [ -n "${XMPP_USERS-}" ]; then
   read -ra USERS <<<"$XMPP_USERS"
