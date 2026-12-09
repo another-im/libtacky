@@ -4667,6 +4667,7 @@ tacky::type tacky_message {
         # reaction's time on one clock).
         if {$trusted ne ""} {
             set tsClock server
+            set ts [$self SecondStamp $chatJid $stanza $ts]
             $messagestore noteArchiveTs $chatJid $ts
         } else {
             set tsClock local
@@ -4915,6 +4916,35 @@ tacky::type tacky_message {
             return $now
         }
         return $stamp
+    }
+
+    # A trusted <delay/> written to the second (Prosody's: mod_smacks on a
+    # resumed stream, mod_offline) stands for any moment of that second, and
+    # read as its first it files what the server queued for us before what
+    # we had already read in that second -- the message the drop held back
+    # under the one we read just before it, and the chat's last message
+    # the older one (2026-12-09, test_catchup_e2e.tcl on Prosody: thirty
+    # messages queued for a hibernated session filed above the one read a
+    # few hundred milliseconds before the link went silent). What the
+    # server queued or stored came after everything this device read
+    # before, so the row goes after the chat's newest row of that second,
+    # still inside it. $ts is the stamp as LiveStamp took it (on our clock);
+    # a stamp with a fraction is taken as it is.
+    method SecondStamp {chatJid stanza ts} {
+        if {![string is entier -strict $ts]} { return $ts }
+        set whole 0
+        set off [$self ServerOffset]
+        if {![string is entier -strict $off]} { set off 0 }
+        foreach d [xsearch $stanza delay -ns urn:xmpp:delay] {
+            set raw [xsearch $d -get @stamp]
+            if {[string first . $raw] >= 0} continue
+            set us [ParseTimestamp $raw]
+            if {$us ne "" && $us - $off == $ts} { set whole 1; break }
+        }
+        if {!$whole} { return $ts }
+        set newest [$messagestore newestTsBetween $chatJid $ts [expr {$ts + 1000000}]]
+        if {$newest eq ""} { return $ts }
+        return [expr {min($newest + 1, $ts + 999999)}]
     }
 
     # LiveStamp's trusted <delay/> alone, in microseconds and never later

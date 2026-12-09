@@ -815,6 +815,34 @@ test message-live-offline-window-outlasts-a-pep-notification \
         expr {[dict get [lindex [msg_store_latest alice@example.com] end] timestamp] == [ParseTimestamp $stamp]}
     } -result 1
 
+# A stamp written to the second (Prosody's mod_smacks and mod_offline)
+# stands for its whole second: what the server queued while the link was
+# silent goes after what this device had read in that second, not above it
+# (message.tcl SecondStamp; 2026-12-09, test_catchup_e2e.tcl on Prosody).
+test message-live-resumed-whole-second-stamp-goes-after-what-was-read \
+    {a resumed stream's message stamped to the second, the very second a message was read live before the drop, is filed after that message and is the chat's newest} \
+    {*}$msg_common \
+    -body {
+        [$::_client store] commit [list [::tacky::core::storage::op_module_put_text \
+            [$::_client account_id] message server_offset 0]]
+        msg_ready
+        $::_client conn feed [j message -type chat -id ws1 -from bob@example.com/phone {
+            j body -body "read before the drop"
+        }]
+        set read [dict get [lindex [msg_store_latest bob@example.com] 0] timestamp]
+        $::_client conn set_heard [clock milliseconds] 0
+        $::_client conn fire_disconnect gone
+        msg_ready_resumed
+        set second [clock format [expr {$read / 1000000}] -format %Y-%m-%dT%H:%M:%SZ -timezone :UTC]
+        $::_client conn feed [j message -type chat -id ws2 -from bob@example.com/phone {
+            j body -body "queued while silent"
+            j delay -ns urn:xmpp:delay -from test.example.com -stamp $second -body Resent
+        }]
+        set newest [lindex [msg_store_latest bob@example.com] end]
+        set ts [dict get $newest timestamp]
+        list [dict get $newest content body] [expr {$ts > $read}] [expr {$ts / 1000000 == $read / 1000000}]
+    } -result {{queued while silent} 1 1}
+
 # The `start` a MAM query's form asks from, "" for none.
 proc msg_mam_start {iq} {
     foreach f [xsearch $iq query -ns urn:xmpp:mam:2 x -ns jabber:x:data field] {

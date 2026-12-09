@@ -1951,6 +1951,15 @@ tacky::type tacky_messagestore {
         expr {$inTs > ($heldAfter eq "" ? 0 : $heldAfter)}
     }
 
+    # The newest message row's stamp of $chatJid at or after $lo and before
+    # $hi, "" for none (message.tcl SecondStamp).
+    method newestTsBetween {chatJid lo hi} {
+        if {![string is entier -strict $lo] || ![string is entier -strict $hi]} { return "" }
+        One $db {SELECT timestamp FROM chat_message
+            WHERE account_id=$account AND chat_jid=$chatJid AND kind='message'
+              AND timestamp >= $lo AND timestamp < $hi ORDER BY timestamp DESC LIMIT 1}
+    }
+
     # Note a server stamp seen in $chatJid (the chat's mark moves forward
     # only). Kept in memory until the next write (FlushMarks).
     method noteArchiveTs {chatJid ts} {

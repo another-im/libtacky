@@ -14,6 +14,10 @@ Fixed
   the archive dated before them and the chat list's last message stale
   (the report of 2026-12-09: an Openfire contact's OMEMO message pushed,
   not there on open).
+- A message a server queued for a dropped stream, stamped to the second
+  (Prosody's resumed streams and offline store), is filed after what was
+  read in that second before the drop, not above it: the chat list's last
+  message is the queued one.
 - A room's private chat follows its occupant to a new nick: a 303 moves
   room/old to room/new (history, pin, unread mark, mute), and a private
   message under another nick with the occupant-id (or, where the room
