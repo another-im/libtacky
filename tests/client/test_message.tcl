@@ -13366,6 +13366,18 @@ proc msg_room_walks {} {
     return $out
 }
 
+# Helper: how many MAM queries went to $room: its peeks ($before 1) or its
+# walk's pages ($before 0).
+proc msg_room_iq_count {room before} {
+    set n 0
+    foreach stanza [$::_client conn get_written] {
+        if {[xsearch $stanza query -ns urn:xmpp:mam:2] ne ""
+            && [xsearch $stanza -get @to] eq $room
+            && [mam_iq_has_rsm $stanza before] == $before} { incr n }
+    }
+    return $n
+}
+
 # The latest query of the account's own archive.
 proc msg_last_account_iq {} {
     set found ""
@@ -14633,7 +14645,7 @@ test message-room-peek-answered-after-a-leave-settles \
         msg_catchup_finish {}
         msg_muc_join r1@muc.example.com me
         set peek [mam_iq_to r1@muc.example.com]
-        $::_client emit muc <Left> -jid r1@muc.example.com
+        $::_client muc SelfLeft r1@muc.example.com 0 {}
         set err [catch {msg_mam_finish $peek [list [mam_result id p1 from r1@muc.example.com/bob \
             type groupchat body new stamp 2024-01-01T11:00:00Z]] false} msg]
         list $err [tacky_run_open r1@muc.example.com?join] [msg_room_walks]
@@ -14729,6 +14741,25 @@ proc msg_room_last_peek {room rows} {
     }] false
 }
 
+test message-room-peek-answered-after-a-leave-and-a-rejoin-asks-again \
+    {a room put out and joined again while its peek was in flight (the <Joined> found the bracket open and asked nothing) is peeked again when that answer settles the bracket, and walks from its stored cursor} \
+    {*}$msg_common -body {
+        msg_room_with_cursor r1@muc.example.com c1
+        msg_ready
+        msg_catchup_finish {}
+        msg_muc_join r1@muc.example.com me
+        set peek [mam_iq_to r1@muc.example.com]
+        $::_client muc SelfLeft r1@muc.example.com 1 {}
+        msg_muc_join r1@muc.example.com me
+        set before [msg_room_iq_count r1@muc.example.com 1]
+        msg_mam_finish $peek [list [mam_result id p1 from r1@muc.example.com/bob \
+            type groupchat body new stamp 2024-01-01T11:00:00Z]] false
+        set after [msg_room_iq_count r1@muc.example.com 1]
+        msg_room_last_peek r1@muc.example.com [list [mam_result id p1 from r1@muc.example.com/bob \
+            type groupchat body new stamp 2024-01-01T11:00:00Z]]
+        list $before $after [mam_iq_rsm [msg_room_last_iq r1@muc.example.com 0] after]
+    } -result {1 2 c1}
+
 test message-room-drop-mid-walk-resumes-from-the-frontier \
     {a room walk cut by a drop after one stored page continues after that page's last id at the next join, its peek's rows notwithstanding; the complete end clears the frontier and the peek's hole} \
     {*}$msg_common -body {
@@ -14781,6 +14812,95 @@ test message-room-restart-between-the-peek-and-its-walk-walks-from-the-cursor \
         set walk [msg_room_last_iq r1@muc.example.com 0]
         list $queued [expr {$walk ne ""}] [mam_iq_rsm $walk after]
     } -result {{} 1 c1}
+
+# A stream that drops and resumes keeps the rooms: nothing joins again, so
+# no <Joined> asks a room's archive anew. A room whose peek or walk the drop
+# cut is asked again at the <Resumed>, from its frontier (the report of
+# 2026-12-09: a link that froze every 20-60 s for eight minutes after a
+# fresh bind, each resume walking the account again and no room).
+
+test message-room-peek-cut-by-a-drop-is-asked-again-at-the-resume \
+    {a room whose peek was unanswered when the link dropped is peeked again once the stream resumes, and walks from its stored cursor} \
+    {*}$msg_common -body {
+        tacky_runs_listen
+        msg_room_with_cursor r1@muc.example.com c1
+        msg_ready
+        msg_catchup_finish {}
+        msg_muc_join r1@muc.example.com me
+        set asked [msg_room_iq_count r1@muc.example.com 1]
+        $::_client conn fire_interrupted "connection reset"
+        set down [list [msg_room_iq_count r1@muc.example.com 1] [tacky_run_open r1@muc.example.com?join]]
+        msg_ready_resumed
+        msg_mam_finish [msg_last_account_iq] {} true
+        set again [msg_room_iq_count r1@muc.example.com 1]
+        msg_room_last_peek r1@muc.example.com [list [mam_result id p-new from r1@muc.example.com/bob \
+            type groupchat body new stamp 2024-01-01T11:00:00Z]]
+        set walk [msg_room_last_iq r1@muc.example.com 0]
+        list $asked $down $again [expr {$walk ne ""}] [mam_iq_rsm $walk after]
+    } -result {1 {1 0} 2 1 c1}
+
+test message-room-walk-in-line-cut-by-a-drop-walks-after-the-resume \
+    {a room whose walk waited in line behind the account's when the link dropped is peeked again at the resume and walks from the stored cursor, not from the peek's rows} \
+    {*}$msg_common -body {
+        msg_room_with_cursor r1@muc.example.com c1
+        msg_ready
+        msg_muc_join r1@muc.example.com me
+        msg_room_peek r1@muc.example.com [list [mam_result id p-new from r1@muc.example.com/bob \
+            type groupchat body new stamp 2024-01-01T11:00:00Z]]
+        set queued [msg_room_walks]
+        $::_client conn fire_interrupted "connection reset"
+        msg_ready_resumed
+        msg_mam_finish [msg_last_account_iq] {} true
+        set peeks [msg_room_iq_count r1@muc.example.com 1]
+        msg_room_last_peek r1@muc.example.com [list [mam_result id p-new from r1@muc.example.com/bob \
+            type groupchat body new stamp 2024-01-01T11:00:00Z]]
+        set walk [msg_room_last_iq r1@muc.example.com 0]
+        list $queued $peeks [expr {$walk ne ""}] [mam_iq_rsm $walk after]
+    } -result {{} 2 1 c1}
+
+test message-room-walk-cut-mid-way-by-a-drop-goes-on-after-the-resume \
+    {a room walk cut by a drop after one stored page goes on after that page's last id once the stream resumes, and its complete end leaves no frontier and no hole} \
+    {*}$msg_common -body {
+        msg_room_with_cursor r1@muc.example.com c1
+        msg_ready
+        msg_catchup_finish {}
+        msg_muc_join r1@muc.example.com me
+        msg_room_peek r1@muc.example.com [list [mam_result id p-new from r1@muc.example.com/bob \
+            type groupchat body new stamp 2024-01-01T11:00:00Z]]
+        set walk [msg_room_walk_iq r1@muc.example.com]
+        set qid [xsearch $walk query -ns urn:xmpp:mam:2 -get @queryid]
+        msg_mam_finish $walk [list \
+            [mam_result id w1 queryid $qid from r1@muc.example.com/bob type groupchat body one stamp 2024-01-01T10:10:00Z] \
+            [mam_result id w2 queryid $qid from r1@muc.example.com/bob type groupchat body two stamp 2024-01-01T10:20:00Z]] false
+        $::_client conn fire_interrupted "connection reset"
+        msg_ready_resumed
+        msg_mam_finish [msg_last_account_iq] {} true
+        msg_room_last_peek r1@muc.example.com [list [mam_result id p-new from r1@muc.example.com/bob \
+            type groupchat body new stamp 2024-01-01T11:00:00Z]]
+        set walk2 [msg_room_last_iq r1@muc.example.com 0]
+        set cursor2 [mam_iq_rsm $walk2 after]
+        set qid [xsearch $walk2 query -ns urn:xmpp:mam:2 -get @queryid]
+        msg_mam_finish $walk2 [list \
+            [mam_result id w3 queryid $qid from r1@muc.example.com/bob type groupchat body three stamp 2024-01-01T10:30:00Z] \
+            [mam_result id p-new queryid $qid from r1@muc.example.com/bob type groupchat body new stamp 2024-01-01T11:00:00Z]] true
+        list $cursor2 [msg_room_frontier r1@muc.example.com] \
+            [llength [$::_client message messagestore hole list r1@muc.example.com?join]] \
+            [lsort [lmap m [msg_store_latest r1@muc.example.com?join 10] {dict get $m content body}]]
+    } -result {w2 {} 0 {new old one three two}}
+
+test message-room-left-while-down-is-not-asked-at-the-resume \
+    {a room whose sync a drop cut and which we are no longer in at the resume is not asked for its archive} \
+    {*}$msg_common -body {
+        msg_room_with_cursor r1@muc.example.com c1
+        msg_ready
+        msg_catchup_finish {}
+        msg_muc_join r1@muc.example.com me
+        $::_client conn fire_interrupted "connection reset"
+        $::_client muc SelfLeft r1@muc.example.com 0 {}
+        msg_ready_resumed
+        msg_mam_finish [msg_last_account_iq] {} true
+        msg_room_iq_count r1@muc.example.com 1
+    } -result 1
 
 test message-room-walk-frontier-unknown-to-the-archive-starts-from-the-archive-start \
     {item-not-found on the id a room's walk continues after falls back to the archive's start, as the account's walk does} \

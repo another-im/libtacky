@@ -404,6 +404,14 @@ tacky::type tacky_message {
     # Set while a resumed stream settles the account run it is about to
     # start again: no room walk starts in between.
     variable RoomWalksHeld 0
+    # The rooms whose sync a drop cut (OnDisconnect): room chat -> 1. A
+    # stream that resumes keeps the rooms, so no <Joined> asks them again;
+    # OnResumed does. A fresh stream forgets them: its rooms join anew.
+    variable RoomsCut {}
+    # The room chats PinRoomStart has looked at since their frontier was
+    # last forgotten: room chat -> 1, so a page of MUC/Sub copies asks the
+    # store once a room.
+    variable RoomPinSeen {}
     # Room walks at once. Each asks its next page ahead, so two keep four
     # room queries in flight beside the account's; one room whose service
     # is slow does not stall the rest; and one thread stores and decrypts
@@ -807,6 +815,8 @@ tacky::type tacky_message {
         # and the account walks again; nothing stale may block either. The
         # room walks waiting go first, so settling a stale one starts none.
         $self DropRoomWalks
+        set RoomsCut {}
+        set RoomPinSeen {}
         set Restarting 1
         try { $self SettleStale } finally { set Restarting 0 }
         # What our account's services say they do is asked again, when first
@@ -876,7 +886,27 @@ tacky::type tacky_message {
             set RoomWalksHeld 0
         }
         $self DoCatchup
+        $self ResumeRoomSyncs
         $self FlushQuiet
+    }
+
+    # The rooms whose peek or walk the drop cut (RoomsCut) are asked again
+    # on the resumed stream, as a join asks them: we are still in them, so
+    # nothing else would until the next fresh stream, hours or days away
+    # under a server that keeps a session that long, and a link that drops
+    # again and again walked the account at every resume and no room (the
+    # report of 2026-12-09). Each goes on from its frontier (MucWalkStart);
+    # its peek is asked now and its walk waits in line behind the
+    # account's, as at a join. A room we are no longer in is left to its
+    # next join.
+    method ResumeRoomSyncs {} {
+        set cut $RoomsCut
+        set RoomsCut {}
+        dict for {chatJid _} $cut {
+            regsub {\?join$} $chatJid {} roomJid
+            if {[catch {$client muc is_joined -jid $roomJid} joined] || !$joined} continue
+            $self DoMucCatchup $chatJid
+        }
     }
 
     # Every bracket still open from before this connection, settled with no
@@ -1232,11 +1262,45 @@ tacky::type tacky_message {
                         [dict get $start sweepFloor]]]]}
             }
             clear {
+                dict unset RoomPinSeen $roomChatJid
                 if {[$self RoomFrontier $roomChatJid get] eq ""} return
                 catch {[$client store] commit [list [::tacky::core::storage::op_module_delete \
                     $acc message $key]]}
             }
         }
+    }
+
+    # A MUC/Sub copy of a room's message is about to be stored in the
+    # room's chat: one our own archive kept (CatchupPage, stamped $ts) or a
+    # live one of a room we are not in ($ts ""). The service sends and
+    # archives those only while no device of the account is an occupant
+    # (ejabberd mod_muc_room), so they are a few rows of an absence, not
+    # the room's archive: what the room said while another device of ours
+    # was in it lies between them, our other device's own messages first
+    # of all. The room's walk starts after the room's newest stored row
+    # (MucWalkStart), and that row would now be the copy: the walk
+    # started above the absence and nothing read it, nothing marked it
+    # (the report of 2026-12-09: a PC back after eight hours, the
+    # account's walk filing the copies before the room was joined again).
+    # So where the room's walk would start is kept first (RoomFrontier),
+    # as a room's catch-up keeps it before its peek: after the newest row
+    # stored below the copy. An unfinished walk's frontier stands; a room
+    # with nothing stored below has nothing to go on from, and its first
+    # join reads the newest page as ever. The frontier goes when the
+    # room's walk ends complete, its peek finds no gap or we leave.
+    method PinRoomStart {roomChatJid {ts ""}} {
+        if {[dict exists $RoomPinSeen $roomChatJid]} return
+        dict set RoomPinSeen $roomChatJid 1
+        if {[$self RoomFrontier $roomChatJid get] ne ""} return
+        if {$ts eq ""} {
+            set below [lindex [$messagestore newestArchived $roomChatJid] 1]
+            if {$below eq ""} return
+        } else {
+            set below [expr {$ts - 1}]
+        }
+        lassign [$self StoredCursorBelow [list $roomChatJid] $below] _ sid sts
+        if {$sid eq ""} return
+        $self RoomFrontier $roomChatJid set [dict create mode after value $sid sweepFloor $sts]
     }
 
     method DoCatchup {} {
@@ -2583,8 +2647,13 @@ tacky::type tacky_message {
         if {![dict exists $RoomWalkStart $roomChatJid]} {
             # Left while the page was in flight (OnMucLeft): nothing to
             # walk, and the bracket closes rather than waits for the next
-            # stream.
+            # stream. In again meanwhile (the <Joined> found this bracket
+            # open and asked nothing): asked now.
             $self CatchupSettled $roomChatJid 0
+            regsub {\?join$} $roomChatJid {} roomJid
+            if {$Live && ![catch {$client muc is_joined -jid $roomJid} joined] && $joined} {
+                $self DoMucCatchup $roomChatJid
+            }
             return
         }
         set start [dict get $RoomWalkStart $roomChatJid]
@@ -3177,6 +3246,11 @@ tacky::type tacky_message {
                         # copy neither sweeps the chat's holes nor places one.
                         if {$roomCopy} {
                             dict set roomCopies $chatJid 1
+                            # A copy about to become the chat's row: the
+                            # room's walk start is kept first.
+                            if {$verdict in {new unreadable}} {
+                                $self PinRoomStart $chatJid $msgTs
+                            }
                         } else {
                             if {![dict exists $perChatMin $chatJid]
                                 || $msgTs < [dict get $perChatMin $chatJid]} {
@@ -3437,7 +3511,13 @@ tacky::type tacky_message {
         $gwhistory reset
         # The query settles these itself, but not until the session is back -
         # too long to leave a sync showing as running. The rooms rejoin on
-        # the next stream and line up again from their peeks.
+        # the next fresh stream and line up again from their peeks; on a
+        # resumed one, where they stay joined, those cut here are asked
+        # again (RoomsCut, ResumeRoomSyncs).
+        foreach chatJid [concat [dict keys $RoomWalkStart] [dict keys $RoomWalkQueue] \
+                [dict keys $RoomWalking] [dict keys $CatchupInFlight]] {
+            if {[string match {*\?join} $chatJid]} { dict set RoomsCut $chatJid 1 }
+        }
         $self DropRoomWalks
         $self SettleStale
     }
@@ -4701,6 +4781,9 @@ tacky::type tacky_message {
         set stanza [$client omemo decryptRoomMessage $room $stanza]
         if {$stanza eq ""} return
         set ownId [$self SubscribedOwnId $room $stanza]
+        # Not in the room: the room's walk start is kept before this row
+        # becomes the chat's newest (PinRoomStart).
+        $self PinRoomStart ${room}?join
         $self ingestLive ${room}?join $stanza [expr {$ownId ne ""}] $ownId
     }
 

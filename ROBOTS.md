@@ -809,6 +809,33 @@ leaves raw); run it on the production beams (XMPP_IMAGE with the patched
 mod_muc_room and ejabberd_captcha, XMPP_NO_CAPTCHA_CMD=1) and, for the
 limiter case, with XMPP_CAPTCHA_LIMIT=1 and captcha_cmd.
 
+**A room's history torn after an absence (the report of 2026-12-09, since
+1.3.8).** discuss@conference.another.im on a PC back after eight hours:
+the phone's own messages and what was said around them missing, others
+there. Two causes, both in message.tcl. One: our own archive holds a
+followed room's MUC/Sub events only for the moments no device of the
+account was an occupant, the account's walk files them in the room's chat
+(CatchupPage, roomCopy) before the room is joined again, and
+MucWalkStart, after the chat's newest stored row, then started above
+everything said while the phone was in the room; nothing read it, nothing
+marked it. PinRoomStart now keeps the room's walk start (RoomFrontier:
+after the newest row stored below the copy) before the first such copy is
+stored, an archived one or a live one of a room we are not in; the
+frontier goes as ever (the walk's complete end, a peek with no gap, our
+leave). A store torn before this is not mended by it: nothing in it says
+where. Two: a stream that drops and resumes keeps the rooms joined, so no
+<Joined> asked a room again, and the peek or walk the drop cut
+(DropRoomWalks, SettleStale) was not asked again on that session, hours
+or days under a server that keeps sessions that long; a link that froze
+every 20-60 s walked the account at every resume and no room. OnDisconnect
+now notes the rooms cut (RoomsCut) and OnResumed asks those we are still
+in again (ResumeRoomSyncs), each from its frontier. With it OnMucPeek
+asks a room again whose peek was answered after a leave and a rejoin (the
+<Joined> had found the bracket open and asked nothing).
+integration/test_catchup_gaps.tcl drives both on ejabberd: a second
+device of the account in the room during the absence, and a link cut
+three times during a room's catch-up (a proxy), each cut resumed.
+
 **Room read markers, back (r14, 2026-11-18, since 1.2.20).** The user:
 "bring it back" -- 1.1.14's outgoing room markers (ccce2e05), which
 41d935e4 took out before any tag shipped them. What we send a room is

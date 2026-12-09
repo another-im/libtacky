@@ -345,6 +345,138 @@ test message-mucsub-a-ghost-room-walks-from-where-it-was-last-heard \
         }
     } -result {s2 after s1 s2}
 
+# The report of 2026-12-09 (discuss@conference.another.im on a PC back after
+# eight hours): our archive holds the room's MUC/Sub events only for the
+# moments no device of ours was in the room, a few rows of the absence. The
+# account's walk files them in the room's chat before the room is joined
+# again, and the room's walk, after the newest stored row, then started
+# above everything the room said while the phone was in it: the phone's own
+# messages and what was said around them, never read. The room's walk start
+# is kept (RoomFrontier) before the first such copy is stored.
+
+# Answer MAM query $iq with {id stamp msgNode ...}, complete.
+proc sub_mam_answer_at {iq results} {
+    set qid [xsearch $iq query -ns urn:xmpp:mam:2 -get @queryid]
+    set to [xsearch $iq -get @to]
+    set archive [expr {$to ne "" ? $to : $::acc}]
+    foreach {id stamp msgNode} $results {
+        $::_client mam onResultMessage [j message -from $archive {
+            j result -ns urn:xmpp:mam:2 -id $id -queryid $qid {
+                j forwarded -ns urn:xmpp:forward:0 {
+                    j delay -ns urn:xmpp:delay -stamp $stamp
+                    j #as-is $msgNode
+                }
+            }
+        }]
+    }
+    set fin [list -type result -id [dict get $iq attrs id]]
+    if {$to ne ""} { lappend fin -from $to }
+    $::_client iq feed [j iq {*}$fin {
+        j fin -ns urn:xmpp:mam:2 -complete true {
+            j set -ns http://jabber.org/protocol/rsm
+        }
+    }]
+}
+
+# The room's chat holds one row read from the room, id $sid at $stamp.
+proc sub_room_row {sid stamp} {
+    $::_client message messagestore store [list [dict create \
+        timestamp [expr {[clock scan $stamp -format %Y-%m-%dT%H:%M:%SZ -timezone :UTC] * 1000000}] \
+        chat_jid $::room?join from_jid $::room/alice body "read in the room" \
+        server_id $sid own_id "" raw_xml ""]]
+}
+
+proc sub_join {} {
+    $::_client muc join -jid $::room -nick me
+    $::_client conn feed [j presence -from $::room/me {
+        j x -ns http://jabber.org/protocol/muc#user {
+            j item -affiliation none -role participant
+            j status -code 110
+        }
+    }]
+    update idletasks
+}
+
+# The `after` cursor and the `start` bound of a MAM query.
+proc sub_mam_after {iq} {
+    xsearch $iq query -ns urn:xmpp:mam:2 set -ns http://jabber.org/protocol/rsm after -get body
+}
+proc sub_mam_start {iq} {
+    set qnode [lindex [xsearch $iq query -ns urn:xmpp:mam:2] 0]
+    foreach f [xsearch $qnode x field] {
+        if {[xsearch $f -get @var] eq "start"} { return [xsearch $f value -get body] }
+    }
+    return ""
+}
+
+test message-mucsub-archived-copies-do-not-move-the-rooms-walk-start \
+    {MUC/Sub copies the account's walk files in a room's chat before the room is joined leave the room's walk starting after the last row read from the room, not after the newest copy} \
+    {*}$sub_common -body {
+        sub_room_row s1 2026-10-01T02:00:00Z
+        sub_ready
+        sub_mam_answer_at [sub_mam_iq] [list \
+            u7 2026-10-01T08:49:00Z [sub_archived_event [sub_msg bob "while nobody was in" r7]] \
+            u8 2026-10-01T10:09:00Z [sub_archived_event [sub_msg bob "again nobody in" r8]]]
+        set bodies [lmap m [sub_rows $::room?join] {dict get $m content body}]
+        set frontier [$::_client message RoomFrontier $::room?join get]
+        sub_join
+        sub_answer_info
+        set peek [sub_mam_iq $::room]
+        list [llength $bodies] [dict get $frontier value] \
+            [dict get [$::_client message MucWalkStart $::room?join] value] \
+            [sub_mam_start $peek]
+    } -result {3 s1 s1 2026-10-01T01:55:00Z}
+
+test message-mucsub-archived-copies-gap-is-walked-at-the-join \
+    {the room's peek not reaching the row last read from the room, its walk goes on after that row and brings what the room said between the MUC/Sub copies} \
+    {*}$sub_common -body {
+        sub_room_row s1 2026-10-01T02:00:00Z
+        sub_ready
+        sub_mam_answer_at [sub_mam_iq] [list \
+            u7 2026-10-01T08:49:00Z [sub_archived_event [sub_msg bob "while nobody was in" r7]]]
+        sub_join
+        sub_answer_info
+        # The peek: the room's newest rows, short of s1.
+        set peek [sub_mam_iq $::room]
+        set qid [xsearch $peek query -ns urn:xmpp:mam:2 -get @queryid]
+        $::_client mam onResultMessage [j message -from $::room {
+            j result -ns urn:xmpp:mam:2 -id r9 -queryid $qid {
+                j forwarded -ns urn:xmpp:forward:0 {
+                    j delay -ns urn:xmpp:delay -stamp 2026-10-01T10:30:00Z
+                    j #as-is [sub_msg bob "the newest" r9]
+                }
+            }
+        }]
+        $::_client iq feed [j iq -type result -id [dict get $peek attrs id] -from $::room {
+            j fin -ns urn:xmpp:mam:2 {
+                j set -ns http://jabber.org/protocol/rsm { j first -body r9; j last -body r9 }
+            }
+        }]
+        update idletasks
+        set walk [sub_mam_iq $::room]
+        set after [sub_mam_after $walk]
+        sub_mam_answer_at $walk [list \
+            r2 2026-10-01T02:27:00Z [sub_msg me "from the phone" r2] \
+            r7 2026-10-01T08:49:00Z [sub_msg bob "while nobody was in" r7] \
+            r5 2026-10-01T09:04:00Z [sub_msg me "from the phone again" r5] \
+            r9 2026-10-01T10:30:00Z [sub_msg bob "the newest" r9]]
+        list $after [lmap m [sub_rows $::room?join] {dict get $m content body}] \
+            [$::_client message RoomFrontier $::room?join get] \
+            [llength [$::_client message messagestore hole list $::room?join]]
+    } -result {s1 {{read in the room} {from the phone} {while nobody was in} {from the phone again} {the newest}} {} 0}
+
+test message-mucsub-live-copy-out-of-the-room-keeps-the-rooms-walk-start \
+    {a live MUC/Sub message of a room we are not in leaves the room's next walk starting after the last row read from the room} \
+    {*}$sub_common -body {
+        sub_room_row s1 2026-10-01T02:00:00Z
+        sub_ready
+        sub_mam_answer [sub_mam_iq] {}
+        sub_deliver [sub_msg bob "came over MUC/Sub" s2]
+        update idletasks
+        list [llength [sub_rows $::room?join]] \
+            [dict get [$::_client message MucWalkStart $::room?join] value]
+    } -result {2 s1}
+
 # The user, 2026-11-18 (app 0.8.11): a room's notice opened a 1:1 chat with
 # the room's bare JID, and its page asked our archive with=room: ejabberd
 # answers the MUC/Sub events it keeps for us (and a groupchat any archive
