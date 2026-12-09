@@ -78,6 +78,16 @@
 #   live stanza-id, which nothing names in the archive, so a row deleted
 #   here comes back with it (each copy answered twice besides,
 #   test_message_delete); no XEP-0425 moderation (test_retraction).
+# And (2026-12-09, test_catchup_e2e.tcl, from the source of 5.1.2 and its
+#   monitoring 2.8.0 and pushnotification 1.1.1 plugins): the archive keeps
+#   only messages with a <body/> (ArchiveInterceptor), whatever their hints;
+#   PEP notifications go out untyped; the offline store (store_and_bounce,
+#   100 KB a user by default) bounces what is over its quota though the
+#   archive kept it; a session it could not resume has its unacknowledged
+#   messages routed on (StreamManager onClose) with a <delay/> of its own,
+#   to the offline store or a new session; and the push plugin pushes for
+#   every message with a body delivered to a session, online or not.
+#   XMPP_OFFLINE and XMPP_S2S_PEERS (above) put the store and federation in.
 # And (2026-11-30, rc11): a room keeps stamping stanza-ids with
 #   muc#roomconfig_enablelogging 0, and its form has no other archive
 #   field, so no room here goes without them (test_muc_readers).
@@ -112,6 +122,44 @@ RESTAPI_SECRET="tacky-rig-restapi-secret"
 UPLOAD_PORT_HOST="${XMPP_UPLOAD_PORT:-$((HTTP_PORT_HOST + 163))}"
 export XMPP_UPLOAD_PORT="$UPLOAD_PORT_HOST"
 
+# Federation with a peer rig on this host (tests/servers/s2s_pair.sh, as
+# with_ejabberd.sh's and with_prosody.sh's XMPP_S2S_PEERS have it): an s2s
+# listener XMPP_S2S_PORT, else the client port plus 47, published on the
+# loopback; XMPP_S2S_PEERS names the peer's domains and XMPP_S2S_PEER_PORT
+# its s2s port, which Openfire dials for each of them (dnsutil.dnsOverride:
+# no SRV lookup) at 127.0.0.1 inside its own namespace, forwarded to the
+# host's loopback by pasta (-T). In the clear (each rig's CA is its own)
+# and authenticated by dialback, as the other rigs do it. Without
+# XMPP_S2S_PEERS: no s2s at all.
+S2S_PORT_HOST="${XMPP_S2S_PORT:-$((PORT_HOST + 47))}"
+S2S_PROPS="xmpp.server.socket.active=false"
+S2S_NET=()
+S2S_PUBLISH=()
+if [ -n "${XMPP_S2S_PEERS-}" ]; then
+  [ -n "${XMPP_S2S_PEER_PORT-}" ] || { echo "with_openfire.sh: XMPP_S2S_PEERS needs XMPP_S2S_PEER_PORT" >&2; exit 1; }
+  export XMPP_S2S_PORT="$S2S_PORT_HOST"
+  override=""
+  for h in $XMPP_S2S_PEERS; do override="${override}{${h},127.0.0.1:${XMPP_S2S_PEER_PORT}}"; done
+  S2S_PROPS="xmpp.server.socket.active=true
+xmpp.server.socket.port=${S2S_PORT_HOST}
+xmpp.server.tls.policy=disabled
+xmpp.server.dialback.enabled=true
+xmpp.server.certificate.verify=false
+xmpp.server.certificate.accept-selfsigned=true
+dnsutil.dnsOverride=${override}"
+  S2S_NET=(--network "pasta:-T,${XMPP_S2S_PEER_PORT}")
+  S2S_PUBLISH=(-p "127.0.0.1:${S2S_PORT_HOST}:${S2S_PORT_HOST}")
+fi
+
+# The offline store (XMPP_OFFLINE, Openfire's xmpp.offline.type): drop by
+# default, as the other rigs keep none (see the header's last fault);
+# store_and_bounce is a production Openfire's default, with its 100 KB a user
+# (xmpp.offline.quota, XMPP_OFFLINE_QUOTA), which test_catchup_e2e.tcl's
+# cases run against (tests/servers/s2s_pair.sh sets it).
+OFFLINE_TYPE="${XMPP_OFFLINE:-drop}"
+OFFLINE_QUOTA="${XMPP_OFFLINE_QUOTA:-102400}"
+export XMPP_OFFLINE="$OFFLINE_TYPE"
+
 export XMPP_SERVER="openfire"
 # No SASL2 in Openfire (5.1.2): the accounts sign in with sasl2 0
 # (helpers.tcl server_tacky).
@@ -130,7 +178,8 @@ _check_ready() {
     && lib_port_open "${PORT_HOST}" \
     && lib_port_open "${COMPONENT_PORT_HOST}" \
     && lib_port_open "${HTTP_PORT_HOST}" \
-    && lib_port_open "${UPLOAD_PORT_HOST}"
+    && lib_port_open "${UPLOAD_PORT_HOST}" \
+    && { [ -z "${XMPP_S2S_PEERS-}" ] || lib_port_open "${S2S_PORT_HOST}"; }
 }
 
 _register_user() {
@@ -158,10 +207,11 @@ chmod 644 "${TEST_DIR}/conf/server.p12"
 # ─── Openfire properties ─────────────────────────────────────────────────────
 
 cat > "${TEST_DIR}/conf/props" <<PROPS
-# c2s with STARTTLS on the rig's port; no direct TLS, no s2s.
+# c2s with STARTTLS on the rig's port; no direct TLS; s2s only with a peer
+# rig (XMPP_S2S_PEERS above).
 xmpp.socket.plain.port=${PORT_HOST}
 xmpp.socket.ssl.active=false
-xmpp.server.socket.active=false
+${S2S_PROPS}
 xmpp.multiplex.socket.active=false
 xmpp.proxy.enabled=false
 # XEP-0114: any component domain, with _lib.sh's secret.
@@ -185,11 +235,13 @@ plugin.restapi.enabled=true
 plugin.restapi.httpAuth=secret
 plugin.restapi.secret=${RESTAPI_SECRET}
 register.inband=true
-# No offline store, as on the other rigs (no mod_offline): MAM is what a
-# client catches up from. Openfire's flood of stored messages at the first
-# presence carries no stanza-id and comes in no fixed order within one
+# No offline store by default, as on the other rigs (no mod_offline): MAM is
+# what a client catches up from. Openfire's flood of stored messages at the
+# first presence carries no stanza-id and comes in no fixed order within one
 # millisecond (ofOffline ORDER BY creationDate), beside the archive walk.
-xmpp.offline.type=drop
+# XMPP_OFFLINE (above) puts a production server's store back.
+xmpp.offline.type=${OFFLINE_TYPE}
+xmpp.offline.quota=${OFFLINE_QUOTA}
 # Romeo among the server's admins, as the ejabberd rig names him in its
 # XEP-0157 admin-addresses: Openfire lists its admins there and nothing
 # else, and test_stickers' catalogue is owned by one of them; stka, its
@@ -211,6 +263,8 @@ fi
 
 "$CTR" run -d \
   --name "${CONTAINER_NAME}" \
+  ${S2S_NET[@]+"${S2S_NET[@]}"} \
+  ${S2S_PUBLISH[@]+"${S2S_PUBLISH[@]}"} \
   -p "127.0.0.1:${PORT_HOST}:${PORT_HOST}" \
   -p "127.0.0.1:${HTTP_PORT_HOST}:${HTTP_PORT_HOST}" \
   -p "127.0.0.1:${UPLOAD_PORT_HOST}:${UPLOAD_PORT_HOST}" \

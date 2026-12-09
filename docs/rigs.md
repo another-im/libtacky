@@ -6,6 +6,14 @@ rig per server: the server in a container, the OMEMO echo bots beside it
 off it (`notProsody`, `notEjabberd`, ...) and skipped there; each
 launcher's header says what its server lacks.
 
+Two rigs federate over s2s on the loopback with `tests/servers/s2s_pair.sh`
+(the first rig Openfire, ejabberd or Prosody on example.local with the OMEMO
+bots, the peer ejabberd or Prosody on remote.local; the suites get the peer
+as `E2E_REMOTE_*`, the `s2sRig` constraint). Openfire's offline store is off
+on its rig unless `XMPP_OFFLINE` names one; the pair turns on a production
+server's (`store_and_bounce`). `test_catchup_e2e.tcl` runs on every rig and
+pair.
+
 `tools/rig-matrix.py` writes both tables below, and `make stats` runs it.
 Do not edit them by hand.
 
