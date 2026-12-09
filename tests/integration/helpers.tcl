@@ -446,7 +446,23 @@ tacky::type TcpProxy {
 
     method port {} { return $localPort }
 
+    # 1: every connection is closed as it comes, nothing forwarded -- a
+    # server out of reach (a VPN off, a firewall), the client's dials
+    # failing until `refuse 0`.
+    # hold: every connection is kept open and silent instead, as a route
+    # that swallows the packets does (the dial waits for its timeout).
+    variable refusing 0
+    method refuse {on} { set refusing [expr {$on eq "hold" ? "hold" : !!$on}] }
+
     method OnAccept {chan addr port} {
+        if {$refusing eq "hold"} {
+            lappend frozen $chan
+            return
+        }
+        if {$refusing} {
+            catch {close $chan}
+            return
+        }
         set clientSock $chan
         set serverSock [socket $serverHost $serverPort]
         foreach s [list $clientSock $serverSock] {

@@ -147,7 +147,7 @@ namespace eval ::test::catchup_rooms {
         array unset Sent
         array set Sent {}
         set Tag r[clock microseconds]
-        server_tacky
+        server_tacky {*}$::test::catchup_rooms::Profile
         set waits {}
         foreach acc [list $OWNER $PEER $ME] {
             set u [lindex [split $acc @] 0]
@@ -191,6 +191,7 @@ namespace eval ::test::catchup_rooms {
             wait_value ::test::catchup_rooms::j 1 $TIMEOUT
             wait_value ::test::catchup_rooms::bm 1 $TIMEOUT
             tacky unlisten $l
+            if {$::test::catchup_rooms::SubToo} { subscribe $room }
             $owner muc say -jid $room -body "anchor $Tag $r"
         }
         [tacky client $PEER] conn writeImmediate [j message -type chat -to $ME {
@@ -247,9 +248,48 @@ namespace eval ::test::catchup_rooms {
         flush [list $OWNER $PEER]
     }
 
+    # 1: setup subscribes the recipient to each room (MUC/Sub) beside its
+    # bookmark, as the app joins a room.
+    variable SubToo 0
+    # tacky_init options for setup's front end ({} a transient one).
+    variable Profile {}
+    proc subscribe {room} {
+        variable OWNER
+        variable ME
+        variable TIMEOUT
+        set owner [tacky client $OWNER]
+        set ::test::catchup_rooms::cfg ""
+        $owner muc get_config -jid $room \
+            -command {apply {args { set ::test::catchup_rooms::cfg [list ok $args] }}} \
+            -onerror {apply {m { set ::test::catchup_rooms::cfg [list error $m] }}}
+        wait_var ::test::catchup_rooms::cfg $TIMEOUT
+        lassign $::test::catchup_rooms::cfg ok form
+        if {$ok ne "ok"} { error "no configuration form for $room: $form" }
+        set form [lindex $form 0]
+        set ::test::catchup_rooms::cfg ""
+        $owner muc set_config -jid $room -form [::tacky::forms::apply $form \
+            {muc#roomconfig_persistentroom 1 muc#roomconfig_allow_subscription 1}] \
+            -command {apply {args { set ::test::catchup_rooms::cfg ok }}} \
+            -onerror {apply {m { set ::test::catchup_rooms::cfg [list error $m] }}}
+        wait_var ::test::catchup_rooms::cfg $TIMEOUT
+        if {$::test::catchup_rooms::cfg ne "ok"} { error "$room not configured: $::test::catchup_rooms::cfg" }
+        set ::test::catchup_rooms::cfg ""
+        tacky mucsub subscribe -acc $ME -jid $room -nick me \
+            -command {apply {args { set ::test::catchup_rooms::cfg ok }}} \
+            -onerror {apply {m { set ::test::catchup_rooms::cfg [list error $m] }}}
+        wait_var ::test::catchup_rooms::cfg $TIMEOUT
+        if {$::test::catchup_rooms::cfg ne "ok"} { error "$room: no subscription: $::test::catchup_rooms::cfg" }
+    }
+
     variable Proxy ""
     proc cleanup {} {
         variable Proxy
+        set ::test::catchup_rooms::SubToo 0
+        set i [lsearch -exact $::test::catchup_rooms::Profile -config-dir]
+        if {$i >= 0} {
+            catch {file delete -force [file dirname [lindex $::test::catchup_rooms::Profile $i+1]]}
+        }
+        set ::test::catchup_rooms::Profile {}
         catch {server_tacky_destroy}
         if {$Proxy ne ""} {
             catch {$Proxy drain}
@@ -827,6 +867,81 @@ namespace eval ::test::catchup_rooms {
             }
             verify
         } -result {}
+
+    # The account comes back with its server out of reach (libtacky#72: a
+    # desktop started with its VPN off): its dials fail, the session waits
+    # and dials again, and the first stream it gets is a later one, not the
+    # one the enable started. That first stream catches up as a startup's
+    # does: the 1:1 and every room come back whole, without a restart.
+    # bookmarked/subscribed: the rooms by bookmark alone or MUC/Sub too (as
+    # the app joins); long: out of reach past the iq offline deadline;
+    # restarted: a new process on the same store; held: a dial that hangs
+    # until its timeout; netback: the host's network words at the return.
+    foreach {tag sub late} {bookmarked 0 1 subscribed 1 1 subscribed-at-once 1 0 long 1 2 restarted 1 3 held 1 4 netback 1 5} {
+    test catchup-rooms-late-first-connect-$tag \
+        "$tag: the account enabled while its server is out of reach, reaching it only after failed dials: once connected, the 1:1 and every room come back whole (subscribed-at-once: the same, reached at once)" \
+        {*}$common -constraints {withServer notOpenfire} -body [string map [list @SUB@ $sub @LATE@ $late] {
+            variable Proxy
+            variable ME
+            set ::test::catchup_rooms::SubToo @SUB@
+            if {@LATE@ == 3} {
+                set dir /tmp/catchup-rooms-[pid]
+                file delete -force $dir
+                file mkdir $dir/cfg $dir/data $dir/cache
+                set ::test::catchup_rooms::Profile [list -transient 0 -config-dir $dir/cfg \
+                    -data-dir $dir/data -cache-dir $dir/cache]
+            }
+            setup 5 5 1
+            $Proxy refuse [expr {@LATE@ == 4 ? "hold" : @LATE@ > 0}]
+            if {@LATE@ == 3} {
+                # A new process on the same store, as the app started again.
+                catch {tacky destroy}
+                server_tacky {*}$::test::catchup_rooms::Profile
+            }
+            set ::test::catchup_rooms::waits 0
+            set l [tacky listen conn <State> -acc $ME {apply {{ev} {
+                if {[dict get $ev -state] eq "waiting"} { incr ::test::catchup_rooms::waits }
+            }}}]
+            arm
+            try {
+                tacky account enable -acc $ME
+                if {@LATE@ == 2} {
+                    # Longer out of reach than a request waits for a
+                    # session (iq -offline-timeout, two minutes by default).
+                    [tacky client $ME] iq configure -offline-timeout 2000
+                    wait_value ::test::catchup_rooms::waits 4 $TIMEOUT
+                } elseif {@LATE@ == 4} {
+                    # A dial that hangs, then the route back while the next
+                    # one is still waiting for its answer.
+                    [tacky client $ME] conn configure -connect-timeout 4000
+                    wait_value ::test::catchup_rooms::waits 1 $TIMEOUT
+                    settle 2000
+                } elseif {@LATE@} { wait_value ::test::catchup_rooms::waits 2 $TIMEOUT }
+                set before [list $::test::catchup_rooms::accDone [array size ::test::catchup_rooms::roomDone]]
+                $Proxy refuse 0
+                if {@LATE@ == 5} {
+                    # The route back is the network changing under the host,
+                    # which says so (installNetworkWatch: set_online 1 and
+                    # network_changed), more than once as interfaces settle.
+                    set c [tacky client $ME]
+                    $c conn set_online 1
+                    $c conn network_changed
+                    foreach ms {30 80 150 300 600 1200} {
+                        after $ms [list catch [list $c conn network_changed]]
+                    }
+                }
+                await
+            } finally {
+                tacky unlisten $l
+                disarm
+            }
+            # A subscribed room's rows come on the account's walk as well
+            # as on the room's own after its join: allowed a while past
+            # the brackets.
+            catch {waitUntil {[::test::catchup_rooms::verify] eq ""} 20000}
+            list $before [verify]
+        }] -result {{0 0} {}}
+    }
 
     # What the rooms' <CatchupDone> counts added up to for $room in the
     # last comeBack.
