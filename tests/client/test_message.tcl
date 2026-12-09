@@ -786,6 +786,35 @@ test message-live-resumed-stamp-before-the-link-was-last-heard-is-the-peers \
             [expr {[dict get [lindex [msg_store_latest alice@example.com] 0] timestamp] >= $before}]
     } -result {1 1}
 
+# A PEP notification (a contact's node, its last item sent at our
+# presence; here one of a node no module reads, which pubsub.tcl passes
+# on) is not the contact writing: it leaves the offline window open,
+# and the flush behind it keeps its stamps. Openfire sends them untyped,
+# ahead of its offline store (2026-12-09, test_catchup_e2e.tcl on
+# Openfire: the flush filed at its arrival, above what the archive dated
+# before it).
+test message-live-offline-window-outlasts-a-pep-notification \
+    {a contact's PEP notification with no type, ahead of the offline flush, leaves the window open: the flushed message is filed at its server stamp} \
+    {*}$msg_common \
+    -body {
+        [$::_client store] commit [list [::tacky::core::storage::op_module_put_text \
+            [$::_client account_id] message server_offset 0]]
+        msg_ready
+        $::_client conn feed [j message -from alice@example.com -id pep1 {
+            j event -ns http://jabber.org/protocol/pubsub#event {
+                j items -node urn:example:unhandled:0 {
+                    j item -id current { j x -ns urn:example:unhandled:0 }
+                }
+            }
+        }]
+        set stamp [msg_recent_stamp 30]
+        $::_client conn feed [j message -type chat -id pf1 -from alice@example.com/phone {
+            j body -body "stored while we were away"
+            j delay -ns urn:xmpp:delay -from test.example.com -stamp $stamp
+        }]
+        expr {[dict get [lindex [msg_store_latest alice@example.com] end] timestamp] == [ParseTimestamp $stamp]}
+    } -result 1
+
 # The `start` a MAM query's form asks from, "" for none.
 proc msg_mam_start {iq} {
     foreach f [xsearch $iq query -ns urn:xmpp:mam:2 x -ns jabber:x:data field] {

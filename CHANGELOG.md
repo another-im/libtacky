@@ -7,6 +7,13 @@ Added
   told before its rows' <Remove> and <Item>.
 
 Fixed
+- Messages a server stored offline keep the time it stored them at when a
+  contact's PEP notification comes before them: an untyped one (Openfire
+  sends them so) no longer ends the offline window, which had the flush
+  filed at its arrival, the newest of a chat's messages under older ones
+  the archive dated before them and the chat list's last message stale
+  (the report of 2026-12-09: an Openfire contact's OMEMO message pushed,
+  not there on open).
 - A room's private chat follows its occupant to a new nick: a 303 moves
   room/old to room/new (history, pin, unread mark, mute), and a private
   message under another nick with the occupant-id (or, where the room

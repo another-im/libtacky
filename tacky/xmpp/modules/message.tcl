@@ -4899,8 +4899,17 @@ tacky::type tacky_message {
             if {[string match {*\?join} $chatJid]} {
                 dict unset JoinHistory [jid norm [jid bare [regsub {\?join$} $chatJid {}]]]
             } elseif {$fromBare ne [jid norm [jid bare $myJid]]
+                    && [xsearch $stanza event -ns http://jabber.org/protocol/pubsub#event -get node] eq ""
                     && ([catch {$client replaying} replayed] || !$replayed)} {
-                # A row the call tier kept is no live message.
+                # A row the call tier kept is no live message. Nor is a PEP
+                # notification: the server's delivery of a contact's node
+                # (its last item at our presence, beside the flush), not the
+                # contact writing. Openfire sends them with no type, so
+                # they come this way, and they came before its offline
+                # store's messages: the window closed on them and the
+                # flushed messages were filed at their arrival, the newest
+                # of a contact's under ones the archive dated before them
+                # (2026-12-09, test_catchup_e2e.tcl on Openfire).
                 $self CloseOfflineWindow
             }
             return $now
