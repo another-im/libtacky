@@ -502,6 +502,7 @@ tacky::type ::tacky::core::wire::jsonify_type {
         account/untrust_certificate string
         account/server_info     server_info
         account/xml_console     {dict {enabled bool backlog {list {dict {bytes int ts int}}}}}
+        debugtap/write          bool
         account/outage_status   {dict {addresses list fetched_at int active bool planned bool beginning int expected_end int messages {map string}}}
         account/inspect_conversations_backup {dict {version int created int exists bool}}
         account/import_conversations_backup {dict {created bool messages int duplicates int chats int skipped int device int sessions int devices int}}

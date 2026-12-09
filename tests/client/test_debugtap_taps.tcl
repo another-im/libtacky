@@ -88,6 +88,23 @@ test debugtap-write-takes-xml-text {a stanza given as XML text, as a JSON host s
         list [xsearch $sent -get @id] [xsearch $sent ping -get ns] [tapped]
     } -result [list console-2 urn:xmpp:ping [list [list 1 out iq]]]
 
+test debugtap-write-answers-a-request-once-the-stanza-went-out {a write sent as a request (with -command and -onerror, as the JSON wire sends one with a token) answers 1 after the stanza reached the session, and a refusal answers with the reason} \
+    {*}$reg_common -body {
+        set id [tacky debugtap on -token ""]
+        set h [mocksession::last]
+        tacky debugtap write -tap $id -stanza "<iq type='get' id='console-3'><ping xmlns='urn:xmpp:ping'/></iq>" \
+            -command {set ::dtw ok} -onerror {set ::dtw err}
+        set went [xsearch [lindex [mocksession::sent $h] end] -get @id]
+        tacky debugtap write -tap $id -stanza "<iq/><iq/>" -command {set ::dtw ok} -onerror {set ::dtw err}
+        set answers {}
+        foreach e $::_emitted {
+            if {[lindex $e 0] ne "callback"} continue
+            set r [dict get [lrange $e 2 end] -result]
+            lappend answers [lindex $e 1] [expr {[lindex $e 1] eq "<Error>" ? [string match "debugtap write: not a stanza: *" $r] : $r}]
+        }
+        list $went $answers
+    } -result {console-3 {<Result> 1 <Error> 1}}
+
 test debugtap-write-refuses-text-that-is-no-stanza {XML text that does not parse is refused with the reason and nothing is sent} \
     {*}$reg_common -body {
         set id [tacky debugtap on -token ""]

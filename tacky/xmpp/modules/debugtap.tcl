@@ -51,7 +51,9 @@ tacky::type tacky_debugtap {
     # schema's type), parsed here as the stream would read it: inside the
     # jabber:client default namespace, so a console's <iq/> needs no xmlns.
     # Text that is not exactly one element is refused with nothing sent.
-    method write {args} {
+    # A request (since 1.3.9): answers 1 once the stanza is handed to the
+    # stream, the refusal as its error, so a console knows it went.
+    tackymethod write {args} {
         array set opts $args
         if {![info exists Taps($opts(-tap))]} {
             error "debugtap write: no such tap: $opts(-tap)"
@@ -70,6 +72,7 @@ tacky::type tacky_debugtap {
             set stanza [lindex $kids 0]
         }
         {*}[dict get $Taps($opts(-tap)) conn] writeStanza $stanza
+        return 1
     }
 
     # A console is a debug view a host may keep, so the stanza reaches it

@@ -3,6 +3,10 @@
 ## Unreleased
 
 Added
+- debugtap write answers as a request: 1 once the stanza is handed to the
+  stream and its refusal as the error, so the XML console can say a raw
+  stanza went (before, a notify that answered only a refusal). A host
+  sending it as a notify still can.
 - chatlist <Moved> `from` `to`: a chat is another chat JID from now on,
   told before its rows' <Remove> and <Item>.
 

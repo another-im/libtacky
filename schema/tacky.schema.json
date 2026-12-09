@@ -5647,13 +5647,14 @@
           "reply": "int"
         },
         "write": {
-          "kind": "notify",
-          "doc": "Send a raw stanza through a tap, for the XML console. The XML text is read as the stream reads it, in the jabber:client namespace, so an <iq/> needs no xmlns; text that is not exactly one element is refused, with nothing sent (until now only a parsed node went out, and XML text from a JSON host was refused).",
+          "kind": "request",
+          "doc": "Send a raw stanza through a tap, for the XML console. The XML text is read as the stream reads it, in the jabber:client namespace, so an <iq/> needs no xmlns; text that is not exactly one element is refused, with nothing sent (until now only a parsed node went out, and XML text from a JSON host was refused). Since 1.3.9 a request: it answers 1 once the stanza is handed to the stream and the refusal as its error; before, a notify that answered a refusal only, so a host could not tell a stanza sent from one still waiting. A host that sends it as a notify still can.",
           "since": "0.18.0-alpha1",
           "args": {
             "stanza": {"type": "string", "required": true, "doc": "A stanza, as XML text."},
             "tap": {"type": "int", "required": true, "doc": "The debug tap id `debugtap on` returned."}
-          }
+          },
+          "reply": "bool"
         }
       },
       "events": {
