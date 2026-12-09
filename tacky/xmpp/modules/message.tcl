@@ -7266,6 +7266,14 @@ tacky::type tacky_message {
     # room they are an error. noping and active are read off what arrives,
     # never sent.
     #
+    # In a room a person's mention goes in the body as the plain nick, the
+    # way XEP-0513's example writes it, so a client without explicit
+    # mentions still alerts on its nick in the text: an "@" a span starts
+    # with is dropped from the body and the span covers the nick alone, and
+    # one that opens the message gets the conventional ":" after it
+    # ("@ann hi" goes as "ann: hi"; PlainNickMentions). Group mentions
+    # ("@all") are sent as given.
+    #
     # Answers the stored row's timestamp (the key its <New> carries), so a
     # host can match the bubble it drew while waiting.
     tackymethod send {args} {
@@ -7300,8 +7308,11 @@ tacky::type tacky_message {
         if {[$self MatrixRoutes $opts(-chat)]} {
             return [$client matrix Send {*}[ReplyTsOut [array get opts]]]
         }
-        set mentions [$self ResolveMentions $opts(-chat) \
-            [CheckMentions $opts(-body) $opts(-mentions)]]
+        set checked [CheckMentions $opts(-body) $opts(-mentions)]
+        if {[IsRoomChatJid $opts(-chat)]} {
+            lassign [PlainNickMentions $opts(-body) $checked] opts(-body) checked
+        }
+        set mentions [$self ResolveMentions $opts(-chat) $checked]
 
         set ts [tacky::clock microseconds]
         set oid [new_wire_id]
@@ -17869,6 +17880,69 @@ proc CaptionMentions {raw caption mentions} {
         }]
     }
     return [CheckMentions $caption $mentions]
+}
+
+# The body and the checked mentions (CheckMentions) of a room message as
+# they go out: each person's span that starts with "@" (and holds more)
+# loses it from the body, the spans after moved back; the first of them,
+# when it opened the message and stands before white space or the end,
+# gets ":" after it ("nick: "), unless a ":" or "," is there already.
+# Group mentions and spans without an "@" are left as they are.
+proc PlainNickMentions {body mentions} {
+    set drop {}
+    foreach m $mentions {
+        if {[dict getdef $m kind ""] ni {"" user}} continue
+        set b [dict get $m begin]
+        if {[dict get $m end] - $b > 1 && [string index $body $b] eq "@"} {
+            lappend drop $b
+        }
+    }
+    if {![llength $drop]} { return [list $body $mentions] }
+    set drop [lsort -integer -unique $drop]
+    # code points before $at that go
+    set gone [list apply {{drop at} {
+        set n 0
+        foreach d $drop { if {$d < $at} { incr n } }
+        return $n
+    }} $drop]
+    set out ""
+    set from 0
+    foreach d $drop {
+        append out [string range $body $from [expr {$d - 1}]]
+        set from [expr {$d + 1}]
+    }
+    append out [string range $body $from end]
+    set mentions [lmap m $mentions {
+        set b [dict get $m begin]
+        set e [dict get $m end]
+        # A group's 0 and 0 marks no span and stays so.
+        if {$e > $b} {
+            dict set m begin [expr {$b - [{*}$gone $b]}]
+            dict set m end [expr {$e - [{*}$gone $e]}]
+        }
+        set m
+    }]
+    # "@nick" opening the message: "nick: ".
+    if {[lindex $drop 0] == 0} {
+        foreach m $mentions {
+            if {[dict getdef $m kind ""] in {"" user} && [dict get $m begin] == 0} {
+                set e [dict get $m end]
+                set next [string index $out $e]
+                if {$next eq "" || [string is space $next]} {
+                    set out [string cat [string range $out 0 [expr {$e - 1}]] : [string range $out $e end]]
+                    set mentions [lmap x $mentions {
+                        if {[dict get $x begin] >= $e && [dict get $x end] > $e} {
+                            dict set x begin [expr {[dict get $x begin] + 1}]
+                            dict set x end [expr {[dict get $x end] + 1}]
+                        }
+                        set x
+                    }]
+                }
+                break
+            }
+        }
+    }
+    return [list $out $mentions]
 }
 
 proc CheckMentions {body mentions} {

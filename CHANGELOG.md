@@ -16,6 +16,14 @@ Added
 - chatlist <Moved> `from` `to`: a chat is another chat JID from now on,
   told before its rows' <Remove> and <Item>.
 
+Changed
+- message send in a room writes a person's mention as the plain nick, as
+  XEP-0513's example does: a span that starts with "@" loses it from the
+  body (the reference and the <mention/> over the nick alone), and one that
+  opens the message goes as "nick: ". Clients without explicit mentions
+  alert on their nick in the text, which "@nick" did not match. Group
+  mentions ("@all") go as given.
+
 Fixed
 - A room's history is no longer torn after an absence: the room's walk
   starts below what our archive filed for the room while no device of

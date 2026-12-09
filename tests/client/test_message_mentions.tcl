@@ -1027,3 +1027,58 @@ test mentions-explicit-what-we-send-reads-back-as-one-mention-each \
             list [dict get $m begin] [dict get $m end] [dict get $m kind]
         }]
     } -result {1 {{3 8 user} {10 14 everyone} {15 19 role}}}
+
+# The owner's ruling of 2026-12-09: a mention goes in a room's body as the
+# plain nick (XEP-0513's example 1), so a client without explicit mentions
+# alerts on its nick in the text; "nick: " where it opens the message.
+proc mn_wire_body {to} {
+    foreach st [$::_client conn get_written] {
+        if {[dict get $st tag] eq "message" && [xsearch $st -get @to] eq $to} { set last $st }
+    }
+    xsearch $last body -get body
+}
+
+test mentions-send-plain-nick-mid-text \
+    {a person's span over "@Alice" in a room goes out as "Alice", the reference and the row's span over the nick alone, a later span moved back} \
+    {*}$common -body {
+        mn_join_room room@muc.example.com me
+        tacky message send -acc $acc -chat room@muc.example.com?join -body "hi @Alice and @Bob!" \
+            -mentions [list [dict create begin 3 end 9 uri xmpp:room@muc.example.com/Alice] \
+                            [dict create begin 14 end 18 uri xmpp:room@muc.example.com/Bob]]
+        set body [mn_wire_body room@muc.example.com]
+        set row [lindex [mn_room_rows room@muc.example.com] end]
+        list $body [lindex [mn_wire room@muc.example.com] 0] [dict get $row body] \
+            [lmap m [dict get $row mentions] {
+                string range [dict get $row body] [dict get $m begin] [expr {[dict get $m end] - 1}]
+            }]
+    } -result {{hi Alice and Bob!} {{3 8 xmpp:room@muc.example.com/Alice} {13 16 xmpp:room@muc.example.com/Bob}} {hi Alice and Bob!} {Alice Bob}}
+
+test mentions-send-plain-nick-opens-with-colon \
+    {"@Alice hi" opening a room message goes out as "Alice: hi", the span over "Alice"; "Alice, hi" and a plain "Alice hi" go as given} \
+    {*}$common -body {
+        mn_join_room room@muc.example.com me
+        set out {}
+        foreach {body e} {"@Alice hi" 6 "@Alice" 6 "@Alice, hi" 6 "Alice hi" 5} {
+            tacky message send -acc $acc -chat room@muc.example.com?join -body $body \
+                -mentions [list [dict create begin 0 end $e uri xmpp:room@muc.example.com/Alice]]
+            lappend out [mn_wire_body room@muc.example.com] [lindex [mn_wire room@muc.example.com] 0]
+        }
+        set out
+    } -result {{Alice: hi} {{0 5 xmpp:room@muc.example.com/Alice}} Alice: {{0 5 xmpp:room@muc.example.com/Alice}} {Alice, hi} {{0 5 xmpp:room@muc.example.com/Alice}} {Alice hi} {{0 5 xmpp:room@muc.example.com/Alice}}}
+
+test mentions-send-plain-nick-leaves-groups-and-chats \
+    {"@all" (a group) keeps its "@" and moves with the body; a 1:1 chat's body goes as given} \
+    {*}$common -body {
+        mn_join_room room@muc.example.com me
+        tacky message send -acc $acc -chat room@muc.example.com?join -body "@Bob and @all look" \
+            -mentions [list [dict create begin 0 end 4 uri xmpp:room@muc.example.com/Bob] \
+                            [dict create begin 9 end 13 kind everyone]]
+        set a [list [mn_wire_body room@muc.example.com] [lindex [mn_wire room@muc.example.com] 1]]
+        $::_client omemo set_enabled -jid alice@example.com -value 0
+        tacky message send -acc $acc -chat alice@example.com -body "@bob hi" \
+            -mentions [list [dict create begin 0 end 4 uri xmpp:bob@example.com]]
+        set st [lindex [$::_client conn get_written] end]
+        lappend a [xsearch $st body -get body]
+    } -result {{Bob: and @all look} {{start 9 end 13 type urn:xmpp:mentions:0#channel} {begin 9 end 13 mentions urn:xmpp:mentions:0#channel}} {@bob hi}}
+
+cleanupTests
