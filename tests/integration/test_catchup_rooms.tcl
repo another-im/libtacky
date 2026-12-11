@@ -877,10 +877,12 @@ namespace eval ::test::catchup_rooms {
     # the app joins); long: out of reach past the iq offline deadline;
     # restarted: a new process on the same store; held: a dial that hangs
     # until its timeout; netback: the host's network words at the return.
+    # The MUC/Sub variants (sub 1) need a server with MUC/Sub: not on
+    # Prosody or MongooseIM, as test_mucsub.
     foreach {tag sub late} {bookmarked 0 1 subscribed 1 1 subscribed-at-once 1 0 long 1 2 restarted 1 3 held 1 4 netback 1 5} {
     test catchup-rooms-late-first-connect-$tag \
         "$tag: the account enabled while its server is out of reach, reaching it only after failed dials: once connected, the 1:1 and every room come back whole (subscribed-at-once: the same, reached at once)" \
-        {*}$common -constraints {withServer notOpenfire} -body [string map [list @SUB@ $sub @LATE@ $late] {
+        {*}$common -constraints [expr {$sub ? {withServer notProsody notOpenfire notMongoose} : {withServer notOpenfire}}] -body [string map [list @SUB@ $sub @LATE@ $late] {
             variable Proxy
             variable ME
             set ::test::catchup_rooms::SubToo @SUB@

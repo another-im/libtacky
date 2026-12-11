@@ -53,6 +53,9 @@ namespace eval ::test::muc_mention_int {
         set extra {}
         if {$picked} { set extra [list -mentions [list [dict create begin 0 end 7 uri xmpp:$room/juliet]]] }
         tacky message send -acc $ROMEO -chat $room?join -body $body {*}$extra
+        # A marked "@juliet" opening the message goes as "juliet:" (the
+        # plain nick in the body, since 1.3.10).
+        if {$picked} { regsub {^@juliet } $body {juliet: } body }
         waitUntil {[llength [lmap m [dict get [$jc message messagestore get latest $room?join] messages] {
             if {[::test::helpers::msgText $m] ne $body} continue; set m }]] > 0} 10000
     }
@@ -224,5 +227,5 @@ namespace eval ::test::muc_mention_int {
                 waitUntil {[llength [set $log]] >= 2} 10000
                 list $before $legacy [set $log]
             } finally { tacky unlisten $tag }
-        } -result {{{{@juliet picked} 1 0}} {{{privet again, juliet} 1 0}} {{{good morning} 0 1} {{@juliet now} 1 0}}}
+        } -result {{{{juliet: picked} 1 0}} {{{privet again, juliet} 1 0}} {{{good morning} 0 1} {{juliet: now} 1 0}}}
 }
