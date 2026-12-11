@@ -1770,7 +1770,7 @@ proc ::test::omdev::ownResource {id} {
     return none
 }
 
-test omemo-own-device-resource-from-its-message {a message from another device of ours names the resource it came from in that device's trust_list row, with when; a peer's rows have no such field} \
+test omemo-own-device-resource-from-its-message {a message from another device of ours names the resource it came from in that device's trust_list row, with when; a peer's device never heard from has the field empty} \
     {*}$idle -body {
         ::test::omdev::up
         ::test::omdev::ownDevice 777
@@ -1782,10 +1782,11 @@ test omemo-own-device-resource-from-its-message {a message from another device o
         ::test::omdev::settle
         lassign [::test::omdev::ownResource 777] res at
         list $unseen $res [expr {$at >= $before && $at <= [clock seconds]}] \
-            [lsearch -all -inline [concat {*}[lmap r [c omemo trust_list -jid $::test::omdev::ROMEO] {
-                dict keys $r
-            }]] resource*]
-    } -result {{{} 0} phone-a1 1 {}}
+            [llength [lmap r [c omemo trust_list -jid $::test::omdev::ROMEO] {
+                if {[dict get $r resource] eq ""} continue
+                set r
+            }]]
+    } -result {{{} 0} phone-a1 1 0}
 
 test omemo-own-device-resource-newest-wins {a newer message from the device under another resource replaces the one kept; an older one from the archive does not, and its own date is kept} \
     {*}$idle -body {
@@ -1851,6 +1852,57 @@ test omemo-own-device-resource-goes-with-the-device {a device of ours forgotten 
         c omemo ForgetDevice $::test::omdev::JBARE 777
         list $kept [c omemo ResourceOf 777] [c omemo Text omemo resource/777]
     } -result {1 {resource {} resource_seen 0} {}}
+
+# Issue #219 of the app: a peer's device named by its client wants to know
+# which resource it is; a 1:1 message that opened under the device says so,
+# as our own devices' do.
+proc ::test::omdev::peerResource {id} {
+    foreach row [c omemo trust_list -jid $::test::omdev::ROMEO] {
+        if {[dict get $row device] == $id} {
+            return [list [dict get $row resource] [dict get $row resource_seen]]
+        }
+    }
+    return none
+}
+
+test omemo-peer-device-resource-from-its-message {a peer's 1:1 message that opens names the resource it came from in that device's trust_list row, with when, kept in the store} \
+    {*}$unheard -body {
+        ::test::omdev::up
+        ::test::omdev::romeoWith {}
+        ::test::omdev::romeoKeys
+        set before [clock seconds]
+        set unseen [::test::omdev::peerResource 4242]
+        c feed [::test::omdev::romeoSends "hi"]
+        ::test::omdev::settle
+        lassign [::test::omdev::peerResource 4242] res at
+        list $unseen $res [expr {$at >= $before && $at <= [clock seconds]}] \
+            [dict get [c omemo Text omemo resource/$::test::omdev::ROMEO/4242] resource]
+    } -result {{{} 0} garden 1 garden}
+
+test omemo-peer-device-resource-survives-a-restart-and-goes-with-the-device {a peer device's resource is read back by a client opened on the same store, and forgetting the device drops it} \
+    {*}$unheard -body {
+        ::test::omdev::up
+        ::test::omdev::romeoWith {}
+        ::test::omdev::romeoKeys
+        c feed [::test::omdev::romeoSends "hi"]
+        ::test::omdev::settle
+        omemo_test_client create c2 -jid $::test::omdev::JULIET -store [c store]
+        set got [lindex [c2 omemo ResourceOf 4242 $::test::omdev::ROMEO] 1]
+        catch {c2 destroy}
+        c omemo ForgetDevice $::test::omdev::ROMEO 4242
+        list $got [c omemo ResourceOf 4242 $::test::omdev::ROMEO] [c omemo Text omemo resource/$::test::omdev::ROMEO/4242]
+    } -result {garden {resource {} resource_seen 0} {}}
+
+test omemo-peer-device-resource-not-from-another-jid-or-off-the-list {a sighting whose from is not the device's account, or for a device id off the peer's list, records nothing} \
+    {*}$unheard -body {
+        ::test::omdev::up
+        ::test::omdev::romeoWith {}
+        ::test::omdev::romeoKeys
+        c omemo NoteResource $::test::omdev::ROMEO/x 999 0
+        c omemo NoteResource room@conference.example.com/nick 4242 0
+        list [c omemo ResourceOf 999 $::test::omdev::ROMEO] [c omemo ResourceOf 4242 $::test::omdev::ROMEO] \
+            [c omemo ResourceOf 4242 room@conference.example.com]
+    } -result {{resource {} resource_seen 0} {resource {} resource_seen 0} {resource {} resource_seen 0}}
 
 # RV26 L9: any resource of ours may put any sid in a header, so a sighting
 # counts only for a message that opened, and only for a device on our own
