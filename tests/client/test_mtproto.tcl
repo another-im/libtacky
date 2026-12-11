@@ -1526,6 +1526,44 @@ test mtproto-a-version-0-row-is-not-loaded \
             [lmap w [d conn get_written] { if {[dict get $w tag] ne "message"} continue; xsearch $w -get @to }]
     } -result {0 0 error 1 {MTPROTO NO_CHAT} {MTPROTO REFUSED clear} {}}
 
+test mtproto-a-version-0-chats-messages-do-not-fail-the-chat-list \
+    {the owner's phone, 2026-12-11: the messages of a version 0 chat stay in the store under <peer>@D/e2e-<C> when its row is not carried over, and `chatlist get` made a secret chat's row for that address, asked for the state of a chat nobody holds and failed whole ("key ... not known in dictionary") at every call for nine days; the address has no row, in `get` as in EntryFor, and the other chats are listed} \
+    {*}$::mtg::common -body {
+        set cjid [::mtg::ready]
+        set rjid [::mtg::peerChat $cjid]
+        c message send -chat $cjid -body "kept"
+        ::mtg::pump
+        set out [list [::mtg::bodies d $rjid]]
+        regexp {^(.+)\+e2e-(-?[0-9]+)@(.+)$} $rjid -> local id domain
+        set v0 $local@$domain/e2e-$id
+        set db [[d store] db]
+        $db eval {UPDATE mtproto_chat SET chat_jid = $v0 WHERE chat_jid = $rjid}
+        $db eval {UPDATE chat_message SET chat_jid = $v0 WHERE chat_jid = $rjid}
+        set [d mtproto info vars Chats] [dict create]
+        d mtproto LoadChats
+        lappend out [d privateChat $v0] [d mtproto isChat $v0] \
+            [expr {[dict exists [d message messagestore lastMessages] $v0]}]
+        set jids [lmap e [d chatlist get] { dict get $e jid }]
+        lappend out [expr {$v0 in $jids}] [expr {"juliet@tg.example" in $jids}] \
+            [d chatlist EntryFor $v0]
+    } -result {kept mtproto 0 1 0 1 {}}
+
+test mtproto-a-chat-no-longer-held-does-not-fail-the-chat-list \
+    {a version 1 chat's address whose messages are in the store while the chat is not held (its row gone) is still claimed, so nothing goes to it in clear, and has no row in `chatlist get`, which lists the rest} \
+    {*}$::mtg::common -body {
+        set cjid [::mtg::ready]
+        set rjid [::mtg::peerChat $cjid]
+        c message send -chat $cjid -body "kept"
+        ::mtg::pump
+        set db [[d store] db]
+        $db eval {DELETE FROM mtproto_chat WHERE chat_jid = $rjid}
+        set [d mtproto info vars Chats] [dict create]
+        d mtproto LoadChats
+        set jids [lmap e [d chatlist get] { dict get $e jid }]
+        list [d privateChat $rjid] [d mtproto isChat $rjid] [expr {$rjid in $jids}] \
+            [expr {"juliet@tg.example" in $jids}]
+    } -result {mtproto 0 0 1}
+
 test mtproto-the-bookkeeping-cap-keeps-unstarted-timers \
     {AUDIT 2026-10-25 #19: past the bookkeeping cap the oldest entries without a timer go; a self-destructing message whose timer has not started yet stays, so its read still starts it} \
     {*}$::mtg::common -body {

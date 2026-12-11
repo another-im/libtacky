@@ -28,6 +28,15 @@ Changed
   only, never a trust input.
 
 Fixed
+- chatlist get no longer fails whole over one chat. The messages of a
+  Telegram secret chat of version 0 stay in the store under
+  `<peer>@D/e2e-<C>` though the chat is not carried over, and `get` made a
+  secret chat's row for that address and asked for the state of a chat
+  nobody holds: `key ... not known in dictionary`, at every call (a
+  phone's list stayed empty after each reload of its page but for what
+  events brought, from 2026-12-02 to 12-11). An address mtproto claims
+  with no chat held here has no row, in `get` as for a single entry, and
+  a chat whose row cannot be made is left out with a warning.
 - An OMEMO room message written while the account was away is read from
   the room's archive when its MUC/Sub copy in the account's own archive
   (ejabberd) came first and named no sender: it was counted in the day's

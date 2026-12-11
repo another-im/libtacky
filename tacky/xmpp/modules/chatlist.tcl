@@ -286,6 +286,21 @@ tacky::type tacky_chatlist {
         return none
     }
 
+    # One row of `get` (List): MakeEntry's, appended to the list named. A
+    # chat with no row (MakeEntry's "") is left out, and so is one whose row
+    # could not be made, with a warning: one chat's fault is not the whole
+    # list's. On the owner's phone every `get` failed for nine days over one
+    # chat (2026-12-02 to 12-11, the case MakeEntry now leaves out), the
+    # list empty after each reload of the page but for what events brought.
+    method Row {listVar makeArgs} {
+        upvar 1 $listVar entries
+        if {[catch {$self MakeEntry {*}$makeArgs} entry]} {
+            jlog warn "chatlist: a chat's row could not be made, left out of the list: $entry"
+            return
+        }
+        if {$entry ne ""} { lappend entries $entry }
+    }
+
     method List {} {
         set tails [$client message messagestore lastMessages]
         set darks [$client message messagestore lastUnreadables]
@@ -304,35 +319,35 @@ tacky::type tacky_chatlist {
 
         foreach item [$client roster get] {
             set bare [dict get $item jid]
-            lappend entries [$self MakeEntry $bare roster $item \
+            $self Row entries [list $bare roster $item \
                 [$self Lookup $tails $bare] [$self Tally $tallies $bare] $pins $closed \
                 [$self Lookup $darks $bare] $marks]
             dict set seen $bare 1
         }
         foreach item [$client bookmarks get] {
             set chatJid [dict get $item jid]?join
-            lappend entries [$self MakeEntry $chatJid bookmarks $item \
+            $self Row entries [list $chatJid bookmarks $item \
                 [$self Lookup $tails $chatJid] [$self Tally $tallies $chatJid] $pins $closed \
                 [$self Lookup $darks $chatJid] $marks]
             dict set seen $chatJid 1
         }
         dict for {chatJid tail} $tails {
             if {[dict exists $seen $chatJid]} continue
-            lappend entries [$self MakeEntry $chatJid free {} $tail \
+            $self Row entries [list $chatJid free {} $tail \
                 [$self Tally $tallies $chatJid] $pins $closed "" $marks]
             dict set seen $chatJid 1
         }
         # A chat whose every message is one this device cannot read.
         dict for {chatJid dark} $darks {
             if {[dict exists $seen $chatJid]} continue
-            lappend entries [$self MakeEntry $chatJid free {} "" \
+            $self Row entries [list $chatJid free {} "" \
                 [$self Tally $tallies $chatJid] $pins $closed $dark $marks]
             dict set seen $chatJid 1
         }
         foreach room [$client muc SubscribedRooms] {
             set chatJid $room?join
             if {[dict exists $seen $chatJid]} continue
-            lappend entries [$self MakeEntry $chatJid free {} "" \
+            $self Row entries [list $chatJid free {} "" \
                 [$self Tally $tallies $chatJid] $pins $closed "" $marks]
             dict set seen $chatJid 1
         }
@@ -340,7 +355,7 @@ tacky::type tacky_chatlist {
         foreach room [$self PresentRooms] {
             set chatJid $room?join
             if {[dict exists $seen $chatJid]} continue
-            lappend entries [$self MakeEntry $chatJid free {} "" \
+            $self Row entries [list $chatJid free {} "" \
                 [$self Tally $tallies $chatJid] $pins $closed "" $marks]
             dict set seen $chatJid 1
         }
@@ -348,7 +363,7 @@ tacky::type tacky_chatlist {
         # mtproto.tcl).
         foreach chatJid [$self SecretChats] {
             if {[dict exists $seen $chatJid]} continue
-            lappend entries [$self MakeEntry $chatJid secret {} "" \
+            $self Row entries [list $chatJid secret {} "" \
                 [$self Tally $tallies $chatJid] $pins $closed "" $marks]
             dict set seen $chatJid 1
         }
@@ -887,9 +902,7 @@ tacky::type tacky_chatlist {
     method EntryFor {chatJid} {
         if {[$self Secret $chatJid]} {
             # An MTProto secret chat another device owns has no row here.
-            if {[$client privateChat $chatJid] eq "mtproto" && ![$client mtproto isChat $chatJid]} {
-                return ""
-            }
+            if {[$self Unheld $chatJid]} { return "" }
             set tail [$client message messagestore lastMessage $chatJid]
             set tally [$client message messagestore unreadTally $chatJid]
             return [$self MakeEntry $chatJid secret {} $tail $tally [$self Pins] [$self Closed] \
@@ -932,6 +945,11 @@ tacky::type tacky_chatlist {
     # it carries no last_message to preview.
     method MakeEntry {chatJid source base tail tally pins closed {dark ""} {marks {}}} {
         if {[$self Secret $chatJid]} {
+            # No row for a secret chat's address with no chat here, in `get`
+            # as in EntryFor: its messages in the store made `get` ask
+            # mtproto.tcl for the state of a chat it does not hold, which
+            # failed the whole list ("key ... not known in dictionary").
+            if {[$self Unheld $chatJid]} { return "" }
             return [$self MakeSecretEntry $chatJid $tail $tally $pins $closed $marks]
         }
         set unread [dict get $tally unread]
@@ -1110,6 +1128,14 @@ tacky::type tacky_chatlist {
 
     method Secret {chatJid} {
         expr {[$client privateChat $chatJid] ne ""}
+    }
+
+    # An address mtproto.tcl claims (Claims) with no chat held here: a
+    # secret chat another device owns, one whose row is gone while its
+    # messages stay, and version 0's <peer>@D/e2e-<C>, whose chats are not
+    # carried over (cleanup.tcl) though their messages are kept. No row.
+    method Unheld {chatJid} {
+        expr {[$client privateChat $chatJid] eq "mtproto" && ![$client mtproto isChat $chatJid]}
     }
 
     method SecretChats {} {

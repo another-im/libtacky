@@ -103,6 +103,18 @@ test chatlist-get-skips-an-empty-chat-jid {rows stored under an empty chat JID, 
         list $first $dark [by_jid [c chatlist get] source]
     } -result {{stranger@example.com free} {stranger@example.com free} {stranger@example.com free}}
 
+# One chat's row failing is not the list's failure: every `get` on a phone
+# failed for nine days over one chat (mtproto-a-version-0-chats-messages-do-
+# not-fail-the-chat-list is that case). Here a chat's JID is no JID at all.
+test chatlist-get-leaves-out-a-chat-whose-row-cannot-be-made {a chat whose row cannot be made (rows under an address that is no JID) is left out; the others are listed} \
+    {*}$chatlist_common \
+    -body {
+        chatlist_chat_insert stranger@example.com
+        chatlist_chat_insert "@@"
+        list [catch {c chatlist MakeEntry "@@" free {} "" {unread 0 mentions 0} {} {}}] \
+            [by_jid [c chatlist get] source]
+    } -result {1 {stranger@example.com free}}
+
 test chatlist-groupchat-flag {bookmark rooms carry ?join and groupchat=1; contacts do not} \
     {*}$chatlist_common \
     -body {
