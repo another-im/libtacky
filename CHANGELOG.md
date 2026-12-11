@@ -20,6 +20,12 @@ Changed
   opens the message goes as "nick: ". Clients without explicit mentions
   alert on their nick in the text, which "@nick" did not match. Group
   mentions ("@all") go as given.
+- omemo trust_list gives a peer's devices `resource` and `resource_seen`
+  too, as it gave our own: the resource of the device's latest 1:1
+  message (live, carbon-copied or archived, never a room's) that opened
+  under its session, kept in the store. A host names a device without an
+  OMEMO 2 label by that resource's client (presence resources). Display
+  only, never a trust input.
 
 Fixed
 - An OMEMO room message written while the account was away is read from

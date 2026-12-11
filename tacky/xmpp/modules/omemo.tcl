@@ -116,6 +116,9 @@
 #   resource/<dev>           {resource R at SECS}: the resource our own
 #                            device <dev> was last seen sending from, and
 #                            when (NoteResource); display only
+#   resource/<jid>/<dev>     the same for a peer's device <dev> (since
+#                            1.3.10): its resource in a 1:1 message that
+#                            opened under it
 #   pending/<jid>/<dev>      untrusted: the user's refusal of a device whose
 #                            key is not in yet, made the device row's trust
 #                            when its key first arrives, by whatever path
@@ -1302,6 +1305,9 @@ tacky::type tacky_omemo {
     # device -> {resource R at SECS}: our own other devices' last resource
     # (NoteResource, the resource/ rows), read with the device rows.
     variable OwnResources {}
+    # {jid device} -> {resource R at SECS}: the same for a peer's devices
+    # (the resource/<jid>/<dev> rows).
+    variable PeerResources {}
     variable SkippedPrekeys {}
     # {jid device profile} -> 1 once a key went to the device since the last
     # key exchange read from it, which that exchange waits for (Unwrap's
@@ -1918,11 +1924,20 @@ tacky::type tacky_omemo {
             dict set RefusedOf $jid [list $jid $dev $p] 1
         }
         set OwnResources {}
+        set PeerResources {}
         foreach {key value} [$store module_prefix $accountId $::xmpp::client::omemo::MODULE resource/] {
-            if {![regexp {^resource/([0-9]+)$} $key -> dev]} continue
+            if {[regexp {^resource/([0-9]+)$} $key -> dev]} {
+                set jid ""
+            } elseif {![regexp {^resource/(.+)/([0-9]+)$} $key -> jid dev]} {
+                continue
+            }
             set v [encoding convertfrom utf-8 $value]
             if {[catch {dict get $v resource}] || [catch {dict get $v at}]} continue
-            dict set OwnResources $dev $v
+            if {$jid eq ""} {
+                dict set OwnResources $dev $v
+            } else {
+                dict set PeerResources [list $jid $dev] $v
+            }
         }
         set PendingTrust {}
         foreach {key value} [$store module_prefix $accountId $::xmpp::client::omemo::MODULE pending/] {
@@ -5117,32 +5132,45 @@ tacky::type tacky_omemo {
             if {$jid eq $accountJid && [dict exists $OwnResources $dev]} {
                 dict unset OwnResources $dev
                 catch {$self DeleteRows $::xmpp::client::omemo::MODULE [list resource/$dev]}
+            } elseif {[dict exists $PeerResources [list $jid $dev]]} {
+                dict unset PeerResources [list $jid $dev]
+                catch {$self DeleteRows $::xmpp::client::omemo::MODULE [list resource/$jid/$dev]}
             }
         }
     }
 
-    # A message of ours from $from (a full JID of our account) under the
-    # OMEMO device $sid, sent at $when (0 for now): a sent carbon, a copy
-    # from another resource, the archive's. The device's resource as last
-    # seen, so a host can tell which session is which device. Display only,
-    # never a trust input: any resource of ours may put any sid in a header,
-    # so it is noted only once the message opened under that device's
-    # session (DispatchDecrypt, decryptForwarded) and only for a device on
-    # one of our own lists, never one a stanza made up.
+    # A message from $from (a full JID) under the OMEMO device $sid, sent at
+    # $when (0 for now). Ours: a sent carbon, a copy from another resource,
+    # the archive's. A peer's (since 1.3.10): a 1:1 message of theirs, live,
+    # carbon-copied or archived, never a room's (its from is the room's). The
+    # device's resource as last seen, so a host can tell which session is
+    # which device and name a device by its client (presence caps). Display
+    # only, never a trust input: any resource of an account may put any sid
+    # in a header, so it is noted only once the message opened under that
+    # device's session (DispatchDecrypt, decryptForwarded) and only for a
+    # device on one of that account's lists (a peer's: or with a row here,
+    # which an opened message makes), never one a stanza made up.
     # The newest sighting wins (an older archived copy moves nothing); the
     # row is written when the resource changes or the time by ACTIVE_STEP.
     method NoteResource {from sid when} {
         if {[catch {jid resource $from} res] || $res eq "" || ![isDeviceId $sid]} return
+        if {[catch {jid norm [jid bare $from]} jid] || $jid eq ""} return
         set sid [expr {$sid + 0}]
-        if {$sid == $Device} return
+        set own [expr {$jid eq $accountJid}]
+        if {$own && $sid == $Device} return
         set listed 0
         foreach p {legacy v2} {
-            if {$sid in [dict getdef $Lists [list $accountJid $p] {}]} { set listed 1 }
+            if {$sid in [dict getdef $Lists [list $jid $p] {}]} { set listed 1 }
         }
+        # A peer's device whose message opened has its row (last_active),
+        # its list perhaps not read yet: the first message of a session
+        # comes before it.
+        if {!$own && [dict exists $Devs $jid $sid]} { set listed 1 }
         if {!$listed} return
         set now [tacky::clock seconds]
         if {$when <= 0 || $when > $now} { set when $now }
-        set old [dict getdef $OwnResources $sid {}]
+        set old [expr {$own ? [dict getdef $OwnResources $sid {}]
+            : [dict getdef $PeerResources [list $jid $sid] {}]}]
         if {$old ne ""} {
             set at [dict get $old at]
             if {$when < $at} return
@@ -5150,21 +5178,31 @@ tacky::type tacky_omemo {
                     && $when - $at < $::xmpp::client::omemo::ACTIVE_STEP} return
         }
         set v [dict create resource $res at $when]
-        dict set OwnResources $sid $v
-        if {[catch {$self PutText $::xmpp::client::omemo::MODULE resource/$sid $v} err]} {
+        if {$own} {
+            dict set OwnResources $sid $v
+            set row resource/$sid
+        } else {
+            dict set PeerResources [list $jid $sid] $v
+            set row resource/$jid/$sid
+        }
+        if {[catch {$self PutText $::xmpp::client::omemo::MODULE $row $v} err]} {
             jlog warn "OMEMO: device $sid's resource not stored: $err"
         }
     }
 
-    # The resource fields of our own device $dev (trust_list, own_devices):
-    # this device's bound resource now, another's as last seen.
-    method ResourceOf {dev} {
-        if {$Keys ne "" && $dev == $Device} {
+    # The resource fields of device $dev of $jid, our own by default
+    # (trust_list, own_devices): this device's bound resource now, another's
+    # as last seen.
+    method ResourceOf {dev {jid ""}} {
+        if {$jid ne "" && $jid ne $accountJid} {
+            set v [dict getdef $PeerResources [list $jid $dev] {}]
+        } elseif {$Keys ne "" && $dev == $Device} {
             set res ""
             catch {set res [jid resource [$client cget -jid]]}
             return [list resource $res resource_seen [expr {$res eq "" ? 0 : [tacky::clock seconds]}]]
+        } else {
+            set v [dict getdef $OwnResources $dev {}]
         }
-        set v [dict getdef $OwnResources $dev {}]
         if {$v eq ""} { return [list resource "" resource_seen 0] }
         list resource [dict get $v resource] resource_seen [dict get $v at]
     }
@@ -6236,7 +6274,8 @@ tacky::type tacky_omemo {
             jlog warn "OMEMO: malformed <encrypted/>; a placeholder in its place" -stanza $stanza
             set r [Malformed $encNode]
         }
-        if {$peerJid eq $accountJid && !$relayed && [dict getdef $r status ""] eq "ok"} {
+        if {!$relayed && [dict getdef $r status ""] eq "ok"
+                && [$self SenderOf [xsearch $stanza -get @from]] eq $peerJid} {
             $self NoteResource [xsearch $stanza -get @from] [dict get $r dev] [$self SentAt $peerJid $stanza]
         }
         set r [$self Unshown $stanza $r $peerJid]
@@ -6883,7 +6922,7 @@ tacky::type tacky_omemo {
         set r [$self DoDecrypt $encNode $peerJid $mam $when [$self ExpectedTo $msgNode $peerJid] \
             0 [$self NoticeChatOf $msgNode $peerJid] [expr {$room ne ""}]]
         if {$r eq ""} { return [$self SynthesiseBodyless $msgNode $p] }
-        if {$peerJid eq $accountJid && $room eq "" && [dict getdef $r status ""] eq "ok"} {
+        if {$room eq "" && [dict getdef $r status ""] eq "ok" && [$self SenderOf $from] eq $peerJid} {
             $self NoteResource $from $sid $when
         }
         set r [$self Unshown $msgNode $r $peerJid]
@@ -8682,8 +8721,8 @@ tacky::type tacky_omemo {
 
     # trust_list -jid J: an OmemoTrust per device known for the peer
     # (Devices): {jid device trust pending active fingerprint new_fingerprint
-    # label profiles downgrade first_seen last_active verified}, and for our own
-    # devices {resource resource_seen} (ResourceOf). pending is the trust
+    # label profiles downgrade first_seen last_active verified resource
+    # resource_seen} (ResourceOf; a peer's devices too since 1.3.10). pending is the trust
     # chosen for a device whose key is not in yet (untrusted), "" for none;
     # new_fingerprint is the key a device claims since its key changed
     # (KeyChanged), profiles what it speaks that we do (listed now, or
@@ -8702,7 +8741,7 @@ tacky::type tacky_omemo {
             return $out
         }
         lmap row [$self Devices $jid] {
-            set extra [expr {$jid eq $accountJid ? [$self ResourceOf [dict get $row device]] : {}}]
+            set extra [$self ResourceOf [dict get $row device] $jid]
             dict create {*}$extra jid $jid \
                 device          [dict get $row device] \
                 trust           [dict get $row trust] \
