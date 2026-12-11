@@ -5145,7 +5145,8 @@ tacky::type tacky_omemo {
     # only, never a trust input: any resource of an account may put any sid
     # in a header, so it is noted only once the message opened under that
     # device's session (DispatchDecrypt, decryptForwarded) and only for a
-    # device on one of that account's lists, never one a stanza made up.
+    # device on one of that account's lists (a peer's: or with a row here,
+    # which an opened message makes), never one a stanza made up.
     # The newest sighting wins (an older archived copy moves nothing); the
     # row is written when the resource changes or the time by ACTIVE_STEP.
     method NoteResource {from sid when} {
@@ -5158,6 +5159,10 @@ tacky::type tacky_omemo {
         foreach p {legacy v2} {
             if {$sid in [dict getdef $Lists [list $jid $p] {}]} { set listed 1 }
         }
+        # A peer's device whose message opened has its row (last_active),
+        # its list perhaps not read yet: the first message of a session
+        # comes before it.
+        if {!$own && [dict exists $Devs $jid $sid]} { set listed 1 }
         if {!$listed} return
         set now [tacky::clock seconds]
         if {$when <= 0 || $when > $now} { set when $now }
