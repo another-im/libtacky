@@ -176,7 +176,8 @@ tacky::type tacky_messagestore {
                 unreadable unreadable_run notice location sticker sticker_pack
                 sticker_pack_uri fail_text silent attach_to attached_ts attach
                 poll contact spans link_metadata quick eph_ttl eph_expires
-                moderated_by retract_reason reply_fallback id transferred_from}
+                moderated_by retract_reason reply_fallback id transferred_from
+                spoiler spoiler_hint}
     }
     proc Sql {text} {
         string map [list COLS [join [Cols] ", "] IN_SCOPE [ScopeSql]] $text
@@ -560,7 +561,7 @@ tacky::type tacky_messagestore {
                             sticker_pack_uri, fail_text, silent, attach_to,
                             attached_ts, attach, poll, contact, spans, link_metadata, quick,
                             eph_ttl, eph_expires, id, wire_id, reply_fallback,
-                            retracted, moderated_by, retract_reason)
+                            retracted, moderated_by, retract_reason, spoiler, spoiler_hint)
                         VALUES ($account, $ts, $jid, $from_jid, $from_resource, $body,
                             $server_id, $own_id, $origin_id, $occupant_id, $reply_id,
                             $reply_to, $raw_xml, $server_status, $encryption, $sender_fp,
@@ -572,7 +573,7 @@ tacky::type tacky_messagestore {
                             $silent, $attach_to, $attached_ts, $attach, $poll,
                             $contact, $spans, $link_metadata, $quick,
                             $eph_ttl, $eph_expires, $id, $wire_id, $reply_fallback,
-                            $retracted, $moderated_by, $retract_reason)}
+                            $retracted, $moderated_by, $retract_reason, $spoiler, $spoiler_hint)}
                 }
                 set prevTs $ts
                 lappend inserted $ts
@@ -666,9 +667,14 @@ tacky::type tacky_messagestore {
                    fail_reason attachments call forward thread thread_parent media mentions
                    invite invite_state omemo_profiles omemo_left_out unreadable notice location
                    sticker_pack sticker_pack_uri fail_text attach_to attach poll
-                   contact spans link_metadata quick wire_id} {
+                   contact spans link_metadata quick wire_id spoiler_hint} {
             dict set row $k [dict getdef $m $k ""]
         }
+        # A XEP-0382 spoiler (message.tcl ParseSpoiler, send -spoiler): 0 or 1,
+        # its hint kept only on one.
+        set sp [dict getdef $m spoiler 0]
+        dict set row spoiler [expr {[string is true -strict $sp] ? 1 : 0}]
+        if {![dict get $row spoiler]} { dict set row spoiler_hint "" }
         # A caption folded into the row it names (message.tcl FoldCaption):
         # that row's stamp, else 0.
         set at [dict getdef $m attached_ts 0]
@@ -1824,7 +1830,8 @@ tacky::type tacky_messagestore {
     }
 
     # Newest unread past $floorTs, newest first, as {timestamp mention
-    # from_jid body attachments silent origin_id server_id}.
+    # from_jid body attachments silent origin_id server_id spoiler
+    # spoiler_hint}.
     # A row another device of ours handed over (transferred_from) was read
     # there and never alerts here, though it may stand above the read mark
     # (markTransferredRead stops below a live unread message).
@@ -1832,7 +1839,8 @@ tacky::type tacky_messagestore {
         set floorTs [Int $floorTs]
         set limit [Int $limit]
         set out {}
-        $db eval {SELECT timestamp, mentions_me, from_jid, body, attachments, silent, origin_id, server_id FROM chat_message
+        $db eval {SELECT timestamp, mentions_me, from_jid, body, attachments, silent, origin_id, server_id,
+                spoiler, spoiler_hint FROM chat_message
             WHERE account_id=$account AND chat_jid=$chatJid AND kind='message' AND attached_ts=0 AND call=''
               AND own_id='' AND retracted=0 AND unreadable='' AND notice='' AND transferred_from=0
               AND timestamp > $floorTs
@@ -1840,7 +1848,7 @@ tacky::type tacky_messagestore {
                                         WHERE account_id=$account AND chat_jid=$chatJid), 0)
             ORDER BY timestamp DESC LIMIT $limit} r {
             lappend out [list $r(timestamp) $r(mentions_me) $r(from_jid) $r(body) $r(attachments) $r(silent) \
-                $r(origin_id) $r(server_id)]
+                $r(origin_id) $r(server_id) $r(spoiler) $r(spoiler_hint)]
         }
         return $out
     }
@@ -2705,6 +2713,17 @@ tacky::type tacky_messagestore {
             $db eval {UPDATE chat_message SET reply_fallback=$rf
                 WHERE account_id=$account AND chat_jid=$chatJid AND timestamp=$targetTs
                   AND reply_id != ''}
+            # A XEP-0382 spoiler is the correction's too, as it is the whole
+            # message again: one that carries none takes it away. Only a
+            # correction that says (`spoiler` in the stamp: ParseCorrection,
+            # our own edit); a Matrix, OTR or mail edit leaves it.
+            if {[dict exists $stamp spoiler]} {
+                lassign [dict get $stamp spoiler] spFlag spHint
+                set spFlag [expr {[string is true -strict $spFlag] && $spFlag ? 1 : 0}]
+                if {!$spFlag} { set spHint "" }
+                $db eval {UPDATE chat_message SET spoiler=$spFlag, spoiler_hint=$spHint
+                    WHERE account_id=$account AND chat_jid=$chatJid AND timestamp=$targetTs}
+            }
             # The content a correction carries (message.tcl ParseCorrection).
             dict for {col val} [dict getdef $stamp columns {}] {
                 if {$col ni {location contact poll spans quick}} continue
@@ -2725,12 +2744,13 @@ tacky::type tacky_messagestore {
         set out ""
         $db eval {SELECT body, raw_xml, edited_ts, edited_clock, edited_after,
                 encryption, sender_fp, omemo_profiles, location, contact, poll, spans, quick,
-                reply_fallback
+                reply_fallback, spoiler, spoiler_hint
             FROM chat_message WHERE account_id=$account AND chat_jid=$chatJid
               AND timestamp=$targetTs AND kind='message'} r {
             set out [dict create]
             foreach c {body raw_xml edited_ts edited_clock edited_after encryption
-                    sender_fp omemo_profiles location contact poll spans quick reply_fallback} {
+                    sender_fp omemo_profiles location contact poll spans quick reply_fallback
+                    spoiler spoiler_hint} {
                 dict set out $c $r($c)
             }
         }
@@ -2767,7 +2787,8 @@ tacky::type tacky_messagestore {
                     edited_after=$v(edited_after), encryption=$v(encryption),
                     sender_fp=$v(sender_fp), omemo_profiles=$v(omemo_profiles),
                     location=$v(location), contact=$v(contact), poll=$v(poll),
-                    spans=$v(spans), quick=$v(quick), reply_fallback=$v(reply_fallback)
+                    spans=$v(spans), quick=$v(quick), reply_fallback=$v(reply_fallback),
+                    spoiler=$v(spoiler), spoiler_hint=$v(spoiler_hint)
                 WHERE account_id=$account AND chat_jid=$chatJid AND timestamp=$targetTs}
             set out $targetTs
         }
@@ -3588,7 +3609,7 @@ tacky::type tacky_messagestore {
         dict set row server_status ""
         dict set row fail_reason ""
         dict set row sender_fp ""
-        foreach c {edited_ts retracted mentions_me sticker attached_ts silent eph_ttl eph_expires} {
+        foreach c {edited_ts retracted mentions_me sticker attached_ts silent eph_ttl eph_expires spoiler} {
             if {![string is entier -strict [dict get $row $c]]} { dict set row $c 0 }
         }
         set stored ""
@@ -3780,7 +3801,8 @@ tacky::type tacky_messagestore {
                    invite_id invite_state unreadable_run mentions notice location omemo_left_out
                    sticker_pack sticker_pack_uri fail_text silent attach_to attached_ts
                    attach poll contact spans link_metadata quick eph_ttl eph_expires
-                   moderated_by retract_reason reply_fallback transferred_from} { dict unset d $k }
+                   moderated_by retract_reason reply_fallback transferred_from
+                   spoiler spoiler_hint} { dict unset d $k }
         dict set d mentions_me 0
         dict set d sticker 0
         dict set d is_outgoing 0
@@ -4055,7 +4077,8 @@ tacky::type tacky_messagestore {
                         attached_ts=$attached_ts, attach=$attach, poll=$poll,
                         contact=$contact, spans=$spans, link_metadata=$link_metadata,
                         quick=$quick, eph_ttl=$eph_ttl, eph_expires=$eph_expires,
-                        reply_fallback=$reply_fallback
+                        reply_fallback=$reply_fallback,
+                        spoiler=$spoiler, spoiler_hint=$spoiler_hint
                     WHERE account_id=$account AND chat_jid=$chatJid AND timestamp=$ts
                       AND kind='message' AND unreadable IN ('sealed', 'unknown_sender')}
             }
@@ -5667,6 +5690,13 @@ tacky::type tacky_messagestore {
                     dict set d reply_kind $replyKind
                     set targetBody $replyWords
                 }
+                # A XEP-0382 spoiler is quoted by its hint alone, never its
+                # words or files.
+                if {$target ne "" && [string is true -strict [dict getdef $target spoiler 0]]
+                        && [dict getdef $target spoiler 0]} {
+                    dict set d reply_kind spoiler
+                    set targetBody [dict getdef $target spoiler_hint ""]
+                }
                 if {$targetBody ne ""} {
                     dict set d reply_body [ReplyPreview $targetBody]
                 }
@@ -5860,6 +5890,16 @@ tacky::type tacky_messagestore {
             dict set d reply_fallback 1
         } else {
             dict unset d reply_fallback
+        }
+        # A XEP-0382 spoiler: `spoiler` 1 and its `spoiler_hint` ("" for
+        # none), both absent on a message that is none and on a tombstone.
+        if {[string is true -strict [dict getdef $d spoiler 0]] && [dict getdef $d spoiler 0]
+                && ![dict get $d retracted]} {
+            dict set d spoiler 1
+            dict set d spoiler_hint [dict getdef $d spoiler_hint ""]
+        } else {
+            dict unset d spoiler
+            dict unset d spoiler_hint
         }
         # https://ns.another.im/spans/0 (hidden links, spoilers): absent when none, and
         # on a tombstone. A caption's are the media row's.

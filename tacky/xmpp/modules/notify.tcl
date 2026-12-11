@@ -64,6 +64,8 @@
 #   notify <Notify>     -jid J -timestamp T -nick N -body S -unread C -mention B
 #                       -silent B (1: the message asked to be quiet, silent-0.md)
 #                       -quiet B (1: the chat is quiet and this is no mention)
+#                       -spoiler B (1: a XEP-0382 spoiler; -body is its hint,
+#                       else `Spoiler`, never its words)
 #   notify <MissedCall> -jid J -timestamp T -nick N -sid S -reason R -video B
 #   notify <Settings>   -jid J -muted B -mentions B -quiet B -until U
 #
@@ -389,6 +391,10 @@ tacky::type tacky_notify {
         } else {
             ContentPreview $opts(-message)
         }]
+        # A XEP-0382 spoiler's words stay hidden: its hint, else `Spoiler`.
+        set spoiler [expr {[string is true -strict [dict getdef $opts(-message) spoiler 0]]
+            && [dict getdef $opts(-message) spoiler 0] ? 1 : 0}]
+        if {$spoiler} { set body [SpoilerPreview [dict getdef $opts(-message) spoiler_hint ""]] }
         # A silent message (docs/protocol/silent-0.md) alerts quietly: the
         # host posts it with no sound, vibration or banner.
         set silent [expr {[string is true -strict [dict getdef $opts(-message) silent 0]]
@@ -397,7 +403,7 @@ tacky::type tacky_notify {
         # summary names the same two (`id`, `archive_id`), so the one
         # message is told of once.
         $self Schedule [dict create jid $opts(-jid) ts $ts mention $mention \
-            from [dict get $opts(-message) from_jid] body $body silent $silent \
+            from [dict get $opts(-message) from_jid] body $body silent $silent spoiler $spoiler \
             quiet [$self QuietFor $opts(-jid) $mention] \
             id [dict getdef $opts(-message) origin_id ""] \
             server_id [dict getdef $opts(-message) server_id ""]]
@@ -471,6 +477,7 @@ tacky::type tacky_notify {
             -unread [$self Store unreadCount $chatJid] \
             -mention [dict get $alert mention] \
             -silent [dict getdef $alert silent 0] \
+            -spoiler [dict getdef $alert spoiler 0] \
             -quiet [dict getdef $alert quiet 0] \
             -id [dict getdef $alert id ""] \
             -server_id [dict getdef $alert server_id ""]
@@ -558,12 +565,14 @@ tacky::type tacky_notify {
         set rows [$self Store unreadTail \
             $opts(-jid) [$self Floor] $CatchupBurstMax]
         foreach row [lreverse $rows] {
-            lassign $row ts mention fromJid body attachments silent originId serverId
+            lassign $row ts mention fromJid body attachments silent originId serverId \
+                spoiler spoilerHint
             if {![$self ShouldNotify $opts(-jid) $mention]} continue
+            set preview [if {$spoiler eq "1"} {SpoilerPreview $spoilerHint} else {RowPreview $body $attachments}]
             # The ids, as a live alert's (OnNew): a host that showed the
             # push for the message tells of it once.
             $self Notify [dict create jid $opts(-jid) ts $ts mention $mention \
-                from $fromJid body [RowPreview $body $attachments] \
+                from $fromJid body $preview spoiler [expr {$spoiler eq "1"}] \
                 silent [expr {$silent eq "1"}] quiet [$self QuietFor $opts(-jid) $mention] \
                 id $originId server_id $serverId]
         }
@@ -618,6 +627,13 @@ tacky::type tacky_notify {
             if {[dict exists $content $key]} { return [dict get $content $key] }
         }
         return ""
+    }
+
+    # A XEP-0382 spoiler's preview: its hint, else the word `Spoiler`
+    # (the host may word it, by <Notify>'s `spoiler`).
+    proc SpoilerPreview {hint} {
+        if {$hint ne ""} { return $hint }
+        return Spoiler
     }
 
     proc RowPreview {body attachments} {

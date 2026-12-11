@@ -729,7 +729,8 @@ tacky::type tacky_message {
         # marker (https://ns.another.im/silent/0, silent-0.md), captions
         # (XEP-0367), contact cards (https://ns.another.im/contact/0; polls.tcl
         # says its own), XEP-0439's quick responses and XEP-0380's marker,
-        # which its 3.3 has every entity that reads it advertise.
+        # which its 3.3 has every entity that reads it advertise, and
+        # XEP-0382 spoilers (whole messages, ParseSpoiler).
         foreach feature {urn:xmpp:message-correct:0 urn:xmpp:message-retract:1
                          urn:xmpp:fallback:0 urn:xmpp:styling:0 urn:xmpp:reply:0
                          jabber:x:oob urn:xmpp:sims:1 urn:xmpp:reference:0
@@ -737,7 +738,7 @@ tacky::type tacky_message {
                          urn:xmpp:mentions:0#associations urn:xmpp:mentions:0#hats
                          https://ns.another.im/silent/0 urn:xmpp:message-attaching:1
                          https://ns.another.im/contact/0 urn:xmpp:tmp:quick-response
-                         urn:xmpp:eme:0} {
+                         urn:xmpp:eme:0 urn:xmpp:spoiler:0} {
             $client caps addFeature $feature
         }
         set WiredNow [dict create]
@@ -6490,6 +6491,7 @@ tacky::type tacky_message {
     #                       (the <store/> hint, https://ns.another.im/push-hint/0);
     #            fallback_body T: the OMEMO fallback body in place of
     #                       FALLBACK_BODY (a sealed album's);
+    #            spoiler H: a XEP-0382 spoiler, H its hint ("" for none);
     #
     # OMEMO fail-closed: the wire form encrypts or throws, never cleartext.
     # See security invariant #2 in tacky/xmpp/modules/omemo.tcl.
@@ -6548,6 +6550,15 @@ tacky::type tacky_message {
                 [j attach-to -ns urn:xmpp:message-attaching:1 -id $attachTo] \
                 [j fallback -ns urn:xmpp:fallback:0 -for urn:xmpp:sfs:0 { j body }]]
             lappend pointers {*}$attachNodes
+        }
+        # XEP-0382: the whole message a spoiler, `spoiler` in $more its
+        # hint ("" for none). Placed as a pointer is: inside an OMEMO 2
+        # envelope, beside a 0.3 ciphertext (ParseSpoiler's note), in the
+        # clear otherwise.
+        set spoilerNode ""
+        if {[dict exists $more spoiler]} {
+            set spoilerNode [SpoilerNode [SpoilerHint [dict get $more spoiler]]]
+            lappend pointers $spoilerNode
         }
         set nobody [expr {[string is true -strict [dict getdef $more nobody 0]] && !$omemo}]
         set outside [dict getdef $more outside {}]
@@ -6758,6 +6769,7 @@ tacky::type tacky_message {
                 if {$fallbackNode ne ""} { j #as-is $fallbackNode }
             }
             if {$threadNode ne "" && $pointersOutside} { j #as-is $threadNode }
+            if {$spoilerNode ne "" && $pointersOutside} { j #as-is $spoilerNode }
             # Never beside a ciphertext: under OMEMO the url is the
             # encrypted body's, and a cleartext copy would give it away.
             if {$oobUrl ne "" && !$encWire} {
@@ -7317,6 +7329,10 @@ tacky::type tacky_message {
             || $opts(-link_preview)}]
         unset opts(-link_preview)
         set silent [expr {[string is true -strict $opts(-silent)] && $opts(-silent)}]
+        # XEP-0382: the whole message a spoiler, with an optional hint
+        # (SpoilerArgs). A secret chat or a Matrix one has no such thing
+        # and sends the words as they are.
+        lassign [SpoilerArgs opts] spoiler spoilerHint
         # Scheduled (schedule.tcl): refused now when the chat cannot be.
         set at $opts(-at)
         if {$at ne "" && $at != 0} {
@@ -7380,6 +7396,7 @@ tacky::type tacky_message {
         set attachTs [if {[info exists opts(-attach_ts)]} {string cat $opts(-attach_ts)}]
         set attachRef ""
         set more {}
+        if {$spoiler} { dict set more spoiler $spoilerHint }
         if {$attachTs ne ""} {
             set target [$self MessageRowAt $opts(-chat) $attachTs]
             if {$target ne ""} {
@@ -7568,6 +7585,8 @@ tacky::type tacky_message {
             attach_to $attachRef \
             attached_ts [expr {$attachTs eq "" ? 0 : $attachTs}] \
             silent $silent \
+            spoiler $spoiler \
+            spoiler_hint $spoilerHint \
             link_metadata $linkMeta \
             quick $quick]
         set msg [dict merge $msg [dict getdef $contentOpt columns {}]]
@@ -7647,6 +7666,11 @@ tacky::type tacky_message {
         set quote [dict get $row body]
         lassign [ReplyMedia $row [$messagestore captionText $chatJid $row]] kind words
         if {$kind ne ""} { set quote $words }
+        # A XEP-0382 spoiler is quoted by nothing: a quote would give its
+        # words away to every reader of the reply.
+        if {[string is true -strict [dict getdef $row spoiler 0]] && [dict getdef $row spoiler 0]} {
+            set quote ""
+        }
         return [list $replyId [dict get $row from_jid] $quote \
             [dict getdef $row encryption ""]]
     }
@@ -7788,6 +7812,9 @@ tacky::type tacky_message {
         array set opts $args
         CheckThreadParent opts
         set chatJid $opts(-chat)
+        # XEP-0382: the file's message a spoiler (its caption too), as
+        # `send` takes it.
+        lassign [SpoilerArgs opts] spoiler spoilerHint
         # -animation 1 (since 1.3.0, docs/protocol/animation-0.md): a GIF,
         # a WebM or an MP4 to be drawn playing, muted and looping; its
         # share's <file/> carries the hint. Anything else is refused now.
@@ -7872,7 +7899,8 @@ tacky::type tacky_message {
             attachments [ShareAttachments $att ""] \
             reply_id $replyId reply_to $replyTo reply_fallback [expr {$replyId ne ""}] attach $attach \
             thread $opts(-thread) thread_parent $opts(-thread_parent) \
-            server_status uploading silent $silent]
+            server_status uploading silent $silent \
+            spoiler $spoiler spoiler_hint $spoilerHint]
         # Scheduled: the upload and the submit are schedule.tcl's; a caption
         # follows as a message of its own.
         if {$at ne ""} {
@@ -7880,7 +7908,8 @@ tacky::type tacky_message {
                 [list [dict replace $att url $opts(-url)]] [list $opts(-path)] $encMode $at]
             if {$caption ne ""} {
                 $self send -chat $chatJid -body $caption -silent $silent -mentions $mentions \
-                    -reply_ts $opts(-reply_ts) -at [expr {$at + 1000000}]
+                    -reply_ts $opts(-reply_ts) -at [expr {$at + 1000000}] \
+                    -spoiler $spoiler -spoiler_hint $spoilerHint
             }
             return $key
         }
@@ -8477,7 +8506,8 @@ tacky::type tacky_message {
                 list -attach_ref [dict get [lindex $srcs end] id]
             }]
             $self send -chat $chatJid -body $caption -attach_ts $ts {*}$last \
-                -reply_ts $replyTs -silent $silent -mentions $mentions
+                -reply_ts $replyTs -silent $silent -mentions $mentions \
+                -spoiler [dict getdef $row spoiler 0] -spoiler_hint [dict getdef $row spoiler_hint ""]
         }
     }
 
@@ -8809,7 +8839,8 @@ tacky::type tacky_message {
             error "set_caption: the file has not reached the room yet"
         }
         return [$self send -chat $chatJid -body $caption -attach_ts $ts \
-            -silent [dict get $row silent] -mentions $mentions]
+            -silent [dict get $row silent] -mentions $mentions \
+            -spoiler [dict getdef $row spoiler 0] -spoiler_hint [dict getdef $row spoiler_hint ""]]
     }
 
     # --- Direct transfers (JINGLE-FT.md) ------------------------------------
@@ -9084,7 +9115,8 @@ tacky::type tacky_message {
         if {$encMode eq "omemo"} {
             $messagestore markUploaded $chatJid $oid $url \
                 [::tacky::core::xml::write [$self BuildMessageStanza readable $chatJid $body $oid \
-                    $msgType $toJid omemo "" "" 0 "" "" $share {} $thread $threadParent]] \
+                    $msgType $toJid omemo "" "" 0 "" "" $share {} $thread $threadParent \
+                    [SpoilerMore $ownRow]]] \
                 [list $share] omemo
             # The row again, its attachment now under the p2p: url, as
             # OnUploaded does: a status alone carries no attachment, and the
@@ -9098,7 +9130,7 @@ tacky::type tacky_message {
             return
         }
         set stanza [$self BuildMessageStanza wire $chatJid $body $oid \
-            $msgType $toJid "" "" "" 0 "" "" $share {} $thread $threadParent]
+            $msgType $toJid "" "" "" 0 "" "" $share {} $thread $threadParent [SpoilerMore $ownRow]]
         $messagestore markUploaded $chatJid $oid $url [::tacky::core::xml::write $stanza] \
             [list $share] ""
         $self EmitMessagePatch $chatJid $ts
@@ -9574,7 +9606,7 @@ tacky::type tacky_message {
             $messagestore markUploaded $chatJid $oid $url \
                 [::tacky::core::xml::write [$self BuildMessageStanza readable $chatJid $url $oid \
                     $msgType $toJid omemo $replyId $replyTo 0 "" "" [dict replace $att url $url] {} \
-                    $thread $threadParent]] \
+                    $thread $threadParent [SpoilerMore $ownRow]]] \
                 [ShareAttachments $att $url] omemo
             # The row again, now with the url on its attachment: a host that
             # let the local copy go with the upload (MEDIA.md §0.5) has
@@ -9594,7 +9626,7 @@ tacky::type tacky_message {
         # clear is a preview of the picture the user asked us to encrypt.
         set stanza [$self BuildMessageStanza wire $chatJid $url $oid \
             $msgType $toJid "" $replyId $replyTo 0 "" $url [dict replace $att url $url] {} \
-            $thread $threadParent {}]
+            $thread $threadParent [SpoilerMore $ownRow]]
         $messagestore markUploaded $chatJid $oid $url [::tacky::core::xml::write $stanza] \
             [ShareAttachments $att $url] ""
         $self EmitMessagePatch $chatJid $ts
@@ -10229,6 +10261,8 @@ tacky::type tacky_message {
         # them at the send), which index the stored body the retry sends
         # as it is.
         lassign [RowThread $dbRow] thread threadParent
+        # A XEP-0382 spoiler stays one.
+        set more [SpoilerMore $dbRow $more]
         # A row waiting on its link preview goes when it is there
         # (LinkPreviewReady).
         if {[dict exists $LinkWaits $oid] && !$nofallback} { return "" }
@@ -11899,7 +11933,13 @@ tacky::type tacky_message {
                 dict unset args $k
             }
         }
+        # XEP-0382: -spoiler given makes the corrected message a spoiler or
+        # not (with -spoiler_hint); not given, it stays as it is, sent
+        # again with the correction, which is the whole message again.
+        set spoilerAsked [dict exists $args -spoiler]
         array set opts $args
+        lassign [SpoilerArgs opts] spoilerFlag spoilerHint
+        set args [array get opts]
         set chatJid $opts(-chat)
         set private [$self PrivateChat $chatJid]
         if {$private eq "mtproto"} { $client mtproto RefuseWrite edit }
@@ -11955,6 +11995,12 @@ tacky::type tacky_message {
         set cExtra [dict getdef $contentOpt nodes {}]
         set cMore [expr {[dict exists $contentOpt outside]
             ? [dict create outside [dict get $contentOpt outside]] : {}}]
+        if {!$spoilerAsked} {
+            set spoilerFlag [expr {[string is true -strict [dict getdef $rawRow spoiler 0]]
+                && [dict getdef $rawRow spoiler 0] ? 1 : 0}]
+            set spoilerHint [if {$spoilerFlag} {dict getdef $rawRow spoiler_hint ""}]
+        }
+        if {$spoilerFlag} { dict set cMore spoiler $spoilerHint }
         # The buttons, as a send writes them (QuickWire); the row's set
         # follows the correction. One changing the buttons alone keeps no
         # revision and leaves the row unedited, as a reader of it does
@@ -11996,6 +12042,7 @@ tacky::type tacky_message {
                 [dict create encryption $encMode \
                     sender_fp "" omemo_profiles [StanzaProfiles $stanza] \
                     columns [dict getdef $contentOpt columns {}] \
+                    spoiler [list $spoilerFlag $spoilerHint] \
                     norevision [expr {[info exists opts(-content)] && $opts(-content) ne ""}]] local]
         }
         # The correction's id names the message it corrected from now on.
@@ -15827,6 +15874,7 @@ tacky::type tacky_message {
         set senderFp [dict getdef $plainNode sender_fp ""]
         set corr [dict create target_id $targetId new_body $body \
             columns $columns norevision $norevision reply_fallback $replyFallback \
+            spoiler [ParseSpoiler $plainNode] \
             encryption $enc sender_fp $senderFp sender $sender \
             omemo_profiles [dict getdef $plainNode omemo_profile ""] \
             alias_ids [lsort -unique [lsearch -all -inline -not -exact $ids ""]] \
@@ -16079,6 +16127,7 @@ tacky::type tacky_message {
                     omemo_profiles [dict getdef $verdict omemo_profiles ""] \
                     columns $columns norevision [dict getdef $verdict norevision 0] \
                     reply_fallback [dict getdef $verdict reply_fallback 1] \
+                    {*}[if {[dict exists $verdict spoiler]} {list spoiler [dict get $verdict spoiler]}] \
                     tie_wins [$self EditTieWins $chatJid $rowTs]] \
                 [dict getdef $verdict clock server]]
             if {$targetTs ne ""} { dict set PageEdits $chatJid,$rowTs 1 }
@@ -16944,6 +16993,7 @@ tacky::type tacky_message {
             call       $serviceCall \
             quick      $quick \
             reply_fallback $replyFallback \
+            {*}[SpoilerColumns $msgNode] \
             {*}[ParsedJinglepub $msgNode]
     }
 
@@ -19908,6 +19958,66 @@ proc IsSilent {msgNode} {
                 || ($tag eq "no-notify" && $ns eq "urn:xmpp:hints")} { return 1 }
     }
     return 0
+}
+
+# XEP-0382 spoiler messages (urn:xmpp:spoiler:0), whole messages only: the
+# <spoiler/> a message carries, its text the hint shown in place of the
+# hidden words. Content, so under OMEMO 2 it rides inside the envelope
+# with the body; 0.3 has no envelope, and its readers find it beside the
+# ciphertext (omemo.tcl LEGACY_OUTSIDE), hint and all: no client we know
+# sends one there (Conversations, Dino and Gajim list no XEP-0382), and the
+# reactions and the pointers a 0.3 chat shows the server already stand there.
+# A hint is at most 256 characters, cut at the bound.
+proc SpoilerHint {hint} {
+    string range [string trim [XmlText $hint]] 0 255
+}
+proc SpoilerNode {hint} {
+    if {$hint eq ""} { return [j spoiler -ns urn:xmpp:spoiler:0] }
+    j spoiler -ns urn:xmpp:spoiler:0 -body $hint
+}
+# {flag hint} of a message: {0 ""} without a <spoiler/> as a direct child,
+# else {1 H}, H the first one's text with a hint (several may differ by
+# xml:lang), "" for none.
+proc ParseSpoiler {msgNode} {
+    set found 0
+    set hint ""
+    foreach c [dict getdef $msgNode children {}] {
+        if {[dict get $c tag] ne "spoiler" || [dict get $c ns] ne "urn:xmpp:spoiler:0"} continue
+        set found 1
+        set h [SpoilerHint [dict getdef $c body ""]]
+        if {$h ne ""} { set hint $h; break }
+    }
+    list $found $hint
+}
+
+# $more with a stored row's XEP-0382 spoiler added (BuildMessageStanza's
+# `spoiler`), as it is for a row that is none.
+proc SpoilerMore {row {more {}}} {
+    if {$row ne "" && [string is true -strict [dict getdef $row spoiler 0]]
+            && [dict getdef $row spoiler 0]} {
+        dict set more spoiler [dict getdef $row spoiler_hint ""]
+    }
+    return $more
+}
+
+# A received message's XEP-0382 spoiler as the row's columns: {spoiler 0|1
+# spoiler_hint H}.
+proc SpoilerColumns {msgNode} {
+    lassign [ParseSpoiler $msgNode] flag hint
+    list spoiler $flag spoiler_hint $hint
+}
+
+# A send's -spoiler and -spoiler_hint, taken out of the options array
+# $optsVar: {flag hint}, the hint only with the flag.
+proc SpoilerArgs {optsVar} {
+    upvar 1 $optsVar opts
+    set flag [expr {[info exists opts(-spoiler)] && [string is true -strict $opts(-spoiler)]
+        && $opts(-spoiler) ? 1 : 0}]
+    set hint ""
+    if {$flag && [info exists opts(-spoiler_hint)]} { set hint [SpoilerHint $opts(-spoiler_hint)] }
+    array unset opts -spoiler
+    array unset opts -spoiler_hint
+    list $flag $hint
 }
 
 # A <message/> as it goes to a scheduler (schedule.tcl): its XEP-0085
