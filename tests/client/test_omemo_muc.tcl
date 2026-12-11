@@ -1694,6 +1694,287 @@ foreach ::p $::xmpp::client::omemo::PROFILES {
 }
 unset ::p
 
+# -- A message from our archive's MUC/Sub copy, then the room's (issue #78) --
+#
+# ejabberd archives a subscribed room's message under our JID too, as the
+# room's MUC/Sub event round the groupchat, with the room's stanza-id. Its
+# occupant-id (where the room stamps one) is believed only once the room's
+# disco#info has said it vouches for them, which at a reconnect comes with
+# the join, after the account's archive was read: so the copy names no
+# sender (here it carries no occupant-id), is not decrypted
+# (unknown_sender) and is counted in the day's run. The room's archive
+# brings the same message under the same stanza-id with the occupant-id
+# the room vouches for, and that copy is read.
+
+# Five minutes ago, the stamp both archives give a message of these tests.
+proc ::t::awayStamp {} {
+    clock format [expr {[clock seconds] - 300}] -format %Y-%m-%dT%H:%M:%SZ -gmt 1
+}
+
+# The room's archive answering its query with {stanza-id stanza ...}, all
+# stamped $stamp: each result's id the message's stanza-id, as ejabberd's
+# are.
+proc ::t::mamPageIds {pairs stamp} {
+    variable ROOM
+    set iq ""
+    foreach st [c conn get_written] {
+        if {[xsearch $st query -ns urn:xmpp:mam:2] ne "" && [xsearch $st -get @to] eq $ROOM} {
+            set iq $st
+        }
+    }
+    if {$iq eq ""} { error "no MAM query to the room" }
+    set qid [xsearch $iq query -ns urn:xmpp:mam:2 -get @queryid]
+    foreach {id m} $pairs {
+        c mam onResultMessage [j message -from $ROOM {
+            j result -ns urn:xmpp:mam:2 -id $id -queryid $qid {
+                j forwarded -ns urn:xmpp:forward:0 {
+                    j delay -ns urn:xmpp:delay -stamp $stamp
+                    j #as-is $m
+                }
+            }
+        }]
+    }
+    c iq feed [j iq -type result -id [xsearch $iq -get @id] -from $ROOM {
+        j fin -ns urn:xmpp:mam:2 -complete true {
+            j set -ns http://jabber.org/protocol/rsm {
+                j first -body [lindex $pairs 0]
+                j last -body [lindex $pairs end-1]
+            }
+        }
+    }]
+    settle
+}
+
+# The groupchat $m as ejabberd keeps it in our own archive for a MUC/Sub
+# subscriber (message.tcl MucsubArchived): no occupant-id, no `to`, inside
+# the room's event, stamped $stamp, read by the account's catch-up.
+proc ::t::mucsubArchived {m stamp} {
+    variable ROOM; variable JBARE
+    dict unset m attrs to
+    dict set m children [lmap c [dict get $m children] {
+        if {[dict get $c tag] eq "occupant-id"} continue
+        set c
+    }]
+    set sid [xsearch $m stanza-id -get @id]
+    set res [j result -ns urn:xmpp:mam:2 -id own-$sid {
+        j forwarded -ns urn:xmpp:forward:0 {
+            j delay -ns urn:xmpp:delay -stamp $stamp
+            j message -from $ROOM -to $JBARE -id own-$sid {
+                j stanza-id -ns urn:xmpp:sid:0 -id own-$sid -by $JBARE
+                j event -ns http://jabber.org/protocol/pubsub#event {
+                    j items -node urn:xmpp:mucsub:nodes:messages {
+                        j item -id $sid { j #as-is $m }
+                    }
+                }
+            }
+        }
+    }]
+    c message CatchupPage [dict create messages [list $res] complete 1] ""
+    settle
+}
+
+# {rows runs counted}: the room's rows as body or run:<unknown_sender
+# count>, and how many messages chat_unreadable_msg holds for it.
+proc ::t::roomState {} {
+    variable ROOM
+    set rows [lmap m [dict get [c message messagestore get latest $ROOM?join 100] messages] {
+        if {[dict get $m content type] eq "omemo_session"} continue
+        expr {[dict getdef $m unreadable ""] eq "run"
+            ? "run:[dict get $m content unknown_sender]" : [dict get $m content body]}
+    }]
+    set db [[c store] db]
+    set acc [c account_id]
+    set chat $ROOM?join
+    list $rows [$db eval {SELECT count(*) FROM chat_unreadable_msg
+        WHERE account_id=$acc AND chat_jid=$chat}]
+}
+
+# The message events told for the room since $from in ::_emitted, as
+# {event unreadable} ({event timestamp} for a <Removed>).
+proc ::t::roomMessageEvents {from} {
+    variable ROOM
+    set out {}
+    foreach e [lrange $::_emitted $from end] {
+        if {[lindex $e 0] ne "message"} continue
+        set a [lrange $e 2 end]
+        if {[dict getdef $a -jid ""] ne "$ROOM?join"} continue
+        set ev [lindex $e 1]
+        if {$ev ni {<New> <Edited> <Removed>}} continue
+        set m [dict getdef $a -message ""]
+        lappend out [list $ev [expr {$m eq "" ? [dict get $a -timestamp] : [dict getdef $m unreadable ""]}]]
+    }
+    return $out
+}
+
+test omemo-muc-mucsub-copy-in-our-archive-is-read-from-the-rooms-archive {a room message whose MUC/Sub copy in our own archive names no sender is counted unknown_sender, and the room's archive copy of it, naming its sender by occupant-id, is decrypted: the row stored once, the run gone and told, the message the chat's preview and unread (issue #78)} \
+    {*}$::t::common -body {
+        ::t::privateRoom $::t::P
+        ::t::learnJuliet $::t::H($::t::ROMEO,11) $::t::P
+        mockmucsub::install
+        try {
+            mockmucsub::subscribe $::t::ROOM juliet
+            set s [::t::groupchat $::t::H($::t::ROMEO,11) $::t::ROMEO romeo occ-romeo "while away" $::t::P]
+            dict unset s attrs to
+            set stamp [::t::awayStamp]
+            ::t::mucsubArchived $s $stamp
+            set first [::t::roomState]
+            set run [dict get [lindex [dict get [c message messagestore get latest $::t::ROOM?join 100] messages] end] timestamp]
+            set cursor [c message messagestore newestArchived $::t::ROOM?join]
+            set mark [llength $::_emitted]
+            ::t::mamPageIds [list [xsearch $s stanza-id -get @id] $s] $stamp
+            set tail [c message messagestore lastMessage $::t::ROOM?join]
+            list $first [::t::roomState] \
+                [string map [list $run RUN] [::t::roomMessageEvents $mark]] \
+                [dict getdef [dict getdef $tail content {}] body ""] \
+                [c message messagestore unreadCount $::t::ROOM?join] \
+                [expr {[lindex [c message messagestore newestArchived $::t::ROOM?join] 1] >= [lindex $cursor 1]}] \
+                [expr {[c message messagestore cursorServerId $::t::ROOM?join after \
+                    [tacky::clock microseconds]] eq [xsearch $s stanza-id -get @id]}]
+        } finally {
+            mockmucsub::uninstall
+        }
+    } -result {{run:1 1} {{{while away}} 0} {{<Removed> RUN}} {while away} 1 1 1}
+
+test omemo-muc-mucsub-copy-still-unreadable-from-the-room-counts-once {a room message whose MUC/Sub copy in our archive and the room's archive copy both name no sender is counted once in the day's run, never a row beside it (issue #78)} \
+    {*}$::t::common -body {
+        ::t::privateRoom $::t::P
+        ::t::learnJuliet $::t::H($::t::ROMEO,11) $::t::P
+        mockmucsub::install
+        try {
+            mockmucsub::subscribe $::t::ROOM juliet
+            set s [::t::groupchat $::t::H($::t::ROMEO,11) $::t::ROMEO romeo "" "nobody's" $::t::P]
+            dict unset s attrs to
+            set stamp [::t::awayStamp]
+            ::t::mucsubArchived $s $stamp
+            set first [::t::roomState]
+            ::t::mamPageIds [list [xsearch $s stanza-id -get @id] $s] $stamp
+            list $first [::t::roomState]
+        } finally {
+            mockmucsub::uninstall
+        }
+    } -result {{run:1 1} {run:1 1}}
+
+test omemo-muc-unknown-sender-placeholder-is-opened-by-the-rooms-archive {a live room message from an occupant the room did not name is its placeholder, and the room's archive copy naming the sender by occupant-id opens that row in place: one row, readable (issue #78)} \
+    {*}$::t::common -body {
+        ::t::privateRoom $::t::P
+        ::t::learnJuliet $::t::H($::t::ROMEO,11) $::t::P
+        # Romeo is gone; his message comes as a MUC/Sub copy does, without
+        # the occupant-id.
+        c conn feed [::t::presence romeo $::t::ROMEO/garden member occ-romeo 0 unavailable]
+        set s [::t::groupchat $::t::H($::t::ROMEO,11) $::t::ROMEO romeo occ-romeo "late news" $::t::P]
+        set live $s
+        dict set live children [lmap c [dict get $live children] {
+            if {[dict get $c tag] eq "occupant-id"} continue
+            set c
+        }]
+        c conn feed $live
+        ::t::settle
+        set first [lmap r [::t::rows] { dict get $r unreadable }]
+        dict unset s attrs to
+        set mark [llength $::_emitted]
+        ::t::mamPageIds [list [xsearch $s stanza-id -get @id] $s] [::t::awayStamp]
+        list $first [lmap r [::t::rows] { list [dict get $r unreadable] [dict get $r body] }] \
+            [::t::roomMessageEvents $mark] [lindex [::t::roomState] 1]
+    } -result {unknown_sender {{{} {late news}}} {{<Edited> {}}} 0}
+
+# $m with its key for us moved to a device that is not ours: a copy the
+# sender wrote before it knew this device (not_for_us).
+proc ::t::notForUs {m} {
+    dict set m children [lmap c [dict get $m children] {
+        if {[dict get $c tag] eq "encrypted"} {
+            set enc [::xmpp::client::omemo::encFromNode $c]
+            dict set enc keys [lmap k [dict get $enc keys] { dict replace $k device 999 }]
+            set c [::xmpp::client::omemo::encToNode $enc]
+        }
+        set c
+    }]
+    return $m
+}
+
+# The room's archive walked once more over the stanza $m under its
+# stanza-id, stamped $stamp, as a page paged back reads it: how often
+# OMEMO was asked to open a forwarded message meanwhile.
+proc ::t::rewalk {m stamp} {
+    variable ROOM
+    set ::t::opens 0
+    mock_rename ::tacky_omemo decryptForwarded decryptForwarded.real
+    mock_proc ::tacky_omemo decryptForwarded {msgNode args} {
+        incr ::t::opens
+        $self decryptForwarded.real $msgNode {*}$args
+    }
+    try {
+        set res [j result -ns urn:xmpp:mam:2 -id [xsearch $m stanza-id -get @id] {
+            j forwarded -ns urn:xmpp:forward:0 {
+                j delay -ns urn:xmpp:delay -stamp $stamp
+                j #as-is $m
+            }
+        }]
+        c message CatchupPage [dict create messages [list $res] complete 1] $ROOM?join
+        settle
+    } finally {
+        mock_rename ::tacky_omemo decryptForwarded {}
+        mock_rename ::tacky_omemo decryptForwarded.real decryptForwarded
+    }
+    return $::t::opens
+}
+
+# {not_for_us unknown_sender} of the room's run.
+proc ::t::runReasons {} {
+    variable ROOM
+    foreach m [dict get [c message messagestore get latest $ROOM?join 100] messages] {
+        if {[dict getdef $m unreadable ""] ne "run"} continue
+        return [list [dict get $m content not_for_us] [dict get $m content unknown_sender]]
+    }
+    return {}
+}
+
+test omemo-muc-mucsub-copy-then-a-room-copy-not-for-us-is-counted-not-for-us {a room message counted unknown_sender from its MUC/Sub copy whose room archive copy names the sender but was not encrypted for this device is counted not_for_us from then on, told as the run's <Edited>, and the archive walked again does not open it again (issue #78)} \
+    {*}$::t::common -body {
+        ::t::privateRoom $::t::P
+        ::t::learnJuliet $::t::H($::t::ROMEO,11) $::t::P
+        mockmucsub::install
+        try {
+            mockmucsub::subscribe $::t::ROOM juliet
+            set s [::t::notForUs [::t::groupchat $::t::H($::t::ROMEO,11) $::t::ROMEO romeo occ-romeo "not yours" $::t::P]]
+            dict unset s attrs to
+            set stamp [::t::awayStamp]
+            ::t::mucsubArchived $s $stamp
+            set first [::t::runReasons]
+            set mark [llength $::_emitted]
+            ::t::mamPageIds [list [xsearch $s stanza-id -get @id] $s] $stamp
+            set second [::t::runReasons]
+            set told [::t::roomMessageEvents $mark]
+            list $first $second $told [::t::rewalk $s $stamp] [::t::runReasons] [::t::roomState]
+        } finally {
+            mockmucsub::uninstall
+        }
+    } -result {{0 1} {1 0} {{<Edited> run}} 0 {1 0} {run:0 1}}
+
+test omemo-muc-unknown-sender-placeholder-then-a-room-copy-not-for-us-is-a-not-for-us-placeholder {a live placeholder of a room message from an occupant the room did not name, whose room archive copy names the sender but was not encrypted for this device, becomes the not_for_us placeholder, told as <Edited>, and the archive walked again does not open it again (issue #78)} \
+    {*}$::t::common -body {
+        ::t::privateRoom $::t::P
+        ::t::learnJuliet $::t::H($::t::ROMEO,11) $::t::P
+        c conn feed [::t::presence romeo $::t::ROMEO/garden member occ-romeo 0 unavailable]
+        set s [::t::notForUs [::t::groupchat $::t::H($::t::ROMEO,11) $::t::ROMEO romeo occ-romeo "not yours" $::t::P]]
+        set live $s
+        dict set live children [lmap c [dict get $live children] {
+            if {[dict get $c tag] eq "occupant-id"} continue
+            set c
+        }]
+        c conn feed $live
+        ::t::settle
+        set first [lmap r [::t::rows] { dict get $r unreadable }]
+        dict unset s attrs to
+        set stamp [::t::awayStamp]
+        set mark [llength $::_emitted]
+        ::t::mamPageIds [list [xsearch $s stanza-id -get @id] $s] $stamp
+        set rows [lmap r [::t::rows] {
+            list [dict get $r unreadable] [string match {*not encrypted for this device*} [dict get $r body]]
+        }]
+        list $first $rows [::t::roomMessageEvents $mark] [::t::rewalk $s $stamp] \
+            [lmap r [::t::rows] { dict get $r unreadable }]
+    } -result {unknown_sender {{not_for_us 1}} {{<Edited> not_for_us}} 0 not_for_us}
+
 # -- OMEMO 2 devices in a room ------------------------------------------------
 
 test omemo-muc-legacy-from-a-v2-device-in-a-mixed-room {where a member speaks only 0.3, the room is written in 0.3 by everyone and a v2 device's 0.3 message is read} \

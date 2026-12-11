@@ -5304,10 +5304,15 @@ tacky::type tacky_message {
         if {[$self ApplyPatchVerdict $chatJid $verdict]} return
         switch [dict get $verdict verdict] {
             unreadable {
-                if {[dict get $verdict seen]} return
+                # A count whose reason changed (messagestore
+                # recountAbsorbed) is told.
+                if {[dict get $verdict seen]} { $self FlushRuns; return }
                 $self OnUnreadable $chatJid $verdict
             }
-            opened { $self ApplyOpened $chatJid $verdict }
+            opened {
+                $self ApplyOpened $chatJid $verdict
+                $self FlushRuns
+            }
             confirmed {
                 $self HandleConfirmation $chatJid \
                     [list [dict get $verdict reconciled]]
@@ -5331,6 +5336,9 @@ tacky::type tacky_message {
                 set msg [dict get $verdict msg]
                 if {[$self MergeP2pAnnouncement $chatJid msg]} return
                 set result [$messagestore store [list $msg]]
+                # A message a run counted, opened by this copy: the run
+                # told (messagestore ReleaseCounted).
+                $self FlushRuns
                 set confirmed [dict get $result confirmed]
                 if {[llength $confirmed] > 0} {
                     $self HandleConfirmation $chatJid $confirmed
@@ -5409,10 +5417,26 @@ tacky::type tacky_message {
     method FlushRuns {} {
         set touched $RunTouched
         set RunTouched {}
+        # The runs a readable row took a message out of (messagestore
+        # ReleaseCounted): told as the others, and one left counting
+        # nothing as <Removed>.
+        set ids {}
+        foreach {chatJid day before id} [$messagestore takeReleased] {
+            if {![dict exists $touched $chatJid $day]} {
+                dict set touched $chatJid $day $before
+            }
+            dict set ids $chatJid $day $id
+        }
         dict for {chatJid days} $touched {
             dict for {day before} $days {
                 set run [$messagestore runOf $chatJid $day]
-                if {$run eq ""} continue
+                if {$run eq ""} {
+                    if {$before ne "" && [dict exists $ids $chatJid $day]} {
+                        $client emit message <Removed> -jid $chatJid -timestamp $before \
+                            -id [dict get $ids $chatJid $day]
+                    }
+                    continue
+                }
                 set ts [dict get $run timestamp]
                 set row [lindex [$messagestore get ids $chatJid [list $ts]] 0]
                 if {$before eq ""} {
@@ -13645,6 +13669,7 @@ tacky::type tacky_message {
         # insert's.
         if {[llength $toStore] > 0} {
             set stored [$messagestore store $toStore]
+            $self FlushRuns
             if {[llength [dict get $stored inserted]]} { $self EmitTail $chatJid }
         }
         # The page's span as its rows are stored: a row the store already
@@ -13897,6 +13922,7 @@ tacky::type tacky_message {
         lassign [$self IngestMamBatch $chatJid $mamResult] parsed toStore
         if {[llength $toStore] > 0} {
             $messagestore store $toStore
+            $self FlushRuns
         }
         set parsed [$self StoredSpan $chatJid $parsed]
         # The page is an island: contiguous within itself, unfetched on both
@@ -13933,7 +13959,10 @@ tacky::type tacky_message {
         }
         if {![llength $keep]} return
         lassign [$self IngestMamBatch $chatJid [dict create messages $keep]] parsed toStore
-        if {[llength $toStore]} { $messagestore store $toStore }
+        if {[llength $toStore]} {
+            $messagestore store $toStore
+            $self FlushRuns
+        }
         set parsed [$self StoredSpan $chatJid $parsed]
         $self PlaceFarEdgeHole $chatJid $parsed older
         $self PlaceFarEdgeHole $chatJid $parsed newer
@@ -14454,6 +14483,23 @@ tacky::type tacky_message {
     method ApplyOpened {chatJid verdict} {
         set ts [dict get $verdict stored_ts]
         set inner [dict get $verdict inner]
+        # A live placeholder of a room's message from a sender the room did
+        # not name (messagestore Reopenable) is opened by a copy that names
+        # it, and else stays the placeholder it is: not counted in a run
+        # beside itself, nor taken off the chat.
+        # One a copy that named its sender could not read either becomes
+        # the placeholder of that copy's reason, read no more.
+        if {[dict get $inner verdict] ne "new" || [dict getdef $inner sealed 0]} {
+            set row [$messagestore rowAt $chatJid $ts]
+            if {$row ne "" && [dict get $row unreadable] eq "unknown_sender"} {
+                if {[dict get $inner verdict] eq "unreadable" && [dict exists $inner msg]
+                        && [$messagestore placeholderReason $chatJid $ts [dict get $inner reason] \
+                            [dict get $inner msg body]] ne ""} {
+                    $self EmitMessagePatch $chatJid $ts
+                }
+                return 0
+            }
+        }
         set hide 1
         set opened 0
         switch [dict get $inner verdict] {
@@ -15273,8 +15319,13 @@ tacky::type tacky_message {
         lassign $ids serverId ownId originId
         # A sealed message a run counts already is not opened again: the
         # archive's page walked a second time, its side effects (a heal, a
-        # key exchange answered) had on the first.
-        if {$sealed && [$messagestore isAbsorbed $chatJid $serverId]} {
+        # key exchange answered) had on the first. Save one counted because
+        # the room did not name its sender (unknown_sender): that copy used
+        # no key of this device (omemo.tcl RoomDecrypt), and this one -- the
+        # room's archive after a MUC/Sub copy in ours, issue #78 -- may name
+        # it. Opened, it leaves the count as its row is stored (messagestore
+        # ReleaseCounted); still unreadable, it is counted already (below).
+        if {$sealed && [$messagestore absorbedReason $chatJid $serverId] ni {"" unknown_sender}} {
             return [dict create verdict unreadable timestamp $ts seen 1]
         }
         # decryptForwarded yields a synthesised plaintext stanza, or the
@@ -15362,6 +15413,10 @@ tacky::type tacky_message {
                 return [dict create verdict drop timestamp $ts]
             }
             if {[$messagestore isAbsorbed $chatJid $serverId]} {
+                # Counted as unknown_sender and read again (above): a copy
+                # that named its sender and still could not be read counts
+                # for its own reason from now on, and is not read again.
+                $messagestore recountAbsorbed $chatJid $serverId $why
                 return [dict create verdict unreadable timestamp $ts seen 1]
             }
             set msg [$self ParseMessage $msgNode \

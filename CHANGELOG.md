@@ -1,5 +1,17 @@
 # Changes
 
+## Unreleased
+
+Fixed
+- An OMEMO room message written while the account was away is read from
+  the room's archive when its MUC/Sub copy in the account's own archive
+  (ejabberd) came first and named no sender: it was counted in the day's
+  unreadable run and its readable copy dropped, "can't be read on this
+  device" for good (issue #78). It leaves the run when read; a live
+  placeholder of such a message opens in place; one that the room's copy
+  cannot read either counts, or stays, as not encrypted for this device
+  or undecryptable, and is not read again.
+
 ## 1.3.9 — 2026-12-09
 
 A patch of the 1.3 line, no C ABI change: catch-up fixes (a room's history

@@ -114,6 +114,12 @@ tacky::type tacky_messagestore {
     # stamp has to keep its order in. A millisecond, against the clocks'
     # five minutes a later copy is forgiven (message.tcl ResumeSkewUs).
     typevariable BelowRunUs 1000
+    # The placeholders a later copy of their message is read for
+    # (reconcile's and knownArchiveId's `sealed`, sealedOpened): `sealed`,
+    # the peek's, and `unknown_sender`, a room's message from a sender the
+    # room did not name, which used no key of this device (omemo.tcl
+    # RoomDecrypt) and which the room's own copy may name (issue #78).
+    typevariable Reopenable {sealed unknown_sender}
     # How long after a message its second archive copy may come
     # (rearchivedCandidates): MongooseIM re-routes a dropped session's
     # queue when its resumption ends, 600 s by default.
@@ -139,6 +145,11 @@ tacky::type tacky_messagestore {
     # only, ResentMax at most (the oldest go).
     variable Resent {}
     typevariable ResentMax 256
+    # The runs a readable row took a message out of (ReleaseCounted), or
+    # whose counts changed reason (recountAbsorbed), not told yet: chat -> day -> {before B id I}, the run's stamp and id
+    # before the first such change. message.tcl takes them (takeReleased)
+    # and tells them with the runs it touched itself (FlushRuns).
+    variable Released {}
 
     constructor args {
         $self configurelist $args
@@ -565,6 +576,13 @@ tacky::type tacky_messagestore {
                 }
                 set prevTs $ts
                 lappend inserted $ts
+                # A message a run counted as unreadable that another copy
+                # of it opened after all (message.tcl Open): out of the
+                # count, now that it is a row.
+                if {[dict get $m unreadable] eq "" && [dict get $m encryption] ne ""} {
+                    $self ReleaseCounted $jid [dict get $m server_id] [dict get $m origin_id] \
+                        [dict get $m from_jid]
+                }
             }
             if {$hadRealOverlap} {
                 $db eval {DELETE FROM chat_message WHERE account_id=$account AND chat_jid=$jid
@@ -2508,9 +2526,9 @@ tacky::type tacky_messagestore {
     # page walked a second time, and the walk coming to the rows the
     # catch-up's newest page stored, are duplicates that need nothing of
     # the payload. {timestamp T sealed S origin_id O from_jid F}, S 1 for
-    # a placeholder still to be opened (sealedOpened), which its copy must
-    # be read for, O and F the row's, which say whether it is this copy's
-    # message at all; "" when no row of the chat has the id (then the copy
+    # a placeholder still to be opened (sealedOpened, Reopenable), which
+    # its copy must be read for, O and F the row's, which say whether it is
+    # this copy's message at all; "" when no row of the chat has the id (then the copy
     # goes the whole way, reconcile's lookups by its other ids included).
     method knownArchiveId {chatJid serverId} {
         if {$serverId eq ""} { return "" }
@@ -2519,7 +2537,7 @@ tacky::type tacky_messagestore {
             WHERE account_id=$account AND chat_jid=$chatJid AND kind='message'
               AND server_id != '' AND server_id=$serverId
             ORDER BY +timestamp LIMIT 1} r {
-            set out [list timestamp $r(timestamp) sealed [expr {$r(unreadable) eq "sealed"}] \
+            set out [list timestamp $r(timestamp) sealed [expr {$r(unreadable) in $Reopenable}] \
                 origin_id $r(origin_id) from_jid $r(from_jid)]
         }
         return $out
@@ -3075,7 +3093,7 @@ tacky::type tacky_messagestore {
                           AND own_id != '' AND own_id=$ownId
                         ORDER BY +timestamp LIMIT 1}]] {
                 if {$dupTs eq "" || $ts < $dupTs} {
-                    lassign [list $ts $st $sid [expr {$ur eq "sealed"}]] dupTs status rowSid sealed
+                    lassign [list $ts $st $sid [expr {$ur in $Reopenable}]] dupTs status rowSid sealed
                 }
             }
             # The archive's copy of a message of ours that is an alias of
@@ -3118,8 +3136,9 @@ tacky::type tacky_messagestore {
                     set filled [$db changes]
                 }
                 # `sealed` 1: the row is a placeholder the catch-up's newest
-                # page could not open yet (sealedOpened), which this copy,
-                # come in order, is to open.
+                # page could not open yet, or one of a sender the room did
+                # not name (Reopenable), which this copy is to open
+                # (sealedOpened).
                 return [dict create verdict duplicate stored_ts $dupTs sid_filled $filled \
                     sealed $sealed]
             }
@@ -3136,11 +3155,18 @@ tacky::type tacky_messagestore {
     # room's from a sender the room did not name (`unknown_sender`) -- is one
     # of two things here. A placeholder row of its own, `unreadable` its
     # reason: one that arrived live, shown as itself (message.tcl
-    # OnUnreadable). Or a count in its chat's run row for its day,
+    # OnUnreadable); an `unknown_sender` one is opened in place by a later
+    # copy that names its sender (Reopenable, sealedOpened). Or a count in its chat's run row for its day,
     # `unreadable` 'run', and stored nowhere else: its ids and stamp go into
     # chat_unreadable_msg, so the same archive page walked again counts
     # nothing twice and the catch-up's cursor moves past it (newestArchived,
-    # cursorServerId). A run row's timestamp is the stamp of the newest
+    # cursorServerId). One counted for `unknown_sender` is read again when
+    # another copy of it comes (message.tcl Open): a room's message that
+    # first came as the MUC/Sub copy in our own archive, read before the
+    # room said it vouches for occupant ids, and then from the room's
+    # archive, which names its sender (issue #78). Stored readable, it
+    # leaves the count (ReleaseCounted), and the run goes when it counted
+    # nothing else. A run row's timestamp is the stamp of the newest
     # message it counts (bumped to a free one), so it moves as newer ones
     # join it; its counts are the Tcl dict in unreadable_run, {first_ts F
     # last_ts L not_for_us N crypto C unknown_sender U last_from J}, J the
@@ -3180,8 +3206,14 @@ tacky::type tacky_messagestore {
 
     # Whether the message the archive names $serverId is counted in a run.
     method isAbsorbed {chatJid serverId} {
-        if {$serverId eq ""} { return 0 }
-        Exists $db {SELECT 1 FROM chat_unreadable_msg WHERE account_id=$account
+        expr {[$self absorbedReason $chatJid $serverId] ne ""}
+    }
+
+    # The reason the message the archive names $serverId is counted in a
+    # run for (not_for_us, crypto, unknown_sender), or "" when it is not.
+    method absorbedReason {chatJid serverId} {
+        if {$serverId eq ""} { return "" }
+        One $db {SELECT reason FROM chat_unreadable_msg WHERE account_id=$account
             AND chat_jid=$chatJid AND server_id != '' AND server_id=$serverId LIMIT 1}
     }
 
@@ -3253,6 +3285,99 @@ tacky::type tacky_messagestore {
                 set out [dict create day $lo timestamp $rowTs before $before]
             }
         }
+        return $out
+    }
+
+    # The message a run of $chatJid counts by $serverId (or, without one,
+    # by $originId from $from: absorbUnreadable's rule) taken out of the
+    # count, because a readable row of it is stored now: the run settled
+    # (SettleRun), gone when it counted nothing else, and the change kept
+    # for message.tcl to tell (takeReleased). Inside the caller's
+    # transaction. The row carries the same stanza-id at about the same
+    # stamp, so the catch-up's cursor (newestArchived, cursorServerId)
+    # stays where it was.
+    method ReleaseCounted {chatJid serverId originId from} {
+        set counted {}
+        if {$serverId ne ""} {
+            set counted [$db eval {SELECT rowid, timestamp FROM chat_unreadable_msg
+                WHERE account_id=$account AND chat_jid=$chatJid AND server_id != ''
+                  AND server_id=$serverId LIMIT 1}]
+        } elseif {$originId ne ""} {
+            set counted [$db eval {SELECT rowid, timestamp FROM chat_unreadable_msg
+                WHERE account_id=$account AND chat_jid=$chatJid AND origin_id != ''
+                  AND origin_id=$originId AND from_jid=$from LIMIT 1}]
+        }
+        if {![llength $counted]} return
+        lassign $counted rid uts
+        $db eval {DELETE FROM chat_unreadable_msg WHERE rowid=$rid}
+        $self ResettleRun $chatJid $uts
+    }
+
+    # The message a run of $chatJid counts as `unknown_sender` by $serverId
+    # counted for $reason (not_for_us or crypto) instead: another copy of
+    # it named its sender and still could not be read (message.tcl Open),
+    # so it is not read again on the next walk. The run settled and the
+    # change kept as ReleaseCounted keeps it. 1 when such a count was
+    # found.
+    method recountAbsorbed {chatJid serverId reason} {
+        if {$serverId eq "" || $reason ni {not_for_us crypto}} { return 0 }
+        set out 0
+        $db transaction {
+            set uts [One $db {SELECT timestamp FROM chat_unreadable_msg
+                WHERE account_id=$account AND chat_jid=$chatJid AND server_id != ''
+                  AND server_id=$serverId AND reason='unknown_sender' LIMIT 1}]
+            if {$uts eq ""} { return 0 }
+            $db eval {UPDATE chat_unreadable_msg SET reason=$reason
+                WHERE account_id=$account AND chat_jid=$chatJid AND server_id != ''
+                  AND server_id=$serverId AND reason='unknown_sender'}
+            $self ResettleRun $chatJid $uts
+            set out 1
+        }
+        return $out
+    }
+
+    # The run of the day $uts falls in settled again after what it counts
+    # changed (SettleRun), its stamp and id before the first such change
+    # kept for message.tcl to tell (takeReleased). Inside the caller's
+    # transaction.
+    method ResettleRun {chatJid uts} {
+        lassign [DayBounds $uts] lo hi
+        set run [RunIn $db $account $chatJid $lo $hi]
+        if {$run eq ""} return
+        set runTs [dict get $run timestamp]
+        if {![dict exists $Released $chatJid $lo]} {
+            dict set Released $chatJid $lo [dict create before $runTs \
+                id [One $db {SELECT id FROM chat_message WHERE account_id=$account
+                    AND chat_jid=$chatJid AND timestamp=$runTs}]]
+        }
+        SettleRun $db $account $chatJid $runTs $lo $hi
+    }
+
+    # The live `unknown_sender` placeholder at $ts made the placeholder of
+    # $reason (not_for_us or crypto) with its text $body: a copy that named
+    # its sender could not be read either, and the row is then no longer
+    # read again (Reopenable). $ts, or "" when the row is no such
+    # placeholder.
+    method placeholderReason {chatJid ts reason body} {
+        if {$reason ni {not_for_us crypto}} { return "" }
+        set ts [Int $ts]
+        $db eval {UPDATE chat_message SET unreadable=$reason, body=$body
+            WHERE account_id=$account AND chat_jid=$chatJid AND timestamp=$ts
+              AND kind='message' AND unreadable='unknown_sender'}
+        expr {[$db changes] ? $ts : ""}
+    }
+
+    # The runs ReleaseCounted and recountAbsorbed changed since the last
+    # call, as
+    # {chat day before id ...}, and forgotten here.
+    method takeReleased {} {
+        set out {}
+        dict for {chatJid days} $Released {
+            dict for {day r} $days {
+                lappend out $chatJid $day [dict get $r before] [dict get $r id]
+            }
+        }
+        set Released {}
         return $out
     }
 
@@ -3888,8 +4013,10 @@ tacky::type tacky_messagestore {
     # The placeholder at $ts opened: every column of what it says, from the
     # message dict $msg as a new row would take it (MessageRow), replaces
     # the placeholder's; its stamp, ids and sender stay (an id the row
-    # lacks is taken from $msg). Answers $ts, or "" when the row is no
-    # sealed placeholder (opened already, or never one).
+    # lacks is taken from $msg). Also a live `unknown_sender` placeholder
+    # a copy naming its sender opened (Reopenable). A run counting the
+    # message lets it go (ReleaseCounted). Answers $ts, or "" when the
+    # row is no such placeholder (opened already, or never one).
     method sealedOpened {chatJid ts msg} {
         set ts [Int $ts]
         dict set msg timestamp $ts
@@ -3899,7 +4026,7 @@ tacky::type tacky_messagestore {
         $db transaction {
             if {![Exists $db {SELECT 1 FROM chat_message WHERE account_id=$account
                     AND chat_jid=$chatJid AND timestamp=$ts AND kind='message'
-                    AND unreadable='sealed'}]} {
+                    AND unreadable IN ('sealed', 'unknown_sender')}]} {
                 return ""
             }
             set m [$self EphemeralRow $chatJid $m $ts]
@@ -3930,9 +4057,15 @@ tacky::type tacky_messagestore {
                         quick=$quick, eph_ttl=$eph_ttl, eph_expires=$eph_expires,
                         reply_fallback=$reply_fallback
                     WHERE account_id=$account AND chat_jid=$chatJid AND timestamp=$ts
-                      AND kind='message' AND unreadable='sealed'}
+                      AND kind='message' AND unreadable IN ('sealed', 'unknown_sender')}
             }
             set opened $ts
+            if {[dict get $m unreadable] eq "" && [dict get $m encryption] ne ""} {
+                $db eval {SELECT server_id, origin_id, from_jid FROM chat_message
+                    WHERE account_id=$account AND chat_jid=$chatJid AND timestamp=$ts} r {
+                    $self ReleaseCounted $chatJid $r(server_id) $r(origin_id) $r(from_jid)
+                }
+            }
         }
         return $opened
     }
@@ -3941,13 +4074,14 @@ tacky::type tacky_messagestore {
     # correction, a heartbeat, what a page would drop): taken off the chat
     # as matrixHide takes a Matrix one (attached_ts -1: off every page,
     # count and preview), its ids kept so a copy walked again is still its
-    # duplicate. Answers $ts the first time, "" after; the caller emits
-    # `message <Removed>`.
+    # duplicate. Also an `unknown_sender` placeholder, which sealedOpened
+    # hides when the copy that opened it had outlived its timer. Answers
+    # $ts the first time, "" after; the caller emits `message <Removed>`.
     method sealedHide {chatJid ts} {
         set ts [Int $ts]
         $db eval {UPDATE chat_message SET attached_ts=-1, unreadable=''
             WHERE account_id=$account AND chat_jid=$chatJid AND timestamp=$ts
-              AND kind='message' AND unreadable='sealed'}
+              AND kind='message' AND unreadable IN ('sealed', 'unknown_sender')}
         expr {[$db changes] ? $ts : ""}
     }
 
