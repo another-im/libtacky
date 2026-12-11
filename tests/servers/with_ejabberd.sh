@@ -368,6 +368,17 @@ if [ -n "${EJABBERD_MOD_MEGOLM-}" ]; then
   echo ">>> mod_megolm (megolm/0 claim service)"
 fi
 
+# XEP-0421 in the rooms: XMPP_MUC_OCCUPANT_ID=1 turns on ejabberd's
+# mod_muc_occupantid (off by default), so a room stamps an occupant-id on what
+# it relays and archives and lists the feature, and tells the suites
+# (test_catchup_e2e.tcl's mucOccupantId cases, libtacky issue #78).
+OCCUPANT_ID_YAML=""
+if [ "${XMPP_MUC_OCCUPANT_ID-}" = 1 ]; then
+  OCCUPANT_ID_YAML="  mod_muc_occupantid: {}"
+  export XMPP_MUC_OCCUPANT_ID=1
+  echo ">>> mod_muc_occupantid (XEP-0421 in the rooms)"
+fi
+
 # Scheduled messages (https://ns.another.im/schedule/0, tests/integration/
 # test_schedule.tcl): EJABBERD_MOD_SCHEDULE names the mod_schedule beams
 # built by anotherim-server (ejabberd/modules/mod_schedule: mod_schedule,
@@ -571,6 +582,7 @@ ${SCHEDULE_YAML}
 ${CLIENT_ACCESS_YAML}
 ${MEGOLM_YAML}
 ${GUESTS_YAML}
+${OCCUPANT_ID_YAML}
   mod_adhoc: {}
   mod_admin_extra: {}
   # XEP-0484 FAST, offered inside SASL2 (see the header).

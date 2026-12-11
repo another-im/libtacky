@@ -89,6 +89,9 @@ namespace eval ::test::catchup_e2e {
 
     testConstraint s2sRig [expr {[info exists ::env(E2E_REMOTE_PORT)] && $::env(E2E_REMOTE_PORT) ne ""}]
     testConstraint ejabberdOnly [expr {[info exists ::env(TACKY_SERVER)] && $::env(TACKY_SERVER) eq "ejabberd"}]
+    # The ejabberd rig's rooms stamp occupant-ids (with_ejabberd.sh's
+    # XMPP_MUC_OCCUPANT_ID=1, mod_muc_occupantid).
+    testConstraint mucOccupantId [expr {[info exists ::env(XMPP_MUC_OCCUPANT_ID)] && $::env(XMPP_MUC_OCCUPANT_ID) eq "1"}]
 
     proc server {} { expr {[info exists ::env(TACKY_SERVER)] ? $::env(TACKY_SERVER) : ""} }
 
@@ -980,6 +983,91 @@ namespace eval ::test::catchup_e2e {
             catch {wait_call $a mucsub unsubscribe -jid $room}
             set r
         } -result {0 0 0}
+
+    # Each of $want in $c's room as a row of its own, once, decrypted:
+    # {missing doubled clear placeholders}, clear the rows of $want that
+    # are no OMEMO rows, placeholders the room's placeholders and runs.
+    proc roomOmemoCheck {c room want} {
+        set missing 0
+        set doubled 0
+        set clear 0
+        set ph 0
+        set rows [$c message messagestore rows $room?join]
+        foreach r $rows {
+            if {[dict get $r kind] eq "message"
+                    && ([dict get $r unreadable] ne "" || [dict get $r unreadable_run] ne "")} { incr ph }
+        }
+        foreach b $want {
+            set n 0
+            foreach r $rows {
+                if {[dict get $r kind] ne "message" || [dict get $r body] ne $b} continue
+                incr n
+                if {[dict get $r encryption] ne "omemo"} { incr clear }
+            }
+            if {$n == 0} { incr missing }
+            if {$n > 1} { incr doubled }
+        }
+        set r [list $missing $doubled $clear $ph]
+        if {$r ne {0 0 0 0}} {
+            puts stderr "E2EROOM [tcltest::configure -match] $r"
+            foreach row $rows {
+                if {[dict get $row kind] ne "message"} continue
+                puts stderr "  [dict get $row timestamp] [dict get $row server_id] [dict get $row encryption]\
+                    u=[dict get $row unreadable][dict get $row unreadable_run] [string range [dict get $row body] 0 60]"
+            }
+        }
+        return $r
+    }
+
+    # libtacky issue #78: an OMEMO room (members-only, non-anonymous) the
+    # account follows over MUC/Sub too. What the room says while it is away
+    # comes back twice: first as the MUC/Sub copy in its own archive, read
+    # at the reconnect before the room's disco#info says it vouches for
+    # occupant ids, so its occupant-id is not believed and it names no
+    # sender: counted in the day's run as unknown_sender; then from the
+    # room's archive at the join, the same stanza-id and occupant-id, now
+    # believed: decrypted, and out of the count. Needs the rooms'
+    # occupant-ids (XMPP_MUC_OCCUPANT_ID=1: without them no archived room
+    # message names its sender to libtacky).
+
+    test catchup-e2e-room-mucsub-omemo-while-away \
+        {an account following an OMEMO room over MUC/Sub, away while the room says 3 encrypted messages: back and joined, it holds each once, decrypted, and no unreadable run or placeholder (issue #78)} \
+        -constraints {withServer ejabberdOnly mucOccupantId} {*}$common -body {
+            variable A
+            variable C
+            add $A
+            add $C
+            on $A
+            on $C
+            friends $A $C
+            set room [newRoom]
+            set a [c $A]
+            set o [c $C]
+            set form [wait_call $o muc get_config -jid $room]
+            set form [::tacky::forms::apply $form \
+                {muc#roomconfig_membersonly 1 muc#roomconfig_whois anyone}]
+            wait_call $o muc set_config -jid $room -form $form
+            wait_call $o muc affiliation -jid $room -target $A -affiliation member
+            wait_call $a mucsub subscribe -jid $room -nick e2ea
+            join $a $room e2ea
+            foreach x [list $a $o] {
+                waitUntil {[dict get [$x omemo room_status -jid $room] eligible]}
+            }
+            set heard [bodies heard 1]
+            say $o $room $heard
+            waitUntil {[::test::catchup_e2e::count $::test::catchup_e2e::A $room?join [lindex $heard 0]] == 1}
+            waitUntil {[::test::catchup_e2e::synced $a $room]}
+            off $A
+            settle 1200
+            set said [bodies away 3]
+            say $o $room $said
+            on $A
+            join $a $room e2ea
+            waitUntil {[::test::catchup_e2e::synced $a $room]}
+            set r [roomOmemoCheck $a $room [concat $heard $said]]
+            catch {wait_call $a mucsub unsubscribe -jid $room}
+            set r
+        } -result {0 0 0 0}
 
     # The room's syncs on $acc from now: the $which-th starts cut the link
     # (each resumed after), $how `kill` (the proxy's).
