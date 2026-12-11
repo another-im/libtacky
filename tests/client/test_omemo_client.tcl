@@ -1150,6 +1150,28 @@ test omemo-client-explicit-enable-fails-closed-for-a-peer-without-omemo {switche
                 list [dict get $row server_status] [dict get $row fail_reason] [dict get $row encryption]
             }]
     } -result {0 {{failed encrypt omemo} {failed encrypt omemo}}}
+
+test omemo-client-send-to-undecided-keys-says-they-await-a-decision {with blind trust off, a message to a peer whose only device's key the user has not decided on fails with reason encrypt and a text that says the key awaits a trust decision; trusted, the resend goes out encrypted} \
+    {*}$::test::omemoclient::common -body {
+        set ROMEO $::test::omemoclient::ROMEO
+        ::test::omemoclient::up
+        ::test::omemoclient::romeoOffers legacy
+        c omemo set_blind_trust -value 0
+        c omemo set_enabled -jid $ROMEO -value 1
+        catch {c omemo encrypt_message $ROMEO warm}
+        ::test::omemoclient::settleClient
+        c conn clear
+        c message send -chat $ROMEO -body "doth not the key await thee"
+        ::test::omemoclient::settleClient
+        set row [lindex [c message messagestore rows $ROMEO] end]
+        set failed [list [llength [::test::omemoclient::toRomeo]] \
+            [dict get $row server_status] [dict get $row fail_reason] [dict get $row fail_text]]
+        c omemo trust -jid $ROMEO -device $::test::omemoclient::RDEV -state trusted
+        c message resend -chat $ROMEO -id [row_id_of c $ROMEO [dict get $row timestamp]]
+        ::test::omemoclient::settleClient
+        set sent [::test::omemoclient::toRomeo]
+        list $failed [llength $sent] [llength [xsearch [lindex $sent end] encrypted]]
+    } -result {{0 failed encrypt {no usable recipients for romeo@montague.lit: its device's key awaits a trust decision (blind trust is off)}} 1 1}
 # ---- what a debug log keeps of an OMEMO file message ---------------------------
 #
 # The README's XEP-0454 row: no log at any level holds an aesgcm:// URL's key,

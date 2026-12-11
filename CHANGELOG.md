@@ -1,5 +1,16 @@
 # Changes
 
+## Unreleased
+
+Changed
+- An OMEMO send to a contact none of whose devices can be written to for
+  their trust says so: errorcode {TACKY_OMEMO_TERMINAL UNDECIDED} while a
+  key awaits the user's decision (blind trust off, or beside a verified
+  key), {TACKY_OMEMO_TERMINAL UNTRUSTED} when every one was distrusted, and
+  the failed row's `error` reads "no usable recipients for JID: 2 of its
+  devices' keys await a trust decision (blind trust is off)" rather than
+  "no usable recipients for JID" alone. `fail_reason` stays `encrypt`.
+
 ## 1.4.0-beta3 — 2026-12-12
 
 The third beta of the 1.4 line; no C ABI change. A verify request from an

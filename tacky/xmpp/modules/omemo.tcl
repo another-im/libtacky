@@ -4430,9 +4430,11 @@ tacky::type tacky_omemo {
     # no longer names it is not written in 0.3 (Downgraded). Returns {status S
     # ...}:
     #   ok             targets {{jid device profile session} ...}, left
-    #                  {{jid device why} ...}: why `downgrade`, or
+    #                  {{jid device why} ...}: why `downgrade`,
     #                  `legacy_only` for a device on a 0.3 list alone under
-    #                  modern
+    #                  modern, or its trust for one not Usable: `undecided`
+    #                  (blind trust off, or a device of the peer verified),
+    #                  `untrusted` or `compromised`
     #   not_ready      missing_device_lists {{jid profile} ...},
     #                  missing_bundles {{jid device profile} ...}: fetch
     #                  them and try again
@@ -4521,7 +4523,14 @@ tacky::type tacky_omemo {
                     lappend left [list $jid $dev downgrade]
                     continue
                 }
-                if {![$self Usable $jid $dev $verified "" $room]} continue
+                if {![$self Usable $jid $dev $verified "" $room]} {
+                    # Kept in `left` with its trust, so a send that reaches
+                    # no one says why (PlanWith): a key awaiting the user's
+                    # decision is theirs to settle.
+                    set t [$self trustOf $jid $dev]
+                    lappend left [list $jid $dev [expr {$t in {untrusted compromised} ? $t : "undecided"}]]
+                    continue
+                }
                 if {$jid eq $accountJid && [$self OwnKexSilent $dev $p]} continue
                 if {$dev in $unheard} continue
                 set sess [$self Session $jid $dev $p]
@@ -4564,6 +4573,9 @@ tacky::type tacky_omemo {
         }
         foreach l $left {
             lassign $l jid dev why
+            # A device left out for its trust is the user's choice, told by
+            # the send that reaches no one (PlanWith), not by every send.
+            if {$why ni {downgrade legacy_only}} continue
             jlog inform "OMEMO $jid/$dev left out of the send: [expr {$why eq "downgrade"
                 ? "it speaks OMEMO 2 and its :2 list no longer names it"
                 : "it speaks OMEMO 0.3 alone and the chat is OMEMO 2 only"}]"
@@ -5477,7 +5489,11 @@ tacky::type tacky_omemo {
     # The <encrypted/> nodes of a message to $chatJid, in wire order, or
     # raises TACKY_OMEMO_NOT_READY (keys being fetched: the caller keeps the
     # row pending and retries on omemo:<SessionReady>, <DevicelistResolved> or
-    # <SelfReady>) or TACKY_OMEMO_TERMINAL (no fetch would help). Each device
+    # <SelfReady>) or TACKY_OMEMO_TERMINAL (no fetch would help; a chat
+    # whose peer no device reaches for its trust raises {TACKY_OMEMO_TERMINAL
+    # UNDECIDED} when a key awaits the user's decision, {TACKY_OMEMO_TERMINAL
+    # UNTRUSTED} when every one was distrusted, the message saying which, as
+    # the row's fail_text). Each device
     # gets one key under the profile Plan chose; devices of both kinds get the
     # double envelope, the 0.3 element first, each under its own payload key.
     # 0.3 encrypts the body text alone, so `extra` (what an envelope carries
@@ -5647,6 +5663,21 @@ tacky::type tacky_omemo {
         if {[llength [lsearch -all -index 2 -exact [dict get $r left] downgrade]]} {
             return -code error -errorcode {TACKY_OMEMO_TERMINAL DOWNGRADE} \
                 "no usable recipients for $chatJid: its OMEMO 2 keys are withheld"
+        }
+        # Every device of the peer left out for its trust: say which, so the
+        # user can settle it (a key awaiting a decision first: that one is
+        # theirs to make, where a distrusted one was made).
+        set peerLeft [lsearch -all -inline -exact -index 0 [dict get $r left] $chatJid]
+        set undecided [lsearch -all -inline -exact -index 2 $peerLeft undecided]
+        if {[llength $undecided]} {
+            set n [llength $undecided]
+            return -code error -errorcode {TACKY_OMEMO_TERMINAL UNDECIDED} \
+                "no usable recipients for $chatJid: [expr {$n == 1 ? "its device's key awaits" : "$n of its devices' keys await"}]\
+                 a trust decision[expr {[$self blind_trust] ? "" : " (blind trust is off)"}]"
+        }
+        if {[llength $peerLeft] && [llength [lsearch -all -inline -not -regexp -index 2 $peerLeft {^(untrusted|compromised)$}]] == 0} {
+            return -code error -errorcode {TACKY_OMEMO_TERMINAL UNTRUSTED} \
+                "no usable recipients for $chatJid: none of its devices is trusted"
         }
         return -code error -errorcode TACKY_OMEMO_TERMINAL "no usable recipients for $chatJid"
     }
