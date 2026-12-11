@@ -46,10 +46,10 @@ resolve).
 | test_caps2.tcl | 2 | 2 / 0 / 0 | 2 / 0 / 0 | 2 / 0 / 0 | 2 / 0 / 0 | 2 / 0 / 0 |
 | test_carbons.tcl | 5 | 5 / 0 / 0 | 5 / 0 / 0 | 5 / 0 / 0 | 5 / 0 / 0 | 5 / 0 / 0 |
 | test_catchup.tcl | 5 | 4 / 1 / 0 | 5 / 0 / 0 | 5 / 0 / 0 | 5 / 0 / 0 | 5 / 0 / 0 |
-| test_catchup_e2e.tcl | 21 | 14 / 0 / 7 | 14 / 0 / 7 | 14 / 0 / 7 | 14 / 0 / 7 | 14 / 0 / 7 |
+| test_catchup_e2e.tcl | 22 | 14 / 0 / 8 | 14 / 0 / 8 | 14 / 0 / 8 | 14 / 0 / 8 | 14 / 0 / 8 |
 | test_catchup_gaps.tcl | 2 | 1 / 1 / 0 | 2 / 0 / 0 | 1 / 1 / 0 | 1 / 1 / 0 | 2 / 0 / 0 |
 | test_catchup_history.tcl | 20 | 13 / 0 / 7 | 13 / 0 / 7 | 13 / 0 / 7 | 13 / 1 / 6 | 13 / 0 / 7 |
-| test_catchup_rooms.tcl | 7 | 4 / 1 / 2 | 5 / 0 / 2 | 4 / 1 / 2 | 1 / 6 / 0 | 5 / 0 / 2 |
+| test_catchup_rooms.tcl | 8 | 4 / 2 / 2 | 5 / 0 / 3 | 4 / 2 / 2 | 1 / 7 / 0 | 5 / 0 / 3 |
 | test_chat_unread.tcl | 1 | 1 / 0 / 0 | 1 / 0 / 0 | 1 / 0 / 0 | 1 / 0 / 0 | 1 / 0 / 0 |
 | test_chatstates.tcl | 6 | 6 / 0 / 0 | 6 / 0 / 0 | 6 / 0 / 0 | 6 / 0 / 0 | 6 / 0 / 0 |
 | test_clients.tcl | 6 | 0 / 0 / 6 | 0 / 0 / 6 | 0 / 6 / 0 | 0 / 6 / 0 | 0 / 0 / 6 |
@@ -159,7 +159,7 @@ resolve).
 | test_vcard4.tcl | 6 | 6 / 0 / 0 | 6 / 0 / 0 | 6 / 0 / 0 | 6 / 0 / 0 | 6 / 0 / 0 |
 | test_wake_unread.tcl | 7 | 7 / 0 / 0 | 7 / 0 / 0 | 7 / 0 / 0 | 7 / 0 / 0 | 7 / 0 / 0 |
 | test_webxdc.tcl | 1 | 1 / 0 / 0 | 1 / 0 / 0 | 1 / 0 / 0 | 1 / 0 / 0 | 1 / 0 / 0 |
-| **total** | **823** | **464 / 47 / 312** | **489 / 14 / 320** | **403 / 118 / 302** | **405 / 118 / 300** | **502 / 0 / 321** |
+| **total** | **825** | **464 / 48 / 313** | **489 / 14 / 322** | **403 / 119 / 303** | **405 / 119 / 301** | **502 / 0 / 323** |
 
 Dead cases, marked off every server: none.
 <!-- /stats:rigs -->
@@ -171,12 +171,12 @@ The last recorded run of every rig (`tests/servers/sharded.sh`, then
 table.
 
 <!-- stats:rigs-measured -->
-Measured on 2026-12-09 at commit `94bf0cd1` by tests/servers/sharded.sh: Prosody 4 rigs, ejabberd 4 rigs.
+Measured on 2026-12-11 at commit `95239b53` by tests/servers/sharded.sh: Prosody 4 rigs, ejabberd 4 rigs.
 
 | server | passed | failed | skipped |
 |---|---:|---:|---:|
-| Prosody | 707 | 1 | 137 |
-| ejabberd | 748 | 1 | 96 |
+| Prosody | 705 | 4 | 144 |
+| ejabberd | 756 | 0 | 97 |
 
 Per suite (passed / failed / skipped), with what the skips named:
 
@@ -191,16 +191,16 @@ Per suite (passed / failed / skipped), with what the skips named:
 | test_blocking.tcl | 4 / 0 / 0 | 4 / 0 / 0 |
 | test_bookmarks.tcl | 5 / 0 / 0 | 5 / 0 / 0 |
 | test_bookmarks_autojoin.tcl | 10 / 0 / 0 | 10 / 0 / 0 |
-| test_calls.tcl | 11 / 0 / 1 (turnRig 1) | 12 / 0 / 0 |
+| test_calls.tcl | 10 / 1 / 1 (turnRig 1) | 12 / 0 / 0 |
 | test_calls_crossversion.tcl | 0 / 0 / 10 (crossPeer 10) | 0 / 0 / 10 (crossPeer 10) |
 | test_calls_elsewhere.tcl | 16 / 0 / 1 (notProsody 1) | 17 / 0 / 0 |
 | test_caps2.tcl | 2 / 0 / 0 | 2 / 0 / 0 |
 | test_carbons.tcl | 5 / 0 / 0 | 5 / 0 / 0 |
 | test_catchup.tcl | 4 / 0 / 1 (notProsody 1) | 5 / 0 / 0 |
-| test_catchup_e2e.tcl | 14 / 0 / 9 (ejabberdOnly 1, s2sRig 8) | 15 / 0 / 8 (s2sRig 8) |
+| test_catchup_e2e.tcl | 13 / 1 / 10 (ejabberdOnly 2, s2sRig 8) | 15 / 0 / 9 (mucOccupantId 1, s2sRig 8) |
 | test_catchup_gaps.tcl | 1 / 0 / 1 (notProsody 1) | 2 / 0 / 0 |
 | test_catchup_history.tcl | 20 / 0 / 0 | 20 / 0 / 0 |
-| test_catchup_rooms.tcl | 6 / 0 / 1 (notProsody 1) | 7 / 0 / 0 |
+| test_catchup_rooms.tcl | 7 / 0 / 7 (notProsody 7) | 14 / 0 / 0 |
 | test_chat_unread.tcl | 1 / 0 / 0 | 1 / 0 / 0 |
 | test_chatstates.tcl | 6 / 0 / 0 | 6 / 0 / 0 |
 | test_clients.tcl | 6 / 0 / 0 | 6 / 0 / 0 |
@@ -216,7 +216,7 @@ Per suite (passed / failed / skipped), with what the skips named:
 | test_fast.tcl | 6 / 0 / 0 | 6 / 0 / 0 |
 | test_file.tcl | 11 / 0 / 0 | 11 / 0 / 0 |
 | test_file_senders.tcl | 1 / 0 / 0 | 1 / 0 / 0 |
-| test_flaky_send.tcl | 17 / 1 / 0 | 18 / 0 / 0 |
+| test_flaky_send.tcl | 18 / 0 / 0 | 18 / 0 / 0 |
 | test_gateway_register.tcl | 1 / 0 / 0 | 1 / 0 / 0 |
 | test_gateway_upload.tcl | 3 / 0 / 0 | 3 / 0 / 0 |
 | test_groupcall.tcl | 31 / 0 / 0 | 30 / 0 / 1 (withServer 1) |
@@ -230,7 +230,7 @@ Per suite (passed / failed / skipped), with what the skips named:
 | test_jinglefile_p2p.tcl | 6 / 0 / 1 (turnRig 1) | 7 / 0 / 0 |
 | test_jinglefile_s5b.tcl | 3 / 0 / 0 | 3 / 0 / 0 |
 | test_matrix_gateway.tcl | 13 / 0 / 0 | 13 / 0 / 0 |
-| test_matrix_key_backup.tcl | 3 / 0 / 0 | 2 / 1 / 0 |
+| test_matrix_key_backup.tcl | 3 / 0 / 0 | 3 / 0 / 0 |
 | test_mds.tcl | 6 / 0 / 0 | 6 / 0 / 0 |
 | test_megolm_dm.tcl | 8 / 0 / 1 (uploadOnDomain 1) | 8 / 0 / 1 (uploadOnDomain 1) |
 | test_megolm_keys.tcl | 9 / 0 / 1 (claimRig 1) | 9 / 0 / 1 (noClaimRig 1) |
@@ -259,8 +259,8 @@ Per suite (passed / failed / skipped), with what the skips named:
 | test_muc_readers.tcl | 3 / 0 / 0 | 3 / 0 / 0 |
 | test_muc_rejoin.tcl | 25 / 0 / 0 | 25 / 0 / 0 |
 | test_muc_removal.tcl | 3 / 0 / 0 | 3 / 0 / 0 |
-| test_muc_server_joins.tcl | 10 / 0 / 5 (notProsody 5) | 9 / 0 / 6 (notEjabberd 6) |
-| test_mucservice.tcl | 6 / 0 / 0 | 6 / 0 / 0 |
+| test_muc_server_joins.tcl | 9 / 1 / 5 (notProsody 5) | 9 / 0 / 6 (notEjabberd 6) |
+| test_mucservice.tcl | 5 / 1 / 0 | 6 / 0 / 0 |
 | test_mucsub.tcl | 0 / 0 / 15 (notProsody 15) | 15 / 0 / 0 |
 | test_mute_sync.tcl | 2 / 0 / 0 | 2 / 0 / 0 |
 | test_mux_create.tcl | 2 / 0 / 0 | 2 / 0 / 0 |
@@ -311,7 +311,7 @@ Per suite (passed / failed / skipped), with what the skips named:
 | test_wake_unread.tcl | 7 / 0 / 0 | 7 / 0 / 0 |
 | test_webxdc.tcl | 1 / 0 / 0 | 1 / 0 / 0 |
 
-Skipped on every rig measured (73):
+Skipped on every rig measured (74):
 
 - `test_anonymous.tcl` anonymous-int-signs-in-over-sasl2-with-bind-2 (Prosody: anonymousSasl2Rig; ejabberd: anonymousSasl2Rig)
 - `test_anonymous.tcl` anonymous-int-solves-the-servers-proof-of-work (Prosody: anonymousPowRig; ejabberd: anonymousPowRig)
@@ -325,6 +325,7 @@ Skipped on every rig measured (73):
 - `test_calls_crossversion.tcl` cx-int-voice-heard-both-ways-after-a-udp-outage (Prosody: crossPeer; ejabberd: crossPeer)
 - `test_calls_crossversion.tcl` cx-int-voice-heard-both-ways-after-a-udp-outage-host-pairs (Prosody: crossPeer; ejabberd: crossPeer)
 - `test_calls_crossversion.tcl` cx-int-voice-omemo (Prosody: crossPeer; ejabberd: crossPeer)
+- `test_catchup_e2e.tcl` catchup-e2e-room-mucsub-omemo-while-away (Prosody: ejabberdOnly; ejabberd: mucOccupantId)
 - `test_catchup_e2e.tcl` catchup-e2e-s2s-device-list-and-bundles (Prosody: s2sRig; ejabberd: s2sRig)
 - `test_catchup_e2e.tcl` catchup-e2e-s2s-hibernated-then-app-restarted (Prosody: s2sRig; ejabberd: s2sRig)
 - `test_catchup_e2e.tcl` catchup-e2e-s2s-omemo-legacy-local-to-remote-over-a-page (Prosody: s2sRig; ejabberd: s2sRig)
@@ -389,6 +390,8 @@ Skipped on every rig measured (73):
 
 Failed in this run:
 
-- Prosody `test_flaky_send.tcl` flaky-ack-lost-fresh-session
-- ejabberd `test_matrix_key_backup.tcl` matrix-int-backup-made-filled-and-read-by-a-new-installation
+- Prosody `test_calls.tcl` calls-int-callee-hangup-active
+- Prosody `test_catchup_e2e.tcl` catchup-e2e-room-fresh-bind-mid-walk
+- Prosody `test_muc_server_joins.tcl` muc-server-joins-int-second-device-same-nick-prosody
+- Prosody `test_mucservice.tcl` mucservice-int-the-owner-sets-the-subject
 <!-- /stats:rigs-measured -->

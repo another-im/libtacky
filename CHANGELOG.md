@@ -1,6 +1,12 @@
 # Changes
 
-## Unreleased
+## 1.3.10 — 2026-12-11
+
+A patch of the 1.3 line, no C ABI change: XEP-0382 spoiler messages, a
+peer's devices named by their resource, a room mention as the plain nick,
+an OMEMO room message from a MUC/Sub copy read again from the room's
+archive (issue #78), and chatlist get no longer failing over an old
+Telegram secret chat's messages.
 
 Added
 - XEP-0382 spoiler messages, whole messages only (anotherim-js issue
@@ -45,6 +51,19 @@ Fixed
   placeholder of such a message opens in place; one that the room's copy
   cannot read either counts, or stays, as not encrypted for this device
   or undecryptable, and is not read again.
+
+Tests
+- test_catchup_rooms covers an account whose first stream comes late
+  (issue #72): rooms and the 1:1 come back whole once the server is in
+  reach; it passed before too, so it stands as coverage.
+- The ejabberd rig can stamp occupant ids (XMPP_MUC_OCCUPANT_ID=1), and
+  test_catchup_e2e holds issue #78 there.
+- test_muc_mention expects mentions as they now go out; test_catchup_rooms'
+  MUC/Sub cases run only where the server has MUC/Sub; test_stickers'
+  OMEMO room waits for both sides' keys before anyone speaks.
+
+Docs
+- features.md marks nine features DONE after hand runs in interop (PR 77).
 
 ## 1.3.9 — 2026-12-09
 
