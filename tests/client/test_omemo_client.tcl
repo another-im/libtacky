@@ -3680,3 +3680,86 @@ test omemo-client-album-downgraded-row-still-refuses-a-plaintext-resend {resend 
                 if {[lindex $e 1] ne "<Status>"} continue
                 dict getdef [lrange $e 2 end] -error "" }]
     } -result {0 {} {an encrypted album is not sent without encryption} {{an encrypted album is not sent without encryption}}}
+
+# XEP-0382 spoilers under OMEMO (message.tcl ParseSpoiler, omemo.tcl
+# LEGACY_OUTSIDE): inside the :2 envelope, beside a 0.3 ciphertext.
+proc ::test::omemoclient::sendRomeoSpoiler {text hint} {
+    variable ROMEO
+    c omemo set_enabled -jid $ROMEO -value 1
+    catch {c omemo encrypt_message $ROMEO warm-up}
+    settleClient
+    catch {c omemo encrypt_message $ROMEO warm-up}
+    settleClient
+    c conn clear
+    c message send -chat $ROMEO -body $text -spoiler 1 -spoiler_hint $hint
+    settleClient
+    set out ""
+    foreach s [c conn get_written] {
+        if {[dict get $s tag] eq "message" && [xsearch $s -get @to] eq $ROMEO} { set out $s }
+    }
+    return $out
+}
+proc ::test::omemoclient::spoilersIn {node} {
+    lmap n [xsearch $node spoiler -ns urn:xmpp:spoiler:0] { dict getdef $n body "" }
+}
+proc ::test::omemoclient::spoilerOfLast {} {
+    set m [lindex [said $::test::omemoclient::ROMEO] end]
+    list [dict get $m content body] [dict getdef $m spoiler -] [dict getdef $m spoiler_hint -]
+}
+
+test omemo-client-spoiler-our-v2-send-has-it-inside-alone \
+    {a spoiler we send to a peer whose devices are all on :2 has its <spoiler/> and hint inside the envelope and nothing of it beside the ciphertext} \
+    {*}$::test::omemoclient::common -body {
+        ::test::omemoclient::up
+        ::test::omemoclient::romeoOffers v2
+        set s [::test::omemoclient::sendRomeoSpoiler "the ending" "act five"]
+        set content [::test::omemoclient::v2Content $s]
+        list [::test::omemoclient::StanzaProfilesOf $s] [::test::omemoclient::spoilersIn $s] \
+            [::test::omemoclient::spoilersIn $content] [xsearch $content body -get body]
+    } -result {v2 {} {{act five}} {the ending}}
+
+test omemo-client-spoiler-our-legacy-send-has-it-beside \
+    {a spoiler we send to a peer on OMEMO 0.3 alone has its <spoiler/> beside the ciphertext, which has no envelope, the words sealed} \
+    {*}$::test::omemoclient::common -body {
+        ::test::omemoclient::up
+        ::test::omemoclient::romeoOffers legacy
+        set s [::test::omemoclient::sendRomeoSpoiler "the ending" "act five"]
+        list [::test::omemoclient::StanzaProfilesOf $s] [::test::omemoclient::spoilersIn $s] \
+            [::test::omemoclient::readsAs $::R $s legacy]
+    } -result {legacy {{act five}} {the ending}}
+
+test omemo-client-spoiler-read-inside-a-v2-envelope \
+    {a peer's :2 message with <spoiler/> inside the envelope is a spoiler row with its hint} \
+    {*}$::test::omemoclient::common -body {
+        ::test::omemoclient::up
+        ::test::omemoclient::romeoOffers v2
+        ::test::omemoclient::romeoLearnsJuliet v2
+        c conn feed [::test::omemoclient::romeoSends "sealed ending" v2 {} \
+            [list [j spoiler -ns urn:xmpp:spoiler:0 -body "inside"]]]
+        ::test::omemoclient::settleClient
+        ::test::omemoclient::spoilerOfLast
+    } -result {{sealed ending} 1 inside}
+
+test omemo-client-spoiler-beside-a-v2-ciphertext-is-not-read \
+    {a <spoiler/> beside a :2 ciphertext, where the envelope has none, is not the sender's and is not read} \
+    {*}$::test::omemoclient::common -body {
+        ::test::omemoclient::up
+        ::test::omemoclient::romeoOffers v2
+        ::test::omemoclient::romeoLearnsJuliet v2
+        c conn feed [::test::omemoclient::romeoSends "open words" v2 \
+            [list [j spoiler -ns urn:xmpp:spoiler:0 -body "outside"]]]
+        ::test::omemoclient::settleClient
+        ::test::omemoclient::spoilerOfLast
+    } -result {{open words} - -}
+
+test omemo-client-spoiler-read-beside-a-legacy-ciphertext \
+    {a peer's 0.3 message with <spoiler/> beside the ciphertext is a spoiler row with its hint} \
+    {*}$::test::omemoclient::common -body {
+        ::test::omemoclient::up
+        ::test::omemoclient::romeoOffers legacy
+        ::test::omemoclient::romeoLearnsJuliet legacy
+        c conn feed [::test::omemoclient::romeoSends "legacy ending" legacy \
+            [list [j spoiler -ns urn:xmpp:spoiler:0 -body "beside"]]]
+        ::test::omemoclient::settleClient
+        ::test::omemoclient::spoilerOfLast
+    } -result {{legacy ending} 1 beside}

@@ -2,6 +2,17 @@
 
 ## Unreleased
 
+Added
+- XEP-0382 spoiler messages, whole messages only (anotherim-js issue
+  #217): `message send`, `send_file` and `edit` take `spoiler` and an
+  optional `spoiler_hint`; the <spoiler/> goes inside an OMEMO 2 envelope,
+  beside a 0.3 ciphertext and in the clear otherwise. Received ones (live,
+  carbons, the archive, corrections adding or taking it away) set
+  `Message.spoiler` and `spoiler_hint`; `<Notify>` shows the hint, else
+  `Spoiler`, with `spoiler` true, never the words; a reply to one quotes
+  nothing, its row's `reply_kind` `spoiler`. Kept in backups; the
+  store gains two columns in place; `urn:xmpp:spoiler:0` is advertised.
+
 Changed
 - message send in a room writes a person's mention as the plain nick, as
   XEP-0513's example does: a span that starts with "@" loses it from the

@@ -1132,7 +1132,9 @@ namespace eval ::xmpp::client::omemo {
     # fallback: a pointer, the words the ratchet's; message.tcl folds it
     # only into an encrypted media row of the same sender's device. Since
     # 1.2.3 a shared pin's <pin/> (https://ns.another.im/pin/0, chats.tcl): the id of
-    # the message pinned, which is all it shows the server.
+    # the message pinned, which is all it shows the server. Since 1.3.10 a
+    # XEP-0382 <spoiler/> with its hint (message.tcl ParseSpoiler): 0.3 has
+    # nowhere else for it, and it veils the words, never adds to them.
     variable LEGACY_OUTSIDE {
         urn:xmpp:message-correct:0            replace
         urn:xmpp:reply:0                      reply
@@ -1147,6 +1149,7 @@ namespace eval ::xmpp::client::omemo {
         https://ns.another.im/pin/0                       pin
         urn:xmpp:reactions:0                  reactions
         urn:xmpp:message-retract:1            retract
+        urn:xmpp:spoiler:0                    spoiler
     }
     # What of LEGACY_OUTSIDE patches another message, kept only beside a
     # ciphertext that opened (outsideOk's $opened): an unreadable envelope,

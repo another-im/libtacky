@@ -422,6 +422,11 @@ set ::tacky::core::storage::HISTORY_SQL {
         -- out, or the reply is a send of ours, whose quote the body never
         -- held; 0 on every other row.
         reply_fallback INTEGER NOT NULL DEFAULT 0 CHECK (reply_fallback IN (0,1)),
+        -- 1 on a XEP-0382 spoiler (SPOILER_COLUMNS, since 1.3.10): the
+        -- whole message is hidden until the reader asks for it, with the
+        -- hint it came or went with ('' for none).
+        spoiler        INTEGER NOT NULL DEFAULT 0 CHECK (spoiler IN (0,1)),
+        spoiler_hint   TEXT   NOT NULL DEFAULT '',
         PRIMARY KEY (account_id, chat_jid, timestamp)
     ) STRICT;
     @MESSAGE_ID_INDEX@
@@ -731,6 +736,13 @@ set ::tacky::core::storage::TRANSFER_COLUMNS {
 # of what is left.
 set ::tacky::core::storage::REPLY_FALLBACK_COLUMNS {
     reply_fallback {INTEGER NOT NULL DEFAULT 0 CHECK (reply_fallback IN (0,1))}
+}
+# chat_message's spoiler and spoiler_hint (HISTORY_SQL), added in place the
+# same way (1.3.10): a XEP-0382 spoiler message and its hint (message.tcl
+# ParseSpoiler, the sends' -spoiler), replaced by the sender's corrections.
+set ::tacky::core::storage::SPOILER_COLUMNS {
+    spoiler      {INTEGER NOT NULL DEFAULT 0 CHECK (spoiler IN (0,1))}
+    spoiler_hint {TEXT NOT NULL DEFAULT ''}
 }
 set ::tacky::core::storage::WIRE_ID_INDEX {
     CREATE INDEX IF NOT EXISTS chat_message_wire_id
@@ -2012,7 +2024,7 @@ proc ::tacky::core::storage::Migrate {db path {progress ""}} {
         variable MESSAGE_ID_COLUMNS; variable MESSAGE_ID_INDEX
         variable WIRE_ID_COLUMNS; variable WIRE_ID_INDEX
         variable MODERATION_COLUMNS; variable TRANSFER_COLUMNS
-        variable REPLY_FALLBACK_COLUMNS
+        variable REPLY_FALLBACK_COLUMNS; variable SPOILER_COLUMNS
         # chat_message is STRICT, so each column added makes SQLite read the
         # whole table (ADD COLUMN's quick_check): as long as an index build
         # on a big store. Told to PROGRESS as the step `columns`, a piece
@@ -2023,7 +2035,7 @@ proc ::tacky::core::storage::Migrate {db path {progress ""}} {
                                $STICKER_COLUMNS $FAIL_COLUMNS $SILENT_COLUMNS $CONTENT_COLUMNS \
                                $LINKMETA_COLUMNS $QUICK_COLUMNS $EPHEMERAL_COLUMNS \
                                $MESSAGE_ID_COLUMNS $WIRE_ID_COLUMNS $MODERATION_COLUMNS \
-                               $TRANSFER_COLUMNS $REPLY_FALLBACK_COLUMNS] {
+                               $TRANSFER_COLUMNS $REPLY_FALLBACK_COLUMNS $SPOILER_COLUMNS] {
             if {$col ni $have} { lappend addCols $col $def }
         }
         set colTotal [expr {[llength $addCols] / 2}]
