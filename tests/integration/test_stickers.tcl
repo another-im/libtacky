@@ -368,6 +368,19 @@ namespace eval ::test::stickers_int {
             foreach acc [list $ROMEO $JULIET] {
                 until {[dict get [[tacky client $acc] omemo room_status -jid $room] eligible]}
             }
+            # And until each holds the other's device with its key: a room
+            # names the sender, so the first key exchange from a device the
+            # reader has no row for is not read (omemo Unwrap's no_key: its
+            # bundle is fetched and the device's next exchange is read).
+            # Juliet speaking at once raced the member lists' reads.
+            foreach {acc other} [list $ROMEO $JULIET $JULIET $ROMEO] {
+                until {[[tacky client $other] omemo device_id] ni {"" 0}}
+                set dev [[tacky client $other] omemo device_id]
+                until {[llength [lmap d [[tacky client $acc] omemo trust_list -jid $other] {
+                    if {[dict get $d device] != $dev || [dict get $d fingerprint] eq ""} continue
+                    set d
+                }]]}
+            }
         }
         # The room's disco#info in on both sides: 0 on ejabberd with mam
         # off, 1 on Prosody, whose room lists urn:xmpp:sid:0 with archiving
