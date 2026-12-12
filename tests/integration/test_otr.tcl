@@ -376,7 +376,7 @@ namespace eval ::test::otr_int {
         } -result {{} 1 0 0 0 0}
 
     test otr-int-announced-by-caps-and-by-the-whitespace-tag \
-        {romeo's disco#info to juliet's device lists XEP-0378's urn:xmpp:otr:0 and https://ns.another.im/otr/0; romeo's plaintext with OTR's v3 whitespace tag marks him otr_tagged on juliet's side, beside the request it makes} \
+        {romeo's disco#info to juliet's device lists XEP-0378's urn:xmpp:otr:0 and not https://ns.another.im/otr/0 (gone since 1.4.0); romeo's plaintext with OTR's v3 whitespace tag marks him otr_tagged on juliet's side, beside the request it makes} \
         {*}$common -body {
             variable ROMEO
             variable JULIET
@@ -403,7 +403,7 @@ namespace eval ::test::otr_int {
             list [expr {"urn:xmpp:otr:0" in [dict get $info features]}] \
                 [expr {"https://ns.another.im/otr/0" in [dict get $info features]}] $before \
                 [[tacky client $JULIET] otr tagged $ROMEO] [dict get $entry otr_tagged]
-        } -result {1 1 0 1 1}
+        } -result {1 0 0 1 1}
 
     # The user, 2026-11-11, two 0.8.1 desktops with OMEMO history: the
     # secret chat was in neither list, its window showed the contacts'

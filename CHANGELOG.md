@@ -33,8 +33,7 @@ Added
   SYNC FULL`) until it updates (docs/protocol/sync-0.md §2).
 - XEP-0378 OTR discovery: `urn:xmpp:otr:0` is advertised while
   `otr_enabled` is on, and a contact's device announcing it is
-  `otr_capable` (and the one a bare `otr start` asks first), as one
-  announcing https://ns.another.im/otr/0 is.
+  `otr_capable` (and the one a bare `otr start` asks first).
 
 Removed
 - https://ns.another.im/drafts/1 is no longer opened: a `<draft/>` of it is
@@ -44,11 +43,11 @@ Removed
   direct file from a build before 1.1.0-beta1 is the text of its body,
   with no attachment, and the `<p2p/>` beside a legacy OMEMO ciphertext is
   dropped (docs/protocol/p2p-0.md).
+- https://ns.another.im/otr/0 is neither advertised nor read: XEP-0378's
+  `urn:xmpp:otr:0` replaces it. A 1.3.10 device, which announces only
+  ours, is `otr_capable` no more until it updates; its whitespace tag
+  still marks it (docs/protocol/otr-0.md).
 
-Deprecated
-- https://ns.another.im/otr/0: still advertised and read beside XEP-0378's
-  feature through the 1.3 line, for 1.3.10 peers; 1.4 drops it
-  (docs/protocol/otr-0.md).
 
 Changed
 - The senders trusted for auto-download (`file trust_sender`) are synced

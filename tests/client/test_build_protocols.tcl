@@ -136,16 +136,16 @@ set ::bp::client [tacky_env -mock conn -capture-emit 1 \
     }]
 
 test build-advertised-features-follow-the-build \
-    {OMEMO's +notify, OTR's and MTProto's features are advertised, and MTProto's and MatrixRTC's modules installed, only where the protocol is built} \
+    {OMEMO's +notify, OTR's (XEP-0378's only, never https://ns.another.im/otr/0) and MTProto's features are advertised, and MTProto's and MatrixRTC's modules installed, only where the protocol is built} \
     {*}$::bp::client -body {
         set f [::bp::features c]
         list [expr {"eu.siacs.conversations.axolotl.devicelist+notify" in $f}] \
              [expr {"urn:xmpp:omemo:2:devices+notify" in $f}] \
-             [expr {"https://ns.another.im/otr/0" in $f}] \
+             [expr {"https://ns.another.im/otr/0" ni $f}] \
              [expr {"urn:xmpp:otr:0" in $f}] \
              [expr {"https://ns.another.im/mtproto/1" in $f}] \
              [c has mtproto] [c has matrixrtc]
-    } -result [list [::bp::built omemo] [::bp::built omemo] [::bp::built otr] [::bp::built otr] [::bp::built mtproto] [::bp::built mtproto] \
+    } -result [list [::bp::built omemo] [::bp::built omemo] 1 [::bp::built otr] [::bp::built mtproto] [::bp::built mtproto] \
                    [::bp::built matrixrtc]]
 
 test build-a-setting-does-not-turn-on-a-protocol-not-built \

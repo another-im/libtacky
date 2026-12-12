@@ -1,25 +1,27 @@
 # https://ns.another.im/otr/0 — this device speaks OTR v3
 
-Status: Implemented (since 1.2.0), **deprecated since 1.4.0**: XEP-0378's
-`urn:xmpp:otr:0` says the same and is advertised and read beside it. Ours
-stays advertised and read through the 1.3 line, for 1.3.10 peers, which
-know only it; 1.4 drops it. Code: `tacky/xmpp/modules/otr.tcl` (the
-constructor and `OnSetting` advertise both, `capable` and
-`CapableResources` read either), `tacky/xmpp/modules/chatlist.tcl` (the
-row's `otr_capable`).
+> **Removed in 1.4.0.** libtacky neither advertises nor reads this
+> feature: XEP-0378's `urn:xmpp:otr:0` (advertised and read since 1.4.0)
+> says the same. A 1.3.10 device advertises only ours, so it is no longer
+> `otr_capable` from its caps; its whitespace tag still marks it, and a
+> bare `otr start` asks its most available device. The rest of this file
+> describes the feature as 1.2.0 to 1.3.10 used it.
+
+Status: Removed in 1.4.0 (implemented since 1.2.0). Code:
+`tacky/xmpp/modules/otr.tcl` (`NS_CAPS`: XEP-0378's feature only),
+`tacky/xmpp/modules/chatlist.tcl` (the row's `otr_capable`).
 
 ## XEP-0378
 
 XEP-0378 (OTR Discovery, 0.1, Deferred) defines one disco feature,
 `urn:xmpp:otr:0`, for "this entity supports OTR". It does not say which
 OTR version; that is left to OTR's own negotiation, as it is here. Since
-1.4.0 a device advertises
+1.4.0 a device advertises only
 
     <feature var='urn:xmpp:otr:0'/>
-    <feature var='https://ns.another.im/otr/0'/>
 
-and a peer's device whose caps carry either one counts as taking OTR. The
-rest of this file describes ours, which means version 3 only.
+and a peer's device whose caps carry it counts as taking OTR. The rest of
+this file describes ours as it was, which meant version 3 only.
 
 A disco feature, nothing more: a device whose XEP-0030 disco#info (and so
 its XEP-0115 caps hash) lists

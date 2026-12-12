@@ -35,9 +35,8 @@
 # Public API (wire methods; schema module `otr`):
 #   start      -jid FULL|BARE      the entry and the ?OTRv3? query; a bare JID
 #                                  picks the most available resource that
-#                                  announces OTR (urn:xmpp:otr:0 or
-#                                  https://ns.another.im/otr/0), else the most
-#                                  available one
+#                                  announces OTR (urn:xmpp:otr:0), else the
+#                                  most available one
 #   accept     -jid FULL           a pending request answered
 #   decline    -jid FULL           a pending request dropped, nothing sent; a
 #                                  chat once had stays as it was
@@ -53,12 +52,11 @@
 #   smp_abort  -jid FULL
 #   resources  -jid BARE           the contact's online full JIDs, best first
 #   pull       -event State -jid FULL
-# Advertised: XEP-0378's urn:xmpp:otr:0 (since 1.4.0) and
-# https://ns.another.im/otr/0 (deprecated, kept through 1.3 for 1.3.10 peers)
-# in disco#info and the caps hash while otr_enabled is on
-# (docs/protocol/otr-0.md), so a peer's front end can tell before it asks
-# that this device takes the ?OTRv3? query. A peer's caps carrying either
-# one count.
+# Advertised: XEP-0378's urn:xmpp:otr:0 (since 1.4.0) in disco#info and
+# the caps hash while otr_enabled is on, so a peer's front end can tell
+# before it asks that this device takes the ?OTRv3? query. Our
+# https://ns.another.im/otr/0 is neither advertised nor read since 1.4.0
+# (docs/protocol/otr-0.md).
 # Events: otr <Request> -jid -name, <State> -jid -state -fingerprint -emoji
 # -trust -ssid -ssid_bold -by -fingerprint_changed -smp -smp_question, <Smp>
 # -jid -phase -question,
@@ -77,10 +75,9 @@
 #   Resend MSG             message.tcl RetrySend for a secret chat
 #   RefuseWrite WHAT       raises {OTR REFUSED secret}
 #   OnSetting KEY VALUE    client.tcl SettingChanged: otr_enabled 0 ends sessions
-#                          and withdraws both features, 1 advertises them
+#                          and withdraws the feature, 1 advertises it
 #   capable BARE           1 when a device of the contact online has
-#                          urn:xmpp:otr:0 or https://ns.another.im/otr/0 in its
-#                          caps (ChatEntry.otr_capable)
+#                          urn:xmpp:otr:0 in its caps (ChatEntry.otr_capable)
 #   tagged BARE            1 when a message of the contact carried OTR's
 #                          whitespace tag offering v3 (ChatEntry.otr_tagged)
 #
@@ -147,11 +144,10 @@ namespace eval ::tacky::xmpp::client::otr {
     variable NS_EME     urn:xmpp:eme:0
     variable NS_OTR     urn:xmpp:otr:0
     variable NS_PUSH    https://ns.another.im/push-hint/0
-    # The disco features that say a device takes OTR (otr-0.md): XEP-0378's
-    # urn:xmpp:otr:0, and ours, deprecated, advertised and read through the
-    # 1.3 line for 1.3.10 peers (dropped in 1.4). Either one in a peer's caps
-    # counts; both are advertised.
-    variable NS_CAPS    {urn:xmpp:otr:0 https://ns.another.im/otr/0}
+    # The disco feature that says a device takes OTR: XEP-0378's
+    # urn:xmpp:otr:0. Ours, https://ns.another.im/otr/0, is gone since 1.4.0
+    # (otr-0.md): a 1.3.10 peer advertises both.
+    variable NS_CAPS    {urn:xmpp:otr:0}
     variable HINTS {no-copy no-store no-permanent-store}
     variable MODULE otr
     variable KEY_TAG instance_tag
@@ -392,8 +388,7 @@ tacky::type tacky_otr {
     }
 
     # The contact's online full JIDs whose caps carry urn:xmpp:otr:0
-    # (XEP-0378) or https://ns.another.im/otr/0, best first as Ranked orders
-    # them.
+    # (XEP-0378), best first as Ranked orders them.
     method CapableResources {bare} {
         set bare [jid norm [jid bare $bare]]
         if {[catch {$client presence resources -jid $bare} rs]} { return {} }
@@ -1291,7 +1286,7 @@ tacky::type tacky_otr {
         if {[jid resource $jid] eq "" && ![string match {*\?join} $jid]} {
             set why [$self RefusalFor $jid/x]
             if {$why ne ""} { $self Refuse $why $jid }
-            # A device that announces OTR first (urn:xmpp:otr:0 or ours): the
+            # A device that announces OTR first (urn:xmpp:otr:0): the
             # most available one may be a client that would show the
             # query as text.
             set bare [jid norm [jid bare $jid]]
