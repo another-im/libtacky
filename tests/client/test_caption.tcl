@@ -1,5 +1,6 @@
-# Captions attached to a file (XEP-0367 with the XEP-0428 sfs fallback,
-# anotherim-desktop 87f20b54) and the album's other half: received ones
+# Captions attached to a file (XEP-0367 <attach-to/>, the caption the body;
+# builds before 1.4.0-beta2 and anotherim-desktop 87f20b54 marked the whole
+# body the XEP-0428 sfs fallback, issue #80) and the album's other half: received ones
 # folded into the media row they name, late sources and captions that come
 # before their file, send_file -caption and set_caption.
 package require tcltest
@@ -48,12 +49,18 @@ proc cap_source {target fsid url {from bob@example.com/pc}} {
         }
     }
 }
-proc cap_caption {id target text {from bob@example.com/pc}} {
+# A caption in the old form (the whole body the sfs fallback), or with
+# $fb 0 in the new one: <attach-to/> and the words alone (issue #80).
+proc cap_caption {id target text {from bob@example.com/pc} {fb 1}} {
     j message -type chat -id $id -from $from {
         j body -body $text
         j attach-to -ns urn:xmpp:message-attaching:1 -id $target
-        j fallback -ns urn:xmpp:fallback:0 -for urn:xmpp:sfs:0 { j body }
+        if {$fb} { j fallback -ns urn:xmpp:fallback:0 -for urn:xmpp:sfs:0 { j body } }
     }
+}
+# Every <fallback/> of $st, beside any envelope, as their `for`s.
+proc cap_fallbacks {st} {
+    xsearch $st fallback -ns urn:xmpp:fallback:0 -gather @for
 }
 
 test caption-desktop-single-file-folds \
@@ -216,10 +223,112 @@ test caption-send-file-attaches-the-caption \
         set row [lindex [cap_rows bob@example.com] 0]
         list [llength [cap_written]] [xsearch $f body -get body] [xsearch $c body -get body] \
              [expr {[xsearch $c attach-to -ns urn:xmpp:message-attaching:1 -get @id] eq [xsearch $f -get @id]}] \
-             [xsearch $c fallback -ns urn:xmpp:fallback:0 -get @for] \
+             [cap_fallbacks $c] \
              [llength [cap_rows bob@example.com]] [dict get $row content caption] \
              [expr {[dict get $row timestamp] == $ts}]
-    } -result {2 https://up.example/f.jpg hello 1 urn:xmpp:sfs:0 1 hello 1}
+    } -result {2 https://up.example/f.jpg hello 1 {} 1 hello 1}
+
+test caption-80-peer-without-fallback-folds \
+    {issue #80: a peer's caption with <attach-to/> and no fallback at all folds into its file, the words the caption} \
+    {*}$common -body {
+        $::_client conn feed [cap_announce A80 F80]
+        $::_client conn feed [cap_source A80 F80 https://up.example/IMG_80.jpg]
+        $::_client conn feed [cap_caption C80 A80 "new form" bob@example.com/pc 0]
+        set rows [cap_rows bob@example.com]
+        list [llength $rows] [dict get [lindex $rows 0] content caption]
+    } -result {1 {new form}}
+
+test caption-80-old-whole-body-fallback-still-shows-the-words \
+    {issue #80: a caption from 1.3.x or 1.4.0-beta1 (the whole body marked the sfs fallback) still folds and its words are shown, before its file and after} \
+    {*}$common -body {
+        $::_client conn feed [cap_announce A81 F81]
+        $::_client conn feed [cap_caption C81 A81 "old form"]
+        $::_client conn feed [cap_caption C82 A82 "old, early"]
+        set early [lmap r [cap_rows bob@example.com] {
+            if {[dict get $r content type] ne "text"} continue; dict get $r content body }]
+        $::_client conn feed [cap_announce A82 F82]
+        list $early [lmap r [cap_rows bob@example.com] { dict get $r content caption }]
+    } -result {{{old, early}} {{old form} {old, early}}}
+
+test caption-80-clear-caption-has-no-fallback-and-the-push-hint \
+    {issue #80: send_file -caption and set_caption in the clear write <attach-to/> with no XEP-0428 fallback, and the no-push hint the service told a clear caption by before} \
+    {*}$common -body {
+        $::_client omemo set_enabled -jid bob@example.com -value 0
+        $::_client conn clear
+        tacky message send_file -acc $acc -chat bob@example.com \
+            -url https://up.example/p.jpg -name p.jpg -mime image/jpeg -caption "words"
+        set c1 [lindex [cap_written] end]
+        set ts [tacky message send_file -acc $acc -chat bob@example.com \
+            -url https://up.example/q.jpg -name q.jpg -mime image/jpeg]
+        tacky message set_caption -acc $acc -chat bob@example.com -id [row_id $acc bob@example.com $ts] -caption more
+        set c2 [lindex [cap_written] end]
+        lmap c [list $c1 $c2] {
+            list [xsearch $c body -get body] [llength [xsearch $c attach-to -ns urn:xmpp:message-attaching:1]] \
+                 [cap_fallbacks $c] [xsearch $c no-push -ns https://ns.another.im/push-hint/0 -get @kind]
+        }
+    } -result {{words 1 {} caption} {more 1 {} caption}}
+
+test caption-80-edit-and-retry-carry-no-fallback \
+    {issue #80: a correction of a caption (set_caption) and a retry of a failed caption carry no sfs fallback; the retry keeps <attach-to/>} \
+    {*}$common -body {
+        $::_client omemo set_enabled -jid bob@example.com -value 0
+        set ts [tacky message send_file -acc $acc -chat bob@example.com \
+            -url https://up.example/r.jpg -name r.jpg -mime image/jpeg -caption one]
+        $::_client conn clear
+        tacky message set_caption -acc $acc -chat bob@example.com -id [row_id $acc bob@example.com $ts] -caption two
+        set edit [lindex [cap_written] end]
+        set cap [$::_client message messagestore captionOf bob@example.com $ts]
+        $::_client message messagestore markFailed bob@example.com [dict get $cap own_id] delivery
+        $::_client conn clear
+        tacky message retry -acc $acc -chat bob@example.com -id [dict get $cap id]
+        set again [lindex [cap_written] end]
+        list [llength [xsearch $edit replace -ns urn:xmpp:message-correct:0]] [cap_fallbacks $edit] \
+             [xsearch $again body -get body] [llength [xsearch $again attach-to -ns urn:xmpp:message-attaching:1]] \
+             [cap_fallbacks $again]
+    } -result {1 {} two 1 {}}
+
+# set_caption on our file in an OMEMO chat with the ratchet stood in for,
+# under profile $p: what encrypt was handed ({plaintext extra-tags
+# extra-fallback-fors}) and the stanza written.
+proc cap_under_omemo {p} {
+    set ::_enc_seen {}
+    set ::_enc_profile $p
+    mock_rename ::tacky_omemo encrypt_message encrypt_message.real
+    mock_proc ::tacky_omemo encrypt_message {chatJid plaintext {extra {}}} {
+        set ::_enc_seen [list $plaintext [lsort [lmap n $extra { dict get $n tag }]] \
+            [lmap n $extra { if {[dict get $n tag] ne "fallback"} continue; xsearch $n -get @for }]]
+        return [list [j encrypted -ns [::xmpp::client::omemo::ns $::_enc_profile] { j payload -body ZmFrZQ== }]]
+    }
+    try {
+        $::_client omemo set_enabled -jid bob@example.com -value 0
+        set ts [tacky message send_file -acc $::acc -chat bob@example.com \
+            -url https://up.example/s.jpg -name s.jpg -mime image/jpeg]
+        $::_client omemo set_enabled -jid bob@example.com -value 1
+        $::_client conn clear
+        tacky message set_caption -acc $::acc -chat bob@example.com -id [row_id $::acc bob@example.com $ts] -caption sealed
+        return [list {*}$::_enc_seen [lindex [cap_written] end]]
+    } finally {
+        mock_rename ::tacky_omemo encrypt_message {}
+        mock_rename ::tacky_omemo encrypt_message.real encrypt_message
+    }
+}
+
+test caption-80-omemo-2-caption-has-no-fallback-inside \
+    {issue #80: an OMEMO 2 caption carries <attach-to/> inside the envelope and no XEP-0428 fallback inside or beside it; the push hint beside} -constraints omemoBuilt \
+    {*}$common -body {
+        lassign [cap_under_omemo v2] plain tags fors stanza
+        list $plain [expr {"attach-to" in $tags}] $fors [cap_fallbacks $stanza] \
+             [llength [xsearch $stanza attach-to -ns urn:xmpp:message-attaching:1]] \
+             [xsearch $stanza no-push -ns https://ns.another.im/push-hint/0 -get @kind]
+    } -result {sealed 1 {} {} 0 caption}
+
+test caption-80-legacy-omemo-caption-has-no-fallback-beside \
+    {issue #80: a legacy OMEMO caption carries <attach-to/> beside the ciphertext and no XEP-0428 fallback anywhere} -constraints omemoBuilt \
+    {*}$common -body {
+        lassign [cap_under_omemo legacy] plain tags fors stanza
+        list $plain $fors [cap_fallbacks $stanza] \
+             [llength [xsearch $stanza attach-to -ns urn:xmpp:message-attaching:1]]
+    } -result {sealed {} {} 1}
 
 test caption-send-file-reply-without-caption-rides-the-file \
     {send_file as a reply with no caption puts the reply on the file's message} \

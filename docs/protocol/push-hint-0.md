@@ -5,7 +5,7 @@
 | **Namespace** | `https://ns.another.im/push-hint/0` (an element on a `<message/>`) |
 | **Status** | Implemented (written by libtacky; read by anotherim-server's `mod_apush`) |
 | **Since** | v1.1.5 |
-| **Code** | `tacky/xmpp/modules/content.tcl` (`content::no_push_node`), its writers `message.tcl` (album sources, `SendAttachTail`; captions under OMEMO, `send`) and `otr.tcl` (`Wire`, every secret chat stanza) |
+| **Code** | `tacky/xmpp/modules/content.tcl` (`content::no_push_node`), its writers `message.tcl` (album sources, `SendAttachTail`; captions, `send`) and `otr.tcl` (`Wire`, every secret chat stanza) |
 | **Disco feature** | none |
 | **Depends on** | XEP-0357 (the push it suppresses) |
 
@@ -41,7 +41,9 @@ elements are inside the envelope, so the sender adds this marker beside it.
   the close), `live-location`, `caption`, `sources`, `otr` (since 1.2.0).
   A reader ignores it.
 - libtacky writes it on an album's source messages, in the clear too, and
-  on a caption under OMEMO (§4); before v1.2.0 also on its votes and poll
+  on a caption (§4): under OMEMO, and since libtacky 1.4.0 in the clear too,
+  where its caption no longer carries the XEP-0428 fallback for
+  `urn:xmpp:sfs:0` the service told it by; before v1.2.0 also on its votes and poll
   closes (`vote`, `poll-results`). It sends no live location.
 - Since 1.2.0 every stanza of an OTR secret chat carries it with `kind='otr'`
   (the query, the key exchange, data messages, SMP, the end, an error):
@@ -56,8 +58,8 @@ elements are inside the envelope, so the sender adds this marker beside it.
   clear it also skips, by their own elements: a top-level `<attach-to
   xmlns='urn:xmpp:message-attaching:1'/>` with `<sources xmlns='urn:xmpp:sfs:0'/>`
   (an album's source attachment), an `<attach-to/>` with the XEP-0428
-  fallback for `urn:xmpp:sfs:0` and no sources (a caption, unless it mentions
-  the user), `<vote xmlns='https://ns.another.im/poll/0'/>`, a `<replace/>` with
+  fallback for `urn:xmpp:sfs:0` and no sources (a caption as libtacky before
+  1.4.0 and anotherim-desktop send it, unless it mentions the user), `<vote xmlns='https://ns.another.im/poll/0'/>`, a `<replace/>` with
   `<poll><results/></poll>`, a `<replace/>` with `<live
   xmlns='https://ns.another.im/live-location/0'/>` or `<geoloc/>`.
 - A hinted message still pushes when it mentions the user or is a XEP-0461

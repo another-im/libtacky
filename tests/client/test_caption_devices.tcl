@@ -84,12 +84,15 @@ proc cd_file_children {id url} {
          [j fallback -ns urn:xmpp:fallback:0 -for urn:xmpp:sfs:0 { j body }] \
          [j store -ns urn:xmpp:hints]
 }
-proc cd_caption_children {id target text} {
-    list [j body -body $text] \
+# A caption as builds before 1.4.0-beta2 sent it ($fb 1: the whole body
+# marked the share's XEP-0428 fallback), or as they send it now ($fb 0:
+# <attach-to/> and the words alone, issue #80).
+proc cd_caption_children {id target text {fb 1}} {
+    set nodes [list [j body -body $text] \
          [j origin-id -ns urn:xmpp:sid:0 -id $id] \
-         [j attach-to -ns urn:xmpp:message-attaching:1 -id $target] \
-         [j fallback -ns urn:xmpp:fallback:0 -for urn:xmpp:sfs:0 { j body }] \
-         [j store -ns urn:xmpp:hints]
+         [j attach-to -ns urn:xmpp:message-attaching:1 -id $target]]
+    if {$fb} { lappend nodes [j fallback -ns urn:xmpp:fallback:0 -for urn:xmpp:sfs:0 { j body }] }
+    lappend nodes [j store -ns urn:xmpp:hints]
 }
 
 # The room's copy of our other device's message: our occupant id, the
@@ -101,9 +104,9 @@ proc cd_room_file {id sid url} {
         j stanza-id -ns urn:xmpp:sid:0 -by $::ROOM -id $sid
     }
 }
-proc cd_room_caption {id sid target text} {
+proc cd_room_caption {id sid target text {fb 1}} {
     j message -type groupchat -id $id -from $::ROOM/me {
-        foreach n [cd_caption_children $id $target $text] { j #as-is $n }
+        foreach n [cd_caption_children $id $target $text $fb] { j #as-is $n }
         j occupant-id -ns urn:xmpp:occupant-id:0 -id occ-me
         j stanza-id -ns urn:xmpp:sid:0 -by $::ROOM -id $sid
     }
@@ -151,6 +154,29 @@ test caption-devices-room-sender-two-files \
              [xsearch $c2 attach-to -ns urn:xmpp:message-attaching:1 -get @id] \
              [cd_shape $::CHAT]
     } -result {4 SID-1 SID-2 {{one 1.jpg} {two 2.jpg}}}
+
+test caption-devices-room-caption-carries-no-sfs-fallback \
+    {issue #80: the sender's caption in a room is <attach-to/> and its words, no XEP-0428 fallback for the share (Dino hid the caption), and its reflection still folds into the file} \
+    {*}$common -body {
+        cd_join
+        $::_client conn clear
+        tacky message send_file -acc $acc -chat $::CHAT \
+            -url https://up.example/1.jpg -name 1.jpg -mime image/jpeg -caption "one"
+        cd_reflect [lindex [cd_written] end] SID-1
+        set c [lindex [cd_written] end]
+        cd_reflect $c SID-C1
+        list [xsearch $c body -get body] [xsearch $c attach-to -ns urn:xmpp:message-attaching:1 -get @id] \
+             [llength [xsearch $c fallback -ns urn:xmpp:fallback:0]] [cd_shape $::CHAT]
+    } -result {one SID-1 0 {{one 1.jpg}}}
+
+test caption-devices-room-other-device-caption-without-fallback \
+    {issue #80: another device of ours in the room sending the caption without the sfs fallback (1.4.0-beta2 on), live and from the archive: one row with the caption} \
+    {*}$common -body {
+        cd_join
+        $::_client conn feed [cd_room_file n1 SID-71 https://up.example/1.jpg]
+        $::_client conn feed [cd_room_caption n1c SID-71C SID-71 "one" 0]
+        cd_shape $::CHAT
+    } -result {{one 1.jpg}}
 
 test caption-devices-room-other-device-live \
     {another device of ours in the room, live: the file and its caption from our own occupant make one row, twice} \
@@ -221,6 +247,21 @@ test caption-devices-one-to-one-sent-carbons \
         set rows [cd_rows bob@example.com]
         list [cd_shape bob@example.com] [lmap r $rows { dict get $r is_outgoing }]
     } -result {{{one 1.jpg} {two 2.jpg}} {1 1}}
+
+test caption-devices-one-to-one-sent-carbons-without-fallback \
+    {issue #80: the sent carbons of our other device's captioned files in the new form (no sfs fallback) and the old one (the whole body the fallback) both fold, the words shown} \
+    {*}$common -body {
+        $::_client conn configure -bound-jid user@test.example.com/res
+        $::_client conn feed [cd_carbon [j message -type chat -id m1 \
+            -from user@test.example.com/pc -to bob@example.com { foreach n [cd_file_children m1 https://up.example/1.jpg] { j #as-is $n } }]]
+        $::_client conn feed [cd_carbon [j message -type chat -id m1c \
+            -from user@test.example.com/pc -to bob@example.com { foreach n [cd_caption_children m1c m1 "one" 0] { j #as-is $n } }]]
+        $::_client conn feed [cd_carbon [j message -type chat -id m2 \
+            -from user@test.example.com/pc -to bob@example.com { foreach n [cd_file_children m2 https://up.example/2.jpg] { j #as-is $n } }]]
+        $::_client conn feed [cd_carbon [j message -type chat -id m2c \
+            -from user@test.example.com/pc -to bob@example.com { foreach n [cd_caption_children m2c m2 "two" 1] { j #as-is $n } }]]
+        cd_shape bob@example.com
+    } -result {{one 1.jpg} {two 2.jpg}}
 
 test caption-devices-one-to-one-sender-two-files \
     {the sender in a one-to-one: two files with captions one after the other, each caption on its own file} \

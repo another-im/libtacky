@@ -6483,11 +6483,11 @@ tacky::type tacky_message {
     #            pointer like <reply/>, and placed like one. threadParent is
     #            its `parent` attribute, the thread this one branched from.
     #   more     a dict of what fewer messages need:
-    #            attach_to  ID: a caption (XEP-0367): <attach-to id=ID/> and
-    #                       the XEP-0428 whole-body fallback for
-    #                       urn:xmpp:sfs:0, pointers placed as <reply/> is
+    #            attach_to  ID: a caption (XEP-0367): <attach-to id=ID/>,
+    #                       the caption the body and no fallback (issue
+    #                       #80), a pointer placed as <reply/> is
     #                       (inside an OMEMO 2 envelope, beside a legacy
-    #                       ciphertext, where anotherim-desktop reads them);
+    #                       ciphertext, where anotherim-desktop reads it);
     #            nobody 1:  no <body/> at all (an album's announcement, a
     #                       vote), in the clear only;
     #            outside L: nodes that go beside any encryption, never in it
@@ -6549,9 +6549,13 @@ tacky::type tacky_message {
         set attachNodes {}
         set attachTo [dict getdef $more attach_to ""]
         if {$attachTo ne ""} {
+            # No XEP-0428 fallback for urn:xmpp:sfs:0 (issue #80): the
+            # caption is words of its own, not a restatement of the file
+            # (XEP-0447 section 3), and a reader honouring XEP-0428 (Dino)
+            # hid it. Builds before 1.4.0-beta2 sent one, and ParseMessage
+            # still reads such a caption, which has no share to hide it for.
             set attachNodes [list \
-                [j attach-to -ns urn:xmpp:message-attaching:1 -id $attachTo] \
-                [j fallback -ns urn:xmpp:fallback:0 -for urn:xmpp:sfs:0 { j body }]]
+                [j attach-to -ns urn:xmpp:message-attaching:1 -id $attachTo]]
             lappend pointers {*}$attachNodes
         }
         # XEP-0382: the whole message a spoiler, `spoiler` in $more its
@@ -7387,8 +7391,10 @@ tacky::type tacky_message {
         # A caption (internal -attach_ts, SendAttachTail and set_caption):
         # attached to our media row at that stamp by the id it is known by
         # (XEP-0367: its stanza-id in a room, else its origin-id), its row
-        # folded into that one. Under encryption the push hint goes beside
-        # the envelope, where the push service can read it.
+        # folded into that one. The push hint goes beside any envelope, where
+        # the push service can read it, and in the clear too since
+        # 1.4.0-beta2: the caption no longer carries the sfs fallback the
+        # service told a clear one by (issue #80).
         set attachTs [if {[info exists opts(-attach_ts)]} {string cat $opts(-attach_ts)}]
         set attachRef ""
         set more {}
@@ -7414,7 +7420,7 @@ tacky::type tacky_message {
             dict set more attach_to $attachRef
             # Not on one that answers someone or names someone: the push
             # service pushes those, which it cannot see under encryption.
-            if {$encMode ne "" && $replyId eq "" && ![llength $mentions]} {
+            if {$replyId eq "" && ![llength $mentions]} {
                 dict set more outside [list [content::no_push_node caption]]
             }
         }
@@ -7766,8 +7772,9 @@ tacky::type tacky_message {
     # not.
     #
     # -caption TEXT (since 1.1.5): words shown under the file, sent after it
-    # as a message of their own attached to it (XEP-0367 with the XEP-0428
-    # whole-body fallback for urn:xmpp:sfs:0), anotherim-desktop's form:
+    # as a message of their own attached to it (XEP-0367 <attach-to/>, the
+    # caption the body and no XEP-0428 fallback: builds before 1.4.0-beta2
+    # marked the whole body one for urn:xmpp:sfs:0 and are still read):
     # held on the row (`attach`, state wait) until the file's
     # message is out -- in a room until its reflection brings the stanza-id
     # the caption names -- then sent by SendAttachTail and folded into the
@@ -10141,11 +10148,11 @@ tacky::type tacky_message {
         } elseif {$album} {
             lassign [$self AlbumWire [dict get $dbRow attachments] $body] body extra
         }
-        # A caption names what it is attached to (XEP-0367), and under
-        # encryption says beside it that it needs no push.
+        # A caption names what it is attached to (XEP-0367), and says beside
+        # any encryption that it needs no push (in the clear too, issue #80).
         if {$dbRow ne "" && [dict getdef $dbRow attach_to ""] ne ""} {
             dict set more attach_to [dict get $dbRow attach_to]
-            if {$encMode ne "" && $replyId eq "" && [dict getdef $dbRow mentions ""] eq ""} {
+            if {$replyId eq "" && [dict getdef $dbRow mentions ""] eq ""} {
                 dict set more outside [list [content::no_push_node caption]]
             }
         }
@@ -16608,6 +16615,9 @@ tacky::type tacky_message {
         # ParseLateSources) are a caption of it, anotherim-desktop's form
         # (87f20b54): kept as a row with the id it names, and folded into the
         # media row that id names once it is the same author's (FoldCaption).
+        # A XEP-0428 fallback for urn:xmpp:sfs:0 over it, which builds before
+        # 1.4.0-beta2 and the desktop send, hides nothing: with no share of
+        # its own there is nothing it stands in for (issue #80).
         set attachTo ""
         set atNode [lindex [xsearch $msgNode attach-to -ns urn:xmpp:message-attaching:1] 0]
         if {$atNode ne "" && ![llength $attachments] && [string trim $body] ne ""

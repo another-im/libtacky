@@ -15,6 +15,15 @@
   move leaves the contact's devices in use trusted blind instead of
   dropping them. A verification taken since ends blind trust as before.
   docs/protocol/omemo-trust-0.md §9.
+- **A caption no longer marks its words as the file's fallback** (libtacky#80:
+  Dino hid the caption). `send_file -caption`, `set_caption` and an album's
+  caption sent `<attach-to/>` with the whole body marked a XEP-0428
+  fallback for urn:xmpp:sfs:0, which XEP-0447 keeps for a restatement of
+  the file; the caption is now `<attach-to/>` and its words alone, in the
+  clear, in a room and under OMEMO, a retry included, and carries the
+  `caption` push hint in the clear too, since the push service told a
+  clear caption by that fallback. Captions in the old form are still
+  read and shown.
 
 ## 1.4.0-beta1 — 2026-12-12
 

@@ -119,7 +119,7 @@ test album-source-messages-mark-their-url-body-as-the-sfs-fallback \
     } -result {{{jabber:x:oob urn:xmpp:sfs:0} 2} {{jabber:x:oob urn:xmpp:sfs:0} 2}}
 
 test album-caption-is-a-message-attached-to-the-announcement \
-    {the caption goes last, attached to the announcement with the sfs fallback; the row shows it and the history has one row} \
+    {the caption goes last, attached to the announcement with no sfs fallback (issue #80); the row shows it and the history has one row} \
     {*}$common -body {
         $::_client omemo set_enabled -jid bob@example.com -value 0
         $::_client conn clear
@@ -136,7 +136,7 @@ test album-caption-is-a-message-attached-to-the-announcement \
              [llength [xsearch $a file-sharing -ns urn:xmpp:sfs:0 file desc]] \
              [dict get $row content caption] [expr {[dict getdef $row caption_ts 0] > [dict get $row timestamp]}] \
              [llength [album_rows bob@example.com]]
-    } -result {4 {our trip} 1 urn:xmpp:sfs:0 1 0 {our trip} 1 1}
+    } -result {4 {our trip} 1 {} 0 0 {our trip} 1 1}
 
 test album-desktop-form-reads-back-as-one-album \
     {our own announcement, sources and caption, read back as another device would, make one row with both files and the caption} \
