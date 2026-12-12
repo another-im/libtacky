@@ -92,6 +92,11 @@
 #       as del 1); an error in CMD is logged, never raised to the store
 #   $T ready                    -> 1 once this session's read is in (or the
 #       store is local: no OMEMO identity, no PEP)
+#   $T blocked KEY              -> 1 when the read left KEY's bucket unknown
+#       here (not openable, UNREADABLE or UNVERIFIED, or its fetch failed):
+#       the node may hold an entry this device has not seen
+#   $T failed                   -> 1 when the read got an error other than
+#       item-not-found (the store is ready all the same, as an empty node)
 #   bus sync:<Settled> -tier NAME -state ready|local
 #       once a session's read of the tier is in, and on a resume
 #   own_set/own_delete raise {TACKY SYNC FULL} when the node would pass its
@@ -238,6 +243,12 @@ tacky::type tacky_sync {
     # and 1 for the head. Such a bucket is not published over and the
     # head not at all until they open (a re-read when our devices change).
     variable UnreadBids {}
+    # This read's failures (an error other than item-not-found): 1 when the
+    # head or every bucket could not be fetched, else bid -> 1 for each
+    # bucket whose fetch failed. What the node holds there is unknown here
+    # (blocked, failed).
+    variable ReadFailed 0
+    variable FailedBids {}
     variable HeadUnread 0
     # When each was found unreadable (ms; "head" for the head). Past
     # UNREAD_GRACE_MS it holds nothing back any more: the device that sealed
@@ -581,6 +592,8 @@ tacky::type tacky_sync {
         set Fetching {}
         set UnreadBids {}
         set HeadUnread 0
+        set ReadFailed 0
+        set FailedBids {}
         set UnreadSince {}
         tacky::clock after cancel $GraceToken
         set GraceToken ""
@@ -657,6 +670,21 @@ tacky::type tacky_sync {
 
     method ready {} { expr {$State eq "ready" || $State eq "local"} }
 
+    # Whether this session's read left KEY unknown here: its bucket on the
+    # node could not be opened (not sealed to this device yet, its signer's
+    # key not in, or, on a verified-signer tier, an own device not verified
+    # here signed it) or not fetched (failed). The node may hold an entry
+    # of KEY this device has not seen.
+    method blocked {key} {
+        if {$ReadFailed} { return 1 }
+        set bid [BidOf tacky $key]
+        expr {[dict exists $UnreadBids $bid] || [dict exists $Unverified $bid] || [dict exists $FailedBids $bid]}
+    }
+
+    # 1 when this session's read of the node got an error other than
+    # item-not-found (the head, or every bucket): nothing of it is known.
+    method failed {} { return $ReadFailed }
+
     method Settle {} {
         if {![$self ready]} return
         if {$State eq "ready"} {
@@ -695,6 +723,7 @@ tacky::type tacky_sync {
                     $self Settle
                     return
                 }
+                set ReadFailed 1
             }
         } else {
             set sawHead 0
@@ -724,7 +753,9 @@ tacky::type tacky_sync {
         # What the node holds that this device has not read.
         set want {}
         dict for {bid l} $remote {
-            if {[dict getdef $Seen $bid ""] ne [dict get $l sha]} { lappend want $bid }
+            # A line with no digest (an unverified bucket a head put up
+            # over an unverified one names, ReadDone) is always read.
+            if {[dict get $l sha] eq "" || [dict getdef $Seen $bid ""] ne [dict get $l sha]} { lappend want $bid }
         }
         set Fetching $want
         if {![llength $want]} {
@@ -764,6 +795,10 @@ tacky::type tacky_sync {
         if {[xsearch $stanza -get @type] ne "error"} {
             xsearch $stanza pubsub items item -script itemNode {
                 if {[xsearch $itemNode -get @id] ne "head"} { $self TakeBucket $itemNode 1 }
+            }
+        } elseif {[::xmpp::client::pte_seal::errorCondition $stanza] ne "item-not-found"} {
+            foreach id $ids {
+                if {$id eq "*"} { set ReadFailed 1 } else { dict set FailedBids $id 1 }
             }
         }
         foreach id $ids {
@@ -820,6 +855,7 @@ tacky::type tacky_sync {
         }
         dict unset UnreadBids $bid
         dict unset UnreadSince $bid
+        dict unset FailedBids $bid
         if {[catch {ParseBucket $xml $bid} remote]} {
             jlog inform "sync: bucket $bid was not read: $remote"
             return

@@ -350,4 +350,55 @@ test sync-tiers-a-store-kept-by-1.3.10-is-the-open-tier {the open tier reads the
     } -result [list kept 1 [list ex/v [dict create value 1 ts * dev 0 del 0]] [list b:[tiers_bid ex/v] state] [list b:[tiers_bid draft/x shared]]] \
         -match glob
 
+# -- what a read left unknown (blocked, failed) ---------------------------------
+
+test sync-tiers-blocked-names-a-key-whose-bucket-did-not-open-here {after a session's read a key whose bucket on the verified node was signed by an own device not verified here is blocked, a key of another bucket is not; once the user verifies that device the re-read opens it and the key is blocked no more} \
+    {*}$tiers_env -body {
+        set o [tiers_other]
+        tiers_up
+        set bid [tiers_bid ex/k]
+        set ts [expr {[tacky::clock microseconds] + 10}]
+        set xml [tiers_bucket_xml $bid [list [list tacky ex/k theirs $ts 777 0]]]
+        ::drafts_srv put $acc $NODE_V $bid [tiers_from $o $NODE_V $bid [expr {$ts + 1}] $xml]
+        $::_client conn fire_ready 0
+        tiers_settle
+        set other [lindex [lmap k {ex/a ex/b ex/c ex/d} { if {[tiers_bid $k] eq $bid} continue; set k }] 0]
+        set out [list [[tier verified] blocked ex/k] [[tier verified] blocked $other] [[tier verified] failed]]
+        ::drafts_h::verify $::_client $acc $o
+        tiers_settle
+        lappend out [[tier verified] blocked ex/k] [dict get [[tier verified] own_get ex/k] value]
+    } -result {1 0 0 0 theirs}
+
+test sync-tiers-a-failed-read-is-said-and-blocks-every-key {a read of the secret node the server answers with an error other than item-not-found leaves the tier ready (as an empty node) but says so: failed, and every key blocked; the next session's read that succeeds clears both} \
+    {*}$tiers_env -body {
+        tiers_up
+        ::drafts_srv refuse_read $NODE_S remote-server-timeout
+        $::_client conn fire_ready 0
+        tiers_settle
+        set out [list [[tier secret] ready] [[tier secret] failed] [[tier secret] blocked ex/k] [[tier verified] failed]]
+        ::drafts_srv accept $NODE_S
+        $::_client conn fire_ready 0
+        tiers_settle
+        lappend out [[tier secret] failed] [[tier secret] blocked ex/k]
+    } -result {1 1 1 0 0 0}
+
+test sync-tiers-a-bucket-named-with-no-digest-is-read {a head this device put up over an unverified one names the unverified bucket with no digest; once the user verifies its signer, the re-read fetches that bucket though this device never saw it, and merges it} \
+    {*}$tiers_env -body {
+        set o [tiers_other]
+        tiers_up
+        set bid [tiers_bid ex/late]
+        set ts [expr {[tacky::clock microseconds] + 10}]
+        set xml [tiers_bucket_xml $bid [list [list tacky ex/late theirs $ts 777 0]]]
+        ::drafts_srv put $acc $NODE_V $bid [tiers_from $o $NODE_V $bid [expr {$ts + 1}] $xml]
+        ::drafts_srv put $acc $NODE_V head [tiers_from $o $NODE_V head [expr {$ts + 2}] \
+            [tiers_head_xml [list [list $bid [expr {$ts + 1}] 777 [::tacky_sync::Sha $xml] 10]]]]
+        $::_client conn fire_ready 0
+        tiers_settle
+        set head [::tacky::core::xml::parse [tiers_open $NODE_V head $o]]
+        set out [list [xsearch $head b -get @id] [xsearch $head b -get @sha] [[tier verified] own_get ex/late]]
+        ::drafts_h::verify $::_client $acc $o
+        tiers_settle
+        lappend out [dict get [[tier verified] own_get ex/late] value]
+    } -result [list [tiers_bid ex/late] {} {} theirs]
+
 cleanupTests
