@@ -25,6 +25,7 @@ set wa_common [tacky_env -mock conn -account $acc -capture-emit 1 -extra-setup {
     $::_client omemo set_enabled -jid bot@gw.example -value 0
     $::_client conn configure -bound-jid user@test.example.com/res
     $::_client conn fire_ready 0
+    wa_gateway gw.example 1
     set ::wa_res NONE
 }]
 
@@ -32,6 +33,13 @@ proc wa_rows {{chat bot@gw.example}} {
     dict get [$::_client message messagestore get latest $chat] messages
 }
 proc wa_row {{chat bot@gw.example}} { lindex [wa_rows $chat] end }
+
+# The account registered with gateway $dom (a roster item subscribed to),
+# its mtproto/1 feature noted as $has.
+proc wa_gateway {dom has} {
+    $::_client roster StoreItem [j item -jid $dom -subscription both]
+    $::_client mtprotoapps GatewayFeature $dom $has
+}
 
 # A keyboard with an inline action and a reply button that open apps, and
 # one of each that do not.
@@ -73,6 +81,10 @@ proc wa_answer {iq type {script ""} {from ""}} {
 proc wa_cbs {} {
     list -command [list apply {{r} {set ::wa_res [list ok $r]}}] \
         -onerror [list apply {{m} {set ::wa_res [list error $m]}}]
+}
+proc wa_open_to {jid args} {
+    set ::wa_res NONE
+    $::_client mtproto webapp_open -jid $jid {*}$args {*}[wa_cbs]
 }
 proc wa_open {args} {
     set ::wa_res NONE
@@ -442,6 +454,7 @@ test webapp-the-browser-workers-client-answers-them {a client of the browser wor
     {*}[tacky_env -mock conn -account $acc -capture-emit 1 -backend-args {-transfer memory} -extra-setup {
         $::_client conn configure -bound-jid user@test.example.com/res
         $::_client conn fire_ready 0
+    wa_gateway gw.example 1
     }] -body {
         list [$::_client has mtproto] [$::_client has mtprotoapps] {*}[wa_route]
     } -result {0 1 webapp-open ok ok ok ok 1 {TACKY TIER}}
@@ -449,6 +462,7 @@ test webapp-the-browser-workers-client-answers-them {a client of the browser wor
 set wa_nomt [tacky_env -mock conn -account $acc -capture-emit 1 -extra-setup {
     $::_client conn configure -bound-jid user@test.example.com/res
     $::_client conn fire_ready 0
+    wa_gateway gw.example 1
 }]
 dict set wa_nomt -setup "set ::wa_have \$::tacky::core::build::Have; dict set ::tacky::core::build::Have mtproto 0\n[dict get $wa_nomt -setup]"
 dict set wa_nomt -cleanup "[dict get $wa_nomt -cleanup]\nset ::tacky::core::build::Have \$::wa_have"
@@ -457,3 +471,86 @@ test webapp-a-build-without-mtproto-answers-them {in a build without MTProto (bu
     {*}$wa_nomt -body {
         list [$::_client has mtproto] {*}[wa_route]
     } -result {0 webapp-open ok ok ok ok 1 {TACKY NOT_BUILT}}
+
+# --- only a bot on a registered gateway that speaks mtproto/1 (audit W-M1) ---
+
+# A message from $from offering an action marked as a web app.
+proc wa_feed_marked {from id} {
+    $::_client conn feed [j message -type chat -from $from -id $id {
+        j body -body "Go"
+        j action -ns $::NS_QR -id go -label Go
+        j webapps -ns $::NS_WA { j app -action go -ref REF-$id }
+    }]
+}
+# The last disco#info asked of $dom, answered with $features.
+proc wa_disco_answer {dom features} {
+    set q ""
+    foreach w [$::_client conn get_written] {
+        if {[dict get $w tag] eq "iq" && [xsearch $w -get @to] eq $dom
+                && [xsearch $w query -ns http://jabber.org/protocol/disco#info] ne ""} { set q $w }
+    }
+    if {$q eq ""} { return 0 }
+    $::_client conn feed [j iq -type result -from $dom -id [xsearch $q -get @id] {
+        j query -ns http://jabber.org/protocol/disco#info {
+            j identity -category gateway -type telegram
+            foreach f $features { j feature -var $f }
+        }
+    }]
+    update
+    return 1
+}
+proc wa_written_to {jid} {
+    llength [lmap w [$::_client conn get_written] { if {[xsearch $w -get @to] ne $jid} continue; set w }]
+}
+
+test webapp-an-ordinary-contact-offers-no-web-app {a contact on no gateway sending XEP-0439 actions with a <webapps/> marker gets no app mark, and every web app request to it is refused with nothing sent} \
+    {*}$wa_common -body {
+        $::_client roster StoreItem [j item -jid juliet@capulet.lit -subscription both]
+        wa_feed_marked juliet@capulet.lit/phone j1
+        $::_client conn clear
+        set out [list [dict get [wa_row juliet@capulet.lit] actions]]
+        foreach call {
+            {$::_client mtproto webapp_open -jid juliet@capulet.lit -ref REF-j1}
+            {$::_client mtproto webapp_open -jid juliet@capulet.lit -kind menu}
+            {$::_client mtproto webapp_list -jid juliet@capulet.lit}
+            {$::_client mtproto webapp_keep -jid juliet@capulet.lit -session S}
+            {$::_client mtproto webapp_send_data -jid juliet@capulet.lit -session S -data x}
+        } {
+            lappend out [catch $call err] [string match "*not a web app gateway*" $err]
+        }
+        lappend out [llength [$::_client conn get_written]]
+    } -result {{{id go label Go}} 1 1 1 1 1 1 1 1 1 1 0}
+
+test webapp-a-gateway-not-registered-or-not-speaking-mtproto-offers-none {a bot on a gateway the account is not registered with gets no mark and is refused with nothing sent; one on a registered gateway that does not speak mtproto/1 gets no mark, and a request to it asks the gateway's disco#info only, then fails `not a web app gateway`} \
+    {*}$wa_common -body {
+        $::_client mtprotoapps GatewayFeature gw2.example 1
+        wa_feed_marked bot@gw2.example b2
+        set out [list [dict get [wa_row bot@gw2.example] actions]]
+        $::_client conn clear
+        lappend out [catch {$::_client mtproto webapp_open -jid bot@gw2.example -kind menu}] \
+            [llength [$::_client conn get_written]]
+        $::_client roster StoreItem [j item -jid gw3.example -subscription both]
+        wa_feed_marked bot@gw3.example b3
+        lappend out [dict get [wa_row bot@gw3.example] actions]
+        $::_client conn clear
+        wa_open_to bot@gw3.example -kind menu
+        lappend out [wa_disco_answer gw3.example {jabber:iq:gateway}] $::wa_res [wa_written_to bot@gw3.example] \
+            [dict get [wa_row bot@gw3.example] actions]
+    } -result {{{id go label Go}} 1 0 {{id go label Go}} 1 {error {not a web app gateway: gw3.example does not speak https://ns.another.im/mtproto/1}} 0 {{id go label Go}}}
+
+test webapp-marks-show-once-the-gateway-is-known-and-across-a-cold-start {a bot's marked message stored before its registered gateway's features are known shows no mark; once the gateway's disco#info (asked at <Ready>) lists mtproto/1 the same row shows it and open goes to the bot at once; the feature is kept, so a fresh start shows the mark before any answer} \
+    {*}$wa_common -body {
+        $::_client roster StoreItem [j item -jid gw4.example -subscription both]
+        wa_feed_marked bot@gw4.example b4
+        set out [list [dict get [wa_row bot@gw4.example] actions]]
+        $::_client conn clear
+        $::_client mtprotoapps OnReady
+        lappend out [wa_disco_answer gw4.example [list $::NS_WA]] [dict get [wa_row bot@gw4.example] actions]
+        $::_client conn clear
+        wa_open_to bot@gw4.example -ref REF-b4
+        lappend out [xsearch [wa_iq] -get @to] [xsearch [wa_iq] * -get @ref]
+        set [$::_client.mtprotoapps info vars GwFeat] {}
+        lappend out [dict exists [lindex [dict get [wa_row bot@gw4.example] actions] 0] app]
+        $::_client mtprotoapps LoadFeatures
+        lappend out [dict exists [lindex [dict get [wa_row bot@gw4.example] actions] 0] app]
+    } -result {{{id go label Go}} 1 {{id go label Go app 1 app_ref REF-b4}} bot@gw4.example REF-b4 0 1}

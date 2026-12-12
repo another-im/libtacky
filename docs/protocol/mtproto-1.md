@@ -218,8 +218,12 @@ names the buttons that open a page:
   data. It never answers it with an error.
 
 libtacky reads the marks into `app` and `app_ref` on a received message's
-`Message.actions` and `Message.responses` (`message.tcl:ParseQuick`).
-Messages of ours never show them. As with the buttons themselves, a room's
+`Message.actions` and `Message.responses` (`message.tcl:ParseQuick`), and
+shows them only on a message from a bot on a gateway the account is
+registered with that advertises this namespace (see "Who is asked"; judged
+when the row is read, `messagestore.tcl:WebappSender`, so marks stored
+before the gateway's features were known show once they are). Messages of
+ours never show them. As with the buttons themselves, a room's
 chat gets none.
 
 ### Opening
@@ -299,6 +303,20 @@ Each kind appears at most once, and `label` is optional. An empty
 
 ### Who is asked
 
+Only a bot on a gateway the account is registered with that speaks this
+namespace offers web apps: D is a roster item the account is subscribed
+to (`to` or `both`, as for its registration) and D's disco#info lists
+`https://ns.another.im/mtproto/1`. Any other JID is refused before
+anything is sent to it: an ordinary contact, a contact on a gateway the
+account is not registered with, and a bot whose registered gateway does
+not list the feature (libtacky asks D's disco#info when it does not know
+yet, then answers `not a web app gateway`). The feature is kept per
+gateway across starts and asked again at every sign-in
+(`mtprotoapps.tcl:GatewayContact`, `WithGateway`); neither fact needs the
+secret chats' component. Without this rule any contact could send buttons
+that open a page of its own in the client's mini-app frame, with the
+gateway's bridge and theme.
+
 Every request in this section goes to the bot's bare JID (`<peer>@D`):
 the one that sent the marked message, or the chat's. A request never goes
 to D, to a room, to a room occupant or to a secret chat's JID
@@ -317,6 +335,7 @@ libtacky refuses `select_action` on an encrypted message too.
 | `<not-acceptable/>`, `<bad-request/>` | a malformed request, data that is too long, a button that opens no page | `not acceptable: …` |
 | `<feature-not-implemented/>`, `<service-unavailable/>` | a gateway or bot without web apps | `unsupported: …`; `webapp_list` reads it as none |
 | `<forbidden/>`, `<not-authorized/>`, `<registration-required/>`, `<not-allowed/>` | the user's account on the gateway is not linked or not allowed | `refused: CONDITION` |
+| (no request sent) | a JID that is not a bot on a registered gateway speaking this namespace | `not a web app gateway: …` |
 | `<remote-server-timeout/>` (or no answer) | the gateway or Telegram does not answer | `timed out: …` |
 | another condition | | `failed: CONDITION` |
 

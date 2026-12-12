@@ -3883,6 +3883,17 @@ tacky::type tacky_messagestore {
         return ""
     }
 
+    # Whether a received row of $chatJid may show its buttons' web app
+    # marks: the chat is a bot on a registered gateway known to speak
+    # mtproto/1 (mtprotoapps GatewayContact, audit W-M1). Decided when the
+    # row is read, so marks stored before the gateway's features were known
+    # show once they are.
+    method WebappSender {chatJid} {
+        set c $options(-client)
+        if {$c eq "" || [catch {$c has mtprotoapps} has] || !$has} { return 0 }
+        expr {![catch {$c mtprotoapps GatewayContact $chatJid} ok] && $ok}
+    }
+
     # The newest received message of $chatJid, among its newest 200 that
     # offer XEP-0439 buttons, with a button marked as a web app of ref
     # $ref (mtproto/1, message.tcl ParseQuick): {ts T encryption E}, or ""
@@ -5974,7 +5985,7 @@ tacky::type tacky_messagestore {
         foreach k {actions responses} {
             set l [dict getdef $q $k {}]
             if {[catch {llength $l}] || ![llength $l]} { continue }
-            if {[dict get $d is_outgoing]} {
+            if {[dict get $d is_outgoing] || ![$self WebappSender [dict get $d chat_jid]]} {
                 set l [lmap e $l { dict remove $e app app_ref }]
             }
             dict set d $k $l

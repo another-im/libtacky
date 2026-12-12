@@ -91,7 +91,10 @@ Added
   chat's bare JID, a ref only of the sender of a received message that
   offered it in the clear. The url, a bearer secret, goes to the host
   alone and is blanked in the XML console and the logs. The four are
-  answered in the browser build and a build without MTProto too
+  answered in the browser build and a build without MTProto too. Only a
+  bot on a gateway the account is registered with that lists mtproto/1
+  offers them: anyone else's marks are not shown and requests to anyone
+  else are refused (`not a web app gateway`)
   (docs/protocol/mtproto-1.md, "Web apps").
 - XEP-0378 OTR discovery: `urn:xmpp:otr:0` is advertised while
   `otr_enabled` is on, and a contact's device announcing it is

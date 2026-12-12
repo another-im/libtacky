@@ -2474,7 +2474,7 @@
       "kind": "object",
       "open": true,
       "fields": {
-        "app": {"type": "bool", "required": false, "doc": "Since 1.4.0 (https://ns.another.im/mtproto/1's <webapps/>, docs/protocol/mtproto-1.md \"Web apps\"): true when the message marks the button as a web app of the sender's; open it with `mtproto webapp_open` `ref` = app_ref. Pressing it with `message select_action` is still allowed, and a gateway then answers with the page's plain url as a line. Absent (false) on a button of ours."},
+        "app": {"type": "bool", "required": false, "doc": "Since 1.4.0 (https://ns.another.im/mtproto/1's <webapps/>, docs/protocol/mtproto-1.md \"Web apps\"): true when the message marks the button as a web app of the sender's; open it with `mtproto webapp_open` `ref` = app_ref. Pressing it with `message select_action` is still allowed, and a gateway then answers with the page's plain url as a line. Absent (false) on a button of ours. Shown only on a message from a bot on a gateway the account is registered with that lists https://ns.another.im/mtproto/1 (judged when the row is read: a row stored before the gateway's features were known shows it once they are)."},
         "app_ref": {"type": "string", "required": false, "doc": "Since 1.4.0: the sender's opaque token for the web app, at most 2048 characters, given back as `mtproto webapp_open` `ref`. Present with `app`."},
         "id": {"type": "string", "required": true, "doc": "The action's id as the sender gave it, what select_action names."},
         "label": {"type": "string", "required": true, "doc": "What the button shows: the sender's label, cleaned of control characters and cut to 64 characters, else the id."}
@@ -2485,7 +2485,7 @@
       "kind": "object",
       "open": true,
       "fields": {
-        "app": {"type": "bool", "required": false, "doc": "Since 1.4.0 (https://ns.another.im/mtproto/1's <webapps/>, docs/protocol/mtproto-1.md \"Web apps\"): true when the message marks the reply as opening a web app of the sender's (`mtproto webapp_open` `ref` = app_ref); choosing it with `message send` of its value is still allowed. Absent (false) on a reply of ours."},
+        "app": {"type": "bool", "required": false, "doc": "Since 1.4.0 (https://ns.another.im/mtproto/1's <webapps/>, docs/protocol/mtproto-1.md \"Web apps\"): true when the message marks the reply as opening a web app of the sender's (`mtproto webapp_open` `ref` = app_ref); choosing it with `message send` of its value is still allowed. Absent (false) on a reply of ours. Shown only on a message from a bot on a gateway the account is registered with that lists https://ns.another.im/mtproto/1 (judged when the row is read: a row stored before the gateway's features were known shows it once they are)."},
         "app_ref": {"type": "string", "required": false, "doc": "Since 1.4.0: the sender's opaque token for the web app, given back as `mtproto webapp_open` `ref`. Present with `app`."},
         "label": {"type": "string", "required": true, "doc": "What the choice shows: the sender's label, cleaned of control characters and cut to 64 characters, else the value."},
         "value": {"type": "string", "required": true, "doc": "The text to send as the reply's body, exactly as given."}
@@ -9313,7 +9313,7 @@
         },
         "webapp_keep": {
           "kind": "request",
-          "doc": "Keep an open page's session alive (<webapp-keep/>), every MtprotoWebApp.keep seconds while it is open. `gone` means the session ended: close the page.",
+          "doc": "Keep an open page's session alive (<webapp-keep/>), every MtprotoWebApp.keep seconds while it is open. `gone` means the session ended: close the page. Since the 1.4.0 audit only for a bot on a gateway the account is registered with (its domain a roster item subscribed to) whose disco#info lists https://ns.another.im/mtproto/1: any other JID is refused with the words `not a web app gateway` before anything is sent to it (the gateway's disco#info asked first when its features are not known yet).",
           "since": "1.4.0",
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
@@ -9324,7 +9324,7 @@
         },
         "webapp_list": {
           "kind": "request",
-          "doc": "Ask the contact which web apps it offers outside its messages (<webapps/>): its menu app and its main app, each at most once. [] when it offers none or answers that it knows no web apps. A gateway without web apps (one older than 1.4.0's) answers so; its contacts' buttons carry no `app` either.",
+          "doc": "Ask the contact which web apps it offers outside its messages (<webapps/>): its menu app and its main app, each at most once. [] when it offers none or answers that it knows no web apps. A gateway without web apps (one older than 1.4.0's) answers so; its contacts' buttons carry no `app` either. Since the 1.4.0 audit only for a bot on a gateway the account is registered with (its domain a roster item subscribed to) whose disco#info lists https://ns.another.im/mtproto/1: any other JID is refused with the words `not a web app gateway` before anything is sent to it (the gateway's disco#info asked first when its features are not known yet).",
           "since": "1.4.0",
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
@@ -9334,7 +9334,7 @@
         },
         "webapp_open": {
           "kind": "request",
-          "doc": "Ask the contact for a web app's page (<webapp-open/>): the app of a button (`ref`, a received message's QuickAction.app_ref or QuickResponse.app_ref) or the contact's own (`kind` menu or main); exactly one of the two. The answer is checked (an https url, a session, keep 0..3600 seconds). A ref no received message of the chat offers, or one a message that came encrypted offered, is refused, nothing sent. Only on the user's press: the contact's site learns the user's address and its login data. Errors, by their words: `gone` (the button or session is no longer valid: close the page), `not acceptable`, `unsupported` (no web apps there), `refused: CONDITION`, `timed out`, `failed: CONDITION`, `bad answer: WHY` (`bad answer: not https`). Requests go only to the contact's bare JID: a room, an occupant, a secret chat's JID and our own are refused. The url is a bearer secret: answered to the host alone, never logged, stored or put in an event, blanked in the XML console. Unlike the secret chats, available in every full-tier client, the browser build's and a build without MTProto included (a Tcl part of its own, modules/mtprotoapps.tcl).",
+          "doc": "Ask the contact for a web app's page (<webapp-open/>): the app of a button (`ref`, a received message's QuickAction.app_ref or QuickResponse.app_ref) or the contact's own (`kind` menu or main); exactly one of the two. The answer is checked (an https url, a session, keep 0..3600 seconds). A ref no received message of the chat offers, or one a message that came encrypted offered, is refused, nothing sent. Only on the user's press: the contact's site learns the user's address and its login data. Errors, by their words: `gone` (the button or session is no longer valid: close the page), `not acceptable`, `unsupported` (no web apps there), `refused: CONDITION`, `timed out`, `failed: CONDITION`, `bad answer: WHY` (`bad answer: not https`). Requests go only to the contact's bare JID: a room, an occupant, a secret chat's JID and our own are refused. The url is a bearer secret: answered to the host alone, never logged, stored or put in an event, blanked in the XML console. Unlike the secret chats, available in every full-tier client, the browser build's and a build without MTProto included (a Tcl part of its own, modules/mtprotoapps.tcl). Since the 1.4.0 audit only for a bot on a gateway the account is registered with (its domain a roster item subscribed to) whose disco#info lists https://ns.another.im/mtproto/1: any other JID is refused with the words `not a web app gateway` before anything is sent to it (the gateway's disco#info asked first when its features are not known yet).",
           "since": "1.4.0",
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
@@ -9347,7 +9347,7 @@
         },
         "webapp_send_data": {
           "kind": "request",
-          "doc": "Send the data a page hands back (<webapp-data/>), for an app whose MtprotoWebApp.data is true; the host closes the page after it. 1 to 4096 bytes of text.",
+          "doc": "Send the data a page hands back (<webapp-data/>), for an app whose MtprotoWebApp.data is true; the host closes the page after it. 1 to 4096 bytes of text. Since the 1.4.0 audit only for a bot on a gateway the account is registered with (its domain a roster item subscribed to) whose disco#info lists https://ns.another.im/mtproto/1: any other JID is refused with the words `not a web app gateway` before anything is sent to it (the gateway's disco#info asked first when its features are not known yet).",
           "since": "1.4.0",
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},

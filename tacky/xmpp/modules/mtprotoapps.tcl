@@ -35,6 +35,11 @@ if 0 {
     this answers the iqs with an error (`unsupported`) and marks no
     button, so a host shows no web-app buttons.
 
+    Who may offer one at all (audit W-M1): a bot on a gateway the account
+    is registered with whose disco#info lists mtproto/1 (GatewayContact,
+    WithGateway, below); any other JID is refused before anything is sent
+    to it, and messagestore shows a button's mark only for such a bot.
+
     Who is asked: the chat's JID only, a bare JID that is no room and no
     secret chat's (<peer>+e2e-<C>@D): a room, a room occupant, a JID with
     a resource, a secret chat and our own JID are refused, nothing sent.
@@ -88,10 +93,117 @@ tacky::type tacky_mtprotoapps {
     typevariable OFFERS_MAX 8
 
     variable client
+    # Gateway domain -> 1 or 0: whether its disco#info lists mtproto/1, as
+    # last answered (GatewayFeature), kept in the module's state across
+    # starts.
+    variable GwFeat {}
 
     constructor args {
         $self configurelist $args
         set client $options(-client)
+        $self LoadFeatures
+        $client bus subscribe $self <Ready> [mymethod OnReady]
+    }
+
+    # The gateways' features as the module's state kept them.
+    method LoadFeatures {} {
+        set GwFeat {}
+        catch {
+            foreach {k v} [[$client store] module_prefix [$client account_id] mtprotoapps gw:] {
+                dict set GwFeat [string range $k 3 end] [expr {[encoding convertfrom utf-8 $v] eq "1"}]
+            }
+        }
+    }
+
+    destructor {
+        catch {$client bus unsubscribe $self}
+    }
+
+    # --- Which contacts may offer web apps (audit W-M1) ------------------
+    #
+    # Only a bot on a gateway the account is registered with that speaks
+    # mtproto/1: its domain is a roster item with a subscription to it (to
+    # or both: registered, as file.tcl AtGateway judges a gateway) and its
+    # disco#info lists https://ns.another.im/mtproto/1. Both facts are
+    # taken where they live without the mtproto component (the roster, the
+    # session's shared disco answers through ::tacky::disco::ask), so the
+    # browser worker and a build without MTProto judge alike; the feature
+    # is kept per domain in this module's state, so a cold start judges
+    # at once from the last answer. At every <Ready> each registered
+    # gateway is asked again.
+
+    # The registered gateways' domains: roster items with no localpart and
+    # a subscription to them.
+    method Gateways {} {
+        set out {}
+        if {[catch {$client roster get} items]} { return {} }
+        foreach it $items {
+            set j [dict getdef $it jid ""]
+            if {$j eq "" || [string first @ $j] >= 0 || [string first / $j] >= 0} continue
+            if {[dict getdef $it subscription ""] in {to both}} { lappend out [jid norm $j] }
+        }
+        return $out
+    }
+
+    # Whether $dom is a gateway the account is registered with.
+    method Registered {dom} {
+        if {$dom eq "" || [string equal -nocase $dom [jid domain [$client cget -jid]]]} { return 0 }
+        expr {![catch {$client roster subscription -jid $dom} sub] && $sub in {to both}}
+    }
+
+    method OnReady {args} {
+        foreach dom [$self Gateways] {
+            ::tacky::disco::ask $client $dom [mymethod OnGatewayInfo $dom ""]
+        }
+    }
+
+    # A gateway's disco#info answered: its mtproto/1 feature noted; then
+    # {*}$then HAS when given.
+    method OnGatewayInfo {dom then stanza} {
+        set has 0
+        if {[xsearch $stanza -get @type] eq "result"} {
+            set has [expr {$NS in [xsearch $stanza query feature -gather @var]}]
+            $self GatewayFeature $dom $has
+        }
+        if {$then ne ""} { {*}$then $has }
+    }
+
+    # Note whether gateway $dom speaks mtproto/1, kept across starts.
+    method GatewayFeature {dom has} {
+        set has [expr {$has ? 1 : 0}]
+        set dom [jid norm $dom]
+        if {[dict getdef $GwFeat $dom ""] eq $has} return
+        dict set GwFeat $dom $has
+        catch {
+            [$client store] commit [list [::tacky::core::storage::op_module_put_text \
+                [$client account_id] mtprotoapps gw:$dom $has]]
+        }
+    }
+
+    # Whether $jid (a chat's bare JID) is a bot on a registered gateway
+    # known to speak mtproto/1: what messagestore shows a button's web app
+    # mark for (Message.actions[].app). Synchronous, from what is known.
+    method GatewayContact {jid} {
+        if {[catch {jid username $jid} user] || $user eq "" || [jid resource $jid] ne ""
+                || [string match {*+e2e-*} $user]} { return 0 }
+        set dom [jid norm [jid domain $jid]]
+        expr {[$self Registered $dom] && [dict getdef $GwFeat $dom 0] == 1}
+    }
+
+    # {*}$then once $peer is known to be such a bot: at once when the
+    # gateway's feature is known, else after asking its disco#info; a
+    # gateway that turns out not to speak mtproto/1 is the error words
+    # `not a web app gateway` to $ecb, nothing sent to $peer.
+    method WithGateway {who peer ecb then} {
+        set dom [jid norm [jid domain $peer]]
+        if {[dict getdef $GwFeat $dom 0] == 1} { {*}$then; return }
+        ::tacky::disco::ask $client $dom [mymethod OnGatewayInfo $dom \
+            [mymethod GatewayAnswered $who $dom $ecb $then]]
+    }
+
+    method GatewayAnswered {who dom ecb then has} {
+        if {$has} { {*}$then; return }
+        Fail $ecb "not a web app gateway: $dom does not speak https://ns.another.im/mtproto/1"
     }
 
     # --- Whom to ask -----------------------------------------------------
@@ -114,6 +226,9 @@ tacky::type tacky_mtprotoapps {
         if {[jid matches-bare $jid [$client cget -jid]]} {
             error "mtproto $who: not of our own account"
         }
+        if {![$self Registered [jid norm [jid domain $jid]]]} {
+            error "mtproto $who: not a web app gateway: $jid is no contact on a gateway the account is registered with"
+        }
         return $jid
     }
 
@@ -130,9 +245,9 @@ tacky::type tacky_mtprotoapps {
         array set opts $args
         set peer [$self Peer webapp_list $opts(-jid)]
         set ecb [tacky_onerror $client mtproto webapp_list $opts(-command) $opts(-onerror)]
-        $client iq request -type get -to $peer -timeout $TIMEOUT_MS \
-            -payload [j webapps -ns $NS] \
-            -command [mymethod OnList $opts(-command) $ecb]
+        $self WithGateway webapp_list $peer $ecb [list $client iq request -type get -to $peer \
+            -timeout $TIMEOUT_MS -payload [j webapps -ns $NS] \
+            -command [mymethod OnList $opts(-command) $ecb]]
     }
 
     method OnList {cmd ecb stanza} {
@@ -198,8 +313,8 @@ tacky::type tacky_mtprotoapps {
         set payload [j webapp-open -ns $NS {*}$attrs {
             if {$theme ne ""} { j theme -body $theme }
         }]
-        $client iq request -type get -to $peer -timeout $OPEN_TIMEOUT_MS \
-            -payload $payload -command [mymethod OnOpen $opts(-command) $ecb]
+        $self WithGateway webapp_open $peer $ecb [list $client iq request -type get -to $peer \
+            -timeout $OPEN_TIMEOUT_MS -payload $payload -command [mymethod OnOpen $opts(-command) $ecb]]
     }
 
     method OnOpen {cmd ecb stanza} {
@@ -254,9 +369,9 @@ tacky::type tacky_mtprotoapps {
         set peer [$self Peer webapp_keep $opts(-jid)]
         set session [Session webapp_keep $opts(-session)]
         set ecb [tacky_onerror $client mtproto webapp_keep $opts(-command) $opts(-onerror)]
-        $client iq request -type set -to $peer -timeout $TIMEOUT_MS \
-            -payload [j webapp-keep -ns $NS -session $session] \
-            -command [mymethod OnDone $opts(-command) $ecb]
+        $self WithGateway webapp_keep $peer $ecb [list $client iq request -type set -to $peer \
+            -timeout $TIMEOUT_MS -payload [j webapp-keep -ns $NS -session $session] \
+            -command [mymethod OnDone $opts(-command) $ecb]]
     }
 
     method WebappSendData {args} {
@@ -273,9 +388,9 @@ tacky::type tacky_mtprotoapps {
             error "mtproto webapp_send_data: data holds a character XML cannot carry"
         }
         set ecb [tacky_onerror $client mtproto webapp_send_data $opts(-command) $opts(-onerror)]
-        $client iq request -type set -to $peer -timeout $TIMEOUT_MS \
-            -payload [j webapp-data -ns $NS -session $session -body $data] \
-            -command [mymethod OnDone $opts(-command) $ecb]
+        $self WithGateway webapp_send_data $peer $ecb [list $client iq request -type set -to $peer \
+            -timeout $TIMEOUT_MS -payload [j webapp-data -ns $NS -session $session -body $data] \
+            -command [mymethod OnDone $opts(-command) $ecb]]
     }
 
     method OnDone {cmd ecb stanza} {
