@@ -44,19 +44,22 @@
 # RECORDS_BYTES before the gzip and GZ_BYTES after; one that would be
 # larger ends earlier (Answer).
 #
-# The holder answers only a device of ours that the user verified (OMEMO's
-# own verification, never blind trust) and allowed (`allow`; or the
-# setting `history_sync` "auto"), whose query is signed under the key
-# pinned for it and is no older than FRESH_MS. Anything else is
-# <forbidden/>, with nothing said of why -- but a verified device nobody
-# decided about is told so (<pending xmlns=NS/> beside the <forbidden/>),
-# the host is asked (<Asked>), and on `allow` the device is told
-# <ready xmlns=NS/> (iq set), on which it asks again. At most REQUESTS_MAX
-# queries and MESSAGES_MAX messages in WINDOW_MS per device. The answered
-# query ids (Seen) and those bounds (Served) live in memory only: a restart
-# lets a fresh query be answered again, its page sealed to the asker's
-# one-time key all the same (history-0 §5). The setting
-# "0" turns the answering and the asking off.
+# The holder answers a device of ours that the user verified (OMEMO's own
+# verification, never blind trust) whose query is signed under the key
+# pinned for it and is no older than FRESH_MS, with no question to anyone:
+# the verification is the gate (since 1.3.11; before, the user's `allow`
+# was asked for each device too). Anything else is <forbidden/>, with
+# nothing said of why. At most REQUESTS_MAX queries and MESSAGES_MAX
+# messages in WINDOW_MS per device. The answered query ids (Seen) and
+# those bounds (Served) live in memory only: a restart lets a fresh query
+# be answered again, its page sealed to the asker's one-time key all the
+# same (history-0 §5). The setting "0" turns the answering and the asking
+# off; any other value, or none, is on.
+#
+# A holder before 1.3.11 still answers a verified device nobody allowed
+# there <pending xmlns=NS/> beside the <forbidden/>, and <ready xmlns=NS/>
+# (iq set) once its user said yes: the asker waits PENDING_MS (<Waiting>)
+# and asks again, at once on <ready/>.
 #
 # The asker asks START_MS after a session starts and after the last
 # catch-up that stored something, when an own device that speaks this
@@ -75,13 +78,11 @@
 #   pull                       the whole history again, of every verified device
 #   status                     -> HistoryStatus
 #   devices                    -> list of HistoryDevice
-#   allow -device D            a verified device may fetch from this one
-#   deny -device D             it may not
 #   <Received> -count N -chats L -device D     messages kept from one page of our device D
 #   <Progress> -device D -done N -total N -kept N   a pull, per chat finished
 #   <Pulled>   -device D -kept N               a pull ended
-#   <Asked>    -device D -label L -fingerprint F   a verified device asks; nobody decided yet
-#   <Waiting>  -device D                       our device D waits for its user's yes
+#   <Waiting>  -device D                       our device D, on a version before 1.3.11,
+#                                              waits for its user's yes
 
 tacky::type tacky_history {
     option -client -readonly yes
@@ -128,7 +129,8 @@ tacky::type tacky_history {
     typevariable RETRY_MAX 20
     # How long a device that answered nothing usable is not asked again,
     # one that said it answered us enough this hour, one whose answer did
-    # not come in time, and one whose user has not said yes yet.
+    # not come in time, and one whose user has not said yes yet (a holder
+    # before 1.3.11).
     typevariable DEAF_MS 600000
     typevariable BOUND_MS 3600000
     typevariable LATE_MS 60000
@@ -161,18 +163,16 @@ tacky::type tacky_history {
     # found {{jid count last} ...} total N done N kept N}.
     variable Pull ""
     variable PullRead 0
-    # Our devices that wait for their user's yes: device -> 1.
+    # Our devices that wait for their user's yes (a holder before 1.3.11):
+    # device -> 1.
     variable WaitingFor {}
     # The holder: device id -> {requests {ms ...} messages {{ms n} ...}}.
     variable Served {}
     # Query ids answered, the last few hundred: a query is answered once.
     variable Seen {}
-    # device -> {state allow|deny fp F} (module store `allowed`), read once.
-    variable Allowed {}
-    variable AllowedRead 0
-    # Verified devices nobody decided about that asked in this session:
-    # device -> {full JID 1 ...}.
-    variable Pending {}
+    # 1 once the module store's `allowed` (the yes and no of the versions
+    # before 1.3.11) was looked for and deleted.
+    variable AllowedGone 0
 
     constructor args {
         $self configurelist $args
@@ -204,16 +204,15 @@ tacky::type tacky_history {
 
     method Me {} { jid norm [jid bare [$client cget -jid]] }
 
-    # off, auto (every verified device is answered) or ask (one the user
-    # allowed).
+    # off, or auto: every verified device is answered (the setting's "0"
+    # is the one way off; "auto", "1" and none are all on).
     method Mode {} {
         foreach key [list $SETTING $SETTING_OLD] {
             if {[catch {$client setting get -key $key} v] || $v eq ""} continue
             if {$v eq "0"} { return off }
-            if {$key eq $SETTING && $v eq "auto"} { return auto }
-            return ask
+            return auto
         }
-        return ask
+        return auto
     }
 
     method On {} { expr {[$self Mode] ne "off"} }
@@ -315,61 +314,15 @@ tacky::type tacky_history {
         return $out
     }
 
-    # -- the holder: who may fetch ---------------------------------------------
-
-    method AllowedMap {} {
-        if {!$AllowedRead} {
-            set AllowedRead 1
-            set raw [$self StoreGet allowed]
-            set Allowed {}
-            if {![catch {dict size $raw}]} {
-                dict for {dev e} $raw {
-                    if {![::xmpp::client::omemo::isDeviceId $dev] || [catch {dict get $e state} st]
-                            || $st ni {allow deny} || [catch {dict get $e fp}]} continue
-                    dict set Allowed $dev $e
-                }
-            }
-        }
-        return $Allowed
-    }
-
-    # allow, deny or "" (nobody decided): what the user said of our device
-    # $dev, good only for the identity key it was said for.
-    method Grant {h dev} {
-        set e [dict getdef [$self AllowedMap] $dev ""]
-        if {$e eq ""} { return "" }
-        set fp ""
-        catch {set fp [$client omemo Fingerprint [$h account_jid] $dev]}
-        if {$fp eq "" || $fp ne [dict get $e fp]} { return "" }
-        dict get $e state
-    }
-
-    method Decide {dev state} {
-        set h [$self Handle]
-        if {$h eq ""} { error "This device has no OMEMO identity yet" }
-        if {![$self Verified $h $dev]} { error "Device $dev is not a verified device of this account" }
-        set fp [$client omemo Fingerprint [$h account_jid] $dev]
-        $self AllowedMap
-        dict set Allowed $dev [dict create state $state fp $fp]
-        $self StorePut allowed $Allowed
-        set jids [dict keys [dict getdef $Pending $dev {}]]
-        dict unset Pending $dev
-        return $jids
-    }
-
-    tackymethod allow {args} {
-        set dev [dict get $args -device]
-        foreach jid [$self Decide $dev allow] {
-            # It asks again now; the nudge proves nothing and needs no answer.
-            catch {$client iq request -type set -to $jid -payload [j ready -ns $NS] \
-                -command [list apply {{args} {}}]}
-        }
-        return ""
-    }
-
-    tackymethod deny {args} {
-        $self Decide [dict get $args -device] deny
-        return ""
+    # The yes and no of the versions before 1.3.11 (module store
+    # `allowed`) are deleted the first time a session starts: verified
+    # both ways is the one gate now, and an old no is not kept.
+    method ForgetAllowed {} {
+        if {$AllowedGone} return
+        set AllowedGone 1
+        if {[catch {[$client store] module_get_text [$client account_id] $STORE allowed} v] || $v eq ""} return
+        catch {[$client store] commit [list [::tacky::core::storage::op_module_delete \
+            [$client account_id] $STORE allowed]]}
     }
 
     # The account's devices the user verified, for a settings screen.
@@ -383,12 +336,9 @@ tacky::type tacky_history {
         foreach row [$h trust_list -jid [$h account_jid]] {
             set dev [dict get $row device]
             if {![dict get $row verified] || $dev == [$h device_id]} continue
-            set grant [$self Grant $h $dev]
             set p [dict getdef $pulls $dev {}]
             lappend out [dict create device $dev label [dict getdef $row label ""] \
                 fingerprint [dict getdef $row fingerprint ""] \
-                allowed [dict get {allow yes deny no "" ask} $grant] \
-                asked [expr {[dict exists $Pending $dev] ? 1 : 0}] \
                 jid [dict getdef $online $dev ""] \
                 waiting [expr {[dict exists $WaitingFor $dev] ? 1 : 0}] \
                 pull [dict getdef $p state none] \
@@ -533,10 +483,9 @@ tacky::type tacky_history {
         set sealed [lindex [xsearch $node sealed -ns $NS_SEALED1] 0]
         if {![regexp {^[0-9a-f]{32}$} $rid] || $sealed eq ""} { ::tacky::xmpp::fail bad-request }
         set h [$self Handle]
-        set mode [$self Mode]
         # One answer for everything that is not a verified device's fresh
         # query: what was wrong is nobody's to learn.
-        if {$h eq "" || $mode eq "off" || [dict exists $Seen $rid]
+        if {$h eq "" || ![$self On] || [dict exists $Seen $rid]
                 || [catch {$self Unseal $h $rid $sealed} opened]} { ::tacky::xmpp::fail forbidden }
         lassign $opened dev text ts
         if {![$self Verified $h $dev] || abs([tacky::clock microseconds] - $ts) > $FRESH_MS * 1000
@@ -547,27 +496,6 @@ tacky::type tacky_history {
                 || [string length $answerKey] != 32
                 || [catch {$self Question $doc} question] || $question eq ""} {
             ::tacky::xmpp::fail forbidden
-        }
-        # The user's own yes for this device (unless every verified device
-        # has it): a refused one is told nothing, one nobody decided about
-        # is told to wait, and the host asked.
-        if {$mode ne "auto"} {
-            switch -- [$self Grant $h $dev] {
-                allow {}
-                deny { ::tacky::xmpp::fail forbidden }
-                default {
-                    set fresh [expr {![dict exists $Pending $dev]}]
-                    if {![catch {jid norm $from} full]} { dict set Pending $dev $full 1 }
-                    if {$fresh} {
-                        set label ""
-                        catch {set label [$client omemo device_label -jid [$h account_jid] -device $dev]}
-                        set fp ""
-                        catch {set fp [$client omemo Fingerprint [$h account_jid] $dev]}
-                        $client emit history <Asked> -device $dev -label $label -fingerprint $fp
-                    }
-                    ::tacky::xmpp::fail forbidden -app [j pending -ns $NS]
-                }
-            }
         }
         if {![$self Allow $dev]} {
             ::tacky::xmpp::fail resource-constraint -text "asked too often"
@@ -741,13 +669,13 @@ tacky::type tacky_history {
     # first (messagestore settleRuns), and their chats' rows told. What was
     # learned of the other devices in the session before is forgotten.
     method OnSession {args} {
+        $self ForgetAllowed
         if {![catch {$client message messagestore settleRuns} moved]} {
             foreach chat $moved { catch {$client chatlist EmitEntry $chat} }
         }
         set Out ""
         set Devs {}
         set Deaf {}
-        set Pending {}
         set WaitingFor {}
         set Idle 0
         tacky::clock after cancel $Timer
@@ -777,8 +705,9 @@ tacky::type tacky_history {
         $self Kick
     }
 
-    # The holder's user said yes: its JID is asked again now. From any
-    # other full JID of ours this does no more than that.
+    # The holder's user said yes (a holder before 1.3.11): its JID is asked
+    # again now. From any other full JID of ours this does no more than
+    # that.
     method OnReady {stanza} {
         set from [xsearch $stanza -get @from]
         if {![$self IsOwnDevice $from]} { ::tacky::xmpp::fail forbidden }
@@ -1123,8 +1052,8 @@ tacky::type tacky_history {
                         [Gunzip $gz $INFLATE_BYTES]]
                 } doc]
                 || [dict get $doc tag] ne "answer" || [dict get $doc ns] ne $NS} {
-            # Its user has not said yes yet: it is asked again in a while,
-            # or when it says <ready/>.
+            # Its user has not said yes yet (a holder before 1.3.11): it is
+            # asked again in a while, or when it says <ready/>.
             if {[xsearch $stanza -get @type] eq "error" && [xsearch $stanza error pending -ns $NS] ne ""} {
                 $self Unask
                 if {![dict exists $WaitingFor $dev]} {

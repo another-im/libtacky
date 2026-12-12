@@ -637,7 +637,7 @@ tacky::type ::tacky::core::wire::jsonify_type {
         omemo/chat_state        omemo_chat_state
         omemo/own_devices       {list omemo_own_device}
         history/ask int
-        history/devices {list {dict {device int label string fingerprint string allowed string asked bool jid string waiting bool pull string kept int}}}
+        history/devices {list {dict {device int label string fingerprint string jid string waiting bool pull string kept int}}}
         history/status {dict {mode string unreadable int verified int online int pulling bool waiting {list int}}}
         verify/start            verify_session
         verify/confirm          verify_session
@@ -767,7 +767,6 @@ tacky::type ::tacky::core::wire::jsonify_type {
         history/<Received>          {dict {count int chats {list string} device int}}
         history/<Progress>          {dict {device int done int total int kept int}}
         history/<Pulled>            {dict {device int kept int}}
-        history/<Asked>             {dict {device int}}
         history/<Waiting>           {dict {device int}}
         verify/<Session>            verify_session
         verify/<Undecided>          {dict {devices {list omemo_trust}}}

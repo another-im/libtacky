@@ -26,6 +26,17 @@ Changed
   leave the entry out (never a verification) and keep asking; the format
   change is additive within /0 (docs/protocol/omemo-trust-0.md).
 
+Host-visible
+- history/0 asks nobody: a device of the account verified on both sides
+  is answered at once. Removed: `history allow`, `history deny`, the event
+  `history <Asked>`, and `HistoryDevice.allowed` and `.asked`;
+  `HistoryStatus.mode` is `off` or `auto`. A yes or no an older version
+  kept is deleted at the next session: taking a device's verification back
+  is how one stops it, and `history_sync` "0" turns the protocol off. A
+  holder before 1.3.11 still asks its user; the asker waits for it as
+  before (`<Waiting>`, `HistoryDevice.waiting`). docs/protocol/history-0.md
+  §3.4.
+
 ## 1.3.10 — 2026-12-11
 
 A patch of the 1.3 line, no C ABI change: XEP-0382 spoiler messages, a

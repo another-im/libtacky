@@ -967,15 +967,13 @@
       "kind": "object",
       "open": false,
       "fields": {
-        "allowed": {"type": "string", "required": true, "doc": "Whether it may fetch from this device: yes, no, or ask (nobody decided)."},
-        "asked": {"type": "bool", "required": true, "doc": "It asked in this session and waits for `allow` or `deny`."},
         "device": {"type": "int", "required": true, "doc": "Its OMEMO device id."},
         "fingerprint": {"type": "string", "required": true, "doc": "Its identity key's fingerprint."},
         "jid": {"type": "string", "required": true, "doc": "Its full JID when it is online and said which device it is, else \"\"."},
         "kept": {"type": "int", "required": true, "doc": "Messages kept from the pull of its history."},
         "label": {"type": "string", "required": true, "doc": "The name that device gave itself, \"\" for none."},
         "pull": {"type": "string", "required": true, "doc": "The pull of its whole history here: none (not begun), list (its chats are being listed), chats (being walked) or done."},
-        "waiting": {"type": "bool", "required": true, "doc": "This device asked it and it has not been allowed to answer yet."}
+        "waiting": {"type": "bool", "required": true, "doc": "This device asked it and it has not been allowed to answer yet: a device on a version before 1.3.11 waits for its user's yes. `allowed` and `asked` were removed in 1.3.11."}
       }
     },
     "HistoryStatus": {
@@ -983,12 +981,12 @@
       "kind": "object",
       "open": false,
       "fields": {
-        "mode": {"type": "string", "required": true, "doc": "off (the setting `history_sync` is \"0\"), ask (each device needs `allow`) or auto."},
+        "mode": {"type": "string", "required": true, "doc": "off (the setting `history_sync` is \"0\") or auto (every verified device is answered). `ask` (each device needed `allow`) until 1.3.10."},
         "online": {"type": "int", "required": true, "doc": "The account's other devices online that speak this, verified or not."},
         "pulling": {"type": "bool", "required": true, "doc": "A pull of a device's whole history is not finished."},
         "unreadable": {"type": "int", "required": true, "doc": "Messages this device holds and cannot read, that another device may have (at most 1000 counted)."},
         "verified": {"type": "int", "required": true, "doc": "The account's other devices the user verified. 0: nothing is asked of anyone; offer the user to verify a device."},
-        "waiting": {"type": "list<int>", "required": true, "doc": "Devices asked that wait for their user's yes."}
+        "waiting": {"type": "list<int>", "required": true, "doc": "Devices asked that wait for their user's yes (devices on a version before 1.3.11)."}
       }
     },
     "HttpDownloadReply": {
@@ -3391,7 +3389,7 @@
         },
         "link_device": {
           "kind": "request",
-          "doc": "Ask the server for a token a second device can sign in with (XEP-0484), answered as {jid token ua mech ws uri omemo_device omemo_fingerprint}. Signs in with the password or the OAuth token the account holds. Since 1.0.0-beta7, when this device has an OMEMO identity the URI also carries its device id, its identity key's fingerprint and a one-time secret (`;omemo=<id>;ofp=<hex>;osec=<base64url>`), and the two devices end up verified for each other's OMEMO identity once the new device signs in (omemolink; omemo <LinkVerified> on both). Since 1.3.0-rc9 a verified device may also be handed the account's encrypted history (history <Asked>, `history allow`), so a link gives away the past as well as what comes: a host should ask for the device's own unlock (biometry, PIN, passphrase) before it shows one.",
+          "doc": "Ask the server for a token a second device can sign in with (XEP-0484), answered as {jid token ua mech ws uri omemo_device omemo_fingerprint}. Signs in with the password or the OAuth token the account holds. Since 1.0.0-beta7, when this device has an OMEMO identity the URI also carries its device id, its identity key's fingerprint and a one-time secret (`;omemo=<id>;ofp=<hex>;osec=<base64url>`), and the two devices end up verified for each other's OMEMO identity once the new device signs in (omemolink; omemo <LinkVerified> on both). Since 1.3.0-rc9 a verified device may also be handed the account's encrypted history (module `history`; since 1.3.11 with no further question), so a link gives away the past as well as what comes: a host should ask for the device's own unlock (biometry, PIN, passphrase) before it shows one.",
           "since": "0.18.0-alpha1",
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
@@ -6759,21 +6757,10 @@
       }
     },
     "history": {
-      "doc": "Since 1.3.0-rc9. The archive of the account's own devices (https://ns.another.im/history/0, docs/protocol/history-0.md): a device asks another device of the account, as the server's archive is asked (a XEP-0313 query, by chat, time and pages, or by message ids), for the end-to-end encrypted messages it cannot read itself (sent before it had a key, or not encrypted to it), and keeps what comes marked as handed over (Message.transferred_from, its sender_fp cleared). It took the place of `historytransfer` and `historyrelay` of the 1.3.0 release candidates. The gate is OMEMO's verification of an own device by the user, on both sides (`omemo trust`, or a device link's, `account link_device`); blind trust never counts, and an unverified device is told nothing. No code is compared. The device that is asked says <Asked> the first time a verified device asks, and answers it only after `allow` (never after `deny`): show the user one question, \"Allow this device to fetch encrypted history from here?\", after the device's own unlock. The asking is automatic: 3 s after the last catch-up that stored something, at a session's start, when a verified device comes online or is verified, the messages the runs of unreadable messages count are asked for by ids (50 at a time, newest first), and once per verified device its whole history is pulled, the chats with the newest messages first, each from its newest page back (250 messages a page; where it stopped is kept, so it goes on in the next session). Only OMEMO messages are handed over (`encryption` omemo, or mls in a store that has such rows), never a secret chat's (OTR, MTProto). Queries and pages are sealed (https://ns.another.im/sealed/1), a page to a one-time key of its query. A device answers at most 600 queries and 60000 messages an hour per device. The setting `history_sync` \"0\" turns the asking and the answering off for the account; \"auto\" answers every verified device without <Asked>, for a host with nobody to ask; unset, they are on and each device needs its `allow`.",
+      "doc": "Since 1.3.0-rc9. The archive of the account's own devices (https://ns.another.im/history/0, docs/protocol/history-0.md): a device asks another device of the account, as the server's archive is asked (a XEP-0313 query, by chat, time and pages, or by message ids), for the end-to-end encrypted messages it cannot read itself (sent before it had a key, or not encrypted to it), and keeps what comes marked as handed over (Message.transferred_from, its sender_fp cleared). It took the place of `historytransfer` and `historyrelay` of the 1.3.0 release candidates. The gate is OMEMO's verification of an own device by the user, on both sides (`omemo trust`, or a device link's, `account link_device`); blind trust never counts, and an unverified device is told nothing. No code is compared and nobody is asked: since 1.3.11 a verified device is answered with no further question (`allow`, `deny` and <Asked> of 1.3.0 to 1.3.10 are removed; a yes or no they kept is deleted). A device on a version before 1.3.11 still asks its user before it answers: <Waiting> says so on the device that asks. The asking is automatic: 3 s after the last catch-up that stored something, at a session's start, when a verified device comes online or is verified, the messages the runs of unreadable messages count are asked for by ids (50 at a time, newest first), and once per verified device its whole history is pulled, the chats with the newest messages first, each from its newest page back (250 messages a page; where it stopped is kept, so it goes on in the next session). Only OMEMO messages are handed over (`encryption` omemo, or mls in a store that has such rows), never a secret chat's (OTR, MTProto). Queries and pages are sealed (https://ns.another.im/sealed/1), a page to a one-time key of its query. A device answers at most 600 queries and 60000 messages an hour per device. The setting `history_sync` \"0\" turns the asking and the answering off for the account; any other value (\"auto\", \"1\") or none leaves them on.",
       "scope": "account",
       "tcl": ["tacky/xmpp/modules/history.tcl"],
       "methods": {
-        "allow": {
-          "kind": "request",
-          "doc": "The user says a verified device of the account may fetch encrypted history from this one. Kept for that device's identity key: after a key change it is asked again. A device that asked and waits is told, and asks again at once. A host should ask for the device's own unlock (biometry, PIN, passphrase) first: whoever holds this device unlocked could otherwise hand the history to a device of their own.",
-          "since": "1.3.0",
-          "args": {
-            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
-            "device": {"type": "int", "required": true, "doc": "The OMEMO device id, from <Asked> or `devices`."}
-          },
-          "reply": "string",
-          "notes": "\"\". An error when the device is not a verified device of the account."
-        },
         "ask": {
           "kind": "request",
           "doc": "Ask now, where it would otherwise wait for a catch-up to store something: the account's verified devices online that speak this are asked, one at a time, for the messages this device cannot read; with `jid`, that chat's first. A device let be for a while (it refused, or did not answer) is asked again. Answers how many messages there are to ask for (at most one query's worth, 50); <Received> follows for each page that brought any.",
@@ -6784,19 +6771,9 @@
           },
           "reply": "int"
         },
-        "deny": {
-          "kind": "request",
-          "doc": "The user says a verified device of the account may not fetch from this one. It is told nothing, as a device nobody verified; `allow` changes it.",
-          "since": "1.3.0",
-          "args": {
-            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
-            "device": {"type": "int", "required": true, "doc": "The OMEMO device id."}
-          },
-          "reply": "string"
-        },
         "devices": {
           "kind": "request",
-          "doc": "The account's other devices the user verified, with what was decided about each and how far its history is in: for a settings screen.",
+          "doc": "The account's other devices the user verified, with how far the history of each is in: for a settings screen.",
           "since": "1.3.0",
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."}
@@ -6823,16 +6800,6 @@
         }
       },
       "events": {
-        "Asked": {
-          "doc": "On the device that is asked: a verified device of the account asks for history and nobody decided about it yet. Ask the user and call `allow` or `deny`; until then it is told to wait. Once per device in a session (`devices` says `asked` for one that waits).",
-          "since": "1.3.0",
-          "args": {
-            "acc": {"type": "jid", "required": true, "doc": "The account the event is about."},
-            "device": {"type": "int", "doc": "Its OMEMO device id."},
-            "fingerprint": {"type": "string", "doc": "Its identity key's fingerprint."},
-            "label": {"type": "string", "doc": "The name that device gave itself, \"\" for none."}
-          }
-        },
         "Progress": {
           "doc": "A pull of one device's whole history moved on: after the chats were listed, and after each chat that is in.",
           "since": "1.3.0",
@@ -6865,7 +6832,7 @@
           }
         },
         "Waiting": {
-          "doc": "On the device that asks: a verified device of the account has not been allowed to answer yet; its user is being asked there. Once per device in a session; <Received> or <Progress> follows the yes.",
+          "doc": "On the device that asks: a verified device of the account, on a version before 1.3.11, has not been allowed to answer yet; its user is being asked there. Once per device in a session; <Received> or <Progress> follows the yes. A device of 1.3.11 or later never waits for this.",
           "since": "1.3.0",
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account the event is about."},

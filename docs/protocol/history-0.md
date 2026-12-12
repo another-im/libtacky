@@ -26,11 +26,11 @@ Requirements:
   trust`, or the device link of omemo-link-0), needed on both sides.
   Blind trust does not count: a device the server adds to the account is
   trusted blindly and must be told nothing and believed in nothing.
-- No code is compared and nothing is asked on the asking device. The
-  holder's user says once, for each device, whether it may fetch from
-  this one (section 3.4): a device linked by a QR code is verified without
-  a look at a fingerprint, and the question is where the user sees what
-  the link gave away.
+- No code is compared and nobody is asked, on either device: verified
+  both ways is the permission (since 1.3.11; before, the holder's user was
+  asked once for each device too, section 3.4). The one way to stop a
+  verified device is to take its verification back; the setting
+  `history_sync` "0" turns the protocol off for the account.
 - An unverified device learns nothing from a refusal.
 - The server learns neither keys nor content nor which messages are asked
   for.
@@ -49,6 +49,9 @@ later (section 5).
 - `:0` (v1.3.0): the only version. It takes the place of
   history-transfer/0 and history-relay/0, which shipped in release
   candidates of 1.3.0 only.
+- v1.3.11, same namespace: the holder no longer asks its user. A query
+  from a verified device is answered; `<pending/>` and `<ready/>` are
+  sent no more and read as before (section 3.4).
 
 ## 3. Wire format
 
@@ -137,8 +140,7 @@ is the last name of the page before).
 The holder answers `<forbidden/>`, saying nothing of why, unless all of:
 the setting is on; the envelope is signed by a device of this account
 under the key OMEMO pinned for it, and opens with this device's seal key;
-the user verified that device here and allowed it to fetch (section
-3.4); the envelope's stamp is within five minutes of now; `Q` was not
+the user verified that device here; the envelope's stamp is within five minutes of now; `Q` was not
 answered before; the text is an `<ask/>` for `Q` whose `key` decodes to
 32 bytes and that holds exactly one well-formed question. A device that
 asks more than 600 times, or is handed more than 60000 messages, in an
@@ -229,14 +231,13 @@ message but not past one this device received itself and has not read. A
 kept message never alerts; each chat is told as a catch-up tells it
 (message `<CatchupDone>` with the count kept there).
 
-### 3.4 The holder's yes
+### 3.4 Before 1.3.11
 
-A holder answers a verified device only once its user allowed that
-device (`history allow`), and never one the user refused (`history
-deny`). The answer is kept with the identity key it was given for: a
-device whose key changed is undecided again.
-
-A verified device nobody decided about yet is answered
+A holder of 1.3.0 to 1.3.10 also asked its user, once for each verified
+device, whether that device may fetch from it (`history allow`, `history
+deny`, kept with the identity key they were given for), unless its
+setting was "auto". A verified device nobody had decided about was
+answered
 
 ```xml
 <iq type='error'>
@@ -247,23 +248,21 @@ A verified device nobody decided about yet is answered
 </iq>
 ```
 
-and the holder tells its host (`history <Asked>`), which asks the user:
-"Allow this device to fetch encrypted history from here?". Only a query
-that passed every other check of section 3.2 gets `<pending/>`; a device
-that is not verified, or was refused, gets the bare `<forbidden/>` of
-every other cause. The asker waits (`history <Waiting>`) and asks again
-after a minute, or at once when the holder says
+and, once the user said yes, sent
 
 ```xml
 <iq type='set' from='a@x/old' to='a@x/new'><ready xmlns='https://ns.another.im/history/0'/></iq>
 ```
 
-which it sends to the full JIDs it answered `<pending/>` when the user
-says yes. `<ready/>` proves nothing: from another full JID of the account
-it makes the asker ask that JID again now, under every check there is.
+to the full JIDs it had answered `<pending/>`.
 
-With the setting `history_sync` "auto" a holder allows every device the
-user verified, with no question: for a host with nobody to ask.
+A holder of 1.3.11 sends neither and keeps no yes or no: what an older
+version kept is deleted. An asker of 1.3.11 still reads both from an
+older holder: told `<pending/>` it waits (`history <Waiting>`) and asks
+again after a minute, or at once on `<ready/>`. `<ready/>` proves
+nothing: from another full JID of the account it makes the asker ask
+that JID again now, under every check there is. An older asker gets its
+page from a newer holder at once, with nothing to change on its side.
 
 ## 4. When a device asks, and whom
 
@@ -302,24 +301,24 @@ every 15 s, 20 times in a row at most. A device asleep answers nothing
 its presence is back.
 
 The setting `history_sync` "0" turns the asking and the answering off for
-the account; "auto" is section 3.4's.
+the account; any other value ("auto", "1") or none leaves them on.
 
 ## 5. Security considerations
 
-- A verified and allowed device that is later taken over can ask for
-  everything the account's other devices hold, and nobody sees a
-  question. The hourly bound slows it; `history deny`, or taking the
-  device's verification back, stops it. The same device already reads
-  every new message.
+- A verified device that is later taken over can ask for everything the
+  account's other devices hold, and nobody sees a question. The hourly
+  bound slows it; taking the device's verification back stops it. The
+  same device already reads every new message.
 - Whoever holds a device unlocked can read it, and nothing here changes
   that. What this protocol adds to a device link is the past: a device
   linked in a moment's access to an unlocked device would otherwise carry
-  the whole encrypted history away, and keep reading. So a host must ask
-  for the device's own unlock (biometry, PIN, passphrase) before it shows
-  a link (`account link_device`) and before `history allow`, and should
-  tell the account's other devices that a device was linked. The yes of
-  section 3.4 is the second look: it names the device and is asked on a
-  device the user holds.
+  the whole encrypted history away, and keep reading. A device linked by
+  a QR code is verified without a look at a fingerprint, and since
+  1.3.11 it gets the past with no further question: the verification is
+  the gate, and there is no second look. So a host must ask for the
+  device's own unlock (biometry, PIN, passphrase) before it shows a link
+  (`account link_device`) or verifies a device, and should tell the
+  account's other devices that a device was linked.
 - The page, which carries the bodies, is sealed to the query's one-time
   key, whose secret the asker forgets when the query ends: a page
   somebody kept is dead after that, even to whoever later takes a

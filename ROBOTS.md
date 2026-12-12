@@ -1288,11 +1288,14 @@ page sealed to the query's one-time key. Decisions: the gate is
 OwnDeviceVerified both ways, never blind trust, and no code; the user then
 asked for one question on the device that is asked ("Allow to fetch
 encrypted history from this device?", for the QR link, which verifies
-without a look at a fingerprint), so a holder answers a verified device
-only after `history allow` (kept with the identity key; `<pending/>`
-beside the `<forbidden/>` only for a verified device nobody decided about,
-`<ready/>` when the user says yes), or with the setting `history_sync`
-"auto". Biometry before a link and before `allow` is the host's. `<info/>`
+without a look at a fingerprint), so a holder of 1.3.0 to 1.3.10 answers a
+verified device only after `history allow` (`<pending/>` beside the
+`<forbidden/>` for a verified device nobody decided about, `<ready/>` when
+the user says yes), or with the setting `history_sync` "auto". In 1.3.11
+the owner dropped the question ("verified both ways = may sync"): `allow`,
+`deny`, `<Asked>` and the stored yes/no are gone, the holder answers every
+verified device, and the asker still reads an older holder's `<pending/>`
+and `<ready/>`. Biometry before a link is the host's. `<info/>`
 stays (which device a resource is), cached per session. By ids keeps
 `<msg/>` rather than XEP-0313's `ids` field, which cannot name a message
 without a stanza-id nor span chats. A cursor is the holder's row stamp. A

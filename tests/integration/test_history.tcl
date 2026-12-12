@@ -86,7 +86,7 @@ namespace eval ::test::history_int {
         wait_events [list [list message <CatchupDone> -acc $ME -jid ""]] $TIMEOUT
         waitUntil {[[tacky client $ME] omemo device_id] != 0}
         # Both devices' events come here: -device tells whose they speak of.
-        foreach ev {Received Progress Pulled Asked Waiting} {
+        foreach ev {Received Progress Pulled Waiting} {
             lappend Tags [tacky listen history <$ev> [list apply {{name ev} {
                 lappend ::test::history_int::Events [list $name {*}[dict remove $ev -acc]]
             }} $ev]]
@@ -220,7 +220,7 @@ namespace eval ::test::history_int {
     }
 
     test history-int-an-unverified-device-is-told-nothing \
-        {B's catch-up leaves the bot's messages to A unreadable; while neither verified the other B asks nobody anything; once B alone verified A it asks, and A, which did not verify B, refuses without a question to its user: B keeps nothing} \
+        {B's catch-up leaves the bot's messages to A unreadable; while neither verified the other B asks nobody anything; once B alone verified A it asks, and A, which did not verify B, refuses: B keeps nothing} \
         {*}$common \
         -body {
             variable ME
@@ -235,13 +235,13 @@ namespace eval ::test::history_int {
             $B omemo trust -jid $ME -device [$A omemo device_id] -state trusted
             waitUntil {[lindex [wire query] 0] >= 1} 20000
             settle 3000
-            list quiet $quiet kept [rowsOf $B $BOT "burst "] asked [evs Asked] waiting [evs Waiting] \
+            list quiet $quiet kept [rowsOf $B $BOT "burst "] waiting [evs Waiting] \
                 received [evs Received] pages [lindex [wire page] 0] \
                 still [expr {[unreadable $B $BOT] >= 3}]
-        } -result {quiet {0 0} kept {} asked {} waiting {} received {} pages 0 still 1}
+        } -result {quiet {0 0} kept {} waiting {} received {} pages 0 still 1}
 
-    test history-int-a-verified-device-is-filled-in-after-the-yes \
-        {with A and B verified for each other, B's question makes A ask its user and B wait; after `allow` B gets what it could not read, by ids, marked as handed over by A, and no stanza carries a body in clear; with the yes taken back B's next run stays} \
+    test history-int-a-verified-device-is-filled-in-with-no-question \
+        {with A and B verified for each other, B gets what it could not read at once, by ids, marked as handed over by A, with no question to either user, and no stanza carries a body in clear; once A takes its verification of B back, B's next run stays} \
         {*}$common \
         -body {
             variable ME
@@ -253,15 +253,11 @@ namespace eval ::test::history_int {
             set devA [$A omemo device_id]
             set devB [$B omemo device_id]
             waitUntil {[unreadable $B $BOT] >= 3} 45000
+            set before [rowsOf $B $BOT "burst "]
             # Nothing to pull beyond what the archive has: the asking by ids alone.
+            set start [clock milliseconds]
             $A omemo trust -jid $ME -device $devB -state trusted
             $B omemo trust -jid $ME -device $devA -state trusted
-            waitUntil {[llength [evs Asked $devB]] && [llength [evs Waiting $devA]]} 30000
-            set asked [lindex [evs Asked $devB] 0]
-            set waiting [lindex [evs Waiting $devA] 0]
-            set before [rowsOf $B $BOT "burst "]
-            $A history allow -device $devB
-            set start [clock milliseconds]
             waitUntil {[llength [rowsOf $B $BOT "burst "]] == 3} 30000
             set took [expr {[clock milliseconds] - $start}]
             waitUntil {[llength [evs Received $devA]]} 5000
@@ -269,12 +265,13 @@ namespace eval ::test::history_int {
             set kept [rowsOf $B $BOT "burst "]
             waitUntil {[llength [evs Pulled $devA]]} 60000
             lassign [wire page "burst "] pages clear
-            # A's user takes the yes back; a message A holds and B cannot
-            # read is asked for and not told.
-            $A history deny -device $devB
+            set waiting [evs Waiting]
+            # A's user takes the verification of B back; a message A holds
+            # and B cannot read is asked for and not told.
+            $A omemo trust -jid $ME -device $devB -state undecided
             set sid fresh-[clock microseconds]
             $A message messagestore store [list [dict create timestamp [clock microseconds] \
-                chat_jid $BOT from_jid $BOT from_resource bot body "after the yes went" \
+                chat_jid $BOT from_jid $BOT from_resource bot body "after the verification went" \
                 server_id $sid own_id "" origin_id o-$sid raw_xml "" encryption omemo]]
             $B message messagestore absorbUnreadable $BOT \
                 [dict create timestamp [clock microseconds] server_id $sid origin_id o-$sid from_jid $BOT] not_for_us
@@ -282,22 +279,20 @@ namespace eval ::test::history_int {
             set Events {}
             $B history ask
             settle 5000
-            list before $before asked [expr {[dict get $asked -device] == $devB}] \
-                waiting [expr {[dict get $waiting -device] == $devA}] \
+            list before $before waiting $waiting \
                 kept [expr {$kept eq [lmap r $burst { list [lindex $r 0] $devA }]}] \
                 within15s [expr {$took <= 15000}] \
                 received [expr {[dict get $received -count] >= 3}] [expr {[dict get $received -device] == $devA}] \
                 pages [expr {$pages >= 1}] clear $clear \
-                after [rowsOf $B $BOT "after the yes"] [evs Received $devA]
-        } -result {before {} asked 1 waiting 1 kept 1 within15s 1 received 1 1 pages 1 clear 0 after {} {}}
+                after [rowsOf $B $BOT "after the verification"] [evs Received $devA]
+        } -result {before {} waiting {} kept 1 within15s 1 received 1 1 pages 1 clear 0 after {} {}}
 
     test history-int-a-fresh-device-pulls-the-whole-history-in-pages \
-        {A holds an older history the server's archive does not: 600 OMEMO messages of one chat, a few of another, a secret chat's and one said under OTR. B, verified and allowed, pulls it by itself: both chats whole, in several pages, marked as handed over by A; the secret chat's and the OTR message never come; nothing of it goes in clear} \
+        {A holds an older history the server's archive does not: 600 OMEMO messages of one chat, a few of another, a secret chat's and one said under OTR. B, verified, pulls it by itself: both chats whole, in several pages, marked as handed over by A; the secret chat's and the OTR message never come; nothing of it goes in clear} \
         {*}$common \
         -body {
             variable ME
             set A [tacky client $ME]
-            $A setting set -key history_sync -value auto
             set ms [list $A message messagestore]
             set rows {}
             for {set i 1} {$i <= 600} {incr i} { lappend rows [old old@example.local $i] }
@@ -321,9 +316,9 @@ namespace eval ::test::history_int {
                 old [llength $got] [llength [lsearch -all -inline -index 1 $got $devA]] \
                 few [lmap r [rowsOf $B few@example.local ""] { lindex $r 0 }] \
                 secret [rowsOf $B secret@example.local/desk ""] \
-                pages [expr {$pages >= 4}] clear $clear asked [evs Asked $devB] \
+                pages [expr {$pages >= 4}] clear $clear waiting [evs Waiting] \
                 done [dict get [lindex [$B history devices] 0] pull]
-        } -result {pulled 602 old 600 600 few {{old 1} {old 2}} secret {} pages 1 clear 0 asked {} done done}
+        } -result {pulled 602 old 600 600 few {{old 1} {old 2}} secret {} pages 1 clear 0 waiting {} done done}
 
     test history-int-a-device-back-from-being-away-answers \
         {B wants a message while A is away: nobody answers and nothing is kept on the server; when A is back B asks it by itself and is told} \
@@ -333,7 +328,6 @@ namespace eval ::test::history_int {
             variable BOT
             variable Events
             set A [tacky client $ME]
-            $A setting set -key history_sync -value auto
             set B [second $A]
             set devA [$A omemo device_id]
             set devB [$B omemo device_id]

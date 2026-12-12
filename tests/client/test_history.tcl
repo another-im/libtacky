@@ -1,7 +1,7 @@
 # Tests for the archive of one's own devices (history.tcl,
 # https://ns.another.im/history/0): who is answered and who is not, what a
 # page holds for each of the three questions (by ids, a range of a chat,
-# the chats), the holder's yes, what the asking device asks for and what
+# the chats), that a verified device needs no yes (since 1.3.11), what the asking device asks for and what
 # it keeps of a page, and the pull of a whole history. The other device is
 # played with an omemo_test_peer and a seal keypair (drafts_harness.tcl);
 # which devices are online is the module's OnlineDevices, set here
@@ -33,7 +33,7 @@ set h_env [tacky_env -mock conn -account $acc -extra-setup {
     set ::h_online [list $::h_peer]
     set ::h_show {}
     set ::h_events {}
-    foreach ev {Received Progress Pulled Asked Waiting} {
+    foreach ev {Received Progress Pulled Waiting} {
         tacky listen history <$ev> [list apply {{name ev} {
             lappend ::h_events [list $name {*}[dict remove $ev -acc]]
         }} $ev]
@@ -103,14 +103,12 @@ proc h_rows {chat} {
     }
 }
 
-# The device $o: published, this client up, $o verified here and (unless
-# $allowed is 0) allowed to fetch.
-proc h_pair {dev {allowed 1}} {
+# The device $o: published, this client up, $o verified here.
+proc h_pair {dev} {
     set o [::drafts_h::other $::acc $dev]
     ::drafts_h::publishKey $::acc $o
     ::drafts_h::up $::_client $::acc phone
     ::drafts_h::verify $::_client $::acc $o
-    if {$allowed} { $::_client history allow -device $dev }
     return $o
 }
 
@@ -287,7 +285,7 @@ proc h_quiet {} {
 
 # -- the device that is asked ------------------------------------------------
 
-test history-holder-answers-by-ids {a device of ours the user verified and allowed is handed the OMEMO messages it names, in a page sealed to its query's key and signed by this device, each result a XEP-0313 result whose id is the archive's stanza-id; what is not here, or is not OMEMO's, is named missing} \
+test history-holder-answers-by-ids {a device of ours the user verified is handed the OMEMO messages it names, in a page sealed to its query's key and signed by this device, each result a XEP-0313 result whose id is the archive's stanza-id; what is not here, or is not OMEMO's, is named missing} \
     {*}$h_env -body {
         set other [h_pair 777]
         $::_client message messagestore store [list \
@@ -356,33 +354,44 @@ test history-holder-lists-its-chats {the chats it has OMEMO messages of, with ho
             [::tacky_backup::ParseStamp [xsearch $bob -get @first]] [::tacky_backup::ParseStamp [xsearch $bob -get @last]]
     } -result {{{{bob@example.com 2} {carol@example.com 1}} true} {{{bob@example.com 2}} {}} {{{carol@example.com 1}} true} 1000000 4000000}
 
-test history-holder-asks-its-user-once {a verified device nobody decided about is told to wait (<pending/> beside the <forbidden/>) and the host is asked once, with the device's name and fingerprint; `allow` tells the device <ready/> and its next query is answered; `deny` leaves it the bare refusal of every other cause; `devices` says where each stands} \
+test history-holder-answers-a-verified-device-with-no-question {a verified device's first query is answered at once: no <pending/>, no question to the host, no <ready/> sent, and `devices` names no yes or no} \
     {*}$h_env -body {
-        set other [h_pair 777 0]
+        set other [h_pair 777]
         $::_client message messagestore store [list [h_msg 1000000 bob@example.com "secret one"]]
         set one [h_ids {{bob@example.com s1000000 o1000000 bob@example.com}}]
-        set err {{id} {
-            set e [lindex [xsearch [h_answer $id] error] 0]
-            list [xsearch $e forbidden -get tag] [xsearch $e pending -ns $::NS_H -get tag]
-        }}
-        set out {}
         h_query w1 $other $one
-        h_query w2 $other $one
-        lappend out [apply $err w1] [apply $err w2] [llength [h_evs Asked]] \
-            [dict get [lindex [h_evs Asked] 0] -device] [expr {[dict get [lindex [h_evs Asked] 0] -fingerprint] ne ""}]
+        update
         set d [lindex [$::_client history devices] 0]
-        lappend out [dict get $d allowed] [dict get $d asked]
-        $::_client history allow -device 777
-        h_until {[h_written ready] ne ""}
-        lappend out [xsearch [h_written ready] -get {@type @to}]
-        h_query w3 $other $one
-        lappend out [xsearch [h_answer w3] -get @type] [dict get [lindex [$::_client history devices] 0] allowed]
-        $::_client history deny -device 777
-        h_query w4 $other $one
-        lappend out [apply $err w4] [dict get [lindex [$::_client history devices] 0] allowed] [llength [h_evs Asked]]
-    } -result [list {forbidden pending} {forbidden pending} 1 777 1 ask 1 [list set $h_peer] result yes {forbidden {}} no 1]
+        list [xsearch [h_answer w1] -get @type] [xsearch [h_answer w1] error pending -ns $NS_H -get tag] \
+            $::h_events [llength [h_all ready]] [lsort [dict keys $d]] \
+            [dict get [$::_client history status] mode] \
+            [catch {$::_client history allow -device 777}] [catch {$::_client history deny -device 777}]
+    } -result {result {} {} 0 {device fingerprint jid kept label pull waiting} auto 1 1}
 
-test history-holder-tells-nobody-else {a device nobody verified (though allowed before its key changed), another account, an old query, one asked twice, one with too many messages, with two questions, with a range of no chat or with no key get the same bare refusal, never <pending/>; the setting turns the answering off, and the old setting's "0" too} \
+test history-holder-forgets-an-old-no {a refusal or a yes an older version kept (module store `allowed`) no longer counts: the device is answered, and the key is deleted when a session starts} \
+    {*}$h_env -body {
+        set other [h_pair 777]
+        set fp [$::_client omemo Fingerprint $acc 777]
+        set put {{v} {
+            [$::_client store] commit [list [::tacky::core::storage::op_module_put_text \
+                [$::_client account_id] history allowed $v]]
+        }}
+        apply $put [dict create 777 [dict create state deny fp $fp]]
+        set read {{} {
+            if {[catch {[$::_client store] module_get_text [$::_client account_id] history allowed} v]} { return "" }
+            return $v
+        }}
+        h_query d1 $other [h_ids {{bob@example.com s1 o1 bob@example.com}}]
+        set before [expr {[apply $read] ne ""}]
+        h_quiet
+        # As at the first session of the new version.
+        set [h_var AllowedGone] 0
+        $::_client bus publish <Ready>
+        h_quiet
+        list [xsearch [h_answer d1] -get @type] $before [apply $read]
+    } -result {result 1 {}}
+
+test history-holder-tells-nobody-else {a device nobody verified, another account, an old query, one asked twice, one with too many messages, with two questions, with a range of no chat or with no key get the same bare refusal, never <pending/>; the setting turns the answering off, and the old setting's "0" too} \
     {*}$h_env -body {
         set other [h_pair 777]
         set third [::drafts_h::other $acc 888]
@@ -429,28 +438,23 @@ test history-holder-tells-nobody-else {a device nobody verified (though allowed 
         lappend out [apply $no u11]
     } -result {forbidden forbidden forbidden forbidden forbidden forbidden forbidden forbidden result forbidden forbidden service-unavailable forbidden}
 
-test history-holder-answers-every-verified-device-on-auto {with the setting "auto" a verified device is answered with no question to anyone; one nobody verified still is not} \
-    {*}$h_env -body {
-        set other [h_pair 777 0]
-        set third [::drafts_h::other $acc 888]
-        ::drafts_h::publishKey $acc $third
-        $::_client setting set -key history_sync -value auto
-        $::_client message messagestore store [list [h_msg 1000000 bob@example.com "secret one"]]
-        set one [h_ids {{bob@example.com s1000000 o1000000 bob@example.com}}]
-        h_query a1 $other $one
-        h_query a2 $third $one -from $acc/tablet
-        list [xsearch [h_answer a1] -get @type] [xsearch [h_answer a2] error forbidden -get tag] [h_evs Asked]
-    } -result {result forbidden {}}
-
-test history-holder-forgets-a-yes-when-the-key-changes {a yes is kept with the identity key it was given for: under another key the device is undecided again} \
+test history-holder-answers-the-same-under-every-setting-but-0 {the setting's "auto" and "1", as no setting, answer a verified device, and one nobody verified still is not} \
     {*}$h_env -body {
         set other [h_pair 777]
-        $::_client history AllowedMap
-        set [h_var Allowed] [dict create 777 [dict create state allow fp 00ff]]
-        h_query k1 $other [h_ids {{bob@example.com s1 o1 bob@example.com}}]
-        list [xsearch [h_answer k1] error pending -ns $NS_H -get tag] \
-            [dict get [lindex [$::_client history devices] 0] allowed]
-    } -result {pending ask}
+        set third [::drafts_h::other $acc 888]
+        ::drafts_h::publishKey $acc $third
+        $::_client message messagestore store [list [h_msg 1000000 bob@example.com "secret one"]]
+        set one [h_ids {{bob@example.com s1000000 o1000000 bob@example.com}}]
+        set out {}
+        foreach v {auto 1} {
+            $::_client setting set -key history_sync -value $v
+            h_query a$v $other $one
+            h_query b$v $third $one -from $acc/tablet
+            lappend out [xsearch [h_answer a$v] -get @type] [xsearch [h_answer b$v] error forbidden -get tag] \
+                [dict get [$::_client history status] mode]
+        }
+        set out
+    } -result {result forbidden auto result forbidden auto}
 
 test history-holder-leaves-the-secret-chats-out {a message of a secret chat is not handed over, by ids, in a range or in the list of chats, and one said under OTR in an ordinary chat neither} \
     {*}$h_env -body {
@@ -604,7 +608,7 @@ test history-asker-asks-only-a-verified-device {while no device of ours is verif
         list $none $a [h_rows bob@example.com] [h_evs Received]
     } -result {0 {} {} {}}
 
-test history-asker-waits-for-the-holder's-yes {a holder that says its user has not decided is let be a minute and the host told once; what was asked is asked again, at once when the holder says <ready/>, from that JID alone} \
+test history-asker-waits-for-an-old-holder's-yes {a holder before 1.3.11 that says its user has not decided is let be a minute and the host told once; what was asked is asked again, at once when the holder says <ready/>, from that JID alone} \
     {*}$h_env -body {
         set other [h_pair 777]
         h_pulled 777

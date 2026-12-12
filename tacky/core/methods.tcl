@@ -106,7 +106,7 @@ namespace eval ::tacky::core::wire {
             watch_stream
         }
         history {
-            allow ask deny devices pull status
+            ask devices pull status
         }
         http {
             cancel download request upload
@@ -464,9 +464,7 @@ namespace eval ::tacky::core::wire {
         groupcall/start {acc chat}
         groupcall/status {acc jid}
         groupcall/watch_stream {acc enabled jid}
-        history/allow {acc device}
         history/ask {acc}
-        history/deny {acc device}
         history/devices {acc}
         history/pull {acc}
         history/status {acc}
@@ -946,8 +944,6 @@ namespace eval ::tacky::core::wire {
         groupcall/set_video {on bool}
         groupcall/start {allow_clear bool video bool}
         groupcall/watch_stream {enabled bool}
-        history/allow {device int}
-        history/deny {device int}
         http/download {auto bool headers dict keep_partial bool max_bytes int resume bool sticker bool timeout_ms int}
         http/request {headers dict timeout_ms int}
         http/upload {headers dict timeout_ms int}
@@ -1240,9 +1236,7 @@ namespace eval ::tacky::core::wire {
         groupcall/start {acc jid chat jid}
         groupcall/status {acc jid jid jid}
         groupcall/watch_stream {acc jid jid jid}
-        history/allow {acc jid}
         history/ask {acc jid}
-        history/deny {acc jid}
         history/devices {acc jid}
         history/pull {acc jid}
         history/status {acc jid}
