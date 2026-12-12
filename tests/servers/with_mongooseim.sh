@@ -36,6 +36,9 @@
 #   - SASL2 and Bind 2 (mod_sasl2, mod_bind2; FAST is off, see below), SM,
 #     CSI, carbons, blocking, vCard, roster versioning,
 #     XEP-0357 push (mod_event_pusher), XEP-0114 components;
+#   - The Matrix gateway (test_matrix_gateway.tcl, test_matrix_key_backup.tcl):
+#     anotherim-server's mod_matrix_gw is an ejabberd module; the suites run
+#     on the ejabberd rig alone.
 #   - none of XEP-0065 (no proxy65), XEP-0158 on registration, OAuth
 #     sign-in (OAUTHBEARER or ejabberd's X-OAUTH2) or XEP-0494; nor
 #     XEP-0401 invitations (test_register_invite.tcl), XEP-0317 hats

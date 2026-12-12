@@ -244,6 +244,11 @@ Tests
   64980), and each launcher (Openfire and MongooseIM too) stops before it
   starts anything, naming the port, when a given or derived one is out of
   range.
+- The Matrix gateway suites (test_matrix_gateway, test_matrix_key_backup)
+  run on the ejabberd rig alone, marked off Prosody, MongooseIM and
+  Openfire: the gateway is anotherim-server's mod_matrix_gw, an ejabberd
+  module. The Megolm suites with no gateway still run on every server
+  (docs/rigs.md).
 
 ## 1.3.10 — 2026-12-11
 

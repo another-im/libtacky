@@ -6,6 +6,11 @@ rig per server: the server in a container, the OMEMO echo bots beside it
 off it (`notProsody`, `notEjabberd`, ...) and skipped there; each
 launcher's header says what its server lacks.
 
+The Matrix gateway suites (`test_matrix_gateway.tcl`,
+`test_matrix_key_backup.tcl`) run on the ejabberd rig alone: the gateway is
+anotherim-server's `mod_matrix_gw`, an ejabberd module. The Megolm suites
+with no gateway (`test_megolm_*.tcl`) run on every server.
+
 Two rigs federate over s2s on the loopback with `tests/servers/s2s_pair.sh`
 (the first rig Openfire, ejabberd or Prosody on example.local with the OMEMO
 bots, the peer ejabberd or Prosody on remote.local; the suites get the peer

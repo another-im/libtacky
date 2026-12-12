@@ -21,6 +21,9 @@
 # files go up to the rig's https upload store (tls_ca_file the launcher's
 # certificate).
 # protocols: olm
+# Runs on the ejabberd rig alone (notProsody notMongoose notOpenfire): the Matrix
+# gateway is anotherim-server's mod_matrix_gw, an ejabberd module, so no
+# other server ever has one (the owner's ruling of 2026-12-12).
 package require tcltest
 namespace import ::tcltest::*
 package require tacky::testhelpers::integration
@@ -602,7 +605,7 @@ namespace eval ::test::mx_int {
     }
 
     set common {
-        -constraints withServer
+        -constraints {withServer notProsody notMongoose notOpenfire}
         -setup { ::test::mx_int::bringUp }
         -cleanup { ::test::mx_int::cleanup }
     }
@@ -947,7 +950,7 @@ namespace eval ::test::mx_int {
     }
 
     set callCommon {
-        -constraints withServer
+        -constraints {withServer notProsody notMongoose notOpenfire}
         -setup { ::test::mx_int::callsUp }
         -cleanup { ::test::mx_int::callsDown }
     }
