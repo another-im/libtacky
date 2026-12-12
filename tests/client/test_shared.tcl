@@ -102,6 +102,31 @@ test shared-blob-then-item {put_blob publishes the bytes under their SHA-256 in 
             [expr {[$::_client shared blob -hash $h] eq $bytes}]
     } -result {1 1 400 image/png 1}
 
+test shared-a-full-pep-is-storage-full {a put_blob and a publish the server refuses with resource-constraint (its quota of the account's PEP) fail with words starting `storage full`; another refusal names its condition} \
+    {*}$shared_env -body {
+        shared_up
+        set out {}
+        foreach {node cond} [list "$BASE/whitelist#data" resource-constraint "$BASE/whitelist#data" forbidden] {
+            ::drafts_srv refuse $node $cond
+            set ::shared_r ""
+            $::_client shared put_blob -data abc -audience whitelist \
+                -command {apply {{r} { set ::shared_r [list ok $r] }}} \
+                -onerror {apply {{m} { set ::shared_r [list error $m] }}}
+            shared_settle
+            lappend out $::shared_r
+            ::drafts_srv accept $node
+        }
+        $::_client shared put_blob -data abc -audience whitelist -command {apply {{r} { set ::shared_r $r }}}
+        shared_settle
+        set h [dict get $::shared_r hash]
+        ::drafts_srv refuse $BASE/whitelist resource-constraint
+        $::_client shared publish -key saved.0123456789abcdef.0 -value "{}" -audience whitelist -blobs [list $h] \
+            -command {apply {{r} { set ::shared_r [list ok] }}} \
+            -onerror {apply {{m} { set ::shared_r [list error $m] }}}
+        shared_settle
+        lappend out $::shared_r
+    } -result {{error {shared put_blob: storage full: the server refused the bytes over the account's quota (resource-constraint)}} {error {shared put_blob: the server refused the bytes: forbidden}} {error {shared publish: storage full: the server refused the item over the account's quota (resource-constraint)}}}
+
 test shared-publish-refuses-unknown-blob {an item naming bytes not put here is refused before anything is sent} \
     {*}$shared_env -body {
         shared_up

@@ -12806,7 +12806,7 @@
         },
         "publish": {
           "kind": "request",
-          "doc": "Publish (or replace) a shared item of ours: the value under the key in the audience's node, with its access model in publish-options. A key published to another audience than before is retracted from the old one after. Answers once the server has it; <Update> follows for our own JID. A server whose PEP lacks the audience's access model answers {TACKY SHARED UNSUPPORTED}.",
+          "doc": "Publish (or replace) a shared item of ours: the value under the key in the audience's node, with its access model in publish-options. A key published to another audience than before is retracted from the old one after. Answers once the server has it; <Update> follows for our own JID. A server whose PEP lacks the audience's access model answers {TACKY SHARED UNSUPPORTED}. Since 1.4.0 a refusal with resource-constraint (the server's quota of what the account keeps in PEP) is the error `shared publish: storage full: …` (show \"Storage full\").",
           "since": "1.3.0",
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
@@ -12820,7 +12820,7 @@
         },
         "put_blob": {
           "kind": "request",
-          "doc": "Publish bytes for a shared item to name, in an audience's data node under their SHA-256. At most 73728 bytes ({TACKY SHARED TOO_LARGE}). Answers once the server has them; publish the item naming the hash with `-blobs` afterwards (bytes no item names are retracted after its next publish).",
+          "doc": "Publish bytes for a shared item to name, in an audience's data node under their SHA-256. At most 73728 bytes ({TACKY SHARED TOO_LARGE}). Answers once the server has them; publish the item naming the hash with `-blobs` afterwards (bytes no item names are retracted after its next publish). A refusal by the server is an error in words: `storage full: …` when it answers resource-constraint (its quota of what the account keeps in PEP, since 1.4.0: show \"Storage full\"), else `the server refused the bytes: CONDITION`.",
           "since": "1.3.0",
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
@@ -13567,7 +13567,7 @@
           }
         },
         "Failed": {
-          "doc": "The store could not be published: `reason` is `no_pep` (the server keeps nothing private), `full` (a merge from another device would pass a limit: the newest entries kept) or the error condition of a refused publish. The entries stay here and go up again at the next change or connect; a refusal that may pass (a wait condition, a timeout, an internal error) is also tried again after 5 s, the wait doubling up to 10 minutes.",
+          "doc": "The store could not be published: `reason` is `no_pep` (the server keeps nothing private), `full` (a merge from another device would pass a limit: the newest entries kept) or the error condition of a refused publish. The entries stay here and go up again at the next change or connect; a refusal that may pass (a wait condition, a timeout, an internal error) is also tried again after 5 s, the wait doubling up to 10 minutes. `resource-constraint` is the server's quota of what the account keeps in PEP (show \"Storage full\"); it is tried again as a wait condition. A write over the store's own limits fails at once with {TACKY SYNC FULL} instead (`sync set`).",
           "since": "1.3.0",
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account the event is about."},

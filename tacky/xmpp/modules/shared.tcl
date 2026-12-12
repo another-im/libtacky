@@ -423,6 +423,16 @@ tacky::type tacky_shared {
 
     proc Condition {stanza} { ::xmpp::client::pte_seal::errorCondition $stanza }
 
+    # A refused publish's words: the server's quota of what the account
+    # keeps in PEP (<resource-constraint/>) starts with `storage full`,
+    # which a host shows as such; any other condition is named.
+    proc Refused {cond what} {
+        if {$cond eq "resource-constraint"} {
+            return "storage full: the server refused $what over the account's quota (resource-constraint)"
+        }
+        return "the server refused $what: $cond"
+    }
+
     method Unsupported {cond} {
         expr {$cond in {feature-not-implemented not-acceptable unsupported-access-model precondition-not-met}}
     }
@@ -478,7 +488,7 @@ tacky::type tacky_shared {
         if {[xsearch $stanza -get @type] eq "error"} {
             set cond [Condition $stanza]
             set code [expr {[$self Unsupported $cond] ? {TACKY SHARED UNSUPPORTED} : [list TACKY SHARED $cond]}]
-            if {$onerror ne ""} { {*}$onerror "shared put_blob: the server refused the bytes: $cond" }
+            if {$onerror ne ""} { {*}$onerror "shared put_blob: [Refused $cond "the bytes"]" }
             return
         }
         $self PutBytes $h $data
@@ -556,7 +566,13 @@ tacky::type tacky_shared {
         if {[xsearch $stanza -get @type] eq "error"} {
             set cond [Condition $stanza]
             set why [if {[$self Unsupported $cond]} {string cat UNSUPPORTED} else {string cat $cond}]
-            if {$onerror ne ""} { {*}$onerror "shared publish: the server refused it ($why): $cond" }
+            if {$onerror ne ""} {
+                if {$cond eq "resource-constraint"} {
+                    {*}$onerror "shared publish: [Refused $cond "the item"]"
+                } else {
+                    {*}$onerror "shared publish: the server refused it ($why): $cond"
+                }
+            }
             return
         }
         set aud [dict get $item audience]

@@ -144,6 +144,12 @@ the wait doubling up to 10 minutes; one refused for good
 `bad-request`, `precondition-not-met`, `conflict`) waits for the next
 write, merge or connect.
 
+A server that bounds what an account keeps in PEP answers a publish past
+its quota with `resource-constraint` (type `wait`): libtacky tells the
+host `sync <Failed>` with that reason, which a host shows as "Storage
+full", and tries again as for any wait. The store's own limits (§2) are
+not the server's: a write past them fails at once with `TACKY SYNC FULL`.
+
 ## 4. Merge
 
 Per entry, last writer wins: the higher `(ts, dev)`. A tombstone is an
@@ -259,6 +265,10 @@ Rules:
   only. A contact's bytes are fetched only while the host shows the
   contact (`shared visible`), ours always; bytes whose SHA-256 is not the
   hash, or over 1 MiB, are dropped. Bytes are kept once per hash.
+- A publish of bytes or of an item refused with `resource-constraint` (the
+  server's quota of the account's PEP) fails with words starting `storage
+  full` (`shared put_blob`, `shared publish`), any other refusal naming its
+  condition.
 - A key found in two audiences of one JID: the higher `ts` wins.
 - A retraction, purge or delete removes the key.
 
