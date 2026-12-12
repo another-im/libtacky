@@ -1,12 +1,13 @@
 # Sealing again for a device of ours that joins later (pte_seal.tcl, "sealing
 # again for a new recipient"): when an own device's seal key arrives (or a
 # trust decision makes it a recipient), every synced item this device can
-# open that lacks a key for it -- the synced lists, chatsync.tcl's mute list,
+# open that lacks a key for it -- the synced lists, a node declared
+# resealable (a test list here; the old mute list was one until 1.3.11),
 # the sync store's buckets and head (sync.tcl) -- goes up again with the same text and the same
 # stamp, sealed to it too; an item another device already sealed to it stays;
 # a device blind trust no longer covers (a device of ours verified) is sealed
-# to only once it is trusted. A device that cannot read the account's mute
-# list or pins yet publishes nothing over them; a list ignored as signed by
+# to only once it is trusted. A device that cannot read the account's
+# lists yet publishes nothing over them; a list ignored as signed by
 # an own device the user had not verified is read again once that device is.
 # protocols: omemo
 package require tcltest
@@ -15,7 +16,9 @@ package require tacky::testhelpers
 package require tacky::draftsharness
 
 set acc user@example.com
-set NS_MUTE https://ns.another.im/mute/0
+# A one-item node declared resealable by the suite (chatsync.tcl's mute
+# list stood here until it moved into the sync store in 1.3.11).
+set NS_LIST urn:test:list:0
 # The sync store stands where the message pins and the drafts were: two of
 # its buckets (sync.tcl), named by the old names' ids in the helpers below.
 set NS_SYNC https://ns.another.im/sync/0
@@ -34,6 +37,7 @@ set rs_env [tacky_env -mock conn -own-pep 1 -account $acc -extra-setup {
     set ::xmpp::client::pte_seal::RESEAL_JITTER_MS {0 0}
     set ::rs_savedReread $::xmpp::client::pte_seal::KEYS_REREAD_MS
     set ::xmpp::client::pte_seal::KEYS_REREAD_MS 0
+    $::_client pte_seal resealable $::NS_LIST 1
     set ::rs_trust {}
     tacky listen omemo <TrustChanged> {apply {{ev} {
         lappend ::rs_trust [list [dict get $ev -jid] [dict get $ev -device] [dict get $ev -state]]
@@ -54,8 +58,8 @@ proc rs_sealed {o os node itemId ts text} {
         [dict get $o h] $::NS_SEALED1]
 }
 
-proc rs_mutes {jids} {
-    ::tacky::core::xml::write [j chats -ns $::NS_MUTE {
+proc rs_list {jids} {
+    ::tacky::core::xml::write [j chats -ns $::NS_LIST {
         foreach jid $jids { j chat -jid $jid -muted 1 -mentions 1 }
     }]
 }
@@ -80,10 +84,10 @@ proc rs_id {node id} {
 }
 
 # The account's synced state on the server as device 777 left it, sealed to
-# the devices $os: a mute list, the message pins, the pinned chats and a
+# the devices $os: the test list, the message pins, the pinned chats and a
 # draft for bob, all stamped $ts.
 proc rs_seed {o os ts} {
-    ::drafts_srv put $::acc $::NS_MUTE current [rs_sealed $o $os $::NS_MUTE current $ts [rs_mutes bob@example.com]]
+    ::drafts_srv put $::acc $::NS_LIST current [rs_sealed $o $os $::NS_LIST current $ts [rs_list bob@example.com]]
     ::drafts_srv put $::acc $::NS_SYNC $::RS_BID1 [rs_sealed $o $os $::NS_SYNC $::RS_BID1 $ts [rs_pins alice@example.com sid-1]]
     ::drafts_srv put $::acc $::NS_CHATPINS current [rs_sealed $o $os $::NS_CHATPINS current $ts \
         "<chats xmlns='https://ns.another.im/chatpins/0'><chat jid='carol@example.com'/></chats>"]
@@ -93,7 +97,7 @@ proc rs_seed {o os ts} {
 
 # The seeded items as the server holds them: {node rids stamp} each.
 proc rs_items {} {
-    lmap {node id} [list $::NS_MUTE current $::NS_SYNC $::RS_BID1 $::NS_CHATPINS current $::NS_SYNC $::RS_BID2] {
+    lmap {node id} [list $::NS_LIST current $::NS_SYNC $::RS_BID1 $::NS_CHATPINS current $::NS_SYNC $::RS_BID2] {
         set item [::drafts_srv item $::acc $node $id]
         list $node [::drafts_h::rids $item] [::drafts_h::stamp $item]
     }
@@ -136,10 +140,10 @@ test pte-reseal-new-key-reseals-every-item-with-its-stamp {a new own device's se
             [lmap i $after { expr {888 in [lindex $i 1] && 777 in [lindex $i 1] && [dict get $me dev] in [lindex $i 1]} }] \
             [expr {[lmap i $after { lindex $i 2 }] eq [lmap i $before { lindex $i 2 }]}] \
             [expr {[lindex $after 0 2] == $ts}] \
-            [rs_open $NS_MUTE current $tablet] [rs_open $NS_PINS current $tablet] \
+            [rs_open $NS_LIST current $tablet] [rs_open $NS_PINS current $tablet] \
             [string match *carol@example.com* [rs_open $NS_CHATPINS current $tablet]] \
             [string match "*from the phone*" [rs_open $NS_DRAFT bob@example.com $tablet]]
-    } -result [list {2 2 2 2} {1 1 1 1} 1 1 [rs_mutes bob@example.com] [rs_pins alice@example.com sid-1] 1 1]
+    } -result [list {2 2 2 2} {1 1 1 1} 1 1 [rs_list bob@example.com] [rs_pins alice@example.com sid-1] 1 1]
 
 test pte-reseal-signed-by-this-device {an item sealed again is signed by this device, and still opens on the device that wrote it} \
     {*}$rs_env -body {
@@ -150,10 +154,10 @@ test pte-reseal-signed-by-this-device {an item sealed again is signed by this de
         set me [::drafts_h::self $::_client]
         rs_seed $phone [list $me $phone] [expr {[clock microseconds] - 60000000}]
         rs_key_arrives $tablet
-        set item [::drafts_srv item $acc $NS_MUTE current]
+        set item [::drafts_srv item $acc $NS_LIST current]
         list [expr {[xsearch [::drafts_h::inner $item] sig -get @by] == [dict get $me dev]}] \
-            [rs_open $NS_MUTE current $phone]
-    } -result [list 1 [rs_mutes bob@example.com]]
+            [rs_open $NS_LIST current $phone]
+    } -result [list 1 [rs_list bob@example.com]]
 
 test pte-reseal-item-already-covered-is-left {an item that already carries a key for the new device (another device of ours sealed it again first) is not published again; nor is anything when no item lacks one} \
     {*}$rs_env -body {
@@ -167,7 +171,7 @@ test pte-reseal-item-already-covered-is-left {an item that already carries a key
         $::_client conn clear
         rs_key_arrives $tablet
         set reads [llength [lmap st [$::_client conn get_written] {
-            if {[xsearch $st pubsub items -get @node] ne $NS_MUTE} continue
+            if {[xsearch $st pubsub items -get @node] ne $NS_LIST} continue
             set st
         }]]
         list [rs_published] $reads
@@ -210,8 +214,8 @@ test pte-reseal-waits-for-trust-once-an-own-device-is-verified {once a device of
         $::_client omemo SetTrust -jid $acc -device 888 -state trusted
         ::drafts_h::settle $acc
         list $untrusted [lmap i [rs_items] { expr {888 in [lindex $i 1]} }] $::rs_trust \
-            [rs_open $NS_MUTE current $tablet]
-    } -result [list {{} {0 0 0 0}} {1 1 1 1} [list [list $acc 888 trusted]] [rs_mutes bob@example.com]]
+            [rs_open $NS_LIST current $tablet]
+    } -result [list {{} {0 0 0 0}} {1 1 1 1} [list [list $acc 888 trusted]] [rs_list bob@example.com]]
 
 test pte-reseal-a-verified-recipients-list-is-sealed-to-verified-devices-only {a list declared -recipients verified (the Matrix cross-signing seeds) is sealed to this device and the own devices the user verified, never to one blind trust takes: an own device blind trust covers gets the usable lists, not this one, and once the user verifies a device it is sealed again to it (the Matrix audit of 2026-11-02, B7)} \
     {*}$rs_env -body {
@@ -291,17 +295,17 @@ test pte-reseal-key-event-missed-is-read-again {an own device trusted here whose
             tacky::clock advance 6000
             ::drafts_h::settle $acc
             list $before [lmap i [rs_items] { expr {888 in [lindex $i 1]} }] \
-                [rs_open $NS_MUTE current $tablet]
+                [rs_open $NS_LIST current $tablet]
         } finally {
             tacky::clock thaw -drop
         }
-    } -result [list {0 0 0 0} {1 1 1 1} [rs_mutes bob@example.com]]
+    } -result [list {0 0 0 0} {1 1 1 1} [rs_list bob@example.com]]
 
 # ejabberd writes an error's <text/> ahead of its condition. A node never
 # published (the tags, the Matrix lists of an account without them) answers
 # item-not-found that way, and a pass that took it for a failure never wrote
 # down the recipients it covered: every <Ready> then read every node again.
-test pte-reseal-covered-kept-on-ejabberd-not-found {a pass whose unpublished nodes answer item-not-found with the <text/> first, as ejabberd does, still keeps the recipients it covered: the next <Ready> reads each node once, for its own list, and seals nothing again} \
+test pte-reseal-covered-kept-on-ejabberd-not-found {a pass whose unpublished nodes answer item-not-found with the <text/> first, as ejabberd does, still keeps the recipients it covered: the next <Ready> reads no node for a pass, and seals nothing again} \
     {*}$rs_env -body {
         set phone [::drafts_h::other $acc 777]
         ::drafts_h::publishKey $acc $phone
@@ -312,33 +316,13 @@ test pte-reseal-covered-kept-on-ejabberd-not-found {a pass whose unpublished nod
         $::_client conn clear
         ::drafts_h::up $::_client $acc laptop
         set reads [llength [lmap st [$::_client conn get_written] {
-            if {[xsearch $st pubsub items -get @node] ne $NS_MUTE} continue
+            if {[xsearch $st pubsub items -get @node] ne $NS_LIST} continue
             set st
         }]]
         list [expr {[lsort -integer $covered] eq [lsort -integer [list 777 $mine]]}] $reads
-    } -result {1 1}
+    } -result {1 0}
 
 # -- a device that cannot read the account's lists yet --------------------------
-
-test pte-reseal-fresh-device-holds-its-mute-list {a device the account's mute list is not sealed to does not publish its own over it; once the list comes sealed to it, the list applies with the chat muted here meanwhile kept, and that goes up} \
-    {*}$rs_env -body {
-        set phone [::drafts_h::other $acc 777]
-        ::drafts_h::publishKey $acc $phone
-        set ts [expr {[clock microseconds] - 60000000}]
-        ::drafts_srv put $acc $NS_MUTE current [rs_sealed $phone [list $phone] $NS_MUTE current $ts [rs_mutes bob@example.com]]
-        ::drafts_h::up $::_client $acc laptop
-        ::drafts_srv clear_publishes
-        tacky chats mute -acc $acc -jid carol@example.com
-        ::drafts_h::settle $acc
-        set held [list [rs_published] [::drafts_h::rids [::drafts_srv item $acc $NS_MUTE current]]]
-        set me [::drafts_h::self $::_client]
-        ::drafts_h::event $::_client $acc $NS_MUTE current \
-            [rs_sealed $phone [list $me $phone] $NS_MUTE current $ts [rs_mutes bob@example.com]]
-        ::drafts_h::settle $acc
-        set list [::tacky::core::xml::parse [rs_open $NS_MUTE current $phone]]
-        list $held [dict get [$::_client notify get -chat bob@example.com] muted] \
-            [lsort [xsearch $list chat -gather @jid]]
-    } -result {{{} 777} 1 {bob@example.com carol@example.com}}
 
 test pte-reseal-fresh-device-publishes-no-list {a fresh device whose synced lists on the server are not sealed to it publishes none of its own empty ones over them at <Ready>} \
     {*}$rs_env -body {
@@ -347,8 +331,8 @@ test pte-reseal-fresh-device-publishes-no-list {a fresh device whose synced list
         set ts [expr {[clock microseconds] - 60000000}]
         rs_seed $phone [list $phone] $ts
         ::drafts_h::up $::_client $acc laptop
-        lmap n [list $NS_MUTE $NS_PINS $NS_CHATPINS $NS_DRAFT] { expr {$n in [rs_published]} }
-    } -result {0 0 0 0}
+        lmap n [list $NS_PINS $NS_CHATPINS $NS_DRAFT] { expr {$n in [rs_published]} }
+    } -result {0 0 0}
 
 # -- a list from a device not verified then ---------------------------------------
 

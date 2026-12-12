@@ -39,7 +39,7 @@
 # or `none`, the level the room had when `chats mute` muted it), so a room
 # that alerted on every message does so again and a silenced one stays so. The policy is
 # device-local here; the chatsync module mirrors it to the account's other
-# devices over PEP.
+# devices through the sync store.
 #
 #   notify get -chat J                 -> {muted B mentions B quiet B until U}
 #                                         (U "" | never | RFC 3339 on the wire;

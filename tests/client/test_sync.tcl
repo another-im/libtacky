@@ -22,6 +22,13 @@ set sync_env [tacky_env -mock conn -own-pep 1 -account $acc -extra-setup {
     set ::tacky_sync::MERGE_JITTER_MS {0 0}
     set ::sync_savedReseal $::xmpp::client::pte_seal::RESEAL_JITTER_MS
     set ::xmpp::client::pte_seal::RESEAL_JITTER_MS {0 0}
+    # The lists that move into the store (sync-0.md 7.4) moved already on
+    # this device: their owners write nothing at a session here, not even
+    # the moved/<type> marker, so the counts below are the suite's own.
+    foreach t {mute chatpin unread folders channels sender omemo-chat omemo-trust
+               matrix-verified matrix-secrets} {
+        $::_client setting set -key sync_moved:$t -value 1
+    }
     tacky listen sync <Changed> {apply {{ev} {
         lappend ::sync_events [list [dict get $ev -ns] [dict get $ev -key] [dict get $ev -value] \
             [dict get $ev -deleted] [dict get $ev -remote]]

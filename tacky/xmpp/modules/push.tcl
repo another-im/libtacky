@@ -58,7 +58,7 @@ if 0 {
         carry pushModule or apushEncryptionPublicKey (an apush registration;
         the hosts set them) also carries list-multi fields this module
         fills from the account's own notification policy (notify ownLevel:
-        chats mute/unmute, synced over https://ns.another.im/mute/0, or a room's
+        chats mute/unmute, synced through the sync store (mute/<chat>), or a room's
         default of mentions only; a bookmark's XEP-0492 setting only ever
         takes a room off the lists, when it says `always` and nothing here
         set a policy for the room):

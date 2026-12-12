@@ -220,7 +220,7 @@ test anonymous-host-writes-are-refused {what a host may call that would publish 
             catch {$c {*}$call} msg opts
             lappend out [dict getdef $opts -errorcode ""]
         }
-        $c chatsync PublishMutes
+        tacky chats mute -acc example.com -jid bob@example.com
         set ::anon_pub ""
         $c pubsub publishItem urn:example:node [j item] {} {apply {{st} { set ::anon_pub [xsearch $st -get @type] }}}
         update

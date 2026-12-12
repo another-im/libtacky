@@ -99,8 +99,8 @@ tacky::type tacky_chats {
         }
     }
 
-    # The mute policy of a chat, synced to the account's other devices over
-    # PEP (chatsync.tcl; docs/protocol/mute-0.md):
+    # The mute policy of a chat, synced to the account's other devices
+    # through the sync store (chatsync.tcl; docs/protocol/sync-0.md 7.4):
     #   chats mute   -acc A -jid J ?-until never|<seconds>|<RFC3339>? ?-mentions 0|1?
     #                (-mentions 1: a room's mentions still alert; ignored on a 1:1)
     #   chats unmute -acc A -jid J

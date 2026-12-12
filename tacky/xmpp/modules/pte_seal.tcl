@@ -1,6 +1,6 @@
 # tacky_pte_seal - our own XEP-0477 (PTE) mechanism, https://ns.another.im/sealed/1: the
-# seal every private node of the account is encrypted under (chatsync.tcl's
-# mute list, pins and drafts; the synced lists below; pubsub.tcl's
+# seal every private node of the account is encrypted under (the sync
+# store's tiers; the synced lists below; pubsub.tcl's
 # encryptItem), the keys it is sealed to, and the one way a list of the
 # account is kept in step with its other devices.
 #
@@ -67,8 +67,8 @@
 #   a signature is refused as well.
 #
 #   The server can still hand back an older item this device itself sealed
-#   (a replay of the node's past): a synced list, a draft, or chatsync.tcl's
-#   mute list or pins no newer than the one here is never applied (their
+#   (a replay of the node's past): a synced list, or the old mute list
+#   chatsync.tcl reads once to move, no newer than the one here is never applied (their
 #   stamps, which the signature covers).
 #
 #   A device without an OMEMO identity (or a build without OMEMO) cannot
@@ -83,7 +83,7 @@
 #   device becomes one OMEMO encrypts to (its key pinned, the user trusting
 #   it, blind trust switched on: omemo <TrustList> for our JID, <BlindTrust>)
 #   -- this device reads every node declared resealable (the synced lists,
-#   chatsync.tcl's mute list, pins and drafts) and puts up again each item
+#   the sync store's tiers) and puts up again each item
 #   it can open (under the node's signer rule: what it would not take, it
 #   does not vouch for) that lacks a <key/> for one of today's recipients:
 #   the same text under the same stamp, so no device takes the copy for a
@@ -703,7 +703,7 @@ tacky::type tacky_pte_seal {
     # Items on $node (at most $maxItems, as privateOptions takes it) are
     # sealed again, as they are, when an own device becomes a recipient;
     # read under $signer (openSealed's). The synced lists are declared by
-    # `sync`, chatsync.tcl declares its nodes.
+    # `sync`; the sync store (sync.tcl) declares its tiers.
     method resealable {node maxItems {signer usable} {recipients usable} {current ""}} {
         dict set Resealable $node [dict create max $maxItems signer $signer recipients $recipients \
             current $current]

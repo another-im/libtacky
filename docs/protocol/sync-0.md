@@ -374,7 +374,7 @@ element a tombstone. Each type's lane fills in its row's details.
 
 | old node | tier | key | value | since |
 |---|---|---|---|---|
-| `mute/0` | open | `mute/<chat>` | `{"muted","mentions","quiet","until","back"}` (the old `<chat/>` attributes; absent ones left out) | 1.3.11 |
+| `mute/0` | open | `mute/<chat>` (a bare JID, `room@service?join` for a room) | `{"muted":b,"mentions":b,"quiet":b,"until":"never"\|RFC 3339,"back":"all\|quiet\|mentions\|none"}` in this order, the old `<chat/>` attributes, absent ones left out: `quiet` on every chat not muted, `until` only for a mute with an end or `never`, `back` only on a room's mute with an end. Every chat a policy was set for has one (an unmuted one too: it comes before a room's XEP-0492 setting); never a secret chat. A tombstone is the kind's default | 1.3.11 |
 | `chatpins/0` | open | `chatpin/<chat>` | `{"weight":N}`, ascending, ties by key | 1.3.11 |
 | `chatunread/0` | open | `unread/<chat>` | what the old item kept per chat | 1.3.11 |
 | `folders/0` private list | open | `folders/<room>` | `["name",…]` | 1.3.11 |

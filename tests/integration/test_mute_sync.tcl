@@ -1,9 +1,15 @@
-# The account's chat levels (https://ns.another.im/mute/0, chatsync.tcl,
-# notify.tcl) between two devices of one account through a real server,
-# for the quiet level (libtacky#57): a chat made quiet on device A is quiet
-# on device B, whose alert for the contact's next message says -quiet 1; a
-# mute on A ends it on B, and the chat back on every message on A is loud
-# on B again.
+# The account's chat levels (chatsync.tcl, notify.tcl) between two devices
+# of one account through a real server, carried since 1.3.11 by the sync
+# store's open tier (https://ns.another.im/sync/0, one entry mute/<chat>
+# per chat, docs/protocol/sync-0.md section 7.4): a mute on device A
+# arrives on device B; two devices muting different chats at once keep
+# both; the quiet level (libtacky#57): a chat made quiet on device A is
+# quiet on device B, whose alert for the contact's next message says
+# -quiet 1; a mute on A ends it on B, and the chat back on every message
+# on A is loud on B again. And the move: an old list on
+# https://ns.another.im/mute/0, sealed as 1.3.10 sealed it, is taken into
+# the store by a device at its first session after the update and the
+# node is not written again.
 #
 # Accounts no other suite uses (mutesync, twice; mutepeer, its contact;
 # tests/servers/_lib.sh). Device A is the `tacky` account, device B a
@@ -27,6 +33,7 @@ namespace eval ::test::mute_sync_int {
     # <Notify> for PEER ({body quiet}), oldest first.
     variable BSettings {}
     variable BNotify {}
+    variable OldItem ""
 
     proc settle {ms} {
         set v [namespace current]::_settled[incr [namespace current]::Seq]
@@ -132,6 +139,30 @@ namespace eval ::test::mute_sync_int {
 
     proc body {what} { return "$what [clock microseconds]" }
 
+    # A chat JID of no one's, for a mute that touches no other case.
+    proc chat {what} { return "$what-[clock microseconds]@example.local" }
+
+    proc mutedOn {c jid} { dict get [$c notify get -chat $jid] muted }
+
+    proc onA {jid} {
+        variable ME
+        mutedOn [tacky client $ME] $jid
+    }
+
+    # The old node's item as the server holds it ("" for none), read by A.
+    proc oldItem {} {
+        variable ME
+        variable OldItem
+        set OldItem pending
+        [tacky client $ME] iq request -type get -payload [j pubsub -ns http://jabber.org/protocol/pubsub {
+            j items -node https://ns.another.im/mute/0
+        }] -command [list apply {{st} {
+            set ::test::mute_sync_int::OldItem [lindex [xsearch $st pubsub items item] 0]
+        }}]
+        waitUntil {$::test::mute_sync_int::OldItem ne "pending"}
+        return $OldItem
+    }
+
     set common {
         -constraints withServer
         -setup { ::test::mute_sync_int::setup }
@@ -172,5 +203,70 @@ namespace eval ::test::mute_sync_int {
             waitUntil {[toldQuiet $text] ne ""}
             list $muted [onB quiet] [toldQuiet $text]
         } -result {{1 0} 0 0}
+
+    test mute-sync-int-a-mute-arrives-on-the-other-device \
+        {a mute on device A arrives on device B through the store's entry, and the old node is not written} \
+        {*}$common \
+        -body {
+            variable ME
+            variable B
+            set chat [chat arrives]
+            set before [oldItem]
+            tacky chats mute -acc $ME -jid $chat
+            waitUntil {[mutedOn $B $chat] == 1}
+            set e [[$B sync tier open] own_get mute/$chat]
+            list [dict get $e value] [expr {[oldItem] eq $before}]
+        } -result {{{"muted":true,"mentions":true,"until":"never"}} 1}
+
+    test mute-sync-int-two-devices-muting-different-chats-keep-both \
+        {device A and device B muting a chat each at the same moment both keep both mutes: one's change never takes the other's back} \
+        {*}$common \
+        -body {
+            variable ME
+            variable B
+            set x [chat x]
+            set y [chat y]
+            tacky chats mute -acc $ME -jid $x
+            $B notify set -chat $y -muted 1 -until never
+            waitUntil {[mutedOn $B $x] == 1 && [onA $y] == 1}
+            settle 3000
+            list [onA $x] [onA $y] [mutedOn $B $x] [mutedOn $B $y]
+        } -result {1 1 1 1}
+
+    test mute-sync-int-the-old-list-moves-in-once \
+        {an old mute list sealed on https://ns.another.im/mute/0 as 1.3.10 did, by device A, is read by device B at its first session after the update (as a 1.3.10 device that held a list), put into the store at the list's stamp, reaches device A from there, and the node is not written again} \
+        {*}$common \
+        -body {
+            variable ME
+            variable B
+            set a [tacky client $ME]
+            set bdev [$B omemo device_id]
+            waitUntil {$bdev in [lmap r [$a pte_seal SealRecipients] { lindex $r 0 }]}
+            set old [chat old]
+            set ts [expr {[clock microseconds] + 1000000}]
+            set xml [::tacky::core::xml::write [j chats -ns https://ns.another.im/mute/0 {
+                j chat -jid $old -muted 1 -mentions 1 -until never
+            }]]
+            set sealed [$a pte_seal seal https://ns.another.im/mute/0 current $ts $xml]
+            set ::test::mute_sync_int::Published pending
+            $a pubsub publishPrivate https://ns.another.im/mute/0 [j item -id current { j #as-is $sealed }] \
+                [::xmpp::client::pte_seal::privateOptions 1] \
+                [list apply {{st} { set ::test::mute_sync_int::Published [xsearch $st -get @type] }}]
+            waitUntil {$::test::mute_sync_int::Published ne "pending"}
+            set item [oldItem]
+            # B as a 1.3.10 device that held a list, at its first session
+            # after the update.
+            $B disconnect
+            settle 500
+            $B setting set -key sync_moved:mute -value ""
+            $B setting set -key chatsync_mutes_ts -value 1
+            $B connect
+            waitUntil {[$B sync moved mute]}
+            set e [[$B sync tier open] own_get mute/$old]
+            waitUntil {[onA $old] == 1}
+            settle 2000
+            list $::test::mute_sync_int::Published [mutedOn $B $old] [expr {[dict get $e ts] == $ts}] \
+                [onA $old] [expr {[oldItem] eq $item}]
+        } -result {result 1 1 1 1}
 
 }

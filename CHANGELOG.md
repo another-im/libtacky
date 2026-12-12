@@ -57,6 +57,17 @@ Deprecated
   (docs/protocol/otr-0.md).
 
 Changed
+- The mute list moved into the sync store's open tier: one entry
+  `mute/<chat>` per chat in space `tacky`, so two devices muting
+  different chats at once keep both (the whole list on
+  https://ns.another.im/mute/0 kept one side). Each device reads the old
+  node once at its first session after the update, under its old rules,
+  and puts its list in at the list's stamp, a newer entry winning; then
+  never reads, writes or advertises it again (not deleted). A device
+  without an OMEMO identity no longer publishes its mute list in clear:
+  it stays on the device. 1.3.10 devices keep the old node among
+  themselves until they update; a room's XEP-0492 setting in its bookmark
+  is untouched (docs/protocol/sync-0.md §7.4, mute-0.md).
 - `search listing` and `search unlist` list the account in a people
   directory by XEP-0077 (a submitted `jabber:iq:register` form,
   `<remove/>`) when the directory's disco#info has `jabber:iq:register`,

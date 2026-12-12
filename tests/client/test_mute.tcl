@@ -1,6 +1,10 @@
-# Tests for the mute policy synced over PEP (chatsync.tcl + notify.tcl):
-# the verbs, the expiry, the published list, a remote list
-# applied without republishing, the chat-list row fields.
+# Tests for the mute policy synced through the sync store (chatsync.tcl +
+# notify.tcl, docs/protocol/sync-0.md section 7.4): the verbs, the expiry,
+# each chat's entry mute/<chat> put in the store, another device's entry
+# applied without writing it back, a tombstone, the chat-list row fields;
+# nothing goes to the old node https://ns.another.im/mute/0, read once at
+# the move. The account here has no OMEMO identity: the store stays local
+# (test_chatsync_publish.tcl has one, and a real merge).
 package require tcltest
 namespace import ::tcltest::*
 package require tacky::testhelpers
@@ -10,13 +14,14 @@ set NS_MUTE https://ns.another.im/mute/0
 
 set mute_env [tacky_env -mock conn -own-pep 1 -account $acc -extra-setup {
     set ::settings {}
+    set ::mute_seq 0
     tacky listen notify <Settings> {apply {{ev} {
         lappend ::settings [list [dict get $ev -jid] [dict get $ev -muted] \
             [dict get $ev -mentions] [dict get $ev -until]]
     }}}
 }]
 
-# The publish IQs written for the mute node, newest last.
+# The publish IQs written for the old mute node: none since 1.3.11.
 proc mute_publishes {} {
     set out {}
     foreach st [$::_client conn get_written] {
@@ -25,38 +30,55 @@ proc mute_publishes {} {
     return $out
 }
 
-# {jid muted mentions until} per <chat/> of the newest published list.
+proc mute_tier {} { $::_client sync tier open }
+
+# The value of $jid's entry in the store, "" for none, `deleted` for a
+# tombstone.
+proc mute_entry {jid} {
+    set e [[mute_tier] own_get mute/$jid]
+    if {$e eq ""} { return "" }
+    if {[dict get $e del]} { return deleted }
+    dict get $e value
+}
+
+# {jid muted mentions until} per mute/ entry of the store, as the old list
+# said it (0|1, until "" for none).
 proc mute_published_list {} {
-    set st [lindex [mute_publishes] end]
-    if {$st eq ""} { return {} }
     set out {}
-    xsearch $st pubsub publish item chats chat -script c {
-        lappend out [list [xsearch $c -get @jid] [xsearch $c -get @muted] \
-            [xsearch $c -get @mentions] [xsearch $c -get @until]]
+    foreach {key e} [[mute_tier] own_list mute/] {
+        set v [::tacky::core::json::parse [dict get $e value]]
+        lappend out [list [string range $key 5 end] [expr {[dict get $v muted] ? 1 : 0}] \
+            [expr {[dict get $v mentions] ? 1 : 0}] [dict getdef $v until ""]]
     }
     return [lsort $out]
 }
 
-# A PEP event from our own account carrying a mute list.
+# An entry's JSON: muted, mentions, until ("" none) and $extra members
+# (quiet as a boolean, back as a string).
+proc mute_json {muted mentions until {extra {}}} {
+    set m [list muted [expr {$muted ? "true" : "false"}] mentions [expr {$mentions ? "true" : "false"}]]
+    if {[dict exists $extra quiet]} { lappend m quiet [expr {[dict get $extra quiet] ? "true" : "false"}] }
+    if {$until ne ""} { lappend m until [::tacky::core::json::string $until] }
+    if {[dict exists $extra back]} { lappend m back [::tacky::core::json::string [dict get $extra back]] }
+    ::tacky::core::json::object {*}$m
+}
+
+# Another device's entry for $jid ($value, or a tombstone for "") as the
+# store hands it to its watchers once merged: newer than anything here,
+# written by device 9.
+proc mute_remote_entry {jid value} {
+    set T [mute_tier]
+    set ts [expr {[clock microseconds] + 1000000 + [incr ::mute_seq]}]
+    $T put tacky mute/$jid $value $ts 9 [expr {$value eq "" ? 1 : 0}]
+    $T Notify mute/$jid [$T raw tacky mute/$jid] 1
+}
+
+# Entries from another device, {jid muted mentions until} each.
 proc mute_remote {chats} {
-    $::_client conn feed [j message -from $::acc -type headline {
-        j event -ns http://jabber.org/protocol/pubsub#event {
-            j items -node $::NS_MUTE {
-                j item -id current {
-                    j chats -ns $::NS_MUTE {
-                        foreach c $chats {
-                            lassign $c jid muted mentions until
-                            if {$until eq ""} {
-                                j chat -jid $jid -muted $muted -mentions $mentions
-                            } else {
-                                j chat -jid $jid -muted $muted -mentions $mentions -until $until
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }]
+    foreach c $chats {
+        lassign $c jid muted mentions until
+        mute_remote_entry $jid [mute_json $muted $mentions $until]
+    }
 }
 
 proc mute_policy {jid} {
@@ -70,13 +92,13 @@ proc mute_incoming {from body} {
     }]
 }
 
-test mute-verb-mutes-and-publishes {chats mute mutes the chat forever and publishes the list} \
+test mute-verb-mutes-and-puts-its-entry {chats mute mutes the chat forever and puts its entry in the sync store; nothing goes to the old node} \
     {*}$mute_env -body {
         $::_client conn clear
         tacky chats mute -acc $acc -jid alice@example.com
-        list [mute_policy alice@example.com] [mute_published_list] \
+        list [mute_policy alice@example.com] [mute_entry alice@example.com] \
             [llength [mute_publishes]]
-    } -result {{1 1 never} {{alice@example.com 1 1 never}} 1}
+    } -result {{1 1 never} {{"muted":true,"mentions":true,"until":"never"}} 0}
 
 # The `chats` verbs hand their work to chatsync's; a host's token is answered
 # by one of them, not by both.
@@ -93,20 +115,19 @@ test mute-chats-verbs-answer-once {chats mute and unmute, handing their work to 
         set out
     } -result {result result}
 
-test mute-publish-options-are-private {the list is published XEP-0223 style: whitelist, persisted} \
+test mute-a-change-puts-only-its-chat {a change puts the entry of its own chat alone, at a newer stamp; the other chats' entries stay as they were} \
     {*}$mute_env -body {
-        $::_client conn clear
         tacky chats mute -acc $acc -jid alice@example.com
-        set st [lindex [mute_publishes] end]
-        set fields {}
-        xsearch $st pubsub publish-options x field -script f {
-            lappend fields [xsearch $f -get @var] [xsearch $f value -get body]
-        }
-        list [dict get $fields pubsub#access_model] [dict get $fields pubsub#persist_items] \
-            [xsearch $st pubsub publish item -get @id]
-    } -result {whitelist true current}
+        tacky chats mute -acc $acc -jid bob@example.com
+        set a [[mute_tier] own_get mute/alice@example.com]
+        set b [[mute_tier] own_get mute/bob@example.com]
+        tacky chats unmute -acc $acc -jid bob@example.com
+        set b2 [[mute_tier] own_get mute/bob@example.com]
+        list [expr {[[mute_tier] own_get mute/alice@example.com] eq $a}] \
+            [expr {[dict get $b2 ts] > [dict get $b ts]}] [dict get $b2 value]
+    } -result {1 1 {{"muted":false,"mentions":true,"quiet":false}}}
 
-test mute-until-seconds {-until N mutes for N seconds from now, published as RFC 3339} \
+test mute-until-seconds {-until N mutes for N seconds from now, its entry's until in RFC 3339} \
     {*}$mute_env -body {
         $::_client conn clear
         set before [clock seconds]
@@ -142,34 +163,18 @@ test mute-expired-room-reads-mentions-only \
         list $first $second [$::_client setting get -key notify_until] [$::_client notify ownLevel $room]
     } -result {{1 1 {}} {1 1 {}} {} {level mentions until {}}}
 
-test mute-expired-is-published-as-the-default \
-    {the next publish after a mute lapsed says what the lapse made of the chat (a room muted with mentions, a 1:1 chat unmuted), not the mute with its end cut off, which another device would read as a mute for good; the mirror follows} \
-    {*}$mute_env -body {
-        set room room@conf.example.com?join
-        set gone [expr {[clock seconds] - 5}]
-        $::_client notify set -chat $room -muted 1 -mentions 0 -until $gone
-        $::_client notify set -chat bob@example.com -muted 1 -until $gone
-        $::_client conn clear
-        tacky chats mute -acc $acc -jid alice@example.com
-        list [mute_published_list] \
-            [dict get [$::_client setting get -key chatsync_mutes] $room] \
-            [dict get [$::_client setting get -key chatsync_mutes] bob@example.com]
-    } -result {{{alice@example.com 1 1 never} {bob@example.com 0 1 {}} {room@conf.example.com?join 1 1 {}}} {muted 1 mentions 1 until {}} {muted 0 mentions 1 until {}}}
-
-test mute-unmute {chats unmute clears the mute and republishes the list with it off} \
+test mute-unmute {chats unmute clears the mute and puts the chat's entry with it off} \
     {*}$mute_env -body {
         tacky chats mute -acc $acc -jid alice@example.com
-        $::_client conn clear
         tacky chats unmute -acc $acc -jid alice@example.com
         list [mute_policy alice@example.com] [mute_published_list]
     } -result {{0 1 {}} {{alice@example.com 0 1 {}}}}
 
 test mute-unmute-room-is-mentions-only \
-    {chats unmute on a room lands on the room's default, muted with mentions through, and publishes it so; a room on every message is set with notify set -muted 0 and keeps it} \
+    {chats unmute on a room lands on the room's default, muted with mentions through, and its entry says so; a room on every message is set with notify set -muted 0 and keeps it} \
     {*}$mute_env -body {
         set room room@conf.example.com?join
         tacky chats mute -acc $acc -jid $room
-        $::_client conn clear
         tacky chats unmute -acc $acc -jid $room
         set after [mute_policy $room]
         set list [mute_published_list]
@@ -178,7 +183,7 @@ test mute-unmute-room-is-mentions-only \
     } -result {{1 1 {}} {{room@conf.example.com?join 1 1 {}}} {0 1 {}}}
 
 test mute-room-is-quiet \
-    {chats mute on a room turns its mentions off too, so the room is muted outright (notify ownLevel none) and published so; chats unmute puts it back on mentions only} \
+    {chats mute on a room turns its mentions off too, so the room is muted outright (notify ownLevel none) and its entry says so; chats unmute puts it back on mentions only} \
     {*}$mute_env -body {
         set room room@conf.example.com?join
         $::_client conn clear
@@ -203,52 +208,114 @@ test mute-mirrored-in-account-settings {the list survives in the account's setti
         dict get [$::_client setting get -key chatsync_mutes] alice@example.com
     } -result {muted 1 mentions 1 until never}
 
-test mute-remote-list-applied-without-republish \
-    {a list from another device is applied and not published back} \
+test mute-remote-entry-applied-not-written-back \
+    {another device's entry is applied, told as notify <Settings>, and not written back: the entry stays the other device's} \
     {*}$mute_env -body {
-        $::_client conn clear
+        set ::settings {}
         mute_remote {{bob@example.com 1 0 never} {room@conf.example.com?join 0 1 ""}}
         list [mute_policy bob@example.com] [mute_policy room@conf.example.com?join] \
-            [llength [mute_publishes]]
-    } -result {{1 0 never} {0 1 {}} 0}
+            [dict get [[mute_tier] own_get mute/bob@example.com] dev] \
+            [dict get [[mute_tier] own_get mute/room@conf.example.com?join] dev] $::settings
+    } -result {{1 0 never} {0 1 {}} 9 9 {{bob@example.com 1 0 never} {room@conf.example.com?join 0 1 {}}}}
 
-test mute-remote-list-drops-the-unlisted \
-    {a chat this device muted that the remote list no longer carries returns to its default} \
+test mute-remote-tombstone-returns-the-chat-to-its-default \
+    {a tombstone from another device returns the chat to its kind's default (a 1:1 chat unmuted, a room muted with mentions) with no policy of its own; the chats it does not name keep theirs} \
+    {*}$mute_env -body {
+        set room room@conf.example.com?join
+        tacky chats mute -acc $acc -jid alice@example.com
+        tacky notify set -acc $acc -chat $room -muted 0
+        tacky chats mute -acc $acc -jid carol@example.com
+        mute_remote_entry alice@example.com ""
+        mute_remote_entry $room ""
+        list [mute_policy alice@example.com] [mute_policy $room] \
+            [$::_client chatsync hasPolicy alice@example.com] [$::_client chatsync hasPolicy $room] \
+            [mute_policy carol@example.com] [mute_entry alice@example.com]
+    } -result {{0 1 {}} {1 1 {}} 0 0 {1 1 never} deleted}
+
+test mute-two-devices-muting-different-chats-keep-both \
+    {a chat muted here and another chat muted on another device at once both stay muted, here and in the store: one chat's change never takes the other's back (the old whole list lost one side)} \
     {*}$mute_env -body {
         tacky chats mute -acc $acc -jid alice@example.com
-        tacky chats unmute -acc $acc -jid room@conf.example.com?join
         mute_remote {{bob@example.com 1 1 never}}
-        list [mute_policy alice@example.com] [mute_policy room@conf.example.com?join] \
-            [mute_policy bob@example.com]
-    } -result {{0 1 {}} {1 1 {}} {1 1 never}}
+        list [mute_policy alice@example.com] [mute_policy bob@example.com] \
+            [lmap c [mute_published_list] { lindex $c 0 }]
+    } -result {{1 1 never} {1 1 never} {alice@example.com bob@example.com}}
 
 test mute-remote-entry-that-is-no-chat-jid-is-dropped \
-    {a listed chat whose jid is no chat JID takes no policy (the list goes on to the push server); the rest is applied} \
+    {an entry whose key names no chat JID, or whose value is no mute, takes no policy (the list goes on to the push server); the rest is applied} \
     {*}$mute_env -body {
-        mute_remote {{"@@not a jid" 1 0 never} {"" 1 0 never} {bob@example.com 1 0 never} {room@conf.example.com?join 0 1 ""}}
-        list [$::_client chatsync hasPolicy "@@not a jid"] [$::_client chatsync hasPolicy ""] \
+        mute_remote {{"@@not a jid" 1 0 never} {bob@example.com 1 0 never} {room@conf.example.com?join 0 1 ""}}
+        mute_remote_entry carol@example.com {{"muted":true}}
+        mute_remote_entry dave@example.com {not json}
+        list [$::_client chatsync hasPolicy "@@not a jid"] \
             [lsort [$::_client chatsync policyChats]] [mute_policy bob@example.com]
-    } -result {0 0 {bob@example.com room@conf.example.com?join} {1 0 never}}
+    } -result {0 {bob@example.com room@conf.example.com?join} {1 0 never}}
 
-test mute-remote-until-in-the-past-is-unmuted {a remote mute already expired reads unmuted} \
+test mute-remote-until-in-the-past-is-unmuted {a remote mute already expired reads as what the lapse made of it: a 1:1 chat unmuted, a room back on mentions only} \
     {*}$mute_env -body {
-        mute_remote {{bob@example.com 1 1 2001-01-01T00:00:00Z}}
-        mute_policy bob@example.com
-    } -result {0 1 {}}
+        mute_remote {{bob@example.com 1 1 2001-01-01T00:00:00Z} {room@conf.example.com?join 1 0 2001-01-01T00:00:00Z}}
+        list [mute_policy bob@example.com] [mute_policy room@conf.example.com?join]
+    } -result {{0 1 {}} {1 1 {}}}
 
-test mute-ready-reads-the-node {connecting reads the mute node once} \
+# This device has no OMEMO identity and none on its way (as with OMEMO
+# left out of the build): its store is local at once.
+proc mute_no_identity {} {
+    set [$::_client omemo info vars HaveExtension] 0
+}
+
+# The reads of the old node this client sent.
+proc mute_old_reads {} {
+    set out {}
+    foreach st [$::_client conn get_written] {
+        if {[xsearch $st pubsub items -get @node] eq $::NS_MUTE} { lappend out $st }
+    }
+    return $out
+}
+
+test mute-a-session-reads-the-old-node-once-to-move \
+    {a device without an OMEMO identity reads the old node once, at its first session's settled store, puts its list and marks the move; the next session reads nothing, and nothing ever goes to the old node} \
     {*}$mute_env -body {
+        tacky chats mute -acc $acc -jid alice@example.com
+        mute_no_identity
         $::_client conn clear
         $::_client conn configure -bound-jid $acc/laptop
         $::_client conn fire_ready 0
         update
-        set nodes {}
-        foreach st [$::_client conn get_written] {
-            set n [xsearch $st pubsub items -get @node]
-            if {$n ne ""} { lappend nodes $n }
-        }
-        expr {$::NS_MUTE in $nodes}
-    } -result 1
+        set reads [mute_old_reads]
+        $::_client conn feed [j iq -type result -from $acc -id [xsearch [lindex $reads 0] -get @id] {
+            j pubsub -ns http://jabber.org/protocol/pubsub { j items -node $::NS_MUTE }
+        }]
+        update
+        set moved [list [$::_client sync moved mute] [$::_client sync was_moved open mute]]
+        $::_client conn clear
+        $::_client conn fire_ready 0
+        update
+        list [llength $reads] $moved [llength [mute_old_reads]] [llength [mute_publishes]] \
+            [mute_policy alice@example.com] [mute_entry alice@example.com]
+    } -result {1 {1 1} 0 0 {1 1 never} {{"muted":true,"mentions":true,"until":"never"}}}
+
+test mute-a-list-in-clear-is-moved-by-a-device-without-an-identity \
+    {a list in clear on the old node (a device without OMEMO wrote it) is read once by a device without an OMEMO identity that kept no stamp and put into the store; a chat muted here since keeps its mute, its entry being newer than the list} \
+    {*}$mute_env -body {
+        tacky chats mute -acc $acc -jid alice@example.com
+        mute_no_identity
+        $::_client conn clear
+        $::_client conn configure -bound-jid $acc/laptop
+        $::_client conn fire_ready 0
+        update
+        $::_client conn feed [j iq -type result -from $acc -id [xsearch [lindex [mute_old_reads] 0] -get @id] {
+            j pubsub -ns http://jabber.org/protocol/pubsub {
+                j items -node $::NS_MUTE {
+                    j item -id current {
+                        j chats -ns $::NS_MUTE { j chat -jid bob@example.com -muted 1 -mentions 1 -until never }
+                    }
+                }
+            }
+        }]
+        update
+        list [mute_policy alice@example.com] [mute_policy bob@example.com] [mute_published_list] \
+            [dict get [[mute_tier] own_get mute/bob@example.com] ts] [$::_client sync moved mute]
+    } -result {{1 1 never} {1 1 never} {{alice@example.com 1 1 never} {bob@example.com 1 1 never}} 1 1}
 
 test mute-chatlist-row-fields {the chat row carries muted and muted_until} \
     {*}$mute_env -body {
@@ -286,19 +353,29 @@ test mute-silences-notifications {a muted chat raises no notify <Notify>} \
     } -result {alice@example.com}
 
 
-test mute-node-purge-returns-every-chat-to-its-default \
-    {a purge of the mute node from our own account unmutes a muted 1:1 chat and republishes nothing} \
+test mute-an-event-of-the-old-node-changes-nothing \
+    {a PEP event of the old node from our own account -- a list, a purge -- is not read: the policy here stays, and nothing is published} \
     {*}$mute_env -body {
         tacky chats mute -acc $acc -jid bob@example.com
         $::_client conn clear
+        $::_client conn feed [j message -from $::acc -type headline {
+            j event -ns http://jabber.org/protocol/pubsub#event {
+                j items -node $::NS_MUTE {
+                    j item -id current {
+                        j chats -ns $::NS_MUTE { j chat -jid carol@example.com -muted 1 -mentions 1 }
+                    }
+                }
+            }
+        }]
         $::_client conn feed [j message -from $::acc -type headline {
             j event -ns http://jabber.org/protocol/pubsub#event {
                 j purge -node $::NS_MUTE
             }
         }]
         list [dict get [tacky notify get -acc $acc -chat bob@example.com] muted] \
+            [dict get [tacky notify get -acc $acc -chat carol@example.com] muted] \
             [llength [mute_publishes]] [$::_client chatsync hasPolicy bob@example.com]
-    } -result {0 0 0}
+    } -result {1 0 0 1}
 
 # -- a room's mute with its mentions through, and where a timed mute lapses to
 
@@ -309,20 +386,18 @@ proc mute_lapse {chat} {
     $::_client setting set -key notify_until -value $all
 }
 
-# {chat back} per <chat/> of the newest published list that carries back.
+# {chat back} per mute/ entry of the store that carries back.
 proc mute_published_back {} {
-    set st [lindex [mute_publishes] end]
     set out {}
-    xsearch $st pubsub publish item chats chat -script c {
-        if {[xsearch $c -get @back] ne ""} {
-            lappend out [list [xsearch $c -get @jid] [xsearch $c -get @back]]
-        }
+    foreach {key e} [[mute_tier] own_list mute/] {
+        set v [::tacky::core::json::parse [dict get $e value]]
+        if {[dict exists $v back]} { lappend out [list [string range $key 5 end] [dict get $v back]] }
     }
     return $out
 }
 
 test mute-room-with-mentions-is-mentions-only-for-the-time \
-    {chats mute -mentions 1 on a room keeps its mentions alerting until the end (ownLevel mentions, the chat row's notify mentions) and publishes it so; -mentions 0 silences it (ownLevel none)} \
+    {chats mute -mentions 1 on a room keeps its mentions alerting until the end (ownLevel mentions, the chat row's notify mentions) and its entry says so; -mentions 0 silences it (ownLevel none)} \
     {*}$mute_env -body {
         set room room@conf.example.com?join
         set quiet quiet@conf.example.com?join
@@ -334,7 +409,7 @@ test mute-room-with-mentions-is-mentions-only-for-the-time \
     } -result {{1 1} mentions {1 0} none {{quiet@conf.example.com?join 1 0} {room@conf.example.com?join 1 1}}}
 
 test mute-room-on-every-message-lapses-back-to-it \
-    {a room on every message muted for a time goes back to every message when the mute lapses, not to the room's default; the published list carries back='all' while the mute runs} \
+    {a room on every message muted for a time goes back to every message when the mute lapses, not to the room's default; its entry carries "back":"all" while the mute runs} \
     {*}$mute_env -body {
         set room room@conf.example.com?join
         $::_client notify set -chat $room -muted 0
@@ -387,24 +462,14 @@ test mute-chat-ignores-mentions \
     } -result {{{1 1} none} {{1 1} none} {} {0 1 {}} {}}
 
 test mute-remote-back-is-applied-and-lapses-there \
-    {a remote list's back on a room's timed mute is kept and the room lapses to it; one on a mute with no end, on a 1:1 chat, or of another value is dropped; an entry without it (an older device) lapses to the default} \
+    {a remote entry's back on a room's timed mute is kept and the room lapses to it; one on a mute with no end, on a 1:1 chat, or of another value is dropped; an entry without it lapses to the default} \
     {*}$mute_env -body {
         set until [clock format [expr {[clock seconds] + 3600}] -format "%Y-%m-%dT%H:%M:%SZ" -gmt 1]
-        $::_client conn feed [j message -from $::acc -type headline {
-            j event -ns http://jabber.org/protocol/pubsub#event {
-                j items -node $::NS_MUTE {
-                    j item -id current {
-                        j chats -ns $::NS_MUTE {
-                            j chat -jid a@conf.example.com?join -muted 1 -mentions 0 -until $until -back all
-                            j chat -jid b@conf.example.com?join -muted 1 -mentions 0 -until never -back all
-                            j chat -jid c@conf.example.com?join -muted 1 -mentions 0 -until $until
-                            j chat -jid d@conf.example.com?join -muted 1 -mentions 0 -until $until -back loud
-                            j chat -jid alice@example.com -muted 1 -mentions 1 -until $until -back all
-                        }
-                    }
-                }
-            }
-        }]
+        mute_remote_entry a@conf.example.com?join [mute_json 1 0 $until {back all}]
+        mute_remote_entry b@conf.example.com?join [mute_json 1 0 never {back all}]
+        mute_remote_entry c@conf.example.com?join [mute_json 1 0 $until]
+        mute_remote_entry d@conf.example.com?join [mute_json 1 0 $until {back loud}]
+        mute_remote_entry alice@example.com [mute_json 1 1 $until {back all}]
         set backs [lmap c {a@conf.example.com?join b@conf.example.com?join c@conf.example.com?join
                            d@conf.example.com?join alice@example.com} { $::_client notify Back $c }]
         set mirror [dict get [$::_client setting get -key chatsync_mutes] a@conf.example.com?join]
@@ -412,25 +477,21 @@ test mute-remote-back-is-applied-and-lapses-there \
         list $backs [dict get $mirror back] [mute_policy a@conf.example.com?join] [mute_policy c@conf.example.com?join]
     } -result {{all {} {} {} {}} all {0 1 {}} {1 1 {}}}
 
-test mute-back-round-trips-through-the-published-list \
-    {the back this device publishes is the one another device applies: the list read back from the node gives the room the same lapse} \
+test mute-back-round-trips-through-the-store \
+    {the back this device puts is the one another device applies: the entry read back from the store gives the room the same lapse} \
     {*}$mute_env -body {
         set room room@conf.example.com?join
         $::_client notify set -chat $room -muted 0
         tacky chats mute -acc $acc -jid $room -until 3600
-        set chats [lindex [xsearch [lindex [mute_publishes] end] pubsub publish item chats] 0]
-        # A fresh start of the policy, as on another device, then the list.
+        set value [mute_entry $room]
+        # A fresh start of the policy, as on another device, then the entry.
         $::_client notify SetBack $room ""
         $::_client notify set -chat $room -muted 1 -mentions 1 -until ""
-        $::_client conn feed [j message -from $::acc -type headline {
-            j event -ns http://jabber.org/protocol/pubsub#event {
-                j items -node $::NS_MUTE { j item -id current { j #as-is $chats } }
-            }
-        }]
+        mute_remote_entry $room $value
         set back [$::_client notify Back $room]
         mute_lapse $room
-        list $back [mute_policy $room]
-    } -result {all {0 1 {}}}
+        list [string match {*"back":"all"*} $value] $back [mute_policy $room]
+    } -result {1 all {0 1 {}}}
 
 test mute-silenced-room-stays-silenced-after-a-timed-mute \
     {a room silenced for good, then muted for a time, comes back silenced when that mute lapses, not on mentions only} \
@@ -444,7 +505,7 @@ test mute-silenced-room-stays-silenced-after-a-timed-mute \
     } -result {none {1 0 {}} none}
 
 test mute-an-older-devices-republish-keeps-our-back \
-    {a list republished by a device that knows no back (its entry for our timed room mute the same but for back) keeps the back here; an entry that changed the mute takes the default} \
+    {an entry without back (the old list's rule: an older device left it off) the same as ours but for back keeps the back here; an entry that changed the mute takes the default} \
     {*}$mute_env -body {
         set room room@conf.example.com?join
         set other other@conf.example.com?join
@@ -461,37 +522,25 @@ test mute-an-older-devices-republish-keeps-our-back \
 
 # -- quiet (since 1.3.0, libtacky#57) ------------------------------------------
 
-test mute-quiet-round-trips-through-the-published-list \
-    {a quiet chat goes out as quiet='1', an unmuted one as quiet='0', a muted one without it; a remote list's quiet='1' is applied without republishing} \
+test mute-quiet-round-trips-through-the-store \
+    {a quiet chat's entry says "quiet":true, an unmuted one's "quiet":false, a muted one's none; a remote entry's quiet is applied, never on a muted chat, and not written back} \
     {*}$mute_env -body {
         tacky notify set -acc $acc -chat alice@example.com -quiet 1
         tacky notify set -acc $acc -chat bob@example.com -muted 0
         tacky chats mute -acc $acc -jid carol@example.com
-        set st [lindex [mute_publishes] end]
-        set out {}
-        xsearch $st pubsub publish item chats chat -script c {
-            lappend out [list [xsearch $c -get @jid] [xsearch $c -get @quiet]]
-        }
-        set n [llength [mute_publishes]]
-        $::_client conn feed [j message -from $::acc -type headline {
-            j event -ns http://jabber.org/protocol/pubsub#event {
-                j items -node $::NS_MUTE {
-                    j item -id current {
-                        j chats -ns $::NS_MUTE {
-                            j chat -jid dave@example.com -muted 0 -mentions 1 -quiet 1
-                            j chat -jid erin@example.com -muted 1 -mentions 1 -quiet 1
-                        }
-                    }
-                }
-            }
+        set out [lmap c {alice@example.com bob@example.com carol@example.com} {
+            set v [::tacky::core::json::parse [mute_entry $c]]
+            list $c [dict getdef $v quiet ""]
         }]
-        list [lsort $out] [dict get [$::_client notify get -chat dave@example.com] quiet] \
+        mute_remote_entry dave@example.com [mute_json 0 1 "" {quiet 1}]
+        mute_remote_entry erin@example.com [mute_json 1 1 "" {quiet 1}]
+        list $out [dict get [$::_client notify get -chat dave@example.com] quiet] \
             [dict get [$::_client notify get -chat erin@example.com] quiet] \
-            [expr {[llength [mute_publishes]] - $n}]
-    } -result {{{alice@example.com 1} {bob@example.com 0} {carol@example.com {}}} 1 0 0}
+            [dict get [[mute_tier] own_get mute/dave@example.com] dev]
+    } -result {{{alice@example.com true} {bob@example.com false} {carol@example.com {}}} 1 0 9}
 
 test mute-an-older-devices-republish-keeps-our-quiet \
-    {a list from a device that knows no quiet (the entry the same but for the attribute) keeps the quiet here; an entry that changed the policy does not} \
+    {an entry without quiet (the old list's rule: a device older than 1.3.0 left it off) the same as ours but for it keeps the quiet here; an entry that changed the policy does not} \
     {*}$mute_env -body {
         tacky notify set -acc $acc -chat alice@example.com -quiet 1
         tacky notify set -acc $acc -chat bob@example.com -quiet 1
@@ -499,3 +548,55 @@ test mute-an-older-devices-republish-keeps-our-quiet \
         list [dict get [$::_client notify get -chat alice@example.com] quiet] \
             [dict get [$::_client notify get -chat bob@example.com] quiet]
     } -result {1 0}
+
+# -- the store refusing, and a room's bookmark ---------------------------------
+
+test mute-a-full-store-keeps-the-mute-here \
+    {a mute the store refuses (its bucket full: TACKY SYNC FULL) stays on this device, mirrored and alerting as muted, and is logged; nothing raises} \
+    {*}$mute_env -body {
+        set T [mute_tier]
+        set bid [::tacky_sync::BidOf tacky mute/bob@example.com]
+        # The bucket filled until not even a short entry fits.
+        set i 0
+        foreach size {16000 1000 100 10} {
+            while 1 {
+                while {[::tacky_sync::BidOf tacky x/k[incr i]] ne $bid} {}
+                if {[catch {$T own_set x/k$i [string repeat y $size]}]} break
+            }
+        }
+        set ::mute_log {}
+        set saved [list [jlog cget -logproc] [jlog cget -defaultlevel]]
+        jlog configure -logproc {apply {{r} { lappend ::mute_log [dict get $r -text] }}} -defaultlevel debug
+        try {
+            set code [catch {tacky chats mute -acc $acc -jid bob@example.com}]
+        } finally {
+            jlog configure -logproc [lindex $saved 0] -defaultlevel [lindex $saved 1]
+        }
+        list $code [mute_policy bob@example.com] [mute_entry bob@example.com] \
+            [dict get [$::_client setting get -key chatsync_mutes] bob@example.com] \
+            [llength [lsearch -all -glob $::mute_log "chatsync: the mute of bob@example.com stays on this device, not synced: *"]]
+    } -result {0 {1 1 never} {} {muted 1 mentions 1 until never} 1}
+
+# A room's XEP-0492 setting stays the bookmark's (bookmarks.tcl), beside
+# the store's entry: neither writes the other; a policy set for the room
+# comes first (notify ShouldNotify), and a room with none follows the
+# bookmark, as with the old list.
+test mute-a-rooms-store-entry-and-its-bookmark-setting-do-not-fight \
+    {a room's bookmark <notify/> is written and read as before; a store entry for the room comes before it and leaves it as it is, a mute here writes no <notify/>, and once the entry is a tombstone the bookmark governs again} \
+    {*}$mute_env -body {
+        set room room@conf.example.com
+        $::_client bookmarks Put [dict create jid $room name Room autojoin 0 nick "" password "" extensions_xml ""]
+        $::_client bookmarks set_notification -jid $room -value always
+        set before [list [$::_client bookmarks get_notification -jid $room] [mute_policy $room?join] \
+            [$::_client chatsync hasPolicy $room?join]]
+        mute_remote {{room@conf.example.com?join 1 0 never}}
+        set entry [list [mute_policy $room?join] [$::_client bookmarks get_notification -jid $room]]
+        $::_client conn clear
+        tacky chats mute -acc $acc -jid $room?join -until 3600
+        set written 0
+        foreach st [$::_client conn get_written] {
+            if {[xsearch $st pubsub publish -get @node] eq "urn:xmpp:bookmarks:1"} { incr written }
+        }
+        mute_remote_entry $room?join ""
+        list $before $entry $written [$::_client bookmarks get_notification -jid $room] [mute_policy $room?join]
+    } -result {{always {0 1 {}} 0} {{1 0 never} always} 0 always {0 1 {}}}

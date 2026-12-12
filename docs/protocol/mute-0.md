@@ -1,12 +1,25 @@
 # Synced mute list (`https://ns.another.im/mute/0`)
 
+> **Superseded in 1.3.11** by the sync store's open tier: one entry
+> `mute/<chat>` per chat ([sync-0.md §7.4](sync-0.md#74-libtackys-own-entries-space-tacky-since-1311)).
+> This node is read once per device to move its list into the store
+> (§7.5 there), then never read, written, sealed again or advertised; it is
+> not deleted. What follows describes the node as 1.3.10 and older use it.
+> A 1.3.10 device sees the list as it was last written here, and goes on
+> reading and writing it with other 1.3.10 devices; it gets no change from
+> updated devices nor they from it until it updates, when its list is
+> merged in at its stamp. A room's mute still reaches it through the
+> bookmark's XEP-0492 setting where the host writes one. A device without
+> an OMEMO identity no longer publishes its list in clear: its store stays
+> on the device.
+
 | | |
 |---|---|
 | **Namespace** | `https://ns.another.im/mute/0` (PEP node and payload) |
-| **Status** | Implemented; listed under XEP-0223 in docs/features.md (no row of its own) |
+| **Status** | Superseded in v1.3.11 by `mute/<chat>` entries of [sync/0](sync-0.md) (read once to move, never written) |
 | **Since** | v0.9.9-alpha3 (under an older prefix); `https://ns.another.im/mute/0` since v1.3.0-beta4 (its `urn:` name of README.md's rename table from v1.0.0-alpha7); sealed since v1.0.0-alpha5; `back` since v1.0.5; stamp order since 1.1.0-beta1; `quiet` since v1.3.0 |
-| **Code** | `tacky/xmpp/modules/chatsync.tcl` (`mute`, `unmute`, `OnSettings`, `PublishMutes`, `StatePayloadOut`, `StatePayloadIn`, `ApplyMuteItem`), `tacky/xmpp/modules/notify.tcl` (the policy), `tacky/xmpp/modules/push.tcl` (push mute lists) |
-| **Disco feature** | `https://ns.another.im/mute/0+notify` (`chatsync.tcl:constructor`) |
+| **Code** | `tacky/xmpp/modules/chatsync.tcl` (since 1.3.11 the move: `OnSettled`, `OnOldRead`, `OldPayload`, `OldApply`, `Move`; until 1.3.10 `PublishMutes`, `StatePayloadOut`, `StatePayloadIn`, `ApplyMuteItem`), `tacky/xmpp/modules/notify.tcl` (the policy), `tacky/xmpp/modules/push.tcl` (push mute lists) |
+| **Disco feature** | `https://ns.another.im/mute/0+notify` until v1.3.10; none since v1.3.11 |
 | **Depends on** | XEP-0163, XEP-0223, [sealed-1.md](sealed-1.md) |
 
 ## 1. Purpose and requirements
@@ -30,6 +43,9 @@ The whole list is one item; the last writer wins.
   here (§5). The wire is unchanged: every sealed list ever written carries
   its stamp on `<sealed/>`, covered by the signature, so the lists of
   v1.0.0-alpha5 to 1.0.x are ordered the same way.
+- Superseded in v1.3.11: read once to move into the sync store under the
+  reader's rules of §5 (no publish, no `+notify`, no re-seal, no event
+  handled); never written again, in clear or sealed.
 
 ## 3. Wire format
 

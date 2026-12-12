@@ -1,59 +1,64 @@
 # tacky_chatsync - the account's per-chat mute policy, synced to its other
-# devices through a private PEP node (docs/protocol/mute-0.md), the item
-# sealed under our PTE mechanism https://ns.another.im/sealed/1 (pte_seal.tcl,
-# whose header says how an item is sealed, signed and read, and why).
+# devices through the sync store's open tier (sync.tcl): one entry per
+# chat in libtacky's space `tacky`, key mute/<chat>
+# (docs/protocol/sync-0.md section 7.4), since 1.3.11. Until 1.3.10 it
+# was one whole list on a PEP node of its own (docs/protocol/mute-0.md),
+# which is now only read once, to move it into the store (below).
 #
 # Drafts, pinned messages, chat styles and the publish flag were here until
 # 1.3.0; they are the hosts' now, kept in the sync store (sync.tcl), and
 # their old nodes are deleted once, unread (cleanup.tcl).
 #
-# A device without an OMEMO identity (or a build without OMEMO) cannot seal:
-# its mute list is published in clear, the element itself as the item's
-# payload, as before PTE. A device that joins later reads it once a device
-# of ours that can seals it again to it (pte_seal.tcl, sealing again);
-# until then it publishes no mute list over the account's: a chat muted
-# there meanwhile is held, and goes up over the account's list once that
-# list is read here, its other chats kept. Since an event can be missed, a
-# read that found the list sealed to other devices only reads the node
-# again after pte_seal's REFETCH_MS (Refetch).
+# The entry: key mute/<chat> (a bare JID, or room@service?join for a
+# room), its value compact JSON, members in this order, absent ones left
+# out (the old <chat/>'s attributes):
 #
-# The node:
+#   {"muted":true|false,"mentions":true|false,"quiet":true|false,
+#    "until":"never"|"<RFC 3339>","back":"all|quiet|mentions|none"}
 #
-#   https://ns.another.im/mute/0    one item, id `current`, the whole list each time:
-#       <chats xmlns='https://ns.another.im/mute/0'>
-#         <chat jid='J' muted='0|1' mentions='0|1' ?quiet='1'? until='never|RFC3339'
-#               back='all|quiet|mentions|none'/>...
-#       </chats>
-#     quiet (since 1.3.0) on every chat not muted, 1 for a quiet one (notify
-#     Quiet), 0 otherwise; a list without it is an older device's, and a
-#     chat it did not change keeps the quiet this device has.
-#     back (since 1.0.5, all|mentions|none; quiet since 1.3.0) only on a
-#     room's mute with an end: the level the room goes back to when it lapses (notify Back);
-#     without it, as an older device writes and reads it, the room's
-#     default -- save that an entry the same as ours but for a missing
-#     back (an older device republishing the list) keeps ours.
-#     sealed under PTE (the item's stamp: when it was published, past the
-#     stamp here). A chat that is not listed has the default policy (a room
-#     starts muted with mentions on, a 1:1 chat unmuted -- messagestore
-#     notifyPolicy). Last writer wins; the list is small. A sealed
-#     list is applied only when its stamp is newer than the one
-#     kept here (setting chatsync_mutes_ts: the last list sealed here or
-#     applied), so the server cannot replay an older one of ours; what
-#     carries no stamp -- a list in clear (a device without OMEMO, or
-#     before v1.0.0-alpha5), an item with neither a PTE element nor a
-#     <chats/>, a purge -- is applied only while no stamp is kept here, and
-#     empties the list for the latter two. A PTE element refused or not
-#     readable here changes nothing.
+#   quiet on every chat that is not muted (false too), never on a muted
+#   one; until absent for no end; back only on a room's mute with an end:
+#   the level it goes back to when the mute lapses (notify Back). Every
+#   chat a policy was set for has an entry, an unmuted one too, since a
+#   room's policy here comes before its bookmark's XEP-0492 setting
+#   (notify ShouldNotify); a chat with none has no key and the default of
+#   its kind (a room muted with mentions on, a 1:1 chat unmuted --
+#   messagestore notifyPolicy). A secret chat's never has one.
 #
-# Published XEP-0223 style (access_model whitelist, persist_items true) so
-# only the account's own devices read it, in our caps with +notify, read
-# once on <Ready>.
+# A change here (notify <Settings> that did not come from the store) puts
+# that chat's entry (own_set); one from the store (watch, REMOTE 1) is
+# applied through notify under the old list's rules per chat (ChatPolicy:
+# an entry without quiet or back that otherwise equals the one here keeps
+# this device's), and never written back; a tombstone puts the chat back
+# to its kind's default. Concurrent changes of two chats on two devices
+# both stay (the store merges per key; the old list kept one side). The
+# store full ({TACKY SYNC FULL}) keeps the policy here, logged. A device
+# without an OMEMO identity keeps the store local: its mutes no longer go
+# out in clear, as the old list did. An anonymous account's stay here.
+#
+# The move (sync-0.md section 7.5), once per device (account setting
+# sync_moved:mute), at a session's sync:<Settled> of the open tier;
+# while the OMEMO identity is still being made it waits for the next:
+#   1. When this device held a list before (a stamp chatsync_mutes_ts, or
+#      mutes in the account's settings at start) or the tier holds no
+#      moved/mute, https://ns.another.im/mute/0 is read once (OnOldRead)
+#      under its 1.3.10 rules (OldPayload): a sealed list (signer usable)
+#      only when its stamp is newer than the one here, and then whole --
+#      a chat it lacks back to its default, a secret chat's mute kept; a
+#      list in clear only by a device without an OMEMO identity that kept
+#      no stamp. Anything else, or no answer but an error, changes nothing.
+#   2. Every chat of the list here is put at the list's stamp (the one
+#      here without a list read, 1 without either), puts only; then every
+#      mute/ entry of the store, tombstones too, is applied here.
+#   3. moved/mute is written and the device marked (a full store: tried
+#      again next session).
+# The old node has no handler and no +notify, is never published, sealed
+# again or read again; it is not deleted (a 1.3.10 device still reads and
+# writes it, and its changes come across when it updates).
 #
 # The mute policy itself lives in the notify module (per chat: muted,
-# mentions, until); this module mirrors every explicit policy in the
-# account's settings (key chatsync_mutes) so an offline start knows it, and
-# republishes the list whenever notify <Settings> reports a change that did
-# not come from PEP.
+# mentions, quiet, until); this module mirrors every explicit policy in
+# the account's settings (key chatsync_mutes) so an offline start knows it.
 #
 # Verbs (also reachable as `chats mute|unmute`, chats.tcl):
 #   tacky chatsync Mute    -acc A -jid J ?-until never|<seconds>|<RFC3339>?
@@ -64,75 +69,43 @@
 tacky::type tacky_chatsync {
     option -client -readonly yes
 
+    # The old node, read once to move its list (the header).
     typevariable NS_MUTE  https://ns.another.im/mute/0
     typevariable NS_PUBSUB http://jabber.org/protocol/pubsub
-    typevariable MUTE_ITEM current
     typevariable MUTES_KEY chatsync_mutes
-    # node -> the account setting its list's stamp is kept under.
-    typevariable STAMP_KEYS {https://ns.another.im/mute/0 chatsync_mutes_ts}
+    # The old list's stamp here (microseconds): the last list sealed here
+    # or applied from the node until 1.3.10.
+    typevariable STAMP_KEY chatsync_mutes_ts
+    # The store's keys, and the type the move marks.
+    typevariable PREFIX mute/
+    typevariable TYPE mute
 
     variable client
-    # chat_jid -> {muted M mentions N until U}, U "" | never | epoch seconds
+    # chat_jid -> {muted M mentions N until U ?quiet 1? ?back B?},
+    # U "" | never | epoch seconds
     variable Mutes {}
-    # node -> the stamp of the list here (microseconds): the last one sealed
-    # here or applied from the node; 0 for none yet. A list on the node is
-    # applied only when newer (StatePayloadIn).
-    variable Stamps {}
-    # 1 while a remote list is being applied: notify <Settings> then must
-    # not republish what was just read.
+    # 1 while a policy from the store or the old list is being applied:
+    # notify <Settings> then must not write it back.
     variable Applying 0
-    # 1 once this connection logged that the server keeps nothing private.
-    variable NoPepLogged 0
-    # 1 once this connection logged that the mute list went out in clear
-    # for want of an OMEMO identity.
-    variable PlainLogged 0
-    # node -> what this connection knows of the list on the server: pending
-    # (not read yet), unreadable (an item there is not sealed to this
-    # device), known (read, absent, or one we may replace). Nothing is
-    # published over a list not known: a device that joined later would
-    # replace the account's whole list with its own few entries, which the
-    # others take as the truth. A node not in the dict (no <Ready> yet) is
-    # published to.
-    variable NodeState {}
-    # The chats whose mute policy changed here while the node's list was
-    # not known: put back over that list once it is, and published.
-    variable HeldMutes {}
-    # node -> the device of ours that signed the item there that is not
-    # readable here (UnreadableSigner): what is held goes up over the item
-    # once that device is no longer one of ours.
-    variable UnreadSigner {}
-    # What the last read or event could not open, kept to be opened again
-    # when our own devices change (Reread) in place of a second fetch of the
-    # same bytes: node -> its item. A newer item comes as the node's event.
-    variable KeptItems {}
-    # The pending re-read of what was not readable (after idle); "" for none.
-    variable RereadToken ""
-    # A read that found an item sealed to other devices of ours only reads
-    # its node again after pte_seal's REFETCH_MS, once each a connection
-    # (Refetch); the timer and the tries.
-    variable RefetchToken ""
-    variable Refetches 0
+    # 1 when the account's settings held mutes at start: this device kept
+    # a list before the move.
+    variable HeldAtLoad 0
+    # The serial of the move's old-node read under way, 0 for none.
+    variable Moving 0
+    variable MoveSerial 0
 
     constructor args {
         $self configurelist $args
         set client $options(-client)
-        $client pubsub handler $NS_MUTE -own-only [mymethod OnMuteEvent]
-        $client caps addFeature $NS_MUTE+notify
-        $client bus subscribe $self <Ready> [mymethod OnReady]
         $client bus subscribe $self notify:<Settings> [mymethod OnSettings]
-        $client bus subscribe $self omemo:<TrustList> [mymethod OnTrustList]
-        $client bus subscribe $self omemo:<SelfReady> [mymethod OnSelfReady]
-        $client bus subscribe $self <Disconnect> [mymethod OnDown]
-        $client bus subscribe $self <Interrupted> [mymethod OnDown]
-        # pte_seal seals its item again for an own device that joins.
-        $client pte_seal resealable $NS_MUTE 1
+        $client bus subscribe $self sync:<Settled> [mymethod OnSettled]
+        if {[$client has sync]} {
+            [$client sync tier open] watch $PREFIX [mymethod OnEntry]
+        }
         $self Load
     }
 
     destructor {
-        tacky::clock after cancel $RereadToken
-        tacky::clock after cancel $RefetchToken
-        catch {$client pubsub unhandler $NS_MUTE}
         catch {$client bus unsubscribe $self}
     }
 
@@ -142,14 +115,10 @@ tacky::type tacky_chatsync {
         set Mutes {}
         set raw [$client setting get -key $MUTES_KEY]
         if {$raw ne "" && ![catch {dict size $raw}]} { set Mutes $raw }
-        set Stamps {}
-        dict for {node key} $STAMP_KEYS {
-            set raw [$client setting get -key $key]
-            dict set Stamps $node [expr {[string is entier -strict $raw] && $raw > 0 ? $raw : 0}]
-        }
+        set HeldAtLoad [expr {[dict size $Mutes] > 0}]
         # The mirror is the offline truth for the policy the notify module
         # keeps in the message store; a policy set on another device while
-        # this one was offline is applied at the next PEP read.
+        # this one was offline comes with the store's next read.
         set Applying 1
         dict for {jid pol} $Mutes {
             catch {
@@ -164,114 +133,6 @@ tacky::type tacky_chatsync {
 
     method SaveMutes {} {
         $client setting set -key $MUTES_KEY -value $Mutes
-    }
-
-    # -- ready: read the node --------------------------------------------
-
-    method OnReady {args} {
-        set NoPepLogged 0
-        set PlainLogged 0
-        dict set NodeState $NS_MUTE pending
-        tacky::clock after cancel $RereadToken
-        set RereadToken ""
-        tacky::clock after cancel $RefetchToken
-        set RefetchToken ""
-        set Refetches 0
-        set KeptItems {}
-        # An anonymous account has no chat state of its own in PEP (since
-        # 1.3.0-rc1).
-        if {![catch {$client anonymous} anon] && $anon} return
-        $self Read $NS_MUTE OnMuteResult
-    }
-
-    method OnDown {args} {
-        tacky::clock after cancel $RefetchToken
-        set RefetchToken ""
-    }
-
-    # The node fetched again a while after a read found its item sealed to
-    # other devices of ours only; nothing once a read opened it.
-    method ScheduleRefetch {} {
-        if {$RefetchToken ne ""} return
-        set delays $::xmpp::client::pte_seal::REFETCH_MS
-        if {$Refetches >= [llength $delays]} return
-        set RefetchToken [tacky::clock after [lindex $delays $Refetches] [mymethod Refetch]]
-        incr Refetches
-    }
-
-    method Refetch {} {
-        set RefetchToken ""
-        if {[dict getdef $NodeState $NS_MUTE ""] eq "unreadable"} { $self Read $NS_MUTE OnMuteResult }
-    }
-
-    method Read {node handler} {
-        $client iq request -type get -payload [j pubsub -ns $NS_PUBSUB {
-            j items -node $node
-        }] -command [mymethod $handler]
-    }
-
-    # Our own devices changed (a key in, a device's trust): what was not
-    # readable here may be now, so it is read again, once per turn.
-    method OnTrustList {args} {
-        if {$RereadToken ne "" || ![dict exists $args -jid]} return
-        if {[jid norm [dict get $args -jid]] ne [$client bare]} return
-        set RereadToken [tacky::clock after idle [mymethod Reread]]
-    }
-
-    # Our own device list was applied: what an own device no longer listed
-    # sealed and this device could not read is read again, and taken as
-    # the server's no more (UnreadableSigner).
-    method OnSelfReady {args} {
-        if {$RereadToken ne ""} return
-        set RereadToken [tacky::clock after idle [mymethod Reread]]
-    }
-
-    # What was not readable is opened again from the item kept, never
-    # fetched again; a node not readable with nothing kept is read.
-    method Reread {} {
-        set RereadToken ""
-        if {[dict getdef $NodeState $NS_MUTE ""] ne "unreadable"} return
-        if {![dict exists $KeptItems $NS_MUTE]} {
-            $self Read $NS_MUTE OnMuteResult
-            return
-        }
-        set item [dict get $KeptItems $NS_MUTE]
-        dict unset KeptItems $NS_MUTE
-        $self MutesState {*}[$self ApplyMuteItem $item]
-    }
-
-    method Known {node} {
-        expr {![dict exists $NodeState $node] || [dict get $NodeState $node] eq "known"}
-    }
-
-    # A list not readable here (sealed by an own device still listed, but
-    # not to this one) holds what changes here until another device seals
-    # it again to this one (a device that connects seals for the
-    # devices its item misses). One that never does -- the phone the user
-    # replaced -- is listed for PruneIdleOwn's 30 days, or until the user
-    # removes it: once its device is no longer one of ours (the own list
-    # does not name it), the item is nobody's, and what is held goes up
-    # over it, merged with the list here. Never on a timer: the lists
-    # replace whole, so a list published over one this device never read
-    # resets every entry it lacks on every other device. $signer is the
-    # item's signing
-    # device ("" when unknown); the state the node is in after it.
-    method UnreadableSigner {node state signer} {
-        if {$state ne "unreadable"} {
-            dict unset UnreadSigner $node
-            return $state
-        }
-        if {$signer ne ""} { dict set UnreadSigner $node $signer }
-        set signer [dict getdef $UnreadSigner $node ""]
-        if {$signer eq "" || [catch {$client omemo handle} h] || $h eq "" || [$h mayBeOwn $signer]} {
-            return unreadable
-        }
-        set held $HeldMutes
-        jlog inform "chatsync: the mute list on the server\
-            was sealed by a device of ours no longer listed ($signer) and is not readable here;\
-            [llength $held] chat(s) changed here go up over it"
-        dict unset UnreadSigner $node
-        return known
     }
 
     # -- mute ------------------------------------------------------------
@@ -356,8 +217,8 @@ tacky::type tacky_chatsync {
         return [clock format $secs -format "%Y-%m-%dT%H:%M:%SZ" -gmt 1]
     }
 
-    # notify <Settings>: keep the mirror and, unless the change is the one
-    # we are applying from PEP, publish the list.
+    # notify <Settings>: keep the mirror and, unless the change is one
+    # being applied from the store, put the chat's entry.
     method OnSettings {args} {
         array set opts {-jid "" -muted 0 -mentions 1 -quiet 0 -until ""}
         array set opts $args
@@ -374,140 +235,238 @@ tacky::type tacky_chatsync {
         $self SaveMutes
         if {$Applying} return
         if {[$self Secret $opts(-jid)]} return
-        if {![$self Known $NS_MUTE]} {
-            set HeldMutes [lsort -unique [concat $HeldMutes [list $opts(-jid)]]]
+        $self Put $opts(-jid)
+    }
+
+    # -- the store ---------------------------------------------------------
+
+    method Tier {} { $client sync tier open }
+
+    # The chat's policy here into the store, at $ts (the store's clock
+    # without one); 1 when it changed something there. A secret chat, a key
+    # that is no chat and an anonymous account's put nothing; a refusal
+    # (the store full) is logged and the policy stays here.
+    method Put {jid {ts ""}} {
+        if {![catch {$client anonymous} anon] && $anon} { return 0 }
+        if {![dict exists $Mutes $jid] || ![IsChatJid $jid] || [$self Secret $jid]} { return 0 }
+        set value [EntryJson [dict get $Mutes $jid]]
+        if {[catch {[$self Tier] own_set $PREFIX$jid $value {*}$ts} r]} {
+            jlog inform "chatsync: the mute of $jid stays on this device, not synced: $r"
+            return 0
+        }
+        return $r
+    }
+
+    # A mirrored policy as the entry's JSON (the header).
+    proc EntryJson {pol} {
+        set until [dict get $pol until]
+        set m [list muted [JsonBool [dict get $pol muted]] mentions [JsonBool [dict get $pol mentions]]]
+        if {![dict get $pol muted]} { lappend m quiet [JsonBool [dict getdef $pol quiet 0]] }
+        if {[string is entier -strict $until]} {
+            lappend m until [::tacky::core::json::string [EpochToRfc3339 $until]]
+            if {[dict getdef $pol back ""] ne ""} {
+                lappend m back [::tacky::core::json::string [dict get $pol back]]
+            }
+        } elseif {$until eq "never"} {
+            lappend m until [::tacky::core::json::string never]
+        }
+        ::tacky::core::json::object {*}$m
+    }
+
+    proc JsonBool {b} { expr {[AsBool $b] ? "true" : "false"} }
+
+    # The store's watch: an entry from another device (REMOTE 1) applied
+    # here, a tombstone as the chat's default; this device's own writes
+    # (REMOTE 0) are already here.
+    method OnEntry {key entry remote} {
+        if {!$remote} return
+        set jid [string range $key [string length $PREFIX] end]
+        if {![IsChatJid $jid] || [$self Secret $jid]} return
+        if {[dict get $entry del]} {
+            $self ApplyPolicies {} [list $jid]
             return
         }
-        $self PublishMutes
+        if {[catch {::tacky::core::json::parse -null "" [dict get $entry value]} v]
+                || [catch {dict size $v}] || ![dict exists $v muted] || ![dict exists $v mentions]} {
+            jlog inform "chatsync: the mute entry of $jid in the store was not read: not a mute"
+            return
+        }
+        $self ApplyPolicies [dict create $jid [$self ChatPolicy $jid $v]] {}
     }
 
-    # A mute whose end has passed goes out as what the lapse made of it
-    # (notify get, the expiry applied: the kind's default, or the level the
-    # room had before, back), never as the mute it was with the end cut
-    # off, which another device would read as a mute for good; the mirror
-    # follows. A mute still running carries its back.
-    method PublishMutes {} {
-        # An anonymous account's mutes stay on this device.
-        if {![catch {$client anonymous} anon] && $anon} return
-        set now [tacky::clock seconds]
-        set lapsed 0
-        set node [j chats -ns $NS_MUTE {
-            dict for {jid pol} $Mutes {
-                if {[$self Secret $jid]} continue
-                set until [dict get $pol until]
-                if {[string is entier -strict $until]} {
-                    if {$until <= $now} {
-                        set pol [$client notify get -chat $jid]
-                        dict set pol until ""
-                        dict unset pol back
-                        # The mirror keeps quiet only when it is on (OnSettings).
-                        if {![dict getdef $pol quiet 0]} { dict unset pol quiet }
-                        dict set Mutes $jid $pol
-                        set lapsed 1
-                        set until ""
-                    } else {
-                        set until [EpochToRfc3339 $until]
-                    }
-                }
-                set attrs [list -jid $jid -muted [dict get $pol muted] -mentions [dict get $pol mentions]]
-                # quiet on every chat that is not muted, 0 too: a list
-                # without it is an older device's (ApplyMuteItem).
-                if {![dict get $pol muted]} { lappend attrs -quiet [dict getdef $pol quiet 0] }
-                if {$until ne ""} { lappend attrs -until $until }
-                if {$until ni {"" never} && [dict getdef $pol back ""] ne ""} {
-                    lappend attrs -back [dict get $pol back]
-                }
-                j chat {*}$attrs
+    # A chat's policy from what the store's entry or the old list's
+    # <chat/> says ($attrs: muted mentions ?quiet? ?until? ?back?), under
+    # the old list's rules: an end that is no time is none; quiet only on
+    # a chat not muted, and an entry without it whose muted and mentions
+    # equal this device's keeps the quiet here (a device older than 1.3.0
+    # republishing the list); back only on a room's mute with an end, and
+    # one left off by a device older than 1.0.5 keeps ours when the rest
+    # is the same.
+    method ChatPolicy {jid attrs} {
+        set until [dict getdef $attrs until ""]
+        if {$until ni {"" never}} {
+            if {[catch {set until [Rfc3339ToEpoch $until]}]} { set until "" }
+        }
+        set pol [dict create muted [AsBool [dict get $attrs muted]] \
+            mentions [AsBool [dict get $attrs mentions]] until $until]
+        set mine [dict getdef $Mutes $jid ""]
+        set same [expr {$mine ne "" && [dict get $mine muted] == [dict get $pol muted]
+            && [dict get $mine mentions] == [dict get $pol mentions]}]
+        set quiet [dict getdef $attrs quiet ""]
+        if {$quiet eq "" && $same} { set quiet [dict getdef $mine quiet 0] }
+        if {[AsBool $quiet] && ![dict get $pol muted]} { dict set pol quiet 1 }
+        set back [dict getdef $attrs back ""]
+        if {$back in {all quiet mentions none} && [string is entier -strict $until]
+                && [string match {*\?join} $jid]} {
+            dict set pol back $back
+        } elseif {$back eq "" && $same && [dict getdef $mine back ""] ne ""
+                && [dict get $mine until] eq $until} {
+            dict set pol back [dict get $mine back]
+        }
+        return $pol
+    }
+
+    # $set (chat -> policy) applied through notify, and each chat of $gone
+    # this device has a policy for back to its kind's default; neither is
+    # written back to the store.
+    method ApplyPolicies {set gone} {
+        set Applying 1
+        try {
+            dict for {jid pol} $set {
+                $client notify SetBack $jid [dict getdef $pol back ""]
+                $client notify set -chat $jid -muted [dict get $pol muted] \
+                    -mentions [dict get $pol mentions] -quiet [dict getdef $pol quiet 0] \
+                    -until [dict get $pol until]
+                dict set Mutes $jid $pol
             }
-        }]
-        if {$lapsed} { $self SaveMutes }
-        set payload [$self StatePayloadOut $NS_MUTE $node]
-        $client pubsub publishPrivate $NS_MUTE [j item -id $MUTE_ITEM { j #as-is $payload }] \
-            [::xmpp::client::pte_seal::privateOptions 1] [mymethod OnPublishResult mutes]
+            foreach jid $gone {
+                if {![dict exists $Mutes $jid]} continue
+                set room [string match {*\?join} $jid]
+                $client notify set -chat $jid -muted $room -mentions 1 -quiet 0 -until ""
+                dict unset Mutes $jid
+            }
+        } finally {
+            set Applying 0
+        }
+        $self SaveMutes
     }
 
-    # What goes in the item of a single-item state node (mutes, pins):
-    # $payload sealed under PTE (pte_seal seal) when this device has an OMEMO
-    # identity to seal with, else $payload in clear -- said once a
-    # connection -- so a device without OMEMO does not lose the sync.
-    #
-    # Sealed, the list is stamped past both the clock and the stamp here (a
-    # list applied from a device whose clock runs ahead), and that is the
-    # stamp here now: the node's list goes back to being applied only when
-    # newer.
-    method StatePayloadOut {node payload} {
-        set ts [expr {max([tacky::clock microseconds], [$self StampOf $node] + 1)}]
-        set sealed [$client pte_seal seal $node $MUTE_ITEM $ts \
-            [::tacky::core::xml::write $payload]]
-        if {$sealed ne ""} {
-            $self SetStamp $node $ts
-            return $sealed
+    # -- the move of the old list (the header) ---------------------------
+
+    method OnSettled {args} {
+        if {[dict getdef $args -tier ""] ne "open" || $Moving} return
+        if {![catch {$client anonymous} anon] && $anon} return
+        if {[$client sync moved $TYPE]} return
+        # An identity being made: the store reads again once it is, and
+        # a list sealed to this device opens only then.
+        if {[dict getdef $args -state ""] eq "local"
+                && ![catch {$client omemo identity_pending} p] && $p} return
+        if {$HeldAtLoad || [$self StampOf] > 0 || ![$client sync was_moved open $TYPE]} {
+            set Moving [incr MoveSerial]
+            $client iq request -type get -payload [j pubsub -ns $NS_PUBSUB {
+                j items -node $NS_MUTE
+            }] -command [mymethod OnOldRead $Moving]
+            return
         }
-        if {!$PlainLogged} {
-            set PlainLogged 1
-            jlog inform "chatsync: the mute list goes out unsealed: no OMEMO identity to seal them with"
-        }
-        return $payload
+        $self Move 0
     }
 
-    # Whether this device has an OMEMO identity to seal and check with.
-    # ... or will seal: a fresh install whose OMEMO identity is still being
-    # made (its own lists not answered yet) takes no cleartext list either,
-    # since its first change would seal and sign it for every device.
+    method OnOldRead {serial stanza} {
+        if {$serial != $Moving} return
+        set ts 0
+        if {[xsearch $stanza -get @type] ne "error"} {
+            xsearch $stanza pubsub items item -script itemNode {
+                set ts [$self OldApply $itemNode]
+            }
+        }
+        $self Move $ts
+    }
+
+    # The old list's item applied here as 1.3.10 applied it; the list's
+    # stamp when it was (0 for one in clear), else 0.
+    method OldApply {itemNode} {
+        lassign [$self OldPayload $itemNode] status chatsNode ts
+        if {$status ne "apply"} { return 0 }
+        set remote {}
+        xsearch $chatsNode chat -script chatNode {
+            set jid [xsearch $chatNode -get @jid]
+            if {![IsChatJid $jid] || [$self Secret $jid]} continue
+            set attrs {}
+            foreach a {muted mentions quiet until back} {
+                set v [xsearch $chatNode -get @$a]
+                if {$v ne "" || $a in {muted mentions}} { dict set attrs $a $v }
+            }
+            dict set remote $jid [$self ChatPolicy $jid $attrs]
+        }
+        set gone {}
+        foreach jid [dict keys $Mutes] {
+            if {![dict exists $remote $jid] && ![$self Secret $jid]} { lappend gone $jid }
+        }
+        $self ApplyPolicies $remote $gone
+        return [expr {$ts > 0 ? $ts : 0}]
+    }
+
+    # Every chat of the list here into the store at the list's stamp, then
+    # every mute/ entry of the store applied here, then the tier marked.
+    method Move {ts} {
+        set Moving 0
+        if {$ts <= 0} { set ts [$self StampOf] }
+        if {$ts <= 0} { set ts 1 }
+        set put 0
+        foreach jid [dict keys $Mutes] {
+            if {[$self Put $jid $ts]} { incr put }
+        }
+        foreach {key entry} [[$self Tier] own_list $PREFIX -deleted 1] {
+            $self OnEntry $key $entry 1
+        }
+        if {[catch {$client sync mark_moved open $TYPE} err]} {
+            jlog inform "chatsync: the mute list's move is tried again next session: $err"
+            return
+        }
+        jlog inform "chatsync: the mute list moved into the sync store ($put chat(s) put)"
+    }
+
+    # Whether this device has an OMEMO identity to check with, or will
+    # have (a fresh install whose identity is still being made): such a
+    # device takes no list in clear.
     method Sealing {} {
         if {[catch {$client omemo handle} h]} { return 0 }
         if {$h ne ""} { return 1 }
         expr {![catch {$client omemo identity_pending} p] && $p}
     }
 
-    # The stamp of $node's list here, 0 for none; and setting it, kept in
-    # the account's settings.
-    method StampOf {node} { dict getdef $Stamps $node 0 }
-
-    method SetStamp {node ts} {
-        dict set Stamps $node $ts
-        $client setting set -key [dict get $STAMP_KEYS $node] -value $ts
+    # The old list's stamp here, 0 for none.
+    method StampOf {} {
+        set raw [$client setting get -key $STAMP_KEY]
+        expr {[string is entier -strict $raw] && $raw > 0 ? $raw : 0}
     }
 
-    # The payload of an item of a single-item state node as this device
-    # applies it: {apply NODE TS} for the <$tag/> of $node's namespace the
-    # item's PTE envelope opened to, stamped TS, or that it carries in clear
-    # (an older client's, or a device's without OMEMO: TS 0); {apply "" 0}
-    # for an item with neither, or none at all ($itemNode "": a purge), the
-    # list emptied; {skip "" 0} for an envelope that was refused or does
-    # not open here, which changes nothing (logged with one fixed reason,
-    # never the content), {unreadable "" 0} for one that is merely not
-    # sealed to this device.
+    # The old node's item as 1.3.10 applied it: {apply CHATS TS} for the
+    # <chats/> its PTE envelope opened to, stamped TS, or that it carries
+    # in clear (TS 0); {skip "" 0} for anything else, logged with one fixed
+    # reason, never the content.
     #
-    # The replay rule (as the synced lists', pte_seal.tcl): a sealed list is
-    # applied only when its stamp, which the signature covers, is newer than
-    # the one here, so the server cannot hand back an older list of ours (an
-    # "unmute" from before the mute); an equal one is ours, or the same list
-    # sealed again for a new device. What carries no stamp -- a list in
-    # clear, an item with neither, a purge -- is applied only while no stamp
-    # is kept here and this device has no OMEMO identity: a device that has
-    # read or sealed a list has nothing older to learn from one, one that
-    # seals would sign what it took for every device, and the server can
-    # write one of those as it likes. Either ignored is {skip}; one
-    # unstamped is logged.
-    method StatePayloadIn {node itemNode tag what} {
-        set enc [expr {$itemNode eq "" ? "" : [::xmpp::client::pte::find $itemNode]}]
+    # The replay rule: a sealed list is applied only when its stamp, which
+    # the signature covers, is newer than the one here, so the server
+    # cannot hand back an older list of ours. What carries no stamp -- a
+    # list in clear, an item with neither -- is applied only while no stamp
+    # is kept here and this device has no OMEMO identity: the server can
+    # write one of those as it likes. An item with neither is no list.
+    method OldPayload {itemNode} {
+        set what "the mute list"
+        set enc [::xmpp::client::pte::find $itemNode]
         if {$enc eq ""} {
-            if {[$self StampOf $node] > 0} {
+            if {[$self StampOf] > 0} {
                 jlog inform "chatsync: $what on the server was ignored: not stamped, and a newer list was read here"
                 return {skip "" 0}
             }
-            # A device with an OMEMO identity seals its own lists, and the
-            # next change here would seal, stamp and sign whatever it took
-            # in clear for every device: a list in clear, an empty item or
-            # a purge, which the server can write as it likes, is never
-            # taken here, stamp or none.
             if {[$self Sealing]} {
                 jlog inform "chatsync: $what on the server was ignored: not sealed, and this device seals"
                 return {skip "" 0}
             }
-            if {$itemNode eq ""} { return {apply "" 0} }
-            return [list apply [lindex [xsearch $itemNode $tag -ns $node] 0] 0]
+            set chats [lindex [xsearch $itemNode chats -ns $NS_MUTE] 0]
+            if {$chats eq ""} { return {skip "" 0} }
+            return [list apply $chats 0]
         }
         if {[catch {$client pte_seal pteEnvelope $enc} sealed]} {
             jlog inform "chatsync: $what on the server was refused: $sealed"
@@ -518,185 +477,47 @@ tacky::type tacky_chatsync {
             jlog inform "chatsync: $what on the server was refused: no stamp"
             return {skip "" 0}
         }
-        if {$ts <= [$self StampOf $node]} {
-            # Every drop is logged, as the others are: a replay of an older list,
-            # or the one here again.
-            if {$ts < [$self StampOf $node]} {
-                jlog debug "chatsync: $what on the server is older than the one here (stamp $ts), not applied"
-            } else {
-                jlog debug "chatsync: $what on the server is the one here (stamp $ts), not applied again"
-            }
+        if {$ts <= [$self StampOf]} {
+            jlog debug "chatsync: $what on the server is no newer than the one here (stamp $ts), not applied"
             return {skip "" 0}
         }
-        if {[catch {$client pte_seal openPte $node [xsearch $itemNode -get @id] $enc} r opts]} {
+        if {[catch {$client pte_seal openPte $NS_MUTE [xsearch $itemNode -get @id] $enc} r opts]} {
             if {[lindex [dict get $opts -errorcode] 1] eq "UNREADABLE"} {
                 jlog debug "chatsync: $what on the server is not readable here: $r"
-                if {![$client pte_seal sealedToMe $sealed]} { $self ScheduleRefetch }
-                # Its signing device, for UnreadableSigner.
-                set by [xsearch [lindex [xsearch $sealed sig] 0] -get @by]
-                if {![::xmpp::client::pte_seal::isDeviceId $by]} { set by "" }
-                return [list unreadable $by 0]
             } else {
                 jlog inform "chatsync: $what on the server was refused: $r"
             }
             return {skip "" 0}
         }
-        set xml [lindex $r 1]
-        if {[catch {::tacky::core::xml::parse $xml} payload]
-                || [dict get $payload tag] ne $tag || [dict get $payload ns] ne $node} {
-            jlog inform "chatsync: $what on the server was not read: not a <$tag/> of $node"
+        if {[catch {::tacky::core::xml::parse [lindex $r 1]} payload]
+                || [dict get $payload tag] ne "chats" || [dict get $payload ns] ne $NS_MUTE} {
+            jlog inform "chatsync: $what on the server was not read: not a <chats/> of $NS_MUTE"
             return {skip "" 0}
         }
         return [list apply $payload $ts]
     }
 
-    method OnPublishResult {what stanza} {
-        if {[xsearch $stanza -get @type] ne "error"} return
-        set condition [::xmpp::client::pte_seal::errorCondition $stanza]
-        # No PEP, or none we may keep private: local-only, said once.
-        if {$condition in {feature-not-implemented service-unavailable}} {
-            if {$NoPepLogged} return
-            set NoPepLogged 1
-        }
-        jlog inform "chatsync: could not publish $what: $condition"
-    }
-
-    method OnMuteResult {stanza} {
-        set state known
-        if {[xsearch $stanza -get @type] ne "error"} {
-            xsearch $stanza pubsub items item -script itemNode {
-                set state [$self ApplyMuteItem $itemNode]
-            }
-        }
-        $self MutesState {*}$state
-    }
-
-    # The node's list is now known, or not readable here: what changed here
-    # meanwhile goes up once it is known.
-    method MutesState {state {signer ""}} {
-        set state [$self UnreadableSigner $NS_MUTE $state $signer]
-        dict set NodeState $NS_MUTE $state
-        if {$state ne "known" || ![llength $HeldMutes]} return
-        set HeldMutes {}
-        $self PublishMutes
-    }
-
-    method OnMuteEvent {stanza} {
-        set eventNodes [xsearch $stanza event -ns http://jabber.org/protocol/pubsub#event]
-        if {[llength $eventNodes] == 0} return
-        set eventNode [lindex $eventNodes 0]
-        # The list emptied or gone: every chat back to its kind's default.
-        if {[llength [xsearch $eventNode purge]] || [llength [xsearch $eventNode delete]]} {
-            $self MutesState {*}[$self ApplyMuteItem {}]
-            return
-        }
-        xsearch $eventNode items item -script itemNode {
-            $self MutesState {*}[$self ApplyMuteItem $itemNode]
-        }
-    }
-
-    # The remote list is the truth: every listed chat takes its policy, and
-    # a chat we listed that the remote no longer lists returns to the
-    # default of its kind (a room muted with mentions, a 1:1 chat unmuted).
-    # An entry whose jid is no chat JID is dropped: the list goes on to the
-    # push server (push.tcl) and into the account's settings as it is.
-    # A chat changed here while the list was not known keeps its policy
-    # (HeldMutes). The node's state after it (MutesState).
-    method ApplyMuteItem {itemNode} {
-        lassign [$self StatePayloadIn $NS_MUTE $itemNode chats "the mute list"] status chatsNode ts
-        dict unset KeptItems $NS_MUTE
-        if {$status eq "unreadable"} {
-            dict set KeptItems $NS_MUTE $itemNode
-            return [list unreadable $chatsNode]
-        }
-        if {$status ne "apply"} { return known }
-        if {$ts > 0} { $self SetStamp $NS_MUTE $ts }
-        set remote {}
-        if {$chatsNode ne ""} {
-            xsearch $chatsNode chat -script chatNode {
-                set jid [xsearch $chatNode -get @jid]
-                if {![IsChatJid $jid]} continue
-                set until [xsearch $chatNode -get @until]
-                if {$until ni {"" never}} {
-                    if {[catch {set until [Rfc3339ToEpoch $until]}]} { set until "" }
-                }
-                dict set remote $jid [dict create \
-                    muted [AsBool [xsearch $chatNode -get @muted]] \
-                    mentions [AsBool [xsearch $chatNode -get @mentions]] \
-                    until $until]
-                # quiet (since 1.3.0): only on a chat that is not muted. A
-                # device older than it leaves the attribute off when it
-                # republishes the list: a chat it did not change keeps the
-                # quiet this device has.
-                set quiet [xsearch $chatNode -get @quiet]
-                if {$quiet eq "" && [dict exists $Mutes $jid]} {
-                    set mine [dict get $Mutes $jid]
-                    if {[dict get $mine muted] == [dict get $remote $jid muted]
-                            && [dict get $mine mentions] == [dict get $remote $jid mentions]} {
-                        set quiet [dict getdef $mine quiet 0]
-                    }
-                }
-                if {[AsBool $quiet] && ![dict get $remote $jid muted]} {
-                    dict set remote $jid quiet 1
-                }
-                set back [xsearch $chatNode -get @back]
-                if {$back in {all quiet mentions none} && [string is entier -strict $until]
-                        && [string match {*\?join} $jid]} {
-                    dict set remote $jid back $back
-                } elseif {$back eq "" && [dict exists $Mutes $jid]} {
-                    # A device older than back republishes the whole list
-                    # (a mute of some other chat) with it left off: a mute
-                    # it did not change keeps the back this device has.
-                    set mine [dict get $Mutes $jid]
-                    if {[dict getdef $mine back ""] ne ""
-                            && [dict get $mine muted] == [dict get $remote $jid muted]
-                            && [dict get $mine mentions] == [dict get $remote $jid mentions]
-                            && [dict get $mine until] eq $until} {
-                        dict set remote $jid back [dict get $mine back]
-                    }
-                }
-            }
-        }
-        foreach jid $HeldMutes {
-            if {[dict exists $Mutes $jid]} { dict set remote $jid [dict get $Mutes $jid] }
-        }
-        dict for {jid pol} $Mutes {
-            if {[$self Secret $jid]} { dict set remote $jid $pol }
-        }
-        set Applying 1
-        dict for {jid pol} $remote {
-            $client notify SetBack $jid [dict getdef $pol back ""]
-            $client notify set -chat $jid -muted [dict get $pol muted] \
-                -mentions [dict get $pol mentions] -quiet [dict getdef $pol quiet 0] \
-                -until [dict get $pol until]
-        }
-        foreach jid [dict keys $Mutes] {
-            if {[dict exists $remote $jid]} continue
-            set room [string match {*\?join} $jid]
-            $client notify set -chat $jid -muted $room -mentions 1 -quiet 0 -until ""
-            dict unset Mutes $jid
-        }
-        set Applying 0
-        set Mutes $remote
-        $self SaveMutes
-        return known
-    }
-
     # -- secret chats (otr.tcl, mtproto.tcl) ---------------------------------
     #
     # A secret chat's mute is this device's
-    # alone: kept and applied here like any chat's, never published, and
-    # kept through another device's list, which never names one.
+    # alone: kept and applied here like any chat's, never in the store, and
+    # kept through the old list's move, which never names one.
 
     method Secret {jid} {
         expr {[$client privateChat $jid] ne ""}
     }
 
-    # `otr forget`, `mtproto forget`: the chat's mute goes with it.
+    # `otr forget`, `mtproto forget`, a room's private chat following its
+    # occupant (message.tcl MovePmChat): the chat's mute goes with it, from
+    # the store too (a tombstone, when it has an entry there).
     method forgetChat {jid} {
         if {[dict exists $Mutes $jid]} {
             dict unset Mutes $jid
             $self SaveMutes
+        }
+        if {[IsChatJid $jid] && [$client has sync]
+                && ([catch {$client anonymous} anon] || !$anon)} {
+            catch {[$self Tier] own_delete $PREFIX$jid}
         }
         catch {$client message messagestore setNotifyPolicy $jid 0 1}
         if {[$client has chats]} { catch {$client chats ForgetShared $jid} }
