@@ -318,6 +318,36 @@ test chatsync-the-old-node-is-not-deleted-before-the-move \
             [$::_client setting get -key sync_old_deleted:mute]
     } -result {read 1 0 {}}
 
+test chatsync-a-failed-read-of-the-old-node-moves-nothing \
+    {a read of the old node that fails (refused, or failed with the stream mid-read) is no read: nothing marked moved, no moved/mute in the store, the node not deleted; the next session reads it again and moves it, the node's newer list applied} \
+    {*}$csp_env -body {
+        set o [csp_other]
+        csp_up
+        ::drafts_srv put $acc $NS_MUTE current [::drafts_h::pteFromOther $::_client $o \
+            $NS_MUTE current [csp_later] [csp_mutes_xml {bob@example.com 1}]]
+        csp_unmove
+        [$::_client sync tier open] own_delete moved/mute
+        csp_settle
+        set out {}
+        ::drafts_srv refuse_read $NS_MUTE internal-server-error
+        $::_client conn clear
+        csp_up
+        lappend out [csp_old_ops] [$::_client sync moved mute] [$::_client sync was_moved open mute] \
+            [::drafts_srv has $acc $NS_MUTE] [csp_muted bob@example.com]
+        ::drafts_srv accept $NS_MUTE
+        ::drafts_srv mute $NS_MUTE
+        $::_client conn clear
+        csp_up
+        $::_client iq failAll "the stream is gone"
+        csp_settle
+        lappend out [csp_old_ops] [$::_client sync moved mute] [$::_client sync was_moved open mute] \
+            [::drafts_srv has $acc $NS_MUTE]
+        ::drafts_srv unmute $NS_MUTE
+        $::_client conn clear
+        csp_up
+        lappend out [csp_old_ops] [$::_client sync moved mute] [csp_muted bob@example.com]
+    } -result {read 0 0 1 0 read 0 0 1 {read delete} 1 1}
+
 test chatsync-a-refused-delete-is-tried-once-more-then-left \
     {a delete the server refuses (forbidden) is tried again at the next session, and after a second refusal left for good: a third session sends none; the move stands throughout} \
     {*}$csp_env -body {

@@ -429,7 +429,10 @@ on the device), at the first read of its tier in a session:
 1. When this device held the list before (a local copy or stamp), or the
    tier holds no `moved/<type>` marker, it reads the old node once under
    the old rules. A fresh device on an account already moved skips this:
-   the old node is stale by then.
+   the old node is stale by then. A read that fails (an error other than
+   `item-not-found`, which is an empty node: a timeout, the stream gone)
+   ends the move for that session: nothing is written, marked or deleted,
+   and the next session reads the node again.
 2. It writes every element of the resulting list into the store at the
    element's own stamp (the list's where elements have none), puts only,
    never a tombstone for an element the store holds and the list lacks;

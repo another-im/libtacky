@@ -407,6 +407,52 @@ test chatpins-move-reads-the-old-node-once-and-puts-each-pin-at-its-stamp {a dev
             [expr {"$NS_PINS+notify" in [chatpins_features]}]
     } -result {1 {bob@example.com cy@example.com} {- {{{"weight":1024}} 1} {{{"weight":2048}} 1}} 0 0 1 0}
 
+# The three old nodes of the chat list (chatpins/0, chatunread/0,
+# folders/0) and their types.
+set chatpins_olds {chatpin https://ns.another.im/chatpins/0 unread https://ns.another.im/chatunread/0
+    folders https://ns.another.im/folders/0}
+proc chatpins_moved {} {
+    lmap {type node} $::chatpins_olds {
+        list [$::_client sync moved $type] [$::_client sync was_moved open $type] [::drafts_srv has $::acc $node]
+    }
+}
+
+test chatpins-move-waits-for-an-old-node-read-that-failed {a read of the old nodes that fails (refused, or failed with the stream mid-read) moves nothing: the pins here stay out of the store, no type marked, no moved/<type>, no node deleted; the next session reads them again and the newer list there wins} \
+    {*}$chatpins_env -body {
+        set o [chatpins_other]
+        chatpins_up
+        ::drafts_h::verify $::_client $acc $o
+        chatpins_settle
+        chatpins_roster alice@example.com bob@example.com
+        set t0 [expr {[tacky::clock microseconds] - 50000000}]
+        chatpins_as_before {alice@example.com} $t0
+        foreach {type node} $::chatpins_olds {
+            $::_client setting set -key sync_moved:$type -value 0
+            $::_client setting set -key sync_old_deleted:$type -value ""
+            [chatpins_T] own_delete moved/$type
+            ::drafts_srv put $acc $node current [j x -ns $node]
+        }
+        ::drafts_srv put $acc $NS_PINS current [chatpins_old $o [expr {$t0 + 1000000}] {bob@example.com}]
+        $::_client chatlist DeclareOld
+        foreach {type node} $::chatpins_olds { ::drafts_srv refuse_read $node internal-server-error }
+        $::_client conn clear
+        $::_client conn fire_ready 0
+        chatpins_settle
+        set out [list [chatpins_old_reads] [chatpins_moved] [chatpins_entry alice@example.com]]
+        foreach {type node} $::chatpins_olds { ::drafts_srv accept $node; ::drafts_srv mute $node }
+        $::_client conn clear
+        $::_client conn fire_ready 0
+        chatpins_settle
+        $::_client iq failAll "the stream is gone"
+        chatpins_settle
+        lappend out [chatpins_old_reads] [chatpins_moved] [chatpins_entry alice@example.com]
+        foreach {type node} $::chatpins_olds { ::drafts_srv unmute $node }
+        $::_client conn clear
+        $::_client conn fire_ready 0
+        chatpins_settle
+        lappend out [chatpins_old_reads] [chatpins_moved] [$::_client setting get -key chatlist_pinned] [chatpins_store]
+    } -result {1 {{0 0 1} {0 0 1} {0 0 1}} {} 1 {{0 0 1} {0 0 1} {0 0 1}} {} 1 {{1 1 0} {1 1 0} {1 1 0}} bob@example.com {bob@example.com 1024}}
+
 test chatpins-move-keeps-the-old-signer-rule {an old list signed by an own device the user has not verified is not taken by the move: the pins here go into the store as they were, at their stamp} \
     {*}$chatpins_env -body {
         set o [chatpins_other]

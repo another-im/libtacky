@@ -1038,7 +1038,8 @@ tacky::type tacky_chatlist {
         }
     }
 
-    # The old node's read was answered (-settled, whatever the answer). It
+    # The old node's read was answered (-settled: a read that failed is
+    # none, and the move waits for the next session's read). It
     # may come before the store's read when a want was made with no session
     # up (read at the next <Ready>): the move then waits for OnSyncSettled.
     method OldRead {type} {

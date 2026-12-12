@@ -324,6 +324,46 @@ test omemo-chatsync-the-old-node-is-read-once-under-its-old-rules {a device not 
         list $untrusted $read [oc_old_reads] [oc_old_publishes] [expr {"$NS_OC+notify" in [oc_features]}]
     } -result {{1 {{} auto} 1} {1 {0 legacy} {{"enabled":false,"mode":"legacy"}} 1 1 1} 0 0 0}
 
+# The device's mark, the store's moved/omemo-chats, the stale choice's
+# entry and whether the old node is still there.
+proc oc_moved {} {
+    list [$::_client sync moved omemo-chats] [$::_client sync was_moved verified omemo-chats] \
+        [oc_entry bob@example.com] [::drafts_srv has $::acc $::NS_OC]
+}
+
+test omemo-chatsync-a-failed-read-of-the-old-node-moves-nothing {a read of the old node that fails (refused, or failed with the stream mid-read) moves nothing: the stale choice here stays out of the store, nothing marked, no moved/omemo-chats, the node not deleted; the next session reads it again and its newer list wins} \
+    {*}$oc_env -body {
+        set other [oc_other]
+        ::drafts_h::up $::_client $acc laptop
+        oc_verify_other
+        oc_settle
+        set ts [expr {[clock microseconds] - 60000000}]
+        $::_client setting set -key omemo.mode.bob@example.com -value legacy
+        $::_client setting set -key omemo.chats_ts -value [expr {$ts - 10}]
+        $::_client setting set -key sync_old_deleted:omemo-chats -value ""
+        [oc_tier] own_delete moved/omemo-chats
+        ::drafts_srv put $acc $NS_OC current [oc_old_list $other $ts {{alice@example.com 0 legacy}}]
+        oc_not_moved 1
+        ::drafts_srv refuse_read $NS_OC internal-server-error
+        $::_client conn clear
+        $::_client conn fire_ready 0
+        oc_settle
+        set out [list [oc_old_reads] {*}[oc_moved]]
+        ::drafts_srv accept $NS_OC
+        ::drafts_srv mute $NS_OC
+        $::_client conn clear
+        $::_client conn fire_ready 0
+        oc_settle
+        $::_client iq failAll "the stream is gone"
+        oc_settle
+        lappend out [oc_old_reads] {*}[oc_moved]
+        ::drafts_srv unmute $NS_OC
+        $::_client conn clear
+        $::_client conn fire_ready 0
+        oc_settle
+        lappend out [oc_old_reads] {*}[oc_moved] [oc_choice alice@example.com] [oc_choice bob@example.com]
+    } -result {1 0 0 {} 1 1 0 0 {} 1 1 1 1 {} 0 {0 legacy} {{} auto}}
+
 test omemo-chatsync-the-move-puts-the-list-here-at-its-stamp-and-a-newer-entry-wins {the move puts each choice held here at the old list's stamp, puts only; an entry the store holds newer for a chat wins over the old list and is applied here; one the store holds older is overwritten} \
     {*}$oc_env -body {
         set other [oc_other]

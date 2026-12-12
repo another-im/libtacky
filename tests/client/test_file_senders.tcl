@@ -477,6 +477,43 @@ test senders-the-old-list-is-moved-once-at-its-stamp \
         lappend out [ss_old_reads]
     } -result {1 {{jid old@example.org} {room r@muc.example.org occupant_id occ-o nick on}} 100 {{"nick":"on"}} {} 1 1 0}
 
+# Reads of the old node, the device's mark, the store's moved marker, the
+# withdrawn sender's entry and whether the old node is still there.
+proc ss_moved {} {
+    list [ss_old_reads] [$::_client setting get -key sync_moved:autofetch-senders] \
+        [$::_client sync was_moved verified autofetch-senders] [ss_get sender/gone@example.org] \
+        [::drafts_srv has $::acc $::NS_SENDERS]
+}
+
+test senders-a-failed-read-of-the-old-node-moves-nothing \
+    {a read of the old node that fails (refused, or failed with the stream mid-read) moves nothing: the stale list here stays out of the store, the device is not marked, no moved/autofetch-senders, the node not deleted; the next session reads it again and its newer list, which withdrew a sender, wins} \
+    {*}$ss_env -body {
+        set o [ss_other]
+        ss_up
+        ::drafts_h::verify $::_client $::acc $o
+        ss_settle
+        $::_client setting set -key autofetch_senders -value {{jid keep@example.org} {jid gone@example.org}}
+        $::_client setting set -key autofetch_senders_ts -value 50
+        $::_client setting set -key sync_old_deleted:autofetch-senders -value ""
+        ss_old $o 100 [list {-jid keep@example.org}]
+        ::drafts_srv refuse_read $NS_SENDERS internal-server-error
+        ss_unmove 0
+        set out [list {*}[ss_moved]]
+        ::drafts_srv accept $NS_SENDERS
+        ::drafts_srv mute $NS_SENDERS
+        $::_client conn clear
+        $::_client conn fire_ready 0
+        ss_settle
+        $::_client iq failAll "the stream is gone"
+        ss_settle
+        lappend out {*}[ss_moved]
+        ::drafts_srv unmute $NS_SENDERS
+        $::_client conn clear
+        $::_client conn fire_ready 0
+        ss_settle
+        lappend out {*}[ss_moved] [ss_list]
+    } -result {1 0 0 {} 1 1 0 0 {} 1 1 1 1 {} 0 {{jid keep@example.org}}}
+
 test senders-the-old-list-of-an-unverified-device-is-not-read \
     {the old node's list signed by an own device not verified here is left out, as in 1.3.10: the list here is moved as it is} \
     {*}$ss_env -body {

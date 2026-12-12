@@ -179,7 +179,9 @@
 # section 7.4). The owner then keeps its old node as a -legacy list: read
 # once, at its `want`, under the old rules, never written, no +notify, no
 # PEP events; and `retire`s it once its list is in the store (the whole
-# move: sync.tcl's header).
+# move: sync.tcl's header). A read of it that failed is no read: the
+# owner moves nothing that session (-settled is not called, -unread is)
+# and reads it again at the next.
 #
 # Internal (no verbs; chatsync.tcl, pubsub.tcl and the lists' owners):
 #   $client pte_seal sealFor $what $node $itemId $ts $text ?usable|verified?
@@ -1017,8 +1019,13 @@ tacky::type tacky_pte_seal {
 #                     published (publish does nothing, nor does a read or a
 #                     merge put anything up), no +notify in caps, no PEP
 #                     events, not sealed again. -settled is called once that
-#                     read is answered, whatever the answer (applied,
-#                     refused, empty, an error, no PEP), never on a resume.
+#                     read is answered (applied, refused, empty or
+#                     item-not-found), never on a resume, and never for a
+#                     read that failed (a timeout, the stream gone, any
+#                     other error): it said nothing of the node, and an
+#                     owner moves its list on -settled (sync-0.md 7.5)
+#   -unread CMD       a -legacy list's read that failed: called in place of
+#                     -settled; the next want reads the node again
 
 tacky::type tacky_pte_list {
     option -client -readonly yes
@@ -1036,6 +1043,7 @@ tacky::type tacky_pte_list {
     option -published -readonly yes -default ""
     option -lazy -readonly yes -default ""
     option -settled -readonly yes -default ""
+    option -unread -readonly yes -default ""
     option -legacy -readonly yes -default 0
 
     typevariable NS_PUBSUB http://jabber.org/protocol/pubsub
@@ -1259,8 +1267,13 @@ tacky::type tacky_pte_list {
             jlog inform "pte_seal: the $options(-what) were not read:\
                 [::xmpp::client::pte_seal::errorCondition $stanza]"
             set Asked 0
-            # A legacy read is the owner's to ask again (a later want).
-            if {!$options(-legacy)} { $self ScheduleRetry }
+            # A legacy read is the owner's to ask again (a later want), and
+            # not one to move on: -unread, never -settled.
+            if {$options(-legacy)} {
+                if {$options(-unread) ne ""} { {*}$options(-unread) }
+                return
+            }
+            $self ScheduleRetry
             $self Settled
             return
         }

@@ -47,6 +47,9 @@
 #      a chat it lacks back to its default, a secret chat's mute kept; a
 #      list in clear only by a device without an OMEMO identity that kept
 #      no stamp. Anything else, or no answer but an error, changes nothing.
+#      A read that failed (an error other than item-not-found: a timeout,
+#      the stream gone) stops the move there: nothing put or marked, the
+#      next session reads the node again.
 #   2. Every chat of the list here is put at the list's stamp (the one
 #      here without a list read, 1 without either), puts only; then every
 #      mute/ entry of the store, tombstones too, is applied here.
@@ -374,6 +377,16 @@ tacky::type tacky_chatsync {
 
     method OnOldRead {serial stanza} {
         if {$serial != $Moving} return
+        # A read that failed (a timeout, the stream gone, an error other
+        # than item-not-found) says nothing of the node: nothing moves, the
+        # next session reads it again (sync-0.md 7.5).
+        if {[xsearch $stanza -get @type] eq "error"
+                && [::xmpp::client::pte_seal::errorCondition $stanza] ne "item-not-found"} {
+            set Moving 0
+            jlog inform "chatsync: the old mute list was not read\
+                ([::xmpp::client::pte_seal::errorCondition $stanza]); moved at the next session"
+            return
+        }
         set ts 0
         if {[xsearch $stanza -get @type] ne "error"} {
             xsearch $stanza pubsub items item -script itemNode {

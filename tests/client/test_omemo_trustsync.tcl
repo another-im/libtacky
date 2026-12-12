@@ -1213,6 +1213,54 @@ test omemo-trustsync-the-old-node-is-read-once-under-its-old-rules {a device not
             [expr {"$NS_OT+notify" in [ot_features]}]
     } -result {{1 undecided 1} {1 {trusted 1} untrusted 1 1 1 1 1} 0 0 0}
 
+# The device's mark, the store's moved/omemo-trust, the stale decision's
+# entry, whether the old node is still there and whether a pull would wait.
+proc ot_moved {} {
+    list [$::_client sync moved omemo-trust] [$::_client sync was_moved verified omemo-trust] \
+        [[ot_tier] own_get [ot_key $::ROMEO 5151]] [::drafts_srv has $::acc $::NS_OT] \
+        [$::_client omemo TrustSettling]
+}
+
+test omemo-trustsync-a-failed-read-of-the-old-node-moves-nothing {a read of the old node that fails (refused, or failed with the stream mid-read) moves nothing: the stale decision here stays out of the store, nothing marked, no moved/omemo-trust, the node not deleted, and pulls are no longer held for it; the next session reads it again and its newer decision wins} \
+    {*}$ot_env -body {
+        set other [::drafts_h::other $acc 777]
+        ::drafts_h::publishKey $acc $other
+        ::drafts_h::up $::_client $acc laptop
+        ot_verify_other
+        set h2 [ot_romeo 5151]
+        ot_fetch 5151
+        ot_settle
+        set t0 [expr {[clock microseconds] - 60000000}]
+        # What 1.3.10 kept here: 5151 trusted at t0, refused since on another device.
+        $::_client omemo PutDecision $ROMEO 5151 [dict create fp [$h2 fingerprint] state trusted ts $t0 done 1]
+        $::_client omemo PutRow $ROMEO 5151 [dict replace [$::_client omemo Row $ROMEO 5151] trust trusted]
+        $::_client setting set -key sync_old_deleted:omemo-trust -value ""
+        [ot_tier] own_delete moved/omemo-trust
+        ::drafts_srv put $acc $NS_OT current [ot_old_list $other [expr {$t0 + 10}] \
+            [list [list $ROMEO 5151 [$h2 fingerprint] untrusted [expr {$t0 + 10}]]]]
+        ot_not_moved 1
+        ::drafts_srv refuse_read $NS_OT internal-server-error
+        $::_client conn clear
+        $::_client conn fire_ready 0
+        ot_settle
+        set out [list [ot_old_reads] {*}[ot_moved]]
+        ::drafts_srv accept $NS_OT
+        ::drafts_srv mute $NS_OT
+        $::_client conn clear
+        $::_client conn fire_ready 0
+        ot_settle
+        $::_client iq failAll "the stream is gone"
+        ot_settle
+        lappend out [ot_old_reads] {*}[ot_moved]
+        ::drafts_srv unmute $NS_OT
+        $::_client conn clear
+        $::_client conn fire_ready 0
+        ot_settle
+        set e [[ot_tier] own_get [ot_key $ROMEO 5151]]
+        lappend out [ot_old_reads] [$::_client sync moved omemo-trust] [::drafts_srv has $acc $NS_OT] \
+            [lindex [ot_row 5151] 0] [dict get [::tacky::core::json::parse [dict get $e value]] state]
+    } -result {1 0 0 {} 1 0 1 0 0 {} 1 0 1 1 0 untrusted untrusted}
+
 test omemo-trustsync-the-move-keeps-the-newer-per-device {the move puts each decision held here at its own stamp: one the store holds newer for a device wins over the old list and over what is held here, one the store holds older is overwritten by the move} \
     {*}$ot_env -body {
         set other [::drafts_h::other $acc 777]

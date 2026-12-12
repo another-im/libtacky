@@ -9723,13 +9723,13 @@ tacky::type tacky_omemo {
                 $client pte_seal sync omemo-chats -node $::xmpp::client::omemo::NS_CHATS -legacy 1 \
                     -what "OMEMO chat choices" -list "an OMEMO chat list" -signer verified \
                     -stamp [mymethod chatsTs] -apply [mymethod ApplyChatsItem] \
-                    -settled [mymethod MoveDone omemo-chats]
+                    -settled [mymethod MoveDone omemo-chats] -unread [mymethod MoveUnread omemo-chats]
             }
             omemo-trust {
                 $client pte_seal sync omemo-trust -node $::xmpp::client::omemo::NS_TRUST -legacy 1 \
                     -what "OMEMO trust decisions" -list "an OMEMO trust list" -signer verified \
                     -stamp [mymethod TrustSyncTs] -apply [mymethod ApplyDecisionsItem] \
-                    -settled [mymethod MoveDone omemo-trust]
+                    -settled [mymethod MoveDone omemo-trust] -unread [mymethod MoveUnread omemo-trust]
             }
         }
     }
@@ -9775,6 +9775,17 @@ tacky::type tacky_omemo {
         }
         jlog debug "OMEMO: $type moves into the sync store: its old node is read once"
         if {[catch {$client pte_seal want $type}]} { $self MoveDone $type }
+    }
+
+    # The old node's read failed (a timeout, the stream gone, an error
+    # other than item-not-found): nothing moves, nothing is marked, and the
+    # node is read again at a later read of the tier, the next session's at
+    # the latest (sync-0.md 7.5); the pulls held for it are told.
+    method MoveUnread {type} {
+        if {![dict exists $Moving $type]} return
+        dict unset Moving $type
+        jlog inform "OMEMO: the old $type list was not read; moved at the next session"
+        if {$type eq "omemo-trust"} { $self ReleasePulls }
     }
 
     # The old node read (or skipped): the list here moved into the store.

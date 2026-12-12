@@ -1207,7 +1207,8 @@ tacky::type tacky_file {
         if {[dict getdef $args -state ""] ne "ready"} {
             $self SendersMove 0
         } elseif {$SendersHeld || ![$client sync was_moved verified autofetch-senders]} {
-            # -> SendersMove once the read is answered, whatever the answer.
+            # -> SendersMove once the read is answered; a read that failed
+            # moves nothing, read again next session (pte_seal -unread).
             set SendersMoving 1
             $client pte_seal want autofetch-senders
         } else {

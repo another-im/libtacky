@@ -423,7 +423,7 @@ tacky::type tacky_matrix {
                     -what "Matrix cross-signing keys" -list "the Matrix cross-signing keys" \
                     -signer verified -recipients verified -stamp [mymethod SecretsTs] \
                     -apply [mymethod ApplySecrets] -ahead [mymethod OldRead secrets] \
-                    -settled [mymethod OldSettled secrets]]
+                    -settled [mymethod OldSettled secrets] -unread [mymethod OldSettled secrets]]
             }
         }
         if {![$self MovedAlready matrix-verified]} {
@@ -433,7 +433,7 @@ tacky::type tacky_matrix {
                     -what "verified Matrix users" -list "the verified Matrix users" \
                     -signer verified -stamp [mymethod VerifiedTs] \
                     -apply [mymethod ApplyVerified] -ahead [mymethod OldRead verified] \
-                    -settled [mymethod OldSettled verified]]
+                    -settled [mymethod OldSettled verified] -unread [mymethod OldSettled verified]]
             }
         }
     }

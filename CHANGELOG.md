@@ -202,6 +202,15 @@ Fixed
   written at their old stamps by a 1.4.0 move. Such a copy now carries no
   `gc` and is not compacted for 90 days after it went up, a mark kept
   per bucket across restarts (docs/protocol/sync-0.md §4, §6).
+- A read of an old per-type node that failed (a timeout, the stream gone,
+  any error but item-not-found) no longer counts as read for the move
+  into the sync store: the mute list, the pinned chats, the chats marked
+  unread, the rooms' groups, the auto-download senders and the OMEMO chat
+  choices and trust decisions moved the device's stale list in, marked it
+  moved and deleted the node, so what another device had removed came
+  back account-wide. Nothing is moved, marked or deleted then; the next
+  session reads the node again (pte_seal's legacy lists no longer call
+  `-settled` for such a read; docs/protocol/sync-0.md §7.5).
 
 ## 1.3.10 — 2026-12-11
 

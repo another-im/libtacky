@@ -3,7 +3,8 @@
 # (docs/protocol/sync-0.md section 7.5). Read only at `want` (the next
 # session's when none is up), applied under the list's rules, never
 # published, no +notify, no PEP events, -settled once its read is answered
-# whatever the answer; `pte_seal retire` drops a list for good; and the
+# (an empty node, item-not-found, counts), never for a read that failed
+# (-unread then); `pte_seal retire` drops a list for good; and the
 # sync store's move helpers (moved, was_moved, mark_moved).
 # protocols: omemo
 package require tcltest
@@ -17,6 +18,7 @@ set NS_EX https://ns.another.im/ex/0
 set lg_env [tacky_env -mock conn -own-pep 1 -account $acc -extra-setup {
     set ::lg_applied {}
     set ::lg_settled 0
+    set ::lg_unread 0
     set ::lg_stamp 0
     set ::lg_saved [list $::tacky_sync::PUBLISH_MS $::tacky_sync::MERGE_JITTER_MS \
         $::xmpp::client::pte_seal::RESEAL_JITTER_MS]
@@ -27,7 +29,7 @@ set lg_env [tacky_env -mock conn -own-pep 1 -account $acc -extra-setup {
     lassign $::lg_saved ::tacky_sync::PUBLISH_MS ::tacky_sync::MERGE_JITTER_MS \
         ::xmpp::client::pte_seal::RESEAL_JITTER_MS
     ::drafts_h::cleanup
-    unset -nocomplain ::lg_applied ::lg_settled ::lg_stamp ::lg_saved
+    unset -nocomplain ::lg_applied ::lg_settled ::lg_unread ::lg_stamp ::lg_saved
 }]
 
 proc lg_up {} { ::drafts_h::up $::_client $::acc laptop }
@@ -40,13 +42,14 @@ proc lg_settle {} {
 }
 
 # The legacy list `ex` on $NS_EX: its stamp ::lg_stamp, each list applied
-# appended to ::lg_applied, each -settled counted.
+# appended to ::lg_applied, each -settled and -unread counted.
 proc lg_list {{legacy 1}} {
+    set unread [expr {$legacy ? [list -unread {apply {{} { incr ::lg_unread }}}] : {}}]
     $::_client pte_seal sync ex -node $::NS_EX -legacy $legacy -what "ex entries" -list "an ex list" \
         -stamp {apply {{} { return $::lg_stamp }}} \
         -snapshot {apply {{} { list $::lg_stamp [::tacky::core::xml::write [j ex -ns $::NS_EX]] }}} \
         -apply {apply {{ts xml from} { lappend ::lg_applied [list $ts $xml]; return 0 }}} \
-        -settled {apply {{} { incr ::lg_settled }}}
+        -settled {apply {{} { incr ::lg_settled }}} {*}$unread
 }
 
 proc lg_other {} {
@@ -131,23 +134,42 @@ test pte-legacy-an-event-of-the-node-is-ignored {a PEP event of a legacy list's 
         list $::lg_applied $::lg_settled
     } -result {{} 1}
 
-test pte-legacy-settled-for-an-empty-node-and-for-an-error {-settled is called once the read is answered with nothing on the node, and when the read fails (no retry of its own)} \
+test pte-legacy-settled-for-an-empty-node-not-for-an-error {-settled is called once the read is answered with nothing on the node (item-not-found); a read that fails, refused or failed with the stream, calls -unread instead and never -settled (no retry of its own), and the next session's want reads the node again and settles} \
     {*}$lg_env -body {
+        set o [lg_other]
         lg_list
         lg_up
         $::_client pte_seal want ex
         lg_settle
-        set empty $::lg_settled
+        set empty [list $::lg_settled $::lg_unread]
         $::_client conn fire_ready 0
         lg_settle
         ::drafts_srv refuse_read $NS_EX internal-server-error
         $::_client conn clear
         $::_client pte_seal want ex
         lg_settle
+        set refused [list $::lg_settled $::lg_unread [lg_reads] [$::_client pte_seal settling ex]]
         ::drafts_srv accept $NS_EX
         lg_settle
-        list $empty $::lg_settled [lg_reads] $::lg_applied
-    } -result {1 2 1 {}}
+        lappend refused [lg_reads]
+        ::drafts_srv put $acc $NS_EX current [lg_item $o 100]
+        $::_client conn fire_ready 0
+        lg_settle
+        ::drafts_srv mute $NS_EX
+        $::_client conn clear
+        $::_client pte_seal want ex
+        lg_settle
+        $::_client iq failAll "the stream is gone"
+        lg_settle
+        set dropped [list $::lg_settled $::lg_unread [lg_reads]]
+        ::drafts_srv unmute $NS_EX
+        $::_client conn fire_ready 0
+        lg_settle
+        $::_client conn clear
+        $::_client pte_seal want ex
+        lg_settle
+        list $empty $refused $dropped [lg_reads] $::lg_settled [lmap a $::lg_applied {lindex $a 0}]
+    } -result {{1 0} {1 1 1 0 1} {1 2 1} 1 2 100}
 
 test pte-legacy-a-want-with-no-session-reads-at-the-next {a want made while no session is up reads the node at the next <Ready>} \
     {*}$lg_env -body {
