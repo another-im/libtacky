@@ -1030,8 +1030,9 @@ tacky::type tacky_chatlist {
         if {[$client has matrix] && ![catch {$client matrix entryOf $chatJid} mx] && $mx ne ""} {
             dict set entry matrix $mx
         }
-        # Whether the contact announced OTR v3: a device online with
-        # https://ns.another.im/otr/0 in its caps (otr.tcl capable), or a message of
+        # Whether the contact announced OTR: a device online with
+        # urn:xmpp:otr:0 or https://ns.another.im/otr/0 in its caps (otr.tcl
+        # capable), or a message of
         # theirs that carried OTR's whitespace tag (otr.tcl tagged).
         set contact [expr {$direct && [string first @ $chatJid] >= 0}]
         dict set entry otr_capable [expr {$contact

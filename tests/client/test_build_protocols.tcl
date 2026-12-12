@@ -142,9 +142,10 @@ test build-advertised-features-follow-the-build \
         list [expr {"eu.siacs.conversations.axolotl.devicelist+notify" in $f}] \
              [expr {"urn:xmpp:omemo:2:devices+notify" in $f}] \
              [expr {"https://ns.another.im/otr/0" in $f}] \
+             [expr {"urn:xmpp:otr:0" in $f}] \
              [expr {"https://ns.another.im/mtproto/1" in $f}] \
              [c has mtproto] [c has matrixrtc]
-    } -result [list [::bp::built omemo] [::bp::built omemo] [::bp::built otr] [::bp::built mtproto] [::bp::built mtproto] \
+    } -result [list [::bp::built omemo] [::bp::built omemo] [::bp::built otr] [::bp::built otr] [::bp::built mtproto] [::bp::built mtproto] \
                    [::bp::built matrixrtc]]
 
 test build-a-setting-does-not-turn-on-a-protocol-not-built \
@@ -154,7 +155,7 @@ test build-a-setting-does-not-turn-on-a-protocol-not-built \
             [c cget -owner] setting set -key $k -value 1
         }
         set f [::bp::features c]
-        list [expr {[::bp::built otr] || "https://ns.another.im/otr/0" ni $f}] \
+        list [expr {[::bp::built otr] || ("https://ns.another.im/otr/0" ni $f && "urn:xmpp:otr:0" ni $f)}] \
              [expr {[::bp::built mtproto] || "https://ns.another.im/mtproto/1" ni $f}] \
              [expr {[::bp::built olm] || ![c matrix Enabled]}]
     } -result {1 1 1}

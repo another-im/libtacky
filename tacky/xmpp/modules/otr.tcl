@@ -35,7 +35,8 @@
 # Public API (wire methods; schema module `otr`):
 #   start      -jid FULL|BARE      the entry and the ?OTRv3? query; a bare JID
 #                                  picks the most available resource that
-#                                  announces https://ns.another.im/otr/0, else the most
+#                                  announces OTR (urn:xmpp:otr:0 or
+#                                  https://ns.another.im/otr/0), else the most
 #                                  available one
 #   accept     -jid FULL           a pending request answered
 #   decline    -jid FULL           a pending request dropped, nothing sent; a
@@ -52,9 +53,12 @@
 #   smp_abort  -jid FULL
 #   resources  -jid BARE           the contact's online full JIDs, best first
 #   pull       -event State -jid FULL
-# Advertised: https://ns.another.im/otr/0 in disco#info and the caps hash while
-# otr_enabled is on (docs/protocol/otr-0.md), so a peer's front end can
-# tell before it asks that this device takes the ?OTRv3? query.
+# Advertised: XEP-0378's urn:xmpp:otr:0 (since 1.3.11) and
+# https://ns.another.im/otr/0 (deprecated, kept through 1.3 for 1.3.10 peers)
+# in disco#info and the caps hash while otr_enabled is on
+# (docs/protocol/otr-0.md), so a peer's front end can tell before it asks
+# that this device takes the ?OTRv3? query. A peer's caps carrying either
+# one count.
 # Events: otr <Request> -jid -name, <State> -jid -state -fingerprint -emoji
 # -trust -ssid -ssid_bold -by -fingerprint_changed -smp -smp_question, <Smp>
 # -jid -phase -question,
@@ -73,9 +77,10 @@
 #   Resend MSG             message.tcl RetrySend for a secret chat
 #   RefuseWrite WHAT       raises {OTR REFUSED secret}
 #   OnSetting KEY VALUE    client.tcl SettingChanged: otr_enabled 0 ends sessions
-#                          and withdraws https://ns.another.im/otr/0, 1 advertises it
+#                          and withdraws both features, 1 advertises them
 #   capable BARE           1 when a device of the contact online has
-#                          https://ns.another.im/otr/0 in its caps (ChatEntry.otr_capable)
+#                          urn:xmpp:otr:0 or https://ns.another.im/otr/0 in its
+#                          caps (ChatEntry.otr_capable)
 #   tagged BARE            1 when a message of the contact carried OTR's
 #                          whitespace tag offering v3 (ChatEntry.otr_tagged)
 #
@@ -142,8 +147,11 @@ namespace eval ::tacky::xmpp::client::otr {
     variable NS_EME     urn:xmpp:eme:0
     variable NS_OTR     urn:xmpp:otr:0
     variable NS_PUSH    https://ns.another.im/push-hint/0
-    # Our announcement that this device speaks OTR v3 (otr-0.md).
-    variable NS_CAPS    https://ns.another.im/otr/0
+    # The disco features that say a device takes OTR (otr-0.md): XEP-0378's
+    # urn:xmpp:otr:0, and ours, deprecated, advertised and read through the
+    # 1.3 line for 1.3.10 peers (dropped in 1.4). Either one in a peer's caps
+    # counts; both are advertised.
+    variable NS_CAPS    {urn:xmpp:otr:0 https://ns.another.im/otr/0}
     variable HINTS {no-copy no-store no-permanent-store}
     variable MODULE otr
     variable KEY_TAG instance_tag
@@ -304,7 +312,7 @@ tacky::type tacky_otr {
         # leave it once the store is up (SweepForeign).
         if {[dict size $Chats]} { set SweepTimer [tacky::clock after idle [mymethod SweepForeign]] }
         if {[$self Enabled]} {
-            $client caps addFeature $::tacky::xmpp::client::otr::NS_CAPS
+            foreach f $::tacky::xmpp::client::otr::NS_CAPS { $client caps addFeature $f }
         }
     }
 
@@ -383,16 +391,18 @@ tacky::type tacky_otr {
         dict exists $Tagged $bare
     }
 
-    # The contact's online full JIDs whose caps carry https://ns.another.im/otr/0, best
-    # first as Ranked orders them.
+    # The contact's online full JIDs whose caps carry urn:xmpp:otr:0
+    # (XEP-0378) or https://ns.another.im/otr/0, best first as Ranked orders
+    # them.
     method CapableResources {bare} {
         set bare [jid norm [jid bare $bare]]
         if {[catch {$client presence resources -jid $bare} rs]} { return {} }
         set out {}
         foreach full [$self Ranked $bare] {
             set info [dict getdef [dict getdef $rs [jid resource $full] {}] client {}]
-            if {$::tacky::xmpp::client::otr::NS_CAPS in [dict getdef $info features {}]} {
-                lappend out $full
+            set feats [dict getdef $info features {}]
+            foreach f $::tacky::xmpp::client::otr::NS_CAPS {
+                if {$f in $feats} { lappend out $full; break }
             }
         }
         return $out
@@ -448,10 +458,10 @@ tacky::type tacky_otr {
     method OnSetting {key value} {
         if {$key ne "otr_enabled"} return
         if {[$self Enabled]} {
-            $client caps addFeature $::tacky::xmpp::client::otr::NS_CAPS
+            foreach f $::tacky::xmpp::client::otr::NS_CAPS { $client caps addFeature $f }
             return
         }
-        $client caps removeFeature $::tacky::xmpp::client::otr::NS_CAPS
+        foreach f $::tacky::xmpp::client::otr::NS_CAPS { $client caps removeFeature $f }
         set live {}
         dict for {jid c} $Chats {
             if {[dict get $c armed] || [$self StateOf $jid] eq "encrypted"} { lappend live $jid }
@@ -1281,7 +1291,7 @@ tacky::type tacky_otr {
         if {[jid resource $jid] eq "" && ![string match {*\?join} $jid]} {
             set why [$self RefusalFor $jid/x]
             if {$why ne ""} { $self Refuse $why $jid }
-            # A device that announces OTR first (https://ns.another.im/otr/0): the
+            # A device that announces OTR first (urn:xmpp:otr:0 or ours): the
             # most available one may be a client that would show the
             # query as text.
             set bare [jid norm [jid bare $jid]]

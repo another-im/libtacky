@@ -1,9 +1,25 @@
 # https://ns.another.im/otr/0 — this device speaks OTR v3
 
-Status: Implemented (since 1.2.0). Code: `tacky/xmpp/modules/otr.tcl`
-(the constructor and `OnSetting` advertise it, `capable` and
-`CapableResources` read it), `tacky/xmpp/modules/chatlist.tcl` (the row's
-`otr_capable`).
+Status: Implemented (since 1.2.0), **deprecated since 1.3.11**: XEP-0378's
+`urn:xmpp:otr:0` says the same and is advertised and read beside it. Ours
+stays advertised and read through the 1.3 line, for 1.3.10 peers, which
+know only it; 1.4 drops it. Code: `tacky/xmpp/modules/otr.tcl` (the
+constructor and `OnSetting` advertise both, `capable` and
+`CapableResources` read either), `tacky/xmpp/modules/chatlist.tcl` (the
+row's `otr_capable`).
+
+## XEP-0378
+
+XEP-0378 (OTR Discovery, 0.1, Deferred) defines one disco feature,
+`urn:xmpp:otr:0`, for "this entity supports OTR". It does not say which
+OTR version; that is left to OTR's own negotiation, as it is here. Since
+1.3.11 a device advertises
+
+    <feature var='urn:xmpp:otr:0'/>
+    <feature var='https://ns.another.im/otr/0'/>
+
+and a peer's device whose caps carry either one counts as taking OTR. The
+rest of this file describes ours, which means version 3 only.
 
 A disco feature, nothing more: a device whose XEP-0030 disco#info (and so
 its XEP-0115 caps hash) lists
@@ -25,20 +41,21 @@ anything, which kind the peer takes.
 
 ## Sent
 
-The account advertises the feature while the installation setting
-`otr_enabled` is on (unset is on), and withdraws it when the setting turns
-to 0 (`otr.tcl` OnSetting): the caps hash changes, and peers learn it from
+The account advertises the feature, with XEP-0378's, while the
+installation setting `otr_enabled` is on (unset is on), and withdraws both
+when the setting turns to 0 (`otr.tcl` OnSetting): the caps hash changes, and peers learn it from
 the next presence.
 
 ## Read
 
-A contact's device online whose caps list the feature is `capable`; `otr
+A contact's device online whose caps list the feature or XEP-0378's is
+`capable`; `otr
 start` with the contact's bare JID asks the most available such device,
 and only when none has it the most available device at all.
 
 ## Fallback
 
-A peer without this feature may still speak OTR. Two signs are taken
+A peer with neither feature may still speak OTR. Two signs are taken
 instead:
 
 - **The whitespace tag.** A plaintext message from a contact (not a room,

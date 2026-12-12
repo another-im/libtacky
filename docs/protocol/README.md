@@ -64,7 +64,7 @@ All private PEP nodes of the account, sealed to its own devices.
 
 | Namespace | Purpose | Status | Since | Spec |
 |---|---|---|---|---|
-| `https://ns.another.im/otr/0` | Disco feature: this device takes OTR v3 secret chats (XEP-0364); the fallback is OTR's v3 whitespace tag, or the query | Implemented | v1.2.0 | [otr-0.md](otr-0.md) |
+| `https://ns.another.im/otr/0` | Disco feature: this device takes OTR v3 secret chats (XEP-0364); the fallback is OTR's v3 whitespace tag, or the query | Implemented, deprecated since v1.3.11: XEP-0378's `urn:xmpp:otr:0` is advertised and read beside it; dropped in 1.4 | v1.2.0 | [otr-0.md](otr-0.md) |
 | `https://ns.another.im/pin/0` | A message pinned for everyone in a chat: a 1:1 contact with a mutual subscription, a room's moderators, admins and owners; with a fallback body | Implemented (MOSTLY) | v1.2.3 | [pin-0.md](pin-0.md) |
 | `https://ns.another.im/silent/0` | A marker on a message: deliver it quietly (no sound, no banner); read beside XEP-0334's proposed `<no-notify/>` | Implemented | v1.1.4 | [silent-0.md](silent-0.md) |
 | `https://ns.another.im/animation/0` | A hint in a XEP-0446 `<file/>`: the video (or GIF) is an animation, drawn playing, muted and looping (a Telegram GIF through a gateway) | Implemented (read and written) | v1.1.15 | [animation-0.md](animation-0.md) |

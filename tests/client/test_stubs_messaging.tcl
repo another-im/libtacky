@@ -26,12 +26,12 @@ set common [tacky_env -mock conn -account $acc]
 
 
 test stubs-no-reserved-feature-is-advertised \
-    {our disco features name none of these (ephemeral messages, XEP-0466, are implemented since 1.1.9; XEP-0518's urn:xmpp:payment:0, advertised in 1.2, is not since 1.3.0): custom emoji (XEP-0514, not supported), link metadata's vocabularies (XEP-0511 defines no feature), room mention notifications (XEP-0452; XEP-0513's explicit mentions are implemented), link metadata, reporting, WebXDC (XEP-0491 defines no feature; pins are implemented, chatsync's https://ns.another.im/pins/0+notify; polls and contact cards since 1.1.5), OTR, XEP-0065's bytestreams (only their Jingle transport is spoken)} \
+    {our disco features name none of these (ephemeral messages, XEP-0466, are implemented since 1.1.9; XEP-0518's urn:xmpp:payment:0, advertised in 1.2, is not since 1.3.0): custom emoji (XEP-0514, not supported), link metadata's vocabularies (XEP-0511 defines no feature), room mention notifications (XEP-0452; XEP-0513's explicit mentions are implemented), link metadata, reporting, WebXDC (XEP-0491 defines no feature; pins are implemented, chatsync's https://ns.another.im/pins/0+notify; polls and contact cards since 1.1.5), XEP-0065's bytestreams (only their Jingle transport is spoken); OTR's XEP-0378 urn:xmpp:otr:0 is advertised since 1.3.11, test_otr.tcl} \
     {*}$common -body {
         set hits {}
         foreach f [dict get [$::_client caps own] features] {
             foreach pat {*mmn* *link-metadata* *ogp.me*
-                         *rdf-syntax* *reporting* *webxdc* *xmpp:otr* *bytestreams*
+                         *rdf-syntax* *reporting* *webxdc* *bytestreams*
                          *markup:emoji* *xmpp:payment*} {
                 if {[string match $pat $f]} { lappend hits $f }
             }

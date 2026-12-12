@@ -1256,7 +1256,7 @@ test otr-state-says-where-smp-stands \
             [dict get $entry otr_fingerprint_changed]
     } -result {none running {} asked {whose balcony?} asked {whose balcony?} none none none 0}
 
-# ---- https://ns.another.im/otr/0 and the whitespace tag (otr-0.md) ------------------------------
+# ---- urn:xmpp:otr:0, https://ns.another.im/otr/0 and the whitespace tag (otr-0.md) ------------------------------
 
 # Whether a client's own caps carry FEAT.
 proc ::otrt::advertises {cl feat} {
@@ -1289,17 +1289,18 @@ proc ::otrt::online {full} {
     }
 }
 
-test otr-advertises-urn-tacky-otr-0-while-enabled \
-    {the account's caps carry https://ns.another.im/otr/0; otr_enabled 0 withdraws it, back to 1 advertises it again} \
+test otr-advertises-xep-0378-and-ours-while-enabled \
+    {the account's caps carry XEP-0378's urn:xmpp:otr:0 and https://ns.another.im/otr/0; otr_enabled 0 withdraws both, back to 1 advertises both again} \
     {*}$::otrt::common -body {
-        set out [list [::otrt::advertises c https://ns.another.im/otr/0]]
+        set both {{::otrt::advertises c urn:xmpp:otr:0} {::otrt::advertises c https://ns.another.im/otr/0}}
+        set out [list [lmap t $both { {*}$t }]]
         [c cget -owner] setting set -key otr_enabled -value 0
         c otr OnSetting otr_enabled 0
-        lappend out [::otrt::advertises c https://ns.another.im/otr/0]
+        lappend out [lmap t $both { {*}$t }]
         [c cget -owner] setting set -key otr_enabled -value 1
         c otr OnSetting otr_enabled 1
-        lappend out [::otrt::advertises c https://ns.another.im/otr/0]
-    } -result {1 0 1}
+        lappend out [lmap t $both { {*}$t }]
+    } -result {{1 1} {0 0} {1 1}}
 
 test otr-a-contact-announcing-otr-is-capable-and-start-asks-that-device \
     {romeo's garden announces https://ns.another.im/otr/0: his row is otr_capable (not otr_tagged), and a bare start asks garden over a device with a better priority that announces nothing} \
@@ -1312,6 +1313,18 @@ test otr-a-contact-announcing-otr-is-capable-and-start-asks-that-device \
         list $before [dict get $e otr_capable] [dict get $e otr_tagged] \
             [lindex $ranked 0] [c otr start -jid $::otrt::RBARE]
     } -result {0 1 0 romeo@montague.lit/phone romeo@montague.lit/garden}
+
+test otr-a-contact-announcing-only-xep-0378-is-capable \
+    {romeo's garden announces only XEP-0378's urn:xmpp:otr:0 (a client that never heard of ours): his row is otr_capable, and a bare start asks garden} \
+    {*}$::otrt::common -body {
+        d caps removeFeature https://ns.another.im/otr/0
+        set feats [set [lindex [d.caps info vars features] 0]]
+        c conn feed [j presence -from $::otrt::RBARE/phone -to $::otrt::JFULL { j priority -body 9 }]
+        ::otrt::online $::otrt::RFULL
+        set e [::otrt::entry c $::otrt::RBARE]
+        list [expr {"urn:xmpp:otr:0" in $feats}] [expr {"https://ns.another.im/otr/0" in $feats}] \
+            [dict get $e otr_capable] [c otr start -jid $::otrt::RBARE]
+    } -result {1 0 1 romeo@montague.lit/garden}
 
 test otr-a-capable-contact-is-said-again-when-caps-change-it \
     {romeo's device turns OTR off and on again, back to caps juliet knows: the presence re-emits his row with otr_capable 1 though show and callable stay} \

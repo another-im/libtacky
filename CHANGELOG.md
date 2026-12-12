@@ -25,6 +25,15 @@ Added
   it publishes its own copy over it. No list moves yet; their owners
   follow (docs/protocol/sync-0.md §3, §6, §7.4, §7.5). Devices of 1.3.10
   ignore the two new nodes.
+- XEP-0378 OTR discovery: `urn:xmpp:otr:0` is advertised while
+  `otr_enabled` is on, and a contact's device announcing it is
+  `otr_capable` (and the one a bare `otr start` asks first), as one
+  announcing https://ns.another.im/otr/0 is.
+
+Deprecated
+- https://ns.another.im/otr/0: still advertised and read beside XEP-0378's
+  feature through the 1.3 line, for 1.3.10 peers; 1.4 drops it
+  (docs/protocol/otr-0.md).
 
 Changed
 - A blind trust the user gives a device (`omemo trust -state trusted
