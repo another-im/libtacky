@@ -179,8 +179,8 @@ namespace eval ::test::senders_int {
             set B [twin]
             set devA [$A omemo device_id]
             set devB [$B omemo device_id]
-            waitUntil {![catch {$A omemo trust -jid $JULIET -device $devB -state trusted}]}
-            waitUntil {![catch {$B omemo trust -jid $JULIET -device $devA -state trusted}]}
+            waitUntil {![catch {$A omemo SetTrust -jid $JULIET -device $devB -state trusted}]}
+            waitUntil {![catch {$B omemo SetTrust -jid $JULIET -device $devA -state trusted}]}
             settle 2000
             set who friend[clock microseconds]@example.local
             $A file trust_sender -jid $who
