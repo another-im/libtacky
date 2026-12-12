@@ -1503,7 +1503,11 @@ tacky::type tacky_type {
     }
 
     method _routeToClient {module method args} {
-        if {[dict exists $PROTOCOL_MODULES $module]
+        # mtproto's web apps (modules/mtprotoapps.tcl) need nothing of the
+        # secret chats: answered in a build without MTProto and by a
+        # client without the mtproto component (the browser worker) alike.
+        set webapp [expr {$module eq "mtproto" && [string match webapp_* $method]}]
+        if {!$webapp && [dict exists $PROTOCOL_MODULES $module]
                 && ![::tacky::core::build::has [dict get $PROTOCOL_MODULES $module]]} {
             ::tacky::core::build::refuse "$module $method" [dict get $PROTOCOL_MODULES $module]
         }
@@ -1521,7 +1525,7 @@ tacky::type tacky_type {
         # `avatar visible` before the reopen, an Android log of 2026-11-08),
         # and the wire drops a notify refused so (dispatch) where snit's
         # "delegates method ... to undefined component" reached bgerror.
-        set mod [$client lacks $module]
+        set mod [expr {$webapp ? [$client lacks mtprotoapps] : [$client lacks $module]}]
         if {$mod ne ""} {
             set tier [$client tier]
             if {$tier eq "call"} {

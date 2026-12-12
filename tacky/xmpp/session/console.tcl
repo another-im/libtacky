@@ -19,7 +19,8 @@
 # pwd, a credential), an upload slot's PUT URL and its Authorization and
 # Cookie headers, the capabilities jlog blanks too by the same rules
 # (SECRET_ELEMENTS: XEP-0445's preauth token, XEP-0488's invitation token,
-# a MUX join's token, XEP-0448's key and iv), and the invitation credentials an
+# a MUX join's token, XEP-0448's key and iv, a gateway contact's web app url
+# (mtproto/1's <webapp url/>, which carries the user's login), and the invitation credentials an
 # xmpp: URI carries in any text or attribute (`preauth=`, `ibr-token=`,
 # `password=`: XEP-0401's invitation in an ad-hoc result, a room's join
 # link). Each is replaced by REDACTED. The size given is the element's
@@ -60,6 +61,7 @@ namespace eval ::tacky::xmpp::session::console {
         urn:xmpp:muc-token-invite:0 {token text revoke text}
         https://ns.another.im/mux/0 {token text}
         urn:xmpp:esfs:0 {key text iv text}
+        https://ns.another.im/mtproto/1 {webapp {attrs url}}
     }
     # Attributes hidden on any element (a Jingle ICE transport's pwd, an
     # XEP-0215 service's password or credential, XEP-0249's password),

@@ -18380,6 +18380,15 @@ proc ParseCallInvite {msgNode} {
 # rather than altered. A label is cleaned and cut for showing; an action
 # without one shows its id, a response its value. At most 64 of each.
 # Anything else in the namespace (a row-break hint) is ignored.
+#
+# Since 1.4.0 an action or a response the message's own
+# <webapps xmlns='https://ns.another.im/mtproto/1'/> marks (a direct child
+# of the same <message>, docs/protocol/mtproto-1.md "Web apps") opens a web
+# app of the sender's: it gains `app 1` and `app_ref`, the sender's opaque token that
+# `webapp open` echoes. A ref is a WebappToken (at most 2048
+# characters); at most 128 marks are read, the first for an action id or a
+# response value counting; a mark naming none of the message's buttons is
+# nothing. Who may be asked is mtprotoapps.tcl's to check (the row's sender).
 proc ParseQuick {msgNode} {
     set actions {}
     set responses {}
@@ -18402,7 +18411,60 @@ proc ParseQuick {msgNode} {
         }
     }
     if {![llength $actions] && ![llength $responses]} { return "" }
+    lassign [WebappMarks $msgNode] actionRefs responseRefs
+    if {[dict size $actionRefs]} {
+        set actions [lmap a $actions {
+            set id [dict get $a id]
+            if {[dict exists $actionRefs $id]} {
+                dict set a app 1
+                dict set a app_ref [dict get $actionRefs $id]
+            }
+            set a
+        }]
+    }
+    if {[dict size $responseRefs]} {
+        set responses [lmap r $responses {
+            set v [dict get $r value]
+            if {[dict exists $responseRefs $v]} {
+                dict set r app 1
+                dict set r app_ref [dict get $responseRefs $v]
+            }
+            set r
+        }]
+    }
     dict create actions $actions responses $responses
+}
+# The web app marks (mtproto/1's <webapps/>) of a <message>: {actionRefs
+# responseRefs}, each a dict of an action id (a response value) to its ref,
+# from the first <webapps/> that is a direct child of $msgNode (ParseQuick).
+proc WebappMarks {msgNode} {
+    set actionRefs {}
+    set responseRefs {}
+    set apps [lindex [xsearch $msgNode webapps -ns https://ns.another.im/mtproto/1] 0]
+    if {$apps eq ""} { return [list {} {}] }
+    set n 0
+    foreach node [dict getdef $apps children {}] {
+        if {[dict getdef $node tag ""] ne "app"} continue
+        if {[dict getdef $node ns ""] ni {"" https://ns.another.im/mtproto/1}} continue
+        if {[incr n] > 128} break
+        set ref [xsearch $node -get @ref]
+        if {![WebappToken $ref]} continue
+        set id [xsearch $node -get @action]
+        set value [xsearch $node -get @response]
+        if {$id ne "" && $value eq ""} {
+            if {![dict exists $actionRefs $id]} { dict set actionRefs $id $ref }
+        } elseif {$value ne "" && $id eq ""} {
+            if {![dict exists $responseRefs $value]} { dict set responseRefs $value $ref }
+        }
+    }
+    list $actionRefs $responseRefs
+}
+# A web app's ref or session (mtproto/1): 1 to 2048 characters, not
+# blank, with no control or bidi-override character (it goes back on the
+# wire as it came).
+proc WebappToken {s} {
+    expr {$s ne "" && [string length $s] <= 2048 && [string trim $s] ne ""
+          && ![regexp {[\u0000-\u001f\u007f-\u009f\u200b-\u200f\u202a-\u202e\u2060-\u2069\ufeff]} $s]}
 }
 proc QuickWord {s} {
     expr {$s ne "" && [string length $s] <= 256 && [string trim $s] ne ""

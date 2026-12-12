@@ -1609,6 +1609,26 @@
         "verified": {"type": "bool", "required": true, "doc": "Since 1.2.0. The user marked the key compared with the peer (`mtproto verify`)."}
       }
     },
+    "MtprotoWebApp": {
+      "doc": "A gateway contact's web app ready to open (`mtproto webapp_open`, since 1.4.0; docs/protocol/mtproto-1.md, \"Web apps\"): the page's url and the session to keep it alive with. The url carries the user's login for the contact's site: show it in a sandboxed frame, never log or store it.",
+      "kind": "object",
+      "fields": {
+        "bridge": {"type": "string", "required": true, "doc": "The in-page event protocol the contact's pages speak, as the gateway names it (for instance `telegram`); '' when it names none."},
+        "data": {"type": "bool", "required": true, "doc": "Whether the page may send data back once (`mtproto webapp_send_data`), after which it closes: a reply button's app."},
+        "keep": {"type": "int", "required": true, "doc": "Seconds between `mtproto webapp_keep` calls while the page is open; 0 when none is needed."},
+        "same_origin": {"type": "bool", "required": true, "doc": "Whether the page's events may be checked against the url's origin as well as the frame's window."},
+        "session": {"type": "string", "required": true, "doc": "The gateway's opaque token for this opening, for `webapp_keep` and `webapp_send_data`."},
+        "url": {"type": "string", "required": true, "doc": "The page's https url, as the contact gave it. A bearer secret: dropped when the page closes."}
+      }
+    },
+    "MtprotoWebAppOffer": {
+      "doc": "A web app a gateway contact offers outside its messages (`mtproto webapp_list`, since 1.4.0).",
+      "kind": "object",
+      "fields": {
+        "kind": {"type": "string", "required": true, "doc": "`menu` (the contact's menu button) or `main` (its main app); what `mtproto webapp_open` `kind` takes."},
+        "label": {"type": "string", "required": true, "doc": "What the contact calls it, cleaned of control characters and cut to 64; '' when it gives none."}
+      }
+    },
     "MucFound": {
       "doc": "Since 1.2.0: a room member found by muc search.",
       "kind": "object",
@@ -2454,6 +2474,8 @@
       "kind": "object",
       "open": true,
       "fields": {
+        "app": {"type": "bool", "required": false, "doc": "Since 1.4.0 (https://ns.another.im/mtproto/1's <webapps/>, docs/protocol/mtproto-1.md \"Web apps\"): true when the message marks the button as a web app of the sender's; open it with `mtproto webapp_open` `ref` = app_ref. Pressing it with `message select_action` is still allowed, and a gateway then answers with the page's plain url as a line. Absent (false) on a button of ours."},
+        "app_ref": {"type": "string", "required": false, "doc": "Since 1.4.0: the sender's opaque token for the web app, at most 2048 characters, given back as `mtproto webapp_open` `ref`. Present with `app`."},
         "id": {"type": "string", "required": true, "doc": "The action's id as the sender gave it, what select_action names."},
         "label": {"type": "string", "required": true, "doc": "What the button shows: the sender's label, cleaned of control characters and cut to 64 characters, else the id."}
       }
@@ -2463,6 +2485,8 @@
       "kind": "object",
       "open": true,
       "fields": {
+        "app": {"type": "bool", "required": false, "doc": "Since 1.4.0 (https://ns.another.im/mtproto/1's <webapps/>, docs/protocol/mtproto-1.md \"Web apps\"): true when the message marks the reply as opening a web app of the sender's (`mtproto webapp_open` `ref` = app_ref); choosing it with `message send` of its value is still allowed. Absent (false) on a reply of ours."},
+        "app_ref": {"type": "string", "required": false, "doc": "Since 1.4.0: the sender's opaque token for the web app, given back as `mtproto webapp_open` `ref`. Present with `app`."},
         "label": {"type": "string", "required": true, "doc": "What the choice shows: the sender's label, cleaned of control characters and cut to 64 characters, else the value."},
         "value": {"type": "string", "required": true, "doc": "The text to send as the reply's body, exactly as given."}
       }
@@ -9142,9 +9166,9 @@
       }
     },
     "mtproto": {
-      "doc": "MTProto secret chats (MTProto 2.0 end-to-end, Telegram's own protocol) with a contact who is a gateway's user, relayed by that gateway over https://ns.another.im/mtproto/1 (docs/protocol/mtproto-1.md). The key is agreed and kept on this device only (the account's encrypted store): the gateway and both servers carry the Diffie-Hellman halves and ciphertext, never a key or a text. One device owns a chat, as on Telegram: the one that started it or whose accept won; another device of the account learns of it as `elsewhere` (`mtproto chats`) and may end it, nothing more. A chat is a chat of its own in the chat list (ChatEntry kind `mtproto`) beside the contact's ordinary chat: its jid is <peer>+e2e-<chat id>@<gateway>, a bare JID of its own at the gateway (since 1.3.0-rc8; before, <peer>@<gateway>/e2e-<chat id>, renamed when the store opens), `peer` the contact. Text, replies, files (photos, videos, voice notes, documents), stickers and GIFs go through `message send`, `send_file` and `stickers send` with that jid; `message retract` deletes a message at the peer (Telegram's DeleteMessages) and retracts it here, its content kept as its history, as everywhere: nothing of a chat is deleted on this device (a timer's end and the peer's deletions retract the rows too; a clearing of the history by either side archives them as `message clear_history` does), `mark_displayed` tells the peer it was read and starts the self-destruct timers, `chat_state` composing is typing; an edit, a reaction, a forward, an album and a location are refused with errorcode {MTPROTO REFUSED <what>}, never sent in clear. Incoming files are fetched only when opened (`file download` of the row's `mtproto:` url: the gateway is asked for the ciphertext, the device decrypts it). Its rows (Message.encryption `mtproto`) are never archived, synced, backed up, searched or shown in a notification's text (`Secret message`). The comparison of keys is the user's: `mtproto fingerprint` gives Telegram's picture (a 12x12 grid of key_hash), hex and five emoji, which the peer's Telegram app shows too. With the installation setting `mtproto_enabled` at 0 the feature is not advertised and `start` and `accept` are refused {MTPROTO REFUSED disabled}. `verify` records the user's comparison of the key. The direct mode between two XMPP devices with no gateway (since 1.2.0, experimental, https://ns.another.im/mtproto-direct/0) is parked to 1.4 since 1.3.0-rc8: a chat of it in a store is `ended`, reason `parked`, its history kept. The browser build has no module.",
+      "doc": "MTProto secret chats (MTProto 2.0 end-to-end, Telegram's own protocol) with a contact who is a gateway's user, relayed by that gateway over https://ns.another.im/mtproto/1 (docs/protocol/mtproto-1.md). The key is agreed and kept on this device only (the account's encrypted store): the gateway and both servers carry the Diffie-Hellman halves and ciphertext, never a key or a text. One device owns a chat, as on Telegram: the one that started it or whose accept won; another device of the account learns of it as `elsewhere` (`mtproto chats`) and may end it, nothing more. A chat is a chat of its own in the chat list (ChatEntry kind `mtproto`) beside the contact's ordinary chat: its jid is <peer>+e2e-<chat id>@<gateway>, a bare JID of its own at the gateway (since 1.3.0-rc8; before, <peer>@<gateway>/e2e-<chat id>, renamed when the store opens), `peer` the contact. Text, replies, files (photos, videos, voice notes, documents), stickers and GIFs go through `message send`, `send_file` and `stickers send` with that jid; `message retract` deletes a message at the peer (Telegram's DeleteMessages) and retracts it here, its content kept as its history, as everywhere: nothing of a chat is deleted on this device (a timer's end and the peer's deletions retract the rows too; a clearing of the history by either side archives them as `message clear_history` does), `mark_displayed` tells the peer it was read and starts the self-destruct timers, `chat_state` composing is typing; an edit, a reaction, a forward, an album and a location are refused with errorcode {MTPROTO REFUSED <what>}, never sent in clear. Incoming files are fetched only when opened (`file download` of the row's `mtproto:` url: the gateway is asked for the ciphertext, the device decrypts it). Its rows (Message.encryption `mtproto`) are never archived, synced, backed up, searched or shown in a notification's text (`Secret message`). The comparison of keys is the user's: `mtproto fingerprint` gives Telegram's picture (a 12x12 grid of key_hash), hex and five emoji, which the peer's Telegram app shows too. With the installation setting `mtproto_enabled` at 0 the feature is not advertised and `start` and `accept` are refused {MTPROTO REFUSED disabled}. `verify` records the user's comparison of the key. The direct mode between two XMPP devices with no gateway (since 1.2.0, experimental, https://ns.another.im/mtproto-direct/0) is parked to 1.4 since 1.3.0-rc8: a chat of it in a store is `ended`, reason `parked`, its history kept. The browser build has no module. Since 1.4.0 also a gateway contact's web apps (docs/protocol/mtproto-1.md, \"Web apps\"): `webapp_list`, `webapp_open`, `webapp_keep`, `webapp_send_data`, and `app`/`app_ref` on a received message's QuickAction and QuickResponse; these four work in every full-tier client, the browser build's and a build without MTProto included.",
       "scope": "account",
-      "tcl": ["tacky/xmpp/modules/mtproto.tcl"],
+      "tcl": ["tacky/xmpp/modules/mtproto.tcl", "tacky/xmpp/modules/mtprotoapps.tcl"],
       "methods": {
         "accept": {
           "kind": "request",
@@ -9286,6 +9310,52 @@
           },
           "reply": "bool",
           "notes": "Errorcode {MTPROTO NO_CHAT} for no chat of this device; {MTPROTO NO_KEY} to verify a chat with no key yet."
+        },
+        "webapp_keep": {
+          "kind": "request",
+          "doc": "Keep an open page's session alive (<webapp-keep/>), every MtprotoWebApp.keep seconds while it is open. `gone` means the session ended: close the page.",
+          "since": "1.4.0",
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
+            "jid": {"type": "jid", "required": true, "doc": "The contact: the chat's bare JID (a bot behind a gateway). A room, a room occupant, a JID with a resource and our own are refused, nothing sent."},
+            "session": {"type": "string", "required": true, "doc": "MtprotoWebApp.session of the open page."}
+          },
+          "reply": "bool"
+        },
+        "webapp_list": {
+          "kind": "request",
+          "doc": "Ask the contact which web apps it offers outside its messages (<webapps/>): its menu app and its main app, each at most once. [] when it offers none or answers that it knows no web apps. A gateway without web apps (one older than 1.4.0's) answers so; its contacts' buttons carry no `app` either.",
+          "since": "1.4.0",
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
+            "jid": {"type": "jid", "required": true, "doc": "The contact: the chat's bare JID (a bot behind a gateway). A room, a room occupant, a JID with a resource and our own are refused, nothing sent."}
+          },
+          "reply": "list<MtprotoWebAppOffer>"
+        },
+        "webapp_open": {
+          "kind": "request",
+          "doc": "Ask the contact for a web app's page (<webapp-open/>): the app of a button (`ref`, a received message's QuickAction.app_ref or QuickResponse.app_ref) or the contact's own (`kind` menu or main); exactly one of the two. The answer is checked (an https url, a session, keep 0..3600 seconds). A ref no received message of the chat offers, or one a message that came encrypted offered, is refused, nothing sent. Only on the user's press: the contact's site learns the user's address and its login data. Errors, by their words: `gone` (the button or session is no longer valid: close the page), `not acceptable`, `unsupported` (no web apps there), `refused: CONDITION`, `timed out`, `failed: CONDITION`, `bad answer: WHY` (`bad answer: not https`). Requests go only to the contact's bare JID: a room, an occupant, a secret chat's JID and our own are refused. The url is a bearer secret: answered to the host alone, never logged, stored or put in an event, blanked in the XML console. Unlike the secret chats, available in every full-tier client, the browser build's and a build without MTProto included (a Tcl part of its own, modules/mtprotoapps.tcl).",
+          "since": "1.4.0",
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
+            "jid": {"type": "jid", "required": true, "doc": "The contact: the chat's bare JID (a bot behind a gateway). A room, a room occupant, a JID with a resource and our own are refused, nothing sent."},
+            "kind": {"type": "string", "required": false, "doc": "`menu` or `main`, for the contact's own app (MtprotoWebAppOffer.kind)."},
+            "ref": {"type": "string", "required": false, "doc": "The button's app_ref."},
+            "theme": {"type": "string", "required": false, "doc": "The host's colours as a JSON object (text, at most 4096 bytes), passed to the contact for the page; the keys are the bridge's (for instance bg_color, text_color)."}
+          },
+          "reply": "MtprotoWebApp"
+        },
+        "webapp_send_data": {
+          "kind": "request",
+          "doc": "Send the data a page hands back (<webapp-data/>), for an app whose MtprotoWebApp.data is true; the host closes the page after it. 1 to 4096 bytes of text.",
+          "since": "1.4.0",
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
+            "data": {"type": "string", "required": true, "doc": "The page's data, 1 to 4096 bytes of UTF-8."},
+            "jid": {"type": "jid", "required": true, "doc": "The contact: the chat's bare JID (a bot behind a gateway). A room, a room occupant, a JID with a resource and our own are refused, nothing sent."},
+            "session": {"type": "string", "required": true, "doc": "MtprotoWebApp.session of the open page."}
+          },
+          "reply": "bool"
         }
       },
       "events": {

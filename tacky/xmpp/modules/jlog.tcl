@@ -62,7 +62,8 @@ proc log_redact_node {node {ns ""}} {
     # <revoke/>, a MUX join's or preview's <token/>, XEP-0445's <preauth
     # token/>: room membership, an account on the server), a XEP-0363
     # slot's PUT URL (a signed one on many services lets whoever holds it
-    # write the upload), a XEP-0448 source's key and iv. A child inherits
+    # write the upload), a XEP-0448 source's key and iv, a web app's url (mtproto/1's <webapp/>: the
+    # user's login for the contact's site). A child inherits
     # its parent's namespace, as a node built with `j` carries none.
     if {[dict getdef $node ns ""] ne ""} { set ns [dict get $node ns] }
     set rule [::tacky::xmpp::session::console::SecretElement $ns $tag]

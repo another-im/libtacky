@@ -3883,6 +3883,32 @@ tacky::type tacky_messagestore {
         return ""
     }
 
+    # The newest received message of $chatJid, among its newest 200 that
+    # offer XEP-0439 buttons, with a button marked as a web app of ref
+    # $ref (mtproto/1, message.tcl ParseQuick): {ts T encryption E}, or ""
+    # when none (mtprotoapps.tcl webapp_open: a ref is asked only of the sender of a
+    # message that offered it). Not ours, not a tombstone.
+    method peerAppRow {chatJid ref} {
+        foreach {ts quick encryption} [$db eval {SELECT timestamp, quick, encryption
+                FROM chat_message
+                WHERE account_id=$account AND chat_jid=$chatJid AND kind='message'
+                  AND own_id = '' AND retracted=0 AND quick != ''
+                ORDER BY timestamp DESC LIMIT 200}] {
+            if {[catch {dict size $quick}]} continue
+            foreach k {actions responses} {
+                set l [dict getdef $quick $k {}]
+                if {[catch {llength $l}]} continue
+                foreach e $l {
+                    if {[catch {dict getdef $e app_ref ""} r]} continue
+                    if {$r ne "" && $r eq $ref && [dict getdef $e app 0]} {
+                        return [dict create ts $ts encryption $encryption]
+                    }
+                }
+            }
+        }
+        return ""
+    }
+
     # The stamp the row of id $id is at now, or "" when no row of $chatJid
     # has it.
     method stampOf {chatJid id} {
@@ -5939,11 +5965,18 @@ tacky::type tacky_messagestore {
         # XEP-0439 quick responses (message.tcl ParseQuick): `actions` and
         # `responses`, each absent when the row offers none, and on a
         # tombstone.
+        # A button's web app mark (mtproto/1's <webapps/>, since 1.4.0: `app`,
+        # `app_ref`) is a received message's alone: on a row of ours it
+        # opens nothing (mtproto webapp_open asks only the sender of a row that is
+        # not ours), so it is not shown.
         set q [dict getdef $d quick ""]
         if {[catch {dict size $q}] || [dict get $d retracted]} { set q {} }
         foreach k {actions responses} {
             set l [dict getdef $q $k {}]
             if {[catch {llength $l}] || ![llength $l]} { continue }
+            if {[dict get $d is_outgoing]} {
+                set l [lmap e $l { dict remove $e app app_ref }]
+            }
             dict set d $k $l
         }
         foreach k {body caption attachments kind call forward unstyled

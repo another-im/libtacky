@@ -160,7 +160,8 @@ namespace eval ::tacky::core::wire {
         }
         mtproto {
             accept chats clear_history decline end fingerprint forget pull
-            set_ttl start state verify
+            set_ttl start state verify webapp_keep webapp_list webapp_open
+            webapp_send_data
         }
         muc {
             accept_invite affiliation answer_voice_request assign_hat
@@ -593,6 +594,10 @@ namespace eval ::tacky::core::wire {
         mtproto/start {acc jid}
         mtproto/state {acc chat}
         mtproto/verify {acc chat verified}
+        mtproto/webapp_keep {acc jid session}
+        mtproto/webapp_list {acc jid}
+        mtproto/webapp_open {acc jid}
+        mtproto/webapp_send_data {acc data jid session}
         muc/accept_invite {acc chat}
         muc/affiliation {acc affiliation jid target}
         muc/answer_voice_request {acc allow jid nick}
@@ -1363,6 +1368,10 @@ namespace eval ::tacky::core::wire {
         mtproto/start {acc jid jid jid}
         mtproto/state {acc jid chat jid}
         mtproto/verify {acc jid chat jid}
+        mtproto/webapp_keep {acc jid jid jid}
+        mtproto/webapp_list {acc jid jid jid}
+        mtproto/webapp_open {acc jid jid jid}
+        mtproto/webapp_send_data {acc jid jid jid}
         muc/accept_invite {acc jid chat jid}
         muc/affiliation {acc jid jid jid target jid}
         muc/answer_voice_request {acc jid jid jid requester jid}

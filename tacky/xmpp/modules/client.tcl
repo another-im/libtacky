@@ -9,7 +9,7 @@ tacky::type tacky_client {
         pubsub caps pte_seal bob message mam roster bookmarks presence avatar muc vcard
         nick mood activity status tune geoloc chats chatlist author extdisco calls groupcall omemo file ibb jinglefile notify sync chatsync shared cleanup omemolink history verify blocking clients push
         search adhoc disco captcha serverinfo mucsub mux
-        ephemeral polls webxdc
+        ephemeral polls webxdc mtprotoapps
         stickers spaces otr mtproto matrix matrixrtc muxvoice microblog schedule
         linkmeta meetings
     }
@@ -91,6 +91,15 @@ tacky::type tacky_client {
     delegate method {gateway registration} to search as GatewayRegistration
     delegate method {gateway register} to search as GatewayRegister
     delegate method {gateway unregister} to search as GatewayUnregister
+    # A gateway contact's web apps (mtproto/1, "Web apps") are the wire
+    # module mtproto's, kept in mtprotoapps.tcl: they need nothing of the
+    # secret chats, so they are there where the mtproto component is not
+    # (the browser worker, a build without MTProto; tacky_type
+    # _routeToClient lets them by).
+    delegate method {mtproto webapp_list} to mtprotoapps as WebappList
+    delegate method {mtproto webapp_open} to mtprotoapps as WebappOpen
+    delegate method {mtproto webapp_keep} to mtprotoapps as WebappKeep
+    delegate method {mtproto webapp_send_data} to mtprotoapps as WebappSendData
 
     component conn -public conn
     component iq -public iq
