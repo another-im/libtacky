@@ -288,6 +288,43 @@ test shared-our-saved-parts-are-fetched-only-when-asked {a device signing in wit
             [shared_asked "$wl#data"] [expr {[lsort [dict get $::shared_r fetched]] eq [lsort [list $h0 $h1]]}]
     } -result [list 1 {picture.89abcdef01234567 saved.0123456789abcdef.0} 1 1 1 1 1 {} {} 1]
 
+test shared-fetch-always-settles {a fetch whose request the stream refuses (down at the call) answers its hashes missing at once; one whose request is dropped on its way (the session's end) answers them missing too; either way a later fetch asks again} \
+    {*}$shared_env -body {
+        if {[info commands ::drafts_srv] eq ""} { omemo_fake_server create ::drafts_srv }
+        set wl $BASE/whitelist
+        set p0 [string repeat S 400]; set h0 [shared_hex $p0]
+        ::drafts_srv put $acc "$wl#data" $h0 [j data -ns "$BASE#data" -body [binary encode base64 $p0]]
+        ::drafts_srv put $acc $wl saved.3333333333333333.0 [shared_payload "{}" [list $h0 400]]
+        shared_up
+        shared_settle
+        # Down at the call: the write throws.
+        mock_rename ::iq request request.real
+        mock_proc ::iq request {args} { error "not connected" }
+        try {
+            set ::shared_r NONE
+            $::_client shared fetch -hashes [list $h0] -command {apply {{r} { set ::shared_r $r }}}
+            set down $::shared_r
+        } finally {
+            mock_rename ::iq request {}
+            mock_rename ::iq request.real request
+        }
+        # Dropped on its way: the session ends before the answer.
+        set ::shared_r NONE
+        $::_client conn clear
+        $::_client shared fetch -hashes [list $h0] -command {apply {{r} { set ::shared_r $r }}}
+        set sent [shared_asked "$wl#data"]
+        $::_client iq failAll "the stream went"
+        $::_client shared OnDisconnect
+        set dropped $::shared_r
+        # Asked again later, and had.
+        $::_client conn clear
+        $::_client shared fetch -hashes [list $h0] -command {apply {{r} { set ::shared_r $r }}}
+        shared_settle
+        list [expr {$down eq [dict create fetched {} missing [list $h0]]}] \
+            [expr {$sent eq [list $h0]}] [expr {$dropped eq [dict create fetched {} missing [list $h0]]}] \
+            [expr {[shared_asked "$wl#data"] eq [list $h0]}] [expr {[dict get $::shared_r fetched] eq [list $h0]}]
+    } -result {1 1 1 1 1}
+
 test shared-fetch-refuses-bad-hashes {fetch refuses a hash that is no SHA-256 and more than 64 hashes, before anything is sent} \
     {*}$shared_env -body {
         shared_up

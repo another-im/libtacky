@@ -266,7 +266,8 @@ Rules:
   contact (`shared visible`), ours always, except those of our own keys
   starting `saved.` (since 1.4.0, §7.1): their items are read and told as
   any, their bytes fetched only when the host asks (`shared fetch`, a few
-  ids a request, the answer naming the hashes fetched and those missing);
+  ids a request, the answer naming the hashes fetched and those missing,
+  a request the stream refuses or drops counting its hashes missing);
   bytes whose SHA-256 is not the hash, or over 1 MiB, are dropped. Bytes
   are kept once per hash.
 - At most 900 distinct items in one audience's data node (since 1.4.0):

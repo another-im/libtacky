@@ -154,6 +154,9 @@ tacky::type tacky_shared {
     # them).
     method OnDisconnect {args} {
         set PutsInFlight {}
+        # Every fetch still waiting is answered (the iq layer's failAll
+        # does so first, as a rule): what it has not got is missing.
+        foreach h [dict keys $Lazy] { $self Settle $h 0 }
         $self OnDown {*}$args
     }
 
@@ -515,9 +518,18 @@ tacky::type tacky_shared {
         dict for {aud hs} $ask {
             for {set i 0} {$i < [llength $hs]} {incr i $FETCH_BATCH} {
                 set batch [lrange $hs $i [expr {$i + $FETCH_BATCH - 1}]]
-                $client iq request -type get -payload [j pubsub -ns $NS_PUBSUB {
-                    j items -node [DataNode $aud] { foreach h $batch { j item -id $h } }
-                }] -command [mymethod OnFetched $batch]
+                # A request the stream refuses to take (one down that
+                # throws rather than answers) settles its hashes missing at
+                # once; one dropped on its way is answered by the iq
+                # layer's own refusal (failAll), the same.
+                if {[catch {
+                    $client iq request -type get -payload [j pubsub -ns $NS_PUBSUB {
+                        j items -node [DataNode $aud] { foreach h $batch { j item -id $h } }
+                    }] -command [mymethod OnFetched $batch]
+                } err]} {
+                    jlog inform "shared fetch: not asked: $err"
+                    foreach h $batch { $self Settle $h 0 }
+                }
             }
         }
         $self FetchDone $token
@@ -547,16 +559,22 @@ tacky::type tacky_shared {
                     jlog inform "shared: our bytes under $h dropped: not what their hash names"
                 }
             }
-            set tokens [dict getdef $Lazy $h {}]
-            dict unset Lazy $h
-            foreach token $tokens {
-                if {![dict exists $FetchCalls $token]} continue
-                dict with FetchCalls $token {
-                    if {$ok} { lappend fetched $h } else { lappend missing $h }
-                    incr left -1
-                }
-                $self FetchDone $token
+            $self Settle $h $ok
+        }
+    }
+
+    # Hash $h of the fetch calls waiting for it settled, fetched or (ok 0)
+    # missing; it is no longer on its way, so a later fetch asks again.
+    method Settle {h ok} {
+        set tokens [dict getdef $Lazy $h {}]
+        dict unset Lazy $h
+        foreach token $tokens {
+            if {![dict exists $FetchCalls $token]} continue
+            dict with FetchCalls $token {
+                if {$ok} { lappend fetched $h } else { lappend missing $h }
+                incr left -1
             }
+            $self FetchDone $token
         }
     }
 
