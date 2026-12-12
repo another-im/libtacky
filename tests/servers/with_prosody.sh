@@ -67,7 +67,6 @@
 #   - The Matrix gateway (test_matrix_gateway.tcl, test_matrix_key_backup.tcl):
 #     anotherim-server's mod_matrix_gw is an ejabberd module; the suites run
 #     on the ejabberd rig alone.
-#   - Scheduled messages (test_schedule.tcl): the ns.another.im/schedule ejabberd module.
 #   - An account set aside by any user (test_register_invite.tcl): Prosody
 #     keeps XEP-0401 create-account to its admins (a case asserts that).
 #   - An invite the room refuses (test_muc_invite.tcl): Prosody lets any

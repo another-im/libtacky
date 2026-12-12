@@ -43,8 +43,7 @@ of it, with the Tcl reference and the guides under `docs/`. The handbook
 - Group chats (MUC), bookmarks, archive (MAM) with catch-up
 - Room hats, mention notifications, invitation links, spaces
 - Replies, reactions, corrections, retractions, mentions
-- Polls (Fluux's `urn:fluux:poll:0`), stickers, silent and scheduled
-  messages
+- Polls (Fluux's `urn:fluux:poll:0`), stickers, silent messages
 - Publish-subscribe on any service, microblogging
 - WebXDC apps, online meetings
 - HTTP upload and Jingle file transfer, encrypted

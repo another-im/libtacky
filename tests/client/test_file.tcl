@@ -2902,26 +2902,6 @@ test message-uploadslot-gateway-file-too-large-is-the-end \
     list $::_why [expr {[lindex [$::_client conn get_written] end] eq $iq}]
 } -result {{file exceeds gateway limit (2048 > 1000)} 1}
 
-# R1-24 of the gateway review: a scheduled file's slot (-at) is
-# never the gateway's, as `file upload -peer` is never told for one; the
-# gateway's domain and its user are not asked.
-test message-uploadslot-scheduled-at-a-gateway-is-ours \
-    {upload_slot -at for a plaintext chat at a gateway asks the account's own service, encrypted under file_never_plain, the gateway never asked} \
-    {*}$file_env -body {
-    slot_resolve_service
-    $::_client roster StoreItem [j item -jid tg.example.org -subscription both]
-    $::_client omemo set_enabled -jid 42@tg.example.org -value 0
-    $::_client conn clear
-    set ::_got NONE
-    $::_client message upload_slot -chat 42@tg.example.org -name pic.png -size 2048 \
-        -at [expr {([clock seconds] + 3600) * 1000000}] \
-        -command [list apply {{d} {set ::_got $d}}]
-    set req [lindex [$::_client conn get_written] end]
-    slot_answer
-    list [llength [$::_client conn get_written]] [xsearch $req -get @to] \
-        [xsearch $req request -get @size] [dict get $::_got encrypt]
-} -result {1 upload.test.example.com 2064 1}
-
 # M-11 of the tackygram 0.5 audit: a host that PUT into the gateway's slot
 # itself and failed asks again with -own 1: the account's own service,
 # encrypted as the chat's rules say, the gateway not asked.

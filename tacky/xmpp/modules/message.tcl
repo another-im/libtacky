@@ -748,6 +748,9 @@ tacky::type tacky_message {
         # A direct offer from a previous run that never completed is over:
         # its session died with the process (JINGLE-FT.md §9, stream T).
         $messagestore failStaleP2pOffers
+        # What an earlier version held for a scheduler (removed in 1.4.0)
+        # moves into the history, unsent ones failed (adoptScheduled).
+        $messagestore adoptScheduled
         # What the account kept before `preserve_history` was turned off
         # while this client did not exist goes as it starts: deferred, as
         # the file module that drops the files is installed after this one.
@@ -7314,7 +7317,7 @@ tacky::type tacky_message {
     # host can match the bubble it drew while waiting.
     tackymethod send {args} {
         set args [$self RowArgs $args 0 -reply_to_id -reply_ts]
-        array set opts {-mentions {} -silent 0 -at "" -link_preview 1}
+        array set opts {-mentions {} -silent 0 -link_preview 1}
         array set opts $args
         CheckThreadParent opts
         # XEP-0439: the buttons the message offers, checked
@@ -7333,13 +7336,6 @@ tacky::type tacky_message {
         # (SpoilerArgs). A secret chat or a Matrix one has no such thing
         # and sends the words as they are.
         lassign [SpoilerArgs opts] spoiler spoilerHint
-        # Scheduled (schedule.tcl): refused now when the chat cannot be.
-        set at $opts(-at)
-        if {$at ne "" && $at != 0} {
-            $client schedule Check $opts(-chat) $at
-        } else {
-            set at ""
-        }
         set private [$self PrivateChat $opts(-chat)]
         if {$private ne ""} { return [$client $private Send {*}[ReplyTsOut [array get opts]]] }
         set opts(-mentions) [XmlTextMentions $opts(-body) $opts(-mentions)]
@@ -7471,7 +7467,7 @@ tacky::type tacky_message {
                 # (RowParts), never by a quote span over the url.
                 if {$fbBody ne $wireBody} { set fbEnd 0 }
                 set wireBody $fbBody
-            } elseif {$at eq ""} {
+            } else {
                 set stickerLater 1
             }
         }
@@ -7479,8 +7475,8 @@ tacky::type tacky_message {
         # `link_previews` `always` (linkmeta ForSend): content, inside an
         # OMEMO 2 envelope with the body. One still being fetched holds the
         # stanza (LinkPreviewReady, SEND_WAIT_MS at most) unless the send is
-        # scheduled or a reply (whose quote a rebuild would lose): those go
-        # with what is at hand. Nothing is fetched for a send that could not
+        # a reply (whose quote a rebuild would lose): that goes with what is
+        # at hand. Nothing is fetched for a send that could not
         # carry it -- fetching tells the site our address -- so under OMEMO
         # only when the recipients would get an OMEMO 2 envelope (omemo
         # CarriesContent): not under 0.3 alone, nor while the chat's keys
@@ -7503,7 +7499,7 @@ tacky::type tacky_message {
             switch -- [lindex $fs 0] {
                 ready { set linkMeta [lindex $fs 1] }
                 wait {
-                    if {$at eq "" && $replyId eq ""} { set linkLater [lindex $fs 1] }
+                    if {$replyId eq ""} { set linkLater [lindex $fs 1] }
                 }
             }
         }
@@ -7518,13 +7514,8 @@ tacky::type tacky_message {
         # link preview is still being fetched, and one behind an earlier
         # send to the chat still held off the wire (Held): it goes after
         # it (FlushHeld). Nothing is encrypted for it until then.
-        set behind 0
-        if {$at eq ""} {
-            $self FlushHeld $opts(-chat)
-            set behind [$self HeldBefore $opts(-chat) $ts]
-        }
-        # A scheduled message names no timer (ScheduledWire).
-        if {$at ne ""} { dict set more eph_ttl 0 }
+        $self FlushHeld $opts(-chat)
+        set behind [$self HeldBefore $opts(-chat) $ts]
         if {!$stickerLater && $linkLater eq "" && !$behind} {
             try {
                 set stanza [$self BuildMessageStanza wire \
@@ -7532,19 +7523,9 @@ tacky::type tacky_message {
                     $replyId $replyTo $fbEnd "" "" {} $extra $thread $threadParent $more]
                 set leftOut $BuiltLeftOut
             } trap TACKY_OMEMO_NOT_READY {emsg} {
-                # A scheduled message is built once, now: there is no row
-                # to park (the warming the encrypt started lets the next
-                # try through).
-                if {$at ne ""} {
-                    return -code error -errorcode {SCHEDULE NOT_READY} \
-                        "the chat's encryption is not ready yet: try again in a moment"
-                }
                 # Stays pending; warming kicks via encrypt side effect.
                 jlog debug "send $opts(-chat): OMEMO not ready ($emsg), parking pending oid=$oid"
             } trap TACKY_OMEMO_TERMINAL {emsg} {
-                if {$at ne ""} {
-                    return -code error -errorcode {SCHEDULE ENCRYPT} $emsg
-                }
                 jlog debug "send $opts(-chat): OMEMO terminal ($emsg), marking failed oid=$oid"
                 set status "failed"
                 set failReason "encrypt"
@@ -7590,13 +7571,6 @@ tacky::type tacky_message {
             link_metadata $linkMeta \
             quick $quick]
         set msg [dict merge $msg [dict getdef $contentOpt columns {}]]
-
-        # A scheduled message goes to its scheduler, not the stream, and its
-        # row to scheduled_message, not the history (schedule.tcl).
-        if {$at ne ""} {
-            set key [$client schedule Hold $opts(-chat) $msg $stanza $at]
-            return $key
-        }
 
         set result [$messagestore store [list $msg]]
         set inserted [dict get $result inserted]
@@ -7798,8 +7772,7 @@ tacky::type tacky_message {
     # message is out -- in a room until its reflection brings the stanza-id
     # the caption names -- then sent by SendAttachTail and folded into the
     # row (FoldCaption). -reply_to_id goes on the caption when there is one,
-    # else on the file's own message. A scheduled file (-at) takes its
-    # caption as a message of its own a second after it, unattached.
+    # else on the file's own message.
     #
     # Answers the stored row's timestamp, as `send` does.
     tackymethod send_file {args} {
@@ -7807,7 +7780,7 @@ tacky::type tacky_message {
         array set opts {-chat "" -path "" -url "" -name "" -size "" -mime "" \
             -thumb "" -thumb-width 0 -thumb-height 0 -thumb-png "" -kind "" -duration 0 \
             -width 0 -height 0 -desc "" -caption "" -reply_ts "" -hash "" \
-            -thread "" -thread_parent "" -silent 0 -at "" -mentions {} -caption_after {} \
+            -thread "" -thread_parent "" -silent 0 -mentions {} -caption_after {} \
             -animation 0}
         array set opts $args
         CheckThreadParent opts
@@ -7829,12 +7802,6 @@ tacky::type tacky_message {
         }
         set silent [expr {[string is true -strict $opts(-silent)] && $opts(-silent)}]
         set caption [string trim [XmlText $opts(-caption)]]
-        set at $opts(-at)
-        if {$at ne "" && $at != 0} {
-            $client schedule Check $chatJid $at
-        } else {
-            set at ""
-        }
         # An MTProto secret chat carries files, encrypted its own way.
         if {[$self PrivateChat $chatJid] eq "mtproto"} {
             return [$client mtproto SendFile {*}[ReplyTsOut [array get opts]]]
@@ -7857,9 +7824,7 @@ tacky::type tacky_message {
                 && [file size $opts(-path)] == 0} {
             error "send_file: the file is empty: [file tail $opts(-path)]"
         }
-        # A scheduled file is uploaded, never sent directly: nobody may be
-        # there to take it when it goes.
-        set target [if {$at eq ""} {$self P2pTarget $chatJid $opts(-path)}]
+        set target [$self P2pTarget $chatJid $opts(-path)]
         set sentAt [tacky::clock microseconds]
         set oid [new_wire_id]
         lassign [$self DeriveAddressing $chatJid] msgType toJid fromJid fromRes
@@ -7880,7 +7845,7 @@ tacky::type tacky_message {
         # The caption's mentions, checked now as `send` checks
         # them, so a bad one sends nothing; they ride on the caption.
         set mentions [CaptionMentions $opts(-caption) $caption $opts(-mentions)]
-        if {$caption ne "" && $at eq ""} {
+        if {$caption ne ""} {
             set attach [dict create state wait form file caption $caption \
                 reply_ts $opts(-reply_ts) silent $silent mentions $mentions]
             # Internal (send_album): the own ids of the album's other
@@ -7901,18 +7866,6 @@ tacky::type tacky_message {
             thread $opts(-thread) thread_parent $opts(-thread_parent) \
             server_status uploading silent $silent \
             spoiler $spoiler spoiler_hint $spoilerHint]
-        # Scheduled: the upload and the submit are schedule.tcl's; a caption
-        # follows as a message of its own.
-        if {$at ne ""} {
-            set key [$client schedule HoldFiles $chatJid $msg \
-                [list [dict replace $att url $opts(-url)]] [list $opts(-path)] $encMode $at]
-            if {$caption ne ""} {
-                $self send -chat $chatJid -body $caption -silent $silent -mentions $mentions \
-                    -reply_ts $opts(-reply_ts) -at [expr {$at + 1000000}] \
-                    -spoiler $spoiler -spoiler_hint $spoilerHint
-            }
-            return $key
-        }
         set inserted [dict get [$messagestore store [list $msg]] inserted]
         set ts [lindex $inserted 0]
         set dbMsg [lindex [$messagestore get ids $chatJid $inserted] 0]
@@ -8014,25 +7967,18 @@ tacky::type tacky_message {
     # between the send and the last upload, its element of each message
     # seals the body alone: it gets the files' urls and the caption, and
     # an empty announcement. Sent file by file, the caption goes once every file's
-    # message is out or failed (after_oids). A scheduled album keeps the
-    # one-message form (AlbumWire).
+    # message is out or failed (after_oids).
     #
     # Answers the album row's stamp (the last file's when they went one by
-    # one as rows of their own; a scheduled album's key).
+    # one as rows of their own).
     tackymethod send_album {args} {
         set args [$self RowArgs $args 0 -reply_to_id -reply_ts]
         array set opts {-chat "" -files {} -caption "" -thread "" -thread_parent "" \
-            -silent 0 -at "" -reply_ts "" -mentions {}}
+            -silent 0 -reply_ts "" -mentions {}}
         array set opts $args
         CheckThreadParent opts
         set chatJid $opts(-chat)
         set silent [expr {[string is true -strict $opts(-silent)] && $opts(-silent)}]
-        set at $opts(-at)
-        if {$at ne "" && $at != 0} {
-            $client schedule Check $chatJid $at
-        } else {
-            set at ""
-        }
         $self RefuseSecret $chatJid "an album"
         set files $opts(-files)
         if {[llength $files] < 2} {
@@ -8094,7 +8040,7 @@ tacky::type tacky_message {
         # take goes to our service encrypted (AlbumNext's -encrypt) and
         # the announcement is the gateway's to read anyway.
         set sealed [expr {$encMode ne ""}]
-        set envelope [expr {$encMode eq "omemo" && $at eq "" && [$client has omemo]
+        set envelope [expr {$encMode eq "omemo" && [$client has omemo]
             && ![catch {$client omemo EnvelopeAlone $chatJid} alone] && $alone}]
         if {$envelope} { set sealed 0 }
         if {!$sealed && !$envelope && [$self NeverPlainFiles]} {
@@ -8112,9 +8058,9 @@ tacky::type tacky_message {
         # pictures (interop#88 bug 9). A room's go as their own rows
         # still: the caption there names the last file's stanza-id, which
         # only its reflection brings.
-        set byFile [expr {$at eq "" && $sealed && $encMode eq "omemo" && !$room
+        set byFile [expr {$sealed && $encMode eq "omemo" && !$room
             && ![$self MatrixRoutes $chatJid]}]
-        if {$at eq "" && !$byFile && ($sealed || $hashless || !$referable
+        if {!$byFile && ($sealed || $hashless || !$referable
                 || [$self MatrixRoutes $chatJid])} {
             # One by one, the caption attached to the last, a reply on the
             # caption (or the first file when there is no caption).
@@ -8162,35 +8108,6 @@ tacky::type tacky_message {
         }
         set sentAt [tacky::clock microseconds]
         set oid [new_wire_id]
-        if {$at ne ""} {
-            # Scheduled: the one-message form (AlbumWire), the caption its body.
-            set msg [dict create \
-                timestamp $sentAt chat_jid $chatJid \
-                from_jid $fromJid from_resource $fromRes \
-                body $caption server_id "" own_id $oid origin_id $oid raw_xml "" \
-                encryption $encMode attachments $atts \
-                thread $opts(-thread) thread_parent $opts(-thread_parent) \
-                server_status uploading silent $silent mentions $mentions]
-            if {$sealed} {
-                # Into an OMEMO chat (or any, file_never_plain) each file is scheduled as itself, the
-                # caption a second after them; the answer is the last file's
-                # key.
-                set key ""
-                foreach f $files {
-                    set fargs [list -chat $chatJid -thread $opts(-thread) \
-                        -thread_parent $opts(-thread_parent) -silent $silent -at $at]
-                    dict for {k v} $f { if {$k ne "hash"} { lappend fargs -$k $v } }
-                    set key [$self send_file {*}$fargs]
-                }
-                if {$caption ne ""} {
-                    $self send -chat $chatJid -body $caption -silent $silent -mentions $mentions \
-                        -at [expr {$at + 1000000}]
-                }
-                return $key
-            }
-            return [$client schedule HoldFiles $chatJid $msg $atts \
-                [lmap f $files {dict getdef $f path ""}] "" $at]
-        }
         # A reply rides on the caption; with none, on the announcement.
         set replyId ""
         set replyTo ""
@@ -8376,9 +8293,8 @@ tacky::type tacky_message {
     # BuildMessageStanza adds for any send, as {body nodes}: the stand-in
     # body (the caption, a blank line, every url on a line of its own), a
     # <file-sharing/> per file with its source and its thumbnail's bytes
-    # (XEP-0231), and the XEP-0428 range over the urls. Still the form of a
-    # scheduled album, whose message is built once and handed over whole;
-    # RetrySend rebuilds it from such a row.
+    # (XEP-0231), and the XEP-0428 range over the urls. RetrySend rebuilds
+    # it from such a row.
     method AlbumWire {atts caption} {
         set urls [join [lmap a $atts { dict get $a url }] \n]
         if {$caption ne ""} {
@@ -9342,14 +9258,10 @@ tacky::type tacky_message {
     # -- and the slot is asked for that, since the server enforces the size it
     # was told against the body it receives.
     #
-    # `-at` (since 1.2.11) says the file is for a scheduled send (send_file
-    # -url -at): such a file never goes to the chat's gateway, which would
-    # have to keep it until it goes (as `file upload -peer` is never told
-    # for a scheduled file); the account's own service as for any chat.
     # `-own 1` (since 1.2.14) asks the account's own service whatever the
     # gateway serves: a host's retry after its PUT to the gateway failed.
     method upload_slot {args} {
-        array set opts {-chat "" -name "" -size 0 -mime "" -at "" -own 0 \
+        array set opts {-chat "" -name "" -size 0 -mime "" -own 0 \
             -command "" -onerror ""}
         array set opts $args
         set opts(-onerror) [tacky_onerror $client message upload_slot \
@@ -9369,7 +9281,6 @@ tacky::type tacky_message {
         # file in the clear (UploadPeer); the account's own
         # service when the gateway has none or gives none.
         set peer [$self UploadPeer $chatJid $encMode]
-        if {$opts(-at) ne "" && $opts(-at) != 0} { set peer "" }
         # A host's own fallback after its PUT to the gateway failed: the
         # account's service, never the gateway.
         if {[string is true -strict $opts(-own)]} { set peer "" }
@@ -9657,14 +9568,6 @@ tacky::type tacky_message {
                     timestamp [dict get $row timestamp] path $path \
                     server_status [dict get $row server_status]]
             }
-        }
-        # A scheduled message's files (schedule.tcl), until they are up:
-        # held in scheduled_message, never in the history.
-        if {[$client has schedule]} {
-            lappend out {*}[$client schedule PendingUploads]
-            set out [lsort -command {apply {{a b} {
-                expr {[dict get $a timestamp] - [dict get $b timestamp]}
-            }}} $out]
         }
         return $out
     }
@@ -10187,16 +10090,13 @@ tacky::type tacky_message {
         return 0
     }
 
-    # What a stored row goes out with, rebuilt from it (RetrySend, and a
-    # scheduled message's files once they are up, ScheduledWire): a dict
+    # What a stored row goes out with, rebuilt from it (RetrySend): a dict
     # {body replyId replyTo share oobUrl extra thread threadParent} for
     # BuildMessageStanza, or "" when an encrypted sticker's fallback had to
     # be uploaded first (PrepareStickerFallback sends the row once it has
     # answered). $msg's body and reply fields are the ones sent; $dbRow the
-    # row they belong to ("" for none). With $nofallback such a sticker goes
-    # with its name as the body instead (a scheduled one: nothing is uploaded
-    # for it).
-    method RowParts {chatJid msg dbRow encMode {nofallback 0}} {
+    # row they belong to ("" for none).
+    method RowParts {chatJid msg dbRow encMode} {
         set body [dict get $msg body]
         set oid  [dict get $msg own_id]
         # Preserve the reply linkage across retries. The textual quote
@@ -10235,8 +10135,7 @@ tacky::type tacky_message {
         set more {}
         # An album (send_album) goes out as it first did: the announcement of
         # the desktop's form (AlbumAnnouncement), its sources and caption
-        # following it (SendAttachTail); an older row, or a scheduled one,
-        # every share and the stand-in body over the caption.
+        # following it (SendAttachTail); an older row every share and the stand-in body over the caption.
         if {$album && $albumForm} {
             lassign [$self AlbumAnnouncement [dict get $dbRow attachments] $encMode] body extra more
         } elseif {$album} {
@@ -10264,7 +10163,7 @@ tacky::type tacky_message {
         set more [SpoilerMore $dbRow $more]
         # A row waiting on its link preview goes when it is there
         # (LinkPreviewReady).
-        if {[dict exists $LinkWaits $oid] && !$nofallback} { return "" }
+        if {[dict exists $LinkWaits $oid]} { return "" }
         if {$dbRow ne ""} {
             lappend extra {*}[MentionNodes [dict getdef $dbRow mentions ""] 0]
             # Its XEP-0511 previews (linkmeta.tcl), as first attached.
@@ -10296,7 +10195,7 @@ tacky::type tacky_message {
                     lassign [StickerFallbackWire [dict replace $stickerAtt \
                         url [dict get $StickerFallbacks $oid]] $body 0] body fbNodes
                     lappend extra {*}$fbNodes
-                } elseif {!$nofallback} {
+                } else {
                     $self PrepareStickerFallback $chatJid $oid $stickerAtt
                     return ""
                 }
@@ -10315,32 +10214,6 @@ tacky::type tacky_message {
         return [dict create body $body replyId $replyId replyTo $replyTo \
             share $share oobUrl $oobUrl extra $extra thread $thread threadParent $threadParent \
             more $more]
-    }
-
-    # A scheduled message's stanza, from its row (schedule.tcl, once its
-    # files are up, and for an edit): what RetrySend would build of it, for
-    # the scheduler rather than the stream, with its silent marker
-    # (SilentEl) and no chat state (it goes hours from now). Throws as
-    # BuildMessageStanza does (TACKY_OMEMO_NOT_READY, TACKY_OMEMO_TERMINAL).
-    # An encrypted sticker goes with its name as the body: no fallback copy
-    # is uploaded for it.
-    # Whom the last wire stanza BuildMessageStanza made leaves out
-    # (BuiltLeftOut), for a caller outside this module that built it through
-    # ScheduledWire (schedule.tcl): the row's omemo_left_out.
-    method lastLeftOut {} { return $BuiltLeftOut }
-
-    method ScheduledWire {chatJid row} {
-        set encMode [expr {[dict getdef $row encryption ""] eq "omemo" ? "omemo" : ""}]
-        lassign [$self DeriveAddressing $chatJid] msgType toJid
-        set parts [$self RowParts $chatJid $row $row $encMode 1]
-        dict with parts {}
-        # A scheduled message names no timer: it leaves hours from now,
-        # under whatever the chat's is then.
-        dict set more eph_ttl 0
-        set stanza [$self BuildMessageStanza wire $chatJid $body [dict get $row own_id] \
-            $msgType $toJid $encMode $replyId $replyTo 0 "" $oobUrl $share $extra \
-            $thread $threadParent $more]
-        return [ScheduledStanza $stanza [dict getdef $row silent 0]]
     }
 
     method RetrySend {msg} {
@@ -10892,10 +10765,9 @@ tacky::type tacky_message {
     }
 
     # The XEP-0466 timer a wire stanza of $chatJid's goes under, 0 for none:
-    # $more's eph_ttl where the caller names one (a scheduled message, which
-    # goes without), else the row's (a retry, an upload done), else the
-    # chat's now, which a first send's row is stored with (messagestore
-    # EphemeralRow).
+    # $more's eph_ttl where the caller names one, else the row's (a retry,
+    # an upload done), else the chat's now, which a first send's row is
+    # stored with (messagestore EphemeralRow).
     method SendTimer {chatJid oid more} {
         if {[dict exists $more eph_ttl]} { return [dict get $more eph_ttl] }
         set row [$messagestore rowByOwnId $chatJid $oid]
@@ -15327,17 +15199,6 @@ tacky::type tacky_message {
         if {[$messagestore isDeleted $chatJid $serverId $ownId ""]} {
             return [dict create verdict drop timestamp $ts]
         }
-        # A scheduled message of ours that its scheduler released (a carbon,
-        # the archive's copy): the row this device holds, plaintext and all,
-        # becomes the history's, matched by origin-id before anything is
-        # decrypted, so no message key is used twice (schedule.tcl Released).
-        if {$originId ne "" || $ownId ne ""} {
-            set held [$client schedule Released $chatJid $msgNode $ts $serverId $ownId $originId]
-            if {$held ne ""} {
-                return [dict create verdict new timestamp $ts msg $held]
-            }
-        }
-
         return [$self Open $chatJid $msgNode $ts $ids $clock $silent $eph $sealed]
     }
 
@@ -20082,20 +19943,6 @@ proc SpoilerArgs {optsVar} {
     array unset opts -spoiler
     array unset opts -spoiler_hint
     list $flag $hint
-}
-
-# A <message/> as it goes to a scheduler (schedule.tcl): its XEP-0085
-# chat state left out (it is sent hours from now, when nobody is typing),
-# and the silent marker added for a silent one.
-proc ScheduledStanza {stanza silent} {
-    set kids {}
-    foreach c [dict get $stanza children] {
-        if {[dict get $c ns] eq "http://jabber.org/protocol/chatstates"} continue
-        lappend kids $c
-    }
-    dict set stanza children $kids
-    if {[string is true -strict $silent] && $silent} { set stanza [WithSilent $stanza] }
-    return $stanza
 }
 
 # Drop the oldest key (the first in its order) of the dict in the caller's

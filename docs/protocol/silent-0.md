@@ -64,8 +64,6 @@ Sender:
   `stickers send` take `silent: bool`.
   The row records it (`chat_message.silent`), and a retry of the row sends
   it again.
-- A scheduled message (`https://ns.another.im/schedule/0`) carries it inside the
-  forwarded message it submits; the scheduler releases it as submitted.
 - A Telegram secret chat (`https://ns.another.im/mtproto-e2e/0`) has no stanza to
   carry it: the flag is the `<send silent='true'/>` attribute there and the
   `silent` flag of the sealed `decryptedMessage`.

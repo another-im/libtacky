@@ -166,8 +166,7 @@ catch {package require tacky::crypto}
 # the server's (GatewayPutPublic); through a transfer
 # backend that cannot keep that, only a slot on the gateway's own domain,
 # the one above it or the server's (GatewayPutHostOk). `message` passes -peer only for a chat with no encryption
-# of its own (message UploadPeer), and never for a scheduled file, which
-# the gateway would have to keep until it goes.
+# of its own (message UploadPeer).
 
 # The read cache's byte bound (tacky_file ReadCachePut): 256 MiB, but 32 MiB
 # in the wasm build, whose heap is capped (the browser client's 1 GiB) and
@@ -3215,7 +3214,7 @@ tacky::type tacky_file {
     # is the session's shared answer (disco ask), asked once.
     #
     # The gateway's own domain must say it is one first (an identity of
-    # category gateway in its disco#info, as schedule.tcl's Trusted asks):
+    # category gateway in its disco#info):
     # a subscribed bare-domain item alone is any service the user ever
     # subscribed to, and its users' files are not to go up in the clear
     # because of it. Both answers are the session's shared ones (disco ask).

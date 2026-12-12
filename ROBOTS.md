@@ -1523,8 +1523,7 @@ OmemoRoomStatus `unreachable` (with `unreachable_sent` true since
 to" from "not sent"), and the row's `omemo_left_out` (column of
 OMEMO_COLUMNS, recorded from `omemo last_left_out` right after
 BuildMessageStanza wire, by send, RetrySend (so FlushHeld's rows too)
-and forward, and by schedule.tcl's Prepared and edit through `message
-lastLeftOut`; a retry's `<Status>` carries it). Only a send that reaches no member but us fails, as
+and forward; a retry's `<Status>` carries it). Only a send that reaches no member but us fails, as
 before (`-sent 0`). Conversations holds the whole send behind its trust
 screen instead; the tester's ask (bmt, app 0.7.18) was delivery to the
 members with usable keys. Trust still decides what is sent: no key goes
@@ -1702,7 +1701,7 @@ The direct mode (secret chats between two XMPP devices, mtproto-direct/0,
 2026-11-29): no handler, no caps feature; a stored chat of it loads ended,
 reason `parked` (LoadChats).
 
-**Silent and scheduled messages (2026-10-26, for 1.1.4).** The user: "tell
+**Silent and scheduled messages (2026-10-26, for 1.1.4; scheduled removed in 1.4.0).** The user: "tell
 my friend at night ... so I'll send silently" and "set to send after 8
 hours", Telegram's native ways for a Telegram contact, a small ejabberd
 module for the rest.
@@ -1710,33 +1709,15 @@ Silent is `https://ns.another.im/silent/0` (silent-0.md): a marker beside the pa
 never inside an envelope (omemo.tcl SERVER_SIDE), added by WriteOrFail to
 every stanza of a row with `silent` 1, read in Classify off the stanza as
 it came; XEP-0334's proposed `<no-notify/>` is read, never written.
-Scheduled is `https://ns.another.im/schedule/0` (schedule-0.md), the module
-`schedule.tcl`: the scheduler is the chat's domain only when the account is
-registered with it (roster to/both) and its disco#info names a gateway
-identity and the feature (`Registered`, `Trusted`; the audit of 2026-10-26
-#1: any federated domain could otherwise hold, drop or plant our scheduled
-messages and feed its payloads to OMEMO as our own device's), else the
-account's server (whose disco#info is caps'
-answer; the suites that answer "the newest disco#info to the domain"
-depend on that); a send with `-at` is built as any send and handed to
-`schedule Hold`/`HoldFiles` instead of the stream, its row in
-`scheduled_message`, never in `chat_message`, until the release's copy
-comes through Classify, which asks `schedule Released` by origin-id before
-decrypting (omemo.tcl's OnMessage hands a live copy of ours naming a held
-row to message.tcl undecrypted: our own echo is otherwise dropped, and our
-other devices read the listed payload). A listed payload is read by
-`omemo decryptListed` alone, on copies of the session and keys (`Peek`),
-never through Unwrap: no server delivered it, so it must move no OMEMO
-state. A submit left waiting is resubmitted only after its chat's list
-answered (origin-id match), and a row gone from a list is kept `released`,
-never deleted, unless a `cancelled` headline or our own cancel says so.
-RetrySend's rebuild of a row is `RowParts`, which `ScheduledWire` shares.
-The two specs were committed first, for the server's `mod_schedule` and
-tackygram to build against. `tests/client/test_schedule.tcl` plays the
-scheduler; `tests/integration/test_schedule.tcl` needs the server's beams
-(`EJABBERD_MOD_SCHEDULE`: since anotherim-server feat/schedule a41fe22
-mod_schedule with its stores mod_schedule_mnesia and mod_schedule_sql, given
-as their directory, a list, or mod_schedule.beam with the others beside it).
+Scheduled (`https://ns.another.im/schedule/0`, the module `schedule.tcl`,
+the server's `mod_schedule`) was removed in 1.4.0 (the owner, 2026-12-12:
+"отложенная отправка нам не нужна. лишнее", KISS): no module, no `-at` on
+the sends, no `scheduled_message` table in a new store. An old store's
+rows move into the history once at message.tcl's construction
+(messagestore `adoptScheduled`): released ones as sent, the rest failed
+`delivery` (`upload` with the file's path when one was not up), never sent
+on their own; the table is then dropped. schedule-0.md keeps the protocol
+as 1.1.4 to 1.3.10 spoke it.
 
 **Albums, captions and richer content (2026-10-26, for 1.1.5).** The specs
 are /data/another-im/albums-captions-spec.md and content-spec.md with the
@@ -1744,7 +1725,7 @@ user's answers at their ends; the wire API (schema) and the docs/protocol
 pages were committed first for the app and tackygram. Albums go in
 anotherim-desktop's form in the clear (announcement, per-file source
 messages, caption: AlbumAnnouncement, SendAttachTail), the one-message form
-only scheduled and still read; encrypted ones go file by file, the caption
+only read (the scheduled album's, until 1.4.0); encrypted ones go file by file, the caption
 attached to the last (no encrypted album, no grouping marker). Our media
 row's caption and sources wait in the row's `attach` dict until its message
 is out (a room: its reflection, HandleConfirmation; a connect:
@@ -2413,8 +2394,7 @@ Internal callers of a public method pass the row's id (`messagestore
 idAt`). Kept on purpose: the events' `-timestamp` (beside `-id`), a
 reply's stamp, which since 1.3.0 is only the internal `-reply_ts` (the
 host's `-reply_to_ts` is refused by RowArgs; ReplyTsOut hands the stamp to
-otr, mtproto and matrix as their `-reply_to_ts`), the
-scheduled-message key of `schedule edit|cancel|send_now` and `geoloc
+otr, mtproto and matrix as their `-reply_to_ts`), and `geoloc
 publish`'s stamp. Tests name rows with `row_id ACC CHAT TS` /
 `row_id_of CLIENT CHAT TS` (tests/*/helpers.tcl).
 

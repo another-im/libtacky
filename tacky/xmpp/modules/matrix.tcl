@@ -903,7 +903,7 @@ tacky::type tacky_matrix {
     }
 
     # The roster's transports we are registered with (subscription to or
-    # both, as schedule.tcl's Registered): a domain only at `from`, or none,
+    # both, as roster transportUser has it): a domain only at `from`, or none,
     # vouches for nobody and is not asked anything.
     method Transports {} {
         set out {}

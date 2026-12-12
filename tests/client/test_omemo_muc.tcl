@@ -2054,22 +2054,6 @@ test omemo-muc-parked-send-names-whom-it-left-out {a room message written before
             [expr {$st eq [list [list $ts [list $::t::MERC]] [list $ts2 [list $::t::MERC]]]}]
     } -result [list {{while away} {and after}} 2 [list [list $::t::MERC] [list $::t::MERC]] 1]
 
-test omemo-muc-scheduled-send-keeps-whom-it-left-out {a room message scheduled for later keeps on its row whom it left out, and an edit built anew once the member is trusted names no one} \
-    {*}$::t::common -body {
-        ::t::privateRoom $::t::P
-        c mucsub Put $::t::ROOM juliet {}
-        c omemo trust -jid $::t::MERC -device 21 -state untrusted
-        set ts [c message send -chat $::t::ROOM?join -body "later" \
-            -at [expr {[clock microseconds] + 3600 * 1000000}]]
-        ::t::settle
-        set before [dict get [dict get [c schedule Named -chat $::t::ROOM?join -timestamp $ts] msg] omemo_left_out]
-        c omemo trust -jid $::t::MERC -device 21 -state trusted
-        c schedule edit -chat $::t::ROOM?join -timestamp $ts -body "later still"
-        ::t::settle
-        set r [c schedule Named -chat $::t::ROOM?join -timestamp $ts]
-        list $before [dict get [dict get $r msg] body] [dict get [dict get $r msg] omemo_left_out]
-    } -result [list [list $::t::MERC] {later still} {}]
-
 # -- The room's own profile, when it is 0.3 ------------------------------------
 
 test omemo-muc-withheld-v2-keys-are-no-downgrade-in-a-room {a member proven to speak OMEMO 2 whose :2 keys are withheld is not written in 0.3 beside a 0.3-only member: he is left out and named while the 0.3 member gets it; the room set to 0.3, the user's choice, reaches him} \

@@ -117,6 +117,17 @@ Removed
   that does not advertise `jabber:iq:register` (a directory before
   anotherim-server's XEP-0077 path) answers `-onerror`
   (docs/protocol/directory-0.md).
+- Scheduled messages (https://ns.another.im/schedule/0, since 1.1.4) are
+  gone: the module `schedule` (`supported`, `list`, `edit`, `cancel`,
+  `send_now`, `<Changed>`), `at` on `message send`, `send_file`,
+  `send_album`, `upload_slot` and `stickers send`, Message's
+  `scheduled_at` and `schedule_id`, and the type ScheduleSupport. What a
+  store kept for a scheduler moves into the history once, at the
+  client's start: one already released as sent, any other failed
+  (`delivery`, or `upload` when a file of it was not up, `error` "not
+  sent: scheduled sending was removed"), never sent on its own; Retry or
+  retry_upload sends it now. Silent messages stay
+  (docs/protocol/schedule-0.md).
 
 
 Changed

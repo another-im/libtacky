@@ -113,11 +113,9 @@ namespace eval ::test::album_int {
             variable JULIET
             lassign [files 2] a b
             # Juliet's catch-up brings whatever the rig's earlier suites
-            # left between the two in the archive (test_schedule's three
-            # messages when it ran first), and it may land after this point, so
-            # the mark is the clock, not Juliet's newest row (which may even
-            # lie ahead of it: a message scheduled for later): only the rows
-            # after the send count.
+            # left between the two in the archive, and it may land after
+            # this point, so the mark is the clock, not Juliet's newest row:
+            # only the rows after the send count.
             set mark [expr {[clock microseconds] - 200000}]
             # Two uploads and three messages: on the first suite of a fresh
             # rig, beside a second rig starting, 20 s were seen too short,

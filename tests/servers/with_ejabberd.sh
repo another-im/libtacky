@@ -51,7 +51,7 @@
 #     4000 B/s) and the patched room CAPTCHA of muc-captcha-int-ejabberd-
 #     room-proof-of-work-is-solved (XMPP_IMAGE, above).
 #   - without anotherim-server's image (EJABBERD_SERVER_IMAGE, below):
-#     test_schedule.tcl's five and test_clients.tcl's four.
+#     test_clients.tcl's four.
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -275,10 +275,9 @@ fi
 # dev.another.im/another-im/anotherim-server:latest by default) carries the
 # beams of the modules it adds to the release, built against this same
 # 26.09. When that image is on this machine (it is never pulled here) and
-# EJABBERD_MOD_SCHEDULE / EJABBERD_MOD_CLIENT_ACCESS do not name beams
+# EJABBERD_MOD_CLIENT_ACCESS does not name a beam
 # already, the rig copies them out of it into its own directory and turns
-# them on, so a whole run tests what production runs: mod_schedule with its
-# stores (test_schedule.tcl, below) and mod_client_access, XEP-0494 on
+# them on, so a whole run tests what production runs: mod_client_access, XEP-0494 on
 # urn:xmpp:cam:0 (test_clients.tcl). EJABBERD_SERVER_IMAGE= (empty) runs
 # the release's modules alone, as before. They are mounted at RIG_EBIN, the
 # ebin of the image the rig runs. With XMPP_IMAGE given and no
@@ -289,18 +288,16 @@ fi
 SERVER_IMAGE="${EJABBERD_SERVER_IMAGE-${XMPP_IMAGE:-dev.another.im/another-im/anotherim-server:latest}}"
 RIG_EBIN=$(image_ebin "$IMAGE")
 [ -n "$RIG_EBIN" ] || { echo "with_ejabberd.sh: no /opt/ejabberd-*/lib/ejabberd-*/ebin in $IMAGE" >&2; exit 1; }
-if [ -n "$SERVER_IMAGE" ] && { [ -z "${EJABBERD_MOD_SCHEDULE-}" ] || [ -z "${EJABBERD_MOD_CLIENT_ACCESS-}" ]; } \
+if [ -n "$SERVER_IMAGE" ] && [ -z "${EJABBERD_MOD_CLIENT_ACCESS-}" ] \
     && "$CTR" image inspect "$SERVER_IMAGE" >/dev/null 2>&1; then
   beam_dir="${TEST_DIR}/server-beams"
   mkdir -p "$beam_dir"
   if "$CTR" run --rm --user 0:0 --entrypoint sh -v "$beam_dir":/out "$SERVER_IMAGE" -c \
       "ebin=\$(ls -d /opt/ejabberd-[0-9]*/lib/ejabberd-[0-9]*/ebin | head -n 1) \
-       && cp \$ebin/mod_schedule*.beam \$ebin/mod_client_access.beam /out/ \
+       && cp \$ebin/mod_client_access.beam /out/ \
        && { cp \$ebin/mod_guests.beam \$ebin/ejabberd_auth_anonymous.beam /out/ 2>/dev/null || true; } \
        && { cp \$ebin/mod_megolm.beam /out/ 2>/dev/null || true; } \
        && chmod 644 /out/*.beam" >/dev/null 2>&1; then
-    [ -n "${EJABBERD_MOD_SCHEDULE-}" ] || [ ! -f "$beam_dir/mod_schedule.beam" ] \
-      || EJABBERD_MOD_SCHEDULE="$beam_dir"
     [ -n "${EJABBERD_MOD_CLIENT_ACCESS-}" ] || [ ! -f "$beam_dir/mod_client_access.beam" ] \
       || EJABBERD_MOD_CLIENT_ACCESS="$beam_dir/mod_client_access.beam"
     [ -n "${EJABBERD_MOD_MEGOLM-}" ] || [ ! -f "$beam_dir/mod_megolm.beam" ] \
@@ -385,46 +382,6 @@ if [ "${XMPP_MUC_OCCUPANT_ID-}" = 1 ]; then
   OCCUPANT_ID_YAML="  mod_muc_occupantid: {}"
   export XMPP_MUC_OCCUPANT_ID=1
   echo ">>> mod_muc_occupantid (XEP-0421 in the rooms)"
-fi
-
-# Scheduled messages (https://ns.another.im/schedule/0, tests/integration/
-# test_schedule.tcl): EJABBERD_MOD_SCHEDULE names the mod_schedule beams
-# built by anotherim-server (ejabberd/modules/mod_schedule: mod_schedule,
-# and since feat/schedule a41fe22 its stores mod_schedule_mnesia, the
-# default, and mod_schedule_sql), each mounted into the pinned image's ebin
-# and the module turned on with its defaults (Mnesia: no SQL to configure);
-# XMPP_SCHEDULE=1 then tells the suites. The release image has no such
-# module: without anotherim-server's image here (above) it is off. The variable is a directory (every mod_schedule*.beam
-# in it), a list of beams, or one mod_schedule.beam (the mod_schedule_*.beam
-# beside it come along).
-SCHEDULE_YAML=""
-SCHEDULE_MOUNT=()
-if [ -n "${EJABBERD_MOD_SCHEDULE-}" ]; then
-  beams=()
-  for b in $EJABBERD_MOD_SCHEDULE; do
-    if [ -d "$b" ]; then
-      for f in "$b"/mod_schedule*.beam; do [ -f "$f" ] && beams+=("$f"); done
-    elif [ -f "$b" ]; then
-      beams+=("$b")
-      if [ "$(basename "$b")" = mod_schedule.beam ]; then
-        for f in "$(dirname "$b")"/mod_schedule_*.beam; do [ -f "$f" ] && beams+=("$f"); done
-      fi
-    else
-      echo "with_ejabberd.sh: EJABBERD_MOD_SCHEDULE: no file or directory $b" >&2; exit 1
-    fi
-  done
-  have=" "
-  for f in ${beams[@]+"${beams[@]}"}; do
-    name=$(basename "$f")
-    case $have in *" $name "*) continue ;; esac
-    have="$have$name "
-    SCHEDULE_MOUNT+=(-v "$(cd "$(dirname "$f")" && pwd)/$name":$RIG_EBIN/"$name":ro)
-  done
-  case $have in *" mod_schedule.beam "*) ;; *)
-    echo "with_ejabberd.sh: EJABBERD_MOD_SCHEDULE ($EJABBERD_MOD_SCHEDULE) holds no mod_schedule.beam" >&2; exit 1 ;;
-  esac
-  SCHEDULE_YAML="  mod_schedule: {}"
-  export XMPP_SCHEDULE=1
 fi
 
 if [ -n "${XMPP_NO_CAPTCHA_CMD-}" ]; then
@@ -586,7 +543,6 @@ shaper_rules:
 
 modules:
 ${PRIVILEGE_YAML}
-${SCHEDULE_YAML}
 ${CLIENT_ACCESS_YAML}
 ${MEGOLM_YAML}
 ${GUESTS_YAML}
@@ -755,7 +711,6 @@ lib_pull_image "$IMAGE"
   -v "${TEST_DIR}/conf/ejabberd.yml":/opt/ejabberd/conf/ejabberd.yml:ro \
   -v "${TEST_DIR}/certs":/opt/ejabberd/certs:ro \
   -v "${CAPTCHA_DIR}":/opt/ejabberd/captcha \
-  ${SCHEDULE_MOUNT[@]+"${SCHEDULE_MOUNT[@]}"} \
   ${CLIENT_ACCESS_MOUNT[@]+"${CLIENT_ACCESS_MOUNT[@]}"} \
   ${MEGOLM_MOUNT[@]+"${MEGOLM_MOUNT[@]}"} \
   ${GUESTS_MOUNT[@]+"${GUESTS_MOUNT[@]}"} \

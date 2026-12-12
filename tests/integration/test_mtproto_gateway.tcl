@@ -318,9 +318,8 @@ namespace eval ::test::mtg_int {
     }
 
     # Romeo's subscription to the gateway goes with the suite: it lives in
-    # the server's roster, and a later suite on the same rig
-    # (test_schedule's not-registered case) found him registered with the
-    # component's domain through it (the whole set of 2026-11-02, both
+    # the server's roster, and a later suite on the same rig found him
+    # registered with the component's domain through it (the whole set of 2026-11-02, both
     # servers); test_matrix_gateway's cleanup does the same.
     proc cleanup {} {
         catch {

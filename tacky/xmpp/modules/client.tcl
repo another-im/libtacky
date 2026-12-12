@@ -10,7 +10,7 @@ tacky::type tacky_client {
         nick mood activity status tune geoloc chats chatlist author extdisco calls groupcall omemo file ibb jinglefile notify sync chatsync shared cleanup omemolink history verify blocking clients push
         search adhoc disco captcha serverinfo mucsub mux
         ephemeral polls webxdc mtprotoapps
-        stickers spaces otr mtproto matrix matrixrtc muxvoice microblog schedule
+        stickers spaces otr mtproto matrix matrixrtc muxvoice microblog
         linkmeta meetings
     }
     variable _modules $mods
@@ -1992,7 +1992,6 @@ tacky::type tacky_client {
         #            invites, declines, voice requests, config changes
         #   mucsub:  ejabberd MUC/Sub events from a subscribed room
         #   pubsub:  XEP-0060 event stanzas → per-node handler
-        #   schedule: a scheduler's <changed/> headline → re-list the chat
         #   calls:   XEP-0353 JMI propose/proceed/reject/retract
         #   otr:     an OTR body (secret chats, otr.tcl) → its session
         #   mtproto: an MTProto secret chat's nudge (mtproto.tcl) → <Nudge>
@@ -2055,8 +2054,6 @@ tacky::type tacky_client {
         # handler for (mucsub.tcl).
         if {[$mucsub OnMessage $stanza]} return
         if {[$pubsub OnMessage $stanza]} return
-        # A scheduler's <changed/> headline (schedule.tcl).
-        if {$schedule ne "" && [$schedule OnMessage $stanza]} return
         # A Matrix gateway's room event or <sent/> (matrix.tcl): opened and
         # handed to message, before OMEMO, whose EME notice it would be, and
         # before calls, since a Matrix call's signalling is an event the

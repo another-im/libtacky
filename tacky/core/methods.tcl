@@ -232,9 +232,6 @@ namespace eval ::tacky::core::wire {
             last_activity preapprove remove request revoke_invite subscribe
             subscription unsubscribe
         }
-        schedule {
-            cancel edit list send_now supported
-        }
         search {
             form listing services submit unlist
         }
@@ -798,11 +795,6 @@ namespace eval ::tacky::core::wire {
         roster/subscribe {acc jid}
         roster/subscription {acc jid}
         roster/unsubscribe {acc jid}
-        schedule/cancel {acc chat timestamp}
-        schedule/edit {acc chat timestamp}
-        schedule/list {acc}
-        schedule/send_now {acc chat timestamp}
-        schedule/supported {acc chat}
         search/form {acc service}
         search/listing {acc service}
         search/services {acc}
@@ -973,14 +965,14 @@ namespace eval ::tacky::core::wire {
         message/p2p_target {size int}
         message/resend {plaintext bool}
         message/search {before int limit int}
-        message/send {actions list_dict at int link_preview bool mentions list_dict responses list silent bool spoiler bool}
-        message/send_album {at int files list_dict mentions list_dict silent bool}
+        message/send {actions list_dict link_preview bool mentions list_dict responses list silent bool spoiler bool}
+        message/send_album {files list_dict mentions list_dict silent bool}
         message/send_contact {silent bool tel list}
-        message/send_file {animation bool at int duration int height int mentions list_dict silent bool spoiler bool thumb-height int thumb-width int width int}
+        message/send_file {animation bool duration int height int mentions list_dict silent bool spoiler bool thumb-height int thumb-width int width int}
         message/send_location {accuracy double lat double lon double silent bool}
         message/set_caption {mentions list_dict}
         message/upload_file {id int}
-        message/upload_slot {at int own bool size int}
+        message/upload_slot {own bool size int}
         microblog/comments {max int}
         microblog/posts {max int}
         microblog/posts_page {max int}
@@ -1044,9 +1036,6 @@ namespace eval ::tacky::core::wire {
         roster/identify {refresh bool}
         roster/invite {reusable bool ttl int}
         roster/item {groups list}
-        schedule/cancel {timestamp int}
-        schedule/edit {at int timestamp int}
-        schedule/send_now {timestamp int}
         search/services {refresh bool}
         search/submit {form dict values dict}
         setting/get_many {keys list}
@@ -1058,7 +1047,7 @@ namespace eval ::tacky::core::wire {
         stickers/add_files {paths list}
         stickers/catalogue {pages int refresh bool}
         stickers/create_pack {files list_dict}
-        stickers/send {at int silent bool}
+        stickers/send {silent bool}
         storage/close_main {cancel bool}
         storage/export {passwords bool}
         storage/set_autolock {seconds int}
@@ -1569,11 +1558,6 @@ namespace eval ::tacky::core::wire {
         roster/subscribe {acc jid jid jid}
         roster/subscription {acc jid jid jid}
         roster/unsubscribe {acc jid jid jid}
-        schedule/cancel {acc jid chat jid}
-        schedule/edit {acc jid chat jid}
-        schedule/list {acc jid chat jid}
-        schedule/send_now {acc jid chat jid}
-        schedule/supported {acc jid chat jid}
         search/form {acc jid service jid}
         search/listing {acc jid service jid}
         search/services {acc jid}

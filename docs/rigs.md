@@ -148,7 +148,6 @@ resolve).
 | test_room_resume.tcl | 1 | 0 / 1 / 0 | 1 / 0 / 0 | 0 / 1 / 0 | 0 / 1 / 0 | 1 / 0 / 0 |
 | test_roster.tcl | 2 | 2 / 0 / 0 | 2 / 0 / 0 | 1 / 1 / 0 | 0 / 2 / 0 | 2 / 0 / 0 |
 | test_sasl2_switch.tcl | 6 | 1 / 0 / 5 | 1 / 0 / 5 | 1 / 0 / 5 | 1 / 0 / 5 | 1 / 0 / 5 |
-| test_schedule.tcl | 6 | 1 / 0 / 5 | 1 / 0 / 5 | 1 / 0 / 5 | 1 / 0 / 5 | 1 / 0 / 5 |
 | test_selfchat.tcl | 3 | 3 / 0 / 0 | 3 / 0 / 0 | 3 / 0 / 0 | 3 / 0 / 0 | 3 / 0 / 0 |
 | test_shared_pins.tcl | 6 | 6 / 0 / 0 | 6 / 0 / 0 | 6 / 0 / 0 | 6 / 0 / 0 | 6 / 0 / 0 |
 | test_sm_window.tcl | 2 | 1 / 0 / 1 | 1 / 0 / 1 | 1 / 0 / 1 | 1 / 0 / 1 | 1 / 0 / 1 |
@@ -299,7 +298,6 @@ Per suite (passed / failed / skipped), with what the skips named:
 | test_room_resume.tcl | 0 / 0 / 4 (notProsody 4) | 4 / 0 / 0 |
 | test_roster.tcl | 2 / 0 / 0 | 2 / 0 / 0 |
 | test_sasl2_switch.tcl | 4 / 0 / 2 (noSasl2Rig 2) | 4 / 0 / 2 (noSasl2Rig 2) |
-| test_schedule.tcl | 1 / 0 / 5 (scheduleServer 5) | 6 / 0 / 0 |
 | test_selfchat.tcl | 3 / 0 / 0 | 3 / 0 / 0 |
 | test_shared_pins.tcl | 6 / 0 / 0 | 6 / 0 / 0 |
 | test_sm_window.tcl | 1 / 0 / 1 (smShaped 1) | 1 / 0 / 1 (smShaped 1) |

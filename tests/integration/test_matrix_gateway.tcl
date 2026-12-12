@@ -564,9 +564,8 @@ namespace eval ::test::mx_int {
 
     proc cleanup {} {
         # Romeo's subscription to the gateway goes with the suite: it lives
-        # in the server's roster, and a later suite on the same rig
-        # (test_schedule's, a domain he is not registered with) would find
-        # him registered with this component's domain.
+        # in the server's roster, and a later suite on the same rig would
+        # find him registered with this component's domain.
         catch {
             # By name: [roster get] does not list a transport.
             set acc [tacky client romeo@example.local]

@@ -496,7 +496,6 @@ set ::tacky::core::storage::HISTORY_SQL {
     @ARCHIVE_SQL@
     @DELETED_SQL@
     @STICKER_SQL@
-    @SCHEDULE_SQL@
     @MTPROTO_SQL@
     @READER_SQL@
 
@@ -833,37 +832,6 @@ set ::tacky::core::storage::CONTENT_SQL {
     CREATE INDEX IF NOT EXISTS chat_message_poll
         ON chat_message (account_id, chat_jid, timestamp) WHERE poll != '';
 }
-# Scheduled messages (modules/schedule.tcl, https://ns.another.im/schedule/0, since
-# 1.1.4), made in place like the sticker tables, with no version step: one
-# row per message held at a scheduler (or on its way there), keyed by its
-# chat and its origin-id, which is how the released copy is recognised.
-# `msg` is the message as chat_message would keep it (a Tcl dict of its
-# columns, the plaintext the device holds), moved there at the release;
-# `stanza` the <message/> submitted (serialised, as it went: ciphertext for
-# OMEMO), `at_us` when it goes. `state`: preparing (its files uploading),
-# submitting (built, not yet taken), scheduled, failed (`error` says why)
-# or released (the scheduler sent it; waiting, hidden, for its copy).
-set ::tacky::core::storage::SCHEDULE_SQL {
-    CREATE TABLE IF NOT EXISTS scheduled_message (
-        account_id  INTEGER NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
-        chat_jid    TEXT    NOT NULL,
-        origin_id   TEXT    NOT NULL,
-        schedule_id TEXT    NOT NULL DEFAULT '',
-        scheduler   TEXT    NOT NULL DEFAULT '',
-        at_us       INTEGER NOT NULL,
-        state       TEXT    NOT NULL DEFAULT 'submitting'
-            CHECK (state IN ('preparing', 'submitting', 'scheduled', 'failed', 'released')),
-        error       TEXT    NOT NULL DEFAULT '',
-        silent      INTEGER NOT NULL DEFAULT 0 CHECK (silent IN (0,1)),
-        msg         TEXT    NOT NULL,
-        stanza      TEXT    NOT NULL DEFAULT '',
-        created     INTEGER NOT NULL,
-        changed     INTEGER NOT NULL DEFAULT 0,
-        PRIMARY KEY (account_id, chat_jid, origin_id)
-    ) STRICT;
-    CREATE INDEX IF NOT EXISTS scheduled_message_id
-        ON scheduled_message (account_id, schedule_id) WHERE schedule_id != '';
-}
 set ::tacky::core::storage::INVITE_INDEX {
     CREATE INDEX IF NOT EXISTS chat_message_invite_room
         ON chat_message (account_id, invite_room) WHERE invite_room != '';
@@ -1128,7 +1096,6 @@ set ::tacky::core::storage::HISTORY_SQL [string map [list \
     @ARCHIVE_SQL@ $::tacky::core::storage::ARCHIVE_SQL \
     @DELETED_SQL@ $::tacky::core::storage::DELETED_SQL \
     @STICKER_SQL@ $::tacky::core::storage::STICKER_SQL \
-    @SCHEDULE_SQL@ $::tacky::core::storage::SCHEDULE_SQL \
     @MTPROTO_SQL@ $::tacky::core::storage::MTPROTO_SQL \
     @READER_SQL@ $::tacky::core::storage::READER_SQL \
     @PATCH_CLOCK_SQL@ $::tacky::core::storage::PATCH_CLOCK_SQL \
@@ -1236,6 +1203,9 @@ proc ::tacky::core::storage::MigrateJids {db} {
 # The tables keyed by a chat (chat_jid), each with the rule its rows are
 # merged by when two chats become one (RekeyRow): the JID migration's
 # (MigrateJidsOnce) and a chat moved whole (move_chat).
+# scheduled_message is an earlier version's (scheduled messages, removed
+# in 1.4.0), kept in a store only until messagestore adoptScheduled moves
+# its rows into the history and drops it.
 set ::tacky::core::storage::CHAT_KEYS {
     chat_message        message
     message_archive     message
@@ -2008,8 +1978,7 @@ proc ::tacky::core::storage::Migrate {db path {progress ""}} {
         # (OMEMO_COLUMNS), notice (NOTICE_COLUMNS), location
         # (LOCATION_COLUMNS), the sticker's (STICKER_COLUMNS) and fail_text
         # (FAIL_COLUMNS) and silent (SILENT_COLUMNS), NOT NULL
-        # with a default; and the sticker packs' tables (STICKER_SQL) and
-        # the scheduled messages' (SCHEDULE_SQL).
+        # with a default; and the sticker packs' tables (STICKER_SQL).
         set have [$db eval {SELECT name FROM pragma_table_info('chat_message')}]
         variable INVITE_COLUMNS; variable INVITE_INDEX; variable OMEMO_COLUMNS
         variable NOTICE_COLUMNS; variable LOCATION_COLUMNS; variable PENDING_INDEX
@@ -2017,7 +1986,7 @@ proc ::tacky::core::storage::Migrate {db path {progress ""}} {
         variable STICKER_COLUMNS; variable STICKER_SQL; variable STICKER_PACK_COLUMNS
         variable FAIL_COLUMNS; variable MTPROTO_SQL; variable ARCHIVE_SQL; variable READER_SQL
         variable DELETED_SQL
-        variable SILENT_COLUMNS; variable SCHEDULE_SQL
+        variable SILENT_COLUMNS
         variable CONTENT_COLUMNS; variable CONTENT_SQL; variable MESSAGE_PATCH_SQL
         variable LINKMETA_COLUMNS; variable QUICK_COLUMNS
         variable EPHEMERAL_COLUMNS; variable EPHEMERAL_INDEX; variable SWEEP_INDEX
@@ -2096,7 +2065,6 @@ proc ::tacky::core::storage::Migrate {db path {progress ""}} {
                           VALUES ('storage', 'parked_state_dropped', CAST('1' AS BLOB))}
             }
             $db eval $STICKER_SQL
-            $db eval $SCHEDULE_SQL
             $db eval $CONTENT_SQL
             # message_patch's older kinds (edit, retract): rebuilt to
             # take late XEP-0447 sources too, its rows kept.

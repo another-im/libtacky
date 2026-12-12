@@ -13,7 +13,7 @@
 # different one at the same instant. Every per-chat table the migration
 # rekeys holds rows of each chat: read points, archive marks, mutes,
 # reactions, corrections, aliases, revisions, readers, the roster, PEP
-# items, unreadable stamps, cleared rows, scheduled messages, OTR
+# items, unreadable stamps, cleared rows, OTR
 # fingerprints, drafts and OMEMO devices.
 #
 # The open is timed (wall and CPU), and the procedures of the migration
@@ -133,8 +133,6 @@ namespace eval ::bench::jm {
                           VALUES (1, $chat, 'urn:xmpp:avatar:metadata', 'h' || $i, CAST('<x/>' AS BLOB), 1)}
                 fdb eval {INSERT INTO otr_fingerprint (account_id, peer_bare, fingerprint, trust, first_seen_ts, last_seen_ts)
                           VALUES (1, $chat, 'f' || $i, 'unverified', 1, 1)}
-                fdb eval {INSERT INTO scheduled_message (account_id, chat_jid, origin_id, at_us, msg, created)
-                          VALUES (1, $chat, 'sch-' || $i, $base, '<message/>', 1)}
                 foreach {key value} [list draft:$chat "1 draft" omemo.enabled.$chat 1] {
                     set v [encoding convertto utf-8 $value]
                     fdb eval {INSERT INTO module_state (account_id, module, key, value) VALUES (1, 'setting', $key, @v)}

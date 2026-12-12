@@ -1351,6 +1351,64 @@ tacky::type tacky_messagestore {
         return
     }
 
+    # The scheduled messages an earlier version held (scheduled_message,
+    # https://ns.another.im/schedule/0, 1.1.4 to 1.3; removed in 1.4.0),
+    # moved into the history once, as the messages they were, and the
+    # table dropped. One its scheduler had released already is sent (its
+    # copy, should it still come, is the row's by origin-id). Any other
+    # never left, and no scheduler will send it now: it fails, never sent
+    # on its own -- `upload` with its files' paths when one is not up
+    # (retry_upload), else `delivery` (resend) -- its fail_text saying
+    # why. Answers how many rows moved.
+    method adoptScheduled {} {
+        if {![Exists $db {SELECT 1 FROM sqlite_master
+                WHERE type = 'table' AND name = 'scheduled_message'}]} { return 0 }
+        set n 0
+        $db transaction {
+            foreach {chatJid oid state atUs msg} [$db eval {SELECT chat_jid, origin_id,
+                    state, at_us, msg FROM scheduled_message WHERE account_id = $account
+                    ORDER BY at_us}] {
+                if {[catch {dict size $msg}]} continue
+                set paths [dict getdef $msg _paths {}]
+                foreach k {_paths _wirekey} { dict unset msg $k }
+                dict set msg chat_jid $chatJid
+                dict set msg origin_id $oid
+                if {[dict getdef $msg own_id ""] eq ""} { dict set msg own_id $oid }
+                if {![dict exists $msg timestamp]} { dict set msg timestamp $atUs }
+                if {$state eq "released"} {
+                    dict set msg timestamp $atUs
+                    dict set msg server_status ""
+                } else {
+                    set up 1; set i 0; set atts {}
+                    foreach att [dict getdef $msg attachments {}] {
+                        if {[dict getdef $att url ""] eq ""} {
+                            set up 0
+                            if {[dict getdef $att path ""] eq ""} {
+                                dict set att path [lindex $paths $i]
+                            }
+                        }
+                        lappend atts $att
+                        incr i
+                    }
+                    if {[llength $atts]} { dict set msg attachments $atts }
+                    dict set msg server_status failed
+                    dict set msg fail_reason [expr {$up ? "delivery" : "upload"}]
+                    dict set msg fail_text "not sent: scheduled sending was removed"
+                }
+                if {[catch {$self store [list $msg]} err]} {
+                    jlog warn "messagestore: a scheduled row of $chatJid not moved: $err"
+                    continue
+                }
+                incr n
+            }
+            $db eval {DELETE FROM scheduled_message WHERE account_id = $account}
+            if {![Exists $db {SELECT 1 FROM scheduled_message LIMIT 1}]} {
+                $db eval {DROP TABLE scheduled_message}
+            }
+        }
+        return $n
+    }
+
     # Our rows whose file has not reached the server: `uploading`, or `failed`
     # and waiting for retry_upload. What a host that keeps the files it sent
     # (its outbox) must not remove, whatever else it clears; oldest first.

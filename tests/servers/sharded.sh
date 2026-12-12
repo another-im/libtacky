@@ -41,10 +41,6 @@
 # say). Prosody's community modules are cached in PROSODY_MODULES_CACHE,
 # by default _build/prosody-cache (the launcher's /tmp default may belong to
 # another user); each rig unpacks them into a directory of its own.
-# EJABBERD_MOD_SCHEDULE, as with_ejabberd.sh takes it, turns mod_schedule on
-# in every ejabberd rig (test_schedule.tcl's cases then run on whichever rig
-# the plan gives it; without it they skip, as on one rig).
-#
 # The MUX suites (integration/test_mux_*.tcl) need the MUX component, and
 # test_mux_voice.tcl its LiveKit, beside the server: on ejabberd and Prosody
 # they leave the plan and run on one more rig of that server whose chain
@@ -56,19 +52,6 @@
 set -euo pipefail
 
 root=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
-# EJABBERD_MOD_SCHEDULE (with_ejabberd.sh: the mod_schedule beams for
-# test_schedule.tcl, a directory, a list or one beam) reaches every ejabberd
-# rig through the environment; each word made absolute here, since the rigs
-# start from the checkout root, and checked once rather than by each rig.
-# Every rig mounts the same files read-only.
-if [ -n "${EJABBERD_MOD_SCHEDULE-}" ]; then
-  abs=""
-  for b in $EJABBERD_MOD_SCHEDULE; do
-    [ -e "$b" ] || { echo "sharded.sh: EJABBERD_MOD_SCHEDULE: no file or directory $b" >&2; exit 1; }
-    abs="$abs${abs:+ }$(cd "$(dirname "$b")" && pwd)/$(basename "$b")"
-  done
-  export EJABBERD_MOD_SCHEDULE=$abs
-fi
 cd "$root"
 
 # Every launcher present, the three first rigs in their old order, any newer

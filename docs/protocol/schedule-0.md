@@ -1,9 +1,19 @@
 # Scheduled messages (`https://ns.another.im/schedule/0`)
 
+> **Removed in 1.4.0.** libtacky no longer schedules: the module
+> `schedule` and the sends' `at` are gone, and nothing of this namespace
+> is sent or read. A store that kept scheduled messages has them moved
+> into the history once, at the client's start (messagestore
+> adoptScheduled): one its scheduler had released as sent, any other
+> failed (`delivery`, or `upload` when a file of it was not up), never
+> sent on its own; Retry sends it now. Silent messages
+> (`https://ns.another.im/silent/0`) stay. The rest describes the
+> protocol as 1.1.4 to 1.3.10 spoke it.
+
 | | |
 |---|---|
 | **Namespace** | `https://ns.another.im/schedule/0` (iq payloads, a headline's child, a disco feature and form) |
-| **Status** | Implemented (the client side) |
+| **Status** | Removed in 1.4.0 (implemented, the client side, from 1.1.4 to 1.3.10) |
 | **Since** | v1.1.4 |
 | **Code** | `tacky/xmpp/modules/schedule.tcl` (the client: `SchedulerOf`, `Resolve`, `Check`, `Hold`, `HoldFiles`, `Submit`, `OnSubmitted`, `ListAll`, `ListChat`, `ListedBy`, `OnMessage`, `OnChanged`, `Holds`, `Released`), `tacky/xmpp/modules/message.tcl` (the sends' `at`, `ScheduledWire`, Classify's release match), `tacky/xmpp/modules/omemo.tcl` (`OnMessage`: a released copy of ours goes to message.tcl undecrypted), `tacky/core/storage.tcl` (the `scheduled_message` table) |
 | **Disco feature** | `https://ns.another.im/schedule/0` on the scheduler, with an XEP-0128 form of its limits |

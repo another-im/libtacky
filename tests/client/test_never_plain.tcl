@@ -305,20 +305,4 @@ test never-plain-tiny-thumb-retry {retry_upload of a failed never_plain file kee
         }
     } -result {{width height thumbnail} {{1 image/png 3 3}}}
 
-test never-plain-tiny-thumb-scheduled {a scheduled never_plain file (ScheduledWire from the held row) carries the tiny PNG too} \
-    {*}$common -body {
-        $::_client omemo set_enabled -jid bob@example.com -value 0
-        set url aesgcm://up.example/s.png#$::np_key
-        set att [ShareAttachment -url $url -name s.png -mime image/png -size 4 \
-            -thumb $::np_jpeg -thumb-width 160 -thumb-height 90 -thumb-png $::np_tiny \
-            -width 640 -height 480]
-        dict set att url $url
-        set row [dict create own_id sched1 origin_id sched1 body $url chat_jid bob@example.com \
-            attachments [list $att] encryption "" silent 0]
-        set s [$::_client message ScheduledWire bob@example.com $row]
-        set m [lindex [xsearch $s forwarded message -get node] 0]
-        if {$m eq ""} { set m $s }
-        lrange [np_tiny_shape $m] 0 3
-    } -result {{width height thumbnail} {{1 image/png 3 3}} 0 0}
-
 cleanupTests

@@ -143,7 +143,7 @@ test messagestore-upgrade-a-1.0.5-store-gains-the-sticker-columns {a v5 store fr
             [dict get $m sticker] [dict get $m sticker_pack] [dict get $m content type]
     } -result {5 2 1 P media}
 
-test messagestore-upgrade-a-1.1.3-store-gains-silent-and-the-scheduled-table {a v5 store from before 1.1.4 gains chat_message's silent column and the scheduled_message table in place, stays at v5, and stores a silent row} \
+test messagestore-upgrade-a-1.1.3-store-gains-silent {a v5 store from before 1.1.4 gains chat_message's silent column in place, stays at v5, and stores a silent row; no scheduled_message table is made (scheduled messages were removed in 1.4.0)} \
     -setup {
         set path [file join $up_dir silent.db]
         file delete -force $path
@@ -151,8 +151,7 @@ test messagestore-upgrade-a-1.1.3-store-gains-silent-and-the-scheduled-table {a 
         up_mk account_id juliet@example.com
         up_mk destroy
         sqlite3 up_raw $path
-        up_raw eval {DROP TABLE scheduled_message;
-                     ALTER TABLE chat_message DROP COLUMN silent}
+        up_raw eval {ALTER TABLE chat_message DROP COLUMN silent}
         up_raw close
         tacky_store create up_store -path $path
         tacky_messagestore create up_ms -store up_store \
@@ -165,7 +164,58 @@ test messagestore-upgrade-a-1.1.3-store-gains-silent-and-the-scheduled-table {a 
         list [$db onecolumn {PRAGMA user_version}] \
             [$db onecolumn {SELECT count(*) FROM sqlite_master WHERE name = 'scheduled_message'}] \
             [dict get $m silent]
-    } -result {5 1 1}
+    } -result {5 0 1}
+
+# A store an earlier version (1.1.4 to 1.3) kept scheduled messages in:
+# adoptScheduled moves them into the history once and drops the table. The
+# one its scheduler released is sent; the one never taken fails `delivery`
+# (a resend sends it now), the one whose file was not up fails `upload`
+# with the file's path (retry_upload); nothing goes out on its own.
+test messagestore-upgrade-scheduled-rows-move-into-the-history {an earlier version's scheduled_message rows move into the history (a released one sent, the others failed, never sent) and the table goes} \
+    -setup {
+        set path [file join $up_dir scheduled.db]
+        file delete -force $path
+        tacky_store create up_mk -path $path
+        set acc [up_mk account_id juliet@example.com]
+        up_mk destroy
+        sqlite3 up_raw $path
+        up_raw eval {CREATE TABLE scheduled_message (
+            account_id INTEGER NOT NULL, chat_jid TEXT NOT NULL, origin_id TEXT NOT NULL,
+            schedule_id TEXT NOT NULL DEFAULT '', scheduler TEXT NOT NULL DEFAULT '',
+            at_us INTEGER NOT NULL, state TEXT NOT NULL DEFAULT 'submitting',
+            error TEXT NOT NULL DEFAULT '', silent INTEGER NOT NULL DEFAULT 0,
+            msg TEXT NOT NULL, stanza TEXT NOT NULL DEFAULT '', created INTEGER NOT NULL,
+            changed INTEGER NOT NULL DEFAULT 0,
+            PRIMARY KEY (account_id, chat_jid, origin_id)) STRICT}
+        foreach {oid state ts at msg} [list \
+                o-sent released 100 900 [dict create timestamp 100 from_jid juliet@example.com \
+                    body "went" own_id o-sent encryption "" silent 0] \
+                o-text scheduled 200 2000000000000000 [dict create timestamp 200 \
+                    from_jid juliet@example.com body "later" own_id o-text encryption omemo silent 1] \
+                o-file preparing 300 2000000000000001 [dict create timestamp 300 \
+                    from_jid juliet@example.com body "" own_id o-file encryption "" \
+                    attachments [list [dict create name a.png mime image/png size 4 url ""]] \
+                    _paths [list /tmp/a.png]]] {
+            up_raw eval {INSERT INTO scheduled_message (account_id, chat_jid, origin_id, at_us,
+                state, msg, created) VALUES ($acc, 'romeo@example.net', $oid, $at, $state, $msg, 1)}
+        }
+        up_raw close
+        tacky_store create up_store -path $path
+        tacky_messagestore create up_ms -store up_store \
+            -account [up_store account_id juliet@example.com]
+    } -cleanup up_close -body {
+        set db [up_store db]
+        set n [up_ms adoptScheduled]
+        set again [up_ms adoptScheduled]
+        set rows {}
+        $db eval {SELECT body, server_status, fail_reason, silent, attachments FROM chat_message
+                  WHERE chat_jid = 'romeo@example.net' AND kind = 'message'} {
+            lappend rows [list $body $server_status $fail_reason $silent \
+                [lmap a $attachments { dict getdef $a path "" }]]
+        }
+        list $n $again [lsort $rows] \
+            [$db onecolumn {SELECT count(*) FROM sqlite_master WHERE name = 'scheduled_message'}]
+    } -result {3 0 {{later failed delivery 1 {}} {went {} {} 0 {}} {{} failed upload 0 /tmp/a.png}} 0}
 
 test messagestore-upgrade-a-1.0.8-store-gains-the-pack-published-columns {a sticker_pack table from before 1.0.9 gains published and replaces in place, its packs not published, and the version stays} \
     -setup {

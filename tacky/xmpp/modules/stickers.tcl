@@ -91,9 +91,9 @@
 #     once the server has (its refusal is the error; the pack is gone here
 #     all the same).
 # tacky stickers send -acc $acc -jid $chat -pack_id $id -sticker_id $sid
-#                    ?-silent 0|1? ?-at $timestamp_us?
+#                    ?-silent 0|1?
 #                    ?-reply_to_id $id?  -> the row's timestamp
-#     (-silent and -at as message send takes them, since 1.1.4; the reply
+#     (-silent as message send takes it, since 1.1.4; the reply
 #     as message send takes it, since 1.2.22: a XEP-0461 <reply/> with no
 #     quote, the body being the picture's fallback)
 #     `message send` with the sticker: the <sticker pack=.../> and a
@@ -1066,7 +1066,7 @@ tacky::type tacky_stickers {
         if {[dict getdef $args -reply_to_id ""] ne ""} { lappend reply -reply_to_id [dict get $args -reply_to_id] }
         $client message send -acc [dict get $args -acc] -chat $chat -body $name \
             -sticker [dict create pack $packId attachment $att] \
-            -silent [dict getdef $args -silent 0] -at [dict getdef $args -at ""] {*}$reply
+            -silent [dict getdef $args -silent 0] {*}$reply
     }
 
     # -- the account's own node ----------------------------------------------

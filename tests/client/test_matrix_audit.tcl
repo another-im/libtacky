@@ -497,21 +497,6 @@ test matrix-audit-b7-the-seeds-are-sealed-to-verified-own-devices-only \
         list $where [dict get $::tacky_sync::TIERS secret recipients] [dict get $::tacky_sync::TIERS secret signer]
     } -result {{open {} verified {} secret matrix-secrets} verified verified}
 
-# ---- B15: a scheduled send ------------------------------------------------------
-
-test matrix-audit-b15-a-scheduled-send-in-an-encrypted-matrix-chat-is-refused \
-    {message send -at into the encrypted DM is refused {SCHEDULE UNSUPPORTED} and sends nothing; schedule supported says `matrix` (B15)} \
-    {*}$::mxg::common -body {
-        ::mxg::up c
-        c message send -chat $::mxg::BOBJID -body "now"
-        ::mxg::pump
-        set n [llength [lsearch -all -index 0 $::mxg::Events message]]
-        set at [expr {[clock microseconds] + 3600000000}]
-        list [::mxg::code {c message send -chat $::mxg::BOBJID -body "later" -at $at}] \
-            [expr {[llength [lsearch -all -index 0 $::mxg::Events message]] == $n}] \
-            [c schedule Refusal $::mxg::BOBJID] [::mxg::bodies c $::mxg::BOBJID]
-    } -result {{SCHEDULE UNSUPPORTED} 1 matrix now}
-
 # ---- B10: who may withhold ------------------------------------------------------
 
 test matrix-audit-b10-a-withheld-is-taken-from-the-sessions-sender-only-and-in-its-own-words \
