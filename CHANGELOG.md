@@ -1,5 +1,26 @@
 # Changes
 
+## 1.3.11 — 2026-12-12
+
+A patch of the 1.3 line, no C ABI change: read points synced from our
+other devices (XEP-0490) are fetched again when a session goes active.
+
+Fixed
+- A session going active again (XEP-0352, client `<Active>`) fetches the
+  XEP-0490 node `urn:xmpp:mds:displayed:0` once more and applies its items
+  forward only. While a session is inactive ejabberd's mod_client_state
+  (queue_pep, on by default) keeps one PEP event per sender and node, so
+  of several chats read on another device meanwhile only the last one
+  arrived, and the others stayed unread here for good. Nothing is asked
+  while the stream's own fetch at `<Ready>` is out, with no live stream or
+  on an anonymous account.
+
+Tests
+- test_message: a session going active fetches the node again;
+  test_mds: two rooms and a 1:1 read on one device while the other is
+  inactive all arrive, and items published as Dino publishes them move
+  the read points both ways.
+
 ## 1.3.10 — 2026-12-11
 
 A patch of the 1.3 line, no C ABI change: XEP-0382 spoiler messages, a
