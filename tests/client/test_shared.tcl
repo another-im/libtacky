@@ -300,6 +300,51 @@ test shared-fetch-refuses-bad-hashes {fetch refuses a hash that is no SHA-256 an
         lappend out [llength [$::_client conn get_written]]
     } -result {BAD_VALUE BAD_VALUE 0}
 
+# put_blob of $bytes to $aud: {ok HASH} or {error WORDS CODE}.
+proc shared_put {bytes aud} {
+    set ::shared_r ""
+    if {[catch {$::_client shared put_blob -data $bytes -audience $aud \
+            -command {apply {{r} { set ::shared_r [list ok [dict get $r hash]] }}} \
+            -onerror {apply {{m} { set ::shared_r [list error $m] }}}} m o]} {
+        return [list error $m [lindex [dict get $o -errorcode] 2]]
+    }
+    shared_settle
+    return $::shared_r
+}
+proc shared_data_puts {aud} {
+    llength [lmap st [$::_client conn get_written] {
+        if {[xsearch $st pubsub publish -get @node] ne "$::BASE/$aud#data"} continue; set st
+    }]
+}
+
+test shared-a-data-node-holds-at-most-900-items {put_blob takes the 900th distinct item of an audience's data node and refuses the 901st with the quota's words (storage full, the node's item limit) and NODE_FULL, nothing sent; a hash already there costs nothing; what our items name counts (one from another device's event too), a publish sweeps the parts no item names, a retraction frees its parts, the count is read from the store (so a reload keeps it), and every audience counts apart} \
+    {*}$shared_env -body {
+        shared_up
+        set seeded [lmap i [lrange [lsearch -all [lrepeat 1000 x] x] 0 897] { format %064x $i }]
+        $::_client shared PutMeta blobs [dict create whitelist $seeded]
+        # Another device's item of ours names one more: 899.
+        set other [string repeat f 64]
+        shared_event $acc $BASE/whitelist [list saved.0000000000000000.0 [shared_payload "{}" [list $other 10]]]
+        shared_settle
+        set out [list [llength [$::_client shared DataHashes whitelist]]]
+        $::_client conn clear
+        lappend out [lindex [shared_put nine-hundredth whitelist] 0] [shared_data_puts whitelist]
+        $::_client conn clear
+        set refused [shared_put one-too-many whitelist]
+        lappend out [lindex $refused 0] [string match "shared put_blob: storage full: *item limit*" [lindex $refused 1]] \
+            [lindex $refused 2] [shared_data_puts whitelist]
+        lappend out [lindex [shared_put nine-hundredth whitelist] 0] [lindex [shared_put x-presence presence] 0]
+        # A retraction of our item frees what it named.
+        set h [shared_hex nine-hundredth]
+        $::_client shared publish -key saved.1111111111111111.0 -value "{}" -audience whitelist -blobs [list $h]
+        shared_settle
+        # The publish swept the parts no item names (the seeded ones).
+        lappend out [llength [$::_client shared DataHashes whitelist]]
+        $::_client shared retract -key saved.1111111111111111.0
+        shared_settle
+        lappend out [llength [$::_client shared DataHashes whitelist]] [lindex [shared_put one-too-many whitelist] 0]
+    } -result {899 ok 1 error 1 NODE_FULL 0 ok ok 2 1 ok}
+
 test shared-bytes-with-wrong-hash-dropped {bytes whose SHA-256 is not the one named are not kept} \
     {*}$shared_env -body {
         shared_up

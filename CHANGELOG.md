@@ -74,6 +74,10 @@ Added
 - A `shared put_blob` or `shared publish` the server refuses over its
   quota of the account's PEP (`resource-constraint`) fails with words
   starting `storage full`.
+- `shared put_blob` keeps an audience's data node under 900 items (a
+  default ejabberd keeps 1000 and drops the oldest past it): one more is
+  refused, nothing sent, with the same `storage full` words (errorcode
+  `TACKY SHARED NODE_FULL`); about 63 MiB of saved items an account.
 - XEP-0378 OTR discovery: `urn:xmpp:otr:0` is advertised while
   `otr_enabled` is on, and a contact's device announcing it is
   `otr_capable` (and the one a bare `otr start` asks first).

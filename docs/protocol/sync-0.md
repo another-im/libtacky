@@ -269,6 +269,17 @@ Rules:
   ids a request, the answer naming the hashes fetched and those missing);
   bytes whose SHA-256 is not the hash, or over 1 MiB, are dropped. Bytes
   are kept once per hash.
+- At most 900 distinct items in one audience's data node (since 1.4.0):
+  a default ejabberd keeps 1000 a node (mod_pubsub's `max_items_node`) and
+  drops the oldest past it without a word, so libtacky refuses, before
+  sending anything, bytes that would take the node past 900, counting the
+  hashes our own items of that audience name (read at every start, a lazy
+  item's too) and the bytes put and not yet named; a hash already there
+  costs nothing. The refusal has the quota's words (`shared put_blob:
+  storage full: …`, errorcode `TACKY SHARED NODE_FULL`). 900 parts of 73728
+  bytes are about 63 MiB, the most an account keeps as saved items (§7.1).
+  A deployment that wants more raises `max_items_node`; libtacky's limit
+  stays as it is.
 - A publish of bytes or of an item refused with `resource-constraint` (the
   server's quota of the account's PEP) fails with words starting `storage
   full` (`shared put_blob`, `shared publish`), any other refusal naming its
@@ -364,7 +375,9 @@ hosts keep them, libtacky reads none of them.
   or app's ciphertext (`gif/…`, `app/…` above), audience `whitelist` with
   no members (the account alone). The server holds ciphertext only; the
   key and IV are in the sealed store entry. The host retracts the items
-  when the entry is deleted. Lazy (§5): a device fetches a saved item's
+  when the entry is deleted. The whitelist data node holds at most 900
+  parts (§5), about 63 MiB of saved items an account; a part past it is
+  refused as storage full. Lazy (§5): a device fetches a saved item's
   parts only when its host asks (`shared fetch`), so a new device does not
   download every saved item at sign-in.
 

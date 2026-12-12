@@ -48,6 +48,11 @@ tacky::type tacky_shared {
     typevariable BLOB_TYPES {image/png image/jpeg image/webp image/gif application/octet-stream}
     # Our own keys whose bytes wait for the host's `fetch`, and its bounds:
     # hashes a call, and hashes a request asks of one data node.
+    # The most distinct items we put in one audience's data node: under
+    # ejabberd's default max_items_node (1000), past which the server drops
+    # the oldest items without a word. A deployment wanting more raises
+    # mod_pubsub's max_items_node; this stays conservative.
+    typevariable DATA_NODE_MAX 900
     typevariable LAZY_PREFIX saved.
     typevariable FETCH_MAX 64
     typevariable FETCH_BATCH 8
@@ -582,10 +587,31 @@ tacky::type tacky_shared {
                 "shared put_blob: $n bytes, over the $PUBLISH_MAX a shared item's bytes may have"
         }
         set h [Hex $data]
+        set held [$self DataHashes $aud]
+        if {$h ni $held && [llength $held] >= $DATA_NODE_MAX} {
+            return -code error -errorcode {TACKY SHARED NODE_FULL} \
+                "shared put_blob: storage full: the $aud data node holds its item limit of $DATA_NODE_MAX (resource-constraint)"
+        }
         set item [j item -id $h { j data -ns $NS_DATA -body [binary encode base64 $data] }]
         $self Probe $aud [DataNode $aud] [mymethod PublishProbed [DataNode $aud] $item [Fields $aud] \
             [mymethod OnBlobPublished $aud $h $data $type $command $onerror]]
         return
+    }
+
+    # The distinct items our data node of $aud holds as far as we know:
+    # the hashes our own items of that audience name (read from the
+    # server at every start, a lazy saved.* item's too, so the count is
+    # right after a restart and on another device) and those put here and
+    # not named yet (Meta blobs, until a publish or a retraction sweeps
+    # them). put_blob holds it under DATA_NODE_MAX.
+    method DataHashes {aud} {
+        set out [dict create]
+        dict for {key item} [$self Items [$self Own]] {
+            if {[dict get $item audience] ne $aud} continue
+            foreach b [dict get $item blobs] { dict set out [dict get $b hash] 1 }
+        }
+        foreach h [dict getdef [$self Meta blobs] $aud {}] { dict set out $h 1 }
+        dict keys $out
     }
 
     # The publish once Probe answered: {*}$done $made $stanza.
