@@ -1,12 +1,23 @@
 # Trusted senders (`https://ns.another.im/autofetch-senders/0`)
 
+> **Superseded in 1.3.11.** The senders are synced as one entry each in
+> the sync store's verified tier (`sender/<jid>`,
+> `sender/<room>/<occupant-id>`, [sync-0.md](sync-0.md) §7.4), merged per
+> sender. Each device reads this node once, under the rules below, to move
+> its list into the store (sync-0.md §7.5), and then neither reads nor
+> writes it; it carries no `+notify` any more. The node is not deleted in
+> 1.3.x. A device of 1.3.10 still reads and writes it, alone or with other
+> 1.3.10 devices, and gets no change from updated devices nor they from it
+> until it updates, when its list is merged into the store at its stamp.
+> The rest of this file describes the node as 1.3.10 used it.
+
 | | |
 |---|---|
 | **Namespace** | `https://ns.another.im/autofetch-senders/0` (node and payload) |
-| **Status** | Implemented (docs/features.md: 🔵 MOSTLY) |
+| **Status** | Superseded since 1.3.11 by the sync store's verified tier ([sync-0.md](sync-0.md) §7.4); read once per device for the move, never written |
 | **Since** | libtacky v1.3.0-beta6 |
 | **Code** | `tacky/xmpp/modules/file.tcl` (`trust_sender`, `untrust_sender`, `trusted_senders`, `SenderTrusted`), `tacky/xmpp/modules/pte_seal.tcl` (`tacky_pte_list`) |
-| **Disco feature** | `https://ns.another.im/autofetch-senders/0+notify` (XEP-0163 notification filter; `tacky_pte_list` constructor). No plain feature. |
+| **Disco feature** | `https://ns.another.im/autofetch-senders/0+notify` (XEP-0163 notification filter) until 1.3.10; none since 1.3.11. No plain feature. |
 | **Depends on** | XEP-0060, XEP-0163, XEP-0223, XEP-0421, XEP-0477, [sealed-1.md](sealed-1.md) |
 
 ## 1. Purpose and requirements
@@ -67,11 +78,14 @@ As [chatpins-0.md](chatpins-0.md) section 4, on node
 
 ## 5. Processing
 
-Declared by `tacky/xmpp/modules/file.tcl` (constructor) as `pte_seal sync
+Until 1.3.10 declared by `tacky/xmpp/modules/file.tcl` as `pte_seal sync
 autofetch-senders` with `-signer verified`, `-stamp sendersTs`, `-snapshot
-SendersItem`, `-apply ApplySendersItem`, `-lazy UsesSenders` (the node is
-read at `<Ready>` only once the account has a list; another device's list
-comes as the node's PEP notification), no `-merge`.
+SendersItem`, `-apply ApplySendersItem`, `-lazy UsesSenders` (the node was
+read at `<Ready>` only once the account had a list; another device's list
+came as the node's PEP notification), no `-merge`. Since 1.3.11 it is a
+`-legacy 1` list (`file.tcl:SendersLegacy`), read only at the move's
+`want` with the same `-signer`, `-stamp` and `-apply`; the writer below is
+1.3.10's.
 
 Writer:
 

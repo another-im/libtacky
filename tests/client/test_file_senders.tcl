@@ -255,19 +255,293 @@ test senders-the-wire-verbs {trust_sender, trusted_senders, untrust_sender and s
         lappend out [tacky file trusted_senders -acc $::acc]
     } -result {0 {{jid carol@example.org room {} occupant_id {} nick {}}} 1 {}}
 
-# --- the synced list (https://ns.another.im/autofetch-senders/0) -------------
+# --- the sync store's verified tier (since 1.3.11) ---------------------------
+#
+# Each sender one entry, sender/<jid> {} or sender/<room>/<occupant-id>
+# {"nick":N}, on https://ns.another.im/sync/0#verified; the old node
+# https://ns.another.im/autofetch-senders/0 read once to move a list.
 
-test senders-item-round-trips {the item names each entry, and another device's newer list replaces this one whole} \
-    {*}$senv -body {
+package require tacky::draftsharness
+
+set NODE_V https://ns.another.im/sync/0#verified
+set NS_SYNC https://ns.another.im/sync/0
+
+set ss_env [tacky_env -mock conn -own-pep 1 -account $acc -bound-jid $acc/res -capture-emit 1 -extra-setup {
+    set ::ss_saved [list $::tacky_sync::PUBLISH_MS $::tacky_sync::MERGE_JITTER_MS \
+        $::xmpp::client::pte_seal::RESEAL_JITTER_MS]
+    set ::tacky_sync::PUBLISH_MS 0
+    set ::tacky_sync::MERGE_JITTER_MS {0 0}
+    set ::xmpp::client::pte_seal::RESEAL_JITTER_MS {0 0}
+} -extra-cleanup {
+    lassign $::ss_saved ::tacky_sync::PUBLISH_MS ::tacky_sync::MERGE_JITTER_MS \
+        ::xmpp::client::pte_seal::RESEAL_JITTER_MS
+    ::drafts_h::cleanup
+    unset -nocomplain ::ss_saved
+}]
+
+proc ss_up {} { ::drafts_h::up $::_client $::acc laptop }
+proc ss_settle {} {
+    for {set i 0} {$i < 6} {incr i} {
+        after 5
+        update
+        ::drafts_h::settle $::acc
+    }
+}
+proc ss_tier {} { $::_client sync tier verified }
+proc ss_get {key} {
+    set e [[ss_tier] own_get $key]
+    if {$e eq ""} { return "" }
+    expr {[dict get $e del] ? "deleted" : [dict get $e value]}
+}
+proc ss_list {} { lmap e [$::_client file trusted_senders] { dict filter $e value ?* } }
+
+# Another device of ours, 777 (verified by the tests that need it).
+proc ss_other {} {
+    set o [::drafts_h::other $::acc 777]
+    ::drafts_h::publishKey $::acc $o
+    return $o
+}
+
+# Device $o's bucket event on the verified node carrying {key value ts del}
+# entries of space tacky (all in one bucket).
+proc ss_remote {o entries} {
+    set bid [::tacky_sync::BidOf tacky [lindex $entries 0 0]]
+    set xml [::tacky::core::xml::write [j bucket -ns $::NS_SYNC -id $bid {
+        foreach e $entries {
+            lassign $e key value ts del
+            if {$del} {
+                j e -space tacky -k $key -ts $ts -dev 777 -del 1
+            } else {
+                j e -space tacky -k $key -ts $ts -dev 777 -body $value
+            }
+        }
+    }]]
+    set ts [expr {[tacky::clock microseconds] + 10}]
+    ::drafts_h::event $::_client $::acc $::NODE_V $bid \
+        [::drafts_h::pteFromOther $::_client $o $::NODE_V $bid $ts $xml]
+    ss_settle
+}
+
+# The old node's list as device $o sealed it at $ts.
+proc ss_old {o ts senders} {
+    set xml [::tacky::core::xml::write [j senders -ns $::NS_SENDERS {
+        foreach s $senders { j sender {*}$s }
+    }]]
+    ::drafts_srv put $::acc $::NS_SENDERS current \
+        [::drafts_h::pteFromOther $::_client $o $::NS_SENDERS current $ts $xml]
+}
+
+# A device that has not moved yet, as after an upgrade from 1.3.10: the
+# device's mark gone (and the account's, with $marker 0) and the old node
+# declared again as at the module's construction; then a new session.
+proc ss_unmove {{marker 1}} {
+    $::_client setting set -key sync_moved:autofetch-senders -value 0
+    if {!$marker} { [ss_tier] own_delete moved/autofetch-senders }
+    $::_client file SendersLegacy
+    $::_client conn clear
+    $::_client conn fire_ready 0
+    ss_settle
+}
+
+# Reads of the old node this client sent, publishes to it, and whether
+# caps carry its +notify.
+proc ss_old_reads {} {
+    set n 0
+    foreach st [$::_client conn get_written] {
+        if {[xsearch $st pubsub items -get @node] eq $::NS_SENDERS} { incr n }
+    }
+    return $n
+}
+proc ss_old_publishes {} { llength [lsearch -all -index 1 -exact [::drafts_srv publishes] $::NS_SENDERS] }
+proc ss_notify {} {
+    $::_client conn feed [j iq -type get -from $::acc/phone -to $::acc/laptop -id d1 {
+        j query -ns http://jabber.org/protocol/disco#info
+    }]
+    set f [xsearch [lindex [$::_client conn get_written] end] query feature -gather @var]
+    expr {"$::NS_SENDERS+notify" in $f}
+}
+
+test senders-a-change-here-is-an-entry-of-the-verified-tier \
+    {trusting a JID writes sender/<jid> {}, an anonymous occupant sender/<room>/<occupant-id> with the nick, a newer nick the new value, untrusting a tombstone; the bucket goes to the verified node, nothing to the open one or the old node} \
+    {*}$ss_env -body {
+        set o [ss_other]
+        ss_up
         s_join $::VOUCHES
         s_presence anon 0 occ-a
         $::_client file trust_sender -jid a@example.org
         $::_client file trust_sender -room $::ROOM -occupant_id occ-a -nick anon
-        lassign [$::_client file SendersItem] ts xml
+        set first [ss_get sender/room@muc.example.com/occ-a]
+        $::_client file trust_sender -room $::ROOM -occupant_id occ-a -nick anon2
         $::_client file untrust_sender -jid a@example.org
-        $::_client file ApplySendersItem [expr {[$::_client file sendersTs] + 1}] $xml from
-        list $xml [$::_client file trusted_senders]
-    } -result [list "<senders xmlns='https://ns.another.im/autofetch-senders/0'><sender jid='a@example.org'/><sender nick='anon' occupant-id='occ-a' room='room@muc.example.com'/></senders>" {{jid a@example.org room {} occupant_id {} nick {}} {jid {} room room@muc.example.com occupant_id occ-a nick anon}}]
+        ss_settle
+        set bid [::tacky_sync::BidOf tacky sender/a@example.org]
+        list [ss_get sender/a@example.org] $first [ss_get sender/room@muc.example.com/occ-a] \
+            [[$::_client sync tier open] own_list sender/ -deleted 1] \
+            [expr {[::drafts_srv item $::acc $::NODE_V $bid] ne ""}] [ss_old_publishes]
+    } -result {deleted {{"nick":"anon"}} {{"nick":"anon2"}} {} 1 0}
+
+test senders-another-device-s-entry-is-taken-and-told \
+    {a sender another verified device of ours trusted comes from the store into the list here and is told as file <TrustedSenders>; its tombstone removes it; nothing is put back for it} \
+    {*}$ss_env -body {
+        set o [ss_other]
+        ss_up
+        ::drafts_h::verify $::_client $::acc $o
+        ss_settle
+        set ::_emitted {}
+        set ts [expr {[tacky::clock microseconds] + 10}]
+        ss_remote $o [list [list sender/b@example.org "{}" $ts 0]]
+        ss_remote $o [list [list sender/r@muc.example.org/occ-r {{"nick":"rr"}} $ts 0]]
+        set out [list [ss_list] [llength [s_events]]]
+        ss_remote $o [list [list sender/b@example.org "" [expr {$ts + 5}] 1]]
+        lappend out [ss_list] [lindex [s_events] end] [dict get [[ss_tier] own_get sender/b@example.org] dev]
+    } -result {{{jid b@example.org} {room r@muc.example.org occupant_id occ-r nick rr}} 2 {{room r@muc.example.org occupant_id occ-r nick rr}} {{jid {} room r@muc.example.org occupant_id occ-r nick rr}} 777}
+
+test senders-store-entries-are-checked-as-the-old-list-was \
+    {an entry whose key names no valid bare JID, a full JID, a JID not in normal form, a room without an occupant id or an id past 128 characters is left out; a nick past 128 characters is cut} \
+    {*}$ss_env -body {
+        set o [ss_other]
+        ss_up
+        ::drafts_h::verify $::_client $::acc $o
+        ss_settle
+        set ts [expr {[tacky::clock microseconds] + 10}]
+        set long [string repeat n 200]
+        foreach k [list sender/ sender/@@ sender/Up@example.org sender/r@muc.example.org/ \
+                sender/r@muc.example.org/[string repeat x 129] sender/ok@example.org] {
+            ss_remote $o [list [list $k "{}" $ts 0]]
+        }
+        ss_remote $o [list [list sender/r@muc.example.org/occ-l "{\"nick\":\"$long\"}" $ts 0]]
+        lmap e [ss_list] { if {[dict exists $e nick]} { string length [dict get $e nick] } else { set e } }
+    } -result {{jid ok@example.org} 128}
+
+test senders-an-unverified-device-s-entry-is-not-taken \
+    {a sender in a bucket signed by an own device the user has not verified (blind trust alone) does not come into the list} \
+    {*}$ss_env -body {
+        set o [ss_other]
+        ss_up
+        set ::_emitted {}
+        ss_remote $o [list [list sender/evil@example.org "{}" [expr {[tacky::clock microseconds] + 10}] 0]]
+        list [ss_list] [s_events] [ss_get sender/evil@example.org]
+    } -result {{} {} {}}
+
+test senders-two-devices-trusting-at-once-both-stay \
+    {a sender trusted here and another trusted on another device at the same moment both stay, here and in the store: per sender, not the newer whole list} \
+    {*}$ss_env -body {
+        set o [ss_other]
+        ss_up
+        ::drafts_h::verify $::_client $::acc $o
+        ss_settle
+        set ts [tacky::clock microseconds]
+        $::_client file trust_sender -jid mine@example.org
+        ss_remote $o [list [list sender/theirs@example.org "{}" $ts 0]]
+        list [lsort [lmap e [ss_list] { dict get $e jid }]] \
+            [lsort [dict keys [[ss_tier] own_list sender/]]]
+    } -result {{mine@example.org theirs@example.org} {sender/mine@example.org sender/theirs@example.org}}
+
+test senders-a-full-store-keeps-the-decision-here \
+    {a sender the store refuses (TACKY SYNC FULL) is trusted here all the same} \
+    {*}$ss_env -body {
+        ss_up
+        set T [ss_tier]
+        set bid [::tacky_sync::BidOf tacky sender/full@example.org]
+        set i 0
+        foreach size {16000 1000 100 10 1} {
+            while {1} {
+                while {[::tacky_sync::BidOf tacky pad$i] ne $bid} { incr i }
+                if {[catch {$T own_set pad$i [string repeat p $size]}]} break
+                incr i
+            }
+        }
+        $::_client file trust_sender -jid full@example.org
+        list [ss_list] [ss_get sender/full@example.org] [$::_client file SenderTrusted full@example.org]
+    } -result {{{jid full@example.org}} {} 1}
+
+test senders-the-old-list-is-moved-once-at-its-stamp \
+    {a device that held a list reads the old node once under its signer rule: the newer list there replaces its own as in 1.3.10, each sender lands in the store at that list's stamp, the device and the account are marked moved; a second session reads nothing of it} \
+    {*}$ss_env -body {
+        set o [ss_other]
+        ss_up
+        ::drafts_h::verify $::_client $::acc $o
+        ss_settle
+        $::_client setting set -key autofetch_senders -value {{jid keep@example.org}}
+        $::_client setting set -key autofetch_senders_ts -value 50
+        ss_old $o 100 [list {-jid old@example.org} {-room r@muc.example.org -occupant-id occ-o -nick on}]
+        ss_unmove
+        set out [list [ss_old_reads] [ss_list] \
+            [dict get [[ss_tier] own_get sender/old@example.org] ts] \
+            [ss_get sender/r@muc.example.org/occ-o] [ss_get sender/keep@example.org] \
+            [$::_client setting get -key sync_moved:autofetch-senders] \
+            [$::_client sync was_moved verified autofetch-senders]]
+        $::_client conn clear
+        $::_client conn fire_ready 0
+        ss_settle
+        lappend out [ss_old_reads]
+    } -result {1 {{jid old@example.org} {room r@muc.example.org occupant_id occ-o nick on}} 100 {{"nick":"on"}} {} 1 1 0}
+
+test senders-the-old-list-of-an-unverified-device-is-not-read \
+    {the old node's list signed by an own device not verified here is left out, as in 1.3.10: the list here is moved as it is} \
+    {*}$ss_env -body {
+        set o [ss_other]
+        ss_up
+        $::_client setting set -key autofetch_senders -value {{jid keep@example.org}}
+        $::_client setting set -key autofetch_senders_ts -value 50
+        ss_old $o 100 [list {-jid evil@example.org}]
+        ss_unmove
+        list [ss_old_reads] [ss_list] [dict get [[ss_tier] own_get sender/keep@example.org] ts]
+    } -result {1 {{jid keep@example.org}} 50}
+
+test senders-a-newer-store-entry-wins-over-the-old-list \
+    {at the move a sender the store untrusted after the old list's stamp stays untrusted, and one the store trusted later comes in; the older list does not bring the first back} \
+    {*}$ss_env -body {
+        set o [ss_other]
+        ss_up
+        ::drafts_h::verify $::_client $::acc $o
+        ss_settle
+        set base [expr {[tacky::clock microseconds] - 1000000000}]
+        [ss_tier] put tacky sender/old@example.org "" [expr {$base + 200}] 777 1
+        [ss_tier] put tacky sender/later@example.org "{}" [expr {$base + 300}] 777
+        ss_old $o [expr {$base + 100}] [list {-jid old@example.org} {-jid also@example.org}]
+        ss_unmove 0
+        list [ss_old_reads] [lsort [lmap e [ss_list] { dict get $e jid }]] \
+            [ss_get sender/old@example.org] \
+            [expr {[dict get [[ss_tier] own_get sender/also@example.org] ts] - $base}]
+    } -result {1 {also@example.org later@example.org} deleted 100}
+
+test senders-a-fresh-device-on-a-moved-account-reads-no-old-node \
+    {a device with no list of its own whose store already holds the account's moved/autofetch-senders does not read the old node, and is marked moved} \
+    {*}$ss_env -body {
+        set o [ss_other]
+        ss_up
+        ::drafts_h::verify $::_client $::acc $o
+        ss_settle
+        ss_old $o 100 [list {-jid stale@example.org}]
+        ss_unmove
+        list [ss_old_reads] [ss_list] [$::_client setting get -key sync_moved:autofetch-senders]
+    } -result {0 {} 1}
+
+test senders-the-old-node-is-never-written-nor-notified \
+    {after the move a change goes to the store alone: nothing is published to the old node and caps carry no +notify for it} \
+    {*}$ss_env -body {
+        ss_other
+        ss_up
+        $::_client file trust_sender -jid a@example.org
+        $::_client file untrust_sender -jid a@example.org
+        $::_client file trust_sender -jid b@example.org
+        ss_settle
+        list [ss_old_publishes] [ss_notify] [ss_get sender/b@example.org] \
+            [$::_client setting get -key sync_moved:autofetch-senders]
+    } -result {0 0 {{}} 1}
+
+test senders-without-an-identity-the-list-stays-in-the-local-store \
+    {a device without an OMEMO identity puts its list into its local store, reads no old node, publishes nothing and is not marked moved until it has one} \
+    {*}$ss_env -body {
+        $::_client setting set -key autofetch_senders -value {{jid keep@example.org}}
+        $::_client setting set -key autofetch_senders_ts -value 50
+        $::_client file SendersLegacy
+        $::_client conn fire_ready 0
+        update
+        list [ss_old_reads] [dict get [[ss_tier] own_get sender/keep@example.org] ts] \
+            [$::_client setting get -key sync_moved:autofetch-senders] [[ss_tier] ready]
+    } -result {0 50 {} 1}
 
 test senders-item-from-another-device-is-checked \
     {an older list is ignored; entries naming no person, a full JID, a room without an id, an overlong id or a repeat are left out; XML that is no list is an error} \

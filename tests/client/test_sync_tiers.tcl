@@ -217,6 +217,10 @@ test sync-tiers-an-unverified-bucket-is-read-again-once-verified {a bucket left 
         set xml [tiers_bucket_xml $bid [list [list tacky ex/late theirs $ts 777 0]]]
         set item [tiers_from $o $NODE_V $bid [expr {$ts + 1}] $xml]
         ::drafts_srv put $acc $NODE_V $bid $item
+        # Its head as a writer puts it up after the bucket (over the one
+        # this device wrote for its own entries, a move's marker say).
+        ::drafts_srv put $acc $NODE_V head [tiers_from $o $NODE_V head [expr {$ts + 2}] \
+            [tiers_head_xml [list [list $bid [expr {$ts + 1}] 777 [::tacky_sync::Sha $xml] 10]]]]
         tiers_event $NODE_V $bid $item
         tiers_settle
         set before [[tier verified] own_get ex/late]

@@ -30,6 +30,18 @@ Added
   `otr_capable` (and the one a bare `otr start` asks first), as one
   announcing https://ns.another.im/otr/0 is.
 
+Changed
+- The senders trusted for auto-download (`file trust_sender`) are synced
+  as one entry each in the sync store's verified tier (`sender/<jid>`,
+  `sender/<room>/<occupant-id>`), so two devices trusting different
+  senders at once both keep them; an entry signed by an own device not
+  verified here is not taken. Each device reads
+  https://ns.another.im/autofetch-senders/0 once to move its list (when
+  it had one, or no device of ours moved it yet), then neither reads nor
+  writes it, and drops its `+notify`; the node is not deleted. Devices of
+  1.3.10 keep their old list among themselves until they update
+  (docs/protocol/sync-0.md §7.4, §7.5).
+
 Removed
 - https://ns.another.im/drafts/1 is no longer opened: a `<draft/>` of it is
   refused as any element but a sealed/1 `<sealed/>`. No tagged release

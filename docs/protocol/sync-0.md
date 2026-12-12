@@ -379,7 +379,7 @@ element a tombstone. Each type's lane fills in its row's details.
 | `chatunread/0` | open | `unread/<chat>` | what the old item kept per chat | 1.3.11 |
 | `folders/0` private list | open | `folders/<room>` | `["name",…]` | 1.3.11 |
 | `chatlist-channels/0` | open | `channels/<room>` | `["jid",…]` | 1.3.11 |
-| `autofetch-senders/0` | verified | `sender/<jid>`, `sender/<room>/<occupant-id>` | per old entry | 1.3.11 |
+| `autofetch-senders/0` | verified | `sender/<jid>` (a bare JID), `sender/<room>/<occupant-id>` (a room's occupant whose JID it hides) | `{}`; `{"nick":N}` for an occupant (the nick when trusted, at most 128 characters, deciding nothing); the old list's stamp at the move | 1.3.11 |
 | `omemo-chats/0` | verified | `omemo-chat/<jid>` | `{"enabled","mode"}` | 1.3.11 |
 | `omemo-trust/0` | verified | `omemo-trust/<jid>/<device>` | `{"fp","state","blind",…}`, the decision's own stamp | 1.3.11 |
 | `matrix-verified/0` | verified | `matrix-verified/<mxid>` | `{"master","signed"}` | 1.3.11 |
