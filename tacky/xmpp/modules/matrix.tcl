@@ -5543,7 +5543,8 @@ tacky::type tacky_matrix {
 
     # The list moved: each element at its own stamp, the store's newer
     # entries taken here, the tier marked, the old node retired (never
-    # read, published or advertised again; not deleted).
+    # read, published or advertised again; deleted once by sync.tcl
+    # DeleteOld at the mark).
     method MoveIn {what} {
         lassign [ListOf $what] type tier
         if {[$self MovedAlready $type]} return

@@ -2,11 +2,12 @@
 
 > **Superseded by sync/0 in 1.4.0.** Each chat's choice is an entry
 > `omemo-chat/<jid>` of the sync store's verified tier
-> ([sync-0.md §7.4](sync-0.md#74-libtackys-own-entries-space-tacky-since-1311)),
+> ([sync-0.md §7.4](sync-0.md#74-libtackys-own-entries-space-tacky-since-140)),
 > merged per chat. An updated device reads this node once, under the rules
 > below, to move its list into the store (§7.5), and never writes it,
-> subscribes to it (`+notify`) or seals it again; it does not delete it.
-> A 1.3.10 device sees the node as it was last written and goes on reading
+> subscribes to it (`+notify`) or seals it again; once moved it deletes it
+> (an owner `<delete/>`, once per device; sync-0.md §7.5). A 1.3.10 device
+> puts it back at its next session and sees it as it last wrote it and goes on reading
 > and writing it, alone or with other 1.3.10 devices: it gets no choice made
 > on an updated device, nor they one of its, until it updates and its list
 > is put into the store at the list's stamp (a newer entry there wins; a

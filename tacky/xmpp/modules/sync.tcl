@@ -111,6 +111,18 @@
 #   $client sync mark_moved TIER TYPE  moved/TYPE `{}` written to the tier
 #                                        (when absent) and the device marked
 #
+# Since 1.4.0 the old node of each moved type (OLD_NODES) is deleted, an
+# owner <delete/> on the account's PEP service, once per device and type
+# and only once that device has moved the type (sync_moved:TYPE): at the
+# mark, or at a later session's sync:<Settled> -state ready of the type's
+# tier. item-not-found, feature-not-implemented and service-unavailable
+# count as gone; another refusal is tried again at the next session, and
+# after a second one left; an answer of type `wait` (a timeout) is tried
+# again at the next session without counting. Done (or left) is the
+# account setting sync_old_deleted:TYPE 1, a counted refusal 0 before it.
+# A 1.3.10 device of the account puts its node back at its next session;
+# it is not deleted again (docs/protocol/sync-0.md 7.5).
+#
 # An owner, in short (a type `ex` on the verified tier, its old node
 # https://ns.another.im/ex/0):
 #
@@ -174,6 +186,21 @@ tacky::type tacky_sync {
         secret {node https://ns.another.im/sync/0#secret signer verified recipients verified module sync.s}
     }
     typevariable BUCKETS 64
+    # The moved types' old nodes, deleted once (the header): type -> {tier node}.
+    # drafts-keys/0 (every device's seal key) and the bookmarks' folders/0
+    # and chatlist-channels/0 extensions are no such node.
+    typevariable OLD_NODES {
+        mute              {open https://ns.another.im/mute/0}
+        chatpin           {open https://ns.another.im/chatpins/0}
+        unread            {open https://ns.another.im/chatunread/0}
+        folders           {open https://ns.another.im/folders/0}
+        autofetch-senders {verified https://ns.another.im/autofetch-senders/0}
+        omemo-chats       {verified https://ns.another.im/omemo-chats/0}
+        omemo-trust       {verified https://ns.another.im/omemo-trust/0}
+        matrix-verified   {verified https://ns.another.im/matrix-verified/0}
+        matrix-secrets    {secret https://ns.another.im/matrix-secrets/0}
+    }
+    typevariable NS_OWNER http://jabber.org/protocol/pubsub#owner
     # The limits (docs/protocol/sync-0.md section 2).
     typevariable MAX_KEY 1024
     typevariable MAX_VALUE 16384
@@ -281,6 +308,10 @@ tacky::type tacky_sync {
     variable NoPepTold 0
     # Buckets published and not yet answered: bid -> {ts sha size}
     variable InFlight {}
+    # The open tier's: type -> 1 for each old node whose delete this
+    # session sent (DeleteOld); emptied at <Ready> and when the stream goes
+    # down.
+    variable OldTried {}
 
     constructor args {
         $self configurelist $args
@@ -303,6 +334,7 @@ tacky::type tacky_sync {
         $client bus subscribe $self omemo:<IdentityReady> [mymethod OnIdentity]
         $self Load
         if {$Tier eq "open"} {
+            $client bus subscribe $self sync:<Settled> [mymethod OnTierSettled]
             dict set Tiers open $self
             foreach t {verified secret} {
                 dict set Tiers $t [tacky_sync ${self}.$t -client $client -tier $t]
@@ -336,7 +368,63 @@ tacky::type tacky_sync {
             [$self tier $tier] own_set moved/$type "{}"
         }
         $client setting set -key sync_moved:$type -value 1
+        $self DeleteOld $type
         return
+    }
+
+    # -- the old nodes deleted (the header) --------------------------------------
+
+    # A tier's read is in with a live session: the old node of each type
+    # of it this device moved before goes now, if it has not gone.
+    method OnTierSettled {args} {
+        if {[dict getdef $args -state ""] ne "ready"} return
+        set tier [dict getdef $args -tier ""]
+        dict for {type spec} $OLD_NODES {
+            if {[lindex $spec 0] eq $tier} { $self DeleteOld $type }
+        }
+    }
+
+    method OldDeleted {type} {
+        expr {![catch {$client setting get -key sync_old_deleted:$type} v] && $v eq "1"}
+    }
+
+    # TYPE's old node deleted, when this device moved it, it is not gone
+    # yet, this session has not tried and its tier's store is live (never
+    # a local one).
+    method DeleteOld {type} {
+        if {![dict exists $OLD_NODES $type] || [dict exists $OldTried $type]} return
+        if {![$self moved $type] || [$self OldDeleted $type]} return
+        lassign [dict get $OLD_NODES $type] tier node
+        if {![[$self tier $tier] live]} return
+        if {![catch {$client anonymous} anon] && $anon} return
+        dict set OldTried $type 1
+        $client iq request -type set -to [$client bare] \
+            -payload [j pubsub -ns $NS_OWNER { j delete -node $node }] \
+            -command [mymethod OnOldDeleted $type $node]
+    }
+
+    method OnOldDeleted {type node stanza} {
+        set gone 1
+        if {[xsearch $stanza -get @type] ne "result"} {
+            set cond [dict get [stanza_error $stanza] condition]
+            if {[xsearch $stanza error -get @type] eq "wait"} {
+                jlog inform "sync: the old node $node was not deleted ($cond), tried again at the next session"
+                return
+            }
+            if {$cond ni {item-not-found feature-not-implemented service-unavailable}} {
+                if {[catch {$client setting get -key sync_old_deleted:$type} v] || $v ne "0"} {
+                    jlog inform "sync: the old node $node was not deleted ($cond), tried again at the next session"
+                    catch {$client setting set -key sync_old_deleted:$type -value 0}
+                    return
+                }
+                jlog inform "sync: the old node $node was not deleted ($cond) and is left"
+                set gone 0
+            }
+        }
+        if {$gone} { jlog inform "sync: the old node $node is gone" }
+        if {[catch {$client setting set -key sync_old_deleted:$type -value 1} err]} {
+            jlog warn "sync: could not mark the old node $node deleted: $err"
+        }
     }
 
     # The tier's store: open (this one), verified or secret.
@@ -591,7 +679,10 @@ tacky::type tacky_sync {
 
     # -- the session -----------------------------------------------------------
 
-    method OnReady {args} { $self StartRead 1 }
+    method OnReady {args} {
+        set OldTried {}
+        $self StartRead 1
+    }
 
     # A read of the store; $session 1 for a session's (not a re-read for
     # our trust's sake).
@@ -650,6 +741,7 @@ tacky::type tacky_sync {
     }
 
     method OnDown {args} {
+        set OldTried {}
         if {$State eq "reading"} { set ReadCut 1 }
         if {$State ne "local"} { set State offline }
         set Fetching {}
@@ -692,6 +784,10 @@ tacky::type tacky_sync {
     }
 
     method ready {} { expr {$State eq "ready" || $State eq "local"} }
+
+    # 1 when this session's read is in and the store is on the node (not
+    # local).
+    method live {} { expr {$State eq "ready"} }
 
     # Whether this session's read left KEY unknown here: its bucket on the
     # node could not be opened (not sealed to this device yet, its signer's

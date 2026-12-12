@@ -130,7 +130,19 @@ proc csp_mutes_xml {pairs} {
 # moved, and holding a list (its stamp $ts).
 proc csp_unmove {{ts 1}} {
     $::_client setting set -key sync_moved:mute -value ""
+    $::_client setting set -key sync_old_deleted:mute -value ""
     $::_client setting set -key chatsync_mutes_ts -value $ts
+}
+
+# What this client wrote this session to the old node, in order: `read`
+# for an items get, `delete` for an owner delete.
+proc csp_old_ops {} {
+    set out {}
+    foreach st [$::_client conn get_written] {
+        if {[xsearch $st pubsub items -get @node] eq $::NS_MUTE} { lappend out read }
+        if {[xsearch $st pubsub delete -get @node] eq $::NS_MUTE} { lappend out delete }
+    }
+    return $out
 }
 
 # -- the store ------------------------------------------------------------------
@@ -237,6 +249,94 @@ test chatsync-a-newer-store-entry-wins-over-the-old-list \
         csp_up
         list [csp_muted bob@example.com] [dict get [[$::_client sync tier open] own_get mute/bob@example.com] dev]
     } -result {0 777}
+
+# -- the old node deleted (sync.tcl DeleteOld, sync-0.md 7.5) -------------------
+
+test chatsync-the-old-node-is-deleted-once-after-the-move \
+    {once its move is done (the old node read, its list in the store, the device marked) the device deletes https://ns.another.im/mute/0 with an owner <delete/>, once: a 1.3.10 device putting the node back is not deleted again at the next session} \
+    {*}$csp_env -body {
+        set o [csp_other]
+        csp_up
+        set ts [csp_later]
+        ::drafts_srv put $acc $NS_MUTE current [::drafts_h::pteFromOther $::_client $o \
+            $NS_MUTE current $ts [csp_mutes_xml {bob@example.com 1}]]
+        csp_unmove
+        set ::csp_log {}
+        $::_client conn clear
+        csp_up
+        set first [csp_old_ops]
+        set gone [list [::drafts_srv has $acc $NS_MUTE] [csp_muted bob@example.com] \
+            [$::_client setting get -key sync_old_deleted:mute]]
+        ::drafts_srv put $acc $NS_MUTE current [::drafts_h::pteFromOther $::_client $o \
+            $NS_MUTE current [csp_later 120] [csp_mutes_xml {bob@example.com 1}]]
+        $::_client conn clear
+        csp_up
+        list $first $gone [csp_old_ops] [::drafts_srv has $acc $NS_MUTE] \
+            [llength [lsearch -all -exact [::drafts_srv removals] [list $acc delete $NS_MUTE]]] \
+            [csp_logged "sync: the old node $NS_MUTE is gone"]
+    } -result {{read delete} {0 1 1} {} 1 1 1}
+
+test chatsync-every-moved-types-old-node-is-deleted-by-a-device-moved-before \
+    {a device that moved every list before (sync_moved:<type>) and never deleted deletes each old node at its tier's read: mute, chatpins, chatunread, folders on the open tier, autofetch-senders, omemo-chats, omemo-trust, matrix-verified on the verified one, matrix-secrets on the secret one; never drafts-keys/0 or the bookmarks} \
+    {*}$csp_env -body {
+        csp_up
+        set nodes {
+            mute https://ns.another.im/mute/0 chatpin https://ns.another.im/chatpins/0
+            unread https://ns.another.im/chatunread/0 folders https://ns.another.im/folders/0
+            autofetch-senders https://ns.another.im/autofetch-senders/0
+            omemo-chats https://ns.another.im/omemo-chats/0 omemo-trust https://ns.another.im/omemo-trust/0
+            matrix-verified https://ns.another.im/matrix-verified/0
+            matrix-secrets https://ns.another.im/matrix-secrets/0
+        }
+        dict for {type node} $nodes {
+            ::drafts_srv put $acc $node current [j x -ns $node]
+            $::_client setting set -key sync_moved:$type -value 1
+            $::_client setting set -key sync_old_deleted:$type -value ""
+        }
+        ::drafts_srv put $acc urn:xmpp:bookmarks:1 room@conference.example.com [j conference -ns urn:xmpp:bookmarks:1]
+        set before [llength [::drafts_srv removals]]
+        $::_client conn clear
+        csp_up
+        set deleted [lmap r [lrange [::drafts_srv removals] $before end] { lindex $r 2 }]
+        list [lsort $deleted] [::drafts_srv has $acc https://ns.another.im/drafts-keys/0] \
+            [::drafts_srv has $acc urn:xmpp:bookmarks:1] \
+            [lmap type [dict keys $nodes] { $::_client setting get -key sync_old_deleted:$type }]
+    } -result {{https://ns.another.im/autofetch-senders/0 https://ns.another.im/chatpins/0 https://ns.another.im/chatunread/0 https://ns.another.im/folders/0 https://ns.another.im/matrix-secrets/0 https://ns.another.im/matrix-verified/0 https://ns.another.im/mute/0 https://ns.another.im/omemo-chats/0 https://ns.another.im/omemo-trust/0} 1 1 {1 1 1 1 1 1 1 1 1}}
+
+test chatsync-the-old-node-is-not-deleted-before-the-move \
+    {while the old node's read is unanswered the move waits, and so does the delete: nothing deleted, the device not marked} \
+    {*}$csp_env -body {
+        set o [csp_other]
+        csp_up
+        ::drafts_srv put $acc $NS_MUTE current [::drafts_h::pteFromOther $::_client $o \
+            $NS_MUTE current [csp_later] [csp_mutes_xml {bob@example.com 1}]]
+        csp_unmove
+        ::drafts_srv mute $NS_MUTE
+        $::_client conn clear
+        csp_up
+        list [csp_old_ops] [::drafts_srv has $acc $NS_MUTE] [$::_client sync moved mute] \
+            [$::_client setting get -key sync_old_deleted:mute]
+    } -result {read 1 0 {}}
+
+test chatsync-a-refused-delete-is-tried-once-more-then-left \
+    {a delete the server refuses (forbidden) is tried again at the next session, and after a second refusal left for good: a third session sends none; the move stands throughout} \
+    {*}$csp_env -body {
+        set o [csp_other]
+        csp_up
+        ::drafts_srv put $acc $NS_MUTE current [::drafts_h::pteFromOther $::_client $o \
+            $NS_MUTE current [csp_later] [csp_mutes_xml {bob@example.com 1}]]
+        csp_unmove
+        ::drafts_srv refuse $NS_MUTE forbidden
+        set out {}
+        foreach i {1 2 3} {
+            $::_client conn clear
+            csp_up
+            lappend out [csp_old_ops] [$::_client setting get -key sync_old_deleted:mute]
+        }
+        lappend out [::drafts_srv has $acc $NS_MUTE] [$::_client sync moved mute] \
+            [csp_logged "sync: the old node $NS_MUTE was not deleted (forbidden), tried again at the next session"] \
+            [csp_logged "sync: the old node $NS_MUTE was not deleted (forbidden) and is left"]
+    } -result {{read delete} 0 delete 1 {} 1 1 1 1 1}
 
 test chatsync-a-fresh-device-on-a-moved-account-does-not-read-the-old-node \
     {a device that held no list, on an account whose store says it moved, does not read the old node (stale by then) and marks itself moved} \

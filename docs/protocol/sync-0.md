@@ -425,8 +425,25 @@ on the device), at the first read of its tier in a session:
    never a tombstone for an element the store holds and the list lacks;
    then applies every entry of the type the store holds newer.
 3. It writes `moved/<type>` and marks the device. From then on the old
-   node is neither read (no handler, no `+notify`) nor published. It is
-   not deleted in 1.3.x; a later release cleans it up.
+   node is neither read (no handler, no `+notify`) nor published.
+4. Since 1.4.0 the device then deletes the old node: an owner `<delete/>`
+   (XEP-0060 §8.4) on its own PEP service, once per device and type,
+   after step 3 (at the mark, or at a later session's read of the tier
+   for a device marked before), never while its store is local.
+   `item-not-found`, `feature-not-implemented` and `service-unavailable`
+   count as gone; another refusal is tried again at the next session, and
+   left after a second; a `wait` error (a timeout) is tried again at the
+   next session. The nodes: `mute/0`, `chatpins/0`, `chatunread/0`,
+   `folders/0` (the private list; never the bookmarks' folders/0 or
+   chatlist-channels/0 extensions), `autofetch-senders/0`,
+   `omemo-chats/0`, `omemo-trust/0`, `matrix-verified/0`,
+   `matrix-secrets/0`. `drafts-keys/0` (every device's seal key) is never
+   deleted. A delete notifies nobody on ejabberd (node_pep's
+   `notify_delete` is off, and our devices follow these nodes through
+   `+notify` alone), and a 1.3.10 device never clears its own copy for a
+   node gone: it publishes its list again at its next session (mute/0 at
+   its next mute change), which recreates the node. 1.4 does not delete it
+   again; the final cleanup, once no 1.3.10 device is left, is 1.5's.
 
 A device without an OMEMO identity keeps its store local, so its mute
 list is no longer published in clear.

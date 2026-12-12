@@ -8,8 +8,9 @@
 > by the owner's ruling (chat-list organisation decides nothing about
 > security). Each device of 1.4.0 reads this node once, under the rules
 > below, to move its list into the store (section 7.5), and never reads,
-> writes or advertises it again; the node is not deleted. A device of
-> 1.3.10 sees the node as it was last written and goes on reading and
+> writes or advertises it again; once moved it deletes the node (an owner
+> `<delete/>`, once per device; section 7.5). A device of 1.3.10 puts it
+> back at its next session as it last wrote it and goes on reading and
 > writing it, alone or with other 1.3.10 devices; it gets no pin from an
 > updated device nor they from it, until it updates and its list is merged
 > in (the union at its stamp: nothing of it is lost, a pin taken away

@@ -77,7 +77,8 @@
 # other. Each device reads them once, at its first session with the sync
 # store's open tier read (sync:<Settled>), to move them into the store
 # (docs/protocol/sync-0.md section 7.5, OnSyncSettled): never again after,
-# never written, never deleted (devices of 1.3.10 still use them). The
+# never written, deleted once moved (sync.tcl DeleteOld; devices of 1.3.10
+# still use them and put them back). The
 # list stamps (chatlist_pinned_ts, chatlist_unread_ts, chatlist_folders_ts)
 # are what that one read compares with.
 #

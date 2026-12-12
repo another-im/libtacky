@@ -503,9 +503,10 @@ Superseded in 1.4.0: before, the seeds were one sealed item
 `https://ns.another.im/matrix-secrets/0` and the verified users one of
 `https://ns.another.im/matrix-verified/0` ([matrix-e2e-0.md](matrix-e2e-0.md)
 describes both). A 1.4.0 device reads each once to move it into the store
-(sync-0.md §7.5), then never reads, publishes or advertises them again; it
-does not delete them. A 1.3.10 device keeps reading and writing those
-nodes as they were last left, with other 1.3.10 devices alone: it gets
+(sync-0.md §7.5), then never reads, publishes or advertises them again,
+and deletes each once moved (an owner `<delete/>`, once per device). A
+1.3.10 device puts them back at its next session and keeps reading and
+writing them as it last left them, with other 1.3.10 devices alone: it gets
 no seeds or verifications from updated devices nor they from it, until it
 updates and its lists are merged in at their stamps.
 

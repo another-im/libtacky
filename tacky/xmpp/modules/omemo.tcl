@@ -9680,8 +9680,8 @@ tacky::type tacky_omemo {
     # by then. MoveDone puts every element held here into the store at its
     # own stamp (puts only), applies what the store holds newer, writes
     # moved/<type> and marks the device (sync_moved:<type>), and retires the
-    # old list: it is not read again, never written, nor deleted (1.3.10
-    # devices keep using it). Without an OMEMO identity the store is local
+    # old list: it is not read again nor written, and deleted once at the
+    # mark (sync.tcl DeleteOld; 1.3.10 devices keep using it and put it back). Without an OMEMO identity the store is local
     # and a list held here moves without the old node (one that holds none
     # waits for the identity). A store too full for the marker leaves the
     # move to be tried at the next session.

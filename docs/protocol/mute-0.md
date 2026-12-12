@@ -1,10 +1,11 @@
 # Synced mute list (`https://ns.another.im/mute/0`)
 
 > **Superseded in 1.4.0** by the sync store's open tier: one entry
-> `mute/<chat>` per chat ([sync-0.md §7.4](sync-0.md#74-libtackys-own-entries-space-tacky-since-1311)).
+> `mute/<chat>` per chat ([sync-0.md §7.4](sync-0.md#74-libtackys-own-entries-space-tacky-since-140)).
 > This node is read once per device to move its list into the store
-> (§7.5 there), then never read, written, sealed again or advertised; it is
-> not deleted. What follows describes the node as 1.3.10 and older use it.
+> (§7.5 there), then never read, written, sealed again or advertised; once
+> moved the device deletes it (an owner `<delete/>`, once per device), and
+> a 1.3.10 device puts it back with its next mute change. What follows describes the node as 1.3.10 and older use it.
 > A 1.3.10 device sees the list as it was last written here, and goes on
 > reading and writing it with other 1.3.10 devices; it gets no change from
 > updated devices nor they from it until it updates, when its list is

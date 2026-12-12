@@ -3,12 +3,14 @@
 > **Superseded by sync/0 in 1.4.0.** Each decision is an entry
 > `omemo-trust/<jid>/<device>` `{"fp","state","blind"}` of the sync store's
 > verified tier at the decision's own stamp
-> ([sync-0.md §7.4](sync-0.md#74-libtackys-own-entries-space-tacky-since-1311)),
+> ([sync-0.md §7.4](sync-0.md#74-libtackys-own-entries-space-tacky-since-140)),
 > merged per device as before; §1, §5 steps 4-5 and §6 still say how one
 > is recorded and applied. An updated device reads this node once, under
 > the rules below, to move its list into the store (each decision at its
 > own stamp, the newer per device winning, §7.5), and never writes it,
-> subscribes to it (`+notify`) or seals it again; it does not delete it.
+> subscribes to it (`+notify`) or seals it again; once moved it deletes it
+> (an owner `<delete/>`, once per device; sync-0.md §7.5), and a 1.3.10
+> device puts it back at its next session.
 > A pull of `<NewDevice>` at a start waits for the tier's read, and on a
 > device not moved yet for this node's read after it.
 >

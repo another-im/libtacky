@@ -25,6 +25,19 @@ Added
   it publishes its own copy over it. The lists libtacky kept on nodes of
   their own move into it (Changed, below; docs/protocol/sync-0.md §3, §6,
   §7.4, §7.5). Devices of 1.3.10 ignore the two new nodes.
+- Each old per-type node a device moved into the sync store is deleted
+  by it once the move is done: an owner `<delete/>` of mute/0,
+  chatpins/0, chatunread/0, folders/0 (the private list, never the
+  bookmarks' extension), autofetch-senders/0, omemo-chats/0,
+  omemo-trust/0, matrix-verified/0 and matrix-secrets/0, once per device
+  and node (account setting `sync_old_deleted:<type>`), never before that
+  device's move nor while its store is local. A node already gone counts
+  as done; a refusal is tried again at the next session and left after a
+  second. drafts-keys/0 and the bookmarks are never touched. A 1.3.10
+  device of the account notices nothing (ejabberd sends no delete
+  notification to `+notify` followers) and puts its node back at its next
+  session; 1.4 does not delete it again, 1.5 cleans up for good
+  (docs/protocol/sync-0.md §7.5).
 - The sync store's open tier holds 4 MiB and 16384 entries, 128 KiB a
   bucket (1 MiB, 4096 and 48 KiB before; the owner's ruling); `sync
   status` says so. The verified and secret tiers keep the old limits. A
@@ -62,7 +75,7 @@ Changed
   verified here is not taken. Each device reads
   https://ns.another.im/autofetch-senders/0 once to move its list (when
   it had one, or no device of ours moved it yet), then neither reads nor
-  writes it, and drops its `+notify`; the node is not deleted. Devices of
+  writes it, and drops its `+notify`. Devices of
   1.3.10 keep their old list among themselves until they update
   (docs/protocol/sync-0.md §7.4, §7.5).
 - The mute list moved into the sync store's open tier: one entry
@@ -71,7 +84,7 @@ Changed
   https://ns.another.im/mute/0 kept one side). Each device reads the old
   node once at its first session after the update, under its old rules,
   and puts its list in at the list's stamp, a newer entry winning; then
-  never reads, writes or advertises it again (not deleted). A device
+  never reads, writes or advertises it again. A device
   without an OMEMO identity no longer publishes its mute list in clear:
   it stays on the device. 1.3.10 devices keep the old node among
   themselves until they update; a room's XEP-0492 setting in its bookmark
@@ -82,7 +95,7 @@ Changed
   devices verifying different users at once keep both. Each device reads
   https://ns.another.im/matrix-secrets/0 and matrix-verified/0 once to
   move them in, then never reads, publishes or advertises them again
-  (not deleted; 1.3.10 devices go on with them alone). No device makes
+  (1.3.10 devices go on with them alone). No device makes
   seeds while the secret tier's read failed or its entry there is not
   readable yet (docs/protocol/sync-0.md §7.4, megolm-0.md §8.2).
 - `search listing` and `search unlist` list the account in a people
@@ -111,8 +124,8 @@ Changed
   verified to usable (the owner's ruling). Each device reads the old nodes
   (chatpins/0, chatunread/0, folders/0's private list) once, under their
   old rules, and the rooms' old `<channels/>` bookmark element once, to
-  move them in, and never writes them again; they are not deleted, and a
-  device of 1.3.10 keeps using them until it updates. A move writes only
+  move them in, and never writes them again; a device of 1.3.10 keeps
+  using them until it updates. A move writes only
   the moved chat's weight while there is room, and only the rows whose
   place moved are re-emitted. Secret chats' pins and marks stay on the
   device (docs/protocol/sync-0.md §7.4, §7.5).

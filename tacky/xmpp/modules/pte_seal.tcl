@@ -148,7 +148,8 @@
 # microseconds. Until 1.3.10 the module that owns the data kept its list in
 # step through such a node; since 1.4.0 every one of them lives in the sync
 # store (sync.tcl, one entry per element) and its node is a -legacy list,
-# read once for the move and then retired (docs/protocol/sync-0.md 7.5):
+# read once for the move and then retired, the node deleted once by
+# sync.tcl's DeleteOld (docs/protocol/sync-0.md 7.5):
 #
 #   https://ns.another.im/chatpins/0      the chat list's pinned chats (chatlist.tcl)
 #   https://ns.another.im/chatunread/0    chats marked unread (chatlist.tcl)

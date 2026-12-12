@@ -8,8 +8,9 @@
 # -quiet 1; a mute on A ends it on B, and the chat back on every message
 # on A is loud on B again. And the move: an old list on
 # https://ns.another.im/mute/0, sealed as 1.3.10 sealed it, is taken into
-# the store by a device at its first session after the update and the
-# node is not written again.
+# the store by a device at its first session after the update, which then
+# deletes the node once: a 1.3.10 device putting it back is not deleted
+# again at that device's next session.
 #
 # Accounts no other suite uses (mutesync, twice; mutepeer, its contact;
 # tests/servers/_lib.sh). Device A is the `tacky` account, device B a
@@ -234,7 +235,7 @@ namespace eval ::test::mute_sync_int {
         } -result {1 1 1 1}
 
     test mute-sync-int-the-old-list-moves-in-once \
-        {an old mute list sealed on https://ns.another.im/mute/0 as 1.3.10 did, by device A, is read by device B at its first session after the update (as a 1.3.10 device that held a list), put into the store at the list's stamp, reaches device A from there, and the node is not written again} \
+        {an old mute list sealed on https://ns.another.im/mute/0 as 1.3.10 did, by device A, is read by device B at its first session after the update (as a 1.3.10 device that held a list), put into the store at the list's stamp, reaches device A from there; B then deletes the node (never writing it), and when A puts it back as a 1.3.10 device would, B's next session leaves it} \
         {*}$common \
         -body {
             variable ME
@@ -259,14 +260,28 @@ namespace eval ::test::mute_sync_int {
             $B disconnect
             settle 500
             $B setting set -key sync_moved:mute -value ""
+            $B setting set -key sync_old_deleted:mute -value ""
             $B setting set -key chatsync_mutes_ts -value 1
             $B connect
             waitUntil {[$B sync moved mute]}
             set e [[$B sync tier open] own_get mute/$old]
             waitUntil {[onA $old] == 1}
-            settle 2000
+            waitUntil {[$B setting get -key sync_old_deleted:mute] eq "1"}
+            set gone [oldItem]
+            # A puts the node back, as a 1.3.10 device does at its next session.
+            set ::test::mute_sync_int::Published pending
+            $a pubsub publishPrivate https://ns.another.im/mute/0 [j item -id current { j #as-is $sealed }] \
+                [::xmpp::client::pte_seal::privateOptions 1] \
+                [list apply {{st} { set ::test::mute_sync_int::Published [xsearch $st -get @type] }}]
+            waitUntil {$::test::mute_sync_int::Published ne "pending"}
+            set back [oldItem]
+            $B disconnect
+            settle 500
+            $B connect
+            waitUntil {[$B conn isReady]}
+            settle 3000
             list $::test::mute_sync_int::Published [mutedOn $B $old] [expr {[dict get $e ts] == $ts}] \
-                [onA $old] [expr {[oldItem] eq $item}]
-        } -result {result 1 1 1 1}
+                [onA $old] [expr {$item ne ""}] $gone [expr {$back ne ""}] [expr {[oldItem] eq $back}]
+        } -result {result 1 1 1 1 {} 1 1}
 
 }

@@ -53,8 +53,9 @@
 #   3. moved/mute is written and the device marked (a full store: tried
 #      again next session).
 # The old node has no handler and no +notify, is never published, sealed
-# again or read again; it is not deleted (a 1.3.10 device still reads and
-# writes it, and its changes come across when it updates).
+# again or read again; once moved the device deletes it once (sync.tcl
+# DeleteOld; a 1.3.10 device puts it back with its next mute change, and
+# its changes come across when it updates).
 #
 # The mute policy itself lives in the notify module (per chat: muted,
 # mentions, quiet, until); this module mirrors every explicit policy in

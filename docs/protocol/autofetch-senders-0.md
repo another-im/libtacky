@@ -5,8 +5,9 @@
 > `sender/<room>/<occupant-id>`, [sync-0.md](sync-0.md) §7.4), merged per
 > sender. Each device reads this node once, under the rules below, to move
 > its list into the store (sync-0.md §7.5), and then neither reads nor
-> writes it; it carries no `+notify` any more. The node is not deleted in
-> 1.3.x. A device of 1.3.10 still reads and writes it, alone or with other
+> writes it; it carries no `+notify` any more. Once moved the device
+> deletes it (an owner `<delete/>`, once per device; sync-0.md §7.5); a
+> device of 1.3.10 puts it back at its next session, still reads and writes it, alone or with other
 > 1.3.10 devices, and gets no change from updated devices nor they from it
 > until it updates, when its list is merged into the store at its stamp.
 > The rest of this file describes the node as 1.3.10 used it.
