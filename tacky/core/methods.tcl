@@ -233,7 +233,7 @@ namespace eval ::tacky::core::wire {
             subscription unsubscribe
         }
         search {
-            form listing services submit unlist
+            form services submit
         }
         setting {
             certificates get get_many ignore_certificate_errors list pull set
@@ -796,10 +796,8 @@ namespace eval ::tacky::core::wire {
         roster/subscription {acc jid}
         roster/unsubscribe {acc jid}
         search/form {acc service}
-        search/listing {acc service}
         search/services {acc}
         search/submit {acc service values}
-        search/unlist {acc service}
         setting/get {key}
         setting/get_many {keys}
         setting/ignore_certificate_errors {host}
@@ -1559,10 +1557,8 @@ namespace eval ::tacky::core::wire {
         roster/subscription {acc jid jid jid}
         roster/unsubscribe {acc jid jid jid}
         search/form {acc jid service jid}
-        search/listing {acc jid service jid}
         search/services {acc jid}
         search/submit {acc jid service jid}
-        search/unlist {acc jid service jid}
         setting/get {acc jid}
         setting/get_many {acc jid}
         setting/set {acc jid}

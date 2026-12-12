@@ -1,5 +1,18 @@
 # Changes
 
+## Unreleased
+
+Removed
+- The people directory's listing (the people directory is no longer part
+  of the product): `search listing` and `search unlist` (the XEP-0077
+  registration with a directory, since 1.4.0-beta1; the listing since
+  1.0.8) are gone from the wire, the module and the handbook, and
+  docs/protocol/directory-0.md with them; https://ns.another.im/directory/0
+  stays retired. The XEP-0055 search stays as it was (`search services`,
+  `search form`, `search submit` against any service with
+  `jabber:iq:search`), and so do the gateways' XEP-0077 registration
+  (`gateway registration`, `register`, `unregister`).
+
 ## 1.4.0-beta2 — 2026-12-12
 
 The second beta of the 1.4 line; no C ABI change. Two fixes: a contact's

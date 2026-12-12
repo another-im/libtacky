@@ -4,8 +4,7 @@
 #
 # The account's server names its services in disco#items; each one is asked
 # disco#info, and the module keeps what came back: a directory (vjud on
-# ejabberd, mod_vjud on Prosody, our own personal-code component), the
-# gateways (XEP-0100 and the XEP-0030 registrar's gateway types), and
+# ejabberd, mod_vjud on Prosody), the gateways (XEP-0100 and the XEP-0030 registrar's gateway types), and
 # anything else that advertises jabber:iq:search. That list is what a "Find
 # people" screen starts from; the search itself is the form the service hands out (XEP-0004,
 # or the legacy first/last/nick/email fields made into one) and the rows it
@@ -30,20 +29,6 @@
 #       (legacy 1) goes back as the legacy <first/> <last/> <nick/> <email/>
 #       elements, not a data form. Without -form the values go as a bare
 #       submit form, which every ejabberd/Prosody directory accepts.
-#   tacky search listing -acc $acc -service $jid ?-name N? ?-phone P? ?-code C? \
-#         -command $cb ?-onerror $ecb?
-#       List the account in a people directory (docs/protocol/directory-0.md):
-#       what others may find it by. A field left out or empty is not
-#       listed; the listing replaces the last. It is an XEP-0077
-#       registration (a submitted jabber:iq:register form) and goes only to
-#       a bare domain other than the account's own whose disco#info has
-#       jabber:iq:register; anything else is refused with nothing sent
-#       (https://ns.another.im/directory/0's <listing/> is gone since 1.4.0).
-#       The answer is {}; a refusal (a personal code someone else holds, a
-#       registry's field) reaches -onerror with the service's text.
-#   tacky search unlist -acc $acc -service $jid -command $cb ?-onerror $ecb?
-#       Remove the account's listing from that directory: XEP-0077's
-#       <remove/> under the same rule as listing.
 #   tacky gateway resolve -acc $acc -address $text
 #       (client.tcl delegates it here.) What a typed address means on this
 #       account's domain: {kind jid gateway label ok error}.
@@ -407,85 +392,6 @@ tacky::type tacky_search {
             }
         }
         if {$onerror ne ""} { {*}$onerror $text }
-    }
-
-    # -- listing oneself in a people directory --------------------------------
-
-    method listing {args} {
-        array set opts {-command "" -onerror "" -name "" -phone "" -code ""}
-        array set opts $args
-        set opts(-onerror) [tacky_onerror $client search listing $opts(-command) $opts(-onerror)]
-        set service [dict get $args -service]
-        set fields {}
-        foreach k {name phone code} {
-            set v [string trim $opts(-$k)]
-            if {$v ne ""} { lappend fields $k $v }
-        }
-        $self ListingVia $service $opts(-onerror) [mymethod SendListing $service $fields \
-            [mymethod OnListed $opts(-command) $opts(-onerror) "The directory refused the listing"]]
-    }
-
-    method SendListing {service fields done} {
-        set payload [j query -ns $NS_REGISTER {
-            j x -ns $NS_DATA -type submit {
-                j field -var FORM_TYPE -type hidden { j value -body $NS_REGISTER }
-                foreach {k v} $fields {
-                    j field -var $k { j value -body $v }
-                }
-            }
-        }]
-        $client iq request -type set -to $service -payload $payload -command $done
-    }
-
-    method unlist {args} {
-        array set opts {-command "" -onerror ""}
-        array set opts $args
-        set opts(-onerror) [tacky_onerror $client search unlist $opts(-command) $opts(-onerror)]
-        set service [dict get $args -service]
-        $self ListingVia $service $opts(-onerror) [mymethod SendUnlist $service \
-            [mymethod OnListed $opts(-command) $opts(-onerror) "The directory did not remove the listing"]]
-    }
-
-    method SendUnlist {service done} {
-        $client iq request -type set -to $service \
-            -payload [j query -ns $NS_REGISTER { j remove }] -command $done
-    }
-
-    # CMD called when SERVICE takes the listing as XEP-0077 (its
-    # disco#info, asked once a session, has jabber:iq:register); else
-    # ONERROR with why, and nothing is sent. Never towards the account's
-    # own server or anything but a bare domain: XEP-0077's <remove/> there
-    # cancels the account itself.
-    method ListingVia {service onerror cmd} {
-        if {[jid username $service] ne "" || [jid resource $service] ne ""} {
-            $self Fail $onerror "" "$service is not a directory service (a bare domain)"
-            return
-        }
-        if {[string equal -nocase [jid domain $service] [jid domain [$client cget -jid]]]} {
-            $self Fail $onerror "" "A listing never goes to the account's own server"
-            return
-        }
-        ::tacky::disco::ask $client $service [mymethod OnListingInfo $service $onerror $cmd]
-    }
-
-    method OnListingInfo {service onerror cmd stanza} {
-        if {[xsearch $stanza -get @type] ne "result"} {
-            $self Fail $onerror $stanza "The directory $service did not answer"
-            return
-        }
-        if {$NS_REGISTER ni [xsearch $stanza query feature -gather @var]} {
-            $self Fail $onerror "" "The directory $service does not take listings (no XEP-0077 registration)"
-            return
-        }
-        {*}$cmd
-    }
-
-    method OnListed {command onerror fallback stanza} {
-        if {[xsearch $stanza -get @type] ne "result"} {
-            $self Fail $onerror $stanza $fallback
-            return
-        }
-        if {$command ne ""} { {*}$command {} }
     }
 
     # -- addresses ----------------------------------------------------------

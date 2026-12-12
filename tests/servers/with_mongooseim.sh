@@ -238,7 +238,7 @@ cat > "${TEST_DIR}/conf/mongooseim.toml" <<EOF
     path = "/api/graphql"
     schema_endpoint = "admin"
 
-# XEP-0114 (tacky/xmpp/component's suite, the people directory): the one
+# XEP-0114 (tacky/xmpp/component's suite): the one
 # component the rig accepts, with the secret _lib.sh exports. MongooseIM
 # routes a component's domain once it has connected; it is listed in the
 # server's disco#items unless hidden_components says otherwise.
