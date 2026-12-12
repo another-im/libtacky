@@ -1,9 +1,13 @@
-# XEP-0491 WebXDC state updates and realtime data under OMEMO 2 through a
-# real server (since 1.3.0), between wxa and wxb, contacts and accounts of
-# their own (romeo's and juliet's device lists carry every suite's dead
-# devices): an update and realtime data go inside the envelope (webxdc.tcl
-# Deliver) with nothing of the app beside the ciphertext, and the receiver
-# files and tells them after decryption. The clear path is test_apps.tcl's.
+# XEP-0491 WebXDC through a real server, between wxa and wxb, contacts and
+# accounts of their own (romeo's and juliet's device lists carry every
+# suite's dead devices). Under OMEMO 2 (since 1.3.0) an update and realtime
+# data go inside the envelope (webxdc.tcl Deliver) with nothing of the app
+# beside the ciphertext, and the receiver files and tells them after
+# decryption. In the clear (since 1.4.0) a .xdc built here goes up as an
+# app, the receiver downloads it (kept encrypted at rest, its share being
+# aesgcm://), describes it and reads its files from memory, and an update
+# and realtime data in Cheogram's form go both ways. test_apps.tcl has the
+# clear updates between romeo's devices and juliet.
 # protocols: omemo
 package require tcltest
 namespace import ::tcltest::*
@@ -12,6 +16,8 @@ package require tacky::driver
 package require tacky::xmpp::client
 
 namespace eval ::test::webxdc_int {
+
+    ::tcltest::testConstraint httpsUpload [info exists ::env(XMPP_UPLOAD_PORT)]
 
     variable HOST example.local
     variable TIMEOUT 20000
@@ -49,6 +55,8 @@ namespace eval ::test::webxdc_int {
         variable B
         variable TIMEOUT
         server_tacky
+        # The rig's upload service is HTTPS under the rig's own CA.
+        tacky setting set -key tls_ca_file -value [server_tls_ca]
         account $A
         account $B
         wait_events [list \
@@ -88,10 +96,34 @@ namespace eval ::test::webxdc_int {
         lappend Wire $node
     }
 
+    # The errorcode of a call expected to fail, or ok.
+    proc code {script} {
+        if {![catch {uplevel 1 $script} msg opts]} { return ok }
+        dict get $opts -errorcode
+    }
+
     proc newApp {} { return wx-int-[clock milliseconds]-[incr [namespace current]::Seq] }
 
+    # A tiny .xdc, its entries stored: index.html and a manifest.
+    proc xdc {} {
+        set files [list index.html "<html>int</html>" manifest.toml "name = \"Counter\"\n"]
+        set out ""
+        set central ""
+        foreach {name data} $files {
+            set crc [zlib crc32 $data]
+            set n [string length $data]
+            set at [string length $out]
+            append out [binary format isssssiiiss 0x04034b50 20 0 0 0 0 $crc $n $n \
+                [string length $name] 0] $name $data
+            append central [binary format issssssiiisssssii 0x02014b50 20 20 0 0 0 0 $crc \
+                $n $n [string length $name] 0 0 0 0 0 $at] $name
+        }
+        set cd [string length $out]
+        append out $central [binary format issssiis 0x06054b50 0 0 2 2 [string length $central] $cd 0]
+    }
+
     test webxdc-int-under-omemo-2-the-update-and-data-are-sealed \
-        {with OMEMO on both ways, A's update and realtime data go out as OMEMO 2 with no <thread/>, <x/>, <data/> or body beside the ciphertext, and B files the update and tells the data after decrypting them} \
+        {with OMEMO on both ways, A's update and realtime data (chat messages both) go out as OMEMO 2 with no <thread/>, <x/>, <data/> or body beside the ciphertext, and B files the update and tells the data after decrypting them} \
         -setup { ::test::webxdc_int::setup 1 } -cleanup { ::test::webxdc_int::cleanup } \
         -constraints withServer -body {
             variable A
@@ -125,7 +157,66 @@ namespace eval ::test::webxdc_int {
                 }]] \
                 [lsort [lmap m $sealed { xsearch $m -get @type }]] \
                 [updatesAtB $app] [lindex $::test::webxdc_int::Realtime 0]
-        } -result {2 0 {chat headline} {{wxa@example.local {A moved again.} {{"n":2}}}} {wxb@example.local sealed}}
+        } -result {2 0 {chat chat} {{wxa@example.local {A moved again.} {{"n":2}}}} {wxb@example.local sealed}}
+
+    test webxdc-int-an-app-is-downloaded-described-and-run-in-the-clear \
+        {A sends a .xdc built here; B gets its row, downloads it, describe gives the manifest's name and the files, file gives index.html from memory; an update goes A to B and B's answer back, and realtime data goes as Cheogram's <x><data/></x> chat message and is told} \
+        -setup { ::test::webxdc_int::setup 0 } -cleanup { ::test::webxdc_int::cleanup } \
+        -constraints {withServer httpsUpload} -body {
+            variable A
+            variable B
+            variable NS_WX
+            variable Wire
+            variable TIMEOUT
+            set dir [file join [::tcltest::temporaryDirectory] wx-int-[pid]]
+            file mkdir $dir
+            set path [file join $dir counter.xdc]
+            set f [open $path wb]; puts -nonewline $f [xdc]; close $f
+            set var [namespace current]::arrived
+            set $var ""
+            set tag [tacky listen message <New> -acc $B -jid $A [list apply {{var ev} {
+                set m [dict get $ev -message]
+                if {[llength [dict getdef $m content attachments {}]]} { set $var $m }
+            }} $var]]
+            set app [tacky webxdc send_app -acc $A -jid $B -path $path]
+            try {
+                wait_var $var $TIMEOUT
+            } finally {
+                tacky unlisten $tag
+                file delete -force $dir
+            }
+            set m [set $var]
+            set url [dict get [lindex [dict get $m content attachments] 0] url]
+            set before [lindex [::test::webxdc_int::code { tacky webxdc describe -acc $B -jid $A -app_id $app }] 1]
+            set var [namespace current]::landed
+            set $var ""
+            [tacky client $B] file download -url $url \
+                -command [list apply {{var args} { set $var ok }} $var] \
+                -onerror [list apply {{var m} { set $var $m }} $var]
+            wait_var $var $TIMEOUT
+            set d [tacky webxdc describe -acc $B -jid $A -app_id $app]
+            set index [tacky webxdc file -acc $B -jid $A -app_id $app -name index.html]
+            tacky webxdc send_update -acc $A -jid $B -app_id $app -payload {{"n":1}} -info "A counted."
+            waitUntil {[llength [updatesAtB $app]] == 1} $TIMEOUT
+            tacky webxdc send_update -acc $B -jid $A -app_id $app -payload {{"n":2}}
+            waitUntil {[llength [tacky webxdc updates -acc $A -jid $B -app_id $app]] == 2} $TIMEOUT
+            set Wire {}
+            trace add execution ::tacky::xmpp::session::send enter ::test::webxdc_int::onSend
+            try {
+                tacky webxdc send_realtime -acc $A -jid $B -app_id $app -data "tick"
+                waitUntil {[llength $::test::webxdc_int::Realtime] >= 1}
+            } finally {
+                trace remove execution ::tacky::xmpp::session::send enter ::test::webxdc_int::onSend
+            }
+            set rt [lindex $Wire end]
+            list [expr {[dict get $m thread] eq $app}] $before [set $var] [dict get $d name] \
+                [lmap f [dict get $d files] { dict get $f name }] [dict get $d self_addr] \
+                $index [updatesAtB $app] \
+                [lmap u [tacky webxdc updates -acc $A -jid $B -app_id $app] { dict get $u is_own }] \
+                [xsearch $rt -get @type] [xsearch $rt x -ns $NS_WX data -ns $NS_WX -get body] \
+                [lindex $::test::webxdc_int::Realtime 0]
+        } -result [list 1 NOT_DOWNLOADED ok Counter {index.html manifest.toml} xmpp:wxb@example.local \
+            <html>int</html> {{wxa@example.local {A counted.} {{"n":1}}} {wxb@example.local {} {{"n":2}}}} {1 0} chat dGljaw== {wxb@example.local tick}]
 }
 
 cleanupTests
