@@ -111,8 +111,12 @@ Both keep the header; where the header leaves room, this one does:
 libwebrtc's network, worker and signaling threads, its device module and
 factory, and the shared camera are one engine for the process: the first
 `tacky_media_open` starts it, the last `tacky_media_close` stops it, and every
-backend open in between uses it. Each backend has its own event queue, pcs
-and frame directory.
+backend open in between uses it. The factory and its device module live only
+while a pc is open: the first `tacky_media_create_peer` makes them and the
+last pc's close drops them (and stops the module's watch), so a host with no
+call holds no audio device; `tacky_media_enumerate_audio_devices` with no pc
+makes a module of its own for the list and drops it. Each backend has its
+own event queue, pcs and frame directory.
 
 The queue is `src/common.c`'s, the libdatachannel implementation's own:
 libwebrtc's threads only copy what they have into an item and push it;

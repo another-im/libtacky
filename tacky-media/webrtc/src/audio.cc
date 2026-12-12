@@ -14,12 +14,15 @@ using namespace webrtc;
 
 std::vector<AudioDevice> AudioDevices(scoped_refptr<AudioDeviceModule> adm, bool capture) {
     std::vector<AudioDevice> out;
-    if (adm == nullptr) return out;
 #if defined(WEBRTC_ANDROID)
-    // Android routes audio itself; its device module has no device names.
+    // Android routes audio itself; its device module has no device names,
+    // and none is needed to say so.
+    (void)adm;
+    (void)capture;
     out.push_back({"Default", "default", true});
     return out;
 #endif
+    if (adm == nullptr) return out;
     E()->worker->BlockingCall([&] {
         int16_t count = capture ? adm->RecordingDevices() : adm->PlayoutDevices();
         for (int16_t i = 0; i < count; i++) {
@@ -168,9 +171,10 @@ void MuteLocalAudio(Peer* peer, bool muted) {
 }  // namespace
 
 // libwebrtc's dummy module stands in when no platform module opens, so a
-// call still connects; it moves no audio, and AudioAttach says so.
-scoped_refptr<AudioDeviceModule> CreateAdm(const Environment& env) {
-    E()->no_audio_device = false;
+// call still connects; it moves no audio (*no_device set), and AudioAttach
+// says so.
+scoped_refptr<AudioDeviceModule> CreateAdm(const Environment& env, bool* no_device) {
+    *no_device = false;
     const char* tone = getenv("TACKY_MEDIA_WEBRTC_TONE_AUDIO");
     if (getenv("TACKY_MEDIA_WEBRTC_DUMMY_AUDIO") != nullptr || tone != nullptr) {
         // A test rig's switches: the microphone is never opened. Nothing in
@@ -190,7 +194,7 @@ scoped_refptr<AudioDeviceModule> CreateAdm(const Environment& env) {
     auto adm = CreateAudioDeviceModule(env, AudioDeviceModule::kPlatformDefaultAudio);
 #endif
     if (adm != nullptr && adm->Init() == 0) return adm;
-    E()->no_audio_device = true;
+    *no_device = true;
     adm = CreateAudioDeviceModule(env, AudioDeviceModule::kDummyAudio);
     if (adm != nullptr) adm->Init();
     return adm;

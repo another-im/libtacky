@@ -118,6 +118,7 @@ class WatchedAdm : public AudioDeviceModule {
         out->running = (capture ? inner_->Recording() : inner_->Playing()) ? 1 : 0;
         out->restarts = restarts_[s].load();
         out->lost = losts_[s].load();
+        out->polls = polls_[s].load();
     }
 
     // -- the module: forwarded, the transport counted and the sides'
@@ -230,8 +231,15 @@ class WatchedAdm : public AudioDeviceModule {
         AudioWatch& w = watch_[s];
         w.set_stall_ms(stall > 0 ? stall : AudioWatch::kStallMs);
         uint64_t beats = capture ? counter_.recorded.load() : counter_.played.load();
-        bool running = capture ? inner_->Recording() : inner_->Playing();
-        AudioWatch::Verdict v = w.Tick(TimeMillis(), want_[s].load(), running, beats);
+        // A side libwebrtc has not started is not asked about: the module
+        // is left alone (and its log quiet) until a call starts it.
+        bool wanted = want_[s].load();
+        bool running = false;
+        if (wanted) {
+            polls_[s]++;
+            running = capture ? inner_->Recording() : inner_->Playing();
+        }
+        AudioWatch::Verdict v = w.Tick(TimeMillis(), wanted, running, beats);
         const char* what = capture ? "recording" : "playout";
         if (v.back) RTC_LOG(LS_WARNING) << "tacky-media: audio " << what << " is back";
         if (!v.restart) return;
@@ -302,7 +310,7 @@ class WatchedAdm : public AudioDeviceModule {
     mutable CountingTransport counter_;
     std::atomic<bool> want_[2] = {false, false};  // [0] playout, [1] recording
     AudioWatch watch_[2];
-    std::atomic<int> restarts_[2] = {0, 0}, losts_[2] = {0, 0};
+    std::atomic<int> restarts_[2] = {0, 0}, losts_[2] = {0, 0}, polls_[2] = {0, 0};
     std::mutex pin_mu_;
     std::string pin_play_, pin_rec_;
 };

@@ -684,7 +684,7 @@ bool MakeFactory() {
     Environment env = *deps.env;
     Thread* signaling = e->signaling.get();
     e->adm = e->worker->BlockingCall([&] {
-        scoped_refptr<AudioDeviceModule> adm = CreateAdm(env);
+        scoped_refptr<AudioDeviceModule> adm = CreateAdm(env, &E()->no_audio_device);
 #if !defined(WEBRTC_ANDROID)
         // A platform module (or the rigs' null one) watched: a side that
         // stops by itself is started again (audio_watch.cc).
@@ -696,10 +696,24 @@ bool MakeFactory() {
 #endif
         return adm;
     });
+    if (e->adm != nullptr) e->adm_made++;
     deps.adm = e->adm;
     EnableMediaWithDefaults(deps);
     e->factory = CreateModularPeerConnectionFactory(std::move(deps));
     return e->factory != nullptr;
+}
+
+// The factory and its device module dropped, the module's watch stopped
+// (no tick after this): the last pc is closed, or none was made. The module
+// itself goes with the factory's last reference, which a closed pc's
+// libwebrtc objects may hold a little longer; libwebrtc terminates it then.
+// Under g_ops.
+void DropFactory() {
+    Engine* e = E();
+    if (e->adm != nullptr) e->worker->BlockingCall([] { AudioWatchStop(); });
+    e->factory = nullptr;
+    e->adm = nullptr;
+    e->no_audio_device = false;
 }
 
 // Once every pc is closed.
@@ -709,9 +723,7 @@ void StopEngine() {
     // What the signaling thread has queued runs first: a LocalObs's
     // release of its pc among it.
     if (e->factory != nullptr) e->signaling->BlockingCall([] {});
-    if (e->adm != nullptr) e->worker->BlockingCall([] { AudioWatchStop(); });
-    e->factory = nullptr;
-    e->adm = nullptr;
+    DropFactory();
     e->signaling.reset();
     e->worker.reset();
     e->network.reset();
@@ -722,7 +734,8 @@ bool StartEngine() {
     e->network = Thread::CreateWithSocketServer();
     e->worker = Thread::Create();
     e->signaling = Thread::Create();
-    if (!e->network->Start() || !e->worker->Start() || !e->signaling->Start() || !MakeFactory()) {
+    // No factory yet: no device module until a pc is made (Engine).
+    if (!e->network->Start() || !e->worker->Start() || !e->signaling->Start()) {
         RTC_LOG(LS_ERROR) << "the webrtc engine did not start";
         StopEngine();
         return false;
@@ -1040,6 +1053,8 @@ void Teardown(tacky_media_pc* pc) {
     TransformClear(pc->peer.get());
     pc->peer.reset();
     E()->signaling->PostTask([tag = pc->tag] { AudioStatsCb::Forget(tag); });
+    // The last pc: no device module kept, and none watched, until the next.
+    if (E()->live == 0) DropFactory();
 }
 
 // Close one pc or preview: what tacky_media_close_peer says, for both.
@@ -1264,15 +1279,19 @@ int tacky_media_create_peer(tacky_media_backend* b, const char* id,
     std::lock_guard<std::mutex> guard(g_ops);
     if (FindLive(b, id) != nullptr) return TACKY_MEDIA_E_EXISTS;
     Engine* e = E();
-    // A failed rebuild leaves no factory: made again, whatever the ADM says.
-    if (e->factory == nullptr ||
-        (e->live == 0 && e->adm != nullptr &&
-         !e->worker->BlockingCall([&] { return e->adm->Initialized(); }))) {
-        if (e->adm != nullptr) e->worker->BlockingCall([] { AudioWatchStop(); });
-        e->factory = nullptr;
-        e->adm = nullptr;
-        if (!MakeFactory()) return TACKY_MEDIA_E_FAILURE;
+    // The first pc makes the factory and its device module (Engine); a
+    // failed make leaves none, made again at the next pc.
+    if (e->factory == nullptr) {
+        DropFactory();
+        if (!MakeFactory()) {
+            DropFactory();
+            return TACKY_MEDIA_E_FAILURE;
+        }
     }
+    // Nothing of a pc refused before it was made keeps the module.
+    auto unused = [e] {
+        if (e->live == 0) DropFactory();
+    };
     auto pc = std::make_unique<tacky_media_pc>();
     pc->b = b;
     pc->id = id;
@@ -1312,6 +1331,7 @@ int tacky_media_create_peer(tacky_media_backend* b, const char* id,
         }
         if (cert == nullptr) {
             RTC_LOG(LS_ERROR) << "pc " << id << ": the certificate does not parse";
+            unused();
             return TACKY_MEDIA_E_INVALID;
         }
         cfg.certificates.push_back(cert);
@@ -1323,6 +1343,8 @@ int tacky_media_create_peer(tacky_media_backend* b, const char* id,
     if (!result.ok()) {
         RTC_LOG(LS_ERROR) << "pc " << id << ": " << result.error().message();
         RegDel(pc->tag);
+        pc->peer.reset();
+        unused();
         return TACKY_MEDIA_E_FAILURE;
     }
     pc->peer->set_pc(result.MoveValue());
@@ -1705,8 +1727,28 @@ int tacky_media_enumerate_audio_devices(tacky_media_backend* b, tacky_media_devi
         std::lock_guard<std::mutex> guard(g_ops);
         adm = E()->adm;
     }
+    // No call: a module of its own for the list (a device settings page),
+    // gone again when it is read. It opens no device: a module records or
+    // plays only once started.
+#if defined(WEBRTC_ANDROID)
+    bool own = false;  // AudioDevices names Android's one device itself
+#else
+    bool own = adm == nullptr;
+#endif
+    if (own) {
+        adm = E()->worker->BlockingCall([] {
+            bool no_device = false;
+            return CreateAdm(webrtc::CreateEnvironment(), &no_device);
+        });
+    }
     std::vector<AudioDevice> capture = AudioDevices(adm, true);
     std::vector<AudioDevice> playback = AudioDevices(adm, false);
+    if (own && adm != nullptr) {
+        E()->worker->BlockingCall([&adm] {
+            adm->Terminate();
+            adm = nullptr;
+        });
+    }
     std::vector<DeviceIn> in;
     for (const AudioDevice& d : capture) in.push_back({TACKY_MEDIA_DEVICE_CAPTURE, d.id, d.name, d.is_default, 0});
     for (const AudioDevice& d : playback) in.push_back({TACKY_MEDIA_DEVICE_PLAYBACK, d.id, d.name, d.is_default, 0});
@@ -1923,4 +1965,10 @@ int tacky_media_test_streams(tacky_media_pc* pc, uint64_t* preview, uint64_t* in
         VideoStreamCounts(peer, preview, incoming);
         return TACKY_MEDIA_OK;
     });
+}
+
+void tacky_media_test_adm(int* exists, uint64_t* made) {
+    std::lock_guard<std::mutex> guard(tackywebrtc::g_ops);
+    if (exists != nullptr) *exists = tackywebrtc::E()->adm != nullptr ? 1 : 0;
+    if (made != nullptr) *made = tackywebrtc::E()->adm_made;
 }

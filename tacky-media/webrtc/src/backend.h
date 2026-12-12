@@ -194,12 +194,16 @@ class Peer : public webrtc::PeerConnectionObserver {
 // dataLow fires when the send buffer falls below this many bytes (§2).
 constexpr uint64_t DATA_LOW_MARK = TACKY_MEDIA_DATA_LOW;
 
-// libwebrtc's threads, device module and factory: one for the process,
-// started by the first tacky_media_open and stopped by the last
-// tacky_media_close. Under g_ops.
+// libwebrtc's threads, device module and factory: one for the process.
+// The threads are started by the first tacky_media_open and stopped by the
+// last tacky_media_close; the factory and its device module only while a pc
+// is open (tacky_media_create_peer makes them, the last pc's close drops
+// them), so a client with no call holds no audio device and nothing polls
+// one. Under g_ops.
 struct Engine {
     std::unique_ptr<webrtc::Thread> network, worker, signaling;
     webrtc::scoped_refptr<webrtc::AudioDeviceModule> adm;
+    uint64_t adm_made = 0;  // factories' device modules made, for the test hook
     // No platform module opened: adm is libwebrtc's dummy, which moves no
     // audio, and every attachAudio says so.
     bool no_audio_device = false;
@@ -232,7 +236,8 @@ struct AudioDevice {
     std::string id;
     bool is_default;
 };
-webrtc::scoped_refptr<webrtc::AudioDeviceModule> CreateAdm(const webrtc::Environment& env);
+webrtc::scoped_refptr<webrtc::AudioDeviceModule> CreateAdm(const webrtc::Environment& env,
+                                                           bool* no_device);
 // null_adm.cc: the module of TACKY_MEDIA_WEBRTC_DUMMY_AUDIO, silence on a 10 ms clock.
 webrtc::scoped_refptr<webrtc::AudioDeviceModule> CreateNullAdm(int tone_hz = 0);
 void AudioAttach(Peer* peer, const tacky_media_audio_options& o);

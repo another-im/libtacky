@@ -1,5 +1,18 @@
 # Changes
 
+## Unreleased
+
+Fixed
+- **No audio device module without a call** (the webrtc backend, since
+  the module watch of 2026-12-07). The backend made libwebrtc's factory and
+  its device module when it opened, at the client's start, and the
+  module's watch asked it four times a second whether it played and
+  recorded, a pair of info lines in the host's log each time. The
+  microphone was never opened (the module only connected to the sound
+  server), but the module and its watch ran with no call. The factory and module are now made by the first pc and dropped
+  with the last; the device list without a call makes a module of its own
+  and drops it; the watch asks nothing about a side no call started.
+
 ## 1.4.0-beta3 — 2026-12-12
 
 The third beta of the 1.4 line; no C ABI change. A verify request from an

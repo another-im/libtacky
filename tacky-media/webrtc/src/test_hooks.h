@@ -72,8 +72,14 @@ typedef struct {
     int      running;
     int      restarts;
     int      lost;
+    int      polls;     /* times the watch asked the module whether the side runs */
 } tacky_media_test_audio_side;
 TACKY_MEDIA_API int tacky_media_test_audio(int capture, tacky_media_test_audio_side *out);
+
+/* The factory's device module: whether one is held now (*exists), and how
+ * many were made since the process started (*made). None is made before a
+ * pc, and the last pc's close drops it. Process-wide. */
+TACKY_MEDIA_API void tacky_media_test_adm(int *exists, uint64_t *made);
 
 /* The watch's stall: 0 its default (2 s), > 0 that many ms, < 0 no watch at
  * all (as before 2026-12-07: a side that stops stays silent). Process-wide. */

@@ -53,6 +53,10 @@
  *   refused   a data pc's channel to the peer's pc made without data:
  *             refused there, the opener told it closed, the other host
  *             nothing
+ *   idle      (test_contract_webrtc only, first) no device module while
+ *             no pc is open, nor any watch asking one; the device list's
+ *             own module dropped after it; a pc's watch asks nothing of a
+ *             side no call started; the last pc's close drops the module
  *   hooks     (test_contract_webrtc only, through webrtc/src/test_hooks.h)
  *             the shared camera opened once for every sender and held while
  *             one is left; the receive cap's prefix, error and close, and
@@ -1920,6 +1924,62 @@ static void t_audio_resume(void)
     A.route = B.route = 0;
 }
 
+/* idle: no call, no device module. A backend open (the client started)
+ * holds none and nothing polls one; the device list makes one of its own
+ * and drops it; a pc makes the factory's, whose watch asks nothing about a
+ * side no call started; the last pc's close drops it and stops the watch,
+ * and the next pc makes a fresh one. */
+static void t_idle(void)
+{
+    int exists;
+    uint64_t made0, made;
+    tacky_media_test_audio_side s;
+    tacky_media_test_adm(&exists, &made0);
+    EQ(exists, 0);
+    EQ(tacky_media_test_audio(0, &s), TACKY_MEDIA_E_FAILURE);   /* nothing watched */
+    settle(0.8);                                                /* three of the watch's ticks */
+    tacky_media_test_adm(&exists, &made);
+    EQ(exists, 0);
+    EQ(made, made0);
+    EQ(tacky_media_test_audio(1, &s), TACKY_MEDIA_E_FAILURE);
+
+    tacky_media_device *devs = NULL;
+    size_t n = 0;
+    EQ(tacky_media_enumerate_audio_devices(A.b, &devs, &n), TACKY_MEDIA_OK);
+    CHECK(n >= 2);   /* the null module's one device each way */
+    tacky_media_free(devs);
+    tacky_media_test_adm(&exists, &made);
+    EQ(exists, 0);
+    EQ(made, made0);
+    EQ(tacky_media_test_audio(0, &s), TACKY_MEDIA_E_FAILURE);
+
+    tacky_media_peer_config c = local_cfg(0, TACKY_MEDIA_ROLE_OFFERER);
+    tacky_media_pc *a;
+    EQ(tacky_media_create_peer(A.b, "idle", &c, &a), TACKY_MEDIA_OK);
+    tacky_media_test_adm(&exists, &made);
+    EQ(exists, 1);
+    EQ(made, made0 + 1);
+    settle(0.8);
+    for (int side = 0; side < 2; side++) {
+        EQ(tacky_media_test_audio(side, &s), TACKY_MEDIA_OK);
+        EQ(s.wanted, 0);
+        EQ(s.polls, 0);   /* not started: the module is not asked */
+    }
+    EQ(tacky_media_close_peer(a), TACKY_MEDIA_OK);
+    tacky_media_test_adm(&exists, &made);
+    EQ(exists, 0);
+    EQ(tacky_media_test_audio(0, &s), TACKY_MEDIA_E_FAILURE);
+
+    EQ(tacky_media_create_peer(A.b, "idle", &c, &a), TACKY_MEDIA_OK);
+    tacky_media_test_adm(&exists, &made);
+    EQ(exists, 1);
+    EQ(made, made0 + 2);
+    EQ(tacky_media_close_peer(a), TACKY_MEDIA_OK);
+    tacky_media_test_adm(&exists, NULL);
+    EQ(exists, 0);
+    printf("  idle: no device module without a pc, a fresh one per call\n");
+}
+
 /* pump with A alone polled: B's events stay queued, as a host that does not
  * read leaves them. */
 static int a_only(double secs, int (*done)(int), int from)
@@ -2274,6 +2334,9 @@ static void t_refused(void)
 /* Each test in order; `test_contract name...` runs only those (after open
  * and caps, which every other one needs). */
 static const struct { const char *name; void (*fn)(void); } tests[] = {
+#ifdef TEST_WEBRTC_HOOKS
+    { "idle", t_idle },
+#endif
     { "handles", t_handles }, { "preview", t_preview }, { "ice", t_ice }, { "relay", t_relay },
     { "certificate", t_certificate },
     { "call", t_call }, { "transform", t_transform }, { "multi", t_multi }, { "codecs", t_codecs },
