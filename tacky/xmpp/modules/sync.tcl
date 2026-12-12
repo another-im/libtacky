@@ -49,7 +49,9 @@
 # here older than a bucket's gc and absent from it is dropped (and told
 # deleted), unless it was written here and never went up. A gc later than
 # now less GC_US, give or take GC_SKEW_US (a device whose clock is far
-# ahead wrote it), is taken as that bound. A bucket publish the server
+# ahead wrote it), is taken as that bound. A copy this device published
+# over an item of the bucket it could not read (below) is not compacted
+# and carries no gc for GC_US after (since 1.4.0). A bucket publish the server
 # refuses for a reason that may pass (a wait, a timeout, an internal
 # error) is tried again after RETRY_FIRST_MS, doubling up to
 # RETRY_MAX_MS.
@@ -269,6 +271,12 @@ tacky::type tacky_sync {
     variable HeadDirty 0
     # The newest stamp seen or written.
     variable Hlc 0
+    # bid -> microseconds when this device's copy last went up over an item
+    # of the bucket it could not read (unverified, or unreadable past the
+    # grace or its signer gone): for GC_US after, the copy is not compacted
+    # and carries no gc (OverUnread), since it does not descend from what
+    # the node held. Kept in the module state.
+    variable Over {}
     # local | offline | reading | ready
     variable State offline
     # 1 when the stream went down during the connect's read: a resume
@@ -446,6 +454,7 @@ tacky::type tacky_sync {
         set Seen {}
         set Head {}
         set Dirty {}
+        set Over {}
         if {[catch {[$self Store] module_prefix [$self Acc] $MODULE} rows]} return
         foreach {key value} $rows {
             set text [encoding convertfrom utf-8 $value]
@@ -463,6 +472,7 @@ tacky::type tacky_sync {
                     set Head [dict getdef $text head {}]
                     set HeadDirty [dict getdef $text head_dirty 0]
                     set Hlc [dict getdef $text hlc 0]
+                    set Over [dict getdef $text over {}]
                 }
             }
         }
@@ -483,7 +493,22 @@ tacky::type tacky_sync {
 
     method SaveState {} {
         catch {[$self Store] commit [list [::tacky::core::storage::op_module_put_text [$self Acc] \
-            $MODULE state [dict create head $Head head_dirty $HeadDirty hlc $Hlc]]]}
+            $MODULE state [dict create head $Head head_dirty $HeadDirty hlc $Hlc over $Over]]]}
+    }
+
+    # This device's copy of $bid went up over an item it could not read.
+    method MarkOver {bid} {
+        dict set Over $bid [tacky::clock microseconds]
+        $self SaveState
+    }
+
+    # 1 while the mark of $bid (MarkOver) is younger than GC_US; an older
+    # one is dropped.
+    method OverUnread {bid} {
+        if {![dict exists $Over $bid]} { return 0 }
+        if {[tacky::clock microseconds] - [dict get $Over $bid] < $GC_US} { return 1 }
+        dict unset Over $bid
+        return 0
     }
 
     # -- the clock -----------------------------------------------------------
@@ -593,12 +618,15 @@ tacky::type tacky_sync {
         dict set Buckets $bid [dict create entries $entries gc $gc]
     }
 
+    # No gc while the copy went up over an item this device could not read
+    # (OverUnread): a horizon would tell the node's readers that what the
+    # copy lacks was deleted, and it never held what that item held.
     method BucketXml {bid} {
         set b [dict get $Buckets $bid]
         set entries [dict get $b entries]
         set gc [dict get $b gc]
         set attrs [list -id $bid]
-        if {$gc > 0} { lappend attrs -gc $gc }
+        if {$gc > 0 && ![$self OverUnread $bid]} { lappend attrs -gc $gc }
         ::tacky::core::xml::write [j bucket -ns $NODE {*}$attrs {
             foreach k [lsort [dict keys $entries]] {
                 set e [dict get $entries $k]
@@ -1434,7 +1462,12 @@ tacky::type tacky_sync {
         dict for {bid since} $UnreadSince {
             set left [expr {$since + $::tacky_sync::UNREAD_GRACE_MS - $now}]
             if {$left <= 0} {
-                if {$bid eq "head"} { set HeadUnread 0 } else { dict unset UnreadBids $bid }
+                if {$bid eq "head"} {
+                    set HeadUnread 0
+                } else {
+                    dict unset UnreadBids $bid
+                    $self MarkOver $bid
+                }
                 dict unset UnreadSince $bid
                 jlog inform "sync: $bid is still not readable here; this device's entries go up over it"
             } elseif {$next eq "" || $left < $next} {
@@ -1449,6 +1482,7 @@ tacky::type tacky_sync {
             if {$signer eq "" || ![string is entier -strict $signer] || [$h mayBeOwn $signer]} continue
             jlog inform "sync: bucket $bid was sealed by a device of ours no longer listed ($signer) and is not readable here; this device's entries go up over it"
             dict unset UnreadBids $bid
+            $self MarkOver $bid
         }
     }
 
@@ -1462,7 +1496,10 @@ tacky::type tacky_sync {
             # Emptied: an empty bucket item keeps its gc horizon.
             dict set Buckets $bid [dict create entries {} gc 0]
         }
-        $self Compact $bid
+        # Over a bucket signed by an own device not verified here: what it
+        # held is unknown, so no horizon goes up (OverUnread).
+        if {[dict exists $Unverified $bid]} { $self MarkOver $bid }
+        if {![$self OverUnread $bid]} { $self Compact $bid }
         set xml [$self BucketXml $bid]
         set ts [$self Tick]
         set sealed [$client pte_seal sealFor "the sync store" $Node $bid $ts $xml $Recipients]
@@ -1532,7 +1569,7 @@ tacky::type tacky_sync {
     method BucketXmlIfAny {bid} {
         if {![dict exists $Buckets $bid]} { return "" }
         set saved [dict get $Buckets $bid]
-        $self Compact $bid
+        if {![$self OverUnread $bid]} { $self Compact $bid }
         set xml [$self BucketXml $bid]
         dict set Buckets $bid $saved
         return $xml

@@ -180,6 +180,19 @@ Host-visible
   (history-0.md §5, omemo-trust-0.md §7, sealed-1.md §7, verify-0.md §5).
   A Conversations backup's TRUSTED own device is imported undecided.
 
+Fixed
+- A sync store bucket put up over one its publisher could not read no
+  longer deletes entries account-wide. On the verified and secret tiers
+  a device that does not verify another own device put its copy over that
+  device's bucket at a session's read, and on every tier a copy went up
+  over a bucket still unreadable after the grace or sealed by a device no
+  longer listed; that copy carried the publisher's `gc`, so every device
+  merging it dropped (and told deleted) its own entries older than that
+  horizon: synced senders, per-chat OMEMO choices, Matrix verifications
+  written at their old stamps by a 1.4.0 move. Such a copy now carries no
+  `gc` and is not compacted for 90 days after it went up, a mark kept
+  per bucket across restarts (docs/protocol/sync-0.md §4, §6).
+
 ## 1.3.10 — 2026-12-11
 
 A patch of the 1.3 line, no C ABI change: XEP-0382 spoiler messages, a

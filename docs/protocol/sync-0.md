@@ -169,6 +169,11 @@ newer one.
   not gone up yet. A `gc` later than now less 90 days by more than a day
   was written by a device whose clock is ahead: it counts as now less 90
   days plus a day.
+- A copy published over an item its publisher could not read (unverified,
+  or unreadable past the two minutes or its signer gone, below) carries no
+  `gc` and is not compacted for the 90 days after (since 1.4.0): it does
+  not descend from what that item held, so its horizon would drop the
+  entries only that item had on every device merging it.
 - A bucket or the head this device cannot open yet (sealed before it
   joined, or signed by an own device whose identity is not in yet) is not
   published over at first: the changes wait here until it opens (re-read
@@ -186,9 +191,9 @@ newer one.
   such a bucket publishes its own copy over it at once, and a head of such
   a device is read past (every bucket) and replaced, naming the buckets
   left there with an empty `sha` so a device that can read them fetches
-  them. Both are read again when the user's trust in our own devices
-  changes. One merely not sealed to this device keeps the two-minute rule
-  above.
+  them. Such a bucket copy carries no `gc` (above). Both are read again
+  when the user's trust in our own devices changes. One merely not sealed
+  to this device keeps the two-minute rule above.
 
 ## 5. Shared items on the wire
 
@@ -259,6 +264,10 @@ Rules:
   stamps and the recipient device ids, not the keys or values. It cannot
   plant or alter an item (signed, [sealed-1.md §7](sealed-1.md#7-security-considerations)).
   It can withhold or delete items; a replay is harmless (§4).
+- A copy put up over an item its publisher could not read carries no
+  `gc` for 90 days (§4), so a device the publisher does not verify, or
+  whose item it cannot open, never loses entries to that publisher's
+  horizon.
 - Open tier, signer and recipients `usable`: an own device OMEMO would
   encrypt to. Such a device already reads and sends our messages, so
   trusting its drafts, workspaces, pins or mute settings adds nothing. A

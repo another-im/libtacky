@@ -410,4 +410,142 @@ test sync-tiers-a-bucket-named-with-no-digest-is-read {a head this device put up
         lappend out [dict get [[tier verified] own_get ex/late] value]
     } -result [list [tiers_bid ex/late] {} {} theirs]
 
+# -- a copy put up over a bucket this device could not read (no gc) ----------
+
+# Bucket $bid of the tier whose module store is $module as this device keeps
+# it, from scratch: $entries {key value ts del} (space tacky, gone up
+# already), horizon $gc; a fresh state row; read back as at a restart.
+proc tiers_keep {tier module bid entries gc} {
+    set accId [$::_client account_id]
+    set me [$::_client omemo device_id]
+    set es {}
+    foreach e $entries {
+        lassign $e key value ts del
+        dict set es "tacky\x00$key" [dict create value $value ts $ts dev $me del $del u 0]
+    }
+    [$::_client store] commit [list \
+        [::tacky::core::storage::op_module_put_text $accId $module b:$bid \
+            [dict create entries $es gc $gc seen "" dirty 0]] \
+        [::tacky::core::storage::op_module_put_text $accId $module state \
+            [dict create head {} head_dirty 0 hlc [tacky::clock microseconds]]]]
+    [tier $tier] Load
+}
+
+# {keys gc} of a bucket's plaintext: its entries' keys sorted, its gc ("" for none).
+proc tiers_shape {xml} {
+    list [lsort [lmap e [tiers_entries $xml] { lindex $e 1 }]] \
+        [xsearch [::tacky::core::xml::parse $xml] -get @gc]
+}
+
+# This device (X) keeps $xkey in the verified tier's bucket $bid with a gc
+# of 100 days ago (and $more entries); the node holds that bucket signed by
+# $o (not verified here) with $okeys at stamps of 200 days ago. A session's
+# read puts this device's copy up over it: -> that copy's plaintext.
+proc tiers_over_unverified {o bid xkey okeys {more {}}} {
+    set day [expr {86400 * 1000000}]
+    set now [tacky::clock microseconds]
+    tiers_keep verified sync.v $bid [concat [list [list $xkey xval [expr {$now - $day}] 0]] $more] \
+        [expr {$now - 100 * $day}]
+    set xml [tiers_bucket_xml $bid [lmap k $okeys { list tacky $k old [expr {$now - 200 * $day}] 777 0 }]]
+    ::drafts_srv put $::acc $::NODE_V $bid [tiers_from $o $::NODE_V $bid [expr {$now + 1}] $xml]
+    ::drafts_srv put $::acc $::NODE_V head [tiers_from $o $::NODE_V head [expr {$now + 2}] \
+        [tiers_head_xml [list [list $bid [expr {$now + 1}] 777 [::tacky_sync::Sha $xml] 10]]]]
+    $::_client conn fire_ready 0
+    tiers_settle
+    tiers_open $::NODE_V $bid $o
+}
+
+# The device that wrote $okeys (A) merges the copy $up of bucket $bid on
+# $tier's node, as $o (verified here) signed it: -> {what A keeps of
+# $okeys, the deletions its watcher heard, the keys of the copy A puts up}.
+proc tiers_merge_as_a {tier module node o bid okeys up} {
+    set day [expr {86400 * 1000000}]
+    set old [expr {[tacky::clock microseconds] - 200 * $day}]
+    tiers_keep $tier $module $bid [lmap k $okeys { list $k old $old 0 }] 0
+    ::drafts_h::verify $::_client $::acc $o
+    tiers_settle
+    set ::tiers_watch {}
+    tiers_watch $tier ex/
+    set ts [expr {[tacky::clock microseconds] + 5}]
+    tiers_event $node $bid [tiers_from $o $node $bid $ts $up]
+    tiers_settle
+    list [lmap k $okeys { set e [[tier $tier] own_get $k]; expr {$e eq "" ? "gone" : [dict get $e value]} }] \
+        [lsearch -all -inline -index 3 $::tiers_watch 1] \
+        [lindex [tiers_shape [tiers_open $node $bid $o]] 0]
+}
+
+# The keys of $keys named by their labels in $names {key label ...}.
+proc tiers_named {names keys} { lsort [lmap k $keys { dict get $names $k }] }
+
+test sync-tiers-a-copy-over-an-unverified-bucket-carries-no-gc {a session's read that puts this device's copy up over a verified-tier bucket signed by an own device not verified here sends no gc (this device's horizon says nothing of what that bucket held); the device that wrote the bucket's old entries merges the copy, keeps every entry, hears of no deletion, and puts the union up} \
+    {*}$tiers_env -body {
+        set o [tiers_other]
+        tiers_up
+        set bid [tiers_bid ex/0]
+        lassign [tiers_keys_in $bid 3 ex/] xk a1 a2
+        set names [list $xk X $a1 A1 $a2 A2]
+        set up [tiers_over_unverified $o $bid $xk [list $a1 $a2]]
+        lassign [tiers_shape $up] keys gc
+        lassign [tiers_merge_as_a verified sync.v $NODE_V $o $bid [list $a1 $a2] $up] kept dels union
+        list [tiers_named $names $keys] $gc $kept $dels [tiers_named $names $union]
+    } -result {X {} {old old} {} {A1 A2 X}}
+
+test sync-tiers-a-copy-over-an-unreadable-bucket-carries-no-gc {on the open tier a bucket on the node this device cannot open (sealed to another device alone) is put up over once the grace is past, with no gc though this device holds one; the device that wrote that bucket's old entries merges the copy and keeps them, hears of no deletion, and puts the union up} \
+    {*}$tiers_env -body {
+        set o [tiers_other]
+        tiers_up
+        set day [expr {86400 * 1000000}]
+        set now [tacky::clock microseconds]
+        set bid [tiers_bid ex/0]
+        lassign [tiers_keys_in $bid 4 ex/] xk a1 a2 late
+        set names [list $xk X $a1 A1 $a2 A2 $late L]
+        tiers_keep open sync $bid [list [list $xk xval [expr {$now - $day}] 0]] [expr {$now - 100 * $day}]
+        set to777 [list [list 777 [dict get $o pub]]]
+        set xml [tiers_bucket_xml $bid [lmap k [list $a1 $a2] { list tacky $k old [expr {$now - 200 * $day}] 777 0 }]]
+        ::drafts_srv put $acc $NS_SYNC $bid [::xmpp::client::pte::wrap $acc https://ns.another.im/sealed/1 \
+            [::xmpp::client::pte_seal::seal [list $NS_SYNC $bid] [expr {$now + 1}] $xml $to777 [dict get $o h] \
+                https://ns.another.im/sealed/1]]
+        ::drafts_srv put $acc $NS_SYNC head [tiers_from $o $NS_SYNC head [expr {$now + 2}] \
+            [tiers_head_xml [list [list $bid [expr {$now + 1}] 777 [::tacky_sync::Sha $xml] 10]]]]
+        set saved $::tacky_sync::UNREAD_GRACE_MS
+        set ::tacky_sync::UNREAD_GRACE_MS 300
+        try {
+            $::_client conn fire_ready 0
+            tiers_settle
+            [tier open] own_set $late mine
+            tiers_settle
+            set held [tiers_named $names [lindex [tiers_shape [tiers_open $NS_SYNC $bid $o]] 0]]
+            after 500
+            tiers_settle
+        } finally {
+            set ::tacky_sync::UNREAD_GRACE_MS $saved
+        }
+        set up [tiers_open $NS_SYNC $bid $o]
+        lassign [tiers_shape $up] keys gc
+        lassign [tiers_merge_as_a open sync $NS_SYNC $o $bid [list $a1 $a2] $up] kept dels union
+        list $held [tiers_named $names $keys] $gc $kept $dels [tiers_named $names $union]
+    } -result {{A1 A2} {L X} {} {old old} {} {A1 A2 L X}}
+
+test sync-tiers-the-no-gc-mark-survives-a-restart-and-ages-out {the mark of a copy put up over a bucket this device could not read is kept across a restart: the bucket is not compacted and carries no gc; 90 days later compaction and the gc are back} \
+    {*}$tiers_env -body {
+        set o [tiers_other]
+        tiers_up
+        set day [expr {86400 * 1000000}]
+        set bid [tiers_bid ex/0]
+        lassign [tiers_keys_in $bid 3 ex/] xk a1 tomb
+        set names [list $xk X $a1 A1 $tomb T]
+        set tts [expr {[tacky::clock microseconds] - 95 * $day}]
+        set up [tiers_over_unverified $o $bid $xk [list $a1] [list [list $tomb "" $tts 1]]]
+        set T [tier verified]
+        $T Load
+        set out {}
+        foreach xml [list $up [$T BucketXmlIfAny $bid]] {
+            lassign [tiers_shape $xml] keys gc
+            lappend out [tiers_named $names $keys] $gc
+        }
+        tacky::clock shift [expr {91 * 86400 * 1000}]
+        lassign [tiers_shape [$T BucketXmlIfAny $bid]] keys gc
+        lappend out [tiers_named $names $keys] [expr {$gc ne ""}]
+    } -result {{T X} {} {T X} {} X 1}
+
 cleanupTests
