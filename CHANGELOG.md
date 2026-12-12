@@ -44,6 +44,18 @@ Added
   1.3.10 device beside a store past its own limits loses nothing and drops
   nothing: it reads and merges, and its own writes are refused (`TACKY
   SYNC FULL`) until it updates (docs/protocol/sync-0.md §2).
+  it publishes its own copy over it. No list moves yet; their owners
+  follow (docs/protocol/sync-0.md §3, §6, §7.4, §7.5). Devices of 1.3.10
+  ignore the two new nodes.
+- WebXDC apps can be run: `webxdc describe` reads an instance's .xdc
+  (through the file module, an encrypted-at-rest file decrypted in
+  memory, or bytes or a path the host hands over) and answers its name,
+  icon, source url, files, selfAddr and selfName (Cheogram's values) and
+  its document and summary; `webxdc file` answers one of its files from
+  memory, `webxdc inspect` reads a .xdc in no chat. The archive goes
+  through a new bounded zip reader, `tacky::core::zip` (32 MiB, 2000
+  entries, 16 MiB a file, 64 MiB together; bombs, traversal, encryption
+  and zip64 refused).
 - XEP-0378 OTR discovery: `urn:xmpp:otr:0` is advertised while
   `otr_enabled` is on, and a contact's device announcing it is
   `otr_capable` (and the one a bare `otr start` asks first).
@@ -98,6 +110,11 @@ Changed
   (1.3.10 devices go on with them alone). No device makes
   seeds while the secret tier's read failed or its entry there is not
   readable yet (docs/protocol/sync-0.md §7.4, megolm-0.md §8.2).
+- WebXDC realtime data is sent in the form Cheogram and Monocles send and
+  read, `<x xmlns='urn:xmpp:webxdc:0'><data/></x>` in a no-store chat
+  message (groupchat in a room), instead of XEP-0491's headline with a
+  direct `<data/>`, which is still read. Cheogram's form was filed as an
+  empty update before.
 - `search listing` and `search unlist` list the account in a people
   directory by XEP-0077 (a submitted `jabber:iq:register` form,
   `<remove/>`) when the directory's disco#info has `jabber:iq:register`;
