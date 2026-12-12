@@ -97,12 +97,18 @@ tacky::type tacky_mtprotoapps {
     # last answered (GatewayFeature), kept in the module's state across
     # starts.
     variable GwFeat {}
+    # Gateway domain -> 1 while its disco#info is being asked (Ask).
+    variable Asking {}
 
     constructor args {
         $self configurelist $args
         set client $options(-client)
         $self LoadFeatures
         $client bus subscribe $self <Ready> [mymethod OnReady]
+        # The roster comes after <Ready> (client.tcl defers it), and a
+        # registration may come mid-session: each roster change asks a
+        # gateway newly subscribed to, and forgets one no longer.
+        $client bus subscribe $self roster:<Changed> [mymethod OnRosterChanged]
     }
 
     # The gateways' features as the module's state kept them.
@@ -151,15 +157,87 @@ tacky::type tacky_mtprotoapps {
         expr {![catch {$client roster subscription -jid $dom} sub] && $sub in {to both}}
     }
 
+    # Every gateway known at <Ready> asked again (a gateway may gain or
+    # lose the feature). Nothing is forgotten here: the roster the store
+    # holds may not be the server's yet; its fetch (roster clear) settles
+    # that.
     method OnReady {args} {
-        foreach dom [$self Gateways] {
-            ::tacky::disco::ask $client $dom [mymethod OnGatewayInfo $dom ""]
+        set Asking {}
+        foreach dom [$self Gateways] { $self Ask $dom }
+    }
+
+    # The roster as the server has it: every registered gateway asked, the
+    # features of domains no longer registered forgotten.
+    method Reconcile {} {
+        set gws [$self Gateways]
+        foreach dom [dict keys $GwFeat] {
+            if {$dom ni $gws} { $self Forget $dom }
+        }
+        foreach dom $gws { $self Ask $dom }
+    }
+
+    # roster <Changed>: a whole roster (clear: the result of the fetch,
+    # which tells no item by itself) reconciled; an item of a domain added
+    # or updated with a subscription to it asked, one removed or no longer
+    # subscribed to forgotten.
+    method OnRosterChanged {args} {
+        set action [dict getdef $args -action ""]
+        if {$action eq "clear"} { $self Reconcile; return }
+        set jid [dict getdef $args -jid ""]
+        if {$jid eq "" || [string first @ $jid] >= 0 || [string first / $jid] >= 0} return
+        set dom [jid norm $jid]
+        if {$action ne "remove" && [$self Registered $dom]} {
+            $self Ask $dom
+        } else {
+            $self Forget $dom
+        }
+    }
+
+    # $dom's disco#info asked once at a time (the session's shared answer).
+    method Ask {dom} {
+        if {[dict exists $Asking $dom]} return
+        dict set Asking $dom 1
+        ::tacky::disco::ask $client $dom [mymethod OnGatewayInfo $dom ""]
+    }
+
+    # A domain no longer a registered gateway: its feature dropped here and
+    # in the store; rows of its bots that showed marks shown again.
+    method Forget {dom} {
+        if {![dict exists $GwFeat $dom]} return
+        set was [dict get $GwFeat $dom]
+        dict unset GwFeat $dom
+        catch {
+            [$client store] commit [list [::tacky::core::storage::op_module_delete \
+                [$client account_id] mtprotoapps gw:$dom]]
+        }
+        if {$was == 1} { $self Reserve $dom }
+    }
+
+    # The received rows of $dom's bots that offer a web app mark, sent to
+    # the host again as message <Edited> (the row-refresh every late fact
+    # uses), so their buttons appear or go as the gateway now stands. The
+    # newest 200 such rows.
+    method Reserve {dom} {
+        if {![$client has message]} return
+        set acc [$client account_id]
+        set like "%@$dom"
+        set rows {}
+        catch {
+            set rows [[[$client store] db] eval {SELECT chat_jid, timestamp FROM chat_message
+                WHERE account_id = $acc AND chat_jid LIKE $like AND own_id = ''
+                  AND quick LIKE '%app_ref%' AND retracted = 0
+                ORDER BY timestamp DESC LIMIT 200}]
+        }
+        foreach {chat ts} $rows {
+            if {[jid domain $chat] ne $dom} continue
+            catch {$client message EmitMessagePatch $chat $ts}
         }
     }
 
     # A gateway's disco#info answered: its mtproto/1 feature noted; then
     # {*}$then HAS when given.
     method OnGatewayInfo {dom then stanza} {
+        dict unset Asking $dom
         set has 0
         if {[xsearch $stanza -get @type] eq "result"} {
             set has [expr {$NS in [xsearch $stanza query feature -gather @var]}]
@@ -172,12 +250,15 @@ tacky::type tacky_mtprotoapps {
     method GatewayFeature {dom has} {
         set has [expr {$has ? 1 : 0}]
         set dom [jid norm $dom]
-        if {[dict getdef $GwFeat $dom ""] eq $has} return
+        set was [dict getdef $GwFeat $dom ""]
+        if {$was eq $has} return
         dict set GwFeat $dom $has
         catch {
             [$client store] commit [list [::tacky::core::storage::op_module_put_text \
                 [$client account_id] mtprotoapps gw:$dom $has]]
         }
+        # What its bots' rows show changed: they are served again.
+        if {($was eq "1") != $has} { $self Reserve $dom }
     }
 
     # Whether $jid (a chat's bare JID) is a bot on a registered gateway
@@ -187,7 +268,10 @@ tacky::type tacky_mtprotoapps {
         if {[catch {jid username $jid} user] || $user eq "" || [jid resource $jid] ne ""
                 || [string match {*+e2e-*} $user]} { return 0 }
         set dom [jid norm [jid domain $jid]]
-        expr {[$self Registered $dom] && [dict getdef $GwFeat $dom 0] == 1}
+        if {![$self Registered $dom]} { return 0 }
+        # Not known yet: asked (once), the rows served again on the answer.
+        if {![dict exists $GwFeat $dom]} { $self Ask $dom; return 0 }
+        expr {[dict get $GwFeat $dom] == 1}
     }
 
     # {*}$then once $peer is known to be such a bot: at once when the

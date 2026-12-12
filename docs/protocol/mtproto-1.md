@@ -311,9 +311,16 @@ anything is sent to it: an ordinary contact, a contact on a gateway the
 account is not registered with, and a bot whose registered gateway does
 not list the feature (libtacky asks D's disco#info when it does not know
 yet, then answers `not a web app gateway`). The feature is kept per
-gateway across starts and asked again at every sign-in
-(`mtprotoapps.tcl:GatewayContact`, `WithGateway`); neither fact needs the
-secret chats' component. Without this rule any contact could send buttons
+gateway across starts and asked again at every sign-in, whenever a
+roster result or push makes D a subscribed item (the roster comes after
+sign-in on a fresh device, a registration may come mid-session), and when
+a row of a bot on a registered D whose feature is not known yet is read;
+D removed from the roster or no longer subscribed to is forgotten at once,
+in the store too. When the answer changes what a bot's rows show, libtacky
+tells those rows again as `message <Edited>` (the newest 200 with a mark),
+so a host redraws them without asking
+(`mtprotoapps.tcl:GatewayContact`, `WithGateway`, `OnRosterChanged`,
+`Reserve`); neither fact needs the secret chats' component. Without this rule any contact could send buttons
 that open a page of its own in the client's mini-app frame, with the
 gateway's bridge and theme.
 

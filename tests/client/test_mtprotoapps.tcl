@@ -532,9 +532,11 @@ test webapp-a-gateway-not-registered-or-not-speaking-mtproto-offers-none {a bot 
         $::_client roster StoreItem [j item -jid gw3.example -subscription both]
         wa_feed_marked bot@gw3.example b3
         lappend out [dict get [wa_row bot@gw3.example] actions]
+        # Reading the row asked the gateway; its answer lists no mtproto/1.
+        lappend out [wa_disco_answer gw3.example {jabber:iq:gateway}]
         $::_client conn clear
         wa_open_to bot@gw3.example -kind menu
-        lappend out [wa_disco_answer gw3.example {jabber:iq:gateway}] $::wa_res [wa_written_to bot@gw3.example] \
+        lappend out $::wa_res [wa_written_to bot@gw3.example] \
             [dict get [wa_row bot@gw3.example] actions]
     } -result {{{id go label Go}} 1 0 {{id go label Go}} 1 {error {not a web app gateway: gw3.example does not speak https://ns.another.im/mtproto/1}} 0 {{id go label Go}}}
 
@@ -543,7 +545,6 @@ test webapp-marks-show-once-the-gateway-is-known-and-across-a-cold-start {a bot'
         $::_client roster StoreItem [j item -jid gw4.example -subscription both]
         wa_feed_marked bot@gw4.example b4
         set out [list [dict get [wa_row bot@gw4.example] actions]]
-        $::_client conn clear
         $::_client mtprotoapps OnReady
         lappend out [wa_disco_answer gw4.example [list $::NS_WA]] [dict get [wa_row bot@gw4.example] actions]
         $::_client conn clear
@@ -554,3 +555,108 @@ test webapp-marks-show-once-the-gateway-is-known-and-across-a-cold-start {a bot'
         $::_client mtprotoapps LoadFeatures
         lappend out [dict exists [lindex [dict get [wa_row bot@gw4.example] actions] 0] app]
     } -result {{{id go label Go}} 1 {{id go label Go app 1 app_ref REF-b4}} bot@gw4.example REF-b4 0 1}
+
+# --- gateways learned from the roster as it comes (W-M1 follow-up) ----------
+
+# A roster push from the server: $item a {jid J subscription S} dict.
+proc wa_roster_push {jid sub} {
+    $::_client conn feed [j iq -type set -id push-[incr ::wa_push] {
+        j query -ns jabber:iq:roster { j item -jid $jid -subscription $sub }
+    }]
+    update
+}
+# The roster fetch made at <Ready>, answered with $items ({jid sub ...}).
+proc wa_roster_result {items} {
+    $::_client roster request
+    set q ""
+    foreach w [$::_client conn get_written] {
+        if {[dict get $w tag] eq "iq" && [xsearch $w -get @type] eq "get"
+                && [xsearch $w query -ns jabber:iq:roster] ne ""} { set q $w }
+    }
+    $::_client conn feed [j iq -type result -id [xsearch $q -get @id] {
+        j query -ns jabber:iq:roster {
+            foreach {jid sub} $items { j item -jid $jid -subscription $sub }
+        }
+    }]
+    update
+}
+# The <Edited> rows told for $chat since the last clear of ::_emitted.
+proc wa_edited {chat} {
+    llength [lmap e $::_emitted {
+        if {[lindex $e 0] ne "message" || [lindex $e 1] ne "<Edited>" || [dict get [lrange $e 2 end] -jid] ne $chat} continue
+        set e
+    }]
+}
+proc wa_marked {chat} {
+    dict exists [lindex [dict get [wa_row $chat] actions] 0] app
+}
+
+set wa_fresh [tacky_env -mock conn -account $acc -capture-emit 1 -extra-setup {
+    $::_client conn configure -bound-jid user@test.example.com/res
+    $::_client conn fire_ready 0
+    set ::wa_res NONE
+}]
+
+test webapp-a-fresh-device-learns-the-gateway-when-the-roster-comes {on a fresh store the roster arrives after <Ready>: its result names the gateway, which is then asked; a bot's row stored before the answer shows no mark, then is told again as <Edited> with it, and open goes to the bot} \
+    {*}$wa_fresh -body {
+        wa_feed_marked bot@gw5.example f1
+        set out [list [wa_marked bot@gw5.example]]
+        set ::_emitted {}
+        wa_roster_result {gw5.example both juliet@capulet.lit both}
+        lappend out [wa_disco_answer gw5.example [list $::NS_WA]] \
+            [wa_edited bot@gw5.example] [wa_marked bot@gw5.example]
+        $::_client conn clear
+        wa_open_to bot@gw5.example -kind menu
+        lappend out [xsearch [wa_iq] -get @to]
+    } -result {0 1 1 1 bot@gw5.example}
+
+test webapp-a-registration-mid-session-is-learned-from-the-push {a gateway subscribed to by a roster push mid-session is asked, and its bots' rows are told again with their marks} \
+    {*}$wa_fresh -body {
+        wa_roster_result {}
+        wa_feed_marked bot@gw6.example f2
+        set out [list [wa_marked bot@gw6.example]]
+        set ::_emitted {}
+        wa_roster_push gw6.example both
+        lappend out [wa_disco_answer gw6.example [list $::NS_WA]] [wa_edited bot@gw6.example] \
+            [wa_marked bot@gw6.example]
+    } -result {0 1 1 1}
+
+test webapp-a-gateway-removed-from-the-roster-stops-at-once {a gateway removed from the roster (or no longer subscribed to) is forgotten here and in the store: its bots' rows are told again without marks and a request to them is refused} \
+    {*}$wa_fresh -body {
+        wa_roster_result {}
+        wa_roster_push gw7.example both
+        wa_disco_answer gw7.example [list $::NS_WA]
+        wa_feed_marked bot@gw7.example f3
+        set out [list [wa_marked bot@gw7.example]]
+        set ::_emitted {}
+        wa_roster_push gw7.example remove
+        lappend out [wa_edited bot@gw7.example] [wa_marked bot@gw7.example] \
+            [catch {$::_client mtproto webapp_open -jid bot@gw7.example -kind menu}] \
+            [[$::_client store] module_get [$::_client account_id] mtprotoapps gw:gw7.example]
+        wa_roster_push gw7.example both
+        wa_disco_answer gw7.example [list $::NS_WA]
+        set ::_emitted {}
+        wa_roster_push gw7.example from
+        lappend out [wa_edited bot@gw7.example] [wa_marked bot@gw7.example]
+    } -result {1 1 0 1 {} 1 0}
+
+test webapp-a-roster-domain-without-mtproto-never-marks {a domain in the roster whose disco#info lists no mtproto/1 is asked and never marks its contacts' rows, and nothing is told again} \
+    {*}$wa_fresh -body {
+        wa_roster_result {gw8.example both}
+        wa_feed_marked bot@gw8.example f4
+        set ::_emitted {}
+        list [wa_disco_answer gw8.example {jabber:iq:gateway}] [wa_marked bot@gw8.example] [wa_edited bot@gw8.example]
+    } -result {1 0 0}
+
+test webapp-an-unknown-gateway-is-asked-when-a-row-needs-it {a registered gateway whose feature is not known is asked (once) when a row of its bot is read, and the row is told again with its mark when the answer lists mtproto/1} \
+    {*}$wa_fresh -body {
+        $::_client conn clear
+        $::_client roster StoreItem [j item -jid gw9.example -subscription both]
+        wa_feed_marked bot@gw9.example f5
+        set ::_emitted {}
+        set out [list [wa_marked bot@gw9.example]]
+        wa_marked bot@gw9.example
+        set asks [llength [lmap w [$::_client conn get_written] {
+            if {[xsearch $w -get @to] ne "gw9.example"} continue; set w }]]
+        lappend out $asks [wa_disco_answer gw9.example [list $::NS_WA]] [wa_edited bot@gw9.example] [wa_marked bot@gw9.example]
+    } -result {0 1 1 1 1}
