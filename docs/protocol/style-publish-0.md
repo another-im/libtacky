@@ -36,11 +36,11 @@ the account.
   1.3.0-rc7). Before it, 1.3.0-rc7 dev builds kept the flag as
   `publish='1'` on the chat styles list's default entry; see §5,
   migration.
-- Since 1.3.11 an own device counts as one the user verified when it is
+- Since 1.4.0 an own device counts as one the user verified when it is
   trusted here, here as for every `-signer verified` list
   ([sealed-1.md §5.2](sealed-1.md#52-reading)), and only a comparison
   trusts one (the verify window, a scanned code, a device link, or such a
-  verification synced); one trusted before 1.3.11 without a comparison
+  verification synced); one trusted before 1.4.0 without a comparison
   still counts, and one the blind-trust setting alone covers (undecided)
   does not. The wire is unchanged.
 

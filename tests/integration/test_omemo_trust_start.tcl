@@ -343,7 +343,7 @@ namespace eval ::test::omemo_trust_start_int {
             list $before $onA1 $there $asked
         } -result {{undecided 0} {trusted 0} {trusted 0} {}}
 
-    # -- the store's verified tier (1.3.11) -------------------------------------
+    # -- the store's verified tier (1.4.0) -------------------------------------
 
     # $acc's entry for a decision about $jid's device $dev in its verified
     # tier: {dev D state S}, "" for none.

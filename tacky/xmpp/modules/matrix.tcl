@@ -110,7 +110,7 @@
 # keys we verified are kept in step with the account's other devices
 # through the sync store (sync.tcl): keys matrix-secrets in its secret tier
 # and matrix-verified/<mxid> in its verified tier (docs/protocol/sync-0.md
-# 7.4), since 1.3.11. The 1.3.10 nodes (matrix-secrets/0, matrix-verified/0)
+# 7.4), since 1.4.0. The 1.3.10 nodes (matrix-secrets/0, matrix-verified/0)
 # are read once to move them in, then never again (MoveOrSync).
 #
 # Rules kept:

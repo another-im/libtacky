@@ -21,7 +21,7 @@ set mute_env [tacky_env -mock conn -own-pep 1 -account $acc -extra-setup {
     }}}
 }]
 
-# The publish IQs written for the old mute node: none since 1.3.11.
+# The publish IQs written for the old mute node: none since 1.4.0.
 proc mute_publishes {} {
     set out {}
     foreach st [$::_client conn get_written] {

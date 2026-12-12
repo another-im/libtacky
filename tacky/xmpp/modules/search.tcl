@@ -34,7 +34,7 @@
 #         -command $cb ?-onerror $ecb?
 #       List the account in a people directory (docs/protocol/directory-0.md):
 #       what others may find it by. A field left out or empty is not
-#       listed; the listing replaces the last. Since 1.3.11 it is an
+#       listed; the listing replaces the last. Since 1.4.0 it is an
 #       XEP-0077 registration (a submitted jabber:iq:register form) when
 #       the service's disco#info has jabber:iq:register and the service is
 #       a bare domain other than the account's own, else the deprecated
@@ -412,7 +412,7 @@ tacky::type tacky_search {
 
     # -- listing oneself in a people directory --------------------------------
 
-    # directory/0, deprecated since 1.3.11: the listing for a directory
+    # directory/0, deprecated since 1.4.0: the listing for a directory
     # that does not take XEP-0077 (anotherim-server's before it did).
     typevariable NS_DIRECTORY https://ns.another.im/directory/0
 

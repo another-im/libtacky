@@ -108,7 +108,7 @@
 #   while the pass ran (a newer edit or a clear the copy went over).
 #
 #   https://ns.another.im/drafts/1, the first <draft/> envelope, is neither
-#   written nor opened since 1.3.11: no tagged release wrote that name
+#   written nor opened since 1.4.0: no tagged release wrote that name
 #   (v0.9.9-alpha3 to v1.0.0-alpha4 wrote it under older prefixes, which
 #   are in what it binds), and such an envelope is refused as any element
 #   that is not a <sealed/> of sealed/1 (docs/protocol/drafts-1.md).
@@ -146,7 +146,7 @@
 # The synced lists (`sync`, tacky_pte_list below): one item, id `current`,
 # the whole list each time, sealed, stamped with the list's own stamp in
 # microseconds. Until 1.3.10 the module that owns the data kept its list in
-# step through such a node; since 1.3.11 every one of them lives in the sync
+# step through such a node; since 1.4.0 every one of them lives in the sync
 # store (sync.tcl, one entry per element) and its node is a -legacy list,
 # read once for the move and then retired (docs/protocol/sync-0.md 7.5):
 #
@@ -163,7 +163,7 @@
 #
 # Each is read under -signer verified: an item counts only when this device
 # or another of ours the user verified signed it (OwnDeviceVerified: for
-# our own devices, one trusted here; since 1.3.11 only a comparison trusts
+# our own devices, one trusted here; since 1.4.0 only a comparison trusts
 # one), never one blind trust alone takes (a device the server added to
 # our list would be one). The
 # older auto-download hosts list (https://ns.another.im/autofetch/0) is
@@ -173,7 +173,7 @@
 # its own rules: https://ns.another.im/sync/0 (signer and recipients
 # usable), ...sync/0#verified (signer verified, recipients usable) and
 # ...sync/0#secret (signer and recipients verified, sealed again only to a
-# device the user verified). Since 1.3.11 the lists above move into the
+# device the user verified). Since 1.4.0 the lists above move into the
 # store's tiers as one entry per element (docs/protocol/sync-0.md
 # section 7.4). The owner then keeps its old node as a -legacy list: read
 # once, at its `want`, under the old rules, never written, no +notify, no
@@ -523,17 +523,17 @@ tacky::type tacky_pte_seal {
 
     # Whether $dev, a device of ours, is one the user verified. For the
     # account's own devices "trusted" and "verified" are one thing (the
-    # owner's rulings of 2026-12-12, since 1.3.11): the row's trust is
-    # `trusted`, under the key it holds now. Since 1.3.11 only a comparison
+    # owner's rulings of 2026-12-12, since 1.4.0): the row's trust is
+    # `trusted`, under the key it holds now. Since 1.4.0 only a comparison
     # writes that for an own device -- the verify window (emoji, the
     # fingerprints, its code), a scanned trust URI, a device link, a
     # verification synced from a device of ours that counts (omemo-trust/0
     # non-blind, XEP-0450), the Matrix SAS or cross-signing, a backup or a
     # Conversations VERIFIED import; the host's omemo trust and
     # accept_identity refuse one (OWN_VERIFY). An own device trusted by a
-    # bare tap before 1.3.11 (blind or not) still counts; taking its trust
+    # bare tap before 1.4.0 (blind or not) still counts; taking its trust
     # back ends that. The blind-trust setting leaves a row undecided and
-    # never counts (OwnDeviceTrusted is that rule). Before 1.3.11 this was
+    # never counts (OwnDeviceTrusted is that rule). Before 1.4.0 this was
     # trust_list's `verified` (a compared key or a link).
     proc OwnDeviceVerified {h acc dev} {
         expr {[$h trustOf $acc $dev] eq "trusted"}
@@ -1403,7 +1403,7 @@ tacky::type tacky_pte_list {
 # only in the node and under the id it was sealed for. The namespace leads
 # the associated data, the signed message and the key label. The first
 # envelope, a <draft/> of https://ns.another.im/drafts/1 over a chat JID, is
-# refused since 1.3.11 as any other element (kindOf).
+# refused since 1.4.0 as any other element (kindOf).
 namespace eval ::xmpp::client::pte_seal {
     variable NS_SEALED1 https://ns.another.im/sealed/1
     variable NS_KEYS https://ns.another.im/drafts-keys/0

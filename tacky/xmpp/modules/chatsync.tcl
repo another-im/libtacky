@@ -1,7 +1,7 @@
 # tacky_chatsync - the account's per-chat mute policy, synced to its other
 # devices through the sync store's open tier (sync.tcl): one entry per
 # chat in libtacky's space `tacky`, key mute/<chat>
-# (docs/protocol/sync-0.md section 7.4), since 1.3.11. Until 1.3.10 it
+# (docs/protocol/sync-0.md section 7.4), since 1.4.0. Until 1.3.10 it
 # was one whole list on a PEP node of its own (docs/protocol/mute-0.md),
 # which is now only read once, to move it into the store (below).
 #

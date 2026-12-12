@@ -1142,7 +1142,7 @@ proc bm_listed {jid} {
 }
 
 # The channels a room lists are the sync store's entry channels/<room>
-# (since 1.3.11; docs/protocol/sync-0.md section 7.4); the bookmark is not
+# (since 1.4.0; docs/protocol/sync-0.md section 7.4); the bookmark is not
 # rewritten for them. This client has no OMEMO identity: its store is local.
 proc bm_channels {jid} { [c sync tier open] own_get channels/$jid }
 

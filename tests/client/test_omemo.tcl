@@ -3824,7 +3824,7 @@ test omemo-legacy-outer-thread-kept {under legacy an outer XEP-0201 <thread/> is
 # stripped of its <sources/> (the file is the body's, which the ratchet
 # covered -- never one a server wrote beside it); the share's whole-body
 # fallback is kept, a reply's span over the text is not.
-test omemo-outer-legacy-share-kept-without-its-source {beside a legacy ciphertext a share stands without its sources, and an older build's <p2p/> (https://ns.another.im/p2p/0, unread since 1.3.11) is dropped as any element not listed; the sfs fallback is kept, and since 2026-10-05 a reply's too (read only as a quote, reply.tcl)} \
+test omemo-outer-legacy-share-kept-without-its-source {beside a legacy ciphertext a share stands without its sources, and an older build's <p2p/> (https://ns.another.im/p2p/0, unread since 1.4.0) is dropped as any element not listed; the sfs fallback is kept, and since 2026-10-05 a reply's too (read only as a quote, reply.tcl)} \
     {*}$common -body {
         ::test::omemo::up
         ::test::omemo::romeoLearnsJuliet legacy

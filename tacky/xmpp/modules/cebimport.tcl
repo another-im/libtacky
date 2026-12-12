@@ -1067,7 +1067,7 @@ proc ::tacky_ceb::Omemo {acc me prekeys signed sessions identities} {
         lassign [dict getdef $trustOf [list $jid $pin] {undecided 0 0}] trust blind at
         # Conversations' TRUSTED of our own device may be its blind trust's
         # as well as the user's, and an own device is trusted here only
-        # through a comparison (pte_seal OwnDeviceVerified, since 1.3.11):
+        # through a comparison (pte_seal OwnDeviceVerified, since 1.4.0):
         # it comes in undecided, for the verify window on this device.
         if {$jid eq $me && $trust eq "trusted" && $blind} {
             set trust undecided

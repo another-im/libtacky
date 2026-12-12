@@ -1,7 +1,7 @@
 # Tests for the archive of one's own devices (history.tcl,
 # https://ns.another.im/history/0): who is answered and who is not, what a
 # page holds for each of the three questions (by ids, a range of a chat,
-# the chats), that a verified device needs no yes (since 1.3.11), what the asking device asks for and what
+# the chats), that a verified device needs no yes (since 1.4.0), what the asking device asks for and what
 # it keeps of a page, and the pull of a whole history. The other device is
 # played with an omemo_test_peer and a seal keypair (drafts_harness.tcl);
 # which devices are online is the module's OnlineDevices, set here
@@ -392,9 +392,9 @@ test history-holder-forgets-an-old-no {a refusal or a yes an older version kept 
     } -result {result 1 {}}
 
 # For our own devices "trusted" is "verified" (the owner's rulings, since
-# 1.3.11; pte_seal OwnDeviceVerified), and only a comparison trusts one; an
-# own device trusted blind before 1.3.11 keeps counting.
-test history-holder-answers-an-own-device-trusted-blind-before-1.3.11 {a device of ours trusted without comparing its key before 1.3.11 (the row trusted blind, as an older version left it) is answered and listed, though trust_list does not call it verified; one the blind-trust setting alone covers (undecided) is refused and not listed} \
+# 1.4.0; pte_seal OwnDeviceVerified), and only a comparison trusts one; an
+# own device trusted blind before 1.4.0 keeps counting.
+test history-holder-answers-an-own-device-trusted-blind-before-1.4.0 {a device of ours trusted without comparing its key before 1.4.0 (the row trusted blind, as an older version left it) is answered and listed, though trust_list does not call it verified; one the blind-trust setting alone covers (undecided) is refused and not listed} \
     {*}$h_env -body {
         set other [::drafts_h::other $acc 777]
         set third [::drafts_h::other $acc 888]
@@ -438,7 +438,7 @@ test history-holder-refuses-an-own-device-whose-new-key-is-pinned-until-it-is-ve
             $pinned [xsearch [h_answer n3] -get @type] [$::_client omemo trustOf $acc 777]
     } -result {forbidden forbidden undecided result trusted}
 
-test history-asker-asks-an-own-device-trusted-blind-before-1.3.11 {the asking side counts an own device trusted blind before 1.3.11 as well: such a device is asked, one the setting alone covers is not} \
+test history-asker-asks-an-own-device-trusted-blind-before-1.4.0 {the asking side counts an own device trusted blind before 1.4.0 as well: such a device is asked, one the setting alone covers is not} \
     {*}$h_env -body {
         set other [::drafts_h::other $acc 777]
         ::drafts_h::publishKey $acc $other
@@ -670,7 +670,7 @@ test history-asker-asks-only-a-verified-device {while no device of ours is verif
         list $none $a [h_rows bob@example.com] [h_evs Received]
     } -result {0 {} {} {}}
 
-test history-asker-waits-for-an-old-holder's-yes {a holder before 1.3.11 that says its user has not decided is let be a minute and the host told once; what was asked is asked again, at once when the holder says <ready/>, from that JID alone} \
+test history-asker-waits-for-an-old-holder's-yes {a holder before 1.4.0 that says its user has not decided is let be a minute and the host told once; what was asked is asked again, at once when the holder says <ready/>, from that JID alone} \
     {*}$h_env -body {
         set other [h_pair 777]
         h_pulled 777

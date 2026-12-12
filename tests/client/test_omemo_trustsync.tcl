@@ -1,5 +1,5 @@
 # Tests for the sync of the user's OMEMO trust decisions (omemo trust /
-# accept_identity): since 1.3.11 each decision an entry of the sync store's
+# accept_identity): since 1.4.0 each decision an entry of the sync store's
 # verified tier (omemo-trust/<jid>/<device>, docs/protocol/sync-0.md
 # section 7.4) at the decision's own stamp, sealed and signed, bound to the
 # key's fingerprint, never the blind-trust setting's; a decision from
@@ -304,11 +304,11 @@ test omemo-trustsync-list-from-an-own-device-not-verified-is-ignored {decisions 
     } -result {{{undecided 0} undecided 1 {} 1} {trusted 1}}
 
 # For our own devices "trusted" is "verified" (the owner's rulings of
-# 2026-12-12, since 1.3.11): pte_seal OwnDeviceVerified, the `-signer
+# 2026-12-12, since 1.4.0): pte_seal OwnDeviceVerified, the `-signer
 # verified` rule; and only a comparison trusts an own device, the host's
 # trust and accept_identity refusing one (OWN_VERIFY). A contact's devices
 # keep the old meaning.
-test omemo-trustsync-list-from-an-own-device-trusted-blind-before-1.3.11-applies {a trust list signed by an own device trusted blind before 1.3.11 (the row as an older version left it) applies, while trust_list still says that device is not verified; a contact's device trusted blind stays unverified and leaves blind trust on for that contact} \
+test omemo-trustsync-list-from-an-own-device-trusted-blind-before-1.4.0-applies {a trust list signed by an own device trusted blind before 1.4.0 (the row as an older version left it) applies, while trust_list still says that device is not verified; a contact's device trusted blind stays unverified and leaves blind trust on for that contact} \
     {*}$ot_env -body {
         set other [::drafts_h::other $acc 777]
         ::drafts_h::up $::_client $acc laptop
@@ -399,7 +399,7 @@ test omemo-trustsync-the-host-cannot-accept-an-own-device-new-key {accept_identi
         list $refused $own [lindex [ot_row 4242] 0] [expr {[lindex [ot_row 4242] 2] eq [$h2 fingerprint]}]
     } -result {{{OMEMO OWN_VERIFY} OWN_VERIFY 1} {trusted 1 1} undecided 1}
 
-test omemo-trustsync-own-device-new-key-accepted-elsewhere-starts-over-undecided {an own device whose changed key another own device (one that counts) accepted starts over undecided under that key here, not trusted (round one of 1.3.11 left it trusted blind): it is trusted again only through a comparison} \
+test omemo-trustsync-own-device-new-key-accepted-elsewhere-starts-over-undecided {an own device whose changed key another own device (one that counts) accepted starts over undecided under that key here, not trusted (round one of 1.4.0 left it trusted blind): it is trusted again only through a comparison} \
     {*}$ot_env -body {
         set other [::drafts_h::other $acc 777]
         set third [::drafts_h::other $acc 888]

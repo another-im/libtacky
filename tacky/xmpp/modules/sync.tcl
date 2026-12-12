@@ -180,7 +180,7 @@ tacky::type tacky_sync {
     typevariable MAX_BUCKET 49152
     typevariable MAX_BYTES 1048576
     typevariable MAX_ENTRIES 4096
-    # The open tier's own, since 1.3.11 (the hosts' entries: 4 MiB, by the
+    # The open tier's own, since 1.4.0 (the hosts' entries: 4 MiB, by the
     # owner's ruling of 2026-12-12); the verified and secret tiers keep the
     # three above. 64 buckets of 128 KiB leave room for 4 MiB spread
     # unevenly, and a sealed bucket stays under a 256 KiB stanza.

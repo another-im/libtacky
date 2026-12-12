@@ -133,7 +133,7 @@ test chatlist-sync-int-the-move-from-an-old-node {a pinned chats list published 
         set jids [chats 3]
         lassign $jids old1 old2 old3
         rows $a $jids
-        # A as it was before 1.3.11: pins of its own, stamped, and an older
+        # A as it was before 1.4.0: pins of its own, stamped, and an older
         # device's newer list on the node, sealed and signed (by A itself:
         # a device the old rule takes).
         set t0 [expr {[clock microseconds] - 60000000}]

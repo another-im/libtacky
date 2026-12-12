@@ -18948,7 +18948,7 @@ proc ExtractSfsAttachments {msgNode {body ""}} {
     # attachment with no url -- the bytes are on the device the session went
     # to, or nowhere here. The older form, a share with no source beside a
     # <p2p xmlns='https://ns.another.im/p2p/0' sid/> (written until 1.0.8),
-    # is not read since 1.3.11: the <p2p/> is an unknown element.
+    # is not read since 1.4.0: the <p2p/> is an unknown element.
     set author [xsearch $msgNode -get @from]
     if {$author ne "" && [jid valid $author]} { set author [jid bare $author] } else { set author "" }
     set body [string trim $body]

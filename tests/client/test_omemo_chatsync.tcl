@@ -1,5 +1,5 @@
 # Tests for the sync of the per-chat OMEMO choice (omemo set_enabled /
-# set_mode): since 1.3.11 one entry per chat in the sync store's verified
+# set_mode): since 1.4.0 one entry per chat in the sync store's verified
 # tier (omemo-chat/<jid>, sync.tcl, docs/protocol/sync-0.md section 7.4),
 # sealed and signed, never in clear; another own device's entry applied
 # here and told to the hosts, a tombstone back to the default, one from an

@@ -1,12 +1,12 @@
 # Pinned chats (`https://ns.another.im/chatpins/0`)
 
-> **Superseded in 1.3.11** by the sync store's open tier, an entry
+> **Superseded in 1.4.0** by the sync store's open tier, an entry
 > `chatpin/<chat>` `{"weight":N}` per pinned chat
 > ([sync-0.md](sync-0.md) section 7.4), so pins made on two devices at
 > once both hold. The store's open tier takes an item signed by any own
 > device OMEMO encrypts to: the signer rule loosens from verified to usable
 > by the owner's ruling (chat-list organisation decides nothing about
-> security). Each device of 1.3.11 reads this node once, under the rules
+> security). Each device of 1.4.0 reads this node once, under the rules
 > below, to move its list into the store (section 7.5), and never reads,
 > writes or advertises it again; the node is not deleted. A device of
 > 1.3.10 sees the node as it was last written and goes on reading and
@@ -19,10 +19,10 @@
 | | |
 |---|---|
 | **Namespace** | `https://ns.another.im/chatpins/0` (node and payload) |
-| **Status** | Superseded in v1.3.11 by `chatpin/<chat>` in [sync-0.md](sync-0.md) (read once to move it, never written) |
+| **Status** | Superseded in v1.4.0 by `chatpin/<chat>` in [sync-0.md](sync-0.md) (read once to move it, never written) |
 | **Since** | libtacky v1.0.0-beta1 |
 | **Code** | `tacky/xmpp/modules/chatlist.tcl` (`pin`, `unpin`, `move`), `tacky/xmpp/modules/pte_seal.tcl` (`tacky_pte_list`) |
-| **Disco feature** | `https://ns.another.im/chatpins/0+notify` (XEP-0163 notification filter) until v1.3.10; none since v1.3.11. No plain feature. |
+| **Disco feature** | `https://ns.another.im/chatpins/0+notify` (XEP-0163 notification filter) until v1.3.10; none since v1.4.0. No plain feature. |
 | **Depends on** | XEP-0060, XEP-0163, XEP-0223, XEP-0477, [sealed-1.md](sealed-1.md) |
 
 ## 1. Purpose and requirements
@@ -42,11 +42,11 @@ this list pins any chat: a one-to-one chat, a room, a room private message.
 - Since 1.1.0-beta1 a list is read only when signed by this device or one
   the user verified; before, any own device OMEMO would encrypt to. The
   wire is unchanged.
-- Since 1.3.11 an own device counts as one the user verified when it is
+- Since 1.4.0 an own device counts as one the user verified when it is
   trusted here, here as for every `-signer verified` list
   ([sealed-1.md §5.2](sealed-1.md#52-reading)), and only a comparison
   trusts one (the verify window, a scanned code, a device link, or such a
-  verification synced); one trusted before 1.3.11 without a comparison
+  verification synced); one trusted before 1.4.0 without a comparison
   still counts, and one the blind-trust setting alone covers (undecided)
   does not. The wire is unchanged.
 

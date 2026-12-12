@@ -3,10 +3,10 @@
 | | |
 |---|---|
 | **Namespace** | `https://ns.another.im/directory/0` (disco feature; `<listing/>` and `<unlist/>` iq payloads) |
-| **Status** | Deprecated since 1.3.11: superseded by XEP-0077 registration with the directory (below), spoken only to a directory that does not advertise `jabber:iq:register`. Client side (`search listing`, `search unlist`). features.md: 🔵 MOSTLY, under XEP-0055 and XEP-0077 |
+| **Status** | Deprecated since 1.4.0: superseded by XEP-0077 registration with the directory (below), spoken only to a directory that does not advertise `jabber:iq:register`. Client side (`search listing`, `search unlist`). features.md: 🔵 MOSTLY, under XEP-0055 and XEP-0077 |
 | **Since** | libtacky v1.1.0-beta1 (the service left libtacky in 1.3.0) |
 | **Code** | `tacky/xmpp/modules/search.tcl` |
-| **Depends on** | XEP-0030, XEP-0055 (the search), XEP-0077 (the listing since 1.3.11), XEP-0004 |
+| **Depends on** | XEP-0030, XEP-0055 (the search), XEP-0077 (the listing since 1.4.0), XEP-0004 |
 
 A people directory finds an address by a person's name, phone number or
 personal code; the search is plain XEP-0055 (`search fields`, `search
@@ -17,7 +17,7 @@ specified with its code in the server repository, anotherim-server's
 `directory/` (`directory/docs/directory-0.md`), the single source of truth
 for the protocol.
 
-Since 1.3.11 the listing is XEP-0077 addressed to the directory, as one
+Since 1.4.0 the listing is XEP-0077 addressed to the directory, as one
 registers with a gateway: any client with a "register with a service"
 screen can list a user, and no namespace of ours is needed. This
 document's `<listing/>` and `<unlist/>` stay for a directory that has not

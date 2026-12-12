@@ -174,7 +174,7 @@ test sync-refuses-bad-arguments {the reserved namespace, a malformed one, an emp
         lappend out [dict get [$::_client sync status] entries]
     } -result {BAD_NS BAD_NS BAD_KEY BAD_KEY BAD_VALUE BAD_VALUE 0}
 
-test sync-bucket-limit {a write that would take its bucket past 128 KiB (the open tier's, since 1.3.11) is refused and the bucket stays as it was} \
+test sync-bucket-limit {a write that would take its bucket past 128 KiB (the open tier's, since 1.4.0) is refused and the bucket stays as it was} \
     {*}$sync_env -body {
         sync_up
         set bid [sync_bid shared a]

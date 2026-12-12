@@ -4,9 +4,9 @@
 |---|---|
 | **Namespaces** | `https://ns.another.im/sync/0` (the private store: payloads, and the nodes `…/sync/0`, `…/sync/0#verified`, `…/sync/0#secret`), `https://ns.another.im/shared/0` (items shared with contacts: nodes and payloads; the bytes in `…#data`) |
 | **Status** | Implemented (docs/features.md: 🔵 MOSTLY) |
-| **Since** | v1.3.0; the verified and secret tiers and libtacky's own entries since 1.3.11 |
+| **Since** | v1.3.0; the verified and secret tiers and libtacky's own entries since 1.4.0 |
 | **Code** | `tacky/xmpp/modules/sync.tcl` (the store), `tacky/xmpp/modules/shared.tcl` (shared items), `tacky/xmpp/modules/cleanup.tcl` (the 1.3 betas' data deleted once), `tacky/xmpp/modules/pte_seal.tcl` (the seal) |
-| **Disco feature** | `https://ns.another.im/sync/0+notify`, `https://ns.another.im/sync/0#verified+notify`, `https://ns.another.im/sync/0#secret+notify` (since 1.3.11); `https://ns.another.im/shared/0/open+notify`, `…/presence+notify`, `…/roster+notify`, `…/whitelist+notify` |
+| **Disco feature** | `https://ns.another.im/sync/0+notify`, `https://ns.another.im/sync/0#verified+notify`, `https://ns.another.im/sync/0#secret+notify` (since 1.4.0); `https://ns.another.im/shared/0/open+notify`, `…/presence+notify`, `…/roster+notify`, `…/whitelist+notify` |
 | **Depends on** | XEP-0060, XEP-0163, XEP-0223, XEP-0477, [sealed-1.md](sealed-1.md), [drafts-keys-0.md](drafts-keys-0.md) |
 
 ## 1. Purpose
@@ -54,7 +54,7 @@ counting as entries:
 
 | tier | bytes | entries | per bucket |
 |---|---|---|---|
-| open, since 1.3.11 | 4 MiB | 16384 | 128 KiB |
+| open, since 1.4.0 | 4 MiB | 16384 | 128 KiB |
 | open, 1.3.0 to 1.3.10 | 1 MiB | 4096 | 48 KiB |
 | verified, secret | 1 MiB | 4096 | 48 KiB |
 
@@ -79,8 +79,8 @@ rules a reader and a writer apply to the seal (§6):
 | tier | node | signer | recipients | holds | since |
 |---|---|---|---|---|---|
 | open | `https://ns.another.im/sync/0` | usable | usable | hosts' entries; libtacky's chat-list organisation and mute | 1.3.0 |
-| verified | `https://ns.another.im/sync/0#verified` | verified | usable | libtacky's security choices (trust, encryption, auto-download senders) | 1.3.11 |
-| secret | `https://ns.another.im/sync/0#secret` | verified | verified | the Matrix cross-signing seeds | 1.3.11 |
+| verified | `https://ns.another.im/sync/0#verified` | verified | usable | libtacky's security choices (trust, encryption, auto-download senders) | 1.4.0 |
+| secret | `https://ns.another.im/sync/0#secret` | verified | verified | the Matrix cross-signing seeds | 1.4.0 |
 
 *usable*: an own device OMEMO would encrypt to; *verified*: this device or
 an own device the user verified (not blind trust). Hosts read and write
@@ -382,7 +382,7 @@ own place for a secret chat's draft and pins, and clears them
 (`setting set` with an empty value). A backup leaves them out, as it
 leaves out everything of a secret chat.
 
-### 7.4 libtacky's own entries (space `tacky`, since 1.3.11)
+### 7.4 libtacky's own entries (space `tacky`, since 1.4.0)
 
 The lists libtacky kept on nodes of their own move into the store, one
 entry per element, so concurrent changes on two devices merge per element
@@ -392,24 +392,24 @@ element a tombstone. Each type's lane fills in its row's details.
 
 | old node | tier | key | value | since |
 |---|---|---|---|---|
-| `mute/0` | open | `mute/<chat>` (a bare JID, `room@service?join` for a room) | `{"muted":b,"mentions":b,"quiet":b,"until":"never"\|RFC 3339,"back":"all\|quiet\|mentions\|none"}` in this order, the old `<chat/>` attributes, absent ones left out: `quiet` on every chat not muted, `until` only for a mute with an end or `never`, `back` only on a room's mute with an end. Every chat a policy was set for has one (an unmuted one too: it comes before a room's XEP-0492 setting); never a secret chat. A tombstone is the kind's default | 1.3.11 |
-| `chatpins/0` | open | `chatpin/<chat>` | `{"weight":N}`, the order ascending weight, ties by key; a pin goes after the highest weight (+1024), a move writes the moved chat alone midway between its new neighbours while there is room, else every pin again 1024 apart; an unpin is a tombstone | 1.3.11 |
-| `chatunread/0` | open | `unread/<chat>` | `{"ts":N}`, the moment the mark was made (microseconds, the old `<chat ts/>`); a mark taken away is a tombstone | 1.3.11 |
-| `folders/0` private list | open | `folders/<room>` | `["name",…]`, the room's groups (trimmed, not empty, at most 64, sorted) for a room with no bookmark, `<room>` its bare JID in lower case | 1.3.11 |
-| `chatlist-channels/0` | open | `channels/<room>` | `["jid",…]`, the channels' bare JIDs in order, the room's own never; no node: each device moves its bookmarks' old element once, at that moment's stamp, for a room the store holds nothing for | 1.3.11 |
-| `autofetch-senders/0` | verified | `sender/<jid>` (a bare JID), `sender/<room>/<occupant-id>` (a room's occupant whose JID it hides) | `{}`; `{"nick":N}` for an occupant (the nick when trusted, at most 128 characters, deciding nothing); the old list's stamp at the move | 1.3.11 |
-| `omemo-chats/0` | verified | `omemo-chat/<jid>` | `{"enabled":true\|false,"mode":"auto\|modern\|legacy"}`: `<jid>` a chat's bare JID (a room's without `?join`), `enabled` left out when the chat was never switched, `mode` always written; the default (no switch, `auto`) is no entry. Applied once the device moved; an entry whose JID, `enabled` or `mode` is not one of these is left out | 1.3.11 |
-| `omemo-trust/0` | verified | `omemo-trust/<jid>/<device>` | `{"fp":F,"state":S}` and `"blind":true` on an `undecided` that takes a verification back (the old `<device/>`'s attributes; `<jid>` bare, `<device>` the device id), at the decision's own stamp: `fp` the key's fingerprint, `state` `trusted`, `blind`, `untrusted`, `undecided` or `accepted`. Applied under omemo-trust-0.md §5's rules (same key, waiting for the pin, a verification kept, an entry about this device kept but never applied); a compacted accepted key is a tombstone just past its decision, which drops an older accepted key on the other devices and never a decision by hand | 1.3.11 |
-| `matrix-verified/0` | verified | `matrix-verified/<mxid>` | `{"master","signed"}`: the master key we verified and our user-signing key's signature of it (canonical JSON as a string; left out when there is none), at the verification's own stamp; the newer stamp wins per user as in the old list; a tombstone drops the verification (the user's devices keep their trust) | 1.3.11 |
-| `matrix-secrets/0` | secret | `matrix-secrets` | `{"master","self","user","backup"}`: the three seeds (base64 of 32 bytes) and the key backup's `<backup/>` as XML text (`version` and `key`, or `state='off'`; left out when there is none), at the newer of the seeds' and the backup's stamps; a tombstone is ignored. No device makes seeds while the tier's read failed or the key's bucket did not open there | 1.3.11 |
-| (marker) | the type's tier | `moved/<type>` | `{}`, never deleted (§7.5) | 1.3.11 |
+| `mute/0` | open | `mute/<chat>` (a bare JID, `room@service?join` for a room) | `{"muted":b,"mentions":b,"quiet":b,"until":"never"\|RFC 3339,"back":"all\|quiet\|mentions\|none"}` in this order, the old `<chat/>` attributes, absent ones left out: `quiet` on every chat not muted, `until` only for a mute with an end or `never`, `back` only on a room's mute with an end. Every chat a policy was set for has one (an unmuted one too: it comes before a room's XEP-0492 setting); never a secret chat. A tombstone is the kind's default | 1.4.0 |
+| `chatpins/0` | open | `chatpin/<chat>` | `{"weight":N}`, the order ascending weight, ties by key; a pin goes after the highest weight (+1024), a move writes the moved chat alone midway between its new neighbours while there is room, else every pin again 1024 apart; an unpin is a tombstone | 1.4.0 |
+| `chatunread/0` | open | `unread/<chat>` | `{"ts":N}`, the moment the mark was made (microseconds, the old `<chat ts/>`); a mark taken away is a tombstone | 1.4.0 |
+| `folders/0` private list | open | `folders/<room>` | `["name",…]`, the room's groups (trimmed, not empty, at most 64, sorted) for a room with no bookmark, `<room>` its bare JID in lower case | 1.4.0 |
+| `chatlist-channels/0` | open | `channels/<room>` | `["jid",…]`, the channels' bare JIDs in order, the room's own never; no node: each device moves its bookmarks' old element once, at that moment's stamp, for a room the store holds nothing for | 1.4.0 |
+| `autofetch-senders/0` | verified | `sender/<jid>` (a bare JID), `sender/<room>/<occupant-id>` (a room's occupant whose JID it hides) | `{}`; `{"nick":N}` for an occupant (the nick when trusted, at most 128 characters, deciding nothing); the old list's stamp at the move | 1.4.0 |
+| `omemo-chats/0` | verified | `omemo-chat/<jid>` | `{"enabled":true\|false,"mode":"auto\|modern\|legacy"}`: `<jid>` a chat's bare JID (a room's without `?join`), `enabled` left out when the chat was never switched, `mode` always written; the default (no switch, `auto`) is no entry. Applied once the device moved; an entry whose JID, `enabled` or `mode` is not one of these is left out | 1.4.0 |
+| `omemo-trust/0` | verified | `omemo-trust/<jid>/<device>` | `{"fp":F,"state":S}` and `"blind":true` on an `undecided` that takes a verification back (the old `<device/>`'s attributes; `<jid>` bare, `<device>` the device id), at the decision's own stamp: `fp` the key's fingerprint, `state` `trusted`, `blind`, `untrusted`, `undecided` or `accepted`. Applied under omemo-trust-0.md §5's rules (same key, waiting for the pin, a verification kept, an entry about this device kept but never applied); a compacted accepted key is a tombstone just past its decision, which drops an older accepted key on the other devices and never a decision by hand | 1.4.0 |
+| `matrix-verified/0` | verified | `matrix-verified/<mxid>` | `{"master","signed"}`: the master key we verified and our user-signing key's signature of it (canonical JSON as a string; left out when there is none), at the verification's own stamp; the newer stamp wins per user as in the old list; a tombstone drops the verification (the user's devices keep their trust) | 1.4.0 |
+| `matrix-secrets/0` | secret | `matrix-secrets` | `{"master","self","user","backup"}`: the three seeds (base64 of 32 bytes) and the key backup's `<backup/>` as XML text (`version` and `key`, or `state='off'`; left out when there is none), at the newer of the seeds' and the backup's stamps; a tombstone is ignored. No device makes seeds while the tier's read failed or the key's bucket did not open there | 1.4.0 |
+| (marker) | the type's tier | `moved/<type>` | `{}`, never deleted (§7.5) | 1.4.0 |
 
 What stays outside: a room's XEP-0492 `<notify/>` and XEP-0469 `<pinned/>`
 bookmark extensions (other clients and older devices follow them), the
 `folders/0` bookmark extension and its gateway query, and a secret chat's
 (OTR, MTProto) pins and unread state, which stay on the device.
 
-### 7.5 Moving a list into the store (since 1.3.11)
+### 7.5 Moving a list into the store (since 1.4.0)
 
 The owner of each type keeps its local copy as the working copy: a local
 change goes into the store, a change from the store is applied locally

@@ -1,6 +1,6 @@
 # A chat marked unread (chatlist mark_unread, since 1.2.4) travels between
 # two devices of one account through a real server's sync store (since
-# 1.3.11 the open tier's entry unread/<chat>, docs/protocol/sync-0.md
+# 1.4.0 the open tier's entry unread/<chat>, docs/protocol/sync-0.md
 # section 7.4; before, the node https://ns.another.im/chatunread/0), sealed
 # to the account's devices. Device B comes
 # up first so its seal key is there; device A (a store on disk, as a

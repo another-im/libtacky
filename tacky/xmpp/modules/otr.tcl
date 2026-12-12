@@ -53,7 +53,7 @@
 #   smp_abort  -jid FULL
 #   resources  -jid BARE           the contact's online full JIDs, best first
 #   pull       -event State -jid FULL
-# Advertised: XEP-0378's urn:xmpp:otr:0 (since 1.3.11) and
+# Advertised: XEP-0378's urn:xmpp:otr:0 (since 1.4.0) and
 # https://ns.another.im/otr/0 (deprecated, kept through 1.3 for 1.3.10 peers)
 # in disco#info and the caps hash while otr_enabled is on
 # (docs/protocol/otr-0.md), so a peer's front end can tell before it asks

@@ -4,13 +4,13 @@
 # around the drafts' seal, and are read back from another own device; an
 # item naming another account, another mechanism, or sealed for another
 # node is refused. The old mute list (https://ns.another.im/mute/0) is
-# read once since 1.3.11, at the move into the sync store, under these
+# read once since 1.4.0, at the move into the sync store, under these
 # rules and its replay rule (pte_move); a device without an OMEMO identity
 # no longer publishes it in clear. The wrapper itself refuses what is
 # malformed; disco#info says urn:xmpp:pte:0; pubsub's internal openItem /
 # encryptItem round-trip.
 # A <draft/> of https://ns.another.im/drafts/1, the first sealed envelope,
-# is refused since 1.3.11 as any other element. OMEMO 2 as the mechanism
+# is refused since 1.4.0 as any other element. OMEMO 2 as the mechanism
 # is test_pte_omemo.tcl's.
 # protocols: omemo
 package require tcltest

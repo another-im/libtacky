@@ -2,7 +2,7 @@
 # again for a new recipient"): when an own device's seal key arrives (or a
 # trust decision makes it a recipient), every synced item this device can
 # open that lacks a key for it -- the synced lists, a node declared
-# resealable (a test list here; the old mute list was one until 1.3.11),
+# resealable (a test list here; the old mute list was one until 1.4.0),
 # the sync store's buckets and head (sync.tcl) -- goes up again with the same text and the same
 # stamp, sealed to it too; an item another device already sealed to it stays;
 # a device blind trust no longer covers (a device of ours verified) is sealed
@@ -17,7 +17,7 @@ package require tacky::draftsharness
 
 set acc user@example.com
 # A one-item node declared resealable by the suite (chatsync.tcl's mute
-# list stood here until it moved into the sync store in 1.3.11).
+# list stood here until it moved into the sync store in 1.4.0).
 set NS_LIST urn:test:list:0
 # The sync store stands where the message pins and the drafts were: two of
 # its buckets (sync.tcl), named by the old names' ids in the helpers below.
@@ -85,7 +85,7 @@ proc rs_id {node id} {
 # The account's synced state on the server as device 777 left it, sealed to
 # the devices $os: the test list, the message pins, the pinned chats and a
 # draft for bob, all stamped $ts. The pinned chats' node (chatpins/0) is an
-# old node since 1.3.11, read once to move it into the sync store and never
+# old node since 1.4.0, read once to move it into the sync store and never
 # sealed again: its item keeps the recipients it had (the third of each
 # result below).
 proc rs_seed {o os ts} {

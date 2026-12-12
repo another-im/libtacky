@@ -255,7 +255,7 @@ test senders-the-wire-verbs {trust_sender, trusted_senders, untrust_sender and s
         lappend out [tacky file trusted_senders -acc $::acc]
     } -result {0 {{jid carol@example.org room {} occupant_id {} nick {}}} 1 {}}
 
-# --- the sync store's verified tier (since 1.3.11) ---------------------------
+# --- the sync store's verified tier (since 1.4.0) ---------------------------
 #
 # Each sender one entry, sender/<jid> {} or sender/<room>/<occupant-id>
 # {"nick":N}, on https://ns.another.im/sync/0#verified; the old node

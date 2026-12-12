@@ -71,7 +71,7 @@
 #   unread/<chat>   {"ts":MICROSECONDS}
 # A secret chat's pin and mark are this device's alone.
 #
-# Before 1.3.11 the pins, the marks and the private groups (below) went
+# Before 1.4.0 the pins, the marks and the private groups (below) went
 # whole, sealed, on nodes of their own (https://ns.another.im/chatpins/0,
 # chatunread/0, folders/0's private list), a newer list replacing the
 # other. Each device reads them once, at its first session with the sync

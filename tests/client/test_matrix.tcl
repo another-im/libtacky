@@ -873,7 +873,7 @@ test matrix-a-joined-room-is-asked-its-room-info \
     } -result {0 1 ROOM 0 0}
 
 test matrix-a-synced-verification-verifies-the-users-devices \
-    {a verification from another of our devices (the sync store's verified tier, matrix-verified/<mxid>, since 1.3.11) verifies the user here and every device of theirs that chains to the master key, as the SAS did on the device that ran it, and tells the host (<Members>, <State>) of the chats it touches; a device not cross-signed and a blocked one stay as they are} \
+    {a verification from another of our devices (the sync store's verified tier, matrix-verified/<mxid>, since 1.4.0) verifies the user here and every device of theirs that chains to the master key, as the SAS did on the device that ran it, and tells the host (<Members>, <State>) of the chats it touches; a device not cross-signed and a blocked one stay as they are} \
     {*}$::mxg::common -body {
         ::mxg::up c
         c message send -chat $::mxg::BOBJID -body "hi"
@@ -2100,7 +2100,7 @@ test matrix-an-empty-encryption-answer-fails-a-new-dms-message \
 # result names no user id (OnRegistered's "answered no user id"), where
 # the absent node threw.
 
-# ---- the sync store (since 1.3.11: docs/protocol/sync-0.md 7.4, 7.5) -----------------------
+# ---- the sync store (since 1.4.0: docs/protocol/sync-0.md 7.4, 7.5) -----------------------
 
 test matrix-sync-local-changes-are-store-entries \
     {a reset of the cross-signing keys writes the seeds to the secret tier (matrix-secrets, {"master","self","user"} in that order, at the seeds' stamp) and each user verified here to the verified tier (matrix-verified/<mxid>, {"master"} with no signature to give, at the verification's stamp)} \
@@ -2271,7 +2271,7 @@ proc ::mxs::bucketFrom {o node key value ts} {
 }
 
 test matrix-sync-the-old-lists-move-in-once-at-their-own-stamps \
-    {a device that held verified users before 1.3.11 reads matrix-verified/0 once under the old rule (signed by an own device the user verified: merged per user, the newer stamp winning) and matrix-secrets/0 once; every element lands in the store at its own stamp, the seeds and the backup's word "off" at the item's; both tiers are marked moved and the device too} \
+    {a device that held verified users before 1.4.0 reads matrix-verified/0 once under the old rule (signed by an own device the user verified: merged per user, the newer stamp winning) and matrix-secrets/0 once; every element lands in the store at its own stamp, the seeds and the backup's word "off" at the item's; both tiers are marked moved and the device too} \
     {*}$::mxs::env -body {
         set o [::mxs::other]
         ::mxs::up

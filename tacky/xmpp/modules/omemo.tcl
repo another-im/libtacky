@@ -138,7 +138,7 @@
 # (omemo.blind_trust, omemo.enabled.<jid>, omemo.mode.<jid>,
 # omemo.device_label); the switches and modes sync to our other devices
 # through the sync store's verified tier, as do trust decisions
-# (omemo-chat/<jid> and omemo-trust/<jid>/<device> since 1.3.11; before,
+# (omemo-chat/<jid> and omemo-trust/<jid>/<device> since 1.4.0; before,
 # https://ns.another.im/omemo-chats/0 and https://ns.another.im/omemo-trust/0,
 # now each read once to move; below). Device
 # lists and bundles are not kept: they are what the server said this
@@ -178,7 +178,7 @@
 #      we hold no session with. Keys come from the JID's own device list
 #      and bundles (its PEP) and from 1:1 traffic its server delivered.
 #   7. A device of our own account becomes trusted only through a
-#      comparison (since 1.3.11): the host's trust and accept_identity
+#      comparison (since 1.4.0): the host's trust and accept_identity
 #      refuse one ({OMEMO OWN_VERIFY}); SetTrust, which the wire cannot
 #      reach, serves verify/0, a scanned trust URI, the device link and the
 #      Matrix SAS; a synced verification or a trust message from a device
@@ -9192,7 +9192,7 @@ tacky::type tacky_omemo {
     # our other devices as `blind` (RecordDecision), or as a verification
     # taken back when it was one.
     # A device of the account's own is trusted only through a comparison
-    # (since 1.3.11, the owner's second ruling of 2026-12-12): -state
+    # (since 1.4.0, the owner's second ruling of 2026-12-12): -state
     # trusted, with -blind or without, is refused for one with
     # {OMEMO OWN_VERIFY} and nothing changes; verify start is the way.
     # untrusted and undecided stay (decline, a trust taken back). The
@@ -9398,7 +9398,7 @@ tacky::type tacky_omemo {
     # {OMEMO FINGERPRINT_MISMATCH} and nothing changes. It starts over
     # undecided, or untrusted if it was: a new key does not undo a refusal.
     # A device of the account's own is refused with {OMEMO OWN_VERIFY}
-    # (since 1.3.11): its new key is looked at in the verify window, whose
+    # (since 1.4.0): its new key is looked at in the verify window, whose
     # start re-pins it (AcceptOwnKey).
     tackymethod accept_identity {args} {
         set peerJid [dict get $args -jid]
@@ -9456,7 +9456,7 @@ tacky::type tacky_omemo {
 
     # -- Synced with our other devices: the chats' switches and modes --------
     #
-    # Since 1.3.11 each chat with an explicit choice is one entry of the
+    # Since 1.4.0 each chat with an explicit choice is one entry of the
     # sync store's verified tier (sync.tcl, docs/protocol/sync-0.md section
     # 7.4), merged per key, the newer (ts, dev) winning:
     #   omemo-chat/<jid>  {"enabled":true|false,"mode":"auto|modern|legacy"}
@@ -9807,7 +9807,7 @@ tacky::type tacky_omemo {
     # trusted blind, `blind`, after 1.3.10; untrusted; back to undecided, or
     # to trusted blind from verified, undecided marked blind; or a new key
     # accepted) goes to our other devices through the sync store's verified
-    # tier (since 1.3.11; sync.tcl, docs/protocol/sync-0.md section 7.4),
+    # tier (since 1.4.0; sync.tcl, docs/protocol/sync-0.md section 7.4),
     # one entry per device decided about, bound to the key it was about:
     #   omemo-trust/<jid>/<device>  {"fp":F,"state":S,"blind":true}
     # stamped with the decision's own stamp, `blind` only on an undecided
@@ -10068,7 +10068,7 @@ tacky::type tacky_omemo {
     # blind, the verification alone taken back: TakeBackBlind) or accepted
     # (F accepted as the device's new key), T when, in microseconds. Merged per device, the
     # newest stamp winning, so a list no newer than the last applied or
-    # published (omemo.trust_sync_ts) is not read. Since 1.3.11 it is read
+    # published (omemo.trust_sync_ts) is not read. Since 1.4.0 it is read
     # once, to move it into the store (MoveTrust), and never written.
 
     # -- What the list keeps -------------------------------------------------
@@ -10277,8 +10277,8 @@ tacky::type tacky_omemo {
             set said ""
             if {$state eq "blind" && $jid eq $accountJid} {
                 # A device of our own is trusted only through a comparison
-                # (since 1.3.11): a blind trust of one, which a device of
-                # 1.3.10 or round one of 1.3.11 could still write, is not
+                # (since 1.4.0): a blind trust of one, which a device of
+                # 1.3.10 or round one of 1.4.0 could still write, is not
                 # applied; it is kept and carried on like any decision.
                 jlog inform "OMEMO $jid/$dev: trusted blind on another device of ours, not applied:\
                     our own devices are trusted only by comparing keys"

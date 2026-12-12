@@ -135,7 +135,7 @@ Host-visible
   `HistoryStatus.mode` is `off` or `auto`. A yes or no an older version
   kept is deleted at the next session: taking a device's verification back
   is how one stops it, and `history_sync` "0" turns the protocol off. A
-  holder before 1.3.11 still asks its user; the asker waits for it as
+  holder before 1.4.0 still asks its user; the asker waits for it as
   before (`<Waiting>`, `HistoryDevice.waiting`). docs/protocol/history-0.md
   §3.4.
 - The account's own devices are trusted only through a comparison (the
@@ -158,7 +158,7 @@ Host-visible
   cross-signing seeds; one the blind-trust setting alone covers
   (undecided) counts for none of it, and a contact's devices and
   `trust_list`'s `verified` are unchanged. RISK: an own device trusted
-  before 1.3.11 by a bare tap (blind or not) keeps counting; taking its
+  before 1.4.0 by a bare tap (blind or not) keeps counting; taking its
   trust back (`omemo trust -state undecided|untrusted`) ends that
   (history-0.md §5, omemo-trust-0.md §7, sealed-1.md §7, verify-0.md §5).
   A Conversations backup's TRUSTED own device is imported undecided.

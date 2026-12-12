@@ -888,7 +888,7 @@ tacky::type tacky_file {
     #
     # Kept in the account's settings (autofetch_senders, the entries;
     # autofetch_senders_ts, the stamp of the last change here) and, since
-    # 1.3.11, synced to the account's other devices as one entry per
+    # 1.4.0, synced to the account's other devices as one entry per
     # sender in the sync store's verified tier (docs/protocol/sync-0.md
     # section 7.4): key sender/<jid> with value {}, or
     # sender/<room>/<occupant-id> with {"nick":N}; a sender untrusted is a
@@ -1062,7 +1062,7 @@ tacky::type tacky_file {
         $client emit file <TrustedSenders> -senders [$self SendersView]
     }
 
-    # -- trusted senders in the sync store (since 1.3.11) -----------------
+    # -- trusted senders in the sync store (since 1.4.0) -----------------
 
     # 1 once this device moved its list into the store (sync moved; read
     # from the setting, as the constructor runs before the store's).

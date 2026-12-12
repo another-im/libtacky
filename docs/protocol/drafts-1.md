@@ -1,6 +1,6 @@
 # Sealed drafts, first envelope (`https://ns.another.im/drafts/1`)
 
-> **Removed in 1.3.11.** libtacky neither writes nor opens this envelope:
+> **Removed in 1.4.0.** libtacky neither writes nor opens this envelope:
 > a `<draft/>` of this namespace is refused as any element that is not a
 > `<sealed/>` of [sealed-1.md](sealed-1.md). No tagged release wrote the
 > name, so nothing is lost. The rest of this file describes the format as
@@ -9,7 +9,7 @@
 | | |
 |---|---|
 | **Namespace** | `https://ns.another.im/drafts/1` (an envelope element, no node of its own) |
-| **Status** | Removed in v1.3.11 (Legacy before: read, never written). Superseded by [`https://ns.another.im/sealed/1`](sealed-1.md). |
+| **Status** | Removed in v1.4.0 (Legacy before: read, never written). Superseded by [`https://ns.another.im/sealed/1`](sealed-1.md). |
 | **Since** | v0.9.9-alpha3 (under an older prefix); read as `https://ns.another.im/drafts/1` since v1.3.0-beta4 (its `urn:` name of README.md's rename table from v1.0.0-alpha7) |
 | **Code** | `tacky/xmpp/modules/pte_seal.tcl` (`::xmpp::client::pte_seal::seal`/`open`/`signature` with the default namespace), `tacky/xmpp/modules/chatsync.tcl:ApplyDraftItem` |
 | **Disco feature** | none |
@@ -33,7 +33,7 @@ lost; it never wrote one.
   associated data, the signature and the key label, so an envelope written
   under an earlier name would not open under this one anyway: in practice
   the reader finds nothing.
-- v1.3.11: no longer opened (`pte_seal.tcl` kindOf takes `sealed:1` only).
+- v1.4.0: no longer opened (`pte_seal.tcl` kindOf takes `sealed:1` only).
 
 ## 3. Wire format
 

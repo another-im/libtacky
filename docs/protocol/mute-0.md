@@ -1,6 +1,6 @@
 # Synced mute list (`https://ns.another.im/mute/0`)
 
-> **Superseded in 1.3.11** by the sync store's open tier: one entry
+> **Superseded in 1.4.0** by the sync store's open tier: one entry
 > `mute/<chat>` per chat ([sync-0.md §7.4](sync-0.md#74-libtackys-own-entries-space-tacky-since-1311)).
 > This node is read once per device to move its list into the store
 > (§7.5 there), then never read, written, sealed again or advertised; it is
@@ -16,10 +16,10 @@
 | | |
 |---|---|
 | **Namespace** | `https://ns.another.im/mute/0` (PEP node and payload) |
-| **Status** | Superseded in v1.3.11 by `mute/<chat>` entries of [sync/0](sync-0.md) (read once to move, never written) |
+| **Status** | Superseded in v1.4.0 by `mute/<chat>` entries of [sync/0](sync-0.md) (read once to move, never written) |
 | **Since** | v0.9.9-alpha3 (under an older prefix); `https://ns.another.im/mute/0` since v1.3.0-beta4 (its `urn:` name of README.md's rename table from v1.0.0-alpha7); sealed since v1.0.0-alpha5; `back` since v1.0.5; stamp order since 1.1.0-beta1; `quiet` since v1.3.0 |
-| **Code** | `tacky/xmpp/modules/chatsync.tcl` (since 1.3.11 the move: `OnSettled`, `OnOldRead`, `OldPayload`, `OldApply`, `Move`; until 1.3.10 `PublishMutes`, `StatePayloadOut`, `StatePayloadIn`, `ApplyMuteItem`), `tacky/xmpp/modules/notify.tcl` (the policy), `tacky/xmpp/modules/push.tcl` (push mute lists) |
-| **Disco feature** | `https://ns.another.im/mute/0+notify` until v1.3.10; none since v1.3.11 |
+| **Code** | `tacky/xmpp/modules/chatsync.tcl` (since 1.4.0 the move: `OnSettled`, `OnOldRead`, `OldPayload`, `OldApply`, `Move`; until 1.3.10 `PublishMutes`, `StatePayloadOut`, `StatePayloadIn`, `ApplyMuteItem`), `tacky/xmpp/modules/notify.tcl` (the policy), `tacky/xmpp/modules/push.tcl` (push mute lists) |
+| **Disco feature** | `https://ns.another.im/mute/0+notify` until v1.3.10; none since v1.4.0 |
 | **Depends on** | XEP-0163, XEP-0223, [sealed-1.md](sealed-1.md) |
 
 ## 1. Purpose and requirements
@@ -43,7 +43,7 @@ The whole list is one item; the last writer wins.
   here (§5). The wire is unchanged: every sealed list ever written carries
   its stamp on `<sealed/>`, covered by the signature, so the lists of
   v1.0.0-alpha5 to 1.0.x are ordered the same way.
-- Superseded in v1.3.11: read once to move into the sync store under the
+- Superseded in v1.4.0: read once to move into the sync store under the
   reader's rules of §5 (no publish, no `+notify`, no re-seal, no event
   handled); never written again, in clear or sealed.
 

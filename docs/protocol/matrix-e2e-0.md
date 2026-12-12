@@ -289,11 +289,11 @@ encrypted unless the installation setting `matrix_encrypt_dms` is `0`.
   uploads master and self-signing (`<signing-keys/>`). The seeds travel to
   the account's other devices sealed (pte_seal's `https://ns.another.im/sealed/1`),
   as one item of the private node `https://ns.another.im/matrix-secrets/0`
-  (superseded in 1.3.11 by the sync store's secret tier, sync-0.md §7.4;
+  (superseded in 1.4.0 by the sync store's secret tier, sync-0.md §7.4;
   megolm-0.md §8.2 says what a 1.3.10 device sees), sealed
   only to the own devices the user verified (never to one blind trust
   takes: a device the server adds would be one, so a single device keeps
-  the seeds alone until the user verifies another; since 1.3.11 an own
+  the seeds alone until the user verifies another; since 1.4.0 an own
   device trusted here counts as verified, and only a comparison trusts
   one, one trusted before without a comparison still counting,
   [sealed-1.md §5.2](sealed-1.md#52-reading)) and read only when

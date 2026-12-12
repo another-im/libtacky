@@ -45,11 +45,11 @@
 # larger ends earlier (Answer).
 #
 # The holder answers a device of ours that the user verified -- one
-# trusted here (pte_seal OwnDeviceVerified, since 1.3.11: only a
+# trusted here (pte_seal OwnDeviceVerified, since 1.4.0: only a
 # comparison trusts an own device; one trusted before by a bare tap still
 # counts), never one the blind-trust setting alone covers -- whose query is signed under the key
 # pinned for it and is no older than FRESH_MS, with no question to anyone:
-# the verification is the gate (since 1.3.11; before, the user's `allow`
+# the verification is the gate (since 1.4.0; before, the user's `allow`
 # was asked for each device too). Anything else is <forbidden/>, with
 # nothing said of why. At most REQUESTS_MAX queries and MESSAGES_MAX
 # messages in WINDOW_MS per device. The answered query ids (Seen) and
@@ -58,7 +58,7 @@
 # same (history-0 §5). The setting "0" turns the answering and the asking
 # off; any other value, or none, is on.
 #
-# A holder before 1.3.11 still answers a verified device nobody allowed
+# A holder before 1.4.0 still answers a verified device nobody allowed
 # there <pending xmlns=NS/> beside the <forbidden/>, and <ready xmlns=NS/>
 # (iq set) once its user said yes: the asker waits PENDING_MS (<Waiting>)
 # and asks again, at once on <ready/>.
@@ -83,7 +83,7 @@
 #   <Received> -count N -chats L -device D     messages kept from one page of our device D
 #   <Progress> -device D -done N -total N -kept N   a pull, per chat finished
 #   <Pulled>   -device D -kept N               a pull ended
-#   <Waiting>  -device D                       our device D, on a version before 1.3.11,
+#   <Waiting>  -device D                       our device D, on a version before 1.4.0,
 #                                              waits for its user's yes
 
 tacky::type tacky_history {
@@ -132,7 +132,7 @@ tacky::type tacky_history {
     # How long a device that answered nothing usable is not asked again,
     # one that said it answered us enough this hour, one whose answer did
     # not come in time, and one whose user has not said yes yet (a holder
-    # before 1.3.11).
+    # before 1.4.0).
     typevariable DEAF_MS 600000
     typevariable BOUND_MS 3600000
     typevariable LATE_MS 60000
@@ -165,7 +165,7 @@ tacky::type tacky_history {
     # found {{jid count last} ...} total N done N kept N}.
     variable Pull ""
     variable PullRead 0
-    # Our devices that wait for their user's yes (a holder before 1.3.11):
+    # Our devices that wait for their user's yes (a holder before 1.4.0):
     # device -> 1.
     variable WaitingFor {}
     # The holder: device id -> {requests {ms ...} messages {{ms n} ...}}.
@@ -173,7 +173,7 @@ tacky::type tacky_history {
     # Query ids answered, the last few hundred: a query is answered once.
     variable Seen {}
     # 1 once the module store's `allowed` (the yes and no of the versions
-    # before 1.3.11) was looked for and deleted.
+    # before 1.4.0) was looked for and deleted.
     variable AllowedGone 0
 
     constructor args {
@@ -317,7 +317,7 @@ tacky::type tacky_history {
         return $out
     }
 
-    # The yes and no of the versions before 1.3.11 (module store
+    # The yes and no of the versions before 1.4.0 (module store
     # `allowed`) are deleted the first time a session starts: verified
     # both ways is the one gate now, and an old no is not kept.
     method ForgetAllowed {} {
@@ -708,7 +708,7 @@ tacky::type tacky_history {
         $self Kick
     }
 
-    # The holder's user said yes (a holder before 1.3.11): its JID is asked
+    # The holder's user said yes (a holder before 1.4.0): its JID is asked
     # again now. From any other full JID of ours this does no more than
     # that.
     method OnReady {stanza} {
@@ -1055,7 +1055,7 @@ tacky::type tacky_history {
                         [Gunzip $gz $INFLATE_BYTES]]
                 } doc]
                 || [dict get $doc tag] ne "answer" || [dict get $doc ns] ne $NS} {
-            # Its user has not said yes yet (a holder before 1.3.11): it is
+            # Its user has not said yes yet (a holder before 1.4.0): it is
             # asked again in a while, or when it says <ready/>.
             if {[xsearch $stanza -get @type] eq "error" && [xsearch $stanza error pending -ns $NS] ne ""} {
                 $self Unask

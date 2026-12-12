@@ -58,13 +58,13 @@ Inside the room's bookmark's `<extensions/>`:
 
 ## 3. A room with no bookmark: the account's private list
 
-> **Superseded in 1.3.11** by the sync store's open tier, an entry
+> **Superseded in 1.4.0** by the sync store's open tier, an entry
 > `folders/<room>` `["name",…]` per room (the groups as below, sorted), a
 > tombstone for a room whose groups went ([sync-0.md](sync-0.md) section
 > 7.4), so groups changed for two rooms on two devices at once both hold.
 > The store's open tier takes an item signed by any own device OMEMO
 > encrypts to: the signer rule loosens from verified to usable by the
-> owner's ruling. Each device of 1.3.11 reads the node below once to move
+> owner's ruling. Each device of 1.4.0 reads the node below once to move
 > its list into the store (section 7.5), and never reads, writes or
 > advertises it again; the node is not deleted. A device of 1.3.10 sees the
 > node as it was last written and goes on with it alone or with other

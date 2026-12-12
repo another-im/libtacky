@@ -6,7 +6,7 @@
 # 1.2.13), so both ends of the call see the same seven
 # and read them aloud over it (ROBOTS.md 10.83, "The SAS" in calls.tcl);
 # and verify.tcl, two devices of one account comparing their OMEMO keys
-# (verify_sas, eight emoji, since 1.3.11).
+# (verify_sas, eight emoji, since 1.4.0).
 #
 # The derivation: every fingerprint normalised to its hex digits, upper
 # case; the set sorted (so a call's two ends agree whichever side is

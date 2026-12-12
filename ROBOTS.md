@@ -1187,7 +1187,7 @@ that moment (message:<OwnRead>: a message of ours, another device's
 XEP-0490 point), never on a point short of it, so a device catching up on
 reads made before the mark keeps it. A secret chat's mark stays here.
 Whether the built-in `unread` tag should take marked chats is the hosts'
-call (they apply TagFilter themselves); not done. Since 1.3.11 the marks, like
+call (they apply TagFilter themselves); not done. Since 1.4.0 the marks, like
 the pins, are entries of the sync store's open tier (`unread/<chat>`,
 `chatpin/<chat>`; sync-0.md section 7.4), the old nodes read once to move
 them in.
@@ -1261,7 +1261,7 @@ commit); microblog's SOCIAL_TYPES keep the stories node type, since
 `feeds` lists a service's social feeds whatever reads them, and the store
 drops module stories' module_state rows at its open.
 
-**Interactive verification of an own device (2026-12-12, since 1.3.11,
+**Interactive verification of an own device (2026-12-12, since 1.4.0,
 lane V).** https://ns.another.im/verify/0 (verify.tcl,
 docs/protocol/verify-0.md). No XEP compares OMEMO keys interactively, so
 ours. Decisions: sealed iqs between two full JIDs of the account (pte_seal
@@ -1295,14 +1295,14 @@ encrypted history from this device?", for the QR link, which verifies
 without a look at a fingerprint), so a holder of 1.3.0 to 1.3.10 answers a
 verified device only after `history allow` (`<pending/>` beside the
 `<forbidden/>` for a verified device nobody decided about, `<ready/>` when
-the user says yes), or with the setting `history_sync` "auto". In 1.3.11
+the user says yes), or with the setting `history_sync` "auto". In 1.4.0
 the owner dropped the question ("verified both ways = may sync"): `allow`,
 `deny`, `<Asked>` and the stored yes/no are gone, the holder answers every
 verified device, and the asker still reads an older holder's `<pending/>`
 and `<ready/>`. Biometry before a link is the host's. The same day the owner ruled
 that for OWN devices "trusted" = "verified": OwnDeviceVerified is the
 row's trust `trusted`, used by history/0 and every `-signer verified` /
-`-recipients verified` list (since 1.3.11 the sync store's verified and
+`-recipients verified` list (since 1.4.0 the sync store's verified and
 secret tiers); OwnVerified (what ends blind trust for our
 own devices), AnyVerified and trust_list's `verified` keep the compared
 key. His second ruling of that day: own devices are trusted ONLY through
@@ -1313,7 +1313,7 @@ MegolmVerified) call `omemo SetTrust`, which the wire does not dispatch;
 a synced non-blind decision and XEP-0450 write rows themselves; a synced
 `blind` for an own device is not applied; AcceptKey leaves an own device
 undecided (`verify start` on a key-changed own device re-pins with
-AcceptOwnKey first). Own devices trusted before 1.3.11 by a bare tap keep
+AcceptOwnKey first). Own devices trusted before 1.4.0 by a bare tap keep
 counting (no re-verification); that residual risk is written into
 history-0.md, omemo-trust-0.md, sealed-1.md and verify-0.md. A
 Conversations backup's TRUSTED own device comes in undecided. `<info/>`

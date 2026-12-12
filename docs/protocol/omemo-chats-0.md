@@ -1,6 +1,6 @@
 # Per-chat OMEMO choice (`https://ns.another.im/omemo-chats/0`)
 
-> **Superseded by sync/0 in 1.3.11.** Each chat's choice is an entry
+> **Superseded by sync/0 in 1.4.0.** Each chat's choice is an entry
 > `omemo-chat/<jid>` of the sync store's verified tier
 > ([sync-0.md §7.4](sync-0.md#74-libtackys-own-entries-space-tacky-since-1311)),
 > merged per chat. An updated device reads this node once, under the rules
@@ -16,10 +16,10 @@
 | | |
 |---|---|
 | **Namespace** | `https://ns.another.im/omemo-chats/0` (node and payload) |
-| **Status** | Superseded in v1.3.11 by `omemo-chat/<jid>` in [sync/0](sync-0.md) (read once to move, never written) |
+| **Status** | Superseded in v1.4.0 by `omemo-chat/<jid>` in [sync/0](sync-0.md) (read once to move, never written) |
 | **Since** | libtacky v1.0.0-beta4 |
 | **Code** | `tacky/xmpp/modules/omemo.tcl` (section "Synced with our other devices: the chats' switches and modes"), `tacky/xmpp/modules/pte_seal.tcl` (`tacky_pte_list`) |
-| **Disco feature** | `https://ns.another.im/omemo-chats/0+notify` (XEP-0163 notification filter) until 1.3.10; none since 1.3.11. No plain feature. |
+| **Disco feature** | `https://ns.another.im/omemo-chats/0+notify` (XEP-0163 notification filter) until 1.3.10; none since 1.4.0. No plain feature. |
 | **Depends on** | XEP-0060, XEP-0163, XEP-0223, XEP-0384, XEP-0477, [sealed-1.md](sealed-1.md) |
 
 ## 1. Purpose and requirements
@@ -39,11 +39,11 @@ shared by the account's devices.
 
 - `https://ns.another.im/omemo-chats/0`: the only version, always sealed under
   `https://ns.another.im/sealed/1`.
-- Since 1.3.11 an own device counts as one the user verified when it is
+- Since 1.4.0 an own device counts as one the user verified when it is
   trusted here, here as for every `-signer verified` list
   ([sealed-1.md §5.2](sealed-1.md#52-reading)), and only a comparison
   trusts one (the verify window, a scanned code, a device link, or such a
-  verification synced); one trusted before 1.3.11 without a comparison
+  verification synced); one trusted before 1.4.0 without a comparison
   still counts, and one the blind-trust setting alone covers (undecided)
   does not. The wire is unchanged.
 

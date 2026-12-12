@@ -181,7 +181,7 @@ proc chatpins_features {} {
     xsearch [lindex [$::_client conn get_written] end] query feature -gather @var
 }
 
-# This device as it was before 1.3.11, after a first session that moved
+# This device as it was before 1.4.0, after a first session that moved
 # nothing: not moved, the old node declared again, its pins $jids stamped
 # $ts (0: made before the sync).
 proc chatpins_as_before {jids ts} {

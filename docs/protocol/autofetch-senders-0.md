@@ -1,6 +1,6 @@
 # Trusted senders (`https://ns.another.im/autofetch-senders/0`)
 
-> **Superseded in 1.3.11.** The senders are synced as one entry each in
+> **Superseded in 1.4.0.** The senders are synced as one entry each in
 > the sync store's verified tier (`sender/<jid>`,
 > `sender/<room>/<occupant-id>`, [sync-0.md](sync-0.md) §7.4), merged per
 > sender. Each device reads this node once, under the rules below, to move
@@ -14,10 +14,10 @@
 | | |
 |---|---|
 | **Namespace** | `https://ns.another.im/autofetch-senders/0` (node and payload) |
-| **Status** | Superseded since 1.3.11 by the sync store's verified tier ([sync-0.md](sync-0.md) §7.4); read once per device for the move, never written |
+| **Status** | Superseded since 1.4.0 by the sync store's verified tier ([sync-0.md](sync-0.md) §7.4); read once per device for the move, never written |
 | **Since** | libtacky v1.3.0-beta6 |
 | **Code** | `tacky/xmpp/modules/file.tcl` (`trust_sender`, `untrust_sender`, `trusted_senders`, `SenderTrusted`), `tacky/xmpp/modules/pte_seal.tcl` (`tacky_pte_list`) |
-| **Disco feature** | `https://ns.another.im/autofetch-senders/0+notify` (XEP-0163 notification filter) until 1.3.10; none since 1.3.11. No plain feature. |
+| **Disco feature** | `https://ns.another.im/autofetch-senders/0+notify` (XEP-0163 notification filter) until 1.3.10; none since 1.4.0. No plain feature. |
 | **Depends on** | XEP-0060, XEP-0163, XEP-0223, XEP-0421, XEP-0477, [sealed-1.md](sealed-1.md) |
 
 ## 1. Purpose and requirements
@@ -37,11 +37,11 @@ senders, never servers: the auto-download hosts list
 - `https://ns.another.im/autofetch-senders/0`: the only version. Always
   sealed under `https://ns.another.im/sealed/1`, read only when signed by
   this device or one the user verified.
-- Since 1.3.11 an own device counts as one the user verified when it is
+- Since 1.4.0 an own device counts as one the user verified when it is
   trusted here, here as for every `-signer verified` list
   ([sealed-1.md §5.2](sealed-1.md#52-reading)), and only a comparison
   trusts one (the verify window, a scanned code, a device link, or such a
-  verification synced); one trusted before 1.3.11 without a comparison
+  verification synced); one trusted before 1.4.0 without a comparison
   still counts, and one the blind-trust setting alone covers (undecided)
   does not. The wire is unchanged.
 
@@ -82,7 +82,7 @@ Until 1.3.10 declared by `tacky/xmpp/modules/file.tcl` as `pte_seal sync
 autofetch-senders` with `-signer verified`, `-stamp sendersTs`, `-snapshot
 SendersItem`, `-apply ApplySendersItem`, `-lazy UsesSenders` (the node was
 read at `<Ready>` only once the account had a list; another device's list
-came as the node's PEP notification), no `-merge`. Since 1.3.11 it is a
+came as the node's PEP notification), no `-merge`. Since 1.4.0 it is a
 `-legacy 1` list (`file.tcl:SendersLegacy`), read only at the move's
 `want` with the same `-signer`, `-stamp` and `-apply`; the writer below is
 1.3.10's.

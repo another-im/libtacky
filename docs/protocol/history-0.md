@@ -26,20 +26,20 @@ Requirements:
   document a *verified* own device is one whose OMEMO row is `trusted`,
   under the key it holds now (`pte_seal.tcl:OwnDeviceVerified`): for the
   account's own devices "trusted" and "verified" are one thing (the
-  owner's ruling of 2026-12-12). From 1.3.11 only a comparison makes an
+  owner's ruling of 2026-12-12). From 1.4.0 only a comparison makes an
   own device trusted: the interactive verification (verify-0.md: the
   emoji, the fingerprints or its code), a scanned trust URI, the device
   link of omemo-link-0, or such a verification synced from an own device
   that itself counts (omemo-trust-0.md, non-blind entries; XEP-0450 trust
   messages); the host's `omemo trust -state trusted` and `omemo
   accept_identity` refuse an own device (`OWN_VERIFY`). An own device
-  trusted before 1.3.11 by a bare tap (blind or not) keeps counting
+  trusted before 1.4.0 by a bare tap (blind or not) keeps counting
   (section 5).
   The blind-trust *setting* does not count: a device the server adds to
   the account, which OMEMO encrypts to while it is undecided, must be
   told nothing and believed in nothing until the user decides.
 - No code is compared and nobody is asked, on either device: verified
-  both ways is the permission (since 1.3.11; before, the holder's user was
+  both ways is the permission (since 1.4.0; before, the holder's user was
   asked once for each device too, section 3.4). The one way to stop a
   verified device is to take its verification back; the setting
   `history_sync` "0" turns the protocol off for the account.
@@ -61,10 +61,10 @@ later (section 5).
 - `:0` (v1.3.0): the only version. It takes the place of
   history-transfer/0 and history-relay/0, which shipped in release
   candidates of 1.3.0 only.
-- v1.3.11, same namespace: the holder no longer asks its user. A query
+- v1.4.0, same namespace: the holder no longer asks its user. A query
   from a verified device is answered; `<pending/>` and `<ready/>` are
   sent no more and read as before (section 3.4). An own device counts
-  when it is trusted, which from 1.3.11 only a comparison makes it; one
+  when it is trusted, which from 1.4.0 only a comparison makes it; one
   trusted before by a bare tap still counts (sections 1, 5).
 
 ## 3. Wire format
@@ -245,7 +245,7 @@ message but not past one this device received itself and has not read. A
 kept message never alerts; each chat is told as a catch-up tells it
 (message `<CatchupDone>` with the count kept there).
 
-### 3.4 Before 1.3.11
+### 3.4 Before 1.4.0
 
 A holder of 1.3.0 to 1.3.10 also asked its user, once for each verified
 device, whether that device may fetch from it (`history allow`, `history
@@ -270,8 +270,8 @@ and, once the user said yes, sent
 
 to the full JIDs it had answered `<pending/>`.
 
-A holder of 1.3.11 sends neither and keeps no yes or no: what an older
-version kept is deleted. An asker of 1.3.11 still reads both from an
+A holder of 1.4.0 sends neither and keeps no yes or no: what an older
+version kept is deleted. An asker of 1.4.0 still reads both from an
 older holder: told `<pending/>` it waits (`history <Waiting>`) and asks
 again after a minute, or at once on `<ready/>`. `<ready/>` proves
 nothing: from another full JID of the account it makes the asker ask
@@ -319,14 +319,14 @@ the account; any other value ("auto", "1") or none leaves them on.
 
 ## 5. Security considerations
 
-- **An own device trusted before 1.3.11 by a bare tap.** From 1.3.11 no
+- **An own device trusted before 1.4.0 by a bare tap.** From 1.4.0 no
   own device becomes trusted without a comparison: the emoji or the
   fingerprints in the verify window (verify-0.md), a scanned code, or a
   device link (omemo-link-0); the host's `omemo trust -state trusted` and
   `omemo accept_identity` refuse one (`OWN_VERIFY`), and a synced `blind`
   entry for one is not applied. The only exposure left is an own device
   trusted by a bare tap (Trust or Trust blind, an accepted new key) BEFORE
-  1.3.11: it keeps counting, so it is handed the account's encrypted
+  1.4.0: it keeps counting, so it is handed the account's encrypted
   history, its signature is taken on the synced lists and the Matrix
   cross-signing seeds are sealed to it; a device the server once added to
   the account would be one. Taking its trust back (`omemo trust -state
@@ -341,7 +341,7 @@ the account; any other value ("auto", "1") or none leaves them on.
   linked in a moment's access to an unlocked device would otherwise carry
   the whole encrypted history away, and keep reading. A device linked by
   a QR code is verified without a look at a fingerprint, and since
-  1.3.11 it gets the past with no further question: the verification is
+  1.4.0 it gets the past with no further question: the verification is
   the gate, and there is no second look. So a host must ask for the
   device's own unlock (biometry, PIN, passphrase) before it shows a link
   (`account link_device`) or verifies a device, and should tell the

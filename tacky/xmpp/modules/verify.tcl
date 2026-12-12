@@ -37,7 +37,7 @@
 # only with both its own user's confirm and the other's <confirm/>, and
 # only while the key pinned for it is still the one the session began
 # with. That trust is the only way an own device becomes trusted from the
-# host (since 1.3.11: omemo trust and accept_identity refuse one with
+# host (since 1.4.0: omemo trust and accept_identity refuse one with
 # OWN_VERIFY), so it goes through omemo SetTrust, which the wire cannot
 # reach. start on a device whose key changed first pins the key it claims
 # (omemo AcceptOwnKey, undecided): pressing Verify is the user's word that
@@ -937,7 +937,7 @@ tacky::type tacky_verify {
 
     # Our other devices, listed, their key in, never decided about here, or
     # whose key changed (compromised, or a new key claimed: the window again,
-    # since 1.3.11): their trust_list rows with `online`.
+    # since 1.4.0): their trust_list rows with `online`.
     tackymethod undecided {args} {
         set h [$self Handle]
         if {$h eq ""} { return {} }

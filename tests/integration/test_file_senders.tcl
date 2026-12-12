@@ -8,7 +8,7 @@
 # The fetch itself is test_file.tcl's: the rig's upload service is on the
 # loopback, which an automatic fetch never dials (the host half). And a
 # sender juliet trusts on one device is trusted on her second one once the
-# two verified each other (the sync store's verified tier, since 1.3.11).
+# two verified each other (the sync store's verified tier, since 1.4.0).
 package require tcltest
 namespace import ::tcltest::*
 package require tacky::testhelpers::integration

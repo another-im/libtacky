@@ -1,6 +1,6 @@
 # https://ns.another.im/otr/0 — this device speaks OTR v3
 
-Status: Implemented (since 1.2.0), **deprecated since 1.3.11**: XEP-0378's
+Status: Implemented (since 1.2.0), **deprecated since 1.4.0**: XEP-0378's
 `urn:xmpp:otr:0` says the same and is advertised and read beside it. Ours
 stays advertised and read through the 1.3 line, for 1.3.10 peers, which
 know only it; 1.4 drops it. Code: `tacky/xmpp/modules/otr.tcl` (the
@@ -13,7 +13,7 @@ row's `otr_capable`).
 XEP-0378 (OTR Discovery, 0.1, Deferred) defines one disco feature,
 `urn:xmpp:otr:0`, for "this entity supports OTR". It does not say which
 OTR version; that is left to OTR's own negotiation, as it is here. Since
-1.3.11 a device advertises
+1.4.0 a device advertises
 
     <feature var='urn:xmpp:otr:0'/>
     <feature var='https://ns.another.im/otr/0'/>

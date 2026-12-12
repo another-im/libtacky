@@ -7,7 +7,7 @@
 # sealed before its key was published; A, back up, finds B's key and seals
 # every item again to it with the stamp it had; B, back up, reads the two
 # entries and the pinned chat, all three in the sync store's open tier
-# (signer rule `usable`; until 1.3.11 the pinned chats were a list of their
+# (signer rule `usable`; until 1.4.0 the pinned chats were a list of their
 # own, read only when signed by a device of ours the user verified), and
 # verifying A on B changes nothing of them. The second case has a
 # device of ours verified on A, so blind trust no longer covers B there:

@@ -37,7 +37,7 @@ So `https://ns.another.im/sealed/1` is a XEP-0477 mechanism of libtacky's own:
   the server unread.
 - The predecessor envelope, `<draft xmlns='https://ns.another.im/drafts/1'/>`, sealed
   drafts only, with the chat JID as its context and no XEP-0477 wrapper.
-  Never written; opened until v1.3.11, refused since: see [drafts-1.md](drafts-1.md).
+  Never written; opened until v1.4.0, refused since: see [drafts-1.md](drafts-1.md).
 
 ## 3. Wire format
 
@@ -186,7 +186,7 @@ An item is applied only when all of these hold, in this order:
    identity OMEMO holds for the signing device (`Verify`).
 5. The signer is this device, or one OMEMO would encrypt to
    (`OwnDeviceTrusted`). The sync store's verified and secret tiers
-   (`…/sync/0#verified`, `…/sync/0#secret`, since 1.3.11), and the old
+   (`…/sync/0#verified`, `…/sync/0#secret`, since 1.4.0), and the old
    synced lists (omemo-chats, omemo-trust, tags, chatpins, chatunread,
    chatfolders, autofetch-senders) where they are still read, ask for
    `-signer verified`: this device or
@@ -194,15 +194,15 @@ An item is applied only when all of these hold, in this order:
    `UNVERIFIED`); the store's open tier, the mute list, pins and drafts
    take `usable`. For the
    account's own devices "verified" is "trusted" (`OwnDeviceVerified`,
-   since 1.3.11): the row is `trusted`, under the key it holds now. From
-   1.3.11 only a comparison makes an own device trusted -- the verify
+   since 1.4.0): the row is `trusted`, under the key it holds now. From
+   1.4.0 only a comparison makes an own device trusted -- the verify
    window (verify-0.md), a scanned code, a device link, or such a
    verification synced from an own device that counts (omemo-trust-0.md
    non-blind, XEP-0450); the host's `omemo trust` and `accept_identity`
-   refuse an own device (`OWN_VERIFY`). One trusted before 1.3.11 by a
+   refuse an own device (`OWN_VERIFY`). One trusted before 1.4.0 by a
    bare tap still counts (§7). An undecided device the blind-trust
    setting covers, an untrusted and a compromised one do not count.
-   Before 1.3.11 only a compared key or a device link did.
+   Before 1.4.0 only a compared key or a device link did.
 6. A `<key/>` for this device opens with its seal key, and the payload
    opens under the AAD rebuilt from the node, the item id and the stamp
    (`open`); the plaintext is strict UTF-8.
@@ -284,24 +284,24 @@ item sealed to other devices only fetch the node again 10 s, 30 s, 2 and
 - The server controls our OMEMO device list. Under blind trust a device it
   adds is one OMEMO encrypts to, so it would become a recipient and a
   trusted signer; this is why the sync store's verified and secret tiers
-  (since 1.3.11: what changes OMEMO itself, the senders trusted for
+  (since 1.4.0: what changes OMEMO itself, the senders trusted for
   auto-download, the Matrix verifications and seeds), and the synced lists
   before them, require a verified
-  signer (since 1.3.11: one trusted here, which only a comparison makes
+  signer (since 1.4.0: one trusted here, which only a comparison makes
   it, §5.2), and why
   blind trust stops covering own devices once one is verified with a
   compared key or a link (`OwnDeviceTrusted`, `OwnVerified`: a blind
   trust does not end it).
-- **An own device trusted before 1.3.11 by a bare tap.** From 1.3.11 no
+- **An own device trusted before 1.4.0 by a bare tap.** From 1.4.0 no
   own device becomes trusted without a comparison: the emoji or the
   fingerprints in the verify window (verify-0.md), a scanned code, or a
   device link (omemo-link-0); the host's `omemo trust -state trusted` and
   `omemo accept_identity` refuse one (`OWN_VERIFY`), and a synced `blind`
   entry for one is not applied. The only exposure left is an own device
   trusted by a bare tap (Trust or Trust blind, an accepted new key) BEFORE
-  1.3.11: it keeps counting, so it is handed the account's encrypted
+  1.4.0: it keeps counting, so it is handed the account's encrypted
   history, its signature is taken on the sync store's verified tier (the synced lists before
-  1.3.11) and the Matrix
+  1.4.0) and the Matrix
   cross-signing seeds are sealed to it; a device the server once added to
   the account would be one. Taking its trust back (`omemo trust -state
   undecided` or `untrusted`) ends that; the verify window then trusts it

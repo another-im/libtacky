@@ -654,7 +654,7 @@ test verify-the-request-goes-out-when-the-device-comes-online {started with no r
 
 # -- the reminder ----------------------------------------------------------------
 
-test verify-undecided-lists-only-undecided-own-devices {verify undecided lists our other devices with their key in that the user never decided about, each with online; trusted (verified, or blind before 1.3.11) and untrusted ones are decided} \
+test verify-undecided-lists-only-undecided-own-devices {verify undecided lists our other devices with their key in that the user never decided about, each with online; trusted (verified, or blind before 1.4.0) and untrusted ones are decided} \
     {*}$v_env -body {
         foreach d {801 802 803 804} {
             ::drafts_h::publishKey $::acc [::drafts_h::other $::acc $d]
@@ -710,7 +710,7 @@ test verify-undecided-is-told-when-a-device-comes-online {an undecided device of
         list $stays $::v_undecided
     } -result {1 {777 777 777}}
 
-test verify-undecided-skips-decided-devices {a device of ours online that the user trusted, blind-trusted before 1.3.11 or refused is not named} \
+test verify-undecided-skips-decided-devices {a device of ours online that the user trusted, blind-trusted before 1.4.0 or refused is not named} \
     {*}$v_env -body {
         set res {}
         foreach {d r} {801 a 802 b 803 c} {

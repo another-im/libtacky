@@ -1,12 +1,12 @@
 # Chats marked unread (`https://ns.another.im/chatunread/0`)
 
-> **Superseded in 1.3.11** by the sync store's open tier, an entry
+> **Superseded in 1.4.0** by the sync store's open tier, an entry
 > `unread/<chat>` `{"ts":MICROSECONDS}` per mark (the moment it was made,
 > as `<chat ts/>` below), a tombstone for a mark taken away
 > ([sync-0.md](sync-0.md) section 7.4), so marks changed on two devices at
 > once both hold. The store's open tier takes an item signed by any own
 > device OMEMO encrypts to: the signer rule loosens from verified to usable
-> by the owner's ruling. Each device of 1.3.11 reads this node once, under
+> by the owner's ruling. Each device of 1.4.0 reads this node once, under
 > the rules below, to move its list into the store (section 7.5, each mark
 > at its own moment), and never reads, writes or advertises it again; the
 > node is not deleted. A device of 1.3.10 sees the node as it was last
@@ -19,10 +19,10 @@
 | | |
 |---|---|
 | **Namespace** | `https://ns.another.im/chatunread/0` (node and payload) |
-| **Status** | Superseded in v1.3.11 by `unread/<chat>` in [sync-0.md](sync-0.md) (read once to move it, never written) |
+| **Status** | Superseded in v1.4.0 by `unread/<chat>` in [sync-0.md](sync-0.md) (read once to move it, never written) |
 | **Since** | libtacky v1.2.4 |
-| **Code** | `tacky/xmpp/modules/chatlist.tcl` (`mark_unread`; `ApplyMarksItem`, the one read since v1.3.11), `tacky/xmpp/modules/pte_seal.tcl` (`tacky_pte_list`) |
-| **Disco feature** | `https://ns.another.im/chatunread/0+notify` (XEP-0163 notification filter) until v1.3.10; none since v1.3.11. No plain feature. |
+| **Code** | `tacky/xmpp/modules/chatlist.tcl` (`mark_unread`; `ApplyMarksItem`, the one read since v1.4.0), `tacky/xmpp/modules/pte_seal.tcl` (`tacky_pte_list`) |
+| **Disco feature** | `https://ns.another.im/chatunread/0+notify` (XEP-0163 notification filter) until v1.3.10; none since v1.4.0. No plain feature. |
 | **Depends on** | XEP-0060, XEP-0163, XEP-0223, XEP-0477, [sealed-1.md](sealed-1.md) |
 
 ## 1. Purpose and requirements
@@ -43,11 +43,11 @@ change of it.
 
 - `https://ns.another.im/chatunread/0`: the only version. Always sealed under
   `https://ns.another.im/sealed/1`.
-- Since 1.3.11 an own device counts as one the user verified when it is
+- Since 1.4.0 an own device counts as one the user verified when it is
   trusted here, here as for every `-signer verified` list
   ([sealed-1.md §5.2](sealed-1.md#52-reading)), and only a comparison
   trusts one (the verify window, a scanned code, a device link, or such a
-  verification synced); one trusted before 1.3.11 without a comparison
+  verification synced); one trusted before 1.4.0 without a comparison
   still counts, and one the blind-trust setting alone covers (undecided)
   does not. The wire is unchanged.
 

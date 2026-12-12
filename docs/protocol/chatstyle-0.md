@@ -44,11 +44,11 @@ is a flag of its own, [style-publish-0.md](style-publish-0.md).
   readers leave out, so no version change. The rc7 dev builds also put
   `publish` on the default; it moved to its own node
   ([style-publish-0.md](style-publish-0.md)) and is no longer written.
-- Since 1.3.11 an own device counts as one the user verified when it is
+- Since 1.4.0 an own device counts as one the user verified when it is
   trusted here, here as for every `-signer verified` list
   ([sealed-1.md §5.2](sealed-1.md#52-reading)), and only a comparison
   trusts one (the verify window, a scanned code, a device link, or such a
-  verification synced); one trusted before 1.3.11 without a comparison
+  verification synced); one trusted before 1.4.0 without a comparison
   still counts, and one the blind-trust setting alone covers (undecided)
   does not. The wire is unchanged.
 

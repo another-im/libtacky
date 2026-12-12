@@ -4,7 +4,7 @@
 |---|---|
 | **Namespace** | `https://ns.another.im/verify/0` (the `<verify/>` and `<info/>` elements on the wire; `<request/>`, `<accept/>`, `<reveal/>`, `<confirm/>`, `<scanned/>` and `<cancel/>` inside the sealed envelope) |
 | **Status** | Implemented. features.md: 🔵 MOSTLY (unit suite and the two-device rig on ejabberd; not tried between two real devices) |
-| **Since** | libtacky v1.3.11 |
+| **Since** | libtacky v1.4.0 |
 | **Code** | `tacky/xmpp/modules/verify.tcl`, `tacky/xmpp/modules/sas.tcl` (`verify_sas`) |
 | **Disco feature** | `https://ns.another.im/verify/0` (verify.tcl constructor, `caps addFeature`) |
 | **Depends on** | XEP-0384 OMEMO (the identity keys each device pinned for the other, and `omemo trust`), `https://ns.another.im/sealed/1` and `https://ns.another.im/drafts-keys/0` (the envelopes and the keys they are sealed to), XEP-0147 (the code's URI) |
@@ -41,7 +41,7 @@ Requirements:
 
 ## 2. Version history
 
-- 0 (libtacky 1.3.11): first version.
+- 0 (libtacky 1.4.0): first version.
 
 ## 3. Wire format
 
@@ -155,7 +155,7 @@ probability 2^-48.
 Each device shows the emoji and both fingerprints. Its user's "match"
 (`verify confirm`) sends `<confirm/>`, taken only in state `ready`. A
 device marks the other verified (trusted, not blind; an internal call:
-since 1.3.11 the host's `omemo trust` refuses to trust an own device, so
+since 1.4.0 the host's `omemo trust` refuses to trust an own device, so
 this window, a scanned code and a device link are the only ways one
 becomes trusted) when it has its own user's confirm and the other's `<confirm/>`, and only
 while the key it pinned for that device is still the one the session
@@ -275,7 +275,7 @@ has not seen any device send from it. It is a hint for the reminder
 decided about (listed, their key in, trust `undecided`) and, since they
 need the window again, those whose key changed (trust `compromised`, or a
 new key claimed: `new_fingerprint`). A device trusted (verified, or blind
-before 1.3.11) or refused, with its key unchanged, is decided; blind
+before 1.4.0) or refused, with its key unchanged, is decided; blind
 trust's policy (an undecided device OMEMO encrypts to with no user step)
 decides nothing. A device already trusted gets no offer at all.
 
@@ -318,10 +318,10 @@ be compared with it), though `verify undecided` lists it.
   session past that step.
 - The state is bounded: four sessions, an ended one kept a minute, six
   requests an hour per device, 512 sids.
-- From 1.3.11 an own device becomes trusted only through a comparison:
+- From 1.4.0 an own device becomes trusted only through a comparison:
   this window, a scanned code or a device link (the host's `omemo trust
   -state trusted` and `omemo accept_identity` refuse one, `OWN_VERIFY`).
-  The only exposure left is an own device trusted before 1.3.11 by a bare
+  The only exposure left is an own device trusted before 1.4.0 by a bare
   tap, which keeps counting for history-0 and the synced lists; taking
   its trust back (`omemo trust -state undecided|untrusted`) ends that.
 - Later: contacts' devices over messages, not iqs (their full JIDs are

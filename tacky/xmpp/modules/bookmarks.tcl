@@ -77,7 +77,7 @@
 #     get_notification's answer for this client's identity.
 # tacky bookmarks set_listed -acc $jid -jid $roomJid -channels {JID ..}
 #     The MUX room's other channels the chat list shows as rows of their
-#     own, in order, for the room's (the lobby's) bookmark: since 1.3.11
+#     own, in order, for the room's (the lobby's) bookmark: since 1.4.0
 #     the sync store's entry channels/<room> (the bookmark is not
 #     rewritten; before, a <channels/> extension of
 #     https://ns.another.im/chatlist-channels/0 in it), replaced whole; an
@@ -1887,7 +1887,7 @@ tacky::type tacky_bookmarks {
     # the user wants as rows of their own are kept for the room's bookmark
     # (the room's, which every member keeps), so every device of the
     # account lists the same ones; a voice channel has no bookmark of its
-    # own to carry it. Since 1.3.11 the list is an entry of the sync
+    # own to carry it. Since 1.4.0 the list is an entry of the sync
     # store's open tier (sync.tcl; docs/protocol/sync-0.md section 7.4),
     # in the order given, a tombstone for none:
     #   channels/<room>  ["jid",...]

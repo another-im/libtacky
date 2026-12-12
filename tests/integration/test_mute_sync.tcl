@@ -1,5 +1,5 @@
 # The account's chat levels (chatsync.tcl, notify.tcl) between two devices
-# of one account through a real server, carried since 1.3.11 by the sync
+# of one account through a real server, carried since 1.4.0 by the sync
 # store's open tier (https://ns.another.im/sync/0, one entry mute/<chat>
 # per chat, docs/protocol/sync-0.md section 7.4): a mute on device A
 # arrives on device B; two devices muting different chats at once keep

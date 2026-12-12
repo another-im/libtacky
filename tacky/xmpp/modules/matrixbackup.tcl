@@ -15,7 +15,7 @@
 # lives on the device and travels to the account's other devices only
 # sealed, inside the seeds' entry of the sync store's secret tier (key
 # matrix-secrets, sealed to the own devices the user verified, as the
-# cross-signing seeds are; the matrix-secrets/0 item before 1.3.11), or
+# cross-signing seeds are; the matrix-secrets/0 item before 1.4.0), or
 # as the recovery key the user writes down (backup_recovery_key). A device
 # that holds the key restores every session of the rooms it knows from the
 # backup once per backup version, and asks the backup for the session of

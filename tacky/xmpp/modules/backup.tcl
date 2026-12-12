@@ -194,7 +194,7 @@ namespace eval ::tacky_backup {
     # we verified, never the Olm account, the sessions or the seeds.
     variable MatrixKeysKept {device/ user/ xsign_verified/}
     # PEP nodes that are device state and stay out (the Matrix seeds, and
-    # the sync store's secret tier since 1.3.11, are sealed to the devices
+    # the sync store's secret tier since 1.4.0, are sealed to the devices
     # that hold them).
     variable PepNodesSkipped {eu.siacs.conversations.axolotl urn:xmpp:omemo https://ns.another.im/matrix-secrets/0
         https://ns.another.im/sync/0#secret}

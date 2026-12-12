@@ -271,7 +271,7 @@ proc ::mg::purge {acc} {
     # device facing seeds sealed to a device of an earlier case waits for
     # them, says cross-signing is unavailable and never cross-signs by
     # itself (each case is a fresh account's first installation). Since
-    # 1.3.11 they live in the sync store's verified and secret tiers.
+    # 1.4.0 they live in the sync store's verified and secret tiers.
     foreach node [list $NS $OTK https://ns.another.im/matrix-secrets/0 https://ns.another.im/matrix-verified/0 \
             https://ns.another.im/sync/0#verified https://ns.another.im/sync/0#secret] {
         rawIq $r set "" [j pubsub -ns $OWNER { j delete -node $node }]
