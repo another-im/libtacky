@@ -1258,6 +1258,24 @@ commit); microblog's SOCIAL_TYPES keep the stories node type, since
 `feeds` lists a service's social feeds whatever reads them, and the store
 drops module stories' module_state rows at its open.
 
+**Interactive verification of an own device (2026-12-12, since 1.3.11,
+lane V).** https://ns.another.im/verify/0 (verify.tcl,
+docs/protocol/verify-0.md). No XEP compares OMEMO keys interactively, so
+ours. Decisions: sealed iqs between two full JIDs of the account (pte_seal
+under the context {NS sid}), the other device need not be trusted (its
+pinned key is what is compared); the initiator commits to its nonce
+before the responder's comes, the emoji are eight of sas.tcl's table
+(`verify_sas`, not a second table) over both pinned fingerprints and both
+nonces; verified (`omemo trust`, not blind) only with both users' confirm
+and the pin unchanged; the code adds `verify` and a one-time `vsec` to
+the Conversations URI, and the scanner's HMAC under it verifies the
+scanner on the shown device. Glare: the lower device id's request stands.
+The reminder (`undecided`, `<Undecided>`) targets own devices whose trust
+is `undecided` only (the owner's ruling of 2026-12-12: for own devices a
+user's trust, blind or not, is the decision), told once per coming
+online; a resource is named by OMEMO's `resource`, else verify/0's
+`<info/>`.
+
 **The archive of one's own devices (2026-11-29, since 1.3.0, lane HS).**
 The user: "isn't history-relay just history-transfer with a limited set of
 ids? ... let's build something universal, like a p2p MAM", and "why do we

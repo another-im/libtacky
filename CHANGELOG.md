@@ -2,6 +2,18 @@
 
 ## Unreleased
 
+Added
+- Interactive verification of another device of the account
+  (https://ns.another.im/verify/0, module `verify`): `verify start` asks
+  our device, which opens its window by itself (`verify <Session>`); both
+  show eight emoji over both pinned keys and two nonces (the initiator's
+  committed first), and each marks the other verified only once both
+  users confirmed. The session's code scanned on the other device verifies
+  both at once; a device that cannot speak this gets the fingerprints and
+  the code, one way. `verify undecided` and `<Undecided>` remind of own
+  devices the user never decided about, each time one is seen online
+  (docs/protocol/verify-0.md).
+
 Changed
 - A blind trust the user gives a device (`omemo trust -state trusted
   -blind 1`, the new-device prompt's "Trust blind") goes to the account's

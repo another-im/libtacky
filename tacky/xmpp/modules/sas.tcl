@@ -1,10 +1,12 @@
 # sas - the short authentication string: seven emoji from one or more key
 # fingerprints, for anything a user is asked to compare by eye.
 #
-# The caller: calls.tcl, a DTLS-SRTP call: our DTLS
+# The callers: calls.tcl, a DTLS-SRTP call: our DTLS
 # fingerprints and the peer's, every content's (calls_sas_from, since
 # 1.2.13), so both ends of the call see the same seven
-# and read them aloud over it (ROBOTS.md 10.83, "The SAS" in calls.tcl).
+# and read them aloud over it (ROBOTS.md 10.83, "The SAS" in calls.tcl);
+# and verify.tcl, two devices of one account comparing their OMEMO keys
+# (verify_sas, eight emoji, since 1.3.11).
 #
 # The derivation: every fingerprint normalised to its hex digits, upper
 # case; the set sorted (so a call's two ends agree whichever side is
@@ -125,4 +127,23 @@ proc calls_sas_emoji {sas} {
 
 proc calls_sas_names {sas} {
     lmap i $sas { lindex $::tacky_calls::SAS_EMOJI $i 1 }
+}
+
+# The emoji of an own-device verification (verify.tcl,
+# https://ns.another.im/verify/0, docs/protocol/verify-0.md §B.2): eight
+# indices (48 bits) from SHA-256 over the namespace, the account's bare
+# JID, the session id, the initiator's device id and fingerprint, the
+# responder's, and the two nonces (lower-case hex), one per line. Not
+# order-free: each side puts the initiator first, its own key where it is
+# the one and the key it pinned for the other where the other is.
+proc verify_sas {account sid devI fpI devR fpR nonceI nonceR} {
+    set input [join [list https://ns.another.im/verify/0 $account $sid $devI \
+        [string tolower $fpI] $devR [string tolower $fpR] \
+        [string tolower $nonceI] [string tolower $nonceR]] "\n"]
+    binary scan [::sha2::sha256 -bin $input] B48 bits
+    set out {}
+    for {set i 0} {$i < 8} {incr i} {
+        lappend out [scan [string range $bits [expr {$i * 6}] [expr {$i * 6 + 5}]] %b]
+    }
+    return $out
 }

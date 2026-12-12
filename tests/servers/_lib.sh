@@ -324,6 +324,9 @@ USERS=(
   "e2ea:e2eapass"
   "e2eb:e2ebpass"
   "e2ec:e2ecpass"
+  # test_verify.tcl: an account whose two devices verify each other
+  # (verify/0), on no other suite's device list.
+  "vfdev:vfdevpass"
 )
 if [ -n "${XMPP_USERS-}" ]; then
   read -ra USERS <<<"$XMPP_USERS"
