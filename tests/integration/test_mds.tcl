@@ -125,8 +125,8 @@ namespace eval ::test::mds_int {
             set mine $JULIET
             [tacky client $JULIET] message send -chat $ROMEO -body $body
         } else {
-            set mine $ROOM?join
-            [tacky client $JULIET] message send -chat $ROOM?join -body $body
+            set mine $chat?join
+            [tacky client $JULIET] message send -chat $chat?join -body $body
         }
         foreach c [list [tacky client $ROMEO] $B $F] {
             waitUntil {[set r [row $c $mine $body]] ne "" && [dict get $r server_id] ne ""}
@@ -247,10 +247,11 @@ namespace eval ::test::mds_int {
         return $r
     }
 
-    proc joinRoom {} {
+    proc joinRoom {{room ""}} {
         variable ROMEO
         variable JULIET
-        variable ROOM
+        if {$room eq ""} { set room $::test::mds_int::ROOM }
+        set ROOM $room
         variable B
         variable F
         variable TIMEOUT
@@ -406,6 +407,117 @@ namespace eval ::test::mds_int {
             list $pub [[tacky client $ROMEO] message messagestore unreadCount $ROOM?join] \
                 [$B message messagestore unreadCount $ROOM?join]
         } -result {result 1 1}
+
+    # == Dino's publish =======================================================
+    #
+    # Dino (xmpp-vala 0490_message_displayed_synchronization.vala,
+    # update_message_displayed) publishes the item the chat's JID, a
+    # <displayed/> with <stanza-id by id/>, `by` the room for a room and our
+    # account for a 1:1 (libdino chat_interaction.vala
+    # send_message_displayed_sync), under publish-options persist_items
+    # true, max_items max, send_last_published_item never, access_model
+    # whitelist -- ours exactly, without Conversations' notify_delete and
+    # notify_retract -- and takes an item only with a `by`
+    # (handle_displayed_node_item).
+    variable DINO_OPTIONS {
+        pubsub#persist_items true
+        pubsub#max_items max
+        pubsub#send_last_published_item never
+        pubsub#access_model whitelist
+    }
+
+    test mds-int-dino-items-both-ways \
+        {an item published as Dino publishes it moves A's and B's read points in a 1:1 and a room; ours carries the `by` Dino requires} \
+        {*}$common -constraints {withServer notOpenfire notMongoose} -body {
+            variable ROMEO
+            variable JULIET
+            variable ROOM
+            variable B
+            variable CONV_OPTIONS
+            variable DINO_OPTIONS
+            ::test::mds_int::joinRoom
+            set tag [clock milliseconds]
+            say $ROMEO "d-one $tag"
+            say $ROMEO "d-two $tag"
+            say $ROOM "d-r-one $tag"
+            say $ROOM "d-r-two $tag"
+            set CONV_OPTIONS $DINO_OPTIONS
+            set out {}
+            foreach {chat item by body} [list $JULIET $JULIET $ROMEO "d-one $tag" \
+                    $ROOM?join $ROOM $ROOM "d-r-one $tag"] {
+                set rf [row [tacky client $ROMEO] $chat $body]
+                lappend out [foreignPublish $item $by [dict get $rf server_id]]
+                set rb [row $B $chat $body]
+                waitUntil {[ownRead [tacky client $ROMEO] $chat] == [dict get $rf timestamp]
+                    && [ownRead $B $chat] == [dict get $rb timestamp]}
+            }
+            # A reads on; its items carry `by` as Dino reads them.
+            readOnA $JULIET "d-two $tag"
+            readOnA $ROOM?join "d-r-two $tag"
+            waitUntil {[set items [foreignItems]] ne ""
+                && [lindex [dict getdef $items $JULIET {}] 1] eq [dict get [row $B $JULIET "d-two $tag"] server_id]
+                && [lindex [dict getdef $items $ROOM {}] 1] eq [dict get [row $B $ROOM?join "d-r-two $tag"] server_id]}
+            lappend out [lindex [dict get $items $JULIET] 0] [lindex [dict get $items $ROOM] 0]
+        } -cleanup {
+            set ::test::mds_int::CONV_OPTIONS {
+                pubsub#persist_items true
+                pubsub#access_model whitelist
+                pubsub#send_last_published_item never
+                pubsub#max_items max
+                pubsub#notify_delete true
+                pubsub#notify_retract true
+            }
+            ::test::mds_int::cleanup
+        } -result {result result romeo@example.local mdstest@conference.example.local}
+
+    # == B inactive (XEP-0352) ================================================
+    #
+    # ejabberd's mod_client_state (queue_pep, on by default) holds the PEP
+    # events for an inactive session in one slot per sender and node
+    # (enqueue_stanza's key {From, {pep, Node}}): of the items A publishes
+    # for several chats while B is inactive, B is told only the last. A room
+    # read sends no carbon that would flush the queue between them (a 1:1
+    # marker's carbon does), so A reading two rooms left the first unread
+    # on B for good (the owner's report, 2026-12-12). B takes the node again
+    # when it becomes active.
+    variable ROOM2 mdstest2@conference.example.local
+
+    test mds-int-inactive-b-takes-every-room-read \
+        {B inactive while A reads two rooms and a 1:1: once B is active every chat is read on B up to A's point} \
+        {*}$common -constraints {withServer notMongoose} -body {
+            variable ROMEO
+            variable JULIET
+            variable ROOM
+            variable ROOM2
+            variable B
+            ::test::mds_int::joinRoom
+            ::test::mds_int::joinRoom $ROOM2
+            set tag [clock milliseconds]
+            say $ROOM "i-r1 $tag"
+            say $ROOM2 "i-r2 $tag"
+            say $ROMEO "i-c $tag"
+            $B set_active 0
+            settle 1000
+            readOnA $ROOM?join "i-r1 $tag"
+            settle 300
+            readOnA $ROOM2?join "i-r2 $tag"
+            settle 300
+            readOnA $JULIET "i-c $tag"
+            settle 1500
+            $B set_active 1
+            set want [dict create]
+            foreach {chat body} [list $ROOM?join "i-r1 $tag" $ROOM2?join "i-r2 $tag" $JULIET "i-c $tag"] {
+                dict set want $chat [dict get [row $B $chat $body] timestamp]
+            }
+            set deadline [expr {[clock milliseconds] + 5000}]
+            while {[clock milliseconds] < $deadline} {
+                set ok 1
+                dict for {chat ts} $want { if {[ownRead $B $chat] != $ts} { set ok 0 } }
+                if {$ok} break
+                settle 100
+            }
+            lmap {chat ts} $want { expr {[ownRead $B $chat] == $ts ? [$B message messagestore unreadCount $chat] : "unread"} }
+        } -result {0 0 0}
 
     # == A room's private chat ==============================================
     #

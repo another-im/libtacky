@@ -726,6 +726,9 @@ tacky::type tacky_message {
         # this node, and ours go out from mark_displayed.
         $client pubsub handler urn:xmpp:mds:displayed:0 -own-only [mymethod OnMdsEvent]
         $client caps addFeature urn:xmpp:mds:displayed:0+notify
+        # Back from inactive (XEP-0352): the events held meanwhile were
+        # thinned by the server (RefetchReadPoints).
+        $client bus subscribe $self <Active> [mymethod RefetchReadPoints]
         # What this module reads and writes, so a peer's client knows to
         # send it (XEP-0030 disco, the caps hash): corrections (XEP-0308),
         # retractions (XEP-0424), fallback spans (XEP-0428), styling
@@ -11275,6 +11278,31 @@ tacky::type tacky_message {
         foreach {chatJid id} $held {
             $messagestore demote $chatJid $id
         }
+    }
+
+    # The session went active again (client <Active>): the node is read
+    # once more. While a session is inactive ejabberd's mod_client_state
+    # (queue_pep, on by default) keeps one PEP event per sender and node
+    # (enqueue_stanza's key {From, {pep, Node}}), so of the items our
+    # other devices published for several chats meanwhile only the last
+    # reached us, and a chat read elsewhere stayed unread here (the
+    # owner's report, 2026-12-12: two rooms read on one device, the first
+    # still unread on the other). Items apply forward only
+    # (AdvanceOwnRead), so the chats already in step move nothing. Not
+    # while this stream's own fetch is out (OnReady's covers it), with no
+    # stream (the next <Ready> fetches) or on an anonymous account.
+    method RefetchReadPoints {args} {
+        if {!$Live || $MdsAsking != 0} return
+        if {![catch {$client anonymous} anon] && $anon} return
+        $client iq request -type get \
+            -payload [j pubsub -ns http://jabber.org/protocol/pubsub {
+                j items -node urn:xmpp:mds:displayed:0
+            }] -command [mymethod OnMdsRefetched]
+    }
+
+    method OnMdsRefetched {stanza} {
+        if {[xsearch $stanza -get @type] ne "result"} return
+        $self ApplyMdsItems [xsearch $stanza pubsub -ns http://jabber.org/protocol/pubsub items item]
     }
 
     # A PEP event on the node: another device of ours displayed something.
