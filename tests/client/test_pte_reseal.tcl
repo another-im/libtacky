@@ -28,7 +28,6 @@ set RS_BID1 [::tacky_sync::BidOf shared pins/alice@example.com]
 set RS_BID2 [::tacky_sync::BidOf shared draft/bob@example.com]
 if {$RS_BID1 eq $RS_BID2} { error "the two keys share a bucket" }
 set NS_CHATPINS https://ns.another.im/chatpins/0
-set NS_CHATS https://ns.another.im/omemo-chats/0
 set NS_KEYS https://ns.another.im/drafts-keys/0
 set NS_SEALED1 https://ns.another.im/sealed/1
 
@@ -339,16 +338,25 @@ test pte-reseal-fresh-device-publishes-no-list {a fresh device whose synced list
 
 # -- a list from a device not verified then ---------------------------------------
 
-test pte-reseal-ignored-list-read-again-once-verified {an OMEMO chat list ignored as signed by an own device the user had not verified is read again, and applied, once the user verifies that device} \
+test pte-reseal-ignored-list-read-again-once-verified {an OMEMO chat choice in the verified tier, ignored as signed by an own device the user had not verified, is read again, and applied, once the user verifies that device} \
     {*}$rs_env -body {
         set phone [::drafts_h::other $acc 777]
         ::drafts_h::publishKey $acc $phone
         ::drafts_h::up $::_client $acc laptop
         set me [::drafts_h::self $::_client]
-        set item [rs_sealed $phone [list $me $phone] $NS_CHATS current [clock microseconds] \
-            "<chats xmlns='https://ns.another.im/omemo-chats/0'><chat jid='bob@example.com' mode='legacy'/></chats>"]
-        ::drafts_srv put $acc $NS_CHATS current $item
-        ::drafts_h::event $::_client $acc $NS_CHATS current $item
+        set node $NS_SYNC#verified
+        set bid [::tacky_sync::BidOf tacky omemo-chat/bob@example.com]
+        set ts [clock microseconds]
+        set xml [::tacky::core::xml::write [j bucket -ns $NS_SYNC -id $bid {
+            j e -space tacky -k omemo-chat/bob@example.com -ts $ts -dev 777 -body {{"mode":"legacy"}}
+        }]]
+        set item [rs_sealed $phone [list $me $phone] $node $bid [incr ts] $xml]
+        ::drafts_srv put $acc $node $bid $item
+        ::drafts_srv put $acc $node head [rs_sealed $phone [list $me $phone] $node head [incr ts] \
+            [::tacky::core::xml::write [j head -ns $NS_SYNC -buckets 64 {
+                j b -id $bid -ts [expr {$ts - 1}] -dev 777 -sha [::tacky_sync::Sha $xml] -size [string length $xml]
+            }]]]
+        ::drafts_h::event $::_client $acc $node $bid $item
         ::drafts_h::settle $acc
         set before [$::_client omemo mode -jid bob@example.com]
         $::_client omemo SetTrust -jid $acc -device 777 -state trusted

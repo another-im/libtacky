@@ -108,6 +108,14 @@ Changed
   the moved chat's weight while there is room, and only the rows whose
   place moved are re-emitted. Secret chats' pins and marks stay on the
   device (docs/protocol/sync-0.md §7.4, §7.5).
+- The per-chat OMEMO choices move into the sync store's verified tier,
+  one entry per chat (`omemo-chat/<jid>`), merged per chat: two devices
+  switching different chats at once both keep theirs. Each device reads
+  https://ns.another.im/omemo-chats/0 once to move its list in and then
+  never writes it, nor advertises its `+notify`; a 1.3.10 device keeps
+  using that node and no longer sees the updated devices' choices, nor
+  they its, until it updates (docs/protocol/omemo-chats-0.md, sync-0.md
+  §7.4, §7.5).
 
 Host-visible
 - history/0 asks nobody: a device of the account verified on both sides

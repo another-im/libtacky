@@ -136,9 +136,11 @@
 # others. Blind trust, the
 # per-chat switches and modes and the device label are settings
 # (omemo.blind_trust, omemo.enabled.<jid>, omemo.mode.<jid>,
-# omemo.device_label); the switches and modes sync to our other devices, as
-# do trust decisions: two lists of pte_seal.tcl's this module declares
-# (https://ns.another.im/omemo-chats/0, https://ns.another.im/omemo-trust/0; below). Device
+# omemo.device_label); the switches and modes sync to our other devices
+# through the sync store's verified tier (omemo-chat/<jid>, since 1.3.11;
+# before, https://ns.another.im/omemo-chats/0, now read once to move), as
+# do trust decisions (https://ns.another.im/omemo-trust/0, a list of
+# pte_seal.tcl's this module declares; below). Device
 # lists and bundles are not kept: they are what the server said this
 # connection.
 #
@@ -1657,14 +1659,19 @@ tacky::type tacky_omemo {
             $client muc AddPersonField keys [mymethod PersonKeys]
         }
         # The chats' choices and the trust decisions, synced with our other
-        # devices; read only when signed by a device of ours the user
-        # verified, since one OMEMO encrypts to under blind trust may be the
-        # server's. A stub client of a test may have no pte_seal.
+        # devices through the sync store's verified tier (MoveStart): read
+        # only when signed by a device of ours the user verified,
+        # since one OMEMO encrypts to under blind trust may be the server's.
+        # Its own changes are heard at the tier's read (SyncTier, OnReady);
+        # the old node of a type not moved yet is kept to be read once. A
+        # stub client of a test may have no pte_seal or sync.
+        $client bus subscribe $self sync:<Settled> [mymethod OnSyncSettled]
+        foreach type {omemo-chats} {
+            if {[MovedHere $client $type]} continue
+            dict set HeldBefore $type [$self HeldHere $type]
+            catch {$self DeclareOld $type}
+        }
         catch {
-            $client pte_seal sync omemo-chats -node $::xmpp::client::omemo::NS_CHATS \
-                -what "OMEMO chat choices" -list "an OMEMO chat list" -signer verified \
-                -stamp [mymethod chatsTs] -snapshot [mymethod ChatsItem] \
-                -apply [mymethod ApplyChatsItem]
             $client pte_seal sync omemo-trust -node $::xmpp::client::omemo::NS_TRUST \
                 -what "OMEMO trust decisions" -list "an OMEMO trust list" -signer verified \
                 -stamp [mymethod TrustSyncTs] -snapshot [mymethod DecisionsItem] \
@@ -2088,6 +2095,10 @@ tacky::type tacky_omemo {
         if {$Connected} { $self OnDisconnect }
         set Connected 1
         set Retired 0
+        # A new session: the store's read comes, and a move's old-node read
+        # of the last session, if any, was dropped with it.
+        set Moving {}
+        catch {$self SyncTier}
         set accountJid [$client bare]
         # An anonymous account (account add -anonymous) is a guest's
         # session. Since the OM round (2026-11-28) it has OMEMO for the
@@ -9143,7 +9154,7 @@ tacky::type tacky_omemo {
             $client emit omemo <Enabled> -jid $room -value [$self IsRoomEnabled $room]
             $self EmitRoomStatus $room
             $self EmitChatState $room
-            $self ChatChoiceChanged
+            $self ChatChoiceChanged $room
             # The room's sends parked for keys fail (message OnOmemoSwitchedOff).
             if {!$v} { $client bus publish omemo:<SwitchedOff> -jid $room }
             return $v
@@ -9151,7 +9162,7 @@ tacky::type tacky_omemo {
         $client setting set -key omemo.enabled.$peerJid -value $v
         $client emit omemo <Enabled> -jid $peerJid -value [$self IsEnabled $peerJid]
         $self EmitChatState $peerJid
-        $self ChatChoiceChanged
+        $self ChatChoiceChanged $peerJid
         if {!$v} { $client bus publish omemo:<SwitchedOff> -jid [jid bare $peerJid] }
         return $v
     }
@@ -9457,45 +9468,111 @@ tacky::type tacky_omemo {
 
     # -- Synced with our other devices: the chats' switches and modes --------
     #
-    # The chats with an explicit choice go as one list on our private node
-    # https://ns.another.im/omemo-chats/0 (pte_seal.tcl), stamped omemo.chats_ts
-    # (microseconds): moved past the clock and the last stamp at each change
-    # here, taken from a newer list from elsewhere:
+    # Since 1.3.11 each chat with an explicit choice is one entry of the
+    # sync store's verified tier (sync.tcl, docs/protocol/sync-0.md section
+    # 7.4), merged per key, the newer (ts, dev) winning:
+    #   omemo-chat/<jid>  {"enabled":true|false,"mode":"auto|modern|legacy"}
+    # <jid> the chat's bare JID (a room's without ?join); `enabled` left out
+    # when the user never switched the chat, `mode` always written, auto when
+    # not set. A chat back to the default (no switch, mode auto) is a
+    # tombstone. The tier is read only from this device or one of ours the
+    # user verified, so the server cannot switch a chat's encryption
+    # off, nor replay an old "off" (the store's stamps).
+    #
+    # Before, the choices went as one list on our private node
+    # https://ns.another.im/omemo-chats/0 (pte_seal.tcl), stamped
+    # omemo.chats_ts:
     #   <chats xmlns='https://ns.another.im/omemo-chats/0'>
     #     <chat jid='J' enabled='0|1' mode='auto|modern|legacy'/>...
     #   </chats>
-    # a <chat/> per chat with an explicit choice (a 1:1 chat's or a room's
-    # bare JID), sorted by JID; `enabled` absent when the user never switched
-    # the chat, `mode` auto when not set. Never read in clear, or the server
-    # could switch a chat's encryption off; never an older list than the one
-    # here, or it could replay an old "off".
+    # a newer list replacing the choices whole. That node is read once per
+    # device, to move its list into the store (MoveStart), and never written.
 
-    method ChatChoiceChanged {} {
-        set old [$self chatsTs]
-        set now [tacky::clock microseconds]
-        $client setting set -key omemo.chats_ts -value [expr {$now > $old ? $now : $old + 1}]
-        catch {$client pte_seal publish omemo-chats}
+    # The entry of $jid's choice as the settings hold it: its JSON, "" for
+    # the default (no entry).
+    method ChatEntry {jid} {
+        set en [$self Setting omemo.enabled.$jid]
+        set mode [$self Setting omemo.mode.$jid]
+        if {![dict exists $::xmpp::client::omemo::MODES $mode]} { set mode auto }
+        if {$en ne ""} { set en [expr {!![string is true -strict $en]}] }
+        ChatJson $en $mode
     }
 
-    # {ts xml}: what goes to the node.
-    method ChatsItem {} {
-        lassign [$self chatsSnapshot] ts entries
-        list $ts [::tacky::core::xml::write [j chats -ns $::xmpp::client::omemo::NS_CHATS {
-            foreach e $entries {
-                if {[dict get $e enabled] eq ""} {
-                    j chat -jid [dict get $e jid] -mode [dict get $e mode]
-                } else {
-                    j chat -jid [dict get $e jid] -enabled [dict get $e enabled] \
-                        -mode [dict get $e mode]
-                }
+    proc ChatJson {en mode} {
+        if {$en eq "" && $mode eq "auto"} { return "" }
+        set m [list mode [::tacky::core::json::string $mode]]
+        if {$en ne ""} { set m [list enabled [expr {$en ? "true" : "false"}] {*}$m] }
+        ::tacky::core::json::object {*}$m
+    }
+
+    # A choice changed here: its entry into the store, a tombstone for the
+    # default. The choice stays here when the store cannot take it.
+    method ChatChoiceChanged {jid} {
+        if {[catch {
+            set T [$self SyncTier]
+            set json [$self ChatEntry $jid]
+            if {$json eq ""} {
+                $T own_delete omemo-chat/$jid
+            } else {
+                $T own_set omemo-chat/$jid $json
             }
-        }]]
+        } err]} {
+            jlog inform "OMEMO: the choice for $jid stays on this device, not synced: $err"
+        }
     }
 
-    # A newer list from the node: each entry {jid J enabled 0|1|"" mode M},
-    # one whose jid is no chat's bare JID, whose enabled is no 0 or 1 or
-    # whose mode is no mode left out, a repeated JID kept once (its first);
-    # an error for XML that is no such list.
+    # The store's entry for a chat ($key, $entry as own_list gives it)
+    # applied here: a tombstone back to the default; an entry whose jid is no
+    # chat's bare JID, whose enabled is no boolean or whose mode is none left
+    # out. 1 when the choice here moved.
+    method ApplyChatEntry {key entry} {
+        set jid [string range $key [string length omemo-chat/] end]
+        if {[string match {*\?join} $jid] || ![::tacky_chatsync::IsChatJid $jid]} { return 0 }
+        set en ""
+        set mode auto
+        if {![dict get $entry del]} {
+            if {[catch {::tacky::core::json::parse [dict get $entry value]} v] || [catch {dict size $v}]} {
+                return 0
+            }
+            set en [dict getdef $v enabled ""]
+            set mode [dict getdef $v mode auto]
+            if {$en ni {"" true false} || ![dict exists $::xmpp::client::omemo::MODES $mode]} { return 0 }
+            if {$en ne ""} { set en [expr {$en eq "true"}] }
+        }
+        if {[ChatJson $en $mode] eq [$self ChatEntry $jid]} { return 0 }
+        $client setting set -key omemo.enabled.$jid -value $en
+        $client setting set -key omemo.mode.$jid -value [expr {$mode eq "auto" ? "" : $mode}]
+        $self ChatChoiceTold $jid
+        return 1
+    }
+
+    # The hosts hear of a choice moved by another device as they would of
+    # the user's own switch.
+    method ChatChoiceTold {jid} {
+        if {[$self IsRoom $jid]} {
+            $client emit omemo <Enabled> -jid $jid -value [$self IsRoomEnabled $jid]
+            $self EmitRoomStatus $jid
+        } else {
+            $client emit omemo <Enabled> -jid $jid -value [$self IsEnabled $jid]
+        }
+        $self EmitChatState $jid
+    }
+
+    # The store's watcher: what another device of ours changed, applied;
+    # this device's own writes are what it holds already. Until this device
+    # moved its list the store's entries wait (MoveChats applies those that
+    # won), so an older one does not overwrite a choice the move puts.
+    method ChatEntryChanged {key entry remote} {
+        if {$remote && [MovedHere $client omemo-chats]} { $self ApplyChatEntry $key $entry }
+    }
+
+    # -- the old node, read once (1.3.10's list) --
+
+    # A newer list from the node (checked by pte_seal under 1.3.10's rules):
+    # each entry {jid J enabled 0|1|"" mode M}, one whose jid is no chat's
+    # bare JID, whose enabled is no 0 or 1 or whose mode is no mode left out,
+    # a repeated JID kept once (its first); an error for XML that is no such
+    # list.
     method ApplyChatsItem {ts xml from} {
         set ns $::xmpp::client::omemo::NS_CHATS
         if {[catch {::tacky::core::xml::parse $xml} node]
@@ -9518,6 +9595,7 @@ tacky::type tacky_omemo {
         $self applyRemoteChats $ts $entries
     }
 
+    # The old list's stamp here (1.3.10's omemo.chats_ts), 0 for none.
     method chatsTs {} {
         set v [$self Setting omemo.chats_ts]
         expr {[string is entier -strict $v] ? $v : 0}
@@ -9545,10 +9623,10 @@ tacky::type tacky_omemo {
         list [$self chatsTs] $out
     }
 
-    # A newer list from another device of ours (checked by pte_seal): it
-    # replaces the choices here whole, a chat it does not list back to the
-    # default, and is not published back. The hosts hear what moved as they
-    # would of the user's own switch.
+    # The old node's newer list: it replaces the choices here whole, a chat
+    # it does not list back to the default, as 1.3.10 applied it (what the
+    # store holds newer is applied over it right after, MoveChats). The
+    # hosts hear what moved.
     method applyRemoteChats {ts entries} {
         set want {}
         foreach e $entries { dict set want [dict get $e jid] $e }
@@ -9570,16 +9648,126 @@ tacky::type tacky_omemo {
             $client setting set -key omemo.mode.$jid -value [expr {$mode eq "auto" ? "" : $mode}]
         }
         $client setting set -key omemo.chats_ts -value $ts
-        foreach jid $touched {
-            if {[$self IsRoom $jid]} {
-                $client emit omemo <Enabled> -jid $jid -value [$self IsRoomEnabled $jid]
-                $self EmitRoomStatus $jid
-            } else {
-                $client emit omemo <Enabled> -jid $jid -value [$self IsEnabled $jid]
-            }
-            $self EmitChatState $jid
-        }
+        foreach jid $touched { $self ChatChoiceTold $jid }
         return $touched
+    }
+
+    # The move of the list here into the store (docs/protocol/sync-0.md
+    # section 7.5): every choice put at the list's stamp (the clock's when
+    # it has none), puts only; then every entry the store holds applied
+    # here, so what another device wrote since wins over the old list.
+    method MoveChats {T} {
+        lassign [$self chatsSnapshot] ts entries
+        foreach e $entries {
+            set jid [dict get $e jid]
+            set at [expr {$ts > 0 ? [list $ts] : {}}]
+            if {[catch {$T own_set omemo-chat/$jid [ChatJson [dict get $e enabled] [dict get $e mode]] {*}$at} err]} {
+                jlog inform "OMEMO: the choice for $jid was not moved into the sync store: $err"
+            }
+        }
+        foreach {key entry} [$T own_list omemo-chat/ -deleted 1] { $self ApplyChatEntry $key $entry }
+    }
+
+    # -- The move into the sync store (docs/protocol/sync-0.md section 7.5) --
+    #
+    # Once per device and type (omemo-chats, omemo-trust), at the first
+    # sync:<Settled> of the verified tier with a session up: a device that
+    # held the list before (HeldBefore: a stamp or an element), or one whose
+    # tier holds no moved/<type> yet, reads the old node once under 1.3.10's
+    # rules (pte_seal want, then the list's -settled: MoveDone); a fresh
+    # device on an account moved already skips it, the old node being stale
+    # by then. MoveDone puts every element held here into the store at its
+    # own stamp (puts only), applies what the store holds newer, writes
+    # moved/<type> and marks the device (sync_moved:<type>), and retires the
+    # old list: it is not read again, never written, nor deleted (1.3.10
+    # devices keep using it). Without an OMEMO identity the store is local
+    # and a list held here moves without the old node (one that holds none
+    # waits for the identity). A store too full for the marker leaves the
+    # move to be tried at the next session.
+    variable SyncWatched 0
+    # type -> 1 while this session's read of the old node is out.
+    variable Moving {}
+    # type -> 1 when this device held the type's list before the upgrade
+    # (made in the constructor, before the store changes anything here).
+    variable HeldBefore {}
+
+    proc MovedHere {client type} {
+        expr {![catch {$client setting get -key sync_moved:$type} v] && $v eq "1"}
+    }
+
+    # Whether this device holds the type's list (a stamp or an element).
+    method HeldHere {type} {
+        switch -- $type {
+            omemo-chats {
+                expr {[$self chatsTs] > 0 || [llength [lindex [$self chatsSnapshot] 1]]}
+            }
+        }
+    }
+
+    # The type's old node, kept to be read once (pte_seal's -legacy list).
+    method DeclareOld {type} {
+        switch -- $type {
+            omemo-chats {
+                $client pte_seal sync omemo-chats -node $::xmpp::client::omemo::NS_CHATS -legacy 1 \
+                    -what "OMEMO chat choices" -list "an OMEMO chat list" -signer verified \
+                    -stamp [mymethod chatsTs] -apply [mymethod ApplyChatsItem] \
+                    -settled [mymethod MoveDone omemo-chats]
+            }
+        }
+    }
+
+    # The verified tier, its watchers set once (before the tier's first
+    # read merges anything, OnReady).
+    method SyncTier {} {
+        set T [$client sync tier verified]
+        if {!$SyncWatched} {
+            set SyncWatched 1
+            $T watch omemo-chat/ [mymethod ChatEntryChanged]
+        }
+        return $T
+    }
+
+    method OnSyncSettled {args} {
+        if {[dict getdef $args -tier ""] ne "verified"} return
+        if {[catch {$self SyncTier}]} return
+        foreach type {omemo-chats} {
+            $self MoveStart $type [dict getdef $args -state ready]
+        }
+    }
+
+    method MoveStart {type state} {
+        if {[MovedHere $client $type]} {
+            catch {$client pte_seal retire $type}
+            return
+        }
+        if {[dict exists $Moving $type]} return
+        set held [dict getdef $HeldBefore $type 0]
+        # No identity yet (a fresh install makes one at its first session):
+        # nothing here to move, and the old node waits for the identity.
+        if {$state ne "ready" && !$held} return
+        dict set Moving $type 1
+        if {$state ne "ready" || !($held || ![$client sync was_moved verified $type])} {
+            $self MoveDone $type
+            return
+        }
+        jlog debug "OMEMO: $type moves into the sync store: its old node is read once"
+        if {[catch {$client pte_seal want $type}]} { $self MoveDone $type }
+    }
+
+    # The old node read (or skipped): the list here moved into the store.
+    method MoveDone {type} {
+        if {![dict exists $Moving $type]} return
+        dict unset Moving $type
+        if {[catch {$self SyncTier} T]} return
+        switch -- $type {
+            omemo-chats { $self MoveChats $T }
+        }
+        if {[catch {$client sync mark_moved verified $type} err]} {
+            jlog inform "OMEMO: $type not marked moved, tried again next session: $err"
+            return
+        }
+        catch {$client pte_seal retire $type}
+        jlog debug "OMEMO: $type moved into the sync store"
     }
 
     # -- Synced with our other devices: trust decisions ----------------------
@@ -10099,7 +10287,7 @@ tacky::type tacky_omemo {
         $client setting set -key omemo.mode.$key \
             -value [expr {$mode eq "auto" ? "" : $mode}]
         $self RefreshChatState $key
-        $self ChatChoiceChanged
+        $self ChatChoiceChanged $key
         return ""
     }
     tackymethod mode {args} {

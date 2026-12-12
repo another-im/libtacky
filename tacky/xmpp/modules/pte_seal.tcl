@@ -149,7 +149,8 @@
 # module that owns the data declares it and serialises it:
 #
 #   https://ns.another.im/chatpins/0      the chat list's pinned chats (chatlist.tcl)
-#   https://ns.another.im/omemo-chats/0   the per-chat OMEMO switch and mode (omemo.tcl)
+#   https://ns.another.im/omemo-chats/0   the per-chat OMEMO switch and mode (omemo.tcl;
+#                             a -legacy list since 1.3.11, omemo-chat/ in sync)
 #   https://ns.another.im/omemo-trust/0   the user's OMEMO trust decisions (omemo.tcl),
 #                             merged per device rather than replaced
 #   https://ns.another.im/autofetch-senders/0  the senders trusted for auto-download

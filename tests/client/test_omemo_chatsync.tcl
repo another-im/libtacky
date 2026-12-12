@@ -1,10 +1,14 @@
 # Tests for the sync of the per-chat OMEMO choice (omemo set_enabled /
-# set_mode, pte_seal.tcl): the chats with an explicit choice published
-# to the account's private node https://ns.another.im/omemo-chats/0, sealed and signed
-# as a draft is, on every change and never in clear; a newer list from
-# another own device replacing the choices here and telling the hosts, an
-# older, unsigned, foreign or clear one not; and nothing published without
-# an OMEMO identity.
+# set_mode): since 1.3.11 one entry per chat in the sync store's verified
+# tier (omemo-chat/<jid>, sync.tcl, docs/protocol/sync-0.md section 7.4),
+# sealed and signed, never in clear; another own device's entry applied
+# here and told to the hosts, a tombstone back to the default, one from an
+# own device the user has not verified not; two devices changing
+# different chats at once both kept; and the move of 1.3.10's list
+# (https://ns.another.im/omemo-chats/0, section 7.5): read once under its
+# old rules, its choices put at its stamp, a newer store entry winning, not
+# read by a fresh device on a moved account nor at a later session, never
+# published again and gone from caps.
 # protocols: omemo
 package require tcltest
 namespace import ::tcltest::*
@@ -13,6 +17,8 @@ package require tacky::draftsharness
 
 set acc user@example.com
 set NS_OC https://ns.another.im/omemo-chats/0
+set NS_SYNC https://ns.another.im/sync/0
+set NODE_V https://ns.another.im/sync/0#verified
 
 proc oc_log {record} { lappend ::oc_log [dict get $record -text] }
 
@@ -27,48 +33,109 @@ set oc_env [tacky_env -mock conn -own-pep 1 -account $acc -extra-setup {
             lappend ::oc_events [list $name [dict get $ev -jid]]
         }} $ev]
     }
+    set ::oc_saved [list $::tacky_sync::PUBLISH_MS $::tacky_sync::MERGE_JITTER_MS \
+        $::xmpp::client::pte_seal::RESEAL_JITTER_MS]
+    set ::tacky_sync::PUBLISH_MS 0
+    set ::tacky_sync::MERGE_JITTER_MS {0 0}
+    set ::xmpp::client::pte_seal::RESEAL_JITTER_MS {0 0}
 } -extra-cleanup {
     jlog configure -logproc $::oc_savedLogproc -defaultlevel $::oc_savedLevel
+    lassign $::oc_saved ::tacky_sync::PUBLISH_MS ::tacky_sync::MERGE_JITTER_MS \
+        ::xmpp::client::pte_seal::RESEAL_JITTER_MS
     ::drafts_h::cleanup
-    unset -nocomplain ::oc_events ::oc_log ::oc_savedLogproc ::oc_savedLevel
+    unset -nocomplain ::oc_events ::oc_log ::oc_savedLogproc ::oc_savedLevel ::oc_saved
 }]
 
-# The list the fake server holds for the account, "" for none.
-proc oc_stored {} { ::drafts_srv item $::acc $::NS_OC current }
-
-# The stored list as device $o opens it: {jid enabled mode} per chat.
-proc oc_opened {o} {
-    set node [::tacky::core::xml::parse [::drafts_h::open $::NS_OC [oc_stored] $o]]
-    lmap c [dict get $node children] {
-        list [xsearch $c -get @jid] [xsearch $c -get @enabled] [xsearch $c -get @mode]
+proc oc_settle {} {
+    for {set i 0} {$i < 6} {incr i} {
+        after 5
+        update
+        ::drafts_h::settle $::acc
     }
 }
 
-# The <chats/> another device $o publishes, stamped $ts, each of $chats
-# {jid enabled mode} ("" enabled for none), sealed to this client and $o
-# and signed by $o; $xml stands in for the list.
-proc oc_from_other {o ts chats {xml ""}} {
-    if {$xml eq ""} {
-        set xml [::tacky::core::xml::write [j chats -ns $::NS_OC {
-            foreach c $chats {
-                lassign $c jid en mode
-                if {$en eq ""} { j chat -jid $jid -mode $mode } else { j chat -jid $jid -enabled $en -mode $mode }
-            }
-        }]]
+proc oc_tier {} { $::_client sync tier verified }
+
+# The store's entry for $jid here: its value, "deleted" for a tombstone, ""
+# for none.
+proc oc_entry {jid} {
+    set e [[oc_tier] own_get omemo-chat/$jid]
+    if {$e eq ""} { return "" }
+    if {[dict get $e del]} { return deleted }
+    dict get $e value
+}
+
+proc oc_entry_ts {jid} { dict get [[oc_tier] own_get omemo-chat/$jid] ts }
+
+# The entry for $jid in the verified node's bucket as device $o opens it:
+# its value, "deleted", or "" when the bucket lacks it.
+proc oc_on_node {o jid} {
+    set key omemo-chat/$jid
+    set bid [::tacky_sync::BidOf tacky $key]
+    set item [::drafts_srv item $::acc $::NODE_V $bid]
+    if {$item eq ""} { return "" }
+    set xml [::xmpp::client::pte_seal::open [list $::NODE_V $bid] [::drafts_h::stamp $item] \
+        [::drafts_h::inner $item] [dict get $o dev] [dict get $o priv]]
+    foreach e [xsearch [::tacky::core::xml::parse $xml] e] {
+        if {[xsearch $e -get @space] ne "tacky" || [xsearch $e -get @k] ne $key} continue
+        if {[xsearch $e -get @del] eq "1"} { return deleted }
+        return [xsearch $e -get body]
     }
+    return ""
+}
+
+# A bucket of the verified tier as another device $o seals it: each of
+# $entries {jid value ts ?del?} under omemo-chat/<jid>.
+proc oc_bucket {o bid entries} {
+    set stamp 0
+    set xml [::tacky::core::xml::write [j bucket -ns $::NS_SYNC -id $bid {
+        foreach e $entries {
+            lassign $e jid value ts del
+            if {$ts > $stamp} { set stamp $ts }
+            if {$del eq "1"} {
+                j e -space tacky -k omemo-chat/$jid -ts $ts -dev [dict get $o dev] -del 1
+            } else {
+                j e -space tacky -k omemo-chat/$jid -ts $ts -dev [dict get $o dev] -body $value
+            }
+        }
+    }]]
+    ::drafts_h::pteFromOther $::_client $o $::NODE_V $bid [expr {$stamp + 1}] $xml
+}
+
+# Another device $o's buckets of the verified tier as PEP events, a bucket
+# each for $entries (as oc_bucket's).
+proc oc_store_event {o entries} {
+    set by {}
+    foreach e $entries { dict lappend by [::tacky_sync::BidOf tacky omemo-chat/[lindex $e 0]] $e }
+    dict for {bid es} $by {
+        ::drafts_h::event $::_client $::acc $::NODE_V $bid [oc_bucket $o $bid $es]
+    }
+    update
+}
+
+# 1.3.10's <chats/> as device $o published it, stamped $ts, each of $chats
+# {jid enabled mode} ("" enabled for none).
+proc oc_old_list {o ts chats} {
+    set xml [::tacky::core::xml::write [j chats -ns $::NS_OC {
+        foreach c $chats {
+            lassign $c jid en mode
+            if {$en eq ""} { j chat -jid $jid -mode $mode } else { j chat -jid $jid -enabled $en -mode $mode }
+        }
+    }]]
     ::drafts_h::pteFromOther $::_client $o $::NS_OC current $ts $xml
 }
 
-proc oc_event {payload} {
-    ::drafts_h::event $::_client $::acc $::NS_OC current $payload
-}
-
-proc oc_publishes {} {
+# How many reads of the old node this client sent, and publishes to it.
+proc oc_old_reads {} {
     set n 0
     foreach st [$::_client conn get_written] {
-        if {[xsearch $st pubsub publish -get @node] eq $::NS_OC} { incr n }
+        if {[xsearch $st pubsub items -get @node] eq $::NS_OC} { incr n }
     }
     return $n
+}
+proc oc_old_publishes {} {
+    if {[info commands ::drafts_srv] eq ""} { return 0 }
+    llength [lsearch -all -index 1 -exact [::drafts_srv publishes] $::NS_OC]
 }
 
 proc oc_on_wire {text} {
@@ -78,157 +145,234 @@ proc oc_on_wire {text} {
     return 0
 }
 
-proc oc_ts {} { $::_client omemo chatsTs }
-
 proc oc_choice {jid} {
     list [$::_client setting get -key omemo.enabled.$jid] [$::_client omemo mode -jid $jid]
 }
 
 proc oc_logged {pattern} { llength [lsearch -all -glob $::oc_log $pattern] }
 
-# The other own device, 777, verified here: a chat list is taken only from a
-# device of ours the user verified (openSealed `verified`), never from one
+proc oc_features {} {
+    $::_client conn feed [j iq -type get -from $::acc/phone -to $::acc/laptop -id d1 {
+        j query -ns http://jabber.org/protocol/disco#info
+    }]
+    xsearch [lindex [$::_client conn get_written] end] query feature -gather @var
+}
+
+# The other own device, 777, its seal key published.
+proc oc_other {} {
+    set o [::drafts_h::other $::acc 777]
+    ::drafts_h::publishKey $::acc $o
+    return $o
+}
+
+# The other own device trusted here by the user: the verified tier is read
+# only from a device of ours the user verified, never from one
 # that blind trust alone would encrypt to.
 proc oc_verify_other {} {
     $::_client omemo SetTrust -jid $::acc -device 777 -state trusted
 }
 
-# -- publishing ---------------------------------------------------------------
+# This device as one that has not moved yet: the old list declared again
+# (what a 1.3.10 install upgraded to this version has at its start), held
+# before ($held 1) or not.
+proc oc_not_moved {held} {
+    $::_client setting set -key sync_moved:omemo-chats -value ""
+    set [$::_client omemo info vars HeldBefore] [dict create omemo-chats $held]
+    $::_client omemo DeclareOld omemo-chats
+}
 
-test omemo-chatsync-choice-is-published-sealed {a switch or a mode set goes to the node as one private item, sealed to this device and a trusted own device and signed, listing every chat with a choice, never in clear} \
+# -- this device's choices ----------------------------------------------------
+
+test omemo-chatsync-a-choice-is-an-entry-of-the-verified-tier {a switch or a mode set is an entry of the verified tier, sealed to this device and a trusted own device and signed, never in clear; a chat back to the default is a tombstone; nothing goes to the old node} \
     {*}$oc_env -body {
-        set other [::drafts_h::other $acc 777]
-        ::drafts_h::publishKey $acc $other
+        set other [oc_other]
         ::drafts_h::up $::_client $acc laptop
         $::_client conn clear
         $::_client omemo set_enabled -jid secret-friend@hidden.example -value 0
         $::_client omemo set_mode -jid bob@example.com -mode modern
-        ::drafts_h::settle $acc
-        set item [oc_stored]
-        set me [::drafts_h::self $::_client]
-        list [dict get [::drafts_h::inner $item] ns] [oc_on_wire secret-friend] \
-            [expr {[::drafts_h::rids $item] eq [lsort -integer [list [dict get $me dev] 777]]}] \
-            [oc_opened $other] [expr {[::drafts_h::stamp $item] == [oc_ts]}]
-    } -result {https://ns.another.im/sealed/1 0 1 {{bob@example.com {} modern} {secret-friend@hidden.example 0 auto}} 1}
+        $::_client omemo set_mode -jid cy@example.com -mode legacy
+        oc_settle
+        set out [list [oc_on_node $other secret-friend@hidden.example] [oc_on_node $other bob@example.com] \
+            [oc_entry cy@example.com] [oc_on_wire secret-friend]]
+        $::_client omemo set_mode -jid cy@example.com -mode auto
+        oc_settle
+        lappend out [oc_entry cy@example.com] [oc_on_node $other cy@example.com] [oc_old_publishes]
+    } -result {{{"enabled":false,"mode":"auto"}} {{"mode":"modern"}} {{"mode":"legacy"}} 0 deleted deleted 0}
 
-test omemo-chatsync-stays-local-without-an-identity {without an OMEMO identity nothing is published, said once, and the choice is kept here} \
+test omemo-chatsync-a-full-store-leaves-the-choice-here {a choice the store cannot take (TACKY SYNC FULL) is kept here and said, and the switch is not refused} \
     {*}$oc_env -body {
-        $::_client conn configure -bound-jid $acc/laptop
-        $::_client conn fire_ready 0
-        update
-        foreach st [$::_client conn get_written] {
-            if {[xsearch $st pubsub items -get @node] eq $NS_OC} {
-                $::_client conn feed [j iq -type error -id [xsearch $st -get @id] {
-                    j error -type cancel { j item-not-found -ns urn:ietf:params:xml:ns:xmpp-stanzas }
-                }]
+        ::drafts_h::up $::_client $acc laptop
+        # The chat's bucket filled up to the last few bytes.
+        set bid [::tacky_sync::BidOf tacky omemo-chat/alice@example.com]
+        set i 0
+        foreach size {16000 1000 100 10 1} {
+            while 1 {
+                while {[::tacky_sync::BidOf tacky filler/$i] ne $bid} { incr i }
+                if {[catch {[oc_tier] own_set filler/$i [string repeat z $size]}]} break
+                incr i
             }
         }
-        update
-        $::_client conn clear
-        $::_client omemo set_enabled -jid alice@example.com -value 0
-        update
-        list [oc_publishes] [oc_choice alice@example.com] \
-            [oc_logged "pte_seal: OMEMO chat choices stay on this device: no OMEMO identity*"]
-    } -result {0 {0 auto} 1}
+        set r [$::_client omemo set_enabled -jid alice@example.com -value 1]
+        list $r [oc_choice alice@example.com] [oc_entry alice@example.com] \
+            [oc_logged "OMEMO: the choice for alice@example.com stays on this device, not synced: *"]
+    } -result {1 {1 auto} {} 1}
 
-# -- reading ------------------------------------------------------------------
+# -- another device's choices -------------------------------------------------
 
-test omemo-chatsync-newer-list-from-another-device-is-applied {a newer list another own device sealed and signed replaces the choices here, takes its stamp, tells the hosts and is not published back} \
+test omemo-chatsync-another-device-s-entry-is-applied-and-told {an entry another own device the user trusts wrote is applied here and told to the hosts as a switch would be; its tombstone takes the chat back to the default} \
     {*}$oc_env -body {
-        set other [::drafts_h::other $acc 777]
+        set other [oc_other]
         ::drafts_h::up $::_client $acc laptop
         oc_verify_other
         $::_client omemo set_enabled -jid gone@example.com -value 0
-        $::_client conn clear
+        oc_settle
         set ::oc_events {}
-        set ts [expr {[oc_ts] + 5000000}]
-        oc_event [oc_from_other $other $ts {{alice@example.com 0 legacy} {bob@example.com {} modern}}]
-        ::drafts_h::settle $acc
+        set ts [expr {[clock microseconds] + 5000000}]
+        oc_store_event $other [list [list alice@example.com {{"enabled":false,"mode":"legacy"}} $ts] \
+            [list bob@example.com {{"mode":"modern"}} $ts] [list gone@example.com "" $ts 1]]
         list [oc_choice alice@example.com] [oc_choice bob@example.com] [oc_choice gone@example.com] \
-            [expr {[oc_ts] == $ts}] [oc_publishes] [lsort -unique $::oc_events]
-    } -result {{0 legacy} {{} modern} {{} auto} 1 0 {{<ChatState> alice@example.com} {<ChatState> bob@example.com} {<ChatState> gone@example.com} {<Enabled> alice@example.com} {<Enabled> bob@example.com} {<Enabled> gone@example.com}}}
+            [lsort -unique $::oc_events]
+    } -result {{0 legacy} {{} modern} {{} auto} {{<ChatState> alice@example.com} {<ChatState> bob@example.com} {<ChatState> gone@example.com} {<Enabled> alice@example.com} {<Enabled> bob@example.com} {<Enabled> gone@example.com}}}
 
-test omemo-chatsync-list-from-an-own-device-not-verified-is-ignored {a newer list signed by an own device that blind trust alone takes (one the server may have added to our list) is ignored, said at debug, and leaves the choices and the stamp as they were; once the user verified that device, the same list applies} \
+test omemo-chatsync-two-devices-changing-different-chats-both-keep-theirs {a choice made here and another device's choice for another chat, made at the same time, are both kept: the old list's newer-replaces-all would have lost one} \
     {*}$oc_env -body {
-        set other [::drafts_h::other $acc 777]
-        ::drafts_h::up $::_client $acc laptop
-        $::_client omemo set_enabled -jid alice@example.com -value 1
-        set before [oc_ts]
-        set ::oc_events {}
-        set ts [expr {$before + 5000000}]
-        set item [oc_from_other $other $ts {{alice@example.com 0 legacy}}]
-        oc_event $item
-        set ignored [list [oc_choice alice@example.com] [expr {[oc_ts] == $before}] $::oc_events \
-            [oc_logged "pte_seal: an OMEMO chat list on the server was ignored: signed by a device of ours the user has not decided to trust"]]
-        oc_verify_other
-        oc_event $item
-        list $ignored [oc_choice alice@example.com] [expr {[oc_ts] == $ts}]
-    } -result {{{1 auto} 1 {} 1} {0 legacy} 1}
-
-test omemo-chatsync-older-list-is-ignored {a list stamped no newer than the choices here -- an old "off" the server replays -- changes nothing} \
-    {*}$oc_env -body {
-        set other [::drafts_h::other $acc 777]
+        set other [oc_other]
         ::drafts_h::up $::_client $acc laptop
         oc_verify_other
         $::_client omemo set_enabled -jid alice@example.com -value 1
-        set ts [oc_ts]
+        set ts [expr {[oc_entry_ts alice@example.com] + 1}]
+        oc_store_event $other [list [list bob@example.com {{"enabled":false,"mode":"auto"}} $ts]]
+        oc_settle
+        list [oc_choice alice@example.com] [oc_choice bob@example.com] \
+            [oc_on_node $other alice@example.com] [oc_entry bob@example.com]
+    } -result {{1 auto} {0 auto} {{"enabled":true,"mode":"auto"}} {{"enabled":false,"mode":"auto"}}}
+
+test omemo-chatsync-an-older-entry-changes-nothing {another device's entry older than the choice here (an old "off" replayed) changes nothing} \
+    {*}$oc_env -body {
+        set other [oc_other]
+        ::drafts_h::up $::_client $acc laptop
+        oc_verify_other
+        $::_client omemo set_enabled -jid alice@example.com -value 1
+        set ts [oc_entry_ts alice@example.com]
         set ::oc_events {}
-        oc_event [oc_from_other $other [expr {$ts - 1}] {{alice@example.com 0 auto}}]
-        oc_event [oc_from_other $other $ts {{alice@example.com 0 auto}}]
-        list [oc_choice alice@example.com] [expr {[oc_ts] == $ts}] $::oc_events
-    } -result {{1 auto} 1 {}}
+        oc_store_event $other [list [list alice@example.com {{"enabled":false,"mode":"auto"}} [expr {$ts - 1}]]]
+        list [oc_choice alice@example.com] $::oc_events
+    } -result {{1 auto} {}}
 
-test omemo-chatsync-unsealed-unsigned-or-foreign-list-is-refused {a <chats/> in clear, a sealed list without a signature, or one published by another account is refused with a fixed reason and never applied: the server cannot switch encryption off} \
+test omemo-chatsync-an-entry-from-an-own-device-not-trusted-is-not-applied {an entry signed by an own device that blind trust alone takes (one the server may have added to our list) is not applied; once the user trusts that device it is} \
     {*}$oc_env -body {
-        set other [::drafts_h::other $acc 777]
+        set other [oc_other]
+        ::drafts_h::up $::_client $acc laptop
+        $::_client omemo set_enabled -jid alice@example.com -value 1
+        set ::oc_events {}
+        set ts [expr {[clock microseconds] + 5000000}]
+        set bid [::tacky_sync::BidOf tacky omemo-chat/alice@example.com]
+        set item [oc_bucket $other $bid [list [list alice@example.com {{"enabled":false,"mode":"legacy"}} $ts]]]
+        ::drafts_h::event $::_client $acc $NODE_V $bid $item
+        update
+        set ignored [list [oc_choice alice@example.com] $::oc_events]
+        # Once trusted, the device's next publish is taken.
+        oc_verify_other
+        ::drafts_h::event $::_client $acc $NODE_V $bid $item
+        oc_settle
+        list $ignored [oc_choice alice@example.com]
+    } -result {{{1 auto} {}} {0 legacy}}
+
+test omemo-chatsync-junk-entries-are-left-out {from another device: an entry whose jid is no chat's bare JID, whose enabled is no boolean, whose mode is none or whose value is no JSON object is left out} \
+    {*}$oc_env -body {
+        set other [oc_other]
         ::drafts_h::up $::_client $acc laptop
         oc_verify_other
-        set ts [expr {[clock microseconds] + 60000000}]
-        oc_event [j chats -ns $NS_OC { j chat -jid alice@example.com -enabled 0 -mode auto }]
-        oc_event [::drafts_h::unsigned [oc_from_other $other $ts {{alice@example.com 0 auto}}]]
-        oc_event [::drafts_h::pteFromOther $::_client $other $NS_OC current [incr ts] \
-            [::tacky::core::xml::write [j chats -ns $NS_OC { j chat -jid alice@example.com -enabled 0 }]] \
-            mallory@evil.example]
-        list [oc_choice alice@example.com] [oc_ts] \
-            [oc_logged "pte_seal: an OMEMO chat list on the server was refused: not sealed"] \
-            [oc_logged "pte_seal: an OMEMO chat list on the server was refused: not signed"] \
-            [oc_logged "pte_seal: an OMEMO chat list on the server was refused: published by another account"] \
-            [oc_logged "*alice@example.com*"]
-    } -result {{{} auto} 0 1 1 1 0}
-
-test omemo-chatsync-junk-entries-are-left-out {from another device: an entry whose jid is no chat's bare JID, whose enabled is no 0 or 1 or whose mode is none is left out; a repeated JID kept once} \
-    {*}$oc_env -body {
-        set other [::drafts_h::other $acc 777]
-        ::drafts_h::up $::_client $acc laptop
-        oc_verify_other
-        set ts [expr {[clock microseconds] + 60000000}]
-        oc_event [oc_from_other $other $ts {} [::tacky::core::xml::write [j chats -ns $NS_OC {
-            j chat -jid alice@example.com -enabled 0 -mode legacy
-            j chat -jid alice@example.com -enabled 1 -mode modern
-            j chat -jid room@muc.example.com?join -enabled 0
-            j chat -jid https://ns.another.im/tags/0 -enabled 0
-            j chat -jid bob@example.com -enabled maybe
-            j chat -jid cy@example.com -mode fancy
-        }]]]
+        set ts [expr {[clock microseconds] + 5000000}]
+        oc_store_event $other [list \
+            [list alice@example.com {{"enabled":false,"mode":"legacy"}} $ts] \
+            [list room@muc.example.com?join {{"enabled":false,"mode":"auto"}} $ts] \
+            [list https://ns.another.im/tags/0 {{"enabled":false,"mode":"auto"}} $ts] \
+            [list bob@example.com {{"enabled":"maybe","mode":"auto"}} $ts] \
+            [list cy@example.com {{"mode":"fancy"}} $ts] \
+            [list dee@example.com {not json} $ts] \
+            [list eve@example.com {["mode"]} $ts]]
         lindex [$::_client omemo chatsSnapshot] 1
     } -result {{jid alice@example.com enabled 0 mode legacy}}
 
-test omemo-chatsync-server-list-is-read-on-ready-and-ours-goes-up-when-newer {connecting reads the node: a newer list there is applied; a newer list here is published over an older one} \
+# -- the move of 1.3.10's list ---------------------------------------------------
+
+test omemo-chatsync-the-old-node-is-read-once-under-its-old-rules {a device not moved reads the old node once at the tier's first read, under the old signer rule (a list by an own device not trusted is not applied), and the newer list is applied here and lands in the store at its stamp; nothing goes up to the old node, caps carry no +notify for it, and a later session does not read it} \
     {*}$oc_env -body {
-        set other [::drafts_h::other $acc 777]
-        ::drafts_h::publishKey $acc $other
+        set other [oc_other]
+        ::drafts_h::up $::_client $acc laptop
+        oc_settle
+        set ts [expr {[clock microseconds] - 60000000}]
+        ::drafts_srv put $acc $NS_OC current [oc_old_list $other $ts {{alice@example.com 0 legacy}}]
+        oc_not_moved 1
+        $::_client conn clear
+        $::_client conn fire_ready 0
+        oc_settle
+        set untrusted [list [oc_old_reads] [oc_choice alice@example.com] [$::_client sync moved omemo-chats]]
+        oc_verify_other
+        oc_not_moved 1
+        $::_client conn clear
+        $::_client conn fire_ready 0
+        oc_settle
+        set read [list [oc_old_reads] [oc_choice alice@example.com] [oc_entry alice@example.com] \
+            [expr {[oc_entry_ts alice@example.com] == $ts}] [$::_client sync moved omemo-chats] \
+            [$::_client sync was_moved verified omemo-chats]]
+        $::_client omemo set_mode -jid alice@example.com -mode modern
+        $::_client conn clear
+        $::_client conn fire_ready 0
+        oc_settle
+        list $untrusted $read [oc_old_reads] [oc_old_publishes] [expr {"$NS_OC+notify" in [oc_features]}]
+    } -result {{1 {{} auto} 1} {1 {0 legacy} {{"enabled":false,"mode":"legacy"}} 1 1 1} 0 0 0}
+
+test omemo-chatsync-the-move-puts-the-list-here-at-its-stamp-and-a-newer-entry-wins {the move puts each choice held here at the old list's stamp, puts only; an entry the store holds newer for a chat wins over the old list and is applied here; one the store holds older is overwritten} \
+    {*}$oc_env -body {
+        set other [oc_other]
         ::drafts_h::up $::_client $acc laptop
         oc_verify_other
-        set ts [expr {[clock microseconds] + 60000000}]
-        ::drafts_srv put $acc $NS_OC current [oc_from_other $other $ts {{alice@example.com 0 auto}}]
+        oc_settle
+        # What 1.3.10 kept here: two choices under the list's stamp.
+        set ts [expr {[clock microseconds] - 60000000}]
+        $::_client setting set -key omemo.enabled.alice@example.com -value 1
+        $::_client setting set -key omemo.mode.bob@example.com -value legacy
+        $::_client setting set -key omemo.chats_ts -value $ts
+        oc_not_moved 1
+        # Another device moved already: bob's newer, alice's older.
+        oc_store_event $other [list [list bob@example.com {{"mode":"modern"}} [expr {$ts + 10}]] \
+            [list alice@example.com {{"enabled":false,"mode":"auto"}} [expr {$ts - 10}]]]
         $::_client conn fire_ready 0
-        ::drafts_h::settle $acc
-        set applied [oc_choice alice@example.com]
-        $::_client omemo set_mode -jid alice@example.com -mode modern
-        ::drafts_h::settle $acc
-        # The node fell behind (a server restored from a backup, say).
-        ::drafts_srv put $acc $NS_OC current [oc_from_other $other 1000000 {}]
+        oc_settle
+        list [oc_choice alice@example.com] [oc_choice bob@example.com] \
+            [expr {[oc_entry_ts alice@example.com] == $ts}] [oc_on_node $other alice@example.com] \
+            [oc_entry bob@example.com] [$::_client sync moved omemo-chats]
+    } -result {{1 auto} {{} modern} 1 {{"enabled":true,"mode":"auto"}} {{"mode":"modern"}} 1}
+
+test omemo-chatsync-a-fresh-device-on-a-moved-account-does-not-read-the-old-node {a device that held no list, whose tier holds moved/omemo-chats, moves without reading the old node: that node is stale} \
+    {*}$oc_env -body {
+        set other [oc_other]
+        ::drafts_h::up $::_client $acc laptop
+        oc_verify_other
+        oc_settle
+        ::drafts_srv put $acc $NS_OC current \
+            [oc_old_list $other [expr {[clock microseconds] + 60000000}] {{alice@example.com 0 legacy}}]
+        oc_not_moved 0
+        $::_client conn clear
         $::_client conn fire_ready 0
-        ::drafts_h::settle $acc
-        list $applied [oc_opened $other]
-    } -result {{0 auto} {{alice@example.com 0 modern}}}
+        oc_settle
+        list [$::_client sync was_moved verified omemo-chats] [oc_old_reads] [oc_choice alice@example.com] \
+            [$::_client sync moved omemo-chats]
+    } -result {1 0 {{} auto} 1}
+
+test omemo-chatsync-without-an-identity-the-list-here-moves-alone {with no OMEMO identity (the store local) a list held here moves into the store without the old node; a device holding none waits for the identity} \
+    {*}$oc_env -body {
+        $::_client setting set -key omemo.enabled.alice@example.com -value 0
+        $::_client setting set -key omemo.chats_ts -value 1000
+        set [$::_client omemo info vars HeldBefore] [dict create omemo-chats 1]
+        $::_client bus publish sync:<Settled> -tier verified -state local
+        set held [list [oc_entry alice@example.com] [$::_client sync moved omemo-chats] [oc_old_reads]]
+        $::_client setting set -key sync_moved:omemo-chats -value ""
+        set [$::_client omemo info vars HeldBefore] [dict create omemo-chats 0]
+        $::_client bus publish sync:<Settled> -tier verified -state local
+        list $held [$::_client sync moved omemo-chats]
+    } -result {{{{"enabled":false,"mode":"auto"}} 1 0} 0}
+
+cleanupTests

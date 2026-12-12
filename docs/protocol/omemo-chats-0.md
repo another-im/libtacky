@@ -1,12 +1,25 @@
 # Per-chat OMEMO choice (`https://ns.another.im/omemo-chats/0`)
 
+> **Superseded by sync/0 in 1.3.11.** Each chat's choice is an entry
+> `omemo-chat/<jid>` of the sync store's verified tier
+> ([sync-0.md §7.4](sync-0.md#74-libtackys-own-entries-space-tacky-since-1311)),
+> merged per chat. An updated device reads this node once, under the rules
+> below, to move its list into the store (§7.5), and never writes it,
+> subscribes to it (`+notify`) or seals it again; it does not delete it.
+> A 1.3.10 device sees the node as it was last written and goes on reading
+> and writing it, alone or with other 1.3.10 devices: it gets no choice made
+> on an updated device, nor they one of its, until it updates and its list
+> is put into the store at the list's stamp (a newer entry there wins; a
+> chat switched back to the default meanwhile elsewhere may come back). The
+> rest of this file describes the node as 1.3.10 wrote it.
+
 | | |
 |---|---|
 | **Namespace** | `https://ns.another.im/omemo-chats/0` (node and payload) |
-| **Status** | Implemented (docs/features.md: 🔵 MOSTLY) |
+| **Status** | Superseded in v1.3.11 by `omemo-chat/<jid>` in [sync/0](sync-0.md) (read once to move, never written) |
 | **Since** | libtacky v1.0.0-beta4 |
 | **Code** | `tacky/xmpp/modules/omemo.tcl` (section "Synced with our other devices: the chats' switches and modes"), `tacky/xmpp/modules/pte_seal.tcl` (`tacky_pte_list`) |
-| **Disco feature** | `https://ns.another.im/omemo-chats/0+notify` (XEP-0163 notification filter; `tacky/xmpp/modules/pte_seal.tcl:tacky_pte_list` constructor). No plain feature. |
+| **Disco feature** | `https://ns.another.im/omemo-chats/0+notify` (XEP-0163 notification filter) until 1.3.10; none since 1.3.11. No plain feature. |
 | **Depends on** | XEP-0060, XEP-0163, XEP-0223, XEP-0384, XEP-0477, [sealed-1.md](sealed-1.md) |
 
 ## 1. Purpose and requirements
