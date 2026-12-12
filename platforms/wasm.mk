@@ -330,8 +330,26 @@ $(TCL_OBJ)/Makefile: $(TCL_SRC)/unix/configure | $(EM_READY)
 	    CFLAGS="-O2 -sUSE_ZLIB=1" LDFLAGS="-sUSE_ZLIB=1" \
 	    ac_cv_header_sys_epoll_h=no
 
-$(TCL_LIB): $(TCL_OBJ)/Makefile | $(EM_READY)
+$(TCL_LIB): $(TCL_OBJ)/Makefile $(TCL_OBJ)/tclExecute.o | $(EM_READY)
 	cd $(TCL_OBJ) && $(EMMAKE) $(MAKE) libtcl9.0.a
+
+# Tcl's bytecode engine (TEBCresume, tclExecute.c) kept out of
+# JavaScriptCore's optimizing tier. WebKit tiers a hot wasm function up to
+# OMG only while its body is at most maximumOMGCandidateCost bytes (100000);
+# at -O2 the engine is 49 KB here and 78 KB after the host's Asyncify, just
+# under it, and every page load spent over a minute of a core and 1.5-2.5 GB
+# of the tab compiling it (Safari on an iPhone: "A problem repeatedly
+# occurred", 2026-12-12). TEBC_CFLAGS inlines every static helper into it,
+# which puts it over that with room to spare, so it stays in the baseline
+# tier (BBQ). TEBC_MIN is checked on the object, before Asyncify grows it
+# further (tools/wasm-func-size.py): the build fails if a Tcl update or a
+# compiler change shrinks it below.
+TEBC_CFLAGS ?= -O1 -mllvm -inline-threshold=100000
+TEBC_MIN    ?= 75000
+$(TCL_OBJ)/tclExecute.o: $(TCL_OBJ)/Makefile $(TACKY_DIR)/platforms/wasm.mk $(TACKY_DIR)/tools/wasm-func-size.py | $(EM_READY)
+	rm -f $@
+	cd $(TCL_OBJ) && $(EMMAKE) $(MAKE) tclExecute.o EXTRA_CFLAGS='$(TEBC_CFLAGS)'
+	python3 $(TACKY_DIR)/tools/wasm-func-size.py $@ --top 3 --min TEBCresume=$(TEBC_MIN) || { rm -f $@; exit 1; }
 
 # LibreSSL's libcrypto: its cmake knows Emscripten (no assembly), only the
 # crypto target (nothing here needs TLS).
@@ -370,9 +388,25 @@ $(OBJ)/tackylivekit.o: $(EXT)/livekit/livekit.c $(TACKY_LIVEKIT)/include/tacky_l
 	mkdir -p $(@D)
 	$(EMCC) $(EMFLAGS) $(INCLUDES) -I$(TACKY_LIVEKIT)/include -c $< -o $@
 
-$(OBJ)/sqlite3.o: $(SQLCIPHER_AMALG) | $(EM_READY)
+# SQLite's two big loops kept out of WebKit's optimizing wasm tier too (as
+# Tcl's TEBCresume, above): sqlite3VdbeExec (48 KB here, 84 KB after
+# Asyncify) and the parser (yy_reduce, which the link inlines into
+# sqlite3RunParser: 70 KB) each cost about 1 GB of the tab when Safari
+# compiled them at sign-in. Each is marked flatten, every call in it
+# inlined, in a copy of the amalgamation, which puts both over the 100000
+# bytes with room to spare (SQLITE_MIN: checked on the object, and the
+# build fails when an SQLite update no longer matches the two lines).
+SQLITE_MIN     ?= sqlite3VdbeExec=75000 yy_reduce=100000
+$(OBJ)/sqlite3-wasm.c: $(SQLCIPHER_AMALG) $(TACKY_DIR)/platforms/wasm.mk
+	mkdir -p $(@D)
+	sed -e 's/^SQLITE_PRIVATE int sqlite3VdbeExec($$/SQLITE_PRIVATE __attribute__((flatten)) int sqlite3VdbeExec(/' \
+	    -e 's/^static YYACTIONTYPE yy_reduce($$/__attribute__((flatten)) static YYACTIONTYPE yy_reduce(/' $< > $@.tmp
+	test $$(grep -c '__attribute__((flatten))' $@.tmp) -eq 2 || { echo "$@: SQLite's sqlite3VdbeExec or yy_reduce line changed"; exit 1; }
+	mv $@.tmp $@
+$(OBJ)/sqlite3.o: $(OBJ)/sqlite3-wasm.c $(TACKY_DIR)/tools/wasm-func-size.py | $(EM_READY)
 	mkdir -p $(@D)
 	$(EMCC) $(EMFLAGS) $(SQLITE_CFLAGS) -w -c $< -o $@
+	python3 $(TACKY_DIR)/tools/wasm-func-size.py $@ --top 3 $(foreach m,$(SQLITE_MIN),--min $(m)) || { rm -f $@; exit 1; }
 
 $(OBJ)/tclsqlite.o: $(SQLCIPHER_AMALG) $(TCL_LIB) | $(EM_READY)
 	mkdir -p $(@D)
