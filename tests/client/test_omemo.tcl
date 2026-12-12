@@ -3824,7 +3824,7 @@ test omemo-legacy-outer-thread-kept {under legacy an outer XEP-0201 <thread/> is
 # stripped of its <sources/> (the file is the body's, which the ratchet
 # covered -- never one a server wrote beside it); the share's whole-body
 # fallback is kept, a reply's span over the text is not.
-test omemo-outer-legacy-share-kept-without-its-source {beside a legacy ciphertext a share and a <p2p/> stand, the share without its sources; the sfs fallback is kept, and since 2026-10-05 a reply's too (read only as a quote, reply.tcl)} \
+test omemo-outer-legacy-share-kept-without-its-source {beside a legacy ciphertext a share stands without its sources, and an older build's <p2p/> (https://ns.another.im/p2p/0, unread since 1.3.11) is dropped as any element not listed; the sfs fallback is kept, and since 2026-10-05 a reply's too (read only as a quote, reply.tcl)} \
     {*}$common -body {
         ::test::omemo::up
         ::test::omemo::romeoLearnsJuliet legacy
@@ -3846,7 +3846,7 @@ test omemo-outer-legacy-share-kept-without-its-source {beside a legacy ciphertex
              [xsearch $fs file length -get body] [xsearch $fs -get @disposition] \
              [xsearch $s p2p -ns https://ns.another.im/p2p/0 -get @sid] \
              [lmap fb [xsearch $s fallback -ns urn:xmpp:fallback:0] {xsearch $fb -get @for}]
-    } -result {{body encryption fallback fallback file-sharing p2p stanza-id} 0 2300 inline ft-1 {urn:xmpp:sfs:0 urn:xmpp:reply:0}}
+    } -result {{body encryption fallback fallback file-sharing stanza-id} 0 2300 inline {} {urn:xmpp:sfs:0 urn:xmpp:reply:0}}
 
 set legacy_sims_url "aesgcm://dl.example/GET/v.ogg#[string repeat 0a 12][string repeat 1b 32]"
 

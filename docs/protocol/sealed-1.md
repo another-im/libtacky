@@ -36,8 +36,8 @@ So `https://ns.another.im/sealed/1` is a XEP-0477 mechanism of libtacky's own:
   does not open under the new one (commit b0e32d92); old items are left on
   the server unread.
 - The predecessor envelope, `<draft xmlns='https://ns.another.im/drafts/1'/>`, sealed
-  drafts only, with the chat JID as its context and no XEP-0477 wrapper. It
-  is still opened for drafts and never written: see [drafts-1.md](drafts-1.md).
+  drafts only, with the chat JID as its context and no XEP-0477 wrapper.
+  Never written; opened until v1.3.11, refused since: see [drafts-1.md](drafts-1.md).
 
 ## 3. Wire format
 

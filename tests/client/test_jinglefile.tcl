@@ -1047,7 +1047,7 @@ test jinglefile-other-device-row-keeps-other-words {words beside a direct file's
     dict get [lindex [::ftt::rows c $::ftt::RBARE] 0] body
 } -result "📎 notes.pdf (file offered directly) -- the minutes"
 
-test jinglefile-other-device-row {an older build's announcement (a sourceless share and <p2p/>) for a file sent elsewhere is still a row with no bytes} \
+test jinglefile-an-old-p2p-announcement-is-plain-text {an older build's announcement (a sourceless share beside https://ns.another.im/p2p/0's <p2p/>, written until 1.0.8) is no longer read: the row is its body with no attachment, as for any unknown element} \
     {*}$::ftt::common -body {
     c conn feed [j message -from $::ftt::RFULL -to $::ftt::JFULL -type chat -id m1 {
         j body -body "📎 notes.pdf"
@@ -1059,13 +1059,10 @@ test jinglefile-other-device-row {an older build's announcement (a sourceless sh
             }
         }
         j p2p -ns https://ns.another.im/p2p/0 -sid ft-elsewhere -to romeo@montague.lit/tablet
-        j fallback -ns urn:xmpp:fallback:0 -for urn:xmpp:sfs:0 { j body }
     }]
     set row [lindex [::ftt::rows c $::ftt::RBARE] 0]
-    set att [lindex [dict get $row attachments] 0]
-    list [dict get $att url] [dict get $att p2p] [dict get $att p2p_sid] [dict get $att name] \
-        [dict get $att size] [dict get $row fail_reason]
-} -result {{} 1 ft-elsewhere notes.pdf 4321 {}}
+    list [dict get $row body] [llength [dict get $row attachments]] [dict get $row fail_reason]
+} -result {{📎 notes.pdf} 0 {}}
 
 test jinglefile-offer-waits-then-declined {a stranger's offer waits, and a decline ends it on both sides} \
     {*}$::ftt::common -body {
@@ -3140,8 +3137,12 @@ test jinglefile-stale-offer-expires-at-start {an offer row from a previous run i
         j body -body "📎 other.png"
         j file-sharing -ns urn:xmpp:sfs:0 -disposition inline {
             j file -ns urn:xmpp:file:metadata:0 { j name -body other.png }
+            j sources {
+                j jinglepub -ns urn:xmpp:jinglepub:1 -from romeo@montague.lit/tablet -id ft-x {
+                    j description -ns urn:xmpp:jingle:apps:file-transfer:5
+                }
+            }
         }
-        j p2p -ns https://ns.another.im/p2p/0 -sid ft-x -to romeo@montague.lit/tablet
     }]
     c message messagestore failStaleP2pOffers
     set rows [::ftt::rows c $::ftt::RBARE]

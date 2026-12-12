@@ -30,6 +30,15 @@ Added
   `otr_capable` (and the one a bare `otr start` asks first), as one
   announcing https://ns.another.im/otr/0 is.
 
+Removed
+- https://ns.another.im/drafts/1 is no longer opened: a `<draft/>` of it is
+  refused as any element but a sealed/1 `<sealed/>`. No tagged release
+  wrote the name (docs/protocol/drafts-1.md).
+- https://ns.another.im/p2p/0 is no longer read: an announcement of a
+  direct file from a build before 1.1.0-beta1 is the text of its body,
+  with no attachment, and the `<p2p/>` beside a legacy OMEMO ciphertext is
+  dropped (docs/protocol/p2p-0.md).
+
 Deprecated
 - https://ns.another.im/otr/0: still advertised and read beside XEP-0378's
   feature through the 1.3 line, for 1.3.10 peers; 1.4 drops it

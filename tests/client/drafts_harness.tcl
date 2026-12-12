@@ -2,9 +2,8 @@
 # with an OMEMO identity against omemo_fake_server's PEP, and other devices
 # of the same account played with an omemo_test_peer and a drafts
 # keypair of their own, sealing and opening with ::xmpp::client::pte_seal the way the
-# module does: in the form of v0.9.9-alpha3/alpha4 (fromOther, a
-# https://ns.another.im/drafts/1 envelope) or as this release's XEP-0477 item
-# (pteFromOther, draftFromOther).
+# module does: as this release's XEP-0477 item (pteFromOther,
+# draftFromOther).
 package provide tacky::draftsharness 0.1
 
 package require tacky::omemoharness
@@ -19,7 +18,6 @@ tacky::type drafts_probe {
 
 namespace eval ::drafts_h {
     variable NS_DRAFT https://ns.another.im/drafts/0
-    variable NS_SEALED https://ns.another.im/drafts/1
     variable NS_KEYS https://ns.another.im/drafts-keys/0
     variable NS_SEALED1 https://ns.another.im/sealed/1
     variable NS_PTE urn:xmpp:pte:0
@@ -131,7 +129,7 @@ proc ::drafts_h::isPte {payload} {
 }
 
 # The sealed envelope of $payload: the <sealed/> inside a PTE element, or
-# the payload itself (a <draft/> of https://ns.another.im/drafts/1).
+# the payload itself.
 proc ::drafts_h::inner {payload} {
     if {[isPte $payload]} { return [lindex [dict get $payload children] 0] }
     return $payload
@@ -159,16 +157,6 @@ proc ::drafts_h::stamp {draft} {
     set draft [inner $draft]
     set secs [clock scan [xsearch $draft -get @ts] -format "%Y-%m-%dT%H:%M:%SZ" -gmt 1]
     expr {$secs * 1000000 + [xsearch $draft -get @usec]}
-}
-
-# A draft for $chat at $ts (microseconds) as the other device $o (from
-# `other`) publishes it: sealed to this client's device and to $o, signed
-# by $o's OMEMO identity.
-proc ::drafts_h::fromOther {client o chat ts text} {
-    set me [self $client]
-    ::xmpp::client::pte_seal::seal $chat $ts $text \
-        [list [list [dict get $me dev] [dict get $me pub]] [list [dict get $o dev] [dict get $o pub]]] \
-        [dict get $o h]
 }
 
 # The plaintext of a draft under PTE: the <draft/> of drafts:0.

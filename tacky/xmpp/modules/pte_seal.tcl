@@ -107,13 +107,11 @@
 #   and told once the copy is up (`sealed`), so it can mend a change made
 #   while the pass ran (a newer edit or a clear the copy went over).
 #
-#   https://ns.another.im/drafts/1, the first <draft/> envelope (the same cipher,
-#   "https://ns.another.im/drafts/1" in the associated data, the signature and the key
-#   label, the chat JID as the context, the body text as the plaintext), is
-#   still opened for chatsync.tcl's drafts, never written. In practice it
-#   finds nothing: v0.9.9-alpha3 to v1.0.0-alpha4 wrote it under older
-#   prefixes, which are in what it binds, and no tagged release wrote this
-#   name (docs/protocol/drafts-1.md).
+#   https://ns.another.im/drafts/1, the first <draft/> envelope, is neither
+#   written nor opened since 1.3.11: no tagged release wrote that name
+#   (v0.9.9-alpha3 to v1.0.0-alpha4 wrote it under older prefixes, which
+#   are in what it binds), and such an envelope is refused as any element
+#   that is not a <sealed/> of sealed/1 (docs/protocol/drafts-1.md).
 #
 # The keys node:
 #
@@ -378,8 +376,7 @@ tacky::type tacky_pte_seal {
     }
 
     # The text of a sealed envelope: a <sealed/> of a PTE item ($context
-    # {node itemId}) or a <draft/> of https://ns.another.im/drafts/1 still on a server
-    # ($context the chat). Verified first (Verify: signed by a device of ours
+    # {node itemId}). Verified first (Verify: signed by a device of ours
     # OMEMO would encrypt to; errorcode {TACKY_PTE_SEAL REFUSED}), then opened
     # with this device's key ({TACKY_PTE_SEAL UNREADABLE}, as for no OMEMO
     # identity here). An error with one of their fixed reasons otherwise,
@@ -1327,20 +1324,15 @@ tacky::type tacky_pte_list {
 }
 
 # The cipher, apart from the module so a test can play another device of the
-# account with it. One cipher, two envelopes, told apart by the element's
-# namespace:
-#   https://ns.another.im/drafts/1  <draft/>, the context a chat JID (the first sealed
-#       drafts' envelope, docs/protocol/drafts-1.md); read, never written.
-#   https://ns.another.im/sealed/1  <sealed/>, the PTE mechanism (pte.tcl): the
-#       context {node itemId}, so an item opens only in the node and under
-#       the id it was sealed for.
-# The namespace leads the associated data, the signed message and the key
-# label, so an envelope of one kind can never be read as the other.
+# account with it. One envelope: https://ns.another.im/sealed/1's <sealed/>,
+# the PTE mechanism (pte.tcl), the context {node itemId}, so an item opens
+# only in the node and under the id it was sealed for. The namespace leads
+# the associated data, the signed message and the key label. The first
+# envelope, a <draft/> of https://ns.another.im/drafts/1 over a chat JID, is
+# refused since 1.3.11 as any other element (kindOf).
 namespace eval ::xmpp::client::pte_seal {
-    variable NS_SEALED https://ns.another.im/drafts/1
     variable NS_SEALED1 https://ns.another.im/sealed/1
     variable NS_KEYS https://ns.another.im/drafts-keys/0
-    variable LABEL "https://ns.another.im/drafts/1 key"
     variable LABEL1 "https://ns.another.im/sealed/1 key"
     # The random delay, in milliseconds, before the items are sealed again
     # for a new recipient: {least most}. A test sets {0 0}.
@@ -1379,34 +1371,28 @@ proc ::xmpp::client::pte_seal::keyMessage {acc dev pub} {
 
 # The envelope namespace of a sealed node, or an error for any other node.
 proc ::xmpp::client::pte_seal::kindOf {node} {
-    variable NS_SEALED
     variable NS_SEALED1
     set ns [expr {[dict exists $node ns] ? [dict get $node ns] : ""}]
-    if {$ns ni [list $NS_SEALED $NS_SEALED1]} { error "not a sealed envelope" }
+    if {$ns ne $NS_SEALED1} { error "not a sealed envelope" }
     return $ns
 }
 
-# The context as the associated data and the signature carry it: under
-# drafts:1 the chat in UTF-8; under sealed:1 the node namespace, 0x00, the
-# item id.
+# The context as the associated data and the signature carry it: the node
+# namespace, 0x00, the item id.
 proc ::xmpp::client::pte_seal::contextBytes {ns context} {
-    variable NS_SEALED
-    if {$ns eq $NS_SEALED} { return [encoding convertto utf-8 $context] }
     if {[llength $context] != 2} { error "the context is {node itemId}" }
     lassign $context node id
     return [binary format a*ca* [encoding convertto utf-8 $node] 0 [encoding convertto utf-8 $id]]
 }
 
 proc ::xmpp::client::pte_seal::label {ns} {
-    variable NS_SEALED
-    variable LABEL
     variable LABEL1
-    expr {$ns eq $NS_SEALED ? $LABEL : $LABEL1}
+    return $LABEL1
 }
 
 proc ::xmpp::client::pte_seal::aad {context ts {ns ""}} {
-    variable NS_SEALED
-    if {$ns eq ""} { set ns $NS_SEALED }
+    variable NS_SEALED1
+    if {$ns eq ""} { set ns $NS_SEALED1 }
     return [binary format a*ca*ca* $ns 0 [contextBytes $ns $context] 0 $ts]
 }
 
@@ -1416,8 +1402,8 @@ proc ::xmpp::client::pte_seal::aad {context ts {ns ""}} {
 # in order), each variable part with its length in front so no two inputs
 # read the same. $keys: {rid wrapped} per <key/>, raw bytes.
 proc ::xmpp::client::pte_seal::sigMessage {acc dev context ts iv ct keys {ns ""}} {
-    variable NS_SEALED
-    if {$ns eq ""} { set ns $NS_SEALED }
+    variable NS_SEALED1
+    if {$ns eq ""} { set ns $NS_SEALED1 }
     set parts [list \
         [binary format a*ca*cIa*ca*c $ns 0 [encoding convertto utf-8 $acc] 0 $dev \
             [contextBytes $ns $context] 0 $ts 0] \
@@ -1450,12 +1436,11 @@ proc ::xmpp::client::pte_seal::stampOf {node} {
 # The envelope for $text under $context, stamped $ts (microseconds), sealed
 # to each {device pub} of $recipients and signed by the OMEMO identity
 # of $h, the publishing device (the omemo module, or a test's peer: what
-# answers account_jid, device_id and sign): a <draft/> of
-# https://ns.another.im/drafts/1 by default (what the tests play older devices
-# with), a <sealed/> of https://ns.another.im/sealed/1 when $ns says so.
+# answers account_jid, device_id and sign): a <sealed/> of
+# https://ns.another.im/sealed/1 ($ns, the only one there is, may name it).
 proc ::xmpp::client::pte_seal::seal {context ts text recipients h {ns ""}} {
-    variable NS_SEALED
-    if {$ns eq ""} { set ns $NS_SEALED }
+    variable NS_SEALED1
+    if {$ns eq ""} { set ns $NS_SEALED1 }
     set label [label $ns]
     set key [tacky::crypto::random 32]
     set iv [tacky::crypto::random 12]
@@ -1468,8 +1453,7 @@ proc ::xmpp::client::pte_seal::seal {context ts text recipients h {ns ""}} {
     set acc [$h account_jid]
     set dev [$h device_id]
     set sig [$h sign [sigMessage $acc $dev $context $ts $iv $ct $wrapped $ns]]
-    set tag [expr {$ns eq $NS_SEALED ? "draft" : "sealed"}]
-    return [j $tag -ns $ns -ts [clock format [expr {$ts / 1000000}] \
+    return [j sealed -ns $ns -ts [clock format [expr {$ts / 1000000}] \
             -format "%Y-%m-%dT%H:%M:%SZ" -gmt 1] -usec [expr {$ts % 1000000}] {
         j payload -iv [binary encode base64 $iv] -body [binary encode base64 $ct]
         foreach k $wrapped {

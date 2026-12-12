@@ -1,9 +1,15 @@
 # Sealed drafts, first envelope (`https://ns.another.im/drafts/1`)
 
+> **Removed in 1.3.11.** libtacky neither writes nor opens this envelope:
+> a `<draft/>` of this namespace is refused as any element that is not a
+> `<sealed/>` of [sealed-1.md](sealed-1.md). No tagged release wrote the
+> name, so nothing is lost. The rest of this file describes the format as
+> 1.3.10 still read it.
+
 | | |
 |---|---|
 | **Namespace** | `https://ns.another.im/drafts/1` (an envelope element, no node of its own) |
-| **Status** | Legacy: read, never written. Superseded by [`https://ns.another.im/sealed/1`](sealed-1.md). |
+| **Status** | Removed in v1.3.11 (Legacy before: read, never written). Superseded by [`https://ns.another.im/sealed/1`](sealed-1.md). |
 | **Since** | v0.9.9-alpha3 (under an older prefix); read as `https://ns.another.im/drafts/1` since v1.3.0-beta4 (its `urn:` name of README.md's rename table from v1.0.0-alpha7) |
 | **Code** | `tacky/xmpp/modules/pte_seal.tcl` (`::xmpp::client::pte_seal::seal`/`open`/`signature` with the default namespace), `tacky/xmpp/modules/chatsync.tcl:ApplyDraftItem` |
 | **Disco feature** | none |
@@ -13,9 +19,9 @@
 
 The first sealed form of a [synced draft](drafts-0.md): the same cipher as
 `sealed:1`, but as the item's payload itself (no XEP-0477 wrapper), with the
-chat as its context and the draft's text as the plaintext. libtacky still
-opens it on the drafts node so a draft left by an old device is not lost;
-it never writes one.
+chat as its context and the draft's text as the plaintext. libtacky opened
+it on the drafts node until 1.3.10 so a draft left by an old device was not
+lost; it never wrote one.
 
 ## 2. Version history
 
@@ -27,6 +33,7 @@ it never writes one.
   associated data, the signature and the key label, so an envelope written
   under an earlier name would not open under this one anyway: in practice
   the reader finds nothing.
+- v1.3.11: no longer opened (`pte_seal.tcl` kindOf takes `sealed:1` only).
 
 ## 3. Wire format
 

@@ -9242,10 +9242,9 @@ tacky::type tacky_message {
     # the offer made takes the message's ids, its stanza and, when the row
     # has none, the share's thumbnail (a JET offer names none; the
     # announcement brings it inside the OMEMO 2 envelope) rather than a
-    # second row being inserted. The session is the share's <jinglepub/>
-    # (or an older build's <p2p/>), or under the legacy OMEMO profile,
-    # whose element carries the body alone, the bare <jinglepub/> beside
-    # it (BuildMessageStanza). Only from the device the session was with:
+    # second row being inserted. The session is the share's <jinglepub/>,
+    # or under the legacy OMEMO profile, whose element carries the body
+    # alone, the bare <jinglepub/> beside it (BuildMessageStanza). Only from the device the session was with:
     # anyone else naming its sid merges nothing. Under the legacy profile
     # the marker stands outside the ciphertext (omemo.tcl LEGACY_OUTSIDE),
     # where the server could graft it onto any later message of the peer's;
@@ -18945,16 +18944,16 @@ proc HasOobAttachment {msgNode} {
 proc ExtractSfsAttachments {msgNode {body ""}} {
     set atts {}
     # A file sent directly to one device: a share whose source is its
-    # Jingle session (XEP-0447 §2.1, XEP-0358's <jinglepub/>), or, as a
-    # build of the older form sent it, a share with no source beside a
-    # <p2p xmlns='https://ns.another.im/p2p/0' sid/>. It is an attachment with no url
-    # -- the bytes are on the device the session went to, or nowhere here.
-    set oldP2pSid [xsearch $msgNode p2p -ns https://ns.another.im/p2p/0 -get @sid]
+    # Jingle session (XEP-0447 §2.1, XEP-0358's <jinglepub/>). It is an
+    # attachment with no url -- the bytes are on the device the session went
+    # to, or nowhere here. The older form, a share with no source beside a
+    # <p2p xmlns='https://ns.another.im/p2p/0' sid/> (written until 1.0.8),
+    # is not read since 1.3.11: the <p2p/> is an unknown element.
     set author [xsearch $msgNode -get @from]
     if {$author ne "" && [jid valid $author]} { set author [jid bare $author] } else { set author "" }
     set body [string trim $body]
     xsearch $msgNode file-sharing -ns urn:xmpp:sfs:0 -script fs {
-        set p2pSid $oldP2pSid
+        set p2pSid ""
         set p2pFrom ""
         lassign [jinglepub_of [xsearch $fs sources -get node]] pubSid pubFrom
         # A session is offered by the share's own author, or by none: a
@@ -18991,7 +18990,7 @@ proc ExtractSfsAttachments {msgNode {body ""}} {
                     ? "source" : "cipher"}]
             }
         }
-        if {$url eq "" && $oldP2pSid eq "" && [llength [xsearch $fs sources]] == 0
+        if {$url eq "" && [llength [xsearch $fs sources]] == 0
                 && ([is_aesgcm_url $body] || [is_remote_attachment_url $body])} {
             set url $body
         }

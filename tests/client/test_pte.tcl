@@ -7,10 +7,9 @@
 # without an OMEMO identity still publishes its mute list and pins in
 # clear; the wrapper itself refuses what is malformed; disco#info says
 # urn:xmpp:pte:0; pubsub's internal openItem / encryptItem round-trip.
-# The forms of v0.9.9-alpha3 and alpha4 still read (plaintext mutes and
-# pins, https://ns.another.im/drafts/1 drafts and tags) are test_mute.tcl's,
-# test_pins.tcl's, test_drafts_sealed.tcl's and test_tags.tcl's; OMEMO 2 as
-# the mechanism is test_pte_omemo.tcl's.
+# A <draft/> of https://ns.another.im/drafts/1, the first sealed envelope,
+# is refused since 1.3.11 as any other element. OMEMO 2 as the mechanism
+# is test_pte_omemo.tcl's.
 # protocols: omemo
 package require tcltest
 namespace import ::tcltest::*
@@ -145,6 +144,45 @@ test pte-item-unsigned-is-refused {a PTE item with no signature, as the server c
             $::_client $other $NS_MUTE current [pte_later] [pte_mutes_xml {bob@example.com 1}]]]
         list [pte_muted bob@example.com] [pte_logged "chatsync: the mute list on the server was refused: *"]
     } -result {0 {{chatsync: the mute list on the server was refused: not signed}}}
+
+# A <draft/> of https://ns.another.im/drafts/1 for $chat at $ts as 1.3.10
+# still opened one: the cipher of sealed/1 with drafts/1 in the associated
+# data, the signature and the key label, the chat JID as the context;
+# sealed to this client's device and signed by the other device $o.
+proc pte_drafts1 {o chat ts text} {
+    set ns https://ns.another.im/drafts/1
+    set me [::drafts_h::self $::_client]
+    set ctx [encoding convertto utf-8 $chat]
+    set key [tacky::crypto::random 32]
+    set iv [tacky::crypto::random 12]
+    set ct [tacky::crypto::aead_seal $key $iv [binary format a*ca*ca* $ns 0 $ctx 0 $ts] \
+        [encoding convertto utf-8 $text]]
+    set rid [dict get $me dev]
+    set wrapped [tacky::crypto::box_seal "$ns key" [dict get $me pub] $key]
+    set h [dict get $o h]
+    set acc [$h account_jid]
+    set dev [$h device_id]
+    set msg [binary format a*ca*cIa*ca*cIa*Ia*IIIa* $ns 0 [encoding convertto utf-8 $acc] 0 $dev $ctx 0 $ts 0 \
+        [string length $iv] $iv [string length $ct] $ct 1 $rid [string length $wrapped] $wrapped]
+    set sig [$h sign $msg]
+    return [j draft -ns $ns -ts [clock format [expr {$ts / 1000000}] -format "%Y-%m-%dT%H:%M:%SZ" -gmt 1] \
+            -usec [expr {$ts % 1000000}] {
+        j payload -iv [binary encode base64 $iv] -body [binary encode base64 $ct]
+        j key -rid $rid -body [binary encode base64 $wrapped]
+        j sig -by $dev -body [binary encode base64 $sig]
+    }]
+}
+
+test pte-a-drafts-1-envelope-is-refused-as-any-other-element \
+    {a <draft/> of https://ns.another.im/drafts/1 that 1.3.10 opened (sealed to this device, signed by another device of ours) is refused as not a sealed envelope, never opened} \
+    {*}$pte_env -body {
+        set other [::drafts_h::other $acc 777]
+        ::drafts_h::up $::_client $acc laptop
+        set ts [pte_later]
+        set draft [pte_drafts1 $other bob@example.com $ts "meet at noon"]
+        list [catch {$::_client pte_seal openSealed bob@example.com $ts $draft} r opts] $r \
+            [dict getdef $opts -errorcode {}]
+    } -result {1 {not a sealed envelope} {TACKY_PTE_SEAL REFUSED}}
 
 test pte-item-not-for-this-device-changes-nothing {a PTE mute list sealed to the other device alone leaves the list here as it is, and is no refusal} \
     {*}$pte_env -body {
