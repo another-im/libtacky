@@ -180,7 +180,10 @@ newer one.
   published over at first: the changes wait here until it opens (re-read
   when our own devices change, or the copy another device seals again for
   us arrives), for two minutes at most, and not at all once its signer is
-  no device of ours any more. Then this device's entries go up over it:
+  no device of ours any more. The two minutes count from the first read
+  that found it unreadable, across sessions and restarts (until a read
+  that completes no longer finds it so; a failed read changes nothing),
+  so short sessions do not hold the changes back for good. Then this device's entries go up over it:
   every device keeps its own entries, and the one that sealed it merges
   what the copy lacks when it is back.
 - A replay of an older item changes nothing: each entry in it is older

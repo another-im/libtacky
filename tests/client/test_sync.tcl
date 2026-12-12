@@ -513,4 +513,123 @@ test sync-a-publish-refused-for-now-is-tried-again {a bucket publish refused for
         list $before $after $retried [dict get [$::_client sync status] pending]
     } -result {{} {{shared r v 0}} 0 1}
 
+# -- the unread grace across sessions ----------------------------------------
+
+# Bucket $bid on the node as device $o seals it to itself alone (not to
+# this device): $entries {ns key value ts dev del}.
+proc sync_put_unreadable {o bid entries} {
+    set to777 [list [list 777 [dict get $o pub]]]
+    set xml [sync_bucket_xml $bid $entries]
+    ::drafts_srv put $::acc $::NS_SYNC $bid [::xmpp::client::pte::wrap $::acc https://ns.another.im/sealed/1 \
+        [::xmpp::client::pte_seal::seal [list $::NS_SYNC $bid] [tacky::clock microseconds] $xml $to777 \
+            [dict get $o h] https://ns.another.im/sealed/1]]
+}
+# The stream goes down and a new session (not a resume) reads the store.
+proc sync_session {} {
+    $::_client sync OnDown
+    $::_client conn fire_ready 0
+    sync_settle
+}
+# Whether this device's copy holding $key is the node's bucket $bid.
+proc sync_up_over {bid key o} {
+    expr {$key in [lmap e [sync_entries [sync_open $bid $o]] {lindex $e 1}]}
+}
+
+test sync-the-unread-grace-counts-across-short-sessions {sessions of 50 s each over a bucket this device cannot open hold its change back only until two minutes after the first one found it unreadable: the third session puts the copy up over it, with no gc though this device holds one} \
+    {*}$sync_env -body {
+        set o [sync_other]
+        sync_up
+        set day [expr {86400 * 1000000}]
+        set now [tacky::clock microseconds]
+        set bid [sync_bid shared held]
+        lassign [sync_keys_in $bid 1 a] anchor
+        [$::_client store] commit [list [::tacky::core::storage::op_module_put_text [$::_client account_id] sync b:$bid \
+            [dict create entries [dict create "shared\x00$anchor" [dict create value x ts [expr {$now - $day}] dev 0 del 0 u 0]] \
+                gc [expr {$now - 100 * $day}] seen "" dirty 0]]]
+        $::_client sync Load
+        sync_put_unreadable $o $bid [list [list shared other x 5 777 0]]
+        tacky::clock freeze
+        sync_session
+        $::_client sync set -ns shared -key held -value mine
+        sync_settle
+        set out {}
+        foreach i {1 2 3} {
+            tacky::clock advance 50000
+            sync_settle
+            lappend out [sync_up_over $bid held $o]
+            if {$i < 3} { sync_session }
+        }
+        lappend out [xsearch [::tacky::core::xml::parse [sync_open $bid $o]] -get @gc]
+    } -result {0 0 1 {}}
+
+test sync-the-unread-grace-survives-a-restart {the moment a bucket was first found unreadable is kept across a restart: a session 100 s later, after a reload of the module, puts this device's change up over it 20 s on} \
+    {*}$sync_env -body {
+        set o [sync_other]
+        sync_up
+        set bid [sync_bid shared held]
+        sync_put_unreadable $o $bid [list [list shared other x 5 777 0]]
+        tacky::clock freeze
+        sync_session
+        $::_client sync set -ns shared -key held -value mine
+        sync_settle
+        tacky::clock advance 100000
+        $::_client sync OnDown
+        $::_client sync Load
+        sync_session
+        set before [sync_up_over $bid held $o]
+        tacky::clock advance 30000
+        sync_settle
+        list $before [sync_up_over $bid held $o]
+    } -result {0 1}
+
+test sync-an-opened-bucket-ends-its-unread-grace {a bucket found unreadable that opens in the next session is no longer waited on: found unreadable again much later, it gets a full new two minutes} \
+    {*}$sync_env -body {
+        set o [sync_other]
+        sync_up
+        set bid [sync_bid shared held]
+        lassign [sync_keys_in $bid 2 n] next theirs
+        sync_put_unreadable $o $bid [list [list shared other x 5 777 0]]
+        tacky::clock freeze
+        sync_session
+        tacky::clock advance 50000
+        set xml [sync_bucket_xml $bid [list [list shared $theirs y [tacky::clock microseconds] 777 0]]]
+        ::drafts_srv put $acc $NS_SYNC $bid [sync_from_other $o $bid [tacky::clock microseconds] $xml]
+        sync_session
+        set opened [dict get [$::_client sync get -ns shared -key $theirs] value]
+        tacky::clock advance 150000
+        sync_put_unreadable $o $bid [list [list shared other z [tacky::clock microseconds] 777 0]]
+        sync_session
+        $::_client sync set -ns shared -key $next -value mine
+        sync_settle
+        tacky::clock advance 60000
+        sync_settle
+        set mid [sync_up_over $bid $next $o]
+        tacky::clock advance 70000
+        sync_settle
+        list $opened $mid [sync_up_over $bid $next $o]
+    } -result {y 0 1}
+
+test sync-a-failed-read-keeps-the-unread-grace {a session whose read of the store fails keeps the moment a bucket was first found unreadable: the session after it, 100 s after the first sight, puts this device's change up over the bucket 20 s on} \
+    {*}$sync_env -body {
+        set o [sync_other]
+        sync_up
+        set bid [sync_bid shared held]
+        sync_put_unreadable $o $bid [list [list shared other x 5 777 0]]
+        tacky::clock freeze
+        sync_session
+        tacky::clock advance 50000
+        ::drafts_srv refuse_read $NS_SYNC remote-server-timeout
+        sync_session
+        set failed [$::_client sync failed]
+        ::drafts_srv accept $NS_SYNC
+        tacky::clock advance 50000
+        sync_session
+        $::_client sync set -ns shared -key held -value mine
+        sync_settle
+        set before [sync_up_over $bid held $o]
+        tacky::clock advance 30000
+        sync_settle
+        list $failed $before [sync_up_over $bid held $o]
+    } -result {1 0 1}
+
 cleanupTests

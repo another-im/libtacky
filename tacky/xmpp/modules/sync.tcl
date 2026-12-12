@@ -296,7 +296,8 @@ tacky::type tacky_sync {
     variable ReadFailed 0
     variable FailedBids {}
     variable HeadUnread 0
-    # When each was found unreadable (ms; "head" for the head). Past
+    # When each was first found unreadable (ms; "head" for the head), kept
+    # across sessions and restarts in the module state. Past
     # UNREAD_GRACE_MS it holds nothing back any more: the device that sealed
     # it had that long to seal it again for us, and every device keeps its
     # own entries, so a bucket gone up over one lacking them is put right
@@ -455,6 +456,7 @@ tacky::type tacky_sync {
         set Head {}
         set Dirty {}
         set Over {}
+        set UnreadSince {}
         if {[catch {[$self Store] module_prefix [$self Acc] $MODULE} rows]} return
         foreach {key value} $rows {
             set text [encoding convertfrom utf-8 $value]
@@ -473,6 +475,7 @@ tacky::type tacky_sync {
                     set HeadDirty [dict getdef $text head_dirty 0]
                     set Hlc [dict getdef $text hlc 0]
                     set Over [dict getdef $text over {}]
+                    set UnreadSince [dict getdef $text unread {}]
                 }
             }
         }
@@ -493,7 +496,7 @@ tacky::type tacky_sync {
 
     method SaveState {} {
         catch {[$self Store] commit [list [::tacky::core::storage::op_module_put_text [$self Acc] \
-            $MODULE state [dict create head $Head head_dirty $HeadDirty hlc $Hlc over $Over]]]}
+            $MODULE state [dict create head $Head head_dirty $HeadDirty hlc $Hlc over $Over unread $UnreadSince]]]}
     }
 
     # This device's copy of $bid went up over an item it could not read.
@@ -736,7 +739,8 @@ tacky::type tacky_sync {
         set HeadUnread 0
         set ReadFailed 0
         set FailedBids {}
-        set UnreadSince {}
+        # UnreadSince stays: the grace counts from the first read that
+        # found an item unreadable, across sessions (ReadDone, Load).
         tacky::clock after cancel $GraceToken
         set GraceToken ""
         set RereadWanted 0
@@ -927,13 +931,16 @@ tacky::type tacky_sync {
             dict set Unverified $bid 1
             # Not waiting to be sealed to us any more: nothing held back.
             if {$bid eq "head"} { set HeadUnread 0 } else { dict unset UnreadBids $bid }
-            dict unset UnreadSince $bid
+            $self Readable $bid
             jlog debug "sync: $what of the $Tier tier was signed by a device of ours not verified here: left out"
             return
         }
         if {$code in {UNREADABLE UNVERIFIED}} {
             if {$bid eq "head"} { set HeadUnread 1 } else { dict set UnreadBids $bid 1 }
-            if {![dict exists $UnreadSince $bid]} { dict set UnreadSince $bid [tacky::clock milliseconds] }
+            if {![dict exists $UnreadSince $bid]} {
+                dict set UnreadSince $bid [tacky::clock milliseconds]
+                $self SaveState
+            }
             jlog debug "sync: $what is not readable here yet: $why"
         } else {
             jlog inform "sync: $what was refused: $why"
@@ -972,6 +979,16 @@ tacky::type tacky_sync {
                 $self SaveState
             }
         }
+        # The grace of an item this read did not find unreadable is over
+        # (it opened, or is gone); not after a failed read, which knows
+        # nothing of what it could not fetch.
+        if {!$ReadFailed} {
+            dict for {bid since} $UnreadSince {
+                if {$bid eq "head" ? $HeadUnread
+                        : ([dict exists $UnreadBids $bid] || [dict exists $FailedBids $bid])} continue
+                $self Readable $bid
+            }
+        }
         set State ready
         $self Settle
         if {$RereadWanted} {
@@ -1004,7 +1021,7 @@ tacky::type tacky_sync {
             return
         }
         dict unset UnreadBids $bid
-        dict unset UnreadSince $bid
+        $self Readable $bid
         dict unset FailedBids $bid
         if {[catch {ParseBucket $xml $bid} remote]} {
             jlog inform "sync: bucket $bid was not read: $remote"
@@ -1140,7 +1157,7 @@ tacky::type tacky_sync {
                 }
                 set headSeen 1
                 set HeadUnread 0
-                dict unset UnreadSince head
+                $self Readable head
                 if {[$self MergeHead $remote]} { $self ScheduleHead }
                 # A bucket the head names that no event brought.
                 set want {}
@@ -1460,6 +1477,15 @@ tacky::type tacky_sync {
         set now [tacky::clock milliseconds]
         set next ""
         dict for {bid since} $UnreadSince {
+            # Only what this session found unreadable (a failed read's
+            # keep their stamps for a later one).
+            if {$bid eq "head" ? !$HeadUnread : ![dict exists $UnreadBids $bid]} continue
+            # A stamp ahead of now (the clock was set back) counts as now.
+            if {$since > $now} {
+                set since $now
+                dict set UnreadSince $bid $now
+                $self SaveState
+            }
             set left [expr {$since + $::tacky_sync::UNREAD_GRACE_MS - $now}]
             if {$left <= 0} {
                 if {$bid eq "head"} {
@@ -1468,7 +1494,7 @@ tacky::type tacky_sync {
                     dict unset UnreadBids $bid
                     $self MarkOver $bid
                 }
-                dict unset UnreadSince $bid
+                $self Readable $bid
                 jlog inform "sync: $bid is still not readable here; this device's entries go up over it"
             } elseif {$next eq "" || $left < $next} {
                 set next $left
@@ -1483,7 +1509,16 @@ tacky::type tacky_sync {
             jlog inform "sync: bucket $bid was sealed by a device of ours no longer listed ($signer) and is not readable here; this device's entries go up over it"
             dict unset UnreadBids $bid
             $self MarkOver $bid
+            $self Readable $bid
         }
+    }
+
+    # $bid (or `head`) is not waiting on its grace any more: it opened, our
+    # copy went up over it, or a read did not find it unreadable.
+    method Readable {bid} {
+        if {![dict exists $UnreadSince $bid]} return
+        dict unset UnreadSince $bid
+        $self SaveState
     }
 
     method OnGrace {} {

@@ -199,12 +199,22 @@ Fixed
   a device that does not verify another own device put its copy over that
   device's bucket at a session's read, and on every tier a copy went up
   over a bucket still unreadable after the grace, sealed by a device no
-  longer listed, or whose fetch failed in that session's read; that copy carried the publisher's `gc`, so every device
-  merging it dropped (and told deleted) its own entries older than that
-  horizon: synced senders, per-chat OMEMO choices, Matrix verifications
-  written at their old stamps by a 1.4.0 move. Such a copy now carries no
-  `gc` and is not compacted for 90 days after it went up, a mark kept
-  per bucket across restarts (docs/protocol/sync-0.md §4, §6).
+  longer listed, or whose fetch failed in that session's read; that copy
+  carried the publisher's `gc`, so every device merging it dropped (and
+  told deleted) its own entries older than that horizon: synced senders,
+  per-chat OMEMO choices, Matrix verifications written at their old
+  stamps by a 1.4.0 move. Such a copy now carries no `gc` and is not
+  compacted for 90 days after it went up, a mark kept per bucket across
+  restarts (docs/protocol/sync-0.md §4, §6).
+- The sync store's two-minute grace for a bucket or head this device
+  cannot open now elapses for a device whose sessions are shorter than
+  that: it was kept in memory and started again at every session's read,
+  so a phone held its own changes to that bucket (and the head) back for
+  good. The grace counts from the first read that found the item
+  unreadable, across sessions and restarts (kept in the module state);
+  it ends when the item opens, when this device's copy goes up over it,
+  or when a whole read no longer finds it unreadable, and a failed read
+  keeps it (docs/protocol/sync-0.md §4).
 - A read of an old per-type node that failed (a timeout, the stream gone,
   any error but item-not-found) no longer counts as read for the move
   into the sync store: the mute list, the pinned chats, the chats marked
