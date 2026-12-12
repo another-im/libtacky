@@ -14,7 +14,7 @@ Added
   devices the user never decided about, each time one is seen online
   (docs/protocol/verify-0.md).
 - The sync store has three tiers, one node each with the same format
-  and limits per node: the open one of 1.3.0
+  (the limits per node; the open tier's are larger, below): the open one of 1.3.0
   (https://ns.another.im/sync/0), `…/sync/0#verified` (written and believed
   only when signed by this device or one of ours the user verified) and
   `…/sync/0#secret` (sealed to verified devices as well). The space
@@ -53,8 +53,8 @@ Removed
   refused as any element but a sealed/1 `<sealed/>`. No tagged release
   wrote the name (docs/protocol/drafts-1.md).
 - https://ns.another.im/p2p/0 is no longer read: an announcement of a
-  direct file from a build before 1.1.0-beta1 is the text of its body,
-  with no attachment, and the `<p2p/>` beside a legacy OMEMO ciphertext is
+  direct file from a build before 1.1.0-beta1 is the text of its body
+  (one naming an `id` shows an attachment with no address), and the `<p2p/>` beside a legacy OMEMO ciphertext is
   dropped (docs/protocol/p2p-0.md).
 - https://ns.another.im/otr/0 is neither advertised nor read: XEP-0378's
   `urn:xmpp:otr:0` replaces it. A 1.3.10 device, which announces only
@@ -104,16 +104,16 @@ Changed
   never towards the account's own server or a JID that is not a bare
   domain. A directory without it is refused with nothing sent, the error
   saying why (Removed, below).
-- A blind trust the user gives a device (`omemo trust -state trusted
-  -blind 1`, the new-device prompt's "Trust blind") goes to the account's
-  other devices on https://ns.another.im/omemo-trust/0 as a new state
-  `blind`, so the prompt answered on one device is not asked again on the
-  next: there the device becomes trusted, not verified, once that device
-  has pinned the same key itself. A key verified there stays verified;
-  between a blind trust and a refusal the newer wins. Blind trust the
-  setting gives on its own is still not synced. Readers of 1.3.10 or older
-  leave the entry out (never a verification) and keep asking; the format
-  change is additive within /0 (docs/protocol/omemo-trust-0.md).
+- A blind trust the user gives a contact's device (`omemo trust -state
+  trusted -blind 1`, the new-device prompt's "Trust blind") goes to the
+  account's other devices as a state `blind` of its trust entry (in the
+  sync store's verified tier, below), so the prompt answered on one device
+  is not asked again on the next: there the device becomes trusted, not
+  verified, once that device has pinned the same key itself. A key
+  verified there stays verified; between a blind trust and a refusal the
+  newer wins. Blind trust the setting gives on its own is still not
+  synced, and a `blind` entry about a device of the account's own is
+  never applied (Host-visible, below). docs/protocol/omemo-trust-0.md.
 - The chat list's pinned chats, chats marked unread and the groups of
   rooms with no bookmark, and a MUX room's channels listed in the chat
   list, move into the sync store's open tier, one entry per element
@@ -128,7 +128,10 @@ Changed
   using them until it updates. A move writes only
   the moved chat's weight while there is room, and only the rows whose
   place moved are re-emitted. Secret chats' pins and marks stay on the
-  device (docs/protocol/sync-0.md §7.4, §7.5).
+  device, and a device without an OMEMO identity keeps all of these to
+  itself (its pins went up in clear before): `bookmarks set_listed` fails
+  there with {TACKY SYNC FULL} or "no sync store" as the store says
+  (docs/protocol/sync-0.md §7.4, §7.5).
 - The per-chat OMEMO choices and the OMEMO trust decisions move into the
   sync store's verified tier, one entry per chat (`omemo-chat/<jid>`) and
   per device decided about (`omemo-trust/<jid>/<device>`, at the

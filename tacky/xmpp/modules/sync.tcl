@@ -4,7 +4,7 @@
 # (pte_seal.tcl) and merged per key. libtacky never reads a host's value.
 #
 # One store type, three tiers, each a node of its own with the same format
-# and the same limits (per node):
+# and its own limits (Limits: the open tier's are larger since 1.4.0):
 #
 #   tier      node                                   signer    recipients
 #   open      https://ns.another.im/sync/0           usable    usable

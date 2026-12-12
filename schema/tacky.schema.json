@@ -1185,7 +1185,7 @@
       "doc": "One Matrix device (`matrix devices`).",
       "kind": "object",
       "fields": {
-        "bound": {"type": "bool", "required": false, "doc": "Since 1.3.0-rc9 (megolm/0). The device's item binds it to the OMEMO device `omemo_device` and both signatures verify: the two are one device, with one trust decision."},
+        "bound": {"type": "bool", "required": false, "doc": "Since 1.3.0-rc9 (megolm/0). The device's item binds it to the OMEMO device `omemo_device` and both signatures verify: the two are one device, with one trust decision (since 1.4.0 a bare `matrix trust` tap on a device of the account's own does not trust its OMEMO device: megolm-0 section 8.3)."},
         "curve25519": {"type": "string", "required": true, "doc": "Its Curve25519 key, unpadded base64."},
         "device_id": {"type": "string", "required": true, "doc": "The Matrix device id."},
         "ed25519": {"type": "string", "required": true, "doc": "Its Ed25519 key, unpadded base64 (Message.sender_fp of its messages)."},
@@ -13867,7 +13867,7 @@
         },
         "confirm": {
           "kind": "request",
-          "doc": "This device's user says the emoji (or the fingerprints) match: the other device is told (`<confirm/>`). The other device is marked verified here (`omemo trust -state trusted`, not blind) once its own confirm has come as well, or at once in `manual` (one way). The key pinned for it must still be the one the session started with, else the session is cancelled `error`.",
+          "doc": "This device's user says the emoji (or the fingerprints) match: the other device is told (`<confirm/>`). The other device is marked verified here (trusted, not blind: an internal step, since the host's `omemo trust -state trusted` refuses an own device with OWN_VERIFY) once its own confirm has come as well, or at once in `manual` (one way). The key pinned for it must still be the one the session started with, else the session is cancelled `error`.",
           "since": "1.4.0",
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},

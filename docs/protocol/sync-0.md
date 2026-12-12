@@ -465,8 +465,11 @@ A device of 1.3.10 sees its old nodes as they were last written; it goes
 on reading and writing them, alone or with other 1.3.10 devices, and gets
 no change from updated devices nor they from it, until it updates and step
 2 merges its list in (the union at its stamps: nothing of it is lost; an
-element deleted on another device meanwhile may come back). A room's mute
-and pin keep flowing both ways through the bookmarks. In the open node it
+element deleted on another device meanwhile may come back). A room's
+XEP-0492 notification setting and XEP-0469 pin, as `bookmarks
+set_notification` and `bookmarks pin` write them in its bookmark, keep
+flowing both ways (`chats mute` and `chatlist pin` write neither, and a
+`mute/<room>` entry outranks the bookmark's setting). In the open node it
 finds `tacky` entries, which it keeps, merges and republishes unread; the
 verified and secret nodes it does not know.
 
