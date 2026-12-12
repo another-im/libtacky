@@ -168,8 +168,11 @@
 # usable), ...sync/0#verified (signer verified, recipients usable) and
 # ...sync/0#secret (signer and recipients verified, sealed again only to a
 # device the user verified). Since 1.3.11 the lists above move into the
-# verified and secret tiers as one entry per element (docs/protocol/
-# sync-0.md section 7.4), each type's lane its own.
+# store's tiers as one entry per element (docs/protocol/sync-0.md
+# section 7.4). The owner then keeps its old node as a -legacy list: read
+# once, at its `want`, under the old rules, never written, no +notify, no
+# PEP events; and `retire`s it once its list is in the store (the whole
+# move: sync.tcl's header).
 #
 # Internal (no verbs; chatsync.tcl, pubsub.tcl and the lists' owners):
 #   $client pte_seal sealFor $what $node $itemId $ts $text ?usable|verified?
@@ -182,8 +185,10 @@
 #       or an error (errorcode {TACKY_PTE_SEAL REFUSED|UNREADABLE|UNVERIFIED})
 #   $client pte_seal sync $name -node NS ... -> a tacky_pte_list
 #   $client pte_seal publish $name          (the list $name to its node)
-#   $client pte_seal want $name             (a -lazy list read now, once a session)
+#   $client pte_seal want $name             (a -lazy or -legacy list read now, once a session)
 #   $client pte_seal nodeTs $name           (the newest stamp its node showed)
+#   $client pte_seal retire $name           (the list dropped for good: its
+#       handlers, caps feature and re-seal gone; the name's calls do nothing)
 #   $client pte_seal resealable $node $maxItems ?signer? ?recipients? ?current?
 #       (its items sealed again for a new recipient; `sync` declares each tier;
 #       current: {*}$current check $id $ts $text $itemNode -> 0|1 before,
@@ -286,8 +291,26 @@ tacky::type tacky_pte_seal {
         set list [tacky_pte_list ${selfns}::list_[string map {- _} $name] \
             -client $client {*}$args]
         dict set Lists $name $list
-        $self resealable [$list cget -node] 1 [$list cget -signer] [$list cget -recipients]
+        # A legacy node is only read, never written: nothing to seal again.
+        if {![$list cget -legacy]} {
+            $self resealable [$list cget -node] 1 [$list cget -signer] [$list cget -recipients]
+        }
         return $list
+    }
+
+    # The list $name dropped for good (its owner moved it into the sync
+    # store): its handlers, caps feature and re-seal declaration go with it,
+    # and publish, want, nodeTs and settling of the name do nothing (0).
+    method retire {name} {
+        if {![dict exists $Lists $name]} return
+        set list [dict get $Lists $name]
+        dict unset Lists $name
+        set node [$list cget -node]
+        if {![$list cget -legacy]} {
+            dict unset Resealable $node
+            catch {$client caps removeFeature $node+notify}
+        }
+        $list destroy
     }
 
     method publish {name} {
@@ -975,6 +998,16 @@ tacky::type tacky_pte_seal {
 #                     its read answered (and applied), or the stream resumed.
 #                     `settling` answers 1 until then while a session is up
 #                     or coming up (a -lazy list not asked for: 0)
+#   -legacy 0|1       1: an old node read once to move its list into the
+#                     sync store (sync.tcl's header, docs/protocol/sync-0.md
+#                     section 7.5). Read under the same -signer, -stamp and
+#                     -apply rules, but only at `want` (the next <Ready>'s
+#                     when no session is up), once a session; never
+#                     published (publish does nothing, nor does a read or a
+#                     merge put anything up), no +notify in caps, no PEP
+#                     events, not sealed again. -settled is called once that
+#                     read is answered, whatever the answer (applied,
+#                     refused, empty, an error, no PEP), never on a resume.
 
 tacky::type tacky_pte_list {
     option -client -readonly yes
@@ -992,6 +1025,7 @@ tacky::type tacky_pte_list {
     option -published -readonly yes -default ""
     option -lazy -readonly yes -default ""
     option -settled -readonly yes -default ""
+    option -legacy -readonly yes -default 0
 
     typevariable NS_PUBSUB http://jabber.org/protocol/pubsub
     typevariable ITEM current
@@ -1027,13 +1061,17 @@ tacky::type tacky_pte_list {
     # made this connection.
     variable RefetchToken ""
     variable Refetches 0
+    # A legacy list's want made while no session was up: read at the next.
+    variable WantPending 0
 
     constructor args {
         $self configurelist $args
         set client $options(-client)
         set node $options(-node)
-        $client pubsub handler $node -own-only [mymethod OnEvent]
-        $client caps addFeature $node+notify
+        if {!$options(-legacy)} {
+            $client pubsub handler $node -own-only [mymethod OnEvent]
+            $client caps addFeature $node+notify
+        }
         $client bus subscribe $self <Ready> [mymethod OnReady]
         $client bus subscribe $self <Resumed> [mymethod OnResumed]
         $client bus subscribe $self <Disconnect> [mymethod OnDown]
@@ -1045,7 +1083,7 @@ tacky::type tacky_pte_list {
     destructor {
         tacky::clock after cancel $RereadToken
         tacky::clock after cancel $RefetchToken
-        catch {$client pubsub unhandler $node}
+        if {!$options(-legacy)} { catch {$client pubsub unhandler $node} }
         catch {$client bus unsubscribe $self}
     }
 
@@ -1055,6 +1093,7 @@ tacky::type tacky_pte_list {
     # answered yet (-settled not called for it).
     method settling {} {
         if {$Ready} { return 0 }
+        if {$options(-legacy)} { return [expr {$Live && $Asked}] }
         if {$Live} { return [expr {$Asked || $options(-lazy) eq ""}] }
         if {$options(-lazy) ne ""} { return 0 }
         expr {[$client conn state] in {connecting authenticating binding connected}}
@@ -1075,6 +1114,12 @@ tacky::type tacky_pte_list {
         set NodeTs 0
         set Live 1
         set Asked 0
+        if {$options(-legacy)} {
+            # Read only when asked for (want): now, if it was asked while
+            # no session was up.
+            if {$WantPending} { $self want }
+            return
+        }
         if {$options(-lazy) ne "" && ![{*}$options(-lazy)]} return
         # Nor an anonymous account's lists.
         if {![catch {$client anonymous} anon] && $anon} return
@@ -1083,6 +1128,19 @@ tacky::type tacky_pte_list {
 
     # A -lazy list's node, read now if this session has not asked for it.
     method want {} {
+        if {$options(-legacy)} {
+            if {!$Live} {
+                set WantPending 1
+                return
+            }
+            if {$Asked} return
+            set WantPending 0
+            if {![catch {$client anonymous} anon] && $anon} {
+                set Asked 1
+                $self Settled
+                return
+            }
+        }
         if {$Live && !$Asked} { $self Read }
     }
 
@@ -1124,6 +1182,10 @@ tacky::type tacky_pte_list {
     # (a -lazy list's node not asked for yet still waits for its `want`).
     method OnResumed {args} {
         set Live 1
+        if {$options(-legacy)} {
+            if {$WantPending} { $self want }
+            return
+        }
         if {$Asked || $options(-lazy) eq ""} {
             set Ready 1
             $self Settled
@@ -1186,7 +1248,8 @@ tacky::type tacky_pte_list {
             jlog inform "pte_seal: the $options(-what) were not read:\
                 [::xmpp::client::pte_seal::errorCondition $stanza]"
             set Asked 0
-            $self ScheduleRetry
+            # A legacy read is the owner's to ask again (a later want).
+            if {!$options(-legacy)} { $self ScheduleRetry }
             $self Settled
             return
         }
@@ -1255,7 +1318,7 @@ tacky::type tacky_pte_list {
                     $self SawStamp $ts
                     set Unread 1
                     set Kept $itemNode
-                    if {![$client pte_seal sealedToMe $sealed]} { $self ScheduleRefetch }
+                    if {![$client pte_seal sealedToMe $sealed] && !$options(-legacy)} { $self ScheduleRefetch }
                 }
                 UNVERIFIED {
                     # What changes OMEMO itself comes only from a device the
@@ -1298,6 +1361,7 @@ tacky::type tacky_pte_list {
     # identity to seal with. A -lazy list not read yet this session is read
     # first, and goes up from there when it is ahead.
     method publish {} {
+        if {$options(-legacy)} return
         if {!$Ready} {
             $self want
             return

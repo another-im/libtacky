@@ -98,7 +98,16 @@
 #   limits, {TACKY SYNC BAD_KEY|BAD_VALUE} for what the store cannot carry;
 #   an owner catches it, logs, and keeps its local state.
 #
-# An owner, in short (a type `ex` on the verified tier):
+# The move of an old list (docs/protocol/sync-0.md section 7.5), shared
+# by every owner:
+#   $client sync moved TYPE           -> 1 when this device moved TYPE already
+#                                        (account setting sync_moved:TYPE)
+#   $client sync was_moved TIER TYPE  -> 1 when the tier holds moved/TYPE
+#   $client sync mark_moved TIER TYPE  moved/TYPE `{}` written to the tier
+#                                        (when absent) and the device marked
+#
+# An owner, in short (a type `ex` on the verified tier, its old node
+# https://ns.another.im/ex/0):
 #
 #   # a local change mirrored into the store
 #   proc ExSet {client chat json} {
@@ -114,11 +123,29 @@
 #       set chat [string range $key 3 end]
 #       if {[dict get $entry del]} { ExForget $chat } else { ExTake $chat [dict get $entry value] }
 #   }
-#   # once a session's read is in: a one-time move, a catch-up
+#   # the old node, kept read-only for the move
+#   $client pte_seal sync ex -node https://ns.another.im/ex/0 -legacy 1 \
+#       -signer verified -stamp ExStamp -snapshot ExSnapshot -apply ExApplyOld \
+#       -what "ex entries" -list "an ex list" -settled [list ExOldRead $client]
+#   # once the tier's read is in: decide, then read the old node once
 #   $client bus subscribe $tag sync:<Settled> [list ExSettled $client]
 #   proc ExSettled {client args} {
-#       if {[dict get $args -tier] ne "verified"} return
-#       ... own_list ex/ against the local copy ...
+#       if {[dict get $args -tier] ne "verified" || [dict get $args -state] ne "ready"} return
+#       if {[$client sync moved ex]} { $client pte_seal retire ex; return }
+#       if {[ExHeldBefore] || ![$client sync was_moved verified ex]} {
+#           $client pte_seal want ex           ;# -> ExOldRead once answered
+#       } else {
+#           ExOldRead $client                  ;# a fresh device: old node stale
+#       }
+#   }
+#   proc ExOldRead {client} {
+#       set T [$client sync tier verified]
+#       foreach {chat json ts} [ExLocalElements] {
+#           catch {$T own_set ex/$chat $json $ts}  ;# puts only, at each stamp
+#       }
+#       foreach {key entry} [$T own_list ex/] { ExApply $client $key $entry 1 }
+#       $client sync mark_moved verified ex
+#       $client pte_seal retire ex
 #   }
 #
 # Internal (the suites):
@@ -268,6 +295,26 @@ tacky::type tacky_sync {
         dict for {name t} $Tiers {
             if {$t ne $self} { catch {$t destroy} }
         }
+    }
+
+    # -- the move of an old list (the header) --------------------------------
+
+    method moved {type} {
+        if {[catch {$client setting get -key sync_moved:$type} v]} { return 0 }
+        expr {$v eq "1"}
+    }
+
+    method was_moved {tier type} {
+        set e [[$self tier $tier] own_get moved/$type]
+        expr {$e ne "" && ![dict get $e del]}
+    }
+
+    method mark_moved {tier type} {
+        if {![$self was_moved $tier $type]} {
+            [$self tier $tier] own_set moved/$type "{}"
+        }
+        $client setting set -key sync_moved:$type -value 1
+        return
     }
 
     # The tier's store: open (this one), verified or secret.
