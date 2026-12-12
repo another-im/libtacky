@@ -354,7 +354,16 @@ hosts keep them, libtacky reads none of them.
   (hex) in order. One saved item is at most 4 MiB of plaintext. A host
   fetches the parts, joins them, opens them with the key and checks the
   plaintext against `<sha256>`; removing one is `sync delete` and the
-  retraction of its shared items.
+  retraction of its shared items. Either entry may carry `"used"`, seconds,
+  when the item was last sent (absent: `added` stands for it); a host
+  writes it again on a send only when the value held is more than a day
+  old, so a GIF sent often costs no publish each time. The saved items
+  share one pool, the whitelist audience's data node kept under its 900
+  items (section 5): a host that has no room for a new item, or is refused
+  by the server's quota, makes room by removing whole items, the least
+  recently used first (their entries and their shared items, never some
+  parts of one), until the new one fits, and says so; an item that would
+  not fit an empty pool is refused.
 - Shared `profile-style`: `{"accent", "background", "wallpaper": hash}` with
   its blob, audience `open` for a public style, `whitelist` (the account
   alone) for a private one. Shared `cover`: `{"image": hash, "width",
