@@ -1,5 +1,19 @@
 # Changes
 
+## Unreleased
+
+Changed
+- A blind trust the user gives a device (`omemo trust -state trusted
+  -blind 1`, the new-device prompt's "Trust blind") goes to the account's
+  other devices on https://ns.another.im/omemo-trust/0 as a new state
+  `blind`, so the prompt answered on one device is not asked again on the
+  next: there the device becomes trusted, not verified, once that device
+  has pinned the same key itself. A key verified there stays verified;
+  between a blind trust and a refusal the newer wins. Blind trust the
+  setting gives on its own is still not synced. Readers of 1.3.10 or older
+  leave the entry out (never a verification) and keep asking; the format
+  change is additive within /0 (docs/protocol/omemo-trust-0.md).
+
 ## 1.3.10 — 2026-12-11
 
 A patch of the 1.3 line, no C ABI change: XEP-0382 spoiler messages, a

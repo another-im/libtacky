@@ -17,6 +17,10 @@
 # blind trust (the app's "Accepted"), then verifies it again; A2, started
 # after each step, must show each: verified, trusted but not verified,
 # verified. Its accounts are trustda and trustdb.
+#
+# The third: A1 trusts B's device blind (the prompt's "Trust blind"), never
+# having verified it; A2, started after, shows it trusted but not verified
+# and does not ask about it. Its accounts are trustba and trustbb.
 # protocols: omemo
 package require tcltest
 namespace import ::tcltest::*
@@ -206,14 +210,15 @@ namespace eval ::test::omemo_trust_start_int {
     # comes up and reads it: what A2's row shows once it is $want, or
     # after 30 s.
     proc step {A B D1 D2 dev want args} {
+        set user [lindex [split $A @] 0]
         device $D1
-        up $A trustda trustdapass
+        up $A $user ${user}pass
         tacky omemo trust -acc $A -jid $B -device $dev {*}$args
         set here [row $A $B $dev]
         pause 3000
         cleanup
         device $D2
-        up $A trustda trustdapass
+        up $A $user ${user}pass
         set there [untilIs $A $B $dev $want]
         cleanup
         list $here $there
@@ -266,4 +271,69 @@ namespace eval ::test::omemo_trust_start_int {
             lappend out [step $A $B $D1 $D2 $devB {trusted 1} -state trusted]
             set out
         } -result {{{trusted 1} {trusted 1}} {{trusted 0} {trusted 0}} {{trusted 1} {trusted 1}}}
+
+    test omemo-trust-start-int-blind-trust-elsewhere \
+        {a device trusted blind on A1 (the new-device prompt's "Trust blind"), never verified, is trusted but not verified on A2 after its start, and not told there as <NewDevice>} \
+        -constraints {withServer} \
+        -setup {
+            set ::test::omemo_trust_start_int::D1 [file tempdir tacky-tblind-1]
+            set ::test::omemo_trust_start_int::D2 [file tempdir tacky-tblind-2]
+        } -cleanup {
+            ::test::omemo_trust_start_int::cleanup
+            catch {file delete -force $::test::omemo_trust_start_int::D1 $::test::omemo_trust_start_int::D2}
+        } -body {
+            variable D1
+            variable D2
+            set A trustba@example.local
+            set B trustbb@example.local
+            # A1 and B: B's device known to A1, undecided (blind trust off).
+            device $D1
+            set devA1 [up $A trustba trustbapass]
+            set devB [up $B trustbb trustbbpass]
+            tacky omemo set_blind_trust -acc $A -value 0
+            prepare $A $B
+            untilRow $A $B $devB
+            pause 2000
+            cleanup
+            # A2: knows B's device and A1, verifies A1.
+            device $D2
+            set devA2 [up $A trustba trustbapass]
+            tacky omemo set_blind_trust -acc $A -value 0
+            prepare $A $B
+            untilRow $A $B $devB
+            untilRow $A $A $devA1
+            tacky omemo trust -acc $A -jid $A -device $devA1 -state trusted
+            set before [row $A $B $devB]
+            pause 2000
+            cleanup
+            # A1 verifies A2, so its list is read there.
+            device $D1
+            up $A trustba trustbapass
+            prepare $A $B
+            untilRow $A $A $devA2
+            tacky omemo trust -acc $A -jid $A -device $devA2 -state trusted
+            pause 2000
+            cleanup
+            # A1 trusts B's device blind; A2 starts, its pull at connected.
+            device $D1
+            up $A trustba trustbapass
+            tacky omemo trust -acc $A -jid $B -device $devB -state trusted -blind 1
+            set onA1 [row $A $B $devB]
+            pause 3000
+            cleanup
+            device $D2
+            set ::test::omemo_trust_start_int::asked {}
+            tacky listen omemo <NewDevice> -acc $A -jid $B {apply {{ev} {
+                lappend ::test::omemo_trust_start_int::asked [dict get $ev -device]
+            }}}
+            tacky listen conn <State> -acc $A -state connected {apply {{ev} {
+                tacky omemo pull -acc [dict get $ev -acc] -event <NewDevice>
+            }}}
+            up $A trustba trustbapass
+            set there [untilIs $A $B $devB {trusted 0}]
+            pause 2000
+            set asked $::test::omemo_trust_start_int::asked
+            cleanup
+            list $before $onA1 $there $asked
+        } -result {{undecided 0} {trusted 0} {trusted 0} {}}
 }

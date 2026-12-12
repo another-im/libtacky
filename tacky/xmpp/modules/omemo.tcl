@@ -296,7 +296,10 @@ namespace eval ::xmpp::client::omemo {
     # through (pte_seal.tcl).
     variable NS_CHATS https://ns.another.im/omemo-chats/0
     variable NS_TRUST https://ns.another.im/omemo-trust/0
-    variable TRUST_STATES {trusted untrusted undecided accepted}
+    # blind (after 1.3.10): the user trusted the key without checking it. A
+    # reader of 1.3.10 or older leaves such an entry out (its own copy of
+    # this list), so it never takes one for a verification.
+    variable TRUST_STATES {trusted untrusted undecided accepted blind}
 
     # The modules of our rows in the account's store (see the header and where
     # each is used).
@@ -9181,7 +9184,9 @@ tacky::type tacky_omemo {
     # key is not in yet.
     # -blind 1, with trusted alone, is the new-device prompt's "trust blind":
     # trusted but not verified (the row's `blind`, nothing in omemo_verified),
-    # so it does not end blind trust for the JID's other devices.
+    # so it does not end blind trust for the JID's other devices. It syncs to
+    # our other devices as `blind` (RecordDecision), or as a verification
+    # taken back when it was one.
     tackymethod trust {args} {
         set peerJid  [dict get $args -jid]
         set peerDev  [dict get $args -device]
@@ -9251,13 +9256,19 @@ tacky::type tacky_omemo {
         set wasVerified [expr {[TrustLevel $row] eq "verified"}]
         $self PutRow $peerJid $peerDev $new
         $self NoteVerified $peerJid $peerDev [expr {$blind ? "blind" : $newState}]
-        # The user's word syncs to our other devices; a blind trust does not,
-        # unless it takes back a verification (here, or the one the list
-        # holds): that goes as `undecided` marked blind (TakeBackBlind).
+        # The user's word syncs to our other devices. A blind trust that
+        # takes back a verification (here, or the one the list holds) goes as
+        # `undecided` marked blind (TakeBackBlind); any other as `blind`,
+        # trusted there too but never verified. Blind trust the setting
+        # gives on its own never comes through here and is never synced:
+        # each device derives it itself.
         if {!$blind} {
             $self RecordDecision $peerJid $peerDev $newState $moved
         } elseif {$wasVerified || [$self DecidedTrusted $peerJid $peerDev]} {
             $self RecordDecision $peerJid $peerDev undecided $moved 1
+        } elseif {$moved || ![$self DecidedTakeBack $peerJid $peerDev]} {
+            # A take-back kept for this key already says trusted blind.
+            $self RecordDecision $peerJid $peerDev blind $moved
         }
         # XEP-0450: and goes out as trust messages when auto trust is on.
         if {!$blind} { $self AtmDecided $peerJid $peerDev $newState }
@@ -9522,9 +9533,10 @@ tacky::type tacky_omemo {
 
     # -- Synced with our other devices: trust decisions ----------------------
     #
-    # What the user decided about a device (trusted after checking it, never
-    # blind; untrusted; back to undecided, or to trusted blind from verified,
-    # undecided marked blind; or a new key accepted) goes to our
+    # What the user decided about a device (trusted after checking it;
+    # trusted blind, `blind`, after 1.3.10; untrusted; back to undecided, or
+    # to trusted blind from verified, undecided marked blind; or a new key
+    # accepted) goes to our
     # other devices through our private node https://ns.another.im/omemo-trust/0
     # (pte_seal.tcl), bound to the key it was about:
     # {jid device} -> {fp F state S ts T done D ?blind 1?}, rows of
@@ -9534,11 +9546,13 @@ tacky::type tacky_omemo {
     # untrusted, undecided) or seen it claimed (accepted), so a synced entry
     # never pins anything (invariant 3); until then it waits (RetryDecisions).
     # A synced `trusted` ends blind trust for the JID, as a verification here
-    # does. A compromised device moves only by an `accepted` for the key it
-    # claims. What another device of ours decided about this one is kept and
-    # carried on, never applied (no device decides its own trust): a list
-    # this device published without it would lack what that device holds,
-    # and each would put its list up again at every event of the other's.
+    # does; a synced `blind` makes the device trusted blind, never touching
+    # one verified here (TryDecision). A compromised device moves only by an
+    # `accepted` for the key it claims. What another device of ours decided
+    # about this one is kept and carried on, never applied (no device
+    # decides its own trust): a list this device published without it would
+    # lack what that device holds, and each would put its list up again at
+    # every event of the other's.
     variable Decisions {}
     variable DecisionsLoaded 0
     # jid -> Decisions' keys about that JID -> 1, in Decisions' order: a
@@ -9604,6 +9618,18 @@ tacky::type tacky_omemo {
         $self LoadDecisions
         set kept [dict getdef $Decisions [list $jid $dev] {}]
         expr {$kept ne "" && [dict get $kept fp] eq $fp && [dict get $kept state] eq "trusted"}
+    }
+
+    # Whether the decision kept about $jid's device $dev is a verification
+    # of the key it holds now taken back, the key left trusted blind
+    # (undecided marked blind).
+    method DecidedTakeBack {jid dev} {
+        set fp [dict getdef [$self Row $jid $dev] key ""]
+        if {$fp eq ""} { return 0 }
+        $self LoadDecisions
+        set kept [dict getdef $Decisions [list $jid $dev] {}]
+        expr {$kept ne "" && [dict get $kept fp] eq $fp && [dict get $kept state] eq "undecided"
+            && [dict getdef $kept blind 0]}
     }
 
     # The user decided $state about $jid's device $dev here: kept, in force,
@@ -9694,7 +9720,8 @@ tacky::type tacky_omemo {
     #   </decisions>
     # a <device/> per device decided about: its bare JID and device id, F
     # the fingerprint of the key the decision is about (as trust_list's), S
-    # trusted (the user checked the key; never a blind trust), untrusted,
+    # trusted (the user checked the key; never a blind trust), blind (the
+    # user trusted the key without checking it; after 1.3.10), untrusted,
     # undecided (a decision taken back; blind='1' when the key stays trusted
     # blind, the verification alone taken back: TakeBackBlind) or accepted
     # (F accepted as the device's new key), T when, in microseconds. Merged per device, the
@@ -9709,7 +9736,7 @@ tacky::type tacky_omemo {
     # Each decision is kept on every device, so the list would only grow,
     # mostly with devices long gone from their owners' lists, contacts no
     # longer in the roster, or our own pruned ones. A decision the user
-    # made by hand -- trusted (verified), untrusted, or
+    # made by hand -- trusted (verified), blind, untrusted, or
     # undecided (a verification taken back) -- is kept for good; an
     # accepted key only while its device is on one of its owner's lists.
     # The take-back stays because it outranks what another device of ours
@@ -9728,7 +9755,7 @@ tacky::type tacky_omemo {
 
     # Whether the decision $d about $jid's device $dev may go.
     method DecisionDroppable {jid dev d} {
-        if {[dict get $d state] in {trusted untrusted undecided}} { return 0 }
+        if {[dict get $d state] in {trusted blind untrusted undecided}} { return 0 }
         if {$jid eq $accountJid && $dev == $Device} { return 0 }
         foreach p $::xmpp::client::omemo::PROFILES {
             if {![dict exists $Lists [list $jid $p]]} { return 0 }
@@ -9770,7 +9797,7 @@ tacky::type tacky_omemo {
         set gone {}
         dict for {k d} $Decisions {
             lassign $k j v
-            if {[dict get $d state] in {trusted untrusted undecided} || $j eq $accountJid} continue
+            if {[dict get $d state] in {trusted blind untrusted undecided} || $j eq $accountJid} continue
             if {[$self DecisionPeer $j]} continue
             lappend gone $k
         }
@@ -9957,11 +9984,24 @@ tacky::type tacky_omemo {
         } else {
             if {[dict get $row key] ne $fp} return
             set before [dict get $row trust]
-            if {[TakeBackBlind $d $row]} {
+            set said ""
+            if {$state eq "blind"} {
+                # Trusted blind there: trusted, not verified, here too. One
+                # trusted here already stays as it is: a blind trust never
+                # takes a verification back (only an undecided marked blind
+                # does), and a key verified here stays verified.
+                set state trusted
+                set new $row
+                if {$before ne "trusted"} { set new [dict replace $row trust trusted blind 1] }
+                set changed [expr {$new ne $row}]
+                set noted blind
+                set said "trusted blind"
+            } elseif {[TakeBackBlind $d $row]} {
                 set state trusted
                 set new [dict replace $row blind 1]
                 set changed [expr {$new ne $row || [$self Verified $jid $dev $fp]}]
                 set noted blind
+                set said "no longer verified"
             } else {
                 set new [dict remove [dict replace $row trust $state] blind]
                 set changed [expr {$new ne $row || ($state eq "trusted" && ![$self Verified $jid $dev $fp])}]
@@ -9970,7 +10010,7 @@ tacky::type tacky_omemo {
             if {$changed} {
                 $self PutRow $jid $dev $new
                 $self NoteVerified $jid $dev $noted
-                jlog inform "OMEMO $jid/$dev: [expr {$noted eq "blind" ? "no longer verified" : $state}]\
+                jlog inform "OMEMO $jid/$dev: [expr {$said ne "" ? $said : $state}]\
                     on another device of ours, here too"
                 if {$before ne $state} {
                     $client emit omemo <TrustChanged> -jid $jid -device $dev -state $state
@@ -10361,7 +10401,12 @@ tacky::type tacky_omemo {
         if {$dev ne ""} {
             $self LoadDecisions
             set kept [dict getdef $Decisions [list $jid $dev] {}]
-            if {$kept ne "" && [dict get $kept fp] eq $pin} { set floor [dict get $kept ts] }
+            # A blind trust is no floor for a trust: a verification may
+            # always follow it.
+            if {$kept ne "" && [dict get $kept fp] eq $pin
+                    && !($state eq "trusted" && [dict get $kept state] eq "blind")} {
+                set floor [dict get $kept ts]
+            }
         }
         set last [$self AtmText at]
         if {![catch {dict size $last}] && [dict exists $last [list $jid $pin]]} {

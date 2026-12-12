@@ -139,6 +139,10 @@ USERS=(
   # trusts blind, then verifies again.
   "trustda:trustdapass"
   "trustdb:trustdbpass"
+  # test_omemo_trust_start.tcl's blind case: an account with two devices of
+  # its own and the contact whose device one of them trusts blind.
+  "trustba:trustbapass"
+  "trustbb:trustbbpass"
   # test_roster.tcl: an account whose roster versions only that suite moves.
   "rosterver:rosterverpass"
   # test_special_jids.tcl: an account whose roster holds the unusual

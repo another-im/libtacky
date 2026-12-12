@@ -116,7 +116,7 @@ proc ot_verify_other {} {
 
 # -- publishing ---------------------------------------------------------------
 
-test omemo-trustsync-decision-is-published-bound-to-the-key {trusting a device after checking it, refusing one, or accepting a new key goes to the node sealed to this device and a trusted own device and signed, bound to the key's fingerprint, never in clear; a blind trust does not} \
+test omemo-trustsync-decision-is-published-bound-to-the-key {trusting a device after checking it, refusing one, or accepting a new key goes to the node sealed to this device and a trusted own device and signed, bound to the key's fingerprint, never in clear; a blind trust as `blind`, never as `trusted`} \
     {*}$ot_env -body {
         set other [::drafts_h::other $acc 777]
         ::drafts_h::publishKey $acc $other
@@ -139,7 +139,7 @@ test omemo-trustsync-decision-is-published-bound-to-the-key {trusting a device a
         list [dict get [::drafts_h::inner $item] ns] $onWire \
             [expr {[::drafts_h::rids $item] eq [lsort -integer [list [dict get $me dev] 777]]}] \
             [expr {[ot_opened $other] eq [list [list $ROMEO 4242 [$h1 fingerprint] trusted] \
-                [list $ROMEO 5151 [$h2 fingerprint] untrusted]]}]
+                [list $ROMEO 5151 [$h2 fingerprint] untrusted] [list $ROMEO 6161 [$h3 fingerprint] blind]]}]
     } -result {https://ns.another.im/sealed/1 0 1 1}
 
 # -- reading ------------------------------------------------------------------
@@ -576,7 +576,7 @@ proc ot_opened_blind {o} {
     return $out
 }
 
-test omemo-trustsync-verified-accepted-verified-publishes-each-step {a key verified, then trusted blind ("Accepted"), then verified again goes up at each step: the blind step as undecided with blind='1' (the verification taken back, the key still accepted), the last as trusted again; a blind trust of a key never verified still goes nowhere (interop C42)} \
+test omemo-trustsync-verified-accepted-verified-publishes-each-step {a key verified, then trusted blind ("Accepted"), then verified again goes up at each step: the blind step as undecided with blind='1' (the verification taken back, the key still accepted), the last as trusted again; a blind trust of a key never verified goes up as `blind` (interop C42)} \
     {*}$ot_env -body {
         set other [::drafts_h::other $acc 777]
         ::drafts_h::publishKey $acc $other
@@ -599,12 +599,12 @@ test omemo-trustsync-verified-accepted-verified-publishes-each-step {a key verif
         $::_client omemo trust -jid $ROMEO -device 4242 -state trusted
         ::drafts_h::settle $acc
         lappend out [ot_opened_blind $other] [lrange [ot_row 4242] 0 1]
-        # A device trusted blind at once, never verified: nothing to take back.
-        set before [ot_stored]
+        # A device trusted blind at once, never verified: nothing to take
+        # back, the blind trust itself goes up.
         $::_client omemo trust -jid $ROMEO -device 5151 -state trusted -blind 1
         ::drafts_h::settle $acc
-        lappend out [expr {[ot_stored] eq $before}]
-    } -result {{{4242 trusted {}}} {{4242 undecided 1}} {trusted 0} 1 {{4242 trusted {}}} {trusted 1} 1}
+        lappend out [ot_opened_blind $other]
+    } -result {{{4242 trusted {}}} {{4242 undecided 1}} {trusted 0} 1 {{4242 trusted {}}} {trusted 1} {{4242 trusted {}} {5151 blind {}}}}
 
 test omemo-trustsync-decision-dedup-follows-the-row {a decision the same as the one kept still goes up when the device's row moved since without one (a row trusted blind under a kept `trusted`, as 1.2.4 left a verification taken back): trusting it blind again takes the verification back on the node, verifying it again puts a fresh `trusted` up} \
     {*}$ot_env -body {
@@ -682,3 +682,177 @@ test omemo-trustsync-blind-attribute-only-on-undecided {blind='1' on any state b
         ::drafts_h::settle $acc
         list [lrange [ot_row 4242] 0 1] [lsort [ot_opened_blind $other]]
     } -result {{trusted 1} {{4242 trusted {}} {5151 undecided 1} {7171 untrusted {}}}}
+
+# -- a blind trust synced as `blind` ----------------------------------------
+#
+# The new-device prompt's "trust blind" (omemo trust -blind 1) on one device
+# of ours makes the device trusted blind, never verified, on the others; a
+# reader of 1.3.10 or older leaves the entry out (TRUST_STATES).
+
+test omemo-trustsync-blind-trust-from-another-device-trusts-blind-here {another own device's `blind` for the key pinned here makes an undecided device trusted, not verified, and is told; blind trust for the contact's other devices stays on (no verification), and nothing is said about the key elsewhere} \
+    {*}$ot_env -body {
+        set other [::drafts_h::other $acc 777]
+        ::drafts_h::up $::_client $acc laptop
+        ot_verify_other
+        $::_client omemo set_blind_trust -value 0
+        set h1 [ot_romeo 4242]
+        set h2 [ot_romeo 5151]
+        ot_fetch 4242; ot_fetch 5151
+        set ts [clock microseconds]
+        ot_event [ot_from_other $other $ts [list [list $ROMEO 4242 [$h1 fingerprint] blind $ts]]]
+        list [lrange [ot_row 4242] 0 1] [$::_client omemo AnyVerified $ROMEO] \
+            [$::_client omemo Verified $ROMEO 4242 [$h1 fingerprint]] $::ot_events \
+            [lrange [ot_row 5151] 0 1] [ot_logged "*4242: trusted blind on another device of ours, here too"]
+    } -result [list {trusted 0} 0 0 [list [list $ROMEO 4242 trusted]] {undecided 0} 1]
+
+test omemo-trustsync-blind-trust-never-downgrades-a-verification {a newer `blind` from another own device leaves a device verified here verified (whether by a synced trusted or by hand), and one trusted blind here as it is, with nothing told; an undecided with blind='1' still takes the verification back} \
+    {*}$ot_env -body {
+        set other [::drafts_h::other $acc 777]
+        ::drafts_h::up $::_client $acc laptop
+        ot_verify_other
+        set h1 [ot_romeo 4242]
+        set h2 [ot_romeo 5151]
+        set h3 [ot_romeo 6161]
+        ot_fetch 4242; ot_fetch 5151; ot_fetch 6161
+        set ts [clock microseconds]
+        ot_event [ot_from_other $other $ts [list [list $ROMEO 4242 [$h1 fingerprint] trusted $ts]]]
+        $::_client omemo trust -jid $ROMEO -device 5151 -state trusted
+        $::_client omemo trust -jid $ROMEO -device 6161 -state trusted -blind 1
+        set ::ot_events {}
+        set ts2 [expr {[$::_client setting get -key omemo.trust_sync_ts] + 1000000}]
+        ot_event [ot_from_other $other $ts2 [list \
+            [list $ROMEO 4242 [$h1 fingerprint] blind $ts2] \
+            [list $ROMEO 5151 [$h2 fingerprint] blind $ts2] \
+            [list $ROMEO 6161 [$h3 fingerprint] blind $ts2]]]
+        set kept [list [lrange [ot_row 4242] 0 1] [lrange [ot_row 5151] 0 1] [lrange [ot_row 6161] 0 1] \
+            [$::_client omemo AnyVerified $ROMEO] $::ot_events]
+        set ts3 [expr {$ts2 + 1000000}]
+        ot_event [ot_from_other $other $ts3 [list [list $ROMEO 4242 [$h1 fingerprint] undecided $ts3 1]]]
+        list $kept [lrange [ot_row 4242] 0 1]
+    } -result {{{trusted 1} {trusted 1} {trusted 0} 1 {}} {trusted 0}}
+
+test omemo-trustsync-blind-trust-and-untrusted-newest-wins {between a blind trust and a refusal the newer stamp wins: a newer `blind` lifts a device refused here to trusted blind, a newer `untrusted` refuses it again, and an older `blind` in a later list leaves the refusal made here since} \
+    {*}$ot_env -body {
+        set other [::drafts_h::other $acc 777]
+        ::drafts_h::up $::_client $acc laptop
+        ot_verify_other
+        set h1 [ot_romeo 4242]
+        ot_fetch 4242
+        $::_client omemo trust -jid $ROMEO -device 4242 -state untrusted
+        set out [list [lrange [ot_row 4242] 0 1]]
+        set ts [expr {[$::_client setting get -key omemo.trust_sync_ts] + 1000000}]
+        ot_event [ot_from_other $other $ts [list [list $ROMEO 4242 [$h1 fingerprint] blind $ts]]]
+        lappend out [lrange [ot_row 4242] 0 1]
+        set ts2 [expr {$ts + 1000000}]
+        ot_event [ot_from_other $other $ts2 [list [list $ROMEO 4242 [$h1 fingerprint] untrusted $ts2]]]
+        lappend out [lrange [ot_row 4242] 0 1]
+        # The user trusts it blind here; a later list with an older refusal
+        # leaves that, then the user refuses it here and an older `blind`
+        # leaves the refusal.
+        $::_client omemo trust -jid $ROMEO -device 4242 -state trusted -blind 1
+        set mine [$::_client setting get -key omemo.trust_sync_ts]
+        ot_event [ot_from_other $other [expr {$mine + 1000}] [list \
+            [list $ROMEO 4242 [$h1 fingerprint] untrusted [expr {$ts2 + 1}]]]]
+        lappend out [lrange [ot_row 4242] 0 1]
+        $::_client omemo trust -jid $ROMEO -device 4242 -state untrusted
+        set mine [$::_client setting get -key omemo.trust_sync_ts]
+        set b [dict get [lindex [$::_client omemo decisionsSnapshot] end] ts]
+        ot_event [ot_from_other $other [expr {$mine + 1000}] [list \
+            [list $ROMEO 4242 [$h1 fingerprint] blind [expr {$b - 1}]]]]
+        lappend out [lrange [ot_row 4242] 0 1]
+    } -result {{untrusted 0} {trusted 0} {untrusted 0} {trusted 0} {untrusted 0}}
+
+test omemo-trustsync-blind-trust-from-an-unverified-own-device-is-ignored {a `blind` in a list signed by an own device the user has not verified (one blind trust alone takes) changes nothing} \
+    {*}$ot_env -body {
+        set other [::drafts_h::other $acc 777]
+        ::drafts_h::up $::_client $acc laptop
+        set h1 [ot_romeo 4242]
+        ot_fetch 4242
+        set ts [clock microseconds]
+        ot_event [ot_from_other $other $ts [list [list $ROMEO 4242 [$h1 fingerprint] blind $ts]]]
+        list [lrange [ot_row 4242] 0 1] $::ot_events [$::_client omemo decisionsSnapshot]
+    } -result {{undecided 0} {} {}}
+
+test omemo-trustsync-blind-trust-waits-for-the-pin {a `blind` for a device whose key this device has not pinned waits, and makes it trusted blind once its bundle brings that key, never told as <NewDevice>; one for another key changes nothing} \
+    {*}$ot_env -body {
+        set other [::drafts_h::other $acc 777]
+        ::drafts_h::up $::_client $acc laptop
+        ot_verify_other
+        $::_client omemo set_blind_trust -value 0
+        set h1 [ot_romeo 4242]
+        set h2 [ot_romeo 5151]
+        set impostor [omemo_peer $ROMEO 5151]
+        set ::ot_peers(5151,x) $impostor
+        set ::ot_asked {}
+        tacky listen omemo <NewDevice> -jid $::ROMEO {apply {{ev} {
+            lappend ::ot_asked [list [dict get $ev -jid] [dict get $ev -device]]
+        }}}
+        set ts [clock microseconds]
+        ot_event [ot_from_other $other $ts [list [list $ROMEO 4242 [$h1 fingerprint] blind $ts] \
+            [list $ROMEO 5151 [$impostor fingerprint] blind $ts]]]
+        set waiting [ot_row 4242]
+        ot_fetch 4242; ot_fetch 5151
+        list $waiting [ot_asked] [lrange [ot_row 4242] 0 1] [lrange [ot_row 5151] 0 1]
+    } -result {{} 5151 {trusted 0} {undecided 0}}
+
+test omemo-trustsync-blind-trust-policy-alone-is-not-published {what the blind-trust setting takes on its own (a new device it encrypts to, a changed key it takes) is not a decision and goes nowhere; the user's blind trust does} \
+    {*}$ot_env -body {
+        set other [::drafts_h::other $acc 777]
+        ::drafts_h::publishKey $acc $other
+        ::drafts_h::up $::_client $acc laptop
+        set h1 [ot_romeo 4242]
+        ot_fetch 4242
+        set usable [$::_client omemo Usable $ROMEO 4242 [$::_client omemo AnyVerified $ROMEO]]
+        # A new key for 4242, taken under blind trust.
+        set h1b [ot_romeo 4242 b]
+        ot_fetch 4242
+        ::drafts_h::settle $acc
+        set taken [expr {[lindex [ot_row 4242] 2] eq [$h1b fingerprint]}]
+        set none [list [ot_stored] [$::_client omemo decisionsSnapshot]]
+        $::_client omemo trust -jid $ROMEO -device 4242 -state trusted -blind 1
+        ::drafts_h::settle $acc
+        list $usable $taken $none [ot_opened_blind $other]
+    } -result {1 1 {{} {}} {{4242 blind {}}}}
+
+test omemo-trustsync-blind-entry-and-older-readers {a state this version does not know is left out, as a reader of 1.3.10 or older leaves out `blind` (never a verification: a `trusted` with blind='1' would be one there); a newer list from such a device, which lacks the `blind` kept here, makes this device put its list up again with it; and a `blind` survives compaction as a decision by hand} \
+    {*}$ot_env -body {
+        set other [::drafts_h::other $acc 777]
+        ::drafts_h::publishKey $acc $other
+        ::drafts_h::up $::_client $acc laptop
+        ot_verify_other
+        set h1 [ot_romeo 4242]
+        set h2 [ot_romeo 5151]
+        ot_fetch 4242; ot_fetch 5151
+        set ts [clock microseconds]
+        ot_event [ot_from_other $other $ts [list [list $ROMEO 4242 [$h1 fingerprint] frobbed $ts]]]
+        set unknown [list [lrange [ot_row 4242] 0 1] [lmap e [$::_client omemo decisionsSnapshot] {
+            if {[dict get $e jid] ne $ROMEO} continue
+            set e
+        }]]
+        $::_client omemo trust -jid $ROMEO -device 5151 -state trusted -blind 1
+        ::drafts_h::settle $acc
+        # An older device's list: newer, the blind entry left out.
+        set ts2 [expr {[$::_client setting get -key omemo.trust_sync_ts] + 1000000}]
+        ::drafts_srv put $acc $NS_OT current [ot_from_other $other $ts2 \
+            [list [list $ROMEO 4242 [$h1 fingerprint] untrusted $ts2]]]
+        ot_event [::drafts_srv item $acc $NS_OT current]
+        ::drafts_h::settle $acc
+        update
+        set back [lsort [ot_opened_blind $other]]
+        set dropped [$::_client omemo DecisionDroppable $ROMEO 5151 \
+            [dict create fp [$h2 fingerprint] state blind ts 1 done 1]]
+        list $unknown $back $dropped
+    } -result {{{undecided 0} {}} {{4242 untrusted {}} {5151 blind {}}} 0}
+
+test omemo-trustsync-blind-trust-is-no-floor-for-a-trust-message {a trust message older than a `blind` kept for its key still verifies it (a verification may follow a blind trust), while an older distrust gives way to the blind trust} \
+    {*}$ot_env -body {
+        ::drafts_h::up $::_client $acc laptop
+        set h1 [ot_romeo 4242]
+        ot_fetch 4242
+        set fp [$h1 fingerprint]
+        set ts [clock microseconds]
+        $::_client omemo PutDecision $ROMEO 4242 [dict create fp $fp state blind ts $ts done 1]
+        set older [list [expr {$ts - 10000000}] 1]
+        list [$::_client omemo AtmInOrder $ROMEO 4242 $fp trusted $older] \
+            [$::_client omemo AtmInOrder $ROMEO 4242 $fp untrusted $older]
+    } -result {1 0}

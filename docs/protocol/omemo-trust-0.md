@@ -12,7 +12,8 @@
 ## 1. Purpose and requirements
 
 What the user decided about OMEMO devices -- trusted after checking a key,
-untrusted, taken back to undecided, or a changed key accepted -- carried to
+trusted without checking it ("trust blind"), untrusted, taken back to
+undecided, or a changed key accepted -- carried to
 the account's other devices, so a key checked once is checked everywhere.
 
 - Each decision is bound to the fingerprint of the key it is about and
@@ -20,10 +21,15 @@ the account's other devices, so a key checked once is checked everywhere.
 - A synced decision never pins a key: it applies only to a key the
   receiving device already holds for that device (or, for `accepted`, has
   seen claimed).
-- Blind trust is never synced as trust; only the user's word is. A key
-  the user had verified and then moved to blind trust ("Accepted") is a
-  word too: the verification taken back, synced as `undecided` marked
-  `blind='1'` (since 1.2.5).
+- Blind trust is never synced as a verification. Only the user's word is
+  synced: a key the user trusted blind themselves goes as `blind` (after
+  1.3.10), trusted but never verified on the other devices; what the
+  blind-trust setting takes on its own is no word and is not synced, each
+  device derives it itself. A key the user had verified and then moved to
+  blind trust ("Accepted") is a word too: the verification taken back,
+  synced as `undecided` marked `blind='1'` (since 1.2.5).
+- A synced blind trust never takes a verification back: a key verified on
+  the receiving device stays verified.
 - The server must not be able to make a device trusted: only this device
   or a device of ours the user verified may write the list.
 - Decisions are merged per device, the newest stamp winning, not replaced
@@ -48,6 +54,8 @@ The plaintext, built by `tacky/xmpp/modules/omemo.tcl:DecisionsItem`:
           fp='0571aa...0c' state='untrusted' ts='1761037400000001'/>
   <device jid='carol@example.com' id='5050'
           fp='05be12...7d' state='undecided' blind='1' ts='1761037500000003'/>
+  <device jid='dave@example.com' id='6060'
+          fp='05c4d2...a8' state='blind' ts='1761037600000004'/>
 </decisions>
 ```
 
@@ -58,6 +66,7 @@ The plaintext, built by `tacky/xmpp/modules/omemo.tcl:DecisionsItem`:
 - `fp`: the fingerprint of the key the decision is about, lowercase hex, at
   least 64 digits (`omemo.tcl:isFingerprint`), as `trust_list` gives it.
 - `state`: `trusted` (the user checked the key; never a blind trust),
+  `blind` (after 1.3.10: the user trusted the key without checking it),
   `untrusted`, `undecided` (a decision taken back) or `accepted` (`fp`
   accepted as the device's new key).
 - `ts`: when the decision was taken, microseconds since the epoch.
@@ -66,6 +75,14 @@ The plaintext, built by `tacky/xmpp/modules/omemo.tcl:DecisionsItem`:
   that took it (the user moved a verified key to "Accepted"). Absent
   otherwise; on any other state, or with another value, it is ignored. A
   reader older than 1.2.5 reads the entry as a plain `undecided`.
+- `blind` as a state is a new value, not `trusted` with `blind='1'`: every
+  reader since the node first shipped (1.0.0-beta4) leaves out an entry
+  whose `state` is not one it knows, while a reader of 1.3.10 or older
+  would take `state='trusted'` with the attribute for a verification. So a
+  reader of 1.3.10 or older skips a `blind` entry: the device stays as it
+  was there (the user is asked there as before), and nothing it does with
+  its own list removes the entry for good (section 6). The change is
+  additive; the namespace stays `/0`.
 
 On the node the item is a XEP-0477 item under `https://ns.another.im/sealed/1`, item id
 `current`, published with the private options; see
@@ -97,8 +114,14 @@ Recording a decision (`omemo.tcl:RecordDecision`):
   `undecided` with `blind` when the device was verified here (trusted, not
   blind) or the decision kept about it is a `trusted` for its current key
   (since 1.2.5; before, nothing was recorded and the other devices kept the
-  verification). Nothing is recorded about this device itself, or for a
-  device whose key is not known here.
+  verification), and `blind` otherwise (after 1.3.10; before, nothing).
+  Nothing is recorded about this device itself, or for a device whose key
+  is not known here.
+- Blind trust the setting `omemo.blind_trust` gives on its own (a new
+  device encrypted to while no device of the contact is verified, a changed
+  key taken under it) leaves the device `undecided` and goes through no
+  `omemo trust` call: nothing is recorded. Rows a Conversations backup
+  import marks blind are not recorded either.
 - Kept in the store module `omemo_decision` as `{jid device} -> {fp state
   ts done ?blind?}`. The stamp is past the clock, the last decision about
   the same device, and the last list stamp (`omemo.trust_sync_ts`), so a
@@ -131,7 +154,7 @@ Reader (`pte_seal.tcl:tacky_pte_list Apply`, then
 2. A list stamp no newer than `omemo.trust_sync_ts` is not read.
 3. The plaintext must be `<decisions xmlns='https://ns.another.im/omemo-trust/0'/>`. A
    `<device/>` is left out when `jid` is no normalised bare JID, `id` no
-   device id, `fp` no fingerprint, `state` none of the four, or `ts` no
+   device id, `fp` no fingerprint, `state` none of the five, or `ts` no
    positive integer; of two for one device the newer is kept.
    `omemo.trust_sync_ts` takes the list stamp.
 4. Per device, an entry newer than the decision kept here replaces it. One
@@ -151,6 +174,13 @@ Reader (`pte_seal.tcl:tacky_pte_list Apply`, then
      (blind trust for the contact may take over again); one not trusted
      here becomes `undecided`, as a plain take-back. It never makes a
      device trusted that is not.
+   - `blind` (after 1.3.10): a device `undecided` or `untrusted` here
+     becomes trusted, blind (not verified: blind trust for the contact's
+     other devices is not ended, `<TrustChanged>` says `trusted`); one
+     trusted here, verified or blind, stays as it is. A synced blind trust
+     never takes a verification back; only an `undecided` with `blind='1'`
+     does. Against `untrusted` and `undecided` the newer stamp wins, as
+     between any two decisions (step 4).
    - A decision that cannot apply yet waits and is tried again when a
      message makes the device's row or changes its key
      (`omemo.tcl:RetryDecisions`).
@@ -161,11 +191,25 @@ Reader (`pte_seal.tcl:tacky_pte_list Apply`, then
 
 - Decisions are never removed from the list; a decision taken back is an
   `undecided` entry.
-- Blind trust (`omemo trust -blind`, or the blind-trust setting taking a
-  key) is never recorded or synced as trust. Moving a verified key to
-  blind trust is recorded as the verification taken back (`undecided`,
-  `blind='1'`), so a later verification goes up again and the other
-  devices never keep a verification the user withdrew.
+- Blind trust is never recorded or synced as a verification. The user's
+  own blind trust (`omemo trust -blind 1`) goes as `blind`; the blind-trust
+  setting taking a key on its own is not recorded at all. Moving a
+  verified key to blind trust is recorded as the verification taken back
+  (`undecided`, `blind='1'`), so a later verification goes up again and
+  the other devices never keep a verification the user withdrew.
+- Merging stays newest-per-device; only applying a `blind` spares a
+  verification. So a device that was offline across both a verification
+  taken back and a later `blind` for the same key (the list holds the
+  newest decision per device alone) keeps the key verified: the key is
+  trusted either way, it only stays marked verified there until the user
+  moves it. A trust message (XEP-0450) older than a kept `blind` still
+  verifies the key; an older distrust gives way to it.
+- A device of 1.3.10 or older drops a `blind` entry when it reads the list,
+  and a list it puts up later (for a decision of its own) lacks it. A newer device that holds the entry
+  reads that list, finds the entry missing, and puts the union up again
+  (`-merge 1`); the older device reads that and has nothing to add, so the
+  two do not take turns. A `blind`, as a decision by hand, is kept for good
+  (not compacted).
 - A device older than 1.2.5 that carries an entry with `blind='1'` on
   republishes it without the attribute (same stamp); a device that reads
   that copy first takes the device back to `undecided` rather than trusted
