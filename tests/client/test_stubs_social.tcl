@@ -475,15 +475,15 @@ test webxdc-every-example-update-reads-back-as-it-was-written \
     } -result {{wxInfo 1 {Juliet has added an event.} {} {} {} 0} {wxDoc 1 {} {Our Calendar} {12 events} {} 0} {wxPayload 1 {} {} {} {{}} 1}}
 
 test webxdc-realtime-data-is-base64-in-a-no-store-message \
-    {the realtime example's data decodes to its bytes; the builder's children carry the thread, no-store and the same base64; no <data/> is no realtime message} \
+    {the realtime example's data (the XEP's form) decodes to its bytes; the builder's children (Cheogram's form, since 1.4.0) carry the thread, no-store and the same base64 inside <x/>; no <data/> is no realtime message} \
     -body {
         set r [webxdc::parse_realtime [ss_xml $::wxRealtime]]
         set kids [webxdc::realtime_children [dict get $r thread] [dict get $r data]]
         set back [webxdc::parse_realtime [wx_message $kids]]
         list [dict get $r data] [expr {$r eq $back}] \
-            [lmap k $kids { dict get $k tag }] [dict get [lindex $kids 2] body] \
+            [lmap k $kids { dict get $k tag }] [xsearch [lindex $kids 2] data -ns urn:xmpp:webxdc:0 -get body] \
             [webxdc::parse_realtime [ss_xml $::wxDoc]]
-    } -result [list "hello\n" 1 {thread no-store data} aGVsbG8K {}]
+    } -result [list "hello\n" 1 {thread no-store x} aGVsbG8K {}]
 
 # ---------------------------------------------------------------------------
 # XEP-0507 Jingle Content Category (0.1.0)
