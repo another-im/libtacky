@@ -318,13 +318,18 @@ hosts keep them, libtacky reads none of them.
   before (`aesgcm://` URLs on a personal storage) are not read.
 - `style-publish`: `{"on": bool}`.
 - `gif/<sha256>` (a saved GIF): `{"name", "type", "size", "width",
-  "height", "added", "url"}`; `app/<sha256>` (a saved WebXDC app):
-  `{"name", "size", "added", "url"}` (since 1.4.0). `<sha256>` is the
-  lower-case hex SHA-256 of the plaintext bytes, `added` in seconds, `url`
-  an `aesgcm://` link (XEP-0454) to the bytes on the account's HTTP
-  upload service, under a fresh key per saved item. A host fetches the
-  bytes, checks the hash, and uploads them again when the link is dead and
-  it still has them; removing one is `sync delete`.
+  "height", "added", "key", "iv", "parts": […]}`; `app/<sha256>` (a saved
+  WebXDC app): `{"name", "size", "added", "key", "iv", "parts": […]}`
+  (since 1.4.0). `<sha256>` is the lower-case hex SHA-256 of the plaintext
+  bytes, `added` in seconds; there is no url. The host seals the bytes
+  once with AES-256-GCM under a fresh 32-byte `key` and 12-byte `iv` (both
+  lower-case hex in the entry), the tag appended, cuts the ciphertext into
+  parts of at most 73728 bytes and publishes each as a blob of a shared
+  item `saved.<16 hex>.<n>` (below); `parts` lists the blobs' SHA-256
+  (hex) in order. One saved item is at most 4 MiB of plaintext. A host
+  fetches the parts, joins them, opens them with the key and checks the
+  plaintext against `<sha256>`; removing one is `sync delete` and the
+  retraction of its shared items.
 - Shared `profile-style`: `{"accent", "background", "wallpaper": hash}` with
   its blob, audience `open` for a public style, `whitelist` (the account
   alone) for a private one. Shared `cover`: `{"image": hash, "width",
@@ -339,6 +344,13 @@ hosts keep them, libtacky reads none of them.
   entry that names the picture (`chatstyle…` `image.url`, a workspace's
   `wallpaper` `image shared:…`). The host retracts the item when no entry
   names it any more.
+- Shared `saved.<16 hex>.<n>` (since 1.4.0; the first 16 hex digits of
+  the saved item's plaintext SHA-256, `n` from 0): `{}` with at most 4
+  `application/octet-stream` blobs, the consecutive parts of a saved GIF's
+  or app's ciphertext (`gif/…`, `app/…` above), audience `whitelist` with
+  no members (the account alone). The server holds ciphertext only; the
+  key and IV are in the sealed store entry. The host retracts the items
+  when the entry is deleted.
 
 ### 7.2 The data of 1.3 betas (not carried over)
 

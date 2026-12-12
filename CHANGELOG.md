@@ -62,8 +62,10 @@ Added
   `aesgcm://` url, sending nothing to anyone.
 - Two well-known `shared` keys of the sync store, kept by hosts:
   `gif/<sha256>` and `app/<sha256>`, an account's saved GIFs and saved
-  WebXDC apps, each with an `aesgcm://` link to its bytes on the
-  account's upload service (docs/protocol/sync-0.md §7.1).
+  WebXDC apps, each with the key and IV of its bytes, sealed once by the
+  host and kept in parts as the account's own shared items
+  `saved.<16 hex>.<n>` (audience the account alone)
+  (docs/protocol/sync-0.md §7.1).
 - XEP-0378 OTR discovery: `urn:xmpp:otr:0` is advertised while
   `otr_enabled` is on, and a contact's device announcing it is
   `otr_capable` (and the one a bare `otr start` asks first).
