@@ -557,6 +557,45 @@ test webxdc-in-a-room-an-instance-is-its-origins-app-alone \
         lappend out [lindex [$::_client webxdc AppSource $room app-c] 0]
     } -result {https://up.example/bob/chess.xdc {{WEBXDC NO_APP} { no app}} {{WEBXDC NO_APP} { no app}} {{WEBXDC NO_APP} { no app}} https://up.example/carol/own.xdc}
 
+# As wx_room_widget, stamped $stamp by the room (a delayed copy, as the
+# archive pages one in).
+proc wx_room_widget_at {nick occ app url id stamp} {
+    $::_client conn feed [j message -type groupchat -id $id -from room@muc.example.com/$nick {
+        j body -body $url
+        j thread -body $app
+        j x -ns jabber:x:oob { j url -body $url }
+        j occupant-id -ns urn:xmpp:occupant-id:0 -id $occ
+        j stanza-id -ns urn:xmpp:sid:0 -id s-$id -by room@muc.example.com
+        j delay -ns urn:xmpp:delay -from room@muc.example.com -stamp $stamp
+    }]
+    update
+}
+
+test webxdc-an-instance-origin-follows-the-rows-stamps-not-their-arrival {the instance's origin is the sender of its oldest widget by the rows' own stamps whatever order they arrive in: carol's later reuse of bob's thread seen first, then bob's older original paged in, gives bob as when bob's came first; the move drops the archive cached for carol's and tells the widget rows again as message <Edited>} \
+    {*}$wx_common -body {
+        wx_join_room
+        $::_client conn feed [j presence -from room@muc.example.com/carol {
+            j occupant-id -ns urn:xmpp:occupant-id:0 -id occ-carol
+            j x -ns http://jabber.org/protocol/muc#user { j item -role participant -affiliation member }
+        }]
+        set room room@muc.example.com?join
+        # bob's first.
+        wx_room_widget_at bob occ-bob app-a https://up.example/bob/a.xdc a1 2026-12-01T10:00:00Z
+        wx_room_widget_at carol occ-carol app-a https://up.example/carol/a.xdc a2 2026-12-01T11:00:00Z
+        set first [lindex [$::_client webxdc AppSource $room app-a] 0]
+        # carol's first, bob's older one after.
+        wx_room_widget_at carol occ-carol app-b https://up.example/carol/b.xdc b2 2026-12-01T11:00:00Z
+        set before [lindex [$::_client webxdc AppSource $room app-b] 0]
+        dict set [$::_client.webxdc info vars Archives] [list [$::_client account_id] $room app-b] {cached 1}
+        set ::wx_edits {}
+        tacky listen -tag wx3 message <Edited> {apply {{ev} { lappend ::wx_edits [dict get $ev -jid] }}}
+        wx_room_widget_at bob occ-bob app-b https://up.example/bob/b.xdc b1 2026-12-01T10:00:00Z
+        set after [lindex [$::_client webxdc AppSource $room app-b] 0]
+        list $first $before $after \
+            [dict exists [set [$::_client.webxdc info vars Archives]] [list [$::_client account_id] $room app-b]] \
+            [expr {[llength $::wx_edits] >= 2}]
+    } -result {https://up.example/bob/a.xdc https://up.example/carol/b.xdc https://up.example/bob/b.xdc 0 1}
+
 test webxdc-a-received-app-not-downloaded-says-so \
     {describe of a peer's app whose file is not on this device is `not downloaded` (the host offers Download); an instance the chat has no app of is `no app`} \
     {*}$wx_common -body {
