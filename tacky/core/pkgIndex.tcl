@@ -24,3 +24,6 @@ package ifneeded tacky::core::type 0.1 [list source [file join $dir type.tcl]]
 # The process's clock (clock.tcl): what the library reads the time and sets
 # its timers through, so that a suite can stop it; since 2026-11-26.
 package ifneeded tacky::core::clock 0.1 [list source [file join $dir clock.tcl]]
+# A bounded reader of a zip archive in memory (zip.tcl): what a WebXDC
+# app's .xdc is read with; since 1.4.0.
+package ifneeded tacky::core::zip 0.1 [list source [file join $dir zip.tcl]]
