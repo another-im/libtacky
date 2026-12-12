@@ -1340,4 +1340,160 @@ test omemo-trustsync-start-pull-waits-for-the-old-node-on-a-device-not-moved {on
         list $before [ot_asked] [lrange [ot_row 4242] 0 1] [$::_client sync moved omemo-trust]
     } -result {{} 5151 {trusted 1} 1}
 
+# -- what 1.3.10 never recorded (after 1.4.0-beta1) ---------------------------
+
+# A row of romeo's as 1.3.10 left it, and the decision kept about it.
+proc ot_legacy_row {dev args} {
+    $::_client omemo PutRow $::ROMEO $dev [dict replace [$::_client omemo Row $::ROMEO $dev] {*}$args]
+}
+proc ot_legacy_decision {h dev state ts} {
+    $::_client omemo PutDecision $::ROMEO $dev [dict create fp [$h fingerprint] state $state ts $ts done 1]
+}
+
+# The store's entry about romeo's device: {state blind ts}, "" for none.
+proc ot_entry {dev} {
+    set e [[ot_tier] own_get [ot_key $::ROMEO $dev]]
+    if {$e eq "" || [dict get $e del]} { return "" }
+    set v [::tacky::core::json::parse [dict get $e value]]
+    list [dict get $v state] [dict getdef $v blind ""] [dict get $e ts]
+}
+
+proc ot_usable {dev} { $::_client omemo Usable $::ROMEO $dev [$::_client omemo AnyVerified $::ROMEO] }
+
+test omemo-trustsync-the-move-carries-blind-trusts-taken-before-1.4.0 {a contact's device trusted blind by hand on 1.3.10, which recorded nothing, goes into the store at the move as `blind` at stamp 1 (any decision by hand outranks it), or just past the refusal the tap followed; a verification moved to blind trust before 1.2.5 (a `trusted` kept under a blind row) goes as the verification taken back; a verified device goes as it was, and an own device trusted blind before 1.4.0 keeps the entry it had, never a `blind`} \
+    {*}$ot_env -body {
+        set other [::drafts_h::other $acc 777]
+        ::drafts_h::publishKey $acc $other
+        ::drafts_h::up $::_client $acc laptop
+        ot_verify_other
+        foreach dev {4242 5151 6161 7171} { set h($dev) [ot_romeo $dev]; ot_fetch $dev }
+        ot_settle
+        set t0 [expr {[clock microseconds] - 60000000}]
+        ot_legacy_decision $h(4242) 4242 trusted $t0
+        ot_legacy_row 4242 trust trusted
+        ot_legacy_row 5151 trust trusted blind 1
+        ot_legacy_decision $h(6161) 6161 trusted $t0
+        ot_legacy_row 6161 trust trusted blind 1
+        ot_legacy_decision $h(7171) 7171 untrusted $t0
+        ot_legacy_row 7171 trust trusted blind 1
+        $::_client omemo PutRow $acc 777 [dict replace [$::_client omemo Row $acc 777] blind 1]
+        $::_client omemo PutRow $acc 888 [dict replace [$::_client omemo Row $acc 777] blind 1]
+        $::_client setting set -key omemo.trust_blind_carried -value ""
+        $::_client setting set -key omemo.trust_moved_at -value ""
+        ot_not_moved 1
+        $::_client conn clear
+        $::_client conn fire_ready 0
+        ot_settle
+        list [ot_entry 4242] [ot_entry 5151] [ot_entry 6161] [ot_entry 7171] \
+            [expr {[lindex [ot_entry 4242] 2] == $t0}] [expr {[lindex [ot_entry 6161] 2] == $t0 + 1}] \
+            [expr {[lindex [ot_entry 7171] 2] == $t0 + 1}] \
+            [[ot_tier] own_get [ot_key $acc 888]] [$::_client sync moved omemo-trust] \
+            [$::_client setting get -key omemo.trust_blind_carried] \
+            [expr {[$::_client setting get -key omemo.trust_moved_at] > $t0}] \
+            [lsort -unique [lmap e [ot_opened $other] { list [lindex $e 1] [lindex $e 3] }]]
+    } -match glob -result {{trusted {} *} {blind {} 1} {undecided true *} {blind {} *} 1 1 1 {} 1 1 1 {{4242 trusted} {5151 blind} {6161 undecided} {7171 blind} {777 trusted}}}
+
+test omemo-trustsync-a-device-moved-under-beta1-carries-its-blind-trusts-once {a device that moved its decisions under 1.4.0-beta1, which left the blind trusts taken before 1.4.0 behind, puts them into the store at its next settle of the verified tier, once: a row trusted blind without a decision later (none is made that way since 1.4.0) is not carried} \
+    {*}$ot_env -body {
+        set other [::drafts_h::other $acc 777]
+        ::drafts_h::publishKey $acc $other
+        ::drafts_h::up $::_client $acc laptop
+        ot_verify_other
+        foreach dev {4242 5151 6161} { set h($dev) [ot_romeo $dev]; ot_fetch $dev }
+        ot_settle
+        set t0 [expr {[clock microseconds] - 60000000}]
+        ot_legacy_decision $h(4242) 4242 trusted $t0
+        ot_legacy_row 4242 trust trusted
+        [ot_tier] own_set [ot_key $ROMEO 4242] [ot_json [$h(4242) fingerprint] trusted] $t0
+        ot_legacy_row 5151 trust trusted blind 1
+        $::_client setting set -key omemo.trust_blind_carried -value ""
+        $::_client setting set -key omemo.trust_moved_at -value ""
+        set moved [$::_client sync moved omemo-trust]
+        $::_client conn clear
+        $::_client conn fire_ready 0
+        ot_settle
+        set first [list [ot_entry 5151] [$::_client setting get -key omemo.trust_blind_carried] \
+            [expr {[$::_client setting get -key omemo.trust_moved_at] > $t0}]]
+        ot_legacy_row 6161 trust trusted blind 1
+        $::_client conn clear
+        $::_client conn fire_ready 0
+        ot_settle
+        list $moved $first [ot_entry 6161] \
+            [lsort -unique [lmap e [ot_opened $other] { list [lindex $e 1] [lindex $e 3] }]]
+    } -result {1 {{blind {} 1} 1 1} {} {{4242 trusted} {5151 blind} {777 trusted}}}
+
+test omemo-trustsync-a-verification-from-before-the-move-keeps-the-devices-in-use {the upgrade's own case: another own device, trusted by a bare tap and so never read on 1.3.10, moves a verification of one of a contact's devices taken before this device moved; it applies here, and the contact's other devices this device encrypted to under the blind-trust setting stay in every send, trusted blind and told, instead of dropping out; nothing about them goes to the store, a device that shows up after waits for the user, and the move's carry leaves them out} \
+    {*}$ot_env -body {
+        set other [::drafts_h::other $acc 777]
+        ::drafts_h::up $::_client $acc laptop
+        ot_verify_other
+        set h1 [ot_romeo 4242]
+        set h2 [ot_romeo 5151]
+        ot_fetch 4242; ot_fetch 5151
+        ot_settle
+        set at [$::_client setting get -key omemo.trust_moved_at]
+        set old [expr {$at - 60000000}]
+        set before [list [ot_usable 4242] [ot_usable 5151]]
+        ot_event [ot_from_other $other $old [list [list $ROMEO 4242 [$h1 fingerprint] trusted $old]]]
+        set h3 [ot_romeo 6161]
+        ot_fetch 6161
+        list $before [lrange [ot_row 4242] 0 1] [lrange [ot_row 5151] 0 1] [ot_usable 5151] $::ot_events \
+            [ot_entry 5151] [lindex [ot_row 6161] 0] [ot_usable 6161] [$::_client omemo CarryBlind] \
+            [ot_logged "*5151: stays trusted blind*"]
+    } -result [list {1 1} {trusted 1} {trusted 0} 1 [list [list $ROMEO 5151 trusted] [list $ROMEO 4242 trusted]] \
+        {} undecided 0 {} 1]
+
+test omemo-trustsync-a-verification-since-the-move-ends-blind-trust-as-before {a verification another own device took after this device moved ends blind trust for the contact here as it always did (the devices left undecided drop out and wait for the user), and so does one from before the move that waited for its key: only a verification just in from before the move keeps the devices in use} \
+    {*}$ot_env -body {
+        set other [::drafts_h::other $acc 777]
+        ::drafts_h::up $::_client $acc laptop
+        ot_verify_other
+        set h2 [ot_romeo 5151]
+        ot_fetch 5151
+        ot_settle
+        set at [$::_client setting get -key omemo.trust_moved_at]
+        set old [expr {$at - 60000000}]
+        # 4242 is not listed yet: its key comes after the decision about it.
+        set h1 [omemo_peer $ROMEO 4242]
+        set ::ot_peers(4242,a) $h1
+        ot_event [ot_from_other $other $old [list [list $ROMEO 4242 [$h1 fingerprint] trusted $old]]]
+        set waiting [list [ot_usable 5151]]
+        ::drafts_srv put $ROMEO [::xmpp::client::omemo::devicesNode legacy] current \
+            [::xmpp::client::omemo::deviceListToNode legacy {5151 4242}]
+        ::drafts_srv put $ROMEO [::xmpp::client::omemo::bundlesNode legacy 4242] current \
+            [::xmpp::client::omemo::bundleToNode [$h1 bundle legacy]]
+        ot_fetch 4242
+        ot_settle
+        lappend waiting [lrange [ot_row 4242] 0 1] [lrange [ot_row 5151] 0 1] [ot_usable 5151]
+        $::_client omemo trust -jid $ROMEO -device 4242 -state undecided
+        set h3 [ot_romeo 6161]
+        ot_fetch 6161
+        set ts [expr {[clock microseconds] + 1000000}]
+        ot_event [ot_from_other $other $ts [list [list $ROMEO 6161 [$h3 fingerprint] trusted $ts]]]
+        list [expr {$at ne ""}] $waiting [lrange [ot_row 6161] 0 1] [lrange [ot_row 5151] 0 1] [ot_usable 5151] \
+            [ot_usable 4242]
+    } -result {1 {1 {trusted 1} {undecided 0} 0} {trusted 1} {undecided 0} 0 0}
+
+test omemo-trustsync-the-old-list-s-verification-keeps-the-devices-in-use {a device not moved reads 1.3.10's list of an own device trusted by a bare tap, which it never read on 1.3.10: the verification applies, the contact's other devices in use under the setting stay trusted blind, a refusal in the list is a refusal, and the move puts nothing about the kept device into the store} \
+    {*}$ot_env -body {
+        set other [::drafts_h::other $acc 777]
+        ::drafts_h::publishKey $acc $other
+        ::drafts_h::up $::_client $acc laptop
+        ot_verify_other
+        foreach dev {4242 5151 6161} { set h($dev) [ot_romeo $dev]; ot_fetch $dev }
+        ot_settle
+        set ts [expr {[clock microseconds] - 60000000}]
+        ::drafts_srv put $acc $NS_OT current [ot_old_list $other $ts [list \
+            [list $ROMEO 4242 [$h(4242) fingerprint] trusted [expr {$ts - 100}]] \
+            [list $ROMEO 6161 [$h(6161) fingerprint] untrusted [expr {$ts - 50}]]]]
+        $::_client setting set -key omemo.trust_blind_carried -value ""
+        $::_client setting set -key omemo.trust_moved_at -value ""
+        ot_not_moved 1
+        $::_client conn clear
+        $::_client conn fire_ready 0
+        ot_settle
+        list [ot_old_reads] [lrange [ot_row 4242] 0 1] [lrange [ot_row 5151] 0 1] [ot_usable 5151] \
+            [lindex [ot_row 6161] 0] [ot_usable 6161] [ot_entry 5151] [$::_client sync moved omemo-trust]
+    } -result {1 {trusted 1} {trusted 0} 1 untrusted 0 {} 1}
+
 cleanupTests

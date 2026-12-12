@@ -106,7 +106,9 @@
 #                            changed, until accept_identity; P the profiles
 #                            it proved to speak; key_v2 its key as OMEMO 2
 #                            gave it (labels are checked under it); blind 1
-#                            when trusted blind
+#                            when trusted blind; kept 1 when that was this
+#                            device keeping it in use (KeepBlindTrusted),
+#                            not the user's word
 #   refused/<p>/<jid>/<dev>  {reason R at SECS}: the device's bundle under
 #                            p was refused (it does not verify, a :2 bundle
 #                            with a 0.3 key, an empty one), so a connect
@@ -9173,7 +9175,7 @@ tacky::type tacky_omemo {
         if {$current eq "compromised"} {
             return -code error -errorcode {OMEMO TRUST_TRANSITION} "compromised is sticky"
         }
-        set new [dict replace $row trust $newState]
+        set new [dict remove [dict replace $row trust $newState] kept]
         if {$blind} { dict set new blind 1 } else { dict unset new blind }
         set moved [expr {[TrustLevel $new] ne [TrustLevel $row]}]
         set wasVerified [expr {[TrustLevel $row] eq "verified"}]
@@ -9557,12 +9559,117 @@ tacky::type tacky_omemo {
     # holds taken as another device's would be (newer per device wins).
     method MoveTrust {T} {
         $self LoadDecisions
+        $self CarryBlind
+        $client setting set -key omemo.trust_blind_carried -value 1
         dict for {k d} $Decisions {
             if {[catch {$T own_set [TrustKey {*}$k] [TrustJson $d] [dict get $d ts]} err]} {
                 jlog inform "OMEMO: the trust decision about [join $k /] was not moved into the sync store: $err"
             }
         }
         foreach {key entry} [$T own_list omemo-trust/ -deleted 1] { $self TrustEntryChanged $key $entry 1 }
+    }
+
+    # What 1.3.10 never recorded, made decisions for the move (since 1.4.0,
+    # after beta1): until 1.3.10 a blind trust by hand (`omemo trust -blind
+    # 1`, the prompt's "Blind trust", a row trusted and blind) recorded
+    # nothing unless it took a verification back, so a list moved as it
+    # stood carried a contact's verification without the blind trusts of
+    # their other devices, and another device of ours, where those were
+    # only undecided under the setting, stopped encrypting to them when
+    # the verification came. Each row of a contact trusted blind here goes
+    # as `blind`: at stamp 1 when no decision is kept about its device (when
+    # it was trusted is not known, so any decision by hand outranks it),
+    # else just past the decision in force that the row left behind (a
+    # refusal or a take-back before the tap, an accepted or an older key);
+    # a `trusted` kept for the row's key (a verification moved to blind
+    # trust before 1.2.5, which recorded nothing) goes as the verification
+    # taken back (undecided marked blind). A decision still waiting, a
+    # device of our own (never trusted blind from an entry), a row without
+    # a key and one KeepBlindTrusted made (the row's `kept`: no word of
+    # the user's) are left alone. The keys of the decisions made.
+    method CarryBlind {} {
+        if {$Keys eq ""} { return {} }
+        $self LoadDecisions
+        set out {}
+        dict for {jid rows} $Devs {
+            if {$jid eq $accountJid} continue
+            dict for {dev row} $rows {
+                if {[dict get $row trust] ne "trusted" || ![dict getdef $row blind 0]
+                        || [dict getdef $row kept 0]} continue
+                set fp [dict getdef $row key ""]
+                if {![::xmpp::client::omemo::isFingerprint $fp]} continue
+                set k [list $jid $dev]
+                set kept [dict getdef $Decisions $k {}]
+                set d [dict create fp $fp state blind ts 1 done 1]
+                if {$kept ne ""} {
+                    if {![dict get $kept done]} continue
+                    set ks [dict get $kept state]
+                    if {[dict get $kept fp] eq $fp} {
+                        if {$ks eq "blind" || ($ks eq "undecided" && [dict getdef $kept blind 0])} continue
+                        if {$ks eq "trusted"} { set d [dict replace $d state undecided blind 1] }
+                    }
+                    dict set d ts [expr {[dict get $kept ts] + 1}]
+                }
+                $self PutDecision $jid $dev $d
+                lappend out $k
+            }
+        }
+        if {[llength $out]} {
+            jlog inform "OMEMO: [llength $out] blind trust(s) taken before 1.4.0 go to our other devices"
+        }
+        return $out
+    }
+
+    # The same on a device that moved its decisions before this was done
+    # (1.4.0-beta1), once (omemo.trust_blind_carried), at a settle of the
+    # verified tier: each such decision into the store, where a device of
+    # ours that lost a contact's devices to the moved verification takes
+    # them back as trusted blind.
+    method CarryBlindOnce {} {
+        if {$Keys eq "" || [$self Setting omemo.trust_blind_carried] eq "1"} return
+        foreach k [$self CarryBlind] { $self SyncDecision {*}$k [dict get $Decisions $k] }
+        $client setting set -key omemo.trust_blind_carried -value 1
+    }
+
+    # When this device moved its decisions (omemo.trust_moved_at,
+    # microseconds; on one that moved under 1.4.0-beta1, the first settle
+    # of a later version): "" while it has not. A verification stamped
+    # before it was taken before this device read the store (LegacyTrust).
+    method TrustMovedAt {} {
+        set v [$self Setting omemo.trust_moved_at]
+        expr {[string is entier -strict $v] ? $v : ""}
+    }
+
+    # Whether the decision $d, just in from another device of ours, is from
+    # before this device moved: one this device never applied while it ran
+    # 1.3.10 (whose signer rule left out an own device trusted by a bare
+    # tap) or that the other device moved after.
+    method LegacyTrust {d} {
+        set at [$self TrustMovedAt]
+        expr {$at eq "" || [dict get $d ts] < $at}
+    }
+
+    # A verification of $jid's device $dev from before the move is about to
+    # end blind trust for $jid here: the JID's other devices this device
+    # encrypts to under the setting alone (undecided, their key pinned)
+    # stay as they are used, trusted blind, rather than drop out of every
+    # send with nobody asked; 1.3.10's list could not say whether the
+    # device that verified trusted them blind (CarryBlind). Local: no
+    # decision is recorded, and the row is marked `kept` (until the user
+    # next decides about it) so the move does not carry it to our other
+    # devices as a blind trust by hand. A device that shows up after is asked about as
+    # ever, and a verification taken since the move ends blind trust as
+    # it always did.
+    method KeepBlindTrusted {jid dev} {
+        if {$jid eq $accountJid || ![$self blind_trust] || [$self AnyVerified $jid]} return
+        dict for {v row} [dict getdef $Devs $jid {}] {
+            if {$v == $dev || [dict get $row trust] ne "undecided" || [dict getdef $row key ""] eq ""} continue
+            $self PutRow $jid $v [dict replace $row trust trusted blind 1 kept 1]
+            $self NoteVerified $jid $v blind
+            jlog inform "OMEMO $jid/$v: stays trusted blind, a verification of $jid/$dev\
+                from before 1.4.0 came from another device of ours"
+            $client emit omemo <TrustChanged> -jid $jid -device $v -state trusted
+        }
     }
 
     # -- The move into the sync store (docs/protocol/sync-0.md section 7.5) --
@@ -9652,6 +9759,14 @@ tacky::type tacky_omemo {
     method MoveStart {type state} {
         if {[MovedHere $client $type]} {
             catch {$client pte_seal retire $type}
+            if {$type eq "omemo-trust" && $state eq "ready"} {
+                # Moved under 1.4.0-beta1: the stamp it did not keep, and
+                # the blind trusts it did not carry.
+                if {[$self TrustMovedAt] eq ""} {
+                    $client setting set -key omemo.trust_moved_at -value [tacky::clock microseconds]
+                }
+                $self CarryBlindOnce
+            }
             return
         }
         if {[dict exists $Moving $type]} return
@@ -9696,6 +9811,9 @@ tacky::type tacky_omemo {
             return
         }
         catch {$client pte_seal retire $type}
+        if {$type eq "omemo-trust" && [$self TrustMovedAt] eq ""} {
+            $client setting set -key omemo.trust_moved_at -value [tacky::clock microseconds]
+        }
         jlog debug "OMEMO: $type moved into the sync store"
     }
 
@@ -9960,7 +10078,7 @@ tacky::type tacky_omemo {
         }
         set own [expr {$jid eq $accountJid && $dev == $Device}]
         $self PutDecision $jid $dev [dict replace $d done $own]
-        if {!$own} { $self TryDecision $jid $dev }
+        if {!$own} { $self TryDecision $jid $dev 1 }
     }
 
     # 1.3.10's list as it went to the node, every decision each time:
@@ -10160,8 +10278,11 @@ tacky::type tacky_omemo {
     }
 
     # A decision from elsewhere, put in force when its key is the one this
-    # device holds for the device; left waiting otherwise.
-    method TryDecision {jid dev} {
+    # device holds for the device; left waiting otherwise. $arrived: it
+    # just came in (TakeDecision), rather than waited for a key: a
+    # verification from before the move then leaves the JID's devices in
+    # use trusted blind (KeepBlindTrusted).
+    method TryDecision {jid dev {arrived 0}} {
         set k [list $jid $dev]
         set d [dict getdef $Decisions $k {}]
         if {$d eq "" || [dict get $d done] || $Keys eq ""} return
@@ -10209,11 +10330,14 @@ tacky::type tacky_omemo {
                 set noted blind
                 set said "no longer verified"
             } else {
-                set new [dict remove [dict replace $row trust $state] blind]
+                set new [dict remove [dict replace $row trust $state] blind kept]
                 set changed [expr {$new ne $row || ($state eq "trusted" && ![$self Verified $jid $dev $fp])}]
                 set noted $state
             }
             if {$changed} {
+                if {$arrived && $noted eq "trusted" && [$self LegacyTrust $d]} {
+                    $self KeepBlindTrusted $jid $dev
+                }
                 $self PutRow $jid $dev $new
                 $self NoteVerified $jid $dev $noted
                 jlog inform "OMEMO $jid/$dev: [expr {$said ne "" ? $said : $state}]\

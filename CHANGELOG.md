@@ -1,5 +1,21 @@
 # Changes
 
+## Unreleased
+
+- **A contact's devices no longer drop out of the sends after the update
+  from 1.3.x** (1.4.0-beta1: "Message not encrypted for this device" on
+  the contact's side). An own device trusted by a bare tap signs for the
+  trust decisions since 1.4.0, so its decisions, ignored on 1.3.x, apply
+  at the update; 1.3.x never recorded a blind trust by hand, so a
+  contact's verification came without the blind trusts of their other
+  devices and ended blind trust for them on the device that read it. The
+  move now carries those blind trusts as `blind` entries (a device that
+  moved under beta1 does it once at its next session, which also restores
+  the devices on our other devices), and a verification taken before the
+  move leaves the contact's devices in use trusted blind instead of
+  dropping them. A verification taken since ends blind trust as before.
+  docs/protocol/omemo-trust-0.md §9.
+
 ## 1.4.0-beta1 — 2026-12-12
 
 The first beta of the 1.4 line; no C ABI change. **The update is one-way.**

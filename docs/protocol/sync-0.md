@@ -530,6 +530,11 @@ on the device), at the first read of its tier in a session:
    its next mute change), which recreates the node. 1.4 does not delete it
    again; the final cleanup, once no 1.3.10 device is left, is 1.5's.
 
+The trust decisions' move also carries what 1.3.10 never recorded, a
+contact's devices trusted blind by hand, and a verification from before
+the move leaves the devices in use trusted blind
+([omemo-trust-0.md §9](omemo-trust-0.md#9-the-update-from-1310-after-140-beta1)).
+
 A device without an OMEMO identity keeps its store local, so its mute
 list is no longer published in clear.
 

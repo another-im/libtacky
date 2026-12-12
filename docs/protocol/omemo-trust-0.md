@@ -12,7 +12,9 @@
 > (an owner `<delete/>`, once per device; sync-0.md §7.5), and a 1.3.10
 > device puts it back at its next session.
 > A pull of `<NewDevice>` at a start waits for the tier's read, and on a
-> device not moved yet for this node's read after it.
+> device not moved yet for this node's read after it. What the move adds
+> to the list, and how a verification from before it is applied, is
+> section 9.
 >
 > A 1.3.10 device keeps reading and writing this node, alone or with other
 > 1.3.10 devices; it never reads the store's `omemo-trust` entries (the
@@ -303,3 +305,50 @@ default (`omemo set_auto_trust`): it is the standard way other clients, and
 devices on either side of the 1.4.0 move, learn of a verification. A
 device with no other device of ours it trusts (since 1.4.0, through a
 comparison) reads no other device's decisions until it trusts one.
+
+## 9. The update from 1.3.10 (after 1.4.0-beta1)
+
+Two things changed together in 1.4.0: an own device trusted by a bare tap
+now signs for the list (section 1), so decisions a device ignored all
+through 1.3.10 apply at its update; and until 1.3.10 a blind trust by hand
+recorded nothing (section 5), so a moved list held a contact's
+verification without the blind trusts of that contact's other devices. On
+another device of ours those were only undecided, encrypted to under the
+blind-trust setting, and the verification, ending blind trust for the
+contact, took them out of every send with nobody asked (1.4.0-beta1).
+Since then:
+
+- **The move carries the blind trusts** (`omemo.tcl:CarryBlind`). Each
+  row of a contact trusted blind on the moving device goes into the store
+  as `blind`: at stamp `1` when no decision is kept about its device (when
+  the tap was is not known, so every decision by hand outranks it), else
+  one past the decision in force the row left behind (a refusal or a
+  take-back before the tap, an accepted or an older key). A `trusted`
+  kept for the key of a row that is blind (a verification moved to blind
+  trust before 1.2.5) goes as the verification taken back (`undecided`,
+  `blind`), one past it. A waiting decision, an own device and a row
+  without a key are left alone. A device that moved under 1.4.0-beta1
+  does this once at its next settle of the verified tier
+  (`omemo.trust_blind_carried`); a device that lost a contact's devices
+  to the moved verification takes them back as trusted blind when that
+  entry comes (section 5), on 1.4.0-beta1 too.
+- **A verification from before the move keeps the devices in use**
+  (`omemo.tcl:KeepBlindTrusted`). A `trusted` for a contact's device that
+  has just come in (not one that waited for its key), stamped before this
+  device moved (`omemo.trust_moved_at`; on a device that moved under
+  1.4.0-beta1, its first settle after; everything, while it has not
+  moved), and that ends blind trust for the contact here: the contact's
+  other devices that are undecided with a key pinned, the ones the setting
+  had this device encrypt to, become trusted blind here (told as
+  `<TrustChanged>`), and stay in the sends. No decision is recorded for
+  them and the move does not carry them (the row's `kept`, until the user
+  next decides about it): it is this device keeping what it used, not the
+  user's word. A device that shows up later waits for the user, a refusal
+  in the same list is a refusal, and a verification taken since the move
+  ends blind trust as section 5 says.
+
+What does not come back by itself: on a device already hit under
+1.4.0-beta1, the devices the verification took out stay undecided until
+the device that verified updates and carries its blind trusts, or the user
+trusts them again; a device that verified and never trusted the others
+(it does not encrypt to them itself) has nothing to carry.
