@@ -710,6 +710,58 @@ test verify-undecided-is-told-when-a-device-comes-online {an undecided device of
         list $stays $::v_undecided
     } -result {1 {777 777 777}}
 
+# A resource that signed in moments ago answers <info/> service-unavailable
+# while its OMEMO is not up (Openfire and MongooseIM deliver its caps that
+# early): asked again 5 s later, and named once it says which device it is;
+# one that never says is asked four times in all.
+test verify-undecided-info-asked-again-when-not-answered {an <info/> answered with an error is asked again later, the device then named in <Undecided>; asking stops after four tries} \
+    {*}$v_env -body {
+        set o [v_pair 777 1 0]
+        tacky::clock freeze
+        proc v_infos {} {
+            lmap w [$::_client conn get_written] {
+                if {[xsearch $w info -ns $::NS_V] eq "" || [xsearch $w -get @type] ne "get"} continue; set w }
+        }
+        set ::v_res [list [list $::v_peer 1 [list $::NS_V]]]
+        $::_client bus publish presence:<Changed> -jid $acc
+        update
+        set first [llength [v_infos]]
+        set info [lindex [v_infos] end]
+        $::_client conn feed [j iq -type error -from $::v_peer -to $acc/phone -id [xsearch $info -get @id] {
+            j error -type cancel { j service-unavailable -ns urn:ietf:params:xml:ns:xmpp-stanzas }
+        }]
+        update
+        tacky::clock advance 4000
+        update
+        set early [llength [v_infos]]
+        tacky::clock advance 1000
+        update
+        set again [llength [v_infos]]
+        set info [lindex [v_infos] end]
+        $::_client conn feed [j iq -type result -from $::v_peer -to $acc/phone -id [xsearch $info -get @id] {
+            j info -ns $::NS_V -device 777
+        }]
+        update
+        tacky::clock advance 20
+        update
+        set told $::v_undecided
+        # A new session: one that never answers is asked four times.
+        ::drafts_h::up $::_client $::acc phone
+        $::_client bus publish presence:<Changed> -jid $acc
+        update
+        set base [llength [v_infos]]
+        for {set i 0} {$i < 6} {incr i} {
+            set info [lindex [v_infos] end]
+            $::_client conn feed [j iq -type error -from $::v_peer -to $acc/phone -id [xsearch $info -get @id] {
+                j error -type cancel { j service-unavailable -ns urn:ietf:params:xml:ns:xmpp-stanzas }
+            }]
+            update
+            tacky::clock advance 5000
+            update
+        }
+        list $first $early $again $told [expr {[llength [v_infos]] - $base + 1}]
+    } -result {1 1 2 777 4}
+
 test verify-undecided-skips-decided-devices {a device of ours online that the user trusted, blind-trusted before 1.4.0 or refused is not named} \
     {*}$v_env -body {
         set res {}

@@ -267,7 +267,9 @@ with `mutual` false.
 Answered to another full JID of the account only (`forbidden` otherwise).
 Asked of a resource of ours online that advertises the feature when OMEMO
 has not seen any device send from it. It is a hint for the reminder
-(section 4) and proves nothing.
+(section 4) and proves nothing. A device whose OMEMO is not up yet answers
+`service-unavailable`; an `<info/>` not answered with a device is asked
+again 5 s later, four times in all, while the resource stays online.
 
 ## 4. The reminder
 

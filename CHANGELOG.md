@@ -224,6 +224,13 @@ Fixed
   back account-wide. Nothing is moved, marked or deleted then; the next
   session reads the node again (pte_seal's legacy lists no longer call
   `-settled` for such a read; docs/protocol/sync-0.md §7.5).
+- `verify <Undecided>` names a device of ours that signed in moments
+  before this one asked it which device it is: its `<info/>` answered
+  `service-unavailable` while its OMEMO was not up (Openfire and
+  MongooseIM deliver its caps that early) and was never asked again, so
+  the reminder stayed silent while it was online. An `<info/>` not
+  answered with a device is asked again 5 s later, four times in all
+  (docs/protocol/verify-0.md §3.8).
 
 Tests
 - test_omemo_trust_start's own devices wait, after verifying each other,

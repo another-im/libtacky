@@ -98,6 +98,11 @@ tacky::type tacky_verify {
     # Devices seen online within this are told in one <Undecided>.
     typevariable GATHER_MS 2000
     typevariable ANSWER_TIMEOUT_MS 30000
+    # An <info/> not answered with a device (one whose OMEMO is not up yet
+    # says service-unavailable) is asked again this much later, this many
+    # times in all.
+    typevariable INFO_RETRY_MS 5000
+    typevariable INFO_TRIES 4
 
     variable client
     # sid -> the session: {sid device role state jid targets started fp
@@ -114,6 +119,8 @@ tacky::type tacky_verify {
     variable Online {}
     variable InfoDev {}
     variable InfoAsked {}
+    variable InfoTries {}
+    variable InfoTimers {}
     variable Announced {}
     variable Due {}
     variable DueTimer ""
@@ -137,6 +144,7 @@ tacky::type tacky_verify {
         catch {$client bus unsubscribe $self}
         catch {tacky::clock after cancel $DueTimer}
         catch {tacky::clock after cancel $LookToken}
+        catch {foreach t [dict values $InfoTimers] { tacky::clock after cancel $t }}
         dict for {sid s} $Sessions { $self StopTimers $s }
     }
 
@@ -969,6 +977,7 @@ tacky::type tacky_verify {
         set Online {}
         set InfoDev {}
         set InfoAsked {}
+        $self InfoForget
         set Announced {}
         set Due {}
         tacky::clock after cancel $DueTimer
@@ -1004,6 +1013,7 @@ tacky::type tacky_verify {
             if {![dict exists $now $jid]} {
                 dict unset InfoDev $jid
                 dict unset InfoAsked $jid
+                $self InfoForget $jid
             }
         }
         dict for {jid r} $now {
@@ -1051,11 +1061,37 @@ tacky::type tacky_verify {
     }
 
     method OnInfoAnswer {jid stanza} {
-        if {![dict exists $Online $jid] || [xsearch $stanza -get @type] ne "result"} return
-        set dev [xsearch $stanza info -ns $NS -get @device]
-        if {![::xmpp::client::pte_seal::isDeviceId $dev]} return
+        if {![dict exists $Online $jid]} return
+        set dev ""
+        if {[xsearch $stanza -get @type] eq "result"} { set dev [xsearch $stanza info -ns $NS -get @device] }
+        if {![::xmpp::client::pte_seal::isDeviceId $dev]} {
+            # Not answered with a device: a resource signed in moments ago
+            # whose OMEMO is not up yet says service-unavailable; asked
+            # again a little later, a few times.
+            dict incr InfoTries $jid
+            if {[dict get $InfoTries $jid] < $INFO_TRIES && ![dict exists $InfoTimers $jid]} {
+                dict set InfoTimers $jid [tacky::clock after $INFO_RETRY_MS [mymethod InfoAgain $jid]]
+            }
+            return
+        }
         dict set InfoDev $jid $dev
         $self Look
+    }
+
+    method InfoAgain {jid} {
+        dict unset InfoTimers $jid
+        if {![dict exists $Online $jid] || [dict exists $InfoDev $jid]} return
+        dict unset InfoAsked $jid
+        $self Look
+    }
+
+    # The <info/> retries of $jid (of every full JID with none) dropped.
+    method InfoForget {{jid ""}} {
+        foreach j [expr {$jid eq "" ? [dict keys $InfoTimers] : [list $jid]}] {
+            if {[dict exists $InfoTimers $j]} { tacky::clock after cancel [dict get $InfoTimers $j] }
+            dict unset InfoTimers $j
+        }
+        if {$jid eq ""} { set InfoTries {} } else { dict unset InfoTries $jid }
     }
 
     # The devices due, still undecided, online and in no session, told.
