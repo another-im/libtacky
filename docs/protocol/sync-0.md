@@ -317,6 +317,14 @@ hosts keep them, libtacky reads none of them.
   (12-byte IV, 32-byte key, the fragment as XEP-0454's `aesgcm://`). Pictures of
   before (`aesgcm://` URLs on a personal storage) are not read.
 - `style-publish`: `{"on": bool}`.
+- `gif/<sha256>` (a saved GIF): `{"name", "type", "size", "width",
+  "height", "added", "url"}`; `app/<sha256>` (a saved WebXDC app):
+  `{"name", "size", "added", "url"}` (since 1.4.0). `<sha256>` is the
+  lower-case hex SHA-256 of the plaintext bytes, `added` in seconds, `url`
+  an `aesgcm://` link (XEP-0454) to the bytes on the account's HTTP
+  upload service, under a fresh key per saved item. A host fetches the
+  bytes, checks the hash, and uploads them again when the link is dead and
+  it still has them; removing one is `sync delete`.
 - Shared `profile-style`: `{"accent", "background", "wallpaper": hash}` with
   its blob, audience `open` for a public style, `whitelist` (the account
   alone) for a private one. Shared `cover`: `{"image": hash, "width",

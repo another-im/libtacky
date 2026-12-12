@@ -56,6 +56,10 @@ Added
   through a new bounded zip reader, `tacky::core::zip` (32 MiB, 2000
   entries, 16 MiB a file, 64 MiB together; bombs, traversal, encryption
   and zip64 refused).
+- Two well-known `shared` keys of the sync store, kept by hosts:
+  `gif/<sha256>` and `app/<sha256>`, an account's saved GIFs and saved
+  WebXDC apps, each with an `aesgcm://` link to its bytes on the
+  account's upload service (docs/protocol/sync-0.md §7.1).
 - XEP-0378 OTR discovery: `urn:xmpp:otr:0` is advertised while
   `otr_enabled` is on, and a contact's device announcing it is
   `otr_capable` (and the one a bare `otr start` asks first).
