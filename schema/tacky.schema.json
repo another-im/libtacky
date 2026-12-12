@@ -2178,6 +2178,7 @@
         "last_active": {"type": "timestamp_s", "doc": "When the device was last heard from: the time of its latest message that decrypted on this device (the server's or the archive's stamp when there is one we can vouch for, else when it arrived), to within an hour; 0 when none has. What a host shows as \"last used\". Our own other devices that go 30 days with none, and were seen no later than that, are taken off our device lists."},
         "megolm_device": {"type": "string", "doc": "Since 1.3.0-rc9 (megolm/0). The Megolm device id bound to this OMEMO device (its item's binding verifies both ways), \"\" for none: the two are one device with one trust decision."},
         "new_fingerprint": {"type": "string", "doc": "The fingerprint of the key the device now claims when its identity key changed: a `compromised` device, or a `trusted` or `untrusted` one, which keeps its trust while the change waits for the user (what accept_identity would accept); empty otherwise."},
+        "online": {"type": "bool", "doc": "Since 1.3.11, in `verify undecided` and `verify <Undecided>` only: an own resource known to be this device is online now."},
         "pending": {"type": "string", "doc": "Since 1.0.0-rc7: `untrusted` when the user refused the device before its key was in (trust), kept for it and made its trust when its key first arrives, by a bundle or a message; `trust` still reads `undecided` meanwhile. Empty otherwise."},
         "profiles": {"type": "list<string>", "doc": "The OMEMO versions the device speaks, newest first: `v2` (urn:xmpp:omemo:2) and `legacy` (eu.siacs.conversations.axolotl, OMEMO 0.3). From its device lists this connection and, kept for good, from a bundle that verified or a message that decrypted under that version. A message goes to each device under the newest version it speaks that the chat's mode allows (one key per device), so a chat with a `v2`-only device and a `legacy`-only one carries both elements. Identity, pin and trust are one whichever versions it speaks."},
         "resource": {"type": "string", "doc": "Since 1.3.0 (our own devices), 1.3.10 (a peer's too): the XMPP resource the device was last seen sending from (the `from` of a 1:1 message, live, carbon-copied or archived, that opened under the device's OMEMO sid; never a room's), \"\" when none was seen; kept in the store, the newest sighting winning. For a host to tell which of its sessions (XEP-0494, presence) is which device, and to name a peer's device by that resource's client (presence resources' `client`). It is any resource's word about any sid and moves no trust: show it, never decide by it."},
@@ -3085,6 +3086,30 @@
         "updated": {"type": "int", "doc": "When the stored cards were last written, Unix milliseconds; 0 for never."},
         "url": {"type": "string", "doc": "The first of urls (the one URL before 1.1.7)."},
         "urls": {"type": "list<string>", "doc": "The web addresses, in order (url, URL)."}
+      }
+    },
+    "VerifySession": {
+      "doc": "Since 1.3.11. One interactive verification of another device of the account (module `verify`, https://ns.another.im/verify/0, docs/protocol/verify-0.md), as `verify sessions` and `verify <Session>` carry it. It never carries a nonce or the code's secret outside `uri`.",
+      "kind": "object",
+      "open": false,
+      "fields": {
+        "by": {"type": "string", "required": true, "doc": "Who ended it: `self` (this device), `peer` (the other one) or \"\" while it runs or when it ended done."},
+        "confirmed": {"type": "bool", "required": true, "doc": "This device's user said the emoji or the fingerprints match (`confirm`)."},
+        "device": {"type": "int", "required": true, "doc": "The other device's OMEMO device id."},
+        "emoji": {"type": "list<string>", "required": true, "doc": "The eight emoji both devices show, in order; empty until the session is `ready`."},
+        "fingerprint": {"type": "string", "required": true, "doc": "The other device's identity key's fingerprint as this device pinned it (lowercase hex)."},
+        "label": {"type": "string", "required": true, "doc": "The name the other device gave itself, \"\" for none."},
+        "mutual": {"type": "bool", "required": true, "doc": "When `done`: both devices verified each other (the emoji confirmed on both, or a scanned code with a live session on the other side); false for a one-way verification (`manual`, or a scan the other side had no session for)."},
+        "names": {"type": "list<string>", "required": true, "doc": "The emoji's English names, in the same order (for a host to translate)."},
+        "own_device": {"type": "int", "required": true, "doc": "This device's OMEMO device id."},
+        "own_fingerprint": {"type": "string", "required": true, "doc": "This device's identity key's fingerprint (lowercase hex)."},
+        "peer_confirmed": {"type": "bool", "required": true, "doc": "The other device said its user confirmed."},
+        "reason": {"type": "string", "required": true, "doc": "Why it was cancelled: `user`, `peer` (cancelled on the other device), `mismatch` (a user said the emoji differ), `timeout`, `error` (a check failed: a wrong commitment or code, a key that changed), `conflict`; \"\" otherwise."},
+        "resource": {"type": "string", "required": true, "doc": "The other device's full JID's resource the session is bound to, \"\" until one answered."},
+        "role": {"type": "string", "required": true, "doc": "`initiator` (this device pressed Verify) or `responder`."},
+        "sid": {"type": "string", "required": true, "doc": "The session's id, 32 lowercase hex digits, the initiator's."},
+        "state": {"type": "string", "required": true, "doc": "`waiting` (the other device has not answered), `ready` (both hold the emoji), `manual` (the other device cannot speak verify/0: compare the fingerprints or scan a code, which verifies one way), `done` or `cancelled`."},
+        "uri": {"type": "string", "required": true, "doc": "The code this device shows for the other to scan (`xmpp:ACCOUNT?omemo-sid-OWN=FP;verify=SID;vsec=SECRET`), \"\" when none. It holds a one-time secret: a host must not log it."}
       }
     },
     "WebxdcUpdate": {
@@ -13852,6 +13877,112 @@
           "since": "0.18.0-alpha1",
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account the event is about."}
+          }
+        }
+      }
+    },
+    "verify": {
+      "doc": "Since 1.3.11. Interactive verification of another device of the account (https://ns.another.im/verify/0, docs/protocol/verify-0.md): both devices show eight emoji derived from both identity keys (as each pinned them) and two nonces, committed before they are revealed, and each user says whether they match; a device marks the other verified only when both users confirmed. Or one device scans the other's code (`uri`), which verifies both at once when the code's secret comes back as a MAC. Every message is an iq between two full JIDs of the account, sealed (https://ns.another.im/sealed/1) to the other device's seal key and signed by the sender's OMEMO identity. A device that cannot speak this (no seal key, or a resource without the feature) gets a `manual` session: the fingerprints and the scan, one way. At most four sessions at once, ten minutes each; six requests an hour from one device. `undecided` and <Undecided> are the reminder: the own devices the user never decided about, announced when they come online.",
+      "scope": "account",
+      "tcl": ["tacky/xmpp/modules/verify.tcl"],
+      "methods": {
+        "cancel": {
+          "kind": "request",
+          "doc": "End the session on both devices: the user closed the window (`user`, the default) or said the emoji do not match (`mismatch`). The other device is told; a session already ended is answered as it is.",
+          "since": "1.3.11",
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
+            "reason": {"type": "string", "required": false, "doc": "`user` or `mismatch`."},
+            "sid": {"type": "string", "required": true, "doc": "The session's id (VerifySession.sid)."}
+          },
+          "reply": "VerifySession",
+          "notes": "Errorcode {VERIFY NO_SESSION} (the message starts NO_SESSION) for an unknown sid."
+        },
+        "confirm": {
+          "kind": "request",
+          "doc": "This device's user says the emoji (or the fingerprints) match: the other device is told (`<confirm/>`). The other device is marked verified here (`omemo trust -state trusted`, not blind) once its own confirm has come as well, or at once in `manual` (one way). The key pinned for it must still be the one the session started with, else the session is cancelled `error`.",
+          "since": "1.3.11",
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
+            "sid": {"type": "string", "required": true, "doc": "The session's id (VerifySession.sid)."}
+          },
+          "reply": "VerifySession",
+          "notes": "Errorcode {VERIFY NOT_READY} in `waiting` (the other device has not shown the emoji yet), {VERIFY NO_SESSION} for an unknown or ended session; the message starts with the code."
+        },
+        "scan": {
+          "kind": "request",
+          "doc": "The code the other device shows, scanned here (or pasted): it must name this account and carry the key pinned here for the session's device, or be a XEP-0434 trust-message URI that, applied (`omemo apply_trust_uri`), leaves that device verified. The device is then marked verified here; when the code carries this session's `verify` and `vsec` and the session is `ready`, the other device is told (`<scanned/>`, a MAC under the code's secret) and verifies this one: `done` and `mutual`. Otherwise it is `done` one way.",
+          "since": "1.3.11",
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
+            "sid": {"type": "string", "required": true, "doc": "The session's id (VerifySession.sid)."},
+            "uri": {"type": "string", "required": true, "doc": "The scanned text, an xmpp: URI."}
+          },
+          "reply": "VerifySession",
+          "notes": "Errorcode {VERIFY BAD_URI} (not such a code, another account's, another verification's), {VERIFY KEY_MISMATCH} (the code's key is not the one pinned for the device), {VERIFY NO_SESSION}; the message starts with the code."
+        },
+        "sessions": {
+          "kind": "request",
+          "doc": "The sessions running, and those that ended in the last minute.",
+          "since": "1.3.11",
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."}
+          },
+          "reply": "list<VerifySession>"
+        },
+        "start": {
+          "kind": "request",
+          "doc": "Start the verification of our device `device` (or answer the one running with it): the other device is asked (verify/0 over each own resource online that speaks it, again as such resources come online and every 20 s until one answers) and opens its window by itself (`verify <Session>`, role responder). The emoji follow once it answered (`ready`); a device that cannot speak verify/0 makes the session `manual`.",
+          "since": "1.3.11",
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
+            "device": {"type": "int", "required": true, "doc": "The other device's OMEMO device id (a row of `verify undecided` or `omemo trust_list` of our JID)."}
+          },
+          "reply": "VerifySession",
+          "notes": "Errorcode {VERIFY NOT_READY} (this device has no OMEMO identity yet), {VERIFY NO_DEVICE} (not a listed device of ours with its key in, or this device), {VERIFY KEY_CHANGED} (its key changed and waits for the user: `omemo accept_identity` first), {VERIFY BUSY} (four sessions run already); the message starts with the code."
+        },
+        "undecided": {
+          "kind": "request",
+          "doc": "The account's other devices the user has not decided about: listed (`active`), their key in, and trust `undecided` (blind trust's policy does not decide; a device trusted, blind or not, untrusted or compromised is decided). For a reminder to verify them.",
+          "since": "1.3.11",
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."}
+          },
+          "reply": "list<OmemoTrust>",
+          "notes": "Each row is `omemo trust_list`'s with `online` added: an own resource known to be that device is online now."
+        }
+      },
+      "events": {
+        "Session": {
+          "doc": "A session changed (VerifySession's fields as arguments). A responder's first one (`role` responder, `state` waiting or ready) is the host's cue to open the window by itself.",
+          "since": "1.3.11",
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account the event is about."},
+            "by": {"type": "string", "doc": "Who ended it: `self` (this device), `peer` (the other one) or \"\" while it runs or when it ended done."},
+            "confirmed": {"type": "bool", "doc": "This device's user said the emoji or the fingerprints match (`confirm`)."},
+            "device": {"type": "int", "doc": "The other device's OMEMO device id."},
+            "emoji": {"type": "list<string>", "doc": "The eight emoji both devices show, in order; empty until the session is `ready`."},
+            "fingerprint": {"type": "string", "doc": "The other device's identity key's fingerprint as this device pinned it (lowercase hex)."},
+            "label": {"type": "string", "doc": "The name the other device gave itself, \"\" for none."},
+            "mutual": {"type": "bool", "doc": "When `done`: both devices verified each other (the emoji confirmed on both, or a scanned code with a live session on the other side); false for a one-way verification (`manual`, or a scan the other side had no session for)."},
+            "names": {"type": "list<string>", "doc": "The emoji's English names, in the same order (for a host to translate)."},
+            "own_device": {"type": "int", "doc": "This device's OMEMO device id."},
+            "own_fingerprint": {"type": "string", "doc": "This device's identity key's fingerprint (lowercase hex)."},
+            "peer_confirmed": {"type": "bool", "doc": "The other device said its user confirmed."},
+            "reason": {"type": "string", "doc": "Why it was cancelled: `user`, `peer` (cancelled on the other device), `mismatch` (a user said the emoji differ), `timeout`, `error` (a check failed: a wrong commitment or code, a key that changed), `conflict`; \"\" otherwise."},
+            "resource": {"type": "string", "doc": "The other device's full JID's resource the session is bound to, \"\" until one answered."},
+            "role": {"type": "string", "doc": "`initiator` (this device pressed Verify) or `responder`."},
+            "sid": {"type": "string", "doc": "The session's id, 32 lowercase hex digits, the initiator's."},
+            "state": {"type": "string", "doc": "`waiting` (the other device has not answered), `ready` (both hold the emoji), `manual` (the other device cannot speak verify/0: compare the fingerprints or scan a code, which verifies one way), `done` or `cancelled`."},
+            "uri": {"type": "string", "doc": "The code this device shows for the other to scan (`xmpp:ACCOUNT?omemo-sid-OWN=FP;verify=SID;vsec=SECRET`), \"\" when none. It holds a one-time secret: a host must not log it."}
+          }
+        },
+        "Undecided": {
+          "doc": "Devices of the account that are still undecided here were seen online: once per device per its coming online (a resource of it becoming available, or present at a new session), never again while it stays online. Devices seen within 2 s come in one event. Offer the user to verify them; a device decided meanwhile or in a running session is left out.",
+          "since": "1.3.11",
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account the event is about."},
+            "devices": {"type": "list<OmemoTrust>", "doc": "The devices, as `verify undecided` lists them (`online` true)."}
           }
         }
       }

@@ -295,7 +295,8 @@ tacky::type ::tacky::core::wire::jsonify_type {
         status      {expires int}
         tune        {active bool length int rating int received int}
         location    {active bool lat double lon double accuracy double timestamp int received int}
-        omemo_trust {device int active bool profiles list downgrade bool first_seen int last_active int resource_seen int verified bool}
+        omemo_trust {device int active bool profiles list downgrade bool first_seen int last_active int resource_seen int verified bool online bool}
+        verify_session {device int own_device int emoji list names list confirmed bool peer_confirmed bool mutual bool}
         omemo_room_status {eligible bool enabled bool offered bool channel bool reasons list members {list omemo_member_keys} attention int unreachable {list {dict {}}} unreachable_sent bool}
         omemo_member_keys {keys int trusted int undecided int untrusted int compromised int attention bool guest bool}
         muc_person  {present bool self bool caps {dict {kick bool ban bool make_moderator bool revoke_moderator bool grant_voice bool revoke_voice bool grant_membership bool revoke_membership bool make_member bool make_admin bool make_owner bool unsubscribe bool}} keys omemo_member_keys hats {list hat} also list subscribed bool sender bool left int}
@@ -638,6 +639,12 @@ tacky::type ::tacky::core::wire::jsonify_type {
         history/ask int
         history/devices {list {dict {device int label string fingerprint string allowed string asked bool jid string waiting bool pull string kept int}}}
         history/status {dict {mode string unreadable int verified int online int pulling bool waiting {list int}}}
+        verify/start            verify_session
+        verify/confirm          verify_session
+        verify/cancel           verify_session
+        verify/scan             verify_session
+        verify/sessions         {list verify_session}
+        verify/undecided        {list omemo_trust}
         omemo/wipe_own_device   omemo_wipe
         omemo/forget_inactive   int
         omemo/wipe_own_devices  omemo_wipe
@@ -762,6 +769,8 @@ tacky::type ::tacky::core::wire::jsonify_type {
         history/<Pulled>            {dict {device int kept int}}
         history/<Asked>             {dict {device int}}
         history/<Waiting>           {dict {device int}}
+        verify/<Session>            verify_session
+        verify/<Undecided>          {dict {devices {list omemo_trust}}}
         omemo/<FingerprintChanged> {dict {device int}}
         omemo/<DecryptFailed>      {dict {device int}}
         omemo/<IdentityReady>      {dict {device int}}

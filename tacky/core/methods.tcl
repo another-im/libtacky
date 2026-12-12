@@ -271,6 +271,9 @@ namespace eval ::tacky::core::wire {
             clear_name clear_photo fetch get nick set set_fields set_name
             set_nick set_visibility visibility
         }
+        verify {
+            cancel confirm scan sessions start undecided
+        }
         video {
             enumerate_cameras get_preferred_camera set_preferred_camera
         }
@@ -868,6 +871,12 @@ namespace eval ::tacky::core::wire {
         vcard/set_nick {acc nick}
         vcard/set_visibility {acc level}
         vcard/visibility {acc}
+        verify/cancel {acc sid}
+        verify/confirm {acc sid}
+        verify/scan {acc sid uri}
+        verify/sessions {acc}
+        verify/start {acc device}
+        verify/undecided {acc}
         video/set_preferred_camera {id}
         webxdc/send_app {acc jid path}
         webxdc/send_realtime {acc app_id data jid}
@@ -1052,6 +1061,7 @@ namespace eval ::tacky::core::wire {
         vcard/get {cached bool}
         vcard/set {email list impp list tel list urls list}
         vcard/set_fields {email list tel list}
+        verify/start {device int}
         webxdc/updates {since int}
     }
     variable jidargs {
@@ -1616,6 +1626,12 @@ namespace eval ::tacky::core::wire {
         vcard/set_nick {acc jid}
         vcard/set_visibility {acc jid}
         vcard/visibility {acc jid}
+        verify/cancel {acc jid}
+        verify/confirm {acc jid}
+        verify/scan {acc jid}
+        verify/sessions {acc jid}
+        verify/start {acc jid}
+        verify/undecided {acc jid}
         webxdc/send_app {acc jid jid jid}
         webxdc/send_realtime {acc jid jid jid}
         webxdc/send_update {acc jid jid jid}

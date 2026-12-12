@@ -7,7 +7,7 @@ tacky::type tacky_client {
     # its <Ready> read of the seal keys goes out before their lists' reads.
     set mods {
         pubsub caps pte_seal bob message mam roster bookmarks presence avatar muc vcard
-        nick mood activity status tune geoloc chats chatlist author extdisco calls groupcall omemo file ibb jinglefile notify chatsync sync shared cleanup omemolink history blocking clients push
+        nick mood activity status tune geoloc chats chatlist author extdisco calls groupcall omemo file ibb jinglefile notify chatsync sync shared cleanup omemolink history verify blocking clients push
         search adhoc disco captcha serverinfo mucsub mux
         ephemeral polls webxdc
         stickers spaces otr mtproto matrix matrixrtc muxvoice microblog schedule
