@@ -1,9 +1,12 @@
 # Sealed signals and push (`https://ns.another.im/push/sealed-signals/0`)
 
+> **Superseded by [hints-0.md](hints-0.md)** (since 1.4.0): a server names `https://ns.another.im/hints/0#sealed-signals`, and a client takes either feature.
+> Read for one release, then removed. What follows describes the old name.
+
 | | |
 |---|---|
 | **Namespace** | `https://ns.another.im/push/sealed-signals/0` (a disco#info feature of a server) |
-| **Status** | Implemented (the client reads it; anotherim-server's `mod_apush` names it) |
+| **Status** | Legacy since v1.4.0: accepted beside `https://ns.another.im/hints/0#sealed-signals`; superseded by [hints-0.md](hints-0.md), removed in the release after 1.4.0 |
 | **Since** | v1.2.4 |
 | **Code** | `tacky/xmpp/modules/message.tcl` (`SEALED_SIGNALS_FEATURE`, `SealedSignal`, `SealedSignalsState`, `OnSealedSignalsInfo`, `SendSignal`, `GiveUpSignal`, `FlushHeldSignals`, `SignalHoldMs`, `WriteMarker`, `WriteReactions`) |
 | **Disco feature** | named by a server, never by a client |

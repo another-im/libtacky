@@ -1285,7 +1285,7 @@ tacky::type tacky_mtproto {
             sender_fp [dict getdef [$self Describe $jid] fp ""] fail_reason ""]
         if {[llength $atts]} { dict set m attachments $atts }
         if {$sticker} { dict set m sticker 1 }
-        # Sent quietly: the sealed message's own flag (silent-0.md).
+        # Sent quietly: the sealed message's own flag (hints-0.md).
         if {[string is true -strict [dict getdef $msg silent 0]] && [dict get $msg silent]} {
             dict set m silent 1
         }
@@ -1640,7 +1640,7 @@ tacky::type tacky_mtproto {
         array set opts {-body "" -reply_to_ts "" -location "" -sticker "" -silent 0}
         array set opts $args
         set jid $opts(-chat)
-        # Sent quietly (silent-0.md): the sealed message's own silent flag
+        # Sent quietly (hints-0.md): the sealed message's own silent flag
         # and the <send silent='true'/> the gateway maps to Telegram's.
         set silent [expr {[string is true -strict $opts(-silent)] && $opts(-silent) ? 1 : 0}]
         if {$opts(-location) ne ""} { $self RefuseWrite location }

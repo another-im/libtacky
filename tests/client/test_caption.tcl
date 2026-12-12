@@ -264,7 +264,7 @@ test caption-80-clear-caption-has-no-fallback-and-the-push-hint \
         set c2 [lindex [cap_written] end]
         lmap c [list $c1 $c2] {
             list [xsearch $c body -get body] [llength [xsearch $c attach-to -ns urn:xmpp:message-attaching:1]] \
-                 [cap_fallbacks $c] [xsearch $c no-push -ns https://ns.another.im/push-hint/0 -get @kind]
+                 [cap_fallbacks $c] [xsearch $c no-push -ns https://ns.another.im/hints/0 -get @kind]
         }
     } -result {{words 1 {} caption} {more 1 {} caption}}
 
@@ -319,7 +319,7 @@ test caption-80-omemo-2-caption-has-no-fallback-inside \
         lassign [cap_under_omemo v2] plain tags fors stanza
         list $plain [expr {"attach-to" in $tags}] $fors [cap_fallbacks $stanza] \
              [llength [xsearch $stanza attach-to -ns urn:xmpp:message-attaching:1]] \
-             [xsearch $stanza no-push -ns https://ns.another.im/push-hint/0 -get @kind]
+             [xsearch $stanza no-push -ns https://ns.another.im/hints/0 -get @kind]
     } -result {sealed 1 {} {} 0 caption}
 
 test caption-80-legacy-omemo-caption-has-no-fallback-beside \

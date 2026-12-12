@@ -62,7 +62,7 @@
 #                                    ;# mute clears it
 #
 #   notify <Notify>     -jid J -timestamp T -nick N -body S -unread C -mention B
-#                       -silent B (1: the message asked to be quiet, silent-0.md)
+#                       -silent B (1: the message asked to be quiet, hints-0.md)
 #                       -quiet B (1: the chat is quiet and this is no mention)
 #                       -spoiler B (1: a XEP-0382 spoiler; -body is its hint,
 #                       else `Spoiler`, never its words)
@@ -395,7 +395,7 @@ tacky::type tacky_notify {
         set spoiler [expr {[string is true -strict [dict getdef $opts(-message) spoiler 0]]
             && [dict getdef $opts(-message) spoiler 0] ? 1 : 0}]
         if {$spoiler} { set body [SpoilerPreview [dict getdef $opts(-message) spoiler_hint ""]] }
-        # A silent message (docs/protocol/silent-0.md) alerts quietly: the
+        # A silent message (docs/protocol/hints-0.md) alerts quietly: the
         # host posts it with no sound, vibration or banner.
         set silent [expr {[string is true -strict [dict getdef $opts(-message) silent 0]]
             && [dict getdef $opts(-message) silent 0]}]

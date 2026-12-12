@@ -360,8 +360,8 @@ set ::tacky::core::storage::HISTORY_SQL {
         -- since 1.1): the upload's, the server's error <text/>, the
         -- encryption's; '' when nothing said, and on every row not failed.
         fail_text      TEXT   NOT NULL DEFAULT '',
-        -- 1 on a message sent or received silently (https://ns.another.im/silent/0,
-        -- docs/protocol/silent-0.md; SILENT_COLUMNS, since 1.1.4): its
+        -- 1 on a message sent or received silently (https://ns.another.im/hints/0,
+        -- docs/protocol/hints-0.md; SILENT_COLUMNS, since 1.1.4): its
         -- alert is quiet.
         silent         INTEGER NOT NULL DEFAULT 0 CHECK (silent IN (0,1)),
         -- Attached captions and richer content (CONTENT_COLUMNS, since
@@ -660,7 +660,7 @@ set ::tacky::core::storage::FAIL_COLUMNS {
     fail_text {TEXT NOT NULL DEFAULT ''}
 }
 # chat_message's silent (HISTORY_SQL), added in place the same way
-# (1.1.4): a message that came or went with https://ns.another.im/silent/0's marker
+# (1.1.4): a message that came or went with https://ns.another.im/hints/0's marker
 # (message.tcl IsSilent, the sends' -silent).
 set ::tacky::core::storage::SILENT_COLUMNS {
     silent {INTEGER NOT NULL DEFAULT 0 CHECK (silent IN (0,1))}

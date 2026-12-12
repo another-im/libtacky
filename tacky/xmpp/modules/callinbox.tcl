@@ -386,7 +386,7 @@ proc ::tacky::callinbox::notice {stanza ownJid carbon} {
     # text alone. Under OMEMO 2 only one with a body beside it is: a
     # client's message carries XEP-0384's fallback body, while a receipt,
     # a marker, a reaction or a chat state sealed in the envelope
-    # (docs/protocol/push-sealed-signals-0.md, Kaidan's) has none, as
+    # (docs/protocol/hints-0.md, Kaidan's) has none, as
     # mod_apush counts it. Each counted was one more "new message" from the
     # contact on a locked host when they only read ours (since 1.3.8).
     set encrypted 0
@@ -412,10 +412,9 @@ proc ::tacky::callinbox::notice {stanza ownJid carbon} {
     if {!$encrypted && !$invite && !$direct && [string trim $body] eq ""} { return "" }
     set bare [jid norm [jid bare $from]]
     set res [jid resource $from]
-    # Sent quietly (docs/protocol/silent-0.md): the marker beside everything,
-    # never inside the encryption.
-    set silent [expr {[xsearch $stanza silent -ns https://ns.another.im/silent/0 -get node] ne ""
-        || [xsearch $stanza no-notify -ns urn:xmpp:hints -get node] ne ""}]
+    # Sent quietly (docs/protocol/hints-0.md, message.tcl IsSilent): the
+    # marker beside everything, never inside the encryption.
+    set silent [IsSilent $stanza]
     # The message's ids, as notify <Notify> names them (a host that also
     # shows pushes tells of one message once): its origin-id or id, and the
     # <stanza-id/> of the archive it is in, our account's or the room's.

@@ -1126,7 +1126,7 @@ test closemain-what-a-sealed-message-tells \
         {chat bob@example.com nick {} kind chat encrypted 1 silent 0 id {} server_id {}} \
         {} {} {} {} {} {}]
 
-# A receipt, marker or reaction sealed in OMEMO 2 (push-sealed-signals-0)
+# A receipt, marker or reaction sealed in OMEMO 2 (hints-0.md, #sealed-signals)
 # is a payload with no body beside it: no notice, as mod_apush counts it;
 # an OMEMO 2 message carries XEP-0384's fallback body and is told, its
 # text hidden (issue 76). Under OMEMO 0.3 any payload is a message.
@@ -1222,10 +1222,14 @@ test closemain-a-sealed-otr-message-is-a-secret-notice \
         {chat room@muc.example.com nick Ann kind groupchat encrypted 1 silent 0 id {} server_id {}}]
 
 test closemain-a-sealed-silent-message-says-so \
-    {notify <Sealed> says a message came with the silent marker, https://ns.another.im/silent/0 or XEP-0334's proposed <no-notify/>, beside its payload} \
+    {notify <Sealed> says a message came with the silent marker, https://ns.another.im/hints/0 (or its old https://ns.another.im/silent/0, read until the release after 1.4.0) or XEP-0334's proposed <no-notify/>, beside its payload} \
     -body {
         set own alice@example.com/res
         lmap m [list \
+            [j message -from bob@example.com/phone -type chat {
+                j body -body hush
+                j silent -ns https://ns.another.im/hints/0
+            }] \
             [j message -from bob@example.com/phone -type chat {
                 j body -body hush
                 j silent -ns https://ns.another.im/silent/0
@@ -1237,7 +1241,7 @@ test closemain-a-sealed-silent-message-says-so \
             [j message -from bob@example.com/phone -type chat { j body -body loud }]] {
             dict get [::tacky::callinbox::notice $m $own ""] silent
         }
-    } -result {1 1 0}
+    } -result {1 1 1 0}
 
 # -- The call tier's archive walk (2026-10-27) ---------------------------------
 #

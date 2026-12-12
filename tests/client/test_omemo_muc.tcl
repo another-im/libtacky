@@ -2768,7 +2768,7 @@ test omemo-muc-album-sources-go-once-a-new-members-keys-come {a member's new :2 
         c conn feed $echo
         ::t::settle
         set srcs [lmap s [::t::sent] {
-            if {[xsearch $s no-push -ns https://ns.another.im/push-hint/0 -get @kind] ne "sources"} continue
+            if {[xsearch $s no-push -ns https://ns.another.im/hints/0 -get @kind] ne "sources"} continue
             set s }]
         set row [lindex [::t::rows] 0]
         list sources [llength $srcs] \
@@ -2866,7 +2866,7 @@ test omemo-muc-album-source-that-cannot-be-sealed-fails-the-album {the room's on
         c conn feed $echo
         ::t::settle
         set sources {{all} { lmap s $all {
-            if {[xsearch $s no-push -ns https://ns.another.im/push-hint/0 -get @kind] ne "sources"} continue
+            if {[xsearch $s no-push -ns https://ns.another.im/hints/0 -get @kind] ne "sources"} continue
             set s }}}
         set row [lindex [::t::rows] 0]
         set ts [dict get $row timestamp]

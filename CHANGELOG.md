@@ -2,6 +2,17 @@
 
 ## Unreleased
 
+Changed
+- One namespace for the notification hints, https://ns.another.im/hints/0
+  (docs/protocol/hints-0.md, written as a XEP-0334 extension): `<silent/>`,
+  `<no-push kind/>` and a server's `#sealed-signals` disco feature replace
+  https://ns.another.im/silent/0, https://ns.another.im/push-hint/0 and
+  https://ns.another.im/push/sealed-signals/0, meaning unchanged. Only the
+  new names are written; the old ones are read (silent/0 also advertised,
+  either sealed-signals name accepted) until the release after 1.4.0, then
+  removed. Update servers first: a server that knows only the old names
+  pushes a `<no-push/>` message and announces a `<silent/>` one loudly.
+
 Removed
 - The people directory's listing (the people directory is no longer part
   of the product): `search listing` and `search unlist` (the XEP-0077

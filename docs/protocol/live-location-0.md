@@ -55,7 +55,7 @@ last correction with `stopped='1'` (and `until` the moment it stopped).
   does not keep a position per move; `edited_ts` says when it last moved.
   The row comes again as `message <Edited>`.
 - A move or stop never notifies or counts as unread; the servers skip its
-  push (`https://ns.another.im/push-hint/0`, §4 there).
+  push (`<no-push/>` of `https://ns.another.im/hints/0`, [hints-0.md](hints-0.md) §4.3).
 - Past `until` a host shows it ended even without the stop.
 
 ## 5. Security considerations

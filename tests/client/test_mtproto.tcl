@@ -649,7 +649,7 @@ test mtproto-send-stores-first-and-the-peer-reads-it \
     } -result {pending mtproto {} 1 1 {wherefore art thou} mtproto juliet@tg.example 1 1}
 
 test mtproto-a-silent-send-goes-silent-both-ways \
-    {send -silent 1: <send silent='true'/> to the gateway and the sealed message's own silent flag, so the sender's and the peer's rows are both silent (silent-0.md)} \
+    {send -silent 1: <send silent='true'/> to the gateway and the sealed message's own silent flag, so the sender's and the peer's rows are both silent (hints-0.md)} \
     {*}$::mtg::common -body {
         set cjid [::mtg::ready]
         set rjid [::mtg::peerChat $cjid]

@@ -242,14 +242,14 @@ test otr-messages-both-ways-are-rows-of-the-secret-chat \
     } -result {1 {{meet me at the balcony} {at midnight ✓}} {{meet me at the balcony} {at midnight ✓}} otr juliet@capulet.lit otr juliet@capulet.lit balcony {chat romeo@montague.lit/garden 1 1 1 1 urn:xmpp:otr:0 1} 0 0 0}
 
 test otr-a-silent-send-carries-the-marker-beside-the-otr-body \
-    {send -silent 1 in a secret chat puts <silent xmlns='https://ns.another.im/silent/0'/> beside the OTR body (silent-0.md), and both rows say silent} \
+    {send -silent 1 in a secret chat puts <silent xmlns='https://ns.another.im/hints/0'/> beside the OTR body (hints-0.md), and both rows say silent} \
     {*}$::otrt::common -body {
         ::otrt::ake
         set ::otrt::Wire(c) {}
         c message send -chat $::otrt::RFULL -body "psst" -silent 1
         ::otrt::pump
         set wire [lindex $::otrt::Wire(c) 0]
-        list [llength [xsearch $wire silent -ns https://ns.another.im/silent/0]] \
+        list [llength [xsearch $wire silent -ns https://ns.another.im/hints/0]] \
             [dict get [lindex [c message messagestore rows $::otrt::RFULL] 0] silent] \
             [dict get [lindex [d message messagestore rows $::otrt::JFULL] 0] silent]
     } -result {1 1 1}
@@ -1144,7 +1144,7 @@ test otr-off-refuses-a-send-on-a-session-still-up \
 # Every OTR stanza of both sides: which of the privacy rules it breaks, ""
 # when none. The rules: type chat to the peer's full JID, XEP-0334's
 # no-copy, no-store and no-permanent-store, XEP-0280's <private/>,
-# XEP-0380 naming OTR, push-hint's <no-push kind='otr'/>, an OTR body; and
+# XEP-0380 naming OTR, hints/0's <no-push kind='otr'/>, an OTR body; and
 # nothing that would ask for a receipt or a marker, a chat state, a
 # <store/>, an OMEMO (or any other) <encrypted/>, a correction or
 # retraction beside the body, or a body that is not the protocol's.
@@ -1158,7 +1158,7 @@ proc ::otrt::breaches {s} {
         if {!$flag} { lappend out no-$name }
     }
     if {$eme ne "urn:xmpp:otr:0"} { lappend out eme=$eme }
-    if {[xsearch $s no-push -ns https://ns.another.im/push-hint/0 -get @kind] ne "otr"} { lappend out no-push }
+    if {[xsearch $s no-push -ns https://ns.another.im/hints/0 -get @kind] ne "otr"} { lappend out no-push }
     foreach {tag ns} {
         request urn:xmpp:receipts  received urn:xmpp:receipts
         markable urn:xmpp:chat-markers:0  displayed urn:xmpp:chat-markers:0

@@ -2,12 +2,12 @@
 # messages, live locations, hidden links and spoilers, and the push hint,
 # as pure procs over message nodes -- the wire forms of
 # docs/protocol/contact-0.md, service-0.md, live-location-0.md, spans-0.md
-# and push-hint-0.md. The message module calls them where it
+# and hints-0.md. The message module calls them where it
 # builds and parses a message; nothing here touches a client or a store.
 #
 # Public procs:
-#   content::no_push_node kind        -> <no-push xmlns='https://ns.another.im/push-hint/0'/>
-#                                        (push-hint-0.md), for beside a
+#   content::no_push_node kind        -> <no-push xmlns='https://ns.another.im/hints/0'/>
+#                                        (hints-0.md), for beside a
 #                                        message's encryption
 #   content::contact_node card        -> <contact/> of a card {jid name tel}
 #   content::contact_body card        -> the card's fallback body
@@ -29,18 +29,18 @@
 #   content::markup_attr node name    -> an attribute, plain or in the markup ns
 
 namespace eval content {
-    variable NS_PUSH https://ns.another.im/push-hint/0
+    variable NS_HINTS https://ns.another.im/hints/0
     variable NS_CONTACT https://ns.another.im/contact/0
     variable NS_LIVE https://ns.another.im/live-location/0
     variable NS_SERVICE https://ns.another.im/service/0
     variable NS_SPANS https://ns.another.im/spans/0
 }
 
-# <no-push/>: the push service skips the message (push-hint-0.md). Always
+# <no-push/>: the push service skips the message (hints-0.md). Always
 # written outside any encryption.
 proc content::no_push_node {kind} {
-    variable NS_PUSH
-    j no-push -ns $NS_PUSH -kind $kind
+    variable NS_HINTS
+    j no-push -ns $NS_HINTS -kind $kind
 }
 
 # XEP-0428: the whole body stands in for the element of namespace $ns.

@@ -1,9 +1,12 @@
 # Push hint (`https://ns.another.im/push-hint/0`)
 
+> **Superseded by [hints-0.md](hints-0.md)** (since 1.4.0): `<no-push xmlns='https://ns.another.im/hints/0'/>` is written instead, and this namespace is read beside it.
+> Read for one release, then removed. What follows describes the old name.
+
 | | |
 |---|---|
 | **Namespace** | `https://ns.another.im/push-hint/0` (an element on a `<message/>`) |
-| **Status** | Implemented (written by libtacky; read by anotherim-server's `mod_apush`) |
+| **Status** | Legacy since v1.4.0: read, never written; superseded by [hints-0.md](hints-0.md), removed in the release after 1.4.0 |
 | **Since** | v1.1.5 |
 | **Code** | `tacky/xmpp/modules/content.tcl` (`content::no_push_node`), its writers `message.tcl` (album sources, `SendAttachTail`; captions, `send`) and `otr.tcl` (`Wire`, every secret chat stanza) |
 | **Disco feature** | none |

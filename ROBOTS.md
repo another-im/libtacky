@@ -1578,7 +1578,8 @@ ciphertext, which ejabberd's mod_mam deletes the archived original by; at
 `0` nothing stands outside and an unsealable retraction is not sent.
 Receipts, chat markers and reactions in a 1:1 OMEMO 2 chat are sealed
 (SealedSignal) only when both our server and the peer's name
-`https://ns.another.im/push/sealed-signals/0` in their disco#info (asked through
+`https://ns.another.im/hints/0#sealed-signals` (or, until the release after
+1.4.0, the old `https://ns.another.im/push/sealed-signals/0`) in their disco#info (asked through
 `disco ask`, kept per stream): a push service that does not counts any
 OMEMO payload as a message, and anotherim-server's mod_apush names the
 feature once it no longer does. The user: "apushd already supports
@@ -1647,7 +1648,7 @@ version 3 only) with no XMPP, so the interop harness drives it bare; and
 the peer's full JID (so chatlist, author, chatsync, notify, backup and
 message.tcl ask `otr isSecretChat` wherever a JID with a resource would read
 as a room PM), every stanza off the record on the wire (XEP-0334 hints,
-`<private/>`, XEP-0380, push-hint's `<no-push kind='otr'/>` since 1.2.0, no
+`<private/>`, XEP-0380, `<no-push kind='otr'/>` since 1.2.0 (hints/0 since 1.4.0), no
 receipts, markers or chat states), its rows
 `encryption otr` kept out of the full-text index (storage.tcl's
 FTS_TRIGGERS), backups, the chat sync and notification text, an incoming
@@ -1705,7 +1706,10 @@ reason `parked` (LoadChats).
 my friend at night ... so I'll send silently" and "set to send after 8
 hours", Telegram's native ways for a Telegram contact, a small ejabberd
 module for the rest.
-Silent is `https://ns.another.im/silent/0` (silent-0.md): a marker beside the payload,
+Silent is `<silent/>` of `https://ns.another.im/hints/0` (hints-0.md, since 1.4.0 one
+namespace with `<no-push/>` and `#sealed-signals`; the old silent/0, push-hint/0
+and push/sealed-signals/0 are read until the release after 1.4.0, the old names
+in message.tcl OLD_HINTS and omemo.tcl SERVER_SIDE): a marker beside the payload,
 never inside an envelope (omemo.tcl SERVER_SIDE), added by WriteOrFail to
 every stanza of a row with `silent` 1, read in Classify off the stanza as
 it came; XEP-0334's proposed `<no-notify/>` is read, never written.
@@ -1751,7 +1755,7 @@ emojis) when either is stored, the poll asked of the archive by the
 {urn:xmpp:mam:2}ids field (mam query -ids, message StoreFetched) while it
 is missing (docs/protocol/poll-fluux-0.md). Service messages are notice
 rows taken only from the chat's own JID. XEP-0394 marks share the spans
-column and are drawn by styling::marked_blocks. https://ns.another.im/push-hint/0's
+column and are drawn by styling::marked_blocks. https://ns.another.im/hints/0's
 `<no-push/>` (anotherim-server's mod_apush) goes beside the envelope.
 Suites: test_album.tcl, test_caption.tcl, test_content.tcl, test_polls.tcl.
 

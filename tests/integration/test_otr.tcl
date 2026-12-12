@@ -120,7 +120,7 @@ namespace eval ::test::otr_int {
             if {![llength [xsearch $s $tag -ns $ns]]} { lappend out no-$tag }
         }
         if {[xsearch $s encryption -ns urn:xmpp:eme:0 -get @namespace] ne "urn:xmpp:otr:0"} { lappend out eme }
-        if {[xsearch $s no-push -ns https://ns.another.im/push-hint/0 -get @kind] ne "otr"} { lappend out no-push }
+        if {[xsearch $s no-push -ns https://ns.another.im/hints/0 -get @kind] ne "otr"} { lappend out no-push }
         foreach {tag ns} {
             request urn:xmpp:receipts  received urn:xmpp:receipts
             markable urn:xmpp:chat-markers:0  displayed urn:xmpp:chat-markers:0

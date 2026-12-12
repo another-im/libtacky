@@ -7,7 +7,7 @@
 > adoptScheduled): one its scheduler had released as sent, any other
 > failed (`delivery`, or `upload` when a file of it was not up), never
 > sent on its own; Retry sends it now. Silent messages
-> (`https://ns.another.im/silent/0`) stay. The rest describes the
+> (`https://ns.another.im/hints/0`, [hints-0.md](hints-0.md)) stay. The rest describes the
 > protocol as 1.1.4 to 1.3.10 spoke it.
 
 | | |
@@ -139,7 +139,7 @@ fractional seconds may be given and may be dropped).
   recognise the released message, §6), and a payload: a `<body/>`, an
   OMEMO `<encrypted/>`, or an attachment (XEP-0066 `<x/>`, XEP-0447
   `<file-sharing/>`), with whatever else a send carries (`<silent/>`
-  of [silent-0.md](silent-0.md), hints, a reply, a fallback). A `from` is
+  of [silent-0.md](silent-0.md), since 1.4.0 [hints-0.md](hints-0.md), hints, a reply, a fallback). A `from` is
   ignored.
 - The result's `id` is the scheduler's own id for the item, an opaque
   string of at most 256 characters, unique for the user; `at` is when it
@@ -175,7 +175,7 @@ fractional seconds may be given and may be dropped).
   its `<forwarded/>`, so the whole-account list stays small.
 - Item attributes: `id`, `to` (the bare JID of the chat), `type`, `at`,
   `origin-id` (the message's, when it has one), `silent='true'` when the
-  message carries the marker of [silent-0.md](silent-0.md) (or XEP-0334's
+  message carries the marker of [silent-0.md](silent-0.md) (since 1.4.0 [hints-0.md](hints-0.md)) (or XEP-0334's
   `<no-notify/>`), `status` (`scheduled`, the default, or `failed`) and, on
   a failed item, `error` (the XMPP error condition, or `blocked`) and an
   optional `text`.

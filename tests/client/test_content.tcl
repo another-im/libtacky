@@ -2,7 +2,7 @@
 # (https://ns.another.im/contact/0),
 # service messages (https://ns.another.im/service/0), hidden links and spoilers
 # (https://ns.another.im/spans/0), venues and live locations (XEP-0080 with
-# https://ns.another.im/live-location/0), and the push hint (https://ns.another.im/push-hint/0).
+# https://ns.another.im/live-location/0), and the push hint (https://ns.another.im/hints/0).
 package require tcltest
 namespace import ::tcltest::*
 package require tacky::testhelpers

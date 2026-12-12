@@ -81,7 +81,7 @@ test album-plain-goes-in-the-desktops-form \
              [lmap s [list $s1 $s2] { expr {[xsearch $s attach-to -ns urn:xmpp:message-attaching:1 -get @id] eq $aid} }] \
              [expr {[lmap s [list $s1 $s2] { xsearch $s sources -ns urn:xmpp:sfs:0 -get @id }]
                     eq [lmap f $fs { xsearch $f -get @id }]}] \
-             [lmap s [list $s1 $s2] { xsearch $s no-push -ns https://ns.another.im/push-hint/0 -get @kind }] \
+             [lmap s [list $s1 $s2] { xsearch $s no-push -ns https://ns.another.im/hints/0 -get @kind }] \
              [dict get $row server_status] [llength [dict get $row content attachments]] \
              [dict get $row content caption] [llength [album_rows bob@example.com]]
     } -result [list 3 0 2 0 [list $::H1 $::H2] 1 1 \

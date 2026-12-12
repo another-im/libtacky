@@ -315,7 +315,7 @@ test push-support-standard-apart-from-our-services \
         }]
         update idletasks
         foreach {svc features} {
-            push.test.example.com {http://jabber.org/protocol/commands https://ns.another.im/push/webpush/0 https://ns.another.im/push/fcm/0 https://ns.another.im/push-hint/0}
+            push.test.example.com {http://jabber.org/protocol/commands https://ns.another.im/push/webpush/0 https://ns.another.im/push/fcm/0 https://ns.another.im/hints/0}
             muc.test.example.com {http://jabber.org/protocol/muc}
         } {
             set iq [pub_iq_to $svc http://jabber.org/protocol/disco#info]

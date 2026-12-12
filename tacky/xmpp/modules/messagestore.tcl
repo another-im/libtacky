@@ -682,7 +682,7 @@ tacky::type tacky_messagestore {
         # A XEP-0449 sticker (message.tcl, stickers.tcl): 0 or 1.
         set st [dict getdef $m sticker 0]
         dict set row sticker [expr {[string is true -strict $st] ? 1 : 0}]
-        # A silent message (https://ns.another.im/silent/0, message.tcl IsSilent): 0 or 1.
+        # A silent message (https://ns.another.im/hints/0, message.tcl IsSilent): 0 or 1.
         set si [dict getdef $m silent 0]
         dict set row silent [expr {[string is true -strict $si] ? 1 : 0}]
         # XEP-0466's timer (EphemeralRow): eph_set 1 when the caller named
@@ -5976,7 +5976,7 @@ tacky::type tacky_messagestore {
         } elseif {![dict exists $d sticker_pack_uri]} {
             dict set d sticker_pack_uri ""
         }
-        # A silent message (docs/protocol/silent-0.md): `silent` 1, absent
+        # A silent message (docs/protocol/hints-0.md): `silent` 1, absent
         # when it was not.
         if {![string is true -strict [dict getdef $d silent 0]]} { dict unset d silent }
         # A reply whose quote tacky took out (or never put in, ours): its

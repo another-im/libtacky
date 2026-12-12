@@ -2979,7 +2979,9 @@ test omemo-client-retract-hint-off-unsealable-sends-nothing {with retract_hint "
 # ---- sealed receipts, markers and reactions, gated on the servers (S15) -------
 
 # Answer the disco#info the client asked of $domain since the last clear,
-# naming https://ns.another.im/push/sealed-signals/0 when $yes.
+# naming https://ns.another.im/hints/0#sealed-signals when $yes is 1, the
+# old https://ns.another.im/push/sealed-signals/0 when it is "old" (read
+# until the release after 1.4.0).
 proc ::test::omemoclient::answerDisco {domain yes} {
     update
     foreach w [c conn get_written] {
@@ -2989,7 +2991,11 @@ proc ::test::omemoclient::answerDisco {domain yes} {
                 -id [xsearch $w -get @id] {
             j query -ns http://jabber.org/protocol/disco#info {
                 j identity -category server -type im
-                if {$yes} { j feature -var https://ns.another.im/push/sealed-signals/0 }
+                if {$yes eq "old"} {
+                    j feature -var https://ns.another.im/push/sealed-signals/0
+                } elseif {$yes} {
+                    j feature -var https://ns.another.im/hints/0#sealed-signals
+                }
             }
         }]
     }
@@ -3031,7 +3037,7 @@ proc ::test::omemoclient::signalsUp {ours theirs} {
     return $first
 }
 
-test omemo-client-signals-sealed-when-both-servers-say-so {in a chat on OMEMO 2, with our server and romeo's both naming https://ns.another.im/push/sealed-signals/0, a receipt, a displayed marker and a reaction go sealed: beside the ciphertext only the origin-id, the marker and <store/> (XEP-0420, interop#88 bug 4); the ones sent before romeo's server answered wait for it and go sealed then, none in the clear (interop#9 S15, interop#34)} \
+test omemo-client-signals-sealed-when-both-servers-say-so {in a chat on OMEMO 2, with our server and romeo's both naming https://ns.another.im/hints/0#sealed-signals, a receipt, a displayed marker and a reaction go sealed: beside the ciphertext only the origin-id, the marker and <store/> (XEP-0420, interop#88 bug 4); the ones sent before romeo's server answered wait for it and go sealed then, none in the clear (interop#9 S15, interop#34)} \
     {*}$::test::omemoclient::common -body {
         set first [::test::omemoclient::signalsUp 1 1]
         set sent [lmap s [c conn get_written] {
@@ -3041,6 +3047,18 @@ test omemo-client-signals-sealed-when-both-servers-say-so {in a chat on OMEMO 2,
         list $first $::test::omemoclient::answered [::test::omemoclient::signalsToRomeo] \
             [lmap s $sent { ::test::omemoclient::tags [::test::omemoclient::v2Content $s] }]
     } -result {{} {{origin-id encrypted encryption store} {origin-id encrypted encryption store} {origin-id encrypted encryption store}} {{origin-id encrypted encryption store} {origin-id encrypted encryption store} {origin-id encrypted encryption store}} {{received received} displayed reactions}}
+
+test omemo-client-signals-sealed-when-a-server-names-the-old-feature {the old https://ns.another.im/push/sealed-signals/0 opens the gate as the new #sealed-signals does, from either server (read until the release after 1.4.0)} \
+    {*}$::test::omemoclient::common -body {
+        set first [::test::omemoclient::signalsUp old 1]
+        list $first $::test::omemoclient::answered [::test::omemoclient::signalsToRomeo]
+    } -result {{} {{origin-id encrypted encryption store} {origin-id encrypted encryption store} {origin-id encrypted encryption store}} {{origin-id encrypted encryption store} {origin-id encrypted encryption store} {origin-id encrypted encryption store}}}
+
+test omemo-client-signals-sealed-when-the-peer-server-names-the-old-feature {our server naming the new #sealed-signals and romeo's the old name seal the signals too} \
+    {*}$::test::omemoclient::common -body {
+        set first [::test::omemoclient::signalsUp 1 old]
+        list $first $::test::omemoclient::answered [::test::omemoclient::signalsToRomeo]
+    } -result {{} {{origin-id encrypted encryption store} {origin-id encrypted encryption store} {origin-id encrypted encryption store}} {{origin-id encrypted encryption store} {origin-id encrypted encryption store} {origin-id encrypted encryption store}}}
 
 # interop#88 bug 4: XEP-0420's business rules have the sender of an
 # envelope add <store/> outside it, the server seeing nothing within; a
@@ -3299,7 +3317,7 @@ test omemo-client-album-is-sealed-in-v2-envelopes {an album of three files to a 
                 llength [xsearch $c sources -ns urn:xmpp:sfs:0 encrypted -ns urn:xmpp:esfs:0] }] \
             [expr {[lmap c [list $c1 $c2 $c3] { xsearch $c body -get body }]
                 eq [lmap f $files { dict get $f url }]}] \
-            [lmap s [lrange $ss 1 3] { xsearch $s no-push -ns https://ns.another.im/push-hint/0 -get @kind }] \
+            [lmap s [lrange $ss 1 3] { xsearch $s no-push -ns https://ns.another.im/hints/0 -get @kind }] \
             [xsearch $cc body -get body] \
             [expr {[xsearch $cc attach-to -ns urn:xmpp:message-attaching:1 -get @id] eq $aid}] \
             [llength [::test::omemoclient::latest $ROMEO]] \
@@ -3307,7 +3325,7 @@ test omemo-client-album-is-sealed-in-v2-envelopes {an album of three files to a 
             [dict get $row content caption] [dict get $row server_status]
     } -result {5 {v2 v2 v2 v2 v2} {} 1 1 {} 3 0 1 {1 1 1} 1 {1 1 1} 1 {sources sources sources} {our trip} 1 1 omemo 3 {our trip} pending}
 
-test omemo-client-album-from-a-v2-peer-is-one-album-row {an album romeo seals in OMEMO 2 envelopes -- the announcement, the three sources attached to it, the caption -- is one encrypted row with three files, each the encrypted file's url, and the caption} \
+test omemo-client-album-from-a-v2-peer-is-one-album-row {an album romeo seals in OMEMO 2 envelopes -- the announcement, the three sources attached to it (one's no-push hint in the old namespace), the caption -- is one encrypted row with three files, each the encrypted file's url, and the caption} \
     {*}$::test::omemoclient::common -body {
         set ROMEO $::test::omemoclient::ROMEO
         ::test::omemoclient::albumUp
@@ -3332,8 +3350,11 @@ test omemo-client-album-from-a-v2-peer-is-one-album-row {an album romeo seals in
         foreach f $files {
             incr i
             set enc [c message EsfsSource [dict get $f url]]
+            # The first source's hint in the old namespace (push-hint/0, read
+            # until the release after 1.4.0): beside the ciphertext as before.
+            set hns [expr {$i == 1 ? "https://ns.another.im/push-hint/0" : "https://ns.another.im/hints/0"}]
             c conn feed [::test::omemoclient::romeoSends [dict get $f url] v2 \
-                [list [j no-push -ns https://ns.another.im/push-hint/0 -kind sources]] \
+                [list [j no-push -ns $hns -kind sources]] \
                 [list [j attach-to -ns urn:xmpp:message-attaching:1 -id $aid] \
                       [j sources -ns urn:xmpp:sfs:0 -id s$i { j #as-is $enc }] \
                       [j fallback -ns urn:xmpp:fallback:0 -for urn:xmpp:sfs:0 { j body }]]]

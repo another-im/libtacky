@@ -1,9 +1,12 @@
 # Silent messages (`https://ns.another.im/silent/0`)
 
+> **Superseded by [hints-0.md](hints-0.md)** (since 1.4.0): `<silent xmlns='https://ns.another.im/hints/0'/>` is written instead, and this namespace is read (and advertised) beside it.
+> Read for one release, then removed. What follows describes the old name.
+
 | | |
 |---|---|
 | **Namespace** | `https://ns.another.im/silent/0` (an element on a `<message/>`) |
-| **Status** | Implemented |
+| **Status** | Legacy since v1.4.0: read and advertised, never written; superseded by [hints-0.md](hints-0.md), removed in the release after 1.4.0 |
 | **Since** | v1.1.4 |
 | **Code** | `tacky/xmpp/modules/message.tcl` (`SilentEl`, `WithSilent`, `IsSilent`, the sends' `silent` argument, `WriteOrFail`, Classify), `tacky/xmpp/modules/messagestore.tcl` (the `silent` column), `tacky/xmpp/modules/omemo.tcl` (`SERVER_SIDE`: read outside the envelope only), `tacky/xmpp/modules/notify.tcl` (`<Notify>`'s `silent`), `tacky/xmpp/modules/callinbox.tcl` (`<Sealed>`'s), `tacky/xmpp/modules/mtproto.tcl` (a Telegram secret chat's flag), `tacky/xmpp/modules/otr.tcl` (beside an OTR body) |
 | **Disco feature** | `https://ns.another.im/silent/0` (`message.tcl` constructor): this client reads the marker |

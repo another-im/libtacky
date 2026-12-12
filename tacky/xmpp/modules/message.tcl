@@ -95,10 +95,17 @@ tacky::type tacky_message {
     variable HeldRetractions {}
     variable RetractionTimer ""
     typevariable RetractionHoldMs 30000
-    # domain -> 1 or 0: whether its disco#info names SEALED_SIGNALS_FEATURE,
-    # "" while asked; this stream's (OnReady starts it over). SealedSignal.
+    # domain -> 1 or 0: whether its disco#info names SEALED_SIGNALS_FEATURE
+    # (or its old name in OLD_HINTS), "" while asked; this stream's (OnReady
+    # starts it over). SealedSignal.
     variable SealedSignalsSeen {}
-    typevariable SEALED_SIGNALS_FEATURE https://ns.another.im/push/sealed-signals/0
+    typevariable SEALED_SIGNALS_FEATURE https://ns.another.im/hints/0#sealed-signals
+    # The old names of https://ns.another.im/hints/0 (hints-0.md): <silent/>'s
+    # namespace (read by IsSilent, advertised beside hints/0) and the sealed
+    # signals feature (accepted beside the new one). Old names, read until
+    # the release after 1.4.0; remove then.
+    typevariable OLD_HINTS {silent https://ns.another.im/silent/0
+        sealed-signals https://ns.another.im/push/sealed-signals/0}
     typevariable MaxSealedSignalsSeen 1024
     # Signals held for a seal (SendSignal): {chatJid content write
     # deadline-ms} each, and the timer that gives up on them.
@@ -726,7 +733,8 @@ tacky::type tacky_message {
         # XEP-0385), mentions (XEP-0372, and XEP-0513's explicit ones with
         # their room-wide #channel group, 0.1.1's #associations, every role
         # and affiliation of which is read, and #hats), a silent message's
-        # marker (https://ns.another.im/silent/0, silent-0.md), captions
+        # marker (https://ns.another.im/hints/0, hints-0.md, and its old
+        # name in OLD_HINTS), captions
         # (XEP-0367), contact cards (https://ns.another.im/contact/0; polls.tcl
         # says its own), XEP-0439's quick responses and XEP-0380's marker,
         # which its 3.3 has every entity that reads it advertise, and
@@ -736,11 +744,12 @@ tacky::type tacky_message {
                          jabber:x:oob urn:xmpp:sims:1 urn:xmpp:reference:0
                          urn:xmpp:mentions:0 urn:xmpp:mentions:0#channel
                          urn:xmpp:mentions:0#associations urn:xmpp:mentions:0#hats
-                         https://ns.another.im/silent/0 urn:xmpp:message-attaching:1
+                         https://ns.another.im/hints/0 urn:xmpp:message-attaching:1
                          https://ns.another.im/contact/0 urn:xmpp:tmp:quick-response
                          urn:xmpp:eme:0 urn:xmpp:spoiler:0} {
             $client caps addFeature $feature
         }
+        $client caps addFeature [dict get $OLD_HINTS silent]
         set WiredNow [dict create]
         # An 'uploading' row from a previous run was never sent (PUT isn't
         # resumable); reconcile it to 'failed' so the user can retry.
@@ -6491,7 +6500,7 @@ tacky::type tacky_message {
     #            nobody 1:  no <body/> at all (an album's announcement, a
     #                       vote), in the clear only;
     #            outside L: nodes that go beside any encryption, never in it
-    #                       (the <store/> hint, https://ns.another.im/push-hint/0);
+    #                       (the <store/> hint, https://ns.another.im/hints/0);
     #            fallback_body T: the OMEMO fallback body in place of
     #                       FALLBACK_BODY (a sealed album's);
     #            spoiler H: a XEP-0382 spoiler, H its hint ("" for none);
@@ -8566,7 +8575,7 @@ tacky::type tacky_message {
             # XEP-0447 3.3: the url body is the share's fallback, as
             # send_file marks it.
             j fallback -ns urn:xmpp:fallback:0 -for urn:xmpp:sfs:0 { j body }
-            j no-push -ns https://ns.another.im/push-hint/0 -kind sources
+            j no-push -ns $::content::NS_HINTS -kind sources
             j store -ns urn:xmpp:hints
         }]
     }
@@ -8596,7 +8605,7 @@ tacky::type tacky_message {
             j body -body $::xmpp::client::omemo::FALLBACK_BODY
             j encryption -ns urn:xmpp:eme:0 -namespace \
                 [::xmpp::client::omemo::ns [expr {$v2 ? "v2" : "legacy"}]]
-            j no-push -ns https://ns.another.im/push-hint/0 -kind sources
+            j no-push -ns $::content::NS_HINTS -kind sources
             j store -ns urn:xmpp:hints
         }]
     }
@@ -12834,7 +12843,8 @@ tacky::type tacky_message {
         set ok 0
         if {[xsearch $stanza -get @type] eq "result"} {
             foreach f [xsearch $stanza query feature] {
-                if {[xsearch $f -get @var] eq $SEALED_SIGNALS_FEATURE} { set ok 1 }
+                if {[xsearch $f -get @var] in [list $SEALED_SIGNALS_FEATURE \
+                        [dict get $OLD_HINTS sealed-signals]]} { set ok 1 }
             }
         }
         dict set SealedSignalsSeen $domain $ok
@@ -15069,7 +15079,7 @@ tacky::type tacky_message {
     # 1: the archive's copy of a 1:1 or PM message of ours (reconcile).
     method Classify {chatJid msgNode ts ids {clock server} {archivedOwn 0}} {
         # Read off the stanza as it came, outside any encryption
-        # (docs/protocol/silent-0.md).
+        # (docs/protocol/hints-0.md).
         set silent [IsSilent $msgNode]
         # An error stanza reports a failed delivery; it is never content.
         # What it echoes back describes the original message, so storing any
@@ -19868,10 +19878,10 @@ proc stanza_occupant_id {msgNode} {
     return [xsearch $msgNode occupant-id -ns urn:xmpp:occupant-id:0 -get @id]
 }
 
-# https://ns.another.im/silent/0 (docs/protocol/silent-0.md): the marker a silent
+# https://ns.another.im/hints/0 (docs/protocol/hints-0.md): the marker a silent
 # message carries beside everything else, outside any encryption.
 proc SilentEl {} {
-    j silent -ns https://ns.another.im/silent/0
+    j silent -ns https://ns.another.im/hints/0
 }
 
 # The stanza with the silent marker as a direct child, once.
@@ -19881,15 +19891,17 @@ proc WithSilent {stanza} {
     return $stanza
 }
 
-# Whether a message asks to be announced quietly: https://ns.another.im/silent/0's
-# <silent/> or XEP-0334's proposed <no-notify/>, as a direct child (one
+# Whether a message asks to be announced quietly: https://ns.another.im/hints/0's
+# <silent/> (or its old namespace, tacky_message OLD_HINTS) or XEP-0334's
+# proposed <no-notify/>, as a direct child (one
 # inside an encryption is never read: omemo.tcl SERVER_SIDE drops it from
 # the decrypted message).
 proc IsSilent {msgNode} {
     foreach c [dict getdef $msgNode children {}] {
         set tag [dict get $c tag]
         set ns [dict get $c ns]
-        if {($tag eq "silent" && $ns eq "https://ns.another.im/silent/0")
+        if {($tag eq "silent" && $ns in [list https://ns.another.im/hints/0 \
+                    [dict get $::tacky_message::OLD_HINTS silent]])
                 || ($tag eq "no-notify" && $ns eq "urn:xmpp:hints")} { return 1 }
     }
     return 0

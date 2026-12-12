@@ -13,7 +13,7 @@
 # `type='chat'` to that full JID with XEP-0334's <no-copy/>, <no-store/> and
 # <no-permanent-store/>, XEP-0280's <private/> and XEP-0380's
 # <encryption namespace='urn:xmpp:otr:0' name='OTR'/> beside the OTR body
-# (XEP-0364) and https://ns.another.im/push-hint/0's <no-push kind='otr'/>, so no
+# (XEP-0364) and https://ns.another.im/hints/0's <no-push kind='otr'/>, so no
 # archive keeps it, no carbon copies it to our other devices and no push
 # service hears of it. Nothing else is sent to it: no receipt, no chat marker, no chat
 # state (message.tcl). XEP-0364 carries only the body inside OTR, so a chat
@@ -143,7 +143,8 @@ namespace eval ::tacky::xmpp::client::otr {
     variable NS_CARBONS urn:xmpp:carbons:2
     variable NS_EME     urn:xmpp:eme:0
     variable NS_OTR     urn:xmpp:otr:0
-    variable NS_PUSH    https://ns.another.im/push-hint/0
+    # <silent/> and <no-push/> (hints-0.md).
+    variable NS_OWN_HINTS https://ns.another.im/hints/0
     # The disco feature that says a device takes OTR: XEP-0378's
     # urn:xmpp:otr:0. Ours, https://ns.another.im/otr/0, is gone since 1.4.0
     # (otr-0.md): a 1.3.10 peer advertises both.
@@ -664,9 +665,9 @@ tacky::type tacky_otr {
     method Wire {jid body {id ""} {silent 0}} {
         if {$id eq ""} { set id otr[incr Seq]-[tacky::clock microseconds] }
         $client write [j message -to $jid -type chat -id $id {
-            # Sent quietly (silent-0.md): the marker beside the OTR body,
+            # Sent quietly (hints-0.md): the marker beside the OTR body,
             # which no server can read.
-            if {$silent} { j silent -ns https://ns.another.im/silent/0 }
+            if {$silent} { j silent -ns $::tacky::xmpp::client::otr::NS_OWN_HINTS }
             j body -body $body
             j encryption -ns $::tacky::xmpp::client::otr::NS_EME \
                 -namespace $::tacky::xmpp::client::otr::NS_OTR
@@ -674,11 +675,11 @@ tacky::type tacky_otr {
                 j $hint -ns $::tacky::xmpp::client::otr::NS_HINTS
             }
             j private -ns $::tacky::xmpp::client::otr::NS_CARBONS
-            # No push for any of it (push-hint-0.md, kind otr): a push
+            # No push for any of it (hints-0.md, kind otr): a push
             # would tell the account's push service, and through it the
             # platform's, when a secret chat talks. A device asleep reads
             # it when its stream resumes.
-            j no-push -ns $::tacky::xmpp::client::otr::NS_PUSH -kind otr
+            j no-push -ns $::tacky::xmpp::client::otr::NS_OWN_HINTS -kind otr
         }]
     }
 

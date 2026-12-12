@@ -1074,13 +1074,15 @@ namespace eval ::xmpp::client::omemo {
     # claim about the server. PEER_SIGNALS have no content of their own
     # (receipts, markers, chat states). Everything else is content, and comes
     # from the envelope or not at all.
-    # https://ns.another.im/silent/0 and XEP-0334's proposed <no-notify/> are the
-    # servers' too (docs/protocol/silent-0.md): a push service decides by
-    # them, so they stand beside the ciphertext, and one inside an envelope
-    # is not read.
+    # https://ns.another.im/hints/0's <silent/> and XEP-0334's proposed
+    # <no-notify/> are the servers' too (docs/protocol/hints-0.md): a push
+    # service decides by them, so they stand beside the ciphertext, and one
+    # inside an envelope is not read. https://ns.another.im/silent/0 is the
+    # old name, read until the release after 1.4.0; remove then.
     variable SERVER_SIDE {
         urn:xmpp:hints                        {store no-store no-permanent-store no-copy no-notify}
-        https://ns.another.im/silent/0                    silent
+        https://ns.another.im/hints/0         silent
+        https://ns.another.im/silent/0        silent
         urn:xmpp:sid:0                        {stanza-id origin-id}
         urn:xmpp:delay                        delay
         urn:xmpp:occupant-id:0                occupant-id
