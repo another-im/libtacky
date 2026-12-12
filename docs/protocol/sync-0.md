@@ -275,7 +275,10 @@ Rules:
   sending anything, bytes that would take the node past 900, counting the
   hashes our own items of that audience name (read at every start, a lazy
   item's too) and the bytes put and not yet named; a hash already there
-  costs nothing. The refusal has the quota's words (`shared put_blob:
+  costs nothing; bytes on their way count from the moment they are sent,
+  so puts side by side cannot pass it together, and bytes put that no item
+  names are retracted after our next publish or retraction, else at a
+  sign-in an hour or more later. The refusal has the quota's words (`shared put_blob:
   storage full: …`, errorcode `TACKY SHARED NODE_FULL`). 900 parts of 73728
   bytes are about 63 MiB, the most an account keeps as saved items (§7.1).
   A deployment that wants more raises `max_items_node`; libtacky's limit

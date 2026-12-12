@@ -53,6 +53,11 @@ tacky::type tacky_shared {
     # the oldest items without a word. A deployment wanting more raises
     # mod_pubsub's max_items_node; this stays conservative.
     typevariable DATA_NODE_MAX 900
+    # A blob put here that no item names is retracted after the next
+    # publish or retraction of ours (Sweep), or, when none comes, at the
+    # first sign-in at least STALE_PUT_S after it went up (SweepStale): an
+    # item no host ever published does not hold its place for good.
+    typevariable STALE_PUT_S 3600
     typevariable LAZY_PREFIX saved.
     typevariable FETCH_MAX 64
     typevariable FETCH_BATCH 8
@@ -66,6 +71,12 @@ tacky::type tacky_shared {
     # way, deduplicated across calls); token -> {left N fetched L missing L
     # command C} (FetchCalls).
     variable Lazy {}
+    # Audience -> hash -> 1 for the blobs put_blob sent and the server has
+    # not answered yet: counted against DATA_NODE_MAX like the held ones,
+    # so puts side by side cannot pass it together. Released by the answer
+    # (OnBlobPublished, whatever it says), a send that throws, or the
+    # session's end (<Disconnect>).
+    variable PutsInFlight {}
     variable FetchCalls {}
     variable FetchSerial 0
     # {jid audience} -> 1 once read whole this session.
@@ -79,7 +90,7 @@ tacky::type tacky_shared {
             $client caps addFeature $BASE/$aud+notify
         }
         $client bus subscribe $self <Ready> [mymethod OnReady]
-        $client bus subscribe $self <Disconnect> [mymethod OnDown]
+        $client bus subscribe $self <Disconnect> [mymethod OnDisconnect]
         $client bus subscribe $self <Interrupted> [mymethod OnDown]
     }
 
@@ -99,13 +110,57 @@ tacky::type tacky_shared {
         set ReadNodes {}
         set Asked {}
         if {![catch {$client anonymous} anon] && $anon} return
-        # Our own items, as every device of ours keeps them.
-        $self Refresh [$self Own] ""
+        # Our own items, as every device of ours keeps them; then the blobs
+        # put here long ago that none of them names.
+        $self Refresh [$self Own] [mymethod SweepStale]
+    }
+
+    # The blobs put here at least STALE_PUT_S ago (or at a time not
+    # recorded, put by a build before this) that no item of ours names:
+    # retracted, so a put whose item never came does not hold a place of
+    # the data node for good. Run once our own nodes are read.
+    method SweepStale {args} {
+        set named {}
+        dict for {key item} [$self Items [$self Own]] {
+            foreach b [dict get $item blobs] { dict set named [list [dict get $item audience] [dict get $b hash]] 1 }
+        }
+        set puts [$self Meta puts]
+        set before [expr {[tacky::clock seconds] - $STALE_PUT_S}]
+        set m [$self Meta blobs]
+        set dropped {}
+        dict for {aud hashes} $m {
+            set keep {}
+            foreach h $hashes {
+                if {[dict exists $named [list $aud $h]] || [dict getdef $puts $h 0] > $before} {
+                    lappend keep $h
+                    continue
+                }
+                lappend dropped $h
+                $client pubsub retract -node [DataNode $aud] -id $h -command [list apply {{r} {}}] \
+                    -onerror [mymethod BlobRetractFailed $h]
+            }
+            dict set m $aud $keep
+        }
+        if {[llength $dropped]} {
+            $self PutMeta blobs $m
+            foreach h $dropped { dict unset puts $h }
+            $self PutMeta puts $puts
+            $self ReleaseBytes $dropped
+        }
+    }
+
+    # The session's end: its requests are over, so what was on its way
+    # holds no place any more (an interruption a resume may bridge keeps
+    # them).
+    method OnDisconnect {args} {
+        set PutsInFlight {}
+        $self OnDown {*}$args
     }
 
     method OnDown {args} {
         set ReadNodes {}
         set Asked {}
+
         # A fetch on its way when the stream went is answered by the iq's
         # own refusal (OnFetched, missing); nothing more here.
     }
@@ -588,14 +643,27 @@ tacky::type tacky_shared {
         }
         set h [Hex $data]
         set held [$self DataHashes $aud]
-        if {$h ni $held && [llength $held] >= $DATA_NODE_MAX} {
-            return -code error -errorcode {TACKY SHARED NODE_FULL} \
-                "shared put_blob: storage full: the $aud data node holds its item limit of $DATA_NODE_MAX (resource-constraint)"
+        if {$h ni $held} {
+            if {[llength $held] >= $DATA_NODE_MAX} {
+                return -code error -errorcode {TACKY SHARED NODE_FULL} \
+                    "shared put_blob: storage full: the $aud data node holds its item limit of $DATA_NODE_MAX (resource-constraint)"
+            }
+            # Its place taken now, before anything goes out.
+            dict set PutsInFlight $aud $h 1
         }
         set item [j item -id $h { j data -ns $NS_DATA -body [binary encode base64 $data] }]
-        $self Probe $aud [DataNode $aud] [mymethod PublishProbed [DataNode $aud] $item [Fields $aud] \
-            [mymethod OnBlobPublished $aud $h $data $type $command $onerror]]
+        if {[catch {
+            $self Probe $aud [DataNode $aud] [mymethod PublishProbed [DataNode $aud] $item [Fields $aud] \
+                [mymethod OnBlobPublished $aud $h $data $type $command $onerror]]
+        } err opts]} {
+            $self ReleasePending $aud $h
+            return -options $opts $err
+        }
         return
+    }
+
+    method ReleasePending {aud h} {
+        if {[dict exists $PutsInFlight $aud $h]} { dict unset PutsInFlight $aud $h }
     }
 
     # The distinct items our data node of $aud holds as far as we know:
@@ -603,7 +671,8 @@ tacky::type tacky_shared {
     # server at every start, a lazy saved.* item's too, so the count is
     # right after a restart and on another device) and those put here and
     # not named yet (Meta blobs, until a publish or a retraction sweeps
-    # them). put_blob holds it under DATA_NODE_MAX.
+    # them; SweepStale), and those on their way (PutsInFlight). put_blob holds
+    # it under DATA_NODE_MAX.
     method DataHashes {aud} {
         set out [dict create]
         dict for {key item} [$self Items [$self Own]] {
@@ -611,6 +680,7 @@ tacky::type tacky_shared {
             foreach b [dict get $item blobs] { dict set out [dict get $b hash] 1 }
         }
         foreach h [dict getdef [$self Meta blobs] $aud {}] { dict set out $h 1 }
+        foreach h [dict keys [dict getdef $PutsInFlight $aud {}]] { dict set out $h 1 }
         dict keys $out
     }
 
@@ -637,6 +707,7 @@ tacky::type tacky_shared {
     }
 
     method OnBlobPublished {aud h data type command onerror made stanza} {
+        $self ReleasePending $aud $h
         if {[xsearch $stanza -get @type] eq "error"} {
             set cond [Condition $stanza]
             set code [expr {[$self Unsupported $cond] ? {TACKY SHARED UNSUPPORTED} : [list TACKY SHARED $cond]}]
@@ -653,6 +724,9 @@ tacky::type tacky_shared {
         set m [$self Meta blobs]
         dict set m $aud $mine
         $self PutMeta blobs $m
+        set puts [$self Meta puts]
+        dict set puts $h [tacky::clock seconds]
+        $self PutMeta puts $puts
         set r [dict create hash $h bytes [string length $data] type $type cached 1]
         if {$command ne ""} { {*}$command $r }
     }

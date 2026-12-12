@@ -345,6 +345,66 @@ test shared-a-data-node-holds-at-most-900-items {put_blob takes the 900th distin
         lappend out [llength [$::_client shared DataHashes whitelist]] [lindex [shared_put one-too-many whitelist] 0]
     } -result {899 ok 1 error 1 NODE_FULL 0 ok ok 2 1 ok}
 
+test shared-puts-side-by-side-hold-the-data-node-limit {put_blobs sent side by side with the data node at 890 take a place each before anything goes out: exactly 10 go out and the rest are refused NODE_FULL with nothing sent; a pending or held hash put again costs nothing; a refused put frees its place; the session's end frees what is on its way} \
+    {*}$shared_env -body {
+        shared_up
+        set seeded [lmap i [lrange [lsearch -all [lrepeat 1000 x] x] 0 889] { format %064x $i }]
+        $::_client shared PutMeta blobs [dict create whitelist $seeded]
+        $::_client conn clear
+        set codes {}
+        for {set i 0} {$i < 14} {incr i} {
+            if {[catch {$::_client shared put_blob -data part-$i -audience whitelist \
+                    -command {apply {{r} {}}} -onerror {apply {{m} {}}}} m o]} {
+                lappend codes [lindex [dict get $o -errorcode] 2]
+            } else {
+                lappend codes sent
+            }
+        }
+        set out [list [llength [lsearch -all $codes sent]] [llength [lsearch -all $codes NODE_FULL]]]
+        # Put again while on its way, and once held: no place taken.
+        lappend out [catch {$::_client shared put_blob -data part-0 -audience whitelist -command {apply {{r} {}}}}]
+        shared_settle
+        lappend out [shared_data_puts whitelist] [llength [$::_client shared DataHashes whitelist]] \
+            [catch {$::_client shared put_blob -data part-1 -audience whitelist -command {apply {{r} {}}}}]
+        shared_settle
+        # A refused put frees its place.
+        set m [$::_client shared Meta blobs]
+        dict set m whitelist [lrange [dict get $m whitelist] 0 898]
+        $::_client shared PutMeta blobs $m
+        ::drafts_srv refuse "$BASE/whitelist#data" internal-server-error
+        lappend out [lindex [shared_put refused-one whitelist] 0] [llength [$::_client shared DataHashes whitelist]]
+        ::drafts_srv accept "$BASE/whitelist#data"
+        # On its way when the session ends: freed.
+        $::_client shared put_blob -data lost-one -audience whitelist -command {apply {{r} {}}}
+        set during [llength [$::_client shared DataHashes whitelist]]
+        $::_client shared OnDisconnect
+        lappend out $during [llength [$::_client shared DataHashes whitelist]]
+    } -result {10 4 0 11 900 0 error 899 900 899}
+
+test shared-a-blob-no-item-names-is-swept-at-a-later-sign-in {a blob put here that no item names is retracted at a sign-in at least STALE_PUT_S after it went up, and leaves the count; one put recently, or one an item names, stays} \
+    {*}$shared_env -body {
+        shared_up
+        foreach b {old-one new-one named-one} { shared_put $b whitelist }
+        set hn [shared_hex named-one]
+        $::_client shared publish -key saved.2222222222222222.0 -value "{}" -audience whitelist -blobs [list $hn]
+        shared_settle
+        # The publish swept the unnamed ones; put two again.
+        shared_put old-one whitelist
+        shared_put new-one whitelist
+        set puts [$::_client shared Meta puts]
+        dict set puts [shared_hex old-one] [expr {[tacky::clock seconds] - 7200}]
+        $::_client shared PutMeta puts $puts
+        $::_client conn clear
+        $::_client shared OnReady
+        shared_settle
+        set retracted [lmap st [$::_client conn get_written] {
+            set id [xsearch $st pubsub retract item -get @id]
+            if {$id eq ""} continue; set id
+        }]
+        list [expr {$retracted eq [list [shared_hex old-one]]}] \
+            [lsort [$::_client shared DataHashes whitelist]] 
+    } -result [list 1 [lsort [list [shared_hex new-one] [shared_hex named-one]]]]
+
 test shared-bytes-with-wrong-hash-dropped {bytes whose SHA-256 is not the one named are not kept} \
     {*}$shared_env -body {
         shared_up
