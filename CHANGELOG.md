@@ -1,6 +1,26 @@
 # Changes
 
-## Unreleased
+## 1.4.0-beta1 — 2026-12-12
+
+The first beta of the 1.4 line; no C ABI change. **The update is one-way.**
+A device on 1.3.x beside updated devices of the same account stops syncing
+with them, both ways, the mute list, pinned chats, chats marked unread,
+groups of rooms, a MUX room's listed channels, the senders trusted for
+auto-download, the per-chat OMEMO choices, the OMEMO trust decisions (XEP-0450
+trust messages still cross) and the Matrix verification data, until it is
+updated; its own lists are merged in when it is, and nothing is lost. Update
+every device of an account. There is no way back: an updated device moves its
+lists into the sync store and deletes the old nodes. An own device trusted on
+1.3.x by a bare tap ("Trust blind" too) counts as verified after the update
+(history transfer unasked, the verified sync tiers, the Matrix seeds) until
+its trust is taken back. In it: own devices verify each other by eight emoji
+(verify/0) and are trusted only through a comparison; history/0 asks nobody;
+the sync store's three tiers with ten lists folded into them; WebXDC apps
+(XEP-0491: describe, file, inspect over a bounded zip reader) and a Telegram
+bot's web apps through the gateway; saved GIFs and apps kept in the account's
+own PEP; `file upload` from the host's bytes; OTR by XEP-0378 and the people
+directory by XEP-0077; scheduled messages, otr/0, directory/0 and the readers
+of drafts/1 and p2p/0 removed.
 
 Added
 - Interactive verification of another device of the account
