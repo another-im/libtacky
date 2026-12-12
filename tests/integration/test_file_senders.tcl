@@ -6,7 +6,9 @@
 # moderator, and by the occupant id after he left where the room vouches
 # for ids -- and refused while he is a stranger, unless she trusts him.
 # The fetch itself is test_file.tcl's: the rig's upload service is on the
-# loopback, which an automatic fetch never dials (the host half).
+# loopback, which an automatic fetch never dials (the host half). And a
+# sender juliet trusts on one device is trusted on her second one once the
+# two verified each other (the sync store's verified tier, since 1.3.11).
 package require tcltest
 namespace import ::tcltest::*
 package require tacky::testhelpers::integration
@@ -46,7 +48,42 @@ namespace eval ::test::senders_int {
     }
 
     proc cleanup {} {
+        variable B
+        if {$B ne ""} { catch {$B destroy} }
+        set B ""
         catch {tacky destroy}
+    }
+
+    variable B ""
+
+    proc settle {ms} {
+        variable n
+        set v [namespace current]::settled[incr n]
+        after $ms [list set $v 1]
+        vwait $v
+    }
+
+    proc waitUntil {script {ms 30000}} {
+        set deadline [expr {[clock milliseconds] + $ms}]
+        while {[clock milliseconds] < $deadline} {
+            if {[uplevel 1 [list expr $script]]} return
+            settle 100
+        }
+        error "never true within ${ms} ms: $script"
+    }
+
+    # Juliet's second device: another libtacky client of her account beside
+    # the `tacky` one, with a store of its own, its identity up.
+    proc twin {} {
+        variable B
+        variable HOST
+        set B [tacky_client [namespace current]::julietb -username juliet \
+            -password julietpass -host $HOST -resource b[clock microseconds] -owner ::tacky \
+            -core [tacky::xmpp::session::core_open] {*}[server_args]]
+        $B connect
+        waitUntil {[jid resource [$B cget -jid]] ne "" && [$B conn isReady]}
+        waitUntil {[$B omemo device_id] != 0}
+        return $B
     }
 
     # Join the room as $nick; the first one creates it (an instant room)
@@ -133,6 +170,26 @@ namespace eval ::test::senders_int {
             lappend out gone=[expr {$occ eq "" ? 1 : [admitted $row]}] \
                 nickAlone=[tacky file sender_admitted -acc $JULIET -from $ROOM/romeo]
         } -result {stranger=0 trusted=1 untrusted=0 contact=1 gone=1 nickAlone=0}
+
+    test senders-int-a-sender-trusted-on-one-device-is-trusted-on-the-other \
+        {two devices of juliet's that verified each other: a sender trusted on the one is trusted on the other through the sync store's verified tier, and untrusted there once untrusted} \
+        {*}$common -body {
+            variable JULIET
+            set A [tacky client $JULIET]
+            set B [twin]
+            set devA [$A omemo device_id]
+            set devB [$B omemo device_id]
+            waitUntil {![catch {$A omemo trust -jid $JULIET -device $devB -state trusted}]}
+            waitUntil {![catch {$B omemo trust -jid $JULIET -device $devA -state trusted}]}
+            settle 2000
+            set who friend[clock microseconds]@example.local
+            $A file trust_sender -jid $who
+            waitUntil {$who in [lmap e [$B file trusted_senders] { dict get $e jid }]}
+            set out [list trusted=[$B file sender_admitted -from $who/phone]]
+            $A file untrust_sender -jid $who
+            waitUntil {$who ni [lmap e [$B file trusted_senders] { dict get $e jid }]}
+            lappend out untrusted=[$B file sender_admitted -from $who/phone]
+        } -result {trusted=1 untrusted=0}
 }
 
 cleanupTests
