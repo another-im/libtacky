@@ -180,6 +180,16 @@ Host-visible
   (history-0.md §5, omemo-trust-0.md §7, sealed-1.md §7, verify-0.md §5).
   A Conversations backup's TRUSTED own device is imported undecided.
 
+Security
+- `matrix trust -trust verified` on a Megolm device of the account's own
+  Matrix user no longer trusts the OMEMO device bound to it (megolm-0
+  §8.3): a bare tap is no comparison, so that OMEMO device stays as it was
+  and is not answered by history/0, believed as a signer of the synced
+  lists or given the Matrix seeds. A SAS or the cross-signing chain still
+  crosses, a block too, and a contact's devices are unchanged. A tap
+  stored before 1.4.0 does not cross either when the binding is judged
+  again.
+
 Fixed
 - A sync store bucket put up over one its publisher could not read no
   longer deletes entries account-wide. On the verified and secret tiers

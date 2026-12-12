@@ -861,6 +861,78 @@ test megolm-one-trust-decision-both-ways \
         lappend out [::mgx::trustOf d [::mgx::mxid c] [::mgx::dev c]]
     } -result {verified trusted blocked}
 
+# An own OMEMO device is trusted only through a comparison (OWN_VERIFY,
+# since 1.4.0; pte_seal OwnDeviceVerified): a bare `matrix trust ...
+# verified` on a device of our own Matrix user stays on the Megolm side,
+# while a SAS or a cross-signing chain still crosses, and a block too.
+proc ::mgx::ownBound {} {
+    ::mgx::up {c e}
+    c matrix devices -mxid [::mgx::mxid c]
+    c matrix BindingsOf [::mgx::mxid c]
+    ::mgx::pump
+    foreach x [c matrix devices -mxid [::mgx::mxid c]] {
+        if {[dict get $x device_id] eq [::mgx::dev e]} { return [dict get $x bound] }
+    }
+    return ""
+}
+proc ::mgx::ownOmemo {} {
+    set edev [e omemo VoiceDevice]
+    set hd [c omemo handle]
+    list [dict get [c omemo Row $::mgx::JULIET $edev] trust] \
+        [::tacky_pte_seal::OwnDeviceVerified $hd $::mgx::JULIET $edev] [c history Verified $hd $edev]
+}
+
+test megolm-a-tap-on-an-own-device-does-not-trust-its-omemo-device \
+    {juliet taps her other device verified (matrix trust): the Megolm device is verified, its bound OMEMO device stays undecided, is no verified own device for pte_seal and is not one history answers; a binding judged again later (OMEMO's trust told) leaves it so} \
+    {*}$::mgx::common -body {
+        set bound [::mgx::ownBound]
+        c matrix trust -mxid [::mgx::mxid e] -device [::mgx::dev e] -trust verified
+        ::mgx::pump
+        set out [list $bound [::mgx::trustOf c [::mgx::mxid e] [::mgx::dev e]] {*}[::mgx::ownOmemo]]
+        c matrix OnOmemoTrust $::mgx::JULIET
+        ::mgx::pump
+        lappend out {*}[::mgx::ownOmemo]
+    } -result {1 verified undecided 0 0 undecided 0 0}
+
+test megolm-a-tap-on-an-own-device-stored-before-1.4.0-does-not-cross-later \
+    {a manual verification of an own Megolm device already in the store (an older version's tap) never crosses when the binding is judged again} \
+    {*}$::mgx::common -body {
+        ::mgx::ownBound
+        set k device/[::mgx::mxid e]/[::mgx::dev e]
+        set d [c matrix Get $k]
+        dict set d trust verified
+        dict set d verified_by manual
+        c matrix Put $k $d
+        c matrix BindingsOf [::mgx::mxid c]
+        ::mgx::pump
+        ::mgx::ownOmemo
+    } -result {undecided 0 0}
+
+test megolm-a-sas-or-a-chain-on-an-own-device-trusts-its-omemo-device \
+    {an own Megolm device verified by a SAS, and one verified through the cross-signing chain, cross to the bound OMEMO device as before; a block crosses too} \
+    {*}$::mgx::common -body {
+        ::mgx::ownBound
+        set k device/[::mgx::mxid e]/[::mgx::dev e]
+        set out {}
+        foreach by {sas master} {
+            set d [c matrix Get $k]
+            dict set d trust verified
+            dict set d verified_by $by
+            c matrix Put $k $d
+            c matrix BindingsOf [::mgx::mxid c]
+            ::mgx::pump
+            lappend out {*}[::mgx::ownOmemo]
+            dict set d trust unverified
+            dict set d verified_by ""
+            c matrix Put $k $d
+            c omemo SetTrust -jid $::mgx::JULIET -device [e omemo VoiceDevice] -state undecided
+            ::mgx::pump
+        }
+        c matrix trust -mxid [::mgx::mxid e] -device [::mgx::dev e] -trust blocked
+        ::mgx::pump
+        lappend out [lindex [::mgx::ownOmemo] 0]
+    } -result {trusted 1 1 trusted 1 1 untrusted}
+
 test megolm-a-forged-binding-binds-nothing \
     {an item whose <omemo/> names juliet's OMEMO device under signatures that are not hers is no binding: verifying that OMEMO device verifies nothing of the forged Megolm device} \
     {*}$::mgx::common -body {

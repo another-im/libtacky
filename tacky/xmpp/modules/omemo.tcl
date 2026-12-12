@@ -5239,7 +5239,8 @@ tacky::type tacky_omemo {
     # (matrix.tcl, megolm-0 §8.3). This device's identity key as its rows
     # keep it (32 bytes), "" without one; a peer device's, "" when we hold
     # no key of it; and the user's word on a bound device carried over: a
-    # Megolm verification verifies the OMEMO device, a block untrusts it.
+    # Megolm verification verifies the OMEMO device (an own one only by a
+    # SAS or the cross-signing chain), a block untrusts it.
     method MegolmIdentity {} {
         if {!$HaveExtension || $Keys eq "" || $accountJid eq ""} { return "" }
         tacky::omemo::ratchet store identity $Keys
@@ -5251,7 +5252,11 @@ tacky::type tacky_omemo {
         if {$key eq ""} { return "" }
         binary decode hex $key
     }
-    method MegolmVerified {jid dev} {
+    # COMPARED 0 (a bare tap, matrix trust's `manual`) never trusts a
+    # device of the account's own: only a comparison does (OWN_VERIFY,
+    # since 1.4.0; pte_seal OwnDeviceVerified).
+    method MegolmVerified {jid dev compared} {
+        if {!$compared && ([catch {jid norm [jid bare $jid]} b] || $b eq $accountJid)} return
         set row [$self Row $jid $dev]
         if {$row eq "" || [dict get $row trust] eq "compromised"} return
         if {[TrustLevel $row] eq "verified"} return

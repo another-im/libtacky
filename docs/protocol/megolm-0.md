@@ -541,7 +541,9 @@ decision on either is a decision on both:
 - an OMEMO device the user verified (a fingerprint compared, a QR, a
   device link) makes its Megolm device verified;
 - a finished SAS, or a cross-signing chain, makes the bound OMEMO device
-  verified;
+  verified; so does the user's word alone on a contact's device, never on
+  a device of the reader's own account, which only a comparison makes
+  trusted (since 1.4.0; omemo-trust-0.md §7);
 - `blocked` crosses the same way; blind trust (OMEMO's "trust on first
   use") verifies nothing here.
 

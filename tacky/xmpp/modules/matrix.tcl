@@ -6823,7 +6823,9 @@ tacky::type tacky_matrix {
         if {[dict get $v verify] ne "ok"} { return $unbound }
         # One decision: a verified OMEMO device verifies this one; blocked
         # crosses both ways; this one verified (a SAS, a chain) verifies
-        # the OMEMO device.
+        # the OMEMO device; a tap (`manual`) does too for a contact's, never
+        # for one of the account's own, which only a comparison trusts
+        # (OWN_VERIFY, since 1.4.0: MegolmVerified's COMPARED).
         set trust [dict get $d trust]
         set otrust [dict getdef $v trust ""]
         if {$otrust in {untrusted compromised} && $trust ne "blocked"} {
@@ -6831,7 +6833,7 @@ tacky::type tacky_matrix {
         } elseif {[dict getdef $v verified 0] && $trust eq "unverified"} {
             $self SetTrust $mxid $dev verified omemo
         } elseif {$trust eq "verified" && ![dict getdef $v verified 0] && [dict get $d verified_by] ne "omemo"} {
-            catch {$client omemo MegolmVerified $jid $od}
+            catch {$client omemo MegolmVerified $jid $od [expr {[dict get $d verified_by] in {sas master}}]}
         } elseif {$trust eq "blocked" && [dict get $d verified_by] eq "user"} {
             catch {$client omemo MegolmBlocked $jid $od}
         } elseif {$trust eq "verified" && [dict get $d verified_by] eq "omemo" && ![dict getdef $v verified 0]} {
