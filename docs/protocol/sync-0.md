@@ -2,11 +2,11 @@
 
 | | |
 |---|---|
-| **Namespaces** | `https://ns.another.im/sync/0` (the private store: node and payloads), `https://ns.another.im/shared/0` (items shared with contacts: nodes and payloads; the bytes in `…#data`) |
+| **Namespaces** | `https://ns.another.im/sync/0` (the private store: payloads, and the nodes `…/sync/0`, `…/sync/0#verified`, `…/sync/0#secret`), `https://ns.another.im/shared/0` (items shared with contacts: nodes and payloads; the bytes in `…#data`) |
 | **Status** | Implemented (docs/features.md: 🔵 MOSTLY) |
-| **Since** | v1.3.0 |
+| **Since** | v1.3.0; the verified and secret tiers and libtacky's own entries since 1.3.11 |
 | **Code** | `tacky/xmpp/modules/sync.tcl` (the store), `tacky/xmpp/modules/shared.tcl` (shared items), `tacky/xmpp/modules/cleanup.tcl` (the 1.3 betas' data deleted once), `tacky/xmpp/modules/pte_seal.tcl` (the seal) |
-| **Disco feature** | `https://ns.another.im/sync/0+notify`; `https://ns.another.im/shared/0/open+notify`, `…/presence+notify`, `…/roster+notify`, `…/whitelist+notify` |
+| **Disco feature** | `https://ns.another.im/sync/0+notify`, `https://ns.another.im/sync/0#verified+notify`, `https://ns.another.im/sync/0#secret+notify` (since 1.3.11); `https://ns.another.im/shared/0/open+notify`, `…/presence+notify`, `…/roster+notify`, `…/whitelist+notify` |
 | **Depends on** | XEP-0060, XEP-0163, XEP-0223, XEP-0477, [sealed-1.md](sealed-1.md), [drafts-keys-0.md](drafts-keys-0.md) |
 
 ## 1. Purpose
@@ -38,8 +38,9 @@ An entry is `(ns, key) → value`, with a stamp and its writer:
 
 - `ns`: `shared` for keys every host of the user understands (the
   well-known keys in §7.1), or a host's own name, `[a-z0-9][a-z0-9.-]{0,63}`
-  (a reverse-DNS name is a good choice). `tacky` is refused to hosts
-  (rc8's move kept its marker there; nothing reads it).
+  (a reverse-DNS name is a good choice). `tacky` is refused to hosts: it
+  is libtacky's own (§7.4); its entries are never told to a host. Every
+  version since 1.3.0 accepts it from the wire, keeps and republishes it.
 - `key`: UTF-8, 1 to 1024 bytes, no control characters.
 - `value`: UTF-8 text, 0 to 16384 bytes, only characters XML 1.0 allows.
 - `ts`: a hybrid logical clock in microseconds: a write takes
@@ -48,19 +49,35 @@ An entry is `(ns, key) → value`, with a stamp and its writer:
 - `dev`: the writing device's OMEMO device id. It breaks a tie of `ts`.
 - `del`: a tombstone (a deleted key), kept 90 days.
 
-Limits per account: 1 MiB of keys and values together, 4096 entries
-(tombstones count), 48 KiB per bucket (§3). A write past one is refused
+Limits per node (each tier, §3): 1 MiB of keys and values together, 4096
+entries (tombstones count), 48 KiB per bucket. A write past one is refused
 (`TACKY SYNC FULL`) and changes nothing.
 
 ## 3. The store on the wire
 
-One PEP node, `https://ns.another.im/sync/0`, XEP-0223 options of
+The store is three tiers, one PEP node each, alike in everything but the
+rules a reader and a writer apply to the seal (§6):
+
+| tier | node | signer | recipients | holds | since |
+|---|---|---|---|---|---|
+| open | `https://ns.another.im/sync/0` | usable | usable | hosts' entries; libtacky's chat-list organisation and mute | 1.3.0 |
+| verified | `https://ns.another.im/sync/0#verified` | verified | usable | libtacky's security choices (trust, encryption, auto-download senders) | 1.3.11 |
+| secret | `https://ns.another.im/sync/0#secret` | verified | verified | the Matrix cross-signing seeds | 1.3.11 |
+
+*usable*: an own device OMEMO would encrypt to; *verified*: this device or
+an own device the user verified (not blind trust). Hosts read and write
+the open tier alone; the other two hold `tacky` entries only. Each node
+has the XEP-0223 options of
 [sealed-1.md §4](sealed-1.md#4-node-and-configuration) with
-`pubsub#max_items` `max`. Entries are spread over 64 buckets by the first
+`pubsub#max_items` `max`, its own head and buckets, and its own limits.
+The seal binds `{node, item id}`, so an item copied from one tier into
+another does not open. A device of 1.3.10 or earlier knows the open node
+alone and ignores the others. In each node: Entries are spread over 64 buckets by the first
 byte of `SHA-256(ns 0x00 key)` modulo 64; a bucket is one item, id `b00`
 to `b3f`, created when its first entry is. Item `head` lists the buckets.
 Every item is a sealed XEP-0477 item under `https://ns.another.im/sealed/1`
-(recipients and signer rule `usable`, §6), whose plaintext is:
+(recipients and signer rule of its tier, §6), whose plaintext (the same
+namespace in every tier) is:
 
 ```xml
 <bucket xmlns='https://ns.another.im/sync/0' id='b1c' gc='1756600000000000'>
@@ -144,6 +161,16 @@ newer one.
   what the copy lacks when it is back.
 - A replay of an older item changes nothing: each entry in it is older
   than or equal to what the device holds, or below `gc`.
+- Verified and secret tiers: a bucket or head signed by an own device the
+  user has not verified here is never merged and counts as absent. At the
+  read of a session (once per connect, never on a PEP event, so two
+  devices that disagree do not take turns) a device holding entries of
+  such a bucket publishes its own copy over it at once, and a head of such
+  a device is read past (every bucket) and replaced, naming the buckets
+  left there with an empty `sha` so a device that can read them fetches
+  them. Both are read again when the user's trust in our own devices
+  changes. One merely not sealed to this device keeps the two-minute rule
+  above.
 
 ## 5. Shared items on the wire
 
@@ -214,12 +241,19 @@ Rules:
   stamps and the recipient device ids, not the keys or values. It cannot
   plant or alter an item (signed, [sealed-1.md §7](sealed-1.md#7-security-considerations)).
   It can withhold or delete items; a replay is harmless (§4).
-- Signer and recipients `usable`: an own device OMEMO would encrypt to.
-  Such a device already reads and sends our messages, so trusting its
-  drafts or workspaces adds nothing. A host must not put security
-  decisions (trust, encryption choices) in the store; libtacky keeps its
-  own (omemo-chats, omemo-trust, autofetch-senders) on their nodes under a
-  verified signer.
+- Open tier, signer and recipients `usable`: an own device OMEMO would
+  encrypt to. Such a device already reads and sends our messages, so
+  trusting its drafts, workspaces, pins or mute settings adds nothing. A
+  host must not put security decisions (trust, encryption choices) in the
+  store.
+- Verified tier, signer `verified`: under blind trust a device the server
+  adds to our device list is one OMEMO encrypts to, so it could read the
+  open tier and write to it; it cannot write here. Trust decisions,
+  per-chat encryption and auto-download senders go here: such a device
+  may read them (recipients `usable`), it cannot change them.
+- Secret tier, signer and recipients `verified`: nothing is sealed to a
+  device the user has not verified; only the Matrix cross-signing seeds,
+  which must not reach a device blind trust alone takes, go here.
 - A device without an OMEMO identity keeps the store to itself (`sync
   status` says `local`).
 - Shared items are not encrypted: whoever the access model admits reads
@@ -329,6 +363,64 @@ with `setting get -acc A -key K` (and `setting list`), takes them into its
 own place for a secret chat's draft and pins, and clears them
 (`setting set` with an empty value). A backup leaves them out, as it
 leaves out everything of a secret chat.
+
+### 7.4 libtacky's own entries (space `tacky`, since 1.3.11)
+
+The lists libtacky kept on nodes of their own move into the store, one
+entry per element, so concurrent changes on two devices merge per element
+(the old whole-list nodes lost one side). The type is the key's first
+segment; values are compact JSON; a missing key is the default, a removed
+element a tombstone. Each type's lane fills in its row's details.
+
+| old node | tier | key | value | since |
+|---|---|---|---|---|
+| `mute/0` | open | `mute/<chat>` | `{"muted","mentions","quiet","until","back"}` (the old `<chat/>` attributes; absent ones left out) | 1.3.11 |
+| `chatpins/0` | open | `chatpin/<chat>` | `{"weight":N}`, ascending, ties by key | 1.3.11 |
+| `chatunread/0` | open | `unread/<chat>` | what the old item kept per chat | 1.3.11 |
+| `folders/0` private list | open | `folders/<room>` | `["name",…]` | 1.3.11 |
+| `chatlist-channels/0` | open | `channels/<room>` | `["jid",…]` | 1.3.11 |
+| `autofetch-senders/0` | verified | `sender/<jid>`, `sender/<room>/<occupant-id>` | per old entry | 1.3.11 |
+| `omemo-chats/0` | verified | `omemo-chat/<jid>` | `{"enabled","mode"}` | 1.3.11 |
+| `omemo-trust/0` | verified | `omemo-trust/<jid>/<device>` | `{"fp","state","blind",…}`, the decision's own stamp | 1.3.11 |
+| `matrix-verified/0` | verified | `matrix-verified/<mxid>` | `{"master","signed"}` | 1.3.11 |
+| `matrix-secrets/0` | secret | `matrix-secrets` | `{"master","self","user","backup"}` | 1.3.11 |
+| (marker) | the type's tier | `moved/<type>` | `{}`, never deleted (§7.5) | 1.3.11 |
+
+What stays outside: a room's XEP-0492 `<notify/>` and XEP-0469 `<pinned/>`
+bookmark extensions (other clients and older devices follow them), the
+`folders/0` bookmark extension and its gateway query, and a secret chat's
+(OTR, MTProto) pins and unread state, which stay on the device.
+
+### 7.5 Moving a list into the store (since 1.3.11)
+
+The owner of each type keeps its local copy as the working copy: a local
+change goes into the store, a change from the store is applied locally
+under the type's old rules per element. Once per type and device (marked
+on the device), at the first read of its tier in a session:
+
+1. When this device held the list before (a local copy or stamp), or the
+   tier holds no `moved/<type>` marker, it reads the old node once under
+   the old rules. A fresh device on an account already moved skips this:
+   the old node is stale by then.
+2. It writes every element of the resulting list into the store at the
+   element's own stamp (the list's where elements have none), puts only,
+   never a tombstone for an element the store holds and the list lacks;
+   then applies every entry of the type the store holds newer.
+3. It writes `moved/<type>` and marks the device. From then on the old
+   node is neither read (no handler, no `+notify`) nor published. It is
+   not deleted in 1.3.x; a later release cleans it up.
+
+A device without an OMEMO identity keeps its store local, so its mute
+list is no longer published in clear.
+
+A device of 1.3.10 sees its old nodes as they were last written; it goes
+on reading and writing them, alone or with other 1.3.10 devices, and gets
+no change from updated devices nor they from it, until it updates and step
+2 merges its list in (the union at its stamps: nothing of it is lost; an
+element deleted on another device meanwhile may come back). A room's mute
+and pin keep flowing both ways through the bookmarks. In the open node it
+finds `tacky` entries, which it keeps, merges and republishes unread; the
+verified and secret nodes it does not know.
 
 ## 8. Interoperability
 

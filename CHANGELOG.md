@@ -13,6 +13,18 @@ Added
   the code, one way. `verify undecided` and `<Undecided>` remind of own
   devices the user never decided about, each time one is seen online
   (docs/protocol/verify-0.md).
+- The sync store has three tiers, one node each with the same format
+  and limits per node: the open one of 1.3.0
+  (https://ns.another.im/sync/0), `…/sync/0#verified` (written and believed
+  only when signed by this device or one of ours the user verified) and
+  `…/sync/0#secret` (sealed to verified devices as well). The space
+  `tacky` is libtacky's own: its entries are kept, merged and published
+  like a host's but never told to a host (no `sync <Changed>`). A bucket
+  of the verified or secret tier signed by an own device not verified
+  here is never merged; at a session's read a device holding entries of
+  it publishes its own copy over it. No list moves yet; their owners
+  follow (docs/protocol/sync-0.md §3, §6, §7.4, §7.5). Devices of 1.3.10
+  ignore the two new nodes.
 
 Changed
 - A blind trust the user gives a device (`omemo trust -state trusted

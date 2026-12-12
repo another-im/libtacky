@@ -165,6 +165,14 @@
 # older auto-download hosts list (https://ns.another.im/autofetch/0) is
 # neither read nor written.
 #
+# The sync store (sync.tcl) declares its three tiers resealable, each under
+# its own rules: https://ns.another.im/sync/0 (signer and recipients
+# usable), ...sync/0#verified (signer verified, recipients usable) and
+# ...sync/0#secret (signer and recipients verified, sealed again only to a
+# device the user verified). Since 1.3.11 the lists above move into the
+# verified and secret tiers as one entry per element (docs/protocol/
+# sync-0.md section 7.4), each type's lane its own.
+#
 # Internal (no verbs; chatsync.tcl, pubsub.tcl and the lists' owners):
 #   $client pte_seal sealFor $what $node $itemId $ts $text ?usable|verified?
 #       -> PTE node or ""
@@ -179,7 +187,7 @@
 #   $client pte_seal want $name             (a -lazy list read now, once a session)
 #   $client pte_seal nodeTs $name           (the newest stamp its node showed)
 #   $client pte_seal resealable $node $maxItems ?signer? ?recipients? ?current?
-#       (its items sealed again for a new recipient; `sync` declares its own;
+#       (its items sealed again for a new recipient; `sync` declares each tier;
 #       current: {*}$current check $id $ts $text $itemNode -> 0|1 before,
 #       {*}$current sealed $id $ts once the copy is up)
 

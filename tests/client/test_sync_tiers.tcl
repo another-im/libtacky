@@ -1,0 +1,353 @@
+# Tests for the sync store's tiers (sync.tcl, docs/protocol/sync-0.md
+# sections 3, 6 and 7): the open, verified and secret tiers as nodes of
+# their own (https://ns.another.im/sync/0, ...#verified, ...#secret) with
+# one format; an item of one replayed into another refused; the verified
+# signer rule (a bucket signed by an own device not verified here never
+# merged, published over only at a session's read, read again when the user
+# verifies it); the secret tier sealed to verified devices alone;
+# libtacky's own entries (space `tacky`) through own_set/own_delete/
+# own_get/own_list and watch, never told to a host; the limits per node;
+# sync:<Settled> per tier; a store kept by 1.3.10 read as the open tier.
+# protocols: omemo
+package require tcltest
+namespace import ::tcltest::*
+package require tacky::testhelpers
+package require tacky::draftsharness
+
+set acc user@example.com
+set NS_SYNC https://ns.another.im/sync/0
+set NODE_V https://ns.another.im/sync/0#verified
+set NODE_S https://ns.another.im/sync/0#secret
+
+set tiers_env [tacky_env -mock conn -own-pep 1 -account $acc -extra-setup {
+    set ::tiers_events {}
+    set ::tiers_watch {}
+    set ::tiers_settled {}
+    set ::tiers_saved [list $::tacky_sync::PUBLISH_MS $::tacky_sync::MERGE_JITTER_MS \
+        $::xmpp::client::pte_seal::RESEAL_JITTER_MS]
+    set ::tacky_sync::PUBLISH_MS 0
+    set ::tacky_sync::MERGE_JITTER_MS {0 0}
+    set ::xmpp::client::pte_seal::RESEAL_JITTER_MS {0 0}
+    tacky listen sync <Changed> {apply {{ev} {
+        lappend ::tiers_events [list [dict get $ev -ns] [dict get $ev -key]]
+    }}}
+} -extra-cleanup {
+    lassign $::tiers_saved ::tacky_sync::PUBLISH_MS ::tacky_sync::MERGE_JITTER_MS \
+        ::xmpp::client::pte_seal::RESEAL_JITTER_MS
+    ::drafts_h::cleanup
+    unset -nocomplain ::tiers_events ::tiers_watch ::tiers_settled ::tiers_saved
+}]
+
+proc tiers_up {} { ::drafts_h::up $::_client $::acc laptop }
+proc tiers_settle {} {
+    for {set i 0} {$i < 6} {incr i} {
+        after 5
+        update
+        ::drafts_h::settle $::acc
+    }
+}
+proc tier {name} { $::_client sync tier $name }
+proc tiers_bid {key {ns tacky}} { ::tacky_sync::BidOf $ns $key }
+
+# Keys $stem0 $stem1 ... of space $ns that fall in bucket $bid, $n of them.
+proc tiers_keys_in {bid n stem {ns tacky}} {
+    set keys {}
+    for {set i 0} {[llength $keys] < $n} {incr i} {
+        if {[tiers_bid $stem$i $ns] eq $bid} { lappend keys $stem$i }
+    }
+    return $keys
+}
+
+# The plaintext of item $id of $node as device $o opens it, "" for none.
+proc tiers_open {node id o} {
+    set item [::drafts_srv item $::acc $node $id]
+    if {$item eq ""} { return "" }
+    ::xmpp::client::pte_seal::open [list $node $id] [::drafts_h::stamp $item] \
+        [::drafts_h::inner $item] [dict get $o dev] [dict get $o priv]
+}
+
+# {ns key value del} of every entry of a bucket's plaintext.
+proc tiers_entries {xml} {
+    if {$xml eq ""} { return {} }
+    lmap e [xsearch [::tacky::core::xml::parse $xml] e] {
+        list [xsearch $e -get @space] [xsearch $e -get @k] [xsearch $e -get body] \
+            [expr {[xsearch $e -get @del] eq "1"}]
+    }
+}
+
+# A bucket of $entries {ns key value ts dev del}.
+proc tiers_bucket_xml {bid entries} {
+    ::tacky::core::xml::write [j bucket -ns $::NS_SYNC -id $bid {
+        foreach e $entries {
+            lassign $e ns key value ts dev del
+            if {$del} {
+                j e -space $ns -k $key -ts $ts -dev $dev -del 1
+            } else {
+                j e -space $ns -k $key -ts $ts -dev $dev -body $value
+            }
+        }
+    }]
+}
+proc tiers_head_xml {lines} {
+    ::tacky::core::xml::write [j head -ns $::NS_SYNC -buckets 64 {
+        foreach l $lines {
+            lassign $l bid ts dev sha size
+            j b -id $bid -ts $ts -dev $dev -sha $sha -size $size
+        }
+    }]
+}
+
+# Item $id of $node as the other device $o seals it (to this device and $o).
+proc tiers_from {o node id ts xml} { ::drafts_h::pteFromOther $::_client $o $node $id $ts $xml }
+proc tiers_event {node id payload} { ::drafts_h::event $::_client $::acc $node $id $payload }
+
+proc tiers_other {} {
+    set o [::drafts_h::other $::acc 777]
+    ::drafts_h::publishKey $::acc $o
+    return $o
+}
+
+proc tiers_publishes {node} {
+    llength [lsearch -all -index 1 -exact [::drafts_srv publishes] $node]
+}
+
+proc tiers_watch {name prefix} {
+    [tier $name] watch $prefix [list apply {{tier key entry remote} {
+        lappend ::tiers_watch [list $tier $key [dict get $entry value] [dict get $entry del] $remote]
+    }} $name]
+}
+
+# -- the tiers ---------------------------------------------------------------
+
+test sync-tiers-are-nodes-of-their-own {each tier keeps its entries and publishes them to its own node: an entry of the verified tier is on its node alone, a host's entry on the open node alone, and caps name each node with +notify} \
+    {*}$tiers_env -body {
+        set o [tiers_other]
+        tiers_up
+        set r [[tier verified] own_set ex/a {{"on":true}}]
+        $::_client sync set -ns shared -key ex/a -value host
+        tiers_settle
+        set vb [tiers_bid ex/a]
+        set hb [tiers_bid ex/a shared]
+        $::_client conn clear
+        $::_client conn feed [j iq -type get -from $acc/phone -to $acc/laptop -id d1 {
+            j query -ns http://jabber.org/protocol/disco#info
+        }]
+        set features [xsearch [lindex [$::_client conn get_written] end] query feature -gather @var]
+        list $r [tiers_entries [tiers_open $NODE_V $vb $o]] \
+            [expr {$vb eq $hb ? "same" : [tiers_open $NS_SYNC $vb $o]}] \
+            [tiers_entries [tiers_open $NS_SYNC $hb $o]] \
+            [expr {$hb eq $vb ? "same" : [tiers_open $NODE_V $hb $o]}] \
+            [[tier open] own_get ex/a] [[tier secret] own_get ex/a] \
+            [expr {[tier open] eq [$::_client sync tier open]}] \
+            [lmap n [list $NS_SYNC $NODE_V $NODE_S] { expr {"$n+notify" in $features} }]
+    } -match glob -result {1 {{tacky ex/a {{"on":true}} 0}} * {{shared ex/a host 0}} * {} {} 1 {1 1 1}}
+
+test sync-tiers-an-item-replayed-into-another-tier-is-refused {a bucket another device of ours sealed for the open node, served on the verified node (or the other way), changes nothing: the seal binds the node} \
+    {*}$tiers_env -body {
+        set o [tiers_other]
+        tiers_up
+        ::drafts_h::verify $::_client $acc $o
+        tiers_settle
+        set bid [tiers_bid ex/r]
+        set ts [expr {[tacky::clock microseconds] + 10}]
+        set xml [tiers_bucket_xml $bid [list [list tacky ex/r moved $ts 777 0]]]
+        tiers_event $NODE_V $bid [tiers_from $o $NS_SYNC $bid [expr {$ts + 1}] $xml]
+        tiers_event $NS_SYNC $bid [tiers_from $o $NODE_V $bid [expr {$ts + 1}] $xml]
+        tiers_event $NODE_S $bid [tiers_from $o $NODE_V $bid [expr {$ts + 1}] $xml]
+        list [[tier verified] own_get ex/r] [[tier open] own_get ex/r] [[tier secret] own_get ex/r]
+    } -result {{} {} {}}
+
+test sync-tiers-a-verified-device-s-bucket-is-merged {on the verified tier a bucket signed by an own device the user verified is merged per key, and its watcher hears each change as remote} \
+    {*}$tiers_env -body {
+        set o [tiers_other]
+        tiers_up
+        ::drafts_h::verify $::_client $acc $o
+        tiers_settle
+        tiers_watch verified ex/
+        set bid [tiers_bid ex/v]
+        set ts [expr {[tacky::clock microseconds] + 10}]
+        set xml [tiers_bucket_xml $bid [list [list tacky ex/v theirs $ts 777 0]]]
+        tiers_event $NODE_V $bid [tiers_from $o $NODE_V $bid [expr {$ts + 1}] $xml]
+        list [dict get [[tier verified] own_get ex/v] value] $::tiers_watch $::tiers_events
+    } -result {theirs {{verified ex/v theirs 0 1}} {}}
+
+test sync-tiers-an-unverified-signer-is-not-merged-and-no-event-publishes {on the verified tier a bucket signed by an own device not verified here (blind trust alone) is not merged, and its event puts nothing up} \
+    {*}$tiers_env -body {
+        set o [tiers_other]
+        tiers_up
+        set bid [tiers_bid ex/k]
+        [tier verified] own_set ex/k mine
+        tiers_settle
+        tiers_watch verified ex/
+        set n [tiers_publishes $NODE_V]
+        set ts [expr {[tacky::clock microseconds] + 10}]
+        set xml [tiers_bucket_xml $bid [list [list tacky ex/k theirs $ts 777 0]]]
+        tiers_event $NODE_V $bid [tiers_from $o $NODE_V $bid [expr {$ts + 1}] $xml]
+        tiers_settle
+        list [dict get [[tier verified] own_get ex/k] value] $::tiers_watch \
+            [expr {[tiers_publishes $NODE_V] - $n}]
+    } -result {mine {} 0}
+
+test sync-tiers-an-unverified-bucket-is-published-over-at-a-session-s-read {at the read of a new session a bucket and head on the verified node signed by an own device not verified here are replaced by this device's own copy, its entries kept, the other's not taken} \
+    {*}$tiers_env -body {
+        set o [tiers_other]
+        tiers_up
+        set bid [tiers_bid ex/k]
+        [tier verified] own_set ex/k mine
+        tiers_settle
+        set ts [expr {[tacky::clock microseconds] + 10}]
+        set xml [tiers_bucket_xml $bid [list [list tacky ex/k theirs $ts 777 0] [list tacky ex/z only $ts 777 0]]]
+        ::drafts_srv put $acc $NODE_V $bid [tiers_from $o $NODE_V $bid [expr {$ts + 1}] $xml]
+        ::drafts_srv put $acc $NODE_V head [tiers_from $o $NODE_V head [expr {$ts + 2}] \
+            [tiers_head_xml [list [list $bid [expr {$ts + 1}] 777 [::tacky_sync::Sha $xml] 10]]]]
+        $::_client conn fire_ready 0
+        tiers_settle
+        set me [$::_client omemo device_id]
+        set head [::tacky::core::xml::parse [tiers_open $NODE_V head $o]]
+        list [tiers_entries [tiers_open $NODE_V $bid $o]] [[tier verified] own_get ex/z] \
+            [xsearch $head b -get @id] [expr {[xsearch $head b -get @dev] == $me}]
+    } -result [list {{tacky ex/k mine 0}} {} [tiers_bid ex/k] 1]
+
+test sync-tiers-an-unverified-bucket-is-read-again-once-verified {a bucket left out for its unverified signer is read again when the user verifies that device, and merged then} \
+    {*}$tiers_env -body {
+        set o [tiers_other]
+        tiers_up
+        set bid [tiers_bid ex/late]
+        set ts [expr {[tacky::clock microseconds] + 10}]
+        set xml [tiers_bucket_xml $bid [list [list tacky ex/late theirs $ts 777 0]]]
+        set item [tiers_from $o $NODE_V $bid [expr {$ts + 1}] $xml]
+        ::drafts_srv put $acc $NODE_V $bid $item
+        tiers_event $NODE_V $bid $item
+        tiers_settle
+        set before [[tier verified] own_get ex/late]
+        ::drafts_h::verify $::_client $acc $o
+        tiers_settle
+        list $before [dict get [[tier verified] own_get ex/late] value]
+    } -result {{} theirs}
+
+test sync-tiers-the-open-tier-takes-a-blindly-trusted-device-s-bucket {the open tier keeps its signer rule: a bucket of an own device OMEMO encrypts to under blind trust is merged there} \
+    {*}$tiers_env -body {
+        set o [tiers_other]
+        tiers_up
+        tiers_watch open ex/
+        set bid [tiers_bid ex/o]
+        set ts [expr {[tacky::clock microseconds] + 10}]
+        set xml [tiers_bucket_xml $bid [list [list tacky ex/o theirs $ts 777 0]]]
+        tiers_event $NS_SYNC $bid [tiers_from $o $NS_SYNC $bid [expr {$ts + 1}] $xml]
+        list [dict get [[tier open] own_get ex/o] value] $::tiers_watch $::tiers_events
+    } -result {theirs {{open ex/o theirs 0 1}} {}}
+
+test sync-tiers-the-secret-tier-is-sealed-to-verified-devices-alone {the secret tier's items are sealed to this device alone while the other own device is trusted blindly, the verified tier's to both; once the user verifies it the secret tier's are sealed to it too} \
+    {*}$tiers_env -body {
+        set o [tiers_other]
+        tiers_up
+        set me [$::_client omemo device_id]
+        set bid [tiers_bid ex/s]
+        lassign [tiers_keys_in $bid 1 s] second
+        [tier secret] own_set ex/s seed
+        [tier verified] own_set ex/s seed
+        tiers_settle
+        set before [list [::drafts_h::rids [::drafts_srv item $acc $NODE_S $bid]] \
+            [::drafts_h::rids [::drafts_srv item $acc $NODE_V $bid]]]
+        ::drafts_h::verify $::_client $acc $o
+        tiers_settle
+        [tier secret] own_set $second more
+        tiers_settle
+        set after [::drafts_h::rids [::drafts_srv item $acc $NODE_S $bid]]
+        list [expr {$before eq [list [list $me] [lsort -integer [list $me 777]]]}] \
+            [expr {$after eq [lsort -integer [list $me 777]]}]
+    } -result {1 1}
+
+# -- libtacky's own entries ------------------------------------------------------
+
+test sync-tiers-own-entries-set-get-delete-and-list {own_set says whether it changed something (the same value, an older stamp do not), own_get gives the entry, own_delete leaves a tombstone, own_list pages a prefix in key order with tombstones only when asked, and each local change is told to the watcher as not remote} \
+    {*}$tiers_env -body {
+        tiers_up
+        set T [tier verified]
+        tiers_watch verified ex/
+        set out {}
+        lappend out [$T own_set ex/b 2] [$T own_set ex/a 1] [$T own_set ex/b 2] [$T own_set other/x 9]
+        set ts [dict get [$T own_get ex/a] ts]
+        lappend out [$T own_set ex/a old [expr {$ts - 1}]] [dict get [$T own_get ex/a] value]
+        lappend out [$T own_delete ex/b] [$T own_delete ex/b] [$T own_delete ex/none]
+        lappend out [dict keys [$T own_list ex/]] [dict keys [$T own_list ex/ -deleted 1]] \
+            [dict get [$T own_get ex/b] del] [dict get [$T own_get ex/a] dev] \
+            [expr {[$T own_get ex/a] eq [dict get [$T own_list ex/] ex/a]}]
+        lappend out [lmap w $::tiers_watch { lrange $w 1 end }]
+        list $out [expr {[dict get [$T own_get ex/a] dev] == [$::_client omemo device_id]}]
+    } -result {{1 1 0 1 0 1 1 0 0 ex/a {ex/a ex/b} 1 * 1 {{ex/b 2 0 0} {ex/a 1 0 0} {ex/b {} 1 0}}} 1} -match glob
+
+test sync-tiers-own-entries-are-not-told-to-the-host {an entry in space tacky, written here or merged from the node, raises no sync <Changed>, and the host still cannot read or write the space} \
+    {*}$tiers_env -body {
+        set o [tiers_other]
+        tiers_up
+        [tier open] own_set ex/h here
+        set bid [tiers_bid ex/r]
+        set ts [expr {[tacky::clock microseconds] + 10}]
+        set xml [tiers_bucket_xml $bid [list [list tacky ex/r there $ts 777 0]]]
+        tiers_event $NS_SYNC $bid [tiers_from $o $NS_SYNC $bid [expr {$ts + 1}] $xml]
+        tiers_settle
+        set codes {}
+        foreach call {{get -ns tacky -key ex/h} {list -ns tacky}} {
+            catch {$::_client sync {*}$call} m opts
+            lappend codes [lindex [dict get $opts -errorcode] 2]
+        }
+        list $::tiers_events $codes [dict get [[tier open] own_get ex/r] value]
+    } -result {{} {BAD_NS BAD_NS} there}
+
+test sync-tiers-the-limits-are-per-node {a bucket full on the open node leaves the same bucket of the verified node free, which refuses past its own limit with TACKY SYNC FULL and keeps what it held} \
+    {*}$tiers_env -body {
+        tiers_up
+        set bid [tiers_bid ex/0]
+        foreach k [tiers_keys_in $bid 3 h shared] {
+            $::_client sync set -ns shared -key $k -value [string repeat y 16000]
+        }
+        set T [tier verified]
+        set keys [tiers_keys_in $bid 4 ex/]
+        set ok [lmap k [lrange $keys 0 2] { $T own_set $k [string repeat z 16000] }]
+        set code [catch {$T own_set [lindex $keys 3] [string repeat z 16000]} m opts]
+        list $ok $code [dict get $opts -errorcode] [$T own_get [lindex $keys 3]] \
+            [llength [dict keys [$T own_list ex/]]]
+    } -result {{1 1 1} 1 {TACKY SYNC FULL} {} 3}
+
+test sync-tiers-a-watcher-error-is-logged-not-raised {a watcher that fails does not fail the write, nor keep the next watcher from hearing it} \
+    {*}$tiers_env -body {
+        tiers_up
+        set T [tier verified]
+        $T watch ex/ {error boom}
+        tiers_watch verified ex/
+        list [$T own_set ex/w 1] [llength $::tiers_watch]
+    } -result {1 1}
+
+# -- sessions and the old store ----------------------------------------------
+
+test sync-tiers-each-tier-says-settled {each tier announces sync:<Settled> on the bus with its name and state once its read is in (local before the identity is made), and is ready then} \
+    {*}$tiers_env -body {
+        $::_client bus subscribe tiers_test sync:<Settled> {apply {{args} {
+            lappend ::tiers_settled [list [dict get $args -tier] [dict get $args -state]]
+        }}}
+        set before [lmap t {open verified secret} { [tier $t] ready }]
+        tiers_up
+        tiers_settle
+        $::_client bus unsubscribe tiers_test
+        set ready [lsort -unique [lsearch -all -inline -index 1 -exact $::tiers_settled ready]]
+        list $before $ready [lmap t {open verified secret} { [tier $t] ready }]
+    } -result {{0 0 0} {{open ready} {secret ready} {verified ready}} {1 1 1}}
+
+test sync-tiers-a-store-kept-by-1.3.10-is-the-open-tier {the open tier reads the module store 1.3.10 kept (module sync) as it was, the other tiers start empty in stores of their own, and an own entry of the verified tier never lands in module sync} \
+    {*}$tiers_env -body {
+        set accId [$::_client account_id]
+        set bid [tiers_bid draft/x shared]
+        set e [dict create value kept ts 1000 dev 5 del 0 u 0]
+        [$::_client store] commit [list [::tacky::core::storage::op_module_put_text $accId sync b:$bid \
+            [dict create entries [dict create "shared\x00draft/x" $e] gc 0 seen "" dirty 0]]]
+        $::_client sync Load
+        [tier verified] own_set ex/v 1
+        set rows [lmap {k v} [[$::_client store] module_prefix $accId sync] { set k }]
+        list [dict get [$::_client sync get -ns shared -key draft/x] value] \
+            [dict get [$::_client sync status] entries] [[tier verified] own_list ""] \
+            [lmap {k v} [[$::_client store] module_prefix $accId sync.v] { set k }] $rows
+    } -result [list kept 1 [list ex/v [dict create value 1 ts * dev 0 del 0]] [list b:[tiers_bid ex/v] state] [list b:[tiers_bid draft/x shared]]] \
+        -match glob
+
+cleanupTests

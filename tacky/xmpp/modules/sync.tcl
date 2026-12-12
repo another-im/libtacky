@@ -1,7 +1,23 @@
 # tacky_sync - the account's sync store (https://ns.another.im/sync/0,
-# docs/protocol/sync-0.md): a host's key/value entries for the account's
-# own devices, sealed to them under https://ns.another.im/sealed/1
-# (pte_seal.tcl) and merged per key. libtacky never reads a value.
+# docs/protocol/sync-0.md): key/value entries for the account's own
+# devices, sealed to them under https://ns.another.im/sealed/1
+# (pte_seal.tcl) and merged per key. libtacky never reads a host's value.
+#
+# One store type, three tiers, each a node of its own with the same format
+# and the same limits (per node):
+#
+#   tier      node                                   signer    recipients
+#   open      https://ns.another.im/sync/0           usable    usable
+#   verified  https://ns.another.im/sync/0#verified  verified  usable
+#   secret    https://ns.another.im/sync/0#secret    verified  verified
+#
+# "usable": a device of ours OMEMO would encrypt to; "verified": this
+# device or one of ours the user verified (pte_seal openSealed and
+# SealRecipients). The open tier is the store of 1.3.10 (module store
+# `sync`, the hosts' entries); the verified (`sync.v`) and secret
+# (`sync.s`) tiers hold libtacky's own entries alone. The seal context is
+# {node itemId}, so an item of one tier never opens in another. Each node
+# is declared resealable with its rules and in caps with +notify.
 #
 # An entry is (ns, key) -> value with a stamp `ts` on a hybrid logical
 # clock (microseconds: a write takes max(now, newest seen + 1)), its
@@ -22,10 +38,10 @@
 #     <b id='b1c' ts='TS' dev='DEV' sha='B64' size='N'/> ...
 #   </head>
 #
-# Writes are kept here at once (module state `sync`) and published after
-# PUBLISH_MS, a burst to one bucket as one publish: the bucket, then once
-# the server took it the head. A bucket from the node is merged entry by
-# entry; when this device then holds something the node's copy lacks it
+# Writes are kept here at once (the tier's module state) and published
+# after PUBLISH_MS, a burst to one bucket as one publish: the bucket, then
+# once the server took it the head. A bucket from the node is merged entry
+# by entry; when this device then holds something the node's copy lacks it
 # publishes the merged bucket after a random MERGE_JITTER_MS, which two
 # devices writing one bucket at once converge through. Tombstones are
 # dropped from a bucket 90 days (GC_US) before its newest entry or now,
@@ -38,7 +54,17 @@
 # error) is tried again after RETRY_FIRST_MS, doubling up to
 # RETRY_MAX_MS.
 #
-# Tacky API (docs/protocol/sync-0.md; the schema's module sync):
+# An item this device cannot open: not sealed to it, or signed by a
+# device of ours whose key is not in yet (UNREADABLE), holds this device's
+# changes to it back for UNREAD_GRACE_MS. On the verified and secret tiers
+# an item signed by a device of ours the user has not verified here
+# (UNVERIFIED) is never merged and counts as absent: at the read of a
+# session (<Ready>, not a re-read, never a PEP event) a bucket of it this
+# device holds entries for goes up over it at once, and an unverified head
+# is read past (every bucket) and replaced. Either kind is read again when
+# our own devices' trust changes (omemo <TrustList> for our JID).
+#
+# Tacky API (the open tier; the schema's module sync):
 #   tacky sync set -acc A -ns NS -key K -value V   -> SyncEntry
 #   tacky sync get -acc A -ns NS -key K            -> SyncEntry
 #   tacky sync delete -acc A -ns NS -key K         -> SyncEntry
@@ -47,21 +73,74 @@
 #   tacky sync status -acc A                       -> SyncStatus
 #   events <Changed> <Synced> <Failed>
 #
+# The namespace `tacky` is refused to hosts and is libtacky's own: its
+# entries are kept, merged and published like any other, never told to a
+# host (no <Changed>); their owners hear of them through `watch`.
+#
+# Internal, for libtacky's owners of a type (no schema change; the key's
+# first segment names the type, docs/protocol/sync-0.md section 7.4):
+#   $client sync tier open|verified|secret -> T, the tier's store
+#   $T own_set KEY VALUE ?TS?   -> 1 when it changed something here; TS
+#       (microseconds) defaults to the clock's next tick, the newer (ts, dev)
+#       wins as from a device; writing the value the key holds is a no-op
+#   $T own_delete KEY ?TS?      -> 1 when it changed something (a tombstone)
+#   $T own_get KEY              -> {value V ts T dev D del 0|1} or ""
+#   $T own_list PREFIX ?-deleted 1? -> {KEY ENTRY ...} sorted by key
+#   $T watch PREFIX CMD         -> {*}CMD KEY ENTRY REMOTE on every change of
+#       a key under PREFIX: REMOTE 0 for this device's own_set/own_delete, 1
+#       for one merged from the node (an entry the gc horizon dropped comes
+#       as del 1); an error in CMD is logged, never raised to the store
+#   $T ready                    -> 1 once this session's read is in (or the
+#       store is local: no OMEMO identity, no PEP)
+#   bus sync:<Settled> -tier NAME -state ready|local
+#       once a session's read of the tier is in, and on a resume
+#   own_set/own_delete raise {TACKY SYNC FULL} when the node would pass its
+#   limits, {TACKY SYNC BAD_KEY|BAD_VALUE} for what the store cannot carry;
+#   an owner catches it, logs, and keeps its local state.
+#
+# An owner, in short (a type `ex` on the verified tier):
+#
+#   # a local change mirrored into the store
+#   proc ExSet {client chat json} {
+#       set T [$client sync tier verified]
+#       if {[catch {$T own_set ex/$chat $json} err]} {
+#           jlog inform "ex: not synced: $err"
+#       }
+#   }
+#   # the store's changes applied here (the owner's own rules per element)
+#   [$client sync tier verified] watch ex/ [list ExApply $client]
+#   proc ExApply {client key entry remote} {
+#       if {!$remote} return
+#       set chat [string range $key 3 end]
+#       if {[dict get $entry del]} { ExForget $chat } else { ExTake $chat [dict get $entry value] }
+#   }
+#   # once a session's read is in: a one-time move, a catch-up
+#   $client bus subscribe $tag sync:<Settled> [list ExSettled $client]
+#   proc ExSettled {client args} {
+#       if {[dict get $args -tier] ne "verified"} return
+#       ... own_list ex/ against the local copy ...
+#   }
+#
 # Internal (the suites):
 #   $client sync put NS KEY VALUE TS ?DEV? ?DEL?   an entry at a given stamp;
 #       the newer wins as from a device; -> 1 when it changed something here
 #   $client sync raw NS KEY       -> {value V ts T dev D del 0|1} or ""
 #   $client sync quiet            -> 1 when nothing is waiting to go up
-#
-# The namespace `tacky` is refused to hosts: 1.3 betas kept their one-time
-# move's marker there, and nothing reads or writes it any more.
 
 tacky::type tacky_sync {
     option -client -readonly yes
+    # open | verified | secret: the open tier makes the other two.
+    option -tier -default open -readonly yes
 
+    # The payload namespace of every tier, and the open tier's node.
     typevariable NODE https://ns.another.im/sync/0
     typevariable NS_PUBSUB http://jabber.org/protocol/pubsub
-    typevariable MODULE sync
+    # tier -> {node N signer S recipients R module M}
+    typevariable TIERS {
+        open {node https://ns.another.im/sync/0 signer usable recipients usable module sync}
+        verified {node https://ns.another.im/sync/0#verified signer verified recipients usable module sync.v}
+        secret {node https://ns.another.im/sync/0#secret signer verified recipients verified module sync.s}
+    }
     typevariable BUCKETS 64
     # The limits (docs/protocol/sync-0.md section 2).
     typevariable MAX_KEY 1024
@@ -85,6 +164,28 @@ tacky::type tacky_sync {
     typevariable FETCH_BATCH 8
 
     variable client
+    # This tier: its name, node, signer and recipient rules, module store.
+    variable Tier open
+    variable Node ""
+    variable Signer usable
+    variable Recipients usable
+    variable MODULE sync
+    # The open tier's: name -> the tier's store (itself for open).
+    variable Tiers {}
+    # {prefix cmd} for each watch of a `tacky` key prefix.
+    variable Watches {}
+    # Items signed by a device of ours not verified here (verified-signer
+    # tiers): bid -> 1, and `head`; read again when our trust changes.
+    variable Unverified {}
+    # bid -> {ts T dev D} of an unverified bucket left on the node, kept in
+    # the head this device puts up over an unverified one (sha "": read it).
+    variable UnverifiedLines {}
+    # 1 while the read under way is a session's (<Ready>, a resume that
+    # cut the read, an identity made): only it publishes over an
+    # unverified item.
+    variable SessionRead 0
+    # 1 when this read found the head unverified.
+    variable HeadUnverified 0
     # bid -> {entries {NS\0KEY {value V ts T dev D del 0|1 u 0|1}} gc G}
     variable Buckets {}
     # bid -> the SHA-256 (base64) of the bucket's plaintext as last read
@@ -135,9 +236,16 @@ tacky::type tacky_sync {
     constructor args {
         $self configurelist $args
         set client $options(-client)
-        $client pubsub handler $NODE -own-only [mymethod OnEvent]
-        $client caps addFeature $NODE+notify
-        $client pte_seal resealable $NODE max usable usable
+        set Tier $options(-tier)
+        if {![dict exists $TIERS $Tier]} { error "sync: no tier $Tier" }
+        set spec [dict get $TIERS $Tier]
+        set Node [dict get $spec node]
+        set Signer [dict get $spec signer]
+        set Recipients [dict get $spec recipients]
+        set MODULE [dict get $spec module]
+        $client pubsub handler $Node -own-only [mymethod OnEvent]
+        $client caps addFeature $Node+notify
+        $client pte_seal resealable $Node max $Signer $Recipients
         $client bus subscribe $self <Ready> [mymethod OnReady]
         $client bus subscribe $self <Resumed> [mymethod OnResumed]
         $client bus subscribe $self <Disconnect> [mymethod OnDown]
@@ -145,12 +253,30 @@ tacky::type tacky_sync {
         $client bus subscribe $self omemo:<TrustList> [mymethod OnTrustList]
         $client bus subscribe $self omemo:<IdentityReady> [mymethod OnIdentity]
         $self Load
+        if {$Tier eq "open"} {
+            dict set Tiers open $self
+            foreach t {verified secret} {
+                dict set Tiers $t [tacky_sync ${self}.$t -client $client -tier $t]
+            }
+        }
     }
 
     destructor {
         foreach t [list $PublishToken $MergeToken $HeadToken $GraceToken $RetryToken] { tacky::clock after cancel $t }
-        catch {$client pubsub unhandler $NODE}
+        catch {$client pubsub unhandler $Node}
         catch {$client bus unsubscribe $self}
+        dict for {name t} $Tiers {
+            if {$t ne $self} { catch {$t destroy} }
+        }
+    }
+
+    # The tier's store: open (this one), verified or secret.
+    method tier {name} {
+        if {$Tier ne "open"} { return [$client sync tier $name] }
+        if {![dict exists $Tiers $name]} {
+            return -code error -errorcode {TACKY SYNC BAD_TIER} "sync tier: open, verified or secret, not $name"
+        }
+        dict get $Tiers $name
     }
 
     # -- persistence -------------------------------------------------------
@@ -390,7 +516,15 @@ tacky::type tacky_sync {
 
     # -- the session -----------------------------------------------------------
 
-    method OnReady {args} {
+    method OnReady {args} { $self StartRead 1 }
+
+    # A read of the store; $session 1 for a session's (not a re-read for
+    # our trust's sake).
+    method StartRead {session} {
+        set SessionRead $session
+        set Unverified {}
+        set UnverifiedLines {}
+        set HeadUnverified 0
         incr ReadSerial
         set ReadCut 0
         set NoPepTold 0
@@ -414,7 +548,7 @@ tacky::type tacky_sync {
         set State reading
         set serial $ReadSerial
         $client iq request -type get -payload [j pubsub -ns $NS_PUBSUB {
-            j items -node $NODE { j item -id head }
+            j items -node $Node { j item -id head }
         }] -command [mymethod OnHeadRead $serial]
     }
 
@@ -423,7 +557,7 @@ tacky::type tacky_sync {
             # The read's answers were dropped with its serial (OnDown): the
             # store was never read this session.
             set ReadCut 0
-            $self OnReady
+            $self StartRead 1
             return
         }
         if {$State eq "offline"} {
@@ -453,13 +587,13 @@ tacky::type tacky_sync {
 
     # An identity made after the read: the store can be sealed now.
     method OnIdentity {args} {
-        if {$State eq "local" && [$client conn state] eq "connected"} { $self OnReady }
+        if {$State eq "local" && [$client conn state] eq "connected"} { $self StartRead 1 }
     }
 
     # Our own devices changed: an item not sealed to this device may be now.
     method OnTrustList {args} {
         if {![dict exists $args -jid] || [jid norm [dict get $args -jid]] ne [$client bare]} return
-        if {![dict size $UnreadBids] && !$HeadUnread} return
+        if {![dict size $UnreadBids] && !$HeadUnread && ![dict size $Unverified]} return
         if {$State eq "reading"} { set RereadWanted 1; return }
         if {$State eq "ready" && !$RereadWanted} {
             set RereadWanted 1
@@ -469,7 +603,9 @@ tacky::type tacky_sync {
 
     method Reread {} {
         set RereadWanted 0
-        if {$State eq "ready" && ([dict size $UnreadBids] || $HeadUnread)} { $self OnReady }
+        if {$State eq "ready" && ([dict size $UnreadBids] || $HeadUnread || [dict size $Unverified])} {
+            $self StartRead 0
+        }
     }
 
     method ready {} { expr {$State eq "ready" || $State eq "local"} }
@@ -477,9 +613,10 @@ tacky::type tacky_sync {
     method Settle {} {
         if {![$self ready]} return
         if {$State eq "ready"} {
-            $client emit sync <Synced>
+            if {$Tier eq "open"} { $client emit sync <Synced> }
             $self Flush
         }
+        $client bus publish sync:<Settled> -tier $Tier -state $State
     }
 
     # The text of a sealed item of the node, or an error: errorcode
@@ -488,7 +625,13 @@ tacky::type tacky_sync {
         set id [xsearch $itemNode -get @id]
         set enc [::xmpp::client::pte::find $itemNode]
         if {$enc eq ""} { error "not sealed" }
-        lassign [$client pte_seal openPte $NODE $id $enc] ts text
+        if {$Signer eq "usable"} {
+            lassign [$client pte_seal openPte $Node $id $enc] ts text
+        } else {
+            set sealed [$client pte_seal pteEnvelope $enc]
+            set ts [::xmpp::client::pte_seal::stampOf $sealed]
+            set text [$client pte_seal openSealed [list $Node $id] $ts $sealed $Signer]
+        }
         $self Saw $ts
         return $text
     }
@@ -520,11 +663,13 @@ tacky::type tacky_sync {
         # A node there with no head (its writer stopped between a bucket and
         # the head): no head to go by either.
         set headless [expr {[xsearch $stanza -get @type] ne "error" && !$sawHead}]
-        if {$HeadUnread || $headless} {
+        # An unverified head counts as absent.
+        set HeadUnverified [dict exists $Unverified head]
+        if {$HeadUnread || $headless || $HeadUnverified} {
             # No head to go by: every bucket of the node, at once.
             set Fetching [list *]
             $client iq request -type get -payload [j pubsub -ns $NS_PUBSUB {
-                j items -node $NODE
+                j items -node $Node
             }] -command [mymethod OnBucketsRead $serial [list *]]
             return
         }
@@ -542,13 +687,23 @@ tacky::type tacky_sync {
         for {set i 0} {$i < [llength $want]} {incr i $FETCH_BATCH} {
             set ids [lrange $want $i [expr {$i + $FETCH_BATCH - 1}]]
             $client iq request -type get -payload [j pubsub -ns $NS_PUBSUB {
-                j items -node $NODE { foreach id $ids { j item -id $id } }
+                j items -node $Node { foreach id $ids { j item -id $id } }
             }] -command [mymethod OnBucketsRead $serial $ids]
         }
     }
 
     method Unopened {opts why what {bid head}} {
-        if {[lindex [dict getdef $opts -errorcode {}] 1] in {UNREADABLE UNVERIFIED}} {
+        set code [lindex [dict getdef $opts -errorcode {}] 1]
+        if {$code eq "UNVERIFIED" && $Signer eq "verified"} {
+            # Never merged; counts as absent (TakeBucket, OnHeadRead).
+            dict set Unverified $bid 1
+            # Not waiting to be sealed to us any more: nothing held back.
+            if {$bid eq "head"} { set HeadUnread 0 } else { dict unset UnreadBids $bid }
+            dict unset UnreadSince $bid
+            jlog debug "sync: $what of the $Tier tier was signed by a device of ours not verified here: left out"
+            return
+        }
+        if {$code in {UNREADABLE UNVERIFIED}} {
             if {$bid eq "head"} { set HeadUnread 1 } else { dict set UnreadBids $bid 1 }
             if {![dict exists $UnreadSince $bid]} { dict set UnreadSince $bid [tacky::clock milliseconds] }
             jlog debug "sync: $what is not readable here yet: $why"
@@ -561,7 +716,7 @@ tacky::type tacky_sync {
         if {$serial != $ReadSerial} return
         if {[xsearch $stanza -get @type] ne "error"} {
             xsearch $stanza pubsub items item -script itemNode {
-                if {[xsearch $itemNode -get @id] ne "head"} { $self TakeBucket $itemNode }
+                if {[xsearch $itemNode -get @id] ne "head"} { $self TakeBucket $itemNode 1 }
             }
         }
         foreach id $ids {
@@ -572,6 +727,19 @@ tacky::type tacky_sync {
 
     method ReadDone {} {
         if {$State ne "reading"} return
+        if {$HeadUnverified && $SessionRead} {
+            # The head on the node is not one to go by: ours goes up over
+            # it, naming the unverified buckets left there with no digest
+            # (a device that can read them fetches them).
+            dict for {bid l} $UnverifiedLines {
+                set line [dict create ts [dict get $l ts] dev [dict get $l dev] sha "" size 0]
+                if {[Newer $line [dict getdef $Head $bid ""]]} { dict set Head $bid $line }
+            }
+            if {[dict size $Head]} {
+                set HeadDirty 1
+                $self SaveState
+            }
+        }
         set State ready
         $self Settle
         if {$RereadWanted} {
@@ -583,12 +751,16 @@ tacky::type tacky_sync {
         }
     }
 
-    # A bucket item from the node (a read or an event) merged in.
-    method TakeBucket {itemNode} {
+    # A bucket item from the node (a read: $atRead 1, or an event) merged in.
+    method TakeBucket {itemNode {atRead 0}} {
         set bid [xsearch $itemNode -get @id]
         if {![IsBid $bid]} return
         if {[catch {$self Open $itemNode} xml opts]} {
             $self Unopened $opts $xml "bucket $bid" $bid
+            if {[dict exists $Unverified $bid]} {
+                $self TookUnverified $bid $itemNode $atRead
+                return
+            }
             if {[dict exists $UnreadBids $bid]} {
                 set signer ""
                 catch {
@@ -607,6 +779,27 @@ tacky::type tacky_sync {
         }
         dict set Seen $bid [Sha $xml]
         $self Merge $bid $remote
+    }
+
+    # A bucket signed by a device of ours not verified here: at a session's
+    # read, one this device holds entries for goes up over it at once (no
+    # grace: it is not waiting to be sealed to us); otherwise it stays, and
+    # its line is kept for a head put up over an unverified one.
+    method TookUnverified {bid itemNode atRead} {
+        if {!$atRead || !$SessionRead} return
+        if {[dict exists $Buckets $bid] && [dict size [dict get $Buckets $bid entries]]} {
+            dict set Dirty $bid 1
+            $self SaveBucket $bid
+            return
+        }
+        catch {
+            set sealed [$client pte_seal pteEnvelope [::xmpp::client::pte::find $itemNode]]
+            set ts [::xmpp::client::pte_seal::stampOf $sealed]
+            set dev [xsearch $sealed sig -get @by]
+            if {[string is entier -strict $ts] && [string is entier -strict $dev]} {
+                dict set UnverifiedLines $bid [dict create ts $ts dev $dev]
+            }
+        }
     }
 
     # The node's head lines merged with ours (the newer per bucket); 1
@@ -689,7 +882,14 @@ tacky::type tacky_sync {
         expr {$gc > $most ? $most : $gc}
     }
 
+    # A change told: a host's to the host (open tier), libtacky's own
+    # (`tacky`) to its watchers alone.
     method Tell {ns key e remote} {
+        if {$ns eq "tacky"} {
+            $self Notify $key $e $remote
+            return
+        }
+        if {$Tier ne "open"} return
         $client emit sync <Changed> -ns $ns -key $key -value [dict get $e value] \
             -deleted [expr {[dict get $e del] ? 1 : 0}] -ts [dict get $e ts] -remote $remote
     }
@@ -717,7 +917,7 @@ tacky::type tacky_sync {
                 }
                 if {[llength $want] && $State eq "ready"} {
                     $client iq request -type get -payload [j pubsub -ns $NS_PUBSUB {
-                        j items -node $NODE { foreach id [lrange $want 0 7] { j item -id $id } }
+                        j items -node $Node { foreach id [lrange $want 0 7] { j item -id $id } }
                     }] -command [mymethod OnBucketsLate $ReadSerial]
                 }
             } else {
@@ -877,6 +1077,92 @@ tacky::type tacky_sync {
         return 1
     }
 
+    # -- libtacky's own entries (space `tacky`; the header's owner API) ------
+
+    proc OwnKey {verb key} {
+        if {![ValidKey $key]} {
+            return -code error -level 2 -errorcode {TACKY SYNC BAD_KEY} \
+                "sync $verb: the key must be 1 to 1024 bytes without control characters"
+        }
+    }
+
+    proc OwnTs {verb ts} {
+        if {$ts ne "" && (![string is entier -strict $ts] || $ts <= 0)} {
+            return -code error -level 2 -errorcode {TACKY SYNC BAD_TS} "sync $verb: a stamp is a positive integer"
+        }
+    }
+
+    proc HasPrefix {key prefix} {
+        expr {[string range $key 0 [string length $prefix]-1] eq $prefix}
+    }
+
+    proc Entry {e} {
+        if {$e eq ""} { return "" }
+        dict create value [dict get $e value] ts [dict get $e ts] dev [dict get $e dev] del [dict get $e del]
+    }
+
+    method own_set {key value {ts ""}} {
+        OwnKey own_set $key
+        OwnTs own_set $ts
+        if {![ValidValue $value]} {
+            return -code error -errorcode {TACKY SYNC BAD_VALUE} \
+                "sync own_set: the value must be at most 16384 bytes of text XML 1.0 can carry"
+        }
+        set cur [$self raw tacky $key]
+        if {$cur ne "" && ![dict get $cur del] && [dict get $cur value] eq $value} { return 0 }
+        if {$ts eq ""} { set ts [$self Tick] } else { $self Saw $ts }
+        set e [dict create value $value ts $ts dev [$self Dev] del 0 u 1]
+        if {![$self Write tacky $key $e]} { return 0 }
+        $self Tell tacky $key $e 0
+        return 1
+    }
+
+    method own_delete {key {ts ""}} {
+        OwnKey own_delete $key
+        OwnTs own_delete $ts
+        set cur [$self raw tacky $key]
+        if {$cur eq "" || [dict get $cur del]} { return 0 }
+        if {$ts eq ""} { set ts [$self Tick] } else { $self Saw $ts }
+        set e [dict create value "" ts $ts dev [$self Dev] del 1 u 1]
+        if {![$self Write tacky $key $e]} { return 0 }
+        $self Tell tacky $key $e 0
+        return 1
+    }
+
+    method own_get {key} { Entry [$self raw tacky $key] }
+
+    method own_list {prefix args} {
+        set withDeleted [expr {[dict getdef $args -deleted 0] in {1 true}}]
+        set rows {}
+        dict for {bid b} $Buckets {
+            dict for {k e} [dict get $b entries] {
+                lassign [split $k \x00] kns key
+                if {$kns ne "tacky" || ![HasPrefix $key $prefix]} continue
+                if {[dict get $e del] && !$withDeleted} continue
+                lappend rows [list [encoding convertto utf-8 $key] $key [Entry $e]]
+            }
+        }
+        set out {}
+        foreach r [lsort -index 0 $rows] { lappend out [lindex $r 1] [lindex $r 2] }
+        return $out
+    }
+
+    method watch {prefix cmd} {
+        lappend Watches [list $prefix $cmd]
+        return
+    }
+
+    method Notify {key e remote} {
+        set entry [Entry $e]
+        foreach w $Watches {
+            lassign $w prefix cmd
+            if {![HasPrefix $key $prefix]} continue
+            if {[catch {{*}$cmd $key $entry $remote} err]} {
+                jlog inform "sync: the $Tier tier's watcher of $prefix failed on $key: $err"
+            }
+        }
+    }
+
     # -- publishing ----------------------------------------------------------
 
     method SchedulePublish {} {
@@ -972,14 +1258,14 @@ tacky::type tacky_sync {
         $self Compact $bid
         set xml [$self BucketXml $bid]
         set ts [$self Tick]
-        set sealed [$client pte_seal sealFor "the sync store" $NODE $bid $ts $xml usable]
+        set sealed [$client pte_seal sealFor "the sync store" $Node $bid $ts $xml $Recipients]
         if {$sealed eq ""} {
             set State local
             return
         }
         set sha [Sha $xml]
         dict set InFlight $bid [dict create ts $ts sha $sha size [string length [encoding convertto utf-8 $xml]] xml $xml]
-        $client pubsub publishPrivate $NODE [j item -id $bid { j #as-is $sealed }] \
+        $client pubsub publishPrivate $Node [j item -id $bid { j #as-is $sealed }] \
             [::xmpp::client::pte_seal::privateOptions max] [mymethod OnPublished $bid $ReadSerial]
     }
 
@@ -990,10 +1276,10 @@ tacky::type tacky_sync {
         if {[xsearch $stanza -get @type] eq "error"} {
             set cond [::xmpp::client::pte_seal::errorCondition $stanza]
             if {$cond in {feature-not-implemented service-unavailable}} {
-                if {!$NoPepTold} { $client emit sync <Failed> -reason no_pep }
+                if {!$NoPepTold} { $self Failed no_pep }
                 set NoPepTold 1
             } else {
-                $client emit sync <Failed> -reason $cond
+                $self Failed $cond
                 if {$cond ni $PUBLISH_FINAL} { $self ScheduleRetry }
             }
             return
@@ -1027,6 +1313,15 @@ tacky::type tacky_sync {
         }
     }
 
+    # A refused publish: to the host for the open tier, logged for the others.
+    method Failed {reason} {
+        if {$Tier eq "open"} {
+            $client emit sync <Failed> -reason $reason
+        } else {
+            jlog inform "sync: the $Tier tier could not be published: $reason"
+        }
+    }
+
     method BucketXmlIfAny {bid} {
         if {![dict exists $Buckets $bid]} { return "" }
         set saved [dict get $Buckets $bid]
@@ -1041,11 +1336,11 @@ tacky::type tacky_sync {
         set HeadToken ""
         if {$State ne "ready" || !$HeadDirty || $HeadUnread} return
         set xml [$self HeadXml]
-        set sealed [$client pte_seal sealFor "the sync store" $NODE head [$self Tick] $xml usable]
+        set sealed [$client pte_seal sealFor "the sync store" $Node head [$self Tick] $xml $Recipients]
         if {$sealed eq ""} return
         set HeadDirty 0
         $self SaveState
-        $client pubsub publishPrivate $NODE [j item -id head { j #as-is $sealed }] \
+        $client pubsub publishPrivate $Node [j item -id head { j #as-is $sealed }] \
             [::xmpp::client::pte_seal::privateOptions max] [mymethod OnHeadPublished $ReadSerial]
     }
 
