@@ -2660,6 +2660,23 @@ tacky::type tacky_file {
         return $out
     }
 
+    # The plaintext size of a source on disk, read off the file without
+    # reading it (a sealed one's ciphertext less its 16-byte GCM tag), -1
+    # when nothing is on disk: what a reader with a bound checks before
+    # `read` (webxdc.tcl's archive).
+    method PlainSize {url path} {
+        if {$path ne "" && [file isfile $path]} { return [file size $path] }
+        set srcKey [$self SourceKey $url $path]
+        if {![is_cached_attachment_url $srcKey]} { return -1 }
+        set hash [$self UrlHash $srcKey]
+        set full [$self AttachPath $srcKey $hash]
+        if {![file isfile $full]} { return -1 }
+        $self Settle $full $srcKey
+        set n [file size $full]
+        if {[$self AttachKeyRow $hash] ne {}} { set n [expr {max(0, $n - 16)}] }
+        return $n
+    }
+
     # The plaintext bytes of a source on disk (our own file, a plain cached
     # copy, or a ciphertext one decrypted in memory and kept in the read
     # cache, so a player pulling ranges pays one decrypt). Errors when

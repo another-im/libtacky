@@ -2631,7 +2631,7 @@ test omemo-muc-webxdc-update-goes-sealed-to-the-members {a WebXDC update to a ro
                 [expr {[::t::keyed $m] eq {11 12 21}}] [lmap c [dict get $sce content] { dict get $c tag }]
         }
         set out
-    } -result {{encrypted encryption origin-id store} 1 {thread x} {encrypted encryption no-store} 1 {thread data}}
+    } -result {{encrypted encryption origin-id store} 1 {thread x} {encrypted encryption no-store} 1 {thread x}}
 
 test omemo-muc-webxdc-sealed-update-of-a-member-is-filed-under-its-occupant-id {a member's update inside a :2 envelope in the room is filed under room?join with the occupant id as its sender, and makes no row} \
     {*}$::t::common -body {

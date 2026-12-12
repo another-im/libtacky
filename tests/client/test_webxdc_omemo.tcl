@@ -168,7 +168,7 @@ test webxdc-omemo-an-update-rides-inside-the-envelope \
         018fe972-ea89-7f4b-90f8-729b85b7f32d Chess {{"move":"e4"}} 1 {{1 {Juliet moved.}}}]
 
 test webxdc-omemo-realtime-data-rides-inside-the-envelope \
-    {send_realtime in an OMEMO chat is a headline whose ciphertext holds the thread and the data, <no-store/> beside it and nothing of the app} \
+    {send_realtime in an OMEMO chat is a chat message whose ciphertext holds the thread and Cheogram's <x><data/></x>, <no-store/> beside it and nothing of the app} \
     {*}$::test::wxo::env -body {
         ::test::wxo::up
         ::test::wxo::romeoOffers v2
@@ -177,8 +177,8 @@ test webxdc-omemo-realtime-data-rides-inside-the-envelope \
         c webxdc send_realtime -jid $::test::wxo::ROMEO -app_id $::test::wxo::APP -data "hello\n"
         ::test::wxo::settle
         lassign [::test::wxo::shape [lindex [::test::wxo::toRomeo] end]] type outside clear rids tags content
-        list $type $outside $clear $tags [xsearch [lindex $content 1] -get body]
-    } -result {headline {encrypted encryption no-store} 0 {thread data} aGVsbG8K}
+        list $type $outside $clear $tags [xsearch [lindex $content 1] data -ns urn:xmpp:webxdc:0 -get body]
+    } -result {chat {encrypted encryption no-store} 0 {thread x} aGVsbG8K}
 
 test webxdc-omemo-an-update-waits-for-the-keys \
     {an update sent before the peer's lists are in waits for them and then goes sealed, never in the clear} \

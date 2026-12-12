@@ -278,7 +278,7 @@ namespace eval ::tacky::core::wire {
             enumerate_cameras get_preferred_camera set_preferred_camera
         }
         webxdc {
-            send_app send_realtime send_update updates
+            describe file inspect send_app send_realtime send_update updates
         }
     }
     variable required {
@@ -876,6 +876,9 @@ namespace eval ::tacky::core::wire {
         verify/start {acc device}
         verify/undecided {acc}
         video/set_preferred_camera {id}
+        webxdc/describe {acc app_id jid}
+        webxdc/file {acc app_id jid name}
+        webxdc/inspect {acc}
         webxdc/send_app {acc jid path}
         webxdc/send_realtime {acc app_id data jid}
         webxdc/send_update {acc app_id jid}
@@ -1626,6 +1629,9 @@ namespace eval ::tacky::core::wire {
         verify/sessions {acc jid}
         verify/start {acc jid}
         verify/undecided {acc jid}
+        webxdc/describe {acc jid jid jid}
+        webxdc/file {acc jid jid jid}
+        webxdc/inspect {acc jid}
         webxdc/send_app {acc jid jid jid}
         webxdc/send_realtime {acc jid jid jid}
         webxdc/send_update {acc jid jid jid}

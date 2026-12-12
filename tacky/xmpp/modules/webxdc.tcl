@@ -22,10 +22,37 @@ if 0 {
     (WebxdcUpdate.info), for the host to show as the app's notice.
 
     Realtime data (XEP-0491 §8) is a message of the thread with
-    <no-store/> and a base64 <data/>: a headline in a 1:1 chat, a
-    groupchat in a room (a room relays no occupant's headline). Only one
-    arriving live and undelayed is told (webxdc <Realtime>); nothing of it
-    is stored, an archived or offline copy, and our own, are dropped.
+    <no-store/> and the data in base64. Since 1.4.0 it goes in the form
+    Cheogram and Monocles send and read, <x xmlns='urn:xmpp:webxdc:0'>
+    <data/></x>, a chat message in a 1:1 chat and a groupchat in a room;
+    the XEP's own form (a headline with <data/> a direct child, what 1.3.10
+    and before sent), which no deployed client reads, is still read. Only
+    one arriving live and undelayed is told (webxdc <Realtime>); nothing of
+    it is stored, an archived or offline copy, and our own, are dropped.
+
+    The app itself (since 1.4.0). describe reads an instance's .xdc for
+    the host to run: the widget's file through the file module (`file
+    read`, so a file kept as OMEMO ciphertext at rest is decrypted in
+    memory; nothing is unpacked to disk), or the bytes or a path the host
+    hands over (-data, -path: the browser build keeps a file's bytes in the
+    page). The archive is read by tacky::core::zip with its bounds (32 MiB
+    checked before reading, 2000 entries, 16 MiB a file, 64 MiB together,
+    no traversal, no encryption, no zip64) and must hold index.html. Of
+    manifest.toml only `name` and `source_code_url` are read (manifest, no
+    TOML parser); the icon is icon.png, icon.jpg or icon.webp at the root,
+    at most MAX_ICON bytes. selfAddr and selfName are Cheogram's: in a room
+    our occupant id, else xmpp:room/nick, and our nick; elsewhere xmpp:
+    and our bare JID, and our nick, else our JID's local part. The
+    directory read is kept per instance (Archives: CACHE_MAX of them, the
+    host's bytes CACHE_BYTES at most, least recently used first), never
+    the inflated files; `file` answers one entry from it, reading only that
+    entry's range of a file on disk, and a cold cache is an error (`not
+    loaded`) for the host to describe again. inspect reads a .xdc in no
+    chat (a host's shelf of apps) the same way and keeps nothing. Errors
+    carry {WEBXDC NO_APP}, {WEBXDC NOT_DOWNLOADED}, {WEBXDC TOO_LARGE},
+    {WEBXDC BAD_APP WHY} (WHY tacky::core::zip's, or NO_INDEX),
+    {WEBXDC NOT_LOADED} and {WEBXDC NO_FILE}, their messages the words a
+    host maps (`no app`, `not downloaded`, ...).
 
     Who sent an update or data: a contact's bare JID, in a room the
     sender's occupant id (XEP-0421, what XEP-0491's selfAddr is there),
@@ -53,7 +80,8 @@ if 0 {
     (message RefuseSecret).
 
     Missing (WIP): no disco feature (the XEP defines none); the host
-    renders and sandboxes the app.
+    renders and sandboxes the app (and rate-limits it: webxdc's
+    sendUpdateInterval 10000, sendUpdateMaxSize MAX_PAYLOAD).
 
     Tacky API:
         tacky webxdc send_app    -acc $acc -jid $chat -path $xdcFile
@@ -65,6 +93,15 @@ if 0 {
             -> the updates after serial `since` (all of them without it)
         tacky webxdc send_realtime -acc $acc -jid $chat -app_id $id -data $bytes
             -> the message's id
+        tacky webxdc describe    -acc $acc -jid $chat -app_id $id ?-data $bytes | -path $p?
+            -> {app_id name source_code_url icon icon_mime files size
+                self_addr self_name document summary max_serial}, files a
+               list of {name size}
+        tacky webxdc file        -acc $acc -jid $chat -app_id $id -name $file
+                                 ?-data $bytes | -path $p?
+            -> the file's bytes
+        tacky webxdc inspect     -acc $acc (-data $bytes | -path $p)
+            -> {name source_code_url icon icon_mime files size}
 
     Events:
         webxdc <Update>   -jid $chat -app_id $id -serial $n
@@ -86,13 +123,21 @@ if 0 {
         webxdc::parse_update msgNode       -> {thread info document summary
                                               payload has_payload} or "" (no <x/>)
         webxdc::realtime_children thread data
-                                           -> <thread/>, <no-store/>, <data/>
-        webxdc::parse_realtime msgNode     -> {thread data} (data decoded) or ""
+                                           -> <thread/>, <no-store/>,
+                                              <x><data/></x>
+        webxdc::parse_realtime msgNode     -> {thread data} (data decoded) or "",
+                                              either form
+        webxdc::manifest text              -> {name N source_code_url U}, the
+                                              ones manifest.toml gives
+        webxdc::clean_name name            -> the name without control or
+                                              direction characters, bounded
 
     An update dict: thread, info (the body), document, summary and payload
     (the JSON text inside XEP-0335's <json/>, "" when none; has_payload says
     whether there was one).
 }
+
+package require tacky::core::zip
 
 namespace eval webxdc {
     variable NS urn:xmpp:webxdc:0
@@ -110,6 +155,14 @@ namespace eval webxdc {
     # instance past MAX_UPDATES.
     variable MAX_PAYLOAD 131072
     variable MAX_UPDATES 20000
+    # describe: an app's name at most MAX_NAME characters, its source url
+    # MAX_URL; its icon (icon.png, icon.jpg or icon.webp at the root) at
+    # most MAX_ICON bytes, its manifest.toml MAX_MANIFEST, else none is read.
+    variable MAX_NAME 64
+    variable MAX_URL 2048
+    variable MAX_ICON 1048576
+    variable MAX_MANIFEST 65536
+    variable ICONS {icon.png image/png icon.jpg image/jpeg icon.webp image/webp}
 }
 
 proc webxdc::app_thread {msgNode} {
@@ -193,17 +246,89 @@ proc webxdc::realtime_children {thread data} {
     variable NS
     variable NS_HINTS
     list [j thread -body $thread] [j no-store -ns $NS_HINTS] \
-        [j data -ns $NS -body [binary encode base64 $data]]
+        [j x -ns $NS { j data -ns $NS -body [binary encode base64 $data] }]
 }
 
 proc webxdc::parse_realtime {msgNode} {
     variable NS
-    set d [lindex [xsearch $msgNode data -ns $NS] 0]
+    # Cheogram's form, <data/> inside <x/>, else the XEP's, a direct child.
+    set d ""
+    foreach x [xsearch $msgNode x -ns $NS] {
+        set d [lindex [xsearch $x data -ns $NS] 0]
+        if {$d ne ""} break
+    }
+    if {$d eq ""} { set d [lindex [xsearch $msgNode data -ns $NS] 0] }
     if {$d eq ""} { return "" }
     if {[catch {binary decode base64 -strict [string trim [dict get $d body]]} bytes]} {
         return ""
     }
     dict create thread [string trim [xsearch $msgNode thread -get body]] data $bytes
+}
+
+# The keys of an app's manifest.toml a host shows: `name` and
+# `source_code_url`, top-level string values ("basic", with its escapes, or
+# 'literal'); everything else of TOML is skipped, a table's keys included.
+proc webxdc::manifest {text} {
+    set out [dict create]
+    foreach line [split $text \n] {
+        set line [string trim $line]
+        if {[string match {\[*} $line]} break
+        if {![regexp {^(name|source_code_url)\s*=\s*(.*)$} $line -> key rest]} continue
+        if {[regexp {^'([^']*)'} $rest -> v]} {
+            dict set out $key $v
+        } elseif {[regexp {^"((?:[^"\\]|\\.)*)"} $rest -> v]} {
+            if {![catch {TomlUnescape $v} t]} { dict set out $key $t }
+        }
+    }
+    return $out
+}
+
+# A TOML basic string's escapes, decoded by hand (never `subst` over a
+# peer's text); an unknown escape or a code point out of range is an error.
+proc webxdc::TomlUnescape {v} {
+    set out ""
+    set n [string length $v]
+    for {set i 0} {$i < $n} {incr i} {
+        set c [string index $v $i]
+        if {$c ne "\\"} { append out $c; continue }
+        set e [string index $v [incr i]]
+        switch -- $e {
+            b { append out \b }
+            t { append out \t }
+            n { append out \n }
+            f { append out \f }
+            r { append out \r }
+            \" { append out \" }
+            \\ { append out \\ }
+            u - U {
+                set len [expr {$e eq "u" ? 4 : 8}]
+                set hex [string range $v [expr {$i + 1}] [expr {$i + $len}]]
+                if {![regexp {^[0-9A-Fa-f]+$} $hex] || [string length $hex] != $len} {
+                    error "a bad \\$e escape"
+                }
+                scan $hex %x cp
+                if {$cp > 0x10ffff || ($cp >= 0xd800 && $cp <= 0xdfff)} {
+                    error "a bad \\$e escape"
+                }
+                append out [format %c $cp]
+                incr i $len
+            }
+            default { error "a bad escape" }
+        }
+    }
+    return $out
+}
+
+# A name a host can show: control and format characters dropped, white
+# space run together, at most MAX_NAME characters; "" when nothing is left.
+proc webxdc::clean_name {name} {
+    variable MAX_NAME
+    set name [regsub -all {[\u0000-\u001f\u007f-\u009f​-‏‪-‮⁦-⁩﻿]} $name ""]
+    set name [string trim [regsub -all {\s+} $name " "]]
+    if {[string length $name] > $MAX_NAME} {
+        set name [string trimright [string range $name 0 [expr {$MAX_NAME - 1}]]]
+    }
+    return $name
 }
 
 tacky::type tacky_webxdc {
@@ -332,7 +457,7 @@ tacky::type tacky_webxdc {
     }
 
     # The stanza's to and type for a chat: a room's groupchat, else $other
-    # (chat for an update, headline for realtime data) to the peer.
+    # (chat, for an update and realtime data alike) to the peer.
     method Address {chat other} {
         if {[string match {*\?join} $chat]} {
             regsub {\?join$} $chat {} to
@@ -404,7 +529,7 @@ tacky::type tacky_webxdc {
         if {[string length $data] > $::webxdc::MAX_PAYLOAD} {
             error "webxdc send_realtime: the data is over $::webxdc::MAX_PAYLOAD bytes"
         }
-        lassign [$self Address $chat headline] to type
+        lassign [$self Address $chat chat] to type
         set id [NewId]
         set kids [webxdc::realtime_children $appId $data]
         # <no-store/> is the server's: beside the envelope, not in it.
@@ -412,6 +537,281 @@ tacky::type tacky_webxdc {
         set content [lmap k $kids { if {[dict get $k tag] eq "no-store"} continue; set k }]
         $self Deliver $chat $how $to $type $id $content $outside
         return $id
+    }
+
+    # The archives read (describe, inspect, file), by instance: the
+    # directory and what describe shows, never the inflated files. An
+    # archive a host handed over as bytes (-data) is kept with them, there
+    # being nowhere to read it again from; one on disk is read again by
+    # the entry's range. At most CACHE_MAX archives and CACHE_BYTES of
+    # handed-over bytes, the least recently used going first.
+    typevariable CACHE_MAX 8
+    typevariable CACHE_BYTES 67108864
+    variable Archives {}
+    variable ArchiveOrder {}
+
+    # The widget of instance $appId in $chat: the oldest unretracted row of
+    # the thread carrying an app, as {url path name} of its attachment.
+    method AppSource {chat appId} {
+        set acc [$client account_id]
+        set rows [[$self Db] eval {SELECT attachments FROM chat_message
+            WHERE account_id = $acc AND chat_jid = $chat AND thread = $appId
+            AND retracted = 0 AND instr(media, 'webxdc') > 0
+            ORDER BY timestamp LIMIT 1}]
+        foreach att [lindex $rows 0] {
+            if {[catch {webxdc::is_app_attachment $att} is] || !$is} continue
+            return [list [dict getdef $att url ""] [dict getdef $att path ""] \
+                [dict getdef $att name ""]]
+        }
+        return -code error -errorcode {WEBXDC NO_APP} \
+            "webxdc: no app: $chat has no app of instance $appId"
+    }
+
+    # The archive's bytes and its size, from the host (-data, or -path) or,
+    # for an instance, from its widget's file through the file module (an
+    # encrypted-at-rest one included). The size bound is checked before
+    # anything is read.
+    method ArchiveBytes {what opts {src ""}} {
+        set max $::tacky::core::zip::MAX_ARCHIVE
+        if {[dict getdef $opts -data ""] ne ""} {
+            set bytes [dict get $opts -data]
+            if {[string length $bytes] > $max} {
+                return -code error -errorcode {WEBXDC TOO_LARGE} \
+                    "webxdc $what: too large: the app is [string length $bytes] bytes, over $max"
+            }
+            return $bytes
+        }
+        if {[dict getdef $opts -path ""] ne ""} {
+            set url ""
+            set path [dict get $opts -path]
+            if {![file isfile $path]} { error "webxdc $what: no such file: $path" }
+        } elseif {$src ne ""} {
+            lassign $src url path
+        } else {
+            return -code error -errorcode {TCL WRONGARGS} "webxdc $what: -path or -data is required"
+        }
+        if {$src ne "" && [dict getdef $opts -path ""] eq ""} {
+            set size [$client file PlainSize $url $path]
+            if {$size < 0} {
+                return -code error -errorcode {WEBXDC NOT_DOWNLOADED} \
+                    "webxdc $what: not downloaded: the app's file is not on this device yet"
+            }
+        } else {
+            set size [file size $path]
+        }
+        if {$size > $max} {
+            return -code error -errorcode {WEBXDC TOO_LARGE} \
+                "webxdc $what: too large: the app is $size bytes, over $max"
+        }
+        if {$url eq ""} { return [read_file $path] }
+        $client file read -url $url -path $path
+    }
+
+    # Read an archive: its directory and what describe and inspect show of
+    # it, as a cache entry ({dir name source_code_url icon icon_mime size});
+    # a refused archive, or one with no index.html, is not an app.
+    method Parse {what bytes fallbackName} {
+        if {[catch {::tacky::core::zip::directory $bytes} dir opts]} {
+            set code [dict get $opts -errorcode]
+            if {[lrange $code 0 1] ne {TACKY ZIP}} { return -options $opts $dir }
+            return -code error -errorcode [list WEBXDC BAD_APP [lindex $code 2]] \
+                "webxdc $what: not an app: $dir"
+        }
+        if {![dict exists $dir index.html]} {
+            return -code error -errorcode {WEBXDC BAD_APP NO_INDEX} \
+                "webxdc $what: not an app: it has no index.html"
+        }
+        set manifest {}
+        if {[dict exists $dir manifest.toml]
+                && [dict get $dir manifest.toml size] <= $::webxdc::MAX_MANIFEST
+                && ![catch {::tacky::core::zip::extract $bytes [dict get $dir manifest.toml]} m]
+                && ![catch {encoding convertfrom -profile strict utf-8 $m} text]} {
+            set manifest [webxdc::manifest $text]
+        }
+        set name [webxdc::clean_name [dict getdef $manifest name ""]]
+        if {$name eq ""} {
+            set name [webxdc::clean_name [regsub -nocase {\.xdc$} $fallbackName ""]]
+        }
+        set source [string trim [dict getdef $manifest source_code_url ""]]
+        if {![regexp -nocase {^https?://[^\s]+$} $source]
+                || [string length $source] > $::webxdc::MAX_URL} {
+            set source ""
+        }
+        set icon ""
+        set iconMime ""
+        foreach {file mime} $::webxdc::ICONS {
+            if {![dict exists $dir $file] || [dict get $dir $file size] > $::webxdc::MAX_ICON} continue
+            if {[catch {::tacky::core::zip::extract $bytes [dict get $dir $file]} icon]} {
+                set icon ""
+                continue
+            }
+            set iconMime $mime
+            break
+        }
+        dict create dir $dir name $name source_code_url $source icon $icon \
+            icon_mime $iconMime size [string length $bytes]
+    }
+
+    method CacheGet {key} {
+        if {![dict exists $Archives $key]} { return "" }
+        set ArchiveOrder [lsearch -all -inline -exact -not $ArchiveOrder $key]
+        lappend ArchiveOrder $key
+        dict get $Archives $key
+    }
+
+    method CachePut {key entry} {
+        if {[dict exists $Archives $key]} {
+            set Archives [dict remove $Archives $key]
+            set ArchiveOrder [lsearch -all -inline -exact -not $ArchiveOrder $key]
+        }
+        set held [string length [dict getdef $entry bytes ""]]
+        if {$held > $CACHE_BYTES} { dict unset entry bytes; set held 0 }
+        while {[llength $ArchiveOrder]} {
+            set total $held
+            dict for {k e} $Archives { incr total [string length [dict getdef $e bytes ""]] }
+            if {[llength $ArchiveOrder] < $CACHE_MAX && $total <= $CACHE_BYTES} break
+            set Archives [dict remove $Archives [lindex $ArchiveOrder 0]]
+            set ArchiveOrder [lrange $ArchiveOrder 1 end]
+        }
+        dict set Archives $key $entry
+        lappend ArchiveOrder $key
+        return $entry
+    }
+
+    # The cache entry of instance $appId in $chat: read afresh when the
+    # host hands the archive over (-path, -data), else the one cached while
+    # its widget's file is the same on disk, else read from that file.
+    method Archive {what chat appId opts} {
+        set key [list [$client account_id] $chat $appId]
+        set given [expr {[dict getdef $opts -data ""] ne "" || [dict getdef $opts -path ""] ne ""}]
+        if {!$given} {
+            set e [$self CacheGet $key]
+            if {$e ne "" && [dict get $e from] eq "host"} { return $e }
+        }
+        set src [$self AppSource $chat $appId]
+        if {!$given && $e ne ""} {
+            lassign $src url path
+            if {[dict get $e src] eq $src
+                    && [$client file PlainSize $url $path] == [dict get $e size]} {
+                return $e
+            }
+        }
+        set bytes [$self ArchiveBytes $what $opts $src]
+        set fallback [lindex $src 2]
+        if {$fallback eq ""} { set fallback [file tail [lindex [split [lindex $src 0] ?#] 0]] }
+        set e [$self Parse $what $bytes $fallback]
+        if {[dict getdef $opts -data ""] ne ""} {
+            dict set e from host
+            dict set e bytes $bytes
+        } elseif {[dict getdef $opts -path ""] ne ""} {
+            dict set e from host
+            dict set e path [dict get $opts -path]
+        } else {
+            dict set e from file
+            dict set e src $src
+        }
+        $self CachePut $key $e
+    }
+
+    # Ours in the chat as an app sees it (Cheogram's values): in a room our
+    # occupant id, else xmpp:room/nick, and our nick; elsewhere
+    # xmpp:<our bare JID> and our nick (PEP, else vCard), else our JID's
+    # local part.
+    method Self {chat} {
+        set bare [jid bare [$client cget -jid]]
+        if {[string match {*\?join} $chat]} {
+            regsub {\?join$} $chat {} room
+            set nick ""
+            catch {set nick [$client muc my_nick -jid $room]}
+            set occ ""
+            catch {set occ [$client message MyOccupantIdFor $room]}
+            set addr [expr {$occ ne "" ? $occ : "xmpp:$room/$nick"}]
+            if {$nick ne ""} { return [list $addr $nick] }
+            return [list $addr [jid username $bare]]
+        }
+        set name ""
+        catch {set name [$client roster OwnNick]}
+        if {$name eq ""} { set name [jid username $bare] }
+        list xmpp:$bare $name
+    }
+
+    proc Files {dir} {
+        lmap {n size} [::tacky::core::zip::files $dir] { dict create name $n size $size }
+    }
+
+    tackymethod describe {args} {
+        set chat [$self Chat [dict get $args -jid]]
+        set appId [string trim [dict get $args -app_id]]
+        if {$appId eq ""} { error "webxdc describe: -app_id is required" }
+        set e [$self Archive describe $chat $appId $args]
+        lassign [$self Self $chat] addr name
+        set acc [$client account_id]
+        set doc ""
+        set summary ""
+        set max 0
+        [$self Db] eval {SELECT document, summary, max_serial FROM webxdc_instance
+                WHERE account_id = $acc AND chat_jid = $chat AND instance = $appId} r {
+            set doc $r(document)
+            set summary $r(summary)
+            set max $r(max_serial)
+        }
+        dict create app_id $appId name [dict get $e name] \
+            source_code_url [dict get $e source_code_url] icon [dict get $e icon] \
+            icon_mime [dict get $e icon_mime] files [Files [dict get $e dir]] \
+            size [dict get $e size] self_addr $addr self_name [webxdc::clean_name $name] \
+            document $doc summary $summary max_serial $max
+    }
+
+    tackymethod inspect {args} {
+        set bytes [$self ArchiveBytes inspect $args]
+        set fallback [file tail [dict getdef $args -path ""]]
+        set e [$self Parse inspect $bytes $fallback]
+        dict create name [dict get $e name] source_code_url [dict get $e source_code_url] \
+            icon [dict get $e icon] icon_mime [dict get $e icon_mime] \
+            files [Files [dict get $e dir]] size [dict get $e size]
+    }
+
+    tackymethod file {args} {
+        set chat [$self Chat [dict get $args -jid]]
+        set appId [string trim [dict get $args -app_id]]
+        if {$appId eq ""} { error "webxdc file: -app_id is required" }
+        set name [dict get $args -name]
+        if {[string index $name 0] eq "/"} { set name [string range $name 1 end] }
+        set key [list [$client account_id] $chat $appId]
+        set given [expr {[dict getdef $args -data ""] ne "" || [dict getdef $args -path ""] ne ""}]
+        # Read only after describe (or with the archive handed over): a
+        # cold cache says so, for the host to describe the app again.
+        if {!$given && ![dict exists $Archives $key]} {
+            return -code error -errorcode {WEBXDC NOT_LOADED} \
+                "webxdc file: not loaded: describe the app first"
+        }
+        set e [$self Archive file $chat $appId $args]
+        set dir [dict get $e dir]
+        if {![dict exists $dir $name]} {
+            return -code error -errorcode {WEBXDC NO_FILE} \
+                "webxdc file: no file: the app has no \"$name\""
+        }
+        set entry [dict get $dir $name]
+        if {[dict exists $e bytes]} {
+            return [::tacky::core::zip::extract [dict get $e bytes] $entry]
+        }
+        # Just the entry's range, from the host's file or through the file
+        # module (which keeps a sealed file decrypted in its read cache).
+        set off [dict get $entry offset]
+        set len [dict get $entry csize]
+        if {[dict exists $e path]} {
+            set part [read_file_range [dict get $e path] $off $len]
+        } else {
+            lassign [dict get $e src] url path
+            set part [$client file read -url $url -path $path -offset $off -length $len]
+        }
+        if {[string length $part] != $len} {
+            # Changed on disk since: read afresh once.
+            set Archives [dict remove $Archives $key]
+            return -code error -errorcode {WEBXDC NOT_LOADED} \
+                "webxdc file: not loaded: the app's file changed, describe it again"
+        }
+        ::tacky::core::zip::extract $part [dict replace $entry offset 0]
     }
 
     # A message of the chat carrying <x xmlns='urn:xmpp:webxdc:0'/> or a

@@ -481,6 +481,9 @@ tacky::type ::tacky::core::wire::jsonify_type {
         clients/supported       bool
         ephemeral/get_timer     int
         webxdc/updates          {list webxdc_update}
+        webxdc/describe         {dict {icon base64 size int max_serial int files {list {dict {size int}}}}}
+        webxdc/inspect          {dict {icon base64 size int files {list {dict {size int}}}}}
+        webxdc/file             base64
         mucsub/subscriptions    {list {dict {events list}}}
         mucsub/subscribers      {list {dict {events list}}}
         mucsub/subscribed       bool
@@ -829,6 +832,9 @@ tacky::type ::tacky::core::wire::jsonify_type {
         file/set_thumbnail      {data base64}
         storage/encrypt         {key base64 deviceKey base64}
         webxdc/send_realtime    {data base64}
+        webxdc/describe         {data base64}
+        webxdc/file             {data base64}
+        webxdc/inspect          {data base64}
     }
 
 # -- helpers shared with entry-point dispatch ---------------------------

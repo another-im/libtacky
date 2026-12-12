@@ -207,15 +207,27 @@ test webxdc-realtime-data-is-told-live-and-never-stored \
         list $::wx_events [llength [wx_updates juliet@capulet.lit]] [llength [wx_rows juliet@capulet.lit]]
     } -result [list [list [list realtime juliet@capulet.lit $APP juliet@capulet.lit "hello\n"]] 0 0]
 
-test webxdc-send-realtime-is-a-no-store-headline \
-    {send_realtime writes a headline of the thread with <no-store/> and the bytes in base64, and files nothing} \
+test webxdc-send-realtime-is-cheograms-no-store-chat-message \
+    {send_realtime writes what Cheogram sends and reads: a chat message of the thread with <no-store/>, no body and the bytes in base64 as <x><data/></x>, no <data/> beside <x/>, and files nothing} \
     {*}$wx_common -body {
         set id [tacky webxdc send_realtime -acc $acc -jid juliet@capulet.lit -app_id $APP -data "hello\n"]
         set m [lindex [wx_written] end]
         list [xsearch $m -get @type] [xsearch $m -get @to] [xsearch $m thread -get body] \
-            [llength [xsearch $m no-store -ns urn:xmpp:hints]] [xsearch $m data -ns $NS_WX -get body] \
+            [llength [xsearch $m no-store -ns urn:xmpp:hints]] [xsearch $m x -ns $NS_WX data -ns $NS_WX -get body] \
+            [llength [xsearch $m data -ns $NS_WX]] [llength [xsearch $m body]] \
             [expr {[xsearch $m -get @id] eq $id}] [llength [wx_updates juliet@capulet.lit]]
-    } -result {headline juliet@capulet.lit 018fe972-ea89-7f4b-90f8-729b85b7f32d 1 aGVsbG8K 1 0}
+    } -result {chat juliet@capulet.lit 018fe972-ea89-7f4b-90f8-729b85b7f32d 1 aGVsbG8K 0 0 1 0}
+
+test webxdc-cheograms-realtime-form-is-told-and-never-an-update \
+    {Cheogram's realtime data, a no-store chat message with <x><data/></x>, is told as <Realtime> with its bytes and is no update and no row; held offline it is not told} \
+    {*}$wx_common -body {
+        set kids [list [j no-store -ns urn:xmpp:hints] [j x -ns $NS_WX { j data -ns $::NS_WX -body aGVsbG8K }]]
+        wx_from_juliet r1 chat $kids
+        wx_from_juliet r2 chat $kids \
+            [list [j delay -ns urn:xmpp:delay -from capulet.lit -stamp 2026-11-01T10:00:00Z]]
+        list $::wx_events [llength [wx_updates juliet@capulet.lit]] [llength [wx_rows juliet@capulet.lit]] \
+            [wx_instance juliet@capulet.lit]
+    } -result [list [list [list realtime juliet@capulet.lit $APP juliet@capulet.lit "hello\n"]] 0 0 {}]
 
 test webxdc-a-received-app-is-a-file-row-of-media-webxdc \
     {the XEP's widget message is a row whose attachment is the .xdc, its media `file webxdc` and its thread the app_id} \
@@ -363,4 +375,190 @@ test webxdc-the-wire-answers-updates-typed \
         set j [::tacky::core::wire::jsonify convert webxdc/updates [list [dict replace [lindex $u 0] timestamp 1]] string]
         list [string match {*"serial":1*} $j] [string match {*"is_own":true*} $j] \
             [string match {*"payload":"{\\"a\\":1}"*} $j] [string match {*"timestamp":1*} $j]
+    } -result {1 1 1 1}
+
+test webxdc-send-realtime-in-a-room-is-a-groupchat-in-cheograms-form \
+    {send_realtime to a room writes a groupchat to it with <x><data/></x> and <no-store/>} \
+    {*}$wx_common -body {
+        wx_join_room
+        tacky webxdc send_realtime -acc $acc -jid room@muc.example.com -app_id $APP -data hi
+        set m [lindex [wx_written] end]
+        list [xsearch $m -get @to] [xsearch $m -get @type] [xsearch $m x -ns $NS_WX data -ns $NS_WX -get body] \
+            [llength [xsearch $m no-store -ns urn:xmpp:hints]]
+    } -result {room@muc.example.com groupchat aGk= 1}
+
+
+# --- the archive: describe, file, inspect (since 1.4.0) -------------------
+
+# A .xdc of $files ({name data ..}), each entry deflated.
+proc wx_xdc {files} {
+    set out ""
+    set central ""
+    foreach {name data} $files {
+        set nameB [encoding convertto utf-8 $name]
+        set raw [zlib deflate $data]
+        set crc [zlib crc32 $data]
+        set at [string length $out]
+        append out [binary format isssssiiiss 0x04034b50 20 0 8 0 0 $crc \
+            [string length $raw] [string length $data] [string length $nameB] 0] $nameB $raw
+        append central [binary format issssssiiisssssii 0x02014b50 20 20 0 8 0 0 $crc \
+            [string length $raw] [string length $data] [string length $nameB] 0 0 0 0 0 $at] $nameB
+    }
+    set cd [string length $out]
+    append out $central [binary format issssiis 0x06054b50 0 0 [expr {[llength $files] / 2}] \
+        [expr {[llength $files] / 2}] [string length $central] $cd 0]
+}
+set wx_icon "\x89PNG\r\n\x1a\nnot really a picture"
+set wx_chess [wx_xdc [list index.html "<html>chess</html>" js/app.js "let board = 1;" \
+    icon.png $wx_icon manifest.toml "name = \"Chess \\u2654\"\nsource_code_url = 'https://example.org/chess'\n\[extra\]\nname = \"not this\"\n"]]
+
+proc wx_put {name bytes} {
+    set path [file join [::tcltest::temporaryDirectory] wx-[pid]-$name]
+    set fd [open $path wb]; puts -nonewline $fd $bytes; close $fd
+    return $path
+}
+proc wx_code {script} {
+    if {![catch {uplevel 1 $script} msg opts]} { return ok }
+    list [dict get $opts -errorcode] [lindex [split $msg :] 1]
+}
+# A widget from juliet in the 1:1 chat, of instance $app, at $url.
+proc wx_widget_from_juliet {app url} {
+    $::_client conn feed [j message -type chat -id w-$app -from juliet@capulet.lit/phone -to user@test.example.com/res {
+        j body -body $url
+        j thread -body $app
+        j x -ns jabber:x:oob { j url -body $url }
+    }]
+    update
+}
+
+test webxdc-describe-reads-our-own-app-from-its-file \
+    {describe of an app we sent reads its .xdc where it lies: the manifest's name (its escape decoded, a table's keys skipped) and source url, icon.png, the files in the archive's order, the size, our selfAddr and selfName, and the instance's document, summary and last serial} \
+    {*}$wx_common -body {
+        set path [wx_put chess.xdc $wx_chess]
+        set app [tacky webxdc send_app -acc $acc -jid juliet@capulet.lit -path $path]
+        tacky webxdc send_update -acc $acc -jid juliet@capulet.lit -app_id $app -payload {{}} \
+            -document "Game 1" -summary "White to move"
+        set d [tacky webxdc describe -acc $acc -jid juliet@capulet.lit -app_id $app]
+        file delete $path
+        list [dict get $d name] [dict get $d source_code_url] [expr {[dict get $d icon] eq $wx_icon}] \
+            [dict get $d icon_mime] [lmap f [dict get $d files] { dict get $f name }] \
+            [expr {[dict get $d size] == [string length $wx_chess]}] [dict get $d self_addr] \
+            [dict get $d self_name] [dict get $d document] [dict get $d summary] [dict get $d max_serial]
+    } -result [list "Chess \u2654" https://example.org/chess 1 image/png \
+        {index.html js/app.js icon.png manifest.toml} 1 xmpp:user@test.example.com user \
+        {Game 1} {White to move} 1]
+
+test webxdc-file-answers-one-entry-from-the-directory-describe-read \
+    {file after describe answers an entry's bytes (a leading / dropped); a name not in the archive is `no file`; an instance never described is `not loaded`} \
+    {*}$wx_common -body {
+        set path [wx_put chess.xdc $wx_chess]
+        set app [tacky webxdc send_app -acc $acc -jid juliet@capulet.lit -path $path]
+        set cold [wx_code { tacky webxdc file -acc $acc -jid juliet@capulet.lit -app_id $app -name index.html }]
+        tacky webxdc describe -acc $acc -jid juliet@capulet.lit -app_id $app
+        set out [list $cold \
+            [tacky webxdc file -acc $acc -jid juliet@capulet.lit -app_id $app -name index.html] \
+            [tacky webxdc file -acc $acc -jid juliet@capulet.lit -app_id $app -name /js/app.js] \
+            [wx_code { tacky webxdc file -acc $acc -jid juliet@capulet.lit -app_id $app -name ../etc/passwd }]]
+        file delete $path
+        set out
+    } -result {{{WEBXDC NOT_LOADED} { not loaded}} <html>chess</html> {let board = 1;} {{WEBXDC NO_FILE} { no file}}}
+
+test webxdc-a-received-app-not-downloaded-says-so \
+    {describe of a peer's app whose file is not on this device is `not downloaded` (the host offers Download); an instance the chat has no app of is `no app`} \
+    {*}$wx_common -body {
+        wx_widget_from_juliet app-1 https://download.montague.lit/4a771ac1/chess.xdc
+        list [wx_code { tacky webxdc describe -acc $acc -jid juliet@capulet.lit -app_id app-1 }] \
+            [wx_code { tacky webxdc describe -acc $acc -jid juliet@capulet.lit -app_id app-2 }]
+    } -result {{{WEBXDC NOT_DOWNLOADED} { not downloaded}} {{WEBXDC NO_APP} { no app}}}
+
+test webxdc-an-app-kept-encrypted-at-rest-is-read-in-memory \
+    {a peer's .xdc downloaded and kept as its OMEMO ciphertext (decrypt on the fly) is described and its files read, decrypted in memory, nothing plain written beside it} -constraints omemoBuilt \
+    {*}$wx_common -body {
+        set url https://download.montague.lit/4a771ac1/chess.xdc
+        wx_widget_from_juliet app-1 $url
+        set enc [::tacky::omemo::media_encrypt $wx_chess]
+        set hash [$::_client file UrlHash $url]
+        set full [$::_client file AttachPath $url $hash]
+        file mkdir [file dirname $full]
+        set fh [open $full wb]; puts -nonewline $fh [dict get $enc ct]; close $fh
+        $::_client file StoreAttachKey $hash [dict get $enc iv] [dict get $enc key]
+        set d [tacky webxdc describe -acc $acc -jid juliet@capulet.lit -app_id app-1]
+        list [dict get $d name] [expr {[dict get $d size] == [string length $wx_chess]}] \
+            [tacky webxdc file -acc $acc -jid juliet@capulet.lit -app_id app-1 -name index.html] \
+            [llength [glob -nocomplain -directory [file dirname $full] *]]
+    } -result [list "Chess \u2654" 1 <html>chess</html> 1]
+
+test webxdc-an-archive-that-is-no-app-is-refused \
+    {describe of an archive with no index.html, one with a name climbing out, or bytes that are no zip, is `not an app` with the reason; one over the archive bound is `too large`, refused unread} \
+    {*}$wx_common -body {
+        wx_widget_from_juliet app-1 https://download.montague.lit/x/a.xdc
+        set out {}
+        foreach bytes [list [wx_xdc {main.html x}] [wx_xdc {index.html x ../up.js y}] "PK not a zip"] {
+            lappend out [lindex [wx_code { tacky webxdc describe -acc $acc -jid juliet@capulet.lit -app_id app-1 -data $bytes }] 0]
+        }
+        set ::tacky::core::zip::MAX_ARCHIVE 100
+        try {
+            lappend out [wx_code { tacky webxdc describe -acc $acc -jid juliet@capulet.lit -app_id app-1 -data $wx_chess }]
+        } finally {
+            set ::tacky::core::zip::MAX_ARCHIVE 33554432
+        }
+    } -result {{WEBXDC BAD_APP NO_INDEX} {WEBXDC BAD_APP NAME} {WEBXDC BAD_APP CORRUPT} {{WEBXDC TOO_LARGE} { too large}}}
+
+test webxdc-describe-with-the-hosts-bytes-primes-file \
+    {a host keeping the bytes itself (the browser build) describes a peer's app with -data, its file module having nothing, and file then answers from those bytes without them} \
+    {*}$wx_common -body {
+        wx_widget_from_juliet app-1 https://download.montague.lit/4a771ac1/chess.xdc
+        set d [tacky webxdc describe -acc $acc -jid juliet@capulet.lit -app_id app-1 -data $wx_chess]
+        list [dict get $d name] [dict get $d self_addr] \
+            [tacky webxdc file -acc $acc -jid juliet@capulet.lit -app_id app-1 -name js/app.js]
+    } -result [list "Chess \u2654" xmpp:user@test.example.com {let board = 1;}]
+
+test webxdc-inspect-reads-an-app-in-no-chat \
+    {inspect reads a .xdc from bytes or a path with no chat: name, icon and files; with no manifest name the path's file name stands without .xdc, with bytes none; no index.html is `not an app`} \
+    {*}$wx_common -body {
+        set plain [wx_xdc [list index.html hi icon.webp webp]]
+        set path [wx_put "Sudoku.xdc" $plain]
+        set a [tacky webxdc inspect -acc $acc -data $wx_chess]
+        set b [tacky webxdc inspect -acc $acc -path $path]
+        set c [tacky webxdc inspect -acc $acc -data $plain]
+        file delete $path
+        list [dict get $a name] [dict get $a icon_mime] [llength [dict get $a files]] \
+            [dict get $b name] [dict get $b icon] [dict get $b icon_mime] [dict get $c name] \
+            [lindex [wx_code { tacky webxdc inspect -acc $acc -data [wx_xdc {a.html x}] }] 0]
+    } -result [list "Chess \u2654" image/png 4 wx-[pid]-Sudoku webp image/webp {} {WEBXDC BAD_APP NO_INDEX}]
+
+test webxdc-the-manifest-reader-takes-two-keys-and-nothing-else \
+    {manifest reads name and source_code_url as basic (escapes decoded) or literal strings at the top level only; a bad escape drops the key; clean_name drops control and direction characters, runs white space together and bounds the length} \
+    -body {
+        list [webxdc::manifest "# c\nname = \"A \\\"q\\\" \\u00e9\"\nsource_code_url='https://x/\\n'\n\[t\]\nname = \"no\""] \
+            [webxdc::manifest "name = \"bad \\x\"\nversion = \"1\""] \
+            [webxdc::clean_name "  Evil\u202e\u0007   app\n "] \
+            [string length [webxdc::clean_name [string repeat x 200]]]
+    } -result [list [list name "A \"q\" \u00e9" source_code_url {https://x/\n}] {} {Evil app} 64]
+
+test webxdc-in-a-room-self-is-our-occupant-id-and-nick \
+    {describe of an app in a room gives our occupant id as selfAddr and our nick as selfName} \
+    {*}$wx_common -body {
+        wx_join_room
+        $::_client conn feed [j message -type groupchat -id gw -from room@muc.example.com/bob {
+            j body -body https://download.montague.lit/r/chess.xdc
+            j thread -body app-r
+            j x -ns jabber:x:oob { j url -body https://download.montague.lit/r/chess.xdc }
+            j occupant-id -ns urn:xmpp:occupant-id:0 -id occ-bob
+            j stanza-id -ns urn:xmpp:sid:0 -id s9 -by room@muc.example.com
+        }]
+        update
+        set d [tacky webxdc describe -acc $acc -jid room@muc.example.com -app_id app-r -data $wx_chess]
+        list [dict get $d self_addr] [dict get $d self_name]
+    } -result {occ-me me}
+
+test webxdc-the-wire-answers-describe-typed \
+    {describe as tacky::core::wire serialises it: the icon in base64, sizes and the serial numbers, files a list of objects} \
+    {*}$wx_common -body {
+        wx_widget_from_juliet app-1 https://download.montague.lit/4a771ac1/chess.xdc
+        set d [tacky webxdc describe -acc $acc -jid juliet@capulet.lit -app_id app-1 -data $wx_chess]
+        set j [::tacky::core::wire::jsonify convert webxdc/describe $d string]
+        list [string match "*\"icon\":\"[binary encode base64 $wx_icon]\"*" $j] \
+            [expr {[string first {"files":[{"name":"index.html","size":18}} $j] >= 0}] \
+            [string match {*"max_serial":0*} $j] [string match "*\"size\":[string length $wx_chess]*" $j]
     } -result {1 1 1 1}
