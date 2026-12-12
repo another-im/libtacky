@@ -442,6 +442,89 @@ test shared-a-blob-no-item-names-is-swept-at-a-later-sign-in {a blob put here th
             [lsort [$::_client shared DataHashes whitelist]] 
     } -result [list 1 [lsort [list [shared_hex new-one] [shared_hex named-one]]]]
 
+# A whitelist item of ours naming one blob, and two blobs put here that
+# no item names, one put two hours ago; the stream's writes cleared.
+proc shared_stale_setup {} {
+    shared_up
+    shared_put named-one whitelist
+    $::_client shared publish -key saved.4444444444444444.0 -value "{}" -audience whitelist \
+        -blobs [list [shared_hex named-one]]
+    shared_settle
+    shared_put old-one whitelist
+    shared_put new-one whitelist
+    set puts [$::_client shared Meta puts]
+    dict set puts [shared_hex old-one] [expr {[tacky::clock seconds] - 7200}]
+    $::_client shared PutMeta puts $puts
+    $::_client conn clear
+}
+proc shared_retracted {} {
+    lmap st [$::_client conn get_written] {
+        set id [xsearch $st pubsub retract item -get @id]
+        if {$id eq ""} continue; set id
+    }
+}
+
+test shared-stale-blobs-are-swept-only-after-a-whole-read {the unnamed blobs put here long ago are retracted at a sign-in only when every read of our own item nodes this session was whole: a read error, the stream going mid-read, one audience read and another failed, a short page, or an item node the server lost while this device published there, retract nothing; a whole read retracts the stale unnamed blob and keeps the named and the fresh one} \
+    {*}$shared_env -body {
+        shared_stale_setup
+        set out {}
+        set wl $BASE/whitelist
+        # A read error on the whitelist node.
+        ::drafts_srv refuse_read $wl internal-server-error
+        $::_client shared OnReady
+        shared_settle
+        lappend out [llength [shared_retracted]]
+        ::drafts_srv accept $wl
+        # One audience failed, the others read.
+        $::_client conn clear
+        ::drafts_srv refuse_read $BASE/presence remote-server-timeout
+        $::_client shared OnReady
+        shared_settle
+        lappend out [llength [shared_retracted]]
+        ::drafts_srv accept $BASE/presence
+        # The stream goes while the reads are on their way.
+        $::_client conn clear
+        $::_client shared OnReady
+        $::_client iq failAll "the stream went"
+        $::_client shared OnDown
+        shared_settle
+        lappend out [llength [shared_retracted]]
+        # The server lost our whitelist node, where this device published.
+        $::_client conn clear
+        ::drafts_srv refuse_read $wl item-not-found
+        $::_client shared OnReady
+        shared_settle
+        lappend out [llength [shared_retracted]]
+        ::drafts_srv accept $wl
+        # The rows the lost node dropped come back with a whole read.
+        $::_client conn clear
+        $::_client shared OnReady
+        shared_settle
+        lappend out [expr {[shared_retracted] eq [list [shared_hex old-one]]}] \
+            [lsort [$::_client shared DataHashes whitelist]]
+    } -result [list 0 0 0 0 1 [lsort [list [shared_hex named-one] [shared_hex new-one]]]]
+
+test shared-a-short-page-is-no-whole-read {a read of our item node answered with fewer items than the count the server gave keeps the items it did not show and sweeps nothing} \
+    {*}$shared_env -body {
+        shared_stale_setup
+        set wl $BASE/whitelist
+        $::_client shared OnReady
+        # Answer the whitelist read by hand: no items, count 1.
+        set q ""
+        foreach st [$::_client conn get_written] {
+            if {[xsearch $st pubsub items -get @node] eq $wl} { set q $st }
+        }
+        ::drafts_srv mute $wl
+        $::_client conn feed [j iq -type result -id [xsearch $q -get @id] {
+            j pubsub -ns http://jabber.org/protocol/pubsub {
+                j items -node $wl
+                j set -ns http://jabber.org/protocol/rsm { j count -body 1 }
+            }
+        }]
+        shared_settle
+        list [llength [shared_retracted]] [expr {[$::_client shared Item $acc saved.4444444444444444.0] ne ""}]
+    } -result {0 1}
+
 test shared-bytes-with-wrong-hash-dropped {bytes whose SHA-256 is not the one named are not kept} \
     {*}$shared_env -body {
         shared_up

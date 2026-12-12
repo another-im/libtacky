@@ -279,7 +279,14 @@ Rules:
   costs nothing; bytes on their way count from the moment they are sent,
   so puts side by side cannot pass it together, and bytes put that no item
   names are retracted after our next publish or retraction, else at a
-  sign-in an hour or more later. The refusal has the quota's words (`shared put_blob:
+  sign-in an hour or more later, and then only after a whole, successful
+  read of every one of our item nodes that session (an error, a timeout,
+  the stream's end mid-read or a short page sweeps nothing; a node the
+  server says is absent is never swept on that alone, nor anything when
+  this device published there before). Only bytes this device put are
+  ever swept; the one window left is the same plain bytes put by another
+  device that has not yet published its item (sealed parts and pictures
+  never share a hash). The refusal has the quota's words (`shared put_blob:
   storage full: …`, errorcode `TACKY SHARED NODE_FULL`). 900 parts of 73728
   bytes are about 63 MiB, the most an account keeps as saved items (§7.1).
   A deployment that wants more raises `max_items_node`; libtacky's limit

@@ -81,6 +81,12 @@ tacky::type tacky_shared {
     variable FetchSerial 0
     # {jid audience} -> 1 once read whole this session.
     variable ReadNodes {}
+    # Audience -> how this session's read of our own item node of it went
+    # (OnNodeRead): ok (a complete result), absent (item-not-found: no
+    # node) or failed (any other error, a timeout, the stream's end, a
+    # page short of the count the server gave). Emptied at <Ready> and
+    # whenever the stream goes; SweepStale runs on it alone.
+    variable OwnReads {}
 
     constructor args {
         $self configurelist $args
@@ -109,6 +115,7 @@ tacky::type tacky_shared {
     method OnReady {args} {
         set ReadNodes {}
         set Asked {}
+        set OwnReads {}
         if {![catch {$client anonymous} anon] && $anon} return
         # Our own items, as every device of ours keeps them; then the blobs
         # put here long ago that none of them names.
@@ -118,8 +125,34 @@ tacky::type tacky_shared {
     # The blobs put here at least STALE_PUT_S ago (or at a time not
     # recorded, put by a build before this) that no item of ours names:
     # retracted, so a put whose item never came does not hold a place of
-    # the data node for good. Run once our own nodes are read.
+    # the data node for good. Run once our own nodes are read, and only
+    # when every one of those reads this session was complete and
+    # successful (OwnReads): after an error, a timeout, the stream's end
+    # mid-read or a short page the items held may lack ones the server
+    # has, and nothing is swept (the next <Ready> tries again). An
+    # audience whose item node the server says is absent is read empty,
+    # but its data node is never swept on that alone, and when this device
+    # published items there before (Meta published, audience -> 1) the absence is taken
+    # for a failed read and nothing is swept anywhere.
+    #
+    # Only hashes this device put (Meta blobs) are ever retracted, so a
+    # blob another device of ours put and named is never touched. The
+    # window left: this device put H over STALE_PUT_S ago and never named
+    # it, and another device is putting the same bytes H right now and has
+    # not published its item yet; its item would then name bytes gone.
+    # Saved items' parts and pictures are sealed under a fresh key each,
+    # so two devices never put the same hash for them; only a plain blob
+    # (a profile style's or a cover's image) can meet it.
     method SweepStale {args} {
+        set skip {}
+        set published [$self Meta published]
+        foreach aud $AUDIENCES {
+            set st [dict getdef $OwnReads $aud ""]
+            if {$st eq "ok"} continue
+            if {$st eq "absent" && ![dict exists $published $aud]} { lappend skip $aud; continue }
+            jlog inform "shared: no sweep of unnamed blobs this session: our $aud node was not read whole ($st)"
+            return
+        }
         set named {}
         dict for {key item} [$self Items [$self Own]] {
             foreach b [dict get $item blobs] { dict set named [list [dict get $item audience] [dict get $b hash]] 1 }
@@ -131,7 +164,8 @@ tacky::type tacky_shared {
         dict for {aud hashes} $m {
             set keep {}
             foreach h $hashes {
-                if {[dict exists $named [list $aud $h]] || [dict getdef $puts $h 0] > $before} {
+                if {$aud in $skip || [dict exists $named [list $aud $h]]
+                        || [dict getdef $puts $h 0] > $before} {
                     lappend keep $h
                     continue
                 }
@@ -163,6 +197,9 @@ tacky::type tacky_shared {
     method OnDown {args} {
         set ReadNodes {}
         set Asked {}
+        # A read on its way when the stream went is no read: no sweep this
+        # session (SweepStale).
+        set OwnReads {}
 
         # A fetch on its way when the stream went is answered by the iq's
         # own refusal (OnFetched, missing); nothing more here.
@@ -368,25 +405,36 @@ tacky::type tacky_shared {
     }
 
     method OnNodeRead {jid aud done stanza} {
+        set status failed
         if {[xsearch $stanza -get @type] eq "error"} {
             set cond [::xmpp::client::pte_seal::errorCondition $stanza]
             # No node, or not ours to read (any more): nothing of that audience.
             if {$cond in {item-not-found forbidden not-authorized not-allowed}} {
                 $self DropAudience $jid $aud
             }
+            if {$cond eq "item-not-found"} { set status absent }
         } else {
             set seen {}
             xsearch $stanza pubsub items item -script itemNode {
                 lappend seen [xsearch $itemNode -get @id]
                 $self TakeItem $jid $aud $itemNode
             }
-            dict for {key item} [$self Items $jid] {
-                if {[dict get $item audience] eq $aud && $key ni $seen} {
-                    $self PutItem $jid $key ""
-                    $self Tell $jid $key ""
+            # A page short of the count the server gave (XEP-0059) is part
+            # of the node: what it lacks is not taken away.
+            set count [xsearch $stanza pubsub set count -get body]
+            if {[string is entier -strict $count] && $count > [llength $seen]} {
+                set status failed
+            } else {
+                set status ok
+                dict for {key item} [$self Items $jid] {
+                    if {[dict get $item audience] eq $aud && $key ni $seen} {
+                        $self PutItem $jid $key ""
+                        $self Tell $jid $key ""
+                    }
                 }
             }
         }
+        if {$jid eq [$self Own]} { dict set OwnReads $aud $status }
         if {$done ne ""} { {*}$done }
     }
 
@@ -821,6 +869,10 @@ tacky::type tacky_shared {
         }
         set aud [dict get $item audience]
         if {$made} { $self AudienceAfterPublish $aud [Node $aud] }
+        # Our item node of $aud holds items now: one found absent later is
+        # a server's loss, not a node never used (SweepStale).
+        set published [$self Meta published]
+        if {![dict exists $published $aud]} { dict set published $aud 1; $self PutMeta published $published }
         set cur [$self Item $own $key]
         $self PutItem $own $key $item
         $self Tell $own $key $item
