@@ -271,6 +271,9 @@ USERS=(
   # mark a chat unread, and the contact the chat is with.
   "unreada:unreadapass"
   "unreadb:unreadbpass"
+  # test_chatlist_sync.tcl: an account whose two devices share pins and
+  # unread marks through the sync store.
+  "clsync:clsyncpass"
   # test_chatstyle.tcl: an account with two devices of its own that share
   # their chat styles.
   "stylea:styleapass"

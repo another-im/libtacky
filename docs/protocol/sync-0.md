@@ -375,10 +375,10 @@ element a tombstone. Each type's lane fills in its row's details.
 | old node | tier | key | value | since |
 |---|---|---|---|---|
 | `mute/0` | open | `mute/<chat>` (a bare JID, `room@service?join` for a room) | `{"muted":b,"mentions":b,"quiet":b,"until":"never"\|RFC 3339,"back":"all\|quiet\|mentions\|none"}` in this order, the old `<chat/>` attributes, absent ones left out: `quiet` on every chat not muted, `until` only for a mute with an end or `never`, `back` only on a room's mute with an end. Every chat a policy was set for has one (an unmuted one too: it comes before a room's XEP-0492 setting); never a secret chat. A tombstone is the kind's default | 1.3.11 |
-| `chatpins/0` | open | `chatpin/<chat>` | `{"weight":N}`, ascending, ties by key | 1.3.11 |
-| `chatunread/0` | open | `unread/<chat>` | what the old item kept per chat | 1.3.11 |
-| `folders/0` private list | open | `folders/<room>` | `["name",…]` | 1.3.11 |
-| `chatlist-channels/0` | open | `channels/<room>` | `["jid",…]` | 1.3.11 |
+| `chatpins/0` | open | `chatpin/<chat>` | `{"weight":N}`, the order ascending weight, ties by key; a pin goes after the highest weight (+1024), a move writes the moved chat alone midway between its new neighbours while there is room, else every pin again 1024 apart; an unpin is a tombstone | 1.3.11 |
+| `chatunread/0` | open | `unread/<chat>` | `{"ts":N}`, the moment the mark was made (microseconds, the old `<chat ts/>`); a mark taken away is a tombstone | 1.3.11 |
+| `folders/0` private list | open | `folders/<room>` | `["name",…]`, the room's groups (trimmed, not empty, at most 64, sorted) for a room with no bookmark, `<room>` its bare JID in lower case | 1.3.11 |
+| `chatlist-channels/0` | open | `channels/<room>` | `["jid",…]`, the channels' bare JIDs in order, the room's own never; no node: each device moves its bookmarks' old element once, at that moment's stamp, for a room the store holds nothing for | 1.3.11 |
 | `autofetch-senders/0` | verified | `sender/<jid>` (a bare JID), `sender/<room>/<occupant-id>` (a room's occupant whose JID it hides) | `{}`; `{"nick":N}` for an occupant (the nick when trusted, at most 128 characters, deciding nothing); the old list's stamp at the move | 1.3.11 |
 | `omemo-chats/0` | verified | `omemo-chat/<jid>` | `{"enabled","mode"}` | 1.3.11 |
 | `omemo-trust/0` | verified | `omemo-trust/<jid>/<device>` | `{"fp","state","blind",…}`, the decision's own stamp | 1.3.11 |

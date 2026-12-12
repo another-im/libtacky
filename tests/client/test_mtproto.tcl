@@ -1071,7 +1071,7 @@ test mtproto-a-resent-file-carries-its-file-again \
     } -result {1 1}
 
 test mtproto-a-secret-chats-pin-never-leaves-the-device \
-    {a secret chat's pin stays here, out of the synced list} \
+    {a secret chat's pin stays here, out of the sync store} \
     {*}$::mtg::common -body {
         set cjid [::mtg::ready]
         c conn clear
@@ -1079,10 +1079,9 @@ test mtproto-a-secret-chats-pin-never-leaves-the-device \
         set written [::tacky::core::xml::write [j all {
             foreach s [c conn get_written] { j #as-is $s }
         }]]
-        lassign [c chatlist PinsItem] ts xml
-        list [string match "*e2e-*" $written] [string match "*e2e-*" $xml] \
+        list [string match "*e2e-*" $written] [[c sync tier open] own_list chatpin/] \
             [dict get [::mtg::entry c $cjid] pinned]
-    } -result {0 0 1}
+    } -result {0 {} 1}
 
 test mtproto-every-queued-item-has-its-seq \
     {a <state> or a <read> whose seq was taken already is answered and not acted on; a newer one is (a gateway numbers every item it queues)} \

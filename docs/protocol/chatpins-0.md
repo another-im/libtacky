@@ -1,12 +1,28 @@
 # Pinned chats (`https://ns.another.im/chatpins/0`)
 
+> **Superseded in 1.3.11** by the sync store's open tier, an entry
+> `chatpin/<chat>` `{"weight":N}` per pinned chat
+> ([sync-0.md](sync-0.md) section 7.4), so pins made on two devices at
+> once both hold. The store's open tier takes an item signed by any own
+> device OMEMO encrypts to: the signer rule loosens from verified to usable
+> by the owner's ruling (chat-list organisation decides nothing about
+> security). Each device of 1.3.11 reads this node once, under the rules
+> below, to move its list into the store (section 7.5), and never reads,
+> writes or advertises it again; the node is not deleted. A device of
+> 1.3.10 sees the node as it was last written and goes on reading and
+> writing it, alone or with other 1.3.10 devices; it gets no pin from an
+> updated device nor they from it, until it updates and its list is merged
+> in (the union at its stamp: nothing of it is lost, a pin taken away
+> elsewhere meanwhile may come back). The rest of this file describes the
+> node as 1.3.10 used it.
+
 | | |
 |---|---|
 | **Namespace** | `https://ns.another.im/chatpins/0` (node and payload) |
-| **Status** | Implemented (docs/features.md: 🔵 MOSTLY) |
+| **Status** | Superseded in v1.3.11 by `chatpin/<chat>` in [sync-0.md](sync-0.md) (read once to move it, never written) |
 | **Since** | libtacky v1.0.0-beta1 |
 | **Code** | `tacky/xmpp/modules/chatlist.tcl` (`pin`, `unpin`, `move`), `tacky/xmpp/modules/pte_seal.tcl` (`tacky_pte_list`) |
-| **Disco feature** | `https://ns.another.im/chatpins/0+notify` (XEP-0163 notification filter; `tacky/xmpp/modules/pte_seal.tcl:tacky_pte_list` constructor). No plain feature. |
+| **Disco feature** | `https://ns.another.im/chatpins/0+notify` (XEP-0163 notification filter) until v1.3.10; none since v1.3.11. No plain feature. |
 | **Depends on** | XEP-0060, XEP-0163, XEP-0223, XEP-0477, [sealed-1.md](sealed-1.md) |
 
 ## 1. Purpose and requirements

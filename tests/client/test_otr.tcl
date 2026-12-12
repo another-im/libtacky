@@ -575,8 +575,20 @@ test otr-a-whitespace-tag-is-a-request \
 
 # ---- this device's alone ---------------------------------------------------------
 
+# The chat list's pins and unread marks go to the account's other devices
+# through the sync store (chatpin/<chat>, unread/<chat>); a secret chat's
+# stay here. A change from another device is played by writing the store's
+# entry and handing it to the chat list as its watch would (FromStore).
+proc ::otrt::synced {cl prefix} {
+    lmap {k e} [[$cl sync tier open] own_list $prefix] { string range $k [string length $prefix] end }
+}
+proc ::otrt::remote {cl key value ts {del 0}} {
+    $cl sync put tacky $key $value $ts 99 $del
+    $cl chatlist FromStore $key [[$cl sync tier open] own_get $key] 1
+}
+
 test otr-secret-chats-are-kept-out-of-every-sync \
-    {a secret chat's mute is not in the mute list, its pin not in the synced pins} \
+    {a secret chat's mute is not in the mute list, its pin not in the sync store} \
     {*}$::otrt::common -body {
         ::otrt::ake
         c conn clear
@@ -585,96 +597,93 @@ test otr-secret-chats-are-kept-out-of-every-sync \
         set written [::tacky::core::xml::write [j all {
             foreach s [c conn get_written] { j #as-is $s }
         }]]
-        lassign [c chatlist PinsItem] ts xml
-        list [string match "*$::otrt::RFULL*" $written] [string match "*$::otrt::RFULL*" $xml] \
+        list [string match "*$::otrt::RFULL*" $written] [::otrt::synced c chatpin/] \
             [dict get [::otrt::entry c $::otrt::RFULL] pinned] [dict get [::otrt::entry c $::otrt::RFULL] muted]
-    } -result {0 0 1 1}
+    } -result {0 {} 1 1}
 
 test otr-a-secret-chat-pin-moves-and-stays-here \
-    {a secret chat's pin moves among the synced ones (chatlist move) and still stays out of the synced pins, which keep their own order} \
+    {a secret chat's pin moves among the synced ones (chatlist move) and still stays out of the sync store, which keeps the synced pins alone} \
     {*}$::otrt::common -body {
         ::otrt::ake
         c chatlist pin -jid $::otrt::RBARE
         c chatlist pin -jid $::otrt::RFULL
         set got [c chatlist move -jid $::otrt::RFULL -place 1]
-        lassign [c chatlist PinsItem] ts xml
+        set synced [::otrt::synced c chatpin/]
         set after [c chatlist move -jid $::otrt::RBARE -place 1]
-        lassign [c chatlist PinsItem] ts2 xml2
         list [expr {$got eq [list $::otrt::RFULL $::otrt::RBARE]}] \
-            [string match "*$::otrt::RFULL*" $xml] [string match "*jid=?$::otrt::RBARE?*" $xml] \
+            [expr {$synced eq [list $::otrt::RBARE]}] \
             [dict get [::otrt::entry c $::otrt::RFULL] pinned] [dict get [::otrt::entry c $::otrt::RBARE] pinned] \
-            [expr {$after eq [list $::otrt::RBARE $::otrt::RFULL]}] [string match "*$::otrt::RFULL*" $xml2]
-    } -result {1 0 1 2 1 1 0}
+            [expr {$after eq [list $::otrt::RBARE $::otrt::RFULL]}] \
+            [expr {[::otrt::synced c chatpin/] eq [list $::otrt::RBARE]}]
+    } -result {1 1 2 1 1 1}
 
 test otr-a-move-of-a-secret-pin-alone-is-kept-here \
-    {a move, pin or unpin that changes only where a secret chat's pin sits keeps the stamp and publishes nothing; a move of a synced pin past it stamps anew} \
+    {a move, pin or unpin that changes only where a secret chat's pin sits writes nothing to the sync store; a move of a synced pin past it writes that pin's weight} \
     {*}$::otrt::common -body {
         ::otrt::ake
+        set T [c sync tier open]
         c chatlist pin -jid $::otrt::RBARE
-        set ts [c setting get -key chatlist_pinned_ts]
-        c conn clear
+        set e [$T own_get chatpin/$::otrt::RBARE]
         c chatlist pin -jid $::otrt::RFULL
         c chatlist move -jid $::otrt::RFULL -place 1
-        set kept [list [expr {[c setting get -key chatlist_pinned_ts] == $ts}] \
+        set kept [list [expr {[$T own_get chatpin/$::otrt::RBARE] eq $e}] \
             [expr {[c setting get -key chatlist_pinned] eq [list $::otrt::RFULL $::otrt::RBARE]}]]
         c chatlist unpin -jid $::otrt::RFULL
-        lappend kept [expr {[c setting get -key chatlist_pinned_ts] == $ts}]
-        set pub 0
-        foreach st [c conn get_written] {
-            if {[xsearch $st pubsub publish -get @node] eq "https://ns.another.im/chatpins/0"} { incr pub }
-        }
-        # Two synced pins: moving one of them is a change of the synced list.
+        lappend kept [expr {[$T own_get chatpin/$::otrt::RBARE] eq $e}] [::otrt::synced c chatpin/]
+        # Two synced pins: moving one of them is a change of the store.
         [c store] commit [list [::tacky::core::storage::op_roster_put [c account_id] tybalt@capulet.lit \
             -subscription both -name Tybalt]]
         c chatlist pin -jid tybalt@capulet.lit
-        set ts2 [c setting get -key chatlist_pinned_ts]
+        set t [$T own_get chatpin/tybalt@capulet.lit]
         c chatlist move -jid tybalt@capulet.lit -place 1
-        list $kept $pub [expr {[c setting get -key chatlist_pinned_ts] > $ts2}]
-    } -result {{1 1 1} 0 1}
+        list $kept [expr {[dict get [$T own_get chatpin/tybalt@capulet.lit] ts] > [dict get $t ts]}] \
+            [expr {[$T own_get chatpin/$::otrt::RBARE] eq $e}]
+    } -result [list [list 1 1 1 $::otrt::RBARE] 1 1]
 
 test otr-a-secret-pin-keeps-its-place-through-a-remote-list \
-    {another device's newer list keeps each secret pin right after the pin before it here, at the head when none is left} \
+    {another device's pins keep each secret pin right after the pin before it here, at the head when none is left} \
     {*}$::otrt::common -body {
         ::otrt::ake
         set F $::otrt::RFULL
         set B $::otrt::RBARE
         c setting set -key chatlist_pinned -value [list a@x.lit $F $B]
         set ts [expr {[clock microseconds] + 60000000}]
-        c chatlist applyRemotePins $ts [list $B a@x.lit b@x.lit]
+        foreach {jid w} [list $B 1024 a@x.lit 2048 b@x.lit 3072] {
+            ::otrt::remote c chatpin/$jid "{\"weight\":$w}" [incr ts]
+        }
         set after [c setting get -key chatlist_pinned]
         c chatlist move -jid $F -place 1
-        c chatlist applyRemotePins [incr ts 1000000] [list b@x.lit $B]
+        ::otrt::remote c chatpin/b@x.lit {{"weight":100}} [incr ts]
+        ::otrt::remote c chatpin/a@x.lit "" [incr ts] 1
         set head [c setting get -key chatlist_pinned]
-        # Its neighbour gone from the list: the one before that holds.
+        # Its neighbour gone from the store: the one before that holds.
+        # (One merge brings the four entries.)
         c setting set -key chatlist_pinned -value [list a@x.lit b@x.lit $F]
-        c chatlist applyRemotePins [incr ts 1000000] [list a@x.lit c@x.lit]
+        c sync put tacky chatpin/a@x.lit {{"weight":10}} [incr ts] 99
+        c sync put tacky chatpin/c@x.lit {{"weight":20}} [incr ts] 99
+        c sync put tacky chatpin/b@x.lit "" [incr ts] 99 1
+        ::otrt::remote c chatpin/$B "" [incr ts] 1
         list [expr {$after eq [list $B a@x.lit $F b@x.lit]}] \
             [expr {$head eq [list $F b@x.lit $B]}] \
             [expr {[c setting get -key chatlist_pinned] eq [list a@x.lit $F c@x.lit]}]
     } -result {1 1 1}
 
 test otr-a-secret-chat-mark-unread-stays-here \
-    {a secret chat marked unread (chatlist mark_unread) shows it on its row, publishes nothing and stays out of the synced marks, keeps its mark through another device's list, and loses it to a read here} \
+    {a secret chat marked unread (chatlist mark_unread) shows it on its row, stays out of the sync store, keeps its mark through another device's marks, and loses it to a read here} \
     {*}$::otrt::common -body {
         ::otrt::ake
         c conn clear
         c chatlist mark_unread -jid $::otrt::RFULL -on 1
-        set ts [c setting get -key chatlist_unread_ts]
-        lassign [c chatlist MarksItem] _ xml
-        set pub 0
-        foreach st [c conn get_written] {
-            if {[xsearch $st pubsub publish -get @node] eq "https://ns.another.im/chatunread/0"} { incr pub }
-        }
         set marked [dict get [::otrt::entry c $::otrt::RFULL] marked_unread]
-        c chatlist applyRemoteMarks [expr {[clock microseconds] + 60000000}] [list a@x.lit 5]
+        set synced [::otrt::synced c unread/]
+        ::otrt::remote c unread/a@x.lit {{"ts":5}} [expr {[clock microseconds] + 60000000}]
         set through [dict get [::otrt::entry c $::otrt::RFULL] marked_unread]
         # A row to read up to (1.3.0 names it by its id, no bare stamp).
         set mts [c message send -chat $::otrt::RFULL -body "read here"]
         c message mark_own_read -chat $::otrt::RFULL -id [row_id_of c $::otrt::RFULL $mts]
-        list $marked [string match "*$::otrt::RFULL*" $xml] $pub [expr {$ts eq "" || $ts == 0}] \
-            $through [dict get [::otrt::entry c $::otrt::RFULL] marked_unread] \
-            [dict keys [c setting get -key chatlist_unread]]
-    } -result {1 0 0 1 1 0 a@x.lit}
+        list $marked $synced $through [dict get [::otrt::entry c $::otrt::RFULL] marked_unread] \
+            [dict keys [c setting get -key chatlist_unread]] [::otrt::synced c unread/]
+    } -result {1 {} 1 0 a@x.lit a@x.lit}
 
 test otr-a-backup-leaves-every-trace-of-a-secret-chat-out \
     {the export's setting filter drops a secret chat's draft and takes it out of the pins, closed chats, mutes and pinned messages} \

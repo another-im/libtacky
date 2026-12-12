@@ -1,7 +1,8 @@
 # A chat marked unread (chatlist mark_unread, since 1.2.4) travels between
-# two devices of one account through a real server's private PEP node
-# https://ns.another.im/chatunread/0 (docs/protocol/chatunread-0.md), sealed and read
-# only when signed by a device of ours the user verified. Device B comes
+# two devices of one account through a real server's sync store (since
+# 1.3.11 the open tier's entry unread/<chat>, docs/protocol/sync-0.md
+# section 7.4; before, the node https://ns.another.im/chatunread/0), sealed
+# to the account's devices. Device B comes
 # up first so its seal key is there; device A (a store on disk, as a
 # phone's) verifies B, writes in the chat with the contact and marks it
 # unread a moment later; B, back up, verifies A and takes the mark,
@@ -21,15 +22,22 @@ namespace eval ::test::chat_unread_int {
     variable HOST "example.local"
     variable TIMEOUT 30000
 
+    # The two devices are never online together: an item of the store the
+    # other sealed before this one's key was there (the moves' markers of
+    # the first session) holds this device's changes back for the grace
+    # (sync.tcl UNREAD_GRACE_MS), since nobody is up to seal it again.
     proc device {dir} {
         server_tacky -transient 0 -config-dir $dir \
             -data-dir [file join $dir data] -cache-dir [file join $dir cache]
         set ::xmpp::client::pte_seal::RESEAL_JITTER_MS {0 0}
+        set ::tacky_sync::UNREAD_GRACE_MS 1000
     }
 
     proc cleanup {} {
         catch {tacky destroy}
+        set ::tacky_sync::UNREAD_GRACE_MS 120000
     }
+
 
     proc pause {ms} {
         after $ms [list set [namespace current]::tick 1]
@@ -102,7 +110,7 @@ namespace eval ::test::chat_unread_int {
             pause 1500
             wait_call tacky chatlist mark_unread -acc $acc -jid $chat -on 1
             set onA [flag $acc $chat]
-            pause 2000
+            until {[tacky client $acc] sync quiet} 0
             cleanup
 
             up $B $acc unreada 0
@@ -114,7 +122,7 @@ namespace eval ::test::chat_unread_int {
             set readB [expr {[dict get [wait_call tacky message own_read -acc $acc -chat $chat] timestamp] == $readTs}]
             wait_call tacky message mark_own_read -acc $acc -chat $chat -id [row_id $acc $chat $readTs]
             set afterB [list [flag $acc $chat] [marks $acc]]
-            pause 2000
+            until {[tacky client $acc] sync quiet} 0
             cleanup
 
             up $A $acc unreada 0

@@ -713,33 +713,34 @@ test chatlist-move-clamps {a place before the first is the first, one past the f
             [c chatlist move -jid alice@example.com -place 99]
     } -result {{dan@example.com alice@example.com bob@example.com cy@example.com} {dan@example.com alice@example.com bob@example.com cy@example.com} {dan@example.com bob@example.com cy@example.com alice@example.com}}
 
-test chatlist-move-same-place-is-quiet {a move to the place the chat has (or a clamp back to it) changes nothing and emits nothing} \
+test chatlist-move-same-place-is-quiet {a move to the place the chat has (or a clamp back to it) changes nothing, emits nothing and writes nothing to the sync store} \
     {*}$chatlist_common \
     -body {
         chatlist_pin_four
-        set ts [c setting get -key chatlist_pinned_ts]
+        set before [[c sync tier open] own_list chatpin/]
         set n 0
         tacky listen chatlist <Item> \
             {apply {{e} { incr ::n }}}
         c chatlist move -jid bob@example.com -place 2
         c chatlist move -jid dan@example.com -place 7
         c chatlist move -jid alice@example.com -place 0
-        list $n [expr {[c setting get -key chatlist_pinned_ts] == $ts}] [c setting get -key chatlist_pinned]
+        list $n [expr {[[c sync tier open] own_list chatpin/] eq $before}] [c setting get -key chatlist_pinned]
     } -result {0 1 {alice@example.com bob@example.com cy@example.com dan@example.com}}
 
-test chatlist-move-emits-every-touched-row {a move re-emits each pinned row, once, with its new place, and stamps the list anew} \
+test chatlist-move-emits-every-moved-row {a move re-emits each pinned row whose place moved, once, with its new place, and writes the moved chat's weight alone to the sync store} \
     {*}$chatlist_common \
     -body {
         chatlist_pin_four
-        set ts [c setting get -key chatlist_pinned_ts]
+        set before [[c sync tier open] own_list chatpin/]
         set evs {}
         tacky listen chatlist <Item> \
             {apply {{ev} {
                 lappend ::evs [dict get $ev -jid] [dict get [dict get $ev -item] pinned]
             }}}
         c chatlist move -jid dan@example.com -place 2
-        list $evs [expr {[c setting get -key chatlist_pinned_ts] > $ts}]
-    } -result {{alice@example.com 1 bob@example.com 3 cy@example.com 4 dan@example.com 2} 1}
+        set after [[c sync tier open] own_list chatpin/]
+        list $evs [lmap {k e} $after { if {[dict get $before $k] eq $e} continue; string cat $k }]
+    } -result {{bob@example.com 3 cy@example.com 4 dan@example.com 2} chatpin/dan@example.com}
 
 test chatlist-move-not-pinned-refused {a chat that is not pinned cannot be moved; nothing changes} \
     {*}$chatlist_common \

@@ -1,12 +1,16 @@
 # Tests for the sync of the chat list's pinned chats (chatlist.tcl pin /
-# unpin / move, pte_seal.tcl): the pin order published to the account's private
-# node https://ns.another.im/chatpins/0 sealed and signed as a draft is, on every change
-# and never in clear; a newer list from another own device replacing the
-# pins here and re-emitting the rows it moves, an older, unsigned, foreign
-# or malformed one not, nor one not sealed to this device, which is not
-# published over either; a pinned chat this device has no row for kept in
-# its place; pins made before the sync stamped and published, or replaced
-# by the node's list; and the closed chats never published.
+# unpin / move) through the sync store's open tier (sync.tcl,
+# docs/protocol/sync-0.md section 7.4): an entry chatpin/<chat>
+# {"weight":N} per pinned chat, a tombstone for an unpin, a move writing the
+# moved chat alone while there is room and every pin again when there is
+# none; another device's entries placed here by weight, ties by key, and
+# re-emitting the rows whose place moved; pins made on two devices at once
+# both kept; a chat with no row kept in its place; a store that refuses the
+# write leaving the pin here. And the move of the old node
+# https://ns.another.im/chatpins/0 (section 7.5): read once under its old
+# signer rule by a device that held pins, each pin put at the old list's
+# stamp, a newer store entry winning, a fresh device on a moved account not
+# reading it, nothing published to it and no +notify, no second move.
 # protocols: omemo
 package require tcltest
 namespace import ::tcltest::*
@@ -15,6 +19,7 @@ package require tacky::draftsharness
 
 set acc user@example.com
 set NS_PINS https://ns.another.im/chatpins/0
+set NS_SYNC https://ns.another.im/sync/0
 
 proc chatpins_log {record} { lappend ::chatpins_log [dict get $record -text] }
 
@@ -23,6 +28,11 @@ set chatpins_env [tacky_env -mock conn -own-pep 1 -account $acc -extra-setup {
     set ::chatpins_savedLogproc [jlog cget -logproc]
     set ::chatpins_savedLevel [jlog cget -defaultlevel]
     jlog configure -logproc chatpins_log -defaultlevel debug
+    set ::chatpins_saved [list $::tacky_sync::PUBLISH_MS $::tacky_sync::MERGE_JITTER_MS \
+        $::xmpp::client::pte_seal::RESEAL_JITTER_MS]
+    set ::tacky_sync::PUBLISH_MS 0
+    set ::tacky_sync::MERGE_JITTER_MS {0 0}
+    set ::xmpp::client::pte_seal::RESEAL_JITTER_MS {0 0}
     set ::chatpins_events {}
     tacky listen chatlist <Item> {apply {{ev} {
         lappend ::chatpins_events [dict get $ev -jid] [dict get [dict get $ev -item] pinned]
@@ -32,9 +42,31 @@ set chatpins_env [tacky_env -mock conn -own-pep 1 -account $acc -extra-setup {
     }}}
 } -extra-cleanup {
     jlog configure -logproc $::chatpins_savedLogproc -defaultlevel $::chatpins_savedLevel
+    lassign $::chatpins_saved ::tacky_sync::PUBLISH_MS ::tacky_sync::MERGE_JITTER_MS \
+        ::xmpp::client::pte_seal::RESEAL_JITTER_MS
     ::drafts_h::cleanup
-    unset -nocomplain ::chatpins_events ::chatpins_log ::chatpins_savedLogproc ::chatpins_savedLevel
+    unset -nocomplain ::chatpins_events ::chatpins_log ::chatpins_savedLogproc \
+        ::chatpins_savedLevel ::chatpins_saved
 }]
+
+proc chatpins_settle {} {
+    for {set i 0} {$i < 6} {incr i} {
+        after 5
+        update
+        ::drafts_h::settle $::acc
+    }
+}
+
+proc chatpins_up {} {
+    ::drafts_h::up $::_client $::acc laptop
+    chatpins_settle
+}
+
+proc chatpins_other {} {
+    set o [::drafts_h::other $::acc 777]
+    ::drafts_h::publishKey $::acc $o
+    return $o
+}
 
 proc chatpins_roster {args} {
     foreach jid $args {
@@ -42,38 +74,65 @@ proc chatpins_roster {args} {
     }
 }
 
-# The list the fake server holds for the account, "" for none.
-proc chatpins_stored {} { ::drafts_srv item $::acc $::NS_PINS current }
+proc chatpins_T {} { $::_client sync tier open }
 
-# The chat JIDs of the stored list as device $o opens it.
-proc chatpins_opened {o} {
-    set xml [::drafts_h::open $::NS_PINS [chatpins_stored] $o]
-    set node [::tacky::core::xml::parse $xml]
-    list [dict get $node tag] [dict get $node ns] [lmap c [dict get $node children] {xsearch $c -get @jid}]
+# The entry the store holds for $chat's pin, and its weight ("" for none).
+proc chatpins_entry {chat} { [chatpins_T] own_get chatpin/$chat }
+proc chatpins_weight {chat} {
+    set e [chatpins_entry $chat]
+    if {$e eq "" || [dict get $e del]} { return "" }
+    dict get [::tacky::core::json::parse [dict get $e value]] weight
 }
 
-# The <chats/> of $jids another device $o publishes, stamped $ts, sealed to
-# this client and to $o and signed by it; $xml stands in for the list.
-proc chatpins_from_other {o ts jids {xml ""}} {
-    if {$xml eq ""} {
-        set xml [::tacky::core::xml::write [j chats -ns $::NS_PINS {
-            foreach jid $jids { j chat -jid $jid }
-        }]]
+# {chat weight ...} of every live pin entry, in key order.
+proc chatpins_store {} {
+    set out {}
+    foreach {k e} [[chatpins_T] own_list chatpin/] {
+        lappend out [string range $k 8 end] [dict get [::tacky::core::json::parse [dict get $e value]] weight]
     }
-    ::drafts_h::pteFromOther $::_client $o $::NS_PINS current $ts $xml
+    return $out
 }
 
-proc chatpins_event {payload} {
-    ::drafts_h::event $::_client $::acc $::NS_PINS current $payload
+# Another device ($o) publishes the bucket of the store holding $entries
+# {key value ts ?del?} (one bucket's keys), as a PEP event.
+proc chatpins_remote {o entries} {
+    set bid [::tacky_sync::BidOf tacky [lindex $entries 0 0]]
+    set xml [::tacky::core::xml::write [j bucket -ns $::NS_SYNC -id $bid {
+        foreach e $entries {
+            lassign $e key value ts del
+            if {$del eq "1"} {
+                j e -space tacky -k $key -ts $ts -dev 777 -del 1
+            } else {
+                j e -space tacky -k $key -ts $ts -dev 777 -body $value
+            }
+        }
+    }]]
+    ::drafts_h::event $::_client $::acc $::NS_SYNC $bid \
+        [::drafts_h::pteFromOther $::_client $o $::NS_SYNC $bid [expr {[lindex $entries 0 2] + 1}] $xml]
+    chatpins_settle
 }
 
-# How many publishes to the node the client wrote.
-proc chatpins_publishes {} {
-    set n 0
-    foreach st [$::_client conn get_written] {
-        if {[xsearch $st pubsub publish -get @node] eq $::NS_PINS} { incr n }
+# One remote entry per bucket, each its own event.
+proc chatpins_remote_each {o entries} {
+    foreach e $entries { chatpins_remote $o [list $e] }
+}
+
+proc chatpins_later {} { expr {[tacky::clock microseconds] + 10000000} }
+
+# The entries of the store's bucket holding $key as device $o opens it from
+# the node: {key value del ...}.
+proc chatpins_published {o key} {
+    set bid [::tacky_sync::BidOf tacky $key]
+    set item [::drafts_srv item $::acc $::NS_SYNC $bid]
+    if {$item eq ""} { return {} }
+    set xml [::xmpp::client::pte_seal::open [list $::NS_SYNC $bid] [::drafts_h::stamp $item] \
+        [::drafts_h::inner $item] [dict get $o dev] [dict get $o priv]]
+    set out {}
+    foreach e [xsearch [::tacky::core::xml::parse $xml] e] {
+        if {[xsearch $e -get @k] ne $key} continue
+        lappend out [xsearch $e -get @k] [xsearch $e -get body] [expr {[xsearch $e -get @del] eq "1"}]
     }
-    return $n
+    return $out
 }
 
 proc chatpins_on_wire {text} {
@@ -82,8 +141,6 @@ proc chatpins_on_wire {text} {
     }
     return 0
 }
-
-proc chatpins_ts {} { $::_client setting get -key chatlist_pinned_ts }
 
 proc chatpins_places {} {
     set out {}
@@ -95,532 +152,322 @@ proc chatpins_places {} {
 
 proc chatpins_logged {pattern} { llength [lsearch -all -glob $::chatpins_log $pattern] }
 
-# -- publishing ---------------------------------------------------------------
+# The old node's list as device $o published it in 1.3.10: sealed to this
+# device and $o, signed by $o, stamped $ts.
+proc chatpins_old {o ts jids} {
+    set xml [::tacky::core::xml::write [j chats -ns $::NS_PINS {
+        foreach jid $jids { j chat -jid $jid }
+    }]]
+    ::drafts_h::pteFromOther $::_client $o $::NS_PINS current $ts $xml
+}
 
-test chatpins-change-is-published-sealed {a pin goes to the node as one private item, sealed to this device and a trusted own device and signed, in pin order, never in clear, stamped as the list here} \
+# Reads of the old node since the client's log was cleared, and publishes
+# to it since the server's were.
+proc chatpins_old_reads {} {
+    set n 0
+    foreach st [$::_client conn get_written] {
+        if {[xsearch $st pubsub items -get @node] eq $::NS_PINS} { incr n }
+    }
+    return $n
+}
+proc chatpins_old_publishes {} {
+    llength [lsearch -all -index 1 -exact [::drafts_srv publishes] $::NS_PINS]
+}
+
+proc chatpins_features {} {
+    $::_client conn feed [j iq -type get -from $::acc/phone -to $::acc/laptop -id d1 {
+        j query -ns http://jabber.org/protocol/disco#info
+    }]
+    xsearch [lindex [$::_client conn get_written] end] query feature -gather @var
+}
+
+# This device as it was before 1.3.11, after a first session that moved
+# nothing: not moved, the old node declared again, its pins $jids stamped
+# $ts (0: made before the sync).
+proc chatpins_as_before {jids ts} {
+    $::_client setting set -key sync_moved:chatpin -value 0
+    $::_client setting set -key chatlist_pinned -value $jids
+    $::_client setting set -key chatlist_pinned_ts -value $ts
+    $::_client chatlist DeclareOld
+}
+
+# -- local changes ------------------------------------------------------------
+
+test chatpins-a-pin-is-an-entry {each pin is an entry chatpin/<chat> {"weight":N}, each after the highest weight, and goes up sealed in the store's bucket, never in clear; nothing goes to the old node} \
     {*}$chatpins_env -body {
-        set other [::drafts_h::other $acc 777]
-        ::drafts_h::publishKey $acc $other
-        ::drafts_h::up $::_client $acc laptop
+        set o [chatpins_other]
+        chatpins_up
         chatpins_roster secret-friend@hidden.example alice@example.com
         $::_client conn clear
+        ::drafts_srv clear_publishes
         $::_client chatlist pin -jid secret-friend@hidden.example
         $::_client chatlist pin -jid alice@example.com
-        ::drafts_h::settle $acc
-        set item [chatpins_stored]
-        set me [::drafts_h::self $::_client]
-        list [dict get [::drafts_h::inner $item] ns] [chatpins_on_wire secret-friend] \
-            [expr {[::drafts_h::rids $item] eq [lsort -integer [list [dict get $me dev] 777]]}] \
-            [chatpins_opened $other] \
-            [expr {[::drafts_h::stamp $item] == [chatpins_ts]}]
-    } -result {https://ns.another.im/sealed/1 0 1 {chats https://ns.another.im/chatpins/0 {secret-friend@hidden.example alice@example.com}} 1}
+        chatpins_settle
+        list [chatpins_store] [dict get [chatpins_entry alice@example.com] value] \
+            [chatpins_published $o chatpin/alice@example.com] [chatpins_on_wire secret-friend] \
+            [chatpins_old_publishes]
+    } -result {{alice@example.com 2048 secret-friend@hidden.example 1024} {{"weight":2048}} {chatpin/alice@example.com {{"weight":2048}} 0} 0 0}
 
-test chatpins-publish-is-private {the item goes with XEP-0223's publish-options: whitelist, persistent, one item} \
+test chatpins-unpin-is-a-tombstone {an unpin leaves a tombstone for the chat, the other pins as they were} \
     {*}$chatpins_env -body {
-        ::drafts_h::up $::_client $acc laptop
-        chatpins_roster alice@example.com
-        $::_client conn clear
-        $::_client chatlist pin -jid alice@example.com
-        set found ""
-        foreach st [$::_client conn get_written] {
-            if {[xsearch $st pubsub publish -get @node] eq $NS_PINS} { set found $st }
-        }
-        set fields {}
-        xsearch $found pubsub publish-options x field -script f {
-            lappend fields [xsearch $f -get @var] [xsearch $f value -get body]
-        }
-        list [xsearch $found pubsub publish item -get @id] \
-            [dict get $fields pubsub#access_model] [dict get $fields pubsub#persist_items] \
-            [dict get $fields pubsub#max_items]
-    } -result {current whitelist true 1}
-
-test chatpins-unpin-is-published {an unpin publishes the list without the chat} \
-    {*}$chatpins_env -body {
-        set other [::drafts_h::other $acc 777]
-        ::drafts_h::publishKey $acc $other
-        ::drafts_h::up $::_client $acc laptop
+        set o [chatpins_other]
+        chatpins_up
         chatpins_roster alice@example.com bob@example.com
         $::_client chatlist pin -jid alice@example.com
         $::_client chatlist pin -jid bob@example.com
+        set bob [chatpins_entry bob@example.com]
         $::_client chatlist unpin -jid alice@example.com
-        ::drafts_h::settle $acc
-        lindex [chatpins_opened $other] 2
-    } -result {bob@example.com}
+        chatpins_settle
+        list [dict get [chatpins_entry alice@example.com] del] [expr {[chatpins_entry bob@example.com] eq $bob}] \
+            [chatpins_published $o chatpin/alice@example.com] [$::_client setting get -key chatlist_pinned]
+    } -result {1 1 {chatpin/alice@example.com {} 1} bob@example.com}
 
-test chatpins-no-change-publishes-nothing {pinning a pinned chat again or unpinning one that is not pinned publishes nothing and keeps the stamp} \
+test chatpins-no-change-writes-nothing {pinning a pinned chat again or unpinning one that is not pinned writes nothing to the store} \
     {*}$chatpins_env -body {
-        ::drafts_h::up $::_client $acc laptop
+        chatpins_up
         chatpins_roster alice@example.com bob@example.com
         $::_client chatlist pin -jid alice@example.com
-        set ts [chatpins_ts]
-        $::_client conn clear
+        set before [[chatpins_T] own_list chatpin/ -deleted 1]
         $::_client chatlist pin -jid alice@example.com
         $::_client chatlist unpin -jid bob@example.com
-        ::drafts_h::settle $acc
-        list [chatpins_publishes] [expr {[chatpins_ts] == $ts}]
-    } -result {0 1}
+        expr {[[chatpins_T] own_list chatpin/ -deleted 1] eq $before}
+    } -result 1
 
-test chatpins-move-is-published {a move publishes the list in its new order, sealed, stamped as the list here} \
+test chatpins-a-move-writes-the-moved-chat-alone {a move to the head or between two pins writes the moved chat's weight alone: before the first, or midway between its new neighbours} \
     {*}$chatpins_env -body {
-        set other [::drafts_h::other $acc 777]
-        ::drafts_h::publishKey $acc $other
-        ::drafts_h::up $::_client $acc laptop
+        chatpins_up
         chatpins_roster alice@example.com bob@example.com cy@example.com
         foreach j {alice bob cy} { $::_client chatlist pin -jid $j@example.com }
-        ::drafts_h::settle $acc
-        set ts [chatpins_ts]
-        $::_client conn clear
-        $::_client chatlist move -jid cy@example.com -place 1
-        ::drafts_h::settle $acc
-        list [chatpins_publishes] [lindex [chatpins_opened $other] 2] [expr {[chatpins_ts] > $ts}] \
-            [expr {[::drafts_h::stamp [chatpins_stored]] == [chatpins_ts]}]
-    } -result {1 {cy@example.com alice@example.com bob@example.com} 1 1}
+        $::_client chatlist move -jid cy@example.com -place 2
+        set mid [chatpins_store]
+        $::_client chatlist move -jid bob@example.com -place 1
+        list $mid [chatpins_store] [$::_client setting get -key chatlist_pinned]
+    } -result {{alice@example.com 1024 bob@example.com 2048 cy@example.com 1536} {alice@example.com 1024 bob@example.com 0 cy@example.com 1536} {bob@example.com alice@example.com cy@example.com}}
 
-test chatpins-move-to-the-same-place-publishes-nothing {a move to the place the chat has, a clamp included, publishes nothing and keeps the stamp} \
+test chatpins-a-move-with-no-room-renumbers {a move between two weights with no room between them writes every pin again, 1024 apart, in the new order} \
     {*}$chatpins_env -body {
-        ::drafts_h::up $::_client $acc laptop
-        chatpins_roster alice@example.com bob@example.com
-        $::_client chatlist pin -jid alice@example.com
-        $::_client chatlist pin -jid bob@example.com
-        ::drafts_h::settle $acc
-        set ts [chatpins_ts]
-        $::_client conn clear
-        $::_client chatlist move -jid alice@example.com -place 1
-        $::_client chatlist move -jid bob@example.com -place 9
-        ::drafts_h::settle $acc
-        list [chatpins_publishes] [expr {[chatpins_ts] == $ts}]
-    } -result {0 1}
+        set o [chatpins_other]
+        chatpins_up
+        chatpins_roster alice@example.com bob@example.com cy@example.com
+        set ts [chatpins_later]
+        chatpins_remote_each $o [list [list chatpin/alice@example.com {{"weight":1}} $ts] \
+            [list chatpin/bob@example.com {{"weight":2}} $ts] [list chatpin/cy@example.com {{"weight":3}} $ts]]
+        set before [$::_client setting get -key chatlist_pinned]
+        $::_client chatlist move -jid cy@example.com -place 2
+        list $before [chatpins_store] [$::_client setting get -key chatlist_pinned]
+    } -result {{alice@example.com bob@example.com cy@example.com} {alice@example.com 1024 bob@example.com 3072 cy@example.com 2048} {alice@example.com cy@example.com bob@example.com}}
 
-test chatpins-closed-chats-are-never-published {closing a chat publishes nothing, and the published pins name no closed chat that is not pinned} \
+test chatpins-closed-chats-are-never-synced {closing a chat writes nothing to the store, and a closed chat that is not pinned is no entry} \
     {*}$chatpins_env -body {
-        set other [::drafts_h::other $acc 777]
-        ::drafts_h::publishKey $acc $other
-        ::drafts_h::up $::_client $acc laptop
+        chatpins_up
         chatpins_roster alice@example.com closed-one@example.com
-        $::_client conn clear
         $::_client chatlist close -jid closed-one@example.com
-        set afterClose [chatpins_publishes]
+        set afterClose [[chatpins_T] own_list chatpin/]
         $::_client chatlist pin -jid alice@example.com
-        ::drafts_h::settle $acc
-        set xml [::drafts_h::open $NS_PINS [chatpins_stored] $other]
-        list $afterClose [chatpins_publishes] [string first closed-one $xml] [chatpins_on_wire closed-one]
-    } -result {0 1 -1 0}
+        list $afterClose [chatpins_store]
+    } -result {{} {alice@example.com 1024}}
 
-test chatpins-stay-local-without-an-identity {without an OMEMO identity nothing is published, said once, and the pins are kept here} \
+test chatpins-a-full-store-keeps-the-pin-here {a pin the store refuses (its bucket full: TACKY SYNC FULL) is logged and kept here, pinned on its row} \
     {*}$chatpins_env -body {
-        $::_client conn configure -bound-jid $acc/laptop
-        $::_client conn fire_ready 0
-        update
-        foreach st [$::_client conn get_written] {
-            if {[xsearch $st pubsub items -get @node] eq $NS_PINS} {
-                $::_client conn feed [j iq -type error -id [xsearch $st -get @id] {
-                    j error -type cancel { j item-not-found -ns urn:ietf:params:xml:ns:xmpp-stanzas }
-                }]
+        chatpins_up
+        chatpins_roster alice@example.com
+        # The pin's bucket filled to its last few bytes.
+        set bid [::tacky_sync::BidOf tacky chatpin/alice@example.com]
+        set i 0
+        foreach size {16000 1000 100 10} {
+            while 1 {
+                while {[::tacky_sync::BidOf tacky zz/[incr i]] ne $bid} {}
+                if {[catch {[chatpins_T] own_set zz/$i [string repeat z $size]}]} break
             }
         }
-        update
+        $::_client chatlist pin -jid alice@example.com
+        list [chatpins_entry alice@example.com] [chatpins_places] \
+            [chatpins_logged "chatlist: chatpin/alice@example.com not synced: *"]
+    } -result {{} {alice@example.com 1} 1}
+
+test chatpins-stay-local-without-an-identity {without an OMEMO identity nothing is published, and the pins are kept here and in the local store} \
+    {*}$chatpins_env -body {
+        $::_client conn configure -bound-jid $acc/laptop
         chatpins_roster alice@example.com bob@example.com
         $::_client conn clear
         $::_client chatlist pin -jid alice@example.com
         $::_client chatlist pin -jid bob@example.com
         update
-        list [chatpins_publishes] [$::_client setting get -key chatlist_pinned] \
-            [chatpins_logged "pte_seal: pinned chats stay on this device: no OMEMO identity*"]
-    } -result {0 {alice@example.com bob@example.com} 1}
+        set pub 0
+        foreach st [$::_client conn get_written] {
+            if {[xsearch $st pubsub publish] ne ""} { incr pub }
+        }
+        list $pub [$::_client setting get -key chatlist_pinned] [chatpins_store]
+    } -result {0 {alice@example.com bob@example.com} {alice@example.com 1024 bob@example.com 2048}}
 
-# -- reading ------------------------------------------------------------------
+# -- another device's entries ---------------------------------------------------
 
-test chatpins-newer-list-from-another-device-is-applied {a newer list another own device sealed to this one and signed replaces the pins here, takes its stamp, and is not published back} \
+test chatpins-a-remote-pin-takes-its-place-by-weight {another device's entry places its chat among the pins here by weight, re-emits the rows whose place moved, each once, and writes nothing back} \
     {*}$chatpins_env -body {
-        set other [::drafts_h::other $acc 777]
-        ::drafts_h::up $::_client $acc laptop
-        ::drafts_h::verify $::_client $acc $other
-        ::drafts_h::settle $acc
+        set o [chatpins_other]
+        chatpins_up
         chatpins_roster alice@example.com bob@example.com cy@example.com
         $::_client chatlist pin -jid alice@example.com
-        $::_client conn clear
-        set ts [expr {[chatpins_ts] + 5000000}]
-        chatpins_event [chatpins_from_other $other $ts {cy@example.com bob@example.com}]
-        ::drafts_h::settle $acc
-        list [$::_client setting get -key chatlist_pinned] [expr {[chatpins_ts] == $ts}] \
-            [chatpins_places] [chatpins_publishes]
-    } -result {{cy@example.com bob@example.com} 1 {cy@example.com 1 bob@example.com 2} 0}
+        $::_client chatlist pin -jid bob@example.com
+        set mine [[chatpins_T] own_list chatpin/]
+        set ::chatpins_events {}
+        chatpins_remote $o [list [list chatpin/cy@example.com {{"weight":1500}} [chatpins_later]]]
+        list [$::_client setting get -key chatlist_pinned] [lsort -stride 2 $::chatpins_events] \
+            [expr {[dict remove [[chatpins_T] own_list chatpin/] chatpin/cy@example.com] eq $mine}]
+    } -result {{alice@example.com cy@example.com bob@example.com} {bob@example.com 3 cy@example.com 2} 1}
 
-test chatpins-remote-list-re-emits-the-rows-it-moves {a remote list re-emits every row in the old order or the new, with its new place, each once} \
+test chatpins-a-remote-tombstone-unpins {another device's tombstone unpins the chat here and re-emits the rows behind it} \
     {*}$chatpins_env -body {
-        set other [::drafts_h::other $acc 777]
-        ::drafts_h::up $::_client $acc laptop
-        ::drafts_h::verify $::_client $acc $other
-        ::drafts_h::settle $acc
-        chatpins_roster alice@example.com bob@example.com cy@example.com dan@example.com
+        set o [chatpins_other]
+        chatpins_up
+        chatpins_roster alice@example.com bob@example.com
         $::_client chatlist pin -jid alice@example.com
         $::_client chatlist pin -jid bob@example.com
         set ::chatpins_events {}
-        set ts [expr {[chatpins_ts] + 5000000}]
-        chatpins_event [chatpins_from_other $other $ts {cy@example.com bob@example.com}]
-        set ::chatpins_events
-    } -result {alice@example.com 0 bob@example.com 2 cy@example.com 1}
+        chatpins_remote $o [list [list chatpin/alice@example.com "" [chatpins_later] 1]]
+        list [$::_client setting get -key chatlist_pinned] [lsort -stride 2 $::chatpins_events]
+    } -result {bob@example.com {alice@example.com 0 bob@example.com 1}}
 
-test chatpins-newer-remote-list-replaces-a-moved-one {a newer list from another device replaces an order moved here, re-emitting the rows it moves; an older one does not} \
+test chatpins-pins-made-on-two-devices-at-once-are-both-kept {a pin made here and one another device made at the same moment, at the same weight, are both kept, ordered by key; the list whole on a node of its own lost one of them} \
     {*}$chatpins_env -body {
-        set other [::drafts_h::other $acc 777]
-        ::drafts_h::up $::_client $acc laptop
-        ::drafts_h::verify $::_client $acc $other
-        ::drafts_h::settle $acc
-        chatpins_roster alice@example.com bob@example.com cy@example.com
-        foreach j {alice bob cy} { $::_client chatlist pin -jid $j@example.com }
-        $::_client chatlist move -jid cy@example.com -place 1
-        set moved [chatpins_ts]
-        # A list another device made before the move here is older: kept out.
-        ::drafts_h::settle $acc
-        $::_client conn clear
-        chatpins_event [chatpins_from_other $other [expr {$moved - 1}] {bob@example.com}]
-        set kept [$::_client setting get -key chatlist_pinned]
-        set ::chatpins_events {}
-        chatpins_event [chatpins_from_other $other [expr {$moved + 5000000}] {bob@example.com alice@example.com cy@example.com}]
-        list $kept [chatpins_places] [lsort -stride 2 $::chatpins_events] [chatpins_publishes]
-    } -result {{cy@example.com alice@example.com bob@example.com} {bob@example.com 1 alice@example.com 2 cy@example.com 3} {alice@example.com 2 bob@example.com 1 cy@example.com 3} 0}
-
-test chatpins-list-from-an-own-device-not-verified-is-ignored {a newer list signed by an own device that blind trust alone takes (one the server may have added to our device list) is ignored, said at debug, and changes nothing; once the user verified that device, the same list applies} \
-    {*}$chatpins_env -body {
-        set other [::drafts_h::other $acc 777]
-        ::drafts_h::up $::_client $acc laptop
+        set o [chatpins_other]
+        chatpins_up
         chatpins_roster alice@example.com bob@example.com
-        $::_client chatlist pin -jid alice@example.com
-        set before [chatpins_ts]
-        set ::chatpins_events {}
-        set item [::drafts_h::pteFromOther $::_client $other $NS_PINS current [expr {$before + 5000000}] \
-            [::tacky::core::xml::write [j chats -ns $NS_PINS { j chat -jid bob@example.com }]]]
-        chatpins_event $item
-        set ignored [list [$::_client setting get -key chatlist_pinned] $::chatpins_events \
-            [expr {[chatpins_ts] == $before}] \
-            [chatpins_logged "pte_seal: a pinned chats list on the server was ignored: signed by a device of ours the user has not decided to trust"]]
-        ::drafts_h::verify $::_client $acc $other
-        chatpins_event $item
-        list $ignored [$::_client setting get -key chatlist_pinned]
-    } -result {{alice@example.com {} 1 1} bob@example.com}
+        $::_client chatlist pin -jid bob@example.com
+        chatpins_remote $o [list [list chatpin/alice@example.com {{"weight":1024}} [chatpins_later]]]
+        list [$::_client setting get -key chatlist_pinned] [chatpins_store] [chatpins_places]
+    } -result {{alice@example.com bob@example.com} {alice@example.com 1024 bob@example.com 1024} {alice@example.com 1 bob@example.com 2}}
 
-# A device that cannot verify the list's signer takes its stamp as the
-# node's all the same: it does not publish its own list over a newer one
-# at every connect, which the verified devices would miss in between (the
-# audit of 2026-10-26 #8).
-test chatpins-an-unverified-newer-list-is-not-published-over-at-connect {at a connect the node holds a newer list signed by an own device not verified here: ignored, and this device's older list does not go up over it} \
+test chatpins-a-remote-entry-that-is-no-chat-is-left-out {an entry whose chat is no chat JID, or whose value is no weight, pins nothing; a room and a room PM do} \
     {*}$chatpins_env -body {
-        set other [::drafts_h::other $acc 777]
-        ::drafts_h::up $::_client $acc laptop
-        chatpins_roster alice@example.com bob@example.com
-        $::_client chatlist pin -jid alice@example.com
-        ::drafts_h::settle $acc
-        set item [chatpins_from_other $other [expr {[chatpins_ts] + 5000000}] {bob@example.com}]
-        ::drafts_srv put $acc $NS_PINS current $item
-        $::_client conn fire_disconnect "link lost"
-        $::_client conn clear
-        ::drafts_h::up $::_client $acc laptop
-        list [chatpins_publishes] [expr {[chatpins_stored] eq $item}] \
-            [$::_client setting get -key chatlist_pinned]
-    } -result {0 1 alice@example.com}
-
-test chatpins-older-list-from-another-device-is-ignored {a list stamped no newer than ours changes nothing} \
-    {*}$chatpins_env -body {
-        set other [::drafts_h::other $acc 777]
-        ::drafts_h::up $::_client $acc laptop
-        chatpins_roster alice@example.com bob@example.com
-        $::_client chatlist pin -jid alice@example.com
-        set ts [chatpins_ts]
-        set ::chatpins_events {}
-        chatpins_event [chatpins_from_other $other [expr {$ts - 1}] {bob@example.com}]
-        chatpins_event [chatpins_from_other $other $ts {bob@example.com}]
-        list [$::_client setting get -key chatlist_pinned] [expr {[chatpins_ts] == $ts}] $::chatpins_events
-    } -result {alice@example.com 1 {}}
-
-test chatpins-unsigned-list-is-refused {a sealed list without a signature -- the server's own, say -- is refused and logged, never applied} \
-    {*}$chatpins_env -body {
-        set other [::drafts_h::other $acc 777]
-        ::drafts_h::up $::_client $acc laptop
-        chatpins_roster alice@example.com
-        set ts [expr {[clock microseconds] + 60000000}]
-        chatpins_event [::drafts_h::unsigned [chatpins_from_other $other $ts {alice@example.com}]]
-        list [$::_client chatlist pinsSnapshot] \
-            [chatpins_logged "pte_seal: a pinned chats list on the server was refused: not signed"]
-    } -result {{0 {}} 1}
-
-test chatpins-foreign-or-clear-list-is-refused {a list published by another account, or a <chats/> in clear, is refused with a fixed reason and never applied} \
-    {*}$chatpins_env -body {
-        set other [::drafts_h::other $acc 777]
-        ::drafts_h::up $::_client $acc laptop
-        chatpins_roster alice@example.com
-        set ts [expr {[clock microseconds] + 60000000}]
-        chatpins_event [::drafts_h::pteFromOther $::_client $other $NS_PINS current $ts \
-            [::tacky::core::xml::write [j chats -ns $NS_PINS { j chat -jid alice@example.com }]] \
-            mallory@evil.example]
-        chatpins_event [j chats -ns $NS_PINS { j chat -jid alice@example.com }]
-        list [$::_client chatlist pinsSnapshot] \
-            [chatpins_logged "pte_seal: a pinned chats list on the server was refused: published by another account"] \
-            [chatpins_logged "pte_seal: a pinned chats list on the server was refused: not sealed"] \
-            [chatpins_logged "*alice@example.com*"]
-    } -result {{0 {}} 1 1 0}
-
-test chatpins-malformed-remote-list-is-not-read {a signed, newer item whose text is no list of ours, or no XML, is logged without its content and changes nothing} \
-    {*}$chatpins_env -body {
-        set other [::drafts_h::other $acc 777]
-        ::drafts_h::up $::_client $acc laptop
-        ::drafts_h::verify $::_client $acc $other
-        ::drafts_h::settle $acc
-        chatpins_roster alice@example.com
-        $::_client chatlist pin -jid alice@example.com
-        set ::chatpins_events {}
-        set ts [expr {[clock microseconds] + 60000000}]
-        chatpins_event [chatpins_from_other $other $ts {} {<chats xmlns='https://ns.another.im/chatpins/0'><chat jid=}]
-        chatpins_event [chatpins_from_other $other [incr ts] {} {<chats xmlns='urn:other:0'><chat jid='zed@example.com'/></chats>}]
-        list [$::_client setting get -key chatlist_pinned] $::chatpins_events \
-            [chatpins_logged "pte_seal: a pinned chats list on the server was not read: not a list of https://ns.another.im/chatpins/0"] \
-            [chatpins_logged "*zed@example.com*"]
-    } -result {alice@example.com {} 2 0}
-
-test chatpins-remote-list-junk-is-left-out {from another device: an entry whose jid is no chat JID is left out, a repeated one kept once, a room and a room PM kept} \
-    {*}$chatpins_env -body {
-        set other [::drafts_h::other $acc 777]
-        ::drafts_h::up $::_client $acc laptop
-        ::drafts_h::verify $::_client $acc $other
-        ::drafts_h::settle $acc
-        set ts [expr {[clock microseconds] + 60000000}]
-        chatpins_event [chatpins_from_other $other $ts {
-            alice@example.com {} https://ns.another.im/tags/0 room@muc.example.com?join
-            alice@example.com {bad jid@x} room@muc.example.com/nick
-        }]
+        set o [chatpins_other]
+        chatpins_up
+        set ts [chatpins_later]
+        chatpins_remote_each $o [list [list chatpin/https://ns.another.im/tags/0 {{"weight":1}} $ts] \
+            [list {chatpin/bad jid@x} {{"weight":2}} $ts] [list chatpin/zed@example.com {{"w":3}} $ts] \
+            [list chatpin/room@muc.example.com?join {{"weight":4}} $ts] \
+            [list chatpin/room@muc.example.com/nick {{"weight":5}} $ts]]
         $::_client setting get -key chatlist_pinned
-    } -result {alice@example.com room@muc.example.com?join room@muc.example.com/nick}
+    } -result {room@muc.example.com?join room@muc.example.com/nick}
 
-test chatpins-pinned-chat-without-a-row-is-kept {a chat the remote list names that has no row here is kept in its place, counted in the places, re-emitted as nothing, and published on in order} \
+test chatpins-pinned-chat-without-a-row-is-kept {a chat another device pinned that has no row here is kept in its place, counted in the places, re-emitted as nothing; a pin here goes after it} \
     {*}$chatpins_env -body {
-        set other [::drafts_h::other $acc 777]
-        ::drafts_h::publishKey $acc $other
-        ::drafts_h::up $::_client $acc laptop
-        ::drafts_h::verify $::_client $acc $other
-        ::drafts_h::settle $acc
+        set o [chatpins_other]
+        chatpins_up
         chatpins_roster alice@example.com bob@example.com
         set ::chatpins_events {}
-        set ts [expr {[clock microseconds] + 60000000}]
-        chatpins_event [chatpins_from_other $other $ts {ghost@example.com alice@example.com}]
+        set ts [chatpins_later]
+        chatpins_remote_each $o [list [list chatpin/ghost@example.com {{"weight":10}} $ts] \
+            [list chatpin/alice@example.com {{"weight":20}} $ts]]
         set events $::chatpins_events
         set places [chatpins_places]
         $::_client chatlist pin -jid bob@example.com
-        ::drafts_h::settle $acc
-        list $events $places [lindex [chatpins_opened $other] 2]
-    } -result {{alice@example.com 2} {alice@example.com 2} {ghost@example.com alice@example.com bob@example.com}}
+        list $events $places [$::_client setting get -key chatlist_pinned] [chatpins_weight bob@example.com]
+    } -result {{alice@example.com 2} {alice@example.com 2} {ghost@example.com alice@example.com bob@example.com} 1044}
 
 test chatpins-row-appearing-later-takes-its-place {a chat pinned elsewhere whose row appears here afterwards shows its place} \
     {*}$chatpins_env -body {
-        set other [::drafts_h::other $acc 777]
-        ::drafts_h::up $::_client $acc laptop
-        ::drafts_h::verify $::_client $acc $other
-        ::drafts_h::settle $acc
+        set o [chatpins_other]
+        chatpins_up
         chatpins_roster alice@example.com
-        set ts [expr {[clock microseconds] + 60000000}]
-        chatpins_event [chatpins_from_other $other $ts {ghost@example.com alice@example.com}]
+        set ts [chatpins_later]
+        chatpins_remote_each $o [list [list chatpin/ghost@example.com {{"weight":10}} $ts] \
+            [list chatpin/alice@example.com {{"weight":20}} $ts]]
         chatpins_roster ghost@example.com
         chatpins_places
     } -result {ghost@example.com 1 alice@example.com 2}
 
-test chatpins-server-list-is-read-on-ready {connecting reads the node, and a newer list there is the one in front} \
-    {*}$chatpins_env -body {
-        set other [::drafts_h::other $acc 777]
-        ::drafts_h::up $::_client $acc laptop
-        ::drafts_h::verify $::_client $acc $other
-        ::drafts_h::settle $acc
-        chatpins_roster alice@example.com bob@example.com
-        set ts [expr {[clock microseconds] + 60000000}]
-        ::drafts_srv put $acc $NS_PINS current [chatpins_from_other $other $ts {bob@example.com alice@example.com}]
-        $::_client conn fire_ready 0
-        ::drafts_h::settle $acc
-        list [chatpins_places] [expr {[chatpins_ts] == $ts}]
-    } -result {{bob@example.com 1 alice@example.com 2} 1}
+# -- the move of the old node (sync-0.md section 7.5) ---------------------------
 
-test chatpins-local-list-goes-up-when-the-server-has-an-older-one {connecting with a newer list here than the node holds publishes ours} \
+test chatpins-move-reads-the-old-node-once-and-puts-each-pin-at-its-stamp {a device that held pins reads the old node once under its old rule, a newer list there replacing its pins; each pin goes into the store at the list's stamp; a second session reads nothing; nothing goes to the old node and caps carry no +notify for it} \
     {*}$chatpins_env -body {
-        set other [::drafts_h::other $acc 777]
-        ::drafts_h::publishKey $acc $other
-        ::drafts_h::up $::_client $acc laptop
-        chatpins_roster alice@example.com bob@example.com
-        $::_client chatlist pin -jid alice@example.com
-        ::drafts_h::settle $acc
-        # The node fell behind (a server restored from a backup, say).
-        ::drafts_srv put $acc $NS_PINS current [chatpins_from_other $other 1000000 {bob@example.com}]
-        $::_client conn fire_ready 0
-        ::drafts_h::settle $acc
-        list [$::_client setting get -key chatlist_pinned] [lindex [chatpins_opened $other] 2]
-    } -result {alice@example.com alice@example.com}
-
-test chatpins-change-while-offline-goes-up-on-ready {a pin made while the session is down is published by the next session's read} \
-    {*}$chatpins_env -body {
-        set other [::drafts_h::other $acc 777]
-        ::drafts_h::publishKey $acc $other
-        ::drafts_h::up $::_client $acc laptop
-        chatpins_roster alice@example.com
-        $::_client bus publish <Disconnect>
-        $::_client conn clear
-        $::_client chatlist pin -jid alice@example.com
-        set offline [chatpins_publishes]
-        $::_client conn fire_ready 0
-        ::drafts_h::settle $acc
-        list $offline [lindex [chatpins_opened $other] 2]
-    } -result {0 alice@example.com}
-
-test chatpins-local-change-after-a-future-stamp-stays-newer {a list from a device whose clock runs ahead is applied, and a change here afterwards still stamps past it} \
-    {*}$chatpins_env -body {
-        set other [::drafts_h::other $acc 777]
-        ::drafts_h::up $::_client $acc laptop
-        ::drafts_h::verify $::_client $acc $other
-        ::drafts_h::settle $acc
-        chatpins_roster alice@example.com bob@example.com
-        set ts [expr {[clock microseconds] + 3600 * 1000000}]
-        chatpins_event [chatpins_from_other $other $ts {alice@example.com}]
-        $::_client chatlist pin -jid bob@example.com
-        list [expr {[chatpins_ts] > $ts}] [$::_client setting get -key chatlist_pinned]
-    } -result {1 {alice@example.com bob@example.com}}
-
-# -- pins made before the sync ------------------------------------------------
-
-test chatpins-unstamped-pins-go-up-when-the-node-is-empty {pins kept without a stamp are stamped and published by the first read that finds the node empty} \
-    {*}$chatpins_env -body {
-        set other [::drafts_h::other $acc 777]
-        ::drafts_h::publishKey $acc $other
-        ::drafts_h::up $::_client $acc laptop
-        chatpins_roster alice@example.com bob@example.com
-        $::_client setting set -key chatlist_pinned -value {bob@example.com alice@example.com}
-        set before [$::_client chatlist pinsTs]
-        $::_client conn fire_ready 0
-        ::drafts_h::settle $acc
-        list $before [expr {[chatpins_ts] > 0}] [lindex [chatpins_opened $other] 2] \
-            [expr {[::drafts_h::stamp [chatpins_stored]] == [chatpins_ts]}]
-    } -result {0 1 {bob@example.com alice@example.com} 1}
-
-test chatpins-unstamped-pins-give-way-to-the-node-list {pins kept without a stamp are replaced by the list the node holds, however old, and nothing is published} \
-    {*}$chatpins_env -body {
-        set other [::drafts_h::other $acc 777]
-        ::drafts_h::up $::_client $acc laptop
-        ::drafts_h::verify $::_client $acc $other
-        ::drafts_h::settle $acc
-        chatpins_roster alice@example.com bob@example.com
-        $::_client setting set -key chatlist_pinned -value {alice@example.com}
-        ::drafts_srv put $acc $NS_PINS current [chatpins_from_other $other 1000000 {bob@example.com}]
+        set o [chatpins_other]
+        chatpins_up
+        ::drafts_h::verify $::_client $acc $o
+        chatpins_settle
+        chatpins_roster alice@example.com bob@example.com cy@example.com
+        set t0 [expr {[tacky::clock microseconds] - 50000000}]
+        set t1 [expr {$t0 + 1000000}]
+        chatpins_as_before {alice@example.com} $t0
+        ::drafts_srv put $acc $NS_PINS current [chatpins_old $o $t1 {bob@example.com cy@example.com}]
+        ::drafts_srv clear_publishes
         $::_client conn clear
         $::_client conn fire_ready 0
-        ::drafts_h::settle $acc
-        list [$::_client setting get -key chatlist_pinned] [chatpins_ts] [chatpins_publishes] [chatpins_places]
-    } -result {bob@example.com 1000000 0 {bob@example.com 1}}
-
-test chatpins-no-pins-publish-nothing-on-ready {a device with no pins and no stamp publishes nothing to an empty node} \
-    {*}$chatpins_env -body {
-        ::drafts_h::up $::_client $acc laptop
+        chatpins_settle
+        set reads [chatpins_old_reads]
+        set entries [lmap c {alice bob cy} {
+            set e [chatpins_entry $c@example.com]
+            if {$e eq ""} { string cat - } else { list [dict get $e value] [expr {[dict get $e ts] == $t1}] }
+        }]
+        $::_client conn clear
         $::_client conn fire_ready 0
-        ::drafts_h::settle $acc
-        list [chatpins_publishes] [chatpins_stored] [$::_client chatlist pinsTs]
-    } -result {0 {} 0}
+        chatpins_settle
+        list $reads [$::_client setting get -key chatlist_pinned] $entries [chatpins_old_reads] \
+            [chatpins_old_publishes] [$::_client sync moved chatpin] \
+            [expr {"$NS_PINS+notify" in [chatpins_features]}]
+    } -result {1 {bob@example.com cy@example.com} {- {{{"weight":1024}} 1} {{{"weight":2048}} 1}} 0 0 1 0}
 
-# Read at <Ready> and read again when this device's own announcement changes
-# our device list (omemo <TrustList> for our JID, tacky_pte_list OnTrustList):
-# "not readable here" is logged once per read, so at least once.
-test chatpins-newer-list-sealed-to-other-devices-is-not-overwritten {a newer list on the node that is not sealed to this device changes nothing here, however often it is read, and the older list here is not published over it} \
+test chatpins-move-keeps-the-old-signer-rule {an old list signed by an own device the user has not verified is not taken by the move: the pins here go into the store as they were, at their stamp} \
     {*}$chatpins_env -body {
-        set other [::drafts_h::other $acc 777]
-        ::drafts_h::publishKey $acc $other
-        ::drafts_h::up $::_client $acc laptop
-        ::drafts_h::verify $::_client $acc $other
-        ::drafts_h::settle $acc
+        set o [chatpins_other]
+        chatpins_up
         chatpins_roster alice@example.com bob@example.com
-        $::_client chatlist pin -jid alice@example.com
-        ::drafts_h::settle $acc
-        set ts [expr {[chatpins_ts] + 5000000}]
-        set xml [::tacky::core::xml::write [j chats -ns $NS_PINS { j chat -jid bob@example.com }]]
-        ::drafts_srv put $acc $NS_PINS current [::xmpp::client::pte::wrap $acc https://ns.another.im/sealed/1 \
-            [::xmpp::client::pte_seal::seal [list $NS_PINS current] $ts $xml \
-                [list [list [dict get $other dev] [dict get $other pub]]] [dict get $other h] https://ns.another.im/sealed/1]]
-        $::_client conn clear
+        set t0 [expr {[tacky::clock microseconds] - 50000000}]
+        chatpins_as_before {alice@example.com} $t0
+        ::drafts_srv put $acc $NS_PINS current [chatpins_old $o [expr {$t0 + 1000000}] {bob@example.com}]
         $::_client conn fire_ready 0
-        ::drafts_h::settle $acc
-        list [$::_client setting get -key chatlist_pinned] [chatpins_publishes] \
-            [expr {[::drafts_h::stamp [chatpins_stored]] == $ts}] \
-            [expr {[chatpins_logged "pte_seal: a pinned chats list on the server is not readable here: *"] >= 1}]
-    } -result {alice@example.com 0 1 1}
+        chatpins_settle
+        list [$::_client setting get -key chatlist_pinned] [chatpins_store] \
+            [expr {[dict get [chatpins_entry alice@example.com] ts] == $t0}] \
+            [chatpins_logged "pte_seal: a pinned chats list on the server was ignored: *"]
+    } -result {alice@example.com {alice@example.com 1024} 1 1}
 
-# The item the read could not open is kept and opened again when our own
-# devices change, not fetched again: the server holds the same bytes, and
-# a newer item comes as the node's event. Six lists read twice at every
-# connect were 74 KB of the user's desktop's 2.6 MB (2026-11-06).
-test chatpins-unreadable-list-is-opened-again-not-fetched-again {a list on the node not sealed to this device is tried again when our own device list is applied, with no second request for the node; it stays unread, nothing is published} \
+test chatpins-move-a-newer-store-entry-wins {an entry the store holds newer than the old list (another device's unpin since) wins over that list's pin, here too} \
     {*}$chatpins_env -body {
-        set other [::drafts_h::other $acc 777]
-        ::drafts_h::publishKey $acc $other
-        ::drafts_h::up $::_client $acc laptop
-        ::drafts_h::verify $::_client $acc $other
-        ::drafts_h::settle $acc
-        chatpins_roster alice@example.com bob@example.com
-        $::_client chatlist pin -jid alice@example.com
-        ::drafts_h::settle $acc
-        set ts [expr {[chatpins_ts] + 5000000}]
-        set xml [::tacky::core::xml::write [j chats -ns $NS_PINS { j chat -jid bob@example.com }]]
-        ::drafts_srv put $acc $NS_PINS current [::xmpp::client::pte::wrap $acc https://ns.another.im/sealed/1 \
-            [::xmpp::client::pte_seal::seal [list $NS_PINS current] $ts $xml \
-                [list [list [dict get $other dev] [dict get $other pub]]] [dict get $other h] https://ns.another.im/sealed/1]]
+        set o [chatpins_other]
+        chatpins_up
+        ::drafts_h::verify $::_client $acc $o
+        chatpins_settle
+        chatpins_roster bob@example.com cy@example.com
+        set t1 [expr {[tacky::clock microseconds] - 50000000}]
+        chatpins_as_before {cy@example.com} [expr {$t1 - 10}]
+        ::drafts_srv put $acc $NS_PINS current [chatpins_old $o $t1 {bob@example.com cy@example.com}]
+        chatpins_remote $o [list [list chatpin/bob@example.com "" [expr {$t1 + 5}] 1]]
         $::_client conn fire_ready 0
-        ::drafts_h::settle $acc
-        set before [chatpins_logged "pte_seal: a pinned chats list on the server is not readable here: *"]
-        $::_client conn clear
-        # Our own devices changed (the trust list of our JID): the kept
-        # item is tried again, nothing is asked of the server.
-        $::_client bus publish omemo:<TrustList> -jid $acc -trustList {}
-        update
-        ::drafts_h::settle $acc
-        set fetches 0
-        foreach st [$::_client conn get_written] {
-            if {[xsearch $st pubsub items -get @node] eq $NS_PINS} { incr fetches }
-        }
-        list [expr {$before >= 1}] $fetches \
-            [expr {[chatpins_logged "pte_seal: a pinned chats list on the server is not readable here: *"] - $before}] \
-            [$::_client setting get -key chatlist_pinned] [chatpins_publishes]
-    } -result {1 0 1 alice@example.com 0}
+        chatpins_settle
+        list [$::_client setting get -key chatlist_pinned] [chatpins_store] \
+            [dict get [chatpins_entry bob@example.com] del]
+    } -result {cy@example.com {cy@example.com 2048} 1}
 
-# A copy sealed again for this device can be missed as an event (MG-DV
-# 2026-11-27: a second device linked to the first never heard of the
-# resealed Matrix seeds): a read that found the item sealed to other
-# devices only fetches the node again a while later, and a copy now sealed
-# to us applies. Once readable, no more fetches.
-test chatpins-list-not-sealed-here-is-fetched-again-later {a list on the node sealed to another device only is fetched again REFETCH_MS after the read; the copy sealed again for this device meanwhile, with no event, applies then; a read that opened it asks nothing more} \
+test chatpins-a-fresh-device-on-a-moved-account-skips-the-old-node {a device with no pins of its own whose store holds moved/chatpin (another device moved) does not read the old node, which is stale by then} \
     {*}$chatpins_env -body {
-        tacky::clock freeze [tacky::clock microseconds]
-        set other [::drafts_h::other $acc 777]
-        ::drafts_h::publishKey $acc $other
-        ::drafts_h::up $::_client $acc laptop
-        ::drafts_h::verify $::_client $acc $other
-        ::drafts_h::settle $acc
+        set o [chatpins_other]
+        chatpins_roster bob@example.com
+        $::_client sync put tacky moved/chatpin "{}" 1000 777
+        ::drafts_srv put $acc $NS_PINS current [chatpins_old $o [chatpins_later] {bob@example.com}]
+        chatpins_up
+        list [chatpins_old_reads] [$::_client setting get -key chatlist_pinned] [$::_client sync moved chatpin]
+    } -result {0 {} 1}
+
+test chatpins-a-fresh-device-on-an-account-not-moved-reads-the-old-node {a device with no pins whose store holds no moved/chatpin reads the old node once and marks the move done} \
+    {*}$chatpins_env -body {
+        set o [chatpins_other]
+        chatpins_roster bob@example.com
+        ::drafts_srv put $acc $NS_PINS current [chatpins_old $o [chatpins_later] {bob@example.com}]
+        chatpins_up
+        list [chatpins_old_reads] [$::_client sync moved chatpin] [$::_client sync was_moved open chatpin]
+    } -result {1 1 1}
+
+test chatpins-pins-made-before-the-sync-move-at-the-lowest-stamp {pins kept with no stamp go into the store at the lowest stamp, so an entry another device wrote wins over them} \
+    {*}$chatpins_env -body {
+        set o [chatpins_other]
+        chatpins_up
         chatpins_roster alice@example.com bob@example.com
-        $::_client chatlist pin -jid alice@example.com
-        ::drafts_h::settle $acc
-        set ts [expr {[chatpins_ts] + 5000000}]
-        set xml [::tacky::core::xml::write [j chats -ns $NS_PINS { j chat -jid bob@example.com }]]
-        ::drafts_srv put $acc $NS_PINS current [::xmpp::client::pte::wrap $acc https://ns.another.im/sealed/1 \
-            [::xmpp::client::pte_seal::seal [list $NS_PINS current] $ts $xml \
-                [list [list [dict get $other dev] [dict get $other pub]]] [dict get $other h] https://ns.another.im/sealed/1]]
+        chatpins_remote $o [list [list chatpin/bob@example.com "" [expr {[tacky::clock microseconds] - 1000000000}] 1]]
+        chatpins_as_before {alice@example.com bob@example.com} 0
         $::_client conn fire_ready 0
-        ::drafts_h::settle $acc
-        set out [list [$::_client setting get -key chatlist_pinned]]
-        # The other device seals it again for us; its event never comes.
-        ::drafts_srv put $acc $NS_PINS current [chatpins_from_other $other $ts {bob@example.com}]
-        $::_client conn clear
-        tacky::clock advance [lindex $::xmpp::client::pte_seal::REFETCH_MS 0]
-        ::drafts_h::settle $acc
-        set fetches 0
-        foreach st [$::_client conn get_written] {
-            if {[xsearch $st pubsub items -get @node] eq $NS_PINS} { incr fetches }
-        }
-        lappend out [expr {$fetches >= 1}] [$::_client setting get -key chatlist_pinned]
-        $::_client conn clear
-        tacky::clock advance [expr {[lindex $::xmpp::client::pte_seal::REFETCH_MS end] * 2}]
-        ::drafts_h::settle $acc
-        set fetches 0
-        foreach st [$::_client conn get_written] {
-            if {[xsearch $st pubsub items -get @node] eq $NS_PINS} { incr fetches }
-        }
-        lappend out $fetches
-    } -result {alice@example.com 1 bob@example.com 0}
+        chatpins_settle
+        list [dict get [chatpins_entry alice@example.com] ts] [$::_client setting get -key chatlist_pinned]
+    } -result {1 alice@example.com}
+
+cleanupTests

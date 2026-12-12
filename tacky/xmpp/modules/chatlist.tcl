@@ -37,25 +37,24 @@
 # last_activity is the newest of those, so it is listed all the same.
 #
 # `pinned` is the chat's 1-based place among the chats the user pinned to the
-# top of the list, 0 for the rest; `pin`, `unpin` and `move` change it. The order lives
-# in the account's `setting` bucket (key chatlist_pinned, a list of chat JIDs)
-# with its stamp (chatlist_pinned_ts, microseconds; 0 for pins made before
-# the sync), and goes to the account's other devices through a private PEP
-# node of ours, https://ns.another.im/chatpins/0, a list pte_seal.tcl keeps in step (no
-# XEP carries a pin for a 1:1 chat, and XEP-0469 pins bookmarks, rooms only):
-#   <chats xmlns='https://ns.another.im/chatpins/0'><chat jid='J'/>...</chats>
-# in pin order, first pinned first, sealed and stamped with the list's
-# stamp, and read only when signed by this device or another of ours the
-# user verified (pte_seal -signer verified). Each change here
-# stamps the list past both the clock and the stamp it had, so it is newer
-# than a list read from a device whose clock runs ahead; a newer list from
-# another device replaces this one whole. That list may name a chat this
-# device has no row for yet: it is kept, in its place, and the places count
-# it, so a row's `pinned` may skip a number until that chat's row appears.
-# Pins made before the sync have no stamp (0): the first read of the node
-# stamps and publishes them when it holds no list, and a list there wins
-# and replaces them. Closed chats are never synced. An entry of a list read
-# whose jid is no chat JID is left out, a repeated one kept once.
+# top of the list, 0 for the rest; `pin`, `unpin` and `move` change it. The
+# order lives in the account's `setting` bucket (key chatlist_pinned, a list
+# of chat JIDs, this device's working copy) and goes to the account's other
+# devices through the sync store's open tier (sync.tcl; no XEP carries a pin
+# for a 1:1 chat, and XEP-0469 pins bookmarks, rooms only), one entry per
+# pinned chat (docs/protocol/sync-0.md section 7.4):
+#   chatpin/<chat>  {"weight":N}
+# the order ascending weight, ties by key. A pin goes after the highest
+# weight there (+1024), an unpin is a tombstone, and a move writes the moved
+# chat alone, midway between its new neighbours, while there is room
+# between them, else every pin again 1024 apart; so two devices pinning at
+# once both keep their pins. Another device's entry places its chat among
+# the pins here by weight; a pin here the store has no entry for (one the
+# store refused) keeps its place, after the pin before it. A pinned chat
+# this device has no row for yet is kept, in its place, and the places
+# count it, so a row's `pinned` may skip a number until that chat's row
+# appears. Closed chats are never synced. An entry whose chat is no chat
+# JID is left out.
 #
 # `marked_unread` (since 1.2.4) is 1 for a chat the user marked unread
 # (`mark_unread`): a host draws it as an unread badge or dot though
@@ -66,12 +65,21 @@
 # or a displayed marker from another of our devices, one that was read
 # there after the mark), and by `mark_unread -on 0`. No XEP carries such a
 # mark, so it lives in the account's settings (chatlist_unread, a dict of
-# chat JID -> the microsecond it was made; chatlist_unread_ts the list's
-# stamp) and goes to the account's other devices as the pins do, on a
-# private node of ours, https://ns.another.im/chatunread/0 (docs/protocol/chatunread-0.md):
-#   <chats xmlns='https://ns.another.im/chatunread/0'><chat jid='J' ts='T'/>...</chats>
-# sealed, stamped, and a newer list replacing the marks whole. A secret
-# chat's mark is this device's alone, as its pin is.
+# chat JID -> the microsecond it was made) and goes to the account's other
+# devices as the pins do, an entry per marked chat, a tombstone for a mark
+# taken away:
+#   unread/<chat>   {"ts":MICROSECONDS}
+# A secret chat's pin and mark are this device's alone.
+#
+# Before 1.3.11 the pins, the marks and the private groups (below) went
+# whole, sealed, on nodes of their own (https://ns.another.im/chatpins/0,
+# chatunread/0, folders/0's private list), a newer list replacing the
+# other. Each device reads them once, at its first session with the sync
+# store's open tier read (sync:<Settled>), to move them into the store
+# (docs/protocol/sync-0.md section 7.5, OnSyncSettled): never again after,
+# never written, never deleted (devices of 1.3.10 still use them). The
+# list stamps (chatlist_pinned_ts, chatlist_unread_ts, chatlist_folders_ts)
+# are what that one read compares with.
 #
 # `closed` is 1 for a chat the user closed (`close`): the row stays in the
 # collection -- a contact is still a contact, a bookmark still a bookmark,
@@ -225,18 +233,29 @@ tacky::type tacky_chatlist {
         $client bus subscribe $self muc:<Error> [mymethod OnMucError]
         $client bus subscribe $self muc:<Destroyed> [mymethod OnMucDestroyed]
         $client bus subscribe $self <Disconnect> [mymethod OnDisconnect]
-        $client pte_seal sync chatpins -node $NS_PINS -what "pinned chats" \
+        # The sync store's open tier carries the pins, marks and groups;
+        # its first read of a session moves the old nodes' lists in.
+        $client bus subscribe $self sync:<Settled> [mymethod OnSyncSettled]
+        $client bus subscribe $self <Ready> [mymethod OnReady]
+        $self DeclareOld
+    }
+
+    # The old nodes, read once under their old rules for the move
+    # (sync-0.md section 7.5), never written; each retired once its list is
+    # in the store (MoveFinish). A name declared already is left.
+    method DeclareOld {} {
+        catch {$client pte_seal sync chatpins -node $NS_PINS -legacy 1 -what "pinned chats" \
             -list "a pinned chats list" -signer verified -stamp [mymethod pinsTs] \
-            -snapshot [mymethod PinsItem] -apply [mymethod ApplyPinsItem] \
-            -ahead [mymethod PinsAhead]
-        $client pte_seal sync chatunread -node $NS_UNREAD -what "chats marked unread" \
+            -apply [mymethod ApplyPinsItem] -settled [mymethod OldRead chatpin]}
+        catch {$client pte_seal sync chatunread -node $NS_UNREAD -legacy 1 -what "chats marked unread" \
             -list "a list of chats marked unread" -signer verified -stamp [mymethod marksTs] \
-            -snapshot [mymethod MarksItem] -apply [mymethod ApplyMarksItem]
+            -apply [mymethod ApplyMarksItem] -settled [mymethod OldRead unread]}
         # The groups of rooms with no bookmark, since
         # 1.3.0: docs/protocol/folders-0.md section 3.
-        $client pte_seal sync chatfolders -node $NS_FOLDERS -what "groups of rooms with no bookmark" \
-            -list "a list of rooms' groups" -signer verified -stamp [mymethod foldersTs] \
-            -snapshot [mymethod FoldersItem] -apply [mymethod ApplyFoldersItem]
+        catch {$client pte_seal sync chatfolders -node $NS_FOLDERS -legacy 1 \
+            -what "groups of rooms with no bookmark" -list "a list of rooms' groups" \
+            -signer verified -stamp [mymethod foldersTs] -apply [mymethod ApplyFoldersItem] \
+            -settled [mymethod OldRead folders]}
     }
 
     typevariable NS_PINS https://ns.another.im/chatpins/0
@@ -373,14 +392,11 @@ tacky::type tacky_chatlist {
     # -- pinning --------------------------------------------------------
 
     # pin -jid J: to the foot of the pinned run, or left where it is when it
-    # is already pinned. Every pinned entry is re-emitted rather than the one
-    # touched: an unpin moves the places of everything behind it, and the
-    # frontend sorts on the place, not on membership. A change is stamped
-    # and published (pte_seal); a pin or unpin that changes nothing is
-    # neither, and one that changes only where a secret chat's pin sits (the
-    # synced list the same) is kept here, unstamped and unpublished: a newer
-    # stamp on the same list would win over another device's change this
-    # one has not seen yet.
+    # is already pinned. A change goes into the sync store (PinsChangedHere),
+    # and every row whose place moved is re-emitted: an unpin moves the
+    # places of everything behind it, and the frontend sorts on the place,
+    # not on membership. A pin or unpin that changes nothing writes nothing;
+    # a secret chat's pin is kept here alone.
     tackymethod pin {args} {
         set chatJid [$self PinArg $args]
         if {[$self EntryFor $chatJid] eq ""} {
@@ -407,11 +423,10 @@ tacky::type tacky_chatlist {
     # move -jid J -place N: the pinned chat J to place N of the pin list
     # (1-based, the numbering `pinned` reports, a chat pinned elsewhere that
     # has no row here counted), the others shifting; a place before the
-    # first is the first, any place after the foot the foot. Stamped,
-    # re-emitted and published as a pin is; a move to the place it has is
-    # neither. A secret chat's pin stays on this device wherever it moves
-    # (PinsItem), and keeps its place there through another device's list
-    # (applyRemotePins).
+    # first is the first, any place after the foot the foot. Written and
+    # re-emitted as a pin is; a move to the place it has is neither. A
+    # secret chat's pin stays on this device wherever it moves, and keeps
+    # its place there through another device's changes (PlaceKept).
     tackymethod move {args} {
         set chatJid [$self PinArg $args move]
         if {![dict exists $args -place]
@@ -431,21 +446,29 @@ tacky::type tacky_chatlist {
         if {$to > [llength $pins] - 1} { set to [expr {[llength $pins] - 1}] }
         if {$to != $at} {
             set pins [linsert [lreplace $pins $at $at] $to $chatJid]
-            $self PinsChangedHere $pins
+            $self PinsChangedHere $pins $chatJid
         }
         return $pins
     }
 
-    method PinsChangedHere {pins} {
-        if {[$self Synced $pins] eq [$self Synced [$self Pins]]} {
-            $self SetPins $pins [$self pinsTs] EmitEntry
-            return
+    # The pins here become $pins; the store follows for the synced ones: a
+    # chat no longer pinned a tombstone, each chat with no weight yet (and
+    # $moved, a chat moved) a weight between its neighbours (PinWeights).
+    method PinsChangedHere {pins {moved ""}} {
+        set before [$self Pins]
+        $self SetPins $pins
+        set T [$self Store]
+        if {$T eq ""} return
+        set now [$self Synced $pins]
+        foreach chatJid [$self Synced $before] {
+            if {$chatJid ni $now} { $self Own $T delete chatpin/$chatJid }
         }
-        $self SetPins $pins [$self FreshPinsTs] EmitEntry
-        catch {$client pte_seal publish chatpins}
+        dict for {chatJid w} [$self PinWeights $T $now $moved] {
+            $self Own $T set chatpin/$chatJid [::tacky::core::json::object weight $w]
+        }
     }
 
-    # The pins the node carries: every one but a secret chat's.
+    # The pins the store carries: every one but a secret chat's.
     method Synced {pins} {
         lmap jid $pins { if {[$self Secret $jid]} continue; string cat $jid }
     }
@@ -467,8 +490,7 @@ tacky::type tacky_chatlist {
         return $pins
     }
 
-    # The pins' stamp, 0 for none (pins made before the sync) or a store
-    # that cannot be read.
+    # The old pins list's stamp (the one read of chatpins/0), 0 for none.
     method pinsTs {} {
         if {[catch {$client setting get -key chatlist_pinned_ts} ts]
                 || ![string is entier -strict $ts] || $ts < 0} {
@@ -477,32 +499,131 @@ tacky::type tacky_chatlist {
         return $ts
     }
 
-    # A stamp for a change made here: past the clock and past the stamp the
-    # list has, even one from a device whose clock runs ahead.
-    method FreshPinsTs {} {
-        set now [tacky::clock microseconds]
-        set ts [$self pinsTs]
-        return [expr {$now > $ts ? $now : $ts + 1}]
+    # A chat's weight in the store, "" for none (no entry, a tombstone, a
+    # value that is no {"weight":N}).
+    proc WeightOf {entry} {
+        if {$entry eq "" || [dict get $entry del]
+                || [catch {::tacky::core::json::parse [dict get $entry value]} v]
+                || [catch {dict get $v weight} w] || ![string is entier -strict $w]} {
+            return ""
+        }
+        return $w
     }
 
-    # {ts jids}: the pins and their stamp.
-    method pinsSnapshot {} {
-        return [list [$self pinsTs] [$self Pins]]
+    # Whether {w1 c1} sorts before {w2 c2}: ascending weight, ties by key.
+    proc Before {w1 c1 w2 c2} {
+        expr {$w1 < $w2 || ($w1 == $w2 && [string compare $c1 $c2] < 0)}
     }
 
-    # {ts xml}: what goes to the node.
-    method PinsItem {} {
-        lassign [$self pinsSnapshot] ts jids
-        # A secret chat's pin stays on this device (otr.tcl).
-        set jids [$self Synced $jids]
-        list $ts [::tacky::core::xml::write [j chats -ns $NS_PINS {
-            foreach jid $jids { j chat -jid $jid }
-        }]]
+    # chat -> the weight to write for each chat of $order (the synced pins,
+    # in order) whose weight is missing or $moved: midway between the
+    # weights of its neighbours, after the highest weight the store holds
+    # (+STEP) at the foot, STEP before the first at the head. When the
+    # weights held are out of order or no room is left between two, every
+    # chat of $order is numbered again, STEP apart.
+    typevariable STEP 1024
+    method PinWeights {T order moved} {
+        set have {}
+        set top ""
+        foreach {key entry} [$T own_list chatpin/] {
+            set w [WeightOf $entry]
+            if {$w eq ""} continue
+            if {$top eq "" || $w > $top} { set top $w }
+            set c [string range $key 8 end]
+            if {$c in $order && $c ne $moved} { dict set have $c $w }
+        }
+        set ok 1
+        set prev ""
+        foreach c $order {
+            if {![dict exists $have $c]} continue
+            set w [dict get $have $c]
+            if {$prev ne "" && ![Before {*}$prev $w $c]} { set ok 0; break }
+            set prev [list $w $c]
+        }
+        set out {}
+        if {$ok} {
+            set n [llength $order]
+            for {set i 0} {$i < $n} {incr i} {
+                set c [lindex $order $i]
+                if {[dict exists $have $c]} continue
+                set lo ""
+                for {set k [expr {$i - 1}]} {$k >= 0} {incr k -1} {
+                    set p [lindex $order $k]
+                    if {[dict exists $have $p]} { set lo [dict get $have $p]; break }
+                }
+                set hi ""
+                for {set k [expr {$i + 1}]} {$k < $n} {incr k} {
+                    set p [lindex $order $k]
+                    if {[dict exists $have $p]} { set hi [dict get $have $p]; break }
+                }
+                if {$hi eq ""} {
+                    set base [expr {$lo eq "" ? ($top eq "" ? 0 : $top) : ($top eq "" || $lo > $top ? $lo : $top)}]
+                    set w [expr {$base + $STEP}]
+                } elseif {$lo eq ""} {
+                    set w [expr {$hi - $STEP}]
+                } elseif {$hi - $lo >= 2} {
+                    set w [expr {$lo + ($hi - $lo) / 2}]
+                } else {
+                    set ok 0
+                    break
+                }
+                dict set have $c $w
+                dict set out $c $w
+                if {$top eq "" || $w > $top} { set top $w }
+            }
+        }
+        if {!$ok} {
+            set out {}
+            set i 0
+            foreach c $order { dict set out $c [expr {[incr i] * $STEP}] }
+        }
+        return $out
     }
 
-    # A newer list from the node: its chat JIDs in order, one that is no
-    # chat JID left out, a repeated one kept once; an error for XML that is
-    # no such list.
+    # The store's pins applied here: its live entries in their order, each
+    # pin here the store holds nothing of (a secret chat's, one the store
+    # refused) kept after the pin before it (PlaceKept); a tombstone's chat
+    # unpinned. The rows whose place moved are re-emitted.
+    method PinsFromStore {} {
+        set T [$self Store]
+        if {$T eq ""} return
+        set rows {}
+        set known {}
+        foreach {key entry} [$T own_list chatpin/ -deleted 1] {
+            set c [string range $key 8 end]
+            if {![::tacky_chatsync::IsChatJid $c] || [$self Secret $c]} continue
+            dict set known $c 1
+            set w [WeightOf $entry]
+            if {$w ne ""} { lappend rows [list $w $c] }
+        }
+        # Ascending weight, ties by key (lsort is stable).
+        set order [lmap r [lsort -integer -index 0 [lsort -index 1 $rows]] { lindex $r 1 }]
+        set pins [$self PlaceKept [$self Pins] $order \
+            [list apply {{self known c} { expr {[$self Secret $c] || ![dict exists $known $c]} }} $self $known]]
+        if {$pins ne [$self Pins]} { $self SetPins $pins }
+    }
+
+    # $new with each chat of $old that {*}$keep CHAT says stays and $new
+    # lacks put back right after the pin before it in $old that the result
+    # holds (one put back already counted), at the head when none is, so a
+    # place the user moved it to survives.
+    method PlaceKept {old new keep} {
+        for {set i 0} {$i < [llength $old]} {incr i} {
+            set jid [lindex $old $i]
+            if {$jid in $new || ![{*}$keep $jid]} continue
+            set at 0
+            for {set k [expr {$i - 1}]} {$k >= 0} {incr k -1} {
+                set before [lsearch -exact $new [lindex $old $k]]
+                if {$before >= 0} { set at [expr {$before + 1}]; break }
+            }
+            set new [linsert $new $at $jid]
+        }
+        return $new
+    }
+
+    # The old node's list (the move's one read): its chat JIDs in order, one
+    # that is no chat JID left out, a repeated one kept once; an error for
+    # XML that is no such list.
     method ApplyPinsItem {ts xml from} {
         if {[catch {::tacky::core::xml::parse $xml} node]
                 || [dict get $node tag] ne "chats" || [dict get $node ns] ne $NS_PINS} {
@@ -514,73 +635,36 @@ tacky::type tacky_chatlist {
             if {![::tacky_chatsync::IsChatJid $jid] || $jid in $jids} continue
             lappend jids $jid
         }
-        $self applyRemotePins $ts $jids
+        $self applyOldPins $ts $jids
     }
 
-    # Whether the pins go up after the node's read: when newer than what it
-    # showed; unstamped ones only to a node that showed no list, stamped then.
-    method PinsAhead {nodeTs} {
-        set ts [$self pinsTs]
-        if {$ts == 0} {
-            if {$nodeTs > 0 || ![llength [$self Pins]]} { return 0 }
-            if {[catch {$self stampPins} ts]} {
-                jlog inform "chatlist: the pinned chats could not be stamped: $ts"
-                return 0
-            }
-        }
-        expr {$ts > $nodeTs}
-    }
-
-    # Pins made before the sync stamped now, so they can go up; the stamp.
-    method stampPins {} {
-        set ts [$self FreshPinsTs]
-        $client setting set -key chatlist_pinned_ts -value $ts
-        return $ts
-    }
-
-    # A list another device published, stamped $ts: it replaces the pins
-    # here whole when it is newer, and nothing is published back. Every
-    # chat it moves that has a row is re-emitted; a chat it names that has
-    # none is kept for when it does. 1 when applied, 0 for one not newer.
-    # Another device's list never names a secret chat: ours keep their
-    # pins, each right after the pin before it here that the list still
-    # holds (a secret one already placed counted), at the head when none
-    # is, so a place the user moved it to survives.
-    method applyRemotePins {ts jids} {
+    # The old node's list, stamped $ts, replaces the pins here whole when
+    # it is newer, as it did in 1.3.10; this device's secret chats keep
+    # their pins and places (PlaceKept). 1 when applied, 0 for one not
+    # newer.
+    method applyOldPins {ts jids} {
         if {![string is entier -strict $ts] || $ts <= [$self pinsTs]} { return 0 }
-        set old [$self Pins]
-        for {set i 0} {$i < [llength $old]} {incr i} {
-            set jid [lindex $old $i]
-            if {![$self Secret $jid] || $jid in $jids} continue
-            set at 0
-            for {set k [expr {$i - 1}]} {$k >= 0} {incr k -1} {
-                set before [lsearch -exact $jids [lindex $old $k]]
-                if {$before >= 0} { set at [expr {$before + 1}]; break }
-            }
-            set jids [linsert $jids $at $jid]
-        }
-        $self SetPins $jids $ts EmitIfChat
+        $self SetPins [$self PlaceKept [$self Pins] $jids [mymethod Secret]] $ts
         return 1
     }
 
-    # The pins and their stamp kept, then every chat in the old order or
-    # the new told: one still pinned only when it has a row (a pin made on
-    # another device whose chat is not here has nothing to say), one that
-    # left the run through $left.
-    method SetPins {pins ts left} {
+    # The pins kept (and, for the old node's list, its stamp), then every
+    # chat whose place moved told: one still pinned only when it has a row
+    # (a pin made on another device whose chat is not here has nothing to
+    # say), one that left the run whatever it is (its row, or its <Remove>).
+    method SetPins {pins {ts ""}} {
         set before [$self Pins]
         $client setting set -key chatlist_pinned -value $pins
-        $client setting set -key chatlist_pinned_ts -value $ts
-        # Both the old and the new order: a chat that left the run has to be
-        # told it did, and the ones behind it that they moved up.
+        if {$ts ne ""} { $client setting set -key chatlist_pinned_ts -value $ts }
         set touched {}
         foreach chatJid [concat $before $pins] {
-            if {$chatJid in $touched} continue
-            lappend touched $chatJid
+            if {[dict exists $touched $chatJid]} continue
+            dict set touched $chatJid 1
+            if {[lsearch -exact $before $chatJid] == [lsearch -exact $pins $chatJid]} continue
             if {$chatJid in $pins} {
                 $self EmitIfChat $chatJid
             } else {
-                $self $left $chatJid
+                $self EmitEntry $chatJid
             }
         }
     }
@@ -590,9 +674,8 @@ tacky::type tacky_chatlist {
     # mark_unread -jid J -on 1|0: the chat marked unread, or the mark taken
     # away. A mark needs a row, as a pin does; one already there keeps its
     # moment, and taking away one that is not there changes nothing. A
-    # change is stamped past the clock and the list's stamp and published
-    # (pte_seal), unless it is only a secret chat's (kept here, as its pin
-    # is); the row is re-emitted with its marked_unread.
+    # change goes into the sync store unless it is a secret chat's (kept
+    # here, as its pin is); the row is re-emitted with its marked_unread.
     tackymethod mark_unread {args} {
         set chatJid [$self ChatArg mark_unread $args]
         if {![dict exists $args -on] || ![string is boolean -strict [dict get $args -on]]} {
@@ -622,19 +705,27 @@ tacky::type tacky_chatlist {
         return 1
     }
 
+    # The marks here become $marks; the store follows for every chat but a
+    # secret one: a mark that came or moved an entry, one that went a
+    # tombstone.
     method MarksChangedHere {marks} {
         set before [$self Marks]
-        if {[$self SyncedMarks $marks] eq [$self SyncedMarks $before]} {
-            $self SetMarks $marks [$self marksTs] $before
-            return
+        $self SetMarks $marks $before
+        set T [$self Store]
+        if {$T eq ""} return
+        set was [$self SyncedMarks $before]
+        set now [$self SyncedMarks $marks]
+        dict for {jid at} $was {
+            if {![dict exists $now $jid]} { $self Own $T delete unread/$jid }
         }
-        set now [tacky::clock microseconds]
-        set ts [$self marksTs]
-        $self SetMarks $marks [expr {$now > $ts ? $now : $ts + 1}] $before
-        catch {$client pte_seal publish chatunread}
+        dict for {jid at} $now {
+            if {![dict exists $was $jid] || [dict get $was $jid] ne $at} {
+                $self Own $T set unread/$jid [::tacky::core::json::object ts $at]
+            }
+        }
     }
 
-    # The marks the node carries: every one but a secret chat's.
+    # The marks the store carries: every one but a secret chat's.
     method SyncedMarks {marks} {
         dict filter $marks script {jid ts} { expr {![$self Secret $jid]} }
     }
@@ -650,7 +741,7 @@ tacky::type tacky_chatlist {
         return $marks
     }
 
-    # The list's stamp, 0 for none.
+    # The old marks list's stamp (the one read of chatunread/0), 0 for none.
     method marksTs {} {
         if {[catch {$client setting get -key chatlist_unread_ts} ts]
                 || ![string is entier -strict $ts] || $ts < 0} {
@@ -659,11 +750,12 @@ tacky::type tacky_chatlist {
         return $ts
     }
 
-    # The marks and their stamp kept, then every chat whose mark came or
-    # went re-emitted (one with no row here says nothing).
-    method SetMarks {marks ts before} {
+    # The marks kept (and, for the old node's list, its stamp), then every
+    # chat whose mark came or went re-emitted (one with no row here says
+    # nothing).
+    method SetMarks {marks before {ts ""}} {
         $client setting set -key chatlist_unread -value $marks
-        $client setting set -key chatlist_unread_ts -value $ts
+        if {$ts ne ""} { $client setting set -key chatlist_unread_ts -value $ts }
         foreach chatJid [lsort -unique [concat [dict keys $before] [dict keys $marks]]] {
             if {[dict exists $before $chatJid] != [dict exists $marks $chatJid]} {
                 $self EmitIfChat $chatJid
@@ -671,19 +763,33 @@ tacky::type tacky_chatlist {
         }
     }
 
-    # {ts xml}: what goes to the node, the marks in the order they were made.
-    method MarksItem {} {
-        set ts [$self marksTs]
-        set marks [$self SyncedMarks [$self Marks]]
-        list $ts [::tacky::core::xml::write [j chats -ns $NS_UNREAD {
-            dict for {jid at} $marks { j chat -jid $jid -ts $at }
-        }]]
+    # Another device's entry for a chat's mark: a mark, at the moment it
+    # carries (0 for one that is no count of microseconds), or, for a
+    # tombstone, none. A key whose chat is no chat JID, and a secret chat
+    # here, are left alone.
+    method MarkFromStore {chatJid entry} {
+        if {![::tacky_chatsync::IsChatJid $chatJid] || [$self Secret $chatJid]} return
+        set marks [$self Marks]
+        if {[dict get $entry del]} {
+            if {![dict exists $marks $chatJid]} return
+            set before $marks
+            dict unset marks $chatJid
+        } else {
+            if {[catch {::tacky::core::json::parse [dict get $entry value]} v]
+                    || [catch {dict get $v ts} at] || ![string is entier -strict $at] || $at < 0} {
+                set at 0
+            }
+            if {[dict exists $marks $chatJid] && [dict get $marks $chatJid] eq $at} return
+            set before $marks
+            dict set marks $chatJid $at
+        }
+        $self SetMarks $marks $before
     }
 
-    # A newer list from the node: its chats and the moment each was marked
-    # (0 for a ts that is no count of microseconds), one that is no chat JID
-    # left out, a repeated one kept once; an error for XML that is no such
-    # list.
+    # The old node's list (the move's one read): its chats and the moment
+    # each was marked (0 for a ts that is no count of microseconds), one
+    # that is no chat JID left out, a repeated one kept once; an error for
+    # XML that is no such list.
     method ApplyMarksItem {ts xml from} {
         if {[catch {::tacky::core::xml::parse $xml} node]
                 || [dict get $node tag] ne "chats" || [dict get $node ns] ne $NS_UNREAD} {
@@ -697,20 +803,19 @@ tacky::type tacky_chatlist {
             if {![string is entier -strict $at] || $at < 0} { set at 0 }
             dict set marks $jid $at
         }
-        $self applyRemoteMarks $ts $marks
+        $self applyOldMarks $ts $marks
     }
 
-    # Another device's list, stamped $ts: it replaces the marks here whole
-    # when it is newer; this device's secret chats keep theirs (another
-    # device's list names none of ours). Nothing is published back. 1 when
-    # applied, 0 for one not newer.
-    method applyRemoteMarks {ts marks} {
+    # The old node's list, stamped $ts, replaces the marks here whole when
+    # it is newer, as in 1.3.10; this device's secret chats keep theirs.
+    # 1 when applied, 0 for one not newer.
+    method applyOldMarks {ts marks} {
         if {![string is entier -strict $ts] || $ts <= [$self marksTs]} { return 0 }
         set before [$self Marks]
         dict for {jid at} $before {
             if {[$self Secret $jid]} { dict set marks $jid $at }
         }
-        $self SetMarks $marks $ts $before
+        $self SetMarks $marks $before $ts
         return 1
     }
 
@@ -718,13 +823,11 @@ tacky::type tacky_chatlist {
     #
     # A room's groups live in its bookmark (bookmarks set_groups). A room
     # this account has no bookmark for (a MUC/Sub room, a MUX channel
-    # listed with no bookmark) keeps them in
-    # the account's settings (chatlist_folders: room bare JID -> its
-    # groups, sorted; chatlist_folders_ts the list's stamp) and on a
-    # private node of ours, https://ns.another.im/folders/0, sealed and
-    # stamped as the pins are, a newer list replacing it whole:
-    #   <chats xmlns='https://ns.another.im/folders/0'>
-    #     <chat jid='R'><folder>G</folder>...</chat>...</chats>
+    # listed with no bookmark) keeps them in the account's settings
+    # (chatlist_folders: room bare JID -> its groups, sorted) and in the
+    # sync store's open tier, an entry per room, a tombstone for a room
+    # whose groups went:
+    #   folders/<room>  ["name",...]
     # docs/protocol/folders-0.md section 3. The room's row carries them as
     # `groups`, as a bookmarked room's does.
 
@@ -736,6 +839,7 @@ tacky::type tacky_chatlist {
         return $f
     }
 
+    # The old groups list's stamp (the one read of folders/0), 0 for none.
     method foldersTs {} {
         if {[catch {$client setting get -key chatlist_folders_ts} ts]
                 || ![string is entier -strict $ts] || $ts < 0} {
@@ -752,9 +856,9 @@ tacky::type tacky_chatlist {
     }
 
     # setLooseGroups ROOM GROUPS (bookmarks set_groups for a room with no
-    # bookmark): the room's groups replaced, published to our other
-    # devices and its row said again. A room with no row here is refused;
-    # groups already as asked change nothing.
+    # bookmark): the room's groups replaced, written to the sync store and
+    # its row said again. A room with no row here is refused; groups
+    # already as asked change nothing.
     method setLooseGroups {bare groups} {
         set k [string tolower [jid norm [jid bare $bare]]]
         if {[$self EntryFor $k?join] eq ""} {
@@ -764,17 +868,27 @@ tacky::type tacky_chatlist {
         if {[$self LooseGroups $k] eq $want} return
         set f [$self Folders]
         if {[llength $want]} { dict set f $k $want } else { dict unset f $k }
-        set now [tacky::clock microseconds]
-        set ts [$self foldersTs]
-        $self SetFolders $f [expr {$now > $ts ? $now : $ts + 1}]
-        catch {$client pte_seal publish chatfolders}
+        $self SetFolders $f
+        set T [$self Store]
+        if {$T eq ""} return
+        if {[llength $want]} {
+            $self Own $T set folders/$k [GroupsJson $want]
+        } else {
+            $self Own $T delete folders/$k
+        }
         return
     }
 
-    method SetFolders {f ts} {
+    proc GroupsJson {groups} {
+        ::tacky::core::json::array {*}[lmap g $groups { ::tacky::core::json::string $g }]
+    }
+
+    # The groups kept (and, for the old node's list, its stamp), then every
+    # room whose groups changed re-emitted.
+    method SetFolders {f {ts ""}} {
         set before [$self Folders]
         $client setting set -key chatlist_folders -value $f
-        $client setting set -key chatlist_folders_ts -value $ts
+        if {$ts ne ""} { $client setting set -key chatlist_folders_ts -value $ts }
         foreach k [lsort -unique [concat [dict keys $before] [dict keys $f]]] {
             set was [dict getdef $before $k {}]
             set now [dict getdef $f $k {}]
@@ -782,21 +896,50 @@ tacky::type tacky_chatlist {
         }
     }
 
-    # {ts xml}: the list for the node.
-    method FoldersItem {} {
-        set ts [$self foldersTs]
-        set f [$self Folders]
-        list $ts [::tacky::core::xml::write [j chats -ns $NS_FOLDERS {
-            dict for {room groups} $f {
-                j chat -jid $room { foreach g $groups { j folder -body $g } }
-            }
-        }]]
+    # The normalised room of a key or an old list's jid, "" for one that
+    # is no room's bare JID.
+    proc RoomOf {room} {
+        if {[catch {jid norm $room} room] || ![jid valid $room] || [jid resource $room] ne ""
+                || [jid username $room] eq ""} {
+            return ""
+        }
+        string tolower $room
     }
 
-    # A newer list from the node: each room's trimmed, non-empty groups,
-    # repeats left out, at most 64 a room (as a bookmark's); an entry that
-    # is no room's bare JID left out, a repeated one kept once. An error
-    # for XML that is no such list.
+    # A room's groups as kept: trimmed, non-empty, repeats left out, at
+    # most 64 (as a bookmark's), sorted.
+    proc CleanGroups {names} {
+        set groups {}
+        foreach g $names {
+            set g [string trim $g]
+            if {$g eq "" || $g in $groups} continue
+            lappend groups $g
+            if {[llength $groups] >= 64} break
+        }
+        lsort $groups
+    }
+
+    # Another device's entry for a room's groups (a tombstone: none). A
+    # key that is no room's bare JID, or a value that is no list of
+    # strings, is left alone.
+    method FoldersFromStore {room entry} {
+        set k [RoomOf $room]
+        if {$k eq ""} return
+        set groups {}
+        if {![dict get $entry del]} {
+            if {[catch {::tacky::core::json::parse [dict get $entry value]} names]
+                    || [catch {llength $names}]} return
+            set groups [CleanGroups $names]
+        }
+        if {[$self LooseGroups $k] eq $groups} return
+        set f [$self Folders]
+        if {[llength $groups]} { dict set f $k $groups } else { dict unset f $k }
+        $self SetFolders $f
+    }
+
+    # The old node's list (the move's one read): each room's groups
+    # (CleanGroups), an entry that is no room's bare JID left out, a
+    # repeated one kept once. An error for XML that is no such list.
     method ApplyFoldersItem {ts xml from} {
         if {[catch {::tacky::core::xml::parse $xml} node]
                 || [dict get $node tag] ne "chats" || [dict get $node ns] ne $NS_FOLDERS} {
@@ -804,29 +947,160 @@ tacky::type tacky_chatlist {
         }
         set f {}
         xsearch $node chat -script chatNode {
-            set room [xsearch $chatNode -get @jid]
-            if {[catch {jid norm $room} room] || ![jid valid $room] || [jid resource $room] ne ""
-                    || [jid username $room] eq ""} continue
-            set room [string tolower $room]
-            if {[dict exists $f $room]} continue
-            set groups {}
-            foreach g [xsearch $chatNode folder -gather body] {
-                set g [string trim $g]
-                if {$g eq "" || $g in $groups} continue
-                lappend groups $g
-                if {[llength $groups] >= 64} break
-            }
-            if {[llength $groups]} { dict set f $room [lsort $groups] }
+            set room [RoomOf [xsearch $chatNode -get @jid]]
+            if {$room eq "" || [dict exists $f $room]} continue
+            set groups [CleanGroups [xsearch $chatNode folder -gather body]]
+            if {[llength $groups]} { dict set f $room $groups }
         }
-        $self applyRemoteFolders $ts $f
-    }
-
-    # Another device's list, stamped $ts: it replaces ours whole when it is
-    # newer. Nothing is published back. 1 when applied, 0 for one not newer.
-    method applyRemoteFolders {ts f} {
         if {![string is entier -strict $ts] || $ts <= [$self foldersTs]} { return 0 }
         $self SetFolders $f $ts
         return 1
+    }
+
+    # -- the sync store (sync.tcl's open tier) ---------------------------
+
+    # The open tier, its watch set the first time (sync is installed after
+    # this module); "" for a client without it.
+    variable Watching 0
+    method Store {} {
+        if {![$client has sync] || [catch {$client sync tier open} T]} { return "" }
+        if {!$Watching} {
+            set Watching 1
+            foreach prefix {chatpin/ unread/ folders/} {
+                $T watch $prefix [mymethod FromStore]
+            }
+        }
+        return $T
+    }
+
+    # A write to the store; one it refuses (TACKY SYNC FULL, a key or value
+    # it cannot carry) is logged and the change kept here.
+    method Own {T verb key args} {
+        if {[catch {$T own_$verb $key {*}$args} err]} {
+            jlog inform "chatlist: $key not synced: $err"
+        }
+    }
+
+    # Another device's change, merged from the node: applied here under the
+    # type's rules. This device's own writes (remote 0) are what it holds.
+    method FromStore {key entry remote} {
+        if {!$remote} return
+        lassign [split $key /] type
+        set rest [string range $key [string length $type/] end]
+        switch -- $type {
+            chatpin { $self PinsFromStore }
+            unread  { $self MarkFromStore $rest $entry }
+            folders { $self FoldersFromStore $rest $entry }
+        }
+    }
+
+    method OnReady {args} {
+        # The watch is in before the session's read merges anything.
+        $self Store
+        # A want of the session before is dead with it.
+        set Moving {}
+        set OldDone {}
+    }
+
+    # -- the move of the old lists (sync-0.md section 7.5) ---------------
+
+    # type -> 1 while its move is under way this session; type -> 1 once
+    # its old node's read was answered this session.
+    variable Moving {}
+    variable OldDone {}
+    typevariable LEGACY {chatpin chatpins unread chatunread folders chatfolders}
+
+    # The open tier's read is in: each type not moved yet is moved, once
+    # per device. A device that held the list before (a copy or a stamp
+    # here), or on an account whose store has no moved/<type> yet, reads
+    # the old node once first; a fresh device on a moved account does not
+    # (its node is stale by then). A store kept local (no OMEMO identity
+    # yet) waits for a session whose read is in: a fresh device's first
+    # session settles so before its identity is made, and moving then
+    # would skip the old node; a local store is seen by no other device.
+    method OnSyncSettled {args} {
+        if {[dict getdef $args -tier ""] ne "open" || [dict getdef $args -state ""] ne "ready"} return
+        if {[$self Store] eq ""} return
+        dict for {type list} $LEGACY {
+            if {[$client sync moved $type]} {
+                $client pte_seal retire $list
+                continue
+            }
+            if {[dict exists $Moving $type]} continue
+            dict set Moving $type 1
+            if {([$self HeldBefore $type] || ![$client sync was_moved open $type])
+                    && ![dict exists $OldDone $type]} {
+                $client pte_seal want $list
+            } else {
+                $self MoveFinish $type
+            }
+        }
+    }
+
+    # The old node's read was answered (-settled, whatever the answer). It
+    # may come before the store's read when a want was made with no session
+    # up (read at the next <Ready>): the move then waits for OnSyncSettled.
+    method OldRead {type} {
+        dict set OldDone $type 1
+        if {[dict exists $Moving $type]} { $self MoveFinish $type }
+    }
+
+    method HeldBefore {type} {
+        switch -- $type {
+            chatpin { expr {[$self pinsTs] > 0 || [llength [$self Synced [$self Pins]]]} }
+            unread  { expr {[$self marksTs] > 0 || [dict size [$self SyncedMarks [$self Marks]]]} }
+            folders { expr {[$self foldersTs] > 0 || [dict size [$self Folders]]} }
+        }
+    }
+
+    # The old node read (or skipped): every element here goes into the
+    # store at its own stamp (the list's where it has none), puts only;
+    # then every entry of the type the store holds is applied here (the
+    # newer ones won); then moved/<type>, and the old node is dropped. A
+    # marker the store refuses leaves the move to the next session.
+    method MoveFinish {type} {
+        if {![dict exists $Moving $type] || [$client sync moved $type]} return
+        set T [$self Store]
+        if {$T eq ""} return
+        switch -- $type {
+            chatpin {
+                set ts [expr {max([$self pinsTs], 1)}]
+                set i 0
+                foreach c [$self Synced [$self Pins]] {
+                    $self Own $T set chatpin/$c [::tacky::core::json::object weight [expr {[incr i] * $STEP}]] $ts
+                }
+                $self PinsFromStore
+                set list chatpins
+            }
+            unread {
+                set lts [expr {max([$self marksTs], 1)}]
+                dict for {c at} [$self SyncedMarks [$self Marks]] {
+                    $self Own $T set unread/$c [::tacky::core::json::object ts $at] \
+                        [expr {[string is entier -strict $at] && $at > 0 ? $at : $lts}]
+                }
+                foreach {key entry} [$T own_list unread/ -deleted 1] {
+                    $self MarkFromStore [string range $key 7 end] $entry
+                }
+                set list chatunread
+            }
+            folders {
+                set ts [expr {max([$self foldersTs], 1)}]
+                dict for {room groups} [$self Folders] {
+                    $self Own $T set folders/$room [GroupsJson $groups] $ts
+                }
+                foreach {key entry} [$T own_list folders/ -deleted 1] {
+                    $self FoldersFromStore [string range $key 8 end] $entry
+                }
+                set list chatfolders
+            }
+        }
+        if {[catch {$client sync mark_moved open $type} err]} {
+            jlog inform "chatlist: the move of $type into the sync store waits for the next session: $err"
+            dict unset Moving $type
+            return
+        }
+        dict unset Moving $type
+        $client pte_seal retire $list
     }
 
     # -- closing --------------------------------------------------------
@@ -1123,8 +1397,9 @@ tacky::type tacky_chatlist {
     # the bare JID, resource the device), its own last message, unread count,
     # mute, draft, pin and closed state, the OTR state and trust the lock is
     # drawn from, and whether the peer's key changed unseen. It is this
-    # device's alone: its pin is kept out of the synced list (PinsItem) and
-    # kept through another device's list (applyRemotePins), and `otr
+    # device's alone: its pin and mark are kept out of the sync store
+    # (Synced, SyncedMarks) and through another device's changes
+    # (PlaceKept), and `otr
     # forget` drops pin and close with the row.
 
     method Secret {chatJid} {

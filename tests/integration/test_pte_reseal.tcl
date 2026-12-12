@@ -6,9 +6,10 @@
 # the same account, comes up and can read none of them, since they were
 # sealed before its key was published; A, back up, finds B's key and seals
 # every item again to it with the stamp it had; B, back up, reads the two
-# entries (signer rule `usable`) but not the pinned chats list,
-# read only when signed by a device of ours the user verified (chatpins-0);
-# once the user verifies A on B, B reads that too. The second case has a
+# entries and the pinned chat, all three in the sync store's open tier
+# (signer rule `usable`; until 1.3.11 the pinned chats were a list of their
+# own, read only when signed by a device of ours the user verified), and
+# verifying A on B changes nothing of them. The second case has a
 # device of ours verified on A, so blind trust no longer covers B there:
 # nothing is sealed to B until the user verifies it on A, and then
 # everything is. Each case has an account of its own that no
@@ -118,9 +119,10 @@ namespace eval ::test::pte_reseal_int {
         pause 2000
     }
 
-    # On B, which has not verified A: the draft and the message pin come in,
-    # the pinned chats list (signed by A) is still not applied a while after;
-    # the user verifies A on B and it is. That state, then the one after.
+    # On B, which has not verified A: the draft, the message pin and the
+    # pinned chat come in (the open tier takes A's items under blind
+    # trust); the user verifies A on B, which changes nothing. That state,
+    # then the one after.
     proc unverified {acc chat devA} {
         until {
             set s [state $acc $chat]
@@ -138,7 +140,7 @@ namespace eval ::test::pte_reseal_int {
     }
 
     test pte-reseal-int-new-device-gets-pins-and-drafts \
-        {a chat pinned and two store entries written on device A before device B existed reach B once A has been online after B: A seals them again to B; the pinned chat only once the user verifies A on B} \
+        {a chat pinned and two store entries written on device A before device B existed reach B once A has been online after B: A seals them again to B} \
         -constraints withServer \
         -setup {
             set ::test::pte_reseal_int::A [file tempdir tacky-reseal-a]
@@ -167,10 +169,10 @@ namespace eval ::test::pte_reseal_int {
             up $B $acc search1a 0
             lassign [unverified $acc $chat $devA] unverified after
             list $onA $before $sealed $unverified $after
-        } -result {{1 {draft from A} 1} {0 {} 0} 1 {0 {draft from A} 1} {1 {draft from A} 1}}
+        } -result {{1 {draft from A} 1} {0 {} 0} 1 {1 {draft from A} 1} {1 {draft from A} 1}}
 
     test pte-reseal-int-verified-account-waits-for-the-new-device \
-        {with a device of ours verified on A, nothing is sealed to the new device B until the user verifies B on A; then the pins and the draft reach B, the pinned chat once the user verifies A on B} \
+        {with a device of ours verified on A, nothing is sealed to the new device B until the user verifies B on A; then the pins, the draft and the pinned chat reach B} \
         -constraints withServer \
         -setup {
             set ::test::pte_reseal_int::A [file tempdir tacky-reseal-a]
@@ -210,5 +212,5 @@ namespace eval ::test::pte_reseal_int {
             up $B $acc search2a 0
             lassign [unverified $acc $chat $devA] unverifiedA after
             list $before $unverified $sealed $unverifiedA $after
-        } -result {{0 {} 0} 0 1 {0 {draft from A} 1} {1 {draft from A} 1}}
+        } -result {{0 {} 0} 0 1 {1 {draft from A} 1} {1 {draft from A} 1}}
 }

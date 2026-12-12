@@ -1187,7 +1187,10 @@ that moment (message:<OwnRead>: a message of ours, another device's
 XEP-0490 point), never on a point short of it, so a device catching up on
 reads made before the mark keeps it. A secret chat's mark stays here.
 Whether the built-in `unread` tag should take marked chats is the hosts'
-call (they apply TagFilter themselves); not done.
+call (they apply TagFilter themselves); not done. Since 1.3.11 the marks, like
+the pins, are entries of the sync store's open tier (`unread/<chat>`,
+`chatpin/<chat>`; sync-0.md section 7.4), the old nodes read once to move
+them in.
 
 **Chat styles (2026-11-18, since 1.3.0).** The user: "synced per-chat
 selectable wallpapers/styles, signed and sealed; where do we store the

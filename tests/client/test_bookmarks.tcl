@@ -1141,37 +1141,108 @@ proc bm_listed {jid} {
     return missing
 }
 
-test bookmarks-set-listed-wire-shape \
-    {set_listed republishes the room's bookmark with <channels/> naming each channel in order, the room itself and repeats left out} \
+# The channels a room lists are the sync store's entry channels/<room>
+# (since 1.3.11; docs/protocol/sync-0.md section 7.4); the bookmark is not
+# rewritten for them. This client has no OMEMO identity: its store is local.
+proc bm_channels {jid} { [c sync tier open] own_get channels/$jid }
+
+proc bm_changed {} {
+    set ::bm_changed {}
+    tacky listen bookmarks <Changed> {apply {{ev} {
+        lappend ::bm_changed [dict get $ev -action] [dict getdef $ev -jid ""]
+    }}}
+}
+
+# Another device's bookmark of $jid, its extensions naming $channels in
+# the old <channels/> of https://ns.another.im/chatlist-channels/0.
+proc bm_feed_listed {jid channels} {
+    c configure -jid user@test.example.com/res
+    c.conn feed [j message -from user@test.example.com {
+        j event -ns http://jabber.org/protocol/pubsub#event {
+            j items -node urn:xmpp:bookmarks:1 {
+                j item -id $jid {
+                    j conference -ns urn:xmpp:bookmarks:1 -autojoin false -name "Room" {
+                        j nick -body me
+                        j extensions {
+                            j channels -ns https://ns.another.im/chatlist-channels/0 {
+                                foreach ch $channels { j channel -jid $ch }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }]
+}
+
+test bookmarks-set-listed-is-a-store-entry \
+    {set_listed writes the sync store's entry channels/<room>, each channel in order, the room itself and repeats left out; no bookmark goes up; get answers it as listed and <Changed> says so} \
     {*}$bookmarks_common \
     -body {
         bm_insert room@mux.example.com name "Room" nick me
+        bm_changed
         c.conn clear
         c bookmarks set_listed -jid room@mux.example.com \
             -channels {room.voice@mux.example.com Room.Dev@mux.example.com room@mux.example.com room.voice@mux.example.com}
-        set iq [lindex [c.conn get_written] end]
-        set conf [lindex [xsearch $iq pubsub publish item conference] 0]
-        list [xsearch $conf extensions channels channel -ns https://ns.another.im/chatlist-channels/0 -gather @jid] \
-            [xsearch $conf -get @name] [bm_listed room@mux.example.com]
-    } -result {{room.voice@mux.example.com room.dev@mux.example.com} Room {room.voice@mux.example.com room.dev@mux.example.com}}
+        list [dict get [bm_channels room@mux.example.com] value] [llength [c.conn get_written]] \
+            [bm_listed room@mux.example.com] $::bm_changed
+    } -result {{["room.voice@mux.example.com","room.dev@mux.example.com"]} 0 {room.voice@mux.example.com room.dev@mux.example.com} {update room@mux.example.com}}
 
 test bookmarks-set-listed-empty-removes \
-    {an empty list republishes the bookmark without <channels/>, keeping the pin} \
+    {an empty list leaves a tombstone for the room's entry, and the bookmark as it was} \
     {*}$bookmarks_common \
     -body {
         bm_insert room@mux.example.com name "Room"
-        c bookmarks pin -jid room@mux.example.com -pinned 1
-        bm_ack
         c bookmarks set_listed -jid room@mux.example.com -channels {room.dev@mux.example.com}
-        bm_ack
         c.conn clear
         c bookmarks set_listed -jid room@mux.example.com -channels {}
-        set iq [lindex [c.conn get_written] end]
-        set conf [lindex [xsearch $iq pubsub publish item conference] 0]
-        list [llength [xsearch $conf extensions channels -ns https://ns.another.im/chatlist-channels/0]] \
-            [llength [xsearch $conf extensions pinned -ns urn:xmpp:bookmarks-pinning:0]] \
+        list [dict get [bm_channels room@mux.example.com] del] [llength [c.conn get_written]] \
             [bm_listed room@mux.example.com]
-    } -result {0 1 {}}
+    } -result {1 0 {}}
+
+test bookmarks-listed-from-the-store-of-another-device \
+    {another device's entry for a room's channels reads as listed (a bad JID left out) and says <Changed>; its tombstone lists none} \
+    {*}$bookmarks_common \
+    -body {
+        bm_insert room@mux.example.com name "Room"
+        bm_changed
+        c sync put tacky channels/room@mux.example.com {["room.dev@mux.example.com","not a jid@@"]} 5000 777
+        c bookmarks ChannelsFromStore channels/room@mux.example.com [bm_channels room@mux.example.com] 1
+        set one [list [bm_listed room@mux.example.com] $::bm_changed]
+        c sync put tacky channels/room@mux.example.com "" 6000 777 1
+        c bookmarks ChannelsFromStore channels/room@mux.example.com [bm_channels room@mux.example.com] 1
+        list $one [bm_listed room@mux.example.com] $::bm_changed
+    } -result {{room.dev@mux.example.com {update room@mux.example.com}} {} {update room@mux.example.com update room@mux.example.com}}
+
+test bookmarks-channels-move-into-the-store \
+    {the open tier's first read moves each bookmark's old <channels/> into the store when the store holds nothing for the room, an entry already there winning; the room whose listed changes says <Changed>; from then on the extension is not read, and a rewrite of the bookmark keeps it} \
+    {*}$bookmarks_common \
+    -body {
+        bm_feed_listed a@mux.example.com {a.dev@mux.example.com a.voice@mux.example.com}
+        bm_feed_listed b@mux.example.com {b.old@mux.example.com}
+        c sync put tacky channels/b@mux.example.com {["b.new@mux.example.com"]} 5000 777
+        set before [list [bm_listed a@mux.example.com] [bm_listed b@mux.example.com]]
+        bm_changed
+        c bookmarks OnSyncSettled -tier open -state ready
+        set moved [list [dict get [bm_channels a@mux.example.com] value] \
+            [dict get [bm_channels b@mux.example.com] value] [c sync moved channels] [c sync was_moved open channels] $::bm_changed]
+        # Another device of 1.3.10 changes the old element: not read any more.
+        bm_feed_listed a@mux.example.com {a.other@mux.example.com}
+        c.conn clear
+        c bookmarks set_notification -jid a@mux.example.com -value never
+        set conf [lindex [xsearch [lindex [c.conn get_written] end] pubsub publish item conference] 0]
+        set held [lindex [xsearch $conf extensions channels -ns https://ns.another.im/chatlist-channels/0] 0]
+        list $before $moved [bm_listed a@mux.example.com] [xsearch $held channel -gather @jid]
+    } -result {{{a.dev@mux.example.com a.voice@mux.example.com} b.new@mux.example.com} {{["a.dev@mux.example.com","a.voice@mux.example.com"]} {["b.new@mux.example.com"]} 1 1 {}} {a.dev@mux.example.com a.voice@mux.example.com} a.other@mux.example.com}
+
+test bookmarks-channels-wait-for-a-store-read \
+    {a store kept local (no OMEMO identity) moves nothing: the old element is still read} \
+    {*}$bookmarks_common \
+    -body {
+        bm_feed_listed a@mux.example.com {a.dev@mux.example.com}
+        c bookmarks OnSyncSettled -tier open -state local
+        list [c sync moved channels] [bm_channels a@mux.example.com] [bm_listed a@mux.example.com]
+    } -result {0 {} a.dev@mux.example.com}
 
 test bookmarks-set-listed-refusals \
     {set_listed refuses a room with no bookmark and a JID with no local part, sending nothing} \

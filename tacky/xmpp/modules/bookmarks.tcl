@@ -77,11 +77,13 @@
 #     get_notification's answer for this client's identity.
 # tacky bookmarks set_listed -acc $jid -jid $roomJid -channels {JID ..}
 #     The MUX room's other channels the chat list shows as rows of their
-#     own: <channels xmlns='https://ns.another.im/chatlist-channels/0'>
-#     with a <channel jid/> each, in the room's (the lobby's) bookmark
-#     extensions, replaced whole and republished; an empty list removes
-#     it. A room with no bookmark is refused, a list already as asked
-#     sends nothing. `get` answers it as each row's `listed`.
+#     own, in order, for the room's (the lobby's) bookmark: since 1.3.11
+#     the sync store's entry channels/<room> (the bookmark is not
+#     rewritten; before, a <channels/> extension of
+#     https://ns.another.im/chatlist-channels/0 in it), replaced whole; an
+#     empty list removes it. A room with no bookmark is refused, a list
+#     already as asked writes nothing. `get` answers it as each row's
+#     `listed`.
 # tacky bookmarks set_groups -acc $jid -jid $roomJid -groups {G ..}
 #     The room's groups, as a contact's roster groups:
 #     <folders xmlns='https://ns.another.im/folders/0'> with a <folder/>
@@ -196,6 +198,10 @@ tacky::type tacky_bookmarks {
         $client bus subscribe $self pubsub:<OwnInfo> [mymethod OnOwnInfo]
         $client bus subscribe $self presence:<Changed> [mymethod GatewayPresence]
         $client bus subscribe $self search:<Linked> [mymethod GatewayLinked]
+        # The channels a room lists live in the sync store's open tier
+        # (ChannelsStore); its first read of a session moves the bookmarks'
+        # old lists in.
+        $client bus subscribe $self sync:<Settled> [mymethod OnSyncSettled]
     }
 
     destructor {
@@ -208,6 +214,8 @@ tacky::type tacky_bookmarks {
     # PEP last time: fetched now. Otherwise once the account's disco#info
     # has said where the list is kept (OnOwnInfo).
     method OnReady {args} {
+        # The store's watch is in before the session's read merges anything.
+        $self ChannelsStore
         # A fresh stream under -autoreconnect follows no <Disconnect>: a room
         # rejoined once in the last session may be rejoined in this one.
         set mucRejoined {}
@@ -484,7 +492,7 @@ tacky::type tacky_bookmarks {
                 autojoin [dict get $row autojoin] nick [dict get $row nick] \
                 password [dict get $row password] \
                 pinned [PinnedIn [dict get $row extensions]] \
-                listed [ListedIn [dict get $row extensions]] \
+                listed [$self Listed $jid [dict get $row extensions]] \
                 groups [FoldersIn [dict get $row extensions]] \
                 notification [NotifyResolve [dict get $row extensions] {*}[$self OwnIdentity]] \
                 room_state [$self RoomState $jid] \
@@ -1873,17 +1881,27 @@ tacky::type tacky_bookmarks {
         return
     }
 
-    # -- Channels shown in the chat list (https://ns.another.im/chatlist-channels/0)
+    # -- Channels shown in the chat list (sync store channels/<room>)
     #
     # A MUX room is one row of the chat list, its lobby. The other channels
-    # the user wants as rows of their own are named in the lobby's bookmark
+    # the user wants as rows of their own are kept for the room's bookmark
     # (the room's, which every member keeps), so every device of the
     # account lists the same ones; a voice channel has no bookmark of its
-    # own to carry it. <channels/> in the bookmark's <extensions/>, one
-    # <channel jid/> each, in the order given; every other extension is
-    # kept (XEP-0402 4.2). docs/protocol/chatlist-channels-0.md.
+    # own to carry it. Since 1.3.11 the list is an entry of the sync
+    # store's open tier (sync.tcl; docs/protocol/sync-0.md section 7.4),
+    # in the order given, a tombstone for none:
+    #   channels/<room>  ["jid",...]
+    # Before, it was a <channels xmlns='https://ns.another.im/chatlist-channels/0'>
+    # in the bookmark's <extensions/> (docs/protocol/chatlist-channels-0.md).
+    # Each device moves what its bookmarks carry into the store once, at its
+    # first session with the store's read in (OnSyncSettled), and from then
+    # on neither reads nor writes that element; one already in a bookmark
+    # stays there through every rewrite (every other extension is kept,
+    # XEP-0402 4.2), for devices of 1.3.10 to read.
     typevariable LISTED_NS https://ns.another.im/chatlist-channels/0
 
+    # The channels an old <channels/> extension names: each valid bare
+    # JID, in order, repeats left out.
     proc ListedIn {extNode} {
         if {$extNode eq ""} { return {} }
         set out {}
@@ -1896,22 +1914,57 @@ tacky::type tacky_bookmarks {
         return $out
     }
 
-    proc ListedMerge {extNode jids} {
-        set children {}
-        if {$extNode ne ""} {
-            foreach child [dict get $extNode children] {
-                if {[dict get $child tag] eq "channels" && [dict get $child ns] eq $LISTED_NS} continue
-                lappend children $child
-            }
+    # The open tier, its watch set the first time (sync is installed after
+    # this module); "" for a client without it.
+    variable ChannelsWatched 0
+    method ChannelsStore {} {
+        if {![$client has sync] || [catch {$client sync tier open} T]} { return "" }
+        if {!$ChannelsWatched} {
+            set ChannelsWatched 1
+            $T watch channels/ [mymethod ChannelsFromStore]
         }
-        if {[llength $jids]} {
-            set kids [lmap j $jids { dict create tag channel ns $LISTED_NS \
-                attrs [list jid $j] body "" tail "" children {} }]
-            lappend children [dict create tag channels ns $LISTED_NS attrs {} \
-                body "" tail "" children $kids]
+        return $T
+    }
+
+    # The channels room $jid lists: the store's entry (none for a
+    # tombstone); while this device has not moved the bookmarks' lists in,
+    # the old extension of a room the store holds nothing for.
+    method Listed {jid extNode} {
+        set T [$self ChannelsStore]
+        set e [expr {$T eq "" ? "" : [$T own_get channels/$jid]}]
+        if {$e eq ""} {
+            if {$T ne "" && [$client sync moved channels]} { return {} }
+            return [ListedIn $extNode]
         }
-        return [dict create tag extensions ns urn:xmpp:bookmarks:1 attrs {} \
-            body "" tail "" children $children]
+        if {[dict get $e del]} { return {} }
+        ChannelsOf [dict get $e value]
+    }
+
+    # The channels a store value names: each valid bare JID, in order,
+    # repeats left out; {} for a value that is no list.
+    proc ChannelsOf {value} {
+        if {[catch {::tacky::core::json::parse $value} jids] || [catch {llength $jids}]} {
+            return {}
+        }
+        set out {}
+        foreach j $jids {
+            if {[catch {jid norm [jid bare $j]} n] || ![jid valid $n] || $n in $out} continue
+            lappend out $n
+        }
+        return $out
+    }
+
+    proc ChannelsJson {jids} {
+        ::tacky::core::json::array {*}[lmap j $jids { ::tacky::core::json::string $j }]
+    }
+
+    # Another device's entry: the room's row said again (its `listed`).
+    method ChannelsFromStore {key entry remote} {
+        if {!$remote} return
+        set jid [string range $key 9 end]
+        if {[$self Row $jid] ne ""} {
+            $client emit bookmarks <Changed> -action update -jid $jid
+        }
     }
 
     tackymethod set_listed {args} {
@@ -1928,10 +1981,57 @@ tacky::type tacky_bookmarks {
         if {$row eq ""} {
             error "bookmarks set_listed: no bookmark for $jid"
         }
-        set extNode [dict get $row extensions]
-        if {[ListedIn $extNode] eq $jids} return
-        $self item -jid $jid -extensions [ListedMerge $extNode $jids]
+        if {[$self Listed $jid [dict get $row extensions]] eq $jids} return
+        set T [$self ChannelsStore]
+        if {$T eq ""} {
+            error "bookmarks set_listed: no sync store to keep the list in"
+        }
+        # A store that refuses the write (TACKY SYNC FULL) fails the call:
+        # the store is the only place the list is kept.
+        if {[llength $jids]} {
+            $T own_set channels/$jid [ChannelsJson $jids]
+        } elseif {[$T own_get channels/$jid] ne ""} {
+            $T own_delete channels/$jid
+        } else {
+            # Only the old extension listed them (not moved yet): an empty
+            # list says none over it.
+            $T own_set channels/$jid {[]}
+        }
+        $client emit bookmarks <Changed> -action update -jid $jid
         return
+    }
+
+    # The open tier's read is in: once per device, every room whose
+    # bookmark carries the old <channels/> and that the store holds nothing
+    # for (no entry, no tombstone) is written there at this moment (the
+    # bookmark keeps no stamp of its own), so a list another device moved
+    # or changed since is never overwritten by an older copy; then, unless
+    # the store refused one (TACKY SYNC FULL), moved/channels. No room's
+    # `listed` changes by it (Listed read the store's entry where there
+    # was one, the element where not). A store kept local waits for a
+    # session whose read is in, as the chat list's move does. There is no
+    # old node to read.
+    method OnSyncSettled {args} {
+        if {[dict getdef $args -tier ""] ne "open" || [dict getdef $args -state ""] ne "ready"} return
+        if {[$client sync moved channels]} return
+        set T [$self ChannelsStore]
+        if {$T eq ""} return
+        set failed 0
+        foreach row [$self Rows] {
+            set jid [dict get $row jid]
+            set old [ListedIn [dict get $row extensions]]
+            if {![llength $old] || [$T own_get channels/$jid] ne ""} continue
+            if {[catch {$T own_set channels/$jid [ChannelsJson $old]} err]} {
+                jlog inform "bookmarks: channels/$jid not synced: $err"
+                set failed 1
+            }
+        }
+        # A list the store refused is still read from its element; the move
+        # is tried again next session.
+        if {$failed} return
+        if {[catch {$client sync mark_moved open channels} err]} {
+            jlog inform "bookmarks: the move of channels into the sync store waits for the next session: $err"
+        }
     }
 
     # -- The room's groups (https://ns.another.im/folders/0)

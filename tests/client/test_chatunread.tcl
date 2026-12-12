@@ -4,11 +4,14 @@
 # the read point moved or not), when our read point moves past the moment
 # of the mark (a XEP-0490 read point from another device of ours), and by
 # mark_unread -on 0, but not by a read point short of it nor by a new
-# message from the contact; the marks published to the account's private
-# node https://ns.another.im/chatunread/0 sealed and signed as the pins are, a newer
-# list from another own device replacing them and re-emitting the rows it
-# changes, an older one not, the node read at a connect. A secret chat's
-# mark staying here is in test_otr.tcl.
+# message from the contact; the marks in the sync store's open tier
+# (docs/protocol/sync-0.md section 7.4), an entry unread/<chat>
+# {"ts":MICROSECONDS} per mark and a tombstone for one taken away, another
+# device's entries applied per chat (re-emitting the rows whose mark came
+# or went), marks on two devices at once both kept; and the move of the old
+# node https://ns.another.im/chatunread/0 (section 7.5), each mark at its
+# own moment, a newer store entry winning. A secret chat's mark staying
+# here is in test_otr.tcl.
 # protocols: omemo
 package require tcltest
 namespace import ::tcltest::*
@@ -17,16 +20,24 @@ package require tacky::draftsharness
 
 set acc user@example.com
 set NS_UNREAD https://ns.another.im/chatunread/0
+set NS_SYNC https://ns.another.im/sync/0
 
 set chatunread_env [tacky_env -mock conn -own-pep 1 -account $acc -extra-setup {
+    set ::chatunread_saved [list $::tacky_sync::PUBLISH_MS $::tacky_sync::MERGE_JITTER_MS \
+        $::xmpp::client::pte_seal::RESEAL_JITTER_MS]
+    set ::tacky_sync::PUBLISH_MS 0
+    set ::tacky_sync::MERGE_JITTER_MS {0 0}
+    set ::xmpp::client::pte_seal::RESEAL_JITTER_MS {0 0}
     set ::chatunread_events {}
     tacky listen chatlist <Item> {apply {{ev} {
         lappend ::chatunread_events [dict get $ev -jid] \
             [dict getdef [dict get $ev -item] marked_unread NONE]
     }}}
 } -extra-cleanup {
+    lassign $::chatunread_saved ::tacky_sync::PUBLISH_MS ::tacky_sync::MERGE_JITTER_MS \
+        ::xmpp::client::pte_seal::RESEAL_JITTER_MS
     ::drafts_h::cleanup
-    unset -nocomplain ::chatunread_events
+    unset -nocomplain ::chatunread_events ::chatunread_saved
 }]
 
 proc chatunread_roster {args} {
@@ -50,35 +61,56 @@ proc chatunread_row {jid} {
 
 proc chatunread_flag {jid} { dict get [chatunread_row $jid] marked_unread }
 
-proc chatunread_ts {} { $::_client setting get -key chatlist_unread_ts }
-
-proc chatunread_stored {} { ::drafts_srv item $::acc $::NS_UNREAD current }
-
-# {jid ts ...} of the stored list as device $o opens it.
-proc chatunread_opened {o} {
-    set node [::tacky::core::xml::parse [::drafts_h::open $::NS_UNREAD [chatunread_stored] $o]]
-    set out {}
-    foreach c [dict get $node children] { lappend out [xsearch $c -get @jid] }
-    list [dict get $node tag] [dict get $node ns] $out
+proc chatunread_settle {} {
+    for {set i 0} {$i < 6} {incr i} {
+        after 5
+        update
+        ::drafts_h::settle $::acc
+    }
 }
 
-proc chatunread_from_other {o ts marks} {
+proc chatunread_up {} {
+    ::drafts_h::up $::_client $::acc laptop
+    chatunread_settle
+}
+
+proc chatunread_other {} {
+    set o [::drafts_h::other $::acc 777]
+    ::drafts_h::publishKey $::acc $o
+    return $o
+}
+
+proc chatunread_T {} { $::_client sync tier open }
+
+# What the store holds of the marks, tombstones included.
+proc chatunread_ts {} { [chatunread_T] own_list unread/ -deleted 1 }
+
+# {chat value ...} of every live mark entry, in key order.
+proc chatunread_store {} {
+    lmap {k e} [[chatunread_T] own_list unread/] { list [string range $k 7 end] [dict get $e value] }
+}
+
+# Another device ($o) publishes one entry {key value ts ?del?} in its bucket.
+proc chatunread_remote {o key value ts {del 0}} {
+    set bid [::tacky_sync::BidOf tacky $key]
+    set xml [::tacky::core::xml::write [j bucket -ns $::NS_SYNC -id $bid {
+        if {$del} {
+            j e -space tacky -k $key -ts $ts -dev 777 -del 1
+        } else {
+            j e -space tacky -k $key -ts $ts -dev 777 -body $value
+        }
+    }]]
+    ::drafts_h::event $::_client $::acc $::NS_SYNC $bid \
+        [::drafts_h::pteFromOther $::_client $o $::NS_SYNC $bid [expr {$ts + 1}] $xml]
+    chatunread_settle
+}
+
+# The old node's list as device $o published it in 1.3.10, stamped $ts.
+proc chatunread_old {o ts marks} {
     set xml [::tacky::core::xml::write [j chats -ns $::NS_UNREAD {
         foreach {jid at} $marks { j chat -jid $jid -ts $at }
     }]]
     ::drafts_h::pteFromOther $::_client $o $::NS_UNREAD current $ts $xml
-}
-
-proc chatunread_event {payload} {
-    ::drafts_h::event $::_client $::acc $::NS_UNREAD current $payload
-}
-
-proc chatunread_publishes {} {
-    set n 0
-    foreach st [$::_client conn get_written] {
-        if {[xsearch $st pubsub publish -get @node] eq $::NS_UNREAD} { incr n }
-    }
-    return $n
 }
 
 # Another device's XEP-0490 read point for a 1:1 chat.
@@ -108,7 +140,7 @@ test chatunread-mark-sets-the-flag-not-the-count {mark_unread -on 1 sets the row
         $::_client chatlist mark_unread -jid alice@example.com -on 1
         set row [chatunread_row alice@example.com]
         list $before [dict get $row marked_unread] [dict get $row unread] \
-            [chatunread_flag bob@example.com] $::chatunread_events [expr {[chatunread_ts] == $ts}]
+            [chatunread_flag bob@example.com] $::chatunread_events [expr {[chatunread_ts] eq $ts}]
     } -result {0 1 0 0 {alice@example.com 1} 1}
 
 test chatunread-mark-needs-a-row-and-on {marking a chat with no row fails as a pin does, and so does a call without -on; unmarking a chat with no row is no error} \
@@ -126,7 +158,7 @@ test chatunread-unmark-clears-the-flag {mark_unread -on 0 takes the mark away an
         $::_client chatlist mark_unread -jid alice@example.com -on 0
         set ts [chatunread_ts]
         $::_client chatlist mark_unread -jid alice@example.com -on 0
-        list [chatunread_flag alice@example.com] $::chatunread_events [expr {[chatunread_ts] == $ts}]
+        list [chatunread_flag alice@example.com] $::chatunread_events [expr {[chatunread_ts] eq $ts}]
     } -result {0 {alice@example.com 0} 1}
 
 # -- reading takes it away ----------------------------------------------------
@@ -191,114 +223,99 @@ test chatunread-a-read-point-from-another-device-past-the-mark-clears-it {anothe
 
 # -- the sync -----------------------------------------------------------------
 
-test chatunread-mark-is-published-sealed {a mark goes to the node as one private item sealed to this device and a trusted own device and signed, stamped as the list here; taking it away publishes the list without it} \
+test chatunread-a-mark-is-an-entry {a mark is an entry unread/<chat> {"ts":N} at the moment it was made; taking it away leaves a tombstone, as a read here does} \
     {*}$chatunread_env -body {
-        set other [::drafts_h::other $acc 777]
-        ::drafts_h::publishKey $acc $other
-        ::drafts_h::up $::_client $acc laptop
+        chatunread_up
         chatunread_roster alice@example.com bob@example.com
-        $::_client conn clear
         $::_client chatlist mark_unread -jid alice@example.com -on 1
         $::_client chatlist mark_unread -jid bob@example.com -on 1
-        ::drafts_h::settle $acc
-        set item [chatunread_stored]
-        set one [list [dict get [::drafts_h::inner $item] ns] [chatunread_opened $other] \
-            [expr {[::drafts_h::stamp $item] == [chatunread_ts]}]]
-        $::_client chatlist mark_unread -jid alice@example.com -on 0
-        ::drafts_h::settle $acc
-        list $one [lindex [chatunread_opened $other] 2]
-    } -result {{https://ns.another.im/sealed/1 {chats https://ns.another.im/chatunread/0 {alice@example.com bob@example.com}} 1} bob@example.com}
-
-test chatunread-no-change-publishes-nothing {marking a marked chat or unmarking one that is not marked publishes nothing} \
-    {*}$chatunread_env -body {
-        ::drafts_h::up $::_client $acc laptop
-        chatunread_roster alice@example.com bob@example.com
-        $::_client chatlist mark_unread -jid alice@example.com -on 1
-        ::drafts_h::settle $acc
-        $::_client conn clear
-        $::_client chatlist mark_unread -jid alice@example.com -on 1
+        set at [dict get [$::_client chatlist Marks] alice@example.com]
+        set one [list [llength [chatunread_store]] \
+            [expr {[dict get [[chatunread_T] own_get unread/alice@example.com] value] eq "{\"ts\":$at}"}]]
         $::_client chatlist mark_unread -jid bob@example.com -on 0
-        ::drafts_h::settle $acc
-        chatunread_publishes
-    } -result {0}
-
-test chatunread-a-read-here-is-published {a mark taken away by reading the chat here goes to the node} \
-    {*}$chatunread_env -body {
-        set other [::drafts_h::other $acc 777]
-        ::drafts_h::publishKey $acc $other
-        ::drafts_h::up $::_client $acc laptop
-        chatunread_roster alice@example.com bob@example.com
-        $::_client chatlist mark_unread -jid alice@example.com -on 1
-        $::_client chatlist mark_unread -jid bob@example.com -on 1
-        ::drafts_h::settle $acc
         set t [expr {[clock microseconds] - 1000000}]
         chatunread_msg alice@example.com $t
         $::_client message mark_own_read -chat alice@example.com -id [row_id_of $::_client alice@example.com $t]
-        ::drafts_h::settle $acc
-        lindex [chatunread_opened $other] 2
-    } -result {bob@example.com}
+        list $one [chatunread_store] [dict get [[chatunread_T] own_get unread/bob@example.com] del] \
+            [dict get [[chatunread_T] own_get unread/alice@example.com] del]
+    } -result {{2 1} {} 1 1}
 
-test chatunread-newer-list-from-another-device-is-applied {a newer list another own device sealed and signed replaces the marks here, takes its stamp, re-emits the rows whose mark came or went, and is not published back} \
+test chatunread-no-change-writes-nothing {marking a marked chat or unmarking one that is not marked writes nothing to the store} \
     {*}$chatunread_env -body {
-        set other [::drafts_h::other $acc 777]
-        ::drafts_h::up $::_client $acc laptop
-        ::drafts_h::verify $::_client $acc $other
-        ::drafts_h::settle $acc
-        chatunread_roster alice@example.com bob@example.com cy@example.com
-        $::_client chatlist mark_unread -jid alice@example.com -on 1
-        ::drafts_h::settle $acc
-        $::_client conn clear
-        set ::chatunread_events {}
-        set ts [expr {[chatunread_ts] + 5000000}]
-        chatunread_event [chatunread_from_other $other $ts [list bob@example.com 1700 ghost@example.com 1800]]
-        ::drafts_h::settle $acc
-        list [chatunread_flag alice@example.com] [chatunread_flag bob@example.com] \
-            [chatunread_flag cy@example.com] [lsort -stride 2 $::chatunread_events] \
-            [expr {[chatunread_ts] == $ts}] [chatunread_publishes]
-    } -result {0 1 0 {alice@example.com 0 bob@example.com 1} 1 0}
-
-test chatunread-older-list-is-ignored {a list stamped no newer than ours changes nothing; junk entries of a newer one are left out} \
-    {*}$chatunread_env -body {
-        set other [::drafts_h::other $acc 777]
-        ::drafts_h::up $::_client $acc laptop
-        ::drafts_h::verify $::_client $acc $other
-        ::drafts_h::settle $acc
+        chatunread_up
         chatunread_roster alice@example.com bob@example.com
         $::_client chatlist mark_unread -jid alice@example.com -on 1
-        set ts [chatunread_ts]
-        chatunread_event [chatunread_from_other $other [expr {$ts - 1}] [list bob@example.com 5]]
-        set older [$::_client setting get -key chatlist_unread]
-        chatunread_event [chatunread_from_other $other [expr {$ts + 1000}] \
-            [list bob@example.com x {not a jid} 5 bob@example.com 9]]
-        list [dict keys $older] [$::_client setting get -key chatlist_unread]
-    } -result {alice@example.com {bob@example.com 0}}
+        set before [[chatunread_T] own_list unread/ -deleted 1]
+        $::_client chatlist mark_unread -jid alice@example.com -on 1
+        $::_client chatlist mark_unread -jid bob@example.com -on 0
+        expr {[[chatunread_T] own_list unread/ -deleted 1] eq $before}
+    } -result 1
 
-test chatunread-server-list-is-read-on-ready {connecting reads the node, and a newer list there is the one in front} \
+test chatunread-a-remote-mark-is-applied {another device's mark sets the chat's mark here at its moment and re-emits the row; its tombstone takes it away; an entry whose chat is no chat JID is left out; nothing is written back} \
     {*}$chatunread_env -body {
-        set other [::drafts_h::other $acc 777]
-        ::drafts_h::up $::_client $acc laptop
-        ::drafts_h::verify $::_client $acc $other
-        ::drafts_h::settle $acc
-        chatunread_roster alice@example.com
-        set ts [expr {[clock microseconds] + 60000000}]
-        ::drafts_srv put $acc $NS_UNREAD current [chatunread_from_other $other $ts [list alice@example.com 42]]
-        $::_client conn fire_ready 0
-        ::drafts_h::settle $acc
-        list [chatunread_flag alice@example.com] [expr {[chatunread_ts] == $ts}]
-    } -result {1 1}
+        set o [chatunread_other]
+        chatunread_up
+        chatunread_roster alice@example.com bob@example.com
+        set ::chatunread_events {}
+        set ts [expr {[tacky::clock microseconds] + 1000000}]
+        chatunread_remote $o unread/bob@example.com {{"ts":1700}} $ts
+        chatunread_remote $o {unread/not a jid} {{"ts":5}} $ts
+        set one [list [chatunread_flag bob@example.com] $::chatunread_events [$::_client chatlist Marks]]
+        set ::chatunread_events {}
+        chatunread_remote $o unread/bob@example.com "" [incr ts] 1
+        list $one [chatunread_flag bob@example.com] $::chatunread_events \
+            [dict get [[chatunread_T] own_get unread/bob@example.com] dev]
+    } -result {{1 {bob@example.com 1} {bob@example.com 1700}} 0 {bob@example.com 0} 777}
 
-test chatunread-mark-while-offline-goes-up-on-ready {a mark made while the session is down is published by the next session's read} \
+test chatunread-marks-made-on-two-devices-at-once-are-both-kept {a mark made here and another made on another device at once are both kept; the list whole on a node of its own lost one} \
     {*}$chatunread_env -body {
-        set other [::drafts_h::other $acc 777]
-        ::drafts_h::publishKey $acc $other
-        ::drafts_h::up $::_client $acc laptop
+        set o [chatunread_other]
+        chatunread_up
+        chatunread_roster alice@example.com bob@example.com
+        $::_client chatlist mark_unread -jid alice@example.com -on 1
+        chatunread_remote $o unread/bob@example.com {{"ts":42}} [expr {[tacky::clock microseconds] + 1000000}]
+        list [chatunread_flag alice@example.com] [chatunread_flag bob@example.com] \
+            [lmap r [chatunread_store] { lindex $r 0 }]
+    } -result {1 1 {alice@example.com bob@example.com}}
+
+test chatunread-mark-while-offline-goes-up-on-ready {a mark made while the session is down is in the store, and goes up with the next session} \
+    {*}$chatunread_env -body {
+        set o [chatunread_other]
+        chatunread_up
         chatunread_roster alice@example.com
         $::_client conn fire_disconnect "link lost"
         $::_client chatlist mark_unread -jid alice@example.com -on 1
-        $::_client conn clear
-        ::drafts_h::up $::_client $acc laptop
-        ::drafts_h::settle $acc
-        lindex [chatunread_opened $other] 2
-    } -result {alice@example.com}
+        set bid [::tacky_sync::BidOf tacky unread/alice@example.com]
+        set before [::drafts_srv item $acc $NS_SYNC $bid]
+        chatunread_up
+        set item [::drafts_srv item $acc $NS_SYNC $bid]
+        set xml [::xmpp::client::pte_seal::open [list $NS_SYNC $bid] [::drafts_h::stamp $item] \
+            [::drafts_h::inner $item] [dict get $o dev] [dict get $o priv]]
+        list [expr {$before eq "" || ![string match *unread/alice* [::tacky::core::xml::write $before]]}] \
+            [string match *unread/alice@example.com* $xml]
+    } -result {1 1}
+
+test chatunread-move-puts-each-mark-at-its-own-moment {the move reads the old node of a device that held marks, a newer list there replacing them; each mark goes into the store at the moment it was made, and an entry the store holds newer wins} \
+    {*}$chatunread_env -body {
+        set o [chatunread_other]
+        chatunread_up
+        ::drafts_h::verify $::_client $acc $o
+        chatunread_settle
+        chatunread_roster alice@example.com bob@example.com cy@example.com
+        set now [tacky::clock microseconds]
+        set t0 [expr {$now - 90000000}]
+        $::_client setting set -key sync_moved:unread -value 0
+        $::_client setting set -key chatlist_unread -value [list alice@example.com $t0]
+        $::_client setting set -key chatlist_unread_ts -value $t0
+        $::_client chatlist DeclareOld
+        ::drafts_srv put $acc $NS_UNREAD current [chatunread_old $o [expr {$now - 10000000}] \
+            [list bob@example.com [expr {$now - 80000000}] cy@example.com [expr {$now - 70000000}]]]
+        chatunread_remote $o unread/cy@example.com "" [expr {$now - 60000000}] 1
+        $::_client conn fire_ready 0
+        chatunread_settle
+        set bob [[chatunread_T] own_get unread/bob@example.com]
+        list [dict keys [$::_client chatlist Marks]] [expr {[dict get $bob ts] == $now - 80000000}] \
+            [dict get [[chatunread_T] own_get unread/cy@example.com] del] [$::_client sync moved unread]
+    } -result {bob@example.com 1 1 1}
 
 cleanupTests

@@ -1,9 +1,11 @@
 # Tests for the groups of a room with no bookmark (since 1.3.0; docs/protocol/folders-0.md section 3): bookmarks
 # set_groups keeps them in the account's private list (chatlist
 # setLooseGroups) instead of refusing, the room's row carries them as
-# `groups`, and the list goes to the account's private node
-# https://ns.another.im/folders/0 sealed as the pins are; a newer list from
-# another own device replaces it and re-emits the rows it changes.
+# `groups`, and the list goes to the sync store's open tier as an entry
+# folders/<room> ["name",...] per room (docs/protocol/sync-0.md section
+# 7.4), a tombstone for a room whose groups went; another device's entry
+# replaces the room's groups here and re-emits its row; and the old node
+# https://ns.another.im/folders/0 is moved into the store once.
 # protocols: omemo
 package require tcltest
 namespace import ::tcltest::*
@@ -12,16 +14,24 @@ package require tacky::draftsharness
 
 set acc user@example.com
 set NS_FOLDERS https://ns.another.im/folders/0
+set NS_SYNC https://ns.another.im/sync/0
 set ROOM chan.mls@mux.example.com
 
 set fp_env [tacky_env -mock conn -own-pep 1 -account $acc -extra-setup {
+    set ::fp_saved [list $::tacky_sync::PUBLISH_MS $::tacky_sync::MERGE_JITTER_MS \
+        $::xmpp::client::pte_seal::RESEAL_JITTER_MS]
+    set ::tacky_sync::PUBLISH_MS 0
+    set ::tacky_sync::MERGE_JITTER_MS {0 0}
+    set ::xmpp::client::pte_seal::RESEAL_JITTER_MS {0 0}
     set ::fp_events {}
     tacky listen chatlist <Item> {apply {{ev} {
         lappend ::fp_events [dict get $ev -jid] [dict getdef [dict get $ev -item] groups NONE]
     }}}
 } -extra-cleanup {
+    lassign $::fp_saved ::tacky_sync::PUBLISH_MS ::tacky_sync::MERGE_JITTER_MS \
+        ::xmpp::client::pte_seal::RESEAL_JITTER_MS
     ::drafts_h::cleanup
-    unset -nocomplain ::fp_events
+    unset -nocomplain ::fp_events ::fp_saved
 }]
 
 # A room listed with no bookmark: a message of it in the store.
@@ -40,35 +50,57 @@ proc fp_row {chat} {
 
 proc fp_groups {room} { dict getdef [fp_row $room?join] groups MISSING }
 
-proc fp_ts {} { $::_client setting get -key chatlist_folders_ts }
-
-proc fp_stored {} { ::drafts_srv item $::acc $::NS_FOLDERS current }
-
-# {tag ns {room {groups} ...}} of the stored list as device $o opens it.
-proc fp_opened {o} {
-    set node [::tacky::core::xml::parse [::drafts_h::open $::NS_FOLDERS [fp_stored] $o]]
-    set out {}
-    foreach c [dict get $node children] {
-        lappend out [xsearch $c -get @jid] [xsearch $c folder -gather body]
+proc fp_settle {} {
+    for {set i 0} {$i < 6} {incr i} {
+        after 5
+        update
+        ::drafts_h::settle $::acc
     }
-    list [dict get $node tag] [dict get $node ns] $out
 }
 
-proc fp_from_other {o ts rooms} {
+proc fp_up {} {
+    ::drafts_h::up $::_client $::acc laptop
+    fp_settle
+}
+
+proc fp_other {} {
+    set o [::drafts_h::other $::acc 777]
+    ::drafts_h::publishKey $::acc $o
+    return $o
+}
+
+proc fp_T {} { $::_client sync tier open }
+
+# {room value ...} of every live groups entry, in key order.
+proc fp_store {} {
+    set out {}
+    foreach {k e} [[fp_T] own_list folders/] { lappend out [string range $k 8 end] [dict get $e value] }
+    return $out
+}
+
+# Another device ($o) publishes one entry {key value ts ?del?} in its bucket.
+proc fp_remote {o key value ts {del 0}} {
+    set bid [::tacky_sync::BidOf tacky $key]
+    set xml [::tacky::core::xml::write [j bucket -ns $::NS_SYNC -id $bid {
+        if {$del} {
+            j e -space tacky -k $key -ts $ts -dev 777 -del 1
+        } else {
+            j e -space tacky -k $key -ts $ts -dev 777 -body $value
+        }
+    }]]
+    ::drafts_h::event $::_client $::acc $::NS_SYNC $bid \
+        [::drafts_h::pteFromOther $::_client $o $::NS_SYNC $bid [expr {$ts + 1}] $xml]
+    fp_settle
+}
+
+# The old node's list as device $o published it in 1.3.10, stamped $ts.
+proc fp_old {o ts rooms} {
     set xml [::tacky::core::xml::write [j chats -ns $::NS_FOLDERS {
         foreach {room groups} $rooms {
             j chat -jid $room { foreach g $groups { j folder -body $g } }
         }
     }]]
     ::drafts_h::pteFromOther $::_client $o $::NS_FOLDERS current $ts $xml
-}
-
-proc fp_publishes {} {
-    set n 0
-    foreach st [$::_client conn get_written] {
-        if {[xsearch $st pubsub publish -get @node] eq $::NS_FOLDERS} { incr n }
-    }
-    return $n
 }
 
 test folders-private-set-groups-of-a-room-with-no-bookmark {bookmarks set_groups of a room listed with no bookmark keeps its groups (trimmed, sorted, repeats out) in the private list and re-emits its row with them; an empty list takes them away; no bookmark is made} \
@@ -98,58 +130,74 @@ test folders-private-a-room-not-listed-is-refused {set_groups of a room neither 
         list [catch {$::_client bookmarks set_groups -jid ghost@mux.example.com -groups Work} e] $e
     } -result {1 {bookmarks set_groups: no bookmark for ghost@mux.example.com}}
 
-test folders-private-same-groups-change-nothing {groups already as asked neither restamp nor publish nor re-emit} \
+test folders-private-same-groups-change-nothing {groups already as asked write nothing to the store and re-emit nothing} \
     {*}$fp_env -body {
-        ::drafts_h::up $::_client $acc laptop
+        fp_up
         fp_room $ROOM
         $::_client bookmarks set_groups -jid $ROOM -groups Work
-        ::drafts_h::settle $acc
-        set ts [fp_ts]
-        $::_client conn clear
+        set before [[fp_T] own_list folders/ -deleted 1]
         set ::fp_events {}
         $::_client bookmarks set_groups -jid $ROOM -groups { Work }
-        ::drafts_h::settle $acc
-        list [expr {[fp_ts] == $ts}] [fp_publishes] $::fp_events
-    } -result {1 0 {}}
+        list [expr {[[fp_T] own_list folders/ -deleted 1] eq $before}] $::fp_events
+    } -result {1 {}}
 
-test folders-private-is-published-sealed {the list goes to the node as one private item sealed to this device and a trusted own device, stamped as the list here} \
+test folders-private-groups-are-an-entry {a room's groups are an entry folders/<room>, sorted, and go up sealed in the store's bucket; taking them away leaves a tombstone} \
     {*}$fp_env -body {
-        set other [::drafts_h::other $acc 777]
-        ::drafts_h::publishKey $acc $other
-        ::drafts_h::up $::_client $acc laptop
+        set o [fp_other]
+        fp_up
         fp_room $ROOM
         fp_room b.mls@mux.example.com
-        $::_client conn clear
         $::_client bookmarks set_groups -jid $ROOM -groups {Work Friends}
         $::_client bookmarks set_groups -jid b.mls@mux.example.com -groups Home
-        ::drafts_h::settle $acc
-        set item [fp_stored]
-        list [dict get [::drafts_h::inner $item] ns] [fp_opened $other] \
-            [expr {[::drafts_h::stamp $item] == [fp_ts]}]
-    } -result {https://ns.another.im/sealed/1 {chats https://ns.another.im/folders/0 {chan.mls@mux.example.com {Friends Work} b.mls@mux.example.com Home}} 1}
+        fp_settle
+        set bid [::tacky_sync::BidOf tacky folders/$ROOM]
+        set item [::drafts_srv item $acc $NS_SYNC $bid]
+        set xml [::xmpp::client::pte_seal::open [list $NS_SYNC $bid] [::drafts_h::stamp $item] \
+            [::drafts_h::inner $item] [dict get $o dev] [dict get $o priv]]
+        set one [list [fp_store] [string match "*Friends*" $xml]]
+        $::_client bookmarks set_groups -jid b.mls@mux.example.com -groups {}
+        list $one [fp_store] [dict get [[fp_T] own_get folders/b.mls@mux.example.com] del]
+    } -result {{{b.mls@mux.example.com {["Home"]} chan.mls@mux.example.com {["Friends","Work"]}} 1} {chan.mls@mux.example.com {["Friends","Work"]}} 1}
 
-test folders-private-newer-list-from-another-device-is-applied {a newer list another own device sealed and signed replaces ours, takes its stamp, re-emits the rows it changes, leaves junk entries out, and is not published back; an older one changes nothing} \
+test folders-private-a-remote-entry-is-applied {another device's entry replaces the room's groups here (cleaned: trimmed, repeats and blanks out, sorted) and re-emits its row; its tombstone takes them away; a key that is no room is left out} \
     {*}$fp_env -body {
-        set other [::drafts_h::other $acc 777]
-        ::drafts_h::up $::_client $acc laptop
-        ::drafts_h::verify $::_client $acc $other
-        ::drafts_h::settle $acc
+        set o [fp_other]
+        fp_up
         fp_room $ROOM
         fp_room b.mls@mux.example.com
         $::_client bookmarks set_groups -jid $ROOM -groups Work
-        ::drafts_h::settle $acc
-        $::_client conn clear
+        fp_settle
         set ::fp_events {}
-        set ts [expr {[fp_ts] + 5000000}]
-        ::drafts_h::event $::_client $acc $::NS_FOLDERS current \
-            [fp_from_other $other $ts [list b.mls@mux.example.com {Home { } Home} not-a-room {X} B.MLS@mux.example.com {Y}]]
-        ::drafts_h::settle $acc
-        set one [list [fp_groups $ROOM] [fp_groups b.mls@mux.example.com] \
-            [lsort -stride 2 $::fp_events] [expr {[fp_ts] == $ts}] [fp_publishes]]
-        ::drafts_h::event $::_client $acc $::NS_FOLDERS current \
-            [fp_from_other $other [expr {$ts - 1}] [list $ROOM Old]]
-        ::drafts_h::settle $acc
-        list $one [fp_groups $ROOM]
-    } -result {{{} Home {b.mls@mux.example.com?join Home chan.mls@mux.example.com?join {}} 1 0} {}}
+        set ts [expr {[tacky::clock microseconds] + 1000000}]
+        fp_remote $o folders/b.mls@mux.example.com {["Home"," ","Home","Away"]} $ts
+        fp_remote $o folders/not-a-room {["X"]} $ts
+        set one [list [fp_groups b.mls@mux.example.com] $::fp_events [dict keys [$::_client chatlist Folders]]]
+        set ::fp_events {}
+        fp_remote $o folders/$ROOM "" [incr ts] 1
+        list $one [fp_groups $ROOM] $::fp_events
+    } -result {{{Away Home} {b.mls@mux.example.com?join {Away Home}} {chan.mls@mux.example.com b.mls@mux.example.com}} {} {chan.mls@mux.example.com?join {}}}
+
+test folders-private-move-puts-the-old-list-at-its-stamp {the move reads the old node of a device that held groups, a newer list there replacing them; each room goes into the store at the list's stamp, and an entry the store holds newer wins} \
+    {*}$fp_env -body {
+        set o [fp_other]
+        fp_up
+        ::drafts_h::verify $::_client $acc $o
+        fp_settle
+        fp_room $ROOM
+        fp_room b.mls@mux.example.com
+        set now [tacky::clock microseconds]
+        $::_client setting set -key sync_moved:folders -value 0
+        $::_client setting set -key chatlist_folders -value [list $ROOM Old]
+        $::_client setting set -key chatlist_folders_ts -value [expr {$now - 90000000}]
+        $::_client chatlist DeclareOld
+        ::drafts_srv put $acc $NS_FOLDERS current [fp_old $o [expr {$now - 80000000}] \
+            [list $ROOM {Work} b.mls@mux.example.com {Home}]]
+        fp_remote $o folders/b.mls@mux.example.com {["Newer"]} [expr {$now - 70000000}]
+        $::_client conn fire_ready 0
+        fp_settle
+        list [fp_groups $ROOM] [fp_groups b.mls@mux.example.com] \
+            [expr {[dict get [[fp_T] own_get folders/$ROOM] ts] == $now - 80000000}] \
+            [$::_client sync moved folders]
+    } -result {Work Newer 1 1}
 
 cleanupTests

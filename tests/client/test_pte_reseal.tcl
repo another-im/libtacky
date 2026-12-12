@@ -85,7 +85,10 @@ proc rs_id {node id} {
 
 # The account's synced state on the server as device 777 left it, sealed to
 # the devices $os: the test list, the message pins, the pinned chats and a
-# draft for bob, all stamped $ts.
+# draft for bob, all stamped $ts. The pinned chats' node (chatpins/0) is an
+# old node since 1.3.11, read once to move it into the sync store and never
+# sealed again: its item keeps the recipients it had (the third of each
+# result below).
 proc rs_seed {o os ts} {
     ::drafts_srv put $::acc $::NS_LIST current [rs_sealed $o $os $::NS_LIST current $ts [rs_list bob@example.com]]
     ::drafts_srv put $::acc $::NS_SYNC $::RS_BID1 [rs_sealed $o $os $::NS_SYNC $::RS_BID1 $ts [rs_pins alice@example.com sid-1]]
@@ -141,9 +144,9 @@ test pte-reseal-new-key-reseals-every-item-with-its-stamp {a new own device's se
             [expr {[lmap i $after { lindex $i 2 }] eq [lmap i $before { lindex $i 2 }]}] \
             [expr {[lindex $after 0 2] == $ts}] \
             [rs_open $NS_LIST current $tablet] [rs_open $NS_PINS current $tablet] \
-            [string match *carol@example.com* [rs_open $NS_CHATPINS current $tablet]] \
+            [catch {rs_open $NS_CHATPINS current $tablet}] \
             [string match "*from the phone*" [rs_open $NS_DRAFT bob@example.com $tablet]]
-    } -result [list {2 2 2 2} {1 1 1 1} 1 1 [rs_list bob@example.com] [rs_pins alice@example.com sid-1] 1 1]
+    } -result [list {2 2 2 2} {1 1 0 1} 1 1 [rs_list bob@example.com] [rs_pins alice@example.com sid-1] 1 1]
 
 test pte-reseal-signed-by-this-device {an item sealed again is signed by this device, and still opens on the device that wrote it} \
     {*}$rs_env -body {
@@ -215,7 +218,7 @@ test pte-reseal-waits-for-trust-once-an-own-device-is-verified {once a device of
         ::drafts_h::settle $acc
         list $untrusted [lmap i [rs_items] { expr {888 in [lindex $i 1]} }] $::rs_trust \
             [rs_open $NS_LIST current $tablet]
-    } -result [list {{} {0 0 0 0}} {1 1 1 1} [list [list $acc 888 trusted]] [rs_list bob@example.com]]
+    } -result [list {{} {0 0 0 0}} {1 1 0 1} [list [list $acc 888 trusted]] [rs_list bob@example.com]]
 
 test pte-reseal-a-verified-recipients-list-is-sealed-to-verified-devices-only {a list declared -recipients verified (the Matrix cross-signing seeds) is sealed to this device and the own devices the user verified, never to one blind trust takes: an own device blind trust covers gets the usable lists, not this one, and once the user verifies a device it is sealed again to it (the Matrix audit of 2026-11-02, B7)} \
     {*}$rs_env -body {
@@ -268,7 +271,7 @@ test pte-reseal-heals-at-ready {a key that arrived while this device was offline
         ::drafts_h::publishKey $acc $tablet
         ::drafts_h::up $::_client $acc laptop
         lmap i [rs_items] { expr {888 in [lindex $i 1]} }
-    } -result {1 1 1 1}
+    } -result {1 1 0 1}
 
 # A seal key whose PEP event never came (a loaded ejabberd, 2026-11-28: the
 # rig suite test_tags.tcl's device B never became a recipient of device A,
@@ -299,7 +302,7 @@ test pte-reseal-key-event-missed-is-read-again {an own device trusted here whose
         } finally {
             tacky::clock thaw -drop
         }
-    } -result [list {0 0 0 0} {1 1 1 1} [rs_list bob@example.com]]
+    } -result [list {0 0 0 0} {1 1 0 1} [rs_list bob@example.com]]
 
 # ejabberd writes an error's <text/> ahead of its condition. A node never
 # published (the tags, the Matrix lists of an account without them) answers

@@ -84,6 +84,21 @@ Changed
   setting gives on its own is still not synced. Readers of 1.3.10 or older
   leave the entry out (never a verification) and keep asking; the format
   change is additive within /0 (docs/protocol/omemo-trust-0.md).
+- The chat list's pinned chats, chats marked unread and the groups of
+  rooms with no bookmark, and a MUX room's channels listed in the chat
+  list, move into the sync store's open tier, one entry per element
+  (`chatpin/<chat>` `{"weight":N}`, `unread/<chat>` `{"ts":N}`,
+  `folders/<room>`, `channels/<room>`), so changes made on two devices at
+  once both hold (pins made at once are both kept). The open tier takes an
+  entry from any own device OMEMO encrypts to: the signer rule loosens from
+  verified to usable (the owner's ruling). Each device reads the old nodes
+  (chatpins/0, chatunread/0, folders/0's private list) once, under their
+  old rules, and the rooms' old `<channels/>` bookmark element once, to
+  move them in, and never writes them again; they are not deleted, and a
+  device of 1.3.10 keeps using them until it updates. A move writes only
+  the moved chat's weight while there is room, and only the rows whose
+  place moved are re-emitted. Secret chats' pins and marks stay on the
+  device (docs/protocol/sync-0.md §7.4, §7.5).
 
 Host-visible
 - history/0 asks nobody: a device of the account verified on both sides

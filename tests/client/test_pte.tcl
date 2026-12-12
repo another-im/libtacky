@@ -101,11 +101,9 @@ test pte-item-by-another-account-is-refused {an item sealed and signed by a devi
         set ts [pte_later]
         pte_move [::drafts_h::pteFromOther $::_client $other \
             $NS_MUTE current $ts [pte_mutes_xml {bob@example.com 1}] mallory@example.com]
-        ::drafts_h::event $::_client $acc https://ns.another.im/chatpins/0 current [::drafts_h::pteFromOther $::_client $other \
-            https://ns.another.im/chatpins/0 current $ts "<chats xmlns='https://ns.another.im/chatpins/0'/>" mallory@example.com]
         list [pte_muted bob@example.com] \
             [pte_logged "*refused: published by another account"]
-    } -result {0 {{chatsync: the mute list on the server was refused: published by another account} {pte_seal: a pinned chats list on the server was refused: published by another account}}}
+    } -result {0 {{chatsync: the mute list on the server was refused: published by another account}}}
 
 test pte-item-of-another-mechanism-is-refused {a PTE item whose type is not https://ns.another.im/sealed/1 -- OMEMO 2, which opens once per device -- is refused and logged, and changes nothing} \
     {*}$pte_env -body {

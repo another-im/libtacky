@@ -58,6 +58,21 @@ Inside the room's bookmark's `<extensions/>`:
 
 ## 3. A room with no bookmark: the account's private list
 
+> **Superseded in 1.3.11** by the sync store's open tier, an entry
+> `folders/<room>` `["name",…]` per room (the groups as below, sorted), a
+> tombstone for a room whose groups went ([sync-0.md](sync-0.md) section
+> 7.4), so groups changed for two rooms on two devices at once both hold.
+> The store's open tier takes an item signed by any own device OMEMO
+> encrypts to: the signer rule loosens from verified to usable by the
+> owner's ruling. Each device of 1.3.11 reads the node below once to move
+> its list into the store (section 7.5), and never reads, writes or
+> advertises it again; the node is not deleted. A device of 1.3.10 sees the
+> node as it was last written and goes on with it alone or with other
+> 1.3.10 devices, getting no change from updated devices nor they from it,
+> until it updates and its list is merged in. Sections 2 and 4 (the
+> bookmark extension and the gateway's iq) are unchanged. The rest of this
+> section describes the node as 1.3.10 used it.
+
 A room listed in the chat list with no bookmark -- a room read by
 MUC/Sub alone, or a MUX channel with no XEP-0045 face -- has nowhere to put §2's
 extension. Its groups go to one list of the account's instead, on its
