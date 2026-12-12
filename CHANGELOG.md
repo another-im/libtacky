@@ -22,25 +22,13 @@ Added
   like a host's but never told to a host (no `sync <Changed>`). A bucket
   of the verified or secret tier signed by an own device not verified
   here is never merged; at a session's read a device holding entries of
-  it publishes its own copy over it. No list moves yet; their owners
-  follow (docs/protocol/sync-0.md §3, §6, §7.4, §7.5). Devices of 1.3.10
-  ignore the two new nodes.
+  it publishes its own copy over it. The lists libtacky kept on nodes of
+  their own move into it (Changed, below; docs/protocol/sync-0.md §3, §6,
+  §7.4, §7.5). Devices of 1.3.10 ignore the two new nodes.
 - XEP-0378 OTR discovery: `urn:xmpp:otr:0` is advertised while
   `otr_enabled` is on, and a contact's device announcing it is
   `otr_capable` (and the one a bare `otr start` asks first), as one
   announcing https://ns.another.im/otr/0 is.
-
-Changed
-- The senders trusted for auto-download (`file trust_sender`) are synced
-  as one entry each in the sync store's verified tier (`sender/<jid>`,
-  `sender/<room>/<occupant-id>`), so two devices trusting different
-  senders at once both keep them; an entry signed by an own device not
-  verified here is not taken. Each device reads
-  https://ns.another.im/autofetch-senders/0 once to move its list (when
-  it had one, or no device of ours moved it yet), then neither reads nor
-  writes it, and drops its `+notify`; the node is not deleted. Devices of
-  1.3.10 keep their old list among themselves until they update
-  (docs/protocol/sync-0.md §7.4, §7.5).
 
 Removed
 - https://ns.another.im/drafts/1 is no longer opened: a `<draft/>` of it is
@@ -57,6 +45,16 @@ Deprecated
   (docs/protocol/otr-0.md).
 
 Changed
+- The senders trusted for auto-download (`file trust_sender`) are synced
+  as one entry each in the sync store's verified tier (`sender/<jid>`,
+  `sender/<room>/<occupant-id>`), so two devices trusting different
+  senders at once both keep them; an entry signed by an own device not
+  verified here is not taken. Each device reads
+  https://ns.another.im/autofetch-senders/0 once to move its list (when
+  it had one, or no device of ours moved it yet), then neither reads nor
+  writes it, and drops its `+notify`; the node is not deleted. Devices of
+  1.3.10 keep their old list among themselves until they update
+  (docs/protocol/sync-0.md §7.4, §7.5).
 - The mute list moved into the sync store's open tier: one entry
   `mute/<chat>` per chat in space `tacky`, so two devices muting
   different chats at once keep both (the whole list on
@@ -108,14 +106,6 @@ Changed
   the moved chat's weight while there is room, and only the rows whose
   place moved are re-emitted. Secret chats' pins and marks stay on the
   device (docs/protocol/sync-0.md §7.4, §7.5).
-- The per-chat OMEMO choices move into the sync store's verified tier,
-  one entry per chat (`omemo-chat/<jid>`), merged per chat: two devices
-  switching different chats at once both keep theirs. Each device reads
-  https://ns.another.im/omemo-chats/0 once to move its list in and then
-  never writes it, nor advertises its `+notify`; a 1.3.10 device keeps
-  using that node and no longer sees the updated devices' choices, nor
-  they its, until it updates (docs/protocol/omemo-chats-0.md, sync-0.md
-  §7.4, §7.5).
 - The per-chat OMEMO choices and the OMEMO trust decisions move into the
   sync store's verified tier, one entry per chat (`omemo-chat/<jid>`) and
   per device decided about (`omemo-trust/<jid>/<device>`, at the

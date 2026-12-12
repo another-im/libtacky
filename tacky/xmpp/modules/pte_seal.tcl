@@ -145,18 +145,21 @@
 #
 # The synced lists (`sync`, tacky_pte_list below): one item, id `current`,
 # the whole list each time, sealed, stamped with the list's own stamp in
-# microseconds, so every device carries the same one for the same list. The
-# module that owns the data declares it and serialises it:
+# microseconds. Until 1.3.10 the module that owns the data kept its list in
+# step through such a node; since 1.3.11 every one of them lives in the sync
+# store (sync.tcl, one entry per element) and its node is a -legacy list,
+# read once for the move and then retired (docs/protocol/sync-0.md 7.5):
 #
 #   https://ns.another.im/chatpins/0      the chat list's pinned chats (chatlist.tcl)
-#   https://ns.another.im/omemo-chats/0   the per-chat OMEMO switch and mode (omemo.tcl;
-#                             a -legacy list since 1.3.11, omemo-chat/ in sync)
+#   https://ns.another.im/chatunread/0    chats marked unread (chatlist.tcl)
+#   https://ns.another.im/folders/0       groups of rooms with no bookmark (chatlist.tcl)
+#   https://ns.another.im/omemo-chats/0   the per-chat OMEMO switch and mode (omemo.tcl)
 #   https://ns.another.im/omemo-trust/0   the user's OMEMO trust decisions (omemo.tcl),
-#                             merged per device rather than replaced (a
-#                             -legacy list since 1.3.11, omemo-trust/ in sync)
+#                             merged per device rather than replaced
 #   https://ns.another.im/autofetch-senders/0  the senders trusted for auto-download
-#                             (file.tcl, since 1.3.0-beta6; since 1.3.11 a
-#                             -legacy list, read once for the move)
+#                             (file.tcl)
+#   https://ns.another.im/matrix-verified/0, matrix-secrets/0  the verified Matrix
+#                             users and the cross-signing seeds (matrix.tcl)
 #
 # Each is read under -signer verified: an item counts only when this device
 # or another of ours the user verified signed it (OwnDeviceVerified: for
