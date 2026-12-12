@@ -1,7 +1,13 @@
 # Changes
 
-## Unreleased
+## 1.4.0-beta2 — 2026-12-12
 
+The second beta of the 1.4 line; no C ABI change. Two fixes: a contact's
+devices no longer drop out of the sends after the update from 1.3.x, and a
+caption is no longer hidden by clients that honour XEP-0428 (libtacky#80).
+The update from 1.3.x stays one-way, as 1.4.0-beta1 says.
+
+Fixed
 - **A contact's devices no longer drop out of the sends after the update
   from 1.3.x** (1.4.0-beta1: "Message not encrypted for this device" on
   the contact's side). An own device trusted by a bare tap signs for the
