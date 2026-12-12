@@ -199,7 +199,7 @@ test pte-reseal-waits-for-trust-once-an-own-device-is-verified {once a device of
         set tablet [::drafts_h::other $acc 888]
         ::drafts_h::publishKey $acc $phone
         ::drafts_h::up $::_client $acc laptop
-        $::_client omemo trust -jid $acc -device 777 -state trusted
+        $::_client omemo SetTrust -jid $acc -device 777 -state trusted
         ::drafts_h::settle $acc
         set me [::drafts_h::self $::_client]
         rs_seed $phone [list $me $phone] [expr {[clock microseconds] - 60000000}]
@@ -207,7 +207,7 @@ test pte-reseal-waits-for-trust-once-an-own-device-is-verified {once a device of
         set ::rs_trust {}
         rs_key_arrives $tablet
         set untrusted [list [rs_published] [lmap i [rs_items] { expr {888 in [lindex $i 1]} }]]
-        $::_client omemo trust -jid $acc -device 888 -state trusted
+        $::_client omemo SetTrust -jid $acc -device 888 -state trusted
         ::drafts_h::settle $acc
         list $untrusted [lmap i [rs_items] { expr {888 in [lindex $i 1]} }] $::rs_trust \
             [rs_open $NS_MUTE current $tablet]
@@ -364,7 +364,7 @@ test pte-reseal-ignored-list-read-again-once-verified {an OMEMO chat list ignore
         ::drafts_h::event $::_client $acc $NS_CHATS current $item
         ::drafts_h::settle $acc
         set before [$::_client omemo mode -jid bob@example.com]
-        $::_client omemo trust -jid $acc -device 777 -state trusted
+        $::_client omemo SetTrust -jid $acc -device 777 -state trusted
         ::drafts_h::settle $acc
         list $before [$::_client omemo mode -jid bob@example.com]
     } -result {auto legacy}

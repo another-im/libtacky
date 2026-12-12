@@ -232,7 +232,7 @@ namespace eval ::test::history_int {
             $B history ask
             settle 4000
             set quiet [wire info]
-            $B omemo trust -jid $ME -device [$A omemo device_id] -state trusted
+            $B omemo SetTrust -jid $ME -device [$A omemo device_id] -state trusted
             waitUntil {[lindex [wire query] 0] >= 1} 20000
             settle 3000
             list quiet $quiet kept [rowsOf $B $BOT "burst "] waiting [evs Waiting] \
@@ -256,8 +256,8 @@ namespace eval ::test::history_int {
             set before [rowsOf $B $BOT "burst "]
             # Nothing to pull beyond what the archive has: the asking by ids alone.
             set start [clock milliseconds]
-            $A omemo trust -jid $ME -device $devB -state trusted
-            $B omemo trust -jid $ME -device $devA -state trusted
+            $A omemo SetTrust -jid $ME -device $devB -state trusted
+            $B omemo SetTrust -jid $ME -device $devA -state trusted
             waitUntil {[llength [rowsOf $B $BOT "burst "]] == 3} 30000
             set took [expr {[clock milliseconds] - $start}]
             waitUntil {[llength [evs Received $devA]]} 5000
@@ -307,8 +307,8 @@ namespace eval ::test::history_int {
             set B [second $A]
             set devA [$A omemo device_id]
             set devB [$B omemo device_id]
-            $A omemo trust -jid $ME -device $devB -state trusted
-            $B omemo trust -jid $ME -device $devA -state trusted
+            $A omemo SetTrust -jid $ME -device $devB -state trusted
+            $B omemo SetTrust -jid $ME -device $devA -state trusted
             waitUntil {[llength [evs Pulled $devA]]} 240000
             set got [rowsOf $B old@example.local "old "]
             lassign [wire page "old 300"] pages clear
@@ -331,8 +331,8 @@ namespace eval ::test::history_int {
             set B [second $A]
             set devA [$A omemo device_id]
             set devB [$B omemo device_id]
-            $A omemo trust -jid $ME -device $devB -state trusted
-            $B omemo trust -jid $ME -device $devA -state trusted
+            $A omemo SetTrust -jid $ME -device $devB -state trusted
+            $B omemo SetTrust -jid $ME -device $devA -state trusted
             waitUntil {[llength [evs Pulled $devA]]} 60000
             # A reads a message B cannot, then goes away.
             set sid away-[clock microseconds]

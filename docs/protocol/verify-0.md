@@ -154,8 +154,10 @@ probability 2^-48.
 
 Each device shows the emoji and both fingerprints. Its user's "match"
 (`verify confirm`) sends `<confirm/>`, taken only in state `ready`. A
-device marks the other verified (`omemo trust -state trusted`, not blind)
-when it has its own user's confirm and the other's `<confirm/>`, and only
+device marks the other verified (trusted, not blind; an internal call:
+since 1.3.11 the host's `omemo trust` refuses to trust an own device, so
+this window, a scanned code and a device link are the only ways one
+becomes trusted) when it has its own user's confirm and the other's `<confirm/>`, and only
 while the key it pinned for that device is still the one the session
 started with and not changed since (else it cancels with `error`); the
 session is then `done` and `mutual`. A `<confirm/>` is believed because
@@ -241,10 +243,17 @@ with `mutual` false.
   `feature-not-implemented`. Nothing is sent; the window offers the
   fingerprints and the code, and `confirm` marks the device verified one
   way at once (`done`, `mutual` false).
-- A device whose key changed and waits for the user (`compromised`, or a
-  new key not accepted yet) is not verified this way: `start` refuses it
-  (KEY_CHANGED) and its request is `not-acceptable`. An `untrusted` one
-  may be: the user's newer word.
+- A device whose key changed (`compromised`, or a new key claimed beside
+  the pin): `start` first pins the key it claims, leaving the device
+  undecided (an `untrusted` one stays untrusted): pressing Verify is the
+  user's word that the new key is the one to compare. The session then
+  runs over the new key. The other device does the same when its user
+  presses Verify there; until then it cannot read this device's request,
+  signed by a key it has not pinned (it answers `item-not-found`, or
+  `not-acceptable` while its row waits on the change), so the session
+  stays `waiting` and the request goes out again. `start` fails
+  KEY_CHANGED only when no new key is known. An `untrusted` device may be
+  verified: the user's newer word.
 - Events never carry a nonce or the code's secret except inside `uri`,
   which a host must not log; nothing of them is logged.
 
@@ -263,10 +272,12 @@ has not seen any device send from it. It is a hint for the reminder
 ## 4. The reminder
 
 `verify undecided` lists the account's other devices the user never
-decided about: listed, their key in, trust `undecided`. A device the user
-trusted (blind or not), refused, or whose key changed is decided; blind
+decided about (listed, their key in, trust `undecided`) and, since they
+need the window again, those whose key changed (trust `compromised`, or a
+new key claimed: `new_fingerprint`). A device trusted (verified, or blind
+before 1.3.11) or refused, with its key unchanged, is decided; blind
 trust's policy (an undecided device OMEMO encrypts to with no user step)
-decides nothing. A device the user already accepted gets no offer at all.
+decides nothing. A device already trusted gets no offer at all.
 
 `verify <Undecided>` names such devices when this device sees them
 online: when a resource of ours becomes available (after a new session,
@@ -307,5 +318,11 @@ be compared with it), though `verify undecided` lists it.
   session past that step.
 - The state is bounded: four sessions, an ended one kept a minute, six
   requests an hour per device, 512 sids.
+- From 1.3.11 an own device becomes trusted only through a comparison:
+  this window, a scanned code or a device link (the host's `omemo trust
+  -state trusted` and `omemo accept_identity` refuse one, `OWN_VERIFY`).
+  The only exposure left is an own device trusted before 1.3.11 by a bare
+  tap, which keeps counting for history-0 and the synced lists; taking
+  its trust back (`omemo trust -state undecided|untrusted`) ends that.
 - Later: contacts' devices over messages, not iqs (their full JIDs are
   not known in advance and their devices may be offline).

@@ -292,7 +292,8 @@ encrypted unless the installation setting `matrix_encrypt_dms` is `0`.
   only to the own devices the user verified (never to one blind trust
   takes: a device the server adds would be one, so a single device keeps
   the seeds alone until the user verifies another; since 1.3.11 an own
-  device the user trusted without comparing its key counts as verified,
+  device trusted here counts as verified, and only a comparison trusts
+  one, one trusted before without a comparison still counting,
   [sealed-1.md §5.2](sealed-1.md#52-reading)) and read only when
   signed by one; a device that reads them
   signs its own device keys and uploads them again, so a Matrix peer sees

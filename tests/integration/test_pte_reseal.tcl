@@ -129,7 +129,7 @@ namespace eval ::test::pte_reseal_int {
         pause 3000
         set s [state $acc $chat]
         until {keyIn $acc $devA} 0
-        wait_call tacky omemo trust -acc $acc -jid $acc -device $devA -state trusted
+        [tacky client $acc] omemo SetTrust -jid $acc -device $devA -state trusted
         set after [until {
             set v [state $acc $chat]
             expr {$v eq {1 {draft from A} 1} ? $v : ""}
@@ -191,7 +191,7 @@ namespace eval ::test::pte_reseal_int {
 
             set devA [up $A $acc search2a]
             until {keyIn $acc $devC} 0
-            wait_call tacky omemo trust -acc $acc -jid $acc -device $devC -state trusted
+            [tacky client $acc] omemo SetTrust -jid $acc -device $devC -state trusted
             changes $acc $chat
             cleanup
 
@@ -203,7 +203,7 @@ namespace eval ::test::pte_reseal_int {
             until {keyIn $acc $devB} 0
             pause 3000
             set unverified [expr {$devB in [draftRids $acc $chat]}]
-            wait_call tacky omemo trust -acc $acc -jid $acc -device $devB -state trusted
+            [tacky client $acc] omemo SetTrust -jid $acc -device $devB -state trusted
             set sealed [until {expr {$devB in [draftRids $acc $chat]}} 0]
             cleanup
 

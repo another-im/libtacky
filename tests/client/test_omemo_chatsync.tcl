@@ -90,7 +90,7 @@ proc oc_logged {pattern} { llength [lsearch -all -glob $::oc_log $pattern] }
 # device of ours the user verified (openSealed `verified`), never from one
 # that blind trust alone would encrypt to.
 proc oc_verify_other {} {
-    $::_client omemo trust -jid $::acc -device 777 -state trusted
+    $::_client omemo SetTrust -jid $::acc -device 777 -state trusted
 }
 
 # -- publishing ---------------------------------------------------------------

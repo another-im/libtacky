@@ -33,10 +33,16 @@
 # The emoji (sas.tcl verify_sas): SHA-256 over NS, the account, S, I, fpI,
 # R, fpR, nonceI, nonceR, one per line, each side putting its own key for
 # itself and the key it pinned for the other; 48 bits, eight emoji. A
-# device marks the other verified (omemo trust -state trusted, not blind)
+# device marks the other verified (trusted, not blind)
 # only with both its own user's confirm and the other's <confirm/>, and
 # only while the key pinned for it is still the one the session began
-# with. The code (`uri`): xmpp:ACC?omemo-sid-OWN=FP;verify=S;vsec=SECRET,
+# with. That trust is the only way an own device becomes trusted from the
+# host (since 1.3.11: omemo trust and accept_identity refuse one with
+# OWN_VERIFY), so it goes through omemo SetTrust, which the wire cannot
+# reach. start on a device whose key changed first pins the key it claims
+# (omemo AcceptOwnKey, undecided): pressing Verify is the user's word that
+# it is the key to compare; the other device reads our request only once
+# its user did the same there. The code (`uri`): xmpp:ACC?omemo-sid-OWN=FP;verify=S;vsec=SECRET,
 # SECRET 32 random bytes of this session, shown on the screen only; a scan
 # trusts the shown device and, with a ready session, sends <scanned/> with
 # HMAC-SHA-256(SECRET, NS 0 ACC 0 S 0 shownDev 0 shownFp 0 scannerDev 0
@@ -51,7 +57,8 @@
 #
 # The reminder: `undecided` lists the account's other devices the user
 # never decided about (trust `undecided`: blind trust's policy decides
-# nothing), and <Undecided> names those seen online, once per device per
+# nothing) or whose key changed (compromised, or a new key claimed), and
+# <Undecided> names those seen online, once per device per
 # its coming online. Which device an own resource is: the resource OMEMO
 # last saw the device send from (trust_list's `resource`), else the
 # device it says it is (<info/>, iq get, answered to own full JIDs only:
@@ -447,7 +454,7 @@ tacky::type tacky_verify {
     # ($mutual) or, when the pin moved, cancelled `error`.
     method Trust {h s mutual} {
         if {![$self PinHolds $h $s]} { return [$self CancelOut $s error] }
-        if {[catch {$client omemo trust -jid [$h account_jid] -device [dict get $s device] -state trusted} err]} {
+        if {[catch {$client omemo SetTrust -jid [$h account_jid] -device [dict get $s device] -state trusted} err]} {
             jlog warn "verify: our device [dict get $s device] not trusted: $err"
             return [$self CancelOut $s error]
         }
@@ -495,7 +502,18 @@ tacky::type tacky_verify {
             Refuse NO_DEVICE "$dev is not a listed device of this account with its key in"
         }
         if {[dict get $row trust] eq "compromised" || [dict get $row new_fingerprint] ne ""} {
-            Refuse KEY_CHANGED "the key of device $dev changed: accept or refuse it first"
+            # Its key changed: pressing Verify is the user's word that the
+            # key it claims is the one to compare. Pinned now (undecided,
+            # untrusted staying), and a session over the old key ends.
+            set running [$self LiveWith $dev]
+            if {$running ne ""} { $self CancelOut [dict get $Sessions $running] error }
+            if {[catch {$client omemo AcceptOwnKey $dev} ok] || !$ok} {
+                Refuse KEY_CHANGED "the key of device $dev changed and its new key is not in"
+            }
+            set row [$self Row $h $dev]
+            if {$row eq "" || [dict get $row fingerprint] eq ""} {
+                Refuse NO_DEVICE "$dev is not a listed device of this account with its key in"
+            }
         }
         set running [$self LiveWith $dev]
         if {$running ne ""} { return [$self Public [dict get $Sessions $running]] }
@@ -877,7 +895,7 @@ tacky::type tacky_verify {
         if {![$self PinHolds $h $s]} {
             return [$self Public [$self CancelOut $s error]]
         }
-        if {[catch {$client omemo trust -jid $acc -device $dev -state trusted} err]} {
+        if {[catch {$client omemo SetTrust -jid $acc -device $dev -state trusted} err]} {
             jlog warn "verify: our device $dev not trusted: $err"
             return [$self Public [$self CancelOut $s error]]
         }
@@ -917,8 +935,9 @@ tacky::type tacky_verify {
 
     # -- the reminder ------------------------------------------------------------
 
-    # Our other devices, listed, their key in, never decided about here:
-    # their trust_list rows with `online`.
+    # Our other devices, listed, their key in, never decided about here, or
+    # whose key changed (compromised, or a new key claimed: the window again,
+    # since 1.3.11): their trust_list rows with `online`.
     tackymethod undecided {args} {
         set h [$self Handle]
         if {$h eq ""} { return {} }
@@ -930,8 +949,9 @@ tacky::type tacky_verify {
         set out {}
         foreach row [$h trust_list -jid [$h account_jid]] {
             set dev [dict get $row device]
-            if {$dev == [$h device_id] || ![dict get $row active]
-                    || [dict get $row fingerprint] eq "" || [dict get $row trust] ne "undecided"} continue
+            if {$dev == [$h device_id] || ![dict get $row active] || [dict get $row fingerprint] eq ""} continue
+            if {[dict get $row trust] ne "undecided" && [dict get $row trust] ne "compromised"
+                    && [dict get $row new_fingerprint] eq ""} continue
             dict set row online [dict exists $online $dev]
             lappend out $row
         }

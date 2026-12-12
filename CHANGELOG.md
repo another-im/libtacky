@@ -72,20 +72,30 @@ Host-visible
   holder before 1.3.11 still asks its user; the asker waits for it as
   before (`<Waiting>`, `HistoryDevice.waiting`). docs/protocol/history-0.md
   §3.4.
-- For the account's own devices a trust the user gave is a verification
-  (the owner's ruling): an own device trusted by the user's decision --
-  `omemo trust` with `-blind 1` too, a device link, a new key accepted
-  (`omemo accept_identity` now leaves an own device trusted blind, not
-  undecided), or such a decision synced -- is answered and asked by
-  history/0, signs the synced lists (`-signer verified`: omemo-trust,
-  omemo-chats, chatpins, chatunread, folders, autofetch-senders, the Matrix
-  lists) and gets the Matrix cross-signing seeds. One the blind-trust
-  setting alone covers (undecided) still counts for none of it; a
-  contact's devices are unchanged, and so is `trust_list`'s `verified`.
-  RISK: one tap on Trust, with nothing compared, now opens the account's
-  history and the synced lists to a device the server may have added
-  (history-0.md §5, omemo-trust-0.md §7, sealed-1.md §7). A Conversations
-  backup's TRUSTED own device is imported undecided.
+- The account's own devices are trusted only through a comparison (the
+  owner's rulings of 2026-12-12): `omemo trust -state trusted`, with
+  `-blind 1` or without, and `omemo accept_identity` on a device of the
+  account's own fail with {OMEMO OWN_VERIFY} (the message starts with
+  `OWN_VERIFY:` and names `verify start`) and change nothing; `untrusted`
+  and `undecided` still go. An own device becomes trusted through the
+  verify window (emoji, fingerprints, its code), `omemo apply_trust_uri`,
+  a device link, a verification synced from an own device that counts
+  (omemo-trust/0 non-blind, XEP-0450), the Matrix SAS, or a backup. A
+  synced `blind` entry for an own device is not applied, and an own
+  device's new key accepted on another device leaves it undecided.
+  `verify start` on an own device whose key changed pins the claimed key
+  (undecided) and verifies it; `verify undecided` and `<Undecided>` name
+  such devices too. For own devices trusted is verified: an own device
+  trusted here is answered and asked by history/0, signs the synced lists
+  (`-signer verified`: omemo-trust, omemo-chats, chatpins, chatunread,
+  folders, autofetch-senders, the Matrix lists) and gets the Matrix
+  cross-signing seeds; one the blind-trust setting alone covers
+  (undecided) counts for none of it, and a contact's devices and
+  `trust_list`'s `verified` are unchanged. RISK: an own device trusted
+  before 1.3.11 by a bare tap (blind or not) keeps counting; taking its
+  trust back (`omemo trust -state undecided|untrusted`) ends that
+  (history-0.md §5, omemo-trust-0.md §7, sealed-1.md §7, verify-0.md §5).
+  A Conversations backup's TRUSTED own device is imported undecided.
 
 ## 1.3.10 — 2026-12-11
 

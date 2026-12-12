@@ -110,7 +110,7 @@ proc ot_logged {pattern} { llength [lsearch -all -glob $::ot_log $pattern] }
 # a device of ours the user verified (openSealed `verified`), never from one
 # that blind trust alone would encrypt to.
 proc ot_verify_other {} {
-    $::_client omemo trust -jid $::acc -device 777 -state trusted
+    $::_client omemo SetTrust -jid $::acc -device 777 -state trusted
     set ::ot_events {}
 }
 
@@ -181,10 +181,12 @@ test omemo-trustsync-list-from-an-own-device-not-verified-is-ignored {a trust li
         list $ignored [lrange [ot_row 4242] 0 1]
     } -result {{{undecided 0} undecided 1 {} 1} {trusted 1}}
 
-# For our own devices a trust the user gave is a verification (the owner's
-# ruling, since 1.3.11): pte_seal OwnDeviceVerified, the `-signer verified`
-# rule. A contact's devices keep the old meaning.
-test omemo-trustsync-list-from-an-own-device-trusted-blind-applies {a trust list signed by an own device the user trusted blind (`omemo trust -blind 1`, never compared) applies, while trust_list still says that device is not verified; a contact's device trusted blind stays unverified and leaves blind trust on for that contact} \
+# For our own devices "trusted" is "verified" (the owner's rulings of
+# 2026-12-12, since 1.3.11): pte_seal OwnDeviceVerified, the `-signer
+# verified` rule; and only a comparison trusts an own device, the host's
+# trust and accept_identity refusing one (OWN_VERIFY). A contact's devices
+# keep the old meaning.
+test omemo-trustsync-list-from-an-own-device-trusted-blind-before-1.3.11-applies {a trust list signed by an own device trusted blind before 1.3.11 (the row as an older version left it) applies, while trust_list still says that device is not verified; a contact's device trusted blind stays unverified and leaves blind trust on for that contact} \
     {*}$ot_env -body {
         set other [::drafts_h::other $acc 777]
         ::drafts_h::up $::_client $acc laptop
@@ -192,7 +194,7 @@ test omemo-trustsync-list-from-an-own-device-trusted-blind-applies {a trust list
         set h2 [ot_romeo 5151]
         set h3 [ot_romeo 6161]
         ot_fetch 4242; ot_fetch 5151; ot_fetch 6161
-        $::_client omemo trust -jid $acc -device 777 -state trusted -blind 1
+        $::_client omemo SetTrust -jid $acc -device 777 -state trusted -blind 1
         $::_client omemo trust -jid $ROMEO -device 5151 -state trusted -blind 1
         set ::ot_events {}
         set usable [$::_client omemo Usable $ROMEO 6161 [$::_client omemo AnyVerified $ROMEO]]
@@ -221,37 +223,98 @@ test omemo-trustsync-list-from-an-own-device-the-setting-alone-covers-is-ignored
             [lrange [ot_row 4242] 0 1]
     } -result {1 undecided 1 0 {undecided 0}}
 
-test omemo-trustsync-own-device-whose-new-key-the-user-accepted-counts {an own device whose changed key the user accepts (`accept_identity`) starts over trusted blind, not undecided: it is no new device to ask about, and a trust list it signs under the new key applies; a contact's device accepted the same way starts over undecided} \
+# The error code and the message's head of $script, "" when it passed.
+proc ot_refusal {script} {
+    if {![catch {uplevel 1 $script} err opts]} { return "" }
+    list [dict get $opts -errorcode] [lindex [split $err :] 0] [string match "*verify start*" $err]
+}
+
+test omemo-trustsync-the-host-cannot-trust-an-own-device {omemo trust -state trusted, with -blind 1 or without, on a device of our own is refused with OWN_VERIFY naming verify start, and nothing changes, nothing is told or synced; untrusted and undecided still go; the same calls on a contact's device are unchanged} \
+    {*}$ot_env -body {
+        set other [::drafts_h::other $acc 777]
+        ::drafts_h::publishKey $acc $other
+        ::drafts_h::up $::_client $acc laptop
+        set h1 [ot_romeo 4242]
+        set h2 [ot_romeo 5151]
+        ot_fetch 4242; ot_fetch 5151
+        set ::ot_events {}
+        set refused [list [ot_refusal {$::_client omemo trust -jid $acc -device 777 -state trusted}] \
+            [ot_refusal {$::_client omemo trust -jid $acc -device 777 -state trusted -blind 1}]]
+        set untouched [list [$::_client omemo trustOf $acc 777] $::ot_events \
+            [lmap e [$::_client omemo decisionsSnapshot] { dict get $e jid }]]
+        $::_client omemo trust -jid $acc -device 777 -state untrusted
+        set declined [$::_client omemo trustOf $acc 777]
+        $::_client omemo trust -jid $acc -device 777 -state undecided
+        set back [$::_client omemo trustOf $acc 777]
+        $::_client omemo trust -jid $ROMEO -device 4242 -state trusted
+        $::_client omemo trust -jid $ROMEO -device 5151 -state trusted -blind 1
+        list $refused $untouched $declined $back [lrange [ot_row 4242] 0 1] [lrange [ot_row 5151] 0 1]
+    } -result {{{{OMEMO OWN_VERIFY} OWN_VERIFY 1} {{OMEMO OWN_VERIFY} OWN_VERIFY 1}} {undecided {} {}} untrusted undecided {trusted 1} {trusted 0}}
+
+test omemo-trustsync-the-host-cannot-accept-an-own-device-new-key {accept_identity of a device of our own whose key changed is refused with OWN_VERIFY and the device keeps its pin and its trust, the new key still claimed; a contact's device accepted the same way starts over undecided under its new key} \
     {*}$ot_env -body {
         set other [::drafts_h::other $acc 777]
         ::drafts_h::up $::_client $acc laptop
-        set h1 [ot_romeo 4242]
-        ot_fetch 4242
-        $::_client omemo trust -jid $acc -device 777 -state trusted
-        # Its key changes: a new identity under the same device id.
+        $::_client omemo SetTrust -jid $acc -device 777 -state trusted
+        set pin [$::_client omemo Fingerprint $acc 777]
         set renewed [::drafts_h::other $acc 777]
         $::_client omemo FetchBundle $acc 777 legacy [list apply {args {}}]
         ::drafts_h::settle $acc
         update
+        set refused [ot_refusal {$::_client omemo accept_identity -jid $acc -device 777}]
         set claimed ""
         foreach r [$::_client omemo trust_list -jid $acc] {
             if {[dict get $r device] == 777} { set claimed [dict get $r new_fingerprint] }
         }
-        set changed [list [$::_client omemo trustOf $acc 777] \
+        set own [list [$::_client omemo trustOf $acc 777] [expr {[$::_client omemo Fingerprint $acc 777] eq $pin}] \
             [expr {$claimed eq [[dict get $renewed h] fingerprint]}]]
-        $::_client omemo accept_identity -jid $acc -device 777
-        set hd [$::_client omemo handle]
-        set after [list [$::_client omemo trustOf $acc 777] [::tacky_pte_seal::OwnDeviceVerified $hd $acc 777] \
-            [$::_client omemo DeviceWaits $acc 777]]
-        set ts [expr {[clock microseconds] + 1000000}]
-        ot_event [ot_from_other $renewed $ts [list [list $ROMEO 4242 [$h1 fingerprint] trusted $ts]]]
-        # A contact's device, for comparison.
+        set h1 [ot_romeo 4242]
+        ot_fetch 4242
         $::_client omemo trust -jid $ROMEO -device 4242 -state trusted
         set h2 [ot_romeo 4242 b]
         ot_fetch 4242
         $::_client omemo accept_identity -jid $ROMEO -device 4242
-        list $changed $after [lindex [ot_row 4242] 0]
-    } -result {{trusted 1} {trusted 1 0} undecided}
+        list $refused $own [lindex [ot_row 4242] 0] [expr {[lindex [ot_row 4242] 2] eq [$h2 fingerprint]}]
+    } -result {{{OMEMO OWN_VERIFY} OWN_VERIFY 1} {trusted 1 1} undecided 1}
+
+test omemo-trustsync-own-device-new-key-accepted-elsewhere-starts-over-undecided {an own device whose changed key another own device (one that counts) accepted starts over undecided under that key here, not trusted (round one of 1.3.11 left it trusted blind): it is trusted again only through a comparison} \
+    {*}$ot_env -body {
+        set other [::drafts_h::other $acc 777]
+        set third [::drafts_h::other $acc 888]
+        ::drafts_h::up $::_client $acc laptop
+        ot_verify_other
+        $::_client omemo SetTrust -jid $acc -device 888 -state trusted
+        set renewed [::drafts_h::other $acc 888]
+        $::_client omemo FetchBundle $acc 888 legacy [list apply {args {}}]
+        ::drafts_h::settle $acc
+        update
+        set fp [[dict get $renewed h] fingerprint]
+        set ts [expr {[clock microseconds] + 1000000}]
+        ot_event [ot_from_other $other $ts [list [list $acc 888 $fp accepted $ts]]]
+        set hd [$::_client omemo handle]
+        list [$::_client omemo trustOf $acc 888] [expr {[$::_client omemo Fingerprint $acc 888] eq $fp}] \
+            [::tacky_pte_seal::OwnDeviceVerified $hd $acc 888]
+    } -result {undecided 1 0}
+
+test omemo-trustsync-a-synced-blind-trust-of-an-own-device-is-not-applied {a `blind` from another own device for a device of our own (as a device before this change could write) is not applied: the device stays undecided; one for a contact's device still is; a later synced verification (`trusted`) of the own device applies} \
+    {*}$ot_env -body {
+        set other [::drafts_h::other $acc 777]
+        set third [::drafts_h::other $acc 888]
+        ::drafts_h::up $::_client $acc laptop
+        ot_verify_other
+        set h1 [ot_romeo 4242]
+        ot_fetch 4242
+        set fp [[dict get $third h] fingerprint]
+        set ts [expr {[clock microseconds] + 1000000}]
+        ot_event [ot_from_other $other $ts [list [list $acc 888 $fp blind $ts] \
+            [list $ROMEO 4242 [$h1 fingerprint] blind $ts]]]
+        set blind [list [$::_client omemo trustOf $acc 888] [lrange [ot_row 4242] 0 1] \
+            [ot_logged "*888: trusted blind on another device of ours, not applied*"]]
+        set ts2 [expr {$ts + 1000000}]
+        ot_event [ot_from_other $other $ts2 [list [list $acc 888 $fp trusted $ts2]]]
+        set hd [$::_client omemo handle]
+        list $blind [$::_client omemo trustOf $acc 888] [::tacky_pte_seal::OwnDeviceVerified $hd $acc 888]
+    } -result {{undecided {trusted 0} 1} trusted 1}
 
 test omemo-trustsync-decision-for-another-key-is-ignored {a decision another own device made for a key this device does not hold for that device changes nothing here} \
     {*}$ot_env -body {
@@ -290,7 +353,7 @@ test omemo-trustsync-accepted-key-is-accepted-here {a new key another own device
         # The strict case: blind trust no longer decides, so a change waits;
         # our other device is trusted, so what it signs is read.
         $::_client omemo set_blind_trust -value 0
-        $::_client omemo trust -jid $acc -device 777 -state trusted
+        $::_client omemo SetTrust -jid $acc -device 777 -state trusted
         set h2 [ot_romeo 4242 b]
         set h4 [ot_romeo 6161 b]
         set h5 [omemo_peer $ROMEO 6161]

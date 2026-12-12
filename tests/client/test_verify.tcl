@@ -554,6 +554,73 @@ test verify-start-refuses-what-cannot-be-verified {no such device, this device, 
         set out
     } -result {NO_DEVICE NO_DEVICE 1 BUSY}
 
+# Our device 777's key changes (a new identity under its id, its seal key
+# signed by that one): this client sees it claimed. $trusted: verified here
+# first. The new device.
+proc v_renew {trusted} {
+    # Blind trust off: under it the changed key of an undecided device would
+    # simply be taken (AutoAcceptKey), not left compromised.
+    $::_client omemo set_blind_trust -value 0
+    if {$trusted} { $::_client omemo SetTrust -jid $::acc -device 777 -state trusted }
+    set o [::drafts_h::other $::acc 777]
+    ::drafts_h::publishKey $::acc $o
+    $::_client omemo FetchBundle $::acc 777 legacy [list apply {args {}}]
+    ::drafts_h::settle $::acc
+    ::drafts_h::up $::_client $::acc phone
+    return $o
+}
+
+# verify start on our device 777 after its key changed ($trusted: verified
+# here before), run to both confirms: {row before, the row and session at
+# start, the request opened by the new identity, the old one's, the end,
+# the trust after, the pin the new key}.
+proc v_rekeyed {trusted} {
+    set o [v_pair 777]
+    set old [v_fp 777]
+    set o2 [v_renew $trusted]
+    set new [string tolower [[dict get $o2 h] fingerprint]]
+    set row [v_row 777]
+    set before [list [dict get $row trust] [expr {[dict get $row new_fingerprint] eq $new}]]
+    set s [$::_client verify start -device 777]
+    set sid [dict get $s sid]
+    set pinned [list [lindex [v_trust 777] 0] [expr {[v_fp 777] eq $new}] [dict get [v_row 777] new_fingerprint] \
+        [expr {[dict get $s fingerprint] eq $new}] [dict get $s state]]
+    lassign [v_last $o2 request] id
+    set forOld [v_last $o request]
+    v_reply $id
+    v_send $o2 $sid accept [list nonce [v_nonce]]
+    $::_client verify confirm -sid $sid
+    v_send $o2 $sid confirm {}
+    list $before $pinned [expr {$id ne ""}] $forOld [v_state $sid] [v_trust 777] \
+        [expr {[v_fp 777] eq $new && $new ne $old}]
+}
+
+test verify-start-on-a-compromised-device-pins-its-new-key-and-runs {verify start on our device made compromised by a key change pins the claimed key, leaving it undecided, and runs over it: the request opens for the new identity only, and both confirms leave the device trusted under the new key} \
+    {*}$v_env -body { v_rekeyed 0 } \
+    -result {{compromised 1} {undecided 1 {} 1 waiting} 1 {} {done {} {}} {trusted 1} 1}
+
+test verify-start-on-a-trusted-device-with-a-new-key-pins-it-and-runs {verify start on our device trusted before whose key changed (trusted, a new key claimed) pins the new key undecided, then verifies it as any other} \
+    {*}$v_env -body { v_rekeyed 1 } \
+    -result {{trusted 1} {undecided 1 {} 1 waiting} 1 {} {done {} {}} {trusted 1} 1}
+
+test verify-undecided-names-an-own-device-whose-key-changed {verify undecided lists our device whose key changed (here compromised), since it needs the window again} \
+    {*}$v_env -body {
+        v_pair 777
+        v_renew 0
+        lmap row [$::_client verify undecided] {
+            list [dict get $row device] [dict get $row trust] [expr {[dict get $row new_fingerprint] ne ""}]
+        }
+    } -result {{777 compromised 1}}
+
+test verify-undecided-names-a-trusted-own-device-whose-key-changed {a device of ours trusted here whose key changed (still trusted, a new key claimed) is listed too} \
+    {*}$v_env -body {
+        v_pair 777
+        v_renew 1
+        lmap row [$::_client verify undecided] {
+            list [dict get $row device] [dict get $row trust] [expr {[dict get $row new_fingerprint] ne ""}]
+        }
+    } -result {{777 trusted 1}}
+
 test verify-a-session-ends-after-ten-minutes {a session nobody finished is cancelled timeout after ten minutes, the other device told} \
     {*}$v_env -body {
         set o [v_pair 777]
@@ -587,14 +654,14 @@ test verify-the-request-goes-out-when-the-device-comes-online {started with no r
 
 # -- the reminder ----------------------------------------------------------------
 
-test verify-undecided-lists-only-undecided-own-devices {verify undecided lists our other devices with their key in that the user never decided about, each with online; trusted (blind or not) and untrusted ones are decided} \
+test verify-undecided-lists-only-undecided-own-devices {verify undecided lists our other devices with their key in that the user never decided about, each with online; trusted (verified, or blind before 1.3.11) and untrusted ones are decided} \
     {*}$v_env -body {
         foreach d {801 802 803 804} {
             ::drafts_h::publishKey $::acc [::drafts_h::other $::acc $d]
         }
         ::drafts_h::up $::_client $::acc phone
-        $::_client omemo trust -jid $acc -device 802 -state trusted
-        $::_client omemo trust -jid $acc -device 803 -state trusted -blind 1
+        $::_client omemo SetTrust -jid $acc -device 802 -state trusted
+        $::_client omemo SetTrust -jid $acc -device 803 -state trusted -blind 1
         $::_client omemo trust -jid $acc -device 804 -state untrusted
         lmap row [$::_client verify undecided] { list [dict get $row device] [dict get $row online] }
     } -result {{801 0}}
@@ -643,7 +710,7 @@ test verify-undecided-is-told-when-a-device-comes-online {an undecided device of
         list $stays $::v_undecided
     } -result {1 {777 777 777}}
 
-test verify-undecided-skips-decided-devices {a device of ours online that the user trusted, blind-trusted or refused is not named} \
+test verify-undecided-skips-decided-devices {a device of ours online that the user trusted, blind-trusted before 1.3.11 or refused is not named} \
     {*}$v_env -body {
         set res {}
         foreach {d r} {801 a 802 b 803 c} {
@@ -651,8 +718,8 @@ test verify-undecided-skips-decided-devices {a device of ours online that the us
             lappend res [list $acc/$r 1 [list $::NS_V]]
         }
         ::drafts_h::up $::_client $::acc phone
-        $::_client omemo trust -jid $acc -device 801 -state trusted
-        $::_client omemo trust -jid $acc -device 802 -state trusted -blind 1
+        $::_client omemo SetTrust -jid $acc -device 801 -state trusted
+        $::_client omemo SetTrust -jid $acc -device 802 -state trusted -blind 1
         $::_client omemo trust -jid $acc -device 803 -state untrusted
         set [v_var InfoDev] [dict create $acc/a 801 $acc/b 802 $acc/c 803]
         set [v_var InfoAsked] [dict create $acc/a 1 $acc/b 1 $acc/c 1]

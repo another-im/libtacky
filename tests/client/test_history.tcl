@@ -391,16 +391,17 @@ test history-holder-forgets-an-old-no {a refusal or a yes an older version kept 
         list [xsearch [h_answer d1] -get @type] $before [apply $read]
     } -result {result 1 {}}
 
-# For our own devices a trust the user gave is a verification (the owner's
-# ruling, since 1.3.11; pte_seal OwnDeviceVerified).
-test history-holder-answers-an-own-device-the-user-trusted-blind {a device of ours the user trusted without comparing its key (`omemo trust -blind 1`) is answered and listed, though trust_list does not call it verified; one the blind-trust setting alone covers (undecided) is refused and not listed} \
+# For our own devices "trusted" is "verified" (the owner's rulings, since
+# 1.3.11; pte_seal OwnDeviceVerified), and only a comparison trusts one; an
+# own device trusted blind before 1.3.11 keeps counting.
+test history-holder-answers-an-own-device-trusted-blind-before-1.3.11 {a device of ours trusted without comparing its key before 1.3.11 (the row trusted blind, as an older version left it) is answered and listed, though trust_list does not call it verified; one the blind-trust setting alone covers (undecided) is refused and not listed} \
     {*}$h_env -body {
         set other [::drafts_h::other $acc 777]
         set third [::drafts_h::other $acc 888]
         ::drafts_h::publishKey $acc $other
         ::drafts_h::publishKey $acc $third
         ::drafts_h::up $::_client $acc phone
-        $::_client omemo trust -jid $acc -device 777 -state trusted -blind 1
+        $::_client omemo SetTrust -jid $acc -device 777 -state trusted -blind 1
         $::_client message messagestore store [list [h_msg 1000000 bob@example.com "secret one"]]
         set one [h_ids {{bob@example.com s1000000 o1000000 bob@example.com}}]
         h_query b1 $other $one
@@ -415,7 +416,7 @@ test history-holder-answers-an-own-device-the-user-trusted-blind {a device of ou
             [dict get [$::_client history status] verified]
     } -result {result forbidden 1 {777 trusted 0 888 undecided 0} 777 1}
 
-test history-holder-answers-an-own-device-whose-new-key-the-user-accepted {a device of ours whose changed key the user accepted (`omemo accept_identity`) is answered under that key with no other step} \
+test history-holder-refuses-an-own-device-whose-new-key-is-pinned-until-it-is-verified {a device of ours whose changed key is pinned for the verify window (undecided) is refused under that key, and answered once the window verified it} \
     {*}$h_env -body {
         set other [h_pair 777]
         set renewed [::drafts_h::other $acc 777]
@@ -426,15 +427,18 @@ test history-holder-answers-an-own-device-whose-new-key-the-user-accepted {a dev
         $::_client message messagestore store [list [h_msg 1000000 bob@example.com "secret one"]]
         set one [h_ids {{bob@example.com s1000000 o1000000 bob@example.com}}]
         h_query n1 $renewed $one
-        $::_client omemo accept_identity -jid $acc -device 777
+        $::_client omemo AcceptOwnKey 777
         ::drafts_h::settle $acc
         update
         h_query n2 $renewed $one
-        list [xsearch [h_answer n1] error forbidden -get tag] [xsearch [h_answer n2] -get @type] \
-            [$::_client omemo trustOf $acc 777]
-    } -result {forbidden result trusted}
+        set pinned [$::_client omemo trustOf $acc 777]
+        $::_client omemo SetTrust -jid $acc -device 777 -state trusted
+        h_query n3 $renewed $one
+        list [xsearch [h_answer n1] error forbidden -get tag] [xsearch [h_answer n2] error forbidden -get tag] \
+            $pinned [xsearch [h_answer n3] -get @type] [$::_client omemo trustOf $acc 777]
+    } -result {forbidden forbidden undecided result trusted}
 
-test history-asker-asks-an-own-device-the-user-trusted-blind {the asking side counts a blind trust of the user's as well: such a device is asked, one the setting alone covers is not} \
+test history-asker-asks-an-own-device-trusted-blind-before-1.3.11 {the asking side counts an own device trusted blind before 1.3.11 as well: such a device is asked, one the setting alone covers is not} \
     {*}$h_env -body {
         set other [::drafts_h::other $acc 777]
         ::drafts_h::publishKey $acc $other
@@ -443,7 +447,7 @@ test history-asker-asks-an-own-device-the-user-trusted-blind {the asking side co
         $::_client history ask
         update
         set before [list [llength [h_all info]] [llength [$::_client history Candidates]]]
-        $::_client omemo trust -jid $acc -device 777 -state trusted -blind 1
+        $::_client omemo SetTrust -jid $acc -device 777 -state trusted -blind 1
         h_pulled 777
         set ask [h_asked $other]
         list $before [lmap m [xsearch $ask msg] { xsearch $m -get @id }]

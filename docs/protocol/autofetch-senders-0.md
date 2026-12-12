@@ -26,12 +26,13 @@ senders, never servers: the auto-download hosts list
 - `https://ns.another.im/autofetch-senders/0`: the only version. Always
   sealed under `https://ns.another.im/sealed/1`, read only when signed by
   this device or one the user verified.
-- Since 1.3.11 an own device the user decided to trust without comparing
-  its key (`omemo trust -blind 1`, a new key accepted with `omemo
-  accept_identity`, or such a decision synced) counts as one the user
-  verified, here as for every `-signer verified` list
-  ([sealed-1.md §5.2](sealed-1.md#52-reading)); one the blind-trust
-  setting alone covers (undecided) still does not. The wire is unchanged.
+- Since 1.3.11 an own device counts as one the user verified when it is
+  trusted here, here as for every `-signer verified` list
+  ([sealed-1.md §5.2](sealed-1.md#52-reading)), and only a comparison
+  trusts one (the verify window, a scanned code, a device link, or such a
+  verification synced); one trusted before 1.3.11 without a comparison
+  still counts, and one the blind-trust setting alone covers (undecided)
+  does not. The wire is unchanged.
 
 ## 3. Wire format
 

@@ -1266,14 +1266,15 @@ under the context {NS sid}), the other device need not be trusted (its
 pinned key is what is compared); the initiator commits to its nonce
 before the responder's comes, the emoji are eight of sas.tcl's table
 (`verify_sas`, not a second table) over both pinned fingerprints and both
-nonces; verified (`omemo trust`, not blind) only with both users' confirm
+nonces; verified (`omemo SetTrust`, not blind: the host's `omemo trust` refuses
+an own device since the second ruling) only with both users' confirm
 and the pin unchanged; the code adds `verify` and a one-time `vsec` to
 the Conversations URI, and the scanner's HMAC under it verifies the
 scanner on the shown device. Glare: the lower device id's request stands.
 The reminder (`undecided`, `<Undecided>`) targets own devices whose trust
-is `undecided` only (the owner's ruling of 2026-12-12: for own devices a
-user's trust, blind or not, is the decision), told once per coming
-online; a resource is named by OMEMO's `resource`, else verify/0's
+is `undecided`, or whose key changed (compromised or `new_fingerprint`:
+`start` re-pins the claimed key, undecided, then runs over it), told once
+per coming online; a resource is named by OMEMO's `resource`, else verify/0's
 `<info/>`.
 
 **The archive of one's own devices (2026-11-29, since 1.3.0, lane HS).**
@@ -1296,16 +1297,22 @@ the owner dropped the question ("verified both ways = may sync"): `allow`,
 `deny`, `<Asked>` and the stored yes/no are gone, the holder answers every
 verified device, and the asker still reads an older holder's `<pending/>`
 and `<ready/>`. Biometry before a link is the host's. The same day the owner ruled
-that for OWN devices "trusted" = "verified" (a user rarely compares keys):
-OwnDeviceVerified is now the row's trust `trusted` (any user decision,
-`-blind` and an accepted new key included, AcceptKey leaving an own row
-trusted blind; the blind-trust setting leaves rows undecided and never
-counts), used by history/0 and every `-signer verified` /
+that for OWN devices "trusted" = "verified": OwnDeviceVerified is the
+row's trust `trusted`, used by history/0 and every `-signer verified` /
 `-recipients verified` list; OwnVerified (what ends blind trust for our
 own devices), AnyVerified and trust_list's `verified` keep the compared
-key. A Conversations backup's TRUSTED own device comes in undecided. The
-risk (one tap with no comparison opens history and the synced lists) is
-written into history-0.md, omemo-trust-0.md and sealed-1.md. `<info/>`
+key. His second ruling of that day: own devices are trusted ONLY through
+the verify window. The host's `omemo trust -state trusted` (blind or not)
+and `accept_identity` refuse an own device ({OMEMO OWN_VERIFY}); the
+paths that compare (verify.tcl, apply_trust_uri, omemolink.tcl,
+MegolmVerified) call `omemo SetTrust`, which the wire does not dispatch;
+a synced non-blind decision and XEP-0450 write rows themselves; a synced
+`blind` for an own device is not applied; AcceptKey leaves an own device
+undecided (`verify start` on a key-changed own device re-pins with
+AcceptOwnKey first). Own devices trusted before 1.3.11 by a bare tap keep
+counting (no re-verification); that residual risk is written into
+history-0.md, omemo-trust-0.md, sealed-1.md and verify-0.md. A
+Conversations backup's TRUSTED own device comes in undecided. `<info/>`
 stays (which device a resource is), cached per session. By ids keeps
 `<msg/>` rather than XEP-0313's `ids` field, which cannot name a message
 without a stanza-id nor span chats. A cursor is the holder's row stamp. A

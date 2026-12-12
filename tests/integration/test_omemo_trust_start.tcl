@@ -136,7 +136,7 @@ namespace eval ::test::omemo_trust_start_int {
             untilRow $A $B $devB
             untilRow $A $B $devB2
             untilRow $A $A $devA1
-            tacky omemo trust -acc $A -jid $A -device $devA1 -state trusted
+            [tacky client $A] omemo SetTrust -jid $A -device $devA1 -state trusted
             set beforeA2 [row $A $B $devB]
             pause 3000
             cleanup
@@ -147,7 +147,7 @@ namespace eval ::test::omemo_trust_start_int {
             up $A trustpa trustpapass
             prepare $A $B
             untilRow $A $A $devA2
-            tacky omemo trust -acc $A -jid $A -device $devA2 -state trusted
+            [tacky client $A] omemo SetTrust -jid $A -device $devA2 -state trusted
             tacky omemo trust -acc $A -jid $B -device $devB -state trusted
             set onA1 [row $A $B $devB]
             pause 4000
@@ -254,7 +254,7 @@ namespace eval ::test::omemo_trust_start_int {
             prepare $A $B
             untilRow $A $B $devB
             untilRow $A $A $devA1
-            tacky omemo trust -acc $A -jid $A -device $devA1 -state trusted
+            [tacky client $A] omemo SetTrust -jid $A -device $devA1 -state trusted
             pause 2000
             cleanup
             # A1 verifies A2, so A2's lists are read there too.
@@ -262,7 +262,7 @@ namespace eval ::test::omemo_trust_start_int {
             up $A trustda trustdapass
             prepare $A $B
             untilRow $A $A $devA2
-            tacky omemo trust -acc $A -jid $A -device $devA2 -state trusted
+            [tacky client $A] omemo SetTrust -jid $A -device $devA2 -state trusted
             pause 2000
             cleanup
             set out {}
@@ -302,7 +302,7 @@ namespace eval ::test::omemo_trust_start_int {
             prepare $A $B
             untilRow $A $B $devB
             untilRow $A $A $devA1
-            tacky omemo trust -acc $A -jid $A -device $devA1 -state trusted
+            [tacky client $A] omemo SetTrust -jid $A -device $devA1 -state trusted
             set before [row $A $B $devB]
             pause 2000
             cleanup
@@ -311,7 +311,7 @@ namespace eval ::test::omemo_trust_start_int {
             up $A trustba trustbapass
             prepare $A $B
             untilRow $A $A $devA2
-            tacky omemo trust -acc $A -jid $A -device $devA2 -state trusted
+            [tacky client $A] omemo SetTrust -jid $A -device $devA2 -state trusted
             pause 2000
             cleanup
             # A1 trusts B's device blind; A2 starts, its pull at connected.

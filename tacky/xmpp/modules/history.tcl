@@ -44,10 +44,10 @@
 # RECORDS_BYTES before the gzip and GZ_BYTES after; one that would be
 # larger ends earlier (Answer).
 #
-# The holder answers a device of ours that the user verified -- for our
-# own devices one the user decided to trust, blind or not (pte_seal
-# OwnDeviceVerified, since 1.3.11), never one the blind-trust setting
-# alone covers -- whose query is signed under the key
+# The holder answers a device of ours that the user verified -- one
+# trusted here (pte_seal OwnDeviceVerified, since 1.3.11: only a
+# comparison trusts an own device; one trusted before by a bare tap still
+# counts), never one the blind-trust setting alone covers -- whose query is signed under the key
 # pinned for it and is no older than FRESH_MS, with no question to anyone:
 # the verification is the gate (since 1.3.11; before, the user's `allow`
 # was asked for each device too). Anything else is <forbidden/>, with
@@ -226,7 +226,7 @@ tacky::type tacky_history {
         return 1
     }
 
-    # Whether the user verified our device $dev here: decided to trust it
+    # Whether the user verified our device $dev here: it is trusted here
     # (pte_seal OwnDeviceVerified).
     method Verified {h dev} {
         expr {[::xmpp::client::omemo::isDeviceId $dev] && $dev != [$h device_id]

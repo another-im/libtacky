@@ -217,8 +217,9 @@ proc ::drafts_h::open {what draft o} {
     return [xsearch [::tacky::core::xml::parse $text] body -get body]
 }
 
-# The user verifies the own device $o here (omemo trust, after up): what a
-# list read under the `verified` signer rule asks of its signer.
+# The user verifies the own device $o here (after up): what a list read
+# under the `verified` signer rule asks of its signer. SetTrust stands for
+# the comparison (verify/0), the host's omemo trust refusing an own device.
 proc ::drafts_h::verify {client acc o} {
-    $client omemo trust -jid $acc -device [dict get $o dev] -state trusted
+    $client omemo SetTrust -jid $acc -device [dict get $o dev] -state trusted
 }

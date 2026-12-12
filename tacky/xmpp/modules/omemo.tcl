@@ -145,7 +145,8 @@
 # Security invariants:
 #   1. A pinned key is replaced only by the user (accept_identity, with the
 #      fingerprint they were shown, here or on another device of ours:
-#      TryDecision), or by blind trust while it still decides for the peer
+#      TryDecision; for a device of our own, verify start: AcceptOwnKey),
+#      or by blind trust while it still decides for the peer
 #      (on, no device of the peer verified, this one never looked at:
 #      AutoAcceptKey), as in Conversations, since blind trust would take the
 #      same key under a new device id anyway. Otherwise a changed key is
@@ -174,6 +175,12 @@
 #      owner's own list names it), and no heal goes out for it to a device
 #      we hold no session with. Keys come from the JID's own device list
 #      and bundles (its PEP) and from 1:1 traffic its server delivered.
+#   7. A device of our own account becomes trusted only through a
+#      comparison (since 1.3.11): the host's trust and accept_identity
+#      refuse one ({OMEMO OWN_VERIFY}); SetTrust, which the wire cannot
+#      reach, serves verify/0, a scanned trust URI, the device link and the
+#      Matrix SAS; a synced verification or a trust message from a device
+#      of ours that counts writes it too, a synced blind trust of one never.
 #
 # Blind trust follows the server's device list: every undecided device the
 # peer's server lists with a bundle is encrypted to until the user verifies a
@@ -5249,12 +5256,12 @@ tacky::type tacky_omemo {
         set row [$self Row $jid $dev]
         if {$row eq "" || [dict get $row trust] eq "compromised"} return
         if {[TrustLevel $row] eq "verified"} return
-        $self trust -jid $jid -device $dev -state trusted
+        $self SetTrust -jid $jid -device $dev -state trusted
     }
     method MegolmBlocked {jid dev} {
         set row [$self Row $jid $dev]
         if {$row eq "" || [dict get $row trust] in {untrusted compromised}} return
-        $self trust -jid $jid -device $dev -state untrusted
+        $self SetTrust -jid $jid -device $dev -state untrusted
     }
     # A chat turned to Megolm has one mode (megolm-0 §5.1): its OMEMO
     # switch off, where it has one.
@@ -9185,7 +9192,30 @@ tacky::type tacky_omemo {
     # so it does not end blind trust for the JID's other devices. It syncs to
     # our other devices as `blind` (RecordDecision), or as a verification
     # taken back when it was one.
+    # A device of the account's own is trusted only through a comparison
+    # (since 1.3.11, the owner's second ruling of 2026-12-12): -state
+    # trusted, with -blind or without, is refused for one with
+    # {OMEMO OWN_VERIFY} and nothing changes; verify start is the way.
+    # untrusted and undecided stay (decline, a trust taken back). The
+    # paths that compare a key or carry a comparison made elsewhere call
+    # SetTrust, which the wire cannot reach: verify/0 (verify.tcl),
+    # apply_trust_uri (a scanned code), the device link (omemolink.tcl),
+    # MegolmVerified; a synced decision or a trust message writes its row
+    # itself (TryDecision, AtmKeyDecision).
     tackymethod trust {args} {
+        set peerJid [dict get $args -jid]
+        if {[dict get $args -state] eq "trusted" && $accountJid ne ""
+                && ![catch {jid norm [jid bare $peerJid]} bare] && $bare eq $accountJid
+                && !($Keys ne "" && [dict get $args -device] == $Device)} {
+            return -code error -errorcode {OMEMO OWN_VERIFY} \
+                "OWN_VERIFY: a device of this account is trusted only by comparing keys: use verify start -device [dict get $args -device]"
+        }
+        $self SetTrust {*}$args
+    }
+
+    # trust's work, for the callers that compared a key (above); the same
+    # arguments and errors.
+    method SetTrust {args} {
         set peerJid  [dict get $args -jid]
         set peerDev  [dict get $args -device]
         set newState [dict get $args -state]
@@ -9368,14 +9398,16 @@ tacky::type tacky_omemo {
     # fingerprint the user was shown: when the device claims another since,
     # {OMEMO FINGERPRINT_MISMATCH} and nothing changes. It starts over
     # undecided, or untrusted if it was: a new key does not undo a refusal.
-    # A device of our own account starts over trusted blind instead (since
-    # 1.3.11, AcceptKey): the user accepted it, and for our own devices
-    # that decision is a verification (pte_seal OwnDeviceVerified), so it
-    # is no new device to ask about and history/0 and the synced lists go
-    # on with it.
+    # A device of the account's own is refused with {OMEMO OWN_VERIFY}
+    # (since 1.3.11): its new key is looked at in the verify window, whose
+    # start re-pins it (AcceptOwnKey).
     tackymethod accept_identity {args} {
         set peerJid [dict get $args -jid]
         set peerDev [dict get $args -device]
+        if {$accountJid ne "" && ![catch {jid norm [jid bare $peerJid]} bare] && $bare eq $accountJid} {
+            return -code error -errorcode {OMEMO OWN_VERIFY} \
+                "OWN_VERIFY: a new key of a device of this account is taken only by comparing it: use verify start -device $peerDev"
+        }
         set row [$self Row $peerJid $peerDev]
         if {$row eq "" || [dict getdef $row new_key ""] eq ""} {
             return -code error -errorcode {OMEMO TRUST_TRANSITION} \
@@ -9394,28 +9426,33 @@ tacky::type tacky_omemo {
     # The device's old key's sessions and bundles go under both profiles, and
     # it starts over pinned to $newKey, undecided or untrusted as it was; what
     # it proved to speak and when it was active stay. A device of our own
-    # account not refused starts over trusted blind: the user accepted it
-    # (here, or on a device of ours whose `accepted` TryDecision applies),
-    # never the blind-trust setting, which accepts no key of ours
-    # (MayAutoAccept).
+    # account too (here by verify start, AcceptOwnKey, or on a device of
+    # ours whose `accepted` TryDecision applies): it is trusted again only
+    # through a comparison.
     method AcceptKey {peerJid peerDev newKey} {
         set row [$self Row $peerJid $peerDev]
         set before [dict get $row trust]
         set trust [expr {$before eq "untrusted" ? "untrusted" : "undecided"}]
-        set blind 0
-        if {$peerJid eq $accountJid && $trust eq "undecided"} {
-            set trust trusted
-            set blind 1
-        }
         foreach q {legacy v2} { $self ForgetDevice $peerJid $peerDev $q }
-        set new [dict remove [dict replace $row key $newKey trust $trust new_key ""] key_v2 blind]
-        if {$blind} { dict set new blind 1 }
-        $self PutRow $peerJid $peerDev $new
-        $self NoteVerified $peerJid $peerDev [expr {$blind ? "blind" : $trust}]
+        $self PutRow $peerJid $peerDev [dict remove [dict replace $row key $newKey trust $trust new_key ""] key_v2 blind]
+        $self NoteVerified $peerJid $peerDev $trust
         if {$trust ne $before} {
             $client emit omemo <TrustChanged> -jid $peerJid -device $peerDev -state $trust
         }
         $self EmitTrustList $peerJid
+    }
+
+    # verify start on our own device $dev whose key changed (compromised,
+    # or a new key claimed): pressing Verify is the user's word that the
+    # claimed key is the one to compare, so it is pinned now, the device
+    # left undecided (untrusted stays) for the window to decide. 1 when a
+    # key was pinned, 0 when none was claimed.
+    method AcceptOwnKey {dev} {
+        set row [$self Row $accountJid $dev]
+        if {$row eq "" || [dict getdef $row new_key ""] eq ""} { return 0 }
+        jlog inform "OMEMO $accountJid/$dev: the new key claimed pinned for a verification"
+        $self AcceptKey $accountJid $dev [dict get $row new_key]
+        return 1
     }
 
     # -- Synced with our other devices: the chats' switches and modes --------
@@ -9999,7 +10036,16 @@ tacky::type tacky_omemo {
             if {[dict get $row key] ne $fp} return
             set before [dict get $row trust]
             set said ""
-            if {$state eq "blind"} {
+            if {$state eq "blind" && $jid eq $accountJid} {
+                # A device of our own is trusted only through a comparison
+                # (since 1.3.11): a blind trust of one, which a device of
+                # 1.3.10 or round one of 1.3.11 could still write, is not
+                # applied; it is kept and carried on like any decision.
+                jlog inform "OMEMO $jid/$dev: trusted blind on another device of ours, not applied:\
+                    our own devices are trusted only by comparing keys"
+                $self PutDecision $jid $dev [dict replace $d done 1]
+                return
+            } elseif {$state eq "blind"} {
                 # Trusted blind there: trusted, not verified, here too. One
                 # trusted here already stays as it is: a blind trust never
                 # takes a verification back (only an undecided marked blind
@@ -10651,7 +10697,7 @@ tacky::type tacky_omemo {
                 if {[dict get $row trust] eq "compromised"} continue
                 if {$state eq "trusted" && [$self AtmAuthenticated $jid $dev]} continue
                 if {$state eq "untrusted" && [dict get $row trust] eq "untrusted"} continue
-                $self trust -jid $jid -device $dev -state $state
+                $self SetTrust -jid $jid -device $dev -state $state
                 lappend out $dev
             }
         }

@@ -97,7 +97,7 @@ namespace eval ::test::chat_unread_int {
 
             set devA [up $A $acc unreada]
             until {keyIn $acc $devB} 0
-            wait_call tacky omemo trust -acc $acc -jid $acc -device $devB -state trusted
+            [tacky client $acc] omemo SetTrust -jid $acc -device $devB -state trusted
             wait_call tacky message send -acc $acc -chat $chat -body "read before the mark"
             pause 1500
             wait_call tacky chatlist mark_unread -acc $acc -jid $chat -on 1
@@ -107,7 +107,7 @@ namespace eval ::test::chat_unread_int {
 
             up $B $acc unreada 0
             until {keyIn $acc $devA} 0
-            wait_call tacky omemo trust -acc $acc -jid $acc -device $devA -state trusted
+            [tacky client $acc] omemo SetTrust -jid $acc -device $devA -state trusted
             until {expr {$chat in [marks $acc]}} 0
             set onB [until {flag $acc $chat}]
             set readTs [until {[tacky client $acc] message max_timestamp -chat $chat}]

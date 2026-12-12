@@ -262,7 +262,7 @@ tacky::type tacky_omemolink {
             $client emit omemo <LinkVerifyFailed> -device $dev -reason key_mismatch -role $role
             return 0
         }
-        if {[catch {$client omemo trust -jid $account -device $dev -state trusted} err]} {
+        if {[catch {$client omemo SetTrust -jid $account -device $dev -state trusted} err]} {
             jlog warn "omemolink: device $dev could not be verified: $err"
             return 0
         }

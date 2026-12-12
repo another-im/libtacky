@@ -22,17 +22,19 @@ The device that asks is the *asker*, the one that answers the *holder*.
 
 Requirements:
 
-- The gate is the user's decision to trust an own device, needed on both
-  sides. In this document a *verified* own device is one whose OMEMO row
-  is `trusted` by such a decision, under the key it holds now
-  (`pte_seal.tcl:OwnDeviceVerified`): `omemo trust -state trusted` with
-  or without `-blind`, the device link of omemo-link-0, an interactive
-  verification (verify-0.md), a new key accepted (`omemo
-  accept_identity`), or such a decision synced from an own device that
-  itself counts (omemo-trust-0.md, its `blind` and `accepted` entries
-  included; XEP-0450 trust messages). Since 1.3.11, by the owner's
-  ruling that for the account's own devices "trusted" and "verified" are
-  one thing; before, only a compared key or a device link counted.
+- The gate is the trust of an own device, needed on both sides. In this
+  document a *verified* own device is one whose OMEMO row is `trusted`,
+  under the key it holds now (`pte_seal.tcl:OwnDeviceVerified`): for the
+  account's own devices "trusted" and "verified" are one thing (the
+  owner's ruling of 2026-12-12). From 1.3.11 only a comparison makes an
+  own device trusted: the interactive verification (verify-0.md: the
+  emoji, the fingerprints or its code), a scanned trust URI, the device
+  link of omemo-link-0, or such a verification synced from an own device
+  that itself counts (omemo-trust-0.md, non-blind entries; XEP-0450 trust
+  messages); the host's `omemo trust -state trusted` and `omemo
+  accept_identity` refuse an own device (`OWN_VERIFY`). An own device
+  trusted before 1.3.11 by a bare tap (blind or not) keeps counting
+  (section 5).
   The blind-trust *setting* does not count: a device the server adds to
   the account, which OMEMO encrypts to while it is undecided, must be
   told nothing and believed in nothing until the user decides.
@@ -61,9 +63,9 @@ later (section 5).
   candidates of 1.3.0 only.
 - v1.3.11, same namespace: the holder no longer asks its user. A query
   from a verified device is answered; `<pending/>` and `<ready/>` are
-  sent no more and read as before (section 3.4). A device the user
-  trusted without comparing its key (`-blind`, an accepted new key) now
-  counts as verified on both sides (section 1).
+  sent no more and read as before (section 3.4). An own device counts
+  when it is trusted, which from 1.3.11 only a comparison makes it; one
+  trusted before by a bare tap still counts (sections 1, 5).
 
 ## 3. Wire format
 
@@ -317,17 +319,19 @@ the account; any other value ("auto", "1") or none leaves them on.
 
 ## 5. Security considerations
 
-- **One tap is enough (since 1.3.11).** A device the server added to the
-  account, on which the user taps Trust without comparing anything, is
-  handed the account's encrypted history, and its signature is taken on
-  the synced lists, so it can push trust decisions (make this account's
-  devices trust or distrust keys), chat encryption choices, tags and pins
-  to every device. Before 1.3.11 that took a compared key or a QR link;
-  now one tap with no comparison is enough (the owner's ruling: for the
-  account's own devices "trusted" and "verified" are one thing, since a
-  user rarely compares keys). The interactive verification
-  (verify-0.md) is what a host offers instead of the bare tap, and the
-  new-device prompt is where the tap happens.
+- **An own device trusted before 1.3.11 by a bare tap.** From 1.3.11 no
+  own device becomes trusted without a comparison: the emoji or the
+  fingerprints in the verify window (verify-0.md), a scanned code, or a
+  device link (omemo-link-0); the host's `omemo trust -state trusted` and
+  `omemo accept_identity` refuse one (`OWN_VERIFY`), and a synced `blind`
+  entry for one is not applied. The only exposure left is an own device
+  trusted by a bare tap (Trust or Trust blind, an accepted new key) BEFORE
+  1.3.11: it keeps counting, so it is handed the account's encrypted
+  history, its signature is taken on the synced lists and the Matrix
+  cross-signing seeds are sealed to it; a device the server once added to
+  the account would be one. Taking its trust back (`omemo trust -state
+  undecided` or `untrusted`) ends that; the verify window then trusts it
+  again with a comparison.
 - A verified device that is later taken over can ask for everything the
   account's other devices hold, and nobody sees a question. The hourly
   bound slows it; taking the device's verification back stops it. The

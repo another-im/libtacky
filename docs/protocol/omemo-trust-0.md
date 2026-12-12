@@ -31,13 +31,17 @@ the account's other devices, so a key checked once is checked everywhere.
 - A synced blind trust never takes a verification back: a key verified on
   the receiving device stays verified.
 - The server must not be able to make a device trusted: only this device
-  or a device of ours the user decided to trust may write the list. Since
-  1.3.11 that is any own device whose row is `trusted` by the user's word
-  (`pte_seal.tcl:OwnDeviceVerified`: `omemo trust`, with or without
-  `-blind`, a device link, an interactive verification, an accepted new
-  key, or such a decision synced here); before, only one the user
-  verified (a compared key or a device link). Never one the blind-trust
-  setting alone covers (undecided).
+  or a device of ours that is trusted here may write the list
+  (`pte_seal.tcl:OwnDeviceVerified`: for the account's own devices
+  "trusted" is "verified"). From 1.3.11 only a comparison makes an own
+  device trusted (the verify window of verify-0.md, a scanned code, a
+  device link, or such a verification synced here); one trusted before
+  1.3.11 by a bare tap, blind or not, still counts (section 7). Before
+  1.3.11 only one the user verified with a compared key or a device link
+  counted. Never one the blind-trust setting alone covers (undecided).
+- An own device is never trusted blind from the list (since 1.3.11): a
+  `blind` entry whose JID is the account's own is not applied, and none
+  is written, since the host can no longer trust an own device blind.
 - Decisions are merged per device, the newest stamp winning, not replaced
   whole.
 
@@ -116,7 +120,11 @@ DecisionsAhead`, `-published TrustPublished`.
 Recording a decision (`omemo.tcl:RecordDecision`):
 
 - Made by `omemo trust` without `-blind` (trusted, untrusted, undecided)
-  and by `accept_identity` (accepted). `omemo trust -blind 1` records
+  and by `accept_identity` (accepted). For a device of the account's own
+  the host's `omemo trust -state trusted` and `accept_identity` are
+  refused (`OWN_VERIFY`, since 1.3.11); its `trusted` comes from a
+  comparison (verify-0.md, a scanned code, a device link), and the
+  re-pin at `verify start` of a key-changed own device records nothing. `omemo trust -blind 1` records
   `undecided` with `blind` when the device was verified here (trusted, not
   blind) or the decision kept about it is a `trusted` for its current key
   (since 1.2.5; before, nothing was recorded and the other devices kept the
@@ -155,8 +163,7 @@ Reader (`pte_seal.tcl:tacky_pte_list Apply`, then
 
 1. Sealed, by this account, stamped, opened as [sealed-1.md](sealed-1.md)
    says, and signed by this device or by a device of ours the user
-   decided to trust (`-signer verified`, section 1: since 1.3.11 a `blind`
-   trust or an accepted key counts too); one signed by a device that is
+   trusts (`-signer verified`, section 1); one signed by a device that is
    only undecided under the blind-trust setting is ignored and read again
    when our own devices' trust changes.
 2. A list stamp no newer than `omemo.trust_sync_ts` is not read.
@@ -171,7 +178,9 @@ Reader (`pte_seal.tcl:tacky_pte_list Apply`, then
 5. A replaced decision is tried (`omemo.tcl:TryDecision`):
    - `accepted`: when `fp` is already the device's pinned key, done; when it
      is the new key the device has been seen claiming, the key is accepted
-     here (`AcceptKey`); otherwise it waits.
+     here (`AcceptKey`); otherwise it waits. The device starts over
+     undecided (untrusted stays): for an own device too, since 1.3.11, so
+     it is trusted again only through a comparison.
    - `trusted`, `untrusted`, `undecided`: applied only when `fp` is the key
      this device holds for that device; a compromised device moves only by
      an `accepted`. A synced `trusted` is recorded as a verification
@@ -188,7 +197,14 @@ Reader (`pte_seal.tcl:tacky_pte_list Apply`, then
      trusted here, verified or blind, stays as it is. A synced blind trust
      never takes a verification back; only an `undecided` with `blind='1'`
      does. Against `untrusted` and `undecided` the newer stamp wins, as
-     between any two decisions (step 4).
+     between any two decisions (step 4). Since 1.3.11 a `blind` whose JID
+     is the account's own is not applied (marked done, kept and carried
+     on): an own device is trusted only through a comparison.
+   - An `undecided` with `blind='1'` for an own device trusted here (one a
+     device before 1.3.11 can still write) leaves it trusted blind, as for
+     a contact: it only takes a verification back, and such a device keeps
+     counting as one trusted before 1.3.11 (section 7). A plain
+     `undecided` or `untrusted` takes it back.
    - A decision that cannot apply yet waits and is tried again when a
      message makes the device's row or changes its key
      (`omemo.tcl:RetryDecisions`).
@@ -233,17 +249,19 @@ Reader (`pte_seal.tcl:tacky_pte_list Apply`, then
 - It cannot plant or alter decisions (signature), and cannot use a device it
   added to our device list to sign one while the user has not decided to
   trust that device (verified signer only).
-- **One tap is enough (since 1.3.11).** A device the server added to the
-  account, on which the user taps Trust without comparing anything, is
-  handed the account's encrypted history, and its signature is taken on
-  the synced lists, so it can push trust decisions (make this account's
-  devices trust or distrust keys), chat encryption choices, tags and pins
-  to every device. Before 1.3.11 that took a compared key or a QR link;
-  now one tap with no comparison is enough (the owner's ruling: for the
-  account's own devices "trusted" and "verified" are one thing, since a
-  user rarely compares keys). The interactive verification
-  (verify-0.md) is what a host offers instead of the bare tap, and the
-  new-device prompt is where the tap happens.
+- **An own device trusted before 1.3.11 by a bare tap.** From 1.3.11 no
+  own device becomes trusted without a comparison: the emoji or the
+  fingerprints in the verify window (verify-0.md), a scanned code, or a
+  device link (omemo-link-0); the host's `omemo trust -state trusted` and
+  `omemo accept_identity` refuse one (`OWN_VERIFY`), and a synced `blind`
+  entry for one is not applied. The only exposure left is an own device
+  trusted by a bare tap (Trust or Trust blind, an accepted new key) BEFORE
+  1.3.11: it keeps counting, so it is handed the account's encrypted
+  history, its signature is taken on the synced lists and the Matrix
+  cross-signing seeds are sealed to it; a device the server once added to
+  the account would be one. Taking its trust back (`omemo trust -state
+  undecided` or `untrusted`) ends that; the verify window then trusts it
+  again with a comparison.
 - It can replay an older list of ours; a list no newer than the last one
   applied or published is not read, and each entry is compared per device
   by its own stamp.

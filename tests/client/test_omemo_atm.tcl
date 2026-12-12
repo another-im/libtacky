@@ -199,6 +199,15 @@ test atm-apply-trust-uri-is-the-users-decision {a scanned URI trusts (verified) 
         list [lsort -integer $first] $again $rows [dict get $o1 -errorcode] [dict get $o2 -errorcode]
     } -result {{4242 5151} {} {{trusted 1} {untrusted 0} {trusted 1}} {OMEMO BAD_URI} {OMEMO BAD_URI}}
 
+test atm-apply-trust-uri-trusts-an-own-device {a scanned URI of our own JID trusts our phone (a code compared on its screen), though the host's omemo trust refuses to trust it with OWN_VERIFY} \
+    {*}$common -body {
+        ::test::atm::up
+        set refused [catch {c omemo trust -jid $::test::atm::JBARE -device 999 -state trusted} e eo]
+        set before [::test::atm::row $::test::atm::JBARE 999]
+        set first [c omemo apply_trust_uri -uri "xmpp:juliet@capulet.lit?trust-message;encryption=urn:xmpp:omemo:2;trust=[::test::atm::hex $::J2]"]
+        list $refused [dict get $eo -errorcode] $before $first [::test::atm::row $::test::atm::JBARE 999]
+    } -result {1 {OMEMO OWN_VERIFY} {undecided 0} 999 {trusted 1}}
+
 # -- sending -----------------------------------------------------------------------
 
 test atm-trusting-a-contact-tells-our-devices-and-the-contact {with auto trust on, verifying romeo's 4242 sends our phone his key and sends romeo our own authenticated keys (this device's, the phone's once verified), each a bodiless stored OMEMO 2 message; a blind trust sends nothing; with auto trust off nothing goes} \
@@ -209,7 +218,7 @@ test atm-trusting-a-contact-tells-our-devices-and-the-contact {with auto trust o
         set off [::test::atm::sent [dict create $::test::atm::ROMEO $::R $::test::atm::JBARE $::J2]]
         c omemo trust -jid $::test::atm::ROMEO -device 4242 -state undecided
         c omemo set_auto_trust -enabled 1
-        c omemo trust -jid $::test::atm::JBARE -device 999 -state trusted
+        c omemo SetTrust -jid $::test::atm::JBARE -device 999 -state trusted
         c clear
         c omemo trust -jid $::test::atm::ROMEO -device 5151 -state trusted -blind 1
         set blind [::test::atm::sent [dict create $::test::atm::ROMEO $::R $::test::atm::JBARE $::J2]]
@@ -228,7 +237,7 @@ test atm-verifying-our-device-tells-it-everything {verifying our phone with auto
         c omemo trust -jid $::test::atm::ROMEO -device 5151 -state untrusted
         c omemo set_auto_trust -enabled 1
         c clear
-        c omemo trust -jid $::test::atm::JBARE -device 999 -state trusted
+        c omemo SetTrust -jid $::test::atm::JBARE -device 999 -state trusted
         set all [::test::atm::sent [dict create $::test::atm::JBARE $::J2]]
         c clear
         c omemo trust -jid $::test::atm::ROMEO -device 4242 -state untrusted
@@ -258,7 +267,7 @@ test atm-a-trust-message-is-keyed-for-authenticated-devices-alone {XEP-0450 4: v
         ::test::atm::up
         c omemo set_auto_trust -enabled 1
         c omemo trust -jid $::test::atm::ROMEO -device 5151 -state trusted -blind 1
-        c omemo trust -jid $::test::atm::JBARE -device 999 -state trusted -blind 1
+        c omemo SetTrust -jid $::test::atm::JBARE -device 999 -state trusted -blind 1
         c clear
         c omemo trust -jid $::test::atm::ROMEO -device 4242 -state trusted
         ::test::atm::keyed
@@ -273,12 +282,12 @@ test atm-verifying-our-device-tells-verified-contacts-its-key {verifying our pho
         c omemo set_auto_trust -enabled 1
         c omemo trust -jid $::test::atm::ROMEO -device 5151 -state trusted -blind 1
         c clear
-        c omemo trust -jid $::test::atm::JBARE -device 999 -state trusted
+        c omemo SetTrust -jid $::test::atm::JBARE -device 999 -state trusted
         set blindOnly [::test::atm::sent [dict create $::test::atm::ROMEO $::R2]]
         c omemo trust -jid $::test::atm::JBARE -device 999 -state undecided
         c omemo trust -jid $::test::atm::ROMEO -device 4242 -state trusted
         c clear
-        c omemo trust -jid $::test::atm::JBARE -device 999 -state trusted
+        c omemo SetTrust -jid $::test::atm::JBARE -device 999 -state trusted
         set toRomeo [::test::atm::sent [dict create $::test::atm::ROMEO $::R]]
         set keyed [lmap k [::test::atm::keyed] { if {[lindex $k 0] ne $::test::atm::ROMEO} continue; set k }]
         c clear
@@ -297,7 +306,7 @@ test atm-our-verified-device-speaks-for-anyone {a trust message from our verifie
     {*}$common -body {
         ::test::atm::up
         c omemo set_auto_trust -enabled 1
-        c omemo trust -jid $::test::atm::JBARE -device 999 -state trusted
+        c omemo SetTrust -jid $::test::atm::JBARE -device 999 -state trusted
         c clear
         set tm [::test::atm::tm [list [dict create jid $::test::atm::ROMEO \
             trust [list [$::R2 identity v2]] distrust [list [$::R identity v2]]]]]
@@ -337,7 +346,7 @@ test atm-a-key-not-seen-yet-is-trusted-when-it-comes {a trust from our phone for
         ::test::atm::up
         set ::R3 [omemo_peer $::test::atm::ROMEO 6161]
         c omemo set_auto_trust -enabled 1
-        c omemo trust -jid $::test::atm::JBARE -device 999 -state trusted
+        c omemo SetTrust -jid $::test::atm::JBARE -device 999 -state trusted
         set tm [::test::atm::tm [list [dict create jid $::test::atm::ROMEO trust [list [$::R3 identity v2]] distrust {}]]]
         c feed [::test::atm::sends $::J2 $::test::atm::JBARE/phone $tm]
         set before [::test::atm::row $::test::atm::ROMEO 6161]
@@ -351,7 +360,7 @@ test atm-two-trust-messages-in-one-envelope-apply-none {an envelope from our ver
     {*}$common -body {
         ::test::atm::up
         c omemo set_auto_trust -enabled 1
-        c omemo trust -jid $::test::atm::JBARE -device 999 -state trusted
+        c omemo SetTrust -jid $::test::atm::JBARE -device 999 -state trusted
         c clear
         set tm [::test::atm::tm [list [dict create jid $::test::atm::ROMEO trust [list [$::R2 identity v2]] distrust {}]]]
         set envb [::tacky::xmpp::sce::serialize [::tacky::xmpp::sce::wrap [list $tm $tm] \
@@ -377,7 +386,7 @@ test atm-an-older-trust-message-never-undoes-a-newer-decision {after the user ve
         ::test::atm::up
         c omemo set_auto_trust -enabled 1
         c omemo trust -jid $::test::atm::ROMEO -device 4242 -state trusted
-        c omemo trust -jid $::test::atm::JBARE -device 999 -state trusted
+        c omemo SetTrust -jid $::test::atm::JBARE -device 999 -state trusted
         set refused [clock microseconds]
         c omemo trust -jid $::test::atm::ROMEO -device 4242 -state untrusted
         c clear
@@ -392,7 +401,7 @@ test atm-trust-messages-apply-in-their-order {from our verified phone: a distrus
     {*}$common -body {
         ::test::atm::up
         c omemo set_auto_trust -enabled 1
-        c omemo trust -jid $::test::atm::JBARE -device 999 -state trusted
+        c omemo SetTrust -jid $::test::atm::JBARE -device 999 -state trusted
         set now [clock microseconds]
         set dis [::test::atm::tm [list [dict create jid $::test::atm::ROMEO trust {} distrust [list [$::R2 identity v2]]]]]
         set tru [::test::atm::tm [list [dict create jid $::test::atm::ROMEO trust [list [$::R2 identity v2]] distrust {}]]]
@@ -412,7 +421,7 @@ test atm-a-trust-message-stamped-far-ahead-counts-as-now {a trust of romeo's 515
     {*}$common -body {
         ::test::atm::up
         c omemo set_auto_trust -enabled 1
-        c omemo trust -jid $::test::atm::JBARE -device 999 -state trusted
+        c omemo SetTrust -jid $::test::atm::JBARE -device 999 -state trusted
         set now [clock microseconds]
         set tru [::test::atm::tm [list [dict create jid $::test::atm::ROMEO trust [list [$::R2 identity v2]] distrust {}]]]
         set dis [::test::atm::tm [list [dict create jid $::test::atm::ROMEO trust {} distrust [list [$::R2 identity v2]]]]]
@@ -437,7 +446,7 @@ test atm-an-archived-trust-message-is-read-once {a trust message from our verifi
     {*}$common -body {
         ::test::atm::up
         c omemo set_auto_trust -enabled 1
-        c omemo trust -jid $::test::atm::JBARE -device 999 -state trusted
+        c omemo SetTrust -jid $::test::atm::JBARE -device 999 -state trusted
         c clear
         set tm [::test::atm::tm [list [dict create jid $::test::atm::ROMEO trust [list [$::R2 identity v2]] distrust {}]]]
         set plain [::test::atm::archived [::test::atm::sends $::J2 $::test::atm::JBARE/phone $tm] arch-1]
@@ -463,7 +472,7 @@ test atm-an-archived-trust-message-from-an-unverified-device-waits {a contact's 
 test atm-off-reads-nothing {with auto trust off, a trust message from our verified phone changes nothing and still does not reach the chat} \
     {*}$common -body {
         ::test::atm::up
-        c omemo trust -jid $::test::atm::JBARE -device 999 -state trusted
+        c omemo SetTrust -jid $::test::atm::JBARE -device 999 -state trusted
         c clear
         set tm [::test::atm::tm [list [dict create jid $::test::atm::ROMEO trust [list [$::R2 identity v2]] distrust {}]]]
         c feed [::test::atm::sends $::J2 $::test::atm::JBARE/phone $tm]

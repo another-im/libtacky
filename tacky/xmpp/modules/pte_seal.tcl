@@ -157,8 +157,8 @@
 #
 # Each is read under -signer verified: an item counts only when this device
 # or another of ours the user verified signed it (OwnDeviceVerified: for
-# our own devices, one the user decided to trust, blind or not, since
-# 1.3.11), never one blind trust alone takes (a device the server added to
+# our own devices, one trusted here; since 1.3.11 only a comparison trusts
+# one), never one blind trust alone takes (a device the server added to
 # our list would be one). The
 # older auto-download hosts list (https://ns.another.im/autofetch/0) is
 # neither read nor written.
@@ -406,7 +406,7 @@ tacky::type tacky_pte_seal {
     # never the text.
     #
     # $signer `verified` asks more of the signer: this device, or one of
-    # ours the user decided to trust (OwnDeviceVerified; {TACKY_PTE_SEAL
+    # ours the user verified (OwnDeviceVerified; {TACKY_PTE_SEAL
     # UNVERIFIED} for one OMEMO would merely encrypt to under blind trust). For what changes OMEMO itself (trust decisions,
     # a chat's encryption): our device list is the server's to serve, and
     # under blind trust a device it adds is one OMEMO encrypts to, so that
@@ -472,7 +472,7 @@ tacky::type tacky_pte_seal {
     # identity OMEMO holds for it and that OMEMO would encrypt to. Empty
     # without an OMEMO identity. Under $rule `verified` (a list declared
     # with -recipients verified: the Matrix cross-signing seeds) only the
-    # own devices the user verified (OwnDeviceVerified: decided to trust),
+    # own devices the user verified (OwnDeviceVerified: trusted here),
     # never one blind trust takes: a device
     # the server adds to our list would be one, so with no other device
     # verified the item stays
@@ -517,14 +517,18 @@ tacky::type tacky_pte_seal {
 
     # Whether $dev, a device of ours, is one the user verified. For the
     # account's own devices "trusted" and "verified" are one thing (the
-    # owner's ruling of 2026-12-12, since 1.3.11): the row's trust is
-    # `trusted`, under the key it holds now, which only a decision of the
-    # user's writes -- omemo trust with or without -blind, a device link,
-    # an interactive verification, a new key accepted (accept_identity),
-    # or such a decision synced from a device of ours that counts
-    # (omemo-trust/0, XEP-0450). The blind-trust setting leaves a row
-    # undecided and never counts (OwnDeviceTrusted is that rule). Before
-    # 1.3.11 this was trust_list's `verified` (a compared key or a link).
+    # owner's rulings of 2026-12-12, since 1.3.11): the row's trust is
+    # `trusted`, under the key it holds now. Since 1.3.11 only a comparison
+    # writes that for an own device -- the verify window (emoji, the
+    # fingerprints, its code), a scanned trust URI, a device link, a
+    # verification synced from a device of ours that counts (omemo-trust/0
+    # non-blind, XEP-0450), the Matrix SAS or cross-signing, a backup or a
+    # Conversations VERIFIED import; the host's omemo trust and
+    # accept_identity refuse one (OWN_VERIFY). An own device trusted by a
+    # bare tap before 1.3.11 (blind or not) still counts; taking its trust
+    # back ends that. The blind-trust setting leaves a row undecided and
+    # never counts (OwnDeviceTrusted is that rule). Before 1.3.11 this was
+    # trust_list's `verified` (a compared key or a link).
     proc OwnDeviceVerified {h acc dev} {
         expr {[$h trustOf $acc $dev] eq "trusted"}
     }
