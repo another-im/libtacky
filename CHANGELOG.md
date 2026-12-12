@@ -80,6 +80,19 @@ Added
   default ejabberd keeps 1000 and drops the oldest past it): one more is
   refused, nothing sent, with the same `storage full` words (errorcode
   `TACKY SHARED NODE_FULL`); about 63 MiB of saved items an account.
+- A Telegram bot's web apps through the gateway, as part of
+  https://ns.another.im/mtproto/1 (no new version: an older gateway marks
+  nothing and refuses the iqs): a received message's buttons its
+  `<webapps/>` marks carry `app` and `app_ref` (Message.actions,
+  Message.responses); `mtproto webapp_open` asks the bot for the page of
+  a button or of its menu or main app (an https url, a session, how often
+  to keep it), `webapp_keep` and `webapp_send_data` keep it and send its
+  data back, `webapp_list` says what the bot offers. Asked only of the
+  chat's bare JID, a ref only of the sender of a received message that
+  offered it in the clear. The url, a bearer secret, goes to the host
+  alone and is blanked in the XML console and the logs. The four are
+  answered in the browser build and a build without MTProto too
+  (docs/protocol/mtproto-1.md, "Web apps").
 - XEP-0378 OTR discovery: `urn:xmpp:otr:0` is advertised while
   `otr_enabled` is on, and a contact's device announcing it is
   `otr_capable` (and the one a bare `otr start` asks first).
