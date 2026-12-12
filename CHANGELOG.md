@@ -215,6 +215,13 @@ Fixed
   session reads the node again (pte_seal's legacy lists no longer call
   `-settled` for such a read; docs/protocol/sync-0.md §7.5).
 
+Tests
+- test_omemo_trust_start's own devices wait, after verifying each other,
+  until their synced items are sealed again for the other before they go:
+  a bucket or head of the verified tier sealed before can't be opened
+  there and holds that device's changes back for two minutes (sync-0.md
+  §4), which failed the verified-tier cases on a loaded Prosody rig.
+
 ## 1.3.10 — 2026-12-11
 
 A patch of the 1.3 line, no C ABI change: XEP-0382 spoiler messages, a
