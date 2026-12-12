@@ -231,6 +231,12 @@ Tests
   a bucket or head of the verified tier sealed before can't be opened
   there and holds that device's changes back for two minutes (sync-0.md
   §4), which failed the verified-tier cases on a loaded Prosody rig.
+- The rig launchers keep every port they derive inside 1..65535: the
+  XEP-0065 streamhost (ejabberd, Prosody) is the client port less 100
+  when the client port plus 555 would pass 65535 (a client port above
+  64980), and each launcher (Openfire and MongooseIM too) stops before it
+  starts anything, naming the port, when a given or derived one is out of
+  range.
 
 ## 1.3.10 — 2026-12-11
 

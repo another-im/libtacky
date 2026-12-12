@@ -358,6 +358,24 @@ fi
 # the component port above all, which both servers accept with the same
 # domain and secret. Rigs side by side each set their own XMPP_PORT,
 # XMPP_HTTP_PORT and XMPP_COMPONENT_PORT.
+# Every port a launcher uses, given and derived, is a TCP/UDP port: each
+# NAME=VALUE must be an integer in 1..65535, else the launcher stops before
+# it starts anything, naming the port and the variable that sets it (a
+# client port near the top of the range pushes the ports derived above it
+# past 65535).
+lib_check_ports() {
+  local pair name value bad=0
+  for pair in "$@"; do
+    name="${pair%%=*}"
+    value="${pair#*=}"
+    if ! [[ "$value" =~ ^[0-9]+$ ]] || [ "$value" -lt 1 ] || [ "$value" -gt 65535 ]; then
+      echo "$(basename "$0"): $name is $value, not a port in 1..65535 (from XMPP_PORT=$PORT_HOST, XMPP_HTTP_PORT=$HTTP_PORT_HOST; set it, or move the rig lower)" >&2
+      bad=1
+    fi
+  done
+  [ "$bad" -eq 0 ] || exit 1
+}
+
 lib_ensure_port_free() {
   local container_name="$1"
   local prefix="${container_name%-*}-"

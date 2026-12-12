@@ -127,9 +127,10 @@ export XMPP_UPLOAD_PORT="$UPLOAD_PORT_HOST"
 # the files on the account's own server (the certificate names both).
 UPLOAD_HOST="${XMPP_UPLOAD_HOST:-127.0.0.1}"
 # The XEP-0065 streamhost of mod_proxy65 (proxy.${DOMAIN}, loopback):
-# XMPP_PROXY65_PORT, else the client port plus 555, as on ejabberd's rig
+# XMPP_PROXY65_PORT, else the client port plus 555, or the client port
+# less 100 when that passes 65535, as on ejabberd's rig
 # (test_jinglefile_s5b.tcl runs when it is set).
-PROXY65_PORT_HOST="${XMPP_PROXY65_PORT:-$((PORT_HOST + 555))}"
+PROXY65_PORT_HOST="${XMPP_PROXY65_PORT:-$((PORT_HOST + 555 > 65535 ? PORT_HOST - 100 : PORT_HOST + 555))}"
 export XMPP_PROXY65_PORT="$PROXY65_PORT_HOST"
 
 # Federation with a peer rig on this host (the MUX service's e2e s2s suite,
@@ -141,6 +142,9 @@ export XMPP_PROXY65_PORT="$PROXY65_PORT_HOST"
 # (each rig's CA is its own) and authenticated by dialback, as ejabberd's
 # rig does it. Without XMPP_S2S_PEERS: no s2s at all.
 S2S_PORT_HOST="${XMPP_S2S_PORT:-$((PORT_HOST + 47))}"
+lib_check_ports XMPP_PORT="$PORT_HOST" XMPP_HTTP_PORT="$HTTP_PORT_HOST" \
+  XMPP_COMPONENT_PORT="$COMPONENT_PORT_HOST" XMPP_UPLOAD_PORT="$UPLOAD_PORT_HOST" \
+  XMPP_PROXY65_PORT="$PROXY65_PORT_HOST" XMPP_S2S_PORT="$S2S_PORT_HOST"
 S2S_CONFIG='-- No server-to-server: the rig is one domain, and the ejabberd rig may run
 -- beside this one on the same host network (both would take 5269).
 s2s_ports = { }'

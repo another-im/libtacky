@@ -114,8 +114,11 @@ SM_MAX_ACK_QUEUE="${XMPP_SM_MAX_ACK_QUEUE:-5000}"
 export XMPP_C2S_RATE XMPP_C2S_BURST XMPP_SM_MAX_ACK_QUEUE
 # The XEP-0065 streamhost of mod_proxy65 (proxy.${DOMAIN}, loopback):
 # XMPP_PROXY65_PORT, else the client port plus 555 (5777 beside 5222,
-# ejabberd's 7777 moved off the other rigs' ports).
-PROXY65_PORT_HOST="${XMPP_PROXY65_PORT:-$((PORT_HOST + 555))}"
+# ejabberd's 7777 moved off the other rigs' ports), or, when that passes
+# 65535 (a client port above 64980), the client port less 100 (65122 for
+# 65222: a slot no other derived port of a sharded.sh block takes, at its
+# steps of 1000 or 200).
+PROXY65_PORT_HOST="${XMPP_PROXY65_PORT:-$((PORT_HOST + 555 > 65535 ? PORT_HOST - 100 : PORT_HOST + 555))}"
 export XMPP_PROXY65_PORT="$PROXY65_PORT_HOST"
 
 # STUN/TURN (since 1.2.13, ice_relay_only's rig cases): ejabberd_stun on
@@ -146,6 +149,11 @@ export XMPP_TURN_PORT="$TURN_PORT_HOST"
 # dialback (XEP-0220), on the loopback only.
 S2S_PORT_HOST="${XMPP_S2S_PORT:-$((PORT_HOST + 47))}"
 export XMPP_S2S_PORT="$S2S_PORT_HOST"
+lib_check_ports XMPP_PORT="$PORT_HOST" XMPP_HTTP_PORT="$HTTP_PORT_HOST" \
+  XMPP_COMPONENT_PORT="$COMPONENT_PORT_HOST" "Erlang distribution (XMPP_PORT - 12)=$ERL_DIST_PORT" \
+  XMPP_UPLOAD_PORT="$UPLOAD_PORT_HOST" XMPP_PROXY65_PORT="$PROXY65_PORT_HOST" \
+  XMPP_TURN_PORT="$TURN_PORT_HOST" "TURN relays (XMPP_PORT - 32)=$TURN_MIN_PORT" \
+  "TURN relays (XMPP_PORT - 23)=$TURN_MAX_PORT" XMPP_S2S_PORT="$S2S_PORT_HOST"
 S2S_PEER_MOUNT=()
 OUTGOING_S2S_LINE="# no peer rig (XMPP_S2S_PEERS, XMPP_S2S_PEER_PORT)"
 S2S_STARTTLS=optional

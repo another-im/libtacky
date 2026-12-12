@@ -132,6 +132,9 @@ export XMPP_UPLOAD_PORT="$UPLOAD_PORT_HOST"
 # and authenticated by dialback, as the other rigs do it. Without
 # XMPP_S2S_PEERS: no s2s at all.
 S2S_PORT_HOST="${XMPP_S2S_PORT:-$((PORT_HOST + 47))}"
+lib_check_ports XMPP_PORT="$PORT_HOST" XMPP_HTTP_PORT="$HTTP_PORT_HOST" \
+  XMPP_COMPONENT_PORT="$COMPONENT_PORT_HOST" XMPP_UPLOAD_PORT="$UPLOAD_PORT_HOST" \
+  XMPP_S2S_PORT="$S2S_PORT_HOST"
 S2S_PROPS="xmpp.server.socket.active=false"
 S2S_NET=()
 S2S_PUBLISH=()
