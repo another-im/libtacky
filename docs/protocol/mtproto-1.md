@@ -314,7 +314,9 @@ yet, then answers `not a web app gateway`). The feature is kept per
 gateway across starts and asked again at every sign-in, whenever a
 roster result or push makes D a subscribed item (the roster comes after
 sign-in on a fresh device, a registration may come mid-session), and when
-a row of a bot on a registered D whose feature is not known yet is read;
+a row of a bot on a registered D whose feature is not known yet is read
+(once: a D that answers with an error is not asked again until the next
+sign-in or a roster change of D, its bots' rows showing no marks);
 D removed from the roster or no longer subscribed to is forgotten at once,
 in the store too. When the answer changes what a bot's rows show, libtacky
 tells those rows again as `message <Edited>` (the newest 200 with a mark),

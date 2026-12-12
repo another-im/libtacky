@@ -660,3 +660,26 @@ test webapp-an-unknown-gateway-is-asked-when-a-row-needs-it {a registered gatewa
             if {[xsearch $w -get @to] ne "gw9.example"} continue; set w }]]
         lappend out $asks [wa_disco_answer gw9.example [list $::NS_WA]] [wa_edited bot@gw9.example] [wa_marked bot@gw9.example]
     } -result {0 1 1 1 1}
+
+test webapp-a-gateway-answering-an-error-is-asked-once-a-session {a registered gateway whose disco#info answers an error (wait) is asked once however many of its bots' rows are read, the rows showing no mark; the next <Ready> asks again, and a later answer listing mtproto/1 brings the marks} \
+    {*}$wa_fresh -body {
+        $::_client conn clear
+        $::_client roster StoreItem [j item -jid gw10.example -subscription both]
+        wa_feed_marked bot@gw10.example e1
+        wa_feed_marked bot@gw10.example e2
+        set q ""
+        foreach w [$::_client conn get_written] {
+            if {[xsearch $w -get @to] eq "gw10.example"} { set q $w }
+        }
+        $::_client conn feed [j iq -type error -from gw10.example -id [xsearch $q -get @id] {
+            j error -type wait { j resource-constraint -ns urn:ietf:params:xml:ns:xmpp-stanzas }
+        }]
+        update
+        for {set i 0} {$i < 5} {incr i} { wa_marked bot@gw10.example; wa_rows bot@gw10.example }
+        set asks [llength [lmap w [$::_client conn get_written] {
+            if {[xsearch $w -get @to] ne "gw10.example"} continue; set w }]]
+        set out [list $asks [wa_marked bot@gw10.example]]
+        $::_client conn clear
+        $::_client mtprotoapps OnReady
+        lappend out [wa_disco_answer gw10.example [list $::NS_WA]] [wa_marked bot@gw10.example]
+    } -result {1 0 1 1}

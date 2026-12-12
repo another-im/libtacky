@@ -98,6 +98,11 @@ tacky::type tacky_mtprotoapps {
     # starts.
     variable GwFeat {}
     # Gateway domain -> 1 while its disco#info is being asked (Ask).
+    # Gateway domain -> 1 while its disco#info is being asked, and after an
+    # answer that was no result (an error of any type, wait or modify too;
+    # in the browser worker any error): "unknown, asked" until the next
+    # <Ready> or a roster change of that domain, so a row read meanwhile
+    # asks nothing (GatewayContact) and shows no mark.
     variable Asking {}
 
     constructor args {
@@ -169,6 +174,7 @@ tacky::type tacky_mtprotoapps {
     # The roster as the server has it: every registered gateway asked, the
     # features of domains no longer registered forgotten.
     method Reconcile {} {
+        set Asking {}
         set gws [$self Gateways]
         foreach dom [dict keys $GwFeat] {
             if {$dom ni $gws} { $self Forget $dom }
@@ -186,6 +192,7 @@ tacky::type tacky_mtprotoapps {
         set jid [dict getdef $args -jid ""]
         if {$jid eq "" || [string first @ $jid] >= 0 || [string first / $jid] >= 0} return
         set dom [jid norm $jid]
+        dict unset Asking $dom
         if {$action ne "remove" && [$self Registered $dom]} {
             $self Ask $dom
         } else {
@@ -193,7 +200,9 @@ tacky::type tacky_mtprotoapps {
         }
     }
 
-    # $dom's disco#info asked once at a time (the session's shared answer).
+    # $dom's disco#info asked once at a time (the session's shared answer),
+    # and not again after an answer that was no result until <Ready> or a
+    # roster change of $dom (Asking).
     method Ask {dom} {
         if {[dict exists $Asking $dom]} return
         dict set Asking $dom 1
@@ -237,9 +246,9 @@ tacky::type tacky_mtprotoapps {
     # A gateway's disco#info answered: its mtproto/1 feature noted; then
     # {*}$then HAS when given.
     method OnGatewayInfo {dom then stanza} {
-        dict unset Asking $dom
         set has 0
         if {[xsearch $stanza -get @type] eq "result"} {
+            dict unset Asking $dom
             set has [expr {$NS in [xsearch $stanza query feature -gather @var]}]
             $self GatewayFeature $dom $has
         }
