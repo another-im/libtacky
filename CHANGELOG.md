@@ -185,8 +185,8 @@ Fixed
   longer deletes entries account-wide. On the verified and secret tiers
   a device that does not verify another own device put its copy over that
   device's bucket at a session's read, and on every tier a copy went up
-  over a bucket still unreadable after the grace or sealed by a device no
-  longer listed; that copy carried the publisher's `gc`, so every device
+  over a bucket still unreadable after the grace, sealed by a device no
+  longer listed, or whose fetch failed in that session's read; that copy carried the publisher's `gc`, so every device
   merging it dropped (and told deleted) its own entries older than that
   horizon: synced senders, per-chat OMEMO choices, Matrix verifications
   written at their old stamps by a 1.4.0 move. Such a copy now carries no

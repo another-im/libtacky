@@ -170,10 +170,11 @@ newer one.
   was written by a device whose clock is ahead: it counts as now less 90
   days plus a day.
 - A copy published over an item its publisher could not read (unverified,
-  or unreadable past the two minutes or its signer gone, below) carries no
-  `gc` and is not compacted for the 90 days after (since 1.4.0): it does
-  not descend from what that item held, so its horizon would drop the
-  entries only that item had on every device merging it.
+  its fetch failed with an error other than `item-not-found` in that
+  session, or unreadable past the two minutes or its signer gone, below)
+  carries no `gc` and is not compacted for the 90 days after (since
+  1.4.0): it does not descend from what that item held, so its horizon
+  would drop the entries only that item had on every device merging it.
 - A bucket or the head this device cannot open yet (sealed before it
   joined, or signed by an own device whose identity is not in yet) is not
   published over at first: the changes wait here until it opens (re-read

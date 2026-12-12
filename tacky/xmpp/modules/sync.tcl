@@ -272,8 +272,8 @@ tacky::type tacky_sync {
     # The newest stamp seen or written.
     variable Hlc 0
     # bid -> microseconds when this device's copy last went up over an item
-    # of the bucket it could not read (unverified, or unreadable past the
-    # grace or its signer gone): for GC_US after, the copy is not compacted
+    # of the bucket it could not read (unverified, its fetch failed, or
+    # unreadable past the grace or its signer gone): for GC_US after, the copy is not compacted
     # and carries no gc (OverUnread), since it does not descend from what
     # the node held. Kept in the module state.
     variable Over {}
@@ -1496,9 +1496,12 @@ tacky::type tacky_sync {
             # Emptied: an empty bucket item keeps its gc horizon.
             dict set Buckets $bid [dict create entries {} gc 0]
         }
-        # Over a bucket signed by an own device not verified here: what it
-        # held is unknown, so no horizon goes up (OverUnread).
-        if {[dict exists $Unverified $bid]} { $self MarkOver $bid }
+        # Over a bucket signed by an own device not verified here, or one
+        # whose fetch failed this session: what it held is unknown, so no
+        # horizon goes up (OverUnread).
+        if {[dict exists $Unverified $bid] || [dict exists $FailedBids $bid] || $ReadFailed} {
+            $self MarkOver $bid
+        }
         if {![$self OverUnread $bid]} { $self Compact $bid }
         set xml [$self BucketXml $bid]
         set ts [$self Tick]

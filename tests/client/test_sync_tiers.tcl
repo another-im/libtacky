@@ -526,6 +526,38 @@ test sync-tiers-a-copy-over-an-unreadable-bucket-carries-no-gc {on the open tier
         list $held [tiers_named $names $keys] $gc $kept $dels [tiers_named $names $union]
     } -result {{A1 A2} {L X} {} {old old} {} {A1 A2 L X}}
 
+test sync-tiers-a-copy-over-a-bucket-whose-fetch-failed-carries-no-gc {a bucket the head names whose fetch the server answers with an error (not item-not-found) is one this device never read: a local write still puts its copy up over it, with no gc though this device holds one; the device that wrote that bucket's old entries merges the copy and keeps them, hears of no deletion, and puts the union up} \
+    {*}$tiers_env -body {
+        set o [tiers_other]
+        tiers_up
+        set day [expr {86400 * 1000000}]
+        set now [tacky::clock microseconds]
+        set bid [tiers_bid ex/0]
+        lassign [tiers_keys_in $bid 4 ex/] xk a1 a2 late
+        set names [list $xk X $a1 A1 $a2 A2 $late L]
+        tiers_keep open sync $bid [list [list $xk xval [expr {$now - $day}] 0]] [expr {$now - 100 * $day}]
+        set xml [tiers_bucket_xml $bid [lmap k [list $a1 $a2] { list tacky $k old [expr {$now - 200 * $day}] 777 0 }]]
+        ::drafts_srv put $acc $NS_SYNC $bid [tiers_from $o $NS_SYNC $bid [expr {$now + 1}] $xml]
+        ::drafts_srv put $acc $NS_SYNC head [tiers_from $o $NS_SYNC head [expr {$now + 2}] \
+            [tiers_head_xml [list [list $bid [expr {$now + 1}] 777 [::tacky_sync::Sha $xml] 10]]]]
+        $::_client conn clear
+        $::_client conn fire_ready 0
+        update
+        # The head is answered; the buckets' fetch that follows is refused.
+        ::drafts_srv answer ::drafts_probe_c $acc
+        update
+        ::drafts_srv refuse_read $NS_SYNC remote-server-timeout
+        tiers_settle
+        set read [list [[tier open] blocked $a1] [[tier open] failed]]
+        [tier open] own_set $late mine
+        tiers_settle
+        ::drafts_srv accept $NS_SYNC
+        set up [tiers_open $NS_SYNC $bid $o]
+        lassign [tiers_shape $up] keys gc
+        lassign [tiers_merge_as_a open sync $NS_SYNC $o $bid [list $a1 $a2] $up] kept dels union
+        list $read [tiers_named $names $keys] $gc $kept $dels [tiers_named $names $union]
+    } -result {{1 0} {L X} {} {old old} {} {A1 A2 L X}}
+
 test sync-tiers-the-no-gc-mark-survives-a-restart-and-ages-out {the mark of a copy put up over a bucket this device could not read is kept across a restart: the bucket is not compacted and carries no gc; 90 days later compaction and the gc are back} \
     {*}$tiers_env -body {
         set o [tiers_other]
