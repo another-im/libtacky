@@ -220,6 +220,26 @@ test webxdc-a-clear-update-is-not-taken-where-ours-would-be-refused \
             [llength [tacky webxdc updates -acc $acc -jid $mxChat -app_id $APP]]
     } -result {0 0 0 1 1 0 1 1}
 
+test webxdc-dropped-clear-updates-are-warned-once-per-chat-and-bounded \
+    {clear app messages dropped in a chat are one warning for the chat and then a count; at most CLEAR_DROPPED_MAX chats are remembered, the oldest forgotten first (audit W-L5)} \
+    {*}$wx_common -body {
+        set ::wx_logged {}
+        set savedProc [jlog cget -logproc]
+        set savedLevel [jlog cget -defaultlevel]
+        set savedMax $::tacky_webxdc::CLEAR_DROPPED_MAX
+        jlog configure -logproc {apply {{o} {lappend ::wx_logged [dict get $o -text]}}} -defaultlevel warning
+        set ::tacky_webxdc::CLEAR_DROPPED_MAX 2
+        try {
+            foreach chat {a@x b@x b@x b@x c@x} { $::_client webxdc NoteClearDropped $chat "an update" }
+            set held [$::_client.webxdc info vars ClearDropped]
+            set held [set $held]
+        } finally {
+            jlog configure -logproc $savedProc -defaultlevel $savedLevel
+            set ::tacky_webxdc::CLEAR_DROPPED_MAX $savedMax
+        }
+        list [llength [lsearch -all $::wx_logged "*clear an update in*dropped*"]] $held
+    } -result {3 {b@x 3 c@x 1}}
+
 test webxdc-realtime-data-is-told-live-and-never-stored \
     {the XEP's realtime example from a contact is told as <Realtime> with its bytes; the same with a <delay/> (held offline) is not; neither is a row or an update} \
     {*}$wx_common -body {

@@ -887,9 +887,12 @@ tacky::type tacky_webxdc {
         return $out
     }
 
-    # Chats and instances a clear update or realtime data was dropped in,
-    # logged once each (Observe).
+    # Chats a clear update or realtime data was dropped in (Observe), each
+    # with how many: the first logged as a warning, the rest counted. At
+    # most CLEAR_DROPPED_MAX chats, the oldest forgotten (and warned of
+    # again should it drop more).
     variable ClearDropped {}
+    typevariable CLEAR_DROPPED_MAX 64
 
     # Whether an update or realtime data arriving in the clear in $chat is
     # taken: only where ours would itself go in the clear (Seal), its exact
@@ -923,11 +926,7 @@ tacky::type tacky_webxdc {
         # or told: what came in the clear into an encrypted chat is anyone's
         # word on the way (ClearAccepted).
         if {!$opened && ![$self ClearAccepted $chatJid]} {
-            set thread [string trim [xsearch $msgNode thread -get body]]
-            if {![dict exists $ClearDropped [list $chatJid $thread]]} {
-                dict set ClearDropped [list $chatJid $thread] 1
-                jlog warn "webxdc: clear [expr {$rt ne "" ? "realtime data" : "updates"}] of $thread in $chatJid dropped: the chat is encrypted"
-            }
+            $self NoteClearDropped $chatJid [expr {$rt ne "" ? "realtime data" : "an update"}]
             return 1
         }
         set sender [$client message resolveSender $chatJid $msgNode]
@@ -959,6 +958,24 @@ tacky::type tacky_webxdc {
         set key [if {$originId ne ""} {string cat $originId} else {string cat $serverId}]
         $self StoreUpdate $chatJid $thread $from [dict get $sender is_own] $key $ts $update
         return 1
+    }
+
+    # One clear update or realtime packet dropped in $chat: a warning the
+    # first time for the chat, then counted (a debug line at each power
+    # of ten), the chats bounded (CLEAR_DROPPED_MAX).
+    method NoteClearDropped {chat what} {
+        if {[dict exists $ClearDropped $chat]} {
+            set n [dict incr ClearDropped $chat]
+            if {[string match {1*} $n] && [regexp {^10*$} $n]} {
+                jlog debug "webxdc: $n clear app messages dropped in $chat"
+            }
+            return
+        }
+        while {[dict size $ClearDropped] >= $CLEAR_DROPPED_MAX} {
+            set ClearDropped [dict remove $ClearDropped [lindex [dict keys $ClearDropped] 0]]
+        }
+        dict set ClearDropped $chat 1
+        jlog warn "webxdc: clear $what in $chat dropped: the chat is encrypted (more are counted, not logged)"
     }
 
     # Write one update row and move webxdc_instance's document, summary and
