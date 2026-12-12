@@ -177,12 +177,12 @@ The last recorded run of every rig (`tests/servers/sharded.sh`, then
 table.
 
 <!-- stats:rigs-measured -->
-Measured on 2026-12-12 at commit `5b448429` by tests/servers/sharded.sh: Prosody 4 rigs, ejabberd 4 rigs.
+Measured on 2026-12-12 at commit `373a1c27` by tests/servers/sharded.sh: Prosody 3 rigs, ejabberd 3 rigs.
 
 | server | passed | failed | skipped |
 |---|---:|---:|---:|
-| Prosody | 706 | 1 | 155 |
-| ejabberd | 765 | 0 | 97 |
+| Prosody | 707 | 0 | 155 |
+| ejabberd | 764 | 1 | 97 |
 
 Per suite (passed / failed / skipped), with what the skips named:
 
@@ -236,7 +236,7 @@ Per suite (passed / failed / skipped), with what the skips named:
 | test_jinglefile_jet2.tcl | 2 / 0 / 0 | 2 / 0 / 0 |
 | test_jinglefile_p2p.tcl | 6 / 0 / 1 (turnRig 1) | 7 / 0 / 0 |
 | test_jinglefile_s5b.tcl | 3 / 0 / 0 | 3 / 0 / 0 |
-| test_matrix_gateway.tcl | 0 / 0 / 13 (notProsody 13) | 13 / 0 / 0 |
+| test_matrix_gateway.tcl | 0 / 0 / 13 (notProsody 13) | 12 / 1 / 0 |
 | test_matrix_key_backup.tcl | 0 / 0 / 3 (notProsody 3) | 3 / 0 / 0 |
 | test_mds.tcl | 6 / 0 / 0 | 6 / 0 / 0 |
 | test_megolm_dm.tcl | 8 / 0 / 1 (uploadOnDomain 1) | 8 / 0 / 1 (uploadOnDomain 1) |
@@ -266,7 +266,7 @@ Per suite (passed / failed / skipped), with what the skips named:
 | test_muc_readers.tcl | 3 / 0 / 0 | 3 / 0 / 0 |
 | test_muc_rejoin.tcl | 25 / 0 / 0 | 25 / 0 / 0 |
 | test_muc_removal.tcl | 3 / 0 / 0 | 3 / 0 / 0 |
-| test_muc_server_joins.tcl | 9 / 1 / 5 (notProsody 5) | 9 / 0 / 6 (notEjabberd 6) |
+| test_muc_server_joins.tcl | 10 / 0 / 5 (notProsody 5) | 9 / 0 / 6 (notEjabberd 6) |
 | test_mucservice.tcl | 6 / 0 / 0 | 6 / 0 / 0 |
 | test_mucsub.tcl | 0 / 0 / 15 (notProsody 15) | 15 / 0 / 0 |
 | test_mute_sync.tcl | 5 / 0 / 0 | 5 / 0 / 0 |
@@ -397,5 +397,5 @@ Skipped on every rig measured (74):
 
 Failed in this run:
 
-- Prosody `test_muc_server_joins.tcl` muc-server-joins-int-second-device-same-nick-prosody
+- ejabberd `test_matrix_gateway.tcl` matrix-int-an-encrypted-dm-both-ways
 <!-- /stats:rigs-measured -->

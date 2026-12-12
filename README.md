@@ -4,7 +4,7 @@ An XMPP client library in Tcl 9, Rust and C. It holds the protocol, the
 local store, end-to-end encryption, calls and file transfer. Apps talk to it
 through one JSON API. Tcl programs and gateways load its packages directly.
 
-Version 1.4.0-beta3. Licence GPL-3.0-or-later.
+Version 1.4.0-beta4. Licence GPL-3.0-or-later.
 
 ## What you get
 
@@ -108,8 +108,8 @@ Calls use one native media backend per build, chosen by `MEDIA_BACKEND`.
 | **livekit** | C | `ext/livekit`: the `tacky::livekit` binding of the LiveKit client (and `tacky::matrixrtc` over it) | 1,176 | 271 | 95.7 % lines |
 |  | Rust | `tacky-livekit`: LiveKit's signalling, its frame end-to-end encryption and the outbound key policy, without I/O, with a C ABI | 3,121 | 1,545 | 98.0 % lines |
 | **media** | Tcl | `tacky/media`: the call media contract and its backends | 1,797 | 2,470 | 97.1 % procs |
-|  | C | `ext/media`: the binding; `tacky-media`: the media C API over libdatachannel, with audio (Opus) and video (VP8) engines | 10,553 | 11,766 | -- |
-|  | C++ | `tacky-media/webrtc`: the same C API over libwebrtc | 5,939 | 554 | -- |
+|  | C | `ext/media`: the binding; `tacky-media`: the media C API over libdatachannel, with audio (Opus) and video (VP8) engines | 10,553 | 11,858 | -- |
+|  | C++ | `tacky-media/webrtc`: the same C API over libwebrtc | 5,992 | 554 | -- |
 | **mtproto** | C | `ext/mtproto`: the `tacky::mtproto` binding; the secret chats' protocol is tacky/xmpp's | 346 | 192 | 97.6 % lines |
 |  | Rust | `tacky-mtproto`: MTProto 2.0's end-to-end encryption (Telegram's secret chats), with a C ABI | 538 | 669 | 99.9 % lines |
 | **olm** | C | `ext/olm`: the `tacky::olm` binding of Olm and Megolm; Matrix above it is the client's | 1,155 | 403 | 99.8 % lines |
@@ -120,7 +120,7 @@ Calls use one native media backend per build, chosen by `MEDIA_BACKEND`.
 |  | Rust | `tacky-otr`: OTR version 3's DSA keys, AKE keys, data keys and SMP, with a C ABI | 1,537 | 1,115 | 99.6 % lines |
 | **xmpp** | Tcl | `tacky/xmpp`: the session, the client modules, the XEP-0114 component, the in-process test driver | 122,868 | 227,331 | 98.6 % procs |
 | everything else | C, Tcl, Python, sh, make, CMake | embed/, examples/, tools/, test runner, build files; not in the total | 13,266 | 7,713 | -- |
-| **total** (without *everything else*) | Tcl 130,089 · C/C++ 26,332 · Rust 26,165 | | **182,586** | **271,843** | Tcl 98.6 % procs · Rust 98.6 % lines · C 97.7 % lines |
+| **total** (without *everything else*) | Tcl 130,089 · C/C++ 26,385 · Rust 26,165 | | **182,639** | **271,935** | Tcl 98.6 % procs · Rust 98.6 % lines · C 97.7 % lines |
 
 *code*: lines of code, no blanks, comments or generated files. *tests*: lines of test code for that part. The total leaves out *everything else*. *coverage*: Tcl counts procedures called, Rust and C count lines run, from the `make coverage-all` run on 2026-12-12 at commit `5b448429d`.
 <!-- /stats:architecture -->
@@ -162,7 +162,7 @@ Nothing has been checked by hand against public servers or other clients
 yet. That is why no feature is DONE.
 
 <!-- stats:summary -->
-182,586 lines of code, 271,843 lines of tests (38,829 of them integration suites), 14,226 test cases. Coverage: Tcl 98.6 % procs · Rust 98.6 % lines · C 97.7 % lines (`make coverage-all` on 2026-12-12 at commit `5b448429d`).
+182,639 lines of code, 271,935 lines of tests (38,829 of them integration suites), 14,226 test cases. Coverage: Tcl 98.6 % procs · Rust 98.6 % lines · C 97.7 % lines (`make coverage-all` on 2026-12-12 at commit `5b448429d`).
 <!-- /stats:summary -->
 
 <!-- stats:tests -->

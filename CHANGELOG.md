@@ -1,6 +1,11 @@
 # Changes
 
-## Unreleased
+## 1.4.0-beta4 — 2026-12-12
+
+The fourth beta of the 1.4 line; no C ABI change. The webrtc backend holds
+no audio device module and polls nothing without a call, and libwebrtc's
+own info lines go to the host as debug. The update from 1.3.x stays
+one-way, as 1.4.0-beta1 says.
 
 Fixed
 - **No audio device module without a call** (the webrtc backend, since
@@ -9,8 +14,8 @@ Fixed
   module's watch asked it four times a second whether it played and
   recorded, a pair of info lines in the host's log each time. The
   microphone was never opened (the module only connected to the sound
-  server), but the module and its watch ran with no call. The factory and module are now made by the first pc and dropped
-  with the last; the device list without a call makes a module of its own
+  server), but the module and its watch ran with no call. The factory
+  and module are now made by the first pc and dropped with the last; the device list without a call makes a module of its own
   and drops it; the watch asks nothing about a side no call started.
   libwebrtc's info and verbose lines reach the host as debug, its warnings
   as warnings and its errors as errors.
