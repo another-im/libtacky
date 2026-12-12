@@ -49,9 +49,27 @@ An entry is `(ns, key) → value`, with a stamp and its writer:
 - `dev`: the writing device's OMEMO device id. It breaks a tie of `ts`.
 - `del`: a tombstone (a deleted key), kept 90 days.
 
-Limits per node (each tier, §3): 1 MiB of keys and values together, 4096
-entries (tombstones count), 48 KiB per bucket. A write past one is refused
-(`TACKY SYNC FULL`) and changes nothing.
+Limits per node (each tier, §3), keys and values together, tombstones
+counting as entries:
+
+| tier | bytes | entries | per bucket |
+|---|---|---|---|
+| open, since 1.3.11 | 4 MiB | 16384 | 128 KiB |
+| open, 1.3.0 to 1.3.10 | 1 MiB | 4096 | 48 KiB |
+| verified, secret | 1 MiB | 4096 | 48 KiB |
+
+A write past one is refused (`TACKY SYNC FULL`) and changes nothing. The
+limits bound a device's own writes only; what the node holds is merged
+whatever its size. Entries spread unevenly, so a bucket can be full before
+the node is. A bucket of 128 KiB sealed stays under a 256 KiB stanza; on
+the server the open node can take about 6 MiB (base64 and the envelopes).
+
+A device of 1.3.10 beside a store past its limits: it reads, merges and
+publishes merged buckets as before (its merge has no limit) and drops
+nothing of anybody's; its own writes are refused with `TACKY SYNC FULL`
+while the store is past 1 MiB or 4096 entries (a delete too, which that
+version counts as a write), and into any bucket past 48 KiB. It is
+read-only there until it updates.
 
 ## 3. The store on the wire
 

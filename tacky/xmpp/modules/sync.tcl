@@ -180,6 +180,13 @@ tacky::type tacky_sync {
     typevariable MAX_BUCKET 49152
     typevariable MAX_BYTES 1048576
     typevariable MAX_ENTRIES 4096
+    # The open tier's own, since 1.3.11 (the hosts' entries: 4 MiB, by the
+    # owner's ruling of 2026-12-12); the verified and secret tiers keep the
+    # three above. 64 buckets of 128 KiB leave room for 4 MiB spread
+    # unevenly, and a sealed bucket stays under a 256 KiB stanza.
+    typevariable OPEN_MAX_BUCKET 131072
+    typevariable OPEN_MAX_BYTES 4194304
+    typevariable OPEN_MAX_ENTRIES 16384
     typevariable MAX_NS 64
     # Tombstones are kept this long before the bucket's newest entry (or
     # now, when that is earlier); a gc is believed up to GC_SKEW_US past
@@ -450,6 +457,12 @@ tacky::type tacky_sync {
     proc EntrySize {ekey e} {
         expr {[string length [encoding convertto utf-8 $ekey]] - 1
               + [string length [encoding convertto utf-8 [dict get $e value]]]}
+    }
+
+    # {entries bytes bucket}: this tier's limits (the open tier's are its own).
+    method Limits {} {
+        if {$Tier eq "open"} { return [list $OPEN_MAX_ENTRIES $OPEN_MAX_BYTES $OPEN_MAX_BUCKET] }
+        list $MAX_ENTRIES $MAX_BYTES $MAX_BUCKET
     }
 
     method Totals {} {
@@ -1040,17 +1053,18 @@ tacky::type tacky_sync {
         lassign [$self Totals] n bytes
         set add [EntrySize $k $e]
         if {$mine eq ""} { incr n } else { incr bytes -[EntrySize $k $mine] }
-        if {$n > $MAX_ENTRIES || $bytes + $add > $MAX_BYTES} {
+        lassign [$self Limits] maxEntries maxBytes maxBucket
+        if {$n > $maxEntries || $bytes + $add > $maxBytes} {
             return -code error -errorcode {TACKY SYNC FULL} \
-                "sync: the store would hold more than $MAX_ENTRIES entries or $MAX_BYTES bytes"
+                "sync: the store would hold more than $maxEntries entries or $maxBytes bytes"
         }
         set old [dict getdef $Buckets $bid ""]
         dict set b entries $k $e
         dict set Buckets $bid $b
-        if {[string length [encoding convertto utf-8 [$self BucketXml $bid]]] > $MAX_BUCKET} {
+        if {[string length [encoding convertto utf-8 [$self BucketXml $bid]]] > $maxBucket} {
             if {$old eq ""} { dict unset Buckets $bid } else { dict set Buckets $bid $old }
             return -code error -errorcode {TACKY SYNC FULL} \
-                "sync: the key's bucket would pass $MAX_BUCKET bytes"
+                "sync: the key's bucket would pass $maxBucket bytes"
         }
         dict set Dirty $bid 1
         $self SaveBucket $bid
@@ -1150,8 +1164,9 @@ tacky::type tacky_sync {
 
     tackymethod status {args} {
         lassign [$self Totals] n bytes
-        dict create state $State entries $n bytes $bytes max_entries $MAX_ENTRIES \
-            max_bytes $MAX_BYTES pending [dict size $Dirty]
+        lassign [$self Limits] maxEntries maxBytes
+        dict create state $State entries $n bytes $bytes max_entries $maxEntries \
+            max_bytes $maxBytes pending [dict size $Dirty]
     }
 
     # -- internal ------------------------------------------------------------

@@ -4173,7 +4173,7 @@ The account's sync store (https://ns.another.im/sync/0, docs/protocol/sync-0.md)
 
 `SyncPage`: Since 1.3.0-rc8. A page of `sync list`, in key order. `entries`: The page's entries. `last`: The last key of this page, for the next `-after`; empty for an empty page. `more`: More entries follow: ask again with `-after` the last key.
 
-`SyncStatus`: Since 1.3.0-rc8. The state of an account's sync store (`sync status`). `bytes`: Bytes of keys and values held. `entries`: Entries held, tombstones included. `max_bytes`: The account's limit of bytes (1 MiB). `max_entries`: The account's limit of entries (4096). `pending`: Buckets changed here and not yet on the server. `state`: `local`: no OMEMO identity or no private PEP, entries stay on this device; `offline`: not connected; `reading`: the first read of this session is under way; `ready`: in step with the server.
+`SyncStatus`: Since 1.3.0-rc8. The state of an account's sync store (`sync status`). `bytes`: Bytes of keys and values held. `entries`: Entries held, tombstones included. `max_bytes`: The account's limit of bytes (4 MiB since 1.3.11; 1 MiB before). `max_entries`: The account's limit of entries (16384 since 1.3.11; 4096 before). `pending`: Buckets changed here and not yet on the server. `state`: `local`: no OMEMO identity or no private PEP, entries stay on this device; `offline`: not connected; `reading`: the first read of this session is under way; `ready`: in step with the server.
 
 Events:
 

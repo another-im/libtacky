@@ -2879,8 +2879,8 @@
       "fields": {
         "bytes": {"type": "int", "required": true, "doc": "Bytes of keys and values held."},
         "entries": {"type": "int", "required": true, "doc": "Entries held, tombstones included."},
-        "max_bytes": {"type": "int", "doc": "The account's limit of bytes (1 MiB)."},
-        "max_entries": {"type": "int", "doc": "The account's limit of entries (4096)."},
+        "max_bytes": {"type": "int", "doc": "The account's limit of bytes (4 MiB since 1.3.11; 1 MiB before)."},
+        "max_entries": {"type": "int", "doc": "The account's limit of entries (16384 since 1.3.11; 4096 before)."},
         "pending": {"type": "int", "doc": "Buckets changed here and not yet on the server."},
         "state": {"type": "string", "required": true, "doc": "`local`: no OMEMO identity or no private PEP, entries stay on this device; `offline`: not connected; `reading`: the first read of this session is under way; `ready`: in step with the server."}
       }

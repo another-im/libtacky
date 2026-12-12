@@ -25,6 +25,12 @@ Added
   it publishes its own copy over it. The lists libtacky kept on nodes of
   their own move into it (Changed, below; docs/protocol/sync-0.md §3, §6,
   §7.4, §7.5). Devices of 1.3.10 ignore the two new nodes.
+- The sync store's open tier holds 4 MiB and 16384 entries, 128 KiB a
+  bucket (1 MiB, 4096 and 48 KiB before; the owner's ruling); `sync
+  status` says so. The verified and secret tiers keep the old limits. A
+  1.3.10 device beside a store past its own limits loses nothing and drops
+  nothing: it reads and merges, and its own writes are refused (`TACKY
+  SYNC FULL`) until it updates (docs/protocol/sync-0.md §2).
 - XEP-0378 OTR discovery: `urn:xmpp:otr:0` is advertised while
   `otr_enabled` is on, and a contact's device announcing it is
   `otr_capable` (and the one a bare `otr start` asks first), as one

@@ -174,20 +174,31 @@ test sync-refuses-bad-arguments {the reserved namespace, a malformed one, an emp
         lappend out [dict get [$::_client sync status] entries]
     } -result {BAD_NS BAD_NS BAD_KEY BAD_KEY BAD_VALUE BAD_VALUE 0}
 
-test sync-bucket-limit {a write that would take its bucket past 48 KiB is refused and the bucket stays as it was} \
+test sync-bucket-limit {a write that would take its bucket past 128 KiB (the open tier's, since 1.3.11) is refused and the bucket stays as it was} \
     {*}$sync_env -body {
         sync_up
         set bid [sync_bid shared a]
         # Keys in one bucket.
         set keys {}
-        for {set i 0} {[llength $keys] < 4} {incr i} {
+        for {set i 0} {[llength $keys] < 9} {incr i} {
             if {[sync_bid shared k$i] eq $bid} { lappend keys k$i }
         }
-        foreach k [lrange $keys 0 2] { $::_client sync set -ns shared -key $k -value [string repeat y 16000] }
-        set code [catch {$::_client sync set -ns shared -key [lindex $keys 3] -value [string repeat y 16000]} m o]
-        list $code [lindex [dict get $o -errorcode] 2] [dict get [$::_client sync get -ns shared -key [lindex $keys 3]] exists] \
+        foreach k [lrange $keys 0 7] { $::_client sync set -ns shared -key $k -value [string repeat y 16000] }
+        set code [catch {$::_client sync set -ns shared -key [lindex $keys 8] -value [string repeat y 16000]} m o]
+        list $code [lindex [dict get $o -errorcode] 2] [dict get [$::_client sync get -ns shared -key [lindex $keys 8]] exists] \
             [dict get [$::_client sync status] entries]
-    } -result {1 FULL 0 3}
+    } -result {1 FULL 0 8}
+
+test sync-open-tier-holds-four-mebibytes {the open tier takes more than the 1 MiB of 1.3.10: 80 values of 16000 bytes go in, and status names 4 MiB and 16384 entries} \
+    {*}$sync_env -body {
+        sync_up
+        set n 0
+        for {set i 0} {$i < 80} {incr i} {
+            if {![catch {$::_client sync set -ns shared -key big$i -value [string repeat y 16000]}]} { incr n }
+        }
+        set st [$::_client sync status]
+        list $n [expr {[dict get $st bytes] > 1048576}] [dict get $st max_bytes] [dict get $st max_entries]
+    } -result {80 1 4194304 16384}
 
 test sync-list-pages {list pages a namespace in key order, with a prefix, after a key, tombstones only when asked} \
     {*}$sync_env -body {

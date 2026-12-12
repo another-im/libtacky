@@ -303,7 +303,7 @@ test sync-tiers-the-limits-are-per-node {a bucket full on the open node leaves t
     {*}$tiers_env -body {
         tiers_up
         set bid [tiers_bid ex/0]
-        foreach k [tiers_keys_in $bid 3 h shared] {
+        foreach k [tiers_keys_in $bid 8 h shared] {
             $::_client sync set -ns shared -key $k -value [string repeat y 16000]
         }
         set T [tier verified]
