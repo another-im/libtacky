@@ -114,6 +114,12 @@ Changed
   (1.3.10 devices go on with them alone). No device makes
   seeds while the secret tier's read failed or its entry there is not
   readable yet (docs/protocol/sync-0.md §7.4, megolm-0.md §8.2).
+- A WebXDC update or realtime data arriving in the clear in a chat or room
+  where ours would go sealed (its OMEMO on, the contact not one without
+  any OMEMO) is dropped, never filed or told, live or from the archive.
+  Updates sent in the clear before OMEMO was turned on in a chat are no
+  longer taken from the archive by a device catching up afterwards, and
+  Cheogram's clear updates in an OMEMO chat are not read.
 - WebXDC realtime data is sent in the form Cheogram and Monocles send and
   read, `<x xmlns='urn:xmpp:webxdc:0'><data/></x>` in a no-store chat
   message (groupchat in a room), instead of XEP-0491's headline with a

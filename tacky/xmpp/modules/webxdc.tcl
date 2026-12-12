@@ -79,6 +79,19 @@ if 0 {
     an encrypted Matrix chat they are refused with that module's error
     (message RefuseSecret).
 
+    Read symmetrically (since 1.4.0): an update or realtime data that
+    arrives in the clear is taken only where ours would itself go in the
+    clear (ClearAccepted: OMEMO off for the chat, or a contact with no
+    OMEMO at all where the default turned it on); elsewhere it is dropped,
+    logged once per chat and instance, never filed or told -- a peer's, a
+    room occupant's or our own carbon or reflection, live or from the
+    archive. message.tcl Classify says whether it was opened from an
+    envelope (the node's omemo_profile or matrix_decrypted). The cost:
+    updates sent in the clear before OMEMO was turned on in a chat are not
+    taken from the archive by a device that catches up afterwards (nothing
+    records when a chat's encryption was turned on), and Cheogram's clear
+    updates in an OMEMO chat are not read.
+
     Missing (WIP): no disco feature (the XEP defines none); the host
     renders and sandboxes the app (and rate-limits it: webxdc's
     sendUpdateInterval 10000, sendUpdateMaxSize MAX_PAYLOAD).
@@ -814,16 +827,42 @@ tacky::type tacky_webxdc {
         ::tacky::core::zip::extract $part [dict replace $entry offset 0]
     }
 
+    # Chats and instances a clear update or realtime data was dropped in,
+    # logged once each (Observe).
+    variable ClearDropped {}
+
+    # Whether an update or realtime data arriving in the clear in $chat is
+    # taken: only where ours would itself go in the clear (Seal): OMEMO off
+    # for the chat, or a contact with no OMEMO at all where the chat's
+    # default turned it on (omemo DefaultPlaintext).
+    method ClearAccepted {chat} {
+        if {![$client has omemo]} { return 1 }
+        if {[catch {$client omemo IsEnabled $chat} on] || !$on} { return 1 }
+        if {![catch {$client omemo DefaultPlaintext $chat} plain] && $plain} { return 1 }
+        return 0
+    }
+
     # A message of the chat carrying <x xmlns='urn:xmpp:webxdc:0'/> or a
     # realtime <data/> (message.tcl Classify, after any decryption): 1 when
     # it is one (and so no row), else 0. $ids is Classify's {serverId ownId
     # originId}; $live 1 for a stanza arriving now, undelayed.
-    method Observe {chatJid msgNode ts ids live} {
+    method Observe {chatJid msgNode ts ids live {opened 0}} {
         set rt [webxdc::parse_realtime $msgNode]
         set update ""
         if {$rt eq ""} {
             set update [webxdc::parse_update $msgNode]
             if {$update eq ""} { return 0 }
+        }
+        # A clear one where our own would go sealed is dropped, never filed
+        # or told: what came in the clear into an encrypted chat is anyone's
+        # word on the way (ClearAccepted).
+        if {!$opened && ![$self ClearAccepted $chatJid]} {
+            set thread [string trim [xsearch $msgNode thread -get body]]
+            if {![dict exists $ClearDropped [list $chatJid $thread]]} {
+                dict set ClearDropped [list $chatJid $thread] 1
+                jlog warn "webxdc: clear [expr {$rt ne "" ? "realtime data" : "updates"}] of $thread in $chatJid dropped: the chat is encrypted"
+            }
+            return 1
         }
         set sender [$client message resolveSender $chatJid $msgNode]
         set from [dict get $sender sender_id]

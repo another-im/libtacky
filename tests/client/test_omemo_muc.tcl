@@ -2657,6 +2657,28 @@ test omemo-muc-webxdc-sealed-update-of-a-member-is-filed-under-its-occupant-id {
             }] [expr {[llength [::t::rows]] - $before}]
     } -result {{{occ-romeo {{"move":"e4"}}}} 0}
 
+test omemo-muc-webxdc-a-clear-update-in-an-encrypted-room-is-dropped {a member's update and realtime data in the clear in a room whose OMEMO 2 is on are neither filed nor told (where ours would go sealed)} \
+    {*}$::t::common -body {
+        ::t::privateRoom v2
+        set before [llength [::t::rows]]
+        c conn feed [j message -from $::t::ROOM/romeo -to $::t::JFULL -type groupchat -id gcx1 {
+            j thread -body $::t::APP
+            j x -ns urn:xmpp:webxdc:0 { j json -ns urn:xmpp:json:0 -body {{"move":"clear"}} }
+            j stanza-id -ns urn:xmpp:sid:0 -id rscx1 -by $::t::ROOM
+            j occupant-id -ns urn:xmpp:occupant-id:0 -id occ-romeo
+        }]
+        c conn feed [j message -from $::t::ROOM/romeo -to $::t::JFULL -type groupchat -id gcx2 {
+            j thread -body $::t::APP
+            j no-store -ns urn:xmpp:hints
+            j x -ns urn:xmpp:webxdc:0 { j data -ns urn:xmpp:webxdc:0 -body aGk= }
+            j occupant-id -ns urn:xmpp:occupant-id:0 -id occ-romeo
+        }]
+        ::t::settle
+        set realtime [lmap e $::_emitted { if {[lrange $e 0 1] ne {webxdc <Realtime>}} continue; set e }]
+        list [c webxdc updates -jid $::t::ROOM?join -app_id $::t::APP] [llength $realtime] \
+            [expr {[llength [::t::rows]] - $before}]
+    } -result {{} 0 0}
+
 # -- Albums (since 1.3.0-rc1) ------------------------------------------------
 #
 # A room whose members all read OMEMO 2 and that can reference a message

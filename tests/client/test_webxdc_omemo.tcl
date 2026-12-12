@@ -242,4 +242,68 @@ test webxdc-omemo-sealed-realtime-data-is-told \
     } -result [list [list [list -jid romeo@montague.lit -app_id 018fe972-ea89-7f4b-90f8-729b85b7f32d \
         -from romeo@montague.lit -data hi]] {} 0]
 
+# A clear update and Cheogram's clear realtime data from romeo, and the
+# carbon of a clear update of our own other device's, as they would come.
+proc ::test::wxo::clearOnes {} {
+    variable RFULL; variable JFULL; variable JBARE; variable ROMEO; variable APP; variable NS_WX
+    c conn feed [j message -from $RFULL -to $JFULL -type chat -id cu1 {
+        j thread -body $::test::wxo::APP
+        j x -ns $::test::wxo::NS_WX { j json -ns urn:xmpp:json:0 -body {{"move":"clear"}} }
+        j store -ns urn:xmpp:hints
+    }]
+    c conn feed [j message -from $RFULL -to $JFULL -type chat -id cr1 {
+        j thread -body $::test::wxo::APP
+        j no-store -ns urn:xmpp:hints
+        j x -ns $::test::wxo::NS_WX { j data -ns $::test::wxo::NS_WX -body aGk= }
+    }]
+    c conn feed [j message -from $JBARE -to $JFULL {
+        j sent -ns urn:xmpp:carbons:2 {
+            j forwarded -ns urn:xmpp:forward:0 {
+                j message -type chat -id cu2 -from $::test::wxo::JBARE/phone -to $::test::wxo::ROMEO {
+                    j thread -body $::test::wxo::APP
+                    j x -ns $::test::wxo::NS_WX { j json -ns urn:xmpp:json:0 -body {{"mine":1}} }
+                }
+            }
+        }
+    }]
+    settle
+}
+
+test webxdc-omemo-a-clear-update-into-an-encrypted-chat-is-dropped \
+    {with romeo's chat encrypted (his :2 device known, OMEMO on by default), a clear update and clear realtime data from him, and the carbon of a clear update of our own other device, are neither filed nor told, and make no row (Cheogram sends updates in the clear in an OMEMO chat)} \
+    {*}$::test::wxo::env -body {
+        ::test::wxo::up
+        ::test::wxo::romeoOffers v2
+        c omemo envelope_check $::test::wxo::ROMEO
+        ::test::wxo::settle
+        ::test::wxo::clearOnes
+        list [c omemo IsEnabled $::test::wxo::ROMEO] \
+            [c webxdc updates -jid $::test::wxo::ROMEO -app_id $::test::wxo::APP] \
+            [::test::wxo::events <Update>] [::test::wxo::events <Realtime>] [llength [::test::wxo::rows]]
+    } -result {1 {} {} {} 0}
+
+test webxdc-omemo-a-clear-update-from-a-contact-with-no-omemo-is-filed \
+    {a contact with no OMEMO at all, where the default turned OMEMO on, gets ours in the clear (DefaultPlaintext), and his clear update and realtime data are filed and told as in a clear chat} \
+    {*}$::test::wxo::env -body {
+        ::test::wxo::up
+        c omemo envelope_check $::test::wxo::ROMEO
+        ::test::wxo::settle
+        ::test::wxo::clearOnes
+        list [c omemo DefaultPlaintext $::test::wxo::ROMEO] \
+            [lmap u [c webxdc updates -jid $::test::wxo::ROMEO -app_id $::test::wxo::APP] {
+                list [dict get $u sender] [dict get $u payload]
+            }] [llength [::test::wxo::events <Realtime>]]
+    } -result {1 {{romeo@montague.lit {{"move":"clear"}}} {juliet@capulet.lit {{"mine":1}}}} 1}
+
+test webxdc-omemo-a-clear-update-is-filed-once-omemo-is-off \
+    {with the chat's OMEMO switched off, the same clear update and data are filed and told} \
+    {*}$::test::wxo::env -body {
+        ::test::wxo::up
+        ::test::wxo::romeoOffers v2
+        c omemo set_enabled -jid $::test::wxo::ROMEO -value 0
+        ::test::wxo::clearOnes
+        list [llength [c webxdc updates -jid $::test::wxo::ROMEO -app_id $::test::wxo::APP]] \
+            [llength [::test::wxo::events <Realtime>]]
+    } -result {2 1}
+
 cleanupTests

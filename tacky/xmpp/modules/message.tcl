@@ -15427,9 +15427,12 @@ tacky::type tacky_message {
         }
         if {$sealed} { $self ObserveMeeting $chatJid $msgNode $serverId }
         # XEP-0491 (webxdc.tcl): an app's state update or realtime data,
-        # read as it was opened, is the instance's and never a row.
+        # read as it was opened, is the instance's and never a row; one
+        # that came in the clear is taken only where ours would go so.
         if {[$client has webxdc]
-                && [$client webxdc Observe $chatJid $msgNode $ts $ids $LiveUndelayed]} {
+                && [$client webxdc Observe $chatJid $msgNode $ts $ids $LiveUndelayed \
+                    [expr {[dict exists $msgNode omemo_profile]
+                        || [dict exists $msgNode matrix_decrypted]}]]} {
             return [dict create verdict drop timestamp $ts]
         }
         # Read ahead of its turn and not opened (omemo_sealed, the peek):
