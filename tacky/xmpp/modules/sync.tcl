@@ -216,6 +216,10 @@ tacky::type tacky_sync {
     # cut the read, an identity made): only it publishes over an
     # unverified item.
     variable SessionRead 0
+    # A re-read's buckets to fetch by id whatever the head says: those the
+    # read before left out as unverified or not openable here (a head put
+    # up since, ours say, need not name them).
+    variable Again {}
     # 1 when this read found the head unverified.
     variable HeadUnverified 0
     # bid -> {entries {NS\0KEY {value V ts T dev D del 0|1 u 0|1}} gc G}
@@ -580,6 +584,12 @@ tacky::type tacky_sync {
     # our trust's sake).
     method StartRead {session} {
         set SessionRead $session
+        set Again {}
+        if {!$session} {
+            foreach bid [concat [dict keys $Unverified] [dict keys $UnreadBids]] {
+                if {[IsBid $bid] && $bid ni $Again} { lappend Again $bid }
+            }
+        }
         set Unverified {}
         set UnverifiedLines {}
         set HeadUnverified 0
@@ -756,6 +766,9 @@ tacky::type tacky_sync {
             # A line with no digest (an unverified bucket a head put up
             # over an unverified one names, ReadDone) is always read.
             if {[dict get $l sha] eq "" || [dict getdef $Seen $bid ""] ne [dict get $l sha]} { lappend want $bid }
+        }
+        foreach bid $Again {
+            if {$bid ni $want} { lappend want $bid }
         }
         set Fetching $want
         if {![llength $want]} {

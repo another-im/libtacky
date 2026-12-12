@@ -356,17 +356,21 @@ test sync-tiers-a-store-kept-by-1.3.10-is-the-open-tier {the open tier reads the
 
 # -- what a read left unknown (blocked, failed) ---------------------------------
 
-test sync-tiers-blocked-names-a-key-whose-bucket-did-not-open-here {after a session's read a key whose bucket on the verified node was signed by an own device not verified here is blocked, a key of another bucket is not; once the user verifies that device the re-read opens it and the key is blocked no more} \
+test sync-tiers-blocked-names-a-key-whose-bucket-did-not-open-here {a key whose bucket on the verified node was signed by an own device not verified here (it came as an event, after this device's own head went up without it) is blocked, a key of another bucket is not; once the user verifies that device the re-read fetches that bucket by its id though the head on the node does not name it, opens it, and the key is blocked no more} \
     {*}$tiers_env -body {
         set o [tiers_other]
         tiers_up
         set bid [tiers_bid ex/k]
+        set other [lindex [lmap k {ex/a ex/b ex/c ex/d} { if {[tiers_bid $k] eq $bid} continue; set k }] 0]
+        # This device's own head goes up, naming its bucket alone.
+        [tier verified] own_set $other here
+        tiers_settle
         set ts [expr {[tacky::clock microseconds] + 10}]
         set xml [tiers_bucket_xml $bid [list [list tacky ex/k theirs $ts 777 0]]]
-        ::drafts_srv put $acc $NODE_V $bid [tiers_from $o $NODE_V $bid [expr {$ts + 1}] $xml]
-        $::_client conn fire_ready 0
+        set item [tiers_from $o $NODE_V $bid [expr {$ts + 1}] $xml]
+        ::drafts_srv put $acc $NODE_V $bid $item
+        tiers_event $NODE_V $bid $item
         tiers_settle
-        set other [lindex [lmap k {ex/a ex/b ex/c ex/d} { if {[tiers_bid $k] eq $bid} continue; set k }] 0]
         set out [list [[tier verified] blocked ex/k] [[tier verified] blocked $other] [[tier verified] failed]]
         ::drafts_h::verify $::_client $acc $o
         tiers_settle
@@ -399,7 +403,8 @@ test sync-tiers-a-bucket-named-with-no-digest-is-read {a head this device put up
         $::_client conn fire_ready 0
         tiers_settle
         set head [::tacky::core::xml::parse [tiers_open $NODE_V head $o]]
-        set out [list [xsearch $head b -get @id] [xsearch $head b -get @sha] [[tier verified] own_get ex/late]]
+        set line [lindex [lmap b [xsearch $head b] { if {[xsearch $b -get @id] ne $bid} continue; set b }] 0]
+        set out [list [xsearch $line -get @id] [xsearch $line -get @sha] [[tier verified] own_get ex/late]]
         ::drafts_h::verify $::_client $acc $o
         tiers_settle
         lappend out [dict get [[tier verified] own_get ex/late] value]
