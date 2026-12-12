@@ -56,6 +56,10 @@ Added
   through a new bounded zip reader, `tacky::core::zip` (32 MiB, 2000
   entries, 16 MiB a file, 64 MiB together; bombs, traversal, encryption
   and zip64 refused).
+- `file upload` takes the bytes from the host (`data`, base64, with
+  `name`) instead of a `path`, at most 64 MiB: the browser build's page
+  keeps a file's bytes itself. With `encrypt` 1 it answers the
+  `aesgcm://` url, sending nothing to anyone.
 - Two well-known `shared` keys of the sync store, kept by hosts:
   `gif/<sha256>` and `app/<sha256>`, an account's saved GIFs and saved
   WebXDC apps, each with an `aesgcm://` link to its bytes on the

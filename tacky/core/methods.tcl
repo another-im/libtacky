@@ -434,7 +434,7 @@ namespace eval ::tacky::core::wire {
         file/trusted_senders {acc}
         file/uncache {acc}
         file/untrust_sender {acc}
-        file/upload {acc encrypt id path}
+        file/upload {acc encrypt id}
         gateway/prompt {acc jid}
         gateway/register {acc form jid}
         gateway/registration {acc jid}

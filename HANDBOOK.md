@@ -2077,8 +2077,8 @@ Attachments on disk: downloads, reads, exports, and the direct (Jingle) file off
     file trusted_senders {acc: jid}                             -> [TrustedSender]
     file uncache {acc: jid, path?: string, url?: string}
     file untrust_sender {acc: jid, jid?: jid, occupant_id?: string, room?: jid} -> [TrustedSender]
-    file upload {acc: jid, encrypt: bool, id: string, path: string, hide?: string, name?: string,
-                 peer?: jid}   -> string
+    file upload {acc: jid, encrypt: bool, id: string, data?: base64, hide?: string, name?: string,
+                 path?: string, peer?: jid}   -> string
 
     FileDescribeReply = {downloaded?: bool, encrypted?: bool, hash?: string, localpath?: string,
                          verified?: bool, ...}

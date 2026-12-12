@@ -832,6 +832,7 @@ tacky::type ::tacky::core::wire::jsonify_type {
         file/set_thumbnail      {data base64}
         storage/encrypt         {key base64 deviceKey base64}
         webxdc/send_realtime    {data base64}
+        file/upload             {data base64}
         webxdc/describe         {data base64}
         webxdc/file             {data base64}
         webxdc/inspect          {data base64}

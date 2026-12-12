@@ -131,7 +131,7 @@ catch {package require tacky::crypto}
 #       -> {hash H downloaded 0|1 localpath P encrypted 0|1}
 #   $client file export   -url U | -path P -to DEST [-command {cb ok}]
 #   $client file plain_copy -url U | -path P [-command {cb $path}] ;# a scratch copy, for an external app
-#   $client file upload   -id ID -path P [-name N] [-encrypt 0|1] [-hide 0|1|name] [-peer CHAT] \
+#   $client file upload   -id ID -path P | -data BYTES [-name N] [-encrypt 0|1] [-hide 0|1|name] [-peer CHAT] \
 #       -command {cb $getUrl} [-onerror {cb $why}] ;# "" on failure, or $why with -onerror
 #   $client file slot     -name N -size BYTES [-mime M] \
 #       -command {cb $slotDict} [-onerror {cb $why}]
@@ -191,6 +191,8 @@ tacky::type tacky_file {
     typevariable TIMEOUT_MS 60000
     typevariable BACKSTOP_MS [expr {6 * 3600 * 1000}]
     typevariable PARTIALS_MAX 16
+    # The most bytes `upload -data` takes (a host's bytes in memory).
+    typevariable UPLOAD_DATA_MAX 67108864
     typevariable AUTOFETCH_DEFAULT contacts
     typevariable AUTOFETCH_MAX_DEFAULT 5242880
     # The trusted senders (SenderTrusted): their old node (read once, for
@@ -544,6 +546,9 @@ tacky::type tacky_file {
         if {[dict get $t tmpfile] ne ""
                 && !($state ne "done" && [$self KeepPartial $t])} {
             catch {file delete -- [dict get $t tmpfile]}
+        }
+        if {[dict getdef $t stagefile ""] ne ""} {
+            catch {file delete -- [dict get $t stagefile]}
         }
         if {$reason ne "" && $state in {failed idle}} {
             jlog inform "file transfer $state: [log_redact $reason]"
@@ -2926,7 +2931,7 @@ tacky::type tacky_file {
 
     method Upload {sealed args} {
         array set opts {-id "" -path "" -name "" -command "" -onerror "" -encrypt 0 -peer ""
-            -hide ""}
+            -hide "" -data ""}
         array set opts $args
         $self DropPersonal upload opts
         set id $opts(-id)
@@ -2934,6 +2939,25 @@ tacky::type tacky_file {
         set cmd $opts(-command)
 
         set id [$self NewTransfer upload "" $id]
+        # -data (since 1.4.0): the bytes from a host that keeps them itself
+        # (the browser build's page), staged as a file under the cache dir
+        # for the way a path goes, at most UPLOAD_DATA_MAX bytes, and
+        # deleted when the upload ends (Terminal).
+        if {$path eq "" && $opts(-data) ne ""} {
+            set n [string length $opts(-data)]
+            if {$n > $UPLOAD_DATA_MAX} {
+                $self AddWaiter $id $cmd $opts(-onerror)
+                $self Terminal $id failed "data too large ($n > $UPLOAD_DATA_MAX)"
+                return
+            }
+            set path [file join [$self Root -cache-dir] attachments upload \
+                "[tacky::clock microseconds]-[string map {: _ / _} $id].data"]
+            file mkdir [file dirname $path]
+            set fd [open $path wb]
+            try { puts -nonewline $fd $opts(-data) } finally { close $fd }
+            dict set Transfers($id) stagefile $path
+            if {$opts(-name) eq ""} { set opts(-name) upload.bin }
+        }
         dict set Transfers($id) sealed $sealed
         # -onerror hears why a failed upload failed (Terminal's words);
         # without it -command hears "".

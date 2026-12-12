@@ -1381,3 +1381,46 @@ test message-upload-encrypt-omemo \
             tacky setting set -key file_never_plain -value ""
         }
     } -result 1
+
+# -- the host's bytes (-data, since 1.4.0) -------------------------------------
+
+test file-upload-data-goes-up-encrypted-as-an-aesgcm-url \
+    {upload -data (no path: the browser build's page holds the bytes) encrypts them as a file's, PUTs the ciphertext, answers the aesgcm:// url whose key opens them again, writes no message, and leaves no staged copy} \
+    {*}$upf_env -body {
+        set bytes [string repeat "\x00\x01saved gif " 100]
+        $::_client file upload -id 7701 -data $bytes -name saved.gif -encrypt 1 \
+            -command [list apply {{u} {set ::upf_res $u}}]
+        set staged [glob -nocomplain [file join [$::_client file Root -cache-dir] attachments upload *.data]]
+        upf_serve_disco
+        set req [upf_request urn:xmpp:http:upload:0]
+        upf_serve_slot
+        set t [lindex [upf_events <Transfer>] 0]
+        set fd [open [dict get $t -path] rb]; set ct [read $fd]; close $fd
+        tacky file transfer_done -id [dict get $t -id] -status 201 -error ""
+        lassign [aesgcm_parse $::upf_res] http iv key
+        list [llength $staged] [xsearch $req request -get @size] [upf_last] $http \
+            [expr {[::tacky::omemo::media_decrypt $key $iv $ct] eq $bytes}] \
+            [llength [lmap w [$::_client conn get_written] { if {[dict get $w tag] ne "message"} continue; set w }]] \
+            [llength [glob -nocomplain [file join [$::_client file Root -cache-dir] attachments upload *.data]]]
+    } -result [list 1 1216 {done {}} $UPF_GET 1 0 0]
+
+test file-upload-data-over-the-bound-fails-at-once \
+    {upload -data of more bytes than UPLOAD_DATA_MAX fails at once, `data too large`, with nothing staged or asked} \
+    {*}$upf_env -body {
+        set ::tacky_file::UPLOAD_DATA_MAX 100
+        try {
+            $::_client file upload -id 7702 -data [string repeat x 101] -name big.bin -encrypt 1 \
+                -command [list apply {{u} {set ::upf_res $u}}]
+        } finally {
+            set ::tacky_file::UPLOAD_DATA_MAX 67108864
+        }
+        list [upf_last] [expr {$::upf_res eq ""}] \
+            [llength [lmap w [$::_client conn get_written] { if {[dict get $w tag] ne "iq"} continue; set w }]]
+    } -result {{failed {data too large (101 > 100)}} 1 0}
+
+package require tacky::core::wire
+test file-upload-data-arrives-decoded-from-the-wire \
+    {the wire decodes upload's data from base64 before the module sees it} \
+    -body {
+        dict get [::tacky::core::wire::jsonify decode_args file/upload [dict create data [binary encode base64 "a\x00b"]]] data
+    } -result "a\x00b"
