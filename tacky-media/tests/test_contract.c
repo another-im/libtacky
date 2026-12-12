@@ -57,6 +57,8 @@
  *             no pc is open, nor any watch asking one; the device list's
  *             own module dropped after it; a pc's watch asks nothing of a
  *             side no call started; the last pc's close drops the module
+ *   quiet     (test_contract_webrtc only) libwebrtc's info reaches the
+ *             host as debug: none at info through a call's setup
  *   hooks     (test_contract_webrtc only, through webrtc/src/test_hooks.h)
  *             the shared camera opened once for every sender and held while
  *             one is left; the receive cap's prefix, error and close, and
@@ -1980,6 +1982,54 @@ static void t_idle(void)
     printf("  idle: no device module without a pc, a fresh one per call\n");
 }
 
+/* Lines at each level, by the level they came at. */
+static atomic_int g_level_lines[TACKY_MEDIA_LOG_VERBOSE + 1];
+static void level_log(void *user, tacky_media_log_level level, const char *line)
+{
+    (void)user;
+    (void)line;
+    if (level >= TACKY_MEDIA_LOG_NONE && level <= TACKY_MEDIA_LOG_VERBOSE)
+        atomic_fetch_add(&g_level_lines[level], 1);
+}
+
+/* quiet: libwebrtc's info is the host's debug. A host at info gets none of
+ * it through a call's setup (its gathering, its device module); at debug it
+ * gets those lines, as debug, never as info. */
+static void t_quiet(void)
+{
+    static side Q = { .name = "Q" };   /* its events stay in g_rec: outlives the test */
+    tacky_media_config cfg;
+    memset(&cfg, 0, sizeof(cfg));
+    cfg.abi = TACKY_MEDIA_ABI_VERSION;
+    cfg.frame_dir = g_frame_dir;
+    cfg.on_event = on_event;
+    cfg.user = &Q;
+    cfg.on_log = level_log;
+    cfg.log_level = TACKY_MEDIA_LOG_INFO;
+    EQ(tacky_media_open(&cfg, &Q.b), TACKY_MEDIA_OK);
+    for (int round = 0; round < 2; round++) {
+        for (int i = 0; i <= TACKY_MEDIA_LOG_VERBOSE; i++) atomic_store(&g_level_lines[i], 0);
+        tacky_media_peer_config c = local_cfg(0, TACKY_MEDIA_ROLE_OFFERER);
+        tacky_media_pc *q;
+        EQ(tacky_media_create_peer(Q.b, "quiet", &c, &q), TACKY_MEDIA_OK);
+        EQ(tacky_media_add_track(q, "mic", TACKY_MEDIA_AUDIO, TACKY_MEDIA_SENDRECV), TACKY_MEDIA_OK);
+        EQ(tacky_media_attach_audio(q, "mic", NULL), TACKY_MEDIA_OK);
+        EQ(tacky_media_set_local_description(q, NULL, NULL), TACKY_MEDIA_OK);
+        double end = now_s() + 1.0;
+        while (now_s() < end) CHECK(tacky_media_poll(Q.b, 5) >= 0);
+        EQ(tacky_media_close_peer(q), TACKY_MEDIA_OK);
+        EQ(atomic_load(&g_level_lines[TACKY_MEDIA_LOG_INFO]), 0);
+        if (round == 0) {
+            EQ(atomic_load(&g_level_lines[TACKY_MEDIA_LOG_DEBUG]), 0);
+            EQ(tacky_media_set_log_level(Q.b, TACKY_MEDIA_LOG_DEBUG), TACKY_MEDIA_OK);
+        } else {
+            CHECK(atomic_load(&g_level_lines[TACKY_MEDIA_LOG_DEBUG]) > 0);
+        }
+    }
+    EQ(tacky_media_close(Q.b), TACKY_MEDIA_OK);
+    printf("  quiet: libwebrtc's info is debug, none at info\n");
+}
+
 /* pump with A alone polled: B's events stay queued, as a host that does not
  * read leaves them. */
 static int a_only(double secs, int (*done)(int), int from)
@@ -2335,7 +2385,7 @@ static void t_refused(void)
  * and caps, which every other one needs). */
 static const struct { const char *name; void (*fn)(void); } tests[] = {
 #ifdef TEST_WEBRTC_HOOKS
-    { "idle", t_idle },
+    { "idle", t_idle }, { "quiet", t_quiet },
 #endif
     { "handles", t_handles }, { "preview", t_preview }, { "ice", t_ice }, { "relay", t_relay },
     { "certificate", t_certificate },

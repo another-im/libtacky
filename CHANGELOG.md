@@ -12,6 +12,8 @@ Fixed
   server), but the module and its watch ran with no call. The factory and module are now made by the first pc and dropped
   with the last; the device list without a call makes a module of its own
   and drops it; the watch asks nothing about a side no call started.
+  libwebrtc's info and verbose lines reach the host as debug, its warnings
+  as warnings and its errors as errors.
 
 ## 1.4.0-beta3 — 2026-12-12
 

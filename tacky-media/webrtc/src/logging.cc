@@ -21,25 +21,29 @@ namespace tackywebrtc {
 namespace {
 using namespace webrtc;
 
+// libwebrtc's info is its engine's chatter (every device module query, each
+// candidate, each codec), not a host's info: debug, as its verbose is.
 tacky_media_log_level LevelOf(LoggingSeverity severity) {
     switch (severity) {
-        case LS_VERBOSE: return TACKY_MEDIA_LOG_VERBOSE;
-        case LS_INFO: return TACKY_MEDIA_LOG_INFO;
+        case LS_VERBOSE:
+        case LS_INFO: return TACKY_MEDIA_LOG_DEBUG;
         case LS_WARNING: return TACKY_MEDIA_LOG_WARNING;
         case LS_ERROR: return TACKY_MEDIA_LOG_ERROR;
         case LS_NONE: return TACKY_MEDIA_LOG_NONE;
     }
-    return TACKY_MEDIA_LOG_INFO;
+    return TACKY_MEDIA_LOG_DEBUG;
 }
 
-// libwebrtc has no debug or fatal: debug is its info, fatal its error.
+// The least severe of libwebrtc's lines a host at `level` is given, as
+// LevelOf maps them: at info only its warnings and errors (its info is our
+// debug), at debug its info, at verbose everything. Fatal is its error.
 LoggingSeverity SeverityOf(tacky_media_log_level level) {
     switch (level) {
         case TACKY_MEDIA_LOG_NONE: return LS_NONE;
         case TACKY_MEDIA_LOG_FATAL:
         case TACKY_MEDIA_LOG_ERROR: return LS_ERROR;
-        case TACKY_MEDIA_LOG_WARNING: return LS_WARNING;
-        case TACKY_MEDIA_LOG_INFO:
+        case TACKY_MEDIA_LOG_WARNING:
+        case TACKY_MEDIA_LOG_INFO: return LS_WARNING;
         case TACKY_MEDIA_LOG_DEBUG: return LS_INFO;
         case TACKY_MEDIA_LOG_VERBOSE: return LS_VERBOSE;
     }
@@ -108,7 +112,14 @@ std::vector<SinkOf>& Sinks() {
 
 // The frame stream writer logs through its own hook; its levels are ours.
 void TfsToWebrtcLog(tfsLogLevel level, const char* message) {
-    LoggingSeverity sev = SeverityOf(static_cast<tacky_media_log_level>(level));
+    LoggingSeverity sev;
+    switch (static_cast<tacky_media_log_level>(level)) {
+        case TACKY_MEDIA_LOG_FATAL:
+        case TACKY_MEDIA_LOG_ERROR: sev = LS_ERROR; break;
+        case TACKY_MEDIA_LOG_WARNING: sev = LS_WARNING; break;
+        case TACKY_MEDIA_LOG_VERBOSE: sev = LS_VERBOSE; break;
+        default: sev = LS_INFO; break;
+    }
     RTC_LOG_V(sev) << "framestream: " << (message ? message : "");
 }
 

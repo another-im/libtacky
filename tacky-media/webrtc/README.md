@@ -138,7 +138,8 @@ trips and the V4L2 scan took seconds on some systems.
 The audio log is the one periodic job: every 10 s, on the signaling thread,
 one line per pc on incoming audio and one on the device's playout delay, to
 the host's `on_log` (prefix `webrtc: `), which takes libwebrtc's log and the
-frame stream writer's, never stderr.
+frame stream writer's, never stderr. libwebrtc's info and verbose lines are
+the host's debug (a host at info sees its warnings and errors only).
 
 ## Test hooks
 
