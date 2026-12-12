@@ -48,7 +48,14 @@ if 0 {
     the inflated files; `file` answers one entry from it, reading only that
     entry's range of a file on disk, and a cold cache is an error (`not
     loaded`) for the host to describe again. inspect reads a .xdc in no
-    chat (a host's shelf of apps) the same way and keeps nothing. Errors
+    chat (a host's shelf of apps) the same way and keeps nothing.
+    An instance's app is its origin's (AppSource, Origin): the widget of
+    the sender of the oldest widget row of its thread, pinned in the
+    module's state when first asked; another sender's .xdc naming the same
+    thread is never served for it. Updates are not bound so: XEP-0491 has
+    any participant update an instance, named by its thread alone, so a
+    member reusing another's thread mixes its updates into that instance
+    and nothing on the wire tells them apart. Errors
     carry {WEBXDC NO_APP}, {WEBXDC NOT_DOWNLOADED}, {WEBXDC TOO_LARGE},
     {WEBXDC BAD_APP WHY} (WHY tacky::core::zip's, or NO_INDEX),
     {WEBXDC NOT_LOADED} and {WEBXDC NO_FILE}, their messages the words a
@@ -563,21 +570,61 @@ tacky::type tacky_webxdc {
     variable Archives {}
     variable ArchiveOrder {}
 
-    # The widget of instance $appId in $chat: the oldest unretracted row of
-    # the thread carrying an app, as {url path name} of its attachment.
+    # The widget of instance $appId in $chat, as {url path name} of its
+    # attachment: the oldest unretracted row of the thread carrying an app
+    # from the instance's origin, the sender of the widget row that
+    # started it (Origin). A later .xdc by anyone else naming the same
+    # thread (a room member reusing another's instance id) is never
+    # served for it: describe and file answer `no app` while the origin
+    # sent none this device holds.
     method AppSource {chat appId} {
         set acc [$client account_id]
-        set rows [[$self Db] eval {SELECT attachments FROM chat_message
+        set rows [[$self Db] eval {SELECT retracted, attachments, own_id, from_jid,
+                occupant_id FROM chat_message
             WHERE account_id = $acc AND chat_jid = $chat AND thread = $appId
-            AND retracted = 0 AND instr(media, 'webxdc') > 0
-            ORDER BY timestamp LIMIT 1}]
-        foreach att [lindex $rows 0] {
-            if {[catch {webxdc::is_app_attachment $att} is] || !$is} continue
-            return [list [dict getdef $att url ""] [dict getdef $att path ""] \
-                [dict getdef $att name ""]]
+            AND instr(media, 'webxdc') > 0
+            ORDER BY timestamp LIMIT 200}]
+        set origin [$self Origin $chat $appId $rows]
+        foreach {retracted atts own from occ} $rows {
+            if {$retracted || [$self RowSender $chat $own $from $occ] ne $origin} continue
+            foreach att $atts {
+                if {[catch {webxdc::is_app_attachment $att} is] || !$is} continue
+                return [list [dict getdef $att url ""] [dict getdef $att path ""] \
+                    [dict getdef $att name ""]]
+            }
         }
         return -code error -errorcode {WEBXDC NO_APP} \
             "webxdc: no app: $chat has no app of instance $appId"
+    }
+
+    # Who an instance is from: pinned in the module's state the first time
+    # it is asked (webxdc origin:CHAT\nINSTANCE), the sender of the oldest
+    # widget row of its thread this device holds then, retracted or not
+    # ($rows: AppSource's, in stamp order); "" while it holds none. Pinned,
+    # it survives the row's deletion and a later row of another sender
+    # that comes to be the oldest left.
+    method Origin {chat appId rows} {
+        set store [$client store]
+        set acc [$client account_id]
+        set key "origin:$chat\n$appId"
+        set pinned [$store module_get_text $acc webxdc $key]
+        if {$pinned ne "" || ![llength $rows]} { return $pinned }
+        lassign $rows retracted atts own from occ
+        set origin [$self RowSender $chat $own $from $occ]
+        if {$origin ne ""} {
+            $store commit [list [::tacky::core::storage::op_module_put_text $acc webxdc $key $origin]]
+        }
+        return $origin
+    }
+
+    # A row's sender as Observe names an update's: ours our bare JID, a
+    # room member's occupant id, else its room/nick, a contact's bare JID.
+    method RowSender {chat own from occ} {
+        if {$own ne ""} { return [jid bare [$client cget -jid]] }
+        if {[IsMucChatJid $chat]} {
+            return [expr {$occ ne "" ? $occ : $from}]
+        }
+        jid bare $from
     }
 
     # The archive's bytes and its size, from the host (-data, or -path) or,

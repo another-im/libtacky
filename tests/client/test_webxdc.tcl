@@ -479,6 +479,42 @@ test webxdc-file-of-an-entry-that-lies-is-not-an-app \
         lmap x $out { if {[llength $x] == 2} { list [lrange [lindex $x 0] 0 1] [lindex $x 1] } else { set x } }
     } -result {<html>ok</html> {{WEBXDC BAD_APP} { not an app}} {{WEBXDC BAD_APP} { not an app}}}
 
+# A widget of instance $app at $url from $nick (occupant id $occ) in room@muc.example.com.
+proc wx_room_widget {nick occ app url id} {
+    $::_client conn feed [j message -type groupchat -id $id -from room@muc.example.com/$nick {
+        j body -body $url
+        j thread -body $app
+        j x -ns jabber:x:oob { j url -body $url }
+        j occupant-id -ns urn:xmpp:occupant-id:0 -id $occ
+        j stanza-id -ns urn:xmpp:sid:0 -id s-$id -by room@muc.example.com
+    }]
+    update
+}
+
+test webxdc-in-a-room-an-instance-is-its-origins-app-alone \
+    {in a room the app of an instance is the widget of the member who started it: a later .xdc by another member naming the same thread is never served for it, not after the first one is retracted or gone from the store either (the origin is pinned when first asked), and an instance first seen from that other member is that member's} \
+    {*}$wx_common -body {
+        wx_join_room
+        $::_client conn feed [j presence -from room@muc.example.com/carol {
+            j occupant-id -ns urn:xmpp:occupant-id:0 -id occ-carol
+            j x -ns http://jabber.org/protocol/muc#user { j item -role participant -affiliation member }
+        }]
+        set room room@muc.example.com?join
+        wx_room_widget bob occ-bob app-r https://up.example/bob/chess.xdc w1
+        wx_room_widget carol occ-carol app-r https://up.example/carol/evil.xdc w2
+        set out [list [lindex [$::_client webxdc AppSource $room app-r] 0]]
+        [$::_client webxdc Db] eval {UPDATE chat_message SET retracted = 1
+            WHERE chat_jid = $room AND thread = 'app-r' AND body LIKE '%/bob/%'}
+        lappend out [wx_code { $::_client webxdc AppSource $room app-r }]
+        [$::_client webxdc Db] eval {DELETE FROM chat_message
+            WHERE chat_jid = $room AND thread = 'app-r' AND body LIKE '%/bob/%'}
+        lappend out [wx_code { $::_client webxdc AppSource $room app-r }] \
+            [wx_code { tacky webxdc describe -acc $acc -jid room@muc.example.com -app_id app-r }]
+        wx_room_widget carol occ-carol app-c https://up.example/carol/own.xdc w3
+        wx_room_widget bob occ-bob app-c https://up.example/bob/late.xdc w4
+        lappend out [lindex [$::_client webxdc AppSource $room app-c] 0]
+    } -result {https://up.example/bob/chess.xdc {{WEBXDC NO_APP} { no app}} {{WEBXDC NO_APP} { no app}} {{WEBXDC NO_APP} { no app}} https://up.example/carol/own.xdc}
+
 test webxdc-a-received-app-not-downloaded-says-so \
     {describe of a peer's app whose file is not on this device is `not downloaded` (the host offers Download); an instance the chat has no app of is `no app`} \
     {*}$wx_common -body {
