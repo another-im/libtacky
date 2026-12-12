@@ -66,6 +66,14 @@ Added
   host and kept in parts as the account's own shared items
   `saved.<16 hex>.<n>` (audience the account alone)
   (docs/protocol/sync-0.md §7.1).
+- `shared fetch`: the bytes of our own shared items' blobs on the host's
+  word, answering which hashes it fetched and which are missing. Our own
+  keys starting `saved.` (those parts) are lazy: nothing fetches their
+  bytes at sign-in, on a catch-up or on an event; every other key of ours
+  is fetched as before (docs/protocol/sync-0.md §5).
+- A `shared put_blob` or `shared publish` the server refuses over its
+  quota of the account's PEP (`resource-constraint`) fails with words
+  starting `storage full`.
 - XEP-0378 OTR discovery: `urn:xmpp:otr:0` is advertised while
   `otr_enabled` is on, and a contact's device announcing it is
   `otr_capable` (and the one a bare `otr start` asks first).

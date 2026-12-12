@@ -242,8 +242,8 @@ namespace eval ::tacky::core::wire {
             trust_certificate untrust_certificate
         }
         shared {
-            audience blob get invisible list publish put_blob refresh retract
-            set_audience visible
+            audience blob fetch get invisible list publish put_blob refresh
+            retract set_audience visible
         }
         spaces {
             add_room browse create delete join leave list remove_room
@@ -812,6 +812,7 @@ namespace eval ::tacky::core::wire {
         setting/untrust_certificate {host}
         shared/audience {acc audience}
         shared/blob {acc hash}
+        shared/fetch {acc hashes}
         shared/get {acc jid key}
         shared/invisible {acc jid}
         shared/list {acc jid}
@@ -1044,6 +1045,7 @@ namespace eval ::tacky::core::wire {
         search/services {refresh bool}
         search/submit {form dict values dict}
         setting/get_many {keys list}
+        shared/fetch {hashes list}
         shared/publish {blobs list}
         shared/set_audience {groups list members list}
         spaces/create {private bool}
@@ -1573,6 +1575,7 @@ namespace eval ::tacky::core::wire {
         setting/set {acc jid}
         shared/audience {acc jid}
         shared/blob {acc jid}
+        shared/fetch {acc jid}
         shared/get {acc jid jid jid}
         shared/invisible {acc jid jid jid}
         shared/list {acc jid jid jid}

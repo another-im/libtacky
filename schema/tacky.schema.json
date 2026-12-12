@@ -2665,6 +2665,14 @@
         "type": {"type": "string", "doc": "`image/png`, `image/jpeg`, `image/webp`, `image/gif` or `application/octet-stream`."}
       }
     },
+    "SharedFetch": {
+      "doc": "What `shared fetch` settled (since 1.4.0).",
+      "kind": "object",
+      "fields": {
+        "fetched": {"type": "list<string>", "required": true, "doc": "The hashes whose bytes are held now (`shared blob`)."},
+        "missing": {"type": "list<string>", "required": true, "doc": "The hashes that could not be had: named by no item of ours, not on the server, or bytes not matching their hash."}
+      }
+    },
     "SharedItem": {
       "doc": "Since 1.3.0-rc8. One item a JID shares (module `shared`, docs/protocol/sync-0.md section 5): a host's value under a key, readable by the audience it was published to.",
       "kind": "object",
@@ -12750,7 +12758,7 @@
       }
     },
     "shared": {
-      "doc": "Items shared with contacts (https://ns.another.im/shared/0, docs/protocol/sync-0.md section 5): a host's value under a key -- a profile style, a cover -- in a PEP node per audience (open, presence, roster groups, whitelist), the bytes it names beside it under their SHA-256, as XEP-0084 keeps an avatar. libtacky never reads a value.",
+      "doc": "Items shared with contacts (https://ns.another.im/shared/0, docs/protocol/sync-0.md section 5): a host's value under a key -- a profile style, a cover -- in a PEP node per audience (open, presence, roster groups, whitelist), the bytes it names beside it under their SHA-256, as XEP-0084 keeps an avatar. libtacky never reads a value. Since 1.4.0 our own keys starting `saved.` are lazy: their items are read and told as any, their bytes fetched only by `fetch`.",
       "scope": "account",
       "tcl": ["tacky/xmpp/modules/shared.tcl"],
       "methods": {
@@ -12773,6 +12781,16 @@
             "hash": {"type": "string", "required": true, "doc": "The SHA-256, from SharedItem.blobs."}
           },
           "reply": "base64"
+        },
+        "fetch": {
+          "kind": "request",
+          "doc": "Fetch the bytes of blobs our own shared items name, on the host's word: those of the keys starting `saved.` (a saved GIF's or app's parts, sync-0.md §7.1), which are never fetched unasked (not at sign-in, on a catch-up or on an event), and any other of ours alike. Each hash is asked of the data node of the audience of our item that names it, a few ids a request, checked against its SHA-256 and kept once (`blob` reads it), told as <Blob> as an eager fetch is. Answers once every hash is settled: `fetched` the hashes held now (held before included, never asked again), `missing` the ones no item of ours names, that the server does not have, or whose bytes are not what the hash names or over 1 MiB (show \"Not available\"). A hash already being fetched for another call is not asked twice. At most 64 hashes a call ({TACKY SHARED BAD_VALUE}).",
+          "since": "1.4.0",
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
+            "hashes": {"type": "list<string>", "required": true, "doc": "The blobs' SHA-256, lower-case hex, at most 64."}
+          },
+          "reply": "SharedFetch"
         },
         "get": {
           "kind": "request",

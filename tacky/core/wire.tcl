@@ -562,6 +562,7 @@ tacky::type ::tacky::core::wire::jsonify_type {
         shared/list             {list shared_item}
         shared/refresh          {list shared_item}
         shared/blob             base64
+        shared/fetch            {dict {fetched list missing list}}
         shared/audience         shared_audience
         shared/set_audience     shared_audience
         message/fetch           bool

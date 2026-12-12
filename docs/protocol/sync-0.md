@@ -263,8 +263,12 @@ Rules:
   device's (a member removed there added back).
 - Reading: events are taken from a roster contact's or our own bare JID
   only. A contact's bytes are fetched only while the host shows the
-  contact (`shared visible`), ours always; bytes whose SHA-256 is not the
-  hash, or over 1 MiB, are dropped. Bytes are kept once per hash.
+  contact (`shared visible`), ours always, except those of our own keys
+  starting `saved.` (since 1.4.0, §7.1): their items are read and told as
+  any, their bytes fetched only when the host asks (`shared fetch`, a few
+  ids a request, the answer naming the hashes fetched and those missing);
+  bytes whose SHA-256 is not the hash, or over 1 MiB, are dropped. Bytes
+  are kept once per hash.
 - A publish of bytes or of an item refused with `resource-constraint` (the
   server's quota of the account's PEP) fails with words starting `storage
   full` (`shared put_blob`, `shared publish`), any other refusal naming its
@@ -360,7 +364,9 @@ hosts keep them, libtacky reads none of them.
   or app's ciphertext (`gif/…`, `app/…` above), audience `whitelist` with
   no members (the account alone). The server holds ciphertext only; the
   key and IV are in the sealed store entry. The host retracts the items
-  when the entry is deleted.
+  when the entry is deleted. Lazy (§5): a device fetches a saved item's
+  parts only when its host asks (`shared fetch`), so a new device does not
+  download every saved item at sign-in.
 
 ### 7.2 The data of 1.3 betas (not carried over)
 

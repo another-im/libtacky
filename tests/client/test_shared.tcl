@@ -239,6 +239,67 @@ test shared-bytes-fetched-while-visible {a contact's bytes are fetched only once
             [lsearch -all -inline $::shared_events {blob *}]
     } -result [list 0 1 [list [list blob juliet@example.net [shared_hex [string repeat Q 300]]]]]
 
+# The data items asked of our own node $node: their ids, in order.
+proc shared_asked {node} {
+    set out {}
+    foreach st [$::_client conn get_written] {
+        if {[dict get $st tag] ne "iq" || [xsearch $st pubsub items -get @node] ne $node} continue
+        lappend out {*}[xsearch $st pubsub items item -gather @id]
+    }
+    return $out
+}
+
+test shared-our-saved-parts-are-fetched-only-when-asked {a device signing in with our own saved.* items on the server reads and tells them but fetches none of their bytes, while a picture.* item's are fetched; fetch then asks exactly the hashes not held, checks them, tells each as <Blob> and answers fetched and missing (a part the server lacks, one whose bytes are not its hash, one no item names); asked again, a held hash is not fetched twice} \
+    {*}$shared_env -body {
+        if {[info commands ::drafts_srv] eq ""} { omemo_fake_server create ::drafts_srv }
+        set wl $BASE/whitelist
+        set p0 [string repeat A 500]; set h0 [shared_hex $p0]
+        set p1 [string repeat B 500]; set h1 [shared_hex $p1]
+        set gone [string repeat c 64]
+        set lie [string repeat d 64]
+        set pic [string repeat P 300]; set hp [shared_hex $pic]
+        foreach {h bytes} [list $h0 $p0 $h1 $p1 $lie forged $hp $pic] {
+            ::drafts_srv put $acc "$wl#data" $h [j data -ns "$BASE#data" -body [binary encode base64 $bytes]]
+        }
+        ::drafts_srv put $acc $wl saved.0123456789abcdef.0 [shared_payload "{}" [list $h0 500 $h1 500 $gone 500 $lie 6]]
+        ::drafts_srv put $acc $wl picture.89abcdef01234567 [shared_payload "{}" [list $hp 300]]
+        shared_up
+        shared_settle
+        set own [::drafts_h::settle $acc]
+        set atSignIn [shared_asked "$wl#data"]
+        set told [lsort [lmap e $::shared_events { if {[lindex $e 0] eq "blob"} continue; lindex $e 1 }]]
+        $::_client conn clear
+        set ::shared_events {}
+        $::_client shared fetch -hashes [list $h0 [string toupper $h1] $gone $lie $hp [string repeat e 64] $h0] \
+            -command {apply {{r} { set ::shared_r $r }}}
+        shared_settle
+        set asked [shared_asked "$wl#data"]
+        set r $::shared_r
+        set blobs [lmap e $::shared_events { if {[lindex $e 0] ne "blob"} continue; lindex $e 2 }]
+        $::_client conn clear
+        $::_client shared fetch -hashes [list $h0 $h1] -command {apply {{r} { set ::shared_r $r }}}
+        shared_settle
+        list [expr {$atSignIn eq [list $hp]}] $told \
+            [expr {[lsort $asked] eq [lsort [list $h0 $h1 $gone $lie]]}] \
+            [expr {[lsort [dict get $r fetched]] eq [lsort [list $h0 $h1 $hp]]}] \
+            [expr {[lsort [dict get $r missing]] eq [lsort [list $gone $lie [string repeat e 64]]]}] \
+            [expr {[lsort $blobs] eq [lsort [list $h0 $h1]]}] \
+            [expr {[$::_client shared blob -hash $h0] eq $p0}] [$::_client shared blob -hash $lie] \
+            [shared_asked "$wl#data"] [expr {[lsort [dict get $::shared_r fetched]] eq [lsort [list $h0 $h1]]}]
+    } -result [list 1 {picture.89abcdef01234567 saved.0123456789abcdef.0} 1 1 1 1 1 {} {} 1]
+
+test shared-fetch-refuses-bad-hashes {fetch refuses a hash that is no SHA-256 and more than 64 hashes, before anything is sent} \
+    {*}$shared_env -body {
+        shared_up
+        $::_client conn clear
+        set out {}
+        foreach hs [list [list nothex] [lrepeat 65 [string repeat a 64]]] {
+            catch {$::_client shared fetch -hashes $hs} m o
+            lappend out [lindex [dict get $o -errorcode] 2]
+        }
+        lappend out [llength [$::_client conn get_written]]
+    } -result {BAD_VALUE BAD_VALUE 0}
+
 test shared-bytes-with-wrong-hash-dropped {bytes whose SHA-256 is not the one named are not kept} \
     {*}$shared_env -body {
         shared_up

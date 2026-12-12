@@ -2,7 +2,7 @@
 
 Generated from `schema/tacky.schema.json` and `docs/` by `make handbook`. Do not edit.
 
-libtacky is a headless XMPP client: a host drives it with requests and gets back replies and events. Schema version 1: 73 modules, 689 methods, 244 events, 247 types.
+libtacky is a headless XMPP client: a host drives it with requests and gets back replies and events. Schema version 1: 73 modules, 690 methods, 244 events, 248 types.
 
 ## Contents
 
@@ -3991,10 +3991,11 @@ Events:
 
 ## shared
 
-Items shared with contacts (https://ns.another.im/shared/0, docs/protocol/sync-0.md section 5): a host's value under a key -- a profile style, a cover -- in a PEP node per audience (open, presence, roster groups, whitelist), the bytes it names beside it under their SHA-256, as XEP-0084 keeps an avatar. libtacky never reads a value.
+Items shared with contacts (https://ns.another.im/shared/0, docs/protocol/sync-0.md section 5): a host's value under a key -- a profile style, a cover -- in a PEP node per audience (open, presence, roster groups, whitelist), the bytes it names beside it under their SHA-256, as XEP-0084 keeps an avatar. libtacky never reads a value. Since 1.4.0 our own keys starting `saved.` are lazy: their items are read and told as any, their bytes fetched only by `fetch`.
 
     shared audience {acc: jid, audience: string}                -> SharedAudience
     shared blob {acc: jid, hash: string}                        -> base64
+    shared fetch {acc: jid, hashes: [string]}                   -> SharedFetch
     shared get {acc: jid, jid: jid, key: string}                -> SharedItem
     shared invisible {acc: jid, jid: jid}
     shared list {acc: jid, jid: jid}                            -> [SharedItem]
@@ -4007,12 +4008,14 @@ Items shared with contacts (https://ns.another.im/shared/0, docs/protocol/sync-0
     shared visible {acc: jid, jid: jid}
 
     SharedAudience = {audience: string, groups?: [string], members?: [jid], ...}
+    SharedFetch = {fetched: [string], missing: [string]}
     SharedItem = {exists: bool, jid: jid, key: string, audience?: string, blobs?: [SharedBlob],
                   ts?: timestamp_us, type?: string, value?: string, ...}
     SharedBlob = {hash: string, bytes?: int, cached?: bool, type?: string, ...}
 
 - `audience`: Who an audience of ours is: the roster groups or the whitelist members, as set here.
 - `blob`: The bytes held under a hash; empty when none are (a contact's are fetched while `visible`, then \<Blob\>).
+- `fetch`: Fetch the bytes of blobs our own shared items name, on the host's word: those of the keys starting `saved.` (a saved GIF's or app's parts, sync-0.md §7.1), which are never fetched unasked (not at sign-in, on a catch-up or on an event), and any other of ours alike. Each hash is asked of the data node of the audience of our item that names it, a few ids a request, checked against its SHA-256 and kept once (`blob` reads it), told as \<Blob\> as an eager fetch is. Answers once every hash is settled: `fetched` the hashes held now (held before included, never asked again), `missing` the ones no item of ours names, that the server does not have, or whose bytes are not what the hash names or over 1 MiB (show "Not available"). A hash already being fetched for another call is not asked twice. At most 64 hashes a call ({TACKY SHARED BAD_VALUE}).
 - `get`: A JID's shared item as held here (`exists` false when none is known).
 - `invisible`: The host no longer shows the JID.
 - `list`: Every shared item of a JID held here.
@@ -4024,6 +4027,8 @@ Items shared with contacts (https://ns.another.im/shared/0, docs/protocol/sync-0
 - `visible`: The host shows this JID's shared items (a profile page): bytes its items name are fetched and \<Blob\> told. Our own are always fetched.
 
 `SharedAudience`: Since 1.3.0-rc8. Who reads an audience's shared items (`shared audience`). `audience`: `open`, `presence`, `roster` or `whitelist`. `groups`: For `roster`: the roster groups allowed. `members`: For `whitelist`: the JIDs allowed.
+
+`SharedFetch`: What `shared fetch` settled (since 1.4.0). `fetched`: The hashes whose bytes are held now (`shared blob`). `missing`: The hashes that could not be had: named by no item of ours, not on the server, or bytes not matching their hash.
 
 `SharedItem`: Since 1.3.0-rc8. One item a JID shares (module `shared`, docs/protocol/sync-0.md section 5): a host's value under a key, readable by the audience it was published to. `audience`: `open`, `presence`, `roster` or `whitelist`. `blobs`: The bytes it names. `exists`: False when the JID shares nothing under the key (or nothing is known yet). `jid`: Whose item it is: a contact, or our own account. `key`: The key. `ts`: When it was published, by its publisher's clock. `type`: The value's media type, `application/json` by default. `value`: The value as its publisher wrote it.
 

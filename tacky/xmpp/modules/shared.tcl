@@ -20,12 +20,14 @@
 # Everyone's items are kept per JID and key (module state `shared`), the
 # bytes once per hash (`shared_data`) while an item names them. A contact's
 # bytes are fetched only while the host shows the contact (`visible`), our
-# own always. An event is taken from our own account or a roster contact
+# own always but for the keys starting `saved.` (LAZY_PREFIX, since 1.4.0:
+# the parts of saved GIFs and apps, sync-0.md section 7.1), whose bytes
+# are fetched only when the host asks (`fetch`). An event is taken from our own account or a roster contact
 # (pubsub -contacts); a node a contact's event names is read whole once a
 # session, since a server sends only a node's last item on presence.
 #
 # Tacky API (the schema's module shared): put_blob publish retract get list
-# blob visible invisible refresh audience set_audience; events <Update>
+# blob fetch visible invisible refresh audience set_audience; events <Update>
 # <Blob> <Failed>.
 
 tacky::type tacky_shared {
@@ -44,12 +46,23 @@ tacky::type tacky_shared {
     typevariable PUBLISH_MAX 73728
     typevariable KEEP_MAX 1048576
     typevariable BLOB_TYPES {image/png image/jpeg image/webp image/gif application/octet-stream}
+    # Our own keys whose bytes wait for the host's `fetch`, and its bounds:
+    # hashes a call, and hashes a request asks of one data node.
+    typevariable LAZY_PREFIX saved.
+    typevariable FETCH_MAX 64
+    typevariable FETCH_BATCH 8
 
     variable client
     # jid -> 1 for the JIDs the host shows.
     variable Visible {}
     # {jid hash} -> 1 for a fetch on its way.
     variable Asked {}
+    # hash -> tokens of the `fetch` calls waiting for it (a fetch on its
+    # way, deduplicated across calls); token -> {left N fetched L missing L
+    # command C} (FetchCalls).
+    variable Lazy {}
+    variable FetchCalls {}
+    variable FetchSerial 0
     # {jid audience} -> 1 once read whole this session.
     variable ReadNodes {}
 
@@ -88,6 +101,8 @@ tacky::type tacky_shared {
     method OnDown {args} {
         set ReadNodes {}
         set Asked {}
+        # A fetch on its way when the stream went is answered by the iq's
+        # own refusal (OnFetched, missing); nothing more here.
     }
 
     # -- the cache ---------------------------------------------------------
@@ -267,7 +282,7 @@ tacky::type tacky_shared {
             $self ReleaseBytes [lmap b [dict get $cur blobs] {dict get $b hash}]
         }
         $self Tell $jid $key $item
-        $self FetchBlobs $jid $item
+        $self FetchBlobs $jid $key $item
     }
 
     method DropAudience {jid aud} {
@@ -331,8 +346,10 @@ tacky::type tacky_shared {
 
     # -- the bytes -------------------------------------------------------------
 
-    method FetchBlobs {jid item} {
+    method FetchBlobs {jid key item} {
         if {$jid ne [$self Own] && ![dict exists $Visible $jid]} return
+        # Ours under LAZY_PREFIX: only when the host asks (fetch).
+        if {$jid eq [$self Own] && [string match $LAZY_PREFIX* $key]} return
         foreach b [dict get $item blobs] {
             set h [dict get $b hash]
             if {[$self HasBytes $h] || [dict exists $Asked [list $jid $h]]} continue
@@ -386,10 +403,119 @@ tacky::type tacky_shared {
         [$self Store] module_get [$self Acc] $DATA_MODULE $h
     }
 
+    # fetch -hashes {H ...}: the bytes of our own items' blobs (the ones
+    # under LAZY_PREFIX, which nothing fetches unasked; any of ours alike),
+    # each from the audience data node of the item naming it, FETCH_BATCH
+    # ids a request, checked against its SHA-256 and kept once (<Blob>, as
+    # an eager fetch tells it). Answers {fetched {H ...} missing {H ...}}
+    # once every hash is settled: fetched the ones held now (held before
+    # included, never asked again), missing the ones no item of ours names,
+    # the server does not have, or whose bytes are not what the hash names
+    # or over KEEP_MAX. A hash already on its way for another call is not
+    # asked twice. At most FETCH_MAX hashes a call.
+    method fetch {args} {
+        set command [dict getdef $args -command ""]
+        set hashes [dict getdef $args -hashes {}]
+        if {[catch {llength $hashes} n] || $n > $FETCH_MAX} {
+            return -code error -errorcode {TACKY SHARED BAD_VALUE} \
+                "shared fetch: -hashes is a list of at most $FETCH_MAX SHA-256"
+        }
+        set want {}
+        foreach h $hashes {
+            set h [string tolower $h]
+            if {![ValidHash $h]} {
+                return -code error -errorcode {TACKY SHARED BAD_VALUE} "shared fetch: no SHA-256: $h"
+            }
+            if {$h ni $want} { lappend want $h }
+        }
+        set token [incr FetchSerial]
+        dict set FetchCalls $token [dict create left 0 fetched {} missing {} command $command]
+        # The audience of each hash: the item of ours naming it.
+        set where {}
+        dict for {key item} [$self Items [$self Own]] {
+            foreach b [dict get $item blobs] {
+                dict set where [dict get $b hash] [list [dict get $item audience] [dict get $b bytes]]
+            }
+        }
+        set ask {}
+        foreach h $want {
+            if {[$self HasBytes $h]} { dict with FetchCalls $token { lappend fetched $h }; continue }
+            if {![dict exists $where $h] || [lindex [dict get $where $h] 1] > $KEEP_MAX} {
+                dict with FetchCalls $token { lappend missing $h }
+                continue
+            }
+            dict with FetchCalls $token { incr left }
+            if {[dict exists $Lazy $h]} {
+                dict lappend Lazy $h $token
+                continue
+            }
+            dict set Lazy $h [list $token]
+            dict lappend ask [lindex [dict get $where $h] 0] $h
+        }
+        dict for {aud hs} $ask {
+            for {set i 0} {$i < [llength $hs]} {incr i $FETCH_BATCH} {
+                set batch [lrange $hs $i [expr {$i + $FETCH_BATCH - 1}]]
+                $client iq request -type get -payload [j pubsub -ns $NS_PUBSUB {
+                    j items -node [DataNode $aud] { foreach h $batch { j item -id $h } }
+                }] -command [mymethod OnFetched $batch]
+            }
+        }
+        $self FetchDone $token
+        return
+    }
+
+    method OnFetched {batch stanza} {
+        set got {}
+        if {[xsearch $stanza -get @type] ne "error"} {
+            xsearch $stanza pubsub items item -script itemNode {
+                set id [xsearch $itemNode -get @id]
+                if {$id in $batch && ![dict exists $got $id]} {
+                    dict set got $id [xsearch $itemNode data -get body]
+                }
+            }
+        }
+        foreach h $batch {
+            set ok 0
+            set body [dict getdef $got $h ""]
+            if {$body ne "" && [string length $body] <= $KEEP_MAX * 4 / 3 + 8
+                    && ![catch {binary decode base64 -strict [string map {"\n" "" "\r" "" " " ""} $body]} bytes]} {
+                if {[string length $bytes] <= $KEEP_MAX && [Hex $bytes] eq $h} {
+                    $self PutBytes $h $bytes
+                    $client emit shared <Blob> -jid [$self Own] -hash $h
+                    set ok 1
+                } else {
+                    jlog inform "shared: our bytes under $h dropped: not what their hash names"
+                }
+            }
+            set tokens [dict getdef $Lazy $h {}]
+            dict unset Lazy $h
+            foreach token $tokens {
+                if {![dict exists $FetchCalls $token]} continue
+                dict with FetchCalls $token {
+                    if {$ok} { lappend fetched $h } else { lappend missing $h }
+                    incr left -1
+                }
+                $self FetchDone $token
+            }
+        }
+    }
+
+    # A fetch call answered once nothing of it is on its way.
+    method FetchDone {token} {
+        if {![dict exists $FetchCalls $token]} return
+        set call [dict get $FetchCalls $token]
+        if {[dict get $call left] > 0} return
+        dict unset FetchCalls $token
+        set cmd [dict get $call command]
+        if {$cmd ne ""} {
+            {*}$cmd [dict create fetched [dict get $call fetched] missing [dict get $call missing]]
+        }
+    }
+
     method visible {args} {
         set jid [jid norm [jid bare [dict get $args -jid]]]
         dict set Visible $jid 1
-        dict for {key item} [$self Items $jid] { $self FetchBlobs $jid $item }
+        dict for {key item} [$self Items $jid] { $self FetchBlobs $jid $key $item }
     }
 
     method invisible {args} {
