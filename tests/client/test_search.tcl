@@ -533,15 +533,34 @@ test gateway-translate-error-goes-to-onerror {a gateway that refuses reaches -on
         set ::err
     } -result {The gateway could not translate the address (service-unavailable)}
 
-# -- listing oneself in a people directory (https://ns.another.im/directory/0) --------
+# -- listing oneself in a people directory -------------------------------------------
+# XEP-0077 towards a directory whose disco#info has jabber:iq:register,
+# else the deprecated https://ns.another.im/directory/0.
 
-test search-listing-sends-the-filled-fields {listing is an iq set of <listing/> with only the fields given, and answers {}} \
+# Answer the listing's disco#info ask of people.test.example.com with FEATURES.
+proc listing_info {features} {
+    set iq [search_iq_to people.test.example.com http://jabber.org/protocol/disco#info]
+    c.conn feed [info_result $iq directory user People $features]
+    update idletasks
+}
+set ::old_directory {jabber:iq:search jabber:x:data https://ns.another.im/directory/0}
+set ::register_directory {jabber:iq:search jabber:x:data jabber:iq:register https://ns.another.im/directory/0}
+# {var {values}} of the fields of a submitted form in IQ's jabber:iq:register query.
+proc register_fields {iq} {
+    set x [xsearch $iq query -ns jabber:iq:register x -ns jabber:x:data -get node]
+    list [xsearch $x -get @type] [lmap f [xsearch $x field] {
+        list [xsearch $f -get @var] [xsearch $f value -gather body]
+    }]
+}
+
+test search-listing-sends-the-filled-fields {towards a directory without jabber:iq:register, listing is an iq set of <listing/> with only the fields given, and answers {}} \
     {*}$search_common \
     -body {
         set ::listed none
         c.conn clear
         c search listing -service people.test.example.com -name "Riho Moisaar" -phone " " \
             -code 38001011234 -command {apply {{r} { set ::listed $r }}}
+        listing_info $::old_directory
         set iq [lindex [c.conn get_written] end]
         set el [xsearch $iq listing -ns https://ns.another.im/directory/0 -get node]
         set sent [lmap ch [dict get $el children] {list [dict get $ch tag] [dict get $ch body]}]
@@ -557,6 +576,7 @@ test search-listing-refused-goes-to-onerror {a refused listing reaches -onerror 
         c.conn clear
         c search listing -service people.test.example.com -code 38001011234 -command {} \
             -onerror {apply {{m} { set ::err $m }}}
+        listing_info $::old_directory
         set iq [lindex [c.conn get_written] end]
         c.conn feed [j iq -type error -id [xsearch $iq -get @id] -from people.test.example.com {
             j error -type cancel {
@@ -568,15 +588,114 @@ test search-listing-refused-goes-to-onerror {a refused listing reaches -onerror 
         set ::err
     } -result {This personal code is listed by another account}
 
-test search-unlist-sends-unlist {unlist is an iq set of an empty <unlist/>, and answers {}} \
+test search-unlist-sends-unlist {towards a directory without jabber:iq:register, unlist is an iq set of an empty <unlist/>, and answers {}} \
     {*}$search_common \
     -body {
         set ::unlisted none
         c.conn clear
         c search unlist -service people.test.example.com -command {apply {{r} { set ::unlisted $r }}}
+        listing_info $::old_directory
         set iq [lindex [c.conn get_written] end]
         set el [xsearch $iq unlist -ns https://ns.another.im/directory/0 -get node]
         c.conn feed [j iq -type result -id [xsearch $iq -get @id] -from people.test.example.com]
         update idletasks
         list [xsearch $iq -get @type] [dict get $el children] $::unlisted
     } -result {set {} {}}
+
+test search-listing-registers-where-the-directory-takes-xep-0077 \
+    {towards a directory whose disco#info has jabber:iq:register, listing is a submitted jabber:iq:register form (FORM_TYPE and only the fields given), no <listing/>, and answers {}} \
+    {*}$search_common \
+    -body {
+        set ::listed none
+        c.conn clear
+        c search listing -service people.test.example.com -name "Riho Moisaar" -phone " " \
+            -code 38001011234 -command {apply {{r} { set ::listed $r }}}
+        set asked [xsearch [search_iq_to people.test.example.com http://jabber.org/protocol/disco#info] -get @type]
+        listing_info $::register_directory
+        set iq [lindex [c.conn get_written] end]
+        set old [xsearch $iq listing -ns https://ns.another.im/directory/0 -get node]
+        c.conn feed [j iq -type result -id [xsearch $iq -get @id] -from people.test.example.com]
+        update idletasks
+        list $asked [xsearch $iq -get @type] [xsearch $iq -get @to] [register_fields $iq] $old $::listed
+    } -result {get set people.test.example.com {submit {{FORM_TYPE jabber:iq:register} {name {{Riho Moisaar}}} {code 38001011234}}} {} {}}
+
+test search-unlist-removes-the-registration-where-the-directory-takes-xep-0077 \
+    {towards a directory whose disco#info has jabber:iq:register, unlist is XEP-0077's <remove/> alone, and answers {}} \
+    {*}$search_common \
+    -body {
+        set ::unlisted none
+        c.conn clear
+        c search unlist -service people.test.example.com -command {apply {{r} { set ::unlisted $r }}}
+        listing_info $::register_directory
+        set iq [lindex [c.conn get_written] end]
+        set q [xsearch $iq query -ns jabber:iq:register -get node]
+        c.conn feed [j iq -type result -id [xsearch $iq -get @id] -from people.test.example.com]
+        update idletasks
+        list [xsearch $iq -get @type] [lmap ch [dict get $q children] {dict get $ch tag}] $::unlisted
+    } -result {set remove {}}
+
+test search-listing-refused-by-registration-goes-to-onerror \
+    {a refused XEP-0077 listing reaches -onerror with the service's text} \
+    {*}$search_common \
+    -body {
+        set ::err ""
+        c.conn clear
+        c search listing -service people.test.example.com -phone abc -command {} \
+            -onerror {apply {{m} { set ::err $m }}}
+        listing_info $::register_directory
+        set iq [lindex [c.conn get_written] end]
+        c.conn feed [j iq -type error -id [xsearch $iq -get @id] -from people.test.example.com {
+            j error -type modify {
+                j not-acceptable -ns urn:ietf:params:xml:ns:xmpp-stanzas
+                j text -ns urn:ietf:params:xml:ns:xmpp-stanzas -body "Not a phone number"
+            }
+        }]
+        update idletasks
+        list [expr {[xsearch $iq query -ns jabber:iq:register -get node] ne ""}] $::err
+    } -result {1 {Not a phone number}}
+
+test search-unlist-never-registers-with-the-own-server \
+    {a service that is the account's own server (whose disco#info has jabber:iq:register for accounts) is not asked and gets directory/0's <unlist/>, never a <remove/> that would cancel the account} \
+    {*}$search_common \
+    -body {
+        c.conn clear
+        c search unlist -service test.example.com -command {}
+        c search unlist -service someone@people.test.example.com -command {}
+        set sent [lmap iq [c.conn get_written] {
+            list [xsearch $iq -get @to] [expr {[xsearch $iq query -ns jabber:iq:register] ne ""}] \
+                [expr {[xsearch $iq unlist -ns https://ns.another.im/directory/0] ne ""}] \
+                [expr {[xsearch $iq query -ns http://jabber.org/protocol/disco#info] ne ""}]
+        }]
+    } -result {{test.example.com 0 1 0} {someone@people.test.example.com 0 1 0}}
+
+test search-listing-falls-back-when-disco-fails \
+    {a directory that does not answer disco#info gets directory/0's <listing/>} \
+    {*}$search_common \
+    -body {
+        c.conn clear
+        c search listing -service people.test.example.com -name Riho -command {}
+        set iq [search_iq_to people.test.example.com http://jabber.org/protocol/disco#info]
+        c.conn feed [j iq -type error -id [xsearch $iq -get @id] -from people.test.example.com {
+            j error -type cancel { j service-unavailable -ns urn:ietf:params:xml:ns:xmpp-stanzas }
+        }]
+        update idletasks
+        set last [lindex [c.conn get_written] end]
+        list [expr {[xsearch $last listing -ns https://ns.another.im/directory/0] ne ""}] \
+            [expr {[xsearch $last query -ns jabber:iq:register] ne ""}]
+    } -result {1 0}
+
+test search-listing-asks-the-directory-once-a-session \
+    {the directory's disco#info is asked once; the next listing and unlist go straight out by the same path} \
+    {*}$search_common \
+    -body {
+        c.conn clear
+        c search listing -service people.test.example.com -name Riho -command {}
+        listing_info $::register_directory
+        c.conn clear
+        c search listing -service people.test.example.com -name Riho -command {}
+        c search unlist -service people.test.example.com -command {}
+        lmap iq [c.conn get_written] {
+            expr {[xsearch $iq query -ns http://jabber.org/protocol/disco#info] ne "" ? "disco"
+                : [xsearch $iq query -ns jabber:iq:register] ne "" ? "register" : "other"}
+        }
+    } -result {register register}

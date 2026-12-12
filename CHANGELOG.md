@@ -45,6 +45,12 @@ Deprecated
   (docs/protocol/otr-0.md).
 
 Changed
+- `search listing` and `search unlist` list the account in a people
+  directory by XEP-0077 (a submitted `jabber:iq:register` form,
+  `<remove/>`) when the directory's disco#info has `jabber:iq:register`,
+  else by https://ns.another.im/directory/0 as before; never towards the
+  account's own server. directory/0 is deprecated
+  (docs/protocol/directory-0.md).
 - A blind trust the user gives a device (`omemo trust -state trusted
   -blind 1`, the new-device prompt's "Trust blind") goes to the account's
   other devices on https://ns.another.im/omemo-trust/0 as a new state
