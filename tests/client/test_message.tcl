@@ -10669,6 +10669,56 @@ test message-mds-fetched-on-ready {a fresh session asks the node and applies wha
         list [expr {$fetch ne ""}] [dict get [tacky message own_read -acc $acc -chat alice@example.com] timestamp]
     } -result {1 5600000}
 
+proc msg_mds_fetches {} {
+    set out {}
+    foreach s [$::_client conn get_written] {
+        if {[xsearch $s -get @type] eq "get"
+                && [xsearch $s pubsub items -get @node] eq "urn:xmpp:mds:displayed:0"} { lappend out $s }
+    }
+    return $out
+}
+
+# ejabberd's mod_client_state keeps one PEP event per sender and node while
+# a session is inactive, so the items our other devices published for
+# several chats meanwhile reach us as the last one alone (2026-12-12).
+test message-mds-fetched-again-when-active {becoming active (XEP-0352) asks the node again, and an item the server's CSI queue thinned out moves the read point; not while the stream's own fetch is out} \
+    {*}$msg_emit_common \
+    -body {
+        msg_store [list [msg_msg timestamp 5700000 server_id sid7]]
+        msg_store [list [msg_msg chat_jid bob@example.com from_jid bob@example.com/phone timestamp 5800000 server_id sid8]]
+        $::_client conn configure -bound-jid $acc/res
+        $::_client conn fire_ready 0
+        # The stream's own fetch is still out: going active asks nothing more.
+        $::_client set_active 0
+        $::_client set_active 1
+        set first [llength [msg_mds_fetches]]
+        $::_client conn feed [j iq -type result -id [xsearch [lindex [msg_mds_fetches] 0] -get @id] {
+            j pubsub -ns http://jabber.org/protocol/pubsub { j items -node urn:xmpp:mds:displayed:0 }
+        }]
+        $::_client set_active 0
+        $::_client set_active 1
+        set fetches [msg_mds_fetches]
+        $::_client conn feed [j iq -type result -id [xsearch [lindex $fetches end] -get @id] {
+            j pubsub -ns http://jabber.org/protocol/pubsub {
+                j items -node urn:xmpp:mds:displayed:0 {
+                    j item -id alice@example.com {
+                        j displayed -ns urn:xmpp:mds:displayed:0 {
+                            j stanza-id -ns urn:xmpp:sid:0 -by $acc -id sid7
+                        }
+                    }
+                    j item -id bob@example.com {
+                        j displayed -ns urn:xmpp:mds:displayed:0 {
+                            j stanza-id -ns urn:xmpp:sid:0 -by $acc -id sid8
+                        }
+                    }
+                }
+            }
+        }]
+        list $first [llength $fetches] \
+            [dict get [tacky message own_read -acc $acc -chat alice@example.com] timestamp] \
+            [dict get [tacky message own_read -acc $acc -chat bob@example.com] timestamp]
+    } -result {1 2 5700000 5800000}
+
 
 # XEP-0490 §5.1 (PA1 #2 of the r14 audit); through 1.2.25 the read point
 # moved to the archived message of ours.
