@@ -147,6 +147,12 @@ namespace eval ::test::verify_int {
         return ""
     }
 
+    # Whether history/0 on client $c counts our device $dev among those it
+    # asks and answers (history devices), with no further question.
+    proc holds {c dev} {
+        expr {$dev in [lmap d [$c history devices] { dict get $d device }]}
+    }
+
     set common {
         -constraints withServer
         -setup { ::test::verify_int::setup }
@@ -169,7 +175,7 @@ namespace eval ::test::verify_int {
         } -result 1
 
     test verify-int-both-confirm-and-both-are-verified \
-        {A starts with B; B opens its session by itself as responder; both show the same eight emoji; once both users confirm each trusts the other, verified, mutual} \
+        {A starts with B; B opens its session by itself as responder; both show the same eight emoji; once both users confirm each trusts the other, verified, mutual, and history/0 counts the other device on both with nobody asked} \
         {*}$common \
         -body {
             variable ME
@@ -186,14 +192,16 @@ namespace eval ::test::verify_int {
             $A verify confirm -sid $sid
             settle 1500
             set half [list [trust $A $devB] [trust $B $devA]]
+            set histHalf [list [holds $A $devB] [holds $B $devA]]
             $B verify confirm -sid $sid
             waitUntil {[state $A $sid] eq "done" && [state $B $sid] eq "done"} 30000
             list responder [dict get $first -role] same [expr {$ea eq $eb}] n [llength $ea] half $half \
                 a [trust $A $devB] b [trust $B $devA] \
                 mutual [dict get [last $A $sid] -mutual] [dict get [last $B $sid] -mutual] \
                 undecided [expr {$devB in [lmap r [$A verify undecided] { dict get $r device }]}] \
-                [expr {$devA in [lmap r [$B verify undecided] { dict get $r device }]}]
-        } -result {responder responder same 1 n 8 half {{undecided 0} {undecided 0}} a {trusted 1} b {trusted 1} mutual 1 1 undecided 0 0}
+                [expr {$devA in [lmap r [$B verify undecided] { dict get $r device }]}] \
+                history $histHalf [holds $A $devB] [holds $B $devA]
+        } -result {responder responder same 1 n 8 half {{undecided 0} {undecided 0}} a {trusted 1} b {trusted 1} mutual 1 1 undecided 0 0 history {0 0} 1 1}
 
     test verify-int-a-mismatch-ends-both \
         {B's user says the emoji differ: both sessions end cancelled mismatch and neither device is trusted} \
