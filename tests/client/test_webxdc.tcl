@@ -198,6 +198,28 @@ test webxdc-a-secret-chat-gets-no-update-in-the-clear \
         lappend out [expr {[llength [wx_written]] - $before}]
     } -result {{1 {OTR REFUSED} 1 {OTR REFUSED}} {1 {MTPROTO REFUSED} 1 {MTPROTO REFUSED}} {1 {MATRIX REFUSED} 1 {MATRIX REFUSED}} 0}
 
+test webxdc-a-clear-update-is-not-taken-where-ours-would-be-refused \
+    {ClearAccepted mirrors Seal: an OTR secret chat, an MTProto one and an encrypted Matrix chat, which refuse our updates, take none arriving in the clear (a clear update into the Matrix chat is dropped, not filed), while a plain contact's chat with OMEMO off takes them (audit W-L3)} -constraints {otrBuilt mtprotoBuilt olmBuilt} \
+    {*}$wx_common -body {
+        set otrChat juliet@capulet.lit/phone
+        set mtChat juliet@capulet.lit/e2e-42
+        set mxChat bob%matrix.org@mx.example
+        dict set [$::_client.otr info vars Chats] $otrChat {}
+        dict set [$::_client.mtproto info vars Chats] $mtChat {}
+        tacky setting set -key matrix_e2e_enabled -value 1
+        dict set [$::_client.matrix info vars Gw] mx.example 1
+        $::_client omemo set_enabled -jid $mxChat -value 0
+        set out [lmap chat [list $otrChat $mtChat $mxChat juliet@capulet.lit] {
+            $::_client webxdc ClearAccepted $chat
+        }]
+        set m [j message -type chat -id mx1 -from $mxChat -to user@test.example.com/res]
+        dict set m children [list [j thread -body $::APP] {*}[wx_example_payload]]
+        lappend out [$::_client webxdc Observe $mxChat $m 1000 {s1 "" mx1} 1 0] \
+            [llength [tacky webxdc updates -acc $acc -jid $mxChat -app_id $APP]] \
+            [$::_client webxdc Observe $mxChat $m 1000 {s1 "" mx1} 1 1] \
+            [llength [tacky webxdc updates -acc $acc -jid $mxChat -app_id $APP]]
+    } -result {0 0 0 1 1 0 1 1}
+
 test webxdc-realtime-data-is-told-live-and-never-stored \
     {the XEP's realtime example from a contact is told as <Realtime> with its bytes; the same with a <delay/> (held offline) is not; neither is a row or an update} \
     {*}$wx_common -body {

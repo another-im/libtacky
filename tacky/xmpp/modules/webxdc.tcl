@@ -892,10 +892,16 @@ tacky::type tacky_webxdc {
     variable ClearDropped {}
 
     # Whether an update or realtime data arriving in the clear in $chat is
-    # taken: only where ours would itself go in the clear (Seal): OMEMO off
-    # for the chat, or a contact with no OMEMO at all where the chat's
-    # default turned it on (omemo DefaultPlaintext).
+    # taken: only where ours would itself go in the clear (Seal), its exact
+    # mirror: never in a chat Seal refuses (message RefuseSecret: an OTR or
+    # MTProto secret chat, an encrypted Matrix chat), else OMEMO off for
+    # the chat (a MUX channel's is always on), or a contact with no OMEMO
+    # at all where the chat's default turned it on (omemo DefaultPlaintext).
     method ClearAccepted {chat} {
+        if {[$client has message]
+                && [catch {$client message RefuseSecret $chat "a WebXDC update"}]} {
+            return 0
+        }
         if {![$client has omemo]} { return 1 }
         if {[catch {$client omemo IsEnabled $chat} on] || !$on} { return 1 }
         if {![catch {$client omemo DefaultPlaintext $chat} plain] && $plain} { return 1 }
