@@ -193,6 +193,12 @@ tacky::type tacky_file {
     typevariable PARTIALS_MAX 16
     # The most bytes `upload -data` takes (a host's bytes in memory).
     typevariable UPLOAD_DATA_MAX 67108864
+    # A staged copy of a host's bytes (`upload -data`) left behind by a
+    # process that died mid-upload is swept when the module starts
+    # (SweepStaged): one older than STAGE_STALE_S, at most STAGE_SWEEP_MAX
+    # files looked at a start.
+    typevariable STAGE_STALE_S 21600
+    typevariable STAGE_SWEEP_MAX 256
     typevariable AUTOFETCH_DEFAULT contacts
     typevariable AUTOFETCH_MAX_DEFAULT 5242880
     # The trusted senders (SenderTrusted): their old node (read once, for
@@ -261,6 +267,7 @@ tacky::type tacky_file {
         array set ReadCache {}
         array set ThumbMeta {}
         $client bus subscribe $self <Disconnect> [mymethod OnDisconnect]
+        $self SweepStaged
         # An upload still asking for its slot waits out an interruption on
         # the IQ's own clocks, not on the stall watch (OnInterrupted).
         $client bus subscribe $self <Interrupted> [mymethod OnInterrupted]
@@ -2929,6 +2936,38 @@ tacky::type tacky_file {
     # host uploads is its own business.
     method UploadSealed {args} { $self Upload 1 {*}$args }
 
+    # The host's bytes of upload $id written to a fresh file under the
+    # cache dir: its path, or an error with nothing left behind (a failed
+    # mkdir, open or write deletes what it made).
+    method StageData {id data} {
+        set path [file join [$self Root -cache-dir] attachments upload \
+            "[tacky::clock microseconds]-[string map {: _ / _} $id].data"]
+        if {[catch {
+            file mkdir [file dirname $path]
+            set fd [open $path wb]
+            try { puts -nonewline $fd $data } finally { close $fd }
+        } err]} {
+            catch {file delete -- $path}
+            error $err
+        }
+        return $path
+    }
+
+    # Staged copies (StageData) a dead process left: deleted when older
+    # than STAGE_STALE_S, at most STAGE_SWEEP_MAX looked at, never an
+    # error (no cache dir yet is nothing to sweep).
+    method SweepStaged {} {
+        catch {
+            set dir [file join [$self Root -cache-dir] attachments upload]
+            set before [expr {[tacky::clock seconds] - $STAGE_STALE_S}]
+            foreach f [lrange [glob -nocomplain -types f -directory $dir *.data] 0 [expr {$STAGE_SWEEP_MAX - 1}]] {
+                if {![catch {file mtime $f} m] && $m < $before} {
+                    catch {file delete -- $f}
+                }
+            }
+        }
+    }
+
     method Upload {sealed args} {
         array set opts {-id "" -path "" -name "" -command "" -onerror "" -encrypt 0 -peer ""
             -hide "" -data ""}
@@ -2950,11 +2989,11 @@ tacky::type tacky_file {
                 $self Terminal $id failed "data too large ($n > $UPLOAD_DATA_MAX)"
                 return
             }
-            set path [file join [$self Root -cache-dir] attachments upload \
-                "[tacky::clock microseconds]-[string map {: _ / _} $id].data"]
-            file mkdir [file dirname $path]
-            set fd [open $path wb]
-            try { puts -nonewline $fd $opts(-data) } finally { close $fd }
+            if {[catch {$self StageData $id $opts(-data)} path]} {
+                $self AddWaiter $id $cmd $opts(-onerror)
+                $self Terminal $id failed "data not staged: $path"
+                return
+            }
             dict set Transfers($id) stagefile $path
             if {$opts(-name) eq ""} { set opts(-name) upload.bin }
         }

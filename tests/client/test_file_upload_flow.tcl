@@ -1418,6 +1418,41 @@ test file-upload-data-over-the-bound-fails-at-once \
             [llength [lmap w [$::_client conn get_written] { if {[dict get $w tag] ne "iq"} continue; set w }]]
     } -result {{failed {data too large (101 > 100)}} 1 0}
 
+test file-upload-data-that-cannot-be-staged-fails-and-leaves-nothing \
+    {upload -data whose staging directory cannot be made fails at once (`data not staged`), heard by -onerror, with no transfer left running and nothing asked of the server (audit W-L4)} \
+    {*}$upf_env -body {
+        set dir [file join [$::_client cget -cache-dir] attachments]
+        file mkdir $dir
+        file delete -force [file join $dir upload]
+        set fd [open [file join $dir upload] w]; close $fd
+        try {
+            $::_client file upload -id 7705 -data abc -name a.bin -encrypt 1 \
+                -command [list apply {{u} {set ::upf_res [list ok $u]}}] \
+                -onerror [list apply {{m} {set ::upf_res [list error $m]}}]
+        } finally {
+            file delete -force [file join $dir upload]
+        }
+        list [lindex [upf_last] 0] [lindex $::upf_res 0] [string match "data not staged:*" [lindex $::upf_res 1]] \
+            [info exists ::tacky_file::Transfers(7705)] [llength [array names [$::_client.file info vars Transfers]]] \
+            [llength [lmap w [$::_client conn get_written] { if {[dict get $w tag] ne "iq"} continue; set w }]]
+    } -result {failed error 1 0 0 0}
+
+test file-upload-stale-staged-data-is-swept-at-start \
+    {a staged copy of a host's bytes older than STAGE_STALE_S, left by a process that died mid-upload, is deleted when the file module starts (SweepStaged); a fresh one and another kind of file stay (audit W-L4)} \
+    {*}$upf_env -body {
+        set dir [file join [$::_client cget -cache-dir] attachments upload]
+        file mkdir $dir
+        foreach {n age} {old.data 30000 fresh.data 60 old.txt 30000} {
+            set f [file join $dir $n]
+            set fd [open $f w]; puts -nonewline $fd x; close $fd
+            file mtime $f [expr {[clock seconds] - $age}]
+        }
+        $::_client file SweepStaged
+        set out [lsort [lmap f [glob -nocomplain -directory $dir *] { file tail $f }]]
+        file delete -force $dir
+        set out
+    } -result {fresh.data old.txt}
+
 package require tacky::core::wire
 test file-upload-data-arrives-decoded-from-the-wire \
     {the wire decodes upload's data from base64 before the module sees it} \
