@@ -47,6 +47,11 @@ Removed
   `urn:xmpp:otr:0` replaces it. A 1.3.10 device, which announces only
   ours, is `otr_capable` no more until it updates; its whitespace tag
   still marks it (docs/protocol/otr-0.md).
+- https://ns.another.im/directory/0 is no longer sent: `search listing`
+  and `search unlist` speak only XEP-0077 with the directory, and one
+  that does not advertise `jabber:iq:register` (a directory before
+  anotherim-server's XEP-0077 path) answers `-onerror`
+  (docs/protocol/directory-0.md).
 
 
 Changed
@@ -82,10 +87,10 @@ Changed
   readable yet (docs/protocol/sync-0.md §7.4, megolm-0.md §8.2).
 - `search listing` and `search unlist` list the account in a people
   directory by XEP-0077 (a submitted `jabber:iq:register` form,
-  `<remove/>`) when the directory's disco#info has `jabber:iq:register`,
-  else by https://ns.another.im/directory/0 as before; never towards the
-  account's own server. directory/0 is deprecated
-  (docs/protocol/directory-0.md).
+  `<remove/>`) when the directory's disco#info has `jabber:iq:register`;
+  never towards the account's own server or a JID that is not a bare
+  domain. A directory without it is refused with nothing sent, the error
+  saying why (Removed, below).
 - A blind trust the user gives a device (`omemo trust -state trusted
   -blind 1`, the new-device prompt's "Trust blind") goes to the account's
   other devices on https://ns.another.im/omemo-trust/0 as a new state

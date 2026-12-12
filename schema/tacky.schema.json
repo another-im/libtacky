@@ -12533,7 +12533,7 @@
         },
         "listing": {
           "kind": "request",
-          "doc": "List the account in a people directory: what others may find it by. Since 1.4.0 it is an XEP-0077 registration (a submitted jabber:iq:register form) when the service's disco#info has jabber:iq:register and the service is a bare domain other than the account's own, else the deprecated https://ns.another.im/directory/0 listing. A field left out or empty is not listed, and the listing replaces the last. A personal code another account holds is refused (conflict), and so is a change to a field the directory's registry set; the error is the service's text.",
+          "doc": "List the account in a people directory: what others may find it by. It is an XEP-0077 registration (a submitted jabber:iq:register form; since 1.4.0, https://ns.another.im/directory/0's listing before) and goes only to a bare domain other than the account's own whose disco#info has jabber:iq:register; anything else is refused with nothing sent, the error saying why (not a bare domain, the account's own server, no answer to disco#info, no jabber:iq:register). A field left out or empty is not listed, and the listing replaces the last. A personal code another account holds is refused (conflict), and so is a change to a field the directory's registry set; the error is the service's text.",
           "since": "1.0.8",
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
@@ -12568,7 +12568,7 @@
         },
         "unlist": {
           "kind": "request",
-          "doc": "Remove the account's listing from a people directory: XEP-0077's <remove/> under the rule `search listing` follows, else the deprecated https://ns.another.im/directory/0 unlist. Nothing listed is no error; an entry the directory's registry made is refused.",
+          "doc": "Remove the account's listing from a people directory: XEP-0077's <remove/> under the rule `search listing` follows (since 1.4.0; https://ns.another.im/directory/0's unlist before). Nothing listed is no error; an entry the directory's registry made is refused.",
           "since": "1.0.8",
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},

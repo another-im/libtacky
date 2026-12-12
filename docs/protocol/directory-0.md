@@ -1,9 +1,16 @@
 # People directory listing (`https://ns.another.im/directory/0`)
 
+> **Removed in 1.4.0.** libtacky lists and unlists only by XEP-0077
+> registration with the directory (below); it neither sends `<listing/>`
+> or `<unlist/>` nor reads this feature. A directory without
+> `jabber:iq:register` gets nothing: `search listing` and `search unlist`
+> answer `-onerror`. The section "Listing by this namespace" describes the
+> iqs as 1.1.0-beta1 to 1.3.10 sent them.
+
 | | |
 |---|---|
 | **Namespace** | `https://ns.another.im/directory/0` (disco feature; `<listing/>` and `<unlist/>` iq payloads) |
-| **Status** | Deprecated since 1.4.0: superseded by XEP-0077 registration with the directory (below), spoken only to a directory that does not advertise `jabber:iq:register`. Client side (`search listing`, `search unlist`). features.md: 🔵 MOSTLY, under XEP-0055 and XEP-0077 |
+| **Status** | Removed in 1.4.0: superseded by XEP-0077 registration with the directory (below), the only way libtacky lists since. Client side (`search listing`, `search unlist`). features.md: 🔵 MOSTLY, under XEP-0055 and XEP-0077 |
 | **Since** | libtacky v1.1.0-beta1 (the service left libtacky in 1.3.0) |
 | **Code** | `tacky/xmpp/modules/search.tcl` |
 | **Depends on** | XEP-0030, XEP-0055 (the search), XEP-0077 (the listing since 1.4.0), XEP-0004 |
@@ -20,21 +27,19 @@ for the protocol.
 Since 1.4.0 the listing is XEP-0077 addressed to the directory, as one
 registers with a gateway: any client with a "register with a service"
 screen can list a user, and no namespace of ours is needed. This
-document's `<listing/>` and `<unlist/>` stay for a directory that has not
-moved yet, and go when the directories have.
+document's `<listing/>` and `<unlist/>` are no longer sent.
 
 ## Discovery
 
 `search listing` and `search unlist` ask the service's disco#info (once a
-session) and register with it (XEP-0077) when it has `jabber:iq:register`,
-else send this namespace's iqs. They never register towards the account's
-own server or a JID with a localpart or resource, where XEP-0077's
-`<remove/>` would cancel the account: those get this namespace's iqs. A
-directory that takes this namespace advertises
-`https://ns.another.im/directory/0`; neither call checks it, so a host
-offers listing only for a service whose disco#info (`search services`)
-names one of the two. Other directories (ejabberd's vjud, Prosody's
-mod_vjud) advertise neither.
+session) and register with it (XEP-0077) when it has `jabber:iq:register`;
+a directory without it, or one that does not answer the disco#info, gets
+nothing and the call reaches `-onerror` with why. They never send anything
+to the account's own server or a JID with a localpart or resource, where
+XEP-0077's `<remove/>` would cancel the account: those are refused at
+once. A host offers listing only for a service whose disco#info (`search
+services`) names `jabber:iq:register`. Other directories (ejabberd's vjud,
+Prosody's mod_vjud) do not.
 
 ## Listing by XEP-0077
 
@@ -84,9 +89,12 @@ after trimming:
 A submit replaces the entry whole; both are answered by an empty result.
 A value the directory does not take is `not-acceptable`, the other
 refusals (`forbidden`, `conflict`, `not-allowed`, `resource-constraint`)
-are this namespace's.
+are the directory's (anotherim-server's `directory/docs/directory-0.md`).
 
-## Listing by this namespace (deprecated)
+## Listing by this namespace (removed in 1.4.0)
+
+As 1.3.10 sent it, to a directory advertising
+`https://ns.another.im/directory/0`:
 
 ```xml
 <iq type='set' to='people.example.org' id='l1'>
@@ -98,9 +106,8 @@ are this namespace's.
 </iq>
 ```
 
-`search listing` sends only the children whose value is not empty after
-trimming (`search.tcl:SendListing`). A listing replaces the last one
-whole. The answer is an empty result.
+Only the children whose value was not empty after trimming. A listing
+replaced the last one whole. The answer was an empty result.
 
 ```xml
 <iq type='set' to='people.example.org' id='u1'>
@@ -108,6 +115,5 @@ whole. The answer is an empty result.
 </iq>
 ```
 
-`search unlist` (`search.tcl:SendUnlist`); answered by an empty result.
-Both calls answer the host `{}` either way; a refusal reaches `-onerror`
-with the service's `<text/>` (`search.tcl:OnListed`).
+Answered by an empty result. Both calls answer the host `{}`; a refusal
+reaches `-onerror` with the service's `<text/>` (`search.tcl:OnListed`).
