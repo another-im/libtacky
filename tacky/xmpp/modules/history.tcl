@@ -44,8 +44,10 @@
 # RECORDS_BYTES before the gzip and GZ_BYTES after; one that would be
 # larger ends earlier (Answer).
 #
-# The holder answers a device of ours that the user verified (OMEMO's own
-# verification, never blind trust) whose query is signed under the key
+# The holder answers a device of ours that the user verified -- for our
+# own devices one the user decided to trust, blind or not (pte_seal
+# OwnDeviceVerified, since 1.3.11), never one the blind-trust setting
+# alone covers -- whose query is signed under the key
 # pinned for it and is no older than FRESH_MS, with no question to anyone:
 # the verification is the gate (since 1.3.11; before, the user's `allow`
 # was asked for each device too). Anything else is <forbidden/>, with
@@ -224,7 +226,8 @@ tacky::type tacky_history {
         return 1
     }
 
-    # Whether the user verified our device $dev here.
+    # Whether the user verified our device $dev here: decided to trust it
+    # (pte_seal OwnDeviceVerified).
     method Verified {h dev} {
         expr {[::xmpp::client::omemo::isDeviceId $dev] && $dev != [$h device_id]
             && [::tacky_pte_seal::OwnDeviceVerified $h [$h account_jid] $dev]}
@@ -335,7 +338,7 @@ tacky::type tacky_history {
         set out {}
         foreach row [$h trust_list -jid [$h account_jid]] {
             set dev [dict get $row device]
-            if {![dict get $row verified] || $dev == [$h device_id]} continue
+            if {![$self Verified $h $dev]} continue
             set p [dict getdef $pulls $dev {}]
             lappend out [dict create device $dev label [dict getdef $row label ""] \
                 fingerprint [dict getdef $row fingerprint ""] \
@@ -352,7 +355,7 @@ tacky::type tacky_history {
         set verified 0
         if {$h ne ""} {
             foreach row [$h trust_list -jid [$h account_jid]] {
-                if {[dict get $row verified] && [dict get $row device] != [$h device_id]} { incr verified }
+                if {[$self Verified $h [dict get $row device]]} { incr verified }
             }
         }
         set pulling 0
@@ -810,7 +813,7 @@ tacky::type tacky_history {
         }
         foreach row [$h trust_list -jid [$h account_jid]] {
             set d [dict get $row device]
-            if {![dict get $row verified] || $d == [$h device_id]} continue
+            if {![$self Verified $h $d]} continue
             if {[dict getdef [dict getdef $pulls $d {}] state new] ne "done"} { return 1 }
         }
         return 0
@@ -844,7 +847,7 @@ tacky::type tacky_history {
         if {$h eq ""} { return {} }
         set verified {}
         foreach row [$h trust_list -jid [$h account_jid]] {
-            if {[dict get $row verified] && [dict get $row device] != [$h device_id]} {
+            if {[$self Verified $h [dict get $row device]]} {
                 dict set verified [dict get $row device] [dict get $row last_active]
             }
         }

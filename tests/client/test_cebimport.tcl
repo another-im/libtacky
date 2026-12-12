@@ -613,6 +613,34 @@ test cebimport-omemo-rows-are-the-device-s \
             [$cl omemo trustOf romeo@montague.lit 4242]
     } -result {1 1 1764000000 1 1 1111 1 trusted 1 legacy trusted}
 
+test cebimport-an-own-device-trusted-in-the-backup-comes-in-undecided \
+    {another device of the account that the backup marks TRUSTED (which Conversations' blind trust writes as well as the user) comes in undecided, since a trusted own device counts as verified here; one it marks VERIFIED comes in trusted} \
+    -setup { set cfg [::ceb::install]; ::ceb::devices } -cleanup {
+        foreach v {::O1 ::O2} { if {[info exists $v]} { catch {[set $v] destroy}; unset $v } }
+        ::ceb::uninstall $cfg
+    } -body {
+        set extra {}
+        foreach {v dev trust} {::O1 2222 TRUSTED ::O2 3333 VERIFIED} {
+            set $v [omemo_peer $::ceb::ME $dev]
+            [set $v] set_device_list $::ceb::ME legacy [list $::ceb::DEVICE]
+            [set $v] set_bundle $::ceb::ME $::ceb::DEVICE [$::D bundle legacy]
+            set enc [dict get [[set $v] encrypt legacy [list $::ceb::ME] [encoding convertto utf-8 hello]] enc]
+            if {[dict get [$::D decrypt $::ceb::ME $enc] status] ne "ok"} { error "no session with $dev" }
+            set idPub [lindex [dict get [::ceb::deviceKeys $::D] identity] 0]
+            lappend extra sessions [list account acc-1 name $::ceb::ME device_id $dev \
+                key [::ceb::b64 [::ceb::sessionRecord [$::D session_bytes $::ceb::ME $dev] $idPub $::ceb::DEVICE $dev]]]
+            set k \x05[binary decode hex [[set $v] fingerprint]]
+            lappend extra identities [list account acc-1 name $::ceb::ME ownkey 0 \
+                fingerprint [binary encode hex $k] certificate $::ceb::NULL trust $trust active 1 \
+                last_activation 1764000000000 key [::ceb::b64 $k] trusted 0]
+        }
+        set plan [::tacky_ceb read [::ceb::write [::ceb::seal 2 [::ceb::json [::ceb::rows 1 $extra]]]] $::ceb::PASSWORD]
+        lmap d [lsort -index 1 [dict get [dict get $plan omemo] devices]] {
+            lassign $d jid dev row
+            list $jid $dev [dict get $row trust] [dict getdef $row blind 0]
+        }
+    } -result {{alice@example.com 2222 undecided 0} {alice@example.com 3333 trusted 0} {romeo@montague.lit 4242 trusted 0}}
+
 test cebimport-a-device-refused-here-is-not-trusted-by-the-backup \
     {a peer device the user refused here keeps that word though the backup has it VERIFIED: a compromised row under an identity the import replaces, an untrusted row of an account with no identity yet (a restored one, where no -replace_omemo is asked), and a refusal still waiting for the device's key (pending/), which becomes the row's; the session and the key come all the same} \
     -setup { set cfg [::ceb::install]; ::ceb::devices } -cleanup { ::ceb::uninstall $cfg } -body {

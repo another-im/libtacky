@@ -138,6 +138,7 @@ namespace eval ::tacky_ceb {
     # Conversations' FingerprintStatus.Trust to a device row's trust, and
     # whether that trust is blind (TRUSTED: set by hand or by Conversations'
     # blind trust before verification; VERIFIED: a scanned fingerprint).
+    # A TRUSTED device of the account's own comes in undecided (Omemo).
     variable Trust {
         TRUSTED       {trusted 1}
         VERIFIED      {trusted 0}
@@ -1064,6 +1065,14 @@ proc ::tacky_ceb::Omemo {acc me prekeys signed sessions identities} {
         lappend out [list $jid $dev $bytes]
         set pin [binary encode hex $remote]
         lassign [dict getdef $trustOf [list $jid $pin] {undecided 0 0}] trust blind at
+        # Conversations' TRUSTED of our own device may be its blind trust's
+        # as well as the user's, and for our own devices a trust is a
+        # verification here (pte_seal OwnDeviceVerified, since 1.3.11):
+        # it comes in undecided, for the user to decide on this device.
+        if {$jid eq $me && $trust eq "trusted" && $blind} {
+            set trust undecided
+            set blind 0
+        }
         dict set bound [list $jid $pin] 1
         set row [dict create key $pin trust $trust new_key "" proven {legacy} \
             first_seen $at last_active $at]

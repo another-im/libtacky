@@ -9370,6 +9370,11 @@ tacky::type tacky_omemo {
     # fingerprint the user was shown: when the device claims another since,
     # {OMEMO FINGERPRINT_MISMATCH} and nothing changes. It starts over
     # undecided, or untrusted if it was: a new key does not undo a refusal.
+    # A device of our own account starts over trusted blind instead (since
+    # 1.3.11, AcceptKey): the user accepted it, and for our own devices
+    # that decision is a verification (pte_seal OwnDeviceVerified), so it
+    # is no new device to ask about and history/0 and the synced lists go
+    # on with it.
     tackymethod accept_identity {args} {
         set peerJid [dict get $args -jid]
         set peerDev [dict get $args -device]
@@ -9390,14 +9395,25 @@ tacky::type tacky_omemo {
 
     # The device's old key's sessions and bundles go under both profiles, and
     # it starts over pinned to $newKey, undecided or untrusted as it was; what
-    # it proved to speak and when it was active stay.
+    # it proved to speak and when it was active stay. A device of our own
+    # account not refused starts over trusted blind: the user accepted it
+    # (here, or on a device of ours whose `accepted` TryDecision applies),
+    # never the blind-trust setting, which accepts no key of ours
+    # (MayAutoAccept).
     method AcceptKey {peerJid peerDev newKey} {
         set row [$self Row $peerJid $peerDev]
         set before [dict get $row trust]
         set trust [expr {$before eq "untrusted" ? "untrusted" : "undecided"}]
+        set blind 0
+        if {$peerJid eq $accountJid && $trust eq "undecided"} {
+            set trust trusted
+            set blind 1
+        }
         foreach q {legacy v2} { $self ForgetDevice $peerJid $peerDev $q }
-        $self PutRow $peerJid $peerDev [dict remove [dict replace $row key $newKey trust $trust new_key ""] key_v2]
-        $self NoteVerified $peerJid $peerDev $trust
+        set new [dict remove [dict replace $row key $newKey trust $trust new_key ""] key_v2 blind]
+        if {$blind} { dict set new blind 1 }
+        $self PutRow $peerJid $peerDev $new
+        $self NoteVerified $peerJid $peerDev [expr {$blind ? "blind" : $trust}]
         if {$trust ne $before} {
             $client emit omemo <TrustChanged> -jid $peerJid -device $peerDev -state $trust
         }

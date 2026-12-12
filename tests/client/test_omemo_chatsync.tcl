@@ -159,7 +159,7 @@ test omemo-chatsync-list-from-an-own-device-not-verified-is-ignored {a newer lis
         set item [oc_from_other $other $ts {{alice@example.com 0 legacy}}]
         oc_event $item
         set ignored [list [oc_choice alice@example.com] [expr {[oc_ts] == $before}] $::oc_events \
-            [oc_logged "pte_seal: an OMEMO chat list on the server was ignored: signed by a device of ours the user has not verified"]]
+            [oc_logged "pte_seal: an OMEMO chat list on the server was ignored: signed by a device of ours the user has not decided to trust"]]
         oc_verify_other
         oc_event $item
         list $ignored [oc_choice alice@example.com] [expr {[oc_ts] == $ts}]

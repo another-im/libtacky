@@ -26,6 +26,12 @@ this list pins any chat: a one-to-one chat, a room, a room private message.
 - Since 1.1.0-beta1 a list is read only when signed by this device or one
   the user verified; before, any own device OMEMO would encrypt to. The
   wire is unchanged.
+- Since 1.3.11 an own device the user decided to trust without comparing
+  its key (`omemo trust -blind 1`, a new key accepted with `omemo
+  accept_identity`, or such a decision synced) counts as one the user
+  verified, here as for every `-signer verified` list
+  ([sealed-1.md §5.2](sealed-1.md#52-reading)); one the blind-trust
+  setting alone covers (undecided) still does not. The wire is unchanged.
 
 ## 3. Wire format
 

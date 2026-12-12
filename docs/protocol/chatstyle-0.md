@@ -44,6 +44,12 @@ is a flag of its own, [style-publish-0.md](style-publish-0.md).
   readers leave out, so no version change. The rc7 dev builds also put
   `publish` on the default; it moved to its own node
   ([style-publish-0.md](style-publish-0.md)) and is no longer written.
+- Since 1.3.11 an own device the user decided to trust without comparing
+  its key (`omemo trust -blind 1`, a new key accepted with `omemo
+  accept_identity`, or such a decision synced) counts as one the user
+  verified, here as for every `-signer verified` list
+  ([sealed-1.md §5.2](sealed-1.md#52-reading)); one the blind-trust
+  setting alone covers (undecided) still does not. The wire is unchanged.
 
 ## 3. Wire format
 

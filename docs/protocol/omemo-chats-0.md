@@ -26,6 +26,12 @@ shared by the account's devices.
 
 - `https://ns.another.im/omemo-chats/0`: the only version, always sealed under
   `https://ns.another.im/sealed/1`.
+- Since 1.3.11 an own device the user decided to trust without comparing
+  its key (`omemo trust -blind 1`, a new key accepted with `omemo
+  accept_identity`, or such a decision synced) counts as one the user
+  verified, here as for every `-signer verified` list
+  ([sealed-1.md §5.2](sealed-1.md#52-reading)); one the blind-trust
+  setting alone covers (undecided) still does not. The wire is unchanged.
 
 ## 3. Wire format
 
@@ -85,8 +91,9 @@ Reader (`pte_seal.tcl:tacky_pte_list Apply`, then
    verified** (`-signer verified`, `pte_seal.tcl:openSealed`). A device
    OMEMO encrypts to only through blind trust does not qualify, since the
    server can add such a device to our device list. An item signed by a
-   device that is merely trusted is ignored (not refused) and read again
-   when our own devices' trust changes (`omemo <TrustList>` for our JID).
+   device that is merely undecided under blind trust is ignored (not
+   refused) and read again when our own devices' trust changes (`omemo
+   <TrustList>` for our JID).
 2. A stamp no newer than `omemo.chats_ts` is ignored, so an old "off"
    cannot be replayed.
 3. The plaintext must be `<chats xmlns='https://ns.another.im/omemo-chats/0'/>`. A

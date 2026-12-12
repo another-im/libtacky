@@ -158,8 +158,10 @@
 #                             (file.tcl, since 1.3.0-beta6)
 #
 # Each is read under -signer verified: an item counts only when this device
-# or another of ours the user verified signed it, never one blind trust
-# alone takes (a device the server added to our list would be one). The
+# or another of ours the user verified signed it (OwnDeviceVerified: for
+# our own devices, one the user decided to trust, blind or not, since
+# 1.3.11), never one blind trust alone takes (a device the server added to
+# our list would be one). The
 # older auto-download hosts list (https://ns.another.im/autofetch/0) is
 # neither read nor written.
 #
@@ -376,8 +378,8 @@ tacky::type tacky_pte_seal {
     # never the text.
     #
     # $signer `verified` asks more of the signer: this device, or one of
-    # ours the user verified ({TACKY_PTE_SEAL UNVERIFIED} for one OMEMO would
-    # merely encrypt to). For what changes OMEMO itself (trust decisions,
+    # ours the user decided to trust (OwnDeviceVerified; {TACKY_PTE_SEAL
+    # UNVERIFIED} for one OMEMO would merely encrypt to under blind trust). For what changes OMEMO itself (trust decisions,
     # a chat's encryption): our device list is the server's to serve, and
     # under blind trust a device it adds is one OMEMO encrypts to, so that
     # alone would let the server decide them.
@@ -397,7 +399,7 @@ tacky::type tacky_pte_seal {
         }
         if {$signer eq "verified" && $r != [$h device_id] && ![OwnDeviceVerified $h [$h account_jid] $r]} {
             return -code error -errorcode {TACKY_PTE_SEAL UNVERIFIED} \
-                "signed by a device of ours the user has not verified"
+                "signed by a device of ours the user has not decided to trust"
         }
         if {[catch {$self Open $h $context $ts $node} r]} {
             return -code error -errorcode {TACKY_PTE_SEAL UNREADABLE} $r
@@ -442,7 +444,8 @@ tacky::type tacky_pte_seal {
     # identity OMEMO holds for it and that OMEMO would encrypt to. Empty
     # without an OMEMO identity. Under $rule `verified` (a list declared
     # with -recipients verified: the Matrix cross-signing seeds) only the
-    # own devices the user verified, never one blind trust takes: a device
+    # own devices the user verified (OwnDeviceVerified: decided to trust),
+    # never one blind trust takes: a device
     # the server adds to our list would be one, so with no other device
     # verified the item stays
     # sealed to this one alone.
@@ -484,18 +487,23 @@ tacky::type tacky_pte_seal {
         return 0
     }
 
-    # Whether $dev, a device of ours, is one the user verified: trusted, not
-    # by blind trust, under the key it was verified with (trust_list's
-    # `verified`).
+    # Whether $dev, a device of ours, is one the user verified. For the
+    # account's own devices "trusted" and "verified" are one thing (the
+    # owner's ruling of 2026-12-12, since 1.3.11): the row's trust is
+    # `trusted`, under the key it holds now, which only a decision of the
+    # user's writes -- omemo trust with or without -blind, a device link,
+    # an interactive verification, a new key accepted (accept_identity),
+    # or such a decision synced from a device of ours that counts
+    # (omemo-trust/0, XEP-0450). The blind-trust setting leaves a row
+    # undecided and never counts (OwnDeviceTrusted is that rule). Before
+    # 1.3.11 this was trust_list's `verified` (a compared key or a link).
     proc OwnDeviceVerified {h acc dev} {
-        foreach row [$h trust_list -jid $acc] {
-            if {[dict get $row device] == $dev} { return [dict get $row verified] }
-        }
-        return 0
+        expr {[$h trustOf $acc $dev] eq "trusted"}
     }
 
-    # ... the user themselves (the row's `verified`, as OwnDeviceVerified
-    # reads it), not blind trust, which OMEMO's AnyVerified skips too.
+    # Whether the user verified a device of ours with a compared key or a
+    # link (trust_list's `verified`), not blind trust, which OMEMO's
+    # AnyVerified skips too: what ends blind trust for our own devices.
     proc OwnVerified {h acc} {
         foreach row [$h trust_list -jid $acc] {
             if {[dict get $row verified]} { return 1 }

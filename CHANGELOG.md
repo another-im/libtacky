@@ -36,6 +36,20 @@ Host-visible
   holder before 1.3.11 still asks its user; the asker waits for it as
   before (`<Waiting>`, `HistoryDevice.waiting`). docs/protocol/history-0.md
   §3.4.
+- For the account's own devices a trust the user gave is a verification
+  (the owner's ruling): an own device trusted by the user's decision --
+  `omemo trust` with `-blind 1` too, a device link, a new key accepted
+  (`omemo accept_identity` now leaves an own device trusted blind, not
+  undecided), or such a decision synced -- is answered and asked by
+  history/0, signs the synced lists (`-signer verified`: omemo-trust,
+  omemo-chats, chatpins, chatunread, folders, autofetch-senders, the Matrix
+  lists) and gets the Matrix cross-signing seeds. One the blind-trust
+  setting alone covers (undecided) still counts for none of it; a
+  contact's devices are unchanged, and so is `trust_list`'s `verified`.
+  RISK: one tap on Trust, with nothing compared, now opens the account's
+  history and the synced lists to a device the server may have added
+  (history-0.md §5, omemo-trust-0.md §7, sealed-1.md §7). A Conversations
+  backup's TRUSTED own device is imported undecided.
 
 ## 1.3.10 — 2026-12-11
 

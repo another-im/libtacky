@@ -291,7 +291,9 @@ encrypted unless the installation setting `matrix_encrypt_dms` is `0`.
   as one item of the private node `https://ns.another.im/matrix-secrets/0`, sealed
   only to the own devices the user verified (never to one blind trust
   takes: a device the server adds would be one, so a single device keeps
-  the seeds alone until the user verifies another) and read only when
+  the seeds alone until the user verifies another; since 1.3.11 an own
+  device the user trusted without comparing its key counts as verified,
+  [sealed-1.md §5.2](sealed-1.md#52-reading)) and read only when
   signed by one; a device that reads them
   signs its own device keys and uploads them again, so a Matrix peer sees
   every device of ours cross-signed under one master key without a

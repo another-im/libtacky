@@ -391,6 +391,64 @@ test history-holder-forgets-an-old-no {a refusal or a yes an older version kept 
         list [xsearch [h_answer d1] -get @type] $before [apply $read]
     } -result {result 1 {}}
 
+# For our own devices a trust the user gave is a verification (the owner's
+# ruling, since 1.3.11; pte_seal OwnDeviceVerified).
+test history-holder-answers-an-own-device-the-user-trusted-blind {a device of ours the user trusted without comparing its key (`omemo trust -blind 1`) is answered and listed, though trust_list does not call it verified; one the blind-trust setting alone covers (undecided) is refused and not listed} \
+    {*}$h_env -body {
+        set other [::drafts_h::other $acc 777]
+        set third [::drafts_h::other $acc 888]
+        ::drafts_h::publishKey $acc $other
+        ::drafts_h::publishKey $acc $third
+        ::drafts_h::up $::_client $acc phone
+        $::_client omemo trust -jid $acc -device 777 -state trusted -blind 1
+        $::_client message messagestore store [list [h_msg 1000000 bob@example.com "secret one"]]
+        set one [h_ids {{bob@example.com s1000000 o1000000 bob@example.com}}]
+        h_query b1 $other $one
+        h_query b2 $third $one -from $acc/tablet
+        set rows {}
+        foreach r [$::_client omemo trust_list -jid $acc] {
+            if {[dict get $r device] in {777 888}} { lappend rows [dict get $r device] [dict get $r trust] [dict get $r verified] }
+        }
+        list [xsearch [h_answer b1] -get @type] [xsearch [h_answer b2] error forbidden -get tag] \
+            [$::_client omemo blind_trust] [lsort -stride 3 -integer $rows] \
+            [lmap d [$::_client history devices] { dict get $d device }] \
+            [dict get [$::_client history status] verified]
+    } -result {result forbidden 1 {777 trusted 0 888 undecided 0} 777 1}
+
+test history-holder-answers-an-own-device-whose-new-key-the-user-accepted {a device of ours whose changed key the user accepted (`omemo accept_identity`) is answered under that key with no other step} \
+    {*}$h_env -body {
+        set other [h_pair 777]
+        set renewed [::drafts_h::other $acc 777]
+        ::drafts_h::publishKey $acc $renewed
+        $::_client omemo FetchBundle $acc 777 legacy [list apply {args {}}]
+        ::drafts_h::settle $acc
+        update
+        $::_client message messagestore store [list [h_msg 1000000 bob@example.com "secret one"]]
+        set one [h_ids {{bob@example.com s1000000 o1000000 bob@example.com}}]
+        h_query n1 $renewed $one
+        $::_client omemo accept_identity -jid $acc -device 777
+        ::drafts_h::settle $acc
+        update
+        h_query n2 $renewed $one
+        list [xsearch [h_answer n1] error forbidden -get tag] [xsearch [h_answer n2] -get @type] \
+            [$::_client omemo trustOf $acc 777]
+    } -result {forbidden result trusted}
+
+test history-asker-asks-an-own-device-the-user-trusted-blind {the asking side counts a blind trust of the user's as well: such a device is asked, one the setting alone covers is not} \
+    {*}$h_env -body {
+        set other [::drafts_h::other $acc 777]
+        ::drafts_h::publishKey $acc $other
+        ::drafts_h::up $::_client $acc phone
+        h_unreadable bob@example.com 1000000
+        $::_client history ask
+        update
+        set before [list [llength [h_all info]] [llength [$::_client history Candidates]]]
+        $::_client omemo trust -jid $acc -device 777 -state trusted -blind 1
+        h_pulled 777
+        set ask [h_asked $other]
+        list $before [lmap m [xsearch $ask msg] { xsearch $m -get @id }]
+    } -result {{0 0} s1000000}
+
 test history-holder-tells-nobody-else {a device nobody verified, another account, an old query, one asked twice, one with too many messages, with two questions, with a range of no chat or with no key get the same bare refusal, never <pending/>; the setting turns the answering off, and the old setting's "0" too} \
     {*}$h_env -body {
         set other [h_pair 777]

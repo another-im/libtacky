@@ -165,9 +165,12 @@ module (no caller today).
 whose key in [drafts-keys-0.md](drafts-keys-0.md) carries a signature that
 verifies under the identity OMEMO holds for that device (`VerifiedKey`) and
 that OMEMO would encrypt to (`OwnDeviceTrusted`): trusted, or undecided
-under blind trust while no own device has been verified. No OMEMO identity:
-no recipients, nothing sealed (`sealFor` logs it once a connection by the
-caller's name, `seal` returns "").
+under blind trust while no own device has been verified. A list declared
+`-recipients verified` (the Matrix cross-signing seeds, matrix-e2e-0.md) is
+sealed only to this device and the own devices the user decided to trust
+(`OwnDeviceVerified`, as in §5.2), never one the blind-trust setting alone
+covers. No OMEMO identity: no recipients, nothing sealed (`sealFor` logs it
+once a connection by the caller's name, `seal` returns "").
 
 ### 5.2 Reading
 
@@ -185,7 +188,15 @@ An item is applied only when all of these hold, in this order:
    (`OwnDeviceTrusted`). The synced lists (omemo-chats, omemo-trust,
    tags, chatpins, chatunread, chatfolders, autofetch-senders) ask for `-signer verified`: this device or
    one the user verified, not one blind trust alone takes (`openSealed`,
-   `UNVERIFIED`); the mute list, pins and drafts take `usable`.
+   `UNVERIFIED`); the mute list, pins and drafts take `usable`. For the
+   account's own devices "verified" is the user's decision to trust
+   (`OwnDeviceVerified`, since 1.3.11): the row is `trusted`, under the
+   key it holds now, because the user said so -- `omemo trust` with or
+   without `-blind`, a device link, an interactive verification, an
+   accepted new key, or such a decision synced from an own device that
+   counts (omemo-trust-0.md, XEP-0450). An undecided device the
+   blind-trust setting covers, an untrusted and a compromised one do not
+   count. Before 1.3.11 only a compared key or a device link did.
 6. A `<key/>` for this device opens with its seal key, and the payload
    opens under the AAD rebuilt from the node, the item id and the stamp
    (`open`); the plaintext is strict UTF-8.
@@ -198,8 +209,9 @@ Failures carry an errorcode and one fixed reason, never the content
 - `UNREADABLE`: no identity here; no key for this device (it joined later);
   the signer may be ours but its key is not known yet (`mayBeOwn`).
   Remembered and read again on `omemo <TrustList>` for our own JID.
-- `UNVERIFIED`: signed by an own device that is trusted but not verified,
-  under `-signer verified`. Read again once one is verified. Its stamp
+- `UNVERIFIED`: signed by an own device OMEMO encrypts to that the user
+  has not decided to trust (undecided under blind trust), under `-signer
+  verified`. Read again once the user trusts it. Its stamp
   counts as the node's all the same, as an `UNREADABLE` item's does: a
   synced list here that is older does not go up over it at a connect
   (since 1.1.5).
@@ -267,8 +279,22 @@ item sealed to other devices only fetch the node again 10 s, 30 s, 2 and
   adds is one OMEMO encrypts to, so it would become a recipient and a
   trusted signer; this is why the synced lists (what changes OMEMO itself,
   and the auto-fetch hosts, tags and pinned chats) require a verified
-  signer, and why blind trust stops covering own devices once one is
-  verified (`OwnDeviceTrusted`).
+  signer (since 1.3.11: one the user decided to trust, §5.2), and why
+  blind trust stops covering own devices once one is verified with a
+  compared key or a link (`OwnDeviceTrusted`, `OwnVerified`: a blind
+  trust does not end it).
+- **One tap is enough (since 1.3.11).** A device the server added to the
+  account, on which the user taps Trust without comparing anything, is
+  handed the account's encrypted history (history-0.md), its signature
+  is taken on the synced lists and the Matrix cross-signing seeds are
+  sealed to it, so it can push trust decisions (make this account's
+  devices trust or distrust keys), chat encryption choices, tags and pins
+  to every device. Before 1.3.11 that took a compared key or a QR link;
+  now one tap with no comparison is enough (the owner's ruling: for the
+  account's own devices "trusted" and "verified" are one thing, since a
+  user rarely compares keys). The interactive verification
+  (verify-0.md) is what a host offers instead of the bare tap, and the
+  new-device prompt is where the tap happens.
 - A compromised own device can read and write everything sealed; removing
   it from trust stops further sealing to it, not what it already read.
 

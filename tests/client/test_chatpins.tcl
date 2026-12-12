@@ -294,7 +294,7 @@ test chatpins-list-from-an-own-device-not-verified-is-ignored {a newer list sign
         chatpins_event $item
         set ignored [list [$::_client setting get -key chatlist_pinned] $::chatpins_events \
             [expr {[chatpins_ts] == $before}] \
-            [chatpins_logged "pte_seal: a pinned chats list on the server was ignored: signed by a device of ours the user has not verified"]]
+            [chatpins_logged "pte_seal: a pinned chats list on the server was ignored: signed by a device of ours the user has not decided to trust"]]
         ::drafts_h::verify $::_client $acc $other
         chatpins_event $item
         list $ignored [$::_client setting get -key chatlist_pinned]

@@ -1295,7 +1295,17 @@ the user says yes), or with the setting `history_sync` "auto". In 1.3.11
 the owner dropped the question ("verified both ways = may sync"): `allow`,
 `deny`, `<Asked>` and the stored yes/no are gone, the holder answers every
 verified device, and the asker still reads an older holder's `<pending/>`
-and `<ready/>`. Biometry before a link is the host's. `<info/>`
+and `<ready/>`. Biometry before a link is the host's. The same day the owner ruled
+that for OWN devices "trusted" = "verified" (a user rarely compares keys):
+OwnDeviceVerified is now the row's trust `trusted` (any user decision,
+`-blind` and an accepted new key included, AcceptKey leaving an own row
+trusted blind; the blind-trust setting leaves rows undecided and never
+counts), used by history/0 and every `-signer verified` /
+`-recipients verified` list; OwnVerified (what ends blind trust for our
+own devices), AnyVerified and trust_list's `verified` keep the compared
+key. A Conversations backup's TRUSTED own device comes in undecided. The
+risk (one tap with no comparison opens history and the synced lists) is
+written into history-0.md, omemo-trust-0.md and sealed-1.md. `<info/>`
 stays (which device a resource is), cached per session. By ids keeps
 `<msg/>` rather than XEP-0313's `ids` field, which cannot name a message
 without a stanza-id nor span chats. A cursor is the holder's row stamp. A

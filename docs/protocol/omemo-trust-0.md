@@ -31,7 +31,13 @@ the account's other devices, so a key checked once is checked everywhere.
 - A synced blind trust never takes a verification back: a key verified on
   the receiving device stays verified.
 - The server must not be able to make a device trusted: only this device
-  or a device of ours the user verified may write the list.
+  or a device of ours the user decided to trust may write the list. Since
+  1.3.11 that is any own device whose row is `trusted` by the user's word
+  (`pte_seal.tcl:OwnDeviceVerified`: `omemo trust`, with or without
+  `-blind`, a device link, an interactive verification, an accepted new
+  key, or such a decision synced here); before, only one the user
+  verified (a compared key or a device link). Never one the blind-trust
+  setting alone covers (undecided).
 - Decisions are merged per device, the newest stamp winning, not replaced
   whole.
 
@@ -149,8 +155,10 @@ Reader (`pte_seal.tcl:tacky_pte_list Apply`, then
 
 1. Sealed, by this account, stamped, opened as [sealed-1.md](sealed-1.md)
    says, and signed by this device or by a device of ours the user
-   verified (`-signer verified`); one signed by a device trusted only
-   blindly is ignored and read again when our own devices' trust changes.
+   decided to trust (`-signer verified`, section 1: since 1.3.11 a `blind`
+   trust or an accepted key counts too); one signed by a device that is
+   only undecided under the blind-trust setting is ignored and read again
+   when our own devices' trust changes.
 2. A list stamp no newer than `omemo.trust_sync_ts` is not read.
 3. The plaintext must be `<decisions xmlns='https://ns.another.im/omemo-trust/0'/>`. A
    `<device/>` is left out when `jid` is no normalised bare JID, `id` no
@@ -223,7 +231,19 @@ Reader (`pte_seal.tcl:tacky_pte_list Apply`, then
 - The server sees the node, item id, stamp, size and recipient device ids;
   not which contacts or devices were decided about.
 - It cannot plant or alter decisions (signature), and cannot use a device it
-  added to our device list to sign one (verified signer only).
+  added to our device list to sign one while the user has not decided to
+  trust that device (verified signer only).
+- **One tap is enough (since 1.3.11).** A device the server added to the
+  account, on which the user taps Trust without comparing anything, is
+  handed the account's encrypted history, and its signature is taken on
+  the synced lists, so it can push trust decisions (make this account's
+  devices trust or distrust keys), chat encryption choices, tags and pins
+  to every device. Before 1.3.11 that took a compared key or a QR link;
+  now one tap with no comparison is enough (the owner's ruling: for the
+  account's own devices "trusted" and "verified" are one thing, since a
+  user rarely compares keys). The interactive verification
+  (verify-0.md) is what a host offers instead of the bare tap, and the
+  new-device prompt is where the tap happens.
 - It can replay an older list of ours; a list no newer than the last one
   applied or published is not read, and each entry is compared per device
   by its own stamp.
@@ -234,5 +254,6 @@ Reader (`pte_seal.tcl:tacky_pte_list Apply`, then
 ## 8. Interoperability
 
 No other client reads this node; XEP-0450 (Automatic Trust Management) is
-reserved in the API and not spoken. A device with no device of ours
-verified reads no other device's decisions until the user verifies one.
+reserved in the API and not spoken. A device with no other device of ours
+trusted by the user's decision reads no other device's decisions until
+the user trusts one.
