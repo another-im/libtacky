@@ -701,7 +701,14 @@ tacky::type tacky_verify {
         set running [$self LiveWith $dev]
         if {$running ne ""} {
             set old [dict get $Sessions $running]
-            if {[dict get $old role] eq "initiator" && [dict get $old state] eq "waiting"
+            if {[dict get $old role] eq "initiator" && [dict get $old state] eq "manual"} {
+                # Ours went manual (nothing sent: its seal key or its
+                # capabilities not in when the user pressed Verify), yet
+                # the device speaks this: its request replaces ours, so
+                # the user compares the emoji in one window, not the
+                # fingerprints first and the emoji after.
+                $self End $old cancelled conflict self
+            } elseif {[dict get $old role] eq "initiator" && [dict get $old state] eq "waiting"
                     && [dict get $old peer_nonce] eq ""} {
                 if {[$h device_id] < $dev} { ::tacky::xmpp::fail conflict }
                 $self End $old cancelled conflict self

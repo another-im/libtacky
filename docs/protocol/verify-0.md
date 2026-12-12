@@ -242,7 +242,11 @@ with `mutual` false.
   resource answered the request `service-unavailable` or
   `feature-not-implemented`. Nothing is sent; the window offers the
   fingerprints and the code, and `confirm` marks the device verified one
-  way at once (`done`, `mutual` false).
+  way at once (`done`, `mutual` false). A request from that device
+  meanwhile shows it speaks this after all (its seal key or its
+  capabilities were not in yet): the manual session ends (cancelled
+  `conflict`, nothing sent) and the request runs, so the user compares
+  the emoji in one window, not the fingerprints and then the emoji.
 - A device whose key changed (`compromised`, or a new key claimed beside
   the pin): `start` first pins the key it claims, leaving the device
   undecided (an `untrusted` one stays untrusted): pressing Verify is the

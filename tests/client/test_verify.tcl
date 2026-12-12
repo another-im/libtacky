@@ -519,6 +519,18 @@ test verify-a-resource-online-without-the-feature-is-manual {the resource OMEMO 
         list [dict get $s state] [llength [v_out $o]]
     } -result {manual 0}
 
+test verify-a-request-replaces-a-manual-session {a session of ours gone manual for want of the device's capabilities gives way to that device's own request: cancelled conflict, nothing sent, and the request runs as a responder's session, so one window shows the emoji} \
+    {*}$v_env -body {
+        set o [v_pair 777]
+        $::_client omemo NoteResource $::v_peer 777 0
+        set ::v_res [list [list $::v_peer 1 {urn:xmpp:jingle:1}]]
+        set mine [dict get [$::_client verify start -device 777] sid]
+        set before [lindex [v_state $mine] 0]
+        set sid [v_sid]
+        set id [v_send $o $sid request [list device 777 to [$::_client omemo device_id] commit [v_commit $sid 777 [v_nonce]]]]
+        list $before [v_verdict $id] [v_state $mine] [dict get [v_session $sid] role] [lindex [v_state $sid] 0] [v_count $o request]
+    } -result {manual result {cancelled conflict self} responder waiting 0}
+
 test verify-the-request-goes-to-the-device-own-resource-alone {with the resource OMEMO last saw the device send from online and speaking verify/0, the request goes there only; without one known, to every resource of ours that speaks it} \
     {*}$v_env -body {
         set o [v_pair 777]
