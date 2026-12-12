@@ -491,16 +491,30 @@ binding and no part of the verification.
 ### 8.2 Cross-signing
 
 A user whose master key the account verified has every device that its
-self-signing key signed verified. The account's own seeds travel between
-its verified devices sealed (`https://ns.another.im/sealed/1`) on the
-private node `https://ns.another.im/matrix-secrets/0`, and the master
-keys we verified, with our user-signing key's signatures, on
-`https://ns.another.im/matrix-verified/0` (both unchanged). The public
-halves are §2.2's item.
+self-signing key signed verified. Since 1.3.11 the account's own seeds
+travel between its verified devices in the sync store's secret tier (key
+`matrix-secrets`), and the master keys we verified, with our
+user-signing key's signatures, in its verified tier (one key
+`matrix-verified/<mxid>` each, merged per user): [sync-0.md](sync-0.md)
+§7.4. The public halves are §2.2's item.
+
+Superseded in 1.3.11: before, the seeds were one sealed item
+(`https://ns.another.im/sealed/1`) of the private node
+`https://ns.another.im/matrix-secrets/0` and the verified users one of
+`https://ns.another.im/matrix-verified/0` ([matrix-e2e-0.md](matrix-e2e-0.md)
+describes both). A 1.3.11 device reads each once to move it into the store
+(sync-0.md §7.5), then never reads, publishes or advertises them again; it
+does not delete them. A 1.3.10 device keeps reading and writing those
+nodes as they were last left, with other 1.3.10 devices alone: it gets
+no seeds or verifications from updated devices nor they from it, until it
+updates and its lists are merged in at their stamps.
 
 A device that finds the account cross-signed (§2.2's item is there) and
 has no seeds waits for them: it never makes keys of its own unasked, which
-would unverify the account for everyone who verified it. When none came
+would unverify the account for everyone who verified it. Nor does a device
+that finds no cross-signing item while the secret tier's read failed or
+its `matrix-secrets` entry is there but not readable here (sealed before
+the device was verified, or signed by one of ours not verified here). When none came
 in thirty seconds (no other device of the account, or none that has the
 seeds and trusts this one) it tells its user so (`cross_signing`
 `unavailable`); seeds that come later are taken as ever. New keys are

@@ -452,6 +452,37 @@ proc ::mxg::tookItem {item} {
 # A client's device id.
 proc ::mxg::devOf {cl} { $cl matrix OwnDevice }
 
+# The sync store's entries under PREFIX of tier TIER on client FROM taken
+# by client TO as from the node (merged, its watchers told remote): what TO
+# reads once FROM's items are sealed to it (the fixture's devices do not
+# trust each other's OMEMO identities).
+proc ::mxg::syncTo {from to tier prefix} {
+    set T [$to sync tier $tier]
+    foreach {key e} [[$from sync tier $tier] own_list $prefix -deleted 1] {
+        set entry [dict create value [dict get $e value] ts [dict get $e ts] dev [dict get $e dev] \
+            del [dict get $e del] u 0]
+        $T Merge [::tacky_sync::BidOf tacky $key] \
+            [dict create entries [dict create [::tacky_sync::EKey tacky $key] $entry] gc 0]
+    }
+}
+
+# An entry KEY = VALUE (TS, by device DEV; DEL 1 a tombstone) of tier TIER
+# taken by client CL as from the node.
+proc ::mxg::remote {cl tier key value ts {dev 4242} {del 0}} {
+    set entry [dict create value [expr {$del ? "" : $value}] ts $ts dev $dev del $del u 0]
+    [$cl sync tier $tier] Merge [::tacky_sync::BidOf tacky $key] \
+        [dict create entries [dict create [::tacky_sync::EKey tacky $key] $entry] gc 0]
+}
+
+# CL's seeds' entry in the sync store (secret tier, matrix-secrets): {TS
+# BACKUP}, BACKUP its <backup/> parsed ("" for none); {0 ""} for no entry.
+proc ::mxg::secrets {cl} {
+    set e [[$cl sync tier secret] own_get matrix-secrets]
+    if {$e eq ""} { return [list 0 ""] }
+    set b [M jval [M jparse [dict get $e value]] backup]
+    list [dict get $e ts] [expr {$b eq "" ? "" : [::tacky::core::xml::parse $b]}]
+}
+
 namespace eval ::mxg::gw {}
 
 # A one-time key of (mxid dev), else its fallback, else none.

@@ -25,10 +25,10 @@ proc ::mxg::bk::upE {} {
     e conn fire_ready 0
     ::mxg::pump
 }
-# The sealed secrets list of c handed to e, as pte_seal would.
+# c's seeds' entry in the sync store handed to e, as e reads it once
+# sealed to it.
 proc ::mxg::bk::seal {from to} {
-    lassign [$from matrix SecretsItem] ts xml
-    $to matrix ApplySecrets $ts $xml ""
+    ::mxg::syncTo $from $to secret matrix-secrets
     ::mxg::pump
 }
 # The backup iqs a client sent: {type op} each.
@@ -94,7 +94,7 @@ test matrix-backup-the-first-device-makes-it-and-puts-every-session-up \
     } -result {m.megolm_backup.v1.curve25519-aes-sha2 1 1 2 {1 m.megolm.v1.aes-sha2 0 1 m.megolm.v1.aes-sha2 0} ready 1 1 2 2 1 {} 1}
 
 test matrix-backup-the-key-rides-in-the-sealed-secrets-and-a-new-device-restores-by-itself \
-    {e comes up after c; bob's message is for c only, so e keeps a placeholder (c deaf, nobody answers a key request); the secrets item carries <backup version key/>: e takes the seeds and the key, restores once from the backup and the placeholder decrypts in place} \
+    {e comes up after c; bob's message is for c only, so e keeps a placeholder (c deaf, nobody answers a key request); the seeds' sync store entry carries <backup version key/>: e takes the seeds and the key, restores once from the backup and the placeholder decrypts in place} \
     {*}$::mxg::common -constraints olmBinding -body {
         ::mxg::bk::upC
         set room [::mxg::dm]
@@ -103,10 +103,9 @@ test matrix-backup-the-key-rides-in-the-sealed-secrets-and-a-new-device-restores
         set out [list [dict get [lindex [::mxg::rows e $::mxg::BOBJID] 0] unreadable] \
             [dict get [e matrix backup_status] key_held]]
         lappend ::mxg::Deaf c
-        lassign [c matrix SecretsItem] ts xml
-        set n [::tacky::core::xml::parse $xml]
-        lappend out [expr {[xsearch $n backup -get @version] eq $::mxg::BkCur}] \
-            [string length [binary decode base64 [xsearch $n backup -get @key]]]
+        lassign [::mxg::secrets c] ts b
+        lappend out [expr {[xsearch $b -get @version] eq $::mxg::BkCur}] \
+            [string length [binary decode base64 [xsearch $b -get @key]]]
         set ::_emitted {}
         ::mxg::bk::seal c e
         set row [lindex [::mxg::rows e $::mxg::BOBJID] 0]
@@ -388,7 +387,7 @@ test matrix-backup-puts-go-in-bounded-batches-and-a-restore-pages \
     } -result {1 1 60 60 {0 1 1} 0 60}
 
 test matrix-backup-disable-deletes-it-and-seals-off \
-    {backup_disable: the version is deleted on the gateway, the key forgotten (no recovery key: {MATRIX NO_KEY}), state off, the secrets item says <backup state='off'/>, and e taking it makes no backup of its own; backup_enable makes a new one with a new key} \
+    {backup_disable: the version is deleted on the gateway, the key forgotten (no recovery key: {MATRIX NO_KEY}), state off, the seeds' entry says <backup state='off'/>, and e taking it makes no backup of its own; backup_enable makes a new one with a new key} \
     {*}$::mxg::common -constraints olmBinding -body {
         ::mxg::bk::upC
         set old [c matrix backup_recovery_key]
@@ -397,8 +396,8 @@ test matrix-backup-disable-deletes-it-and-seals-off \
         ::mxg::pump
         set out [list $::mxg::BkCur [dict get [c matrix backup_status] state] \
             [dict get [c matrix backup_status] enabled] [::mxg::code {c matrix backup_recovery_key}]]
-        lassign [c matrix SecretsItem] ts xml
-        lappend out [xsearch [::tacky::core::xml::parse $xml] backup -get @state]
+        lassign [::mxg::secrets c] ts b
+        lappend out [xsearch $b -get @state]
         ::mxg::bk::upE
         ::mxg::bk::seal c e
         lappend out [dict get [e matrix backup_status] state] [llength [lsearch -all [::mxg::bk::iqs e] {set version}]]
@@ -461,18 +460,18 @@ test matrix-backup-a-put-refused-every-time-backs-off \
     } -result {2 1 1}
 
 test matrix-backup-a-vanished-backup-is-made-once-a-session \
-    {c made the backup this session; the gateway then answers item-not-found to the version and conflict to every put: c makes no second backup unasked (one <version/> set, the secrets item not published again), waits with the reason; backup_enable still makes one} \
+    {c made the backup this session; the gateway then answers item-not-found to the version and conflict to every put: c makes no second backup unasked (one <version/> set, the seeds' entry not written again), waits with the reason; backup_enable still makes one} \
     {*}$::mxg::common -constraints olmBinding -body {
         ::mxg::bk::upC
         set room [::mxg::dm]
         set ::mxg::BkVersions {}
         set ::mxg::BkKeys {}
         set ::mxg::BkCur ""
-        lassign [c matrix SecretsItem] ts0
+        lassign [::mxg::secrets c] ts0
         ::mxg::peer::rotate BOBPHONEAA $room
         ::mxg::peer::say BOBPHONEAA $room "gone"
         ::mxg::pump 400
-        lassign [c matrix SecretsItem] ts1
+        lassign [::mxg::secrets c] ts1
         set st [c matrix backup_status]
         set out [list [llength [lsearch -all [::mxg::bk::iqs c] {set version}]] [expr {$ts1 == $ts0}] \
             [dict get $st state] [dict get $st error]]
@@ -483,7 +482,7 @@ test matrix-backup-a-vanished-backup-is-made-once-a-session \
 
 # The Fable review of r13, M4: a disable wins over a create in flight.
 test matrix-backup-a-disable-wins-over-a-create-in-flight \
-    {c's create of a backup (backup_enable, the gateway's backup gone) is on its way when the user disables it: the create's answer is not taken (state off, no key held, the secrets item still off) and the version it made is deleted on the gateway} \
+    {c's create of a backup (backup_enable, the gateway's backup gone) is on its way when the user disables it: the create's answer is not taken (state off, no key held, the seeds' entry still off) and the version it made is deleted on the gateway} \
     {*}$::mxg::common -constraints olmBinding -body {
         ::mxg::bk::upC
         set ::mxg::BkVersions {}
@@ -512,10 +511,10 @@ test matrix-backup-a-disable-wins-over-a-create-in-flight \
             rename ::mxg::gw::backup {}
             rename ::mxg::bk::realBackup ::mxg::gw::backup
         }
-        lassign [c matrix SecretsItem] ts xml
+        lassign [::mxg::secrets c] ts b
         set st [c matrix backup_status]
         list [llength $held] [dict get $st state] [dict get $st key_held] \
-            [xsearch [::tacky::core::xml::parse $xml] backup -get @state] [dict size $::mxg::BkVersions] $::mxg::BkCur
+            [xsearch $b -get @state] [dict size $::mxg::BkVersions] $::mxg::BkCur
     } -result {1 off 0 off 0 {}}
 
 cleanupTests

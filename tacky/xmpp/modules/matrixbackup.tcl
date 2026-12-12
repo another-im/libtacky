@@ -6,15 +6,16 @@
 # has them). Owned by the matrix module (matrix.tcl's component Backup, as
 # matrixcall.tcl's driver is), which hands it every inbound Megolm session it
 # stores (Noted) and every placeholder it asks a key for (Wanted), and
-# carries its sealed key in the matrix-secrets item (SealedNode, TakeSealed).
+# carries its key in the seeds' sync store entry (SealedNode, TakeSealed).
 #
 # What it does. Every inbound Megolm session the device holds is exported at
 # its first known index, encrypted to the backup's Curve25519 public key
 # (tacky::olm backup encrypt: libolm's PkEncryption) and put on the gateway
 # in batches of at most CHUNK_MAX bytes of JSON; the backup's private key
 # lives on the device and travels to the account's other devices only
-# sealed, inside the matrix-secrets item (https://ns.another.im/matrix-secrets/0, sealed
-# to the own devices the user verified, as the cross-signing seeds are), or
+# sealed, inside the seeds' entry of the sync store's secret tier (key
+# matrix-secrets, sealed to the own devices the user verified, as the
+# cross-signing seeds are; the matrix-secrets/0 item before 1.3.11), or
 # as the recovery key the user writes down (backup_recovery_key). A device
 # that holds the key restores every session of the rooms it knows from the
 # backup once per backup version, and asks the backup for the session of
@@ -24,7 +25,7 @@
 #
 # On by default while Matrix E2EE is (matrix_e2e_enabled), as Element has
 # it (ROBOTS.md Decisions, "Matrix key backup"): a cross-signed device that
-# finds no backup on the gateway and reads the account's secrets list makes
+# finds no backup on the gateway and has read the account's seeds' entry makes
 # one (a fresh key, the version's auth_data signed by the account's master
 # key) and seals its key; a device that finds a backup whose key it does not
 # hold waits for the sealed key or the typed recovery key and never replaces
@@ -377,7 +378,7 @@ tacky::type tacky_matrixbackup {
                 count [xsearch $v -get @count] etag [xsearch $v -get @etag] off 0 \
                 {*}[expr {$typed ne "" ? [list ts [tacky::clock microseconds] restored ""] : {}}]]
             $store commit $ops
-            if {$typed ne ""} { catch {$client pte_seal publish matrix-secrets} }
+            if {$typed ne ""} { $matrix SecretsChanged }
             $self SetState ready
             if {[$self B restored] ne $id} {
                 $self Restore
@@ -397,8 +398,8 @@ tacky::type tacky_matrixbackup {
         $self SetState waiting
     }
 
-    # No backup on the gateway: one is made, once the account's secrets
-    # list was read this session (another device may have sealed one, or
+    # No backup on the gateway: one is made, once the account's seeds'
+    # entry was read this session (another device may have sealed one, or
     # the word "off", that this one has not seen yet), and unasked (MODE
     # not enable) only once a session (AutoMade).
     method NoVersion {{mode ""}} {
@@ -475,7 +476,7 @@ tacky::type tacky_matrixbackup {
         lappend ops [$self SetBOp secret [binary encode base64 $secret] public $pub version $id \
             ts [tacky::clock microseconds] off 0 restored $id count 0 etag ""]
         $store commit $ops
-        catch {$client pte_seal publish matrix-secrets}
+        $matrix SecretsChanged
         jlog inform "matrix: a key backup was made on the gateway (version $id)"
         $self SetState ready
         $self Later Pump
@@ -796,7 +797,8 @@ tacky::type tacky_matrixbackup {
     }
 
     # =====================================================================
-    # The sealed key (matrix-secrets' <backup/>)
+    # The sealed key (the <backup/> of the seeds' sync store entry, as the
+    # matrix-secrets/0 item of 1.3.10 carried it)
     # =====================================================================
 
     method SealedTs {} { $self B ts 0 }
@@ -884,7 +886,7 @@ tacky::type tacky_matrixbackup {
         if {$RetryTimer ne ""} { tacky::clock after cancel $RetryTimer; set RetryTimer "" }
         if {[$self B off 0]} {
             $self SetB off 0 ts [tacky::clock microseconds]
-            catch {$client pte_seal publish matrix-secrets}
+            $matrix SecretsChanged
         }
         set State waiting
         set Mode enable
@@ -907,7 +909,7 @@ tacky::type tacky_matrixbackup {
         set Error ""
         set Theirs ""
         set RestoreQ {}
-        catch {$client pte_seal publish matrix-secrets}
+        $matrix SecretsChanged
         $self SetState off
         return ""
     }

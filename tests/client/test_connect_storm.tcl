@@ -357,8 +357,8 @@ test storm-no-matrix-lists-without-a-matrix-gateway \
             [expr {"https://ns.another.im/omemo-trust/0" in $first}]
     } -result {{} {} 1}
 
-test storm-matrix-lists-once-a-matrix-gateway-is-seen \
-    {an account with a Matrix gateway in its roster asks for each Matrix list once a bind: at the first when the gateway answers, at the next with the <Ready>} -constraints {omemoBuilt olmBuilt} \
+test storm-matrix-old-lists-are-read-once-to-move-them \
+    {an account with a Matrix gateway in its roster asks for each 1.3.10 Matrix list once, at the first bind when the gateway answers, to move it into the sync store; the next bind asks for neither} -constraints {omemoBuilt olmBuilt} \
     {*}$storm_env -body {
         set ::storm::GwType matrix
         # On (unset is on since 1.3.0), said outright.
@@ -368,20 +368,22 @@ test storm-matrix-lists-once-a-matrix-gateway-is-seen \
         ::storm::conn fire_disconnect "gone"
         set second [::storm::own_nodes [::storm::connect]]
         list [lsearch -all -inline -glob $first https://ns.another.im/matrix-*] \
-            [lsearch -all -inline -glob $second https://ns.another.im/matrix-*]
-    } -result {{https://ns.another.im/matrix-secrets/0 https://ns.another.im/matrix-verified/0} {https://ns.another.im/matrix-secrets/0 https://ns.another.im/matrix-verified/0}}
+            [lsearch -all -inline -glob $second https://ns.another.im/matrix-*] \
+            [$::_client sync moved matrix-secrets] [$::_client sync moved matrix-verified]
+    } -result {{https://ns.another.im/matrix-secrets/0 https://ns.another.im/matrix-verified/0} {} 1 1}
 
-test storm-a-lazy-list-is-read-on-its-first-use \
-    {a Matrix list not read at the <Ready> is asked for once, at its first publish of the session, and nothing goes up over a node not read} \
+test storm-a-matrix-verification-goes-to-the-store-not-to-the-old-node \
+    {a user verified here goes into the sync store's verified tier; nothing is asked of or published to the 1.3.10 node matrix-verified/0} -constraints {omemoBuilt olmBuilt} \
     {*}$storm_env -body {
         ::storm::connect
         set from [llength [::storm::conn get_written]]
-        $::_client pte_seal publish matrix-verified
-        $::_client pte_seal publish matrix-verified
+        $::_client matrix Put xsign_verified/@bob:matrix.org {master M1 signed {} ts 5}
+        $::_client matrix VerifiedChanged @bob:matrix.org
         ::storm::serve
         set out [lrange [::storm::conn get_written] $from end]
         list [::storm::own_nodes $out] \
-            [llength [lmap st $out { expr {[xsearch $st pubsub publish -get @node] ne "" ? $st : [continue]} }]]
-    } -result {https://ns.another.im/matrix-verified/0 0}
+            [llength [lmap st $out { expr {[string match https://ns.another.im/matrix-* [xsearch $st pubsub publish -get @node]] ? $st : [continue]} }]] \
+            [dict get [[$::_client sync tier verified] own_get matrix-verified/@bob:matrix.org] value]
+    } -result {{} 0 {{"master":"M1"}}}
 
 cleanupTests

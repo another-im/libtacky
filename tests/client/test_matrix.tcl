@@ -4,11 +4,12 @@
 # clients on mock connections -- juliet's devices c (balcony) and e (tomb) --
 # a fake gateway at mx.example and a scripted Matrix user @bob:matrix.org
 # with two devices whose crypto is tacky::olm itself.
-# protocols: olm
+# protocols: olm omemo
 package require tcltest
 namespace import ::tcltest::*
 package require tacky::testhelpers
 package require tacky::matrixfixture
+package require tacky::draftsharness
 package require tacky::olm
 package require tacky::xmpp::matrix
 
@@ -531,7 +532,7 @@ test matrix-sas-an-incoming-request-is-accepted-and-a-mismatch-cancels \
 # ---- cross-signing -------------------------------------------------------------------------
 
 test matrix-cross-signing-is-made-once-and-signs-every-own-device \
-    {the first device finds no master key: it makes the three keys, uploads master and self-signing, and its device keys come back cross-signed; the second waits, and takes the seeds from the sealed list: its keys are signed too and it is verified on the first} \
+    {the first device finds no master key: it makes the three keys, uploads master and self-signing, and its device keys come back cross-signed; the second waits, and takes the seeds from the sync store's secret tier: its keys are signed too and it is verified on the first} \
     {*}$::mxg::common -body {
         ::mxg::up c
         set out [list [dict exists $::mxg::Xsign $::mxg::ME] [dict get [c matrix own_keys] cross_signing_ready]]
@@ -540,8 +541,7 @@ test matrix-cross-signing-is-made-once-and-signs-every-own-device \
         e conn fire_ready 0
         ::mxg::pump
         lappend out [dict get [e matrix own_keys] master_key] [llength [::mxg::sent e signing-keys]]
-        lassign [c matrix SecretsItem] ts xml
-        e matrix ApplySecrets $ts $xml ""
+        ::mxg::syncTo c e secret matrix-secrets
         ::mxg::pump
         set edev [::mxg::devOf e]
         set dk [dict get $::mxg::Devices $::mxg::ME $edev]
@@ -555,7 +555,7 @@ test matrix-cross-signing-is-made-once-and-signs-every-own-device \
     } -result {1 1 {} 0 1 1 1 1 verified}
 
 test matrix-cross-signing-seeds-that-do-not-come-are-said-unavailable \
-    {the account has a master key and the second device's secrets list gave it no seeds: it waits (cross_signing `waiting`), makes none of its own, and when the wait runs out says `unavailable` (own_keys and <CrossSigning>); the seeds coming after all make it ready with the account's master key} \
+    {the account has a master key and the second device's secret tier gave it no seeds it can open: it waits (cross_signing `waiting`), makes none of its own, and when the wait runs out says `unavailable` (own_keys and <CrossSigning>); the seeds coming after all make it ready with the account's master key} \
     {*}$::mxg::common -body {
         ::mxg::up c
         set mpub [dict get [c matrix own_keys] master_key]
@@ -566,8 +566,6 @@ test matrix-cross-signing-seeds-that-do-not-come-are-said-unavailable \
         set ::mxg::Deaf [lsearch -all -inline -not -exact $::mxg::Deaf e]
         e conn fire_ready 0
         ::mxg::pump
-        e matrix SecretsAhead 0
-        ::mxg::pump
         set out [list [dict get [c matrix own_keys] cross_signing] [dict get [e matrix own_keys] cross_signing]]
         after 200 {set ::mxg_waited 1}; vwait ::mxg_waited
         ::mxg::pump
@@ -576,8 +574,7 @@ test matrix-cross-signing-seeds-that-do-not-come-are-said-unavailable \
         lappend out [dict get $k cross_signing] [dict get $k cross_signing_ready] [dict get $k master_key] \
             [llength [::mxg::sent e signing-keys]] \
             [lmap ev [::mxg::events matrix <CrossSigning>] { dict get $ev -state }]
-        lassign [c matrix SecretsItem] ts xml
-        e matrix ApplySecrets $ts $xml ""
+        ::mxg::syncTo c e secret matrix-secrets
         ::mxg::pump
         set k [e matrix own_keys]
         lappend out [dict get $k cross_signing] [expr {[dict get $k master_key] eq $mpub}] \
@@ -596,14 +593,10 @@ test matrix-cross-signing-unavailable-is-reset-only-on-the-users-word \
         set ::mxg::Deaf [lsearch -all -inline -not -exact $::mxg::Deaf e]
         e conn fire_ready 0
         ::mxg::pump
-        e matrix SecretsAhead 0
-        ::mxg::pump
         after 200 {set ::mxg_waited 1}; vwait ::mxg_waited
         ::mxg::pump
         set ::tacky::xmpp::client::matrix::XSIGN_WAIT_MS $was
         e conn fire_ready 0
-        ::mxg::pump
-        e matrix SecretsAhead 0
         ::mxg::pump
         set k [e matrix own_keys]
         set out [list [dict get $k cross_signing] [dict get $k master_key]]
@@ -616,7 +609,7 @@ test matrix-cross-signing-unavailable-is-reset-only-on-the-users-word \
     } -result {unavailable {} ready 1 1 ready}
 
 test matrix-cross-signing-a-failed-read-of-our-own-node-makes-no-keys \
-    {since 1.3.0 (FR13 C2): the second device's read of our own node times out and its secrets list is read empty: it makes no keys of its own (an errored read is no empty node), asks the node again OWN_RETRY_MS later, finds the account's master key and waits for the seeds} \
+    {since 1.3.0 (FR13 C2): the second device's read of our own node times out: it makes no keys of its own (an errored read is no empty node), asks the node again OWN_RETRY_MS later, finds the account's master key and waits for the seeds} \
     {*}$::mxg::common -body {
         ::mxg::up c
         set mpub [dict get [c matrix own_keys] master_key]
@@ -625,8 +618,6 @@ test matrix-cross-signing-a-failed-read-of-our-own-node-makes-no-keys \
         dict set ::mxg::FailRead e [list $::mxg::NS]
         set ::mxg::Deaf [lsearch -all -inline -not -exact $::mxg::Deaf e]
         e conn fire_ready 0
-        ::mxg::pump
-        e matrix SecretsAhead 0
         ::mxg::pump
         set k [e matrix own_keys]
         set out [list [dict get $k master_key] [llength [::mxg::sent e signing-keys]] [dict get $k cross_signing]]
@@ -640,7 +631,7 @@ test matrix-cross-signing-a-failed-read-of-our-own-node-makes-no-keys \
     } -result {{} 0 waiting {} 0 waiting 1}
 
 test matrix-cross-signing-a-failed-read-of-the-secrets-is-no-empty-list \
-    {since 1.3.0 (FR13 C2): the second device's read of the sealed secrets list times out: it is not taken as read, so the wait for the seeds does not run out into `unavailable` (which offers the reset), and nothing goes up over the node} \
+    {since 1.3.0 (FR13 C2): the second device's read of the old secrets list (matrix-secrets/0, read once to move it into the sync store) times out: it is not taken as read, the list is not moved, so the wait for the seeds does not run out into `unavailable` (which offers the reset), and nothing goes up over the node} \
     {*}$::mxg::common -body {
         ::mxg::up c
         set was $::tacky::xmpp::client::matrix::XSIGN_WAIT_MS
@@ -882,7 +873,7 @@ test matrix-a-joined-room-is-asked-its-room-info \
     } -result {0 1 ROOM 0 0}
 
 test matrix-a-synced-verification-verifies-the-users-devices \
-    {the verified users list from another of our devices (https://ns.another.im/matrix-verified/0) verifies the user here and every device of theirs that chains to the master key, as the SAS did on the device that ran it; a device not cross-signed and a blocked one stay as they are} \
+    {a verification from another of our devices (the sync store's verified tier, matrix-verified/<mxid>, since 1.3.11) verifies the user here and every device of theirs that chains to the master key, as the SAS did on the device that ran it, and tells the host (<Members>, <State>) of the chats it touches; a device not cross-signed and a blocked one stay as they are} \
     {*}$::mxg::common -body {
         ::mxg::up c
         c message send -chat $::mxg::BOBJID -body "hi"
@@ -895,16 +886,16 @@ test matrix-a-synced-verification-verifies-the-users-devices \
         dict set r1 signed_by_ssk 1
         c matrix Put device/$::mxg::BOB/$d1 $r1
         set ts [clock microseconds]
-        set xml [::tacky::core::xml::write [j verified -ns https://ns.another.im/matrix-verified/0 {
-            j user -id $::mxg::BOB -master $m -ts $ts -body ""
-        }]]
-        c matrix ApplyVerified $ts $xml juliet@capulet.lit/tomb
+        set ::_emitted {}
+        ::mxg::remote c verified matrix-verified/$::mxg::BOB "{\"master\":\"$m\"}" $ts
         set out [list [dict get [c matrix Get user/$::mxg::BOB] verified]]
         foreach x [c matrix devices -mxid $::mxg::BOB] {
             lappend out [dict get $x device_id] [dict get $x trust]
         }
-        string map [list $d1 SIGNED $d2 UNSIGNED] $out
-    } -result {1 SIGNED verified UNSIGNED unverified}
+        lappend out [expr {[llength [::mxg::events matrix <Members>]] > 0}] \
+            [dict get [c matrix Get xsign_verified/$::mxg::BOB] ts]
+        string map [list $d1 SIGNED $d2 UNSIGNED $ts TS] $out
+    } -result {1 SIGNED verified UNSIGNED unverified 1 TS}
 
 test matrix-a-device-list-change-reaches-the-new-device \
     {bob adds a device: his node's event makes the device read his keys again, and the new device gets the room key of the session as it stands (megolm-0 §7: a device gone rotates, one come does not)} \
@@ -2108,3 +2099,293 @@ test matrix-an-empty-encryption-answer-fails-a-new-dms-message \
 # The same for the registration: a <device/> set answered with an empty
 # result names no user id (OnRegistered's "answered no user id"), where
 # the absent node threw.
+
+# ---- the sync store (since 1.3.11: docs/protocol/sync-0.md 7.4, 7.5) -----------------------
+
+test matrix-sync-local-changes-are-store-entries \
+    {a reset of the cross-signing keys writes the seeds to the secret tier (matrix-secrets, {"master","self","user"} in that order, at the seeds' stamp) and each user verified here to the verified tier (matrix-verified/<mxid>, {"master"} with no signature to give, at the verification's stamp)} \
+    {*}$::mxg::common -body {
+        ::mxg::up c
+        c matrix Put xsign_verified/$::mxg::BOB {master MB signed {} ts 5}
+        c matrix reset_cross_signing
+        ::mxg::pump
+        set v [[c sync tier verified] own_get matrix-verified/$::mxg::BOB]
+        set sx [[c sync tier secret] own_get matrix-secrets]
+        set j [::mxg::M jparse [dict get $sx value]]
+        set xs [c matrix Get xsign]
+        list [dict get $v value] [expr {[dict get $v ts] == [dict get [c matrix Get xsign_verified/$::mxg::BOB] ts]}] \
+            [::mxg::M jkeys $j] [expr {[::mxg::M jval $j master] eq [dict get $xs master]}] \
+            [expr {[dict get $sx ts] == [dict get $xs ts]}] [[c sync tier open] own_list matrix-]
+    } -result {{{"master":"MB"}} 1 {master self user} 1 1 {}}
+
+test matrix-sync-a-tombstone-drops-a-verification-and-never-the-seeds \
+    {a newer tombstone of matrix-verified/<mxid> from the store drops that verification here (an older one does not); a tombstone of the seeds is ignored: they are the account's Matrix identity and nothing of ours deletes them} \
+    {*}$::mxg::common -body {
+        ::mxg::up c
+        c matrix Put xsign_verified/$::mxg::BOB {master MB signed {} ts 5}
+        c matrix Put xsign_verified/@carol:matrix.org {master MC signed {} ts 50}
+        c matrix VerifiedChanged $::mxg::BOB
+        c matrix VerifiedChanged @carol:matrix.org
+        set xs [c matrix Get xsign]
+        ::mxg::remote c verified matrix-verified/$::mxg::BOB "" 10 4242 1
+        ::mxg::remote c verified matrix-verified/@carol:matrix.org "" 20 4242 1
+        ::mxg::remote c secret matrix-secrets "" [expr {[dict get $xs ts] + 10}] 4242 1
+        list [c matrix Get xsign_verified/$::mxg::BOB] [dict get [c matrix Get xsign_verified/@carol:matrix.org] master] \
+            [expr {[c matrix Get xsign] eq $xs}]
+    } -result {{} MC 1}
+
+test matrix-sync-two-devices-verifying-different-users-at-once-both-keep-both \
+    {c verifies carol while e verifies dave, each writing its own entry; once each reads the other's, both devices hold both verifications (per-key entries, no list replacing another)} \
+    {*}$::mxg::common -body {
+        ::mxg::up
+        c matrix Put xsign_verified/@carol:matrix.org {master MC signed {} ts 100}
+        c matrix VerifiedChanged @carol:matrix.org
+        e matrix Put xsign_verified/@dave:matrix.org {master MD signed {} ts 101}
+        e matrix VerifiedChanged @dave:matrix.org
+        ::mxg::syncTo c e verified matrix-verified/
+        ::mxg::syncTo e c verified matrix-verified/
+        list [c matrix Keys xsign_verified/*] [e matrix Keys xsign_verified/*]
+    } -result {{xsign_verified/@carol:matrix.org xsign_verified/@dave:matrix.org} {xsign_verified/@carol:matrix.org xsign_verified/@dave:matrix.org}}
+
+test matrix-sync-a-failed-read-of-the-secret-tier-is-no-empty-tier \
+    {FR13 C2 kept on the store: the second device's read of the secret tier times out; the seeds are not taken as read (SecretsSettled 0), so it makes none, uploads nothing and its wait never runs out into `unavailable`} \
+    {*}$::mxg::common -body {
+        ::mxg::up c
+        set was $::tacky::xmpp::client::matrix::XSIGN_WAIT_MS
+        set ::tacky::xmpp::client::matrix::XSIGN_WAIT_MS 50
+        set ::_emitted {}
+        dict set ::mxg::FailRead e [list https://ns.another.im/sync/0#secret]
+        set ::mxg::Deaf [lsearch -all -inline -not -exact $::mxg::Deaf e]
+        e conn fire_ready 0
+        ::mxg::pump
+        after 200 {set ::mxg_waited 1}; vwait ::mxg_waited
+        ::mxg::pump
+        set ::tacky::xmpp::client::matrix::XSIGN_WAIT_MS $was
+        dict unset ::mxg::FailRead e
+        list [e sync moved matrix-secrets] [[e sync tier secret] failed] [e matrix SecretsSettled] \
+            [dict get [e matrix own_keys] cross_signing] \
+            [lmap ev [::mxg::events matrix <CrossSigning>] { dict get $ev -state }] [llength [::mxg::sent e signing-keys]]
+    } -result {1 1 0 waiting {} 0}
+
+test matrix-sync-no-seeds-are-made-over-an-entry-this-device-cannot-open \
+    {the gateway knows no master key of ours, but the secret tier holds an entry this device cannot open (sealed by c before it trusted e): e makes no seeds of its own and uploads nothing; once c's entry reaches it, e takes c's seeds} \
+    {*}$::mxg::common -body {
+        set was $::tacky_sync::PUBLISH_MS
+        set ::tacky_sync::PUBLISH_MS 0
+        ::mxg::up c
+        ::mxg::pump
+        set ::tacky_sync::PUBLISH_MS $was
+        set mpub [dict get [c matrix own_keys] master_key]
+        dict unset ::mxg::Xsign $::mxg::ME
+        set ::mxg::Deaf [lsearch -all -inline -not -exact $::mxg::Deaf e]
+        e conn fire_ready 0
+        ::mxg::pump
+        set out [list [[e sync tier secret] blocked matrix-secrets] [e matrix SecretsWereRead] \
+            [e matrix Get xsign] [llength [::mxg::sent e signing-keys]]]
+        ::mxg::syncTo c e secret matrix-secrets
+        ::mxg::pump
+        lappend out [expr {[dict get [e matrix XsignPublic] master] eq $mpub}]
+    } -result {1 0 {} 0 1}
+
+# The move of the 1.3.10 lists, on a client with real seals and a PEP of
+# its own (drafts_harness.tcl), another device of the account beside it.
+namespace eval ::mxs {
+    variable ACC juliet@capulet.lit
+    variable NS_V https://ns.another.im/matrix-verified/0
+    variable NS_S https://ns.another.im/matrix-secrets/0
+    variable NODE_V https://ns.another.im/sync/0#verified
+    variable NODE_S https://ns.another.im/sync/0#secret
+}
+set ::mxs::env [tacky_env -mock conn -own-pep 1 -account $::mxs::ACC -extra-setup {
+    set ::mxs::saved [list $::tacky_sync::PUBLISH_MS $::tacky_sync::MERGE_JITTER_MS \
+        $::xmpp::client::pte_seal::RESEAL_JITTER_MS $::tacky_sync::MAX_ENTRIES]
+    set ::tacky_sync::PUBLISH_MS 0
+    set ::tacky_sync::MERGE_JITTER_MS {0 0}
+    set ::xmpp::client::pte_seal::RESEAL_JITTER_MS {0 0}
+    [$::_client cget -owner] setting set -key matrix_e2e_enabled -value 1
+    $::_client matrix OnSetting matrix_e2e_enabled 1
+} -extra-cleanup {
+    lassign $::mxs::saved ::tacky_sync::PUBLISH_MS ::tacky_sync::MERGE_JITTER_MS \
+        ::xmpp::client::pte_seal::RESEAL_JITTER_MS ::tacky_sync::MAX_ENTRIES
+    catch {[$::_client cget -owner] setting set -key matrix_e2e_enabled -value ""}
+    ::drafts_h::cleanup
+}]
+proc ::mxs::m {args} { $::_client matrix {*}$args }
+proc ::mxs::T {tier} { $::_client sync tier $tier }
+proc ::mxs::settle {} {
+    for {set i 0} {$i < 6} {incr i} {
+        after 5
+        update
+        ::drafts_h::settle $::mxs::ACC
+    }
+}
+# Up with nothing of Matrix here: no list is moved yet (InUse 0).
+proc ::mxs::up {} { ::drafts_h::up $::_client $::mxs::ACC laptop; settle }
+proc ::mxs::again {} { $::_client conn fire_ready 0; settle }
+proc ::mxs::other {{verified 1}} {
+    set o [::drafts_h::other $::mxs::ACC 777]
+    ::drafts_h::publishKey $::mxs::ACC $o
+    return $o
+}
+# The 1.3.10 verified list on its node as device $o sealed it, users {mxid master ts ...}.
+proc ::mxs::oldVerified {o users ts} {
+    set xml [::tacky::core::xml::write [j verified -ns $::mxs::NS_V {
+        foreach {mxid master uts} $users { j user -id $mxid -master $master -ts $uts -body "" }
+    }]]
+    ::drafts_srv put $::mxs::ACC $::mxs::NS_V current [::drafts_h::pteFromOther $::_client $o $::mxs::NS_V current $ts $xml]
+}
+proc ::mxs::seed {} { binary encode base64 [::tacky::crypto::random 32] }
+# The 1.3.10 secrets list as device $o sealed it, the key backup turned off: its master seed.
+proc ::mxs::oldSecrets {o ts} {
+    set m [seed]
+    set xml [::tacky::core::xml::write [j secrets -ns $::mxs::NS_S -master $m -self [seed] -user [seed] {
+        j backup -ns $::mxs::NS_S -state off
+    }]]
+    ::drafts_srv put $::mxs::ACC $::mxs::NS_S current [::drafts_h::pteFromOther $::_client $o $::mxs::NS_S current $ts $xml]
+    return $m
+}
+# How many reads of $node this client sent; how many publishes to it the server took.
+proc ::mxs::reads {node} {
+    set n 0
+    foreach st [$::_client conn get_written] {
+        if {[xsearch $st pubsub items -get @node] eq $node} { incr n }
+    }
+    return $n
+}
+proc ::mxs::publishes {node} { llength [lsearch -all -index 1 -exact [::drafts_srv publishes] $node] }
+proc ::mxs::notify {node} { expr {"$node+notify" in [dict get [$::_client caps own] features]} }
+# Device $o's bucket of the store on $node holding KEY = VALUE at TS, as an
+# event, and its head naming it on the node.
+proc ::mxs::bucketFrom {o node key value ts} {
+    set bid [::tacky_sync::BidOf tacky $key]
+    set xml [::tacky::core::xml::write [j bucket -ns https://ns.another.im/sync/0 -id $bid {
+        j e -space tacky -k $key -ts $ts -dev [dict get $o dev] -body $value
+    }]]
+    set item [::drafts_h::pteFromOther $::_client $o $node $bid [expr {$ts + 1}] $xml]
+    ::drafts_srv put $::mxs::ACC $node $bid $item
+    set head [::tacky::core::xml::write [j head -ns https://ns.another.im/sync/0 -buckets 64 {
+        j b -id $bid -ts [expr {$ts + 1}] -dev [dict get $o dev] -sha [::tacky_sync::Sha $xml] -size [string length $xml]
+    }]]
+    ::drafts_srv put $::mxs::ACC $node head [::drafts_h::pteFromOther $::_client $o $node head [expr {$ts + 2}] $head]
+    ::drafts_h::event $::_client $::mxs::ACC $node $bid $item
+}
+
+test matrix-sync-the-old-lists-move-in-once-at-their-own-stamps \
+    {a device that held verified users before 1.3.11 reads matrix-verified/0 once under the old rule (signed by an own device the user verified: merged per user, the newer stamp winning) and matrix-secrets/0 once; every element lands in the store at its own stamp, the seeds and the backup's word "off" at the item's; both tiers are marked moved and the device too} \
+    {*}$::mxs::env -body {
+        set o [::mxs::other]
+        ::mxs::up
+        ::drafts_h::verify $::_client $::mxs::ACC $o
+        ::mxs::oldVerified $o {@bob:m MB 100 @carol:m MC 200} 300
+        set m [::mxs::oldSecrets $o 400]
+        ::mxs::m Put xsign_verified/@dave:m {master MD signed {} ts 150}
+        ::mxs::again
+        set V [::mxs::T verified]
+        set S [::mxs::T secret]
+        set sx [$S own_get matrix-secrets]
+        set j [::mxg::M jparse [dict get $sx value]]
+        list [::mxs::reads $::mxs::NS_V] [::mxs::reads $::mxs::NS_S] \
+            [lmap u {@bob:m @carol:m @dave:m} { dict get [$V own_get matrix-verified/$u] ts }] \
+            [::mxs::m Keys xsign_verified/*] \
+            [dict get $sx ts] [expr {[::mxg::M jval $j master] eq $m}] [::mxg::M jval $j backup] \
+            [expr {[dict get [::mxs::m Get xsign] master] eq $m}] \
+            [$::_client sync moved matrix-verified] [$::_client sync was_moved verified matrix-verified] \
+            [$::_client sync moved matrix-secrets] [$::_client sync was_moved secret matrix-secrets]
+    } -result {1 1 {100 200 150} {xsign_verified/@bob:m xsign_verified/@carol:m xsign_verified/@dave:m} 400 1 {<backup xmlns='https://ns.another.im/matrix-secrets/0' state='off'/>} 1 1 1 1 1}
+
+test matrix-sync-the-old-list-is-read-under-its-signer-rule \
+    {an old verified list signed by an own device the user has not verified (blind trust alone) is not taken at the move; the list is moved all the same, from what this device held} \
+    {*}$::mxs::env -body {
+        set o [::mxs::other]
+        ::mxs::up
+        ::mxs::oldVerified $o {@bob:m MB 100} 300
+        ::mxs::m Put xsign_verified/@dave:m {master MD signed {} ts 150}
+        ::mxs::again
+        list [::mxs::reads $::mxs::NS_V] [::mxs::m Get xsign_verified/@bob:m] \
+            [dict keys [[::mxs::T verified] own_list matrix-verified/]] [$::_client sync moved matrix-verified]
+    } -result {1 {} matrix-verified/@dave:m 1}
+
+test matrix-sync-a-newer-store-entry-wins-over-the-old-list \
+    {at the move a store entry newer than the old list's element for the same user is what both the store and this device keep} \
+    {*}$::mxs::env -body {
+        set o [::mxs::other]
+        ::mxs::up
+        ::drafts_h::verify $::_client $::mxs::ACC $o
+        ::mxs::oldVerified $o {@bob:m MB 100} 300
+        [::mxs::T verified] put tacky matrix-verified/@bob:m {{"master":"MNEW"}} 500 777
+        ::mxs::m Put xsign_verified/@dave:m {master MD signed {} ts 150}
+        ::mxs::again
+        set e [[::mxs::T verified] own_get matrix-verified/@bob:m]
+        list [dict get [::mxs::m Get xsign_verified/@bob:m] master] [dict get [::mxs::m Get xsign_verified/@bob:m] ts] \
+            [dict get $e value] [dict get $e ts]
+    } -result {MNEW 500 {{"master":"MNEW"}} 500}
+
+test matrix-sync-a-fresh-device-on-a-moved-account-skips-the-old-node \
+    {a device holding no Matrix lists, on an account whose tiers say both were moved, never reads the old nodes (stale by then): it is marked moved and takes what the store has} \
+    {*}$::mxs::env -body {
+        set o [::mxs::other]
+        ::mxs::up
+        ::drafts_h::verify $::_client $::mxs::ACC $o
+        ::mxs::oldVerified $o {@bob:m MB 100} 300
+        [::mxs::T verified] put tacky moved/matrix-verified {{}} 400 777
+        [::mxs::T secret] put tacky moved/matrix-secrets {{}} 400 777
+        [::mxs::T verified] put tacky matrix-verified/@carol:m {{"master":"MC"}} 410 777
+        ::mxs::m SetA gw mx.example
+        ::mxs::again
+        list [::mxs::reads $::mxs::NS_V] [::mxs::reads $::mxs::NS_S] [::mxs::m Get xsign_verified/@bob:m] \
+            [dict get [::mxs::m Get xsign_verified/@carol:m] master] \
+            [$::_client sync moved matrix-verified] [$::_client sync moved matrix-secrets]
+    } -result {0 0 {} MC 1 1}
+
+test matrix-sync-after-the-move-the-old-nodes-are-left-alone \
+    {once moved, a verification and new seeds go to the store's tiers alone: nothing is published to matrix-verified/0 or matrix-secrets/0, neither is in caps with +notify, and the next session reads neither again} \
+    {*}$::mxs::env -body {
+        ::mxs::up
+        ::mxs::m Put xsign_verified/@dave:m {master MD signed {} ts 150}
+        ::mxs::again
+        set r [list [::mxs::reads $::mxs::NS_V] [::mxs::reads $::mxs::NS_S]]
+        ::mxs::m Put xsign_verified/@eve:m {master ME signed {} ts [clock microseconds]}
+        ::mxs::m VerifiedChanged @eve:m
+        ::mxs::m Put xsign [dict create master [::mxs::seed] self [::mxs::seed] user [::mxs::seed] ts [clock microseconds]]
+        ::mxs::m SecretsChanged
+        ::mxs::settle
+        ::mxs::again
+        list $r [::mxs::reads $::mxs::NS_V] [::mxs::reads $::mxs::NS_S] \
+            [::mxs::publishes $::mxs::NS_V] [::mxs::publishes $::mxs::NS_S] \
+            [::mxs::notify $::mxs::NS_V] [::mxs::notify $::mxs::NS_S] \
+            [expr {[::mxs::publishes $::mxs::NODE_V] > 0}] [expr {[::mxs::publishes $::mxs::NODE_S] > 0}]
+    } -result {{1 1} 1 1 0 0 0 0 1 1}
+
+test matrix-sync-a-full-store-keeps-the-verification-here \
+    {a verification the verified tier cannot take (TACKY SYNC FULL) stays here, logged; the next session's settling puts it in} \
+    {*}$::mxs::env -body {
+        ::mxs::up
+        ::mxs::m Put xsign_verified/@dave:m {master MD signed {} ts 150}
+        ::mxs::again
+        set ::tacky_sync::MAX_ENTRIES 0
+        ::mxs::m Put xsign_verified/@eve:m {master ME signed {} ts 160}
+        ::mxs::m VerifiedChanged @eve:m
+        set mid [list [dict get [::mxs::m Get xsign_verified/@eve:m] master] [[::mxs::T verified] own_get matrix-verified/@eve:m]]
+        set ::tacky_sync::MAX_ENTRIES [lindex $::mxs::saved 3]
+        ::mxs::again
+        list $mid [dict get [[::mxs::T verified] own_get matrix-verified/@eve:m] value]
+    } -result {{ME {}} {{"master":"ME"}}}
+
+test matrix-sync-an-unverified-own-device-s-entries-are-not-taken \
+    {a verification and seeds in buckets signed by an own device the user has not verified are not taken at the session's read, and the seeds' key counts as blocked: this device, which would make the account's seeds otherwise, makes none over it; once the user verifies that device, both are taken} \
+    {*}$::mxs::env -body {
+        set o [::mxs::other]
+        ::mxs::up
+        set ts [expr {[clock microseconds] + 10}]
+        ::mxs::bucketFrom $o $::mxs::NODE_V matrix-verified/@bob:m {{"master":"MB"}} $ts
+        set m [::mxs::seed]
+        ::mxs::bucketFrom $o $::mxs::NODE_S matrix-secrets "{\"master\":\"$m\",\"self\":\"[::mxs::seed]\",\"user\":\"[::mxs::seed]\"}" $ts
+        ::mxs::m Put xsign_verified/@dave:m {master MD signed {} ts 150}
+        ::mxs::again
+        set out [list [::mxs::m Get xsign_verified/@bob:m] [::mxs::m Get xsign] \
+            [[::mxs::T secret] blocked matrix-secrets] [::mxs::m SecretsSettled] [::mxs::m SecretsWereRead]]
+        ::drafts_h::verify $::_client $::mxs::ACC $o
+        ::mxs::settle
+        lappend out [dict get [::mxs::m Get xsign_verified/@bob:m] master] \
+            [expr {[dict get [::mxs::m Get xsign] master] eq $m}] [::mxs::m SecretsWereRead]
+    } -result {{} {} 1 1 0 MB 1 1}

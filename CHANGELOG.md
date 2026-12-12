@@ -68,6 +68,15 @@ Changed
   it stays on the device. 1.3.10 devices keep the old node among
   themselves until they update; a room's XEP-0492 setting in its bookmark
   is untouched (docs/protocol/sync-0.md §7.4, mute-0.md).
+- The Matrix cross-signing seeds (with the key backup's key) live in the
+  sync store's secret tier (`matrix-secrets`) and the users we verified
+  in its verified tier, one entry each (`matrix-verified/<mxid>`), so two
+  devices verifying different users at once keep both. Each device reads
+  https://ns.another.im/matrix-secrets/0 and matrix-verified/0 once to
+  move them in, then never reads, publishes or advertises them again
+  (not deleted; 1.3.10 devices go on with them alone). No device makes
+  seeds while the secret tier's read failed or its entry there is not
+  readable yet (docs/protocol/sync-0.md §7.4, megolm-0.md §8.2).
 - `search listing` and `search unlist` list the account in a people
   directory by XEP-0077 (a submitted `jabber:iq:register` form,
   `<remove/>`) when the directory's disco#info has `jabber:iq:register`,

@@ -382,8 +382,8 @@ element a tombstone. Each type's lane fills in its row's details.
 | `autofetch-senders/0` | verified | `sender/<jid>` (a bare JID), `sender/<room>/<occupant-id>` (a room's occupant whose JID it hides) | `{}`; `{"nick":N}` for an occupant (the nick when trusted, at most 128 characters, deciding nothing); the old list's stamp at the move | 1.3.11 |
 | `omemo-chats/0` | verified | `omemo-chat/<jid>` | `{"enabled","mode"}` | 1.3.11 |
 | `omemo-trust/0` | verified | `omemo-trust/<jid>/<device>` | `{"fp","state","blind",…}`, the decision's own stamp | 1.3.11 |
-| `matrix-verified/0` | verified | `matrix-verified/<mxid>` | `{"master","signed"}` | 1.3.11 |
-| `matrix-secrets/0` | secret | `matrix-secrets` | `{"master","self","user","backup"}` | 1.3.11 |
+| `matrix-verified/0` | verified | `matrix-verified/<mxid>` | `{"master","signed"}`: the master key we verified and our user-signing key's signature of it (canonical JSON as a string; left out when there is none), at the verification's own stamp; the newer stamp wins per user as in the old list; a tombstone drops the verification (the user's devices keep their trust) | 1.3.11 |
+| `matrix-secrets/0` | secret | `matrix-secrets` | `{"master","self","user","backup"}`: the three seeds (base64 of 32 bytes) and the key backup's `<backup/>` as XML text (`version` and `key`, or `state='off'`; left out when there is none), at the newer of the seeds' and the backup's stamps; a tombstone is ignored. No device makes seeds while the tier's read failed or the key's bucket did not open there | 1.3.11 |
 | (marker) | the type's tier | `moved/<type>` | `{}`, never deleted (§7.5) | 1.3.11 |
 
 What stays outside: a room's XEP-0492 `<notify/>` and XEP-0469 `<pinned/>`
