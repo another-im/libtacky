@@ -390,14 +390,16 @@ test webxdc-send-realtime-in-a-room-is-a-groupchat-in-cheograms-form \
 
 # --- the archive: describe, file, inspect (since 1.4.0) -------------------
 
-# A .xdc of $files ({name data ..}), each entry deflated.
-proc wx_xdc {files} {
+# A .xdc of $files ({name data ..}), each entry deflated; the entry named
+# $lie carries a wrong CRC in both its headers.
+proc wx_xdc {files {lie ""}} {
     set out ""
     set central ""
     foreach {name data} $files {
         set nameB [encoding convertto utf-8 $name]
         set raw [zlib deflate $data]
         set crc [zlib crc32 $data]
+        if {$name eq $lie} { set crc [expr {($crc ^ 1) & 0xffffffff}] }
         set at [string length $out]
         append out [binary format isssssiiiss 0x04034b50 20 0 8 0 0 $crc \
             [string length $raw] [string length $data] [string length $nameB] 0] $nameB $raw
@@ -462,6 +464,20 @@ test webxdc-file-answers-one-entry-from-the-directory-describe-read \
         file delete $path
         set out
     } -result {{{WEBXDC NOT_LOADED} { not loaded}} <html>chess</html> {let board = 1;} {{WEBXDC NO_FILE} { no file}}}
+
+test webxdc-file-of-an-entry-that-lies-is-not-an-app \
+    {file of an entry whose CRC is wrong is `not an app` ({WEBXDC BAD_APP CORRUPT}), whether read from the app's file on disk or from bytes the host handed over; the other entries are still served} \
+    {*}$wx_common -body {
+        set bad [wx_xdc [list index.html "<html>ok</html>" js/app.js "let board = 1;"] js/app.js]
+        set path [wx_put liar.xdc $bad]
+        set app [tacky webxdc send_app -acc $acc -jid juliet@capulet.lit -path $path]
+        tacky webxdc describe -acc $acc -jid juliet@capulet.lit -app_id $app
+        set out [list [tacky webxdc file -acc $acc -jid juliet@capulet.lit -app_id $app -name index.html] \
+            [wx_code { tacky webxdc file -acc $acc -jid juliet@capulet.lit -app_id $app -name js/app.js }] \
+            [wx_code { tacky webxdc file -acc $acc -jid juliet@capulet.lit -app_id $app -name js/app.js -data $bad }]]
+        file delete $path
+        lmap x $out { if {[llength $x] == 2} { list [lrange [lindex $x 0] 0 1] [lindex $x 1] } else { set x } }
+    } -result {<html>ok</html> {{WEBXDC BAD_APP} { not an app}} {{WEBXDC BAD_APP} { not an app}}}
 
 test webxdc-a-received-app-not-downloaded-says-so \
     {describe of a peer's app whose file is not on this device is `not downloaded` (the host offers Download); an instance the chat has no app of is `no app`} \

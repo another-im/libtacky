@@ -806,7 +806,7 @@ tacky::type tacky_webxdc {
         }
         set entry [dict get $dir $name]
         if {[dict exists $e bytes]} {
-            return [::tacky::core::zip::extract [dict get $e bytes] $entry]
+            return [FileEntry [dict get $e bytes] $entry]
         }
         # Just the entry's range, from the host's file or through the file
         # module (which keeps a sealed file decrypted in its read cache).
@@ -824,7 +824,20 @@ tacky::type tacky_webxdc {
             return -code error -errorcode {WEBXDC NOT_LOADED} \
                 "webxdc file: not loaded: the app's file changed, describe it again"
         }
-        ::tacky::core::zip::extract $part [dict replace $entry offset 0]
+        FileEntry $part [dict replace $entry offset 0]
+    }
+
+    # One entry's bytes for `file`: an entry that lies (inflating past its
+    # size, a wrong CRC or length) is `not an app`, {WEBXDC BAD_APP WHY}
+    # as describe's refusals are, never tacky::core::zip's own error.
+    proc FileEntry {bytes entry} {
+        if {[catch {::tacky::core::zip::extract $bytes $entry} out opts]} {
+            set code [dict get $opts -errorcode]
+            if {[lrange $code 0 1] ne {TACKY ZIP}} { return -options $opts $out }
+            return -code error -errorcode [list WEBXDC BAD_APP [lindex $code 2]] \
+                "webxdc file: not an app: $out"
+        }
+        return $out
     }
 
     # Chats and instances a clear update or realtime data was dropped in,
