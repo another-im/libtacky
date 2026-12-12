@@ -97,15 +97,27 @@ namespace eval ::test::omemo_trust_start_int {
         return ""
     }
 
-    # Once $jid's device $dev has its key in at $acc.
+    # Once $jid's device $dev has its key in at $acc: its fingerprint.
+    # $jid's device list is fetched again every 2 s while $dev is not on
+    # it: the fetch of `prepare` may have come before $dev published its
+    # list (`up` waits only for the device id), and a contact who is not in
+    # the roster sends no +notify of the list.
     proc untilRow {acc jid dev} {
-        until {
-            set k ""
+        set deadline [expr {[clock milliseconds] + 30000}]
+        set again [expr {[clock milliseconds] + 2000}]
+        while {[clock milliseconds] < $deadline} {
             foreach r [wait_call tacky omemo trust_list -acc $acc -jid $jid] {
-                if {[dict get $r device] == $dev} { set k [dict get $r fingerprint] }
+                if {[dict get $r device] == $dev && [dict get $r fingerprint] ne ""} {
+                    return [dict get $r fingerprint]
+                }
             }
-            set k
+            if {[clock milliseconds] >= $again} {
+                prepare $acc $jid
+                set again [expr {[clock milliseconds] + 2000}]
+            }
+            pause 200
         }
+        error "$jid's device $dev never came in at $acc"
     }
 
     # $acc verifies its own other device $dev and waits until the pass that
