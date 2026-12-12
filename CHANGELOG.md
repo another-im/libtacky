@@ -1,6 +1,32 @@
 # Changes
 
-## Unreleased
+## 1.4.0-beta3 — 2026-12-12
+
+The third beta of the 1.4 line; no C ABI change. A verify request from an
+own device replaces a session of ours gone manual, so one window shows the
+emoji; the notification hints move to one namespace,
+https://ns.another.im/hints/0 (servers first); the people directory's
+listing is removed; and the browser build keeps its largest functions out
+of WebKit's optimizing wasm tier, which made Safari kill the tab. The
+update from 1.3.x stays one-way, as 1.4.0-beta1 says.
+
+Fixed
+- **One verification window for one own device** (anotherim-js
+  0.10.0-beta2 showed two). A session started while the other device's
+  seal key or capabilities were not in yet went manual and then answered
+  that device's own request `conflict`; the request now ends the manual
+  session (cancelled `conflict`, nothing sent) and runs as the responder's
+  session. docs/protocol/verify-0.md §3.7.
+- **Safari no longer kills the browser build's tab** (iPhone: "A problem
+  repeatedly occurred"). WebKit compiled Tcl's bytecode engine and
+  SQLite's two big loops in its optimizing wasm tier at every page load,
+  each just under its 100,000-byte limit, for gigabytes and minutes of
+  CPU. platforms/wasm.mk now inlines into them (tclExecute.o at -O1 with
+  every helper inlined; sqlite3VdbeExec and yy_reduce marked flatten),
+  which puts all three over the limit: in WebKitGTK the tab peaks at
+  441 MB logged out (2.75 GB before) and 583 MB at sign-in (3.18 GB),
+  sign-in time unchanged, Tcl and SQL as fast; tacky.wasm grows 264 KB.
+  tools/wasm-func-size.py fails the build if any of them shrinks back.
 
 Changed
 - One namespace for the notification hints, https://ns.another.im/hints/0

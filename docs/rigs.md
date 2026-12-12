@@ -177,12 +177,12 @@ The last recorded run of every rig (`tests/servers/sharded.sh`, then
 table.
 
 <!-- stats:rigs-measured -->
-Measured on 2026-12-12 at commit `33c2893f` by tests/servers/sharded.sh: Prosody 4 rigs, ejabberd 4 rigs.
+Measured on 2026-12-12 at commit `5b448429` by tests/servers/sharded.sh: Prosody 4 rigs, ejabberd 4 rigs.
 
 | server | passed | failed | skipped |
 |---|---:|---:|---:|
-| Prosody | 702 | 5 | 155 |
-| ejabberd | 761 | 4 | 97 |
+| Prosody | 706 | 1 | 155 |
+| ejabberd | 765 | 0 | 97 |
 
 Per suite (passed / failed / skipped), with what the skips named:
 
@@ -203,9 +203,9 @@ Per suite (passed / failed / skipped), with what the skips named:
 | test_caps2.tcl | 2 / 0 / 0 | 2 / 0 / 0 |
 | test_carbons.tcl | 5 / 0 / 0 | 5 / 0 / 0 |
 | test_catchup.tcl | 4 / 0 / 1 (notProsody 1) | 5 / 0 / 0 |
-| test_catchup_e2e.tcl | 13 / 1 / 10 (ejabberdOnly 2, s2sRig 8) | 15 / 0 / 9 (mucOccupantId 1, s2sRig 8) |
+| test_catchup_e2e.tcl | 14 / 0 / 10 (ejabberdOnly 2, s2sRig 8) | 15 / 0 / 9 (mucOccupantId 1, s2sRig 8) |
 | test_catchup_gaps.tcl | 1 / 0 / 1 (notProsody 1) | 2 / 0 / 0 |
-| test_catchup_history.tcl | 20 / 0 / 0 | 19 / 1 / 0 |
+| test_catchup_history.tcl | 20 / 0 / 0 | 20 / 0 / 0 |
 | test_catchup_rooms.tcl | 7 / 0 / 7 (notProsody 7) | 14 / 0 / 0 |
 | test_chat_unread.tcl | 1 / 0 / 0 | 1 / 0 / 0 |
 | test_chatlist_sync.tcl | 3 / 0 / 0 | 3 / 0 / 0 |
@@ -274,7 +274,7 @@ Per suite (passed / failed / skipped), with what the skips named:
 | test_mux_omemo.tcl | 6 / 0 / 2 (anonRig 1, s2sRig 1) | 7 / 0 / 1 (s2sRig 1) |
 | test_mux_perms.tcl | 0 / 0 / 1 (muxSelfPerms 1) | 0 / 0 / 1 (muxSelfPerms 1) |
 | test_mux_subreq.tcl | 1 / 0 / 0 | 1 / 0 / 0 |
-| test_mux_voice.tcl | 25 / 1 / 2 (muxVoiceChat 2) | 26 / 0 / 2 (muxVoiceChat 2) |
+| test_mux_voice.tcl | 26 / 0 / 2 (muxVoiceChat 2) | 26 / 0 / 2 (muxVoiceChat 2) |
 | test_mux_voice_peer.tcl | 0 / 0 / 1 (muxVoicePeer 1) | 0 / 0 / 1 (muxVoicePeer 1) |
 | test_oauth.tcl | 8 / 0 / 4 (notProsody 4) | 4 / 0 / 8 (notEjabberd 8) |
 | test_omemo.tcl | 11 / 0 / 0 | 11 / 0 / 0 |
@@ -286,8 +286,8 @@ Per suite (passed / failed / skipped), with what the skips named:
 | test_otr.tcl | 7 / 0 / 0 | 7 / 0 / 0 |
 | test_own_notify.tcl | 5 / 0 / 0 | 5 / 0 / 0 |
 | test_pep_access.tcl | 4 / 0 / 0 | 4 / 0 / 0 |
-| test_pep_statuses.tcl | 6 / 2 / 0 | 8 / 0 / 0 |
-| test_polls.tcl | 4 / 0 / 0 | 2 / 2 / 0 |
+| test_pep_statuses.tcl | 8 / 0 / 0 | 8 / 0 / 0 |
+| test_polls.tcl | 4 / 0 / 0 | 4 / 0 / 0 |
 | test_pte_reseal.tcl | 2 / 0 / 0 | 2 / 0 / 0 |
 | test_pubsub_generic.tcl | 2 / 0 / 0 | 2 / 0 / 0 |
 | test_push.tcl | 4 / 0 / 0 | 4 / 0 / 0 |
@@ -304,7 +304,7 @@ Per suite (passed / failed / skipped), with what the skips named:
 | test_selfchat.tcl | 3 / 0 / 0 | 3 / 0 / 0 |
 | test_shared_pins.tcl | 6 / 0 / 0 | 6 / 0 / 0 |
 | test_sm_window.tcl | 1 / 0 / 1 (smShaped 1) | 1 / 0 / 1 (smShaped 1) |
-| test_spaces.tcl | 1 / 0 / 2 (notProsody 2) | 2 / 1 / 0 |
+| test_spaces.tcl | 1 / 0 / 2 (notProsody 2) | 3 / 0 / 0 |
 | test_special_jids.tcl | 3 / 0 / 0 | 3 / 0 / 0 |
 | test_stickers.tcl | 8 / 0 / 0 | 8 / 0 / 0 |
 | test_strangers.tcl | 4 / 0 / 0 | 4 / 0 / 0 |
@@ -397,13 +397,5 @@ Skipped on every rig measured (74):
 
 Failed in this run:
 
-- Prosody `test_catchup_e2e.tcl` catchup-e2e-room-fresh-bind-mid-walk
 - Prosody `test_muc_server_joins.tcl` muc-server-joins-int-second-device-same-nick-prosody
-- Prosody `test_mux_voice.tcl` mux-voice-listen
-- Prosody `test_pep_statuses.tcl` pep-int-activity-heard-and-followed
-- Prosody `test_pep_statuses.tcl` pep-int-one-status-heard-as-mood-and-presence
-- ejabberd `test_catchup_history.tcl` catchup-hist-cut-walk-pages-back-whole
-- ejabberd `test_polls.tcl` polls-int-a-poll-and-its-votes
-- ejabberd `test_polls.tcl` polls-int-the-room-archive-gives-a-message-by-its-id
-- ejabberd `test_spaces.tcl` spaces-int-a-space-is-made-joined-and-deleted
 <!-- /stats:rigs-measured -->
