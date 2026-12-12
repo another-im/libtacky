@@ -185,10 +185,14 @@ An item is applied only when all of these hold, in this order:
 4. The signature is well formed (`signature`) and verifies under the
    identity OMEMO holds for the signing device (`Verify`).
 5. The signer is this device, or one OMEMO would encrypt to
-   (`OwnDeviceTrusted`). The synced lists (omemo-chats, omemo-trust,
-   tags, chatpins, chatunread, chatfolders, autofetch-senders) ask for `-signer verified`: this device or
+   (`OwnDeviceTrusted`). The sync store's verified and secret tiers
+   (`…/sync/0#verified`, `…/sync/0#secret`, since 1.3.11), and the old
+   synced lists (omemo-chats, omemo-trust, tags, chatpins, chatunread,
+   chatfolders, autofetch-senders) where they are still read, ask for
+   `-signer verified`: this device or
    one the user verified, not one blind trust alone takes (`openSealed`,
-   `UNVERIFIED`); the mute list, pins and drafts take `usable`. For the
+   `UNVERIFIED`); the store's open tier, the mute list, pins and drafts
+   take `usable`. For the
    account's own devices "verified" is "trusted" (`OwnDeviceVerified`,
    since 1.3.11): the row is `trusted`, under the key it holds now. From
    1.3.11 only a comparison makes an own device trusted -- the verify
@@ -279,8 +283,10 @@ item sealed to other devices only fetch the node again 10 s, 30 s, 2 and
   nothing since) takes the newest item it is shown.
 - The server controls our OMEMO device list. Under blind trust a device it
   adds is one OMEMO encrypts to, so it would become a recipient and a
-  trusted signer; this is why the synced lists (what changes OMEMO itself,
-  and the auto-fetch hosts, tags and pinned chats) require a verified
+  trusted signer; this is why the sync store's verified and secret tiers
+  (since 1.3.11: what changes OMEMO itself, the senders trusted for
+  auto-download, the Matrix verifications and seeds), and the synced lists
+  before them, require a verified
   signer (since 1.3.11: one trusted here, which only a comparison makes
   it, §5.2), and why
   blind trust stops covering own devices once one is verified with a
@@ -294,7 +300,8 @@ item sealed to other devices only fetch the node again 10 s, 30 s, 2 and
   entry for one is not applied. The only exposure left is an own device
   trusted by a bare tap (Trust or Trust blind, an accepted new key) BEFORE
   1.3.11: it keeps counting, so it is handed the account's encrypted
-  history, its signature is taken on the synced lists and the Matrix
+  history, its signature is taken on the sync store's verified tier (the synced lists before
+  1.3.11) and the Matrix
   cross-signing seeds are sealed to it; a device the server once added to
   the account would be one. Taking its trust back (`omemo trust -state
   undecided` or `untrusted`) ends that; the verify window then trusts it

@@ -542,6 +542,45 @@ test backup-format-the-sync-store-travels-to-go-up-again \
         }]] [dict get $b gc] [dict get $b seen] [dict get $b dirty]
     } -result {b:b07 {{draft/romeo@montague.net 1 100 0} {workspaces 1 102 1}} 7 {} 1}
 
+test backup-format-the-secret-tier-node-stays-behind \
+    {the sync store's secret tier node (https://ns.another.im/sync/0#secret, sealed to the verified devices of then) is left out of a document as matrix-secrets/0 is, the verified tier's node is not; a document carrying it does not bring it back} \
+    -setup {
+        lassign [bf_dirs] root cfg data
+        set files [bf_small_installation $root pw]
+        set s [tacky_store %AUTO% -path [dict get $files juliet@capulet.lit.aps]]
+        set a [$s account_id juliet@capulet.lit]
+        set db [$s db]
+        foreach {node item} {
+            https://ns.another.im/sync/0#secret b01
+            https://ns.another.im/sync/0#verified b02
+            https://ns.another.im/matrix-secrets/0 current
+        } {
+            set p [bf_utf8 "<sealed xmlns='https://ns.another.im/sealed/1' ts='x'/>"]
+            $db eval {INSERT INTO pep_items(account_id, publisher, node, item_id, payload, at)
+                VALUES ($a, 'juliet@capulet.lit', $node, $item, @p, 1)}
+        }
+        $s destroy
+        set out [file join $root me.xml]
+    } -cleanup {
+        file delete -force $root
+    } -body {
+        tacky_backup export $out "" $files -format plain -generator libtacky/test
+        set text [encoding convertfrom utf-8 [bf_read $out]]
+        set result [list [string match *sync/0#secret* $text] [string match *sync/0#verified* $text] \
+            [string match *matrix-secrets* $text]]
+        # The same document with the verified node's items named the secret one's.
+        set forged [file join $root forged.xml]
+        bf_write_text $forged [string map {sync/0#verified sync/0#secret} $text]
+        set target [bf_fresh $root new]
+        tacky_backup import $forged "ignored for a plain file" {*}$target \
+            [list [dict create kind passphrase secret "new pw"]]
+        set dek [bf_restored_key $target [dict create kind passphrase secret "new pw"]]
+        bf_with_db [file join [lindex $target 1] juliet@capulet.lit.aps] $dek {
+            lappend result [$db eval {SELECT node FROM pep_items WHERE node LIKE 'https://ns.another.im/%' ORDER BY node}]
+        }
+        set result
+    } -result {0 1 0 {}}
+
 # -- the sealed file --------------------------------------------------------
 
 test backup-format-sealed-at-the-shipped-argon2-records-it-and-opens \

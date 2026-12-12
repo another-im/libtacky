@@ -1299,7 +1299,8 @@ verified device, and the asker still reads an older holder's `<pending/>`
 and `<ready/>`. Biometry before a link is the host's. The same day the owner ruled
 that for OWN devices "trusted" = "verified": OwnDeviceVerified is the
 row's trust `trusted`, used by history/0 and every `-signer verified` /
-`-recipients verified` list; OwnVerified (what ends blind trust for our
+`-recipients verified` list (since 1.3.11 the sync store's verified and
+secret tiers); OwnVerified (what ends blind trust for our
 own devices), AnyVerified and trust_list's `verified` keep the compared
 key. His second ruling of that day: own devices are trusted ONLY through
 the verify window. The host's `omemo trust -state trusted` (blind or not)
