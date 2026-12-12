@@ -43,7 +43,7 @@ All private PEP nodes of the account, sealed to its own devices.
 | `https://ns.another.im/stories-viewed/0` | The XEP-0501 stories the account viewed, each until its story expires; another device's list joined by union | Removed in 1.3.0, parked for 1.4 (tag `park/mls-1.4`, where stories-viewed-0.md is) | v1.3.0 | - |
 | `https://ns.another.im/tags/0` | The installation's custom chat-list tags (display filters), on every account's node | Removed (since 1.3.0 the hosts' data in the sync store or shared items, [sync-0.md](sync-0.md); not carried over: each device deletes the old node once, unread) | v0.9.9-alpha6 | [tags-0.md](tags-0.md) |
 | `https://ns.another.im/omemo-chats/0` | The per-chat OMEMO switch and mode; a newer list replaces all choices | Superseded in v1.3.11 by `omemo-chat/<jid>` in sync/0 (read once to move) | v1.0.0-beta4 | [omemo-chats-0.md](omemo-chats-0.md) |
-| `https://ns.another.im/omemo-trust/0` | The user's OMEMO trust decisions, bound to fingerprints, merged per device | Implemented (MOSTLY) | v1.0.0-beta4 | [omemo-trust-0.md](omemo-trust-0.md) |
+| `https://ns.another.im/omemo-trust/0` | The user's OMEMO trust decisions, bound to fingerprints, merged per device | Superseded in v1.3.11 by `omemo-trust/<jid>/<device>` in sync/0 (read once to move) | v1.0.0-beta4 | [omemo-trust-0.md](omemo-trust-0.md) |
 
 ## OMEMO and Jingle
 

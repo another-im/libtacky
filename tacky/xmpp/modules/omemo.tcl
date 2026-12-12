@@ -137,10 +137,10 @@
 # per-chat switches and modes and the device label are settings
 # (omemo.blind_trust, omemo.enabled.<jid>, omemo.mode.<jid>,
 # omemo.device_label); the switches and modes sync to our other devices
-# through the sync store's verified tier (omemo-chat/<jid>, since 1.3.11;
-# before, https://ns.another.im/omemo-chats/0, now read once to move), as
-# do trust decisions (https://ns.another.im/omemo-trust/0, a list of
-# pte_seal.tcl's this module declares; below). Device
+# through the sync store's verified tier, as do trust decisions
+# (omemo-chat/<jid> and omemo-trust/<jid>/<device> since 1.3.11; before,
+# https://ns.another.im/omemo-chats/0 and https://ns.another.im/omemo-trust/0,
+# now each read once to move; below). Device
 # lists and bundles are not kept: they are what the server said this
 # connection.
 #
@@ -345,10 +345,6 @@ namespace eval ::xmpp::client::omemo {
     # "jid device" -> {fp F state S ts T done D}: decisions synced with our
     # other devices (https://ns.another.im/omemo-trust/0).
     variable DECISION_MODULE omemo_decision
-    # The decisions a compaction dropped go up this long after the last
-    # drop, so the device lists that answer one after another at a connect
-    # make one publish of the list, not one each (CompactDecisions).
-    variable DECISION_COMPACT_MS 3000
     # <DecryptFailed>'s `reason` per way a message fails to open, and the
     # placeholder shown in its place (the event's `text`, the row's body); the
     # schema lists the same words.
@@ -1666,18 +1662,10 @@ tacky::type tacky_omemo {
         # the old node of a type not moved yet is kept to be read once. A
         # stub client of a test may have no pte_seal or sync.
         $client bus subscribe $self sync:<Settled> [mymethod OnSyncSettled]
-        foreach type {omemo-chats} {
+        foreach type {omemo-chats omemo-trust} {
             if {[MovedHere $client $type]} continue
             dict set HeldBefore $type [$self HeldHere $type]
             catch {$self DeclareOld $type}
-        }
-        catch {
-            $client pte_seal sync omemo-trust -node $::xmpp::client::omemo::NS_TRUST \
-                -what "OMEMO trust decisions" -list "an OMEMO trust list" -signer verified \
-                -stamp [mymethod TrustSyncTs] -snapshot [mymethod DecisionsItem] \
-                -apply [mymethod ApplyDecisionsItem] -merge 1 \
-                -ahead [mymethod DecisionsAhead] -published [mymethod TrustPublished] \
-                -settled [mymethod ReleasePulls]
         }
     }
 
@@ -1692,7 +1680,6 @@ tacky::type tacky_omemo {
         if {$SpentNoteToken ne ""} { tacky::clock after cancel $SpentNoteToken }
         tacky::clock after cancel $NewDeviceRetry
         tacky::clock after cancel $DecisionRetryToken
-        tacky::clock after cancel $DecisionCompactToken
         tacky::clock after cancel $PullHoldToken
         tacky::clock after cancel $RoomsFlushToken
         if {$UnheardToken ne ""} {
@@ -4214,13 +4201,13 @@ tacky::type tacky_omemo {
     }
 
     # pull -event <NewDevice>: told at once, or, while this session's read of
-    # our trust list is still out (a start: the decisions our other devices
+    # our trust decisions is still out (a start: the decisions our other devices
     # took while this one was away come with it), once that read is in or
     # after PULL_HOLD_MS, so a device decided elsewhere is not asked about
     # and then closed by the sync. A session that is not coming up holds
     # nothing: there is no read to wait for.
     method PullNewDevice {only} {
-        if {$Keys eq "" || [catch {$client pte_seal settling omemo-trust} settling] || !$settling} {
+        if {$Keys eq "" || ![$self TrustSettling]} {
             $self PromptWaiting $only
             return
         }
@@ -4230,7 +4217,8 @@ tacky::type tacky_omemo {
         }
     }
 
-    # The held pulls told, the trust list's read being in (or the bound up).
+    # The held pulls told, the trust decisions' read being in (or the bound
+    # up).
     method ReleasePulls {args} {
         tacky::clock after cancel $PullHoldToken
         set PullHoldToken ""
@@ -9668,6 +9656,19 @@ tacky::type tacky_omemo {
         foreach {key entry} [$T own_list omemo-chat/ -deleted 1] { $self ApplyChatEntry $key $entry }
     }
 
+    # The move of the decisions kept here into the store: each at its own
+    # stamp, waiting or in force, puts only; then every entry the store
+    # holds taken as another device's would be (newer per device wins).
+    method MoveTrust {T} {
+        $self LoadDecisions
+        dict for {k d} $Decisions {
+            if {[catch {$T own_set [TrustKey {*}$k] [TrustJson $d] [dict get $d ts]} err]} {
+                jlog inform "OMEMO: the trust decision about [join $k /] was not moved into the sync store: $err"
+            }
+        }
+        foreach {key entry} [$T own_list omemo-trust/ -deleted 1] { $self TrustEntryChanged $key $entry 1 }
+    }
+
     # -- The move into the sync store (docs/protocol/sync-0.md section 7.5) --
     #
     # Once per device and type (omemo-chats, omemo-trust), at the first
@@ -9701,6 +9702,12 @@ tacky::type tacky_omemo {
             omemo-chats {
                 expr {[$self chatsTs] > 0 || [llength [lindex [$self chatsSnapshot] 1]]}
             }
+            omemo-trust {
+                # The store's rows, not loaded here (LoadDecisions is lazy).
+                expr {[$self TrustSyncTs] > 0
+                    || (![catch {$store module_prefix $accountId $::xmpp::client::omemo::DECISION_MODULE ""} rows]
+                        && [llength $rows])}
+            }
         }
     }
 
@@ -9713,6 +9720,12 @@ tacky::type tacky_omemo {
                     -stamp [mymethod chatsTs] -apply [mymethod ApplyChatsItem] \
                     -settled [mymethod MoveDone omemo-chats]
             }
+            omemo-trust {
+                $client pte_seal sync omemo-trust -node $::xmpp::client::omemo::NS_TRUST -legacy 1 \
+                    -what "OMEMO trust decisions" -list "an OMEMO trust list" -signer verified \
+                    -stamp [mymethod TrustSyncTs] -apply [mymethod ApplyDecisionsItem] \
+                    -settled [mymethod MoveDone omemo-trust]
+            }
         }
     }
 
@@ -9723,6 +9736,7 @@ tacky::type tacky_omemo {
         if {!$SyncWatched} {
             set SyncWatched 1
             $T watch omemo-chat/ [mymethod ChatEntryChanged]
+            $T watch omemo-trust/ [mymethod TrustEntryChanged]
         }
         return $T
     }
@@ -9730,9 +9744,13 @@ tacky::type tacky_omemo {
     method OnSyncSettled {args} {
         if {[dict getdef $args -tier ""] ne "verified"} return
         if {[catch {$self SyncTier}]} return
-        foreach type {omemo-chats} {
+        foreach type {omemo-chats omemo-trust} {
             $self MoveStart $type [dict getdef $args -state ready]
         }
+        # The decisions our other devices took while this one was away are
+        # in (or, on a device not moved yet, come with the old node's read):
+        # the pulls held for them are told.
+        if {![dict exists $Moving omemo-trust]} { $self ReleasePulls }
     }
 
     method MoveStart {type state} {
@@ -9761,6 +9779,10 @@ tacky::type tacky_omemo {
         if {[catch {$self SyncTier} T]} return
         switch -- $type {
             omemo-chats { $self MoveChats $T }
+            omemo-trust {
+                $self MoveTrust $T
+                $self ReleasePulls
+            }
         }
         if {[catch {$client sync mark_moved verified $type} err]} {
             jlog inform "OMEMO: $type not marked moved, tried again next session: $err"
@@ -9770,16 +9792,28 @@ tacky::type tacky_omemo {
         jlog debug "OMEMO: $type moved into the sync store"
     }
 
+    # Whether a session is up or coming up whose read of the decisions our
+    # other devices took is not in yet: the tier's read, and on a device not
+    # moved yet the old node's (PullNewDevice).
+    method TrustSettling {} {
+        if {[dict exists $Moving omemo-trust]} { return 1 }
+        if {[catch {$client sync tier verified} T] || [$T ready]} { return 0 }
+        expr {[$client conn state] in {connecting authenticating binding connected}}
+    }
+
     # -- Synced with our other devices: trust decisions ----------------------
     #
     # What the user decided about a device (trusted after checking it;
     # trusted blind, `blind`, after 1.3.10; untrusted; back to undecided, or
     # to trusted blind from verified, undecided marked blind; or a new key
-    # accepted) goes to our
-    # other devices through our private node https://ns.another.im/omemo-trust/0
-    # (pte_seal.tcl), bound to the key it was about:
-    # {jid device} -> {fp F state S ts T done D ?blind 1?}, rows of
-    # omemo_decision. Per
+    # accepted) goes to our other devices through the sync store's verified
+    # tier (since 1.3.11; sync.tcl, docs/protocol/sync-0.md section 7.4),
+    # one entry per device decided about, bound to the key it was about:
+    #   omemo-trust/<jid>/<device>  {"fp":F,"state":S,"blind":true}
+    # stamped with the decision's own stamp, `blind` only on an undecided
+    # (a verification taken back, the key left trusted blind). Here each is
+    # a row of omemo_decision: {jid device} -> {fp F state S ts T done D
+    # ?blind 1?}. Per
     # device the newest stamp wins. One from elsewhere is applied only to the
     # same key, and only once this device has itself pinned it (trusted,
     # untrusted, undecided) or seen it claimed (accepted), so a synced entry
@@ -9788,10 +9822,13 @@ tacky::type tacky_omemo {
     # does; a synced `blind` makes the device trusted blind, never touching
     # one verified here (TryDecision). A compromised device moves only by an
     # `accepted` for the key it claims. What another device of ours decided
-    # about this one is kept and carried on, never applied (no device
-    # decides its own trust): a list this device published without it would
-    # lack what that device holds, and each would put its list up again at
-    # every event of the other's.
+    # about this one is kept, never applied (no device decides its own
+    # trust). The tier is read only from this device or one of ours the user
+    # verified, so a device the server added cannot decide a key.
+    # Until 1.3.10 the decisions went as one list on our private node
+    # https://ns.another.im/omemo-trust/0 (pte_seal.tcl, below), merged per
+    # device; that node is read once per device to move its list into the
+    # store (MoveStart) and never written again.
     variable Decisions {}
     variable DecisionsLoaded 0
     # jid -> Decisions' keys about that JID -> 1, in Decisions' order: a
@@ -9808,8 +9845,6 @@ tacky::type tacky_omemo {
     # {jid dev} -> the stamp of the decision a compaction dropped: an entry
     # no newer from the node does not bring it back.
     variable DecisionStones {}
-    # The pending publish after a compaction (CompactDecisions).
-    variable DecisionCompactToken ""
 
     method LoadDecisions {} {
         if {$DecisionsLoaded} return
@@ -9885,18 +9920,90 @@ tacky::type tacky_omemo {
         set kept [dict getdef $Decisions [list $jid $dev] {}]
         if {!$moved && $kept ne "" && [dict get $kept fp] eq $fp && [dict get $kept state] eq $state
                 && [dict getdef $kept blind 0] == $blind && [dict get $kept done]} return
-        # Past the clock, the last decision about the device and the last list
-        # (TrustSyncTs), so the sync tells a decision not yet up by its stamp.
+        # The store's next tick (past the clock and every stamp it has seen,
+        # so past what another device decided before this one saw it), the
+        # last decision about the device and 1.3.10's last list (TrustSyncTs).
         set ts [tacky::clock microseconds]
-        set last [$self Setting omemo.trust_sync_ts]
-        if {![string is entier -strict $last]} { set last 0 }
-        foreach floor [list [dict getdef $kept ts 0] $last] {
+        catch { set ts [[$self SyncTier] Tick] }
+        set floors [list [dict getdef $kept ts 0] [$self TrustSyncTs]]
+        foreach floor $floors {
             if {$ts <= $floor} { set ts [expr {$floor + 1}] }
         }
         set d [dict create fp $fp state $state ts $ts done 1]
         if {$blind} { dict set d blind 1 }
+        # The same decision again for a row that moved: the store keeps a
+        # value it holds at its old stamp, so the entry goes through a
+        # tombstone to come back newer, and the other devices apply it again.
+        if {$moved} {
+            catch {
+                set T [$self SyncTier]
+                set cur [$T own_get [TrustKey $jid $dev]]
+                if {$cur ne "" && ![dict get $cur del] && [dict get $cur value] eq [TrustJson $d]} {
+                    $T own_delete [TrustKey $jid $dev] $ts
+                    dict set d ts [incr ts]
+                }
+            }
+        }
         $self PutDecision $jid $dev $d
-        catch {$client pte_seal publish omemo-trust}
+        $self SyncDecision $jid $dev $d
+    }
+
+    proc TrustKey {jid dev} { return omemo-trust/$jid/$dev }
+
+    # A decision's entry value: {"fp":F,"state":S} and "blind":true on a
+    # verification taken back.
+    proc TrustJson {d} {
+        set m [list fp [::tacky::core::json::string [dict get $d fp]] \
+            state [::tacky::core::json::string [dict get $d state]]]
+        if {[dict getdef $d blind 0]} { lappend m blind true }
+        ::tacky::core::json::object {*}$m
+    }
+
+    # A decision taken here into the store at its stamp; one the store
+    # cannot take stays in force here, and is said.
+    method SyncDecision {jid dev d} {
+        if {[catch {[$self SyncTier] own_set [TrustKey $jid $dev] [TrustJson $d] [dict get $d ts]} err]} {
+            jlog inform "OMEMO: the trust decision about $jid/$dev stays on this device, not synced: $err"
+        }
+    }
+
+    # The store's watcher: another device's decision taken here by the
+    # rules below (TakeDecision), its tombstone (a compaction there) drops
+    # an older accepted key here too. An entry whose key, fingerprint or
+    # state is none of ours is left out; this device's own writes are what
+    # it holds already.
+    method TrustEntryChanged {key entry remote} {
+        if {!$remote || $Keys eq ""} return
+        if {![regexp {^omemo-trust/(.+)/([^/]+)$} $key -> jid dev]} return
+        if {[catch {jid norm $jid} bare] || $bare ne $jid || [jid bare $jid] ne $jid} return
+        if {![::xmpp::client::omemo::isDeviceId $dev]} return
+        set ts [dict get $entry ts]
+        $self LoadDecisions
+        if {[dict get $entry del]} {
+            $self DecisionGone $jid $dev $ts
+            return
+        }
+        if {[catch {::tacky::core::json::parse [dict get $entry value]} v] || [catch {dict size $v}]} return
+        set fp [dict getdef $v fp ""]
+        set state [dict getdef $v state ""]
+        if {![::xmpp::client::omemo::isFingerprint $fp]
+                || $state ni $::xmpp::client::omemo::TRUST_STATES} return
+        set e [dict create jid $jid device $dev fingerprint $fp state $state ts $ts]
+        # `blind` marks a take-back of a verification alone; elsewhere it is
+        # left out and the entry read as its state.
+        if {$state eq "undecided" && [dict getdef $v blind ""] eq "true"} { dict set e blind 1 }
+        $self TakeDecision $e
+    }
+
+    # Another device dropped its decision about $jid/$dev (its tombstone
+    # stamped $ts): an older accepted key goes here too, leaving its stone;
+    # a decision by hand stays (only an accepted key is ever compacted).
+    method DecisionGone {jid dev ts} {
+        set k [list $jid $dev]
+        if {![dict exists $Decisions $k]} return
+        set kept [dict get $Decisions $k]
+        if {[dict get $kept ts] >= $ts || [dict get $kept state] in {trusted blind untrusted undecided}} return
+        $self DropDecisions [list $k] 0
     }
 
     # Every decision kept, in force or waiting, {jid J device D fingerprint F
@@ -9916,44 +10023,40 @@ tacky::type tacky_omemo {
         return $out
     }
 
-    # Decisions from another device of ours (checked by pte_seal): each
-    # newer than the one kept for its device replaces it and is tried here,
-    # one about this device kept as done and never tried. 1 when what is kept
-    # here has something the list lacks or holds older, so the list should go
-    # up again.
+    # Decisions from another device of ours (checked by the tier or, for
+    # 1.3.10's list, by pte_seal): each newer than the one kept for its
+    # device replaces it and is tried here, one about this device kept as
+    # done and never tried.
     method applyRemoteDecisions {entries} {
         if {$Keys eq ""} { return 0 }
         $self LoadDecisions
-        set seen {}
-        foreach e $entries {
-            set jid [dict get $e jid]
-            set dev [dict get $e device]
-            set k [list $jid $dev]
-            dict set seen $k [dict get $e ts]
-            if {[dict exists $Decisions $k] && [dict get $Decisions $k ts] >= [dict get $e ts]} continue
-            # Dropped here (a stone no older), or one that would be: not
-            # taken back in. Nor does that put our list up: a device of an
-            # older version that carries it would put it back each time, and
-            # the two would take turns; ours goes up after our own drop.
-            set d [dict create fp [dict get $e fingerprint] state [dict get $e state] \
-                ts [dict get $e ts] done 0]
-            if {[dict getdef $e blind 0]} { dict set d blind 1 }
-            if {(![dict exists $Decisions $k] && [dict exists $DecisionStones $k]
-                    && [dict get $DecisionStones $k] >= [dict get $e ts])
-                    || [$self DecisionDroppable $jid $dev $d]} {
-                continue
-            }
-            set own [expr {$jid eq $accountJid && $dev == $Device}]
-            $self PutDecision $jid $dev [dict replace $d done $own]
-            if {!$own} { $self TryDecision $jid $dev }
-        }
-        dict for {k d} $Decisions {
-            if {![dict exists $seen $k] || [dict get $seen $k] < [dict get $d ts]} { return 1 }
-        }
+        foreach e $entries { $self TakeDecision $e }
         return 0
     }
 
-    # The list as it goes to the node, every decision each time:
+    # One decision {jid J device D fingerprint F state S ts T ?blind 1?}
+    # from another device of ours.
+    method TakeDecision {e} {
+        set jid [dict get $e jid]
+        set dev [dict get $e device]
+        set k [list $jid $dev]
+        if {[dict exists $Decisions $k] && [dict get $Decisions $k ts] >= [dict get $e ts]} return
+        # Dropped here (a stone no older), or one that would be: not taken
+        # back in.
+        set d [dict create fp [dict get $e fingerprint] state [dict get $e state] \
+            ts [dict get $e ts] done 0]
+        if {[dict getdef $e blind 0]} { dict set d blind 1 }
+        if {(![dict exists $Decisions $k] && [dict exists $DecisionStones $k]
+                && [dict get $DecisionStones $k] >= [dict get $e ts])
+                || [$self DecisionDroppable $jid $dev $d]} {
+            return
+        }
+        set own [expr {$jid eq $accountJid && $dev == $Device}]
+        $self PutDecision $jid $dev [dict replace $d done $own]
+        if {!$own} { $self TryDecision $jid $dev }
+    }
+
+    # 1.3.10's list as it went to the node, every decision each time:
     #   <decisions xmlns='https://ns.another.im/omemo-trust/0'>
     #     <device jid='J' id='D' fp='F' state='S' ts='T' ?blind='1'?/>...
     #   </decisions>
@@ -9965,10 +10068,8 @@ tacky::type tacky_omemo {
     # blind, the verification alone taken back: TakeBackBlind) or accepted
     # (F accepted as the device's new key), T when, in microseconds. Merged per device, the
     # newest stamp winning, so a list no newer than the last applied or
-    # published (omemo.trust_sync_ts) is not read. The list's stamp is when
-    # it was published, past the clock, that stamp, the node's and every
-    # decision in it; a decision here is stamped past the last list, so one
-    # newer than it was taken here since and goes up at the next read.
+    # published (omemo.trust_sync_ts) is not read. Since 1.3.11 it is read
+    # once, to move it into the store (MoveTrust), and never written.
 
     # -- What the list keeps -------------------------------------------------
     #
@@ -9988,9 +10089,10 @@ tacky::type tacky_omemo {
     # answer of a connection counts as a change), and once at the upgrade
     # (CompactDecisionsOnce) for those of JIDs that are no peer at all.
     # What is dropped leaves a stone ({gone J D} -> the dropped stamp), so
-    # the node's copy, or another device's list that still carries it, does
-    # not bring it back unless newer; and the list goes up without it
-    # (omemo.trust_compact_pending, until published).
+    # 1.3.10's list or another device's entry that still carries it does
+    # not bring it back unless newer; and its entry in the store becomes a
+    # tombstone just past it, which drops it on our other devices too
+    # (DecisionGone) unless they hold a newer decision.
 
     # Whether the decision $d about $jid's device $dev may go.
     method DecisionDroppable {jid dev d} {
@@ -10002,7 +10104,7 @@ tacky::type tacky_omemo {
         expr {![llength [$self ListedProfiles $jid $dev]]}
     }
 
-    # $jid's decisions that may go, gone; the list goes up after a while.
+    # $jid's decisions that may go, gone.
     method CompactDecisions {jid} {
         if {$Keys eq ""} return
         $self LoadDecisions
@@ -10011,15 +10113,7 @@ tacky::type tacky_omemo {
             lassign $k j v
             if {[$self DecisionDroppable $j $v [dict get $Decisions $k]]} { lappend gone $k }
         }
-        if {![$self DropDecisions $gone]} return
-        tacky::clock after cancel $DecisionCompactToken
-        set DecisionCompactToken [tacky::clock after $::xmpp::client::omemo::DECISION_COMPACT_MS \
-            [mymethod PublishCompacted]]
-    }
-
-    method PublishCompacted {} {
-        set DecisionCompactToken ""
-        catch {$client pte_seal publish omemo-trust}
+        $self DropDecisions $gone
     }
 
     # Once, at the first connect of a version that compacts (the mark
@@ -10050,12 +10144,17 @@ tacky::type tacky_omemo {
         $self RoomPeer $jid
     }
 
-    # The decisions $keys gone here, each leaving its stone; the count.
-    method DropDecisions {keys} {
+    # The decisions $keys gone here, each leaving its stone and, with
+    # $synced 1 (a drop of this device's), a tombstone in the store; the
+    # count.
+    method DropDecisions {keys {synced 1}} {
         if {![llength $keys]} { return 0 }
         set stones {}
         foreach k $keys {
             set ts [dict get $Decisions $k ts]
+            if {$synced} {
+                catch {[$self SyncTier] own_delete [TrustKey {*}$k] [expr {$ts + 1}]}
+            }
             dict unset Decisions $k
             set j [lindex $k 0]
             if {[dict exists $DecisionsOf $j $k]} {
@@ -10073,71 +10172,23 @@ tacky::type tacky_omemo {
                     $::xmpp::client::omemo::DECISION_MODULE $key $ts
             }]
         }
-        $client setting set -key omemo.trust_compact_pending -value 1
         jlog debug "OMEMO trust list: [llength $keys] decision(s) about devices no longer listed dropped,\
             [dict size $Decisions] kept"
         return [llength $keys]
     }
 
-    # The newest list stamp this device applied or published.
+    # The newest stamp of 1.3.10's list this device applied or published.
     method TrustSyncTs {} {
         set v [$self Setting omemo.trust_sync_ts]
         expr {[string is entier -strict $v] ? $v : 0}
-    }
-
-    method TrustPublished {ts} {
-        $client setting set -key omemo.trust_sync_ts -value $ts
-        if {[$self Setting omemo.trust_compact_pending] ne ""} {
-            $client setting set -key omemo.trust_compact_pending -value ""
-        }
-    }
-
-    # {ts xml}: every decision kept, stamped now; nothing (0) with none.
-    method DecisionsItem {} {
-        set entries [$self decisionsSnapshot]
-        # A compaction that left none still puts the empty list up.
-        if {![llength $entries] && [$self Setting omemo.trust_compact_pending] eq ""} { return {0 ""} }
-        set ts [tacky::clock microseconds]
-        foreach floor [list [$self TrustSyncTs] [$client pte_seal nodeTs omemo-trust] [NewestDecision $entries]] {
-            if {$ts <= $floor} { set ts [expr {$floor + 1}] }
-        }
-        list $ts [::tacky::core::xml::write [j decisions -ns $::xmpp::client::omemo::NS_TRUST {
-            foreach e $entries {
-                if {[dict getdef $e blind 0]} {
-                    j device -jid [dict get $e jid] -id [dict get $e device] \
-                        -fp [dict get $e fingerprint] -state [dict get $e state] -ts [dict get $e ts] \
-                        -blind 1
-                } else {
-                    j device -jid [dict get $e jid] -id [dict get $e device] \
-                        -fp [dict get $e fingerprint] -state [dict get $e state] -ts [dict get $e ts]
-                }
-            }
-        }]]
-    }
-
-    proc NewestDecision {entries} {
-        set n 0
-        foreach e $entries { if {[dict get $e ts] > $n} { set n [dict get $e ts] } }
-        return $n
-    }
-
-    # Whether the list goes up after the node's read: the node showed
-    # nothing, or older than the last list here, or a decision was taken
-    # here since that list, or a compaction dropped some since.
-    method DecisionsAhead {nodeTs} {
-        if {$Keys ne "" && [$self Setting omemo.trust_compact_pending] ne ""} { return 1 }
-        set entries [$self decisionsSnapshot]
-        if {![llength $entries]} { return 0 }
-        set last [$self TrustSyncTs]
-        expr {$nodeTs == 0 || $nodeTs < $last || [NewestDecision $entries] > $last}
     }
 
     # A newer list from the node: entries {jid J device D fingerprint F
     # state S ts T}, one whose jid is no bare JID, whose id is no device id,
     # whose fp is no hex key, whose state is none of ours or whose ts is no
     # positive integer left out, of two for one device the newer; merged
-    # here (applyRemoteDecisions). 1 when the list should go up again; an
-    # error for XML that is no such list.
+    # here (applyRemoteDecisions); an error for XML that is no such list.
+    # 1.3.10's list, read once (MoveStart).
     method ApplyDecisionsItem {ts xml from} {
         set ns $::xmpp::client::omemo::NS_TRUST
         if {[catch {::tacky::core::xml::parse $xml} node]

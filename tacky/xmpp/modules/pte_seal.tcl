@@ -152,7 +152,8 @@
 #   https://ns.another.im/omemo-chats/0   the per-chat OMEMO switch and mode (omemo.tcl;
 #                             a -legacy list since 1.3.11, omemo-chat/ in sync)
 #   https://ns.another.im/omemo-trust/0   the user's OMEMO trust decisions (omemo.tcl),
-#                             merged per device rather than replaced
+#                             merged per device rather than replaced (a
+#                             -legacy list since 1.3.11, omemo-trust/ in sync)
 #   https://ns.another.im/autofetch-senders/0  the senders trusted for auto-download
 #                             (file.tcl, since 1.3.0-beta6; since 1.3.11 a
 #                             -legacy list, read once for the move)

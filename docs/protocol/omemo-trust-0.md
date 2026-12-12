@@ -1,12 +1,36 @@
 # OMEMO trust decisions (`https://ns.another.im/omemo-trust/0`)
 
+> **Superseded by sync/0 in 1.3.11.** Each decision is an entry
+> `omemo-trust/<jid>/<device>` `{"fp","state","blind"}` of the sync store's
+> verified tier at the decision's own stamp
+> ([sync-0.md §7.4](sync-0.md#74-libtackys-own-entries-space-tacky-since-1311)),
+> merged per device as before; §1, §5 steps 4-5 and §6 still say how one
+> is recorded and applied. An updated device reads this node once, under
+> the rules below, to move its list into the store (each decision at its
+> own stamp, the newer per device winning, §7.5), and never writes it,
+> subscribes to it (`+notify`) or seals it again; it does not delete it.
+> A pull of `<NewDevice>` at a start waits for the tier's read, and on a
+> device not moved yet for this node's read after it.
+>
+> A 1.3.10 device keeps reading and writing this node, alone or with other
+> 1.3.10 devices; it never reads the store's `omemo-trust` entries (the
+> verified tier is a node it does not know). A decision taken on an
+> updated device reaches it only as the XEP-0434/0450 trust message the
+> updated device sends when the account has automatic trust on, as
+> before; nothing reaches it otherwise. Its own decisions reach the
+> updated devices the same way, or when it updates (its list then goes
+> into the store at each decision's stamp, a newer decision per device
+> winning). It never sees a `blind` from an updated device here (it
+> leaves that state out anyway, §3). The rest of this file describes the
+> node as 1.3.10 wrote it.
+
 | | |
 |---|---|
 | **Namespace** | `https://ns.another.im/omemo-trust/0` (node and payload) |
-| **Status** | Implemented (docs/features.md: 🔵 MOSTLY) |
+| **Status** | Superseded in v1.3.11 by `omemo-trust/<jid>/<device>` in [sync/0](sync-0.md) (read once to move, never written) |
 | **Since** | libtacky v1.0.0-beta4 |
 | **Code** | `tacky/xmpp/modules/omemo.tcl` (section "Synced with our other devices: trust decisions"), `tacky/xmpp/modules/pte_seal.tcl` (`tacky_pte_list`) |
-| **Disco feature** | `https://ns.another.im/omemo-trust/0+notify` (XEP-0163 notification filter; `tacky/xmpp/modules/pte_seal.tcl:tacky_pte_list` constructor). No plain feature. |
+| **Disco feature** | `https://ns.another.im/omemo-trust/0+notify` (XEP-0163 notification filter) until 1.3.10; none since 1.3.11. No plain feature. |
 | **Depends on** | XEP-0060, XEP-0163, XEP-0223, XEP-0384, XEP-0477, [sealed-1.md](sealed-1.md) |
 
 ## 1. Purpose and requirements
@@ -271,7 +295,9 @@ Reader (`pte_seal.tcl:tacky_pte_list Apply`, then
 
 ## 8. Interoperability
 
-No other client reads this node; XEP-0450 (Automatic Trust Management) is
-reserved in the API and not spoken. A device with no other device of ours
-trusted by the user's decision reads no other device's decisions until
-the user trusts one.
+No other client reads this node. XEP-0450 (Automatic Trust Management over
+XEP-0434 trust messages) is spoken beside it, per account and off by
+default (`omemo set_auto_trust`): it is the standard way other clients, and
+devices on either side of the 1.3.11 move, learn of a verification. A
+device with no other device of ours it trusts (since 1.3.11, through a
+comparison) reads no other device's decisions until it trusts one.

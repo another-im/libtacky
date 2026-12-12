@@ -6,10 +6,11 @@
 # verified the other. A's contact B has a device both of A's know, with
 # blind trust off on both, so it waits for the user on each. A1 verifies
 # B's device while A2 is away; A1's decision reaches A2 through the
-# account's private trust list (https://ns.another.im/omemo-trust/0). A2 starts again
+# account's sync store, its verified tier (https://ns.another.im/sync/0#verified;
+# https://ns.another.im/omemo-trust/0 until 1.3.10). A2 starts again
 # and, as the app does, pulls the waiting devices (omemo pull -event
 # <NewDevice>) as soon as its account says connected: B's device must not
-# be told, since the start's own read of the trust list decides it.
+# be told, since the start's own read of the tier decides it.
 #
 # A and B are trustpa and trustpb, accounts no other suite signs in to.
 #
@@ -21,6 +22,11 @@
 # The third: A1 trusts B's device blind (the prompt's "Trust blind"), never
 # having verified it; A2, started after, shows it trusted but not verified
 # and does not ask about it. Its accounts are trustba and trustbb.
+#
+# Then the store's verified tier itself: a decision on A1 reaching A2 as
+# A1's entry (trustva, trustvb); an own device nobody decided about
+# pushing nothing A2 takes (trustua, trustub); and the move of a list A1
+# put on the old node the 1.3.10 way into A2's store (trustma, trustmb).
 # protocols: omemo
 package require tcltest
 namespace import ::tcltest::*
@@ -336,4 +342,186 @@ namespace eval ::test::omemo_trust_start_int {
             cleanup
             list $before $onA1 $there $asked
         } -result {{undecided 0} {trusted 0} {trusted 0} {}}
+
+    # -- the store's verified tier (1.3.11) -------------------------------------
+
+    # $acc's entry for a decision about $jid's device $dev in its verified
+    # tier: {dev D state S}, "" for none.
+    proc entryOn {acc jid dev} {
+        set e [[[tacky client $acc] sync tier verified] own_get omemo-trust/$jid/$dev]
+        if {$e eq "" || [dict get $e del]} { return "" }
+        list dev [dict get $e dev] state [dict get [::tacky::core::json::parse [dict get $e value]] state]
+    }
+
+    # Once $acc's verified tier has read this session.
+    proc untilTier {acc} {
+        until {[[tacky client $acc] sync tier verified] ready} 0
+    }
+
+    test omemo-trust-start-int-verified-through-the-verified-tier \
+        {two own devices that trust each other: a contact's device verified on A1 is verified on A2 through the entry A1 put in https://ns.another.im/sync/0#verified, A1's own} \
+        -constraints {withServer} \
+        -setup {
+            set ::test::omemo_trust_start_int::D1 [file tempdir tacky-tvt-1]
+            set ::test::omemo_trust_start_int::D2 [file tempdir tacky-tvt-2]
+        } -cleanup {
+            ::test::omemo_trust_start_int::cleanup
+            catch {file delete -force $::test::omemo_trust_start_int::D1 $::test::omemo_trust_start_int::D2}
+        } -body {
+            variable D1
+            variable D2
+            set A trustva@example.local
+            set B trustvb@example.local
+            device $D1
+            set devA1 [up $A trustva trustvapass]
+            set devB [up $B trustvb trustvbpass]
+            tacky omemo set_blind_trust -acc $A -value 0
+            prepare $A $B
+            untilRow $A $B $devB
+            pause 2000
+            cleanup
+            device $D2
+            set devA2 [up $A trustva trustvapass]
+            tacky omemo set_blind_trust -acc $A -value 0
+            prepare $A $B
+            untilRow $A $B $devB
+            untilRow $A $A $devA1
+            [tacky client $A] omemo SetTrust -jid $A -device $devA1 -state trusted
+            pause 2000
+            cleanup
+            device $D1
+            up $A trustva trustvapass
+            prepare $A $B
+            untilRow $A $A $devA2
+            [tacky client $A] omemo SetTrust -jid $A -device $devA2 -state trusted
+            tacky omemo trust -acc $A -jid $B -device $devB -state trusted
+            set onA1 [list [row $A $B $devB] [entryOn $A $B $devB]]
+            pause 3000
+            cleanup
+            device $D2
+            up $A trustva trustvapass
+            set there [untilIs $A $B $devB {trusted 1}]
+            set entry [entryOn $A $B $devB]
+            cleanup
+            list $onA1 $there [expr {$entry eq [list dev $devA1 state trusted]}]
+        } -match glob -result {{{trusted 1} {dev * state trusted}} {trusted 1} 1}
+
+    test omemo-trust-start-int-a-device-nobody-decided-about-pushes-nothing \
+        {an own device A2 knows only under blind trust (nobody decided about it there) verifies a contact's device: its entry on the verified tier is not taken on A2, where the device stays undecided} \
+        -constraints {withServer} \
+        -setup {
+            set ::test::omemo_trust_start_int::D1 [file tempdir tacky-tun-1]
+            set ::test::omemo_trust_start_int::D2 [file tempdir tacky-tun-2]
+        } -cleanup {
+            ::test::omemo_trust_start_int::cleanup
+            catch {file delete -force $::test::omemo_trust_start_int::D1 $::test::omemo_trust_start_int::D2}
+        } -body {
+            variable D1
+            variable D2
+            set A trustua@example.local
+            set B trustub@example.local
+            device $D1
+            set devA1 [up $A trustua trustuapass]
+            set devB [up $B trustub trustubpass]
+            prepare $A $B
+            untilRow $A $B $devB
+            pause 2000
+            cleanup
+            # A2 knows A1 and B's device; nobody decides about A1 there.
+            device $D2
+            set devA2 [up $A trustua trustuapass]
+            prepare $A $B
+            untilRow $A $B $devB
+            untilRow $A $A $devA1
+            set before [list [row $A $B $devB] [row $A $A $devA1]]
+            pause 2000
+            cleanup
+            device $D1
+            up $A trustua trustuapass
+            prepare $A $B
+            untilRow $A $A $devA2
+            tacky omemo trust -acc $A -jid $B -device $devB -state trusted
+            set onA1 [row $A $B $devB]
+            pause 3000
+            cleanup
+            device $D2
+            up $A trustua trustuapass
+            untilTier $A
+            pause 3000
+            set there [list [row $A $B $devB] [entryOn $A $B $devB] [row $A $A $devA1]]
+            cleanup
+            list $before $onA1 $there
+        } -result {{{undecided 0} {undecided 0}} {trusted 1} {{undecided 0} {} {undecided 0}}}
+
+    test omemo-trust-start-int-the-move-from-a-list-written-the-1.3.10-way \
+        {A1 puts a decision on https://ns.another.im/omemo-trust/0 as 1.3.10 did (sealed, signed, the whole list); A2, a device of ours that has not moved yet, reads that node once at its next session: the contact's device is verified there, and its entry lands in A2's verified tier at the decision's stamp} \
+        -constraints {withServer} \
+        -setup {
+            set ::test::omemo_trust_start_int::D1 [file tempdir tacky-tmv-1]
+            set ::test::omemo_trust_start_int::D2 [file tempdir tacky-tmv-2]
+        } -cleanup {
+            ::test::omemo_trust_start_int::cleanup
+            catch {file delete -force $::test::omemo_trust_start_int::D1 $::test::omemo_trust_start_int::D2}
+        } -body {
+            variable D1
+            variable D2
+            set A trustma@example.local
+            set B trustmb@example.local
+            set NS_OT https://ns.another.im/omemo-trust/0
+            device $D1
+            set devA1 [up $A trustma trustmapass]
+            set devB [up $B trustmb trustmbpass]
+            tacky omemo set_blind_trust -acc $A -value 0
+            prepare $A $B
+            untilRow $A $B $devB
+            pause 2000
+            cleanup
+            device $D2
+            set devA2 [up $A trustma trustmapass]
+            tacky omemo set_blind_trust -acc $A -value 0
+            prepare $A $B
+            untilRow $A $B $devB
+            untilRow $A $A $devA1
+            [tacky client $A] omemo SetTrust -jid $A -device $devA1 -state trusted
+            pause 2000
+            cleanup
+            # A1: trusts A2, then publishes the old list by hand.
+            device $D1
+            up $A trustma trustmapass
+            prepare $A $B
+            untilRow $A $A $devA2
+            [tacky client $A] omemo SetTrust -jid $A -device $devA2 -state trusted
+            set fp [untilRow $A $B $devB]
+            set ts [expr {[clock microseconds] - 1000000}]
+            set xml "<decisions xmlns='$NS_OT'><device jid='$B' id='$devB' fp='$fp' state='trusted' ts='$ts'/></decisions>"
+            set c [tacky client $A]
+            set sealed [$c pte_seal sealFor "OMEMO trust decisions" $NS_OT current $ts $xml]
+            set ::test::omemo_trust_start_int::pub ""
+            $c pubsub publishPrivate $NS_OT [j item -id current { j #as-is $sealed }] \
+                [::xmpp::client::pte_seal::privateOptions 1] \
+                {apply {{st} { set ::test::omemo_trust_start_int::pub [xsearch $st -get @type] }}}
+            wait_var ::test::omemo_trust_start_int::pub 30000
+            set published $::test::omemo_trust_start_int::pub
+            pause 1000
+            cleanup
+            # A2 as a device that has not moved yet: its old list declared
+            # again, then a new session.
+            device $D2
+            up $A trustma trustmapass
+            untilTier $A
+            set before [row $A $B $devB]
+            set c [tacky client $A]
+            $c setting set -key sync_moved:omemo-trust -value ""
+            set [$c omemo info vars HeldBefore] [dict create omemo-trust 1]
+            $c omemo DeclareOld omemo-trust
+            set seen [expect_events [list [list conn <State> -acc $A -state connected]]]
+            tacky account disable -acc $A
+            tacky account enable -acc $A
+            wait_expected $seen 30000
+            set there [untilIs $A $B $devB {trusted 1}]
+            set e [[$c sync tier verified] own_get omemo-trust/$B/$devB]
+            set moved [until {$c sync moved omemo-trust} 0]
+            cleanup
+            list $published $before $there [expr {[dict get $e ts] == $ts}] [expr {[dict get $e dev] == $devA2}] $moved
+        } -result {result {undecided 0} {trusted 1} 1 1 1}
 }

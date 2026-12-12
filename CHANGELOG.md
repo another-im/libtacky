@@ -116,6 +116,21 @@ Changed
   using that node and no longer sees the updated devices' choices, nor
   they its, until it updates (docs/protocol/omemo-chats-0.md, sync-0.md
   §7.4, §7.5).
+- The per-chat OMEMO choices and the OMEMO trust decisions move into the
+  sync store's verified tier, one entry per chat (`omemo-chat/<jid>`) and
+  per device decided about (`omemo-trust/<jid>/<device>`, at the
+  decision's own stamp), merged per entry: two devices changing different
+  chats at once both keep theirs, and a compacted accepted key is a
+  tombstone. The trust rules are unchanged (same key, waiting for the pin,
+  a verification kept, newest per device). Each device reads
+  https://ns.another.im/omemo-chats/0 and https://ns.another.im/omemo-trust/0
+  once to move its lists in and then never writes them, nor advertises
+  their `+notify`; a start's `pull` of `<NewDevice>` waits for that read.
+  A 1.3.10 device keeps using the old nodes and no longer sees the updated
+  devices' choices, nor they its, until it updates; their trust decisions
+  reach each other only as XEP-0450 trust messages, when automatic trust
+  is on (docs/protocol/omemo-chats-0.md, omemo-trust-0.md, sync-0.md §7.4,
+  §7.5).
 
 Host-visible
 - history/0 asks nobody: a device of the account verified on both sides

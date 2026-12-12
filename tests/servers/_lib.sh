@@ -143,6 +143,14 @@ USERS=(
   # its own and the contact whose device one of them trusts blind.
   "trustba:trustbapass"
   "trustbb:trustbbpass"
+  # test_omemo_trust_start.tcl's verified-tier cases: a decision through
+  # the store, an own device nobody decided about, the move of an old list.
+  "trustva:trustvapass"
+  "trustvb:trustvbpass"
+  "trustua:trustuapass"
+  "trustub:trustubpass"
+  "trustma:trustmapass"
+  "trustmb:trustmbpass"
   # test_roster.tcl: an account whose roster versions only that suite moves.
   "rosterver:rosterverpass"
   # test_special_jids.tcl: an account whose roster holds the unusual
