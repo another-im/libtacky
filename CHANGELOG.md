@@ -1,6 +1,13 @@
 # Changes
 
-## Unreleased
+## 1.4.0-rc1 — 2026-12-13
+
+The first release candidate of the 1.4 line; no C ABI change. It takes in
+1.4.0-beta4 (tagged, never published: the webrtc backend's device module
+only during a call) and adds the read state re-fetched when a session
+becomes active, an album in the clear that Openfire's archive keeps, and a
+clearer error for a send no trusted key reaches. The update from 1.3.x
+stays one-way, as 1.4.0-beta1 says.
 
 Fixed
 - **No audio device module without a call** (the webrtc backend, since

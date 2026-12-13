@@ -38,6 +38,7 @@ resolve).
 |---|---:|---:|---:|---:|---:|---:|
 | test_account_password.tcl | 4 | 2 / 1 / 1 | 3 / 0 / 1 | 2 / 2 / 0 | 2 / 2 / 0 | 3 / 0 / 1 |
 | test_album.tcl | 9 | 0 / 0 / 9 | 0 / 0 / 9 | 0 / 1 / 8 | 0 / 1 / 8 | 0 / 0 / 9 |
+| test_album_devices.tcl | 2 | 0 / 0 / 2 | 0 / 0 / 2 | 0 / 0 / 2 | 0 / 0 / 2 | 0 / 0 / 2 |
 | test_anonymous.tcl | 7 | 0 / 1 / 6 | 0 / 0 / 7 | 0 / 1 / 6 | 0 / 1 / 6 | 0 / 0 / 7 |
 | test_apps.tcl | 3 | 3 / 0 / 0 | 3 / 0 / 0 | 3 / 0 / 0 | 3 / 0 / 0 | 3 / 0 / 0 |
 | test_avatar.tcl | 12 | 12 / 0 / 0 | 12 / 0 / 0 | 12 / 0 / 0 | 11 / 1 / 0 | 12 / 0 / 0 |
@@ -86,7 +87,7 @@ resolve).
 | test_jinglefile_s5b.tcl | 3 | 0 / 0 / 3 | 0 / 0 / 3 | 0 / 0 / 3 | 0 / 0 / 3 | 0 / 0 / 3 |
 | test_matrix_gateway.tcl | 13 | 0 / 13 / 0 | 13 / 0 / 0 | 0 / 13 / 0 | 0 / 13 / 0 | 13 / 0 / 0 |
 | test_matrix_key_backup.tcl | 3 | 0 / 3 / 0 | 3 / 0 / 0 | 0 / 3 / 0 | 0 / 3 / 0 | 3 / 0 / 0 |
-| test_mds.tcl | 6 | 6 / 0 / 0 | 6 / 0 / 0 | 2 / 4 / 0 | 1 / 5 / 0 | 6 / 0 / 0 |
+| test_mds.tcl | 8 | 8 / 0 / 0 | 8 / 0 / 0 | 2 / 6 / 0 | 1 / 7 / 0 | 8 / 0 / 0 |
 | test_megolm_dm.tcl | 9 | 0 / 0 / 9 | 0 / 0 / 9 | 0 / 0 / 9 | 0 / 0 / 9 | 0 / 0 / 9 |
 | test_megolm_keys.tcl | 10 | 0 / 0 / 10 | 0 / 0 / 10 | 0 / 0 / 10 | 0 / 0 / 10 | 0 / 0 / 10 |
 | test_megolm_mux.tcl | 11 | 0 / 0 / 11 | 0 / 0 / 11 | 0 / 0 / 11 | 0 / 0 / 11 | 0 / 0 / 11 |
@@ -165,7 +166,7 @@ resolve).
 | test_verify.tcl | 3 | 3 / 0 / 0 | 3 / 0 / 0 | 3 / 0 / 0 | 3 / 0 / 0 | 3 / 0 / 0 |
 | test_wake_unread.tcl | 7 | 7 / 0 / 0 | 7 / 0 / 0 | 7 / 0 / 0 | 7 / 0 / 0 | 7 / 0 / 0 |
 | test_webxdc.tcl | 2 | 1 / 0 / 1 | 1 / 0 / 1 | 1 / 0 / 1 | 1 / 0 / 1 | 1 / 0 / 1 |
-| **total** | **834** | **461 / 64 / 309** | **502 / 14 / 318** | **400 / 135 / 299** | **402 / 135 / 297** | **515 / 0 / 319** |
+| **total** | **838** | **463 / 64 / 311** | **504 / 14 / 320** | **400 / 137 / 301** | **402 / 137 / 299** | **517 / 0 / 321** |
 
 Dead cases, marked off every server: none.
 <!-- /stats:rigs -->
@@ -177,12 +178,12 @@ The last recorded run of every rig (`tests/servers/sharded.sh`, then
 table.
 
 <!-- stats:rigs-measured -->
-Measured on 2026-12-12 at commit `373a1c27` by tests/servers/sharded.sh: Prosody 3 rigs, ejabberd 3 rigs.
+Measured on 2026-12-13 at commit `34cf0fb9` by tests/servers/sharded.sh: Prosody 4 rigs, ejabberd 4 rigs.
 
 | server | passed | failed | skipped |
 |---|---:|---:|---:|
-| Prosody | 707 | 0 | 155 |
-| ejabberd | 764 | 1 | 97 |
+| Prosody | 716 | 1 | 155 |
+| ejabberd | 773 | 2 | 97 |
 
 Per suite (passed / failed / skipped), with what the skips named:
 
@@ -190,6 +191,7 @@ Per suite (passed / failed / skipped), with what the skips named:
 |---|---|---|
 | test_account_password.tcl | 3 / 0 / 1 (notProsody 1) | 4 / 0 / 0 |
 | test_album.tcl | 9 / 0 / 0 | 9 / 0 / 0 |
+| test_album_devices.tcl | 8 / 0 / 0 | 8 / 0 / 0 |
 | test_anonymous.tcl | 1 / 0 / 6 (anonymousPowRig 1, anonymousRig 4, anonymousSasl2Rig 1) | 4 / 0 / 3 (anonymousPowRig 1, anonymousSasl2Rig 1, noAnonymousRig 1) |
 | test_apps.tcl | 3 / 0 / 0 | 3 / 0 / 0 |
 | test_avatar.tcl | 12 / 0 / 0 | 12 / 0 / 0 |
@@ -225,7 +227,7 @@ Per suite (passed / failed / skipped), with what the skips named:
 | test_file_senders.tcl | 2 / 0 / 0 | 2 / 0 / 0 |
 | test_flaky_send.tcl | 18 / 0 / 0 | 18 / 0 / 0 |
 | test_gateway_register.tcl | 1 / 0 / 0 | 1 / 0 / 0 |
-| test_gateway_upload.tcl | 3 / 0 / 0 | 3 / 0 / 0 |
+| test_gateway_upload.tcl | 2 / 1 / 0 | 3 / 0 / 0 |
 | test_groupcall.tcl | 31 / 0 / 0 | 30 / 0 / 1 (withServer 1) |
 | test_groupcall_omemo.tcl | 7 / 0 / 0 | 7 / 0 / 0 |
 | test_groupcall_video.tcl | 10 / 0 / 0 | 10 / 0 / 0 |
@@ -236,9 +238,9 @@ Per suite (passed / failed / skipped), with what the skips named:
 | test_jinglefile_jet2.tcl | 2 / 0 / 0 | 2 / 0 / 0 |
 | test_jinglefile_p2p.tcl | 6 / 0 / 1 (turnRig 1) | 7 / 0 / 0 |
 | test_jinglefile_s5b.tcl | 3 / 0 / 0 | 3 / 0 / 0 |
-| test_matrix_gateway.tcl | 0 / 0 / 13 (notProsody 13) | 12 / 1 / 0 |
+| test_matrix_gateway.tcl | 0 / 0 / 13 (notProsody 13) | 13 / 0 / 0 |
 | test_matrix_key_backup.tcl | 0 / 0 / 3 (notProsody 3) | 3 / 0 / 0 |
-| test_mds.tcl | 6 / 0 / 0 | 6 / 0 / 0 |
+| test_mds.tcl | 8 / 0 / 0 | 8 / 0 / 0 |
 | test_megolm_dm.tcl | 8 / 0 / 1 (uploadOnDomain 1) | 8 / 0 / 1 (uploadOnDomain 1) |
 | test_megolm_keys.tcl | 9 / 0 / 1 (claimRig 1) | 9 / 0 / 1 (noClaimRig 1) |
 | test_megolm_mux.tcl | 0 / 0 / 11 (muxMegolm 11) | 0 / 0 / 11 (muxMegolm 11) |
@@ -266,7 +268,7 @@ Per suite (passed / failed / skipped), with what the skips named:
 | test_muc_readers.tcl | 3 / 0 / 0 | 3 / 0 / 0 |
 | test_muc_rejoin.tcl | 25 / 0 / 0 | 25 / 0 / 0 |
 | test_muc_removal.tcl | 3 / 0 / 0 | 3 / 0 / 0 |
-| test_muc_server_joins.tcl | 10 / 0 / 5 (notProsody 5) | 9 / 0 / 6 (notEjabberd 6) |
+| test_muc_server_joins.tcl | 10 / 0 / 5 (notProsody 5) | 7 / 2 / 6 (notEjabberd 6) |
 | test_mucservice.tcl | 6 / 0 / 0 | 6 / 0 / 0 |
 | test_mucsub.tcl | 0 / 0 / 15 (notProsody 15) | 15 / 0 / 0 |
 | test_mute_sync.tcl | 5 / 0 / 0 | 5 / 0 / 0 |
@@ -397,5 +399,7 @@ Skipped on every rig measured (74):
 
 Failed in this run:
 
-- ejabberd `test_matrix_gateway.tcl` matrix-int-an-encrypted-dm-both-ways
+- Prosody `test_gateway_upload.tcl` gwupload-int-a-contacts-file-goes-to-the-server-encrypted
+- ejabberd `test_muc_server_joins.tcl` muc-server-joins-int-second-device-same-nick-ejabberd
+- ejabberd `test_muc_server_joins.tcl` muc-server-joins-int-kick-of-a-shared-nick
 <!-- /stats:rigs-measured -->
