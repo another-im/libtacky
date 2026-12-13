@@ -3543,7 +3543,7 @@ tacky::type tacky_messagestore {
     # stamped no later than $end ("" for no bound): {chats {{jid count
     # first last} ...} complete 0|1}, at most $max of them in the order of
     # their names after $after ("" from the start), never a secret chat.
-    method transferChats {end after max} {
+    method transferChats {end after max {all 0}} {
         set max [expr {max(1, [Int $max])}]
         set now [tacky::clock microseconds]
         set hi [expr {[string is entier -strict $end] ? [Int $end] : 9223372036854775807}]
@@ -3554,10 +3554,16 @@ tacky::type tacky_messagestore {
         while 1 {
             set n 0
             set limit [expr {$max + 1}]
-            $db eval "SELECT chat_jid, COUNT(*) AS n, MIN(timestamp) AS lo, MAX(timestamp) AS hi2
+            # $all: every chat with a message, of any kind of encryption or
+            # none, counted 0 when nothing of it is handed over; its stamps
+            # are those of all its messages.
+            set what [expr {$all
+                ? "SUM(CASE WHEN [TransferWhere] THEN 1 ELSE 0 END)" : "COUNT(*)"}]
+            set which [expr {$all ? "kind='message' AND notice='' AND call=''" : [TransferWhere]}]
+            $db eval "SELECT chat_jid, $what AS n, MIN(timestamp) AS lo, MAX(timestamp) AS hi2
                 FROM chat_message
                 WHERE account_id=\$account AND chat_jid > \$last AND timestamp <= \$hi
-                  AND [TransferWhere]
+                  AND $which
                 GROUP BY chat_jid ORDER BY chat_jid LIMIT \$limit" r {
                 incr n
                 if {[llength $chats] >= $max} { set complete 0; break }

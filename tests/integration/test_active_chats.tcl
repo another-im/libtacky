@@ -54,6 +54,10 @@ namespace eval ::test::active_chats {
     # One step of the seeding's clock: more than a second, so two steps
     # never share Prosody's whole-second stamps.
     variable TICK 1100
+    # The first walk's page cap as the library has it, and the strangers
+    # seeded (jid -> depth).
+    variable WalkPages $::tacky_message::MaxCatchupPages
+    variable Strangers {}
     variable U ""
     variable UPASS ""
     variable C ""
@@ -447,7 +451,23 @@ namespace eval ::test::active_chats {
         # of theirs, a receipt or a reaction; then the tail: our last
         # reply, three messages of theirs a step later, markers.
         set Busy [dict create jid $busy items 0 markers 0 rr 0 own 0]
+        # Four senders nobody can name (no roster item, no read point):
+        # the walk alone finds them. One before the busy chat's burst
+        # (more than 1,000 items deep), three inside it, about 430, 120
+        # and 40 items from the archive's end.
+        variable Strangers
+        variable COMP
+        set Strangers {}
+        set sj "stranger-deep@$COMP"
+        sendMsg $sj "stranger deep says hi" stranger-deep
+        dict set Strangers $sj deep
         for {set r 0} {$r < 100} {incr r} {
+            if {$r in {61 91 99}} {
+                set depth [dict get {61 430 91 120 99 40} $r]
+                set sj "stranger-$depth@$COMP"
+                sendMsg $sj "stranger $depth says hi" stranger-$depth
+                dict set Strangers $sj $depth
+            }
             for {set m 1} {$m <= 5} {incr m} {
                 sendMsg $busy "busy r$r m$m" busy-r$r-m$m
                 dict incr Busy items
@@ -518,9 +538,11 @@ namespace eval ::test::active_chats {
 
     proc bookmarked {room} {
         variable Twin
-        set s [twinIq get [j pubsub -ns http://jabber.org/protocol/pubsub {
+        # Not there yet is an error on some servers (Openfire answers the
+        # item's fetch item-not-found until the publish has landed).
+        if {[catch {twinIq get [j pubsub -ns http://jabber.org/protocol/pubsub {
             j items -node urn:xmpp:bookmarks:1 { j item -id $room }
-        }]]
+        }]} s]} { return 0 }
         expr {[llength [xsearch $s pubsub items item conference]] > 0}
     }
 
@@ -663,7 +685,11 @@ namespace eval ::test::active_chats {
         foreach v {ChatPeekChatsMax FirstWalkWindowUs FirstWalkWaitMs} {
             if {![info exists ::tacky_message::$v]} { error "no ::tacky_message::$v in this build" }
         }
-        set ::tacky_message::ChatPeekChatsMax [expr {$mode eq "peeks" ? 500 : 0}]
+        set ::tacky_message::ChatPeekChatsMax [expr {$mode eq "base" ? 0 : 500}]
+        # A variant: the peeks with a first walk of N pages (mode wN).
+        # The baseline is the walk as it was before the peeks: 20 pages.
+        set ::tacky_message::MaxCatchupPages [expr {[regexp {^w(\d+)$} $mode -> n] ? $n
+            : $mode eq "base" ? 20 : $::test::active_chats::WalkPages}]
         tacky account add -acc $U -password $UPASS -domain $HOST -username [jid username $U]
         set c [tacky client $U]
         $c conn configure -onconsole [namespace current]::onConsole
@@ -674,7 +700,7 @@ namespace eval ::test::active_chats {
         set Res($mode,t0) [clock milliseconds]
         tacky account enable -acc $U
         waitUntil {[::test::active_chats::firstWhere {$kind eq "done" && [dict getdef $ev -jid ""] eq ""}] ne ""} 300000
-        if {$mode eq "peeks"} {
+        if {$mode ne "base"} {
             waitUntil {[dict get [[tacky client $::test::active_chats::U] message ChatPeekStatus] state] eq "done"} 60000
         }
         # The rooms' rows (their own catch-up).
@@ -875,6 +901,7 @@ namespace eval ::test::active_chats {
         catch {tacky unlisten actrun}
         server_tacky_destroy
         set ::tacky_message::ChatPeekChatsMax 500
+        set ::tacky_message::MaxCatchupPages $::test::active_chats::WalkPages
         set ::tacky_message::FirstWalkWindowUs [expr {30 * 86400 * 1000000}]
     }
 
@@ -1013,6 +1040,48 @@ namespace eval ::test::active_chats {
             }
             lappend out [dict get $b finsBeforeTail]
         } -result {1 1 1}
+
+    # Which seeded strangers a run listed (their depths), and one line of
+    # its measures.
+    proc variantLine {mode} {
+        variable Res
+        variable Strangers
+        variable Chats
+        set rows [rowsOf $Res($mode,rows)]
+        set found {}
+        dict for {jid depth} $Strangers {
+            if {[dict exists $rows $jid] && [dict get $rows $jid last_activity] > 0} { lappend found $depth }
+        }
+        set g [lmap c $Chats { dict get $c group }]
+        set expected [expr {[llength [lsearch -all $g 2]] + [llength [lsearch -all $g 3]] + 1}]
+        set listed [expr {$expected - [llength [missing $Res($mode,rows)]] - ([busyIn $Res($mode,rows)] ? 0 : 1)}]
+        set m $Res($mode,m)
+        format "%-6s chats %2d/%d strangers {%s} acctQ %2d withQ %2d results %4d+%3d bytes in %8d out %7d ms done %5d" \
+            $mode $listed $expected $found [dict get $m acctQ] [dict get $m withQ] [dict get $m acctR] \
+            [dict get $m withR] [dict get $m bytesIn] [dict get $m bytesOut] [dict get $m msDone]
+    }
+
+    # ACTIVE_CHATS_VARIANTS=1,2,20: the peeks with a first walk of that
+    # many pages, each on a fresh store against the same archive, measured
+    # beside the two runs above (the choice of the walk's size, 2026-12-14).
+    test active-chats-int-walk-size-variants \
+        {the peeks with a smaller first walk, measured (printed): the chats of the window are listed whatever the walk's size; a stranger is found down to the walk's depth} \
+        -constraints withServer \
+        -body {
+            variable Res
+            set lines [list [variantLine base] [variantLine peeks]]
+            set bad {}
+            foreach n [split [expr {[info exists ::env(ACTIVE_CHATS_VARIANTS)] ? $::env(ACTIVE_CHATS_VARIANTS) : ""}] ,] {
+                signIn w$n
+                lappend lines [variantLine w$n]
+                if {[llength [missing $Res(w$n,rows)]]} { lappend bad "w$n misses [missing $Res(w$n,rows)]" }
+                cleanupRun
+            }
+            puts "active chats: walk size variants\n[join $lines \n]"
+            set f [expr {[info exists ::env(ACTIVE_CHATS_TABLE)] ? $::env(ACTIVE_CHATS_TABLE) : ""}]
+            if {$f ne ""} { catch { set ch [open $f a]; puts $ch [join $lines \n]; close $ch } }
+            set bad
+        } -result {}
 
     test active-chats-int-numbers \
         {the numbers, baseline vs peeks (printed)} \

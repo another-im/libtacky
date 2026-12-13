@@ -223,8 +223,15 @@ tacky::type tacky_message {
     # and the sweep of each page proves the holes false. Without a stored
     # message -- a new account -- it is the first walk: the last 30 days
     # newest-first, this many pages of 50 at most, `older` holes bounding
-    # what it did not reach so each chat pages back on demand.
-    typevariable MaxCatchupPages 20
+    # what it did not reach so each chat pages back on demand. Four pages
+    # (200 items) since the chats' peeks (StartChatPeeks, 1.4.0), 20
+    # before: the walk no longer has to reach a chat to list it, and is
+    # left its first paint (page 1), the newest stored row the next
+    # connect's walk goes on from, and the recent senders nobody can name
+    # (no roster item, no read point, no other device of ours to tell);
+    # the 800 items more were mostly more of the chats it had, at four
+    # times the bytes.
+    typevariable MaxCatchupPages 4
     # How many JIDs StrangerDropped keeps, and how many new ones it takes
     # in an hour (StrangerDroppedPerHour): a flood from rotating JIDs past
     # that is not remembered, so it neither pushes out the JIDs held before
@@ -308,6 +315,10 @@ tacky::type tacky_message {
     variable ChatPeekThen ""
     variable ChatPeekStart ""
     variable ChatPeekMissed 0
+    # Whether the pass in flight is the store's own (the roster's and the
+    # read points' chats: it alone marks the store done), not one for the
+    # chats another device of ours told (KnownChats).
+    variable ChatPeekOwn 0
     variable ChatPeekStats {chats 0 queries 0 stored 0}
     # 1 while a peeked page is filed (FileChatPeek): its OMEMO messages are
     # read as a first walk's, with no repair asked for what will not open.
@@ -2226,12 +2237,28 @@ tacky::type tacky_message {
     # begins once the roster and the read points are in, or ChatPeekWaitMs
     # later with what the store holds of them.
     method StartChatPeeks {{then ""}} {
+        # A pass for the chats another device told is in flight: it
+        # becomes the store's own, the roster's and the read points' chats
+        # asked behind those.
+        if {$ChatPeekPass && !$ChatPeekOwn && $Live && ![$self ChatPeekState get]} {
+            set ChatPeekOwn 1
+            set ChatPeekThen $then
+            foreach chat [$self ChatPeekChats] {
+                if {$chat ni $ChatPeekQueue} {
+                    lappend ChatPeekQueue $chat
+                    dict incr ChatPeekStats chats
+                }
+            }
+            $self PumpChatPeeks
+            return
+        }
         if {$ChatPeekPass || !$Live || $ChatPeekChatsMax <= 0 || $AccountArchive eq "0"
                 || [$self ChatPeekState get]} {
             if {$then ne ""} { {*}$then }
             return
         }
         set ChatPeekPass [incr ChatPeekSeq]
+        set ChatPeekOwn 1
         set ChatPeekThen $then
         set ChatPeekMissed 0
         set ChatPeekStats {chats 0 queries 0 stored 0}
@@ -2249,7 +2276,10 @@ tacky::type tacky_message {
             tacky::clock after cancel $ChatPeekTimer
             set ChatPeekTimer ""
         }
-        set ChatPeekQueue [$self ChatPeekChats]
+        # What another device told while the pass waited goes first.
+        foreach chat [$self ChatPeekChats] {
+            if {$chat ni $ChatPeekQueue} { lappend ChatPeekQueue $chat }
+        }
         dict set ChatPeekStats chats [llength $ChatPeekQueue]
         set ChatPeekStart [FormatTimestampISO \
             [expr {[tacky::clock microseconds] - [$self FirstSyncWindowUs]}]]
@@ -2265,11 +2295,16 @@ tacky::type tacky_message {
     # holding no row, and not cleared by the user (messagestore cleared:
     # its rows would come back).
     method ChatPeekChats {} {
-        set myBare [jid norm [jid bare [$client cget -jid]]]
         set names [dict keys $MdsPublished]
         if {![catch {$client roster get} items]} {
             foreach item $items { lappend names [dict get $item jid] }
         }
+        $self ChatPeekable $names
+    }
+
+    # Those of $names a pass asks, each once, ChatPeekChatsMax at most.
+    method ChatPeekable {names} {
+        set myBare [jid norm [jid bare [$client cget -jid]]]
         set chats [dict create]
         foreach name $names {
             if {[dict size $chats] >= $ChatPeekChatsMax} break
@@ -2282,6 +2317,42 @@ tacky::type tacky_message {
             dict set chats $chat 1
         }
         dict keys $chats
+    }
+
+    # The chats another device of ours holds messages of, as it told them
+    # at the start of a pull of its history (history.tcl OnChats, history/0's
+    # <chats all='true'/>): $known is {chat stamp ...}, the stamp its newest
+    # message's there. Those inside the window that this device has no row
+    # of are asked for their newest page like the roster's: a sender no
+    # roster item and no read point names -- whom the walk finds only
+    # within its 200 items -- is listed too. They join the pass in flight,
+    # or are a pass of their own, which says nothing of the store's.
+    method KnownChats {known} {
+        if {$ChatPeekChatsMax <= 0 || !$Live || $AccountArchive eq "0"} return
+        set floor [expr {[tacky::clock microseconds] - [$self FirstSyncWindowUs]}]
+        set names {}
+        foreach {chat us} $known {
+            if {[string is entier -strict $us] && $us >= $floor} { lappend names $chat }
+        }
+        set chats [$self ChatPeekable $names]
+        if {![llength $chats]} return
+        if {!$ChatPeekPass} {
+            set ChatPeekPass [incr ChatPeekSeq]
+            set ChatPeekOwn 0
+            set ChatPeekThen ""
+            set ChatPeekMissed 0
+            set ChatPeekStats {chats 0 queries 0 stored 0}
+            set ChatPeekStart [FormatTimestampISO $floor]
+            set ChatPeekQueue {}
+        }
+        foreach chat $chats {
+            if {$chat ni $ChatPeekQueue} {
+                lappend ChatPeekQueue $chat
+                dict incr ChatPeekStats chats
+            }
+        }
+        # A pass still waiting for the roster asks these with the rest.
+        if {$ChatPeekTimer eq ""} { $self PumpChatPeeks }
     }
 
     method PumpChatPeeks {} {
@@ -2379,7 +2450,13 @@ tacky::type tacky_message {
     # done for this store. What waited for it runs (the first walk's next
     # page).
     method EndChatPeeks {} {
-        if {!$ChatPeekMissed} { $self ChatPeekState done }
+        if {!$ChatPeekMissed && $ChatPeekOwn} { $self ChatPeekState done }
+        # What a peeked page left closed (OMEMO from before this device
+        # had a key) is asked of our other devices now (history/0): no
+        # catch-up's end says so for a pass outside one.
+        if {[dict get $ChatPeekStats stored] > 0 || [dict get $ChatPeekStats queries] > 0} {
+            catch {$client history Kick}
+        }
         jlog debug "chat peeks: over ($ChatPeekStats[expr {$ChatPeekMissed ? ", to be run again" : ""}])"
         set then $ChatPeekThen
         $self DropChatPeeks
@@ -2392,6 +2469,7 @@ tacky::type tacky_message {
         if {$ChatPeekTimer ne ""} { tacky::clock after cancel $ChatPeekTimer }
         set ChatPeekTimer ""
         set ChatPeekPass 0
+        set ChatPeekOwn 0
         set ChatPeekQueue {}
         set ChatPeekOut 0
         set ChatPeekThen ""

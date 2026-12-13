@@ -414,6 +414,41 @@ test chatpeek-a-timeout-leaves-the-pass-to-run-again \
         list $timedOut $refused [dict get [cp_status] state]
     } -result {{4 idle} 1 done}
 
+# ---- the chats another device of ours told (history/0) ----------------------
+
+test chatpeek-known-chats-of-another-device-are-asked \
+    {the chats another device of ours told (history.tcl, <chats all='true'/>) that lie inside the window and hold no row are asked like the roster's, strangers to the roster and the read points among them; an older one, a room and one with rows are not; such a pass alone does not mark the store done} \
+    {*}$cp_common -body {
+        cp_on
+        cp_ready
+        $::_client message messagestore store [list \
+            [dict create timestamp [expr {[clock microseconds] - 60000000}] chat_jid alice@example.com \
+                from_jid alice@example.com/phone body here server_id s1 own_id "" raw_xml ""]]
+        set now [clock microseconds]
+        $::_client message KnownChats [list \
+            stranger@example.org [expr {$now - 86400000000}] \
+            old@example.org [expr {$now - 40 * 86400000000}] \
+            alice@example.com [expr {$now - 60000000}] \
+            room@conference.example.com?join $now]
+        set asked [cp_asked]
+        tacky_mam_answer [cp_iq stranger@example.org] [list \
+            [cp_msg x1 stranger@example.org/phone "you do not know me" 86400]] true
+        list $asked [cp_rows stranger@example.org] [dict get [cp_status] state]
+    } -result {stranger@example.org {{you do not know me}} idle}
+
+test chatpeek-known-chats-join-the-pass-in-flight \
+    {told while the store's own pass runs, the other device's chats are asked in it, and the pass ends done} \
+    {*}$cp_common -body {
+        cp_on
+        cp_contact bob@example.com
+        cp_ready
+        cp_first_page
+        $::_client message KnownChats [list stranger@example.org [expr {[clock microseconds] - 86400000000}]]
+        set asked [cp_asked]
+        while {[llength [cp_open]]} { tacky_mam_answer [lindex [cp_open] 0] {} true }
+        list $asked [dict get [cp_status] state] [dict get [cp_status] chats]
+    } -result {{bob@example.com stranger@example.org} done 2}
+
 # ---- the window --------------------------------------------------------------
 
 test chatpeek-first-sync-days-sets-the-window \

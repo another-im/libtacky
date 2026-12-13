@@ -5237,10 +5237,17 @@ test bob-thumbnails-of-an-archive-walk-are-asked-at-its-settle-capped \
     {the thumbnails a walk's archived rows name are asked once the walk has settled, not page by page, and at most MaxHeldThumbs of them (the review's L-RVL4)} \
     {*}[tacky_env -mock conn -account $acc -capture-emit 1] -body {
     # One sender each: bob.tcl asks one peer for at most a few at a time
-    # and drops the rest, which would hide the hold's own cap.
-    thumb_first_walk [lmap i [lseq 250] {
-        thumb_share_cid m$i [::tacky::bob::cid "pic $i"] peer$i@example.com/phone
-    }]
+    # and drops the rest, which would hide the hold's own cap. The walk
+    # is given the pages for 250 messages (its own cap is 4 pages of 50).
+    set pages $::tacky_message::MaxCatchupPages
+    set ::tacky_message::MaxCatchupPages 20
+    try {
+        thumb_first_walk [lmap i [lseq 250] {
+            thumb_share_cid m$i [::tacky::bob::cid "pic $i"] peer$i@example.com/phone
+        }]
+    } finally {
+        set ::tacky_message::MaxCatchupPages $pages
+    }
     set asks [bob_asks]
     list $::_thumbAsksInPage [llength $asks] \
         [llength [lsort -unique [lmap st $asks { xsearch $st data -get @cid }]]]
