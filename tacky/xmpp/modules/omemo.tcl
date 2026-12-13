@@ -126,7 +126,8 @@
 #                            when its key first arrives, by whatever path
 #                            (NewRowTrust; trust says why a trust is refused)
 # The module omemo_atm (XEP-0450; the ATM section below):
-#   enabled                  1 with automatic trust management on
+#   enabled                  0 with automatic trust management turned off
+#                            by the user, 1 on; no row is on (since 1.4.0-rc2)
 #   postponed                {{jid dev xml} ..}: trust messages from devices
 #                            not authenticated yet
 #   bykey                    {jid pin} -> trusted|untrusted: what a trust
@@ -10429,7 +10430,7 @@ tacky::type tacky_omemo {
 
     # -- XEP-0450 Automatic Trust Management over XEP-0434 trust messages -----
     #
-    # Spoken per account and off by default (set_auto_trust;
+    # Spoken per account and on by default since 1.4.0-rc2 (set_auto_trust;
     # the omemo_atm module's `enabled` row). Keys are OMEMO 2's: a device's
     # Ed25519 identity as its :2 bundle published it (the row's key_v2, our
     # own from the ratchet), so a device known under 0.3 alone takes no part.
@@ -10447,7 +10448,8 @@ tacky::type tacky_omemo {
     # keys; authenticating one of our devices tells our devices every key we
     # have authenticated and distrusted, and each contact with a device we
     # authenticated that device's key (§4.2.1.1); a distrust
-    # goes to our own devices.
+    # goes to our own devices, and one of an own device's key to those
+    # contacts as well (§4.3.1, since 1.4.0-rc2).
     # A send whose keys are not fetched yet is tried again (ATM_RETRY_MS, at
     # most ATM_TRIES times).
     #
@@ -10489,7 +10491,12 @@ tacky::type tacky_omemo {
         catch {$self PutText $::xmpp::client::omemo::ATM_MODULE $key $value}
     }
 
-    method AtmOn {} { expr {$Keys ne "" && [$self AtmText enabled] eq "1"} }
+    # On unless the user turned it off (since 1.4.0-rc2): an account whose
+    # store has no `enabled` row -- a new one, or one that never touched the
+    # switch -- is on; only the row set_auto_trust wrote as 0 keeps it off.
+    method AtmEnabled {} { expr {[$self AtmText enabled] ne "0"} }
+
+    method AtmOn {} { expr {$Keys ne "" && [$self AtmEnabled]} }
 
     tackymethod set_auto_trust {args} {
         set on [string is true -strict [dict get $args -enabled]]
@@ -10504,7 +10511,7 @@ tacky::type tacky_omemo {
     # peer's client can tell we read and send trust messages.
     # $start: the module's own start, where off has nothing to take back.
     method AtmAdvertise {{start 0}} {
-        set on [expr {[$self AtmText enabled] eq "1"}]
+        set on [$self AtmEnabled]
         if {!$on && $start} return
         set how [expr {$on ? "addFeature" : "removeFeature"}]
         foreach ns [list $::tacky::tm::NS $::tacky::atm::NS] {
@@ -10513,7 +10520,7 @@ tacky::type tacky_omemo {
     }
 
     tackymethod auto_trust {args} {
-        expr {[$self AtmText enabled] eq "1"}
+        $self AtmEnabled
     }
 
     # A device's OMEMO 2 key, raw (32 bytes), "" when it published none.
@@ -10578,26 +10585,33 @@ tacky::type tacky_omemo {
                 if {[llength $owners] >= $::xmpp::client::omemo::ATM_MAX_OWNERS} break
             }
             $self AtmSend $accountJid $owners
-            # XEP-0450 §4.2.1.1 (its Example 3): each contact with a device
-            # whose key we authenticated learns the new device's key, keyed
-            # for those devices alone (AtmEncrypt); a contact with none gets
-            # nothing. Only on the user's decision, never
-            # at a start.
-            foreach j [lsort [dict keys $Devs]] {
-                if {$j eq $accountJid} continue
-                set any 0
-                foreach d [dict keys [dict get $Devs $j]] {
-                    if {[$self AtmAuthenticated $j $d]} { set any 1; break }
-                }
-                if {$any} { $self AtmSend $j [list $owner] }
-            }
+            $self AtmTellContacts $owner
             return
         }
         $self AtmSend $accountJid [list $owner]
+        # XEP-0450 §4.3.1 (its Example 6): a refused device of our own is
+        # told to the contacts as its authentication is.
+        if {$jid eq $accountJid} { $self AtmTellContacts $owner }
         if {$state eq "trusted"} {
             set own [$self AtmOwner $accountJid]
             dict set own distrust {}
             $self AtmSend $jid [list $own]
+        }
+    }
+
+    # XEP-0450 §4.2.1.1 and §4.3.1 (Examples 3 and 6): each contact with a
+    # device whose key we authenticated learns what the user decided about
+    # a device of our own ($owner, our JID's), keyed for those devices
+    # alone (AtmEncrypt); a contact with none gets nothing. Only on the
+    # user's decision, never at a start.
+    method AtmTellContacts {owner} {
+        foreach j [lsort [dict keys $Devs]] {
+            if {$j eq $accountJid} continue
+            set any 0
+            foreach d [dict keys [dict get $Devs $j]] {
+                if {[$self AtmAuthenticated $j $d]} { set any 1; break }
+            }
+            if {$any} { $self AtmSend $j [list $owner] }
         }
     }
 

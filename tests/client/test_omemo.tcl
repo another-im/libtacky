@@ -373,10 +373,10 @@ test omemo-selfready-on-bus {own lists settled publishes omemo:<SelfReady>} \
         expr {[llength [::test::omemo::busEvents omemo:<SelfReady>]] > 0}
     } -result 1
 
-test omemo-notify-features-registered {caps advertises +notify for both device list nodes} \
+test omemo-notify-features-registered {caps advertises +notify for both device list nodes, and since 1.4.0-rc2 XEP-0434/0450's trust messages, auto trust being on by default} \
     {*}$common -body {
         lsort [c features]
-    } -result {eu.siacs.conversations.axolotl.devicelist+notify urn:xmpp:omemo:2:devices+notify}
+    } -result {eu.siacs.conversations.axolotl.devicelist+notify urn:xmpp:atm:1 urn:xmpp:omemo:2:devices+notify urn:xmpp:tm:1}
 
 test omemo-identity-persists-across-clients {a second client on the same store has the same identity without <Ready>} \
     {*}$common -body {

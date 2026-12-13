@@ -1,5 +1,22 @@
 # Changes
 
+## Unreleased
+
+Changed
+- **Automatic trust is on by default** (XEP-0450 over XEP-0434 trust
+  messages, `omemo auto_trust`). When you verify a contact's device, or a
+  new device of your own, your contacts' devices that verified you learn
+  it too: a contact who verified you no longer has to verify your new
+  device again. An account that never touched the switch is on, a new
+  one too; one turned off with `set_auto_trust` stays off. It works
+  between OMEMO 2 devices; an own device is still trusted only through a
+  comparison, and a contact's trust message still counts only for that
+  contact's own keys.
+- **A refused device of your own is told to your contacts** (XEP-0450
+  §4.3.1): refusing one sends its distrust to each contact with a device
+  you verified, as verifying one sends its key. Before, it went to your
+  own devices alone.
+
 ## 1.4.0-rc1 — 2026-12-13
 
 The first release candidate of the 1.4 line; no C ABI change. It takes in

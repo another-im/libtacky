@@ -338,6 +338,18 @@ USERS=(
   # test_verify.tcl: an account whose two devices verify each other
   # (verify/0), on no other suite's device list.
   "vfdev:vfdevpass"
+  # test_omemo_atm.tcl: alice (her devices verify each other, verify/0) and
+  # bob, one pair per case, on no other suite's device lists.
+  "atmalice1:atmalice1pass"
+  "atmbob1:atmbob1pass"
+  "atmalice2:atmalice2pass"
+  "atmbob2:atmbob2pass"
+  "atmalice3:atmalice3pass"
+  "atmbob3:atmbob3pass"
+  "atmalice4:atmalice4pass"
+  "atmbob4:atmbob4pass"
+  "atmalice5:atmalice5pass"
+  "atmbob5:atmbob5pass"
 )
 if [ -n "${XMPP_USERS-}" ]; then
   read -ra USERS <<<"$XMPP_USERS"

@@ -668,6 +668,14 @@ them, by design. Since 1.3.0 the catch-up reads the archive's trust
 messages as live ones (decryptForwarded), each stanza once by its
 SignalKeys (AtmOnce, row `seen` of omemo_atm), and `urn:xmpp:tm:1` and
 `urn:xmpp:atm:1` are advertised while auto trust is on (AtmAdvertise).
+Since 1.4.0-rc2 (owner, 2026-12-13: contacts should not have to verify
+a new device of ours again, until an OMEMO trust chain exists) auto trust
+is on by default: AtmEnabled is the omemo_atm row `enabled` not "0", so a
+store with no row (new, or from before, never set) is on and only the
+user's explicit off stays off; no store migration. A refused own device
+also goes to each contact with an authenticated device (AtmTellContacts,
+§4.3.1). OWN_VERIFY and §5.2 (a contact speaks for its own keys alone) are
+untouched; the rig suite is integration/test_omemo_atm.tcl.
 A choice made for a listed device whose key is not in yet (issue #5,
 2026-10-16): `trust -state trusted`, blind or not, is refused
 (`{OMEMO TRUST_NO_KEY}`), since the key that lands is one the user never
