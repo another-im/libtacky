@@ -33,17 +33,36 @@
 #    then; O turns it on and goes offline; only then N opens the chat, whose
 #    first page comes from the server's archive, unreadable; then O comes
 #    online, already verified both ways, and the rows fill.
+#  - the old device names the chats nobody else can (feat/active-chats-catchup,
+#    history/0's <chats all='true'/> and message.tcl KnownChats): O, a
+#    freshly registered account, holds 61 one-to-one chats in clear from the
+#    rig's component: 55 roster contacts, a busy roster contact with 260
+#    messages, and 5 senders in no roster and no XEP-0490 node whose
+#    messages are older than the busy chat's 260, out of reach of N's first
+#    walk (4 pages, 200 items). N signs in with O offline: the walk and the
+#    peeks list the roster's chats and no stranger. O comes online, the two
+#    verify, and the pull's list of chats makes N ask the archive for the
+#    strangers' chats, once each. The stranger rule (message.tcl
+#    StrangerBlocked) is kept open as server_tacky opens it for every
+#    integration suite (messages_from_strangers 1), so the strangers'
+#    messages are stored at all.
 package require tcltest
 namespace import ::tcltest::*
 package require tacky::testhelpers::integration
 package require tacky::driver
 package require tacky::xmpp::client
+package require tacky::xmpp::component
 
 namespace eval ::test::history_late {
 
     variable HOST example.local
     variable TIMEOUT 30000
     variable ME hldev@example.local
+    variable PASS hldevpass
+    # N's outgoing archive queries: chat -> how many `with` queries named it.
+    variable Withs {}
+    # The stranger case's component (the senders).
+    variable C ""
     variable NS https://ns.another.im/history/0
     variable VNS https://ns.another.im/verify/0
     variable BOTS {}
@@ -82,10 +101,14 @@ namespace eval ::test::history_late {
     proc fresh {} {
         variable HOST
         variable N
+        variable ME
+        variable PASS
         variable TwinDir
+        variable Withs
+        set Withs {}
         set TwinDir [file tempdir tacky-hl-n]
-        set N [tacky_client [namespace current]::devn -username hldev \
-            -password hldevpass -host $HOST -resource devn-[clock microseconds] -owner ::tacky \
+        set N [tacky_client [namespace current]::devn -username [jid username $ME] \
+            -password $PASS -host $HOST -resource devn-[clock microseconds] -owner ::tacky \
             -cache-dir [file join $TwinDir cache] -data-dir [file join $TwinDir data] \
             -core [tacky::xmpp::session::core_open] {*}[server_args]]
         foreach ev {message:<New> message:<Edited> message:<Removed> message:<CatchupDone>
@@ -94,6 +117,8 @@ namespace eval ::test::history_late {
                 verify:<Session>} {
             $N bus subscribe ::test::history_late::rec $ev [list ::test::history_late::Note $ev]
         }
+        $N conn configure -onconsole ::test::history_late::OnConsole
+        $N conn console 1
         $N connect
         waitUntil {[jid resource [$N cget -jid]] ne "" && [$N conn isReady]}
         waitUntil {[$N omemo device_id] != 0}
@@ -113,6 +138,16 @@ namespace eval ::test::history_late {
         return 0
     }
 
+    # N's wire: each archive query it writes that names a chat (`with`).
+    proc OnConsole {dir xml bytes} {
+        variable Withs
+        if {![string match out* $dir] || [string first urn:xmpp:mam:2 $xml] < 0
+                || ![string match <iq* $xml]} return
+        if {[regexp {<field[^>]*var=['"]with['"][^>]*>\s*<value>([^<]+)</value>} $xml -> w]} {
+            dict incr Withs $w
+        }
+    }
+
     proc Note {ev args} {
         variable Log
         variable Sessions
@@ -122,6 +157,7 @@ namespace eval ::test::history_late {
 
     proc setup {} {
         variable ME
+        variable PASS
         variable TIMEOUT
         variable Log
         variable Sessions
@@ -130,7 +166,7 @@ namespace eval ::test::history_late {
         set Sessions {}
         set WindowWas $::tacky_message::FirstWalkWindowUs
         server_tacky
-        tacky account add -acc $ME -password hldevpass -domain example.local -username hldev
+        tacky account add -acc $ME -password $PASS -domain example.local -username [jid username $ME]
         tacky account enable -acc $ME
         wait_events [list [list message <CatchupDone> -acc $ME -jid ""]] $TIMEOUT
         waitUntil {[[O] omemo device_id] != 0}
@@ -147,6 +183,11 @@ namespace eval ::test::history_late {
         }
         set N ""
         server_tacky_destroy
+        variable C
+        if {$C ne ""} { catch {tacky::xmpp::component destroy $C} }
+        set C ""
+        set ::test::history_late::ME hldev@example.local
+        set ::test::history_late::PASS hldevpass
         variable TwinDir
         if {$TwinDir ne ""} { catch {file delete -force $TwinDir} }
         set TwinDir ""
@@ -494,6 +535,138 @@ namespace eval ::test::history_late {
                 told [expr {[lsearch -glob $events message:<CatchupDone>:*] >= 0}] \
                 [expr {[lsearch -glob $events chatlist:<Item>*] >= 0}]
         } -match glob -result {unseen {} trust {trusted trusted} refused {} before 1 page 1 row {{burst 2} 0} {burst 2} read 1 told 1 1}
+
+    # -- the old device names the chats nobody else can --------------------------
+
+    # A fresh account of the rig's (in-band registration), O's: the
+    # stranger case's 60 chats are in no other case's archive.
+    proc register {} {
+        variable HOST
+        set user hl[clock seconds][expr {int(rand() * 1000)}]
+        set ::test::history_late::reg ""
+        foreach ev {<Form> <Success> <Error>} {
+            tacky listen -tag hlreg register $ev [list apply {{ev args} {
+                lappend ::test::history_late::reg $ev
+            }} $ev]
+        }
+        tacky register connect -domain $HOST
+        waitUntil {"<Form>" in $::test::history_late::reg || "<Error>" in $::test::history_late::reg}
+        if {"<Error>" in $::test::history_late::reg} { error "registration refused the form" }
+        tacky register submit -values [list username $user password pw-$user]
+        waitUntil {"<Success>" in $::test::history_late::reg || "<Error>" in $::test::history_late::reg}
+        tacky unlisten hlreg
+        catch {tacky register cancel}
+        if {"<Success>" ni $::test::history_late::reg} { error "registration of $user failed" }
+        set ::test::history_late::ME $user@$HOST
+        set ::test::history_late::PASS pw-$user
+    }
+
+    proc setupStrangers {} {
+        variable C
+        variable Log
+        variable Sessions
+        variable WindowWas
+        set Log {}
+        set Sessions {}
+        set WindowWas $::tacky_message::FirstWalkWindowUs
+        server_tacky
+        register
+        setup2
+        set c [server_component]
+        set C [tacky::xmpp::component new -domain [dict get $c domain] \
+            -secret [dict get $c secret] -host [server_address] -port [dict get $c port] \
+            -name "history late senders" -backoff {500} -command [list apply {args {}}]]
+        tacky::xmpp::component connect $C
+        waitUntil {[dict get [tacky::xmpp::component status $C] ready]}
+    }
+
+    proc setup2 {} {
+        variable ME
+        variable PASS
+        variable TIMEOUT
+        tacky account add -acc $ME -password $PASS -domain example.local -username [jid username $ME]
+        tacky account enable -acc $ME
+        wait_events [list [list message <CatchupDone> -acc $ME -jid ""]] $TIMEOUT
+        waitUntil {[[O] omemo device_id] != 0}
+    }
+
+    proc say {from body} {
+        variable C
+        variable ME
+        tacky::xmpp::component send $C [j message -from $from -to $ME -type chat \
+            -id hl-[incr ::test::history_late::Seq] { j body -body $body }]
+    }
+
+    proc rosterAdd {jid} {
+        set v [namespace current]::_r[incr [namespace current]::Seq]
+        set $v ""
+        [O] iq request -type set -payload [j query -ns jabber:iq:roster { j item -jid $jid }] \
+            -command [list apply {{v s} { set $v [xsearch $s -get @type] }} $v]
+        waitUntil "\[set $v\] ne {}"
+    }
+
+    # O holds a message of each of $chats (its newest one's text $last).
+    proc holds {chats} {
+        foreach chat $chats {
+            if {![llength [stored [O] $chat]]} { return 0 }
+        }
+        return 1
+    }
+
+    test history-late-old-device-names-the-strangers \
+        {O holds 61 one-to-one chats in clear: 56 roster contacts (one of them busy, 260 messages) and 5 senders no roster item and no read point names, older than the busy chat's 260, so deeper than N's first walk of 200 items. N signs in fresh with O offline: every roster chat has its row and no stranger has one. O comes online and the two verify: with no host call each stranger's chat gets its row, its preview the sender's newest message, and no chat is asked of the archive twice} \
+        -constraints withServer \
+        -setup { ::test::history_late::setupStrangers } \
+        -cleanup { ::test::history_late::cleanup } \
+        -body {
+            variable N
+            variable Withs
+            set comp [dict get [server_component] domain]
+            set strangers {}
+            for {set i 0} {$i < 5} {incr i} { lappend strangers stranger$i@$comp }
+            set roster {}
+            for {set i 0} {$i < 55} {incr i} { lappend roster [format r%02d@%s $i $comp] }
+            set busy busy@$comp
+            foreach jid [list {*}$roster $busy] { rosterAdd $jid }
+            # Oldest first: the strangers, the busy chat, the roster's chats.
+            foreach jid $strangers {
+                say $jid "$jid first"
+                say $jid "$jid newest"
+            }
+            waitUntil {[::test::history_late::holds $strangers]} 60000
+            for {set m 0} {$m < 260} {incr m} { say $busy "busy $m" }
+            waitUntil {[llength [::test::history_late::stored [::test::history_late::O] $busy]] == 260} 120000
+            foreach jid $roster { say $jid "$jid says hi" }
+            waitUntil {[::test::history_late::holds $roster]} 60000
+            settle 1000
+            away
+            # (1) N fresh, O offline: the walk (4 pages) and the peeks.
+            fresh
+            settle 2000
+            set rosterRows 0
+            foreach jid [list {*}$roster $busy] {
+                if {[lindex [row $N $jid] 0] ne ""} { incr rosterRows }
+            }
+            set before [lmap jid $strangers { row $N $jid }]
+            set withsBefore $Withs
+            # (2) O back; O and N verify; nothing else.
+            back
+            verify
+            fillWait [lindex $strangers 0] {[llength [lsearch -all -inline -not -exact \
+                [lmap jid $strangers { lindex [::test::history_late::row $::test::history_late::N $jid] 0 }] ""]] == 5} 60000
+            settle 3000
+            set after [lmap jid $strangers { lindex [row $N $jid] 0 }]
+            set twice [dict filter $Withs script {k v} { expr {$v > 1} }]
+            set strangerAsks [lmap jid $strangers { dict getdef $Withs $jid 0 }]
+            set rosterAsksAfter 0
+            foreach jid [list {*}$roster $busy] {
+                if {[dict getdef $Withs $jid 0] > [dict getdef $withsBefore $jid 0]} { incr rosterAsksAfter }
+            }
+            puts "history-late strangers: roster rows $rosterRows/56 before $before after $after asks [dict size $Withs] chats, strangers $strangerAsks, twice {$twice}, peek [$N message ChatPeekStatus]"
+            list roster $rosterRows before [lsort -unique $before] \
+                after [expr {$after eq [lmap jid $strangers { string cat $jid " newest" }]}] \
+                strangers $strangerAsks twice $twice rosterAgain $rosterAsksAfter
+        } -result {roster 56 before {{}} after 1 strangers {1 1 1 1 1} twice {} rosterAgain 0}
 }
 
 cleanupTests
