@@ -482,9 +482,11 @@ namespace eval ::test::mds_int {
     # when it becomes active.
     variable ROOM2 mdstest2@conference.example.local
 
+    # Not on Openfire either: its 1:1 part needs the archive's stanza-id on a
+    # 1:1 message, which Openfire does not stamp (as the 1:1 cases above).
     test mds-int-inactive-b-takes-every-room-read \
         {B inactive while A reads two rooms and a 1:1: once B is active every chat is read on B up to A's point} \
-        {*}$common -constraints {withServer notMongoose} -body {
+        {*}$common -constraints {withServer notMongoose notOpenfire} -body {
             variable ROMEO
             variable JULIET
             variable ROOM
