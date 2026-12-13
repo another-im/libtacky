@@ -2474,6 +2474,13 @@ tacky::type tacky_messagestore {
             AND chat_jid=$chatJid LIMIT 1}
     }
 
+    # Whether the user cleared the chat's history with its rows kept
+    # (clearChat under preserve_history: message_archive holds them).
+    method cleared {chatJid} {
+        Exists $db {SELECT 1 FROM message_archive WHERE account_id=$account
+            AND chat_jid=$chatJid LIMIT 1}
+    }
+
     # --- A room's private chat following its occupant (message.tcl
     # MovePmChat) ---
 

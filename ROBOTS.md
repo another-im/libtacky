@@ -1556,6 +1556,31 @@ over OMEMO chats) is still in the chat list (anotherim-js #26): no
 (messagestore `lastUnreadable`), re-emitted on the `<Tail>` FlushRuns
 gives; a chat with a readable message keeps that one's stamp.
 
+**The active chats' peek (since 1.4.0, libtacky#82).** A new account's
+first walk reads the account archive newest first and stops at 1,000
+items (20 pages of 50, the last 30 days), every item counting, so one busy
+chat with its markers and receipts took the whole of it within hours and a
+contact whose newest message lay below had no row. XEP-0313 has no filter
+for messages with a body and no "latest message per conversation", and no
+server of ours has an inbox (XEP-0430), so the walk no longer decides who
+is in the list: after its first page each one-to-one chat known by other
+means that holds no row -- a roster contact, a chat our other devices'
+read points name (XEP-0490 `urn:xmpp:mds:displayed:0`) -- is asked for its
+own newest page (`with` the contact, 10 results, the walk's `start`
+bound; one page of 50 before it when the first brought markers alone),
+four queries at a time, and the walk's second page goes once they have
+answered (message.tcl StartChatPeeks). A peeked page is filed as the page
+a chat's first open brings: no `<New>`, a `<Tail>`, an `older` hole under
+its rows, the read point from the XEP-0490 item when its message is on
+the page, else from our newest message there. Once per store
+(module_state `message/chat_peek`): a store from before 1.4.0 is peeked
+once after its first catch-up, a pass a drop or a failed query cut runs
+again at the next connect. Not asked: rooms (their own archive and
+catch-up), secret chats, a chat with rows, one the user cleared. A sender
+who is in neither list is still found by the walk alone. The window is
+the installation setting `first_sync_days` (1 to 3650, unset 30), the
+first walk's too.
+
 **Bodyless signals under OMEMO 2 (2026-11-09, since 1.2.4, interop#9 S14,
 S15).** A retraction in a chat on OMEMO 2 goes inside a :2 envelope
 (message.tcl SendRetraction, `omemo encrypt_bodiless`); a chat with a
