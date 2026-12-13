@@ -1568,8 +1568,8 @@ means that holds no row -- a roster contact, a chat our other devices'
 read points name (XEP-0490 `urn:xmpp:mds:displayed:0`) -- is asked for its
 own newest page (`with` the contact, 10 results, the walk's `start`
 bound; one page of 50 before it when the first brought markers alone),
-four queries at a time, and the walk's second page goes once they have
-answered (message.tcl StartChatPeeks). The walk keeps its 1,000 items:
+four queries at a time, beside the walk's further pages, which are not
+held for them (message.tcl StartChatPeeks). The walk keeps its 1,000 items:
 a smaller one lists the same chats (measured: 4 pages at half the bytes
 on a busy account), but an account with fewer items than the cap would
 no longer have its whole window read in the first run. A peeked page is filed as the page

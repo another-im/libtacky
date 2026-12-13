@@ -289,8 +289,8 @@ tacky::type tacky_message {
     # other devices' read points name (XEP-0490) -- is asked for its own
     # newest page (`with` the contact, ChatPeekRows of it, from the same
     # start bound as the walk's), once per store: a new account after its
-    # first walk's first page, a store from before 1.4.0 after its first
-    # catch-up. A page that brought nothing to show (markers and receipts
+    # first walk's first page and beside its further pages, a store from
+    # before 1.4.0 after its first catch-up. A page that brought nothing to show (markers and receipts
     # alone) is followed by one wider page before it (ChatPeekWideRows);
     # ChatPeekAtOnce queries are out at a time, so a send of the user's
     # never waits behind more than that; and ChatPeekChatsMax chats at
@@ -303,8 +303,7 @@ tacky::type tacky_message {
     # (the node's answer), which name the chats it asks; 0 never waits.
     typevariable ChatPeekWaitMs 5000
     # The pass in flight's number (0: none), its timer while it waits, the
-    # chats still to ask, the queries out, what to run when it ends (the
-    # first walk's next page), its `start` bound, whether a query of it
+    # chats still to ask, the queries out, its `start` bound, whether a query of it
     # failed (the pass is then run again at a later connect), and what it
     # asked and brought ({chats N queries N stored N}, kept after it ends).
     variable ChatPeekPass 0
@@ -312,7 +311,6 @@ tacky::type tacky_message {
     variable ChatPeekTimer ""
     variable ChatPeekQueue {}
     variable ChatPeekOut 0
-    variable ChatPeekThen ""
     variable ChatPeekStart ""
     variable ChatPeekMissed 0
     # Whether the pass in flight is the store's own (the roster's and the
@@ -2236,13 +2234,12 @@ tacky::type tacky_message {
     # $then runs when the pass ends, or now when none starts. The pass
     # begins once the roster and the read points are in, or ChatPeekWaitMs
     # later with what the store holds of them.
-    method StartChatPeeks {{then ""}} {
+    method StartChatPeeks {} {
         # A pass for the chats another device told is in flight: it
         # becomes the store's own, the roster's and the read points' chats
         # asked behind those.
         if {$ChatPeekPass && !$ChatPeekOwn && $Live && ![$self ChatPeekState get]} {
             set ChatPeekOwn 1
-            set ChatPeekThen $then
             foreach chat [$self ChatPeekChats] {
                 if {$chat ni $ChatPeekQueue} {
                     lappend ChatPeekQueue $chat
@@ -2254,12 +2251,10 @@ tacky::type tacky_message {
         }
         if {$ChatPeekPass || !$Live || $ChatPeekChatsMax <= 0 || $AccountArchive eq "0"
                 || [$self ChatPeekState get]} {
-            if {$then ne ""} { {*}$then }
             return
         }
         set ChatPeekPass [incr ChatPeekSeq]
         set ChatPeekOwn 1
-        set ChatPeekThen $then
         set ChatPeekMissed 0
         set ChatPeekStats {chats 0 queries 0 stored 0}
         if {($RosterIn && !$MdsAsking) || $ChatPeekWaitMs <= 0} {
@@ -2339,7 +2334,6 @@ tacky::type tacky_message {
         if {!$ChatPeekPass} {
             set ChatPeekPass [incr ChatPeekSeq]
             set ChatPeekOwn 0
-            set ChatPeekThen ""
             set ChatPeekMissed 0
             set ChatPeekStats {chats 0 queries 0 stored 0}
             set ChatPeekStart [FormatTimestampISO $floor]
@@ -2447,8 +2441,7 @@ tacky::type tacky_message {
     }
 
     # The pass is over: through every chat with no query failed, it is
-    # done for this store. What waited for it runs (the first walk's next
-    # page).
+    # done for this store.
     method EndChatPeeks {} {
         if {!$ChatPeekMissed && $ChatPeekOwn} { $self ChatPeekState done }
         # What a peeked page left closed (OMEMO from before this device
@@ -2458,9 +2451,7 @@ tacky::type tacky_message {
             catch {$client history Kick}
         }
         jlog debug "chat peeks: over ($ChatPeekStats[expr {$ChatPeekMissed ? ", to be run again" : ""}])"
-        set then $ChatPeekThen
         $self DropChatPeeks
-        if {$then ne ""} { {*}$then }
     }
 
     # No pass in flight any more (it ended, or the link dropped): a later
@@ -2472,14 +2463,6 @@ tacky::type tacky_message {
         set ChatPeekOwn 0
         set ChatPeekQueue {}
         set ChatPeekOut 0
-        set ChatPeekThen ""
-    }
-
-    # The first walk's page $page, asked once the chats' peeks are over,
-    # when its run is still the one in flight.
-    method AfterChatPeeks {acc page} {
-        if {![$self CatchupCurrent "" [dict get $acc run]]} return
-        $self CatchupQuery $acc $page
     }
 
     # One page of the account run, from the cursor $acc carries: `-after`
@@ -2713,13 +2696,13 @@ tacky::type tacky_message {
             if {[dict getdef $acc firstWalk 0]} {
                 $self FirstWalkCursor set [dict get $acc before] [dict getdef $acc start ""] $page
                 # The chats this page did not bring are asked for their own
-                # newest page before the walk reads on (StartChatPeeks):
-                # they are what the list still lacks, the walk's further
-                # pages mostly more of the chats it has.
-                if {$page == 1 && [dict exists $acc run]} {
-                    $self StartChatPeeks [mymethod AfterChatPeeks $acc [expr {$page + 1}]]
-                    return
-                }
+                # newest page now, beside the walk's further pages
+                # (StartChatPeeks): the walk is not held for them, so its
+                # end, the account's <CatchupDone>, comes when it did (on a
+                # server that scans the whole archive for each `with`,
+                # Prosody's internal store, a busy account's peeks take
+                # seconds).
+                if {$page == 1 && [dict exists $acc run]} { $self StartChatPeeks }
             }
             $self CatchupQuery $acc [expr {$page + 1}]
             return

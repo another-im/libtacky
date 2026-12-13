@@ -766,6 +766,7 @@ namespace eval ::test::active_chats {
         set t0 [lindex $ready 1]
         foreach k {acctQ withQ roomQ acctR withR roomR in out} { set n($k) 0 }
         set finsBeforeTail 0
+        set lastWith ""
         set withPer [dict create]
         foreach e $log {
             lassign $e seq ms kind ev
@@ -779,9 +780,13 @@ namespace eval ::test::active_chats {
             if {$what eq "fin" && $arg eq "acct" && $tail ne "" && $seq < [lindex $tail 0]} {
                 incr finsBeforeTail
             }
-            if {$r0 ne "" && $rd ne "" && $seq > $r0 && $seq < $rd} {
+            # The peeks run beside the walk and may end after it: the
+            # bytes are counted to the end of the recording (the list
+            # complete, the rooms in, a second of quiet), in both modes.
+            if {$r0 ne "" && $seq > $r0} {
                 incr n($d) [expr {$bytes eq "" ? 0 : $bytes}]
             }
+            if {$what eq "fin" && $arg eq "with"} { set lastWith $e }
         }
         set at [list apply {{e t0} {
             if {$e eq "" || $t0 eq ""} { return "" }
@@ -793,6 +798,7 @@ namespace eval ::test::active_chats {
             bytesIn $n(in) bytesOut $n(out) \
             msRoster [{*}$at $roster $t0] msFirstTail [{*}$at $tail $t0] \
             msFirstWith [{*}$at $with $t0] msFin1 [{*}$at $fin1 $t0] msDone [{*}$at $done $t0] \
+            msPeeked [{*}$at $lastWith $t0] \
             seqReady $r0 seqRoster [lindex $roster 0] seqTail [lindex $tail 0] \
             seqWith [lindex $with 0] seqFin1 [lindex $fin1 0] \
             finsBeforeTail $finsBeforeTail withPer $withPer]
@@ -870,7 +876,7 @@ namespace eval ::test::active_chats {
         set g [lmap c $Chats { dict get $c group }]
         set expected [expr {[llength [lsearch -all $g 2]] + [llength [lsearch -all $g 3]] + 1}]
         set server [expr {[info exists ::env(XMPP_SERVER)] ? $::env(XMPP_SERVER) : "?"}]
-        set lines [list "active chats ($server): baseline (peeks off) vs peeks, Ready -> account CatchupDone"]
+        set lines [list "active chats ($server): baseline (peeks off) vs peeks, the sign-in to a second of quiet after the list is complete"]
         lappend lines [format "%-34s %12s %12s" measure baseline peeks]
         foreach {label key} {
             "MAM queries account-wide" acctQ "MAM queries with" withQ "MAM queries rooms" roomQ
@@ -878,6 +884,7 @@ namespace eval ::test::active_chats {
             "bytes in" bytesIn "bytes out" bytesOut
             "ms to roster (clear)" msRoster "ms to first 1:1 Tail" msFirstTail
             "ms to first with query" msFirstWith "ms to CatchupDone" msDone
+            "ms to the last peek's answer" msPeeked
         } {
             set row [list $label]
             foreach mode {base peeks} {
@@ -1062,9 +1069,9 @@ namespace eval ::test::active_chats {
         set expected [expr {[llength [lsearch -all $g 2]] + [llength [lsearch -all $g 3]] + 1}]
         set listed [expr {$expected - [llength [missing $Res($mode,rows)]] - ([busyIn $Res($mode,rows)] ? 0 : 1)}]
         set m $Res($mode,m)
-        format "%-6s chats %2d/%d strangers {%s} acctQ %2d withQ %2d results %4d+%3d bytes in %8d out %7d ms done %5d" \
+        format "%-6s chats %2d/%d strangers {%s} acctQ %2d withQ %2d results %4d+%3d bytes in %8d out %7d ms done %5d peeked %5s" \
             $mode $listed $expected $found [dict get $m acctQ] [dict get $m withQ] [dict get $m acctR] \
-            [dict get $m withR] [dict get $m bytesIn] [dict get $m bytesOut] [dict get $m msDone]
+            [dict get $m withR] [dict get $m bytesIn] [dict get $m bytesOut] [dict get $m msDone] [dict get $m msPeeked]
     }
 
     # ACTIVE_CHATS_VARIANTS=1,2,20: the peeks with a first walk of that

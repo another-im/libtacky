@@ -9,7 +9,7 @@ Fixed
   all within hours: a contact whose newest message was older had no row.
   After the walk's first page each roster contact, and each chat our other
   devices' read points name (XEP-0490), that still has no row is asked for
-  its own newest page (`with`, 10 results, four queries at a time), then
+  its own newest page (`with`, 10 results, four queries at a time), while
   the walk reads on. An existing store is peeked the same way once, after
   its next catch-up. The window is the new installation setting
   `first_sync_days` (unset 30), the first walk's too.
