@@ -39,7 +39,7 @@
 #    rig's component: 55 roster contacts, a busy roster contact with 260
 #    messages, and 5 senders in no roster and no XEP-0490 node whose
 #    messages are older than the busy chat's 260, out of reach of N's first
-#    walk (4 pages, 200 items). N signs in with O offline: the walk and the
+#    walk, which the case holds to 4 pages (200 items; MaxCatchupPages). N signs in with O offline: the walk and the
 #    peeks list the roster's chats and no stranger. O comes online, the two
 #    verify, and the pull's list of chats makes N ask the archive for the
 #    strangers' chats, once each. The stranger rule (message.tcl
@@ -614,10 +614,19 @@ namespace eval ::test::history_late {
     }
 
     test history-late-old-device-names-the-strangers \
-        {O holds 61 one-to-one chats in clear: 56 roster contacts (one of them busy, 260 messages) and 5 senders no roster item and no read point names, older than the busy chat's 260, so deeper than N's first walk of 200 items. N signs in fresh with O offline: every roster chat has its row and no stranger has one. O comes online and the two verify: with no host call each stranger's chat gets its row, its preview the sender's newest message, and no chat is asked of the archive twice} \
+        {O holds 61 one-to-one chats in clear: 56 roster contacts (one of them busy, 260 messages) and 5 senders no roster item and no read point names, older than the busy chat's 260, so deeper than N's first walk, held to 200 items for the case. N signs in fresh with O offline: every roster chat has its row and no stranger has one. O comes online and the two verify: with no host call each stranger's chat gets its row, its preview the sender's newest message, and no chat is asked of the archive twice} \
         -constraints withServer \
-        -setup { ::test::history_late::setupStrangers } \
-        -cleanup { ::test::history_late::cleanup } \
+        -setup {
+            # The walk is held to 4 pages, so the busy chat's 260 items put
+            # the strangers out of its reach without seeding a thousand.
+            set ::test::history_late::WalkPages $::tacky_message::MaxCatchupPages
+            set ::tacky_message::MaxCatchupPages 4
+            ::test::history_late::setupStrangers
+        } \
+        -cleanup {
+            set ::tacky_message::MaxCatchupPages $::test::history_late::WalkPages
+            ::test::history_late::cleanup
+        } \
         -body {
             variable N
             variable Withs

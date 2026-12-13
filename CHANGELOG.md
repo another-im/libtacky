@@ -4,7 +4,7 @@
 
 Fixed
 - **A fresh install lists every contact's chat of the last 30 days**
-  (libtacky#82). The first walk read 1,000 archive items, markers,
+  (libtacky#82). The first walk reads 1,000 archive items, markers,
   receipts and reactions among them, and one busy chat could take them
   all within hours: a contact whose newest message was older had no row.
   After the walk's first page each roster contact, and each chat our other
@@ -18,14 +18,6 @@ Fixed
   every chat it has a message of, count 0 where it hands nothing over),
   and those inside the window with no row here are asked of the server's
   archive too, senders outside the roster among them.
-
-Changed
-- **The first walk reads 200 archive items, not 1,000** (4 pages of 50).
-  With the peeks it no longer has to reach a chat to list it; what it
-  still gives is the first paint, the row the next connect continues
-  from, and recent senders nobody can name. On the rig's busy account a
-  first sign-in takes about half the bytes of 1.4.0-rc1's and lists 52
-  chats where that listed 1.
 
 ## 1.4.0-rc1 — 2026-12-13
 

@@ -223,15 +223,15 @@ tacky::type tacky_message {
     # and the sweep of each page proves the holes false. Without a stored
     # message -- a new account -- it is the first walk: the last 30 days
     # newest-first, this many pages of 50 at most, `older` holes bounding
-    # what it did not reach so each chat pages back on demand. Four pages
-    # (200 items) since the chats' peeks (StartChatPeeks, 1.4.0), 20
-    # before: the walk no longer has to reach a chat to list it, and is
-    # left its first paint (page 1), the newest stored row the next
-    # connect's walk goes on from, and the recent senders nobody can name
-    # (no roster item, no read point, no other device of ours to tell);
-    # the 800 items more were mostly more of the chats it had, at four
-    # times the bytes.
-    typevariable MaxCatchupPages 4
+    # what it did not reach so each chat pages back on demand. Twenty
+    # pages (1,000 items) with the chats' peeks too (StartChatPeeks,
+    # 1.4.0): a smaller walk was measured (2026-12-14: 4 pages list the
+    # same chats at half the bytes on a busy account) and not taken, for
+    # what the walk gives an account with fewer items than its cap: the
+    # whole window read to its start in the first run (walkComplete: the
+    # sealed rows opened, no hole left, every sender listed whoever can
+    # name it).
+    typevariable MaxCatchupPages 20
     # How many JIDs StrangerDropped keeps, and how many new ones it takes
     # in an hour (StrangerDroppedPerHour): a flood from rotating JIDs past
     # that is not remembered, so it neither pushes out the JIDs held before
@@ -2325,7 +2325,7 @@ tacky::type tacky_message {
     # message's there. Those inside the window that this device has no row
     # of are asked for their newest page like the roster's: a sender no
     # roster item and no read point names -- whom the walk finds only
-    # within its 200 items -- is listed too. They join the pass in flight,
+    # within its 1,000 items -- is listed too. They join the pass in flight,
     # or are a pass of their own, which says nothing of the store's.
     method KnownChats {known} {
         if {$ChatPeekChatsMax <= 0 || !$Live || $AccountArchive eq "0"} return

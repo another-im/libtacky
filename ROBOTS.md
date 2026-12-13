@@ -1557,7 +1557,7 @@ over OMEMO chats) is still in the chat list (anotherim-js #26): no
 gives; a chat with a readable message keeps that one's stamp.
 
 **The active chats' peek (since 1.4.0, libtacky#82).** A new account's
-first walk read the account archive newest first and stopped at 1,000
+first walk reads the account archive newest first and stops at 1,000
 items (20 pages of 50, the last 30 days), every item counting, so one busy
 chat with its markers and receipts took the whole of it within hours and a
 contact whose newest message lay below had no row. XEP-0313 has no filter
@@ -1569,9 +1569,10 @@ read points name (XEP-0490 `urn:xmpp:mds:displayed:0`) -- is asked for its
 own newest page (`with` the contact, 10 results, the walk's `start`
 bound; one page of 50 before it when the first brought markers alone),
 four queries at a time, and the walk's second page goes once they have
-answered (message.tcl StartChatPeeks). The walk itself is 200 items now
-(MaxCatchupPages 4): the first paint, the row the next connect goes on
-from, and the recent senders nobody can name. A peeked page is filed as the page
+answered (message.tcl StartChatPeeks). The walk keeps its 1,000 items:
+a smaller one lists the same chats (measured: 4 pages at half the bytes
+on a busy account), but an account with fewer items than the cap would
+no longer have its whole window read in the first run. A peeked page is filed as the page
 a chat's first open brings: no `<New>`, a `<Tail>`, an `older` hole under
 its rows, the read point from the XEP-0490 item when its message is on
 the page, else from our newest message there. Once per store
