@@ -61,7 +61,7 @@ proc album_join {room nick} {
 }
 
 test album-plain-goes-in-the-desktops-form \
-    {two uploaded files: an announcement with two hashed shares and no sources, then one source message per file attached to it} \
+    {two uploaded files: an announcement with two hashed shares and no sources, then one source message per file attached to it; since 1.4.0 the announcement has a stand-in body marked whole as XEP-0447's fallback, so an archive that keeps only messages with a body (Openfire's) keeps it} \
     {*}$common -body {
         $::_client omemo set_enabled -jid bob@example.com -value 0
         $::_client conn clear
@@ -71,7 +71,9 @@ test album-plain-goes-in-the-desktops-form \
         set aid [xsearch $a -get @id]
         set fs [xsearch $a file-sharing -ns urn:xmpp:sfs:0]
         list [llength [album_messages]] \
-             [llength [xsearch $a body]] [llength $fs] \
+             [xsearch $a body -get body] \
+             [xsearch $a fallback -ns urn:xmpp:fallback:0 -get @for] \
+             [llength [xsearch $a fallback -ns urn:xmpp:fallback:0 body -get @start]] [llength $fs] \
              [llength [xsearch $a file-sharing -ns urn:xmpp:sfs:0 sources]] \
              [xsearch $a file-sharing -ns urn:xmpp:sfs:0 file hash -gather body] \
              [llength [xsearch $a store -ns urn:xmpp:hints]] \
@@ -84,7 +86,7 @@ test album-plain-goes-in-the-desktops-form \
              [lmap s [list $s1 $s2] { xsearch $s no-push -ns https://ns.another.im/hints/0 -get @kind }] \
              [dict get $row server_status] [llength [dict get $row content attachments]] \
              [dict get $row content caption] [llength [album_rows bob@example.com]]
-    } -result [list 3 0 2 0 [list $::H1 $::H2] 1 1 \
+    } -result [list 3 {An album of 2 files} urn:xmpp:sfs:0 0 2 0 [list $::H1 $::H2] 1 1 \
         {https://up.example/a.jpg https://up.example/b.png} \
         {https://up.example/a.jpg https://up.example/b.png} {1 1} 1 {sources sources} \
         pending 2 {} 1]
@@ -387,7 +389,7 @@ test album-pending-uploads-names-every-file \
     } -result {one.jpg two.jpg}
 
 test album-retry-send-rebuilds-the-announcement \
-    {RetrySend of a pending album sends the announcement again; its sources and caption went once} \
+    {RetrySend of a pending album sends the announcement again, its stand-in body too; its sources and caption went once} \
     {*}$common -body {
         $::_client omemo set_enabled -jid bob@example.com -value 0
         tacky message send_album -acc $acc -chat bob@example.com -files [album_files] -caption hi
@@ -400,7 +402,7 @@ test album-retry-send-rebuilds-the-announcement \
         set st [lindex $msgs end]
         list [llength $msgs] [llength [xsearch $st file-sharing -ns urn:xmpp:sfs:0]] \
              [llength [xsearch $st body]] [llength [xsearch $st x -ns jabber:x:oob]]
-    } -result {1 2 0 0}
+    } -result {1 2 1 0}
 
 test album-needs-two-files {one file is send_file's} \
     {*}$common -body {

@@ -2,6 +2,17 @@
 
 ## Unreleased
 
+Fixed
+- **An album in the clear reaches the account's other devices on
+  Openfire.** Its announcement (the message that lists the files) had no
+  body, and Openfire's archive (the monitoring plugin) keeps only messages
+  with a `<body/>`, whatever their `<store/>` hint: a device that read the
+  album from the archive (one off the stream when it was sent, the
+  sender's or the peer's) got its files' source messages and no album, so
+  nothing showed. The announcement now carries the stand-in body "An album
+  of N files", marked whole as XEP-0447's fallback (XEP-0428), which
+  readers with XEP-0447, ours included, do not show.
+
 Changed
 - An OMEMO send to a contact none of whose devices can be written to for
   their trust says so: errorcode {TACKY_OMEMO_TERMINAL UNDECIDED} while a
