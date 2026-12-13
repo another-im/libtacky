@@ -338,6 +338,9 @@ USERS=(
   # test_verify.tcl: an account whose two devices verify each other
   # (verify/0), on no other suite's device list.
   "vfdev:vfdevpass"
+  # test_history_late_device.tcl: a fresh device whose unreadable rows the
+  # account's older device fills once it comes online and is verified.
+  "hldev:hldevpass"
 )
 if [ -n "${XMPP_USERS-}" ]; then
   read -ra USERS <<<"$XMPP_USERS"
