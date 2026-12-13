@@ -1,11 +1,6 @@
 # Changes
 
-## 1.4.0-beta4 — 2026-12-12
-
-The fourth beta of the 1.4 line; no C ABI change. The webrtc backend holds
-no audio device module and polls nothing without a call, and libwebrtc's
-own info lines go to the host as debug. The update from 1.3.x stays
-one-way, as 1.4.0-beta1 says.
+## Unreleased
 
 Fixed
 - **No audio device module without a call** (the webrtc backend, since
@@ -15,10 +10,35 @@ Fixed
   recorded, a pair of info lines in the host's log each time. The
   microphone was never opened (the module only connected to the sound
   server), but the module and its watch ran with no call. The factory
-  and module are now made by the first pc and dropped with the last; the device list without a call makes a module of its own
-  and drops it; the watch asks nothing about a side no call started.
-  libwebrtc's info and verbose lines reach the host as debug, its warnings
-  as warnings and its errors as errors.
+  and module are now made by the first pc and dropped with the last; the
+  device list without a call makes a module of its own and drops it; the
+  watch asks nothing about a side no call started. libwebrtc's info and
+  verbose lines reach the host as debug, its warnings as warnings and its
+  errors as errors.
+- **Read state: chats read on another device while this one was inactive
+  are marked read when it becomes active** (XEP-0490 re-fetch). ejabberd's
+  mod_client_state keeps one PEP event per sender and node for an inactive
+  session, so of several chats read elsewhere meanwhile only the last
+  arrived; at client `<Active>` the node urn:xmpp:mds:displayed:0 is read
+  again and its items applied forward only.
+- **An album in the clear reaches the account's other devices on
+  Openfire.** Its announcement (the message that lists the files) had no
+  body, and Openfire's archive (the monitoring plugin) keeps only messages
+  with a `<body/>`, whatever their `<store/>` hint: a device that read the
+  album from the archive (one off the stream when it was sent, the
+  sender's or the peer's) got its files' source messages and no album, so
+  nothing showed. The announcement now carries the stand-in body "An album
+  of N files", marked whole as XEP-0447's fallback (XEP-0428), which
+  readers with XEP-0447, ours included, do not show.
+
+Changed
+- An OMEMO send to a contact none of whose devices can be written to for
+  their trust says so: errorcode {TACKY_OMEMO_TERMINAL UNDECIDED} while a
+  key awaits the user's decision (blind trust off, or beside a verified
+  key), {TACKY_OMEMO_TERMINAL UNTRUSTED} when every one was distrusted, and
+  the failed row's `error` reads "no usable recipients for JID: 2 of its
+  devices' keys await a trust decision (blind trust is off)" rather than
+  "no usable recipients for JID" alone. `fail_reason` stays `encrypt`.
 
 ## 1.4.0-beta3 — 2026-12-12
 

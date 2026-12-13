@@ -95,6 +95,9 @@ tacky::type tacky_message {
     variable HeldRetractions {}
     variable RetractionTimer ""
     typevariable RetractionHoldMs 30000
+    # The stand-in body of an album's announcement in the clear
+    # (AlbumAnnouncement), %d its files.
+    typevariable FallbackAlbumPlain "An album of %d files"
     # domain -> 1 or 0: whether its disco#info names SEALED_SIGNALS_FEATURE
     # (or its old name in OLD_HINTS), "" while asked; this stream's (OnReady
     # starts it over). SealedSignal.
@@ -8277,7 +8280,15 @@ tacky::type tacky_message {
     }
 
     # The announcement of an album in the desktop's form, as {body nodes
-    # more} for BuildMessageStanza: no body; per file a <file-sharing/> with
+    # more} for BuildMessageStanza: in the clear a stand-in body naming an
+    # album of N files, the whole of it marked XEP-0447's fallback (XEP-0428,
+    # so a reader with XEP-0447 shows the shares alone: ours drop it,
+    # ParseMessage's sfs_fallback_is_whole_body) -- before 1.4.0 it had no
+    # body at all, and a server whose archive keeps only messages with a
+    # <body/> whatever their hints (Openfire's monitoring plugin, through
+    # 2.8.0) kept the album's sources and not it, so another device of the
+    # sender's or the peer's reading the album from the archive got no
+    # album; per file a <file-sharing/> with
     # its id, its metadata, its sha-256 and its thumbnail (by cid, and inline
     # when small: ThumbParts, SfsNode's dataThumb), and no <sources/>; the
     # thumbnails' bytes (XEP-0231) once each; the <store/> hint. Sealed
@@ -8304,8 +8315,9 @@ tacky::type tacky_message {
             return [list "" $nodes [dict create fallback_body [format \
                 $::xmpp::client::omemo::FALLBACK_ALBUM [llength $atts]]]]
         }
-        return [list "" $nodes [dict create nobody 1 \
-            outside [list [j store -ns urn:xmpp:hints]]]]
+        lappend nodes [j fallback -ns urn:xmpp:fallback:0 -for urn:xmpp:sfs:0 { j body }]
+        return [list [format $FallbackAlbumPlain [llength $atts]] \
+            $nodes [dict create outside [list [j store -ns urn:xmpp:hints]]]]
     }
 
     # What an album of the older form put on the wire beside what

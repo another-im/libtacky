@@ -2264,7 +2264,7 @@ test omemo-untrusted-before-the-key-is-pending {a refusal of a listed device who
             [dict get $row trust] [dict get $row pending] [expr {[dict get $row fingerprint] ne ""}] \
             [lmap e [c events <TrustChanged>] { dict get $e -state }] \
             [::test::omemo::errcode {c omemo encrypt $::test::omemo::ROMEO x}]
-    } -result {undecided untrusted {} untrusted untrusted {} 1 untrusted TACKY_OMEMO_TERMINAL}
+    } -result {undecided untrusted {} untrusted untrusted {} 1 untrusted {TACKY_OMEMO_TERMINAL UNTRUSTED}}
 
 # Issue #5, point 2: the refusal is the store's, not memory's alone. A
 # restart still reports it before any list is fetched, and applies it when
@@ -2294,7 +2294,7 @@ test omemo-untrusted-before-the-key-survives-a-restart {a refusal given before t
         list $offline [dict get $row trust] [dict get $row pending] \
             [lmap {k v} [$store module_prefix [c2 account_id] omemo pending/] { set k }] \
             [::test::omemo::errcode {c2 omemo encrypt $::test::omemo::ROMEO x}]
-    } -result {{{4242 undecided untrusted}} untrusted {} {} TACKY_OMEMO_TERMINAL}
+    } -result {{{4242 undecided untrusted}} untrusted {} {} {TACKY_OMEMO_TERMINAL UNTRUSTED}}
 
 # Issue #5, point 4: whichever path first brings the key applies the choice,
 # a key exchange in a message as much as a bundle.
@@ -2378,7 +2378,7 @@ test omemo-trust-untrusted-device-not-encrypted-to {an untrusted only device mak
         set blocked [::test::omemo::errcode {c omemo encrypt $::test::omemo::ROMEO x}]
         c omemo trust -jid $::test::omemo::ROMEO -device 4242 -state trusted
         list $blocked [dict get [c omemo encrypt $::test::omemo::ROMEO x] tag]
-    } -result {TACKY_OMEMO_TERMINAL encrypted}
+    } -result {{TACKY_OMEMO_TERMINAL UNTRUSTED} encrypted}
 
 test omemo-trust-persists {trust decisions survive a client restart} \
     {*}$common -body {
@@ -2479,7 +2479,7 @@ test omemo-trust-survives-an-import {peer and trust rows without an identity bin
              trusted_rids [expr {$rids2 eq [lsort -integer [list $oldDev 4242]]}]
     } -result {left device/romeo@montague.lit/4242 offline {0 {}}\
                new_device 1 trust untrusted fingerprint 1 new_fingerprint {}\
-               untrusted_send TACKY_OMEMO_TERMINAL bundle_fetches 0 trusted_rids 1}
+               untrusted_send {TACKY_OMEMO_TERMINAL UNTRUSTED} bundle_fetches 0 trusted_rids 1}
 
 test omemo-blind-trust {BTBV defaults on, can be turned off, persists, and gates undecided devices} \
     {*}$common -body {
@@ -2495,7 +2495,7 @@ test omemo-blind-trust {BTBV defaults on, can be turned off, persists, and gates
         omemo_test_client create c2 -jid $::test::omemo::JULIET -store [c store]
         list $default [lmap e [c events <BlindTrust>] { dict get $e -value }] [c omemo blind_trust] \
              $blocked $allowed [c2 omemo blind_trust]
-    } -result {1 0 0 TACKY_OMEMO_TERMINAL encrypted 0}
+    } -result {1 0 0 {TACKY_OMEMO_TERMINAL UNDECIDED} encrypted 0}
 
 test omemo-identity-change-is-compromised-and-sticky {a changed identity key flips the device to compromised until accepted} \
     {*}$common -body {
@@ -2532,7 +2532,7 @@ test omemo-identity-change-is-compromised-and-sticky {a changed identity key fli
              [expr {[dict get $row new_fingerprint] eq [$::R2 fingerprint]}] \
              $fpEvents $states $refused $blocked $after [dict get $d status]
     } \
-    -result {compromised 1 1 1 {compromised undecided} {OMEMO TRUST_TRANSITION} TACKY_OMEMO_TERMINAL undecided ok}
+    -result {compromised 1 1 1 {compromised undecided} {OMEMO TRUST_TRANSITION} {TACKY_OMEMO_TERMINAL UNTRUSTED} undecided ok}
 
 test omemo-accept-identity-requires-compromised {accept_identity on a healthy device is refused} \
     {*}$common -body {
@@ -4960,6 +4960,33 @@ test omemo-v2-bundle-that-fails-on-a-proven-device-is-no-fallback {a device prov
         set ::xmpp::client::omemo::PEER_BUNDLE_RECHECK_MS 2000
         ::test::omemo::cleanup
     }
+
+test omemo-send-reaching-no-one-for-trust-says-why {a send whose peer no device reaches for its trust names it: UNDECIDED, counting the keys that await a decision, while any does, before UNTRUSTED once each was distrusted; a device trusted again is reached} \
+    {*}$common -body {
+        ::test::omemo::up
+        ::test::omemo::romeoOffers legacy
+        ::test::omemo::romeoSecondLegacyDevice
+        catch {c omemo encrypt_message $::test::omemo::ROMEO warm}
+        ::test::omemo::settle
+        c omemo set_blind_trust -value 0
+        set why {}
+        catch {c omemo encrypt_message $::test::omemo::ROMEO x} msg
+        lappend why $::errorCode $msg
+        c omemo trust -jid $::test::omemo::ROMEO -device 4242 -state untrusted
+        catch {c omemo encrypt_message $::test::omemo::ROMEO x} msg
+        lappend why $::errorCode $msg
+        c omemo trust -jid $::test::omemo::ROMEO -device 5151 -state untrusted
+        catch {c omemo encrypt_message $::test::omemo::ROMEO x} msg
+        lappend why $::errorCode $msg
+        c omemo trust -jid $::test::omemo::ROMEO -device 5151 -state trusted
+        lappend why [llength [c omemo encrypt_message $::test::omemo::ROMEO x]]
+    } -result [list {TACKY_OMEMO_TERMINAL UNDECIDED} \
+        "no usable recipients for romeo@montague.lit: 2 of its devices' keys await a trust decision (blind trust is off)" \
+        {TACKY_OMEMO_TERMINAL UNDECIDED} \
+        "no usable recipients for romeo@montague.lit: its device's key awaits a trust decision (blind trust is off)" \
+        {TACKY_OMEMO_TERMINAL UNTRUSTED} \
+        "no usable recipients for romeo@montague.lit: none of its devices is trusted" \
+        1]
 
 test omemo-v2-one-trust-row-for-both-profiles {a device on both lists, both bundles fetched, has one trust row, one pin (the 0.3 key's hex) and speaks both, newest first} \
     {*}$common -body {
