@@ -373,10 +373,10 @@ test omemo-selfready-on-bus {own lists settled publishes omemo:<SelfReady>} \
         expr {[llength [::test::omemo::busEvents omemo:<SelfReady>]] > 0}
     } -result 1
 
-test omemo-notify-features-registered {caps advertises +notify for both device list nodes} \
+test omemo-notify-features-registered {caps advertises +notify for both device list nodes, and since 1.4.0-rc2 XEP-0434/0450's trust messages, auto trust being on by default} \
     {*}$common -body {
         lsort [c features]
-    } -result {eu.siacs.conversations.axolotl.devicelist+notify urn:xmpp:omemo:2:devices+notify}
+    } -result {eu.siacs.conversations.axolotl.devicelist+notify urn:xmpp:atm:1 urn:xmpp:omemo:2:devices+notify urn:xmpp:tm:1}
 
 test omemo-identity-persists-across-clients {a second client on the same store has the same identity without <Ready>} \
     {*}$common -body {
@@ -3516,6 +3516,17 @@ test omemo-default-off-for-a-peer-without-omemo {a peer with no OMEMO device lis
             [lmap e [c events <Enabled>] { list [dict get $e -jid] [dict get $e -value] }] \
             [lmap e [c events <ChatState>] { dict get $e -state reason }]
     } -result {{1 0 unknown default} {0 0 no peer_unsupported} 0 {{romeo@montague.lit 0}} peer_unsupported}
+
+test omemo-default-off-for-a-domain-jid {a domain-only JID (a component, a bot: issue 230 of the app) is off by default at once, with no list to wait for, and the user's switch still wins} \
+    {*}$common -body {
+        ::test::omemo::up
+        set bot bot.montague.lit
+        set st [c omemo chat_state -jid $bot]
+        set before [list [dict get $st enabled] [dict get $st peer_supports] [dict get $st reason]]
+        set clear [c omemo DefaultPlaintext $bot]
+        c omemo set_enabled -jid $bot -value 1
+        list $before $clear [c omemo IsEnabled $bot]
+    } -result {{0 no peer_unsupported} 1 1}
 
 test omemo-default-on-for-a-peer-with-a-device {a peer that announces an OMEMO device is on by default, and nothing is emitted for a default that did not change} \
     {*}$common -body {

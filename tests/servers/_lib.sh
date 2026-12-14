@@ -264,7 +264,7 @@ USERS=(
   # device left in a list), each on a pair of its own (2026-11-07):
   # test_caps2.tcl, test_jinglefile_{s5b,p2p,jet2}.tcl and
   # test_mtproto_direct.tcl (await_sole_device: one live session each;
-  # parked to 1.4 with the direct mode, its pair kept).
+  # parked to 1.5 with the direct mode, its pair kept).
   "capsa:capsapass"
   "capsb:capsbpass"
   "sfivea:sfiveapass"
@@ -341,6 +341,18 @@ USERS=(
   # test_history_late_device.tcl: a fresh device whose unreadable rows the
   # account's older device fills once it comes online and is verified.
   "hldev:hldevpass"
+  # test_omemo_atm.tcl: alice (her devices verify each other, verify/0) and
+  # bob, one pair per case, on no other suite's device lists.
+  "atmalice1:atmalice1pass"
+  "atmbob1:atmbob1pass"
+  "atmalice2:atmalice2pass"
+  "atmbob2:atmbob2pass"
+  "atmalice3:atmalice3pass"
+  "atmbob3:atmbob3pass"
+  "atmalice4:atmalice4pass"
+  "atmbob4:atmbob4pass"
+  "atmalice5:atmalice5pass"
+  "atmbob5:atmbob5pass"
 )
 if [ -n "${XMPP_USERS-}" ]; then
   read -ra USERS <<<"$XMPP_USERS"

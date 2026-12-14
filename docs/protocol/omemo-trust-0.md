@@ -300,8 +300,8 @@ Reader (`pte_seal.tcl:tacky_pte_list Apply`, then
 ## 8. Interoperability
 
 No other client reads this node. XEP-0450 (Automatic Trust Management over
-XEP-0434 trust messages) is spoken beside it, per account and off by
-default (`omemo set_auto_trust`): it is the standard way other clients, and
+XEP-0434 trust messages) is spoken beside it, per account, on by default
+since 1.4.0-rc2 (`omemo set_auto_trust` turns it off): it is the standard way other clients, and
 devices on either side of the 1.4.0 move, learn of a verification. A
 device with no other device of ours it trusts (since 1.4.0, through a
 comparison) reads no other device's decisions until it trusts one.

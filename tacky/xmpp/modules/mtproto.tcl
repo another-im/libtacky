@@ -50,7 +50,7 @@
 #   isChat JID              1 for one of this device's chats (offers too)
 #   chats_local             their JIDs
 #   entryState JID          {state S owner O ttl T peer BARE}
-#   Capable BARE            the contact may have a secret chat (ChatEntry.mtproto_capable)
+#   Capable BARE            the contact's gateway relays mtproto/1 (ChatEntry.mtproto_capable)
 #   OnMessage STANZA        1 for the gateway's offline nudge (§2.6), claimed
 #   claimsArchived NODE     1 for an archived nudge
 #   Send / SendFile / Resend / Retract / Displayed / ChatState / RefuseWrite
@@ -103,7 +103,7 @@
 #      (messagestore clearChat, ArchiveAll). The peer is still sent what
 #      Telegram's protocol says, and its app deletes as Telegram's do.
 #  11. The direct mode (secret chats between two XMPP devices, no gateway,
-#      1.2.0 to 1.3.0-rc7) is parked to 1.4 (tag park/mls-1.4): a chat of
+#      1.2.0 to 1.3.0-rc7) is parked to 1.5 (tag park/mls-1.4): a chat of
 #      it in a store (its blob names the peer's `device`) loads ended,
 #      reason `parked`, its rows kept and nothing sent (LoadChats).
 #  12. Verification is the user's: `verify` marks a chat's key compared,
@@ -335,12 +335,12 @@ tacky::type tacky_mtproto {
                     && ![catch {dict size $text}]} {
                 set c [dict merge $c $text]
             }
-            # A direct chat (rule 11, parked to 1.4; its blob names the
+            # A direct chat (rule 11, parked to 1.5; its blob names the
             # peer's `device`, kept as it is): ended, its rows kept, its key
             # out of memory; nothing of it is ever sent (Discard: no `gw`).
             if {[dict getdef $c device ""] ne ""} {
                 if {[dict get $c state] ne "ended"} {
-                    jlog inform "mtproto: [dict get $row chat_jid]: a direct chat, parked to 1.4: ended"
+                    jlog inform "mtproto: [dict get $row chat_jid]: a direct chat, parked to 1.5: ended"
                 }
                 dict set c engine ""
                 dict set c state ended
@@ -494,9 +494,11 @@ tacky::type tacky_mtproto {
     }
 
     # The contact (a transport's user) may have a secret chat: its caps, or
-    # its gateway's disco#info, carry the feature (§2.3).
+    # its gateway's disco#info, carry the feature (§2.3). What the gateway
+    # carries alone, not the installation setting mtproto_enabled: that
+    # gates the secret chats themselves (start, accept), while a front end
+    # also follows this word for the contact's web apps (mtprotoapps.tcl).
     method Capable {bare} {
-        if {![$self Enabled]} { return 0 }
         set bare [jid norm [jid bare $bare]]
         if {[string first @ $bare] < 0} { return 0 }
         if {[catch {$client roster transportUser $bare} t] || !$t} { return 0 }
@@ -2046,7 +2048,7 @@ tacky::type tacky_mtproto {
             return
         }
         if {[dict getdef $f source ""] ne ""} {
-            # A direct chat's file (1.2.0 to 1.3.0-rc7, parked to 1.4: its
+            # A direct chat's file (1.2.0 to 1.3.0-rc7, parked to 1.5: its
             # rows kept): the ciphertext is at the url the sender's device
             # named; no gateway to ask.
             {*}$cmd ok [dict create url [dict get $f source] key [dict get $f key] \

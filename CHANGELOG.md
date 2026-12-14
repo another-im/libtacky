@@ -2,6 +2,17 @@
 
 ## Unreleased
 
+Payments, MLS, stories, OpenPGP and Delta Chat stay parked; planned for 1.5.
+
+Added
+- **Installation setting `profile_styles`** (the host's "Show profile
+  styles", `0` or `1`, unset `1`). At `0` no account subscribes to,
+  asks, keeps or tells anyone else's avatar (XEP-0084 and XEP-0153),
+  mood, activity, tune or shared items (profile style, cover): their
+  +notify leaves our caps. Turning it off drops what was kept of others,
+  each told as its usual change with nothing, and sends our presence
+  once; our own avatar, mood and items are unaffected.
+
 Fixed
 - **A fresh install lists every contact's chat of the last 30 days**
   (libtacky#82). The first walk reads 1,000 archive items, markers,
@@ -17,6 +28,41 @@ Fixed
   every chat it has a message of, count 0 where it hands nothing over),
   and those inside the window with no row here are asked of the server's
   archive too, senders outside the roster among them.
+- **A chat with a domain-only JID** (a component, bot or gateway such as
+  `bot.example.org`). `gateway resolve` now takes a bare domain (with a
+  dot, `localhost` or an IP literal) as XMPP instead of
+  `not-an-address`. Its chat is no longer held for an OMEMO device list
+  that a component never publishes; it goes in the clear unless the
+  user turns OMEMO on.
+
+## 1.4.0-rc2 — 2026-12-14
+
+The second release candidate of the 1.4 line; no C ABI change. XEP-0450
+automatic trust is on by default, and a bot's web apps no longer depend on
+the Telegram secret-chats setting. The update from 1.3.x stays one-way, as
+1.4.0-beta1 says.
+
+Changed
+- **Automatic trust is on by default** (XEP-0450 over XEP-0434 trust
+  messages, `omemo auto_trust`). When you verify a contact's device, or a
+  new device of your own, your contacts' devices that verified you learn
+  it too: a contact who verified you no longer has to verify your new
+  device again. An account that never touched the switch is on, a new
+  one too; one turned off with `set_auto_trust` stays off. It works
+  between OMEMO 2 devices; an own device is still trusted only through a
+  comparison, and a contact's trust message still counts only for that
+  contact's own keys.
+- **A refused device of your own is told to your contacts** (XEP-0450
+  §4.3.1): refusing one sends its distrust to each contact with a device
+  you verified, as verifying one sends its key. Before, it went to your
+  own devices alone.
+
+Fixed
+- **A bot's web apps no longer need Telegram secret chats on.** With
+  `mtproto_enabled` at 0, a gateway contact's `mtproto_capable` was 0
+  too, so a front end that follows it hid the bot's web apps. The word
+  now follows only the gateway's https://ns.another.im/mtproto/1;
+  `mtproto_enabled` still refuses secret chats (`start`, `accept`).
 
 ## 1.4.0-rc1 — 2026-12-13
 

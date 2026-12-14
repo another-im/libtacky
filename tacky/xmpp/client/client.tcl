@@ -1333,8 +1333,9 @@ tacky::type tacky_type {
     # withdraws them, and the sessions take a new
     # `xml_console_backlog`, `software_info_public` publishes our XEP-0232
     # form or withdraws it, `muc_legacy_mentions` re-enables the apush
-    # targets -- the clients that exist; one built later
-    # reads the setting itself.
+    # targets, `profile_styles` takes in or leaves alone others' avatars,
+    # mood, activity, tune and shared items -- the clients that exist; one
+    # built later reads the setting itself.
     method SettingChanged {key value} {
         if {$key eq "keep_attachments_decrypted"} {
             foreach client [info commands "$self.client(*)"] {
@@ -1383,6 +1384,14 @@ tacky::type tacky_type {
         if {$key eq "muc_legacy_mentions"} {
             foreach client [info commands "$self.client(*)"] {
                 catch {$client push MuteChanged}
+            }
+        }
+        # `profile_styles`: others' avatars, mood, activity, tune and
+        # shared items received or left alone (tacky_client
+        # ProfileStylesChanged), our presence sent once per account.
+        if {$key eq "profile_styles"} {
+            foreach client [info commands "$self.client(*)"] {
+                catch {$client ProfileStylesChanged}
             }
         }
         if {$key eq "xml_console_backlog"} {

@@ -1,6 +1,6 @@
 # https://ns.another.im/mtproto-direct/0 — Telegram-style secret chats between two XMPP devices
 
-Status: **Parked to 1.4** (since 1.3.0; experimental 1.2.0 to 1.3.0-rc7).
+Status: **Parked to 1.5** (since 1.3.0; experimental 1.2.0 to 1.3.0-rc7).
 Telegram's secret chat protocol run directly between two XMPP devices,
 with no Telegram and no gateway: the DH halves (Telegram's prime, g 3) and
 the sealed messages as iqs between the two full JIDs, the chat a local JID

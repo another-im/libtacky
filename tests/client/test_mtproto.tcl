@@ -1009,6 +1009,17 @@ test mtproto-a-gateways-user-row-says-mtproto-capable \
             [dict get [::mtg::entry c nurse@capulet.lit] mtproto_capable]
     } -result {1 0}
 
+test mtproto-capable-is-not-gated-by-the-secret-chats-setting \
+    {mtproto_enabled 0 refuses secret chats only: the row of a gateway's user whose gateway carries the feature still says mtproto_capable, which a front end's web apps follow} \
+    {*}$::mtg::common -body {
+        c mtproto DiscoDomain tg.example ""
+        ::mtg::pump
+        [c cget -owner] setting set -key mtproto_enabled -value 0
+        c mtproto OnSetting mtproto_enabled 0
+        list [dict get [::mtg::entry c romeo@tg.example] mtproto_capable] [c mtproto Capable romeo@tg.example] \
+            [::mtg::code {c mtproto start -jid romeo@tg.example}]
+    } -result {1 1 {MTPROTO REFUSED disabled}}
+
 # ---- re-keying ------------------------------------------------------------------
 
 test mtproto-a-re-key-keeps-the-chat-and-its-picture \
@@ -1682,7 +1693,7 @@ test mtproto-a-chat-whose-stored-state-is-unreadable-is-ended-on-load \
     } -result {ended state not-owner}
 
 test mtproto-a-direct-chat-is-parked \
-    {the direct mode between two XMPP devices (1.2.0 to 1.3.0-rc7) is parked to 1.4: a chat of it in the store (its blob names the peer's device) loads ended, reason parked, still claimed (nothing to its JID in clear); ending it sends nothing; neither the caps nor an iq handler carry https://ns.another.im/mtproto-direct/0, whose iq is answered as by a client that never heard of it} \
+    {the direct mode between two XMPP devices (1.2.0 to 1.3.0-rc7) is parked to 1.5: a chat of it in the store (its blob names the peer's device) loads ended, reason parked, still claimed (nothing to its JID in clear); ending it sends nothing; neither the caps nor an iq handler carry https://ns.another.im/mtproto-direct/0, whose iq is answered as by a client that never heard of it} \
     {*}$::mtg::common -body {
         set djid romeo@montague.lit/mtproto-77
         [c store] commit [list [::tacky::core::storage::op_mtproto_chat_put [c account_id] $djid \

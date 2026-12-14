@@ -41,6 +41,12 @@
 # <Changed> goes out only when it changes: our own publish and the server's
 # echo of it to this device are one event.
 #
+# Profile styles: with the installation setting profile_styles at 0
+# (client.tcl ProfileStylesChanged) +notify leaves our caps, a contact's
+# mood is dropped unread and turning it off forgets the contacts' kept
+# (each a <Changed> with none); ours is as ever, our own node read once
+# after a fresh sign-in when none is kept (pepstatus.tcl -styles).
+#
 # Expiry (pepexpiry.tcl): a mood carrying <expires/> in the past is no
 # mood; one kept reads as none once past, and <Changed> says so at that
 # moment (a timer per JID, set again for the moods kept when the client is
@@ -89,8 +95,28 @@ tacky::type tacky_mood {
             -encode [myproc Encode] -decode [myproc Decode] -entry [myproc Entry] \
             -onown [list catch [list $client presence moodChanged]] \
             -expiry 1 -clearitem [myproc ItemFor ""] \
-            -emit [list $client emit mood <Changed>]
-        $client caps addFeature $NS+notify
+            -accept [mymethod Accept] \
+            -styles 1 -emit [list $client emit mood <Changed>]
+        if {[$client profileStyles]} { $client caps addFeature $NS+notify }
+    }
+
+    # -- profile_styles (client.tcl ProfileStylesChanged) -------------------
+
+    # A contact's mood is read only while the installation's profile
+    # styles are shown; ours always.
+    method Accept {from event} {
+        expr {$from eq [jid norm [jid bare [$client cget -jid]]] || [$client profileStyles]}
+    }
+
+    # Off: +notify out of our caps and the contacts' moods forgotten; on:
+    # +notify back (the caller sends our presence once).
+    method ProfileStyles {on} {
+        if {$on} {
+            $client caps addFeature $NS+notify
+        } else {
+            $client caps removeFeature $NS+notify
+            $pep forgetOthers
+        }
     }
 
     # -- publishing ---------------------------------------------------------

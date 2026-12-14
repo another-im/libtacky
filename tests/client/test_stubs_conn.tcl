@@ -20,11 +20,11 @@ set acc user@example.com
 set stubs_env [tacky_env -mock conn -account $acc]
 
 test conn-stub-nothing-is-advertised \
-    {our caps carry none of the skeletons' namespaces: no caps 2.0 optimisations, trust messages, ATM, invitations or IAP (caps 2.0 itself is spoken since 1.2.0)} \
+    {our caps carry none of the skeletons' namespaces: no caps 2.0 optimisations, invitations or IAP (caps 2.0 itself is spoken since 1.2.0; trust messages and ATM since 1.3.0 while auto trust is on, by default since 1.4.0-rc2, test_omemo_atm.tcl)} \
     {*}$stubs_env -body {
         set vars [xsearch [$::_client caps BuildQueryNode] feature -gather @var]
         set hits [lmap v $vars {
-            if {[regexp {^urn:xmpp:(caps:optimize|caps:gratuitous|tm:1|atm:1|invite.*|iap:0)$} $v]} {
+            if {[regexp {^urn:xmpp:(caps:optimize|caps:gratuitous|invite.*|iap:0)$} $v]} {
                 set v
             } else continue
         }]

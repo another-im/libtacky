@@ -371,6 +371,18 @@ test resolve-names-what-it-is {a plain JID is XMPP; a phone number and nonsense 
         {unknown {} {} alice@example.org/phone 0 not-an-address} \
         {unknown {} {} @alice:example.org 0 not-an-address}]
 
+test resolve-a-domain-alone {a domain-only JID (a component, a bot, a gateway: the app's issue 230) is XMPP; a word, a number and a resource are not} \
+    {*}$search_common \
+    -body {
+        discover_gateways {}
+        set out {}
+        foreach a {bot.localhost Tlgrm2.rxtx.cx localhost 192.168.1.10 {[::1]} mira 1.2 300.1.1.1 bot.example.org/res bob@localhost} {
+            set r [c gateway resolve -address $a]
+            lappend out [list [dict get $r kind] [dict get $r jid] [dict get $r ok]]
+        }
+        set out
+    } -result {{xmpp bot.localhost 1} {xmpp tlgrm2.rxtx.cx 1} {xmpp localhost 1} {xmpp 192.168.1.10 1} {xmpp {[::1]} 1} {unknown {} 0} {unknown {} 0} {unknown {} 0} {unknown {} 0} {xmpp bob@localhost 1}}
+
 test resolve-without-gateways {no gateway: a number is not an address, a JID is still XMPP} \
     {*}$search_common \
     -body {

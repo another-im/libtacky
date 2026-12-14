@@ -66,7 +66,7 @@
 # known as ours (test_muc_own_nick.tcl, test_album.tcl); Bind 2 giving
 # every sign-in a fresh resource rather than one from the SASL2
 # user-agent id, so a device addressed by its full JID is gone after a
-# reconnect (test_mtproto_direct.tcl, parked to 1.4); a member's invite refused by
+# reconnect (test_mtproto_direct.tcl, parked to 1.5); a member's invite refused by
 # forbidden with no text (taken, test_muc_invite.tcl); a message to an
 # offline account bounced though archived, and a join past ten rooms
 # refused (both set right below). And, among the suites of 2026-11-07:

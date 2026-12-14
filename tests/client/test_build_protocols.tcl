@@ -223,14 +223,14 @@ test build-an-mtproto-iq-without-mtproto-is-not-understood \
         list [xsearch $iq -get @type] [xsearch $iq -get @id] [c has mtproto]
     } -result {error mt1 0}
 
-test build-mls-is-gone {MLS is not in 1.3 (parked for 1.4): no protocol, no module, nothing advertised} \
+test build-mls-is-gone {MLS is not in 1.3 or 1.4 (parked for 1.5): no protocol, no module, nothing advertised} \
     {*}$::bp::client -body {
         c conn fire_ready 0
         list [expr {"mls" in [::tacky::core::build::known]}] [c has mls] \
             [expr {"https://ns.another.im/mls/0" in [::bp::features c]}]
     } -result {0 0 0}
 
-test build-openpgp-and-mail-are-gone {OpenPGP (XEP-0373/0374) and Delta Chat are not in 1.3 (parked for 1.4): no protocol, no ox or chatmail module, nothing advertised, an OX message the foreign-encryption notice} \
+test build-openpgp-and-mail-are-gone {OpenPGP (XEP-0373/0374) and Delta Chat are not in 1.3 or 1.4 (parked for 1.5): no protocol, no ox or chatmail module, nothing advertised, an OX message the foreign-encryption notice} \
     {*}$::bp::client -body {
         c conn fire_ready 0
         set f [::bp::features c]

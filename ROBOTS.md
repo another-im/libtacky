@@ -668,6 +668,14 @@ them, by design. Since 1.3.0 the catch-up reads the archive's trust
 messages as live ones (decryptForwarded), each stanza once by its
 SignalKeys (AtmOnce, row `seen` of omemo_atm), and `urn:xmpp:tm:1` and
 `urn:xmpp:atm:1` are advertised while auto trust is on (AtmAdvertise).
+Since 1.4.0-rc2 (owner, 2026-12-13: contacts should not have to verify
+a new device of ours again, until an OMEMO trust chain exists) auto trust
+is on by default: AtmEnabled is the omemo_atm row `enabled` not "0", so a
+store with no row (new, or from before, never set) is on and only the
+user's explicit off stays off; no store migration. A refused own device
+also goes to each contact with an authenticated device (AtmTellContacts,
+§4.3.1). OWN_VERIFY and §5.2 (a contact speaks for its own keys alone) are
+untouched; the rig suite is integration/test_omemo_atm.tcl.
 A choice made for a listed device whose key is not in yet (issue #5,
 2026-10-16): `trust -state trusted`, blind or not, is refused
 (`{OMEMO TRUST_NO_KEY}`), since the key that lands is one the user never
@@ -1256,7 +1264,7 @@ host breaks. A post's xhtml is sanitised to XEP-0071's recommended profile
 both ways, never rendered. deliver_payloads false goes on the community
 feeds `create_feed` makes, not on our PEP microblog. XEP-0501 stories
 (stories.tcl, with its sealed viewed list https://ns.another.im/stories-viewed/0)
-are out of 1.3.0 and parked for 1.4 (tag park/mls-1.4, one revertible
+are out of 1.3.0 and parked for 1.5 (tag park/mls-1.4, one revertible
 commit); microblog's SOCIAL_TYPES keep the stories node type, since
 `feeds` lists a service's social feeds whatever reads them, and the store
 drops module stories' module_state rows at its open.
@@ -1739,7 +1747,7 @@ chat's key and counters). `tests/client/test_mtproto.tcl` runs two real
 engines through a fake gateway; `tests/integration/test_mtproto_gateway.tcl`
 runs one on the rig against a component whose Telegram user is the engine.
 The direct mode (secret chats between two XMPP devices, mtproto-direct/0,
-1.2.0 to 1.3.0-rc7) is parked to 1.4 (tag park/mls-1.4; the user,
+1.2.0 to 1.3.0-rc7) is parked to 1.5 (tag park/mls-1.4; the user,
 2026-11-29): no handler, no caps feature; a stored chat of it loads ended,
 reason `parked` (LoadChats).
 
@@ -1968,7 +1976,7 @@ whose gateway answers `<backup/>` feature-not-implemented unless a suite
 turns `::mxg::BackupOn` on; `tests/integration/test_matrix_key_backup.tcl`
 on the rigs.
 
-**MLS (removed in 1.3.0, parked for 1.4).** MLS for rooms (mls/0) and MUX
+**MLS (removed in 1.3.0, parked for 1.5).** MLS for rooms (mls/0) and MUX
 channels (mls/1), tacky-mls over OpenMLS, came with 1.3.0-beta and was
 removed before the final by the owner's ruling of 2026-11-29: the tag
 `park/mls-1.4` (develop 09a7f683) holds it whole, and the removal is one
@@ -1983,7 +1991,7 @@ pairwise; the account's key-package node (https://ns.another.im/mls/0) is
 deleted once (pubsub DropMlsNode). A MUX channel whose `requires` names
 mls/1 has no XEP-0045 face and is refused feature-not-implemented.
 
-**Delta Chat (removed in 1.3.0, parked for 1.4).** The device side of
+**Delta Chat (removed in 1.3.0, parked for 1.5).** The device side of
 Delta Chat through the domain's mail gateway (https://ns.another.im/mail/0:
 the module `chatmail`, the package `tacky::xmpp::chatmail` with its MIME,
 Autocrypt, SecureJoin and groups, mail-0.md, the setting `mail_enabled`)
@@ -1994,7 +2002,7 @@ ordinary message. What a 1.3 beta stored: `encryption` `openpgp` rows stay
 readable (untrusted), a pending `openpgp` send fails `encrypt` rather than
 going in the clear, and the module's module_state rows are left unread.
 
-**OpenPGP (removed in 1.3.0, parked for 1.4).** XEP-0373's account key and
+**OpenPGP (removed in 1.3.0, parked for 1.5).** XEP-0373's account key and
 XEP-0374 messages (the module `ox`, the package `tacky::xmpp::chatmail::ox`
 with XEP-0027's forms, the ensemble `tacky::crypto::openpgp`, tacky-crypto's
 feature `openpgp` over rPGP) came with 1.3.0-beta and went with Delta Chat
@@ -2337,7 +2345,7 @@ phone-home). A claim of another service's space is decided from a kept
 space alone, else stays `space_verified` false with nothing sent. XEP-0462's feature is `urn:xmpp:pubsub-filter:0`
 (the specification's name).
 **XEP-0518 parked (2026-11-29, 1.3.0).** Payment Required (payment.tcl,
-the payer's side since 1.2.0) is out of 1.3.0 and parked for 1.4 (tag
+the payer's side since 1.2.0) is out of 1.3.0 and parked for 1.5 (tag
 park/mls-1.4; the removal is one commit, revertible). Its couplings went
 with it rather than staying dead: client.tcl's Outgoing/Observe hooks,
 captcha.tcl's payment field (OfferPayment, AnswerPaid), message.tcl's
@@ -2355,12 +2363,12 @@ An update waits for keys being fetched as a call message does, realtime
 data is dropped. The bodiless OMEMO 2 message may still wake a push
 service that counts every OMEMO payload as a message (see "Bodyless
 signals under OMEMO 2"); an app's updates are rare enough to accept it.
-**MIX channels (removed in 1.3.0, parked for 1.4).** XEP-0369 with
+**MIX channels (removed in 1.3.0, parked for 1.5).** XEP-0369 with
 XEP-0403..0408 (module `mix`, joined through the account's server by
 XEP-0405 PAM) came with 1.3.0-beta and was removed before the final by
 the owner's ruling of 2026-11-29: the tag `park/mls-1.4` (develop
 09a7f683) holds it whole, and the removal is one commit (code, schema,
-tests, the rig's mod_mix and its fixed mod_mix.erl, docs) so 1.4 brings
+tests, the rig's mod_mix and its fixed mod_mix.erl, docs) so 1.5 brings
 it back with `git revert`. message.tcl's `MixChannel` paths, chatlist's
 kind and source `mix`, roster's `<annotate/>` and channel filtering,
 omemo's `mix` reason and the client's presence and message hooks went

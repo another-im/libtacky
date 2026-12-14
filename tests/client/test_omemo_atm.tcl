@@ -5,7 +5,7 @@
 # back by the peer), and the ones read: applied from an authenticated
 # device, kept from one that is not until it is, a contact speaking for its
 # own keys alone, a key no device holds yet applied when it comes, nothing
-# with auto trust off. Over omemo_harness.tcl, juliet the account, romeo
+# with auto trust turned off (on by default since 1.4.0-rc2). Over omemo_harness.tcl, juliet the account, romeo
 # the contact (omemo_test_peer devices, OMEMO 2 bundles).
 # protocols: omemo
 package require tcltest
@@ -144,29 +144,37 @@ proc ::test::atm::sent {readers} {
 
 # -- the switch ----------------------------------------------------------------
 
-test atm-auto-trust-is-off-until-set {auto_trust answers 0 until set_auto_trust turns it on, kept in the account's store, and off again} \
+test atm-auto-trust-is-on-until-turned-off {since 1.4.0-rc2 auto_trust answers 1 on a store that never set it (no row: a new account, or one from before that never touched the switch); set_auto_trust 0 turns it off, kept in the account's store as 0 so a start keeps it off, and 1 on again} \
     {*}$common -body {
         c ready
         ::test::atm::settle
+        set none [[c store] module_get_text [c account_id] omemo_atm enabled]
         set a [c omemo auto_trust]
-        c omemo set_auto_trust -enabled 1
-        set b [c omemo auto_trust]
-        set row [[c store] module_get_text [c account_id] omemo_atm enabled]
         c omemo set_auto_trust -enabled 0
-        list $a $b $row [c omemo auto_trust]
-    } -result {0 1 1 0}
+        set row [[c store] module_get_text [c account_id] omemo_atm enabled]
+        omemo_test_client create c2 -jid $::test::atm::JULIET -store [c store]
+        set restarted [c2 omemo auto_trust]
+        c2 destroy
+        set b [c omemo auto_trust]
+        c omemo set_auto_trust -enabled 1
+        list $none $a $row $restarted $b [c omemo auto_trust]
+    } -result {{} 1 0 0 0 1}
 
-test atm-a-start-with-auto-trust-on-advertises-it {since 1.3.0: a module started on a store whose auto trust is on advertises urn:xmpp:tm:1 and urn:xmpp:atm:1 at once; one with it off touches no feature of theirs} \
+test atm-a-start-with-auto-trust-on-advertises-it {since 1.3.0: a module started on a store whose auto trust is on advertises urn:xmpp:tm:1 and urn:xmpp:atm:1 at once, a store that never set it too (on by default since 1.4.0-rc2); one turned off touches no feature of theirs} \
     {*}$common -body {
         c ready
         ::test::atm::settle
-        set off [lsearch -all -inline -regexp [c features] {^urn:xmpp:(tm|atm):1$}]
+        set default [lsearch -all -inline -regexp [c features] {^urn:xmpp:(tm|atm):1$}]
+        c omemo set_auto_trust -enabled 0
+        omemo_test_client create c2 -jid $::test::atm::JULIET -store [c store]
+        set off [lsearch -all -inline -regexp [c2 features] {^urn:xmpp:(tm|atm):1$}]
+        c2 destroy
         c omemo set_auto_trust -enabled 1
         omemo_test_client create c2 -jid $::test::atm::JULIET -store [c store]
         set on [lsearch -all -inline -regexp [c2 features] {^urn:xmpp:(tm|atm):1$}]
         c2 destroy
-        list $off $on
-    } -result {{} {urn:xmpp:tm:1 urn:xmpp:atm:1}}
+        list $default $off $on
+    } -result {{urn:xmpp:tm:1 urn:xmpp:atm:1} {} {urn:xmpp:tm:1 urn:xmpp:atm:1}}
 
 # -- XEP-0434 §8: the URI --------------------------------------------------------
 
@@ -213,6 +221,7 @@ test atm-apply-trust-uri-trusts-an-own-device {a scanned URI of our own JID trus
 test atm-trusting-a-contact-tells-our-devices-and-the-contact {with auto trust on, verifying romeo's 4242 sends our phone his key and sends romeo our own authenticated keys (this device's, the phone's once verified), each a bodiless stored OMEMO 2 message; a blind trust sends nothing; with auto trust off nothing goes} \
     {*}$common -body {
         ::test::atm::up
+        c omemo set_auto_trust -enabled 0
         c clear
         c omemo trust -jid $::test::atm::ROMEO -device 4242 -state trusted
         set off [::test::atm::sent [dict create $::test::atm::ROMEO $::R $::test::atm::JBARE $::J2]]
@@ -299,6 +308,23 @@ test atm-verifying-our-device-tells-verified-contacts-its-key {verifying our pho
                 [list [list $::test::atm::JBARE [list [::test::atm::hex $::J2]] {}]]]]}] \
             $keyed [::test::atm::sent [dict create $::test::atm::ROMEO $::R]]
     } -result {{} 1 {{romeo@montague.lit {999 4242}}} {}}
+
+# XEP-0450 §4.3.1, its Example 6: a refused device of our own is told to
+# every contact whose key we authenticated, as its authentication is.
+test atm-refusing-our-device-tells-verified-contacts {since 1.4.0-rc2: refusing our phone sends the distrust of its key to our own authenticated devices and to romeo, whose 4242 we verified, keyed for 4242 alone; a refused device of romeo's still goes to our devices alone} \
+    {*}$common -body {
+        ::test::atm::up
+        c omemo trust -jid $::test::atm::ROMEO -device 4242 -state trusted
+        c clear
+        c omemo trust -jid $::test::atm::JBARE -device 999 -state untrusted
+        set toRomeo [::test::atm::sent [dict create $::test::atm::ROMEO $::R]]
+        set keyed [lmap k [::test::atm::keyed] { if {[lindex $k 0] ne $::test::atm::ROMEO} continue; set k }]
+        c clear
+        c omemo trust -jid $::test::atm::ROMEO -device 5151 -state untrusted
+        list [expr {$toRomeo eq [list [list $::test::atm::ROMEO 0 1 \
+                [list [list $::test::atm::JBARE {} [list [::test::atm::hex $::J2]]]]]]}] \
+            $keyed [::test::atm::sent [dict create $::test::atm::ROMEO $::R]]
+    } -result {1 {{romeo@montague.lit 4242}} {}}
 
 # -- receiving ----------------------------------------------------------------------
 
@@ -469,9 +495,10 @@ test atm-an-archived-trust-message-from-an-unverified-device-waits {a contact's 
         list $off $before [::test::atm::row $::test::atm::ROMEO 5151] [::test::atm::synced]
     } -result {{undecided 0} {undecided 0} {trusted 1} {{romeo@montague.lit 5151}}}
 
-test atm-off-reads-nothing {with auto trust off, a trust message from our verified phone changes nothing and still does not reach the chat} \
+test atm-off-reads-nothing {with auto trust turned off, a trust message from our verified phone changes nothing and still does not reach the chat} \
     {*}$common -body {
         ::test::atm::up
+        c omemo set_auto_trust -enabled 0
         c omemo SetTrust -jid $::test::atm::JBARE -device 999 -state trusted
         c clear
         set tm [::test::atm::tm [list [dict create jid $::test::atm::ROMEO trust [list [$::R2 identity v2]] distrust {}]]]
