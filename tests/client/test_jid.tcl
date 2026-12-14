@@ -127,6 +127,13 @@ test jid-account-shape {valid-account wants a localpart, no resource and a domai
     }
 } -result {1 0 0 0 1}
 
+test jid-account-ip-literal {an account at a server of one's own or a test one: localhost, an IPv4 address, a bracketed IPv6 one (anotherim-js #228); a malformed literal is not} -body {
+    lmap j {alice@localhost alice@127.0.0.1 alice@\[::1\] alice@\[2001:db8::5\] alice@\[::ffff:127.0.0.1\]
+            alice@\[1:2:3:4:5:6:7:8\] alice@\[::1::2\] alice@\[1.2.3.4\] alice@\[12345::1\] alice@\[1:2:3\] alice@\[::ffff:300.0.0.1\]} {
+        jid valid-account $j
+    }
+} -result {1 1 1 1 1 1 0 0 0 0 0}
+
 # RFC 7622 forbids only space and " & ' / : < > @ in a localpart, so `?` is a
 # user's to take, and ejabberd and Prosody route such a user. Until 1.2.0
 # the localpart class refused it and `myserver.org?x@evil.com` parsed as the

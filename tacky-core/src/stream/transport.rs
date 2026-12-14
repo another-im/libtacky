@@ -645,6 +645,8 @@ fn resolve(
     stop: &dyn Fn() -> bool,
     trace: &dyn Fn(String),
 ) -> Result<Vec<std::net::SocketAddr>, Error> {
+    // A JID's IPv6 literal domain (`[::1]`) is that address.
+    let host = super::certtrust::unbracket(host);
     let found = if host.parse::<std::net::IpAddr>().is_ok() {
         (host, port).to_socket_addrs().map(Iterator::collect::<Vec<_>>)
     } else {
@@ -3048,6 +3050,14 @@ mod eintr_tests {
         let addr = TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap();
         let e = super::connect_within(&addr, Duration::from_secs(5)).unwrap_err();
         assert_eq!(e.kind(), ErrorKind::ConnectionRefused, "{e}");
+    }
+
+    /// A JID's IPv6 literal domain (`alice@[::1]`, anotherim-js #228) is
+    /// that address, not a name for getaddrinfo, which refuses brackets.
+    #[test]
+    fn a_bracketed_ipv6_domain_resolves_to_its_address() {
+        let addrs = super::resolve("[::1]", 5222, Duration::from_secs(5), &|| false, &|_| ()).unwrap();
+        assert_eq!(addrs, vec!["[::1]:5222".parse::<std::net::SocketAddr>().unwrap()]);
     }
 
     /// getaddrinfo answering EAI_SYSTEM with EINTR is asked again.
