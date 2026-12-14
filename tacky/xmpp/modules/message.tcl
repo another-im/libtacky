@@ -915,6 +915,7 @@ tacky::type tacky_message {
         set DropUs ""
         $self OpenOfflineWindow resume
         $self RefreshSmHolds
+        $mds resumed
         set RoomWalksHeld 1
         set Restarting 1
         try { $self CatchupSettled "" 0 } finally {
@@ -3688,6 +3689,7 @@ tacky::type tacky_message {
         # A send from here on waits in the session's queue for the next
         # stream, which holds it whatever that stream offers.
         set Live 0
+        $mds down
         $self NoteActivity 1
         $self NoteLinkHeard
         $self CloseOfflineWindow

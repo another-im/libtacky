@@ -10424,6 +10424,14 @@ test message-quiet-a-read-during-a-sync-goes-at-once \
         msg_two_markable
         msg_ready
         $::_client conn AnswerOwnInfo http://jabber.org/protocol/pubsub#publish-options
+        # The node's answer in (a publish waits for it: mds.tcl publishAt).
+        foreach st [$::_client conn get_written] {
+            if {[xsearch $st pubsub items -get @node] eq "urn:xmpp:mds:displayed:0"} {
+                $::_client conn feed [j iq -type result -id [xsearch $st -get @id] {
+                    j pubsub -ns http://jabber.org/protocol/pubsub { j items -node urn:xmpp:mds:displayed:0 }
+                }]
+            }
+        }
         tacky message mark_displayed -acc $acc -chat alice@example.com -id [row_id $acc alice@example.com 5100000]
         set first [msg_displayed_out]
         tacky message mark_displayed -acc $acc -chat alice@example.com -id [row_id $acc alice@example.com 5100000]
@@ -10798,6 +10806,111 @@ proc msg_mds_page {} {
         [mam_result id co1 from $::acc to alice@example.com stamp 2024-01-01T00:00:10Z body mine origin_id m-co1] \
         [mam_result id ca2 from alice@example.com to $::acc stamp 2024-01-01T00:00:20Z body two]]]
 }
+
+# A publish the node did not need is no harm to our other devices (they
+# take a read point forward only), but the server takes any publish as a
+# read made now and withdraws the account's notices of the chat on its
+# other devices (mod_apush's read push): the owner's report of 2026-12-14,
+# a laptop republishing a read point that left two messages unread, and
+# the phone's notice of them gone.
+proc msg_mds_items {args} {
+    j pubsub -ns http://jabber.org/protocol/pubsub {
+        j items -node urn:xmpp:mds:displayed:0 {
+            foreach {chat sid} $args {
+                j item -id $chat {
+                    j displayed -ns urn:xmpp:mds:displayed:0 {
+                        j stanza-id -ns urn:xmpp:sid:0 -by $::acc -id $sid
+                    }
+                }
+            }
+        }
+    }
+}
+
+test message-mds-a-read-before-the-node-is-known-waits-for-it {a fresh stream's read is published once the node's answer is in, and only where it moves the node: the point the node holds already goes nowhere} \
+    {*}$msg_emit_common \
+    -body {
+        tacky_own_pep_known $::_client
+        msg_store [list [msg_msg timestamp 5100000 server_id sid1] [msg_msg timestamp 5200000 server_id sid2]]
+        set id [msg_mds_ready]
+        $::_client conn AnswerOwnInfo http://jabber.org/protocol/pubsub#publish-options
+        tacky message mark_displayed -acc $acc -chat alice@example.com -id [row_id $acc alice@example.com 5100000]
+        set during [llength [mds_publishes]]
+        $::_client conn feed [j iq -type result -id $id { j #as-is [msg_mds_items alice@example.com sid1] }]
+        set same [llength [mds_publishes]]
+        tacky message mark_displayed -acc $acc -chat alice@example.com -id [row_id $acc alice@example.com 5200000]
+        set p [lindex [mds_publishes] end]
+        list $during $same [llength [mds_publishes]] \
+            [xsearch $p pubsub publish item displayed -ns urn:xmpp:mds:displayed:0 stanza-id -get @id]
+    } -result {0 0 1 sid2}
+
+test message-mds-a-read-before-an-empty-node-answers-is-published-then \
+    {the node holds nothing for the chat: the read held for its answer goes once it is in} \
+    {*}$msg_emit_common \
+    -body {
+        tacky_own_pep_known $::_client
+        msg_store [list [msg_msg timestamp 5100000 server_id sid1]]
+        set id [msg_mds_ready]
+        $::_client conn AnswerOwnInfo http://jabber.org/protocol/pubsub#publish-options
+        tacky message mark_displayed -acc $acc -chat alice@example.com -id [row_id $acc alice@example.com 5100000]
+        set during [llength [mds_publishes]]
+        $::_client conn feed [j iq -type result -id $id {
+            j pubsub -ns http://jabber.org/protocol/pubsub { j items -node urn:xmpp:mds:displayed:0 }
+        }]
+        list $during [llength [mds_publishes]]
+    } -result {0 1}
+
+test message-mds-never-published-at-or-behind-a-resolved-item {the node's item names a message here that is newer than the one read: nothing is published} \
+    {*}$msg_emit_common \
+    -body {
+        tacky_own_pep_known $::_client
+        msg_store [list [msg_msg timestamp 5100000 server_id sid1] [msg_msg timestamp 5200000 server_id sid2]]
+        set id [msg_mds_ready]
+        $::_client conn AnswerOwnInfo http://jabber.org/protocol/pubsub#publish-options
+        $::_client conn feed [j iq -type result -id $id { j #as-is [msg_mds_items alice@example.com sid2] }]
+        # The read point the node's item moved here is sid2's; a mark of
+        # the older message publishes nothing.
+        tacky message mark_displayed -acc $acc -chat alice@example.com -id [row_id $acc alice@example.com 5100000]
+        llength [mds_publishes]
+    } -result 0
+
+test message-mds-a-read-while-the-stream-is-down-waits-for-the-next {a read made with the stream down is not queued for the next one: it is weighed once the node is known again, and goes only if it still moves it} \
+    {*}$msg_emit_common \
+    -body {
+        tacky_own_pep_known $::_client
+        msg_store [list [msg_msg timestamp 5100000 server_id sid1] [msg_msg timestamp 5200000 server_id sid2]]
+        set id [msg_mds_ready]
+        $::_client conn AnswerOwnInfo http://jabber.org/protocol/pubsub#publish-options
+        $::_client conn feed [j iq -type result -id $id { j #as-is [msg_mds_items alice@example.com sid1] }]
+        $::_client conn fire_disconnect gone
+        tacky message mark_displayed -acc $acc -chat alice@example.com -id [row_id $acc alice@example.com 5200000]
+        set down [llength [mds_publishes]]
+        # Meanwhile another device read as far (its item, in the next stream's fetch).
+        set id2 [msg_mds_ready]
+        $::_client conn AnswerOwnInfo http://jabber.org/protocol/pubsub#publish-options
+        set before [llength [mds_publishes]]
+        $::_client conn feed [j iq -type result -id $id2 { j #as-is [msg_mds_items alice@example.com sid2] }]
+        list $down $before [llength [mds_publishes]]
+    } -result {0 0 0}
+
+test message-mds-a-read-while-the-stream-is-down-goes-at-the-resume {a resumed stream publishes the read made while it was down, once} \
+    {*}$msg_emit_common \
+    -body {
+        tacky_own_pep_known $::_client
+        msg_store [list [msg_msg timestamp 5100000 server_id sid1] [msg_msg timestamp 5200000 server_id sid2]]
+        set id [msg_mds_ready]
+        $::_client conn AnswerOwnInfo http://jabber.org/protocol/pubsub#publish-options
+        $::_client conn feed [j iq -type result -id $id { j #as-is [msg_mds_items alice@example.com sid1] }]
+        $::_client conn fire_disconnect gone
+        tacky message mark_displayed -acc $acc -chat alice@example.com -id [row_id $acc alice@example.com 5200000]
+        set down [llength [mds_publishes]]
+        msg_ready_resumed
+        set resumed [llength [mds_publishes]]
+        $::_client pubsub SetOwn supported {http://jabber.org/protocol/pubsub#publish-options}
+        set p [lindex [mds_publishes] end]
+        list $down $resumed [llength [mds_publishes]] \
+            [xsearch $p pubsub publish item displayed -ns urn:xmpp:mds:displayed:0 stanza-id -get @id]
+    } -result {0 0 1 sid2}
 
 test message-catchup-own-row-reads-a-chat-the-node-has-no-item-for \
     {no XEP-0490 node at all and no read point: once the node's item-not-found is in, the newest message of ours in the catch-up is the read point, and what came before it is read} \

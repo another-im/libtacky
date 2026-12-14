@@ -72,6 +72,19 @@ tacky::type tacky_mds {
     # skipped (a `by` naming a third party, a secret chat's) is not new to
     # it at every lock.
     variable Seen {}
+    # 1 from a drop of the stream (down) until the next one is up (ready,
+    # resumed): a read made meanwhile is not published then. The session
+    # keeps what it is handed for the next stream, so the item would go
+    # out minutes later, past reads our other devices made since, and the
+    # server would take it as a read made then (mod_apush's read push
+    # withdrew a phone's notice of messages nobody had read).
+    variable Down 0
+    # The chats whose read point was to be published while that could not
+    # be judged (Down, or this stream's fetch of the node out): chat -> the
+    # stamp read up to.
+    # Each is weighed again once it can be (Flush), against the node as the
+    # fetch read it.
+    variable Deferred {}
 
     typevariable NODE urn:xmpp:mds:displayed:0
     # XEP-0490 §4.2's node configuration (Publish).
@@ -95,6 +108,7 @@ tacky::type tacky_mds {
     # devices displayed while we were away. An anonymous account has no
     # other device to have read anything.
     method ready {} {
+        set Down 0
         set Published {}
         set Seen {}
         set Known 0
@@ -107,6 +121,32 @@ tacky::type tacky_mds {
                 -payload [j pubsub -ns http://jabber.org/protocol/pubsub {
                     j items -node $NODE
                 }] -command [mymethod OnItems $Asking]
+        }
+        # No fetch (an anonymous account): nothing to wait for.
+        $self Flush
+    }
+
+    # The stream dropped (message.tcl OnDisconnect).
+    method down {} { set Down 1 }
+
+    # The stream resumed (message.tcl OnResumed): nothing was lost, the
+    # node's events held for us come now, and the reads made while it was
+    # down are weighed (Flush).
+    method resumed {} {
+        set Down 0
+        $self Flush
+    }
+
+    # The deferred reads published now where they still move the node
+    # (publishAt), each no further back than this device's read point.
+    method Flush {} {
+        if {$Down || $Asking != 0} return
+        set held $Deferred
+        set Deferred {}
+        dict for {chatJid ts} $held {
+            if {[catch {$self publishAt $chatJid $ts} err]} {
+                jlog debug "XEP-0490: $chatJid's deferred read point: $err"
+            }
         }
     }
 
@@ -151,6 +191,7 @@ tacky::type tacky_mds {
             if {$ask == $Asking} {
                 set Asking 0
                 $client bus publish message:<ReadPointsIn>
+                $self Flush
             }
         }
     }
@@ -325,15 +366,33 @@ tacky::type tacky_mds {
     # have read to, or a device fetching the node at sign-in would take the
     # older point. And an item already published (or on its way) for the
     # same stanza-id is not published again.
+    #
+    # Nor one that would not move the node forward (XEP-0490 §5: the
+    # displayed state only moves forward), since the server takes any
+    # publish as a read made now and withdraws the account's notices of
+    # the chat elsewhere (mod_apush's read push): not while the node is
+    # not known (the stream down, or this stream's fetch of it still out:
+    # deferred, Flush), and not at or behind the message the node's item
+    # names. An item naming a message not here (Pending) may be older or
+    # newer: it is published over (the audit of 2026-10-27 N11).
     method publishAt {chatJid ts} {
+        if {$Down || $Asking != 0} {
+            if {$ts > [dict getdef $Deferred $chatJid 0]} { dict set Deferred $chatJid $ts }
+            return
+        }
         set readTs [dict get [$messagestore ownRead $chatJid] read_ts]
         if {[string is entier -strict $readTs] && $readTs > $ts} { set ts $readTs }
         set own ""
         if {![IsMucChatJid $chatJid]} { set own [jid bare [$client cget -jid]] }
         set serverId [$messagestore newestInboundServerId $chatJid $ts $own]
         if {$serverId eq ""} return
-        if {[dict exists $Published $chatJid]
-                && [dict get $Published $chatJid] eq $serverId} return
+        if {[dict exists $Published $chatJid]} {
+            set held [dict get $Published $chatJid]
+            if {$held eq $serverId} return
+            set heldTs [$self Ts $chatJid $held]
+            set ourTs [$self Ts $chatJid $serverId]
+            if {$heldTs ne "" && $ourTs ne "" && $heldTs >= $ourTs} return
+        }
         $self Publish $chatJid $serverId
     }
 
