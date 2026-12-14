@@ -615,8 +615,12 @@ namespace eval ::test::history_late {
 
     test history-late-old-device-names-the-strangers \
         {O holds 61 one-to-one chats in clear: 56 roster contacts (one of them busy, 260 messages) and 5 senders no roster item and no read point names, older than the busy chat's 260, so deeper than N's first walk, held to 200 items for the case. N signs in fresh with O offline: every roster chat has its row and no stranger has one. O comes online and the two verify: with no host call each stranger's chat gets its row, its preview the sender's newest message, and no chat is asked of the archive twice} \
-        -constraints withServer \
+        -constraints {withServer notOpenfire} \
         -setup {
+            # Not on Openfire: its archive answered N's first walk with
+            # nothing for this account (<CatchupDone> -count 0 with 300
+            # messages delivered to O live; rig runs of 2026-12-14), so no
+            # query of N's could list a chat there, O's list or not.
             # The walk is held to 4 pages, so the busy chat's 260 items put
             # the strangers out of its reach without seeding a thousand.
             set ::test::history_late::WalkPages $::tacky_message::MaxCatchupPages
