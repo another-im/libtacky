@@ -1785,7 +1785,8 @@ test-tacky-openfire: $(INTEGRATION_TREE)
 	cd $(TACKY_DIR) && $(OPENFIRE_PORTS) tests/servers/with_openfire.sh \
 		tests/servers/omemo-bot/with_bot.sh $(INTEGRATION_RUN) tests/run.tcl -v -integration
 
-## test-tacky-rigs: the integration suites on Prosody and ejabberd at once,
+## test-tacky-rigs: the integration suites on Prosody, ejabberd and Openfire
+##   at once (the gating servers; MongooseIM is test-tacky-mongooseim, apart),
 ##   SHARDS rigs of each (default 3; tests/servers/sharded.sh), every rig its
 ##   own server, OMEMO bot and ports (from PORT_BASE, default 20000, a block
 ##   of a thousand per rig), the suites split between the rigs of a server by
@@ -1796,7 +1797,7 @@ PORT_BASE ?= 20000
 .PHONY: test-tacky-rigs gate
 test-tacky-rigs: $(INTEGRATION_TREE)
 	cd $(TACKY_DIR) && SHARDS=$(SHARDS) PORT_BASE=$(PORT_BASE) \
-	    tests/servers/sharded.sh prosody ejabberd
+	    tests/servers/sharded.sh prosody ejabberd openfire
 
 ## gate: the release gate from the host (docker/gate.sh): both MEDIA_BACKEND
 ##   lanes at once, each in its own container and build tree (webrtc in
@@ -1811,7 +1812,7 @@ gate:
 ##   `make test` is the ones that need no server, this is the ones that do).
 ##   Starts nothing: the server is named by variables, and the target refuses
 ##   without them --
-##     INTEGRATION_SERVER   prosody, ejabberd or mongoose (run.tcl's per-server constraints)
+##     INTEGRATION_SERVER   prosody, ejabberd, mongoose or openfire (run.tcl's per-server constraints)
 ##     INTEGRATION_CA       the PEM of the server's certificate (backend -tls-ca)
 ##     INTEGRATION_HOST     the address to dial for the test domain, example.local
 ##                          (backend -connect-host; empty: the domain resolves)
@@ -1830,8 +1831,8 @@ INTEGRATION_SUITES ?=
 INTEGRATION_JOBS   ?=
 .PHONY: test-integration
 test-integration: $(INTEGRATION_TREE)
-	@case "$(INTEGRATION_SERVER)" in prosody|ejabberd|mongoose) ;; \
-	  *) echo "test-integration: INTEGRATION_SERVER=prosody|ejabberd|mongoose names the running server" >&2; exit 2;; esac
+	@case "$(INTEGRATION_SERVER)" in prosody|ejabberd|mongoose|openfire) ;; \
+	  *) echo "test-integration: INTEGRATION_SERVER=prosody|ejabberd|mongoose|openfire names the running server" >&2; exit 2;; esac
 	@test -n "$(INTEGRATION_CA)" && test -f "$(INTEGRATION_CA)" || { \
 	  echo "test-integration: INTEGRATION_CA=<pem> is the server certificate's PEM" >&2; exit 2; }
 	cd $(TACKY_DIR) && XMPP_SERVER=$(INTEGRATION_SERVER) SPOOF_SSL_CERT=$(abspath $(INTEGRATION_CA)) \

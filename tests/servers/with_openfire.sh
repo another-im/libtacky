@@ -11,8 +11,9 @@
 # everything in its embedded HSQLDB, so nothing runs beside it. Its ports
 # are published on the host's loopback only (the client port, BOSH on
 # XMPP_HTTP_PORT, its https twin on XMPP_UPLOAD_PORT where the upload slots
-# point, the component listener); the admin console (9090, where the REST
-# API plugin answers), the connection-manager and file-transfer-proxy
+# point, the component listener, the XEP-0065 proxy on XMPP_PROXY65_PORT);
+# the admin console (9090, where the REST
+# API plugin answers) and the connection-manager
 # ports stay inside, so an Openfire rig beside the Prosody, ejabberd and
 # MongooseIM ones, or another Openfire rig on other ports, shares nothing
 # with them.
@@ -144,9 +145,14 @@ export XMPP_UPLOAD_PORT="$UPLOAD_PORT_HOST"
 # and authenticated by dialback, as the other rigs do it. Without
 # XMPP_S2S_PEERS: no s2s at all.
 S2S_PORT_HOST="${XMPP_S2S_PORT:-$((PORT_HOST + 47))}"
+# The XEP-0065 streamhost of Openfire's file-transfer proxy (proxy.<domain>,
+# loopback): XMPP_PROXY65_PORT, else the client port plus 555 (or less
+# 100 past 65535), as with_ejabberd.sh derives its own.
+PROXY65_PORT_HOST="${XMPP_PROXY65_PORT:-$((PORT_HOST + 555 > 65535 ? PORT_HOST - 100 : PORT_HOST + 555))}"
+export XMPP_PROXY65_PORT="$PROXY65_PORT_HOST"
 lib_check_ports XMPP_PORT="$PORT_HOST" XMPP_HTTP_PORT="$HTTP_PORT_HOST" \
   XMPP_COMPONENT_PORT="$COMPONENT_PORT_HOST" XMPP_UPLOAD_PORT="$UPLOAD_PORT_HOST" \
-  XMPP_S2S_PORT="$S2S_PORT_HOST"
+  XMPP_S2S_PORT="$S2S_PORT_HOST" XMPP_PROXY65_PORT="$PROXY65_PORT_HOST"
 S2S_PROPS="xmpp.server.socket.active=false"
 S2S_NET=()
 S2S_PUBLISH=()
@@ -228,7 +234,9 @@ xmpp.socket.plain.port=${PORT_HOST}
 xmpp.socket.ssl.active=false
 ${S2S_PROPS}
 xmpp.multiplex.socket.active=false
-xmpp.proxy.enabled=false
+xmpp.proxy.enabled=true
+xmpp.proxy.port=${PROXY65_PORT_HOST}
+xmpp.proxy.externalip=127.0.0.1
 # XEP-0114: any component domain, with _lib.sh's secret.
 xmpp.component.socket.active=true
 xmpp.component.socket.port=${COMPONENT_PORT_HOST}
@@ -284,6 +292,7 @@ fi
   -p "127.0.0.1:${HTTP_PORT_HOST}:${HTTP_PORT_HOST}" \
   -p "127.0.0.1:${UPLOAD_PORT_HOST}:${UPLOAD_PORT_HOST}" \
   -p "127.0.0.1:${COMPONENT_PORT_HOST}:${COMPONENT_PORT_HOST}" \
+  -p "127.0.0.1:${PROXY65_PORT_HOST}:${PROXY65_PORT_HOST}" \
   -v "${TEST_DIR}/conf":/rig:ro \
   "${IMAGE}" >/dev/null
 

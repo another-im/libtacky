@@ -209,6 +209,9 @@ namespace eval ::test::muc_server_joins_int {
     set prosody {withServer notEjabberd notMongoose notOpenfire}
     set ejabberd {withServer notProsody notMongoose notOpenfire}
     set both {withServer notMongoose notOpenfire}
+    # The cases Openfire 5.1.2 answers as ejabberd does (rig, 2026-12-14).
+    set ejabberdOpenfire {withServer notProsody notMongoose}
+    set bothOpenfire {withServer notMongoose}
 
     # --- a presence that is not a join ----------------------------------
     #
@@ -239,7 +242,7 @@ namespace eval ::test::muc_server_joins_int {
 
     test muc-server-joins-int-ejabberd-joins-a-plain-presence \
         {ejabberd: an available presence without <x/> from a non-occupant joins it (110), behind our client's back} \
-        {*}$common -constraints $ejabberd -body {
+        {*}$common -constraints $ejabberdOpenfire -body {
             set r [plainPresence]
             lreplace $r 0 0 [expr {[string match available:*110* [lindex $r 0]]}]
         } -result {1 1 0}
@@ -303,7 +306,7 @@ namespace eval ::test::muc_server_joins_int {
 
     test muc-server-joins-int-shared-nick-one-leaves-ejabberd \
         {ejabberd: B leaves the nick it shares with A; A is told nothing and stays in} \
-        {*}$common -constraints $ejabberd -body {
+        {*}$common -constraints $ejabberdOpenfire -body {
             shareThenBLeaves
         } -result {{} 1 {juliet romeo} {juliet romeo}}
 
@@ -376,7 +379,7 @@ namespace eval ::test::muc_server_joins_int {
 
     test muc-server-joins-int-rename-into-own-other-device-ejabberd \
         {ejabberd: A renames into B's nick; A ends as romeo with one romeo everywhere} \
-        {*}$common -constraints $ejabberd -body {
+        {*}$common -constraints $ejabberdOpenfire -body {
             renameIntoB
         } -result {available:110 unavailable:110,303 romeo {juliet romeo} {} {juliet romeo} {juliet romeo}}
 
@@ -435,7 +438,7 @@ namespace eval ::test::muc_server_joins_int {
     }
 
     test muc-server-joins-int-the-join-id-on-the-answers         {the room's self-presence and its refusal of a join carry the join presence's id (XEP-0045 7.2: MAY), and its echo of our leave the leave's} \
-        {*}$common -constraints $both -body {
+        {*}$common -constraints $bothOpenfire -body {
             joinIds
         } -result {1 1 1}
 
@@ -446,7 +449,7 @@ namespace eval ::test::muc_server_joins_int {
 
     test muc-server-joins-int-self-ping-from-the-device-not-in \
         {B, not in the room while A is under romeo, pings room/romeo: not-acceptable on both servers} \
-        {*}$common -constraints $both -body {
+        {*}$common -constraints $bothOpenfire -body {
             variable ROOM
             enter [A] romeo
             set b [twin devb]
@@ -469,7 +472,7 @@ namespace eval ::test::muc_server_joins_int {
 
     test muc-server-joins-int-kick-of-a-shared-nick \
         {juliet kicks romeo, shared by A and B: both devices are out, and the room still lets B back in} \
-        {*}$common -constraints $both -body {
+        {*}$common -constraints $bothOpenfire -body {
             variable ROOM
             enter [A] romeo
             set b [twin devb]
@@ -501,7 +504,7 @@ namespace eval ::test::muc_server_joins_int {
 
     test muc-server-joins-int-join-behind-the-last-leave-is-answered \
         {A leaves the room it is alone in while B joins it: B is in every room, in ten, a join the server dropped asked again} \
-        {*}$common -constraints $both -body {
+        {*}$common -constraints $bothOpenfire -body {
             set b [twin devb]
             set answered {}
             set oldTimeout $::tacky_muc::JoinTimeoutMs

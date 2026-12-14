@@ -6,6 +6,13 @@ rig per server: the server in a container, the OMEMO echo bots beside it
 off it (`notProsody`, `notEjabberd`, ...) and skipped there; each
 launcher's header says what its server lacks.
 
+Prosody, ejabberd and Openfire are the primary servers: the release gate
+(`make gate`, `docker/gate.sh`, `make test-tacky-rigs`) runs their rigs, and
+a failure on any of them fails it (Openfire since 2026-12-14). MongooseIM,
+ejabberd's relative, runs apart (`make test-tacky-mongooseim`, or
+`tests/servers/sharded.sh mongooseim`) and informs the gate without failing
+it; its gaps are filled where that is cheap.
+
 The Matrix gateway suites (`test_matrix_gateway.tcl`,
 `test_matrix_key_backup.tcl`) run on the ejabberd rig alone: the gateway is
 anotherim-server's `mod_matrix_gw`, an ejabberd module. The Megolm suites
@@ -185,11 +192,13 @@ for any of them unless one is named.
 
 | case(s) | marked | why |
 |---|---|---|
-| `test_calls_elsewhere.tcl` (11 off-the-stream and callee-offline cases), `test_omemo_atm.tcl` bob-away, `test_megolm_keys.tcl` fallback-offline, `test_megolm_todevice.tcl` offline-catchup, `test_shared_pins.tcl` 1to1 reconnect and room history | `notOpenfire` | Openfire 5.1.2 archives only messages with a `<body/>` (the [monitoring plugin](https://github.com/igniterealtime/openfire-monitoring-plugin)'s ArchiveInterceptor), rooms included, and its rig's offline store is off (it flushes copies with no stanza-id, archived twice): a bodiless call message, trust message, to-device key or pin marker never reaches a session that was away. |
+| `test_calls_elsewhere.tcl` (11 off-the-stream and callee-offline cases), `test_clock_skew.tcl` stored-propose-rings, `test_omemo_atm.tcl` bob-away, `test_megolm_keys.tcl` fallback-offline, `test_megolm_todevice.tcl` offline-catchup, `test_shared_pins.tcl` 1to1 reconnect and room history | `notOpenfire` | Openfire 5.1.2 archives only messages with a `<body/>` (the [monitoring plugin](https://github.com/igniterealtime/openfire-monitoring-plugin)'s ArchiveInterceptor), rooms included, and its rig's offline store is off (it flushes copies with no stanza-id, archived twice): a bodiless call message, trust message, to-device key or pin marker never reaches a session that was away. |
 | `test_wake_unread.tcl` (all 7) | `notOpenfire` | Openfire stamps no XEP-0359 stanza-id on a one-to-one message it delivers, though it advertises `urn:xmpp:mam:2`; a XEP-0490 read point names one. |
 | `test_sync_store.tcl` whitelist-names-the-reader | `notOpenfire` | A whitelist node's member is still refused (stored as outcast), as `test_pep_access.tcl` found. |
 | `test_stickers.tcl` room-without-archive-reply | `notOpenfire notMongoose` | Neither server can keep a room out of its archive (MongooseIM's form has no field for it; Openfire stamps stanza-ids whatever `muc#roomconfig_enablelogging` says), as in `test_muc_readers.tcl`. |
 | `test_catchup_gaps.tcl` link-cut-during-the-rooms-catch-up, `test_catchup_e2e.tcl` room-link-cut-thrice-resumed | `notMongoose` | MongooseIM 6.10.0 sends a resumed stream the room's own unavailable presence (110, "Shutdown by reason: resumed") behind `<resumed/>`, so the account is out of the room whose catch-up the cut interrupted. |
+| `test_jinglefile_s5b.tcl` through-mod-proxy65 | `notOpenfire` | Openfire's XEP-0065 proxy (on its rig since 2026-12-14: found, its streamhost answered, the direct case passing) takes neither side's SOCKS5 connection; not settled. |
+| `test_active_chats.tcl` (all 9) | `notOpenfire` | The seeding's senders are a component's JIDs, and Openfire archives nothing they write to an account (a MAM query `with` one counts 0), besides stamping no stanza-id for the read points. |
 | `test_file.tcl` unicode-name-survives | `notMongoose` | The PUT URL MongooseIM signs for a name outside ASCII (percent-encoded) is refused 403 by its S3 store; ASCII names go through. |
 
 What was ours or the rig's, and is fixed: `test_muc_threads.tcl` read its
@@ -203,6 +212,17 @@ server's own answer (no pre-approval on either; a roster name's newline
 a space on both); MongooseIM's rig serves RFC 7395 over TLS on a port of
 its own (`XMPP_WS_URL`, `test_sasl2_switch.tcl`) and allows outgoing s2s,
 so a domain nobody knows is refused as unreachable (`test_identify.tcl`).
+
+Openfire's coverage (2026-12-14): every case marked `notOpenfire` was run
+on its rig with the mark lifted. Those it passed run there now: seven of
+`test_muc_server_joins.tcl` (Openfire answers as ejabberd does), two of
+`test_register.tcl` and the metadata case of `test_microblog.tcl`; its rig
+serves XEP-0065 (`test_jinglefile_s5b.tcl`). The rest stay marked, each
+with its reason beside the case and in `with_openfire.sh`'s header: no
+SASL2, FAST, OAuth, XEP-0158 registration forms, client access lists, MUC/Sub,
+hats, moderation, mention notifications or room proof of work; the body-only
+archive and the missing one-to-one stanza-id; PEP caps filtering and the
+outcast member; the ejabberd-only Matrix gateway and admin API.
 
 ## Measured
 

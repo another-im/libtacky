@@ -162,7 +162,7 @@ namespace eval ::test::register_int {
 
     test register-int-a-password-saslprep-changes-signs-in-with-scram \
         {an account registered with a password SASLprep maps (a no-break space, a soft hyphen, a decomposed letter) signs in over SCRAM: the prepared form where the server stored it, the raw bytes once where it did not (RFC 5802 2.2, PA2 M1)} \
-        -constraints {withServer notMongoose notOpenfire} \
+        -constraints {withServer notMongoose} \
         -setup { server_tacky; record } \
         -cleanup { ::test::register_int::cleanup } \
         -body {
@@ -179,7 +179,7 @@ namespace eval ::test::register_int {
 
     test register-int-unregister-answers-and-never-redials \
         {XEP-0077 3.2 on ejabberd: account unregister of a signed-in account answers success (ejabberd's result comes from the session's full JID, then <conflict/> "User removed"), the account is disabled and dials no more, and the server no longer takes its password} \
-        -constraints {withServer notMongoose notOpenfire} \
+        -constraints {withServer notMongoose} \
         -setup { server_tacky; record } \
         -cleanup { ::test::register_int::cleanup } \
         -body {

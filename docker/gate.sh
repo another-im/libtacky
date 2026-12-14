@@ -1,8 +1,10 @@
 #!/usr/bin/env bash
 # gate.sh -- the release gate from the host, its independent parts at once:
 # both MEDIA_BACKEND lanes side by side, each in a container and a build
-# tree of its own, then the integration suites on Prosody and ejabberd,
-# several rigs of each (tests/servers/sharded.sh).
+# tree of its own, then the integration suites on Prosody, ejabberd and
+# Openfire, several rigs of each (tests/servers/sharded.sh). Openfire gates
+# as the other two since 2026-12-14; MongooseIM, ejabberd's relative, is
+# run apart (`tests/servers/sharded.sh mongooseim`) and does not gate.
 #
 #   docker/gate.sh                     the audit, the lanes, then the rigs
 #   GATE_RIGS=0 docker/gate.sh         the audit and the lanes only
@@ -98,9 +100,9 @@ fi
 if [ "${GATE_RIGS:-1}" != 0 ]; then
   start=$(date +%s)
   echo ""
-  echo ">>> rigs: tests/servers/sharded.sh prosody ejabberd"
+  echo ">>> rigs: tests/servers/sharded.sh prosody ejabberd openfire"
   # The suites' tree is the webrtc lane's (_build/ext), as for one rig.
-  tests/servers/sharded.sh prosody ejabberd || status=1
+  tests/servers/sharded.sh prosody ejabberd openfire || status=1
   echo "rigs took $(( $(date +%s) - start )) s"
 fi
 exit $status

@@ -42,7 +42,10 @@
 #
 # Not on Openfire: it stamps no <stanza-id/> by the account on a 1:1 message
 # delivered live (test_mds.tcl says the same), so the other device has no id
-# for its XEP-0490 items and the read points cannot be seeded this way.
+# for its XEP-0490 items, and U's archive keeps nothing the component's
+# senders write (a query `with` one of them counts 0, rig 2026-12-14), so
+# there is no archive to catch up from either; a seeding by real accounts
+# would be another suite.
 # Not on MongooseIM either: it refuses the other device's publish to the
 # XEP-0490 node as the seeding writes it (with its publish-options).
 package require tcltest
