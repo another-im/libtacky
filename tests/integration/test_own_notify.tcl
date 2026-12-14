@@ -79,12 +79,29 @@ namespace eval ::test::own_notify {
             $A2 omemo set_enabled -jid $B -value 0
             [tacky client $B] omemo set_enabled -jid $A -value 0
         } else {
+            # ownb's device on the server first: ownb is no contact of owna,
+            # so no event tells device 2 of a list ownb publishes after
+            # device 2 read it, and a list read empty is not asked again
+            # for 30 s (omemo LIST_EMPTY_RECHECK_MS): the send would go in
+            # the clear. Every case's clients are new devices, the last
+            # case's retired, so the list is empty until ownb publishes
+            # (seen on MongooseIM: device 2 read it 200 ms before that).
+            waitUntil {[ownListed [tacky client $B]] && [ownListed [tacky client $A]]} 20000
             set done [namespace current]::_prep[incr [namespace current]::Seq]
             set $done 0
             $A2 omemo prepare_chat -jid $B -command [list apply {{v args} { set $v 1 }} $done]
             wait_var $done $TIMEOUT
+            waitUntil {[[tacky client $B] omemo device_id] in [$A2 omemo device_list -jid $B]
+                && [[tacky client $A] omemo device_id] in [$A2 omemo device_list -jid $A]} 20000
         }
         settle 1500
+    }
+
+    # Whether client $c's own OMEMO device is on its account's list as the
+    # server holds it (its own list's event come back).
+    proc ownListed {c} {
+        set dev [$c omemo device_id]
+        expr {$dev ni {"" 0} && $dev in [$c omemo device_list -jid [$c omemo account_jid]]}
     }
 
     proc cleanup {} {

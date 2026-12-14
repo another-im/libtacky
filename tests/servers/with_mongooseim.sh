@@ -86,7 +86,10 @@
 # test_catchup_e2e). And (2026-12-14): a PUT URL for a file name outside
 # ASCII refused 403 by the S3 store (test_file); no subscription
 # pre-approval (test_subscription_one_action expects none); a roster
-# name's newline turned into a space, as Prosody does (test_special_jids).
+# name's newline turned into a space, as Prosody does (test_special_jids);
+# kickUserSession ending no session already held for resumption, so a
+# kicked account's next stream may resume and meet the rooms' unavailable
+# presence above (test_catchup_rooms' drop-while-walking).
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"

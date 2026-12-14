@@ -221,6 +221,25 @@ namespace eval ::test::mds_int {
         return $out
     }
 
+    # The foreign client's fetch of the node once its item for $chat names
+    # $sid, or as it is after $ms: B's read point is no sign the item is in,
+    # since A's displayed marker reaches B as a carbon too and moves it
+    # first where the publish takes long (MongooseIM refuses publish-options
+    # on a node that exists, so the item goes after the node's form is
+    # read, the node configured and the item published twice: five round
+    # trips, over a second on its rig late in a run).
+    proc foreignItemsNaming {chat sid {ms 20000}} {
+        set deadline [expr {[clock milliseconds] + $ms}]
+        while 1 {
+            set items [foreignItems]
+            if {([dict exists $items $chat] && [lindex [dict get $items $chat] 1] eq $sid)
+                    || [clock milliseconds] > $deadline} {
+                return $items
+            }
+            settle 100
+        }
+    }
+
     # The node's access model, as its owner reads the configuration.
     proc accessModel {} {
         variable F
@@ -295,7 +314,7 @@ namespace eval ::test::mds_int {
             set r [readOnA $JULIET "one $tag"]
             set rb [row $B $JULIET "one $tag"]
             waitUntil {[ownRead $B $JULIET] == [dict get $rb timestamp]}
-            set items [foreignItems]
+            set items [foreignItemsNaming $JULIET [dict get $r server_id]]
             list [expr {[ownRead $B $JULIET] == [dict get $rb timestamp]}] \
                 [$B message messagestore unreadCount $JULIET] \
                 [expr {[dict exists $items $JULIET] ? [lindex [dict get $items $JULIET] 0] : "none"}] \
@@ -355,7 +374,7 @@ namespace eval ::test::mds_int {
             waitUntil {[row $B $JULIET "reply $tag"] ne ""
                 && [ownRead $B $JULIET] == [dict get $rb timestamp]}
             settle 500
-            set items [foreignItems]
+            set items [foreignItemsNaming $JULIET [dict get $r server_id]]
             list [expr {[ownRead $B $JULIET] == [dict get $rb timestamp]}] \
                 [expr {[dict exists $items $JULIET] && [lindex [dict get $items $JULIET] 1] eq [dict get $r server_id]}] \
                 [[tacky client $ROMEO] message messagestore unreadCount $JULIET]

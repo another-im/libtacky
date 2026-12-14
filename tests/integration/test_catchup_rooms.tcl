@@ -829,9 +829,17 @@ namespace eval ::test::catchup_rooms {
     # has moved past the lines the cut walk never brought.
     # Not on Openfire (the header), whose stream, besides, resumes here:
     # `kick` is ejabberd's mod_http_api, and nothing ends the session.
+    # Nor on MongooseIM 6.10.0, where the next stream resumes as often as
+    # not (its kickUserSession ends no session the server already holds
+    # for resumption once the cut link closed: 4 runs in 6 resumed,
+    # 2026-12-14), and it then puts the account out of every room with the
+    # room's own unavailable presence (110, "Shutdown by reason: resumed")
+    # behind <resumed/>, as in test_catchup_gaps.tcl: the walks still in
+    # line go with the rooms, and the rooms are whole again only after
+    # the rejoin, which this case's wait does not cover.
     test catchup-rooms-drop-while-walking \
         {a drop while two room walks run and others wait: after the next stream every room and the 1:1 are whole, each message once, no hole in known history} \
-        {*}$common -constraints {withServer lane_O2 notOpenfire} -body {
+        {*}$common -constraints {withServer lane_O2 notOpenfire notMongoose} -body {
             variable Proxy
             variable ME
             setup {150 150 150 150 150} [expr {[pageSize] * 2}] 1

@@ -373,8 +373,24 @@ namespace eval ::test::stickers_int {
             # reader has no row for is not read (omemo Unwrap's no_key: its
             # bundle is fetched and the device's next exchange is read).
             # Juliet speaking at once raced the member lists' reads.
+            # And each device on its own list at the server first: the two
+            # are no contacts, so a list one publishes after the other read
+            # it (each case's devices are new, the last case's retired)
+            # reaches the other by no event, and a member's list read empty
+            # is asked again only after 30 s (omemo EMPTY_LIST_RECHECK_MS;
+            # seen on MongooseIM: both read 100 ms before the publishes).
+            # Read again once they are there.
+            foreach acc [list $ROMEO $JULIET] {
+                until {[set d [[tacky client $acc] omemo device_id]] ni {"" 0}
+                    && $d in [[tacky client $acc] omemo device_list -jid $acc]}
+            }
             foreach {acc other} [list $ROMEO $JULIET $JULIET $ROMEO] {
-                until {[[tacky client $other] omemo device_id] ni {"" 0}}
+                set p [namespace current]::prepared
+                set $p 0
+                [tacky client $acc] omemo prepare_chat -jid $other -command [list apply {{v args} { set $v 1 }} $p]
+                wait_var $p $TIMEOUT
+            }
+            foreach {acc other} [list $ROMEO $JULIET $JULIET $ROMEO] {
                 set dev [[tacky client $other] omemo device_id]
                 until {[llength [lmap d [[tacky client $acc] omemo trust_list -jid $other] {
                     if {[dict get $d device] != $dev || [dict get $d fingerprint] eq ""} continue

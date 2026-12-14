@@ -56,19 +56,19 @@ resolve).
 | test_bookmarks_autojoin.tcl | 10 | 10 / 0 / 0 | 10 / 0 / 0 | 10 / 0 / 0 | 10 / 0 / 0 | 10 / 0 / 0 |
 | test_calls.tcl | 12 | 0 / 0 / 12 | 0 / 0 / 12 | 0 / 0 / 12 | 0 / 0 / 12 | 0 / 0 / 12 |
 | test_calls_crossversion.tcl | 10 | 0 / 0 / 10 | 0 / 0 / 10 | 0 / 0 / 10 | 0 / 0 / 10 | 0 / 0 / 10 |
-| test_calls_elsewhere.tcl | 17 | 14 / 1 / 2 | 15 / 0 / 2 | 14 / 1 / 2 | 14 / 1 / 2 | 15 / 0 / 2 |
+| test_calls_elsewhere.tcl | 17 | 14 / 1 / 2 | 15 / 0 / 2 | 14 / 1 / 2 | 3 / 12 / 2 | 15 / 0 / 2 |
 | test_caps2.tcl | 2 | 2 / 0 / 0 | 2 / 0 / 0 | 2 / 0 / 0 | 2 / 0 / 0 | 2 / 0 / 0 |
 | test_carbons.tcl | 5 | 5 / 0 / 0 | 5 / 0 / 0 | 5 / 0 / 0 | 5 / 0 / 0 | 5 / 0 / 0 |
 | test_catchup.tcl | 5 | 4 / 1 / 0 | 5 / 0 / 0 | 5 / 0 / 0 | 5 / 0 / 0 | 5 / 0 / 0 |
-| test_catchup_e2e.tcl | 22 | 14 / 0 / 8 | 14 / 0 / 8 | 14 / 0 / 8 | 14 / 0 / 8 | 14 / 0 / 8 |
-| test_catchup_gaps.tcl | 2 | 1 / 1 / 0 | 2 / 0 / 0 | 1 / 1 / 0 | 1 / 1 / 0 | 2 / 0 / 0 |
+| test_catchup_e2e.tcl | 22 | 14 / 0 / 8 | 14 / 0 / 8 | 13 / 1 / 8 | 14 / 0 / 8 | 14 / 0 / 8 |
+| test_catchup_gaps.tcl | 2 | 1 / 1 / 0 | 2 / 0 / 0 | 0 / 2 / 0 | 1 / 1 / 0 | 2 / 0 / 0 |
 | test_catchup_history.tcl | 20 | 13 / 0 / 7 | 13 / 0 / 7 | 13 / 0 / 7 | 13 / 1 / 6 | 13 / 0 / 7 |
-| test_catchup_rooms.tcl | 8 | 4 / 2 / 2 | 5 / 0 / 3 | 4 / 2 / 2 | 1 / 7 / 0 | 5 / 0 / 3 |
+| test_catchup_rooms.tcl | 8 | 4 / 2 / 2 | 5 / 0 / 3 | 4 / 3 / 1 | 1 / 7 / 0 | 5 / 0 / 3 |
 | test_chat_unread.tcl | 1 | 1 / 0 / 0 | 1 / 0 / 0 | 1 / 0 / 0 | 1 / 0 / 0 | 1 / 0 / 0 |
 | test_chatlist_sync.tcl | 3 | 3 / 0 / 0 | 3 / 0 / 0 | 3 / 0 / 0 | 3 / 0 / 0 | 3 / 0 / 0 |
 | test_chatstates.tcl | 6 | 6 / 0 / 0 | 6 / 0 / 0 | 6 / 0 / 0 | 6 / 0 / 0 | 6 / 0 / 0 |
 | test_clients.tcl | 6 | 0 / 0 / 6 | 0 / 0 / 6 | 0 / 6 / 0 | 0 / 6 / 0 | 0 / 0 / 6 |
-| test_clock_skew.tcl | 3 | 2 / 0 / 1 | 2 / 0 / 1 | 2 / 0 / 1 | 2 / 0 / 1 | 2 / 0 / 1 |
+| test_clock_skew.tcl | 3 | 2 / 0 / 1 | 2 / 0 / 1 | 2 / 0 / 1 | 2 / 1 / 0 | 2 / 0 / 1 |
 | test_component.tcl | 6 | 6 / 0 / 0 | 6 / 0 / 0 | 6 / 0 / 0 | 5 / 1 / 0 | 6 / 0 / 0 |
 | test_component_lease.tcl | 3 | 2 / 1 / 0 | 2 / 1 / 0 | 1 / 2 / 0 | 1 / 2 / 0 | 3 / 0 / 0 |
 | test_connection.tcl | 12 | 12 / 0 / 0 | 12 / 0 / 0 | 12 / 0 / 0 | 12 / 0 / 0 | 12 / 0 / 0 |
@@ -78,7 +78,7 @@ resolve).
 | test_entity_answers.tcl | 7 | 7 / 0 / 0 | 7 / 0 / 0 | 7 / 0 / 0 | 7 / 0 / 0 | 7 / 0 / 0 |
 | test_ephemeral.tcl | 6 | 6 / 0 / 0 | 6 / 0 / 0 | 6 / 0 / 0 | 5 / 1 / 0 | 6 / 0 / 0 |
 | test_fast.tcl | 6 | 6 / 0 / 0 | 6 / 0 / 0 | 0 / 6 / 0 | 0 / 6 / 0 | 6 / 0 / 0 |
-| test_file.tcl | 11 | 0 / 0 / 11 | 0 / 0 / 11 | 0 / 0 / 11 | 0 / 0 / 11 | 0 / 0 / 11 |
+| test_file.tcl | 11 | 0 / 0 / 11 | 0 / 0 / 11 | 0 / 1 / 10 | 0 / 0 / 11 | 0 / 0 / 11 |
 | test_file_senders.tcl | 2 | 2 / 0 / 0 | 2 / 0 / 0 | 2 / 0 / 0 | 2 / 0 / 0 | 2 / 0 / 0 |
 | test_flaky_send.tcl | 9 | 9 / 0 / 0 | 9 / 0 / 0 | 9 / 0 / 0 | 9 / 0 / 0 | 9 / 0 / 0 |
 | test_gateway_register.tcl | 1 | 1 / 0 / 0 | 1 / 0 / 0 | 1 / 0 / 0 | 1 / 0 / 0 | 1 / 0 / 0 |
@@ -93,20 +93,20 @@ resolve).
 | test_interop_movim.tcl | 3 | 0 / 0 / 3 | 0 / 0 / 3 | 0 / 0 / 3 | 0 / 0 / 3 | 0 / 0 / 3 |
 | test_jinglefile_jet2.tcl | 2 | 0 / 0 / 2 | 0 / 0 / 2 | 0 / 0 / 2 | 0 / 0 / 2 | 0 / 0 / 2 |
 | test_jinglefile_p2p.tcl | 7 | 2 / 0 / 5 | 2 / 0 / 5 | 2 / 0 / 5 | 2 / 0 / 5 | 2 / 0 / 5 |
-| test_jinglefile_s5b.tcl | 3 | 0 / 0 / 3 | 0 / 0 / 3 | 0 / 0 / 3 | 0 / 0 / 3 | 0 / 0 / 3 |
+| test_jinglefile_s5b.tcl | 3 | 0 / 0 / 3 | 0 / 0 / 3 | 0 / 0 / 3 | 0 / 1 / 2 | 0 / 0 / 3 |
 | test_matrix_gateway.tcl | 13 | 0 / 13 / 0 | 13 / 0 / 0 | 0 / 13 / 0 | 0 / 13 / 0 | 13 / 0 / 0 |
 | test_matrix_key_backup.tcl | 3 | 0 / 3 / 0 | 3 / 0 / 0 | 0 / 3 / 0 | 0 / 3 / 0 | 3 / 0 / 0 |
 | test_mds.tcl | 8 | 8 / 0 / 0 | 8 / 0 / 0 | 2 / 6 / 0 | 1 / 7 / 0 | 8 / 0 / 0 |
 | test_megolm_dm.tcl | 9 | 0 / 0 / 9 | 0 / 0 / 9 | 0 / 0 / 9 | 0 / 0 / 9 | 0 / 0 / 9 |
-| test_megolm_keys.tcl | 10 | 0 / 0 / 10 | 0 / 0 / 10 | 0 / 0 / 10 | 0 / 0 / 10 | 0 / 0 / 10 |
+| test_megolm_keys.tcl | 10 | 0 / 0 / 10 | 0 / 0 / 10 | 0 / 0 / 10 | 0 / 1 / 9 | 0 / 0 / 10 |
 | test_megolm_mux.tcl | 11 | 0 / 0 / 11 | 0 / 0 / 11 | 0 / 0 / 11 | 0 / 0 / 11 | 0 / 0 / 11 |
 | test_megolm_room.tcl | 5 | 0 / 0 / 5 | 0 / 0 / 5 | 0 / 0 / 5 | 0 / 0 / 5 | 0 / 0 / 5 |
-| test_megolm_todevice.tcl | 4 | 0 / 0 / 4 | 0 / 0 / 4 | 0 / 0 / 4 | 0 / 0 / 4 | 0 / 0 / 4 |
+| test_megolm_todevice.tcl | 4 | 0 / 0 / 4 | 0 / 0 / 4 | 0 / 0 / 4 | 0 / 1 / 3 | 0 / 0 / 4 |
 | test_megolm_trust.tcl | 9 | 0 / 0 / 9 | 0 / 0 / 9 | 0 / 0 / 9 | 0 / 0 / 9 | 0 / 0 / 9 |
 | test_megolm_voice.tcl | 13 | 0 / 0 / 13 | 0 / 0 / 13 | 0 / 0 / 13 | 0 / 0 / 13 | 0 / 0 / 13 |
 | test_message.tcl | 14 | 14 / 0 / 0 | 13 / 1 / 0 | 14 / 0 / 0 | 11 / 3 / 0 | 14 / 0 / 0 |
 | test_message_delete.tcl | 1 | 1 / 0 / 0 | 1 / 0 / 0 | 1 / 0 / 0 | 0 / 1 / 0 | 1 / 0 / 0 |
-| test_microblog.tcl | 5 | 5 / 0 / 0 | 5 / 0 / 0 | 0 / 5 / 0 | 2 / 3 / 0 | 5 / 0 / 0 |
+| test_microblog.tcl | 5 | 5 / 0 / 0 | 5 / 0 / 0 | 0 / 5 / 0 | 3 / 2 / 0 | 5 / 0 / 0 |
 | test_mood_geoloc.tcl | 7 | 7 / 0 / 0 | 7 / 0 / 0 | 3 / 4 / 0 | 2 / 5 / 0 | 7 / 0 / 0 |
 | test_mtproto_gateway.tcl | 4 | 4 / 0 / 0 | 4 / 0 / 0 | 4 / 0 / 0 | 4 / 0 / 0 | 4 / 0 / 0 |
 | test_muc_captcha.tcl | 5 | 2 / 3 / 0 | 2 / 0 / 3 | 2 / 3 / 0 | 2 / 3 / 0 | 2 / 0 / 3 |
@@ -138,7 +138,7 @@ resolve).
 | test_oauth.tcl | 12 | 8 / 4 / 0 | 4 / 8 / 0 | 0 / 12 / 0 | 0 / 12 / 0 | 12 / 0 / 0 |
 | test_omemo.tcl | 11 | 11 / 0 / 0 | 11 / 0 / 0 | 11 / 0 / 0 | 11 / 0 / 0 | 11 / 0 / 0 |
 | test_omemo2_interop.tcl | 22 | 0 / 0 / 22 | 0 / 0 / 22 | 0 / 0 / 22 | 0 / 0 / 22 | 0 / 0 / 22 |
-| test_omemo_atm.tcl | 5 | 5 / 0 / 0 | 5 / 0 / 0 | 5 / 0 / 0 | 5 / 0 / 0 | 5 / 0 / 0 |
+| test_omemo_atm.tcl | 5 | 5 / 0 / 0 | 5 / 0 / 0 | 5 / 0 / 0 | 4 / 1 / 0 | 5 / 0 / 0 |
 | test_omemo_flood.tcl | 1 | 0 / 0 / 1 | 0 / 0 / 1 | 0 / 0 / 1 | 0 / 0 / 1 | 0 / 0 / 1 |
 | test_omemo_link.tcl | 1 | 1 / 0 / 0 | 1 / 0 / 0 | 0 / 1 / 0 | 0 / 1 / 0 | 1 / 0 / 0 |
 | test_omemo_peers.tcl | 2 | 2 / 0 / 0 | 2 / 0 / 0 | 2 / 0 / 0 | 2 / 0 / 0 | 2 / 0 / 0 |
@@ -154,7 +154,7 @@ resolve).
 | test_push_public.tcl | 4 | 4 / 0 / 0 | 4 / 0 / 0 | 1 / 3 / 0 | 4 / 0 / 0 | 4 / 0 / 0 |
 | test_reactions.tcl | 5 | 5 / 0 / 0 | 5 / 0 / 0 | 5 / 0 / 0 | 4 / 1 / 0 | 5 / 0 / 0 |
 | test_receipts.tcl | 4 | 4 / 0 / 0 | 4 / 0 / 0 | 4 / 0 / 0 | 4 / 0 / 0 | 4 / 0 / 0 |
-| test_register.tcl | 6 | 3 / 3 / 0 | 6 / 0 / 0 | 0 / 6 / 0 | 0 / 6 / 0 | 6 / 0 / 0 |
+| test_register.tcl | 6 | 3 / 3 / 0 | 6 / 0 / 0 | 0 / 6 / 0 | 2 / 4 / 0 | 6 / 0 / 0 |
 | test_register_invite.tcl | 3 | 2 / 1 / 0 | 2 / 1 / 0 | 1 / 2 / 0 | 1 / 2 / 0 | 3 / 0 / 0 |
 | test_replies.tcl | 6 | 6 / 0 / 0 | 6 / 0 / 0 | 6 / 0 / 0 | 6 / 0 / 0 | 6 / 0 / 0 |
 | test_retraction.tcl | 8 | 7 / 1 / 0 | 8 / 0 / 0 | 7 / 1 / 0 | 7 / 1 / 0 | 8 / 0 / 0 |
@@ -162,22 +162,22 @@ resolve).
 | test_roster.tcl | 2 | 2 / 0 / 0 | 2 / 0 / 0 | 1 / 1 / 0 | 0 / 2 / 0 | 2 / 0 / 0 |
 | test_sasl2_switch.tcl | 6 | 1 / 0 / 5 | 1 / 0 / 5 | 1 / 0 / 5 | 1 / 0 / 5 | 1 / 0 / 5 |
 | test_selfchat.tcl | 3 | 3 / 0 / 0 | 3 / 0 / 0 | 3 / 0 / 0 | 3 / 0 / 0 | 3 / 0 / 0 |
-| test_shared_pins.tcl | 6 | 6 / 0 / 0 | 6 / 0 / 0 | 6 / 0 / 0 | 6 / 0 / 0 | 6 / 0 / 0 |
+| test_shared_pins.tcl | 6 | 6 / 0 / 0 | 6 / 0 / 0 | 6 / 0 / 0 | 4 / 2 / 0 | 6 / 0 / 0 |
 | test_sm_window.tcl | 2 | 1 / 0 / 1 | 1 / 0 / 1 | 1 / 0 / 1 | 1 / 0 / 1 | 1 / 0 / 1 |
 | test_spaces.tcl | 3 | 1 / 2 / 0 | 3 / 0 / 0 | 1 / 2 / 0 | 3 / 0 / 0 | 3 / 0 / 0 |
 | test_special_jids.tcl | 3 | 3 / 0 / 0 | 3 / 0 / 0 | 3 / 0 / 0 | 3 / 0 / 0 | 3 / 0 / 0 |
-| test_stickers.tcl | 8 | 0 / 0 / 8 | 0 / 0 / 8 | 0 / 0 / 8 | 0 / 0 / 8 | 0 / 0 / 8 |
+| test_stickers.tcl | 8 | 0 / 0 / 8 | 0 / 0 / 8 | 0 / 1 / 7 | 0 / 1 / 7 | 0 / 0 / 8 |
 | test_strangers.tcl | 4 | 4 / 0 / 0 | 4 / 0 / 0 | 4 / 0 / 0 | 4 / 0 / 0 | 4 / 0 / 0 |
 | test_stream_caps.tcl | 2 | 0 / 0 / 2 | 0 / 0 / 2 | 0 / 0 / 2 | 0 / 0 / 2 | 0 / 0 / 2 |
 | test_subscription_one_action.tcl | 1 | 1 / 0 / 0 | 1 / 0 / 0 | 1 / 0 / 0 | 1 / 0 / 0 | 1 / 0 / 0 |
-| test_sync_store.tcl | 6 | 6 / 0 / 0 | 6 / 0 / 0 | 6 / 0 / 0 | 6 / 0 / 0 | 6 / 0 / 0 |
+| test_sync_store.tcl | 6 | 6 / 0 / 0 | 6 / 0 / 0 | 6 / 0 / 0 | 5 / 1 / 0 | 6 / 0 / 0 |
 | test_tier_keep.tcl | 7 | 7 / 0 / 0 | 7 / 0 / 0 | 2 / 5 / 0 | 5 / 2 / 0 | 7 / 0 / 0 |
 | test_two_devices.tcl | 4 | 4 / 0 / 0 | 4 / 0 / 0 | 4 / 0 / 0 | 3 / 1 / 0 | 4 / 0 / 0 |
 | test_vcard4.tcl | 6 | 6 / 0 / 0 | 6 / 0 / 0 | 6 / 0 / 0 | 6 / 0 / 0 | 6 / 0 / 0 |
 | test_verify.tcl | 3 | 3 / 0 / 0 | 3 / 0 / 0 | 3 / 0 / 0 | 3 / 0 / 0 | 3 / 0 / 0 |
-| test_wake_unread.tcl | 7 | 7 / 0 / 0 | 7 / 0 / 0 | 7 / 0 / 0 | 7 / 0 / 0 | 7 / 0 / 0 |
+| test_wake_unread.tcl | 7 | 7 / 0 / 0 | 7 / 0 / 0 | 7 / 0 / 0 | 0 / 7 / 0 | 7 / 0 / 0 |
 | test_webxdc.tcl | 2 | 1 / 0 / 1 | 1 / 0 / 1 | 1 / 0 / 1 | 1 / 0 / 1 | 1 / 0 / 1 |
-| **total** | **860** | **482 / 64 / 314** | **523 / 14 / 323** | **410 / 146 / 304** | **411 / 147 / 302** | **536 / 0 / 324** |
+| **total** | **860** | **482 / 64 / 314** | **523 / 14 / 323** | **408 / 151 / 301** | **392 / 171 / 297** | **536 / 0 / 324** |
 
 Dead cases, marked off every server: none.
 <!-- /stats:rigs -->
@@ -200,6 +200,7 @@ for any of them unless one is named.
 | `test_jinglefile_s5b.tcl` through-mod-proxy65 | `notOpenfire` | Openfire's XEP-0065 proxy (on its rig since 2026-12-14: found, its streamhost answered, the direct case passing) takes neither side's SOCKS5 connection; not settled. |
 | `test_active_chats.tcl` (all 9) | `notOpenfire` | The seeding's senders are a component's JIDs, and Openfire archives nothing they write to an account (a MAM query `with` one counts 0), besides stamping no stanza-id for the read points. |
 | `test_file.tcl` unicode-name-survives | `notMongoose` | The PUT URL MongooseIM signs for a name outside ASCII (percent-encoded) is refused 403 by its S3 store; ASCII names go through. |
+| `test_catchup_rooms.tcl` drop-while-walking | `notMongoose` | MongooseIM 6.10.0's `kickUserSession` ends no session it already holds for resumption, so the stream after the cut resumes (4 runs in 6, 2026-12-14), and the rooms' own unavailable presence behind `<resumed/>` (as for `test_catchup_gaps.tcl`) puts the account out of every room: the walks in line go with the rooms, which are whole again only after the rejoin. |
 
 What was ours or the rig's, and is fixed: `test_muc_threads.tcl` read its
 counts doubled on both servers because both cases used one room and these
@@ -212,6 +213,19 @@ server's own answer (no pre-approval on either; a roster name's newline
 a space on both); MongooseIM's rig serves RFC 7395 over TLS on a port of
 its own (`XMPP_WS_URL`, `test_sasl2_switch.tcl`) and allows outgoing s2s,
 so a domain nobody knows is refused as unreachable (`test_identify.tcl`).
+Four more MongooseIM failures of the same round, which came only late in
+a long run: `test_mds.tcl`'s two 1:1 cases read the node as soon as B's
+read point moved, which A's displayed marker moves too (its carbon), and
+MongooseIM's refusal of publish-options on a node that exists makes the
+item take five round trips, over a second late in a run (the cases wait
+for the item now); `test_own_notify.tcl` and `test_stickers.tcl`'s OMEMO
+room read the peer's device list before the peer had published it (each
+case's devices are new, and accounts that are no contacts get no event of
+a list, which is asked again only after 30 s), so the cases wait for the
+lists. And one was the library's: a resumed stream knew nothing of the
+account's PEP service until the next fresh one, so a private publish (a
+read point, a bookmark) waited a minute and was refused; the features
+known before the drop hold again at the resume since 1.4.0-rc4.
 
 Openfire's coverage (2026-12-14): every case marked `notOpenfire` was run
 on its rig with the mark lifted. Those it passed run there now: seven of
