@@ -50,7 +50,7 @@
 #   isChat JID              1 for one of this device's chats (offers too)
 #   chats_local             their JIDs
 #   entryState JID          {state S owner O ttl T peer BARE}
-#   Capable BARE            the contact may have a secret chat (ChatEntry.mtproto_capable)
+#   Capable BARE            the contact's gateway relays mtproto/1 (ChatEntry.mtproto_capable)
 #   OnMessage STANZA        1 for the gateway's offline nudge (§2.6), claimed
 #   claimsArchived NODE     1 for an archived nudge
 #   Send / SendFile / Resend / Retract / Displayed / ChatState / RefuseWrite
@@ -494,9 +494,11 @@ tacky::type tacky_mtproto {
     }
 
     # The contact (a transport's user) may have a secret chat: its caps, or
-    # its gateway's disco#info, carry the feature (§2.3).
+    # its gateway's disco#info, carry the feature (§2.3). What the gateway
+    # carries alone, not the installation setting mtproto_enabled: that
+    # gates the secret chats themselves (start, accept), while a front end
+    # also follows this word for the contact's web apps (mtprotoapps.tcl).
     method Capable {bare} {
-        if {![$self Enabled]} { return 0 }
         set bare [jid norm [jid bare $bare]]
         if {[string first @ $bare] < 0} { return 0 }
         if {[catch {$client roster transportUser $bare} t] || !$t} { return 0 }

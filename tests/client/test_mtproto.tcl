@@ -1009,6 +1009,17 @@ test mtproto-a-gateways-user-row-says-mtproto-capable \
             [dict get [::mtg::entry c nurse@capulet.lit] mtproto_capable]
     } -result {1 0}
 
+test mtproto-capable-is-not-gated-by-the-secret-chats-setting \
+    {mtproto_enabled 0 refuses secret chats only: the row of a gateway's user whose gateway carries the feature still says mtproto_capable, which a front end's web apps follow} \
+    {*}$::mtg::common -body {
+        c mtproto DiscoDomain tg.example ""
+        ::mtg::pump
+        [c cget -owner] setting set -key mtproto_enabled -value 0
+        c mtproto OnSetting mtproto_enabled 0
+        list [dict get [::mtg::entry c romeo@tg.example] mtproto_capable] [c mtproto Capable romeo@tg.example] \
+            [::mtg::code {c mtproto start -jid romeo@tg.example}]
+    } -result {1 1 {MTPROTO REFUSED disabled}}
+
 # ---- re-keying ------------------------------------------------------------------
 
 test mtproto-a-re-key-keeps-the-chat-and-its-picture \
