@@ -913,7 +913,7 @@ namespace eval ::test::active_chats {
         set Rec 0
         catch {tacky unlisten actrun}
         server_tacky_destroy
-        set ::tacky_message::ChatPeekChatsMax 500
+        set ::tacky_message::ChatPeekChatsMax 0
         set ::tacky_message::MaxCatchupPages $::test::active_chats::WalkPages
         set ::tacky_message::FirstWalkWindowUs [expr {30 * 86400 * 1000000}]
     }

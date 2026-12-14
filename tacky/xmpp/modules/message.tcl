@@ -302,6 +302,15 @@ tacky::type tacky_message {
     # How long a pass waits for this stream's roster fetch and read points
     # (the node's answer), which name the chats it asks; 0 never waits.
     typevariable ChatPeekWaitMs 5000
+    # How long a pass may take from its first query: past it the chats
+    # still to ask are let go and the pass ends as one that went through.
+    # What a `with` query costs is the server's: an index read on ejabberd
+    # with SQL (500 chats in seconds), a scan of the user's whole archive
+    # on Prosody's internal store, where a busy account's contacts would
+    # keep the server at it for minutes. The chats our read points name
+    # are asked first, so they are the ones the time goes to.
+    typevariable ChatPeekBudgetMs 20000
+    variable ChatPeekBegan 0
     # The pass in flight's number (0: none), its timer while it waits, the
     # chats still to ask, the queries out, its `start` bound, whether a query of it
     # failed (the pass is then run again at a later connect), and what it
@@ -2290,6 +2299,7 @@ tacky::type tacky_message {
         dict set ChatPeekStats chats [llength $ChatPeekQueue]
         set ChatPeekStart [FormatTimestampISO \
             [expr {[tacky::clock microseconds] - [$self FirstSyncWindowUs]}]]
+        set ChatPeekBegan [tacky::clock milliseconds]
         jlog debug "chat peeks: [llength $ChatPeekQueue] chats with no row to ask from $ChatPeekStart"
         $self PumpChatPeeks
     }
@@ -2349,6 +2359,7 @@ tacky::type tacky_message {
             set ChatPeekMissed 0
             set ChatPeekStats {chats 0 queries 0 stored 0}
             set ChatPeekStart [FormatTimestampISO $floor]
+            set ChatPeekBegan [tacky::clock milliseconds]
             set ChatPeekQueue {}
         }
         foreach chat $chats {
@@ -2362,6 +2373,11 @@ tacky::type tacky_message {
     }
 
     method PumpChatPeeks {} {
+        if {[llength $ChatPeekQueue] && $ChatPeekBudgetMs > 0
+                && [tacky::clock milliseconds] - $ChatPeekBegan > $ChatPeekBudgetMs} {
+            jlog inform "chat peeks: [llength $ChatPeekQueue] chats not asked, the pass took over $ChatPeekBudgetMs ms"
+            set ChatPeekQueue {}
+        }
         while {$ChatPeekOut < $ChatPeekAtOnce && [llength $ChatPeekQueue]} {
             set ChatPeekQueue [lassign $ChatPeekQueue chat]
             # The walk, a live message or the user got there first.

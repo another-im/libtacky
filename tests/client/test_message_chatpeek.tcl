@@ -17,6 +17,7 @@ set cp_common [tacky_env -mock conn -account $acc]
 proc cp_on {{waitMs 0}} {
     set ::tacky_message::ChatPeekChatsMax 500
     set ::tacky_message::ChatPeekWaitMs $waitMs
+    set ::tacky_message::ChatPeekBudgetMs 20000
 }
 
 proc cp_ready {} {
@@ -274,6 +275,20 @@ test chatpeek-four-at-a-time \
         while {[llength [cp_open]]} { tacky_mam_answer [lindex [cp_open] 0] {} true }
         list $first $second [llength [cp_asked]] [dict get [cp_status] state]
     } -result {4 {4 5} 6 done}
+
+test chatpeek-a-pass-over-its-time-lets-the-rest-go \
+    {a pass that has taken longer than ChatPeekBudgetMs asks no further chat and ends as one that went through: a slow archive is not kept at it} \
+    {*}$cp_common -body {
+        cp_on
+        set ::tacky_message::ChatPeekBudgetMs 50
+        foreach n {a b c d e f g h} { cp_contact $n@example.com }
+        cp_ready
+        cp_first_page
+        after 120 {set ::cp_slow 1}
+        vwait ::cp_slow
+        while {[llength [cp_open]]} { tacky_mam_answer [lindex [cp_open] 0] {} true }
+        list [llength [cp_asked]] [dict get [cp_status] state]
+    } -result {4 done}
 
 test chatpeek-chats-max-bounds-a-pass \
     {a pass asks ChatPeekChatsMax chats at most} \

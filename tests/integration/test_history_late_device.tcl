@@ -622,8 +622,12 @@ namespace eval ::test::history_late {
             set ::test::history_late::WalkPages $::tacky_message::MaxCatchupPages
             set ::tacky_message::MaxCatchupPages 4
             ::test::history_late::setupStrangers
+            # The peeks are off for the rigs (helpers.tcl server_tacky):
+            # this case is about them.
+            set ::tacky_message::ChatPeekChatsMax 500
         } \
         -cleanup {
+            set ::tacky_message::ChatPeekChatsMax 0
             set ::tacky_message::MaxCatchupPages $::test::history_late::WalkPages
             ::test::history_late::cleanup
         } \

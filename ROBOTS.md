@@ -1569,7 +1569,13 @@ read points name (XEP-0490 `urn:xmpp:mds:displayed:0`) -- is asked for its
 own newest page (`with` the contact, 10 results, the walk's `start`
 bound; one page of 50 before it when the first brought markers alone),
 four queries at a time (message.tcl StartChatPeeks); the walk and its
-`<CatchupDone>` are as they were, the peeks follow. The walk keeps its 1,000 items:
+`<CatchupDone>` are as they were, the peeks follow. A pass lasts 20 s at
+most (ChatPeekBudgetMs), the chats our read points name asked first: a
+`with` query is an index read on ejabberd with SQL and a scan of the
+whole archive on Prosody's internal store. The rig fixtures switch the
+peeks off (tests/integration/helpers.tcl server_tacky), as the unit
+fixtures do; test_active_chats.tcl and test_history_late_device.tcl
+switch them on. The walk keeps its 1,000 items:
 a smaller one lists the same chats (measured: 4 pages at half the bytes
 on a busy account), but an account with fewer items than the cap would
 no longer have its whole window read in the first run. A peeked page is filed as the page

@@ -120,6 +120,14 @@ proc server_tacky {args} {
         }
     }
     tacky_init -transient 1 {*}[server_args backend] {*}$args
+    # The chats' peeks (message.tcl StartChatPeeks) ask the archive for each
+    # roster contact with no row once a fresh store's first catch-up has
+    # ended, and file what comes: rows and queries no suite here counts on
+    # after its <CatchupDone> (test_file's "writes no row" found 17), on
+    # accounts every suite shares. Off for the rigs as for the unit
+    # fixtures (tests/client/helpers.tcl); test_active_chats.tcl and
+    # test_history_late_device.tcl switch them on for their own sign-ins.
+    catch {set ::tacky_message::ChatPeekChatsMax 0}
     # A rig without SASL2 (XMPP_NO_SASL2: with_prosody.sh --no-sasl2,
     # Openfire) needs no word on the accounts since 1.3.8: one added without
     # `sasl2` signs in over RFC 6120 SASL where SASL2 is not offered, its pin
