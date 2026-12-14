@@ -20,9 +20,10 @@ Fixed
   all within hours: a contact whose newest message was older had no row.
   After the walk each roster contact, and each chat our other devices'
   read points name (XEP-0490), that still has no row is asked for its own
-  newest page (`with`, 10 results, four queries at a time). An existing store is peeked the same way once, after
-  its next catch-up. The window is the new installation setting
-  `first_sync_days` (unset 30), the first walk's too.
+  newest page (`with`, 10 results, four queries at a time). An existing
+  store is peeked the same way once, after its next catch-up. The window
+  is the new installation setting `first_sync_days` (unset 30), the first
+  walk's too.
   Another device of ours, once verified, names the rest: a pull of its
   history asks its chats with `all='true'` (history/0, same namespace:
   every chat it has a message of, count 0 where it hands nothing over),
