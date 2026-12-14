@@ -433,27 +433,27 @@ test_livekit_is_on_with_its_crate_and_matrixrtc_off_on_its_own() {
     return 0
 }
 
-# MLS is not in 1.3 (parked for 1.4, tag park/mls-1.4): WITH_MLS=0 is still
+# MLS is not in 1.3 or 1.4 (parked for 1.5, tag park/mls-1.4): WITH_MLS=0 is still
 # accepted, WITH_MLS=1 stops the build, and no build file names the crate.
 test_mls_is_parked() {
     out=$($MAKE -s -f deps.mk WITH_MLS=0 config 2>&1) || { echo "WITH_MLS=0 refused: $out"; return 1; }
     case $out in *mls*) echo "config still lists mls: $out"; return 1 ;; esac
     if out=$($MAKE -s -f deps.mk WITH_MLS=1 config 2>&1); then echo "WITH_MLS=1 accepted: $out"; return 1; fi
-    case $out in *park/mls-1.4*) ;; *) echo "WITH_MLS=1 fails without saying why: $out"; return 1 ;; esac
+    case $out in *"parked for 1.5, tag park/mls-1.4"*) ;; *) echo "WITH_MLS=1 fails without saying why: $out"; return 1 ;; esac
     for f in Makefile deps.mk protocols.mk platforms/ios.mk platforms/windows.mk platforms/wasm.mk platforms/android.mk; do
         ! grep -q 'tacky-mls\|libtackymls' "$f" || { echo "$f still names MLS's crate or binding"; return 1; }
     done
     return 0
 }
 
-# OpenPGP is not in 1.3 either (parked for 1.4, tag park/mls-1.4):
+# OpenPGP is not in 1.3 or 1.4 either (parked for 1.5, tag park/mls-1.4):
 # WITH_OPENPGP=0 is still accepted, WITH_OPENPGP=1 stops the build, and no
 # build file passes tacky-crypto a feature or the shim an OpenPGP flag.
 test_openpgp_is_parked() {
     out=$($MAKE -s -f deps.mk WITH_OPENPGP=0 config 2>&1) || { echo "WITH_OPENPGP=0 refused: $out"; return 1; }
     case $out in *openpgp*) echo "config still lists openpgp: $out"; return 1 ;; esac
     if out=$($MAKE -s -f deps.mk WITH_OPENPGP=1 config 2>&1); then echo "WITH_OPENPGP=1 accepted: $out"; return 1; fi
-    case $out in *park/mls-1.4*) ;; *) echo "WITH_OPENPGP=1 fails without saying why: $out"; return 1 ;; esac
+    case $out in *"parked for 1.5, tag park/mls-1.4"*) ;; *) echo "WITH_OPENPGP=1 fails without saying why: $out"; return 1 ;; esac
     for f in Makefile deps.mk protocols.mk release.mk platforms/ios.mk platforms/windows.mk platforms/wasm.mk platforms/android.mk; do
         ! grep -q 'TACKY_CRYPTO_FEATURES\|TACKY_WITHOUT_OPENPGP\|PROTOCOLS_REPORTED' "$f" || {
             echo "$f still builds OpenPGP's switch"; return 1; }
