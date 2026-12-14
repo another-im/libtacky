@@ -69,6 +69,13 @@ namespace eval ::test::muc_threads_int {
         variable HOST
         variable ROMEO
         variable JULIET
+        variable ROOM
+        variable CHAT
+        # A room of its own for each case: MongooseIM and Openfire keep a
+        # room's archive after the room is gone, so a room the earlier case
+        # left would hand its six messages to this one's archive reader.
+        set ROOM "threadstest-[clock milliseconds]@conference.$HOST"
+        set CHAT "$ROOM?join"
         server_tacky
         tacky account add -acc $ROMEO -password romeopass -domain $HOST -username romeo
         tacky account add -acc $JULIET -password julietpass -domain $HOST -username juliet
