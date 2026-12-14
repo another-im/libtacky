@@ -176,8 +176,8 @@ resolve).
 | test_vcard4.tcl | 6 | 6 / 0 / 0 | 6 / 0 / 0 | 6 / 0 / 0 | 6 / 0 / 0 | 6 / 0 / 0 |
 | test_verify.tcl | 3 | 3 / 0 / 0 | 3 / 0 / 0 | 3 / 0 / 0 | 3 / 0 / 0 | 3 / 0 / 0 |
 | test_wake_unread.tcl | 7 | 7 / 0 / 0 | 7 / 0 / 0 | 7 / 0 / 0 | 0 / 7 / 0 | 7 / 0 / 0 |
-| test_webxdc.tcl | 2 | 1 / 0 / 1 | 1 / 0 / 1 | 1 / 0 / 1 | 1 / 0 / 1 | 1 / 0 / 1 |
-| **total** | **860** | **482 / 64 / 314** | **523 / 14 / 323** | **408 / 151 / 301** | **392 / 171 / 297** | **536 / 0 / 324** |
+| test_webxdc.tcl | 3 | 1 / 0 / 2 | 1 / 0 / 2 | 1 / 0 / 2 | 1 / 0 / 2 | 1 / 0 / 2 |
+| **total** | **861** | **482 / 64 / 315** | **523 / 14 / 324** | **408 / 151 / 302** | **392 / 171 / 298** | **536 / 0 / 325** |
 
 Dead cases, marked off every server: none.
 <!-- /stats:rigs -->
@@ -245,234 +245,252 @@ The last recorded run of every rig (`tests/servers/sharded.sh`, then
 table.
 
 <!-- stats:rigs-measured -->
-Measured on 2026-12-14 at commit `2842c5c6` by tests/servers/sharded.sh: Prosody 4 rigs, ejabberd 4 rigs.
+Measured on 2026-12-14 at commit `9ffbd716` by tests/servers/sharded.sh: Prosody 4 rigs, ejabberd 4 rigs, MongooseIM 2 rigs, Openfire 3 rigs.
 
 | server | passed | failed | skipped |
 |---|---:|---:|---:|
-| Prosody | 736 | 3 | 155 |
-| ejabberd | 795 | 2 | 97 |
+| Prosody | 727 | 13 | 155 |
+| ejabberd | 795 | 3 | 97 |
+| MongooseIM | 598 | 6 | 291 |
+| Openfire | 591 | 2 | 302 |
 
 Per suite (passed / failed / skipped), with what the skips named:
 
-| suite | Prosody | ejabberd |
-|---|---|---|
-| test_account_password.tcl | 3 / 0 / 1 (notProsody 1) | 4 / 0 / 0 |
-| test_active_chats.tcl | 9 / 0 / 0 | 9 / 0 / 0 |
-| test_album.tcl | 9 / 0 / 0 | 9 / 0 / 0 |
-| test_album_devices.tcl | 8 / 0 / 0 | 8 / 0 / 0 |
-| test_anonymous.tcl | 1 / 0 / 6 (anonymousPowRig 1, anonymousRig 4, anonymousSasl2Rig 1) | 4 / 0 / 3 (anonymousPowRig 1, anonymousSasl2Rig 1, noAnonymousRig 1) |
-| test_apps.tcl | 3 / 0 / 0 | 3 / 0 / 0 |
-| test_avatar.tcl | 11 / 1 / 0 | 12 / 0 / 0 |
-| test_avatar_offline.tcl | 1 / 0 / 0 | 1 / 0 / 0 |
-| test_blocking.tcl | 4 / 0 / 0 | 4 / 0 / 0 |
-| test_bookmarks.tcl | 5 / 0 / 0 | 5 / 0 / 0 |
-| test_bookmarks_autojoin.tcl | 10 / 0 / 0 | 10 / 0 / 0 |
-| test_calls.tcl | 11 / 0 / 1 (turnRig 1) | 12 / 0 / 0 |
-| test_calls_crossversion.tcl | 0 / 0 / 10 (crossPeer 10) | 0 / 0 / 10 (crossPeer 10) |
-| test_calls_elsewhere.tcl | 16 / 0 / 1 (notProsody 1) | 17 / 0 / 0 |
-| test_caps2.tcl | 2 / 0 / 0 | 2 / 0 / 0 |
-| test_carbons.tcl | 5 / 0 / 0 | 5 / 0 / 0 |
-| test_catchup.tcl | 4 / 0 / 1 (notProsody 1) | 5 / 0 / 0 |
-| test_catchup_e2e.tcl | 14 / 0 / 10 (ejabberdOnly 2, s2sRig 8) | 15 / 0 / 9 (mucOccupantId 1, s2sRig 8) |
-| test_catchup_gaps.tcl | 1 / 0 / 1 (notProsody 1) | 2 / 0 / 0 |
-| test_catchup_history.tcl | 20 / 0 / 0 | 20 / 0 / 0 |
-| test_catchup_rooms.tcl | 7 / 0 / 7 (notProsody 7) | 14 / 0 / 0 |
-| test_chat_unread.tcl | 1 / 0 / 0 | 1 / 0 / 0 |
-| test_chatlist_sync.tcl | 3 / 0 / 0 | 3 / 0 / 0 |
-| test_chatstates.tcl | 6 / 0 / 0 | 6 / 0 / 0 |
-| test_clients.tcl | 6 / 0 / 0 | 6 / 0 / 0 |
-| test_clock_skew.tcl | 3 / 0 / 0 | 3 / 0 / 0 |
-| test_component.tcl | 6 / 0 / 0 | 6 / 0 / 0 |
-| test_component_lease.tcl | 2 / 0 / 1 (notProsody 1) | 2 / 0 / 1 (notEjabberd 1) |
-| test_connection.tcl | 12 / 0 / 0 | 12 / 0 / 0 |
-| test_connection_interrupts.tcl | 15 / 0 / 2 (separateBind 1, serverCsi 1) | 15 / 0 / 2 (noServerCsi 1, separateBind 1) |
-| test_corrections.tcl | 8 / 1 / 0 | 8 / 1 / 0 |
-| test_delay.tcl | 3 / 0 / 0 | 3 / 0 / 0 |
-| test_entity_answers.tcl | 7 / 0 / 0 | 7 / 0 / 0 |
-| test_ephemeral.tcl | 6 / 0 / 0 | 6 / 0 / 0 |
-| test_fast.tcl | 6 / 0 / 0 | 6 / 0 / 0 |
-| test_file.tcl | 11 / 0 / 0 | 11 / 0 / 0 |
-| test_file_senders.tcl | 2 / 0 / 0 | 2 / 0 / 0 |
-| test_flaky_send.tcl | 18 / 0 / 0 | 18 / 0 / 0 |
-| test_gateway_register.tcl | 1 / 0 / 0 | 1 / 0 / 0 |
-| test_gateway_upload.tcl | 3 / 0 / 0 | 3 / 0 / 0 |
-| test_groupcall.tcl | 31 / 0 / 0 | 30 / 0 / 1 (withServer 1) |
-| test_groupcall_omemo.tcl | 7 / 0 / 0 | 7 / 0 / 0 |
-| test_groupcall_video.tcl | 10 / 0 / 0 | 10 / 0 / 0 |
-| test_history.tcl | 4 / 0 / 0 | 4 / 0 / 0 |
-| test_history_late_device.tcl | 4 / 0 / 0 | 4 / 0 / 0 |
-| test_identify.tcl | 6 / 0 / 0 | 6 / 0 / 0 |
-| test_interop_dino.tcl | 0 / 0 / 8 (withServer 8) | 0 / 0 / 8 (withServer 8) |
-| test_interop_movim.tcl | 0 / 0 / 3 (withServer 3) | 0 / 0 / 3 (withServer 3) |
-| test_jinglefile_jet2.tcl | 2 / 0 / 0 | 2 / 0 / 0 |
-| test_jinglefile_p2p.tcl | 6 / 0 / 1 (turnRig 1) | 7 / 0 / 0 |
-| test_jinglefile_s5b.tcl | 3 / 0 / 0 | 3 / 0 / 0 |
-| test_matrix_gateway.tcl | 0 / 0 / 13 (notProsody 13) | 13 / 0 / 0 |
-| test_matrix_key_backup.tcl | 0 / 0 / 3 (notProsody 3) | 3 / 0 / 0 |
-| test_mds.tcl | 8 / 0 / 0 | 8 / 0 / 0 |
-| test_megolm_dm.tcl | 8 / 0 / 1 (uploadOnDomain 1) | 8 / 0 / 1 (uploadOnDomain 1) |
-| test_megolm_keys.tcl | 9 / 0 / 1 (claimRig 1) | 9 / 0 / 1 (noClaimRig 1) |
-| test_megolm_mux.tcl | 0 / 0 / 11 (muxMegolm 11) | 0 / 0 / 11 (muxMegolm 11) |
-| test_megolm_room.tcl | 5 / 0 / 0 | 5 / 0 / 0 |
-| test_megolm_todevice.tcl | 4 / 0 / 0 | 4 / 0 / 0 |
-| test_megolm_trust.tcl | 9 / 0 / 0 | 9 / 0 / 0 |
-| test_megolm_voice.tcl | 0 / 0 / 13 (megolmVoiceRig 13) | 0 / 0 / 13 (megolmVoiceRig 13) |
-| test_message.tcl | 14 / 0 / 0 | 13 / 0 / 1 (notEjabberd 1) |
-| test_message_delete.tcl | 1 / 0 / 0 | 1 / 0 / 0 |
-| test_microblog.tcl | 5 / 0 / 0 | 5 / 0 / 0 |
-| test_mood_geoloc.tcl | 7 / 0 / 0 | 7 / 0 / 0 |
-| test_mtproto_gateway.tcl | 4 / 0 / 0 | 4 / 0 / 0 |
-| test_muc_captcha.tcl | 2 / 0 / 3 (notProsody 3) | 3 / 0 / 2 (roomPow 2) |
-| test_muc_config.tcl | 5 / 0 / 0 | 5 / 0 / 0 |
-| test_muc_edit.tcl | 5 / 0 / 0 | 5 / 0 / 0 |
-| test_muc_ghost.tcl | 0 / 0 / 5 (notProsody 5) | 0 / 0 / 5 (roomPow 5) |
-| test_muc_hats.tcl | 0 / 0 / 3 (notProsody 3) | 3 / 0 / 0 |
-| test_muc_invite.tcl | 9 / 0 / 2 (notProsody 2) | 10 / 0 / 1 (notEjabberd 1) |
-| test_muc_membership.tcl | 2 / 0 / 0 | 2 / 0 / 0 |
-| test_muc_mention.tcl | 4 / 0 / 0 | 3 / 0 / 1 (notEjabberd 1) |
-| test_muc_moderation.tcl | 10 / 0 / 0 | 10 / 0 / 0 |
-| test_muc_own_nick.tcl | 6 / 0 / 0 | 6 / 0 / 0 |
-| test_muc_own_presence.tcl | 2 / 0 / 0 | 2 / 0 / 0 |
-| test_muc_pm_nick.tcl | 3 / 0 / 0 | 3 / 0 / 0 |
-| test_muc_readers.tcl | 3 / 0 / 0 | 3 / 0 / 0 |
-| test_muc_rejoin.tcl | 25 / 0 / 0 | 25 / 0 / 0 |
-| test_muc_removal.tcl | 3 / 0 / 0 | 3 / 0 / 0 |
-| test_muc_server_joins.tcl | 10 / 0 / 5 (notProsody 5) | 8 / 1 / 6 (notEjabberd 6) |
-| test_muc_threads.tcl | 2 / 0 / 0 | 2 / 0 / 0 |
-| test_mucservice.tcl | 6 / 0 / 0 | 6 / 0 / 0 |
-| test_mucsub.tcl | 0 / 0 / 15 (notProsody 15) | 15 / 0 / 0 |
-| test_mute_sync.tcl | 5 / 0 / 0 | 5 / 0 / 0 |
-| test_mux_create.tcl | 2 / 0 / 0 | 2 / 0 / 0 |
-| test_mux_omemo.tcl | 6 / 0 / 2 (anonRig 1, s2sRig 1) | 7 / 0 / 1 (s2sRig 1) |
-| test_mux_perms.tcl | 0 / 0 / 1 (muxSelfPerms 1) | 0 / 0 / 1 (muxSelfPerms 1) |
-| test_mux_subreq.tcl | 1 / 0 / 0 | 1 / 0 / 0 |
-| test_mux_voice.tcl | 26 / 0 / 2 (muxVoiceChat 2) | 26 / 0 / 2 (muxVoiceChat 2) |
-| test_mux_voice_peer.tcl | 0 / 0 / 1 (muxVoicePeer 1) | 0 / 0 / 1 (muxVoicePeer 1) |
-| test_oauth.tcl | 8 / 0 / 4 (notProsody 4) | 4 / 0 / 8 (notEjabberd 8) |
-| test_omemo.tcl | 11 / 0 / 0 | 11 / 0 / 0 |
-| test_omemo2_interop.tcl | 22 / 0 / 0 | 22 / 0 / 0 |
-| test_omemo_atm.tcl | 5 / 0 / 0 | 5 / 0 / 0 |
-| test_omemo_flood.tcl | 0 / 0 / 1 (c2sShaped 1) | 0 / 0 / 1 (c2sShaped 1) |
-| test_omemo_link.tcl | 1 / 0 / 0 | 1 / 0 / 0 |
-| test_omemo_peers.tcl | 2 / 0 / 0 | 2 / 0 / 0 |
-| test_omemo_trust_start.tcl | 6 / 0 / 0 | 6 / 0 / 0 |
-| test_otr.tcl | 7 / 0 / 0 | 7 / 0 / 0 |
-| test_own_notify.tcl | 5 / 0 / 0 | 5 / 0 / 0 |
-| test_pep_access.tcl | 4 / 0 / 0 | 4 / 0 / 0 |
-| test_pep_statuses.tcl | 8 / 0 / 0 | 8 / 0 / 0 |
-| test_polls.tcl | 4 / 0 / 0 | 4 / 0 / 0 |
-| test_pte_reseal.tcl | 2 / 0 / 0 | 2 / 0 / 0 |
-| test_pubsub_generic.tcl | 2 / 0 / 0 | 2 / 0 / 0 |
-| test_push.tcl | 4 / 0 / 0 | 4 / 0 / 0 |
-| test_push_public.tcl | 4 / 0 / 0 | 4 / 0 / 0 |
-| test_reactions.tcl | 5 / 0 / 0 | 5 / 0 / 0 |
-| test_receipts.tcl | 4 / 0 / 0 | 4 / 0 / 0 |
-| test_register.tcl | 3 / 0 / 3 (notProsody 3) | 6 / 0 / 0 |
-| test_register_invite.tcl | 2 / 0 / 1 (notProsody 1) | 2 / 0 / 1 (notEjabberd 1) |
-| test_replies.tcl | 6 / 0 / 0 | 6 / 0 / 0 |
-| test_retraction.tcl | 7 / 0 / 1 (notProsody 1) | 8 / 0 / 0 |
-| test_room_resume.tcl | 0 / 0 / 4 (notProsody 4) | 4 / 0 / 0 |
-| test_roster.tcl | 2 / 0 / 0 | 2 / 0 / 0 |
-| test_sasl2_switch.tcl | 4 / 0 / 2 (noSasl2Rig 2) | 4 / 0 / 2 (noSasl2Rig 2) |
-| test_selfchat.tcl | 3 / 0 / 0 | 3 / 0 / 0 |
-| test_shared_pins.tcl | 6 / 0 / 0 | 6 / 0 / 0 |
-| test_sm_window.tcl | 1 / 0 / 1 (smShaped 1) | 1 / 0 / 1 (smShaped 1) |
-| test_spaces.tcl | 1 / 0 / 2 (notProsody 2) | 3 / 0 / 0 |
-| test_special_jids.tcl | 3 / 0 / 0 | 3 / 0 / 0 |
-| test_stickers.tcl | 7 / 1 / 0 | 8 / 0 / 0 |
-| test_strangers.tcl | 4 / 0 / 0 | 4 / 0 / 0 |
-| test_stream_caps.tcl | 0 / 0 / 2 (ejabberdOnly 2) | 2 / 0 / 0 |
-| test_subscription_one_action.tcl | 1 / 0 / 0 | 1 / 0 / 0 |
-| test_sync_store.tcl | 6 / 0 / 0 | 6 / 0 / 0 |
-| test_tier_keep.tcl | 7 / 0 / 0 | 7 / 0 / 0 |
-| test_two_devices.tcl | 4 / 0 / 0 | 4 / 0 / 0 |
-| test_vcard4.tcl | 6 / 0 / 0 | 6 / 0 / 0 |
-| test_verify.tcl | 3 / 0 / 0 | 3 / 0 / 0 |
-| test_wake_unread.tcl | 7 / 0 / 0 | 7 / 0 / 0 |
-| test_webxdc.tcl | 2 / 0 / 0 | 2 / 0 / 0 |
+| suite | Prosody | ejabberd | MongooseIM | Openfire |
+|---|---|---|---|---|
+| test_account_password.tcl | 3 / 0 / 1 (notProsody 1) | 4 / 0 / 0 | 2 / 0 / 2 (notMongoose 2) | 2 / 0 / 2 (notOpenfire 2) |
+| test_active_chats.tcl | 9 / 0 / 0 | 9 / 0 / 0 | 0 / 0 / 9 (notMongoose 9) | 0 / 0 / 9 (notOpenfire 9) |
+| test_album.tcl | 9 / 0 / 0 | 9 / 0 / 0 | 6 / 2 / 1 (notMongoose 1) | 8 / 0 / 1 (notOpenfire 1) |
+| test_album_devices.tcl | 8 / 0 / 0 | 8 / 0 / 0 | 8 / 0 / 0 | 8 / 0 / 0 |
+| test_anonymous.tcl | 1 / 0 / 6 (anonymousPowRig 1, anonymousRig 4, anonymousSasl2Rig 1) | 4 / 0 / 3 (anonymousPowRig 1, anonymousSasl2Rig 1, noAnonymousRig 1) | 0 / 0 / 7 (anonymousPowRig 1, anonymousRig 4, anonymousSasl2Rig 1, noAnonymousRig 1) | 0 / 0 / 7 (anonymousPowRig 1, anonymousRig 4, anonymousSasl2Rig 1, noAnonymousRig 1) |
+| test_apps.tcl | 3 / 0 / 0 | 3 / 0 / 0 | 3 / 0 / 0 | 3 / 0 / 0 |
+| test_avatar.tcl | 12 / 0 / 0 | 12 / 0 / 0 | 12 / 0 / 0 | 11 / 0 / 1 (notOpenfire 1) |
+| test_avatar_offline.tcl | 1 / 0 / 0 | 1 / 0 / 0 | 1 / 0 / 0 | 1 / 0 / 0 |
+| test_blocking.tcl | 4 / 0 / 0 | 4 / 0 / 0 | 4 / 0 / 0 | 3 / 0 / 1 (notOpenfire 1) |
+| test_bookmarks.tcl | 5 / 0 / 0 | 5 / 0 / 0 | 5 / 0 / 0 | 5 / 0 / 0 |
+| test_bookmarks_autojoin.tcl | 10 / 0 / 0 | 10 / 0 / 0 | 10 / 0 / 0 | 10 / 0 / 0 |
+| test_calls.tcl | 11 / 0 / 1 (turnRig 1) | 12 / 0 / 0 | 11 / 0 / 1 (turnRig 1) | 11 / 0 / 1 (turnRig 1) |
+| test_calls_crossversion.tcl | 0 / 0 / 10 (crossPeer 10) | 0 / 0 / 10 (crossPeer 10) | 0 / 0 / 10 (crossPeer 10) | 0 / 0 / 10 (crossPeer 10) |
+| test_calls_elsewhere.tcl | 16 / 0 / 1 (notProsody 1) | 17 / 0 / 0 | 16 / 0 / 1 (notMongoose 1) | 5 / 0 / 12 (notOpenfire 12) |
+| test_caps2.tcl | 2 / 0 / 0 | 2 / 0 / 0 | 2 / 0 / 0 | 2 / 0 / 0 |
+| test_carbons.tcl | 5 / 0 / 0 | 5 / 0 / 0 | 5 / 0 / 0 | 5 / 0 / 0 |
+| test_catchup.tcl | 4 / 0 / 1 (notProsody 1) | 5 / 0 / 0 | 5 / 0 / 0 | 5 / 0 / 0 |
+| test_catchup_e2e.tcl | 13 / 1 / 10 (ejabberdOnly 2, s2sRig 8) | 15 / 0 / 9 (mucOccupantId 1, s2sRig 8) | 13 / 0 / 11 (ejabberdOnly 2, notMongoose 1, s2sRig 8) | 14 / 0 / 10 (ejabberdOnly 2, s2sRig 8) |
+| test_catchup_gaps.tcl | 1 / 0 / 1 (notProsody 1) | 2 / 0 / 0 | 0 / 0 / 2 (notMongoose 2) | 1 / 0 / 1 (notOpenfire 1) |
+| test_catchup_history.tcl | 20 / 0 / 0 | 20 / 0 / 0 | 20 / 0 / 0 | 19 / 0 / 1 (notOpenfire 1) |
+| test_catchup_rooms.tcl | 7 / 0 / 7 (notProsody 7) | 14 / 0 / 0 | 6 / 0 / 8 (notMongoose 8) | 1 / 0 / 13 (notOpenfire 13) |
+| test_chat_unread.tcl | 1 / 0 / 0 | 1 / 0 / 0 | 1 / 0 / 0 | 1 / 0 / 0 |
+| test_chatlist_sync.tcl | 3 / 0 / 0 | 3 / 0 / 0 | 3 / 0 / 0 | 3 / 0 / 0 |
+| test_chatstates.tcl | 6 / 0 / 0 | 6 / 0 / 0 | 6 / 0 / 0 | 6 / 0 / 0 |
+| test_clients.tcl | 6 / 0 / 0 | 6 / 0 / 0 | 0 / 0 / 6 (notMongoose 6) | 0 / 0 / 6 (notOpenfire 6) |
+| test_clock_skew.tcl | 3 / 0 / 0 | 3 / 0 / 0 | 3 / 0 / 0 | 2 / 0 / 1 (notOpenfire 1) |
+| test_component.tcl | 6 / 0 / 0 | 6 / 0 / 0 | 6 / 0 / 0 | 5 / 0 / 1 (notOpenfire 1) |
+| test_component_lease.tcl | 2 / 0 / 1 (notProsody 1) | 2 / 0 / 1 (notEjabberd 1) | 1 / 0 / 2 (notMongoose 2) | 1 / 0 / 2 (notOpenfire 2) |
+| test_connection.tcl | 12 / 0 / 0 | 12 / 0 / 0 | 12 / 0 / 0 | 12 / 0 / 0 |
+| test_connection_interrupts.tcl | 15 / 0 / 2 (separateBind 1, serverCsi 1) | 15 / 0 / 2 (noServerCsi 1, separateBind 1) | 15 / 0 / 2 (noServerCsi 1, separateBind 1) | 16 / 0 / 1 (noServerCsi 1) |
+| test_corrections.tcl | 9 / 0 / 0 | 9 / 0 / 0 | 8 / 0 / 1 (notMongoose 1) | 8 / 0 / 1 (notOpenfire 1) |
+| test_delay.tcl | 3 / 0 / 0 | 3 / 0 / 0 | 3 / 0 / 0 | 3 / 0 / 0 |
+| test_entity_answers.tcl | 7 / 0 / 0 | 7 / 0 / 0 | 7 / 0 / 0 | 7 / 0 / 0 |
+| test_ephemeral.tcl | 6 / 0 / 0 | 6 / 0 / 0 | 6 / 0 / 0 | 5 / 0 / 1 (notOpenfire 1) |
+| test_fast.tcl | 6 / 0 / 0 | 6 / 0 / 0 | 0 / 0 / 6 (notMongoose 6) | 0 / 0 / 6 (notOpenfire 6) |
+| test_file.tcl | 11 / 0 / 0 | 11 / 0 / 0 | 10 / 0 / 1 (notMongoose 1) | 11 / 0 / 0 |
+| test_file_senders.tcl | 2 / 0 / 0 | 2 / 0 / 0 | 2 / 0 / 0 | 2 / 0 / 0 |
+| test_flaky_send.tcl | 18 / 0 / 0 | 18 / 0 / 0 | 18 / 0 / 0 | 18 / 0 / 0 |
+| test_gateway_register.tcl | 1 / 0 / 0 | 1 / 0 / 0 | 1 / 0 / 0 | 1 / 0 / 0 |
+| test_gateway_upload.tcl | 3 / 0 / 0 | 3 / 0 / 0 | 3 / 0 / 0 | 3 / 0 / 0 |
+| test_groupcall.tcl | 31 / 0 / 0 | 29 / 1 / 1 (withServer 1) | 29 / 0 / 2 (withServer 2) | 30 / 0 / 1 (withServer 1) |
+| test_groupcall_omemo.tcl | 7 / 0 / 0 | 7 / 0 / 0 | 7 / 0 / 0 | 7 / 0 / 0 |
+| test_groupcall_video.tcl | 10 / 0 / 0 | 10 / 0 / 0 | 10 / 0 / 0 | 10 / 0 / 0 |
+| test_history.tcl | 4 / 0 / 0 | 4 / 0 / 0 | 4 / 0 / 0 | 4 / 0 / 0 |
+| test_history_late_device.tcl | 4 / 0 / 0 | 4 / 0 / 0 | 4 / 0 / 0 | 3 / 0 / 1 (notOpenfire 1) |
+| test_identify.tcl | 6 / 0 / 0 | 6 / 0 / 0 | 6 / 0 / 0 | 6 / 0 / 0 |
+| test_interop_dino.tcl | 0 / 0 / 8 (withServer 8) | 0 / 0 / 8 (withServer 8) | 0 / 0 / 8 (withServer 8) | 0 / 0 / 8 (withServer 8) |
+| test_interop_movim.tcl | 0 / 0 / 3 (withServer 3) | 0 / 0 / 3 (withServer 3) | 0 / 0 / 3 (withServer 3) | 0 / 0 / 3 (withServer 3) |
+| test_jinglefile_jet2.tcl | 2 / 0 / 0 | 2 / 0 / 0 | 2 / 0 / 0 | 2 / 0 / 0 |
+| test_jinglefile_p2p.tcl | 6 / 0 / 1 (turnRig 1) | 7 / 0 / 0 | 6 / 0 / 1 (turnRig 1) | 6 / 0 / 1 (turnRig 1) |
+| test_jinglefile_s5b.tcl | 3 / 0 / 0 | 3 / 0 / 0 | 0 / 0 / 3 (proxy65 3) | 2 / 0 / 1 (notOpenfire 1) |
+| test_matrix_gateway.tcl | 0 / 0 / 13 (notProsody 13) | 13 / 0 / 0 | 0 / 0 / 13 (notMongoose 13) | 0 / 0 / 13 (notOpenfire 13) |
+| test_matrix_key_backup.tcl | 0 / 0 / 3 (notProsody 3) | 3 / 0 / 0 | 0 / 0 / 3 (notMongoose 3) | 0 / 0 / 3 (notOpenfire 3) |
+| test_mds.tcl | 8 / 0 / 0 | 8 / 0 / 0 | 2 / 0 / 6 (notMongoose 6) | 1 / 0 / 7 (notOpenfire 7) |
+| test_megolm_dm.tcl | 8 / 0 / 1 (uploadOnDomain 1) | 8 / 0 / 1 (uploadOnDomain 1) | 8 / 0 / 1 (uploadOnDomain 1) | 8 / 0 / 1 (uploadOnDomain 1) |
+| test_megolm_keys.tcl | 9 / 0 / 1 (claimRig 1) | 9 / 0 / 1 (noClaimRig 1) | 9 / 0 / 1 (claimRig 1) | 8 / 0 / 2 (claimRig 1, notOpenfire 1) |
+| test_megolm_mux.tcl | 0 / 0 / 11 (muxMegolm 11) | 0 / 0 / 11 (muxMegolm 11) | 0 / 0 / 11 (muxMegolm 11) | 0 / 0 / 11 (muxMegolm 11) |
+| test_megolm_room.tcl | 5 / 0 / 0 | 5 / 0 / 0 | 5 / 0 / 0 | 5 / 0 / 0 |
+| test_megolm_todevice.tcl | 4 / 0 / 0 | 4 / 0 / 0 | 4 / 0 / 0 | 3 / 0 / 1 (notOpenfire 1) |
+| test_megolm_trust.tcl | 9 / 0 / 0 | 9 / 0 / 0 | 9 / 0 / 0 | 9 / 0 / 0 |
+| test_megolm_voice.tcl | 0 / 0 / 13 (megolmVoiceRig 13) | 0 / 0 / 13 (megolmVoiceRig 13) | 0 / 0 / 13 (megolmVoiceRig 13) | 0 / 0 / 13 (megolmVoiceRig 13) |
+| test_message.tcl | 10 / 4 / 0 | 13 / 0 / 1 (notEjabberd 1) | 14 / 0 / 0 | 11 / 0 / 3 (notOpenfire 3) |
+| test_message_delete.tcl | 1 / 0 / 0 | 1 / 0 / 0 | 1 / 0 / 0 | 0 / 0 / 1 (notOpenfire 1) |
+| test_microblog.tcl | 5 / 0 / 0 | 5 / 0 / 0 | 0 / 0 / 5 (notMongoose 5) | 3 / 0 / 2 (notOpenfire 2) |
+| test_mood_geoloc.tcl | 7 / 0 / 0 | 7 / 0 / 0 | 3 / 0 / 4 (notMongoose 4) | 1 / 1 / 5 (notOpenfire 5) |
+| test_mtproto_gateway.tcl | 4 / 0 / 0 | 4 / 0 / 0 | 4 / 0 / 0 | 4 / 0 / 0 |
+| test_muc_captcha.tcl | 2 / 0 / 3 (notProsody 3) | 3 / 0 / 2 (roomPow 2) | 2 / 0 / 3 (notMongoose 3) | 2 / 0 / 3 (notOpenfire 3) |
+| test_muc_config.tcl | 5 / 0 / 0 | 5 / 0 / 0 | 4 / 0 / 1 (notMongoose 1) | 4 / 0 / 1 (notOpenfire 1) |
+| test_muc_edit.tcl | 5 / 0 / 0 | 5 / 0 / 0 | 3 / 0 / 2 (withServer 2) | 5 / 0 / 0 |
+| test_muc_ghost.tcl | 0 / 0 / 5 (notProsody 5) | 0 / 0 / 5 (roomPow 5) | 0 / 0 / 5 (notMongoose 5) | 0 / 0 / 5 (notOpenfire 5) |
+| test_muc_hats.tcl | 0 / 0 / 3 (notProsody 3) | 3 / 0 / 0 | 1 / 0 / 2 (notMongoose 2) | 0 / 0 / 3 (notOpenfire 3) |
+| test_muc_invite.tcl | 9 / 0 / 2 (notProsody 2) | 10 / 0 / 1 (notEjabberd 1) | 9 / 0 / 2 (notMongoose 2) | 8 / 0 / 3 (notOpenfire 3) |
+| test_muc_membership.tcl | 2 / 0 / 0 | 2 / 0 / 0 | 2 / 0 / 0 | 2 / 0 / 0 |
+| test_muc_mention.tcl | 4 / 0 / 0 | 3 / 0 / 1 (notEjabberd 1) | 0 / 0 / 4 (notMongoose 4) | 0 / 0 / 4 (notOpenfire 4) |
+| test_muc_moderation.tcl | 10 / 0 / 0 | 10 / 0 / 0 | 10 / 0 / 0 | 10 / 0 / 0 |
+| test_muc_own_nick.tcl | 6 / 0 / 0 | 6 / 0 / 0 | 4 / 0 / 2 (notMongoose 2) | 5 / 0 / 1 (notOpenfire 1) |
+| test_muc_own_presence.tcl | 2 / 0 / 0 | 2 / 0 / 0 | 2 / 0 / 0 | 2 / 0 / 0 |
+| test_muc_pm_nick.tcl | 3 / 0 / 0 | 3 / 0 / 0 | 2 / 0 / 1 (notMongoose 1) | 3 / 0 / 0 |
+| test_muc_readers.tcl | 3 / 0 / 0 | 3 / 0 / 0 | 2 / 0 / 1 (notMongoose 1) | 2 / 0 / 1 (notOpenfire 1) |
+| test_muc_rejoin.tcl | 25 / 0 / 0 | 25 / 0 / 0 | 23 / 1 / 1 (notMongoose 1) | 25 / 0 / 0 |
+| test_muc_removal.tcl | 3 / 0 / 0 | 3 / 0 / 0 | 3 / 0 / 0 | 3 / 0 / 0 |
+| test_muc_server_joins.tcl | 9 / 1 / 5 (notProsody 5) | 7 / 2 / 6 (notEjabberd 6) | 0 / 0 / 15 (notMongoose 15) | 6 / 1 / 8 (notOpenfire 8) |
+| test_muc_threads.tcl | 0 / 2 / 0 | 2 / 0 / 0 | 2 / 0 / 0 | 2 / 0 / 0 |
+| test_mucservice.tcl | 6 / 0 / 0 | 6 / 0 / 0 | 6 / 0 / 0 | 6 / 0 / 0 |
+| test_mucsub.tcl | 0 / 0 / 15 (notProsody 15) | 15 / 0 / 0 | 0 / 0 / 15 (notMongoose 15) | 0 / 0 / 15 (notOpenfire 15) |
+| test_mute_sync.tcl | 5 / 0 / 0 | 5 / 0 / 0 | 5 / 0 / 0 | 5 / 0 / 0 |
+| test_mux_create.tcl | 2 / 0 / 0 | 2 / 0 / 0 | 0 / 0 / 2 (muxRig 2) | 0 / 0 / 2 (muxRig 2) |
+| test_mux_omemo.tcl | 6 / 0 / 2 (anonRig 1, s2sRig 1) | 7 / 0 / 1 (s2sRig 1) | 0 / 0 / 8 (muxRig 8) | 0 / 0 / 8 (muxRig 8) |
+| test_mux_perms.tcl | 0 / 0 / 1 (muxSelfPerms 1) | 0 / 0 / 1 (muxSelfPerms 1) | 0 / 0 / 1 (muxSelfPerms 1) | 0 / 0 / 1 (muxSelfPerms 1) |
+| test_mux_subreq.tcl | 1 / 0 / 0 | 1 / 0 / 0 | 0 / 0 / 1 (muxRig 1) | 0 / 0 / 1 (muxRig 1) |
+| test_mux_voice.tcl | 26 / 0 / 2 (muxVoiceChat 2) | 26 / 0 / 2 (muxVoiceChat 2) | 0 / 0 / 28 (muxVoiceRig 28) | 0 / 0 / 28 (muxVoiceRig 28) |
+| test_mux_voice_peer.tcl | 0 / 0 / 1 (muxVoicePeer 1) | 0 / 0 / 1 (muxVoicePeer 1) | 0 / 0 / 1 (muxVoicePeer 1) | 0 / 0 / 1 (muxVoicePeer 1) |
+| test_oauth.tcl | 8 / 0 / 4 (notProsody 4) | 4 / 0 / 8 (notEjabberd 8) | 0 / 0 / 12 (notMongoose 12) | 0 / 0 / 12 (notOpenfire 12) |
+| test_omemo.tcl | 11 / 0 / 0 | 11 / 0 / 0 | 11 / 0 / 0 | 11 / 0 / 0 |
+| test_omemo2_interop.tcl | 22 / 0 / 0 | 22 / 0 / 0 | 22 / 0 / 0 | 22 / 0 / 0 |
+| test_omemo_atm.tcl | 5 / 0 / 0 | 5 / 0 / 0 | 5 / 0 / 0 | 4 / 0 / 1 (notOpenfire 1) |
+| test_omemo_flood.tcl | 0 / 0 / 1 (c2sShaped 1) | 0 / 0 / 1 (c2sShaped 1) | 0 / 0 / 1 (c2sShaped 1) | 0 / 0 / 1 (c2sShaped 1) |
+| test_omemo_link.tcl | 1 / 0 / 0 | 1 / 0 / 0 | 0 / 0 / 1 (notMongoose 1) | 0 / 0 / 1 (notOpenfire 1) |
+| test_omemo_peers.tcl | 2 / 0 / 0 | 2 / 0 / 0 | 2 / 0 / 0 | 2 / 0 / 0 |
+| test_omemo_trust_start.tcl | 6 / 0 / 0 | 6 / 0 / 0 | 5 / 1 / 0 | 6 / 0 / 0 |
+| test_otr.tcl | 7 / 0 / 0 | 7 / 0 / 0 | 7 / 0 / 0 | 5 / 0 / 2 (notOpenfire 2) |
+| test_own_notify.tcl | 5 / 0 / 0 | 5 / 0 / 0 | 5 / 0 / 0 | 5 / 0 / 0 |
+| test_pep_access.tcl | 4 / 0 / 0 | 4 / 0 / 0 | 4 / 0 / 0 | 3 / 0 / 1 (notOpenfire 1) |
+| test_pep_statuses.tcl | 8 / 0 / 0 | 8 / 0 / 0 | 8 / 0 / 0 | 8 / 0 / 0 |
+| test_polls.tcl | 0 / 4 / 0 | 4 / 0 / 0 | 0 / 0 / 4 (withServer 4) | 4 / 0 / 0 |
+| test_pte_reseal.tcl | 2 / 0 / 0 | 2 / 0 / 0 | 2 / 0 / 0 | 2 / 0 / 0 |
+| test_pubsub_generic.tcl | 2 / 0 / 0 | 2 / 0 / 0 | 2 / 0 / 0 | 2 / 0 / 0 |
+| test_push.tcl | 4 / 0 / 0 | 4 / 0 / 0 | 0 / 0 / 4 (notMongoose 4) | 4 / 0 / 0 |
+| test_push_public.tcl | 4 / 0 / 0 | 4 / 0 / 0 | 1 / 0 / 3 (notMongoose 3) | 4 / 0 / 0 |
+| test_reactions.tcl | 5 / 0 / 0 | 5 / 0 / 0 | 5 / 0 / 0 | 4 / 0 / 1 (notOpenfire 1) |
+| test_receipts.tcl | 4 / 0 / 0 | 4 / 0 / 0 | 4 / 0 / 0 | 4 / 0 / 0 |
+| test_register.tcl | 3 / 0 / 3 (notProsody 3) | 6 / 0 / 0 | 0 / 0 / 6 (notMongoose 6) | 2 / 0 / 4 (notOpenfire 4) |
+| test_register_invite.tcl | 2 / 0 / 1 (notProsody 1) | 2 / 0 / 1 (notEjabberd 1) | 1 / 0 / 2 (notMongoose 2) | 1 / 0 / 2 (notOpenfire 2) |
+| test_replies.tcl | 6 / 0 / 0 | 6 / 0 / 0 | 6 / 0 / 0 | 6 / 0 / 0 |
+| test_retraction.tcl | 7 / 0 / 1 (notProsody 1) | 8 / 0 / 0 | 6 / 1 / 1 (notMongoose 1) | 7 / 0 / 1 (notOpenfire 1) |
+| test_room_resume.tcl | 0 / 0 / 4 (notProsody 4) | 4 / 0 / 0 | 0 / 0 / 4 (notMongoose 4) | 0 / 0 / 4 (notOpenfire 4) |
+| test_roster.tcl | 2 / 0 / 0 | 2 / 0 / 0 | 1 / 0 / 1 (notMongoose 1) | 0 / 0 / 2 (notOpenfire 2) |
+| test_sasl2_switch.tcl | 4 / 0 / 2 (noSasl2Rig 2) | 4 / 0 / 2 (noSasl2Rig 2) | 4 / 0 / 2 (noSasl2Rig 2) | 3 / 0 / 3 (sasl2Rig 3) |
+| test_selfchat.tcl | 3 / 0 / 0 | 3 / 0 / 0 | 3 / 0 / 0 | 3 / 0 / 0 |
+| test_shared_pins.tcl | 6 / 0 / 0 | 6 / 0 / 0 | 6 / 0 / 0 | 4 / 0 / 2 (notOpenfire 2) |
+| test_sm_window.tcl | 1 / 0 / 1 (smShaped 1) | 1 / 0 / 1 (smShaped 1) | 1 / 0 / 1 (smShaped 1) | 1 / 0 / 1 (smShaped 1) |
+| test_spaces.tcl | 1 / 0 / 2 (notProsody 2) | 3 / 0 / 0 | 1 / 0 / 2 (notMongoose 2) | 3 / 0 / 0 |
+| test_special_jids.tcl | 3 / 0 / 0 | 3 / 0 / 0 | 3 / 0 / 0 | 3 / 0 / 0 |
+| test_stickers.tcl | 7 / 1 / 0 | 8 / 0 / 0 | 7 / 0 / 1 (notMongoose 1) | 7 / 0 / 1 (notOpenfire 1) |
+| test_strangers.tcl | 4 / 0 / 0 | 4 / 0 / 0 | 4 / 0 / 0 | 4 / 0 / 0 |
+| test_stream_caps.tcl | 0 / 0 / 2 (ejabberdOnly 2) | 2 / 0 / 0 | 0 / 0 / 2 (ejabberdOnly 2) | 0 / 0 / 2 (ejabberdOnly 2) |
+| test_subscription_one_action.tcl | 1 / 0 / 0 | 1 / 0 / 0 | 1 / 0 / 0 | 1 / 0 / 0 |
+| test_sync_store.tcl | 6 / 0 / 0 | 6 / 0 / 0 | 6 / 0 / 0 | 5 / 0 / 1 (notOpenfire 1) |
+| test_tier_keep.tcl | 7 / 0 / 0 | 7 / 0 / 0 | 2 / 0 / 5 (notMongoose 5) | 5 / 0 / 2 (notOpenfire 2) |
+| test_two_devices.tcl | 4 / 0 / 0 | 4 / 0 / 0 | 4 / 0 / 0 | 3 / 0 / 1 (notOpenfire 1) |
+| test_vcard4.tcl | 6 / 0 / 0 | 6 / 0 / 0 | 6 / 0 / 0 | 6 / 0 / 0 |
+| test_verify.tcl | 3 / 0 / 0 | 3 / 0 / 0 | 3 / 0 / 0 | 3 / 0 / 0 |
+| test_wake_unread.tcl | 7 / 0 / 0 | 7 / 0 / 0 | 6 / 1 / 0 | 0 / 0 / 7 (notOpenfire 7) |
+| test_webxdc.tcl | 3 / 0 / 0 | 3 / 0 / 0 | 3 / 0 / 0 | 3 / 0 / 0 |
 
-Skipped on every rig measured (74):
+Skipped on every rig measured (71):
 
-- `test_anonymous.tcl` anonymous-int-signs-in-over-sasl2-with-bind-2 (Prosody: anonymousSasl2Rig; ejabberd: anonymousSasl2Rig)
-- `test_anonymous.tcl` anonymous-int-solves-the-servers-proof-of-work (Prosody: anonymousPowRig; ejabberd: anonymousPowRig)
-- `test_calls_crossversion.tcl` cx-int-from-peer (Prosody: crossPeer; ejabberd: crossPeer)
-- `test_calls_crossversion.tcl` cx-int-peer-is-callable (Prosody: crossPeer; ejabberd: crossPeer)
-- `test_calls_crossversion.tcl` cx-int-quit (Prosody: crossPeer; ejabberd: crossPeer)
-- `test_calls_crossversion.tcl` cx-int-relay-only (Prosody: crossPeer; ejabberd: crossPeer)
-- `test_calls_crossversion.tcl` cx-int-video (Prosody: crossPeer; ejabberd: crossPeer)
-- `test_calls_crossversion.tcl` cx-int-voice (Prosody: crossPeer; ejabberd: crossPeer)
-- `test_calls_crossversion.tcl` cx-int-voice-comes-back-after-a-udp-outage (Prosody: crossPeer; ejabberd: crossPeer)
-- `test_calls_crossversion.tcl` cx-int-voice-heard-both-ways-after-a-udp-outage (Prosody: crossPeer; ejabberd: crossPeer)
-- `test_calls_crossversion.tcl` cx-int-voice-heard-both-ways-after-a-udp-outage-host-pairs (Prosody: crossPeer; ejabberd: crossPeer)
-- `test_calls_crossversion.tcl` cx-int-voice-omemo (Prosody: crossPeer; ejabberd: crossPeer)
-- `test_catchup_e2e.tcl` catchup-e2e-room-mucsub-omemo-while-away (Prosody: ejabberdOnly; ejabberd: mucOccupantId)
-- `test_catchup_e2e.tcl` catchup-e2e-s2s-device-list-and-bundles (Prosody: s2sRig; ejabberd: s2sRig)
-- `test_catchup_e2e.tcl` catchup-e2e-s2s-hibernated-then-app-restarted (Prosody: s2sRig; ejabberd: s2sRig)
-- `test_catchup_e2e.tcl` catchup-e2e-s2s-omemo-legacy-local-to-remote-over-a-page (Prosody: s2sRig; ejabberd: s2sRig)
-- `test_catchup_e2e.tcl` catchup-e2e-s2s-omemo-legacy-remote-to-local-over-a-page (Prosody: s2sRig; ejabberd: s2sRig)
-- `test_catchup_e2e.tcl` catchup-e2e-s2s-omemo-v2-local-to-remote-over-a-page (Prosody: s2sRig; ejabberd: s2sRig)
-- `test_catchup_e2e.tcl` catchup-e2e-s2s-omemo-v2-remote-to-local-over-a-page (Prosody: s2sRig; ejabberd: s2sRig)
-- `test_catchup_e2e.tcl` catchup-e2e-s2s-omemo-v2-without-subscription (Prosody: s2sRig; ejabberd: s2sRig)
-- `test_catchup_e2e.tcl` catchup-e2e-s2s-remote-hibernated-then-app-restarted (Prosody: s2sRig; ejabberd: s2sRig)
-- `test_connection_interrupts.tcl` auth-int-interrupt-004 (Prosody: separateBind; ejabberd: separateBind)
-- `test_interop_dino.tcl` dino-first-call-fails-closed-by-default (Prosody: withServer && dinoRig; ejabberd: withServer && dinoRig)
-- `test_interop_dino.tcl` dino-first-call-with-allow-clear (Prosody: withServer && dinoRig; ejabberd: withServer && dinoRig)
-- `test_interop_dino.tcl` dino-joins-our-call (Prosody: withServer && dinoRig; ejabberd: withServer && dinoRig)
-- `test_interop_dino.tcl` dino-omemo-chat-refuses-the-invite (Prosody: withServer && dinoRig; ejabberd: withServer && dinoRig)
-- `test_interop_dino.tcl` dino-room-call-first-time-sealed (Prosody: withServer && dinoRig; ejabberd: withServer && dinoRig)
-- `test_interop_dino.tcl` dino-starts-in-a-room (Prosody: withServer && dinoRig; ejabberd: withServer && dinoRig)
-- `test_interop_dino.tcl` dino-three-way (Prosody: withServer && dinoRig; ejabberd: withServer && dinoRig)
-- `test_interop_dino.tcl` dino-unsealed-asks-and-dino-leaves (Prosody: withServer && dinoRig; ejabberd: withServer && dinoRig)
-- `test_interop_movim.tcl` movim-leg-refused-without-allow-clear (Prosody: withServer && movimRig; ejabberd: withServer && movimRig)
-- `test_interop_movim.tcl` movim-starts-we-join (Prosody: withServer && movimRig; ejabberd: withServer && movimRig)
-- `test_interop_movim.tcl` movim-three-way (Prosody: withServer && movimRig; ejabberd: withServer && movimRig)
-- `test_megolm_dm.tcl` megolm-dm-image-preview (Prosody: uploadOnDomain; ejabberd: uploadOnDomain)
-- `test_megolm_mux.tcl` megolm-mux-channel (Prosody: muxMegolm; ejabberd: muxMegolm)
-- `test_megolm_mux.tcl` megolm-mux-channel-item (Prosody: muxMegolm; ejabberd: muxMegolm)
-- `test_megolm_mux.tcl` megolm-mux-channel-rotation-periods (Prosody: muxMegolm; ejabberd: muxMegolm)
-- `test_megolm_mux.tcl` megolm-mux-legacy-fallback (Prosody: muxMegolm; ejabberd: muxMegolm)
-- `test_megolm_mux.tcl` megolm-mux-legacy-lobby (Prosody: muxMegolm; ejabberd: muxMegolm)
-- `test_megolm_mux.tcl` megolm-mux-legacy-omemo (Prosody: muxMegolm; ejabberd: muxMegolm)
-- `test_megolm_mux.tcl` megolm-mux-no-to-device (Prosody: muxMegolm; ejabberd: muxMegolm)
-- `test_megolm_mux.tcl` megolm-mux-omemo-refuses-megolm (Prosody: muxMegolm; ejabberd: muxMegolm)
-- `test_megolm_mux.tcl` megolm-mux-refuses-omemo (Prosody: muxMegolm; ejabberd: muxMegolm)
-- `test_megolm_mux.tcl` megolm-mux-refuses-plain (Prosody: muxMegolm; ejabberd: muxMegolm)
-- `test_megolm_mux.tcl` megolm-mux-sas-declined (Prosody: muxMegolm; ejabberd: muxMegolm)
-- `test_megolm_voice.tcl` megolm-voice-authenticated (Prosody: megolmVoiceRig; ejabberd: megolmVoiceRig)
-- `test_megolm_voice.tcl` megolm-voice-blocked (Prosody: megolmVoiceRig; ejabberd: megolmVoiceRig)
-- `test_megolm_voice.tcl` megolm-voice-build (Prosody: megolmVoiceRig; ejabberd: megolmVoiceRig)
-- `test_megolm_voice.tcl` megolm-voice-chat (Prosody: megolmVoiceRig; ejabberd: megolmVoiceRig)
-- `test_megolm_voice.tcl` megolm-voice-held (Prosody: megolmVoiceRig; ejabberd: megolmVoiceRig)
-- `test_megolm_voice.tcl` megolm-voice-inactive (Prosody: megolmVoiceRig; ejabberd: megolmVoiceRig)
-- `test_megolm_voice.tcl` megolm-voice-leave (Prosody: megolmVoiceRig; ejabberd: megolmVoiceRig)
-- `test_megolm_voice.tcl` megolm-voice-newcomer (Prosody: megolmVoiceRig; ejabberd: megolmVoiceRig)
-- `test_megolm_voice.tcl` megolm-voice-rejoin (Prosody: megolmVoiceRig; ejabberd: megolmVoiceRig)
-- `test_megolm_voice.tcl` megolm-voice-resume (Prosody: megolmVoiceRig; ejabberd: megolmVoiceRig)
-- `test_megolm_voice.tcl` megolm-voice-room (Prosody: megolmVoiceRig; ejabberd: megolmVoiceRig)
-- `test_megolm_voice.tcl` megolm-voice-two (Prosody: megolmVoiceRig; ejabberd: megolmVoiceRig)
-- `test_megolm_voice.tcl` megolm-voice-unpublished (Prosody: megolmVoiceRig; ejabberd: megolmVoiceRig)
-- `test_muc_captcha.tcl` muc-captcha-int-ejabberd-join-and-follow-together (Prosody: notProsody; ejabberd: roomPow)
-- `test_muc_captcha.tcl` muc-captcha-int-ejabberd-room-proof-of-work-is-solved (Prosody: notProsody; ejabberd: roomPow)
-- `test_muc_ghost.tcl` muc-ghost-int-both-out (Prosody: notProsody; ejabberd: roomPow)
-- `test_muc_ghost.tcl` muc-ghost-int-captcha-limiter-join-is-retried (Prosody: notProsody; ejabberd: roomPow)
-- `test_muc_ghost.tcl` muc-ghost-int-mucsub-after-the-phone-leaves-fills-the-hole (Prosody: notProsody; ejabberd: roomPow)
-- `test_muc_ghost.tcl` muc-ghost-int-pc-out-phone-in (Prosody: notProsody; ejabberd: roomPow)
-- `test_muc_ghost.tcl` muc-ghost-int-unreflected-send-sends-the-pc-back-in (Prosody: notProsody; ejabberd: roomPow)
-- `test_mux_omemo.tcl` mux-omemo-7 (Prosody: s2sRig; ejabberd: s2sRig)
-- `test_mux_perms.tcl` mux-perms-1 (Prosody: muxSelfPerms; ejabberd: muxSelfPerms)
-- `test_mux_voice.tcl` mux-voice-chat (Prosody: muxVoiceChat; ejabberd: muxVoiceChat)
-- `test_mux_voice.tcl` mux-voice-chat-out (Prosody: muxVoiceChat; ejabberd: muxVoiceChat)
-- `test_mux_voice_peer.tcl` mux-voice-peer (Prosody: muxVoicePeer; ejabberd: muxVoicePeer)
-- `test_omemo_flood.tcl` omemo-flood-int-our-sends-not-held-up (Prosody: c2sShaped; ejabberd: c2sShaped)
-- `test_sasl2_switch.tcl` sasl2-int-default-signs-in-without-sasl2 (Prosody: noSasl2Rig; ejabberd: noSasl2Rig)
-- `test_sasl2_switch.tcl` sasl2-int-required-is-refused-without-sasl2-then-signs-in-turned-off (Prosody: noSasl2Rig; ejabberd: noSasl2Rig)
-- `test_sm_window.tcl` sm-window-shaped-server (Prosody: smShaped; ejabberd: smShaped)
+- `test_anonymous.tcl` anonymous-int-signs-in-over-sasl2-with-bind-2 (MongooseIM: anonymousSasl2Rig; Openfire: anonymousSasl2Rig; Prosody: anonymousSasl2Rig; ejabberd: anonymousSasl2Rig)
+- `test_anonymous.tcl` anonymous-int-solves-the-servers-proof-of-work (MongooseIM: anonymousPowRig; Openfire: anonymousPowRig; Prosody: anonymousPowRig; ejabberd: anonymousPowRig)
+- `test_calls_crossversion.tcl` cx-int-from-peer (MongooseIM: crossPeer; Openfire: crossPeer; Prosody: crossPeer; ejabberd: crossPeer)
+- `test_calls_crossversion.tcl` cx-int-peer-is-callable (MongooseIM: crossPeer; Openfire: crossPeer; Prosody: crossPeer; ejabberd: crossPeer)
+- `test_calls_crossversion.tcl` cx-int-quit (MongooseIM: crossPeer; Openfire: crossPeer; Prosody: crossPeer; ejabberd: crossPeer)
+- `test_calls_crossversion.tcl` cx-int-relay-only (MongooseIM: crossPeer; Openfire: crossPeer; Prosody: crossPeer; ejabberd: crossPeer)
+- `test_calls_crossversion.tcl` cx-int-video (MongooseIM: crossPeer; Openfire: crossPeer; Prosody: crossPeer; ejabberd: crossPeer)
+- `test_calls_crossversion.tcl` cx-int-voice (MongooseIM: crossPeer; Openfire: crossPeer; Prosody: crossPeer; ejabberd: crossPeer)
+- `test_calls_crossversion.tcl` cx-int-voice-comes-back-after-a-udp-outage (MongooseIM: crossPeer; Openfire: crossPeer; Prosody: crossPeer; ejabberd: crossPeer)
+- `test_calls_crossversion.tcl` cx-int-voice-heard-both-ways-after-a-udp-outage (MongooseIM: crossPeer; Openfire: crossPeer; Prosody: crossPeer; ejabberd: crossPeer)
+- `test_calls_crossversion.tcl` cx-int-voice-heard-both-ways-after-a-udp-outage-host-pairs (MongooseIM: crossPeer; Openfire: crossPeer; Prosody: crossPeer; ejabberd: crossPeer)
+- `test_calls_crossversion.tcl` cx-int-voice-omemo (MongooseIM: crossPeer; Openfire: crossPeer; Prosody: crossPeer; ejabberd: crossPeer)
+- `test_catchup_e2e.tcl` catchup-e2e-room-mucsub-omemo-while-away (MongooseIM: ejabberdOnly; Openfire: ejabberdOnly; Prosody: ejabberdOnly; ejabberd: mucOccupantId)
+- `test_catchup_e2e.tcl` catchup-e2e-s2s-device-list-and-bundles (MongooseIM: s2sRig; Openfire: s2sRig; Prosody: s2sRig; ejabberd: s2sRig)
+- `test_catchup_e2e.tcl` catchup-e2e-s2s-hibernated-then-app-restarted (MongooseIM: s2sRig; Openfire: s2sRig; Prosody: s2sRig; ejabberd: s2sRig)
+- `test_catchup_e2e.tcl` catchup-e2e-s2s-omemo-legacy-local-to-remote-over-a-page (MongooseIM: s2sRig; Openfire: s2sRig; Prosody: s2sRig; ejabberd: s2sRig)
+- `test_catchup_e2e.tcl` catchup-e2e-s2s-omemo-legacy-remote-to-local-over-a-page (MongooseIM: s2sRig; Openfire: s2sRig; Prosody: s2sRig; ejabberd: s2sRig)
+- `test_catchup_e2e.tcl` catchup-e2e-s2s-omemo-v2-local-to-remote-over-a-page (MongooseIM: s2sRig; Openfire: s2sRig; Prosody: s2sRig; ejabberd: s2sRig)
+- `test_catchup_e2e.tcl` catchup-e2e-s2s-omemo-v2-remote-to-local-over-a-page (MongooseIM: s2sRig; Openfire: s2sRig; Prosody: s2sRig; ejabberd: s2sRig)
+- `test_catchup_e2e.tcl` catchup-e2e-s2s-omemo-v2-without-subscription (MongooseIM: s2sRig; Openfire: s2sRig; Prosody: s2sRig; ejabberd: s2sRig)
+- `test_catchup_e2e.tcl` catchup-e2e-s2s-remote-hibernated-then-app-restarted (MongooseIM: s2sRig; Openfire: s2sRig; Prosody: s2sRig; ejabberd: s2sRig)
+- `test_interop_dino.tcl` dino-first-call-fails-closed-by-default (MongooseIM: withServer && dinoRig; Openfire: withServer && dinoRig; Prosody: withServer && dinoRig; ejabberd: withServer && dinoRig)
+- `test_interop_dino.tcl` dino-first-call-with-allow-clear (MongooseIM: withServer && dinoRig; Openfire: withServer && dinoRig; Prosody: withServer && dinoRig; ejabberd: withServer && dinoRig)
+- `test_interop_dino.tcl` dino-joins-our-call (MongooseIM: withServer && dinoRig; Openfire: withServer && dinoRig; Prosody: withServer && dinoRig; ejabberd: withServer && dinoRig)
+- `test_interop_dino.tcl` dino-omemo-chat-refuses-the-invite (MongooseIM: withServer && dinoRig; Openfire: withServer && dinoRig; Prosody: withServer && dinoRig; ejabberd: withServer && dinoRig)
+- `test_interop_dino.tcl` dino-room-call-first-time-sealed (MongooseIM: withServer && dinoRig; Openfire: withServer && dinoRig; Prosody: withServer && dinoRig; ejabberd: withServer && dinoRig)
+- `test_interop_dino.tcl` dino-starts-in-a-room (MongooseIM: withServer && dinoRig; Openfire: withServer && dinoRig; Prosody: withServer && dinoRig; ejabberd: withServer && dinoRig)
+- `test_interop_dino.tcl` dino-three-way (MongooseIM: withServer && dinoRig; Openfire: withServer && dinoRig; Prosody: withServer && dinoRig; ejabberd: withServer && dinoRig)
+- `test_interop_dino.tcl` dino-unsealed-asks-and-dino-leaves (MongooseIM: withServer && dinoRig; Openfire: withServer && dinoRig; Prosody: withServer && dinoRig; ejabberd: withServer && dinoRig)
+- `test_interop_movim.tcl` movim-leg-refused-without-allow-clear (MongooseIM: withServer && movimRig; Openfire: withServer && movimRig; Prosody: withServer && movimRig; ejabberd: withServer && movimRig)
+- `test_interop_movim.tcl` movim-starts-we-join (MongooseIM: withServer && movimRig; Openfire: withServer && movimRig; Prosody: withServer && movimRig; ejabberd: withServer && movimRig)
+- `test_interop_movim.tcl` movim-three-way (MongooseIM: withServer && movimRig; Openfire: withServer && movimRig; Prosody: withServer && movimRig; ejabberd: withServer && movimRig)
+- `test_megolm_dm.tcl` megolm-dm-image-preview (MongooseIM: uploadOnDomain; Openfire: uploadOnDomain; Prosody: uploadOnDomain; ejabberd: uploadOnDomain)
+- `test_megolm_mux.tcl` megolm-mux-channel (MongooseIM: muxMegolm; Openfire: muxMegolm; Prosody: muxMegolm; ejabberd: muxMegolm)
+- `test_megolm_mux.tcl` megolm-mux-channel-item (MongooseIM: muxMegolm; Openfire: muxMegolm; Prosody: muxMegolm; ejabberd: muxMegolm)
+- `test_megolm_mux.tcl` megolm-mux-channel-rotation-periods (MongooseIM: muxMegolm; Openfire: muxMegolm; Prosody: muxMegolm; ejabberd: muxMegolm)
+- `test_megolm_mux.tcl` megolm-mux-legacy-fallback (MongooseIM: muxMegolm; Openfire: muxMegolm; Prosody: muxMegolm; ejabberd: muxMegolm)
+- `test_megolm_mux.tcl` megolm-mux-legacy-lobby (MongooseIM: muxMegolm; Openfire: muxMegolm; Prosody: muxMegolm; ejabberd: muxMegolm)
+- `test_megolm_mux.tcl` megolm-mux-legacy-omemo (MongooseIM: muxMegolm; Openfire: muxMegolm; Prosody: muxMegolm; ejabberd: muxMegolm)
+- `test_megolm_mux.tcl` megolm-mux-no-to-device (MongooseIM: muxMegolm; Openfire: muxMegolm; Prosody: muxMegolm; ejabberd: muxMegolm)
+- `test_megolm_mux.tcl` megolm-mux-omemo-refuses-megolm (MongooseIM: muxMegolm; Openfire: muxMegolm; Prosody: muxMegolm; ejabberd: muxMegolm)
+- `test_megolm_mux.tcl` megolm-mux-refuses-omemo (MongooseIM: muxMegolm; Openfire: muxMegolm; Prosody: muxMegolm; ejabberd: muxMegolm)
+- `test_megolm_mux.tcl` megolm-mux-refuses-plain (MongooseIM: muxMegolm; Openfire: muxMegolm; Prosody: muxMegolm; ejabberd: muxMegolm)
+- `test_megolm_mux.tcl` megolm-mux-sas-declined (MongooseIM: muxMegolm; Openfire: muxMegolm; Prosody: muxMegolm; ejabberd: muxMegolm)
+- `test_megolm_voice.tcl` megolm-voice-authenticated (MongooseIM: megolmVoiceRig; Openfire: megolmVoiceRig; Prosody: megolmVoiceRig; ejabberd: megolmVoiceRig)
+- `test_megolm_voice.tcl` megolm-voice-blocked (MongooseIM: megolmVoiceRig; Openfire: megolmVoiceRig; Prosody: megolmVoiceRig; ejabberd: megolmVoiceRig)
+- `test_megolm_voice.tcl` megolm-voice-build (MongooseIM: megolmVoiceRig; Openfire: megolmVoiceRig; Prosody: megolmVoiceRig; ejabberd: megolmVoiceRig)
+- `test_megolm_voice.tcl` megolm-voice-chat (MongooseIM: megolmVoiceRig; Openfire: megolmVoiceRig; Prosody: megolmVoiceRig; ejabberd: megolmVoiceRig)
+- `test_megolm_voice.tcl` megolm-voice-held (MongooseIM: megolmVoiceRig; Openfire: megolmVoiceRig; Prosody: megolmVoiceRig; ejabberd: megolmVoiceRig)
+- `test_megolm_voice.tcl` megolm-voice-inactive (MongooseIM: megolmVoiceRig; Openfire: megolmVoiceRig; Prosody: megolmVoiceRig; ejabberd: megolmVoiceRig)
+- `test_megolm_voice.tcl` megolm-voice-leave (MongooseIM: megolmVoiceRig; Openfire: megolmVoiceRig; Prosody: megolmVoiceRig; ejabberd: megolmVoiceRig)
+- `test_megolm_voice.tcl` megolm-voice-newcomer (MongooseIM: megolmVoiceRig; Openfire: megolmVoiceRig; Prosody: megolmVoiceRig; ejabberd: megolmVoiceRig)
+- `test_megolm_voice.tcl` megolm-voice-rejoin (MongooseIM: megolmVoiceRig; Openfire: megolmVoiceRig; Prosody: megolmVoiceRig; ejabberd: megolmVoiceRig)
+- `test_megolm_voice.tcl` megolm-voice-resume (MongooseIM: megolmVoiceRig; Openfire: megolmVoiceRig; Prosody: megolmVoiceRig; ejabberd: megolmVoiceRig)
+- `test_megolm_voice.tcl` megolm-voice-room (MongooseIM: megolmVoiceRig; Openfire: megolmVoiceRig; Prosody: megolmVoiceRig; ejabberd: megolmVoiceRig)
+- `test_megolm_voice.tcl` megolm-voice-two (MongooseIM: megolmVoiceRig; Openfire: megolmVoiceRig; Prosody: megolmVoiceRig; ejabberd: megolmVoiceRig)
+- `test_megolm_voice.tcl` megolm-voice-unpublished (MongooseIM: megolmVoiceRig; Openfire: megolmVoiceRig; Prosody: megolmVoiceRig; ejabberd: megolmVoiceRig)
+- `test_muc_captcha.tcl` muc-captcha-int-ejabberd-join-and-follow-together (MongooseIM: notMongoose; Openfire: notOpenfire; Prosody: notProsody; ejabberd: roomPow)
+- `test_muc_captcha.tcl` muc-captcha-int-ejabberd-room-proof-of-work-is-solved (MongooseIM: notMongoose; Openfire: notOpenfire; Prosody: notProsody; ejabberd: roomPow)
+- `test_muc_ghost.tcl` muc-ghost-int-both-out (MongooseIM: notMongoose; Openfire: notOpenfire; Prosody: notProsody; ejabberd: roomPow)
+- `test_muc_ghost.tcl` muc-ghost-int-captcha-limiter-join-is-retried (MongooseIM: notMongoose; Openfire: notOpenfire; Prosody: notProsody; ejabberd: roomPow)
+- `test_muc_ghost.tcl` muc-ghost-int-mucsub-after-the-phone-leaves-fills-the-hole (MongooseIM: notMongoose; Openfire: notOpenfire; Prosody: notProsody; ejabberd: roomPow)
+- `test_muc_ghost.tcl` muc-ghost-int-pc-out-phone-in (MongooseIM: notMongoose; Openfire: notOpenfire; Prosody: notProsody; ejabberd: roomPow)
+- `test_muc_ghost.tcl` muc-ghost-int-unreflected-send-sends-the-pc-back-in (MongooseIM: notMongoose; Openfire: notOpenfire; Prosody: notProsody; ejabberd: roomPow)
+- `test_mux_omemo.tcl` mux-omemo-7 (MongooseIM: muxRig; Openfire: muxRig; Prosody: s2sRig; ejabberd: s2sRig)
+- `test_mux_perms.tcl` mux-perms-1 (MongooseIM: muxSelfPerms; Openfire: muxSelfPerms; Prosody: muxSelfPerms; ejabberd: muxSelfPerms)
+- `test_mux_voice.tcl` mux-voice-chat (MongooseIM: muxVoiceRig; Openfire: muxVoiceRig; Prosody: muxVoiceChat; ejabberd: muxVoiceChat)
+- `test_mux_voice.tcl` mux-voice-chat-out (MongooseIM: muxVoiceRig; Openfire: muxVoiceRig; Prosody: muxVoiceChat; ejabberd: muxVoiceChat)
+- `test_mux_voice_peer.tcl` mux-voice-peer (MongooseIM: muxVoicePeer; Openfire: muxVoicePeer; Prosody: muxVoicePeer; ejabberd: muxVoicePeer)
+- `test_omemo_flood.tcl` omemo-flood-int-our-sends-not-held-up (MongooseIM: c2sShaped; Openfire: c2sShaped; Prosody: c2sShaped; ejabberd: c2sShaped)
+- `test_sm_window.tcl` sm-window-shaped-server (MongooseIM: smShaped; Openfire: smShaped; Prosody: smShaped; ejabberd: smShaped)
 
 Failed in this run:
 
-- Prosody `test_avatar.tcl` avatar-int-jpeg-with-its-png
-- Prosody `test_corrections.tcl` corrections-int-a-late-correction-makes-a-read-message-unread-again
+- Prosody `test_catchup_e2e.tcl` catchup-e2e-room-fresh-bind-mid-walk
+- Prosody `test_message.tcl` message-int-catchup-populates
+- Prosody `test_message.tcl` message-int-reconnect-overlap-clears-hole
+- Prosody `test_message.tcl` message-int-edit-react-retract-by-id
+- Prosody `test_message.tcl` message-int-forward-inner-message-is-jabber-client
+- Prosody `test_muc_server_joins.tcl` muc-server-joins-int-second-device-same-nick-prosody
+- Prosody `test_muc_threads.tcl` muc-int-threads-live
+- Prosody `test_muc_threads.tcl` muc-int-threads-from-the-archive
+- Prosody `test_polls.tcl` polls-int-a-poll-and-its-votes
+- Prosody `test_polls.tcl` polls-int-close-and-a-late-joiner
+- Prosody `test_polls.tcl` polls-int-the-room-archive-gives-a-message-by-its-id
+- Prosody `test_polls.tcl` polls-int-results-iq-asks-the-creator
 - Prosody `test_stickers.tcl` stickers-int-encrypted-sticker-goes-with-a-picture-fallback
-- ejabberd `test_corrections.tcl` corrections-int-a-late-correction-makes-a-read-message-unread-again
-- ejabberd `test_muc_server_joins.tcl` muc-server-joins-int-rename-into-own-other-device-ejabberd
+- ejabberd `test_groupcall.tcl` groupcall-int-leave
+- ejabberd `test_muc_server_joins.tcl` muc-server-joins-int-second-device-same-nick-ejabberd
+- ejabberd `test_muc_server_joins.tcl` muc-server-joins-int-shared-nick-one-renames-ejabberd
+- MongooseIM `test_album.tcl` album-int-desktop-form-reaches-the-peer-as-one-album
+- MongooseIM `test_album.tcl` album-int-forward-some-files
+- MongooseIM `test_muc_rejoin.tcl` muc-rejoin-join-while-down-long-resumed
+- MongooseIM `test_omemo_trust_start.tcl` omemo-trust-start-int-verified-through-the-verified-tier
+- MongooseIM `test_retraction.tcl` retraction-int-under-omemo-2-rides-inside-the-envelope
+- MongooseIM `test_wake_unread.tcl` wake-unread-offline-displayed
+- Openfire `test_mood_geoloc.tcl` mood-int-contact-receives-the-mood-and-the-status
+- Openfire `test_muc_server_joins.tcl` muc-server-joins-int-kick-of-a-shared-nick
 <!-- /stats:rigs-measured -->

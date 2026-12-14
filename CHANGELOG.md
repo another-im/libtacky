@@ -1,5 +1,49 @@
 # Changes
 
+## 1.4.0-rc4 — 2026-12-14
+
+The fourth release candidate of the 1.4 line; no C ABI change. Read points
+go out only when the node needs them, a resumed stream keeps its PEP
+service, and a gateway's Retry can turn a notice into its file. Openfire
+now gates a release beside Prosody and ejabberd. The update from 1.3.x
+stays one-way, as 1.4.0-beta1 says.
+
+Added
+- **A correction can bring a file to a notice.** A sender's correction
+  carrying files (XEP-0447, XEP-0385, XEP-0066) gives them to a row that
+  held none, so a gateway's notice of a file it could not bridge becomes
+  that file once its XEP-0439 Retry fetched it; a row's own files are
+  never replaced. The sender's error bounce of a press of ours
+  (`message select_action`) is the new event message `<ActionRefused>`
+  with its condition and words (the newest 64 presses remembered, in
+  memory only), so a host can stop waiting and say why.
+
+Changed
+- The XEP-0490 read points live in mds.tcl and the server clock offset
+  in serverclock.tcl (a refactor; no behaviour change).
+
+Fixed
+- **No read point is published that the node did not need.** A read made
+  while the stream is down, or before this stream's fetch of the node is
+  answered, is held and weighed once the node is known; a point at or
+  behind the node's item goes nowhere. Through 1.4.0-rc3 such reads went
+  out later, or all again after a fresh bind, and the server took each as
+  a read made now, withdrawing the account's notices of the chat on its
+  other devices.
+- **A resumed stream (XEP-0198) knows the account's PEP service again**:
+  what its disco#info said before the drop holds at the `<Resumed>`, and
+  private publishes made while the link was down go out then. Through
+  1.4.0-rc3 a private publish after a resume (a read point, a bookmark,
+  the sync store) waited a minute and was refused.
+
+Tests
+- Openfire's rig gates as Prosody's and ejabberd's do (`make gate`,
+  `test-tacky-rigs`); MongooseIM runs apart and informs. Every Openfire
+  and MongooseIM failure of 1.4.0-rc3's rigs triaged: ours or the rig's
+  fixed, the servers' limits marked with their reasons (docs/rigs.md).
+- test_webxdc.tcl: an app packed as the web toolchains pack one, sent into
+  a public semi-anonymous room as an encrypted upload.
+
 ## 1.4.0-rc3 — 2026-12-14
 
 The third release candidate of the 1.4 line; no C ABI change. A correction
