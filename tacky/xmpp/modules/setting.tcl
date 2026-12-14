@@ -154,6 +154,7 @@ tacky::type tacky_setting {
             return [$other set {*}$args]
         }
         array set opts $args
+        tacky_setting_check $opts(-key) $opts(-value)
         set ::tacky_setting::Memo {}
         # Committed rather than merely submitted: a setting has no ack to gate,
         # and a UI that writes a preference and immediately reads it back must
@@ -280,6 +281,38 @@ proc tacky_setting_get {client key {default ""}} {
     }
     if {$value eq ""} { return $default }
     return $value
+}
+
+# The schema's bounds on a value written with `setting set` (the generated
+# ::tacky::core::wire::settings, methods.tcl): a key the schema types takes
+# a bool as 0 or 1, an int from its min to its max, an enum one of its
+# values; empty (a clear) and a key the schema does not type (a host's own)
+# always pass. Anything else is an error (errorcode TACKY SETTING INVALID)
+# and nothing is written.
+proc tacky_setting_check {key value} {
+    if {$value eq "" || ![info exists ::tacky::core::wire::settings]
+            || ![dict exists $::tacky::core::wire::settings $key]} return
+    set spec [dict get $::tacky::core::wire::settings $key]
+    switch -- [dict get $spec type] {
+        bool {
+            if {$value in {0 1}} return
+            set want "0 or 1"
+        }
+        int {
+            set lo [dict get $spec min]
+            set hi [dict get $spec max]
+            if {[regexp {^-?[0-9]+$} $value] && $value >= $lo && $value <= $hi} return
+            set want "an integer from $lo to $hi"
+        }
+        enum {
+            set vals [dict get $spec values]
+            if {$value in $vals} return
+            set want "one of [join $vals {, }]"
+        }
+        default return
+    }
+    return -code error -errorcode [list TACKY SETTING INVALID $key] \
+        "setting $key: \"$value\" is not $want"
 }
 
 # How long an offer waits for the other side to accept, in ms: a call's

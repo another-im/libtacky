@@ -7,6 +7,15 @@
 # catch-up for a store from before the peeks.
 package require tcltest
 namespace import ::tcltest::*
+
+# Writes a value the schema's bounds would refuse (`setting set` checks
+# them since the settings table): the readers' own leniency for a value a
+# store holds from before, or one written by hand, is what is tested.
+proc ::unchecked {script} {
+    set saved $::tacky::core::wire::settings
+    set ::tacky::core::wire::settings {}
+    try { uplevel 1 $script } finally { set ::tacky::core::wire::settings $saved }
+}
 package require tacky::testhelpers
 
 set acc user@test.example.com
@@ -486,7 +495,7 @@ test chatpeek-first-sync-days-sets-the-window \
         cp_on
         set out {}
         foreach days {7 0 x} {
-            tacky setting set -key first_sync_days -value $days
+            unchecked {tacky setting set -key first_sync_days -value $days}
             lappend out [expr {[$::_client message FirstSyncWindowUs] / 86400000000}]
         }
         tacky setting set -key first_sync_days -value 7

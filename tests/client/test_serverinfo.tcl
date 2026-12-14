@@ -5,6 +5,15 @@
 # console's text) runs for real in test_conn_console.tcl.
 package require tcltest
 namespace import ::tcltest::*
+
+# Writes a value the schema's bounds would refuse (`setting set` checks
+# them since the settings table): the readers' own leniency for a value a
+# store holds from before, or one written by hand, is what is tested.
+proc ::unchecked {script} {
+    set saved $::tacky::core::wire::settings
+    set ::tacky::core::wire::settings {}
+    try { uplevel 1 $script } finally { set ::tacky::core::wire::settings $saved }
+}
 package require tacky::core::wire
 package require tacky::testhelpers
 
@@ -513,9 +522,9 @@ test serverinfo-console-backlog-setting-that-is-not-a-count \
     {a value that is not a count keeps nothing; one past the bound is the bound} \
     {*}$si_console \
     -body {
-        tacky setting set -key xml_console_backlog -value lots
+        unchecked {tacky setting set -key xml_console_backlog -value lots}
         set a [$::_client.conn get_console_backlog]
-        tacky setting set -key xml_console_backlog -value 10000000
+        unchecked {tacky setting set -key xml_console_backlog -value 10000000}
         list $a [$::_client.conn get_console_backlog]
     } -result {0 100000}
 

@@ -462,7 +462,17 @@ def jid_kind(expr):
     return None
 
 
+def tcl_word(text):
+    """A plain word as a Tcl list element: {} for the empty string."""
+    if text == '':
+        return '{}'
+    if not re.match(r'^[A-Za-z0-9_.:/+-]+$', text):
+        raise ValueError('setting default %r is not a plain word' % text)
+    return text
+
+
 def generate(schema):
+    import api
     types = schema.get('types', {})
     methods = [(mname, n, m) for mname in sorted(schema['modules'])
                for n, m in sorted(schema['modules'][mname].get('methods', {}).items())
@@ -481,6 +491,9 @@ def generate(schema):
     w('# whose value dispatch checks (int, double, bool, list, list_int, list_dict, dict).')
     w('# jidargs: the arguments typed jid (jid) or list<jid> (list), each JID')
     w('# of which tacky_call hands the method as `jid norm` writes it.')
+    w('# settings: the setting keys the schema types, each its type, default and')
+    w('# bounds (min/max of an int, values of an enum); `setting set` refuses a')
+    w('# value outside them (setting.tcl tacky_setting_check).')
     w('namespace eval ::tacky::core::wire {')
     w('    variable methods {')
     for mname in sorted(schema['modules']):
@@ -510,6 +523,15 @@ def generate(schema):
         jids = ['%s %s' % (a, k) for a, k in jids if k]
         if jids:
             w('        %s/%s {%s}' % (mname, n, ' '.join(jids)))
+    w('    }')
+    w('    variable settings {')
+    for key, st in api.settings_table(schema):
+        words = ['type', st['type'], 'default', tcl_word(st['default']), 'scope', st['scope']]
+        if st['type'] == 'int':
+            words += ['min', str(st['min']), 'max', str(st['max'])]
+        if st['type'] == 'enum':
+            words += ['values', '{%s}' % ' '.join(st['values'])]
+        w('        %s {%s}' % (key, ' '.join(words)))
     w('    }')
     w('}')
     return '\n'.join(L) + '\n'

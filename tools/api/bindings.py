@@ -274,6 +274,49 @@ def typescript(schema):
     for mname, meth, kind in kinds:
         w("    '%s.%s': '%s'," % (mname, meth, kind))
     w('};')
+    w('')
+    w('/** A setting\'s value type: `bool` is 0 or 1, every value a string in the store. */')
+    w("export type SettingType = 'bool' | 'int' | 'string' | 'enum';")
+    w('')
+    w('/** One setting key the schema types (`settings` of its module): `setting set` refuses a value outside it. */')
+    w('export interface SettingMeta {')
+    w('    key: string;')
+    w('    type: SettingType;')
+    w('    /** What an unset key means. */')
+    w('    default: string;')
+    w('    /** An int\'s bounds, both inclusive. */')
+    w('    min?: number;')
+    w('    max?: number;')
+    w('    /** An enum\'s values. */')
+    w('    values?: readonly string[];')
+    w("    scope: 'installation' | 'account';")
+    w('    since?: string;')
+    w('    doc: string;')
+    w('    /** Shown but never written by a raw editor: a destructive or plaintext switch, a path. */')
+    w('    readonlyRaw?: true;')
+    w('    /** Never shown: only whether it is set. */')
+    w('    secret?: true;')
+    w('}')
+    w('')
+    w('/** Every setting the schema types, by key. */')
+    w('export const SETTINGS: readonly SettingMeta[] = [')
+    for key, st in S.settings_table(schema):
+        parts = ['key: %s' % json.dumps(key), "type: '%s'" % st['type'],
+                 'default: %s' % json.dumps(st['default'])]
+        if st['type'] == 'int':
+            parts += ['min: %d' % st['min'], 'max: %d' % st['max']]
+        if st['type'] == 'enum':
+            parts.append('values: [%s]' % ', '.join(json.dumps(v) for v in st['values']))
+        parts.append("scope: '%s'" % st['scope'])
+        if 'since' in st:
+            parts.append("since: '%s'" % st['since'])
+        if st.get('readonly_raw'):
+            parts.append('readonlyRaw: true')
+        if st.get('secret'):
+            parts.append('secret: true')
+        parts.append('doc: %s' % json.dumps(st['doc'], ensure_ascii=False))
+        w('    { %s },' % ', '.join(parts))
+    w('];')
     return '\n'.join(L) + '\n'
 
 

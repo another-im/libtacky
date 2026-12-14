@@ -5,6 +5,15 @@
 Payments, MLS, stories, OpenPGP and Delta Chat stay parked; planned for 1.5.
 
 Added
+- **Typed settings.** The `setting` module's `settings` in the schema
+  types every key libtacky reads: type (bool, int, string, enum),
+  default, min/max or values, scope (installation or account), and
+  `readonly_raw` (a destructive or plaintext switch, a path) or `secret`
+  for a host's raw editor; `check-api` holds each default to its bounds,
+  the handbook lists them, and the TypeScript bindings carry them as
+  `SETTINGS`. `setting set` now refuses a value outside a typed key's
+  bounds (errorcode `TACKY SETTING INVALID`, nothing written); empty
+  still clears, and a key the schema does not type stays free-form.
 - **Installation setting `profile_styles`** (the host's "Show profile
   styles", `0` or `1`, unset `1`). At `0` no account subscribes to,
   asks, keeps or tells anyone else's avatar (XEP-0084 and XEP-0153),

@@ -239,7 +239,7 @@ test setting-tls-ca-file-reaches-built-clients {a client built before the settin
 
 # -- happy_eyeballs and iap: how a session dials -----------------------------
 
-test setting-happy-eyeballs-and-iap-reach-conn-options {the options every client is built with carry both: unset, happy eyeballs on (since 1.3.0) and iap off; happy_eyeballs 0 and iap 1 turn them round} \
+test setting-happy-eyeballs-and-iap-reach-conn-options {the options every client is built with carry both: unset, happy eyeballs on (since 1.3.0) and iap off; happy_eyeballs 0 and iap 1 turn them round, and a value no bool is refused (since the schema types it)} \
     {*}$common \
     -body {
         set backend [info object namespace ::tacky]::backend
@@ -247,12 +247,12 @@ test setting-happy-eyeballs-and-iap-reach-conn-options {the options every client
         tacky setting set -key happy_eyeballs -value 0
         tacky setting set -key iap -value 1
         set set [$backend connOptions]
-        tacky setting set -key happy_eyeballs -value junk
+        set refused [catch {tacky setting set -key happy_eyeballs -value junk}]
         set junk [$backend connOptions]
         list [dict getdef $unset -happy-eyeballs ""] [dict getdef $unset -iap ""] \
             [dict getdef $set -happy-eyeballs ""] [dict getdef $set -iap ""] \
-            [dict getdef $junk -happy-eyeballs ""]
-    } -result {1 0 0 1 1}
+            $refused [dict getdef $junk -happy-eyeballs ""]
+    } -result {1 0 0 1 1 0}
 
 test setting-happy-eyeballs-and-iap-build-into-the-conn {a client built after the settings are set dials by them: iap 1 and happy_eyeballs 0 hold its conn at -happy-eyeballs 0 -iap 1, the off path of happy eyeballs} \
     {*}$common \
@@ -431,3 +431,42 @@ test setting-autofetch-everyone-rewritten-at-open {a store holding everyone for 
             [afmig_i Get theme] [afmig_a Get attachment_autofetch_stickers] \
             logged=$first again=[expr {[llength $::informed] - $first}]
     } -result {contacts never everyone contacts logged=2 again=0}
+
+# -- the schema's bounds (setting set, since 1.3.x) ----------------------------
+
+test setting-check-bounds {set refuses a value outside the schema's type, bounds or values with a clear error and writes nothing; in-bounds values, a clear and an untyped key pass} \
+    {*}$common \
+    -body {
+        set out {}
+        foreach {key value} {
+            offer_timeout 9 offer_timeout 601 offer_timeout abc happy_eyeballs yes
+            link_previews sometimes
+        } {
+            set code [catch {tacky setting set -key $key -value $value} msg opts]
+            lappend out $code [lrange [dict getdef $opts -errorcode {}] 0 2] [tacky setting get -key $key]
+        }
+        lappend out [catch {tacky setting set -key offer_timeout -value 601} msg] $msg
+        tacky setting set -key offer_timeout -value 600
+        tacky setting set -key happy_eyeballs -value 0
+        tacky setting set -key link_previews -value always
+        tacky setting set -key some_host_key -value whatever
+        lappend out [tacky setting get_many -keys {offer_timeout happy_eyeballs link_previews some_host_key}]
+        tacky setting set -key offer_timeout -value ""
+        lappend out [tacky setting get -key offer_timeout]
+    } -result {1 {TACKY SETTING INVALID} {} 1 {TACKY SETTING INVALID} {} 1 {TACKY SETTING INVALID} {} 1 {TACKY SETTING INVALID} {} 1 {TACKY SETTING INVALID} {} 1 {setting offer_timeout: "601" is not an integer from 10 to 600} {offer_timeout 600 happy_eyeballs 0 link_previews always some_host_key whatever} {}}
+
+test setting-check-account {an account setting is held to the same bounds through set -acc} \
+    -body {
+        list [catch {tacky_setting_check retract_hint 2} msg] $msg \
+            [catch {tacky_setting_check retract_hint 0}] \
+            [catch {tacky_setting_check xml_console_backlog 100001} msg] $msg
+    } -result {1 {setting retract_hint: "2" is not 0 or 1} 0 1 {setting xml_console_backlog: "100001" is not an integer from 0 to 100000}}
+
+test setting-check-table {every typed setting's default passes its own check} \
+    -body {
+        set bad {}
+        dict for {key spec} $::tacky::core::wire::settings {
+            if {[catch {tacky_setting_check $key [dict get $spec default]} msg]} { lappend bad $msg }
+        }
+        list [expr {[dict size $::tacky::core::wire::settings] > 30}] $bad
+    } -result {1 {}}

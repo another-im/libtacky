@@ -257,6 +257,23 @@ def generate(schema):
         if mod.get('notes'):
             w(_escape(mod['notes']))
             w('')
+        if mod.get('settings'):
+            w('The typed keys (`setting set` refuses a value outside its type and bounds; '
+              'read-only: a raw editor shows but never writes it; secret: it shows only whether it is set):')
+            w('')
+            w('| key | scope | type | default | since | |')
+            w('|---|---|---|---|---|---|')
+            for key, st in sorted(mod['settings'].items()):
+                kind = st['type']
+                if kind == 'int':
+                    kind = 'int %d..%d' % (st['min'], st['max'])
+                elif kind == 'enum':
+                    kind = ' / '.join('`%s`' % v for v in st['values'])
+                flags = [f for f, on in (('read-only', st.get('readonly_raw')), ('secret', st.get('secret'))) if on]
+                w('| `%s` | %s | %s | %s | %s | %s |' % (
+                    key, st['scope'], kind, '`%s`' % st['default'] if st['default'] else 'unset',
+                    st.get('since', ''), _escape(' '.join(['**%s**' % f for f in flags] + [st['doc']]))))
+            w('')
         if public:
             for n, m in public:
                 doc = m.get('doc', '')

@@ -6,6 +6,15 @@
 # the module's timers shortened so each one fires within the test.
 package require tcltest
 namespace import ::tcltest::*
+
+# Writes a value the schema's bounds would refuse (`setting set` checks
+# them since the settings table): the readers' own leniency for a value a
+# store holds from before, or one written by hand, is what is tested.
+proc ::unchecked {script} {
+    set saved $::tacky::core::wire::settings
+    set ::tacky::core::wire::settings {}
+    try { uplevel 1 $script } finally { set ::tacky::core::wire::settings $saved }
+}
 package require tacky::testhelpers
 package require tacky::mockrtc
 
@@ -645,7 +654,7 @@ test jinglefile-offer-timeout-is-the-calls-ring {offer_timeout sets how long a d
     {*}$::fjt::common -body {
     set out {}
     foreach v {"" 15 600 5 601 abc} {
-        tacky setting set -key offer_timeout -value $v
+        unchecked {tacky setting set -key offer_timeout -value $v}
         lappend out [list $v [c jinglefile OfferWaitMs] [c jinglefile OfferTtlMs] [c calls RingMs]]
     }
     tacky setting set -key offer_timeout -value ""
