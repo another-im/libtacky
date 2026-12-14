@@ -8809,10 +8809,15 @@ tacky::type tacky_omemo {
     #   no       every list known (fetched, or a settled error) and empty, and
     #            nothing on record
     #   unknown  a list still to come, or no identity yet
-    # Our own account always speaks it.
+    # Our own account always speaks it. A domain-only JID (a component, a
+    # bot, a gateway: `bot.example.org`) is no account and has no PEP for a
+    # device list: no, at once, so its chat goes in the clear rather than
+    # wait on a list a component may never answer for.
     method PeerSupport {peerJid} {
         if {$Keys eq ""} { return unknown }
         if {$peerJid eq $accountJid} { return yes }
+        if {[string first @ $peerJid] < 0 && [jid resource $peerJid] eq ""
+                && ![dict size [dict getdef $Devs $peerJid {}]]} { return no }
         if {[dict size [dict getdef $Devs $peerJid {}]]} { return yes }
         set unknown 0
         foreach p $::xmpp::client::omemo::PROFILES {

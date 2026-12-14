@@ -402,10 +402,10 @@ tacky::type tacky_search {
         set address [string trim [dict get $args -address]]
         set r [dict create kind unknown jid "" gateway "" label $address ok 0 error ""]
 
-        # A plausible bare JID is plain XMPP.
-        if {[jid valid $address] && [jid username $address] ne ""
-            && [jid resource $address] eq "" && [jid query $address] eq ""
-            && [string match *.* [jid domain $address]]} {
+        # A plausible bare JID is plain XMPP: user@domain, or a domain alone
+        # (RFC 7622: a component, a bot, a gateway, `bot.example.org`).
+        if {[jid valid $address] && [jid resource $address] eq "" && [jid query $address] eq ""
+            && [PlausibleDomain [jid domain $address] [expr {[jid username $address] eq ""}]]} {
             set bare [jid norm $address]
             dict set r kind xmpp
             dict set r jid $bare
@@ -416,6 +416,23 @@ tacky::type tacky_search {
 
         dict set r error not-an-address
         return $r
+    }
+
+    # Whether $domain may be a JID's domainpart as typed: a name with a dot,
+    # `localhost`, or an IP literal. A domain alone ($alone) also needs a
+    # last label that is not all digits (`1.2` is no host), so a number
+    # typed in the field is not taken for one.
+    proc PlausibleDomain {domain alone} {
+        if {$domain eq "localhost"} { return 1 }
+        if {[regexp {^\[[0-9A-Fa-f:.]+\]$} $domain]} { return [string match *:* $domain] }
+        if {[regexp {^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$} $domain -> a b c d]} {
+            return [expr {$a <= 255 && $b <= 255 && $c <= 255 && $d <= 255}]
+        }
+        if {![string match *.* $domain]} { return 0 }
+        if {!$alone} { return 1 }
+        set labels [split $domain .]
+        foreach l $labels { if {$l eq "" || [string match -* $l] || [string match *- $l]} { return 0 } }
+        expr {![regexp {^\d+$} [lindex $labels end]]}
     }
 
     # -- XEP-0100 jabber:iq:gateway: the gateway's own address translation --
