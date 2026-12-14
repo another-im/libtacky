@@ -37,6 +37,7 @@ resolve).
 | suite | cases | Prosody | ejabberd | MongooseIM | Openfire | pod |
 |---|---:|---:|---:|---:|---:|---:|
 | test_account_password.tcl | 4 | 2 / 1 / 1 | 3 / 0 / 1 | 2 / 2 / 0 | 2 / 2 / 0 | 3 / 0 / 1 |
+| test_active_chats.tcl | 9 | 9 / 0 / 0 | 9 / 0 / 0 | 0 / 9 / 0 | 0 / 9 / 0 | 9 / 0 / 0 |
 | test_album.tcl | 9 | 0 / 0 / 9 | 0 / 0 / 9 | 0 / 1 / 8 | 0 / 1 / 8 | 0 / 0 / 9 |
 | test_album_devices.tcl | 2 | 0 / 0 / 2 | 0 / 0 / 2 | 0 / 0 / 2 | 0 / 0 / 2 | 0 / 0 / 2 |
 | test_anonymous.tcl | 7 | 0 / 1 / 6 | 0 / 0 / 7 | 0 / 1 / 6 | 0 / 1 / 6 | 0 / 0 / 7 |
@@ -65,7 +66,7 @@ resolve).
 | test_component_lease.tcl | 3 | 2 / 1 / 0 | 2 / 1 / 0 | 1 / 2 / 0 | 1 / 2 / 0 | 3 / 0 / 0 |
 | test_connection.tcl | 12 | 12 / 0 / 0 | 12 / 0 / 0 | 12 / 0 / 0 | 12 / 0 / 0 | 12 / 0 / 0 |
 | test_connection_interrupts.tcl | 17 | 14 / 0 / 3 | 14 / 0 / 3 | 14 / 0 / 3 | 14 / 0 / 3 | 14 / 0 / 3 |
-| test_corrections.tcl | 7 | 7 / 0 / 0 | 7 / 0 / 0 | 6 / 1 / 0 | 6 / 1 / 0 | 7 / 0 / 0 |
+| test_corrections.tcl | 9 | 9 / 0 / 0 | 9 / 0 / 0 | 8 / 1 / 0 | 8 / 1 / 0 | 9 / 0 / 0 |
 | test_delay.tcl | 3 | 3 / 0 / 0 | 3 / 0 / 0 | 3 / 0 / 0 | 3 / 0 / 0 | 3 / 0 / 0 |
 | test_entity_answers.tcl | 7 | 7 / 0 / 0 | 7 / 0 / 0 | 7 / 0 / 0 | 7 / 0 / 0 | 7 / 0 / 0 |
 | test_ephemeral.tcl | 6 | 6 / 0 / 0 | 6 / 0 / 0 | 6 / 0 / 0 | 5 / 1 / 0 | 6 / 0 / 0 |
@@ -79,6 +80,7 @@ resolve).
 | test_groupcall_omemo.tcl | 7 | 0 / 0 / 7 | 0 / 0 / 7 | 0 / 0 / 7 | 0 / 0 / 7 | 0 / 0 / 7 |
 | test_groupcall_video.tcl | 10 | 0 / 0 / 10 | 0 / 0 / 10 | 0 / 0 / 10 | 0 / 0 / 10 | 0 / 0 / 10 |
 | test_history.tcl | 4 | 0 / 0 / 4 | 0 / 0 / 4 | 0 / 0 / 4 | 0 / 0 / 4 | 0 / 0 / 4 |
+| test_history_late_device.tcl | 4 | 1 / 0 / 3 | 1 / 0 / 3 | 1 / 0 / 3 | 0 / 1 / 3 | 1 / 0 / 3 |
 | test_identify.tcl | 6 | 6 / 0 / 0 | 6 / 0 / 0 | 6 / 0 / 0 | 6 / 0 / 0 | 6 / 0 / 0 |
 | test_interop_dino.tcl | 8 | 0 / 0 / 8 | 0 / 0 / 8 | 0 / 0 / 8 | 0 / 0 / 8 | 0 / 0 / 8 |
 | test_interop_movim.tcl | 3 | 0 / 0 / 3 | 0 / 0 / 3 | 0 / 0 / 3 | 0 / 0 / 3 | 0 / 0 / 3 |
@@ -116,6 +118,7 @@ resolve).
 | test_muc_rejoin.tcl | 19 | 19 / 0 / 0 | 19 / 0 / 0 | 18 / 1 / 0 | 19 / 0 / 0 | 19 / 0 / 0 |
 | test_muc_removal.tcl | 3 | 3 / 0 / 0 | 3 / 0 / 0 | 3 / 0 / 0 | 3 / 0 / 0 | 3 / 0 / 0 |
 | test_muc_server_joins.tcl | 15 | 0 / 0 / 15 | 0 / 0 / 15 | 0 / 0 / 15 | 0 / 0 / 15 | 0 / 0 / 15 |
+| test_muc_threads.tcl | 2 | 2 / 0 / 0 | 2 / 0 / 0 | 2 / 0 / 0 | 2 / 0 / 0 | 2 / 0 / 0 |
 | test_mucservice.tcl | 6 | 6 / 0 / 0 | 6 / 0 / 0 | 6 / 0 / 0 | 6 / 0 / 0 | 6 / 0 / 0 |
 | test_mucsub.tcl | 15 | 0 / 15 / 0 | 15 / 0 / 0 | 0 / 15 / 0 | 0 / 15 / 0 | 15 / 0 / 0 |
 | test_mute_sync.tcl | 5 | 5 / 0 / 0 | 5 / 0 / 0 | 5 / 0 / 0 | 5 / 0 / 0 | 5 / 0 / 0 |
@@ -167,7 +170,7 @@ resolve).
 | test_verify.tcl | 3 | 3 / 0 / 0 | 3 / 0 / 0 | 3 / 0 / 0 | 3 / 0 / 0 | 3 / 0 / 0 |
 | test_wake_unread.tcl | 7 | 7 / 0 / 0 | 7 / 0 / 0 | 7 / 0 / 0 | 7 / 0 / 0 | 7 / 0 / 0 |
 | test_webxdc.tcl | 2 | 1 / 0 / 1 | 1 / 0 / 1 | 1 / 0 / 1 | 1 / 0 / 1 | 1 / 0 / 1 |
-| **total** | **843** | **468 / 64 / 311** | **509 / 14 / 320** | **405 / 137 / 301** | **407 / 137 / 299** | **522 / 0 / 321** |
+| **total** | **860** | **482 / 64 / 314** | **523 / 14 / 323** | **410 / 146 / 304** | **411 / 147 / 302** | **536 / 0 / 324** |
 
 Dead cases, marked off every server: none.
 <!-- /stats:rigs -->
@@ -179,23 +182,24 @@ The last recorded run of every rig (`tests/servers/sharded.sh`, then
 table.
 
 <!-- stats:rigs-measured -->
-Measured on 2026-12-14 at commit `ed080cbe` by tests/servers/sharded.sh: Prosody 4 rigs, ejabberd 4 rigs.
+Measured on 2026-12-14 at commit `2842c5c6` by tests/servers/sharded.sh: Prosody 4 rigs, ejabberd 4 rigs.
 
 | server | passed | failed | skipped |
 |---|---:|---:|---:|
-| Prosody | 715 | 7 | 155 |
-| ejabberd | 778 | 2 | 97 |
+| Prosody | 736 | 3 | 155 |
+| ejabberd | 795 | 2 | 97 |
 
 Per suite (passed / failed / skipped), with what the skips named:
 
 | suite | Prosody | ejabberd |
 |---|---|---|
 | test_account_password.tcl | 3 / 0 / 1 (notProsody 1) | 4 / 0 / 0 |
+| test_active_chats.tcl | 9 / 0 / 0 | 9 / 0 / 0 |
 | test_album.tcl | 9 / 0 / 0 | 9 / 0 / 0 |
 | test_album_devices.tcl | 8 / 0 / 0 | 8 / 0 / 0 |
 | test_anonymous.tcl | 1 / 0 / 6 (anonymousPowRig 1, anonymousRig 4, anonymousSasl2Rig 1) | 4 / 0 / 3 (anonymousPowRig 1, anonymousSasl2Rig 1, noAnonymousRig 1) |
 | test_apps.tcl | 3 / 0 / 0 | 3 / 0 / 0 |
-| test_avatar.tcl | 12 / 0 / 0 | 12 / 0 / 0 |
+| test_avatar.tcl | 11 / 1 / 0 | 12 / 0 / 0 |
 | test_avatar_offline.tcl | 1 / 0 / 0 | 1 / 0 / 0 |
 | test_blocking.tcl | 4 / 0 / 0 | 4 / 0 / 0 |
 | test_bookmarks.tcl | 5 / 0 / 0 | 5 / 0 / 0 |
@@ -219,20 +223,21 @@ Per suite (passed / failed / skipped), with what the skips named:
 | test_component_lease.tcl | 2 / 0 / 1 (notProsody 1) | 2 / 0 / 1 (notEjabberd 1) |
 | test_connection.tcl | 12 / 0 / 0 | 12 / 0 / 0 |
 | test_connection_interrupts.tcl | 15 / 0 / 2 (separateBind 1, serverCsi 1) | 15 / 0 / 2 (noServerCsi 1, separateBind 1) |
-| test_corrections.tcl | 7 / 0 / 0 | 7 / 0 / 0 |
+| test_corrections.tcl | 8 / 1 / 0 | 8 / 1 / 0 |
 | test_delay.tcl | 3 / 0 / 0 | 3 / 0 / 0 |
 | test_entity_answers.tcl | 7 / 0 / 0 | 7 / 0 / 0 |
 | test_ephemeral.tcl | 6 / 0 / 0 | 6 / 0 / 0 |
 | test_fast.tcl | 6 / 0 / 0 | 6 / 0 / 0 |
-| test_file.tcl | 5 / 6 / 0 | 11 / 0 / 0 |
+| test_file.tcl | 11 / 0 / 0 | 11 / 0 / 0 |
 | test_file_senders.tcl | 2 / 0 / 0 | 2 / 0 / 0 |
 | test_flaky_send.tcl | 18 / 0 / 0 | 18 / 0 / 0 |
 | test_gateway_register.tcl | 1 / 0 / 0 | 1 / 0 / 0 |
 | test_gateway_upload.tcl | 3 / 0 / 0 | 3 / 0 / 0 |
-| test_groupcall.tcl | 31 / 0 / 0 | 29 / 1 / 1 (withServer 1) |
+| test_groupcall.tcl | 31 / 0 / 0 | 30 / 0 / 1 (withServer 1) |
 | test_groupcall_omemo.tcl | 7 / 0 / 0 | 7 / 0 / 0 |
 | test_groupcall_video.tcl | 10 / 0 / 0 | 10 / 0 / 0 |
 | test_history.tcl | 4 / 0 / 0 | 4 / 0 / 0 |
+| test_history_late_device.tcl | 4 / 0 / 0 | 4 / 0 / 0 |
 | test_identify.tcl | 6 / 0 / 0 | 6 / 0 / 0 |
 | test_interop_dino.tcl | 0 / 0 / 8 (withServer 8) | 0 / 0 / 8 (withServer 8) |
 | test_interop_movim.tcl | 0 / 0 / 3 (withServer 3) | 0 / 0 / 3 (withServer 3) |
@@ -269,7 +274,8 @@ Per suite (passed / failed / skipped), with what the skips named:
 | test_muc_readers.tcl | 3 / 0 / 0 | 3 / 0 / 0 |
 | test_muc_rejoin.tcl | 25 / 0 / 0 | 25 / 0 / 0 |
 | test_muc_removal.tcl | 3 / 0 / 0 | 3 / 0 / 0 |
-| test_muc_server_joins.tcl | 9 / 1 / 5 (notProsody 5) | 8 / 1 / 6 (notEjabberd 6) |
+| test_muc_server_joins.tcl | 10 / 0 / 5 (notProsody 5) | 8 / 1 / 6 (notEjabberd 6) |
+| test_muc_threads.tcl | 2 / 0 / 0 | 2 / 0 / 0 |
 | test_mucservice.tcl | 6 / 0 / 0 | 6 / 0 / 0 |
 | test_mucsub.tcl | 0 / 0 / 15 (notProsody 15) | 15 / 0 / 0 |
 | test_mute_sync.tcl | 5 / 0 / 0 | 5 / 0 / 0 |
@@ -310,7 +316,7 @@ Per suite (passed / failed / skipped), with what the skips named:
 | test_sm_window.tcl | 1 / 0 / 1 (smShaped 1) | 1 / 0 / 1 (smShaped 1) |
 | test_spaces.tcl | 1 / 0 / 2 (notProsody 2) | 3 / 0 / 0 |
 | test_special_jids.tcl | 3 / 0 / 0 | 3 / 0 / 0 |
-| test_stickers.tcl | 8 / 0 / 0 | 8 / 0 / 0 |
+| test_stickers.tcl | 7 / 1 / 0 | 8 / 0 / 0 |
 | test_strangers.tcl | 4 / 0 / 0 | 4 / 0 / 0 |
 | test_stream_caps.tcl | 0 / 0 / 2 (ejabberdOnly 2) | 2 / 0 / 0 |
 | test_subscription_one_action.tcl | 1 / 0 / 0 | 1 / 0 / 0 |
@@ -401,13 +407,9 @@ Skipped on every rig measured (74):
 
 Failed in this run:
 
-- Prosody `test_file.tcl` file-int-plain-chat-tiny-thumbnail
-- Prosody `test_file.tcl` file-int-upload-file-then-send-by-url
-- Prosody `test_file.tcl` file-int-unicode-name-survives
-- Prosody `test_file.tcl` file-int-omemo-unicode-name-in-the-envelope
-- Prosody `test_file.tcl` file-int-share-in-an-unknown-cipher-is-not-its-oob-url
-- Prosody `test_file.tcl` file-int-download-resumes-with-a-range
-- Prosody `test_muc_server_joins.tcl` muc-server-joins-int-second-device-same-nick-prosody
-- ejabberd `test_groupcall.tcl` groupcall-int-leave
+- Prosody `test_avatar.tcl` avatar-int-jpeg-with-its-png
+- Prosody `test_corrections.tcl` corrections-int-a-late-correction-makes-a-read-message-unread-again
+- Prosody `test_stickers.tcl` stickers-int-encrypted-sticker-goes-with-a-picture-fallback
+- ejabberd `test_corrections.tcl` corrections-int-a-late-correction-makes-a-read-message-unread-again
 - ejabberd `test_muc_server_joins.tcl` muc-server-joins-int-rename-into-own-other-device-ejabberd
 <!-- /stats:rigs-measured -->
