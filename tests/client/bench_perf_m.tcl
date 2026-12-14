@@ -118,7 +118,7 @@ perf::case M02 "20 catch-up pages of 50 results of one chat beside waiting XEP-0
     tacky setting set -key messages_from_strangers -value 1
     set p {}
     for {set i 0} {$i < $n} {incr i} { dict set p m02-$n-$::pm_seq-peer$i@example.com never$i }
-    set [pm_var MdsPending] $p
+    set [lindex [$::_client message mds info vars Pending] 0] $p
     set pages {}
     for {set pg 0} {$pg < 20} {incr pg} {
         set page {}

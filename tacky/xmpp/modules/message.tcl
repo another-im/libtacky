@@ -74,6 +74,10 @@ tacky::type tacky_message {
     # methods keep their names here for the other modules (calls, client,
     # gwhistory, muc) and for this one's own stamps.
     component serverclock -public serverclock
+    # The read points shared with our other devices, XEP-0490 (mds.tcl).
+    component mds -public mds
+    delegate method ReadPointsPending to mds as pending
+    delegate method readPointsKnown to mds as known
     delegate method ServerOffset to serverclock as offset
     delegate method ServerOffsetFresh to serverclock as fresh
     delegate method FromServerClock to serverclock as fromServer
@@ -574,17 +578,6 @@ tacky::type tacky_message {
     # makes a room known or forgets one: a join, a bookmark and a MUC/Sub
     # subscription all wait for the server.
     variable KnownRoomMemo ""
-    # XEP-0490 items naming a stanza-id this device does not hold yet, chat
-    # -> stanza-id. The node is read at <Ready>, before the archive walk has
-    # landed the rows the items point at, so on a fresh device every one
-    # would resolve to nothing and every archived message count as unread
-    # though another device displayed it. Kept, and resolved again as each
-    # catch-up page stores its rows (ResolvePendingMds).
-    variable MdsPending
-    # XEP-0490: chat -> the stanza-id last published for it by this device,
-    # sent or acknowledged (PublishDisplayedAt publishes no item twice); a
-    # refusal forgets it, and so does a fresh stream.
-    variable MdsPublished {}
     # Room chat -> {stanza-id stamp} of the message the room
     # was last told we displayed (RoomDisplayed), so none is marked twice
     # and no marker goes back behind it.
@@ -603,32 +596,6 @@ tacky::type tacky_message {
     # Room -> {chat JID, read stamp}, while a read waits for the room's
     # disco#info to say whether it gets markers (RoomMarkersAllowed).
     variable RoomHeld {}
-    # 1 once this stream's fetch of the node (OnReady) was answered: from
-    # then on MdsPublished holds every chat's point the node had, as later
-    # events and our own publishes moved them (readPointsKnown).
-    variable MdsKnown 0
-    # 1 once this stream's fetch of the node was
-    # answered: its items, or no node (item-not-found and the like); and
-    # chat -> the stamp of the newest message of ours a catch-up page holds
-    # in a chat with no read point, waiting for that answer
-    # (SeedReadPoints). Memory only, both reset at <Ready>.
-    variable MdsAnswered 0
-    variable SeedOwn {}
-    # The number of this stream's fetch of the node while it is out
-    # (OnReady), 0 once it was answered in any way (a timeout too): notify
-    # holds its catch-up alerts while it is out (ReadPointsPending), since
-    # ejabberd answers the archive walk before the PEP fetch made beside
-    # it, and a chat another device read through would alert as unread
-    # (the owner's report, 2026-12-08: 62 messages answered on the laptop
-    # told on the phone). message:<ReadPointsIn> says it was answered.
-    variable MdsAsk 0
-    variable MdsAsking 0
-    # Every item the node's reads brought, applied or not, keyed as
-    # callinbox read_points keys one ({jid norm} of the item's id): what
-    # readPointsKnown hands the call tier beside MdsPublished, so an item
-    # ApplyMdsItems skipped (a `by` naming a third party, a secret chat's)
-    # is not new to it at every lock.
-    variable MdsSeen {}
     # XEP-0085 §5.1, per 1:1 chat or PM: 1 the peer sends chat states, 0 it
     # answered without one (ChatStatesSupported). Memory only: a peer's
     # client may change, and the next message tells again.
@@ -721,11 +688,12 @@ tacky::type tacky_message {
             -client $client -message $self
         install serverclock using tacky_serverclock $self.serverclock \
             -client $client -message $self
+        install mds using tacky_mds $self.mds -client $client -message $self \
+            -messagestore $messagestore
         array set PendingRetry {}
         array set ActiveTags {}
         array set TagCalls {}
         set CatchupInFlight [dict create]
-        set MdsPending [dict create]
         $client bus subscribe $self sm:<Ack>     [mymethod OnSmAck]
         $client bus subscribe $self sm:<Refused> [mymethod OnSmRefused]
         $client bus subscribe $self muc:<Joined> [mymethod OnMucJoined]
@@ -788,11 +756,11 @@ tacky::type tacky_message {
         $client bus subscribe $self message:<ReadPointsIn> [mymethod ChatPeekSourcesIn]
         # XEP-0490: our other devices' read points arrive as PEP events on
         # this node, and ours go out from mark_displayed.
-        $client pubsub handler urn:xmpp:mds:displayed:0 -own-only [mymethod OnMdsEvent]
+        $client pubsub handler urn:xmpp:mds:displayed:0 -own-only [list $mds OnEvent]
         $client caps addFeature urn:xmpp:mds:displayed:0+notify
         # Back from inactive (XEP-0352): the events held meanwhile were
-        # thinned by the server (RefetchReadPoints).
-        $client bus subscribe $self <Active> [mymethod RefetchReadPoints]
+        # thinned by the server (mds refetch).
+        $client bus subscribe $self <Active> [list $mds refetch]
         # What this module reads and writes, so a peer's client knows to
         # send it (XEP-0030 disco, the caps hash): corrections (XEP-0308),
         # retractions (XEP-0424), fallback spans (XEP-0428), styling
@@ -848,6 +816,7 @@ tacky::type tacky_message {
         foreach id [dict values $ThreadsDue] { catch {tacky::clock after cancel $id} }
         catch {$gwhistory destroy}
         catch {$serverclock destroy}
+        catch {$mds destroy}
         catch {$messagestore destroy}
     }
 
@@ -912,23 +881,9 @@ tacky::type tacky_message {
         # stream (XEP-0202), before the archive is (serverclock ready).
         $serverclock ready
         # XEP-0490 §4.3: what our other devices displayed while we were away.
-        set MdsPublished {}
-        set MdsSeen {}
-        set MdsKnown 0
-        set MdsAnswered 0
-        set SeedOwn {}
+        $mds ready
         set RosterIn 0
         set ChatPeeked {}
-        # An anonymous account has no other device to
-        # have read anything, and no archive of its own to walk (DoCatchup).
-        set MdsAsking 0
-        if {[catch {$client anonymous} anon] || !$anon} {
-            set MdsAsking [incr MdsAsk]
-            $client iq request -type get \
-                -payload [j pubsub -ns http://jabber.org/protocol/pubsub {
-                    j items -node urn:xmpp:mds:displayed:0
-                }] -command [mymethod OnMdsItems $MdsAsking]
-        }
         # RetryPending runs from OnCatchup, not here. Catchup confirms
         # whatever the server actually archived, so the retry only has to
         # deal with what genuinely never landed - and by then omemo's
@@ -2080,7 +2035,7 @@ tacky::type tacky_message {
     }
 
     method ChatPeekSourcesIn {args} {
-        if {!$ChatPeekPass || $ChatPeekTimer eq "" || !$RosterIn || $MdsAsking} return
+        if {!$ChatPeekPass || $ChatPeekTimer eq "" || !$RosterIn || [$mds pending]} return
         $self BeginChatPeeks $ChatPeekPass
     }
 
@@ -2112,7 +2067,7 @@ tacky::type tacky_message {
         set ChatPeekOwn 1
         set ChatPeekMissed 0
         set ChatPeekStats {chats 0 queries 0 stored 0}
-        if {($RosterIn && !$MdsAsking) || $ChatPeekWaitMs <= 0} {
+        if {($RosterIn && ![$mds pending]) || $ChatPeekWaitMs <= 0} {
             $self BeginChatPeeks $ChatPeekPass
             return
         }
@@ -2146,7 +2101,7 @@ tacky::type tacky_message {
     # holding no row, and not cleared by the user (messagestore cleared:
     # its rows would come back).
     method ChatPeekChats {} {
-        set names [dict keys $MdsPublished]
+        set names [$mds chats]
         if {![catch {$client roster get} items]} {
             foreach item $items { lappend names [dict get $item jid] }
         }
@@ -2291,12 +2246,12 @@ tacky::type tacky_message {
         }
         dict set ChatPeeked $chat 1
         $self PlaceFarEdgeHole $chat [$self StoredSpan $chat $parsed] older
-        $self ResolvePendingMds $chat
+        $mds resolve $chat
         if {[dict get [$messagestore ownRead $chat] read_ts] == 0} {
             set own [$messagestore newestOwnTs $chat]
             if {$own ne ""} {
-                dict set SeedOwn $chat $own
-                $self SeedReadPoints
+                $mds noteOwn $chat $own
+                $mds seed
             }
         }
         return ""
@@ -3614,16 +3569,16 @@ tacky::type tacky_message {
             # XEP-0490 item or displayed marker: the displayed items kept
             # from <Ready> get their chance now, the rows they name may be
             # here.
-            $self ResolvePendingMds
+            $mds resolve
             # A chat with no read point at all, for which the node holds no
             # item (a fresh device, a chat only older clients read): the
-            # newest message of ours seeds it (SeedReadPoints).
+            # newest message of ours seeds it (mds seed).
             dict for {jid _} [expr {$replay ? {} : $perChatMax}] {
                 if {[dict get [$messagestore ownRead $jid] read_ts] != 0} continue
                 set own [$messagestore newestOwnTs $jid]
-                if {$own ne ""} { dict set SeedOwn $jid $own }
+                if {$own ne ""} { $mds noteOwn $jid $own }
             }
-            $self SeedReadPoints
+            $mds seed
         }
         } finally {
             $self PageMemo 0
@@ -6380,7 +6335,7 @@ tacky::type tacky_message {
         }
         # An XEP-0490 item that named this message before it got here (a
         # sibling read it first, or a server with no archive to walk).
-        $self ResolvePendingMds $chatJid
+        $mds resolve $chatJid
         $client emit message <New> -jid $chatJid -message $dbMsg
         $self EmitTail $chatJid
     }
@@ -11148,7 +11103,7 @@ tacky::type tacky_message {
         if {$row eq "" || [dict get $row kind] ne "message"} return
         if {[IsRoomChatJid $opts(-chat)]} {
             $self RoomDisplayed $opts(-chat) $opts(-timestamp)
-            $self PublishDisplayedAt $opts(-chat) $opts(-timestamp)
+            $mds publishAt $opts(-chat) $opts(-timestamp)
             return
         }
         # Read up to a message of ours that this device's read passed
@@ -11190,7 +11145,7 @@ tacky::type tacky_message {
         }
         # XEP-0490: the same read point, to our own other devices through
         # PEP.
-        $self PublishDisplayedAt $opts(-chat) $opts(-timestamp)
+        $mds publishAt $opts(-chat) $opts(-timestamp)
     }
 
     # The 1:1 `displayed` marker mark_displayed decided on, naming $markId,
@@ -11310,88 +11265,12 @@ tacky::type tacky_message {
         $self RoomDisplayed $chatJid $ts
     }
 
-    # XEP-0490's read point for a chat read up to $ts: the stanza-id of the
-    # newest message at or before it that is not ours (XEP-0490 1.1.0:
-    # outgoing messages SHOULD NOT mark the chat as displayed), keyed by
-    # the id the server gave it -- a message with none (not archived) has
-    # nothing a sibling could resolve. Reading up to our own reply reads
-    # the peer's message above it; nothing is published when no message
-    # of the other side has an id.
-    #
-    # Never behind the read point we hold (XEP-0490's client rules: the
-    # displayed state only moves forward): a mark_displayed naming an older message
-    # still sends its marker, but the item stays where our devices have
-    # read to, or a device fetching the node at sign-in would take the
-    # older point. And an item already published (or on its way) for the
-    # same stanza-id is not published again.
-    method PublishDisplayedAt {chatJid ts} {
-        set readTs [dict get [$messagestore ownRead $chatJid] read_ts]
-        if {[string is entier -strict $readTs] && $readTs > $ts} { set ts $readTs }
-        set own ""
-        if {![IsMucChatJid $chatJid]} { set own [jid bare [$client cget -jid]] }
-        set serverId [$messagestore newestInboundServerId $chatJid $ts $own]
-        if {$serverId eq ""} return
-        if {[dict exists $MdsPublished $chatJid]
-                && [dict get $MdsPublished $chatJid] eq $serverId} return
-        $self PublishDisplayed $chatJid $serverId
-    }
-
-    # XEP-0490 §4.2: one item per chat, id the chat's JID, holding the
-    # stanza-id of the newest message displayed there. Persistent, one item
-    # per chat, private, and never pushed as last-published (a sibling that
-    # comes online would otherwise be told every chat's read point at once
-    # through presence rather than through the fetch OnReady makes). A
-    # room's item is the room's bare JID and its stanza-id the room's own
-    # (by the room); a 1:1 chat's is by our account's archive.
-    #
-    # Those options ride as XEP-0060 publish-options, which only a service
-    # advertising pubsub#publish-options enforces: one known not to (our
-    # account's disco, OwnFeatures) gets nothing, since its default node
-    # would show every contact what we read. The publish is pubsub
-    # publishPrivate's (XEP-0223): a node already configured otherwise
-    # (precondition-not-met) is configured to the options and the item
-    # published again, never without options before the server took them;
-    # a refusal is only logged, as the next displayed message publishes
-    # again.
-    typevariable MdsOptions {
-        pubsub#persist_items true
-        pubsub#max_items max
-        pubsub#send_last_published_item never
-        pubsub#access_model whitelist
-    }
-    method PublishDisplayed {chatJid serverId} {
-        $self NeedOwnFeatures
-        if {[llength $OwnFeatures] && "http://jabber.org/protocol/pubsub#publish-options" ni $OwnFeatures} {
-            jlog debug "XEP-0490: not publishing $chatJid's read point: our PEP service has no publish-options"
-            return
-        }
-        set item $chatJid
-        if {[IsRoomChatJid $chatJid]} {
-            regsub {\?join$} $chatJid {} item
-            set by $item
-        } else {
-            set by [jid bare [$client cget -jid]]
-        }
-        dict set MdsPublished $chatJid $serverId
-        $client pubsub publishPrivate urn:xmpp:mds:displayed:0 [j item -id $item {
-            j displayed -ns urn:xmpp:mds:displayed:0 {
-                j stanza-id -ns urn:xmpp:sid:0 -by $by -id $serverId
-            }
-        }] $MdsOptions [mymethod OnMdsPublished $chatJid $serverId]
-    }
-
-    # A refusal forgets the item, so the next read publishes it again.
-    method OnMdsPublished {chatJid serverId stanza} {
-        if {[xsearch $stanza -get @type] ne "error"} return
-        if {[dict exists $MdsPublished $chatJid]
-                && [dict get $MdsPublished $chatJid] eq $serverId} {
-            dict unset MdsPublished $chatJid
-        }
-        jlog debug "XEP-0490: publishing $chatJid's read point refused: [dict get [stanza_error $stanza] condition]"
-    }
+    # Our account's own features as its disco#info said them this session,
+    # {} until the answer (mds Publish).
+    method OwnFeatureList {} { return $OwnFeatures }
 
     # Our account's own disco#info (its bare JID, where the PEP service and
-    # the account archive advertise): what PublishDisplayed and SidTrust
+    # the account archive advertise): what mds Publish and SidTrust
     # check. Asked once a session, the first time either needs it; {} until
     # the answer. A result with no <query/> in it answers nothing and leaves
     # the features unknown.
@@ -11511,195 +11390,6 @@ tacky::type tacky_message {
         if {[$self SidTrust $owner] ne "0"} return
         foreach {chatJid id} $held {
             $messagestore demote $chatJid $id
-        }
-    }
-
-    # The session went active again (client <Active>): the node is read
-    # once more. While a session is inactive ejabberd's mod_client_state
-    # (queue_pep, on by default) keeps one PEP event per sender and node
-    # (enqueue_stanza's key {From, {pep, Node}}), so of the items our
-    # other devices published for several chats meanwhile only the last
-    # reached us, and a chat read elsewhere stayed unread here (the
-    # owner's report, 2026-12-12: two rooms read on one device, the first
-    # still unread on the other). Items apply forward only
-    # (AdvanceOwnRead), so the chats already in step move nothing. Not
-    # while this stream's own fetch is out (OnReady's covers it), with no
-    # stream (the next <Ready> fetches) or on an anonymous account.
-    method RefetchReadPoints {args} {
-        if {!$Live || $MdsAsking != 0} return
-        if {![catch {$client anonymous} anon] && $anon} return
-        $client iq request -type get \
-            -payload [j pubsub -ns http://jabber.org/protocol/pubsub {
-                j items -node urn:xmpp:mds:displayed:0
-            }] -command [mymethod OnMdsRefetched]
-    }
-
-    method OnMdsRefetched {stanza} {
-        if {[xsearch $stanza -get @type] ne "result"} return
-        $self ApplyMdsItems [xsearch $stanza pubsub -ns http://jabber.org/protocol/pubsub items item]
-    }
-
-    # A PEP event on the node: another device of ours displayed something.
-    method OnMdsEvent {stanza} {
-        $self ApplyMdsItems [xsearch $stanza event -ns http://jabber.org/protocol/pubsub#event items item]
-    }
-
-    # The answer to OnReady's fetch of the whole node, the fetch's number
-    # $ask: once it is applied (or found to say nothing), the catch-up
-    # alerts notify held for it go (message:<ReadPointsIn>). An answer to
-    # an older stream's fetch releases nothing.
-    method OnMdsItems {ask stanza} {
-        try {
-            $self ApplyMdsAnswer $stanza
-        } finally {
-            if {$ask == $MdsAsking} {
-                set MdsAsking 0
-                $client bus publish message:<ReadPointsIn>
-            }
-        }
-    }
-
-    # Whether this stream's fetch of the node is still out (notify.tcl).
-    method ReadPointsPending {} { expr {$MdsAsking != 0} }
-
-    method ApplyMdsAnswer {stanza} {
-        if {[xsearch $stanza -get @type] ne "result"} {
-            # No node yet (none of our devices ever published one), no PEP
-            # to hold one, or a node the server will not show us (forbidden,
-            # a fault of its own): the node names no chat we can know of.
-            # A timeout (the iq module's remote-server-timeout) says nothing.
-            if {[xsearch $stanza error remote-server-timeout -ns urn:ietf:params:xml:ns:xmpp-stanzas] eq ""} {
-                set MdsAnswered 1
-                $self SeedReadPoints
-            }
-            return
-        }
-        $self ApplyMdsItems [xsearch $stanza pubsub -ns http://jabber.org/protocol/pubsub items item]
-        set MdsKnown 1
-        set MdsAnswered 1
-        $self SeedReadPoints
-    }
-
-    # XEP-0490 §5.1 has a message of ours move no read point; but a chat
-    # the node holds no item for, and that has no read point here either,
-    # would then show its whole history unread (a fresh device,
-    # a chat only clients without XEP-0490 read). Once the node's answer
-    # is in, each such chat a catch-up page brought a message of ours in
-    # (SeedOwn) is read up to that message, as through 1.2.25. A chat with
-    # an item, resolved or still waiting for its row, or with a read point
-    # since, is left to them.
-    method SeedReadPoints {} {
-        if {!$MdsAnswered} return
-        dict for {chatJid ts} $SeedOwn {
-            if {[dict exists $MdsPublished $chatJid] || [dict exists $MdsPending $chatJid]} continue
-            regsub {\?join$} $chatJid {} item
-            if {![catch {jid norm $item} item] && [dict exists $MdsSeen $item]} continue
-            if {[dict get [$messagestore ownRead $chatJid] read_ts] != 0} continue
-            $self AdvanceOwnRead $chatJid $ts
-        }
-        set SeedOwn {}
-    }
-
-    # What this client knows of the node, for the account's call-tier
-    # client built after it (tacky_type DemoteClients): {1 POINTS} once the
-    # node was read on this stream, POINTS each chat's stanza-id keyed as
-    # callinbox read_points keys an item (a room by its bare JID, a room's
-    # private chat by the occupant's full JID); {0 {}} before. The call
-    # tier compares the node with it, so a chat read on another device
-    # while this client heard nothing of it (its stream down, the read's
-    # event never delivered) is told as read once the call tier fetches
-    # the node: the host's notice from before the lock goes.
-    method readPointsKnown {} {
-        if {!$MdsKnown} { return [list 0 {}] }
-        set points $MdsSeen
-        dict for {chatJid sid} $MdsPublished {
-            regsub {\?join$} $chatJid {} item
-            if {[catch {jid norm $item} item]} continue
-            dict set points $item $sid
-        }
-        list 1 $points
-    }
-
-    # Each item names a chat and a stanza-id; the message it resolves to
-    # moves our read point forward (never back -- AdvanceOwnRead is forward
-    # only), and a stanza-id we do not hold is one we have not received.
-    # The stanza-id's `by` says whose id it is (XEP-0490 §4.2): the room's
-    # own for a room, whose rows are filed under room?join; our account's
-    # for a 1:1 chat (the item the contact's bare JID) and for a room's
-    # private chat (the item the occupant's full JID, as Gajim and Dino
-    # publish it); an id by anyone else resolves nothing. An item with no
-    # `by` at all (slixmpp's xep_0490 writes none) is a room's when we hold
-    # that room's chat, else our account's. Only a message's stanza-id
-    # names it (MdsTs), and a secret chat takes no read point from PEP.
-    method ApplyMdsItems {items} {
-        set myBare [jid norm [jid bare [$client cget -jid]]]
-        foreach it $items {
-            set itemId [xsearch $it -get @id]
-            set sidNode [lindex [xsearch $it displayed -ns urn:xmpp:mds:displayed:0 \
-                stanza-id -ns urn:xmpp:sid:0] 0]
-            if {$sidNode eq ""} continue
-            set sid [xsearch $sidNode -get @id]
-            set by [xsearch $sidNode -get @by]
-            if {$itemId eq "" || $sid eq ""} continue
-            if {[catch {jid norm $itemId} itemId]} continue
-            dict set MdsSeen $itemId $sid
-            set bare [jid bare $itemId]
-            set full [expr {[jid resource $itemId] ne ""}]
-            if {$by eq ""} {
-                set by [if {!$full && [$messagestore hasChat $bare?join]} {string cat $bare} else {string cat $myBare}]
-            }
-            if {[catch {jid norm $by} by]} continue
-            if {$by eq $bare && $by ne $myBare && !$full} {
-                set chatJid $bare?join
-            } elseif {$by eq $myBare} {
-                set chatJid [if {$full} {string cat $itemId} else {string cat $bare}]
-                if {$full && [$self PrivateChat $chatJid] ne ""} continue
-            } else {
-                continue
-            }
-            # What the node holds for the chat now, resolved or not: a later
-            # publish of ours compares with it (PublishDisplayedAt), so a
-            # point another client set is not left standing for the same
-            # point we published before.
-            dict set MdsPublished $chatJid $sid
-            set ts [$self MdsTs $chatJid $sid]
-            if {$ts ne ""} {
-                # A pending item of another id stays: it may be the newer
-                # one, landing later, and AdvanceOwnRead moves forward only
-                # one, landing later, and AdvanceOwnRead moves forward only.
-                if {[dict getdef $MdsPending $chatJid ""] eq $sid} { dict unset MdsPending $chatJid }
-                $self AdvanceOwnRead $chatJid $ts
-            } else {
-                dict set MdsPending $chatJid $sid
-            }
-        }
-    }
-
-    # The row an XEP-0490 stanza-id names in $chatJid, by its server_id
-    # alone: an origin-id is its sender's to choose (in a room, any
-    # occupant's), so it could name another message than the one a
-    # sibling read.
-    method MdsTs {chatJid sid} {
-        $messagestore serverIdTs $chatJid $sid
-    }
-
-    # The kept items once more, after rows have landed -- every chat's after
-    # a catch-up page, one chat's after a live message stored there: each
-    # that resolves now moves the read point and is forgotten; one that
-    # still does not waits for the next.
-    # A statement per 50 of them (messagestore serverIdTsMany, MdsTs's
-    # lookup), not a query per kept item after every page.
-    method ResolvePendingMds {{only ""}} {
-        if {$only ne ""} {
-            if {![dict exists $MdsPending $only]} return
-            set pending [dict create $only [dict get $MdsPending $only]]
-        } else {
-            set pending $MdsPending
-        }
-        foreach {chatJid sid} $pending ts [$messagestore serverIdTsMany $pending] {
-            if {$ts eq ""} continue
-            dict unset MdsPending $chatJid
-            $self AdvanceOwnRead $chatJid $ts
         }
     }
 

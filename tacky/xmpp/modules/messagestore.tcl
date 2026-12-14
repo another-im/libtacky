@@ -2833,7 +2833,7 @@ tacky::type tacky_messagestore {
 
     # serverIdTs of each {chat serverId} pair of the flat list $pairs, in
     # their order, a statement per 50 pairs: each pair looked up by the
-    # server_id index as serverIdTs is (message.tcl ResolvePendingMds, after
+    # server_id index as serverIdTs is (mds.tcl resolve, after
     # every catch-up page). Not one statement for all: its cost per pair
     # grows with its length (5,000 pairs in one took twice what 5,000
     # serverIdTs did, 50 at a time a ninth), and the full chunks share one

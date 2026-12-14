@@ -1,0 +1,388 @@
+if 0 {
+    tacky_mds - the account's read points shared with its other devices
+    (XEP-0490, Message Displayed Synchronization), the message module's
+    component `mds`.
+
+    One PEP node of the account's, urn:xmpp:mds:displayed:0, holds an item
+    per chat, its id the chat's JID, naming the stanza-id of the newest
+    message displayed there. This component:
+
+    - reads the whole node at every fresh stream (ready), and again when
+      the session becomes active (refetch: the server thinned the events
+      it held while inactive), and hears the node's events (OnEvent);
+    - moves our read point forward to each item's message (ApplyItems,
+      the message module's AdvanceOwnRead), or keeps the item while its
+      message is not stored yet (Pending), resolved again as catch-up
+      pages and live messages land (resolve);
+    - once the node's answer is in, seeds the read point of a chat the
+      node holds nothing for from the newest message of ours a catch-up
+      page brought (noteOwn, seed);
+    - publishes this device's read point when the user reads a chat
+      (publishAt, from the message module's mark_displayed and
+      mark_own_read), never twice for one stanza-id, never backwards;
+    - tells notify whether this stream's fetch is still out (pending:
+      catch-up alerts wait for it) and the call tier what it knows of the
+      node (known).
+
+    Memory only: everything is asked again at the next stream.
+}
+
+tacky::type tacky_mds {
+    option -client -readonly yes
+    option -message -readonly yes
+    option -messagestore -readonly yes
+
+    variable client
+    variable message
+    variable messagestore
+
+    # Items naming a stanza-id this device does not hold yet, chat ->
+    # stanza-id. The node is read at <Ready>, before the archive walk has
+    # landed the rows the items point at, so on a fresh device every one
+    # would resolve to nothing and every archived message count as unread
+    # though another device displayed it. Kept, and resolved again as each
+    # catch-up page stores its rows (resolve).
+    variable Pending {}
+    # Chat -> the stanza-id last published for it by this device, sent or
+    # acknowledged (publishAt publishes no item twice), or as the node
+    # holds it now; a refusal forgets it, and so does a fresh stream.
+    variable Published {}
+    # 1 once this stream's fetch of the node (ready) was answered: from
+    # then on Published holds every chat's point the node had, as later
+    # events and our own publishes moved them (known).
+    variable Known 0
+    # 1 once this stream's fetch of the node was answered: its items, or
+    # no node (item-not-found and the like); and chat -> the stamp of the
+    # newest message of ours a catch-up page holds in a chat with no read
+    # point, waiting for that answer (seed). Both reset at <Ready>.
+    variable Answered 0
+    variable SeedOwn {}
+    # The number of this stream's fetch of the node while it is out
+    # (ready), 0 once it was answered in any way (a timeout too): notify
+    # holds its catch-up alerts while it is out (pending), since ejabberd
+    # answers the archive walk before the PEP fetch made beside it, and a
+    # chat another device read through would alert as unread (the owner's
+    # report, 2026-12-08: 62 messages answered on the laptop told on the
+    # phone). message:<ReadPointsIn> says it was answered.
+    variable Ask 0
+    variable Asking 0
+    # Every item the node's reads brought, applied or not, keyed as
+    # callinbox read_points keys one ({jid norm} of the item's id): what
+    # known hands the call tier beside Published, so an item ApplyItems
+    # skipped (a `by` naming a third party, a secret chat's) is not new to
+    # it at every lock.
+    variable Seen {}
+
+    typevariable NODE urn:xmpp:mds:displayed:0
+    # XEP-0490 §4.2's node configuration (Publish).
+    typevariable Options {
+        pubsub#persist_items true
+        pubsub#max_items max
+        pubsub#send_last_published_item never
+        pubsub#access_model whitelist
+    }
+
+    constructor args {
+        $self configurelist $args
+        set client $options(-client)
+        set message $options(-message)
+        set messagestore $options(-messagestore)
+    }
+
+    # --- reading the node ------------------------------------------------
+
+    # A fresh stream (message.tcl OnReady), XEP-0490 §4.3: what our other
+    # devices displayed while we were away. An anonymous account has no
+    # other device to have read anything.
+    method ready {} {
+        set Published {}
+        set Seen {}
+        set Known 0
+        set Answered 0
+        set SeedOwn {}
+        set Asking 0
+        if {[catch {$client anonymous} anon] || !$anon} {
+            set Asking [incr Ask]
+            $client iq request -type get \
+                -payload [j pubsub -ns http://jabber.org/protocol/pubsub {
+                    j items -node $NODE
+                }] -command [mymethod OnItems $Asking]
+        }
+    }
+
+    # The session went active again (client <Active>): the node is read
+    # once more. While a session is inactive ejabberd's mod_client_state
+    # (queue_pep, on by default) keeps one PEP event per sender and node
+    # (enqueue_stanza's key {From, {pep, Node}}), so of the items our
+    # other devices published for several chats meanwhile only the last
+    # reached us, and a chat read elsewhere stayed unread here (the
+    # owner's report, 2026-12-12: two rooms read on one device, the first
+    # still unread on the other). Items apply forward only
+    # (AdvanceOwnRead), so the chats already in step move nothing. Not
+    # while this stream's own fetch is out (ready's covers it), with no
+    # stream (the next <Ready> fetches) or on an anonymous account.
+    method refetch {args} {
+        if {![$message IsLive] || $Asking != 0} return
+        if {![catch {$client anonymous} anon] && $anon} return
+        $client iq request -type get \
+            -payload [j pubsub -ns http://jabber.org/protocol/pubsub {
+                j items -node $NODE
+            }] -command [mymethod OnRefetched]
+    }
+
+    method OnRefetched {stanza} {
+        if {[xsearch $stanza -get @type] ne "result"} return
+        $self ApplyItems [xsearch $stanza pubsub -ns http://jabber.org/protocol/pubsub items item]
+    }
+
+    # A PEP event on the node: another device of ours displayed something.
+    method OnEvent {stanza} {
+        $self ApplyItems [xsearch $stanza event -ns http://jabber.org/protocol/pubsub#event items item]
+    }
+
+    # The answer to ready's fetch of the whole node, the fetch's number
+    # $ask: once it is applied (or found to say nothing), the catch-up
+    # alerts notify held for it go (message:<ReadPointsIn>). An answer to
+    # an older stream's fetch releases nothing.
+    method OnItems {ask stanza} {
+        try {
+            $self ApplyAnswer $stanza
+        } finally {
+            if {$ask == $Asking} {
+                set Asking 0
+                $client bus publish message:<ReadPointsIn>
+            }
+        }
+    }
+
+    # Whether this stream's fetch of the node is still out (notify.tcl).
+    method pending {} { expr {$Asking != 0} }
+
+    # The chats our other devices' read points name (the node's items as
+    # last read), for the chats' peeks after a first walk.
+    method chats {} { dict keys $Published }
+
+    method ApplyAnswer {stanza} {
+        if {[xsearch $stanza -get @type] ne "result"} {
+            # No node yet (none of our devices ever published one), no PEP
+            # to hold one, or a node the server will not show us (forbidden,
+            # a fault of its own): the node names no chat we can know of.
+            # A timeout (the iq module's remote-server-timeout) says nothing.
+            if {[xsearch $stanza error remote-server-timeout -ns urn:ietf:params:xml:ns:xmpp-stanzas] eq ""} {
+                set Answered 1
+                $self seed
+            }
+            return
+        }
+        $self ApplyItems [xsearch $stanza pubsub -ns http://jabber.org/protocol/pubsub items item]
+        set Known 1
+        set Answered 1
+        $self seed
+    }
+
+    # A message of ours a catch-up page brought in $chatJid, a chat with
+    # no read point, stamped $ts: the seed for it once the node's answer
+    # is in (seed).
+    method noteOwn {chatJid ts} {
+        dict set SeedOwn $chatJid $ts
+    }
+
+    # XEP-0490 §5.1 has a message of ours move no read point; but a chat
+    # the node holds no item for, and that has no read point here either,
+    # would then show its whole history unread (a fresh device,
+    # a chat only clients without XEP-0490 read). Once the node's answer
+    # is in, each such chat a catch-up page brought a message of ours in
+    # (noteOwn) is read up to that message, as through 1.2.25. A chat with
+    # an item, resolved or still waiting for its row, or with a read point
+    # since, is left to them.
+    method seed {} {
+        if {!$Answered} return
+        dict for {chatJid ts} $SeedOwn {
+            if {[dict exists $Published $chatJid] || [dict exists $Pending $chatJid]} continue
+            regsub {\?join$} $chatJid {} item
+            if {![catch {jid norm $item} item] && [dict exists $Seen $item]} continue
+            if {[dict get [$messagestore ownRead $chatJid] read_ts] != 0} continue
+            $message AdvanceOwnRead $chatJid $ts
+        }
+        set SeedOwn {}
+    }
+
+    # What this client knows of the node, for the account's call-tier
+    # client built after it (tacky_type DemoteClients): {1 POINTS} once the
+    # node was read on this stream, POINTS each chat's stanza-id keyed as
+    # callinbox read_points keys an item (a room by its bare JID, a room's
+    # private chat by the occupant's full JID); {0 {}} before. The call
+    # tier compares the node with it, so a chat read on another device
+    # while this client heard nothing of it (its stream down, the read's
+    # event never delivered) is told as read once the call tier fetches
+    # the node: the host's notice from before the lock goes.
+    method known {} {
+        if {!$Known} { return [list 0 {}] }
+        set points $Seen
+        dict for {chatJid sid} $Published {
+            regsub {\?join$} $chatJid {} item
+            if {[catch {jid norm $item} item]} continue
+            dict set points $item $sid
+        }
+        list 1 $points
+    }
+
+    # Each item names a chat and a stanza-id; the message it resolves to
+    # moves our read point forward (never back -- AdvanceOwnRead is forward
+    # only), and a stanza-id we do not hold is one we have not received.
+    # The stanza-id's `by` says whose id it is (XEP-0490 §4.2): the room's
+    # own for a room, whose rows are filed under room?join; our account's
+    # for a 1:1 chat (the item the contact's bare JID) and for a room's
+    # private chat (the item the occupant's full JID, as Gajim and Dino
+    # publish it); an id by anyone else resolves nothing. An item with no
+    # `by` at all (slixmpp's xep_0490 writes none) is a room's when we hold
+    # that room's chat, else our account's. Only a message's stanza-id
+    # names it (Ts), and a secret chat takes no read point from PEP.
+    method ApplyItems {items} {
+        set myBare [jid norm [jid bare [$client cget -jid]]]
+        foreach it $items {
+            set itemId [xsearch $it -get @id]
+            set sidNode [lindex [xsearch $it displayed -ns $NODE \
+                stanza-id -ns urn:xmpp:sid:0] 0]
+            if {$sidNode eq ""} continue
+            set sid [xsearch $sidNode -get @id]
+            set by [xsearch $sidNode -get @by]
+            if {$itemId eq "" || $sid eq ""} continue
+            if {[catch {jid norm $itemId} itemId]} continue
+            dict set Seen $itemId $sid
+            set bare [jid bare $itemId]
+            set full [expr {[jid resource $itemId] ne ""}]
+            if {$by eq ""} {
+                set by [if {!$full && [$messagestore hasChat $bare?join]} {string cat $bare} else {string cat $myBare}]
+            }
+            if {[catch {jid norm $by} by]} continue
+            if {$by eq $bare && $by ne $myBare && !$full} {
+                set chatJid $bare?join
+            } elseif {$by eq $myBare} {
+                set chatJid [if {$full} {string cat $itemId} else {string cat $bare}]
+                if {$full && [$message PrivateChat $chatJid] ne ""} continue
+            } else {
+                continue
+            }
+            # What the node holds for the chat now, resolved or not: a later
+            # publish of ours compares with it (publishAt), so a point
+            # another client set is not left standing for the same point we
+            # published before.
+            dict set Published $chatJid $sid
+            set ts [$self Ts $chatJid $sid]
+            if {$ts ne ""} {
+                # A pending item of another id stays: it may be the newer
+                # one, landing later, and AdvanceOwnRead moves forward only.
+                if {[dict getdef $Pending $chatJid ""] eq $sid} { dict unset Pending $chatJid }
+                $message AdvanceOwnRead $chatJid $ts
+            } else {
+                dict set Pending $chatJid $sid
+            }
+        }
+    }
+
+    # The row an XEP-0490 stanza-id names in $chatJid, by its server_id
+    # alone: an origin-id is its sender's to choose (in a room, any
+    # occupant's), so it could name another message than the one a
+    # sibling read.
+    method Ts {chatJid sid} {
+        $messagestore serverIdTs $chatJid $sid
+    }
+
+    # The kept items once more, after rows have landed -- every chat's after
+    # a catch-up page, one chat's ($only) after a live message stored there:
+    # each that resolves now moves the read point and is forgotten; one
+    # that still does not waits for the next. A statement per 50 of them
+    # (messagestore serverIdTsMany, Ts's lookup), not a query per kept item
+    # after every page.
+    method resolve {{only ""}} {
+        if {$only ne ""} {
+            if {![dict exists $Pending $only]} return
+            set pending [dict create $only [dict get $Pending $only]]
+        } else {
+            set pending $Pending
+        }
+        foreach {chatJid sid} $pending ts [$messagestore serverIdTsMany $pending] {
+            if {$ts eq ""} continue
+            dict unset Pending $chatJid
+            $message AdvanceOwnRead $chatJid $ts
+        }
+    }
+
+    # --- publishing ours -------------------------------------------------
+
+    # XEP-0490's read point for a chat read up to $ts: the stanza-id of the
+    # newest message at or before it that is not ours (XEP-0490 1.1.0:
+    # outgoing messages SHOULD NOT mark the chat as displayed), keyed by
+    # the id the server gave it -- a message with none (not archived) has
+    # nothing a sibling could resolve. Reading up to our own reply reads
+    # the peer's message above it; nothing is published when no message
+    # of the other side has an id.
+    #
+    # Never behind the read point we hold (XEP-0490's client rules: the
+    # displayed state only moves forward): a mark_displayed naming an older
+    # message still sends its marker, but the item stays where our devices
+    # have read to, or a device fetching the node at sign-in would take the
+    # older point. And an item already published (or on its way) for the
+    # same stanza-id is not published again.
+    method publishAt {chatJid ts} {
+        set readTs [dict get [$messagestore ownRead $chatJid] read_ts]
+        if {[string is entier -strict $readTs] && $readTs > $ts} { set ts $readTs }
+        set own ""
+        if {![IsMucChatJid $chatJid]} { set own [jid bare [$client cget -jid]] }
+        set serverId [$messagestore newestInboundServerId $chatJid $ts $own]
+        if {$serverId eq ""} return
+        if {[dict exists $Published $chatJid]
+                && [dict get $Published $chatJid] eq $serverId} return
+        $self Publish $chatJid $serverId
+    }
+
+    # XEP-0490 §4.2: one item per chat, id the chat's JID, holding the
+    # stanza-id of the newest message displayed there. Persistent, one item
+    # per chat, private, and never pushed as last-published (a sibling that
+    # comes online would otherwise be told every chat's read point at once
+    # through presence rather than through the fetch ready makes). A
+    # room's item is the room's bare JID and its stanza-id the room's own
+    # (by the room); a 1:1 chat's is by our account's archive.
+    #
+    # Those options ride as XEP-0060 publish-options, which only a service
+    # advertising pubsub#publish-options enforces: one known not to (our
+    # account's disco, the message module's OwnFeatures) gets nothing,
+    # since its default node would show every contact what we read. The
+    # publish is pubsub publishPrivate's (XEP-0223): a node already
+    # configured otherwise (precondition-not-met) is configured to the
+    # options and the item published again, never without options before
+    # the server took them; a refusal is only logged, as the next
+    # displayed message publishes again.
+    method Publish {chatJid serverId} {
+        $message NeedOwnFeatures
+        set features [$message OwnFeatureList]
+        if {[llength $features] && "http://jabber.org/protocol/pubsub#publish-options" ni $features} {
+            jlog debug "XEP-0490: not publishing $chatJid's read point: our PEP service has no publish-options"
+            return
+        }
+        set item $chatJid
+        if {[IsRoomChatJid $chatJid]} {
+            regsub {\?join$} $chatJid {} item
+            set by $item
+        } else {
+            set by [jid bare [$client cget -jid]]
+        }
+        dict set Published $chatJid $serverId
+        $client pubsub publishPrivate $NODE [j item -id $item {
+            j displayed -ns $NODE {
+                j stanza-id -ns urn:xmpp:sid:0 -by $by -id $serverId
+            }
+        }] $Options [mymethod OnPublished $chatJid $serverId]
+    }
+
+    # A refusal forgets the item, so the next read publishes it again.
+    method OnPublished {chatJid serverId stanza} {
+        if {[xsearch $stanza -get @type] ne "error"} return
+        if {[dict exists $Published $chatJid]
+                && [dict get $Published $chatJid] eq $serverId} {
+            dict unset Published $chatJid
+        }
+        jlog debug "XEP-0490: publishing $chatJid's read point refused: [dict get [stanza_error $stanza] condition]"
+    }
+}
