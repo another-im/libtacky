@@ -338,6 +338,9 @@ USERS=(
   # test_verify.tcl: an account whose two devices verify each other
   # (verify/0), on no other suite's device list.
   "vfdev:vfdevpass"
+  # test_history_late_device.tcl: a fresh device whose unreadable rows the
+  # account's older device fills once it comes online and is verified.
+  "hldev:hldevpass"
   # test_omemo_atm.tcl: alice (her devices verify each other, verify/0) and
   # bob, one pair per case, on no other suite's device lists.
   "atmalice1:atmalice1pass"

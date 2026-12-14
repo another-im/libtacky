@@ -430,12 +430,13 @@ tacky::type tacky_history {
         }
         if {[llength $chats]} {
             set c [lindex $chats 0]
-            lassign [xsearch $c -get {@end @after @max}] end after max
+            lassign [xsearch $c -get {@end @after @max @all}] end after max all
             set endUs ""
             if {$end ne "" && [set endUs [::tacky_backup::ParseStamp $end]] eq ""} { return "" }
             if {$max eq ""} { set max $CHATS_MAX }
             if {![string is entier -strict $max] || $max < 1} { return "" }
-            return [list chats [list $endUs $after [expr {min($max, $CHATS_MAX)}]]]
+            return [list chats [list $endUs $after [expr {min($max, $CHATS_MAX)}] \
+                [expr {$all in {true 1}}]]]
         }
         set q [lindex $queries 0]
         set f [dict create with "" start "" end ""]
@@ -564,8 +565,8 @@ tacky::type tacky_history {
                 }
             }
             chats {
-                lassign $q end after max
-                set page [{*}$store transferChats $end $after $max]
+                lassign $q end after max all
+                set page [{*}$store transferChats $end $after $max [expr {$all eq "1"}]]
                 set complete [dict get $page complete]
                 foreach c [dict get $page chats] {
                     lassign $c jid count first last
@@ -970,7 +971,8 @@ tacky::type tacky_history {
         switch -- [dict get $p state] {
             list {
                 set body [::tacky::core::xml::write [j chats -ns $NS \
-                    -end [::tacky_backup::Stamp $end] -after [dict getdef $p after ""] -max $CHATS_MAX]]
+                    -end [::tacky_backup::Stamp $end] -after [dict getdef $p after ""] -max $CHATS_MAX \
+                    -all true]]
                 return [$self Send $h $jid $dev $body [dict create kind chats]]
             }
             chats {
@@ -1215,14 +1217,25 @@ tacky::type tacky_history {
         set found [dict getdef $p found {}]
         set after [dict getdef $p after ""]
         set last $after
+        # Every chat the holder told, the ones it hands nothing of among
+        # them (count 0, a holder since 1.4.0 asked with `all`): the
+        # message module asks the server's archive for those of them it
+        # has no row of (message.tcl KnownChats), so a chat no roster and
+        # no read point names is listed too.
+        set known {}
         xsearch $doc chat -ns $NS -script c {
             lassign [xsearch $c -get {@jid @count @last}] chat count stamp
             set us [::tacky_backup::ParseStamp $stamp]
             if {$chat eq "" || [string length $chat] > 3071 || ![string is entier -strict $count]
-                    || $count < 1 || $us eq "" || [llength $found] >= $PULL_CHATS_MAX} continue
+                    || $us eq ""} continue
+            if {[llength $known] < 2 * $CHATS_MAX} { lappend known $chat $us }
+            if {$count < 1 || [llength $found] >= $PULL_CHATS_MAX} continue
             lappend found [list $chat $count $us]
             # The list goes on after the last name told, in its order.
             if {[string compare $chat $last] > 0} { set last $chat }
+        }
+        if {[llength $known] && [catch {$client message KnownChats $known} err]} {
+            jlog warn "history: the chats our device $dev told were not looked at: $err"
         }
         set complete [expr {[xsearch $doc fin -ns $NS_MAM -get @complete] eq "true"}]
         if {!$complete && $last ne $after && [llength $found] < $PULL_CHATS_MAX} {

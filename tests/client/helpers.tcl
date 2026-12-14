@@ -330,6 +330,11 @@ proc tacky_env {args} {
     # once, so the fixtures walk at once. The wait has tests of its own in
     # test_message.tcl, which set the knob back for their span.
     lappend layers [list {set ::tacky_message::FirstWalkWaitMs 0} {set ::tacky_message::FirstWalkWaitMs 3000}]
+    # The chats' peeks (message.tcl StartChatPeeks) ask the archive for each
+    # roster contact with no row after a catch-up, queries the suites' mock
+    # server would have to answer everywhere: off for the fixtures, on in
+    # their own cases (test_message_chatpeek.tcl).
+    lappend layers [list {set ::tacky_message::ChatPeekChatsMax 0} {set ::tacky_message::ChatPeekChatsMax 500}]
     # The gap query after our initial presence comes back (message.tcl
     # AskGap) is a query more at every fresh <Ready>, and the mock server
     # reflects no presence: off for the fixtures, on in its own cases.

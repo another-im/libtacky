@@ -354,6 +354,44 @@ test history-holder-lists-its-chats {the chats it has OMEMO messages of, with ho
             [::tacky_backup::ParseStamp [xsearch $bob -get @first]] [::tacky_backup::ParseStamp [xsearch $bob -get @last]]
     } -result {{{{bob@example.com 2} {carol@example.com 1}} true} {{{bob@example.com 2}} {}} {{{carol@example.com 1}} true} 1000000 4000000}
 
+test history-holder-lists-every-chat-when-asked-all {asked with all='true' the list names every chat it has a message of, a chat of cleartext alone with count 0 and its newest message's stamp, a secret chat never; an asker that does not say so is told the chats of OMEMO messages alone} \
+    {*}$h_env -body {
+        set other [h_pair 777]
+        set ms [list $::_client message messagestore]
+        {*}$ms store [list [h_msg 1000000 bob@example.com "b1"] [h_msg 4000000 bob@example.com "in clear later" encryption ""]]
+        {*}$ms store [list [h_msg 3000000 dave@example.com "in clear" encryption ""]]
+        set all [::tacky::core::xml::write [j chats -ns $::NS_H -all true]]
+        set doc [h_page $other [h_query a1 $other $all] a1]
+        set plain [h_page $other [h_query a2 $other [h_chats]] a2]
+        list [lmap c [xsearch $doc chat] { list {*}[xsearch $c -get {@jid @count}] [::tacky_backup::ParseStamp [xsearch $c -get @last]] }] \
+            [lmap c [xsearch $plain chat] { xsearch $c -get {@jid @count} }]
+    } -result {{{bob@example.com 1 4000000} {dave@example.com 0 3000000}} {{bob@example.com 1}}}
+
+test history-asker-asks-for-every-chat-and-tells-the-message-module {a pull's list is asked with all='true'; every chat told, one of count 0 too, is handed to the message module (KnownChats), which asks the server's archive for the one inside the window it has no row of; only those with something to hand over are walked} \
+    {*}$h_env -body {
+        set other [h_pair 777]
+        set ::tacky_message::ChatPeekChatsMax 500
+        set recent [expr {[clock microseconds] - 86400000000}]
+        $::_client history ask
+        h_info 777
+        set ask [h_out $other]
+        set all [xsearch [lindex [xsearch $ask chats] 0] -get @all]
+        set n [h_tell $other [string cat [h_chat bob@example.com 3 1000000 5000000] \
+            [h_chat stranger@example.org 0 2000000 $recent] [h_chat old@example.org 0 2000000 6000000] [h_fin 1]]]
+        h_until {[llength [h_all query]] > $n}
+        set q [lindex [xsearch [h_out $other] query -ns $NS_MAM] 0]
+        # The archive queries the message module wrote for them: `with`.
+        set peeked {}
+        foreach st [$::_client conn get_written] {
+            set mq [lindex [xsearch $st query -ns urn:xmpp:mam:2] 0]
+            if {$mq eq "" || [xsearch $st -get @to] ne ""} continue
+            foreach f [xsearch $mq x field] {
+                if {[xsearch $f -get @var] eq "with"} { lappend peeked [xsearch $f value -get body] }
+            }
+        }
+        list $all $peeked [lindex [lmap f [xsearch $q x field] { xsearch $f value -get body }] 1]
+    } -result {true stranger@example.org bob@example.com}
+
 test history-holder-answers-a-verified-device-with-no-question {a verified device's first query is answered at once: no <pending/>, no question to the host, no <ready/> sent, and `devices` names no yes or no} \
     {*}$h_env -body {
         set other [h_pair 777]

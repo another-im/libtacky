@@ -61,6 +61,8 @@ later (section 5).
 - `:0` (v1.3.0): the only version. It takes the place of
   history-transfer/0 and history-relay/0, which shipped in release
   candidates of 1.3.0 only.
+- v1.4.0, same namespace: `<chats all='true'/>` lists every chat, the
+  ones nothing is handed of counted 0 (section 3.2).
 - v1.4.0, same namespace: the holder no longer asks its user. A query
   from a verified device is answered; `<pending/>` and `<ready/>` are
   sent no more and read as before (section 3.4). An own device counts
@@ -117,7 +119,7 @@ identity. Its text is an `<ask/>` with one of three questions in it:
   <!-- or messages by their ids, of any chats -->
   <msg chat='bob@x' id='STANZA-ID' origin='ORIGIN-ID' from='bob@x'/>
   <!-- or the chats the holder has something of -->
-  <chats end='2026-11-29T10:00:00Z' after='CURSOR' max='500'/>
+  <chats end='2026-11-29T10:00:00Z' after='CURSOR' max='500' all='true'/>
   <rpad xmlns='urn:xmpp:sce:1'>...</rpad>
 </ask>
 ```
@@ -150,6 +152,16 @@ message (XEP-0359), and for one without it the origin-id and the sender.
 **Chats.** The chats the holder has messages of that it may hand over,
 no later than `end`, 500 at a time in the order of their names (`after`
 is the last name of the page before).
+With `all='true'` (since 1.4.0, same namespace) the list names every
+chat the holder has a message of, whatever its encryption, a secret chat
+excepted: one it hands nothing of has `count='0'`, and `first` and `last`
+are then the stamps of all the chat's messages. No content goes with it;
+cleartext stays the server archive's to give. The asker reads the list as
+the account's chats: those inside its first-sync window that it has no
+row of are asked of the server's archive (XEP-0313, `with` the chat), so
+a chat neither its roster nor its read points name is listed too. A
+holder before 1.4.0 does not read the attribute and answers as above; an
+asker before 1.4.0 passes over a chat counted 0.
 
 The holder answers `<forbidden/>`, saying nothing of why, unless all of:
 the setting is on; the envelope is signed by a device of this account

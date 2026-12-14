@@ -223,7 +223,14 @@ tacky::type tacky_message {
     # and the sweep of each page proves the holes false. Without a stored
     # message -- a new account -- it is the first walk: the last 30 days
     # newest-first, this many pages of 50 at most, `older` holes bounding
-    # what it did not reach so each chat pages back on demand.
+    # what it did not reach so each chat pages back on demand. Twenty
+    # pages (1,000 items) with the chats' peeks too (StartChatPeeks,
+    # 1.4.0): a smaller walk was measured (2026-12-14: 4 pages list the
+    # same chats at half the bytes on a busy account) and not taken, for
+    # what the walk gives an account with fewer items than its cap: the
+    # whole window read to its start in the first run (walkComplete: the
+    # sealed rows opened, no hole left, every sender listed whoever can
+    # name it).
     typevariable MaxCatchupPages 20
     # How many JIDs StrangerDropped keeps, and how many new ones it takes
     # in an hour (StrangerDroppedPerHour): a flood from rotating JIDs past
@@ -273,6 +280,65 @@ tacky::type tacky_message {
     # <Ready> (FirstWalk). 0 processes the page as it comes, which is what
     # the suites set.
     typevariable FirstWalkWaitMs 3000
+    # The active chats' peek (libtacky#82; StartChatPeeks). The first walk
+    # reads the account's archive newest first and stops at its page cap,
+    # and every item counts: a busy chat with its markers, receipts and
+    # reactions can take the whole of it within hours, and a contact whose
+    # newest message lies below got no row at all. So each chat we know of
+    # by other means and hold no row for -- a roster contact, a chat our
+    # other devices' read points name (XEP-0490) -- is asked for its own
+    # newest page (`with` the contact, ChatPeekRows of it, from the same
+    # start bound as the walk's), once per store: a new account once its
+    # first walk has ended, a store from before 1.4.0 after its first
+    # catch-up. A page that brought nothing to show (markers and receipts
+    # alone) is followed by one wider page before it (ChatPeekWideRows);
+    # ChatPeekAtOnce queries are out at a time, so a send of the user's
+    # never waits behind more than that; and ChatPeekChatsMax chats at
+    # most are asked in a pass (0 switches the peeks off).
+    typevariable ChatPeekRows 10
+    typevariable ChatPeekWideRows 50
+    typevariable ChatPeekAtOnce 4
+    typevariable ChatPeekChatsMax 500
+    # How long a pass waits for this stream's roster fetch and read points
+    # (the node's answer), which name the chats it asks; 0 never waits.
+    typevariable ChatPeekWaitMs 5000
+    # How long a pass may take from its first query: past it the chats
+    # still to ask are let go and the pass ends as one that went through.
+    # What a `with` query costs is the server's: an index read on ejabberd
+    # with SQL (500 chats in seconds), a scan of the user's whole archive
+    # on Prosody's internal store, where a busy account's contacts would
+    # keep the server at it for minutes. The chats our read points name
+    # are asked first, so they are the ones the time goes to.
+    typevariable ChatPeekBudgetMs 20000
+    variable ChatPeekBegan 0
+    # The pass in flight's number (0: none), its timer while it waits, the
+    # chats still to ask, the queries out, its `start` bound, whether a query of it
+    # failed (the pass is then run again at a later connect), and what it
+    # asked and brought ({chats N queries N stored N}, kept after it ends).
+    variable ChatPeekPass 0
+    variable ChatPeekSeq 0
+    variable ChatPeekTimer ""
+    # The start of a pass waiting for the event loop to be idle after a
+    # catch-up settled (CatchupSettled), cancelled when the client goes.
+    variable ChatPeekIdle ""
+    variable ChatPeekQueue {}
+    variable ChatPeekOut 0
+    variable ChatPeekStart ""
+    variable ChatPeekMissed 0
+    # Whether the pass in flight is the store's own (the roster's and the
+    # read points' chats: it alone marks the store done), not one for the
+    # chats another device of ours told (KnownChats).
+    variable ChatPeekOwn 0
+    variable ChatPeekStats {chats 0 queries 0 stored 0}
+    # 1 while a peeked page is filed (FileChatPeek): its OMEMO messages are
+    # read as a first walk's, with no repair asked for what will not open.
+    variable ChatPeeking 0
+    # The chats this stream's peeks stored rows for (chat -> 1): each one's
+    # newest page, so nothing of the chat lies above its rows for a walk
+    # that stops short to bracket (BracketBelowFloor).
+    variable ChatPeeked {}
+    # Whether this stream's roster fetch has answered (OnRosterIn).
+    variable RosterIn 0
     # Where the forward walk starts when the anchor has no id the archive
     # knows: this far before the newest 1:1 timestamp.
     typevariable AnchorMarginUs [expr {5 * 60 * 1000000}]
@@ -725,6 +791,9 @@ tacky::type tacky_message {
         # A stranger the rule dropped messages from, now a contact: their
         # chat's newest archive page (StrangerAdmitted).
         $client bus subscribe $self roster:<Changed> [mymethod OnRosterAdmit]
+        $client bus subscribe $self roster:<Changed> [mymethod OnRosterIn]
+        $client bus subscribe $self roster:<Unavailable> [mymethod OnRosterIn]
+        $client bus subscribe $self message:<ReadPointsIn> [mymethod ChatPeekSourcesIn]
         # XEP-0490: our other devices' read points arrive as PEP events on
         # this node, and ours go out from mark_displayed.
         $client pubsub handler urn:xmpp:mds:displayed:0 -own-only [mymethod OnMdsEvent]
@@ -781,6 +850,8 @@ tacky::type tacky_message {
         if {$RetractionTimer ne ""} { tacky::clock after cancel $RetractionTimer }
         if {$SignalTimer ne ""} { tacky::clock after cancel $SignalTimer }
         if {$GapTimer ne ""} { catch {tacky::clock after cancel $GapTimer} }
+        catch {tacky::clock after cancel $ChatPeekIdle}
+        if {$ChatPeekTimer ne ""} { catch {tacky::clock after cancel $ChatPeekTimer} }
         catch {tacky::clock after cancel $CaptionLook}
         catch {$gwhistory destroy}
         catch {$messagestore destroy}
@@ -862,6 +933,8 @@ tacky::type tacky_message {
         set MdsKnown 0
         set MdsAnswered 0
         set SeedOwn {}
+        set RosterIn 0
+        set ChatPeeked {}
         # An anonymous account has no other device to
         # have read anything, and no archive of its own to walk (DoCatchup).
         set MdsAsking 0
@@ -1152,6 +1225,19 @@ tacky::type tacky_message {
             if {!$wasFirst && $Live && !$Restarting
                     && [llength [$self FirstWalkCursor get]]} {
                 tacky::clock after idle [mymethod ContinueFirstWalk]
+            }
+            # A store the chats' peeks have not been through (a new
+            # account whose first walk has just ended, a store from before
+            # them, a pass a drop cut): now, beside whatever walks on. Not
+            # earlier: the first walk and its <CatchupDone> are as they
+            # were, the peeks' queries and their filing come after (on a
+            # server that scans the whole archive for each `with`,
+            # Prosody's internal store, a busy account's pass takes
+            # seconds, and beside the walk it slowed the sign-in the rigs
+            # time).
+            if {$Live && !$Restarting && $ChatPeekChatsMax > 0} {
+                catch {tacky::clock after cancel $ChatPeekIdle}
+                set ChatPeekIdle [tacky::clock after idle [mymethod StartChatPeeks]]
             }
         }
     }
@@ -2048,7 +2134,7 @@ tacky::type tacky_message {
         if {![dict exists $CatchupInFlight ""]} return
         set FirstWalkLive 1
         set FirstWalkRun [dict get $CatchupInFlight ""]
-        set from [expr {[tacky::clock microseconds] - $FirstWalkWindowUs}]
+        set from [expr {[tacky::clock microseconds] - [$self FirstSyncWindowUs]}]
         set acc [dict create counts {} mins {} floor "" mode backward \
             start [FormatTimestampISO $from] run [dict get $CatchupInFlight ""] firstWalk 1]
         # Kept until the walk ends (OnCatchup): a drop or a restart before
@@ -2112,6 +2198,299 @@ tacky::type tacky_message {
         set acc [dict create counts {} mins {} floor "" mode backward \
             start $start before $before run $FirstWalkRun firstWalk 1]
         $self CatchupQuery $acc [expr {$page + 1}]
+    }
+
+    # How far back a new account's first walk and the chats' peeks read:
+    # the installation setting `first_sync_days` (a whole number of days,
+    # 1 to 3650), 30 unless set.
+    method FirstSyncWindowUs {} {
+        set days [tacky_setting_get $client first_sync_days ""]
+        if {![string is integer -strict $days] || $days < 1 || $days > 3650} {
+            return $FirstWalkWindowUs
+        }
+        expr {$days * 86400 * 1000000}
+    }
+
+    # Whether the chats' peeks have been through for this store (module_state
+    # message/chat_peek): `get` -> 1 or 0, `done` writes it.
+    method ChatPeekState {op} {
+        set acc [$client account_id]
+        switch $op {
+            get {
+                expr {![catch {[$client store] module_get_text $acc message chat_peek} text]
+                    && $text eq "done"}
+            }
+            done {
+                catch {[$client store] commit [list [::tacky::core::storage::op_module_put_text \
+                    $acc message chat_peek done]]}
+            }
+        }
+    }
+
+    # {state idle|waiting|running|done chats N queries N stored N}: where
+    # the chats' peeks are and what the last pass asked and brought.
+    method ChatPeekStatus {} {
+        set state [if {$ChatPeekPass} {
+            expr {$ChatPeekTimer ne "" ? "waiting" : "running"}
+        } elseif {[$self ChatPeekState get]} {string cat done} else {string cat idle}]
+        dict merge [dict create state $state] $ChatPeekStats
+    }
+
+    # This stream's roster fetch has answered (the full roster, or that the
+    # stored one is current), or failed for good: a pass waiting for it
+    # goes on.
+    method OnRosterIn {args} {
+        if {[dict getdef $args -action clear] ne "clear"} return
+        set RosterIn 1
+        $self ChatPeekSourcesIn
+    }
+
+    method ChatPeekSourcesIn {args} {
+        if {!$ChatPeekPass || $ChatPeekTimer eq "" || !$RosterIn || $MdsAsking} return
+        $self BeginChatPeeks $ChatPeekPass
+    }
+
+    # Start a pass of the chats' peeks, unless one has been through for
+    # this store, one is in flight, there is no live stream or no archive;
+    # $then runs when the pass ends, or now when none starts. The pass
+    # begins once the roster and the read points are in, or ChatPeekWaitMs
+    # later with what the store holds of them.
+    method StartChatPeeks {} {
+        # A pass for the chats another device told is in flight: it
+        # becomes the store's own, the roster's and the read points' chats
+        # asked behind those.
+        if {$ChatPeekPass && !$ChatPeekOwn && $Live && ![$self ChatPeekState get]} {
+            set ChatPeekOwn 1
+            foreach chat [$self ChatPeekChats] {
+                if {$chat ni $ChatPeekQueue} {
+                    lappend ChatPeekQueue $chat
+                    dict incr ChatPeekStats chats
+                }
+            }
+            $self PumpChatPeeks
+            return
+        }
+        if {$ChatPeekPass || !$Live || $ChatPeekChatsMax <= 0 || $AccountArchive eq "0"
+                || [$self ChatPeekState get]} {
+            return
+        }
+        set ChatPeekPass [incr ChatPeekSeq]
+        set ChatPeekOwn 1
+        set ChatPeekMissed 0
+        set ChatPeekStats {chats 0 queries 0 stored 0}
+        if {($RosterIn && !$MdsAsking) || $ChatPeekWaitMs <= 0} {
+            $self BeginChatPeeks $ChatPeekPass
+            return
+        }
+        set ChatPeekTimer [tacky::clock after $ChatPeekWaitMs \
+            [mymethod BeginChatPeeks $ChatPeekPass]]
+    }
+
+    method BeginChatPeeks {pass} {
+        if {$pass != $ChatPeekPass} return
+        if {$ChatPeekTimer ne ""} {
+            tacky::clock after cancel $ChatPeekTimer
+            set ChatPeekTimer ""
+        }
+        # What another device told while the pass waited goes first.
+        foreach chat [$self ChatPeekChats] {
+            if {$chat ni $ChatPeekQueue} { lappend ChatPeekQueue $chat }
+        }
+        dict set ChatPeekStats chats [llength $ChatPeekQueue]
+        set ChatPeekStart [FormatTimestampISO \
+            [expr {[tacky::clock microseconds] - [$self FirstSyncWindowUs]}]]
+        set ChatPeekBegan [tacky::clock milliseconds]
+        jlog debug "chat peeks: [llength $ChatPeekQueue] chats with no row to ask from $ChatPeekStart"
+        $self PumpChatPeeks
+    }
+
+    # The chats a pass asks: those our other devices' read points name (a
+    # chat that was read is one that was used), then the roster's contacts;
+    # one-to-one chats of a bare JID with a node alone (a room has its own
+    # archive and its own catch-up, a secret chat none, a server or a
+    # gateway itself no history worth a row), not blocked (XEP-0191),
+    # holding no row, and not cleared by the user (messagestore cleared:
+    # its rows would come back).
+    method ChatPeekChats {} {
+        set names [dict keys $MdsPublished]
+        if {![catch {$client roster get} items]} {
+            foreach item $items { lappend names [dict get $item jid] }
+        }
+        $self ChatPeekable $names
+    }
+
+    # Those of $names a pass asks, each once, ChatPeekChatsMax at most.
+    method ChatPeekable {names} {
+        set myBare [jid norm [jid bare [$client cget -jid]]]
+        set chats [dict create]
+        foreach name $names {
+            if {[dict size $chats] >= $ChatPeekChatsMax} break
+            if {[string match {*\?join} $name] || [catch {jid norm $name} chat]} continue
+            if {[jid resource $chat] ne "" || [string first @ $chat] < 0 || $chat eq $myBare} continue
+            if {[dict exists $chats $chat] || [$self IsKnownRoom $chat]} continue
+            if {[$self PrivateChat $chat] ne ""} continue
+            if {![catch {$client blocking covers $chat} blocked] && $blocked} continue
+            if {[$messagestore hasChat $chat] || [$messagestore cleared $chat]} continue
+            dict set chats $chat 1
+        }
+        dict keys $chats
+    }
+
+    # The chats another device of ours holds messages of, as it told them
+    # at the start of a pull of its history (history.tcl OnChats, history/0's
+    # <chats all='true'/>): $known is {chat stamp ...}, the stamp its newest
+    # message's there. Those inside the window that this device has no row
+    # of are asked for their newest page like the roster's: a sender no
+    # roster item and no read point names -- whom the walk finds only
+    # within its 1,000 items -- is listed too. They join the pass in flight,
+    # or are a pass of their own, which says nothing of the store's.
+    method KnownChats {known} {
+        if {$ChatPeekChatsMax <= 0 || !$Live || $AccountArchive eq "0"} return
+        set floor [expr {[tacky::clock microseconds] - [$self FirstSyncWindowUs]}]
+        set names {}
+        foreach {chat us} $known {
+            if {[string is entier -strict $us] && $us >= $floor} { lappend names $chat }
+        }
+        set chats [$self ChatPeekable $names]
+        if {![llength $chats]} return
+        if {!$ChatPeekPass} {
+            set ChatPeekPass [incr ChatPeekSeq]
+            set ChatPeekOwn 0
+            set ChatPeekMissed 0
+            set ChatPeekStats {chats 0 queries 0 stored 0}
+            set ChatPeekStart [FormatTimestampISO $floor]
+            set ChatPeekBegan [tacky::clock milliseconds]
+            set ChatPeekQueue {}
+        }
+        foreach chat $chats {
+            if {$chat ni $ChatPeekQueue} {
+                lappend ChatPeekQueue $chat
+                dict incr ChatPeekStats chats
+            }
+        }
+        # A pass still waiting for the roster asks these with the rest.
+        if {$ChatPeekTimer eq ""} { $self PumpChatPeeks }
+    }
+
+    method PumpChatPeeks {} {
+        if {[llength $ChatPeekQueue] && $ChatPeekBudgetMs > 0
+                && [tacky::clock milliseconds] - $ChatPeekBegan > $ChatPeekBudgetMs} {
+            jlog inform "chat peeks: [llength $ChatPeekQueue] chats not asked, the pass took over $ChatPeekBudgetMs ms"
+            set ChatPeekQueue {}
+        }
+        while {$ChatPeekOut < $ChatPeekAtOnce && [llength $ChatPeekQueue]} {
+            set ChatPeekQueue [lassign $ChatPeekQueue chat]
+            # The walk, a live message or the user got there first.
+            if {[$messagestore hasChat $chat]} continue
+            incr ChatPeekOut
+            $self PeekChat $ChatPeekPass $chat 1 ""
+        }
+        if {$ChatPeekPass && !$ChatPeekOut && ![llength $ChatPeekQueue]} { $self EndChatPeeks }
+    }
+
+    method PeekChat {pass chat page before} {
+        dict incr ChatPeekStats queries
+        $client mam queryChat $chat \
+            -max [expr {$page == 1 ? $ChatPeekRows : $ChatPeekWideRows}] \
+            -before $before -start $ChatPeekStart \
+            -command [mymethod OnChatPeek $pass $chat $page]
+    }
+
+    method OnChatPeek {pass chat page mamResult} {
+        if {$pass != $ChatPeekPass} return
+        set before ""
+        if {[dict exists $mamResult error]} {
+            # No answer in time, or no archive after all: nothing more is
+            # asked, and the pass of a later connect asks again. Any other
+            # refusal is this chat's answer for good (a JID the server
+            # will not take), or every connect would ask the roster anew.
+            if {[dict getdef $mamResult error_condition ""] eq "remote-server-timeout"
+                    || [NoArchiveError $mamResult]} {
+                set ChatPeekMissed 1
+                set ChatPeekQueue {}
+            } else {
+                jlog debug "chat peeks: $chat refused: [dict getdef $mamResult error_condition ""]"
+            }
+        } elseif {[catch {$self FileChatPeek $chat $page $mamResult} before]} {
+            jlog warn "chat peeks: $chat: $before"
+            set ChatPeekMissed 1
+            set before ""
+        }
+        if {$before ne ""} {
+            $self PeekChat $pass $chat [expr {$page + 1}] $before
+            return
+        }
+        incr ChatPeekOut -1
+        $self PumpChatPeeks
+    }
+
+    # File a chat's peeked page as a page the chat's first open brings
+    # (OnFetch): stored without a <New>, the chat's <Tail> told, the read
+    # point taken from our other devices' item for the chat when its row is
+    # on the page, else from the newest message of ours there, and an
+    # `older` hole under the rows, whatever the server says of `complete`:
+    # the query had a start bound, and what lies before it is the chat's
+    # to page back into. Returns the cursor of the page to ask before this
+    # one when this one left the chat with nothing to show and more is
+    # there, else "".
+    method FileChatPeek {chat page mamResult} {
+        set ChatPeeking 1
+        try {
+            lassign [$self IngestMamBatch $chat $mamResult] parsed toStore
+        } finally {
+            set ChatPeeking 0
+        }
+        if {[llength $toStore]} {
+            set toStore [$self MarkOlderThanStored $chat $mamResult $toStore ""]
+            set stored [$messagestore store $toStore]
+            $self FlushRuns
+            dict incr ChatPeekStats stored [llength [dict get $stored inserted]]
+            if {[llength [dict get $stored inserted]]} { $self EmitTail $chat }
+        }
+        if {![$messagestore hasChat $chat]} {
+            set first [dict getdef $mamResult first ""]
+            if {![dict get $mamResult complete] && $first ne "" && $page == 1
+                    && [llength [dict get $mamResult messages]]} {
+                return $first
+            }
+            return ""
+        }
+        dict set ChatPeeked $chat 1
+        $self PlaceFarEdgeHole $chat [$self StoredSpan $chat $parsed] older
+        $self ResolvePendingMds $chat
+        if {[dict get [$messagestore ownRead $chat] read_ts] == 0} {
+            set own [$messagestore newestOwnTs $chat]
+            if {$own ne ""} {
+                dict set SeedOwn $chat $own
+                $self SeedReadPoints
+            }
+        }
+        return ""
+    }
+
+    # The pass is over: through every chat with no query failed, it is
+    # done for this store.
+    method EndChatPeeks {} {
+        if {!$ChatPeekMissed && $ChatPeekOwn} { $self ChatPeekState done }
+        # What a peeked page left closed (OMEMO from before this device
+        # had a key) is asked of our other devices now (history/0): no
+        # catch-up's end says so for a pass outside one.
+        if {[dict get $ChatPeekStats stored] > 0 || [dict get $ChatPeekStats queries] > 0} {
+            catch {$client history Kick}
+        }
+        jlog debug "chat peeks: over ($ChatPeekStats[expr {$ChatPeekMissed ? ", to be run again" : ""}])"
+        $self DropChatPeeks
+    }
+
+    # No pass in flight any more (it ended, or the link dropped): a later
+    # connect starts one afresh unless this one was through.
+    method DropChatPeeks {} {
+        if {$ChatPeekTimer ne ""} { tacky::clock after cancel $ChatPeekTimer }
+        set ChatPeekTimer ""
+        set ChatPeekPass 0
+        set ChatPeekOwn 0
+        set ChatPeekQueue {}
+        set ChatPeekOut 0
     }
 
     # One page of the account run, from the cursor $acc carries: `-after`
@@ -2350,8 +2729,15 @@ tacky::type tacky_message {
         }
 
         # The first walk has ended: complete, or at its page cap, whose
-        # floor holes (SettleCatchup) leave the rest to pagination.
-        if {[dict getdef $acc firstWalk 0]} { $self FirstWalkCursor clear }
+        # floor holes (SettleCatchup) leave the rest to pagination. One
+        # that read its whole window brought every chat of it: no chat is
+        # left to peek at.
+        if {[dict getdef $acc firstWalk 0]} {
+            $self FirstWalkCursor clear
+            if {[dict get $mamResult complete] && $ChatPeekChatsMax > 0 && !$ChatPeekPass} {
+                $self ChatPeekState done
+            }
+        }
         $self SettleCatchup $acc [dict get $mamResult complete]
     }
 
@@ -2489,6 +2875,7 @@ tacky::type tacky_message {
         if {$floor eq ""} return
         foreach {jid ts} [$messagestore newestArchived] {
             if {[string match {*\?join} $jid] || [dict exists $mins $jid]} continue
+            if {[dict exists $ChatPeeked $jid]} continue
             if {$ts < $floor} { $messagestore hole add $jid newer $ts }
         }
     }
@@ -3526,6 +3913,7 @@ tacky::type tacky_message {
         # settles (OnCatchup would drop it too).
         set FirstWalkHeld ""
         set FirstWalkLive 0
+        $self DropChatPeeks
         # The chats opened so far fill again on the next connection.
         $gwhistory reset
         # The query settles these itself, but not until the session is back -
@@ -15327,7 +15715,7 @@ tacky::type tacky_message {
             }
         }
         set msgNode [$client omemo decryptForwarded $msgNode $ts \
-            [expr {[$self DecryptPhase] eq "peek" ? "peek" : $FirstWalkLive}]]
+            [expr {$ChatPeeking ? 1 : [$self DecryptPhase] eq "peek" ? "peek" : $FirstWalkLive}]]
         if {$msgNode eq ""} {
             return [dict create verdict drop timestamp $ts]
         }

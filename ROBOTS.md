@@ -1564,6 +1564,47 @@ over OMEMO chats) is still in the chat list (anotherim-js #26): no
 (messagestore `lastUnreadable`), re-emitted on the `<Tail>` FlushRuns
 gives; a chat with a readable message keeps that one's stamp.
 
+**The active chats' peek (since 1.4.0, libtacky#82).** A new account's
+first walk reads the account archive newest first and stops at 1,000
+items (20 pages of 50, the last 30 days), every item counting, so one busy
+chat with its markers and receipts took the whole of it within hours and a
+contact whose newest message lay below had no row. XEP-0313 has no filter
+for messages with a body and no "latest message per conversation", and no
+server of ours has an inbox (XEP-0430), so the walk no longer decides who
+is in the list: once it has ended each one-to-one chat known by other
+means that holds no row -- a roster contact, a chat our other devices'
+read points name (XEP-0490 `urn:xmpp:mds:displayed:0`) -- is asked for its
+own newest page (`with` the contact, 10 results, the walk's `start`
+bound; one page of 50 before it when the first brought markers alone),
+four queries at a time (message.tcl StartChatPeeks); the walk and its
+`<CatchupDone>` are as they were, the peeks follow. A pass lasts 20 s at
+most (ChatPeekBudgetMs), the chats our read points name asked first: a
+`with` query is an index read on ejabberd with SQL and a scan of the
+whole archive on Prosody's internal store. The rig fixtures switch the
+peeks off (tests/integration/helpers.tcl server_tacky), as the unit
+fixtures do; test_active_chats.tcl and test_history_late_device.tcl
+switch them on. The walk keeps its 1,000 items:
+a smaller one lists the same chats (measured: 4 pages at half the bytes
+on a busy account), but an account with fewer items than the cap would
+no longer have its whole window read in the first run. A peeked page is filed as the page
+a chat's first open brings: no `<New>`, a `<Tail>`, an `older` hole under
+its rows, the read point from the XEP-0490 item when its message is on
+the page, else from our newest message there. Once per store
+(module_state `message/chat_peek`): a store from before 1.4.0 is peeked
+once after its first catch-up, a pass a drop or a failed query cut runs
+again at the next connect. Not asked: rooms (their own archive and
+catch-up), secret chats, a chat with rows, one the user cleared. A sender
+who is in neither list is found by the walk, and by another device of
+ours once the two are verified: a pull of its history (history/0) asks
+its list of chats with `all='true'`, every chat it has a message of, and
+those inside the window with no row here are peeked the same way
+(message.tcl KnownChats), in the pass in flight or one of their own. A
+pass that asked anything kicks the history module, so what a peeked page
+left closed (OMEMO from before this device had a key) is asked of our
+other devices by ids at once. The window is
+the installation setting `first_sync_days` (1 to 3650, unset 30), the
+first walk's too.
+
 **Bodyless signals under OMEMO 2 (2026-11-09, since 1.2.4, interop#9 S14,
 S15).** A retraction in a chat on OMEMO 2 goes inside a :2 envelope
 (message.tcl SendRetraction, `omemo encrypt_bodiless`); a chat with a
