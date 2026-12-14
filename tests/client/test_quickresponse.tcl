@@ -170,6 +170,66 @@ test quickresponse-select-action-sends-a-bodyless-message {select_action sends t
             [xsearch $st action-selected -ns $::NS_QR -get @id] [llength [qr_rows]]
     } -result {1 bot@gw.example chat 0 0 55:Tm8 1}
 
+proc qr_refused {} {
+    lmap e $::_emitted {
+        if {[lindex $e 0] ne "message" || [lindex $e 1] ne "<ActionRefused>"} continue
+        set d [lrange $e 2 end]
+        list [dict get $d -chat] [dict get $d -id] [dict get $d -message_id] [dict get $d -condition] [dict get $d -text]
+    }
+}
+
+test quickresponse-select-action-bounced-is-told {the chat bouncing a press of ours is told once as <ActionRefused> with the message's id, the action, the condition and the words; the same bounce from another JID, or again, is not, and no row fails} \
+    {*}$qr_common -body {
+        qr_feed_keyboard
+        set ts [dict get [qr_row] timestamp]
+        set mid [row_id $acc bot@gw.example $ts]
+        $::_client conn clear
+        tacky message select_action -acc $acc -chat bot@gw.example -message_id $mid -id 55:Tm8
+        set wid [xsearch [lindex [$::_client conn get_written] end] -get @id]
+        set ::_emitted {}
+        set bounce [list apply {{from wid} {
+            $::_client conn feed [j message -type error -from $from -to user@test.example.com/res -id $wid {
+                j error -type cancel {
+                    j item-not-found -ns urn:ietf:params:xml:ns:xmpp-stanzas
+                    j text -ns urn:ietf:params:xml:ns:xmpp-stanzas -body "The message is gone."
+                }
+            }]
+        }}]
+        {*}$bounce mallory@evil.example $wid
+        {*}$bounce bot@gw.example $wid
+        {*}$bounce bot@gw.example $wid
+        list [expr {[qr_refused] eq [list [list bot@gw.example 55:Tm8 $mid item-not-found "The message is gone."]]}] \
+            [dict getdef [qr_row] fail_reason ""] [llength [qr_rows]]
+    } -result {1 {} 1}
+
+test quickresponse-correction-brings-a-file-to-a-notice {a sender's correction carrying a file (XEP-0447, OOB) onto its notice that held none makes the row that file, the stand-in body gone and the action with it; one onto a row with a file of its own leaves the file} \
+    {*}$qr_common -body {
+        $::_client conn feed [j message -type chat -from bot@gw.example -id tg-1-7 {
+            j body -body "\[Photo, 3 KB: could not be bridged\]"
+            j action -ns $::NS_QR -id 7:media-photo -label Retry
+        }]
+        set url https://up.example/p.jpg
+        set fix [list apply {{id url} {
+            $::_client conn feed [j message -type chat -from bot@gw.example -id $id-fix {
+                j body -body $url
+                j x -ns jabber:x:oob { j url -body $url }
+                j file-sharing -ns urn:xmpp:sfs:0 -disposition inline {
+                    j file -ns urn:xmpp:file:metadata:0 { j media-type -body image/jpeg; j name -body p.jpg; j size -body 3500 }
+                    j sources { j url-data -ns http://jabber.org/protocol/url-data -target $url }
+                }
+                j fallback -ns urn:xmpp:fallback:0 -for urn:xmpp:sfs:0 { j body }
+                j replace -ns urn:xmpp:message-correct:0 -id $id
+            }]
+        }}]
+        {*}$fix tg-1-7 $url
+        set m [qr_row]
+        set a [lindex [dict get $m content attachments] 0]
+        set r1 [list [llength [qr_rows]] [dict get $m content type] [dict getdef [dict get $m content] caption ""] [dict get $a url] [dict exists $m actions]]
+        {*}$fix tg-1-7 https://up.example/other.jpg
+        set a [lindex [dict get [qr_row] content attachments] 0]
+        list {*}$r1 [dict get $a url]
+    } -result {1 media {} https://up.example/p.jpg 0 https://up.example/p.jpg}
+
 test quickresponse-select-action-under-omemo-stays-clear {with OMEMO on for the chat an action a cleartext message offered still goes in the clear} \
     {*}$qr_common -body {
         qr_feed_keyboard

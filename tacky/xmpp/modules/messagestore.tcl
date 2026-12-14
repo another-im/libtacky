@@ -3060,6 +3060,17 @@ tacky::type tacky_messagestore {
             }
             # The content a correction carries (message.tcl ParseCorrection).
             dict for {col val} [dict getdef $stamp columns {}] {
+                # Files only onto a row holding none (message.tcl
+                # ParseCorrection): a notice becoming the file it stood for.
+                if {$col eq "attachments"} {
+                    set cur [$db onecolumn {SELECT attachments FROM chat_message WHERE account_id=$account
+                        AND chat_jid=$chatJid AND timestamp=$targetTs}]
+                    if {[llength $cur] || ![llength $val]} continue
+                    set kinds [MediaKinds $val $newBody]
+                    $db eval {UPDATE chat_message SET attachments=$val, media=$kinds
+                        WHERE account_id=$account AND chat_jid=$chatJid AND timestamp=$targetTs}
+                    continue
+                }
                 if {$col ni {location contact poll spans quick}} continue
                 if {$col eq "quick"} { set val [QuickStamped $val $ts $clock] }
                 $db eval "UPDATE chat_message SET $col=\$val WHERE account_id=\$account

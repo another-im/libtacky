@@ -673,6 +673,11 @@ tacky::type tacky_message {
     # only, nothing stored.
     variable ActionPicks {}
     typevariable ActionPicksMax 1024
+    # XEP-0439: our presses a bounce may still name (select_action,
+    # ActionBounced): stanza id -> {chat message_id id at}, the newest
+    # ActionPressesMax.
+    variable ActionPresses {}
+    typevariable ActionPressesMax 64
     typevariable EditSendsMax 64
     # The constructor's `preserve_history` sweep (SweepKept), pending.
     variable SweepTimer ""
@@ -3772,6 +3777,8 @@ tacky::type tacky_message {
                 if {[$client has chats]} { catch {$client chats SharedPinBounced $id [xsearch $stanza -get @from]} }
                 # A reaction of ours refused: no row to fail, the set reverted.
                 if {[$self RevertReaction $chatJid $id]} return
+                # A press of ours refused (XEP-0439): no row to fail, told.
+                if {[$self ActionBounced $chatJid $id $condition [dict get $serr text]]} return
                 # A correction of ours refused: the row back as it was.
                 if {[$self RevertEdit $chatJid $id $condition [dict get $serr text]]} return
                 # The server's own words, when it gave any, are kept with it.
@@ -11790,10 +11797,29 @@ tacky::type tacky_message {
             if {[dict getdef $a id ""] eq $opts(-id)} { set found 1; break }
         }
         if {!$found} { error "select_action: the message offers no action \"$opts(-id)\"" }
-        $client write [j message -to $chatJid -type chat -id [new_wire_id] {
+        set wid [new_wire_id]
+        dict set ActionPresses $wid [dict create chat $chatJid message_id [dict get $row id] \
+            id $opts(-id) at [tacky::clock microseconds]]
+        if {[dict size $ActionPresses] > $ActionPressesMax} { DropOldestKey ActionPresses }
+        $client write [j message -to $chatJid -type chat -id $wid {
             j action-selected -ns urn:xmpp:tmp:quick-response -id $opts(-id)
         }]
         return
+    }
+
+    # A bounce of a press of ours (select_action) from the chat it went to:
+    # told as message <ActionRefused> with the sender's condition and words
+    # (a gateway that could not do what the action asks); 1 when $id named
+    # one, else 0.
+    method ActionBounced {chatJid id condition text} {
+        if {![dict exists $ActionPresses $id]} { return 0 }
+        set p [dict get $ActionPresses $id]
+        if {[string tolower [dict get $p chat]] ne [string tolower $chatJid]} { return 0 }
+        dict unset ActionPresses $id
+        $client emit message <ActionRefused> -chat [dict get $p chat] \
+            -message_id [dict get $p message_id] -id [dict get $p id] \
+            -condition $condition -text $text
+        return 1
     }
 
     # clear_reactions -chat $chatJid -id $id — drop all our reactions.
@@ -15775,6 +15801,16 @@ tacky::type tacky_message {
         set quick [expr {[IsRoomChatJid $chatJid] ? "" : [ParseQuick $plainNode]}]
         set quickFors [expr {$quick ne "" ? "urn:xmpp:tmp:quick-response" : ""}]
         dict set columns quick $quick
+        # Files (XEP-0447, XEP-0385, XEP-0066): a correction that brings
+        # them to a row holding none (a gateway's notice of a file it could
+        # not bridge, corrected to the file once it could) makes the row
+        # that file; a row's own files are never replaced (messagestore).
+        # A body standing in for the shares whole is no words.
+        set atts [ExtractAttachments $plainNode $body]
+        if {[llength $atts]} {
+            dict set columns attachments $atts
+            if {[sfs_fallback_is_whole_body $plainNode]} { set body "" }
+        }
         if {[llength [xsearch $plainNode spans -ns https://ns.another.im/spans/0]]
                 || [llength [xsearch $plainNode markup -ns urn:xmpp:markup:0]]} {
             set fbR [reply::fallback_ranges $plainNode $wireBody \

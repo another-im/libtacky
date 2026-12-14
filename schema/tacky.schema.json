@@ -8614,6 +8614,18 @@
         }
       },
       "events": {
+        "ActionRefused": {
+          "doc": "Since 1.4.0 (XEP-0439). The sender of a message refused a press of ours (`message select_action`): its error bounce naming the press, from the chat it went to (a gateway that could not do what the action asks: a file gone at the source, a fetch failing again). Told once a press; the newest 64 presses are remembered for it, in memory only.",
+          "since": "1.4.0",
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account the event is about."},
+            "chat": {"type": "jid", "required": true, "doc": "The chat."},
+            "condition": {"type": "string", "required": true, "doc": "The error's stanza condition (item-not-found, service-unavailable, ...); delivery when it named none."},
+            "id": {"type": "string", "required": true, "doc": "The action's id (QuickAction.id)."},
+            "message_id": {"type": "string", "required": true, "doc": "The message's id (Message.id)."},
+            "text": {"type": "string", "required": true, "doc": "The error's words, empty when it gave none."}
+          }
+        },
         "ActionSelected": {
           "doc": "Since 1.3.0 (XEP-0439). The peer of a 1:1 chat (a contact, or a room occupant in a private chat) pressed an action of a message of ours: a message from it with <action-selected id/> and no body. The element names no message, so it is the newest of ours in the chat (among its 200 newest with buttons) that offers the id; a press naming none is dropped, and so is one from anyone but the chat's peer. Told once per press: the same action of the same message again is not told twice (one press per message held in memory, nothing stored).",
           "since": "1.3.0",
