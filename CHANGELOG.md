@@ -22,6 +22,15 @@ Added
   and nothing is sent; the state is this device's alone. Settings:
   `edit_attention_minutes` (60) and `edit_attention_percent` (30), 0
   for off. See docs/corrections.md.
+- **A room's threads as a list** (XEP-0201), for a threaded view of any
+  room: `message threads` gives each thread a title (a `<subject/>` sent
+  in the thread, else its first words), its newest message, its unread
+  and recent counts, and with `general` the messages in no thread as one
+  more row; `history` and `goto` take `general` too. `mark_own_read`
+  with `thread` reads one thread, and the chat's unread count follows.
+  `ChatEntry.threaded` says a room calls itself threaded (a forum);
+  message `<Threads>` tells a change. A subject-only room message with a
+  `<thread/>` names that thread, not the room.
 - **Typed settings.** The `setting` module's `settings` in the schema
   types every key libtacky reads: type (bool, int, string, enum),
   default, min/max or values, scope (installation or account), and

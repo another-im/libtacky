@@ -678,6 +678,29 @@ test muc-subject-event {<Subject> event fires and updates get_subject} \
              [c muc get_subject -jid room@muc.example.com]
     } -result {admin welcome welcome}
 
+test muc-subject-in-a-thread-names-the-thread {a subject-only groupchat message with a <thread/> names that thread (message threads' title) and leaves the room's subject alone} \
+    {*}$muc_common \
+    -body {
+        muc_join room@muc.example.com me
+        set ::got {}
+        tacky listen muc <Subject> {apply {{ev} { set ::got $ev }}}
+        c.conn feed [j message -type groupchat -from room@muc.example.com/admin {
+            j subject -body "welcome"
+        }]
+        set ::got {}
+        c.conn feed [j message -type groupchat -from room@muc.example.com/admin {
+            j subject -body "Routes"
+            j thread -body topic-7
+        }]
+        c message messagestore store [list [dict create timestamp 1000000 \
+            chat_jid room@muc.example.com?join from_jid room@muc.example.com/bob \
+            body "first" thread topic-7 server_id s1 own_id "" raw_xml ""]]
+        list $::got [c muc get_subject -jid room@muc.example.com] \
+            [lmap t [c message threads -chat room@muc.example.com?join] {
+                list [dict get $t thread] [dict get $t title]
+            }]
+    } -result {{} welcome {{topic-7 Routes}}}
+
 # -- Kick / Ban ---------------------------------------------------------------
 
 test muc-kicked-event {<Kicked> event fires on 307} \

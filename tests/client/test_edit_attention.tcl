@@ -256,6 +256,19 @@ test edit-attention-mark-own-read-naming-the-row-reads-it {mark_own_read naming 
             [dict exists [tacky message own_read -acc $acc -chat $A] unread_again_id]
     } -result {{{1 1 1} late late} {0 0 0} {0 0 0} - - 1 0 0}
 
+test edit-attention-a-threads-view-read-reads-it-too {mark_own_read naming the row with -general, as a threaded view reads, takes the mark away as the plain call does} \
+    {*}$ea_env -body {
+        ea_say m1 "first words"
+        ea_say m2 "second words"
+        ea_read "second words"
+        ea_skew [expr {2 * 3600000}]
+        ea_fix c1 m1 "first words!"
+        set during [list [ea_tally] [ea_flag "first words!"]]
+        $::_client message mark_own_read -chat $A -general 1 \
+            -id [dict get [ea_row "first words!"] id]
+        list $during [ea_tally] [ea_flag "first words!"]
+    } -result {{{1 1 1} late} {0 0 0} -}
+
 test edit-attention-the-first-of-several-is-named {two rows unread again: both counted, own_read names the older, and after it is read the other} \
     {*}$ea_env -body {
         ea_say m1 "one one one"

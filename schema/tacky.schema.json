@@ -417,6 +417,7 @@
         "space_verified": {"type": "bool", "doc": "Since 1.3.0, beside space: true once the space's items were seen to list the room (XEP-0503 §5.5: the kept space, or its items asked of our own server's pubsub service once a session when the room's disco#info answers; a space on another service is never asked, the claim naming any JID the room owner chose), false while unchecked, when the space does not list it or is another service's and not kept, space then being the room's word alone."},
         "status": {"type": "string", "doc": "Since 1.1.7. A 1:1 contact's one status (module `status`: their XEP-0107 mood's text, else the presence <status/> of the device they used last that has one), the emoji and the text as one line; \"\" for none and always for a room. tacky re-emits the row when it moves (status <Changed>)."},
         "subscription": {"type": "string", "doc": "The roster item's, carried whole: `none`, `to`, `from`, `both`."},
+        "threaded": {"type": "bool", "doc": "Since 1.4.0. A room that says it is threaded: its disco#info carries the `https://ns.another.im/room/1` form with `kind` `forum` (kept in the store, as `channel` is). A host may open such a room on its threads (`message threads`); any other room opens on its timeline, whatever <thread/> its messages carry (Cheogram puts one on every reply). False for every other row."},
         "unread": {"type": "int", "required": true, "doc": "How many received messages are unread: those past our read point and, since 1.4.0, those read already that a correction made unread again (`unread_again`)."},
         "unread_again": {"type": "int", "required": true, "doc": "Since 1.4.0. How many of `unread` are messages read already that a peer's XEP-0308 correction made unread again (Message.unread_again); each counts in `unread_mentions` too, as a mention does. `message own_read` names the first."},
         "unread_mentions": {"type": "int", "required": true}
@@ -2974,17 +2975,21 @@
       }
     },
     "ThreadRow": {
-      "doc": "One XEP-0201 thread of a chat.",
+      "doc": "One XEP-0201 thread of a chat; since 1.4.0 with `thread` \"\" the chat's messages in no thread (`message threads` `general`).",
       "kind": "object",
       "open": true,
       "fields": {
         "count": {"type": "int", "required": true},
         "first_ts": {"type": "timestamp_us", "required": true},
+        "last": {"type": "Message", "doc": "Since 1.4.0. The thread's newest message."},
         "last_ts": {"type": "timestamp_us", "required": true},
         "parent": {"type": "string", "required": true},
+        "recent": {"type": "int", "doc": "Since 1.4.0. Its messages of the last 30 days: a host may fold the quiet threads away."},
         "root": {"type": "Message"},
         "root_ts": {"type": "timestamp_us", "required": true},
-        "thread": {"type": "string", "required": true}
+        "thread": {"type": "string", "required": true},
+        "title": {"type": "string", "doc": "Since 1.4.0. The thread's name, one line of at most 80 characters: the newest <subject/> a message of the thread carried (XEP-0045 §8.1's element with the <thread/>; a subject-only groupchat message in a thread names the thread and leaves the room's subject alone), else the text of its root, else of its oldest stored message; \"\" when none has text, and for the row of the messages in no thread."},
+        "unread": {"type": "int", "doc": "Since 1.4.0. Its unread messages: those the chat's unread count counts, past the thread's own read point too (`mark_own_read` `thread`)."}
       }
     },
     "TrustedSender": {
@@ -8092,6 +8097,7 @@
             "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
             "chat": {"type": "jid", "required": true, "doc": "The chat's JID."},
             "date": {"type": "timestamp_us", "required": true, "doc": "The stamp to centre the window on."},
+            "general": {"type": "bool", "required": false, "doc": "Since 1.4.0. The chat's messages in no XEP-0201 thread alone (`thread` left out): the General entry of a threaded view, where `thread \"\"` also takes the rows whose thread has no root here."},
             "limit": {"type": "int", "required": false, "doc": "The window's size."},
             "source": {"type": "string", "required": false, "doc": "`local` or `remote` (the archive)."},
             "tag": {"type": "string", "required": false, "doc": "A tag `message cancel` can stop the query by."},
@@ -8123,6 +8129,7 @@
             "after": {"type": "timestamp_us", "required": false, "doc": "Rows newer than this stamp."},
             "before": {"type": "timestamp_us", "required": false, "doc": "Rows older than this stamp."},
             "chat": {"type": "jid", "required": true, "doc": "The chat's JID."},
+            "general": {"type": "bool", "required": false, "doc": "Since 1.4.0. The chat's messages in no XEP-0201 thread alone (`thread` left out): the General entry of a threaded view, where `thread \"\"` also takes the rows whose thread has no root here."},
             "limit": {"type": "int", "required": false, "doc": "The most rows to answer."},
             "tag": {"type": "string", "required": false, "doc": "A tag `message cancel` can stop the query by."},
             "thread": {"type": "string", "required": false, "doc": "One thread's rows (THREADS.md), or with `\"\"` the chat's timeline: the rows in no thread and those in a thread with no root here (Message `thread_root_ts`); every row when left out."}
@@ -8166,12 +8173,14 @@
         },
         "mark_own_read": {
           "kind": "request",
-          "doc": "Move our read watermark in a chat, synced to our other devices. Since 1.4.0 it also reads the message it names when a correction had made that one unread again (Message.unread_again): the mark goes, `<Edited>` tells the row and `<OwnRead>` the chat's counts, and the watermark stays where it was.",
+          "doc": "Move our read watermark in a chat, synced to our other devices. Since 1.4.0 it also reads the message it names when a correction had made that one unread again (Message.unread_again): the mark goes, `<Edited>` tells the row and `<OwnRead>` the chat's counts, and the watermark stays where it was. Since 1.4.0 with `thread` (or `general`) the read is of that one thread: its own read point moves (local, kept in the store), so ThreadRow `unread` and the chat's unread count leave out what it covers; the chat's watermark then moves only as far as nothing unread is left behind it in any thread, and where that passes messages of others they are marked read as `mark_displayed` marks them.",
           "since": "0.18.0-alpha1",
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
             "chat": {"type": "jid", "required": true, "doc": "The chat's JID: a contact's bare JID, a room's, or a room occupant's for a private message."},
-            "id": {"type": "string", "required": false, "doc": "Since 1.2.0. The message's id (Message.id)."}
+            "general": {"type": "bool", "required": false, "doc": "Since 1.4.0. The chat's messages in no thread were read (the General entry), as `thread` for a thread."},
+            "id": {"type": "string", "required": false, "doc": "Since 1.2.0. The message's id (Message.id)."},
+            "thread": {"type": "string", "required": false, "doc": "Since 1.4.0. The XEP-0201 thread read: `id` is its newest message read."}
           },
           "reply": "string"
         },
@@ -8545,11 +8554,12 @@
         },
         "threads": {
           "kind": "request",
-          "doc": "A chat's XEP-0201 threads, newest activity first.",
+          "doc": "A chat's XEP-0201 threads, newest activity first. Since 1.4.0 each row also has its `title`, newest message (`last`), unread count and recent count, for a host that draws a room's threads as a list (any room or chat whose messages carry <thread/>); whether to draw a room so is the host's choice, with ChatEntry `threaded` the room's own word for it. message <Threads> tells a change.",
           "since": "0.18.0-alpha1",
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
-            "chat": {"type": "jid", "required": true, "doc": "The chat's JID: a contact's bare JID, a room's, or a room occupant's for a private message."}
+            "chat": {"type": "jid", "required": true, "doc": "The chat's JID: a contact's bare JID, a room's, or a room occupant's for a private message."},
+            "general": {"type": "bool", "required": false, "doc": "Since 1.4.0. Also the row of the chat's messages in no thread, `thread` \"\" (its `title` \"\"), placed by its activity among the others; none when the chat has no such message."}
           },
           "reply": "list<ThreadRow>"
         },
@@ -8821,6 +8831,14 @@
             "jid": {"type": "jid"},
             "thread": {"type": "string"},
             "timestamp": {"type": "int"}
+          }
+        },
+        "Threads": {
+          "doc": "Since 1.4.0. What `message threads` answers for a chat changed: a message stored in one of its threads, a thread's title learnt, a thread read. Coalesced, once per chat for a burst. A message on the timeline is told by <New> alone.",
+          "since": "1.4.0",
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account the event is about."},
+            "jid": {"type": "jid", "required": true, "doc": "The chat."}
           }
         },
         "UploadNeeded": {

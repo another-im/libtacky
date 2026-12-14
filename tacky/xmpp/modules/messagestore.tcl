@@ -192,9 +192,13 @@ tacky::type tacky_messagestore {
     # all: Cheogram puts every reply it sends in a room in a thread of a new
     # id (its quoteMessage), and those replies vanished from the timeline
     # while the chat list, which takes the chat's newest row, showed them.
+    # The scope "\x01general" (message.tcl GENERAL; no XML can carry it
+    # for a thread id) is the rows in no thread alone, rooted threads' or
+    # not: a threaded view's General (since 1.4.0, `-general 1`).
     proc ScopeSql {} {
         return "(\$thread IS NULL OR thread = \$thread\
-            OR (\$thread = '' AND NOT [Rooted chat_message]))"
+            OR (\$thread = '' AND NOT [Rooted chat_message])\
+            OR (\$thread = (char(1) || 'general') AND thread = ''))"
     }
 
     # The SQL condition that the thread of the row `alias` is rooted in its
@@ -477,6 +481,7 @@ tacky::type tacky_messagestore {
             set hadRealOverlap 0
             set prevTs -1
             set expiring 0
+            set threaded 0
             foreach m $messages {
                 # The caller's word that the row is older than any row
                 # stored at its stamp (message.tcl CatchupPage: an archive
@@ -577,6 +582,7 @@ tacky::type tacky_messagestore {
                 }
                 set prevTs $ts
                 lappend inserted $ts
+                if {[dict getdef $m thread ""] ne ""} { set threaded 1 }
                 # A message a run counted as unreadable that another copy
                 # of it opened after all (message.tcl Open): out of the
                 # count, now that it is a row.
@@ -593,9 +599,11 @@ tacky::type tacky_messagestore {
         }
         if {$options(-client) ne "" && [llength $inserted]} {
             # -expiring: whether a row stored has a countdown running, the
-            # only rows ephemeral's timer (Arm) has to look again for.
+            # only rows ephemeral's timer (Arm) has to look again for;
+            # -threaded: whether one is in a XEP-0201 thread (message
+            # <Threads>).
             $options(-client) bus publish messagestore:<Inserted> \
-                -jid $jid -timestamps $inserted -expiring $expiring
+                -jid $jid -timestamps $inserted -expiring $expiring -threaded $threaded
         }
         return [dict create confirmed $confirmed inserted $inserted]
     }
@@ -988,29 +996,212 @@ tacky::type tacky_messagestore {
     }
 
     # The chat's XEP-0201 threads, newest activity first: dicts {thread parent
-    # count first_ts last_ts root_ts}, root_ts "" when the thread id names no
-    # stored message of the chat (message.tcl `threads` adds the root row).
-    # The root is the message of this chat whose stanza-id, origin-id or own
-    # id *is* the thread id: that is how a thread opened from a message names
-    # it (THREADS.md §2), and a thread another client started under an id of
-    # its own simply has none.
-    method threads {jid} {
+    # count first_ts last_ts root_ts recent unread title}, root_ts "" when the
+    # thread id names no stored message of the chat (message.tcl `threads`
+    # adds the root row and the newest). The root is the message of this
+    # chat whose stanza-id, origin-id or own id *is* the thread id: that is
+    # how a thread opened from a message names it (THREADS.md §2), and a
+    # thread another client started under an id of its own simply has none.
+    # With $general 1 also the messages in no thread, as the row of thread
+    # "" (since 1.4.0, a threaded view's General). `recent` counts the rows
+    # of the last RecentDays days; `unread` what unreadTally counts, past the
+    # thread's own read point too (markThreadRead); `title` threadTitles'.
+    # Each a query over the chat, not one per thread: a forum's threads run
+    # to thousands.
+    method threads {jid {general 0}} {
         set out {}
-        $db eval {SELECT m.thread AS thread, MIN(m.thread_parent) AS parent, COUNT(*) AS count,
-                    MIN(m.timestamp) AS first_ts, MAX(m.timestamp) AS last_ts
+        set since [expr {[tacky::clock microseconds] - $RecentDays * 86400 * 1000000}]
+        # The threads on their partial index (thread != ''); the rows in no
+        # thread, when asked for, in a second walk, placed by their activity.
+        set sql {SELECT m.thread AS thread, MIN(m.thread_parent) AS parent, COUNT(*) AS count,
+                    MIN(m.timestamp) AS first_ts, MAX(m.timestamp) AS last_ts,
+                    SUM(m.timestamp > $since) AS recent
                FROM chat_message m
-              WHERE m.account_id = $account AND m.chat_jid = $jid AND m.kind = 'message' AND m.attached_ts = 0 AND m.thread != ''
-              GROUP BY m.thread
-              ORDER BY MAX(m.timestamp) DESC} t {
-            lappend out [dict create thread $t(thread) parent $t(parent) count $t(count) \
-                first_ts $t(first_ts) last_ts $t(last_ts) root_ts ""]
+              WHERE m.account_id = $account AND m.chat_jid = $jid AND m.kind = 'message' AND m.attached_ts = 0
+                AND SCOPE}
+        $db eval [string map {SCOPE {m.thread != '' GROUP BY m.thread ORDER BY MAX(m.timestamp) DESC}} $sql] r {
+            lappend out [ThreadEntry [array get r]]
         }
+        if {$general} {
+            $db eval [string map {SCOPE {m.thread = ''}} $sql] r {
+                if {!$r(count)} break
+                set g [ThreadEntry [array get r]]
+                set at 0
+                while {$at < [llength $out] && [dict get [lindex $out $at] last_ts] > $r(last_ts)} { incr at }
+                set out [linsert $out $at $g]
+            }
+        }
+        if {![llength $out]} { return {} }
+        set unread [$self threadUnread $jid $general]
+        set titles [$self threadTitles $jid]
         # Each thread's root by threadRoot's lookups, not a subquery OR-ing
         # the three ids: that one walked the chat for every thread, to its
         # end for a thread with no root here.
         lmap g $out {
-            dict set g root_ts [$self threadRoot $jid [dict get $g thread]]
+            set t [dict get $g thread]
+            if {$t ne ""} { dict set g root_ts [$self threadRoot $jid $t] }
+            dict set g unread [dict getdef $unread $t 0]
+            if {$t ne ""} {
+                dict set g title [$self ThreadTitle $jid $g $titles]
+            }
+            set g
         }
+    }
+
+    # A `threads` row from one aggregate's columns.
+    proc ThreadEntry {cols} {
+        set recent [dict get $cols recent]
+        dict create thread [dict get $cols thread] parent [dict get $cols parent] \
+            count [dict get $cols count] first_ts [dict get $cols first_ts] \
+            last_ts [dict get $cols last_ts] root_ts "" \
+            recent [expr {$recent eq "" ? 0 : $recent}] unread 0 title ""
+    }
+
+    # The days a thread's `recent` count looks back over.
+    typevariable RecentDays 30
+    # The longest title `threads` gives, in characters.
+    typevariable TitleMax 80
+
+    # thread -> its unread count, for the threads of $jid with any: unreadTally's
+    # rows by thread, the threads' on their partial index (a room's
+    # unread rows in no thread are not walked for them), and with $general
+    # also "" for the rows in no thread.
+    method threadUnread {jid {general 0}} {
+        set out {}
+        set mark [dict get [$self ownRead $jid] read_ts]
+        set sql [string map [list THREAD_READ [ThreadReadSql m]] {
+            SELECT m.thread AS thread, COUNT(*) AS n FROM chat_message m HINT
+            WHERE m.account_id=$account AND m.chat_jid=$jid AND m.kind='message' AND m.attached_ts=0
+              AND m.call='' AND m.own_id='' AND m.retracted=0 AND m.unreadable='' AND m.notice=''
+              AND m.transferred_from=0 AND m.timestamp > $mark AND THREAD_READ AND SCOPE}]
+        Hinted eval $db [string map {HINT {INDEXED BY chat_message_thread}
+                SCOPE {m.thread != '' GROUP BY m.thread}} $sql] r {
+            dict set out $r(thread) $r(n)
+        }
+        if {$general} {
+            set n [lindex [$db eval [string map {HINT {} SCOPE {m.thread = ''}} $sql]] 1]
+            if {$n ne "" && $n > 0} { dict set out "" $n }
+        }
+        return $out
+    }
+
+    # The SQL condition that the row `alias` is not covered by its thread's
+    # own read point (markThreadRead): module_state thread_read, keyed by
+    # the chat and the thread ("" for the rows in no thread) on a newline,
+    # the stamp read up to its value.
+    proc ThreadReadSql {alias} {
+        return "NOT EXISTS (SELECT 1 FROM module_state s\
+            WHERE s.account_id = $alias.account_id AND s.module = 'thread_read'\
+            AND s.key = $alias.chat_jid || char(10) || $alias.thread\
+            AND $alias.timestamp <= CAST(CAST(s.value AS TEXT) AS INTEGER))"
+    }
+
+    # Since 1.4.0: the thread $thread of $jid ("" the rows in no thread)
+    # read up to $ts, here only. Forward-only; 1 when it moved.
+    method markThreadRead {jid thread ts} {
+        if {![string is entier -strict $ts] || $ts <= 0} { return 0 }
+        set ts [Int $ts]
+        set key "$jid\n$thread"
+        set prev [One $db {SELECT CAST(CAST(value AS TEXT) AS INTEGER) FROM module_state
+            WHERE account_id=$account AND module='thread_read' AND key=$key}]
+        if {$prev ne "" && $ts <= $prev} { return 0 }
+        set value [encoding convertto utf-8 $ts]
+        $db eval {INSERT OR REPLACE INTO module_state(account_id, module, key, value)
+            VALUES ($account, 'thread_read', $key, @value)}
+        return 1
+    }
+
+    # The newest stamp up to which nothing of $jid is unread, every thread's
+    # own read point taken into account: just below the oldest row still
+    # unread past the chat's watermark, or the chat's newest row when none
+    # is; "" when that is no further than the watermark. Where a thread's
+    # read lets the chat's watermark go (message.tcl mark_own_read -thread).
+    method threadSafeRead {jid} {
+        set mark [dict get [$self ownRead $jid] read_ts]
+        set oldest [One $db [string map [list THREAD_READ [ThreadReadSql chat_message]] {
+            SELECT MIN(timestamp) FROM chat_message
+            WHERE account_id=$account AND chat_jid=$jid AND kind='message' AND attached_ts=0 AND call=''
+              AND own_id='' AND retracted=0 AND unreadable='' AND notice='' AND transferred_from=0
+              AND timestamp > $mark AND THREAD_READ}]]
+        set safe [if {$oldest eq ""} {
+            $self maxTimestamp $jid
+        } else {
+            One $db {SELECT MAX(timestamp) FROM chat_message WHERE account_id=$account
+                AND chat_jid=$jid AND kind='message' AND timestamp < $oldest}
+        }]
+        expr {$safe ne "" && $safe > $mark ? $safe : ""}
+    }
+
+    # Since 1.4.0: a <subject/> a message of the thread carried, at $ts:
+    # the thread's title unless a newer one is kept. 1 when it changed.
+    method setThreadTitle {jid thread ts title} {
+        if {$thread eq ""} { return 0 }
+        set title [string trim $title]
+        set key "$jid\n$thread"
+        set have [One $db {SELECT value FROM module_state
+            WHERE account_id=$account AND module='thread_title' AND key=$key}]
+        if {$have ne "" && ![catch {lassign [encoding convertfrom utf-8 $have] haveTs haveTitle}]
+                && [string is entier -strict $haveTs]
+                && ($haveTs > $ts || ($haveTs == $ts && $haveTitle eq $title))} {
+            return 0
+        }
+        set value [encoding convertto utf-8 [list [Int $ts] $title]]
+        $db eval {INSERT OR REPLACE INTO module_state(account_id, module, key, value)
+            VALUES ($account, 'thread_title', $key, @value)}
+        return 1
+    }
+
+    # thread -> {subject text, oldest text} of $jid's threads: the newest
+    # <subject/> kept for each (setThreadTitle) and the body of each one's
+    # oldest message with words (SQLite's bare column beside MIN: the
+    # row of the minimum).
+    method threadTitles {jid} {
+        set out {}
+        set lo "$jid\n"
+        set hi "$jid\x0b"
+        $db eval {SELECT key, value FROM module_state WHERE account_id=$account
+                AND module='thread_title' AND key >= $lo AND key < $hi} {
+            if {[catch {lindex [encoding convertfrom utf-8 $value] 1} title]} continue
+            dict set out [string range $key [string length $lo] end] subject $title
+        }
+        $db eval {SELECT thread, MIN(timestamp) AS ts, body FROM chat_message
+            WHERE account_id=$account AND chat_jid=$jid AND kind='message' AND attached_ts=0
+              AND thread != '' AND retracted=0 AND unreadable='' AND body != ''
+            GROUP BY thread} {
+            dict set out $thread first $body
+        }
+        return $out
+    }
+
+    # One thread's title: its subject, else its root's words, else its
+    # oldest message's (threadTitles), one line of at most TitleMax.
+    method ThreadTitle {jid row titles} {
+        set t [dict get $row thread]
+        set have [dict getdef $titles $t {}]
+        if {[dict getdef $have subject ""] ne ""} {
+            return [TitleLine [dict get $have subject]]
+        }
+        set rootTs [dict get $row root_ts]
+        if {$rootTs ne ""} {
+            set body [One $db {SELECT body FROM chat_message WHERE account_id=$account
+                AND chat_jid=$jid AND timestamp=$rootTs AND retracted=0 AND unreadable=''}]
+            if {[TitleLine $body] ne ""} { return [TitleLine $body] }
+        }
+        TitleLine [dict getdef $have first ""]
+    }
+
+    # The first line of $text with words that is no quote ("> "), its
+    # spaces folded, cut to TitleMax characters with an ellipsis.
+    proc TitleLine {text} {
+        foreach line [split $text \n] {
+            set line [string trim [regsub -all {\s+} $line " "]]
+            if {$line eq "" || [string index $line 0] eq ">"} continue
+            if {[string length $line] > $TitleMax} {
+                set line "[string trimright [string range $line 0 [expr {$TitleMax - 2}]]]\u2026"
+            }
+            return $line
+        }
+        return ""
     }
 
     # The timestamp of the message the thread `thread` of the chat was
@@ -1897,14 +2088,15 @@ tacky::type tacky_messagestore {
         set floorTs [Int $floorTs]
         set limit [Int $limit]
         set out {}
-        $db eval {SELECT timestamp, mentions_me, from_jid, body, attachments, silent, origin_id, server_id,
+        $db eval [string map [list THREAD_READ [ThreadReadSql chat_message]] {SELECT timestamp, mentions_me, from_jid, body, attachments, silent, origin_id, server_id,
                 spoiler, spoiler_hint FROM chat_message
             WHERE account_id=$account AND chat_jid=$chatJid AND kind='message' AND attached_ts=0 AND call=''
               AND own_id='' AND retracted=0 AND unreadable='' AND notice='' AND transferred_from=0
               AND timestamp > $floorTs
               AND timestamp > COALESCE((SELECT read_ts FROM chat_own_read
                                         WHERE account_id=$account AND chat_jid=$chatJid), 0)
-            ORDER BY timestamp DESC LIMIT $limit} r {
+              AND THREAD_READ
+            ORDER BY timestamp DESC LIMIT $limit}] r {
             lappend out [list $r(timestamp) $r(mentions_me) $r(from_jid) $r(body) $r(attachments) $r(silent) \
                 $r(origin_id) $r(server_id) $r(spoiler) $r(spoiler_hint)]
         }
@@ -1914,11 +2106,12 @@ tacky::type tacky_messagestore {
     # A handed-over row is not counted, as unreadTail does not alert for
     # it: the badge and the alerts agree.
     method unreadTally {chatJid} {
-        lassign [$db eval {SELECT COUNT(*), COALESCE(SUM(mentions_me=1),0) FROM chat_message
+        lassign [$db eval [string map [list THREAD_READ [ThreadReadSql chat_message]] {SELECT COUNT(*), COALESCE(SUM(mentions_me=1),0) FROM chat_message
             WHERE account_id=$account AND chat_jid=$chatJid AND kind='message' AND attached_ts=0 AND call=''
               AND own_id='' AND retracted=0 AND unreadable='' AND notice='' AND transferred_from=0
               AND timestamp > COALESCE((SELECT read_ts FROM chat_own_read
-                                        WHERE account_id=$account AND chat_jid=$chatJid), 0)}] \
+                                        WHERE account_id=$account AND chat_jid=$chatJid), 0)
+              AND THREAD_READ}]] \
             unread mentions
         # The rows a correction made unread again (unread_again), each at
         # or below the read point: counted among the unread and, as a
@@ -2005,7 +2198,7 @@ tacky::type tacky_messagestore {
     # the chats the outer loop.
     method unreadTallies {} {
         set tallies {}
-        Hinted eval $db {WITH RECURSIVE chats(jid) AS (
+        Hinted eval $db [string map [list THREAD_READ [ThreadReadSql m]] {WITH RECURSIVE chats(jid) AS (
                     SELECT MIN(chat_jid) FROM chat_message WHERE account_id=$account
                     UNION ALL
                     SELECT (SELECT MIN(chat_jid) FROM chat_message
@@ -2019,7 +2212,8 @@ tacky::type tacky_messagestore {
               AND m.unreadable='' AND m.notice='' AND m.transferred_from=0
               AND m.timestamp > COALESCE((SELECT read_ts FROM chat_own_read
                                           WHERE account_id=$account AND chat_jid=c.jid), 0)
-            GROUP BY m.chat_jid} r {
+              AND THREAD_READ
+            GROUP BY m.chat_jid}] r {
             dict set tallies $r(chat_jid) [list unread $r(unread) mentions $r(mentions) again 0]
         }
         dict for {jid n} [$self unreadAgainCounts] {

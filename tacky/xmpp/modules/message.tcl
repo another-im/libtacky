@@ -750,6 +750,7 @@ tacky::type tacky_message {
         # channels (MyOccupantIdFor).
         $client bus subscribe $self mux:<Joined> [mymethod SettleProvisionalOwn]
         $client bus subscribe $self messagestore:<Inserted> [mymethod OnInserted]
+        $client bus subscribe $self messagestore:<Inserted> [mymethod OnInsertedThreads]
         $client bus subscribe $self message:<Status> [mymethod OnOwnStatus]
         $client bus subscribe $self omemo:<SessionReady> \
             [mymethod OnOmemoSessionReady]
@@ -853,6 +854,7 @@ tacky::type tacky_message {
         catch {tacky::clock after cancel $ChatPeekIdle}
         if {$ChatPeekTimer ne ""} { catch {tacky::clock after cancel $ChatPeekTimer} }
         catch {tacky::clock after cancel $CaptionLook}
+        foreach id [dict values $ThreadsDue] { catch {tacky::clock after cancel $id} }
         catch {$gwhistory destroy}
         catch {$messagestore destroy}
     }
@@ -12012,21 +12014,62 @@ tacky::type tacky_message {
     tackymethod mark_own_read {args} {
         set args [$self RowArgs $args]
         array set opts $args
+        set scope [ThreadScope $args]
+        if {[llength $scope]} {
+            $self ThreadRead $opts(-chat) [lindex $scope 0] $opts(-timestamp)
+            $self ReadAgain $opts(-chat) $opts(-timestamp)
+            return
+        }
         set before [dict get [$messagestore ownRead $opts(-chat)] read_ts]
         if {[$self AdvanceOwnRead $opts(-chat) $opts(-timestamp)]
                 && ![dict exists $LocalReadFrom $opts(-chat)]} {
             dict set LocalReadFrom $opts(-chat) $before
         }
-        # A row a correction made unread again is read by being named
-        # here: its mark goes (the read point is where it was), its row
-        # told again and the chat's counts with it.
-        if {[$messagestore clearUnreadAgain $opts(-chat) $opts(-timestamp)]} {
-            $self EmitMessagePatch $opts(-chat) $opts(-timestamp)
-            set chatJid $opts(-chat)
-            set readTs [dict get [$messagestore ownRead $chatJid] read_ts]
-            $client emit message <OwnRead> -jid $chatJid -timestamp $readTs
-        }
+        $self ReadAgain $opts(-chat) $opts(-timestamp)
         $client bus publish message:<ReadHere> -jid $opts(-chat)
+    }
+
+    # A row a correction made unread again is read by being named in
+    # mark_own_read, in a thread's view too: its mark goes (the read point
+    # is where it was), its row told again and the chat's counts with it.
+    method ReadAgain {chatJid ts} {
+        if {![$messagestore clearUnreadAgain $chatJid $ts]} return
+        $self EmitMessagePatch $chatJid $ts
+        $client emit message <OwnRead> -jid $chatJid \
+            -timestamp [dict get [$messagestore ownRead $chatJid] read_ts]
+    }
+
+    # mark_own_read -chat $chatJid -id $id -thread T | -general 1 (since
+    # 1.4.0): one thread of the chat read up to $ts (General: the messages in
+    # no thread), its own read point moved here alone (messagestore
+    # markThreadRead), which the unread counts leave out. The chat's read
+    # point then goes as far as nothing unread is left behind it in any
+    # thread (threadSafeRead): as mark_own_read moves it, synced to our
+    # other devices, and the messages of others it passes marked read as
+    # mark_displayed marks them, so a gateway reads that much on its
+    # network too. A thread read past older unread of another thread moves
+    # the chat's read point nowhere: no marker would leave the other unread.
+    method ThreadRead {chatJid scope ts} {
+        set thread [expr {$scope eq $GENERAL ? "" : $scope}]
+        set moved [$messagestore markThreadRead $chatJid $thread $ts]
+        set safe [$messagestore threadSafeRead $chatJid]
+        if {$safe ne ""} {
+            set before [dict get [$messagestore ownRead $chatJid] read_ts]
+            if {[$self AdvanceOwnRead $chatJid $safe]} {
+                if {![dict exists $LocalReadFrom $chatJid]} { dict set LocalReadFrom $chatJid $before }
+                set id [$messagestore idAt $chatJid $safe]
+                if {$id ne "" && [$self PrivateChat $chatJid] eq ""} {
+                    catch {$self mark_displayed -chat $chatJid -id $id}
+                }
+            }
+        } elseif {$moved} {
+            # The counts moved without the read point: the chat list's row
+            # again (chatlist OnOwnRead), on the bus alone.
+            $client bus publish message:<OwnRead> -jid $chatJid \
+                -timestamp [dict get [$messagestore ownRead $chatJid] read_ts]
+        }
+        $client bus publish message:<ReadHere> -jid $chatJid
+        if {$moved} { $self ThreadsTouched $chatJid }
     }
 
     # own_read -chat $chatJid ?-count 0|1?
@@ -13748,8 +13791,14 @@ tacky::type tacky_message {
     # means every row, which is what a host that knows nothing of threads
     # asked for and what it drew before.
     proc ThreadScope {opts} {
+        if {[string is true -strict [dict getdef $opts -general 0]]} { return [list $GENERAL] }
         if {[dict exists $opts -thread]} {list [dict get $opts -thread]}
     }
+
+    # The scope of a chat's messages in no thread alone, rooted threads'
+    # or not (since 1.4.0, `-general 1`): messagestore ScopeSql's, an id no
+    # <thread/> can carry (XML has no U+0001).
+    typevariable GENERAL "\x01general"
 
     # history -chat $jid ?-before $ts | -after $ts? ?-limit 50? ?-thread $t?
     #         ?-tag $tag? -command $cb ?-onerror $cb?
@@ -13908,7 +13957,7 @@ tacky::type tacky_message {
     # Whether a `history` scope takes the contact's archive: every row, or
     # the timeline; a thread's page is our archive's alone.
     proc GatewayScope {scope} {
-        expr {![llength $scope] || [lindex $scope 0] eq ""}
+        expr {![llength $scope] || [lindex $scope 0] in [list "" $GENERAL]}
     }
 
     # Whether a call under $tag still waits for its answer.
@@ -14267,8 +14316,8 @@ tacky::type tacky_message {
         if {$tag ne ""} { $self TagStart $tag callback onerror }
 
         # The XEP-0201 scope, as `history` takes it.
-        set scopeOpt [expr {[dict exists $opts -thread] \
-            ? [list -thread [dict get $opts -thread]] : {}}]
+        set scopeOpt [ThreadScope $opts]
+        set scopeOpt [expr {[llength $scopeOpt] ? [list -thread [lindex $scopeOpt 0]] : {}}]
 
         if {$source eq "local"} {
             set result [$messagestore get around $chatJid $date $limit {*}$scopeOpt]
@@ -14520,9 +14569,16 @@ tacky::type tacky_message {
     }
 
     tackymethod threads {args} {
+        array set opts {-general 0}
         array set opts $args
         set chatJid $opts(-chat)
-        lmap t [$messagestore threads $chatJid] {
+        set rows [$messagestore threads $chatJid [string is true -strict $opts(-general)]]
+        # Each thread's newest row, read in one go (since 1.4.0).
+        set lasts {}
+        foreach m [$messagestore get ids $chatJid [lmap t $rows {dict get $t last_ts}]] {
+            if {$m ne ""} { dict set lasts [dict get $m timestamp] $m }
+        }
+        lmap t $rows {
             set rootTs [dict get $t root_ts]
             if {$rootTs ne ""} {
                 set root [lindex [$messagestore get ids $chatJid [list $rootTs]] 0]
@@ -14530,8 +14586,46 @@ tacky::type tacky_message {
             } else {
                 dict set t root_ts 0
             }
+            if {[dict exists $lasts [dict get $t last_ts]]} {
+                dict set t last [dict get $lasts [dict get $t last_ts]]
+            }
             set t
         }
+    }
+
+    # -- Threads changed (message <Threads>, since 1.4.0) -----------------
+    #
+    # What `threads` answers for a chat moved: a row stored in one of its
+    # threads (messagestore:<Inserted> -threaded, a catch-up's too), a
+    # thread's title learnt (LearnThreadTitle), a thread read
+    # (mark_own_read -thread). Told once per chat for a burst, at idle.
+    variable ThreadsDue {}
+
+    method ThreadsTouched {chatJid} {
+        if {[dict exists $ThreadsDue $chatJid]} return
+        dict set ThreadsDue $chatJid [tacky::clock after idle [mymethod TellThreads $chatJid]]
+    }
+
+    method TellThreads {chatJid} {
+        dict unset ThreadsDue $chatJid
+        $client emit message <Threads> -jid $chatJid
+    }
+
+    method OnInsertedThreads {args} {
+        if {[dict getdef $args -threaded 0]} { $self ThreadsTouched [dict get $args -jid] }
+    }
+
+    # A <subject/> a message of a thread carried (XEP-0045 section 8.1's
+    # element beside a <thread/>; ParseMessage, and muc.tcl's subject-only
+    # groupchat message in a thread, which names the thread and leaves the
+    # room's subject alone): the thread's title, unless a newer is kept.
+    method LearnThreadTitle {chatJid thread ts title} {
+        if {$thread eq "" || [string trim $title] eq ""} return
+        if {[catch {$messagestore setThreadTitle $chatJid $thread $ts $title} moved]} {
+            jlog warn "thread title of $chatJid not kept: $moved"
+            return
+        }
+        if {$moved} { $self ThreadsTouched $chatJid }
     }
 
     # thread_id -chat $chatJid -id $id
@@ -17139,6 +17233,11 @@ tacky::type tacky_message {
         # ids a thread opened here uses.
         set thread [string trim [xsearch $msgNode thread -get body]]
         set threadParent [if {$thread ne ""} {xsearch $msgNode thread -get @parent}]
+        # A <subject/> in a thread names it (since 1.4.0, `threads` title).
+        if {$thread ne "" && [llength [xsearch $msgNode subject]]} {
+            $self LearnThreadTitle $chatJid $thread [dict getdef $args -timestamp 0] \
+                [xsearch $msgNode subject -get body]
+        }
         set body [xsearch $msgNode body -get body]
         set wireBody $body
         set body [StripOtrTag $body]

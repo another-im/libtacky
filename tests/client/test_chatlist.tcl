@@ -1370,6 +1370,19 @@ test chatlist-channel-from-the-rooms-form {a room whose disco#info names kind ch
         list [by_jid [c chatlist get] channel] [c muc KindOf chat@tg.example.com]
     } -result {{alice@example.com 0 chat@tg.example.com?join 0 news@tg.example.com?join 1 plain@muc.example.com?join 0} supergroup}
 
+test chatlist-threaded-from-the-rooms-form {a room whose https://ns.another.im/room/1 form names kind forum is threaded; a group, a plain room whose messages carry threads, and a contact are not} \
+    {*}$chatlist_common \
+    -body {
+        bookmark_insert forum@tg.example.com name Forum
+        bookmark_insert chat@tg.example.com name Chat
+        bookmark_insert plain@muc.example.com name Plain
+        roster_insert alice@example.com name Alice
+        room_answers_kind forum@tg.example.com forum
+        room_answers_kind chat@tg.example.com supergroup
+        room_answers_kind plain@muc.example.com ""
+        list [by_jid [c chatlist get] threaded] [by_jid [c chatlist get] channel]
+    } -result {{alice@example.com 0 chat@tg.example.com?join 0 forum@tg.example.com?join 1 plain@muc.example.com?join 0} {alice@example.com 0 chat@tg.example.com?join 0 forum@tg.example.com?join 0 plain@muc.example.com?join 0}}
+
 test chatlist-channel-kept-across-a-restart {the room's kind is kept in the account's store: with the memory gone and no answer yet, the row is still a channel} \
     {*}$chatlist_common \
     -body {

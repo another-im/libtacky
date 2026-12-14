@@ -12393,6 +12393,123 @@ test message-thread-goto-scopes {goto -thread anchors on the nearest row in scop
         list [dict get $::_goto anchor] [lmap m [dict get $::_goto messages] { dict get $m content body }]
     } -result {1000000 {root main}}
 
+# Since 1.4.0: a threaded view's data. `threads -general 1` adds the
+# messages in no thread as the row of thread ""; each row has its title,
+# newest message, unread and recent counts; `history`/`goto -general 1`
+# page the messages in no thread alone; `mark_own_read -thread` reads one
+# thread, the chat's read point moving only as far as nothing is left
+# unread behind it; message <Threads> tells a change.
+
+test message-threads-general-titles-last {threads -general 1 lists the messages in no thread as thread "", each thread titled by its subject, else its root's words, else its oldest message's first line, with its newest row} \
+    {*}$msg_common -body {
+        msg_store [list [msg_msg timestamp 1000000 body "hello all" server_id s1] \
+                        [msg_msg timestamp 2000000 body "> a quote\n  First   line of routes \nmore" server_id s2 thread R] \
+                        [msg_msg timestamp 3000000 body "root words" server_id s3 origin_id o3] \
+                        [msg_msg timestamp 4000000 body "reply" server_id s4 thread s3] \
+                        [msg_msg timestamp 5000000 body "photo talk" server_id s5 thread P] \
+                        [msg_msg timestamp 6000000 body "[string repeat x 100]" server_id s6 thread L]]
+        $::_client conn feed [j message -type chat -id ph1 -from alice@example.com/phone {
+            j body -body "Alice named the topic"
+            j subject -body "Photos"
+            j thread -body P
+            j stanza-id -ns urn:xmpp:sid:0 -id s7 -by user@test.example.com
+        }]
+        set all [tacky message threads -acc $acc -chat alice@example.com -general 1]
+        set plain [tacky message threads -acc $acc -chat alice@example.com]
+        list [lmap t $all {
+                list [dict get $t thread] [dict get $t title] [dict get $t count] \
+                    [dict get $t last content body]
+             }] \
+             [string length [dict get [lindex $all 1] title]] [string index [dict get [lindex $all 1] title] end] \
+             [lmap t $plain { dict get $t thread }]
+    } -result [list [list {P Photos 2 {Alice named the topic}} \
+        [list L [string repeat x 79]… 1 [string repeat x 100]] \
+        {s3 {root words} 1 reply} {{} {} 2 {root words}} \
+        [list R {First line of routes} 1 "> a quote\n  First   line of routes \nmore"]] \
+        80 … {P L s3 R}]
+
+test message-threads-newer-subject-wins {a thread's title is its newest subject: an older one read later (the archive's) does not take its place} \
+    {*}$msg_common -body {
+        msg_store [list [msg_msg timestamp 1000000 body "x" server_id s1 thread T]]
+        list [$::_client message messagestore setThreadTitle alice@example.com T 3000000 "New"] \
+             [$::_client message messagestore setThreadTitle alice@example.com T 2000000 "Old"] \
+             [dict get [lindex [tacky message threads -acc $acc -chat alice@example.com] 0] title]
+    } -result {1 0 New}
+
+test message-threads-recent-counts-the-last-30-days {recent counts each thread's messages of the last 30 days} \
+    {*}$msg_common -body {
+        set now [tacky::clock microseconds]
+        set day [expr {86400 * 1000000}]
+        msg_store [list [msg_msg timestamp [expr {$now - 50 * $day}] body quiet server_id s4 thread Z] \
+                        [msg_msg timestamp [expr {$now - 40 * $day}] body old server_id s1 thread Q] \
+                        [msg_msg timestamp [expr {$now - 2 * $day}] body new server_id s2 thread Q] \
+                        [msg_msg timestamp [expr {$now - 1 * $day}] body new2 server_id s3 thread Q]]
+        lmap t [tacky message threads -acc $acc -chat alice@example.com] {
+            list [dict get $t thread] [dict get $t count] [dict get $t recent]
+        }
+    } -result {{Q 3 2} {Z 1 0}}
+
+test message-thread-history-general {history and goto -general 1 page the messages in no thread alone: neither a rooted thread's rows nor a rootless one's, which the timeline ("") takes} \
+    {*}$msg_common -body {
+        msg_store [list [msg_msg timestamp 1000000 body root server_id s1 origin_id o1] \
+                        [msg_msg timestamp 2000000 body t1 server_id s2 origin_id o2 thread o1] \
+                        [msg_msg timestamp 3000000 body cheogram server_id s3 origin_id o3 thread 8c1f-uuid] \
+                        [msg_msg timestamp 4000000 body main server_id s4 origin_id o4]]
+        set bodies {{msgs} { lmap m $msgs { dict get $m content body } }}
+        set ::_goto {}
+        tacky message goto -acc $acc -chat alice@example.com -date 2900000 -source local -general 1 \
+            -command [list apply {{r} { set ::_goto $r }}]
+        list [apply $bodies [msg_history -chat alice@example.com -limit 10 -general 1]] \
+             [apply $bodies [msg_history -chat alice@example.com -limit 10 -general 1 -before 4000000]] \
+             [apply $bodies [msg_history -chat alice@example.com -limit 10 -thread ""]] \
+             [apply $bodies [dict get $::_goto messages]]
+    } -result {{root main} root {root cheogram main} {root main}}
+
+test message-threads-unread-per-thread {a thread read with mark_own_read -thread leaves the others unread; the chat's read point moves only as far as nothing is unread behind it; <Threads> tells each read} \
+    {*}$msg_common -body {
+        msg_store [list [msg_msg timestamp 1000000 body g1 server_id s1] \
+                        [msg_msg timestamp 2000000 body a1 server_id s2 thread A] \
+                        [msg_msg timestamp 3000000 body b1 server_id s3 thread B] \
+                        [msg_msg timestamp 4000000 body a2 server_id s4 thread A]]
+        set ::_thr 0
+        tacky listen message <Threads> -jid alice@example.com {apply {{ev} { incr ::_thr }}}
+        set state {{} {
+            set u {}
+            foreach t [tacky message threads -acc $::acc -chat alice@example.com -general 1] {
+                lappend u [dict get $t thread] [dict get $t unread]
+            }
+            set r [tacky message own_read -acc $::acc -chat alice@example.com]
+            list [lsort -stride 2 $u] [dict get $r timestamp] [dict get $r unread]
+        }}
+        set out [list [apply $state]]
+        tacky message mark_own_read -acc $acc -chat alice@example.com -thread A \
+            -id [row_id $acc alice@example.com 4000000]
+        update
+        lappend out [apply $state] $::_thr
+        tacky message mark_own_read -acc $acc -chat alice@example.com -general 1 \
+            -id [row_id $acc alice@example.com 1000000]
+        update
+        lappend out [apply $state]
+        tacky message mark_own_read -acc $acc -chat alice@example.com -thread B \
+            -id [row_id $acc alice@example.com 3000000]
+        update
+        lappend out [apply $state] $::_thr
+    } -result {{{{} 1 A 2 B 1} 0 4} {{{} 1 A 0 B 1} 0 2} 1 {{{} 0 A 0 B 1} 2000000 1} {{{} 0 A 0 B 0} 4000000 0} 3}
+
+test message-threads-told-when-a-threaded-row-lands {a row stored in a thread is told as <Threads> once for the burst; one on the timeline is not} \
+    {*}$msg_common -body {
+        set ::_thr 0
+        tacky listen message <Threads> -jid alice@example.com {apply {{ev} { incr ::_thr }}}
+        msg_store [list [msg_msg timestamp 1000000 body plain server_id s1]]
+        update
+        set a $::_thr
+        msg_store [list [msg_msg timestamp 2000000 body t1 server_id s2 thread T] \
+                        [msg_msg timestamp 3000000 body t2 server_id s3 thread T]]
+        msg_store [list [msg_msg timestamp 4000000 body t3 server_id s4 thread U]]
+        update
+        list $a $::_thr
+    } -result {0 1}
+
 # ---- the legacy OMEMO profile and the share ------------------------------------
 #
 # The legacy profile has no envelope: `encrypt` takes the body text alone,
