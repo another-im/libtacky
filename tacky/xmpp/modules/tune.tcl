@@ -28,12 +28,14 @@
 # caps); the account setting `tune_notify` set to 0 takes +notify out of our
 # caps (our presence is sent again so the server learns it), forgets the
 # contacts' tunes kept and ignores any that still come; any other value, or
-# none, turns it back on. An event is taken from our own account or a
-# roster contact (pubsub.tcl -contacts), its newest item only; an empty
-# <tune/>, one with none of the fields below, a retraction, a purge or a
-# deletion say there is none now (one done while we were away is learnt
-# after the next sign-in: pubsub.tcl keeps). Read: artist,
-# length (0..65535 seconds, else 0), rating (1..10, else 0), source, title,
+# none, turns it back on. The installation setting `profile_styles` at 0
+# does the same for every account (client.tcl ProfileStylesChanged). An
+# event is taken from our own account or a roster contact (pubsub.tcl
+# -contacts), its newest item only; an empty <tune/>, one with none of
+# the fields below, a retraction, a purge or a deletion say there is
+# none now (one done while we were away is learnt after the next sign-in:
+# pubsub.tcl keeps). Read: artist, length (0..65535 seconds, else 0),
+# rating (1..10, else 0), source, title,
 # track and uri, each text trimmed and cut at MaxText characters; the other
 # elements of version 1.3 (composer, date, genre, ...) are not read. The
 # last tune per bare JID is kept in the account's store (pep_items), and
@@ -64,7 +66,7 @@ tacky::type tacky_tune {
         install pep using tacky_pep_status ${selfns}::pep -client $client \
             -ns $NS -module tune -tag tune -parse [myproc ParseTune] \
             -decode [myproc Decode] -entry [myproc Entry] -accept [mymethod Accept] \
-            -emit [list $client emit tune <Changed>]
+            -styles 1 -emit [list $client emit tune <Changed>]
         if {[$self Notify]} { $client caps addFeature $NS+notify }
         $client bus subscribe $self setting:<Changed> [mymethod OnSetting]
     }
@@ -76,26 +78,33 @@ tacky::type tacky_tune {
 
     # -- receiving on or off ------------------------------------------------
 
+    # Contacts' tunes are received while the account's `tune_notify` is not
+    # 0 and the installation's profile styles are shown (profile_styles,
+    # client.tcl ProfileStylesChanged).
     method Notify {} {
         set v ""
         catch {set v [$client setting get -key tune_notify]}
-        expr {$v ne "0"}
+        expr {$v ne "0" && [$client profileStyles]}
     }
 
     method OnSetting {args} {
         if {[dict getdef $args -key ""] ne "tune_notify"} return
+        $self Apply
+        # The server learns the interest from our caps, in our presence.
+        if {[$client conn state] eq "connected"} {
+            catch {$client presence SendOwn}
+        }
+    }
+
+    # profile_styles flipped: the caller sends our presence once.
+    method ProfileStyles {on} { $self Apply }
+
+    method Apply {} {
         if {[$self Notify]} {
             $client caps addFeature $NS+notify
         } else {
             $client caps removeFeature $NS+notify
-            set me [$self Me]
-            foreach e [$pep list] {
-                if {[dict get $e jid] ne $me} { $pep remember [dict get $e jid] "" }
-            }
-        }
-        # The server learns the interest from our caps, in our presence.
-        if {[$client conn state] eq "connected"} {
-            catch {$client presence SendOwn}
+            $pep forgetOthers
         }
     }
 

@@ -43,6 +43,17 @@ if 0 {
         tacky avatar refresh -acc $acc -jid $jid
             Re-read a JID's metadata node instead of trusting the cached hash.
 
+    Profile styles: the installation setting profile_styles at 0 (client.tcl
+    ProfileStylesChanged) leaves every avatar but our own alone: no
+    urn:xmpp:avatar:metadata+notify in our caps, and a contact's, a room's
+    or an occupant's avatar is neither asked (metadata, data, url, vCard,
+    a probe, a refresh: refresh answers "" without asking) nor taken from
+    a notification, a presence's XEP-0153 hash or an answer still on its
+    way. Turning it off drops every such row and its bytes, each told as
+    <Update> -hash ""; turning it on asks again for the JIDs shown, and
+    the server's +notify brings the rest. inject is the host's own and
+    stays open.
+
     Events:
         tacky listen avatar <Update> -acc ...
             Payload: -jid <bare-jid> -hash <sha1>
@@ -86,6 +97,9 @@ tacky::type tacky_avatar {
 
     variable client
     variable ServerConvertsVCard 0
+    # The installation's profile_styles (ProfileStyles): 0 leaves every
+    # avatar but ours alone.
+    variable Styles 1
     variable VisibleJids
     variable PendingVCardHash
     variable PendingPubSubHash
@@ -147,7 +161,8 @@ tacky::type tacky_avatar {
         # would put its picture on its first message's chat row.
         $client pubsub handler urn:xmpp:avatar:metadata -contacts \
             [mymethod OnMetadataNotification]
-        $client caps addFeature urn:xmpp:avatar:metadata+notify
+        set Styles [$client profileStyles]
+        if {$Styles} { $client caps addFeature urn:xmpp:avatar:metadata+notify }
         $client bus subscribe $self <Disconnect> [mymethod OnDisconnect]
         $client bus subscribe $self <Ready> [mymethod OnReady]
         $client bus subscribe $self pubsub:<OwnInfo> [mymethod OnOwnInfo]
@@ -159,6 +174,56 @@ tacky::type tacky_avatar {
         if {[$client kind] eq "client"} {
             $client bus subscribe $self roster:<Changed> [mymethod OnRosterIn]
         }
+    }
+
+    # Whether $jid's avatar is left alone: profile styles off and $jid
+    # (a contact, a room, an occupant room@muc/nick) not our own bare JID.
+    method Ignored {jid} {
+        expr {!$Styles && [jid norm [jid bare $jid]] ne [$client bare]}
+    }
+
+    # profile_styles flipped (client.tcl ProfileStylesChanged, which sends
+    # our presence once after). Off: +notify out of our caps, what is
+    # parked or asked of others forgotten, and every row but our own
+    # dropped with its bytes, told as <Update> -hash "". On: +notify back,
+    # and the JIDs shown are asked again (a probe).
+    method ProfileStyles {on} {
+        set Styles [expr {!!$on}]
+        if {$Styles} {
+            $client caps addFeature urn:xmpp:avatar:metadata+notify
+            $self ProbeShown
+            return
+        }
+        $client caps removeFeature urn:xmpp:avatar:metadata+notify
+        set me [$client bare]
+        foreach v {PendingVCardHash PendingPubSubHash RefetchedHash VCardAsked Alternates} {
+            dict for {jid _} [set $v] {
+                if {[$self Ignored $jid]} { dict unset $v $jid }
+            }
+        }
+        $self CancelVCardRetries
+        set EnsureAsked {}
+        set UrlQueue [lmap q $UrlQueue { if {[$self Ignored [lindex $q 0]]} continue; set q }]
+        # Asked again once on: a probe still out is ProbeDone's.
+        dict for {jid state} $Probed {
+            if {$state ne "asking" && [$self Ignored $jid]} { dict unset Probed $jid }
+        }
+        set ProbeQueue [lmap jid $ProbeQueue { if {[$self Ignored $jid]} continue; set jid }]
+        set acc [$client account_id]
+        set ops {}
+        set gone {}
+        set olds {}
+        foreach {key value} [[$client store] module_prefix $acc avatar_meta] {
+            if {![$self Ignored $key]} continue
+            lappend ops [::tacky::core::storage::op_module_delete $acc avatar_meta $key]
+            lappend gone $key
+            set meta [encoding convertfrom utf-8 $value]
+            if {[dict exists $meta hash]} { lappend olds [dict get $meta hash] }
+        }
+        if {![llength $ops]} return
+        [$client store] commit $ops
+        $self ReleaseAll [lsort -unique $olds]
+        foreach jid $gone { $client emit avatar <Update> -jid $jid -hash "" }
     }
 
     # An occupant gone, or gone from its old nick: nothing parked for that
@@ -268,6 +333,7 @@ tacky::type tacky_avatar {
     variable EnsureAsked {}
     method ensureVCard {jid} {
         set jid [jid norm $jid]
+        if {[$self Ignored $jid]} return
         if {[$self Meta $jid] ne ""} return
         if {[[$client store] module_get_text [$client account_id] avatar_none $jid] ne ""} return
         dict set EnsureAsked $jid 1
@@ -576,6 +642,7 @@ tacky::type tacky_avatar {
 
     method OnMetadataNotification {stanza} {
         set from [jid norm [jid bare [xsearch $stanza -get @from]]]
+        if {[$self Ignored $from]} return
         # Its node told us: not asked (Probe); one queued is dropped.
         if {[dict getdef $Probed $from ""] in {"" queued}} {
             dict set Probed $from done
@@ -603,6 +670,7 @@ tacky::type tacky_avatar {
     # The owning JID is passed in rather than read from @from, since a refresh
     # result may omit it.
     method ProcessMetadata {from stanza} {
+        if {[$self Ignored $from]} return
         set meta [lindex [xsearch $stanza event items item metadata] 0]
         if {$meta eq ""} {
             set meta [lindex [xsearch $stanza pubsub items item metadata] 0]
@@ -731,6 +799,7 @@ tacky::type tacky_avatar {
     method visible {args} {
         set jid [jid norm [jid noquery [dict get $args -jid]]]
         set VisibleJids($jid) 1
+        if {[$self Ignored $jid]} return
 
         set fetching 0
         if {[dict exists $PendingVCardHash $jid]} {
@@ -788,6 +857,7 @@ tacky::type tacky_avatar {
 
     method MaybeProbe {jid} {
         if {[string first / $jid] >= 0} return
+        if {[$self Ignored $jid]} return
         set state [dict getdef $Probed $jid ""]
         if {$state eq "queued"} {
             # Marked again: to the front.
@@ -850,6 +920,12 @@ tacky::type tacky_avatar {
     # vCard, unless a picture came meanwhile.
     method OnProbeMeta {gen jid stanza} {
         if {$gen != $ProbeGen} return
+        if {[$self Ignored $jid]} {
+            # Turned off while it was out: asked again once on.
+            $self ProbeDone $gen $jid
+            dict unset Probed $jid
+            return
+        }
         if {[xsearch $stanza -get @type] eq "result"
                 && [llength [xsearch $stanza pubsub items item metadata info]]} {
             $self ProcessMetadata $jid $stanza
@@ -900,6 +976,7 @@ tacky::type tacky_avatar {
     # fetched on a cache miss at join, so without this a cached room avatar
     # never reaches the frontend again.
     method PrimeFromCache {jid} {
+        if {[$self Ignored $jid]} return
         lassign [$self CachedRow $jid] hash source
         if {$hash eq ""} return
         if {[$self HasBytes $hash]} {
@@ -1007,6 +1084,9 @@ tacky::type tacky_avatar {
             $self RefetchMissing $jid $hash $source
         }
         $self ProbeShown
+        # Profile styles off: no +notify, so the server tells this device
+        # nothing of our own avatar either; it is read once a session.
+        if {!$Styles} { catch {$self refresh -jid [$client bare]} }
     }
 
     method invisible {args} {
@@ -1024,6 +1104,7 @@ tacky::type tacky_avatar {
     # XEP-0084 wins: a JID whose avatar came from PEP ignores the legacy hash.
     method OnVCardPresence {jid stanza} {
         set jid [jid norm $jid]
+        if {[$self Ignored $jid]} return
         set xNode [xsearch $stanza x -ns vcard-temp:x:update]
         if {$xNode eq ""} return
 
@@ -1071,6 +1152,7 @@ tacky::type tacky_avatar {
     # $force 1: asked whatever is on its way (what the entity holds changed
     # since: our own set, a room's 104).
     method FetchVCard {jid {force 0}} {
+        if {[$self Ignored $jid]} return
         set want [dict getdef $VCardAsked $jid ""]
         if {!$force && [dict exists $VCardInFlight $jid]} {
             set sent [dict get $VCardInFlight $jid]
@@ -1130,6 +1212,7 @@ tacky::type tacky_avatar {
     method OnVCardResult {jid stanza} {
         set sent [dict getdef $VCardInFlight $jid ""]
         dict unset VCardInFlight $jid
+        if {[$self Ignored $jid]} return
         set want [dict getdef $VCardAsked $jid ""]
         if {[xsearch $stanza -get @type] eq "error"} {
             # A refusal the room will repeat (no vCard, none served there)
@@ -1183,6 +1266,11 @@ tacky::type tacky_avatar {
     # notification, which then re-fetches the data when the hash differs.
     method refresh {args} {
         set jid [jid norm [jid noquery [dict get $args -jid]]]
+        if {[$self Ignored $jid]} {
+            set command [dict getdef $args -command ""]
+            if {$command ne ""} { {*}$command "" }
+            return
+        }
         $client iq request -to $jid -payload \
             [j pubsub -ns http://jabber.org/protocol/pubsub {
                 j items -node urn:xmpp:avatar:metadata
@@ -1212,6 +1300,7 @@ tacky::type tacky_avatar {
     # under a different id, so a by-id request comes back empty.  $hash is
     # still the key we store under, so the metadata->data join stays intact.
     method FetchData {jid hash} {
+        if {[$self Ignored $jid]} return
         if {[dict exists $DataAsked [list $jid $hash]]} return
         dict set DataAsked [list $jid $hash] 1
         set meta [$self Meta $jid]
@@ -1230,6 +1319,7 @@ tacky::type tacky_avatar {
     # than one rendition (a JPEG published after the PNG): the item under
     # the announced id is asked for once more.
     method FetchDataById {jid hash} {
+        if {[$self Ignored $jid]} return
         dict set DataAsked [list $jid $hash] 1
         $client iq request -to $jid -payload \
             [j pubsub -ns http://jabber.org/protocol/pubsub {
@@ -1239,6 +1329,7 @@ tacky::type tacky_avatar {
 
     method OnDataResult {jid hash byId stanza} {
         dict unset DataAsked [list $jid $hash]
+        if {[$self Ignored $jid]} return
         set type_ [xsearch $stanza -get @type]
         if {$type_ eq "error"} {
             if {$byId} { $self NextRendition $jid $hash }
@@ -1304,6 +1395,7 @@ tacky::type tacky_avatar {
     # Rendition $hash of $jid's current metadata, its bytes $rawData ("" when
     # they are stored already), becomes $jid's avatar.
     method TakeRendition {jid hash rawData} {
+        if {[$self Ignored $jid]} return
         set a [$self Alternate $jid $hash]
         if {$a eq ""} return
         if {$rawData ne ""} { $self PutData $hash $rawData }
@@ -1334,6 +1426,7 @@ tacky::type tacky_avatar {
     variable UrlRunning {}
     variable UrlQueue {}
     method FetchUrl {jid hash url} {
+        if {[$self Ignored $jid]} return
         # A peer's url: never in the clear, not even to "this machine".
         if {![string match -nocase https://* $url]} {
             $self OnUrlError $jid $url "not an https URL" $hash
@@ -1402,6 +1495,7 @@ tacky::type tacky_avatar {
     method OnUrlResult {id jid hash url result} {
         $self UrlDone $id
         dict unset DataAsked [list $jid $hash]
+        if {[$self Ignored $jid]} return
         set status [dict get $result status]
         if {$status < 200 || $status >= 300} {
             $self OnUrlError $jid $url "HTTP $status" $hash

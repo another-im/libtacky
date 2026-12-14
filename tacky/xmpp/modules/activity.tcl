@@ -35,6 +35,12 @@
 # (pep_items), and <Changed> goes out only when it changes. Expiry as
 # mood.tcl's.
 #
+# Profile styles: with the installation setting profile_styles at 0
+# (client.tcl ProfileStylesChanged) +notify leaves our caps, a contact's
+# activity is dropped unread and turning it off forgets the contacts' kept
+# (each a <Changed> with none); ours is as ever, our own node read once
+# after a fresh sign-in when none is kept (pepstatus.tcl -styles).
+#
 # Our presence <status/> follows our activity when it follows the mood and
 # there is no mood to show (presencemod.tcl StatusSent): `ownStatus` is its
 # text, else the specific activity in words ("on a train"), else the
@@ -82,8 +88,28 @@ tacky::type tacky_activity {
             -encode [myproc Encode] -decode [myproc Decode] -entry [myproc Entry] \
             -onown [list catch [list $client presence moodChanged]] \
             -expiry 1 -clearitem [myproc ItemFor ""] \
-            -emit [list $client emit activity <Changed>]
-        $client caps addFeature $NS+notify
+            -accept [mymethod Accept] \
+            -styles 1 -emit [list $client emit activity <Changed>]
+        if {[$client profileStyles]} { $client caps addFeature $NS+notify }
+    }
+
+    # -- profile_styles (client.tcl ProfileStylesChanged) -------------------
+
+    # A contact's activity is read only while the installation's profile
+    # styles are shown; ours always.
+    method Accept {from event} {
+        expr {$from eq [jid norm [jid bare [$client cget -jid]]] || [$client profileStyles]}
+    }
+
+    # Off: +notify out of our caps and the contacts' activitys forgotten; on:
+    # +notify back (the caller sends our presence once).
+    method ProfileStyles {on} {
+        if {$on} {
+            $client caps addFeature $NS+notify
+        } else {
+            $client caps removeFeature $NS+notify
+            $pep forgetOthers
+        }
     }
 
     # Whether SPECIFIC may go under GENERAL.

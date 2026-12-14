@@ -984,6 +984,33 @@ tacky::type tacky_client {
     # -jid changes at bind, BoundJid).
     method bare {} { jid norm [jid bare $options(-jid)] }
 
+    # The installation setting `profile_styles` (the host's "Show profile
+    # styles"): 1 unless it is `0`. At 0 the decorative PEP of everyone but
+    # us -- avatars (XEP-0084 and XEP-0153 vCards), mood, activity, tune
+    # and the shared items (profile style, cover) -- is neither subscribed
+    # to (no +notify in our caps), asked, kept nor told; ours is as ever.
+    # Each module reads it as it is built.
+    method profileStyles {} {
+        expr {[tacky_setting_get $self profile_styles 1] ne "0"}
+    }
+
+    # The setting changed (tacky_type SettingChanged): each of those
+    # modules adds or takes out its +notify, and turned off drops what it
+    # kept of others (each told as its usual change with nothing); then our
+    # presence goes once, so the server learns the new caps.
+    method ProfileStylesChanged {} {
+        set on [$self profileStyles]
+        foreach mod {avatar mood activity tune shared} {
+            if {![$self has $mod]} continue
+            if {[catch {$self $mod ProfileStyles $on} err]} {
+                jlog warn "profile_styles: $mod: $err" -obj $self
+            }
+        }
+        if {![catch {$self conn state} st] && $st eq "connected"} {
+            catch {$self presence SendOwn}
+        }
+    }
+
     # The storage account id for this client's bare JID, created on first use.
     # The store owns the mapping; nothing in Tcl invents an id.
     method account_id {} {

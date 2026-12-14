@@ -4,6 +4,15 @@
 
 Payments, MLS, stories, OpenPGP and Delta Chat stay parked; planned for 1.5.
 
+Added
+- **Installation setting `profile_styles`** (the host's "Show profile
+  styles", `0` or `1`, unset `1`). At `0` no account subscribes to,
+  asks, keeps or tells anyone else's avatar (XEP-0084 and XEP-0153),
+  mood, activity, tune or shared items (profile style, cover): their
+  +notify leaves our caps. Turning it off drops what was kept of others,
+  each told as its usual change with nothing, and sends our presence
+  once; our own avatar, mood and items are unaffected.
+
 ## 1.4.0-rc2 — 2026-12-14
 
 The second release candidate of the 1.4 line; no C ABI change. XEP-0450
