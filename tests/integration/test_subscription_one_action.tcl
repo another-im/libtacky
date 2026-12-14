@@ -107,10 +107,12 @@ test subone-add-then-accept-once-is-both \
             set e
         }]
         # The chats say it in rows (since 1.2.22): B's the request with its
-        # line and that B accepted it; A's that B added A.
+        # line and that B accepted it; A's that B added A. $pre: RFC 6121
+        # §3.4 pre-approval, which MongooseIM 6.10.0 and Openfire 5.1.2 do
+        # not offer; the one action works without it.
         list $pre $::test::subone::nicked [lrange $askB 1 5] $ok [::test::subone::sub $A $B] [::test::subone::sub $B $A] $askedA \
             [::test::subone::notices $B $A] [::test::subone::notices $A $B]
-    } -result [list 1 ok [list subonea@example.local subscribe 0 {} {Ayy Bee}] 1 both both {} \
+    } -result [list [expr {$::env(TACKY_SERVER) ni {mongoose openfire}}] ok [list subonea@example.local subscribe 0 {} {Ayy Bee}] 1 both both {} \
         {{subscription_request {Subscription request: hi, it is A}} {subscription_approved {Contact request accepted}}} \
         {{subscription_accepted {Added to contacts}}}]
 

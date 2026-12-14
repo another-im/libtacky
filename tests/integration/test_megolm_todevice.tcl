@@ -146,8 +146,12 @@ namespace eval ::test::megolm_td {
             list [dict get $r encryption] [dict get $r unreadable] [expr {[jid bare [dict get $r from_jid]] eq $A}]
         } -result {matrix {} 1}
 
+    # notOpenfire: Openfire 5.1.2 archives only messages with a
+    # <body/> (its monitoring plugin's ArchiveInterceptor) and its
+    # rig's offline store is off (with_openfire.sh), so the bodiless
+    # to-device room key never reaches a session that was away.
     test megolm-td-offline-catchup {§3: mgb's second device, known to mga but offline while mga writes three texts, finds the room key and the events at its catch-up from the archive, in order, every one read} \
-        {*}$common -body {
+        {*}$common -constraints {withServer megolm notOpenfire} -body {
             variable A
             variable B
             set b2 [twin $B]

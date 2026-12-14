@@ -337,6 +337,20 @@ namespace eval ::test::muc_edit_int {
             variable ROOM
             set toJuliet $ROOM/juliet
             set fromRomeo $ROOM/romeo
+            # Semi-anonymous as the case needs it: Openfire 5.1.2's instant
+            # room shows real JIDs to anyone, ejabberd's and Prosody's to
+            # moderators alone. The owner says so where it is not; the 104
+            # has the room's disco#info asked again.
+            set r [tacky client $ROMEO]
+            if {[$r muc ShowsRealJids $ROOM]} {
+                set form [::tacky::forms::apply [wait_call $r muc get_config -jid $ROOM] \
+                    {muc#roomconfig_whois moderators}]
+                wait_call $r muc set_config -jid $ROOM -form $form
+                set deadline [expr {[clock milliseconds] + 10000}]
+                while {[$r muc ShowsRealJids $ROOM] && [clock milliseconds] < $deadline} {
+                    after 100 {set ::test::muc_edit_int::_tick 1}; vwait ::test::muc_edit_int::_tick
+                }
+            }
             awaitEvent message <New> -acc $JULIET -jid $fromRomeo {
                 [tacky client $ROMEO] message send -chat $toJuliet -body "pm helo"
             }

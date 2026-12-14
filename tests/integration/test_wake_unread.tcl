@@ -232,8 +232,11 @@ namespace eval ::test::wake_unread {
         verdict $B $tag
     }
 
+    # notOpenfire: Openfire 5.1.2 stamps no XEP-0359 stanza-id on a
+    # one-to-one message it delivers (with_openfire.sh), and a XEP-0490
+    # read point names one; nothing on its rig has a read point to share.
     set plain {
-        -constraints withServer
+        -constraints {withServer notOpenfire}
         -setup { ::test::wake_unread::setup 0 }
         -cleanup { ::test::wake_unread::cleanup }
     }
@@ -277,7 +280,7 @@ namespace eval ::test::wake_unread {
 
     test wake-unread-offline-displayed-omemo \
         {as wake-unread-offline-displayed, the chat OMEMO-encrypted} \
-        -constraints withServer \
+        -constraints {withServer notOpenfire} \
         -setup { ::test::wake_unread::setup 1 } \
         -cleanup { ::test::wake_unread::cleanup } \
         -body { ::test::wake_unread::offline 1 } -result {0 0 0 1}

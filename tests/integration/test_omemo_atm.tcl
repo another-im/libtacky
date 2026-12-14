@@ -271,9 +271,13 @@ namespace eval ::test::omemo_atm_int {
                 a2 [reaches $bob $alice $A2 "to every device of alice"]
         } -result {defaults {1 1} before {undecided 0} own {{trusted 1} {trusted 1}} bob {trusted 1} synced 1 a2 {omemo {to every device of alice}}}
 
+    # notOpenfire: Openfire 5.1.2 archives only messages with a
+    # <body/> (its monitoring plugin's ArchiveInterceptor) and its
+    # rig's offline store is off (with_openfire.sh), so the bodiless
+    # trust message (XEP-0450) never reaches a session that was away.
     test omemo-atm-int-bob-away-reads-it-on-his-catch-up \
         {bob is offline while alice verifies A2 on A1; once he is back his catch-up reads A1's trust message: A2 trusted and verified, and his message reaches A2} \
-        {*}$common \
+        {*}$common -constraints {withServer notOpenfire} \
         -body {
             set alice atmalice2@example.local
             set bob atmbob2@example.local

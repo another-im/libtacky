@@ -639,7 +639,13 @@ namespace eval ::test::catchup_hist {
             }
             set ph [llength [lsearch -all -inline -not -exact [lmap m $rows { placeholder $m }] 0]]
             if {$ph} { lappend problems "$chat: $ph placeholders" }
-            set sids [lmap m $rows { dict getdef $m server_id "" }]
+            # A row with no server id has none to repeat (Openfire stamps no
+            # stanza-id on a one-to-one message it delivers live).
+            set sids [lmap m $rows {
+                set sid [dict getdef $m server_id ""]
+                if {$sid eq ""} continue
+                set sid
+            }]
             if {[llength [lsort -unique $sids]] != [llength $sids]} {
                 lappend problems "$chat: a server id twice"
             }

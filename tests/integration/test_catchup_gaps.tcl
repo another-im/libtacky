@@ -380,9 +380,15 @@ namespace eval ::test::catchup_gaps_int {
             list $missing $doubled [holes $c]
         } -result {0 0 0}
 
+    # notMongoose: MongooseIM 6.10.0 sends a resumed stream its own room's
+    # unavailable presence (status 110) behind <resumed/> (the old
+    # stream's process ends "resumed" and the room takes it for the
+    # occupant leaving, as test_muc_rejoin.tcl found), so the room's
+    # catch-up a cut interrupts is never taken up again in a room the
+    # account is no longer in.
     test catchup-gaps-int-link-cut-during-the-rooms-catch-up \
         {a PC back in a room after 130 messages (a peek and seven pages of walk) on a link cut three times during the room's catch-up, each cut resumed: it holds every message once, with no hole and no walk left unfinished} \
-        -constraints {withServer} \
+        -constraints {withServer notMongoose} \
         -setup { ::test::catchup_gaps_int::setup } \
         -cleanup { ::test::catchup_gaps_int::cleanup } \
         -body {

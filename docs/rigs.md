@@ -175,6 +175,35 @@ resolve).
 Dead cases, marked off every server: none.
 <!-- /stats:rigs -->
 
+## Openfire and MongooseIM
+
+Each launcher's header lists what its server lacks and the faults the
+suites ran into. The cases marked off these two servers in the round of
+2026-12-14 (1.4.0-rc3's rigs: Openfire 34 failed, MongooseIM 15), each for
+a server's limit no client can work around; no upstream issue is known
+for any of them unless one is named.
+
+| case(s) | marked | why |
+|---|---|---|
+| `test_calls_elsewhere.tcl` (11 off-the-stream and callee-offline cases), `test_omemo_atm.tcl` bob-away, `test_megolm_keys.tcl` fallback-offline, `test_megolm_todevice.tcl` offline-catchup, `test_shared_pins.tcl` 1to1 reconnect and room history | `notOpenfire` | Openfire 5.1.2 archives only messages with a `<body/>` (the [monitoring plugin](https://github.com/igniterealtime/openfire-monitoring-plugin)'s ArchiveInterceptor), rooms included, and its rig's offline store is off (it flushes copies with no stanza-id, archived twice): a bodiless call message, trust message, to-device key or pin marker never reaches a session that was away. |
+| `test_wake_unread.tcl` (all 7) | `notOpenfire` | Openfire stamps no XEP-0359 stanza-id on a one-to-one message it delivers, though it advertises `urn:xmpp:mam:2`; a XEP-0490 read point names one. |
+| `test_sync_store.tcl` whitelist-names-the-reader | `notOpenfire` | A whitelist node's member is still refused (stored as outcast), as `test_pep_access.tcl` found. |
+| `test_stickers.tcl` room-without-archive-reply | `notOpenfire notMongoose` | Neither server can keep a room out of its archive (MongooseIM's form has no field for it; Openfire stamps stanza-ids whatever `muc#roomconfig_enablelogging` says), as in `test_muc_readers.tcl`. |
+| `test_catchup_gaps.tcl` link-cut-during-the-rooms-catch-up, `test_catchup_e2e.tcl` room-link-cut-thrice-resumed | `notMongoose` | MongooseIM 6.10.0 sends a resumed stream the room's own unavailable presence (110, "Shutdown by reason: resumed") behind `<resumed/>`, so the account is out of the room whose catch-up the cut interrupted. |
+| `test_file.tcl` unicode-name-survives | `notMongoose` | The PUT URL MongooseIM signs for a name outside ASCII (percent-encoded) is refused 403 by its S3 store; ASCII names go through. |
+
+What was ours or the rig's, and is fixed: `test_muc_threads.tcl` read its
+counts doubled on both servers because both cases used one room and these
+servers keep a room's archive after the room is gone (each case has a room
+of its own now); `test_catchup_history.tcl` counted rows with no server id
+as one id twice (Openfire); `test_muc_edit.tcl`'s private-chat case makes
+its room semi-anonymous where the server's instant room is not (Openfire);
+`test_subscription_one_action.tcl` and `test_special_jids.tcl` expect each
+server's own answer (no pre-approval on either; a roster name's newline
+a space on both); MongooseIM's rig serves RFC 7395 over TLS on a port of
+its own (`XMPP_WS_URL`, `test_sasl2_switch.tcl`) and allows outgoing s2s,
+so a domain nobody knows is refused as unreachable (`test_identify.tcl`).
+
 ## Measured
 
 The last recorded run of every rig (`tests/servers/sharded.sh`, then

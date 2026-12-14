@@ -153,7 +153,7 @@ test special-jids-roster-add-push-fetch-remove \
 # as a space (XML 1.0 3.3.3): there the name comes back "two lines".
 # Recorded per server: a fix would be Prosody's.
 test special-jids-roster-name-with-newline \
-    {a roster name with a newline comes back with it from ejabberd, and with a space in its place from Prosody} \
+    {a roster name with a newline comes back with it from ejabberd, and with a space in its place from Prosody, MongooseIM and Openfire} \
     -constraints withServer \
     -setup ::test::specialjid::setup -cleanup {
         catch {tacky roster remove -acc $::test::specialjid::A -jid nl@example.local}
@@ -163,7 +163,7 @@ test special-jids-roster-name-with-newline \
         tacky roster add -acc $A -jid nl@example.local -name "two\nlines"
         ::test::specialjid::until {[dict exists [::test::specialjid::roster] nl@example.local]} $TIMEOUT
         set name [dict getdef [::test::specialjid::roster] nl@example.local MISSING]
-        expr {$name eq ($::env(TACKY_SERVER) eq "prosody" ? "two lines" : "two\nlines")}
+        expr {$name eq ($::env(TACKY_SERVER) eq "ejabberd" ? "two\nlines" : "two lines")}
     } -result 1
 
 test special-jids-invalid-jids-never-leave {roster add, subscribe and message send to the reported 'username@jabber.fr ' and to '@example.local' are refused by the library, and a new session's roster holds nothing of them} \

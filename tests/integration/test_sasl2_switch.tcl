@@ -143,7 +143,11 @@ namespace eval ::test::sasl2_switch_int {
                 set c [tacky client $TEST]
                 # The password's SCRAM, not the FAST token Prosody's
                 # WebSocket also takes: what the floor is about.
-                $c conn configure -url wss://127.0.0.1:$::env(XMPP_UPLOAD_PORT)/ws -fast-token ""
+                # The rig's WebSocket: its upload port's /ws, or where
+                # XMPP_WS_URL puts it (MongooseIM's rig).
+                set url [expr {[info exists ::env(XMPP_WS_URL)] ? $::env(XMPP_WS_URL)
+                    : "wss://127.0.0.1:$::env(XMPP_UPLOAD_PORT)/ws"}]
+                $c conn configure -url $url -fast-token ""
                 $c conn connect
                 wait_events [list [list conn <State> -acc $TEST -state connected]] $TIMEOUT
                 set l [link]

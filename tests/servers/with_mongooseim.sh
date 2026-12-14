@@ -81,7 +81,12 @@
 # lost on a resume, above, is the room's unavailable presence (status
 # 110, "Shutdown by reason: resumed") right behind <resumed/>, so a
 # private message written as the resume is answered is refused
-# not-acceptable while the client rejoins (test_muc_rejoin).
+# not-acceptable while the client rejoins (test_muc_rejoin), and a room's
+# catch-up a cut interrupted is never taken up again (test_catchup_gaps,
+# test_catchup_e2e). And (2026-12-14): a PUT URL for a file name outside
+# ASCII refused 403 by the S3 store (test_file); no subscription
+# pre-approval (test_subscription_one_action expects none); a roster
+# name's newline turned into a space, as Prosody does (test_special_jids).
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -121,8 +126,15 @@ S3_INNER_PORT=9000
 # derives its own), so rigs side by side do not share it.
 UPLOAD_PORT_HOST="${XMPP_UPLOAD_PORT:-$((HTTP_PORT_HOST + 163))}"
 export XMPP_UPLOAD_PORT="$UPLOAD_PORT_HOST"
+# RFC 7395 over the rig's own TLS, where the other rigs serve it on their
+# upload port (/ws): the upload port is the S3 store's here, so MongooseIM's
+# WebSocket gets an https listener of its own, XMPP_WS_PORT, else the HTTP
+# port plus 263; the suites find it in XMPP_WS_URL (test_sasl2_switch.tcl).
+WS_PORT_HOST="${XMPP_WS_PORT:-$((HTTP_PORT_HOST + 263))}"
+export XMPP_WS_URL="wss://127.0.0.1:${WS_PORT_HOST}/ws"
 lib_check_ports XMPP_PORT="$PORT_HOST" XMPP_HTTP_PORT="$HTTP_PORT_HOST" \
-  XMPP_COMPONENT_PORT="$COMPONENT_PORT_HOST" XMPP_UPLOAD_PORT="$UPLOAD_PORT_HOST"
+  XMPP_COMPONENT_PORT="$COMPONENT_PORT_HOST" XMPP_UPLOAD_PORT="$UPLOAD_PORT_HOST" \
+  XMPP_WS_PORT="$WS_PORT_HOST"
 
 export XMPP_SERVER="mongoose"
 export XMPP_SERVER_CONTAINER="$CONTAINER_NAME"
@@ -228,6 +240,18 @@ cat > "${TEST_DIR}/conf/mongooseim.toml" <<EOF
   [[listen.http.handlers.mongoose_websocket_handler]]
     host = "_"
     path = "/ws-xmpp"
+
+[[listen.http]]
+  port = ${WS_PORT_HOST}
+  transport.num_acceptors = 10
+  transport.max_connections = 1024
+  tls.certfile = "/certs/${DOMAIN}.crt"
+  tls.keyfile = "/certs/${DOMAIN}.key"
+  tls.verify_mode = "none"
+
+  [[listen.http.handlers.mongoose_websocket_handler]]
+    host = "_"
+    path = "/ws"
 
   # The GraphQL admin API, as ejabberd's rig opens its /api: unprotected
   # (no username and password), on the loopback alone, for the suites that
@@ -401,8 +425,12 @@ cat > "${TEST_DIR}/conf/mongooseim.toml" <<EOF
   muc = [{acl = "all", value = "allow"}]
   muc_create = [{acl = "local", value = "allow"}]
 
+# Outgoing s2s allowed, as a deployment has it: an address at a domain no
+# DNS knows is then refused with remote-server-not-found (test_identify.tcl);
+# under "deny" MongooseIM refuses it with a condition of its own. No s2s
+# listener: nothing dials in.
 [s2s]
-  default_policy = "deny"
+  default_policy = "allow"
 
 # No usage report to Erlang Solutions from a test rig (and no warning in the
 # log that one is off).
@@ -427,6 +455,7 @@ lib_pull_image "$PG_IMAGE"
   -p "127.0.0.1:${HTTP_PORT_HOST}:${HTTP_PORT_HOST}" \
   -p "127.0.0.1:${COMPONENT_PORT_HOST}:${COMPONENT_PORT_HOST}" \
   -p "127.0.0.1:${UPLOAD_PORT_HOST}:${S3_INNER_PORT}" \
+  -p "127.0.0.1:${WS_PORT_HOST}:${WS_PORT_HOST}" \
   -e POSTGRES_DB="${PG_DB}" \
   -e POSTGRES_USER="${PG_USER}" \
   -e POSTGRES_PASSWORD="${PG_PASS}" \

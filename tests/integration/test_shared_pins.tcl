@@ -239,9 +239,12 @@ namespace eval ::test::sharedpins_int {
     # for (XEP-0421): a room that stamps none (MongooseIM 6.10.0) has live
     # pins only, so there the rejoined occupant gets no pin from history and
     # then the owner's next pin live.
+    # notOpenfire: Openfire 5.1.2 archives only messages with a <body/>
+    # (its monitoring plugin's ArchiveInterceptor), a room's too, so the
+    # bodiless pin marker is not in the room's history.
     test sharedpins-int-room-history-from-the-owner \
         {an occupant out of the room when the owner pinned reads the pin from the room's history on rejoining where the room vouches for occupant ids, and only the next live pin where it does not} \
-        {*}$common -body {
+        {*}$common -constraints {withServer notOpenfire} -body {
             variable A
             variable B
             variable C
@@ -279,9 +282,13 @@ namespace eval ::test::sharedpins_int {
     # store gets no row for it, and a device that was away reads it from
     # the archive. The account's own pins (https://ns.another.im/pins/0, PEP) are
     # private: nothing of them reaches the peer.
+    # notOpenfire: Openfire 5.1.2 archives only messages with a
+    # <body/> (its monitoring plugin's ArchiveInterceptor) and its
+    # rig's offline store is off (with_openfire.sh), so the bodiless
+    # pin marker never reaches a session that was away.
     test sharedpins-int-1to1-two-kinds-and-a-reconnect \
         {spina pins two of spinb's messages for both and two for herself: spinb, signed out meanwhile, reads the two shared from the archive on signing in again, none of spina's own, no row for any marker, and the markers have no body} \
-        {*}$common -body {
+        {*}$common -constraints {withServer notOpenfire} -body {
             variable A
             variable B
             variable TIMEOUT

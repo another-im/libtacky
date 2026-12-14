@@ -164,8 +164,11 @@ test shared-int-contact-reads-item-and-bytes {an item A shares with its contacts
             [expr {[$p shared blob -hash $h] eq $bytes}]
     } -result [list "{\"image\":\"[binary encode hex [::tacky::crypto::digest sha-256 [string repeat \x89PNG 200]]]\"}" presence 1]
 
+# Not on Openfire (`notOpenfire`): 5.1.2 answers the member affiliation
+# with a result and keeps refusing the member (closed-node), its member
+# stored as outcast, as test_pep_access.tcl has it (with_openfire.sh).
 test shared-int-whitelist-names-the-reader {an item A shares with a whitelist naming its contact is the contact's to read} \
-    -constraints withServer -setup ::test::sync_store_int::setup -cleanup ::test::sync_store_int::cleanup -body {
+    -constraints {withServer notOpenfire} -setup ::test::sync_store_int::setup -cleanup ::test::sync_store_int::cleanup -body {
         variable ME
         variable PEER
         set ::ssi_item ""

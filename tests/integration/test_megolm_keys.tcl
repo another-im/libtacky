@@ -225,8 +225,12 @@ namespace eval ::test::megolm_keys {
             list [lrange $flags 0 9] [lrange $flags 10 end] [expr {$last eq $fbKey}]
         } -result {{0 0 0 0 0 0 0 0 0 0} {1 1} 1}
 
+    # notOpenfire: Openfire 5.1.2 archives only messages with a
+    # <body/> (its monitoring plugin's ArchiveInterceptor) and its
+    # rig's offline store is off (with_openfire.sh), so the bodiless
+    # to-device room key never reaches a session that was away.
     test megolm-keys-fallback-offline {§4.3: mgb's first Megolm message to mga while mga is offline goes under mga's fallback key (no live claim possible), and mga reads it at its next sign-in} \
-        {*}$common -body {
+        {*}$common -constraints {withServer megolm notOpenfire} -body {
             variable A
             variable B
             set dev [::mg::ownDevice $A]

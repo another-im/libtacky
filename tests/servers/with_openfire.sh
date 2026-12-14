@@ -94,6 +94,15 @@
 # And (2026-11-30, rc11): a room keeps stamping stanza-ids with
 #   muc#roomconfig_enablelogging 0, and its form has no other archive
 #   field, so no room here goes without them (test_muc_readers).
+# And (2026-12-14): the archive's body-only rule above, with the offline
+#   store off, keeps every bodiless message from a session that was away:
+#   XEP-0353 call messages (test_calls_elsewhere), XEP-0450 trust
+#   messages (test_omemo_atm), Megolm to-device keys (test_megolm_keys,
+#   test_megolm_todevice) and pin markers (test_shared_pins); the missing
+#   one-to-one stanza-id leaves XEP-0490 nothing to name (test_wake_unread);
+#   an instant room shows real JIDs to anyone (test_muc_edit makes its
+#   room semi-anonymous); a roster name's newline turned into a space
+#   (test_special_jids).
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"

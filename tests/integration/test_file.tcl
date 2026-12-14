@@ -408,9 +408,13 @@ namespace eval ::test::file_int {
     # server percent-encodes it into the url, and the other side shows the
     # letters and opens the same bytes. (No space: ejabberd's slot names one
     # "_", the server's choice, not ours.)
+    # notMongoose: the PUT URL MongooseIM 6.10.0 signs for a name outside
+    # ASCII (its path percent-encoded, as every server writes it) is
+    # refused by its S3 store with 403, the signature's path not the one
+    # the store checks (rig, 2026-12-14); a name in ASCII goes through.
     test file-int-unicode-name-survives \
         {a file sent with a Cyrillic -name reaches juliet under that name, its url naming it too, and opens to the same bytes} \
-        {*}$common -body {
+        {*}$common -constraints {withServer httpsUpload notMongoose} -body {
             variable ROMEO
             variable JULIET
             set dir [file join [::tcltest::temporaryDirectory] file-int-uni-[pid]]

@@ -504,8 +504,12 @@ namespace eval ::test::stickers_int {
         roomRow $acc $chat "($pred) && \[dict get \$r server_id\] eq {}" $skip
     }
 
+    # notMongoose notOpenfire: neither server can keep a room from its
+    # archive (MongooseIM 6.10.0's form has no archive field, Openfire 5.1.2
+    # stamps stanza-ids whatever muc#roomconfig_enablelogging says), as
+    # test_muc_readers.tcl's room without archive has it.
     test stickers-int-room-without-archive-reply {in a room with no archive a text and a sticker romeo sends as answers to juliet's message carry a <reply/> naming her origin-id, and both sides draw the quote} \
-        {*}$common -body {
+        {*}$common -constraints {withServer httpsUpload notMongoose notOpenfire} -body {
             variable ROMEO
             variable JULIET
             lassign [onePack NoArchive] pack sticker
