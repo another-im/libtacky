@@ -309,6 +309,9 @@ tacky::type tacky_message {
     variable ChatPeekPass 0
     variable ChatPeekSeq 0
     variable ChatPeekTimer ""
+    # The start of a pass waiting for the event loop to be idle after a
+    # catch-up settled (CatchupSettled), cancelled when the client goes.
+    variable ChatPeekIdle ""
     variable ChatPeekQueue {}
     variable ChatPeekOut 0
     variable ChatPeekStart ""
@@ -838,6 +841,8 @@ tacky::type tacky_message {
         if {$RetractionTimer ne ""} { tacky::clock after cancel $RetractionTimer }
         if {$SignalTimer ne ""} { tacky::clock after cancel $SignalTimer }
         if {$GapTimer ne ""} { catch {tacky::clock after cancel $GapTimer} }
+        catch {tacky::clock after cancel $ChatPeekIdle}
+        if {$ChatPeekTimer ne ""} { catch {tacky::clock after cancel $ChatPeekTimer} }
         catch {tacky::clock after cancel $CaptionLook}
         catch {$gwhistory destroy}
         catch {$messagestore destroy}
@@ -1216,7 +1221,8 @@ tacky::type tacky_message {
             # before them, or a pass a drop cut): now, beside whatever
             # walks on.
             if {$Live && !$Restarting && $ChatPeekChatsMax > 0} {
-                tacky::clock after idle [mymethod StartChatPeeks]
+                catch {tacky::clock after cancel $ChatPeekIdle}
+                set ChatPeekIdle [tacky::clock after idle [mymethod StartChatPeeks]]
             }
         }
     }
