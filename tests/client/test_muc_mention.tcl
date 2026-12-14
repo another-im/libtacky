@@ -41,7 +41,8 @@ test mmn-a-known-rooms-notification-is-told \
 test mmn-the-rooms-stamp-is-told-on-our-clock \
     {with our clock two minutes fast (XEP-0202 offset -120 s), <Mentioned>'s timestamp is the room's stamp moved onto our clock (message.tcl "One clock")} \
     {*}$mmn_env -body {
-        c message OnServerTime [dict create offset_ms -120000]
+        # As an earlier session measured it.
+        tacky_kept_server_offset -120000000 c
         c muc join -jid $ROOM -nick me
         told { c.conn feed [notification $ROOM $ROOM/alice m1 "hey user" sid-8] }
     } -result [list [list room@muc.example.com sid-8 alice {hey user} [expr {([clock scan 2026-11-01T10:00:00Z -format %Y-%m-%dT%H:%M:%SZ -timezone :UTC] + 120) * 1000000}]]]

@@ -50,6 +50,9 @@ proc ::mxg::reset {} {
     # Client -> the nodes of our own account whose read it gets answered
     # remote-server-timeout (a read that failed, FR13 C2).
     set ::mxg::FailRead [dict create]
+    # Our server's clock less ours in ms, for the XEP-0202 time query a
+    # fresh stream asks; "" for a server that answers with no time.
+    set ::mxg::ServerClockMs ""
     set ::mxg::Hold {}
     set ::mxg::Carbons 1
     set ::mxg::OwnMsgs {}
@@ -321,6 +324,13 @@ proc ::mxg::server {cl s} {
                     }]
                 }
             }
+        }
+        urn:xmpp:time {
+            if {$::mxg::ServerClockMs eq ""} { answer $cl $s result; return }
+            set ms [expr {[tacky::clock milliseconds] + $::mxg::ServerClockMs}]
+            set utc [format %s.%03dZ [clock format [expr {$ms / 1000}] \
+                -format %Y-%m-%dT%H:%M:%S -gmt 1] [expr {$ms % 1000}]]
+            answer $cl $s result [j time -ns urn:xmpp:time { j tzo -body Z; j utc -body $utc }]
         }
         default { answer $cl $s result }
     }

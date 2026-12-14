@@ -238,7 +238,7 @@ test gwhistory-fill-start-is-on-the-servers-clock \
     {with the device's clock two minutes fast, the forward fill's start bound is the newest stored row's stamp moved onto the server's clock} \
     {*}$gw_common -body {
         gw_online
-        $::_client message OnServerTime [dict create offset_ms -120000]
+        tacky_kept_server_offset -120000000
         gw_filled
         gw_store [list [gw_row [gw_ts 10] server_id s10 origin_id tg-111-10]]
         gw_history

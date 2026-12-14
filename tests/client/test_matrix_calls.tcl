@@ -332,12 +332,12 @@ test matrix-calls-declined-busy-and-rung-out \
 test matrix-calls-a-stale-invite-and-another-user-s \
     {an invite our server stamped older than the ring timeout is missed without ringing; an invite naming another invitee, or one in a room, is ignored} \
     {*}$::mxc::env -body {
-        ::mxg::up c
-        set room [::mxc::plainDm]
         # This session's server time is in (XEP-0202, "One clock"): the
         # stale verdict is exact; until it is, five minutes of skew are
         # forgiven on top of the ring (calls.tcl StaleLimitUs).
-        c message OnServerTime [dict create offset_ms 0]
+        set ::mxg::ServerClockMs 0
+        ::mxg::up c
+        set room [::mxc::plainDm]
         set old [clock format [expr {[clock seconds] - 120}] -format %Y-%m-%dT%H:%M:%SZ -gmt 1]
         set delay [j delay -ns urn:xmpp:delay -from capulet.lit -stamp $old]
         set st [::mxg::bobStanza $room m.call.invite [::mxc::invite stale1 BOBPARTY $::mxc::BOB_OFFER] {$s1} {}]

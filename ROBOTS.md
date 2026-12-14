@@ -1470,9 +1470,10 @@ flush when live). With no offset ever learnt (the first session, a server
 without urn:xmpp:time) a stamp is taken as written, as before: nothing is
 worse than it was. Rows stored before by a device whose clock was off stay
 where they were filed; the offset that would move them is unknown. The
-suites' seam is message OnServerTime (a dict with offset_ms), and the call
-tier's the time IQ it writes at <Ready> (test_calls_tier's
-tier_answer_time).
+suites' seam is the time IQ the session writes at <Ready>, answered with a
+clock so far from ours (helpers.tcl tacky_server_time), or an offset an
+earlier session kept (tacky_kept_server_offset); the call tier's is the
+time IQ it writes at <Ready> too (test_calls_tier's tier_answer_time).
 
 Revised by the review of #49 (2026-11-18, fix/r14-clock-skew-review),
 which found the catch-up suites red on Prosody and, once 5dd6fc27 let

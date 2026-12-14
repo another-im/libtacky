@@ -2733,24 +2733,32 @@ test message-catchup-walks-from-before-a-send-pending-at-close \
 # starts from a stamp: on the server's clock, as last learnt (XEP-0202):
 # an hour behind moves the bound back an hour, ahead leaves it; never
 # learnt, it widens by ServerSkewWidenUs (2 h) -- as above (RVL-TCL M1).
+# The offset is the one an earlier session kept: this stream's own answer
+# is not in when the walk asks.
+proc msg_walk_start_with_kept_offset {offUs} {
+    msg_pending_then_answer oid-clock
+    tacky_kept_server_offset $offUs
+    msg_ready
+    msg_peek_empty
+    mam_iq_field [msg_last_mam_iq] start
+}
+
 test message-catchup-start-bound-is-on-the-server-clock \
-    {a walk from a pending send's stamp with nothing stored below it is bounded on the server's clock as learnt, an hour behind moving it back, an hour ahead leaving it} \
+    {a walk from a pending send's stamp with nothing stored below it is bounded on the server's clock as learnt, an hour behind moving it back; the server's time is asked once} \
     {*}$msg_common \
     -body {
-        msg_pending_then_answer oid-clock
-        set out {}
-        foreach offMs {-3600000 3600000} {
-            $::_client message OnServerTime [dict create offset_ms $offMs]
-            lappend out [FormatTimestampISO [$::_client message ServerBound \
-                [expr {$::pending_sent - 1800000000}]]]
-        }
-        msg_ready
-        msg_peek_empty
-        lappend out [mam_iq_field [msg_last_mam_iq] start]
+        set start [msg_walk_start_with_kept_offset -3600000000]
         set times [llength [lmap st [$::_client conn get_written] {
             if {[xsearch $st time -ns urn:xmpp:time] eq ""} continue; set st }]]
-        lappend out $times
-    } -result {2024-06-01T10:30:00Z 2024-06-01T11:30:00Z 2024-06-01T11:30:00Z 1}
+        list $start $times
+    } -result {2024-06-01T10:30:00Z 1}
+
+test message-catchup-start-bound-ahead-is-left \
+    {a walk from a pending send's stamp with nothing stored below it, our server's clock an hour ahead, starts from the stamp itself: the bound only widens} \
+    {*}$msg_common \
+    -body {
+        msg_walk_start_with_kept_offset 3600000000
+    } -result 2024-06-01T11:30:00Z
 
 test message-catchup-resends-a-send-pending-at-close-the-archive-lacks-once \
     {a send pending at close that never reached the archive is sent once more, under the same id} \
@@ -2782,7 +2790,7 @@ proc msg_stamp_us {us} {
 
 # One clock (LiveStamp's header): a stamp our server or the archive wrote is
 # the server's clock, a row's time ours, and the offset XEP-0202 measured
-# (OnServerTime) moves one onto the other. The user's iPhone of 2026-11-18,
+# (serverclock.tcl) moves one onto the other. The user's iPhone of 2026-11-18,
 # two minutes fast: a sticker that came out of the catch-up sorted two
 # minutes under the four messages that had come live before it
 # (anotherim-swift #68).
@@ -2791,7 +2799,7 @@ test message-trusted-stamps-are-moved-onto-our-clock \
     {*}$msg_common \
     -body {
         # Learnt by an earlier session: this one's run files by it.
-        $::_client message OnServerTime [dict create offset_ms -120000]
+        tacky_kept_server_offset -120000000
         msg_ready
         set now [clock microseconds]
         set stamp [msg_stamp_us [expr {$now - 130000000}]]
@@ -2811,7 +2819,7 @@ test message-catch-up-rows-sort-after-the-live-rows-they-followed \
     {with the device's clock two minutes fast, a sticker the archive stamped just after four messages that came live sorts after them, not two minutes under them} \
     {*}$msg_common \
     -body {
-        $::_client message OnServerTime [dict create offset_ms -120000]
+        tacky_kept_server_offset -120000000
         foreach n {1 2 3 4} {
             $::_client conn feed [j message -from alice@example.com/phone -to $acc/res -type chat -id live$n {
                 j body -body "live $n"
@@ -2828,20 +2836,28 @@ test message-catch-up-rows-sort-after-the-live-rows-they-followed \
         lmap m [msg_store_latest alice@example.com] { dict get $m content body }
     } -result {{live 1} {live 2} {live 3} {live 4} sticker}
 
+# The offset a verdict on a moment takes (VerdictOffset: this stream's
+# answer, applied to the rows or still waiting for the stream's run to
+# end), in whole seconds: the measurement is off by the suite's round trip
+# of a few milliseconds. "" for none.
+proc msg_offset_s {{which VerdictOffset}} {
+    set us [$::_client message $which]
+    if {$us eq ""} { return "" }
+    expr {round($us / 1e6)}
+}
+
 test message-server-offset-ignores-the-noise-of-its-measurement \
     {an offset within the deadband of none is none, and a new measurement within it of the one in hand keeps that one: rows filed across the answer stay in order} \
     {*}$msg_common \
     -body {
         set out {}
-        $::_client message OnServerTime [dict create offset_ms -300]
-        lappend out [$::_client message ServerOffset]
-        $::_client message OnServerTime [dict create offset_ms -120000]
-        lappend out [$::_client message ServerOffset]
-        $::_client message OnServerTime [dict create offset_ms -119200]
-        lappend out [$::_client message ServerOffset]
-        $::_client message OnServerTime [dict create offset_ms -60000]
-        lappend out [$::_client message ServerOffset]
-    } -result {0 -120000000 -120000000 -60000000}
+        foreach offMs {-300 -120000 -119200 -60000} {
+            msg_ready
+            tacky_server_time $offMs
+            lappend out [msg_offset_s]
+        }
+        set out
+    } -result {0 -120 -120 -60}
 
 # interop#88 bug 5: an offset within the deadband of none, kept from an
 # earlier build, was held against every later measurement (settled to 0,
@@ -2853,8 +2869,9 @@ test message-server-offset-held-within-the-deadband-gives-way \
         [$::_client store] commit [list [::tacky::core::storage::op_module_put_text \
             [$::_client account_id] message server_offset 180000]]
         set held [$::_client message ServerOffset]
-        $::_client message OnServerTime [dict create offset_ms -74]
-        set now [$::_client message ServerOffset]
+        msg_ready
+        tacky_server_time -74
+        set now [$::_client message VerdictOffset]
         set kept [[$::_client store] module_get_text [$::_client account_id] message server_offset]
         list $held $now $kept \
             [::tacky_message::settle_offset -74000 180000] \
@@ -2868,23 +2885,24 @@ test message-server-offset-measured-during-a-run-waits-for-its-end \
     {*}$msg_common \
     -body {
         msg_ready
-        $::_client message OnServerTime [dict create offset_ms -120000]
+        tacky_server_time -120000
         set during [list [$::_client message ServerOffset] [$::_client message ServerOffsetFresh] \
-            [$::_client message VerdictOffset] [$::_client message ServerOffsetAnswered]]
+            [msg_offset_s] [$::_client message ServerOffsetAnswered]]
         set at [clock microseconds]
         msg_catchup [dict create complete 1 messages [list \
             [mam_result id s-run from alice@example.com body "in the run" \
                 stamp [msg_stamp_us $at]]]]
         set ts [dict get [msg_row {body "in the run"}] timestamp]
         list $during [expr {abs($ts - $at) < 2000000}] \
-            [$::_client message ServerOffset] [$::_client message ServerOffsetFresh]
-    } -result {{{} 0 -120000000 1} 1 -120000000 1}
+            [msg_offset_s ServerOffset] [$::_client message ServerOffsetFresh]
+    } -result {{{} 0 -120 1} 1 -120 1}
 
 test message-server-offset-past-the-bound-is-not-believed \
     {an answer thirteen hours from our clock (a server writing its local time as UTC) is not believed, measured or kept} \
     {*}$msg_common \
     -body {
-        $::_client message OnServerTime [dict create offset_ms [expr {13 * 3600 * 1000}]]
+        msg_ready
+        tacky_server_time [expr {13 * 3600 * 1000}]
         set measured [list [$::_client message ServerOffset] [$::_client message ServerOffsetFresh]]
         [$::_client store] commit [list [::tacky::core::storage::op_module_put_text \
             [$::_client account_id] message server_offset [expr {13 * 3600 * 1000000}]]]
@@ -6161,6 +6179,16 @@ test message-first-walk-alone-skips-unreadable-omemo \
         list $during $runs $::_asked
     } -result {1 1 0}
 
+# What the message module keeps for the next session under $key
+# (module_state message/$key of the account's store), "" for nothing:
+# what a restart would find.
+proc msg_kept {key} {
+    if {[catch {[$::_client store] module_get_text [$::_client account_id] message $key} v]} {
+        return ""
+    }
+    return $v
+}
+
 # A first walk a drop cuts short walks on from where it got to once the
 # next connect's own run has settled (message.tcl FirstWalkCursor,
 # ContinueFirstWalk). Until 1.2.14 that run anchored at the newest row the
@@ -6177,7 +6205,7 @@ test message-first-walk-cut-short-walks-on-from-its-cursor \
         msg_mam_finish $first [list \
             [mam_result id s3 queryid $qid from alice@example.com/phone to $::acc body three stamp [msg_recent_stamp 300]] \
             [mam_result id s4 queryid $qid from alice@example.com/phone to $::acc body four stamp [msg_recent_stamp 200]]] false
-        set cursor [$::_client message FirstWalkCursor get]
+        set cursor [msg_kept first_walk]
         $::_client conn fire_interrupted "connection reset"
         msg_ready
         # The next connect's own run: its peek, then the walk from the anchor.
@@ -6192,7 +6220,7 @@ test message-first-walk-cut-short-walks-on-from-its-cursor \
         list [expr {$cursor eq [list s3 $start 1]}] [mam_iq_rsm $cont before] \
             [expr {[mam_iq_field $cont start] eq $start}] \
             [llength [msg_store_latest bob@example.com 10]] \
-            [$::_client message FirstWalkCursor get] [msg_mam_query_count]
+            [msg_kept first_walk] [msg_mam_query_count]
     } -result {1 s3 1 1 {} 5}
 
 # The first walk asks at the ready and holds its first page for the
@@ -14864,9 +14892,12 @@ test message-catchup-refused-frontier-keeps-its-origin \
         set t0 [ParseTimestamp 2024-01-01T09:00:00Z]
         set from [expr {$t0 - 3600000000}]
         msg_store [list [msg_msg timestamp $t0 chat_jid alice@example.com server_id s0 body anchor]]
-        $::_client message WalkFrontier set bob@example.com gone [expr {$t0 + 3600000000}] $from
+        # Left by an earlier session's refused walk.
+        [$::_client store] commit [list [::tacky::core::storage::op_module_put_text \
+            [$::_client account_id] message walk_frontier \
+            [list bob@example.com gone [expr {$t0 + 3600000000}] $from]]]
         msg_ready
-        expr {[$::_client message WalkFrontier get] eq [list alice@example.com s0 $t0 $from]}
+        expr {[msg_kept walk_frontier] eq [list alice@example.com s0 $t0 $from]}
     } -result 1
 
 test message-room-peek-answered-after-a-leave-settles \

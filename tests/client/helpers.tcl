@@ -742,3 +742,40 @@ proc tacky_run_open {jid} {
     }
     return $open
 }
+
+# Our server answers the latest XEP-0202 time query $client wrote (a fresh
+# <Ready> asks one: message.tcl's serverclock) with its clock $offMs from
+# ours, so the offset the client measures is $offMs give or take the round
+# trip's few milliseconds in a suite (well inside serverclock's 5 s
+# deadband). An error when no query was written.
+proc tacky_server_time {offMs {client ""}} {
+    if {$client eq ""} { set client $::_client }
+    set q ""
+    foreach st [$client conn get_written] {
+        if {[dict get $st tag] eq "iq" && [xsearch $st -get @type] eq "get"
+                && [xsearch $st time -ns urn:xmpp:time] ne ""} {
+            set q $st
+        }
+    }
+    if {$q eq ""} { error "tacky_server_time: no XEP-0202 query written" }
+    set ms [expr {[tacky::clock milliseconds] + $offMs}]
+    set utc [format %s.%03dZ [clock format [expr {$ms / 1000}] \
+        -format %Y-%m-%dT%H:%M:%S -gmt 1] [expr {$ms % 1000}]]
+    set attrs [list -type result -id [dict get $q attrs id]]
+    set to [xsearch $q -get @to]
+    if {$to ne ""} { lappend attrs -from $to }
+    $client iq feed [j iq {*}$attrs {
+        j time -ns urn:xmpp:time { j tzo -body Z; j utc -body $utc }
+    }]
+    update
+}
+
+# An offset of our server's clock less ours, $offUs microseconds, as an
+# earlier session of $client's account measured and kept it (module_state
+# message/server_offset): what the client files by until its own
+# measurement is in.
+proc tacky_kept_server_offset {offUs {client ""}} {
+    if {$client eq ""} { set client $::_client }
+    [$client store] commit [list [::tacky::core::storage::op_module_put_text \
+        [$client account_id] message server_offset $offUs]]
+}

@@ -361,7 +361,7 @@ test calls-server-stamp-outside-the-offline-window-is-not-trusted {a propose sta
 test calls-propose-age-is-read-on-the-servers-clock {with the device's clock two minutes fast, a propose our server stamped 130 s ago by our reading waited ten seconds by its own, and rings} \
     {*}$calls_env -body {
         # The server's clock less ours: 120 s behind.
-        c message OnServerTime [dict create offset_ms -120000]
+        tacky_server_time -120000 c
         c.conn feed [calls_delayed_propose tk-sk1 $::PEER test.example.com 130]
         dict get [calls_state] tk-sk1 state
     } -result ringing
@@ -372,7 +372,7 @@ test calls-stale-verdict-forgives-the-skew-until-this-session-measured-it {a pro
         set first [dict get [calls_state] tk-sk2 state]
         # One call at a time: the first is over before the second may ring.
         c.calls reject -sid tk-sk2
-        c message OnServerTime [dict create offset_ms 0]
+        tacky_server_time 0 c
         c.conn feed [calls_delayed_propose tk-sk3 $::PEER test.example.com 127]
         list $first [dict exists [calls_state] tk-sk3] \
             [lsearch -inline -index 4 [calls_logged peer@example.com] tk-sk3]
@@ -383,7 +383,7 @@ test calls-stale-verdict-forgives-the-skew-until-this-session-measured-it {a pro
 # believed until this session measured it again.
 test calls-stale-stored-offset-does-not-age-a-fresh-propose {with an offset of +2 h kept from an earlier session and this session's answer not in, a propose our server stamped ten seconds ago rings} \
     {*}$calls_env -body {
-        c message OnServerTime [dict create offset_ms 7200000]
+        tacky_server_time 7200000 c
         # Away three hours (the offline floor below the two), then the next
         # fresh stream: the kept offset is no longer this session's.
         [c store] commit [list [::tacky::core::storage::op_module_put_text \
@@ -395,7 +395,7 @@ test calls-stale-stored-offset-does-not-age-a-fresh-propose {with an offset of +
 
 test calls-stale-bound-is-the-ring-once-an-offset-is-known {with an offset of -120 s kept from an earlier session and this session's answer not in, a propose our server stamped 70 s ago (190 s by our fast reading) is missed as stale: no allowance once an offset is known} \
     {*}$calls_env -body {
-        c message OnServerTime [dict create offset_ms -120000]
+        tacky_server_time -120000 c
         c.conn fire_ready 0
         c.conn feed [calls_delayed_propose tk-sk7 $::PEER test.example.com 190]
         list [dict exists [calls_state] tk-sk7] \
@@ -1252,7 +1252,7 @@ test calls-archive-a-call-still-ringing-rings-for-what-is-left {a propose the ar
         try {
             # This session's server time is in: the age is exact, and the
             # ring left is the caller's ring less it.
-            c message OnServerTime [dict create offset_ms 0]
+            tacky_server_time 0 c
             c.conn clear
             c.calls ObserveArchive [list [calls_archived [calls_propose_to_bare tk-ar5 $::PEER] 3]]
             set rang [list [calls_jmi_sent [calls_last_written]] [lindex [calls_events] end 0]]
@@ -1276,7 +1276,7 @@ test calls-archive-proceed-of-another-device-stops-a-ring-held-here {a call ring
 test calls-archive-old-or-finished-proposes-ring-nothing {a propose older than a ring, our own propose, and one for a call finished here are history: nothing rings, nothing is sent} \
     {*}$calls_env -body {
         # This session's server time is in (no offset): the ring alone.
-        c message OnServerTime [dict create offset_ms 0]
+        tacky_server_time 0 c
         c.conn feed [calls_jmi_in propose tk-ar7 $::PEER]
         c.calls reject -sid tk-ar7
         set before [llength [calls_events]]
@@ -1290,7 +1290,7 @@ test calls-archive-old-or-finished-proposes-ring-nothing {a propose older than a
 
 test calls-archive-propose-age-is-read-on-the-servers-clock {with the device's clock two minutes fast, the archive's propose stamped 125 s ago by our reading is five seconds old by the server's, and rings} \
     {*}$calls_env -body {
-        c message OnServerTime [dict create offset_ms -120000]
+        tacky_server_time -120000 c
         c.conn clear
         c.calls ObserveArchive [list [calls_archived [calls_propose_to_bare tk-sk4 $::PEER] 125]]
         list [calls_jmi_sent [calls_last_written]] [dict get [calls_state] tk-sk4 state]
@@ -1353,7 +1353,7 @@ test calls-archive-a-held-propose-rings-when-no-page-follows {a propose held for
         set saved $::tacky_calls::HELD_PROPOSE_MS
         set ::tacky_calls::HELD_PROPOSE_MS 30
         try {
-            c message OnServerTime [dict create offset_ms 0]
+            tacky_server_time 0 c
             c.conn clear
             c.calls ObserveArchive [list [calls_archived [calls_propose_to_bare tk-l1b $::PEER] 3]] 1
             set before [dict exists [calls_state] tk-l1b]
