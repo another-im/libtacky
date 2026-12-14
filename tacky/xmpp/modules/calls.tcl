@@ -4099,7 +4099,7 @@ tacky::type tacky_calls {
     # The offset in the call tier: this session's answer when in, else the
     # copy the full tier (or an earlier call-tier session) kept in
     # accounts.db, which this client has open as its -call-store
-    # (message.tcl call_store_offset); "" when none is known. The
+    # (serverclock.tcl call_store_offset); "" when none is known. The
     # account's own store, where the message module keeps its own, is shut.
     method CallTierOffset {} {
         if {$ServerOffsetUs ne ""} { return $ServerOffsetUs }
@@ -4107,7 +4107,7 @@ tacky::type tacky_calls {
         set ServerOffsetRead 1
         set cs ""
         catch {set cs [$client cget -call-store]}
-        set ServerOffsetUs [::tacky_message::call_store_offset $cs [$client cget -jid]]
+        set ServerOffsetUs [::tacky_serverclock::call_store_offset $cs [$client cget -jid]]
         return $ServerOffsetUs
     }
 
@@ -4123,14 +4123,14 @@ tacky::type tacky_calls {
     }
 
     method OnCallTierTime {answer} {
-        set off [::tacky_message::settle_offset \
+        set off [::tacky_serverclock::settle_offset \
             [expr {[dict get $answer offset_ms] * 1000}] [$self CallTierOffset]]
         if {$off eq ""} return
         set ServerOffsetUs $off
         set ServerOffsetFresh 1
         set cs ""
         catch {set cs [$client cget -call-store]}
-        ::tacky_message::keep_call_store_offset $cs [$client cget -jid] $ServerOffsetUs
+        ::tacky_serverclock::keep_call_store_offset $cs [$client cget -jid] $ServerOffsetUs
     }
 
     # <Ready> (offline) or <Resumed> (resume).

@@ -1457,7 +1457,7 @@ test walk-the-call-tier-cursor-stamp-is-on-our-clock \
         closetest_open $K1 $K2
         walktest_full_with_cursor
         t storage close_main
-        ::tacky_message::keep_call_store_offset [t storage store] alice@example.com -120000000
+        ::tacky_serverclock::keep_call_store_offset [t storage store] alice@example.com -120000000
         set c [callstate_ready alice@example.com]
         walktest_answer $c [walktest_query $c] [list \
             b1 2026-10-27T08:00:00Z [walktest_msg peer@example.com/phone alice@example.com/x n1 one]]

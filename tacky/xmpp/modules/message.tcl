@@ -70,6 +70,16 @@ tacky::type tacky_message {
     component messagestore -public messagestore
     # A 1:1 chat's history from the contact's own archive (gwhistory.tcl).
     component gwhistory -public gwhistory
+    # Our server's clock against ours, XEP-0202 (serverclock.tcl). Its
+    # methods keep their names here for the other modules (calls, client,
+    # gwhistory, muc) and for this one's own stamps.
+    component serverclock -public serverclock
+    delegate method ServerOffset to serverclock as offset
+    delegate method ServerOffsetFresh to serverclock as fresh
+    delegate method FromServerClock to serverclock as fromServer
+    delegate method ToServerClock to serverclock as toServer
+    delegate method VerdictOffset to serverclock as verdictOffset
+    delegate method ServerOffsetAnswered to serverclock as answered
 
     variable client
     # The room members the last wire stanza BuildMessageStanza made leaves
@@ -267,11 +277,6 @@ tacky::type tacky_message {
     # continue after starts when our server's clock offset was never
     # learnt (ServerBound): the skew it forgives.
     typevariable ServerSkewWidenUs [expr {2 * 3600 * 1000000}]
-    # How far a measured offset (XEP-0202, OnServerTime) may be from 0, or
-    # from the one in hand, and count as the same (settle_offset).
-    typevariable OffsetDeadbandUs [expr {5 * 1000000}]
-    # The largest offset believed, measured or kept (plausible_offset).
-    typevariable OffsetMaxUs [expr {12 * 3600 * 1000000}]
     typevariable FirstWalkWindowUs [expr {30 * 86400 * 1000000}]
     # The first walk's first page waits at most this long for the bookmarks
     # fetch to answer (with rooms, with none or with an error:
@@ -642,22 +647,6 @@ tacky::type tacky_message {
     # archive can never fill cut the chat's view at it, and paging back
     # past it failed with the archive's error (RVL-TCL M2).
     variable AccountArchive ""
-    # Our server's clock less ours (XEP-0202, ServerOffset), "" until
-    # learnt or read from the store; whether this session asked, and
-    # whether this session's answer is in (ServerOffsetFresh: calls.tcl's
-    # stale verdict is exact only then).
-    variable ServerOffsetUs ""
-    variable ServerOffsetAsked 0
-    variable ServerOffsetFresh 0
-    # 1 once ServerOffset looked in both stores and found none: every row
-    # and every live stanza asks it (FromServerClock, StampWindow), and a
-    # server that never answers urn:xmpp:time must not cost each of them
-    # the stores' queries. OnServerTime's answer sets ServerOffsetUs.
-    variable ServerOffsetLooked 0
-    # A measured offset that differs from the one rows are being filed by
-    # while an archive run is out (OnServerTime): applied when no run is
-    # (ApplyPendingOffset), so one run files every page by one offset.
-    variable PendingOffsetUs ""
     variable ArchiveHolesDropped 0
     # The account run's results the stranger rule dropped, kept for a
     # later page of the run that shows we wrote to their sender
@@ -729,6 +718,8 @@ tacky::type tacky_message {
             -invitecmd [mymethod InviteContent] \
             -sendertrustcmd [mymethod SenderUntrusted]
         install gwhistory using tacky_gwhistory $self.gwhistory \
+            -client $client -message $self
+        install serverclock using tacky_serverclock $self.serverclock \
             -client $client -message $self
         array set PendingRetry {}
         array set ActiveTags {}
@@ -856,6 +847,7 @@ tacky::type tacky_message {
         catch {tacky::clock after cancel $CaptionLook}
         foreach id [dict values $ThreadsDue] { catch {tacky::clock after cancel $id} }
         catch {$gwhistory destroy}
+        catch {$serverclock destroy}
         catch {$messagestore destroy}
     }
 
@@ -917,18 +909,8 @@ tacky::type tacky_message {
         set OwnFeaturesKnown 0
         set OwnFeaturesAsked 0
         # Our server's clock against ours, asked at once on every fresh
-        # stream (XEP-0202): every stamp the server wrote is moved onto our
-        # clock by it (FromServerClock), and the call module's stale verdict
-        # is exact once this session's answer is in. Asked before the
-        # archive is, so what the walk files is placed by the freshest
-        # answer the round trip allows.
-        set ServerOffsetAsked 0
-        set ServerOffsetFresh 0
-        set ServerOffsetLooked 0
-        # One measured while the last stream's run was out goes in now,
-        # before this stream's run files anything.
-        $self ApplyPendingOffset
-        $self LearnServerOffset
+        # stream (XEP-0202), before the archive is (serverclock ready).
+        $serverclock ready
         # XEP-0490 §4.3: what our other devices displayed while we were away.
         set MdsPublished {}
         set MdsSeen {}
@@ -1182,7 +1164,7 @@ tacky::type tacky_message {
         set settledRun [dict get $CatchupInFlight $jid]
         dict unset CatchupInFlight $jid
         dict unset AheadAcc $jid
-        if {![dict size $CatchupInFlight]} { $self ApplyPendingOffset }
+        if {![dict size $CatchupInFlight]} { $serverclock applyPending }
         if {$jid eq ""} {
             set FirstWalkLive 0
             # A first page still held belongs to this run (a second
@@ -1645,7 +1627,7 @@ tacky::type tacky_message {
         if {$heard eq ""} { return 0 }
         set off [$self ServerOffset]
         if {$off eq ""} {
-            $self LearnServerOffset
+            $serverclock learn
             return 0
         }
         set came [expr {$anchorTs + max(0, -$off)}]
@@ -1853,14 +1835,22 @@ tacky::type tacky_message {
         return $acc
     }
 
+    # Whether there is a current stream (the components' question:
+    # serverclock, mds).
+    method IsLive {} { return $Live }
+
+    # Whether an archive run is out, the account's or a room's
+    # (serverclock: one run files every page by one offset).
+    method CatchupBusy {} { expr {[dict size $CatchupInFlight] > 0} }
+
     # A `start` bound for the archive from $us, a stamp of ours: the
     # server's clock is the one the archive filters on, so a server behind
-    # ours by its offset (XEP-0202, LearnServerOffset) has the bound moved
+    # ours by its offset (XEP-0202, serverclock learn) has the bound moved
     # back by that much; one ahead leaves it (the bound only widens), and
     # with no offset ever learnt it moves back ServerSkewWidenUs. Asks the
     # offset for the next time when this session has not.
     method ServerBound {us} {
-        $self LearnServerOffset
+        $serverclock learn
         set off [$self ServerOffset]
         if {$off eq ""} {
             set us [expr {$us - $ServerSkewWidenUs}]
@@ -1868,164 +1858,6 @@ tacky::type tacky_message {
             set us [expr {$us + $off}]
         }
         expr {max($us, 0)}
-    }
-
-    # Our server's clock less ours in microseconds (XEP-0202), as last
-    # learnt (this session, or kept from an earlier one in module_state
-    # message/server_offset of the account's store, or the copy both tiers
-    # keep in accounts.db, call_store_offset); "" when never.
-    method ServerOffset {} {
-        if {$ServerOffsetUs ne ""} { return $ServerOffsetUs }
-        if {$ServerOffsetLooked} { return "" }
-        if {![catch {[$client store] module_get_text [$client account_id] message server_offset} v]
-                && [plausible_offset $v]} {
-            set ServerOffsetUs $v
-            return $v
-        }
-        set cs ""
-        catch {set cs [$client cget -call-store]}
-        set v [call_store_offset $cs [$client cget -jid]]
-        if {$v ne ""} { set ServerOffsetUs $v } else { set ServerOffsetLooked 1 }
-        return $v
-    }
-
-    # Whether this session's own answer to `caps time` is in: the offset in
-    # hand is then this stream's measurement and not an earlier session's,
-    # which a clock set since would have outdated (calls.tcl's stale
-    # verdict forgives the skew until then).
-    method ServerOffsetFresh {} {
-        return $ServerOffsetFresh
-    }
-
-    # $us, a stamp on our server's clock, on ours: less the offset as last
-    # learnt, or as it is when none was ever learnt. What every row time
-    # read off a trusted <delay/> or the archive goes through (LiveStamp's
-    # header, "One clock").
-    method FromServerClock {us} {
-        if {$us eq ""} { return "" }
-        set off [$self ServerOffset]
-        if {$off eq ""} { return $us }
-        return [expr {$us - $off}]
-    }
-
-    # The inverse: $us, a moment on our clock, on the server's. What a
-    # stamp written to be read back by FromServerClock takes (the call
-    # tier's kept rows, client.tcl CallInboxReplay).
-    method ToServerClock {us} {
-        if {$us eq ""} { return "" }
-        set off [$self ServerOffset]
-        if {$off eq ""} { return $us }
-        return [expr {$us + $off}]
-    }
-
-    # Ask our server its time once a session (caps time): at every fresh
-    # <Ready> (OnReady), and from the walks that must bound by a stamp
-    # (ServerBound) on a stream that has not.
-    method LearnServerOffset {} {
-        if {$ServerOffsetAsked || !$Live} return
-        set ServerOffsetAsked 1
-        if {[catch {$client caps time -command [mymethod OnServerTime] \
-                -onerror [list apply {{e} {}}]}]} return
-    }
-
-    method OnServerTime {answer} {
-        set held [$self ServerOffset]
-        set off [settle_offset [expr {[dict get $answer offset_ms] * 1000}] $held]
-        if {$off eq ""} {
-            jlog warn "XEP-0202: the server's time is [dict get $answer offset_ms] ms from ours; not believed"
-            return
-        }
-        catch {[$client store] commit [list [::tacky::core::storage::op_module_put_text \
-            [$client account_id] message server_offset $off]]}
-        set cs ""
-        catch {set cs [$client cget -call-store]}
-        keep_call_store_offset $cs [$client cget -jid] $off
-        # One run files every page by one offset: an answer that moves it
-        # while a run is out (the answer and the run's pages race at a
-        # fresh stream) waits for the run's end, and until then this
-        # session's answer counts as not in (ServerOffsetFresh: the call
-        # module's stale verdict keeps forgiving the skew).
-        if {[dict size $CatchupInFlight] && $off != ($held eq "" ? 0 : $held)} {
-            set PendingOffsetUs $off
-            return
-        }
-        set PendingOffsetUs ""
-        set ServerOffsetUs $off
-        set ServerOffsetFresh 1
-    }
-
-    # The offset a verdict on a moment (calls.tcl: a propose's age) is to
-    # use: this session's answer even while it waits for a run's end to
-    # move the rows (PendingOffsetUs), else the one in force; "" none.
-    method VerdictOffset {} {
-        if {$PendingOffsetUs ne ""} { return $PendingOffsetUs }
-        return [$self ServerOffset]
-    }
-
-    # Whether this session's answer is in, applied to the rows or not.
-    method ServerOffsetAnswered {} {
-        expr {$ServerOffsetFresh || $PendingOffsetUs ne ""}
-    }
-
-    # The offset OnServerTime held for a run's end, in force now.
-    method ApplyPendingOffset {} {
-        if {$PendingOffsetUs eq "" || [dict size $CatchupInFlight]} return
-        set ServerOffsetUs $PendingOffsetUs
-        set PendingOffsetUs ""
-        set ServerOffsetFresh 1
-    }
-
-    # The offset a measurement of $us makes, the one in hand being $old
-    # ("" none): 0 within OffsetDeadbandUs of agreement, and $old kept while
-    # the measurement is within it of $old. A row's time is the server's
-    # stamp less the offset, so the offset must not move by the noise of
-    # its measurement (the round trip's asymmetry, a server writing whole
-    # seconds): else an archive run whose first pages were filed before
-    # this session's answer and the rest after it stores a burst of one
-    # chat's messages out of order by the few milliseconds the answer moved
-    # it. Agreement to the deadband is no skew to correct, and so is an
-    # $old within it of none: this rule never makes one, so it was kept
-    # from an earlier build or measurement (180 ms held while the session
-    # measured -74 ms filed our own delayed messages 180 ms early,
-    # interop#88 bug 5), and held against a measurement now settled to 0
-    # it was never let go. It counts as 0, and a measurement within the
-    # deadband of none replaces it.
-    proc settle_offset {us old} {
-        # Past OffsetMaxUs it is no clock skew a device that can still
-        # check our server's certificate has, but a server's broken
-        # answer (a local time written as UTC): none.
-        if {![plausible_offset $us]} { return "" }
-        set band $::tacky_message::OffsetDeadbandUs
-        if {abs($us) < $band} { set us 0 }
-        if {[string is wide -strict $old] && abs($old) < $band} { set old 0 }
-        if {[string is wide -strict $old] && abs($us - $old) < $band} { return $old }
-        return $us
-    }
-
-    # Whether $us is an offset to believe at all (OffsetMaxUs).
-    proc plausible_offset {us} {
-        expr {[string is wide -strict $us] && abs($us) <= $::tacky_message::OffsetMaxUs}
-    }
-
-    # The copy of the offset both tiers keep in accounts.db (module_state
-    # message/server_offset of the account's row there), for the call tier,
-    # whose client has no message module and no store of the account's
-    # (calls.tcl CallTierOffset): the offset in microseconds, or "" when
-    # there is no accounts.db, no row, or none kept.
-    proc call_store_offset {callStore jid} {
-        if {$callStore eq "" || $jid eq ""} { return "" }
-        if {[catch {::tacky::callinbox::call_account $callStore $jid} acc] || $acc eq ""} { return "" }
-        if {[catch {$callStore module_get_text $acc message server_offset} v]
-                || ![plausible_offset $v]} { return "" }
-        return $v
-    }
-
-    # Write $us there; nothing where there is nowhere to write it.
-    proc keep_call_store_offset {callStore jid us} {
-        if {$callStore eq "" || $jid eq ""} return
-        if {[catch {::tacky::callinbox::call_account $callStore $jid} acc] || $acc eq ""} return
-        catch {$callStore commit [list [::tacky::core::storage::op_module_put_text \
-            $acc message server_offset $us]]}
     }
 
     # Of the chats $chats, the stored row with an archive id at or below

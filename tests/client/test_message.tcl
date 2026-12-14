@@ -2874,10 +2874,10 @@ test message-server-offset-held-within-the-deadband-gives-way \
         set now [$::_client message VerdictOffset]
         set kept [[$::_client store] module_get_text [$::_client account_id] message server_offset]
         list $held $now $kept \
-            [::tacky_message::settle_offset -74000 180000] \
-            [::tacky_message::settle_offset 30200000 30000000] \
-            [::tacky_message::settle_offset -74000 -4999999] \
-            [::tacky_message::settle_offset 2000000 ""]
+            [::tacky_serverclock::settle_offset -74000 180000] \
+            [::tacky_serverclock::settle_offset 30200000 30000000] \
+            [::tacky_serverclock::settle_offset -74000 -4999999] \
+            [::tacky_serverclock::settle_offset 2000000 ""]
     } -result {180000 0 0 0 30000000 0 0}
 
 test message-server-offset-measured-during-a-run-waits-for-its-end \

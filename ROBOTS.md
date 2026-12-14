@@ -1481,9 +1481,9 @@ ejabberd answer, there too: the offset moved by its measurement's noise
 (milliseconds) between two pages of one archive run and a burst of one
 chat came out of order. The rules now: a measured offset within
 OffsetDeadbandUs (5 s) of none is none, and within it of the one in hand
-keeps that one (message settle_offset); one beyond OffsetMaxUs (12 h) is
+keeps that one (serverclock.tcl settle_offset); one beyond OffsetMaxUs (12 h) is
 not believed, measured or kept (plausible_offset); an answer that moves
-the offset while any archive run is out is held (PendingOffsetUs) and goes
+the offset while any archive run is out is held (serverclock PendingUs) and goes
 in when the last run settles or at the next fresh <Ready>, so a run files
 every page by one offset. A propose's age is judged by this session's
 answer even while the rows wait for it (VerdictOffset, ServerOffsetAnswered),
