@@ -278,7 +278,7 @@ tacky::type ::tacky::core::wire::jsonify_type {
         conference_endpoint {media {list {dict {}}}}
         meeting     {}
         meeting_provider {types list}
-        chat_entry  {groupchat bool autojoin bool callable bool encrypted_possible bool last_activity int last_message message unread int unread_mentions int pinned int closed bool marked_unread bool invited bool pm bool approved bool groups list idle_since int mtproto_capable bool mtproto_ttl int otr_fingerprint_changed bool mtproto_verified bool matrix {dict {encrypted bool gateway bool}} otr_capable bool otr_tagged bool bot bool channel bool space_verified bool requires list quiet bool}
+        chat_entry  {groupchat bool autojoin bool callable bool encrypted_possible bool last_activity int last_message message unread int unread_mentions int unread_again int pinned int closed bool marked_unread bool invited bool pm bool approved bool groups list idle_since int mtproto_capable bool mtproto_ttl int otr_fingerprint_changed bool mtproto_verified bool matrix {dict {encrypted bool gateway bool}} otr_capable bool otr_tagged bool bot bool channel bool space_verified bool requires list quiet bool}
         matrix_device {signed_by_ssk bool first_seen int last_used int omemo_device int bound bool gone bool}
         matrix_member {verified bool devices {list matrix_device}}
         matrix_sas  {emoji {list {dict {}}} decimal {list int}}
@@ -623,7 +623,7 @@ tacky::type ::tacky::core::wire::jsonify_type {
         message/send_contact    int
         polls/send              int
         message/send_location   int
-        message/own_read        {dict {timestamp int unread int}}
+        message/own_read        {dict {timestamp int unread int unread_again_ts int}}
         message/pending_uploads {list {dict {chat string timestamp int path string server_status string}}}
         message/upload_slot     {dict {put_url string get_url string headers list max_file_size int encrypt bool}}
         message/upload_file     {dict {url string hash string encrypt bool}}
@@ -731,7 +731,7 @@ tacky::type ::tacky::core::wire::jsonify_type {
         muc/<VoiceRequest>      {dict {form form}}
         muc/<RoomInfo>          {dict {info room_info}}
         chatlist/<Item>         {dict {item chat_entry}}
-        notify/<Notify>         {dict {timestamp int nick string unread int mention bool silent bool quiet bool spoiler bool}}
+        notify/<Notify>         {dict {timestamp int nick string unread int mention bool silent bool quiet bool spoiler bool edited bool}}
         notify/<Settings>       {dict {muted bool mentions bool quiet bool}}
         notify/<Sealed>         {dict {chat string nick string kind string encrypted bool timestamp int silent bool}}
         notify/<SealedRead>     {dict {chat string timestamp int}}

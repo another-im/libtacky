@@ -1638,6 +1638,8 @@ namespace eval ::tacky::core::wire {
         attachment_autofetch_max {type int default 5242880 scope installation min 0 max 4294967296}
         attachment_autofetch_stickers {type enum default contacts scope installation values {contacts never anyone}}
         calls_from_strangers {type bool default 0 scope installation}
+        edit_attention_minutes {type int default 60 scope installation min 0 max 525600}
+        edit_attention_percent {type int default 30 scope installation min 0 max 100}
         file_direct_fallback {type bool default 1 scope installation}
         file_never_plain {type bool default 1 scope installation}
         file_transfer_p2p {type bool default 0 scope installation}

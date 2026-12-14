@@ -1,0 +1,152 @@
+# Corrections (XEP-0308) on the receiving side
+
+XEP-0308 gives a correction no time of its own and sets no limit on how
+old the corrected message may be or how much of it changes. A message
+read a month ago can be rewritten without the reader noticing. This is
+what libtacky does about it. All of it is receive-side policy: the wire
+stays plain XEP-0308, and other clients see nothing different.
+
+## One message, corrected in place
+
+A correction always rewrites the message it names, whenever it comes.
+It never becomes a second message. (A late correction as a new reply
+row was considered and dropped: a checklist ticked off over two weeks
+would turn into a row per edit.) The earlier forms stay in
+`message revisions` while `preserve_history` is on, the default.
+
+## The correction's time
+
+`Message.edited_ts` is when the correction the row shows was made, and
+each form in `message revisions` has its own `timestamp`. The time
+comes, in this order, from
+
+1. the archive: the `<delay/>` of the MAM result that carried the
+   correction (our server's archive, or the room's);
+2. a XEP-0203 `<delay/>` on the live stanza written by our server or by
+   the room (the offline flush, a resumed stream's queue);
+3. the moment the stanza reached this device.
+
+A `<delay/>` from anyone else, the sender included, is ignored, so the
+sender's clock never counts. A host shows it beside the message's own
+time: "01:25 (edited 01:26)", on another day "01:25 (edited 13 Dec)",
+in another year with the year.
+
+## Unread again
+
+A peer's correction of a message we have read already makes that
+message unread again when it matters:
+
+- **late**: the correction is stamped more than an hour after the
+  message (the installation setting `edit_attention_minutes`, 60 by
+  default; 0 turns the rule off);
+- **changed**: it rewrites the message, whenever it comes. That is any
+  of: an edit distance above 30 % of the longer text
+  (`edit_attention_percent`; 0 turns the rule off, with the next two);
+  a number that differs ("at 5" to "at 6"); a negation more or less
+  ("can" to "can't", "приду" to "не приду").
+
+A typo fixed within the hour stays quiet, as before. So do words added
+at the end and nothing else (an answer streamed as corrections, a line
+added to a list), a change of case or spacing, a live location's move,
+a poll's tally and a bot's keyboard.
+
+The distance is Levenshtein's over the lower-cased text with runs of
+white space folded, the common start and end left out first. 30 % is
+where a fix ends and a rewrite begins in practice: a typo is a few
+percent, a word swapped in a sentence 10 to 20 %, a sentence said
+again another way 50 % and more. A very short message crosses it with
+one word ("yes" to "no" is 100 %), which is right: that is the whole
+message. Past 500 changed characters on both sides the distance is
+estimated from the words one side has and the other has not. The
+negation words are a short list for English, Russian, Ukrainian,
+Estonian and Spanish; it sees a "not" come or go and is no parser.
+
+The row then carries `Message.unread_again` (`late` or `changed`), and
+
+- it counts in `ChatEntry.unread`, in `unread_mentions` (a host's
+  mention badge) and in `unread_again`;
+- `message own_read` names the oldest such row (`unread_again_id`,
+  `unread_again_ts`), where a view opens as on the first unread;
+- `message mark_own_read` naming the row reads it: the field goes,
+  `<Edited>` tells the row and `<OwnRead>` the counts;
+- `notify <Notify>` tells it once with `edited`, `quiet` and `mention`
+  set: at most one alert a message in five minutes, by the chat's
+  policy as a mention (a silenced chat tells nothing), not while the
+  chat is looked at, and only for a correction that comes now.
+
+It is a set of rows beside the read point, not a move of it. The
+XEP-0490 read point is linear; moving it back would make every later
+message unread. Nothing is published and no XEP-0333 marker is sent.
+The state is this device's alone: each device decides for itself from
+the same stamps, and reading the row on one does not read it on
+another (mentions have no state of their own to sync either; they
+follow the read point).
+
+Never marked: our own message; a correction from another device of
+ours; a message still unread (it is read as it is now); a correction
+stamped at or before our read point (we have read past it, here or on
+another device, or it is old history on a new device); a correction
+that lost to a newer one.
+
+## What is refused
+
+- **Another sender's.** One-to-one: the bare JID. A room: the XEP-0421
+  occupant id; in a room that vouches for none, the nick of an occupant
+  present since the message came, live only. A private message: the
+  occupant's full JID. An encrypted message is corrected only under the
+  same encryption and the same sender key. A refused correction from a
+  peer stays a message of its own; from another device of ours it is
+  dropped.
+- **Of a retracted message.** It stays retracted (XEP-0424: a retraction
+  covers the message with all its corrections).
+
+A correction that names an earlier correction's id instead of the
+message's is not refused. XEP-0308 has senders name the original every
+time, but a chain is followed to the message it started from and applied
+there in place, by the same rules as any correction: its own time, the
+kept forms, the unread-again mark. It never becomes a message of its
+own. One that arrives before the correction it names (an archive walked
+backwards) is held until that one is applied, as a correction that
+arrives before its message is.
+
+## Quotes, forwards, search
+
+A reply's quote (`Message.reply_body`) is what the message said when
+the reply was made: the newest kept form stamped at or before the
+reply. A correction after the reply does not change the quote; a reply
+after the correction quotes the new words. With `preserve_history` off
+no earlier form is kept and the quote shows the words as they are. A
+forward is a copy and never follows. The search reads the words as
+they are now; earlier forms are not indexed.
+
+## Sending
+
+`message edit` corrects any message of ours, however old, and always
+names the original's id, as XEP-0308 says. There is no limit and no warning: the reader's
+side decides what an old edit deserves.
+
+## Gateways
+
+A gateway's edits (Telegram through tackygram, Matrix through
+mod_matrix_gw) arrive as XEP-0308 corrections stamped by our server,
+and an encrypted Matrix room's go through the same code, so the same
+rules hold. OTR corrections are live-only and stamped on arrival; they
+are applied in place and never mark a row.
+
+## Other clients
+
+Checked 2026-12-14. None has a time rule on receiving.
+
+- Conversations: same direction and, in a room, the same occupant id;
+  no limit; "edited" icon, the original time; any own text message can
+  be corrected (`MessageParser.java`, `ConversationFragment.java`).
+- Dino: same bare JID or occupant id; no time comparison anywhere. A
+  correction shows as a new message only when its original is not found
+  or it is refused; sending is limited to the last message
+  (`libdino/src/service/message_correction.vala`).
+- Gajim: each correction its own row, linked by the original's id;
+  shown with the original's time and a "Message corrected" icon; sends
+  only for messages younger than an hour
+  (`MAX_MESSAGE_CORRECTION_DELAY = 3600`, `gajim/common/const.py`).
+- Matrix has no limit and no edit of an edit; Telegram's limit is the
+  server's `edit_time_limit`.

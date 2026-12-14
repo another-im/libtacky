@@ -177,7 +177,7 @@ tacky::type tacky_messagestore {
                 sticker_pack_uri fail_text silent attach_to attached_ts attach
                 poll contact spans link_metadata quick eph_ttl eph_expires
                 moderated_by retract_reason reply_fallback id transferred_from
-                spoiler spoiler_hint}
+                spoiler spoiler_hint unread_again}
     }
     proc Sql {text} {
         string map [list COLS [join [Cols] ", "] IN_SCOPE [ScopeSql]] $text
@@ -1920,7 +1920,77 @@ tacky::type tacky_messagestore {
               AND timestamp > COALESCE((SELECT read_ts FROM chat_own_read
                                         WHERE account_id=$account AND chat_jid=$chatJid), 0)}] \
             unread mentions
-        list unread $unread mentions $mentions
+        # The rows a correction made unread again (unread_again), each at
+        # or below the read point: counted among the unread and, as a
+        # mention is, among those that ask for attention.
+        set again [$self unreadAgainCount $chatJid]
+        list unread [expr {$unread + $again}] mentions [expr {$mentions + $again}] again $again
+    }
+
+    # --- Unread again (docs/corrections.md) -----------------
+    # A message already read that a peer's correction changed late or much
+    # is unread again here: a set of rows beside the linear read point,
+    # which does not move. Kept on the row (chat_message.unread_again, the
+    # reason), read off its own index (chat_message_unread_again).
+
+    # How many rows of $chatJid are unread again: those at or below the read
+    # point (one above it is unread anyway and counted there).
+    method unreadAgainCount {chatJid} {
+        One $db {SELECT COUNT(*) FROM chat_message
+            WHERE account_id=$account AND chat_jid=$chatJid AND unread_again != ''
+              AND kind='message' AND retracted=0
+              AND timestamp <= COALESCE((SELECT read_ts FROM chat_own_read
+                                         WHERE account_id=$account AND chat_jid=$chatJid), 0)}
+    }
+
+    # The oldest row of $chatJid that is unread again, as {id timestamp},
+    # or "": where a view opens, as on the first unread.
+    method firstUnreadAgain {chatJid} {
+        $db eval {SELECT id, timestamp FROM chat_message
+            WHERE account_id=$account AND chat_jid=$chatJid AND unread_again != ''
+              AND kind='message' AND retracted=0
+              AND timestamp <= COALESCE((SELECT read_ts FROM chat_own_read
+                                         WHERE account_id=$account AND chat_jid=$chatJid), 0)
+            ORDER BY timestamp LIMIT 1}
+    }
+
+    # Make the row at $ts unread again for $reason (`late` or `changed`);
+    # 1 when it was not so already. Only a peer's message that is stored,
+    # not retracted, and at or below the read point: one above it is unread
+    # already.
+    method setUnreadAgain {chatJid ts reason} {
+        set ts [Int $ts]
+        $db eval {UPDATE chat_message SET unread_again=$reason
+            WHERE account_id=$account AND chat_jid=$chatJid AND timestamp=$ts
+              AND kind='message' AND own_id='' AND retracted=0 AND unread_again=''
+              AND timestamp <= COALESCE((SELECT read_ts FROM chat_own_read
+                                         WHERE account_id=$account AND chat_jid=$chatJid), 0)}
+        expr {[$db changes] > 0}
+    }
+
+    # The row at $ts was read again: 1 when it was unread again.
+    method clearUnreadAgain {chatJid ts} {
+        set ts [Int $ts]
+        $db eval {UPDATE chat_message SET unread_again=''
+            WHERE account_id=$account AND chat_jid=$chatJid AND timestamp=$ts
+              AND unread_again != ''}
+        expr {[$db changes] > 0}
+    }
+
+    # Each chat's count of rows unread again: {chat N ..}, the chats with
+    # none left out.
+    method unreadAgainCounts {} {
+        set out {}
+        Hinted eval $db {SELECT m.chat_jid AS chat_jid, COUNT(*) AS n
+            FROM chat_message m INDEXED BY chat_message_unread_again
+            WHERE m.account_id=$account AND m.unread_again != '' AND m.kind='message'
+              AND m.retracted=0
+              AND m.timestamp <= COALESCE((SELECT read_ts FROM chat_own_read
+                                           WHERE account_id=$account AND chat_jid=m.chat_jid), 0)
+            GROUP BY m.chat_jid} r {
+            dict set out $r(chat_jid) $r(n)
+        }
+        return $out
     }
 
     method unreadCount {chatJid} {
@@ -1950,7 +2020,12 @@ tacky::type tacky_messagestore {
               AND m.timestamp > COALESCE((SELECT read_ts FROM chat_own_read
                                           WHERE account_id=$account AND chat_jid=c.jid), 0)
             GROUP BY m.chat_jid} r {
-            dict set tallies $r(chat_jid) [list unread $r(unread) mentions $r(mentions)]
+            dict set tallies $r(chat_jid) [list unread $r(unread) mentions $r(mentions) again 0]
+        }
+        dict for {jid n} [$self unreadAgainCounts] {
+            set t [dict getdef $tallies $jid {unread 0 mentions 0}]
+            dict set tallies $jid [list unread [expr {[dict get $t unread] + $n}] \
+                mentions [expr {[dict get $t mentions] + $n}] again $n]
         }
         return $tallies
     }
@@ -3089,6 +3164,26 @@ tacky::type tacky_messagestore {
         return $out
     }
 
+    # What the message at $ts said at $asOf, as a one-element list: the
+    # words of its newest kept form (the original or a correction) stamped
+    # at or before $asOf, else of its first form; empty when no form of it
+    # was kept (`preserve_history` off, or never corrected).
+    method bodyAsOf {chatJid ts asOf} {
+        set ts [Int $ts]
+        set asOf [Int $asOf]
+        set best {}
+        $db eval {SELECT body, kind, ts AS rts FROM message_revision
+            WHERE account_id=$account AND chat_jid=$chatJid AND target_ts=$ts
+              AND kind IN ('original','edit') ORDER BY ts ASC} {
+            if {$kind eq "original"} {
+                if {![llength $best]} { set best [list $body] }
+            } elseif {$rts <= $asOf} {
+                set best [list $body]
+            }
+        }
+        return $best
+    }
+
     # Whether the message at $ts has kept forms (Message.has_history).
     method HasRevisions {chatJid ts} {
         $db exists {SELECT 1 FROM message_revision WHERE account_id=$account
@@ -3873,7 +3968,7 @@ tacky::type tacky_messagestore {
                    sticker_pack sticker_pack_uri fail_text silent attach_to attached_ts
                    attach poll contact spans link_metadata quick eph_ttl eph_expires
                    moderated_by retract_reason reply_fallback transferred_from
-                   spoiler spoiler_hint} { dict unset d $k }
+                   spoiler spoiler_hint unread_again} { dict unset d $k }
         dict set d mentions_me 0
         dict set d sticker 0
         dict set d is_outgoing 0
@@ -5745,6 +5840,12 @@ tacky::type tacky_messagestore {
                 && [$self HasRevisions [dict get $d chat_jid] [dict get $d timestamp]]} {
             dict set d has_history 1
         }
+        # Unread again (a correction's doing): named only on such a row,
+        # and only while the read point is at or past it.
+        if {[dict getdef $d unread_again ""] eq "" || [dict get $d retracted]
+                || [dict get $d timestamp] > [dict get [$self ownRead [dict get $d chat_jid]] read_ts]} {
+            dict unset d unread_again
+        }
         # An attached caption (XEP-0367, folded by message.tcl FoldCaption):
         # its text is this row's caption, its stamp `caption_ts`, and a
         # reply it carries (a caption may answer a message) is this row's
@@ -5775,6 +5876,15 @@ tacky::type tacky_messagestore {
                 if {$target ne ""} { dict set d reply_to_id [dict get $target id] }
                 set targetFrom [if {$target ne ""} {dict get $target from_jid}]
                 set targetBody [if {$target ne ""} {dict get $target body}]
+                # A quote keeps what the message said when it was answered:
+                # a correction that came after this reply does not rewrite
+                # the reply's quote (bodyAsOf, from the kept revisions; with
+                # none kept the row's words are all there is).
+                if {$target ne "" && [dict get $target edited_ts] > [dict get $d timestamp]
+                        && ![dict get $target retracted]} {
+                    set was [$self bodyAsOf $chatJid $targetTs [dict get $d timestamp]]
+                    if {[llength $was]} { set targetBody [lindex $was 0] }
+                }
                 set author [ReplyAuthorJid $chatJid $targetFrom]
                 # A room's row with no nick in it (a MUX channel of ours
                 # sent before this session's native join said our nick,

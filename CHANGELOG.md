@@ -5,6 +5,23 @@
 Payments, MLS, stories, OpenPGP and Delta Chat stay parked; planned for 1.5.
 
 Added
+- **An edit that matters makes a read message unread again.** XEP-0308
+  sets no limit on when a message is corrected or how much of it
+  changes. A correction is still applied in place, but a peer's
+  correction of a message you have read is now unread again when it
+  comes more than an hour after the message, or rewrites it: more than
+  30 % of the text by edit distance, a different number, a negation
+  more or less. A typo fixed within the hour stays quiet, and so do
+  words added at the end. The row carries `Message.unread_again`
+  (`late` or `changed`), counts in `ChatEntry.unread`, `unread_mentions`
+  and the new `unread_again`, `message own_read` names the first such
+  row (`unread_again_id`, `unread_again_ts`) and `message mark_own_read`
+  naming it reads it. `notify <Notify>` tells it once, quietly, with
+  the new `edited`: at most one a message in five minutes, by the
+  chat's policy as a mention. The read point (XEP-0490) does not move
+  and nothing is sent; the state is this device's alone. Settings:
+  `edit_attention_minutes` (60) and `edit_attention_percent` (30), 0
+  for off. See docs/corrections.md.
 - **Typed settings.** The `setting` module's `settings` in the schema
   types every key libtacky reads: type (bool, int, string, enum),
   default, min/max or values, scope (installation or account), and
@@ -21,6 +38,17 @@ Added
   +notify leaves our caps. Turning it off drops what was kept of others,
   each told as its usual change with nothing, and sends our presence
   once; our own avatar, mood and items are unaffected.
+
+Changed
+- **A reply's quote keeps what was answered.** `Message.reply_body` is
+  what the message said when the reply was made, from its kept forms;
+  a correction after the reply no longer rewrites the quote. With
+  `preserve_history` off it shows the words as they are, as before.
+- `Message.edited_ts` is documented as the correction's own time: the
+  archive's stamp or a delay our server or the room wrote, else the
+  arrival, never a time the sender wrote. The behaviour is unchanged.
+- The store gains `chat_message.unread_again`, added in place at the
+  first open.
 
 Fixed
 - **An account at an IPv6 address** (`alice@[::1]`, RFC 7622's IP

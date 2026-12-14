@@ -12017,6 +12017,15 @@ tacky::type tacky_message {
                 && ![dict exists $LocalReadFrom $opts(-chat)]} {
             dict set LocalReadFrom $opts(-chat) $before
         }
+        # A row a correction made unread again is read by being named
+        # here: its mark goes (the read point is where it was), its row
+        # told again and the chat's counts with it.
+        if {[$messagestore clearUnreadAgain $opts(-chat) $opts(-timestamp)]} {
+            $self EmitMessagePatch $opts(-chat) $opts(-timestamp)
+            set chatJid $opts(-chat)
+            set readTs [dict get [$messagestore ownRead $chatJid] read_ts]
+            $client emit message <OwnRead> -jid $chatJid -timestamp $readTs
+        }
         $client bus publish message:<ReadHere> -jid $opts(-chat)
     }
 
@@ -12031,6 +12040,13 @@ tacky::type tacky_message {
         # (messagestore unreadTally).
         if {![string is false -strict $opts(-count)]} {
             dict set out unread [$messagestore unreadCount $opts(-chat)]
+        }
+        # The oldest row a correction made unread again, below the
+        # watermark: where a view opens before the first unread past it.
+        lassign [$messagestore firstUnreadAgain $opts(-chat)] againId againTs
+        if {$againId ne ""} {
+            dict set out unread_again_id $againId
+            dict set out unread_again_ts $againTs
         }
         return $out
     }
@@ -16420,6 +16436,8 @@ tacky::type tacky_message {
             dict set columns poll [$client polls MergePoll $old [dict get $columns poll] \
                 [dict get $verdict timestamp]]
         }
+        set heldRow [$messagestore rowAt $chatJid $rowTs]
+        set quiet 1
         if {[$self QuickOnlyEdit $chatJid $rowTs $verdict $columns]} {
             # XEP-0439: a bot editing its keyboard, its words as they were,
             # is no revision of what was said and does not mark it edited.
@@ -16439,7 +16457,11 @@ tacky::type tacky_message {
                     tie_wins [$self EditTieWins $chatJid $rowTs]] \
                 [dict getdef $verdict clock server]]
             if {$targetTs ne ""} { dict set PageEdits $chatJid,$rowTs 1 }
+            set quiet [expr {$targetTs eq ""}]
         }
+        # A peer's correction that came long after the message, or changed
+        # much of it, makes a row already read unread again (UnreadAgain).
+        if {!$quiet} { $self UnreadAgain $chatJid $heldRow $verdict }
         # The correction's own ids now name the message it corrected, even
         # when a newer correction was applied already (LWW): a correction of
         # this correction is still one of that message.
@@ -16466,6 +16488,154 @@ tacky::type tacky_message {
     # Whether a correction of the row at $rowTs changes its XEP-0439
     # actions and responses alone: the same words, no content of another
     # kind, no spans where the row had none, and either side offering some.
+    # --- Unread again (docs/corrections.md) -----------------
+    # XEP-0308 sets no limit on what a correction changes or when. A peer's
+    # correction is applied in place whenever it comes (ApplyEditVerdict),
+    # and one that matters to a reader who has read the message already
+    # makes the row unread again: counted among the chat's unread and its
+    # mentions, opened on as the first unread is, until it is read here
+    # (mark_own_read naming it). It matters when it is
+    #   late:    stamped more than `edit_attention_minutes` (an installation
+    #            setting, 60 by default, 0 for never) after the message, or
+    #   changed: a rewrite (ChangedMuch): more than
+    #            `edit_attention_percent` (30 by default, 0 for never) of the
+    #            longer text by edit distance, or other numbers, or a
+    #            negation more or less.
+    # Both times are the server's or ours, never the sender's (LiveStamp,
+    # the archive's stamp). Nothing of it leaves this device: the read
+    # point (chat_own_read, XEP-0490) does not move and no marker is sent.
+    # Never: our own message or correction; a row still unread (above the
+    # read point: it is read as it is now); a correction stamped at or
+    # before the read point (what a later read, here or on another device
+    # of ours, has passed: an archive's old corrections on a new device);
+    # one that is no revision (a live place's move, a poll's tally, a
+    # keyboard) or lost to a newer one.
+
+    # The installation settings above, as {windowUs percent}.
+    method EditAttention {} {
+        set min [tacky_setting_get $client edit_attention_minutes 60]
+        if {![string is double -strict $min] || $min < 0} { set min 60 }
+        set pct [tacky_setting_get $client edit_attention_percent 30]
+        if {![string is double -strict $pct] || $pct < 0} { set pct 30 }
+        list [expr {wide($min * 60000000)}] $pct
+    }
+
+    # $heldRow is the row as it was before the correction $verdict was
+    # applied to it.
+    method UnreadAgain {chatJid heldRow verdict} {
+        if {$heldRow eq "" || [dict get $heldRow own_id] ne ""} return
+        if {[dict getdef [dict getdef $verdict sender {}] is_own 0]} return
+        if {[string is true -strict [dict getdef $verdict norevision 0]]} return
+        set rowTs [dict get $heldRow timestamp]
+        set ts [dict get $verdict timestamp]
+        set readTs [dict get [$messagestore ownRead $chatJid] read_ts]
+        if {$rowTs > $readTs || $ts <= $readTs} return
+        lassign [$self EditAttention] windowUs percent
+        set reason ""
+        if {$windowUs > 0 && $ts - $rowTs > $windowUs} {
+            set reason late
+        } elseif {$percent > 0 && [ChangedMuch [dict get $heldRow body] \
+                [dict get $verdict new_body] $percent]} {
+            set reason changed
+        }
+        if {$reason eq ""} return
+        if {![$messagestore setUnreadAgain $chatJid $rowTs $reason]} return
+        jlog debug "edit $chatJid: the row at $rowTs is unread again ($reason)"
+        $client bus publish message:<UnreadAgain> -jid $chatJid -timestamp $rowTs \
+            -at $ts -reason $reason
+        $client emit message <OwnRead> -jid $chatJid -timestamp $readTs
+    }
+
+    # Whether $new is a rewrite of $old rather than a fix: other numbers in
+    # it, a negation more or less, or an edit distance above $percent of
+    # the longer text. Case and runs of white space do not count. Words
+    # added at the end alone are no rewrite (an answer written as it
+    # comes, a line added to a list).
+    proc ChangedMuch {old new percent} {
+        set a [string tolower [regsub -all {\s+} [string trim $old] " "]]
+        set b [string tolower [regsub -all {\s+} [string trim $new] " "]]
+        if {$a eq $b} { return 0 }
+        if {$a ne "" && [string equal -length [string length $a] $a $b]} { return 0 }
+        if {[lsort [regexp -all -inline {\d+(?:[.,:]\d+)*} $a]]
+                ne [lsort [regexp -all -inline {\d+(?:[.,:]\d+)*} $b]]} { return 1 }
+        if {[Negations $a] != [Negations $b]} { return 1 }
+        set longer [expr {max([string length $a], [string length $b])}]
+        expr {[EditDistance $a $b] * 100.0 / $longer > $percent}
+    }
+
+    # How many negations $text holds, by a short list of the words of the
+    # languages the hosts are written in (en, ru, uk, et, es): enough to
+    # see "can" become "cannot", not a parser.
+    proc Negations {text} {
+        set n [regexp -all {n't\M|n’t\M} $text]
+        foreach w [regexp -all -inline {[[:alpha:]]+} $text] {
+            if {$w in {not no never cannot neither nor не ни нет ні ані ei ära mitte nunca ni tampoco jamás}} {
+                incr n
+            }
+        }
+        return $n
+    }
+
+    # The Levenshtein distance of two strings, the common start and end
+    # left out first (a fix changes a few characters in the middle; an
+    # answer streamed as corrections only grows). Bounded: past 250,000
+    # cells of characters (two middles of 500 each) it is an estimate, the
+    # characters of the words one side holds and the other does not.
+    proc EditDistance {a b} {
+        set la [string length $a]
+        set lb [string length $b]
+        set p 0
+        set m [expr {min($la, $lb)}]
+        while {$p < $m && [string index $a $p] eq [string index $b $p]} { incr p }
+        set q 0
+        while {$q < $m - $p
+                && [string index $a end-$q] eq [string index $b end-$q]} { incr q }
+        set a [string range $a $p end-$q]
+        set b [string range $b $p end-$q]
+        set la [string length $a]
+        set lb [string length $b]
+        if {$la == 0 || $lb == 0} { return [expr {max($la, $lb)}] }
+        if {$la * $lb <= 250000} { return [Levenshtein [split $a ""] [split $b ""]] }
+        # The words one side has and the other has not, each as often as it
+        # has it more: the longer of the two sides' share, in characters.
+        set count {}
+        foreach w [split $a " "] { dict incr count $w }
+        foreach w [split $b " "] { dict incr count $w -1 }
+        set gone 0
+        set come 0
+        dict for {w n} $count {
+            if {$n > 0} {
+                incr gone [expr {$n * ([string length $w] + 1)}]
+            } elseif {$n < 0} {
+                incr come [expr {-$n * ([string length $w] + 1)}]
+            }
+        }
+        expr {min(max($la, $lb), max($gone, $come))}
+    }
+
+    proc Levenshtein {x y} {
+        set prev {}
+        set ny [llength $y]
+        for {set j 0} {$j <= $ny} {incr j} { lappend prev $j }
+        set i 0
+        foreach cx $x {
+            incr i
+            set cur [list $i]
+            set left $i
+            set j 0
+            foreach cy $y {
+                set diag [lindex $prev $j]
+                incr j
+                set up [lindex $prev $j]
+                set v [expr {$cx eq $cy ? $diag : 1 + min($diag, $up, $left)}]
+                lappend cur $v
+                set left $v
+            }
+            set prev $cur
+        }
+        lindex $prev end
+    }
+
     method QuickOnlyEdit {chatJid rowTs verdict columns} {
         if {![dict exists $columns quick]} { return 0 }
         if {[llength [dict keys [dict remove $columns quick spans]]]} { return 0 }

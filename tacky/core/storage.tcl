@@ -427,8 +427,16 @@ set ::tacky::core::storage::HISTORY_SQL {
         -- hint it came or went with ('' for none).
         spoiler        INTEGER NOT NULL DEFAULT 0 CHECK (spoiler IN (0,1)),
         spoiler_hint   TEXT   NOT NULL DEFAULT '',
+        -- Why a row already read is unread again (UNREAD_AGAIN_COLUMNS,
+        -- since 1.4.0; docs/corrections.md): 'late' or
+        -- 'changed', set by a peer's XEP-0308 correction that came long
+        -- after the message or changed much of it, until the row is read
+        -- again here (messagestore clearUnreadAgain); '' on every other
+        -- row. Local: no read point moves and nothing is sent.
+        unread_again   TEXT   NOT NULL DEFAULT '',
         PRIMARY KEY (account_id, chat_jid, timestamp)
     ) STRICT;
+    @UNREAD_AGAIN_INDEX@
     @MESSAGE_ID_INDEX@
     @WIRE_ID_INDEX@
 
@@ -742,6 +750,17 @@ set ::tacky::core::storage::REPLY_FALLBACK_COLUMNS {
 set ::tacky::core::storage::SPOILER_COLUMNS {
     spoiler      {INTEGER NOT NULL DEFAULT 0 CHECK (spoiler IN (0,1))}
     spoiler_hint {TEXT NOT NULL DEFAULT ''}
+}
+# chat_message's unread_again (HISTORY_SQL), added in place the same way
+# (1.4.0): the rows a correction made unread again, counted beside the
+# read point (messagestore unreadTally, unreadTallies) off their own
+# index, which is nearly always empty.
+set ::tacky::core::storage::UNREAD_AGAIN_COLUMNS {
+    unread_again {TEXT NOT NULL DEFAULT ''}
+}
+set ::tacky::core::storage::UNREAD_AGAIN_INDEX {
+    CREATE INDEX IF NOT EXISTS chat_message_unread_again
+        ON chat_message (account_id, chat_jid, timestamp) WHERE unread_again != '';
 }
 set ::tacky::core::storage::WIRE_ID_INDEX {
     CREATE INDEX IF NOT EXISTS chat_message_wire_id
@@ -1107,6 +1126,7 @@ set ::tacky::core::storage::HISTORY_SQL [string map [list \
     @SWEEP_INDEX@ $::tacky::core::storage::SWEEP_INDEX \
     @MESSAGE_ID_INDEX@ $::tacky::core::storage::MESSAGE_ID_INDEX \
     @WIRE_ID_INDEX@ $::tacky::core::storage::WIRE_ID_INDEX \
+    @UNREAD_AGAIN_INDEX@ $::tacky::core::storage::UNREAD_AGAIN_INDEX \
     @FTS_TRIGGERS@ $::tacky::core::storage::FTS_TRIGGERS] $::tacky::core::storage::HISTORY_SQL]
 
 # The steps from each version since the reset to the next, each run in the
@@ -1994,6 +2014,7 @@ proc ::tacky::core::storage::Migrate {db path {progress ""}} {
         variable WIRE_ID_COLUMNS; variable WIRE_ID_INDEX
         variable MODERATION_COLUMNS; variable TRANSFER_COLUMNS
         variable REPLY_FALLBACK_COLUMNS; variable SPOILER_COLUMNS
+        variable UNREAD_AGAIN_COLUMNS; variable UNREAD_AGAIN_INDEX
         # chat_message is STRICT, so each column added makes SQLite read the
         # whole table (ADD COLUMN's quick_check): as long as an index build
         # on a big store. Told to PROGRESS as the step `columns`, a piece
@@ -2004,7 +2025,8 @@ proc ::tacky::core::storage::Migrate {db path {progress ""}} {
                                $STICKER_COLUMNS $FAIL_COLUMNS $SILENT_COLUMNS $CONTENT_COLUMNS \
                                $LINKMETA_COLUMNS $QUICK_COLUMNS $EPHEMERAL_COLUMNS \
                                $MESSAGE_ID_COLUMNS $WIRE_ID_COLUMNS $MODERATION_COLUMNS \
-                               $TRANSFER_COLUMNS $REPLY_FALLBACK_COLUMNS $SPOILER_COLUMNS] {
+                               $TRANSFER_COLUMNS $REPLY_FALLBACK_COLUMNS $SPOILER_COLUMNS \
+                               $UNREAD_AGAIN_COLUMNS] {
             if {$col ni $have} { lappend addCols $col $def }
         }
         set colTotal [expr {[llength $addCols] / 2}]
@@ -2031,7 +2053,7 @@ proc ::tacky::core::storage::Migrate {db path {progress ""}} {
             }
             BuildMissingIndexes $db $progress [list $INVITE_INDEX $PENDING_INDEX \
                 $OWN_UNREAD_INDEX $EPHEMERAL_INDEX $SWEEP_INDEX $MESSAGE_ID_INDEX \
-                $WIRE_ID_INDEX $CONTENT_SQL $MESSAGE_PATCH_SQL]
+                $WIRE_ID_INDEX $UNREAD_AGAIN_INDEX $CONTENT_SQL $MESSAGE_PATCH_SQL]
             $db eval $INVITE_INDEX
             $db eval $PENDING_INDEX
             $db eval $OWN_UNREAD_INDEX
@@ -2039,6 +2061,7 @@ proc ::tacky::core::storage::Migrate {db path {progress ""}} {
             $db eval $SWEEP_INDEX
             $db eval $MESSAGE_ID_INDEX
             $db eval $WIRE_ID_INDEX
+            $db eval $UNREAD_AGAIN_INDEX
             FillMessageIds $db
             # The state of modules a 1.3 beta had and 1.3.0 does not, dropped
             # once (app_state storage/parked_state_dropped): each DELETE reads

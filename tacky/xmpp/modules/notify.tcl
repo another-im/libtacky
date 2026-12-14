@@ -66,6 +66,9 @@
 #                       -quiet B (1: the chat is quiet and this is no mention)
 #                       -spoiler B (1: a XEP-0382 spoiler; -body is its hint,
 #                       else `Spoiler`, never its words)
+#                       -edited B (1, since 1.4.0: no new message, one read
+#                       already that a correction made unread again; then
+#                       -timestamp is that message's and -quiet is 1)
 #   notify <MissedCall> -jid J -timestamp T -nick N -sid S -reason R -video B
 #   notify <Settings>   -jid J -muted B -mentions B -quiet B -until U
 #
@@ -112,6 +115,7 @@ tacky::type tacky_notify {
         set LastAlerted [dict create]
         $client bus subscribe $self message:<New> [mymethod OnNew]
         $client bus subscribe $self message:<OwnRead> [mymethod OnOwnRead]
+        $client bus subscribe $self message:<UnreadAgain> [mymethod OnUnreadAgain]
         $client bus subscribe $self message:<Elsewhere> [mymethod OnElsewhere]
         $client bus subscribe $self message:<CatchupDone> [mymethod OnCatchupDone]
         $client bus subscribe $self message:<ReadPointsIn> [mymethod ReleaseHeld]
@@ -481,6 +485,54 @@ tacky::type tacky_notify {
             -quiet [dict getdef $alert quiet 0] \
             -id [dict getdef $alert id ""] \
             -server_id [dict getdef $alert server_id ""]
+    }
+
+    # A message read already is unread again: a peer's correction came late
+    # or changed much of it (message.tcl UnreadAgain; -timestamp the row's,
+    # -at the correction's time). One quiet alert a message and burst of
+    # corrections (EditBurstUs since the last one told for it), by the
+    # chat's policy as a mention is (ShouldNotify $jid 1: a muted chat that
+    # lets mentions through tells it, one silenced does not), and only for
+    # a correction that comes now: one an archive brings from EditBurstUs
+    # ago or more is the badge's alone. Not while the chat is looked at,
+    # nor in the grace of a read elsewhere (InGrace). <Notify> says
+    # -edited 1 -quiet 1 -mention 1, the row's stamp and its words as they
+    # are now.
+    typevariable EditBurstUs 300000000
+    variable EditAlerted {}
+    method OnUnreadAgain {args} {
+        array set opts {-jid "" -timestamp "" -at ""}
+        array set opts $args
+        set jid $opts(-jid)
+        if {$jid eq "" || ![string is entier -strict $opts(-timestamp)]} return
+        set now [tacky::clock microseconds]
+        if {[string is entier -strict $opts(-at)] && $now - $opts(-at) >= $EditBurstUs} return
+        if {[$client chats looking -jid $jid]} return
+        if {![$self ShouldNotify $jid 1] || [$self InGrace]} return
+        set key [list $jid $opts(-timestamp)]
+        dict for {k at} $EditAlerted {
+            if {$now - $at >= $EditBurstUs} { dict unset EditAlerted $k }
+        }
+        if {[dict exists $EditAlerted $key]} return
+        set msg [lindex [$self Store get ids $jid [list $opts(-timestamp)]] 0]
+        if {$msg eq ""} return
+        dict set EditAlerted $key $now
+        set body [if {[dict getdef $msg encryption ""] in {otr mtproto}} {
+            string cat $::tacky::xmpp::client::otr::PREVIEW
+        } else {
+            ContentPreview $msg
+        }]
+        set spoiler [expr {[string is true -strict [dict getdef $msg spoiler 0]]
+            && [dict getdef $msg spoiler 0] ? 1 : 0}]
+        if {$spoiler} { set body [SpoilerPreview [dict getdef $msg spoiler_hint ""]] }
+        set nick [$self SenderName $jid [dict get $msg from_jid]]
+        if {[styling::is_me $body]} { set body [styling::me_text $body $nick] }
+        $client emit notify <Notify> -jid $jid -timestamp $opts(-timestamp) \
+            -nick $nick -body $body \
+            -unread [$self Store unreadCount $jid] \
+            -mention 1 -silent 0 -spoiler $spoiler -quiet 1 -edited 1 \
+            -id [dict getdef $msg origin_id ""] \
+            -server_id [dict getdef $msg server_id ""]
     }
 
     # A call nobody here answered (the file header): by the chat's mute,

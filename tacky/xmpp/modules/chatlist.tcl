@@ -1290,6 +1290,7 @@ tacky::type tacky_chatlist {
         }
         dict set entry unread $unread
         dict set entry unread_mentions $mentions
+        dict set entry unread_again [dict getdef $tally again 0]
         dict set entry pinned [expr {[lsearch -exact $pins $chatJid] + 1}]
         dict set entry closed [expr {$chatJid in $closed}]
         dict set entry marked_unread [dict exists $marks $chatJid]
@@ -1472,6 +1473,7 @@ tacky::type tacky_chatlist {
         }
         dict set entry unread [dict get $tally unread]
         dict set entry unread_mentions [dict get $tally mentions]
+        dict set entry unread_again [dict getdef $tally again 0]
         dict set entry pinned [expr {[lsearch -exact $pins $chatJid] + 1}]
         dict set entry closed [expr {$chatJid in $closed}]
         dict set entry marked_unread [dict exists $marks $chatJid]

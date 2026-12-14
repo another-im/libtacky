@@ -3057,6 +3057,32 @@ arriving between the sends of a forward of several let the later ones
 overtake the parked earlier ones. Plain `send_file` uploads are not held
 and do not hold (a text after a big file still goes first).
 
+**A correction is applied in place and may make a read message unread
+again (2026-12-14, since 1.4.0; docs/corrections.md).** XEP-0308 limits
+neither when nor how much. The first design, a late correction as a new
+reply row, was dropped by the owner the same day (a checklist ticked
+off over two weeks became a row per edit). What stands: one row,
+rewritten whenever the correction comes; a peer's correction more than
+`edit_attention_minutes` (60) after a message already read, or a
+rewrite (message.tcl `ChangedMuch`: over `edit_attention_percent` (30)
+by edit distance, another number, a negation; never words added at the
+end alone), sets `chat_message.unread_again` (message.tcl `UnreadAgain`,
+called from `ApplyEditVerdict`, the one place every XMPP and Matrix
+correction passes). It is a set beside the read point: `chat_own_read`
+never moves back, nothing is published or marked, and it does not sync
+(mentions have no state of their own either). Counted by messagestore
+`unreadTally`/`unreadTallies` into unread and mentions, read by
+`mark_own_read` naming the row, told once a burst by notify
+`OnUnreadAgain`. Not marked: our own rows, a row above the read point,
+a correction stamped at or before it (so an archive's old corrections
+mark nothing on a new device). A correction naming an earlier
+correction's id stays followed to the original (message_alias) and is
+applied there by the same rules; refusing it as XEP-0308's sender rule
+would have it was tried and reverted the same day (the owner: never a
+separate message, never dropped). A
+reply's quote is the form its target had at the reply's stamp
+(messagestore `bodyAsOf`).
+
 **A message is never deleted while `preserve_history` is on (since
 1.1.3).** The user's rule: "we are never deleting messages in any protocol.
 Any retracting is just editing to 'Message retracted', but we keeping its

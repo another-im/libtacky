@@ -91,7 +91,7 @@ test messagestore-unread-tallies-match-each-chat {unreadTallies answers as unrea
         }
         set all [store unreadTallies]
         list [expr {$all eq $each}] $all
-    } -result {1 {alice@example.com {unread 2 mentions 0} room@muc.example.com?join {unread 2 mentions 1}}}
+    } -result {1 {alice@example.com {unread 2 mentions 0 again 0} room@muc.example.com?join {unread 2 mentions 1 again 0}}}
 
 # The statements that name their index (INDEXED BY) on a store that lacks it
 # (an outside tool rebuilt it; every open makes them): the planner's choice
@@ -104,11 +104,12 @@ test messagestore-hinted-statements-without-their-index {unreadTallies, lastUnre
                           [ms_msg timestamp 300 body "" unreadable crypto]]
         set with [list [store unreadTallies] [store lastUnreadable room@muc.example.com?join] \
             [store lastUnreadables]]
-        [ms_store db] eval {DROP INDEX chat_message_unread; DROP INDEX chat_message_unreadable}
+        [ms_store db] eval {DROP INDEX chat_message_unread; DROP INDEX chat_message_unreadable;
+            DROP INDEX chat_message_unread_again}
         set without [list [store unreadTallies] [store lastUnreadable room@muc.example.com?join] \
             [store lastUnreadables]]
         list [expr {$with eq $without}] $without
-    } -result {1 {{room@muc.example.com?join {unread 2 mentions 1}} 300 {room@muc.example.com?join 300}}}
+    } -result {1 {{room@muc.example.com?join {unread 2 mentions 1 again 0}} 300 {room@muc.example.com?join 300}}}
 
 # With its index there, a hinted statement runs once: Hinted handed a success
 # back with catch's own -level 0, which does not leave the proc, so every
@@ -125,8 +126,10 @@ test messagestore-hinted-statements-run-once-with-their-index {unreadTallies, la
         [ms_store db] trace {}
         set tallies 0; set unreadable 0
         foreach sql $::hinted_sql {
-            if {[string match *chat_own_read* $sql]} { incr tallies }
+            # unreadTallies' own statement; the rows unread again are
+            # counted by another (unreadAgainCounts).
+            if {[string match *chat_own_read* $sql] && [string match *mentions_me* $sql]} { incr tallies }
             if {[string match "*unreadable != ''*" $sql]} { incr unreadable }
         }
         list $tallies $unreadable $got
-    } -result {1 2 {{room@muc.example.com?join {unread 1 mentions 1}} 300 {room@muc.example.com?join 300}}}
+    } -result {1 2 {{room@muc.example.com?join {unread 1 mentions 1 again 0}} 300 {room@muc.example.com?join 300}}}

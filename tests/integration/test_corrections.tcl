@@ -284,6 +284,102 @@ namespace eval ::test::corrections_int {
                 [llength [rowsOf $A $chat "room one" "room two" "room three"]]
         } -result {1 1 {{original {room one}} {edit {room two}} {edit {room three}}} 1}
 
+    # docs/corrections.md, through a real server. corrb has read corra's
+    # message; with the window at three seconds (edit_attention_minutes
+    # 0.05), a small correction at once is quiet, and the same message
+    # corrected again four seconds after it was sent is unread again on
+    # corrb's side: still one row, marked `late`, counted in the chat's
+    # unread, its mentions and its unread_again, named by own_read, the
+    # read point where it was; mark_own_read naming it reads it. The
+    # correction's time is the server's or the arrival's: after the
+    # message's by the wait, and not later than now.
+    test corrections-int-a-late-correction-makes-a-read-message-unread-again \
+        {a correction after the window makes the peer's read row unread again beside the read point, a quick one does not, and mark_own_read reads it} \
+        {*}$common \
+        -body {
+            variable A
+            variable B
+            tacky setting set -key edit_attention_minutes -value 0.05
+            lassign [writeAndCorrect $B $A "the plan stands" {}] aid bid
+            tacky message mark_own_read -acc $B -chat $A -id $bid
+            set readTs [dict get [tacky message own_read -acc $B -chat $A] timestamp]
+            awaitEvent message <Edited> -acc $B -jid $A {
+                tacky message edit -acc $A -chat $B -id $aid -body "the plan stands."
+            }
+            set quick [row $B $A "the plan stands."]
+            set quiet [list [dict getdef $quick unread_again -] \
+                [dict get [tacky message own_read -acc $B -chat $A] unread]]
+            settle 4000
+            awaitEvent message <Edited> -acc $B -jid $A {
+                tacky message edit -acc $A -chat $B -id $aid -body "the plan stands!"
+            }
+            set late [row $B $A "the plan stands!"]
+            set own [tacky message own_read -acc $B -chat $A]
+            set entry {}
+            foreach e [tacky chatlist get -acc $B] {
+                if {[dict get $e jid] eq $A} {
+                    set entry [list [dict get $e unread] [dict get $e unread_mentions] [dict get $e unread_again]]
+                }
+            }
+            set gap [expr {[dict get $late edited_ts] - [dict get $late timestamp]}]
+            set now [expr {[clock microseconds] + 5000000}]
+            awaitEvent message <Edited> -acc $B -jid $A {
+                tacky message mark_own_read -acc $B -chat $A -id $bid
+            }
+            set after [tacky message own_read -acc $B -chat $A]
+            list $quiet [llength [rowsOf $B $A "the plan stands" "the plan stands." "the plan stands!"]] \
+                [dict getdef $late unread_again -] $entry [dict get $own unread] \
+                [expr {[dict getdef $own unread_again_id ""] eq $bid}] \
+                [expr {[dict get $own timestamp] == $readTs}] \
+                [expr {$gap >= 3000000 && [dict get $late edited_ts] <= $now}] \
+                [dict getdef [row $B $A "the plan stands!"] unread_again -] \
+                [dict get $after unread] [dict exists $after unread_again_id] \
+                [expr {[dict get $after timestamp] == $readTs}] \
+                [dict getdef [row $A $B "the plan stands!"] unread_again -]
+        } -cleanup {
+            catch {tacky setting set -key edit_attention_minutes -value 60}
+            ::test::corrections_int::cleanup
+        } -result {{- 0} 1 late {1 1 1} 1 1 1 1 - 0 0 1 -}
+
+    # A rewrite within the window (another number) is unread again as
+    # `changed`; and a correction naming the first correction's id instead
+    # of the message's (corra's client names the original, so that client
+    # is played by hand) is followed to the message and applied in place:
+    # still one row, the form kept, never a message of its own.
+    test corrections-int-a-rewrite-is-unread-again-and-a-chained-id-reaches-the-message \
+        {a correction changing a number marks the peer's read row `changed`; one naming a correction's id rewrites the same row} \
+        {*}$common \
+        -body {
+            variable A
+            variable B
+            lassign [writeAndCorrect $B $A "we meet at 5" {}] aid bid
+            tacky message mark_own_read -acc $B -chat $A -id $bid
+            awaitEvent message <Edited> -acc $B -jid $A {
+                tacky message edit -acc $A -chat $B -id $aid -body "we meet at 6"
+            }
+            set changed [dict getdef [row $B $A "we meet at 6"] unread_again -]
+            # The first correction's own id, as corrb's store filed it for
+            # this message (the chat's archive holds other cases' too).
+            set mine [row $B $A "we meet at 6"]
+            set ids [list [dict get $mine origin_id] [dict get $mine server_id]]
+            set corrId ""
+            foreach id $ids {
+                if {$id eq ""} continue
+                set corrId [lindex [[tacky client $B] message messagestore aliasesOf $A $id] 0]
+                if {$corrId ne ""} break
+            }
+            awaitEvent message <Edited> -acc $B -jid $A {
+                [tacky client $A] conn writeImmediate [j message -type chat -to $B -id chained-fix-1 {
+                    j body -body "we meet at 7"
+                    j replace -ns urn:xmpp:message-correct:0 -id $corrId
+                }]
+            }
+            set theirs [row $B $A "we meet at 7"]
+            list $changed [expr {$corrId ne ""}] \
+                [llength [rowsOf $B $A "we meet at 5" "we meet at 6" "we meet at 7"]] \
+                [dict get $theirs edited] [expr {[dict get $theirs id] eq $bid}] [revs $B $A $bid]
+        } -result {changed 1 1 1 1 {{original {we meet at 5}} {edit {we meet at 6}} {edit {we meet at 7}}}}
+
     # A fresh store comes to the corrected message by the archive alone:
     # the original and its corrections are separate archived stanzas, and
     # the walk folds them into one row with the last text.
@@ -302,8 +398,13 @@ namespace eval ::test::corrections_int {
             wait_events [list [list message <CatchupDone> -acc $B -jid ""]] $TIMEOUT
             call message history -acc $B -chat $A -limit 50
             set theirs [row $B $A "archived two"]
-            list [llength [rowsOf $B $A "archived one" "archived two"]] [dict get $theirs edited]
-        } -result {1 1}
+            # The correction's time is the archive's stamp of the
+            # correction, after the message's own; and a fresh store's
+            # unread row is not unread again.
+            list [llength [rowsOf $B $A "archived one" "archived two"]] [dict get $theirs edited] \
+                [expr {[dict get $theirs edited_ts] > [dict get $theirs timestamp]}] \
+                [dict getdef $theirs unread_again -]
+        } -result {1 1 1 -}
 
     # And in a room: corrb's account is removed with its local data, added
     # again and joins again; the room's archive gives it the message
