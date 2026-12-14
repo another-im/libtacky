@@ -1563,13 +1563,13 @@ chat with its markers and receipts took the whole of it within hours and a
 contact whose newest message lay below had no row. XEP-0313 has no filter
 for messages with a body and no "latest message per conversation", and no
 server of ours has an inbox (XEP-0430), so the walk no longer decides who
-is in the list: after its first page each one-to-one chat known by other
+is in the list: once it has ended each one-to-one chat known by other
 means that holds no row -- a roster contact, a chat our other devices'
 read points name (XEP-0490 `urn:xmpp:mds:displayed:0`) -- is asked for its
 own newest page (`with` the contact, 10 results, the walk's `start`
 bound; one page of 50 before it when the first brought markers alone),
-four queries at a time, beside the walk's further pages, which are not
-held for them (message.tcl StartChatPeeks). The walk keeps its 1,000 items:
+four queries at a time (message.tcl StartChatPeeks); the walk and its
+`<CatchupDone>` are as they were, the peeks follow. The walk keeps its 1,000 items:
 a smaller one lists the same chats (measured: 4 pages at half the bytes
 on a busy account), but an account with fewer items than the cap would
 no longer have its whole window read in the first run. A peeked page is filed as the page

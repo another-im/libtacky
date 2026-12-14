@@ -288,9 +288,9 @@ tacky::type tacky_message {
     # by other means and hold no row for -- a roster contact, a chat our
     # other devices' read points name (XEP-0490) -- is asked for its own
     # newest page (`with` the contact, ChatPeekRows of it, from the same
-    # start bound as the walk's), once per store: a new account after its
-    # first walk's first page and beside its further pages, a store from
-    # before 1.4.0 after its first catch-up. A page that brought nothing to show (markers and receipts
+    # start bound as the walk's), once per store: a new account once its
+    # first walk has ended, a store from before 1.4.0 after its first
+    # catch-up. A page that brought nothing to show (markers and receipts
     # alone) is followed by one wider page before it (ChatPeekWideRows);
     # ChatPeekAtOnce queries are out at a time, so a send of the user's
     # never waits behind more than that; and ChatPeekChatsMax chats at
@@ -1217,9 +1217,15 @@ tacky::type tacky_message {
                     && [llength [$self FirstWalkCursor get]]} {
                 tacky::clock after idle [mymethod ContinueFirstWalk]
             }
-            # A store the chats' peeks have not been through (one from
-            # before them, or a pass a drop cut): now, beside whatever
-            # walks on.
+            # A store the chats' peeks have not been through (a new
+            # account whose first walk has just ended, a store from before
+            # them, a pass a drop cut): now, beside whatever walks on. Not
+            # earlier: the first walk and its <CatchupDone> are as they
+            # were, the peeks' queries and their filing come after (on a
+            # server that scans the whole archive for each `with`,
+            # Prosody's internal store, a busy account's pass takes
+            # seconds, and beside the walk it slowed the sign-in the rigs
+            # time).
             if {$Live && !$Restarting && $ChatPeekChatsMax > 0} {
                 catch {tacky::clock after cancel $ChatPeekIdle}
                 set ChatPeekIdle [tacky::clock after idle [mymethod StartChatPeeks]]
@@ -2701,14 +2707,6 @@ tacky::type tacky_message {
             dict set acc before [dict get $mamResult first]
             if {[dict getdef $acc firstWalk 0]} {
                 $self FirstWalkCursor set [dict get $acc before] [dict getdef $acc start ""] $page
-                # The chats this page did not bring are asked for their own
-                # newest page now, beside the walk's further pages
-                # (StartChatPeeks): the walk is not held for them, so its
-                # end, the account's <CatchupDone>, comes when it did (on a
-                # server that scans the whole archive for each `with`,
-                # Prosody's internal store, a busy account's peeks take
-                # seconds).
-                if {$page == 1 && [dict exists $acc run]} { $self StartChatPeeks }
             }
             $self CatchupQuery $acc [expr {$page + 1}]
             return

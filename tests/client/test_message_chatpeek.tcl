@@ -118,7 +118,9 @@ proc cp_marker {id from ago} {
     }
 }
 
-# The first walk's first page: $n rows of the busy chat, more to come.
+# The first walk: its first page, $n rows of the busy chat; then, unless
+# that page was the whole window, a page of nothing that ends the walk
+# short of the window's start, and the idle moment the peeks start at.
 proc cp_first_page {{n 3} {complete false}} {
     set iq [lindex [cp_queries] 0]
     set rows {}
@@ -126,6 +128,8 @@ proc cp_first_page {{n 3} {complete false}} {
         lappend rows [cp_msg busy-$i busy@gw.example.com/x "busy $i" [expr {$i * 10}]]
     }
     tacky_mam_answer $iq $rows $complete
+    if {!$complete} { tacky_mam_answer [lindex [cp_walk_open] 0] {} false }
+    update
 }
 
 proc cp_rows {jid} {
@@ -173,7 +177,7 @@ proc cp_mds {items} {
 # ---- the first walk ----------------------------------------------------------
 
 test chatpeek-first-walk-asks-each-contact-with-no-row \
-    {after the first walk's first page each roster contact it brought no row for is asked for its newest page, from the walk's start bound, beside the walk's second page, which does not wait for them} \
+    {once the first walk has ended each roster contact it brought no row for is asked for its newest page, from the walk's start bound; none is asked while the walk runs} \
     {*}$cp_common -body {
         cp_on
         cp_contact busy@gw.example.com
@@ -181,24 +185,26 @@ test chatpeek-first-walk-asks-each-contact-with-no-row \
         cp_contact carol@example.com none
         cp_ready
         set walk [lindex [cp_queries] 0]
-        cp_first_page
+        tacky_mam_answer $walk [list [cp_msg busy-1 busy@gw.example.com/x "busy 1" 10]] false
+        update
+        set during [cp_asked]
+        tacky_mam_answer [lindex [cp_walk_open] 0] {} false
+        update
         set asked [cp_asked]
         set shapes [lmap iq [cp_open] {
             list [expr {abs([ParseTimestamp [cp_field $iq start]] - [ParseTimestamp [cp_field $walk start]]) < 60000000}] \
                 [xsearch $iq query -ns urn:xmpp:mam:2 set -ns http://jabber.org/protocol/rsm max -get body] \
                 [mam_iq_has_before $iq]
         }]
-        set next [lindex [cp_walk_open] 0]
         set held [llength [cp_queries]]
         tacky_mam_answer [cp_iq bob@example.com] [list \
             [cp_msg b1 bob@example.com/phone "from bob" 86400]] true
         set mid [cp_status]
         tacky_mam_answer [cp_iq carol@example.com] {} true
-        list $asked $shapes $held [cp_rows bob@example.com] [cp_holes bob@example.com] \
-            [dict get $mid state] [cp_status] \
-            [cp_field $next with] [cp_rsm $next before]
-    } -result [list {bob@example.com carol@example.com} {{1 10 1} {1 10 1}} 4 {{from bob}} {1 {}} \
-        running {state done chats 2 queries 2 stored 1} {} busy-3]
+        list $during $asked $shapes $held [cp_rows bob@example.com] [cp_holes bob@example.com] \
+            [dict get $mid state] [cp_status]
+    } -result [list {} {bob@example.com carol@example.com} {{1 10 1} {1 10 1}} 4 {{from bob}} {1 {}} \
+        running {state done chats 2 queries 2 stored 1}]
 
 test chatpeek-busy-chat-takes-the-walk-and-the-quiet-contact-still-has-its-row \
     {libtacky#82: one busy chat fills every page of the first walk to its cap; a quiet contact whose newest message is days older has a row} \
@@ -207,17 +213,17 @@ test chatpeek-busy-chat-takes-the-walk-and-the-quiet-contact-still-has-its-row \
         cp_contact busy@gw.example.com
         cp_contact quiet@example.com
         cp_ready
-        cp_first_page
-        tacky_mam_answer [cp_iq quiet@example.com] [list \
-            [cp_msg q1 quiet@example.com/phone "five days ago" [expr {5 * 86400}]]] true
         set cap $::tacky_message::MaxCatchupPages
-        for {set n 2} {$n <= $cap} {incr n} {
+        for {set n 1} {$n <= $cap} {incr n} {
             set iq [lindex [cp_walk_open] 0]
             tacky_mam_answer $iq [list \
                 [cp_msg busy-p$n busy@gw.example.com/x "busy page $n" [expr {100 + $n * 10}]]] false
         }
+        update
+        tacky_mam_answer [cp_iq quiet@example.com] [list \
+            [cp_msg q1 quiet@example.com/phone "five days ago" [expr {5 * 86400}]]] true
         list [cp_rows quiet@example.com] [llength [cp_queries]] \
-            [expr {[llength [cp_rows busy@gw.example.com]] == $cap + 2}] \
+            [expr {[llength [cp_rows busy@gw.example.com]] == $cap}] \
             [cp_holes quiet@example.com]
     } -result [list {{five days ago}} [expr {$::tacky_message::MaxCatchupPages + 1}] 1 {1 {}}]
 
