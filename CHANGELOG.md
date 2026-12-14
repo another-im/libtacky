@@ -1,6 +1,11 @@
 # Changes
 
-## Unreleased
+## 1.4.0-rc2 — 2026-12-14
+
+The second release candidate of the 1.4 line; no C ABI change. XEP-0450
+automatic trust is on by default, and a bot's web apps no longer depend on
+the Telegram secret-chats setting. The update from 1.3.x stays one-way, as
+1.4.0-beta1 says.
 
 Changed
 - **Automatic trust is on by default** (XEP-0450 over XEP-0434 trust
