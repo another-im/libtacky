@@ -13,6 +13,14 @@ Added
   each told as its usual change with nothing, and sends our presence
   once; our own avatar, mood and items are unaffected.
 
+Fixed
+- **A chat with a domain-only JID** (a component, bot or gateway such as
+  `bot.example.org`). `gateway resolve` now takes a bare domain (with a
+  dot, `localhost` or an IP literal) as XMPP instead of
+  `not-an-address`. Its chat is no longer held for an OMEMO device list
+  that a component never publishes; it goes in the clear unless the
+  user turns OMEMO on.
+
 ## 1.4.0-rc2 — 2026-12-14
 
 The second release candidate of the 1.4 line; no C ABI change. XEP-0450

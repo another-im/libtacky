@@ -3517,6 +3517,17 @@ test omemo-default-off-for-a-peer-without-omemo {a peer with no OMEMO device lis
             [lmap e [c events <ChatState>] { dict get $e -state reason }]
     } -result {{1 0 unknown default} {0 0 no peer_unsupported} 0 {{romeo@montague.lit 0}} peer_unsupported}
 
+test omemo-default-off-for-a-domain-jid {a domain-only JID (a component, a bot: issue 230 of the app) is off by default at once, with no list to wait for, and the user's switch still wins} \
+    {*}$common -body {
+        ::test::omemo::up
+        set bot bot.montague.lit
+        set st [c omemo chat_state -jid $bot]
+        set before [list [dict get $st enabled] [dict get $st peer_supports] [dict get $st reason]]
+        set clear [c omemo DefaultPlaintext $bot]
+        c omemo set_enabled -jid $bot -value 1
+        list $before $clear [c omemo IsEnabled $bot]
+    } -result {{0 no peer_unsupported} 1 1}
+
 test omemo-default-on-for-a-peer-with-a-device {a peer that announces an OMEMO device is on by default, and nothing is emitted for a default that did not change} \
     {*}$common -body {
         ::test::omemo::up
