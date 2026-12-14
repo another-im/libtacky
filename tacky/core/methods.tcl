@@ -10,6 +10,9 @@
 # whose value dispatch checks (int, double, bool, list, list_int, list_dict, dict).
 # jidargs: the arguments typed jid (jid) or list<jid> (list), each JID
 # of which tacky_call hands the method as `jid norm` writes it.
+# settings: the setting keys the schema types, each its type, default and
+# bounds (min/max of an int, values of an enum); `setting set` refuses a
+# value outside them (setting.tcl tacky_setting_check).
 namespace eval ::tacky::core::wire {
     variable methods {
         account {
@@ -1628,5 +1631,51 @@ namespace eval ::tacky::core::wire {
         webxdc/send_realtime {acc jid jid jid}
         webxdc/send_update {acc jid jid jid}
         webxdc/updates {acc jid jid jid}
+    }
+    variable settings {
+        attachment_autofetch {type enum default contacts scope installation values {contacts never anyone}}
+        attachment_autofetch_foreign {type bool default 0 scope installation}
+        attachment_autofetch_max {type int default 5242880 scope installation min 0 max 4294967296}
+        attachment_autofetch_stickers {type enum default contacts scope installation values {contacts never anyone}}
+        calls_from_strangers {type bool default 0 scope installation}
+        file_direct_fallback {type bool default 1 scope installation}
+        file_never_plain {type bool default 1 scope installation}
+        file_transfer_p2p {type bool default 0 scope installation}
+        file_transfer_ports {type string default {} scope installation}
+        first_sync_days {type int default 30 scope installation min 1 max 3650}
+        happy_eyeballs {type bool default 1 scope installation}
+        iap {type bool default 0 scope installation}
+        ice_relay_only {type bool default 0 scope installation}
+        keep_attachments_decrypted {type bool default 0 scope installation}
+        language {type string default {} scope installation}
+        legacy_file_metadata {type bool default 0 scope installation}
+        link_previews {type enum default sender scope installation values {never sender always}}
+        matrix_e2e_enabled {type bool default 1 scope installation}
+        matrix_encrypt_dms {type bool default 1 scope installation}
+        matrix_rtc_private_focus {type bool default 0 scope installation}
+        messages_from_strangers {type bool default 0 scope installation}
+        mtproto_enabled {type bool default 1 scope installation}
+        muc_legacy_mentions {type bool default 0 scope installation}
+        notify_delay_ms {type int default 500 scope installation min 0 max 60000}
+        notify_grace_ms {type int default 120000 scope installation min 0 max 86400000}
+        offer_timeout {type int default 60 scope installation min 10 max 600}
+        offline {type bool default 0 scope installation}
+        omemo.blind_trust {type bool default 1 scope account}
+        omemo.device_label {type string default {} scope account}
+        otr_enabled {type bool default 1 scope installation}
+        preserve_history {type bool default 1 scope installation}
+        profile_styles {type bool default 1 scope installation}
+        push_mute_debounce_ms {type int default 2000 scope installation min 0 max 600000}
+        retract_hint {type bool default 1 scope account}
+        room_markers_public {type bool default 0 scope installation}
+        room_presence_status {type bool default 1 scope installation}
+        send_chat_markers {type bool default 1 scope installation}
+        send_chat_states {type bool default 1 scope installation}
+        software_info_public {type bool default 0 scope installation}
+        software_version_private {type bool default 1 scope installation}
+        tls_ca_file {type string default {} scope installation}
+        tune_notify {type bool default 1 scope account}
+        video_camera {type string default {} scope installation}
+        xml_console_backlog {type int default 0 scope installation min 0 max 100000}
     }
 }

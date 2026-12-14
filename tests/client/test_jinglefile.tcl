@@ -7,6 +7,15 @@
 # channel. The IBB path runs with nothing mocked at all.
 package require tcltest
 namespace import ::tcltest::*
+
+# Writes a value the schema's bounds would refuse (`setting set` checks
+# them since the settings table): the readers' own leniency for a value a
+# store holds from before, or one written by hand, is what is tested.
+proc ::unchecked {script} {
+    set saved $::tacky::core::wire::settings
+    set ::tacky::core::wire::settings {}
+    try { uplevel 1 $script } finally { set ::tacky::core::wire::settings $saved }
+}
 package require tacky::testhelpers
 package require tacky::mockrtc
 
@@ -2671,7 +2680,7 @@ test jinglefile-strangers-offer-is-refused-when-strangers-are-off \
 test jinglefile-offer-from-a-room-occupant-is-refused \
     {an offer from room/nick of a room we are in is refused as unhandled, as a call from one is, with no row, no session and no thumbnail asked, even with autofetch always; the room's bare JID being admitted by the stranger rule changes nothing} \
     {*}$::ftt::common -body {
-    tacky setting set -key attachment_autofetch -value always
+    unchecked {tacky setting set -key attachment_autofetch -value always}
     set room chat@conference.capulet.lit
     d muc join -jid $room -nick romeo
     d conn feed [j presence -from $room/romeo {

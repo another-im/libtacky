@@ -10,7 +10,8 @@ the files generated from it (ROBOTS.md).
 check (`make check-api`) fails, with one line per finding, when:
 
   schema     the file does not validate, or is not in its canonical form
-             (`api.py format` rewrites it)
+             (`api.py format` rewrites it); a module's `settings` entry
+             lacks a type or a default, or its default is outside its bounds
   tcl        a Tcl module exposes a wire verb the schema does not name, the
              schema names one no module has, or the two disagree on whether
              it answers (a `request` the Tcl never answers hangs its caller)
@@ -74,7 +75,16 @@ VERSION_RE = re.compile(r'^\d+\.\d+\.\d+(-[a-z0-9.]+)?$')
 METHOD_KEYS = {'kind', 'doc', 'since', 'args', 'reply', 'notes', 'internal'}
 EVENT_KEYS = {'doc', 'since', 'args', 'notes', 'dynamic', 'dead'}
 ARG_KEYS = {'type', 'required', 'doc'}
-MODULE_KEYS = {'doc', 'scope', 'tcl', 'methods', 'events', 'notes'}
+MODULE_KEYS = {'doc', 'scope', 'tcl', 'methods', 'events', 'notes', 'settings'}
+# A module's `settings`: the keys of the `setting` store it reads, each typed
+# so a host can list and edit them (a raw editor) and `setting set` refuses a
+# value out of bounds. Values are strings on the wire, so is `default`.
+SETTING_KEYS = {'type', 'default', 'min', 'max', 'values', 'scope', 'since', 'doc',
+                'readonly_raw', 'secret'}
+SETTING_TYPES = ('bool', 'int', 'string', 'enum')
+SETTING_SCOPES = ('installation', 'account')
+SETTING_NAME_RE = re.compile(r'^[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*)*$')
+INT_RE = re.compile(r'^-?[0-9]+$')
 TYPE_KEYS = {'doc', 'kind', 'fields', 'values', 'open', 'notes'}
 
 
@@ -233,7 +243,66 @@ def validate(schema):
             if not VERSION_RE.match(e.get('since', '')):
                 errs.append('%s: since is a release version' % ew)
             check_fields(ew, e.get('args', {}), False)
+        for key, st in mod.get('settings', {}).items():
+            errs.extend(setting_problems('%s.settings.%s' % (mname, key), key, st))
     return errs
+
+
+def setting_problems(w, key, st):
+    """-> the problems of one `settings` entry: every setting has a type
+    and a default, the default lies within its bounds."""
+    if not isinstance(st, dict):
+        return ['%s: must be an object' % w]
+    errs = []
+    if not SETTING_NAME_RE.match(key):
+        errs.append('%s: bad key' % w)
+    extra = set(st) - SETTING_KEYS
+    if extra:
+        errs.append('%s: unknown keys %s' % (w, sorted(extra)))
+    kind = st.get('type')
+    if kind not in SETTING_TYPES:
+        return errs + ['%s: type is one of %s' % (w, '/'.join(SETTING_TYPES))]
+    if 'default' not in st or not isinstance(st['default'], str):
+        return errs + ['%s: needs a default (a string, as the store holds it)' % w]
+    if st.get('scope') not in SETTING_SCOPES:
+        errs.append('%s: scope is one of %s' % (w, '/'.join(SETTING_SCOPES)))
+    if not st.get('doc'):
+        errs.append('%s: needs a doc sentence' % w)
+    if 'since' in st and not VERSION_RE.match(st['since']):
+        errs.append('%s: since is a release version' % w)
+    for flag in ('readonly_raw', 'secret'):
+        if flag in st and st[flag] is not True:
+            errs.append('%s: %s is true or left out' % (w, flag))
+    if kind != 'int' and ('min' in st or 'max' in st):
+        errs.append('%s: min and max are for an int' % w)
+    if kind != 'enum' and 'values' in st:
+        errs.append('%s: values are for an enum' % w)
+    d = st['default']
+    if kind == 'bool' and d not in ('0', '1'):
+        errs.append('%s: a bool\'s default is 0 or 1' % w)
+    elif kind == 'int':
+        lo, hi = st.get('min'), st.get('max')
+        if not all(isinstance(v, int) and not isinstance(v, bool) for v in (lo, hi)):
+            errs.append('%s: an int needs integer min and max' % w)
+        elif lo > hi:
+            errs.append('%s: min is above max' % w)
+        elif not INT_RE.match(d) or not lo <= int(d) <= hi:
+            errs.append('%s: default %r is not an integer from %d to %d' % (w, d, lo, hi))
+    elif kind == 'enum':
+        vals = st.get('values')
+        if not vals or not all(isinstance(v, str) and v for v in vals) or len(set(vals)) != len(vals):
+            errs.append('%s: an enum needs distinct non-empty string values' % w)
+        elif d not in vals:
+            errs.append('%s: default %r is not one of its values' % (w, d))
+    return errs
+
+
+def settings_table(schema):
+    """-> [(key, entry)] of every module's settings, sorted by key."""
+    out = {}
+    for mod in schema['modules'].values():
+        out.update(mod.get('settings', {}))
+    return sorted(out.items())
 
 
 # -- the canonical text ------------------------------------------------------
@@ -258,7 +327,7 @@ def _dump(value, indent, inline_depth):
 
 def _dump_child(key, value, indent, inline_depth):
     # An argument or field map: one line per entry.
-    if key in ('args', 'fields') and isinstance(value, dict):
+    if key in ('args', 'fields', 'settings') and isinstance(value, dict):
         return _dump(value, indent, 1)
     return _dump(value, indent, inline_depth)
 
@@ -275,8 +344,13 @@ def _sorted(schema):
     mods = {}
     for n in sorted(out.get('modules', {})):
         mod = dict(out['modules'][n])
-        order = ['doc', 'scope', 'tcl', 'notes', 'methods', 'events']
+        order = ['doc', 'scope', 'tcl', 'notes', 'settings', 'methods', 'events']
         mod = {k: mod[k] for k in order if k in mod}
+        if 'settings' in mod:
+            sorder = ['type', 'default', 'min', 'max', 'values', 'scope', 'since',
+                      'readonly_raw', 'secret', 'doc']
+            mod['settings'] = {k: {f: mod['settings'][k][f] for f in sorder if f in mod['settings'][k]}
+                               for k in sorted(mod['settings'])}
         mod['methods'] = {m: _sort_member(mod.get('methods', {})[m], True)
                           for m in sorted(mod.get('methods', {}))}
         mod['events'] = {e: _sort_member(mod.get('events', {})[e], False)

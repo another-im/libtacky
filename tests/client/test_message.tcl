@@ -1,6 +1,15 @@
 # Unit tests for tacky_message
 package require tcltest
 namespace import ::tcltest::*
+
+# Writes a value the schema's bounds would refuse (`setting set` checks
+# them since the settings table): the readers' own leniency for a value a
+# store holds from before, or one written by hand, is what is tested.
+proc ::unchecked {script} {
+    set saved $::tacky::core::wire::settings
+    set ::tacky::core::wire::settings {}
+    try { uplevel 1 $script } finally { set ::tacky::core::wire::settings $saved }
+}
 package require tacky::testhelpers
 
 set acc user@test.example.com
@@ -9231,7 +9240,7 @@ test message-history-on-by-default \
         set ms [list $::_client message messagestore]
         set out [{*}$ms preserving]
         foreach v {1 0 yes} {
-            tacky setting set -key preserve_history -value $v
+            unchecked {tacky setting set -key preserve_history -value $v}
             lappend out [{*}$ms preserving]
         }
         set out

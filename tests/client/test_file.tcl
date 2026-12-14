@@ -1,6 +1,15 @@
 # Unit tests for tacky_file (XEP-0363 transfers) and attachment parsing/storage.
 package require tcltest
 namespace import ::tcltest::*
+
+# Writes a value the schema's bounds would refuse (`setting set` checks
+# them since the settings table): the readers' own leniency for a value a
+# store holds from before, or one written by hand, is what is tested.
+proc ::unchecked {script} {
+    set saved $::tacky::core::wire::settings
+    set ::tacky::core::wire::settings {}
+    try { uplevel 1 $script } finally { set ::tacky::core::wire::settings $saved }
+}
 package require tacky::testhelpers
 
 # A valid 8x8 RGBA PNG, for the tests that need an image file on disk and
@@ -1115,7 +1124,7 @@ proc af_contact {jid {sub both}} {
     $::_client roster StoreItem [j item -jid $jid -subscription $sub]
 }
 
-proc af_policy {v} { tacky setting set -key attachment_autofetch -value $v }
+proc af_policy {v} { unchecked {tacky setting set -key attachment_autofetch -value $v} }
 
 # Terminal state and error of the last file <Update> (needs -capture-emit).
 proc af_last {} {
