@@ -1,5 +1,9 @@
 # Changes
 
+## Unreleased
+
+Payments, MLS, stories, OpenPGP and Delta Chat stay parked; planned for 1.5.
+
 ## 1.4.0-rc2 — 2026-12-14
 
 The second release candidate of the 1.4 line; no C ABI change. XEP-0450

@@ -264,7 +264,7 @@ USERS=(
   # device left in a list), each on a pair of its own (2026-11-07):
   # test_caps2.tcl, test_jinglefile_{s5b,p2p,jet2}.tcl and
   # test_mtproto_direct.tcl (await_sole_device: one live session each;
-  # parked to 1.4 with the direct mode, its pair kept).
+  # parked to 1.5 with the direct mode, its pair kept).
   "capsa:capsapass"
   "capsb:capsbpass"
   "sfivea:sfiveapass"

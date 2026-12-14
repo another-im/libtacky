@@ -438,7 +438,7 @@ tacky::type tacky_pubsub {
     }
 
     # The MLS key packages a 1.3 beta published (its PEP node
-    # https://ns.another.im/mls/0; MLS is not in 1.3.0, parked for 1.4):
+    # https://ns.another.im/mls/0; MLS is not in 1.3.0, parked for 1.5):
     # the node deleted once per account, so no peer keeps adding this
     # account to a group it can never read. Done once it is answered at
     # all (deleted, or never there), the mark in the store.

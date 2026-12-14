@@ -47,7 +47,7 @@ test stubs-no-reserved-feature-is-advertised \
     } -result {1 {}}
 
 test stubs-the-reserved-modules-are-installed-on-every-account \
-    {stickers and spaces are modules of the account's client, as the schema's modules are; stories (parked for 1.4) is not} \
+    {stickers and spaces are modules of the account's client, as the schema's modules are; stories (parked for 1.5) is not} \
     {*}$stubs_env -body {
         lmap mod {stickers spaces stories} {
             expr {[info commands $::_client.$mod] ne ""}

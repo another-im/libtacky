@@ -52,7 +52,7 @@ are on by default:
 | `WITH_MATRIXRTC=0` | MatrixRTC calls (needs Olm and LiveKit); voice channels stay |
 
 MLS (RFC 9420) and OpenPGP (XEP-0373, XEP-0374) are not in 1.3.0; they
-are parked for 1.4 (the tag `park/mls-1.4`). `WITH_MLS=0` and
+are parked for 1.5 (the tag `park/mls-1.4`). `WITH_MLS=0` and
 `WITH_OPENPGP=0` are still accepted; `WITH_MLS=1` and `WITH_OPENPGP=1`
 are errors.
 
