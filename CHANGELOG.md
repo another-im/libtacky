@@ -1,8 +1,13 @@
 # Changes
 
-## Unreleased
+## 1.4.0-rc3 — 2026-12-14
 
-Payments, MLS, stories, OpenPGP and Delta Chat stay parked; planned for 1.5.
+The third release candidate of the 1.4 line; no C ABI change. A correction
+that matters makes a read message unread again, a room's threads come as a
+list, the settings are typed in the schema, and a fresh install lists every
+contact's chat of the last 30 days. Payments, MLS, stories, OpenPGP and
+Delta Chat stay parked; planned for 1.5. The update from 1.3.x stays
+one-way, as 1.4.0-beta1 says.
 
 Added
 - **An edit that matters makes a read message unread again.** XEP-0308

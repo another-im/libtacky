@@ -299,6 +299,11 @@ namespace eval ::test::corrections_int {
         -body {
             variable A
             variable B
+            # The schema types the key as whole minutes and `setting set`
+            # holds a host to that; the reader takes a fraction, which this
+            # case alone needs, so the key's type is set aside for its span.
+            variable minutesSpec [dict get $::tacky::core::wire::settings edit_attention_minutes]
+            dict unset ::tacky::core::wire::settings edit_attention_minutes
             tacky setting set -key edit_attention_minutes -value 0.05
             lassign [writeAndCorrect $B $A "the plan stands" {}] aid bid
             tacky message mark_own_read -acc $B -chat $A -id $bid
@@ -337,6 +342,11 @@ namespace eval ::test::corrections_int {
                 [expr {[dict get $after timestamp] == $readTs}] \
                 [dict getdef [row $A $B "the plan stands!"] unread_again -]
         } -cleanup {
+            variable minutesSpec
+            if {[info exists minutesSpec]} {
+                dict set ::tacky::core::wire::settings edit_attention_minutes $minutesSpec
+                unset minutesSpec
+            }
             catch {tacky setting set -key edit_attention_minutes -value 60}
             ::test::corrections_int::cleanup
         } -result {{- 0} 1 late {1 1 1} 1 1 1 1 - 0 0 1 -}
