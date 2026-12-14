@@ -217,6 +217,99 @@ namespace eval ::test::webxdc_int {
                 [lindex $::test::webxdc_int::Realtime 0]
         } -result [list 1 NOT_DOWNLOADED ok Counter {index.html manifest.toml} xmpp:wxb@example.local \
             <html>int</html> {{wxa@example.local {A counted.} {{"n":1}}} {wxb@example.local {} {{"n":2}}}} {1 0} chat dGljaw== {wxb@example.local tick}]
+
+    # A .xdc as the web toolchains pack one (ArcaneCircle's chess): its
+    # entries deflated, directories listed as entries of their own, files
+    # in subdirectories.
+    proc xdcPacked {} {
+        set files [list assets/ "" assets/app.js "window.ok = 1;" img/ "" img/b.svg "<svg/>" \
+            index.html "<html><script src=\"/assets/app.js\"></script>room</html>" \
+            manifest.toml "name = \"Chess\"\n"]
+        set out ""
+        set central ""
+        set count 0
+        foreach {name data} $files {
+            set crc [zlib crc32 $data]
+            set n [string length $data]
+            set method [expr {$n ? 8 : 0}]
+            set packed [expr {$n ? [zlib deflate $data] : ""}]
+            set c [string length $packed]
+            set at [string length $out]
+            append out [binary format isssssiiiss 0x04034b50 20 0 $method 0 0 $crc $c $n \
+                [string length $name] 0] $name $packed
+            append central [binary format issssssiiisssssii 0x02014b50 20 20 0 $method 0 0 $crc \
+                $c $n [string length $name] 0 0 0 0 0 $at] $name
+            incr count
+        }
+        set cd [string length $out]
+        append out $central [binary format issssiis 0x06054b50 0 0 $count $count [string length $central] $cd 0]
+    }
+
+    # A room both join (public, semi-anonymous, no OMEMO: the rig's instant room), A creating it.
+    variable ROOM wxroom@conference.example.local
+    proc joinRoom {acc nick {unlock 0}} {
+        variable ROOM
+        variable TIMEOUT
+        set var [namespace current]::joined[incr [namespace current]::Seq]
+        set $var 0
+        set tag [tacky listen muc <Joined> -acc $acc -jid $ROOM [list apply {{v args} { set $v 1 }} $var]]
+        [tacky client $acc] muc join -jid $ROOM -nick $nick
+        wait_var $var $TIMEOUT
+        tacky unlisten $tag
+        if {$unlock} {
+            set done [namespace current]::unlock[incr [namespace current]::Seq]
+            set $done 0
+            [tacky client $acc] muc create_instant -jid $ROOM -command [list apply {{v args} { set $v 1 }} $done]
+            wait_var $done $TIMEOUT
+        }
+    }
+
+    test webxdc-int-an-app-sent-into-a-semi-anonymous-room-is-described-and-read-by-the-other \
+        {A sends a packed .xdc (deflated, directory entries) into a public semi-anonymous room as an app; B gets its row with the thread, downloads the encrypted upload, describe names the files without the directories and a self_addr, and file reads index.html and a file in a subdirectory} \
+        -setup { ::test::webxdc_int::setup 0 } -cleanup { ::test::webxdc_int::cleanup } \
+        -constraints {withServer httpsUpload} -body {
+            variable A
+            variable B
+            variable ROOM
+            variable TIMEOUT
+            joinRoom $A wxa 1
+            joinRoom $B wxb
+            set chat $ROOM?join
+            set dir [file join [::tcltest::temporaryDirectory] wx-room-[pid]]
+            file mkdir $dir
+            set path [file join $dir chess.xdc]
+            set f [open $path wb]; puts -nonewline $f [xdcPacked]; close $f
+            set var [namespace current]::roomArrived
+            set $var ""
+            set tag [tacky listen message <New> -acc $B -jid $chat [list apply {{var ev} {
+                set m [dict get $ev -message]
+                if {[llength [dict getdef $m content attachments {}]]} { set $var $m }
+            }} $var]]
+            set app [tacky webxdc send_app -acc $A -jid $chat -path $path]
+            try {
+                wait_var $var [expr {2 * $TIMEOUT}]
+            } finally {
+                tacky unlisten $tag
+                file delete -force $dir
+            }
+            set m [set $var]
+            set att [lindex [dict get $m content attachments] 0]
+            set url [dict get $att url]
+            set var [namespace current]::roomLanded
+            set $var ""
+            [tacky client $B] file download -url $url \
+                -command [list apply {{var args} { set $var ok }} $var] \
+                -onerror [list apply {{var m} { set $var $m }} $var]
+            wait_var $var $TIMEOUT
+            set d [tacky webxdc describe -acc $B -jid $chat -app_id $app]
+            set index [tacky webxdc file -acc $B -jid $chat -app_id $app -name index.html]
+            set js [tacky webxdc file -acc $B -jid $chat -app_id $app -name assets/app.js]
+            list [expr {[dict get $m thread] eq $app}] [string match aesgcm://* $url] \
+                [dict getdef $att name ""] [set $var] [dict get $d name] \
+                [lsort [lmap f [dict get $d files] { dict get $f name }]] \
+                [expr {[dict get $d self_addr] ne ""}] [dict get $d self_name] \
+                [string match *room* $index] $js
+        } -result [list 1 1 chess.xdc ok Chess {assets/app.js img/b.svg index.html manifest.toml} 1 wxb 1 {window.ok = 1;}]
 }
 
 cleanupTests
