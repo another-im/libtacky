@@ -6017,7 +6017,9 @@ tacky::type tacky_muc {
             set bodyText [xsearch $stanza body -get body]
 
             if {[llength $subjectNodes] > 0 && $bodyText eq ""} {
-                $self OnSubjectMessage $roomJid $nick $subjectText
+                if {![$self ThreadSubject $roomJid $stanza]} {
+                    $self OnSubjectMessage $roomJid $nick $subjectText
+                }
                 return 1
             }
 
@@ -7036,8 +7038,21 @@ tacky::type tacky_muc {
         if {![$self FromSubscribed $room $stanza]} return
         if {[llength [xsearch $stanza subject]] == 0} return
         $self SubRoom $room
+        if {[$self ThreadSubject $room $stanza]} return
         set text [xsearch $stanza subject -get body]
         $self OnSubjectMessage $room [jid resource [xsearch $stanza -get @from]] $text
+    }
+
+    # A subject-only groupchat message that carries a XEP-0201 <thread/>
+    # names that thread (message `threads` title, since 1.4.0), not the
+    # room: 1 when it did, 0 for the room's own subject.
+    method ThreadSubject {roomJid stanza} {
+        set thread [string trim [xsearch $stanza thread -get body]]
+        if {$thread eq ""} { return 0 }
+        set ts [tacky::clock microseconds]
+        catch {$client message LearnThreadTitle $roomJid?join $thread $ts \
+            [xsearch $stanza subject -get body]}
+        return 1
     }
 
     # The config node: the room's status codes (XEP-0045 10.2.1), told as

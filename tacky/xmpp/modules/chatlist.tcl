@@ -1268,10 +1268,14 @@ tacky::type tacky_chatlist {
             dict set entry mux_category [dict getdef $m2 category ""]
         }
         # A broadcast channel: the kind its https://ns.another.im/room/1 form names
-        # (muc KindOf), kept across restarts.
-        dict set entry channel [expr {$isRoomEntry
-            && ![catch {$client muc KindOf [regsub {\?join$} $chatJid {}]} rk]
-            && $rk eq "channel"}]
+        # (muc KindOf), kept across restarts; since 1.4.0 `threaded` for the
+        # kind `forum`, a room whose topics are XEP-0201 threads.
+        set roomKind ""
+        if {$isRoomEntry && [catch {$client muc KindOf [regsub {\?join$} $chatJid {}]} roomKind]} {
+            set roomKind ""
+        }
+        dict set entry channel [expr {$roomKind eq "channel"}]
+        dict set entry threaded [expr {$roomKind eq "forum"}]
         if {$tail ne ""} {
             # XEP-0245: a /me action's last line is "* <name> <rest>", the
             # name the author module gives the sender, as on a notification.
@@ -1478,6 +1482,7 @@ tacky::type tacky_chatlist {
         dict set entry callable 0
         dict set entry bot 0
         dict set entry channel 0
+        dict set entry threaded 0
         dict set entry presence [$self ShowOf $peer]
         dict set entry idle_since [$client presence idle -jid $peer]
         set policy [$client notify get -chat $chatJid]

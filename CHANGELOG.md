@@ -4,6 +4,17 @@
 
 Payments, MLS, stories, OpenPGP and Delta Chat stay parked; planned for 1.5.
 
+Added
+- **A room's threads as a list** (XEP-0201), for a threaded view of any
+  room: `message threads` gives each thread a title (a `<subject/>` sent
+  in the thread, else its first words), its newest message, its unread
+  and recent counts, and with `general` the messages in no thread as one
+  more row; `history` and `goto` take `general` too. `mark_own_read`
+  with `thread` reads one thread, and the chat's unread count follows.
+  `ChatEntry.threaded` says a room calls itself threaded (a forum);
+  message `<Threads>` tells a change. A subject-only room message with a
+  `<thread/>` names that thread, not the room.
+
 ## 1.4.0-rc2 — 2026-12-14
 
 The second release candidate of the 1.4 line; no C ABI change. XEP-0450

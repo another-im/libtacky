@@ -278,7 +278,7 @@ tacky::type ::tacky::core::wire::jsonify_type {
         conference_endpoint {media {list {dict {}}}}
         meeting     {}
         meeting_provider {types list}
-        chat_entry  {groupchat bool autojoin bool callable bool encrypted_possible bool last_activity int last_message message unread int unread_mentions int pinned int closed bool marked_unread bool invited bool pm bool approved bool groups list idle_since int mtproto_capable bool mtproto_ttl int otr_fingerprint_changed bool mtproto_verified bool matrix {dict {encrypted bool gateway bool}} otr_capable bool otr_tagged bool bot bool channel bool space_verified bool requires list quiet bool}
+        chat_entry  {groupchat bool autojoin bool callable bool encrypted_possible bool last_activity int last_message message unread int unread_mentions int pinned int closed bool marked_unread bool invited bool pm bool approved bool groups list idle_since int mtproto_capable bool mtproto_ttl int otr_fingerprint_changed bool mtproto_verified bool matrix {dict {encrypted bool gateway bool}} otr_capable bool otr_tagged bool bot bool channel bool threaded bool space_verified bool requires list quiet bool}
         matrix_device {signed_by_ssk bool first_seen int last_used int omemo_device int bound bool gone bool}
         matrix_member {verified bool devices {list matrix_device}}
         matrix_sas  {emoji {list {dict {}}} decimal {list int}}
@@ -356,7 +356,7 @@ tacky::type ::tacky::core::wire::jsonify_type {
         http/download           {dict {status int size int url string path string data base64 resumed int}}
         message/goto            goto_result
         message/goto_reply      goto_result
-        message/threads         {list {dict {count int first_ts int last_ts int root_ts int root message}}}
+        message/threads         {list {dict {count int first_ts int last_ts int root_ts int root message last message unread int recent int}}}
         message/thread_id       {dict {thread string parent string}}
         message/media           {list message}
         message/media_counts     {map int}

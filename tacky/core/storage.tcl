@@ -1531,6 +1531,8 @@ namespace eval ::tacky::core::storage {
         muc_kind       {^(\S+)$}
         muc_name       {^(\S+)$}
         muc_mav        {^(\S+)$}
+        thread_read    {^([^\n]+)\n}
+        thread_title   {^([^\n]+)\n}
     }
     variable JID_VALUES {
         setting chatsync_mutes  dict

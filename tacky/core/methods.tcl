@@ -955,9 +955,10 @@ namespace eval ::tacky::core::wire {
         message/delete_files {files list_int}
         message/edit {actions list_dict responses list spoiler bool}
         message/forward {files list_int}
-        message/goto {date int limit int}
+        message/goto {date int general bool limit int}
         message/goto_reply {limit int}
-        message/history {after int before int limit int}
+        message/history {after int before int general bool limit int}
+        message/mark_own_read {general bool}
         message/media {before int limit int}
         message/own_read {count bool}
         message/p2p_target {size int}
@@ -969,6 +970,7 @@ namespace eval ::tacky::core::wire {
         message/send_file {animation bool duration int height int mentions list_dict silent bool spoiler bool thumb-height int thumb-width int width int}
         message/send_location {accuracy double lat double lon double silent bool}
         message/set_caption {mentions list_dict}
+        message/threads {general bool}
         message/upload_file {id int}
         message/upload_slot {own bool size int}
         microblog/comments {max int}
