@@ -11,7 +11,7 @@
 #   tacky_pep_status NAME -client C -ns NODE -module MOD -tag TAG
 #           -parse CMD -decode CMD -entry CMD -emit CMD ?-encode CMD? ?-same CMD?
 #           ?-invalid FMT? ?-accept CMD? ?-onown CMD?
-#           ?-expiry 0|1 -clearitem CMD?
+#           ?-expiry 0|1 -clearitem CMD? ?-styles 0|1?
 #       -parse   {*}CMD NODE      -> the status a <TAG/> carries, "" for a
 #                                 clear, "invalid" for one to ignore
 #                                 (logged as "MOD: ignoring [format FMT
@@ -31,11 +31,18 @@
 #                                 says <Changed> when it passes, and the
 #                                 ones kept get timers once the client is
 #                                 built; -clearitem is tacky_pep_expiry's
+#       -styles 1                 a profile style (mood, activity, tune):
+#                                 with profile_styles 0 (client.tcl) our
+#                                 own node is read after a fresh sign-in
+#                                 when none of ours is kept (OnReady)
 #   $s remember JID STATUS   keep JID's status ("": none), announce a change
 #   $s published STATUS      ours went out: remember it (and its expiry)
 #   $s stored JID            -> {st STATUS at MS}, "" for none
 #   $s get JID               -> the wire's entry for JID
 #   $s list                  -> the entries of every JID with a status
+#   $s forgetOthers          every JID's status but our own forgotten (a
+#                            <Changed> with none for each): the receiving
+#                            turned off (tune_notify, profile_styles)
 
 tacky::type tacky_pep_status {
     option -client -readonly yes
@@ -53,6 +60,7 @@ tacky::type tacky_pep_status {
     option -onown -readonly yes -default ""
     option -expiry -readonly yes -default 0
     option -clearitem -readonly yes -default ""
+    option -styles -readonly yes -default 0
 
     variable client
     variable ns
@@ -65,6 +73,9 @@ tacky::type tacky_pep_status {
         set ns $options(-ns)
         $client pubsub handler $ns -contacts [mymethod OnNotification]
         $client pubsub keeps $ns
+        if {$options(-styles)} {
+            $client bus subscribe $self <Ready> [mymethod OnReady]
+        }
         if {$options(-expiry)} {
             install expiry using tacky_pep_expiry ${selfns}::expiry -client $client \
                 -ns $ns -name $options(-module) -onexpire [mymethod OnExpired] \
@@ -75,6 +86,7 @@ tacky::type tacky_pep_status {
 
     destructor {
         catch {tacky::clock after cancel $Idle}
+        catch {$client bus unsubscribe $self}
         catch {$client pubsub unhandler $ns}
     }
 
@@ -105,6 +117,36 @@ tacky::type tacky_pep_status {
             return
         }
         $self remember $from $st
+    }
+
+    # With profile styles off (client.tcl profileStyles) our +notify is
+    # gone, and the server tells this device nothing of our own node
+    # either: a fresh session with no status of ours kept asks the node
+    # once (one kept is pubsub.tcl's Recheck's).
+    method OnReady {args} {
+        if {[catch {$client profileStyles} on] || $on} return
+        if {[catch {$client readyAdopted} adopted] == 0 && $adopted} return
+        if {[$self stored [$self Me]] ne ""} return
+        $client iq request -type get -payload [j pubsub -ns http://jabber.org/protocol/pubsub \
+            [list j items -node $ns -max_items 1]] -command [mymethod OnOwnRead]
+    }
+
+    method OnOwnRead {stanza} {
+        if {[xsearch $stanza -get @type] eq "error"} return
+        set item [lindex [xsearch $stanza pubsub items item] end]
+        if {$item eq ""} return
+        $self OnNotification [j message -from [$self Me] {
+            j event -ns http://jabber.org/protocol/pubsub#event {
+                j items -node $ns { j #as-is $item }
+            }
+        }]
+    }
+
+    method forgetOthers {} {
+        set me [$self Me]
+        foreach {pub payload at} [$self Rows] {
+            if {$pub ne $me} { $self remember $pub "" }
+        }
     }
 
     method published {st} {

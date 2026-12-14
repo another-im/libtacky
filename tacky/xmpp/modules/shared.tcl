@@ -26,6 +26,15 @@
 # (pubsub -contacts); a node a contact's event names is read whole once a
 # session, since a server sends only a node's last item on presence.
 #
+# Profile styles: the installation setting profile_styles at 0 (client.tcl
+# ProfileStylesChanged) leaves everyone's items but our own alone: no
+# +notify of any audience in our caps, a contact's event, node or bytes
+# neither asked nor kept (refresh of a contact answers its empty list
+# unasked), and turning it off drops every contact's item kept and the
+# bytes only they named, each told as <Update> -deleted 1. Our own items
+# are read at every <Ready> as ever. On again: +notify back, and the
+# server's notifications bring the contacts' items.
+#
 # Tacky API (the schema's module shared): put_blob publish retract get list
 # blob fetch visible invisible refresh audience set_audience; events <Update>
 # <Blob> <Failed>.
@@ -63,6 +72,9 @@ tacky::type tacky_shared {
     typevariable FETCH_BATCH 8
 
     variable client
+    # The installation's profile_styles (ProfileStyles): 0 leaves every
+    # item but ours alone.
+    variable Styles 1
     # jid -> 1 for the JIDs the host shows.
     variable Visible {}
     # {jid hash} -> 1 for a fetch on its way.
@@ -91,9 +103,10 @@ tacky::type tacky_shared {
     constructor args {
         $self configurelist $args
         set client $options(-client)
+        set Styles [$client profileStyles]
         foreach aud $AUDIENCES {
             $client pubsub handler $BASE/$aud -contacts [mymethod OnEvent $aud]
-            $client caps addFeature $BASE/$aud+notify
+            if {$Styles} { $client caps addFeature $BASE/$aud+notify }
         }
         $client bus subscribe $self <Ready> [mymethod OnReady]
         $client bus subscribe $self <Disconnect> [mymethod OnDisconnect]
@@ -109,6 +122,50 @@ tacky::type tacky_shared {
     proc DataNode {aud} { return $::tacky_shared::BASE/$aud#data }
 
     method Own {} { $client bare }
+
+    # Whether $jid's items are left alone: profile styles off and $jid not
+    # our own.
+    method Ignored {jid} { expr {!$Styles && $jid ne [$self Own]} }
+
+    # profile_styles flipped (client.tcl ProfileStylesChanged, which sends
+    # our presence once after): +notify of every audience in or out of our
+    # caps; off, every contact's item kept goes, with the bytes no item of
+    # ours names, each told as <Update> -deleted 1.
+    method ProfileStyles {on} {
+        set Styles [expr {!!$on}]
+        foreach aud $AUDIENCES {
+            if {$Styles} {
+                $client caps addFeature $BASE/$aud+notify
+            } else {
+                $client caps removeFeature $BASE/$aud+notify
+            }
+        }
+        if {$Styles} return
+        set own [$self Own]
+        dict for {k _} $ReadNodes {
+            if {[lindex $k 0] ne $own} { dict unset ReadNodes $k }
+        }
+        dict for {k _} $Asked {
+            if {[lindex $k 0] ne $own} { dict unset Asked $k }
+        }
+        set gone {}
+        set hashes {}
+        foreach {k v} [[$self Store] module_prefix [$self Acc] $MODULE "i:"] {
+            set at [string first \x00 $k]
+            if {$at < 0} continue
+            set jid [string range $k 2 [expr {$at - 1}]]
+            if {$jid eq $own} continue
+            set key [string range $k [expr {$at + 1}] end]
+            lappend gone $jid $key
+            set t [encoding convertfrom utf-8 $v]
+            if {![catch {dict size $t}]} {
+                foreach b [dict getdef $t blobs {}] { lappend hashes [dict get $b hash] }
+            }
+        }
+        foreach {jid key} $gone { $self PutItem $jid $key "" }
+        $self ReleaseBytes $hashes
+        foreach {jid key} $gone { $self Tell $jid $key "" }
+    }
     method Store {} { $client store }
     method Acc {} { $client account_id }
 
@@ -340,6 +397,7 @@ tacky::type tacky_shared {
     method OnEvent {aud stanza} {
         set from [jid norm [jid bare [xsearch $stanza -get @from]]]
         if {$from eq ""} { set from [$self Own] }
+        if {[$self Ignored $from]} return
         set ev [lindex [xsearch $stanza event -ns http://jabber.org/protocol/pubsub#event] 0]
         if {$ev eq ""} return
         set node [lindex [xsearch $ev items -get @node] 0]
@@ -367,6 +425,7 @@ tacky::type tacky_shared {
     }
 
     method TakeItem {jid aud itemNode} {
+        if {[$self Ignored $jid]} return
         set key [xsearch $itemNode -get @id]
         if {![ValidKey $key]} return
         set item [Parse [lindex [dict getdef $itemNode children {}] 0] $aud]
@@ -397,6 +456,10 @@ tacky::type tacky_shared {
     # Read node $aud of $jid whole: its items replace what is cached for that
     # audience. $done {*}CMD when answered.
     method ReadNode {jid aud done} {
+        if {[$self Ignored $jid]} {
+            if {$done ne ""} { {*}$done }
+            return
+        }
         dict set ReadNodes [list $jid $aud] 1
         set to [expr {$jid eq [$self Own] ? {} : [list -to $jid]}]
         $client iq request -type get {*}$to -payload [j pubsub -ns $NS_PUBSUB {
@@ -405,6 +468,10 @@ tacky::type tacky_shared {
     }
 
     method OnNodeRead {jid aud done stanza} {
+        if {[$self Ignored $jid]} {
+            if {$done ne ""} { {*}$done }
+            return
+        }
         set status failed
         if {[xsearch $stanza -get @type] eq "error"} {
             set cond [::xmpp::client::pte_seal::errorCondition $stanza]
@@ -458,6 +525,7 @@ tacky::type tacky_shared {
     # -- the bytes -------------------------------------------------------------
 
     method FetchBlobs {jid key item} {
+        if {[$self Ignored $jid]} return
         if {$jid ne [$self Own] && ![dict exists $Visible $jid]} return
         # Ours under LAZY_PREFIX: only when the host asks (fetch).
         if {$jid eq [$self Own] && [string match $LAZY_PREFIX* $key]} return
@@ -476,6 +544,7 @@ tacky::type tacky_shared {
 
     method OnBytes {jid hash stanza} {
         dict unset Asked [list $jid $hash]
+        if {[$self Ignored $jid]} return
         if {[xsearch $stanza -get @type] eq "error"} return
         set body ""
         xsearch $stanza pubsub items item -script itemNode {
