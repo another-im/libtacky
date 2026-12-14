@@ -196,6 +196,12 @@ tacky::type tacky_pubsub {
     # 1 once our disco#info failed with nothing to read this session: what
     # it would have said stays unknown, and a private publish is refused.
     variable OwnUnsure 0
+    # What the stream knew of our PEP service and roster when it dropped
+    # (OnDisconnect), {Pep OwnFeatures RosterKnown}, "" when it knew
+    # nothing: a resumed stream (XEP-0198) is the same session on the same
+    # server, so it knows them again (OnResumed) without the disco#info a
+    # fresh <Ready> asks.
+    variable BeforeDrop ""
     # Private publishes made before our disco#info answered, oldest first:
     # id -> {node item fields command live timer} (publishPrivate), at most
     # MaxWaiting. Each waits as long as an iq made now would (the iq
@@ -237,6 +243,7 @@ tacky::type tacky_pubsub {
         array set Allowed {}
         $client bus subscribe $self <Ready> [mymethod OnReady]
         $client bus subscribe $self <Disconnect> [mymethod OnDisconnect]
+        $client bus subscribe $self <Resumed> [mymethod OnResumed]
         if {[$client kind] eq "client"} {
             set RosterKnown 0
             $client bus subscribe $self roster:<Changed> [mymethod OnRosterChanged]
@@ -424,6 +431,7 @@ tacky::type tacky_pubsub {
     # -- our own PEP service ------------------------------------------------
 
     method OnReady {args} {
+        set BeforeDrop ""
         set Pep unknown
         set OwnFeatures {}
         set OwnKnown 0
@@ -504,6 +512,9 @@ tacky::type tacky_pubsub {
 
     method OnDisconnect {args} {
         $self StopRecheck
+        if {$OwnKnown} {
+            set BeforeDrop [list $Pep $OwnFeatures $RosterKnown]
+        }
         set Pep unknown
         set OwnFeatures {}
         set OwnKnown 0
@@ -512,6 +523,27 @@ tacky::type tacky_pubsub {
             set RosterKnown 0
             set Held {}
         }
+    }
+
+    # The stream resumed (XEP-0198): what our disco#info said before the
+    # drop holds again, and the private publishes made meanwhile go out.
+    # Until 1.4.0-rc3 nothing was known after a resume (only a fresh
+    # <Ready> asked), so every private publish of the session (a read
+    # point, a bookmark) waited for an answer never asked for and was
+    # refused a minute later. A drop before the answer came: asked now.
+    method OnResumed {args} {
+        if {$OwnKnown} return
+        if {$BeforeDrop ne ""} {
+            lassign $BeforeDrop pep features rosterKnown
+            set BeforeDrop ""
+            if {[$client kind] eq "client" && $rosterKnown} { $self ReleaseHeld }
+            # The modules heard pubsub:<OwnInfo> at this session's start;
+            # nothing in it changed, so it is not told again.
+            $self SetOwn $pep $features
+            return
+        }
+        set OwnUnsure 0
+        ::tacky::disco::ask $client [jid bare [$client cget -jid]] [mymethod OnOwnInfo]
     }
 
     method OnOwnInfo {stanza} {

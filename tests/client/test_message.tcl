@@ -10904,13 +10904,18 @@ test message-mds-a-read-while-the-stream-is-down-goes-at-the-resume {a resumed s
         $::_client conn fire_disconnect gone
         tacky message mark_displayed -acc $acc -chat alice@example.com -id [row_id $acc alice@example.com 5200000]
         set down [llength [mds_publishes]]
+        # At the resume itself: what the server's disco#info said before the
+        # drop holds on the resumed stream (pubsub OnResumed; through
+        # 1.4.0-rc3 the publish waited a minute for an answer never asked
+        # for and was refused). Our disco#info answered again sends nothing
+        # twice.
         msg_ready_resumed
         set resumed [llength [mds_publishes]]
         $::_client pubsub SetOwn supported {http://jabber.org/protocol/pubsub#publish-options}
         set p [lindex [mds_publishes] end]
         list $down $resumed [llength [mds_publishes]] \
             [xsearch $p pubsub publish item displayed -ns urn:xmpp:mds:displayed:0 stanza-id -get @id]
-    } -result {0 0 1 sid2}
+    } -result {0 1 1 sid2}
 
 test message-catchup-own-row-reads-a-chat-the-node-has-no-item-for \
     {no XEP-0490 node at all and no read point: once the node's item-not-found is in, the newest message of ours in the catch-up is the read point, and what came before it is read} \
@@ -15234,6 +15239,30 @@ test message-room-walk-in-line-cut-by-a-drop-walks-after-the-resume \
         set walk [msg_room_last_iq r1@muc.example.com 0]
         list $queued $peeks [expr {$walk ne ""}] [mam_iq_rsm $walk after]
     } -result {{} 2 1 c1}
+
+test message-room-walks-in-line-behind-two-cut-by-a-drop-walk-after-the-resume \
+    {three rooms, two walking and one in line when the link drops: once the stream resumes the two walk again and, as each ends, the one in line walks} \
+    {*}$msg_common -body {
+        foreach n {1 2 3} { msg_room_with_cursor r$n@muc.example.com c$n }
+        msg_ready
+        foreach n {1 2 3} min {30 20 10} { msg_room_join_peeked r$n@muc.example.com $min }
+        msg_catchup_finish {}
+        set walking [msg_room_walks]
+        $::_client conn fire_interrupted "connection reset"
+        $::_client conn clear
+        msg_ready_resumed
+        msg_mam_finish [msg_last_account_iq] {} true
+        foreach n {1 2 3} min {30 20 10} {
+            msg_room_last_peek r$n@muc.example.com [list [mam_result id p-r$n@muc.example.com \
+                from r$n@muc.example.com/bob type groupchat body new stamp [msg_min_stamp $min]]]
+        }
+        set again [msg_room_walks]
+        foreach n {1 2} {
+            set iq [msg_room_last_iq r$n@muc.example.com 0]
+            if {$iq ne ""} { msg_mam_finish $iq {} true }
+        }
+        list $walking $again [msg_room_walks]
+    } -result {{r1 r2} {r1 r2} {r1 r2 r3}}
 
 test message-room-walk-cut-mid-way-by-a-drop-goes-on-after-the-resume \
     {a room walk cut by a drop after one stored page goes on after that page's last id once the stream resumes, and its complete end leaves no frontier and no hole} \

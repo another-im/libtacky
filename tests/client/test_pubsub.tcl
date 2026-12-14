@@ -272,6 +272,53 @@ test pubsub-private-publish-refused-while-publish-options-stays-unknown \
         list [c pubsub ownFeature http://jabber.org/protocol/pubsub#publish-options] $first $second [publishes_written]
     } -result {unknown feature-not-implemented feature-not-implemented {{test:b open}}}
 
+# A resumed stream (XEP-0198) is the same session on the same server: what
+# our disco#info said holds again, and a private publish made while the
+# stream was down goes out at the resume. Until 1.4.0-rc3 only a fresh
+# <Ready> asked, so after a resume every private publish waited a minute
+# for an answer never asked for and was refused.
+test pubsub-resumed-stream-keeps-own-features \
+    {after a drop and a resume, publish-options is known again without a new disco#info, and a private publish made while down goes out once} \
+    {*}$ps_common -body {
+        own_disco_answer 1 $::OPTIONS_MAX
+        c bus publish <Disconnect>
+        set down [c pubsub ownFeature http://jabber.org/protocol/pubsub#publish-options]
+        c.conn clear
+        c pubsub publishPrivate test:a [j item -id x] $::PRIVATE {}
+        update
+        set before [publishes_written]
+        c bus publish <Resumed>
+        update
+        list $down $before \
+            [c pubsub ownFeature http://jabber.org/protocol/pubsub#publish-options] \
+            [c pubsub pep] [publishes_written]
+    } -result {unknown {} supported supported {{test:a x}}}
+
+test pubsub-resumed-before-own-disco-answered-asks-again \
+    {a stream that dropped before our disco#info answered asks it again at the resume, and the private publish waiting goes out on the answer} \
+    {*}$ps_common -body {
+        c bus publish <Disconnect>
+        c pubsub publishPrivate test:a [j item -id x] $::PRIVATE {}
+        c bus publish <Resumed>
+        update
+        set before [list [c pubsub ownFeature http://jabber.org/protocol/pubsub#publish-options] [publishes_written]]
+        own_disco_answer 1 $::OPTIONS_MAX
+        update
+        list $before [c pubsub ownFeature http://jabber.org/protocol/pubsub#publish-options] [publishes_written]
+    } -result {{unknown {}} supported {{test:a x}}}
+
+test pubsub-fresh-ready-after-a-drop-forgets-what-the-old-session-knew \
+    {a fresh <Ready> after a drop asks our disco#info anew; the old session's features are not carried over} \
+    {*}$ps_common -body {
+        own_disco_answer 1 $::OPTIONS_MAX
+        c bus publish <Disconnect>
+        c.conn clear
+        c bus publish <Ready>
+        c bus publish <Resumed>
+        update
+        list [c pubsub ownFeature http://jabber.org/protocol/pubsub#publish-options] [expr {[own_disco_iq] ne ""}]
+    } -result {unknown 1}
+
 test pubsub-private-publish-carries-its-options \
     {a private publish goes out with the publish-options form, FORM_TYPE first} \
     {*}$ps_common -body {
