@@ -17,6 +17,13 @@ Changed
   you verified, as verifying one sends its key. Before, it went to your
   own devices alone.
 
+Fixed
+- **A bot's web apps no longer need Telegram secret chats on.** With
+  `mtproto_enabled` at 0, a gateway contact's `mtproto_capable` was 0
+  too, so a front end that follows it hid the bot's web apps. The word
+  now follows only the gateway's https://ns.another.im/mtproto/1;
+  `mtproto_enabled` still refuses secret chats (`start`, `accept`).
+
 ## 1.4.0-rc1 — 2026-12-13
 
 The first release candidate of the 1.4 line; no C ABI change. It takes in
