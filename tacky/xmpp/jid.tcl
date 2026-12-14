@@ -387,6 +387,30 @@ proc ::jid::Problem {local domain resource {strict 0}} {
     return ""
 }
 
+# Whether a domain is a bracketed IPv6 address ([::1], [2001:db8::5],
+# [::ffff:192.0.2.1]): hex groups of at most four digits, at most one `::`,
+# eight groups without it (an embedded IPv4 address counting two).
+proc ::jid::Ipv6Literal {domain} {
+    if {![regexp {^\[([0-9a-fA-F:.]+)\]$} $domain -> addr]} { return 0 }
+    set v4 0
+    if {[regexp {^(.*:)(\d+\.\d+\.\d+\.\d+)$} $addr -> addr quad]} {
+        foreach o [split $quad .] { if {$o > 255 || [string length $o] > 3} { return 0 } }
+        set addr ${addr}0
+        set v4 1
+    }
+    set halves [regexp -all {::} $addr]
+    if {$halves > 1 || [string match *:::* $addr]} { return 0 }
+    set groups 0
+    foreach g [split [string map {:: :} $addr] :] {
+        if {$g eq ""} continue
+        if {![regexp {^[0-9a-fA-F]{1,4}$} $g]} { return 0 }
+        incr groups
+    }
+    if {$v4} { incr groups }
+    if {$halves} { return [expr {$groups < 8}] }
+    return [expr {$groups == 8 && ![string match :* $addr] && ![string match *: $addr]}]
+}
+
 proc jid {cmd args} {
     set pattern $::jid::pattern
 
@@ -529,10 +553,14 @@ proc jid {cmd args} {
                     || [jid why $normed] ne ""} {
                 return 0
             }
+            # The domain may also be an IP literal (RFC 7622 3.2), a server
+            # of one's own or a test one: 127.0.0.1 passes as labels, an
+            # IPv6 address goes in brackets ([::1]).
             jid explode $normed e
             expr {$e(username) ne "" && $e(resource) eq "" && $e(query) eq ""
                 && ![regexp {[[:space:]"&'<>:]} $e(username)]
-                && [regexp {^[[:alnum:]-]+(\.[[:alnum:]-]+)*$} $e(domain)]}
+                && ([regexp {^[[:alnum:]-]+(\.[[:alnum:]-]+)*$} $e(domain)]
+                    || [::jid::Ipv6Literal $e(domain)])}
         }
 
         default {lassign $args jid

@@ -287,12 +287,23 @@ pub struct TrustingVerifier {
     anchors: Option<Arc<rustls::RootCertStore>>,
 }
 
+/// An IPv6 literal as a JID's domain writes it (`[::1]`, RFC 7622 §3.2)
+/// without its brackets, the form the resolver and TLS take; any other
+/// host as it is.
+pub fn unbracket(host: &str) -> &str {
+    host.strip_prefix('[')
+        .and_then(|h| h.strip_suffix(']'))
+        .filter(|h| h.parse::<std::net::Ipv6Addr>().is_ok())
+        .unwrap_or(host)
+}
+
 /// `host` as TLS names it: an ASCII name as it is, a Unicode (U-label)
 /// domain as its A-label (IDNA, UTS #46), which is the only form rustls
 /// takes for SNI and verification. A JID's domain is written either way
 /// (RFC 7622 §3.2), and `münchen.example` failed every candidate with
 /// "bad server name" before (RVL-RS B-L2).
 pub fn ascii_host(host: &str) -> Result<std::borrow::Cow<'_, str>, String> {
+    let host = unbracket(host);
     if host.is_ascii() {
         return Ok(std::borrow::Cow::Borrowed(host));
     }
@@ -961,6 +972,11 @@ mod tests {
         assert_eq!(server_name("münchen.example").unwrap().to_str(), "xn--mnchen-3ya.example");
         assert_eq!(server_name("chat.example").unwrap().to_str(), "chat.example");
         assert_eq!(server_name("127.0.0.1").unwrap().to_str(), "127.0.0.1");
+        // An IPv6 literal domain (anotherim-js #228): checked as the address.
+        assert_eq!(server_name("[::1]").unwrap().to_str(), "::1");
+        assert_eq!(unbracket("[::1]"), "::1");
+        assert_eq!(unbracket("[not-an-address]"), "[not-an-address]");
+        assert_eq!(unbracket("localhost"), "localhost");
         assert!(server_name("bad name.example").is_err());
         let at = |v: &TrustingVerifier, der: &[u8], host: &str| {
             let name = server_name(host).unwrap();

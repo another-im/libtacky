@@ -14,6 +14,11 @@ Added
   once; our own avatar, mood and items are unaffected.
 
 Fixed
+- **An account at an IPv6 address** (`alice@[::1]`, RFC 7622's IP
+  literal domain) is taken by `account add` and dials that address;
+  `[::1]` was refused as an invalid JID, and the resolver and TLS were
+  handed the brackets. localhost and IPv4 addresses were taken already
+  (anotherim-js #228).
 - **A fresh install lists every contact's chat of the last 30 days**
   (libtacky#82). The first walk reads 1,000 archive items, markers,
   receipts and reactions among them, and one busy chat could take them
