@@ -476,8 +476,8 @@ namespace eval ::test::webxdc_int {
                 [tacky webxdc file -acc $B -jid $A -app_id $app -name index.html]
         } -result {ok ok Real <html>Real</html>}
 
-    test webxdc-int-a-clear-retraction-and-a-later-clear-app-leave-no-app \
-        {in an OMEMO 2 chat A's client sends its sealed app; a session of A's without keys retracts it in the clear by its origin-id (which stands beside the ciphertext) and sends a clear .xdc under the thread: B's instance has no app, the clear one is never served} \
+    test webxdc-int-a-clear-retraction-is-refused-and-a-sealed-one-leaves-no-app \
+        {in an OMEMO 2 chat A's client sends its sealed app; a session of A's without keys retracts it in the clear by its origin-id (which stands beside the ciphertext) and sends a clear .xdc under the thread: the clear retraction is refused (a message read under OMEMO 2 goes only for a sealed one), the sealed app is still served and the clear one never; then A's client retracts its app, sealed: B's instance has no app} \
         -setup { ::test::webxdc_int::omemoSetup } \
         -cleanup { catch {::test::webxdc_int::nokeys destroy}; ::test::webxdc_int::cleanup } \
         -constraints {withServer httpsUpload} -body {
@@ -498,10 +498,15 @@ namespace eval ::test::webxdc_int {
             awaitRow $armed
             catch {$noKeys close}
             set c [tacky client $B]
-            waitUntil {[[$c webxdc Db] onecolumn {SELECT retracted FROM chat_message
-                WHERE chat_jid = $A AND thread = $app AND encryption = 'omemo'}] eq "1"} $TIMEOUT
-            list $before [downloadAtB $evilUrl] [nameAtB $app]
-        } -result {{ok Chess} ok {WEBXDC NO_APP}}
+            set q {SELECT retracted FROM chat_message
+                WHERE chat_jid = $A AND thread = $app AND encryption = 'omemo'}
+            set afterClear [list [[$c webxdc Db] onecolumn $q] [downloadAtB $evilUrl] [nameAtB $app]]
+            set aid [[[tacky client $A] webxdc Db] onecolumn {SELECT id FROM chat_message
+                WHERE chat_jid = $B AND thread = $app AND own_id != ''}]
+            tacky message retract -acc $A -chat $B -id $aid
+            waitUntil {[[$c webxdc Db] onecolumn $q] eq "1"} $TIMEOUT
+            list $before $afterClear [nameAtB $app]
+        } -result {{ok Chess} {0 ok Chess} {WEBXDC NO_APP}}
 }
 
 cleanupTests
