@@ -634,14 +634,15 @@ test sync-a-failed-read-keeps-the-unread-grace {a session whose read of the stor
 
 # -- a replay below the horizon (section 4, issue 87) ------------------------------
 
-# Bucket $bid here as a device that dropped tombstones 100 days ago left
-# it: the horizon then, one entry $anchor of yesterday that went up.
+# Bucket $bid here as a device that dropped tombstones of 100 days ago
+# yesterday left it: that horizon, moved yesterday, and one entry $anchor
+# of yesterday that went up.
 proc sync_held_horizon {bid anchor} {
     set day [expr {86400 * 1000000}]
     set now [tacky::clock microseconds]
     [$::_client store] commit [list [::tacky::core::storage::op_module_put_text [$::_client account_id] sync b:$bid \
         [dict create entries [dict create "shared\x00$anchor" [dict create value x ts [expr {$now - $day}] dev 0 del 0 u 0]] \
-            gc [expr {$now - 100 * $day}] seen "" dirty 0]]]
+            gc [expr {$now - 100 * $day}] gcat [expr {$now - $day}] seen "" dirty 0]]]
     $::_client sync Load
 }
 
@@ -760,5 +761,42 @@ test sync-replays-cost-a-publish-each-at-most {an older copy holding an entry th
         set n [llength [lsearch -all -exact [::drafts_srv publishes] [list $acc $NS_SYNC $bid]]]
         list [dict get [$::_client sync get -ns shared -key $gone] exists] [expr {$n >= 1 && $n <= 5}]
     } -result {0 1}
+
+test sync-a-copy-with-no-gc-sealed-since-our-horizon-is-taken {a copy sealed after this device's horizon moved, with no gc (put up over an item its device could not read), holds an entry of 150 days ago, below that horizon, which this device lacks: an old list's element moved in at its old stamp there, so it is taken and told} \
+    {*}$sync_env -body {
+        set o [sync_other]
+        sync_up
+        set day [expr {86400 * 1000000}]
+        set now [tacky::clock microseconds]
+        set bid [sync_bid shared a]
+        lassign [sync_keys_in $bid 2 z] anchor moved
+        sync_held_horizon $bid $anchor
+        set ::sync_events {}
+        set xml [sync_bucket_xml $bid [list [list shared $moved old [expr {$now - 150 * $day}] 777 0]]]
+        sync_event $bid [sync_from_other $o $bid [expr {[tacky::clock microseconds] + 1000000}] $xml]
+        sync_settle
+        list [dict get [$::_client sync get -ns shared -key $moved] value] [llength $::sync_events]
+    } -result {old 1}
+
+test sync-a-copy-sealed-after-ours-drops-an-old-entry-below-its-gc {an entry of 200 days ago went up from here; a copy sealed after that publish, lacking it, with a horizon of 120 days ago, drops it and tells it deleted: how two fixed devices converge in one round after one ignored the entry as forgotten, and the window section 4 leaves (a device compacting past an old list's element while another moves it in)} \
+    {*}$sync_env -body {
+        set o [sync_other]
+        sync_up
+        set day [expr {86400 * 1000000}]
+        set now [tacky::clock microseconds]
+        set bid [sync_bid shared a]
+        lassign [sync_keys_in $bid 2 m] moved other
+        $::_client sync put shared $moved old [expr {$now - 200 * $day}]
+        sync_settle
+        set ::sync_events {}
+        ::drafts_srv clear_publishes
+        set xml [sync_bucket_xml $bid [list [list shared $other x [expr {$now - 30 * $day}] 777 0]] \
+            [expr {$now - 120 * $day}]]
+        sync_event $bid [sync_from_other $o $bid [expr {[tacky::clock microseconds] + 1000000}] $xml]
+        sync_settle
+        list [dict get [$::_client sync get -ns shared -key $moved] exists] \
+            [lsearch -inline -index 1 $::sync_events $moved] \
+            [llength [lsearch -all -exact [::drafts_srv publishes] [list $acc $NS_SYNC $bid]]]
+    } -result [list 0 {shared m* {} 1 1} 0] -match glob
 
 cleanupTests

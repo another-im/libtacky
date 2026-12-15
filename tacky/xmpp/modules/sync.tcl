@@ -49,8 +49,9 @@
 # here older than a bucket's gc and absent from it is dropped (and told
 # deleted), unless it was written here and never went up or the bucket's
 # item is no newer than the one that brought it here (Forgets); an entry
-# of a copy whose gc is behind ours, below ours and unknown here, is not
-# taken (Stale), and an emptied bucket keeps its gc. A gc later than
+# of a copy whose gc is behind ours and sealed before ours moved, below
+# ours and unknown here, is not taken (Stale), and an emptied bucket keeps
+# its gc. A gc later than
 # now less GC_US, give or take GC_SKEW_US (a device whose clock is far
 # ahead wrote it), is taken as that bound. A copy this device published
 # over an item of the bucket it could not read (below) is not compacted
@@ -261,9 +262,11 @@ tacky::type tacky_sync {
     variable Again {}
     # 1 when this read found the head unverified.
     variable HeadUnverified 0
-    # bid -> {entries {NS\0KEY {value V ts T dev D del 0|1 u 0|1 up S}} gc G}:
+    # bid -> {entries {NS\0KEY {value V ts T dev D del 0|1 u 0|1 up S}} gc G gcat A}:
     # `up` the seal stamp of the item that carried the entry here (merged
-    # from it, or this device's publish of it; Forgets).
+    # from it, or this device's publish of it; Forgets); `gcat` the stamp
+    # at which the horizon here last moved (the item that moved it, or the
+    # clock here when Compact did; Stale).
     variable Buckets {}
     # The seal stamp of the item Open opened last.
     variable OpenedTs ""
@@ -472,8 +475,9 @@ tacky::type tacky_sync {
                 b:* {
                     set bid [string range $key 2 end]
                     if {![IsBid $bid]} continue
-                    dict set Buckets $bid [dict create entries [dict getdef $text entries {}] \
-                        gc [dict getdef $text gc 0]]
+                    set b [dict create entries [dict getdef $text entries {}] gc [dict getdef $text gc 0]]
+                    if {[dict exists $text gcat]} { dict set b gcat [dict get $text gcat] }
+                    dict set Buckets $bid $b
                     if {[dict getdef $text seen ""] ne ""} { dict set Seen $bid [dict get $text seen] }
                     if {[dict getdef $text dirty 0]} { dict set Dirty $bid 1 }
                 }
@@ -486,14 +490,16 @@ tacky::type tacky_sync {
                 }
             }
         }
-        # Entries kept before `up` was (1.4.0's release candidates): carried
-        # here by an item at or below the newest stamp this device saw.
+        # Entries and horizons kept before `up` and `gcat` were (1.4.0's
+        # release candidates): carried, or moved, by an item at or below the
+        # newest stamp this device saw.
         dict for {bid b} $Buckets {
             set entries [dict get $b entries]
             dict for {k e} $entries {
                 if {![dict exists $e up]} { dict set entries $k up $Hlc }
             }
             dict set Buckets $bid entries $entries
+            if {![dict exists $b gcat]} { dict set Buckets $bid gcat $Hlc }
         }
     }
 
@@ -632,9 +638,10 @@ tacky::type tacky_sync {
             if {$dropped} {
                 set entries $kept
                 set gc $horizon
+                dict set b gcat [expr {max($Hlc, [tacky::clock microseconds])}]
             }
         }
-        dict set Buckets $bid [dict create entries $entries gc $gc]
+        dict set Buckets $bid [dict create entries $entries gc $gc gcat [dict getdef $b gcat 0]]
     }
 
     # No gc while the copy went up over an item this device could not read
@@ -1100,7 +1107,7 @@ tacky::type tacky_sync {
         dict for {k e} $rentries {
             $self Saw [dict get $e ts]
             set mine [dict getdef $entries $k ""]
-            if {[Stale $e $mine $rgc $lgc]} {
+            if {[Stale $e $mine $rgc $lgc $stamp [dict getdef $here gcat 0]]} {
                 set ahead 1
                 continue
             }
@@ -1125,9 +1132,11 @@ tacky::type tacky_sync {
             set ahead 1
         }
         set gc [expr {max($lgc, $rgc)}]
+        set gcat [dict getdef $here gcat 0]
+        if {$rgc > $lgc} { set gcat [expr {$stamp eq "" ? $Hlc : $stamp}] }
         # An emptied bucket keeps its horizon here (Stale).
         if {[dict size $entries] || $gc > 0} {
-            dict set Buckets $bid [dict create entries $entries gc $gc]
+            dict set Buckets $bid [dict create entries $entries gc $gc gcat $gcat]
         } else {
             dict unset Buckets $bid
         }
@@ -1150,13 +1159,21 @@ tacky::type tacky_sync {
         }
     }
 
-    # 1 when remote entry $e, of a copy whose horizon is $rgc, is one this
-    # device deleted and forgot: it holds none ($mine ""), $e is below its
-    # own horizon $lgc, and the copy's horizon is behind that (an older
-    # item served again, or a device that has not read ours). Not taken
-    # nor told; this device's copy, without it, goes up (since 1.4.0).
-    proc Stale {e mine rgc lgc} {
-        expr {$mine eq "" && $rgc < $lgc && [dict get $e ts] < $lgc}
+    # 1 when remote entry $e, of a copy whose horizon is $rgc sealed at
+    # $stamp ("" unknown), is one this device deleted and forgot: it holds
+    # none ($mine ""), $e is below its own horizon $lgc, the copy's
+    # horizon is behind that, and the copy was sealed at or before the
+    # moment that horizon moved here ($gcat): an older item served again.
+    # A copy sealed since, with no gc or an older one, is a device's that
+    # has not read ours (one published over an item it could not read
+    # carries no gc): its entries are taken, so an old list's element it
+    # moved in at its old stamp is not lost. Not taken nor told; this
+    # device's copy, without it, goes up (since 1.4.0). A copy whose gc is
+    # ours holds a key live only if it never saw that key's tombstone,
+    # which no honest copy at that horizon lacks.
+    proc Stale {e mine rgc lgc stamp gcat} {
+        if {$mine ne "" || $rgc >= $lgc || [dict get $e ts] >= $lgc} { return 0 }
+        expr {$stamp eq "" || $stamp <= $gcat}
     }
 
     # 1 when a copy sealed at $stamp ("" unknown) that lacks local entry

@@ -580,4 +580,36 @@ test sync-tiers-the-no-gc-mark-survives-a-restart-and-ages-out {the mark of a co
         lappend out [tiers_named $names $keys] [expr {$gc ne ""}]
     } -result {{T X} {} {T X} {} X 1}
 
+test sync-tiers-an-older-copy-erases-no-moved-entry-of-any-type {a pin (open tier), an OMEMO choice, a trust decision and an auto-download sender (verified tier), each put at a stamp of 200 days ago as the 1.4.0 moves put them, survive an older copy of their bucket (sealed 30 days ago, a horizon of 120 days ago) served again; nobody is told they were deleted} \
+    {*}$tiers_env -body {
+        set o [tiers_other]
+        tiers_up
+        ::drafts_h::verify $::_client $acc $o
+        tiers_settle
+        set day [expr {86400 * 1000000}]
+        set now [tacky::clock microseconds]
+        set out {}
+        foreach {name node key} [list open $NS_SYNC chatpin/bob@example.com \
+                verified $NODE_V omemo-chat/bob@example.com \
+                verified $NODE_V omemo-trust/bob@example.com/1234 \
+                verified $NODE_V sender/bob@example.com] {
+            set ::tiers_watch {}
+            set prefix [lindex [split $key /] 0]/
+            [tier $name] own_set $key {{}} [expr {$now - 200 * $day}]
+            tiers_settle
+            tiers_watch $name $prefix
+            set bid [tiers_bid $key]
+            lassign [tiers_keys_in $bid 1 ex/k] other
+            set xml [::tacky::core::xml::write [j bucket -ns $NS_SYNC -id $bid -gc [expr {$now - 120 * $day}] {
+                j e -space tacky -k $other -ts [expr {$now - 30 * $day}] -dev 777 -body x
+            }]]
+            tiers_event $node $bid [tiers_from $o $node $bid [expr {$now - 30 * $day}] $xml]
+            tiers_settle
+            set e [[tier $name] own_get $key]
+            lappend out [expr {$e ne "" && ![dict get $e del]}] \
+                [llength [lsearch -all -index 3 $::tiers_watch 1]]
+        }
+        set out
+    } -result {1 0 1 0 1 0 1 0}
+
 cleanupTests
