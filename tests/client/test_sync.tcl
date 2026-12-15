@@ -1127,4 +1127,50 @@ test sync-a-copy-sealed-after-ours-drops-an-old-entry-below-its-gc {an entry of 
             [llength [lsearch -all -exact [::drafts_srv publishes] [list $acc $NS_SYNC $bid]]]
     } -result [list 0 {shared m* {} 1 1} 0] -match glob
 
+test sync-a-copy-sealed-far-ahead-forgets-nothing {a copy of a bucket sealed two years ahead (a device whose clock is wrong), lacking an entry of 200 days ago that went up from here, with a horizon of 120 days ago: the entry stays; what the copy brings counts as carried now, so a copy sealed half a day on can still drop it} \
+    {*}$sync_env -body {
+        set o [sync_other]
+        sync_up
+        set day [expr {86400 * 1000000}]
+        set now [tacky::clock microseconds]
+        set bid [sync_bid shared a]
+        lassign [sync_keys_in $bid 2 f] moved brought
+        $::_client sync put shared $moved old [expr {$now - 200 * $day}]
+        sync_settle
+        set xml [sync_bucket_xml $bid [list [list shared $brought x [expr {$now - 150 * $day}] 777 0]] \
+            [expr {$now - 120 * $day}]]
+        sync_event $bid [sync_from_other $o $bid [expr {$now + 730 * $day}] $xml]
+        sync_settle
+        set kept [dict get [$::_client sync get -ns shared -key $moved] exists]
+        set up [dict get [$::_client sync raw shared $brought] up]
+        set near [expr {$up <= [tacky::clock microseconds] && $up >= $now}]
+        set later [sync_bucket_xml $bid [list [list shared $moved old [expr {$now - 200 * $day}] 0 0]] \
+            [expr {$now - 120 * $day}]]
+        sync_event $bid [sync_from_other $o $bid [expr {[tacky::clock microseconds] + $day / 2}] $later]
+        sync_settle
+        list $kept $near [dict get [$::_client sync get -ns shared -key $brought] exists]
+    } -result {1 1 0}
+
+test sync-a-far-carried-stamp-kept-before-heals-at-load {a store that kept an entry's up and a bucket's gcat two years ahead (an item sealed so, before 1.4.0 bounded it) has both counted as now at the next load, so a copy sealed half a day on lacking the entry drops it} \
+    {*}$sync_env -body {
+        set o [sync_other]
+        sync_up
+        set day [expr {86400 * 1000000}]
+        set now [tacky::clock microseconds]
+        set far [expr {$now + 730 * $day}]
+        set bid [sync_bid shared a]
+        lassign [sync_keys_in $bid 2 h] gone other
+        [$::_client store] commit [list [::tacky::core::storage::op_module_put_text [$::_client account_id] sync b:$bid \
+            [dict create entries [dict create "shared\x00$gone" [dict create value x ts [expr {$now - 200 * $day}] \
+                dev 777 del 0 u 0 up $far]] gc [expr {$now - 150 * $day}] gcat $far seen "" dirty 0]]]
+        $::_client sync Load
+        set up [dict get [$::_client sync raw shared $gone] up]
+        set healed [expr {$up <= [tacky::clock microseconds]}]
+        set xml [sync_bucket_xml $bid [list [list shared $other x [expr {$now - 30 * $day}] 777 0]] \
+            [expr {$now - 120 * $day}]]
+        sync_event $bid [sync_from_other $o $bid [expr {[tacky::clock microseconds] + $day / 2}] $xml]
+        sync_settle
+        list $healed [dict get [$::_client sync get -ns shared -key $gone] exists]
+    } -result {1 0}
+
 cleanupTests

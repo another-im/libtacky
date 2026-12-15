@@ -269,7 +269,8 @@ tacky::type tacky_sync {
     # at which the horizon here last moved (the item that moved it, or the
     # clock here when Compact did; Stale).
     variable Buckets {}
-    # The seal stamp of the item Open opened last.
+    # The seal stamp of the item Open opened last, `far` for one too far
+    # ahead (TooFar).
     variable OpenedTs ""
     # bid -> the SHA-256 (base64) of the bucket's plaintext as last read
     # from or published to the node.
@@ -563,15 +564,26 @@ tacky::type tacky_sync {
 
     # What a store kept before `up` and `gcat` were (1.4.0's release
     # candidates): carried, or moved, by an item at or below the newest
-    # stamp this device saw (Hlc, healed first).
+    # stamp this device saw (Hlc, healed first). One kept stamped too far
+    # ahead (TooFar: an item sealed so, before Open bounded it) counts as
+    # carried, or moved, now.
     method Carried {} {
+        set now [tacky::clock microseconds]
         dict for {bid b} $Buckets {
             set entries [dict get $b entries]
             dict for {k e} $entries {
-                if {![dict exists $e up]} { dict set entries $k up $Hlc }
+                if {![dict exists $e up]} {
+                    dict set entries $k up $Hlc
+                } elseif {[TooFar [dict get $e up]]} {
+                    dict set entries $k up $now
+                }
             }
             dict set b entries $entries
-            if {![dict exists $b gcat]} { dict set b gcat $Hlc }
+            if {![dict exists $b gcat]} {
+                dict set b gcat $Hlc
+            } elseif {[TooFar [dict get $b gcat]]} {
+                dict set b gcat $now
+            }
             dict set Buckets $bid $b
         }
     }
@@ -1005,7 +1017,10 @@ tacky::type tacky_sync {
             set text [$client pte_seal openSealed [list $Node $id] $ts $sealed $Signer]
         }
         $self Saw $ts
-        set OpenedTs $ts
+        # A seal stamp too far ahead (TooFar) is not believed either: what
+        # the item brings counts as carried now, and it forgets nothing
+        # (Merge).
+        set OpenedTs [expr {[TooFar $ts] ? "far" : $ts}]
         return $text
     }
 
@@ -1236,9 +1251,10 @@ tacky::type tacky_sync {
         return $ahead
     }
 
-    # $remote's entries, of an item sealed at $stamp ("" for unknown), into
-    # bucket $bid here; a bucket this device holds more of goes up again
-    # (after the jitter).
+    # $remote's entries, of an item sealed at $stamp ("" for unknown, `far`
+    # for one too far ahead: carried as of now, forgetting nothing and
+    # moving no gcat), into bucket $bid here; a bucket this device holds
+    # more of goes up again (after the jitter).
     method Merge {bid remote {stamp ""}} {
         set here [dict getdef $Buckets $bid [dict create entries {} gc 0]]
         set entries [dict get $here entries]
@@ -1256,7 +1272,7 @@ tacky::type tacky_sync {
                 continue
             }
             if {[Newer $e $mine]} {
-                dict set e up [expr {$stamp eq "" ? 0 : $stamp}]
+                dict set e up [expr {$stamp eq "" ? 0 : $stamp eq "far" ? [tacky::clock microseconds] : $stamp}]
                 dict set entries $k $e
                 if {$mine eq "" ? ![dict get $e del] : 1} { lappend changed $k }
             } elseif {$mine ne "" && [Newer $mine $e]} {
@@ -1280,7 +1296,7 @@ tacky::type tacky_sync {
         }
         set gc [expr {max($lgc, $rgc)}]
         set gcat [dict getdef $here gcat 0]
-        if {$rgc > $lgc} { set gcat [expr {$stamp eq "" ? $Hlc : $stamp}] }
+        if {$rgc > $lgc && $stamp ne "far"} { set gcat [expr {$stamp eq "" ? $Hlc : $stamp}] }
         # An emptied bucket keeps its horizon here (Stale).
         if {[dict size $entries] || $gc > 0} {
             dict set Buckets $bid [dict create entries $entries gc $gc gcat $gcat]
@@ -1320,7 +1336,10 @@ tacky::type tacky_sync {
     # which no honest copy at that horizon lacks.
     proc Stale {e mine rgc lgc stamp gcat} {
         if {$mine ne "" || $rgc >= $lgc || [dict get $e ts] >= $lgc} { return 0 }
-        expr {$stamp eq "" || $stamp <= $gcat}
+        # A seal stamp too far ahead says nothing of when it was sealed:
+        # such a copy may be an old one, and an entry it alone holds below
+        # our horizon is not taken back.
+        expr {$stamp eq "" || $stamp eq "far" || $stamp <= $gcat}
     }
 
     # 1 when a copy sealed at $stamp ("" unknown) that lacks local entry
@@ -1332,7 +1351,7 @@ tacky::type tacky_sync {
     # seen $e, is not, whatever $e's own stamp (an old list's element
     # moved in at its list's stamp, since 1.4.0).
     proc Forgets {e stamp} {
-        if {[dict getdef $e u 0]} { return 0 }
+        if {[dict getdef $e u 0] || $stamp eq "far"} { return 0 }
         if {$stamp eq ""} { return 1 }
         expr {$stamp > [dict getdef $e up 0]}
     }
