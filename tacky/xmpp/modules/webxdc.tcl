@@ -409,6 +409,9 @@ tacky::type tacky_webxdc {
         catch {$client bus subscribe $self messagestore:<Inserted> [mymethod OnInserted]}
         # The widget an instance serves retracted (AppSource): none now.
         catch {$client bus subscribe $self messagestore:<Retracted> [mymethod OnRetracted]}
+        # A row put into a thread after it was stored (a direct file's, by
+        # its announcement): looked at as a row stored is.
+        catch {$client bus subscribe $self messagestore:<Threaded> [mymethod OnThreaded]}
     }
 
     destructor {
@@ -621,8 +624,8 @@ tacky::type tacky_webxdc {
     variable Archives {}
     variable ArchiveOrder {}
 
-    # The widget of instance $appId in $chat, as {url path name} of its
-    # attachment: the widget row the instance is pinned to (Origin), the
+    # The widget of instance $appId in $chat, as {url path name ts} of its
+    # attachment and its row's stamp: the widget row the instance is pinned to (Origin), the
     # first one of the sender who started it by the rows' own stamps. That
     # row alone: retracted (a retraction or a room's moderation empties
     # it) the instance has no app, and nothing falls through to a later
@@ -649,7 +652,7 @@ tacky::type tacky_webxdc {
                 if {$ts != $pinnedTs} continue
                 if {$retracted || [$self RowSender $chat $own $from $occ] ne $origin} break
                 set src [webxdc::app_of $atts]
-                if {[llength $src]} { return $src }
+                if {[llength $src]} { return [linsert $src end $ts] }
                 break
             }
             $self NoApp $chat $appId
@@ -664,7 +667,7 @@ tacky::type tacky_webxdc {
                     [$client store] commit [list [::tacky::core::storage::op_module_put_text \
                         $acc webxdc "origin:$chat\n$appId" \
                         "$origin\t$ts\t[expr {$enc ne "" ? 1 : 0}]"]]
-                    return $src
+                    return [linsert $src end $ts]
                 }
             }
             break
@@ -789,6 +792,12 @@ tacky::type tacky_webxdc {
                 ORDER BY timestamp LIMIT 200}] {
             catch {$client message EmitMessagePatch $chat $ts}
         }
+    }
+
+    # A row put into a thread late (messagestore:<Threaded>): as OnInserted.
+    method OnThreaded {args} {
+        $self OnInserted -jid [dict getdef $args -jid ""] \
+            -timestamps [list [dict getdef $args -timestamp ""]]
     }
 
     # A row retracted (messagestore:<Retracted>, a room's moderation too):
@@ -967,6 +976,19 @@ tacky::type tacky_webxdc {
             set src [dict getdef [dict get $Archives $key] asked ""]
         }
         if {$src eq ""} { set src [$self AppSource $chat $appId] }
+        # A host asking for one message's card (-id): answered only when that
+        # message is the widget the instance serves (a later .xdc of the
+        # thread, a clear one in an encrypted chat, is no app).
+        if {[dict getdef $opts -id ""] ne ""} {
+            set at ""
+            if {[$client has message]} {
+                set at [$client message messagestore stampOf $chat [dict get $opts -id]]
+            }
+            if {$at eq "" || $at != [lindex $src 3]} {
+                return -code error -errorcode {WEBXDC NO_APP} \
+                    "webxdc $what: no app: that message is not the app of instance $appId in $chat"
+            }
+        }
         if {!$given} {
             set e [$self CacheGet $key]
             if {$e ne "" && [dict get $e from] eq "host"} { return $e }

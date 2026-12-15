@@ -1476,7 +1476,7 @@ tacky::type tacky_messagestore {
     # derived from it unless given.
     method setP2pRow {chatJid ts args} {
         array set opts {-body "" -attachments "" -media "" -server_id "" \
-            -origin_id "" -raw_xml "" -fail_reason ""}
+            -origin_id "" -raw_xml "" -fail_reason "" -thread "" -thread_parent ""}
         array set opts $args
         set timestamp [Int $ts]
         if {$opts(-media) eq "" && $opts(-attachments) ne ""} {
@@ -1495,6 +1495,22 @@ tacky::type tacky_messagestore {
                 raw_xml=COALESCE($raw_xml, raw_xml),
                 fail_reason=COALESCE($fail_reason, fail_reason)
             WHERE account_id=$account AND chat_jid=$chatJid AND timestamp=$timestamp}
+        # The XEP-0201 thread the announcement names (-thread, -thread_parent):
+        # taken by a row in none only, never moving a row from one thread
+        # to another.
+        if {$opts(-thread) ne ""} {
+            set thread $opts(-thread)
+            set threadParent $opts(-thread_parent)
+            $db eval {UPDATE chat_message SET thread=$thread, thread_parent=$threadParent
+                WHERE account_id=$account AND chat_jid=$chatJid AND timestamp=$timestamp
+                  AND thread=''}
+            # Told on the bus as a row stored is (webxdc.tcl: a widget that
+            # joined an instance's thread late may be older than its pin).
+            if {[$db changes] && $options(-client) ne ""} {
+                catch {$options(-client) bus publish messagestore:<Threaded> \
+                    -jid $chatJid -timestamp $timestamp}
+            }
+        }
         return
     }
 

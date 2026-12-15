@@ -9363,7 +9363,9 @@ tacky::type tacky_message {
     # the offer made takes the message's ids, its stanza and, when the row
     # has none, the share's thumbnail (a JET offer names none; the
     # announcement brings it inside the OMEMO 2 envelope) rather than a
-    # second row being inserted. The session is the share's <jinglepub/>,
+    # second row being inserted, and its XEP-0201 thread when the row is in
+    # none (a WebXDC app's instance id: the session-initiate carries no
+    # thread). The session is the share's <jinglepub/>,
     # or under the legacy OMEMO profile, whose element carries the body
     # alone, the bare <jinglepub/> beside it (BuildMessageStanza). Only from the device the session was with:
     # anyone else naming its sid merges nothing. Under the legacy profile
@@ -9442,10 +9444,19 @@ tacky::type tacky_message {
             set changed 1
         }
         if {$changed} { set attOpts [list -attachments [lreplace $atts 0 0 $att]] }
+        # The file's XEP-0201 thread: a session-initiate carries none
+        # (XEP-0234's <file/> has no place for it), the announcement does,
+        # as the sender's row has it (SendAnnouncement) -- a WebXDC app's
+        # instance id among them. A row already in a thread keeps it.
+        set threadOpts {}
+        if {[dict getdef $msg thread ""] ne ""} {
+            set threadOpts [list -thread [dict get $msg thread] \
+                -thread_parent [dict getdef $msg thread_parent ""]]
+        }
         $messagestore setP2pRow $chatJid $ts \
             -server_id [dict getdef $msg server_id ""] \
             -origin_id [dict getdef $msg origin_id ""] \
-            -raw_xml [dict getdef $msg raw_xml ""] {*}$attOpts
+            -raw_xml [dict getdef $msg raw_xml ""] {*}$attOpts {*}$threadOpts
         $self EmitMessagePatch $chatJid $ts
         return 1
     }
