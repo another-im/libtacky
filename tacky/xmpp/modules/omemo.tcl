@@ -9917,20 +9917,51 @@ tacky::type tacky_omemo {
         set DecisionsOf {}
         if {[catch {$store module_prefix $accountId $::xmpp::client::omemo::DECISION_MODULE ""} rows]} return
         set DecisionStones {}
+        # A stamp more than the sync store's bound past now (GC_SKEW_US,
+        # sync TooFar), kept before 1.4.0 bounded the store's clock, counts
+        # as now; a decision stamped ahead of now as taken now (`at`,
+        # AtmInOrder). Saved so.
+        set now [tacky::clock microseconds]
+        set most [expr {$now + $::tacky_sync::GC_SKEW_US}]
+        set healed {}
         foreach {key value} $rows {
             set d [encoding convertfrom utf-8 $value]
             if {[llength $key] == 3 && [lindex $key 0] eq "gone"} {
-                if {[string is entier -strict $d]} { dict set DecisionStones [lrange $key 1 2] $d }
+                if {[string is entier -strict $d]} {
+                    if {$d > $most} {
+                        set d $now
+                        lappend healed $key $d
+                    }
+                    dict set DecisionStones [lrange $key 1 2] $d
+                }
                 continue
             }
-            if {[catch {dict get $d ts}] || [llength $key] != 2} continue
+            if {[catch {dict get $d ts} ts] || [llength $key] != 2} continue
+            if {[string is entier -strict $ts] && $ts > $now && ![dict exists $d at]} {
+                dict set d at $now
+                if {$ts > $most} { dict set d ts $now }
+                lappend healed $key $d
+            }
             dict set Decisions $key $d
             dict set DecisionsOf [lindex $key 0] $key 1
         }
+        foreach {key d} $healed {
+            catch {$self PutText $::xmpp::client::omemo::DECISION_MODULE $key $d}
+        }
     }
 
+    # A decision kept carries `at`, when it was taken here (this device's
+    # clock, microseconds): its stamp, or now when the stamp is later (a
+    # clock ahead made it). Never synced; AtmInOrder orders trust messages
+    # by it.
     method PutDecision {jid dev d} {
         set k [list $jid $dev]
+        set old [dict getdef $Decisions $k {}]
+        if {![dict exists $d at] || $old eq "" || [dict get $old ts] != [dict get $d ts]} {
+            set now [tacky::clock microseconds]
+            set ts [dict get $d ts]
+            dict set d at [expr {$ts > $now ? $now : $ts}]
+        }
         dict set Decisions $k $d
         dict set DecisionsOf $jid $k 1
         catch {$self PutText $::xmpp::client::omemo::DECISION_MODULE $k $d}
@@ -9989,8 +10020,14 @@ tacky::type tacky_omemo {
         # last decision about the device and 1.3.10's last list (TrustSyncTs).
         set ts [tacky::clock microseconds]
         catch { set ts [[$self SyncTier] Tick] }
+        # Each floor at most as far past now as the store's clock follows
+        # (half GC_SKEW_US, sync Saw): a stamp kept from a clock further
+        # ahead does not carry this decision there, and the entry takes
+        # the decision's own stamp.
+        set most [expr {[tacky::clock microseconds] + $::tacky_sync::GC_SKEW_US / 2}]
         set floors [list [dict getdef $kept ts 0] [$self TrustSyncTs]]
         foreach floor $floors {
+            if {$floor > $most} { set floor $most }
             if {$ts <= $floor} { set ts [expr {$floor + 1}] }
         }
         set d [dict create fp $fp state $state ts $ts done 1]
@@ -10785,9 +10822,15 @@ tacky::type tacky_omemo {
             set kept [dict getdef $Decisions [list $jid $dev] {}]
             # A blind trust is no floor for a trust: a verification may
             # always follow it.
+            # The decision counts from when it was taken here (`at`,
+            # PutDecision), never later than now: its stamp may run up to a
+            # day ahead (the sync store's clock), and a trust message sent
+            # since must still count.
             if {$kept ne "" && [dict get $kept fp] eq $pin
                     && !($state eq "trusted" && [dict get $kept state] eq "blind")} {
-                set floor [dict get $kept ts]
+                set floor [dict getdef $kept at [dict get $kept ts]]
+                set now [tacky::clock microseconds]
+                if {$floor > $now} { set floor $now }
             }
         }
         set last [$self AtmText at]
