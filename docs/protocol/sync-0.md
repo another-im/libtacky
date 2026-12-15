@@ -183,12 +183,23 @@ newer one.
   days plus a day.
 - An entry of a bucket from the node that this device does not hold,
   stamped below this device's own `gc` of the bucket, from a copy whose
-  `gc` is behind that, is not taken nor told (since 1.4.0): it is one
-  deleted and forgotten here, served again in an older item or by a device
-  that has not read ours; this device's copy goes up over it. A bucket
-  emptied here keeps its `gc`. An entry a device away longer than 90
-  days wrote and never put up, stamped below that horizon, is lost the
-  same way.
+  `gc` is behind that and that was sealed at or before the moment this
+  device's `gc` moved (its compaction, or the item that brought the
+  `gc`), is not taken nor told (since 1.4.0): it is one deleted and
+  forgotten here, served again in an older item; this device's copy goes
+  up over it (one publish for each such item served). A copy sealed since
+  with no `gc` (put up over an item its device could not read) or an
+  older one is a device's that has not read ours, and its entries are
+  taken. A bucket emptied here keeps its `gc`. An entry a device away
+  longer than 90 days wrote and never put up, stamped below that horizon,
+  is lost the same way.
+- Two windows are left. A device that compacts a bucket past an old
+  list's element (§7.5) while another device moves that element in, each
+  before reading the other, drops it on both: the mover's entry goes for
+  the compacting copy, sealed after its own. And a device without these
+  rules (1.4.0's release candidates, a 1.3.10 device on the open tier)
+  takes an older item served again and puts what it brought back up with
+  a current `gc`, which every device then takes as a live entry.
 - A copy published over an item its publisher could not read (unverified,
   its fetch failed with an error other than `item-not-found` in that
   session, or unreadable past the two minutes or its signer gone, below)
@@ -317,7 +328,10 @@ Rules:
 - The store is sealed: the server sees the node, the bucket ids, sizes,
   stamps and the recipient device ids, not the keys or values. It cannot
   plant or alter an item (signed, [sealed-1.md §7](sealed-1.md#7-security-considerations)).
-  It can withhold or delete items; a replay is harmless (§4).
+  It can withhold or delete items; a replay is harmless (§4) while every
+  device of the account has 1.4.0's rules: a device without them (a
+  1.3.10 one on the open tier) can take an older item served again and
+  put its entries back up for all.
 - A copy put up over an item its publisher could not read carries no
   `gc` for 90 days (§4), so a device the publisher does not verify, or
   whose item it cannot open, never loses entries to that publisher's
