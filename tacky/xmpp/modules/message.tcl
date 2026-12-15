@@ -674,10 +674,17 @@ tacky::type tacky_message {
     variable ActionPicks {}
     typevariable ActionPicksMax 1024
     # XEP-0439: our presses a bounce may still name (select_action,
-    # ActionBounced): stanza id -> {chat message_id id at}, the newest
-    # ActionPressesMax.
+    # ActionBounced, ActionPmBounced, ActionAnswered): stanza id -> {chat
+    # to message_id id at} (`to` where it went: the chat, or a room's
+    # occupant), the newest ActionPressesMax.
     variable ActionPresses {}
     typevariable ActionPressesMax 64
+    # How long after a press its sender's <answer/> is taken as one (keyboard/1).
+    typevariable AnswerWindowUs 300000000
+    # The answers that consumed a press (ActionAnswered): the answer's own
+    # stanza id -> {id from at}, so the same answer delivered again is
+    # known; ActionPressesMax.
+    variable AnsweredPresses {}
     typevariable EditSendsMax 64
     # The constructor's `preserve_history` sweep (SweepKept), pending.
     variable SweepTimer ""
@@ -4853,6 +4860,12 @@ tacky::type tacky_message {
         }
         # The session is alive this moment (the next offline floor).
         $self NoteActivity
+        # keyboard/1: a sender's answer to a press of ours (a bot's toast),
+        # told, not stored; one answering no press of ours is a message.
+        if {!$isOwn && [xsearch $stanza -get @type] in {chat normal ""}} {
+            set ans [lindex [xsearch $stanza answer -ns https://ns.another.im/keyboard/1] 0]
+            if {$ans ne "" && [$self ActionAnswered $stanza $ans]} return
+        }
         # XEP-0439: a press of a button of ours, no message of the chat.
         if {!$isOwn && ![IsRoomChatJid $chatJid]
                 && [xsearch $stanza -get @type] in {chat normal ""}
@@ -10886,6 +10899,8 @@ tacky::type tacky_message {
     method PmBounced {roomJid fromNick stanza} {
         set id [xsearch $stanza -get @id]
         if {$id eq "" || $roomJid eq "" || ![$client has muc]} { return 0 }
+        # A press of ours to an occupant (select_action): no row to fail, told.
+        if {[$self ActionPmBounced $roomJid $fromNick $stanza]} { return 1 }
         set chat ""
         foreach c [$messagestore ownIdChats $id \
                 [expr {[tacky::clock microseconds] - $BounceWindowUs}]] {
@@ -11780,9 +11795,6 @@ tacky::type tacky_message {
         set args [$self RowArgs $args 1 -message_id]
         array set opts $args
         set chatJid $opts(-chat)
-        if {[IsRoomChatJid $chatJid]} {
-            error "select_action: no quick responses in a room"
-        }
         set row [$messagestore rowAt $chatJid $opts(-timestamp)]
         if {$row eq "" || [dict get $row kind] ne "message" || [dict get $row retracted]
                 || [dict get $row own_id] ne ""} {
@@ -11798,14 +11810,141 @@ tacky::type tacky_message {
             if {[dict getdef $a id ""] eq $opts(-id)} { set found 1; break }
         }
         if {!$found} { error "select_action: the message offers no action \"$opts(-id)\"" }
+        # A room's message (since 1.4.0): the press goes to its sender, the
+        # occupant, as a private message (XEP-0045 7.5, with the muc#user
+        # <x/>), never to the room, where every member and the archive
+        # would read it; under the nick the row came with. The room says
+        # when nobody holds it now (a bounce: <ActionRefused>).
+        set to $chatJid
+        set room 0
+        if {[IsRoomChatJid $chatJid]} {
+            # A room's row keeps the nick in from_jid (room/nick).
+            set nick [dict get $row from_resource]
+            if {$nick eq "" && [catch {jid resource [dict get $row from_jid]} nick]} {
+                set nick ""
+            }
+            if {$nick eq ""} { error "select_action: the message names no occupant" }
+            set roomJid [regsub {\?join$} $chatJid {}]
+            # The press goes to the occupant who sent the row, never to
+            # whoever holds its nick now (the bot gone, a member renamed
+            # to its name): by the row's occupant id where it has one,
+            # else only while the nick's holder has been there since the
+            # row came (PressHolder).
+            set occ [dict getdef $row occupant_id ""]
+            if {![$self PressHolder $roomJid $nick $occ [dict get $row timestamp]]} {
+                error "select_action: the sender is no longer in the room"
+            }
+            set to $roomJid/$nick
+            set room 1
+        } else {
+            set occ ""
+        }
         set wid [new_wire_id]
-        dict set ActionPresses $wid [dict create chat $chatJid message_id [dict get $row id] \
+        dict set ActionPresses $wid [dict create chat $chatJid to $to occ $occ message_id [dict get $row id] \
             id $opts(-id) at [tacky::clock microseconds]]
         if {[dict size $ActionPresses] > $ActionPressesMax} { DropOldestKey ActionPresses }
-        $client write [j message -to $chatJid -type chat -id $wid {
+        $client write [j message -to $to -type chat -id $wid {
             j action-selected -ns urn:xmpp:tmp:quick-response -id $opts(-id)
+            if {$room} { j x -ns http://jabber.org/protocol/muc#user }
         }]
         return
+    }
+
+    # Whether the occupant now under $nick in $roomJid is the one who sent
+    # a row at $ts: with the row's occupant id $occ (XEP-0421), the
+    # present holder's must be it; a room that gave the row none can tell
+    # only by presence, so the holder must have been there since before
+    # the row (muc HereSince, as XEP-0308 corrections by nick go: a nick
+    # left and taken again is somebody else). Nobody under the nick: 0.
+    method PressHolder {roomJid nick occ ts} {
+        if {[catch {$client muc occupant -jid $roomJid -nick $nick} holder] || $holder eq ""} {
+            return 0
+        }
+        if {$occ ne ""} {
+            return [expr {[dict getdef $holder occupant_id ""] eq $occ}]
+        }
+        if {[catch {$client muc HereSince -jid $roomJid -nick $nick} since]
+                || ![string is entier -strict $since]} { return 0 }
+        expr {$since <= $ts}
+    }
+
+    # The press of ours a private message of a room refused (PmBounced:
+    # an error from the room, or from $nick in it, naming the press's id):
+    # told as message <ActionRefused>; 1 when it named one, else 0.
+    method ActionPmBounced {roomJid nick stanza} {
+        set id [xsearch $stanza -get @id]
+        if {$id eq "" || ![dict exists $ActionPresses $id]} { return 0 }
+        set p [dict get $ActionPresses $id]
+        if {![IsRoomChatJid [dict get $p chat]]} { return 0 }
+        set to [dict get $p to]
+        if {[jid norm [jid bare $to]] ne $roomJid} { return 0 }
+        if {$nick ne "" && [jid resource $to] ne $nick} { return 0 }
+        set serr [stanza_error $stanza]
+        set condition [dict get $serr condition]
+        if {$condition eq "unknown"} { set condition delivery }
+        dict unset ActionPresses $id
+        $client emit message <ActionRefused> -chat [dict get $p chat] \
+            -message_id [dict get $p message_id] -id [dict get $p id] \
+            -condition $condition -text [dict get $serr text]
+        return 1
+    }
+
+    # The words a sender answered a press of ours with (keyboard/1's
+    # <answer action/>, docs/protocol/keyboard-1.md; a bot's toast or
+    # alert over a gateway): a message from where the press went -- the
+    # contact (any of its resources), or in a room the occupant it went to,
+    # by the same room/nick -- naming the pressed action, within
+    # AnswerWindowUs of the press. Told as message <ActionAnswered> and not
+    # stored; 1 when it answered a press of ours, else 0 (the message is
+    # then an ordinary one: an answer to a press made elsewhere, or late).
+    method ActionAnswered {stanza node} {
+        set id [xsearch $node -get @action]
+        if {![QuickWord $id]} { return 0 }
+        set from [xsearch $stanza -get @from]
+        if {$from eq "" || ![jid valid $from]} { return 0 }
+        set now [tacky::clock microseconds]
+        set sid [xsearch $stanza -get @id]
+        set hit ""
+        dict for {wid p} $ActionPresses {
+            if {[dict get $p id] ne $id} continue
+            if {$now - [dict get $p at] > $AnswerWindowUs} continue
+            # A press to an occupant (a room's message, or a room's private
+            # chat) is answered by that occupant alone; one to a contact by
+            # any of its resources.
+            set to [dict get $p to]
+            if {[jid norm [jid bare $from]] ne [jid norm [jid bare $to]]} continue
+            if {[jid resource $to] ne "" && [jid resource $from] ne [jid resource $to]} continue
+            # A room occupant's: still the one the press went to (PressHolder
+            # by its occupant id, else held since the press).
+            if {[IsRoomChatJid [dict get $p chat]]
+                    && ![$self PressHolder [jid norm [jid bare $to]] [jid resource $to] \
+                        [dict getdef $p occ ""] [dict get $p at]]} continue
+            set hit $wid
+        }
+        if {$hit eq ""} {
+            # No press of ours waits for it: the same answer again (its own
+            # stanza id and sender, a re-delivery) for a press it consumed
+            # was shown already, and is neither told nor stored. Anything
+            # else is an ordinary message.
+            if {$sid ne "" && [dict exists $AnsweredPresses $sid]} {
+                set p [dict get $AnsweredPresses $sid]
+                if {[dict get $p id] eq $id && $now - [dict get $p at] <= $AnswerWindowUs
+                        && [string tolower [dict get $p from]] eq [string tolower $from]} { return 1 }
+            }
+            return 0
+        }
+        set p [dict get $ActionPresses $hit]
+        dict unset ActionPresses $hit
+        if {$sid ne ""} {
+            dict unset AnsweredPresses $sid
+            dict set AnsweredPresses $sid [dict create id $id from $from at $now]
+            if {[dict size $AnsweredPresses] > $ActionPressesMax} { DropOldestKey AnsweredPresses }
+        }
+        set text [QuickAnswerText [xsearch $stanza body -get body]]
+        set alert [expr {[xsearch $node -get @alert] in {1 true}}]
+        $client emit message <ActionAnswered> -chat [dict get $p chat] \
+            -message_id [dict get $p message_id] -id $id -text $text -alert $alert -from $from
+        return 1
     }
 
     # A bounce of a press of ours (select_action) from the chat it went to:
@@ -15812,8 +15951,8 @@ tacky::type tacky_message {
         # XEP-0439: a correction carries the message's whole set of actions
         # and responses (a bot editing its keyboard); none takes them away.
         # Their fallback lines go from the words as the message's do.
-        set quick [expr {[IsRoomChatJid $chatJid] ? "" : [ParseQuick $plainNode]}]
-        set quickFors [expr {$quick ne "" ? "urn:xmpp:tmp:quick-response" : ""}]
+        set quick [ParseQuick $plainNode [IsRoomChatJid $chatJid]]
+        set quickFors [QuickFors $quick]
         dict set columns quick $quick
         # Files (XEP-0447, XEP-0385, XEP-0066): a correction that brings
         # them to a row holding none (a gateway's notice of a file it could
@@ -15835,7 +15974,7 @@ tacky::type tacky_message {
         } else {
             if {$quickFors ne ""} {
                 set fbR [reply::fallback_ranges $plainNode $wireBody \
-                    [list {*}[expr {$replyId ne "" ? "urn:xmpp:reply:0" : ""}] $quickFors]]
+                    [list {*}[expr {$replyId ne "" ? "urn:xmpp:reply:0" : ""}] {*}$quickFors]]
                 if {[llength $fbR]} { set body [reply::strip_ranges $wireBody $fbR] }
             }
             if {![dict exists $columns poll] && ![dict exists $columns location]} {
@@ -16349,7 +16488,8 @@ tacky::type tacky_message {
         if {[catch {dict size $held}]} { set held {} }
         expr {[dict get $columns quick] ne ""
               || [llength [dict getdef $held actions {}]]
-              || [llength [dict getdef $held responses {}]]}
+              || [llength [dict getdef $held responses {}]]
+              || [llength [dict getdef $held keyboard {}]]}
     }
 
     method ApplyRetractVerdict {chatJid verdict} {
@@ -16856,10 +16996,11 @@ tacky::type tacky_message {
             lappend fallbackFors https://ns.another.im/spans/0
         }
         # XEP-0439: the buttons a client without it reads as text lines are
-        # marked for it; the row keeps the actions and responses instead
-        # (not in a room's chat, where nothing answers them yet).
-        set quick [expr {[IsRoomChatJid $chatJid] ? "" : [ParseQuick $msgNode]}]
-        if {$quick ne ""} { lappend fallbackFors urn:xmpp:tmp:quick-response }
+        # marked for it; the row keeps the actions and responses instead (a
+        # room's chat its actions alone, since 1.4.0), and the link lines of
+        # a keyboard/1 layout it took whole.
+        set quick [ParseQuick $msgNode [IsRoomChatJid $chatJid]]
+        lappend fallbackFors {*}[QuickFors $quick]
         # XEP-0428 for XEP-0066: the url a sender put in the body for a
         # reader without OOB (Fluux: "caption\nurl", the url's range
         # marked) is not caption text where the OOB is the attachment we
@@ -18575,7 +18716,17 @@ proc ParseCallInvite {msgNode} {
 # characters); at most 128 marks are read, the first for an action id or a
 # response value counting; a mark naming none of the message's buttons is
 # nothing. Who may be asked is mtprotoapps.tcl's to check (the row's sender).
-proc ParseQuick {msgNode} {
+#
+# Since 1.4.0 in a room's chat too ($room 1), for its actions alone: an
+# occupant's buttons (a bot in a gateway's group) are pressed with a private
+# message to that occupant (select_action); the responses of a room's
+# message are left out, since choosing one would post to every member.
+# And since 1.4.0 the message's <keyboard xmlns='https://ns.another.im/keyboard/1'/>
+# (docs/protocol/keyboard-1.md) lays the buttons out in rows, with link
+# buttons in their place: `keyboard`, KeyboardRows' rows, beside the
+# actions, and `keyboard_whole` 1 when every link button of it was taken
+# (its fallback lines may then go from the words).
+proc ParseQuick {msgNode {room 0}} {
     set actions {}
     set responses {}
     foreach node [xsearch $msgNode * -ns urn:xmpp:tmp:quick-response] {
@@ -18588,6 +18739,7 @@ proc ParseQuick {msgNode} {
                 lappend actions [dict create id $id label $label]
             }
             response {
+                if {$room} continue
                 set value [xsearch $node -get @value]
                 if {![QuickWord $value] || [llength $responses] >= 64} continue
                 set label [QuickLabel [xsearch $node -get @label]]
@@ -18596,8 +18748,14 @@ proc ParseQuick {msgNode} {
             }
         }
     }
-    if {![llength $actions] && ![llength $responses]} { return "" }
-    lassign [WebappMarks $msgNode] actionRefs responseRefs
+    lassign [KeyboardRows $msgNode $actions] rows whole
+    if {![llength $actions] && ![llength $responses] && ![llength $rows]} { return "" }
+    # A room's buttons open no web app (mtprotoapps asks only a 1:1 bot).
+    if {$room} {
+        lassign {{} {}} actionRefs responseRefs
+    } else {
+        lassign [WebappMarks $msgNode] actionRefs responseRefs
+    }
     if {[dict size $actionRefs]} {
         set actions [lmap a $actions {
             set id [dict get $a id]
@@ -18618,7 +18776,91 @@ proc ParseQuick {msgNode} {
             set r
         }]
     }
-    dict create actions $actions responses $responses
+    set q [dict create actions $actions responses $responses]
+    if {[llength $rows]} {
+        dict set q keyboard $rows
+        dict set q keyboard_whole $whole
+    }
+    return $q
+}
+
+# An answer's words as shown (ActionAnswered): cleaned of control and
+# bidi-override characters but for line breaks, at most 1024 characters.
+proc QuickAnswerText {s} {
+    set s [regsub -all {[\u0000-\u0009\u000b-\u001f\u007f-\u009f\u200b-\u200f\u202a-\u202e\u2060-\u2069\ufeff]+} $s " "]
+    set s [string trim $s]
+    if {[string length $s] > 1024} { set s "[string trimright [string range $s 0 1022]]…" }
+    return $s
+}
+
+# The XEP-0428 namespaces whose fallback lines a message offering $quick
+# (ParseQuick's) goes without: urn:xmpp:tmp:quick-response's, and
+# keyboard/1's (its link lines) when every link button was taken.
+proc QuickFors {quick} {
+    if {$quick eq ""} { return {} }
+    set fors urn:xmpp:tmp:quick-response
+    if {[llength [dict getdef $quick keyboard {}]] && [dict getdef $quick keyboard_whole 0]} {
+        lappend fors https://ns.another.im/keyboard/1
+    }
+    return $fors
+}
+
+# The rows of a <message>'s <keyboard xmlns='https://ns.another.im/keyboard/1'/>
+# (the first that is a direct child; docs/protocol/keyboard-1.md), each a
+# list of buttons, {action ID} naming one of $actions (ParseQuick's) or
+# {url URL label LABEL} a link button: {rows whole}, whole 0 when a link
+# button was left out. A button naming no action of the message is
+# nothing; a link is an http or https URL of at most 2048 characters with
+# no space or control character in it (QuickLink), and its label is
+# cleaned and cut as an action's (one that cleans to nothing shows the
+# URL). At most 16 rows of 8 buttons, 100 buttons in all; rows left
+# empty are dropped, and an action named twice counts once. Actions the
+# keyboard names nowhere are a host's to draw after the rows.
+proc KeyboardRows {msgNode actions} {
+    set kb [lindex [xsearch $msgNode keyboard -ns https://ns.another.im/keyboard/1] 0]
+    if {$kb eq ""} { return [list {} 1] }
+    set ids [lmap a $actions { dict get $a id }]
+    set rows {}
+    set whole 1
+    set n 0
+    set named {}
+    foreach rowNode [dict getdef $kb children {}] {
+        if {[dict getdef $rowNode tag ""] ne "row"} continue
+        if {[dict getdef $rowNode ns ""] ni {"" https://ns.another.im/keyboard/1}} continue
+        if {[llength $rows] >= 16} break
+        set row {}
+        foreach b [dict getdef $rowNode children {}] {
+            if {[dict getdef $b tag ""] ne "button"} continue
+            if {[dict getdef $b ns ""] ni {"" https://ns.another.im/keyboard/1}} continue
+            set id [xsearch $b -get @action]
+            set url [xsearch $b -get @url]
+            if {$id ne "" && $url eq ""} {
+                if {$id ni $ids || [dict exists $named $id]} continue
+                if {[llength $row] >= 8 || $n >= 100} continue
+                dict set named $id 1
+                lappend row [dict create action $id]
+                incr n
+            } elseif {$url ne "" && $id eq ""} {
+                if {![QuickLink $url] || [llength $row] >= 8 || $n >= 100} {
+                    set whole 0
+                    continue
+                }
+                set label [QuickLabel [xsearch $b -get @label]]
+                if {$label eq ""} { set label [QuickLabel $url] }
+                lappend row [dict create url $url label $label]
+                incr n
+            }
+        }
+        if {[llength $row]} { lappend rows $row }
+    }
+    list $rows $whole
+}
+# A link button's URL (KeyboardRows): http or https, a host, at most 2048
+# characters, no whitespace, control or bidi-override character.
+proc QuickLink {s} {
+    expr {[string length $s] <= 2048
+          && [regexp -nocase {^https?://[^/?#\s@]+([/?#]\S*)?$} $s]
+          && ![regexp {[\u0000-\u0020\u007f-\u009f\u200b-\u200f\u202a-\u202e\u2060-\u2069\ufeff]} $s]}
 }
 # The web app marks (mtproto/1's <webapps/>) of a <message>: {actionRefs
 # responseRefs}, each a dict of an action id (a response value) to its ref,

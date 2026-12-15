@@ -89,16 +89,17 @@ test quickresponse-bad-entries-left-out {an action with no id or one with a bidi
         list [dict get $m content body] [dict get $m actions] [dict exists $m responses]
     } -result {menu {{id ok label {two lines}}} 0}
 
-test quickresponse-not-in-a-room {a room's chat keeps no actions, and its fallback lines stay in the body} \
+test quickresponse-room-keeps-actions-not-responses {since 1.4.0 a room's chat keeps an occupant's actions, its fallback lines gone, and never its responses} \
     {*}$qr_common -body {
         set row [$::_client message ParseMessage [j message -type groupchat \
                 -from room@muc.example/bot -id g1 {
             j body -body "Pick: \[Yes\]"
             j action -ns $::NS_QR -id y -label Yes
+            j response -ns $::NS_QR -value Menu
             j fallback -ns urn:xmpp:fallback:0 -for $::NS_QR { j body -start 6 -end 11 }
         }] -chat_jid room@muc.example?join -timestamp 1 -server_id "" -own_id "" -origin_id ""]
         list [dict get $row body] [dict get $row quick]
-    } -result {{Pick: [Yes]} {}}
+    } -result {Pick: {actions {{id y label Yes}} responses {}}}
 
 test quickresponse-kept-across-a-reload {the actions are read back from the store as they came} \
     {*}$qr_common -body {
@@ -253,7 +254,7 @@ test quickresponse-select-action-of-an-encrypted-message-is-refused {an action a
             [string match *encrypted* $err] [llength [$::_client conn get_written]]
     } -result {1 1 0}
 
-test quickresponse-select-action-refusals {an id the message does not offer, a message not stored and a room's chat are refused, nothing sent} \
+test quickresponse-select-action-refusals {an id the message does not offer, a message not stored and a room's chat with no such message are refused, nothing sent} \
     {*}$qr_common -body {
         qr_feed_keyboard
         set ts [dict get [qr_row] timestamp]
