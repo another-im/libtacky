@@ -1643,7 +1643,6 @@ namespace eval ::tacky::core::wire {
         edit_attention_minutes {type int default 60 scope installation min 0 max 525600}
         edit_attention_percent {type int default 30 scope installation min 0 max 100}
         file_direct_fallback {type bool default 1 scope installation}
-        file_never_plain {type bool default 1 scope installation}
         file_transfer_p2p {type bool default 0 scope installation}
         file_transfer_ports {type string default {} scope installation}
         first_sync_days {type int default 30 scope installation min 1 max 3650}

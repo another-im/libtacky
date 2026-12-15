@@ -593,7 +593,7 @@ test jinglefile-known-over-the-limit-is-not-tried {a file over the server's know
         tacky setting set -key file_direct_fallback -value ""
         set ::tacky_message::UploadServicesForTest ""
     }
-} -result {{0 failed 1 {file exceeds server limit (1016 > 500)} 0} {0 uploading 1}}
+} -result {{0 failed 1 {file exceeds server limit (1000 > 500)} 0} {0 uploading 1}}
 
 test jinglefile-target-omemo-needs-jet {an OMEMO chat goes direct only to a device with JET and JET-OMEMO, never in the clear} -constraints omemoBuilt \
     {*}$::ftt::common -body {

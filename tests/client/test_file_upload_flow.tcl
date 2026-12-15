@@ -218,7 +218,7 @@ test file-upload-encrypted-share-is-an-aesgcm-url \
     } -result [list 2064 application/octet-stream 1 0 application/octet-stream {done {}} $UPF_GET 12 32 0]
 
 test file-upload-encrypted-hide-0-keeps-the-name \
-    {-hide 0 (a file encrypted only by file_never_plain): the encrypted upload's slot keeps the file's name and type} \
+    {-hide 0: the encrypted upload's slot keeps the file's name and type} \
     {*}$upf_env -body {
         upf_upload [upf_file pic.png 2048] -encrypt 1 -hide 0
         upf_serve_disco
@@ -1091,7 +1091,7 @@ test file-upload-peer-of-our-own-domain-or-a-bare-domain-is-no-gateway \
 
 # send_file end to end: a server known to take no upload does not stop a
 # file for a gateway's user (the gateway may), and the message carries the
-# gateway's https GET URL in the clear, file_never_plain notwithstanding.
+# gateway's https GET URL in the clear.
 test file-upload-send-file-to-a-gateway-user-sends-the-gateways-url \
     {send_file to a gateway's user uploads to the gateway in the clear and sends its GET URL as body and OOB} \
     {*}$upf_env -body {
@@ -1305,21 +1305,25 @@ test message-upload-file-plain-answers-url-and-hash-and-sends-nothing \
             [dict get $::upf_staged encrypt] [upf_no_message]
     } -result [list 2048 -7701 {done {}} $UPF_GET 1 0 {0 0}]
 
-test message-upload-file-never-plain-encrypts \
-    {with file_never_plain on (unset) a plaintext chat's file goes up encrypted and the answer is an aesgcm:// url saying encrypt} \
+test message-upload-file-never-plain-is-not-read \
+    {with file_never_plain unset or 1 (no longer read since 1.4.0) a plaintext chat's file goes up in the clear: the https get url, not encrypt} \
     {*}$upf_env -body {
         $::_client omemo set_enabled -jid bob@test.example.com -value 0
-        upf_stage [upf_file pic.png 2048] bob@test.example.com
-        upf_serve_disco
-        set req [upf_request urn:xmpp:http:upload:0]
-        upf_serve_slot
-        set t [lindex [upf_events <Transfer>] 0]
-        tacky file transfer_done -id [dict get $t -id] -status 201 -error ""
-        lassign [aesgcm_parse [dict get $::upf_staged url]] http iv key
-        list [xsearch $req request -get @size] $http [string length $key] \
-            [dict get $::upf_staged encrypt] \
+        tacky setting set -key file_never_plain -value 1
+        try {
+            upf_stage [upf_file pic.png 2048] bob@test.example.com
+            upf_serve_disco
+            set req [upf_request urn:xmpp:http:upload:0]
+            upf_serve_slot
+            set t [lindex [upf_events <Transfer>] 0]
+            tacky file transfer_done -id [dict get $t -id] -status 201 -error ""
+        } finally {
+            tacky setting set -key file_never_plain -value ""
+        }
+        list [xsearch $req request -get @size] [xsearch $req request -get @filename] \
+            [dict get $::upf_staged url] [dict get $::upf_staged encrypt] \
             [$::_client message upload_encrypt -chat bob@test.example.com] [upf_no_message]
-    } -result [list 2064 $UPF_GET 32 1 1 {0 0}]
+    } -result [list 2048 pic.png $UPF_GET 0 0 {0 0}]
 
 test message-upload-file-cancel-is-the-error-cancelled \
     {file cancel -id stops a file upload_file put up, and its answer is the error cancelled} \
@@ -1358,7 +1362,7 @@ test message-upload-file-needs-an-id \
     } -result {1 {upload_file: -id is required, a number} NONE}
 
 test message-upload-encrypt-follows-the-chats-rules \
-    {upload_encrypt says 0 for a plaintext chat with file_never_plain 0, and 1 once it is unset} \
+    {upload_encrypt says 0 for a plaintext chat, file_never_plain 0 or unset (no longer read since 1.4.0)} \
     {*}$upf_env -body {
         $::_client omemo set_enabled -jid bob@test.example.com -value 0
         tacky setting set -key file_never_plain -value 0
@@ -1368,7 +1372,7 @@ test message-upload-encrypt-follows-the-chats-rules \
             tacky setting set -key file_never_plain -value ""
         }
         list $off [$::_client message upload_encrypt -chat bob@test.example.com]
-    } -result {0 1}
+    } -result {0 0}
 
 test message-upload-encrypt-omemo \
     {upload_encrypt says 1 for an OMEMO chat whatever file_never_plain says} \

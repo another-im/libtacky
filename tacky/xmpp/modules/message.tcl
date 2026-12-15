@@ -6984,7 +6984,7 @@ tacky::type tacky_message {
                 j x -ns jabber:x:oob { j url -body $oobUrl }
                 # XEP-0428: a body that is the url stands in for the OOB,
                 # as for the XEP-0447 share below. Not an
-                # aesgcm:// one's, which file_never_plain sends as it is.
+                # aesgcm:// one's, sent as it is.
                 if {!$nobody && $body eq $oobUrl && ![is_media_key_url $oobUrl]} {
                     j fallback -ns urn:xmpp:fallback:0 -for jabber:x:oob { j body }
                 }
@@ -7015,8 +7015,9 @@ tacky::type tacky_message {
             # were. `ExtractAttachments` prefers this one on the way back in.
             if {[dict size $share] > 0 && ![dict getdef $share p2p 0] && !$encWire
                     && !$omemo && [is_media_key_url [dict getdef $share url ""]]} {
-                # An encrypted share without OMEMO (file_never_plain, since
-                # 1.2.9): the aesgcm:// body and OOB, and at most the
+                # An encrypted share without OMEMO (a host's aesgcm:// url;
+                # file_never_plain's from 1.2.9 to 1.4.0-rc4): the
+                # aesgcm:// body and OOB, and at most the
                 # metadata a legacy OMEMO share would carry beside its
                 # ciphertext (legacy_file_metadata) and, since 1.3.0, the
                 # host's tiny PNG (thumb_tiny_parts: at most 32 px and 2 KiB)
@@ -7142,24 +7143,15 @@ tacky::type tacky_message {
         expr {$v eq "1"}
     }
 
-    # The installation setting file_never_plain (since 1.2.9; "0" off,
-    # unset or anything else on): every file we upload is encrypted
-    # (XEP-0454), its aesgcm:// url carrying the key, in a chat without
-    # OMEMO too -- one-to-one, a room, a channel -- so the server keeps
-    # no file in the clear. Without OMEMO the url, key and all, goes in
-    # the clear: it keeps the file from the server's disk, not from
-    # whoever reads the message (the server's operator included). Off,
-    # such a chat uploads in the clear.
-    method NeverPlainFiles {} {
-        set v ""
-        catch {set v [tacky_setting_get $client file_never_plain 1]}
-        expr {$v ne "0"}
-    }
-
-    # Whether a file sent in a chat of $encMode goes up encrypted: under
-    # OMEMO, else as file_never_plain says.
+    # Whether a file sent in a chat of $encMode goes up encrypted: as its
+    # message is, under OMEMO alone. A chat whose message goes in the clear
+    # uploads in the clear (since 1.4.0; from 1.2.9 the installation
+    # setting file_never_plain encrypted it there too, its aesgcm:// key
+    # in the clear beside the link: it kept nothing from whoever reads
+    # the message, the server's archive included, and other clients
+    # showed a link they could not open).
     method UploadEncrypt {encMode {chatJid ""}} {
-        expr {$encMode eq "omemo" || [$self NeverPlainFiles]}
+        expr {$encMode eq "omemo"}
     }
 
     # How much of an encrypted file's name and type its upload slot hides
@@ -7172,7 +7164,7 @@ tacky::type tacky_message {
     # under 0.3 (or whose lists are not all known yet): 0.3 seals the body
     # alone, and Conversations and Gajim tell a picture only by the url's
     # extension and the type the server serves; `0` nothing, for a file
-    # encrypted only by file_never_plain in a chat with neither, whose
+    # encrypted in a chat with neither (a host's aesgcm:// url), whose
     # message goes in the clear with the url as the file's only name.
     method UploadHide {encMode {chatJid ""}} {
         if {$encMode ne "omemo"} { return 0 }
@@ -7192,7 +7184,7 @@ tacky::type tacky_message {
     # The chat `file upload -peer` is told, for a file that goes to the
     # chat's gateway's own upload service when it has one (since 1.2.11):
     # a chat with no encryption of its own. That upload is in the clear
-    # whatever file_never_plain says -- the gateway is the recipient's
+    # -- the gateway is the recipient's
     # side, and nothing of the file lands on our server; an OMEMO chat's
     # file goes encrypted to our own service
     # as ever, since the gateway could not read the message that carries
@@ -7206,7 +7198,7 @@ tacky::type tacky_message {
     # thumb_tiny_parts, adds that PNG inline as the <file/>'s XEP-0264
     # thumbnail, with the original's XEP-0446 <width/> and <height/> when
     # the share knows them, so a reader draws the blurred preview in the
-    # bubble's real box: only for the share file_never_plain sends in a
+    # bubble's real box: only for an aesgcm:// share sent in a
     # chat without OMEMO, whose key is in the clear beside it.
     method LegacySimsNode {share {meta 1} {tiny {}}} {
         set share [dict merge {url "" name "" mime "" size "" duration 0 kind "" \
@@ -8229,11 +8221,10 @@ tacky::type tacky_message {
                 || [$client muc MayHave $toJid http://jabber.org/protocol/muc#stable_id])
             && [$client muc MayHave $toJid urn:xmpp:mam:2])}]
         # An encrypted Matrix chat likewise: each file its own event.
-        # So too an album of encrypted files while file_never_plain is on:
-        # one we upload (a path) or one the host uploaded
-        # encrypted (an aesgcm:// url). An album's announcement in the
-        # clear is the files' thumbnails and hashes, which an encrypted
-        # file keeps to itself.
+        # So too an album the host uploaded encrypted (an aesgcm:// url)
+        # into a chat in the clear: an album's announcement in the clear is
+        # the files' thumbnails and hashes, which an encrypted file keeps
+        # to itself. One we upload (a path) goes up in the clear there.
         # An OMEMO chat whose every device, the recipients' and our own
         # other ones, would be written in OMEMO 2 alone (omemo
         # EnvelopeAlone) keeps the album form, sealed:
@@ -8251,11 +8242,9 @@ tacky::type tacky_message {
         set envelope [expr {$encMode eq "omemo" && [$client has omemo]
             && ![catch {$client omemo EnvelopeAlone $chatJid} alone] && $alone}]
         if {$envelope} { set sealed 0 }
-        if {!$sealed && !$envelope && [$self NeverPlainFiles]} {
-            set atGateway [$client file AtGateway [$self UploadPeer $chatJid $encMode]]
+        if {!$sealed && !$envelope} {
             foreach f $files {
-                set u [dict getdef $f url ""]
-                if {($u eq "" && !$atGateway) || [is_media_key_url $u]} { set sealed 1 }
+                if {[is_media_key_url [dict getdef $f url ""]]} { set sealed 1 }
             }
         }
         # An OMEMO one-to-one chat that has a device on 0.3: the files go
@@ -8355,11 +8344,10 @@ tacky::type tacky_message {
             if {[dict getdef $att url ""] eq ""} {
                 # The chat's gateway's own service when it has one (R1-24 of
                 # the gateway review: the album's files went to our
-                # server in the clear); else ours, encrypted only under
-                # file_never_plain, which keeps an album in the clear only
-                # for a chat at a gateway (send_album's `sealed`). An album
-                # sealed in OMEMO 2 envelopes (encryption `omemo`) goes
-                # encrypted to ours, as an OMEMO chat's single file does.
+                # server in the clear); else ours, in the clear as the
+                # album's message is. An album sealed in OMEMO 2 envelopes
+                # (encryption `omemo`) goes encrypted to ours, as an OMEMO
+                # chat's single file does.
                 set enc [dict getdef $row encryption ""]
                 $client file upload -id $ts -path [dict getdef $att path ""] \
                     -name [dict getdef $att name ""] -encrypt [$self UploadEncrypt $enc $chatJid] \
@@ -9542,8 +9530,8 @@ tacky::type tacky_message {
 
     # A slot of the account's own service for upload_slot.
     method OwnUploadSlot {chatJid encMode name size mime cmd ecb} {
-        # Under OMEMO, and with file_never_plain on in any
-        # chat: the host encrypts into the slot (XEP-0454).
+        # Under OMEMO alone, as its message is: the host encrypts into
+        # the slot (XEP-0454).
         set encrypt [$self UploadEncrypt $encMode $chatJid]
         # A plain file's slot names its name and type, as `file upload`
         # asks for one. An encrypted file for a sealed message (OMEMO:

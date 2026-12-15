@@ -1,10 +1,14 @@
-# file_never_plain (since 1.2.9): with the installation setting unset (on)
-# every file we upload is encrypted (XEP-0454) in a chat without OMEMO
-# too -- one-to-one, a room, a gateway's user -- and the share goes as its
-# aesgcm:// body and OOB alone: no hash, no XEP-0447 or SIMS source, the
-# metadata only as legacy_file_metadata allows, and of thumbnails only the
-# host's tiny PNG (thumb-png of at most 32 px and 2 KiB, since 1.3.0) in a
-# sourceless SIMS. At "0" a plain chat uploads in the clear as before.
+# Files in a chat whose message goes in the clear. From 1.2.9 to
+# 1.4.0-rc4 the installation setting file_never_plain (unset = on)
+# uploaded them encrypted (XEP-0454) there too, the aesgcm:// key in the
+# clear beside the link; since 1.4.0 the setting is no longer read and a
+# file goes up encrypted exactly when its message is (OMEMO): a plain
+# one-to-one chat or room uploads in the clear, with its https body, OOB,
+# XEP-0447 share and SIMS. An aesgcm:// url a host hands to send_file
+# -url in such a chat still goes as its body and OOB alone: no hash, no
+# XEP-0447 or SIMS source, the metadata only as legacy_file_metadata
+# allows, and of thumbnails only the host's tiny PNG (thumb-png of at most
+# 32 px and 2 KiB) in a sourceless SIMS.
 package require tcltest
 namespace import ::tcltest::*
 package require tacky::testhelpers
@@ -87,14 +91,48 @@ proc np_shape {stanza} {
         [llength [xsearch $stanza encrypted]]
 }
 
-test never-plain-one-to-one {unset, a plain one-to-one chat's file goes up encrypted and out as its aesgcm:// body and OOB alone; the row keeps the aesgcm:// url, unencrypted} \
+# Owner's report of 2026-12-15: an album with a caption pasted into a room
+# without OMEMO went out as aesgcm:// links after "Send unencrypted".
+test never-plain-one-to-one {a plain one-to-one chat's file goes up in the clear, file_never_plain 1 notwithstanding (no longer read since 1.4.0): its https body and OOB, XEP-0447 share and SIMS} \
+    {*}$common -body {
+        $::_client omemo set_enabled -jid bob@example.com -value 0
+        tacky setting set -key file_never_plain -value 1
+        try {
+            lassign [np_send bob@example.com https://up.example/pic.png] enc stanza row
+        } finally {
+            tacky setting set -key file_never_plain -value ""
+        }
+        list $enc {*}[np_shape $stanza] [xsearch $stanza x -ns jabber:x:oob url -get body] \
+            [dict get [lindex [dict get $row content attachments] 0] url] \
+            [dict get $row encryption] [dict get $row server_status]
+    } -result {0 0 0 1 1 1 0 https://up.example/pic.png https://up.example/pic.png {} pending}
+
+test never-plain-upload-encrypt {upload_encrypt and upload_slot's encrypt say 0 for a plain chat or room and 1 under OMEMO, whatever file_never_plain says} \
+    {*}$common -body {
+        np_join room@muc.example.com me
+        $::_client omemo set_enabled -jid bob@example.com -value 0
+        $::_client omemo set_enabled -jid room@muc.example.com -value 0
+        $::_client omemo set_enabled -jid carol@example.com -value 1
+        try {
+            lmap v {"" 1 0} {
+                tacky setting set -key file_never_plain -value $v
+                lmap chat {bob@example.com room@muc.example.com carol@example.com} {
+                    tacky message upload_encrypt -acc $acc -chat $chat
+                }
+            }
+        } finally {
+            tacky setting set -key file_never_plain -value ""
+        }
+    } -result {{0 0 1} {0 0 1} {0 0 1}}
+
+test never-plain-aesgcm-url-one-to-one {an aesgcm:// url in a plain one-to-one chat (a host's) goes out as its body and OOB alone; the row keeps it, unencrypted} \
     {*}$common -body {
         $::_client omemo set_enabled -jid bob@example.com -value 0
         lassign [np_send bob@example.com aesgcm://up.example/pic.png#$::np_key] enc stanza row
         list $enc {*}[np_shape $stanza] \
             [string match aesgcm://* [dict get [lindex [dict get $row content attachments] 0] url]] \
             [dict get $row encryption] [dict get $row server_status]
-    } -result {1 1 1 0 0 0 0 1 {} pending}
+    } -result {0 1 1 0 0 0 0 1 {} pending}
 
 test never-plain-legacy-metadata {with legacy_file_metadata 1 the share's name, size and type ride beside it as SIMS, with no thumbnail, hash or source} \
     {*}$common -body {
@@ -112,15 +150,16 @@ test never-plain-legacy-metadata {with legacy_file_metadata 1 the share's name, 
             [llength [xsearch $ref media-sharing sources]] \
             [llength [xsearch $stanza data -ns urn:xmpp:bob]] \
             [string first $::np_key [::tacky::core::xml::write $ref]]
-    } -result {1 pic.png 0 0 0 0 -1}
+    } -result {0 pic.png 0 0 0 0 -1}
 
-test never-plain-room {a room's file goes up encrypted too, its groupchat message the aesgcm:// body and OOB} \
+test never-plain-room {a room without OMEMO uploads its file in the clear: the groupchat message's https body and OOB, XEP-0447 share and SIMS} \
     {*}$common -body {
         np_join room@muc.example.com me
         $::_client omemo set_enabled -jid room@muc.example.com -value 0
-        lassign [np_send room@muc.example.com?join aesgcm://up.example/pic.png#$::np_key] enc stanza row
-        list $enc [xsearch $stanza -get @type] {*}[np_shape $stanza]
-    } -result {1 groupchat 1 1 0 0 0 0}
+        lassign [np_send room@muc.example.com?join https://up.example/pic.png] enc stanza row
+        list $enc [xsearch $stanza -get @type] {*}[np_shape $stanza] \
+            [xsearch $stanza x -ns jabber:x:oob url -get body]
+    } -result {0 groupchat 0 0 1 1 1 0 https://up.example/pic.png}
 
 test never-plain-off {at 0 a plain chat uploads in the clear with its SIMS, XEP-0447 share and thumbnail, as before 1.2.9} \
     {*}$common -body {
@@ -137,7 +176,7 @@ test never-plain-off {at 0 a plain chat uploads in the clear with its SIMS, XEP-
             [llength [xsearch $stanza data -ns urn:xmpp:bob]]
     } -result {0 https://up.example/pic.png 1 1 1}
 
-test never-plain-retry-encrypts {retry_upload of a plain chat's failed file goes up encrypted} \
+test never-plain-retry-plain {retry_upload of a plain chat's failed file goes up in the clear too} \
     {*}$common -body {
         $::_client omemo set_enabled -jid bob@example.com -value 0
         set path [np_file r.png]
@@ -148,12 +187,13 @@ test never-plain-retry-encrypts {retry_upload of a plain chat's failed file goes
             set ts [dict get [np_row bob@example.com] timestamp]
             set failed [dict get [np_row bob@example.com] server_status]
             tacky message retry_upload -acc $acc -chat bob@example.com -id [row_id $acc bob@example.com $ts]
-            list $failed [llength $::uploads] [dict get [lindex $::uploads 1] -encrypt]
+            list $failed [llength $::uploads] [dict get [lindex $::uploads 0] -encrypt] \
+                [dict get [lindex $::uploads 1] -encrypt]
         } finally {
             np_unstub_uploads
             file delete -force [file dirname $path]
         }
-    } -result {failed 2 1}
+    } -result {failed 2 0 0}
 
 # A gateway that cannot open aesgcm:// (tackygram before 0.4.3) refuses
 # the message: the row fails with the gateway's own words, nothing lost.
@@ -174,7 +214,7 @@ test never-plain-gateway-refusal-fails-the-row {a gateway user's aesgcm:// share
         set row [np_row 12345@telegram.example.com]
         list $enc [string match aesgcm://* [xsearch $stanza body -get body]] \
             [dict get $row server_status] [dict getdef $row error ""]
-    } -result {1 1 failed {an encrypted file cannot be sent to Telegram}}
+    } -result {0 1 failed {an encrypted file cannot be sent to Telegram}}
 
 test never-plain-received-plain-aesgcm-is-a-file {a plain message whose body and OOB are an aesgcm:// url is read as the encrypted file it is} \
     {*}$common -body {
@@ -227,14 +267,14 @@ proc np_tiny_shape {stanza} {
 }
 set ::np_jpeg "data:image/jpeg;base64,[binary encode base64 [string repeat j 200]]"
 
-test never-plain-tiny-thumb {a never_plain share in a plain chat carries the host's tiny PNG and the original's size alone in a sourceless SIMS (legacy_file_metadata unset): no name, size, type, JPEG, cid, BoB, hash, XEP-0447 or source} \
+test never-plain-tiny-thumb {an aesgcm:// share (a host's url) in a plain chat carries the host's tiny PNG and the original's size alone in a sourceless SIMS (legacy_file_metadata unset): no name, size, type, JPEG, cid, BoB, hash, XEP-0447 or source} \
     {*}$common -body {
         $::_client omemo set_enabled -jid bob@example.com -value 0
         lassign [np_send bob@example.com aesgcm://up.example/pic.png#$::np_key \
             -thumb $::np_jpeg -thumb-png $::np_tiny -width 640 -height 480] enc stanza row
         list $enc {*}[np_tiny_shape $stanza] \
             [string first $::np_key [::tacky::core::xml::write [np_sims_file $stanza]]]
-    } -result {1 {width height thumbnail} {{1 image/png 3 3}} 0 0 0 0 0 0 -1}
+    } -result {0 {width height thumbnail} {{1 image/png 3 3}} 0 0 0 0 0 0 -1}
 
 test never-plain-tiny-thumb-legacy-metadata {with legacy_file_metadata 1 the SIMS carries the metadata and the tiny PNG, still no JPEG, hash or source} \
     {*}$common -body {
@@ -247,7 +287,7 @@ test never-plain-tiny-thumb-legacy-metadata {with legacy_file_metadata 1 the SIM
             tacky setting set -key legacy_file_metadata -value ""
         }
         list $enc {*}[np_tiny_shape $stanza]
-    } -result {1 {media-type name size width height thumbnail} {{1 image/png 3 3}} 0 0 0 0 0 0}
+    } -result {0 {media-type name size width height thumbnail} {{1 image/png 3 3}} 0 0 0 0 0 0}
 
 test never-plain-tiny-thumb-refused {a PNG over 32 px a side or 2048 bytes, or a JPEG as thumb-png, sends no thumbnail and (legacy_file_metadata unset) no SIMS at all} \
     {*}$common -body {
@@ -285,7 +325,7 @@ test never-plain-tiny-thumb-read-back {our reader of such a stanza, live, keeps 
         }
     } -result {{1 1 3 3 640 480 image} {1 1 3 3 640 480 image}}
 
-test never-plain-tiny-thumb-retry {retry_upload of a failed never_plain file keeps thumb-png: the retried message carries the tiny PNG} \
+test never-plain-tiny-thumb-retry {retry_upload of a failed file keeps thumb-png, and an aesgcm:// url its upload answers: the retried message carries the tiny PNG} \
     {*}$common -body {
         $::_client omemo set_enabled -jid bob@example.com -value 0
         set path [np_file r.png]

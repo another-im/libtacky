@@ -233,12 +233,13 @@ namespace eval ::test::file_int {
             list [set $var] [dict get [$acc file describe -url $aurl] downloaded]
         } -result {{hash mismatch} 0}
 
-    # Since 1.2.9 (file_never_plain, unset is on): a file sent in a chat
-    # without OMEMO goes up encrypted, its aesgcm:// url in the clear; the
-    # other side downloads it over https and the GCM tag holds, so the
-    # server's copy was the ciphertext.
-    test file-int-plain-chat-file-goes-up-encrypted \
-        {in a plain chat romeo's file reaches juliet as an aesgcm:// share, no thumbnail or hash beside it, and her download opens to the same bytes} \
+    # Since 1.4.0 a file sent in a chat without OMEMO goes up in the clear,
+    # as its message goes: an https url, never an aesgcm:// one whose key
+    # would travel in the clear beside it (from 1.2.9 to 1.4.0-rc4
+    # file_never_plain, on by default, encrypted it). At 1 the setting is
+    # no longer read.
+    test file-int-plain-chat-file-goes-up-in-the-clear \
+        {in a plain chat romeo's file reaches juliet as an https share with its hash and OOB, file_never_plain 1 notwithstanding, nothing aesgcm:// on the wire, and her download opens to the same bytes} \
         {*}$common -body {
             variable ROMEO
             variable JULIET
@@ -253,8 +254,13 @@ namespace eval ::test::file_int {
                 set m [dict get $ev -message]
                 if {[llength [dict getdef $m content attachments {}]]} { set $var $m }
             }} $var]]
-            [tacky client $ROMEO] message send_file -chat $JULIET -path $p
-            wait_var $var $::test::file_int::TIMEOUT
+            tacky setting set -key file_never_plain -value 1
+            try {
+                [tacky client $ROMEO] message send_file -chat $JULIET -path $p
+                wait_var $var $::test::file_int::TIMEOUT
+            } finally {
+                tacky setting set -key file_never_plain -value ""
+            }
             tacky unlisten $tag
             set m [set $var]
             set aurl [dict get [lindex [dict get $m content attachments] 0] url]
@@ -267,13 +273,11 @@ namespace eval ::test::file_int {
                 -onerror [list apply {{var m} { set $var $m }} $var]
             wait_var $var $::test::file_int::TIMEOUT
             set back [$acc file read -url $aurl]
-            # Its message goes in the clear, the url its only name: the slot
-            # keeps the file's name (only a sealed chat's hides it, 1.3.0).
-            list [string match aesgcm://127.0.0.1:*/* $aurl] [dict get $m encryption] \
-                [string first urn:xmpp:thumbs:1 $raw] [string first urn:xmpp:hashes:2 $raw] \
-                [set $var] [expr {$back eq $plain}] \
-                [string match */np.png#* $aurl]
-        } -result {1 {} -1 -1 ok 1 1}
+            list [string match https://127.0.0.1:*/*/np.png $aurl] [dict get $m encryption] \
+                [expr {[string first urn:xmpp:hashes:2 $raw] >= 0}] \
+                [expr {[string first jabber:x:oob $raw] >= 0}] [string first aesgcm $raw] \
+                [set $var] [expr {$back eq $plain}]
+        } -result {1 {} 1 1 -1 ok 1}
 
     # Since 1.3.0 there is no personal storage: `-personal 1`, as a host
     # written for it still passes, is ignored, and the file goes to the
@@ -308,13 +312,15 @@ namespace eval ::test::file_int {
                 [expr {$back eq $plain}] [lsort [dict keys $s]] [expr {[dict get $s upload] ne ""}]
         } -result {ok 1 ok 1 {discovered upload upload_max} 1}
 
-    # Since 1.3.0: such a share (file_never_plain, a chat without OMEMO)
-    # carries the host's tiny PNG (thumb-png, at most 32 px and 2 KiB) and
-    # the picture's size in a sourceless SIMS, never its JPEG or hash: the
-    # key is in the clear beside it. Juliet's row has the PNG as its
-    # thumbnail before anything is fetched.
+    # A picture in a plain chat goes up in the clear (since 1.4.0) with
+    # everything a plain share carries: its https url, the XEP-0447 share
+    # and SIMS with the thumbnails (thumb-png named first) and the hash.
+    # Juliet's row has a thumbnail and the picture's size before anything
+    # is fetched. (From 1.3.0 to 1.4.0-rc4 file_never_plain's aesgcm://
+    # share carried the tiny PNG alone; test_never_plain.tcl keeps that
+    # form for an aesgcm:// url a host hands over.)
     test file-int-plain-chat-tiny-thumbnail \
-        {in a plain chat romeo's never_plain picture sent with thumb-png reaches juliet with the tiny PNG as att thumb and the picture's size, no JPEG, hash or XEP-0447 on the wire} \
+        {in a plain chat romeo's picture sent with thumb-png reaches juliet as an https share with a thumbnail and the picture's size, the hash and XEP-0447 on the wire, nothing aesgcm://} \
         {*}$common -body {
             variable ROMEO
             variable JULIET
@@ -339,20 +345,19 @@ namespace eval ::test::file_int {
             file delete -force $dir
             set a [lindex [dict get $m content attachments] 0]
             set raw [[tacky client $JULIET] message raw_xml -chat $ROMEO -id [row_id_of [tacky client $JULIET] $ROMEO [dict get $m timestamp]]]
-            list [string match aesgcm://* [dict get $a url]] \
-                [expr {[dict getdef $a thumb ""] eq $tiny}] \
-                [dict getdef $a thumb_width 0] [dict getdef $a thumb_height 0] \
+            list [string match https://* [dict get $a url]] \
+                [expr {[dict getdef $a thumb ""] ne ""}] \
                 [dict getdef $a width 0] [dict getdef $a height 0] \
                 [expr {[string first urn:xmpp:sims:1 $raw] >= 0}] \
-                [string first image/jpeg $raw] [string first urn:xmpp:hashes:2 $raw] \
-                [string first urn:xmpp:sfs:0 $raw] [string first urn:xmpp:bob $raw]
-        } -result {1 1 3 3 640 480 1 -1 -1 -1 -1}
+                [expr {[string first urn:xmpp:hashes:2 $raw] >= 0}] \
+                [expr {[string first urn:xmpp:sfs:0 $raw] >= 0}] [string first aesgcm $raw]
+        } -result {1 1 640 480 1 1 1 -1}
 
     # Since 1.3.0-beta5: a composer's file put up the moment it is picked
     # (`message upload_file`), with no row and nothing sent, then sent by
     # its url once the user presses Send; the other side opens the same
-    # bytes. In this plain chat with file_never_plain unset it went up
-    # encrypted, as `upload_encrypt` says.
+    # bytes. In this plain chat it went up in the clear, as `upload_encrypt`
+    # says (since 1.4.0; file_never_plain encrypted it before).
     test file-int-upload-file-then-send-by-url \
         {romeo's file put up with upload_file writes no row and sends nothing; send_file -url with its answer then reaches juliet, who opens the same bytes} \
         {*}$common -body {
@@ -398,10 +403,10 @@ namespace eval ::test::file_int {
             set back [$acc file read -url $aurl]
             list $ok [set $rows] [dict get $up encrypt] \
                 [$c message upload_encrypt -chat $JULIET] \
-                [expr {$aurl eq [dict get $up url]}] [string match aesgcm://127.0.0.1:*/* $aurl] \
+                [expr {$aurl eq [dict get $up url]}] [string match https://127.0.0.1:*/* $aurl] \
                 [expr {[dict get $up hash] eq [binary encode base64 [::tacky::crypto::digest sha-256 $plain]]}] \
                 [set $var] [expr {$back eq $plain}]
-        } -result {ok 0 1 1 1 1 1 ok 1}
+        } -result {ok 0 0 0 1 1 1 ok 1}
 
     # Forge #39 (since 1.2.14): a file the host keeps under an ASCII name of
     # its own goes out under the user's, Cyrillic: the slot asks for it, the

@@ -9,11 +9,12 @@
 # so the PUT lands somewhere this test can read. Romeo's device, subscribed
 # to the gateway as a transport's user would be, sends a file to a user
 # behind it: the slot is asked of that user's JID, for the file's own size, and
-# the message carries the plain https GET URL whose bytes are the file's,
-# file_never_plain notwithstanding. A file to Juliet, a contact on the
-# server, goes to the server's service, encrypted (aesgcm://), and the
-# gateway is never asked. A gateway slot whose PUT the HTTP side refuses
-# sends the file once more through the server's service, encrypted.
+# the message carries the plain https GET URL whose bytes are the file's.
+# A file to Juliet, a contact on the server in a chat without OMEMO, goes
+# to the server's service in the clear (since 1.4.0; file_never_plain
+# encrypted it before), and the gateway is never asked. A gateway slot
+# whose PUT the HTTP side refuses sends the file once more through the
+# server's service, in the clear too.
 package require tcltest
 namespace import ::tcltest::*
 package require tacky::testhelpers::integration
@@ -267,8 +268,8 @@ namespace eval ::test::gwup_int {
             [expr {[fetch $body] eq $bytes}]
     } -result [list 1 [list romeo@example.local 4242@[gw] pic.bin 4200] 4242@[gw] 1 1]
 
-    test gwupload-int-a-contacts-file-goes-to-the-server-encrypted \
-        {a file for a contact on the server goes to the server's own service as aesgcm://, the gateway never asked} \
+    test gwupload-int-a-contacts-file-goes-to-the-server-in-the-clear \
+        {a file for a contact on the server in a chat without OMEMO goes to the server's own service as https, the gateway never asked} \
         {*}$common -body {
         variable Slots
         variable ROMEO
@@ -287,15 +288,15 @@ namespace eval ::test::gwup_int {
             }
             expr {$url ne ""}
         }]} { error "juliet got no file" }
-        list [llength $Slots] [string match aesgcm://* $url] [expr {[fetch $url] eq $bytes}]
+        list [llength $Slots] [string match https://* $url] [expr {[fetch $url] eq $bytes}]
     } -result {0 1 1}
 
     # M18 of the gateway review: a PUT to the gateway's slot that the
     # HTTP side refuses goes once more through the account's own service,
-    # encrypted as file_never_plain (unset: 1) says, and the message carries
-    # that aesgcm:// URL.
-    test gwupload-int-a-refused-put-at-the-gateway-goes-through-our-service-encrypted \
-        {a gateway slot whose PUT the server refuses is followed by the account's own slot, the file encrypted, and the message carries its aesgcm:// URL} \
+    # in the clear as the chat's message goes (since 1.4.0), and the
+    # message carries that https URL.
+    test gwupload-int-a-refused-put-at-the-gateway-goes-through-our-service \
+        {a gateway slot whose PUT the server refuses is followed by the account's own slot, and the message carries its https URL} \
         {*}$common -body {
         variable Slots
         variable Messages
@@ -308,7 +309,7 @@ namespace eval ::test::gwup_int {
         [tacky client $ROMEO] message send_file -chat $to -path $path
         if {![until { expr {[llength $Messages] > 0} }]} { error "no message reached the gateway: $Slots" }
         lassign [lindex $Messages 0] mto body
-        list [llength $Slots] [lindex [lindex $Slots 0] 1] $mto [string match aesgcm://* $body] \
+        list [llength $Slots] [lindex [lindex $Slots 0] 1] $mto [string match https://* $body] \
             [expr {[fetch $body] eq $bytes}]
     } -result [list 1 4242@[gw] 4242@[gw] 1 1]
 

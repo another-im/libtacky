@@ -24,11 +24,6 @@ namespace eval ::test::album_int {
         variable HOST
         server_tacky
         tacky setting set -key tls_ca_file -value [server_tls_ca]
-        # The album's plaintext form: since 1.2.9 a plain chat's files go
-        # up encrypted unless file_never_plain is 0, and encrypted files go
-        # one per message (test_never_plain.tcl, test_file.tcl's
-        # file-int-plain-chat-file-goes-up-encrypted).
-        tacky setting set -key file_never_plain -value 0
         tacky account add -acc $ROMEO -password romeopass -domain $HOST -username romeo
         tacky account add -acc $JULIET -password julietpass -domain $HOST -username juliet
         foreach a [list $ROMEO $JULIET] { tacky account enable -acc $a }
@@ -427,6 +422,52 @@ namespace eval ::test::album_int {
             list [expr {"urn:xmpp:sid:0" in $feats || "urn:xmpp:mam:2" in $feats}] $rows \
                 [dict get [latest $JULIET $chat] content caption]
         } -result {1 {1 1} {room trip}}
+
+    # The owner's report of 2026-12-15: an album with a caption pasted into
+    # a room without OMEMO went out as aesgcm:// links (file_never_plain,
+    # on by default from 1.2.9 to 1.4.0-rc4). Since 1.4.0 a file goes up
+    # encrypted only when its message is: here, with the setting at 1 (no
+    # longer read), the files go up in the clear, the room gets https
+    # urls with their XEP-0066 OOB and no aesgcm:// anywhere.
+    test album-int-room-plain-album-with-caption-is-https \
+        {an album with a caption into a room without OMEMO goes up in the clear, file_never_plain 1 notwithstanding: juliet's row has both https urls and the caption, the room's messages carry https OOB and nothing aesgcm://} \
+        {*}$common -body {
+            variable ROMEO
+            variable JULIET
+            variable ROOM
+            joinRoom $ROMEO romeo 1
+            joinRoom $JULIET juliet
+            set chat $ROOM?join
+            [tacky client $ROMEO] omemo set_enabled -jid $ROOM -value 0
+            [tacky client $JULIET] conn console_backlog 400
+            set mark [clock milliseconds]
+            lassign [files 2] a b
+            tacky setting set -key file_never_plain -value 1
+            try {
+                tacky message send_album -acc $ROMEO -chat $chat \
+                    -files [list [dict create path $a] [dict create path $b]] -caption "plain trip"
+                until [string map [list JUL $JULIET CHAT $chat] {[set r [latest JUL CHAT]] ne ""
+                    && [dict exists $r content attachments]
+                    && [llength [lsearch -all -inline -not [lmap x [dict get $r content attachments] {
+                        dict get $x url }] ""]] == 2
+                    && [dict get $r content caption] eq "plain trip"}]
+            } finally {
+                tacky setting set -key file_never_plain -value ""
+            }
+            set urls [lmap x [dict get [latest $JULIET $chat] content attachments] { dict get $x url }]
+            set oob 0
+            set aes 0
+            foreach e [[tacky client $JULIET] conn console 1] {
+                if {![string match in* [dict get $e dir]]} continue
+                set xml [dict get $e xml]
+                if {[string match *aesgcm* $xml]} { incr aes }
+                if {[regexp {jabber:x:oob['"]>\s*<url>https://} $xml]} { incr oob }
+            }
+            [tacky client $JULIET] conn console 0
+            list [lmap u $urls { string match https://* $u }] [expr {$oob >= 2}] $aes \
+                [dict get [latest $JULIET $chat] content caption]
+        } -result {{1 1} 1 0 {plain trip}}
+
     # A front-end method called with -command/-onerror, its reply returned;
     # a refusal raised as "refused: <text>".
     proc call {args} {

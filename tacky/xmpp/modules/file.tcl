@@ -3371,7 +3371,7 @@ tacky::type tacky_file {
     # that takes no body that big, or
     # the gateway down) is tried once more through the account's own
     # service, under the rule that service has for the chat: encrypted
-    # as the caller's -encrypt says (file_never_plain, an OMEMO chat),
+    # as the caller's -encrypt says (an OMEMO chat),
     # never the gateway's plain exception. 1 when that upload started.
     #
     # Not for a transfer being ended: a
@@ -4139,7 +4139,7 @@ proc thumb_png_parts {uri} {
 }
 
 # The host's PNG (`thumb-png`) as the tiny thumbnail an encrypted share in
-# a chat without OMEMO carries (file_never_plain; since 1.3.0), as
+# a chat without OMEMO carries (a host's aesgcm:// url; since 1.3.0), as
 # thumb_png_parts gives it, or {}: a PNG thumb_png_parts takes, of at most
 # 32 pixels a side and 2048 decoded bytes. Such a message carries the
 # file's aesgcm:// key in the clear anyway, so a ~1 KB 32 px picture,

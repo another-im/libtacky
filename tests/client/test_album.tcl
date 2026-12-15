@@ -60,6 +60,40 @@ proc album_join {room nick} {
     }]
 }
 
+# A room whose disco#info answers $features once joined.
+proc album_join_with {room nick features} {
+    $::_client conn clear
+    album_join $room $nick
+    foreach st [$::_client conn get_written] {
+        if {[dict get $st tag] ne "iq" || [xsearch $st -get @to] ne $room
+                || [xsearch $st query -ns http://jabber.org/protocol/disco#info] eq ""} continue
+        $::_client conn feed [j iq -type result -from $room -id [xsearch $st -get @id] {
+            j query -ns http://jabber.org/protocol/disco#info {
+                j identity -category conference -type text
+                foreach f [list http://jabber.org/protocol/muc {*}$features] { j feature -var $f }
+            }
+        }]
+    }
+    update
+}
+
+# The room's reflection of every groupchat message written so far, each
+# with a stanza-id of its own (a caption there names the last file's).
+proc album_reflect {room} {
+    foreach m [album_messages] {
+        if {[xsearch $m -get @type] ne "groupchat"} continue
+        set id [xsearch $m -get @id]
+        if {[info exists ::album_reflected($id)]} continue
+        set ::album_reflected($id) 1
+        $::_client conn feed [j message -type groupchat -id $id -from $room/me {
+            j origin-id -ns urn:xmpp:sid:0 -id $id
+            j stanza-id -ns urn:xmpp:sid:0 -by $room -id SID-$id
+            j body -body [xsearch $m body -get body]
+        }]
+    }
+    update
+}
+
 test album-plain-goes-in-the-desktops-form \
     {two uploaded files: an announcement with two hashed shares and no sources, then one source message per file attached to it; since 1.4.0 the announcement has a stand-in body marked whole as XEP-0447's fallback, so an archive that keeps only messages with a body (Openfire's) keeps it} \
     {*}$common -body {
@@ -234,48 +268,51 @@ test album-paths-upload-one-after-another \
         {https://up.example/one.jpg https://up.example/two.jpg} pending \
         {https://up.example/one.jpg https://up.example/two.jpg}]
 
-# file_never_plain (since 1.2.9), unset: an album of files we upload goes
-# one file per message, each encrypted, as into an OMEMO chat: the
-# desktop form's announcement would be the thumbnails and the hashes in
-# the clear.
-test album-never-plain-goes-file-by-file-encrypted \
-    {with file_never_plain unset an album of paths in a plain chat is one encrypted send per file: aesgcm:// body and OOB, no share, thumbnail or hash beside them} \
-    {*}$common -body {
-        $::_client omemo set_enabled -jid bob@example.com -value 0
-        set dir [file join /tmp album_np_[pid]]
-        file mkdir $dir
-        foreach n {one.jpg two.jpg} { set f [open $dir/$n w]; puts -nonewline $f data; close $f }
-        set thumb "data:image/png;base64,[binary encode base64 [binary decode hex 89504e470d0a1a0a0000000d49484452]]"
-        $::_client conn clear
-        album_stub_uploads
-        try {
-            tacky message send_album -acc $acc -chat bob@example.com \
-                -files [list [dict create path $dir/one.jpg thumb $thumb] [dict create path $dir/two.jpg]]
-            set n [llength [album_rows bob@example.com]]
-            set enc [lmap u $::uploads { dict get $u -encrypt }]
-            set k [string repeat 11 44]
-            foreach u $::uploads name {one two} {
-                {*}[dict get $u -command] aesgcm://up.example/$name.jpg#$k
+# A chat whose message goes in the clear uploads its album in the clear,
+# in the desktop's form, the caption attached (the owner's report of
+# 2026-12-15: an album with a caption pasted into a room without OMEMO
+# went as aesgcm:// links). From 1.2.9 to 1.4.0-rc4 file_never_plain
+# (unset = on) encrypted every file there and sent them one by one; the
+# setting is no longer read.
+foreach np {"" 1} {
+    test album-plain-chat-uploads-in-the-clear-never-plain-[expr {$np eq "" ? "unset" : "on"}] \
+        "an album of paths with a caption in a plain chat goes up in the clear, file_never_plain \"$np\": one row, the announcement with its hashes, the https sources and the caption, no aesgcm:// anywhere" \
+        {*}$common -body {
+            $::_client omemo set_enabled -jid bob@example.com -value 0
+            set dir [file join /tmp album_np_[pid]]
+            file mkdir $dir
+            foreach n {one.jpg two.jpg} { set f [open $dir/$n w]; puts -nonewline $f data; close $f }
+            $::_client conn clear
+            album_stub_uploads
+            tacky setting set -key file_never_plain -value $np
+            try {
+                tacky message send_album -acc $acc -chat bob@example.com -caption "the trip" \
+                    -files [list [dict create path $dir/one.jpg] [dict create path $dir/two.jpg]]
+                {*}[dict get [lindex $::uploads 0] -command] https://up.example/one.jpg
+                {*}[dict get [lindex $::uploads 1] -command] https://up.example/two.jpg
+                set msgs [album_messages]
+                lassign $msgs a s1 s2 c
+                list [llength [album_rows bob@example.com]] \
+                    [lmap u $::uploads { dict get $u -encrypt }] [llength $msgs] \
+                    [llength [xsearch $a file-sharing -ns urn:xmpp:sfs:0 file hash]] \
+                    [lmap m [list $s1 $s2] { xsearch $m sources -ns urn:xmpp:sfs:0 url-data -get @target }] \
+                    [xsearch $c body -get body] [string match *aesgcm* $msgs] \
+                    [lmap a [dict get [album_row bob@example.com] content attachments] {dict get $a url}]
+            } finally {
+                tacky setting set -key file_never_plain -value ""
+                album_unstub_uploads
+                file delete -force $dir
             }
-            set m [lindex [album_messages] 0]
-            list $n $enc [llength [album_messages]] \
-                [string match aesgcm://* [xsearch $m body -get body]] \
-                [string match aesgcm://* [xsearch $m x -ns jabber:x:oob url -get body]] \
-                [llength [xsearch $m file-sharing -ns urn:xmpp:sfs:0]] \
-                [llength [xsearch $m reference -ns urn:xmpp:reference:0]] \
-                [llength [xsearch $m data -ns urn:xmpp:bob]]
-        } finally {
-            album_unstub_uploads
-            file delete -force $dir
-        }
-    } -result {2 {1 1} 2 1 1 0 0 0}
+        } -result {1 {0 0} 4 2 {https://up.example/one.jpg https://up.example/two.jpg} {the trip} 0 {https://up.example/one.jpg https://up.example/two.jpg}}
+}
 
 # R1-24 of the gateway review: an album of paths to a user behind a
 # registered gateway names the chat to every upload (the gateway's own
-# service when it has one), and file_never_plain no longer splits it one
-# message per file: the gateway takes the files in the clear, and one it
-# does not take goes to our service encrypted (-encrypt 1).
-foreach {alb_np alb_enc} {0 0 "" 1} {
+# service when it has one), one row in its form: the gateway takes the
+# files in the clear, and one it does not take goes to our service in the
+# clear too, as the chat's message goes (file_never_plain, unset or 0, no
+# longer read since 1.4.0).
+foreach {alb_np alb_enc} {0 0 "" 0} {
     test album-to-a-gateway-user-keeps-its-form-never-plain-[expr {$alb_np eq "" ? "unset" : "off"}] \
         "an album of paths to a registered gateway's user is one row whose uploads name the chat, -encrypt $alb_enc" \
         {*}$common -body {
@@ -307,11 +344,13 @@ foreach {alb_np alb_enc} {0 0 "" 1} {
 test album-file-by-file-caption-follows-every-file \
     {sent file by file, the caption goes after every file's message, not only the last's: a first file whose upload ends last still goes before it (interop #29 wave 3, hint-2), and one that fails lets it go} \
     {*}$common -body {
-        $::_client omemo set_enabled -jid bob@example.com -value 0
+        # A room with an archive and no stable ids: its album goes file by
+        # file (album-in-a-room-that-says-stable-id-goes-in-the-desktops-form).
+        $::_client conn configure -bound-jid user@test.example.com/res
+        album_join_with plain@muc.example.com me urn:xmpp:mam:2
         set dir [file join /tmp album_cap_[pid]]
         file mkdir $dir
         foreach n {one.jpg two.jpg three.jpg} { set f [open $dir/$n w]; puts -nonewline $f data; close $f }
-        set k [string repeat 11 44]
         set out {}
         album_stub_uploads
         try {
@@ -320,21 +359,23 @@ test album-file-by-file-caption-follows-every-file \
             foreach failFirst {0 1} {
                 $::_client conn clear
                 set ::uploads {}
-                tacky message send_album -acc $acc -chat bob@example.com -caption "the trip" \
+                tacky message send_album -acc $acc -chat plain@muc.example.com?join -caption "the trip" \
                     -files [list [dict create path $dir/one.jpg] [dict create path $dir/two.jpg]]
                 lassign $::uploads first second
-                {*}[dict get $second -command] aesgcm://up.example/two.jpg#$k
+                {*}[dict get $second -command] https://up.example/two.jpg
                 update
+                album_reflect plain@muc.example.com
                 set early [lmap m [album_messages] { xsearch $m body -get body }]
                 if {$failFirst} {
                     {*}[dict get $first -onerror] "upload refused"
                 } else {
-                    {*}[dict get $first -command] aesgcm://up.example/one.jpg#$k
+                    {*}[dict get $first -command] https://up.example/one.jpg
                 }
                 update
+                album_reflect plain@muc.example.com
                 lappend out $early [lmap m [album_messages] {
                     set b [xsearch $m body -get body]
-                    expr {[string match aesgcm://* $b] ? [file tail [lindex [split $b #] 0]] : $b}
+                    expr {[string match https://* $b] ? [file tail $b] : $b}
                 }]
             }
         } finally {
@@ -342,8 +383,7 @@ test album-file-by-file-caption-follows-every-file \
             file delete -force $dir
         }
         set out
-    } -result [list [list aesgcm://up.example/two.jpg#[string repeat 11 44]] {two.jpg one.jpg {the trip}} \
-        [list aesgcm://up.example/two.jpg#[string repeat 11 44]] {two.jpg {the trip}}]
+    } -result {https://up.example/two.jpg {two.jpg one.jpg {the trip}} https://up.example/two.jpg {two.jpg {the trip}}}
 
 test album-failed-file-retries-from-where-it-stopped \
     {a failed upload fails the row; retry_upload goes on with the file still without a url} \
@@ -464,23 +504,6 @@ test album-in-a-room-waits-for-the-reflection \
              [lmap m $msgs { xsearch $m -get @type }] \
              [dict get $row content caption]
     } -result {1 3 SID-A {groupchat groupchat groupchat} hi}
-
-# A room whose disco#info answers $features once joined.
-proc album_join_with {room nick features} {
-    $::_client conn clear
-    album_join $room $nick
-    foreach st [$::_client conn get_written] {
-        if {[dict get $st tag] ne "iq" || [xsearch $st -get @to] ne $room
-                || [xsearch $st query -ns http://jabber.org/protocol/disco#info] eq ""} continue
-        $::_client conn feed [j iq -type result -from $room -id [xsearch $st -get @id] {
-            j query -ns http://jabber.org/protocol/disco#info {
-                j identity -category conference -type text
-                foreach f [list http://jabber.org/protocol/muc {*}$features] { j feature -var $f }
-            }
-        }]
-    }
-    update
-}
 
 # A room says it stamps stanza-ids by urn:xmpp:sid:0 or, as XEP-0045 has
 # it (MongooseIM's rooms, which Conversations reads), by muc#stable_id;

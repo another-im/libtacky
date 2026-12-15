@@ -2671,23 +2671,28 @@ test message-uploadslot-plaintext {with file_never_plain 0 a plaintext chat asks
          [dict get $::_got content_type]
 } -result {pic.png 2048 image/png 0 image/png}
 
-# file_never_plain (since 1.2.9), unset: a plaintext chat's host encrypts
-# into the slot too, asked for the ciphertext's size.
-test message-uploadslot-plaintext-never-plain {with file_never_plain unset (on) a plaintext chat's slot is the ciphertext's and says encrypt; its message goes in the clear, so the slot keeps the file's name and type (only a sealed chat's hides them, since 1.3.0)} \
+# file_never_plain (1.2.9 to 1.4.0-rc4: a plaintext chat's host encrypted
+# into the slot too) is no longer read: at 1 the slot is the file's own.
+test message-uploadslot-plaintext-never-plain {with file_never_plain 1 (no longer read since 1.4.0) a plaintext chat's slot is the file's own and says no encrypt, as its message goes in the clear} \
     {*}$file_env -body {
     slot_resolve_service
     $::_client omemo set_enabled -jid bob@example.com -value 0
     $::_client conn clear
     set ::_got NONE
-    $::_client message upload_slot -chat bob@example.com -name pic.png -size 2048 \
-        -command [list apply {{d} {set ::_got $d}}]
+    tacky setting set -key file_never_plain -value 1
+    try {
+        $::_client message upload_slot -chat bob@example.com -name pic.png -size 2048 \
+            -command [list apply {{d} {set ::_got $d}}]
+    } finally {
+        tacky setting set -key file_never_plain -value ""
+    }
     set req [xsearch [lindex [$::_client conn get_written] end] \
         request -ns urn:xmpp:http:upload:0 -get node]
     slot_answer
     list [xsearch $req -get @size] [xsearch $req -get @content-type] \
          [xsearch $req -get @filename] \
          [dict get $::_got encrypt] [dict get $::_got content_type]
-} -result {2064 image/png pic.png 1 image/png}
+} -result {2048 image/png pic.png 0 image/png}
 
 # XEP-0454 is AES-256-GCM and the tag rides with the ciphertext, so what goes
 # up is 16 bytes longer than the file. The server enforces the size it was
@@ -2743,7 +2748,7 @@ test message-uploadslot-empty-is-refused {an empty file is refused before the ta
 
 # A chat at a gateway the account is registered with whose own service
 # takes uploads (since 1.2.11): the gateway's slot, of the file's own size,
-# and no encryption, whatever file_never_plain says; an OMEMO chat there
+# and no encryption; an OMEMO chat there
 # keeps to the account's own service, encrypted.
 # The gateway's domain is asked first whether it is one: answered with
 # the gateway identity (a gateway's answer), when that is the last iq out.
@@ -2820,7 +2825,7 @@ test message-uploadslot-gateway-slot-on-a-foreign-host-is-ours \
         lappend out [xsearch $req -get @to] [dict get $::_got encrypt]
     }
     set out
-} -result {upload.test.example.com 1 upload.test.example.com 1 upload.test.example.com 1}
+} -result {upload.test.example.com 0 upload.test.example.com 0 upload.test.example.com 0}
 
 test message-uploadslot-at-a-gateway-in-omemo-is-ours-and-encrypted \
     {an OMEMO chat at a gateway asks the account's own service for the ciphertext's slot, the gateway not asked} \
@@ -2839,7 +2844,7 @@ test message-uploadslot-at-a-gateway-in-omemo-is-ours-and-encrypted \
 } -result {1 upload.test.example.com 2064 1}
 
 test message-uploadslot-gateway-without-uploads-is-ours \
-    {a gateway user whose JID lists no uploads leaves the slot to the account's own service, encrypted under file_never_plain} \
+    {a gateway user whose JID lists no uploads leaves the slot to the account's own service, in the clear as the chat's message goes} \
     {*}$file_env -body {
     slot_resolve_service
     $::_client roster StoreItem [j item -jid tg.example.org -subscription both]
@@ -2858,7 +2863,7 @@ test message-uploadslot-gateway-without-uploads-is-ours \
     set req [lindex [$::_client conn get_written] end]
     slot_answer
     list [xsearch $req -get @to] [xsearch $req request -get @size] [dict get $::_got encrypt]
-} -result {upload.test.example.com 2064 1}
+} -result {upload.test.example.com 2048 0}
 
 test message-uploadslot-gateway-refusing-is-ours \
     {a gateway that refuses the slot leaves it to the account's own service; over the gateway's limit is said as it is} \
@@ -2884,7 +2889,7 @@ test message-uploadslot-gateway-refusing-is-ours \
     $::_client file SlotAt tg.example.org 100 big.png 4096 "" \
         [list apply {{d} {set ::_why WRONG}}] [list apply {{w} {set ::_why $w}}] gateway
     list $first $::_why [llength [$::_client conn get_written]]
-} -result {{upload.test.example.com 1} {file exceeds gateway limit (4096 > 100)} 0}
+} -result {{upload.test.example.com 0} {file exceeds gateway limit (4096 > 100)} 0}
 
 # R1-24 of the gateway review: the gateway's own <file-too-large/>
 # is the host's error, the own service not asked: the file would bounce
@@ -2915,7 +2920,7 @@ test message-uploadslot-gateway-file-too-large-is-the-end \
 # itself and failed asks again with -own 1: the account's own service,
 # encrypted as the chat's rules say, the gateway not asked.
 test message-uploadslot-own-at-a-gateway-is-ours \
-    {upload_slot -own 1 for a plaintext chat at a gateway asks the account's own service, encrypted under file_never_plain, the gateway never asked} \
+    {upload_slot -own 1 for a plaintext chat at a gateway asks the account's own service, in the clear, the gateway never asked} \
     {*}$file_env -body {
     slot_resolve_service
     $::_client roster StoreItem [j item -jid tg.example.org -subscription both]
@@ -2928,7 +2933,7 @@ test message-uploadslot-own-at-a-gateway-is-ours \
     slot_answer
     list [llength [$::_client conn get_written]] [xsearch $req -get @to] \
         [xsearch $req request -get @size] [dict get $::_got encrypt]
-} -result {1 upload.test.example.com 2064 1}
+} -result {1 upload.test.example.com 2048 0}
 
 # --- send_file with the bytes already up ------------------------------------
 
@@ -3889,7 +3894,7 @@ test sfs-encrypted-share-names-the-png-first {inside the envelope the host PNG c
             [dict get $back thumb] [dict get $back thumb_width]
     } -result [list {image/png image/jpeg image/jpeg} 1 data:image/jpeg\;base64,[binary encode base64 [string repeat y 300]] 160]
 
-test sfs-png-only-where-a-thumbnail-goes {no thumbnail before means no PNG now in XEP-0447: a share without a usable thumbnail names none; an aesgcm:// share in the clear (file_never_plain) carries only the tiny PNG, in a sourceless SIMS, never the JPEG (since 1.3.0, test_never_plain)} \
+test sfs-png-only-where-a-thumbnail-goes {no thumbnail before means no PNG now in XEP-0447: a share without a usable thumbnail names none; an aesgcm:// share in the clear (a host's url) carries only the tiny PNG, in a sourceless SIMS, never the JPEG (since 1.3.0, test_never_plain)} \
     {*}$file_env -body {
         set url https://up.example/GET/pic.png
         set share [dict create url $url path "" type image name pic.png size 1 \
@@ -4727,7 +4732,7 @@ test sendfile-carries-the-hosts-metadata {send_file's width, height and desc and
 # Forge #39: a host keeps the bytes under a name of its own (the app's shell
 # one of ASCII, "______.png" for a Cyrillic name); the user's name, -name,
 # is the one the row, the share and the upload slot carry.
-test sendfile-keeps-a-unicode-name {send_file -name names the row and the slot, not the host's file, in a chat without OMEMO whether file_never_plain encrypts the file or not (its message is in the clear)} \
+test sendfile-keeps-a-unicode-name {send_file -name names the row and the slot, not the host's file, in a chat without OMEMO, file_never_plain 0 or 1 (no longer read since 1.4.0; its message is in the clear)} \
     {*}[tacky_env -mock conn -account $acc -capture-emit 1] -body {
     file mkdir $::_upcache
     set path [file join $::_upcache ______.png]

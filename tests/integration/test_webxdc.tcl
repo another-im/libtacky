@@ -4,8 +4,8 @@
 # data go inside the envelope (webxdc.tcl Deliver) with nothing of the app
 # beside the ciphertext, and the receiver files and tells them after
 # decryption. In the clear (since 1.4.0) a .xdc built here goes up as an
-# app, the receiver downloads it (kept encrypted at rest, its share being
-# aesgcm://), describes it and reads its files from memory, and an update
+# app, in the clear as its message goes (an https share), the receiver
+# downloads it, describes it and reads its files from memory, and an update
 # and realtime data in Cheogram's form go both ways. test_apps.tcl has the
 # clear updates between romeo's devices and juliet.
 # protocols: omemo
@@ -265,7 +265,7 @@ namespace eval ::test::webxdc_int {
     }
 
     test webxdc-int-an-app-sent-into-a-semi-anonymous-room-is-described-and-read-by-the-other \
-        {A sends a packed .xdc (deflated, directory entries) into a public semi-anonymous room as an app; B gets its row with the thread, downloads the encrypted upload, describe names the files without the directories and a self_addr, and file reads index.html and a file in a subdirectory} \
+        {A sends a packed .xdc (deflated, directory entries) into a public semi-anonymous room as an app; B gets its row with the thread, downloads the plain https upload, describe names the files without the directories and a self_addr, and file reads index.html and a file in a subdirectory} \
         -setup { ::test::webxdc_int::setup 0 } -cleanup { ::test::webxdc_int::cleanup } \
         -constraints {withServer httpsUpload} -body {
             variable A
@@ -304,7 +304,7 @@ namespace eval ::test::webxdc_int {
             set d [tacky webxdc describe -acc $B -jid $chat -app_id $app]
             set index [tacky webxdc file -acc $B -jid $chat -app_id $app -name index.html]
             set js [tacky webxdc file -acc $B -jid $chat -app_id $app -name assets/app.js]
-            list [expr {[dict get $m thread] eq $app}] [string match aesgcm://* $url] \
+            list [expr {[dict get $m thread] eq $app}] [string match https://* $url] \
                 [dict getdef $att name ""] [set $var] [dict get $d name] \
                 [lsort [lmap f [dict get $d files] { dict get $f name }]] \
                 [expr {[dict get $d self_addr] ne ""}] [dict get $d self_name] \

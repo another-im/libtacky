@@ -263,7 +263,7 @@ namespace eval ::test::album_devices {
 
     foreach {name omemo np what} {
         plain       0 0 {in the clear, the album in its plaintext form (file_never_plain 0)}
-        never-plain 0 1 {in the clear with file_never_plain on (the default): each file encrypted, file by file}
+        never-plain 0 1 {in the clear with file_never_plain 1 (no longer read since 1.4.0): the album in its plaintext form, uploaded in the clear}
         omemo       1 1 {under OMEMO}
         omemo-0.3   2 1 {under OMEMO 0.3 (file by file, one row)}
     } {
