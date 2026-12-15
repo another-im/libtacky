@@ -381,3 +381,108 @@ test chatsync-a-fresh-device-on-a-moved-account-does-not-read-the-old-node \
         list [$::_client sync was_moved open mute] [csp_old_reads] [csp_muted bob@example.com] \
             [$::_client sync moved mute]
     } -result {1 0 0 1}
+
+# -- a replay of an older item (sync-0.md section 4, issue 87) -------------------
+#
+# 777's copy of a bucket, sealed by 777 and kept by the server, comes again
+# as an event of the account's own node, byte for byte.
+
+set ::cspr_day [expr {86400 * 1000000}]
+
+# 777's copy of bucket BID: ENTRIES {key value ts}, horizon GC (0 none),
+# sealed at STAMP.
+proc cspr_copy {o bid entries gc stamp} {
+    set attrs [list -id $bid]
+    if {$gc} { lappend attrs -gc $gc }
+    set xml [::tacky::core::xml::write [j bucket -ns $::NS_SYNC {*}$attrs {
+        foreach e $entries {
+            lassign $e key value ts
+            j e -space tacky -k $key -ts $ts -dev 777 -body $value
+        }
+    }]]
+    ::drafts_h::pteFromOther $::_client $o $::NS_SYNC $bid $stamp $xml
+}
+
+# A key of the store in bucket BID that is no chat's mute.
+proc cspr_key_in {bid} {
+    for {set i 0} {1} {incr i} {
+        if {[::tacky_sync::BidOf tacky ex/k$i] eq $bid} { return ex/k$i }
+    }
+}
+
+# 777's copy of CHAT's bucket as it stood 30 days ago: one other entry of
+# then, and a horizon of 120 days ago.
+proc cspr_old_copy {o chat} {
+    set now [tacky::clock microseconds]
+    set bid [csp_bid $chat]
+    cspr_copy $o $bid [list [list [cspr_key_in $bid] x [expr {$now - 30 * $::cspr_day}]]] \
+        [expr {$now - 120 * $::cspr_day}] [expr {$now - 30 * $::cspr_day}]
+}
+
+# 1 when the node's bucket holds a live mute of CHAT, as $o opens it.
+proc cspr_on_node {o chat} {
+    foreach e [csp_server [csp_bid $chat] $o] {
+        lassign $e key value del
+        if {$key eq "mute/$chat"} { return [expr {!$del}] }
+    }
+    return 0
+}
+
+test chatsync-a-replayed-old-copy-leaves-a-mute-of-today {777's old copy of the bucket (a horizon of 120 days ago) is read, bob is muted today, the old copy comes again: bob stays muted} \
+    {*}$csp_env -body {
+        set o [csp_other]
+        csp_up
+        set bid [csp_bid bob@example.com]
+        set old [cspr_old_copy $o bob@example.com]
+        ::drafts_srv put $acc $NS_SYNC $bid $old
+        csp_event $bid $old
+        tacky chatsync Mute -acc $acc -jid bob@example.com
+        csp_settle
+        set before [csp_muted bob@example.com]
+        set up [cspr_on_node $o bob@example.com]
+        csp_event $bid $old
+        list $before $up [csp_muted bob@example.com]
+    } -result {1 1 1}
+
+test chatsync-a-replayed-old-copy-leaves-a-mute-moved-from-1.3 {the old copy is read; the move puts bob's mute from a 1.3 list of 200 days ago into the store at that stamp; the old copy comes again: bob stays muted} \
+    {*}$csp_env -body {
+        set o [csp_other]
+        csp_up
+        set bid [csp_bid bob@example.com]
+        set old [cspr_old_copy $o bob@example.com]
+        ::drafts_srv put $acc $NS_SYNC $bid $old
+        csp_event $bid $old
+        ::drafts_srv put $acc $NS_MUTE current [::drafts_h::pteFromOther $::_client $o $NS_MUTE current \
+            [expr {[tacky::clock microseconds] - 200 * $::cspr_day}] [csp_mutes_xml {bob@example.com 1}]]
+        csp_unmove
+        csp_up
+        set before [csp_muted bob@example.com]
+        set up [cspr_on_node $o bob@example.com]
+        csp_event $bid $old
+        list $before $up [csp_muted bob@example.com]
+    } -result {1 1 1}
+
+test chatsync-a-mute-a-release-candidate-moved-survives-an-old-copy {a store from 1.4.0's release candidates: bob's mute moved in at its 1.3 list's stamp of 200 days ago and on the node, kept with no record of the item that carried it; 777's old copy (a horizon of 120 days ago) comes again: bob stays muted and his mute stays on the node} \
+    {*}$csp_env -body {
+        set o [csp_other]
+        csp_up
+        set T [$::_client sync tier open]
+        set key mute/bob@example.com
+        set bid [csp_bid bob@example.com]
+        set now [tacky::clock microseconds]
+        $::_client sync put tacky $key {{"muted":true,"mentions":true,"until":"never"}} \
+            [expr {$now - 200 * $::cspr_day}] [$T Dev]
+        $::_client chatsync OnEntry $key [$T own_get $key] 1
+        csp_settle
+        set acc_id [$::_client account_id]
+        set row [encoding convertfrom utf-8 [dict get [[$::_client store] module_prefix $acc_id sync] b:$bid]]
+        set entries [dict get $row entries]
+        dict for {k e} $entries { dict set entries $k [dict remove $e up] }
+        [$::_client store] commit [list [::tacky::core::storage::op_module_put_text $acc_id sync b:$bid \
+            [dict replace $row entries $entries]]]
+        $T Load
+        $::_client conn clear
+        csp_up
+        csp_event $bid [cspr_old_copy $o bob@example.com]
+        list [csp_muted bob@example.com] [cspr_on_node $o bob@example.com]
+    } -result {1 1}

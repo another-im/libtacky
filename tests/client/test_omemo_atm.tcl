@@ -457,6 +457,43 @@ test atm-a-trust-message-stamped-far-ahead-counts-as-now {a trust of romeo's 515
         list $a [::test::atm::row $::test::atm::ROMEO 5151]
     } -result {{trusted 1} {untrusted 0}}
 
+# Issue 86: a decision stamped ahead of now (the sync store's clock runs up
+# to a day ahead of a device whose own is) counts from when it was taken
+# here, so a trust message sent since still applies.
+test atm-a-decision-synced-stamped-ahead-counts-from-its-taking {a verification of romeo's 5151 from another device of ours stamped twelve hours ahead is applied; romeo's verified 4242 distrusting 5151 a second later still applies} \
+    {*}$common -body {
+        ::test::atm::up
+        c omemo set_auto_trust -enabled 1
+        c omemo trust -jid $::test::atm::ROMEO -device 4242 -state trusted
+        set now [clock microseconds]
+        c omemo applyRemoteDecisions [list [dict create jid $::test::atm::ROMEO device 5151 \
+            fingerprint [dict get [c omemo Row $::test::atm::ROMEO 5151] key] state trusted \
+            ts [expr {$now + 12 * 3600 * 1000000}]]]
+        ::test::atm::settle
+        set a [::test::atm::row $::test::atm::ROMEO 5151]
+        set dis [::test::atm::tm [list [dict create jid $::test::atm::ROMEO trust {} distrust [list [$::R2 identity v2]]]]]
+        c feed [::test::atm::sends $::R $::test::atm::ROMEO/garden $dis "" [expr {$now + 1000000}]]
+        list $a [::test::atm::row $::test::atm::ROMEO 5151]
+    } -result {{trusted 1} {untrusted 0}}
+
+test atm-a-decision-kept-from-a-clock-far-ahead-heals {a decision about romeo's 5151 kept stamped in the year 10000 (a store whose clock an entry moved there before 1.4.0 bounded it) is read back as stamped a day ahead at most and taken now: the user verifies 5151 again, and romeo's verified 4242 distrusting it a second later still applies} \
+    {*}$common -body {
+        set m $::xmpp::client::omemo::DECISION_MODULE
+        [c store] commit [list [::tacky::core::storage::op_module_put_text [c account_id] $m \
+            [list $::test::atm::ROMEO 5151] \
+            [dict create fp [::test::atm::hex $::R2] state trusted ts 253402300800000000 done 1]]]
+        ::test::atm::up
+        c omemo set_auto_trust -enabled 1
+        c omemo trust -jid $::test::atm::ROMEO -device 4242 -state trusted
+        c omemo trust -jid $::test::atm::ROMEO -device 5151 -state trusted
+        set a [::test::atm::row $::test::atm::ROMEO 5151]
+        set ts [dict get [[c store] module_get_text [c account_id] $m [list $::test::atm::ROMEO 5151]] ts]
+        set now [clock microseconds]
+        set dis [::test::atm::tm [list [dict create jid $::test::atm::ROMEO trust {} distrust [list [$::R2 identity v2]]]]]
+        c feed [::test::atm::sends $::R $::test::atm::ROMEO/garden $dis "" [expr {$now + 1000000}]]
+        list $a [expr {$ts <= $now + 86400 * 1000000 + 60 * 1000000}] [::test::atm::row $::test::atm::ROMEO 5151]
+    } -result {{trusted 1} 1 {untrusted 0}}
+
 # -- from the archive (since 1.3.0) --------------------------------------------------
 
 # $msg as the archive hands it to the catch-up: our server's stanza-id $sid

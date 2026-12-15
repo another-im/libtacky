@@ -45,7 +45,8 @@ An entry is `(ns, key) → value`, with a stamp and its writer:
 - `value`: UTF-8 text, 0 to 16384 bytes, only characters XML 1.0 allows.
 - `ts`: a hybrid logical clock in microseconds: a write takes
   `max(now, newest ts seen + 1)`, so a device whose clock lags still
-  writes after what it has seen.
+  writes after what it has seen. A stamp more than a day past now is
+  never taken (since 1.4.0, §4).
 - `dev`: the writing device's OMEMO device id. It breaks a tie of `ts`.
 - `del`: a tombstone (a deleted key), kept 90 days.
 
@@ -172,9 +173,39 @@ newer one.
   bucket's `gc` and absent from it is dropped here (and told to the host
   as deleted), never published back (a device away longer than 90 days
   does not bring a deleted key back), unless it was written here and has
-  not gone up yet. A `gc` later than now less 90 days by more than a day
+  not gone up yet, or the bucket's item was sealed at or before the item
+  that brought the entry here (this device's publish of it, or the item
+  it was merged from; since 1.4.0). A device's clock takes the stamp of
+  every item it opens, so a copy made by a device that saw that item is
+  sealed later; an older item served again, or the copy of a device that
+  never saw the entry, drops nothing, whatever the entry's own stamp (an
+  old list's element moved in at its list's stamp, §7.5). An item sealed
+  more than half a day past now (past what the clock follows; a device
+  whose clock is wrong) drops nothing, moves no such moment of a `gc`,
+  and what it brings counts as brought now; an entry it alone holds below
+  this device's `gc` is not taken, and this device's copy goes up over it
+  only at a session's read, never on an event. A `gc` later than now less 90 days by more than a day
   was written by a device whose clock is ahead: it counts as now less 90
   days plus a day.
+- An entry of a bucket from the node that this device does not hold,
+  stamped below this device's own `gc` of the bucket, from a copy whose
+  `gc` is behind that and that was sealed at or before the moment this
+  device's `gc` moved (its compaction, or the item that brought the
+  `gc`), is not taken nor told (since 1.4.0): it is one deleted and
+  forgotten here, served again in an older item; this device's copy goes
+  up over it (one publish for each such item served). A copy sealed since
+  with no `gc` (put up over an item its device could not read) or an
+  older one is a device's that has not read ours, and its entries are
+  taken. A bucket emptied here keeps its `gc`. An entry a device away
+  longer than 90 days wrote and never put up, stamped below that horizon,
+  is lost the same way.
+- Two windows are left. A device that compacts a bucket past an old
+  list's element (§7.5) while another device moves that element in, each
+  before reading the other, drops it on both: the mover's entry goes for
+  the compacting copy, sealed after its own. And a device without these
+  rules (1.4.0's release candidates, a 1.3.10 device on the open tier)
+  takes an older item served again and puts what it brought back up with
+  a current `gc`, which every device then takes as a live entry.
 - A copy published over an item its publisher could not read (unverified,
   its fetch failed with an error other than `item-not-found` in that
   session, or unreadable past the two minutes or its signer gone, below)
@@ -192,6 +223,35 @@ newer one.
   so short sessions do not hold the changes back for good. Then this device's entries go up over it:
   every device keeps its own entries, and the one that sealed it merges
   what the copy lacks when it is back.
+- A stamp more than a day past now (a device whose clock is that far
+  ahead, or one that lies, wrote it) is never taken (since 1.4.0): such
+  an entry is left out of the merge (an entry held here for its key
+  stays, and is no reason to publish), such a head line moves nothing but
+  still names its bucket to fetch, and such a seal moves no clock. At the
+  read of a session a bucket that held such an entry, or a head with such
+  a line, goes up again from this device without it; never on a PEP
+  event, so a device that keeps putting it back and this one do not take
+  turns. A device whose clock is more than a day ahead is therefore not
+  heard until its clock is right. While a device without the rule keeps
+  putting such an entry back, a fixed device's own write of that key
+  reaches the others by PEP event but the node may end with the unfixed
+  copy; a fixed device that was away reads it there and misses the write
+  until one of the others goes over the bucket at its next session read:
+  the store converges, later. The clock follows a stamp from elsewhere up
+  to half a day past now, so a write here is never one a sibling a little
+  behind leaves out (a write of a key held stamped later still goes just
+  past it), and a clock further ahead than that (this device's own was
+  wrong for a while) is now again at the next write. A store kept from
+  before the rule heals at the next start: an entry so stamped that this
+  device wrote is stamped now (its bucket goes up again); another
+  device's keeps its value here, stamped 1 so any real write beats it,
+  and is neither published nor counted as unsent (its writer heals its
+  own); a head line so stamped is stamped now, and a clock that far ahead
+  is now. An explicit stamp an owner passes that far ahead is the next
+  stamp of the key.
+  A clock and entry or head line the seal cannot carry no longer stops
+  the store: through 1.4.0-rc4 one entry stamped 10^30 stopped every
+  publish of the tier on every device that merged it.
 - A replay of an older item changes nothing: each entry in it is older
   than or equal to what the device holds, or below `gc`.
 - Verified and secret tiers: a bucket or head signed by an own device the
@@ -303,7 +363,10 @@ Rules:
 - The store is sealed: the server sees the node, the bucket ids, sizes,
   stamps and the recipient device ids, not the keys or values. It cannot
   plant or alter an item (signed, [sealed-1.md §7](sealed-1.md#7-security-considerations)).
-  It can withhold or delete items; a replay is harmless (§4).
+  It can withhold or delete items; a replay is harmless (§4) while every
+  device of the account has 1.4.0's rules: a device without them (a
+  1.3.10 one on the open tier) can take an older item served again and
+  put its entries back up for all.
 - A copy put up over an item its publisher could not read carries no
   `gc` for 90 days (§4), so a device the publisher does not verify, or
   whose item it cannot open, never loses entries to that publisher's

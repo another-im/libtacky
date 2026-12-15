@@ -595,4 +595,87 @@ test senders-item-from-another-device-is-checked \
             [catch {$::_client file ApplySendersItem [expr {$ts + 2}] "<chats xmlns='$::NS_SENDERS'/>" from}]
     } -result {{{jid keep@example.org room {} occupant_id {} nick {}}} {{jid new@example.org room {} occupant_id {} nick {}}} 1}
 
+# -- a replay of an older item (sync-0.md section 4, issue 87) -------------------
+#
+# The client trusts a sender on day 0 and takes it back on day 1 (a
+# tombstone), all through its own calls on the verified tier, the clock
+# frozen; the item it published on day 0, as the server kept it, comes
+# again as an event of the account's own node. 777 only opens the node.
+
+set ::ssr_who stranger@elsewhere.example
+
+proc ssr_days {n} { expr {$n * 86400 * 1000} }
+
+proc ssr_again {bid item} {
+    ::drafts_h::event $::_client $::acc $::NODE_V $bid $item
+    ss_settle
+}
+
+# Another sender whose entry falls into bucket BID.
+proc ssr_sender_in {bid} {
+    for {set i 0} {1} {incr i} {
+        if {[::tacky_sync::BidOf tacky sender/n$i@elsewhere.example] eq $bid} { return n$i@elsewhere.example }
+    }
+}
+
+# 1 when the verified node's bucket holds a live entry KEY, as $o opens it.
+proc ssr_on_node {o key} {
+    set bid [::tacky_sync::BidOf tacky $key]
+    set item [::drafts_srv item $::acc $::NODE_V $bid]
+    if {$item eq ""} { return 0 }
+    set xml [::xmpp::client::pte_seal::open [list $::NODE_V $bid] [::drafts_h::stamp $item] \
+        [::drafts_h::inner $item] [dict get $o dev] [dict get $o priv]]
+    foreach e [xsearch [::tacky::core::xml::parse $xml] e] {
+        if {[xsearch $e -get @k] eq $key} { return [expr {[xsearch $e -get @del] ne "1"}] }
+    }
+    return 0
+}
+
+# {o bid day-0-item allowed-on-day-0 allowed-on-day-1}.
+proc ssr_start {} {
+    set o [ss_other]
+    ss_up
+    ::drafts_h::verify $::_client $::acc $o
+    ss_settle
+    s_policy contacts
+    tacky::clock freeze
+    $::_client file trust_sender -jid $::ssr_who
+    ss_settle
+    set bid [::tacky_sync::BidOf tacky sender/$::ssr_who]
+    set kept [::drafts_srv item $::acc $::NODE_V $bid]
+    set day0 [s_allowed $::ssr_who/x]
+    tacky::clock advance [ssr_days 1]
+    $::_client file untrust_sender -jid $::ssr_who
+    ss_settle
+    list $o $bid $kept $day0 [s_allowed $::ssr_who/x]
+}
+
+test senders-a-replay-while-the-tombstone-is-held-changes-nothing {the user trusts a sender and takes it back a day later; the server sends the first day's item again: the sender stays untrusted} \
+    {*}$ss_env -body {
+        try {
+            lassign [ssr_start] o bid kept day0 day1
+            ssr_again $bid $kept
+            list $day0 $day1 [s_allowed $::ssr_who/x]
+        } finally {
+            tacky::clock thaw -drop
+        }
+    } -result {1 0 0}
+
+test senders-a-replay-after-the-tombstone-was-forgotten-brings-nothing-back {100 days on, the take-back's tombstone was dropped from its bucket (another sender's trust published it); the server sends the first day's item again: the sender stays untrusted and this device puts no entry of theirs on the node} \
+    {*}$ss_env -body {
+        try {
+            lassign [ssr_start] o bid kept day0 day1
+            tacky::clock advance [ssr_days 100]
+            ss_settle
+            $::_client file trust_sender -jid [ssr_sender_in $bid]
+            ss_settle
+            set forgotten [expr {[ss_get sender/$::ssr_who] eq ""}]
+            ssr_again $bid $kept
+            list $day0 $day1 $forgotten [s_allowed $::ssr_who/x] [ssr_on_node $o sender/$::ssr_who] \
+                [ss_get sender/$::ssr_who]
+        } finally {
+            tacky::clock thaw -drop
+        }
+    } -result {1 0 1 0 0 {}}
+
 cleanupTests
