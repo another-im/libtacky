@@ -54,9 +54,27 @@ if 0 {
     stamps, pinned in the module's state with that stamp when first asked
     and taken over by an older row of another sender when one is stored
     (the original paged in after a reuse was seen: Repinned drops the
-    cached archive and tells the widget rows again as message <Edited>);
-    another sender's later .xdc naming the same thread is never served for
-    it. Updates are not bound so: XEP-0491 has
+    cached archive and tells the widget rows again as message <Edited>),
+    never when it is pinned to us. Only the pinned widget is served:
+    retracted, the instance has no app, and a later .xdc naming the same
+    thread, the origin's or another sender's, is never served for it (a
+    retracted message of the thread that was no widget is nothing to it). Where a clear update is dropped (ClearAccepted, below) a widget
+    that came in the clear counts for nothing: it
+    neither starts an instance nor takes one over nor is served, so a
+    clear .xdc a server backdates into the archive, or one sent after a
+    clear retraction of the sealed widget, never replaces the sealed app.
+    A file a row offers both as an app and under another media type is no
+    app. Whenever the app an instance serves changes (its origin moved,
+    its widget retracted) the archive read for it is dropped and every
+    widget row of its thread is told again as message <Edited>. What this
+    leaves: an app sent in the clear before a chat's OMEMO was turned on
+    no longer opens there (as its clear updates are not taken); under
+    OMEMO 0.3 the <thread/> stands beside the ciphertext, so the server
+    can put a sealed .xdc the same peer really sent under another
+    instance's thread; and in a room a member holding its keys, with the
+    room's server backdating its sealed .xdc in the archive, can still
+    take over an instance not ours (one pinned to us is never taken over).
+    Updates are not bound so: XEP-0491 has
     any participant update an instance, named by its thread alone, so a
     member reusing another's thread mixes its updates into that instance
     and nothing on the wire tells them apart. Errors
@@ -234,6 +252,27 @@ proc webxdc::is_app_attachment {att} {
     string match -nocase *.xdc $url
 }
 
+# The app of a widget row's attachments $atts, as {url path name}: the
+# first app attachment whose url no other attachment of the row names
+# under another media type (one file offered as a picture and as an app
+# is fetched as the picture by itself, and is no app); {} when none.
+proc webxdc::app_of {atts} {
+    variable MIME
+    foreach att $atts {
+        if {[catch {webxdc::is_app_attachment $att} is] || !$is} continue
+        set url [dict getdef $att url ""]
+        set twice 0
+        foreach o [expr {$url eq "" ? {} : $atts}] {
+            if {[catch {dict getdef $o url ""} u] || $u ne $url} continue
+            set mime [string tolower [dict getdef $o mime ""]]
+            if {$mime ne "" && $mime ne $MIME} { set twice 1; break }
+        }
+        if {$twice} continue
+        return [list $url [dict getdef $att path ""] [dict getdef $att name ""]]
+    }
+    return {}
+}
+
 proc webxdc::update_children {update} {
     variable NS
     variable NS_JSON
@@ -368,6 +407,8 @@ tacky::type tacky_webxdc {
         set client $options(-client)
         # A widget row older than an instance's pinned origin (Origin).
         catch {$client bus subscribe $self messagestore:<Inserted> [mymethod OnInserted]}
+        # The widget an instance serves retracted (AppSource): none now.
+        catch {$client bus subscribe $self messagestore:<Retracted> [mymethod OnRetracted]}
     }
 
     destructor {
@@ -581,86 +622,189 @@ tacky::type tacky_webxdc {
     variable ArchiveOrder {}
 
     # The widget of instance $appId in $chat, as {url path name} of its
-    # attachment: the oldest unretracted row of the thread carrying an app
-    # from the instance's origin, the sender of the widget row that
-    # started it (Origin). A later .xdc by anyone else naming the same
-    # thread (a room member reusing another's instance id) is never
-    # served for it: describe and file answer `no app` while the origin
-    # sent none this device holds.
+    # attachment: the widget row the instance is pinned to (Origin), the
+    # first one of the sender who started it by the rows' own stamps. That
+    # row alone: retracted (a retraction or a room's moderation empties
+    # it) the instance has no app, and nothing falls through to a later
+    # .xdc naming the same thread, the origin's or anyone else's (a room
+    # member reusing another's instance id). Only when no row is left at
+    # the pinned stamp (the row deleted, or moved to the server's stamp)
+    # is the origin's first widget row served. In a chat whose clear
+    # updates are dropped (ClearAccepted) a clear widget row is no widget
+    # at all (WidgetRows). An app attachment whose url another attachment
+    # of the row names under another media type (one file offered as a
+    # picture and as an app) is no app. describe and file answer `no app`
+    # while the instance has none this device holds.
     method AppSource {chat appId} {
-        set acc [$client account_id]
         set rows [$self WidgetRows $chat $appId]
         set origin [$self Origin $chat $appId $rows]
-        foreach {ts retracted atts own from occ} $rows {
-            if {$retracted || [$self RowSender $chat $own $from $occ] ne $origin} continue
-            foreach att $atts {
-                if {[catch {webxdc::is_app_attachment $att} is] || !$is} continue
-                return [list [dict getdef $att url ""] [dict getdef $att path ""] \
-                    [dict getdef $att name ""]]
+        if {$origin eq ""} { $self NoApp $chat $appId }
+        lassign [$self Pin $chat $appId] - pinnedTs
+        set acc [$client account_id]
+        if {[string is entier -strict $pinnedTs] && [[$self Db] exists {SELECT 1
+                FROM chat_message WHERE account_id = $acc AND chat_jid = $chat
+                AND timestamp = $pinnedTs AND thread = $appId}]} {
+            # The pinned row is there: it is the app, or there is none.
+            foreach {ts retracted atts own from occ enc} $rows {
+                if {$ts != $pinnedTs} continue
+                if {$retracted || [$self RowSender $chat $own $from $occ] ne $origin} break
+                set src [webxdc::app_of $atts]
+                if {[llength $src]} { return $src }
+                break
             }
+            $self NoApp $chat $appId
         }
+        foreach {ts retracted atts own from occ enc} $rows {
+            if {[$self RowSender $chat $own $from $occ] ne $origin} continue
+            if {!$retracted} {
+                set src [webxdc::app_of $atts]
+                if {[llength $src]} {
+                    # The row served is the pinned one now (moved to the
+                    # server's stamp): its retraction leaves no app.
+                    [$client store] commit [list [::tacky::core::storage::op_module_put_text \
+                        $acc webxdc "origin:$chat\n$appId" \
+                        "$origin\t$ts\t[expr {$enc ne "" ? 1 : 0}]"]]
+                    return $src
+                }
+            }
+            break
+        }
+        $self NoApp $chat $appId
+    }
+
+    # The error AppSource raises for an instance with no app.
+    method NoApp {chat appId} {
         return -code error -errorcode {WEBXDC NO_APP} \
             "webxdc: no app: $chat has no app of instance $appId"
     }
 
     # The widget rows of instance $appId in $chat, oldest first by their
-    # own stamps: {ts retracted attachments own_id from_jid occupant_id}.
+    # own stamps: {ts retracted attachments own_id from_jid occupant_id
+    # encryption}. In a chat whose clear updates are dropped
+    # (ClearAccepted: OMEMO on for it, a secret chat) only the rows that
+    # came sealed: a clear one there is anyone's word on the way -- the
+    # server's, an archive's backdated copy, a session of the peer's
+    # without its keys -- and can neither start an instance, take its
+    # origin over (Origin) nor be served for it. Left out in the query,
+    # before its bound.
     method WidgetRows {chat appId} {
         set acc [$client account_id]
+        set clear [$self ClearAccepted $chat]
         [$self Db] eval {SELECT timestamp, retracted, attachments, own_id, from_jid,
-                occupant_id FROM chat_message
+                occupant_id, encryption FROM chat_message
             WHERE account_id = $acc AND chat_jid = $chat AND thread = $appId
-            AND instr(media, 'webxdc') > 0
+            AND instr(media, 'webxdc') > 0 AND ($clear OR encryption != '')
             ORDER BY timestamp LIMIT 200}
     }
 
+    # The pin of instance $appId in $chat: {sender stamp sealed}, sealed 1
+    # when the pinned row came sealed, 0 in the clear, "" for a pin of
+    # 1.4.0-rc4 (which kept no third field); {} while none.
+    method Pin {chat appId} {
+        split [[$client store] module_get_text [$client account_id] webxdc \
+            "origin:$chat\n$appId"] \t
+    }
+
     # Who an instance is from: the sender of the oldest widget row of its
-    # thread this device holds, retracted or not ($rows: WidgetRows),
-    # pinned in the module's state with that row's stamp (webxdc
-    # origin:CHAT\nINSTANCE = SENDER\tSTAMP) so that it survives the row's
-    # deletion and a later row of another sender. A row of another sender
-    # older than the pinned one (the original paged in after a reuse of
-    # its thread was seen) takes the pin over (Repinned): the order is the
-    # rows' own stamps, never the order they arrived in. "" while none.
+    # thread this device holds ($rows: WidgetRows), pinned in the module's
+    # state with that row's stamp and whether it came sealed (webxdc
+    # origin:CHAT\nINSTANCE = SENDER\tSTAMP\tSEALED) so that it survives
+    # the row's deletion and a later row of another sender. A row of
+    # another sender older than the pinned one (the original paged in
+    # after a reuse of its thread was seen) takes the pin over (Repinned):
+    # the order is the rows' own stamps, never the order they arrived in.
+    # An instance pinned to us is never taken over: we mint the ids of the
+    # instances we start, so another's older row under one is a stamp
+    # somebody wrote, not an original. A pin taken from a clear row where
+    # clear rows are no widgets now (pinned while the chat was clear, or
+    # by 1.4.0-rc4, whose pin says nothing: its row is looked up) is
+    # dropped and the origin found again. "" while none.
     method Origin {chat appId rows} {
         set store [$client store]
         set acc [$client account_id]
         set key "origin:$chat\n$appId"
-        lassign [split [$store module_get_text $acc webxdc $key] \t] pinned pinnedTs
-        if {![llength $rows]} { return $pinned }
-        lassign $rows ts retracted atts own from occ
-        set oldest [$self RowSender $chat $own $from $occ]
-        if {$oldest eq ""} { return $pinned }
+        lassign [$self Pin $chat $appId] pinned pinnedTs sealed
+        set was ""
+        if {$pinned ne "" && ![$self ClearAccepted $chat]
+                && ($sealed eq "0" || ($sealed eq "" && [string is entier -strict $pinnedTs]
+                    && [[$self Db] exists {SELECT 1 FROM chat_message WHERE account_id = $acc
+                        AND chat_jid = $chat AND timestamp = $pinnedTs AND thread = $appId
+                        AND encryption = ''}]))} {
+            set was $pinned
+            set pinned ""
+            $store commit [list [::tacky::core::storage::op_module_put_text $acc webxdc $key ""]]
+        }
+        set oldest ""
+        if {[llength $rows]} {
+            lassign $rows ts retracted atts own from occ enc
+            set oldest [$self RowSender $chat $own $from $occ]
+        }
+        if {$oldest eq ""} {
+            if {$was ne ""} { $self Repinned $chat $appId $was "" }
+            return $pinned
+        }
         if {$pinned ne ""} {
-            if {$oldest eq $pinned
+            if {$oldest eq $pinned || $pinned eq [jid bare [$client cget -jid]]
                     || ([string is entier -strict $pinnedTs] && $pinnedTs <= $ts)} {
                 return $pinned
             }
         }
-        $store commit [list [::tacky::core::storage::op_module_put_text $acc webxdc $key "$oldest\t$ts"]]
-        if {$pinned ne ""} { $self Repinned $chat $appId $pinned $oldest $rows }
+        set sealedNow [expr {$enc ne "" ? 1 : 0}]
+        $store commit [list [::tacky::core::storage::op_module_put_text $acc webxdc $key \
+            "$oldest\t$ts\t$sealedNow"]]
+        if {$pinned ne ""} {
+            $self Repinned $chat $appId $pinned $oldest
+        } elseif {$was ne ""} {
+            $self Repinned $chat $appId $was $oldest
+        }
         return $oldest
     }
 
-    # The origin of instance $appId in $chat moved from $was to $now: the
-    # archive read for $was's widget leaves the cache (Archives), and every
-    # widget row of the thread is told again as message <Edited>, so a
-    # host draws the card from the new origin's app (describe reads it).
-    # The instance's updates, document and summary stay: XEP-0491 has any
-    # participant update an instance by its thread, so nothing tells the
-    # updates sent for one widget from those sent for the other.
-    method Repinned {chat appId was now rows} {
-        jlog inform "webxdc: instance $appId in $chat is $now's, older than $was's widget"
-        set key [list [$client account_id] $chat $appId]
+    # The origin of instance $appId in $chat moved from $was to $now ("":
+    # none now): the app served for it changed (TellWidgets).
+    method Repinned {chat appId was now} {
+        jlog inform "webxdc: instance $appId in $chat is [expr {$now eq "" ? "nobody" : $now}]'s now, no longer $was's"
+        $self TellWidgets $chat $appId
+    }
+
+    # The app instance $appId in $chat serves changed (Repinned, a widget
+    # retracted): the archive read for it leaves the cache (Archives), and
+    # every unretracted widget row of the thread, a clear one too, is told
+    # again as message <Edited>, so a host draws each card afresh (describe
+    # reads the app now served, or says there is none). The instance's
+    # updates, document and summary stay: XEP-0491 has any participant
+    # update an instance by its thread, so nothing tells the updates sent
+    # for one widget from those sent for the other.
+    method TellWidgets {chat appId} {
+        set acc [$client account_id]
+        set key [list $acc $chat $appId]
         if {[dict exists $Archives $key]} {
             set Archives [dict remove $Archives $key]
             set ArchiveOrder [lsearch -all -inline -exact -not $ArchiveOrder $key]
         }
         if {![$client has message]} return
-        foreach {ts retracted atts own from occ} $rows {
-            if {$retracted} continue
+        foreach ts [[$self Db] eval {SELECT timestamp FROM chat_message
+                WHERE account_id = $acc AND chat_jid = $chat AND thread = $appId
+                AND kind = 'message' AND retracted = 0 AND instr(media, 'webxdc') > 0
+                ORDER BY timestamp LIMIT 200}] {
             catch {$client message EmitMessagePatch $chat $ts}
         }
+    }
+
+    # A row retracted (messagestore:<Retracted>, a room's moderation too):
+    # one of an instance's thread whose origin is pinned may have been the
+    # widget it serves (AppSource), which falls through to nothing; the
+    # instance's other widget rows are told (TellWidgets).
+    method OnRetracted {args} {
+        set chat [dict getdef $args -jid ""]
+        set ts [dict getdef $args -timestamp ""]
+        if {$chat eq "" || ![string is entier -strict $ts]} return
+        set acc [$client account_id]
+        set appId [[$self Db] onecolumn {SELECT thread FROM chat_message
+            WHERE account_id = $acc AND chat_jid = $chat AND timestamp = $ts AND thread != ''}]
+        if {$appId eq ""} return
+        if {[[$client store] module_get_text $acc webxdc "origin:$chat\n$appId"] eq ""} return
+        $self TellWidgets $chat $appId
     }
 
     # Rows stored (messagestore:<Inserted>): a widget of an instance whose
@@ -813,11 +957,20 @@ tacky::type tacky_webxdc {
     method Archive {what chat appId opts} {
         set key [list [$client account_id] $chat $appId]
         set given [expr {[dict getdef $opts -data ""] ne "" || [dict getdef $opts -path ""] ne ""}]
+        # The instance has an app first, whatever the host hands over or
+        # handed over before: one whose widget was retracted since has none.
+        # describe asks (AppSource); a file of an archive describe read
+        # takes the answer it kept (`asked`), the entry being dropped
+        # whenever the app served changes (TellWidgets).
+        set src ""
+        if {$what eq "file" && [dict exists $Archives $key]} {
+            set src [dict getdef [dict get $Archives $key] asked ""]
+        }
+        if {$src eq ""} { set src [$self AppSource $chat $appId] }
         if {!$given} {
             set e [$self CacheGet $key]
             if {$e ne "" && [dict get $e from] eq "host"} { return $e }
         }
-        set src [$self AppSource $chat $appId]
         if {!$given && $e ne ""} {
             lassign $src url path
             if {[dict get $e src] eq $src
@@ -839,6 +992,8 @@ tacky::type tacky_webxdc {
             dict set e from file
             dict set e src $src
         }
+        dict set e asked $src
+        dict set e clear [$self ClearAccepted $chat]
         $self CachePut $key $e
     }
 
@@ -908,6 +1063,15 @@ tacky::type tacky_webxdc {
         if {[string index $name 0] eq "/"} { set name [string range $name 1 end] }
         set key [list [$client account_id] $chat $appId]
         set given [expr {[dict getdef $args -data ""] ne "" || [dict getdef $args -path ""] ne ""}]
+        # An archive describe read while the chat took clear widgets, or
+        # took none, is dropped once that changed (the chat's OMEMO turned
+        # on or off, a secret chat begun): which widget is the app may
+        # have changed with it.
+        if {[dict exists $Archives $key]
+                && [dict getdef [dict get $Archives $key] clear ""] ne [$self ClearAccepted $chat]} {
+            set Archives [dict remove $Archives $key]
+            set ArchiveOrder [lsearch -all -inline -exact -not $ArchiveOrder $key]
+        }
         # Read only after describe (or with the archive handed over): a
         # cold cache says so, for the host to describe the app again.
         if {!$given && ![dict exists $Archives $key]} {

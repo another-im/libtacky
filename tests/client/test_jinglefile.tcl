@@ -822,6 +822,34 @@ test jinglefile-sender-row-patched-with-its-url {once a direct send is done the 
         [expr {[dict getdef $att path ""] eq $path}]
 } -result {1 p2p: 1}
 
+test jinglefile-a-direct-app-is-the-receivers-widget {a .xdc sent directly under an instance's thread (webxdc send_app's way, the file going over the data channel) is a message row with media webxdc on the receiver's side; it carries no thread there yet, and given one, WidgetRows takes it and AppSource serves its p2p: file (RV L4 on libtacky#85)} \
+    {*}$::ftt::common -body {
+    ::ftt::contacts
+    ::ftt::give_caps c $::ftt::RFULL $::ftt::FEATS_DC
+    set path [::ftt::write_file chess.xdc 20000]
+    set tap $::tacky_tap_offers
+    set ::tacky_tap_offers 0
+    c message send_file -chat $::ftt::RBARE -path $path -name chess.xdc \
+        -mime application/webxdc+zip -thread app-direct
+    ::ftt::pump
+    set sid [lindex [::ftt::sids c] 0]
+    mockrtc::fire [::ftt::pc c $sid] localDescription sdp [::ftt::sdp offer] sdpType offer
+    ::ftt::pump
+    set ::tacky_tap_offers $tap
+    ::ftt::accept_offer
+    ::ftt::connect_and_stream $sid
+    ::ftt::until {[llength [::ftt::sids c]] == 0 && [llength [::ftt::sids d]] == 0}
+    set drow [lindex [::ftt::rows d $::ftt::JBARE] 0]
+    # The receiver's row has no thread: neither the session-initiate nor
+    # the announcement's merge (MergeP2pAnnouncement) carries one, so a
+    # direct app is no instance there yet. Given one, the row passes.
+    set db [d webxdc Db]
+    set before [$db eval {SELECT kind, thread, media FROM chat_message
+        WHERE chat_jid = 'juliet@capulet.lit'}]
+    $db eval {UPDATE chat_message SET thread = 'app-direct' WHERE chat_jid = 'juliet@capulet.lit'}
+    list $before [string range [lindex [d webxdc AppSource $::ftt::JBARE app-direct] 0] 0 3]
+} -result {{message {} {file webxdc}} p2p:}
+
 test jinglefile-announcement-merges {the announcement lands on the receiver's row, not beside it} \
     {*}$::ftt::common -body {
     ::ftt::contacts

@@ -306,4 +306,201 @@ test webxdc-omemo-a-clear-update-is-filed-once-omemo-is-off \
             [llength [::test::wxo::events <Realtime>]]
     } -result {2 1}
 
+# --- The app itself (AppSource, Origin) in an encrypted chat ----------------
+#
+# What came in the clear into a chat whose clear updates are dropped
+# (ClearAccepted) is no widget either: libtacky#85. GOOD is romeo's sealed
+# app, MINE juliet's, EVIL a .xdc "from" romeo in the clear under the same
+# thread -- what the server, or a session of romeo's without his keys, can
+# write; an archive's stamps are the server's to give.
+namespace eval ::test::wxo {
+    variable GOOD https://up.example/romeo/chess.xdc
+    variable MINE https://up.example/juliet/chess.xdc
+    variable EVIL https://evil.example/app.xdc
+}
+
+proc ::test::wxo::encryptedChat {} {
+    variable ROMEO
+    up
+    romeoOffers v2
+    c omemo envelope_check $ROMEO
+    settle
+    c omemo IsEnabled $ROMEO
+}
+
+# Romeo's app, sealed, as his client sends it: the .xdc, its thread and its
+# words inside the envelope, the origin-id beside it ($id).
+proc ::test::wxo::sealedWidget {id url} {
+    variable APP
+    romeoSends $id chat [list [j thread -ns jabber:client -body $APP] \
+        [j x -ns jabber:x:oob "[list j url -body $url]"] \
+        [j body -ns jabber:client -body $url]] \
+        [list [j origin-id -ns urn:xmpp:sid:0 -id $id] [j store -ns urn:xmpp:hints]]
+}
+
+proc ::test::wxo::clearWidget {id} {
+    variable RFULL; variable JFULL; variable APP; variable EVIL
+    j message -from $RFULL -to $JFULL -type chat -id $id \
+        "[list j body -body $EVIL]
+         [list j thread -body $APP]
+         j x -ns jabber:x:oob {[list j url -body $EVIL]}"
+}
+
+# Juliet's own app, sealed (message send_file -thread, as send_app after
+# its upload).
+proc ::test::wxo::julietSendsApp {} {
+    variable ROMEO; variable APP; variable MINE
+    c message send_file -chat $ROMEO -url $MINE -name chess.xdc -size 4096 \
+        -mime application/webxdc+zip -thread $APP
+    for {set i 0} {$i < 10} {incr i} { settle; after 5; update }
+}
+
+# The archive answers juliet's query with message $m, stamped an hour ago.
+proc ::test::wxo::archived {m id} {
+    set hourAgo [clock format [expr {[clock seconds] - 3600}] -format %Y-%m-%dT%H:%M:%SZ -gmt 1]
+    set ::_client c
+    set ::acc $::test::wxo::JBARE
+    tacky_catchup_run [dict create messages [list [j result -ns urn:xmpp:mam:2 -id $id {
+        j forwarded -ns urn:xmpp:forward:0 {
+            j delay -ns urn:xmpp:delay -stamp $hourAgo
+            j #as-is $m
+        }
+    }]]]
+    settle
+}
+
+proc ::test::wxo::appOf {} {
+    variable ROMEO; variable APP
+    if {[catch {c webxdc AppSource $ROMEO $APP} src]} { return "no app" }
+    lindex $src 0
+}
+
+proc ::test::wxo::pinned {} {
+    variable ROMEO; variable APP
+    lindex [split [[c store] module_get_text [c account_id] webxdc "origin:$ROMEO\n$APP"] \t] 0
+}
+
+proc ::test::wxo::edited {} {
+    variable ROMEO
+    set n 0
+    foreach e $::_emitted {
+        if {[lrange $e 0 1] eq {message <Edited>}
+                && [dict getdef [lrange $e 2 end] -jid ""] eq $ROMEO} { incr n }
+    }
+    return $n
+}
+
+test webxdc-omemo-an-archived-older-clear-app-does-not-replace-the-sealed-one \
+    {romeo's sealed app is the instance's; the archive then brings a clear .xdc "from" him under its thread stamped an hour earlier: the instance is still the sealed app} \
+    {*}$::test::wxo::env -body {
+        set on [::test::wxo::encryptedChat]
+        ::test::wxo::sealedWidget w1 $::test::wxo::GOOD
+        set before [::test::wxo::appOf]
+        ::test::wxo::archived [::test::wxo::clearWidget w0] forged-1
+        list $on $before [::test::wxo::appOf]
+    } -result [list 1 $::test::wxo::GOOD $::test::wxo::GOOD]
+
+test webxdc-omemo-a-clear-app-that-came-first-is-no-widget \
+    {a clear .xdc under the thread, then romeo's sealed app: both rows are stored, and the instance is the sealed one; before the sealed one came there was no app} \
+    {*}$::test::wxo::env -body {
+        set on [::test::wxo::encryptedChat]
+        c conn feed [::test::wxo::clearWidget w0]
+        ::test::wxo::settle
+        set first [::test::wxo::appOf]
+        ::test::wxo::sealedWidget w1 $::test::wxo::GOOD
+        list $on [lmap m [::test::wxo::rows] { dict getdef $m encryption "" }] $first [::test::wxo::appOf]
+    } -result [list 1 {{} omemo} "no app" $::test::wxo::GOOD]
+
+test webxdc-omemo-our-own-app-is-not-taken-over \
+    {juliet's own sealed app pins the instance to her; a later clear .xdc from romeo live, and an older one from the archive, leave the pin, tell no row again and serve her app} \
+    {*}$::test::wxo::env -body {
+        set on [::test::wxo::encryptedChat]
+        ::test::wxo::julietSendsApp
+        set app [::test::wxo::appOf]
+        set before [list [::test::wxo::pinned] $app]
+        set ::_emitted {}
+        c conn feed [::test::wxo::clearWidget w-late]
+        ::test::wxo::settle
+        ::test::wxo::archived [::test::wxo::clearWidget w-old] forged-2
+        list $on $before [::test::wxo::pinned] [::test::wxo::edited] [::test::wxo::appOf]
+    } -result [list 1 [list $::test::wxo::JBARE $::test::wxo::MINE] $::test::wxo::JBARE 0 $::test::wxo::MINE]
+
+test webxdc-omemo-a-retracted-app-falls-through-to-nothing \
+    {romeo's sealed app retracted by a clear <retract/> naming its origin-id (which stands beside the ciphertext): the instance has no app, neither a later clear .xdc from him nor a later sealed one is served for it} \
+    {*}$::test::wxo::env -body {
+        set on [::test::wxo::encryptedChat]
+        ::test::wxo::sealedWidget w1 $::test::wxo::GOOD
+        set before [::test::wxo::appOf]
+        c conn feed [j message -from $::test::wxo::RFULL -to $::test::wxo::JFULL -type chat -id r1 {
+            j retract -ns urn:xmpp:message-retract:1 -id w1
+        }]
+        c conn feed [::test::wxo::clearWidget w2]
+        ::test::wxo::settle
+        set afterClear [::test::wxo::appOf]
+        ::test::wxo::sealedWidget w3 https://up.example/romeo/other.xdc
+        list $on $before [lmap m [::test::wxo::rows] {
+            list [dict getdef $m encryption ""] [dict getdef $m retracted 0]
+        }] $afterClear [::test::wxo::appOf]
+    } -result [list 1 $::test::wxo::GOOD {{omemo 1} {{} 0} {omemo 0}} "no app" "no app"]
+
+test webxdc-omemo-a-clear-app-is-the-instance-once-omemo-is-off \
+    {with the chat's OMEMO switched off, a clear .xdc is a widget as in a clear chat} \
+    {*}$::test::wxo::env -body {
+        ::test::wxo::up
+        ::test::wxo::romeoOffers v2
+        c omemo set_enabled -jid $::test::wxo::ROMEO -value 0
+        c conn feed [::test::wxo::clearWidget w0]
+        ::test::wxo::settle
+        ::test::wxo::appOf
+    } -result $::test::wxo::EVIL
+
+test webxdc-omemo-a-clear-app-from-a-contact-with-no-omemo-is-the-instance \
+    {a contact with no OMEMO at all, where the default turned OMEMO on (DefaultPlaintext), sends his app in the clear and it is the instance's, as in a clear chat} \
+    {*}$::test::wxo::env -body {
+        ::test::wxo::up
+        c omemo envelope_check $::test::wxo::ROMEO
+        ::test::wxo::settle
+        c conn feed [::test::wxo::clearWidget w0]
+        ::test::wxo::settle
+        list [c omemo DefaultPlaintext $::test::wxo::ROMEO] [::test::wxo::appOf]
+    } -result [list 1 $::test::wxo::EVIL]
+
+test webxdc-omemo-many-older-clear-apps-do-not-hide-the-sealed-one \
+    {more clear widget rows under the thread than a query reads (WidgetRows' 200), all older than romeo's sealed app: they are left out before the bound, and the instance is the sealed app} \
+    {*}$::test::wxo::env -body {
+        ::test::wxo::encryptedChat
+        c conn feed [::test::wxo::clearWidget w0]
+        ::test::wxo::settle
+        set db [c webxdc Db]
+        set acc [c account_id]
+        $db eval {CREATE TEMP TABLE wxc AS SELECT * FROM chat_message
+            WHERE account_id = $acc AND chat_jid = $::test::wxo::ROMEO AND encryption = ''
+            AND thread = $::test::wxo::APP}
+        for {set i 1} {$i <= 210} {incr i} {
+            $db eval {UPDATE wxc SET timestamp = timestamp - 1000, origin_id = 'o' || $i,
+                wire_id = 'w' || $i, server_id = '', id = 'i' || $i}
+            $db eval {INSERT INTO chat_message SELECT * FROM wxc}
+        }
+        $db eval {DROP TABLE wxc}
+        ::test::wxo::sealedWidget w1 $::test::wxo::GOOD
+        list [$db onecolumn {SELECT count(*) FROM chat_message WHERE account_id = $acc
+            AND chat_jid = $::test::wxo::ROMEO AND encryption = '' AND thread = $::test::wxo::APP}] \
+            [::test::wxo::appOf]
+    } -result [list 211 $::test::wxo::GOOD]
+
+test webxdc-omemo-a-pin-taken-from-a-clear-app-is-dropped \
+    {an origin pinned from a clear widget row (by 1.4.0-rc4, or while the chat was clear) names juliet herself, who sent nothing sealed: the pin is dropped once romeo's sealed app is asked for, the instance is his, and the widget rows are told again} \
+    {*}$::test::wxo::env -body {
+        ::test::wxo::encryptedChat
+        c conn feed [::test::wxo::clearWidget w0]
+        ::test::wxo::settle
+        set ts [[c webxdc Db] onecolumn {SELECT timestamp FROM chat_message
+            WHERE chat_jid = $::test::wxo::ROMEO AND thread = $::test::wxo::APP AND encryption = ''}]
+        [c store] commit [list [::tacky::core::storage::op_module_put_text [c account_id] webxdc \
+            "origin:$::test::wxo::ROMEO\n$::test::wxo::APP" "$::test::wxo::JBARE\t$ts"]]
+        set ::_emitted {}
+        ::test::wxo::sealedWidget w1 $::test::wxo::GOOD
+        list [::test::wxo::appOf] [::test::wxo::pinned] [expr {[::test::wxo::edited] >= 1}]
+    } -result [list $::test::wxo::GOOD $::test::wxo::ROMEO 1]
+
 cleanupTests
