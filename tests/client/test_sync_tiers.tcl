@@ -580,4 +580,140 @@ test sync-tiers-the-no-gc-mark-survives-a-restart-and-ages-out {the mark of a co
         lappend out [tiers_named $names $keys] [expr {$gc ne ""}]
     } -result {{T X} {} {T X} {} X 1}
 
+# -- stamps far ahead (issue 86) ----------------------------------------------
+
+proc tiers_within_a_day {args} {
+    set most [expr {[tacky::clock microseconds] + 86400 * 1000000 + 60 * 1000000}]
+    foreach ts $args {
+        if {![string is entier -strict $ts] || $ts > $most} { return 0 }
+    }
+    return 1
+}
+
+# The stamp of the item of $node holding own key $key.
+proc tiers_stamp {node key} { ::drafts_h::stamp [::drafts_srv item $::acc $node [tiers_bid $key]] }
+
+test sync-tiers-an-unverified-device-s-far-seal-moves-no-clock {an own device not verified here (as a server may add one) puts a verified-tier bucket and head sealed in the year 9999: the head this device puts up over them names no such stamp, and after the next session's read this device's own writes still go up stamped within a day} \
+    {*}$tiers_env -body {
+        set o [tiers_other]
+        tiers_up
+        set bid [tiers_bid ex/far]
+        set far 253402300799000000
+        set xml [tiers_bucket_xml $bid [list [list tacky ex/far theirs [tacky::clock microseconds] 777 0]]]
+        ::drafts_srv put $acc $NODE_V $bid [tiers_from $o $NODE_V $bid $far $xml]
+        ::drafts_srv put $acc $NODE_V head [tiers_from $o $NODE_V head $far \
+            [tiers_head_xml [list [list $bid $far 777 [::tacky_sync::Sha $xml] 10]]]]
+        $::_client conn fire_ready 0
+        tiers_settle
+        set lines [lmap b [xsearch [::tacky::core::xml::parse [tiers_open $NODE_V head $o]] b] {xsearch $b -get @ts}]
+        $::_client conn fire_ready 0
+        tiers_settle
+        [tier verified] own_set ex/after mine
+        tiers_settle
+        list [tiers_within_a_day {*}$lines] [tiers_within_a_day [tiers_stamp $NODE_V ex/after]]
+    } -result {1 1}
+
+test sync-tiers-an-entry-stamped-10e30-stops-no-publish {a verified own device puts entries stamped 10**30 on the verified and secret tiers: this device's writes on both go up after them and after a restart, and nothing raises an error} \
+    {*}$tiers_env -body {
+        set o [tiers_other]
+        tiers_up
+        ::drafts_h::verify $::_client $acc $o
+        tiers_settle
+        set ::tiers_bg {}
+        set old [interp bgerror {}]
+        interp bgerror {} [list apply {{msg opts} { lappend ::tiers_bg [lindex [split $msg \n] 0] }}]
+        set out {}
+        foreach {name node} [list verified $NODE_V secret $NODE_S] {
+            set bid [tiers_bid ex/bad]
+            set xml [tiers_bucket_xml $bid [list [list tacky ex/bad theirs [expr {10 ** 30}] 777 0]]]
+            set item [tiers_from $o $node $bid [tacky::clock microseconds] $xml]
+            ::drafts_srv put $acc $node $bid $item
+            tiers_event $node $bid $item
+            tiers_settle
+            [tier $name] own_set ex/after mine
+            tiers_settle
+            lappend out [lsearch -exact -index 1 [tiers_entries [tiers_open $node [tiers_bid ex/after] $o]] ex/after]
+            [tier $name] OnDown
+            [tier $name] Load
+            $::_client conn fire_ready 0
+            tiers_settle
+            [tier $name] own_set ex/later mine
+            tiers_settle
+            lappend out [lsearch -exact -index 1 [tiers_entries [tiers_open $node [tiers_bid ex/later] $o]] ex/later]
+        }
+        interp bgerror {} $old
+        list [lmap i $out {expr {$i >= 0}}] [lsort -unique $::tiers_bg]
+    } -result {{1 1 1 1} {}}
+
+# Romeo (a contact) with two OMEMO 2 devices, 4242 and 5151, ready to send
+# us trust messages: {romeo r1 r2}.
+proc tiers_romeo {} {
+    set romeo romeo@example.net
+    set r1 [omemo_peer $romeo 4242]
+    set r2 [omemo_peer $romeo 5151]
+    ::drafts_srv put $romeo [::xmpp::client::omemo::devicesNode v2] current \
+        [::xmpp::client::omemo::deviceListToNode v2 {4242 5151}]
+    foreach {p dev} [list $r1 4242 $r2 5151] {
+        ::drafts_srv put $romeo [::xmpp::client::omemo::bundlesNode v2 $dev] $dev \
+            [::xmpp::client::omemo::bundleToNode [$p bundle v2]]
+        $::_client omemo SetBundle $romeo $dev [$p bundle v2]
+    }
+    $::_client omemo FetchDevicelist $romeo v2 [list apply {args {}}]
+    tiers_settle
+    set own [$::_client omemo device_id]
+    set ownBundle [::drafts_srv item $::acc [::xmpp::client::omemo::bundlesNode v2 $own] $own]
+    foreach {p dev} [list $r1 4242 $r2 5151] {
+        $p set_device_list $::acc v2 [list $own]
+        $p set_device_list $romeo v2 [list $dev]
+        $p set_bundle $::acc $own [::xmpp::client::omemo::bundleFromNode $ownBundle v2]
+    }
+    list $romeo $r1 $r2
+}
+
+# $peer ($from) sends us trust message $tm stamped $at (microseconds).
+proc tiers_atm {peer from tm at} {
+    set env [::tacky::xmpp::sce::serialize [::tacky::xmpp::sce::wrap [list $tm] \
+        -to $::acc -from [jid bare $from] -time ms -at $at]]
+    set r [$peer encrypt v2 [list $::acc] $env]
+    $::_client conn feed [j message -from $from -to $::acc/laptop -type chat -id atm[incr ::tiers_seq] {
+        j #as-is [::xmpp::client::omemo::encToNode [dict get $r enc]]
+        j encryption -ns urn:xmpp:eme:0 -namespace urn:xmpp:omemo:2
+        j store -ns urn:xmpp:hints
+    }]
+    tiers_settle
+}
+
+proc tiers_trust_row {jid dev} {
+    foreach r [$::_client omemo trust_list -jid $jid] {
+        if {[dict get $r device] == $dev} { return [list [dict get $r trust] [dict getdef $r verified 0]] }
+    }
+}
+
+test sync-tiers-an-entry-in-the-year-10000-holds-no-revocation-back {a verified own device puts an unrelated verified-tier entry stamped in the year 10000; the user then verifies romeo's 4242 and 5151, and romeo's 4242 distrusting 5151 a second later still applies} \
+    {*}$tiers_env -body {
+        set o [tiers_other]
+        tiers_up
+        ::drafts_h::verify $::_client $acc $o
+        tiers_settle
+        lassign [tiers_romeo] romeo r1 r2
+        try {
+            set bid [tiers_bid ex/future]
+            set xml [tiers_bucket_xml $bid [list [list tacky ex/future theirs 253402300800000000 777 0]]]
+            set item [tiers_from $o $NODE_V $bid [tacky::clock microseconds] $xml]
+            ::drafts_srv put $acc $NODE_V $bid $item
+            tiers_event $NODE_V $bid $item
+            tiers_settle
+            $::_client omemo trust -jid $romeo -device 4242 -state trusted
+            $::_client omemo trust -jid $romeo -device 5151 -state trusted
+            tiers_settle
+            set before [tiers_trust_row $romeo 5151]
+            set dis [::tacky::atm::message [list [dict create jid $romeo trust {} distrust [list [$r2 identity v2]]]]]
+            tiers_atm $r1 $romeo/phone $dis [expr {[tacky::clock microseconds] + 1000000}]
+            list $before [tiers_trust_row $romeo 5151]
+        } finally {
+            catch {$r1 destroy}
+            catch {$r2 destroy}
+        }
+    } -result {{trusted 1} {untrusted 0}}
+
 cleanupTests
