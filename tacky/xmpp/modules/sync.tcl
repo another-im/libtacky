@@ -272,6 +272,8 @@ tacky::type tacky_sync {
     variable HeadDirty 0
     # The newest stamp seen or written.
     variable Hlc 0
+    # 1 until HealEntries has looked at what Load read.
+    variable FarHeld 0
     # bid -> microseconds when this device's copy last went up over an item
     # of the bucket it could not read (unverified, its fetch failed, or
     # unreadable past the grace or its signer gone): for GC_US after, the copy is not compacted
@@ -458,7 +460,6 @@ tacky::type tacky_sync {
         set Dirty {}
         set Over {}
         set UnreadSince {}
-        set healed {}
         if {[catch {[$self Store] module_prefix [$self Acc] $MODULE} rows]} return
         foreach {key value} $rows {
             set text [encoding convertfrom utf-8 $value]
@@ -471,7 +472,6 @@ tacky::type tacky_sync {
                         gc [dict getdef $text gc 0]]
                     if {[dict getdef $text seen ""] ne ""} { dict set Seen $bid [dict get $text seen] }
                     if {[dict getdef $text dirty 0]} { dict set Dirty $bid 1 }
-                    lappend healed $bid
                 }
                 state {
                     set Head [dict getdef $text head {}]
@@ -482,35 +482,16 @@ tacky::type tacky_sync {
                 }
             }
         }
-        $self Heal $healed
+        $self Heal
     }
 
-    # What a store kept before 1.4.0 took any stamp (TooFar): an entry of
-    # bucket $bids stamped too far ahead is stamped now, the bucket to go
-    # up again; a head line so stamped is stamped now, the head to go up
-    # again; a clock so far ahead is now. Saved so.
-    method Heal {bids} {
+    # What a store kept before 1.4.0 took any stamp (TooFar): a head line
+    # so stamped is stamped now, the head to go up again; a clock so far
+    # ahead is now; the entries, once this device's id is known
+    # (HealEntries). Saved so.
+    method Heal {} {
         set now [tacky::clock microseconds]
         set state 0
-        foreach bid $bids {
-            set b [dict get $Buckets $bid]
-            set changed 0
-            if {[catch {
-                dict for {k e} [dict get $b entries] {
-                    if {[TooFar [dict get $e ts]]} {
-                        dict set b entries $k [dict replace $e ts $now u 1]
-                        set changed 1
-                    }
-                }
-            }]} continue
-            if {$changed} {
-                if {$Hlc < $now} { set Hlc $now }
-                dict set Buckets $bid $b
-                dict set Dirty $bid 1
-                $self SaveBucket $bid
-                set state 1
-            }
-        }
         if {[catch {
             dict for {bid l} $Head {
                 if {[TooFar [dict get $l ts]]} {
@@ -525,6 +506,47 @@ tacky::type tacky_sync {
             set state 1
         }
         if {$state} { $self SaveState }
+        set FarHeld 1
+        if {[$self Dev] != 0} { $self HealEntries }
+    }
+
+    # An entry kept stamped too far ahead (TooFar, a store of before
+    # 1.4.0): one this device wrote (its dev ours) is stamped now and goes
+    # up again, so the user's writes made from the shifted clock are kept;
+    # another device's keeps its value here but is stamped 1, which any
+    # real write beats, and is neither marked unsent nor put up: the
+    # device that wrote it heals its own when it is fixed. Once per load,
+    # with this device's id known (Heal, StartRead).
+    method HealEntries {} {
+        if {!$FarHeld} return
+        set dev [$self Dev]
+        if {$dev == 0} return
+        set FarHeld 0
+        set now [tacky::clock microseconds]
+        dict for {bid b} $Buckets {
+            set changed 0
+            set mine 0
+            if {[catch {
+                dict for {k e} [dict get $b entries] {
+                    if {![TooFar [dict get $e ts]]} continue
+                    if {[dict get $e dev] == $dev} {
+                        dict set b entries $k [dict replace $e ts $now u 1]
+                        set mine 1
+                    } else {
+                        dict set b entries $k [dict replace $e ts 1 u 0]
+                    }
+                    set changed 1
+                }
+            }]} continue
+            if {!$changed} continue
+            dict set Buckets $bid $b
+            if {$mine} { dict set Dirty $bid 1 }
+            $self SaveBucket $bid
+        }
+        if {$Hlc < $now} {
+            set Hlc $now
+            $self SaveState
+        }
     }
 
     method SaveBucket {bid} {
@@ -562,15 +584,36 @@ tacky::type tacky_sync {
 
     # -- the clock -----------------------------------------------------------
 
+    # The clock's next tick. It follows other devices' stamps up to half
+    # GC_SKEW_US past now (Saw), so a write here is never one a sibling a
+    # little behind leaves out (TooFar); a clock further ahead (this
+    # device's own was ahead for a while) is now again.
     method Tick {} {
         set now [tacky::clock microseconds]
+        if {$Hlc > $now + $GC_SKEW_US / 2} { set Hlc $now }
         set Hlc [expr {$now > $Hlc ? $now : $Hlc + 1}]
         return $Hlc
     }
 
-    # A stamp seen; one too far ahead (TooFar) is not believed.
+    # A stamp for this device's write of (ns, key): the next tick, or just
+    # past the entry held for the key when that is later (it may be up to
+    # GC_SKEW_US ahead), so the write wins.
+    method Stamp {ns key} {
+        set ts [$self Tick]
+        set cur [$self raw $ns $key]
+        if {$cur ne "" && [dict get $cur ts] >= $ts && ![TooFar [dict get $cur ts]]} {
+            set ts [expr {[dict get $cur ts] + 1}]
+        }
+        return $ts
+    }
+
+    # A stamp seen; one too far ahead (TooFar) is not believed, and the
+    # clock follows one at most half GC_SKEW_US past now (Tick).
     method Saw {ts} {
-        if {[string is entier -strict $ts] && $ts > $Hlc && ![TooFar $ts]} { set Hlc $ts }
+        if {![string is entier -strict $ts] || [TooFar $ts]} return
+        set most [expr {[tacky::clock microseconds] + $GC_SKEW_US / 2}]
+        if {$ts > $most} { set ts $most }
+        if {$ts > $Hlc} { set Hlc $ts }
     }
 
     # 1 when stamp $ts (microseconds) is more than GC_SKEW_US past now: a
@@ -818,6 +861,7 @@ tacky::type tacky_sync {
         set RereadWanted 0
         set InFlight {}
         if {![catch {$client anonymous} anon] && $anon} { set State local; return }
+        $self HealEntries
         if {[$self Dev] == 0} {
             set State local
             $self Settle
@@ -1146,6 +1190,8 @@ tacky::type tacky_sync {
             if {[dict exists $l far]} {
                 if {$atRead && $SessionRead} { set ahead 1 }
                 if {![dict exists $Head $bid]} {
+                    # A line of our making: the node's digest, size and
+                    # device, our now.
                     dict set Head $bid [dict replace [dict remove $l far] ts [tacky::clock microseconds]]
                 }
                 continue
@@ -1344,7 +1390,7 @@ tacky::type tacky_sync {
         if {$cur ne "" && ![dict get $cur del] && [dict get $cur value] eq $value} {
             return [View $ns $key $cur]
         }
-        set e [dict create value $value ts [$self Tick] dev [$self Dev] del 0 u 1]
+        set e [dict create value $value ts [$self Stamp $ns $key] dev [$self Dev] del 0 u 1]
         $self Write $ns $key $e
         $self Tell $ns $key $e 0
         View $ns $key $e
@@ -1359,7 +1405,7 @@ tacky::type tacky_sync {
         lassign [$self Args delete {*}$args] ns key
         set cur [$self raw $ns $key]
         if {$cur eq "" || [dict get $cur del]} { return [View $ns $key $cur] }
-        set e [dict create value "" ts [$self Tick] dev [$self Dev] del 1 u 1]
+        set e [dict create value "" ts [$self Stamp $ns $key] dev [$self Dev] del 1 u 1]
         $self Write $ns $key $e
         $self Tell $ns $key $e 0
         View $ns $key $e
@@ -1418,7 +1464,7 @@ tacky::type tacky_sync {
         if {![ValidNs $ns 0] || ![ValidKey $key] || ![ValidValue $value]} {
             error "sync put: not an entry the store takes: $ns $key"
         }
-        if {[TooFar $ts]} { set ts [$self Tick] }
+        if {[TooFar $ts]} { set ts [$self Stamp $ns $key] }
         $self Saw $ts
         set e [dict create value $value ts $ts dev $dev del $del u 1]
         if {![$self Write $ns $key $e]} { return 0 }
@@ -1459,7 +1505,7 @@ tacky::type tacky_sync {
         }
         set cur [$self raw tacky $key]
         if {$cur ne "" && ![dict get $cur del] && [dict get $cur value] eq $value} { return 0 }
-        if {$ts eq "" || [TooFar $ts]} { set ts [$self Tick] } else { $self Saw $ts }
+        if {$ts eq "" || [TooFar $ts]} { set ts [$self Stamp tacky $key] } else { $self Saw $ts }
         set e [dict create value $value ts $ts dev [$self Dev] del 0 u 1]
         if {![$self Write tacky $key $e]} { return 0 }
         $self Tell tacky $key $e 0
@@ -1471,7 +1517,7 @@ tacky::type tacky_sync {
         OwnTs own_delete $ts
         set cur [$self raw tacky $key]
         if {$cur eq "" || [dict get $cur del]} { return 0 }
-        if {$ts eq "" || [TooFar $ts]} { set ts [$self Tick] } else { $self Saw $ts }
+        if {$ts eq "" || [TooFar $ts]} { set ts [$self Stamp tacky $key] } else { $self Saw $ts }
         set e [dict create value "" ts $ts dev [$self Dev] del 1 u 1]
         if {![$self Write tacky $key $e]} { return 0 }
         $self Tell tacky $key $e 0

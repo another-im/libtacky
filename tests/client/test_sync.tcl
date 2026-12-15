@@ -881,4 +881,83 @@ test sync-a-clock-kept-far-ahead-heals-at-the-next-start {a store that took an e
                 [xsearch $up e -get @ts] $t1] $after
     } -result {v 1 1}
 
+# A bucket of $key kept here as a store of before 1.4.0 kept it: its entry
+# {value ts dev}, gone up already; read back as at a restart, the clock
+# kept 10**30 too.
+proc sync_keep_far {key value ts dev} {
+    set accId [$::_client account_id]
+    set store [$::_client store]
+    set bid [sync_bid shared $key]
+    set b [dict create entries [dict create "shared\x00$key" \
+        [dict create value $value ts $ts dev $dev del 0 u 0]] gc 0 seen "" dirty 0]
+    set st [encoding convertfrom utf-8 [$store module_get_text $accId sync state]]
+    dict set st hlc [expr {10 ** 30}]
+    $store commit [list [::tacky::core::storage::op_module_put_text $accId sync b:$bid $b] \
+        [::tacky::core::storage::op_module_put_text $accId sync state $st]]
+    $::_client sync OnDown
+    $::_client sync Load
+}
+
+test sync-another-device-s-far-entry-kept-heals-without-winning {a store of before 1.4.0 kept another device's entry stamped 10**30 (this device was on rc4, the laptop fixed already wrote the key yesterday): read again it keeps its value stamped 1, goes nowhere, and the laptop's value from the node wins here and stays on the node} \
+    {*}$sync_env -body {
+        set o [sync_other]
+        sync_up
+        set bid [sync_bid shared k]
+        sync_keep_far k stale [expr {10 ** 30}] 888
+        set kept [$::_client sync raw shared k]
+        set yesterday [expr {[tacky::clock microseconds] - $::sync_day}]
+        set xml [sync_bucket_xml $bid [list [list shared k fresh $yesterday 777 0]]]
+        ::drafts_srv put $acc $NS_SYNC $bid [sync_from_other $o $bid [expr {$yesterday + 1}] $xml]
+        $::_client conn fire_ready 0
+        sync_settle
+        list [dict get $kept value] [dict get $kept ts] [dict get $kept u] \
+            [dict get [$::_client sync get -ns shared -key k] value] \
+            [lmap e [sync_entries [sync_open $bid $o]] {lindex $e 2}]
+    } -result {stale 1 0 fresh fresh}
+
+test sync-another-device-s-far-entry-kept-is-not-spread {a store of before 1.4.0 kept another device's entry stamped 10**30 that the node no longer holds (two devices on rc4 took it; neither should spread it when it heals): after the read nothing goes up for its bucket, and a write of the key here wins} \
+    {*}$sync_env -body {
+        set o [sync_other]
+        sync_up
+        set bid [sync_bid shared k]
+        sync_keep_far k stale [expr {10 ** 30}] 888
+        $::_client conn fire_ready 0
+        sync_settle
+        set up [::drafts_srv item $acc $NS_SYNC $bid]
+        $::_client sync set -ns shared -key k -value mine
+        sync_settle
+        list [expr {$up eq ""}] [lmap e [sync_entries [sync_open $bid $o]] {lindex $e 2}]
+    } -result {1 mine}
+
+test sync-a-stamp-near-the-bound-does-not-pin-the-clock {an entry stamped twenty hours ahead (inside the day) is taken; this device's next write of another key goes up stamped at most twelve hours ahead, a sibling a little behind takes it; its write of that key still beats the entry} \
+    {*}$sync_env -body {
+        set o [sync_other]
+        sync_up
+        set near [expr {[tacky::clock microseconds] + 20 * 3600 * 1000000}]
+        sync_far $o theirs $near
+        set held [dict get [$::_client sync raw shared theirs] ts]
+        lassign [sync_mine $o other] on t1
+        $::_client sync set -ns shared -key theirs -value mine
+        sync_settle
+        list [expr {$held == $near}] $on \
+            [expr {$t1 <= [tacky::clock microseconds] + 12 * 3600 * 1000000 + 60 * 1000000}] \
+            [expr {[dict get [$::_client sync raw shared theirs] ts] > $near}] \
+            [lmap e [sync_entries [sync_open [sync_bid shared theirs] $o]] {lindex $e 2}]
+    } -result {1 1 1 1 mine}
+
+test sync-a-clock-set-right-stamps-from-now {this device's clock ran two days ahead for a write, then was set right: its next write goes up stamped within a day of now, with no restart} \
+    {*}$sync_env -body {
+        set o [sync_other]
+        sync_up
+        tacky::clock shift [expr {2 * 86400 * 1000}]
+        try {
+            $::_client sync set -ns shared -key early -value x
+        } finally {
+            tacky::clock shift [expr {-2 * 86400 * 1000}]
+        }
+        sync_settle
+        lassign [sync_mine $o later] on t1
+        list $on [sync_within_a_day $t1]
+    } -result {1 1}
+
 cleanupTests

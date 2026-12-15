@@ -14,8 +14,11 @@ Fixed
   every publish failed in the seal's date, for good; one stamped in the
   year 10000 stamped every later write, and every trust decision, in that
   year, so a contact's XEP-0450 distrust sent since was dropped as older.
-  A clock, entry, head line or trust decision kept so heals at the next
-  start. A trust decision now orders trust messages from when it was
+  The clock follows another device's stamp up to half a day ahead, so
+  writes here are never left out by a sibling a little behind. A clock,
+  head line, trust decision or entry of this device kept so heals at the
+  next start; another device's entry kept so stays, stamped so any real
+  write beats it, and is not spread. A trust decision now orders trust messages from when it was
   taken here, never later than now. A seal that fails leaves its bucket
   waiting without stopping the others or `sync:<Settled>`. A device id
   past 31 bits in an entry or head line counts as 0.

@@ -202,10 +202,23 @@ newer one.
   a line, goes up again from this device without it; never on a PEP
   event, so a device that keeps putting it back and this one do not take
   turns. A device whose clock is more than a day ahead is therefore not
-  heard until its clock is right. A store kept from before the rule heals
-  at the next start: an entry so stamped is stamped now (its bucket goes
-  up again), a head line likewise, and a clock that far ahead is now. An
-  explicit stamp an owner passes that far ahead is the clock's next tick.
+  heard until its clock is right. While a device without the rule keeps
+  putting such an entry back, a fixed device's own write of that key
+  reaches the others by PEP event but the node may end with the unfixed
+  copy; a fixed device that was away reads it there and misses the write
+  until one of the others goes over the bucket at its next session read:
+  the store converges, later. The clock follows a stamp from elsewhere up
+  to half a day past now, so a write here is never one a sibling a little
+  behind leaves out (a write of a key held stamped later still goes just
+  past it), and a clock further ahead than that (this device's own was
+  wrong for a while) is now again at the next write. A store kept from
+  before the rule heals at the next start: an entry so stamped that this
+  device wrote is stamped now (its bucket goes up again); another
+  device's keeps its value here, stamped 1 so any real write beats it,
+  and is neither published nor counted as unsent (its writer heals its
+  own); a head line so stamped is stamped now, and a clock that far ahead
+  is now. An explicit stamp an owner passes that far ahead is the next
+  stamp of the key.
   A clock and entry or head line the seal cannot carry no longer stops
   the store: through 1.4.0-rc4 one entry stamped 10^30 stopped every
   publish of the tier on every device that merged it.

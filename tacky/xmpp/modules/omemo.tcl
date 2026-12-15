@@ -10020,10 +10020,11 @@ tacky::type tacky_omemo {
         # last decision about the device and 1.3.10's last list (TrustSyncTs).
         set ts [tacky::clock microseconds]
         catch { set ts [[$self SyncTier] Tick] }
-        # Each floor at most the store's bound past now (GC_SKEW_US): a
-        # stamp kept from a clock further ahead does not carry this
-        # decision there.
-        set most [expr {[tacky::clock microseconds] + $::tacky_sync::GC_SKEW_US}]
+        # Each floor at most as far past now as the store's clock follows
+        # (half GC_SKEW_US, sync Saw): a stamp kept from a clock further
+        # ahead does not carry this decision there, and the entry takes
+        # the decision's own stamp.
+        set most [expr {[tacky::clock microseconds] + $::tacky_sync::GC_SKEW_US / 2}]
         set floors [list [dict getdef $kept ts 0] [$self TrustSyncTs]]
         foreach floor $floors {
             if {$floor > $most} { set floor $most }
