@@ -310,6 +310,198 @@ namespace eval ::test::webxdc_int {
                 [expr {[dict get $d self_addr] ne ""}] [dict get $d self_name] \
                 [string match *room* $index] $js
         } -result [list 1 1 chess.xdc ok Chess {assets/app.js img/b.svg index.html manifest.toml} 1 wxb 1 {window.ok = 1;}]
+
+    # -- The app in an OMEMO 2 chat against a session without keys (#85) ----
+    #
+    # A second session of A's account, a bare conn with no client modules
+    # (no OMEMO device, no keys), writes in the clear as A: what the server,
+    # or such a session, can put into the chat.
+
+    # A .xdc with one index.html and a manifest naming it $label.
+    proc xdcNamed {label} {
+        set files [list index.html "<html>$label</html>" manifest.toml "name = \"$label\"\n"]
+        set out ""
+        set central ""
+        foreach {entry data} $files {
+            set crc [zlib crc32 $data]
+            set n [string length $data]
+            set at [string length $out]
+            append out [binary format isssssiiiss 0x04034b50 20 0 0 0 0 $crc $n $n \
+                [string length $entry] 0] $entry $data
+            append central [binary format issssssiiisssssii 0x02014b50 20 20 0 0 0 0 $crc \
+                $n $n [string length $entry] 0 0 0 0 0 $at] $entry
+        }
+        set cd [string length $out]
+        append out $central [binary format issssiis 0x06054b50 0 0 2 2 [string length $central] $cd 0]
+    }
+
+    # $bytes uploaded as they are (no encryption of ours) by A: the url.
+    proc uploadPlain {bytes name} {
+        variable A
+        variable TIMEOUT
+        set dir [file join [::tcltest::temporaryDirectory] wx-up-[pid]-[incr [namespace current]::Seq]]
+        file mkdir $dir
+        set path [file join $dir $name]
+        set f [open $path wb]; puts -nonewline $f $bytes; close $f
+        set var [namespace current]::upload[incr [namespace current]::Seq]
+        set $var ""
+        try {
+            [tacky client $A] file upload -id wx-up-[clock microseconds] -path $path -encrypt 0 \
+                -command [list apply {{var url} { set $var [list ok $url] }} $var] \
+                -onerror [list apply {{var m} { set $var [list error $m] }} $var]
+            wait_var $var $TIMEOUT
+        } finally {
+            file delete -force $dir
+        }
+        lassign [set $var] status url
+        if {$status ne "ok"} { error "upload: $url" }
+        return $url
+    }
+
+    proc noKeySession {} {
+        variable HOST
+        variable A
+        variable TIMEOUT
+        set ready [namespace current]::ready[incr [namespace current]::Seq]
+        set $ready 0
+        set user [lindex [split $A @] 0]
+        conn ::test::webxdc_int::nokeys {*}[server_args] -host $HOST \
+            -username $user -password ${user}pass -resource nokeys \
+            -onready [list apply {{var args} { set $var 1 }} $ready]
+        nokeys connect
+        wait_var $ready $TIMEOUT
+        return ::test::webxdc_int::nokeys
+    }
+
+    proc clearApp {conn app url} {
+        variable B
+        $conn write [j message -to $B -type chat -id wx-clear-[incr [namespace current]::Seq] \
+            "[list j body -body $url]
+             [list j thread -body $app]
+             [list j store -ns urn:xmpp:hints]
+             j x -ns jabber:x:oob {[list j url -body $url]}"]
+    }
+
+    # A listener for B's row of instance $app with encryption $enc.
+    proc armRow {app enc} {
+        variable A
+        variable B
+        set var [namespace current]::row[incr [namespace current]::Seq]
+        set $var ""
+        set tag [tacky listen message <New> -acc $B -jid $A [list apply {{var app enc ev} {
+            set m [dict get $ev -message]
+            if {[dict getdef $m thread ""] ne $app} return
+            if {![llength [dict getdef $m content attachments {}]]} return
+            if {[dict getdef $m encryption ""] ne $enc} return
+            set $var $m
+        }} $var $app $enc]]
+        list $tag $var
+    }
+
+    proc awaitRow {armed} {
+        variable TIMEOUT
+        lassign $armed tag var
+        try { wait_var $var $TIMEOUT } finally { tacky unlisten $tag }
+        set $var
+    }
+
+    # A's client sends .xdc $label sealed under $app: B's row.
+    proc sendSealedApp {app label} {
+        variable A
+        variable B
+        set dir [file join [::tcltest::temporaryDirectory] wx-sealed-[pid]-[incr [namespace current]::Seq]]
+        file mkdir $dir
+        set path [file join $dir app.xdc]
+        set f [open $path wb]; puts -nonewline $f [xdcNamed $label]; close $f
+        try {
+            set armed [armRow $app omemo]
+            [tacky client $A] message send_file -chat $B -path $path -name app.xdc \
+                -mime application/webxdc+zip -thread $app
+            return [awaitRow $armed]
+        } finally {
+            file delete -force $dir
+        }
+    }
+
+    proc downloadAtB {url} {
+        variable B
+        variable TIMEOUT
+        set var [namespace current]::dl[incr [namespace current]::Seq]
+        set $var ""
+        [tacky client $B] file download -url $url \
+            -command [list apply {{var args} { set $var ok }} $var] \
+            -onerror [list apply {{var m} { set $var [list error $m] }} $var]
+        wait_var $var $TIMEOUT
+        set $var
+    }
+
+    # What B's describe names instance $app, or the error's code.
+    proc nameAtB {app} {
+        variable A
+        variable B
+        if {[catch {tacky webxdc describe -acc $B -jid $A -app_id $app} d opts]} {
+            return [lrange [dict get $opts -errorcode] 0 1]
+        }
+        dict get $d name
+    }
+
+    proc omemoSetup {} {
+        variable A
+        variable B
+        variable TIMEOUT
+        setup 1
+        foreach acc [list $A $B] peer [list $B $A] {
+            set c [tacky client $acc]
+            waitUntil {[$c omemo envelope_check $peer] eq ""} $TIMEOUT
+        }
+    }
+
+    test webxdc-int-a-clear-app-of-a-keyless-session-is-no-widget \
+        {in an OMEMO 2 chat a session of A's without keys writes a clear .xdc under the thread first, then A's client sends its sealed app: B stores both rows, and describe and file give the sealed app} \
+        -setup { ::test::webxdc_int::omemoSetup } \
+        -cleanup { catch {::test::webxdc_int::nokeys destroy}; ::test::webxdc_int::cleanup } \
+        -constraints {withServer httpsUpload} -body {
+            variable A
+            variable B
+            set app [newApp]
+            set evilUrl [uploadPlain [xdcNamed Evil] evil.xdc]
+            set noKeys [noKeySession]
+            set armed [armRow $app ""]
+            clearApp $noKeys $app $evilUrl
+            awaitRow $armed
+            set m [sendSealedApp $app Real]
+            catch {$noKeys close}
+            set realUrl [dict get [lindex [dict get $m content attachments] 0] url]
+            list [downloadAtB $evilUrl] [downloadAtB $realUrl] [nameAtB $app] \
+                [tacky webxdc file -acc $B -jid $A -app_id $app -name index.html]
+        } -result {ok ok Real <html>Real</html>}
+
+    test webxdc-int-a-clear-retraction-and-a-later-clear-app-leave-no-app \
+        {in an OMEMO 2 chat A's client sends its sealed app; a session of A's without keys retracts it in the clear by its origin-id (which stands beside the ciphertext) and sends a clear .xdc under the thread: B's instance has no app, the clear one is never served} \
+        -setup { ::test::webxdc_int::omemoSetup } \
+        -cleanup { catch {::test::webxdc_int::nokeys destroy}; ::test::webxdc_int::cleanup } \
+        -constraints {withServer httpsUpload} -body {
+            variable A
+            variable B
+            variable TIMEOUT
+            set app [newApp]
+            set m [sendSealedApp $app Chess]
+            set realUrl [dict get [lindex [dict get $m content attachments] 0] url]
+            set before [list [downloadAtB $realUrl] [nameAtB $app]]
+            set evilUrl [uploadPlain [xdcNamed {YOU DIED}] evil.xdc]
+            set noKeys [noKeySession]
+            $noKeys write [j message -to $B -type chat -id wx-retract-[incr Seq] \
+                "[list j retract -ns urn:xmpp:message-retract:1 -id [dict get $m origin_id]]
+                 [list j store -ns urn:xmpp:hints]"]
+            set armed [armRow $app ""]
+            clearApp $noKeys $app $evilUrl
+            awaitRow $armed
+            catch {$noKeys close}
+            set c [tacky client $B]
+            waitUntil {[[$c webxdc Db] onecolumn {SELECT retracted FROM chat_message
+                WHERE chat_jid = $A AND thread = $app AND encryption = 'omemo'}] eq "1"} $TIMEOUT
+            list $before [downloadAtB $evilUrl] [nameAtB $app]
+        } -result {{ok Chess} ok {WEBXDC NO_APP}}
 }
 
 cleanupTests
