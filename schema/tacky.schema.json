@@ -1044,24 +1044,6 @@
         "token": {"type": "string", "required": true, "doc": "The token, what revoke_invite takes."}
       }
     },
-    "KeyboardButton": {
-      "doc": "One button of a message's keyboard (Message.keyboard, since 1.4.0): exactly one of `action` (naming a QuickAction of the message, drawn with its label and pressed with `message select_action`) and `url` (a link button, with `label`: an http or https url of at most 2048 characters, no userinfo, opened as a link is; pressing it sends nothing).",
-      "kind": "object",
-      "open": true,
-      "fields": {
-        "action": {"type": "string", "required": false, "doc": "The id of the message's action (QuickAction.id) in this place."},
-        "label": {"type": "string", "required": false, "doc": "With `url`: what the link button shows, cleaned and cut to 64 characters as an action's label; the url when the sender gave none."},
-        "url": {"type": "string", "required": false, "doc": "A link button's url."}
-      }
-    },
-    "KeyboardRow": {
-      "doc": "One row of a message's keyboard (Message.keyboard, since 1.4.0): at most 8 buttons, at most 16 rows and 100 buttons in all.",
-      "kind": "object",
-      "open": true,
-      "fields": {
-        "buttons": {"type": "list<KeyboardButton>", "required": true}
-      }
-    },
     "LastActivity": {
       "doc": "A XEP-0012 Last Activity answer (roster last_activity, since 1.1.5).",
       "kind": "object",
@@ -1350,7 +1332,6 @@
         "id": {"type": "string", "doc": "Since 1.2.0. The row's own id, what every method naming a message takes as `-id`: opaque (do not parse it), unique within the account's store, never changed while the row lives, though `timestamp` may move. A store from before it gives every row one at its first open."},
         "is_outgoing": {"type": "bool", "required": true},
         "jid": {"type": "jid"},
-        "keyboard": {"type": "list<KeyboardRow>", "doc": "Since 1.4.0 (https://ns.another.im/keyboard/1, docs/protocol/keyboard-1.md): how the sender lays its buttons out, rows in order, each a list of KeyboardButton: one naming one of `actions` by id, or a link button (an http or https url and its label) drawn in its place. Actions it names nowhere are drawn after the rows. The fallback lines of its link buttons (XEP-0428 for that namespace) are not in the body when every link button was taken. Replaced by the sender's corrections as `actions` are. Absent when the message gave none, on a tombstone, and on a message of ours."},
         "link_metadata": {"type": "list<LinkMetadata>", "doc": "Since 1.1.6 (XEP-0511 Link Metadata): previews of the links in the body as the sender attached them, at most 4, in the order sent; on our own row the one we attached. Absent when none, on a tombstone and while the setting `link_previews` is `never`. Kept as the message first came: a correction leaves them. Not to be confused with `links`."},
         "links": {"type": "list<string>"},
         "me": {"type": "bool", "doc": "Since 1.0.0-beta2. XEP-0245: true when the shown text (a text row's body, a media row's caption) begins with `/me ` -- the space included, so `/me` alone or `/me` and a newline is plain text -- in a 1:1 chat, a room PM or a groupchat; a correction is judged by its new body. The row is a third-person action: the host draws the sender's name (the nick in a room) in the place of `/me`, then the text after `/me `, which is what `styled` is parsed from on such a row; the body keeps the command as sent. Absent otherwise. `message send` sends a body beginning `/me ` as it is."},
@@ -8423,7 +8404,7 @@
         },
         "select_action": {
           "kind": "request",
-          "doc": "Press one of the XEP-0439 actions a received message offers (Message.actions): a chat message to the chat's JID carrying <action-selected id/> and no body, sent in the clear and stored nowhere (it is not a message of the chat); the sender answers with a message, by correcting the one with the buttons, or (since 1.4.0, keyboard/1's <answer/>) with words told as message <ActionAnswered>. Since 1.4.0 a room's message is pressed too: the press goes to its sender, room/nick under the nick the row came with, as a XEP-0045 private message (type chat, with the muc#user <x/>), never to the room; the press is refused (an error, nothing sent) when nobody holds that nick now, or its holder is not the row's sender: another occupant id than the row's (XEP-0421), or, in a room that gave the row none, an occupant who came in after the row; a room's refusal is message <ActionRefused>. Before 1.4.0 a room's chat was refused. Errors, sending nothing, for a message not stored, a room's message naming no occupant, our own, a tombstone, an id the message does not offer, or (since 1.1.9) a message that came encrypted (its `encryption` not empty): its id would go to both servers in the clear, as no OMEMO 0.3 envelope carries a bodiless element; answer it with an ordinary message instead.",
+          "doc": "Press one of the XEP-0439 actions a received message offers (Message.actions): a chat message to the chat's JID carrying <action-selected id/> and no body, sent in the clear and stored nowhere (it is not a message of the chat); the sender answers with a message, by correcting the one with the buttons. Since 1.4.0 a room's message is pressed too: the press goes to its sender, room/nick under the nick the row came with, as a XEP-0045 private message (type chat, with the muc#user <x/>), never to the room; the press is refused (an error, nothing sent) when nobody holds that nick now, or its holder is not the row's sender: another occupant id than the row's (XEP-0421), or, in a room that gave the row none, an occupant who came in after the row; a room's refusal is message <ActionRefused>. The sender's answer is an ordinary message (in a room, a private one from the occupant). Before 1.4.0 a room's chat was refused. Errors, sending nothing, for a message not stored, a room's message naming no occupant, our own, a tombstone, an id the message does not offer, or (since 1.1.9) a message that came encrypted (its `encryption` not empty): its id would go to both servers in the clear, as no OMEMO 0.3 envelope carries a bodiless element; answer it with an ordinary message instead.",
           "since": "1.1.7",
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
@@ -8633,19 +8614,6 @@
         }
       },
       "events": {
-        "ActionAnswered": {
-          "doc": "Since 1.4.0 (https://ns.another.im/keyboard/1, docs/protocol/keyboard-1.md). The sender of a message answered a press of ours (`message select_action`) with words to show for it (a bot's toast or alert over a gateway): a message from where the press went (the contact, or the room's occupant it went to under the same nick, still the same occupant by its occupant id or presence) with <answer action/> naming the pressed action, within 5 minutes of the press. It is not stored: no row, no unread. Told once a press, and the same answer delivered again is dropped; an answer naming no press of ours still pending is an ordinary message.",
-          "since": "1.4.0",
-          "args": {
-            "acc": {"type": "jid", "required": true, "doc": "The account the event is about."},
-            "alert": {"type": "bool", "required": true, "doc": "True when the sender asks for the words to be shown so they must be dismissed (a dialog), false for a passing notice."},
-            "chat": {"type": "jid", "required": true, "doc": "The chat of the message with the button (a room's chat for a room's)."},
-            "from": {"type": "string", "required": true, "doc": "Who answered: the contact's JID, or the occupant's room/nick; a host names it beside the words, so they never pass for its own."},
-            "id": {"type": "string", "required": true, "doc": "The action's id (QuickAction.id)."},
-            "message_id": {"type": "string", "required": true, "doc": "The message's id (Message.id)."},
-            "text": {"type": "string", "required": true, "doc": "The answer's words (its body), cleaned of control characters, at most 1024 characters; empty when it said none."}
-          }
-        },
         "ActionRefused": {
           "doc": "Since 1.4.0 (XEP-0439). The sender of a message refused a press of ours (`message select_action`): its error bounce naming the press, from the chat it went to (a gateway that could not do what the action asks: a file gone at the source, a fetch failing again). Told once a press; the newest 64 presses are remembered for it, in memory only.",
           "since": "1.4.0",
