@@ -3174,8 +3174,13 @@ tacky::type tacky_messagestore {
     # correction stamped it.
     proc QuickStamped {quick ts clock} {
         if {[catch {dict size $quick}]} { set quick {} }
-        dict create actions [dict getdef $quick actions {}] \
-            responses [dict getdef $quick responses {}] ts $ts clock $clock
+        set q [dict create actions [dict getdef $quick actions {}] \
+            responses [dict getdef $quick responses {}] ts $ts clock $clock]
+        if {[llength [dict getdef $quick keyboard {}]]} {
+            dict set q keyboard [dict get $quick keyboard]
+            dict set q keyboard_whole [dict getdef $quick keyboard_whole 0]
+        }
+        return $q
     }
 
     # Whether a correction's content $columns only moves the live location
@@ -6381,6 +6386,13 @@ tacky::type tacky_messagestore {
                 set l [lmap e $l { dict remove $e app app_ref }]
             }
             dict set d $k $l
+        }
+        # Their layout (message.tcl KeyboardRows, keyboard/1, since 1.4.0):
+        # `keyboard`, rows of {buttons {{action ID} | {url U label L} ...}},
+        # a received message's alone, absent when it gave none.
+        set kb [dict getdef $q keyboard {}]
+        if {![catch {llength $kb}] && [llength $kb] && ![dict get $d is_outgoing]} {
+            dict set d keyboard [lmap row $kb { dict create buttons $row }]
         }
         foreach k {body caption attachments kind call forward unstyled
                    invite invite_room invite_id invite_state unreadable_run notice location
