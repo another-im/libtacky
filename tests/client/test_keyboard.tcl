@@ -25,7 +25,7 @@ set NS_QR urn:xmpp:tmp:quick-response
 set NS_KB https://ns.another.im/keyboard/1
 
 # Join $::ROOM as `me`, the bot `QuizBot` (occupant id bot-occ) in it.
-proc kb_join {} {
+proc kb_join {{ids 1}} {
     c muc join -jid $::ROOM -nick me
     set q ""
     foreach st [c.conn get_written] {
@@ -36,13 +36,10 @@ proc kb_join {} {
     c.conn feed [j iq -type result -from $::ROOM -id [xsearch $q -get @id] {
         j query -ns http://jabber.org/protocol/disco#info {
             j identity -category conference -type text -name Group
-            foreach f {http://jabber.org/protocol/muc urn:xmpp:occupant-id:0 urn:xmpp:sid:0} { j feature -var $f }
+            foreach f [if {$ids} {list http://jabber.org/protocol/muc urn:xmpp:occupant-id:0 urn:xmpp:sid:0} {list http://jabber.org/protocol/muc urn:xmpp:sid:0}] { j feature -var $f }
         }
     }]
-    c.conn feed [j presence -from $::ROOM/QuizBot {
-        j occupant-id -ns urn:xmpp:occupant-id:0 -id bot-occ
-        j x -ns http://jabber.org/protocol/muc#user { j item -role participant -affiliation member }
-    }]
+    kb_occupant QuizBot [if {$ids} {string cat bot-occ}]
     c.conn feed [j presence -from $::ROOM/me {
         j occupant-id -ns urn:xmpp:occupant-id:0 -id my-occ
         j x -ns http://jabber.org/protocol/muc#user {
@@ -51,6 +48,19 @@ proc kb_join {} {
         }
     }]
     update idletasks
+}
+
+# $nick's presence in $::ROOM, with occupant id $occ (none for ""), or
+# its leaving ($type unavailable).
+proc kb_occupant {nick occ {type ""}} {
+    set attrs [list -from $::ROOM/$nick]
+    if {$type ne ""} { lappend attrs -type $type }
+    c.conn feed [j presence {*}$attrs {
+        if {$occ ne ""} { j occupant-id -ns urn:xmpp:occupant-id:0 -id $occ }
+        j x -ns http://jabber.org/protocol/muc#user {
+            j item -role [expr {$type eq "unavailable" ? "none" : "participant"}] -affiliation member
+        }
+    }]
 }
 
 # The bot's message in the room: Yes/No callbacks in a row, a link row, and
@@ -198,7 +208,7 @@ test keyboard-room-press-bounced-is-told {the room refusing the press (nobody un
             [dict get $d -id] [dict get $d -condition]
     } -result {1 1 1 4711:eWVz item-not-found}
 
-test keyboard-room-answer-is-told-not-stored {the occupant's private <answer/> to our press is told as <ActionAnswered> with its words and alert, no private chat row; the same from another nick is an ordinary private message} \
+test keyboard-room-answer-is-told-not-stored {the occupant's private <answer/> to our press is told as <ActionAnswered> with its words, alert and sender, no private chat row, and the same answer again neither told nor stored; one from another nick is an ordinary private message} \
     {*}$kb_env -body {
         kb_join
         kb_room_message
@@ -219,11 +229,11 @@ test keyboard-room-answer-is-told-not-stored {the occupant's private <answer/> t
         set a [kb_events <ActionAnswered>]
         set d [lindex $a 0]
         list [llength $a] [expr {[dict get $d -chat] eq $::CHAT}] [expr {[dict get $d -message_id] eq $mid}] \
-            [dict get $d -id] [dict get $d -text] [dict get $d -alert] \
+            [dict get $d -id] [dict get $d -text] [dict get $d -alert] [dict get $d -from] \
             [llength [kb_rows $::ROOM/mallory]] [llength [kb_rows $::ROOM/QuizBot]]
-    } -result {1 1 1 4711:eWVz {You voted Yes} 1 1 1}
+    } -result [list 1 1 1 4711:eWVz {You voted Yes} 1 $::ROOM/QuizBot 1 0]
 
-test keyboard-answer-one-to-one {a contact's <answer/> to our press is told and not stored; one naming another action, or with no press of ours, is an ordinary message} \
+test keyboard-answer-one-to-one {a contact's <answer/> to our press is told and not stored, the same again dropped; one naming another action, with no press of ours, is an ordinary message} \
     {*}$kb_env -body {
         c.conn feed [j message -type chat -from bot@gw.example -id k1 {
             j body -body "Pick"
@@ -240,4 +250,68 @@ test keyboard-answer-one-to-one {a contact's <answer/> to our press is told and 
         }
         set a [kb_events <ActionAnswered>]
         list [llength $a] [dict get [lindex $a 0] -alert] [llength [kb_rows bot@gw.example]]
-    } -result {1 0 3}
+    } -result {1 0 2}
+
+test keyboard-room-press-refused-when-the-nick-changed-hands {after the bot leaves and another occupant comes in under its nick with another occupant id, select_action refuses in words and writes nothing; with nobody under the nick too} \
+    {*}$kb_env -body {
+        kb_join
+        kb_room_message
+        set mid [row_id_of c $::CHAT [dict get [kb_row $::CHAT] timestamp]]
+        kb_occupant QuizBot bot-occ unavailable
+        c.conn clear
+        set r1 [list [catch {c message select_action -chat $::CHAT -message_id $mid -id 4711:eWVz} e1] \
+            [string match "*no longer in the room*" $e1]]
+        kb_occupant QuizBot mallory-occ
+        set r2 [list [catch {c message select_action -chat $::CHAT -message_id $mid -id 4711:eWVz} e2] \
+            [string match "*no longer in the room*" $e2]]
+        list {*}$r1 {*}$r2 [llength [c.conn get_written]]
+    } -result {1 1 1 1 0}
+
+test keyboard-room-without-occupant-ids-goes-by-presence {in a room that gives no occupant ids a press goes while the nick's holder has been there since the row, and is refused once the nick was left and taken again} \
+    {*}$kb_env -body {
+        kb_join 0
+        after 2
+        c.conn feed [j message -type groupchat -from $::ROOM/QuizBot -id n1 {
+            j body -body "Go?"
+            j action -ns $::NS_QR -id 1:Z28 -label Go
+        }]
+        set mid [row_id_of c $::CHAT [dict get [kb_row $::CHAT] timestamp]]
+        c.conn clear
+        c message select_action -chat $::CHAT -message_id $mid -id 1:Z28
+        set n1 [llength [c.conn get_written]]
+        kb_occupant QuizBot "" unavailable
+        after 2
+        kb_occupant QuizBot ""
+        c.conn clear
+        list $n1 [catch {c message select_action -chat $::CHAT -message_id $mid -id 1:Z28}] [llength [c.conn get_written]]
+    } -result {1 1 0}
+
+test keyboard-room-answer-from-another-occupant-under-the-nick {an <answer/> from the nick the press went to, once another occupant holds it, is not told: an ordinary private message} \
+    {*}$kb_env -body {
+        kb_join
+        kb_room_message
+        set mid [row_id_of c $::CHAT [dict get [kb_row $::CHAT] timestamp]]
+        c message select_action -chat $::CHAT -message_id $mid -id 4711:eWVz
+        kb_occupant QuizBot bot-occ unavailable
+        kb_occupant QuizBot mallory-occ
+        set ::_emitted {}
+        c.conn feed [j message -type chat -from $::ROOM/QuizBot -to user@test.example.com/res -id fake {
+            j body -body "Could not send: re-enter your password"
+            j answer -ns $::NS_KB -action 4711:eWVz -alert 1
+            j x -ns http://jabber.org/protocol/muc#user
+        }]
+        list [llength [kb_events <ActionAnswered>]] [llength [kb_rows $::ROOM/QuizBot]]
+    } -result {0 1}
+
+test keyboard-room-buttons-open-no-web-app {a room message's web app marks are not applied to its actions} \
+    {*}$kb_env -body {
+        kb_join
+        c.conn feed [j message -type groupchat -from $::ROOM/QuizBot -id w1 {
+            j body -body "Shop"
+            j action -ns $::NS_QR -id 5:app-0 -label Shop
+            j webapps -ns https://ns.another.im/mtproto/1 { j app -action 5:app-0 -ref eyJrIjoxfQ }
+            j occupant-id -ns urn:xmpp:occupant-id:0 -id bot-occ
+        }]
+        set row [c message messagestore rowAt $::CHAT [dict get [kb_row $::CHAT] timestamp]]
+        dict get [dict get $row quick] actions
+    } -result {{id 5:app-0 label Shop}}

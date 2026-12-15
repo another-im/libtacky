@@ -68,8 +68,13 @@ room's archive learn who pressed what.
 </message>
 ```
 
-The nick is the one the message came under. A room that has nobody under
-it bounces the press. A room message's `<response/>`s are not kept:
+The nick is the one the message came under, and the press goes only while
+the same occupant holds it: by the message's XEP-0421 occupant id where it
+has one, else (a room without occupant ids) only when the nick's holder has
+been present since before the message, since a nick left and taken again is
+somebody else. Otherwise the client sends nothing and says the sender is no
+longer in the room. A room that has nobody under the nick bounces the
+press. An answer (section 4) is taken from that same occupant alone. A room message's `<response/>`s are not kept:
 choosing one would post to every member.
 
 ## 4. The answer
@@ -88,6 +93,8 @@ press went (the contact, or the occupant):
 
 - `action` is the pressed id; `alert='1'` asks for a dialog the user
   dismisses, anything else a passing notice.
+- A client shows the words with the sender's name, so they never pass for
+  its own notices, and takes the same answer delivered twice as one.
 - A client that matches it to a press of its own (same id, from where that
   press went, within 5 minutes) shows the words and stores no message.
   Otherwise (another device pressed, or it came late) it is an ordinary

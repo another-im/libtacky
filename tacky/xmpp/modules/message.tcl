@@ -681,6 +681,9 @@ tacky::type tacky_message {
     typevariable ActionPressesMax 64
     # How long after a press its sender's <answer/> is taken as one (keyboard/1).
     typevariable AnswerWindowUs 300000000
+    # The presses an answer consumed (ActionAnswered): stanza id -> {id from
+    # at}, so the same answer delivered again is known; ActionPressesMax.
+    variable AnsweredPresses {}
     typevariable EditSendsMax 64
     # The constructor's `preserve_history` sweep (SweepKept), pending.
     variable SweepTimer ""
@@ -11809,11 +11812,23 @@ tacky::type tacky_message {
                 set nick ""
             }
             if {$nick eq ""} { error "select_action: the message names no occupant" }
-            set to [regsub {\?join$} $chatJid {}]/$nick
+            set roomJid [regsub {\?join$} $chatJid {}]
+            # The press goes to the occupant who sent the row, never to
+            # whoever holds its nick now (the bot gone, a member renamed
+            # to its name): by the row's occupant id where it has one,
+            # else only while the nick's holder has been there since the
+            # row came (PressHolder).
+            set occ [dict getdef $row occupant_id ""]
+            if {![$self PressHolder $roomJid $nick $occ [dict get $row timestamp]]} {
+                error "select_action: the sender is no longer in the room"
+            }
+            set to $roomJid/$nick
             set room 1
+        } else {
+            set occ ""
         }
         set wid [new_wire_id]
-        dict set ActionPresses $wid [dict create chat $chatJid to $to message_id [dict get $row id] \
+        dict set ActionPresses $wid [dict create chat $chatJid to $to occ $occ message_id [dict get $row id] \
             id $opts(-id) at [tacky::clock microseconds]]
         if {[dict size $ActionPresses] > $ActionPressesMax} { DropOldestKey ActionPresses }
         $client write [j message -to $to -type chat -id $wid {
@@ -11821,6 +11836,24 @@ tacky::type tacky_message {
             if {$room} { j x -ns http://jabber.org/protocol/muc#user }
         }]
         return
+    }
+
+    # Whether the occupant now under $nick in $roomJid is the one who sent
+    # a row at $ts: with the row's occupant id $occ (XEP-0421), the
+    # present holder's must be it; a room that gave the row none can tell
+    # only by presence, so the holder must have been there since before
+    # the row (muc HereSince, as XEP-0308 corrections by nick go: a nick
+    # left and taken again is somebody else). Nobody under the nick: 0.
+    method PressHolder {roomJid nick occ ts} {
+        if {[catch {$client muc occupant -jid $roomJid -nick $nick} holder] || $holder eq ""} {
+            return 0
+        }
+        if {$occ ne ""} {
+            return [expr {[dict getdef $holder occupant_id ""] eq $occ}]
+        }
+        if {[catch {$client muc HereSince -jid $roomJid -nick $nick} since]
+                || ![string is entier -strict $since]} { return 0 }
+        expr {$since <= $ts}
     }
 
     # The press of ours a private message of a room refused (PmBounced:
@@ -11858,6 +11891,12 @@ tacky::type tacky_message {
         set from [xsearch $stanza -get @from]
         if {$from eq "" || ![jid valid $from]} { return 0 }
         set now [tacky::clock microseconds]
+        # The same answer again (a re-delivery) for a press it consumed:
+        # shown already, neither told nor stored.
+        dict for {wid p} $AnsweredPresses {
+            if {[dict get $p id] eq $id && $now - [dict get $p at] <= $AnswerWindowUs
+                    && [string tolower [dict get $p from]] eq [string tolower $from]} { return 1 }
+        }
         set hit ""
         dict for {wid p} $ActionPresses {
             if {[dict get $p id] ne $id} continue
@@ -11868,15 +11907,22 @@ tacky::type tacky_message {
             set to [dict get $p to]
             if {[jid norm [jid bare $from]] ne [jid norm [jid bare $to]]} continue
             if {[jid resource $to] ne "" && [jid resource $from] ne [jid resource $to]} continue
+            # A room occupant's: still the one the press went to (PressHolder
+            # by its occupant id, else held since the press).
+            if {[IsRoomChatJid [dict get $p chat]]
+                    && ![$self PressHolder [jid norm [jid bare $to]] [jid resource $to] \
+                        [dict getdef $p occ ""] [dict get $p at]]} continue
             set hit $wid
         }
         if {$hit eq ""} { return 0 }
         set p [dict get $ActionPresses $hit]
         dict unset ActionPresses $hit
+        dict set AnsweredPresses $hit [dict create id $id from $from at $now]
+        if {[dict size $AnsweredPresses] > $ActionPressesMax} { DropOldestKey AnsweredPresses }
         set text [QuickAnswerText [xsearch $stanza body -get body]]
         set alert [expr {[xsearch $node -get @alert] in {1 true}}]
         $client emit message <ActionAnswered> -chat [dict get $p chat] \
-            -message_id [dict get $p message_id] -id $id -text $text -alert $alert
+            -message_id [dict get $p message_id] -id $id -text $text -alert $alert -from $from
         return 1
     }
 
@@ -18634,7 +18680,12 @@ proc ParseQuick {msgNode {room 0}} {
     }
     lassign [KeyboardRows $msgNode $actions] rows whole
     if {![llength $actions] && ![llength $responses] && ![llength $rows]} { return "" }
-    lassign [WebappMarks $msgNode] actionRefs responseRefs
+    # A room's buttons open no web app (mtprotoapps asks only a 1:1 bot).
+    if {$room} {
+        lassign {{} {}} actionRefs responseRefs
+    } else {
+        lassign [WebappMarks $msgNode] actionRefs responseRefs
+    }
     if {[dict size $actionRefs]} {
         set actions [lmap a $actions {
             set id [dict get $a id]
