@@ -3,6 +3,15 @@
 ## Unreleased
 
 Fixed
+- **A file sent directly keeps its thread on the receiver's side.** The
+  announcement of a direct (XEP-0234) file carried the sender's XEP-0201
+  `<thread/>`, but the receiver's row, made from the session-initiate,
+  never took it: a threaded file showed on the timeline, and a WebXDC app
+  sent directly was no instance there (no app to open). The announcement
+  now puts a row in no thread into its thread, once (a later one never
+  moves it), from the session's device only and, onto an encrypted file's
+  row, only from inside the envelope; WebXDC looks at the row as at one
+  just stored.
 - **A sync store stamp far ahead of now no longer stops the store or
   trust revocations** (issue 86). A stamp more than a day past now is
   never taken: such an entry is left out of the merge, such a head line or

@@ -822,7 +822,7 @@ test jinglefile-sender-row-patched-with-its-url {once a direct send is done the 
         [expr {[dict getdef $att path ""] eq $path}]
 } -result {1 p2p: 1}
 
-test jinglefile-a-direct-app-is-the-receivers-widget {a .xdc sent directly under an instance's thread (webxdc send_app's way, the file going over the data channel) is a message row with media webxdc on the receiver's side; it carries no thread there yet, and given one, WidgetRows takes it and AppSource serves its p2p: file (RV L4 on libtacky#85)} \
+test jinglefile-a-direct-app-is-the-receivers-widget {a .xdc sent directly under an instance's thread (webxdc send_app's way, the file going over the data channel) carries its thread to the receiver's row by the announcement (the session-initiate has no place for one), so the row is the instance's widget there and AppSource serves its p2p: file} \
     {*}$::ftt::common -body {
     ::ftt::contacts
     ::ftt::give_caps c $::ftt::RFULL $::ftt::FEATS_DC
@@ -836,19 +836,18 @@ test jinglefile-a-direct-app-is-the-receivers-widget {a .xdc sent directly under
     mockrtc::fire [::ftt::pc c $sid] localDescription sdp [::ftt::sdp offer] sdpType offer
     ::ftt::pump
     set ::tacky_tap_offers $tap
+    set jg [lindex [::ftt::jingles c session-initiate] 0]
     ::ftt::accept_offer
+    set before [dict getdef [lindex [::ftt::rows d $::ftt::JBARE] 0] thread ""]
     ::ftt::connect_and_stream $sid
     ::ftt::until {[llength [::ftt::sids c]] == 0 && [llength [::ftt::sids d]] == 0}
-    set drow [lindex [::ftt::rows d $::ftt::JBARE] 0]
-    # The receiver's row has no thread: neither the session-initiate nor
-    # the announcement's merge (MergeP2pAnnouncement) carries one, so a
-    # direct app is no instance there yet. Given one, the row passes.
-    set db [d webxdc Db]
-    set before [$db eval {SELECT kind, thread, media FROM chat_message
-        WHERE chat_jid = 'juliet@capulet.lit'}]
-    $db eval {UPDATE chat_message SET thread = 'app-direct' WHERE chat_jid = 'juliet@capulet.lit'}
-    list $before [string range [lindex [d webxdc AppSource $::ftt::JBARE app-direct] 0] 0 3]
-} -result {{message {} {file webxdc}} p2p:}
+    ::ftt::until {[dict getdef [lindex [::ftt::rows d $::ftt::JBARE] 0] thread ""] ne ""}
+    set rows [::ftt::rows d $::ftt::JBARE]
+    set ann [lindex [::ftt::wrote c file-sharing urn:xmpp:sfs:0] 0]
+    list [llength [xsearch $jg thread]] [xsearch $ann thread -get body] $before \
+        [llength $rows] [dict getdef [lindex $rows 0] thread ""] \
+        [string range [lindex [d webxdc AppSource $::ftt::JBARE app-direct] 0] 0 3]
+} -result {0 app-direct {} 1 app-direct p2p:}
 
 test jinglefile-announcement-merges {the announcement lands on the receiver's row, not beside it} \
     {*}$::ftt::common -body {
@@ -884,7 +883,7 @@ proc ::ftt::transferred {} {
 # (the decrypted text and the bare <jinglepub/> beside it, -legacy 1) or
 # as a share with the <jinglepub/> source and $thumb's bytes.
 proc ::ftt::announcement {from sid oid args} {
-    array set o [list -legacy 0 -pubfrom $from -thumb "" -body [p2p_fallback_body pic.png]]
+    array set o [list -legacy 0 -pubfrom $from -thumb "" -body [p2p_fallback_body pic.png] -thread ""]
     array set o $args
     set pub [j jinglepub -ns urn:xmpp:jinglepub:1 -from $o(-pubfrom) -id $sid {
         j description -ns urn:xmpp:jingle:apps:file-transfer:5
@@ -894,6 +893,7 @@ proc ::ftt::announcement {from sid oid args} {
     return [j message -from $from -to $::ftt::RFULL -type chat -id $oid {
         j origin-id -ns urn:xmpp:sid:0 -id $oid
         j body -body $o(-body)
+        if {$o(-thread) ne ""} { j thread -body $o(-thread) }
         if {$o(-legacy)} {
             j #as-is $pub
         } else {
@@ -939,6 +939,39 @@ test jinglefile-announcement-from-elsewhere-does-not-merge {an announcement nami
     set p2pRow [lsearch -inline -index 1 [lmap r $rows {list [dict get $r origin_id] [llength [dict get $r attachments]]}] 1]
     list [llength $rows] [expr {[lindex $p2pRow 0] eq $before}]
 } -result {3 1}
+
+test jinglefile-announcement-thread-taken-once {the announcement's <thread/> puts the session's row into that thread once: a second announcement naming another thread moves nothing (it would move an app between WebXDC instances)} \
+    {*}$::ftt::common -body {
+    set sid [::ftt::transferred]
+    set had [dict getdef [lindex [::ftt::rows d $::ftt::JBARE] 0] thread ""]
+    d conn feed [::ftt::announcement $::ftt::JFULL $sid tt-1 -thread first]
+    set rows [::ftt::rows d $::ftt::JBARE]
+    set after [list [llength $rows] [dict getdef [lindex $rows 0] thread ""]]
+    d conn feed [::ftt::announcement $::ftt::JFULL $sid tt-2 -thread second]
+    set p2p [lsearch -all -inline -index 1 [lmap r [::ftt::rows d $::ftt::JBARE] {
+        list [dict getdef $r thread ""] [string match p2p:* [dict getdef [lindex [dict get $r attachments] 0] url ""]]
+    }] 1]
+    list $had $after $p2p
+} -result {{} {1 first} {{first 1}}}
+
+test jinglefile-announcement-thread-only-from-the-sessions-device {an announcement naming the session from another device of the sender puts no thread on its row} \
+    {*}$::ftt::common -body {
+    set sid [::ftt::transferred]
+    d conn feed [::ftt::announcement $::ftt::JBARE/other $sid te-1 -thread elsewhere]
+    set p2p [lsearch -all -inline -index 1 [lmap r [::ftt::rows d $::ftt::JBARE] {
+        list [dict getdef $r thread ""] [string match p2p:* [dict getdef [lindex [dict get $r attachments] 0] url ""]]
+    }] 1]
+} -result {{{} 1}}
+
+test jinglefile-a-clear-announcement-puts-no-thread-on-a-sealed-row {a sealed (JET) file's row takes no thread from an announcement in the clear, which anyone the peer's server lets speak as the peer could write} \
+    {*}$::ftt::common -body {
+    set sid [::ftt::transferred]
+    set ts [dict get [lindex [::ftt::rows d $::ftt::JBARE] 0] timestamp]
+    [[d store] db] eval {UPDATE chat_message SET encryption = 'omemo'
+        WHERE chat_jid = $::ftt::JBARE AND timestamp = $ts}
+    d conn feed [::ftt::announcement $::ftt::JFULL $sid tc-1 -thread clear]
+    [[d store] db] onecolumn {SELECT thread FROM chat_message WHERE chat_jid = $::ftt::JBARE AND timestamp = $ts}
+} -result {}
 
 test jinglefile-announcement-brings-the-thumbnail {the announcement's thumbnail (inside the OMEMO 2 envelope for a JET file, whose offer names none) goes onto the row that has none} \
     {*}$::ftt::common -body {

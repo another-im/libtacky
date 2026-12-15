@@ -796,6 +796,35 @@ test webxdc-a-secret-chat-takes-no-clear-app \
         lappend out [lindex [$::_client webxdc AppSource juliet@capulet.lit app-s] 0]
     } -result {https://up.example/juliet/chess.xdc https://up.example/juliet/chess.xdc https://up.example/juliet/chess.xdc https://evil.example/app.xdc}
 
+test webxdc-a-widget-put-into-the-thread-late-is-looked-at {a row that joins an instance's thread after it was stored (a direct file's, by its announcement: messagestore setP2pRow -thread) is looked at as a row stored is: carol's older .xdc, threaded late, takes over the instance bob's later widget was pinned to} \
+    {*}$wx_common -body {
+        wx_join_room
+        $::_client conn feed [j presence -from room@muc.example.com/carol {
+            j occupant-id -ns urn:xmpp:occupant-id:0 -id occ-carol
+            j x -ns http://jabber.org/protocol/muc#user { j item -role participant -affiliation member }
+        }]
+        set room room@muc.example.com?join
+        $::_client conn feed [j message -type groupchat -id l1 -from room@muc.example.com/carol {
+            j body -body https://up.example/carol/old.xdc
+            j x -ns jabber:x:oob { j url -body https://up.example/carol/old.xdc }
+            j occupant-id -ns urn:xmpp:occupant-id:0 -id occ-carol
+            j stanza-id -ns urn:xmpp:sid:0 -id s-l1 -by room@muc.example.com
+            j delay -ns urn:xmpp:delay -from room@muc.example.com -stamp 2026-12-01T09:00:00Z
+        }]
+        update
+        wx_room_widget_at bob occ-bob app-l https://up.example/bob/late.xdc l2 2026-12-01T10:00:00Z
+        set before [lindex [$::_client webxdc AppSource $room app-l] 0]
+        set ts [[$::_client webxdc Db] onecolumn {SELECT timestamp FROM chat_message
+            WHERE chat_jid = $room AND body LIKE '%carol/old%'}]
+        set ::wx_edits {}
+        tacky listen -tag wxl message <Edited> {apply {{ev} { lappend ::wx_edits [dict get $ev -jid] }}}
+        $::_client message messagestore setP2pRow $room $ts -thread app-l
+        update
+        set told [llength $::wx_edits]
+        set pin [lindex [split [[$::_client store] module_get_text [$::_client account_id] webxdc "origin:$room\napp-l"] \t] 0]
+        list $before [expr {$told >= 1}] $pin [lindex [$::_client webxdc AppSource $room app-l] 0]
+    } -result {https://up.example/bob/late.xdc 1 occ-carol https://up.example/carol/old.xdc}
+
 test webxdc-a-received-app-not-downloaded-says-so \
     {describe of a peer's app whose file is not on this device is `not downloaded` (the host offers Download); an instance the chat has no app of is `no app`} \
     {*}$wx_common -body {

@@ -409,6 +409,9 @@ tacky::type tacky_webxdc {
         catch {$client bus subscribe $self messagestore:<Inserted> [mymethod OnInserted]}
         # The widget an instance serves retracted (AppSource): none now.
         catch {$client bus subscribe $self messagestore:<Retracted> [mymethod OnRetracted]}
+        # A row put into a thread after it was stored (a direct file's, by
+        # its announcement): looked at as a row stored is.
+        catch {$client bus subscribe $self messagestore:<Threaded> [mymethod OnThreaded]}
     }
 
     destructor {
@@ -789,6 +792,12 @@ tacky::type tacky_webxdc {
                 ORDER BY timestamp LIMIT 200}] {
             catch {$client message EmitMessagePatch $chat $ts}
         }
+    }
+
+    # A row put into a thread late (messagestore:<Threaded>): as OnInserted.
+    method OnThreaded {args} {
+        $self OnInserted -jid [dict getdef $args -jid ""] \
+            -timestamps [list [dict getdef $args -timestamp ""]]
     }
 
     # A row retracted (messagestore:<Retracted>, a room's moderation too):
