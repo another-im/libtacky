@@ -5280,14 +5280,13 @@ tacky::type tacky_matrix {
     # stamps. A tombstone is never taken: the seeds are the account's
     # Matrix identity, and nothing of ours deletes them.
     method SecretsTs {} {
-        $self HealStamps
         expr {max([dict getdef [$self Get xsign] ts 0], [$Backup SealedTs])}
     }
 
     # The seeds', the backup's and each verified user's stamp kept too far
     # ahead (before 1.4.0 bounded stamps) lowered to 1 and saved (pte_seal
     # healed), so a real newer store entry is taken; nothing is published
-    # for it. At the start, and before each comparison with the store.
+    # for it. At the start, and before the move (Reconcile).
     method HealStamps {} {
         set ops {}
         set xs [$self Get xsign]
@@ -5398,7 +5397,6 @@ tacky::type tacky_matrix {
     # there is none, stamped with the verification's own stamp. Merged per
     # user, the newer stamp winning as the 1.3.10 list was.
     method VerifiedTs {} {
-        $self HealStamps
         set ts 0
         foreach k [$self Keys xsign_verified/*] {
             set v [dict getdef [$self Get $k] ts 0]
@@ -5448,7 +5446,6 @@ tacky::type tacky_matrix {
     # theirs that chains to the master key, as SasApply on the device that
     # verified; a deletion drops the record (the user's trust stays).
     method TakeVerified {recs} {
-        $self HealStamps
         set ops {}
         set changed {}
         dict for {mxid rec} $recs {

@@ -933,7 +933,7 @@ tacky::type tacky_file {
                 || ![string is entier -strict $ts] || $ts < 0} {
             return 0
         }
-        # One too far ahead (kept before 1.4.0 bounded stamps) is now, saved.
+        # One too far ahead (kept before 1.4.0 bounded stamps) is 1, saved.
         set h [::xmpp::client::pte_seal::healed $ts]
         if {$h != $ts} { catch {$client setting set -key autofetch_senders_ts -value $h} }
         return $h

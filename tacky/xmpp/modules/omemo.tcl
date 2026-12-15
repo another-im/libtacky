@@ -9524,7 +9524,7 @@ tacky::type tacky_omemo {
     method chatsTs {} { $self StampSetting omemo.chats_ts }
 
     # A list stamp kept in setting $key, 0 for none; one too far ahead (kept
-    # before 1.4.0 bounded them) is now, and saved so (pte_seal healed).
+    # before 1.4.0 bounded them) is 1, and saved so (pte_seal healed).
     method StampSetting {key} {
         set v [$self Setting $key]
         if {![string is entier -strict $v]} { return 0 }
@@ -9786,6 +9786,8 @@ tacky::type tacky_omemo {
             set SyncWatched 1
             $T watch omemo-chat/ [mymethod ChatEntryChanged]
             $T watch omemo-trust/ [mymethod TrustEntryChanged]
+            $self LoadDecisions
+            $self LowerTrustEntries
         }
         return $T
     }
@@ -9925,9 +9927,13 @@ tacky::type tacky_omemo {
         if {[catch {$store module_prefix $accountId $::xmpp::client::omemo::DECISION_MODULE ""} rows]} return
         set DecisionStones {}
         # A stamp more than the sync store's bound past now (GC_SKEW_US,
-        # sync TooFar), kept before 1.4.0 bounded the store's clock, counts
-        # as now; a decision stamped ahead of now as taken now (`at`,
-        # AtmInOrder). Saved so.
+        # sync TooFar), kept before 1.4.0 bounded the store's clock, is
+        # healed by the decision's direction, so in doubt a refusal stands:
+        # one granting trust (trusted, blind, accepted) is stamped 1, which
+        # any real decision since outranks; one refusing it (untrusted,
+        # undecided) and a stone are stamped now. A decision stamped ahead
+        # of now counts as taken now at the latest (`at`, AtmInOrder).
+        # Saved so.
         set now [tacky::clock microseconds]
         set most [expr {$now + $::tacky_sync::GC_SKEW_US}]
         set healed {}
@@ -9944,9 +9950,16 @@ tacky::type tacky_omemo {
                 continue
             }
             if {[catch {dict get $d ts} ts] || [llength $key] != 2} continue
-            if {[string is entier -strict $ts] && $ts > $now && ![dict exists $d at]} {
+            if {[string is entier -strict $ts] && $ts > $most} {
+                if {[dict getdef $d state ""] in {trusted blind accepted}} {
+                    set d [dict replace $d ts 1 at 1]
+                    lappend LowerTrust $key
+                } else {
+                    set d [dict replace $d ts $now at $now]
+                }
+                lappend healed $key $d
+            } elseif {[string is entier -strict $ts] && $ts > $now && ![dict exists $d at]} {
                 dict set d at $now
-                if {$ts > $most} { dict set d ts $now }
                 lappend healed $key $d
             }
             dict set Decisions $key $d
@@ -9955,6 +9968,18 @@ tacky::type tacky_omemo {
         foreach {key d} $healed {
             catch {$self PutText $::xmpp::client::omemo::DECISION_MODULE $key $d}
         }
+        $self LowerTrustEntries
+    }
+
+    # The store's entries of granting decisions healed to stamp 1
+    # (LoadDecisions): lowered there too, so the store's own heal (which
+    # stamps this device's entries now) does not make them outrank a
+    # refusal another device made since. Kept until the tier answers.
+    variable LowerTrust {}
+    method LowerTrustEntries {} {
+        if {![llength $LowerTrust] || [catch {$client sync tier verified} T]} return
+        foreach k $LowerTrust { catch {$T own_lower [TrustKey {*}$k] 1} }
+        set LowerTrust {}
     }
 
     # A decision kept carries `at`, when it was taken here (this device's

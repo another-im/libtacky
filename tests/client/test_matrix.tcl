@@ -2334,6 +2334,21 @@ test matrix-sync-far-stamps-kept-heal-and-real-entries-win \
             [dict get [[::mxs::T verified] own_get matrix-verified/@bob:m] value]
     } -result {MNEW 500 {{"master":"MNEW"}}}
 
+test matrix-sync-far-seeds-kept-heal-and-the-store-s-seeds-win \
+    {seeds kept stamped in the year 10000 (a store a far sync entry shifted on 1.4.0-rc4) read as stamped 1 once the device starts again: at the move the store's real seeds entry (stamp 500) is taken here} \
+    {*}$::mxs::env -body {
+        set o [::mxs::other]
+        ::mxs::up
+        ::drafts_h::verify $::_client $::mxs::ACC $o
+        ::mxs::m Put xsign [dict create ts 253402300800000000 master [::mxs::seed] self [::mxs::seed] user [::mxs::seed]]
+        ::mxs::m HealStamps
+        set m [::mxs::seed]
+        [::mxs::T secret] put tacky matrix-secrets \
+            "{\"master\":\"$m\",\"self\":\"[::mxs::seed]\",\"user\":\"[::mxs::seed]\"}" 500 777
+        ::mxs::again
+        list [expr {[dict get [::mxs::m Get xsign] master] eq $m}] [dict get [::mxs::m Get xsign] ts]
+    } -result {1 500}
+
 test matrix-sync-a-fresh-device-on-a-moved-account-skips-the-old-node \
     {a device holding no Matrix lists, on an account whose tiers say both were moved, never reads the old nodes (stale by then): it is marked moved and takes what the store has} \
     {*}$::mxs::env -body {

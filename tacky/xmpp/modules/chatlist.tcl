@@ -493,7 +493,7 @@ tacky::type tacky_chatlist {
 
     # The old pins list's stamp (the one read of chatpins/0), 0 for none.
     # A list stamp kept in setting $key, 0 for none; one too far ahead
-    # (kept before 1.4.0 bounded them) is now, and saved so (pte_seal
+    # (kept before 1.4.0 bounded them) is 1, and saved so (pte_seal
     # healed).
     method StampSetting {key} {
         if {[catch {$client setting get -key $key} ts]

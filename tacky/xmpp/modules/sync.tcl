@@ -285,6 +285,9 @@ tacky::type tacky_sync {
     variable Hlc 0
     # 1 until HealEntries has looked at what Load read.
     variable FarHeld 0
+    # EKEY -> 1: this device's entries HealEntries stamped now this load,
+    # which their owner may lower (own_lower).
+    variable HealedOwn {}
     # bid -> microseconds when this device's copy last went up over an item
     # of the bucket it could not read (unverified, its fetch failed, or
     # unreadable past the grace or its signer gone): for GC_US after, the copy is not compacted
@@ -544,6 +547,7 @@ tacky::type tacky_sync {
                     if {![TooFar [dict get $e ts]]} continue
                     if {[dict get $e dev] == $dev} {
                         dict set b entries $k [dict replace $e ts $now u 1]
+                        dict set HealedOwn $k 1
                         set mine 1
                     } else {
                         dict set b entries $k [dict replace $e ts 1 u 0]
@@ -1633,6 +1637,25 @@ tacky::type tacky_sync {
     }
 
     method own_get {key} { Entry [$self raw tacky $key] }
+
+    # The owner's word on one of its entries this device wrote that was
+    # kept stamped too far ahead (a store of before 1.4.0): stamp it $ts
+    # (lower than its own) rather than now (HealEntries), so a real entry
+    # of another device since wins over it; for what grants trust, where
+    # in doubt a refusal stands. 1 when lowered. The entry is not told:
+    # its value is unchanged.
+    method own_lower {key ts} {
+        set k [EKey tacky $key]
+        set e [$self raw tacky $key]
+        if {$e eq "" || $e ne "" && [dict get $e dev] != [$self Dev]} { return 0 }
+        if {![TooFar [dict get $e ts]] && ![dict exists $HealedOwn $k]} { return 0 }
+        if {[dict get $e ts] <= $ts} { return 0 }
+        dict unset HealedOwn $k
+        set bid [BidOf tacky $key]
+        dict set Buckets $bid entries $k [dict replace $e ts $ts u 0]
+        $self SaveBucket $bid
+        return 1
+    }
 
     method own_list {prefix args} {
         set withDeleted [expr {[dict getdef $args -deleted 0] in {1 true}}]
