@@ -415,4 +415,19 @@ test omemo-chatsync-without-an-identity-the-list-here-moves-alone {with no OMEMO
         list $held [$::_client sync moved omemo-chats]
     } -result {{{{"enabled":false,"mode":"auto"}} 1 0} 0}
 
+test omemo-chatsync-a-far-stamp-kept-heals-and-a-real-old-list-wins {choices kept under a list stamp in the year 10000 (a store a far sync entry shifted on 1.4.0-rc4): the stamp is lowered (to 1, saved), so the old node's real list of a minute ago is applied at the move} \
+    {*}$oc_env -body {
+        set other [oc_other]
+        ::drafts_h::up $::_client $acc laptop
+        oc_settle
+        oc_verify_other
+        set ts [expr {[clock microseconds] - 60000000}]
+        ::drafts_srv put $acc $NS_OC current [oc_old_list $other $ts {{alice@example.com 0 legacy}}]
+        $::_client setting set -key omemo.chats_ts -value 253402300800000000
+        oc_not_moved 1
+        $::_client conn fire_ready 0
+        oc_settle
+        list [expr {[$::_client setting get -key omemo.chats_ts] == $ts}] [oc_choice alice@example.com]
+    } -result {1 {0 legacy}}
+
 cleanupTests

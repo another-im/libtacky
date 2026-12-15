@@ -574,6 +574,16 @@ on the device), at the first read of its tier in a session:
    then applies every entry of the type the store holds newer.
 3. It writes `moved/<type>` and marks the device. From then on the old
    node is neither read (no handler, no `+notify`) nor published.
+
+An old list sealed more than half a day past now is refused at that read
+(its stamp is taken nowhere), and a resealable item so sealed is not
+sealed again for a new device (since 1.4.0). A list stamp or record stamp
+an owner kept that far ahead (a device whose store clock a far entry
+shifted on 1.4.0-rc4: the mute, pinned chats, unread marks, room groups,
+trusted senders and OMEMO chat lists, 1.3.10's trust list, the Matrix
+seeds, backup and verified users) counts as 1 from the next start, saved
+so: it only lowers that floor, so the value here stays until a real list
+or entry comes, and nothing is published for it.
 4. Since 1.4.0 the device then deletes the old node: an owner `<delete/>`
    (XEP-0060 §8.4) on its own PEP service, once per device and type,
    after step 3 (at the mark, or at a later session's read of the tier

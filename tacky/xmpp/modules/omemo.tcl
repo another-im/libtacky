@@ -9521,9 +9521,16 @@ tacky::type tacky_omemo {
     }
 
     # The old list's stamp here (1.3.10's omemo.chats_ts), 0 for none.
-    method chatsTs {} {
-        set v [$self Setting omemo.chats_ts]
-        expr {[string is entier -strict $v] ? $v : 0}
+    method chatsTs {} { $self StampSetting omemo.chats_ts }
+
+    # A list stamp kept in setting $key, 0 for none; one too far ahead (kept
+    # before 1.4.0 bounded them) is now, and saved so (pte_seal healed).
+    method StampSetting {key} {
+        set v [$self Setting $key]
+        if {![string is entier -strict $v]} { return 0 }
+        set h [::xmpp::client::pte_seal::healed $v]
+        if {$h != $v} { catch {$client setting set -key $key -value $h} }
+        return $h
     }
 
     # {ts entries}: every chat with an explicit choice, by JID, each {jid J
@@ -10279,10 +10286,7 @@ tacky::type tacky_omemo {
     }
 
     # The newest stamp of 1.3.10's list this device applied or published.
-    method TrustSyncTs {} {
-        set v [$self Setting omemo.trust_sync_ts]
-        expr {[string is entier -strict $v] ? $v : 0}
-    }
+    method TrustSyncTs {} { $self StampSetting omemo.trust_sync_ts }
 
     # A newer list from the node: entries {jid J device D fingerprint F
     # state S ts T}, one whose jid is no bare JID, whose id is no device id,

@@ -492,13 +492,20 @@ tacky::type tacky_chatlist {
     }
 
     # The old pins list's stamp (the one read of chatpins/0), 0 for none.
-    method pinsTs {} {
-        if {[catch {$client setting get -key chatlist_pinned_ts} ts]
+    # A list stamp kept in setting $key, 0 for none; one too far ahead
+    # (kept before 1.4.0 bounded them) is now, and saved so (pte_seal
+    # healed).
+    method StampSetting {key} {
+        if {[catch {$client setting get -key $key} ts]
                 || ![string is entier -strict $ts] || $ts < 0} {
             return 0
         }
-        return $ts
+        set h [::xmpp::client::pte_seal::healed $ts]
+        if {$h != $ts} { catch {$client setting set -key $key -value $h} }
+        return $h
     }
+
+    method pinsTs {} { $self StampSetting chatlist_pinned_ts }
 
     # A chat's weight in the store, "" for none (no entry, a tombstone, a
     # value that is no {"weight":N}).
@@ -743,13 +750,7 @@ tacky::type tacky_chatlist {
     }
 
     # The old marks list's stamp (the one read of chatunread/0), 0 for none.
-    method marksTs {} {
-        if {[catch {$client setting get -key chatlist_unread_ts} ts]
-                || ![string is entier -strict $ts] || $ts < 0} {
-            return 0
-        }
-        return $ts
-    }
+    method marksTs {} { $self StampSetting chatlist_unread_ts }
 
     # The marks kept (and, for the old node's list, its stamp), then every
     # chat whose mark came or went re-emitted (one with no row here says
@@ -841,13 +842,7 @@ tacky::type tacky_chatlist {
     }
 
     # The old groups list's stamp (the one read of folders/0), 0 for none.
-    method foldersTs {} {
-        if {[catch {$client setting get -key chatlist_folders_ts} ts]
-                || ![string is entier -strict $ts] || $ts < 0} {
-            return 0
-        }
-        return $ts
-    }
+    method foldersTs {} { $self StampSetting chatlist_folders_ts }
 
     # The groups the private list gives room $bare, {} for none.
     method LooseGroups {bare} {
