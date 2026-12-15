@@ -1444,6 +1444,8 @@ tacky::type tacky_sync {
         set b [dict getdef $Buckets $bid [dict create entries {} gc 0]]
         set mine [dict getdef [dict get $b entries] $k ""]
         if {![Newer $e $mine]} { return 0 }
+        # A write since the heal is no healed entry an owner may lower.
+        dict unset HealedOwn $k
         # The limits, before anything changes.
         lassign [$self Totals] n bytes
         set add [EntrySize $k $e]
