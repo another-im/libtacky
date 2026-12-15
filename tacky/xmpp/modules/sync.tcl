@@ -219,7 +219,8 @@ tacky::type tacky_sync {
     typevariable MAX_NS 64
     # Tombstones are kept this long before the bucket's newest entry (or
     # now, when that is earlier); a gc is believed up to GC_SKEW_US past
-    # now less GC_US (Horizon).
+    # now less GC_US (Horizon). A stamp is believed up to GC_SKEW_US past
+    # now (TooFar, since 1.4.0).
     typevariable GC_US [expr {90 * 86400 * 1000000}]
     typevariable GC_SKEW_US [expr {86400 * 1000000}]
     # A bucket publish refused for good: nothing is tried again until the
@@ -457,6 +458,7 @@ tacky::type tacky_sync {
         set Dirty {}
         set Over {}
         set UnreadSince {}
+        set healed {}
         if {[catch {[$self Store] module_prefix [$self Acc] $MODULE} rows]} return
         foreach {key value} $rows {
             set text [encoding convertfrom utf-8 $value]
@@ -469,6 +471,7 @@ tacky::type tacky_sync {
                         gc [dict getdef $text gc 0]]
                     if {[dict getdef $text seen ""] ne ""} { dict set Seen $bid [dict get $text seen] }
                     if {[dict getdef $text dirty 0]} { dict set Dirty $bid 1 }
+                    lappend healed $bid
                 }
                 state {
                     set Head [dict getdef $text head {}]
@@ -479,6 +482,49 @@ tacky::type tacky_sync {
                 }
             }
         }
+        $self Heal $healed
+    }
+
+    # What a store kept before 1.4.0 took any stamp (TooFar): an entry of
+    # bucket $bids stamped too far ahead is stamped now, the bucket to go
+    # up again; a head line so stamped is stamped now, the head to go up
+    # again; a clock so far ahead is now. Saved so.
+    method Heal {bids} {
+        set now [tacky::clock microseconds]
+        set state 0
+        foreach bid $bids {
+            set b [dict get $Buckets $bid]
+            set changed 0
+            if {[catch {
+                dict for {k e} [dict get $b entries] {
+                    if {[TooFar [dict get $e ts]]} {
+                        dict set b entries $k [dict replace $e ts $now u 1]
+                        set changed 1
+                    }
+                }
+            }]} continue
+            if {$changed} {
+                if {$Hlc < $now} { set Hlc $now }
+                dict set Buckets $bid $b
+                dict set Dirty $bid 1
+                $self SaveBucket $bid
+                set state 1
+            }
+        }
+        if {[catch {
+            dict for {bid l} $Head {
+                if {[TooFar [dict get $l ts]]} {
+                    dict set Head $bid ts $now
+                    set HeadDirty 1
+                    set state 1
+                }
+            }
+        }]} { set Head {}; set HeadDirty 1; set state 1 }
+        if {![string is entier -strict $Hlc] || [TooFar $Hlc]} {
+            set Hlc $now
+            set state 1
+        }
+        if {$state} { $self SaveState }
     }
 
     method SaveBucket {bid} {
@@ -522,8 +568,22 @@ tacky::type tacky_sync {
         return $Hlc
     }
 
+    # A stamp seen; one too far ahead (TooFar) is not believed.
     method Saw {ts} {
-        if {[string is entier -strict $ts] && $ts > $Hlc} { set Hlc $ts }
+        if {[string is entier -strict $ts] && $ts > $Hlc && ![TooFar $ts]} { set Hlc $ts }
+    }
+
+    # 1 when stamp $ts (microseconds) is more than GC_SKEW_US past now: a
+    # device whose clock is that far ahead, or one that lies, wrote it.
+    # Such a stamp is never taken: not into the clock, an entry or a head
+    # line (since 1.4.0).
+    proc TooFar {ts} {
+        expr {$ts > [tacky::clock microseconds] + $GC_SKEW_US}
+    }
+
+    # A device id as an entry or head line may carry it, 0 for another.
+    proc DevOf {dev} {
+        expr {[string is entier -strict $dev] && $dev >= 0 && $dev <= 0x7fffffff ? $dev : 0}
     }
 
     method Dev {} {
@@ -658,8 +718,9 @@ tacky::type tacky_sync {
         binary encode base64 [::tacky::crypto::digest sha-256 [encoding convertto utf-8 $text]]
     }
 
-    # {bid {entries .. gc G}} of a bucket's plaintext; an error for one
-    # that is no bucket of ours (or of another layout).
+    # {entries .. gc G far {EKEY ..}} of a bucket's plaintext, `far` the
+    # keys of entries left out for a stamp too far ahead (TooFar); an
+    # error for one that is no bucket of ours (or of another layout).
     proc ParseBucket {xml itemId} {
         if {[catch {::tacky::core::xml::parse $xml} n] || [dict get $n tag] ne "bucket"
                 || [dict get $n ns] ne $NODE} {
@@ -669,6 +730,7 @@ tacky::type tacky_sync {
         set gc [xsearch $n -get @gc]
         if {![string is entier -strict $gc] || $gc < 0} { set gc 0 }
         set entries {}
+        set far {}
         xsearch $n e -script en {
             set ns [xsearch $en -get @space]
             set key [xsearch $en -get @k]
@@ -676,8 +738,12 @@ tacky::type tacky_sync {
             set dev [xsearch $en -get @dev]
             if {![ValidNs $ns 0] || ![ValidKey $key]} continue
             if {![string is entier -strict $ts] || $ts <= 0} continue
-            if {![string is entier -strict $dev] || $dev < 0} { set dev 0 }
+            set dev [DevOf $dev]
             if {[BidOf $ns $key] ne $itemId} continue
+            if {[TooFar $ts]} {
+                lappend far [EKey $ns $key]
+                continue
+            }
             set del [expr {[xsearch $en -get @del] in {1 true}}]
             set value [if {!$del} {xsearch $en -get body}]
             if {!$del && ![ValidValue $value]} continue
@@ -685,9 +751,13 @@ tacky::type tacky_sync {
             set e [dict create value $value ts $ts dev $dev del $del u 0]
             if {[Newer $e [dict getdef $entries $k ""]]} { dict set entries $k $e }
         }
-        dict create entries $entries gc $gc
+        dict create entries $entries gc $gc far $far
     }
 
+    # bid -> {ts T dev D sha S size N} of the head's plaintext; a line
+    # stamped too far ahead (TooFar) keeps its digest, so its bucket is
+    # still fetched, with `far 1` (MergeHead); an error for one that is no
+    # head of ours.
     proc ParseHead {xml} {
         if {[catch {::tacky::core::xml::parse $xml} n] || [dict get $n tag] ne "head"
                 || [dict get $n ns] ne $NODE} {
@@ -701,9 +771,11 @@ tacky::type tacky_sync {
             set dev [xsearch $bn -get @dev]
             set size [xsearch $bn -get @size]
             if {![IsBid $bid] || ![string is entier -strict $ts]} continue
-            if {![string is entier -strict $dev]} { set dev 0 }
-            if {![string is entier -strict $size]} { set size 0 }
-            dict set out $bid [dict create ts $ts dev $dev sha [xsearch $bn -get @sha] size $size]
+            set dev [DevOf $dev]
+            if {![string is entier -strict $size] || $size < 0 || $size > 0x7fffffff} { set size 0 }
+            set l [dict create ts $ts dev $dev sha [xsearch $bn -get @sha] size $size]
+            if {[TooFar $ts]} { dict set l far 1 }
+            dict set out $bid $l
         }
         return $out
     }
@@ -840,7 +912,9 @@ tacky::type tacky_sync {
         if {![$self ready]} return
         if {$State eq "ready"} {
             if {$Tier eq "open"} { $client emit sync <Synced> }
-            $self Flush
+            # A publish that fails does not keep the tier's owners from
+            # hearing that the read is in.
+            if {[catch {$self Flush} err]} { jlog error "sync: the $Tier tier did not publish: $err" }
         }
         $client bus publish sync:<Settled> -tier $Tier -state $State
     }
@@ -900,7 +974,7 @@ tacky::type tacky_sync {
             }] -command [mymethod OnBucketsRead $serial [list *]]
             return
         }
-        $self MergeHead $remote
+        $self MergeHead $remote 1
         # What the node holds that this device has not read.
         set want {}
         dict for {bid l} $remote {
@@ -1029,6 +1103,14 @@ tacky::type tacky_sync {
         }
         dict set Seen $bid [Sha $xml]
         $self Merge $bid $remote
+        # An entry left out for a stamp too far ahead (ParseBucket): at a
+        # session's read our copy goes up over the node's, without it;
+        # never on an event, so a device that keeps putting it back and
+        # this one do not take turns (Merge).
+        if {[llength [dict get $remote far]] && $atRead && $SessionRead} {
+            dict set Dirty $bid 1
+            $self SaveBucket $bid
+        }
     }
 
     # A bucket signed by a device of ours not verified here: at a session's
@@ -1046,17 +1128,28 @@ tacky::type tacky_sync {
             set sealed [$client pte_seal pteEnvelope [::xmpp::client::pte::find $itemNode]]
             set ts [::xmpp::client::pte_seal::stampOf $sealed]
             set dev [xsearch $sealed sig -get @by]
-            if {[string is entier -strict $ts] && [string is entier -strict $dev]} {
-                dict set UnverifiedLines $bid [dict create ts $ts dev $dev]
+            if {[string is entier -strict $ts] && [string is entier -strict $dev] && ![TooFar $ts]} {
+                dict set UnverifiedLines $bid [dict create ts $ts dev [DevOf $dev]]
             }
         }
     }
 
     # The node's head lines merged with ours (the newer per bucket); 1
     # when ours is ahead of the node's somewhere.
-    method MergeHead {remote} {
+    # A line stamped too far ahead (ParseHead) is not believed: its stamp
+    # moves no clock and wins over no line; a bucket we hold no line for
+    # gets it stamped now, so our head still names that bucket. At a
+    # session's read ($atRead 1) our head goes up over the node's.
+    method MergeHead {remote {atRead 0}} {
         set ahead 0
         dict for {bid l} $remote {
+            if {[dict exists $l far]} {
+                if {$atRead && $SessionRead} { set ahead 1 }
+                if {![dict exists $Head $bid]} {
+                    dict set Head $bid [dict replace [dict remove $l far] ts [tacky::clock microseconds]]
+                }
+                continue
+            }
             $self Saw [dict get $l ts]
             if {[Newer $l [dict getdef $Head $bid ""]]} { dict set Head $bid $l }
         }
@@ -1090,6 +1183,9 @@ tacky::type tacky_sync {
         }
         dict for {k e} $entries {
             if {[dict exists $rentries $k]} continue
+            # Left out for a stamp too far ahead: ours stays, and is no
+            # reason to publish (TakeBucket).
+            if {$k in [dict getdef $remote far {}]} continue
             # Gone from the node below its horizon: deleted and forgotten
             # there, unless it was written here and never went up.
             if {[dict get $e ts] < $rgc && ![dict getdef $e u 0]} {
@@ -1322,6 +1418,7 @@ tacky::type tacky_sync {
         if {![ValidNs $ns 0] || ![ValidKey $key] || ![ValidValue $value]} {
             error "sync put: not an entry the store takes: $ns $key"
         }
+        if {[TooFar $ts]} { set ts [$self Tick] }
         $self Saw $ts
         set e [dict create value $value ts $ts dev $dev del $del u 1]
         if {![$self Write $ns $key $e]} { return 0 }
@@ -1362,7 +1459,7 @@ tacky::type tacky_sync {
         }
         set cur [$self raw tacky $key]
         if {$cur ne "" && ![dict get $cur del] && [dict get $cur value] eq $value} { return 0 }
-        if {$ts eq ""} { set ts [$self Tick] } else { $self Saw $ts }
+        if {$ts eq "" || [TooFar $ts]} { set ts [$self Tick] } else { $self Saw $ts }
         set e [dict create value $value ts $ts dev [$self Dev] del 0 u 1]
         if {![$self Write tacky $key $e]} { return 0 }
         $self Tell tacky $key $e 0
@@ -1374,7 +1471,7 @@ tacky::type tacky_sync {
         OwnTs own_delete $ts
         set cur [$self raw tacky $key]
         if {$cur eq "" || [dict get $cur del]} { return 0 }
-        if {$ts eq ""} { set ts [$self Tick] } else { $self Saw $ts }
+        if {$ts eq "" || [TooFar $ts]} { set ts [$self Tick] } else { $self Saw $ts }
         set e [dict create value "" ts $ts dev [$self Dev] del 1 u 1]
         if {![$self Write tacky $key $e]} { return 0 }
         $self Tell tacky $key $e 0
@@ -1540,7 +1637,11 @@ tacky::type tacky_sync {
         if {![$self OverUnread $bid]} { $self Compact $bid }
         set xml [$self BucketXml $bid]
         set ts [$self Tick]
-        set sealed [$client pte_seal sealFor "the sync store" $Node $bid $ts $xml $Recipients]
+        # A seal that fails leaves the bucket waiting here, the others go on.
+        if {[catch {$client pte_seal sealFor "the sync store" $Node $bid $ts $xml $Recipients} sealed]} {
+            jlog error "sync: bucket $bid of the $Tier tier was not sealed: $sealed"
+            return
+        }
         if {$sealed eq ""} {
             set State local
             return
@@ -1618,7 +1719,10 @@ tacky::type tacky_sync {
         set HeadToken ""
         if {$State ne "ready" || !$HeadDirty || $HeadUnread} return
         set xml [$self HeadXml]
-        set sealed [$client pte_seal sealFor "the sync store" $Node head [$self Tick] $xml $Recipients]
+        if {[catch {$client pte_seal sealFor "the sync store" $Node head [$self Tick] $xml $Recipients} sealed]} {
+            jlog error "sync: the head of the $Tier tier was not sealed: $sealed"
+            return
+        }
         if {$sealed eq ""} return
         set HeadDirty 0
         $self SaveState

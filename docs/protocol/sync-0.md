@@ -45,7 +45,8 @@ An entry is `(ns, key) → value`, with a stamp and its writer:
 - `value`: UTF-8 text, 0 to 16384 bytes, only characters XML 1.0 allows.
 - `ts`: a hybrid logical clock in microseconds: a write takes
   `max(now, newest ts seen + 1)`, so a device whose clock lags still
-  writes after what it has seen.
+  writes after what it has seen. A stamp more than a day past now is
+  never taken (since 1.4.0, §4).
 - `dev`: the writing device's OMEMO device id. It breaks a tie of `ts`.
 - `del`: a tombstone (a deleted key), kept 90 days.
 
@@ -192,6 +193,22 @@ newer one.
   so short sessions do not hold the changes back for good. Then this device's entries go up over it:
   every device keeps its own entries, and the one that sealed it merges
   what the copy lacks when it is back.
+- A stamp more than a day past now (a device whose clock is that far
+  ahead, or one that lies, wrote it) is never taken (since 1.4.0): such
+  an entry is left out of the merge (an entry held here for its key
+  stays, and is no reason to publish), such a head line moves nothing but
+  still names its bucket to fetch, and such a seal moves no clock. At the
+  read of a session a bucket that held such an entry, or a head with such
+  a line, goes up again from this device without it; never on a PEP
+  event, so a device that keeps putting it back and this one do not take
+  turns. A device whose clock is more than a day ahead is therefore not
+  heard until its clock is right. A store kept from before the rule heals
+  at the next start: an entry so stamped is stamped now (its bucket goes
+  up again), a head line likewise, and a clock that far ahead is now. An
+  explicit stamp an owner passes that far ahead is the clock's next tick.
+  A clock and entry or head line the seal cannot carry no longer stops
+  the store: through 1.4.0-rc4 one entry stamped 10^30 stopped every
+  publish of the tier on every device that merged it.
 - A replay of an older item changes nothing: each entry in it is older
   than or equal to what the device holds, or below `gc`.
 - Verified and secret tiers: a bucket or head signed by an own device the

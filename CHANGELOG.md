@@ -1,5 +1,25 @@
 # Changes
 
+## Unreleased
+
+Fixed
+- **A sync store stamp far ahead of now no longer stops the store or
+  trust revocations** (issue 86). A stamp more than a day past now is
+  never taken: such an entry is left out of the merge, such a head line or
+  seal moves no clock, and a session's read puts the bucket (or head) up
+  again without it, never on an event, so no two devices take turns.
+  Through 1.4.0-rc4 one entry of another own device (blind trust is
+  enough on the open tier; an unverified one's seal reached the verified
+  tier through the head) stamped 10^30 moved the tier's clock there and
+  every publish failed in the seal's date, for good; one stamped in the
+  year 10000 stamped every later write, and every trust decision, in that
+  year, so a contact's XEP-0450 distrust sent since was dropped as older.
+  A clock, entry, head line or trust decision kept so heals at the next
+  start. A trust decision now orders trust messages from when it was
+  taken here, never later than now. A seal that fails leaves its bucket
+  waiting without stopping the others or `sync:<Settled>`. A device id
+  past 31 bits in an entry or head line counts as 0.
+
 ## 1.4.0-rc4 — 2026-12-14
 
 The fourth release candidate of the 1.4 line; no C ABI change. Read points

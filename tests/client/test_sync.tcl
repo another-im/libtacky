@@ -632,4 +632,253 @@ test sync-a-failed-read-keeps-the-unread-grace {a session whose read of the stor
         list $failed $before [sync_up_over $bid held $o]
     } -result {1 0 1}
 
+# -- stamps far ahead (issue 86) ---------------------------------------------
+#
+# A stamp is believed up to a day (GC_SKEW_US) past now: an entry or head
+# line stamped later is left out, an item's seal so stamped moves no clock,
+# so one entry of another device of ours (blind trust is enough on the open
+# tier) cannot move this device's clock past what a seal can carry, or
+# years ahead, nor hold a key for good.
+
+set sync_day [expr {86400 * 1000000}]
+
+# 1 when every stamp of $args is at most now plus a day (and a minute).
+proc sync_within_a_day {args} {
+    set most [expr {[tacky::clock microseconds] + $::sync_day + 60 * 1000000}]
+    foreach ts $args {
+        if {![string is entier -strict $ts] || $ts > $most} { return 0 }
+    }
+    return 1
+}
+
+# Device $o puts up the bucket of $key holding its entry stamped $ts (the
+# item sealed now) and its event comes; answers the item.
+proc sync_far {o key ts {dev 777}} {
+    set bid [sync_bid shared $key]
+    set xml [sync_bucket_xml $bid [list [list shared $key theirs $ts $dev 0]]]
+    set item [sync_from_other $o $bid [tacky::clock microseconds] $xml]
+    ::drafts_srv put $::acc $::NS_SYNC $bid $item
+    sync_event $bid $item
+    sync_settle
+    return $item
+}
+
+# This device writes $key; {ON STAMP}: 1 when device $o finds it on the
+# node, and the stamp of the node's item holding it.
+proc sync_mine {o key} {
+    $::_client sync set -ns shared -key $key -value mine
+    sync_settle
+    set bid [sync_bid shared $key]
+    set on [expr {[lsearch -exact -index 1 [sync_entries [sync_open $bid $o]] $key] >= 0}]
+    list $on [::drafts_h::stamp [::drafts_srv item $::acc $::NS_SYNC $bid]]
+}
+
+proc sync_restart {} {
+    $::_client sync OnDown
+    $::_client sync Load
+    $::_client conn fire_ready 0
+    sync_settle
+}
+
+# Background errors from here on (a publish runs off a timer), first
+# lines; sync_errors gives them.
+proc sync_watch {} {
+    set ::sync_bg {}
+    set ::sync_bg_old [interp bgerror {}]
+    interp bgerror {} [list apply {{msg opts} { lappend ::sync_bg [lindex [split $msg \n] 0] }}]
+}
+proc sync_errors {} {
+    interp bgerror {} $::sync_bg_old
+    lsort -unique $::sync_bg
+}
+
+# How many bucket publishes of the store this device wrote since the
+# connection's log was cleared.
+proc sync_publishes {} {
+    set n 0
+    foreach st [$::_client conn get_written] {
+        if {[xsearch $st pubsub publish -get @node] eq $::NS_SYNC
+                && [xsearch $st pubsub publish item -get @id] ne "head"} { incr n }
+    }
+    return $n
+}
+
+test sync-an-entry-stamped-10e30-stops-no-publish {an entry of another device of ours stamped 10**30 is left out: this device's writes before it, after it and after a restart reach the node stamped within a day, and nothing raises an error} \
+    {*}$sync_env -body {
+        set o [sync_other]
+        sync_up
+        sync_watch
+        lassign [sync_mine $o before] before
+        sync_far $o theirs [expr {10 ** 30}]
+        set held [$::_client sync raw shared theirs]
+        lassign [sync_mine $o after] after t1
+        sync_restart
+        lassign [sync_mine $o later] later t2
+        list $before $after $later $held [sync_within_a_day $t1 $t2] [sync_errors]
+    } -result {1 1 1 {} 1 {}}
+
+test sync-an-entry-stamped-in-the-year-10000-moves-no-clock {an entry stamped 10000-01-01 (which a seal formats without an error) is left out: the next write, and one after a restart, go up stamped within a day} \
+    {*}$sync_env -body {
+        set o [sync_other]
+        sync_up
+        sync_far $o theirs 253402300800000000
+        lassign [sync_mine $o after] after t1
+        sync_restart
+        lassign [sync_mine $o later] later t2
+        list $after $later [sync_within_a_day $t1 $t2]
+    } -result {1 1 1}
+
+test sync-an-item-sealed-in-the-year-9999-moves-no-clock {a bucket whose seal says 9999-12-31 (its entry of today) is merged, and this device's clock stays: its next write goes up stamped within a day} \
+    {*}$sync_env -body {
+        set o [sync_other]
+        sync_up
+        set bid [sync_bid shared theirs]
+        set xml [sync_bucket_xml $bid [list [list shared theirs x [tacky::clock microseconds] 777 0]]]
+        sync_event $bid [sync_from_other $o $bid 253402300799000000 $xml]
+        sync_settle
+        lassign [sync_mine $o after] after t1
+        list [dict get [$::_client sync get -ns shared -key theirs] value] $after [sync_within_a_day $t1]
+    } -result {x 1 1}
+
+test sync-an-entry-an-hour-ahead-is-taken {control: an entry of a device whose clock is an hour ahead is taken with its stamp, and this device's next write of that key still beats it on the node} \
+    {*}$sync_env -body {
+        set o [sync_other]
+        sync_up
+        set ahead [expr {[tacky::clock microseconds] + 3600 * 1000000}]
+        sync_far $o theirs $ahead
+        set held [dict get [$::_client sync raw shared theirs] ts]
+        $::_client sync set -ns shared -key theirs -value mine
+        sync_settle
+        list [expr {$held == $ahead}] [expr {[dict get [$::_client sync raw shared theirs] ts] > $ahead}] \
+            [lmap e [sync_entries [sync_open [sync_bid shared theirs] $o]] {lindex $e 2}]
+    } -result {1 1 mine}
+
+test sync-a-far-entry-does-not-hold-the-key {a key whose entry here another device then puts up stamped 10**30: the value here stays, and the next write of it here goes up and wins} \
+    {*}$sync_env -body {
+        set o [sync_other]
+        sync_up
+        $::_client sync set -ns shared -key k -value first
+        sync_settle
+        sync_far $o k [expr {10 ** 30}]
+        set kept [dict get [$::_client sync get -ns shared -key k] value]
+        $::_client sync set -ns shared -key k -value second
+        sync_settle
+        list $kept [lmap e [sync_entries [sync_open [sync_bid shared k] $o]] {lindex $e 2}]
+    } -result {first second}
+
+test sync-a-far-entry-goes-at-a-session-s-read-and-takes-no-turns {a bucket holding an entry stamped 10**30, put back by its device again and again: none of its events makes this device publish; the next session's read puts this device's copy up over it once, without the entry} \
+    {*}$sync_env -body {
+        set o [sync_other]
+        sync_up
+        $::_client sync set -ns shared -key mine -value m
+        sync_settle
+        set bid [sync_bid shared mine]
+        lassign [sync_keys_in $bid 1 far] fk
+        set m [$::_client sync raw shared mine]
+        set xml [sync_bucket_xml $bid [list [list shared mine m [dict get $m ts] [dict get $m dev] 0] \
+            [list shared $fk x [expr {10 ** 30}] 777 0]]]
+        set item [sync_from_other $o $bid [tacky::clock microseconds] $xml]
+        ::drafts_srv put $acc $NS_SYNC $bid $item
+        $::_client conn clear
+        for {set i 0} {$i < 5} {incr i} {
+            sync_event $bid $item
+            sync_settle
+        }
+        set onEvents [sync_publishes]
+        $::_client conn clear
+        $::_client conn fire_ready 0
+        sync_settle
+        list $onEvents [sync_publishes] [sync_entries [sync_open $bid $o]]
+    } -result {0 1 {{shared mine m 0}}}
+
+test sync-a-head-line-stamped-10e30-moves-no-clock {a head on the node whose line for a bucket is stamped 10**30: the bucket is still read, this device's next write goes up stamped within a day, and the head it puts up names that bucket stamped within a day} \
+    {*}$sync_env -body {
+        set o [sync_other]
+        sync_up
+        set bid [sync_bid shared theirs]
+        set xml [sync_bucket_xml $bid [list [list shared theirs x [tacky::clock microseconds] 777 0]]]
+        ::drafts_srv put $acc $NS_SYNC $bid [sync_from_other $o $bid [tacky::clock microseconds] $xml]
+        ::drafts_srv put $acc $NS_SYNC head [sync_from_other $o head [tacky::clock microseconds] \
+            [sync_head_xml [list [list $bid [expr {10 ** 30}] 777 [sync_sha $xml] 10]]]]
+        $::_client conn fire_ready 0
+        sync_settle
+        set found ""
+        foreach l [xsearch [::tacky::core::xml::parse [sync_open head $o]] b] {
+            if {[xsearch $l -get @id] eq $bid} { set found [xsearch $l -get @ts] }
+        }
+        lassign [sync_mine $o after] after t1
+        list [dict get [$::_client sync get -ns shared -key theirs] value] [sync_within_a_day $found] \
+            $after [sync_within_a_day $t1]
+    } -result {x 1 1 1}
+
+test sync-a-device-id-past-31-bits-counts-as-0 {an entry whose dev is 10**30 is taken with dev 0, and told to the host without an error} \
+    {*}$sync_env -body {
+        set o [sync_other]
+        sync_up
+        sync_watch
+        sync_far $o theirs [tacky::clock microseconds] [expr {10 ** 30}]
+        list [dict get [$::_client sync raw shared theirs] dev] [lindex $::sync_events end 2] [sync_errors]
+    } -result {0 theirs {}}
+
+test sync-a-seal-that-fails-stops-no-other-publish {a bucket whose seal raises an error stays waiting here; the other buckets still go up and the tier still says sync:<Settled>, with no background error} \
+    {*}$sync_env -body {
+        set o [sync_other]
+        sync_up
+        set bad [sync_bid shared bad]
+        set g 0
+        while {[sync_bid shared g$g] eq $bad} { incr g }
+        sync_watch
+        set ::sync_settled 0
+        $::_client bus subscribe sync_test86 sync:<Settled> {apply {{args} { incr ::sync_settled }}}
+        rename ::xmpp::client::pte_seal::seal ::xmpp::client::pte_seal::sync_real_seal
+        proc ::xmpp::client::pte_seal::seal {context args} {
+            if {[lindex $context 1] eq $::sync_bad} { error "seal refused" }
+            sync_real_seal $context {*}$args
+        }
+        set ::sync_bad $bad
+        try {
+            $::_client sync set -ns shared -key bad -value b
+            $::_client sync set -ns shared -key g$g -value ok
+            $::_client conn fire_ready 0
+            sync_settle
+        } finally {
+            rename ::xmpp::client::pte_seal::seal {}
+            rename ::xmpp::client::pte_seal::sync_real_seal ::xmpp::client::pte_seal::seal
+            $::_client bus unsubscribe sync_test86
+        }
+        list [lmap e [sync_entries [sync_open [sync_bid shared g$g] $o]] {lindex $e 2}] \
+            [sync_open $bad $o] [expr {$::sync_settled > 0}] [dict get [$::_client sync status] pending] [sync_errors]
+    } -result {ok {} 1 1 {}}
+
+test sync-a-clock-kept-far-ahead-heals-at-the-next-start {a store that took an entry stamped 10**30 before 1.4.0 (its clock, the entry and a head line kept so): read again, the clock and head line count as now, the entry keeps its value stamped now and its bucket goes up within a day; all saved so} \
+    {*}$sync_env -body {
+        set o [sync_other]
+        sync_up
+        $::_client sync set -ns shared -key k -value v
+        sync_settle
+        set bid [sync_bid shared k]
+        set accId [$::_client account_id]
+        set store [$::_client store]
+        set far [expr {10 ** 30}]
+        set b [encoding convertfrom utf-8 [$store module_get_text $accId sync b:$bid]]
+        set entries [dict map {key e} [dict get $b entries] { dict set e ts $far }]
+        set st [encoding convertfrom utf-8 [$store module_get_text $accId sync state]]
+        dict set st hlc $far
+        dict set st head $bid ts $far
+        $store commit [list [::tacky::core::storage::op_module_put_text $accId sync b:$bid \
+                [dict replace $b entries $entries]] \
+            [::tacky::core::storage::op_module_put_text $accId sync state $st]]
+        $::_client sync OnDown
+        $::_client sync Load
+        set st [encoding convertfrom utf-8 [$store module_get_text $accId sync state]]
+        set kept [$::_client sync raw shared k]
+        $::_client conn fire_ready 0
+        sync_settle
+        set up [::tacky::core::xml::parse [sync_open $bid $o]]
+        lassign [sync_mine $o after] after t1
+        list [dict get $kept value] \
+            [sync_within_a_day [dict get $st hlc] [dict get $st head $bid ts] [dict get $kept ts] \
+                [xsearch $up e -get @ts] $t1] $after
+    } -result {v 1 1}
+
 cleanupTests
