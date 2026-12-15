@@ -658,7 +658,14 @@ tacky::type tacky_webxdc {
             if {[$self RowSender $chat $own $from $occ] ne $origin} continue
             if {!$retracted} {
                 set src [webxdc::app_of $atts]
-                if {[llength $src]} { return $src }
+                if {[llength $src]} {
+                    # The row served is the pinned one now (moved to the
+                    # server's stamp): its retraction leaves no app.
+                    [$client store] commit [list [::tacky::core::storage::op_module_put_text \
+                        $acc webxdc "origin:$chat\n$appId" \
+                        "$origin\t$ts\t[expr {$enc ne "" ? 1 : 0}]"]]
+                    return $src
+                }
             }
             break
         }
@@ -986,6 +993,7 @@ tacky::type tacky_webxdc {
             dict set e src $src
         }
         dict set e asked $src
+        dict set e clear [$self ClearAccepted $chat]
         $self CachePut $key $e
     }
 
@@ -1055,6 +1063,15 @@ tacky::type tacky_webxdc {
         if {[string index $name 0] eq "/"} { set name [string range $name 1 end] }
         set key [list [$client account_id] $chat $appId]
         set given [expr {[dict getdef $args -data ""] ne "" || [dict getdef $args -path ""] ne ""}]
+        # An archive describe read while the chat took clear widgets, or
+        # took none, is dropped once that changed (the chat's OMEMO turned
+        # on or off, a secret chat begun): which widget is the app may
+        # have changed with it.
+        if {[dict exists $Archives $key]
+                && [dict getdef [dict get $Archives $key] clear ""] ne [$self ClearAccepted $chat]} {
+            set Archives [dict remove $Archives $key]
+            set ArchiveOrder [lsearch -all -inline -exact -not $ArchiveOrder $key]
+        }
         # Read only after describe (or with the archive handed over): a
         # cold cache says so, for the host to describe the app again.
         if {!$given && ![dict exists $Archives $key]} {

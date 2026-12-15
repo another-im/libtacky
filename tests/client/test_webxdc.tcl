@@ -731,6 +731,38 @@ test webxdc-file-takes-the-app-describe-found {file serves from the archive desc
         set out
     } -result {<html>chess</html> {let board = 1;} 0 {{WEBXDC NOT_LOADED} { not loaded}}}
 
+test webxdc-a-moved-widget-stays-the-pinned-one {our widget pinned at its own stamp moves to the server's (relocate, as a confirmed send does); served from there, the pin follows it, so once it is retracted a later .xdc of ours in the thread is not served (RV round 2 on libtacky#85)} \
+    {*}$wx_common -body {
+        set chat juliet@capulet.lit
+        $::_client message send_file -chat $chat -url https://up.example/me/first.xdc -name first.xdc \
+            -size 4096 -mime application/webxdc+zip -thread app-mv
+        update
+        set first [lindex [$::_client webxdc AppSource $chat app-mv] 0]
+        set db [$::_client webxdc Db]
+        set ts [$db onecolumn {SELECT timestamp FROM chat_message WHERE chat_jid = $chat AND thread = 'app-mv'}]
+        set moved [$::_client message messagestore relocate $chat $ts [expr {$ts + 5000000}]]
+        set again [lindex [$::_client webxdc AppSource $chat app-mv] 0]
+        $::_client message messagestore applyRetractAt $chat $moved
+        $::_client message send_file -chat $chat -url https://up.example/me/second.xdc -name second.xdc \
+            -size 4096 -mime application/webxdc+zip -thread app-mv
+        update
+        list $first $again [expr {$moved != $ts}] \
+            [lindex [split [[$::_client store] module_get_text [$::_client account_id] webxdc "origin:$chat\napp-mv"] \t] 1] \
+            [wx_code { $::_client webxdc AppSource $chat app-mv }]
+    } -match glob -result [list https://up.example/me/first.xdc https://up.example/me/first.xdc 1 * {{WEBXDC NO_APP} { no app}}]
+
+test webxdc-file-drops-what-describe-read-when-the-chat-is-encrypted {an app described while the chat took clear widgets is dropped by file once the chat takes none (its OMEMO turned on): file says `not loaded`, and describe again finds no app in the clear widget (RV round 2 on libtacky#85)} \
+    {*}$wx_common -body {
+        wx_widget_from_juliet app-o https://up.example/juliet/clear.xdc
+        set d [tacky webxdc describe -acc $acc -jid juliet@capulet.lit -app_id app-o -data $wx_chess]
+        set out [list [$::_client webxdc ClearAccepted juliet@capulet.lit] [dict get $d name] \
+            [tacky webxdc file -acc $acc -jid juliet@capulet.lit -app_id app-o -name index.html]]
+        $::_client omemo set_enabled -jid juliet@capulet.lit -value 1
+        lappend out [$::_client webxdc ClearAccepted juliet@capulet.lit] \
+            [wx_code { tacky webxdc file -acc $acc -jid juliet@capulet.lit -app_id app-o -name index.html }] \
+            [wx_code { tacky webxdc describe -acc $acc -jid juliet@capulet.lit -app_id app-o -data $wx_chess }]
+    } -result [list 1 "Chess ♔" <html>chess</html> 0 {{WEBXDC NOT_LOADED} { not loaded}} {{WEBXDC NO_APP} { no app}}]
+
 test webxdc-a-secret-chat-takes-no-clear-app \
     {an OTR secret chat, an MTProto one and an encrypted Matrix chat, which take no clear update, take no clear widget either: an older clear .xdc under the thread is passed over for the sealed one; a plain chat serves the older clear one (libtacky#85)} -constraints {otrBuilt mtprotoBuilt olmBuilt} \
     {*}$wx_common -body {
