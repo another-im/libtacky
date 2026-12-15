@@ -426,7 +426,7 @@ test webxdc-omemo-our-own-app-is-not-taken-over \
     } -result [list 1 [list $::test::wxo::JBARE $::test::wxo::MINE] $::test::wxo::JBARE 0 $::test::wxo::MINE]
 
 test webxdc-omemo-a-retracted-app-falls-through-to-nothing \
-    {romeo's sealed app retracted by a clear <retract/> naming its origin-id (which stands beside the ciphertext): the instance has no app, neither a later clear .xdc from him nor a later sealed one is served for it} \
+    {romeo's sealed app: a clear <retract/> naming its origin-id (which stands beside the ciphertext) is no retraction of a message read under OMEMO 2 and the app stays; his retraction sealed in the envelope retracts it, and then the instance has no app: neither a later clear .xdc from him nor a later sealed one is served for it} \
     {*}$::test::wxo::env -body {
         set on [::test::wxo::encryptedChat]
         ::test::wxo::sealedWidget w1 $::test::wxo::GOOD
@@ -434,14 +434,20 @@ test webxdc-omemo-a-retracted-app-falls-through-to-nothing \
         c conn feed [j message -from $::test::wxo::RFULL -to $::test::wxo::JFULL -type chat -id r1 {
             j retract -ns urn:xmpp:message-retract:1 -id w1
         }]
+        ::test::wxo::settle
+        set afterClearRetract [::test::wxo::appOf]
+        ::test::wxo::romeoSends r2 chat [list [j retract -ns urn:xmpp:message-retract:1 -id w1] \
+            [j body -ns jabber:client -body "This message was retracted."] \
+            [j fallback -ns urn:xmpp:fallback:0 -for urn:xmpp:message-retract:1]] \
+            [list [j origin-id -ns urn:xmpp:sid:0 -id r2] [j store -ns urn:xmpp:hints]]
         c conn feed [::test::wxo::clearWidget w2]
         ::test::wxo::settle
         set afterClear [::test::wxo::appOf]
         ::test::wxo::sealedWidget w3 https://up.example/romeo/other.xdc
-        list $on $before [lmap m [::test::wxo::rows] {
+        list $on $before $afterClearRetract [lmap m [::test::wxo::rows] {
             list [dict getdef $m encryption ""] [dict getdef $m retracted 0]
         }] $afterClear [::test::wxo::appOf]
-    } -result [list 1 $::test::wxo::GOOD {{omemo 1} {{} 0} {omemo 0}} "no app" "no app"]
+    } -result [list 1 $::test::wxo::GOOD $::test::wxo::GOOD {{omemo 1} {{} 0} {omemo 0}} "no app" "no app"]
 
 test webxdc-omemo-a-clear-app-is-the-instance-once-omemo-is-off \
     {with the chat's OMEMO switched off, a clear .xdc is a widget as in a clear chat} \

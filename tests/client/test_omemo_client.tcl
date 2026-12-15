@@ -2544,6 +2544,73 @@ test omemo-client-reads-a-retraction-inside-the-v2-envelope {a retraction romeo 
         lmap r [::test::omemoclient::romeoRows] { list [dict get $r retracted] [dict get $r encryption] }
     } -result {{1 omemo}}
 
+# ---- a clear retraction of a sealed message (since 1.4.0) ---------------------
+#
+# A message read under OMEMO 2 goes only for a retraction its sender sealed
+# too: a <retract/> in the clear is the server's to forge. Kaidan holds
+# OMEMO 2 messages to this; Dino, Gajim and Monal send their retractions
+# in the clear, which a message read under 0.3 still takes.
+
+# Romeo's retraction of $id in the clear, as Dino or Gajim sends one.
+proc ::test::omemoclient::clearRetract {id} {
+    variable JFULL; variable ROMEO
+    j message -from $ROMEO/garden -to $JFULL -type chat -id cr[incr ::test::omemoclient::seq] {
+        j retract -ns urn:xmpp:message-retract:1 -id $id
+        j body -body "This message was retracted."
+        j fallback -ns urn:xmpp:fallback:0 -for urn:xmpp:message-retract:1
+        j store -ns urn:xmpp:hints
+    }
+}
+
+test omemo-client-a-clear-retraction-of-a-v2-message-is-refused {a <retract/> in the clear naming a message romeo sent under OMEMO 2 retracts nothing and makes no row of its fallback text} \
+    {*}$::test::omemoclient::common -body {
+        set first [::test::omemoclient::romeoUpAndSends v2 "mango"]
+        c conn feed [::test::omemoclient::clearRetract [xsearch $first -get @id]]
+        ::test::omemoclient::settleClient
+        lmap r [::test::omemoclient::romeoRows] { list [dict get $r body] [dict get $r retracted] }
+    } -result {{mango 0}}
+
+test omemo-client-a-clear-retraction-of-a-0.3-message-is-taken {a <retract/> in the clear naming a message romeo sent under 0.3, as Dino, Gajim and Monal send one, retracts it: 0.3 seals no <retract/>, so the clear one proves no less} \
+    {*}$::test::omemoclient::common -body {
+        set first [::test::omemoclient::romeoUpAndSends legacy "mango"]
+        c conn feed [::test::omemoclient::clearRetract [xsearch $first -get @id]]
+        ::test::omemoclient::settleClient
+        lmap r [::test::omemoclient::romeoRows] { list [dict get $r retracted] [dict get $r encryption] }
+    } -result {{1 omemo}}
+
+test omemo-client-a-sealed-retraction-with-its-bare-copy-is-taken {romeo's retraction sealed under OMEMO 2 with the bare <retract/> beside it for the server's archive (our retract_hint form) retracts his message once; the copy outside is not read as a clear retraction} \
+    {*}$::test::omemoclient::common -body {
+        set first [::test::omemoclient::romeoUpAndSends v2 "mango"]
+        set id [xsearch $first -get @id]
+        c conn feed [::test::omemoclient::romeoSends "This message was retracted." v2 \
+            [list [j retract -ns urn:xmpp:message-retract:1 -id $id]] [list \
+            [j retract -ns urn:xmpp:message-retract:1 -id $id] \
+            [j fallback -ns urn:xmpp:fallback:0 -for urn:xmpp:message-retract:1]]]
+        ::test::omemoclient::settleClient
+        lmap r [::test::omemoclient::romeoRows] { list [dict get $r retracted] [dict get $r encryption] }
+    } -result {{1 omemo}}
+
+test omemo-client-a-waiting-clear-retraction-does-not-reach-a-v2-message {a clear <retract/> that came before the message it names (an archive walked backwards) waits; the message, read under OMEMO 2 when it comes, is not retracted by it, and a sealed one waiting so is taken} \
+    {*}$::test::omemoclient::common -body {
+        ::test::omemoclient::up
+        ::test::omemoclient::romeoOffers v2
+        ::test::omemoclient::romeoLearnsJuliet v2
+        set next m[expr {$::test::omemoclient::seq + 2}]
+        c conn feed [::test::omemoclient::clearRetract $next]
+        ::test::omemoclient::settleClient
+        c conn feed [::test::omemoclient::romeoSends "mango" v2]
+        ::test::omemoclient::settleClient
+        set out [lmap r [::test::omemoclient::romeoRows] { list [dict get $r body] [dict get $r retracted] }]
+        set next m[expr {$::test::omemoclient::seq + 2}]
+        c conn feed [::test::omemoclient::romeoSends "This message was retracted." v2 {} [list \
+            [j retract -ns urn:xmpp:message-retract:1 -id $next] \
+            [j fallback -ns urn:xmpp:fallback:0 -for urn:xmpp:message-retract:1]]]
+        ::test::omemoclient::settleClient
+        c conn feed [::test::omemoclient::romeoSends "papaya" v2]
+        ::test::omemoclient::settleClient
+        lappend out {*}[lmap r [::test::omemoclient::romeoRows] { list [dict get $r body] [dict get $r retracted] }]
+    } -result {{mango 0} {mango 0} {{} 1}}
+
 # ---- a reaction or a retraction beside a 0.3 ciphertext (issue 75) ------------
 #
 # Monocles (as Conversations) sends a 0.3 envelope sealing the fallback text

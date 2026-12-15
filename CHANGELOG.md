@@ -3,6 +3,18 @@
 ## Unreleased
 
 Fixed
+- **A clear retraction no longer hides a sealed message.** A message read
+  under OMEMO 2 is retracted only by a retraction its sender sealed under
+  OMEMO 2 too (its `<retract/>` inside the envelope, as libtacky and
+  Kaidan send it), live, by carbon, from the archive or waiting for its
+  message; a `<retract/>` in the clear, or an archive's tombstone, is the
+  server's to write and is dropped there, never a row. A message read
+  under 0.3 still takes a clear retraction, which Dino, Gajim and Monal
+  send (0.3 seals no `<retract/>`). A room's moderation, always in the
+  clear, counts from the room's bare JID when it says `<moderated/>`.
+  libtacky's own bare fallback (a retraction that could not be sealed)
+  is still sent for other clients and the archive, and is not applied by
+  libtacky on such a message.
 - **A sync store stamp far ahead of now no longer stops the store or
   trust revocations** (issue 86). A stamp more than a day past now is
   never taken: such an entry is left out of the merge, such a head line or

@@ -8870,6 +8870,24 @@ test message-archive-tombstone-retracts-the-one-to-one-row-with-its-id \
         }
     } -result {{a1 1 {}} {{} 0 {}} {a2 1 {}}}
 
+test message-archive-tombstone-leaves-a-row-read-under-omemo-2 \
+    {a XEP-0424 tombstone in our archive does not retract a 1:1 row read under OMEMO 2, which goes only for its author's sealed retraction (the archive keeps that one too); a row read under 0.3 with that tombstone reads retracted} \
+    {*}$msg_common -body {
+        msg_store [list \
+            [msg_msg timestamp 1704067200000000 from_jid alice@example.com/phone server_id v2a body "sealed" \
+                encryption omemo omemo_profiles v2] \
+            [msg_msg timestamp 1704067260000000 from_jid alice@example.com/phone server_id l3a body "old" \
+                encryption omemo omemo_profiles legacy]]
+        msg_mam_ingest alice@example.com [list \
+            [mam_result_with v2a 2024-01-01T00:00:00Z [j message -type chat -from alice@example.com/phone -to $acc {
+                j retracted -ns urn:xmpp:message-retract:1 -stamp 2024-01-02T00:00:00Z
+            }]] \
+            [mam_result_with l3a 2024-01-01T00:01:00Z [j message -type chat -from alice@example.com/phone -to $acc {
+                j retracted -ns urn:xmpp:message-retract:1 -stamp 2024-01-02T00:00:00Z
+            }]]]
+        lmap m [msg_store_latest alice@example.com] { list [dict get $m server_id] [dict get $m retracted] }
+    } -result {{v2a 0} {l3a 1}}
+
 # Until the fix of RV26 L19 the tombstone of our own 1:1 message whose
 # row never got the archive's id was filed as a row of its own, which the
 # store dropped as a duplicate of ours by own_id: the message stood.

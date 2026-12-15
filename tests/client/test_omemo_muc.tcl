@@ -3022,3 +3022,49 @@ test omemo-muc-album-source-that-cannot-be-sealed-fails-the-album {the room's on
             status [dict get $row server_status] fail [dict get $row fail_reason] events $st]
         list $before $after
     } -result {{sources 0 pending 3 status failed fail encrypt error {a file of the album could not be encrypted: not sent to lab@chat.capulet.lit: no usable OMEMO device for romeo@montague.lit} events {{-server_status failed -fail_reason encrypt -error {a file of the album could not be encrypted: not sent to lab@chat.capulet.lit: no usable OMEMO device for romeo@montague.lit}}}} {sent 3 sources 3 pending 0 status {} fail {} events {pending {}}}}
+
+# ---- a clear retraction of a sealed room message (since 1.4.0) ----------------
+
+# Romeo's sealed message in the private room; {its row's server id, rows}.
+proc ::t::romeoSealedInRoom {text} {
+    set h $::t::H($::t::ROMEO,11)
+    ::t::learnJuliet $h v2
+    ::t::say "hello"
+    c conn feed [::t::groupchat $h $::t::ROMEO romeo occ-romeo $text v2]
+    ::t::settle
+    return rs$::t::seq
+}
+
+test omemo-muc-a-clear-retraction-of-a-sealed-message-is-refused {in an OMEMO room romeo's message read under OMEMO 2 is not retracted by a <retract/> in the clear under his nick and occupant-id, which the room's server could write} \
+    {*}$::t::common -body {
+        ::t::privateRoom v2
+        set sid [::t::romeoSealedInRoom "mango"]
+        c conn feed [j message -from $::t::ROOM/romeo -to $::t::JFULL -type groupchat -id rr1 {
+            j retract -ns urn:xmpp:message-retract:1 -id $sid
+            j occupant-id -ns urn:xmpp:occupant-id:0 -id occ-romeo
+            j stanza-id -ns urn:xmpp:sid:0 -id rs-rr1 -by $::t::ROOM
+        }]
+        ::t::settle
+        lmap r [::t::rows] { if {[dict get $r body] ne "mango" && ![dict get $r retracted]} continue; list [dict get $r body] [dict get $r retracted] }
+    } -result {{mango 0}}
+
+test omemo-muc-the-room-s-moderation-retracts-a-sealed-message {the room's moderation (XEP-0425, from its bare jid, <moderated/> inside the <retract/>) retracts romeo's sealed message, always in the clear as the room's own word; a <retract/> from the bare jid that says no moderation retracts nothing} \
+    {*}$::t::common -body {
+        ::t::privateRoom v2
+        set sid [::t::romeoSealedInRoom "mango"]
+        c conn feed [j message -from $::t::ROOM -to $::t::JFULL -type groupchat -id mod0 {
+            j retract -ns urn:xmpp:message-retract:1 -id $sid
+            j stanza-id -ns urn:xmpp:sid:0 -id rs-mod0 -by $::t::ROOM
+        }]
+        ::t::settle
+        set out [lmap r [::t::rows] { if {[dict get $r body] ne "mango"} continue; dict get $r retracted }]
+        c conn feed [j message -from $::t::ROOM -to $::t::JFULL -type groupchat -id mod1 {
+            j retract -ns urn:xmpp:message-retract:1 -id $sid {
+                j moderated -ns urn:xmpp:message-moderate:1 -by $::t::ROOM/juliet
+                j reason -body spam
+            }
+            j stanza-id -ns urn:xmpp:sid:0 -id rs-mod1 -by $::t::ROOM
+        }]
+        ::t::settle
+        lappend out [llength [lmap r [::t::rows] { if {![dict get $r retracted]} continue; set r }]]
+    } -result {0 1}
