@@ -681,8 +681,9 @@ tacky::type tacky_message {
     typevariable ActionPressesMax 64
     # How long after a press its sender's <answer/> is taken as one (keyboard/1).
     typevariable AnswerWindowUs 300000000
-    # The presses an answer consumed (ActionAnswered): stanza id -> {id from
-    # at}, so the same answer delivered again is known; ActionPressesMax.
+    # The answers that consumed a press (ActionAnswered): the answer's own
+    # stanza id -> {id from at}, so the same answer delivered again is
+    # known; ActionPressesMax.
     variable AnsweredPresses {}
     typevariable EditSendsMax 64
     # The constructor's `preserve_history` sweep (SweepKept), pending.
@@ -11891,12 +11892,7 @@ tacky::type tacky_message {
         set from [xsearch $stanza -get @from]
         if {$from eq "" || ![jid valid $from]} { return 0 }
         set now [tacky::clock microseconds]
-        # The same answer again (a re-delivery) for a press it consumed:
-        # shown already, neither told nor stored.
-        dict for {wid p} $AnsweredPresses {
-            if {[dict get $p id] eq $id && $now - [dict get $p at] <= $AnswerWindowUs
-                    && [string tolower [dict get $p from]] eq [string tolower $from]} { return 1 }
-        }
+        set sid [xsearch $stanza -get @id]
         set hit ""
         dict for {wid p} $ActionPresses {
             if {[dict get $p id] ne $id} continue
@@ -11914,11 +11910,25 @@ tacky::type tacky_message {
                         [dict getdef $p occ ""] [dict get $p at]]} continue
             set hit $wid
         }
-        if {$hit eq ""} { return 0 }
+        if {$hit eq ""} {
+            # No press of ours waits for it: the same answer again (its own
+            # stanza id and sender, a re-delivery) for a press it consumed
+            # was shown already, and is neither told nor stored. Anything
+            # else is an ordinary message.
+            if {$sid ne "" && [dict exists $AnsweredPresses $sid]} {
+                set p [dict get $AnsweredPresses $sid]
+                if {[dict get $p id] eq $id && $now - [dict get $p at] <= $AnswerWindowUs
+                        && [string tolower [dict get $p from]] eq [string tolower $from]} { return 1 }
+            }
+            return 0
+        }
         set p [dict get $ActionPresses $hit]
         dict unset ActionPresses $hit
-        dict set AnsweredPresses $hit [dict create id $id from $from at $now]
-        if {[dict size $AnsweredPresses] > $ActionPressesMax} { DropOldestKey AnsweredPresses }
+        if {$sid ne ""} {
+            dict unset AnsweredPresses $sid
+            dict set AnsweredPresses $sid [dict create id $id from $from at $now]
+            if {[dict size $AnsweredPresses] > $ActionPressesMax} { DropOldestKey AnsweredPresses }
+        }
         set text [QuickAnswerText [xsearch $stanza body -get body]]
         set alert [expr {[xsearch $node -get @alert] in {1 true}}]
         $client emit message <ActionAnswered> -chat [dict get $p chat] \

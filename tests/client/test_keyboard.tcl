@@ -242,7 +242,7 @@ test keyboard-answer-one-to-one {a contact's <answer/> to our press is told and 
         set ts [dict get [kb_row bot@gw.example] timestamp]
         c message select_action -chat bot@gw.example -message_id [row_id_of c bot@gw.example $ts] -id 9:YQ
         set ::_emitted {}
-        foreach {id act} {x1 9:Yg x2 9:YQ x3 9:YQ} {
+        foreach {id act} {x1 9:Yg x2 9:YQ x2 9:YQ} {
             c.conn feed [j message -type chat -from bot@gw.example/tg -to user@test.example.com/res -id $id {
                 j body -body "Noted"
                 j answer -ns $::NS_KB -action $act
@@ -315,3 +315,26 @@ test keyboard-room-buttons-open-no-web-app {a room message's web app marks are n
         set row [c message messagestore rowAt $::CHAT [dict get [kb_row $::CHAT] timestamp]]
         dict get [dict get $row quick] actions
     } -result {{id 5:app-0 label Shop}}
+
+test keyboard-same-button-again-is-answered-again {the same button pressed again gets its next answer told (another stanza id); the first answer delivered again is dropped, neither told nor stored} \
+    {*}$kb_env -body {
+        c.conn feed [j message -type chat -from bot@gw.example -id k1 {
+            j body -body "Pick"
+            j action -ns $::NS_QR -id 9:cmVm -label Refresh
+        }]
+        set mid [row_id_of c bot@gw.example [dict get [kb_row bot@gw.example] timestamp]]
+        set ::_emitted {}
+        set answer [list apply {{sid text} {
+            c.conn feed [j message -type chat -from bot@gw.example -to user@test.example.com/res -id $sid {
+                j body -body $text
+                j answer -ns $::NS_KB -action 9:cmVm -alert 0
+            }]
+        }}]
+        c message select_action -chat bot@gw.example -message_id $mid -id 9:cmVm
+        {*}$answer tg-1-cb1 "Updated"
+        c message select_action -chat bot@gw.example -message_id $mid -id 9:cmVm
+        {*}$answer tg-1-cb2 "Updated again"
+        {*}$answer tg-1-cb2 "Updated again"
+        {*}$answer tg-1-cb1 "Updated"
+        list [lmap e [kb_events <ActionAnswered>] { dict get $e -text }] [llength [kb_rows bot@gw.example]]
+    } -result {{Updated {Updated again}} 1}
