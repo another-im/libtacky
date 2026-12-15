@@ -596,6 +596,102 @@ test webxdc-an-instance-origin-follows-the-rows-stamps-not-their-arrival {the in
             [expr {[llength $::wx_edits] >= 2}]
     } -result {https://up.example/bob/a.xdc https://up.example/carol/b.xdc https://up.example/bob/b.xdc 0 1}
 
+test webxdc-an-instance-pinned-to-us-is-not-taken-over {an app we sent to the room pins its instance to us; a member's older widget of the same thread paged in afterwards takes nothing over: we mint the ids of the instances we start (libtacky#85)} \
+    {*}$wx_common -body {
+        wx_join_room
+        set room room@muc.example.com?join
+        set path [wx_put own.xdc $wx_chess]
+        set app [tacky webxdc send_app -acc $acc -jid room@muc.example.com -path $path]
+        set before [lindex [$::_client webxdc AppSource $room $app] 1]
+        wx_room_widget_at bob occ-bob $app https://up.example/bob/old.xdc o1 2020-01-01T10:00:00Z
+        set after [lindex [$::_client webxdc AppSource $room $app] 1]
+        file delete $path
+        list [expr {$before eq $path}] [expr {$after eq $path}] \
+            [lindex [split [[$::_client store] module_get_text [$::_client account_id] webxdc "origin:$room\n$app"] \t] 0]
+    } -result {1 1 user@test.example.com}
+
+# A message of juliet's in the 1:1 chat offering $url as XEP-0447 files of
+# the media types $mimes, under thread $app.
+proc wx_sfs_from_juliet {app url mimes} {
+    $::_client conn feed [j message -type chat -id s-$app -from juliet@capulet.lit/phone -to user@test.example.com/res {
+        j thread -body $app
+        foreach mime $mimes {
+            j file-sharing -ns urn:xmpp:sfs:0 {
+                j file -ns urn:xmpp:file:metadata:0 {
+                    j media-type -body $mime
+                    j name -body [expr {$mime eq "application/webxdc+zip" ? "chess.xdc" : "chess.png"}]
+                    j size -body 4096
+                }
+                j sources { j url-data -ns http://jabber.org/protocol/url-data -target $url }
+            }
+        }
+    }]
+    update
+}
+
+test webxdc-a-file-offered-as-a-picture-and-an-app-is-no-app {a row offering one url both as image/png and as application/webxdc+zip has no app (a host fetches the picture by itself, which would put the app on disk unasked); the same url offered as the app alone is the instance's (libtacky#85)} \
+    {*}$wx_common -body {
+        wx_sfs_from_juliet app-two https://up.example/juliet/two.bin {image/png application/webxdc+zip}
+        wx_sfs_from_juliet app-one https://up.example/juliet/one.bin {application/webxdc+zip}
+        list [wx_code { $::_client webxdc AppSource juliet@capulet.lit app-two }] \
+            [lindex [$::_client webxdc AppSource juliet@capulet.lit app-one] 0]
+    } -result {{{WEBXDC NO_APP} { no app}} https://up.example/juliet/one.bin}
+
+test webxdc-only-the-origins-first-widget-is-served {a later .xdc of the origin's own naming the instance's thread is not its app: with the first one there the first is served, with it retracted none is (libtacky#85)} \
+    {*}$wx_common -body {
+        wx_widget_from_juliet app-f https://up.example/juliet/first.xdc
+        $::_client conn feed [j message -type chat -id w-app-f2 -from juliet@capulet.lit/phone -to user@test.example.com/res {
+            j body -body https://up.example/juliet/second.xdc
+            j thread -body app-f
+            j x -ns jabber:x:oob { j url -body https://up.example/juliet/second.xdc }
+        }]
+        update
+        set out [list [lindex [$::_client webxdc AppSource juliet@capulet.lit app-f] 0]]
+        set second [[$::_client webxdc Db] onecolumn {SELECT timestamp FROM chat_message
+            WHERE chat_jid = 'juliet@capulet.lit' AND thread = 'app-f' AND body LIKE '%second%'}]
+        set ::wx_edits {}
+        tacky listen -tag wxf message <Edited> {apply {{ev} { lappend ::wx_edits [dict get $ev -message timestamp] }}}
+        $::_client conn feed [j message -type chat -id r-app-f -from juliet@capulet.lit/phone -to user@test.example.com/res {
+            j retract -ns urn:xmpp:message-retract:1 -id w-app-f
+        }]
+        update
+        lappend out [wx_code { $::_client webxdc AppSource juliet@capulet.lit app-f }] \
+            [expr {$second in $::wx_edits}]
+    } -result {https://up.example/juliet/first.xdc {{WEBXDC NO_APP} { no app}} 1}
+
+test webxdc-a-secret-chat-takes-no-clear-app \
+    {an OTR secret chat, an MTProto one and an encrypted Matrix chat, which take no clear update, take no clear widget either: an older clear .xdc under the thread is passed over for the sealed one; a plain chat serves the older clear one (libtacky#85)} -constraints {otrBuilt mtprotoBuilt olmBuilt} \
+    {*}$wx_common -body {
+        set otrChat juliet@capulet.lit/phone
+        set mtChat juliet@capulet.lit/e2e-42
+        set mxChat bob%matrix.org@mx.example
+        dict set [$::_client.otr info vars Chats] $otrChat {}
+        dict set [$::_client.mtproto info vars Chats] $mtChat {}
+        tacky setting set -key matrix_e2e_enabled -value 1
+        dict set [$::_client.matrix info vars Gw] mx.example 1
+        $::_client omemo set_enabled -jid $mxChat -value 0
+        wx_widget_from_juliet app-s https://evil.example/app.xdc
+        $::_client conn feed [j message -type chat -id w-app-s2 -from juliet@capulet.lit/phone -to user@test.example.com/res {
+            j body -body https://up.example/juliet/chess.xdc
+            j thread -body app-s
+            j x -ns jabber:x:oob { j url -body https://up.example/juliet/chess.xdc }
+        }]
+        update
+        set db [$::_client webxdc Db]
+        set out {}
+        foreach {chat enc} [list $otrChat otr $mtChat mtproto $mxChat matrix] {
+            $db eval {CREATE TEMP TABLE wxc AS SELECT * FROM chat_message
+                WHERE chat_jid = 'juliet@capulet.lit' AND thread = 'app-s'}
+            $db eval {UPDATE wxc SET chat_jid = $chat, origin_id = origin_id || $enc,
+                wire_id = wire_id || $enc, server_id = '', id = CASE WHEN id = '' THEN '' ELSE id || $enc END,
+                encryption = CASE WHEN body LIKE '%evil%' THEN '' ELSE $enc END}
+            $db eval {INSERT INTO chat_message SELECT * FROM wxc}
+            $db eval {DROP TABLE wxc}
+            lappend out [lindex [$::_client webxdc AppSource $chat app-s] 0]
+        }
+        lappend out [lindex [$::_client webxdc AppSource juliet@capulet.lit app-s] 0]
+    } -result {https://up.example/juliet/chess.xdc https://up.example/juliet/chess.xdc https://up.example/juliet/chess.xdc https://evil.example/app.xdc}
+
 test webxdc-a-received-app-not-downloaded-says-so \
     {describe of a peer's app whose file is not on this device is `not downloaded` (the host offers Download); an instance the chat has no app of is `no app`} \
     {*}$wx_common -body {

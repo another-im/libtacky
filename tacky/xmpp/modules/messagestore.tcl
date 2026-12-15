@@ -3257,6 +3257,12 @@ tacky::type tacky_messagestore {
         }
         # Off, the words are gone for good: out of the -wal too.
         if {!$preserve && $out ne ""} { $self Scrub }
+        # Told on the bus (webxdc.tcl: an instance whose widget this was
+        # has no app now, its other widget rows drawn again).
+        if {$out ne "" && $options(-client) ne ""} {
+            catch {$options(-client) bus publish messagestore:<Retracted> \
+                -jid $chatJid -timestamp $out}
+        }
         return $out
     }
 

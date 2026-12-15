@@ -2663,6 +2663,133 @@ test omemo-muc-webxdc-a-clear-update-in-an-encrypted-room-is-dropped {a member's
             [expr {[llength [::t::rows]] - $before}]
     } -result {{} 0 0}
 
+# The app itself in the room (AppSource, Origin): what came in the clear is
+# no widget where the room's clear updates are dropped (libtacky#85). GOOD
+# is romeo's sealed app, EVIL a clear .xdc under its thread.
+set ::t::WX_GOOD https://up.example/romeo/chess.xdc
+set ::t::WX_EVIL https://evil.example/app.xdc
+
+# Romeo's sealed widget in the room, the room's stanza-id $stanzaId beside it.
+proc ::t::sealedRoomWidget {stanzaId} {
+    variable ROOM; variable JBARE; variable JFULL; variable ROMEO
+    set h $::t::H($ROMEO,11)
+    learnJuliet $h v2
+    set envb [::tacky::xmpp::sce::serialize [::tacky::xmpp::sce::wrap [list \
+        [j thread -ns jabber:client -body $::t::APP] \
+        [j x -ns jabber:x:oob "[list j url -body $::t::WX_GOOD]"] \
+        [j body -ns jabber:client -body $::t::WX_GOOD]] -to $ROOM -from $ROMEO]]
+    set r [$h encrypt v2 [list $JBARE] $envb]
+    c conn feed [j message -from $ROOM/romeo -to $JFULL -type groupchat -id wg-$stanzaId {
+        j #as-is [::xmpp::client::omemo::encToNode [dict get $r enc]]
+        j encryption -ns urn:xmpp:eme:0 -namespace urn:xmpp:omemo:2
+        j store -ns urn:xmpp:hints
+        j stanza-id -ns urn:xmpp:sid:0 -id $stanzaId -by $ROOM
+        j occupant-id -ns urn:xmpp:occupant-id:0 -id occ-romeo
+    }]
+    settle
+}
+
+proc ::t::clearRoomWidget {id stanzaId nick occ} {
+    variable ROOM; variable JFULL
+    j message -from $ROOM/$nick -to $JFULL -type groupchat -id $id \
+        "[list j body -body $::t::WX_EVIL]
+         [list j thread -body $::t::APP]
+         j x -ns jabber:x:oob {[list j url -body $::t::WX_EVIL]}
+         [list j stanza-id -ns urn:xmpp:sid:0 -id $stanzaId -by $ROOM]
+         [list j occupant-id -ns urn:xmpp:occupant-id:0 -id $occ]"
+}
+
+# The room's archive answers juliet's open query with $msgs, ten minutes
+# ago onwards.
+proc ::t::roomArchive {msgs} {
+    variable ROOM
+    set iq ""
+    foreach st [c conn get_written] {
+        if {[xsearch $st query -ns urn:xmpp:mam:2] ne "" && [xsearch $st -get @to] eq $ROOM} {
+            set iq $st
+        }
+    }
+    if {$iq eq ""} { error "no MAM query to the room" }
+    set qid [xsearch $iq query -ns urn:xmpp:mam:2 -get @queryid]
+    set base [expr {[clock seconds] - 600}]
+    set i 0
+    foreach m $msgs {
+        incr i
+        set stamp [clock format [expr {$base + 60 * $i}] -format %Y-%m-%dT%H:%M:%SZ -gmt 1]
+        c mam onResultMessage [j message -from $ROOM {
+            j result -ns urn:xmpp:mam:2 -id rarch$i -queryid $qid {
+                j forwarded -ns urn:xmpp:forward:0 {
+                    j delay -ns urn:xmpp:delay -stamp $stamp
+                    j #as-is $m
+                }
+            }
+        }]
+    }
+    c iq feed [j iq -type result -id [xsearch $iq -get @id] -from $ROOM {
+        j fin -ns urn:xmpp:mam:2 -complete true {
+            j set -ns http://jabber.org/protocol/rsm { j first -body rarch1; j last -body rarch$i }
+        }
+    }]
+    settle
+}
+
+proc ::t::roomApp {} {
+    if {[catch {c webxdc AppSource $::t::ROOM?join $::t::APP} src]} { return "no app" }
+    lindex $src 0
+}
+
+proc ::t::roomOrigin {} {
+    lindex [split [[c store] module_get_text [c account_id] webxdc \
+        "origin:$::t::ROOM?join\n$::t::APP"] \t] 0
+}
+
+test omemo-muc-webxdc-an-archived-older-clear-app-does-not-take-the-instance-over {romeo's sealed app is the instance's; a later clear .xdc of mercutio's live, and an older clear one of another occupant's from the room's archive, leave its origin, tell no row again and serve the sealed app} \
+    {*}$::t::common -body {
+        ::t::privateRoom v2
+        set on [c omemo IsEnabled $::t::ROOM?join]
+        ::t::sealedRoomWidget rs-1
+        set app [::t::roomApp]
+        set before [list [::t::roomOrigin] $app]
+        set ::_emitted {}
+        c conn feed [::t::clearRoomWidget wc-late rs-2 mercutio occ-merc]
+        ::t::settle
+        ::t::roomArchive [list [::t::clearRoomWidget wc-old rs-0 mallory occ-mallory]]
+        set edited [lmap e $::_emitted { if {[lrange $e 0 1] ne {message <Edited>}} continue; set e }]
+        list $on $before [::t::roomOrigin] [llength $edited] [::t::roomApp]
+    } -result [list 1 [list occ-romeo $::t::WX_GOOD] occ-romeo 0 $::t::WX_GOOD]
+
+test omemo-muc-webxdc-a-moderated-app-falls-through-to-nothing {the room moderates romeo's sealed widget by its stanza-id, and a later clear .xdc carrying his occupant id comes: the instance has no app} \
+    {*}$::t::common -body {
+        ::t::privateRoom v2
+        ::t::sealedRoomWidget rs-m1
+        set before [::t::roomApp]
+        c conn feed [j message -from $::t::ROOM -to $::t::JFULL -type groupchat -id mod-1 {
+            j retract -ns urn:xmpp:message-retract:1 -id rs-m1 {
+                j moderated -ns urn:xmpp:message-moderate:1 -by admin@chat.capulet.lit
+            }
+        }]
+        c conn feed [::t::clearRoomWidget wc-after rs-m2 romeo occ-romeo]
+        ::t::settle
+        list $before [::t::roomApp]
+    } -result [list $::t::WX_GOOD "no app"]
+
+test omemo-muc-webxdc-a-pin-taken-from-a-clear-app-is-dropped {an origin pinned from mallory's clear widget row (by 1.4.0-rc4, or while the room was clear) neither hides romeo's sealed app nor keeps the instance: the pin is dropped, the instance is romeo's, and the widget rows are told again} \
+    {*}$::t::common -body {
+        ::t::privateRoom v2
+        c conn feed [::t::clearRoomWidget wc-0 rs-p0 mallory occ-mallory]
+        ::t::settle
+        set chat $::t::ROOM?join
+        set ts [[c webxdc Db] onecolumn {SELECT timestamp FROM chat_message
+            WHERE chat_jid = $chat AND thread = $::t::APP AND encryption = ''}]
+        [c store] commit [list [::tacky::core::storage::op_module_put_text [c account_id] webxdc \
+            "origin:$::t::ROOM?join\n$::t::APP" "occ-mallory\t$ts"]]
+        set ::_emitted {}
+        ::t::sealedRoomWidget rs-p1
+        set app [::t::roomApp]
+        set edited [lmap e $::_emitted { if {[lrange $e 0 1] ne {message <Edited>}} continue; set e }]
+        list $app [::t::roomOrigin] [expr {[llength $edited] >= 2}]
+    } -result [list $::t::WX_GOOD occ-romeo 1]
+
 # -- Albums (since 1.3.0-rc1) ------------------------------------------------
 #
 # A room whose members all read OMEMO 2 and that can reference a message
