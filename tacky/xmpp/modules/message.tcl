@@ -12605,7 +12605,9 @@ tacky::type tacky_message {
     # for); one that still cannot be sealed after RetractionHoldMs, or that
     # can never be (TERMINAL), goes as the bare <retract/> alone: the
     # server's archive still drops the original and a XEP-0424 reader
-    # still applies it, and no fallback text stands in the clear. Held in
+    # still applies it, and no fallback text stands in the clear (a
+    # libtacky reader, since 1.4.0, applies it only to a message it read
+    # under 0.3: SealedRetractionOk). Held in
     # memory: a restart forgets it,
     # the row here already reads as retracted.
     method SendRetraction {chatJid targetId} {
@@ -14856,6 +14858,13 @@ tacky::type tacky_message {
         }
         set row [$messagestore rowAt $chatJid [dict get $known timestamp]]
         if {$row eq "" || [dict get $row retracted]} { return $dup }
+        # A row read under OMEMO 2 goes only for its author's sealed
+        # retraction (SealedRetractionOk), which the archive keeps beside
+        # the tombstone; the tombstone is the server's word alone.
+        if {![IsRoomChatJid $chatJid] && ![SealedRetractionOk {} $row]} {
+            jlog inform "MAM: $chatJid's tombstone '$serverId' left: the row came sealed"
+            return $dup
+        }
         set at [dict get $tomb stamp]
         set at [expr {$at eq "" ? $ts : [$self FromServerClock $at]}]
         lassign [TombstoneModeration $chatJid $msgNode $tomb] by reason
@@ -14882,6 +14891,10 @@ tacky::type tacky_message {
         set dup [dict create verdict duplicate timestamp $ts \
             stored_ts $rowTs clock $tsClock sid_filled 0 sealed 0]
         if {[dict get $row retracted]} { return $dup }
+        if {![SealedRetractionOk {} $row]} {
+            jlog inform "MAM: $chatJid's tombstone of our '$ownId' left: the row came sealed"
+            return $dup
+        }
         set at [dict get $tomb stamp]
         set at [expr {$at eq "" ? $ts : [$self FromServerClock $at]}]
         $self ApplyRetractVerdict $chatJid [dict create timestamp $at \
@@ -15942,8 +15955,10 @@ tacky::type tacky_message {
             -ns urn:xmpp:message-retract:1] 0]
         set by ""
         set reason ""
+        set moderated 0
         if {$ret ne ""} {
             set targetId [xsearch $ret -get @id]
+            set moderated [llength [xsearch $ret moderated -ns urn:xmpp:message-moderate:1]]
             set by [xsearch $ret moderated -ns urn:xmpp:message-moderate:1 -get @by]
             set reason [xsearch $ret reason -get body]
         } elseif {[IsRoomChatJid $chatJid]} {
@@ -15954,6 +15969,7 @@ tacky::type tacky_message {
                 return ""
             }
             set targetId [xsearch $applyTo -get @id]
+            set moderated 1
             set by [xsearch $mod -get @by]
             set reason [xsearch $mod reason -get body]
         } else {
@@ -15979,8 +15995,9 @@ tacky::type tacky_message {
         if {$by ne "" && ![jid valid $by]} { set by "" }
         set r [dict create target_id $targetId from $rawFrom \
             sender [$self resolveSender $chatJid $msgNode] \
-            moderated_by $by reason $reason \
-            encryption "" \
+            moderated_by $by reason $reason moderated $moderated \
+            encryption [OpenedBy $msgNode] \
+            omemo_profile [dict getdef $msgNode omemo_profile ""] \
             sender_fp [dict getdef $msgNode sender_fp ""]]
         lassign [$self PatchTarget $chatJid retract $r] found row
         if {!$found} {
@@ -16019,16 +16036,22 @@ tacky::type tacky_message {
         set targetOwn [expr {[dict get $row own_id] ne ""}]
         if {[IsRoomChatJid $chatJid]} {
             if {[jid resource $rawFrom] eq ""} {
+                # The room's moderation (XEP-0425): from its bare jid, and
+                # saying so (<moderated/>); always in the clear, the room's
+                # own word.
+                if {![dict getdef $r moderated 0]} { return 0 }
                 set targetId [dict get $r target_id]
                 if {[dict get $row server_id] eq $targetId} { return 1 }
                 set orig [$messagestore aliasOf $chatJid $targetId]
                 return [expr {$orig ne "" && $orig in [list [dict get $row server_id] \
                     [dict get $row origin_id] [dict get $row own_id]]}]
             }
-            return [$self SameAuthor $chatJid [dict get $r sender] \
+            return [expr {[$self SameAuthor $chatJid [dict get $r sender] \
                 [dict get $row occupant_id] $targetFrom $targetOwn \
-                [dict get $row timestamp]]
-        } elseif {[IsMucChatJid $chatJid]} {
+                [dict get $row timestamp]] && [SealedRetractionOk $r $row]}]
+        }
+        if {![SealedRetractionOk $r $row]} { return 0 }
+        if {[IsMucChatJid $chatJid]} {
             # A PM: the partner retracts its own row (both room/nick), and
             # we ours (a carbon from any of our resources).
             set myBare [jid norm [jid bare [$client cget -jid]]]
@@ -16037,6 +16060,32 @@ tacky::type tacky_message {
                 : !$targetOwn && [jid norm $rawFrom] eq [jid norm $targetFrom]}]
         }
         return [expr {[jid bare $rawFrom] eq [jid bare $targetFrom]}]
+    }
+
+    # Whether an author's own retraction $r came as its sealed target $row
+    # requires (since 1.4.0). A row opened under OMEMO 2 takes only a
+    # retraction that opened under OMEMO 2 too: its <retract/> inside the
+    # envelope, where the sender's device puts it (XEP-0420 section 9),
+    # so a server cannot hide a sealed message with a <retract/> of its
+    # own; the bare copy beside a sealed one (retract_hint) is the same
+    # stanza, read from inside. A row opened under 0.3 takes the 0.3 form
+    # (the fallback text sealed, the <retract/> beside an envelope that
+    # opened to the sender's device: omemo.tcl LEGACY_PATCHES) and, for
+    # the 0.3 clients that send it with no ciphertext at all, the clear
+    # form too: 0.3 seals no <retract/>, so it proves nothing there either
+    # way. Other rows are not held to it: a clear row, a Matrix or
+    # Telegram gateway's (its redactions come from the gateway), OTR and
+    # MTProto (their own paths), and `mls`, a 1.3 beta's leftover that
+    # nothing writes any more. A row once read under OMEMO 2 keeps that
+    # profile through a later correction (messagestore applyEditAt). Rows
+    # read under 0.3 stay retractable by a clear <retract/>, which the
+    # server can write too, by design (Dino, Gajim and Monal send nothing
+    # else); and a 0.3-only device's retraction of a message its sender's
+    # OMEMO 2 device sent reaches no libtacky reader.
+    proc SealedRetractionOk {r row} {
+        if {[dict get $row encryption] ne "omemo"} { return 1 }
+        if {"v2" ni [dict getdef $row omemo_profiles ""]} { return 1 }
+        expr {[dict getdef $r encryption ""] eq "omemo" && [dict getdef $r omemo_profile ""] eq "v2"}
     }
 
     # Apply a `reaction` verdict to the store and, when the target

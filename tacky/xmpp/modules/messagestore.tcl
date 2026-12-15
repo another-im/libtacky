@@ -3024,11 +3024,17 @@ tacky::type tacky_messagestore {
         set preserve [$self preserving]
         $db transaction {
             set held [$db eval {SELECT edited_ts, edited_clock, edited_after, retracted,
-                    poll, location FROM chat_message
+                    poll, location, omemo_profiles FROM chat_message
                 WHERE account_id=$account AND chat_jid=$chatJid AND timestamp=$targetTs
                   AND kind='message'}]
             if {![llength $held]} { return "" }
-            lassign $held heldTs heldClock heldAfter retracted heldPoll heldLocation
+            lassign $held heldTs heldClock heldAfter retracted heldPoll heldLocation heldProfiles
+            # A row once read under OMEMO 2 stays one: a correction that
+            # came under 0.3 does not open it to a clear retraction
+            # (message.tcl SealedRetractionOk).
+            if {"v2" in $heldProfiles && "v2" ni $profiles} {
+                set profiles [lmap p {v2 legacy} { if {$p ni [concat v2 $profiles]} continue; set p }]
+            }
             # Kept even when it loses to a newer one already applied: an
             # archive walked backwards brings the newest correction first,
             # and the older ones are still part of what was said. With
