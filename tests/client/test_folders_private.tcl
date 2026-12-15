@@ -200,4 +200,22 @@ test folders-private-move-puts-the-old-list-at-its-stamp {the move reads the old
             [$::_client sync moved folders]
     } -result {Work Newer 1 1}
 
+test folders-private-a-far-stamp-kept-heals-and-a-real-old-list-wins {groups kept stamped in the year 10000 (a store a far sync entry shifted on 1.4.0-rc4): the stamp is lowered (to 1, saved), so the old node's real list replaces them at the move} \
+    {*}$fp_env -body {
+        set o [fp_other]
+        fp_up
+        ::drafts_h::verify $::_client $acc $o
+        fp_settle
+        fp_room $ROOM
+        set now [tacky::clock microseconds]
+        $::_client setting set -key sync_moved:folders -value 0
+        $::_client setting set -key chatlist_folders -value [list $ROOM Old]
+        $::_client setting set -key chatlist_folders_ts -value 253402300800000000
+        $::_client chatlist DeclareOld
+        ::drafts_srv put $acc $NS_FOLDERS current [fp_old $o [expr {$now - 80000000}] [list $ROOM {Work}]]
+        $::_client conn fire_ready 0
+        fp_settle
+        list [expr {[$::_client setting get -key chatlist_folders_ts] == $now - 80000000}] [fp_groups $ROOM]
+    } -result {1 Work}
+
 cleanupTests

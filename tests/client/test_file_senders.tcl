@@ -678,4 +678,18 @@ test senders-a-replay-after-the-tombstone-was-forgotten-brings-nothing-back {100
         }
     } -result {1 0 1 0 0 {}}
 
+test senders-a-far-stamp-kept-heals-and-a-real-old-list-wins \
+    {a list kept stamped in the year 10000 (a store a far sync entry shifted on 1.4.0-rc4): the stamp is lowered (to 1, saved), so the old node's real list replaces it at the move} \
+    {*}$ss_env -body {
+        set o [ss_other]
+        ss_up
+        ::drafts_h::verify $::_client $::acc $o
+        ss_settle
+        $::_client setting set -key autofetch_senders -value {{jid keep@example.org}}
+        $::_client setting set -key autofetch_senders_ts -value 253402300800000000
+        ss_old $o 100 [list {-jid old@example.org}]
+        ss_unmove
+        list [$::_client setting get -key autofetch_senders_ts] [ss_list]
+    } -result {100 {{jid old@example.org}}}
+
 cleanupTests

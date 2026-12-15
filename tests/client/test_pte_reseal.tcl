@@ -364,3 +364,18 @@ test pte-reseal-ignored-list-read-again-once-verified {an OMEMO chat choice in t
         list $before [$::_client omemo mode -jid bob@example.com]
     } -result {auto legacy}
 
+
+test pte-reseal-an-item-sealed-far-ahead-is-not-sealed-again {a synced item sealed in the year 9999 (no list here takes it) is not sealed again for a new own device} \
+    {*}$rs_env -body {
+        set phone [::drafts_h::other $acc 777]
+        set tablet [::drafts_h::other $acc 888]
+        ::drafts_h::publishKey $acc $phone
+        ::drafts_h::up $::_client $acc laptop
+        ::drafts_h::verify $::_client $acc $phone
+        ::drafts_h::verify $::_client $acc $tablet
+        set me [::drafts_h::self $::_client]
+        ::drafts_srv put $acc $NS_LIST current \
+            [rs_sealed $phone [list $me $phone] $NS_LIST current 253402300799000000 [rs_list bob@example.com]]
+        rs_key_arrives $tablet
+        expr {888 in [::drafts_h::rids [::drafts_srv item $acc $NS_LIST current]]}
+    } -result 0

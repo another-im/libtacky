@@ -486,3 +486,22 @@ test chatsync-a-mute-a-release-candidate-moved-survives-an-old-copy {a store fro
         csp_event $bid [cspr_old_copy $o bob@example.com]
         list [csp_muted bob@example.com] [cspr_on_node $o bob@example.com]
     } -result {1 1}
+
+test chatsync-a-far-stamp-kept-heals-and-a-real-old-list-wins \
+    {a mute list kept stamped in the year 10000 (a store a far sync entry shifted on 1.4.0-rc4): the stamp is lowered (to 1, saved), so the old node's real list is applied at the move; an old list sealed in the year 10000 is refused} \
+    {*}$csp_env -body {
+        set o [csp_other]
+        csp_up
+        set ts [expr {[tacky::clock microseconds] - 60000000}]
+        ::drafts_srv put $acc $NS_MUTE current [::drafts_h::pteFromOther $::_client $o \
+            $NS_MUTE current $ts [csp_mutes_xml {bob@example.com 1}]]
+        csp_unmove 253402300800000000
+        csp_up
+        set first [list [$::_client setting get -key chatsync_mutes_ts] [csp_muted bob@example.com]]
+        ::drafts_srv put $acc $NS_MUTE current [::drafts_h::pteFromOther $::_client $o \
+            $NS_MUTE current 253402300799000000 [csp_mutes_xml {carol@example.com 1}]]
+        csp_unmove
+        csp_up
+        list $first [csp_muted carol@example.com] \
+            [csp_logged "chatsync: the mute list on the server was refused: stamped too far ahead"]
+    } -result {{1 1} 0 1}

@@ -1496,4 +1496,84 @@ test omemo-trustsync-the-old-list-s-verification-keeps-the-devices-in-use {a dev
             [lindex [ot_row 6161] 0] [ot_usable 6161] [ot_entry 5151] [$::_client sync moved omemo-trust]
     } -result {1 {trusted 1} {trusted 0} 1 untrusted 0 {} 1}
 
+# Issue 86 follow-up: a decision kept stamped far ahead heals by its
+# direction, so in doubt a refusal stands.
+
+test omemo-trustsync-a-far-trust-kept-yields-to-a-real-refusal {this device verified romeo's 4242 while its store's clock was shifted to the year 10000 (1.4.0-rc4); after the fix the decision kept and its store entry are healed to stamp 1, so the laptop's refusal of 4242 from the store, made a second ago, applies here} \
+    {*}$ot_env -body {
+        set other [::drafts_h::other $acc 777]
+        ::drafts_h::up $::_client $acc laptop
+        ot_verify_other
+        set h1 [ot_romeo 4242]
+        ot_fetch 4242
+        $::_client omemo trust -jid $ROMEO -device 4242 -state trusted
+        ot_settle
+        set far 253402300800000000
+        set m $::xmpp::client::omemo::DECISION_MODULE
+        set k [list $ROMEO 4242]
+        set accId [$::_client account_id]
+        set store [$::_client store]
+        set d [$store module_get_text $accId $m $k]
+        set bid [::tacky_sync::BidOf tacky [ot_key $ROMEO 4242]]
+        set b [encoding convertfrom utf-8 [$store module_get_text $accId sync.v b:$bid]]
+        set ek "tacky\x00[ot_key $ROMEO 4242]"
+        dict set b entries $ek ts $far
+        $store commit [list [::tacky::core::storage::op_module_put_text $accId $m $k \
+                [dict remove [dict replace $d ts $far] at]] \
+            [::tacky::core::storage::op_module_put_text $accId sync.v b:$bid $b]]
+        [ot_tier] OnDown
+        [ot_tier] Load
+        set [$::_client omemo info vars DecisionsLoaded] 0
+        set [$::_client omemo info vars SyncWatched] 0
+        $::_client omemo SyncTier
+        set before [lrange [ot_row 4242] 0 1]
+        set lowered [dict get [[ot_tier] own_get [ot_key $ROMEO 4242]] ts]
+        set ts [expr {[clock microseconds] - 1000000}]
+        ot_event [ot_from_other $other $ts [list [list $ROMEO 4242 [$h1 fingerprint] untrusted $ts]]]
+        ot_settle
+        list $before $lowered [lindex [ot_row 4242] 0] \
+            [dict get [[$::_client store] module_get_text [$::_client account_id] $m $k] state] \
+            [string match {*"untrusted"*} [dict get [[ot_tier] own_get [ot_key $ROMEO 4242]] value]]
+    } -result {{trusted 1} 1 untrusted untrusted 1}
+
+test omemo-trustsync-a-far-refusal-kept-stands {a refusal of romeo's 4242 kept stamped in the year 10000 is healed to now: a trust from the laptop made a second ago does not undo it} \
+    {*}$ot_env -body {
+        set other [::drafts_h::other $acc 777]
+        ::drafts_h::up $::_client $acc laptop
+        ot_verify_other
+        set h1 [ot_romeo 4242]
+        ot_fetch 4242
+        $::_client omemo trust -jid $ROMEO -device 4242 -state untrusted
+        ot_settle
+        set m $::xmpp::client::omemo::DECISION_MODULE
+        set k [list $ROMEO 4242]
+        set d [[$::_client store] module_get_text [$::_client account_id] $m $k]
+        [$::_client store] commit [list [::tacky::core::storage::op_module_put_text [$::_client account_id] $m $k \
+            [dict remove [dict replace $d ts 253402300800000000] at]]]
+        set [$::_client omemo info vars DecisionsLoaded] 0
+        set ts [expr {[clock microseconds] - 1000000}]
+        ot_event [ot_from_other $other $ts [list [list $ROMEO 4242 [$h1 fingerprint] trusted $ts]]]
+        ot_settle
+        lindex [ot_row 4242] 0
+    } -result untrusted
+
+test omemo-trustsync-a-far-old-list-stamp-kept-heals {1.3.10's trust list stamp kept in the year 10000 reads as 1, saved so, and the old node's real list of a minute ago is applied at the move} \
+    {*}$ot_env -body {
+        set other [::drafts_h::other $acc 777]
+        ::drafts_h::publishKey $acc $other
+        ::drafts_h::up $::_client $acc laptop
+        ot_verify_other
+        set h1 [ot_romeo 4242]
+        ot_fetch 4242
+        set ts [expr {[clock microseconds] - 60000000}]
+        ::drafts_srv put $acc $NS_OT current [ot_old_list $other $ts [list \
+            [list $ROMEO 4242 [$h1 fingerprint] trusted [expr {$ts - 100}]]]]
+        $::_client setting set -key omemo.trust_sync_ts -value 253402300800000000
+        set healed [$::_client omemo TrustSyncTs]
+        ot_not_moved 1
+        $::_client conn fire_ready 0
+        ot_settle
+        list $healed [lrange [ot_row 4242] 0 1]
+    } -result {1 {trusted 1}}
+
 cleanupTests

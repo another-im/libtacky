@@ -377,6 +377,7 @@ tacky::type tacky_matrix {
         set Crypto [expr {[::tacky::core::build::has olm] && ![catch {package require tacky::olm}]}]
         $self Load
         set Backup [tacky_matrixbackup %AUTO% -client $client -matrix $self]
+        $self HealStamps
         if {[$client has calls]} {
             set Driver [tacky_matrixcall %AUTO% -client $client -matrix $self]
         }
@@ -5278,7 +5279,34 @@ tacky::type tacky_matrix {
     # none), stamped with the newer of the seeds' and the backup's own
     # stamps. A tombstone is never taken: the seeds are the account's
     # Matrix identity, and nothing of ours deletes them.
-    method SecretsTs {} { expr {max([dict getdef [$self Get xsign] ts 0], [$Backup SealedTs])} }
+    method SecretsTs {} {
+        expr {max([dict getdef [$self Get xsign] ts 0], [$Backup SealedTs])}
+    }
+
+    # The seeds', the backup's and each verified user's stamp kept too far
+    # ahead (before 1.4.0 bounded stamps) lowered to 1 and saved (pte_seal
+    # healed), so a real newer store entry is taken; nothing is published
+    # for it. At the start, and before the move (Reconcile).
+    method HealStamps {} {
+        set ops {}
+        set xs [$self Get xsign]
+        if {$xs ne "" && ![catch {dict size $xs}] && [string is entier -strict [dict getdef $xs ts 0]]
+                && [::xmpp::client::pte_seal::healed [dict get $xs ts]] != [dict get $xs ts]} {
+            lappend ops [$self PutOp xsign [dict replace $xs ts 1]]
+        }
+        foreach k [$self Keys xsign_verified/*] {
+            set rec [$self Get $k]
+            if {[catch {dict getdef $rec ts 0} ts]} continue
+            if {[string is entier -strict $ts] && [::xmpp::client::pte_seal::healed $ts] != $ts} {
+                lappend ops [$self PutOp $k [dict replace $rec ts 1]]
+            }
+        }
+        if {[llength $ops]} { catch {$store commit $ops} }
+        set bts [$Backup SealedTs]
+        if {[string is entier -strict $bts] && [::xmpp::client::pte_seal::healed $bts] != $bts} {
+            catch {$Backup SetB ts 1}
+        }
+    }
     method SecretsValue {} {
         set xs [$self Get xsign]
         if {$xs eq ""} { return [list 0 ""] }
@@ -5565,6 +5593,7 @@ tacky::type tacky_matrix {
     # The list here into the store at its stamps (puts only), then the
     # store's newer entries here.
     method Reconcile {what} {
+        $self HealStamps
         if {$what eq "secrets"} {
             $self SecretsChanged
             if {![catch {$client sync tier secret} T]} { $self TakeSecretsEntry [$T own_get matrix-secrets] }

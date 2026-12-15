@@ -748,4 +748,24 @@ test sync-tiers-an-older-copy-erases-no-moved-entry-of-any-type {a pin (open tie
         set out
     } -result {1 0 1 0 1 0 1 0}
 
+test sync-tiers-own-lower-leaves-a-write-made-after-the-heal {an own entry kept stamped 10**30 is stamped now at the next start and own_lower may lower it; once this device writes the key again, own_lower leaves that write alone} \
+    {*}$tiers_env -body {
+        set o [tiers_other]
+        tiers_up
+        set T [tier verified]
+        $T own_set ex/k first
+        tiers_settle
+        set accId [$::_client account_id]
+        set store [$::_client store]
+        set bid [tiers_bid ex/k]
+        set b [encoding convertfrom utf-8 [$store module_get_text $accId sync.v b:$bid]]
+        dict set b entries "tacky\x00ex/k" ts [expr {10 ** 30}]
+        $store commit [list [::tacky::core::storage::op_module_put_text $accId sync.v b:$bid $b]]
+        $T OnDown
+        $T Load
+        $T own_set ex/k second
+        set lowered [$T own_lower ex/k 1]
+        list $lowered [dict get [$T own_get ex/k] value] [expr {[dict get [$T own_get ex/k] ts] > 1}]
+    } -result {0 second 1}
+
 cleanupTests

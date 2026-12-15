@@ -318,4 +318,24 @@ test chatunread-move-puts-each-mark-at-its-own-moment {the move reads the old no
             [dict get [[chatunread_T] own_get unread/cy@example.com] del] [$::_client sync moved unread]
     } -result {bob@example.com 1 1 1}
 
+test chatunread-a-far-stamp-kept-heals-and-a-real-old-list-wins {marks kept under a list stamp in the year 10000 (a store a far sync entry shifted on 1.4.0-rc4): the stamp is lowered (to 1, saved), so the old node's real list replaces the marks at the move} \
+    {*}$chatunread_env -body {
+        set o [chatunread_other]
+        chatunread_up
+        ::drafts_h::verify $::_client $acc $o
+        chatunread_settle
+        chatunread_roster alice@example.com bob@example.com
+        set now [tacky::clock microseconds]
+        $::_client setting set -key sync_moved:unread -value 0
+        $::_client setting set -key chatlist_unread -value [list alice@example.com [expr {$now - 90000000}]]
+        $::_client setting set -key chatlist_unread_ts -value 253402300800000000
+        $::_client chatlist DeclareOld
+        ::drafts_srv put $acc $NS_UNREAD current [chatunread_old $o [expr {$now - 10000000}] \
+            [list bob@example.com [expr {$now - 80000000}]]]
+        $::_client conn fire_ready 0
+        chatunread_settle
+        list [expr {[$::_client setting get -key chatlist_unread_ts] == $now - 10000000}] \
+            [dict keys [$::_client chatlist Marks]]
+    } -result {1 bob@example.com}
+
 cleanupTests

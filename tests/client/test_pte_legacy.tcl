@@ -221,4 +221,24 @@ test pte-legacy-the-move-helpers {moved says whether this device moved a type, w
             [$::_client setting get -key sync_moved:ex]
     } -result {0 0 1 1 0 {{}} 1 1}
 
+# Issue 86 follow-up: a list sealed far ahead.
+
+test pte-list-a-list-sealed-far-ahead-is-refused-and-ours-goes-up {a list on the node sealed in the year 9999 is refused (not applied, its stamp not taken as the node's), so the list here goes up over it after the read, stamped as it is; an event bringing it again applies and publishes nothing} \
+    {*}$lg_env -body {
+        set o [lg_other]
+        set far 253402300799000000
+        ::drafts_srv put $acc $NS_EX current [lg_item $o $far]
+        set ::lg_stamp [expr {[tacky::clock microseconds] - 60000000}]
+        lg_list 0
+        lg_up
+        lg_settle
+        set up [list $::lg_applied [expr {[$::_client pte_seal nodeTs ex] == $::lg_stamp}] [expr {[lg_publishes] > 0}] \
+            [expr {[::drafts_h::stamp [::drafts_srv item $acc $NS_EX current]] == $::lg_stamp}]]
+        ::drafts_srv clear_publishes
+        ::drafts_h::event $::_client $acc $NS_EX current [lg_item $o $far newer]
+        lg_settle
+        list $up $::lg_applied [lg_publishes]
+    } -result [list {{} 1 1 1} {} 0]
+
+
 cleanupTests

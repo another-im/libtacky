@@ -516,4 +516,39 @@ test chatpins-pins-made-before-the-sync-move-at-the-lowest-stamp {pins kept with
         list [dict get [chatpins_entry alice@example.com] ts] [$::_client setting get -key chatlist_pinned]
     } -result {1 alice@example.com}
 
+# Issue 86 follow-up: list stamps far ahead.
+
+test chatpins-a-far-stamp-kept-heals-and-a-real-old-list-wins {pins kept stamped in the year 10000 (a store a far sync entry shifted on 1.4.0-rc4): the stamp here is lowered (to 1, saved), so the old node's real list of a minute ago replaces the pins at the move} \
+    {*}$chatpins_env -body {
+        set o [chatpins_other]
+        chatpins_up
+        ::drafts_h::verify $::_client $acc $o
+        chatpins_settle
+        chatpins_roster alice@example.com bob@example.com
+        set t1 [expr {[tacky::clock microseconds] - 60000000}]
+        chatpins_as_before {alice@example.com} 253402300800000000
+        ::drafts_srv put $acc $NS_PINS current [chatpins_old $o $t1 {bob@example.com}]
+        $::_client conn fire_ready 0
+        chatpins_settle
+        list [expr {[$::_client setting get -key chatlist_pinned_ts] == $t1}] \
+            [$::_client setting get -key chatlist_pinned] \
+            [expr {[dict get [chatpins_entry bob@example.com] ts] == $t1}]
+    } -result {1 bob@example.com 1}
+
+test chatpins-an-old-list-sealed-far-ahead-is-refused {an old list sealed in the year 10000 is refused at the move (logged, its stamp not taken): the pins here stay and go into the store at their own stamp} \
+    {*}$chatpins_env -body {
+        set o [chatpins_other]
+        chatpins_up
+        ::drafts_h::verify $::_client $acc $o
+        chatpins_settle
+        chatpins_roster alice@example.com bob@example.com
+        set t0 [expr {[tacky::clock microseconds] - 60000000}]
+        chatpins_as_before {alice@example.com} $t0
+        ::drafts_srv put $acc $NS_PINS current [chatpins_old $o 253402300799000000 {bob@example.com}]
+        $::_client conn fire_ready 0
+        chatpins_settle
+        list [$::_client setting get -key chatlist_pinned] [chatpins_entry bob@example.com] \
+            [expr {[dict get [chatpins_entry alice@example.com] ts] == $t0}]
+    } -result {alice@example.com {} 1}
+
 cleanupTests

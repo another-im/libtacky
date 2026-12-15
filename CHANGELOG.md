@@ -20,6 +20,15 @@ Fixed
   moves it), from the session's device only and, onto an encrypted file's
   row, only from inside the envelope; WebXDC looks at the row as at one
   just stored.
+- **No old list or kept stamp far ahead freezes a list** (issue 86
+  follow-up). A synced list (`pte_seal sync`) sealed more than half a day
+  past now is refused, its stamp taken nowhere, so the list here still
+  goes up over it, and such an item is not sealed again for a new device;
+  chatsync's old mute list likewise. A list or record stamp an owner kept
+  that far ahead (mute, pinned chats, unread marks, room groups, trusted
+  senders, OMEMO chats, 1.3.10's trust list, the Matrix seeds, backup and
+  verified users) is lowered to 1 at the next read and saved, so a real
+  newer list or store entry wins; nothing is published for it.
 - **A sync store stamp far ahead of now no longer stops the store or
   trust revocations** (issue 86). A stamp more than a day past now is
   never taken: such an entry is left out of the merge, such a head line or
