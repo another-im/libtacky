@@ -31,8 +31,8 @@ Fixed
   stamps (a moved mute lost, the chat unmuted); stamps, and so the order
   of trust decisions, stay as they were. Entries the release candidates
   moved count as brought at the newest stamp the device had seen; an
-  item sealed more than a day ahead counts as brought now and deletes
-  nothing.
+  item sealed more than half a day ahead counts as brought now and
+  deletes nothing.
 
 ## 1.4.0-rc4 — 2026-12-14
 

@@ -637,6 +637,10 @@ tacky::type tacky_sync {
     # A stamp for this device's write of (ns, key): the next tick, or just
     # past the entry held for the key when that is later (it may be up to
     # GC_SKEW_US ahead), so the write wins.
+    # An entry so stamped may sit ahead of Hlc, and so of the seal stamp
+    # of the publish that carries it: it stays u 1 (and gets no `up`) until
+    # a later publish's stamp passes it (OnPublished), at most a day on;
+    # meanwhile no copy's gc drops it here, which is all u 1 means.
     method Stamp {ns key} {
         set ts [$self Tick]
         set cur [$self raw $ns $key]
@@ -1017,10 +1021,16 @@ tacky::type tacky_sync {
             set text [$client pte_seal openSealed [list $Node $id] $ts $sealed $Signer]
         }
         $self Saw $ts
-        # A seal stamp too far ahead (TooFar) is not believed either: what
-        # the item brings counts as carried now, and it forgets nothing
-        # (Merge).
-        set OpenedTs [expr {[TooFar $ts] ? "far" : $ts}]
+        # A seal stamp past what the clock follows (Saw: half GC_SKEW_US
+        # past now) is not believed either, so "a device that opened an
+        # item seals later" holds for every stamp believed: what the item
+        # brings counts as carried now, and it forgets nothing (Merge).
+        if {![string is entier -strict $ts]
+                || $ts > [tacky::clock microseconds] + $GC_SKEW_US / 2} {
+            set OpenedTs far
+        } else {
+            set OpenedTs $ts
+        }
         return $text
     }
 
@@ -1190,12 +1200,13 @@ tacky::type tacky_sync {
             return
         }
         dict set Seen $bid [Sha $xml]
-        $self Merge $bid $remote $OpenedTs
-        # An entry left out for a stamp too far ahead (ParseBucket): at a
-        # session's read our copy goes up over the node's, without it;
+        set farAhead [$self Merge $bid $remote $OpenedTs]
+        # An entry left out for a stamp too far ahead (ParseBucket), or a
+        # copy sealed too far ahead that this device holds more of than
+        # (Merge): at a session's read our copy goes up over the node's;
         # never on an event, so a device that keeps putting it back and
         # this one do not take turns (Merge).
-        if {[llength [dict get $remote far]] && $atRead && $SessionRead} {
+        if {([llength [dict get $remote far]] || $farAhead) && $atRead && $SessionRead} {
             dict set Dirty $bid 1
             $self SaveBucket $bid
         }
@@ -1254,7 +1265,10 @@ tacky::type tacky_sync {
     # $remote's entries, of an item sealed at $stamp ("" for unknown, `far`
     # for one too far ahead: carried as of now, forgetting nothing and
     # moving no gcat), into bucket $bid here; a bucket this device holds
-    # more of goes up again (after the jitter).
+    # more of goes up again (after the jitter), except over a `far` copy:
+    # then 1 is returned and the caller puts it up only at a session's
+    # read (TakeBucket), since its device, its clock ahead, forgets
+    # nothing of ours and the two would take turns.
     method Merge {bid remote {stamp ""}} {
         set here [dict getdef $Buckets $bid [dict create entries {} gc 0]]
         set entries [dict get $here entries]
@@ -1303,7 +1317,10 @@ tacky::type tacky_sync {
         } else {
             dict unset Buckets $bid
         }
-        if {$ahead} {
+        set farAhead 0
+        if {$ahead && $stamp eq "far"} {
+            set farAhead 1
+        } elseif {$ahead} {
             dict set Dirty $bid 1
             $self ScheduleMerge
         } elseif {![dict exists $InFlight $bid]} {
@@ -1320,6 +1337,7 @@ tacky::type tacky_sync {
             lassign [split $k \x00] ns key
             $self Tell $ns $key [dict replace $e value "" del 1] 1
         }
+        return $farAhead
     }
 
     # 1 when remote entry $e, of a copy whose horizon is $rgc sealed at

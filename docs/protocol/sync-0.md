@@ -180,9 +180,11 @@ newer one.
   sealed later; an older item served again, or the copy of a device that
   never saw the entry, drops nothing, whatever the entry's own stamp (an
   old list's element moved in at its list's stamp, §7.5). An item sealed
-  more than a day past now (a device whose clock is wrong) drops nothing,
-  moves no such moment of a `gc`, and what it brings counts as brought
-  now; an entry it alone holds below this device's `gc` is not taken. A `gc` later than now less 90 days by more than a day
+  more than half a day past now (past what the clock follows; a device
+  whose clock is wrong) drops nothing, moves no such moment of a `gc`,
+  and what it brings counts as brought now; an entry it alone holds below
+  this device's `gc` is not taken, and this device's copy goes up over it
+  only at a session's read, never on an event. A `gc` later than now less 90 days by more than a day
   was written by a device whose clock is ahead: it counts as now less 90
   days plus a day.
 - An entry of a bucket from the node that this device does not hold,

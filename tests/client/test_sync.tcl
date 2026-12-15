@@ -1173,4 +1173,45 @@ test sync-a-far-carried-stamp-kept-before-heals-at-load {a store that kept an en
         list $healed [dict get [$::_client sync get -ns shared -key $gone] exists]
     } -result {1 0}
 
+test sync-a-copy-sealed-past-what-the-clock-follows-forgets-nothing {a copy sealed 18 hours ahead (past the half day the clock follows, inside the day an entry may be), lacking an entry of 200 days ago that went up from here, with a horizon of 120 days ago: the entry stays} \
+    {*}$sync_env -body {
+        set o [sync_other]
+        sync_up
+        set day [expr {86400 * 1000000}]
+        set now [tacky::clock microseconds]
+        set bid [sync_bid shared a]
+        lassign [sync_keys_in $bid 2 q] moved other
+        $::_client sync put shared $moved old [expr {$now - 200 * $day}]
+        sync_settle
+        set xml [sync_bucket_xml $bid [list [list shared $other x [expr {$now - 30 * $day}] 777 0]] \
+            [expr {$now - 120 * $day}]]
+        sync_event $bid [sync_from_other $o $bid [expr {$now + 18 * 3600 * 1000000}] $xml]
+        sync_settle
+        dict get [$::_client sync get -ns shared -key $moved] exists
+    } -result 1
+
+test sync-a-far-copy-refused-goes-up-over-only-at-a-read {a copy sealed two years ahead with no gc (put up over an item its device could not read) holds an entry of 150 days ago below this device's horizon: refused, and served five times as events it costs no publish; the next session's read puts this device's copy up once} \
+    {*}$sync_env -body {
+        set o [sync_other]
+        sync_up
+        set day [expr {86400 * 1000000}]
+        set now [tacky::clock microseconds]
+        set bid [sync_bid shared a]
+        lassign [sync_keys_in $bid 2 z] anchor old
+        sync_held_horizon $bid $anchor
+        set item [sync_from_other $o $bid [expr {$now + 730 * $day}] \
+            [sync_bucket_xml $bid [list [list shared $anchor x [expr {$now - $day}] 0 0] \
+                [list shared $old back [expr {$now - 150 * $day}] 777 0]]]]
+        ::drafts_srv put $acc $NS_SYNC $bid $item
+        ::drafts_srv clear_publishes
+        for {set i 0} {$i < 5} {incr i} {
+            sync_event $bid $item
+            sync_settle
+        }
+        set onEvents [llength [lsearch -all -exact [::drafts_srv publishes] [list $acc $NS_SYNC $bid]]]
+        sync_session
+        list [dict get [$::_client sync get -ns shared -key $old] exists] $onEvents \
+            [llength [lsearch -all -exact [::drafts_srv publishes] [list $acc $NS_SYNC $bid]]]
+    } -result {0 0 1}
+
 cleanupTests
