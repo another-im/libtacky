@@ -659,6 +659,78 @@ test webxdc-only-the-origins-first-widget-is-served {a later .xdc of the origin'
             [expr {$second in $::wx_edits}]
     } -result {https://up.example/juliet/first.xdc {{WEBXDC NO_APP} { no app}} 1}
 
+test webxdc-a-retracted-message-of-the-thread-is-no-widget {a .xdc sent in a conversation thread whose earlier messages were retracted is that thread's instance: juliet's retracted text in thread T, then her .xdc in T, is served; so is it after a retracted text of our own in T (RV M1 on libtacky#85)} \
+    {*}$wx_common -body {
+        $::_client conn feed [j message -type chat -id t-1 -from juliet@capulet.lit/phone -to user@test.example.com/res {
+            j body -body "first words"
+            j thread -body thread-t
+            j origin-id -ns urn:xmpp:sid:0 -id t-1
+        }]
+        update
+        $::_client conn feed [j message -type chat -id r-t-1 -from juliet@capulet.lit/phone -to user@test.example.com/res {
+            j retract -ns urn:xmpp:message-retract:1 -id t-1
+        }]
+        update
+        tacky message send -acc $acc -chat juliet@capulet.lit -body "my words" -thread thread-t
+        update
+        set mine [[$::_client webxdc Db] onecolumn {SELECT id FROM chat_message
+            WHERE chat_jid = 'juliet@capulet.lit' AND body = 'my words'}]
+        tacky message retract -acc $acc -chat juliet@capulet.lit -id $mine
+        update
+        $::_client conn feed [j message -type chat -id t-2 -from juliet@capulet.lit/phone -to user@test.example.com/res {
+            j body -body https://up.example/juliet/threaded.xdc
+            j thread -body thread-t
+            j x -ns jabber:x:oob { j url -body https://up.example/juliet/threaded.xdc }
+        }]
+        update
+        list [[$::_client webxdc Db] onecolumn {SELECT count(*) FROM chat_message
+                WHERE chat_jid = 'juliet@capulet.lit' AND thread = 'thread-t' AND retracted = 1}] \
+            [lindex [$::_client webxdc AppSource juliet@capulet.lit thread-t] 0]
+    } -result {2 https://up.example/juliet/threaded.xdc}
+
+test webxdc-a-stale-clear-pin-is-dropped-without-its-row {a pin taken from a clear row (its third field 0) in a chat that now takes no clear widget is dropped even when that row is gone, and the sealed app is served (RV L1 on libtacky#85)} -constraints {otrBuilt} \
+    {*}$wx_common -body {
+        set otrChat juliet@capulet.lit/phone
+        dict set [$::_client.otr info vars Chats] $otrChat {}
+        $::_client conn feed [j message -type chat -id w-p -from juliet@capulet.lit/phone -to user@test.example.com/res {
+            j body -body https://up.example/juliet/sealed.xdc
+            j thread -body app-p
+            j x -ns jabber:x:oob { j url -body https://up.example/juliet/sealed.xdc }
+        }]
+        update
+        set db [$::_client webxdc Db]
+        $db eval {CREATE TEMP TABLE wxc AS SELECT * FROM chat_message
+            WHERE chat_jid = 'juliet@capulet.lit' AND thread = 'app-p'}
+        $db eval {UPDATE wxc SET chat_jid = $otrChat, encryption = 'otr', server_id = '',
+            id = CASE WHEN id = '' THEN '' ELSE id || 'otr' END,
+            origin_id = origin_id || 'otr', wire_id = wire_id || 'otr'}
+        $db eval {INSERT INTO chat_message SELECT * FROM wxc}
+        $db eval {DROP TABLE wxc}
+        [$::_client store] commit [list [::tacky::core::storage::op_module_put_text [$::_client account_id] \
+            webxdc "origin:$otrChat\napp-p" "someone@else.example\t1000\t0"]]
+        list [lindex [$::_client webxdc AppSource $otrChat app-p] 0] \
+            [lindex [split [[$::_client store] module_get_text [$::_client account_id] webxdc "origin:$otrChat\napp-p"] \t] 2]
+    } -result {https://up.example/juliet/sealed.xdc 1}
+
+test webxdc-file-takes-the-app-describe-found {file serves from the archive describe read without asking for the instance's app again; a retraction of the widget drops that archive, and file then says `not loaded` (RV L3 on libtacky#85)} \
+    {*}$wx_common -body {
+        set path [wx_put chess.xdc $wx_chess]
+        set app [tacky webxdc send_app -acc $acc -jid juliet@capulet.lit -path $path]
+        tacky webxdc describe -acc $acc -jid juliet@capulet.lit -app_id $app
+        set ::wx_asked 0
+        trace add execution [list $::_client.webxdc] enter {apply {{cmd op} {
+            if {[lindex $cmd 1] eq "AppSource"} { incr ::wx_asked }
+        }}}
+        set out [list [tacky webxdc file -acc $acc -jid juliet@capulet.lit -app_id $app -name index.html] \
+            [tacky webxdc file -acc $acc -jid juliet@capulet.lit -app_id $app -name js/app.js]]
+        foreach t [trace info execution [list $::_client.webxdc]] { trace remove execution [list $::_client.webxdc] {*}$t }
+        lappend out $::wx_asked
+        $::_client webxdc TellWidgets juliet@capulet.lit $app
+        lappend out [wx_code { tacky webxdc file -acc $acc -jid juliet@capulet.lit -app_id $app -name index.html }]
+        file delete $path
+        set out
+    } -result {<html>chess</html> {let board = 1;} 0 {{WEBXDC NOT_LOADED} { not loaded}}}
+
 test webxdc-a-secret-chat-takes-no-clear-app \
     {an OTR secret chat, an MTProto one and an encrypted Matrix chat, which take no clear update, take no clear widget either: an older clear .xdc under the thread is passed over for the sealed one; a plain chat serves the older clear one (libtacky#85)} -constraints {otrBuilt mtprotoBuilt olmBuilt} \
     {*}$wx_common -body {

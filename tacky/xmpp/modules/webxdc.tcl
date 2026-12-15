@@ -55,10 +55,10 @@ if 0 {
     and taken over by an older row of another sender when one is stored
     (the original paged in after a reuse was seen: Repinned drops the
     cached archive and tells the widget rows again as message <Edited>),
-    never when it is pinned to us. Only the origin's first widget is
-    served: retracted, the instance has no app, and a later .xdc naming
-    the same thread, the origin's or another sender's, is never served for
-    it. Where a clear update is dropped (ClearAccepted, below) a widget
+    never when it is pinned to us. Only the pinned widget is served:
+    retracted, the instance has no app, and a later .xdc naming the same
+    thread, the origin's or another sender's, is never served for it (a
+    retracted message of the thread that was no widget is nothing to it). Where a clear update is dropped (ClearAccepted, below) a widget
     that came in the clear counts for nothing: it
     neither starts an instance nor takes one over nor is served, so a
     clear .xdc a server backdates into the archive, or one sent after a
@@ -622,21 +622,39 @@ tacky::type tacky_webxdc {
     variable ArchiveOrder {}
 
     # The widget of instance $appId in $chat, as {url path name} of its
-    # attachment: the first widget row of the instance's origin (Origin),
-    # the sender of the widget row that started it, by the rows' own
-    # stamps. That row alone: retracted (a retraction or a room's
-    # moderation) the instance has no app, and nothing falls through to a
-    # later .xdc naming the same thread, the origin's or anyone else's (a
-    # room member reusing another's instance id). In a chat whose clear
+    # attachment: the widget row the instance is pinned to (Origin), the
+    # first one of the sender who started it by the rows' own stamps. That
+    # row alone: retracted (a retraction or a room's moderation empties
+    # it) the instance has no app, and nothing falls through to a later
+    # .xdc naming the same thread, the origin's or anyone else's (a room
+    # member reusing another's instance id). Only when no row is left at
+    # the pinned stamp (the row deleted, or moved to the server's stamp)
+    # is the origin's first widget row served. In a chat whose clear
     # updates are dropped (ClearAccepted) a clear widget row is no widget
     # at all (WidgetRows). An app attachment whose url another attachment
     # of the row names under another media type (one file offered as a
     # picture and as an app) is no app. describe and file answer `no app`
-    # while the origin's widget is none this device holds.
+    # while the instance has none this device holds.
     method AppSource {chat appId} {
         set rows [$self WidgetRows $chat $appId]
         set origin [$self Origin $chat $appId $rows]
-        foreach {ts retracted atts own from occ} $rows {
+        if {$origin eq ""} { $self NoApp $chat $appId }
+        lassign [$self Pin $chat $appId] - pinnedTs
+        set acc [$client account_id]
+        if {[string is entier -strict $pinnedTs] && [[$self Db] exists {SELECT 1
+                FROM chat_message WHERE account_id = $acc AND chat_jid = $chat
+                AND timestamp = $pinnedTs AND thread = $appId}]} {
+            # The pinned row is there: it is the app, or there is none.
+            foreach {ts retracted atts own from occ enc} $rows {
+                if {$ts != $pinnedTs} continue
+                if {$retracted || [$self RowSender $chat $own $from $occ] ne $origin} break
+                set src [webxdc::app_of $atts]
+                if {[llength $src]} { return $src }
+                break
+            }
+            $self NoApp $chat $appId
+        }
+        foreach {ts retracted atts own from occ enc} $rows {
             if {[$self RowSender $chat $own $from $occ] ne $origin} continue
             if {!$retracted} {
                 set src [webxdc::app_of $atts]
@@ -644,65 +662,74 @@ tacky::type tacky_webxdc {
             }
             break
         }
+        $self NoApp $chat $appId
+    }
+
+    # The error AppSource raises for an instance with no app.
+    method NoApp {chat appId} {
         return -code error -errorcode {WEBXDC NO_APP} \
             "webxdc: no app: $chat has no app of instance $appId"
     }
 
     # The widget rows of instance $appId in $chat, oldest first by their
-    # own stamps: {ts retracted attachments own_id from_jid occupant_id}.
-    # A retracted row of the thread is one (a retraction empties the row's
-    # files, so nothing else tells that it was a widget). In a chat whose
-    # clear updates are dropped (ClearAccepted: OMEMO on for it, a secret
-    # chat) only the rows that came sealed: a clear one there is anyone's
-    # word on the way -- the server's, an archive's backdated copy, a
-    # session of the peer's without its keys -- and can neither start an
-    # instance, take its origin over (Origin) nor be served for it.
+    # own stamps: {ts retracted attachments own_id from_jid occupant_id
+    # encryption}. In a chat whose clear updates are dropped
+    # (ClearAccepted: OMEMO on for it, a secret chat) only the rows that
+    # came sealed: a clear one there is anyone's word on the way -- the
+    # server's, an archive's backdated copy, a session of the peer's
+    # without its keys -- and can neither start an instance, take its
+    # origin over (Origin) nor be served for it. Left out in the query,
+    # before its bound.
     method WidgetRows {chat appId} {
         set acc [$client account_id]
         set clear [$self ClearAccepted $chat]
         [$self Db] eval {SELECT timestamp, retracted, attachments, own_id, from_jid,
-                occupant_id FROM chat_message
+                occupant_id, encryption FROM chat_message
             WHERE account_id = $acc AND chat_jid = $chat AND thread = $appId
-            AND kind = 'message' AND (instr(media, 'webxdc') > 0 OR retracted != 0)
-            AND ($clear OR encryption != '')
+            AND instr(media, 'webxdc') > 0 AND ($clear OR encryption != '')
             ORDER BY timestamp LIMIT 200}
     }
 
+    # The pin of instance $appId in $chat: {sender stamp sealed}, sealed 1
+    # when the pinned row came sealed, 0 in the clear, "" for a pin of
+    # 1.4.0-rc4 (which kept no third field); {} while none.
+    method Pin {chat appId} {
+        split [[$client store] module_get_text [$client account_id] webxdc \
+            "origin:$chat\n$appId"] \t
+    }
+
     # Who an instance is from: the sender of the oldest widget row of its
-    # thread this device holds, retracted or not ($rows: WidgetRows),
-    # pinned in the module's state with that row's stamp (webxdc
-    # origin:CHAT\nINSTANCE = SENDER\tSTAMP) so that it survives the row's
-    # deletion and a later row of another sender. A row of another sender
-    # older than the pinned one (the original paged in after a reuse of
-    # its thread was seen) takes the pin over (Repinned): the order is the
-    # rows' own stamps, never the order they arrived in. An instance pinned
-    # to us is never taken over: we mint the ids of the instances we start,
-    # so another's older row under one is a stamp somebody wrote, not an
-    # original. A pin whose row is no widget now (WidgetRows: a clear row
-    # where clear ones are dropped, pinned by 1.4.0-rc4 or while the chat
-    # was clear) is dropped and the origin found again. "" while none.
+    # thread this device holds ($rows: WidgetRows), pinned in the module's
+    # state with that row's stamp and whether it came sealed (webxdc
+    # origin:CHAT\nINSTANCE = SENDER\tSTAMP\tSEALED) so that it survives
+    # the row's deletion and a later row of another sender. A row of
+    # another sender older than the pinned one (the original paged in
+    # after a reuse of its thread was seen) takes the pin over (Repinned):
+    # the order is the rows' own stamps, never the order they arrived in.
+    # An instance pinned to us is never taken over: we mint the ids of the
+    # instances we start, so another's older row under one is a stamp
+    # somebody wrote, not an original. A pin taken from a clear row where
+    # clear rows are no widgets now (pinned while the chat was clear, or
+    # by 1.4.0-rc4, whose pin says nothing: its row is looked up) is
+    # dropped and the origin found again. "" while none.
     method Origin {chat appId rows} {
         set store [$client store]
         set acc [$client account_id]
         set key "origin:$chat\n$appId"
-        lassign [split [$store module_get_text $acc webxdc $key] \t] pinned pinnedTs
-        # A pin taken from a row that is no widget here now (a clear one in
-        # a chat whose clear updates are dropped: pinned by 1.4.0-rc4, or
-        # before the chat's OMEMO was turned on) is no pin: the origin is
-        # found again from the rows that are.
+        lassign [$self Pin $chat $appId] pinned pinnedTs sealed
         set was ""
-        if {$pinned ne "" && [string is entier -strict $pinnedTs]
-                && ![$self ClearAccepted $chat]
-                && [[$self Db] exists {SELECT 1 FROM chat_message WHERE account_id = $acc
-                    AND chat_jid = $chat AND timestamp = $pinnedTs AND thread = $appId
-                    AND kind = 'message' AND encryption = ''}]} {
+        if {$pinned ne "" && ![$self ClearAccepted $chat]
+                && ($sealed eq "0" || ($sealed eq "" && [string is entier -strict $pinnedTs]
+                    && [[$self Db] exists {SELECT 1 FROM chat_message WHERE account_id = $acc
+                        AND chat_jid = $chat AND timestamp = $pinnedTs AND thread = $appId
+                        AND encryption = ''}]))} {
             set was $pinned
             set pinned ""
             $store commit [list [::tacky::core::storage::op_module_put_text $acc webxdc $key ""]]
         }
         set oldest ""
         if {[llength $rows]} {
-            lassign $rows ts retracted atts own from occ
+            lassign $rows ts retracted atts own from occ enc
             set oldest [$self RowSender $chat $own $from $occ]
         }
         if {$oldest eq ""} {
@@ -715,7 +742,9 @@ tacky::type tacky_webxdc {
                 return $pinned
             }
         }
-        $store commit [list [::tacky::core::storage::op_module_put_text $acc webxdc $key "$oldest\t$ts"]]
+        set sealedNow [expr {$enc ne "" ? 1 : 0}]
+        $store commit [list [::tacky::core::storage::op_module_put_text $acc webxdc $key \
+            "$oldest\t$ts\t$sealedNow"]]
         if {$pinned ne ""} {
             $self Repinned $chat $appId $pinned $oldest
         } elseif {$was ne ""} {
@@ -923,7 +952,14 @@ tacky::type tacky_webxdc {
         set given [expr {[dict getdef $opts -data ""] ne "" || [dict getdef $opts -path ""] ne ""}]
         # The instance has an app first, whatever the host hands over or
         # handed over before: one whose widget was retracted since has none.
-        set src [$self AppSource $chat $appId]
+        # describe asks (AppSource); a file of an archive describe read
+        # takes the answer it kept (`asked`), the entry being dropped
+        # whenever the app served changes (TellWidgets).
+        set src ""
+        if {$what eq "file" && [dict exists $Archives $key]} {
+            set src [dict getdef [dict get $Archives $key] asked ""]
+        }
+        if {$src eq ""} { set src [$self AppSource $chat $appId] }
         if {!$given} {
             set e [$self CacheGet $key]
             if {$e ne "" && [dict get $e from] eq "host"} { return $e }
@@ -949,6 +985,7 @@ tacky::type tacky_webxdc {
             dict set e from file
             dict set e src $src
         }
+        dict set e asked $src
         $self CachePut $key $e
     }
 

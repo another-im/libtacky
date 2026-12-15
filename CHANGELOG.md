@@ -10,14 +10,16 @@ Fixed
   describe` and `webxdc file`, so a server backdating a clear .xdc into
   the archive under the instance's thread, or a clear `<retract/>` of the
   sealed widget followed by a clear .xdc, cannot put another app behind
-  the sealed card. Only the origin's first widget is an instance's app:
-  retracted or moderated, the instance has no app, and nothing falls
-  through to a later .xdc of the same thread. An instance pinned to us is
+  the sealed card. Only the widget an instance is pinned to (its
+  origin's first) is its app: retracted or moderated, the instance has no
+  app, and nothing falls through to a later .xdc of the same thread; a
+  retracted message of the thread that was no widget is nothing to it. An instance pinned to us is
   never taken over by another sender's older widget, and a row offering
   one file both as an app and under another media type (so that an
   automatic fetch of the picture puts the app on disk) has no app. A pin
-  1.4.0-rc4 took from a clear widget is dropped and the origin found
-  again. Whenever the app an instance serves changes (its origin moved,
+  taken from a clear widget (by 1.4.0-rc4, or while the chat was clear)
+  is dropped and the origin found again; the pin now says whether its row
+  came sealed. Whenever the app an instance serves changes (its origin moved,
   its widget retracted) every widget row of its thread is told again as
   message `<Edited>`, for a host to redraw its cards. Left as it is: an
   app sent in the clear before a chat's OMEMO was turned on no longer
