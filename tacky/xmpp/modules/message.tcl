@@ -16064,7 +16064,13 @@ tacky::type tacky_message {
     # form too: 0.3 seals no <retract/>, so it proves nothing there either
     # way. Other rows are not held to it: a clear row, a Matrix or
     # Telegram gateway's (its redactions come from the gateway), OTR and
-    # MTProto (their own paths).
+    # MTProto (their own paths), and `mls`, a 1.3 beta's leftover that
+    # nothing writes any more. A row once read under OMEMO 2 keeps that
+    # profile through a later correction (messagestore applyEditAt). Rows
+    # read under 0.3 stay retractable by a clear <retract/>, which the
+    # server can write too, by design (Dino, Gajim and Monal send nothing
+    # else); and a 0.3-only device's retraction of a message its sender's
+    # OMEMO 2 device sent reaches no libtacky reader.
     proc SealedRetractionOk {r row} {
         if {[dict get $row encryption] ne "omemo"} { return 1 }
         if {"v2" ni [dict getdef $row omemo_profiles ""]} { return 1 }
