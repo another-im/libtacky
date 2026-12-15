@@ -907,6 +907,8 @@ tacky::type tacky_pte_seal {
         if {![llength [lmap d $target { if {$d in $have} continue; set d }]]} { return 0 }
         set ts [::xmpp::client::pte_seal::stampOf $sealed]
         if {$ts <= 0} { return 0 }
+        # Nor one stamped too far ahead, which no list here takes (Apply).
+        if {[::xmpp::client::pte_seal::tooFar $ts]} { return 0 }
         # What this device would not take from the node, it does not vouch for.
         if {[catch {$self openSealed [list $node $id] $ts $sealed [dict get $spec signer]} text]} {
             return 0
@@ -1322,6 +1324,13 @@ tacky::type tacky_pte_list {
             $self Refused "no stamp"
             return 0
         }
+        # Stamped too far ahead: refused, and the stamp not seen (since
+        # 1.4.0), so it freezes no list and a list here still goes up
+        # over it after a read (Ahead).
+        if {[::xmpp::client::pte_seal::tooFar $ts]} {
+            $self Refused "stamped too far ahead"
+            return 0
+        }
         set here [{*}$options(-stamp)]
         if {$ts == $here || ($ts < $here && !$options(-older))} {
             # Logged, as every other drop is.
@@ -1420,6 +1429,10 @@ tacky::type tacky_pte_list {
 # refused since 1.4.0 as any other element (kindOf).
 namespace eval ::xmpp::client::pte_seal {
     variable NS_SEALED1 https://ns.another.im/sealed/1
+    # A list's stamp is believed up to AHEAD_US past now (half the sync
+    # store's GC_SKEW_US, as its clock follows: docs/protocol/sync-0.md
+    # section 4); since 1.4.0.
+    variable AHEAD_US [expr {43200 * 1000000}]
     variable NS_KEYS https://ns.another.im/drafts-keys/0
     variable LABEL1 "https://ns.another.im/sealed/1 key"
     # The random delay, in milliseconds, before the items are sealed again
@@ -1506,6 +1519,24 @@ proc ::xmpp::client::pte_seal::sigMessage {acc dev context ts iv ct keys {ns ""}
 # A device id as the keys and sig elements carry it.
 proc ::xmpp::client::pte_seal::isDeviceId {id} {
     expr {[regexp {^[1-9][0-9]{0,9}$} $id] && $id <= 0x7fffffff}
+}
+
+# 1 when stamp $ts (microseconds) is more than AHEAD_US past now: a device
+# whose clock was that far ahead, or one that lies, made it.
+proc ::xmpp::client::pte_seal::tooFar {ts} {
+    variable AHEAD_US
+    expr {$ts > [tacky::clock microseconds] + $AHEAD_US}
+}
+
+# $ts, or 1 when it is too far ahead (tooFar): what an owner keeps as a
+# list's or record's stamp here, its floor against newer ones. A stamp kept
+# before 1.4.0 bounded them (a device whose sync store clock an entry moved
+# years ahead on 1.4.0-rc4) would make every real list or store entry after
+# it read as older; healed it only lowers the floor (1 still says "held"),
+# so the value here is kept until a real one comes, never made to look
+# newer, and nothing is published for it.
+proc ::xmpp::client::pte_seal::healed {ts} {
+    expr {[tooFar $ts] ? 1 : $ts}
 }
 
 # The microsecond stamp a sealed envelope carries (ts, whole seconds in

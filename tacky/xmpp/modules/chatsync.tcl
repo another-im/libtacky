@@ -452,7 +452,11 @@ tacky::type tacky_chatsync {
     # The old list's stamp here, 0 for none.
     method StampOf {} {
         set raw [$client setting get -key $STAMP_KEY]
-        expr {[string is entier -strict $raw] && $raw > 0 ? $raw : 0}
+        if {![string is entier -strict $raw] || $raw <= 0} { return 0 }
+        # One too far ahead (kept before 1.4.0 bounded stamps): lowered, saved.
+        set h [::xmpp::client::pte_seal::healed $raw]
+        if {$h != $raw} { catch {$client setting set -key $STAMP_KEY -value $h} }
+        return $h
     }
 
     # The old node's item as 1.3.10 applied it: {apply CHATS TS} for the
@@ -489,6 +493,10 @@ tacky::type tacky_chatsync {
         set ts [::xmpp::client::pte_seal::stampOf $sealed]
         if {$ts <= 0} {
             jlog inform "chatsync: $what on the server was refused: no stamp"
+            return {skip "" 0}
+        }
+        if {[::xmpp::client::pte_seal::tooFar $ts]} {
+            jlog inform "chatsync: $what on the server was refused: stamped too far ahead"
             return {skip "" 0}
         }
         if {$ts <= [$self StampOf]} {
