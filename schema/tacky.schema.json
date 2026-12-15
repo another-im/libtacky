@@ -14103,6 +14103,7 @@
             "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
             "app_id": {"type": "string", "required": true, "doc": "The instance."},
             "data": {"type": "base64", "required": false, "doc": "The .xdc's bytes, from a host that keeps them itself (the browser build): read instead of the widget's file and kept for `file`."},
+            "id": {"type": "string", "required": false, "doc": "Since 1.4.0. The message whose card asks (Message.id): answered only when that message is the widget the instance serves, else `no app` (a later .xdc naming the same thread, or one that came in the clear into an encrypted chat, is not the instance's app). With `data` or `path` the host's bytes are taken as that message's file."},
             "jid": {"type": "jid", "required": true, "doc": "The chat, as send_app takes it."},
             "path": {"type": "string", "required": false, "doc": "The .xdc on disk, read instead of the widget's file."}
           },
@@ -14116,6 +14117,7 @@
             "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
             "app_id": {"type": "string", "required": true, "doc": "The instance."},
             "data": {"type": "base64", "required": false, "doc": "The .xdc's bytes, from a host that keeps them itself (the browser build): read instead of the widget's file and kept for `file`."},
+            "id": {"type": "string", "required": false, "doc": "Since 1.4.0. The message whose card asks (Message.id): answered only when that message is the widget the instance serves, else `no app` (a later .xdc naming the same thread, or one that came in the clear into an encrypted chat, is not the instance's app). With `data` or `path` the host's bytes are taken as that message's file."},
             "jid": {"type": "jid", "required": true, "doc": "The chat, as send_app takes it."},
             "name": {"type": "string", "required": true, "doc": "The file's name in the archive (WebxdcFile.name); one leading / is dropped."},
             "path": {"type": "string", "required": false, "doc": "The .xdc on disk, read instead of the widget's file."}

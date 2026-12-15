@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+Added
+- **`webxdc describe` and `webxdc file` take `id`**, the message whose card
+  asks: they answer only when that message is the widget the instance
+  serves, else `no app`, so a host keys its app cards per message and a
+  later .xdc of the same thread, or a clear one in an encrypted chat, never
+  shows or opens the instance's app (with `data`, the host's bytes are
+  taken as that message's file).
+
 Fixed
 - **A file sent directly keeps its thread on the receiver's side.** The
   announcement of a direct (XEP-0234) file carried the sender's XEP-0201

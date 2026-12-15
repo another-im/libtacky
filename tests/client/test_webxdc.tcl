@@ -825,6 +825,25 @@ test webxdc-a-widget-put-into-the-thread-late-is-looked-at {a row that joins an 
         list $before [expr {$told >= 1}] $pin [lindex [$::_client webxdc AppSource $room app-l] 0]
     } -result {https://up.example/bob/late.xdc 1 occ-carol https://up.example/carol/old.xdc}
 
+test webxdc-describe-for-one-message-answers-only-its-widget {describe and file naming the message whose card asks (-id) answer only for the widget the instance serves: juliet's first .xdc of the thread is described with the host's bytes, her later one in the same thread is `no app`, by describe and by file} \
+    {*}$wx_common -body {
+        wx_widget_from_juliet app-i https://up.example/juliet/first.xdc
+        $::_client conn feed [j message -type chat -id w-app-i2 -from juliet@capulet.lit/phone -to user@test.example.com/res {
+            j body -body https://up.example/juliet/second.xdc
+            j thread -body app-i
+            j x -ns jabber:x:oob { j url -body https://up.example/juliet/second.xdc }
+        }]
+        update
+        set db [$::_client webxdc Db]
+        set first [$db onecolumn {SELECT id FROM chat_message WHERE thread = 'app-i' AND body LIKE '%first%'}]
+        set second [$db onecolumn {SELECT id FROM chat_message WHERE thread = 'app-i' AND body LIKE '%second%'}]
+        set d [tacky webxdc describe -acc $acc -jid juliet@capulet.lit -app_id app-i -id $first -data $wx_chess]
+        list [expr {$first ne "" && $second ne ""}] [dict get $d name] \
+            [tacky webxdc file -acc $acc -jid juliet@capulet.lit -app_id app-i -id $first -name index.html] \
+            [wx_code { tacky webxdc describe -acc $acc -jid juliet@capulet.lit -app_id app-i -id $second -data $wx_chess }] \
+            [wx_code { tacky webxdc file -acc $acc -jid juliet@capulet.lit -app_id app-i -id $second -name index.html -data $wx_chess }]
+    } -result [list 1 "Chess ♔" <html>chess</html> {{WEBXDC NO_APP} { no app}} {{WEBXDC NO_APP} { no app}}]
+
 test webxdc-a-received-app-not-downloaded-says-so \
     {describe of a peer's app whose file is not on this device is `not downloaded` (the host offers Download); an instance the chat has no app of is `no app`} \
     {*}$wx_common -body {
