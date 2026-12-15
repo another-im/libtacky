@@ -47,7 +47,10 @@
 # dropped from a bucket 90 days (GC_US) before its newest entry or now,
 # whichever is earlier, the bucket's `gc` saying up to where; an entry
 # here older than a bucket's gc and absent from it is dropped (and told
-# deleted), unless it was written here and never went up. A gc later than
+# deleted), unless it was written here and never went up or the bucket's
+# item is no newer than the one that brought it here (Forgets); an entry
+# of a copy whose gc is behind ours, below ours and unknown here, is not
+# taken (Stale), and an emptied bucket keeps its gc. A gc later than
 # now less GC_US, give or take GC_SKEW_US (a device whose clock is far
 # ahead wrote it), is taken as that bound. A copy this device published
 # over an item of the bucket it could not read (below) is not compacted
@@ -258,8 +261,12 @@ tacky::type tacky_sync {
     variable Again {}
     # 1 when this read found the head unverified.
     variable HeadUnverified 0
-    # bid -> {entries {NS\0KEY {value V ts T dev D del 0|1 u 0|1}} gc G}
+    # bid -> {entries {NS\0KEY {value V ts T dev D del 0|1 u 0|1 up S}} gc G}:
+    # `up` the seal stamp of the item that carried the entry here (merged
+    # from it, or this device's publish of it; Forgets).
     variable Buckets {}
+    # The seal stamp of the item Open opened last.
+    variable OpenedTs ""
     # bid -> the SHA-256 (base64) of the bucket's plaintext as last read
     # from or published to the node.
     variable Seen {}
@@ -478,6 +485,15 @@ tacky::type tacky_sync {
                     set UnreadSince [dict getdef $text unread {}]
                 }
             }
+        }
+        # Entries kept before `up` was (1.4.0's release candidates): carried
+        # here by an item at or below the newest stamp this device saw.
+        dict for {bid b} $Buckets {
+            set entries [dict get $b entries]
+            dict for {k e} $entries {
+                if {![dict exists $e up]} { dict set entries $k up $Hlc }
+            }
+            dict set Buckets $bid entries $entries
         }
     }
 
@@ -859,6 +875,7 @@ tacky::type tacky_sync {
             set text [$client pte_seal openSealed [list $Node $id] $ts $sealed $Signer]
         }
         $self Saw $ts
+        set OpenedTs $ts
         return $text
     }
 
@@ -1028,7 +1045,7 @@ tacky::type tacky_sync {
             return
         }
         dict set Seen $bid [Sha $xml]
-        $self Merge $bid $remote
+        $self Merge $bid $remote $OpenedTs
     }
 
     # A bucket signed by a device of ours not verified here: at a session's
@@ -1068,20 +1085,27 @@ tacky::type tacky_sync {
         return $ahead
     }
 
-    # $remote's entries into bucket $bid here; a bucket this device holds
-    # more of goes up again (after the jitter).
-    method Merge {bid remote} {
+    # $remote's entries, of an item sealed at $stamp ("" for unknown), into
+    # bucket $bid here; a bucket this device holds more of goes up again
+    # (after the jitter).
+    method Merge {bid remote {stamp ""}} {
         set here [dict getdef $Buckets $bid [dict create entries {} gc 0]]
         set entries [dict get $here entries]
         set rentries [dict get $remote entries]
         set rgc [Horizon [dict get $remote gc]]
+        set lgc [Horizon [dict get $here gc]]
         set changed {}
         set dropped {}
         set ahead 0
         dict for {k e} $rentries {
             $self Saw [dict get $e ts]
             set mine [dict getdef $entries $k ""]
+            if {[Stale $e $mine $rgc $lgc]} {
+                set ahead 1
+                continue
+            }
             if {[Newer $e $mine]} {
+                dict set e up [expr {$stamp eq "" ? 0 : $stamp}]
                 dict set entries $k $e
                 if {$mine eq "" ? ![dict get $e del] : 1} { lappend changed $k }
             } elseif {$mine ne "" && [Newer $mine $e]} {
@@ -1091,16 +1115,18 @@ tacky::type tacky_sync {
         dict for {k e} $entries {
             if {[dict exists $rentries $k]} continue
             # Gone from the node below its horizon: deleted and forgotten
-            # there, unless it was written here and never went up.
-            if {[dict get $e ts] < $rgc && ![dict getdef $e u 0]} {
+            # there, unless it was written here and never went up, or the
+            # copy is older than what carried it here.
+            if {[dict get $e ts] < $rgc && [Forgets $e $stamp]} {
                 if {![dict get $e del]} { lappend dropped $k $e }
                 dict unset entries $k
                 continue
             }
             set ahead 1
         }
-        set gc [expr {max([Horizon [dict get $here gc]], $rgc)}]
-        if {[dict size $entries]} {
+        set gc [expr {max($lgc, $rgc)}]
+        # An emptied bucket keeps its horizon here (Stale).
+        if {[dict size $entries] || $gc > 0} {
             dict set Buckets $bid [dict create entries $entries gc $gc]
         } else {
             dict unset Buckets $bid
@@ -1122,6 +1148,29 @@ tacky::type tacky_sync {
             lassign [split $k \x00] ns key
             $self Tell $ns $key [dict replace $e value "" del 1] 1
         }
+    }
+
+    # 1 when remote entry $e, of a copy whose horizon is $rgc, is one this
+    # device deleted and forgot: it holds none ($mine ""), $e is below its
+    # own horizon $lgc, and the copy's horizon is behind that (an older
+    # item served again, or a device that has not read ours). Not taken
+    # nor told; this device's copy, without it, goes up (since 1.4.0).
+    proc Stale {e mine rgc lgc} {
+        expr {$mine eq "" && $rgc < $lgc && [dict get $e ts] < $lgc}
+    }
+
+    # 1 when a copy sealed at $stamp ("" unknown) that lacks local entry
+    # $e below its horizon speaks for $e's deletion: $e went up (u 0) and
+    # the copy was sealed after the item that carried $e here (`up`).
+    # Every device that opened that item seals later (its clock takes the
+    # stamp of each item it opens), so a copy descending from it is newer;
+    # an older item served again, or the copy of a device that had not
+    # seen $e, is not, whatever $e's own stamp (an old list's element
+    # moved in at its list's stamp, since 1.4.0).
+    proc Forgets {e stamp} {
+        if {[dict getdef $e u 0]} { return 0 }
+        if {$stamp eq ""} { return 1 }
+        expr {$stamp > [dict getdef $e up 0]}
     }
 
     # A bucket's gc as believed here: at most now less GC_US, give or take
@@ -1576,11 +1625,14 @@ tacky::type tacky_sync {
             set b [dict get $Buckets $bid]
             set entries [dict get $b entries]
             dict for {k e} $entries {
-                if {[dict get $e ts] <= [dict get $f ts]} { dict set entries $k u 0 }
+                if {[dict get $e ts] <= [dict get $f ts]} {
+                    dict set entries $k u 0
+                    dict set entries $k up [expr {max([dict getdef $e up 0], [dict get $f ts])}]
+                }
             }
             dict set b entries $entries
             dict set Buckets $bid $b
-            if {![dict size $entries]} { dict unset Buckets $bid }
+            if {![dict size $entries] && ![dict get $b gc]} { dict unset Buckets $bid }
         }
         dict set Seen $bid [dict get $f sha]
         dict set Head $bid [dict create ts [dict get $f ts] dev [$self Dev] sha [dict get $f sha] \
