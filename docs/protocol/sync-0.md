@@ -172,9 +172,23 @@ newer one.
   bucket's `gc` and absent from it is dropped here (and told to the host
   as deleted), never published back (a device away longer than 90 days
   does not bring a deleted key back), unless it was written here and has
-  not gone up yet. A `gc` later than now less 90 days by more than a day
+  not gone up yet, or the bucket's item was sealed at or before the item
+  that brought the entry here (this device's publish of it, or the item
+  it was merged from; since 1.4.0). A device's clock takes the stamp of
+  every item it opens, so a copy made by a device that saw that item is
+  sealed later; an older item served again, or the copy of a device that
+  never saw the entry, drops nothing, whatever the entry's own stamp (an
+  old list's element moved in at its list's stamp, §7.5). A `gc` later than now less 90 days by more than a day
   was written by a device whose clock is ahead: it counts as now less 90
   days plus a day.
+- An entry of a bucket from the node that this device does not hold,
+  stamped below this device's own `gc` of the bucket, from a copy whose
+  `gc` is behind that, is not taken nor told (since 1.4.0): it is one
+  deleted and forgotten here, served again in an older item or by a device
+  that has not read ours; this device's copy goes up over it. A bucket
+  emptied here keeps its `gc`. An entry a device away longer than 90
+  days wrote and never put up, stamped below that horizon, is lost the
+  same way.
 - A copy published over an item its publisher could not read (unverified,
   its fetch failed with an error other than `item-not-found` in that
   session, or unreadable past the two minutes or its signer gone, below)

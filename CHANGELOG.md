@@ -1,5 +1,18 @@
 # Changes
 
+## Unreleased
+
+Fixed
+- **A replay of an older sync item changes nothing (issue 87).** An entry
+  a bucket's tombstone held until the 90-day horizon dropped it is not
+  taken back from an older copy the server serves again, nor put up again
+  from here, and a bucket emptied here keeps its horizon. An entry goes
+  only for a copy sealed after the item that brought it here, so an older
+  copy no longer deletes what the 1.3 lists' moves put in at their old
+  stamps (a moved mute lost, the chat unmuted); stamps, and so the order
+  of trust decisions, stay as they were. Entries the release candidates
+  moved count as brought at the newest stamp the device had seen.
+
 ## 1.4.0-rc4 — 2026-12-14
 
 The fourth release candidate of the 1.4 line; no C ABI change. Read points
