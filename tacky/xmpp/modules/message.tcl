@@ -644,6 +644,11 @@ tacky::type tacky_message {
     # filed as they were until the room's ids are in.
     variable ProvisionalOwn {}
     typevariable MaxProvisionalOwn 1000
+    # Pages of our own archive held until the subscribed rooms whose copies
+    # they hold have answered their disco#info (RoomInfoFirst): token ->
+    # {rooms command mamResult}.
+    variable RoomInfoWaits {}
+    variable RoomInfoWaitSeq 0
     # Chats (-> 1) where an archive copy carrying another copy's stanza-id
     # was filed before that copy (RearchivedRow): where the scan for it
     # runs.
@@ -2189,7 +2194,7 @@ tacky::type tacky_message {
         $client mam queryChat $chat \
             -max [expr {$page == 1 ? $ChatPeekRows : $ChatPeekWideRows}] \
             -before $before -start $ChatPeekStart \
-            -command [mymethod OnChatPeek $pass $chat $page]
+            -command [mymethod RoomInfoFirst [mymethod OnChatPeek $pass $chat $page]]
     }
 
     method OnChatPeek {pass chat page mamResult} {
@@ -2308,7 +2313,7 @@ tacky::type tacky_message {
             set q [list -max $PeekPageMax -before [dict getdef $acc before ""]]
             set from [$self PeekStart $acc]
             if {$from ne ""} { lappend q -start $from }
-            $client mam query {*}$q -command $command
+            $client mam query {*}$q -command [mymethod RoomInfoFirst $command]
             return
         }
         set q [list -max [expr {[$self CatchupMode $acc] eq "forward" ? $ForwardPageMax : 50}]]
@@ -2325,7 +2330,7 @@ tacky::type tacky_message {
             lappend q -before $before
         }
         if {$command eq ""} { set command [mymethod OnCatchup $acc $page] }
-        $client mam query {*}$q -command $command
+        $client mam query {*}$q -command [mymethod RoomInfoFirst $command]
     }
 
     # The `start` bound of the peek's pages: the walk's own start bound
@@ -2735,7 +2740,7 @@ tacky::type tacky_message {
         }
         $client mam queryChat $roomChatJid -before {} -max 50 \
             -start [$self RoomPeekStart $start] \
-            -command [mymethod OnMucPeek $roomChatJid $run]
+            -command [mymethod RoomInfoFirst [mymethod OnMucPeek $roomChatJid $run]]
     }
 
     # The `start` bound of a room's peek: the walk's own start from a
@@ -2980,12 +2985,12 @@ tacky::type tacky_message {
         if {[dict get $start mode] eq "start"} {
             $client mam queryChat $roomChatJid \
                 -start [FormatTimestampISO [dict get $start value]] -max $ForwardPageMax \
-                -command [mymethod OnMucCatchupForward $roomChatJid $run 1 0 "" {}]
+                -command [mymethod RoomInfoFirst [mymethod OnMucCatchupForward $roomChatJid $run 1 0 "" {}]]
             return
         }
         set sid [dict get $start value]
         $client mam queryChat $roomChatJid -after $sid -max $ForwardPageMax \
-            -command [mymethod OnMucCatchupForward $roomChatJid $run 1 0 $sid {}]
+            -command [mymethod RoomInfoFirst [mymethod OnMucCatchupForward $roomChatJid $run 1 0 $sid {}]]
     }
 
     # Whether a room's archive is still to be read: its sync runs, or its
@@ -3011,7 +3016,7 @@ tacky::type tacky_message {
 
     method MucCatchupPage {roomChatJid run} {
         $client mam queryChat $roomChatJid -before {} -max 50 \
-            -command [mymethod OnMucCatchup $roomChatJid $run]
+            -command [mymethod RoomInfoFirst [mymethod OnMucCatchup $roomChatJid $run]]
     }
 
     # $run is the room sync's number (CatchupInFlight): an answer to a run
@@ -3072,13 +3077,13 @@ tacky::type tacky_message {
                         dict set RoomWalking $roomChatJid [dict replace $start \
                             value $sid sweepFloor $ts probes [lrange $probes 2 end]]
                         $client mam queryChat $roomChatJid -after $sid -max $ForwardPageMax \
-                            -command [mymethod OnMucCatchupForward $roomChatJid $run 1 0 $sid {}]
+                            -command [mymethod RoomInfoFirst [mymethod OnMucCatchupForward $roomChatJid $run 1 0 $sid {}]]
                         return
                     }
                     dict set RoomWalking $roomChatJid [dict replace $start \
                         mode start value 0 sweepFloor 0]
                     $client mam queryChat $roomChatJid -max $ForwardPageMax \
-                        -command [mymethod OnMucCatchupForward $roomChatJid $run 1 0 "" {}]
+                        -command [mymethod RoomInfoFirst [mymethod OnMucCatchupForward $roomChatJid $run 1 0 "" {}]]
                     return
                 }
                 $self CatchupSettled $roomChatJid $count
@@ -3104,8 +3109,8 @@ tacky::type tacky_message {
                 dict set seen $after 1
                 set ahead 1
                 $client mam queryChat $roomChatJid -after $last -max $ForwardPageMax \
-                    -command [mymethod OnMucCatchupAhead $roomChatJid $run [expr {$page + 1}] \
-                        $last $seen]
+                    -command [mymethod RoomInfoFirst [mymethod OnMucCatchupAhead $roomChatJid $run [expr {$page + 1}] \
+                        $last $seen]]
             }
         }
         set sweepFloor ""
@@ -5368,7 +5373,8 @@ tacky::type tacky_message {
             lappend q -start $start
         }
         set TopAskedSeen 1
-        $client mam query {*}$q -command [mymethod OnGap [dict get $acc run] $after]
+        $client mam query {*}$q -command [mymethod RoomInfoFirst \
+            [mymethod OnGap [dict get $acc run] $after]]
     }
 
     method OnGap {run after mamResult} {
@@ -13638,9 +13644,9 @@ tacky::type tacky_message {
             lappend mamArgs -before $cursorId
         }
 
-        lappend mamArgs -command [mymethod OnFetch $chatJid $before $after \
+        lappend mamArgs -command [mymethod RoomInfoFirst [mymethod OnFetch $chatJid $before $after \
             $limit $callback $onerror $tag $direction $wasBounded $cursorId \
-            $attempt $scope 1]
+            $attempt $scope 1]]
 
         $client mam queryChat $chatJid {*}$mamArgs
     }
@@ -13762,9 +13768,9 @@ tacky::type tacky_message {
             if {$nextCursor ne ""} {
                 set rsmFlag [expr {$direction eq "older" ? "-before" : "-after"}]
                 $client mam queryChat $chatJid -max $limit $rsmFlag $nextCursor \
-                    -command [mymethod OnFetch $chatJid $before $after $limit \
+                    -command [mymethod RoomInfoFirst [mymethod OnFetch $chatJid $before $after $limit \
                         $callback $onerror $tag $direction $wasBounded "" \
-                        $attempt $scope [expr {$page + 1}]]
+                        $attempt $scope [expr {$page + 1}]]]
                 return
             }
         }
@@ -13958,8 +13964,8 @@ tacky::type tacky_message {
         # remote: fetch from server first, then get around
         $client mam queryChat $chatJid \
             -start [FormatTimestampISO [$self ToServerClock $date]] -max $limit \
-            -command [mymethod OnGoto $chatJid $date $limit $callback $onerror \
-                $tag $scopeOpt]
+            -command [mymethod RoomInfoFirst [mymethod OnGoto $chatJid $date $limit $callback $onerror \
+                $tag $scopeOpt]]
     }
 
     method OnGoto {chatJid date limit callback onerror tag scopeOpt mamResult} {
@@ -14057,7 +14063,7 @@ tacky::type tacky_message {
             }
         }
         $client mam queryChat $chat -ids [list $id] -max 1 \
-            -command [mymethod OnFetchById $chat $id $command]
+            -command [mymethod RoomInfoFirst [mymethod OnFetchById $chat $id $command]]
         return
     }
 
@@ -15208,6 +15214,76 @@ tacky::type tacky_message {
         return ""
     }
 
+    # A page of our own archive ($mamResult, for $command) holding copies
+    # of a subscribed room's messages (MUC/Sub: the event wrapper, or a
+    # groupchat to or from the room) is filed once each such room has
+    # answered its disco#info, as the room's live events wait for it (muc
+    # HoldForSubRoomInfo). Until it answers the room vouches for no
+    # occupant id (TrustsOccupantId), so a page read before it filed its
+    # messages with none and dropped their authors' corrections, which
+    # nothing ties to an author then (ParseCorrection); and a later
+    # correction from the room's archive or live, read with the id, no
+    # longer matched the row and was kept as a message of its own: the
+    # 1.4.0-rc6 thread view showing a bot's answer twice. A room that
+    # answered already, or whose question is not held (muc SUB_HELD_MAX),
+    # holds nothing; the answer, an error or the stream's end releases it.
+    method RoomInfoFirst {command mamResult} {
+        set waiting {}
+        if {![dict exists $mamResult error]} {
+            set token [incr RoomInfoWaitSeq]
+            foreach room [$self SubscribedRoomsOf [dict getdef $mamResult messages {}]] {
+                if {![catch {$client muc RoomInfoOf $room} info] && [dict get $info fetched]} continue
+                if {[catch {$client muc SubRoom $room}]} continue
+                if {![catch {$client muc HoldForSubRoomInfo $room \
+                        [mymethod RoomInfoIn $token $room]} held] && $held} {
+                    lappend waiting $room
+                }
+            }
+        }
+        if {![llength $waiting]} {
+            uplevel #0 [list {*}$command $mamResult]
+            return
+        }
+        jlog debug "catch-up: a page waits for the disco#info of $waiting"
+        dict set RoomInfoWaits $token [list $waiting $command $mamResult]
+    }
+
+    method RoomInfoIn {token room} {
+        if {![dict exists $RoomInfoWaits $token]} return
+        lassign [dict get $RoomInfoWaits $token] waiting command mamResult
+        set waiting [lsearch -all -inline -not -exact $waiting $room]
+        if {[llength $waiting]} {
+            dict set RoomInfoWaits $token [list $waiting $command $mamResult]
+            return
+        }
+        dict unset RoomInfoWaits $token
+        uplevel #0 [list {*}$command $mamResult]
+    }
+
+    # The subscribed rooms (MUC/Sub) whose copies the archive results
+    # $resultNodes hold: the bare JID a mucsub event wrapper comes from,
+    # or the room a groupchat comes from or goes to; each once.
+    method SubscribedRoomsOf {resultNodes} {
+        set rooms [dict create]
+        foreach resultNode $resultNodes {
+            set msgNode [lindex [xsearch $resultNode forwarded -ns urn:xmpp:forward:0 message] 0]
+            if {$msgNode eq ""} continue
+            set peers [list [xsearch $msgNode -get @from]]
+            if {[xsearch $msgNode -get @type] eq "groupchat"} {
+                lappend peers [xsearch $msgNode -get @to]
+            } elseif {[xsearch $msgNode event -ns http://jabber.org/protocol/pubsub#event] eq ""} {
+                continue
+            }
+            foreach peer $peers {
+                if {$peer eq "" || ![jid valid $peer]} continue
+                set room [jid norm [jid bare $peer]]
+                if {[dict exists $rooms $room]} continue
+                if {![catch {$client muc Subscribed $room} sub] && $sub} { dict set rooms $room 1 }
+            }
+        }
+        dict keys $rooms
+    }
+
     # A MUC/Sub messages-node event as ejabberd archives it under the
     # subscriber's JID: <message from='room'><event xmlns=pubsub#event>
     # <items node='urn:xmpp:mucsub:nodes:messages'><item><message
@@ -15995,6 +16071,26 @@ tacky::type tacky_message {
         return {1 ""}
     }
 
+    # The occupant id a room's row is its author's by (XEP-0421): its
+    # occupant_id, else, for a peer's row read while the room vouched for
+    # none yet (its disco#info not in: a MUC/Sub page or event read before
+    # it answered, a store from before 1.4.0-rc7), the one its stanza
+    # (raw_xml) carries, once the room vouches for occupant ids: such a
+    # room stamps its own on what it relays and drops any a sender wrote.
+    # Without it the author's correction, read with the id, matched no
+    # author and stayed a message of its own beside the one it corrects.
+    method RowOccupantId {chatJid row} {
+        set occ [dict get $row occupant_id]
+        if {$occ ne "" || ![IsRoomChatJid $chatJid] || [dict get $row own_id] ne ""} {
+            return $occ
+        }
+        regsub {\?join$} $chatJid {} room
+        if {[catch {$client muc TrustsOccupantId $room} t] || !$t} { return "" }
+        set node [RawNode [dict getdef $row raw_xml ""]]
+        if {$node eq ""} { return "" }
+        stanza_occupant_id $node
+    }
+
     # Whether a correction (ParseCorrection's dict) may rewrite a stored row:
     # the same author (SameAuthor), and -- since authorship is
     # server-asserted -- the target's protection: no cleartext rewrite of an
@@ -16002,7 +16098,7 @@ tacky::type tacky_message {
     # Otherwise the server could swap an e2ee body and leave the padlock on it.
     method CorrectionAllowed {chatJid corr row} {
         if {![$self SameAuthor $chatJid [dict get $corr sender] \
-                [dict get $row occupant_id] [dict get $row from_jid] \
+                [$self RowOccupantId $chatJid $row] [dict get $row from_jid] \
                 [expr {[dict get $row own_id] ne ""}] [dict get $row timestamp]]} {
             return 0
         }
@@ -16126,7 +16222,7 @@ tacky::type tacky_message {
                     [dict get $row origin_id] [dict get $row own_id]]}]
             }
             return [expr {[$self SameAuthor $chatJid [dict get $r sender] \
-                [dict get $row occupant_id] $targetFrom $targetOwn \
+                [$self RowOccupantId $chatJid $row] $targetFrom $targetOwn \
                 [dict get $row timestamp]] && [SealedRetractionOk $r $row]}]
         }
         if {![SealedRetractionOk $r $row]} { return 0 }
