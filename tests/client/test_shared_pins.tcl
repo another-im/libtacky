@@ -271,14 +271,14 @@ test sharedpin-omemo-legacy-in-the-clear \
     } -result {o1 0 0 0 1}
 
 test sharedpin-omemo-sealed-with-its-clear-copy-beside-past-a-0.3-device \
-    {where the chat reaches a device on OMEMO 0.3 alone beside OMEMO 2 ones the marker goes sealed for the OMEMO 2 devices, every 0.3 device left out of the element, with its clear copy beside the ciphertext for them (issue #91)} -constraints omemoBuilt \
+    {where the chat reaches a device on OMEMO 0.3 alone beside OMEMO 2 ones the marker goes sealed for the OMEMO 2 devices, every 0.3 device left out of the element, with its clear copy beside the ciphertext for them and no XEP-0380 hint, which Gajim would show as a message it could not decrypt (issue #91)} -constraints omemoBuilt \
     {*}$sp_env -body {
         lassign [sp_under_omemo mixed] content how stanza
         list [lmap n $content { dict get $n tag }] $how \
             [lmap n [dict get $stanza children] { dict get $n tag }] \
             [xsearch $stanza pin -ns $NS_PIN -get @id] [xsearch $stanza pin -ns $NS_PIN -get @action] \
-            [llength [xsearch $stanza body]]
-    } -result {pin all {origin-id encrypted pin encryption store} o1 pin 0}
+            [llength [xsearch $stanza body]] [llength [xsearch $stanza encryption -ns urn:xmpp:eme:0]]
+    } -result {pin all {origin-id encrypted pin store} o1 pin 0 0}
 
 test sharedpin-omemo-reader-keeps-it-beside-0.3-only \
     {a decrypting reader keeps an outer <pin/> beside a 0.3 ciphertext and drops one beside an OMEMO 2 one} \
