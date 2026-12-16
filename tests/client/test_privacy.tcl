@@ -225,6 +225,62 @@ test privacy-the-first-read-ranks-the-account-s-unset-against-this-device-s-valu
             [pv_entry contacts_first] [pv_own contacts_first]
     } -result {del {} del {} 1 1}
 
+# The store's privacy/send_chat_markers 0, put by device 777 (trusted here
+# without a key compared, which the tier takes as a signer while blind trust
+# still lets every other own device read it), sits in a bucket that own
+# device 888, not verified here, signed last: at this device's first read
+# the bucket is unknown here, unless $verified (777 and 888 verified).
+# $markers is this device's account value ("" for none).
+proc pv_over_888 {markers {verified 0}} {
+    if {$markers ne ""} { $::_client setting set -key send_chat_markers -value $markers }
+    set o [pv_other]
+    set u [::drafts_h::other $::acc 888]
+    ::drafts_h::publishKey $::acc $u
+    oo::objdefine [pv_tier] method failed {} { return 1 }
+    pv_up
+    if {$verified} {
+        ::drafts_h::verify $::_client $::acc $o
+        ::drafts_h::verify $::_client $::acc $u
+    } else {
+        $::_client omemo SetTrust -jid $::acc -device 777 -state trusted -blind 1
+    }
+    pv_settle
+    set bid [::tacky_sync::BidOf tacky privacy/send_chat_markers]
+    set ts [expr {[tacky::clock microseconds] + 10}]
+    set xml [::tacky::core::xml::write [j bucket -ns $::NS_SYNC -id $bid {
+        j e -space tacky -k privacy-device/888 -ts [expr {$ts + 1}] -dev 888 -body {{"local":false}}
+        j e -space tacky -k privacy/send_chat_markers -ts $ts -dev 777 -body 0
+    }]]
+    ::drafts_srv put $::acc $::NODE_V $bid [::drafts_h::pteFromOther $::_client $u $::NODE_V $bid [expr {$ts + 2}] $xml]
+    ::drafts_srv put $::acc $::NODE_V head [::drafts_h::pteFromOther $::_client $u $::NODE_V head [expr {$ts + 3}] \
+        [::tacky::core::xml::write [j head -ns $::NS_SYNC -buckets 64 {
+            j b -id $bid -ts [expr {$ts + 2}] -dev 888 -sha [::tacky_sync::Sha $xml] -size 10
+        }]]]
+    pv_join
+    return $u
+}
+
+test privacy-the-first-read-over-an-unverified-device-s-bucket-puts-no-less-private-value {at the first read a key whose bucket an own device not verified here signed last is unknown: this device's send_chat_markers 1 is not put, so the verified devices keep the account's 0, and stays this device's own} \
+    {*}$pv_env -body {
+        pv_over_888 ""
+        list [$::_client sync moved privacy] [pv_entry send_chat_markers] [pv_own send_chat_markers] \
+            [pv_changes send_chat_markers]
+    } -result {1 - 1 {{send_chat_markers 1}}}
+
+test privacy-the-first-read-over-an-unverified-device-s-bucket-puts-the-private-value {at the first read over a bucket an own device not verified here signed last, this device's private value (send_chat_markers 0) is put: it can lower nothing} \
+    {*}$pv_env -body {
+        pv_over_888 0
+        list [$::_client sync moved privacy] [pv_entry send_chat_markers] \
+            [expr {[dict get [[pv_tier] own_get privacy/send_chat_markers] dev] == [$::_client omemo device_id]}] \
+            [pv_own send_chat_markers]
+    } -result {1 0 1 0}
+
+test privacy-the-first-read-over-a-verified-device-s-bucket-takes-the-account-s-value {the same bucket signed last by an own device verified here is read: the account's send_chat_markers 0 wins over this device's 1, which is not put} \
+    {*}$pv_env -body {
+        pv_over_888 "" 1
+        list [$::_client sync moved privacy] [pv_entry send_chat_markers] [pv_own send_chat_markers]
+    } -result {1 0 0}
+
 test privacy-the-first-read-waits-while-the-tier-s-read-failed {while the verified tier's read failed nothing is put and the device is not marked joined: its own values stand until a later session reads the tier} \
     {*}$pv_env -body {
         set o [pv_up_unjoined]

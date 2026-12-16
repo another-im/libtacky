@@ -250,13 +250,17 @@ tacky::type tacky_privacy {
             jlog inform "privacy: the verified tier's read failed; the choices join the account at the next session"
             return
         }
+        # A key whose bucket an own device not verified here signed last
+        # (blocked only counting those): unknown here, never waited for.
+        set dark {}
         foreach key [dict keys $::tacky_privacy::KEYS] {
             if {[$T blocked $::tacky_privacy::PREFIX$key 0]} {
                 jlog inform "privacy: the store's $key is not readable here yet; the choices join the account at the next session"
                 return
             }
+            if {[$T blocked $::tacky_privacy::PREFIX$key 1]} { lappend dark $key }
         }
-        $self Join $T
+        $self Join $T $dark
     }
 
     # The rank of $value for $key: 0 the private value, 2 the other, 1 for
@@ -283,12 +287,16 @@ tacky::type tacky_privacy {
     # The first read: per key the more private of this device's value and
     # the store's wins (a tombstone is the store's "unset", ranked as such;
     # an equal rank keeps the store's). This device puts its value only
-    # where the store holds none or a less private one.
-    method Join {T} {
+    # where the store holds none or a less private one. A key in $dark
+    # (its bucket an unverified own device's, so the store's value unknown
+    # here) gets only the private value put, never another: a value that is
+    # not the private one stays this device's alone, so whatever the store
+    # holds there is never lowered by this read.
+    method Join {T {dark {}}} {
         set local [$self Local]
         foreach key [dict keys $::tacky_privacy::KEYS] {
             set mine [$self Mine $key]
-            set e [$T own_get $::tacky_privacy::PREFIX$key]
+            set e [expr {$key in $dark ? "" : [$T own_get $::tacky_privacy::PREFIX$key]}]
             set held [expr {$e ne ""}]
             set theirs ""
             if {$held && ![dict get $e del]} {
@@ -297,7 +305,10 @@ tacky::type tacky_privacy {
             }
             set win $mine
             if {!$local && $held && [Rank $key $theirs] <= [Rank $key $mine]} { set win $theirs }
-            if {!$local && !($held && $win eq $theirs)} { $self Put $key $win }
+            if {!$local && !($held && $win eq $theirs)
+                    && ($key ni $dark || [Rank $key $win] == 0)} {
+                $self Put $key $win
+            }
             if {$win ne [$self Own $key]} {
                 if {[Rank $key $win] != [Rank $key $mine]} {
                     $self Write $key $win [dict get $e dev]
