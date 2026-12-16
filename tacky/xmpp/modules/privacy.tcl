@@ -48,18 +48,21 @@
 # sync framework's mark sync_moved:privacy and moved/privacy), at the
 # verified tier's sync:<Settled> -state ready, never while the tier's read
 # failed or left one of the keys' buckets unknown (tried again at the next
-# session), nor on a client with no installation behind it: for each key
-# the more private of this device's value (the account's, else the
-# installation's, else the default) and the store's (a tombstone is its
-# unset) wins, and is put only when the store lacks it or holds a less
-# private one, so the first device to update does not make its value the
-# account's by being first. calls_from_strangers ranks unset (following
-# messages_from_strangers) between 0 and 1. A key whose bucket an own
-# device not verified here signed last is unknown here: only the private
-# value is put there, another stays this device's own. Until the first
-# read the account's value is this device's own (the installation's where
-# it has none), and the store's entries wait; after it the account's value
-# is the whole truth, unset meaning the default.
+# session), nor on a client with no installation behind it. Key by key
+# (Join): where nothing was chosen on this device (no account value, no
+# installation value; for calls_from_strangers none of
+# messages_from_strangers either) the store's value is taken, whatever its
+# rank, and nothing is put, so a new device never resets the account with
+# defaults nobody chose. Where a value was chosen, the more private of it
+# and the store's (a tombstone is its unset) wins, and is put only when
+# the store lacks it or holds a less private one, so the first device to
+# update does not make its value the account's by being first;
+# calls_from_strangers ranks unset between 0 and 1. A key whose bucket an
+# own device not verified here signed last is unknown here: nothing is
+# taken, and only the private value is put. Until the first read the
+# account's value is this device's own (the installation's where it has
+# none), and the store's entries wait; after it the account's value is the
+# whole truth, unset meaning the default on every device.
 
 namespace eval ::tacky_privacy {
     # key -> {default private}: the value unset means (calls_from_strangers'
@@ -289,18 +292,47 @@ tacky::type tacky_privacy {
         return $v
     }
 
-    # The first read: per key the more private of this device's value and
-    # the store's wins (a tombstone is the store's "unset", ranked as such;
-    # an equal rank keeps the store's). This device puts its value only
-    # where the store holds none or a less private one. A key in $dark
-    # (its bucket an unverified own device's, so the store's value unknown
-    # here) gets only the private value put, never another: a value that is
-    # not the private one stays this device's alone, so whatever the store
-    # holds there is never lowered by this read.
+    # Whether a value of $key was chosen on this device: the account's own,
+    # or the installation's (of before the update, or written since without
+    # -acc). calls_from_strangers unset follows messages_from_strangers, so
+    # a chosen messages_from_strangers is a choice for it too.
+    method Chose {key} {
+        if {[$self Own $key] ne ""} { return 1 }
+        if {![catch {[$client cget -owner] setting get -key $key} v] && $v ne ""} { return 1 }
+        expr {$key eq "calls_from_strangers" && [$self Chose messages_from_strangers]}
+    }
+
+    # The first read, key by key (what each key was before it, read for
+    # all first: a value taken for one key is no choice for another).
+    #  - Nothing chosen here (Chose): this device has no value to bring. It
+    #    takes the store's value, whatever its rank (a choice the user made
+    #    on a verified device), told as synced with that device, and puts
+    #    nothing: no default goes into the store or the account, so a new
+    #    device never resets the account and a default nobody chose never
+    #    beats a later device's choice. A store with no entry leaves the
+    #    key unset, which after the read is the default on every device.
+    #  - A choice here meets the store's: the more private wins (a
+    #    tombstone is the store's unset, ranked as such; an equal rank keeps
+    #    the store's). This device puts its value only where the store holds
+    #    none or a less private one, and the value becomes the account's
+    #    own; a move of the gate is told even where the stored string stays
+    #    (the store's unset over the installation's value).
+    #  - A key in $dark (its bucket an unverified own device's, so the
+    #    store's value unknown here): nothing is taken; a choice here is put
+    #    only when it is the private value, else it stays this device's own,
+    #    so the store is never lowered by this read.
+    #  - privacy_local: nothing is put or taken; a choice here becomes the
+    #    account's own value here.
     method Join {T {dark {}}} {
         set local [$self Local]
-        foreach key [dict keys $::tacky_privacy::KEYS] {
-            set mine [$self Mine $key]
+        set keys [dict keys $::tacky_privacy::KEYS]
+        foreach key $keys {
+            dict set mineOf $key [$self Mine $key]
+            dict set choseOf $key [$self Chose $key]
+        }
+        foreach key $keys {
+            set mine [dict get $mineOf $key]
+            set chose [dict get $choseOf $key]
             set e [expr {$key in $dark ? "" : [$T own_get $::tacky_privacy::PREFIX$key]}]
             set held [expr {$e ne ""}]
             set theirs ""
@@ -308,14 +340,18 @@ tacky::type tacky_privacy {
                 set theirs [string trim [dict get $e value]]
                 if {$theirs ni {0 1}} { set held 0 }
             }
+            if {!$chose} {
+                if {!$local && $held && $theirs ne [$self Own $key]} {
+                    $self Write $key $theirs [dict get $e dev]
+                }
+                continue
+            }
             set win $mine
             if {!$local && $held && [Rank $key $theirs] <= [Rank $key $mine]} { set win $theirs }
             if {!$local && !($held && $win eq $theirs)
                     && ($key ni $dark || [Rank $key $win] == 0)} {
                 $self Put $key $win
             }
-            # Told also where the stored string stays (the store's unset over
-            # the installation's value): the gate moved all the same.
             if {$win ne [$self Own $key] || [Rank $key $win] != [Rank $key $mine]} {
                 if {[Rank $key $win] != [Rank $key $mine]} {
                     $self Write $key $win [dict get $e dev]

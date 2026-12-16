@@ -177,7 +177,7 @@ test privacy-an-installation-s-choice-of-before-the-update-decides-before-and-af
 
 # -- the first read after the update ------------------------------------------
 
-test privacy-the-first-read-puts-this-device-s-values-into-an-empty-store {at the verified tier's first read with nothing stored this device's values (the installation's where the account has none, else the default) become the account's: each put into the store and written as the account's own, the device marked joined with its marker} \
+test privacy-the-first-read-puts-this-device-s-choices-into-an-empty-store {at the verified tier's first read with nothing stored the values chosen on this device (the installation's where the account has none: messages_from_strangers 1 of the fixture, send_chat_states 0) are put into the store and become the account's own, a key nobody chose here is neither put nor written (calls_from_strangers following the chosen messages_from_strangers is put as unset, which leaves no entry in an empty store), and the device is marked joined with its marker} \
     {*}$pv_env -body {
         tacky setting set -key send_chat_states -value 0
         set before [list [pv_entry messages_from_strangers] [$::_client sync moved privacy]]
@@ -189,7 +189,7 @@ test privacy-the-first-read-puts-this-device-s-values-into-an-empty-store {at th
                 list [pv_entry $k] [pv_own $k]
             }] \
             [$::_client sync moved privacy] [dict get [[pv_tier] own_get privacy-device/$dev] value]
-    } -result {{- 0} {{1 1} {- {}} {0 0} {1 1} {0 0} {0 0} {1 1}} 1 {{"local":false}}}
+    } -result {{- 0} {{1 1} {- {}} {- {}} {- {}} {- {}} {0 0} {- {}}} 1 {{"local":false}}}
 
 test privacy-the-first-read-takes-the-account-s-more-private-value {a device updating after another takes the store's value where it is the more private one, told once with the device that set it, and puts nothing for that key} \
     {*}$pv_env -body {
@@ -278,12 +278,19 @@ proc pv_over_888 {markers {verified 0}} {
     return $u
 }
 
-test privacy-the-first-read-over-an-unverified-device-s-bucket-puts-no-less-private-value {at the first read a key whose bucket an own device not verified here signed last is unknown: this device's send_chat_markers 1 is not put, so the verified devices keep the account's 0, and stays this device's own} \
+test privacy-the-first-read-over-an-unverified-device-s-bucket-puts-no-less-private-value {at the first read a key whose bucket an own device not verified here signed last is unknown: this device's chosen send_chat_markers 1 is not put, so the verified devices keep the account's 0, and stays this device's own} \
+    {*}$pv_env -body {
+        pv_over_888 1
+        list [$::_client sync moved privacy] [pv_entry send_chat_markers] [pv_own send_chat_markers] \
+            [pv_changes send_chat_markers]
+    } -result {1 - 1 {{send_chat_markers 1}}}
+
+test privacy-the-first-read-over-an-unverified-device-s-bucket-with-nothing-chosen-puts-and-takes-nothing {at the first read where nothing was chosen here for send_chat_markers and its bucket is unknown (an own device not verified here signed it last), nothing is put and nothing is taken: the key stays unset here} \
     {*}$pv_env -body {
         pv_over_888 ""
         list [$::_client sync moved privacy] [pv_entry send_chat_markers] [pv_own send_chat_markers] \
             [pv_changes send_chat_markers]
-    } -result {1 - 1 {{send_chat_markers 1}}}
+    } -result {1 - {} {}}
 
 test privacy-the-first-read-over-an-unverified-device-s-bucket-puts-the-private-value {at the first read over a bucket an own device not verified here signed last, this device's private value (send_chat_markers 0) is put: it can lower nothing} \
     {*}$pv_env -body {
@@ -299,14 +306,14 @@ test privacy-the-first-read-over-a-verified-device-s-bucket-takes-the-account-s-
         list [$::_client sync moved privacy] [pv_entry send_chat_markers] [pv_own send_chat_markers]
     } -result {1 0 0}
 
-test privacy-the-first-read-waits-while-the-tier-s-read-failed {while the verified tier's read failed nothing is put and the device is not marked joined: its own values stand until a later session reads the tier} \
+test privacy-the-first-read-waits-while-the-tier-s-read-failed {while the verified tier's read failed nothing is put or taken and the device is not marked joined: its own values stand until a later session reads the tier, which takes the store's send_chat_states 0 and puts no default (send_idle)} \
     {*}$pv_env -body {
         set o [pv_up_unjoined]
         pv_from $o send_chat_states 0
         set during [list [pv_entry send_idle] [pv_own send_chat_states] [$::_client sync moved privacy]]
         pv_join
         list $during [pv_entry send_idle] [pv_own send_chat_states] [$::_client sync moved privacy]
-    } -result {{- {} 0} 1 0 1}
+    } -result {{- {} 0} - 0 1}
 
 # -- after the first read --------------------------------------------------------
 
@@ -369,7 +376,7 @@ test privacy-before-the-first-read-nothing-is-put-or-taken {before the first rea
 
 # -- a device that keeps its own rules -------------------------------------------
 
-test privacy-a-local-device-puts-nothing-and-takes-nothing {with privacy_local 1 a change here is not put, another verified device's change is not applied, and this device's marker says local} \
+test privacy-a-local-device-puts-nothing-and-takes-nothing {with privacy_local 1 a change here is not put, another verified device's change is not applied (send_chat_markers, never chosen here, stays unset), and this device's marker says local} \
     {*}$pv_env -body {
         set o [pv_other]
         pv_up
@@ -382,7 +389,7 @@ test privacy-a-local-device-puts-nothing-and-takes-nothing {with privacy_local 1
         set dev [$::_client omemo device_id]
         list [pv_entry send_chat_states] [pv_own send_chat_markers] [pv_entry send_chat_markers] \
             [dict get [[pv_tier] own_get privacy-device/$dev] value] $::pv_changed
-    } -result {1 1 0 {{"local":true}} {}}
+    } -result {- {} 0 {{"local":true}} {}}
 
 test privacy-turned-off-again-a-local-device-takes-the-account-s-values-and-puts-none {back at privacy_local 0 a device takes the account's value of each key the store holds, told once each, and puts none of its own: a device that lived apart does not overwrite the others} \
     {*}$pv_env -body {
@@ -390,6 +397,7 @@ test privacy-turned-off-again-a-local-device-takes-the-account-s-values-and-puts
         pv_up
         ::drafts_h::verify $::_client $acc $o
         pv_settle
+        pv_from $o send_chat_states 1
         $::_client setting set -key privacy_local -value 1
         $::_client setting set -key send_chat_states -value 0
         $::_client setting set -key messages_from_strangers -value 0
@@ -399,7 +407,7 @@ test privacy-turned-off-again-a-local-device-takes-the-account-s-values-and-puts
         list [pv_own send_chat_states] [pv_entry send_chat_states] [pv_own send_chat_markers] \
             [pv_own messages_from_strangers] [pv_entry messages_from_strangers] \
             [pv_changes send_chat_states] [pv_synced]
-    } -result {1 1 0 1 1 {{send_chat_states 1}} {{send_chat_markers 0 synced 1 dev 777}}}
+    } -result {1 1 0 1 1 {{send_chat_states 1 synced 1 dev 777}} {{send_chat_markers 0 synced 1 dev 777} {send_chat_states 1 synced 1 dev 777}}}
 
 # -- the host's view ----------------------------------------------------------------
 
@@ -449,3 +457,93 @@ test privacy-the-store-s-unset-winning-over-the-installation-s-value-is-told {at
         list $before [tacky_privacy_value $::_client messages_from_strangers] \
             [pv_own messages_from_strangers] [pv_changes messages_from_strangers]
     } -result {1 {} {} {{messages_from_strangers {} synced 1 dev 777}}}
+
+test privacy-a-device-where-nothing-was-chosen-takes-the-account-s-values {a new device, with no value of the account's and none of the installation's, takes at its first read what the account's verified devices hold, less private than its defaults too, puts nothing over them and is told each as a synced change} \
+    {*}$pv_env -body {
+        tacky setting set -key messages_from_strangers -value ""
+        set o [pv_up_unjoined]
+        pv_from $o messages_from_strangers 1
+        pv_from $o room_markers_public 1
+        pv_from $o send_chat_markers 0
+        set ::pv_changed {}
+        pv_join
+        list [pv_entry messages_from_strangers] [pv_own messages_from_strangers] \
+            [pv_entry room_markers_public] [pv_own room_markers_public] \
+            [pv_entry send_chat_markers] [pv_own send_chat_markers] \
+            [pv_changes messages_from_strangers]
+    } -result {1 1 1 1 0 0 {{messages_from_strangers 1 synced 1 dev 777}}}
+
+test privacy-a-device-where-nothing-was-chosen-puts-no-defaults {a new device joining a store that holds nothing of a key writes no default there and none into the account: a device that updates later with a choice of its own is not met by a value nobody chose} \
+    {*}$pv_env -body {
+        tacky setting set -key messages_from_strangers -value ""
+        set o [pv_up_unjoined]
+        pv_join
+        list [pv_entry messages_from_strangers] [pv_own messages_from_strangers] \
+            [pv_entry send_chat_markers] [pv_own send_chat_markers] \
+            [$::_client sync moved privacy]
+    } -result {- {} - {} 1}
+
+test privacy-a-choice-made-here-still-meets-the-store-s-by-the-more-private {the installation's value of before the update is a choice: against the store's less private value it wins and is put, against a more private one it gives way} \
+    {*}$pv_env -body {
+        tacky setting set -key messages_from_strangers -value 0
+        tacky setting set -key room_markers_public -value 1
+        $::_client setting set -key messages_from_strangers -value ""
+        $::_client setting set -key room_markers_public -value ""
+        set o [pv_up_unjoined]
+        pv_from $o messages_from_strangers 1
+        pv_from $o room_markers_public 0
+        pv_join
+        list [pv_entry messages_from_strangers] [pv_own messages_from_strangers] \
+            [pv_entry room_markers_public] [pv_own room_markers_public]
+    } -result {0 0 0 0}
+
+test privacy-calls-from-strangers-follows-a-chosen-messages-from-strangers-at-the-first-read {a device that chose messages_from_strangers 0 and left calls_from_strangers unset has chosen for calls too (unset follows messages): it does not take the account's calls_from_strangers 1 but puts its unset over it; a device that chose neither takes the account's 1, told as synced} \
+    {*}$pv_env -body {
+        tacky setting set -key messages_from_strangers -value 0
+        $::_client setting set -key messages_from_strangers -value ""
+        set o [pv_up_unjoined]
+        pv_from $o calls_from_strangers 1
+        pv_join
+        set a [list [pv_entry calls_from_strangers] [pv_own calls_from_strangers] [pv_own messages_from_strangers]]
+        $::_client setting set -key sync_moved:privacy -value ""
+        tacky setting set -key messages_from_strangers -value ""
+        $::_client setting set -key messages_from_strangers -value ""
+        pv_from $o calls_from_strangers 1
+        set ::pv_changed {}
+        pv_join
+        list $a [pv_entry calls_from_strangers] [pv_own calls_from_strangers] [pv_changes calls_from_strangers]
+    } -result {{del {} 0} 1 1 {{calls_from_strangers 1 synced 1 dev 777}}}
+
+test privacy-a-local-device-where-nothing-was-chosen-joins-without-taking {with privacy_local 1 at the first read and nothing chosen here, nothing is put and nothing taken: the account's send_chat_markers 0 stays the store's alone, this device's key unset} \
+    {*}$pv_env -body {
+        $::_client setting set -key privacy_local -value 1
+        set o [pv_up_unjoined]
+        pv_from $o send_chat_markers 0
+        pv_join
+        list [$::_client sync moved privacy] [pv_entry send_chat_markers] [pv_own send_chat_markers] \
+            [pv_entry send_chat_states]
+    } -result {1 0 {} -}
+
+test privacy-after-a-join-with-nothing-chosen-the-user-s-choices-go-as-ordinary-writes {after a first read that chose nothing here an unset key reads as its default (send_chat_markers on), the user's first choice here is put into the store at once, and a write without -acc reaches the account and the store as well} \
+    {*}$pv_env -body {
+        set o [pv_up_unjoined]
+        pv_join
+        set a [list [tacky_privacy_value $::_client send_chat_markers] [$::_client message MarkersEnabled]]
+        $::_client setting set -key send_chat_markers -value 0
+        tacky setting set -key send_chat_states -value 0
+        list $a [pv_entry send_chat_markers] [$::_client message MarkersEnabled] \
+            [pv_own send_chat_states] [pv_entry send_chat_states] [$::_client message ChatStatesEnabled]
+    } -result {{{} 1} 0 0 0 0 0}
+
+test privacy-a-device-where-nothing-was-chosen-never-takes-an-unverified-device-s-value {a new device with nothing chosen takes only what the verified tier holds: a value an own device not verified here puts is neither taken at the first read nor after it} \
+    {*}$pv_env -body {
+        set o [pv_other]
+        oo::objdefine [pv_tier] method failed {} { return 1 }
+        pv_up
+        pv_settle
+        pv_from $o room_markers_public 1
+        pv_join
+        set a [list [$::_client sync moved privacy] [pv_own room_markers_public]]
+        pv_from $o room_markers_public 1
+        list $a [pv_own room_markers_public] [pv_entry room_markers_public]
+    } -result {{1 {}} {} -}
