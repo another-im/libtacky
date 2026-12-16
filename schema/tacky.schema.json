@@ -2390,6 +2390,20 @@
         "local": {"type": "bool", "required": true, "doc": "It keeps its own values (`privacy_local`)."}
       }
     },
+    "PrivacySources": {
+      "doc": "Since 1.4.0. Where each effective privacy value of `PrivacyStatus.values` comes from: `account` (the account's own value, `setting get -acc`), `installation` (the account has none and has not joined: `setting get` without -acc) or `default` (unset: the key's default; for calls_from_strangers following messages_from_strangers).",
+      "kind": "object",
+      "open": true,
+      "fields": {
+        "calls_from_strangers": {"type": "string", "required": true, "doc": "account, installation or default."},
+        "contacts_first": {"type": "string", "required": true, "doc": "account, installation or default."},
+        "messages_from_strangers": {"type": "string", "required": true, "doc": "account, installation or default."},
+        "room_markers_public": {"type": "string", "required": true, "doc": "account, installation or default."},
+        "send_chat_markers": {"type": "string", "required": true, "doc": "account, installation or default."},
+        "send_chat_states": {"type": "string", "required": true, "doc": "account, installation or default."},
+        "send_idle": {"type": "string", "required": true, "doc": "account, installation or default."}
+      }
+    },
     "PrivacyStatus": {
       "doc": "Since 1.4.0. An account's privacy choices on this device (`setting privacy_status`).",
       "kind": "object",
@@ -2398,7 +2412,8 @@
         "devices": {"type": "list<PrivacyDevice>", "required": true, "doc": "The account's devices that said whether they follow the synced values, this one included once joined; an own device not listed is on an older build."},
         "joined": {"type": "bool", "required": true, "doc": "This device's values joined the account's (the first read after the update is done)."},
         "local": {"type": "bool", "required": true, "doc": "This device keeps its own values (`privacy_local`)."},
-        "values": {"type": "PrivacyValues", "required": true, "doc": "Each privacy choice's effective value for the account on this device, as the gates and the host read it: the account's own value; where it has none, the installation's until `joined`, the key's default after (calls_from_strangers following messages_from_strangers). Since 1.4.0."}
+        "sources": {"type": "PrivacySources", "required": true, "doc": "Where each value of `values` comes from. Since 1.4.0."},
+        "values": {"type": "PrivacyValues", "required": true, "doc": "Each privacy choice's effective value for the account on this device, the one the gates use now, in every state of the account (before its first read, while that read fails, joined, `privacy_local`, disabled, anonymous, on a server without PEP): the account's own value; where it has none, the installation's until `joined` (for ever on an account that never reads the verified tier), the key's default after (calls_from_strangers following messages_from_strangers). A host shows these and never resolves `setting get -acc`'s \"\" itself. Since 1.4.0."}
       }
     },
     "PrivacyValues": {

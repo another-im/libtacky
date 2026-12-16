@@ -44,7 +44,8 @@ Changed
   `privacy_local` (an account setting, never synced) keeps a device's own
   values, and turned off again takes the account's without putting any. `setting privacy_status` names the devices that
   follow, so a host can say which device is on an older build, and each
-  key's effective value (`values`), so a host never resolves "" itself. The
+  key's effective value (`values`) and its source (`sources`: account,
+  installation or default), so a host never resolves "" itself. The
   installation's value stays the starting value of an account that has
   none, deciding until the account's first read; after it an unset
   account value is the key's default on every device. A write without

@@ -649,9 +649,11 @@ account's value is the whole truth on every device, and an unset value
 key's unset column above, never this installation's value. An account
 that never reads the verified tier (an anonymous one, one with no OMEMO
 identity, one on a server without PEP) keeps the installation's value.
-`setting privacy_status -acc A` gives each key's effective value
-(`values`) and whether the account joined (`joined`), so a host never
-resolves an unset value itself. A write without `-acc` (a host of before 1.4.0) sets
+`setting privacy_status -acc A` gives each key's effective value, the
+one the gates use now in every state of the account (`values`, 0 or 1),
+where it comes from (`sources`: `account`, `installation` or `default`)
+and whether the account joined (`joined`), so a host never resolves an
+unset value itself. A write without `-acc` (a host of before 1.4.0) sets
 every account's value too, a disabled account's included, but only when
 it changes the installation's value: a host that writes the same value
 again at every start does not undo a choice synced since. The

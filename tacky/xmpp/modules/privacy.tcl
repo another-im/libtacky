@@ -101,6 +101,22 @@ proc tacky_privacy_value {client key} {
     [$client cget -owner] setting get -key $key
 }
 
+# Where the value the gates use for privacy choice $key of $client's
+# account comes from: `account` (its own value), `installation` (the
+# account has none and has not joined the store: before its first read,
+# while the read fails, or for ever where it never reads the verified tier,
+# as an anonymous account, one with no OMEMO identity or on a server
+# without PEP) or `default` (unset: the key's default, calls_from_strangers
+# following messages_from_strangers; after the join, or nothing set).
+proc tacky_privacy_source {client key} {
+    if {![catch {$client setting get -key $key} v] && $v ne ""} { return account }
+    if {![catch {$client setting get -key sync_moved:$::tacky_privacy::TYPE} m] && $m eq "1"} {
+        return default
+    }
+    if {![catch {[$client cget -owner] setting get -key $key} v] && $v ne ""} { return installation }
+    return default
+}
+
 # The effective value of privacy choice $key for $client's account, 0 or
 # 1: tacky_privacy_value with unset resolved (the key's default,
 # calls_from_strangers following messages_from_strangers), what a host
@@ -401,9 +417,12 @@ tacky::type tacky_privacy {
             }
         }
         set values [dict create]
+        set sources [dict create]
         foreach key [dict keys $::tacky_privacy::KEYS] {
             dict set values $key [tacky_privacy_effective $client $key]
+            dict set sources $key [tacky_privacy_source $client $key]
         }
-        dict create joined [$self Moved] local [$self Local] devices $devices values $values
+        dict create joined [$self Moved] local [$self Local] devices $devices \
+            values $values sources $sources
     }
 }

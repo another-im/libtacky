@@ -548,15 +548,41 @@ test privacy-a-device-where-nothing-was-chosen-never-takes-an-unverified-device-
         list $a [pv_own room_markers_public] [pv_entry room_markers_public]
     } -result {{1 {}} {} -}
 
-test privacy-status-gives-each-choice-s-effective-value {setting privacy_status -acc gives each privacy choice's effective value, so a host never resolves unset itself: before the first read an empty account value is the installation's, after it the key's default, calls_from_strangers following messages_from_strangers} \
+# {value source} of each of $keys in setting privacy_status -acc $acc.
+proc pv_eff {acc keys} {
+    set st [tacky setting privacy_status -acc $acc]
+    lmap k $keys { list [dict get $st values $k] [dict get $st sources $k] }
+}
+
+test privacy-status-gives-each-choice-s-effective-value-in-every-state {setting privacy_status -acc gives the value each gate uses now and where it comes from: before the first read and while it fails an empty account value is the installation's; joined, a chosen value is the account's and one never chosen the default; an unset synced after the join is the default even where the installation holds another value; under privacy_local the account's own} \
     {*}$pv_env -body {
+        set keys {send_chat_markers messages_from_strangers send_chat_states calls_from_strangers room_markers_public}
         tacky setting set -key send_chat_markers -value 0
+        tacky setting set -key send_chat_states -value 0
         $::_client setting set -key send_chat_markers -value ""
-        set before [dict get [tacky setting privacy_status -acc $acc] values]
+        $::_client setting set -key send_chat_states -value ""
+        set before [pv_eff $acc $keys]
         set o [pv_up_unjoined]
+        pv_from $o room_markers_public 1
+        set failed [pv_eff $acc $keys]
         pv_join
-        set after [dict get [tacky setting privacy_status -acc $acc] values]
-        list [dict get $before send_chat_markers] [dict get $before messages_from_strangers] \
-            [dict get $before calls_from_strangers] [dict get $before send_chat_states] \
-            [dict get $after send_chat_markers] [dict get $after contacts_first] [dict get $after send_idle]
-    } -result {0 1 1 1 0 0 1}
+        set joined [pv_eff $acc $keys]
+        pv_from $o send_chat_states "" 1
+        set unset [pv_eff $acc {send_chat_states}]
+        $::_client setting set -key privacy_local -value 1
+        $::_client setting set -key send_chat_states -value 0
+        set local [pv_eff $acc {send_chat_states}]
+        list $before $failed $joined $unset $local
+    } -result {{{0 installation} {1 installation} {0 installation} {1 default} {0 default}} {{0 installation} {1 installation} {0 installation} {1 default} {0 default}} {{0 account} {1 account} {0 account} {1 default} {1 account}} {{1 default}} {{0 account}}}
+
+test privacy-status-gives-a-disabled-account-s-effective-values {an account that is disabled (and never read the store) gets its values from the installation where it holds none of its own, and from itself where it does} \
+    {*}$pv_env -body {
+        tacky account add -acc other@example.com -password pw -enabled 0
+        tacky setting set -key send_chat_markers -value 0
+        tacky setting set -acc other@example.com -key send_chat_markers -value 1
+        tacky setting set -acc other@example.com -key send_chat_states -value ""
+        tacky setting set -key room_markers_public -value 1
+        tacky setting set -acc other@example.com -key room_markers_public -value ""
+        list [dict get [tacky setting privacy_status -acc other@example.com] joined] \
+            [pv_eff other@example.com {send_chat_markers room_markers_public send_chat_states messages_from_strangers}]
+    } -result {0 {{1 account} {1 installation} {1 default} {1 installation}}}

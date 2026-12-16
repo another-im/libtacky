@@ -2,7 +2,7 @@
 
 Generated from `schema/tacky.schema.json` and `docs/` by `make handbook`. Do not edit.
 
-libtacky is a headless XMPP client: a host drives it with requests and gets back replies and events. Schema version 1: 72 modules, 688 methods, 245 events, 252 types.
+libtacky is a headless XMPP client: a host drives it with requests and gets back replies and events. Schema version 1: 72 modules, 688 methods, 245 events, 253 types.
 
 ## Contents
 
@@ -763,8 +763,12 @@ Installation-wide settings, a key/value store the host reads and writes, and the
     setting trust_certificate {host: string, sha256: string}    -> CertificatePin
     setting untrust_certificate {host: string}                  -> string
 
-    PrivacyStatus = {devices: [PrivacyDevice], joined: bool, local: bool, values: PrivacyValues, ...}
+    PrivacyStatus = {devices: [PrivacyDevice], joined: bool, local: bool, sources: PrivacySources,
+                     values: PrivacyValues, ...}
     PrivacyDevice = {dev: int, local: bool, ...}
+    PrivacySources = {calls_from_strangers: string, contacts_first: string,
+                      messages_from_strangers: string, room_markers_public: string,
+                      send_chat_markers: string, send_chat_states: string, send_idle: string, ...}
     PrivacyValues = {calls_from_strangers: bool, contacts_first: bool,
                      messages_from_strangers: bool, room_markers_public: bool,
                      send_chat_markers: bool, send_chat_states: bool, send_idle: bool, ...}
@@ -833,9 +837,11 @@ The typed keys (`setting set` refuses a value outside its type and bounds; read-
 - `trust_certificate`: Pin the exact certificate a `setting <CertificateUntrusted>` named for its host, for the requests of no account, until removed; an exception held there ends. As `account trust_certificate`: only that certificate is accepted, and the handshake's signature is still checked. Nothing is retried: the host repeats the request it made. The browser build cannot honour it.
 - `untrust_certificate`: Forget the installation's pin and exception for the host: its next certificate is judged as any other.
 
-`PrivacyStatus`: Since 1.4.0. An account's privacy choices on this device (`setting privacy_status`). `devices`: The account's devices that said whether they follow the synced values, this one included once joined; an own device not listed is on an older build. `joined`: This device's values joined the account's (the first read after the update is done). `local`: This device keeps its own values (`privacy_local`). `values`: Each privacy choice's effective value for the account on this device, as the gates and the host read it: the account's own value; where it has none, the installation's until `joined`, the key's default after (calls_from_strangers following messages_from_strangers). Since 1.4.0.
+`PrivacyStatus`: Since 1.4.0. An account's privacy choices on this device (`setting privacy_status`). `devices`: The account's devices that said whether they follow the synced values, this one included once joined; an own device not listed is on an older build. `joined`: This device's values joined the account's (the first read after the update is done). `local`: This device keeps its own values (`privacy_local`). `sources`: Where each value of `values` comes from. Since 1.4.0. `values`: Each privacy choice's effective value for the account on this device, the one the gates use now, in every state of the account (before its first read, while that read fails, joined, `privacy_local`, disabled, anonymous, on a server without PEP): the account's own value; where it has none, the installation's until `joined` (for ever on an account that never reads the verified tier), the key's default after (calls_from_strangers following messages_from_strangers). A host shows these and never resolves `setting get -acc`'s "" itself. Since 1.4.0.
 
 `PrivacyDevice`: Since 1.4.0. A device of the account that follows the synced privacy choices or keeps its own (`setting privacy_status`). `dev`: Its OMEMO device id. `local`: It keeps its own values (`privacy_local`).
+
+`PrivacySources`: Since 1.4.0. Where each effective privacy value of `PrivacyStatus.values` comes from: `account` (the account's own value, `setting get -acc`), `installation` (the account has none and has not joined: `setting get` without -acc) or `default` (unset: the key's default; for calls_from_strangers following messages_from_strangers). `calls_from_strangers`: account, installation or default. `contacts_first`: account, installation or default. `messages_from_strangers`: account, installation or default. `room_markers_public`: account, installation or default. `send_chat_markers`: account, installation or default. `send_chat_states`: account, installation or default. `send_idle`: account, installation or default.
 
 `PrivacyValues`: Since 1.4.0. The effective value of each of an account's privacy choices on this device (`PrivacyStatus.values`): what a host shows, so it never resolves unset itself. `calls_from_strangers`: A stranger may ring. `contacts_first`: Ask a stranger to add us before writing to them. `messages_from_strangers`: A stranger's one-to-one message is kept. `room_markers_public`: Read markers to a room that is not private too. `send_chat_markers`: Send read markers and receipts. `send_chat_states`: Send typing notifications. `send_idle`: Our presence carries our idle time.
 
