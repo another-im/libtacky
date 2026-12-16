@@ -56,6 +56,11 @@ foreach acc $::ACCS {
     tacky account add -acc $acc -password secret-[lindex [split $acc @] 0]
 }
 foreach acc $::ACCS { up $acc }
+# An account of the installation that is never enabled (its privacy values
+# must still be the installation's after the update).
+if {![info exists env(UPG_ACCS)] || $env(UPG_ACCS) eq ""} {
+    catch {tacky account add -acc $::FRIAR -password secret-friar}
+}
 upg_log "accounts up: [tacky account list]"
 
 # ---- OMEMO peers ----------------------------------------------------------

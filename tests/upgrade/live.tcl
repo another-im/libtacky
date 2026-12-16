@@ -104,6 +104,13 @@ proc bot_round {acc text} {
     list [dict get $m encryption] [dict getdef $m omemo_profiles ""]
 }
 
+proc eff {acc k} {
+    lassign [try_call setting privacy_status -acc $acc] st r
+    if {$st ne "OK"} { return "ERR $r" }
+    set v [dict getdef [dict get $r values] $k absent]
+    if {[catch {expr {$v ? 1 : 0}} b]} { return $v }
+    return $b
+}
 proc snap_omemo_live {} {
     set d [dict create own_fingerprint [lindex [try_call omemo own_fingerprint -acc $::JUL] 1]]
     set tl [lindex [try_call omemo trust_list -acc $::JUL -jid $::BOT] 1]
@@ -152,6 +159,7 @@ switch -- $PHASE {
         check live-new-unlocked unlocked [tacky storage status] High
         foreach k $::PRIVACY_KEYS {
             check live-new-$k-before-sync 0 [tacky_privacy_value [client_of $::JUL] $k] High
+            check live-new-$k-effective-before-sync 0 [eff $::JUL $k] High
         }
         catch {[client_of $::JUL] configure -enabled 1}
         check live-new-signs-in 1 [await_up $::JUL] High
@@ -179,7 +187,7 @@ switch -- $PHASE {
         }
         foreach k $::PRIVACY_KEYS {
             check live-new-$k-after-sync 0 [tacky_privacy_value [client_of $::JUL] $k] High
-            check live-new-$k-host-reads 0 [lindex [try_call setting get -acc $::JUL -key $k] 1] Medium
+            check live-new-$k-effective-after-sync 0 [eff $::JUL $k] High
         }
         foreach t {mute chatpins privacy omemo-chats omemo-trust} {
             catch {res INFO live-new-sync-moved-$t "" [[client_of $::JUL] setting get -key sync_moved:$t]}

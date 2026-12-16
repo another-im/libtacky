@@ -27,6 +27,8 @@ set ::ROM   romeo@montague.lit
 set ::MER   mercutio@verona.lit
 set ::TYB   tybalt@verona.lit
 set ::ROOM  hall@rooms.capulet.lit
+# an account added and never enabled
+set ::FRIAR friar@capulet.lit
 set ::ACCS  [list $::JUL $::NUR]
 set ::RES(juliet@capulet.lit) balcony
 set ::RES(nurse@capulet.lit) kitchen

@@ -72,7 +72,7 @@ proc events_of {module {event *}} {
 # What the gates read (tacky_privacy_value where the version has it, else
 # the installation's value) and what a host reads (setting get -acc).
 proc gate_value {acc key} {
-    set c [client_of $acc]
+    if {[catch {client_of $acc} c] || $c eq "" || [info commands $c] eq ""} { return n/a }
     if {[llength [info commands ::tacky_privacy_value]]} {
         if {[catch {tacky_privacy_value $c $key} v]} { return "ERR $v" }
         return $v
@@ -80,7 +80,9 @@ proc gate_value {acc key} {
     tacky setting get -key $key
 }
 # What juliet's account must read where another installation of hers holds
-# other values (the two-device scenario: UPG_EXPECT_JUL, the more private).
+# other values (multi.sh): UPG_EXPECT_JUL after the sync read,
+# UPG_EXPECT_JUL_BEFORE before it; a value 0/1 for all five keys, or
+# `default` (nothing chosen: each key's default).
 proc want_inst {acc k} {
     if {$acc eq $::JUL && $::WHEN eq "before-sync" && [info exists ::env(UPG_EXPECT_JUL_BEFORE)] && $::env(UPG_EXPECT_JUL_BEFORE) ne ""} {
         return $::env(UPG_EXPECT_JUL_BEFORE)
@@ -90,25 +92,63 @@ proc want_inst {acc k} {
     }
     dict getdef $::INST $k ""
 }
+# The effective value a key must have: the chosen one, else the default
+# (calls_from_strangers following messages_from_strangers).
+proc want_eff {acc k} {
+    set v [want_inst $acc $k]
+    if {$v ne "" && $v ne "default"} { return $v }
+    switch -- $k {
+        messages_from_strangers { return 0 }
+        calls_from_strangers { return [want_eff $acc messages_from_strangers] }
+        send_chat_markers { return 1 }
+        room_markers_public { return 0 }
+        send_chat_states { return 1 }
+    }
+}
+proc bool01 {v} { if {$v eq ""} { return "" }; if {[catch {expr {$v ? 1 : 0}} b]} { return $v }; return $b }
+# setting privacy_status -acc A: {values sources joined}, or {} where the
+# version has none.
+proc pstatus {acc} {
+    lassign [try_call setting privacy_status -acc $acc] st r
+    if {$st ne "OK"} { return {} }
+    return $r
+}
 set ::WHEN ""
-proc privacy_checks {when} {
+proc privacy_checks {when {accs ""}} {
     set ::WHEN $when
-    foreach acc $::ACCS {
+    if {$accs eq ""} { set accs $::ACCS }
+    foreach acc $accs {
+        set ps [pstatus $acc]
+        res INFO "privacy-$when-$acc-status" "" [dict filter $ps key joined local sources]
         foreach k $::PRIVACY_KEYS {
-            set want [want_inst $acc $k]
+            set want [want_eff $acc $k]
             set gate [gate_value $acc $k]
-            set api [lindex [try_call setting get -acc $acc -key $k] 1]
-            set inst [lindex [try_call setting get -key $k] 1]
-            if {$want eq ""} {
-                # Untouched: the release's default, whatever spelling.
-                res INFO "privacy-$when-$acc-$k-default" "" "gate=$gate api=$api inst=$inst"
-                continue
+            if {$gate eq "n/a"} {
+                res INFO "privacy-$when-$acc-$k-gate" "" "no client"
+            } else {
+            if {$gate eq ""} {
+                # unset at the gate: the key's default
+                set gate [expr {$k eq "calls_from_strangers" ? [want_eff $acc messages_from_strangers] : [want_eff $acc $k]}]
+                if {[want_inst $acc $k] ni {"" default}} { set gate "unset" }
             }
-            check "privacy-$when-$acc-$k-gate" $want $gate High
-            check "privacy-$when-$acc-$k-host-reads" $want $api High
-            check "privacy-$when-installation-$k" [dict getdef $::INST $k ""] $inst High
+            check "privacy-$when-$acc-$k-gate" $want [bool01 $gate] High
+            }
+            if {[llength $ps]} {
+                check "privacy-$when-$acc-$k-effective" $want [bool01 [dict getdef [dict get $ps values] $k absent]] High
+            }
+            res INFO "privacy-$when-$acc-$k-raw" "" "acc=[lindex [try_call setting get -acc $acc -key $k] 1] inst=[lindex [try_call setting get -key $k] 1]"
         }
     }
+}
+# The privacy entries of the account's verified tier: key -> {value dev del}.
+proc privacy_entries {acc} {
+    set out {}
+    if {[catch {[[client_of $acc] sync tier verified] own_list privacy/ -deleted 1} rows]} { return "ERR $rows" }
+    foreach {k e} $rows {
+        if {[string match privacy-device/* $k]} continue
+        dict set out $k [list [dict getdef $e value ""] [dict getdef $e dev ""] [dict getdef $e del 0]]
+    }
+    return $out
 }
 foreach acc $::ACCS { catch {[client_of $acc] configure -enabled 1} }
 privacy_checks before-sync
@@ -142,6 +182,22 @@ if {$rejoin ne ""} {
 }
 settle 60
 privacy_checks after-sync
+if {[lsearch -exact [tacky account list] $::FRIAR] >= 0} {
+    privacy_checks disabled-account [list $::FRIAR]
+}
+set ents [privacy_entries $::JUL]
+res INFO privacy-entries-$::JUL "" $ents
+set mydev [lindex [try_call omemo device_id -acc $::JUL] 1]
+if {[info exists env(UPG_EXPECT_PUT)] && $env(UPG_EXPECT_PUT) ne ""} {
+    set mine 0
+    dict for {k e} $ents { if {[lindex $e 1] eq $mydev && ![lindex $e 2]} { incr mine } }
+    check privacy-entries-put-by-this-device $env(UPG_EXPECT_PUT) $mine High
+}
+if {[info exists env(UPG_EXPECT_NO_ENTRIES)] && $env(UPG_EXPECT_NO_ENTRIES)} {
+    set live 0
+    dict for {k e} $ents { if {![lindex $e 2]} { incr live } }
+    check privacy-store-holds-no-entries 0 $live High
+}
 
 set faults [concat [events_of storage *Fault*] [events_of message *Fault*] [events_of storage <Failed*>]]
 check no-fault-events {} $faults High

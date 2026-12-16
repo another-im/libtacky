@@ -8,7 +8,7 @@
 proc want_of {key {acc ""}} {
     if {$acc eq ""} { set acc $::JUL }
     set v [want_inst $acc $key]
-    if {$v ne ""} { return $v }
+    if {$v ni {"" default}} { return $v }
     switch -- $key {
         messages_from_strangers { return 0 }
         calls_from_strangers { return [want_of messages_from_strangers $acc] }
