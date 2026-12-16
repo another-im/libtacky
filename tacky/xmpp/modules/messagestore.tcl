@@ -6614,8 +6614,10 @@ proc poll_view {row sets} {
     }
     set total [dict size $votes]
     set results 0
-    # The creator's word: its close's tallies, else its answer to our
-    # <poll-results/> while no reaction came after it. A https://ns.another.im/poll/0
+    # The creator's word: its close's tallies, else, while the poll is
+    # open, its answer to our <poll-results/> while no reaction came after
+    # it (a closed poll whose close gave no tallies shows the votes read,
+    # not an earlier answer: issue #95). A https://ns.another.im/poll/0
     # poll of 1.1.x kept results as {total N options {{id I voters V}}}.
     set tallies ""
     set old [dict getdef $p results ""]
@@ -6627,7 +6629,8 @@ proc poll_view {row sets} {
         } else {
             set tallies $old
         }
-    } elseif {[dict exists $p answer] && $newest <= [dict get $p answer at]} {
+    } elseif {![string is true -strict [dict getdef $p closed 0]]
+            && [dict exists $p answer] && $newest <= [dict get $p answer at]} {
         set tallies [dict get $p answer tallies]
     }
     if {$tallies ne ""} {

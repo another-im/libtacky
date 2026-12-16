@@ -136,6 +136,11 @@ rules, as for any reaction).
 
 An unknown poll is answered `item-not-found` (type cancel).
 
+The IQ is not encrypted. For a poll that went encrypted (its `<poll/>`
+inside the envelope) libtacky answers each `<tally/>` with `emoji` and
+`count` only, no `label`: the asker holds the option texts from the poll
+it read, and matches tallies by emoji (as it does every answer).
+
 Inside OMEMO the `<poll/>`, `<poll-closed/>` and their fallbacks are content:
 inside the XEP-0420 envelope of OMEMO 2 with the body; `<store/>` stays
 outside. OMEMO 0.3 carries the body alone, which is the fallback text. A
@@ -202,7 +207,16 @@ reaction goes as the reactions module sends every reaction (in the clear).
 - A `<poll-results/>` get is answered for a poll of ours in the room it
   names when the asker's bare JID is the real JID of one of the room's
   occupants as the room shows them now; anyone else, or a poll not ours,
-  gets `item-not-found`.
+  gets `item-not-found`. A poll of ours that went encrypted is answered
+  without labels (§3.4).
+- The creator's answer is kept on the poll (`answer`) and counts while the
+  poll is open and no reaction is newer than it. An answer saying closed
+  closes a poll that came in the clear (where the poll row has the
+  creator's occupant id, not a nick match); it never closes one that came
+  encrypted: that takes the creator's `<poll-closed/>` inside the same
+  encryption. A poll closed by an answer takes the tallies of a verified
+  close that comes later (a close of a poll closed by a close changes
+  nothing).
 - A room's poll of someone else's stored more than a minute after it was
   sent (from an archive, a late join) and not closed has its creator asked
   for the tally, as `polls results` does, once a session, where the room
@@ -221,8 +235,10 @@ reactions count once, as a replaced vote). Reactions of other emojis count
 for nothing. `total` is the number of voters (each once).
 
 The counts are the creator's when it gave them: a closed poll's are its
-close's tallies (or a 1.1.x poll's closed results); else the creator's
-answer while no reaction is newer than it; else the reactions'.
+close's tallies (or a 1.1.x poll's closed results); else, while the poll
+is open, the creator's answer while no reaction is newer than it; else the
+reactions' (so a closed poll whose close gave no tallies shows the
+reactions, not an earlier answer).
 
 `Poll`: `id`, `question`, `description`, `options` (each `emoji`, `label`,
 `count`, `voters`), `allow_multiple`, `hide_results`, `deadline`, `closed`,
@@ -260,7 +276,11 @@ both ends hold the reactions).
 - A results answer is the creator's word, asked of the real JID the room
   shows for it, and only tallies of the poll's emojis are kept.
 - The results IQ is answered to the room's occupants only, so a poll's
-  tally does not leave the room.
+  tally does not leave the room's members. It is a clear IQ, readable and
+  writable by the servers on its path: for an encrypted poll it carries no
+  option text, and its word on closing is ignored (only the sealed close
+  closes such a poll). Its counts are no secret (the votes are clear
+  reactions) and are as forgeable as the votes.
 - Limits bound what a poll costs to store and draw; the archive and creator
   questions are at most 64 a session.
 

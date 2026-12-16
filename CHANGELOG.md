@@ -30,6 +30,14 @@ Fixed
   first catch-up was over, a second sender that drew the same pre-key as
   the first was unreadable. A store made during the catch-up (a first
   connection, a renewed identity) now holds them until it settles.
+- **The results IQ of an encrypted poll (issue #95).** The
+  `<poll-results/>` IQ goes in the clear: for a room's poll that went
+  under OMEMO 2 its answer now names the options by emoji alone, without
+  the option texts the envelope hid, and a clear answer saying closed no
+  longer closes such a poll (its creator's sealed `<poll-closed/>` does,
+  and a store where an answer closed one takes that close's tally). A
+  closed poll whose close carries no tally shows the votes read, not an
+  earlier answer's count. A late reader still sees the room's count.
 
 ## 1.4.0-rc6 — 2026-12-16
 
