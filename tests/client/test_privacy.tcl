@@ -436,3 +436,16 @@ test privacy-a-client-with-no-installation-behind-it-joins-nothing {a client bui
         list [c sync moved privacy] [c setting get -key messages_from_strangers] \
             [catch {tacky_privacy_value c messages_from_strangers}]
     } -result {0 {} 1}
+
+test privacy-the-store-s-unset-winning-over-the-installation-s-value-is-told {at the first read a verified device's unset (a tombstone) is more private than the installation's 1 of before the update: the account's stored value stays "" but its gate moves from 1 to the default, and the host is told once, as a synced change with that device} \
+    {*}$pv_env -body {
+        tacky setting set -key messages_from_strangers -value 1
+        $::_client setting set -key messages_from_strangers -value ""
+        set before [tacky_privacy_value $::_client messages_from_strangers]
+        set o [pv_up_unjoined]
+        pv_from $o messages_from_strangers "" 1
+        set ::pv_changed {}
+        pv_join
+        list $before [tacky_privacy_value $::_client messages_from_strangers] \
+            [pv_own messages_from_strangers] [pv_changes messages_from_strangers]
+    } -result {1 {} {} {{messages_from_strangers {} synced 1 dev 777}}}

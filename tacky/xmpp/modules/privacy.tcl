@@ -314,7 +314,9 @@ tacky::type tacky_privacy {
                     && ($key ni $dark || [Rank $key $win] == 0)} {
                 $self Put $key $win
             }
-            if {$win ne [$self Own $key]} {
+            # Told also where the stored string stays (the store's unset over
+            # the installation's value): the gate moved all the same.
+            if {$win ne [$self Own $key] || [Rank $key $win] != [Rank $key $mine]} {
                 if {[Rank $key $win] != [Rank $key $mine]} {
                     $self Write $key $win [dict get $e dev]
                 } else {
