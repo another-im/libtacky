@@ -2037,6 +2037,14 @@ tacky::type tacky_omemo {
         set Device $dev
         set Rotated [tacky::clock seconds]
         $self Save ratchet own
+        # A new identity is made once our lists answered, after the account
+        # walk began (a first connection; a renewal inside a walk): the
+        # walk's hold (OnCatchupStarted) found no store, and each key
+        # exchange leaves the holding to the walk (SpentGrace). The new
+        # store holds now, once its rows are written, or a second sender on
+        # a pre-key the first spent reads as crypto until the walk settles
+        # (issue #97).
+        if {$AccountWalk} { $self HoldSpentPrekeys 1 }
         $self LoadDevices
         # device_id answered 0 until now, and a new account's lists can answer
         # after <CatchupDone>.

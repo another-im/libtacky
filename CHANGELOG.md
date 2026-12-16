@@ -13,6 +13,14 @@ Fixed
   waits for the room's answer, as its live events do, and a row stored
   without an occupant id takes its author's correction by the id its
   stanza carries once the room vouches for them.
+- **A new OMEMO identity holds a spent one-time pre-key in its first
+  catch-up (issue #97).** A new installation makes its key store only once
+  our device lists answer, after the account's catch-up began, so the
+  catch-up's hold of the pre-keys key exchanges spend (1.3.0-rc9) found no
+  store, and each exchange left the holding to the catch-up: until that
+  first catch-up was over, a second sender that drew the same pre-key as
+  the first was unreadable. A store made during the catch-up (a first
+  connection, a renewed identity) now holds them until it settles.
 
 ## 1.4.0-rc6 — 2026-12-16
 
