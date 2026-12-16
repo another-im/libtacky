@@ -11174,7 +11174,7 @@
             "uri": {"type": "string", "required": true, "doc": "The xmpp:JID?trust-message;... URI."}
           },
           "reply": "list<int>",
-          "notes": "Reserved in the API at 1.1.6, implemented since 1.2.0: a key no device of the JID holds yet is kept and applied when that device first comes; each trust is `trust`'s, so with auto_trust on it goes out as a trust message. Errors: {OMEMO NOT_READY}, {OMEMO BAD_URI} for a URI that is not a Trust Message URI, names no JID or carries keys of another encryption than urn:xmpp:omemo:2."
+          "notes": "Reserved in the API at 1.1.6, implemented since 1.2.0: a key no device of the JID holds yet is kept and applied when that device first comes; each trust is `trust`'s, so with auto_trust on it goes out as a trust message. Errors: {OMEMO NOT_READY}, {OMEMO BAD_URI} for a URI that is not a Trust Message URI, names no JID or carries keys of another encryption than urn:xmpp:omemo:2. Since 1.4.0 a trust in the URI does not lift a device the user declined (untrusted, here or synced): the URI's keys were not compared one by one, so the user takes a refusal back themselves; a distrust still applies, and a key kept for a device yet to come does not lift a refusal chosen for that device before its key came."
         },
         "auto_trust": {
           "kind": "request",
@@ -13975,7 +13975,7 @@
         },
         "scan": {
           "kind": "request",
-          "doc": "The code the other device shows, scanned here (or pasted): it must name this account and carry the key pinned here for the session's device, or be a XEP-0434 trust-message URI that, applied (`omemo apply_trust_uri`), leaves that device verified. The device is then marked verified here; when the code carries this session's `verify` and `vsec` and the session is `ready`, the other device is told (`<scanned/>`, a MAC under the code's secret) and verifies this one: `done` and `mutual`. Otherwise it is `done` one way.",
+          "doc": "The code the other device shows, scanned here (or pasted): it must name this account and carry the key pinned here for the session's device, or be a XEP-0434 trust-message URI whose trust= keys hold that key (and whose distrust= ones do not); such a URI is read before anything is applied, and one refused changes no trust and keeps no key (since 1.4.0). The device is then marked verified here, and the rest of a trust-message URI applied as `omemo apply_trust_uri` does; when the code carries this session's `verify` and `vsec` and the session is `ready`, the other device is told (`<scanned/>`, a MAC under the code's secret) and verifies this one: `done` and `mutual`. Otherwise it is `done` one way.",
           "since": "1.4.0",
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
