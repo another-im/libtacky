@@ -155,15 +155,34 @@ tacky::type tacky_setting {
         }
         array set opts $args
         tacky_setting_check $opts(-key) $opts(-value)
+        $self put $opts(-key) $opts(-value)
+    }
+
+    # put KEY VALUE ?-synced 1 -dev D?: the write `set` makes once the value
+    # passed its check, the extra words told with <Changed> (an account's
+    # privacy choice another device of the account set, privacy.tcl).
+    method put {key value args} {
         set ::tacky_setting::Memo {}
         # Committed rather than merely submitted: a setting has no ack to gate,
         # and a UI that writes a preference and immediately reads it back must
         # not see the old value.
-        $options(-store) commit [list [$self PutOp $opts(-key) $opts(-value)]]
-        $options(-owner) emit setting <Changed> -key $opts(-key) -value $opts(-value)
+        $options(-store) commit [list [$self PutOp $key $value]]
+        $options(-owner) emit setting <Changed> -key $key -value $value {*}$args
         if {$options(-onchange) ne ""} {
-            {*}$options(-onchange) $opts(-key) $opts(-value)
+            {*}$options(-onchange) $key $value
         }
+    }
+
+    # privacy_status -acc A: the account's privacy choices on this device
+    # (privacy.tcl): whether they joined the account's, whether this device
+    # keeps its own, and the devices that said which.
+    tackymethod privacy_status {args} {
+        set other [$self ForAccount {*}$args]
+        if {$other ne ""} { return [$other privacy_status] }
+        if {$options(-account) eq ""} {
+            error "setting privacy_status: an account's (-acc)"
+        }
+        $options(-owner) privacy status
     }
 
     # pull -event <Changed> -key K  (-event ignored - setting has one event)

@@ -98,9 +98,10 @@
 #       as del 1); an error in CMD is logged, never raised to the store
 #   $T ready                    -> 1 once this session's read is in (or the
 #       store is local: no OMEMO identity, no PEP)
-#   $T blocked KEY              -> 1 when the read left KEY's bucket unknown
+#   $T blocked KEY ?UNVERIFIED? -> 1 when the read left KEY's bucket unknown
 #       here (not openable, UNREADABLE or UNVERIFIED, or its fetch failed):
-#       the node may hold an entry this device has not seen
+#       the node may hold an entry this device has not seen; UNVERIFIED 0
+#       leaves the UNVERIFIED buckets out
 #   $T failed                   -> 1 when the read got an error other than
 #       item-not-found (the store is ready all the same, as an empty node)
 #   bus sync:<Settled> -tier NAME -state ready|local
@@ -989,11 +990,15 @@ tacky::type tacky_sync {
     # node could not be opened (not sealed to this device yet, its signer's
     # key not in, or, on a verified-signer tier, an own device not verified
     # here signed it) or not fetched (failed). The node may hold an entry
-    # of KEY this device has not seen.
-    method blocked {key} {
+    # of KEY this device has not seen. With $unverified 0 a bucket left out
+    # for its unverified signer does not count: what it holds is never
+    # taken here anyway (privacy.tcl, which would otherwise wait for good
+    # on a device the user never verifies).
+    method blocked {key {unverified 1}} {
         if {$ReadFailed} { return 1 }
         set bid [BidOf tacky $key]
-        expr {[dict exists $UnreadBids $bid] || [dict exists $Unverified $bid] || [dict exists $FailedBids $bid]}
+        expr {[dict exists $UnreadBids $bid] || ($unverified && [dict exists $Unverified $bid])
+              || [dict exists $FailedBids $bid]}
     }
 
     # 1 when this session's read of the node got an error other than

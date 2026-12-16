@@ -66,10 +66,14 @@ proc tiers_open {node id o} {
         [::drafts_h::inner $item] [dict get $o dev] [dict get $o priv]
 }
 
-# {ns key value del} of every entry of a bucket's plaintext.
+# {ns key value del} of every entry of a bucket's plaintext, but the
+# entries libtacky itself puts in the verified tier at a first read
+# (privacy.tcl's privacy/<key> and privacy-device/<dev>, the latter in a
+# bucket chosen by the device's random id).
 proc tiers_entries {xml} {
     if {$xml eq ""} { return {} }
     lmap e [xsearch [::tacky::core::xml::parse $xml] e] {
+        if {[xsearch $e -get @space] eq "tacky" && [string match privacy* [xsearch $e -get @k]]} continue
         list [xsearch $e -get @space] [xsearch $e -get @k] [xsearch $e -get body] \
             [expr {[xsearch $e -get @del] eq "1"}]
     }

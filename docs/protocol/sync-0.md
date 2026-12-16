@@ -80,7 +80,7 @@ rules a reader and a writer apply to the seal (§6):
 | tier | node | signer | recipients | holds | since |
 |---|---|---|---|---|---|
 | open | `https://ns.another.im/sync/0` | usable | usable | hosts' entries; libtacky's chat-list organisation and mute | 1.3.0 |
-| verified | `https://ns.another.im/sync/0#verified` | verified | usable | libtacky's security choices (trust, encryption, auto-download senders) | 1.4.0 |
+| verified | `https://ns.another.im/sync/0#verified` | verified | usable | libtacky's security choices (trust, encryption, auto-download senders) and the account's privacy choices (§7.6) | 1.4.0 |
 | secret | `https://ns.another.im/sync/0#secret` | verified | verified | the Matrix cross-signing seeds | 1.4.0 |
 
 *usable*: an own device OMEMO would encrypt to; *verified*: this device or
@@ -379,7 +379,7 @@ Rules:
 - Verified tier, signer `verified`: under blind trust a device the server
   adds to our device list is one OMEMO encrypts to, so it could read the
   open tier and write to it; it cannot write here. Trust decisions,
-  per-chat encryption and auto-download senders go here: such a device
+  per-chat encryption, auto-download senders and the privacy choices go here: such a device
   may read them (recipients `usable`), it cannot change them.
 - Secret tier, signer and recipients `verified`: nothing is sealed to a
   device the user has not verified; only the Matrix cross-signing seeds,
@@ -547,6 +547,8 @@ element a tombstone. Each type's lane fills in its row's details.
 | `omemo-trust/0` | verified | `omemo-trust/<jid>/<device>` | `{"fp":F,"state":S}` and `"blind":true` on an `undecided` that takes a verification back (the old `<device/>`'s attributes; `<jid>` bare, `<device>` the device id), at the decision's own stamp: `fp` the key's fingerprint, `state` `trusted`, `blind`, `untrusted`, `undecided` or `accepted`. Applied under omemo-trust-0.md §5's rules (same key, waiting for the pin, a verification kept, an entry about this device kept but never applied); a compacted accepted key is a tombstone just past its decision, which drops an older accepted key on the other devices and never a decision by hand | 1.4.0 |
 | `matrix-verified/0` | verified | `matrix-verified/<mxid>` | `{"master","signed"}`: the master key we verified and our user-signing key's signature of it (canonical JSON as a string; left out when there is none), at the verification's own stamp; the newer stamp wins per user as in the old list; a tombstone drops the verification (the user's devices keep their trust) | 1.4.0 |
 | `matrix-secrets/0` | secret | `matrix-secrets` | `{"master","self","user","backup"}`: the three seeds (base64 of 32 bytes) and the key backup's `<backup/>` as XML text (`version` and `key`, or `state='off'`; left out when there is none), at the newer of the seeds' and the backup's stamps; a tombstone is ignored. No device makes seeds while the tier's read failed or the key's bucket did not open there | 1.4.0 |
+| (none: installation settings) | verified | `privacy/<key>` | `0` or `1` (JSON numbers), the account's value of one privacy choice (§7.6); a tombstone is unset | 1.4.0 |
+| (none) | verified | `privacy-device/<dev>` | `{"local":b}`: device `<dev>` (its OMEMO device id) follows the `privacy/` entries (`false`) or keeps its own values (`true`), written at its first read after the update and when its switch changes; never deleted | 1.4.0 |
 | (marker) | the type's tier | `moved/<type>` | `{}`, never deleted (§7.5) | 1.4.0 |
 
 What stays outside: a room's XEP-0492 `<notify/>` and XEP-0469 `<pinned/>`
@@ -622,6 +624,67 @@ flowing both ways (`chats mute` and `chatlist pin` write neither, and a
 `mute/<room>` entry outranks the bookmark's setting). In the open node it
 finds `tacky` entries, which it keeps, merges and republishes unread; the
 verified and secret nodes it does not know.
+
+### 7.6 The privacy choices (since 1.4.0)
+
+The rows a host shows under "Unknown users" and "What the people you talk
+to see" say what others see of the account, not of a device (a contact
+cannot tell which device read a message), so they are the account's:
+
+| key | unset | the private value | read by |
+|---|---|---|---|
+| `messages_from_strangers` | `0` | `0` | libtacky |
+| `calls_from_strangers` | follows `messages_from_strangers` | `0` | libtacky |
+| `contacts_first` | `0` | `1` (ask a stranger to add us first) | the host |
+| `send_chat_markers` | `1` | `0` | libtacky |
+| `room_markers_public` | `0` | `0` | libtacky |
+| `send_chat_states` | `1` | `0` | libtacky |
+| `send_idle` | `1` | `0` | the host |
+
+Each is an account setting (`setting set -acc A`); the installation's
+value is the starting value of an account without its own, and a write
+without `-acc` (a host of before 1.4.0) sets every account's value too. The
+account's value goes into the verified tier as `privacy/<key>` and comes
+back from it, the newer `(ts, dev)` winning as for every entry, and an
+entry another device wrote is told once (`setting <Changed>` with `synced`
+and `dev`). Only this device or an own device the user verified can write
+the verified tier (§6): a device the server adds to our device list, or a
+forgotten one never verified, cannot turn a row on here. Such a device's
+entries are never opened as values here, so nobody is asked about them;
+the host's verification reminder is the way to bring that device in.
+
+The first read after the update. Devices already disagree, so once per
+device and account, at the verified tier's first read of a session
+(`moved/privacy`, the device's mark `sync_moved:privacy`): for each key the
+more private of this device's value (the account's, else the
+installation's, else the default) and the tier's wins; this device puts
+its value only where the tier holds none or a less private one, and takes
+the tier's where that is the more private. So the first device to update
+does not make its value the account's by being first: the account ends
+with the most private value of its updated devices. `calls_from_strangers`
+unset ranks between `0` and `1`. While the tier's read failed, or left one
+of the keys' buckets unreadable (not yet sealed to this device; a bucket
+of an unverified device does not count), nothing is put or taken and the
+next session tries again. Until then every value stays this device's own.
+
+A device that keeps its own rules. The account setting `privacy_local`
+(this device alone, never synced) at `1`: nothing is put, nothing taken,
+and the device's `privacy-device/` entry says so. Back at `0` the device
+takes the tier's value of each key it holds (told as above) and puts
+nothing, so a device that lived apart does not overwrite the others when
+it rejoins; a key the tier holds no entry for keeps this device's value.
+
+Mixed versions. A device of an older build keeps its installation values
+and ignores these entries; it writes no `privacy-device/` entry, so a host
+names it from `setting privacy_status` (the devices that wrote one) and
+the account's device list.
+
+Two windows are left. A change made on a device after it joined and a
+later device's first read can meet so that the later device's more private
+value wins over a deliberate change made in between (the rule cannot tell
+the two apart); and a bucket that was unverified at a device's first read
+and is verified later is merged by the newer stamp, not the more private
+value.
 
 ## 8. Interoperability
 

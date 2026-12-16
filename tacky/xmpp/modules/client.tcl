@@ -7,7 +7,7 @@ tacky::type tacky_client {
     # its <Ready> read of the seal keys goes out before their lists' reads.
     set mods {
         pubsub caps pte_seal bob message mam roster bookmarks presence avatar muc vcard
-        nick mood activity status tune geoloc chats chatlist author extdisco calls groupcall omemo file ibb jinglefile notify sync chatsync shared cleanup omemolink history verify blocking clients push
+        nick mood activity status tune geoloc chats chatlist author extdisco calls groupcall omemo file ibb jinglefile notify sync chatsync privacy shared cleanup omemolink history verify blocking clients push
         search adhoc disco captcha serverinfo mucsub mux
         ephemeral polls webxdc mtprotoapps
         stickers spaces otr mtproto matrix matrixrtc muxvoice microblog
@@ -854,7 +854,8 @@ tacky::type tacky_client {
         }
 
         install setting using tacky_setting $self.setting \
-            -store $store -account [$self account_id] -owner $self
+            -store $store -account [$self account_id] -owner $self \
+            -onchange [mymethod AccountSettingChanged]
 
         # Create IQ handler
         install iq using iq $self.iq -send-command [mymethod write] \
@@ -952,6 +953,12 @@ tacky::type tacky_client {
         if {![catch {$otr isSecretChat $jid} s] && $s} { return otr }
         if {$mtproto ne "" && ![catch {$mtproto Claims $jid} s] && $s} { return mtproto }
         return ""
+    }
+
+    # One of this account's settings was written: the privacy choices
+    # follow it into the sync store (privacy.tcl).
+    method AccountSettingChanged {key value} {
+        if {[$self has privacy]} { $privacy OnSetting $key $value }
     }
 
     # Whether this client is built with module MOD (`message`, `omemo`, ...):
