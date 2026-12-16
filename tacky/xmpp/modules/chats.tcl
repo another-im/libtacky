@@ -182,7 +182,7 @@ tacky::type tacky_chats {
         }
         $self ApplySharedPin $chat [dict create verdict sharedpin \
             timestamp [tacky::clock microseconds] clock local target_id $target action $action \
-            marker_id $oid by [$self OwnLabel $chat] own 1]
+            marker_id $oid by [$self OwnLabel $chat] own 1 sealed 1]
         $self SharedList $chat
     }
 
@@ -241,11 +241,15 @@ tacky::type tacky_chats {
     # <store/> keeps it in the archive and offline, where a device that was
     # away reads it. In the clear, or under OMEMO 2 inside the envelope
     # (omemo encrypt_bodiless: nothing beside the ciphertext but what the
-    # server needs). Where the chat reaches a device on OMEMO 0.3 alone, which
-    # has no envelope to read it from, the marker goes in the clear as it is:
-    # 1.2.3's 0.3 form stood beside the ciphertext and so showed the server
-    # the same (the pinned message's id and the action), and a ciphertext
-    # of nothing would read as an empty message at some 0.3 readers.
+    # server needs). A device on OMEMO 0.3 alone has no envelope to read it
+    # from: where the chat reaches one, the marker goes sealed to the OMEMO 2
+    # devices all the same, with its clear copy beside the ciphertext for
+    # the rest (a reader on OMEMO 2 takes only the sealed one, since 1.4.0:
+    # SharedPinVerdict), and in the clear alone where no OMEMO 2 device is
+    # reached. 1.2.3's 0.3 form stood beside the ciphertext and so showed
+    # the server the same (the pinned message's id and the action), and a
+    # ciphertext of nothing would read as an empty message at some 0.3
+    # readers.
     method SharedPinStanza {chat toJid msgType oid target action} {
         set pin [j pin -ns $NS_PIN -id $target -action $action]
         set clear [j message -to $toJid -type $msgType -id $oid {
@@ -257,7 +261,8 @@ tacky::type tacky_chats {
             return $clear
         }
         try {
-            set enc [$client omemo encrypt_bodiless $chat [list $pin]]
+            set enc [$client omemo encrypt_bodiless $chat [list $pin] all]
+            set beside [$client omemo last_bodiless_legacy]
         } trap TACKY_OMEMO_NOT_READY {} {
             return -code error -errorcode {CHATS NOT_READY} \
                 "the chat's encryption is not ready yet: try again in a moment"
@@ -268,6 +273,7 @@ tacky::type tacky_chats {
         j message -to $toJid -type $msgType -id $oid {
             j origin-id -ns urn:xmpp:sid:0 -id $oid
             j #as-is $enc
+            if {$beside} { j #as-is $pin }
             j encryption -ns urn:xmpp:eme:0 -namespace urn:xmpp:omemo:2
             j store -ns urn:xmpp:hints
         }
@@ -316,8 +322,47 @@ tacky::type tacky_chats {
             $self WarnRefused $chat $from
             return $drop
         }
+        # A message read under OMEMO 2 takes only a marker that came sealed
+        # under OMEMO 2 too (since 1.4.0, as message.tcl SealedRetractionOk
+        # holds a retraction): one in the clear, or beside a 0.3 ciphertext,
+        # is the server's to write. A marker naming a message not stored
+        # here is kept marked so and judged when the list is read
+        # (EffectivePin); ours and theirs alike.
+        set sealed [expr {[dict exists $msgNode decrypted]
+            && [dict getdef $msgNode omemo_profile ""] eq "v2"}]
+        if {!$sealed && [$self TargetSealed $chat $target]} {
+            jlog inform "shared pin of $target in $chat from $from dropped: the message came sealed, the marker did not"
+            return $drop
+        }
         dict create verdict sharedpin timestamp $ts clock $clock target_id $target \
-            action $action marker_id $markerId by $by own $own
+            action $action marker_id $markerId by $by own $own sealed $sealed
+    }
+
+    # Whether the message $id names in $chat was read under OMEMO 2: the row
+    # the pin shows in a room (by stanza-id, TargetTs), any row the id names
+    # in a 1:1 chat (messagestore rowsByTarget, as a retraction finds them).
+    method TargetSealed {chat id} {
+        set rows {}
+        if {[string match {*\?join} $chat]} {
+            set ts [$self TargetTs $chat $id]
+            if {$ts ne ""} { catch {set rows [list [$client message messagestore rowAt $chat $ts]]} }
+        } else {
+            catch {set rows [$client message messagestore rowsByTarget $chat $id]}
+        }
+        foreach row $rows {
+            if {$row ne "" && [dict getdef $row encryption ""] eq "omemo"
+                    && "v2" in [dict getdef $row omemo_profiles ""]} { return 1 }
+        }
+        return 0
+    }
+
+    # A pin's entry as it counts now: one a marker set in the clear stands
+    # only while its message is not known to have come under OMEMO 2; then
+    # the sealed state beneath it counts (sealed_prev), else nothing. An
+    # entry from before 1.4.0 has no `sealed` and stands.
+    method EffectivePin {chat id p} {
+        if {[dict getdef $p sealed 1] || ![$self TargetSealed $chat $id]} { return $p }
+        dict getdef $p sealed_prev ""
     }
 
     # Log a refused sender once: keyed by chat and bare JID (a room's by
@@ -384,16 +429,27 @@ tacky::type tacky_chats {
     # before (its own id) changes nothing, except that a server stamp (its
     # echo, its archive copy) replaces the local one ours went out with
     # (S3). Told when the pins changed.
+    #
+    # A clear marker ($r sealed 0) for a message not known here to have come
+    # under OMEMO 2 (SharedPinVerdict) keeps the sealed state it replaces
+    # beneath it (sealed_prev), and a sealed marker older than such an entry
+    # goes there, the newest sealed one kept: should the message turn out
+    # to be one read under OMEMO 2, that state counts (EffectivePin).
     method ApplySharedPin {chat r} {
         $self LoadShared $chat
         set target [dict get $r target_id]
         set at [dict get $r timestamp]
         set mid [dict get $r marker_id]
         set clock [dict getdef $r clock server]
+        set sealed [dict getdef $r sealed 1]
         set pins [dict getdef $SharedPins $chat {}]
+        set action [dict get $r action]
+        set entry [dict create action $action at $at clock $clock \
+            by [dict get $r by] own [dict get $r own] marker $mid sealed $sealed]
         set wasPinned 0
         if {[dict exists $pins $target]} {
             set old [dict get $pins $target]
+            set prev [dict getdef $old sealed_prev ""]
             if {$mid ne "" && [dict get $old marker] eq $mid} {
                 if {$clock eq "server" && [dict getdef $old clock server] ne "server"} {
                     dict set old at $at
@@ -403,12 +459,20 @@ tacky::type tacky_chats {
                 }
                 return
             }
-            if {$at < [dict get $old at]} return
-            set wasPinned [expr {[dict get $old action] eq "pin"}]
+            if {$mid ne "" && $prev ne "" && [dict get $prev marker] eq $mid} return
+            set wasPinned [expr {[dict get $old action] eq "pin"
+                || ($prev ne "" && [dict get $prev action] eq "pin")}]
+            if {$at < [dict get $old at]} {
+                if {!$sealed || [dict getdef $old sealed 1]} return
+                if {$prev ne "" && $at < [dict get $prev at]} return
+                dict set old sealed_prev $entry
+                set entry $old
+            } elseif {!$sealed} {
+                set under [expr {[dict getdef $old sealed 1] ? [dict remove $old sealed_prev] : $prev}]
+                if {$under ne ""} { dict set entry sealed_prev $under }
+            }
         }
-        set action [dict get $r action]
-        dict set pins $target [dict create action $action at $at clock $clock \
-            by [dict get $r by] own [dict get $r own] marker $mid]
+        dict set pins $target $entry
         if {![$self PruneShared $chat pins $target]} {
             jlog inform "shared pin of $target in $chat dropped: the chat has $SHARED_MAX_PINS pins"
             return
@@ -491,7 +555,8 @@ tacky::type tacky_chats {
         $self LoadShared $chat
         set out {}
         dict for {id p} [dict getdef $SharedPins $chat {}] {
-            if {[dict get $p action] ne "pin"} continue
+            set p [$self EffectivePin $chat $id $p]
+            if {$p eq "" || [dict get $p action] ne "pin"} continue
             set ts [$self TargetTs $chat $id]
             lappend out [list [dict get $p at] [dict create id $id by [dict get $p by] \
                 own [dict get $p own] at [expr {[dict get $p at] / 1000000}] \

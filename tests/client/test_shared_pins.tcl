@@ -1,7 +1,9 @@
 # Tests for shared pins, "pin for everyone" (https://ns.another.im/pin/0, chats.tcl,
 # docs/protocol/pin-0.md; the user, 2026-11-08): the marker sent bodiless
 # (since 1.3.0) in the clear and under OMEMO (inside the OMEMO 2 envelope,
-# in the clear where a 0.3 device is reached), 1.2.x's form with its
+# its clear copy beside where a 0.3 device is reached too, in the clear
+# where no OMEMO 2 device is), a clear marker never counting for a
+# message read under OMEMO 2 (issue #91), 1.2.x's form with its
 # fallback body still read, who may pin (a 1:1 peer with a mutual subscription, our own
 # devices, a room's moderator live, an admin or owner now from history),
 # unpin by the other party, the newest marker deciding, a marker seen twice
@@ -217,14 +219,22 @@ test sharedpin-kept-across-a-reload \
 # pin_shared with the ratchet stood in for: encrypt_bodiless answers an
 # OMEMO 2 element ($p v2) or "" (a device on 0.3 alone is reached, $p
 # legacy). What it was handed and the stanza written.
+# $p mixed: an OMEMO 2 element for the OMEMO 2 devices, a device on 0.3
+# alone left out of it (last_bodiless_legacy); then what it was handed
+# ends with how far 0.3 devices were left out.
 proc sp_under_omemo {p} {
     set ::_enc_seen {}
     set ::_enc_profile $p
     mock_rename ::tacky_omemo encrypt_bodiless encrypt_bodiless.real
+    mock_rename ::tacky_omemo last_bodiless_legacy last_bodiless_legacy.real
     mock_proc ::tacky_omemo encrypt_bodiless {chatJid content {ownLegacyOk 0}} {
         set ::_enc_seen [list $content]
-        if {$::_enc_profile ne "v2"} { return "" }
+        if {$::_enc_profile eq "mixed"} { lappend ::_enc_seen $ownLegacyOk }
+        if {$::_enc_profile ni {v2 mixed}} { return "" }
         return [j encrypted -ns [::xmpp::client::omemo::ns v2] { j payload -body ZmFrZQ== }]
+    }
+    mock_proc ::tacky_omemo last_bodiless_legacy {} {
+        expr {$::_enc_profile eq "mixed"}
     }
     try {
         $::_client omemo set_enabled -jid alice@example.com -value 1
@@ -235,6 +245,8 @@ proc sp_under_omemo {p} {
     } finally {
         mock_rename ::tacky_omemo encrypt_bodiless {}
         mock_rename ::tacky_omemo encrypt_bodiless.real encrypt_bodiless
+        mock_rename ::tacky_omemo last_bodiless_legacy {}
+        mock_rename ::tacky_omemo last_bodiless_legacy.real last_bodiless_legacy
     }
 }
 
@@ -257,6 +269,16 @@ test sharedpin-omemo-legacy-in-the-clear \
             [llength [xsearch $stanza body]] [llength [xsearch $stanza fallback -ns urn:xmpp:fallback:0]] \
             [llength [xsearch $stanza store -ns urn:xmpp:hints]]
     } -result {o1 0 0 0 1}
+
+test sharedpin-omemo-sealed-with-its-clear-copy-beside-past-a-0.3-device \
+    {where the chat reaches a device on OMEMO 0.3 alone beside OMEMO 2 ones the marker goes sealed for the OMEMO 2 devices, every 0.3 device left out of the element, with its clear copy beside the ciphertext for them (issue #91)} -constraints omemoBuilt \
+    {*}$sp_env -body {
+        lassign [sp_under_omemo mixed] content how stanza
+        list [lmap n $content { dict get $n tag }] $how \
+            [lmap n [dict get $stanza children] { dict get $n tag }] \
+            [xsearch $stanza pin -ns $NS_PIN -get @id] [xsearch $stanza pin -ns $NS_PIN -get @action] \
+            [llength [xsearch $stanza body]]
+    } -result {pin all {origin-id encrypted pin encryption store} o1 pin 0}
 
 test sharedpin-omemo-reader-keeps-it-beside-0.3-only \
     {a decrypting reader keeps an outer <pin/> beside a 0.3 ciphertext and drops one beside an OMEMO 2 one} \
@@ -594,5 +616,95 @@ test sharedpin-room-wrong-occupant-id-dropped \
         sp_join participant member {bob moderator member bob-occ}
         sp_apply $RCHAT [sp_node $ROOM/bob groupchat s1 pin p1 0 not-bob]
     } -result drop
+
+# --- a clear marker and a message read under OMEMO 2 (issue #91) ------------
+
+# A message of alice's read under OMEMO 2 ($v2 1) or in the clear, stored
+# in $chat with origin-id $oid (and stanza-id $sid); its stamp.
+proc sp_store_enc {chat oid v2 {ts 1000000} {sid ""} {from alice@example.com}} {
+    set row [dict create timestamp $ts chat_jid $chat from_jid $from \
+        body "hello $oid" origin_id $oid server_id $sid own_id ""]
+    if {$v2} { dict set row encryption omemo; dict set row omemo_profiles v2 }
+    $::_client message messagestore store [list $row]
+    return $ts
+}
+# $node as the OMEMO 2 envelope opened it (omemo.tcl SynthesisePlain).
+proc sp_sealed {node} {
+    dict set node decrypted 1
+    dict set node sender_fp fp
+    dict set node omemo_profile v2
+    return $node
+}
+
+test sharedpin-a-clear-marker-of-a-v2-message-is-dropped \
+    {a clear marker from the contact naming a message read under OMEMO 2 is dropped, a sealed one taken; a clear one naming a clear message still taken} \
+    {*}$sp_env -body {
+        sp_store_enc alice@example.com o1 1 1000000
+        sp_store_enc alice@example.com o2 0 1100000
+        list [sp_apply alice@example.com [sp_node alice@example.com/phone chat o1 pin k1]] \
+            [sp_apply alice@example.com [sp_node alice@example.com/phone chat o2 pin k2]] \
+            [lmap p [sp_pins alice@example.com] { lindex $p 0 }] \
+            [sp_apply alice@example.com [sp_sealed [sp_node alice@example.com/phone chat o1 pin k3]]] \
+            [lmap p [sp_pins alice@example.com] { lindex $p 0 }]
+    } -result {drop sharedpin o2 sharedpin {o2 o1}}
+
+test sharedpin-a-clear-marker-of-ours-of-a-v2-message-is-dropped \
+    {a clear carbon of a marker our other device sent does not pin a message read under OMEMO 2 either: our server could write it} \
+    {*}$sp_env -body {
+        sp_store_enc bob@example.com x1 1 1000000 "" bob@example.com
+        sp_sent_carbon bob@example.com x1 pin c1
+        sp_pins bob@example.com
+    } -result {}
+
+test sharedpin-a-sealed-pin-older-than-a-clear-unpin-counts-for-a-v2-message \
+    {a clear unpin and then an older sealed pin, both naming a message not stored yet: unpinned while the message is not here, pinned once it comes read under OMEMO 2} \
+    {*}$sp_env -body {
+        sp_apply alice@example.com [sp_node alice@example.com/phone chat o1 unpin k1] 3000000
+        sp_apply alice@example.com [sp_sealed [sp_node alice@example.com/phone chat o1 pin k2]] 2000000
+        set a [sp_pins alice@example.com]
+        sp_store_enc alice@example.com o1 1
+        list $a [sp_pins alice@example.com]
+    } -result {{} {{o1 alice@example.com 0}}}
+
+test sharedpin-a-clear-unpin-newer-than-a-sealed-pin-counts-for-a-clear-message \
+    {the same markers, the message come in the clear: the newest marker decides, and it is unpinned} \
+    {*}$sp_env -body {
+        sp_apply alice@example.com [sp_node alice@example.com/phone chat o1 unpin k1] 3000000
+        sp_apply alice@example.com [sp_sealed [sp_node alice@example.com/phone chat o1 pin k2]] 2000000
+        sp_store_enc alice@example.com o1 0
+        sp_pins alice@example.com
+    } -result {}
+
+test sharedpin-a-clear-pin-over-a-sealed-unpin-does-not-count-for-a-v2-message \
+    {a sealed unpin and then a newer clear pin of a message not stored yet: pinned while the message is not here, not once it comes read under OMEMO 2; a newer sealed pin then counts} \
+    {*}$sp_env -body {
+        sp_apply alice@example.com [sp_sealed [sp_node alice@example.com/phone chat o1 unpin k1]] 1000
+        sp_apply alice@example.com [sp_node alice@example.com/phone chat o1 pin k2] 2000
+        set a [lmap p [sp_pins alice@example.com] { lindex $p 0 }]
+        sp_store_enc alice@example.com o1 1
+        set b [sp_pins alice@example.com]
+        sp_apply alice@example.com [sp_sealed [sp_node alice@example.com/phone chat o1 pin k3]] 3000
+        list $a $b [lmap p [sp_pins alice@example.com] { lindex $p 0 }]
+    } -result {o1 {} o1}
+
+test sharedpin-a-pin-kept-from-before-the-rule-still-counts \
+    {a pin kept by an earlier version, with no word on how its marker came, still counts for a message read under OMEMO 2} \
+    {*}$sp_env -body {
+        [$::_client store] commit [list [::tacky::core::storage::op_module_put_text \
+            [$::_client account_id] chats shared_pins:alice@example.com \
+            {o1 {action pin at 1000 clock server by alice@example.com own 0 marker k1}}]]
+        sp_store_enc alice@example.com o1 1
+        sp_pins alice@example.com
+    } -result {{o1 alice@example.com 0}}
+
+test sharedpin-room-clear-marker-of-a-v2-message-dropped \
+    {in a room a moderator's clear marker naming a message read under OMEMO 2 is dropped, a sealed one taken} \
+    {*}$sp_env -body {
+        sp_join participant member {bob moderator member bob-occ}
+        sp_store_enc $RCHAT x 1 5000000 S1 $ROOM/eve
+        list [sp_apply $RCHAT [sp_node $ROOM/bob groupchat S1 pin g1 0 bob-occ]] \
+            [sp_apply $RCHAT [sp_sealed [sp_node $ROOM/bob groupchat S1 pin g2 0 bob-occ]]] \
+            [lmap p [sp_pins $RCHAT] { lrange $p 0 1 }]
+    } -result {drop sharedpin {{S1 bob}}}
 
 cleanupTests

@@ -1579,6 +1579,9 @@ tacky::type tacky_omemo {
     variable GatewayOf {}
     # The bare JIDs the last encrypt_message left out (last_left_out).
     variable LastLeftOut {}
+    # Whether the last encrypt_bodiless left a device on 0.3 out
+    # (last_bodiless_legacy).
+    variable LastBodilessLegacy 0
     # MUX channel -> {since MS timer TOKEN}: the first of its sends that
     # waited for what it is or who reads it (ChannelWait).
     variable ChannelWaits {}
@@ -5536,7 +5539,12 @@ tacky::type tacky_omemo {
     # of our own account under 0.3 does not count: it is left out of the
     # element and the peer side alone decides (a retraction, whose bare
     # clear <retract/> beside the element reaches such a device by carbon).
+    # With $ownLegacyOk "all" every device under 0.3 is left out, and ""
+    # comes only when no device under OMEMO 2 is reached (chats.tcl: a
+    # shared pin sealed for the OMEMO 2 devices, its clear copy beside for
+    # the rest); last_bodiless_legacy then says whether one was.
     method encrypt_bodiless {chatJid content {ownLegacyOk 0}} {
+        set LastBodilessLegacy 0
         if {[string match {*\?join} $chatJid]} {
             set to [roomOf $chatJid]
             set r [$self PlanRoom $to [$self ModeProfiles $to]]
@@ -5544,16 +5552,18 @@ tacky::type tacky_omemo {
             set to [jid bare $chatJid]
             set r [$self PlanWith $chatJid [$self ModeProfiles $chatJid]]
         }
-        if {$ownLegacyOk} {
+        set all [expr {$ownLegacyOk eq "all"}]
+        if {$all || [string is true -strict $ownLegacyOk]} {
             set own [jid norm $accountJid]
             set kept [lmap t [dict get $r targets] {
-                if {[lindex $t 2] eq "legacy" && [jid norm [lindex $t 0]] eq $own} continue
+                if {[lindex $t 2] eq "legacy" && ($all || [jid norm [lindex $t 0]] eq $own)} continue
                 set t
             }]
             if {[llength $kept] != [llength [dict get $r targets]]} {
                 jlog debug "OMEMO bodiless -> $to: [expr {[llength [dict get $r targets]] - [llength $kept]}]\
-                    own device(s) on 0.3 left out"
+                    [expr {$all ? "" : "own "}]device(s) on 0.3 left out"
                 dict set r targets $kept
+                set LastBodilessLegacy 1
             }
         }
         if {[lsort -unique [lmap t [dict get $r targets] { lindex $t 2 }]] ne "v2"} { return "" }
@@ -5565,6 +5575,7 @@ tacky::type tacky_omemo {
     # message.tcl reads it right after building a stanza, for the row's
     # omemo_left_out.
     method last_left_out {} { return $LastLeftOut }
+    method last_bodiless_legacy {} { return $LastBodilessLegacy }
 
     # The <encrypted/> under $p of what `payload seal` made, its key wrapped
     # for the plan's targets.
