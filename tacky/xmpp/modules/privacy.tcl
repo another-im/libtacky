@@ -254,7 +254,8 @@ tacky::type tacky_privacy {
     }
 
     # The rank of $value for $key: 0 the private value, 2 the other, 1 for
-    # calls_from_strangers unset (it follows messages_from_strangers).
+    # calls_from_strangers unset (it follows messages_from_strangers). Unset
+    # ("", a tombstone) is the key's default.
     proc Rank {key value} {
         lassign [dict get $::tacky_privacy::KEYS $key] default private
         if {$value eq ""} {
@@ -273,19 +274,26 @@ tacky::type tacky_privacy {
         return $v
     }
 
+    # The first read: per key the more private of this device's value and
+    # the store's wins (a tombstone is the store's "unset", ranked as such;
+    # an equal rank keeps the store's). This device puts its value only
+    # where the store holds none or a less private one.
     method Join {T} {
         set local [$self Local]
         foreach key [dict keys $::tacky_privacy::KEYS] {
             set mine [$self Mine $key]
             set e [$T own_get $::tacky_privacy::PREFIX$key]
-            set held [expr {$e ne "" && ![dict get $e del]}]
-            set theirs [expr {$held ? [string trim [dict get $e value]] : ""}]
-            if {$held && $theirs ni {0 1}} { set held 0 }
+            set held [expr {$e ne ""}]
+            set theirs ""
+            if {$held && ![dict get $e del]} {
+                set theirs [string trim [dict get $e value]]
+                if {$theirs ni {0 1}} { set held 0 }
+            }
             set win $mine
-            if {!$local && $held && [Rank $key $theirs] < [Rank $key $mine]} { set win $theirs }
-            if {!$local && (!$held || $win ne $theirs)} { $self Put $key $win }
+            if {!$local && $held && [Rank $key $theirs] <= [Rank $key $mine]} { set win $theirs }
+            if {!$local && !($held && $win eq $theirs)} { $self Put $key $win }
             if {$win ne [$self Own $key]} {
-                if {$win ne $mine} {
+                if {[Rank $key $win] != [Rank $key $mine]} {
                     $self Write $key $win [dict get $e dev]
                 } else {
                     set Applying 1

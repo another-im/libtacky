@@ -60,9 +60,10 @@ proc pv_entry {key} {
     dict get $e value
 }
 proc pv_own {key} { $::_client setting get -key $key }
-# The account's other device $o puts privacy/$key = $value (a PEP event of
-# its bucket of the verified tier, stamped after everything here).
-proc pv_from {o key value} {
+# The account's other device $o puts privacy/$key = $value, a tombstone
+# (unset) when $del (a PEP event of its bucket of the verified tier, stamped
+# after everything here).
+proc pv_from {o key value {del 0}} {
     set bid [::tacky_sync::BidOf tacky privacy/$key]
     set ts [expr {[tacky::clock microseconds] + 10}]
     set entries {}
@@ -71,7 +72,7 @@ proc pv_from {o key value} {
         if {[::tacky_sync::BidOf tacky $k] ne $bid || $k eq "privacy/$key"} continue
         lappend entries [list tacky $k [dict get $e value] [dict get $e ts] [dict get $e dev] [dict get $e del]]
     }
-    lappend entries [list tacky privacy/$key $value $ts [dict get $o dev] 0]
+    lappend entries [list tacky privacy/$key $value $ts [dict get $o dev] $del]
     set xml [::tacky::core::xml::write [j bucket -ns $::NS_SYNC -id $bid {
         foreach e [lsort -index 1 $entries] {
             lassign $e ns k v t d del
@@ -192,6 +193,21 @@ test privacy-calls-from-strangers-unset-ranks-between-off-and-on {at the first r
         pv_join
         list $a [pv_entry calls_from_strangers] [pv_own calls_from_strangers]
     } -result {{del {}} 0 0}
+
+test privacy-the-first-read-ranks-the-account-s-unset-against-this-device-s-value {at the first read a tombstone in the store is the account's value unset, ranked as the key's default (calls_from_strangers' between 0 and 1): it wins over this device's less private calls_from_strangers 1 and messages_from_strangers 1, which are not put, and loses to its more private contacts_first 1, which is put} \
+    {*}$pv_env -body {
+        $::_client setting set -key calls_from_strangers -value 1
+        $::_client setting set -key messages_from_strangers -value 1
+        $::_client setting set -key contacts_first -value 1
+        set o [pv_up_unjoined]
+        pv_from $o calls_from_strangers "" 1
+        pv_from $o messages_from_strangers "" 1
+        pv_from $o contacts_first "" 1
+        pv_join
+        list [pv_entry calls_from_strangers] [pv_own calls_from_strangers] \
+            [pv_entry messages_from_strangers] [pv_own messages_from_strangers] \
+            [pv_entry contacts_first] [pv_own contacts_first]
+    } -result {del {} del {} 1 1}
 
 test privacy-the-first-read-waits-while-the-tier-s-read-failed {while the verified tier's read failed nothing is put and the device is not marked joined: its own values stand until a later session reads the tier} \
     {*}$pv_env -body {
