@@ -1369,8 +1369,10 @@ tacky::type tacky_type {
         # host of before 1.4.0 writes it: the starting value of an account
         # added later, and every account's own value now (each synced to
         # that account's devices), the accounts whose client is not built
-        # (a disabled one) too.
-        if {[tacky_privacy_key $key]} {
+        # (a disabled one) too. Only when the installation's value moved:
+        # a host that writes the same value again at every start does not
+        # undo a choice another device made since.
+        if {[tacky_privacy_key $key] && [$setting previous] ne $value} {
             $self PrivacyToAccounts $key $value
         }
         # `otr_enabled` 0: every secret chat's live session ends (otr.tcl).

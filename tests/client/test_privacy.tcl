@@ -149,6 +149,16 @@ test privacy-an-installation-write-reaches-an-account-whose-client-is-not-built 
         list $built [tacky setting get -acc other@example.com -key send_chat_markers]
     } -result {0 0}
 
+test privacy-an-installation-write-of-the-same-value-again-leaves-the-accounts-alone {a host writing the installation's privacy choice again unchanged (as an older host does at every start) does not write the accounts, so a choice another device synced to an account since stands} \
+    {*}$pv_env -body {
+        tacky setting set -key send_chat_states -value 1
+        $::_client setting set -key send_chat_states -value 0
+        tacky setting set -key send_chat_states -value 1
+        set a [pv_own send_chat_states]
+        tacky setting set -key send_chat_states -value ""
+        list $a [pv_own send_chat_states]
+    } -result {0 {}}
+
 test privacy-an-installation-s-choice-of-before-the-update-decides-before-and-after-the-first-read {an installation's messages_from_strangers 1 and send_chat_markers 0 of before the update, the account holding none, decide for the account from its start, before any read of the store, and are the account's own after its first read} \
     {*}$pv_env -body {
         tacky setting set -key send_chat_markers -value 0
