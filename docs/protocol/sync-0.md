@@ -691,8 +691,11 @@ device and account, at the verified tier's first read of a session
   first: the account ends with the most private chosen value of its
   updated devices. A tombstone in the
 tier is the account's value unset and ranks as the unset column says:
-`calls_from_strangers` unset ranks between `0` and `1`, `contacts_first`
-unset is the less private `0`. An equal rank keeps the tier's value. While
+`calls_from_strangers` unset ranks as the `messages_from_strangers` value
+it follows on its own side (this device's, or the tier's where the tier
+holds one; between `0` and `1` where that is not known), so an unset that
+follows a `1` never erases an explicit `1`; `contacts_first` unset is the
+less private `0`. An equal rank keeps the tier's value. While
 the tier's read failed, or left one of the keys' buckets unreadable (not
 yet sealed to this device), nothing is put or taken and the next session
 tries again. Until then every value stays this device's own. A client
@@ -723,7 +726,7 @@ names it from `setting privacy_status` (the devices that wrote one) and
 the account's device list.
 
 The rule never makes a value less private without the user's own act on
-a verified device. Three windows are left, each known:
+a verified device. Four windows are left, each known:
 
 - A change made on a device after it joined and a later device's first
   read can meet so that the later device's more private value wins over a
@@ -735,6 +738,11 @@ a verified device. Three windows are left, each known:
   undoing a deliberate change made on a verified device, so none does;
   a host shows each synced change (`setting <Changed>` with `synced`),
   and the user sees it.
+- A value a device that chose nothing takes at its first read is set back
+  to unset when marking that read fails, so the next read does not count
+  it as the device's choice; a process killed between the take and the
+  mark leaves it as one, and the next read then ranks it as a choice,
+  which can only keep the account at least as private.
 - A bucket that was unverified at a device's first read and is verified
   later is merged by the newer stamp, not the more private value; until
   then that device keeps its own less private value, as before the update.
