@@ -141,6 +141,22 @@ test privacy-an-installation-write-sets-every-account-s-value {a host of before 
         set r
     } -result {0 {} 0}
 
+test privacy-an-installation-s-choice-of-before-the-update-decides-before-and-after-the-first-read {an installation's messages_from_strangers 1 and send_chat_markers 0 of before the update, the account holding none, decide for the account from its start, before any read of the store, and are the account's own after its first read} \
+    {*}$pv_env -body {
+        tacky setting set -key send_chat_markers -value 0
+        tacky setting set -key messages_from_strangers -value 1
+        $::_client setting set -key send_chat_markers -value ""
+        $::_client setting set -key messages_from_strangers -value ""
+        set before [list [tacky_privacy_value $::_client messages_from_strangers] [$::_client message MarkersEnabled]]
+        set o [pv_up_unjoined]
+        set during [list [tacky_privacy_value $::_client messages_from_strangers] [$::_client message MarkersEnabled] \
+            [$::_client sync moved privacy]]
+        pv_join
+        list $before $during [pv_own messages_from_strangers] [pv_own send_chat_markers] \
+            [tacky_privacy_value $::_client messages_from_strangers] [$::_client message MarkersEnabled] \
+            [pv_entry messages_from_strangers] [pv_entry send_chat_markers]
+    } -result {{1 0} {1 0 0} 1 0 1 0 1 0}
+
 # -- the first read after the update ------------------------------------------
 
 test privacy-the-first-read-puts-this-device-s-values-into-an-empty-store {at the verified tier's first read with nothing stored this device's values (the installation's where the account has none, else the default) become the account's: each put into the store and written as the account's own, the device marked joined with its marker} \
@@ -230,6 +246,21 @@ test privacy-a-verified-device-s-change-is-applied-and-told-once {after the firs
         pv_from $o send_chat_markers 0
         list [pv_own send_chat_markers] [$::_client message MarkersEnabled] $::pv_changed
     } -result {0 0 {{send_chat_markers 0 synced 1 dev 777}}}
+
+test privacy-a-synced-unset-means-the-key-s-default-not-this-installation-s-value {once the account joined, a verified device's unset calls_from_strangers is the account's unset (it follows messages_from_strangers) here as on every device, not this installation's 1, so strangers' calls do not ring here alone} \
+    {*}$pv_env -body {
+        tacky setting set -key calls_from_strangers -value 1
+        set o [pv_other]
+        pv_up
+        ::drafts_h::verify $::_client $acc $o
+        pv_settle
+        set a [list [pv_own calls_from_strangers] [tacky_privacy_value $::_client calls_from_strangers]]
+        pv_from $o calls_from_strangers "" 1
+        set r [list $a [pv_own calls_from_strangers] [tacky_privacy_value $::_client calls_from_strangers] \
+            [tacky setting get -key calls_from_strangers]]
+        tacky setting set -key calls_from_strangers -value ""
+        set r
+    } -result {{1 1} {} {} 1}
 
 test privacy-an-unverified-device-s-change-is-never-applied {a privacy choice put by an own device trusted blindly but not verified here changes nothing: no read receipts turned on behind the user's back} \
     {*}$pv_env -body {

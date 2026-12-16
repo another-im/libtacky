@@ -79,11 +79,17 @@ proc tacky_privacy_key {key} {
 }
 
 # The value of privacy choice $key for $client's account as the gates read
-# it: the account's own, else the installation's (its starting value), ""
-# when neither is set. Raises when the installation cannot be asked and the
-# account holds nothing (a bare fixture with no backend: no rule).
+# it: the account's own; where it has none, the installation's (its
+# starting value) until the account's choices joined the store (the mark
+# sync_moved:privacy), and "" (unset: the key's default, the same on every
+# device) after, when the first read already wrote every key's value into
+# the account. Raises when the installation cannot be asked and the account
+# holds nothing (a bare fixture with no backend: no rule).
 proc tacky_privacy_value {client key} {
     if {![catch {$client setting get -key $key} v] && $v ne ""} { return $v }
+    if {![catch {$client setting get -key sync_moved:$::tacky_privacy::TYPE} m] && $m eq "1"} {
+        return ""
+    }
     [$client cget -owner] setting get -key $key
 }
 
