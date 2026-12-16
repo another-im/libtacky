@@ -216,6 +216,21 @@ test atm-apply-trust-uri-trusts-an-own-device {a scanned URI of our own JID trus
         list $refused [dict get $eo -errorcode] $before $first [::test::atm::row $::test::atm::JBARE 999]
     } -result {1 {OMEMO OWN_VERIFY} {undecided 0} 999 {trusted 1}}
 
+test atm-apply-trust-uri-keeps-a-bounded-number-of-unseen-keys {a URI naming more keys than ATM_MAX_BYKEY that no device holds keeps the newest ATM_MAX_BYKEY of them for later, as a trust message does} \
+    {*}$common -body {
+        ::test::atm::up
+        set uri "xmpp:romeo@montague.lit?trust-message;encryption=urn:xmpp:omemo:2"
+        set n 0
+        while {$n < $::xmpp::client::omemo::ATM_MAX_BYKEY + 10} {
+            set k [tacky::crypto::random 32]
+            if {[catch {::xmpp::client::omemo::pinOf v2 $k}]} continue
+            append uri ";trust=[binary encode hex $k]"
+            incr n
+        }
+        c omemo apply_trust_uri -uri $uri
+        dict size [c omemo AtmText bykey]
+    } -result 256
+
 # -- sending -----------------------------------------------------------------------
 
 test atm-trusting-a-contact-tells-our-devices-and-the-contact {with auto trust on, verifying romeo's 4242 sends our phone his key and sends romeo our own authenticated keys (this device's, the phone's once verified), each a bodiless stored OMEMO 2 message; a blind trust sends nothing; with auto trust off nothing goes} \

@@ -885,12 +885,29 @@ tacky::type tacky_verify {
         set code [ParseCode $uri]
         if {[dict get $code jid] ne $acc} { Refuse BAD_URI "the code is another account's" }
         if {[dict get $code trust]} {
-            # A XEP-0434 trust message: applied, it must leave the device
-            # verified under the key pinned for it.
-            if {[catch {$client omemo apply_trust_uri -uri $uri} err]} { Refuse BAD_URI $err }
-            set row [$self Row $h $dev]
-            if {$row eq "" || ![dict get $row verified] || ![$self PinHolds $h $s]} {
-                Refuse KEY_MISMATCH "the code does not verify this device's key"
+            # A XEP-0434 trust message: read before anything is applied, it
+            # must name this account and trust the key pinned for the
+            # device, never distrust it; a code refused changes nothing
+            # (issue #90). The device is then verified as by a plain code,
+            # and the rest of the URI applied as the user's scan
+            # (omemo apply_trust_uri: a device they declined stays so).
+            if {[catch {$client omemo TrustUriPins $uri} u]} { Refuse BAD_URI $u }
+            if {[dict get $u jid] ne $acc} { Refuse BAD_URI "the code is another account's" }
+            set fp [dict get $s fp]
+            set trusts [lmap p [dict get $u trust] { Hex $p }]
+            set distrusts [lmap p [dict get $u distrust] { Hex $p }]
+            if {$fp ni $trusts || $fp in $distrusts} {
+                Refuse KEY_MISMATCH "the code does not trust the key pinned for device $dev"
+            }
+            if {![$self PinHolds $h $s]} {
+                return [$self Public [$self CancelOut $s error]]
+            }
+            if {[catch {$client omemo SetTrust -jid $acc -device $dev -state trusted} err]} {
+                jlog warn "verify: our device $dev not trusted: $err"
+                return [$self Public [$self CancelOut $s error]]
+            }
+            if {[catch {$client omemo apply_trust_uri -uri $uri} err]} {
+                jlog warn "verify: the rest of the trust message not applied: $err"
             }
             dict set s mutual 0
             return [$self Public [$self End $s done "" ""]]

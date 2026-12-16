@@ -10937,13 +10937,7 @@ tacky::type tacky_omemo {
             return
         }
         if {$dev eq ""} {
-            set by [$self AtmText bykey]
-            if {[catch {dict size $by}]} { set by {} }
-            dict set by [list $jid $pin] [list $state {*}$at]
-            while {[dict size $by] > $::xmpp::client::omemo::ATM_MAX_BYKEY} {
-                set by [dict remove $by [lindex [dict keys $by] 0]]
-            }
-            $self AtmPut bykey $by
+            $self AtmByKey $jid $pin [list $state {*}$at]
             return
         }
         set row [$self Row $jid $dev]
@@ -11055,11 +11049,13 @@ tacky::type tacky_omemo {
         return [::tacky::tm::uri $owner [ns v2]]
     }
 
-    tackymethod apply_trust_uri {args} {
-        if {$Keys eq ""} {
-            return -code error -errorcode {OMEMO NOT_READY} "OMEMO is not ready"
-        }
-        if {[catch {::tacky::tm::parse_uri [dict get $args -uri]} u]} {
+    # A Trust Message URI read, nothing applied: {jid J trust {PIN ..}
+    # distrust {PIN ..}}, each key as the pin a device row holds (a key that
+    # is no OMEMO 2 identity left out). The errors are apply_trust_uri's.
+    # verify scan reads it first, to change nothing when the code does not
+    # carry the key of the device it verifies (issue #90).
+    method TrustUriPins {uri} {
+        if {[catch {::tacky::tm::parse_uri $uri} u]} {
             return -code error -errorcode {OMEMO BAD_URI} "not a trust message URI: $u"
         }
         if {[dict get $u encryption] ne [ns v2]} {
@@ -11070,27 +11066,52 @@ tacky::type tacky_omemo {
         if {[catch {jid norm [jid bare [dict get $owner jid]]} jid]} {
             return -code error -errorcode {OMEMO BAD_URI} "the URI names no JID"
         }
-        set out {}
-        foreach {kind state} {trust trusted distrust untrusted} {
+        set out [dict create jid $jid trust {} distrust {}]
+        foreach kind {trust distrust} {
             foreach k [dict get $owner $kind] {
                 if {[string length $k] != 32 || [catch {pinOf v2 $k} pin]} continue
+                dict lappend out $kind $pin
+            }
+        }
+        return $out
+    }
+
+    # What a key no device holds yet is to become when its device comes
+    # (AtmNewRow), at most ATM_MAX_BYKEY of them, the oldest dropped.
+    method AtmByKey {jid pin value} {
+        set by [$self AtmText bykey]
+        if {[catch {dict size $by}]} { set by {} }
+        dict set by [list $jid $pin] $value
+        while {[dict size $by] > $::xmpp::client::omemo::ATM_MAX_BYKEY} {
+            set by [dict remove $by [lindex [dict keys $by] 0]]
+        }
+        $self AtmPut bykey $by
+    }
+
+    tackymethod apply_trust_uri {args} {
+        if {$Keys eq ""} {
+            return -code error -errorcode {OMEMO NOT_READY} "OMEMO is not ready"
+        }
+        set u [$self TrustUriPins [dict get $args -uri]]
+        set jid [dict get $u jid]
+        set out {}
+        foreach {kind state} {trust trusted distrust untrusted} {
+            foreach pin [dict get $u $kind] {
                 set dev ""
                 dict for {d row} [dict getdef $Devs $jid {}] {
                     if {[dict get $row key] eq $pin} { set dev $d; break }
                 }
                 if {$dev eq ""} {
                     # A key not seen yet: applied when its device comes.
-                    set by [$self AtmText bykey]
-                    if {[catch {dict size $by}]} { set by {} }
-                    dict set by [list $jid $pin] $state
-                    $self AtmPut bykey $by
+                    $self AtmByKey $jid $pin $state
                     continue
                 }
                 if {$jid eq $accountJid && $dev == $Device} continue
                 set row [$self Row $jid $dev]
-                if {[dict get $row trust] eq "compromised"} continue
+                set before [dict get $row trust]
+                if {$before eq "compromised"} continue
                 if {$state eq "trusted" && [$self AtmAuthenticated $jid $dev]} continue
-                if {$state eq "untrusted" && [dict get $row trust] eq "untrusted"} continue
+                if {$state eq "untrusted" && $before eq "untrusted"} continue
                 $self SetTrust -jid $jid -device $dev -state $state
                 lappend out $dev
             }
