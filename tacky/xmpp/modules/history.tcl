@@ -143,9 +143,10 @@ tacky::type tacky_history {
     # keep the list going for ever.
     typevariable PULL_CHATS_MAX 20000
     typevariable PULL_LISTED_MAX 100000
-    # A pull a version from 1.4.0-rc3 to 1.4.0-rc6 ended may have ended
-    # at a page of chats of count 0 (issue #89): one that began after
-    # 2026-12-13 is begun again, once per store (module store `relisted`).
+    # A pull a version from 1.4.0-rc3 to 1.4.0-rc6 listed may have ended
+    # its list at a page of chats of count 0 (issue #89): one that began
+    # after 2026-12-13 and listed its chats (done, or walking the cut
+    # queue) is begun again, once per store (module store `relisted`).
     typevariable PULL_RELIST_SINCE 1797120000000000
 
     variable client
@@ -806,7 +807,11 @@ tacky::type tacky_history {
             if {[$self StoreGet relisted] ne "1"} {
                 set again 0
                 dict for {dev p} $Pull {
-                    if {[dict get $p state] eq "done" && [dict get $p end] >= $PULL_RELIST_SINCE} {
+                    # A pull still walking its queue (chats) began it from
+                    # a list that may have been cut as well; walked again,
+                    # the chats it holds already are passed over (OnChats,
+                    # transferHeld) and a row twice is not kept twice.
+                    if {[dict get $p state] in {done chats} && [dict get $p end] >= $PULL_RELIST_SINCE} {
                         dict unset Pull $dev
                         set again 1
                         jlog inform "history: the pull of our device $dev is begun again (its list may have ended early)"

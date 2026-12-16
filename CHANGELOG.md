@@ -49,8 +49,9 @@ Fixed
   such chats (gateway contacts sort before names that start with a
   letter) ended the pull there, `<Pulled -kept 0>`, and the chats after it
   were neither pulled nor peeked in the archive. The list now goes on
-  after the last chat named, bounded at 100,000 chats, and a pull that
-  ended since 2026-12-13 is begun again once.
+  after the last chat named, bounded at 100,000 chats, and a pull begun
+  since 2026-12-13 that had listed its chats (ended, or still walking
+  them) is begun again once.
 - **A corrected message is shown as read when the peer reads it.** A
   correction goes out under an id of its own, and the peer kept it as
   the message's: its `displayed` marker (and its receipt for the
