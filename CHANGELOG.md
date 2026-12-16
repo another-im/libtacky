@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+Added
+- **`message threads` takes `light`.** Each thread's id, parent, count,
+  stamps and recent count alone, from one aggregate query: no root, newest
+  row, title or unread count (`root_ts` 0, `title` "", `unread` 0), for a
+  timeline that draws a reply count under a root it already holds. Without
+  it the reply is as before.
+
 Fixed
 - **A corrected room message read from the archive is one message again
   (MUC/Sub).** A page of the account's archive with a subscribed room's
