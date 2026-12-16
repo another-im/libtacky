@@ -16,9 +16,10 @@ store=${2:?STORE_DIR}
 rm -rf "$store"; mkdir -p "$store"; store=$(cd "$store" && pwd)
 args="-v $new/tests/upgrade:/upgrade:ro -v $store:/store"
 run() { local tree=$1; shift; ( cd "$tree" && LIBTACKY_RUN_ARGS="$args" tests/servers/in_image.sh tclsh9.0 /upgrade/live.tcl "$@" /store ); }
-run "$old" old
-run "$new" away
-run "$new" new
-run "$new" fresh
-run "$new" second
+phases=${LIVE_PHASES:-"old:old away:new new:new fresh:new second:new"}
+for p in $phases; do
+    tree=$new; [ "${p#*:}" = old ] && tree=$old
+    run "$tree" "${p%%:*}"
+    cp "$store/live-${p%%:*}.txt" "$store/live-${p%%:*}-${p#*:}.txt" 2>/dev/null || true
+done
 grep -h "^FAIL" "$store"/live-*.txt || true

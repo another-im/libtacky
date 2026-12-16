@@ -190,12 +190,24 @@ switch -- $PHASE {
         tacky account add -acc $::JUL -password julietpass
         tacky account enable -acc $::JUL
         check live-fresh-signs-in 1 [await_up $::JUL 60000] High
-        wait_ms 5000
-        set rom [bodies $::JUL $::ROM]
-        foreach i {1 2 3} {
-            check "live-fresh-sees-archive: away $i" 1 \
-                [llength [lsearch -all -exact $rom "while you were away $i"]] Medium
+        set end [expr {[clock milliseconds] + 60000}]
+        while {[clock milliseconds] < $end} {
+            set rom [bodies $::JUL $::ROM]
+            if {[lsearch -exact $rom "while you were away 3"] >= 0} break
+            wait_ms 1000
         }
+        set rom [bodies $::JUL $::ROM]
+        res INFO live-fresh-romeo-bodies "" $rom
+        res INFO live-fresh-blocked "" [lmap e $::EV { if {[lindex $e 1] ne "<Blocked>"} continue; set e }]
+        # romeo's messages went under OMEMO to the devices juliet had then:
+        # a device made later reads them only through history/0 once
+        # verified; here it must at least account for all three, once.
+        set seen 0
+        foreach i {1 2 3} { incr seen [llength [lsearch -all -exact $rom "while you were away $i"]] }
+        if {$seen < 3} {
+            foreach b $rom { if {[regexp {^(\d+) encrypted messages? cannot be read} $b -> n]} { incr seen $n } }
+        }
+        check live-fresh-accounts-for-the-away-messages-once 3 $seen Medium
         foreach e [lindex [snap_chatlist $::JUL] 1] {
             if {[dict get $e jid] eq $::ROM} {
                 res INFO live-fresh-romeo-row "" $e
