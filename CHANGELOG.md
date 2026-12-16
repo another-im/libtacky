@@ -13,6 +13,14 @@ Fixed
   waits for the room's answer, as its live events do, and a row stored
   without an occupant id takes its author's correction by the id its
   stanza carries once the room vouches for them.
+- **A 0.3 pointer no longer rewrites or captions an OMEMO 2 message
+  (issue #98).** Under OMEMO 0.3 only the body is sealed, and a
+  correction's `<replace/>` or a caption's `<attach-to/>` lies beside the
+  ciphertext, where a server can write one; a device on both lists has one
+  fingerprint under both. A message read under OMEMO 2 now takes only a
+  correction or a caption opened under OMEMO 2, as its retraction already
+  did; the 0.3 one stays a message of its own. A message read under 0.3
+  still takes the 0.3 forms Conversations, Dino, Gajim and Monal send.
 
 ## 1.4.0-rc6 — 2026-12-16
 

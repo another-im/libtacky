@@ -94,7 +94,10 @@ that lost to a newer one.
   occupant id; in a room that vouches for none, the nick of an occupant
   present since the message came, live only. A private message: the
   occupant's full JID. An encrypted message is corrected only under the
-  same encryption and the same sender key. A refused correction from a
+  same encryption and the same sender key, and one read under OMEMO 2
+  only by a correction opened under OMEMO 2: a `<replace/>` beside an
+  OMEMO 0.3 ciphertext is the server's to write there (issue #98). A
+  message read under 0.3 takes the 0.3 form. A refused correction from a
   peer stays a message of its own; from another device of ours it is
   dropped.
 - **Of a retracted message.** It stays retracted (XEP-0424: a retraction

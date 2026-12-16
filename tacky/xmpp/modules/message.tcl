@@ -16084,8 +16084,10 @@ tacky::type tacky_message {
     # Whether a correction (ParseCorrection's dict) may rewrite a stored row:
     # the same author (SameAuthor), and -- since authorship is
     # server-asserted -- the target's protection: no cleartext rewrite of an
-    # encrypted row, and the same sender identity when the target names one.
-    # Otherwise the server could swap an e2ee body and leave the padlock on it.
+    # encrypted row, the same sender identity when the target names one, and
+    # for a row read under OMEMO 2 a correction opened under OMEMO 2
+    # (SealedPatchOk). Otherwise the server could swap an e2ee body and
+    # leave the padlock on it.
     method CorrectionAllowed {chatJid corr row} {
         if {![$self SameAuthor $chatJid [dict get $corr sender] \
                 [$self RowOccupantId $chatJid $row] [dict get $row from_jid] \
@@ -16099,7 +16101,25 @@ tacky::type tacky_message {
         # names no identity.
         set targetFp [dict get $row sender_fp]
         if {$targetFp ni {"" backup} && [dict get $corr sender_fp] ne $targetFp} { return 0 }
+        if {![SealedPatchOk $corr $row]} { return 0 }
         return 1
+    }
+
+    # Whether a correction or a caption $patch (a dict with the
+    # omemo_profiles it was opened under) may change the stored row $row
+    # (issue #98, the rule SealedRetractionOk keeps for retractions). A row
+    # read under OMEMO 2 takes only a patch opened under OMEMO 2: its
+    # <replace/> or <attach-to/> inside the envelope, where the sender's
+    # device puts it. Under 0.3 only the body is sealed and the pointer lies
+    # beside the ciphertext (omemo.tcl LEGACY_OUTSIDE), where a server can
+    # write one; and a device on both lists has one fingerprint under both
+    # (omemo.tcl pinOf), so sender_fp alone does not tell the two apart. A
+    # row read under 0.3 keeps taking the 0.3 form, as Conversations, Dino,
+    # Gajim and Monal send it; other rows are not held to it.
+    proc SealedPatchOk {patch row} {
+        if {[dict get $row encryption] ne "omemo"} { return 1 }
+        if {"v2" ni [dict getdef $row omemo_profiles ""]} { return 1 }
+        expr {"v2" in [dict getdef $patch omemo_profiles ""]}
     }
 
     # Extract an XEP-0424/0425 retraction into {target_id from sender
@@ -16672,14 +16692,15 @@ tacky::type tacky_message {
     }
 
     # Whether $cap (a caption's row, or late sources' sender as a row-shaped
-    # dict: own_id occupant_id from_jid encryption sender_fp) may attach to
-    # the stored row $target: ours to ours; in a room the same XEP-0421
-    # occupant id, and in a room that vouches for none (neither carries
-    # one) the same nick (weaker, so only where there is nothing better);
-    # in a room's private chat the same
-    # occupant; in a 1:1 the same bare JID. An encrypted target (OMEMO or
-    # Matrix) takes only an attachment in its own encryption, from the
-    # device that sent it when known.
+    # dict: own_id occupant_id from_jid encryption omemo_profiles
+    # sender_fp) may attach to the stored row $target: ours to ours; in a
+    # room the same XEP-0421 occupant id, and in a room that vouches for
+    # none (neither carries one) the same nick (weaker, so only where there
+    # is nothing better); in a room's private chat the same occupant; in a
+    # 1:1 the same bare JID. An encrypted target (OMEMO or Matrix) takes
+    # only an attachment in its own encryption, from the device that sent
+    # it when known, and one read under OMEMO 2 only an attachment opened
+    # under OMEMO 2 (SealedPatchOk).
     method AttachAuthorOk {chatJid cap target} {
         set capOwn [expr {[dict get $cap own_id] ne ""}]
         set tOwn [expr {[dict get $target own_id] ne ""}]
@@ -16710,6 +16731,8 @@ tacky::type tacky_message {
                 && [dict get $cap encryption] ne [dict get $target encryption]} { return 0 }
         set fp [dict get $target sender_fp]
         if {$fp ni {"" backup} && [dict get $cap sender_fp] ne $fp} { return 0 }
+        # Under OMEMO 2 the attachment's own: never a 0.3 pointer (issue #98).
+        if {![SealedPatchOk $cap $target]} { return 0 }
         return 1
     }
 
@@ -17523,6 +17546,7 @@ tacky::type tacky_message {
             occupant_id [$self OccupantIdOf $msgNode] \
             from_jid [NormalizeAuthorJid $chatJid $rawFrom] \
             encryption [OpenedBy $plainNode] \
+            omemo_profiles [dict getdef $plainNode omemo_profile ""] \
             sender_fp [dict getdef $plainNode sender_fp ""]]
         set v [dict create target_id $targetId sources $sources author $author \
             sender [dict replace $sender from $rawFrom]]
