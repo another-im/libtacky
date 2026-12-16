@@ -691,8 +691,11 @@ device and account, at the verified tier's first read of a session
   first: the account ends with the most private chosen value of its
   updated devices. A tombstone in the
 tier is the account's value unset and ranks as the unset column says:
-`calls_from_strangers` unset ranks between `0` and `1`, `contacts_first`
-unset is the less private `0`. An equal rank keeps the tier's value. While
+`calls_from_strangers` unset ranks as the `messages_from_strangers` value
+it follows on its own side (this device's, or the tier's where the tier
+holds one; between `0` and `1` where that is not known), so an unset that
+follows a `1` never erases an explicit `1`; `contacts_first` unset is the
+less private `0`. An equal rank keeps the tier's value. While
 the tier's read failed, or left one of the keys' buckets unreadable (not
 yet sealed to this device), nothing is put or taken and the next session
 tries again. Until then every value stays this device's own. A client

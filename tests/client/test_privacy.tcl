@@ -216,7 +216,7 @@ test privacy-the-first-read-puts-a-more-private-value-over-the-account-s {a devi
             [pv_own send_chat_markers] [pv_entry contacts_first] [pv_own contacts_first]
     } -result {0 1 0 1 1}
 
-test privacy-calls-from-strangers-unset-ranks-between-off-and-on {at the first read calls_from_strangers unset (following messages_from_strangers) wins over the account's 1, which goes as a tombstone, and loses to its 0} \
+test privacy-calls-from-strangers-unset-ranks-as-the-messages-value-it-follows {at the first read calls_from_strangers unset ranks as the messages_from_strangers value it follows on its side: following this device's 1 it is no more private than the account's explicit 1, which stays (no tombstone put), and it loses to the account's 0} \
     {*}$pv_env -body {
         set o [pv_up_unjoined]
         pv_from $o calls_from_strangers 1
@@ -226,7 +226,30 @@ test privacy-calls-from-strangers-unset-ranks-between-off-and-on {at the first r
         pv_from $o calls_from_strangers 0
         pv_join
         list $a [pv_entry calls_from_strangers] [pv_own calls_from_strangers]
-    } -result {{del {}} 0 0}
+    } -result {{1 1} 0 0}
+
+test privacy-calls-from-strangers-unset-following-a-chosen-1-keeps-an-explicit-calls-1 {a device that chose messages_from_strangers 1 and left calls unset (its calls gate 1) does not erase the account's explicit calls_from_strangers 1 set beside messages 0 on a verified device: messages 0 wins, calls 1 stays, so strangers may still ring} \
+    {*}$pv_env -body {
+        set o [pv_up_unjoined]
+        set before [tacky_privacy_effective $::_client calls_from_strangers]
+        pv_from $o messages_from_strangers 0
+        pv_from $o calls_from_strangers 1
+        pv_join
+        list $before [pv_entry messages_from_strangers] [pv_entry calls_from_strangers] \
+            [pv_own calls_from_strangers] [tacky_privacy_effective $::_client calls_from_strangers]
+    } -result {1 0 1 1 1}
+
+test privacy-the-store-s-calls-unset-ranks-as-the-store-s-messages-value {the store's unset calls_from_strangers following the store's messages_from_strangers 1 ranks as 1: over this device's explicit calls 1 it is an equal rank, kept without a change told} \
+    {*}$pv_env -body {
+        $::_client setting set -key calls_from_strangers -value 1
+        set o [pv_up_unjoined]
+        pv_from $o messages_from_strangers 1
+        pv_from $o calls_from_strangers "" 1
+        set ::pv_changed {}
+        pv_join
+        list [pv_entry calls_from_strangers] [tacky_privacy_effective $::_client calls_from_strangers] \
+            [pv_synced]
+    } -result {del 1 {}}
 
 test privacy-the-first-read-ranks-the-account-s-unset-against-this-device-s-value {at the first read a tombstone in the store is the account's value unset, ranked as the key's default (calls_from_strangers' between 0 and 1): it wins over this device's less private calls_from_strangers 1 and messages_from_strangers 1, which are not put, and loses to its more private contacts_first 1, which is put} \
     {*}$pv_env -body {
