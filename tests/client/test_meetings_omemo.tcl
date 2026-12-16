@@ -221,3 +221,39 @@ test meetings-omemo-a-sealed-answer-to-ours-is-told \
         ::test::mtomemo::romeoSends mans1 [list [j accept -ns $::test::mtomemo::NS_CI -id $id]]
         string map [list $id ID] [::test::mtomemo::events Answered]
     } -result {{-jid romeo@montague.lit -id ID -answer accept}}
+
+# Since 1.4.0 (issue #96): an invitation that came sealed is taken back
+# only by a sealed retract, the id it is named by being one any server on
+# the way may read beside the ciphertext; one that came in the clear by a
+# clear one, as before.
+test meetings-omemo-a-clear-retract-leaves-a-sealed-invitation \
+    {a <retract/> in the clear with romeo's JID, naming the invitation that came inside a :2 envelope, takes nothing back; his sealed one does} \
+    {*}$::test::mtomemo::env -body {
+        ::test::mtomemo::up
+        ::test::mtomemo::romeoOffersV2
+        ::test::mtomemo::romeoSends minv3 [meetings::invite_children \
+            [list type jitsi url $::test::mtomemo::URL desc ""]] 1
+        c conn feed [j message -from $::test::mtomemo::RFULL -to $::test::mtomemo::JFULL -type chat -id mret3 {
+            j retract -ns $::test::mtomemo::NS_CI -id minv3
+        }]
+        ::test::mtomemo::settle
+        set out [list [llength [::test::mtomemo::events Retracted]]]
+        ::test::mtomemo::romeoSends mret4 [list [j retract -ns $::test::mtomemo::NS_CI -id minv3]]
+        lappend out [::test::mtomemo::events Retracted]
+    } -result {0 {{-jid romeo@montague.lit -id minv3}}}
+
+test meetings-omemo-a-clear-retract-takes-back-a-clear-invitation \
+    {a <retract/> in the clear from romeo takes back his invitation that came in the clear, in a chat whose OMEMO is on} \
+    {*}$::test::mtomemo::env -body {
+        ::test::mtomemo::up
+        ::test::mtomemo::romeoOffers
+        c conn feed [j message -from $::test::mtomemo::RFULL -to $::test::mtomemo::JFULL -type chat -id minv5 {
+            foreach k [meetings::invite_children [list type jitsi url $::test::mtomemo::URL desc ""]] { j #as-is $k }
+        }]
+        ::test::mtomemo::settle
+        c conn feed [j message -from $::test::mtomemo::RFULL -to $::test::mtomemo::JFULL -type chat -id mret5 {
+            j retract -ns $::test::mtomemo::NS_CI -id minv5
+        }]
+        ::test::mtomemo::settle
+        ::test::mtomemo::events Retracted
+    } -result {{-jid romeo@montague.lit -id minv5}}

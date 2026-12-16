@@ -923,6 +923,181 @@ test groupcall-omemo-enveloped-invite-with-the-fallback-body-is-read {a sealed i
         list $kinds $rang
     } -result {{call_invite inv6} 1}
 
+# -- Answers to a sealed invite (since 1.4.0, issue #96) ----------------------
+# An invite read under OMEMO 2 takes only an answer opened under OMEMO 2
+# (message.tcl ApplyCallVerdict, SealedRetractionOk): its message's id
+# stands beside the ciphertext, and an answer naming it reaches the invite
+# (CallInvitesByRef). A sealed answer the archive brings is read as it
+# opens (message.tcl Open, ParseCallAnswer).
+
+# Romeo's device on his :2 list, and juliet's on the ratchet's.
+proc ::test::gcomemo::answersUp {} {
+    up
+    romeoOffersV2
+}
+
+proc ::test::gcomemo::callInvite {id} {
+    variable NS_CI; variable NS_MUJI; variable CALL
+    j invite -ns $NS_CI -id $id -video false -multi true {
+        j muji -ns $NS_MUJI -room $CALL
+    }
+}
+
+# A message from romeo carrying $node: `clear`, the element as it is (his
+# client or any server on the way can write it), or `sealed`, inside a :2
+# envelope from his device with nothing of it beside the ciphertext.
+proc ::test::gcomemo::fromRomeo {how node mid} {
+    variable JBARE; variable RFULL; variable JFULL; variable ROMEO
+    if {$how eq "clear"} {
+        return [j message -from $RFULL -to $JFULL -type chat -id $mid { j #as-is $node }]
+    }
+    set dev [c omemo device_id]
+    $::R set_device_list $JBARE v2 [list $dev]
+    set bundle [srv item $JBARE [::xmpp::client::omemo::bundlesNode v2 $dev] $dev]
+    $::R set_bundle $JBARE $dev [::xmpp::client::omemo::bundleFromNode $bundle v2]
+    set envb [::tacky::xmpp::sce::serialize [::tacky::xmpp::sce::wrap [list $node] \
+        -to $JBARE -from $ROMEO]]
+    set sealed [$::R encrypt v2 [list $JBARE] $envb]
+    j message -from $RFULL -to $JFULL -type chat -id $mid {
+        j #as-is [::xmpp::client::omemo::encToNode [dict get $sealed enc]]
+        if {[dict get $node tag] eq "invite"} { j body -body $::xmpp::client::omemo::FALLBACK_BODY }
+        j encryption -ns urn:xmpp:eme:0 -namespace urn:xmpp:omemo:2
+        j store -ns urn:xmpp:hints
+    }
+}
+
+# A carbon of our other device's answer $tag naming $id, in the clear.
+proc ::test::gcomemo::ownCarbon {tag id} {
+    variable JBARE; variable JFULL; variable ROMEO; variable NS_CI
+    j message -from $JBARE -to $JFULL {
+        j sent -ns urn:xmpp:carbons:2 {
+            j forwarded -ns urn:xmpp:forward:0 {
+                j message -type chat -id own-$id -from $JBARE/phone -to $ROMEO {
+                    j $tag -ns $NS_CI -id $id
+                }
+            }
+        }
+    }
+}
+
+proc ::test::gcomemo::feed {stanza} {
+    c conn feed $stanza
+    settle
+}
+
+# The account's archive answers the catch-up with $messages, oldest first.
+proc ::test::gcomemo::archive {messages} {
+    set query [tacky_mam_last c]
+    set t [expr {[clock seconds] - 600}]
+    set results {}
+    foreach m $messages {
+        incr t 60
+        lappend results [j result -ns urn:xmpp:mam:2 -id ar-[llength $results] {
+            j forwarded -ns urn:xmpp:forward:0 {
+                j delay -ns urn:xmpp:delay -stamp [clock format $t -format %Y-%m-%dT%H:%M:%SZ -gmt 1]
+                j #as-is $m
+            }
+        }]
+    }
+    tacky_mam_answer $query $results true c
+    settle
+}
+
+# Romeo's chat as a host gets it: {call_invite state} or {type body} rows,
+# the new session's notice left out.
+proc ::test::gcomemo::chatRows {} {
+    variable ROMEO
+    lmap m [dict get [c message messagestore get latest $ROMEO] messages] {
+        if {![dict exists $m content]} continue
+        set type [dict get $m content type]
+        if {$type eq "omemo_session"} continue
+        list $type [if {$type eq "call_invite"} {
+            dict get $m content state
+        } else {
+            dict getdef [dict get $m content] body ""
+        }]
+    }
+}
+
+test groupcall-omemo-clear-retract-takes-back-a-clear-invite {an invite that came in the clear is taken back by its inviter's <retract/> in the clear, naming the invite's id or its message's: a missed call, as Dino sends them} \
+    {*}$::test::gcomemo::env -body {
+        ::test::gcomemo::answersUp
+        set out {}
+        foreach {id ref} {c1 c1 c2 m-c2} {
+            ::test::gcomemo::feed [::test::gcomemo::fromRomeo clear [::test::gcomemo::callInvite $id] m-$id]
+            ::test::gcomemo::feed [::test::gcomemo::fromRomeo clear \
+                [j retract -ns $::test::gcomemo::NS_CI -id $ref] a-$id]
+        }
+        ::test::gcomemo::chatRows
+    } -result {{call_invite missed} {call_invite missed}}
+
+test groupcall-omemo-sealed-retract-takes-back-a-sealed-invite {an invite that came under OMEMO 2 is taken back by its inviter's <retract/> under OMEMO 2, by the invite's id or its message's: a missed call} \
+    {*}$::test::gcomemo::env -body {
+        ::test::gcomemo::answersUp
+        foreach {id ref} {s1 s1 s2 m-s2} {
+            ::test::gcomemo::feed [::test::gcomemo::fromRomeo sealed [::test::gcomemo::callInvite $id] m-$id]
+            ::test::gcomemo::feed [::test::gcomemo::fromRomeo sealed \
+                [j retract -ns $::test::gcomemo::NS_CI -id $ref] a-$id]
+        }
+        ::test::gcomemo::chatRows
+    } -result {{call_invite missed} {call_invite missed}}
+
+test groupcall-omemo-clear-retract-leaves-a-sealed-invite-pending {an invite that came under OMEMO 2 stays pending when a <retract/> in the clear with its inviter's JID names it by its message's id, which stands beside the ciphertext for any server to read} \
+    {*}$::test::gcomemo::env -body {
+        ::test::gcomemo::answersUp
+        ::test::gcomemo::feed [::test::gcomemo::fromRomeo sealed [::test::gcomemo::callInvite s3] m-s3]
+        ::test::gcomemo::feed [::test::gcomemo::fromRomeo clear \
+            [j retract -ns $::test::gcomemo::NS_CI -id m-s3] a-s3]
+        ::test::gcomemo::chatRows
+    } -result {{call_invite pending}}
+
+test groupcall-omemo-clear-carbon-of-our-answer-leaves-a-sealed-invite-pending {invites that came under OMEMO 2 stay pending when a carbon of our own <accept/>, then of our <reject/>, comes in the clear naming them by their messages' ids} \
+    {*}$::test::gcomemo::env -body {
+        ::test::gcomemo::answersUp
+        ::test::gcomemo::feed [::test::gcomemo::fromRomeo sealed [::test::gcomemo::callInvite s4] m-s4]
+        ::test::gcomemo::feed [::test::gcomemo::ownCarbon accept m-s4]
+        ::test::gcomemo::feed [::test::gcomemo::fromRomeo sealed [::test::gcomemo::callInvite s5] m-s5]
+        ::test::gcomemo::feed [::test::gcomemo::ownCarbon reject m-s5]
+        ::test::gcomemo::chatRows
+    } -result {{call_invite pending} {call_invite pending}}
+
+test groupcall-omemo-clear-carbon-of-our-answer-answers-a-clear-invite {invites that came in the clear are answered by a carbon of our own <accept/> or <reject/> in the clear: answered elsewhere, declined} \
+    {*}$::test::gcomemo::env -body {
+        ::test::gcomemo::answersUp
+        ::test::gcomemo::feed [::test::gcomemo::fromRomeo clear [::test::gcomemo::callInvite c4] m-c4]
+        ::test::gcomemo::feed [::test::gcomemo::ownCarbon accept c4]
+        ::test::gcomemo::feed [::test::gcomemo::fromRomeo clear [::test::gcomemo::callInvite c5] m-c5]
+        ::test::gcomemo::feed [::test::gcomemo::ownCarbon reject m-c5]
+        ::test::gcomemo::chatRows
+    } -result {{call_invite elsewhere} {call_invite declined}}
+
+test groupcall-omemo-archive-clear-invite-and-retract-are-a-missed-call {the catch-up brings an invite and its <retract/>, both in the clear: one row, a missed call} \
+    {*}$::test::gcomemo::env -body {
+        ::test::gcomemo::answersUp
+        ::test::gcomemo::archive [list \
+            [::test::gcomemo::fromRomeo clear [::test::gcomemo::callInvite c6] m-c6] \
+            [::test::gcomemo::fromRomeo clear [j retract -ns $::test::gcomemo::NS_CI -id c6] a-c6]]
+        ::test::gcomemo::chatRows
+    } -result {{call_invite missed}}
+
+test groupcall-omemo-archive-sealed-invite-and-retract-are-a-missed-call {the catch-up brings an invite and its <retract/>, both under OMEMO 2: one row, a missed call, as when they come live, and no empty message for the answer} \
+    {*}$::test::gcomemo::env -body {
+        ::test::gcomemo::answersUp
+        ::test::gcomemo::archive [list \
+            [::test::gcomemo::fromRomeo sealed [::test::gcomemo::callInvite s6] m-s6] \
+            [::test::gcomemo::fromRomeo sealed [j retract -ns $::test::gcomemo::NS_CI -id s6] a-s6]]
+        ::test::gcomemo::chatRows
+    } -result {{call_invite missed}}
+
+test groupcall-omemo-archive-sealed-invite-and-a-clear-retract-stay-pending {the catch-up brings an invite under OMEMO 2 and a <retract/> in the clear naming its message's id: the invite stays pending} \
+    {*}$::test::gcomemo::env -body {
+        ::test::gcomemo::answersUp
+        ::test::gcomemo::archive [list \
+            [::test::gcomemo::fromRomeo sealed [::test::gcomemo::callInvite s7] m-s7] \
+            [::test::gcomemo::fromRomeo clear [j retract -ns $::test::gcomemo::NS_CI -id m-s7] a-s7]]
+        ::test::gcomemo::chatRows
+    } -result {{call_invite pending}}
+
 # -- Unencrypted calls, only on the user's say (since 1.3.0-rc9) ------------
 
 

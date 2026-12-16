@@ -185,7 +185,10 @@
 # marked `clear`, message.tcl) go in the clear, as Dino sends its invites
 # and as its 0.3-only devices can read them -- the invite told the room
 # and the call already; an answer to a sealed invite, and anything of a
-# call we started, go sealed as above. Since 1.2.4 a sealed <invite/> carries XEP-0384's
+# call we started, go sealed as above. Since 1.4.0 the reading side
+# holds the same line (message.tcl ApplyCallVerdict, issue #96): an
+# invite read under OMEMO 2 takes only an answer opened under OMEMO 2.
+# Since 1.2.4 a sealed <invite/> carries XEP-0384's
 # fallback body beside the ciphertext, as every OMEMO message does, so a
 # push service that tells a message from a sealed signal by its body wakes
 # the peer's phone for the call; the answers stay bodiless, signals. Since
