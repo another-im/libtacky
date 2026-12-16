@@ -57,7 +57,8 @@
 # and the store's (a tombstone is its unset) wins, and is put only when
 # the store lacks it or holds a less private one, so the first device to
 # update does not make its value the account's by being first;
-# calls_from_strangers ranks unset between 0 and 1. A key whose bucket an
+# calls_from_strangers unset ranks as the messages_from_strangers value it
+# follows on its side (between 0 and 1 where unknown). A key whose bucket an
 # own device not verified here signed last is unknown here: nothing is
 # taken, and only the private value is put. Until the first read the
 # account's value is this device's own (the installation's where it has
@@ -106,15 +107,19 @@ proc tacky_privacy_value {client key} {
 # account has none and has not joined the store: before its first read,
 # while the read fails, or for ever where it never reads the verified tier,
 # as an anonymous account, one with no OMEMO identity or on a server
-# without PEP) or `default` (unset: the key's default, calls_from_strangers
-# following messages_from_strangers; after the join, or nothing set).
+# without PEP) or `default` (unset: the key's default; after the join, or
+# nothing set). An unset calls_from_strangers follows
+# messages_from_strangers and reports that value's source.
 proc tacky_privacy_source {client key} {
     if {![catch {$client setting get -key $key} v] && $v ne ""} { return account }
-    if {![catch {$client setting get -key sync_moved:$::tacky_privacy::TYPE} m] && $m eq "1"} {
-        return default
+    set src default
+    if {[catch {$client setting get -key sync_moved:$::tacky_privacy::TYPE} m] || $m ne "1"} {
+        if {![catch {[$client cget -owner] setting get -key $key} v] && $v ne ""} { set src installation }
     }
-    if {![catch {[$client cget -owner] setting get -key $key} v] && $v ne ""} { return installation }
-    return default
+    if {$src eq "default" && $key eq "calls_from_strangers"} {
+        return [tacky_privacy_source $client messages_from_strangers]
+    }
+    return $src
 }
 
 # The effective value of privacy choice $key for $client's account, 0 or
@@ -303,10 +308,17 @@ tacky::type tacky_privacy {
     # The rank of $value for $key: 0 the private value, 2 the other, 1 for
     # calls_from_strangers unset (it follows messages_from_strangers). Unset
     # ("", a tombstone) is the key's default.
-    proc Rank {key value} {
+    # $follows: for calls_from_strangers unset, the messages_from_strangers
+    # value it follows on the same side, where known ("" for not known):
+    # the unset then ranks as that value, so an unset that follows a 1 is
+    # no more private than an explicit 1.
+    proc Rank {key value {follows ""}} {
         lassign [dict get $::tacky_privacy::KEYS $key] default private
         if {$value eq ""} {
-            if {$default eq ""} { return 1 }
+            if {$default eq ""} {
+                if {$follows in {0 1}} { return [Rank messages_from_strangers $follows] }
+                return 1
+            }
             set value $default
         }
         expr {$value eq $private ? 0 : 2}
@@ -355,9 +367,22 @@ tacky::type tacky_privacy {
     method Join {T {dark {}}} {
         set local [$self Local]
         set keys [dict keys $::tacky_privacy::KEYS]
+        set taken {}
         foreach key $keys {
             dict set mineOf $key [$self Mine $key]
             dict set choseOf $key [$self Chose $key]
+        }
+        # The messages_from_strangers an unset calls_from_strangers follows,
+        # on each side: this device's, and the store's where it is known
+        # (a tombstone is its default).
+        set msgsMine [dict get $mineOf messages_from_strangers]
+        set msgsTheirs ""
+        if {"messages_from_strangers" ni $dark} {
+            set me [$T own_get ${::tacky_privacy::PREFIX}messages_from_strangers]
+            if {$me ne ""} {
+                set msgsTheirs [expr {[dict get $me del] ? "0" : [string trim [dict get $me value]]}]
+                if {$msgsTheirs ni {0 1}} { set msgsTheirs "" }
+            }
         }
         foreach key $keys {
             set mine [dict get $mineOf $key]
@@ -372,17 +397,26 @@ tacky::type tacky_privacy {
             if {!$chose} {
                 if {!$local && $held && $theirs ne [$self Own $key]} {
                     $self Write $key $theirs [dict get $e dev]
+                    lappend taken $key
                 }
                 continue
             }
+            set rMine [Rank $key $mine $msgsMine]
+            set rTheirs [Rank $key $theirs $msgsTheirs]
             set win $mine
-            if {!$local && $held && [Rank $key $theirs] <= [Rank $key $mine]} { set win $theirs }
+            set rWin $rMine
+            if {!$local && $held && $rTheirs <= $rMine} {
+                set win $theirs
+                set rWin $rTheirs
+            }
+            # Over an unknown bucket only the private value itself, never an
+            # unset that follows another key.
             if {!$local && !($held && $win eq $theirs)
                     && ($key ni $dark || [Rank $key $win] == 0)} {
                 $self Put $key $win
             }
-            if {$win ne [$self Own $key] || [Rank $key $win] != [Rank $key $mine]} {
-                if {[Rank $key $win] != [Rank $key $mine]} {
+            if {$win ne [$self Own $key] || $rWin != $rMine} {
+                if {$rWin != $rMine} {
                     $self Write $key $win [dict get $e dev]
                 } else {
                     set Applying 1
@@ -390,7 +424,16 @@ tacky::type tacky_privacy {
                 }
             }
         }
+        # The mark comes last, so every value chosen here is the account's
+        # before the installation stops deciding. Where it fails, a value
+        # taken above is set back to unset: at the next session's read it
+        # must not count as this device's own choice (Chose), which could
+        # put it back over a change made on a verified device since.
         if {[catch {$client sync mark_moved verified $::tacky_privacy::TYPE} err]} {
+            foreach key $taken {
+                set Applying 1
+                try { catch {$client setting put $key ""} } finally { set Applying 0 }
+            }
             jlog inform "privacy: not marked joined, tried again at the next session: $err"
             return
         }
