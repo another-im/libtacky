@@ -103,6 +103,19 @@ Added
   later .xdc of the same thread, or a clear one in an encrypted chat, never
   shows or opens the instance's app (with `data`, the host's bytes are
   taken as that message's file).
+- **Video added to a running call on the app's media backend.** An app on
+  the `host` backend whose peer connections renegotiate says so with the
+  new tacky_type option `-media-renegotiate 1` (`open -renegotiate 1`),
+  and the backend declares `renegotiate`: the app's own offer once a call
+  stands becomes a `content-add` (or `content-remove`) and its answer a
+  `setRemoteDescription` answer; the peer's `content-add` comes to the app
+  as a `setRemoteDescription` offer and a `setLocalDescription` answer,
+  and the app's answer becomes the `content-accept` or `content-reject`;
+  each ends in `calls <Renegotiated>`, in a one-to-one call and a Muji
+  call's leg alike. Without the option nothing changes: the peer's
+  `content-add` is rejected. Tacky still adds no track to the app's
+  connection itself, so an SFU call on `host` adds neither the camera nor
+  a screen once under way, and `removeTrack` stays refused.
 
 Changed
 - **A file goes up encrypted exactly when its message is (OMEMO).** A

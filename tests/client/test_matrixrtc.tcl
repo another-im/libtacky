@@ -1962,6 +1962,27 @@ test matrixrtc-the-camera-on-where-the-backend-cannot-renegotiate-warns \
             [dict get [lindex [c groupcall get -jid $::mxg::BOBJID] 0] camera]
     } -result {audio {{this device's media cannot add the camera to a call under way}} 0}
 
+test matrixrtc-the-host-app-that-renegotiates-adds-no-camera-or-screen \
+    {on the host app's backend `renegotiate` (opened with -renegotiate 1) is the app's own offers alone: set_video -on 1 in an audio call warns and set_screen_share is an error, no track added} \
+    {*}$::mxr::env -body {
+        mockmedia::capabilities [dict replace $mockmedia::DEFAULT_CAPS renegotiate 1]
+        ::tacky::media open mock
+        ::mxr::joined
+        rename ::tacky::media::backend ::tacky::media::MxrBackendOrig
+        proc ::tacky::media::backend {} { return host }
+        try {
+            c groupcall set_video -jid $::mxg::BOBJID -on 1
+            ::mxg::pump
+            list [lmap c [mockmedia::calls AddTrack] { lindex $c 1 }] \
+                [lmap e [::mxr::ev <Warning>] { dict get $e -reason }] \
+                [dict get [lindex [c groupcall get -jid $::mxg::BOBJID] 0] camera] \
+                [catch {c groupcall set_screen_share -jid $::mxg::BOBJID -enabled 1} err] $err
+        } finally {
+            rename ::tacky::media::backend {}
+            rename ::tacky::media::MxrBackendOrig ::tacky::media::backend
+        }
+    } -result {audio {{this device's media cannot add the camera to a call under way}} 0 1 {set_screen_share: this device's media cannot add a screen to a call under way}}
+
 # ---- MSC4310 decline -----------------------------------------------------------------
 
 proc ::mxr::decline {jid sender ring} {

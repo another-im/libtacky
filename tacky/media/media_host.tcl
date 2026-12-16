@@ -17,6 +17,38 @@
 # so this backend declares none and never asks. It does declare `videoChannel`,
 # in the host form: the descriptor is the app's own track id.
 #
+# An app whose pcs renegotiate says so with `open -renegotiate 1`
+# (tacky_type's -media-renegotiate), and the backend declares `renegotiate`:
+# video added to or stopped in a running call is the app's own
+# renegotiation, as the page's is (calls.tcl, "Renegotiation"):
+#
+#   <- {pc PC type localDescription sdpType offer sdp SDP}, unasked, once
+#      the call is up: the app added a video track (or stopped one, its
+#      m-section rejected) and set its new offer. Tacky sends the
+#      content-add (content-remove) and answers with
+#   -> {op setRemoteDescription pc PC sdpType answer sdp SDP}: the peer's
+#      answer, or one with the new m-sections rejected (port 0) when the
+#      peer refused them, failed or kept silent for 30 s
+#   -> {op setRemoteDescription pc PC sdpType offer sdp SDP}, then
+#      {op setLocalDescription pc PC sdpType answer sdp ""}: the peer's
+#      content-add (content-remove). The answer the app sets comes back as
+#      localDescription sdpType answer: a new m-section it kept is
+#      accepted, one it rejected (port 0) refused; the peer's new video is
+#      a `track` as any other
+#
+# An offer of the peer's the app cannot apply is answered
+# {type error op setRemoteDescription sdpType offer} with no `fatal` (or
+# fatal 1): its contents are rejected and the call goes on. fatal 0 there
+# says the offer WAS applied (only something beside it was not), so the
+# renegotiation would wait for an answer that never comes. The
+# setLocalDescription that follows it then fails too; report that fatal 0
+# (or not at all), since a fatal error there ends the call.
+#
+# One renegotiation at a time: when the app's offer crosses the peer's,
+# the peer's offer still comes, and applying it rolls the app's back. Tacky
+# never asks this app to add a track to a pc that is up or take one off
+# (removeTrack): an SFU call keeps the camera and the screen it joined with.
+#
 # The self-view with no pc (tacky::media openPreview / closePreview, the
 # `preview` capability) is two more commands, whose `pc` is the preview's
 # name rather than a peer connection's:
@@ -145,6 +177,10 @@ namespace eval ::tacky::media::host {
     # setLocalDescription command carries `iceRestart 1`).
     variable IceRestart 0
 
+    # Whether the app renegotiates a pc that is up: `open -renegotiate 1`
+    # (the file header).
+    variable Renegotiate 0
+
     # The frame E2EE modes the app's stack has (since 1.3.0): `open
     # -frame-e2ee {transform cryptor}` names them; an app that never said has
     # neither, and an encrypted call cannot run on it.
@@ -191,6 +227,7 @@ proc ::tacky::media::host::Open {args} {
     variable Emit
     variable DataChannel
     variable IceRestart
+    variable Renegotiate
     variable FrameE2ee
     variable FRAME_MODES
     variable SfuCaps
@@ -203,6 +240,9 @@ proc ::tacky::media::host::Open {args} {
     }
     if {[dict exists $args -ice-restart]} {
         set IceRestart [expr {[dict get $args -ice-restart] ? 1 : 0}]
+    }
+    if {[dict exists $args -renegotiate]} {
+        set Renegotiate [expr {[dict get $args -renegotiate] ? 1 : 0}]
     }
     if {[dict exists $args -frame-e2ee]} {
         set modes [dict get $args -frame-e2ee]
@@ -252,6 +292,7 @@ proc ::tacky::media::host::Close {} {
 proc ::tacky::media::host::Capabilities {} {
     variable DataChannel
     variable IceRestart
+    variable Renegotiate
     variable FrameE2ee
     variable SfuCaps
     return [dict create \
@@ -263,7 +304,7 @@ proc ::tacky::media::host::Capabilities {} {
         audioDevices 0 audioVolume 0 cameras 0 videoDevice 0 videoChannel 1 \
         autoAnswer 0 sdpSanitize 0 trickleIce 1 sharedCapture 1 \
         audioCalls 1 videoCalls 1 preview 1 dataChannel $DataChannel \
-        iceRestart $IceRestart restartIce $IceRestart]
+        iceRestart $IceRestart restartIce $IceRestart renegotiate $Renegotiate]
 }
 
 # No opinion: what the app's stack decodes is the app's to know.
@@ -338,9 +379,10 @@ proc ::tacky::media::host::AddTrack {h track args} {
 }
 
 # -ice-restart 1 (restartIce): the offer is made under new ICE credentials.
-# The app's pcs do not renegotiate (no `renegotiate`): a track stays.
+# A track stays, `renegotiate` or not: an app that renegotiates stops its
+# video by an offer of its own (the file header).
 proc ::tacky::media::host::RemoveTrack {h track} {
-    error "removeTrack: the host app's pcs do not renegotiate"
+    error "removeTrack: the host app's pcs do not take a track off"
 }
 
 proc ::tacky::media::host::SetLocalDescription {h args} {

@@ -412,6 +412,11 @@ tacky::type tacky_type {
     # On the host backend: the app can restart ICE (its `restartIce` verb,
     # tacky/media/media_host.tcl), so a call restarts and follows restarts.
     option -media-ice-restart -readonly yes -default 0
+    # On the host backend: the app renegotiates a call's pc, adding or
+    # stopping video by an offer of its own and answering the peer's
+    # (`renegotiate`, tacky/media/media_host.tcl), so a running call gains
+    # and loses video (calls.tcl, "Renegotiation"); unsaid, it does not.
+    option -media-renegotiate -readonly yes -default 0
     # On the host and remote backends (since 1.3.0): the frame E2EE modes the
     # app's or page's stack has, `transform` and/or `cryptor`
     # (tacky/media/media.tcl: frameTransform, frameCryptor); none says an
@@ -647,7 +652,8 @@ tacky::type tacky_type {
         set frameDir [if {$options(-cache-dir) ne ""} {file join $options(-cache-dir) frames}]
         install media using tacky_media ${selfns}::media -owner $self \
             -backend [$self MediaBackendChoice] -webrtc-lib $options(-webrtc-lib) \
-            -ice-restart $options(-media-ice-restart) -frame-dir $frameDir \
+            -ice-restart $options(-media-ice-restart) -renegotiate $options(-media-renegotiate) \
+            -frame-dir $frameDir \
             -frame-e2ee $options(-media-frame-e2ee) -sfu-caps $options(-media-sfu-caps)
         install audio using tacky_audio ${selfns}::audio -owner $self
         install video using tacky_video ${selfns}::video -owner $self
