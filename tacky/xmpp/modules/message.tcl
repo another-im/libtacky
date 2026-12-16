@@ -14226,6 +14226,9 @@ tacky::type tacky_message {
         if {[string is true -strict $opts(-light)]} {
             return [lmap t [$messagestore threads $chatJid $general 1] {
                 dict set t root_ts 0
+                # Not read, so not told: 0 and "" would say read and untitled.
+                dict unset t unread
+                dict unset t title
                 set t
             }]
         }

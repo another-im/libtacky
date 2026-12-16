@@ -5,7 +5,7 @@
 Added
 - **`message threads` takes `light`.** Each thread's id, parent, count,
   stamps and recent count alone, from one aggregate query: no root, newest
-  row, title or unread count (`root_ts` 0, `title` "", `unread` 0), for a
+  row, title or unread count (`root_ts` 0, `title` and `unread` absent), for a
   timeline that draws a reply count under a root it already holds. Without
   it the reply is as before.
 

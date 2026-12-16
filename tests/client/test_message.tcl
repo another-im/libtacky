@@ -12676,11 +12676,11 @@ test message-threads-light {threads -light 1 gives each thread's id, count, stam
         set full [tacky message threads -acc $acc -chat alice@example.com]
         set light [tacky message threads -acc $acc -chat alice@example.com -light 1]
         list [lmap t $light { list [dict get $t thread] [dict get $t count] [dict get $t last_ts] }] \
-            [lmap t $light { list [dict exists $t root] [dict exists $t last] [dict get $t root_ts] [dict get $t title] [dict get $t unread] }] \
+            [lmap t $light { list [dict exists $t root] [dict exists $t last] [dict get $t root_ts] [dict exists $t title] [dict exists $t unread] }] \
             [expr {[lmap t $light { dict get $t thread }] eq [lmap t $full { dict get $t thread }]}] \
             [lmap t $full { list [dict exists $t last] [dict get $t root_ts] }] \
             [lmap t [tacky message threads -acc $acc -chat alice@example.com -light 1 -general 1] { list [dict get $t thread] [dict get $t count] }]
-    } -result {{{P 1 4000000} {s1 2 3000000}} {{0 0 0 {} 0} {0 0 0 {} 0}} 1 {{1 0} {1 1000000}} {{P 1} {s1 2} {{} 1}}}
+    } -result {{{P 1 4000000} {s1 2 3000000}} {{0 0 0 0 0} {0 0 0 0 0}} 1 {{1 0} {1 1000000}} {{P 1} {s1 2} {{} 1}}}
 
 test message-threads-newer-subject-wins {a thread's title is its newest subject: an older one read later (the archive's) does not take its place} \
     {*}$msg_common -body {
