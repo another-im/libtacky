@@ -137,8 +137,16 @@ tacky::type tacky_history {
     typevariable BOUND_MS 3600000
     typevariable LATE_MS 60000
     typevariable PENDING_MS 60000
-    # The most chats a pull lists of one holder.
+    # The most chats with something to hand over a pull walks of one
+    # holder, and the most chats of any count its list may name (200
+    # pages): a holder that names ever more chats of count 0 does not
+    # keep the list going for ever.
     typevariable PULL_CHATS_MAX 20000
+    typevariable PULL_LISTED_MAX 100000
+    # A pull a version from 1.4.0-rc3 to 1.4.0-rc6 ended may have ended
+    # at a page of chats of count 0 (issue #89): one that began after
+    # 2026-12-13 is begun again, once per store (module store `relisted`).
+    typevariable PULL_RELIST_SINCE 1797120000000000
 
     variable client
     # The asker: the query that is out, "" for none: {rid R jid J device D
@@ -161,7 +169,7 @@ tacky::type tacky_history {
     # The chat `ask -jid` named: its messages are asked for first.
     variable Prefer ""
     # device -> the pull of that holder (module store `pull`), "" until read:
-    # {end US state list|chats|done after CHAT queue {{jid cursor} ...}
+    # {end US state list|chats|done after CHAT listed N queue {{jid cursor} ...}
     # found {{jid count last} ...} total N done N kept N}.
     variable Pull ""
     variable PullRead 0
@@ -795,6 +803,18 @@ tacky::type tacky_history {
                     dict set Pull $dev $p
                 }
             }
+            if {[$self StoreGet relisted] ne "1"} {
+                set again 0
+                dict for {dev p} $Pull {
+                    if {[dict get $p state] eq "done" && [dict get $p end] >= $PULL_RELIST_SINCE} {
+                        dict unset Pull $dev
+                        set again 1
+                        jlog inform "history: the pull of our device $dev is begun again (its list may have ended early)"
+                    }
+                }
+                if {$again} { $self StorePut pull $Pull }
+                $self StorePut relisted 1
+            }
         }
         return $Pull
     }
@@ -1216,6 +1236,7 @@ tacky::type tacky_history {
         }
         set found [dict getdef $p found {}]
         set after [dict getdef $p after ""]
+        set listed [dict getdef $p listed 0]
         set last $after
         # Every chat the holder told, the ones it hands nothing of among
         # them (count 0, a holder since 1.4.0 asked with `all`): the
@@ -1229,18 +1250,23 @@ tacky::type tacky_history {
             if {$chat eq "" || [string length $chat] > 3071 || ![string is entier -strict $count]
                     || $us eq ""} continue
             if {[llength $known] < 2 * $CHATS_MAX} { lappend known $chat $us }
+            incr listed
+            # The list goes on after the last name told, in its order, one
+            # of count 0 too: a page of nothing but those is not the end
+            # (issue #89).
+            if {[string compare $chat $last] > 0} { set last $chat }
             if {$count < 1 || [llength $found] >= $PULL_CHATS_MAX} continue
             lappend found [list $chat $count $us]
-            # The list goes on after the last name told, in its order.
-            if {[string compare $chat $last] > 0} { set last $chat }
         }
         if {[llength $known] && [catch {$client message KnownChats $known} err]} {
             jlog warn "history: the chats our device $dev told were not looked at: $err"
         }
         set complete [expr {[xsearch $doc fin -ns $NS_MAM -get @complete] eq "true"}]
-        if {!$complete && $last ne $after && [llength $found] < $PULL_CHATS_MAX} {
+        if {!$complete && $last ne $after && [llength $found] < $PULL_CHATS_MAX
+                && $listed < $PULL_LISTED_MAX} {
             dict set p found $found
             dict set p after $last
+            dict set p listed $listed
             $self SavePull $dev $p
             $self Soon $NEXT_MS
             return
