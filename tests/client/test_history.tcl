@@ -392,6 +392,112 @@ test history-asker-asks-for-every-chat-and-tells-the-message-module {a pull's li
         list $all $peeked [lindex [lmap f [xsearch $q x field] { xsearch $f value -get body }] 1]
     } -result {true stranger@example.org bob@example.com}
 
+# The chats peeked in the server's archive so far: the `with` of every
+# archive query this client wrote to its own account.
+proc h_peeked {} {
+    set peeked {}
+    foreach st [$::_client conn get_written] {
+        set mq [lindex [xsearch $st query -ns urn:xmpp:mam:2] 0]
+        if {$mq eq "" || [xsearch $st -get @to] ne ""} continue
+        foreach f [xsearch $mq x field] {
+            if {[xsearch $f -get @var] eq "with"} { lappend peeked [xsearch $f value -get body] }
+        }
+    }
+    return $peeked
+}
+
+# A page of $n chats of count 0 named $prefix000@gateway.example and on,
+# none of them inside the first sync's window.
+proc h_nothing_chats {n {prefix c}} {
+    set out ""
+    for {set i 0} {$i < $n} {incr i} {
+        append out [h_chat [format %s%03d@gateway.example $prefix $i] 0 1000000 2000000]
+    }
+    return $out
+}
+
+test history-asker-goes-on-after-a-page-of-chats-with-nothing-to-hand-over {a page of the list that names nothing but chats of count 0 (500 gateway contacts sorting before the rest) is not the end of it: the next page is asked after its last chat, the chats it names are handed to the message module, and the chat with something to hand over is walked (issue #89)} \
+    {*}$h_env -body {
+        set other [h_pair 777]
+        set ::tacky_message::ChatPeekChatsMax 500
+        set recent [expr {[clock microseconds] - 86400000000}]
+        $::_client history ask
+        h_info 777
+        h_out $other
+        set n [h_tell $other [string cat [h_nothing_chats 500] [h_fin 0]]]
+        h_until {[llength [h_all query]] > $n}
+        set ask [h_out $other]
+        set out [list [xsearch [lindex [xsearch $ask chats] 0] -get @after]]
+        set n [h_tell $other [string cat [h_chat newcomer@example.org 0 2000000 $recent] \
+            [h_chat zed@example.com 3 1000000 5000000] [h_fin 1]]]
+        h_until {[llength [h_all query]] > $n}
+        set q [lindex [xsearch [h_out $other] query -ns $NS_MAM] 0]
+        lappend out [lindex [lmap f [xsearch $q x field] { xsearch $f value -get body }] 1] [h_peeked] [h_evs Pulled]
+    } -result {c499@gateway.example zed@example.com newcomer@example.org {}}
+
+test history-asker-goes-on-after-the-last-chat-of-a-page-of-any-count {on a page where a chat to walk comes first and chats of count 0 follow, the next page is asked after the last chat named, not after the last one with something to hand over; both pages' chats to walk are walked} \
+    {*}$h_env -body {
+        set other [h_pair 777]
+        $::_client history ask
+        h_info 777
+        h_out $other
+        set n [h_tell $other [string cat [h_chat a000@gateway.example 2 1000000 3000000] \
+            [h_nothing_chats 499 d] [h_fin 0]]]
+        h_until {[llength [h_all query]] > $n}
+        set out [list [xsearch [lindex [xsearch [h_out $other] chats] 0] -get @after]]
+        set n [h_tell $other [string cat [h_nothing_chats 1 e] [h_chat zed@example.com 3 1000000 5000000] [h_fin 1]]]
+        h_until {[llength [h_all query]] > $n}
+        set q [lindex [xsearch [h_out $other] query -ns $NS_MAM] 0]
+        lappend out [lindex [lmap f [xsearch $q x field] { xsearch $f value -get body }] 1] \
+            [dict get [dict get [$::_client history Pulls] 777] total]
+    } -result {d498@gateway.example zed@example.com 2}
+
+test history-asker-ends-a-list-that-names-too-many-chats {a holder whose list goes on naming chats of count 0 page after page is not asked for more once PULL_LISTED_MAX chats were named: the pull walks what it found and ends} \
+    {*}$h_env -body {
+        set was $::tacky_history::PULL_LISTED_MAX
+        set ::tacky_history::PULL_LISTED_MAX 4
+        try {
+            set other [h_pair 777]
+            $::_client history ask
+            h_info 777
+            h_out $other
+            set n [h_tell $other [string cat [h_chat a@example.com 1 1000000 2000000] [h_nothing_chats 2 b] [h_fin 0]]]
+            h_until {[llength [h_all query]] > $n}
+            set out [list [xsearch [lindex [xsearch [h_out $other] chats] 0] -get @after]]
+            set n [h_tell $other [string cat [h_nothing_chats 2 c] [h_fin 0]]]
+            h_until {[llength [h_all query]] > $n}
+            set q [lindex [xsearch [h_out $other] query -ns $NS_MAM] 0]
+            lappend out [llength [xsearch [h_out $other] chats]] \
+                [lindex [lmap f [xsearch $q x field] { xsearch $f value -get body }] 1]
+        } finally {
+            set ::tacky_history::PULL_LISTED_MAX $was
+        }
+    } -result {b001@gateway.example 0 a@example.com}
+
+test history-asker-begins-again-a-pull-a-release-candidate-may-have-cut {once per store, a pull that ended (done) and began on or after 2026-12-13 (versions 1.4.0-rc3 to rc6, whose list could end at a page of chats of count 0) is begun again; one that began before then, and one still going, are kept; a pull that ends later is not begun again (issue #89)} \
+    {*}$h_env -body {
+        h_pair 777
+        set store [$::_client store]
+        set put {apply {{key value} {
+            [$::_client store] commit [list [::tacky::core::storage::op_module_put_text \
+                [$::_client account_id] history $key $value]]
+        }}}
+        set since $::tacky_history::PULL_RELIST_SINCE
+        {*}$put relisted ""
+        {*}$put pull [dict create \
+            777 [dict create end [expr {$since + 1}] state done queue {} total 0 done 0 kept 0] \
+            778 [dict create end [expr {$since - 1}] state done queue {} total 0 done 0 kept 0] \
+            779 [dict create end [expr {$since + 1}] state list after c@example.com queue {} found {} total 0 done 0 kept 0]]
+        set [h_var PullRead] 0
+        set [h_var Pull] ""
+        set out [list [lsort [dict keys [$::_client history Pulls]]] \
+            [lsort [dict keys [$store module_get_text [$::_client account_id] history pull]]]]
+        {*}$put pull [dict create 777 [dict create end [expr {$since + 1}] state done queue {} total 0 done 0 kept 0]]
+        set [h_var PullRead] 0
+        set [h_var Pull] ""
+        lappend out [dict keys [$::_client history Pulls]]
+    } -result {{778 779} {778 779} 777}
+
 test history-holder-answers-a-verified-device-with-no-question {a verified device's first query is answered at once: no <pending/>, no question to the host, no <ready/> sent, and `devices` names no yes or no} \
     {*}$h_env -body {
         set other [h_pair 777]

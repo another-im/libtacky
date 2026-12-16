@@ -162,6 +162,13 @@ row of are asked of the server's archive (XEP-0313, `with` the chat), so
 a chat neither its roster nor its read points name is listed too. A
 holder before 1.4.0 does not read the attribute and answers as above; an
 asker before 1.4.0 passes over a chat counted 0.
+The asker asks the next page after the last chat the page names, one
+counted 0 too, until `<fin/>` says complete or a page names nothing new;
+it stops after 100,000 chats in all. (1.4.0-rc3 to rc6 went on only after
+the last chat with a count, so a page of 500 chats counted 0, as a
+gateway's contacts, which sort before names that start with a letter,
+can fill, ended the list there; 1.4.0 begins such a pull again once,
+section 4.)
 
 The holder answers `<forbidden/>`, saying nothing of why, unless all of:
 the setting is on; the envelope is signed by a device of this account
@@ -314,7 +321,10 @@ newest messages first. A chat is passed over when this device already
 holds as many such messages of it as the holder counts. Where it stopped
 is kept (per holder: the chats left and each one's cursor), so a pull
 goes on in the next session, and when the holder is back from being away.
-`history pull` starts one over.
+`history pull` starts one over. A pull that ended and began on or after
+2026-12-13, which a release candidate of 1.4.0 may have cut short at a
+page of chats counted 0, is begun again once, at the first start of
+1.4.0 (module store `relisted`).
 
 One query is out at a time, 500 ms after the answer to the last. A
 message a device answered, with a `<result/>` or a `<missing/>`, is not
