@@ -363,6 +363,7 @@ tacky::type tacky_privacy {
     method Join {T {dark {}}} {
         set local [$self Local]
         set keys [dict keys $::tacky_privacy::KEYS]
+        set taken {}
         foreach key $keys {
             dict set mineOf $key [$self Mine $key]
             dict set choseOf $key [$self Chose $key]
@@ -392,6 +393,7 @@ tacky::type tacky_privacy {
             if {!$chose} {
                 if {!$local && $held && $theirs ne [$self Own $key]} {
                     $self Write $key $theirs [dict get $e dev]
+                    lappend taken $key
                 }
                 continue
             }
@@ -418,7 +420,16 @@ tacky::type tacky_privacy {
                 }
             }
         }
+        # The mark comes last, so every value chosen here is the account's
+        # before the installation stops deciding. Where it fails, a value
+        # taken above is set back to unset: at the next session's read it
+        # must not count as this device's own choice (Chose), which could
+        # put it back over a change made on a verified device since.
         if {[catch {$client sync mark_moved verified $::tacky_privacy::TYPE} err]} {
+            foreach key $taken {
+                set Applying 1
+                try { catch {$client setting put $key ""} } finally { set Applying 0 }
+            }
             jlog inform "privacy: not marked joined, tried again at the next session: $err"
             return
         }

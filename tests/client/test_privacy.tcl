@@ -496,6 +496,24 @@ test privacy-a-device-where-nothing-was-chosen-takes-the-account-s-values {a new
             [pv_changes messages_from_strangers]
     } -result {1 1 1 1 0 0 {{messages_from_strangers 1 synced 1 dev 777}}}
 
+test privacy-a-value-taken-at-a-first-read-whose-mark-fails-is-not-a-choice {where marking the first read fails (the store full, say) a value taken for a key nothing was chosen for is set back to unset, so at the next session's read it is no choice of this device's: a verified device's later, less private change is taken, not put over} \
+    {*}$pv_env -body {
+        tacky setting set -key messages_from_strangers -value ""
+        $::_client setting set -key messages_from_strangers -value ""
+        set o [pv_up_unjoined]
+        pv_from $o messages_from_strangers 0
+        oo::objdefine [pv_tier] method own_set {k args} {
+            if {$k eq "moved/privacy"} { error "sync: the store would hold more" }
+            next $k {*}$args
+        }
+        pv_join
+        set a [list [$::_client sync moved privacy] [pv_own messages_from_strangers]]
+        oo::objdefine [pv_tier] deletemethod own_set
+        pv_from $o messages_from_strangers 1
+        pv_join
+        list $a [$::_client sync moved privacy] [pv_entry messages_from_strangers] [pv_own messages_from_strangers]
+    } -result {{0 {}} 1 1 1}
+
 test privacy-a-device-where-nothing-was-chosen-puts-no-defaults {a new device joining a store that holds nothing of a key writes no default there and none into the account: a device that updates later with a choice of its own is not met by a value nobody chose} \
     {*}$pv_env -body {
         tacky setting set -key messages_from_strangers -value ""
