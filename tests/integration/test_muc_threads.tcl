@@ -204,6 +204,48 @@ namespace eval ::test::muc_threads_int {
                 list $thread $title $count
             }
         } -result {{{} {} 2} {photos {summit at dawn} 1} {gear gear-ok 1} {routes Routes 2}}
+
+    # A reply in a thread corrected (XEP-0308), as a bot appends its timing
+    # to its answer: the account that reads the room from the archive later
+    # gets one row in the thread, with the corrected words, and the thread
+    # counts one reply (the 1.4.0-rc6 report: the thread view showed the
+    # answer twice, the original and a second bubble with the corrected
+    # words, for the replies the archive gave).
+    test muc-int-threads-a-corrected-reply-from-the-archive \
+        {a corrected reply in a thread, read from the room's archive, is one row with the corrected words} \
+        -constraints withServer \
+        -setup { ::test::muc_threads_int::bringUp
+                 ::test::muc_threads_int::joinRoom $::test::muc_threads_int::JULIET juliet 1 } \
+        -cleanup { ::test::muc_threads_int::cleanup } \
+        -body {
+            variable ROMEO
+            variable JULIET
+            variable ROOM
+            variable CHAT
+            set j [tacky client $JULIET]
+            set root [awaitEvent message <Confirmed> -acc $JULIET -jid $CHAT {
+                $j message send -chat $CHAT -body "is it in rc6?"
+            }]
+            set thread [dict get [$j message thread_id -chat $CHAT \
+                -id [dict get $root -id]] thread]
+            set reply [awaitEvent message <Confirmed> -acc $JULIET -jid $CHAT {
+                $j message send -chat $CHAT -body "yes, it is" -thread $thread
+            }]
+            $j message edit -chat $CHAT -id [dict get $reply -id] \
+                -body "yes, it is\n— 39s, 3 steps"
+            # The correction's echo: archived before Romeo asks.
+            set v [namespace current]::_settle_[incr [namespace current]::_awaitCounter]
+            after 2000 [list set $v 1]
+            vwait $v
+            awaitEvent message <CatchupDone> -acc $ROMEO -jid $CHAT {
+                [tacky client $ROMEO] muc join -jid $ROOM -nick romeo -history {maxstanzas 0}
+            }
+            set count ""
+            foreach t [[tacky client $ROMEO] message threads -chat $CHAT] {
+                if {[dict get $t thread] eq $thread} { set count [dict get $t count] }
+            }
+            list $thread [historyOf $ROMEO -thread $thread] $count
+        } -match glob -result [list ?* [list "yes, it is\n— 39s, 3 steps"] 1]
 }
 
 cleanupTests
