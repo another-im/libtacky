@@ -3,6 +3,15 @@
 ## Unreleased
 
 Fixed
+- **A pull of another device's history no longer ends at a page of chats
+  with nothing to hand over** (issue #89). Since `all='true'` (rc3) the
+  holder names every chat, counted 0 where it hands nothing over; the
+  asker went on only after the last chat with a count, so a page of 500
+  such chats (gateway contacts sort before names that start with a
+  letter) ended the pull there, `<Pulled -kept 0>`, and the chats after it
+  were neither pulled nor peeked in the archive. The list now goes on
+  after the last chat named, bounded at 100,000 chats, and a pull that
+  ended since 2026-12-13 is begun again once.
 - **A corrected room message read from the archive is one message again
   (MUC/Sub).** A page of the account's archive with a subscribed room's
   copies was filed before the room had answered its disco#info, so its
