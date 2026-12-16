@@ -907,7 +907,8 @@ for a live 1:1 one -- clamped to now (messagestore noteReader); a marker
 that does not move the read point leaves it, a row kept before answers 0.
 A 1:1 peer's `displayed` (HandleMarker live, ApplyMarkerVerdict from the
 archive) moves reader `jid:<chat>` to the stamp of our message it names
-(messagestore ownTargetTs; PeerRead), told as `<Readers>` (held for a
+(messagestore markerTargetTs: ownTargetTs, else the message a correction
+of ours under that id corrected; PeerRead), told as `<Readers>` (held for a
 sync's end like a room's); its nick and real_jid are filled when told or
 listed (PeerReaderRow: the roster's name, else the localpart), not kept.
 A chat read before 1.2.22 with no reader kept answers the peer at its

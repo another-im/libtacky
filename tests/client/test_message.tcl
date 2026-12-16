@@ -3836,6 +3836,30 @@ test message-marker-not-stored-as-message \
         llength [msg_store_latest alice@example.com]
     } -result 1
 
+# A peer marks the newest message it holds by the id its stanza came with,
+# which for a message we corrected is the correction's (our engine before
+# the fix of mark_displayed, and other clients).
+test message-marker-naming-our-correction-marks-the-message \
+    {a receipt and then a displayed marker naming the id of our correction move the message it corrected, and the displayed one every earlier send of ours, not a later one} \
+    {*}$msg_common -body {
+        $::_client omemo set_enabled -jid alice@example.com -value 0
+        foreach body {one two three} {
+            tacky message send -acc $acc -chat alice@example.com -body $body
+        }
+        set ts [dict get [lindex [msg_store_latest alice@example.com] 1] timestamp]
+        tacky message edit -acc $acc -chat alice@example.com \
+            -id [row_id $acc alice@example.com $ts] -body "two, corrected"
+        set cid [xsearch [lindex [$::_client conn get_written] end] -get @id]
+        set out {}
+        foreach marker {received displayed} ns {urn:xmpp:receipts urn:xmpp:chat-markers:0} {
+            $::_client conn feed [j message -type chat -from alice@example.com/phone {
+                j $marker -ns $ns -id $cid
+            }]
+            lappend out [lmap m [msg_store_latest alice@example.com] { dict get $m remote_status }]
+        }
+        set out
+    } -result {{none delivered none} {read read none}}
+
 # Our own read watermark: our reads, not the peer's (that is remote_status).
 proc msg_own_read {jid} {
     dict get [$::_client message messagestore ownRead $jid] read_ts
@@ -7793,6 +7817,43 @@ test message-markdisplayed-names-the-message-id-not-a-different-origin-id \
         list [xsearch $m displayed -ns urn:xmpp:chat-markers:0 -get @id] \
              [llength [xsearch $m store -ns urn:xmpp:hints]]
     } -result {stanza7 1}
+
+test message-markdisplayed-names-a-corrected-message-by-its-own-id \
+    {a displayed marker for a corrected message names the id attribute the message came with, which its sender knows wherever it is, not the correction's} \
+    {*}$msg_common \
+    -body {
+        msg_contact alice@example.com
+        $::_client conn feed [j message -type chat -id stanza8 -from alice@example.com/phone {
+            j origin-id -ns urn:xmpp:sid:0 -id origin8
+            j body -body helo
+            j markable -ns urn:xmpp:chat-markers:0
+        }]
+        $::_client conn feed [j message -type chat -id fix8 -from alice@example.com/phone {
+            j origin-id -ns urn:xmpp:sid:0 -id fix8
+            j replace -ns urn:xmpp:message-correct:0 -id origin8
+            j body -body hello
+            j markable -ns urn:xmpp:chat-markers:0
+        }]
+        $::_client conn feed [j message -type chat -id plain9 -from alice@example.com/phone {
+            j origin-id -ns urn:xmpp:sid:0 -id plain9
+            j body -body hi
+            j markable -ns urn:xmpp:chat-markers:0
+        }]
+        $::_client conn feed [j message -type chat -id fix9 -from alice@example.com/phone {
+            j origin-id -ns urn:xmpp:sid:0 -id fix9
+            j replace -ns urn:xmpp:message-correct:0 -id plain9
+            j body -body {hi there}
+            j markable -ns urn:xmpp:chat-markers:0
+        }]
+        set out {}
+        foreach m [msg_store_latest alice@example.com] {
+            $::_client conn clear
+            tacky message mark_displayed -acc $acc -chat alice@example.com \
+                -id [row_id $acc alice@example.com [dict get $m timestamp]]
+            lappend out [dict get $m content body] [msg_written_marker displayed urn:xmpp:chat-markers:0]
+        }
+        set out
+    } -result {hello stanza8 {hi there} plain9}
 
 test message-markdisplayed-not-to-who-cannot-see-our-presence \
     {no displayed marker goes to a party without a subscription to our presence} \
