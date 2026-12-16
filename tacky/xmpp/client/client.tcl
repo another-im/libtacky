@@ -1350,6 +1350,17 @@ tacky::type tacky_type {
         }
         # The XML console's backlog (serverinfo.tcl): every client's session
         # keeps the new count from now on.
+        # A privacy choice (privacy.tcl) written for the installation, as a
+        # host of before 1.4.0 writes it: the starting value of an account
+        # added later, and every account's own value now (each synced to
+        # that account's devices).
+        if {[tacky_privacy_key $key]} {
+            foreach client [info commands "$self.client(*)"] {
+                if {[catch {$client setting set -key $key -value $value} err]} {
+                    jlog inform "privacy: $key not written for [$client bare]: $err"
+                }
+            }
+        }
         # `otr_enabled` 0: every secret chat's live session ends (otr.tcl).
         if {$key eq "otr_enabled"} {
             foreach client [info commands "$self.client(*)"] {

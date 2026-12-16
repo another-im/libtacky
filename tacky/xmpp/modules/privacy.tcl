@@ -1,0 +1,321 @@
+# tacky_privacy - the account's privacy choices, one value per account,
+# synced to its other devices through the sync store's verified tier
+# (sync.tcl, docs/protocol/sync-0.md section 7.4), since 1.4.0 (issue #88).
+#
+# The rows of "Unknown users" and "What the people you talk to see" say
+# what others see of the account, not of a device: a contact cannot tell
+# which device read a message. They were installation settings; each is now
+# an account setting (`setting set -acc A -key K`), the installation's value
+# only the starting value of an account that has none of its own:
+#
+#   key                      unset          the private value
+#   messages_from_strangers  0              0
+#   calls_from_strangers     follows msgs   0
+#   contacts_first           0  (the host)  1   (ask before writing a stranger)
+#   send_chat_markers        1              0
+#   room_markers_public      0              0
+#   send_chat_states         1              0
+#   send_idle                1  (the host)  0
+#
+# libtacky reads the first five (tacky_privacy_value); contacts_first and
+# send_idle are the hosts', carried here because a host cannot write the
+# verified tier.
+#
+# The entries, in libtacky's space `tacky` of the verified tier (signer
+# verified: a device the server adds to our device list, which blind trust
+# lets read the tier, cannot write it, so no unverified device ever turns
+# a row on here):
+#
+#   privacy/<key>          `0` or `1` (JSON numbers); a tombstone is unset
+#   privacy-device/<dev>   {"local":true|false}: device <dev> (its OMEMO
+#                          device id) follows these entries (false) or keeps
+#                          its own values (true); a device of an older build
+#                          has none (`setting privacy_status`)
+#
+# A change here (the account's setting written, tacky_setting -onchange
+# through the client) is put into the store; one from the store (watch,
+# REMOTE 1) is written into the account's setting and told as setting
+# <Changed> with `synced` and the writing device `dev`, once. The newer
+# (ts, dev) wins, as for every entry of the store.
+#
+# The account setting `privacy_local` (this device alone, never synced),
+# "Don't sync privacy choices": at 1 nothing is put and nothing applied,
+# and this device's marker says local; back at 0 the device takes the
+# account's value of each key the store holds and puts nothing, so a device
+# that lived apart does not overwrite the others by rejoining.
+#
+# The first read after the update (once per device and account, the
+# sync framework's mark sync_moved:privacy and moved/privacy), at the
+# verified tier's sync:<Settled> -state ready, never while the tier's read
+# failed or left one of the keys' buckets unknown (tried again at the next
+# session): for each key the more private of this device's value (the
+# account's, else the installation's, else the default) and the store's
+# wins, and is put only when the store lacks it or holds a less private
+# one, so the first device to update does not make its value the account's
+# by being first. calls_from_strangers ranks unset (following
+# messages_from_strangers) between 0 and 1. Until then the account's value
+# is this device's own, and the store's entries wait.
+
+namespace eval ::tacky_privacy {
+    # key -> {default private}: the value unset means (calls_from_strangers'
+    # "" follows messages_from_strangers) and the more private one.
+    variable KEYS {
+        messages_from_strangers {0 0}
+        calls_from_strangers    {"" 0}
+        contacts_first          {0 1}
+        send_chat_markers       {1 0}
+        room_markers_public     {0 0}
+        send_chat_states        {1 0}
+        send_idle               {1 0}
+    }
+    variable PREFIX privacy/
+    variable DEVICE_PREFIX privacy-device/
+    variable TYPE privacy
+}
+
+# Whether $key is one of the synced privacy choices.
+proc tacky_privacy_key {key} {
+    dict exists $::tacky_privacy::KEYS $key
+}
+
+# The value of privacy choice $key for $client's account as the gates read
+# it: the account's own, else the installation's (its starting value), ""
+# when neither is set. Raises when the installation cannot be asked and the
+# account holds nothing (a bare fixture with no backend: no rule).
+proc tacky_privacy_value {client key} {
+    if {![catch {$client setting get -key $key} v] && $v ne ""} { return $v }
+    [$client cget -owner] setting get -key $key
+}
+
+tacky::type tacky_privacy {
+    option -client -readonly yes
+
+    variable client
+    # 1 while an entry of the store is written into the account's setting:
+    # the setting's -onchange then must not put it back.
+    variable Applying 0
+    # 1 once the verified tier's watcher is set.
+    variable Watched 0
+
+    constructor args {
+        $self configurelist $args
+        set client $options(-client)
+        $client bus subscribe $self sync:<Settled> [mymethod OnSettled]
+        $self Tier
+    }
+
+    destructor {
+        catch {$client bus unsubscribe $self}
+    }
+
+    # The verified tier, its watcher set once; "" without a sync store.
+    method Tier {} {
+        if {![$client has sync]} { return "" }
+        if {[catch {$client sync tier verified} T]} { return "" }
+        if {!$Watched} {
+            set Watched 1
+            $T watch $::tacky_privacy::PREFIX [mymethod OnEntry]
+        }
+        return $T
+    }
+
+    method Local {} {
+        expr {![catch {$client setting get -key privacy_local} v] && $v eq "1"}
+    }
+
+    method Moved {} {
+        expr {![catch {$client sync moved $::tacky_privacy::TYPE} v] && $v}
+    }
+
+    # Whether this device follows the account's values now.
+    method Synced {} {
+        expr {[$self Moved] && ![$self Local]}
+    }
+
+    # The account's own value of $key, "" when unset.
+    method Own {key} {
+        if {[catch {$client setting get -key $key} v]} { return "" }
+        return $v
+    }
+
+    # -- what this device changes -----------------------------------------
+
+    # The account's setting $key was written here (client.tcl
+    # AccountSettingChanged): a privacy choice goes into the store, the
+    # local switch moves this device's marker.
+    method OnSetting {key value} {
+        if {$key eq "privacy_local"} {
+            $self LocalChanged [expr {$value eq "1"}]
+            return
+        }
+        if {$Applying || ![tacky_privacy_key $key] || ![$self Synced]} return
+        $self Put $key $value
+    }
+
+    method Put {key value} {
+        set T [$self Tier]
+        if {$T eq ""} return
+        if {[catch {
+            if {$value eq ""} {
+                $T own_delete $::tacky_privacy::PREFIX$key
+            } elseif {$value in {0 1}} {
+                $T own_set $::tacky_privacy::PREFIX$key $value
+            }
+        } err]} {
+            jlog inform "privacy: $key stays on this device, not synced: $err"
+        }
+    }
+
+    method LocalChanged {local} {
+        if {![$self Moved]} return
+        $self MarkDevice
+        if {$local} return
+        # Back to the account's values: each key the store holds taken,
+        # nothing put.
+        set T [$self Tier]
+        if {$T eq ""} return
+        foreach key [dict keys $::tacky_privacy::KEYS] {
+            set e [$T own_get $::tacky_privacy::PREFIX$key]
+            if {$e ne ""} { $self Apply $key $e }
+        }
+    }
+
+    # This device's marker: it follows the entries, or keeps its own.
+    method MarkDevice {} {
+        set T [$self Tier]
+        if {$T eq ""} return
+        if {[catch {[$client omemo handle] device_id} dev] || ![string is entier -strict $dev] || $dev <= 0} return
+        set json [::tacky::core::json::object local [expr {[$self Local] ? "true" : "false"}]]
+        if {[catch {$T own_set $::tacky_privacy::DEVICE_PREFIX$dev $json} err]} {
+            jlog inform "privacy: this device's marker not written: $err"
+        }
+    }
+
+    # -- what another device changed --------------------------------------
+
+    method OnEntry {key entry remote} {
+        if {!$remote || ![$self Synced]} return
+        $self Apply [string range $key [string length $::tacky_privacy::PREFIX] end] $entry
+    }
+
+    # The store's entry for $key written into the account's setting (a
+    # tombstone unsets it), told once with the device that wrote it. A key
+    # or value that is none of ours is left out. 1 when the value moved.
+    method Apply {key entry} {
+        if {![tacky_privacy_key $key]} { return 0 }
+        set v [expr {[dict get $entry del] ? "" : [string trim [dict get $entry value]]}]
+        if {$v ni {"" 0 1}} { return 0 }
+        if {$v eq [$self Own $key]} { return 0 }
+        $self Write $key $v [dict get $entry dev]
+        return 1
+    }
+
+    # The account's value written here from the store; told as synced with
+    # the device that set it unless that is this device (its own value of
+    # before it kept its own, taken back).
+    method Write {key value dev} {
+        set told {}
+        if {[catch {[$client omemo handle] device_id} me] || $dev != $me} {
+            set told [list -synced 1 -dev $dev]
+        }
+        set Applying 1
+        try {
+            $client setting put $key $value {*}$told
+        } finally {
+            set Applying 0
+        }
+        jlog inform "privacy: $key is now \"$value\" for this account, as device $dev set it"
+    }
+
+    # -- the first read after the update ------------------------------------
+
+    method OnSettled {args} {
+        if {[dict getdef $args -tier ""] ne "verified" || [dict getdef $args -state ""] ne "ready"} return
+        set T [$self Tier]
+        if {$T eq ""} return
+        if {[$self Moved]} {
+            $self MarkDevice
+            return
+        }
+        if {[$T failed]} {
+            jlog inform "privacy: the verified tier's read failed; the choices join the account at the next session"
+            return
+        }
+        foreach key [dict keys $::tacky_privacy::KEYS] {
+            if {[$T blocked $::tacky_privacy::PREFIX$key 0]} {
+                jlog inform "privacy: the store's $key is not readable here yet; the choices join the account at the next session"
+                return
+            }
+        }
+        $self Join $T
+    }
+
+    # The rank of $value for $key: 0 the private value, 2 the other, 1 for
+    # calls_from_strangers unset (it follows messages_from_strangers).
+    proc Rank {key value} {
+        lassign [dict get $::tacky_privacy::KEYS $key] default private
+        if {$value eq ""} {
+            if {$default eq ""} { return 1 }
+            set value $default
+        }
+        expr {$value eq $private ? 0 : 2}
+    }
+
+    # This device's value of $key: the account's, else the installation's,
+    # else the default (calls_from_strangers' unset kept).
+    method Mine {key} {
+        if {[catch {tacky_privacy_value $client $key} v]} { set v "" }
+        if {$v ni {"" 0 1}} { set v [expr {[string is true -strict $v] ? 1 : 0}] }
+        if {$v eq ""} { set v [lindex [dict get $::tacky_privacy::KEYS $key] 0] }
+        return $v
+    }
+
+    method Join {T} {
+        set local [$self Local]
+        foreach key [dict keys $::tacky_privacy::KEYS] {
+            set mine [$self Mine $key]
+            set e [$T own_get $::tacky_privacy::PREFIX$key]
+            set held [expr {$e ne "" && ![dict get $e del]}]
+            set theirs [expr {$held ? [string trim [dict get $e value]] : ""}]
+            if {$held && $theirs ni {0 1}} { set held 0 }
+            set win $mine
+            if {!$local && $held && [Rank $key $theirs] < [Rank $key $mine]} { set win $theirs }
+            if {!$local && (!$held || $win ne $theirs)} { $self Put $key $win }
+            if {$win ne [$self Own $key]} {
+                if {$win ne $mine} {
+                    $self Write $key $win [dict get $e dev]
+                } else {
+                    set Applying 1
+                    try { $client setting put $key $win } finally { set Applying 0 }
+                }
+            }
+        }
+        if {[catch {$client sync mark_moved verified $::tacky_privacy::TYPE} err]} {
+            jlog inform "privacy: not marked joined, tried again at the next session: $err"
+            return
+        }
+        $self MarkDevice
+        jlog debug "privacy: the choices are the account's now[expr {$local ? " (this device keeps its own)" : ""}]"
+    }
+
+    # -- the host's view ----------------------------------------------------
+
+    # PrivacyStatus: whether this device follows the account's values, and
+    # the devices that said whether they do.
+    method status {} {
+        set devices {}
+        set T [$self Tier]
+        if {$T ne ""} {
+            foreach {key e} [$T own_list $::tacky_privacy::DEVICE_PREFIX] {
+                set dev [string range $key [string length $::tacky_privacy::DEVICE_PREFIX] end]
+                if {![string is entier -strict $dev]} continue
+                set local 0
+                if {![catch {::tacky::core::json::parse [dict get $e value]} v] && ![catch {dict size $v}]} {
+                    set local [expr {[dict getdef $v local false] eq "true"}]
+                }
+                lappend devices [dict create dev $dev local $local]
+            }
+        }
+        dict create joined [$self Moved] local [$self Local] devices $devices
+    }
+}

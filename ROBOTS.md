@@ -1216,6 +1216,25 @@ would be a message payload and another trust question, not asked. The row
 carries the chat's own style; the default stays a separate entry the host
 folds in (no copy of the default on every row).
 
+**Privacy choices are the account's (2026-12-16, issue #88, lane r140f).**
+The rows of "Unknown users" and "What the people you talk to see"
+(`messages_from_strangers`, `calls_from_strangers`, `send_chat_markers`,
+`room_markers_public`, `send_chat_states`, the hosts' `contacts_first`
+and `send_idle`) were installation settings: one account's devices
+disagreed and two accounts in one client could not differ. privacy.tcl
+(module `privacy`) makes each an account setting carried as
+`privacy/<key>` in the sync store's verified tier (no new namespace: a
+device the user did not verify cannot write it), the gates reading the
+account's value before the installation's (tacky_privacy_value). An
+installation write still sets every account's (hosts of before). The
+first read after the update takes the more private value per key
+(sync-0.md 7.6); `privacy_local` keeps a device apart and, turned off,
+takes the account's without putting any; `privacy-device/<dev>` markers
+let `setting privacy_status` name devices on older builds. Not done: the
+issue's "ask the user about an unverified device's change" (its entries
+are never opened as values; the verify reminder is the way). "What sites
+and servers see" and encryption stay on the device.
+
 **One upload service (2026-12-02, since 1.3.0).** The owner: "We follow
 the standards as far as possible; quotas we can check locally." The
 personal storage (https://ns.another.im/storage/0: a second XEP-0363

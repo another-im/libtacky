@@ -73,6 +73,19 @@ test strangers-open-door \
         list [st_rows stranger@example.org] [st_blocked] [st_events <New>]
     } -result {1 {} 1}
 
+test strangers-the-account-s-own-choice-comes-before-the-installation-s \
+    {an account's own messages_from_strangers (since 1.4.0 the account's privacy choice) decides for it: "0" drops a stranger's message while the installation's door is open, "1" keeps one while it is shut} \
+    {*}$st_common -body {
+        st_open
+        $::_client setting set -key messages_from_strangers -value 0
+        st_feed stranger@example.org/pc {j body -body "buy now"}
+        set closed [list [st_rows stranger@example.org] [st_blocked]]
+        st_closed
+        $::_client setting set -key messages_from_strangers -value 1
+        st_feed other@example.org/pc {j body -body "hello"}
+        list $closed [st_rows other@example.org] [st_blocked]
+    } -result {{0 stranger@example.org} 1 stranger@example.org}
+
 test strangers-roster-contact-passes \
     {a subscription to, from or both admits; none does not} \
     {*}$st_common -body {

@@ -642,6 +642,7 @@ tacky::type ::tacky::core::wire::jsonify_type {
         omemo/own_devices       {list omemo_own_device}
         history/ask int
         history/devices {list {dict {device int label string fingerprint string jid string waiting bool pull string kept int}}}
+        setting/privacy_status {dict {joined bool local bool devices {list {dict {dev int local bool}}}}}
         history/status {dict {mode string unreadable int verified int online int pulling bool waiting {list int}}}
         verify/start            verify_session
         verify/confirm          verify_session
@@ -816,6 +817,7 @@ tacky::type ::tacky::core::wire::jsonify_type {
         media/<HostCommand>     {dict {iceServers list on bool relayOnly bool e2ee bool volume double inputVolume double outputVolume double index int enabled bool ratchetWindowSize int failureTolerance int keyRingSize int sharedKey bool}}
         debugtap/<Stanza>       {dict {tap int stanza node}}
         sync/<Changed>          {dict {deleted bool ts int remote bool}}
+        setting/<Changed>       {dict {synced bool dev int}}
         shared/<Update>         {dict {deleted bool item shared_item}}
     } \
     -argschemas {

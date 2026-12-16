@@ -1,0 +1,296 @@
+# Tests for the account's privacy choices (privacy.tcl, issue #88): the
+# rows of "Unknown users" and "What the people you talk to see" are each
+# account's (setting set -acc A), read by the gates before the
+# installation's, and synced to the account's devices as libtacky's
+# entries privacy/<key> of the sync store's verified tier
+# (docs/protocol/sync-0.md section 7.4): the first read after the update
+# takes the more private value; a verified device's change is applied and
+# told once with its device, an unverified one's never; privacy_local keeps
+# a device's own values and, turned off, takes the account's without
+# putting any; setting privacy_status names the devices that follow.
+# protocols: omemo
+package require tcltest
+namespace import ::tcltest::*
+package require tacky::testhelpers
+package require tacky::draftsharness
+
+set acc user@example.com
+set NODE_V https://ns.another.im/sync/0#verified
+set NS_SYNC https://ns.another.im/sync/0
+
+set pv_env [tacky_env -mock conn -own-pep 1 -account $acc -extra-setup {
+    set ::pv_changed {}
+    set ::pv_saved [list $::tacky_sync::PUBLISH_MS $::tacky_sync::MERGE_JITTER_MS \
+        $::xmpp::client::pte_seal::RESEAL_JITTER_MS]
+    set ::tacky_sync::PUBLISH_MS 0
+    set ::tacky_sync::MERGE_JITTER_MS {0 0}
+    set ::xmpp::client::pte_seal::RESEAL_JITTER_MS {0 0}
+    tacky listen setting <Changed> {apply {{ev} {
+        if {![dict exists $ev -acc]} return
+        set e [list [dict get $ev -key] [dict get $ev -value]]
+        if {[dict exists $ev -synced]} { lappend e synced [dict get $ev -synced] dev [dict get $ev -dev] }
+        lappend ::pv_changed $e
+    }}}
+} -extra-cleanup {
+    lassign $::pv_saved ::tacky_sync::PUBLISH_MS ::tacky_sync::MERGE_JITTER_MS \
+        ::xmpp::client::pte_seal::RESEAL_JITTER_MS
+    ::drafts_h::cleanup
+    unset -nocomplain ::pv_changed ::pv_saved
+}]
+
+proc pv_up {} { ::drafts_h::up $::_client $::acc laptop }
+proc pv_settle {} {
+    for {set i 0} {$i < 6} {incr i} {
+        after 5
+        update
+        ::drafts_h::settle $::acc
+    }
+}
+proc pv_tier {} { $::_client sync tier verified }
+proc pv_other {} {
+    set o [::drafts_h::other $::acc 777]
+    ::drafts_h::publishKey $::acc $o
+    return $o
+}
+# The store's value of privacy/$key here, "-" for none, "del" for a tombstone.
+proc pv_entry {key} {
+    set e [[pv_tier] own_get privacy/$key]
+    if {$e eq ""} { return - }
+    if {[dict get $e del]} { return del }
+    dict get $e value
+}
+proc pv_own {key} { $::_client setting get -key $key }
+# The account's other device $o puts privacy/$key = $value (a PEP event of
+# its bucket of the verified tier, stamped after everything here).
+proc pv_from {o key value} {
+    set bid [::tacky_sync::BidOf tacky privacy/$key]
+    set ts [expr {[tacky::clock microseconds] + 10}]
+    set entries {}
+    # The bucket as that device holds it: what this device put there too.
+    foreach {k e} [[pv_tier] own_list "" -deleted 1] {
+        if {[::tacky_sync::BidOf tacky $k] ne $bid || $k eq "privacy/$key"} continue
+        lappend entries [list tacky $k [dict get $e value] [dict get $e ts] [dict get $e dev] [dict get $e del]]
+    }
+    lappend entries [list tacky privacy/$key $value $ts [dict get $o dev] 0]
+    set xml [::tacky::core::xml::write [j bucket -ns $::NS_SYNC -id $bid {
+        foreach e [lsort -index 1 $entries] {
+            lassign $e ns k v t d del
+            if {$del} {
+                j e -space $ns -k $k -ts $t -dev $d -del 1
+            } else {
+                j e -space $ns -k $k -ts $t -dev $d -body $v
+            }
+        }
+    }]]
+    ::drafts_h::event $::_client $::acc $::NODE_V $bid \
+        [::drafts_h::pteFromOther $::_client $o $::NODE_V $bid [expr {$ts + 1}] $xml]
+    pv_settle
+}
+
+# Up with the verified tier's read failing (the first read after the update
+# not done), the other device $o verified: what it puts waits in the store.
+proc pv_up_unjoined {} {
+    set o [pv_other]
+    oo::objdefine [pv_tier] method failed {} { return 1 }
+    pv_up
+    ::drafts_h::verify $::_client $::acc $o
+    pv_settle
+    return $o
+}
+# The next session's read, which no longer fails.
+proc pv_join {} {
+    catch {oo::objdefine [pv_tier] deletemethod failed}
+    $::_client conn fire_ready 0
+    pv_settle
+}
+proc pv_changes {key} {
+    lsearch -all -inline -index 0 -exact $::pv_changed $key
+}
+proc pv_synced {} {
+    lmap e $::pv_changed { if {[llength $e] < 6} continue; set e }
+}
+
+# -- the gates read the account's value --------------------------------------
+
+test privacy-the-gates-read-the-account-s-own-value-before-the-installation-s {an account's own send_chat_markers, send_chat_states, room_markers_public, messages_from_strangers and calls_from_strangers decide for that account whatever the installation says, and the installation's decides for an account that has none} \
+    {*}$pv_env -body {
+        tacky setting set -key send_chat_markers -value 1
+        tacky setting set -key send_chat_states -value 1
+        set before [list [$::_client message MarkersEnabled] [$::_client message ChatStatesEnabled] \
+            [$::_client message RoomMarkersAllowed room@conference.example.com]]
+        $::_client setting set -key send_chat_markers -value 0
+        $::_client setting set -key send_chat_states -value 0
+        $::_client setting set -key room_markers_public -value 1
+        $::_client setting set -key messages_from_strangers -value 0
+        $::_client setting set -key calls_from_strangers -value 1
+        list $before [$::_client message MarkersEnabled] [$::_client message ChatStatesEnabled] \
+            [$::_client message RoomMarkersAllowed room@conference.example.com] \
+            [tacky_privacy_value $::_client messages_from_strangers] \
+            [tacky_privacy_value $::_client calls_from_strangers] \
+            [tacky setting get -key messages_from_strangers]
+    } -result {{1 1 {}} 0 0 1 0 1 1}
+
+test privacy-an-installation-write-sets-every-account-s-value {a host of before 1.4.0 writing a privacy choice without -acc sets each account's own value too, and one that is no privacy choice stays the installation's alone} \
+    {*}$pv_env -body {
+        $::_client setting set -key send_chat_markers -value 1
+        tacky setting set -key send_chat_markers -value 0
+        tacky setting set -key otr_enabled -value 0
+        set r [list [pv_own send_chat_markers] [pv_own otr_enabled] [$::_client message MarkersEnabled]]
+        tacky setting set -key otr_enabled -value ""
+        set r
+    } -result {0 {} 0}
+
+# -- the first read after the update ------------------------------------------
+
+test privacy-the-first-read-puts-this-device-s-values-into-an-empty-store {at the verified tier's first read with nothing stored this device's values (the installation's where the account has none, else the default) become the account's: each put into the store and written as the account's own, the device marked joined with its marker} \
+    {*}$pv_env -body {
+        tacky setting set -key send_chat_states -value 0
+        set before [list [pv_entry messages_from_strangers] [$::_client sync moved privacy]]
+        pv_up
+        pv_settle
+        set dev [$::_client omemo device_id]
+        list $before \
+            [lmap k {messages_from_strangers calls_from_strangers contacts_first send_chat_markers room_markers_public send_chat_states send_idle} {
+                list [pv_entry $k] [pv_own $k]
+            }] \
+            [$::_client sync moved privacy] [dict get [[pv_tier] own_get privacy-device/$dev] value]
+    } -result {{- 0} {{1 1} {- {}} {0 0} {1 1} {0 0} {0 0} {1 1}} 1 {{"local":false}}}
+
+test privacy-the-first-read-takes-the-account-s-more-private-value {a device updating after another takes the store's value where it is the more private one, told once with the device that set it, and puts nothing for that key} \
+    {*}$pv_env -body {
+        set o [pv_up_unjoined]
+        pv_from $o messages_from_strangers 0
+        pv_from $o contacts_first 1
+        set ::pv_changed {}
+        pv_join
+        list [pv_entry messages_from_strangers] [dict get [[pv_tier] own_get privacy/messages_from_strangers] dev] \
+            [pv_own messages_from_strangers] [pv_entry contacts_first] [pv_own contacts_first] \
+            [pv_changes messages_from_strangers] [pv_changes contacts_first]
+    } -result {0 777 0 1 1 {{messages_from_strangers 0 synced 1 dev 777}} {{contacts_first 1 synced 1 dev 777}}}
+
+test privacy-the-first-read-puts-a-more-private-value-over-the-account-s {a device whose own value is the more private one puts it over the store's, so the first device to update does not make its value the account's by being first} \
+    {*}$pv_env -body {
+        $::_client setting set -key send_chat_markers -value 0
+        $::_client setting set -key contacts_first -value 1
+        set o [pv_up_unjoined]
+        pv_from $o send_chat_markers 1
+        pv_from $o contacts_first 0
+        pv_join
+        set me [$::_client omemo device_id]
+        list [pv_entry send_chat_markers] [expr {[dict get [[pv_tier] own_get privacy/send_chat_markers] dev] == $me}] \
+            [pv_own send_chat_markers] [pv_entry contacts_first] [pv_own contacts_first]
+    } -result {0 1 0 1 1}
+
+test privacy-calls-from-strangers-unset-ranks-between-off-and-on {at the first read calls_from_strangers unset (following messages_from_strangers) wins over the account's 1, which goes as a tombstone, and loses to its 0} \
+    {*}$pv_env -body {
+        set o [pv_up_unjoined]
+        pv_from $o calls_from_strangers 1
+        pv_join
+        set a [list [pv_entry calls_from_strangers] [pv_own calls_from_strangers]]
+        $::_client setting set -key sync_moved:privacy -value ""
+        pv_from $o calls_from_strangers 0
+        pv_join
+        list $a [pv_entry calls_from_strangers] [pv_own calls_from_strangers]
+    } -result {{del {}} 0 0}
+
+test privacy-the-first-read-waits-while-the-tier-s-read-failed {while the verified tier's read failed nothing is put and the device is not marked joined: its own values stand until a later session reads the tier} \
+    {*}$pv_env -body {
+        set o [pv_up_unjoined]
+        pv_from $o send_chat_states 0
+        set during [list [pv_entry send_idle] [pv_own send_chat_states] [$::_client sync moved privacy]]
+        pv_join
+        list $during [pv_entry send_idle] [pv_own send_chat_states] [$::_client sync moved privacy]
+    } -result {{- {} 0} 1 0 1}
+
+# -- after the first read --------------------------------------------------------
+
+test privacy-a-verified-device-s-change-is-applied-and-told-once {after the first read a privacy choice another own device the user verified puts is written as the account's here and told once as setting <Changed> with synced and that device} \
+    {*}$pv_env -body {
+        set o [pv_other]
+        pv_up
+        ::drafts_h::verify $::_client $acc $o
+        pv_settle
+        set ::pv_changed {}
+        pv_from $o send_chat_markers 0
+        list [pv_own send_chat_markers] [$::_client message MarkersEnabled] $::pv_changed
+    } -result {0 0 {{send_chat_markers 0 synced 1 dev 777}}}
+
+test privacy-an-unverified-device-s-change-is-never-applied {a privacy choice put by an own device trusted blindly but not verified here changes nothing: no read receipts turned on behind the user's back} \
+    {*}$pv_env -body {
+        set o [pv_other]
+        $::_client setting set -key send_chat_markers -value 0
+        pv_up
+        pv_settle
+        set ::pv_changed {}
+        pv_from $o send_chat_markers 1
+        list [pv_own send_chat_markers] [pv_entry send_chat_markers] $::pv_changed
+    } -result {0 0 {}}
+
+test privacy-a-change-here-is-put-into-the-store {after the first read the account's privacy choice written here goes into the store at once, a clear as a tombstone, and a setting that is no privacy choice does not} \
+    {*}$pv_env -body {
+        pv_up
+        pv_settle
+        $::_client setting set -key send_chat_states -value 0
+        set a [pv_entry send_chat_states]
+        $::_client setting set -key calls_from_strangers -value 0
+        set b [pv_entry calls_from_strangers]
+        $::_client setting set -key calls_from_strangers -value ""
+        list $a $b [pv_entry calls_from_strangers] [pv_entry tune_notify]
+    } -result {0 0 del -}
+
+test privacy-before-the-first-read-nothing-is-put-or-taken {before the first read (no OMEMO identity yet, the store local) a change here stays the account's on this device and the store's entries wait} \
+    {*}$pv_env -body {
+        $::_client setting set -key send_chat_states -value 0
+        set ts [expr {[tacky::clock microseconds] - 1000}]
+        $::_client sync put tacky privacy/send_idle 0 $ts 777
+        list [pv_entry send_chat_states] [pv_own send_idle] [$::_client sync moved privacy]
+    } -result {- {} 0}
+
+# -- a device that keeps its own rules -------------------------------------------
+
+test privacy-a-local-device-puts-nothing-and-takes-nothing {with privacy_local 1 a change here is not put, another verified device's change is not applied, and this device's marker says local} \
+    {*}$pv_env -body {
+        set o [pv_other]
+        pv_up
+        ::drafts_h::verify $::_client $acc $o
+        pv_settle
+        $::_client setting set -key privacy_local -value 1
+        $::_client setting set -key send_chat_states -value 0
+        set ::pv_changed {}
+        pv_from $o send_chat_markers 0
+        set dev [$::_client omemo device_id]
+        list [pv_entry send_chat_states] [pv_own send_chat_markers] [pv_entry send_chat_markers] \
+            [dict get [[pv_tier] own_get privacy-device/$dev] value] $::pv_changed
+    } -result {1 1 0 {{"local":true}} {}}
+
+test privacy-turned-off-again-a-local-device-takes-the-account-s-values-and-puts-none {back at privacy_local 0 a device takes the account's value of each key the store holds, told once each, and puts none of its own: a device that lived apart does not overwrite the others} \
+    {*}$pv_env -body {
+        set o [pv_other]
+        pv_up
+        ::drafts_h::verify $::_client $acc $o
+        pv_settle
+        $::_client setting set -key privacy_local -value 1
+        $::_client setting set -key send_chat_states -value 0
+        $::_client setting set -key messages_from_strangers -value 0
+        pv_from $o send_chat_markers 0
+        set ::pv_changed {}
+        $::_client setting set -key privacy_local -value 0
+        list [pv_own send_chat_states] [pv_entry send_chat_states] [pv_own send_chat_markers] \
+            [pv_own messages_from_strangers] [pv_entry messages_from_strangers] \
+            [pv_changes send_chat_states] [pv_synced]
+    } -result {1 1 0 1 1 {{send_chat_states 1}} {{send_chat_markers 0 synced 1 dev 777}}}
+
+# -- the host's view ----------------------------------------------------------------
+
+test privacy-status-names-the-devices-that-follow {setting privacy_status -acc tells whether this device joined and keeps its own, and lists each device's marker; a device of an older build is not among them} \
+    {*}$pv_env -body {
+        set before [tacky setting privacy_status -acc $acc]
+        pv_up
+        pv_settle
+        $::_client setting set -key privacy_local -value 1
+        set after [tacky setting privacy_status -acc $acc]
+        set me [$::_client omemo device_id]
+        list [dict get $before joined] [dict get $before local] [dict get $before devices] \
+            [dict get $after joined] [dict get $after local] \
+            [expr {[dict get $after devices] eq [list [dict create dev $me local 1]]}]
+    } -result {0 0 {} 1 1 1}

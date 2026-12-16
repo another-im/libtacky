@@ -21,6 +21,25 @@ Added
   `content-add` is rejected. Tacky still adds no track to the app's
   connection itself, so an SFU call on `host` adds neither the camera nor
   a screen once under way, and `removeTrack` stays refused.
+Changed
+- **The privacy choices are each account's, the same on all its devices
+  (libtacky#88).** `messages_from_strangers`, `calls_from_strangers`,
+  `send_chat_markers`, `room_markers_public` and `send_chat_states`, and
+  the hosts' `contacts_first` and `send_idle`, are account settings now
+  (`setting set -acc A`): two accounts in one client can differ, and the
+  account's value is carried to its other devices in the sync store's
+  verified tier, which only a device the user verified can write, so no
+  device trusted blindly turns read receipts on elsewhere. Another
+  device's change is told once as `setting <Changed>` with `synced` and
+  `dev`. At each device's first read after the update the more private
+  value wins, key by key (devices already disagree; the first to update
+  does not decide). `privacy_local` (an account setting, never synced)
+  keeps a device's own values, and turned off again takes the account's
+  without putting any. `setting privacy_status` names the devices that
+  follow, so a host can say which device is on an older build. The
+  installation's value stays the starting value of an account that has
+  none, and a write without `-acc` sets every account's. A host reads its
+  own two keys with `-acc` from now on.
 
 Fixed
 - **A pull of another device's history no longer ends at a page of chats

@@ -4285,23 +4285,24 @@ tacky::type tacky_message {
     }
 
     # Whether the stranger rule drops a stanza from $fromBare (see OnMessage).
-    # The installation setting `messages_from_strangers` is "0" unless set;
-    # "1" is the open door every client had before it.
+    # The account's privacy choice `messages_from_strangers` (since 1.4.0,
+    # privacy.tcl: the account's value, else the installation's) is "0"
+    # unless set; "1" is the open door every client had before it.
     method StrangerBlocked {fromBare stanza} {
         # A client with no backend behind it (a bare fixture) has no settings
         # and so no rule; with one, an unset value reads as "0".
-        if {[catch {[$client cget -owner] setting get -key messages_from_strangers} v]} { return 0 }
+        if {[catch {tacky_privacy_value $client messages_from_strangers} v]} { return 0 }
         if {$v ne "" && $v ne "0"} { return 0 }
         $self IsStranger $fromBare $stanza
     }
 
     # The stranger rule for a call propose (calls.tcl HandleJmiPropose): the
-    # installation setting `calls_from_strangers` where it is set, and
+    # account's privacy choice `calls_from_strangers` where it is set, and
     # `messages_from_strangers` where it is not, so a host that never writes
     # the call key keeps one door for both. Who is a stranger is the message
     # rule's own judgement (IsStranger), so the two never disagree on that.
     method CallStrangerBlocked {fromBare stanza} {
-        if {[catch {[$client cget -owner] setting get -key calls_from_strangers} v]} { return 0 }
+        if {[catch {tacky_privacy_value $client calls_from_strangers} v]} { return 0 }
         if {$v eq ""} { return [$self StrangerBlocked $fromBare $stanza] }
         if {$v ne "0"} { return 0 }
         $self IsStranger $fromBare $stanza
@@ -4420,9 +4421,10 @@ tacky::type tacky_message {
         return [expr {[$self ChatStatesSupported $chatJid] ne "0"}]
     }
 
-    # send_chat_states setting; unset means on. Gates outgoing chat states.
+    # The account's privacy choice send_chat_states (privacy.tcl); unset
+    # means on. Gates outgoing chat states.
     method ChatStatesEnabled {} {
-        if {[catch {[$client cget -owner] setting get -key send_chat_states} v]} {
+        if {[catch {tacky_privacy_value $client send_chat_states} v]} {
             return 1
         }
         return [expr {$v ne "0"}]
@@ -4479,9 +4481,10 @@ tacky::type tacky_message {
         }]
     }
 
-    # send_chat_markers setting; unset means on. Gates all outgoing markers.
+    # The account's privacy choice send_chat_markers (privacy.tcl); unset
+    # means on. Gates all outgoing markers.
     method MarkersEnabled {} {
-        if {[catch {[$client cget -owner] setting get -key send_chat_markers} v]} {
+        if {[catch {tacky_privacy_value $client send_chat_markers} v]} {
             return 1
         }
         return [expr {$v ne "0"}]
@@ -11270,7 +11273,8 @@ tacky::type tacky_message {
 
     # Whether a room gets our read markers (RoomDisplayed): 1, 0, or ""
     # while its disco#info is not known (the read is then held):
-    # - `room_markers_public` "1" (an installation setting, unset is "0"):
+    # - `room_markers_public` "1" (the account's privacy choice,
+    #   privacy.tcl; unset is "0"):
     #   every room, whatever it is;
     # - a room at a gateway the account is registered with (file
     #   AtGateway: tackygram, deltagram, the Matrix gateway) is the user's
@@ -11283,7 +11287,7 @@ tacky::type tacky_message {
     #   what it said before, muc PrivacyOf) listing muc_membersonly and
     #   muc_nonanonymous; held while it has never said.
     method RoomMarkersAllowed {roomJid} {
-        if {[tacky_setting_get $client room_markers_public 0] eq "1"} { return 1 }
+        if {![catch {tacky_privacy_value $client room_markers_public} v] && $v eq "1"} { return 1 }
         if {![catch {$client file AtGateway $roomJid} gw] && $gw} {
             if {![dict exists $RoomFeatures $roomJid]} { return "" }
             set f [dict get $RoomFeatures $roomJid]

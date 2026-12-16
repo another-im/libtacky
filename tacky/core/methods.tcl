@@ -239,8 +239,8 @@ namespace eval ::tacky::core::wire {
             form services submit
         }
         setting {
-            certificates get get_many ignore_certificate_errors list pull set
-            trust_certificate untrust_certificate
+            certificates get get_many ignore_certificate_errors list
+            privacy_status pull set trust_certificate untrust_certificate
         }
         shared {
             audience blob fetch get invisible list publish put_blob refresh
@@ -804,6 +804,7 @@ namespace eval ::tacky::core::wire {
         setting/get {key}
         setting/get_many {keys}
         setting/ignore_certificate_errors {host}
+        setting/privacy_status {acc}
         setting/pull {key}
         setting/set {key value}
         setting/trust_certificate {host sha256}
@@ -1566,6 +1567,7 @@ namespace eval ::tacky::core::wire {
         search/submit {acc jid service jid}
         setting/get {acc jid}
         setting/get_many {acc jid}
+        setting/privacy_status {acc jid}
         setting/set {acc jid}
         shared/audience {acc jid}
         shared/blob {acc jid}
@@ -1639,7 +1641,8 @@ namespace eval ::tacky::core::wire {
         attachment_autofetch_foreign {type bool default 0 scope installation}
         attachment_autofetch_max {type int default 5242880 scope installation min 0 max 4294967296}
         attachment_autofetch_stickers {type enum default contacts scope installation values {contacts never anyone}}
-        calls_from_strangers {type bool default 0 scope installation}
+        calls_from_strangers {type bool default 0 scope account}
+        contacts_first {type bool default 0 scope account}
         edit_attention_minutes {type int default 60 scope installation min 0 max 525600}
         edit_attention_percent {type int default 30 scope installation min 0 max 100}
         file_direct_fallback {type bool default 1 scope installation}
@@ -1656,7 +1659,7 @@ namespace eval ::tacky::core::wire {
         matrix_e2e_enabled {type bool default 1 scope installation}
         matrix_encrypt_dms {type bool default 1 scope installation}
         matrix_rtc_private_focus {type bool default 0 scope installation}
-        messages_from_strangers {type bool default 0 scope installation}
+        messages_from_strangers {type bool default 0 scope account}
         mtproto_enabled {type bool default 1 scope installation}
         muc_legacy_mentions {type bool default 0 scope installation}
         notify_delay_ms {type int default 500 scope installation min 0 max 60000}
@@ -1667,13 +1670,15 @@ namespace eval ::tacky::core::wire {
         omemo.device_label {type string default {} scope account}
         otr_enabled {type bool default 1 scope installation}
         preserve_history {type bool default 1 scope installation}
+        privacy_local {type bool default 0 scope account}
         profile_styles {type bool default 1 scope installation}
         push_mute_debounce_ms {type int default 2000 scope installation min 0 max 600000}
         retract_hint {type bool default 1 scope account}
-        room_markers_public {type bool default 0 scope installation}
+        room_markers_public {type bool default 0 scope account}
         room_presence_status {type bool default 1 scope installation}
-        send_chat_markers {type bool default 1 scope installation}
-        send_chat_states {type bool default 1 scope installation}
+        send_chat_markers {type bool default 1 scope account}
+        send_chat_states {type bool default 1 scope account}
+        send_idle {type bool default 1 scope account}
         software_info_public {type bool default 0 scope installation}
         software_version_private {type bool default 1 scope installation}
         tls_ca_file {type string default {} scope installation}
