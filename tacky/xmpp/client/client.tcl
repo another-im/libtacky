@@ -1330,6 +1330,23 @@ tacky::type tacky_type {
         return $path
     }
 
+    # Privacy choice $key written as each account's own value: the clients
+    # that exist, and with the main store open (plaintext or unlocked, not
+    # locked nor the call tier) the others' (built for it,
+    # as `setting set -acc` builds one); an anonymous account not built
+    # keeps nothing and starts from the installation's value anyway.
+    method PrivacyToAccounts {key value} {
+        set full [expr {![catch {$storage state} st] && $st in {plaintext unlocked}}]
+        foreach jid [$self account list] {
+            if {[catch {jid norm $jid} n]} { set n $jid }
+            if {[info commands $self.client($n)] eq ""
+                    && (!$full || [$account IsAnonymous $n])} continue
+            if {[catch {[$self client $n] setting set -key $key -value $value} err]} {
+                jlog inform "privacy: $key not written for $n: $err"
+            }
+        }
+    }
+
     # An installation-wide setting was written (tacky_setting -onchange): the
     # one that names a file this process holds open state for is re-read,
     # the file modules react to `keep_attachments_decrypted` by sweeping
@@ -1348,18 +1365,13 @@ tacky::type tacky_type {
                 catch {$client file OnSetting $key $value}
             }
         }
-        # The XML console's backlog (serverinfo.tcl): every client's session
-        # keeps the new count from now on.
         # A privacy choice (privacy.tcl) written for the installation, as a
         # host of before 1.4.0 writes it: the starting value of an account
         # added later, and every account's own value now (each synced to
-        # that account's devices).
+        # that account's devices), the accounts whose client is not built
+        # (a disabled one) too.
         if {[tacky_privacy_key $key]} {
-            foreach client [info commands "$self.client(*)"] {
-                if {[catch {$client setting set -key $key -value $value} err]} {
-                    jlog inform "privacy: $key not written for [$client bare]: $err"
-                }
-            }
+            $self PrivacyToAccounts $key $value
         }
         # `otr_enabled` 0: every secret chat's live session ends (otr.tcl).
         if {$key eq "otr_enabled"} {
@@ -1411,6 +1423,8 @@ tacky::type tacky_type {
                 catch {$client ProfileStylesChanged}
             }
         }
+        # The XML console's backlog (serverinfo.tcl): every client's session
+        # keeps the new count from now on.
         if {$key eq "xml_console_backlog"} {
             foreach client [info commands "$self.client(*)"] {
                 catch {$client serverinfo backlog $value}

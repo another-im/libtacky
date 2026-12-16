@@ -141,6 +141,14 @@ test privacy-an-installation-write-sets-every-account-s-value {a host of before 
         set r
     } -result {0 {} 0}
 
+test privacy-an-installation-write-reaches-an-account-whose-client-is-not-built {a privacy choice written without -acc becomes the own value of a disabled account too, whose client nobody built, so turning it on again keeps no older choice} \
+    {*}$pv_env -body {
+        tacky account add -acc other@example.com -password pw -enabled 0
+        set built [expr {[info commands [$::_client cget -owner].client(other@example.com)] ne ""}]
+        tacky setting set -key send_chat_markers -value 0
+        list $built [tacky setting get -acc other@example.com -key send_chat_markers]
+    } -result {0 0}
+
 test privacy-an-installation-s-choice-of-before-the-update-decides-before-and-after-the-first-read {an installation's messages_from_strangers 1 and send_chat_markers 0 of before the update, the account holding none, decide for the account from its start, before any read of the store, and are the account's own after its first read} \
     {*}$pv_env -body {
         tacky setting set -key send_chat_markers -value 0
