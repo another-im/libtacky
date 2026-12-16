@@ -1,5 +1,19 @@
 # Changes
 
+## Unreleased
+
+Fixed
+- **A corrected room message read from the archive is one message again
+  (MUC/Sub).** A page of the account's archive with a subscribed room's
+  copies was filed before the room had answered its disco#info, so its
+  messages kept no XEP-0421 occupant id and their authors' corrections
+  were dropped; a correction read later with the id (the room's archive,
+  live) then matched no author and stayed a message of its own: a bot's
+  answer and its corrected form showed twice in a thread. Such a page now
+  waits for the room's answer, as its live events do, and a row stored
+  without an occupant id takes its author's correction by the id its
+  stanza carries once the room vouches for them.
+
 ## 1.4.0-rc6 — 2026-12-16
 
 The sixth release candidate of the 1.4 line (there is no 1.4.0-rc5); no C
