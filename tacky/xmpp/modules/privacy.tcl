@@ -48,13 +48,18 @@
 # sync framework's mark sync_moved:privacy and moved/privacy), at the
 # verified tier's sync:<Settled> -state ready, never while the tier's read
 # failed or left one of the keys' buckets unknown (tried again at the next
-# session): for each key the more private of this device's value (the
-# account's, else the installation's, else the default) and the store's
-# wins, and is put only when the store lacks it or holds a less private
-# one, so the first device to update does not make its value the account's
-# by being first. calls_from_strangers ranks unset (following
-# messages_from_strangers) between 0 and 1. Until then the account's value
-# is this device's own, and the store's entries wait.
+# session), nor on a client with no installation behind it: for each key
+# the more private of this device's value (the account's, else the
+# installation's, else the default) and the store's (a tombstone is its
+# unset) wins, and is put only when the store lacks it or holds a less
+# private one, so the first device to update does not make its value the
+# account's by being first. calls_from_strangers ranks unset (following
+# messages_from_strangers) between 0 and 1. A key whose bucket an own
+# device not verified here signed last is unknown here: only the private
+# value is put there, another stays this device's own. Until the first
+# read the account's value is this device's own (the installation's where
+# it has none), and the store's entries wait; after it the account's value
+# is the whole truth, unset meaning the default.
 
 namespace eval ::tacky_privacy {
     # key -> {default private}: the value unset means (calls_from_strangers'
@@ -79,11 +84,17 @@ proc tacky_privacy_key {key} {
 }
 
 # The value of privacy choice $key for $client's account as the gates read
-# it: the account's own, else the installation's (its starting value), ""
-# when neither is set. Raises when the installation cannot be asked and the
-# account holds nothing (a bare fixture with no backend: no rule).
+# it: the account's own; where it has none, the installation's (its
+# starting value) until the account's choices joined the store (the mark
+# sync_moved:privacy), and "" (unset: the key's default, the same on every
+# device) after, when the first read already wrote every key's value into
+# the account. Raises when the installation cannot be asked and the account
+# holds nothing (a bare fixture with no backend: no rule).
 proc tacky_privacy_value {client key} {
     if {![catch {$client setting get -key $key} v] && $v ne ""} { return $v }
+    if {![catch {$client setting get -key sync_moved:$::tacky_privacy::TYPE} m] && $m eq "1"} {
+        return ""
+    }
     [$client cget -owner] setting get -key $key
 }
 
@@ -237,21 +248,29 @@ tacky::type tacky_privacy {
             $self MarkDevice
             return
         }
+        # A client with no installation behind it (a bare fixture, no
+        # backend) has no value of its own to bring: it joins nothing.
+        if {[catch {[$client cget -owner] setting get -key messages_from_strangers}]} return
         if {[$T failed]} {
             jlog inform "privacy: the verified tier's read failed; the choices join the account at the next session"
             return
         }
+        # A key whose bucket an own device not verified here signed last
+        # (blocked only counting those): unknown here, never waited for.
+        set dark {}
         foreach key [dict keys $::tacky_privacy::KEYS] {
             if {[$T blocked $::tacky_privacy::PREFIX$key 0]} {
                 jlog inform "privacy: the store's $key is not readable here yet; the choices join the account at the next session"
                 return
             }
+            if {[$T blocked $::tacky_privacy::PREFIX$key 1]} { lappend dark $key }
         }
-        $self Join $T
+        $self Join $T $dark
     }
 
     # The rank of $value for $key: 0 the private value, 2 the other, 1 for
-    # calls_from_strangers unset (it follows messages_from_strangers).
+    # calls_from_strangers unset (it follows messages_from_strangers). Unset
+    # ("", a tombstone) is the key's default.
     proc Rank {key value} {
         lassign [dict get $::tacky_privacy::KEYS $key] default private
         if {$value eq ""} {
@@ -270,19 +289,33 @@ tacky::type tacky_privacy {
         return $v
     }
 
-    method Join {T} {
+    # The first read: per key the more private of this device's value and
+    # the store's wins (a tombstone is the store's "unset", ranked as such;
+    # an equal rank keeps the store's). This device puts its value only
+    # where the store holds none or a less private one. A key in $dark
+    # (its bucket an unverified own device's, so the store's value unknown
+    # here) gets only the private value put, never another: a value that is
+    # not the private one stays this device's alone, so whatever the store
+    # holds there is never lowered by this read.
+    method Join {T {dark {}}} {
         set local [$self Local]
         foreach key [dict keys $::tacky_privacy::KEYS] {
             set mine [$self Mine $key]
-            set e [$T own_get $::tacky_privacy::PREFIX$key]
-            set held [expr {$e ne "" && ![dict get $e del]}]
-            set theirs [expr {$held ? [string trim [dict get $e value]] : ""}]
-            if {$held && $theirs ni {0 1}} { set held 0 }
+            set e [expr {$key in $dark ? "" : [$T own_get $::tacky_privacy::PREFIX$key]}]
+            set held [expr {$e ne ""}]
+            set theirs ""
+            if {$held && ![dict get $e del]} {
+                set theirs [string trim [dict get $e value]]
+                if {$theirs ni {0 1}} { set held 0 }
+            }
             set win $mine
-            if {!$local && $held && [Rank $key $theirs] < [Rank $key $mine]} { set win $theirs }
-            if {!$local && (!$held || $win ne $theirs)} { $self Put $key $win }
+            if {!$local && $held && [Rank $key $theirs] <= [Rank $key $mine]} { set win $theirs }
+            if {!$local && !($held && $win eq $theirs)
+                    && ($key ni $dark || [Rank $key $win] == 0)} {
+                $self Put $key $win
+            }
             if {$win ne [$self Own $key]} {
-                if {$win ne $mine} {
+                if {[Rank $key $win] != [Rank $key $mine]} {
                     $self Write $key $win [dict get $e dev]
                 } else {
                     set Applying 1
