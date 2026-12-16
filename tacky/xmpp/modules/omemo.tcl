@@ -10971,6 +10971,10 @@ tacky::type tacky_omemo {
         set at [lassign [dict get $by $k] state]
         dict unset by $k
         $self AtmPut bykey $by
+        # One with no time (a scanned URI's) does not lift a refusal the
+        # user made for the device before its key came (issue #90).
+        if {$state eq "trusted" && ![llength $at]
+                && [dict get [$self Row $jid $dev] trust] eq "untrusted"} return
         set changed {}
         set key [$self AtmKey $jid $dev]
         if {$key eq ""} {
@@ -11088,6 +11092,10 @@ tacky::type tacky_omemo {
         $self AtmPut bykey $by
     }
 
+    # The user's own refusal (untrusted, Decline) is not lifted by a URI:
+    # its trust lists keys the user did not compare one by one, so a device
+    # they declined stays declined until they take that back themselves
+    # (issue #90). A distrust still applies.
     tackymethod apply_trust_uri {args} {
         if {$Keys eq ""} {
             return -code error -errorcode {OMEMO NOT_READY} "OMEMO is not ready"
@@ -11110,6 +11118,10 @@ tacky::type tacky_omemo {
                 set row [$self Row $jid $dev]
                 set before [dict get $row trust]
                 if {$before eq "compromised"} continue
+                if {$state eq "trusted" && $before eq "untrusted"} {
+                    jlog inform "omemo: $jid/$dev declined here, a trust message URI does not trust it"
+                    continue
+                }
                 if {$state eq "trusted" && [$self AtmAuthenticated $jid $dev]} continue
                 if {$state eq "untrusted" && $before eq "untrusted"} continue
                 $self SetTrust -jid $jid -device $dev -state $state

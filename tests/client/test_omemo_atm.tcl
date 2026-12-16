@@ -216,6 +216,22 @@ test atm-apply-trust-uri-trusts-an-own-device {a scanned URI of our own JID trus
         list $refused [dict get $eo -errorcode] $before $first [::test::atm::row $::test::atm::JBARE 999]
     } -result {1 {OMEMO OWN_VERIFY} {undecided 0} 999 {trusted 1}}
 
+test atm-apply-trust-uri-leaves-a-declined-device-declined {a scanned URI that trusts a device the user declined leaves it untrusted (the user takes a refusal back, not a URI), its other keys applied; a device declined before its key came stays declined when that key comes after a URI trusted it} \
+    {*}$common -body {
+        ::test::atm::up
+        c omemo trust -jid $::test::atm::ROMEO -device 5151 -state untrusted
+        set ::R3 [omemo_peer $::test::atm::ROMEO 6161]
+        srv put $::test::atm::ROMEO [::xmpp::client::omemo::devicesNode v2] current \
+            [::xmpp::client::omemo::deviceListToNode v2 {4242 5151 6161}]
+        c omemo FetchDevicelist $::test::atm::ROMEO v2
+        ::test::atm::settle
+        c omemo trust -jid $::test::atm::ROMEO -device 6161 -state untrusted
+        set changed [c omemo apply_trust_uri -uri "xmpp:romeo@montague.lit?trust-message;encryption=urn:xmpp:omemo:2;trust=[::test::atm::hex $::R];trust=[::test::atm::hex $::R2];trust=[::test::atm::hex $::R3]"]
+        c omemo SetBundle $::test::atm::ROMEO 6161 [$::R3 bundle v2]
+        list $changed [::test::atm::row $::test::atm::ROMEO 4242] [::test::atm::row $::test::atm::ROMEO 5151] \
+            [::test::atm::row $::test::atm::ROMEO 6161]
+    } -result {4242 {trusted 1} {untrusted 0} {untrusted 0}}
+
 test atm-apply-trust-uri-keeps-a-bounded-number-of-unseen-keys {a URI naming more keys than ATM_MAX_BYKEY that no device holds keeps the newest ATM_MAX_BYKEY of them for later, as a trust message does} \
     {*}$common -body {
         ::test::atm::up

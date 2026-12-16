@@ -557,6 +557,17 @@ test verify-a-refused-trust-message-code-keeps-no-key-for-later {a trust message
         list $scan $before [v_held 778]
     } -result {KEY_MISMATCH none {undecided 0}}
 
+test verify-a-trust-message-code-leaves-a-declined-device-declined {a trust message code that verifies the device and also trusts another own device the user declined verifies the device and leaves the declined one untrusted; an undecided one it names is trusted} \
+    {*}$v_env -body {
+        set o2 [::drafts_h::other $acc 778]
+        set o3 [::drafts_h::other $acc 779]
+        set o [v_pair 777]
+        $::_client omemo trust -jid $acc -device 778 -state untrusted
+        set sid [v_started $o]
+        set scan [v_scan $sid [v_tm [list [dict get $o h] [dict get $o2 h] [dict get $o3 h]]]]
+        list $scan [lindex [v_state $sid] 0] [v_trust 777] [v_trust 778] [v_trust 779]
+    } -result {ok done {trusted 1} {untrusted 0} {trusted 1}}
+
 test verify-a-trust-message-code-verifies-a-declined-session-device {the device the window verifies is verified by its trust message code even when the user declined it before: the comparison is the user's new word for it} \
     {*}$v_env -body {
         set o [v_pair 777]
