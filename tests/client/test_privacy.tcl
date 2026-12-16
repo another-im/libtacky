@@ -60,9 +60,10 @@ proc pv_entry {key} {
     dict get $e value
 }
 proc pv_own {key} { $::_client setting get -key $key }
-# The account's other device $o puts privacy/$key = $value (a PEP event of
-# its bucket of the verified tier, stamped after everything here).
-proc pv_from {o key value} {
+# The account's other device $o puts privacy/$key = $value, a tombstone
+# (unset) when $del (a PEP event of its bucket of the verified tier, stamped
+# after everything here).
+proc pv_from {o key value {del 0}} {
     set bid [::tacky_sync::BidOf tacky privacy/$key]
     set ts [expr {[tacky::clock microseconds] + 10}]
     set entries {}
@@ -71,7 +72,7 @@ proc pv_from {o key value} {
         if {[::tacky_sync::BidOf tacky $k] ne $bid || $k eq "privacy/$key"} continue
         lappend entries [list tacky $k [dict get $e value] [dict get $e ts] [dict get $e dev] [dict get $e del]]
     }
-    lappend entries [list tacky privacy/$key $value $ts [dict get $o dev] 0]
+    lappend entries [list tacky privacy/$key $value $ts [dict get $o dev] $del]
     set xml [::tacky::core::xml::write [j bucket -ns $::NS_SYNC -id $bid {
         foreach e [lsort -index 1 $entries] {
             lassign $e ns k v t d del
@@ -140,6 +141,40 @@ test privacy-an-installation-write-sets-every-account-s-value {a host of before 
         set r
     } -result {0 {} 0}
 
+test privacy-an-installation-write-reaches-an-account-whose-client-is-not-built {a privacy choice written without -acc becomes the own value of a disabled account too, whose client nobody built, so turning it on again keeps no older choice} \
+    {*}$pv_env -body {
+        tacky account add -acc other@example.com -password pw -enabled 0
+        set built [expr {[info commands [$::_client cget -owner].client(other@example.com)] ne ""}]
+        tacky setting set -key send_chat_markers -value 0
+        list $built [tacky setting get -acc other@example.com -key send_chat_markers]
+    } -result {0 0}
+
+test privacy-an-installation-write-of-the-same-value-again-leaves-the-accounts-alone {a host writing the installation's privacy choice again unchanged (as an older host does at every start) does not write the accounts, so a choice another device synced to an account since stands} \
+    {*}$pv_env -body {
+        tacky setting set -key send_chat_states -value 1
+        $::_client setting set -key send_chat_states -value 0
+        tacky setting set -key send_chat_states -value 1
+        set a [pv_own send_chat_states]
+        tacky setting set -key send_chat_states -value ""
+        list $a [pv_own send_chat_states]
+    } -result {0 {}}
+
+test privacy-an-installation-s-choice-of-before-the-update-decides-before-and-after-the-first-read {an installation's messages_from_strangers 1 and send_chat_markers 0 of before the update, the account holding none, decide for the account from its start, before any read of the store, and are the account's own after its first read} \
+    {*}$pv_env -body {
+        tacky setting set -key send_chat_markers -value 0
+        tacky setting set -key messages_from_strangers -value 1
+        $::_client setting set -key send_chat_markers -value ""
+        $::_client setting set -key messages_from_strangers -value ""
+        set before [list [tacky_privacy_value $::_client messages_from_strangers] [$::_client message MarkersEnabled]]
+        set o [pv_up_unjoined]
+        set during [list [tacky_privacy_value $::_client messages_from_strangers] [$::_client message MarkersEnabled] \
+            [$::_client sync moved privacy]]
+        pv_join
+        list $before $during [pv_own messages_from_strangers] [pv_own send_chat_markers] \
+            [tacky_privacy_value $::_client messages_from_strangers] [$::_client message MarkersEnabled] \
+            [pv_entry messages_from_strangers] [pv_entry send_chat_markers]
+    } -result {{1 0} {1 0 0} 1 0 1 0 1 0}
+
 # -- the first read after the update ------------------------------------------
 
 test privacy-the-first-read-puts-this-device-s-values-into-an-empty-store {at the verified tier's first read with nothing stored this device's values (the installation's where the account has none, else the default) become the account's: each put into the store and written as the account's own, the device marked joined with its marker} \
@@ -193,6 +228,77 @@ test privacy-calls-from-strangers-unset-ranks-between-off-and-on {at the first r
         list $a [pv_entry calls_from_strangers] [pv_own calls_from_strangers]
     } -result {{del {}} 0 0}
 
+test privacy-the-first-read-ranks-the-account-s-unset-against-this-device-s-value {at the first read a tombstone in the store is the account's value unset, ranked as the key's default (calls_from_strangers' between 0 and 1): it wins over this device's less private calls_from_strangers 1 and messages_from_strangers 1, which are not put, and loses to its more private contacts_first 1, which is put} \
+    {*}$pv_env -body {
+        $::_client setting set -key calls_from_strangers -value 1
+        $::_client setting set -key messages_from_strangers -value 1
+        $::_client setting set -key contacts_first -value 1
+        set o [pv_up_unjoined]
+        pv_from $o calls_from_strangers "" 1
+        pv_from $o messages_from_strangers "" 1
+        pv_from $o contacts_first "" 1
+        pv_join
+        list [pv_entry calls_from_strangers] [pv_own calls_from_strangers] \
+            [pv_entry messages_from_strangers] [pv_own messages_from_strangers] \
+            [pv_entry contacts_first] [pv_own contacts_first]
+    } -result {del {} del {} 1 1}
+
+# The store's privacy/send_chat_markers 0, put by device 777 (trusted here
+# without a key compared, which the tier takes as a signer while blind trust
+# still lets every other own device read it), sits in a bucket that own
+# device 888, not verified here, signed last: at this device's first read
+# the bucket is unknown here, unless $verified (777 and 888 verified).
+# $markers is this device's account value ("" for none).
+proc pv_over_888 {markers {verified 0}} {
+    if {$markers ne ""} { $::_client setting set -key send_chat_markers -value $markers }
+    set o [pv_other]
+    set u [::drafts_h::other $::acc 888]
+    ::drafts_h::publishKey $::acc $u
+    oo::objdefine [pv_tier] method failed {} { return 1 }
+    pv_up
+    if {$verified} {
+        ::drafts_h::verify $::_client $::acc $o
+        ::drafts_h::verify $::_client $::acc $u
+    } else {
+        $::_client omemo SetTrust -jid $::acc -device 777 -state trusted -blind 1
+    }
+    pv_settle
+    set bid [::tacky_sync::BidOf tacky privacy/send_chat_markers]
+    set ts [expr {[tacky::clock microseconds] + 10}]
+    set xml [::tacky::core::xml::write [j bucket -ns $::NS_SYNC -id $bid {
+        j e -space tacky -k privacy-device/888 -ts [expr {$ts + 1}] -dev 888 -body {{"local":false}}
+        j e -space tacky -k privacy/send_chat_markers -ts $ts -dev 777 -body 0
+    }]]
+    ::drafts_srv put $::acc $::NODE_V $bid [::drafts_h::pteFromOther $::_client $u $::NODE_V $bid [expr {$ts + 2}] $xml]
+    ::drafts_srv put $::acc $::NODE_V head [::drafts_h::pteFromOther $::_client $u $::NODE_V head [expr {$ts + 3}] \
+        [::tacky::core::xml::write [j head -ns $::NS_SYNC -buckets 64 {
+            j b -id $bid -ts [expr {$ts + 2}] -dev 888 -sha [::tacky_sync::Sha $xml] -size 10
+        }]]]
+    pv_join
+    return $u
+}
+
+test privacy-the-first-read-over-an-unverified-device-s-bucket-puts-no-less-private-value {at the first read a key whose bucket an own device not verified here signed last is unknown: this device's send_chat_markers 1 is not put, so the verified devices keep the account's 0, and stays this device's own} \
+    {*}$pv_env -body {
+        pv_over_888 ""
+        list [$::_client sync moved privacy] [pv_entry send_chat_markers] [pv_own send_chat_markers] \
+            [pv_changes send_chat_markers]
+    } -result {1 - 1 {{send_chat_markers 1}}}
+
+test privacy-the-first-read-over-an-unverified-device-s-bucket-puts-the-private-value {at the first read over a bucket an own device not verified here signed last, this device's private value (send_chat_markers 0) is put: it can lower nothing} \
+    {*}$pv_env -body {
+        pv_over_888 0
+        list [$::_client sync moved privacy] [pv_entry send_chat_markers] \
+            [expr {[dict get [[pv_tier] own_get privacy/send_chat_markers] dev] == [$::_client omemo device_id]}] \
+            [pv_own send_chat_markers]
+    } -result {1 0 1 0}
+
+test privacy-the-first-read-over-a-verified-device-s-bucket-takes-the-account-s-value {the same bucket signed last by an own device verified here is read: the account's send_chat_markers 0 wins over this device's 1, which is not put} \
+    {*}$pv_env -body {
+        pv_over_888 "" 1
+        list [$::_client sync moved privacy] [pv_entry send_chat_markers] [pv_own send_chat_markers]
+    } -result {1 0 0}
+
 test privacy-the-first-read-waits-while-the-tier-s-read-failed {while the verified tier's read failed nothing is put and the device is not marked joined: its own values stand until a later session reads the tier} \
     {*}$pv_env -body {
         set o [pv_up_unjoined]
@@ -214,6 +320,21 @@ test privacy-a-verified-device-s-change-is-applied-and-told-once {after the firs
         pv_from $o send_chat_markers 0
         list [pv_own send_chat_markers] [$::_client message MarkersEnabled] $::pv_changed
     } -result {0 0 {{send_chat_markers 0 synced 1 dev 777}}}
+
+test privacy-a-synced-unset-means-the-key-s-default-not-this-installation-s-value {once the account joined, a verified device's unset calls_from_strangers is the account's unset (it follows messages_from_strangers) here as on every device, not this installation's 1, so strangers' calls do not ring here alone} \
+    {*}$pv_env -body {
+        tacky setting set -key calls_from_strangers -value 1
+        set o [pv_other]
+        pv_up
+        ::drafts_h::verify $::_client $acc $o
+        pv_settle
+        set a [list [pv_own calls_from_strangers] [tacky_privacy_value $::_client calls_from_strangers]]
+        pv_from $o calls_from_strangers "" 1
+        set r [list $a [pv_own calls_from_strangers] [tacky_privacy_value $::_client calls_from_strangers] \
+            [tacky setting get -key calls_from_strangers]]
+        tacky setting set -key calls_from_strangers -value ""
+        set r
+    } -result {{1 1} {} {} 1}
 
 test privacy-an-unverified-device-s-change-is-never-applied {a privacy choice put by an own device trusted blindly but not verified here changes nothing: no read receipts turned on behind the user's back} \
     {*}$pv_env -body {
@@ -294,3 +415,24 @@ test privacy-status-names-the-devices-that-follow {setting privacy_status -acc t
             [dict get $after joined] [dict get $after local] \
             [expr {[dict get $after devices] eq [list [dict create dev $me local 1]]}]
     } -result {0 0 {} 1 1 1}
+
+# -- a client with no installation behind it ------------------------------------
+
+set pv_bare [tacky_env -mock conn -own-pep 1 -backend-client {-host example.com -port 5222
+        -username user -password pass -resource laptop} -extra-setup {
+    set ::pv_saved [list $::tacky_sync::PUBLISH_MS $::tacky_sync::MERGE_JITTER_MS]
+    set ::tacky_sync::PUBLISH_MS 0
+    set ::tacky_sync::MERGE_JITTER_MS {0 0}
+} -extra-cleanup {
+    lassign $::pv_saved ::tacky_sync::PUBLISH_MS ::tacky_sync::MERGE_JITTER_MS
+    ::drafts_h::cleanup
+    unset -nocomplain ::pv_saved
+}]
+
+test privacy-a-client-with-no-installation-behind-it-joins-nothing {a client built with no backend (a bare fixture) has no value of its own to bring: its first read of the store writes no default into the account, so its gates keep having no rule} \
+    {*}$pv_bare -body {
+        ::drafts_h::up c $acc laptop
+        pv_settle
+        list [c sync moved privacy] [c setting get -key messages_from_strangers] \
+            [catch {tacky_privacy_value c messages_from_strangers}]
+    } -result {0 {} 1}

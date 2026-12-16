@@ -40,8 +40,15 @@ Changed
   without putting any. `setting privacy_status` names the devices that
   follow, so a host can say which device is on an older build. The
   installation's value stays the starting value of an account that has
-  none, and a write without `-acc` sets every account's. A host reads its
-  own two keys with `-acc` from now on.
+  none, deciding until the account's first read; after it an unset
+  account value is the key's default on every device. A write without
+  `-acc` sets every account's value, a disabled account's too, when it
+  changes the installation's. The first read ranks a value the account
+  unset (a tombstone) like any other, and over a bucket an own device not
+  verified here signed it puts only the private value, so no first read
+  lowers what the verified devices hold (docs/protocol/sync-0.md §7.6,
+  with the windows left). A host reads and writes the seven keys with
+  `-acc` from now on.
 
 Fixed
 - **A pull of another device's history no longer ends at a page of chats

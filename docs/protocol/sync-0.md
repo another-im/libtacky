@@ -641,9 +641,16 @@ cannot tell which device read a message), so they are the account's:
 | `send_chat_states` | `1` | `0` | libtacky |
 | `send_idle` | `1` | `0` | the host |
 
-Each is an account setting (`setting set -acc A`); the installation's
-value is the starting value of an account without its own, and a write
-without `-acc` (a host of before 1.4.0) sets every account's value too. The
+Each is an account setting (`setting set -acc A`). The installation's
+value is the starting value of an account without its own: it decides for
+the account until the account's first read (below), which writes every
+key's resolved value into the account. After that the account's value is
+the whole truth on every device, and an unset value (a tombstone taken
+from another device, say) means the key's unset column above, never this
+installation's value. A write without `-acc` (a host of before 1.4.0) sets
+every account's value too, a disabled account's included, but only when
+it changes the installation's value: a host that writes the same value
+again at every start does not undo a choice synced since. The
 account's value goes into the verified tier as `privacy/<key>` and comes
 back from it, the newer `(ts, dev)` winning as for every entry, and an
 entry another device wrote is told once (`setting <Changed>` with `synced`
@@ -661,11 +668,23 @@ installation's, else the default) and the tier's wins; this device puts
 its value only where the tier holds none or a less private one, and takes
 the tier's where that is the more private. So the first device to update
 does not make its value the account's by being first: the account ends
-with the most private value of its updated devices. `calls_from_strangers`
-unset ranks between `0` and `1`. While the tier's read failed, or left one
-of the keys' buckets unreadable (not yet sealed to this device; a bucket
-of an unverified device does not count), nothing is put or taken and the
-next session tries again. Until then every value stays this device's own.
+with the most private value of its updated devices. A tombstone in the
+tier is the account's value unset and ranks as the unset column says:
+`calls_from_strangers` unset ranks between `0` and `1`, `contacts_first`
+unset is the less private `0`. An equal rank keeps the tier's value. While
+the tier's read failed, or left one of the keys' buckets unreadable (not
+yet sealed to this device), nothing is put or taken and the next session
+tries again. Until then every value stays this device's own. A client
+with no installation behind it (no backend) joins nothing.
+
+A key whose bucket an own device not verified here signed last is not
+waited for (a device never verified would hold the read off forever), but
+it is not read as empty either: its value in the tier is unknown here,
+and such a device re-signs the verified devices' entries it merged. There
+this device puts only the private value (which can lower nothing) and
+otherwise keeps its own value without putting it. So no first read ever
+lowers what the verified devices hold; the bucket is merged once the
+user verifies that device (by stamp, as below).
 
 A device that keeps its own rules. The account setting `privacy_local`
 (this device alone, never synced) at `1`: nothing is put, nothing taken,
@@ -679,12 +698,22 @@ and ignores these entries; it writes no `privacy-device/` entry, so a host
 names it from `setting privacy_status` (the devices that wrote one) and
 the account's device list.
 
-Two windows are left. A change made on a device after it joined and a
-later device's first read can meet so that the later device's more private
-value wins over a deliberate change made in between (the rule cannot tell
-the two apart); and a bucket that was unverified at a device's first read
-and is verified later is merged by the newer stamp, not the more private
-value.
+The rule never makes a value less private without the user's own act on
+a verified device. Three windows are left, each known:
+
+- A change made on a device after it joined and a later device's first
+  read can meet so that the later device's more private value wins over a
+  deliberate change made in between (the rule cannot tell the two apart).
+  This errs on the private side.
+- Two devices whose first reads fall within the publish latency both see
+  no entry and both put their own value; the newer stamp wins, which can
+  be the less private one. No later rule can catch it without also
+  undoing a deliberate change made on a verified device, so none does;
+  a host shows each synced change (`setting <Changed>` with `synced`),
+  and the user sees it.
+- A bucket that was unverified at a device's first read and is verified
+  later is merged by the newer stamp, not the more private value; until
+  then that device keeps its own less private value, as before the update.
 
 ## 8. Interoperability
 

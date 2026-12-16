@@ -41,6 +41,8 @@ tacky::type tacky_setting {
     # announced, for the owner that keeps state derived from a setting
     # (backend's tls_ca_file). "" for none.
     option -onchange -default ""
+    # The value the last put found before writing (method previous).
+    variable Previous ""
     # report key -> when it was last asked about (the header's CERTPIN),
     # oldest first.
     variable CertAsked {}
@@ -163,6 +165,7 @@ tacky::type tacky_setting {
     # privacy choice another device of the account set, privacy.tcl).
     method put {key value args} {
         set ::tacky_setting::Memo {}
+        if {[catch {$self Get $key} Previous]} { set Previous "" }
         # Committed rather than merely submitted: a setting has no ack to gate,
         # and a UI that writes a preference and immediately reads it back must
         # not see the old value.
@@ -172,6 +175,10 @@ tacky::type tacky_setting {
             {*}$options(-onchange) $key $value
         }
     }
+
+    # The value the last put found before it wrote, "" when unset: an
+    # -onchange handler tells a change from the same value written again.
+    method previous {} { return $Previous }
 
     # privacy_status -acc A: the account's privacy choices on this device
     # (privacy.tcl): whether they joined the account's, whether this device

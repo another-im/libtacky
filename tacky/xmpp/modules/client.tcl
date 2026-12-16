@@ -956,9 +956,11 @@ tacky::type tacky_client {
     }
 
     # One of this account's settings was written: the privacy choices
-    # follow it into the sync store (privacy.tcl).
+    # follow it into the sync store (privacy.tcl), once that module is
+    # built (a module built before it, presence adopting the call tier's
+    # copy, writes settings from its constructor).
     method AccountSettingChanged {key value} {
-        if {[$self has privacy]} { $privacy OnSetting $key $value }
+        if {[$self has privacy] && $privacy ne ""} { $privacy OnSetting $key $value }
     }
 
     # Whether this client is built with module MOD (`message`, `omemo`, ...):
