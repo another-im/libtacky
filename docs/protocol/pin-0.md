@@ -5,7 +5,7 @@
 | **Namespace** | `https://ns.another.im/pin/0` (message payload and disco feature) |
 | **Status** | Implemented, 🔵 MOSTLY in docs/features.md |
 | **Since** | v1.2.3 |
-| **Code** | `tacky/xmpp/modules/chats.tcl` (`pin_shared`, `unpin_shared`, `shared_pins`, `SharedPinVerdict`, `AdminNow`, `ApplySharedPin`); `message.tcl` `ParsePatch` |
+| **Code** | `tacky/xmpp/modules/chats.tcl` (`pin_shared`, `unpin_shared`, `shared_pins`, `SharedPinVerdict`, `TargetSealed`, `EffectivePin`, `AdminNow`, `ApplySharedPin`); `message.tcl` `ParsePatch` |
 | **Disco feature** | `https://ns.another.im/pin/0` (`chats.tcl:constructor`) |
 | **Depends on** | XEP-0045, XEP-0359, XEP-0421, XEP-0428, XEP-0334, XEP-0384 |
 
@@ -56,12 +56,17 @@ A message to the chat (type `chat` or `groupchat`):
 
 Under OMEMO the marker goes inside the OMEMO 2 (XEP-0420) envelope, the
 envelope holding `<pin/>` alone; beside the ciphertext stand only the
-XEP-0380 hint, the origin-id and `<store/>`. Where the chat reaches a
-device on OMEMO 0.3 alone, which has no envelope, the marker goes in the
-clear: the pinned message's id and the action, what 1.2.x's 0.3 form
-showed beside its ciphertext as well. A reader still takes an outer
-`<pin/>` beside a 0.3 ciphertext (1.2.x senders); a 0.3 message carrying
-one that this device cannot open is dropped, not shown as unreadable.
+XEP-0380 hint, the origin-id and `<store/>`. A device on OMEMO 0.3 alone
+has no envelope: where the chat reaches one beside OMEMO 2 devices (since
+1.4.0) every 0.3 device is left out of the OMEMO 2 element and the marker
+stands in the clear beside the ciphertext as well, its copy for them;
+where no OMEMO 2 device is reached it goes in the clear alone. Either way
+the server sees the pinned message's id and the action there, what
+1.2.x's 0.3 form showed beside its ciphertext as well. A reader still
+takes an outer `<pin/>` beside a 0.3 ciphertext (1.2.x senders); a 0.3
+message carrying one that this device cannot open is dropped, not shown
+as unreadable. An OMEMO 2 reader never reads the copy beside an OMEMO 2
+ciphertext.
 
 ## 4. Processing
 
@@ -89,6 +94,16 @@ Receiving: a message carrying `<pin/>` is never stored as a message, a
   (an occupant present with it, or the real JID the room once showed for
   it). A room without XEP-0421 occupant ids has live pins only.
 
+A marker is held to what its message was read under (since 1.4.0, as a
+XEP-0424 retraction is: `message.tcl` `SealedRetractionOk`): a message read under OMEMO 2 takes
+only a marker that came sealed under OMEMO 2, ours and the contact's or
+moderator's alike; one in the clear, or beside a 0.3 ciphertext, is
+dropped. A message read under 0.3 or in the clear takes the clear marker
+(0.3 seals none). A clear marker naming a message not stored here is
+kept, marked as clear, and counts only while that message is not known to
+have come under OMEMO 2: once it is, the state the newest sealed marker
+set counts (kept beneath the clear one), else nothing.
+
 Anything else is dropped (logged once per sender). Per pinned message the
 newest accepted marker decides; a marker whose own id was applied already
 changes nothing; unpins are kept, so an older pin read later from the
@@ -112,8 +127,15 @@ marker, and other clients that read it may show it. A room's history
 counts a marker only for an admin or owner now, so a moderator who lost
 the role cannot pin from the archive, and neither can whoever held a nick
 before. Where a 0.3 device is reached the server sees which message was pinned
-and whether it was pinned or unpinned, and can forge a clear marker from
-a sender allowed to pin (as it can a clear message there).
+and whether it was pinned or unpinned. A clear marker is anyone's on the
+path to write (the server, a session of the sender's account that holds
+no OMEMO key) with an allowed sender's address: it counts only for a
+message read under 0.3 or in the clear, which such a party can forge as
+well, never for one read under OMEMO 2 (since 1.4.0). A pin it sets on a
+message not stored yet shows until that message comes; it can neither
+set nor clear the pin of a message read under OMEMO 2 once that message
+is here. A 1.3.x or 1.4.0-rc sender's clear marker, sent where a 0.3
+device was reached, no longer pins an OMEMO 2 message at a 1.4.0 reader.
 Room history counts only senders known by occupant id, so a sender's own
 `muc#user` item or a reused nick proves nothing.
 
