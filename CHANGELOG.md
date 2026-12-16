@@ -121,7 +121,9 @@ Fixed
   fingerprint under both. A message read under OMEMO 2 now takes only a
   correction or a caption opened under OMEMO 2, as its retraction already
   did; the 0.3 one stays a message of its own. A message read under 0.3
-  still takes the 0.3 forms Conversations, Dino, Gajim and Monal send.
+  still takes the 0.3 forms Conversations, Dino, Gajim and Monal send. Our
+  own close of our own such poll closes it here also when it went while
+  OMEMO was not ready, or under 0.3 alone.
 - **A clear answer no longer moves a sealed call invite, and a sealed
   answer from the archive is read (issue #96).** An XEP-0482 invite read
   under OMEMO 2 now takes only an `<accept/>`, `<reject/>`, `<retract/>`

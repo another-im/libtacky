@@ -463,6 +463,73 @@ test polls-close-of-an-encrypted-poll-must-be-encrypted \
         list [dict get [lindex $rows end] content type] [dict get [lindex $rows 0] content poll closed]
     } -result {text 0}
 
+# Our own close of our own poll that went under OMEMO 2 (issue #98): the
+# close row `polls close` stores is ours and verified already, whatever
+# encryption it went under; one read off the wire is held to the poll's.
+set ::PL_BOB bob@example.com
+
+# Our 1:1 poll with bob at 1000 (own id f1), sent under $profiles.
+proc pl_own_poll_1to1 {profiles} {
+    $::_client conn configure -bound-jid user@test.example.com/res
+    $::_client conn fire_ready 0
+    $::_client message messagestore store [list [dict create timestamp 1000 chat_jid $::PL_BOB \
+        body "📊 Poll: Lunch?" server_id s1 origin_id f1 own_id f1 encryption omemo \
+        omemo_profiles $profiles from_jid user@test.example.com from_resource res \
+        poll {question Lunch? options {Pizza Sushi} emojis {1️⃣ 2️⃣} multiple 0 hide_results 0 closed 0}]]
+}
+
+# A close row of ours naming f1 at 2000, stored as is: under $profiles,
+# `verified` $verified (1 as polls close writes it, 0 as one read off the
+# wire, e.g. our other device's by carbon); answers {the poll closed, the
+# close row's content type}.
+proc pl_own_close_row {profiles verified} {
+    $::_client message messagestore store [list [dict create timestamp 2000 chat_jid $::PL_BOB \
+        body "📊 Poll closed: Lunch?" server_id "" origin_id c1 own_id c1 encryption omemo \
+        omemo_profiles $profiles from_jid user@test.example.com from_resource res \
+        poll [dict create closes f1 question Lunch? tallies {} verified $verified]]]
+    set rows [pl_rows $::PL_BOB]
+    list [dict getdef [dict get [lindex $rows 0] content poll] closed 0] \
+        [dict get [lindex $rows end] content type]
+}
+
+test polls-close-of-ours-parked-for-keys-closes-our-encrypted-poll \
+    {polls close of our 1:1 poll that went under OMEMO 2, while OMEMO is not ready: the close is parked (no OMEMO profile yet) and our poll is closed here all the same, the close a verified row (issue #98)} \
+    {*}$common -body {
+        pl_own_poll_1to1 v2
+        tacky polls close -acc $acc -jid $::PL_BOB -id f1
+        set rows [pl_rows $::PL_BOB]
+        set last [lindex $rows end]
+        list [dict get [lindex $rows 0] content poll closed] [dict get $last encryption] \
+            [dict get $last server_status] [dict get $last omemo_profiles] \
+            [dict get $last content type] [dict get $last content poll verified]
+    } -result {1 omemo pending {} poll 1}
+
+test polls-close-of-ours-under-0.3-closes-our-v2-poll \
+    {our close as polls close stores it, gone under 0.3 alone, closes our poll that went under OMEMO 2 (issue #98)} \
+    {*}$common -body {
+        pl_own_poll_1to1 {v2 legacy}
+        pl_own_close_row legacy 1
+    } -result {1 poll}
+
+test polls-close-of-ours-read-under-0.3-does-not-close-our-v2-poll \
+    {a close with our address read off the wire under 0.3 (not verified yet) does not close our poll that went under OMEMO 2: its pointer lies beside the ciphertext, where the server can write one} \
+    {*}$common -body {
+        pl_own_poll_1to1 {v2 legacy}
+        pl_own_close_row legacy 0
+    } -result {0 text}
+
+test polls-close-of-ours-closes-only-our-own-poll \
+    {a verified close of ours does not close bob's poll of the same id} \
+    {*}$common -body {
+        $::_client conn configure -bound-jid user@test.example.com/res
+        $::_client conn fire_ready 0
+        $::_client message messagestore store [list [dict create timestamp 1000 chat_jid $::PL_BOB \
+            body "📊 Poll: Lunch?" server_id s1 origin_id f1 own_id "" encryption omemo \
+            omemo_profiles v2 from_jid $::PL_BOB from_resource phone sender_fp ab12 \
+            poll {question Lunch? options {Pizza Sushi} emojis {1️⃣ 2️⃣} multiple 0 hide_results 0 closed 0}]]
+        pl_own_close_row v2 1
+    } -result {0 text}
+
 # --- deferred verification by the archive (§5.7) -------------------------------
 
 test polls-close-of-a-poll-not-stored-waits-and-asks-the-archive \
