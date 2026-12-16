@@ -3956,3 +3956,120 @@ test omemo-client-spoiler-read-beside-a-legacy-ciphertext \
         ::test::omemoclient::settleClient
         ::test::omemoclient::spoilerOfLast
     } -result {{legacy ending} 1 beside}
+
+# Issue #97: a new identity's store is made once our lists answer, after the
+# account walk began, so the walk's hold of spent one-time pre-keys found no
+# store, and each key exchange left the holding to the walk. Romeo and
+# mercutio, each with one OMEMO 2 device, are shown juliet's bundle with one
+# single one-time pre-key, the same one (two senders that drew the same one
+# of a hundred by chance); romeo writes "hello", then mercutio "hi". The
+# walk runs while the query of the archive juliet wrote stays unanswered.
+namespace eval ::test::omemoclient {
+    variable MERC mercutio@verona.lit
+    variable MDEV 5151
+    variable samePrekeyBundle ""
+}
+
+# The sender $jid's device $dev (handle $h), listed with its bundle on the
+# server; it learns juliet's device and, of her one-time pre-keys, the one
+# with the lowest id alone, or the bundle $bundle as it is (kept in
+# samePrekeyBundle).
+proc ::test::omemoclient::samePrekeySender {h jid dev {bundle ""}} {
+    variable JBARE; variable samePrekeyBundle
+    srv put $jid [::xmpp::client::omemo::devicesNode v2] current \
+        [::xmpp::client::omemo::deviceListToNode v2 [list $dev]]
+    srv put $jid [::xmpp::client::omemo::bundlesNode v2 $dev] $dev \
+        [::xmpp::client::omemo::bundleToNode [$h bundle v2]]
+    set mine [c omemo device_id]
+    $h set_device_list $JBARE v2 [list $mine]
+    $h set_device_list $jid v2 [list $dev]
+    if {$bundle eq ""} {
+        set bundle [::xmpp::client::omemo::bundleFromNode \
+            [srv item $JBARE [::xmpp::client::omemo::bundlesNode v2 $mine] $mine] v2]
+        set one ""
+        foreach k [dict get $bundle prekeys] {
+            if {$one eq "" || [dict get $k id] < [dict get $one id]} { set one $k }
+        }
+        dict set bundle prekeys [list $one]
+    }
+    set samePrekeyBundle $bundle
+    $h set_bundle $JBARE $mine $bundle
+}
+
+# $jid's first message to juliet, "$text" under OMEMO 2, fed to her.
+proc ::test::omemoclient::samePrekeyFirstMessage {h jid text} {
+    variable JFULL; variable JBARE; variable seq
+    set envelope [::tacky::core::xml::write [j envelope -ns urn:xmpp:sce:1 {
+        j content { j body -ns jabber:client -body $text }
+        j rpad -body abc
+        j time -stamp [clock format [clock seconds] -format %Y-%m-%dT%H:%M:%SZ -gmt 1]
+        j to -jid $JBARE
+        j from -jid $jid
+    }]]
+    set sealed [$h encrypt v2 [list $JBARE] [encoding convertto utf-8 $envelope]]
+    if {[dict get $sealed status] ne "ok"} { error "$jid cannot encrypt: $sealed" }
+    c conn feed [j message -from $jid/garden -to $JFULL -type chat -id m[incr seq] {
+        j #as-is [::xmpp::client::omemo::encToNode [dict get $sealed enc]]
+        j encryption -ns urn:xmpp:eme:0 -namespace urn:xmpp:omemo:2 -name OMEMO
+        j body -body "I sent you an OMEMO encrypted message but your client doesn't support OMEMO."
+        j stanza-id -ns urn:xmpp:sid:0 -id sid-$seq -by $JBARE
+    }]
+    settleClient
+}
+
+# What $jid's chat shows, the notice of a new OMEMO session left out.
+proc ::test::omemoclient::samePrekeyTexts {jid} {
+    lmap m [dict get [c message messagestore get latest $jid] messages] {
+        set ct [dict get $m content]
+        if {[dict getdef $ct type ""] eq "omemo_session"} continue
+        dict getdef $ct body ""
+    }
+}
+
+# Romeo writes "hello", then mercutio "hi", each key exchange on the same
+# one-time pre-key: what the two chats show.
+proc ::test::omemoclient::samePrekeyTwoSenders {} {
+    variable ROMEO; variable RDEV; variable MERC; variable MDEV; variable RH
+    set RH(merc) [omemo_peer $MERC $MDEV]
+    samePrekeySender $::R $ROMEO $RDEV
+    samePrekeySender $RH(merc) $MERC $MDEV
+    samePrekeyFirstMessage $::R $ROMEO hello
+    samePrekeyFirstMessage $RH(merc) $MERC hi
+    list [samePrekeyTexts $ROMEO] [samePrekeyTexts $MERC]
+}
+
+test omemo-client-a-new-identity-holds-a-prekey-two-senders-drew-in-its-first-catch-up {since 1.4.0 (issue #97): a new installation's first connection, its catch-up of the account's archive still running: two senders' first messages on the same one-time pre-key both open (the store made in the walk holds what key exchanges spend)} \
+    {*}$::test::omemoclient::common -body {
+        ::test::omemoclient::up
+        ::test::omemoclient::samePrekeyTwoSenders
+    } -result {hello hi}
+
+test omemo-client-a-new-identity-after-its-first-catch-up-holds-a-prekey-two-senders-drew {a new installation whose first catch-up of the account's archive is over: two senders' first messages on the same one-time pre-key both open (the grace of a live key exchange)} \
+    {*}$::test::omemoclient::common -body {
+        ::test::omemoclient::up
+        tacky_mam_answer [tacky_mam_last c] {} true c
+        ::test::omemoclient::settleClient
+        ::test::omemoclient::samePrekeyTwoSenders
+    } -result {hello hi}
+
+test omemo-client-a-second-connection-holds-a-prekey-two-senders-drew-in-its-catch-up {a second connection, its catch-up still running: two senders' first messages on the same one-time pre-key both open (the store loaded before the walk holds)} \
+    {*}$::test::omemoclient::common -body {
+        ::test::omemoclient::up
+        c conn fire_disconnect "link lost"
+        ::test::omemoclient::up
+        ::test::omemoclient::samePrekeyTwoSenders
+    } -result {hello hi}
+
+test omemo-client-the-first-catch-up-held-prekey-is-wiped-when-it-settles {issue #97: the pre-key held in a new identity's first walk is wiped once the walk settles: a third sender's first message on it, after that, is unreadable} \
+    {*}$::test::omemoclient::common -body {
+        ::test::omemoclient::up
+        set r [::test::omemoclient::samePrekeyTwoSenders]
+        tacky_mam_answer [tacky_mam_last c] {} true c
+        ::test::omemoclient::settleClient
+        set tyb tybalt@capulet.lit
+        set ::test::omemoclient::RH(tyb) [omemo_peer $tyb 6161]
+        ::test::omemoclient::samePrekeySender $::test::omemoclient::RH(tyb) $tyb 6161 \
+            $::test::omemoclient::samePrekeyBundle
+        ::test::omemoclient::samePrekeyFirstMessage $::test::omemoclient::RH(tyb) $tyb boo
+        lappend r [::test::omemoclient::samePrekeyTexts $tyb]
+    } -result {hello hi {{[OMEMO] Could not decrypt message}}}
