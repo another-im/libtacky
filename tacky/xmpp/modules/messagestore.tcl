@@ -1007,8 +1007,9 @@ tacky::type tacky_messagestore {
     # of the last RecentDays days; `unread` what unreadTally counts, past the
     # thread's own read point too (markThreadRead); `title` threadTitles'.
     # Each a query over the chat, not one per thread: a forum's threads run
-    # to thousands.
-    method threads {jid {general 0}} {
+    # to thousands. With $light 1 the aggregate alone: root_ts and title
+    # left "", unread 0.
+    method threads {jid {general 0} {light 0}} {
         set out {}
         set since [expr {[tacky::clock microseconds] - $RecentDays * 86400 * 1000000}]
         # The threads on their partial index (thread != ''); the rows in no
@@ -1031,7 +1032,7 @@ tacky::type tacky_messagestore {
                 set out [linsert $out $at $g]
             }
         }
-        if {![llength $out]} { return {} }
+        if {$light || ![llength $out]} { return $out }
         set unread [$self threadUnread $jid $general]
         set titles [$self threadTitles $jid]
         # Each thread's root by threadRoot's lookups, not a subquery OR-ing

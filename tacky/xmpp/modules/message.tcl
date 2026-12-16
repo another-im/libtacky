@@ -14189,10 +14189,19 @@ tacky::type tacky_message {
     }
 
     tackymethod threads {args} {
-        array set opts {-general 0}
+        array set opts {-general 0 -light 0}
         array set opts $args
         set chatJid $opts(-chat)
-        set rows [$messagestore threads $chatJid [string is true -strict $opts(-general)]]
+        set general [string is true -strict $opts(-general)]
+        # -light 1: a timeline's footers want the counts alone, and a root,
+        # a newest row and a title are reads for every thread of the chat.
+        if {[string is true -strict $opts(-light)]} {
+            return [lmap t [$messagestore threads $chatJid $general 1] {
+                dict set t root_ts 0
+                set t
+            }]
+        }
+        set rows [$messagestore threads $chatJid $general]
         # Each thread's newest row, read in one go (since 1.4.0).
         set lasts {}
         foreach m [$messagestore get ids $chatJid [lmap t $rows {dict get $t last_ts}]] {
