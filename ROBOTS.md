@@ -2218,10 +2218,9 @@ AddsTracks). The host app's `renegotiate` (2026-12-15, `open -renegotiate
 1`, tacky_type's `-media-renegotiate`) is the app's own offers and its
 answers to the peer's, the Jingle path the page takes (calls.tcl
 "Renegotiation", autoAnswer 0 as for its first answer); Tacky never adds
-a track to the app's pc that is up, nor takes one off. Muji
-legs keep refusing it (calls RenegBlocked: a group call's leg does not
-renegotiate; adding a content would also need the <muji/> presence's
-contents changed for every peer).
+a track to the app's pc that is up, nor takes one off. Since
+1.3.0-rc9 a Muji leg renegotiates as a 1:1 call does (calls
+"Renegotiation"); a Matrix call and a gateway's do not (RenegBlocked).
 
 **Tools and docs (2026-10-07).** `tools/` is the minimum in use:
 `api/api.py` (check, gen, format, handbook) with `tcl.py` (the Tcl reader

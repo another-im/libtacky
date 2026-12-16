@@ -751,6 +751,16 @@ test video-host-peer-add-the-app-fails {the app failing to apply the peer's offe
             [dict get [calls_state] $sid state] [dict get [calls_state] $sid reneg]
     } -result {{{content-reject v1}} failed-application active {}}
 
+test video-host-peer-add-the-app-fails-its-answer-too {the setLocalDescription that follows an offer the app could not apply fails too: reported fatal 0, the call goes on with one content-reject (media_host.tcl's header)} \
+    {*}$host_env -body {
+        set sid [vh_call]
+        c.conn feed [v_action $sid content-add [list [v_content responder v1]]]
+        c.conn clear
+        vh_app $sid type error op setRemoteDescription reason "no video here" sdpType offer
+        vh_app $sid type error op setLocalDescription reason "no offer to answer" fatal 0
+        list [v_sent] [dict get [calls_state] $sid state] [dict get [calls_state] $sid reneg]
+    } -result {{{content-reject v1}} active {}}
+
 test video-host-without-the-option {without -media-renegotiate the host backend does not renegotiate: the peer's content-add is rejected, the app told nothing, and its offer is answered rejected} \
     {*}$host_plain_env -body {
         set sid [vh_call]

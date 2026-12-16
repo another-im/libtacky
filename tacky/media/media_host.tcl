@@ -36,6 +36,14 @@
 #      accepted, one it rejected (port 0) refused; the peer's new video is
 #      a `track` as any other
 #
+# An offer of the peer's the app cannot apply is answered
+# {type error op setRemoteDescription sdpType offer} with no `fatal` (or
+# fatal 1): its contents are rejected and the call goes on. fatal 0 there
+# says the offer WAS applied (only something beside it was not), so the
+# renegotiation would wait for an answer that never comes. The
+# setLocalDescription that follows it then fails too; report that fatal 0
+# (or not at all), since a fatal error there ends the call.
+#
 # One renegotiation at a time: when the app's offer crosses the peer's,
 # the peer's offer still comes, and applying it rolls the app's back. Tacky
 # never asks this app to add a track to a pc that is up or take one off

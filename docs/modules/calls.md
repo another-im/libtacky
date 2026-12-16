@@ -27,8 +27,8 @@ It carries `rejected` when the host's own offer was not taken. Only one
 renegotiation runs at a time, so offer only once the call is `<Active>`
 and the previous one has ended. If the two sides add video at the same
 moment, both are rejected; try again. `set_screen_share` needs a video
-content, so call it after video was added. A group call's leg and a Matrix
-call do not renegotiate.
+content, so call it after video was added. A group call's leg
+renegotiates as a 1:1 call does; a Matrix call does not.
 
 On `host` the same exchange runs over `media <HostCommand>` and `media
 host_event`: the app's offer comes as a `localDescription` event of type
