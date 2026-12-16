@@ -2,8 +2,10 @@
 
 A 1:1 call can gain or lose a video content (a camera or a shared
 screen) after it started, on a media backend with the `renegotiate`
-capability: `remote` and `webrtc` (not `datachannel`). On `remote` it is
-the host's own renegotiation of its peer connection:
+capability: `remote` and `webrtc` (not `datachannel`), and `host` when
+the app says its peer connections renegotiate (`-media-renegotiate 1`).
+On `remote` and `host` it is the host's own renegotiation of its peer
+connection:
 
 - To add video, the host adds a video track, makes a new offer and sets
   it, then reports it with `local_description -type offer`. Tacky sends a
@@ -27,6 +29,17 @@ and the previous one has ended. If the two sides add video at the same
 moment, both are rejected; try again. `set_screen_share` needs a video
 content, so call it after video was added. A group call's leg and a Matrix
 call do not renegotiate.
+
+On `host` the same exchange runs over `media <HostCommand>` and `media
+host_event`: the app's offer comes as a `localDescription` event of type
+`offer`, the answer goes back as `setRemoteDescription` of type `answer`,
+and the peer's offer comes as `setRemoteDescription` of type `offer`
+followed by `setLocalDescription` of type `answer`, which the app answers
+as it answered the first offer. When the app's offer crosses the peer's,
+the peer's offer still comes, and the app's connection must roll its own
+back to apply it (its offer gets `<Renegotiated> -rejected 1`). Tacky never adds a track to the
+app's connection itself, so on `host` an SFU call still cannot add the
+camera or a screen once it is under way.
 
 On `webrtc` Tacky holds the peer connection, so the host only asks.
 `set_video -on 1` on an audio call adds the camera: Tacky adds the video
@@ -82,8 +95,8 @@ The page reports each track its receiving connection gets with
 tile shows (their `stream` in `groupcall <State>`). Turning the camera on
 in a call joined without it adds a video line to the sending connection:
 the page is asked with `calls <MediaAddVideo>` and answers with a new
-offer. The iOS app's backend does not renegotiate, so there the camera
-stays off and Tacky warns.
+offer. The `host` backend adds no track to a connection that is up,
+so there the camera stays off and Tacky warns.
 
 ### Who speaks, who is muted
 

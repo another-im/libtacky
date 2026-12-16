@@ -2125,6 +2125,14 @@ tacky::type::macro livekit_engine {ns} {
         return
     }
 
+    # Whether a track we add to a pc that is up renegotiates it (webrtc,
+    # the page). The host app's renegotiation, where it has one, is its
+    # own offers alone (media_host.tcl's header): no.
+    method AddsTracks {} {
+        if {[catch {::tacky::media capability renegotiate} can] || !$can} { return 0 }
+        expr {[::tacky::media backend] ne "host"}
+    }
+
     # The camera on in a call joined without video: a sendonly video
     # track on the publisher, our camera on it, its frames through the
     # call's E2EE, and the publisher's new offer. Only on a backend that
@@ -2146,7 +2154,7 @@ tacky::type::macro livekit_engine {ns} {
             $self Touch $jid
             return
         }
-        if {[catch {::tacky::media capability renegotiate} can] || !$can} {
+        if {![$self AddsTracks]} {
             dict set Sess $jid warning "this device's media cannot add the camera to a call under way"
             $client emit groupcall <Warning> -jid $jid -reason [dict get $Sess $jid warning] \
                 -kind [$self Kind $jid]
@@ -2350,7 +2358,7 @@ tacky::type::macro livekit_engine {ns} {
     # device (`screenCapture`: the desktop portal) on the publisher's one
     # video sender, so there only in a call whose camera was never on, and
     # off is the track muted at the SFU and the screen let go (that pc keeps
-    # its tracks). The host app's pcs do not renegotiate: refused.
+    # its tracks). The host app's pcs take no track of ours mid-call: refused.
     # -audio 1 is the page's screen with its sound
     # (getDisplayMedia's audio track: a tab's or the system's): one more
     # send-only audio line on the publisher (<MediaAddScreen> -audio 1, the
@@ -2371,7 +2379,7 @@ tacky::type::macro livekit_engine {ns} {
         set lk [dict get $Sess $jid lk]
         set native [expr {[::tacky::media backend] in {webrtc datachannel}}]
         if {$on} {
-            if {[catch {::tacky::media capability renegotiate} can] || !$can} {
+            if {![$self AddsTracks]} {
                 error "set_screen_share: this device's media cannot add a screen to a call under way"
             }
             if {[set held [$self Withheld $jid]] ne ""} { error "set_screen_share: $held" }

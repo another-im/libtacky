@@ -602,6 +602,191 @@ test video-hangup-mid-renegotiation {hanging up with a content-add pending leave
         list [dict exists [calls_state] $sid] [expr {$timer in [tacky::clock after info]}]
     } -result {0 0}
 
+# -- The app's backend: host, -media-renegotiate 1 --------------------------
+#
+# The same renegotiation where the pc is the embedding app's
+# (media_host.tcl): its offers come as localDescription events, unasked,
+# Tacky's answers and the peer's offers go out as media <HostCommand>, and
+# the app is asked for its answer (no autoAnswer). Without the option the
+# backend does not renegotiate, as before.
+
+set host_env [tacky_env -mock conn -capture-emit 1 -backend-client {
+    -host test.example.com -port 5222
+    -username user -password pass -resource res
+    -owner ::tacky
+} -bound-jid user@test.example.com/res \
+    -backend-args {-media-backend host -media-renegotiate 1}]
+
+set host_plain_env [tacky_env -mock conn -capture-emit 1 -backend-client {
+    -host test.example.com -port 5222
+    -username user -password pass -resource res
+    -owner ::tacky
+} -bound-jid user@test.example.com/res -backend-args {-media-backend host}]
+
+# The app's word on the call's pc.
+proc vh_app {sid args} {
+    ::tacky::media::host::event [dict create pc [dict get [calls_state] $sid pc] {*}$args]
+}
+
+# The commands the app got, as {op args...} each, the pc left out; only
+# those of $ops when given.
+proc vh_cmds {{ops ""}} {
+    set out {}
+    foreach e $::_emitted {
+        if {[lrange $e 0 1] ne {media <HostCommand>}} continue
+        set d [dict remove [lrange $e 2 end] -pc -acc]
+        set op [dict get $d -op]
+        if {$ops ne "" && $op ni $ops} continue
+        lappend out [list $op {*}[dict remove $d -op]]
+    }
+    return $out
+}
+
+# The SDP of the last setRemoteDescription of type $type the app got.
+proc vh_remote_sdp {type} {
+    foreach c [lreverse [vh_cmds setRemoteDescription]] {
+        if {[dict get [lrange $c 1 end] -sdpType] eq $type} { return [dict get [lrange $c 1 end] -sdp] }
+    }
+    return ""
+}
+
+# An audio call of ours on the app's pc, accepted and connected; the wire
+# and the events cleared.
+proc vh_call {} {
+    set sid [c.calls start -to peer@example.com]
+    c.conn feed [calls_jmi_in proceed $sid $::VPEER]
+    v_answer_extdisco
+    vh_app $sid type localDescription sdpType offer sdp $::AUDIO_OFFER
+    c.conn feed [v_accept $sid]
+    vh_app $sid type connectionState state connected
+    c.conn clear
+    set ::_emitted {}
+    return $sid
+}
+
+test video-host-declares-renegotiate {the host backend declares renegotiate only when opened with -renegotiate 1} \
+    {*}$host_env -body {
+        set on [::tacky::media capability renegotiate]
+        ::tacky::media open host -renegotiate 0
+        set off [::tacky::media capability renegotiate]
+        ::tacky::media open host -renegotiate 1
+        list $on $off [::tacky::media capability renegotiate]
+    } -result {1 0 1}
+
+test video-host-add-accepted {the app's mid-call offer is a content-add; the peer's content-accept is the app's answer, and the peer's video its track} \
+    {*}$host_env -body {
+        set sid [vh_call]
+        vh_app $sid type localDescription sdpType offer sdp $::VIDEO_OFFER
+        set sent [v_sent]
+        c.conn clear
+        c.conn feed [v_action $sid content-accept [list [v_content initiator 1 EE:FF]]]
+        set sdp [vh_remote_sdp answer]
+        set out [list $sent [xsearch [calls_last_written] -get @type] [v_mlines $sdp] \
+            [v_lines $sdp {^a=fingerprint:.*$}] [v_events $sid <Renegotiated>]]
+        set ::_emitted {}
+        vh_app $sid type track track tv1 kind video mid 1
+        lappend out [vh_cmds {attachVideoReceiver attachVideoSender}] \
+            [lmap e [v_events $sid] { lindex $e 0 }]
+    } -result {{{content-add 1}} result {{audio 9 0} {video 9 1}} {{a=fingerprint:sha-256 CC:DD}} {{<Renegotiated> -sid SID -video_local 1 -video_remote 1}} {{attachVideoReceiver -track tv1} {attachVideoSender -track tv1 -deviceId {}}} {<VideoTrack> <VideoPreview>}}
+
+test video-host-add-rejected {the peer's content-reject: the app is answered with the m-section rejected, the call goes on} \
+    {*}$host_env -body {
+        set sid [vh_call]
+        vh_app $sid type localDescription sdpType offer sdp $::VIDEO_OFFER
+        c.conn feed [v_action $sid content-reject [list \
+            [j content -creator initiator -name 1] [j reason { j failed-application }]]]
+        list [v_mlines [vh_remote_sdp answer]] [v_events $sid <Renegotiated>] \
+            [dict get [calls_state] $sid state] [dict get [calls_state] $sid reneg]
+    } -result {{{audio 9 0} {video 0 1}} {{<Renegotiated> -sid SID -video_local 0 -video_remote 0 -rejected 1 -reason {the peer rejected the content (failed-application)}}} active {}}
+
+test video-host-add-times-out {no answer to the app's content-add: withdrawn, the app answered rejected} \
+    {*}$host_env -body {
+        set ::tacky_calls::RENEG_TIMEOUT_MS 20
+        try {
+            set sid [vh_call]
+            vh_app $sid type localDescription sdpType offer sdp $::VIDEO_OFFER
+            after 60 {set ::v_wait 1}; vwait ::v_wait
+            list [v_sent] [v_mlines [vh_remote_sdp answer]] \
+                [dict get [lrange [lindex [v_events $sid <Renegotiated>] 0] 1 end] -rejected]
+        } finally { set ::tacky_calls::RENEG_TIMEOUT_MS 30000 }
+    } -result {{{content-add 1} {content-remove 1}} {{audio 9 0} {video 0 1}} 1}
+
+test video-host-peer-add-accepted {the peer's content-add: the app gets the offer and is asked for its answer, which keeping the video is a content-accept} \
+    {*}$host_env -body {
+        set sid [vh_call]
+        c.conn feed [v_action $sid content-add [list [v_content responder v1]]]
+        set asked [lmap c [vh_cmds {setRemoteDescription setLocalDescription}] {
+            list [lindex $c 0] [dict get [lrange $c 1 end] -sdpType]
+        }]
+        set offer [v_mlines [vh_remote_sdp offer]]
+        c.conn clear
+        set answer [vsdp [concat [vhead "0 v1" 3] [string map {actpass passive} $::AUDIO_SECTION] \
+            [video_section v1 9 passive recvonly]]]
+        vh_app $sid type localDescription sdpType answer sdp $answer
+        set out [list $asked $offer [v_sent] [v_events $sid <Renegotiated>]]
+        set ::_emitted {}
+        vh_app $sid type track track tv1 kind video mid v1
+        lappend out [vh_cmds {attachVideoReceiver attachVideoSender}]
+    } -result {{{setRemoteDescription offer} {setLocalDescription answer}} {{audio 9 0} {video 9 v1}} {{content-accept v1}} {{<Renegotiated> -sid SID -video_local 0 -video_remote 1}} {{attachVideoReceiver -track tv1}}}
+
+test video-host-peer-add-declined-by-the-app {the app's answer rejecting the peer's video is a content-reject} \
+    {*}$host_env -body {
+        set sid [vh_call]
+        c.conn feed [v_action $sid content-add [list [v_content responder v1]]]
+        c.conn clear
+        set answer [vsdp [concat [vhead 0 3] [string map {actpass passive} $::AUDIO_SECTION] \
+            [list "m=video 0 UDP/TLS/RTP/SAVPF 96" "c=IN IP4 0.0.0.0" "a=mid:v1" "a=inactive"]]]
+        vh_app $sid type localDescription sdpType answer sdp $answer
+        list [v_sent] [xsearch [v_last_jingle content-reject] reason * -get tag] \
+            [v_events $sid <Renegotiated>]
+    } -result {{{content-reject v1}} decline {{<Renegotiated> -sid SID -video_local 0 -video_remote 0}}}
+
+test video-host-peer-add-the-app-fails {the app failing to apply the peer's offer is a content-reject, and the call goes on} \
+    {*}$host_env -body {
+        set sid [vh_call]
+        c.conn feed [v_action $sid content-add [list [v_content responder v1]]]
+        c.conn clear
+        vh_app $sid type error op setRemoteDescription reason "no video here" sdpType offer
+        list [v_sent] [xsearch [v_last_jingle content-reject] reason * -get tag] \
+            [dict get [calls_state] $sid state] [dict get [calls_state] $sid reneg]
+    } -result {{{content-reject v1}} failed-application active {}}
+
+test video-host-without-the-option {without -media-renegotiate the host backend does not renegotiate: the peer's content-add is rejected, the app told nothing, and its offer is answered rejected} \
+    {*}$host_plain_env -body {
+        set sid [vh_call]
+        c.conn feed [v_action $sid content-add [list [v_content responder v1]]]
+        set out [list [v_sent] [xsearch [v_last_jingle content-reject] reason * -get tag] \
+            [vh_cmds {setRemoteDescription setLocalDescription}]]
+        c.conn clear
+        vh_app $sid type localDescription sdpType offer sdp $::VIDEO_OFFER
+        lappend out [v_sent] [v_mlines [vh_remote_sdp answer]] [v_events $sid <Renegotiated>]
+    } -result {{{content-reject v1}} failed-application {} {} {{audio 9 0} {video 0 1}} {{<Renegotiated> -sid SID -video_local 0 -video_remote 0 -rejected 1 -reason {the media backend does not renegotiate}}}}
+
+test video-host-group-leg-renegotiates {a group call's leg on the app's pc renegotiates as a 1:1 call does: the peer's content-add is answered by the app, and the app's offer is a content-add} \
+    {*}$host_env -body {
+        c.groupcall AllowClearNow room@conference.example.com
+        set sid [c.calls StartGroupSession -room room@conference.example.com -peer $::VPEER]
+        v_answer_extdisco
+        vh_app $sid type localDescription sdpType offer sdp $::AUDIO_OFFER
+        c.conn feed [v_accept $sid]
+        vh_app $sid type connectionState state connected
+        c.conn clear
+        set ::_emitted {}
+        c.conn feed [v_action $sid content-add [list [v_content responder v1]]]
+        set asked [lmap c [vh_cmds {setRemoteDescription setLocalDescription}] { lindex $c 0 }]
+        c.conn clear
+        set answer [vsdp [concat [vhead "0 v1" 3] [string map {actpass passive} $::AUDIO_SECTION] \
+            [video_section v1 9 passive recvonly]]]
+        vh_app $sid type localDescription sdpType answer sdp $answer
+        set out [list $asked [v_sent] [v_events $sid <Renegotiated>]]
+        c.conn clear
+        set ::_emitted {}
+        set ours [vsdp [concat [vhead "0 v1 2" 4] $::AUDIO_SECTION \
+            [video_section v1 9 actpass recvonly] [video_section 2]]]
+        vh_app $sid type localDescription sdpType offer sdp $ours
+        lappend out [v_sent]
+    } -result {{setRemoteDescription setLocalDescription} {{content-accept v1}} {{<Renegotiated> -sid SID -video_local 0 -video_remote 1}} {{content-add 2}}}
+
 # -- The native backends (since 1.2.0-beta4) -------------------------------
 #
 # The same renegotiation where the pc is this process's own (datachannel,

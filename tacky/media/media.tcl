@@ -99,8 +99,10 @@
 #                 (port 0), letting that m-section's camera and stream go;
 #                 what a call's content-add, content-accept, content-reject
 #                 and content-remove need (calls.tcl, "Renegotiation").
-#                 remote and webrtc declare it. Without it a peer's
-#                 content-add is rejected
+#                 remote and webrtc declare it, and host opened with
+#                 -renegotiate 1 (its offers are the app's own: Tacky adds
+#                 no track to its pcs). Without it a peer's content-add is
+#                 rejected
 #   screenCapture the video device id `screen` is a screen the user picks
 #                 (since 1.2.0): attachVideoSender -device-id screen
 #                 and setVideoDevice -id screen share it on the same sender,

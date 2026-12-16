@@ -2100,7 +2100,7 @@ without the camera (AddCamera refused after), and off is the track muted
 at the SFU with the device switched back (calls.tcl's way of releasing a
 screen). The page gets `<MediaAddScreen>`/`<MediaRemoveScreen>`
 (media_remote AddTrack/RemoveTrack of `screen` on an open SFU publisher);
-the host app declares no renegotiate and is refused, as for the camera.
+the host app is refused, as for the camera (livekit AddsTracks).
 A participant's screen is the ParticipantUpdate track with source 3,
 unmuted (`TheirScreen`); its video goes to the state's `screen`, found
 through the subscriber offer's msid track sid (`MsidTrack`).
@@ -2213,7 +2213,12 @@ media_remote's `track` report; without the `videoChannel` capability
 PlayTrack sets the stream to the page's track id. Camera mid-call:
 matrixrtc AddCamera (needs `renegotiate`: webrtc and the page; the page
 gets `<MediaAddVideo>` from media_remote's AddTrack on an opened SFU
-publisher; the host backend declares no renegotiate and warns). Muji
+publisher; the host backend warns, `renegotiate` or not: livekit
+AddsTracks). The host app's `renegotiate` (2026-12-15, `open -renegotiate
+1`, tacky_type's `-media-renegotiate`) is the app's own offers and its
+answers to the peer's, the Jingle path the page takes (calls.tcl
+"Renegotiation", autoAnswer 0 as for its first answer); Tacky never adds
+a track to the app's pc that is up, nor takes one off. Muji
 legs keep refusing it (calls RenegBlocked: a group call's leg does not
 renegotiate; adding a content would also need the <muji/> presence's
 contents changed for every peer).

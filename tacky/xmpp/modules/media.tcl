@@ -77,6 +77,7 @@ tacky::type tacky_media {
     option -webrtc-lib -default ""
     option -frame-dir  -default ""
     option -ice-restart -default 0
+    option -renegotiate -default 0
     option -frame-e2ee  -default {}
     option -sfu-caps    -default {}
 
@@ -170,6 +171,7 @@ tacky::type tacky_media {
             # emit on its line as the event's args.
             dict set perBackend host [concat $common [list \
                 -ice-restart $options(-ice-restart) \
+                -renegotiate $options(-renegotiate) \
                 -frame-e2ee $options(-frame-e2ee) \
                 -sfu-caps $options(-sfu-caps) \
                 -emit [list $options(-owner) emit media <HostCommand>]]]
