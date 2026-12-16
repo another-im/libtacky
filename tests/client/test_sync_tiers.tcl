@@ -207,9 +207,13 @@ test sync-tiers-an-unverified-bucket-is-published-over-at-a-session-s-read {at t
         $::_client conn fire_ready 0
         tiers_settle
         set me [$::_client omemo device_id]
-        set head [::tacky::core::xml::parse [tiers_open $NODE_V head $o]]
-        list [tiers_entries [tiers_open $NODE_V $bid $o]] [[tier verified] own_get ex/z] \
-            [xsearch $head b -get @id] [expr {[xsearch $head b -get @dev] == $me}]
+        # The head's line for that bucket (libtacky's own entries, the
+        # privacy marker among them, may name other buckets beside it).
+        set line {}
+        foreach l [xsearch [::tacky::core::xml::parse [tiers_open $NODE_V head $o]] b] {
+            if {[xsearch $l -get @id] eq $bid} { set line [list $bid [expr {[xsearch $l -get @dev] == $me}]] }
+        }
+        list [tiers_entries [tiers_open $NODE_V $bid $o]] [[tier verified] own_get ex/z] {*}$line
     } -result [list {{tacky ex/k mine 0}} {} [tiers_bid ex/k] 1]
 
 test sync-tiers-an-unverified-bucket-is-read-again-once-verified {a bucket left out for its unverified signer is read again when the user verifies that device, and merged then} \

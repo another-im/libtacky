@@ -30,15 +30,22 @@ Changed
   the hosts' `contacts_first` and `send_idle`, are account settings now
   (`setting set -acc A`): two accounts in one client can differ, and the
   account's value is carried to its other devices in the sync store's
-  verified tier, which only a device the user verified can write, so no
-  device trusted blindly turns read receipts on elsewhere. Another
+  verified tier, which only a device that counts as verified there can
+  write (OMEMO trust `trusted`, a device the user trusted by hand without
+  comparing keys included; not one trusted only by blind trust before
+  verification), so a device the server adds never turns read receipts on
+  elsewhere. Another
   device's change is told once as `setting <Changed>` with `synced` and
-  `dev`. At each device's first read after the update the more private
-  value wins, key by key (devices already disagree; the first to update
-  does not decide). `privacy_local` (an account setting, never synced)
-  keeps a device's own values, and turned off again takes the account's
-  without putting any. `setting privacy_status` names the devices that
-  follow, so a host can say which device is on an older build. The
+  `dev`. At each device's first read after the update, key by key: a
+  device where nothing was chosen takes the account's value, told as
+  synced, and puts no default (a new phone never resets the account);
+  between a value chosen here and the account's the more private wins
+  (devices already disagree; the first to update does not decide).
+  `privacy_local` (an account setting, never synced) keeps a device's own
+  values, and turned off again takes the account's without putting any. `setting privacy_status` names the devices that
+  follow, so a host can say which device is on an older build, and each
+  key's effective value (`values`) and its source (`sources`: account,
+  installation or default), so a host never resolves "" itself. The
   installation's value stays the starting value of an account that has
   none, deciding until the account's first read; after it an unset
   account value is the key's default on every device. A write without
@@ -118,12 +125,13 @@ Fixed
   held the key of the device being verified, so a code answered
   KEY_MISMATCH had already verified the other own devices it named (one
   the user declined among them) and kept unseen keys to trust their
-  devices on arrival. The code is now read first and refused untouched.
+  devices on arrival. The code is now read first and refused untouched
+  (issue #90).
 - **A Trust Message URI no longer lifts a declined device.**
   `omemo apply_trust_uri` (and the verify window's trust-message code)
   leaves a device the user declined untrusted, also one declined before
   its key came; its distrusts still apply, and the keys it keeps for
-  devices yet to come are bounded as a trust message's are.
+  devices yet to come are bounded as a trust message's are (issue #90).
 - **A 0.3 pointer no longer rewrites or captions an OMEMO 2 message
   (issue #98).** Under OMEMO 0.3 only the body is sealed, and a
   correction's `<replace/>` or a caption's `<attach-to/>` lies beside the

@@ -643,32 +643,53 @@ cannot tell which device read a message), so they are the account's:
 
 Each is an account setting (`setting set -acc A`). The installation's
 value is the starting value of an account without its own: it decides for
-the account until the account's first read (below), which writes every
-key's resolved value into the account. After that the account's value is
-the whole truth on every device, and an unset value (a tombstone taken
-from another device, say) means the key's unset column above, never this
-installation's value. A write without `-acc` (a host of before 1.4.0) sets
+the account until the account's first read (below). After that the
+account's value is the whole truth on every device, and an unset value
+(a key nobody chose, or a tombstone taken from another device) means the
+key's unset column above, never this installation's value. An account
+that never reads the verified tier (an anonymous one, one with no OMEMO
+identity, one on a server without PEP) keeps the installation's value.
+`setting privacy_status -acc A` gives each key's effective value, the
+one the gates use now in every state of the account (`values`, 0 or 1),
+where it comes from (`sources`: `account`, `installation` or `default`)
+and whether the account joined (`joined`), so a host never resolves an
+unset value itself. A write without `-acc` (a host of before 1.4.0) sets
 every account's value too, a disabled account's included, but only when
 it changes the installation's value: a host that writes the same value
 again at every start does not undo a choice synced since. The
 account's value goes into the verified tier as `privacy/<key>` and comes
 back from it, the newer `(ts, dev)` winning as for every entry, and an
 entry another device wrote is told once (`setting <Changed>` with `synced`
-and `dev`). Only this device or an own device the user verified can write
-the verified tier (§6): a device the server adds to our device list, or a
+and `dev`). Only this device or an own device that counts as verified can
+write the verified tier (§6): one whose OMEMO trust here is `trusted`
+(pte_seal OwnDeviceVerified), which includes a device the user trusted by
+hand without comparing keys, but not one trusted only by blind trust
+before verification. A device the server adds to our device list, or a
 forgotten one never verified, cannot turn a row on here. Such a device's
 entries are never opened as values here, so nobody is asked about them;
 the host's verification reminder is the way to bring that device in.
 
 The first read after the update. Devices already disagree, so once per
 device and account, at the verified tier's first read of a session
-(`moved/privacy`, the device's mark `sync_moved:privacy`): for each key the
-more private of this device's value (the account's, else the
-installation's, else the default) and the tier's wins; this device puts
-its value only where the tier holds none or a less private one, and takes
-the tier's where that is the more private. So the first device to update
-does not make its value the account's by being first: the account ends
-with the most private value of its updated devices. A tombstone in the
+(`moved/privacy`, the device's mark `sync_moved:privacy`), key by key:
+
+- Nothing chosen on this device (no account value and no installation
+  value; for `calls_from_strangers`, whose unset follows
+  `messages_from_strangers`, none of that either): the device has no value
+  to bring. It takes the tier's value, less private than the default too
+  (a choice the user made on a verified device), told as a synced change
+  with that device, and puts nothing, neither into the tier nor as the
+  account's value. A key the tier holds nothing of stays unset, the
+  default on every device. So a new phone never resets the account, and a
+  default nobody chose never beats a later device's real choice.
+- A value chosen here (the account's, else the installation's) meets the
+  tier's: the more private wins. This device puts its value only where the
+  tier holds none or a less private one, takes the tier's where that is
+  the more private, and the winner becomes the account's value here; a
+  move of the gate is told even where the stored string stays. So the
+  first device to update does not make its value the account's by being
+  first: the account ends with the most private chosen value of its
+  updated devices. A tombstone in the
 tier is the account's value unset and ranks as the unset column says:
 `calls_from_strangers` unset ranks between `0` and `1`, `contacts_first`
 unset is the less private `0`. An equal rank keeps the tier's value. While
@@ -681,14 +702,17 @@ A key whose bucket an own device not verified here signed last is not
 waited for (a device never verified would hold the read off forever), but
 it is not read as empty either: its value in the tier is unknown here,
 and such a device re-signs the verified devices' entries it merged. There
-this device puts only the private value (which can lower nothing) and
-otherwise keeps its own value without putting it. So no first read ever
+nothing is taken; a value chosen here is put only when it is the private
+value (which can lower nothing), and otherwise stays this device's own
+without being put; with nothing chosen nothing is put. So no first read ever
 lowers what the verified devices hold; the bucket is merged once the
 user verifies that device (by stamp, as below).
 
 A device that keeps its own rules. The account setting `privacy_local`
-(this device alone, never synced) at `1`: nothing is put, nothing taken,
-and the device's `privacy-device/` entry says so. Back at `0` the device
+(this device alone, never synced) at `1`: nothing is put, nothing taken
+(at the first read too, where a value chosen here becomes the account's
+value here and a key nobody chose stays unset), and the device's
+`privacy-device/` entry says so. Back at `0` the device
 takes the tier's value of each key it holds (told as above) and puts
 nothing, so a device that lived apart does not overwrite the others when
 it rejoins; a key the tier holds no entry for keeps this device's value.
