@@ -1,6 +1,31 @@
 # Changes
 
-## Unreleased
+## 1.4.0 — 2026-12-17
+
+The 1.4 line: own devices verified by comparison and trusted only so,
+another device's history unasked, the sync store's tiers with the old
+lists folded in, WebXDC apps and a gateway's web apps, a file encrypted
+exactly when its message is. The beta and release candidate sections
+below hold each change. **The update from 1.3.x is one-way**, as
+1.4.0-beta1 says: update every device of an account. No C ABI change
+since 1.4.0-rc6. Since 1.4.0-rc6: the privacy choices are each
+account's and the same on its verified devices; what was read under
+OMEMO 2 is changed only by what came under OMEMO 2 (shared pins, call
+invite answers, corrections and captions beside a 0.3 ciphertext, an
+encrypted poll's results); a refused trust-message code changes nothing;
+a history pull no longer ends at a page of chats with nothing to hand
+over; the app's media backend may renegotiate; `message threads` has
+`light`.
+
+Upgrading: the privacy choices an installation held
+(`messages_from_strangers`, `calls_from_strangers`, `send_chat_markers`,
+`room_markers_public`, `send_chat_states`) become each account's at its
+first sync read and are not changed by the update on a one-device
+account; between devices that chose differently the more private value
+wins, and a device where nothing was chosen takes the account's. A host
+reads `setting privacy_status` for the values in force and writes with
+`acc`. A pull of history that ended early since 1.4.0-rc3 begins again
+once by itself.
 
 Added
 - **`message threads` takes `light`.** Each thread's id, parent, count,
