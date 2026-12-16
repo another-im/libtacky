@@ -321,10 +321,11 @@ newest messages first. A chat is passed over when this device already
 holds as many such messages of it as the holder counts. Where it stopped
 is kept (per holder: the chats left and each one's cursor), so a pull
 goes on in the next session, and when the holder is back from being away.
-`history pull` starts one over. A pull that ended and began on or after
-2026-12-13, which a release candidate of 1.4.0 may have cut short at a
-page of chats counted 0, is begun again once, at the first start of
-1.4.0 (module store `relisted`).
+`history pull` starts one over. A pull that began on or after 2026-12-13
+and had listed its chats (it ended, or was walking them), whose list a
+release candidate of 1.4.0 may have cut short at a page of chats counted
+0, is begun again once, at the first start of 1.4.0 (module store
+`relisted`).
 
 One query is out at a time, 500 ms after the answer to the last. A
 message a device answered, with a `<result/>` or a `<missing/>`, is not

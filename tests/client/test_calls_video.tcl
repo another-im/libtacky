@@ -761,6 +761,21 @@ test video-host-peer-add-the-app-fails-its-answer-too {the setLocalDescription t
         list [v_sent] [dict get [calls_state] $sid state] [dict get [calls_state] $sid reneg]
     } -result {{{content-reject v1}} active {}}
 
+test video-host-peer-add-after-an-answer-the-app-could-not-apply {an answer to our content-add that the app could not apply leaves no error behind: the peer's next content-add reaches the app, which is asked for its answer, and nothing is rejected} \
+    {*}$host_env -body {
+        set sid [vh_call]
+        vh_app $sid type localDescription sdpType offer sdp $::VIDEO_OFFER
+        c.conn feed [v_action $sid content-accept [list [v_content initiator 1 EE:FF]]]
+        vh_app $sid type error op setRemoteDescription reason "bad answer" sdpType answer
+        set st [dict get [calls_state] $sid state]
+        c.conn clear
+        set ::_emitted {}
+        c.conn feed [v_action $sid content-add [list [v_content responder v2]]]
+        list $st [v_sent] [lmap c [vh_cmds {setRemoteDescription setLocalDescription}] {
+            list [lindex $c 0] [dict get [lrange $c 1 end] -sdpType]
+        }] [dict get [calls_state] $sid reneg by]
+    } -result {active {} {{setRemoteDescription offer} {setLocalDescription answer}} peer}
+
 test video-host-without-the-option {without -media-renegotiate the host backend does not renegotiate: the peer's content-add is rejected, the app told nothing, and its offer is answered rejected} \
     {*}$host_plain_env -body {
         set sid [vh_call]

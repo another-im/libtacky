@@ -498,6 +498,23 @@ test history-asker-begins-again-a-pull-a-release-candidate-may-have-cut {once pe
         lappend out [dict keys [$::_client history Pulls]]
     } -result {{778 779} {778 779} 777}
 
+test history-asker-begins-again-a-pull-that-was-walking-a-cut-list {once per store, a pull that began on or after 2026-12-13 and was walking the queue of its list (chats) at the first start of 1.4.0 is begun again too, since that list may have been cut at a page of chats of count 0; one in chats that began before then is kept (issue #89)} \
+    {*}$h_env -body {
+        h_pair 777
+        set put {apply {{key value} {
+            [$::_client store] commit [list [::tacky::core::storage::op_module_put_text \
+                [$::_client account_id] history $key $value]]
+        }}}
+        set since $::tacky_history::PULL_RELIST_SINCE
+        {*}$put relisted ""
+        {*}$put pull [dict create \
+            777 [dict create end [expr {$since + 1}] state chats queue {{a@example.com ""}} total 1 done 0 kept 0] \
+            778 [dict create end [expr {$since - 1}] state chats queue {{b@example.com ""}} total 1 done 0 kept 0]]
+        set [h_var PullRead] 0
+        set [h_var Pull] ""
+        lsort [dict keys [$::_client history Pulls]]
+    } -result 778
+
 test history-holder-answers-a-verified-device-with-no-question {a verified device's first query is answered at once: no <pending/>, no question to the host, no <ready/> sent, and `devices` names no yes or no} \
     {*}$h_env -body {
         set other [h_pair 777]
