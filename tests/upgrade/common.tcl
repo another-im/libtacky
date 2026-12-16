@@ -30,6 +30,10 @@ set ::ROOM  hall@rooms.capulet.lit
 set ::ACCS  [list $::JUL $::NUR]
 set ::RES(juliet@capulet.lit) balcony
 set ::RES(nurse@capulet.lit) kitchen
+# A second installation of juliet's (the two-device scenario, multi.sh):
+# UPG_ACCS names its accounts, UPG_RES juliet's resource there.
+if {[info exists env(UPG_ACCS)] && $env(UPG_ACCS) ne ""} { set ::ACCS $env(UPG_ACCS) }
+if {[info exists env(UPG_RES)] && $env(UPG_RES) ne ""} { set ::RES(juliet@capulet.lit) $env(UPG_RES) }
 # romeo's device ids (in-process omemo_test_peer)
 set ::RDEV 4242
 set ::RDEV2 4343

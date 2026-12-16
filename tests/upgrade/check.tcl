@@ -79,10 +79,23 @@ proc gate_value {acc key} {
     }
     tacky setting get -key $key
 }
+# What juliet's account must read where another installation of hers holds
+# other values (the two-device scenario: UPG_EXPECT_JUL, the more private).
+proc want_inst {acc k} {
+    if {$acc eq $::JUL && $::WHEN eq "before-sync" && [info exists ::env(UPG_EXPECT_JUL_BEFORE)] && $::env(UPG_EXPECT_JUL_BEFORE) ne ""} {
+        return $::env(UPG_EXPECT_JUL_BEFORE)
+    }
+    if {$acc eq $::JUL && [info exists ::env(UPG_EXPECT_JUL)] && $::env(UPG_EXPECT_JUL) ne ""} {
+        return $::env(UPG_EXPECT_JUL)
+    }
+    dict getdef $::INST $k ""
+}
+set ::WHEN ""
 proc privacy_checks {when} {
+    set ::WHEN $when
     foreach acc $::ACCS {
         foreach k $::PRIVACY_KEYS {
-            set want [dict getdef $::INST $k ""]
+            set want [want_inst $acc $k]
             set gate [gate_value $acc $k]
             set api [lindex [try_call setting get -acc $acc -key $k] 1]
             set inst [lindex [try_call setting get -key $k] 1]
@@ -93,7 +106,7 @@ proc privacy_checks {when} {
             }
             check "privacy-$when-$acc-$k-gate" $want $gate High
             check "privacy-$when-$acc-$k-host-reads" $want $api High
-            check "privacy-$when-installation-$k" $want $inst High
+            check "privacy-$when-installation-$k" [dict getdef $::INST $k ""] $inst High
         }
     }
 }
@@ -102,11 +115,37 @@ privacy_checks before-sync
 
 # ---- accounts up -------------------------------------------------------------
 foreach acc $::ACCS { up $acc }
+settle 20
+# The room the old version had joined: its rejoin, answered as the room does.
+set rejoin {}
+foreach s [[client_of $::JUL] conn get_written] {
+    if {[dict get $s tag] eq "presence" && [string match $::ROOM/* [xsearch $s -get @to]]
+            && [xsearch $s -get @type] eq ""} { set rejoin [xsearch $s -get @to] }
+}
+res INFO room-rejoined-at-start "" $rejoin
+if {$rejoin eq "" && [llength [lindex [try_call message history -acc $::JUL -chat $::ROOM -limit 1] 1]]} {
+    # Neither version keeps the harness's room as a bookmark (no
+    # bookmarks service here): joined again as the user would.
+    catch {tacky muc join -acc $::JUL -jid $::ROOM -nick Juliet -command {apply {{r} {}}} -onerror {apply {{e} {}}}}
+    settle 6
+    set rejoin $::ROOM/Juliet
+}
+if {$rejoin ne ""} {
+    feed $::JUL [j presence -from $::ROOM/Mercutio -to $::JUL/$::RES($::JUL) {
+        j occupant-id -ns urn:xmpp:occupant-id:0 -id occ-mer
+        j x -ns http://jabber.org/protocol/muc#user { j item -role participant -affiliation member -jid $::MER/phone }
+    }]
+    feed $::JUL [j presence -from $rejoin -to $::JUL/$::RES($::JUL) {
+        j occupant-id -ns urn:xmpp:occupant-id:0 -id occ-jul
+        j x -ns http://jabber.org/protocol/muc#user { j item -role participant -affiliation member; j status -code 110 }
+    }]
+}
 settle 60
 privacy_checks after-sync
 
 set faults [concat [events_of storage *Fault*] [events_of message *Fault*] [events_of storage <Failed*>]]
 check no-fault-events {} $faults High
+set ::WHEN ""
 res INFO storage-upgrade-events "" [events_of storage <Upgrad*>]
 catch {res INFO messagestore-faults "" [tacky_messagestore TakeFaults]}
 
@@ -120,7 +159,7 @@ if {[dict getdef [dict get $OLD acc.$::JUL tables] scheduled_message 0] > 0 && $
     set found {}
     foreach m [lindex [try_call message history -acc $::JUL -chat $::MER -limit 100] 1] {
         if {[dict getdef [dict getdef $m content {}] body ""] eq "a message for later"} {
-            set found [list [dict get $m server_status] [dict getdef $m fail_reason ""] [dict getdef $m fail_text ""]]
+            set found [list [dict get $m server_status] [dict getdef $m fail_reason ""] [dict getdef $m error ""]]
         }
     }
     check scheduled-message-moved-into-history-failed \

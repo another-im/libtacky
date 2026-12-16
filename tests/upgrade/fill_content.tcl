@@ -245,6 +245,17 @@ step omemo-outgoing {
 step trust-contact-verified { acall omemo trust -acc $::JUL -jid $::ROM -device $::RDEV -state trusted }
 step trust-contact-declined { acall omemo trust -acc $::JUL -jid $::ROM -device $::RDEV2 -state untrusted }
 step trust-own-verified { acall omemo trust -acc $::JUL -jid $::JUL -device $::JDEV_VERIFIED -state trusted }
+# The other installation of this account (the two-device scenario): verified.
+step trust-own-other-installation {
+    if {$::SHARED} {
+        foreach d [lindex [try_call omemo own_devices -acc $::JUL] 1] {
+            set dev [dict get $d device]
+            if {[dict get $d this] || $dev in [list $::JDEV_VERIFIED $::JDEV_UNDECIDED $::JDEV_DECLINED]} continue
+            acall omemo trust -acc $::JUL -jid $::JUL -device $dev -state trusted
+            upg_log "verified the other installation's device $dev"
+        }
+    }
+}
 step trust-own-declined { acall omemo trust -acc $::JUL -jid $::JUL -device $::JDEV_DECLINED -state untrusted }
 step omemo-held {
     # Messages the old peers seal now and deliver only after the upgrade.

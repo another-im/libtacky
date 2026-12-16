@@ -12,9 +12,16 @@ source [file join [file dirname [info script]] common.tcl]
 source [file join [file dirname [info script]] peers.tcl]
 source [file join [file dirname [info script]] snapshot.tcl]
 
-lassign $::UPG_ARGV DIR MODE
+lassign $::UPG_ARGV DIR MODE FROM
 if {$DIR eq "" || $MODE ni {open private default}} { upg_die "usage: fill.tcl DIR open|private|default" }
 foreach f [glob -nocomplain -directory $DIR *] { file delete -force $f }
+# FROM: a directory with the server's and the peers' state to start from
+# (another installation of the same account made them).
+set ::SHARED 0
+if {$FROM ne ""} {
+    srv_load $FROM
+    set ::SHARED 1
+}
 file mkdir $DIR
 
 set ::VERSION [expr {[info exists env(LIBTACKY_DESCRIBE)] ? $env(LIBTACKY_DESCRIBE) : "?"}]
@@ -53,18 +60,22 @@ upg_log "accounts up: [tacky account list]"
 
 # ---- OMEMO peers ----------------------------------------------------------
 # romeo: one device on both profiles, one on :2 alone (declined later).
-peer_new romeo  $::ROM $::RDEV
-peer_new romeo2 $::ROM $::RDEV2
-# benvolio: a 0.3-only device.
-peer_new benvolio benvolio@montague.lit 4444
-# juliet's other own devices.
-peer_new jverified  $::JUL $::JDEV_VERIFIED
-peer_new jundecided $::JUL $::JDEV_UNDECIDED
-peer_new jdeclined  $::JUL $::JDEV_DECLINED
-peer_publish romeo {legacy v2}
-peer_publish romeo2 {v2}
-peer_publish benvolio {legacy}
-foreach n {jverified jundecided jdeclined} { peer_publish $n {legacy v2} }
+if {$::SHARED} {
+    peer_load $FROM
+} else {
+    peer_new romeo  $::ROM $::RDEV
+    peer_new romeo2 $::ROM $::RDEV2
+    # benvolio: a 0.3-only device.
+    peer_new benvolio benvolio@montague.lit 4444
+    # juliet's other own devices.
+    peer_new jverified  $::JUL $::JDEV_VERIFIED
+    peer_new jundecided $::JUL $::JDEV_UNDECIDED
+    peer_new jdeclined  $::JUL $::JDEV_DECLINED
+    peer_publish romeo {legacy v2}
+    peer_publish romeo2 {v2}
+    peer_publish benvolio {legacy}
+    foreach n {jverified jundecided jdeclined} { peer_publish $n {legacy v2} }
+}
 # Let juliet hear her own list moved (a PEP event of her device list).
 proc pep_event {acc owner node} {
     set payload [::srv item $owner $node current]
