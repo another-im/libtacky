@@ -3,6 +3,16 @@
 ## Unreleased
 
 Fixed
+- **A corrected message is shown as read when the peer reads it.** A
+  correction goes out under an id of its own, and the peer kept it as
+  the message's: its `displayed` marker (and its receipt for the
+  correction) named that id, which the sender's read lookup never
+  matched, so the message stayed unread there, and the 1:1 reader did not
+  move, until the peer read a later message. A marker or a receipt naming
+  the id of our correction now moves the message it corrected, wherever
+  the correction was sent or seen (its alias). `mark_displayed` names a
+  corrected message by the id it came with, which its sender knows on
+  every device and in every version.
 - **A corrected room message read from the archive is one message again
   (MUC/Sub).** A page of the account's archive with a subscribed room's
   copies was filed before the room had answered its disco#info, so its
@@ -49,16 +59,6 @@ Changed
   a link they could not open.
 
 Fixed
-- **A corrected message is shown as read when the peer reads it.** A
-  correction goes out under an id of its own, and the peer kept it as
-  the message's: its `displayed` marker (and its receipt for the
-  correction) named that id, which the sender's read lookup never
-  matched, so the message stayed unread there, and the 1:1 reader did not
-  move, until the peer read a later message. A marker or a receipt naming
-  the id of our correction now moves the message it corrected, wherever
-  the correction was sent or seen (its alias). `mark_displayed` names a
-  corrected message by the id it came with, which its sender knows on
-  every device and in every version.
 - **A file sent directly keeps its thread on the receiver's side.** The
   announcement of a direct (XEP-0234) file carried the sender's XEP-0201
   `<thread/>`, but the receiver's row, made from the session-initiate,
