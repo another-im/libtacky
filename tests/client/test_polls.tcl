@@ -648,6 +648,159 @@ test polls-results-closed-by-the-occupant-id-closes \
         dict getdef [pl_poll $CHAT] closed 0
     } -result 1
 
+# Issue #95: the results IQ goes in the clear, and a poll that went
+# encrypted (its <poll/> inside the OMEMO 2 envelope) is a row with
+# `encryption omemo`, put in the store as the case of an encrypted close
+# above does. "Lunch?", Pizza and Sushi; the room's stanza-id s1, the
+# message id f1. $whose: ours or alice's (occ-a); $how: "" or omemo.
+proc pl_stored_poll {whose how {extra {}}} {
+    set row [dict create timestamp 1000 chat_jid $::CHAT body "📊 Poll: Lunch?" \
+        server_id s1 origin_id f1 encryption $how \
+        poll [dict merge {question Lunch? options {Pizza Sushi} emojis {1️⃣ 2️⃣} multiple 0 hide_results 0 closed 0} $extra]]
+    if {$whose eq "ours"} {
+        set row [dict merge $row [dict create from_jid $::ROOM/me from_resource me own_id f1 occupant_id occ-me]]
+    } else {
+        set row [dict merge $row [dict create from_jid $::ROOM/alice from_resource alice own_id "" occupant_id occ-a]]
+    }
+    if {$how eq "omemo"} { dict set row sender_fp ab12 }
+    $::_client message messagestore store [list $row]
+}
+
+# Bob votes Pizza and asks for our poll's results: the answer's type, the
+# option texts anywhere in it, its tallies as {emoji count}.
+proc pl_asked {} {
+    pl_occupant bob occ-b bob@example.org/pc
+    pl_react bob occ-b s1 {1️⃣}
+    $::_client conn clear
+    $::_client conn feed [j iq -type get -id q1 -from bob@example.org/pc -to user@test.example.com/res {
+        j poll-results -ns $::NS -message-id f1 -room $::ROOM
+    }]
+    set st [lindex [pl_written iq] end]
+    if {[dict get $st ns] eq ""} { dict set st ns jabber:client }
+    set xml [::tacky::core::xml::write $st]
+    set texts [lmap w {Pizza Sushi} { if {[string first $w $xml] < 0} continue; set w }]
+    set pr [lindex [xsearch $st poll-results -ns $::NS] 0]
+    list [xsearch $st -get @type] $texts [lmap t [xsearch $pr tally] { xsearch $t -get {@emoji @count} }]
+}
+
+# We ask alice for her poll's results; her answer (or a server's, the IQ
+# being clear) gives Pizza 7, closed or not.
+proc pl_answer {closed} {
+    pl_occupant alice occ-a alice@example.org/pc
+    $::_client conn clear
+    tacky polls results -acc $::acc -jid $::CHAT -id s1 -command {apply {{p} {}}}
+    set st [lindex [pl_written iq] end]
+    $::_client conn feed [j iq -type result -id [xsearch $st -get @id] -from alice@example.org/pc {
+        j poll-results -ns $::NS -message-id f1 -closed $closed {
+            j tally -emoji 1️⃣ -count 7
+        }
+    }]
+}
+
+# Alice's <poll-closed/> as read under the poll's encryption from its
+# device ($how omemo), or in the clear (""); $counts for Pizza and Sushi,
+# or none for a close without tallies.
+proc pl_stored_close {counts {how omemo} {ts 2000} {sid c1}} {
+    set tallies [lmap e {1️⃣ 2️⃣} l {Pizza Sushi} c $counts {
+        if {$c eq ""} continue
+        dict create emoji $e label $l count $c voters {}
+    }]
+    set row [dict create timestamp $ts chat_jid $::CHAT \
+        body "📊 Poll closed: Lunch?" server_id $sid origin_id f$sid encryption $how \
+        from_jid $::ROOM/alice from_resource alice own_id "" occupant_id occ-a \
+        poll [dict create closes f1 question Lunch? tallies $tallies verified 0]]
+    if {$how eq "omemo"} { dict set row sender_fp ab12 }
+    $::_client message messagestore store [list $row]
+}
+
+proc pl_shown {} {
+    set poll [dict get [lindex [pl_rows $::CHAT] 0] content poll]
+    list [dict getdef $poll closed 0] [pl_counts $poll]
+}
+
+test polls-results-of-a-clear-poll-name-its-options \
+    {our poll went in the clear: an occupant's <poll-results/> get is answered with the tally, each option with its label} \
+    {*}$common -body {
+        pl_join
+        pl_stored_poll ours ""
+        pl_asked
+    } -result {result {Pizza Sushi} {{1️⃣ 1} {2️⃣ 0}}}
+
+test polls-results-of-an-encrypted-poll-name-no-option-text \
+    {our poll went under OMEMO 2: the clear <poll-results/> answer carries the tally by the options' emojis and no option text} \
+    {*}$common -body {
+        pl_join
+        pl_stored_poll ours omemo
+        pl_asked
+    } -result {result {} {{1️⃣ 1} {2️⃣ 0}}}
+
+test polls-results-a-closed-answer-closes-a-clear-poll \
+    {alice's poll came in the clear: her answer saying closed closes it with the tally it carries} \
+    {*}$common -body {
+        pl_join
+        pl_stored_poll alice ""
+        pl_answer true
+        pl_shown
+    } -result {1 {7 0}}
+
+test polls-results-a-closed-answer-does-not-close-an-encrypted-poll \
+    {alice's poll came under OMEMO 2: a clear answer saying closed does not close it (as a clear <poll-closed/> does not), and its count is shown while the poll is open} \
+    {*}$common -body {
+        pl_join
+        pl_stored_poll alice omemo
+        pl_answer true
+        set a [pl_shown]
+        set err [catch {tacky polls vote -acc $acc -jid $CHAT -id s1 -choices 1} e]
+        list $a [string match "*closed*" $e]
+    } -result {{0 {7 0}} 0}
+
+test polls-results-the-sealed-close-closes-an-encrypted-poll-after-a-closed-answer \
+    {alice's poll came under OMEMO 2: a clear answer says closed with 7, then her sealed close comes with 1: the poll is closed with the close's tally} \
+    {*}$common -body {
+        pl_join
+        pl_stored_poll alice omemo
+        pl_answer true
+        pl_stored_close {1 0}
+        pl_shown
+    } -result {1 {1 0}}
+
+test polls-results-a-closed-poll-shows-no-earlier-answer \
+    {alice's poll came under OMEMO 2: an answer gives 7 and stays open, then her sealed close comes without tallies: the closed poll shows the votes read, not the answer's count} \
+    {*}$common -body {
+        pl_join
+        pl_stored_poll alice omemo
+        pl_answer false
+        pl_stored_close {}
+        pl_shown
+    } -result {1 {0 0}}
+
+test polls-results-a-store-with-an-encrypted-poll-closed-by-an-answer-takes-the-sealed-close \
+    {a store written before the fix holds alice's encrypted poll closed by a clear answer of 7: her sealed close of 1 takes its place; a clear close still does not} \
+    {*}$common -body {
+        pl_join
+        pl_stored_poll alice omemo [dict create closed 1 closed_ts 1500 \
+            results [list [dict create emoji 1️⃣ label "" count 7 voters {}]] \
+            answer [dict create at 1500 closed 1 tallies [list [dict create emoji 1️⃣ label "" count 7 voters {}]]]]
+        set a [pl_shown]
+        pl_stored_close {2 0} "" 2000 c1
+        set b [pl_shown]
+        pl_stored_close {1 0} omemo 3000 c2
+        list $a $b [pl_shown]
+    } -result {{1 {7 0}} {1 {7 0}} {1 {1 0}}}
+
+test polls-results-a-second-close-changes-nothing \
+    {a poll closed by a verified close keeps that close's tally when another close comes} \
+    {*}$common -body {
+        pl_join
+        pl_stored_poll alice omemo
+        pl_stored_close {1 0}
+        $::_client message messagestore store [list [dict create timestamp 3000 chat_jid $::CHAT \
+            body "📊 Poll closed: Lunch?" server_id c2 origin_id cf2 encryption omemo sender_fp ab12 \
+            from_jid $::ROOM/alice from_resource alice own_id "" occupant_id occ-a \
+            poll [dict create closes f1 question Lunch? tallies [list [dict create emoji 1️⃣ label Pizza count 5 voters {}]] verified 0]]]
+        pl_shown
+    } -result {1 {1 0}}
+
 test polls-results-refusal-without-onerror-is-a-method-error \
     {with a -command and no -onerror, the creator's refusal is an error <MethodError> naming polls results and the account, never silence} \
     {*}$common -body {

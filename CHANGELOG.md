@@ -13,6 +13,14 @@ Fixed
   waits for the room's answer, as its live events do, and a row stored
   without an occupant id takes its author's correction by the id its
   stanza carries once the room vouches for them.
+- **The results IQ of an encrypted poll (issue #95).** The
+  `<poll-results/>` IQ goes in the clear: for a room's poll that went
+  under OMEMO 2 its answer now names the options by emoji alone, without
+  the option texts the envelope hid, and a clear answer saying closed no
+  longer closes such a poll (its creator's sealed `<poll-closed/>` does,
+  and a store where an answer closed one takes that close's tally). A
+  closed poll whose close carries no tally shows the votes read, not an
+  earlier answer's count. A late reader still sees the room's count.
 
 ## 1.4.0-rc6 — 2026-12-16
 

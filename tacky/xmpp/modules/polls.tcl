@@ -273,7 +273,11 @@ tacky::type tacky_polls {
     # A <poll-results/> get: answered for a poll of ours in the room it
     # names, asked by one of the room's occupants as the room shows them
     # (their real JID among its occupants'); anyone else, or a poll that is
-    # not ours, gets item-not-found.
+    # not ours, gets item-not-found. The IQ goes in the clear: for a poll
+    # that went encrypted (its <poll/> inside the envelope) the tallies
+    # name the options by emoji alone, no label, so the option texts the
+    # envelope hid do not leave through the servers; the asker holds them
+    # from the poll it read, and the counts are the room's clear reactions.
     method OnResultsQuery {stanza} {
         set q [lindex [xsearch $stanza poll-results -ns $NS] 0]
         set id [xsearch $q -get @message-id]
@@ -291,11 +295,16 @@ tacky::type tacky_polls {
         if {$row eq "" || [dict get $row own_id] eq ""} { ::tacky::xmpp::fail item-not-found }
         set view [$self View $chatJid [dict get $row timestamp]]
         set closed [expr {[dict get $view closed] ? "true" : "false"}]
+        set sealed [expr {[dict get $row encryption] ne ""}]
         $client iq respond -for $stanza -payload [j poll-results -ns $NS -message-id $id \
             -closed $closed {
                 foreach o [dict get $view options] {
-                    j tally -emoji [dict get $o emoji] -label [dict get $o label] \
-                        -count [dict get $o count]
+                    if {$sealed} {
+                        j tally -emoji [dict get $o emoji] -count [dict get $o count]
+                    } else {
+                        j tally -emoji [dict get $o emoji] -label [dict get $o label] \
+                            -count [dict get $o count]
+                    }
                 }
             }]
     }
@@ -334,7 +343,11 @@ tacky::type tacky_polls {
     }
 
     # The creator's answer: its tallies (in the poll's emojis) and whether
-    # it closed the poll, kept as `answer`; a closed answer closes the poll.
+    # it closed the poll, kept as `answer`; a closed answer closes a poll
+    # that came in the clear. One that came encrypted is closed only by its
+    # creator's <poll-closed/> inside the same encryption (Verify): the
+    # answer is a clear IQ, which either server can write, so it is kept
+    # to show while the poll is open and closes nothing.
     method OnAnswer {chatJid ts cb onerr stanza} {
         if {[xsearch $stanza -get @type] ne "result"} {
             set cond [xsearch $stanza error 0 -get node]
@@ -356,7 +369,8 @@ tacky::type tacky_polls {
         # by nick (CreatorJid), which someone else may hold now: the answer
         # is kept as theirs to show, but it does not close the poll.
         set byNick [expr {[string match {*\?join} $chatJid] && [dict get $row occupant_id] eq ""}]
-        if {$closed && !$byNick && ![dict getdef $poll closed 0]} {
+        set sealed [expr {[dict get $row encryption] ne ""}]
+        if {$closed && !$byNick && !$sealed && ![dict getdef $poll closed 0]} {
             dict set poll closed 1
             dict set poll closed_ts [tacky::clock microseconds]
             dict set poll results $tallies
@@ -509,7 +523,11 @@ tacky::type tacky_polls {
     # its device), the same title, and only the poll's emojis tallied.
     # Passed, the poll is closed with the tallies (once: a later close
     # changes nothing) and the close is `verified`; failed, the close is a
-    # message of words.
+    # message of words. A poll closed by its creator's <poll-results/>
+    # answer, not by a close (no close row at its closed_ts), takes the
+    # close's tallies: the close is the creator's own word in the chat, and
+    # a store written before 1.4.0 may hold an encrypted poll closed by a
+    # clear answer (issue #95).
     method Verify {chatJid closer target} {
         set c [dict get $closer poll]
         set p [dict get $target poll]
@@ -534,7 +552,7 @@ tacky::type tacky_polls {
             $self MS setPoll $chatJid $cts $c
             $self EmitRow $chatJid $cts
         }
-        if {![dict getdef $p closed 0]} {
+        if {![dict getdef $p closed 0] || [$self ClosedByAnswer $chatJid $p]} {
             dict set p closed 1
             dict set p closed_ts $cts
             dict set p results [dict get $c tallies]
@@ -543,6 +561,17 @@ tacky::type tacky_polls {
             $self EmitRow $chatJid $pts
         }
         return 1
+    }
+
+    # Whether the poll column $p was closed by its creator's answer to
+    # <poll-results/> (OnAnswer) rather than by a <poll-closed/> row.
+    method ClosedByAnswer {chatJid p} {
+        if {![dict getdef $p closed 0] || ![dict exists $p answer]
+                || ![dict getdef [dict get $p answer] closed 0]} { return 0 }
+        set at [dict getdef $p closed_ts ""]
+        if {$at eq ""} { return 1 }
+        set r [$self MS rowAt $chatJid $at]
+        expr {$r eq "" || [catch {dict exists [dict get $r poll] closes} c] || !$c}
     }
 
     # The poll a <poll-closed/> names, asked of the chat's archive by id
