@@ -2,7 +2,7 @@
 
 Generated from `schema/tacky.schema.json` and `docs/` by `make handbook`. Do not edit.
 
-libtacky is a headless XMPP client: a host drives it with requests and gets back replies and events. Schema version 1: 72 modules, 688 methods, 245 events, 251 types.
+libtacky is a headless XMPP client: a host drives it with requests and gets back replies and events. Schema version 1: 72 modules, 688 methods, 245 events, 253 types.
 
 ## Contents
 
@@ -763,8 +763,15 @@ Installation-wide settings, a key/value store the host reads and writes, and the
     setting trust_certificate {host: string, sha256: string}    -> CertificatePin
     setting untrust_certificate {host: string}                  -> string
 
-    PrivacyStatus = {devices: [PrivacyDevice], joined: bool, local: bool, ...}
+    PrivacyStatus = {devices: [PrivacyDevice], joined: bool, local: bool, sources: PrivacySources,
+                     values: PrivacyValues, ...}
     PrivacyDevice = {dev: int, local: bool, ...}
+    PrivacySources = {calls_from_strangers: string, contacts_first: string,
+                      messages_from_strangers: string, room_markers_public: string,
+                      send_chat_markers: string, send_chat_states: string, send_idle: string, ...}
+    PrivacyValues = {calls_from_strangers: bool, contacts_first: bool,
+                     messages_from_strangers: bool, room_markers_public: bool,
+                     send_chat_markers: bool, send_chat_states: bool, send_idle: bool, ...}
 
 The typed keys (`setting set` refuses a value outside its type and bounds; read-only: a raw editor shows but never writes it; secret: it shows only whether it is set):
 
@@ -774,7 +781,7 @@ The typed keys (`setting set` refuses a value outside its type and bounds; read-
 | `attachment_autofetch_foreign` | installation | bool | `0` | 1.2.2 | Auto-download from any host, not only the account's own server. |
 | `attachment_autofetch_max` | installation | int 0..4294967296 | `5242880` | 1.2.2 | The largest file auto-downloaded, in bytes. |
 | `attachment_autofetch_stickers` | installation | `contacts` / `never` / `anyone` | `contacts` | 1.2.2 | The same for a sticker. |
-| `calls_from_strangers` | account | bool | `0` | 1.2.0 | A stranger may ring; unset follows messages_from_strangers. An account's privacy choice since 1.4.0 (`setting set -acc A`; the installation's value only the starting value of an account without its own until its first read of the sync store, and an installation write that changes it sets every account's): synced to the account's devices unless `privacy_local`. |
+| `calls_from_strangers` | account | bool | `0` | 1.2.0 | A stranger may ring; unset follows messages_from_strangers. An account's privacy choice since 1.4.0 (`setting set -acc A`; the installation's value only the starting value of an account without its own until its first read of the sync store, where a device that chose nothing takes the account's value, and an installation write that changes it sets every account's): synced to the account's devices unless `privacy_local`. |
 | `contacts_first` | account | bool | `0` | 1.4.0 | The host's: ask a stranger to add us before writing to them. libtacky reads none of it and syncs it as a privacy choice (1 the private value). |
 | `edit_attention_minutes` | installation | int 0..525600 | `60` | 1.4.0 | A peer's correction later than this many minutes makes a read message unread again; 0 is off. |
 | `edit_attention_percent` | installation | int 0..100 | `30` | 1.4.0 | A correction changing more than this share of the text makes a read message unread again; 0 is off. |
@@ -792,7 +799,7 @@ The typed keys (`setting set` refuses a value outside its type and bounds; read-
 | `matrix_e2e_enabled` | installation | bool | `1` | 1.2.0 | Matrix end-to-end encryption through a gateway. |
 | `matrix_encrypt_dms` | installation | bool | `1` | 1.2.0 | A new Matrix DM we start is created encrypted. |
 | `matrix_rtc_private_focus` | installation | bool | `0` | 1.3.0 | A MatrixRTC server may be on a private or loopback address (a test rig). |
-| `messages_from_strangers` | account | bool | `0` |  | A stranger's one-to-one message is kept rather than dropped. An account's privacy choice since 1.4.0 (`setting set -acc A`; the installation's value only the starting value of an account without its own until its first read of the sync store, and an installation write that changes it sets every account's): synced to the account's devices unless `privacy_local`. |
+| `messages_from_strangers` | account | bool | `0` |  | A stranger's one-to-one message is kept rather than dropped. An account's privacy choice since 1.4.0 (`setting set -acc A`; the installation's value only the starting value of an account without its own until its first read of the sync store, where a device that chose nothing takes the account's value, and an installation write that changes it sets every account's): synced to the account's devices unless `privacy_local`. |
 | `mtproto_enabled` | installation | bool | `1` | 1.1.3 | MTProto secret chats over a gateway. |
 | `muc_legacy_mentions` | installation | bool | `0` | 1.3.0-rc7 | Our nick anywhere in a room message counts as a mention. |
 | `notify_delay_ms` | installation | int 0..60000 | `500` |  | How long a notification waits for a read elsewhere, in ms. |
@@ -807,10 +814,10 @@ The typed keys (`setting set` refuses a value outside its type and bounds; read-
 | `profile_styles` | installation | bool | `1` |  | Subscribe to, keep and show others' avatars, moods, activities, tunes and profile styles. |
 | `push_mute_debounce_ms` | installation | int 0..600000 | `2000` |  | The quiet spell before push targets follow a mute change, in ms. |
 | `retract_hint` | account | bool | `1` | 1.2.4 | A bare \<retract/\> beside an OMEMO 2 retraction, for the server's archive. |
-| `room_markers_public` | account | bool | `0` | 1.2.22 | Read markers to a room that is not private too. An account's privacy choice since 1.4.0 (`setting set -acc A`; the installation's value only the starting value of an account without its own until its first read of the sync store, and an installation write that changes it sets every account's): synced to the account's devices unless `privacy_local`. |
+| `room_markers_public` | account | bool | `0` | 1.2.22 | Read markers to a room that is not private too. An account's privacy choice since 1.4.0 (`setting set -acc A`; the installation's value only the starting value of an account without its own until its first read of the sync store, where a device that chose nothing takes the account's value, and an installation write that changes it sets every account's): synced to the account's devices unless `privacy_local`. |
 | `room_presence_status` | installation | bool | `1` | 1.3.0 | Rooms get our status text and idle time. |
-| `send_chat_markers` | account | bool | `1` |  | Send read markers and receipts. An account's privacy choice since 1.4.0 (`setting set -acc A`; the installation's value only the starting value of an account without its own until its first read of the sync store, and an installation write that changes it sets every account's): synced to the account's devices unless `privacy_local`. |
-| `send_chat_states` | account | bool | `1` |  | Send typing notifications (XEP-0085). An account's privacy choice since 1.4.0 (`setting set -acc A`; the installation's value only the starting value of an account without its own until its first read of the sync store, and an installation write that changes it sets every account's): synced to the account's devices unless `privacy_local`. |
+| `send_chat_markers` | account | bool | `1` |  | Send read markers and receipts. An account's privacy choice since 1.4.0 (`setting set -acc A`; the installation's value only the starting value of an account without its own until its first read of the sync store, where a device that chose nothing takes the account's value, and an installation write that changes it sets every account's): synced to the account's devices unless `privacy_local`. |
+| `send_chat_states` | account | bool | `1` |  | Send typing notifications (XEP-0085). An account's privacy choice since 1.4.0 (`setting set -acc A`; the installation's value only the starting value of an account without its own until its first read of the sync store, where a device that chose nothing takes the account's value, and an installation write that changes it sets every account's): synced to the account's devices unless `privacy_local`. |
 | `send_idle` | account | bool | `1` | 1.4.0 | The host's: our presence carries our idle time (XEP-0319). libtacky reads none of it and syncs it as a privacy choice. |
 | `software_info_public` | installation | bool | `0` | 1.2.0 | disco#info carries a XEP-0232 software form. |
 | `software_version_private` | installation | bool | `1` |  | Refuse XEP-0092 version queries. |
@@ -830,9 +837,13 @@ The typed keys (`setting set` refuses a value outside its type and bounds; read-
 - `trust_certificate`: Pin the exact certificate a `setting <CertificateUntrusted>` named for its host, for the requests of no account, until removed; an exception held there ends. As `account trust_certificate`: only that certificate is accepted, and the handshake's signature is still checked. Nothing is retried: the host repeats the request it made. The browser build cannot honour it.
 - `untrust_certificate`: Forget the installation's pin and exception for the host: its next certificate is judged as any other.
 
-`PrivacyStatus`: Since 1.4.0. An account's privacy choices on this device (`setting privacy_status`). `devices`: The account's devices that said whether they follow the synced values, this one included once joined; an own device not listed is on an older build. `joined`: This device's values joined the account's (the first read after the update is done). `local`: This device keeps its own values (`privacy_local`).
+`PrivacyStatus`: Since 1.4.0. An account's privacy choices on this device (`setting privacy_status`). `devices`: The account's devices that said whether they follow the synced values, this one included once joined; an own device not listed is on an older build. `joined`: This device's values joined the account's (the first read after the update is done). `local`: This device keeps its own values (`privacy_local`). `sources`: Where each value of `values` comes from. Since 1.4.0. `values`: Each privacy choice's effective value for the account on this device, the one the gates use now, in every state of the account (before its first read, while that read fails, joined, `privacy_local`, disabled, anonymous, on a server without PEP): the account's own value; where it has none, the installation's until `joined` (for ever on an account that never reads the verified tier), the key's default after (calls_from_strangers following messages_from_strangers). A host shows these and never resolves `setting get -acc`'s "" itself. Since 1.4.0.
 
 `PrivacyDevice`: Since 1.4.0. A device of the account that follows the synced privacy choices or keeps its own (`setting privacy_status`). `dev`: Its OMEMO device id. `local`: It keeps its own values (`privacy_local`).
+
+`PrivacySources`: Since 1.4.0. Where each effective privacy value of `PrivacyStatus.values` comes from: `account` (the account's own value, `setting get -acc`), `installation` (the account has none and has not joined: `setting get` without -acc) or `default` (unset: the key's default; for calls_from_strangers following messages_from_strangers). `calls_from_strangers`: account, installation or default. `contacts_first`: account, installation or default. `messages_from_strangers`: account, installation or default. `room_markers_public`: account, installation or default. `send_chat_markers`: account, installation or default. `send_chat_states`: account, installation or default. `send_idle`: account, installation or default.
+
+`PrivacyValues`: Since 1.4.0. The effective value of each of an account's privacy choices on this device (`PrivacyStatus.values`): what a host shows, so it never resolves unset itself. `calls_from_strangers`: A stranger may ring. `contacts_first`: Ask a stranger to add us before writing to them. `messages_from_strangers`: A stranger's one-to-one message is kept. `room_markers_public`: Read markers to a room that is not private too. `send_chat_markers`: Send read markers and receipts. `send_chat_states`: Send typing notifications. `send_idle`: Our presence carries our idle time.
 
 Events:
 
