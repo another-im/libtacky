@@ -1,14 +1,38 @@
 # Changes
 
-## Unreleased
+## 1.4.0-rc6 — 2026-12-16
+
+The sixth release candidate of the 1.4 line (there is no 1.4.0-rc5); no C
+ABI change. A file goes up encrypted exactly when its message is, a clear
+retraction or a clear .xdc can no longer touch what came sealed, the sync
+store bounds stamps far ahead, and a room bot's XEP-0439 buttons can be
+pressed. The update from 1.3.x stays one-way, as 1.4.0-beta1 says.
 
 Added
+- **A room occupant's XEP-0439 actions can be pressed.** The actions on
+  an occupant's plain message in a room are pressed with a XEP-0045
+  private message to that occupant, only while it still holds the nick
+  (its XEP-0421 occupant id, else present since the message); the room's
+  bounce is `<ActionRefused>` and a correction replaces the actions. A
+  bot's answer is an ordinary message. Bot buttons are XEP-0439 alone:
+  no extension of our own carries a keyboard layout.
 - **`webxdc describe` and `webxdc file` take `id`**, the message whose card
   asks: they answer only when that message is the widget the instance
   serves, else `no app`, so a host keys its app cards per message and a
   later .xdc of the same thread, or a clear one in an encrypted chat, never
   shows or opens the instance's app (with `data`, the host's bytes are
   taken as that message's file).
+
+Changed
+- **A file goes up encrypted exactly when its message is (OMEMO).** A
+  chat whose message goes in the clear, one-to-one or room, uploads in
+  the clear: its https url with XEP-0066 OOB and the XEP-0447/SIMS share
+  beside it. The installation setting `file_never_plain` is no longer
+  read and leaves the schema (a host may keep the key for its own
+  question). From 1.2.9 to 1.4.0-rc4 it uploaded such files encrypted
+  with the aesgcm:// key in the clear beside the link, which kept the
+  file from nobody who could read the message and showed other clients
+  a link they could not open.
 
 Fixed
 - **A file sent directly keeps its thread on the receiver's side.** The
