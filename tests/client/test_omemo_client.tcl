@@ -2814,7 +2814,9 @@ proc ::test::omemoclient::clearPin {id {action pin}} {
 
 # The same marker as romeo's device seals it under OMEMO 2, nothing of it
 # beside the ciphertext.
-proc ::test::omemoclient::sealedPin {id {action pin}} {
+# $beside 1: the mixed form libtacky sends where the chat also reaches a 0.3
+# device, the clear copy beside the ciphertext and no XEP-0380 hint.
+proc ::test::omemoclient::sealedPin {id {action pin} {beside 0}} {
     variable JFULL; variable JBARE; variable ROMEO; variable NS_PIN
     set pt [::tacky::core::xml::write [j envelope -ns urn:xmpp:sce:1 {
         j content { j pin -ns $NS_PIN -id $id -action $action }
@@ -2829,7 +2831,11 @@ proc ::test::omemoclient::sealedPin {id {action pin}} {
     j message -from $ROMEO/garden -to $JFULL -type chat -id $mid {
         j origin-id -ns urn:xmpp:sid:0 -id $mid
         j #as-is [::xmpp::client::omemo::encToNode [dict get $r enc]]
-        j encryption -ns urn:xmpp:eme:0 -namespace urn:xmpp:omemo:2 -name OMEMO
+        if {$beside} {
+            j pin -ns $NS_PIN -id $id -action $action
+        } else {
+            j encryption -ns urn:xmpp:eme:0 -namespace urn:xmpp:omemo:2 -name OMEMO
+        }
         j store -ns urn:xmpp:hints
     }
 }
@@ -2848,6 +2854,13 @@ test omemo-client-a-sealed-pin-pins-a-v2-message {romeo's message read under OME
         set id [::test::omemoclient::pinMango v2]
         ::test::omemoclient::pinnedAfter [::test::omemoclient::sealedPin $id]
     } -match glob -result {{m* romeo@montague.lit}}
+
+test omemo-client-a-sealed-pin-with-its-clear-copy-and-no-hint-pins-a-v2-message {romeo's marker in the mixed form, sealed under OMEMO 2 with its clear copy beside and no XEP-0380 hint: the envelope is found by its <encrypted/> and opened, and pins and unpins his OMEMO 2 message (issue #91)} \
+    {*}$::test::omemoclient::common -body {
+        set id [::test::omemoclient::pinMango v2]
+        list [::test::omemoclient::pinnedAfter [::test::omemoclient::sealedPin $id pin 1]] \
+            [::test::omemoclient::pinnedAfter [::test::omemoclient::sealedPin $id unpin 1]]
+    } -match glob -result {{{m* romeo@montague.lit}} {}}
 
 test omemo-client-a-clear-pin-pins-a-0.3-message {romeo's message read under 0.3, which seals no marker, and his marker in the clear, as libtacky sends one where no OMEMO 2 device is reached: the message is pinned, by romeo} \
     {*}$::test::omemoclient::common -body {
@@ -2971,7 +2984,7 @@ test omemo-client-a-shared-pin-rides-inside-the-v2-envelope {to a peer on OMEMO 
     } -result [list [list [list v2 [list $::test::omemoclient::RDEV]]] \
         {origin-id encrypted encryption store} pin]
 
-test omemo-client-a-shared-pin-sealed-with-its-clear-copy-past-a-0.3-device {a peer's device on 0.3 alone beside his OMEMO 2 one: the marker goes sealed for the OMEMO 2 device, which reads that one alone, with its clear copy beside the ciphertext for the 0.3 device; before, it went in the clear alone, which an OMEMO 2 reader no longer takes (issue #91)} \
+test omemo-client-a-shared-pin-sealed-with-its-clear-copy-past-a-0.3-device {a peer's device on 0.3 alone beside his OMEMO 2 one: the marker goes sealed for the OMEMO 2 device, which reads that one alone, with its clear copy beside the ciphertext for the 0.3 device and no XEP-0380 hint (Gajim shows a bodiless message with one as undecryptable); before, it went in the clear alone, which an OMEMO 2 reader no longer takes (issue #91)} \
     {*}$::test::omemoclient::common -body {
         ::test::omemoclient::up
         ::test::omemoclient::romeoDevice 4343
@@ -2982,7 +2995,7 @@ test omemo-client-a-shared-pin-sealed-with-its-clear-copy-past-a-0.3-device {a p
             [expr {[xsearch $s pin -ns $::test::omemoclient::NS_PIN -get @id] eq $target}] \
             [::test::omemoclient::tags [::test::omemoclient::v2Content $s]]
     } -result [list [list [list v2 [list $::test::omemoclient::RDEV]]] \
-        {origin-id encrypted pin encryption store} 1 pin]
+        {origin-id encrypted pin store} 1 pin]
 
 test omemo-client-a-shared-pin-to-0.3-alone-goes-in-the-clear {to a peer on OMEMO 0.3 alone the marker goes in the clear, no ciphertext of nothing} \
     {*}$::test::omemoclient::common -body {

@@ -273,8 +273,14 @@ tacky::type tacky_chats {
         j message -to $toJid -type $msgType -id $oid {
             j origin-id -ns urn:xmpp:sid:0 -id $oid
             j #as-is $enc
-            if {$beside} { j #as-is $pin }
-            j encryption -ns urn:xmpp:eme:0 -namespace urn:xmpp:omemo:2
+            # No XEP-0380 hint beside the clear copy: Gajim shows a bodiless
+            # message with one as "encrypted with OMEMO2 and could not be
+            # decrypted"; readers find the ciphertext by its <encrypted/>.
+            if {$beside} {
+                j #as-is $pin
+            } else {
+                j encryption -ns urn:xmpp:eme:0 -namespace urn:xmpp:omemo:2
+            }
             j store -ns urn:xmpp:hints
         }
     }

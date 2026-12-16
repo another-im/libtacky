@@ -483,7 +483,7 @@ tacky::type tacky_polls {
                 # (an origin-id is its sender's to choose), else the first.
                 set target [lindex $targets 0]
                 foreach t $targets {
-                    if {[$client message AttachAuthorOk $chatJid $row $t]} { set target $t; break }
+                    if {[$self CloseAuthorOk $chatJid $row $t]} { set target $t; break }
                 }
                 $self Verify $chatJid $row $target
             } elseif {[dict getdef $poll verified 0]} {
@@ -532,7 +532,7 @@ tacky::type tacky_polls {
         set c [dict get $closer poll]
         set p [dict get $target poll]
         set ok [expr {![dict exists $p closes]
-            && [$client message AttachAuthorOk $chatJid $closer $target]
+            && [$self CloseAuthorOk $chatJid $closer $target]
             && [dict get $c question] eq [dict get $p question]}]
         if {$ok} {
             set emojis [OptionEmojis $p]
@@ -561,6 +561,23 @@ tacky::type tacky_polls {
             $self EmitRow $chatJid $pts
         }
         return 1
+    }
+
+    # Whether the close row $closer may close the poll row $target: its
+    # author's (message.tcl AttachAuthorOk). Our own close as `polls close`
+    # stored it, `verified 1` already (a value only it writes on a row:
+    # ParseClosedNode reads every close off the wire as 0, and Verify sets
+    # 1 only after this check), closes our own poll whatever it went
+    # under: parked while OMEMO was not ready it has no OMEMO profile yet,
+    # and under 0.3 alone it has no OMEMO 2 one, which SealedPatchOk
+    # rightly asks of a pointer at an OMEMO 2 row that came off the wire
+    # (issue #98).
+    method CloseAuthorOk {chatJid closer target} {
+        if {[dict getdef [dict get $closer poll] verified 0]
+                && [dict get $closer own_id] ne ""} {
+            return [expr {[dict get $target own_id] ne ""}]
+        }
+        $client message AttachAuthorOk $chatJid $closer $target
     }
 
     # Whether the poll column $p was closed by its creator's answer to

@@ -59,8 +59,11 @@ envelope holding `<pin/>` alone; beside the ciphertext stand only the
 XEP-0380 hint, the origin-id and `<store/>`. A device on OMEMO 0.3 alone
 has no envelope: where the chat reaches one beside OMEMO 2 devices (since
 1.4.0) every 0.3 device is left out of the OMEMO 2 element and the marker
-stands in the clear beside the ciphertext as well, its copy for them;
-where no OMEMO 2 device is reached it goes in the clear alone. Either way
+stands in the clear beside the ciphertext as well, its copy for them,
+with the origin-id and `<store/>` but no XEP-0380 hint (Gajim shows a
+bodiless message with one as undecryptable; a reader finds the
+ciphertext by its `<encrypted/>`); where no OMEMO 2 device is reached it
+goes in the clear alone. Either way
 the server sees the pinned message's id and the action there, what
 1.2.x's 0.3 form showed beside its ciphertext as well. A reader still
 takes an outer `<pin/>` beside a 0.3 ciphertext (1.2.x senders); a 0.3

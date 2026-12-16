@@ -78,6 +78,8 @@ Fixed
   its clear copy beside the ciphertext, instead of in the clear alone,
   which a 1.4.0 reader would refuse for such a message; a 1.3.x or
   earlier 1.4.0 candidate's clear marker there no longer counts for it.
+  That form carries no XEP-0380 hint, which Gajim would show as a message
+  it could not decrypt.
 - **A corrected room message read from the archive is one message again
   (MUC/Sub).** A page of the account's archive with a subscribed room's
   copies was filed before the room had answered its disco#info, so its
@@ -122,7 +124,9 @@ Fixed
   fingerprint under both. A message read under OMEMO 2 now takes only a
   correction or a caption opened under OMEMO 2, as its retraction already
   did; the 0.3 one stays a message of its own. A message read under 0.3
-  still takes the 0.3 forms Conversations, Dino, Gajim and Monal send.
+  still takes the 0.3 forms Conversations, Dino, Gajim and Monal send. Our
+  own close of our own such poll closes it here also when it went while
+  OMEMO was not ready, or under 0.3 alone.
 - **A clear answer no longer moves a sealed call invite, and a sealed
   answer from the archive is read (issue #96).** An XEP-0482 invite read
   under OMEMO 2 now takes only an `<accept/>`, `<reject/>`, `<retract/>`

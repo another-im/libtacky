@@ -186,8 +186,11 @@ reaction goes as the reactions module sends every reaction (in the clear).
   same XEP-0421 occupant id, and in a room that vouches for none the same
   nick; in a one-to-one chat the same bare JID; a poll that came encrypted
   only by a close inside the same encryption, from the same device when
-  known), the same title, and no tally of an emoji the poll has not (a
-  subset is fine). Passed: the close is `verified`, and the poll is closed,
+  known, and one read under OMEMO 2 only by a close opened under OMEMO 2),
+  the same title, and no tally of an emoji the poll has not (a subset is
+  fine). Our own close as `polls close` stores it is ours and checked
+  already: it closes our poll whatever it went under (parked while OMEMO
+  was not ready, or under 0.3 alone), only ours. Passed: the close is `verified`, and the poll is closed,
   for good, with the close's tallies as its counts (a later close of a
   closed poll changes nothing). Failed: the close is no poll but the text
   of its body.
