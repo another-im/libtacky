@@ -19,7 +19,7 @@ set sub_common [tacky_env -mock conn -account $acc \
 # The room's message as the mucsub module hands it over: from room/$nick,
 # with the room's stanza-id $sid, and -origin / -occ / -replace when given.
 proc sub_msg {nick body sid args} {
-    array set o {-origin "" -occ "" -replace "" -id ""}
+    array set o {-origin "" -occ "" -replace "" -id "" -thread ""}
     array set o $args
     set attrs [list -type groupchat -from $::room/$nick -to $::acc/res]
     if {$o(-id) ne ""} { lappend attrs -id $o(-id) }
@@ -29,6 +29,7 @@ proc sub_msg {nick body sid args} {
         if {$o(-origin) ne ""} { j origin-id -ns urn:xmpp:sid:0 -id $o(-origin) }
         if {$o(-occ) ne ""} { j occupant-id -ns urn:xmpp:occupant-id:0 -id $o(-occ) }
         if {$o(-replace) ne ""} { j replace -ns urn:xmpp:message-correct:0 -id $o(-replace) }
+        if {$o(-thread) ne ""} { j thread -body $o(-thread) }
     }
 }
 
@@ -207,6 +208,7 @@ test message-mucsub-user-archive-copy-lands-in-the-room-chat \
     {*}$sub_common -body {
         sub_ready
         sub_mam_answer [sub_mam_iq] [list u7 [sub_msg alice "archived for me" r7]]
+        sub_answer_info
         set row [lindex [sub_rows $::room?join] 0]
         list [dict get $row content body] [dict get $row server_id] \
             [llength [sub_rows $::room/alice]] [llength [sub_rows $::room]]
@@ -231,6 +233,7 @@ test message-mucsub-archived-event-wrapper-lands-once-in-the-room-chat \
     {*}$sub_common -body {
         sub_ready
         sub_mam_answer [sub_mam_iq] [list u8 [sub_archived_event [sub_msg alice "while away" r8 -origin a-8]]]
+        sub_answer_info
         set first [llength [sub_rows $::room?join]]
         sub_deliver [sub_msg alice "while away" r8 -origin a-8]
         set row [lindex [sub_rows $::room?join] 0]
@@ -300,6 +303,57 @@ test message-mucsub-held-messages-go-when-the-room-says-nothing \
         $::_client conn fire_disconnect gone
         list $held [lsort $after] $held2 [llength [sub_rows $::room?join]]
     } -result {0 {one two} 2 3}
+
+# A thread's rows as a threaded view pages them (`history -thread`).
+proc sub_thread {thread} {
+    set ::sub_hist ""
+    $::_client message history -chat $::room?join -thread $thread -limit 20 \
+        -command {apply {{r} { set ::sub_hist $r }}}
+    lmap m $::sub_hist { dict get $m content body }
+}
+
+test message-mucsub-archived-correction-waits-for-the-rooms-answer \
+    {a page of our archive with a subscribed room's reply in a thread and its correction waits for the room's disco#info, then files one row with the corrected words and the occupant id (the 1.4.0-rc6 thread view showing a bot's answer twice)} \
+    {*}$sub_common -body {
+        sub_ready
+        sub_mam_answer [sub_mam_iq] [list \
+            u1 [sub_archived_event [sub_msg bot "yes, it is" r1 -origin b-1 -id b-1 -occ occ-b -thread T]] \
+            u2 [sub_archived_event [sub_msg bot "yes, it is (39s)" r2 -origin b-2 -id b-2 -occ occ-b -thread T -replace b-1]]]
+        set before [llength [sub_rows $::room?join]]
+        sub_answer_info {urn:xmpp:occupant-id:0 urn:xmpp:sid:0}
+        set rows [sub_rows $::room?join]
+        list $before [llength $rows] [lmap r $rows { dict get $r occupant_id }] [sub_thread T]
+    } -result {0 1 occ-b {{yes, it is (39s)}}}
+
+test message-mucsub-archived-page-goes-when-the-room-says-nothing \
+    {a page of our archive held for a subscribed room's disco#info is filed when the room answers an error, and at once when the room has answered already} \
+    {*}$sub_common -body {
+        sub_ready
+        sub_mam_answer [sub_mam_iq] [list u1 [sub_archived_event [sub_msg bot "one" r1 -thread T]]]
+        set held [llength [sub_rows $::room?join]]
+        sub_answer_info
+        set after [llength [sub_rows $::room?join]]
+        sub_ready
+        sub_mam_answer [sub_mam_iq] [list u2 [sub_archived_event [sub_msg bot "two" r2 -thread T]]]
+        list $held $after [llength [sub_rows $::room?join]] [sub_thread T]
+    } -result {0 1 2 {one two}}
+
+test message-mucsub-a-row-read-before-the-room-vouched-takes-its-authors-correction \
+    {a room message stored while the room vouched for no occupant id is corrected by its author once the room does (its stanza's occupant id), not shown again as a message of its own} \
+    {*}$sub_common -body {
+        sub_deliver [sub_msg bot "yes, it is" r1 -origin b-1 -id b-1 -occ occ-b -thread T]
+        set occ [dict get [lindex [sub_rows $::room?join] 0] occupant_id]
+        # The next stream asks the room again, and now it vouches.
+        $::_client conn fire_disconnect gone
+        sub_ready
+        $::_client message OnSubscribedRoomMessage $::room \
+            [sub_msg bot "yes, it is (39s)" r2 -origin b-2 -id b-2 -occ occ-b -thread T -replace b-1]
+        sub_answer_info {urn:xmpp:occupant-id:0 urn:xmpp:sid:0}
+        # Another occupant naming the same message changes nothing.
+        $::_client message OnSubscribedRoomMessage $::room \
+            [sub_msg eve "forged" r3 -origin e-1 -id e-1 -occ occ-e -thread T -replace b-1]
+        list [list $occ] [sub_thread T]
+    } -result {{{}} {{yes, it is (39s)} forged}}
 
 test message-mucsub-a-decline-is-no-stranger-when-subscribed \
     {the stranger rule lets a subscribed room through as it does a joined one} \
@@ -417,6 +471,7 @@ test message-mucsub-archived-copies-do-not-move-the-rooms-walk-start \
         sub_mam_answer_at [sub_mam_iq] [list \
             u7 2026-10-01T08:49:00Z [sub_archived_event [sub_msg bob "while nobody was in" r7]] \
             u8 2026-10-01T10:09:00Z [sub_archived_event [sub_msg bob "again nobody in" r8]]]
+        sub_answer_info
         set bodies [lmap m [sub_rows $::room?join] {dict get $m content body}]
         set frontier [$::_client message RoomFrontier $::room?join get]
         sub_join
@@ -434,6 +489,7 @@ test message-mucsub-archived-copies-gap-is-walked-at-the-join \
         sub_ready
         sub_mam_answer_at [sub_mam_iq] [list \
             u7 2026-10-01T08:49:00Z [sub_archived_event [sub_msg bob "while nobody was in" r7]]]
+        sub_answer_info
         sub_join
         sub_answer_info
         # The peek: the room's newest rows, short of s1.
@@ -491,6 +547,9 @@ test message-mucsub-a-1to1-page-of-the-rooms-bare-jid-files-none-of-its-traffic 
         set iq [sub_mam_iq]
         sub_mam_answer $iq [list u9 [sub_archived_event [sub_msg alice "while away" r9 -origin a-9]] \
             u10 [sub_msg bob "plain groupchat" r10]]
+        # The page waits for the room's disco#info, as any page with its
+        # copies does (message RoomInfoFirst).
+        sub_answer_info
         list [lmap f [xsearch $iq query -ns urn:xmpp:mam:2 x field] { xsearch $f -get @var }] $::got \
             [llength [sub_rows $::room]] [llength [sub_rows $::room/bob]]
     } -result {{FORM_TYPE with} 0 0 0}
