@@ -2611,6 +2611,174 @@ test omemo-client-a-waiting-clear-retraction-does-not-reach-a-v2-message {a clea
         lappend out {*}[lmap r [::test::omemoclient::romeoRows] { list [dict get $r body] [dict get $r retracted] }]
     } -result {{mango 0} {mango 0} {{} 1}}
 
+# ---- a 0.3 pointer at a sealed message (issue #98) ----------------------------
+#
+# Under 0.3 only the body is sealed: a correction's <replace/> and a
+# caption's <attach-to/> lie beside the ciphertext (omemo.tcl
+# LEGACY_OUTSIDE), where a server can write one, and a device on both lists
+# has one fingerprint under both. A message read under OMEMO 2 is corrected
+# or captioned only by what opened under OMEMO 2 (message.tcl
+# SealedPatchOk, the rule SealedRetractionOk keeps for retractions); a
+# message read under 0.3 keeps taking the 0.3 forms Conversations, Dino,
+# Gajim and Monal send.
+
+# Juliet is up; romeo's one device is on both lists and has her keys under
+# both. Her two bundles offer the same one-time prekeys and she drops a
+# spent one at once, so each version is shown its own half of them (even
+# ids, odd ids): with all shown to both, romeo's two key exchanges could
+# take the same one and his first message under the second not open.
+proc ::test::omemoclient::romeoOnBoth {} {
+    variable JBARE; variable ROMEO; variable RDEV
+    up
+    set dev [c omemo device_id]
+    foreach p {v2 legacy} half {0 1} {
+        romeoOffers $p
+        $::R set_device_list $JBARE $p [list $dev]
+        $::R set_device_list $ROMEO $p [list $RDEV]
+        set bundle [::xmpp::client::omemo::bundleFromNode [srv item $JBARE \
+            [::xmpp::client::omemo::bundlesNode $p $dev] [expr {$p eq "v2" ? $dev : "current"}]] $p]
+        dict set bundle prekeys [lmap k [dict get $bundle prekeys] {
+            if {[dict get $k id] % 2 != $half} continue
+            set k
+        }]
+        $::R set_bundle $JBARE $dev $bundle
+    }
+}
+
+# Feed one stanza and settle; its id.
+proc ::test::omemoclient::feedId {s} {
+    c conn feed $s
+    settleClient
+    xsearch $s -get @id
+}
+
+proc ::test::omemoclient::replaceOf {id} {
+    j replace -ns urn:xmpp:message-correct:0 -id $id
+}
+
+proc ::test::omemoclient::attachTo {id} {
+    j attach-to -ns urn:xmpp:message-attaching:1 -id $id
+}
+
+# Romeo shares a picture under OMEMO 2 as a sealed album goes: the
+# announcement, then its source attached to it, both in envelopes. The
+# announcement's id.
+proc ::test::omemoclient::romeoV2Picture {} {
+    variable seq
+    set url "aesgcm://up.example/x/a.jpg#[string repeat 01 12][string repeat cd 32]"
+    set share [j file-sharing -ns urn:xmpp:sfs:0 -id s1 {
+        j file -ns urn:xmpp:file:metadata:0 {
+            j media-type -body image/jpeg
+            j name -body a.jpg
+            j size -body 10
+            j hash -ns urn:xmpp:hashes:2 -algo sha-256 -body [binary encode base64 [string repeat 1 32]]
+        }
+    }]
+    c conn feed [romeoSends "" v2 {} [list $share]]
+    set aid m$seq
+    c conn feed [romeoSends $url v2 [list [j no-push -ns https://ns.another.im/hints/0 -kind sources]] \
+        [list [attachTo $aid] \
+              [j sources -ns urn:xmpp:sfs:0 -id s1 { j #as-is [c message EsfsSource $url] }] \
+              [j fallback -ns urn:xmpp:fallback:0 -for urn:xmpp:sfs:0 { j body }]]]
+    settleClient
+    return $aid
+}
+
+# Romeo shares a picture under 0.3: its aesgcm:// address is the sealed
+# body. Its id.
+proc ::test::omemoclient::romeoLegacyPicture {} {
+    feedId [romeoSends "aesgcm://up.example/x/b.jpg#[string repeat 02 12][string repeat cd 32]" legacy]
+}
+
+# Romeo's chat as a host gets it, each row {text words edited} or {file
+# caption edited}, without the notice of a new OMEMO session.
+proc ::test::omemoclient::romeoChat {} {
+    lmap m [said $::test::omemoclient::ROMEO] {
+        set ct [dict get $m content]
+        if {[llength [dict getdef $ct attachments {}]]} {
+            list file [dict getdef $ct caption ""] [dict getdef $m edited 0]
+        } else {
+            list text [dict getdef $ct body ""] [dict getdef $m edited 0]
+        }
+    }
+}
+
+test omemo-client-a-v2-correction-rewrites-a-v2-message {romeo's message read under OMEMO 2 is rewritten by his correction sealed under OMEMO 2, the <replace/> inside the envelope} \
+    {*}$::test::omemoclient::common -body {
+        ::test::omemoclient::romeoOnBoth
+        set id [::test::omemoclient::feedId [::test::omemoclient::romeoSends "mango" v2]]
+        ::test::omemoclient::feedId [::test::omemoclient::romeoSends "papaya" v2 {} \
+            [list [::test::omemoclient::replaceOf $id]]]
+        ::test::omemoclient::romeoChat
+    } -result {{text papaya 1}}
+
+test omemo-client-a-0.3-correction-rewrites-a-0.3-message-from-a-device-on-both-lists {romeo's message read under 0.3 is rewritten by his correction under 0.3, the <replace/> beside the ciphertext as 0.3 has it, though his device is on both lists} \
+    {*}$::test::omemoclient::common -body {
+        ::test::omemoclient::romeoOnBoth
+        set id [::test::omemoclient::feedId [::test::omemoclient::romeoSends "mango" legacy]]
+        ::test::omemoclient::feedId [::test::omemoclient::romeoSends "papaya" legacy \
+            [list [::test::omemoclient::replaceOf $id]]]
+        ::test::omemoclient::romeoChat
+    } -result {{text papaya 1}}
+
+test omemo-client-a-0.3-replace-does-not-rewrite-a-v2-message {romeo's "mango" read under OMEMO 2 is not rewritten by his later "Yes" under 0.3 with a <replace/> beside its ciphertext naming it, which a server could write there: "Yes" is a message of its own (issue #98)} \
+    {*}$::test::omemoclient::common -body {
+        ::test::omemoclient::romeoOnBoth
+        set id [::test::omemoclient::feedId [::test::omemoclient::romeoSends "mango" v2]]
+        ::test::omemoclient::feedId [::test::omemoclient::romeoSends "Yes" legacy \
+            [list [::test::omemoclient::replaceOf $id]]]
+        list [::test::omemoclient::romeoChat] \
+            [lmap r [::test::omemoclient::romeoRows] { dict get $r omemo_profiles }]
+    } -result {{{text mango 0} {text Yes 0}} {v2 legacy}}
+
+test omemo-client-a-waiting-0.3-replace-does-not-rewrite-a-v2-message {a 0.3 correction that came before the message it names (an archive walked backwards) waits, and the message, read under OMEMO 2 when it comes, is not rewritten by it; the refused correction goes, as every waiting patch refused does (issue #98)} \
+    {*}$::test::omemoclient::common -body {
+        ::test::omemoclient::romeoOnBoth
+        set next m[expr {$::test::omemoclient::seq + 2}]
+        ::test::omemoclient::feedId [::test::omemoclient::romeoSends "Yes" legacy \
+            [list [::test::omemoclient::replaceOf $next]]]
+        ::test::omemoclient::feedId [::test::omemoclient::romeoSends "mango" v2]
+        ::test::omemoclient::romeoChat
+    } -result {{text mango 0}}
+
+test omemo-client-a-waiting-0.3-replace-rewrites-a-0.3-message {a 0.3 correction that came before the message it names waits and rewrites it when it comes under 0.3 too} \
+    {*}$::test::omemoclient::common -body {
+        ::test::omemoclient::romeoOnBoth
+        set next m[expr {$::test::omemoclient::seq + 2}]
+        ::test::omemoclient::feedId [::test::omemoclient::romeoSends "Yes" legacy \
+            [list [::test::omemoclient::replaceOf $next]]]
+        ::test::omemoclient::feedId [::test::omemoclient::romeoSends "mango" legacy]
+        ::test::omemoclient::romeoChat
+    } -result {{text Yes 1}}
+
+test omemo-client-a-v2-caption-attaches-to-a-v2-picture {romeo's picture read under OMEMO 2 takes his caption sealed under OMEMO 2, the <attach-to/> inside the envelope} \
+    {*}$::test::omemoclient::common -body {
+        ::test::omemoclient::romeoOnBoth
+        set aid [::test::omemoclient::romeoV2Picture]
+        ::test::omemoclient::feedId [::test::omemoclient::romeoSends "our trip" v2 {} \
+            [list [::test::omemoclient::attachTo $aid] \
+                  [j fallback -ns urn:xmpp:fallback:0 -for urn:xmpp:sfs:0 { j body }]]]
+        ::test::omemoclient::romeoChat
+    } -result {{file {our trip} 0}}
+
+test omemo-client-a-0.3-caption-attaches-to-a-0.3-picture-from-a-device-on-both-lists {romeo's picture read under 0.3 takes his caption under 0.3, the <attach-to/> beside the ciphertext as Dino puts it, though his device is on both lists} \
+    {*}$::test::omemoclient::common -body {
+        ::test::omemoclient::romeoOnBoth
+        set aid [::test::omemoclient::romeoLegacyPicture]
+        ::test::omemoclient::feedId [::test::omemoclient::romeoSends "our trip" legacy \
+            [list [::test::omemoclient::attachTo $aid]]]
+        ::test::omemoclient::romeoChat
+    } -result {{file {our trip} 0}}
+
+test omemo-client-a-0.3-attach-to-is-not-the-caption-of-a-v2-picture {romeo's picture read under OMEMO 2 does not take his later "Yes" under 0.3 with an <attach-to/> beside its ciphertext naming it as its caption: "Yes" is a message of its own (issue #98)} \
+    {*}$::test::omemoclient::common -body {
+        ::test::omemoclient::romeoOnBoth
+        set aid [::test::omemoclient::romeoV2Picture]
+        ::test::omemoclient::feedId [::test::omemoclient::romeoSends "Yes" legacy \
+            [list [::test::omemoclient::attachTo $aid]]]
+        ::test::omemoclient::romeoChat
+    } -result {{file {} 0} {text Yes 0}}
+
 # Our other device 777 (J2) on our :2 list, keyed to us and to romeo;
 # returns its handle.
 proc ::test::omemoclient::ownPhone {} {

@@ -1145,7 +1145,9 @@ namespace eval ::xmpp::client::omemo {
     # quote marker. And a caption's XEP-0367 <attach-to/>, which
     # anotherim-desktop (Dino) puts beside a 0.3 ciphertext with the sfs
     # fallback: a pointer, the words the ratchet's; message.tcl folds it
-    # only into an encrypted media row of the same sender's device. Since
+    # only into an encrypted media row of the same sender's device, and a
+    # 0.3 pointer, like a 0.3 <replace/>, never into a row read under
+    # OMEMO 2 (message.tcl SealedPatchOk, issue #98). Since
     # 1.2.3 a shared pin's <pin/> (https://ns.another.im/pin/0, chats.tcl): the id of
     # the message pinned, which is all it shows the server. Since 1.3.10 a
     # XEP-0382 <spoiler/> with its hint (message.tcl ParseSpoiler): 0.3 has
