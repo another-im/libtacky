@@ -2397,7 +2397,22 @@
       "fields": {
         "devices": {"type": "list<PrivacyDevice>", "required": true, "doc": "The account's devices that said whether they follow the synced values, this one included once joined; an own device not listed is on an older build."},
         "joined": {"type": "bool", "required": true, "doc": "This device's values joined the account's (the first read after the update is done)."},
-        "local": {"type": "bool", "required": true, "doc": "This device keeps its own values (`privacy_local`)."}
+        "local": {"type": "bool", "required": true, "doc": "This device keeps its own values (`privacy_local`)."},
+        "values": {"type": "PrivacyValues", "required": true, "doc": "Each privacy choice's effective value for the account on this device, as the gates and the host read it: the account's own value; where it has none, the installation's until `joined`, the key's default after (calls_from_strangers following messages_from_strangers). Since 1.4.0."}
+      }
+    },
+    "PrivacyValues": {
+      "doc": "Since 1.4.0. The effective value of each of an account's privacy choices on this device (`PrivacyStatus.values`): what a host shows, so it never resolves unset itself.",
+      "kind": "object",
+      "open": true,
+      "fields": {
+        "calls_from_strangers": {"type": "bool", "required": true, "doc": "A stranger may ring."},
+        "contacts_first": {"type": "bool", "required": true, "doc": "Ask a stranger to add us before writing to them."},
+        "messages_from_strangers": {"type": "bool", "required": true, "doc": "A stranger's one-to-one message is kept."},
+        "room_markers_public": {"type": "bool", "required": true, "doc": "Read markers to a room that is not private too."},
+        "send_chat_markers": {"type": "bool", "required": true, "doc": "Send read markers and receipts."},
+        "send_chat_states": {"type": "bool", "required": true, "doc": "Send typing notifications."},
+        "send_idle": {"type": "bool", "required": true, "doc": "Our presence carries our idle time."}
       }
     },
     "ProfileWallpaper": {

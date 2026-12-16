@@ -642,7 +642,7 @@ tacky::type ::tacky::core::wire::jsonify_type {
         omemo/own_devices       {list omemo_own_device}
         history/ask int
         history/devices {list {dict {device int label string fingerprint string jid string waiting bool pull string kept int}}}
-        setting/privacy_status {dict {joined bool local bool devices {list {dict {dev int local bool}}}}}
+        setting/privacy_status {dict {joined bool local bool devices {list {dict {dev int local bool}}} values {dict {messages_from_strangers bool calls_from_strangers bool contacts_first bool send_chat_markers bool room_markers_public bool send_chat_states bool send_idle bool}}}}
         history/status {dict {mode string unreadable int verified int online int pulling bool waiting {list int}}}
         verify/start            verify_session
         verify/confirm          verify_session

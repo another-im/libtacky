@@ -101,6 +101,19 @@ proc tacky_privacy_value {client key} {
     [$client cget -owner] setting get -key $key
 }
 
+# The effective value of privacy choice $key for $client's account, 0 or
+# 1: tacky_privacy_value with unset resolved (the key's default,
+# calls_from_strangers following messages_from_strangers), what a host
+# shows (setting privacy_status's values).
+proc tacky_privacy_effective {client key} {
+    if {[catch {tacky_privacy_value $client $key} v]} { set v "" }
+    if {$v eq ""} {
+        set v [lindex [dict get $::tacky_privacy::KEYS $key] 0]
+        if {$v eq ""} { return [tacky_privacy_effective $client messages_from_strangers] }
+    }
+    expr {[string is true -strict $v] ? 1 : 0}
+}
+
 tacky::type tacky_privacy {
     option -client -readonly yes
 
@@ -387,6 +400,10 @@ tacky::type tacky_privacy {
                 lappend devices [dict create dev $dev local $local]
             }
         }
-        dict create joined [$self Moved] local [$self Local] devices $devices
+        set values [dict create]
+        foreach key [dict keys $::tacky_privacy::KEYS] {
+            dict set values $key [tacky_privacy_effective $client $key]
+        }
+        dict create joined [$self Moved] local [$self Local] devices $devices values $values
     }
 }

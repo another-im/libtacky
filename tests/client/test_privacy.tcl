@@ -547,3 +547,16 @@ test privacy-a-device-where-nothing-was-chosen-never-takes-an-unverified-device-
         pv_from $o room_markers_public 1
         list $a [pv_own room_markers_public] [pv_entry room_markers_public]
     } -result {{1 {}} {} -}
+
+test privacy-status-gives-each-choice-s-effective-value {setting privacy_status -acc gives each privacy choice's effective value, so a host never resolves unset itself: before the first read an empty account value is the installation's, after it the key's default, calls_from_strangers following messages_from_strangers} \
+    {*}$pv_env -body {
+        tacky setting set -key send_chat_markers -value 0
+        $::_client setting set -key send_chat_markers -value ""
+        set before [dict get [tacky setting privacy_status -acc $acc] values]
+        set o [pv_up_unjoined]
+        pv_join
+        set after [dict get [tacky setting privacy_status -acc $acc] values]
+        list [dict get $before send_chat_markers] [dict get $before messages_from_strangers] \
+            [dict get $before calls_from_strangers] [dict get $before send_chat_states] \
+            [dict get $after send_chat_markers] [dict get $after contacts_first] [dict get $after send_idle]
+    } -result {0 1 1 1 0 0 1}
