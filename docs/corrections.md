@@ -128,6 +128,18 @@ they are now; earlier forms are not indexed.
 names the original's id, as XEP-0308 says. There is no limit and no warning: the reader's
 side decides what an old edit deserves.
 
+## Read markers and receipts
+
+A correction goes out under an id of its own. A peer that marks the
+corrected message read (XEP-0333) or answers the correction's receipt
+request (XEP-0184) may name that id: the id of a correction of ours
+names the message it corrected,
+on every device of ours that sent or saw the correction. Our own
+`displayed` marker for a corrected message names the id the message
+came with, which its sender knows on every device and in every
+version. A room's marker names the room's stanza-id of the message,
+which a correction does not change.
+
 ## Gateways
 
 A gateway's edits (Telegram through tackygram, Matrix through

@@ -1657,7 +1657,8 @@ tacky::type tacky_messagestore {
     # Advance outgoing rows' remote_status from a XEP-0184/0333 marker.
     # Returns {chat_jid timestamp remote_status} dicts for every row that moved.
     # A read marker covers everything up to the row it names; a receipt only
-    # the row itself; neither moves a row backwards.
+    # the row itself; neither moves a row backwards. The id of a correction
+    # of ours names the row it corrected (markerTargetTs).
     #
     # A failed row is passed by a read walk: a message that never left
     # (encrypt, upload, too large) is not read because a later one was. The
@@ -1669,7 +1670,7 @@ tacky::type tacky_messagestore {
         if {$targetId eq ""} { return {} }
         set rows {}
         $db transaction {
-            set targetTs [$self ownTargetTs $chatJid $targetId]
+            set targetTs [$self markerTargetTs $chatJid $targetId]
             if {$targetTs eq ""} { return {} }
             set rank [RemoteRank $status]
             if {$status eq "read"} {
@@ -1718,6 +1719,20 @@ tacky::type tacky_messagestore {
                 ORDER BY +timestamp LIMIT 1}]
         }
         return $ts
+    }
+
+    # The stamp of our own message a peer's receipt or marker names: as
+    # ownTargetTs finds it, else, for the id of a correction of it
+    # (message_alias, filed where the correction was sent or seen), by the
+    # id it corrected. A peer marks the newest message it holds by the id
+    # its stanza came with, which for a corrected one is the correction's.
+    method markerTargetTs {chatJid targetId} {
+        set ts [$self ownTargetTs $chatJid $targetId]
+        if {$ts ne "" || $targetId eq ""} { return $ts }
+        set orig [One $db {SELECT target_id FROM message_alias
+            WHERE account_id=$account AND chat_jid=$chatJid AND alias_id=$targetId}]
+        if {$orig eq ""} { return "" }
+        $self ownTargetTs $chatJid $orig
     }
 
     # The stamp of the newest message of ours in $chatJid, "" for none.

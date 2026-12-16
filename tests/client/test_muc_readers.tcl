@@ -740,6 +740,25 @@ test readers-1to1-covers-earlier-not-later \
         list [llength [pr_readers $ts1]] [llength [pr_readers $ts2]] [llength [pr_readers $ts3]]
     } -result {1 1 0}
 
+test readers-1to1-a-marker-naming-our-correction-reads-the-message \
+    {a displayed marker naming the id of our correction reads the peer up to the message it corrected, live and from the archive} \
+    {*}$readers_env -body {
+        c omemo set_enabled -jid $::PEER -value 0
+        lassign [pr_send "one"] oid1 ts1
+        lassign [pr_send "two"] oid2 ts2
+        lassign [pr_send "three"] oid3 ts3
+        set out {}
+        foreach ts [list $ts1 $ts2] {
+            c message edit -chat $::PEER -id [row_id_of c $::PEER $ts] -body "fixed"
+            lappend cids [xsearch [lindex [c.conn get_written] end] -get @id]
+        }
+        pr_displayed [lindex $cids 0]
+        lappend out [llength [pr_readers $ts1]] [llength [pr_readers $ts2]]
+        c message ApplyMarkerVerdict $::PEER [dict create verdict marker \
+            timestamp [rd_us 2026-11-01T10:00:00Z] tier read target_id [lindex $cids 1] own 0] 1
+        lappend out [llength [pr_readers $ts2]] [llength [pr_readers $ts3]]
+    } -result {1 0 1 0}
+
 test readers-1to1-archived-marker-read-at-its-stamp \
     {a marker from the archive reads at the archive's stamp; a later read moves it, an older marker after it does not} \
     {*}$readers_env -body {

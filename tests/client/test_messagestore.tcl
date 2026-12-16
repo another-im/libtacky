@@ -1528,6 +1528,20 @@ test messagestore-mark-remote-status-matches-origin-id {marker matches origin_id
         ms_remote alice@example.com
     } -result delivered
 
+test messagestore-mark-remote-status-follows-a-correction-of-ours \
+    {a marker or a receipt naming the id of our correction moves the message it corrected, and a correction of a peer's message moves none of ours} \
+    {*}$ms_common \
+    -body {
+        ms_batch [list [ms_msg timestamp 100 own_id o1 body a] [ms_msg timestamp 200 own_id o2 body b] \
+            [ms_msg timestamp 300 origin_id p3 body theirs] [ms_msg timestamp 400 own_id o4 body c]]
+        store addAlias alice@example.com c2 o2
+        store addAlias alice@example.com pc3 p3
+        set d [lmap r [store markRemoteStatus alice@example.com c2 delivered] { dict get $r timestamp }]
+        set r [lmap r [store markRemoteStatus alice@example.com c2 read] { dict get $r timestamp }]
+        set p [store markRemoteStatus alice@example.com pc3 read]
+        list $d $r $p [lmap m [ms_msgs [store get latest alice@example.com]] { dict get $m remote_status }]
+    } -result {200 {100 200} {} {read read none none}}
+
 test messagestore-mark-remote-status-unknown-id-noop {an unmatched target id changes nothing} \
     {*}$ms_common \
     -body {

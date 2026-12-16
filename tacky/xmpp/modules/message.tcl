@@ -4632,7 +4632,8 @@ tacky::type tacky_message {
 
     # A 1:1 chat's peer is
     # its one reader, as a room's occupants are theirs: a `displayed`
-    # marker of theirs naming our message $targetId moves their read point
+    # marker of theirs naming our message $targetId, or a correction of it
+    # (messagestore markerTargetTs), moves their read point
     # (chat_reader, reader jid:<the chat's bare JID>) to it, with $readAt
     # the marker's own time (its trusted XEP-0203 stamp or the archive's,
     # else its arrival), and tells it as <Readers> (held for a sync's end
@@ -4640,7 +4641,7 @@ tacky::type tacky_message {
     # chat keeps none: its one reader is the row's remote_status.
     method PeerRead {chatJid targetId readAt hold} {
         if {[IsRoomChatJid $chatJid] || [catch {jid resource $chatJid} res] || $res ne ""} return
-        set ts [$messagestore ownTargetTs $chatJid $targetId]
+        set ts [$messagestore markerTargetTs $chatJid $targetId]
         if {$ts eq ""} return
         set moved [$messagestore noteReader $chatJid jid:$chatJid "" $chatJid $ts $readAt]
         if {$moved eq ""} return
@@ -11155,8 +11156,17 @@ tacky::type tacky_message {
         }
         # XEP-0333 §4: a 1:1 marker names the message by its 'id' attribute
         # as it came, which is the origin-id only when the sender made them
-        # one (RowStanzaId).
-        set markId [RowStanzaId $row]
+        # one (RowStanzaId). A corrected row's raw_xml is the correction,
+        # whose id only a client that saw it knows as the message's
+        # (message_alias): it is named by the id it came with instead (its
+        # wire_id, else its origin-id, which is the @id wherever the two
+        # were one), as its sender knows it on every device and version.
+        set markId ""
+        if {[dict get $row edited_ts] != 0} {
+            set markId [$messagestore wireIdAt $opts(-chat) [dict get $row timestamp]]
+            if {$markId eq ""} { set markId [dict get $row origin_id] }
+        }
+        if {$markId eq ""} { set markId [RowStanzaId $row] }
         # A marker is the recipient's word about the sender's message
         # (XEP-0333): our own row gets none, to the peer or -- in the chat
         # with oneself, where the newest row is ours as often as not -- to
