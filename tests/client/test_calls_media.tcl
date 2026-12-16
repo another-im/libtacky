@@ -1583,6 +1583,23 @@ test media-ice-restart-is-followed {on a backend with iceRestart, the callee re-
             [llength [xsearch $ti content transport candidate -gather node]]
     } -result {offer 1 1 1 {{set transport-info}} {ours2 ourpw2ourpw2} 0}
 
+test media-ice-restart-is-followed-after-an-answer-that-did-not-apply {a backend's late report that an answer did not apply is no failure of the peer's next ICE restart: the restart is applied and answered with our new credentials} \
+    {*}$media_env -body {
+        set sid tk-ir5
+        media_callee $sid
+        mockrtc::fire [media_pc $sid] error op setRemoteDescription reason "bad answer" sdpType answer
+        dict set ::tacky::media::Caps iceRestart 1
+        try {
+            c.conn feed [media_ti $sid $::MEDIA_PEER newu newpwnewpwnewpw $::MEDIA_RESTART_CAND]
+        } finally { dict set ::tacky::media::Caps iceRestart 0 }
+        set applied [lindex [mockrtc::calls set-remote-description] end]
+        c.conn clear
+        set answer [string map {ice-ufrag:abc ice-ufrag:ours2 ice-pwd:xyzxyzxyzxyz ice-pwd:ourpw2ourpw2} $::MEDIA_OFFER_SDP]
+        mockrtc::fire [media_pc $sid] localDescription sdp $answer sdpType answer
+        list [media_opt $applied -type] [media_written] \
+            [xsearch [media_jingle_sent] content transport -get {@ufrag @pwd}]
+    } -result {offer {{set transport-info}} {ours2 ourpw2ourpw2}}
+
 test media-ice-restart-is-followed-after-the-session-accept {a callee whose session-accept went out answers the peer's restart with its new credentials: the restart's answer is no stray second answer to drop} \
     {*}$media_env -body {
         set sid tk-ir4

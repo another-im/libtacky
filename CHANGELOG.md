@@ -20,7 +20,9 @@ Added
   call's leg alike. Without the option nothing changes: the peer's
   `content-add` is rejected. Tacky still adds no track to the app's
   connection itself, so an SFU call on `host` adds neither the camera nor
-  a screen once under way, and `removeTrack` stays refused.
+  a screen once under way, and `removeTrack` stays refused. An answer the
+  app (or the page) could not apply leaves no error behind: the peer's
+  next `content-add` or ICE restart is no longer refused for it.
 Changed
 - **The privacy choices are each account's, the same on all its devices
   (libtacky#88).** `messages_from_strangers`, `calls_from_strangers`,

@@ -3119,6 +3119,9 @@ tacky::type tacky_calls {
     # Did the setRemoteDescription just issued for $sid fail? Only a
     # backend reporting synchronously can answer in time; with an async one
     # the IQ is already acked and OnMediaError's report is the whole story.
+    # Each setRemoteDescription clears the record before it is issued: an
+    # async backend's report of an earlier one, which nothing took (a
+    # renegotiation answer the app could not apply), is not the next one's.
     method TakeSdpError {sid} {
         if {![dict exists $SdpErrors $sid]} { return "" }
         set err [dict get $SdpErrors $sid]
@@ -4937,6 +4940,7 @@ tacky::type tacky_calls {
         # A backend that rejects it reports an error, and OnMediaError has
         # already emitted <Failed>, terminated and cleaned up by the time
         # this returns — hence the re-check below.
+        dict unset SdpErrors $sid
         ::tacky::media setRemoteDescription $pc -sdp $sdp -type offer
         if {![dict exists $Calls $sid]} return
         $self TakeSdpError $sid
@@ -5032,6 +5036,7 @@ tacky::type tacky_calls {
         # goes on every path, a backend that throws (gone under us)
         # included, or a later refusal would be ignored for good.
         dict set Calls $sid applying_accept 1
+        dict unset SdpErrors $sid
         set raised [catch {
             ::tacky::media setRemoteDescription $pc -sdp $sdp -type answer
         } thrown]
@@ -5219,6 +5224,7 @@ tacky::type tacky_calls {
             ::tacky::media setLocalDescription $pc -type offer
             return
         }
+        dict unset SdpErrors $sid
         ::tacky::media setRemoteDescription $pc -sdp $sdp -type offer
         if {![dict exists $Calls $sid]} return
         if {[$self TakeSdpError $sid] ne ""} {
@@ -5239,6 +5245,7 @@ tacky::type tacky_calls {
         dict set Calls $sid restart_answer ""
         dict set Calls $sid restarting 0
         if {$sdp eq ""} return
+        dict unset SdpErrors $sid
         ::tacky::media setRemoteDescription $pc -sdp $sdp -type answer
         if {![dict exists $Calls $sid]} return
         if {[$self TakeSdpError $sid] ne ""} return
@@ -5809,6 +5816,7 @@ tacky::type tacky_calls {
                 jlog warn "call $sid: no answer for the host's offer: $base"
             } else {
                 set answer [calls_sdp_align $base $offer $reject [$self NextSdpVersion $sid]]
+                dict unset SdpErrors $sid
                 ::tacky::media setRemoteDescription $pc -sdp $answer -type answer
                 if {![dict exists $Calls $sid]} return
                 $self TakeSdpError $sid
@@ -5896,6 +5904,7 @@ tacky::type tacky_calls {
         $self NoteContents $sid $accepted
         set answer [calls_sdp_align $base [dict get $reneg offer] $rejected \
             [$self NextSdpVersion $sid]]
+        dict unset SdpErrors $sid
         ::tacky::media setRemoteDescription [dict get $call pc] -sdp $answer -type answer
         if {![dict exists $Calls $sid]} return
         $self TakeSdpError $sid
@@ -5993,6 +6002,7 @@ tacky::type tacky_calls {
 
     method OfferToHost {sid offer} {
         set pc [dict get $Calls $sid pc]
+        dict unset SdpErrors $sid
         ::tacky::media setRemoteDescription $pc -sdp $offer -type offer
         if {![dict exists $Calls $sid]} return
         set err [$self TakeSdpError $sid]
