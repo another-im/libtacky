@@ -8559,7 +8559,8 @@
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
             "chat": {"type": "jid", "required": true, "doc": "The chat's JID: a contact's bare JID, a room's, or a room occupant's for a private message."},
-            "general": {"type": "bool", "required": false, "doc": "Since 1.4.0. Also the row of the chat's messages in no thread, `thread` \"\" (its `title` \"\"), placed by its activity among the others; none when the chat has no such message."}
+            "general": {"type": "bool", "required": false, "doc": "Since 1.4.0. Also the row of the chat's messages in no thread, `thread` \"\" (its `title` \"\"), placed by its activity among the others; none when the chat has no such message."},
+            "light": {"type": "bool", "required": false, "doc": "Since 1.4.0. Each thread's id, parent, count, stamps and recent count alone: no `root` or `last`, `root_ts` 0, `title` \"\", `unread` 0. For a timeline that draws a count under a root it holds; the rest costs reads for every thread of the chat."}
           },
           "reply": "list<ThreadRow>"
         },

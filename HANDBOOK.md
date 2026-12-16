@@ -1253,7 +1253,7 @@ Messages: history and paging, sending, edits, reactions, retractions, receipts, 
                            address?: string, name?: string, silent?: bool, text?: string}   -> timestamp_us
     message set_caption {acc: jid, caption: string, chat: jid, id?: string, mentions?: [Mention]} -> string
     message thread_id {acc: jid, chat: jid, id?: string}        -> MessageThreadAnchor
-    message threads {acc: jid, chat: jid, general?: bool}       -> [ThreadRow]
+    message threads {acc: jid, chat: jid, general?: bool, light?: bool} -> [ThreadRow]
     message upload_encrypt {acc: jid, chat: jid}                -> bool
     message upload_file {acc: jid, chat: jid, id: int, path: string, name?: string} -> UploadedFile
     message upload_slot {acc: jid, chat: jid, name: string, size: int, mime?: string, own?: bool} -> UploadSlot

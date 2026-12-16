@@ -12667,6 +12667,21 @@ test message-threads-general-titles-last {threads -general 1 lists the messages 
         [list R {First line of routes} 1 "> a quote\n  First   line of routes \nmore"]] \
         80 … {P L s3 R}]
 
+test message-threads-light {threads -light 1 gives each thread's id, count, stamps and recent count alone, in the same order, with no root, newest row, title or unread count; with -general the messages in no thread too} \
+    {*}$msg_common -body {
+        msg_store [list [msg_msg timestamp 1000000 body "root words" server_id s1] \
+                        [msg_msg timestamp 2000000 body "reply" server_id s2 thread s1] \
+                        [msg_msg timestamp 3000000 body "again" server_id s3 thread s1] \
+                        [msg_msg timestamp 4000000 body "other" server_id s4 thread P]]
+        set full [tacky message threads -acc $acc -chat alice@example.com]
+        set light [tacky message threads -acc $acc -chat alice@example.com -light 1]
+        list [lmap t $light { list [dict get $t thread] [dict get $t count] [dict get $t last_ts] }] \
+            [lmap t $light { list [dict exists $t root] [dict exists $t last] [dict get $t root_ts] [dict get $t title] [dict get $t unread] }] \
+            [expr {[lmap t $light { dict get $t thread }] eq [lmap t $full { dict get $t thread }]}] \
+            [lmap t $full { list [dict exists $t last] [dict get $t root_ts] }] \
+            [lmap t [tacky message threads -acc $acc -chat alice@example.com -light 1 -general 1] { list [dict get $t thread] [dict get $t count] }]
+    } -result {{{P 1 4000000} {s1 2 3000000}} {{0 0 0 {} 0} {0 0 0 {} 0}} 1 {{1 0} {1 1000000}} {{P 1} {s1 2} {{} 1}}}
+
 test message-threads-newer-subject-wins {a thread's title is its newest subject: an older one read later (the archive's) does not take its place} \
     {*}$msg_common -body {
         msg_store [list [msg_msg timestamp 1000000 body "x" server_id s1 thread T]]

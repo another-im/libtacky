@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+Added
+- **`message threads` takes `light`.** Each thread's id, parent, count,
+  stamps and recent count alone, from one aggregate query: no root, newest
+  row, title or unread count (`root_ts` 0, `title` "", `unread` 0), for a
+  timeline that draws a reply count under a root it already holds. Without
+  it the reply is as before.
+
 Fixed
 - **A pull of another device's history no longer ends at a page of chats
   with nothing to hand over** (issue #89). Since `all='true'` (rc3) the
