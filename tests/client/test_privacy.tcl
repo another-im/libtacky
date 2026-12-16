@@ -595,7 +595,7 @@ proc pv_eff {acc keys} {
     lmap k $keys { list [dict get $st values $k] [dict get $st sources $k] }
 }
 
-test privacy-status-gives-each-choice-s-effective-value-in-every-state {setting privacy_status -acc gives the value each gate uses now and where it comes from: before the first read and while it fails an empty account value is the installation's; joined, a chosen value is the account's and one never chosen the default; an unset synced after the join is the default even where the installation holds another value; under privacy_local the account's own} \
+test privacy-status-gives-each-choice-s-effective-value-in-every-state {setting privacy_status -acc gives the value each gate uses now and where it comes from: before the first read and while it fails an empty account value is the installation's; joined, a chosen value is the account's and one never chosen the default; an unset synced after the join is the default even where the installation holds another value; an unset calls_from_strangers reports the source of the messages_from_strangers value it follows; under privacy_local the account's own} \
     {*}$pv_env -body {
         set keys {send_chat_markers messages_from_strangers send_chat_states calls_from_strangers room_markers_public}
         tacky setting set -key send_chat_markers -value 0
@@ -614,7 +614,7 @@ test privacy-status-gives-each-choice-s-effective-value-in-every-state {setting 
         $::_client setting set -key send_chat_states -value 0
         set local [pv_eff $acc {send_chat_states}]
         list $before $failed $joined $unset $local
-    } -result {{{0 installation} {1 installation} {0 installation} {1 default} {0 default}} {{0 installation} {1 installation} {0 installation} {1 default} {0 default}} {{0 account} {1 account} {0 account} {1 default} {1 account}} {{1 default}} {{0 account}}}
+    } -result {{{0 installation} {1 installation} {0 installation} {1 installation} {0 default}} {{0 installation} {1 installation} {0 installation} {1 installation} {0 default}} {{0 account} {1 account} {0 account} {1 account} {1 account}} {{1 default}} {{0 account}}}
 
 test privacy-status-gives-a-disabled-account-s-effective-values {an account that is disabled (and never read the store) gets its values from the installation where it holds none of its own, and from itself where it does} \
     {*}$pv_env -body {

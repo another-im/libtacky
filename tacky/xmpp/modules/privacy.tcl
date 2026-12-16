@@ -107,15 +107,19 @@ proc tacky_privacy_value {client key} {
 # account has none and has not joined the store: before its first read,
 # while the read fails, or for ever where it never reads the verified tier,
 # as an anonymous account, one with no OMEMO identity or on a server
-# without PEP) or `default` (unset: the key's default, calls_from_strangers
-# following messages_from_strangers; after the join, or nothing set).
+# without PEP) or `default` (unset: the key's default; after the join, or
+# nothing set). An unset calls_from_strangers follows
+# messages_from_strangers and reports that value's source.
 proc tacky_privacy_source {client key} {
     if {![catch {$client setting get -key $key} v] && $v ne ""} { return account }
-    if {![catch {$client setting get -key sync_moved:$::tacky_privacy::TYPE} m] && $m eq "1"} {
-        return default
+    set src default
+    if {[catch {$client setting get -key sync_moved:$::tacky_privacy::TYPE} m] || $m ne "1"} {
+        if {![catch {[$client cget -owner] setting get -key $key} v] && $v ne ""} { set src installation }
     }
-    if {![catch {[$client cget -owner] setting get -key $key} v] && $v ne ""} { return installation }
-    return default
+    if {$src eq "default" && $key eq "calls_from_strangers"} {
+        return [tacky_privacy_source $client messages_from_strangers]
+    }
+    return $src
 }
 
 # The effective value of privacy choice $key for $client's account, 0 or
