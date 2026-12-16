@@ -39,7 +39,9 @@ if 0 {
     In a chat whose OMEMO is on, every one of them goes sealed in an OMEMO
     2 envelope as groupcall's call messages do (RefuseEncrypted, Send),
     or is refused ({MEETINGS ENCRYPTED}) where no device can read one; an
-    enveloped invitation or answer is read as a clear one is.
+    enveloped invitation or answer is read as a clear one is. A received
+    invitation that came sealed is taken back only by a sealed retract
+    (since 1.4.0).
 
     Missing (WIP): a peer's caps are not asked before inviting it.
 
@@ -718,6 +720,11 @@ tacky::type tacky_meetings {
         set kind [dict get $a kind]
         if {$kind eq "retract"} {
             if {[dict get $known direction] ne "in"} return
+            # One that came sealed is taken back only sealed (issue #96, as
+            # message.tcl ApplyCallVerdict): the id it is named by may be
+            # its message's, which stands beside the ciphertext.
+            if {![dict getdef $known clear 0] && ![dict exists $msgNode decrypted]
+                    && ![dict exists $msgNode matrix_decrypted]} return
             # In a room, the occupant who invited, not any other.
             if {[dict get $known from] ne "" && [$self Sender $chat $msgNode] ne [dict get $known from]} return
             $self Forget $id

@@ -57,6 +57,19 @@ Fixed
   correction or a caption opened under OMEMO 2, as its retraction already
   did; the 0.3 one stays a message of its own. A message read under 0.3
   still takes the 0.3 forms Conversations, Dino, Gajim and Monal send.
+- **A clear answer no longer moves a sealed call invite, and a sealed
+  answer from the archive is read (issue #96).** An XEP-0482 invite read
+  under OMEMO 2 now takes only an `<accept/>`, `<reject/>`, `<retract/>`
+  or `<left/>` opened under OMEMO 2, as a sealed message's retraction
+  does since 1.4.0-rc6: the id of the invite's message (in a room its
+  stanza-id) stands beside the ciphertext, and a clear answer naming it
+  turned the invite into a missed call or one answered elsewhere. An
+  answer beside a ciphertext is no longer read at all. A sealed answer
+  brought by the account's or a room's archive now patches its invite
+  instead of staying an empty message after a still pending one. An
+  invite that came in the clear keeps taking clear answers (Dino's). A
+  received XEP-0483 meeting invitation that came sealed is taken back
+  only by a sealed retract.
 
 ## 1.4.0-rc6 — 2026-12-16
 

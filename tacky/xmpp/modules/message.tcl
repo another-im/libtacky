@@ -5906,7 +5906,14 @@ tacky::type tacky_message {
     # the call's room is asked again (CallLive). Only a pending row moves:
     # its inviter retracting it is a call we missed -- the inviter alone,
     # whoever else in the chat knows its id -- and another device of ours
-    # accepting or rejecting it answered it for us.
+    # accepting or rejecting it answered it for us. An invite read under
+    # OMEMO 2 takes only an answer opened under OMEMO 2 (since 1.4.0,
+    # issue #96), the rule a retraction of a sealed message has
+    # (SealedRetractionOk): its message's id, which CallInvitesByRef
+    # takes too, stands beside the ciphertext for any server to name, and
+    # one sealed itself goes sealed (groupcall.tcl's header, "Sealed
+    # invites"). One that came in the clear keeps taking clear answers,
+    # as Dino sends them.
     method ApplyCallVerdict {chatJid r} {
         set tag [dict get $r tag]
         set own [dict get $r is_own]
@@ -5914,6 +5921,11 @@ tacky::type tacky_message {
         if {![llength $rows]} { set rows [$self CallInvitesByRef $chatJid [dict get $r id]] }
         foreach row $rows {
             lassign $row ts state room
+            set at [$messagestore rowAt $chatJid $ts]
+            if {$at ne "" && ![SealedRetractionOk $r $at]} {
+                jlog inform "call $tag naming '[dict get $r id]' in $chatJid not taken: its invite came under OMEMO 2, the answer did not"
+                continue
+            }
             set to ""
             switch -- $tag {
                 retract {
@@ -15388,19 +15400,12 @@ tacky::type tacky_message {
         # too. A sealed one is told once it is opened (Open), its envelope's
         # and never what lies beside the ciphertext.
         if {!$sealed} { $self ObserveMeeting $chatJid $msgNode [lindex $ids 0] }
-        # XEP-0482 answers to a call invite patch that invite's row, and are
-        # never stored themselves; one naming no invite is dropped.
-        foreach tag {accept reject retract left} {
-            set node [xsearch $msgNode $tag -ns urn:xmpp:call-invites:0 -get node]
-            if {$node eq ""} continue
-            set id [xsearch $node -get @id]
-            if {$id eq ""} { return [dict create verdict drop timestamp $ts] }
-            set sender [$self resolveSender $chatJid $msgNode]
-            return [dict create verdict call timestamp $ts tag $tag id $id \
-                is_own [dict get $sender is_own] sender_id [dict get $sender sender_id] \
-                from [xsearch $msgNode -get @from]]
-        }
+        # XEP-0482 answers to a call invite (ParseCallAnswer): read here
+        # off a stanza that came in the clear, and off a sealed one once it
+        # is opened (Open), never beside its ciphertext.
         if {!$sealed} {
+            set call [$self ParseCallAnswer $chatJid $msgNode $ts]
+            if {$call ne ""} { return $call }
             set patch [$self ParsePatch $chatJid $msgNode $ts $ids $clock]
             if {$patch ne ""} { return $patch }
         }
@@ -15603,6 +15608,10 @@ tacky::type tacky_message {
             return [dict create verdict unreadable timestamp $ts seen 0 reason $why msg $msg]
         }
         if {$sealed} {
+            # A sealed call answer, the archive's or a room's (issue #96):
+            # read as it opened, before it could become an empty row.
+            set call [$self ParseCallAnswer $chatJid $msgNode $ts]
+            if {$call ne ""} { return $call }
             set patch [$self ParsePatch $chatJid $msgNode $ts $ids $clock]
             if {$patch ne ""} { return $patch }
         }
@@ -15615,6 +15624,29 @@ tacky::type tacky_message {
         if {$silent} { dict set msg silent 1 }
         dict set msg eph_ttl [expr {$eph eq "" ? 0 : $eph}]
         return [dict create verdict new timestamp $ts msg $msg]
+    }
+
+    # An XEP-0482 answer to a call invite (<accept/>, <reject/>,
+    # <retract/>, <left/>) on $msgNode as Classify or Open reads it: a
+    # `call` verdict that patches the invite's row (ApplyCallVerdict) and
+    # is never stored itself, `drop` for one naming no invite, "" for a
+    # message with none. The verdict says what opened the node
+    # (`encryption`, `omemo_profile`), which an invite read under OMEMO 2
+    # requires of its answers (SealedRetractionOk).
+    method ParseCallAnswer {chatJid msgNode ts} {
+        foreach tag {accept reject retract left} {
+            set node [xsearch $msgNode $tag -ns urn:xmpp:call-invites:0 -get node]
+            if {$node eq ""} continue
+            set id [xsearch $node -get @id]
+            if {$id eq ""} { return [dict create verdict drop timestamp $ts] }
+            set sender [$self resolveSender $chatJid $msgNode]
+            return [dict create verdict call timestamp $ts tag $tag id $id \
+                is_own [dict get $sender is_own] sender_id [dict get $sender sender_id] \
+                from [xsearch $msgNode -get @from] \
+                encryption [OpenedBy $msgNode] \
+                omemo_profile [dict getdef $msgNode omemo_profile ""]]
+        }
+        return ""
     }
 
     # The patch verdict a (decrypted) node carries -- reaction, edit or
@@ -16266,7 +16298,8 @@ tacky::type tacky_message {
     # read under 0.3 stay retractable by a clear <retract/>, which the
     # server can write too, by design (Dino, Gajim and Monal send nothing
     # else); and a 0.3-only device's retraction of a message its sender's
-    # OMEMO 2 device sent reaches no libtacky reader.
+    # OMEMO 2 device sent reaches no libtacky reader. The same rule holds
+    # an XEP-0482 answer to a call invite (ApplyCallVerdict, issue #96).
     proc SealedRetractionOk {r row} {
         if {[dict get $row encryption] ne "omemo"} { return 1 }
         if {"v2" ni [dict getdef $row omemo_profiles ""]} { return 1 }

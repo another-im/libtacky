@@ -3068,3 +3068,134 @@ test omemo-muc-the-room-s-moderation-retracts-a-sealed-message {the room's moder
         ::t::settle
         lappend out [llength [lmap r [::t::rows] { if {![dict get $r retracted]} continue; set r }]]
     } -result {0 1}
+
+# -- Answers to a sealed call invite (since 1.4.0, issue #96) -----------------
+# In a room an answer reaches an invite by the invite's own id, inside the
+# envelope when the invite is sealed, or by the stanza-id the room gave
+# the invite's message (message.tcl CallInvitesByRef), which the room's
+# service chose and shows. An invite read under OMEMO 2 takes only an
+# answer opened under OMEMO 2 (ApplyCallVerdict), and the room's archive's
+# sealed answer is read as it opens (Open).
+
+proc ::t::callInvite {id} {
+    j invite -ns urn:xmpp:call-invites:0 -id $id -video false -multi true {
+        j muji -ns urn:xmpp:jingle:muji:0 -room call@muc.capulet.lit
+    }
+}
+
+proc ::t::callAnswer {tag id} { j $tag -ns urn:xmpp:call-invites:0 -id $id }
+
+# The room's message of occupant $nick ($occ) carrying $node: `clear`, the
+# element as it is, or `sealed`, inside a :2 envelope from romeo's device
+# $h. ::t::lastSid is the stanza-id the room gave it.
+proc ::t::callMessage {how node nick occ {h ""}} {
+    variable ROOM; variable JFULL; variable JBARE; variable ROMEO
+    set n [incr ::t::seq]
+    set ::t::lastSid rs$n
+    if {$how eq "clear"} {
+        return [j message -from $ROOM/$nick -to $JFULL -type groupchat -id g$n {
+            j #as-is $node
+            j stanza-id -ns urn:xmpp:sid:0 -id rs$n -by $ROOM
+            j occupant-id -ns urn:xmpp:occupant-id:0 -id $occ
+        }]
+    }
+    set pt [::tacky::core::xml::write [j envelope -ns urn:xmpp:sce:1 {
+        j content { j #as-is $node }
+        j rpad -body abc
+        j time -stamp [clock format [clock seconds] -format %Y-%m-%dT%H:%M:%SZ -gmt 1]
+        j to -jid $ROOM
+        j from -jid $ROMEO
+    }]]
+    set r [$h encrypt v2 [list $JBARE] [encoding convertto utf-8 $pt]]
+    if {[dict get $r status] ne "ok"} { error "cannot encrypt: $r" }
+    j message -from $ROOM/$nick -to $JFULL -type groupchat -id g$n {
+        j #as-is [::xmpp::client::omemo::encToNode [dict get $r enc]]
+        j encryption -ns urn:xmpp:eme:0 -namespace urn:xmpp:omemo:2 -name OMEMO
+        if {[dict get $node tag] eq "invite"} { j body -body $::xmpp::client::omemo::FALLBACK_BODY }
+        j stanza-id -ns urn:xmpp:sid:0 -id rs$n -by $ROOM
+        j occupant-id -ns urn:xmpp:occupant-id:0 -id $occ
+    }
+}
+
+proc ::t::feedSettle {stanza} {
+    c conn feed $stanza
+    settle
+}
+
+# The room as a host gets it: {call_invite state} or {type body} rows, the
+# new session's notice left out.
+proc ::t::callRows {} {
+    variable ROOM
+    lmap m [dict get [c message messagestore get latest $ROOM?join] messages] {
+        if {![dict exists $m content]} continue
+        set type [dict get $m content type]
+        if {$type eq "omemo_session"} continue
+        list $type [if {$type eq "call_invite"} {
+            dict get $m content state
+        } else {
+            dict getdef [dict get $m content] body ""
+        }]
+    }
+}
+
+test omemo-muc-sealed-call-retract-takes-back-a-sealed-invite {a call invite that came to the room under OMEMO 2 is taken back by its inviter's <retract/> under OMEMO 2: a missed call} \
+    {*}$::t::common -body {
+        ::t::privateRoom v2
+        set h $::t::H($::t::ROMEO,11)
+        ::t::learnJuliet $h v2
+        ::t::feedSettle [::t::callMessage sealed [::t::callInvite r1] romeo occ-romeo $h]
+        ::t::feedSettle [::t::callMessage sealed [::t::callAnswer retract r1] romeo occ-romeo $h]
+        ::t::callRows
+    } -result {{call_invite missed}}
+
+test omemo-muc-clear-call-retract-leaves-a-sealed-invite-pending {a call invite that came to the room under OMEMO 2 stays pending when a <retract/> in the clear from its inviter's occupant names it by the stanza-id the room gave its message} \
+    {*}$::t::common -body {
+        ::t::privateRoom v2
+        set h $::t::H($::t::ROMEO,11)
+        ::t::learnJuliet $h v2
+        ::t::feedSettle [::t::callMessage sealed [::t::callInvite r2] romeo occ-romeo $h]
+        ::t::feedSettle [::t::callMessage clear [::t::callAnswer retract $::t::lastSid] romeo occ-romeo]
+        ::t::callRows
+    } -result {{call_invite pending}}
+
+test omemo-muc-clear-call-answer-of-ours-leaves-a-sealed-invite-pending {call invites that came to the room under OMEMO 2 stay pending when an <accept/>, then a <reject/>, in the clear from our own occupant name them by their messages' stanza-ids} \
+    {*}$::t::common -body {
+        ::t::privateRoom v2
+        set h $::t::H($::t::ROMEO,11)
+        ::t::learnJuliet $h v2
+        ::t::feedSettle [::t::callMessage sealed [::t::callInvite r3] romeo occ-romeo $h]
+        ::t::feedSettle [::t::callMessage clear [::t::callAnswer accept $::t::lastSid] juliet occ-juliet]
+        ::t::feedSettle [::t::callMessage sealed [::t::callInvite r4] romeo occ-romeo $h]
+        ::t::feedSettle [::t::callMessage clear [::t::callAnswer reject $::t::lastSid] juliet occ-juliet]
+        ::t::callRows
+    } -result {{call_invite pending} {call_invite pending}}
+
+test omemo-muc-clear-call-retract-takes-back-a-clear-invite {a call invite that came to the room in the clear is taken back by its inviter's <retract/> in the clear, by the stanza-id of its message} \
+    {*}$::t::common -body {
+        ::t::privateRoom v2
+        ::t::feedSettle [::t::callMessage clear [::t::callInvite r5] romeo occ-romeo]
+        ::t::feedSettle [::t::callMessage clear [::t::callAnswer retract $::t::lastSid] romeo occ-romeo]
+        ::t::callRows
+    } -result {{call_invite missed}}
+
+test omemo-muc-archive-clear-call-invite-and-retract-are-a-missed-call {the room's archive brings a call invite and its <retract/>, both in the clear: one row, a missed call} \
+    {*}$::t::common -body {
+        ::t::privateRoom v2
+        set a [::t::callMessage clear [::t::callInvite r6] romeo occ-romeo]
+        set b [::t::callMessage clear [::t::callAnswer retract r6] romeo occ-romeo]
+        foreach m {a b} { dict unset $m attrs to }
+        ::t::mamPage [list $a $b]
+        ::t::callRows
+    } -result {{call_invite missed}}
+
+test omemo-muc-archive-sealed-call-invite-and-retract-are-a-missed-call {the room's archive brings a call invite and its <retract/>, both under OMEMO 2: one row, a missed call, as when they come live, and no empty message for the answer} \
+    {*}$::t::common -body {
+        ::t::privateRoom v2
+        set h $::t::H($::t::ROMEO,11)
+        ::t::learnJuliet $h v2
+        set a [::t::callMessage sealed [::t::callInvite r7] romeo occ-romeo $h]
+        set b [::t::callMessage sealed [::t::callAnswer retract r7] romeo occ-romeo $h]
+        foreach m {a b} { dict unset $m attrs to }
+        ::t::mamPage [list $a $b]
+        ::t::callRows
+    } -result {{call_invite missed}}
