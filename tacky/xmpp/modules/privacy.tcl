@@ -48,13 +48,18 @@
 # sync framework's mark sync_moved:privacy and moved/privacy), at the
 # verified tier's sync:<Settled> -state ready, never while the tier's read
 # failed or left one of the keys' buckets unknown (tried again at the next
-# session): for each key the more private of this device's value (the
-# account's, else the installation's, else the default) and the store's
-# wins, and is put only when the store lacks it or holds a less private
-# one, so the first device to update does not make its value the account's
-# by being first. calls_from_strangers ranks unset (following
-# messages_from_strangers) between 0 and 1. Until then the account's value
-# is this device's own, and the store's entries wait.
+# session), nor on a client with no installation behind it: for each key
+# the more private of this device's value (the account's, else the
+# installation's, else the default) and the store's (a tombstone is its
+# unset) wins, and is put only when the store lacks it or holds a less
+# private one, so the first device to update does not make its value the
+# account's by being first. calls_from_strangers ranks unset (following
+# messages_from_strangers) between 0 and 1. A key whose bucket an own
+# device not verified here signed last is unknown here: only the private
+# value is put there, another stays this device's own. Until the first
+# read the account's value is this device's own (the installation's where
+# it has none), and the store's entries wait; after it the account's value
+# is the whole truth, unset meaning the default.
 
 namespace eval ::tacky_privacy {
     # key -> {default private}: the value unset means (calls_from_strangers'
