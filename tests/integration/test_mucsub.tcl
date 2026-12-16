@@ -332,6 +332,63 @@ namespace eval ::test::mucsub_int {
             list [count $JULIET "while away one"] [count $JULIET "while away two"]
         } -result {1 1}
 
+    # romeo answers in a thread and corrects the answer, as a bot appends
+    # its timing (the 1.4.0-rc6 report); answers the thread's id.
+    proc romeoAnswersAndCorrects {} {
+        variable ROMEO
+        variable CHAT
+        set r [tacky client $ROMEO]
+        set root [awaitEvent message <Confirmed> -acc $ROMEO -jid $CHAT {
+            $r message send -chat $CHAT -body "is it in rc6?"
+        }]
+        set thread [dict get [$r message thread_id -chat $CHAT -id [dict get $root -id]] thread]
+        set reply [awaitEvent message <Confirmed> -acc $ROMEO -jid $CHAT {
+            $r message send -chat $CHAT -body "yes, it is" -thread $thread
+        }]
+        $r message edit -chat $CHAT -id [dict get $reply -id] -body "yes, it is\n— 39s, 3 steps"
+        settle 2000
+        return $thread
+    }
+
+    proc threadOf {acc thread} {
+        variable CHAT
+        set v [namespace current]::_hist_[incr [namespace current]::_awaitCounter]
+        set $v ""
+        [tacky client $acc] message history -chat $CHAT -limit 20 -thread $thread \
+            -command [list apply {{v r} { set $v $r }} $v]
+        wait_var $v 15000
+        lmap m [set $v] { ::test::helpers::msgText $m }
+    }
+
+    test mucsub-int-offline-subscriber-a-corrected-thread-reply-once \
+        {a corrected reply in a thread, caught up by an offline subscriber, is one row with the corrected words} \
+        {*}$common \
+        -body {
+            variable JULIET
+            subscribe
+            awaitEvent conn <State> -acc $JULIET -state disconnected {
+                tacky account disable -acc $JULIET
+            }
+            set thread [romeoAnswersAndCorrects]
+            awaitEvent message <CatchupDone> -acc $JULIET {
+                tacky account enable -acc $JULIET
+            }
+            pollUntil {[llength [::test::mucsub_int::threadOf $::test::mucsub_int::JULIET $thread]]} 30000
+            settle 3000
+            threadOf $JULIET $thread
+        } -result [list "yes, it is\n— 39s, 3 steps"]
+
+    test mucsub-int-subscriber-a-corrected-thread-reply-once \
+        {a corrected reply in a thread, sent to a subscriber that is online and not in the room, is one row with the corrected words} \
+        {*}$common \
+        -body {
+            variable JULIET
+            subscribe
+            set thread [romeoAnswersAndCorrects]
+            settle 2000
+            threadOf $JULIET $thread
+        } -result [list "yes, it is\n— 39s, 3 steps"]
+
     test mucsub-int-subscriptions-and-subscribers \
         {the account's subscriptions list the room with the nick; the owner sees juliet among its subscribers} \
         {*}$common \
