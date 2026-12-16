@@ -115,6 +115,18 @@ set NEW [snapshot]
 write_manifest $DIR $NEW manifest-$PHASE.tcl
 compare_snapshots $BASE $NEW
 
+# ---- a scheduled message an older version held -------------------------------
+if {[dict getdef [dict get $OLD acc.$::JUL tables] scheduled_message 0] > 0 && $PHASE eq "first"} {
+    set found {}
+    foreach m [lindex [try_call message history -acc $::JUL -chat $::MER -limit 100] 1] {
+        if {[dict getdef [dict getdef $m content {}] body ""] eq "a message for later"} {
+            set found [list [dict get $m server_status] [dict getdef $m fail_reason ""] [dict getdef $m fail_text ""]]
+        }
+    }
+    check scheduled-message-moved-into-history-failed \
+        {failed delivery {not sent: scheduled sending was removed}} $found High
+}
+
 # ---- the 1.3 lists in sync/0, the server state ---------------------------------
 proc nodes_of {jid} {
     set ns [info object namespace ::srv]

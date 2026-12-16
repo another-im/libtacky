@@ -87,3 +87,29 @@ foreach acc $::ACCS {
     }
     check "behaviour-$a-send_chat_states" [want_of send_chat_states] $composing High
 }
+
+# room_markers_public: a public room (no muc_membersonly) gets our read
+# markers only at 1. Juliet is in the hall (when the old version could join).
+if {[llength [lindex [try_call message history -acc $::JUL -chat $::ROOM -limit 1] 1]]} {
+    set c [client_of $::JUL]
+    set rid rm-$PHASE-[incr ::BSEQ]
+    feed $::JUL [j message -from $::ROOM/Mercutio -to $::JUL/$::RES($::JUL) -type groupchat -id $rid {
+        j body -body "markable in the hall"
+        j markable -ns urn:xmpp:chat-markers:0
+        j occupant-id -ns urn:xmpp:occupant-id:0 -id occ-mer
+        j stanza-id -ns urn:xmpp:sid:0 -id rsid-$rid -by $::ROOM
+        j origin-id -ns urn:xmpp:sid:0 -id $rid
+    }]
+    set last [lindex [lindex [try_call message history -acc $::JUL -chat $::ROOM -limit 1] 1] end]
+    set mark [llength [$c conn get_written]]
+    catch {acall message mark_displayed -acc $::JUL -chat $::ROOM -id [dict get $last id]}
+    settle 4
+    set displayed 0
+    foreach s [written_since $::JUL $mark] {
+        if {[dict get $s tag] eq "message" && [xsearch $s -get @type] eq "groupchat"
+                && [llength [xsearch $s displayed -ns urn:xmpp:chat-markers:0]]} { set displayed 1 }
+    }
+    check "behaviour-juliet-room_markers_public" [want_of room_markers_public] $displayed High
+} else {
+    res INFO behaviour-juliet-room_markers_public "" "no room rows: not checked"
+}

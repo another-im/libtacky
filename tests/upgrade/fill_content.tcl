@@ -114,6 +114,84 @@ step call-invite {
     }]
 }
 
+# ---- a file with a caption (XEP-0367 attach-to) from mercutio ----------------
+step caption {
+    feed $::JUL [j message -from $::MER/phone -to $::JUL/$::RES($::JUL) -type chat -id file1 {
+        j body -body https://upload.verona.lit/x/picture.jpg
+        j x -ns jabber:x:oob { j url -body https://upload.verona.lit/x/picture.jpg }
+        j stanza-id -ns urn:xmpp:sid:0 -id sid-file1 -by $::JUL
+        j origin-id -ns urn:xmpp:sid:0 -id file1
+    }]
+    feed $::JUL [j message -from $::MER/phone -to $::JUL/$::RES($::JUL) -type chat -id cap1 {
+        j body -body "the caption of the picture"
+        j attach-to -ns urn:xmpp:message-attaching:1 -id file1
+        j stanza-id -ns urn:xmpp:sid:0 -id sid-cap1 -by $::JUL
+        j origin-id -ns urn:xmpp:sid:0 -id cap1
+    }]
+}
+
+# ---- a scheduled message (1.1.4 to 1.3 only) ----------------------------------
+step scheduled {
+    set at [expr {([clock seconds] + 7200) * 1000000}]
+    acall message send -acc $::JUL -chat $::MER -body "a message for later" -at $at
+    settle 6
+}
+
+# ---- a room ---------------------------------------------------------------------
+proc room_presence {nick occ {self 0} {jid ""}} {
+    j presence -from $::ROOM/$nick -to $::JUL/$::RES($::JUL) {
+        j occupant-id -ns urn:xmpp:occupant-id:0 -id $occ
+        j x -ns http://jabber.org/protocol/muc#user {
+            if {$jid ne ""} {
+                j item -role participant -affiliation member -jid $jid
+            } else {
+                j item -role participant -affiliation member
+            }
+            if {$self} { j status -code 110 }
+        }
+    }
+}
+proc room_msg {nick occ id body args} {
+    set extra $args
+    j message -from $::ROOM/$nick -to $::JUL/$::RES($::JUL) -type groupchat -id $id {
+        j body -body $body
+        j occupant-id -ns urn:xmpp:occupant-id:0 -id $occ
+        j stanza-id -ns urn:xmpp:sid:0 -id rsid-$id -by $::ROOM
+        j origin-id -ns urn:xmpp:sid:0 -id $id
+        foreach n $extra { j #as-is $n }
+    }
+}
+step room {
+    set ::_joined pending
+    tacky muc join -acc $::JUL -jid $::ROOM -nick Juliet \
+        -command {apply {{r} {set ::_joined ok}}} -onerror {apply {{e} {set ::_joined [list error $e]}}}
+    settle 6
+    feed $::JUL [room_presence Mercutio occ-mer 0 $::MER/phone]
+    feed $::JUL [room_presence Juliet occ-jul 1]
+    feed $::JUL [j message -from $::ROOM -to $::JUL/$::RES($::JUL) -type groupchat -id subj1 {
+        j subject -body "The great hall"
+    }]
+    settle 6
+    upg_log "room join: $::_joined"
+    feed $::JUL [room_msg Mercutio occ-mer r1 "good morrow, hall"]
+    feed $::JUL [room_msg Mercutio occ-mer r2 "a room thread" [j thread -body T-room-1]]
+    feed $::JUL [room_msg Mercutio occ-mer r3 "a room typo"]
+    feed $::JUL [room_msg Mercutio occ-mer r3c "a room fix" \
+        [j replace -ns urn:xmpp:message-correct:0 -id r3]]
+    # ours, and its reflection
+    set c [client_of $::JUL]
+    set mark [llength [$c conn get_written]]
+    acall message send -acc $::JUL -chat $::ROOM -body "juliet speaks in the hall"
+    settle 4
+    foreach s [lrange [$c conn get_written] $mark end] {
+        if {[dict get $s tag] ne "message" || [xsearch $s -get @type] ne "groupchat"} continue
+        set oid [xsearch $s origin-id -get @id]
+        feed $::JUL [room_msg Juliet occ-jul $oid "juliet speaks in the hall"]
+    }
+    set first [lindex [lindex [try_call message history -acc $::JUL -chat $::ROOM -limit 20] 1] 0]
+    catch {acall message react -acc $::JUL -chat $::ROOM -id [dict get $first id] -emoji 🎉}
+}
+
 # ---- a stranger -----------------------------------------------------------
 step stranger {
     feed $::JUL [clear_from $::TYB/x $::JUL "a stranger writes"]
@@ -161,14 +239,13 @@ step omemo-outgoing {
     upg_log "peers read: $::OUT_READ"
     ack_all $::JUL
 }
-step omemo-trust {
-    # romeo's devices: RDEV verified, RDEV2 declined; own devices: verified,
-    # declined, and one left undecided.
-    acall omemo trust -acc $::JUL -jid $::ROM -device $::RDEV -state trusted
-    acall omemo trust -acc $::JUL -jid $::ROM -device $::RDEV2 -state untrusted
-    acall omemo trust -acc $::JUL -jid $::JUL -device $::JDEV_VERIFIED -state trusted
-    acall omemo trust -acc $::JUL -jid $::JUL -device $::JDEV_DECLINED -state untrusted
-}
+# romeo's devices: RDEV verified, RDEV2 declined; own devices: verified,
+# declined, and one left undecided. (Since 1.4.0-rc an own device is
+# verified only by comparing keys: that step fails there.)
+step trust-contact-verified { acall omemo trust -acc $::JUL -jid $::ROM -device $::RDEV -state trusted }
+step trust-contact-declined { acall omemo trust -acc $::JUL -jid $::ROM -device $::RDEV2 -state untrusted }
+step trust-own-verified { acall omemo trust -acc $::JUL -jid $::JUL -device $::JDEV_VERIFIED -state trusted }
+step trust-own-declined { acall omemo trust -acc $::JUL -jid $::JUL -device $::JDEV_DECLINED -state untrusted }
 step omemo-held {
     # Messages the old peers seal now and deliver only after the upgrade.
     set ::HELD [list \

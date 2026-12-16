@@ -54,6 +54,8 @@ omemo_fake_server create ::srv
 array set ::Answered {}
 # acc -> roster items {jid sub name}
 array set ::Roster {}
+set ::SCHEDULED {}
+set ::SCHED_SEQ 0
 
 
 # The PEP state left by the old version: written after fill, read by check.
@@ -63,6 +65,7 @@ proc srv_save {dir {name server-pep.tcl}} {
     fconfigure $fh -encoding utf-8
     puts $fh [list set nodes [set ${ns}::Nodes]]
     puts $fh [list set rosterList [array get ::Roster]]
+    puts $fh [list set scheduled $::SCHEDULED]
     close $fh
 }
 proc srv_load {dir {name server-pep.tcl}} {
@@ -74,6 +77,7 @@ proc srv_load {dir {name server-pep.tcl}} {
     set ns [info object namespace ::srv]
     set ${ns}::Nodes $nodes
     array set ::Roster $rosterList
+    if {[info exists scheduled]} { set ::SCHEDULED $scheduled }
     return 1
 }
 
@@ -109,8 +113,55 @@ proc upg_reply {s own} {
     if {$type_ eq "get" && $mam ne ""} {
         return [j iq {*}$from -type result -id $id { j query -ns urn:xmpp:mam:2 }]
     }
-    # disco#info of our own bare JID or our server, without a node: PEP.
     set info [lindex [xsearch $s query -ns http://jabber.org/protocol/disco#info] 0]
+    # The room: public (no muc_membersonly), occupant ids, MAM.
+    if {$type_ eq "get" && $info ne "" && [jid bare $to] eq $::ROOM && [xsearch $info -get @node] eq ""} {
+        return [j iq -from $::ROOM -type result -id $id {
+            j query -ns http://jabber.org/protocol/disco#info {
+                j identity -category conference -type text -name Hall
+                foreach f {http://jabber.org/protocol/muc urn:xmpp:occupant-id:0
+                    urn:xmpp:message-moderate:1 urn:xmpp:sid:0 urn:xmpp:mam:2
+                    muc_public muc_open muc_semianonymous muc_persistent} {
+                    j feature -var $f
+                }
+            }
+        }]
+    }
+    # The scheduler of https://ns.another.im/schedule/0 (1.1.4 to 1.3):
+    # it takes what it is given and lists it back.
+    set sch [lindex [xsearch $s schedule -ns https://ns.another.im/schedule/0] 0]
+    if {$type_ eq "set" && $sch ne ""} {
+        set at [xsearch $sch -get @at]
+        set m [lindex [xsearch $sch forwarded message] 0]
+        set sid S[incr ::SCHED_SEQ]
+        lappend ::SCHEDULED $own [list $sid [jid bare [xsearch $m -get @to]] $at \
+            [xsearch $m origin-id -get @id] $m]
+        return [j iq {*}$from -type result -id $id {
+            j scheduled -ns https://ns.another.im/schedule/0 -id $sid -at $at
+        }]
+    }
+    set lst [lindex [xsearch $s list -ns https://ns.another.im/schedule/0] 0]
+    if {$type_ eq "get" && $lst ne ""} {
+        set with [xsearch $lst -get @with]
+        set items {}
+        foreach {acc it} $::SCHEDULED {
+            if {$acc ne $own} continue
+            lassign $it sid to at oid m
+            if {$with ne "" && $with ne $to} continue
+            lappend items $it
+        }
+        return [j iq {*}$from -type result -id $id {
+            j list -ns https://ns.another.im/schedule/0 {
+                foreach it $items {
+                    lassign $it sid to at oid m
+                    j item -id $sid -to $to -type chat -at $at -origin-id $oid {
+                        if {$with ne ""} { j forwarded -ns urn:xmpp:forward:0 { j #as-is $m } }
+                    }
+                }
+            }
+        }]
+    }
+    # disco#info of our own bare JID or our server, without a node: PEP.
     if {$type_ eq "get" && $info ne "" && [xsearch $info -get @node] eq ""} {
         if {$to eq "" || [jid bare $to] eq $own || $to eq [jid domain $own]} {
             return [j iq {*}$from -type result -id $id {
@@ -121,7 +172,8 @@ proc upg_reply {s own} {
                         http://jabber.org/protocol/pubsub#publish
                         http://jabber.org/protocol/pubsub#access-whitelist
                         http://jabber.org/protocol/pubsub#auto-create
-                        urn:xmpp:mam:2 urn:xmpp:carbons:2 urn:xmpp:sid:0} {
+                        urn:xmpp:mam:2 urn:xmpp:carbons:2 urn:xmpp:sid:0
+                        https://ns.another.im/schedule/0} {
                         j feature -var $f
                     }
                 }
