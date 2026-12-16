@@ -237,6 +237,9 @@ tacky::type tacky_privacy {
             $self MarkDevice
             return
         }
+        # A client with no installation behind it (a bare fixture, no
+        # backend) has no value of its own to bring: it joins nothing.
+        if {[catch {[$client cget -owner] setting get -key messages_from_strangers}]} return
         if {[$T failed]} {
             jlog inform "privacy: the verified tier's read failed; the choices join the account at the next session"
             return

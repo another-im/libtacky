@@ -294,3 +294,24 @@ test privacy-status-names-the-devices-that-follow {setting privacy_status -acc t
             [dict get $after joined] [dict get $after local] \
             [expr {[dict get $after devices] eq [list [dict create dev $me local 1]]}]
     } -result {0 0 {} 1 1 1}
+
+# -- a client with no installation behind it ------------------------------------
+
+set pv_bare [tacky_env -mock conn -own-pep 1 -backend-client {-host example.com -port 5222
+        -username user -password pass -resource laptop} -extra-setup {
+    set ::pv_saved [list $::tacky_sync::PUBLISH_MS $::tacky_sync::MERGE_JITTER_MS]
+    set ::tacky_sync::PUBLISH_MS 0
+    set ::tacky_sync::MERGE_JITTER_MS {0 0}
+} -extra-cleanup {
+    lassign $::pv_saved ::tacky_sync::PUBLISH_MS ::tacky_sync::MERGE_JITTER_MS
+    ::drafts_h::cleanup
+    unset -nocomplain ::pv_saved
+}]
+
+test privacy-a-client-with-no-installation-behind-it-joins-nothing {a client built with no backend (a bare fixture) has no value of its own to bring: its first read of the store writes no default into the account, so its gates keep having no rule} \
+    {*}$pv_bare -body {
+        ::drafts_h::up c $acc laptop
+        pv_settle
+        list [c sync moved privacy] [c setting get -key messages_from_strangers] \
+            [catch {tacky_privacy_value c messages_from_strangers}]
+    } -result {0 {} 1}
