@@ -83,12 +83,21 @@ proc gate_value {acc key} {
 # other values (multi.sh): UPG_EXPECT_JUL after the sync read,
 # UPG_EXPECT_JUL_BEFORE before it; a value 0/1 for all five keys, or
 # `default` (nothing chosen: each key's default).
+# A spec is 0, 1, `default`, or KEY=V,KEY=V (a key not named: default).
+proc spec_value {spec k} {
+    if {![string match *=* $spec]} { return $spec }
+    foreach kv [split $spec ,] {
+        lassign [split $kv =] kk v
+        if {$kk eq $k} { return $v }
+    }
+    return default
+}
 proc want_inst {acc k} {
     if {$acc eq $::JUL && $::WHEN eq "before-sync" && [info exists ::env(UPG_EXPECT_JUL_BEFORE)] && $::env(UPG_EXPECT_JUL_BEFORE) ne ""} {
-        return $::env(UPG_EXPECT_JUL_BEFORE)
+        return [spec_value $::env(UPG_EXPECT_JUL_BEFORE) $k]
     }
     if {$acc eq $::JUL && [info exists ::env(UPG_EXPECT_JUL)] && $::env(UPG_EXPECT_JUL) ne ""} {
-        return $::env(UPG_EXPECT_JUL)
+        return [spec_value $::env(UPG_EXPECT_JUL) $k]
     }
     dict getdef $::INST $k ""
 }

@@ -28,6 +28,17 @@ case $sc in
         exp="B1=default/default/0 A1=1/1/- B2=default/1/0 A2=1/1/-" ;;
   c)    ma=default; mb=default; order="A B A B"
         exp="A1=default/default/0 B1=default/default/0 A2=default/default/0 B2=default/default/0" ;;
+  # A chose messages 0 and calls 1, B messages 1 with calls unset (it
+  # follows B's 1): messages end 0, and calls stays 1 on both, never an
+  # unset nobody chose that would follow the 0 (sync-0.md 7.6).
+  d-ab|d-ba)
+        ma="custom:messages_from_strangers=0,calls_from_strangers=1"
+        mb="custom:messages_from_strangers=1"
+        ea="messages_from_strangers=0,calls_from_strangers=1"
+        eb="messages_from_strangers=1"
+        if [ "$sc" = d-ab ]; then order="A B A B"; else order="B A B A"; fi
+        exp="A1=$ea/$ea/- B1=$eb/$ea/- A2=$ea/$ea/- B2=$ea/$ea/-"
+        [ "$sc" = d-ba ] && exp="B1=$eb/$eb/- A1=$ea/$ea/- B2=$eb/$ea/- A2=$ea/$ea/-" ;;
   *) echo "unknown scenario $sc" >&2; exit 2 ;;
 esac
 rm -rf "$w"; mkdir -p "$w/A" "$w/B"; w=$(cd "$w" && pwd)
@@ -53,7 +64,7 @@ for d in $order; do
     phase=$([ "$i" = 1 ] && echo first || echo second)
     src=$([ "$i" = 1 ] && echo server-pep.tcl || echo server-pep-first.tcl)
     cp "$latest" "$w/$d.work/$src"
-    e=$(echo "$exp" | tr ' ' '\n' | grep "^$d$i=" | cut -d= -f2)
+    e=$(echo "$exp" | tr ' ' '\n' | grep "^$d$i=" | cut -d= -f2-)
     before=${e%%/*}; rest=${e#*/}; after=${rest%%/*}; put=${rest#*/}; [ "$put" = - ] && put=""
     extra=""; [ "$sc" = c ] && extra="-e UPG_EXPECT_NO_ENTRIES=1"
     echo "== $d start $i ($phase): before=$before after=$after put=${put:-any}"

@@ -13,7 +13,9 @@ source [file join [file dirname [info script]] peers.tcl]
 source [file join [file dirname [info script]] snapshot.tcl]
 
 lassign $::UPG_ARGV DIR MODE FROM
-if {$DIR eq "" || $MODE ni {open private default}} { upg_die "usage: fill.tcl DIR open|private|default" }
+if {$DIR eq "" || ($MODE ni {open private default} && ![string match custom:* $MODE])} {
+    upg_die "usage: fill.tcl DIR open|private|default|custom:KEY=V,KEY=V"
+}
 foreach f [glob -nocomplain -directory $DIR *] { file delete -force $f }
 # FROM: a directory with the server's and the peers' state to start from
 # (another installation of the same account made them).
@@ -43,6 +45,14 @@ switch -- $MODE {
     open    { foreach k $::PRIVACY_KEYS { tacky setting set -key $k -value 1; dict set ::INST $k 1 } }
     private { foreach k $::PRIVACY_KEYS { tacky setting set -key $k -value 0; dict set ::INST $k 0 } }
     default { }
+}
+# custom:KEY=V,...: those keys set, the others untouched.
+if {[string match custom:* $MODE]} {
+    foreach kv [split [string range $MODE 7 end] ,] {
+        lassign [split $kv =] k v
+        tacky setting set -key $k -value $v
+        dict set ::INST $k $v
+    }
 }
 # A few other installation settings, to see they stay.
 tacky setting set -key link_previews -value never
