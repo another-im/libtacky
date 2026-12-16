@@ -478,6 +478,104 @@ test verify-a-plain-code-verifies-one-way {a code with the device's key and none
         list [v_state $sid] [dict get [v_session $sid] mutual] [v_trust 777] [v_count $o scanned]
     } -result {{done {} {}} 0 {trusted 1} 0}
 
+# -- a XEP-0434 trust message scanned in the window (issue #90) -----------------
+
+# A trust message code of $acc: trust= each key of $trust, distrust= each
+# of $distrust (omemo_test_peer handles), under $enc.
+proc v_tm {trust {distrust {}} {acc ""} {enc urn:xmpp:omemo:2}} {
+    if {$acc eq ""} { set acc $::acc }
+    set uri "xmpp:$acc?trust-message;encryption=$enc"
+    foreach h $trust { append uri ";trust=[binary encode hex [$h identity v2]]" }
+    foreach h $distrust { append uri ";distrust=[binary encode hex [$h identity v2]]" }
+    return $uri
+}
+
+# Our device $dev's trust and verified flag, `none` while it is not known.
+proc v_held {dev} {
+    if {[v_row $dev] eq ""} { return none }
+    v_trust $dev
+}
+
+# The scan of $uri in session $sid: the refusal's code, or ok.
+proc v_scan {sid uri} {
+    if {[catch {$::_client verify scan -sid $sid -uri $uri} err]} { return [lindex [split $err :] 0] }
+    return ok
+}
+
+# An OMEMO identity for our device $dev, not on the device list yet; v_comes
+# lists it with its bundle and tells this client.
+proc v_unseen {dev} {
+    set h [omemo_peer $::acc $dev]
+    dict set ::drafts_h::Others $dev [dict create h $h dev $dev priv "" pub ""]
+    return $h
+}
+proc v_comes {h dev} {
+    set node [::xmpp::client::omemo::devicesNode legacy]
+    set list [::xmpp::client::omemo::deviceListToNode legacy \
+        [concat [::xmpp::client::omemo::deviceListFromNode [::drafts_srv item $::acc $node current]] $dev]]
+    ::drafts_srv put $::acc $node current $list
+    ::drafts_srv put $::acc [::xmpp::client::omemo::bundlesNode legacy $dev] current \
+        [::xmpp::client::omemo::bundleToNode [$h bundle legacy]]
+    ::drafts_h::event $::_client $::acc $node current $list
+    ::drafts_h::settle $::acc
+}
+
+test verify-a-trust-message-code-verifies-one-way {a trust message code that trusts the device's pinned key verifies it and ends done, not mutual, nothing sent to the other device; another own device it trusts is verified with it, as the scan's word} \
+    {*}$v_env -body {
+        set o2 [::drafts_h::other $acc 778]
+        set o [v_pair 777]
+        set sid [v_started $o]
+        set scan [v_scan $sid [v_tm [list [dict get $o h] [dict get $o2 h]]]]
+        list $scan [v_state $sid] [dict get [v_session $sid] mutual] [v_trust 777] [v_trust 778] [v_count $o scanned]
+    } -result {ok {done {} {}} 0 {trusted 1} {trusted 1} 0}
+
+test verify-a-trust-message-code-without-the-device-key-changes-nothing {a trust message code that does not trust the device's pinned key (another device's key alone, or the device's key distrusted too) is KEY_MISMATCH, one of another account or of OMEMO 0.3 BAD_URI; the session stays ready and no device is trusted or refused} \
+    {*}$v_env -body {
+        set o2 [::drafts_h::other $acc 778]
+        set o3 [::drafts_h::other $acc 779]
+        set o [v_pair 777]
+        set sid [v_started $o]
+        set h [dict get $o h]
+        set h2 [dict get $o2 h]
+        set out {}
+        foreach uri [list [v_tm [list $h2]] [v_tm [list $h2] [list $h]] \
+                [v_tm [list $h $h2] [list $h]] [v_tm [list $h] {} other@example.com] \
+                [v_tm [list $h] {} "" eu.siacs.conversations.axolotl] [v_tm [list $h2] [list [dict get $o3 h]]]] {
+            lappend out [v_scan $sid $uri]
+        }
+        list $out [v_trust 777] [v_trust 778] [v_trust 779] [lindex [v_state $sid] 0]
+    } -result {{KEY_MISMATCH KEY_MISMATCH KEY_MISMATCH BAD_URI BAD_URI KEY_MISMATCH} {undecided 0} {undecided 0} {undecided 0} ready}
+
+test verify-a-refused-trust-message-code-keeps-no-key-for-later {a trust message code refused for want of the device's key keeps none of its keys: a device of ours that comes later with a key it named is not trusted} \
+    {*}$v_env -body {
+        set o [v_pair 777]
+        set sid [v_started $o]
+        set h [v_unseen 778]
+        set scan [v_scan $sid [v_tm [list $h]]]
+        set before [v_held 778]
+        v_comes $h 778
+        list $scan $before [v_held 778]
+    } -result {KEY_MISMATCH none {undecided 0}}
+
+test verify-a-trust-message-code-leaves-a-declined-device-declined {a trust message code that verifies the device and also trusts another own device the user declined verifies the device and leaves the declined one untrusted; an undecided one it names is trusted} \
+    {*}$v_env -body {
+        set o2 [::drafts_h::other $acc 778]
+        set o3 [::drafts_h::other $acc 779]
+        set o [v_pair 777]
+        $::_client omemo trust -jid $acc -device 778 -state untrusted
+        set sid [v_started $o]
+        set scan [v_scan $sid [v_tm [list [dict get $o h] [dict get $o2 h] [dict get $o3 h]]]]
+        list $scan [lindex [v_state $sid] 0] [v_trust 777] [v_trust 778] [v_trust 779]
+    } -result {ok done {trusted 1} {untrusted 0} {trusted 1}}
+
+test verify-a-trust-message-code-verifies-a-declined-session-device {the device the window verifies is verified by its trust message code even when the user declined it before: the comparison is the user's new word for it} \
+    {*}$v_env -body {
+        set o [v_pair 777]
+        $::_client omemo trust -jid $acc -device 777 -state untrusted
+        set sid [v_started $o]
+        list [v_scan $sid [v_tm [list [dict get $o h]]]] [lindex [v_state $sid] 0] [v_trust 777]
+    } -result {ok done {trusted 1}}
+
 # -- glare, manual, the end by time ---------------------------------------------
 
 test verify-glare-the-lower-device-keeps-its-request {both pressed Verify: the device with the lower id answers the other's request conflict and keeps its own; the higher one drops its own and runs the incoming one} \

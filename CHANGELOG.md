@@ -38,6 +38,17 @@ Fixed
   and a store where an answer closed one takes that close's tally). A
   closed poll whose close carries no tally shows the votes read, not an
   earlier answer's count. A late reader still sees the room's count.
+- **A trust-message code refused in the verify window changes nothing.**
+  `verify scan` applied a XEP-0434 trust-message URI before checking it
+  held the key of the device being verified, so a code answered
+  KEY_MISMATCH had already verified the other own devices it named (one
+  the user declined among them) and kept unseen keys to trust their
+  devices on arrival. The code is now read first and refused untouched.
+- **A Trust Message URI no longer lifts a declined device.**
+  `omemo apply_trust_uri` (and the verify window's trust-message code)
+  leaves a device the user declined untrusted, also one declined before
+  its key came; its distrusts still apply, and the keys it keeps for
+  devices yet to come are bounded as a trust message's are.
 
 ## 1.4.0-rc6 — 2026-12-16
 

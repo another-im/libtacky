@@ -198,8 +198,11 @@ without padding. It is on the screen only, never on the wire.
 The scanning device takes a code only if it names this account and
 carries the key pinned there for the session's device (`omemo-sid-<D>`
 equal to the pin); a XEP-0434 trust-message URI (`xmpp:a@x?trust-message;...`)
-is applied with `omemo apply_trust_uri` and must leave that device
-verified. It then marks the shown device verified, and when the code
+must trust that pinned key and not distrust it. Such a URI is read
+before anything is applied: one refused changes no trust and keeps no
+key for a device yet to come. Taken, the rest of its keys are applied
+with `omemo apply_trust_uri` (a device the user declined stays
+declined). It then marks the shown device verified, and when the code
 carries `verify=S` and a `vsec` and its session is `ready`, it sends
 
 ```
