@@ -2779,6 +2779,219 @@ test omemo-client-a-0.3-attach-to-is-not-the-caption-of-a-v2-picture {romeo's pi
         ::test::omemoclient::romeoChat
     } -result {{file {} 0} {text Yes 0}}
 
+# ---- a clear shared pin of a sealed message (since 1.4.0, issue #91) ---------
+#
+# A shared pin (https://ns.another.im/pin/0, chats.tcl) is held to what its
+# message was read under, as a retraction is above: a message read under
+# OMEMO 2 is pinned and unpinned only by a marker sealed under OMEMO 2; one
+# in the clear, or beside a 0.3 ciphertext, is the server's to write. A
+# message read under 0.3 still takes a clear marker, as libtacky sends one
+# where no OMEMO 2 device is reached. The cases after the issue's
+# reproducer (ryoitsu69, 2026-12-16).
+
+namespace eval ::test::omemoclient { variable NS_PIN https://ns.another.im/pin/0 }
+
+# Romeo, a mutual contact, comes up under $p and sends "mango"; answers the
+# id a marker names it by.
+proc ::test::omemoclient::pinMango {p} {
+    variable ROMEO
+    c roster StoreItem [j item -jid $ROMEO -subscription both]
+    set s [romeoUpAndSends $p "mango"]
+    xsearch $s -get @id
+}
+
+# Romeo's marker for $id ($action pin or unpin) in the clear, bodiless as
+# libtacky sends one since 1.3.0: what anyone on the path can write.
+proc ::test::omemoclient::clearPin {id {action pin}} {
+    variable JFULL; variable ROMEO; variable NS_PIN
+    set mid cp[incr ::test::omemoclient::seq]
+    j message -from $ROMEO/garden -to $JFULL -type chat -id $mid {
+        j origin-id -ns urn:xmpp:sid:0 -id $mid
+        j pin -ns $NS_PIN -id $id -action $action
+        j store -ns urn:xmpp:hints
+    }
+}
+
+# The same marker as romeo's device seals it under OMEMO 2, nothing of it
+# beside the ciphertext.
+proc ::test::omemoclient::sealedPin {id {action pin}} {
+    variable JFULL; variable JBARE; variable ROMEO; variable NS_PIN
+    set pt [::tacky::core::xml::write [j envelope -ns urn:xmpp:sce:1 {
+        j content { j pin -ns $NS_PIN -id $id -action $action }
+        j rpad -body abc
+        j time -stamp [clock format [clock seconds] -format %Y-%m-%dT%H:%M:%SZ -gmt 1]
+        j to -jid $JBARE
+        j from -jid $ROMEO
+    }]]
+    set r [$::R encrypt v2 [list $JBARE] [encoding convertto utf-8 $pt]]
+    if {[dict get $r status] ne "ok"} { error "romeo cannot encrypt: $r" }
+    set mid sp[incr ::test::omemoclient::seq]
+    j message -from $ROMEO/garden -to $JFULL -type chat -id $mid {
+        j origin-id -ns urn:xmpp:sid:0 -id $mid
+        j #as-is [::xmpp::client::omemo::encToNode [dict get $r enc]]
+        j encryption -ns urn:xmpp:eme:0 -namespace urn:xmpp:omemo:2 -name OMEMO
+        j store -ns urn:xmpp:hints
+    }
+}
+
+# What is pinned for everyone in romeo's chat after $marker came: each
+# pin's {id by}.
+proc ::test::omemoclient::pinnedAfter {marker} {
+    variable ROMEO
+    c conn feed $marker
+    settleClient
+    lmap p [c chats shared_pins -jid $ROMEO] { list [dict get $p id] [dict get $p by] }
+}
+
+test omemo-client-a-sealed-pin-pins-a-v2-message {romeo's message read under OMEMO 2 and his marker sealed under OMEMO 2: the message is pinned, by romeo} \
+    {*}$::test::omemoclient::common -body {
+        set id [::test::omemoclient::pinMango v2]
+        ::test::omemoclient::pinnedAfter [::test::omemoclient::sealedPin $id]
+    } -match glob -result {{m* romeo@montague.lit}}
+
+test omemo-client-a-clear-pin-pins-a-0.3-message {romeo's message read under 0.3, which seals no marker, and his marker in the clear, as libtacky sends one where no OMEMO 2 device is reached: the message is pinned, by romeo} \
+    {*}$::test::omemoclient::common -body {
+        set id [::test::omemoclient::pinMango legacy]
+        ::test::omemoclient::pinnedAfter [::test::omemoclient::clearPin $id]
+    } -match glob -result {{m* romeo@montague.lit}}
+
+test omemo-client-a-clear-pin-does-not-pin-a-v2-message {a marker with romeo's JID in the clear naming his message read under OMEMO 2 pins nothing (issue #91)} \
+    {*}$::test::omemoclient::common -body {
+        set id [::test::omemoclient::pinMango v2]
+        ::test::omemoclient::pinnedAfter [::test::omemoclient::clearPin $id]
+    } -result {}
+
+test omemo-client-a-pin-beside-a-0.3-ciphertext-does-not-pin-a-v2-message {a marker beside a 0.3 ciphertext that opened to romeo's device (1.2.x's form) proves no more than a clear one: his message read under OMEMO 2 is not pinned by it} \
+    {*}$::test::omemoclient::common -body {
+        set ROMEO $::test::omemoclient::ROMEO
+        set id [::test::omemoclient::pinMango v2]
+        set h [::test::omemoclient::romeoDevice 4343]
+        ::test::omemoclient::romeoLists [list $::test::omemoclient::RDEV 4343] [list $::test::omemoclient::RDEV]
+        ::test::omemoclient::learnJuliet $h legacy
+        set r [$h encrypt legacy [list $::test::omemoclient::JBARE] [encoding convertto utf-8 "pinned a message"]]
+        set marker [j message -from $ROMEO/desk -to $::test::omemoclient::JFULL -type chat -id lp1 {
+            j origin-id -ns urn:xmpp:sid:0 -id lp1
+            j #as-is [::xmpp::client::omemo::encToNode [dict get $r enc]]
+            j encryption -ns urn:xmpp:eme:0 -namespace eu.siacs.conversations.axolotl -name OMEMO
+            j pin -ns $::test::omemoclient::NS_PIN -id $id -action pin
+            j store -ns urn:xmpp:hints
+        }]
+        ::test::omemoclient::pinnedAfter $marker
+    } -result {}
+
+# Romeo's message came under OMEMO 2 and he pinned it with a sealed marker;
+# then an unpin comes, sealed or $how clear. What is pinned before it, and
+# after.
+proc ::test::omemoclient::unpinnedBy {how} {
+    set id [pinMango v2]
+    set before [pinnedAfter [sealedPin $id]]
+    set unpin [if {$how eq "sealed"} { sealedPin $id unpin } else { clearPin $id unpin }]
+    list $before [pinnedAfter $unpin]
+}
+
+test omemo-client-a-sealed-unpin-takes-a-sealed-pin-off {romeo pinned his OMEMO 2 message with a sealed marker and takes the pin off with a sealed one: nothing is pinned after} \
+    {*}$::test::omemoclient::common -body {
+        ::test::omemoclient::unpinnedBy sealed
+    } -match glob -result {{{m* romeo@montague.lit}} {}}
+
+test omemo-client-a-clear-unpin-does-not-take-a-sealed-pin-off {romeo pinned his OMEMO 2 message with a sealed marker; an unpin with his JID in the clear leaves it pinned (issue #91)} \
+    {*}$::test::omemoclient::common -body {
+        ::test::omemoclient::unpinnedBy clear
+    } -match glob -result {{{m* romeo@montague.lit}} {{m* romeo@montague.lit}}}
+
+# A marker that comes before its message (an archive walked backwards, a
+# pin of a message beyond the history held) is kept by its id; a clear one
+# counts only while the message is not known to have come under OMEMO 2.
+test omemo-client-a-clear-pin-waiting-for-its-message-does-not-pin-a-v2-message {a clear marker naming a message not stored yet stands until the message comes; read under OMEMO 2, it is not pinned by it, and a sealed marker waiting so pins its message} \
+    {*}$::test::omemoclient::common -body {
+        set ROMEO $::test::omemoclient::ROMEO
+        c roster StoreItem [j item -jid $ROMEO -subscription both]
+        ::test::omemoclient::up
+        ::test::omemoclient::romeoOffers v2
+        ::test::omemoclient::romeoLearnsJuliet v2
+        set next m[expr {$::test::omemoclient::seq + 2}]
+        set out [list [llength [::test::omemoclient::pinnedAfter [::test::omemoclient::clearPin $next]]]]
+        lappend out [llength [::test::omemoclient::pinnedAfter [::test::omemoclient::romeoSends "mango" v2]]]
+        set next m[expr {$::test::omemoclient::seq + 2}]
+        ::test::omemoclient::pinnedAfter [::test::omemoclient::sealedPin $next]
+        lappend out [llength [::test::omemoclient::pinnedAfter [::test::omemoclient::romeoSends "papaya" v2]]]
+    } -result {1 0 1}
+
+test omemo-client-a-clear-pin-waiting-for-its-message-pins-a-0.3-message {a clear marker naming a message not stored yet pins it when it comes under 0.3} \
+    {*}$::test::omemoclient::common -body {
+        set ROMEO $::test::omemoclient::ROMEO
+        c roster StoreItem [j item -jid $ROMEO -subscription both]
+        ::test::omemoclient::up
+        ::test::omemoclient::romeoOffers legacy
+        ::test::omemoclient::romeoLearnsJuliet legacy
+        set next m[expr {$::test::omemoclient::seq + 2}]
+        ::test::omemoclient::pinnedAfter [::test::omemoclient::clearPin $next]
+        set p [lindex [::test::omemoclient::pinnedAfter [::test::omemoclient::romeoSends "mango" legacy]] 0]
+        list [expr {[lindex $p 0] eq $next}] [lindex $p 1] \
+            [expr {[dict get [lindex [c chats shared_pins -jid $ROMEO] 0] timestamp] > 0}]
+    } -result {1 romeo@montague.lit 1}
+
+test omemo-client-a-clear-unpin-before-its-message-leaves-the-sealed-pin-of-a-v2-message {a sealed pin and then a clear unpin naming a message not stored yet: unpinned while the message is not here, and pinned again once it comes under OMEMO 2, the sealed pin beneath counting} \
+    {*}$::test::omemoclient::common -body {
+        set ROMEO $::test::omemoclient::ROMEO
+        c roster StoreItem [j item -jid $ROMEO -subscription both]
+        ::test::omemoclient::up
+        ::test::omemoclient::romeoOffers v2
+        ::test::omemoclient::romeoLearnsJuliet v2
+        set next m[expr {$::test::omemoclient::seq + 3}]
+        set out [list [llength [::test::omemoclient::pinnedAfter [::test::omemoclient::sealedPin $next]]]]
+        lappend out [llength [::test::omemoclient::pinnedAfter [::test::omemoclient::clearPin $next unpin]]]
+        set p [::test::omemoclient::pinnedAfter [::test::omemoclient::romeoSends "mango" v2]]
+        lappend out [expr {[lindex $p 0 0] eq $next}] [lindex $p 0 1]
+    } -result {1 0 1 romeo@montague.lit}
+
+# Juliet pins romeo's message: the marker's form by the devices reached.
+proc ::test::omemoclient::pinRomeo {} {
+    variable ROMEO
+    c roster StoreItem [j item -jid $ROMEO -subscription both]
+    sendRomeo "mango"
+    set ts [dict get [lindex [romeoRows] end] timestamp]
+    c conn clear
+    c chats pin_shared -jid $ROMEO -id [row_id_of c $ROMEO $ts]
+    settleClient
+    set out ""
+    foreach s [c conn get_written] {
+        if {[dict get $s tag] eq "message" && [xsearch $s -get @to] eq $ROMEO} { set out $s }
+    }
+    return $out
+}
+
+test omemo-client-a-shared-pin-rides-inside-the-v2-envelope {to a peer on OMEMO 2 our marker goes sealed, nothing of it beside the ciphertext} \
+    {*}$::test::omemoclient::common -body {
+        ::test::omemoclient::up
+        ::test::omemoclient::romeoOffers v2
+        set s [::test::omemoclient::pinRomeo]
+        list [::test::omemoclient::shape $s] [::test::omemoclient::tags $s] \
+            [::test::omemoclient::tags [::test::omemoclient::v2Content $s]]
+    } -result [list [list [list v2 [list $::test::omemoclient::RDEV]]] \
+        {origin-id encrypted encryption store} pin]
+
+test omemo-client-a-shared-pin-sealed-with-its-clear-copy-past-a-0.3-device {a peer's device on 0.3 alone beside his OMEMO 2 one: the marker goes sealed for the OMEMO 2 device, which reads that one alone, with its clear copy beside the ciphertext for the 0.3 device; before, it went in the clear alone, which an OMEMO 2 reader no longer takes (issue #91)} \
+    {*}$::test::omemoclient::common -body {
+        ::test::omemoclient::up
+        ::test::omemoclient::romeoDevice 4343
+        ::test::omemoclient::romeoLists [list $::test::omemoclient::RDEV 4343] [list $::test::omemoclient::RDEV]
+        set s [::test::omemoclient::pinRomeo]
+        set target [dict get [lindex [::test::omemoclient::romeoRows] end] origin_id]
+        list [::test::omemoclient::shape $s] [::test::omemoclient::tags $s] \
+            [expr {[xsearch $s pin -ns $::test::omemoclient::NS_PIN -get @id] eq $target}] \
+            [::test::omemoclient::tags [::test::omemoclient::v2Content $s]]
+    } -result [list [list [list v2 [list $::test::omemoclient::RDEV]]] \
+        {origin-id encrypted pin encryption store} 1 pin]
+
+test omemo-client-a-shared-pin-to-0.3-alone-goes-in-the-clear {to a peer on OMEMO 0.3 alone the marker goes in the clear, no ciphertext of nothing} \
+    {*}$::test::omemoclient::common -body {
+        ::test::omemoclient::up
+        ::test::omemoclient::romeoOffers legacy
+        set s [::test::omemoclient::pinRomeo]
+        ::test::omemoclient::tags $s
+    } -result {origin-id pin store}
+
 # Our other device 777 (J2) on our :2 list, keyed to us and to romeo;
 # returns its handle.
 proc ::test::omemoclient::ownPhone {} {

@@ -42,6 +42,20 @@ Fixed
   the correction was sent or seen (its alias). `mark_displayed` names a
   corrected message by the id it came with, which its sender knows on
   every device and in every version.
+- **A clear shared pin no longer pins or unpins a message read under
+  OMEMO 2** (issue #91). A marker of `https://ns.another.im/pin/0` was
+  judged by its sender alone, so one in the clear with the contact's or a
+  moderator's address, which the server can write, set or took off the
+  pin of a message that came sealed. A message read under OMEMO 2 now
+  takes only a marker sealed under OMEMO 2, as a retraction since
+  1.4.0-rc6; one read under 0.3 or in the clear still takes a clear one.
+  A clear marker naming a message not stored yet counts only until that
+  message turns out to have come under OMEMO 2, and leaves the sealed
+  state beneath it. Where a chat reaches a device on 0.3 alone beside
+  OMEMO 2 ones, a shared pin now goes sealed for the OMEMO 2 devices with
+  its clear copy beside the ciphertext, instead of in the clear alone,
+  which a 1.4.0 reader would refuse for such a message; a 1.3.x or
+  earlier 1.4.0 candidate's clear marker there no longer counts for it.
 - **A corrected room message read from the archive is one message again
   (MUC/Sub).** A page of the account's archive with a subscribed room's
   copies was filed before the room had answered its disco#info, so its
