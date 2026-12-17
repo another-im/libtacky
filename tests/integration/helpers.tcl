@@ -416,6 +416,44 @@ proc server_resend_presence {a b {timeout 10000}} {
     }
 }
 
+# Send in room $chat from account $acc (`message send -chat $chat` and
+# $args) and answer the <Confirmed> that carries the row's stanza-id (its
+# -server_id), the one a reply or a thread names the message by. A room's
+# send is confirmed twice when stream management acks it before the room's
+# reflection comes (the ack's <Confirmed> has no server_id, the reflection's
+# tells it again with it): the first <Confirmed> after a send may be the
+# ack's, with no thread to open yet (`thread_id` answers ""), or the
+# reflection of the send before, which a test then took for this one and
+# corrected the wrong message. This waits for this row's, by its id.
+proc server_room_send {acc chat args} {
+    set seen [testwait::Flag ""]
+    set tag [tacky listen message <Confirmed> -acc $acc -jid $chat \
+        [list apply {{v argsL} { lappend $v $argsL }} $seen]]
+    try {
+        set ts [[tacky client $acc] message send -chat $chat {*}$args]
+        set id [row_id $acc $chat $ts]
+        set until [expr {[clock milliseconds] + 15000}]
+        while 1 {
+            foreach ev [set $seen] {
+                if {[dict getdef $ev -id ""] eq $id && [dict getdef $ev -server_id ""] ne ""} {
+                    return $ev
+                }
+            }
+            if {[clock milliseconds] >= $until} {
+                error "server_room_send: no <Confirmed> with a stanza-id for $id in $chat"
+            }
+            set tick [testwait::Flag]
+            set t [after 100 [list set $tick 1]]
+            vwait $tick
+            after cancel $t
+            unset $tick
+        }
+    } finally {
+        tacky unlisten $tag
+        unset -nocomplain $seen
+    }
+}
+
 # Displayed text of a derived message dict: the text body or a media caption.
 # "" for a retracted tombstone, which carries no content.
 proc ::test::helpers::msgText {msg} {

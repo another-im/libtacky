@@ -211,9 +211,12 @@ namespace eval ::test::muc_threads_int {
     # counts one reply (the 1.4.0-rc6 report: the thread view showed the
     # answer twice, the original and a second bubble with the corrected
     # words, for the replies the archive gave).
+    # Not on MongooseIM: its rooms stamp no occupant ids (XEP-0421), so a
+    # correction read from the archive is tied to no proven author and is
+    # not applied (as test_muc_edit.tcl's), and the reply stays as sent.
     test muc-int-threads-a-corrected-reply-from-the-archive \
         {a corrected reply in a thread, read from the room's archive, is one row with the corrected words} \
-        -constraints withServer \
+        -constraints {withServer && notMongoose} \
         -setup { ::test::muc_threads_int::bringUp
                  ::test::muc_threads_int::joinRoom $::test::muc_threads_int::JULIET juliet 1 } \
         -cleanup { ::test::muc_threads_int::cleanup } \
@@ -223,14 +226,12 @@ namespace eval ::test::muc_threads_int {
             variable ROOM
             variable CHAT
             set j [tacky client $JULIET]
-            set root [awaitEvent message <Confirmed> -acc $JULIET -jid $CHAT {
-                $j message send -chat $CHAT -body "is it in rc6?"
-            }]
+            # Each send's own <Confirmed> with its stanza-id (server_room_send):
+            # the next one on the chat may be the ack's, or the root's again.
+            set root [server_room_send $JULIET $CHAT -body "is it in rc6?"]
             set thread [dict get [$j message thread_id -chat $CHAT \
                 -id [dict get $root -id]] thread]
-            set reply [awaitEvent message <Confirmed> -acc $JULIET -jid $CHAT {
-                $j message send -chat $CHAT -body "yes, it is" -thread $thread
-            }]
+            set reply [server_room_send $JULIET $CHAT -body "yes, it is" -thread $thread]
             $j message edit -chat $CHAT -id [dict get $reply -id] \
                 -body "yes, it is\n— 39s, 3 steps"
             # The correction's echo: archived before Romeo asks.

@@ -14309,8 +14309,10 @@ tacky::type tacky_message {
     # anchored to its root by the id every client already resolves, and the
     # root needs no marking after the fact. P is the thread the message is
     # itself in, "" on the timeline, so a thread opened inside a thread says
-    # where it branched from. T is "" for a message with no id (a send not
-    # yet confirmed), which cannot anchor a thread yet.
+    # where it branched from. T is "" for a message with no id yet, which
+    # cannot anchor a thread: a send not yet confirmed, or in a room one a
+    # stream management ack confirmed before the room's reflection brought
+    # its stanza-id (the reflection tells <Confirmed> again with it).
     tackymethod thread_id {args} {
         set args [$self RowArgs $args]
         array set opts $args

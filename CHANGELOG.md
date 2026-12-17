@@ -1,5 +1,21 @@
 # Changes
 
+## Unreleased
+
+Fixed
+- **The MUC/Sub and thread integration cases of a corrected reply no
+  longer correct the wrong message on a loaded rig.** They took the next
+  `<Confirmed>` of the room's chat as their send's; when stream
+  management acked a send before the room's reflection came, that was the
+  ack's (no stanza-id, so `thread_id` answered "") or the earlier root's
+  told again with its stanza-id, and the test corrected the root with the
+  reply's words: two rows in the thread. The library was right (the second
+  `<Confirmed>` is documented since 1.3.0-rc7) and no user saw a
+  duplicate from it; the cases now wait for their own row's `<Confirmed>`
+  with its stanza-id, and the archive case is skipped on MongooseIM, whose
+  rooms stamp no occupant ids, so a correction read from its archive is
+  tied to no author and is not applied.
+
 ## 1.4.1 — 2026-12-17
 
 A patch of the 1.4 line for the app's 0.10.0; no C ABI change. A

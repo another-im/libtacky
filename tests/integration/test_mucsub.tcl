@@ -338,13 +338,11 @@ namespace eval ::test::mucsub_int {
         variable ROMEO
         variable CHAT
         set r [tacky client $ROMEO]
-        set root [awaitEvent message <Confirmed> -acc $ROMEO -jid $CHAT {
-            $r message send -chat $CHAT -body "is it in rc6?"
-        }]
+        # Each send's own <Confirmed> with its stanza-id (server_room_send):
+        # the next one on the chat may be the ack's, or the root's again.
+        set root [server_room_send $ROMEO $CHAT -body "is it in rc6?"]
         set thread [dict get [$r message thread_id -chat $CHAT -id [dict get $root -id]] thread]
-        set reply [awaitEvent message <Confirmed> -acc $ROMEO -jid $CHAT {
-            $r message send -chat $CHAT -body "yes, it is" -thread $thread
-        }]
+        set reply [server_room_send $ROMEO $CHAT -body "yes, it is" -thread $thread]
         $r message edit -chat $CHAT -id [dict get $reply -id] -body "yes, it is\n— 39s, 3 steps"
         settle 2000
         return $thread
