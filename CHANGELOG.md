@@ -1,6 +1,12 @@
 # Changes
 
-## Unreleased
+## 1.4.1 — 2026-12-17
+
+A patch of the 1.4 line for the app's 0.10.0; no C ABI change. A
+Conversations import can keep the OMEMO identity an account already has
+here, and a host can require that a file uploaded ahead of its message
+goes up encrypted or not at all. The wire schema only gains arguments
+and one answer value changes (`replaced` where 1.4.0 said `imported`).
 
 Added
 - **A Conversations import can keep the OMEMO identity here.**
