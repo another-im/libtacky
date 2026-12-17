@@ -587,7 +587,127 @@ test cebimport-an-other-identity-here-is-not-replaced-unasked \
         list $refused $before [dict get $r omemo] [dict get $r device] [$cl omemo device_id] \
             [expr {[$cl omemo own_fingerprint] eq [$::D fingerprint]}] \
             [dict get [t account get -acc alice@example.com] password]
-    } -result {{TACKY CEB OMEMO_CONFLICT} {0 77} imported 1111 1111 1 other}
+    } -result {{TACKY CEB OMEMO_CONFLICT} {0 77} replaced 1111 1111 1 other}
+
+# An account here with an OMEMO identity of its own (device 77), a peer
+# device pinned to another key than the backup's and refused, a session with
+# it, and a refusal waiting for a device's key: what -omemo keep must leave
+# byte for byte.
+proc ::ceb::identityHere {} {
+    t account add -acc alice@example.com -password other
+    set cl [t client alice@example.com]
+    set acc [$cl account_id]
+    set keys [tacky::omemo::ratchet store new]
+    [$cl store] commit [list \
+        [::tacky::core::storage::op_module_put $acc omemo ratchet \
+            [tacky::omemo::ratchet store to_bytes $keys]] \
+        [::tacky::core::storage::op_module_put_text $acc omemo own {device 77 rotated 0}] \
+        [::tacky::core::storage::op_module_put_text $acc omemo device/romeo@montague.lit/4242 \
+            [dict create key 05[string repeat ab 32] trust untrusted new_key "" proven {legacy} \
+                first_seen 1 last_active 1]] \
+        [::tacky::core::storage::op_module_put $acc omemo session/legacy/romeo@montague.lit/4242 \
+            [string repeat \x01 40]] \
+        [::tacky::core::storage::op_module_put_text $acc omemo pending/carol@example.net/5555 untrusted]]
+    tacky::omemo::ratchet store free $keys
+    $cl omemo reloadIdentity
+    return $cl
+}
+
+# Every OMEMO row of the account, sorted, as stored.
+proc ::ceb::omemoRows {cl} {
+    set out {}
+    foreach {k v} [[$cl store] module_prefix [$cl account_id] omemo] { lappend out [list $k $v] }
+    lsort -index 0 $out
+}
+
+foreach version {2 1} {
+    test cebimport-v$version-keep-imports-the-messages-and-leaves-every-omemo-row-here \
+        "version $version: with -omemo keep over another identity here the messages and chats come in (those that came under OMEMO readable, as Conversations kept them, and marked OMEMO) and every OMEMO row here -- the identity, the device id, the pre-keys, a peer's pinned key and refusal, a session, a pending refusal -- is byte for byte as it was: nothing of the backup's device, sessions or trust; the reply and <ConversationsImported> say kept, device 0" \
+        -setup { set cfg [::ceb::install]; ::ceb::devices } -cleanup { ::ceb::uninstall $cfg } -body {
+            set cl [::ceb::identityHere]
+            set fp [$cl omemo own_fingerprint]
+            set before [::ceb::omemoRows $cl]
+            set rows [::ceb::rows]
+            set content [expr {$version == 2 ? [::ceb::json $rows] : [::ceb::sql $rows]}]
+            set path [::ceb::write [::ceb::seal $version $content]]
+            set r [t account import_conversations_backup -path $path -password $::ceb::PASSWORD \
+                -enable 0 -omemo keep]
+            list [expr {[::ceb::omemoRows $cl] eq $before}] [llength $before] \
+                [$cl omemo device_id] [expr {[$cl omemo own_fingerprint] eq $fp}] \
+                [$cl omemo trustOf romeo@montague.lit 4242] \
+                [dict get $r omemo] [dict get $r device] [dict get $r sessions] [dict get $r devices] \
+                [dict get $r messages] [dict get $r chats] \
+                [lmap {chat from body own sid enc} [::ceb::stored] { if {$enc ne "omemo"} continue; list $body $enc }] \
+                [lsearch -inline -index 1 $::ceb::events <ConversationsImported>]
+        } -result [list 1 5 77 1 untrusted kept 0 0 0 6 2 \
+            {{{first, it's here} omemo} {{a reply} omemo}} \
+            {account <ConversationsImported> -acc alice@example.com -messages 6 -chats 2 -omemo kept -device 0}]
+}
+
+test cebimport-keep-where-no-identity-is-here-takes-none-of-the-backup-s \
+    {-omemo keep into an account made by the import, or one here with no OMEMO identity, writes no OMEMO row at all and says left_out; a backup with no OMEMO says none} \
+    -setup { set cfg [::ceb::install]; ::ceb::devices } -cleanup { ::ceb::uninstall $cfg } -body {
+        set path [::ceb::write [::ceb::seal 2 [::ceb::json [::ceb::rows]]]]
+        set a [t account import_conversations_backup -path $path -password $::ceb::PASSWORD -enable 0 -omemo keep]
+        set cl [t client alice@example.com]
+        set rowsA [llength [::ceb::omemoRows $cl]]
+        t account remove -acc alice@example.com
+        t account add -acc alice@example.com -password other
+        set b [t account import_conversations_backup -path $path -password $::ceb::PASSWORD -enable 0 -omemo keep]
+        set rowsB [llength [::ceb::omemoRows [t client alice@example.com]]]
+        t account remove -acc alice@example.com
+        set plain [::ceb::write [::ceb::seal 2 [::ceb::json [::ceb::rows 0]]]]
+        set c [t account import_conversations_backup -path $plain -password $::ceb::PASSWORD -enable 0 -omemo keep]
+        list [dict get $a omemo] [dict get $a device] [dict get $a messages] $rowsA \
+            [dict get $b omemo] $rowsB [dict get $c omemo]
+    } -result {left_out 0 6 0 left_out 0 none}
+
+test cebimport-omemo-replace-is-replace-omemo-by-its-new-name \
+    {-omemo replace over another identity here replaces it as -replace_omemo 1 does and says replaced; with nothing said the import is still refused OMEMO_CONFLICT, and so it is with -replace_omemo 0} \
+    -setup { set cfg [::ceb::install]; ::ceb::devices } -cleanup { ::ceb::uninstall $cfg } -body {
+        set cl [::ceb::identityHere]
+        set before [::ceb::omemoRows $cl]
+        set path [::ceb::write [::ceb::seal 2 [::ceb::json [::ceb::rows]]]]
+        set refused [list \
+            [::ceb::errorcode { t account import_conversations_backup -path $path -password $::ceb::PASSWORD -enable 0 }] \
+            [::ceb::errorcode { t account import_conversations_backup -path $path -password $::ceb::PASSWORD \
+                -enable 0 -replace_omemo 0 }]]
+        set unchanged [expr {[::ceb::omemoRows $cl] eq $before && [llength [::ceb::stored]] == 0}]
+        set r [t account import_conversations_backup -path $path -password $::ceb::PASSWORD \
+            -enable 0 -omemo replace -replace_omemo 1]
+        list $refused $unchanged [dict get $r omemo] [dict get $r device] [$cl omemo device_id] \
+            [expr {[$cl omemo own_fingerprint] eq [$::D fingerprint]}] \
+            [lsearch -inline -index 1 $::ceb::events <ConversationsImported>]
+    } -result {{{TACKY CEB OMEMO_CONFLICT} {TACKY CEB OMEMO_CONFLICT}} 1 replaced 1111 1111 1 {account <ConversationsImported> -acc alice@example.com -messages 6 -chats 2 -omemo replaced -device 1111}}
+
+test cebimport-contradicting-omemo-choices-are-refused-before-anything \
+    {-omemo keep with -replace_omemo 1, -omemo replace with -replace_omemo 0, an -omemo neither keep nor replace, and a -replace_omemo that is no boolean are each refused before the file is read or anything here changes} \
+    -setup { set cfg [::ceb::install]; ::ceb::devices } -cleanup { ::ceb::uninstall $cfg } -body {
+        set cl [::ceb::identityHere]
+        set before [::ceb::omemoRows $cl]
+        set path [::ceb::write [::ceb::seal 2 [::ceb::json [::ceb::rows]]]]
+        set out {}
+        foreach extra {{-omemo keep -replace_omemo 1} {-omemo replace -replace_omemo 0} {-omemo merge} {-replace_omemo maybe}} {
+            lappend out [list [catch {
+                t account import_conversations_backup -path $path -password $::ceb::PASSWORD -enable 0 {*}$extra
+            } msg] $msg]
+        }
+        lappend out [expr {[::ceb::omemoRows $cl] eq $before}] [llength [::ceb::stored]] \
+            [llength [lsearch -all -index 1 $::ceb::events <ConversationsImportProgress>]]
+    } -result {{1 {-omemo keep and -replace_omemo 1 contradict each other}} {1 {-omemo replace and -replace_omemo 0 contradict each other}} {1 {-omemo must be keep or replace, not "merge"}} {1 {-replace_omemo must be 0 or 1, not "maybe"}} 1 0 0}
+
+test cebimport-inspect-names-the-omemo-device-here \
+    {inspect_conversations_backup says omemo_device: 0 for an account not here, 0 for one here with no OMEMO identity, its device id for one that has one} \
+    -setup { set cfg [::ceb::install]; ::ceb::devices } -cleanup { ::ceb::uninstall $cfg } -body {
+        set path [::ceb::write [::ceb::seal 2 [::ceb::json [::ceb::rows]]]]
+        set a [t account inspect_conversations_backup -path $path]
+        t account add -acc alice@example.com -password other
+        set b [t account inspect_conversations_backup -path $path]
+        t account remove -acc alice@example.com
+        ::ceb::identityHere
+        set c [t account inspect_conversations_backup -path $path]
+        lmap i [list $a $b $c] { list [dict get $i exists] [dict get $i omemo_device] }
+    } -result {{0 0} {1 0} {1 77}}
 
 test cebimport-omemo-rows-are-the-device-s \
     {the import writes the device's identity and pre-keys as one ratchet record (a pre-key whose id a signed pre-key has left out), our device id and the signed pre-key's age, romeo's session, and his device row with its key and the trust the user gave it; carol's identity, with no session to bind it to a device, is counted} \
@@ -680,7 +800,7 @@ test cebimport-a-device-refused-here-is-not-trusted-by-the-backup \
             t account remove -acc alice@example.com
         }
         set out
-    } -result {{imported compromised 0 1 1 {}} {imported untrusted 0 1 1 {}} {imported untrusted 0 1 1 {}}}
+    } -result {{replaced compromised 0 1 1 {}} {imported untrusted 0 1 1 {}} {imported untrusted 0 1 1 {}}}
 
 test cebimport-a-key-pinned-here-is-not-replaced-by-the-backup \
     {a peer device pinned here to another identity key than the backup's keeps its pin and the user's trust though the backup has it VERIFIED: the backup's key is recorded as new_key (an undecided row becomes compromised, as a key change does) and the backup's session with it is left out; a row with the same key keeps its OMEMO 2 key, the protocols that proved it and its earlier first sighting} \

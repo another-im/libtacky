@@ -510,7 +510,7 @@ tacky::type ::tacky::core::wire::jsonify_type {
         account/xml_console     {dict {enabled bool backlog {list {dict {bytes int ts int}}}}}
         debugtap/write          bool
         account/outage_status   {dict {addresses list fetched_at int active bool planned bool beginning int expected_end int messages {map string}}}
-        account/inspect_conversations_backup {dict {version int created int exists bool}}
+        account/inspect_conversations_backup {dict {version int created int exists bool omemo_device int}}
         account/import_conversations_backup {dict {created bool messages int duplicates int chats int skipped int device int sessions int devices int}}
         setting/certificates    {list {dict {trusted_at int ignore_until int ignored_at int expired bool}}}
         setting/trust_certificate {dict {}}

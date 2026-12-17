@@ -80,14 +80,20 @@
 #   error: account doesn't exist
 # tacky::backend account inspect_conversations_backup -path $file
 #   what a Conversations backup (.ceb) says before its password:
-#   {version app jid created exists} (cebimport.tcl)
+#   {version app jid created exists omemo_device} (cebimport.tcl;
+#   omemo_device, since 1.4.1, the device id of the OMEMO identity the
+#   account has here, 0 for none)
 # tacky::backend account import_conversations_backup -path $file -password $pw
-#                            ?-replace_omemo 0|1? ?-enable 0|1?
+#                            ?-omemo keep|replace? ?-replace_omemo 0|1? ?-enable 0|1?
 #   the account, its history and its OMEMO device out of a Conversations
 #   backup (cebimport.tcl); an OMEMO identity of another device here is
 #   kept and the import refused ({TACKY CEB OMEMO_CONFLICT}) unless
-#   -replace_omemo 1. Answers {acc created app messages duplicates chats
-#   skipped omemo device sessions devices}; <ConversationsImported>. With
+#   -omemo replace (or -replace_omemo 1, its older name) replaces it or,
+#   since 1.4.1, -omemo keep imports the messages and chats alone and
+#   leaves every OMEMO row here as it is. Answers {acc created app
+#   messages duplicates chats skipped omemo device sessions devices}
+#   (omemo imported, replaced, kept, left_out or none);
+#   <ConversationsImported>. With
 #   -command (the wire's) it runs as a job that yields to the event loop
 #   between slices of rows and answers -command when it is over,
 #   <ConversationsImportProgress> {acc path phase done total} meanwhile;
@@ -477,7 +483,18 @@ tacky::type tacky_account {
     # here already.
     tackymethod inspect_conversations_backup {args} {
         set info [::tacky_ceb inspect [dict get $args -path]]
-        dict set info exists [$self exists -acc [dict get $info jid]]
+        set jid [dict get $info jid]
+        set exists [$self exists -acc $jid]
+        dict set info exists $exists
+        # The identity here, for a host to offer keep or replace before the
+        # password (what the backup holds is known only after it).
+        set device 0
+        if {$exists && ![$self IsAnonymous $jid]
+                && [$options(-owner) storage state] in {plaintext unlocked}} {
+            set here [::tacky_ceb omemo_here [$options(-owner) client $jid]]
+            if {$here ne ""} { set device [dict get $here device] }
+        }
+        dict set info omemo_device $device
         return $info
     }
 
@@ -488,9 +505,12 @@ tacky::type tacky_account {
     # device -- the same device id and identity, its pre-keys, sessions and
     # the trust of the peers' keys -- made this account's. An account here
     # that has an OMEMO identity of its own keeps it, and the import is
-    # refused ({TACKY CEB OMEMO_CONFLICT}), unless -replace_omemo 1 says to
-    # replace it; one that has the backup's identity already keeps its own
-    # state of it. The account is taken off the network while its store is
+    # refused ({TACKY CEB OMEMO_CONFLICT}), unless -omemo replace (or
+    # -replace_omemo 1) says to replace it, or -omemo keep says to take the
+    # messages and chats alone: then nothing of the backup's OMEMO (device,
+    # pre-keys, sessions, the peers' keys and trust) is written and every
+    # OMEMO row here stays as it was. One that has the backup's identity
+    # already keeps its own state of it. The account is taken off the network while its store is
     # written (disable) and, with -enable 1 (the default), enabled after:
     # the first connect publishes the device's bundle and list. The backup
     # is read and checked whole before anything here changes.
@@ -505,11 +525,12 @@ tacky::type tacky_account {
     # Tcl) it runs in one call and answers the summary, the progress told
     # all the same.
     method import_conversations_backup {args} {
-        array set o {-command "" -onerror "" -replace_omemo 0 -enable 1}
+        array set o {-command "" -onerror "" -replace_omemo "" -omemo "" -enable 1}
         array set o $args
         foreach k {-path -password} {
             if {![info exists o($k)]} { error "$k is required" }
         }
+        set o(-omemo) [CebOmemoChoice $o(-omemo) $o(-replace_omemo)]
         if {$CebBusy} {
             return -code error -errorcode {TACKY CEB BUSY} "a Conversations import is already running"
         }
@@ -550,6 +571,27 @@ tacky::type tacky_account {
         }
     }
 
+    # What -omemo and its older -replace_omemo say together: keep, replace,
+    # or "" (nothing said: a conflict is refused). Both given and not the
+    # same is an error, as is a value neither knows.
+    proc CebOmemoChoice {omemo replace} {
+        if {$omemo ni {"" keep replace}} {
+            error "-omemo must be keep or replace, not \"$omemo\""
+        }
+        if {$replace eq ""} { return $omemo }
+        if {![string is boolean -strict $replace]} {
+            error "-replace_omemo must be 0 or 1, not \"$replace\""
+        }
+        set alias [expr {$replace ? "replace" : ""}]
+        if {$omemo ne "" && $alias ne "" && $omemo ne $alias} {
+            error "-omemo $omemo and -replace_omemo 1 contradict each other"
+        }
+        if {$omemo eq "replace" && $alias eq ""} {
+            error "-omemo replace and -replace_omemo 0 contradict each other"
+        }
+        expr {$omemo ne "" ? $omemo : $alias}
+    }
+
     method CebProgress {path acc phase done total} {
         $options(-owner) emit account <ConversationsImportProgress> -acc $acc -path $path \
             -phase $phase -done $done -total $total
@@ -558,7 +600,7 @@ tacky::type tacky_account {
     method CebImport {o} {
         set path [dict get $o -path]
         set password [dict get $o -password]
-        set replace [string is true -strict [dict get $o -replace_omemo]]
+        set choice [dict get $o -omemo]
         set enable [string is true -strict [dict get $o -enable]]
         set plan [::tacky_ceb read $path $password]
         set jid [dict get $plan jid]
@@ -569,6 +611,9 @@ tacky::type tacky_account {
         }
         set omemo [dict get $plan omemo]
         set mode [expr {$omemo eq "" ? "skip" : "replace"}]
+        # -omemo keep: the backup's OMEMO is left out whatever is here.
+        if {$mode eq "replace" && $choice eq "keep"} { set mode keep }
+        set here ""
         set wasEnabled 0
         if {$exists} {
             set client [$options(-owner) client $jid]
@@ -577,10 +622,12 @@ tacky::type tacky_account {
                 if {[dict get $here device] == [dict get $omemo device]
                         && [dict get $here public] eq [dict get $omemo public]} {
                     set mode keep
-                } elseif {!$replace} {
+                } elseif {$choice ne "replace"} {
                     return -code error -errorcode {TACKY CEB OMEMO_CONFLICT} \
                         "$jid has an OMEMO identity here (device [dict get $here device]) that is not\
                         the backup's (device [dict get $omemo device]); importing would replace it"
+                } else {
+                    set mode replaced
                 }
             }
             set wasEnabled [dict get [$self Row $jid] enabled]
@@ -597,7 +644,8 @@ tacky::type tacky_account {
         ::tacky_ceb::Tick 1
         try {
             set client [$options(-owner) client $jid]
-            set summary [::tacky_ceb apply $client $plan -omemo $mode]
+            set summary [::tacky_ceb apply $client $plan \
+                -omemo [expr {$mode eq "replaced" ? "replace" : $mode}]]
         } on error {msg eo} {
             # What was written stays (the OMEMO rows whole or not at all,
             # the messages so far: a second import adds the rest); the
@@ -606,6 +654,14 @@ tacky::type tacky_account {
             return -options $eo $msg
         }
         ::tacky_ceb::Phase finishing 1
+        # Since 1.4.1: replaced (another identity here gave way to the
+        # backup's), left_out (keep asked where the account has none: the
+        # backup's was not taken and there is none here).
+        if {$mode eq "replaced"} {
+            dict set summary omemo replaced
+        } elseif {$mode eq "keep" && $here eq ""} {
+            dict set summary omemo left_out
+        }
         dict set summary acc $jid
         dict set summary created [expr {!$exists}]
         dict set summary app [dict get $plan app]

@@ -1260,8 +1260,11 @@ Tcl, and go through `store from_bytes` / `session from_bytes` before
 anything is written, so the ratchet vouches for every record; skipped
 message keys and older receiving chains do not convert (libsignal keeps
 derived keys, tacky-omemo seeds) and are lost. A different identity on the
-account is replaced only on `replace_omemo` (the user's word); the same one
-is kept as it is here. A peer device pinned here to another key keeps
+account is replaced only on `omemo replace` / `replace_omemo` (the user's
+word); on `omemo keep` (since 1.4.1) only the messages and chats come and
+no OMEMO row is written, so the identity, sessions and trust here stay
+byte for byte; with neither the import is refused (OMEMO_CONFLICT). The
+same one is kept as it is here. A peer device pinned here to another key keeps
 its pin and trust, the backup's key recorded as new_key and its session
 left out (omemo.tcl invariant 1). The account is disabled while its store is written
 (omemo reloadIdentity reads the rows again) and enabled after. It runs

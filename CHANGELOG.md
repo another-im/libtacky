@@ -1,5 +1,29 @@
 # Changes
 
+## Unreleased
+
+Added
+- **A Conversations import can keep the OMEMO identity here.**
+  `account import_conversations_backup` takes `omemo: keep | replace`
+  (anotherim-js issue #239). `keep`, over an identity of another device
+  here, imports the messages and chats alone: nothing of the backup's
+  OMEMO is written (its device, pre-keys, sessions, its peers' keys and
+  trust), so this account's identity, device id, pre-keys, sessions and
+  every trust row stay byte for byte as they were and none of the
+  importer's trust rules can be weakened; messages that came under OMEMO
+  come in readable, as Conversations kept them decrypted, and marked
+  OMEMO. `replace` is `replace_omemo` 1 by a new name; the two given and
+  contradicting are refused before the file is read, and with nothing said
+  the import is refused OMEMO_CONFLICT as before. `inspect_conversations_backup`
+  answers `omemo_device`, the device id of the identity here (0 for none).
+
+Changed
+- **The import's `omemo` says what happened to the identity here.** The
+  reply and `<ConversationsImported>` say `replaced` where an identity of
+  another device gave way to the backup's (1.4.0 said `imported`), `kept`
+  for `omemo: keep`, and `left_out` for `keep` where the account has no
+  identity (the backup's not taken either).
+
 ## 1.4.0 — 2026-12-17
 
 The 1.4 line: own devices verified by comparison and trusted only so,
