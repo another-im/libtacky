@@ -2882,10 +2882,10 @@ them. Line numbers drift.
   user picks the file and types the password). L3: the TACKY CEB codes
   do not reach a host over the wire (CebJob's `-onerror` passes the
   message alone): keep the messages stable. L4: the PBKDF2/AES-GCM open
-  of up to 256 MiB is one call, Messages sorts a chat with `lsort
-  -command` and no Tick, inspect reads the whole file for its header,
-  peak memory is several times the file, and the MaxPlain check can
-  overshoot by about 64 MiB. L5: a 1:1 incoming row's `counterpart` is
+  of up to 256 MiB is one call and inspect reads the whole file for its
+  header (since 1.4.2 the content is inflated and parsed a slice at a
+  time, a plan's message row is a list, and memory follows the messages
+  kept: about 0.8 KiB a message). L5: a 1:1 incoming row's `counterpart` is
   not checked against the chat's JID. L6: an account removed during the
   decrypt or read yields is made again; `::tacky_ceb::Job` is
   namespace-global while CebBusy is per instance; an outgoing row with

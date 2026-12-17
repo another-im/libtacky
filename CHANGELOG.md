@@ -3,6 +3,19 @@
 ## Unreleased
 
 Fixed
+- **A Conversations backup that inflates past 512 MiB imports.** The
+  import held the whole inflated content as one string and refused more
+  than 512 MiB of it, which a backup of years (Monocles' database of
+  750 MB) passes. The content is now inflated and parsed a slice at a
+  time, a message row is kept only as the few fields stored (a list, not a
+  dict) and read as soon as its chat is known, so memory follows the
+  messages kept, not the file: 2 GiB inflated reads with 40 MiB more at the
+  peak, 200 000 messages with about 160 MiB. The bounds are 8 GiB inflated
+  and 100 times the compressed bytes past 64 MiB (a zip bomb is refused as
+  it inflates), 16 MiB a row or value, 64 MiB a statement of version 1;
+  the TOO_LARGE words name the bound. `<ConversationsImportProgress>`'s
+  `read` phase now counts the compressed bytes taken, and `decrypt` is the
+  AES-GCM open alone.
 - **The MUC/Sub and thread integration cases of a corrected reply no
   longer correct the wrong message on a loaded rig.** They took the next
   `<Confirmed>` of the room's chat as their send's; when stream

@@ -353,6 +353,11 @@ proc ::ceb::stored {} {
         FROM chat_message WHERE kind='message' ORDER BY timestamp}
 }
 
+# The bodies of a plan's rows of one chat.
+proc ::ceb::bodies {plan chat} {
+    lmap r [dict get $plan chats $chat] { dict get [::tacky_ceb::Unpack $chat $r] body }
+}
+
 proc ::ceb::errorcode {script} {
     if {![catch {uplevel 1 $script} msg opts]} { return "no error: $msg" }
     lrange [dict get $opts -errorcode] 0 2
@@ -413,25 +418,135 @@ test cebimport-what-is-not-a-header-is-refused \
                 [binary format Su 2] \xc0\x80 [::ceb::utf a@b.c] [binary format W 0] $iv $salt]] }]
     } -result {{TACKY CEB FORMAT} {TACKY CEB FORMAT} {TACKY CEB FORMAT}}
 
+# A backup whose content is written as it is made, never held whole:
+# `produce` is called with a command prefix that takes the next piece of
+# the JSON (or SQL) text, the pieces gzipped as they come and sealed.
+proc ::ceb::sealStreamed {version produce} {
+    variable PASSWORD
+    variable ME
+    set iv [tacky::crypto::random 12]
+    set salt [tacky::crypto::random 16]
+    set key [tacky::crypto::pbkdf2 sha-1 [encoding convertto utf-8 $PASSWORD] $salt 1024 16]
+    set ::ceb::gz [zlib stream gzip]
+    set ::ceb::zipped ""
+    set ::ceb::plain 0
+    {*}$produce [list apply {{piece} {
+        set b [encoding convertto utf-8 $piece]
+        incr ::ceb::plain [string length $b]
+        $::ceb::gz put $b
+        append ::ceb::zipped [$::ceb::gz get]
+    }}]
+    $::ceb::gz finalize
+    append ::ceb::zipped [$::ceb::gz get]
+    $::ceb::gz close
+    set zipped $::ceb::zipped
+    unset ::ceb::zipped ::ceb::gz
+    string cat [header $version Conversations $ME 1764000000000 $iv $salt] \
+        [tacky::crypto::aead_seal $key $iv "" $zipped]
+}
+
+# The process's peak resident memory (KiB), "" where /proc does not say.
+proc ::ceb::peakKiB {} {
+    if {[catch {open /proc/self/status} fh]} { return "" }
+    set text [read $fh]
+    close $fh
+    if {[regexp -line {^VmHWM:\s+([0-9]+)} $text -> kib]} { return $kib }
+    return ""
+}
+
 test cebimport-the-bounds-hold \
-    {a file past MaxFile is refused before it is read, content inflating past MaxPlain is refused as it inflates, a JSON row past MaxRow is refused} \
-    -cleanup {
-        set ::tacky_ceb::MaxFile [expr {256 * 1024 * 1024}]
-        set ::tacky_ceb::MaxPlain [expr {512 * 1024 * 1024}]
-        set ::tacky_ceb::MaxRow [expr {16 * 1024 * 1024}]
+    {a file past MaxFile is refused before it is read, content inflating past MaxPlain is refused as it inflates with the bound in its words, a JSON row past MaxRow is refused} \
+    -setup {
+        set saved [lmap v {MaxFile MaxPlain MaxRow} { set ::tacky_ceb::$v }]
+    } -cleanup {
+        foreach v {MaxFile MaxPlain MaxRow} x $saved { set ::tacky_ceb::$v $x }
     } -body {
         set path [::ceb::write [::ceb::seal 2 [::ceb::json [::ceb::rows 0]]]]
         set ::tacky_ceb::MaxFile 100
-        set a [::ceb::errorcode { ::tacky_ceb read $path $::ceb::PASSWORD }]
-        set ::tacky_ceb::MaxFile [expr {256 * 1024 * 1024}]
+        catch { ::tacky_ceb read $path $::ceb::PASSWORD } a opts
+        set a [list [lrange [dict get $opts -errorcode] 0 2] $a]
+        set ::tacky_ceb::MaxFile [lindex $saved 0]
         set bomb [::ceb::write [::ceb::seal 2 "\[[string repeat { } 3000000]\]"]]
-        set ::tacky_ceb::MaxPlain 1000000
-        set b [::ceb::errorcode { ::tacky_ceb read $bomb $::ceb::PASSWORD }]
-        set ::tacky_ceb::MaxPlain [expr {512 * 1024 * 1024}]
+        set ::tacky_ceb::MaxPlain [expr {2 * 1024 * 1024}]
+        catch { ::tacky_ceb read $bomb $::ceb::PASSWORD } b opts
+        set b [list [lrange [dict get $opts -errorcode] 0 2] $b]
+        set ::tacky_ceb::MaxPlain [lindex $saved 1]
         set ::tacky_ceb::MaxRow 200
         set c [::ceb::errorcode { ::tacky_ceb read $path $::ceb::PASSWORD }]
         list $a $b $c
-    } -result {{TACKY CEB TOO_LARGE} {TACKY CEB TOO_LARGE} {TACKY CEB TOO_LARGE}}
+    } -result {{{TACKY CEB TOO_LARGE} {the backup file is larger than 100 bytes, the most this reads}} {{TACKY CEB TOO_LARGE} {the backup is larger than 2 MiB unpacked, the most this reads}} {TACKY CEB TOO_LARGE}}
+
+test cebimport-a-zip-bomb-is-refused-by-its-ratio \
+    {content that inflates past MaxRatio times its compressed bytes (beyond the floor) is refused as it inflates, whatever MaxPlain allows: 200 MiB of blanks packed into a fraction of a MiB} \
+    -body {
+        set bomb [::ceb::write [::ceb::sealStreamed 2 {apply {{put} {
+            {*}$put "\["
+            set blanks [string repeat " " [expr {1024 * 1024}]]
+            for {set i 0} {$i < 200} {incr i} { {*}$put $blanks }
+            {*}$put "\]"
+        }}}]]
+        set small [expr {[file size $bomb] < 1024 * 1024}]
+        catch { ::tacky_ceb read $bomb $::ceb::PASSWORD } msg opts
+        list $small [lrange [dict get $opts -errorcode] 0 2] $msg
+    } -result {1 {TACKY CEB TOO_LARGE} {the backup unpacks to more than 100 times its size, which no backup does}}
+
+test cebimport-rows-cut-anywhere-read-the-same \
+    {the text is read a slice at a time: with slices of a few characters and a few compressed bytes, both versions' rows (strings, escapes, multi-byte characters and quotes cut at every place) read as they do whole} \
+    -setup {
+        set saved [list $::tacky_ceb::Slice $::tacky_ceb::Put]
+    } -cleanup {
+        lassign $saved ::tacky_ceb::Slice ::tacky_ceb::Put
+    } -body {
+        set body "пäß \U0001F600 \"q\" \\ 'it''s' ;) (,) \[x\]"
+        set out {}
+        foreach version {2 1} {
+            set rows [concat {*}[lmap {t v} [::ceb::rows 0] {
+                if {$t eq "messages" && [dict get $v uuid] eq "m3"} {
+                    dict set v body $body
+                    dict set v edited "x中y"
+                }
+                list $t $v
+            }]]
+            set text [expr {$version == 2 ? [::ceb::json $rows] : [::ceb::sql $rows]}]
+            set path [::ceb::write [::ceb::seal $version $text]]
+            lassign $saved ::tacky_ceb::Slice ::tacky_ceb::Put
+            set whole [::tacky_ceb read $path $::ceb::PASSWORD]
+            set same 1
+            foreach slice {1 2 3 7} put {1 5 13 64} {
+                set ::tacky_ceb::Slice $slice
+                set ::tacky_ceb::Put $put
+                if {[::tacky_ceb read $path $::ceb::PASSWORD] ne $whole} { set same 0 }
+            }
+            lappend out $same [expr {$body in [::ceb::bodies $whole $::ceb::ROMEO]}]
+        }
+        set out
+    } -result {1 1 1 1}
+
+test cebimport-a-backup-past-the-old-512-mib-reads \
+    {a backup inflating to 600 MiB (10 000 messages, each with 60 KiB in a column the import does not read, part of it random so it packs as real history does) reads whole under the default bounds, its content never held whole: the process's peak grows by far less than the content} \
+    -body {
+        set path [::ceb::write [::ceb::sealStreamed 2 {apply {{put} {
+            set head [::ceb::json [::ceb::rows 0]]
+            {*}$put "[string range $head 0 end-1],"
+            set fill [string repeat "lorem ipsum dolor sit amet " 2300]
+            for {set i 0} {$i < 10000} {incr i} {
+                set pad [string cat [binary encode base64 [tacky::crypto::random 768]] $fill]
+                {*}$put [string cat "{\"table\":\"messages\",\"values\":{\"uuid\":\"f$i\",\"conversationUuid\":\"c-romeo\",\"counterpart\":\"romeo@montague.lit/garden\",\"body\":\"message $i \u00e4\",\"timeSent\":\"" [expr {1710000000000 + $i * 1000}] "\",\"encryption\":\"0\",\"status\":\"0\",\"type\":\"0\",\"read\":\"1\",\"deleted\":\"0\",\"errorMsg\":\"$pad\"}}" [expr {$i < 9999 ? "," : ""}]]
+            }
+            {*}$put "\]"
+        }}}]]
+        set plain $::ceb::plain
+        set before [::ceb::peakKiB]
+        set plan [::tacky_ceb read $path $::ceb::PASSWORD]
+        set after [::ceb::peakKiB]
+        if {$before ne ""} {
+            puts "cebimport: [expr {$plain >> 20}] MiB inflated from [expr {[file size $path] >> 20}] MiB, the peak grew [expr {($after - $before) >> 10}] MiB"
+        }
+        set bodies [::ceb::bodies $plan $::ceb::ROMEO]
+        list [expr {$plain > 600 * 1024 * 1024}] [expr {[file size $path] < $::tacky_ceb::MaxFile}] \
+            [llength $bodies] [lindex $bodies end] \
+            [expr {$before eq "" || $after - $before < 256 * 1024}]
+    } -result [list 1 1 10004 "message 9999 \u00e4" 1]
 
 test cebimport-json-that-is-not-rows-is-refused \
     {version 2: a table Conversations does not export, a column that is no identifier, a value that is an object, rows cut short, something after the array, and a row without its table are each refused} \
@@ -480,7 +595,7 @@ test cebimport-sql-is-read-as-data-never-run \
             ('n','c','x@y.z/r',0123,1700000001000,0,0,0,1,0),\
             ('o','c','x@y.z/r',[string repeat 1234567890 6],1700000002000,0,0,0,1,0);\n"
         set plan [::tacky_ceb read [::ceb::write [::ceb::seal 1 $content]] $::ceb::PASSWORD]
-        lappend out $::ceb::ran [lmap r [dict get $plan chats x@y.z] { dict get $r body }]
+        lappend out $::ceb::ran [::ceb::bodies $plan x@y.z]
     } -result [list FORMAT FORMAT FORMAT FORMAT FORMAT FORMAT TRUNCATED 0 \
         [list {[set ::ceb::ran 1] $::ceb::ran} 0123 [string repeat 1234567890 6]]]
 
