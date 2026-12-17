@@ -3199,3 +3199,138 @@ test omemo-muc-archive-sealed-call-invite-and-retract-are-a-missed-call {the roo
         ::t::mamPage [list $a $b]
         ::t::callRows
     } -result {{call_invite missed}}
+
+# -- A file when the room changes what it is (issue #79) ----------------------
+#
+# A members-only room under OMEMO whose owner switches "Members only" off
+# (XEP-0045 status 104, then a disco#info without muc_membersonly) sends
+# its next text in the clear, and its next file must go the same way: a
+# plain upload with its https url, XEP-0066 OOB and XEP-0447 share, never
+# an aesgcm:// key in a plain message. Before 1.4.0-rc6 the installation
+# setting file_never_plain (on by default) uploaded it encrypted with the
+# key in the clear beside the link.
+
+set ::t::OPEN {http://jabber.org/protocol/muc muc_open muc_nonanonymous
+    urn:xmpp:occupant-id:0 urn:xmpp:sid:0 urn:xmpp:mam:2}
+
+# The room says its configuration changed ($codes on a bodyless groupchat
+# of its own) and answers the disco#info that asks again with $features.
+proc ::t::reconfigure {features codes} {
+    variable ROOM; variable JFULL; variable answered
+    c conn feed [j message -type groupchat -from $ROOM -to $JFULL -id cfg[incr ::t::seq] {
+        j x -ns http://jabber.org/protocol/muc#user {
+            foreach code $codes { j status -code $code }
+        }
+    }]
+    set q ""
+    foreach st [c conn get_written] {
+        if {[dict get $st tag] eq "iq" && [xsearch $st -get @to] eq $ROOM
+                && [xsearch $st query -ns http://jabber.org/protocol/disco#info] ne ""
+                && ![info exists answered([xsearch $st -get @id])]} {
+            set q $st
+        }
+    }
+    if {$q eq ""} { error "the room was not asked again" }
+    set answered([xsearch $q -get @id]) 1
+    c conn feed [j iq -type result -from $ROOM -id [xsearch $q -get @id] {
+        j query -ns http://jabber.org/protocol/disco#info {
+            j identity -category conference -type text -name Lab
+            foreach f $features { j feature -var $f }
+        }
+    }]
+    settle
+}
+
+# send_file of a small picture to the room with the file module's upload
+# held: answers that upload's arguments (its -encrypt, its -command).
+proc ::t::sendFile {} {
+    variable ROOM
+    set dir [file join /tmp omemo_muc_file_[pid]]
+    file mkdir $dir
+    set f [open $dir/a-red-circle.png w]; puts -nonewline $f data; close $f
+    set ::t::uploads {}
+    mock_rename ::tacky_file upload upload.real
+    mock_proc ::tacky_file upload {args} { lappend ::t::uploads $args }
+    try {
+        c message send_file -chat $ROOM?join -path $dir/a-red-circle.png
+    } finally {
+        mock_rename ::tacky_file upload {}
+        mock_rename ::tacky_file upload.real upload
+        file delete -force $dir
+    }
+    lindex $::t::uploads 0
+}
+
+# The upload of `sendFile` done at $url: answers the room's last message.
+proc ::t::uploaded {up url} {
+    {*}[dict get $up -command] $url
+    settle
+    lindex [sent] end
+}
+
+# How a file's message went: {encrypted aesgcmBody oobUrl xep0447Shares}.
+proc ::t::fileShape {s} {
+    list [llength [xsearch $s encrypted]] \
+        [string match aesgcm://* [xsearch $s body -get body]] \
+        [xsearch $s x -ns jabber:x:oob url -get body] \
+        [llength [xsearch $s file-sharing -ns urn:xmpp:sfs:0]]
+}
+
+# The room's messages written in the clear that carry an aesgcm:// url.
+proc ::t::plainKeys {} {
+    llength [lmap s [sent] {
+        if {[llength [xsearch $s encrypted]]
+                || [string first aesgcm:// [::tacky::core::xml::write $s]] < 0} continue
+        set s
+    }]
+}
+
+test omemo-muc-room-no-longer-members-only-sends-its-file-in-the-clear {issue #79: a members-only room under OMEMO that stops being members-only (status 104, then a disco#info without muc_membersonly) sends its next text in the clear and its next file as a plain upload with the https url, OOB and the XEP-0447 share, no aesgcm:// key in a plain message} \
+    {*}$::t::common -body {
+        ::t::privateRoom v2
+        set before [list [c omemo is_enabled -jid $::t::ROOM] \
+            [c message upload_encrypt -chat $::t::ROOM?join]]
+        ::t::reconfigure $::t::OPEN {104}
+        set text [::t::say "in the clear now"]
+        set up [::t::sendFile]
+        set s [::t::uploaded $up https://up.capulet.lit/a-red-circle.png]
+        list $before [dict get [c omemo room_status -jid $::t::ROOM] reasons] \
+            [c omemo is_enabled -jid $::t::ROOM] [c message upload_encrypt -chat $::t::ROOM?join] \
+            [llength [xsearch $text encrypted]] [xsearch $text body -get body] \
+            [dict get $up -encrypt] {*}[::t::fileShape $s] [xsearch $s body -get body] \
+            [dict get [lindex [::t::rows] end] encryption] [::t::plainKeys]
+    } -result {{1 1} not_members_only 0 0 0 {in the clear now} 0 0 0 https://up.capulet.lit/a-red-circle.png 1 https://up.capulet.lit/a-red-circle.png {} 0}
+
+test omemo-muc-room-members-only-again-sends-its-file-encrypted {a room that was opened and is members-only again (status 104) sends its next file encrypted, its aesgcm:// url inside the OMEMO message alone, no OOB or share in the clear} \
+    {*}$::t::common -body {
+        ::t::privateRoom v2
+        ::t::reconfigure $::t::OPEN {104}
+        set mid [c message upload_encrypt -chat $::t::ROOM?join]
+        ::t::reconfigure $::t::PRIVATE {104}
+        set up [::t::sendFile]
+        set s [::t::uploaded $up aesgcm://up.capulet.lit/0123abcd#[string repeat 11 44]]
+        list $mid [c omemo is_enabled -jid $::t::ROOM] [dict get $up -encrypt] \
+            {*}[::t::fileShape $s] [dict get [lindex [::t::rows] end] encryption] [::t::plainKeys]
+    } -result {0 1 1 1 0 {} 0 omemo 0}
+
+test omemo-muc-room-turned-semi-anonymous-sends-its-file-in-the-clear {a members-only room under OMEMO that becomes semi-anonymous (status 173) sends its next file as a plain upload with its share, no aesgcm:// key in a plain message} \
+    {*}$::t::common -body {
+        ::t::privateRoom v2
+        ::t::reconfigure {http://jabber.org/protocol/muc muc_membersonly muc_semianonymous
+            urn:xmpp:occupant-id:0 urn:xmpp:sid:0 urn:xmpp:mam:2} {173}
+        set up [::t::sendFile]
+        set s [::t::uploaded $up https://up.capulet.lit/a-red-circle.png]
+        list [dict get [c omemo room_status -jid $::t::ROOM] reasons] [dict get $up -encrypt] \
+            {*}[::t::fileShape $s] [::t::plainKeys]
+    } -result {anonymous 0 0 0 https://up.capulet.lit/a-red-circle.png 1 0}
+
+test omemo-muc-file-encrypted-before-the-room-opened-never-goes-in-the-clear {a file that went up encrypted while the room was members-only, the room opened before the upload ended, is never written with its aesgcm:// key in a plain message: its row fails} \
+    {*}$::t::common -body {
+        ::t::privateRoom v2
+        set up [::t::sendFile]
+        ::t::reconfigure $::t::OPEN {104}
+        set s [::t::uploaded $up aesgcm://up.capulet.lit/0123abcd#[string repeat 11 44]]
+        set row [lindex [::t::rows] end]
+        list [dict get $up -encrypt] [::t::plainKeys] [dict get $row encryption] \
+            [dict get $row server_status] [dict get $row fail_reason]
+    } -result {1 0 omemo failed encrypt}
