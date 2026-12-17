@@ -1,6 +1,11 @@
 # Changes
 
-## Unreleased
+## 1.4.2 — 2026-12-17
+
+A patch of the 1.4 line for the app's 0.10.2; no C ABI change and no
+change to the wire schema's methods. A Conversations backup of any
+realistic size imports with bounded memory, and two integration suites
+no longer report a duplicate of their own making.
 
 Fixed
 - **A Conversations backup that inflates past 512 MiB imports.** The
