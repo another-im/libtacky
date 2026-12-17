@@ -3334,3 +3334,55 @@ test omemo-muc-file-encrypted-before-the-room-opened-never-goes-in-the-clear {a 
         list [dict get $up -encrypt] [::t::plainKeys] [dict get $row encryption] \
             [dict get $row server_status] [dict get $row fail_reason]
     } -result {1 0 omemo failed encrypt}
+
+# -- upload_file -encrypt 1 when the room changes (anotherim-js issue #259) --
+#
+# A host that puts a file up ahead of its send asks upload_file to keep it
+# encrypted: a room no longer members-only gets nothing uploaded, and one
+# opened after the upload began keeps it encrypted.
+
+# upload_file -encrypt 1 of a small picture to the room with the file
+# module's upload held: answers {code errorcode upload}, the upload's
+# arguments (its -encrypt, its -command) or "" when none was made.
+proc ::t::uploadFileSealed {} {
+    variable ROOM
+    set dir [file join /tmp omemo_muc_upf_[pid]]
+    file mkdir $dir
+    set f [open $dir/a-red-circle.png w]; puts -nonewline $f data; close $f
+    set ::t::uploads {}
+    set ::t::staged NONE
+    mock_rename ::tacky_file upload upload.real
+    mock_proc ::tacky_file upload {args} { lappend ::t::uploads $args }
+    try {
+        set code [catch {c message upload_file -chat $ROOM?join -path $dir/a-red-circle.png \
+            -id -7801 -encrypt 1 \
+            -command [list apply {{d} {set ::t::staged $d}}] \
+            -onerror [list apply {{w} {set ::t::staged [list error $w]}}]} msg opts]
+    } finally {
+        mock_rename ::tacky_file upload {}
+        mock_rename ::tacky_file upload.real upload
+        file delete -force $dir
+    }
+    list $code [expr {$code ? [dict get $opts -errorcode] : ""}] [lindex $::t::uploads 0]
+}
+
+test omemo-muc-upload-file-encrypt-in-a-room-opened-just-before-uploads-nothing {anotherim-js issue #259: upload_file -encrypt 1 for a room that stopped being members-only a moment before is refused {TACKY MESSAGE UPLOAD_CLEAR} and makes no upload, while a members-only room under OMEMO uploads encrypted} \
+    {*}$::t::common -body {
+        ::t::privateRoom v2
+        lassign [::t::uploadFileSealed] code0 ec0 up0
+        ::t::reconfigure $::t::OPEN {104}
+        lassign [::t::uploadFileSealed] code1 ec1 up1
+        list $code0 [dict get $up0 -encrypt] $code1 $ec1 $up1 $::t::staged
+    } -result {0 1 1 {TACKY MESSAGE UPLOAD_CLEAR} {} NONE}
+
+test omemo-muc-upload-file-encrypt-stays-encrypted-when-the-room-opens-during-it {a room that opens while upload_file -encrypt 1 is under way keeps the upload encrypted: answered encrypt 1 with the aesgcm:// url while upload_encrypt now says 0, which tells the host at its send that the url no longer fits the room} \
+    {*}$::t::common -body {
+        ::t::privateRoom v2
+        lassign [::t::uploadFileSealed] code _ up
+        ::t::reconfigure $::t::OPEN {104}
+        set url aesgcm://up.capulet.lit/0123abcd#[string repeat 11 44]
+        {*}[dict get $up -command] $url
+        list $code [dict get $up -encrypt] [dict get $::t::staged encrypt] \
+            [expr {[dict get $::t::staged url] eq $url}] \
+            [c message upload_encrypt -chat $::t::ROOM?join] [::t::plainKeys]
+    } -result {0 1 1 1 0 0}

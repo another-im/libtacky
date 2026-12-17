@@ -9608,9 +9608,15 @@ tacky::type tacky_message {
     # MTProto secret chat or a Matrix chat; and an OTR secret
     # chat as send_file refuses it. Nothing on the server is deleted when
     # the host drops the file instead (XEP-0363 has no delete): the url
-    # is simply never sent.
+    # is simply never sent. With -encrypt 1 (since 1.4.1, anotherim-js
+    # issue #259) the host requires encryption: a chat whose file would go
+    # up in the clear now is refused at once ({TACKY MESSAGE UPLOAD_CLEAR})
+    # and nothing is asked of any server. The mode is read and the upload
+    # committed with no event loop in between, so a room opened a moment
+    # before is refused and one opened after keeps the upload encrypted
+    # (its send re-reads the mode, as every send does).
     method upload_file {args} {
-        array set opts {-chat "" -path "" -name "" -id "" -command "" -onerror ""}
+        array set opts {-chat "" -path "" -name "" -id "" -encrypt 0 -command "" -onerror ""}
         array set opts $args
         set opts(-onerror) [tacky_onerror $client message upload_file \
                 $opts(-command) $opts(-onerror)]
@@ -9627,6 +9633,13 @@ tacky::type tacky_message {
             }
         }
         $self RefuseSecret $chatJid "a file"
+        lassign [$self DeriveAddressing $chatJid] msgType
+        set encMode [$self OutgoingEncMode $chatJid $msgType]
+        set encrypt [$self UploadEncrypt $encMode $chatJid]
+        if {[string is true -strict $opts(-encrypt)] && !$encrypt} {
+            return -code error -errorcode {TACKY MESSAGE UPLOAD_CLEAR} \
+                "upload_file: UPLOAD_CLEAR, the chat's file would go up in the clear; nothing was uploaded"
+        }
         if {![file isfile $path] || ![file readable $path]} {
             $client file SlotFailed $opts(-onerror) "file not readable"
             return
@@ -9635,9 +9648,6 @@ tacky::type tacky_message {
             $client file SlotFailed $opts(-onerror) "file is empty"
             return
         }
-        lassign [$self DeriveAddressing $chatJid] msgType
-        set encMode [$self OutgoingEncMode $chatJid $msgType]
-        set encrypt [$self UploadEncrypt $encMode $chatJid]
         # Read now: the host may drop its copy once the url is in hand.
         set hash ""
         catch {set hash [sha256_file_b64 $path]}

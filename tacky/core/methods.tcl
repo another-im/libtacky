@@ -975,7 +975,7 @@ namespace eval ::tacky::core::wire {
         message/send_location {accuracy double lat double lon double silent bool}
         message/set_caption {mentions list_dict}
         message/threads {general bool light bool}
-        message/upload_file {id int}
+        message/upload_file {encrypt bool id int}
         message/upload_slot {own bool size int}
         microblog/comments {max int}
         microblog/posts {max int}

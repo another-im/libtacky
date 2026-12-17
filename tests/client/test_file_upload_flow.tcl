@@ -1386,6 +1386,70 @@ test message-upload-encrypt-omemo \
         }
     } -result 1
 
+# -- upload_file -encrypt 1 (since 1.4.1, anotherim-js issue #259) ---------------
+#
+# The host requires encryption: a chat whose file would go up in the clear
+# now gets nothing uploaded and the error {TACKY MESSAGE UPLOAD_CLEAR}.
+
+# upload_file -encrypt 1 under upf_stage: answers {code errorcode words}.
+proc upf_stage_sealed {path chat} {
+    set code [catch {upf_stage $path $chat -encrypt 1} msg opts]
+    list $code [expr {$code ? [dict get $opts -errorcode] : ""}] $msg
+}
+
+# Every iq the account wrote (disco, slot), and every PUT handed out.
+proc upf_nothing_asked {} {
+    list [llength [lmap w [$::_client conn get_written] {
+        if {[dict get $w tag] ne "iq"} continue; set w }]] [llength [upf_events <Transfer>]]
+}
+
+test message-upload-file-encrypt-in-a-clear-chat-uploads-nothing \
+    {upload_file -encrypt 1 for a chat whose file goes in the clear is refused at once with errorcode {TACKY MESSAGE UPLOAD_CLEAR}, words naming UPLOAD_CLEAR: no disco, no slot request, no PUT, no answer, nothing sent} \
+    {*}$upf_env -body {
+        $::_client omemo set_enabled -jid bob@test.example.com -value 0
+        lassign [upf_stage_sealed [upf_file pic.png 2048] bob@test.example.com] code ec msg
+        list $code $ec [string match *UPLOAD_CLEAR* $msg] [upf_nothing_asked] $::upf_staged [upf_no_message]
+    } -result {1 {TACKY MESSAGE UPLOAD_CLEAR} 1 {0 0} NONE {0 0}}
+
+test message-upload-file-encrypt-0-is-as-before \
+    {upload_file -encrypt 0 for a chat in the clear uploads in the clear, as without it} \
+    {*}$upf_env -body {
+        $::_client omemo set_enabled -jid bob@test.example.com -value 0
+        upf_stage [upf_file pic.png 2048] bob@test.example.com -encrypt 0
+        upf_serve_disco
+        set req [upf_request urn:xmpp:http:upload:0]
+        upf_serve_slot
+        tacky file transfer_done -id [dict get [lindex [upf_events <Transfer>] 0] -id] -status 201 -error ""
+        list [xsearch $req request -get @size] [dict get $::upf_staged url] [dict get $::upf_staged encrypt]
+    } -result [list 2048 $UPF_GET 0]
+
+test message-upload-file-encrypt-in-an-omemo-chat-uploads-encrypted \
+    {upload_file -encrypt 1 for an OMEMO chat uploads encrypted, as without it: the slot of the ciphertext's size, an aesgcm:// url answered with encrypt 1} \
+    -constraints omemoBuilt {*}$upf_env -body {
+        $::_client omemo set_enabled -jid bob@test.example.com -value 1
+        upf_stage [upf_file pic.png 2048] bob@test.example.com -encrypt 1
+        upf_serve_disco
+        set req [upf_request urn:xmpp:http:upload:0]
+        upf_serve_slot
+        tacky file transfer_done -id [dict get [lindex [upf_events <Transfer>] 0] -id] -status 201 -error ""
+        list [xsearch $req request -get @size] [string match aesgcm://* [dict get $::upf_staged url]] \
+            [dict get $::upf_staged encrypt] [upf_no_message]
+    } -result {2064 1 1 {0 0}}
+
+test message-upload-file-encrypt-for-a-gateway-user-uploads-nothing \
+    {a gateway user's file goes to the gateway's service in the clear by design; upload_file -encrypt 1 for that chat is refused UPLOAD_CLEAR and asks neither the gateway nor our service, while without it the gateway's user is asked for uploads} \
+    {*}$upf_env -body {
+        upf_gw_roster
+        $::_client omemo set_enabled -jid $UPF_GWUSER -value 0
+        set path [upf_file pic.png 2048]
+        lassign [upf_stage_sealed $path $UPF_GWUSER] code ec
+        set nothing [upf_nothing_asked]
+        upf_stage $path $UPF_GWUSER
+        upf_gw_info
+        set req [upf_request urn:xmpp:http:upload:0]
+        list $code $ec $nothing [xsearch $req -get @to]
+    } -result [list 1 {TACKY MESSAGE UPLOAD_CLEAR} {0 0} $UPF_GWUSER]
+
 # -- the host's bytes (-data, since 1.4.0) -------------------------------------
 
 test file-upload-data-goes-up-encrypted-as-an-aesgcm-url \

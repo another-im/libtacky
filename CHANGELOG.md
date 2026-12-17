@@ -16,6 +16,13 @@ Added
   contradicting are refused before the file is read, and with nothing said
   the import is refused OMEMO_CONFLICT as before. `inspect_conversations_backup`
   answers `omemo_device`, the device id of the identity here (0 for none).
+- **`message upload_file` can require encryption.** `encrypt: true`
+  (anotherim-js issue #259) uploads only when the chat's file goes up
+  encrypted at that moment; otherwise nothing is uploaded and the request
+  is refused `{TACKY MESSAGE UPLOAD_CLEAR}` (its words name UPLOAD_CLEAR).
+  A host uploading ahead of "Send unencrypted?" can no longer put a file up
+  in the clear because a room opened between its `upload_encrypt` and the
+  upload.
 
 Changed
 - **The import's `omemo` says what happened to the identity here.** The
