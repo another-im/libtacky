@@ -60,8 +60,11 @@
 # identity row no session names (OMEMO 0.3 binds a device to its key only
 # in the session: such a trust waits for nothing here).
 #
-# Untrusted input: the file is read whole and bounded (MaxFile, then
-# MaxPlain inflated, MaxRow per row or statement); the JSON is walked one
+# Untrusted input: the file is read whole and bounded (MaxFile); its
+# content is inflated and parsed a slice at a time, never held whole, and
+# bounded by MaxPlain in all, by MaxRatio times the compressed bytes (a
+# zip bomb), by MaxRow per row or value and MaxStatement per statement; a
+# message row keeps only the columns read. The JSON is walked one
 # row at a time and a row nested deeper than its `values` is refused; the
 # SQL is tokenised as data -- INSERT [OR IGNORE] INTO <a known table>(names)
 # VALUES(literals) and nothing else -- and never run; base64, protobuf and
@@ -84,9 +87,9 @@
 # connection, the timers and the host's other requests go on meanwhile)
 # and reports where it is: the job's -emit prefix gets {phase done total}
 # at each new phase and at most every ProgressMs within one. The phases,
-# in order: decrypt (the compressed bytes inflated of all of them; the
-# AES-GCM open before it is one call), read (the characters of the rows
-# parsed of all of them), omemo (the sessions checked of all of them),
+# in order: decrypt (the AES-GCM open: 0 of 1, then 1 of 1), read (the
+# compressed bytes inflated and their rows parsed, of all of them), omemo
+# (the sessions checked of all of them),
 # accounts (the account made or taken off the network, the OMEMO rows
 # written: 0 of 1, then 1 of 1), messages (the messages stored of all
 # the backup has to store) and finishing. Outside a job (the suites, a
@@ -121,11 +124,28 @@ namespace eval ::tacky_ceb {
     variable IvLen 12
     variable SaltLen 16
     variable TagLen 16
-    # The most a file may be, and its content inflated; one JSON row or
-    # SQL statement, one value. Variables so a suite proves each bound.
+    # The most a file may be; its content inflated, in all and as a
+    # multiple of the compressed bytes (past a floor: a small backup of
+    # many alike rows packs tight); one JSON row or SQL value, one SQL
+    # statement. The content is read a slice at a time and never held
+    # whole, so MaxPlain bounds the time an import takes, not its memory.
+    # Variables so a suite proves each bound.
     variable MaxFile [expr {256 * 1024 * 1024}]
-    variable MaxPlain [expr {512 * 1024 * 1024}]
+    variable MaxPlain [expr {8 * 1024 * 1024 * 1024}]
+    variable MaxRatio 100
+    variable RatioFloor [expr {64 * 1024 * 1024}]
     variable MaxRow [expr {16 * 1024 * 1024}]
+    variable MaxStatement [expr {64 * 1024 * 1024}]
+    # The inflated characters the parser asks for at a time, and the
+    # compressed bytes handed to zlib at a time (progress moves by them).
+    variable Slice [expr {1024 * 1024}]
+    variable Put 8192
+    # A message row's columns the import reads (MessageRow): the others are
+    # dropped as the row is read, so a backup of years keeps only these.
+    variable MessageColumns {
+        conversationUuid deleted type encryption timeSent status counterpart
+        body serverMsgId remoteMsgId occupantId axolotl_fingerprint uuid read
+    }
     # A header string (the app name, the JID): readUTF's own bound is
     # 65535; nothing real is past a JID's 3071 bytes.
     variable MaxHeaderString 4096
@@ -152,6 +172,13 @@ namespace eval ::tacky_ceb {
     # every Tick yield and report.
     variable SliceMs 15
     variable ProgressMs 250
+    # A plan's message row, a list in this order (Pack, Unpack).
+    variable RowFields {
+        timestamp body attachments server_id encryption eph_ttl own_id origin_id
+        from_jid from_resource occupant_id server_status sender_fp
+    }
+    # The texts the message rows share while a backup is read (Intern).
+    variable Interned {}
     # The job running: {emit PREFIX phase P done D total T told MS slice MS},
     # "" outside one.
     variable Job ""
@@ -229,7 +256,7 @@ proc ::tacky_ceb::ReadFile {path} {
     variable MaxFile
     if {[catch {file size $path} size]} { Fail IO "cannot read $path: $size" }
     if {$size > $MaxFile} {
-        Fail TOO_LARGE "the backup is larger than [expr {$MaxFile >> 20}] MiB, the most this reads"
+        Fail TOO_LARGE "the backup file is larger than [Size $MaxFile], the most this reads"
     }
     if {[catch {open $path rb} fh]} { Fail IO "cannot open $path: $fh" }
     try {
@@ -238,7 +265,7 @@ proc ::tacky_ceb::ReadFile {path} {
         close $fh
     }
     if {[string length $bytes] > $MaxFile} {
-        Fail TOO_LARGE "the backup is larger than [expr {$MaxFile >> 20}] MiB, the most this reads"
+        Fail TOO_LARGE "the backup file is larger than [Size $MaxFile], the most this reads"
     }
     return $bytes
 }
@@ -308,8 +335,8 @@ proc ::tacky_ceb::Inspect {path} {
         jid [jid norm [dict get $h jid]] created [expr {[dict get $h created_ms] / 1000}]
 }
 
-# The plaintext under the password: the GCM tag checked, the gzip member
-# inflated within MaxPlain, as text.
+# The gzip member under the password: the GCM tag checked, the bytes as
+# they are, inflated later a slice at a time (Source, Pull).
 proc ::tacky_ceb::Open {bytes header password} {
     variable Rounds
     variable KeyLen
@@ -321,44 +348,155 @@ proc ::tacky_ceb::Open {bytes header password} {
     if {[catch {tacky::crypto::aead_open $key [dict get $header iv] "" $sealed} zipped]} {
         Fail PASSWORD "the password does not open this backup (or the file is damaged)"
     }
-    unset sealed
-    set plain [Gunzip $zipped]
-    encoding convertfrom -profile replace utf-8 $plain
+    if {[string range $zipped 0 1] ne "\x1f\x8b"} { Format "its content is not gzip" }
+    return $zipped
 }
 
-proc ::tacky_ceb::Gunzip {bytes} {
+# A size in words: "512 MiB", "8 GiB".
+proc ::tacky_ceb::Size {bytes} {
+    if {$bytes >= (1 << 30) && $bytes % (1 << 30) == 0} { return "[expr {$bytes >> 30}] GiB" }
+    if {$bytes >= (1 << 20)} { return "[expr {$bytes >> 20}] MiB" }
+    return "$bytes bytes"
+}
+
+# ---------------------------------------------------------------------------
+# the inflated text, a slice at a time
+# ---------------------------------------------------------------------------
+#
+# The rows are never held whole: a source inflates the gzip member as the
+# parser asks for more and decodes it as UTF-8 (a character cut by a slice
+# waits for the next), and the parser keeps only what it has not read yet.
+# The inflated bytes are bounded three ways: MaxPlain in all, MaxRatio
+# times the compressed bytes past a floor of RatioFloor (a zip bomb is
+# refused after a few seconds of inflating, not hours of parsing), and one
+# row or statement by MaxRow (MaxStatement for a statement of version 1).
+# Progress is the compressed bytes taken of all of them.
+
+# A source over the gzip member `zipped`: a dict the parser keeps
+# ({z stream bytes B n N pos P raw R plain C limit L ratio 0|1 end 0|1}).
+proc ::tacky_ceb::Source {zipped} {
     variable MaxPlain
-    if {[string range $bytes 0 1] ne "\x1f\x8b"} { Format "its content is not gzip" }
-    set out ""
-    set s ""
+    variable MaxRatio
+    variable RatioFloor
+    set n [string length $zipped]
+    set limit [expr {max($RatioFloor, $MaxRatio * $n)}]
+    set ratio [expr {$limit < $MaxPlain}]
+    if {!$ratio} { set limit $MaxPlain }
+    if {[catch {zlib stream gunzip} s]} { Fail TRUNCATED "its content does not inflate ($s)" }
+    dict create z $s bytes $zipped n $n pos 0 raw "" plain 0 limit $limit ratio $ratio \
+        end 0 final 0
+}
+
+proc ::tacky_ceb::SourceClose {srcVar} {
+    upvar 1 $srcVar src
+    if {[dict get $src z] ne ""} {
+        catch {[dict get $src z] close}
+        dict set src z ""
+    }
+    dict set src bytes ""
+}
+
+# At least `want` more characters of the text (fewer at its end), "" once
+# it is over. The gzip member must end: content that stops before it does
+# is TRUNCATED, and bytes after it are not read.
+proc ::tacky_ceb::Pull {srcVar want} {
+    upvar 1 $srcVar src
+    variable MaxRatio
+    variable Put
+    if {[dict get $src end]} { return "" }
+    set s [dict get $src z]
+    set got ""
     set eof 0
     if {[catch {
-        set s [zlib stream gunzip]
-        set n [string length $bytes]
-        for {set pos 0} {$pos < $n && ![$s eof] && [string length $out] <= $MaxPlain} {incr pos 65536} {
-            $s put [string range $bytes $pos [expr {$pos + 65535}]]
-            while {[set piece [$s get]] ne "" && [string length $out] <= $MaxPlain} {
-                append out $piece
+        while {[string length $got] < $want} {
+            set piece [$s get [expr {$want - [string length $got]}]]
+            if {$piece ne ""} {
+                append got $piece
+                continue
             }
-            Tick [expr {min($pos + 65536, $n)}] $n
-        }
-        if {![$s eof] && [string length $out] <= $MaxPlain} {
-            $s finalize
-            while {[set piece [$s get]] ne "" && [string length $out] <= $MaxPlain} {
-                append out $piece
+            if {[$s eof]} { set eof 1; break }
+            set pos [dict get $src pos]
+            set n [dict get $src n]
+            if {$pos < $n} {
+                $s put [string range [dict get $src bytes] $pos [expr {$pos + $Put - 1}]]
+                dict set src pos [set pos [expr {min($pos + $Put, $n)}]]
+                Tick $pos $n
+            } elseif {![dict get $src final]} {
+                dict set src final 1
+                $s finalize
+            } else {
+                break
             }
         }
-        set eof [$s eof]
-        $s close
     } err]} {
-        if {$s ne ""} { catch {$s close} }
+        SourceClose src
         Fail TRUNCATED "its content does not inflate ($err)"
     }
-    if {[string length $out] > $MaxPlain} {
-        Fail TOO_LARGE "the backup inflates past [expr {$MaxPlain >> 20}] MiB, the most this reads"
+    dict incr src plain [string length $got]
+    if {[dict get $src plain] > [dict get $src limit]} {
+        SourceClose src
+        if {[dict get $src ratio]} {
+            Fail TOO_LARGE "the backup unpacks to more than $MaxRatio times its size, which no backup does"
+        }
+        Fail TOO_LARGE "the backup is larger than [Size [dict get $src limit]] unpacked, the most this reads"
     }
-    if {!$eof} { Fail TRUNCATED "its content ends before the gzip member does" }
-    return $out
+    set raw [dict get $src raw]
+    dict set src raw ""
+    append raw $got
+    set short [expr {!$eof && [string length $got] < $want}]
+    unset got
+    # Short of `want` and not at the member's end: the input is over.
+    if {$short} {
+        SourceClose src
+        Fail TRUNCATED "its content ends before the gzip member does"
+    }
+    if {$eof} {
+        SourceClose src
+        dict set src end 1
+        return [encoding convertfrom -profile replace utf-8 $raw]
+    }
+    # A character cut at the slice's end waits for its other bytes.
+    set len [string length $raw]
+    set cut $len
+    for {set k 1} {$k <= 3 && $k <= $len} {incr k} {
+        binary scan [string index $raw end-[expr {$k - 1}]] cu b
+        if {$b < 0x80} break
+        if {$b >= 0xc0} {
+            set need [expr {$b >= 0xf0 ? 4 : $b >= 0xe0 ? 3 : 2}]
+            if {$need > $k} { set cut [expr {$len - $k}] }
+            break
+        }
+    }
+    dict set src raw [string range $raw $cut end]
+    encoding convertfrom -profile replace utf-8 [string range $raw 0 [expr {$cut - 1}]]
+}
+
+# The parser's buffer grown: what it has not read yet ($pos on of $text)
+# and at least as much again (a slice at least), $pos 0 after. 0 at the
+# text's end.
+proc ::tacky_ceb::More {srcVar textVar posVar} {
+    upvar 1 $srcVar src $textVar text $posVar pos
+    variable Slice
+    set want [expr {max($Slice, [string length $text] - $pos)}]
+    set more ""
+    while {$more eq ""} {
+        if {[dict get $src end]} { return 0 }
+        set more [Pull src $want]
+    }
+    set text [string cat [string range $text $pos end] $more]
+    set pos 0
+    return 1
+}
+
+# The character at the first non-blank at or after $pos, $pos moved there;
+# "" at the text's end.
+proc ::tacky_ceb::NextChar {srcVar textVar posVar} {
+    upvar 1 $srcVar src $textVar text $posVar pos
+    while 1 {
+        set pos [SkipWs $text $pos]
+        if {$pos < [string length $text]} { return [string index $text $pos] }
+        if {![More src text pos]} { return "" }
+    }
 }
 
 # ---------------------------------------------------------------------------
@@ -374,7 +512,8 @@ proc ::tacky_ceb::SkipWs {text pos} {
 
 # Where the object opening at $pos closes: the index of its `}`. Strings are
 # skipped by their quotes and escapes; a bracket deeper than the `values`
-# object is refused, so a row's values are scalars.
+# object is refused, so a row's values are scalars. TRUNCATED when the
+# text ends first (the caller reads more and asks again).
 proc ::tacky_ceb::ObjectEnd {text pos} {
     variable MaxRow
     set depth 0
@@ -382,15 +521,21 @@ proc ::tacky_ceb::ObjectEnd {text pos} {
     set limit [expr {$pos + $MaxRow}]
     while 1 {
         if {![regexp -start $i -indices {["\{\}\[\]]} $text m]} {
+            if {[string length $text] > $limit} {
+                Fail TOO_LARGE "a row is larger than [Size $MaxRow]"
+            }
             Fail TRUNCATED "the rows end inside a row"
         }
         set i [lindex $m 0]
-        if {$i > $limit} { Fail TOO_LARGE "a row is larger than [expr {$MaxRow >> 20}] MiB" }
+        if {$i > $limit} { Fail TOO_LARGE "a row is larger than [Size $MaxRow]" }
         switch -- [string index $text $i] {
             "\"" {
                 incr i
                 while 1 {
                     if {![regexp -start $i -indices {["\\]} $text q]} {
+                        if {[string length $text] > $limit} {
+                            Fail TOO_LARGE "a row is larger than [Size $MaxRow]"
+                        }
                         Fail TRUNCATED "the rows end inside a string"
                     }
                     set i [lindex $q 0]
@@ -415,19 +560,26 @@ proc ::tacky_ceb::ObjectEnd {text pos} {
     }
 }
 
-# Version 2: each row of the JSON array handed to `Row`.
-proc ::tacky_ceb::ParseJson {text varName} {
-    upvar 1 $varName doc
-    set n [string length $text]
-    set pos [SkipWs $text 0]
-    if {[string index $text $pos] ne "\["} { Format "its rows are not a JSON array" }
-    set pos [SkipWs $text [expr {$pos + 1}]]
-    if {[string index $text $pos] eq "\]"} {
+# Version 2: each row of the JSON array handed to `Row`, read from the
+# source a slice at a time.
+proc ::tacky_ceb::ParseJson {srcVar varName} {
+    upvar 1 $srcVar src $varName doc
+    set text ""
+    set pos 0
+    if {[NextChar src text pos] ne "\["} { Format "its rows are not a JSON array" }
+    incr pos
+    set c [NextChar src text pos]
+    if {$c eq "\]"} {
         incr pos
     } else {
         while 1 {
-            if {[string index $text $pos] ne "\{"} { Format "a row that is not an object" }
-            set end [ObjectEnd $text $pos]
+            if {$c eq ""} { Fail TRUNCATED "the rows end before the array does" }
+            if {$c ne "\{"} { Format "a row that is not an object" }
+            while {[catch {ObjectEnd $text $pos} end opts]} {
+                if {[dict get $opts -errorcode] ne {TACKY CEB TRUNCATED} || ![More src text pos]} {
+                    return -options $opts $end
+                }
+            }
             if {[catch {tacky::core::json::parse -null "" [string range $text $pos $end]} obj]
                     || [catch {dict size $obj}]} {
                 Format "a row that is not JSON"
@@ -436,111 +588,137 @@ proc ::tacky_ceb::ParseJson {text varName} {
                 Format "a row without exactly a table and its values"
             }
             Row doc [dict get $obj table] [dict get $obj values]
-            set pos [SkipWs $text [expr {$end + 1}]]
-            Tick $pos $n
-            set c [string index $text $pos]
+            Tick [dict get $src pos]
+            set pos [expr {$end + 1}]
+            set c [NextChar src text pos]
             if {$c eq ","} {
-                set pos [SkipWs $text [expr {$pos + 1}]]
+                incr pos
+                set c [NextChar src text pos]
                 continue
             }
             if {$c eq "\]"} { incr pos; break }
-            if {$pos >= $n} { Fail TRUNCATED "the rows end before the array does" }
+            if {$c eq ""} { Fail TRUNCATED "the rows end before the array does" }
             Format "something other than a row between rows"
         }
     }
-    if {[SkipWs $text $pos] != $n} { Format "something after the rows" }
-    Tick $n $n
+    if {[NextChar src text pos] ne ""} { Format "something after the rows" }
 }
 
-# Version 1: INSERT statements read as data. The grammar, case-insensitive
-# in its words:
+# Version 1: INSERT statements read as data, one statement at a time from
+# the source. The grammar, case-insensitive in its words:
 #   INSERT [OR IGNORE] INTO name ( name [, name]* ) VALUES tuple [, tuple]* ;
 #   tuple   ( literal [, literal]* )
 #   literal NULL | -?digits[.digits] | '...' with '' for a quote
-proc ::tacky_ceb::ParseSql {text varName} {
-    upvar 1 $varName doc
+# A statement that does not parse in what has been read yet is read again
+# with more of the text, up to MaxStatement: whatever it says then stands.
+proc ::tacky_ceb::ParseSql {srcVar varName} {
+    upvar 1 $srcVar src $varName doc
+    variable MaxStatement
+    set text ""
+    set pos 0
+    while {[NextChar src text pos] ne ""} {
+        while {[catch {SqlStatement $text $pos} r opts]} {
+            if {[lindex [dict get $opts -errorcode] 2] eq "TOO_LARGE"} { return -options $opts $r }
+            if {[string length $text] - $pos > $MaxStatement} {
+                if {[dict get $opts -errorcode] eq {TACKY CEB TRUNCATED}} {
+                    Fail TOO_LARGE "a statement is larger than [Size $MaxStatement]"
+                }
+                return -options $opts $r
+            }
+            if {![More src text pos]} { return -options $opts $r }
+        }
+        lassign $r pos table rows
+        foreach values $rows { Row doc $table $values }
+        Tick [dict get $src pos]
+    }
+}
+
+# One statement at $pos of $text: {nextPos table rows}, each row a dict of
+# its values by column.
+proc ::tacky_ceb::SqlStatement {text pos} {
     variable MaxRow
     variable MaxTuples
     set n [string length $text]
-    set pos [SkipWs $text 0]
-    while {$pos < $n} {
-        if {![regexp -nocase -start $pos -indices \
-                {\AINSERT\s+(?:OR\s+IGNORE\s+)?INTO\s+([A-Za-z_]+)\s*\(} $text m t]} {
-            Format "a statement that is not an INSERT"
+    if {![regexp -nocase -start $pos -indices \
+            {\AINSERT\s+(?:OR\s+IGNORE\s+)?INTO\s+([A-Za-z_]+)\s*\(} $text m t]} {
+        if {$pos >= $n} { Fail TRUNCATED "the statements end inside a statement" }
+        Format "a statement that is not an INSERT"
+    }
+    set table [string range $text {*}$t]
+    set pos [expr {[lindex $m 1] + 1}]
+    set cols {}
+    while 1 {
+        if {![regexp -start $pos -indices {\A\s*([A-Za-z_]+)\s*([,)])} $text m c sep]} {
+            Format "a column list that does not parse"
         }
-        set table [string range $text {*}$t]
+        lappend cols [string range $text {*}$c]
         set pos [expr {[lindex $m 1] + 1}]
-        set cols {}
+        if {[string range $text {*}$sep] eq ")"} break
+        if {[llength $cols] > 256} { Format "a statement with too many columns" }
+    }
+    if {![regexp -nocase -start $pos -indices {\A\s*VALUES\s*} $text m]} {
+        Format "a statement without VALUES"
+    }
+    set pos [expr {[lindex $m 1] + 1}]
+    set tuples 0
+    set rows {}
+    while 1 {
+        if {[incr tuples] > $MaxTuples} { Format "a statement with too many rows" }
+        if {[string index $text $pos] ne "("} { Format "a row of values that does not parse" }
+        incr pos
+        set vals {}
         while 1 {
-            if {![regexp -start $pos -indices {\A\s*([A-Za-z_]+)\s*([,)])} $text m c sep]} {
-                Format "a column list that does not parse"
+            set pos [SkipWs $text $pos]
+            if {[string index $text $pos] eq "'"} {
+                set start [expr {$pos + 1}]
+                set i $start
+                while 1 {
+                    set q [string first ' $text $i]
+                    if {$q < 0} {
+                        if {$n - $start > $MaxRow} { Fail TOO_LARGE "a value is larger than [Size $MaxRow]" }
+                        Fail TRUNCATED "the statements end inside a string"
+                    }
+                    if {[string index $text $q+1] eq "'"} { set i [expr {$q + 2}]; continue }
+                    break
+                }
+                if {$q - $start > $MaxRow} { Fail TOO_LARGE "a value is larger than [Size $MaxRow]" }
+                lappend vals [string map {'' '} [string range $text $start [expr {$q - 1}]]]
+                set pos [expr {$q + 1}]
+            } elseif {[regexp -nocase -start $pos -indices {\ANULL\M} $text m]} {
+                lappend vals ""
+                set pos [expr {[lindex $m 1] + 1}]
+            } elseif {[regexp -start $pos -indices {\A-?[0-9]+(?:\.[0-9]+)?} $text m]} {
+                # Any run of digits: Conversations writes a value bare
+                # when it is all digits (value.matches("[0-9]+")),
+                # however long -- a message that is one long number.
+                if {[lindex $m 1] - [lindex $m 0] > $MaxRow} {
+                    Fail TOO_LARGE "a value is larger than [Size $MaxRow]"
+                }
+                lappend vals [string range $text {*}$m]
+                set pos [expr {[lindex $m 1] + 1}]
+            } else {
+                if {$pos >= $n} { Fail TRUNCATED "the statements end inside a row" }
+                Format "a value that is not a literal"
             }
-            lappend cols [string range $text {*}$c]
+            if {![regexp -start $pos -indices {\A\s*([,)])} $text m sep]} {
+                if {[SkipWs $text $pos] >= $n} { Fail TRUNCATED "the statements end inside a row" }
+                Format "a row of values that does not parse"
+            }
             set pos [expr {[lindex $m 1] + 1}]
             if {[string range $text {*}$sep] eq ")"} break
-            if {[llength $cols] > 256} { Format "a statement with too many columns" }
         }
-        if {![regexp -nocase -start $pos -indices {\A\s*VALUES\s*} $text m]} {
-            Format "a statement without VALUES"
+        if {[llength $vals] != [llength $cols]} { Format "a row whose values do not match its columns" }
+        set values {}
+        foreach c $cols v $vals { dict set values $c $v }
+        lappend rows $values
+        if {![regexp -start $pos -indices {\A\s*([,;])} $text m sep]} {
+            if {[SkipWs $text $pos] >= $n} { Fail TRUNCATED "the statements end inside a statement" }
+            Format "a statement that does not end"
         }
-        set pos [expr {[lindex $m 1] + 1}]
-        set tuples 0
-        while 1 {
-            if {[incr tuples] > $MaxTuples} { Format "a statement with too many rows" }
-            if {[string index $text $pos] ne "("} { Format "a row of values that does not parse" }
-            incr pos
-            set vals {}
-            while 1 {
-                set pos [SkipWs $text $pos]
-                if {[string index $text $pos] eq "'"} {
-                    set start [expr {$pos + 1}]
-                    set i $start
-                    while 1 {
-                        set q [string first ' $text $i]
-                        if {$q < 0} { Fail TRUNCATED "the statements end inside a string" }
-                        if {[string index $text $q+1] eq "'"} { set i [expr {$q + 2}]; continue }
-                        break
-                    }
-                    if {$q - $start > $MaxRow} { Fail TOO_LARGE "a value is larger than [expr {$MaxRow >> 20}] MiB" }
-                    lappend vals [string map {'' '} [string range $text $start [expr {$q - 1}]]]
-                    set pos [expr {$q + 1}]
-                } elseif {[regexp -nocase -start $pos -indices {\ANULL\M} $text m]} {
-                    lappend vals ""
-                    set pos [expr {[lindex $m 1] + 1}]
-                } elseif {[regexp -start $pos -indices {\A-?[0-9]+(?:\.[0-9]+)?} $text m]} {
-                    # Any run of digits: Conversations writes a value bare
-                    # when it is all digits (value.matches("[0-9]+")),
-                    # however long -- a message that is one long number.
-                    if {[lindex $m 1] - [lindex $m 0] > $MaxRow} {
-                        Fail TOO_LARGE "a value is larger than [expr {$MaxRow >> 20}] MiB"
-                    }
-                    lappend vals [string range $text {*}$m]
-                    set pos [expr {[lindex $m 1] + 1}]
-                } else {
-                    if {$pos >= $n} { Fail TRUNCATED "the statements end inside a row" }
-                    Format "a value that is not a literal"
-                }
-                if {![regexp -start $pos -indices {\A\s*([,)])} $text m sep]} {
-                    if {$pos >= $n} { Fail TRUNCATED "the statements end inside a row" }
-                    Format "a row of values that does not parse"
-                }
-                set pos [expr {[lindex $m 1] + 1}]
-                if {[string range $text {*}$sep] eq ")"} break
-            }
-            if {[llength $vals] != [llength $cols]} { Format "a row whose values do not match its columns" }
-            set values {}
-            foreach c $cols v $vals { dict set values $c $v }
-            Row doc $table $values
-            Tick $pos $n
-            if {![regexp -start $pos -indices {\A\s*([,;])} $text m sep]} {
-                if {[SkipWs $text $pos] >= $n} { Fail TRUNCATED "the statements end inside a statement" }
-                Format "a statement that does not end"
-            }
-            set pos [SkipWs $text [expr {[lindex $m 1] + 1}]]
-            if {[string range $text {*}$sep] eq ";"} break
-        }
+        set pos [SkipWs $text [expr {[lindex $m 1] + 1}]]
+        if {[string range $text {*}$sep] eq ";"} break
     }
-    Tick $n $n
+    list $pos $table $rows
 }
 
 # One row, kept by its table. A table Conversations does not export, or a
@@ -552,6 +730,36 @@ proc ::tacky_ceb::Row {varName table values} {
     if {$table ni $Tables} { Format "a row of the table `[string range $table 0 63]`" }
     foreach c [dict keys $values] {
         if {![regexp {^[A-Za-z_]{1,64}$} $c]} { Format "a column named `[string range $c 0 63]`" }
+    }
+    switch -- $table {
+        messages {
+            # Read now when its chat is known (the account and the
+            # conversations come before the messages in what Conversations
+            # writes): only what the plan keeps of it is held. Else the
+            # columns MessageRow reads, until Plan.
+            if {[dict exists $doc -convs [dict getdef $values conversationUuid ""]]} {
+                dict lappend doc -early [MessageRow $values [dict get $doc -convs] [dict get $doc -me]]
+                return
+            }
+            variable MessageColumns
+            set values [dict filter $values script {k v} { expr {$k in $MessageColumns} }]
+        }
+        accounts {
+            if {![dict exists $doc accounts]} {
+                dict set doc -account [dict getdef $values uuid ""]
+                dict set doc -convs {}
+            } else {
+                # Two accounts: Plan refuses the file.
+                dict unset doc -convs
+            }
+        }
+        conversations {
+            if {[dict exists $doc -convs] && [dict getdef $values accountUuid ""] eq [dict get $doc -account]} {
+                set id [dict getdef $values uuid ""]
+                if {[dict exists $doc -convs $id]} { Format "two conversations with one id" }
+                dict set doc -convs $id $values
+            }
+        }
     }
     dict lappend doc $table $values
 }
@@ -687,30 +895,52 @@ proc ::tacky_ceb::Uint32 {v what} {
 #   omemo     "" (none in the backup) or {device D public P store BYTES
 #             rotated SECS sessions {{jid dev bytes}..} devices {{jid dev
 #             row}..} unbound N dropped_prekeys N sessions_skipped N}
-#   chats     chat -> {row ..} in time order, as messagestore stores them
+#   chats     chat -> {row ..} in time order, each row a list of the
+#             RowFields of what messagestore stores (Unpack makes it the
+#             dict messagestore takes: a dict a row would hold three times
+#             the memory, and a backup of years has a million of them)
 #   read      chat -> the stamp (µs) up to which the user had read
 #   seen      chat -> the stamp up to which a peer displayed ours
 #   skipped   rows not imported (calls, status lines, private messages,
 #             unreadable or deleted messages, files never uploaded)
 proc ::tacky_ceb::Read {path password} {
     variable Job
+    variable Interned
     if {$password eq ""} { Fail PASSWORD "the backup's password must not be empty" }
     set bytes [ReadFile $path]
     set header [ReadHeader $bytes]
     CheckVersion $header
     if {[Running] && ![catch {jid norm [dict get $header jid]} n]} { dict set Job acc $n }
-    Phase decrypt [expr {[string length $bytes] - [dict get $header offset]}]
-    set text [Open $bytes $header $password]
+    Phase decrypt 1
+    set zipped [Open $bytes $header $password]
     unset bytes
-    set doc [dict create]
-    Phase read [string length $text]
-    if {[dict get $header version] == 2} {
-        ParseJson $text doc
-    } else {
-        ParseSql $text doc
+    Tick 1
+    set src [Source $zipped]
+    unset zipped
+    # The rows by table; and while they are read, the account's
+    # conversations so far (-convs), and the messages read as they came
+    # (-early, Row).
+    set doc [dict create -me [jid norm [dict get $header jid]]]
+    Phase read [dict get $src n]
+    set Interned {}
+    try {
+        if {[dict get $header version] == 2} {
+            ParseJson src doc
+        } else {
+            ParseSql src doc
+        }
+    } on error {msg opts} {
+        set Interned {}
+        return -options $opts $msg
+    } finally {
+        SourceClose src
     }
-    unset text
-    set plan [Plan $doc $header $password]
+    unset src
+    try {
+        set plan [Plan doc $header $password]
+    } finally {
+        set Interned {}
+    }
     jlog inform "Conversations backup ([dict get $header app], version [dict get $header version]):\
         [MessageCount $plan] message(s) in [dict size [dict get $plan chats]] chat(s),\
         [dict get $plan skipped] skipped, OMEMO [expr {[dict get $plan omemo] eq "" ? "none" :
@@ -724,7 +954,8 @@ proc ::tacky_ceb::MessageCount {plan} {
     return $n
 }
 
-proc ::tacky_ceb::Plan {doc header password} {
+proc ::tacky_ceb::Plan {docVar header password} {
+    upvar 1 $docVar doc
     set accounts [dict getdef $doc accounts {}]
     if {[llength $accounts] != 1} { Fail ACCOUNT "the backup holds [llength $accounts] accounts, not one" }
     set acc [lindex $accounts 0]
@@ -761,7 +992,13 @@ proc ::tacky_ceb::Plan {doc header password} {
         if {[dict getdef $c accountUuid ""] ne $uuid} continue
         dict set convs [dict getdef $c uuid ""] $c
     }
-    Messages plan $convs [dict getdef $doc messages {}] $me
+    # The message rows leave the doc as they become the plan's: those read
+    # as they came (Row), then the rest.
+    set early [dict getdef $doc -early {}]
+    set rows [dict getdef $doc messages {}]
+    dict unset doc -early
+    dict unset doc messages
+    Messages plan $convs early rows $me
     set mine [lambda {rows uuid} {
         lmap r $rows { if {[dict getdef $r account ""] ne $uuid} continue; set r }
     }]
@@ -779,22 +1016,35 @@ proc ::tacky_ceb::lambda {params body} { list ::apply [list $params $body ::tack
 # ---- messages --------------------------------------------------------------
 
 # Conversations' Message columns into messagestore rows, by chat.
-proc ::tacky_ceb::Messages {planVar convs rows me} {
-    upvar 1 $planVar plan
+proc ::tacky_ceb::Messages {planVar convs earlyVar rowsVar me} {
+    upvar 1 $planVar plan $earlyVar early $rowsVar rows
+    variable RowFields
+    set tsAt [lsearch -exact $RowFields timestamp]
+    set ownAt [lsearch -exact $RowFields own_id]
     set chats [dict create]
     set read [dict create]
     set unreadFrom [dict create]
     set seen [dict create]
     set skipped 0
     set i 0
-    foreach m $rows {
+    set nEarly [llength $early]
+    set count [expr {$nEarly + [llength $rows]}]
+    for {set k 0} {$k < $count} {incr k} {
         if {[incr i] % 200 == 0} { Tick "" }
-        set row [MessageRow $m $convs $me]
+        if {$k < $nEarly} {
+            set row [lindex $early $k]
+            lset early $k {}
+        } else {
+            set m [lindex $rows $k-$nEarly]
+            lset rows $k-$nEarly {}
+            set row [MessageRow $m $convs $me]
+            unset m
+        }
         if {$row eq ""} { incr skipped; continue }
         lassign $row chat r isRead displayed
         dict lappend chats $chat $r
-        set ts [dict get $r timestamp]
-        if {[dict get $r own_id] eq ""} {
+        set ts [lindex $r $tsAt]
+        if {[lindex $r $ownAt] eq ""} {
             # The read point: the newest read message below the oldest
             # unread one (Conversations marks a chat read up to a point).
             if {$isRead} {
@@ -806,20 +1056,20 @@ proc ::tacky_ceb::Messages {planVar convs rows me} {
             dict set seen $chat $ts
         }
     }
+    # In time order, rows of one stamp as they came (lsort is stable).
     dict for {chat rs} $chats {
-        dict set chats $chat [lsort -command [lambda {a b} {
-            expr {[dict get $a timestamp] < [dict get $b timestamp] ? -1 :
-                  [dict get $a timestamp] > [dict get $b timestamp]}
-        }] $rs]
+        dict set chats $chat {}
+        dict set chats $chat [lsort -integer -index $tsAt $rs]
+        unset rs
     }
     dict for {chat from} $unreadFrom {
         if {[dict getdef $read $chat 0] >= $from} {
             # Read below the first unread: the point stops just before it.
             set below 0
             foreach r [dict get $chats $chat] {
-                set t [dict get $r timestamp]
+                set t [lindex $r $tsAt]
                 if {$t >= $from} break
-                if {[dict get $r own_id] eq ""} { set below $t }
+                if {[lindex $r $ownAt] eq ""} { set below $t }
             }
             if {$below} { dict set read $chat $below } else { dict unset read $chat }
         }
@@ -828,6 +1078,28 @@ proc ::tacky_ceb::Messages {planVar convs rows me} {
     dict set plan read $read
     dict set plan seen $seen
     dict incr plan skipped $skipped
+}
+
+# A message row of the plan as a list of RowFields (timestamp first), and
+# back to messagestore's dict under its chat.
+proc ::tacky_ceb::Pack {row} {
+    variable RowFields
+    lmap k $RowFields { dict get $row $k }
+}
+proc ::tacky_ceb::Unpack {chat packed} {
+    variable RowFields
+    set row [dict create chat_jid $chat]
+    foreach k $RowFields v $packed { dict set row $k $v }
+    return $row
+}
+
+# One copy of a text the rows repeat (a chat, a sender, a resource): a
+# backup of years holds a few thousand of them a million times.
+proc ::tacky_ceb::Intern {text} {
+    variable Interned
+    if {[dict exists $Interned $text]} { return [dict get $Interned $text] }
+    if {[dict size $Interned] < 100000} { dict set Interned $text $text }
+    return $text
 }
 
 # One message: {chat row read displayed}, "" for one not imported.
@@ -887,9 +1159,10 @@ proc ::tacky_ceb::MessageRow {m convs me} {
 
     set serverId [{*}$g $m serverMsgId]
     set remoteId [{*}$g $m remoteMsgId]
+    set chat [Intern $chat]
     set row [dict create chat_jid $chat timestamp $ts body $body attachments $attachments \
         server_id $serverId encryption $encryption eph_ttl 0 own_id "" origin_id "" \
-        from_jid "" from_resource "" occupant_id [{*}$g $m occupantId] server_status "" \
+        from_jid "" from_resource "" occupant_id [Intern [{*}$g $m occupantId]] server_status "" \
         sender_fp ""]
     if {$incoming} {
         if {$room} {
@@ -919,8 +1192,10 @@ proc ::tacky_ceb::MessageRow {m convs me} {
         }
         if {$status in {1 3 5 6}} { dict set row server_status failed }
     }
+    dict set row from_jid [Intern [dict get $row from_jid]]
+    dict set row from_resource [Intern [dict get $row from_resource]]
     set isRead [expr {[{*}$g $m read] ni {"" 0}}]
-    list $chat $row $isRead [expr {$status == 8}]
+    list $chat [Pack $row] $isRead [expr {$status == 8}]
 }
 
 # ---- OMEMO -----------------------------------------------------------------
@@ -1220,7 +1495,7 @@ proc ::tacky_ceb::Apply {client plan args} {
     dict for {chat rows} [dict get $plan chats] {
         set stored 0
         for {set i 0} {$i < [llength $rows]} {incr i $Batch} {
-            set batch [lrange $rows $i [expr {$i + $Batch - 1}]]
+            set batch [lmap p [lrange $rows $i [expr {$i + $Batch - 1}]] { Unpack $chat $p }]
             set r [{*}$ms store $batch]
             incr stored [llength [dict get $r inserted]]
             dict incr summary duplicates [expr {[llength $batch] - [llength [dict get $r inserted]]}]
