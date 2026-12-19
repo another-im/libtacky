@@ -325,11 +325,10 @@
 # call carries `gateway` (the identity's type, `telegram`) in <Security> and
 # `list`. Until the gateway's emoji come such a call has no SAS at all
 # (-sas, -sas_emoji and -sas_names empty): our seven cover only the leg to
-# the gateway, which nobody on the other network can compare. And it takes
-# no video it did not start with (RenegBlocked): tackygram bridges
-# Telegram's call as it was set up and refuses a content-add, so set_video
-# on its audio call is <Renegotiated> -rejected at once, before a camera or
-# the screen picker is opened.
+# the gateway, which nobody on the other network can compare. Its contents
+# change as any peer's do (the SAS is the only thing a gateway's call has of
+# its own): a content-add either way is plain XEP-0166, which a gateway
+# takes, or rejects with the call going on as it was.
 #
 # The call tier (the two-tier store). A client built while
 # storage is in its `call` state -- accounts.db open, every <jid>.aps shut,
@@ -2507,8 +2506,7 @@ tacky::type tacky_calls {
     # Whether the call's peer is a gateway's user (its domain's disco#info
     # names an identity of category gateway), asked as the call is made and
     # kept per domain in GatewayDomain: such a call shows no SAS of ours
-    # (SasFields) and takes no content-add (RenegBlocked), the gateway
-    # bridging the contents it started with (tackygram: Telegram's call).
+    # (SasFields), the gateway's network's emoji in its place.
     method LearnGateway {sid} {
         set domain [jid domain [dict get $Calls $sid peer]]
         if {$domain eq ""} return
@@ -5671,7 +5669,6 @@ tacky::type tacky_calls {
     method RenegBlocked {sid} {
         set call [dict get $Calls $sid]
         if {[dict get $call matrix]} { return "a Matrix call does not renegotiate" }
-        if {[dict getdef $call gateway ""] ne ""} { return "a call through a gateway keeps the contents it started with" }
         if {![::tacky::media capability renegotiate]} { return "the media backend does not renegotiate" }
         if {![$self Established $sid]} { return "the session is not established" }
         if {[dict get $call restarting]} { return "an ICE restart is under way" }

@@ -1081,15 +1081,30 @@ proc vn_gateway_call {} {
     return $sid
 }
 
-test video-native-gateway-takes-no-video {a call through a gateway (tackygram bridges the contents it started with): the camera or the screen on its audio call is refused at once, before any screen is asked for or content-add sent} \
+test video-native-gateway-video-as-any-peer {a call through a gateway renegotiates as any peer's: the screen on its audio call opens and goes out as a content-add} \
     {*}$native_env -body {
         vn_screen_caps
         set sid [vn_gateway_call]
         c.calls set_video -sid $sid -on 1 -source screen
-        c.calls set_video -sid $sid -on 1
-        list [vn_calls {add-track attach-video-sender set-video-device set-local-description}] [v_sent] \
-            [v_events $sid <Renegotiated>] [dict get [lindex [c.calls list] 0] gateway]
-    } -result {{} {} {{<Renegotiated> -sid SID -video_local 0 -video_remote 0 -rejected 1 -reason {a call through a gateway keeps the contents it started with}} {<Renegotiated> -sid SID -video_local 0 -video_remote 0 -rejected 1 -reason {a call through a gateway keeps the contents it started with}}} telegram}
+        set asked [vn_calls {add-track attach-video-sender set-local-description}]
+        mockrtc::fire [vn_pc $sid] localDescription sdp $::VIDEO_OFFER sdpType offer
+        list $asked [v_sent] [v_events $sid <Renegotiated>] [dict get [lindex [c.calls list] 0] gateway]
+    } -result {{{add-track video-1 -kind video -direction sendrecv} {attach-video-sender video-1 -device-id screen} {set-local-description -sdp {} -type offer}} {{content-add 1}} {} telegram}
+
+test video-native-gateway-peer-adds-video {a gateway's content-add (tackygram: the Telegram user shares the screen in a voice call) is an offer for the backend, its answer a content-accept, as any peer's} \
+    {*}$native_env -body {
+        set sid [vn_gateway_call]
+        set pc [vn_pc $sid]
+        c.conn feed [v_action $sid content-add [list [v_content responder v1]]]
+        set asked [lmap c [vn_calls] {lindex $c 0}]
+        set offer [v_mlines [vn_remote_sdp offer]]
+        set answer [vsdp [concat [vhead "0 v1" 3] [string map {actpass active} $::AUDIO_SECTION] \
+            [video_section v1 9 active recvonly]]]
+        mockrtc::fire $pc localDescription sdp $answer sdpType answer
+        mockrtc::fire $pc track track peer-v kind video mid v1
+        list $asked $offer [lindex [v_sent] 0] [v_events $sid <Renegotiated>] \
+            [lmap c [vn_calls attach-video-receiver] {lindex $c 1}] [dict get [lindex [c.calls list] 0] gateway]
+    } -result {{set-remote-description set-local-description} {{audio 9 0} {video 9 v1}} {content-accept v1} {{<Renegotiated> -sid SID -video_local 0 -video_remote 1}} peer-v telegram}
 
 test video-native-screen-parent-window {set_video -source screen -parent_window: the backend is told the window the picker comes up over before the screen is opened; the camera tells it nothing} \
     {*}$native_env -body {

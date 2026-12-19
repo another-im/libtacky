@@ -2243,7 +2243,8 @@ answers to the peer's, the Jingle path the page takes (calls.tcl
 "Renegotiation", autoAnswer 0 as for its first answer); Tacky never adds
 a track to the app's pc that is up, nor takes one off. Since
 1.3.0-rc9 a Muji leg renegotiates as a 1:1 call does (calls
-"Renegotiation"); a Matrix call and a gateway's do not (RenegBlocked).
+"Renegotiation"); a Matrix call does not (RenegBlocked); a gateway's
+renegotiates as any peer's.
 
 **Tools and docs (2026-10-07).** `tools/` is the minimum in use:
 `api/api.py` (check, gen, format, handbook) with `tcl.py` (the Tcl reader
