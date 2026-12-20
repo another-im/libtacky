@@ -2746,6 +2746,23 @@ tacky::type tacky_messagestore {
         lmap p [lsort -integer -index 0 $out] { lrange $p 1 end }
     }
 
+    # The chat's corrections waiting for their room's disco#info (message.tcl
+    # ParseCorrection's await_info), oldest first, as {ts patch} pairs,
+    # taken out of the table.
+    method takeAwaitingPatches {chatJid} {
+        set out {}
+        $db transaction {
+            foreach {seq ts patch} [$db eval {SELECT seq, ts, patch FROM message_patch
+                    WHERE account_id=$account AND chat_jid=$chatJid AND kind='edit'
+                    ORDER BY seq}] {
+                if {[catch {dict getdef $patch await_info 0} a] || !$a} continue
+                lappend out [list $ts $patch]
+                $db eval {DELETE FROM message_patch WHERE seq=$seq}
+            }
+        }
+        return $out
+    }
+
     # Whether any patch waits in a chat: one indexed probe, which spares a
     # chat with none (nearly every one, nearly always) the row read and the
     # lookups by each of a stored row's ids (message.tcl OnInserted).

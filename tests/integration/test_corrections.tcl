@@ -449,6 +449,56 @@ namespace eval ::test::corrections_int {
             list [llength [rowsOf $B $chat "room archived one" "room archived two"]] \
                 [dict get $theirs edited]
         } -result {1 1}
+
+    # Issue #102: corrb is offline (a phone asleep) while corra writes in
+    # the room and corrects it three times, as Monocles and Conversations
+    # do (the message's id and origin-id the same, each correction naming
+    # it) or naming it by an id with no origin-id beside it; corrb comes
+    # back, joins again and catches up from the room's archive: one row
+    # with the last words, edited, its forms kept, and no correction a
+    # message of its own. Not on MongooseIM, as above.
+    foreach how {origin id} {
+        test corrections-int-catch-up-after-offline-folds-three-corrections-$how \
+            "a room message corrected three times while the reader was offline (named by [expr {$how eq {origin} ? {its id and origin-id} : {its id alone}}]) is one corrected row after the catch-up" \
+            {*}$common -constraints {withServer notMongoose} \
+            -body {
+                variable A
+                variable B
+                variable ROOM
+                variable TIMEOUT
+                variable how
+                set withOrigin [expr {$how eq "origin"}]
+                joinRoom $A corra 1
+                joinRoom $B corrb
+                set chat $ROOM?join
+                # Something corrb has, so its catch-up walks on from it.
+                writeAndCorrect $chat $chat "before the night" {}
+                tacky account disable -acc $B
+                waitUntil {![[tacky client $B] muc is_joined -jid $ROOM]}
+                settle 1000
+                set base i102-[clock milliseconds]
+                set words {"утром >висит" "утром висит>" "утром висит." "утром висит, да"}
+                set n 0
+                foreach w $words {
+                    set id $base-[incr n]
+                    [tacky client $A] conn writeImmediate [j message -type groupchat -to $ROOM -id $id {
+                        j body -body $w
+                        if {$withOrigin} { j origin-id -ns urn:xmpp:sid:0 -id $id }
+                        if {$n > 1} { j replace -ns urn:xmpp:message-correct:0 -id $base-1 }
+                    }]
+                    settle 300
+                }
+                waitUntil {[llength [rowsOf $A $chat "утром висит, да"]]}
+                tacky account enable -acc $B
+                wait_events [list [list message <CatchupDone> -acc $B -jid ""]] $TIMEOUT
+                catch {[tacky client $B] muc join -jid $ROOM -nick corrb -history {maxstanzas 0}}
+                waitUntil {[llength [rowsOf $B $chat {*}$words]]}
+                settle 2000
+                set theirs [row $B $chat "утром висит, да"]
+                list [llength [rowsOf $B $chat {*}$words]] [dict get $theirs edited] \
+                    [revs $B $chat [dict get $theirs id]]
+            } -result {1 1 {{original {утром >висит}} {edit {утром висит>}} {edit {утром висит.}} {edit {утром висит, да}}}}
+    }
 }
 
 cleanupTests
