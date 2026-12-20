@@ -11404,6 +11404,7 @@ tacky::type tacky_message {
         if {![dict getdef $info fetched 0]} return
         if {[catch {jid norm [jid bare [dict get $args -jid]]} room]} return
         dict set RoomFeatures $room [dict get $info features]
+        $self RetryAwaitingPatches ${room}?join
         $self SettleProvisionalSids $room
         $self ReleaseRoomMarker $room
         $self SettleProvisionalOwn
@@ -16070,11 +16071,6 @@ tacky::type tacky_message {
             }
         }
         set sender [$self resolveSender $chatJid $msgNode]
-        if {[IsRoomChatJid $chatJid] && ![dict get $sender is_own]
-                && [dict get $sender sender_id] eq ""} {
-            return [dict create drop 1]
-        }
-        dict set sender from [xsearch $msgNode -get @from]
         set enc [OpenedBy $plainNode]
         set senderFp [dict getdef $plainNode sender_fp ""]
         set corr [dict create target_id $targetId new_body $body \
@@ -16084,20 +16080,52 @@ tacky::type tacky_message {
             omemo_profiles [dict getdef $plainNode omemo_profile ""] \
             alias_ids [lsort -unique [lsearch -all -inline -not -exact $ids ""]] \
             raw_xml [::tacky::core::xml::write $plainNode]]
+        # A room whose disco#info has not answered on this stream yet
+        # (a fresh stream's join, a subscription's first event) vouches
+        # for no occupant id until it does, and a correction carrying one
+        # read now went by its nick's tenure or by nothing: refused against
+        # its author's row read with the id (a row of its own, issue #102)
+        # or dropped. It waits for the answer (RetryAwaitingPatches), kept
+        # as a pending patch with the stanza its author is read off.
+        if {[IsRoomChatJid $chatJid] && ![dict get $sender is_own]
+                && [stanza_occupant_id $msgNode] ne ""} {
+            regsub {\?join$} $chatJid {} roomJid
+            if {![catch {$client muc InfoAwaited [jid bare $roomJid]} awaited] && $awaited} {
+                dict set corr sender from [xsearch $msgNode -get @from]
+                dict set corr await_info 1
+                dict set corr sender_xml [::tacky::core::xml::write $msgNode]
+                dict set corr archived [expr {[dict getdef $msgNode archived 0] ? 1 : 0}]
+                dict set corr pending 1
+                return $corr
+            }
+        }
+        if {[IsRoomChatJid $chatJid] && ![dict get $sender is_own]
+                && [dict get $sender sender_id] eq ""} {
+            return [dict create drop 1]
+        }
+        dict set sender from [xsearch $msgNode -get @from]
+        dict set corr sender $sender
         lassign [$self PatchTarget $chatJid edit $corr] found row
         if {!$found} {
             dict set corr pending 1
             return $corr
         }
         if {$row eq ""} {
-            # Not its author's to correct. A peer's refused correction stays a
-            # message of its own (its words are theirs), but one from our own
+            # Not its author's to correct (XEP-0308 §5). One from our own
             # other device naming a message we did not write (a peer's live
-            # share, say) would become an outgoing row of words we never sent
-            # as a message: XEP-0308 lets only the author correct, so it is
-            # dropped.
-            if {[dict get $sender is_own]} {
-                jlog inform "correction of '$targetId' in $chatJid from [dict get $sender from] dropped: our own device naming a message not ours"
+            # share, say) would become an outgoing row of words we never
+            # sent as a message, and is dropped. So is a room's correction
+            # that no row it names is its sender's: kept as a message of its
+            # own, every correction its reader could not tie to the
+            # message's author (by a nick that came in after the message,
+            # a row read before the room vouched) showed as a bubble beside
+            # the message, one per correction (issue #102). A peer's other
+            # refusal -- a 1:1 partner naming our message, a correction the
+            # message's encryption does not take (issue #98) -- stays a
+            # message of its own: its words are the sender's.
+            if {[dict get $sender is_own]
+                    || ([IsRoomChatJid $chatJid] && ![$self AuthorsRowNamed $chatJid $corr])} {
+                jlog inform "correction of '$targetId' in $chatJid from [dict get $sender from] dropped: not its author's"
                 return [dict create drop 1]
             }
             return ""
@@ -16129,6 +16157,19 @@ tacky::type tacky_message {
             return {0 ""}
         }
         return {1 ""}
+    }
+
+    # Whether any stored row the correction $corr names is its sender's
+    # (SameAuthor alone, not what its encryption takes).
+    method AuthorsRowNamed {chatJid corr} {
+        foreach row [$messagestore rowsByTarget $chatJid [dict get $corr target_id]] {
+            if {[$self SameAuthor $chatJid [dict get $corr sender] \
+                    [$self RowOccupantId $chatJid $row] [dict get $row from_jid] \
+                    [expr {[dict get $row own_id] ne ""}] [dict get $row timestamp]]} {
+                return 1
+            }
+        }
+        return 0
     }
 
     # The occupant id a room's row is its author's by (XEP-0421): its
@@ -16829,6 +16870,13 @@ tacky::type tacky_message {
             }
             switch -- $kind {
                 edit {
+                    # One waiting for its room's disco#info (ParseCorrection)
+                    # waits on while the answer is out, and is read as its
+                    # author's once it is in.
+                    if {[dict getdef $patch await_info 0]} {
+                        $self RetryAwaitingPatch $chatJid $pts $patch
+                        continue
+                    }
                     if {![$self CorrectionAllowed $chatJid $patch $row]} continue
                     $self ApplyEditVerdict $chatJid $patch
                 }
@@ -16852,6 +16900,53 @@ tacky::type tacky_message {
                 }
             }
         }
+    }
+
+    # The corrections of a room that waited for its disco#info
+    # (ParseCorrection's await_info), read again once it answered (muc
+    # <RoomInfo>, OnMucRoomInfo): their author off the stanza they came in
+    # as the room vouches now (resolveSender), then as any correction --
+    # applied to their author's row, waiting for a row not stored yet,
+    # dropped when no author is to be had or the row is not theirs.
+    method RetryAwaitingPatches {chatJid} {
+        if {![$messagestore hasPendingPatches $chatJid]} return
+        foreach p [$messagestore takeAwaitingPatches $chatJid] {
+            lassign $p pts patch
+            $self RetryAwaitingPatch $chatJid $pts $patch
+        }
+    }
+
+    method RetryAwaitingPatch {chatJid pts patch} {
+        set targetId [dict get $patch target_id]
+        regsub {\?join$} $chatJid {} roomJid
+        if {![catch {$client muc InfoAwaited [jid bare $roomJid]} awaited] && $awaited} {
+            $messagestore addPendingPatch $chatJid $targetId edit $pts $patch
+            return
+        }
+        set node [RawNode [dict getdef $patch sender_xml ""]]
+        if {$node eq ""} return
+        if {[dict getdef $patch archived 0]} { dict set node archived 1 }
+        set sender [$self resolveSender $chatJid $node]
+        set patch [dict remove $patch await_info sender_xml archived sender_key]
+        dict set patch timestamp $pts
+        if {![dict get $sender is_own] && [dict get $sender sender_id] eq ""} {
+            jlog inform "correction of '$targetId' in $chatJid dropped: no author the room vouches for"
+            return
+        }
+        dict set sender from [xsearch $node -get @from]
+        dict set patch sender $sender
+        lassign [$self PatchTarget $chatJid edit $patch] found row
+        if {!$found} {
+            $messagestore addPendingPatch $chatJid $targetId edit $pts \
+                [PendingPatch $chatJid [dict set patch verdict edit]]
+            return
+        }
+        if {$row eq ""} {
+            jlog inform "correction of '$targetId' in $chatJid from [dict get $sender from] dropped: not its author's"
+            return
+        }
+        dict set patch target_ts [dict get $row timestamp]
+        $self ApplyEditVerdict $chatJid $patch
     }
 
     # <Edited> carries a message's whole enriched row so the GUI redraws it

@@ -1,5 +1,21 @@
 # Changes
 
+## Unreleased
+
+Fixed
+- **A room message corrected while the reader was away is one corrected
+  message, not one bubble per correction (issue #102).** A correction its
+  reader could not tie to the message's author was kept as a message of
+  its own: on a fresh stream the room vouches for no XEP-0421 occupant id
+  until its disco#info answers, so a correction read before that (live,
+  the join's history, the room's archive) went by its nick, which came in
+  after the message, and was refused, or by nothing and was dropped. Such
+  a correction now waits for the room's answer and is then applied as its
+  author's; and a room's correction refused as not its author's is
+  dropped, never a row. A correction whose message is not stored yet
+  waits for it, as before, and one whose message never comes is never
+  shown.
+
 ## 1.4.2 — 2026-12-17
 
 A patch of the 1.4 line for the app's 0.10.2; no C ABI change and no

@@ -4107,6 +4107,18 @@ tacky::type tacky_muc {
               && "urn:xmpp:occupant-id:0" in [dict get $info features]}
     }
 
+    # Whether what the room vouches for is not known yet and its answer is
+    # on the way: its disco#info, asked by a join or for a subscription
+    # (SubRoom), has not answered on this stream. Until then
+    # TrustsOccupantId is 0 for a room that may well vouch (issue #102:
+    # a correction read then went by its nick, or by nothing).
+    method InfoAwaited {roomJid} {
+        set roomJid [jid norm $roomJid]
+        if {[dict get [$self InfoOf $roomJid] fetched]} { return 0 }
+        expr {([info exists Rooms($roomJid)] && [dict get $Rooms($roomJid) infoPending])
+              || [info exists SubInfoPending($roomJid)]}
+    }
+
     # Whether the room shows every occupant's real JID to every occupant:
     # its disco#info has answered and lists muc_nonanonymous. A semi-
     # anonymous room (the servers' default) shows them to moderators
