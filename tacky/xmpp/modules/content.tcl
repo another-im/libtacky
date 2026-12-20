@@ -19,6 +19,12 @@
 #   content::contact_card jid name tels -> a checked card, or ""
 #   content::parse_spans msgNode body fbRanges
 #                                     -> the spans of a body as kept
+#   content::cover_spoilers text spans ?aligned?
+#                                     -> text with the words each spoiler of
+#                                        spans covers put out of sight, for a
+#                                        preview tacky writes (a reply's quote,
+#                                        an alert); the whole text when the
+#                                        spans cannot be laid on it
 #   content::spans_fallback msgNode body start end
 #                                     -> 1 when body's [start,end) is a hidden
 #                                        link's ` (href)`, the only fallback
@@ -185,6 +191,48 @@ proc content::duration_words {s} {
 
 namespace eval content {
     variable MAX_SPANS 64
+    # What stands for a spoiler's words in a preview: one length for any, so
+    # the preview does not tell how long they are either.
+    variable SPOILER_COVER "\u2588\u2588\u2588"
+}
+
+# $text with the words every spoiler of $spans covers (spans-0.md, the row's
+# `spans`, other kinds skipped) put out of sight, for the previews tacky
+# writes itself: a reply's quote and an alert's body, which a host shows as
+# they are. $aligned says the spans' offsets are $text's: 0 for words they
+# were not counted on (a correction's earlier form, a caption cut from its
+# file's body), where only the whole text can be covered, and so can it when
+# a spoiler does not fit $text. Overlapping spoilers are one; the text
+# around them stays as it is.
+proc content::cover_spoilers {text spans {aligned 1}} {
+    variable SPOILER_COVER
+    if {[catch {llength $spans}]} { return $text }
+    set ranges {}
+    foreach s $spans {
+        if {[catch {dict getdef $s kind ""} kind] || $kind ne "spoiler"} continue
+        set b [dict getdef $s begin ""]
+        set e [dict getdef $s end ""]
+        if {!$aligned || ![string is entier -strict $b] || ![string is entier -strict $e]
+                || $b < 0 || $e <= $b || $e > [string length $text]} {
+            return $SPOILER_COVER
+        }
+        lappend ranges [list $b $e]
+    }
+    if {![llength $ranges]} { return $text }
+    set out ""
+    set at 0
+    foreach r [lsort -integer -index 0 $ranges] {
+        lassign $r b e
+        if {$e <= $at} continue
+        if {$b < $at} {
+            set at $e
+            continue
+        }
+        append out [string range $text $at [expr {$b - 1}]] $SPOILER_COVER
+        set at $e
+    }
+    append out [string range $text $at end]
+    return $out
 }
 
 # The spans a message carries, moved from the body as sent onto the body

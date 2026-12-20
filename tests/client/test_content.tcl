@@ -174,6 +174,26 @@ test content-spans-link-and-spoiler \
         list [dict get $row content body] [dict get $row spans]
     } -result {{Read the docs now, ending: the butler did it} {{kind link begin 0 end 13 href https://ex.org/d} {kind spoiler begin 27 end 44}}}
 
+test content-cover-spoilers-puts-the-covered-words-out-of-sight \
+    {cover_spoilers puts one cover over each spoiler's words, overlapping ones as one, whatever their length, and leaves links and the rest as they are} \
+    -body {
+        list \
+            [content::cover_spoilers "a bc def g" {{kind spoiler begin 2 end 4} {kind link begin 0 end 1 href https://x.org} {kind spoiler begin 5 end 8}}] \
+            [content::cover_spoilers "abcdefgh" {{kind spoiler begin 1 end 4} {kind spoiler begin 3 end 6}}] \
+            [content::cover_spoilers "abcdefgh" {{kind spoiler begin 1 end 6} {kind spoiler begin 2 end 3}}] \
+            [content::cover_spoilers "plain" {}] \
+            [content::cover_spoilers "plain" {{kind link begin 0 end 5 href https://x.org}}]
+    } -result [list "a \u2588\u2588\u2588 \u2588\u2588\u2588 g" "a\u2588\u2588\u2588gh" "a\u2588\u2588\u2588gh" plain plain]
+
+test content-cover-spoilers-covers-the-whole-text-it-cannot-place-them-on \
+    {words the spans were not counted on, and a spoiler past the text's end, are covered whole; with no spoiler nothing is} \
+    -body {
+        list \
+            [content::cover_spoilers "other words" {{kind spoiler begin 0 end 2}} 0] \
+            [content::cover_spoilers "short" {{kind spoiler begin 2 end 40}}] \
+            [content::cover_spoilers "other words" {{kind link begin 0 end 2 href https://x.org}} 0]
+    } -result [list \u2588\u2588\u2588 \u2588\u2588\u2588 {other words}]
+
 test content-spans-a-fallback-that-is-not-a-links-url-stays \
     {a spans fallback range that is not a hidden link's " (href)" right after it is not stripped: words other clients show are never hidden (interop S6)} \
     {*}$common -body {

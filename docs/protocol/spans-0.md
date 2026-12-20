@@ -54,6 +54,12 @@ every other client; a reader of this extension draws them right.
   dropped.
 - The row's `spans` lists `{kind link|spoiler begin end href?}`.
 - `styled` (XEP-0393) is computed on the same body, so a host overlays both.
+- The previews a reader writes itself, which show the words without the
+  spans (a reply's quote of the message, an alert's text), cover each
+  spoiler's words, so they are not read there before they are tapped.
+  libtacky puts one cover, `███`, for each run of covered words, whatever
+  its length; where it cannot lay the spans on the words it shows (a
+  correction's earlier form, a file's caption) it covers all of them.
 
 ## 5. Security considerations
 

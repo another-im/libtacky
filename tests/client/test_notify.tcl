@@ -442,6 +442,24 @@ test notify-catchup-alerts {a backlog alerts once settled, carrying the true tot
         list [llength $::alerts] [lindex [lindex $::alerts end] 2]
     } -result {3 3}
 
+test notify-catchup-alert-covers-the-words-of-a-spoiler-span {a backlog message with a spoiler over some of its words alerts with them out of sight; a file's caption with one is covered whole} \
+    {*}$notify_common -body {
+        set ts [clock microseconds]
+        $::_client message messagestore store [list \
+            [dict create timestamp $ts chat_jid alice@example.com \
+                from_jid alice@example.com/phone body "ending: the butler did it" \
+                spans {{kind spoiler begin 8 end 25}} \
+                server_id "" own_id "" raw_xml "" server_status ""] \
+            [dict create timestamp [expr {$ts + 1}] chat_jid alice@example.com \
+                from_jid alice@example.com/phone \
+                body "https://up.example.com/a.jpg the butler" \
+                attachments {{url https://up.example.com/a.jpg mime image/jpeg}} \
+                spans {{kind spoiler begin 29 end 39}} \
+                server_id "" own_id "" raw_xml "" server_status ""]]
+        notify_catchup_done alice@example.com
+        lmap a $::alerts {lindex $a 4}
+    } -result [list "ending: \u2588\u2588\u2588" \u2588\u2588\u2588]
+
 test notify-catchup-looking-silent {a backlog for a chat being looked at stays quiet} \
     {*}$notify_common -body {
         tacky chats show -acc $acc -jid alice@example.com

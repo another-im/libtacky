@@ -2112,7 +2112,7 @@ tacky::type tacky_messagestore {
 
     # Newest unread past $floorTs, newest first, as {timestamp mention
     # from_jid body attachments silent origin_id server_id spoiler
-    # spoiler_hint}.
+    # spoiler_hint spans}.
     # A row another device of ours handed over (transferred_from) was read
     # there and never alerts here, though it may stand above the read mark
     # (markTransferredRead stops below a live unread message).
@@ -2121,7 +2121,7 @@ tacky::type tacky_messagestore {
         set limit [Int $limit]
         set out {}
         $db eval [string map [list THREAD_READ [ThreadReadSql chat_message]] {SELECT timestamp, mentions_me, from_jid, body, attachments, silent, origin_id, server_id,
-                spoiler, spoiler_hint FROM chat_message
+                spoiler, spoiler_hint, spans FROM chat_message
             WHERE account_id=$account AND chat_jid=$chatJid AND kind='message' AND attached_ts=0 AND call=''
               AND own_id='' AND retracted=0 AND unreadable='' AND notice='' AND transferred_from=0
               AND timestamp > $floorTs
@@ -2130,7 +2130,7 @@ tacky::type tacky_messagestore {
               AND THREAD_READ
             ORDER BY timestamp DESC LIMIT $limit}] r {
             lappend out [list $r(timestamp) $r(mentions_me) $r(from_jid) $r(body) $r(attachments) $r(silent) \
-                $r(origin_id) $r(server_id) $r(spoiler) $r(spoiler_hint)]
+                $r(origin_id) $r(server_id) $r(spoiler) $r(spoiler_hint) $r(spans)]
         }
         return $out
     }
@@ -6146,10 +6146,14 @@ tacky::type tacky_messagestore {
                 # a correction that came after this reply does not rewrite
                 # the reply's quote (bodyAsOf, from the kept revisions; with
                 # none kept the row's words are all there is).
+                set earlier 0
                 if {$target ne "" && [dict get $target edited_ts] > [dict get $d timestamp]
                         && ![dict get $target retracted]} {
                     set was [$self bodyAsOf $chatJid $targetTs [dict get $d timestamp]]
-                    if {[llength $was]} { set targetBody [lindex $was 0] }
+                    if {[llength $was]} {
+                        set targetBody [lindex $was 0]
+                        set earlier 1
+                    }
                 }
                 set author [ReplyAuthorJid $chatJid $targetFrom]
                 # A room's row with no nick in it (a MUX channel of ours
@@ -6173,6 +6177,19 @@ tacky::type tacky_messagestore {
                 if {$replyKind ne ""} {
                     dict set d reply_kind $replyKind
                     set targetBody $replyWords
+                }
+                # The words a spoiler of spans-0.md covers stay covered in the
+                # quote, which a host shows as it is. The spans are counted on
+                # the row's words as they stand: an earlier form's, and a
+                # file's caption, are covered whole when the message has one.
+                if {$target ne "" && $targetBody ne ""} {
+                    set spans [dict getdef $target spans ""]
+                    if {$replyKind ne ""} {
+                        set cap [$self captionOf $chatJid $targetTs]
+                        if {$cap ne ""} { set spans [concat $spans [dict getdef $cap spans ""]] }
+                    }
+                    set targetBody [content::cover_spoilers $targetBody $spans \
+                        [expr {$replyKind eq "" && !$earlier}]]
                 }
                 # A XEP-0382 spoiler is quoted by its hint alone, never its
                 # words or files.

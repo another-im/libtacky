@@ -1,8 +1,10 @@
-# XEP-0382 spoiler messages, whole messages only: the sends' -spoiler and
+# XEP-0382 spoiler messages, whole messages: the sends' -spoiler and
 # -spoiler_hint (message.tcl SpoilerArgs, BuildMessageStanza's `spoiler`),
 # what a received <spoiler/> makes of a row (ParseSpoiler, live, carbons,
 # the archive, corrections), its alert (notify.tcl SpoilerPreview) and the
-# disco feature. The OMEMO placements are test_omemo_client.tcl's.
+# disco feature. The OMEMO placements are test_omemo_client.tcl's. At the
+# end, the previews tacky writes of a spoiler over some of a message's words
+# (spans-0.md, content::cover_spoilers): a reply's quote and an alert.
 package require tcltest
 namespace import ::tcltest::*
 package require tacky::testhelpers
@@ -246,3 +248,52 @@ test spoiler-a-reply-row-quotes-the-hint-alone {a row replying to a spoiler has 
         set row [sp_latest alice@example.com]
         list [dict get $row reply_kind] [dict get $row reply_body]
     } -result {spoiler movie}
+
+# --- a spoiler over some of the words (spans-0.md) ----------------------------
+
+set NS_SPANS https://ns.another.im/spans/0
+
+test spoiler-a-reply-quote-covers-the-words-of-a-spoiler-span {a row replying to a message with a spoiler over some of its words quotes the rest, the covered words out of sight} \
+    {*}$sp_env -body {
+        $::_client conn feed [j message -type chat -id w1 -from alice@example.com/phone {
+            j body -body "the butler did it, said Ann"
+            j origin-id -ns urn:xmpp:sid:0 -id w1
+            j spans -ns $::NS_SPANS { j spoiler -start 4 -end 17 }
+        }]
+        $::_client conn feed [j message -type chat -id w2 -from alice@example.com/phone {
+            j body -body "no!"
+            j reply -ns urn:xmpp:reply:0 -to alice@example.com -id w1
+        }]
+        set row [sp_latest alice@example.com]
+        list [dict getdef $row reply_kind -] [dict get $row reply_body]
+    } -result [list - "the \u2588\u2588\u2588, said Ann"]
+
+test spoiler-a-reply-quoting-an-earlier-form-covers-it-whole {a reply quoting what a message said before its correction covers the whole quote when the message has a spoiler span: the spans are counted on its words as they stand now} \
+    {*}$sp_env -body {
+        $::_client conn feed [j message -type chat -id v1 -from alice@example.com/phone {
+            j body -body "the butler did it"
+            j origin-id -ns urn:xmpp:sid:0 -id v1
+            j spans -ns $::NS_SPANS { j spoiler -start 4 -end 17 }
+        }]
+        $::_client conn feed [j message -type chat -id v2 -from alice@example.com/phone {
+            j body -body "really?"
+            j reply -ns urn:xmpp:reply:0 -to alice@example.com -id v1
+        }]
+        after 2
+        $::_client conn feed [j message -type chat -id v3 -from alice@example.com/phone {
+            j body -body "in the end, the gardener did it"
+            j replace -ns urn:xmpp:message-correct:0 -id v1
+            j spans -ns $::NS_SPANS { j spoiler -start 16 -end 31 }
+        }]
+        set row [sp_latest alice@example.com]
+        list [dict get $row content body] [dict get $row reply_body]
+    } -result [list really? \u2588\u2588\u2588]
+
+test spoiler-an-alert-covers-the-words-of-a-spoiler-span {a message with a spoiler over some of its words alerts with the rest, the covered words out of sight, and says no spoiler: the message itself is none} \
+    {*}$sp_env -body {
+        $::_client conn feed [j message -type chat -id u1 -from alice@example.com/phone {
+            j body -body "ending: the butler did it"
+            j spans -ns $::NS_SPANS { j spoiler -start 8 -end 25 }
+        }]
+        set ::alerts
+    } -result [list [list "ending: \u2588\u2588\u2588" 0]]

@@ -618,9 +618,9 @@ tacky::type tacky_notify {
             $opts(-jid) [$self Floor] $CatchupBurstMax]
         foreach row [lreverse $rows] {
             lassign $row ts mention fromJid body attachments silent originId serverId \
-                spoiler spoilerHint
+                spoiler spoilerHint spans
             if {![$self ShouldNotify $opts(-jid) $mention]} continue
-            set preview [if {$spoiler eq "1"} {SpoilerPreview $spoilerHint} else {RowPreview $body $attachments}]
+            set preview [if {$spoiler eq "1"} {SpoilerPreview $spoilerHint} else {RowPreview $body $attachments $spans}]
             # The ids, as a live alert's (OnNew): a host that showed the
             # push for the message tells of it once.
             $self Notify [dict create jid $opts(-jid) ts $ts mention $mention \
@@ -675,8 +675,15 @@ tacky::type tacky_notify {
         set content [dict get $msg content]
         # A logged call has nothing to quote; the front end words it.
         if {[dict get $content type] eq "call"} { return "" }
+        # A spoiler of spans-0.md over some of the words keeps them covered.
+        # Its offsets are the row's words; a file's caption may come from
+        # elsewhere (a caption sent apart, the file's own body), so it is
+        # covered whole when the message has one.
         foreach key {body caption} {
-            if {[dict exists $content $key]} { return [dict get $content $key] }
+            if {[dict exists $content $key]} {
+                return [content::cover_spoilers [dict get $content $key] \
+                    [dict getdef $msg spans ""] [expr {$key eq "body"}]]
+            }
         }
         return ""
     }
@@ -688,8 +695,11 @@ tacky::type tacky_notify {
         return Spoiler
     }
 
-    proc RowPreview {body attachments} {
-        if {[llength $attachments] == 0} { return $body }
-        return [attachment_caption $body $attachments]
+    # A stored row's: its words, or its file's caption cut from them. The
+    # spans are counted on the words, so the caption is covered whole when
+    # a spoiler is among them (ContentPreview).
+    proc RowPreview {body attachments {spans ""}} {
+        if {[llength $attachments] == 0} { return [content::cover_spoilers $body $spans] }
+        return [content::cover_spoilers [attachment_caption $body $attachments] $spans 0]
     }
 }
