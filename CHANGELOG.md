@@ -3,6 +3,16 @@
 ## Unreleased
 
 Fixed
+- **A message kept sealed while the main tier is closed names its sender
+  by the name it carries.** The call tier has no roster, so a host told of
+  a locked device's message (`notify <Sealed>`) only by its address: a
+  Telegram contact through the gateway came up on the lock screen as
+  "1332845929" (the owner's report of 2026-12-21). `<Sealed>` now carries
+  `name`, the XEP-0172 `<nick/>` a 1:1 message gives its sender, trimmed
+  and at most 256 characters, as the gateway puts on each of its
+  contacts' messages; "" for a room's traffic, a secret chat's or a
+  message with none. It is the sender's own word, for a host to show as
+  it shows a stranger's name where it keeps no name of its own.
 - **A room message corrected while the reader was away is one corrected
   message, not one bubble per correction (issue #102).** A correction its
   reader could not tie to the message's author was kept as a message of

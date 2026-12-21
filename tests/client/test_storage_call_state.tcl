@@ -680,7 +680,7 @@ test closemain-a-message-in-the-call-tier-is-sealed-and-filed-after-the-unlock \
         list [expr {[llength $rows] / 2}] $acked $clear $notices \
             [llength $filed] $body [expr {$ts >= $t0 && $ts <= $t1}] \
             [closetest_inbox alice@example.com]
-    } -match glob -result {1 0 0 {{-acc alice@example.com -chat peer@example.com -nick {} -kind chat -encrypted 0 -timestamp *}} 1 {sealed words} 1 0}
+    } -match glob -result {1 0 0 {{-acc alice@example.com -chat peer@example.com -nick {} -name {} -kind chat -encrypted 0 -timestamp *}} 1 {sealed words} 1 0}
 
 test closemain-a-peer-stamped-message-in-the-call-tier-misdates-nothing \
     {AUDIT 2026-10-25 #6: a sealed message carrying the peer's own <delay/> is filed at its arrival like the rest, and the replay leaves the offline window open, so the next sealed message is filed at its arrival too, not at the unlock} \
@@ -1120,10 +1120,10 @@ test closemain-what-a-sealed-message-tells \
             [j message -from bob@example.com/phone -type chat { j body -body copy }] sent]
         lmap {m carbon} $cases { ::tacky::callinbox::notice $m $own $carbon }
     } -result [list \
-        {chat bob@example.com nick {} kind chat encrypted 0 silent 0 id {} server_id {}} \
-        {chat room@muc.example.com nick Ann kind pm encrypted 0 silent 0 id {} server_id {}} \
-        {chat room@muc.example.com nick Ann kind groupchat encrypted 0 silent 0 id {} server_id {}} \
-        {chat bob@example.com nick {} kind chat encrypted 1 silent 0 id {} server_id {}} \
+        {chat bob@example.com nick {} name {} kind chat encrypted 0 silent 0 id {} server_id {}} \
+        {chat room@muc.example.com nick Ann name {} kind pm encrypted 0 silent 0 id {} server_id {}} \
+        {chat room@muc.example.com nick Ann name {} kind groupchat encrypted 0 silent 0 id {} server_id {}} \
+        {chat bob@example.com nick {} name {} kind chat encrypted 1 silent 0 id {} server_id {}} \
         {} {} {} {} {} {}]
 
 # A receipt, marker or reaction sealed in OMEMO 2 (hints-0.md, #sealed-signals)
@@ -1154,8 +1154,81 @@ test closemain-a-sealed-signal-tells-nothing \
             ::tacky::callinbox::notice $m $own ""
         }
     } -result [list {} {} \
-        {chat bob@example.com nick {} kind chat encrypted 1 silent 0 id {} server_id {}} \
-        {chat bob@example.com nick {} kind chat encrypted 1 silent 0 id {} server_id {}}]
+        {chat bob@example.com nick {} name {} kind chat encrypted 1 silent 0 id {} server_id {}} \
+        {chat bob@example.com nick {} name {} kind chat encrypted 1 silent 0 id {} server_id {}}]
+
+# The roster's names are in the shut main tier: a sealed 1:1 message names
+# its sender only by what it carries, XEP-0172's <nick/>, as a gateway's
+# message does (tackygram: <id>@telegram.<domain> named "1332845929" on a
+# locked phone, the owner's report of 2026-12-21). Nothing for a room's
+# traffic, whose nick is the occupant's, nor for a secret chat's.
+test closemain-a-sealed-chat-message-names-its-sender-by-its-nick \
+    {notify <Sealed>'s name is a 1:1 message's XEP-0172 nick, trimmed and at most 256 characters; "" with none, and for a room's message, a room's private message and a secret chat's} \
+    -body {
+        set own alice@example.com/res
+        set NS http://jabber.org/protocol/nick
+        lmap m [list \
+            [j message -from 1332845929@telegram.example.com -type chat -id tg-1332845929-77 {
+                j body -body hi
+                j nick -ns $NS -body "  Ivan Petrov  "
+            }] \
+            [j message -from bob@example.com/phone -type chat { j body -body hi }] \
+            [j message -from bob@example.com/phone -type chat {
+                j body -body hi
+                j nick -ns $NS -body [string repeat x 300]
+            }] \
+            [j message -from room@muc.example.com/Ann -type groupchat {
+                j body -body all
+                j nick -ns $NS -body Annie
+            }] \
+            [j message -from room@muc.example.com/Ann -type chat {
+                j body -body psst
+                j x -ns http://jabber.org/protocol/muc#user
+                j nick -ns $NS -body Annie
+            }] \
+            [j message -from bob@example.com/phone -type chat {
+                j body -body "?OTR:AAMD"
+                j nick -ns $NS -body Bob
+            }]] {
+            list [dict get [::tacky::callinbox::notice $m $own ""] kind] \
+                [string range [dict get [::tacky::callinbox::notice $m $own ""] name] 0 20] \
+                [string length [dict get [::tacky::callinbox::notice $m $own ""] name]]
+        }
+    } -result {{chat {Ivan Petrov} 11} {chat {} 0} {chat xxxxxxxxxxxxxxxxxxxxx 256} {groupchat {} 0} {pm {} 0} {secret {} 0}}
+
+# The owner's report of 2026-12-21: a Telegram contact's message on a
+# locked phone, then a second notice after the unlock. The host tells the
+# two apart by the ids and the stamp: the unlock's <Notify> for the sealed
+# message names the same ids and the same stamp as its <Sealed> did.
+test closemain-a-gateways-sealed-message-is-the-unlocks-notify-by-ids-and-stamp \
+    {a gateway's message (an id of its own, no origin-id, a <nick/>, our archive's stanza-id) kept by the call tier is told as <Sealed> with its name, and the unlock's <Notify> for it names the same id, server_id and timestamp} \
+    {*}$tiers_env -body {
+        closetest_open $K1 $K2
+        callstate_ready alice@example.com
+        t setting set -key notify_delay_ms -value 0
+        t storage close_main
+        closetest_capture
+        set c [callstate_ready alice@example.com]
+        $c conn feed [j message -from 1332845929@telegram.example.com -to alice@example.com -type chat -id tg-1332845929-77 {
+            j body -body "hello from telegram"
+            j nick -ns http://jabber.org/protocol/nick -body "Ivan Petrov"
+            j markable -ns urn:xmpp:chat-markers:0
+            j stanza-id -ns urn:xmpp:sid:0 -by alice@example.com -id S77
+        }]
+        set sealed [lindex [closetest_events notify <Sealed>] 0]
+        after 20
+        t storage unlock -mainKey $K2
+        callstate_ready alice@example.com
+        set ::closetest_wait 0
+        after 200 {set ::closetest_wait 1}
+        vwait ::closetest_wait
+        set notify [lindex [closetest_events notify <Notify>] 0]
+        list [dict get $sealed -name] [dict get $notify -nick] \
+            [expr {[dict get $sealed -id] eq [dict get $notify -id]}] \
+            [expr {[dict get $sealed -server_id] eq [dict get $notify -server_id]}] \
+            [expr {[dict get $sealed -timestamp] == [dict get $notify -timestamp]}] \
+            [dict get $notify -id] [dict get $notify -server_id]
+    } -result {{Ivan Petrov} {Ivan Petrov} 1 1 1 tg-1332845929-77 S77}
 
 test closemain-what-changes-a-message-tells-nothing \
     {notify <Sealed> tells nothing of what changes a message already there -- a correction, a retraction (also moderated, also fastened), a reaction, each with a fallback body -- nor of a room's discussion history (a delay by the room); a room message delayed by anyone else is told, and a MUC/Sub event's wrapper tells nothing, so a room message is never counted twice} \
@@ -1204,7 +1277,7 @@ test closemain-what-changes-a-message-tells-nothing \
             }]]
         lmap m $cases { ::tacky::callinbox::notice $m $own "" }
     } -result [list {} {} {} {} {} {} \
-        {chat room@muc.example.com nick Ann kind groupchat encrypted 0 silent 0 id {} server_id {}} {}]
+        {chat room@muc.example.com nick Ann name {} kind groupchat encrypted 0 silent 0 id {} server_id {}} {}]
 
 test closemain-a-sealed-otr-message-is-a-secret-notice \
     {notify <Sealed> tells of an OTR body (a Data Message or a query) as kind secret under the secret chat's JID, the sender's full JID, so a locked host shows "Secret chat" and names no one (audit 2026-11-02 UI2-2); a room's OTR-looking body stays the room's} \
@@ -1217,9 +1290,9 @@ test closemain-a-sealed-otr-message-is-a-secret-notice \
             ::tacky::callinbox::notice $m $own ""
         }
     } -result [list \
-        {chat bob@example.com/phone nick {} kind secret encrypted 1 silent 0 id {} server_id {}} \
-        {chat bob@example.com/phone nick {} kind secret encrypted 1 silent 0 id {} server_id {}} \
-        {chat room@muc.example.com nick Ann kind groupchat encrypted 1 silent 0 id {} server_id {}}]
+        {chat bob@example.com/phone nick {} name {} kind secret encrypted 1 silent 0 id {} server_id {}} \
+        {chat bob@example.com/phone nick {} name {} kind secret encrypted 1 silent 0 id {} server_id {}} \
+        {chat room@muc.example.com nick Ann name {} kind groupchat encrypted 1 silent 0 id {} server_id {}}]
 
 test closemain-a-sealed-silent-message-says-so \
     {notify <Sealed> says a message came with the silent marker, https://ns.another.im/hints/0 (or its old https://ns.another.im/silent/0, read until the release after 1.4.0) or XEP-0334's proposed <no-notify/>, beside its payload} \
@@ -1932,7 +2005,7 @@ test closemain-a-relayed-invite-is-told-as-the-rooms-invite \
         list $notices \
             [llength [$full message messagestore rows team@conference.example.com]] \
             [llength [$full message messagestore rows team@conference.example.com?join]]
-    } -match glob -result {{{-acc alice@example.com -chat team@conference.example.com?join -nick {} -kind invite -encrypted 0 -timestamp * -silent 0 -id inv1 -server_id {}}} 0 1}
+    } -match glob -result {{{-acc alice@example.com -chat team@conference.example.com?join -nick {} -name {} -kind invite -encrypted 0 -timestamp * -silent 0 -id inv1 -server_id {}}} 0 1}
 
 # r11 (2026-11-10): the app invites by member grant and a XEP-0249 direct
 # invitation alone, and Conversations and Gajim send theirs bodyless, so a
@@ -1967,4 +2040,4 @@ test closemain-a-direct-invite-is-told-as-an-invite \
             [llength [{*}$store rows bob@example.com]] \
             [{*}$store hasChat team@conference.example.com] \
             [{*}$store hasChat crew@conference.example.com]
-    } -match glob -result {{{-acc alice@example.com -chat ann@example.com -nick {} -kind invite -encrypted 0 -timestamp * -silent 0 -id dinv1 -server_id {}} {-acc alice@example.com -chat bob@example.com -nick {} -kind invite -encrypted 0 -timestamp * -silent 0 -id dinv2 -server_id {}}} 1 1 0 0}
+    } -match glob -result {{{-acc alice@example.com -chat ann@example.com -nick {} -name {} -kind invite -encrypted 0 -timestamp * -silent 0 -id dinv1 -server_id {}} {-acc alice@example.com -chat bob@example.com -nick {} -name {} -kind invite -encrypted 0 -timestamp * -silent 0 -id dinv2 -server_id {}}} 1 1 0 0}
