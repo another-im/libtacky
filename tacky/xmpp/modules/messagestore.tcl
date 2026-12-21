@@ -2146,10 +2146,10 @@ tacky::type tacky_messagestore {
               AND THREAD_READ}]] \
             unread mentions
         # The rows a correction made unread again (unread_again), each at
-        # or below the read point: counted among the unread and, as a
-        # mention is, among those that ask for attention.
-        set again [$self unreadAgainCount $chatJid]
-        list unread [expr {$unread + $again}] mentions [expr {$mentions + $again}] again $again
+        # or below the read point: counted among the unread, and among the
+        # mentions those a correction named us in (`mention`) alone.
+        lassign [$self unreadAgainTally $chatJid] again againMentions
+        list unread [expr {$unread + $again}] mentions [expr {$mentions + $againMentions}] again $again
     }
 
     # --- Unread again (docs/corrections.md) -----------------
@@ -2158,10 +2158,11 @@ tacky::type tacky_messagestore {
     # which does not move. Kept on the row (chat_message.unread_again, the
     # reason), read off its own index (chat_message_unread_again).
 
-    # How many rows of $chatJid are unread again: those at or below the read
-    # point (one above it is unread anyway and counted there).
-    method unreadAgainCount {chatJid} {
-        One $db {SELECT COUNT(*) FROM chat_message
+    # How many rows of $chatJid are unread again, as {rows mentions}: those
+    # at or below the read point (one above it is unread anyway and counted
+    # there), and of them those a correction named us in (`mention`).
+    method unreadAgainTally {chatJid} {
+        $db eval {SELECT COUNT(*), COALESCE(SUM(unread_again='mention'),0) FROM chat_message
             WHERE account_id=$account AND chat_jid=$chatJid AND unread_again != ''
               AND kind='message' AND retracted=0
               AND timestamp <= COALESCE((SELECT read_ts FROM chat_own_read
@@ -2179,17 +2180,30 @@ tacky::type tacky_messagestore {
             ORDER BY timestamp LIMIT 1}
     }
 
-    # Make the row at $ts unread again for $reason (`late` or `changed`);
-    # 1 when it was not so already. Only a peer's message that is stored,
-    # not retracted, and at or below the read point: one above it is unread
-    # already.
+    # Make the row at $ts unread again for $reason (`mention`, `late` or
+    # `changed`); 1 when it was not so already, or is a mention now where it
+    # was unread again for another reason. Only a peer's message that is
+    # stored, not retracted, and at or below the read point: one above it
+    # is unread already.
     method setUnreadAgain {chatJid ts reason} {
         set ts [Int $ts]
         $db eval {UPDATE chat_message SET unread_again=$reason
             WHERE account_id=$account AND chat_jid=$chatJid AND timestamp=$ts
-              AND kind='message' AND own_id='' AND retracted=0 AND unread_again=''
+              AND kind='message' AND own_id='' AND retracted=0
+              AND (unread_again='' OR ($reason='mention' AND unread_again != 'mention'))
               AND timestamp <= COALESCE((SELECT read_ts FROM chat_own_read
                                          WHERE account_id=$account AND chat_jid=$chatJid), 0)}
+        expr {[$db changes] > 0}
+    }
+
+    # Whether the row at $ts names us (mentions_me), as a correction of it
+    # says (message.tcl ApplyEditVerdict); 1 when that changed it.
+    method setMentionsMe {chatJid ts value} {
+        set ts [Int $ts]
+        set value [expr {$value ? 1 : 0}]
+        $db eval {UPDATE chat_message SET mentions_me=$value
+            WHERE account_id=$account AND chat_jid=$chatJid AND timestamp=$ts
+              AND kind='message' AND mentions_me != $value}
         expr {[$db changes] > 0}
     }
 
@@ -2202,18 +2216,19 @@ tacky::type tacky_messagestore {
         expr {[$db changes] > 0}
     }
 
-    # Each chat's count of rows unread again: {chat N ..}, the chats with
-    # none left out.
+    # Each chat's count of rows unread again, and of them those that are a
+    # mention: {chat {N M} ..}, the chats with none left out.
     method unreadAgainCounts {} {
         set out {}
-        Hinted eval $db {SELECT m.chat_jid AS chat_jid, COUNT(*) AS n
+        Hinted eval $db {SELECT m.chat_jid AS chat_jid, COUNT(*) AS n,
+                COALESCE(SUM(m.unread_again='mention'),0) AS m
             FROM chat_message m INDEXED BY chat_message_unread_again
             WHERE m.account_id=$account AND m.unread_again != '' AND m.kind='message'
               AND m.retracted=0
               AND m.timestamp <= COALESCE((SELECT read_ts FROM chat_own_read
                                            WHERE account_id=$account AND chat_jid=m.chat_jid), 0)
             GROUP BY m.chat_jid} r {
-            dict set out $r(chat_jid) $r(n)
+            dict set out $r(chat_jid) [list $r(n) $r(m)]
         }
         return $out
     }
@@ -2248,10 +2263,11 @@ tacky::type tacky_messagestore {
             GROUP BY m.chat_jid}] r {
             dict set tallies $r(chat_jid) [list unread $r(unread) mentions $r(mentions) again 0]
         }
-        dict for {jid n} [$self unreadAgainCounts] {
+        dict for {jid nm} [$self unreadAgainCounts] {
+            lassign $nm n m
             set t [dict getdef $tallies $jid {unread 0 mentions 0}]
             dict set tallies $jid [list unread [expr {[dict get $t unread] + $n}] \
-                mentions [expr {[dict get $t mentions] + $n}] again $n]
+                mentions [expr {[dict get $t mentions] + $m}] again $n]
         }
         return $tallies
     }

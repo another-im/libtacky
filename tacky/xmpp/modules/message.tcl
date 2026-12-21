@@ -16105,6 +16105,16 @@ tacky::type tacky_message {
         }
         dict set sender from [xsearch $msgNode -get @from]
         dict set corr sender $sender
+        # Whether the words as corrected name us (MentionsMe, as a message's
+        # do): a room's alone, never our own. ApplyEditVerdict keeps it on
+        # the row and tells a correction that names us where the message
+        # did not (UnreadAgain).
+        if {[IsRoomChatJid $chatJid] && ![dict get $sender is_own]} {
+            set fbM [reply::fallback_ranges $plainNode $wireBody urn:xmpp:reply:0]
+            dict set corr mentions_me [$self MentionsMe $chatJid $body "" \
+                [jid resource [dict get $sender from]] \
+                [$self MessageMentions $chatJid $plainNode $wireBody $fbM] $replyId]
+        }
         lassign [$self PatchTarget $chatJid edit $corr] found row
         if {!$found} {
             dict set corr pending 1
@@ -16458,9 +16468,23 @@ tacky::type tacky_message {
             if {$targetTs ne ""} { dict set PageEdits $chatJid,$rowTs 1 }
             set quiet [expr {$targetTs eq ""}]
         }
+        # A room's correction says whether the message names us now: the
+        # row follows it (a mention added or taken away counts or stops
+        # counting among the unread mentions).
+        set newly 0
+        if {!$quiet && $heldRow ne "" && [dict exists $verdict mentions_me]
+                && [dict get $heldRow own_id] eq "" && [dict get $heldRow invite] eq ""} {
+            set now [expr {[dict get $verdict mentions_me] ? 1 : 0}]
+            set newly [expr {$now && ![dict get $heldRow mentions_me]}]
+            if {[$messagestore setMentionsMe $chatJid $rowTs $now]} {
+                $client emit message <OwnRead> -jid $chatJid \
+                    -timestamp [dict get [$messagestore ownRead $chatJid] read_ts]
+            }
+        }
         # A peer's correction that came long after the message, or changed
-        # much of it, makes a row already read unread again (UnreadAgain).
-        if {!$quiet} { $self UnreadAgain $chatJid $heldRow $verdict }
+        # much of it, or names us where it did not, makes a row already read
+        # unread again (UnreadAgain).
+        if {!$quiet} { $self UnreadAgain $chatJid $heldRow $verdict $newly }
         # The correction's own ids now name the message it corrected, even
         # when a newer correction was applied already (LWW): a correction of
         # this correction is still one of that message.
@@ -16491,24 +16515,32 @@ tacky::type tacky_message {
     # XEP-0308 sets no limit on what a correction changes or when. A peer's
     # correction is applied in place whenever it comes (ApplyEditVerdict),
     # and one that matters to a reader who has read the message already
-    # makes the row unread again: counted among the chat's unread and its
-    # mentions, opened on as the first unread is, until it is read here
-    # (mark_own_read naming it). It matters when it is
-    #   late:    stamped more than `edit_attention_minutes` (an installation
-    #            setting, 60 by default, 0 for never) after the message, or
-    #   changed: a rewrite (ChangedMuch): more than
+    # makes the row unread again: counted among the chat's unread, opened
+    # on as the first unread is, until it is read here (mark_own_read
+    # naming it). It matters when it
+    #   mention: names us where the message did not (a mention of us, a
+    #            reply to ours; MentionsMe), a room's alone; such a row
+    #            counts among the chat's unread mentions too, or
+    #   late:    is stamped more than `edit_attention_minutes` (an
+    #            installation setting, 60 by default, 0 for never) after the
+    #            message, or
+    #   changed: is a rewrite (ChangedMuch): more than
     #            `edit_attention_percent` (30 by default, 0 for never) of the
     #            longer text by edit distance, or other numbers, or a
     #            negation more or less.
+    # Only `mention` is a mention: a late or changed row is no mention
+    # however the message named us before (the app's issue #287: an old
+    # message edited in a room on mentions only rang and showed "@").
     # Both times are the server's or ours, never the sender's (LiveStamp,
     # the archive's stamp). Nothing of it leaves this device: the read
     # point (chat_own_read, XEP-0490) does not move and no marker is sent.
     # Never: our own message or correction; a row still unread (above the
-    # read point: it is read as it is now); a correction stamped at or
-    # before the read point (what a later read, here or on another device
-    # of ours, has passed: an archive's old corrections on a new device);
-    # one that is no revision (a live place's move, a poll's tally, a
-    # keyboard) or lost to a newer one.
+    # read point: it is read as it is now; one a correction names us in now
+    # is told, notify.tcl OnUnreadAgain, and counted by its mentions_me); a
+    # correction stamped at or before the read point (what a later read,
+    # here or on another device of ours, has passed: an archive's old
+    # corrections on a new device); one that is no revision (a live place's
+    # move, a poll's tally, a keyboard) or lost to a newer one.
 
     # The installation settings above, as {windowUs percent}.
     method EditAttention {} {
@@ -16520,18 +16552,30 @@ tacky::type tacky_message {
     }
 
     # $heldRow is the row as it was before the correction $verdict was
-    # applied to it.
-    method UnreadAgain {chatJid heldRow verdict} {
+    # applied to it; $newly whether the correction names us where the row
+    # did not (ApplyEditVerdict).
+    method UnreadAgain {chatJid heldRow verdict {newly 0}} {
         if {$heldRow eq "" || [dict get $heldRow own_id] ne ""} return
         if {[dict getdef [dict getdef $verdict sender {}] is_own 0]} return
         if {[string is true -strict [dict getdef $verdict norevision 0]]} return
         set rowTs [dict get $heldRow timestamp]
         set ts [dict get $verdict timestamp]
         set readTs [dict get [$messagestore ownRead $chatJid] read_ts]
-        if {$rowTs > $readTs || $ts <= $readTs} return
+        if {$ts <= $readTs} return
+        if {$rowTs > $readTs} {
+            # Unread still: no mark, but the message that told nothing (a
+            # room on mentions only) names us now.
+            if {$newly} {
+                $client bus publish message:<UnreadAgain> -jid $chatJid -timestamp $rowTs \
+                    -at $ts -reason mention -mention 1
+            }
+            return
+        }
         lassign [$self EditAttention] windowUs percent
         set reason ""
-        if {$windowUs > 0 && $ts - $rowTs > $windowUs} {
+        if {$newly} {
+            set reason mention
+        } elseif {$windowUs > 0 && $ts - $rowTs > $windowUs} {
             set reason late
         } elseif {$percent > 0 && [ChangedMuch [dict get $heldRow body] \
                 [dict get $verdict new_body] $percent]} {
@@ -16541,7 +16585,7 @@ tacky::type tacky_message {
         if {![$messagestore setUnreadAgain $chatJid $rowTs $reason]} return
         jlog debug "edit $chatJid: the row at $rowTs is unread again ($reason)"
         $client bus publish message:<UnreadAgain> -jid $chatJid -timestamp $rowTs \
-            -at $ts -reason $reason
+            -at $ts -reason $reason -mention $newly
         $client emit message <OwnRead> -jid $chatJid -timestamp $readTs
     }
 

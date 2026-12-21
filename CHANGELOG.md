@@ -3,6 +3,19 @@
 ## Unreleased
 
 Fixed
+- **An edit in a room tells the reader only of what newly concerns
+  them (the app's issue #287).** A peer's correction that made a
+  message read already unread again (late, or a rewrite) counted it as
+  a mention and alerted by the chat's policy as a mention: in a room on
+  mentions only, the default, any old message edited there rang and
+  showed "@" (a Matrix room through a gateway, whose edits come as
+  XEP-0308 corrections). Such a row is now unread again but no mention,
+  told only in a chat that tells every message. A room's correction is
+  read for mentions as a message is: one that names us where the
+  message did not (a mention of us, a reply to ours) makes the row
+  unread again as `mention`, counts in `unread_mentions` and is told as
+  a mention, also for a message still unread; one that names us no
+  more stops counting there. A silenced room tells none.
 - **A room message corrected while the reader was away is one corrected
   message, not one bubble per correction (issue #102).** A correction its
   reader could not tie to the message's author was kept as a message of

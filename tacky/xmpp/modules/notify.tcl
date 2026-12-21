@@ -67,8 +67,11 @@
 #                       -spoiler B (1: a XEP-0382 spoiler; -body is its hint,
 #                       else `Spoiler`, never its words)
 #                       -edited B (1, since 1.4.0: no new message, one read
-#                       already that a correction made unread again; then
-#                       -timestamp is that message's and -quiet is 1)
+#                       already that a correction made unread again, or
+#                       one unread that a correction names us in now;
+#                       then -timestamp is that message's, -quiet is 1
+#                       and -mention whether the correction names us
+#                       where the message did not)
 #   notify <MissedCall> -jid J -timestamp T -nick N -sid S -reason R -video B
 #   notify <Settings>   -jid J -muted B -mentions B -quiet B -until U
 #
@@ -487,28 +490,33 @@ tacky::type tacky_notify {
             -server_id [dict getdef $alert server_id ""]
     }
 
-    # A message read already is unread again: a peer's correction came late
-    # or changed much of it (message.tcl UnreadAgain; -timestamp the row's,
-    # -at the correction's time). One quiet alert a message and burst of
-    # corrections (EditBurstUs since the last one told for it), by the
-    # chat's policy as a mention is (ShouldNotify $jid 1: a muted chat that
-    # lets mentions through tells it, one silenced does not), and only for
-    # a correction that comes now: one an archive brings from EditBurstUs
-    # ago or more is the badge's alone. Not while the chat is looked at,
-    # nor in the grace of a read elsewhere (InGrace). <Notify> says
-    # -edited 1 -quiet 1 -mention 1, the row's stamp and its words as they
+    # A message read already is unread again: a peer's correction came late,
+    # changed much of it or names us where it did not; or a message still
+    # unread is corrected to name us (message.tcl UnreadAgain; -timestamp the
+    # row's, -at the correction's time, -mention 1 for a correction that
+    # names us now). One quiet alert a message and burst of corrections
+    # (EditBurstUs since the last one told for it), by the chat's policy:
+    # as a mention for one that names us now (a chat muted with mentions
+    # through tells it, one silenced does not), else as any message (a
+    # room on mentions only tells it not: the app's issue #287, an old
+    # message edited there rang as a mention). Only for a correction that
+    # comes now: one an archive brings from EditBurstUs ago or more is the
+    # badge's alone. Not while the chat is looked at, nor in the grace of a
+    # read elsewhere (InGrace). <Notify> says -edited 1 -quiet 1 and
+    # -mention as the correction is, the row's stamp and its words as they
     # are now.
     typevariable EditBurstUs 300000000
     variable EditAlerted {}
     method OnUnreadAgain {args} {
-        array set opts {-jid "" -timestamp "" -at ""}
+        array set opts {-jid "" -timestamp "" -at "" -mention 0}
         array set opts $args
         set jid $opts(-jid)
+        set mention [expr {[string is true -strict $opts(-mention)] ? 1 : 0}]
         if {$jid eq "" || ![string is entier -strict $opts(-timestamp)]} return
         set now [tacky::clock microseconds]
         if {[string is entier -strict $opts(-at)] && $now - $opts(-at) >= $EditBurstUs} return
         if {[$client chats looking -jid $jid]} return
-        if {![$self ShouldNotify $jid 1] || [$self InGrace]} return
+        if {![$self ShouldNotify $jid $mention] || [$self InGrace]} return
         set key [list $jid $opts(-timestamp)]
         dict for {k at} $EditAlerted {
             if {$now - $at >= $EditBurstUs} { dict unset EditAlerted $k }
@@ -530,7 +538,7 @@ tacky::type tacky_notify {
         $client emit notify <Notify> -jid $jid -timestamp $opts(-timestamp) \
             -nick $nick -body $body \
             -unread [$self Store unreadCount $jid] \
-            -mention 1 -silent 0 -spoiler $spoiler -quiet 1 -edited 1 \
+            -mention $mention -silent 0 -spoiler $spoiler -quiet 1 -edited 1 \
             -id [dict getdef $msg origin_id ""] \
             -server_id [dict getdef $msg server_id ""]
     }

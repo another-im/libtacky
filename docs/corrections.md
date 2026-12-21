@@ -36,6 +36,9 @@ in another year with the year.
 A peer's correction of a message we have read already makes that
 message unread again when it matters:
 
+- **mention**: in a room, it names us where the message did not: a
+  mention of us (XEP-0372, XEP-0513) or a reply to a message of ours
+  (XEP-0461), by the rule a new message is read by;
 - **late**: the correction is stamped more than an hour after the
   message (the installation setting `edit_attention_minutes`, 60 by
   default; 0 turns the rule off);
@@ -61,18 +64,33 @@ estimated from the words one side has and the other has not. The
 negation words are a short list for English, Russian, Ukrainian,
 Estonian and Spanish; it sees a "not" come or go and is no parser.
 
-The row then carries `Message.unread_again` (`late` or `changed`), and
+The row then carries `Message.unread_again` (`mention`, `late` or
+`changed`, the first that holds), and
 
-- it counts in `ChatEntry.unread`, in `unread_mentions` (a host's
-  mention badge) and in `unread_again`;
+- it counts in `ChatEntry.unread` and in `unread_again`, and in
+  `unread_mentions` (a host's mention badge) when it is `mention` alone:
+  a late or changed correction is no mention, whether or not the message
+  named us before;
 - `message own_read` names the oldest such row (`unread_again_id`,
   `unread_again_ts`), where a view opens as on the first unread;
 - `message mark_own_read` naming the row reads it: the field goes,
   `<Edited>` tells the row and `<OwnRead>` the counts;
-- `notify <Notify>` tells it once with `edited`, `quiet` and `mention`
-  set: at most one alert a message in five minutes, by the chat's
-  policy as a mention (a silenced chat tells nothing), not while the
-  chat is looked at, and only for a correction that comes now.
+- `notify <Notify>` tells it once with `edited` and `quiet` set, and
+  `mention` for `mention`: at most one alert a message in five
+  minutes, by the chat's policy (a mention where mentions come through;
+  any other in a chat that tells every message, never in a room on
+  mentions only; a silenced chat tells nothing), not while the chat is
+  looked at, and only for a correction that comes now.
+
+A message still unread that a room's correction names us in now is told
+the same way, as a mention, and counts in `unread_mentions` from then
+on; one corrected to name us no more stops counting there. A correction
+whose message is not here (older than this device's history) is held
+for it and never told; if the message never comes, nothing shows.
+
+Until 1.4.3 every row made unread again counted as a mention and was
+told as one, so a room on mentions only rang and showed "@" for an old
+message edited there (the app's issue #287).
 
 It is a set of rows beside the read point, not a move of it. The
 XEP-0490 read point is linear; moving it back would make every later
