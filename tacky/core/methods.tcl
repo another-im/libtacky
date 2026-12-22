@@ -1031,6 +1031,7 @@ namespace eval ::tacky::core::wire {
         pubsub/set_affiliations {affiliations dict}
         pubsub/set_configuration {values dict}
         push/enable {options dict}
+        push/set_public_target {muteLists bool options dict}
         push/set_target {muteLists bool options dict}
         register/connect {i2p bool port int tor bool}
         register/create_account {roster bool}

@@ -2,6 +2,18 @@
 
 ## Unreleased
 
+Added
+- **Named, sealed pushes on a Prosody server through push.another.im.** An
+  account whose server runs a mod_apush (anotherim-server's
+  `prosody/mod_apush`, beside Prosody's mod_cloud_notify) and names
+  `https://ns.another.im/push/apush/0` in its disco#info gets the pushes our
+  own servers give: `push set_public_target -options` (the envelope key,
+  `apushCalls`, `apushRead`) and `-muteLists` send those fields and the mute
+  lists in that enable, and the server seals each summary to the key, so the
+  push names the sender and the chat, receipts, chat states and muted
+  chats wake nothing, and calls and read pushes come. Without the feature the
+  fields stay on the device, as before. `push support` answers `apush`.
+
 Fixed
 - **A room message corrected while the reader was away is one corrected
   message, not one bubble per correction (issue #102).** A correction its
