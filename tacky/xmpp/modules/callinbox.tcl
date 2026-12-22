@@ -338,7 +338,7 @@ proc ::tacky::callinbox::stamped {stanza at domain {ownBare ""}} {
 
 # What a person would be told of a sealed message, from the stanza as the
 # chain sees it (a carbon unwrapped; CARBON its kind): "" for nothing, else
-# a dict {chat nick kind encrypted silent} for notify <Sealed>. A message with a
+# a dict {chat nick name kind encrypted silent} for notify <Sealed>. A message with a
 # body, an OMEMO payload (under OMEMO 2 with a body beside it) or an OTR
 # body from someone else: a 1:1 (`chat`),
 # a room's private message (`pm`, the room's bare JID and the nick), a
@@ -354,6 +354,11 @@ proc ::tacky::callinbox::stamped {stanza at domain {ownBare ""}} {
 # nor a room's discussion history (a <delay/> by the room), sent again at a
 # join: the full tier alerts for none of these (notify.tcl takes only a new
 # row), and each told here was one more "new message" on a locked host.
+# `name` is the name a 1:1 message gives its sender (XEP-0172 §4.3, its
+# <nick/>, trimmed, at most 256 characters, as message.tcl CarriedNick
+# reads it), "" for any other kind or none: the roster's names are in the
+# shut main tier, and without it a host could name the sender only by
+# the address -- a gateway's contact by its number (since 1.4.3).
 proc ::tacky::callinbox::notice {stanza ownJid carbon} {
     if {$carbon eq "sent"} { return "" }
     set type [xsearch $stanza -get @type]
@@ -436,16 +441,16 @@ proc ::tacky::callinbox::notice {stanza ownJid carbon} {
     # invitation never answered, and what the person wrote there would go
     # to the room as a 1:1 message, refused.
     if {$invite} {
-        return [dict create chat $bare?join nick "" kind invite encrypted 0 silent $silent {*}$ids]
+        return [dict create chat $bare?join nick "" name "" kind invite encrypted 0 silent $silent {*}$ids]
     }
     if {$direct} {
-        return [dict create chat $bare nick "" kind invite encrypted 0 silent $silent {*}$ids]
+        return [dict create chat $bare nick "" name "" kind invite encrypted 0 silent $silent {*}$ids]
     }
     if {$type eq "groupchat"} {
-        return [dict create chat $bare nick $res kind groupchat encrypted $encrypted silent $silent {*}$ids]
+        return [dict create chat $bare nick $res name "" kind groupchat encrypted $encrypted silent $silent {*}$ids]
     }
     if {$res ne "" && [xsearch $stanza x -ns http://jabber.org/protocol/muc#user -get node] ne ""} {
-        return [dict create chat $bare nick $res kind pm encrypted $encrypted silent $silent {*}$ids]
+        return [dict create chat $bare nick $res name "" kind pm encrypted $encrypted silent $silent {*}$ids]
     }
     # An OTR body (a Data Message or a query, otr.tcl) is a secret chat's,
     # keyed by the sender's full JID as the open tier keys it: kind `secret`,
@@ -453,9 +458,11 @@ proc ::tacky::callinbox::notice {stanza ownJid carbon} {
     # no one named, the contact's ordinary chat not opened) rather than as
     # a message of the contact's chat.
     if {$otr && $res ne ""} {
-        return [dict create chat $bare/$res nick "" kind secret encrypted 1 silent $silent {*}$ids]
+        return [dict create chat $bare/$res nick "" name "" kind secret encrypted 1 silent $silent {*}$ids]
     }
-    dict create chat $bare nick "" kind chat encrypted $encrypted silent $silent {*}$ids
+    set name [string range [string trim \
+        [xsearch $stanza nick -ns http://jabber.org/protocol/nick -get body]] 0 255]
+    dict create chat $bare nick "" name $name kind chat encrypted $encrypted silent $silent {*}$ids
 }
 
 # The chats a stanza says the person read or wrote in on another device of

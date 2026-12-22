@@ -2130,7 +2130,7 @@ tacky::type tacky_client {
         set n [::tacky::callinbox::notice $stanza $options(-jid) $CarbonKind]
         if {$n ne ""} {
             $self emit notify <Sealed> -chat [dict get $n chat] -nick [dict get $n nick] \
-                -kind [dict get $n kind] -encrypted [dict get $n encrypted] -timestamp $at \
+                -name [dict get $n name] -kind [dict get $n kind] -encrypted [dict get $n encrypted] -timestamp $at \
                 -silent [dict get $n silent] -id [dict get $n id] -server_id [dict get $n server_id]
             if {[dict get $n server_id] ne ""} {
                 set told [dict getdef $CallTold [dict get $n chat] {}]
