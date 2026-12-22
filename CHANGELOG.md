@@ -3,6 +3,16 @@
 ## Unreleased
 
 Fixed
+- **A locked phone's notice is no longer withdrawn by the receipt another
+  device of ours sends by itself.** In the call tier a copy of our own
+  send counted as the chat read or written there (`notify <SealedRead>`)
+  whenever it carried an encrypted payload; an OMEMO 2 envelope seals the
+  receipt and the `<received/>` marker the other device sends the moment
+  a message lands, so each message's notice went 70-80 ms after it came
+  (the owner's phone, 2026-12-22). An OMEMO 2 envelope now counts only
+  with a `<store/>` hint or a body beside it, as our messages and
+  Conversations' carry; a read there still comes as the
+  XEP-0490 position that device publishes.
 - **A room message corrected while the reader was away is one corrected
   message, not one bubble per correction (issue #102).** A correction its
   reader could not tie to the message's author was kept as a message of

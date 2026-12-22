@@ -861,6 +861,55 @@ test closemain-what-says-a-chat-was-read \
     } -result [list bob@example.com room@muc.example.com bob@example.com {} {} {} {} \
         {bob@example.com room@muc.example.com} {} {} {}]
 
+# The owner's phone, 2026-12-22: owl's OMEMO 2 messages came while the
+# messages were locked, and each was followed 70-80 ms later by the carbon
+# of what the desktop sent back by itself -- a receipt sealed in an OMEMO 2
+# envelope (XEP-0420), no body, no <store/> -- which read_by_us took for a
+# message written there, so <SealedRead> withdrew the phone's notice of a
+# message nobody had read.
+test closemain-an-omemo2-signal-is-no-read \
+    {read_by_us: an OMEMO 2 envelope our other device sent with no body and no <store/> beside it (a receipt, a marker, a chat state sealed inside) names no chat; one with <store/>, or a fallback body, is a message of ours and names it} \
+    -body {
+        set own alice@example.com/res
+        set signal [j message -from alice@example.com/laptop -to owl@example.com/web -type chat -id r1 {
+            j encrypted -ns urn:xmpp:omemo:2 { j header -sid 1; j payload -body AAAA }
+            j encryption -ns urn:xmpp:eme:0 -namespace urn:xmpp:omemo:2
+        }]
+        set stored [j message -from alice@example.com/laptop -to owl@example.com -type chat -id m1 {
+            j encrypted -ns urn:xmpp:omemo:2 { j header -sid 1; j payload -body AAAA }
+            j encryption -ns urn:xmpp:eme:0 -namespace urn:xmpp:omemo:2
+            j store -ns urn:xmpp:hints
+        }]
+        set fallback [j message -from alice@example.com/laptop -to owl@example.com -type chat -id m2 {
+            j encrypted -ns urn:xmpp:omemo:2 { j header -sid 1; j payload -body AAAA }
+            j body -body "I sent you an OMEMO encrypted message"
+        }]
+        lmap m [list $signal $stored $fallback] { ::tacky::callinbox::read_by_us $m $own sent }
+    } -result [list {} owl@example.com owl@example.com]
+
+test closemain-an-omemo2-receipt-carbon-tells-no-read \
+    {the call tier: a message told sealed, then the carbon of the receipt our other device sealed in OMEMO 2 for it: no notify <SealedRead>, the message's notice stays} \
+    {*}$tiers_env -body {
+        closetest_open $K1 $K2
+        callstate_ready alice@example.com
+        t storage close_main
+        closetest_capture
+        set c [callstate_ready alice@example.com]
+        $c conn feed [closetest_chat alice@example.com owl@example.com/web m1 "hi"]
+        $c conn feed [j message -from alice@example.com -to alice@example.com/res -type chat {
+            j sent -ns urn:xmpp:carbons:2 {
+                j forwarded -ns urn:xmpp:forward:0 {
+                    j message -from alice@example.com/laptop -to owl@example.com/web -type chat -id r1 {
+                        j origin-id -ns urn:xmpp:sid:0 -id r1
+                        j encrypted -ns urn:xmpp:omemo:2 { j header -sid 1; j payload -body AAAA }
+                        j encryption -ns urn:xmpp:eme:0 -namespace urn:xmpp:omemo:2
+                    }
+                }
+            }
+        }]
+        list [llength [closetest_events notify <Sealed>]] [llength [closetest_events notify <SealedRead>]]
+    } -result {1 0}
+
 # The call tier's last fetch of the XEP-0490 node (CallReadPointsAsk), or "".
 proc readpts_ask {c} {
     set found ""
