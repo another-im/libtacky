@@ -2612,6 +2612,13 @@ tacky::type tacky_account {
             # client goes off the network (-enabled 0, so nothing the
             # handlers write waits in an outbox), then every request still
             # out (a host's token among them) is answered once, by its error.
+            # First of all, while the stream is up, every push target the
+            # account declared is disabled on the server (push DisableNow,
+            # M5 of the push review of 2026-12-22): without it the server
+            # kept pushing to a device that can no longer open what comes.
+            # Best effort: the disables go ahead of the stream's close on
+            # the same stream, unanswered; offline, nothing goes.
+            catch {$client push DisableNow}
             catch {$client shutdown "account removed"}
             # An anonymous account's downloaded files go with it, those no
             # other account holds (file.tcl ForgetDownloads, review GR M2):

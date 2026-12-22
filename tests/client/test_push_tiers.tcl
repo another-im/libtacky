@@ -94,7 +94,7 @@ test push-tiers-call-tier-with-nothing-declared-sends-nothing {no copy in accoun
         list [pt_enables] [c push targets]
     } -result {{} {}}
 
-test push-tiers-full-tier-writes-the-copy {a full client's set_target and remove_target are kept in accounts.db too} \
+test push-tiers-full-tier-writes-the-copy {a full client's set_target and remove_target are kept in accounts.db too, a removal pending until the server answers its disable} \
     {*}$pt_env -body {
         pt_client full
         pt_ready
@@ -102,9 +102,15 @@ test push-tiers-full-tier-writes-the-copy {a full client's set_target and remove
         set one [dict keys [lindex [pt_copy] 1]]
         c push set_target -serviceJid push.example.org -node tok-2 -options {pushModule fcm}
         c push remove_target -serviceJid push.example.org -node tok-1
+        set pending [dict keys [lindex [pt_copy] 2]]
+        foreach iq [c.conn get_written] {
+            if {[xsearch $iq disable -ns urn:xmpp:push:0] eq ""} continue
+            c.conn feed [j iq -type result -id [xsearch $iq -get @id] -from [xsearch $iq -get @to]]
+        }
+        update idletasks
         set copy [pt_copy]
-        list $one [lindex $copy 0] [dict keys [lindex $copy 1]] [dict keys [lindex $copy 2]]
-    } -result [list [list "push.example.org\x1ftok-1"] 1 [list "push.example.org\x1ftok-2"] {}]
+        list $one [lindex $copy 0] [dict keys [lindex $copy 1]] $pending [dict keys [lindex $copy 2]]
+    } -result [list [list "push.example.org\x1ftok-1"] 1 [list "push.example.org\x1ftok-2"] [list "push.example.org\x1ftok-1"] {}]
 
 test push-tiers-full-then-call {what the full tier declared is enabled by the call-tier client built after it (the main tier closed)} \
     {*}$pt_env -body {

@@ -172,22 +172,40 @@ test push-public-target-is-declared-and-flushed-on-a-fresh-session \
     } -result {1 0 {pushModule webpush secret 1.S apushTag tg} 0 {FORM_TYPE http://jabber.org/protocol/pubsub#publish-options pushModule webpush secret 1.S apushTag tg}}
 
 test push-public-declared-again-unchanged-sends-no-second-enable \
-    {declared again with the same answer, after the server took the enable this session: the command runs (a rotated key would heal) and no enable is sent} \
+    {declared again unchanged in the session that registered it (a resume included): no command and no enable, answered at once (since 1.4.3; apushd takes ten registrations an hour)} \
     {*}$public_common -body {
         pub_set
         pub_answer [pub_command] 1.S
         pub_ack_enables
         $::_client conn clear
         pub_set
-        pub_answer [pub_command] 1.S
-        list $::pub_got [expr {[pub_command] ne ""}] [llength [pub_enables]]
-    } -result {{ok {}} 1 0}
+        list $::pub_got [pub_command] [llength [pub_enables]]
+    } -result {{ok {}} {} 0}
 
-test push-public-a-new-secret-enables-again \
-    {a rotated secret replaces the stored one and is enabled at once} \
+test push-public-a-fresh-session-runs-the-command-again \
+    {on a fresh session it is declared again with the command, and an unchanged secret sends no second enable} \
     {*}$public_common -body {
         pub_set
         pub_answer [pub_command] 1.S
+        $::_client bus publish <Disconnect>
+        $::_client bus publish <Ready>
+        update idletasks
+        pub_ack_enables
+        $::_client conn clear
+        pub_set
+        pub_answer [pub_command] 1.S
+        list $::pub_got [llength [pub_enables]]
+    } -result {{ok {}} 0}
+
+test push-public-a-new-secret-enables-again \
+    {a rotated secret, answered on a fresh session, replaces the stored one and is enabled at once} \
+    {*}$public_common -body {
+        pub_set
+        pub_answer [pub_command] 1.S
+        pub_ack_enables
+        $::_client bus publish <Disconnect>
+        $::_client bus publish <Ready>
+        update idletasks
         pub_ack_enables
         $::_client conn clear
         pub_set

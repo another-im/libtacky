@@ -66,11 +66,13 @@ with `secret`. Then the enable, at the account's own server:
   other `apush*` field. The account's server forwards the whole form to the
   App Server (XEP-0357 §5), and both are someone else's.
 - The target is kept and enabled again with the stored secret on every fresh
-  session. Declaring it again runs the command again (a rotated key heals);
-  a refusal then keeps the declared target and its secret.
+  session. Declaring it again on a fresh session runs the command again (a
+  rotated key heals); a refusal then keeps the declared target and its
+  secret. Within one session, a resumed one included, declaring it again
+  unchanged once it was registered sends no command (since 1.4.3).
 - A refusal of the command is an error to the host, its condition named
   (`resource-constraint` past the App Server's rate, `forbidden` for a
-  denied domain).
+  denied domain), and `push <Refused>` with `-step register` (since 1.4.3).
 - The secret is blanked in logs, traces and the XML console.
 - Turning push off is XEP-0357's `<disable/>` (`push remove_target`).
 

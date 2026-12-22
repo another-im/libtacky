@@ -184,6 +184,19 @@ test disable-enable-disable-keeps-the-targets-off {a disable called off by an en
             [[conn_of a@example.com] get_closed] [lsort [tacky account list -enabled 1]]
     } -result {{disable disable} 1 b@example.com}
 
+test remove-push-disabled-before-the-stream-closes {account remove disables every declared push target before its stream closes (review 2026-12-22 M5: pushes kept coming for an account the device could no longer open)} \
+    {*}$common -body {
+        push_up
+        set before [llength [push_iqs a@example.com]]
+        set ::remove_at_closing NONE
+        [tacky client a@example.com] bus subscribe ::remove_test <Closing> {apply {{args} {
+            set ::remove_at_closing [push_iqs a@example.com]
+        }}}
+        tacky account remove -acc a@example.com
+        list [lmap x [lrange $::remove_at_closing $before end] {lrange $x 0 1}] \
+            [tacky account exists -acc a@example.com]
+    } -result {{{disable tok-1}} 0}
+
 test disable-then-remove-while-push-waits {an account removed while its disable waits on the server goes cleanly} \
     {*}$common -body {
         push_up

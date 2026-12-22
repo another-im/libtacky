@@ -12268,7 +12268,8 @@
             "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
             "node": {"type": "string", "required": true, "doc": "The node."},
             "serviceJid": {"type": "jid", "required": false, "doc": "The push service's JID."}
-          }
+          },
+          "notes": "Since 1.4.3 the target is forgotten once the server answers its disable: one the stream lost goes again on the next fresh session, as one removed offline does."
         },
         "set_public_target": {
           "kind": "request",
@@ -12278,11 +12279,12 @@
             "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
             "module": {"type": "string", "required": true, "doc": "The App Server's module the token is for (push-module of its https://ns.another.im/push/webpush/0 or https://ns.another.im/push/fcm/0 form); sent as push-module and pushModule."},
             "node": {"type": "string", "required": true, "doc": "The device's token or subscription, the enable's node."},
+            "replaces": {"type": "string", "required": false, "doc": "The node of a target at the same service this one replaces (the token or endpoint before a rotation): removed as `remove_target` removes it once this one is registered, kept when the command is refused. Since 1.4.3."},
             "serviceJid": {"type": "jid", "required": true, "doc": "The App Server's JID."},
             "tag": {"type": "string", "required": false, "doc": "The account's opaque tag the App Server hands back with every push (apushTag), at most 64 of A-Z a-z 0-9 - _; \"\" or absent sends none."}
           },
           "reply": "string",
-          "notes": "Runs the App Server's ad-hoc command https://ns.another.im/push/register/0 (push-module, node, tag) and takes the `secret` it answers, then declares the target as set_target does: persisted, enabled now and with every other target on each fresh session. Its enable's publish-options are pushModule, secret and apushTag (left out without a tag) and nothing else: never the mute lists, apushEncryptionPublicKey, apushCalls, apushRead or any other field, since the account's server forwards the form to the App Server (XEP-0357 §5). Answers \"\" once declared. An error when the account's server answered without urn:xmpp:push:0, when the command is refused (its text, the condition in parentheses, e.g. resource-constraint) or answers no secret; a refused command while the same target (service, node, module, tag) is declared keeps that one and its stored secret and answers \"\". Declaring it again runs the command again; an unchanged secret sends no second enable that session. `remove_target` withdraws it; `set_target` on the same service and node replaces it, and it replaces one."
+          "notes": "Runs the App Server's ad-hoc command https://ns.another.im/push/register/0 (push-module, node, tag) and takes the `secret` it answers, then declares the target as set_target does: persisted, enabled now and with every other target on each fresh session. Its enable's publish-options are pushModule, secret and apushTag (left out without a tag) and nothing else: never the mute lists, apushEncryptionPublicKey, apushCalls, apushRead or any other field, since the account's server forwards the form to the App Server (XEP-0357 §5). Answers \"\" once declared. An error when the account's server answered without urn:xmpp:push:0, when the command is refused (its text, the condition in parentheses, e.g. resource-constraint) or answers no secret; a refused command while the same target (service, node, module, tag) is declared keeps that one and its stored secret and answers \"\". A refused or secretless command is told as `<Refused>` -step register too (since 1.4.3). Declaring it again on a fresh session runs the command again (a rotated key heals); within one session, a resumed one included, declaring it again unchanged once it was registered answers \"\" with no command (since 1.4.3; before, every resume asked apushd again), and an unchanged secret sends no second enable that session. `remove_target` withdraws it; `set_target` on the same service and node replaces it, and it replaces one."
         },
         "set_target": {
           "kind": "request",
@@ -12293,10 +12295,11 @@
             "muteLists": {"type": "bool", "required": false, "doc": "Whether an apush target's enables carry the account's mute lists (apushMuted, apushMentionsOnly); default true. False keeps both fields off this target's enables, also after a reconnect and when the lists change, for a host that filters mutes on the device. Kept with the target, never sent to the server. Since 1.0.0-beta7."},
             "node": {"type": "string", "required": true, "doc": "The node the service handed out."},
             "options": {"type": "dict", "required": false, "doc": "The publish-options fields, as a key/value object."},
+            "replaces": {"type": "string", "required": false, "doc": "The node of a target at the same service this one replaces (the token or endpoint before a rotation): removed as `remove_target` removes it once this one is declared. Since 1.4.3."},
             "serviceJid": {"type": "jid", "required": false, "doc": "The push service's JID."}
           },
           "reply": "string",
-          "notes": "Answers \"\" once the target is persisted (a tackymethod since 0.18.0-alpha1; before, a request sent with a token was answered only on an error)."
+          "notes": "An enable of a declared target the server refuses for a while or does not answer is sent again after 30 s, 2, 8 and 30 min, then hourly, and told as `<Refused>` -step enable each time (since 1.4.3); one refused for good is told and not sent again until the next fresh session. Where the account's disco#info names tigase:push:filter:muted:0 (mod_cloud_notify_filters), a target that takes no mute lists (a public one, or one with no apush field unless -muteLists is false) carries the muted chats as that filter's <muted/> items, and is enabled again when they change (since 1.4.3). Answers \"\" once the target is persisted (a tackymethod since 0.18.0-alpha1; before, a request sent with a token was answered only on an error)."
         },
         "support": {
           "kind": "request",
@@ -12328,7 +12331,31 @@
           "notes": "A plain method that returns its value to Tcl callers; a frame gets no answer."
         }
       },
-      "events": {}
+      "events": {
+        "Accepted": {
+          "doc": "The account's server took the enable of a target a `<Refused>` was told for: the push route works again, a refusal shown can go. Not sent for an enable that was never refused.",
+          "since": "1.4.3",
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account the event is about."},
+            "public": {"type": "bool", "required": true, "doc": "A target of `set_public_target`."},
+            "serviceJid": {"type": "jid", "required": true, "doc": "The App Server's JID."}
+          }
+        },
+        "Refused": {
+          "doc": "A push registration did not go through: the App Server refused a public target's register command or answered it with no secret (`register`), or the account's server refused, or did not answer, the automatic enable of a declared target (`enable`). Told for every failed attempt, so a host can show that pushes may not come; the node (the device's token or endpoint) never goes with it.",
+          "since": "1.4.3",
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account the event is about."},
+            "condition": {"type": "string", "required": true, "doc": "The XMPP error condition (forbidden, resource-constraint, remote-server-timeout, ...); `unknown` when there was none, a register answered with no secret among them."},
+            "definitive": {"type": "bool", "required": true, "doc": "Asking again will not help: an error not of type wait whose condition is not a timeout, the server's own trouble or a rate limit, or a register answered with no secret."},
+            "public": {"type": "bool", "required": true, "doc": "A target of `set_public_target`."},
+            "reason": {"type": "string", "required": true, "doc": "The server's text, else the condition, else a short fallback."},
+            "retry": {"type": "int", "required": true, "doc": "Seconds until libtacky sends the enable again by itself (30 s, 2, 8, 30 min, then hourly; a fresh session sends every target anyway); 0 when it will not (a definitive refusal, or a register, which is the host's to ask again)."},
+            "serviceJid": {"type": "jid", "required": true, "doc": "The App Server's JID."},
+            "step": {"type": "string", "required": true, "doc": "`register` (set_public_target's command) or `enable` (the XEP-0357 enable at the account's server)."}
+          }
+        }
+      }
     },
     "register": {
       "doc": "XEP-0077 in-band registration of a new account, one session per token.",
