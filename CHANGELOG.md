@@ -15,6 +15,9 @@ Fixed
   dropped, never a row. A correction whose message is not stored yet
   waits for it, as before, and one whose message never comes is never
   shown.
+- Listing the audio devices where ALSA is installed but defines none
+  (and no PulseAudio answers) gives two empty lists, as on a machine with
+  no sound library, not an error (the datachannel media backend).
 
 ## 1.4.2 — 2026-12-17
 
