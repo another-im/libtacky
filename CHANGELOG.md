@@ -3,6 +3,29 @@
 ## Unreleased
 
 Fixed
+- **A locked device is told only of what the unlock alerts for.** The call
+  tier has no roster and no OMEMO keys, so `notify <Sealed>` told of a
+  stranger's message while `messages_from_strangers` is off and of an OMEMO
+  message not keyed for this device, both of which the full tier then
+  drops or files without an alert: the phone rang and after the unlock
+  there was nothing. A full client now leaves its call tier a few hints as
+  the main tier closes (in accounts.db beside the archive cursor, under the
+  device key, every address hashed): the stranger rule's setting and who
+  passes it, this device's OMEMO id, our nick and occupant id in each
+  room. With them those messages are kept sealed as ever and told of no
+  more; someone we write to from another device meanwhile is no stranger.
+- **A room's message that names us reaches a locked device.** `<Sealed>`
+  carries `mention`: 1 for a room's message that names us by a reference,
+  a XEP-0513 mention, a reply to our nick or, with `muc_legacy_mentions`,
+  our nick in its text. The call tier is in no room, so a room's message
+  wrapped in a XEP-0452 mention notification or a MUC/Sub event of a room
+  we are subscribed to is told as that room's message; a host that drops
+  room notices on a locked device can let mentions through.
+- **The call tier's archive walk says who, not only how many.** Each
+  message a walk seals is told as `<Sealed>` with its ids, its archive id
+  and its archive stamp, the same the unlock's `<Notify>` names, and a
+  message of ours on the page as `<SealedRead>` for its chat, so a host can
+  match what it already showed from a push.
 - **A message kept sealed while the main tier is closed names its sender
   by the name it carries.** The call tier has no roster, so a host told of
   a locked device's message (`notify <Sealed>`) only by its address: a

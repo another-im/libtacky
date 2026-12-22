@@ -136,7 +136,13 @@ keep the call tier's device key ungated. Then:
   mutes are in the closed tier, so they are yours to apply. Since 1.4.3
   its `name` is the name a 1:1 message gives its sender (XEP-0172's
   `<nick/>`, as a gateway names its contacts), for a chat you keep no
-  name for: the sender's own word, like a stranger's. Since 1.1.20
+  name for: the sender's own word, like a stranger's. Also since 1.4.3
+  the full client leaves its call tier a few hints as the main tier
+  closes, so `<Sealed>` stays quiet about a stranger's message while
+  `messages_from_strangers` is off and an OMEMO message not keyed for this
+  device, says `mention` for a room's message that names us (a XEP-0452
+  mention notification, a MUC/Sub room's event), and the archive walk
+  tells each message it seals with its ids and archive stamp. Since 1.1.20
   `notify <SealedRead>` says a chat was read or written on another device
   (our own send's carbon, a `<displayed/>` marker's, a XEP-0490 read
   position), so you can withdraw what you told of it. An account

@@ -317,6 +317,12 @@ tacky::type tacky_client {
     # CallReadPointsSeed): an item missing from it then is a chat first
     # read on another device since.
     variable CallReadPointsWhole 0
+    # What the full client left its call tier of the shut main tier
+    # (callinbox.tcl hints, read once: "-" until then), and the bare JIDs
+    # this call tier saw us write to on another device since (a stranger's
+    # answer then is no stranger's, as the full tier's rule has it).
+    variable CallHints -
+    variable CallWrote {}
 
     # The timers of `after` (the entity interface): n -> after id.
     variable Timers -array {}
@@ -2127,27 +2133,127 @@ tacky::type tacky_client {
         }
         if {$why ne ""} { return $why }
         incr CallTierSealed
-        set n [::tacky::callinbox::notice $stanza $options(-jid) $CarbonKind]
-        if {$n ne ""} {
-            $self emit notify <Sealed> -chat [dict get $n chat] -nick [dict get $n nick] \
-                -name [dict get $n name] -kind [dict get $n kind] -encrypted [dict get $n encrypted] -timestamp $at \
-                -silent [dict get $n silent] -id [dict get $n id] -server_id [dict get $n server_id]
-            if {[dict get $n server_id] ne ""} {
-                set told [dict getdef $CallTold [dict get $n chat] {}]
-                lappend told [dict get $n server_id]
-                dict set CallTold [dict get $n chat] [lrange $told end-[expr {$CALL_TOLD_MAX - 1}] end]
-            }
-        }
+        $self CallTell $stanza $CarbonKind $at
         # The person read or wrote a chat on another device of theirs (our
         # own send's carbon, a <displayed/> marker's, a XEP-0490 read
         # position): a host withdraws what it told of that chat.
         foreach chat [::tacky::callinbox::read_by_us $stanza $options(-jid) $CarbonKind] {
+            if {$CarbonKind eq "sent" && $chat ni $CallWrote} { lappend CallWrote $chat }
             $self emit notify <SealedRead> -chat $chat -timestamp $at
         }
         dict for {key point} [::tacky::callinbox::event_read_points $stanza $options(-jid) $CarbonKind] {
             if {[dict get $point sid] ne ""} { dict set CallReadPoints $key [dict get $point sid] }
         }
         return ""
+    }
+
+    # notify <Sealed> for STANZA (CARBON its kind) where the call tier tells
+    # of it (callinbox tell, by the full client's hints), AT its time in
+    # microseconds. SERVERID is the archive id where the stanza carries
+    # none of its own (an archive walk's result).
+    method CallTell {stanza carbon at {serverId ""}} {
+        if {$CallHints eq "-"} {
+            set CallHints {}
+            if {$options(-call-store) ne ""} {
+                catch {set CallHints [::tacky::callinbox::hints $options(-call-store) $options(-jid)]}
+            }
+        }
+        set n [::tacky::callinbox::tell $stanza $options(-jid) $carbon $CallHints $CallWrote]
+        if {$n eq ""} return
+        if {[dict get $n server_id] eq "" && $serverId ne "" && [dict get $n kind] ne "groupchat"} {
+            dict set n server_id $serverId
+        }
+        $self emit notify <Sealed> -chat [dict get $n chat] -nick [dict get $n nick] \
+            -name [dict get $n name] -kind [dict get $n kind] -encrypted [dict get $n encrypted] -timestamp $at \
+            -silent [dict get $n silent] -id [dict get $n id] -server_id [dict get $n server_id] \
+            -mention [dict get $n mention]
+        if {[dict get $n server_id] ne ""} {
+            set told [dict getdef $CallTold [dict get $n chat] {}]
+            lappend told [dict get $n server_id]
+            dict set CallTold [dict get $n chat] [lrange $told end-[expr {$CALL_TOLD_MAX - 1}] end]
+        }
+    }
+
+    # What an archive page sealed by the walk tells (CallInboxWalk), in its
+    # order, as the live stream's messages are told: notify <Sealed> for
+    # each message a person would be told of, with its ids (its archive id
+    # the server_id) and its archive stamp on our clock, the stamp the
+    # unlock's <Notify> names it by; notify <SealedRead> for a chat we
+    # wrote or marked read in on another device, as its carbon would.
+    method CallTellPage {results} {
+        set own [jid norm [jid bare $options(-jid)]]
+        foreach r $results {
+            set fwd [lindex [xsearch $r forwarded -ns urn:xmpp:forward:0] 0]
+            set msg [lindex [xsearch $fwd message] 0]
+            if {$msg eq ""} continue
+            set at [ParseTimestamp [xsearch $fwd delay -ns urn:xmpp:delay -get @stamp]]
+            if {$at eq ""} { set at [tacky::clock microseconds] }
+            catch {set at [$calls FromServerClock $at]}
+            set from [xsearch $msg -get @from]
+            if {$from ne "" && [jid valid $from] && [jid norm [jid bare $from]] eq $own} {
+                foreach chat [::tacky::callinbox::read_by_us $msg $options(-jid) sent] {
+                    if {$chat ni $CallWrote} { lappend CallWrote $chat }
+                    $self emit notify <SealedRead> -chat $chat -timestamp $at
+                }
+                continue
+            }
+            $self CallTell $msg "" $at [xsearch $r -get @id]
+        }
+    }
+
+    # The hints a full client leaves its call tier as the main tier closes
+    # (callinbox.tcl hints; tacky_type DemoteClients): the stranger rule's
+    # setting and who passes it, this device's OMEMO id, our nick and
+    # occupant id in each room, and muc_legacy_mentions.
+    method CallInboxHints {} {
+        set cs $options(-call-store)
+        if {$options(-tier) ne "full" || $cs eq "" || $options(-store-throwaway)} return
+        set strangers 0
+        catch {
+            set v [tacky_privacy_value $self messages_from_strangers]
+            set strangers [expr {$v ne "" && $v ne "0"}]
+        }
+        set known {}
+        set gateways {}
+        catch {
+            foreach item [[$self store] roster_items [$self account_id]] {
+                set b [dict get $item jid]
+                set sub [dict get $item subscription]
+                if {[string first @ $b] < 0} {
+                    if {$sub in {to both}} { lappend gateways $b }
+                } elseif {$sub in {to from both} || [dict getdef $item ask ""] eq "subscribe"} {
+                    lappend known $b
+                }
+            }
+        }
+        catch {
+            foreach c [$message messagestore ownChats] {
+                if {[string first ? $c] < 0} { lappend known $c }
+            }
+        }
+        set device 0
+        catch {set device [$omemo device_id]}
+        set rooms {}
+        catch {
+            set occ [$muc Occupancies]
+            foreach r [$muc SubscribedRooms] {
+                if {![dict exists $occ [jid norm $r]]} { dict set occ [jid norm $r] "" }
+            }
+            dict for {room nick} $occ {
+                if {$nick eq ""} { catch {set nick [$muc my_nick -jid $room]} }
+                set o ""
+                catch {set o [$message MyOccupantIdFor $room]}
+                dict set rooms $room [dict create nick $nick occupant_id $o]
+            }
+        }
+        set legacy 0
+        catch {set legacy [$message LegacyMentions]}
+        if {[catch {
+            ::tacky::callinbox::put_hints $cs [jid bare $options(-jid)] \
+                [::tacky::callinbox::make_hints $strangers $known $gateways $device $rooms $legacy]
+        } err]} {
+            jlog warn "call inbox: the call tier's hints were not written: $err" -obj $self
+        }
     }
 
     # The read points the account's full client knew as the main tier
@@ -2294,6 +2400,10 @@ tacky::type tacky_client {
                 return
             }
             incr WalkSealed [llength $results]
+            # Who, never what, as the live stream's are told (M8 of the push
+            # review of 2026-12-22: a count alone left the unlock's replay
+            # nothing to match an earlier notice against).
+            $self CallTellPage $results
             set after $id
             set ts $stamp
         }

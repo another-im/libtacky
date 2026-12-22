@@ -2992,7 +2992,12 @@ walk's anchor taken first), feeds them through HandleStanza with a
 batch and then deletes them; `notify <Sealed>` tells who wrote, never
 what, and `notify <SealedRead>` that a chat was read or written on another
 device (`callinbox::read_by_us`: a sent carbon with content or
-`<displayed/>`, a XEP-0490 event of ours).
+`<displayed/>`, a XEP-0490 event of ours). Since 1.4.3 `callinbox::tell`
+filters and marks the notice by the hints DemoteClients has each full
+client write (tacky_client CallInboxHints, module_state callinbox/hints:
+the stranger rule's setting and hashed admitted JIDs, the OMEMO device,
+our nick and occupant id per room, muc_legacy_mentions), and the walk
+tells its pages (CallTellPage).
 It still acks and drops, logged and counted at info when the client goes,
 where it cannot seal: no inbox key yet (no full client since 1.1.3), the
 inbox past 50,000 rows or 64 MiB, no accounts.db handed in (-call-store).

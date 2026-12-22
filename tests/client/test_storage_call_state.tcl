@@ -2054,7 +2054,7 @@ test closemain-a-relayed-invite-is-told-as-the-rooms-invite \
         list $notices \
             [llength [$full message messagestore rows team@conference.example.com]] \
             [llength [$full message messagestore rows team@conference.example.com?join]]
-    } -match glob -result {{{-acc alice@example.com -chat team@conference.example.com?join -nick {} -name {} -kind invite -encrypted 0 -timestamp * -silent 0 -id inv1 -server_id {}}} 0 1}
+    } -match glob -result {{{-acc alice@example.com -chat team@conference.example.com?join -nick {} -name {} -kind invite -encrypted 0 -timestamp * -silent 0 -id inv1 -server_id {} -mention 0}} 0 1}
 
 # r11 (2026-11-10): the app invites by member grant and a XEP-0249 direct
 # invitation alone, and Conversations and Gajim send theirs bodyless, so a
@@ -2089,4 +2089,247 @@ test closemain-a-direct-invite-is-told-as-an-invite \
             [llength [{*}$store rows bob@example.com]] \
             [{*}$store hasChat team@conference.example.com] \
             [{*}$store hasChat crew@conference.example.com]
-    } -match glob -result {{{-acc alice@example.com -chat ann@example.com -nick {} -name {} -kind invite -encrypted 0 -timestamp * -silent 0 -id dinv1 -server_id {}} {-acc alice@example.com -chat bob@example.com -nick {} -name {} -kind invite -encrypted 0 -timestamp * -silent 0 -id dinv2 -server_id {}}} 1 1 0 0}
+    } -match glob -result {{{-acc alice@example.com -chat ann@example.com -nick {} -name {} -kind invite -encrypted 0 -timestamp * -silent 0 -id dinv1 -server_id {} -mention 0} {-acc alice@example.com -chat bob@example.com -nick {} -name {} -kind invite -encrypted 0 -timestamp * -silent 0 -id dinv2 -server_id {} -mention 0}} 1 1 0 0}
+
+# -- The call tier's hints (the push review of 2026-12-22, M7 and M13) --------
+#
+# A full client leaves its call tier the stranger rule, who passes it, its
+# OMEMO device and its rooms as the main tier closes, so a locked device is
+# told only of what the unlock's full tier alerts for.
+
+proc hinttest_hints {args} {
+    set o [dict merge {strangers 0 known {} gateways {} device 0 rooms {} legacy 0} $args]
+    ::tacky::callinbox::make_hints [dict get $o strangers] [dict get $o known] \
+        [dict get $o gateways] [dict get $o device] [dict get $o rooms] [dict get $o legacy]
+}
+
+proc hinttest_kinds {hints msgs {wrote {}}} {
+    lmap m $msgs {
+        set n [::tacky::callinbox::tell $m alice@example.com/res "" $hints $wrote]
+        expr {$n eq "" ? "-" : [dict get $n kind]}
+    }
+}
+
+test hints-a-strangers-message-tells-nothing-where-strangers-are-off \
+    {with the full client's hints and messages_from_strangers off, a stranger's 1:1, direct invitation or secret chat tells nothing; a roster contact, a transport's user, a server, someone we wrote to and a room's private message are told; strangers on, or no hints, everyone is} \
+    -body {
+        set msgs [list \
+            [j message -from Bob@Example.com/phone -type chat { j body -body hi }] \
+            [j message -from eve@example.net/x -type chat { j body -body spam }] \
+            [j message -from 77@telegram.example.com -type chat { j body -body hi }] \
+            [j message -from example.net -type chat { j body -body motd }] \
+            [j message -from eve@example.net/x -type chat { j body -body "?OTR:AAMD" }] \
+            [j message -from eve@example.net -type normal { j x -ns jabber:x:conference -jid r@muc.example.net }] \
+            [j message -from room@muc.example.com/Eve -type chat {
+                j body -body psst
+                j x -ns http://jabber.org/protocol/muc#user
+            }] \
+            [j message -from carol@example.org/x -type chat { j body -body answer }]]
+        set h [hinttest_hints known {bob@example.com} gateways {telegram.example.com}]
+        list [hinttest_kinds $h $msgs] \
+            [hinttest_kinds $h $msgs {carol@example.org}] \
+            [hinttest_kinds [hinttest_hints strangers 1] $msgs] \
+            [hinttest_kinds {} $msgs]
+    } -result {{chat - chat chat - - pm -} {chat - chat chat - - pm chat} {chat chat chat chat secret invite pm chat} {chat chat chat chat secret invite pm chat}}
+
+test hints-an-omemo-message-not-keyed-for-this-device-tells-nothing \
+    {with this device's OMEMO id in the hints, an OMEMO 0.3 or OMEMO 2 message carrying no key for it tells nothing (the full tier files it unreadable, no alert); one keyed for it is told; with no device known everything is} \
+    -body {
+        set msgs [list \
+            [j message -from bob@example.com/phone -type chat {
+                j encrypted -ns eu.siacs.conversations.axolotl {
+                    j header -sid 1 { j key -rid 7 -body AA; j iv -body AA }
+                    j payload -body AAAA
+                }
+            }] \
+            [j message -from bob@example.com/phone -type chat {
+                j encrypted -ns eu.siacs.conversations.axolotl {
+                    j header -sid 1 { j key -rid 8 -body AA; j iv -body AA }
+                    j payload -body AAAA
+                }
+            }] \
+            [j message -from bob@example.com/phone -type chat {
+                j encrypted -ns urn:xmpp:omemo:2 {
+                    j header -sid 1 {
+                        j keys -jid bob@example.com { j key -rid 7 -body AA }
+                        j keys -jid Alice@example.com { j key -rid 7 -body AA }
+                    }
+                    j payload -body AAAA
+                }
+                j body -body fallback
+            }] \
+            [j message -from bob@example.com/phone -type chat {
+                j encrypted -ns urn:xmpp:omemo:2 {
+                    j header -sid 1 {
+                        j keys -jid bob@example.com { j key -rid 7 -body AA }
+                        j keys -jid alice@example.com { j key -rid 9 -body AA }
+                    }
+                    j payload -body AAAA
+                }
+                j body -body fallback
+            }]]
+        list [hinttest_kinds [hinttest_hints strangers 1 device 7] $msgs] \
+            [hinttest_kinds [hinttest_hints strangers 1] $msgs]
+    } -result {{chat - chat -} {chat chat chat chat}}
+
+test hints-a-room-message-that-names-us-is-a-mention \
+    {with our nick and occupant id in the hints, a room's message is told with mention 1 when a XEP-0372 reference names our room/nick or bare JID, a XEP-0513 mention our occupant id (not noping), a XEP-0461 reply our nick, or, with legacy mentions on, the text our nick as a word; else 0; our own echo tells nothing; a room with no hints is told with mention 0} \
+    -body {
+        set room room@muc.example.com
+        set h [hinttest_hints rooms [list $room {nick Alice occupant_id occ-a}]]
+        set hl [hinttest_hints rooms [list $room {nick Alice occupant_id occ-a}] legacy 1]
+        set msgs [list \
+            [j message -from $room/Ann -type groupchat { j body -body "hello all" }] \
+            [j message -from $room/Ann -type groupchat {
+                j body -body "Alice: look"
+                j reference -ns urn:xmpp:reference:0 -type mention -begin 0 -end 5 -uri xmpp:$room/Alice
+            }] \
+            [j message -from $room/Ann -type groupchat {
+                j body -body "hey you"
+                j reference -ns urn:xmpp:reference:0 -type mention -begin 4 -end 7 -uri xmpp:alice@example.com
+            }] \
+            [j message -from $room/Ann -type groupchat {
+                j body -body "hey you"
+                j mention -ns urn:xmpp:mentions:0 -begin 4 -end 7 -occupantid occ-a
+            }] \
+            [j message -from $room/Ann -type groupchat {
+                j body -body "hey you"
+                j mention -ns urn:xmpp:mentions:0 -begin 4 -end 7 -occupantid occ-a { j noping -ns urn:xmpp:mentions:0 }
+            }] \
+            [j message -from $room/Ann -type groupchat {
+                j body -body "sure"
+                j reply -ns urn:xmpp:reply:0 -to $room/Alice -id s1
+            }] \
+            [j message -from $room/Ann -type groupchat { j body -body "ask alice, she knows" }] \
+            [j message -from $room/Ann -type groupchat { j body -body "malice aforethought" }] \
+            [j message -from $room/Alice -type groupchat { j body -body "my own words" }]]
+        set mentions {}
+        foreach hints [list $h $hl {}] {
+            lappend mentions [lmap m $msgs {
+                set n [::tacky::callinbox::tell $m alice@example.com/res "" $hints]
+                expr {$n eq "" ? "-" : [dict get $n mention]}
+            }]
+        }
+        set mentions
+    } -result {{0 1 1 1 0 1 0 0 -} {0 1 1 1 0 1 1 0 -} {0 0 0 0 0 0 0 0 0}}
+
+test hints-a-wrapped-room-message-is-told-as-the-rooms \
+    {the call tier is in no room: a XEP-0452 mention notification is told as the room's message it forwards, mention 1, and a MUC/Sub messages event from a room the hints name as that room's message (a mention by the same rules); one from a room they do not name, or with no hints, tells nothing} \
+    -body {
+        set room room@muc.example.com
+        set h [hinttest_hints rooms [list $room {nick Alice occupant_id occ-a}]]
+        set mmn [j message -from $room -to alice@example.com {
+            j mentions -ns urn:xmpp:mmn:0 {
+                j forwarded -ns urn:xmpp:forward:0 {
+                    j delay -ns urn:xmpp:delay -stamp 2026-12-22T10:00:00Z
+                    j message -from $room/Ann -type groupchat -id m1 {
+                        j body -body "Alice?"
+                        j reference -ns urn:xmpp:reference:0 -type mention -begin 0 -end 5 -uri xmpp:$room/Alice
+                        j stanza-id -ns urn:xmpp:sid:0 -by $room -id rs1
+                    }
+                }
+            }
+        }]
+        set sub [j message -from $room -to alice@example.com {
+            j event -ns http://jabber.org/protocol/pubsub#event {
+                j items -node urn:xmpp:mucsub:nodes:messages {
+                    j item -id rs2 {
+                        j message -from $room/Ann -type groupchat -id m2 {
+                            j body -body "@Alice"
+                            j reply -ns urn:xmpp:reply:0 -to $room/Alice -id rs0
+                            j stanza-id -ns urn:xmpp:sid:0 -by $room -id rs2
+                        }
+                    }
+                }
+            }
+        }]
+        set other [hinttest_hints rooms {other@muc.example.com {nick Alice occupant_id ""}}]
+        set out {}
+        foreach {m hints} [list $mmn $h $sub $h $sub $other $mmn {} $sub {}] {
+            set n [::tacky::callinbox::tell $m alice@example.com/res "" $hints]
+            lappend out [expr {$n eq "" ? "-" : [list [dict get $n chat] [dict get $n nick] \
+                [dict get $n kind] [dict get $n mention] [dict get $n server_id]]}]
+        }
+        set out
+    } -result {{room@muc.example.com Ann groupchat 1 rs1} {room@muc.example.com Ann groupchat 1 rs2} - - -}
+
+test hints-close-main-leaves-the-call-tier-its-hints \
+    {close_main writes the full client's hints to accounts.db: messages_from_strangers, the roster's contacts and transports and the chats we wrote in (hashed, never the address), the OMEMO device, and our nick in each room} \
+    {*}$tiers_env -body {
+        closetest_open $K1 $K2
+        t setting set -key messages_from_strangers -value 0
+        set a [callstate_ready alice@example.com]
+        keep_roster_push $a friend@example.com
+        $a conn feed [j iq -type set -id push-gw {
+            j query -ns jabber:iq:roster { j item -jid telegram.example.com -subscription both }
+        }]
+        $a muc join -jid room@muc.example.com -nick Ann
+        $a conn feed [j presence -from room@muc.example.com/Ann -to alice@example.com/res {
+            j x -ns http://jabber.org/protocol/muc#user {
+                j item -affiliation member -role participant
+                j status -code 110
+            }
+        }]
+        t storage close_main
+        set h [::tacky::callinbox::hints [t storage store] alice@example.com]
+        set raw [[t storage store] module_get_text [::tacky::callinbox::call_account [t storage store] alice@example.com] callinbox hints]
+        list [dict get $h strangers] \
+            [expr {[::tacky::callinbox::hint_key friend@example.com] in [dict get $h known]}] \
+            [expr {[::tacky::callinbox::hint_key telegram.example.com] in [dict get $h gateways]}] \
+            [dict get [dict get [dict get $h rooms] [::tacky::callinbox::hint_key room@muc.example.com]] nick] \
+            [string first friend@ $raw] [string first room@ $raw]
+    } -result {0 1 1 Ann -1 -1}
+
+test hints-the-call-tier-tells-nothing-of-a-strangers-message-but-keeps-it \
+    {after close_main with messages_from_strangers off a stranger's message to the call tier is sealed and acked as ever but tells no notify <Sealed>; a contact's is told; once we wrote to the stranger from another device, their answer is told} \
+    {*}$tiers_env -body {
+        closetest_open $K1 $K2
+        t setting set -key messages_from_strangers -value 0
+        set a [callstate_ready alice@example.com]
+        keep_roster_push $a friend@example.com
+        t storage close_main
+        closetest_capture
+        set c [callstate_ready alice@example.com]
+        $c conn feed [closetest_chat alice@example.com eve@example.net/x m1 "spam"]
+        $c conn feed [closetest_chat alice@example.com friend@example.com/x m2 "hi"]
+        $c conn feed [j message -from alice@example.com -to alice@example.com/res {
+            j sent -ns urn:xmpp:carbons:2 {
+                j forwarded -ns urn:xmpp:forward:0 {
+                    j message -from alice@example.com/laptop -to eve@example.net -type chat -id o1 { j body -body "who?" }
+                }
+            }
+        }]
+        $c conn feed [closetest_chat alice@example.com eve@example.net/x m3 "me"]
+        list [lmap e [closetest_events notify <Sealed>] { dict get $e -chat }] \
+            [closetest_inbox alice@example.com]
+    } -result {{friend@example.com eve@example.net} 4}
+
+# The push review of 2026-12-22, M8: the walk said how many, never who, so
+# after the unlock the replay alerted per chat with nothing to match an
+# earlier notice (a push's) against.
+test walk-the-call-tier-walk-tells-who-of-each-message-with-its-ids \
+    {the call tier's archive walk tells each sealed page's messages as notify <Sealed> in their order, with the message's id, its archive id as server_id and its archive stamp as timestamp; a message of ours on the page is told as <SealedRead> for its chat} \
+    {*}$tiers_env -body {
+        closetest_open $K1 $K2
+        walktest_full_with_cursor
+        t storage close_main
+        closetest_capture
+        set c [callstate_ready alice@example.com]
+        set q [walktest_query $c]
+        set s1 [clock format [expr {[clock seconds] + 60}] -format %Y-%m-%dT%H:%M:%SZ -gmt 1]
+        set s2 [clock format [expr {[clock seconds] + 120}] -format %Y-%m-%dT%H:%M:%SZ -gmt 1]
+        set s3 [clock format [expr {[clock seconds] + 180}] -format %Y-%m-%dT%H:%M:%SZ -gmt 1]
+        walktest_answer $c $q [list \
+            a1 $s1 [walktest_msg peer@example.com/phone alice@example.com/x m1 "while locked"] \
+            a2 $s2 [walktest_msg alice@example.com/laptop peer@example.com m2 "mine elsewhere"] \
+            a3 $s3 [walktest_msg other@example.com/pc alice@example.com m3 "later"]]
+        set sealed [lmap e [closetest_events notify <Sealed>] {
+            list [dict get $e -chat] [dict get $e -id] [dict get $e -server_id] \
+                [expr {[dict get $e -timestamp] == [ParseTimestamp $s1] ? "s1"
+                     : [dict get $e -timestamp] == [ParseTimestamp $s3] ? "s3" : "other"}]
+        }]
+        set read [lmap e [closetest_events notify <SealedRead>] {
+            list [dict get $e -chat] [expr {[dict get $e -timestamp] == [ParseTimestamp $s2]}]
+        }]
+        list $sealed $read
+    } -result {{{peer@example.com m1 a1 s1} {other@example.com m3 a3 s3}} {{peer@example.com 1}}}

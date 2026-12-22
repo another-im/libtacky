@@ -2859,6 +2859,14 @@ tacky::type tacky_messagestore {
         return 0
     }
 
+    # The chats holding a message of ours (an own_id), each once: who the
+    # stranger rule admits for having been written to (hasOwn), for the
+    # call tier's hints (client.tcl CallInboxHints).
+    method ownChats {} {
+        Hinted eval $db {SELECT DISTINCT chat_jid FROM chat_message INDEXED BY chat_message_own_id
+            WHERE account_id=$account AND own_id != ''}
+    }
+
     # Whether $chatJid holds a row of ours: one with an own id, which our
     # sends carry and so does our own copy from another device, by carbons
     # or from the archive (message.tcl ExtractEnvelopeIds). The stranger
