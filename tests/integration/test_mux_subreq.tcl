@@ -166,6 +166,40 @@ namespace eval ::test::mux_subreq_int {
     } -cleanup {
         server_tacky_destroy
     } -result {0 0 0 1}
+
+    # anotherim-server issue #8: a private room is item-not-found to a
+    # stranger, so the invitation goes through it and the room is there for
+    # the invitee to see before they accept.
+    test mux-invite-1 {direct_invite into a private MUX room, then into a channel of it: the room is hidden from the invitee until it is invited, then answers its disco#info before it accepts; each is one pending invitation in room?join, none in the inviter's chat, accepting joins, and the inviter's chat with the invitee keeps both} -constraints muxRig -setup {
+        variable Asked {}
+        bringUp
+    } -body {
+        variable ME
+        variable B
+        set svc $::env(XMPP_COMPONENT_DOMAIN)
+        set made [mux $ME create -service $svc -name Private -template private-group -join_model invite]
+        set room [dict get $made room]
+        tacky bookmarks item -acc $ME -jid $room -autojoin 1
+        waitUntil {[rowField $room room_state] eq "joined"}
+        set ch [dict get [lindex [dict get [mux $ME create_channel -room $room -slug news -name News -kind text] channels] 0] jid]
+        set out {}
+        foreach j [list $room $ch] {
+            lappend out [catch {mux $B room -jid $j}]
+            tacky muc direct_invite -acc $ME -jid $j -to $B -reason come
+            set store [list [c $B] message messagestore]
+            waitUntil {[{*}$store hasChat $j?join]}
+            settle 500
+            lappend out [catch {mux $B room -jid $j}]
+            set rows [dict get [{*}$store get latest $j?join] messages]
+            lappend out [llength $rows] [dict get [lindex $rows 0] content state] [{*}$store hasChat $ME]
+            tacky muc accept_invite -acc $B -chat $j?join -id [row_id_of [c $B] $j?join [dict get [lindex $rows 0] timestamp]]
+            waitUntil {[[c $B] muc is_joined -jid $j]}
+            lappend out [[c $B] muc is_joined -jid $j]
+        }
+        lappend out [llength [dict get [[c $ME] message messagestore get latest $B] messages]]
+    } -cleanup {
+        server_tacky_destroy
+    } -result {1 0 1 pending 0 1 0 0 1 pending 0 1 2}
 }
 
 namespace delete ::test::mux_subreq_int

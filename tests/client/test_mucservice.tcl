@@ -515,6 +515,19 @@ test mucservice-a-mediated-invite-is-relayed-from-the-room {an occupant's <invit
         [xsearch $m x -ns http://jabber.org/protocol/muc#user invite reason -get body]
 } -result {{auth forbidden} r1@muc.example.test juliet@example.test romeo@example.test come}
 
+test mucservice-a-relayed-invite-keeps-continue {a mediated invite's <continue thread/> (XEP-0045 7.9) reaches the invitee, with and without a thread; an invite without one carries none} {*}$common -body {
+    up
+    enter $ROMEO Romeo
+    tacky::xmpp::mucservice::mem room $::M $R1 {allowinvites 1}
+    tacky::xmpp::mucservice notify $::H config_changed $R1
+    gather
+    lmap c {{<continue thread='t1'/>} <continue/> {}} {
+        xml "<message from='$ROMEO' to='$R1' id='i1'><x xmlns='http://jabber.org/protocol/muc#user'><invite to='juliet@example.test'>$c</invite></x></message>"
+        set n [xsearch [lindex [gather] 0] x -ns http://jabber.org/protocol/muc#user invite continue]
+        lmap e $n { attr $e thread }
+    }
+} -result {t1 {{}} {}}
+
 # -- the self-ping --------------------------------------------------------------------------
 
 test mucservice-self-ping-is-answered-by-the-room {XEP-0410: a ping to one's own occupant JID is a result, to another occupant feature-not-implemented, from someone not joined not-acceptable, all at once without asking the backend} {*}$common -body {

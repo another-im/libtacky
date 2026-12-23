@@ -1865,6 +1865,44 @@ test muc-accept-invite-refused-takes-the-bookmark-back {M22: a join an accepted 
 
 # The MUX design §5.3: a MUX room's invite carries a single-use token as
 # its password, which the native join redeems; the bookmark keeps none.
+set NS_MUX https://ns.another.im/mux/0
+
+# $jid's disco#info answer as a MUX service gives it: a `room` (its lobby)
+# or a `channel` of $room, $fields its form's; $public its muc_public.
+proc mux_info {jid what room fields {public 0}} {
+    c.conn feed [j iq -type result -from $jid -id [xsearch [muc_info_query $jid] -get @id] {
+        j query -ns http://jabber.org/protocol/disco#info {
+            j identity -category conference -type text -name x
+            j feature -var http://jabber.org/protocol/muc
+            j feature -var $::NS_MUX
+            if {$public} { j feature -var muc_public }
+            if {$what eq "room"} {
+                j x -ns jabber:x:data -type result {
+                    j field -var FORM_TYPE -type hidden { j value -body ${::NS_MUX}#room }
+                    foreach {k v} $fields { j field -var $k { j value -body $v } }
+                }
+            }
+            j x -ns jabber:x:data -type result {
+                j field -var FORM_TYPE -type hidden { j value -body ${::NS_MUX}#channel }
+                j field -var kind { j value -body text }
+                j field -var room { j value -body $room }
+                if {$what eq "channel"} {
+                    foreach {k v} $fields { j field -var $k { j value -body $v } }
+                }
+            }
+        }
+    }]
+}
+
+# The last iq written whose payload is <$tag/>, or "".
+proc mux_iq {tag} {
+    set found ""
+    foreach st [c.conn get_written] {
+        if {[dict get $st tag] eq "iq" && [xsearch $st $tag] ne ""} { set found $st }
+    }
+    return $found
+}
+
 test muc-accept-invite-to-a-mux-room-redeems-the-token-natively \
     {accepting an invite to a room whose disco#info says MUX redeems its password by the native join and bookmarks the room without it} \
     {*}$muc_common \
@@ -1901,6 +1939,54 @@ test muc-accept-invite-to-a-mux-room-redeems-the-token-natively \
         set bm [c bookmarks Row $room]
         list $bmBefore [xsearch $join join token -get body] [dict get $bm autojoin] [dict get $bm password]
     } -result {{} Zk3v 1 {}}
+
+# An invitation the room relayed (anotherim-server issue #8): the MUX
+# room made us a member with it, subscribed to nothing.
+test muc-accept-relayed-invite-to-a-mux-room-joins-natively \
+    {accepting a relayed invite with no password asks the room what it is: a MUX one is joined natively, subscribed to, then bookmarked; one row, joined; a XEP-0045 room is bookmarked as before} \
+    {*}$muc_common \
+    -body {
+        set room proj@mux.example.com
+        c.conn feed [muc_invite sid inv-40 from $room password ""]
+        c muc accept_invite -chat $room?join -id [row_id_of c $room?join [muc_invite_ts $room?join]]
+        set before [c bookmarks Row $room]
+        mux_info $room room $room {join-model invite}
+        set join [mux_iq join]
+        set mid [c bookmarks Row $room]
+        c.conn feed [j iq -type result -from $room -id [xsearch $join -get @id] { j joined -ns $::NS_MUX }]
+        c.conn feed [muc_invite sid inv-41 password ""]
+        c muc accept_invite -chat room@muc.example.com?join \
+            -id [row_id_of c room@muc.example.com?join [muc_invite_ts room@muc.example.com?join]]
+        muc_info_answer room@muc.example.com http://jabber.org/protocol/muc
+        list $before $mid [xsearch $join -get @to] [llength [xsearch $join join token]] \
+            [lmap s [xsearch $join join subscribe] { xsearch $s -get {@channel @level} }] \
+            [dict get [c bookmarks Row $room] autojoin] [muc_rows $room?join] \
+            [dict get [muc_latest $room?join] content state] \
+            [dict get [c bookmarks Row room@muc.example.com] autojoin]
+    } -result {{} {} proj@mux.example.com 0 {{proj@mux.example.com all}} 1 1 joined 1}
+
+test muc-accept-relayed-invite-to-a-mux-channel-joins-room-and-channel \
+    {accepting a channel's relayed invite, a member already, joins the room natively with the lobby and the channel subscribed, then bookmarks both} \
+    {*}$muc_common \
+    -body {
+        set room proj@mux.example.com
+        set ch proj.dev@mux.example.com
+        c.conn feed [muc_invite sid inv-42 from $ch password ""]
+        c muc accept_invite -chat $ch?join -id [row_id_of c $ch?join [muc_invite_ts $ch?join]]
+        mux_info $ch channel $room {privacy inherit}
+        set join [mux_iq join]
+        c.conn feed [j iq -type result -from $room -id [xsearch $join -get @id] { j joined -ns $::NS_MUX }]
+        foreach st [c.conn get_written] {
+            if {[dict get $st tag] eq "iq" && [xsearch $st pubsub items -get @node] eq "urn:xmpp:spaces:0"} {
+                c.conn feed [j iq -type result -from $room -id [xsearch $st -get @id] {
+                    j pubsub -ns http://jabber.org/protocol/pubsub { j items -node urn:xmpp:spaces:0 }
+                }]
+            }
+        }
+        list [xsearch $join -get @to] \
+            [lmap s [xsearch $join join subscribe] { xsearch $s -get {@channel @level} }] \
+            [dict get [c bookmarks Row $room] autojoin] [dict get [c bookmarks Row $ch] autojoin]
+    } -result {proj@mux.example.com {{proj@mux.example.com all} {proj.dev@mux.example.com all}} 1 1}
 
 # Membership is the bookmark, however it moves: every invite to the room
 # follows it, the one in someone's 1:1 as much as the room's own.
@@ -2088,6 +2174,107 @@ test muc-direct-invite-sends-a-fallback-body {direct_invite carries a body namin
             [xsearch $fb -get @for] [llength [dict getdef $fb children {}]] \
             [xsearch $bare body -get body]
     } -result {{user@test.example.com invites you to the room room@muc.example.com (join us)} -1 jabber:x:conference 0 {user@test.example.com invites you to the room room@muc.example.com}}
+
+# anotherim-server issue #8: a private MUX room is item-not-found to a
+# stranger, so a client that asks before it joins (Gajim) dropped a direct
+# invitation to it. Every message written since $clear, as {to kind}.
+proc mux_invites {} {
+    lmap st [c.conn get_written] {
+        if {[dict get $st tag] ne "message"} continue
+        if {[xsearch $st x -ns jabber:x:conference] ne ""} {
+            list [xsearch $st -get @to] direct [xsearch $st x -ns jabber:x:conference -get @password]
+        } elseif {[xsearch $st x -ns http://jabber.org/protocol/muc#user invite] ne ""} {
+            list [xsearch $st -get @to] room [xsearch $st x -ns http://jabber.org/protocol/muc#user invite -get @to]
+        } else continue
+    }
+}
+
+# The room proj@ and its channel proj.dev@, known here as MUX ones.
+proc mux_known {} {
+    c mux KeepChannel proj@mux.example.com {room proj@mux.example.com kind text}
+    c mux KeepChannel proj.dev@mux.example.com {room proj@mux.example.com kind text}
+    c.conn clear
+}
+
+# The token asked for, given.
+proc mux_token {} {
+    set iq [mux_iq request]
+    if {$iq eq ""} { return none }
+    c.conn feed [j iq -type result -from [xsearch $iq -get @to] -id [xsearch $iq -get @id] {
+        j token -ns urn:xmpp:muc-token-invite:0 -body Zk3v { j invite -ns $::NS_MUX -id a1 }
+    }]
+    xsearch $iq request invite -get @scope
+}
+
+test muc-direct-invite-to-a-private-mux-room-goes-through-the-room \
+    {direct_invite to a MUX room neither public nor open is the XEP-0045 invitation through it, with the reason and what it continues, no token made and no direct one beside it; our chat with the invitee keeps it as ours, sent; a refusal is <InviteFailed>} \
+    {*}$muc_common \
+    -body {
+        set room proj@mux.example.com
+        mux_known
+        set ::got {}
+        tacky listen muc <InviteFailed> {apply {{ev} { lappend ::got [dict get $ev -jid] [dict get $ev -to] [dict get $ev -error] }}}
+        c muc direct_invite -jid $room -to bob@example.com -reason "join us" -continue 1 -thread t1
+        set before [mux_invites]
+        mux_info $room room $room {join-model invite}
+        set m [lindex [c.conn get_written] end]
+        set inv [lindex [xsearch $m x invite] 0]
+        set row [muc_latest bob@example.com]
+        c.conn feed [muc_invite_refusal $room [xsearch $m -get @id] forbidden]
+        list $before [mux_invites] [mux_iq request] \
+            [xsearch $inv reason -get body] [xsearch $inv continue -get @thread] \
+            [muc_rows bob@example.com] [dict get $row is_outgoing] [dict get $row server_status] \
+            [dict get $row content type] [dict get $row content room] [dict get $row content reason] $::got
+    } -result {{} {{proj@mux.example.com room bob@example.com}} {} {join us} t1 1 1 {} invite proj@mux.example.com {join us} {proj@mux.example.com bob@example.com forbidden}}
+
+test muc-direct-invite-to-a-mux-room-strangers-see-stays-direct \
+    {an open MUX room, a public one, and one that does not say what it is get the direct invitation with a token, as before, and no chat row of our own} \
+    {*}$muc_common \
+    -body {
+        set room proj@mux.example.com
+        set out {}
+        foreach how {open public error} {
+            mux_known
+            c muc direct_invite -jid $room -to bob@example.com
+            switch -- $how {
+                open { mux_info $room room $room {join-model open} }
+                public { mux_info $room room $room {join-model invite} 1 }
+                error {
+                    c.conn feed [j iq -type error -from $room -id [xsearch [muc_info_query $room] -get @id] {
+                        j error -type cancel { j service-unavailable -ns urn:ietf:params:xml:ns:xmpp-stanzas }
+                    }]
+                }
+            }
+            lappend out [mux_token] [mux_invites]
+        }
+        lappend out [muc_rows bob@example.com]
+    } -result {{} {{bob@example.com direct Zk3v}} {} {{bob@example.com direct Zk3v}} {} {{bob@example.com direct Zk3v}} 0}
+
+test muc-direct-invite-to-a-private-mux-rooms-channel \
+    {a channel every member sees is invited to through the channel's own JID; one of its own privacy, which membership does not open, gets the direct invitation with a token scoped to it} \
+    {*}$muc_common \
+    -body {
+        set room proj@mux.example.com
+        set ch proj.dev@mux.example.com
+        set out {}
+        foreach privacy {inherit hats} {
+            mux_known
+            c muc direct_invite -jid $ch -to bob@example.com
+            mux_info $room room $room {join-model invite}
+            mux_info $ch channel $room [list privacy $privacy]
+            lappend out [mux_token] [mux_invites]
+        }
+        set out
+    } -result {none {{proj.dev@mux.example.com room bob@example.com}} proj.dev@mux.example.com {{bob@example.com direct Zk3v}}}
+
+test muc-direct-invite-with-a-password-to-a-mux-room-stays-direct \
+    {an explicit -password goes out at once as a direct invitation, the room asked nothing} \
+    {*}$muc_common \
+    -body {
+        mux_known
+        c muc direct_invite -jid proj@mux.example.com -to bob@example.com -password tok
+        list [mux_invites] [muc_info_query proj@mux.example.com]
+    } -result {{{bob@example.com direct tok}} {}}
 
 # What direct_invite sends, as the invitee's libtacky gets it: one row, in
 # the inviter's chat, in our words; none with the room's JID, and no
