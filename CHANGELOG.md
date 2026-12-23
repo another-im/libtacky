@@ -13,8 +13,41 @@ Added
   push names the sender and the chat, receipts, chat states and muted
   chats wake nothing, and calls and read pushes come. Without the feature the
   fields stay on the device, as before. `push support` answers `apush`.
+- **A push route that fails is told to the host (`push <Refused>`,
+  `push <Accepted>`).** A public target's register command refused or
+  answered with no secret, and a declared target's automatic enable
+  refused or not answered, are each `<Refused>` with the step, the
+  condition, the server's text, whether asking again can help and when
+  libtacky asks again; `<Accepted>` follows once the server takes it.
+  Before, both were only logged (a refused renewal is still answered as a
+  success while the declared target stands). The node never goes with it.
+- **`push set_target` and `set_public_target` take `-replaces OLDNODE`.**
+  A rotated token or endpoint is declared and the target under the old
+  node removed, once the new one is registered.
+- **The tigase push filters.** Where the account's disco#info names
+  tigase:push:filter:muted:0 (Prosody's mod_cloud_notify_filters), a
+  target that takes no mute lists of ours, a public one first of all,
+  carries the muted chats, and is enabled again when they change, so the
+  server stops waking the device for them. Mentions-only rooms are not
+  sent: that filter reads XEP-0372 references only.
 
 Fixed
+- **An automatic enable refused for a while or not answered is sent
+  again** after 30 s, 2, 8 and 30 min, then hourly, public targets too;
+  before, one transient error left the account without a registration
+  for as long as its session kept resuming.
+- **`account remove` disables the account's push targets first**, ahead of
+  the stream's close; the server kept pushing for an account the device
+  could no longer open.
+- **A resumed session re-sends nothing unchanged.** A host declaring its
+  targets again after a resume sent the enable again and, for a public
+  target, the register command (apushd takes ten an hour); now only a
+  fresh session does, and a target declared while the stream was down goes
+  out when it resumes.
+- **A removed target is forgotten once the server answers its disable**;
+  one the stream lost is disabled again on the next fresh session.
+- **No log line names a push node** (the device's token or endpoint), and
+  a trace's `-node` is blanked.
 - **A room message corrected while the reader was away is one corrected
   message, not one bubble per correction (issue #102).** A correction its
   reader could not tie to the message's author was kept as a message of

@@ -736,6 +736,8 @@ tacky::type ::tacky::core::wire::jsonify_type {
         notify/<Settings>       {dict {muted bool mentions bool quiet bool}}
         notify/<Sealed>         {dict {chat string nick string kind string encrypted bool timestamp int silent bool}}
         notify/<SealedRead>     {dict {chat string timestamp int}}
+        push/<Refused>          {dict {public bool definitive bool retry int}}
+        push/<Accepted>         {dict {public bool}}
         mtproto/<State>         {dict {emoji list key_hash base64 layer int ttl int verified bool}}
         mtproto/<Request>       {dict {date int}}
         mtproto/<Screenshot>    {dict {ids list}}
