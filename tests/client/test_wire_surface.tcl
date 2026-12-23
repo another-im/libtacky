@@ -322,6 +322,7 @@ proc isArgs {module method} {
         storage/set_pin             { return [list pin 123456 deviceKey [binary encode base64 [string repeat k 32]]] }
         storage/split               { return {} }
         storage/status              { return {} }
+        storage/verify              { return {passphrase hunter2} }
         storage/unlock              { return [list pin 123456 deviceKey [binary encode base64 [string repeat k 32]]] }
         vcard/clear_name            { return [list acc $A] }
         vcard/fetch                 { return [list acc $A jid $P] }
@@ -497,7 +498,7 @@ test wire-surface-requests-all-answered \
             return "unanswered: [join $silent {, }]"
         }
         return "all $answered answered"
-    } -result {all 585 answered}
+    } -result {all 586 answered}
 
 test wire-surface-no-internal-errors \
     {an error reply names a condition, not a Tcl internal} \

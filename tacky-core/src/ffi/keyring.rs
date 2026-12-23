@@ -22,6 +22,7 @@
 //! | [`tacky_keyring_new`] | path, secret, pending_rekey | the fresh DEK (32 bytes), wrapped under the one slot and the file written. `E_ARG` when a keyring is already there: overwriting it would orphan a store's key. `pending_rekey` writes the adoption marker with the first slot |
 //! | [`tacky_keyring_info`] | path | [`tacky_keyring_info_t`]: the slots and the hardware-bound ones as `TACKY_KEYRING_SLOT_*` bits, the autolock delay in effect, the adoption marker |
 //! | [`tacky_keyring_unwrap`] | path, secret | the DEK and `*autolock_verified`; `E_WRONG_SECRET`, or `E_IO` for a slot that opens to a key other than the one the keyring records. `autolock_verified` is 0 when the delay in effect is not the one last set with the key (edited in the file, set while locked, changed by a slot deleted from the file, or carried over from a format 1 file); see `tacky_keyring::keyring`. The keyring is brought up to date, best effort |
+//! | [`tacky_keyring_check`] | path, secret, DEK | whether the secret opens the keyring to that DEK: `OK`, or unwrap's codes. Never writes |
 //! | [`tacky_keyring_set_slot`] | path, secret, DEK | wrap the DEK under the secret's slot, replacing what was there; `E_ARG` for a DEK that is not the keyring's |
 //! | [`tacky_keyring_clear_slot`] | path, one slot bit, DEK or NULL | remove the slot; `E_ARG` for the last one. With the DEK a delay that was vouched for stays so |
 //! | [`tacky_keyring_set_autolock`] | path, seconds, DEK or NULL | with the DEK (`E_ARG` unless it is the keyring's) the delay is vouched for, without it it is not |
@@ -494,6 +495,29 @@ pub unsafe extern "C" fn tacky_keyring_unwrap(path: tacky_str_t, secret: *const 
         unsafe {
             write_out(dek_out, dek.as_bytes(), "dek_out")?;
             *autolock_verified = c_int::from(verified);
+        }
+        Ok(())
+    })
+}
+
+/// Whether `secret` opens the keyring at `path` to `dek` (32 bytes), the
+/// key its store is open under: `OK`, or the code [`tacky_keyring_unwrap`]
+/// would answer, `E_WRONG_SECRET` too when the keyring's key is another one.
+/// The file is only read: what an unwrap records on the way is left to the
+/// next unlock. Costs one derivation, as an unwrap does.
+///
+/// # Safety
+///
+/// `path` as [`tacky_str_t`] says; `secret` a valid secret; `dek` readable
+/// for 32 bytes.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn tacky_keyring_check(path: tacky_str_t, secret: *const tacky_keyring_secret_t, dek: *const u8) -> c_int {
+    run(|| {
+        // SAFETY: per contract.
+        let (path, secret, dek) = unsafe { (path_arg(&path)?, secret_arg(secret)?, dek_at(dek)?) };
+        let opened = locked(|| Ok::<_, CallError>(load(path)?.unwrap(&secret)?))?;
+        if opened.as_bytes() != dek.as_bytes() {
+            return Err(KeyringError::WrongSecret.into());
         }
         Ok(())
     })
@@ -1095,6 +1119,46 @@ mod tests {
         assert!(msg.contains("keyring format v7"), "{msg}");
         let _ = std::fs::remove_file(&p);
         let _ = std::fs::remove_file(&q);
+    }
+
+    /// The check answers as an unwrap does and never writes, not even what
+    /// an unwrap records in a keyring from before the key check.
+    #[test]
+    fn a_check_answers_as_an_unwrap_and_leaves_the_file_as_it_was() {
+        let check = |path: &str, secret: &tacky_keyring_secret_t, dek: &[u8; 32]| unsafe { tacky_keyring_check(s(path), secret, dek.as_ptr()) };
+        let (p, path) = temp("check");
+        let (_, dek) = new(&path, &passphrase("pp"), false);
+        assert_eq!(unsafe { tacky_keyring_set_slot(s(&path), &pin_device("1234", &DEVICE), dek.as_ptr()) }, TACKY_KEYRING_OK);
+        let before = std::fs::read(&p).unwrap();
+
+        assert_eq!(check(&path, &passphrase("pp"), &dek), TACKY_KEYRING_OK);
+        assert_eq!(check(&path, &pin_device("1234", &DEVICE), &dek), TACKY_KEYRING_OK);
+        assert_eq!(check(&path, &passphrase("no"), &dek), TACKY_KEYRING_E_WRONG_SECRET);
+        assert_eq!(check(&path, &pin_device("0000", &DEVICE), &dek), TACKY_KEYRING_E_WRONG_SECRET);
+        assert_eq!(check(&path, &passphrase("pp"), &[7u8; 32]), TACKY_KEYRING_E_WRONG_SECRET, "another key's slot");
+        assert_eq!(check(&path, &pin("1234"), &dek), TACKY_KEYRING_E_ARG, "a bound slot, the pin alone");
+        assert_eq!(check(&path, &device(&DEVICE), &dek), TACKY_KEYRING_E_ARG, "no such slot");
+        assert_eq!(unsafe { tacky_keyring_check(s(&path), &passphrase("pp"), ptr::null()) }, TACKY_KEYRING_E_ARG);
+        assert_eq!(std::fs::read(&p).unwrap(), before);
+
+        // A format 1 file, which an unwrap brings up to date.
+        use base64::Engine as _;
+        let b64 = |b: &[u8]| base64::engine::general_purpose::STANDARD.encode(b);
+        let (nonce, mut sealed, mut sealed_len) = ([3u8; 24], ptr::null_mut(), 0);
+        let code = unsafe { tacky_keyring_seal(DEVICE.as_ptr(), nonce.as_ptr(), b"device".as_ptr(), 6, dek.as_ptr(), 32, &mut sealed, &mut sealed_len) };
+        assert_eq!(code, TACKY_KEYRING_OK);
+        let wrapped = b64(unsafe { std::slice::from_raw_parts(sealed, sealed_len) });
+        unsafe { tacky_keyring_free(sealed, sealed_len) };
+        let old = format!(
+            r#"{{"version": 1, "autolock": null, "slots": {{"device": {{"kdf": {{"kind": "none"}}, "nonce": "{}", "wrapped": "{wrapped}"}}}}}}"#,
+            b64(&nonce)
+        );
+        std::fs::write(&p, &old).unwrap();
+        assert_eq!(check(&path, &device(&DEVICE), &dek), TACKY_KEYRING_OK);
+        assert_eq!(std::fs::read_to_string(&p).unwrap(), old);
+        assert_eq!(unwrap(&path, &device(&DEVICE)).1, dek);
+        assert_ne!(std::fs::read_to_string(&p).unwrap(), old, "an unwrap does");
+        let _ = std::fs::remove_file(&p);
     }
 
     #[test]

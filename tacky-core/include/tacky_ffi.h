@@ -773,6 +773,22 @@ int tacky_keyring_unwrap(tacky_str_t path,
                          int *autolock_verified);
 
 /*
+ Whether `secret` opens the keyring at `path` to `dek` (32 bytes), the
+ key its store is open under: `OK`, or the code [`tacky_keyring_unwrap`]
+ would answer, `E_WRONG_SECRET` too when the keyring's key is another one.
+ The file is only read: what an unwrap records on the way is left to the
+ next unlock. Costs one derivation, as an unwrap does.
+
+ # Safety
+
+ `path` as [`tacky_str_t`] says; `secret` a valid secret; `dek` readable
+ for 32 bytes.
+ */
+int tacky_keyring_check(tacky_str_t path,
+                        const tacky_keyring_secret_t *secret,
+                        const uint8_t *dek);
+
+/*
  Wrap `dek` (32 bytes) under `secret` in the slot it names, replacing
  what was there, and save. `E_ARG` when `dek` is not the key the keyring
  already wraps.

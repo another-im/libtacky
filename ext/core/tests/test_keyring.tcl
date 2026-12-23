@@ -50,7 +50,7 @@ set keys [file join $dir store.keys]
 puts "-- package and command surface"
 check "the keyring's commands come with tacky::core" {[package present tacky::core] eq "0.1"}
 check "the typed layer is tacky::core::keyring" {[package present tacky::core::keyring] eq "0.2"}
-set natives {argon2id clear_slot delete exists info lock_profile new open params random seal set_autolock set_pending_rekey set_slot unlock_profile unwrap}
+set natives {argon2id check clear_slot delete exists info lock_profile new open params random seal set_autolock set_pending_rekey set_slot unlock_profile unwrap}
 check "one command per call of the typed ABI, and the profile lock" {[lsort [lmap c [info commands ::tacky::core::keyring::native::*] {namespace tail $c}]] eq $natives}
 check "the JSON call is gone" {[info commands ::tacky::core::keyring::native::call] eq ""}
 check "exists is wrong # args without a path" {[string match {wrong # args*} [errmsg {tacky::core::keyring::native::exists}]]}
@@ -129,6 +129,9 @@ check "the pin alone is refused as ARG, told the slot is device-bound" {[errname
 # copy is.
 set alias "kind pin secret 0123456789abcdef"
 check "one value as the secret and the dek is read as two equal values are" {[string length $alias] == 32 && [errmsg {tacky::core::keyring::native::set_slot $keys $alias $alias}] eq [errmsg {tacky::core::keyring::native::set_slot $keys [string range "y$alias" 1 end] [string range "x$alias" 1 end]}] && [string match {*not the one this keyring wraps*} [errmsg {tacky::core::keyring::native::set_slot $keys $alias $alias}]]}
+check "check takes a secret that opens the keyring to this dek" {[tacky::core::keyring::check $keys $pindev $dek] eq "" && [tacky::core::keyring::check $keys $pass $dek] eq ""}
+check "check refuses a wrong secret and another dek as WRONG_SECRET" {[errname {tacky::core::keyring::check $keys {kind passphrase secret nope} $dek}] eq "WRONG_SECRET" && [errname {tacky::core::keyring::check $keys $pass [tacky::core::keyring::random 32]}] eq "WRONG_SECRET"}
+check "check wants a 32-byte dek" {[errname {tacky::core::keyring::check $keys $pass short}] eq "ARG"}
 check "the pin with another device does not either" {[errname {tacky::core::keyring::unwrap $keys [dict create kind pin_device secret 1234 device [tacky::core::keyring::random 32]]}] eq "WRONG_SECRET"}
 check "set_slot refuses a dek that is not the one the keyring wraps" {[errname {tacky::core::keyring::set_slot $keys $pin [tacky::core::keyring::random 32]}] eq "ARG" && [dek_of $keys $pindev] eq $dek}
 tacky::core::keyring::set_slot $keys $pin $dek

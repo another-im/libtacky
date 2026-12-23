@@ -2,7 +2,7 @@
 
 Generated from `schema/tacky.schema.json` and `docs/` by `make handbook`. Do not edit.
 
-libtacky is a headless XMPP client: a host drives it with requests and gets back replies and events. Schema version 1: 72 modules, 688 methods, 245 events, 254 types.
+libtacky is a headless XMPP client: a host drives it with requests and gets back replies and events. Schema version 1: 72 modules, 689 methods, 245 events, 254 types.
 
 ## Contents
 
@@ -238,6 +238,12 @@ Three directories, each overridable with `-config-dir`, `-data-dir` and
 - data: one encrypted database per account and the downloaded files.
 - cache: anything that can be rebuilt.
 
+To ask for the passphrase, the PIN or the device key again while the store
+is open, use `storage verify` (since 1.4.3): it fails as `storage unlock`
+does (`incorrect pin`) and changes nothing. The library keeps no count of
+wrong PINs, for `unlock` or `verify`. If your app limits them, count both
+together.
+
 ### Two tiers
 
 An encrypted store can be split in two with `storage split`:
@@ -387,6 +393,7 @@ The encrypted store: lock screen, unlock, encryption on and off, PIN and device 
     storage status {}                                           -> StorageStatus
     storage unlock {deviceKey?: base64, key?: base64, mainDeviceKey?: base64, mainKey?: base64,
                     passphrase?: string, pin?: string}   -> string
+    storage verify {deviceKey?: base64, key?: base64, passphrase?: string, pin?: string} -> string
 
     StorageCloseMainReply = {closed?: bool, pending?: string}
     BackupFormat = "sealed" | "plain"
@@ -419,6 +426,7 @@ The encrypted store: lock screen, unlock, encryption on and off, PIN and device 
 - `split`: Split an unlocked, unsplit store into the call tier (accounts.db, today's key) and the main tier (every per-account store under a new key, keyring data.keys): the main keyring is written with the slots the given secrets allow, every per-account store is re-encrypted through the staged migration, accounts.db is untouched.
 - `status`: The store's state word: locked, plaintext, call, unlocked, pending-encrypt or pending-decrypt. A bare string, not an object: there is no tacky::core::wire schema entry, so it crosses as a JSON string.
 - `unlock`: Unlock with one of a passphrase, a PIN or a device key. On a split store a request without a main-tier secret opens the call tier only (status `call`); from `call`, a request with one opens the main tier.
+- `verify`: Whether one secret -- exactly one of passphrase, pin or key -- opens the store, asked while it is open, before something serious. Answers when it does and fails as `unlock` does when it does not (`incorrect passphrase`, `incorrect pin`, `incorrect key`, `storage has no pin slot`). Changes nothing: the store stays as it is and no keyring is written. libtacky keeps no count of wrong PINs, for `unlock` or here: a host that limits or delays them counts an `incorrect pin` of this request in the same count, or this is a way around its limit. Refused while the store is not `unlocked`.
 
 `StorageCloseMainReply`: What `storage close_main` did. `closed`: Whether the main tier is closed now (status `call`). `pending`: What the close waits for when it is not closed yet: `call` (a call is up or ringing) or `transfer` (a file is being sent or received); "" otherwise. The close then happens by itself once nothing is in the way.
 
@@ -6105,6 +6113,7 @@ keyring.tcl - the package `tacky::core::keyring`, the typed Tcl layer over the k
   ::tacky::core::keyring::new PATH SECRET                 -> dek (32 bytes); the file is written
   ::tacky::core::keyring::info PATH                       -> {slots {..} hardware {..} autolock N pending_rekey 0|1}
   ::tacky::core::keyring::unwrap PATH SECRET              -> {dek DEK autolock_verified 0|1}, or WRONG_SECRET
+  ::tacky::core::keyring::check PATH SECRET DEK           (whether SECRET opens it to DEK: "", or unwrap's errors; the file is only read)
   ::tacky::core::keyring::set_slot PATH SECRET DEK
   ::tacky::core::keyring::clear_slot PATH SLOT ?DEK?      (refuses the last slot)
   ::tacky::core::keyring::set_autolock PATH SECONDS ?DEK?
@@ -6132,7 +6141,7 @@ The argument checks done here raise ARG the same way.
 
 Package `tacky::core::keyring`: this file, its commands ::tacky::core::keyring::\*, indexed by tacky/core/pkgIndex.tcl. It requires `tacky::core`, the extension that registers the native commands (in a checkout \_build/ext/core/, inside the archive its static Init). Until 2026-10-07 this was the package `tacky::keyring` (tacky/keyring/) over its own extension `tacky::keyring::native` (ext/keyring, tackykeyring.so), and before that the layer's commands were ::tackykeyring::\* beside the extension's own, which was the package `tackykeyring` with the errorcode {ATCL tackykeyring ...}.
 
-Commands: `tacky::core::keyring::argon2id`, `tacky::core::keyring::clear_slot`, `tacky::core::keyring::delete`, `tacky::core::keyring::exists`, `tacky::core::keyring::info`, `tacky::core::keyring::new`, `tacky::core::keyring::open`, `tacky::core::keyring::random`, `tacky::core::keyring::seal`, `tacky::core::keyring::set_autolock`, `tacky::core::keyring::set_pending_rekey`, `tacky::core::keyring::set_slot`, `tacky::core::keyring::unwrap`
+Commands: `tacky::core::keyring::argon2id`, `tacky::core::keyring::check`, `tacky::core::keyring::clear_slot`, `tacky::core::keyring::delete`, `tacky::core::keyring::exists`, `tacky::core::keyring::info`, `tacky::core::keyring::new`, `tacky::core::keyring::open`, `tacky::core::keyring::random`, `tacky::core::keyring::seal`, `tacky::core::keyring::set_autolock`, `tacky::core::keyring::set_pending_rekey`, `tacky::core::keyring::set_slot`, `tacky::core::keyring::unwrap`
 
 ## tacky::core::build (tacky/core)
 
@@ -7236,6 +7245,7 @@ Its own extension until 2026-10-07: the package `tackykeyring` with its commands
   new PATH SECRET ?PENDING_REKEY?     -> DEK (32 bytes)
   info PATH                           -> {slots {..} hardware {..} autolock N pending_rekey 0|1}
   unwrap PATH SECRET                  -> {dek DEK autolock_verified 0|1}
+  check PATH SECRET DEK               (reads only; the errors of unwrap)
   set_slot PATH SECRET DEK
   clear_slot PATH SLOT ?DEK?
   set_autolock PATH SECONDS ?DEK?

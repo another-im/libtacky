@@ -2144,6 +2144,37 @@ tacky::type tacky_storage {
         return
     }
 
+    # Whether a secret opens the open store, asked again before something
+    # serious: exactly one of -passphrase, -pin (with -deviceKey where the
+    # slot is bound to it) or -key. Answers "", or fails in unlock's own words
+    # ("incorrect pin", "storage has no pin slot"), so that a host which
+    # counts wrong PINs over unlock counts these with them: the limit is the
+    # host's, for unlock as for this, and the keyring keeps no count. Changes
+    # nothing: the keyring is only read (no record an unwrap makes), and
+    # AutolockVerified stays the last unlock's. One derivation, no more than
+    # an unlock blocks for. Since 1.4.3.
+    #
+    # On a split store the passphrase and the PIN are checked where unlock
+    # checks them first, against accounts.db.keys; the key is data.keys', the
+    # one only the person's presence releases (unlock's -mainKey): the call
+    # tier's opens no messages and needs nobody present, so it proves
+    # nothing here and is refused.
+    tackymethod verify {args} {
+        $self RequireUnlocked
+        lassign [$self SecretArg $args {passphrase pin key}] kind secret device
+        set main [expr {$kind eq "key" && [$self IsSplit]}]
+        set slots [dict get [if {$main} {$self MainKeyringInfo} else {$self KeyringInfo}] slots]
+        if {[SlotOf $kind] ni $slots} {
+            error "storage has no $kind slot"
+        }
+        $self Unwrapping $kind {
+            ::tacky::core::keyring::check \
+                [if {$main} {$self MainKeyringPath} else {$self KeyringPath}] \
+                [SecretDict $kind $secret $device] [if {$main} {string cat $DekMain} else {string cat $Dek}]
+        }
+        return
+    }
+
     # Every store this install has: the installation-wide one plus one per
     # account.
     method MigrateDbFiles {} {

@@ -260,7 +260,7 @@ namespace eval ::tacky::core::wire {
             cancel_pending clear_device_key clear_pin close_main decrypt
             destroy encrypt export import info inspect_backup lock
             request_decrypt request_encrypt set_autolock set_device_key
-            set_passphrase set_pin split status unlock
+            set_passphrase set_pin split status unlock verify
         }
         sync {
             delete get list set status

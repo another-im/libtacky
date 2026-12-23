@@ -825,6 +825,7 @@ tacky::type ::tacky::core::wire::jsonify_type {
         avatar/inject           {data base64}
         shared/put_blob         {data base64}
         storage/unlock          {key base64 deviceKey base64 mainKey base64 mainDeviceKey base64}
+        storage/verify          {key base64 deviceKey base64}
         storage/set_pin         {deviceKey base64 mainDeviceKey base64}
         storage/set_device_key  {key base64 mainKey base64}
         storage/split           {deviceKey base64 mainKey base64 mainDeviceKey base64}

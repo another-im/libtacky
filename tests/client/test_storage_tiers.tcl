@@ -426,6 +426,31 @@ test storage-tiers-main-pin-slot-under-the-number-form-migrates-from-call \
 # refused before either keyring is written, and the bound slot stays, so a
 # copy of data.keys never opens to the six digits alone (the audit of
 # 2026-10-26 #11).
+test storage-tiers-verify-checks-a-secret-and-changes-nothing \
+    {storage verify on a split store takes the passphrase, the PIN with K1 and the main tier's key K2, refuses wrong ones in unlock's words and K1, which opens no messages; the keyrings, the state and what is open stay (issue #129)} \
+    -setup {
+        tierstest_stub_tacky
+        lassign [tierstest_newdirs] cfg data cache
+        tierstest_create $cfg $data $cache
+        t storage encrypt -passphrase pw
+        t storage set_pin -pin 0123 -deviceKey $tierstest_k1
+        t storage set_device_key -key $tierstest_k1
+        t storage split -passphrase pw -pin 0123 -deviceKey $tierstest_k1 -mainKey $tierstest_k2 -mainDeviceKey $tierstest_k2
+        set ::tierstest_events {}
+    } {*}$tierstest_common -body {
+        set files [lmap f {accounts.db.keys data.keys} { ::tcltest::viewFile [file join $cfg $f] }]
+        set out {}
+        foreach secret [list {-passphrase pw} {-passphrase no} [list -pin 0123 -deviceKey $tierstest_k1] \
+                [list -pin 9999 -deviceKey $tierstest_k1] [list -key $tierstest_k2] [list -key $tierstest_k1]] {
+            lappend out [catch {t storage verify {*}$secret} err] $err
+        }
+        lappend out [t storage status] $::tierstest_events \
+            [expr {[lmap f {accounts.db.keys data.keys} { ::tcltest::viewFile [file join $cfg $f] }] eq $files}]
+        t storage lock
+        t storage unlock -key $tierstest_k1
+        lappend out [t storage status] [catch {t storage verify -passphrase pw} err] $err
+    } -result {0 {} 1 {incorrect passphrase} 0 {} 1 {incorrect pin} 0 {} 1 {incorrect key} unlocked {} 1 call 1 {storage is not unlocked}}
+
 test storage-tiers-set-pin-without-the-main-device-key-is-refused-on-a-split-store \
     {set_pin -pin N -deviceKey K1 on a split store is refused, writes neither keyring, and data.keys' PIN slot still needs K2} \
     -setup {

@@ -13538,6 +13538,18 @@
             "pin": {"type": "string", "required": false, "doc": "The PIN, where a PIN slot exists."}
           },
           "reply": "string"
+        },
+        "verify": {
+          "kind": "request",
+          "doc": "Whether one secret -- exactly one of passphrase, pin or key -- opens the store, asked while it is open, before something serious. Answers when it does and fails as `unlock` does when it does not (`incorrect passphrase`, `incorrect pin`, `incorrect key`, `storage has no pin slot`). Changes nothing: the store stays as it is and no keyring is written. libtacky keeps no count of wrong PINs, for `unlock` or here: a host that limits or delays them counts an `incorrect pin` of this request in the same count, or this is a way around its limit. Refused while the store is not `unlocked`.",
+          "since": "1.4.3",
+          "args": {
+            "deviceKey": {"type": "base64", "required": false, "doc": "The device key that goes with a PIN on a host that keeps one, as for `unlock`."},
+            "key": {"type": "base64", "required": false, "doc": "The 32-byte device key, where a device slot exists; on a split store the main tier's (`unlock`'s mainKey), the call tier's being refused: it opens no messages and needs nobody present."},
+            "passphrase": {"type": "string", "required": false, "doc": "The passphrase."},
+            "pin": {"type": "string", "required": false, "doc": "The PIN, where a PIN slot exists."}
+          },
+          "reply": "string"
         }
       },
       "events": {
