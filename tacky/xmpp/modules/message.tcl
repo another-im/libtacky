@@ -414,6 +414,8 @@ tacky::type tacky_message {
     variable DropUs ""
     variable ResumeFloorUs ""
     variable JoinHistory {}
+    # The rooms we are in: <Joined> told and no <Left> yet (OnMucLeft).
+    variable InRooms {}
     # The offline and resume windows end OfflineWindowMs after the last
     # stanza that came in, not after they opened: what the server hands
     # over (its offline flush, or a resumed stream's queue, which ejabberd
@@ -719,6 +721,7 @@ tacky::type tacky_message {
         # A MUX room's native join says our occupant id in all its
         # channels (MyOccupantIdFor).
         $client bus subscribe $self mux:<Joined> [mymethod SettleProvisionalOwn]
+        $client bus subscribe $self mux:<Left> [mymethod OnMuxLeft]
         $client bus subscribe $self messagestore:<Inserted> [mymethod OnInserted]
         $client bus subscribe $self messagestore:<Inserted> [mymethod OnInsertedThreads]
         $client bus subscribe $self message:<Status> [mymethod OnOwnStatus]
@@ -996,6 +999,12 @@ tacky::type tacky_message {
         array set opts {-jid "" -involuntary 0}
         array set opts $args
         catch {dict unset JoinHistory [jid norm [jid bare $opts(-jid)]]}
+        # Its invitations that came while we were in it, too. A join that
+        # never got in used none.
+        if {[dict exists $InRooms $opts(-jid)]} {
+            dict unset InRooms $opts(-jid)
+            $self InvitesAccepted $opts(-jid)
+        }
         set chatJid $opts(-jid)?join
         dict unset RoomWalkQueue $chatJid
         dict unset RoomWalkTs $chatJid
@@ -6062,6 +6071,53 @@ tacky::type tacky_message {
         foreach row $rows { $self EmitMessagePatch {*}$row }
     }
 
+    # We got into $room: the invitations to it that waited are used up
+    # (invite_state `accepted`, the store's alone: the host still reads
+    # `joined` or, the room left, `pending`). Left again, the room may
+    # invite us anew: that one is news, not a repeat of these (muc
+    # RequestPending).
+    method InvitesAccepted {room} {
+        if {[catch {jid norm [jid bare $room]} room]} return
+        set moved 0
+        foreach at [$messagestore invitesToRoom $room room] {
+            lassign $at chat ts
+            set inv [$messagestore inviteAt $chat $ts]
+            if {$inv eq "" || [dict get $inv state] ne ""} continue
+            $messagestore setInviteState $chat $ts accepted
+            set moved 1
+        }
+        # The chat list's `invited` of a room with no bookmark.
+        if {$moved && ![$self RoomJoined $room]} { catch {$client chatlist EmitEntry $room?join} }
+    }
+
+    # Our membership of a MUX room ended: the invitations into it are used
+    # up too, one to a channel no muc join ever enters (voice) included.
+    method OnMuxLeft {args} {
+        foreach at [$messagestore pendingRoomInvites] {
+            lassign $at chat ts room
+            if {[$client mux InRoom [dict get $args -room] $room]} { $self InvitesAccepted $room }
+        }
+    }
+
+    # Once per account store, at the client's start (since 1.4.3): the
+    # invitations accepted before `accepted` was kept. What a room is was
+    # kept as we joined it (muc KeptFeatures), so an invitation from such a
+    # room is taken for one that was used; at worst a request still waiting
+    # is told once more when it is sent again.
+    method TidyAcceptedInvites {} {
+        set store [$client store]
+        set acc [$client account_id]
+        if {![catch {$store module_get_text $acc message invites_accepted} done]
+                && $done ne ""} return
+        foreach at [$messagestore pendingRoomInvites] {
+            lassign $at chat ts room
+            if {[$client muc KeptFeatures $room] eq ""} continue
+            $messagestore setInviteState $chat $ts accepted
+        }
+        $store commit [list [::tacky::core::storage::op_module_put_text \
+            $acc message invites_accepted 1]]
+    }
+
     # The chat a room-relayed (mediated) invite belongs in -- room?join --
     # or "" for any other stanza. It comes from the room's bare JID, so
     # filed by sender it would make a 1:1 chat with the room itself. The
@@ -10194,6 +10250,8 @@ tacky::type tacky_message {
         set roomJid [dict get $args -jid]
         # The room's history follows our self-presence (LiveStamp).
         catch {dict set JoinHistory [jid norm [jid bare $roomJid]] 1}
+        dict set InRooms $roomJid 1
+        $self InvitesAccepted $roomJid
         # Whether the room's stanza-ids are its own (ArchiveStanzaId): muc
         # asks the room's disco#info on joining and tells its answer as
         # <RoomInfo> (OnMucRoomInfo); one already in is taken here.

@@ -5132,7 +5132,9 @@ tacky::type tacky_messagestore {
     # A row that is an invitation (message.tcl, "Invites") keeps the invite
     # dict, its room and id, and what became of it (invite_state: '' while
     # pending). A room's own membership is not stored: a group chat invite
-    # reads `joined` from its bookmark (message.tcl InviteContent).
+    # reads `joined` from its bookmark (message.tcl InviteContent). One that
+    # took us into its room is `accepted` (message.tcl InvitesAccepted):
+    # used up, no request that waits, though the room is left again.
 
     # The invite stored at $ts in $chatJid as {invite state}, or "" when that
     # row is none.
@@ -5224,6 +5226,20 @@ tacky::type tacky_messagestore {
               && ![Exists $db {SELECT 1 FROM chat_message
                   WHERE account_id=$account AND chat_jid=$chatJid AND kind='message'
                     AND (invite = '' OR invite_state != 'declined')}]}
+    }
+
+    # Every room invite with no state yet that sits in its room's own chat,
+    # as {chat_jid ts room}, oldest first.
+    method pendingRoomInvites {} {
+        set out {}
+        $db eval {SELECT chat_jid, timestamp, invite, invite_room FROM chat_message
+            WHERE account_id=$account AND kind='message' AND invite_room != ''
+              AND invite_state = '' AND chat_jid = invite_room || '?join'
+            ORDER BY timestamp} r {
+            if {[dict getdef $r(invite) kind ""] ne "room"} continue
+            lappend out [list $r(chat_jid) $r(timestamp) $r(invite_room)]
+        }
+        return $out
     }
 
     # Every invite row, as {chat_jid timestamp body raw_xml invite}: the
