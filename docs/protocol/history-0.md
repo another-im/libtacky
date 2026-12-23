@@ -297,6 +297,13 @@ nothing: from another full JID of the account it makes the asker ask
 that JID again now, under every check there is. An older asker gets its
 page from a newer holder at once, with nothing to change on its side.
 
+Since 1.4.3 a device also asks `<info/>` of a device of the account that
+comes online and announces itself as one before 1.4.0: it has the feature
+`https://ns.another.im/omemo-trust/0+notify` and not
+`https://ns.another.im/sync/0#verified+notify`. The answer tells which
+OMEMO device it is, for the user to be told which one to update; nothing
+else is asked of it on that account.
+
 ## 4. When a device asks, and whom
 
 Whom: the account's devices online that advertise the feature and that

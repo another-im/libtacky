@@ -33,7 +33,7 @@ set h_env [tacky_env -mock conn -account $acc -extra-setup {
     set ::h_online [list $::h_peer]
     set ::h_show {}
     set ::h_events {}
-    foreach ev {Received Progress Pulled Waiting} {
+    foreach ev {Received Progress Pulled Waiting DeviceOutdated} {
         tacky listen history <$ev> [list apply {{name ev} {
             lappend ::h_events [list $name {*}[dict remove $ev -acc]]
         }} $ev]
@@ -1039,5 +1039,95 @@ test history-asker-skips-what-no-device-read {a secret chat's unreadable message
         set ask [h_asked $other]
         lmap m [xsearch $ask msg] { xsearch $m -get @chat }
     } -result bob@example.com
+
+
+# ---- our devices on a version before 1.4.0 (issue #81) ------------------------
+
+set H_OLD https://ns.another.im/omemo-trust/0+notify
+set H_NEW https://ns.another.im/sync/0#verified+notify
+
+# Our device at $jid comes online announcing $features (caps and all).
+proc h_online {jid features} {
+    set query [j query -ns http://jabber.org/protocol/disco#info {
+        j identity -category client -type pc -name Any
+        foreach f $features { j feature -var $f }
+    }]
+    set ver [::tacky_caps::HashDiscoQuery $query]
+    $::_client conn feed [j presence -from $jid {
+        j c -ns http://jabber.org/protocol/caps -hash sha-1 -node urn:any -ver $ver
+    }]
+    update
+    foreach w [$::_client conn get_written] {
+        set q [lindex [xsearch $w query -ns http://jabber.org/protocol/disco#info] 0]
+        if {$q eq "" || [xsearch $w -get @to] ne $jid || ![string match *$ver [xsearch $q -get @node]]} continue
+        if {[info exists ::h_caps([xsearch $w -get @id])]} continue
+        set ::h_caps([xsearch $w -get @id]) 1
+        $::_client conn feed [j iq -type result -from $jid -id [xsearch $w -get @id] { j #as-is $query }]
+    }
+    update
+}
+proc h_offline {jid} { $::_client conn feed [j presence -from $jid -type unavailable]; update }
+
+# The newest <info/> asked of $jid, answered as device $dev ("" refuses it);
+# how many were asked of it so far.
+proc h_named {jid dev} {
+    set asked [lmap w [h_all info] { if {[xsearch $w -get @to] ne $jid} continue; set w }]
+    if {![llength $asked]} { return 0 }
+    set id [xsearch [lindex $asked end] -get @id]
+    if {$dev eq ""} {
+        h_iq error $id { j error -type cancel { j service-unavailable -ns urn:ietf:params:xml:ns:xmpp-stanzas } } $jid
+    } else {
+        h_iq result $id [list j info -ns $::NS_H -device $dev] $jid
+    }
+    llength $asked
+}
+proc h_outdated {} { lmap e [h_evs DeviceOutdated] { list [dict get $e -device] [dict get $e -jid] } }
+
+test history-tells-of-an-own-device-on-an-old-version {an own device that announces the trust list of 1.3 and not the sync store of 1.4 is told to the host with its device id, once however often it comes back, and again only after it was on a later version} \
+    {*}$h_env -body {
+        array unset ::h_caps
+        h_pair 777
+        set ::h_online {}
+        h_online $::acc/old [list $::NS_H $::H_OLD]
+        set out [list [h_named $::acc/old 777] [h_outdated]]
+        h_offline $::acc/old
+        h_online $::acc/old [list $::NS_H $::H_OLD]
+        h_named $::acc/old 777
+        # Another stream, which asks anew.
+        $::_client history OnSession
+        h_online $::acc/old [list $::NS_H $::H_OLD]
+        h_named $::acc/old 777
+        lappend out [llength [h_outdated]]
+        h_online $::acc/old [list $::NS_H $::H_OLD $::H_NEW]
+        h_online $::acc/old [list $::NS_H $::H_OLD]
+        h_offline $::acc/old
+        h_online $::acc/old [list $::NS_H $::H_OLD]
+        h_named $::acc/old 777
+        lappend out [llength [h_outdated]]
+    } -result [list 1 [list [list 777 $acc/old]] 1 2]
+
+test history-does-not-call-another-client-old {an own device with neither feature (another client), one of 1.4, one that names a device not ours, this device's own id, and one that cannot be named are not told; one that refuses to name itself is known by the resource it last sent from} \
+    {*}$h_env -body {
+        array unset ::h_caps
+        h_pair 777
+        set ::h_online {}
+        h_online $::acc/other [list urn:xmpp:omemo:2:devices+notify urn:xmpp:mam:2]
+        h_online $::acc/new [list $::NS_H $::H_NEW]
+        set out [list [h_named $::acc/other 777] [h_named $::acc/new 777]]
+        h_online $::acc/odd [list $::H_OLD]
+        h_named $::acc/odd 4040404
+        h_offline $::acc/odd
+        h_online $::acc/odd [list $::H_OLD]
+        h_named $::acc/odd [$::_client omemo device_id]
+        h_offline $::acc/odd
+        h_online $::acc/odd [list $::H_OLD]
+        h_named $::acc/odd ""
+        lappend out [h_outdated]
+        h_offline $::acc/odd
+        $::_client omemo NoteResource $::acc/odd 777 0
+        h_online $::acc/odd [list $::H_OLD]
+        h_named $::acc/odd ""
+        lappend out [h_outdated]
+    } -result [list 0 0 {} [list [list 777 $acc/odd]]]
 
 cleanupTests

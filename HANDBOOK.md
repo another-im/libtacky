@@ -2,7 +2,7 @@
 
 Generated from `schema/tacky.schema.json` and `docs/` by `make handbook`. Do not edit.
 
-libtacky is a headless XMPP client: a host drives it with requests and gets back replies and events. Schema version 1: 72 modules, 689 methods, 245 events, 254 types.
+libtacky is a headless XMPP client: a host drives it with requests and gets back replies and events. Schema version 1: 72 modules, 689 methods, 246 events, 254 types.
 
 ## Contents
 
@@ -3229,11 +3229,13 @@ Since 1.3.0-rc9. The archive of the account's own devices (https://ns.another.im
 
 Events:
 
+    history <DeviceOutdated> {acc: jid, device: int, jid: jid, label?: string}
     history <Progress> {acc: jid, device?: int, done?: int, kept?: int, total?: int}
     history <Pulled> {acc: jid, device?: int, kept?: int}
     history <Received> {acc: jid, chats?: [string], count?: int, device?: int, jid?: jid}
     history <Waiting> {acc: jid, device?: int}
 
+- `<DeviceOutdated>`: Another device of the account runs a version before 1.4.0, which shares neither history nor trust decisions with this one: messages it can read stay unreadable here, and a device verified there is not verified here, until it is updated. Told once per device, kept across restarts, and again only if the device was seen on a later version since. Known by the features it announces, never by a client's name: it asks for updates of the trust list 1.3 kept in a node of its own and not for the sync store's, which only a libtacky before 1.4.0 does. An own device that is another client altogether has neither feature and is not told of, nor is one that has not been online with this one, one older than 1.3.0, or one whose OMEMO device id could not be learned.
 - `<Progress>`: A pull of one device's whole history moved on: after the chats were listed, and after each chat that is in.
 - `<Pulled>`: A pull of one device's whole history ended.
 - `<Received>`: Another device of the account handed over messages; they are stored, in place of the runs of unreadable messages that counted them, and each chat has been told as a catch-up tells it (chats and chatlist events, and message \<CatchupDone\> with the count kept there, on which a host reads an open chat again). One per page that brought any. A kept message never alerts.

@@ -85,6 +85,8 @@
 #   <Pulled>   -device D -kept N               a pull ended
 #   <Waiting>  -device D                       our device D, on a version before 1.4.0,
 #                                              waits for its user's yes
+#   <DeviceOutdated> -device D -jid J -label L our device D runs a version before
+#                                              1.4.0 (CheckVersions), once until it changes
 
 tacky::type tacky_history {
     option -client -readonly yes
@@ -95,6 +97,14 @@ tacky::type tacky_history {
     typevariable NS_RSM http://jabber.org/protocol/rsm
     typevariable NS_FORM jabber:x:data
     typevariable NS_SCE urn:xmpp:sce:1
+    # What tells a libtacky before 1.4.0 from a later one in its caps: the
+    # first asks for the trust list's node of its own (omemo-trust/0), which
+    # 1.4.0 writes no more; the second for the sync store's verified tier,
+    # where trust decisions are now (sync.tcl).
+    typevariable OLD_FEATURE https://ns.another.im/omemo-trust/0+notify
+    typevariable NEW_FEATURE https://ns.another.im/sync/0#verified+notify
+    # The most devices <DeviceOutdated> is remembered for.
+    typevariable OUTDATED_MAX 64
     typevariable SETTING history_sync
     # The setting of history-relay/0, read where SETTING was never set.
     typevariable SETTING_OLD history_relay
@@ -162,6 +172,9 @@ tacky::type tacky_history {
     variable Devs {}
     # Our full JIDs online that speak this, as last seen (presence).
     variable Online {}
+    # Full JID -> 1: online with a version before 1.4.0, asked which device it
+    # is (CheckVersions).
+    variable OldAsked {}
     # 1 while this module tells a chat what it kept (message <CatchupDone>),
     # which is not a catch-up to ask after.
     variable Telling 0
@@ -197,6 +210,7 @@ tacky::type tacky_history {
         $client bus subscribe $self <Ready> [mymethod OnSession]
         $client bus subscribe $self presence:<Changed> [mymethod OnPresence]
         $client bus subscribe $self omemo:<TrustChanged> [mymethod OnTrust]
+        $client bus subscribe $self omemo:<IdentityReady> [mymethod CheckVersions]
     }
 
     destructor {
@@ -688,6 +702,7 @@ tacky::type tacky_history {
         }
         set Out ""
         set Devs {}
+        set OldAsked {}
         set Deaf {}
         set WaitingFor {}
         set Idle 0
@@ -698,6 +713,7 @@ tacky::type tacky_history {
     # A device of ours that speaks this coming online is asked.
     method OnPresence {args} {
         if {[catch {$self Me} me] || [dict getdef $args -jid ""] ne $me} return
+        $self CheckVersions
         set now [lmap o [$self OnlineDevices] { lindex $o 0 }]
         set fresh 0
         foreach jid $now { if {$jid ni $Online} { set fresh 1 } }
@@ -709,6 +725,79 @@ tacky::type tacky_history {
         }
         set Online $now
         if {$fresh} { $self Kick }
+    }
+
+    # -- our devices on a version before 1.4.0 -------------------------------
+    #
+    # Such a device reads trust decisions from a node this one no longer
+    # writes, and answers history under other rules, so the two do not share
+    # either (issue #81). The host is told which device it is, once: the ids
+    # told are kept (module store `outdated`, {device resource}) until the
+    # device is seen with a later version. Told by the features it announces
+    # alone (OLD_FEATURE, NEW_FEATURE); any other client of the account has
+    # neither and is not spoken of. It names its OMEMO device itself
+    # (<info/>, which 1.3 answers for any device of the account), else the
+    # device last seen sending from that resource is meant; one that cannot be
+    # named is not told.
+    method CheckVersions {args} {
+        set h [$self Handle]
+        if {$h eq "" || [catch {$self Me} me]} return
+        set mine ""
+        catch {set mine [jid resource [$client cget -jid]]}
+        set old {}
+        dict for {res entry} [$client presence resources -jid $me] {
+            if {$res eq "" || $res eq $mine} continue
+            set features [dict getdef [dict getdef $entry client {}] features {}]
+            if {$NEW_FEATURE in $features} {
+                $self NoteCurrent $me/$res
+            } elseif {$OLD_FEATURE in $features} {
+                dict set old $me/$res 1
+            }
+        }
+        set asked $OldAsked
+        set OldAsked $old
+        dict for {jid _} $old {
+            if {[dict exists $asked $jid]} continue
+            $client iq request -type get -to $jid -timeout $INFO_TIMEOUT_MS \
+                -payload [j info -ns $NS] -command [mymethod OnOldInfo $jid]
+        }
+    }
+
+    method OnOldInfo {jid stanza} {
+        set h [$self Handle]
+        # Gone, or on another version, since it was asked.
+        if {$h eq "" || ![dict exists $OldAsked $jid]} return
+        set dev ""
+        if {[xsearch $stanza -get @type] eq "result"} {
+            set dev [xsearch $stanza info -ns $NS -get @device]
+        }
+        if {$dev eq ""} { set dev [$h deviceAt [jid resource $jid]] }
+        if {![::xmpp::client::omemo::isDeviceId $dev] || $dev == [$h device_id]
+                || ![$h mayBeOwn $dev]} return
+        set dev [expr {$dev + 0}]
+        set told [$self Outdated]
+        if {[dict exists $told $dev]} return
+        dict set told $dev [jid resource $jid]
+        $self StorePut outdated [lrange $told end-[expr {2 * $OUTDATED_MAX - 1}] end]
+        jlog inform "history: our device $dev runs a version before 1.4.0"
+        $client emit history <DeviceOutdated> -device $dev -jid $jid \
+            -label [$h device_label -jid [$h account_jid] -device $dev]
+    }
+
+    # Our device at $jid is on a later version: told again should it go back.
+    method NoteCurrent {jid} {
+        set told [$self Outdated]
+        if {![dict size $told]} return
+        set res [jid resource $jid]
+        set dev [dict getdef $Devs $jid ""]
+        set kept [dict filter $told script {d r} { expr {$r ne $res && $d ne $dev} }]
+        if {[dict size $kept] != [dict size $told]} { $self StorePut outdated $kept }
+    }
+
+    method Outdated {} {
+        set told [$self StoreGet outdated]
+        if {[catch {dict size $told}]} { return {} }
+        return $told
     }
 
     # A device of ours the user just verified is asked.

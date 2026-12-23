@@ -773,6 +773,7 @@ tacky::type ::tacky::core::wire::jsonify_type {
         history/<Progress>          {dict {device int done int total int kept int}}
         history/<Pulled>            {dict {device int kept int}}
         history/<Waiting>           {dict {device int}}
+        history/<DeviceOutdated>    {dict {device int}}
         verify/<Session>            verify_session
         verify/<Undecided>          {dict {devices {list omemo_trust}}}
         omemo/<FingerprintChanged> {dict {device int}}

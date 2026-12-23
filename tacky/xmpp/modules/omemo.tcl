@@ -5354,6 +5354,18 @@ tacky::type tacky_omemo {
         }
     }
 
+    # Our other device last seen sending from $resource, 0 for none.
+    method deviceAt {resource} {
+        set best 0
+        set seen -1
+        dict for {dev v} $OwnResources {
+            if {[dict get $v resource] ne $resource || [dict get $v at] <= $seen} continue
+            set best $dev
+            set seen [dict get $v at]
+        }
+        return $best
+    }
+
     # The resource fields of device $dev of $jid, our own by default
     # (trust_list, own_devices): this device's bound resource now, another's
     # as last seen.
