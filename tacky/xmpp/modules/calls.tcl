@@ -255,7 +255,10 @@
 # namespace, same hash and setup, holding an OMEMO <encrypted/> whose
 # payload is the fingerprint text (never both: a transport carrying both
 # fails the call closed when the peer announced a device, and is taken as
-# plaintext from one that announced none). The receiver opens it with the peer's session,
+# plaintext from one that announced none). From a peer that seals under
+# OMEMO 2 the payload may be the whole <fingerprint/> element instead (since
+# 1.4.3), whose sealed hash and setup are then the ones taken
+# (jingle_sealed_fingerprint); we send the text. The receiver opens it with the peer's session,
 # puts the plaintext back where jinglesdp reads it, and the media backend --
 # libdatachannel or the browser's RTCPeerConnection -- verifies the handshake
 # against a value the server never saw. The sealing device and its trust go
@@ -6730,6 +6733,72 @@ proc jingle_open_fingerprints {client jingle peer} {
     return [list ok $jingle $verified]
 }
 
+# The digits a DTLS fingerprint of each hash we take from a sealed element
+# has, in bytes (jingle_sealed_element).
+namespace eval ::tacky_jingle {
+    variable HASH_BYTES {sha-256 32 sha-384 48 sha-512 64}
+}
+
+# What a peer sealed in a transport's <fingerprint/>, $d as omemo
+# decryptElement opened it: {ok {hash H setup S} digits} or {failed $reason}.
+# Two forms, and nothing else:
+#   - the digits as text, the draft's (OMEMO 0.3's payload, an OMEMO 2
+#     envelope's <body/>): hash and setup are the outer element's $sealed,
+#     which the draft leaves unprotected;
+#   - under OMEMO 2, the whole XEP-0320 <fingerprint/> as the one element of
+#     the envelope's <content/>, so that hash and setup are sealed too
+#     (Psi's iris, docs/xsf-proposals/protoxep-omemo-dtls-verification.md):
+#     both are taken from inside alone (jingle_sealed_element).
+proc jingle_sealed_fingerprint {sealed d} {
+    set content [dict getdef $d content {}]
+    if {![llength $content]} {
+        set body [string trim [dict get $d plaintext]]
+        if {![regexp {^[0-9A-Fa-f]{2}(:[0-9A-Fa-f]{2})+$} $body]} {
+            return [list failed "sealed fingerprint is not a fingerprint"]
+        }
+        set attrs {}
+        foreach a {hash setup} {
+            if {[dict exists $sealed attrs $a]} { dict set attrs $a [dict get $sealed attrs $a] }
+        }
+        return [list ok $attrs $body]
+    }
+    if {[llength $content] != 1 || [dict getdef $d has_body 0]} {
+        return [list failed "sealed fingerprint is not a fingerprint alone"]
+    }
+    return [jingle_sealed_element $sealed [lindex $content 0]]
+}
+
+# The sealed element $inner: a XEP-0320 <fingerprint/> naming a hash we take
+# (RFC 8122 forbids md2 and md5; sha-1 no peer has a reason to use), a DTLS
+# role and digits of that hash's length. The outer element's attributes are
+# the server's to write: they stand in for nothing, and one that says
+# something else than the seal is a description rewritten on the way.
+proc jingle_sealed_element {sealed inner} {
+    if {[dict get $inner tag] ne "fingerprint" || [dict get $inner ns] ne $::tacky_jingle::NS_DTLS
+            || [llength [dict get $inner children]]} {
+        return [list failed "sealed fingerprint is not a fingerprint"]
+    }
+    set hash [string tolower [dict getdef $inner attrs hash ""]]
+    if {![dict exists $::tacky_jingle::HASH_BYTES $hash]} {
+        return [list failed "sealed fingerprint's hash '$hash' is not supported"]
+    }
+    set setup [dict getdef $inner attrs setup ""]
+    if {$setup ni {active passive actpass}} {
+        return [list failed "sealed fingerprint names no DTLS role"]
+    }
+    set body [string trim [dict get $inner body]]
+    if {![regexp {^[0-9A-Fa-f]{2}(:[0-9A-Fa-f]{2})+$} $body]
+            || [llength [split $body :]] != [dict get $::tacky_jingle::HASH_BYTES $hash]} {
+        return [list failed "sealed fingerprint is not a $hash one"]
+    }
+    foreach {a v} [list hash $hash setup $setup] {
+        if {[dict exists $sealed attrs $a] && [string tolower [dict get $sealed attrs $a]] ne $v} {
+            return [list failed "sealed fingerprint's $a differs from the one beside the seal"]
+        }
+    }
+    return [list ok [dict create hash $hash setup $setup] $body]
+}
+
 # {ok $transport {device fingerprint trust}} with the plaintext restored,
 # {ok $transport ""} for one that was never sealed, or {failed $reason}
 # ({failed $reason heal} when our OMEMO session could not open it).
@@ -6743,10 +6812,17 @@ proc jingle_open_transport {client transport peer} {
     }
     set enc ""
     foreach k [dict get $sealed children] {
-        if {[dict get $k tag] eq "encrypted"} { set enc $k }
+        if {[dict get $k tag] ne "encrypted"} continue
+        if {$enc ne ""} {
+            return [list failed "sealed fingerprint carries two <encrypted/>"]
+        }
+        set enc $k
     }
     if {$enc eq ""} {
         return [list failed "sealed fingerprint carries no <encrypted/>"]
+    }
+    if {[llength [xsearch $transport fingerprint -ns $NS_OMEMO_DTLS -gather node]] > 1} {
+        return [list failed "a transport carries two sealed fingerprints"]
     }
     set d [$client omemo decryptElement $enc $peer]
     if {[dict get $d status] ne "ok"} {
@@ -6767,16 +6843,11 @@ proc jingle_open_transport {client transport peer} {
     if {[dict getdef $d trust ""] in {untrusted compromised}} {
         return [list failed "sealed fingerprint from device [dict get $d device], marked [dict get $d trust]"]
     }
-    set body [string trim [dict get $d plaintext]]
-    if {![regexp {^[0-9A-Fa-f]{2}(:[0-9A-Fa-f]{2})+$} $body]} {
-        return [list failed "sealed fingerprint is not a fingerprint"]
-    }
+    set r [jingle_sealed_fingerprint $sealed $d]
+    if {[lindex $r 0] eq "failed"} { return $r }
+    lassign $r - opened body
     set attrs {}
-    foreach a {hash setup} {
-        if {[dict exists $sealed attrs $a]} {
-            lappend attrs -$a [dict get $sealed attrs $a]
-        }
-    }
+    dict for {a v} $opened { lappend attrs -$a $v }
     set plain [j fingerprint -ns $NS_DTLS {*}$attrs -body $body]
     set kids {}
     foreach k [dict get $transport children] {

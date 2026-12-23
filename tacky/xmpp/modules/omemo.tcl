@@ -5840,6 +5840,9 @@ tacky::type tacky_omemo {
     # names the sealing device and its trust, which a "verified" badge is made
     # of; one that did not open carries the ratchet's `cause` (DoDecrypt's
     # status: crypto and no_session are a broken session, which is healing).
+    # `plaintext` is the payload's text, under OMEMO 2 its envelope's <body/>;
+    # `content` is what else the envelope's <content/> held and `has_body`
+    # whether it had a <body/> ({} and 1 under 0.3, whose payload is text).
     method decryptElement {encNode peerJid} {
         set peer [jid bare $peerJid]
         if {$Keys eq ""} {
@@ -5859,7 +5862,8 @@ tacky::type tacky_omemo {
                 cause [dict getdef $r status ""]]
         }
         return [dict create status ok plaintext $body device $dev fingerprint [dict get $r fp] \
-            trust [$self trustOf $peer $dev]]
+            trust [$self trustOf $peer $dev] content [dict get $r content] \
+            has_body [expr {[dict exists $r envelope] ? [dict get $r envelope has_body] : 1}]]
     }
 
     # An OMEMO 2 element for $peerBare's devices (and ours) whose XEP-0420

@@ -648,7 +648,10 @@ a chat's rows skip it (test_omemo_client.tcl `said`, test_omemo_muc.tcl
 `::t::rows`, the integration listeners).
 OMEMO 2's payload is a XEP-0420 envelope, `tacky::xmpp::sce` (Contract B).
 A call's sealed DTLS fingerprint (`encrypt`) and XEP-0396 key transports
-(`keyTransport`) stay 0.3, which carries an `<iv/>`. JET-OMEMO 2
+(`keyTransport`) stay 0.3, which carries an `<iv/>`. A peer's call may seal
+the whole XEP-0320 `<fingerprint/>` as an OMEMO 2 envelope's one element: hash
+and setup are then the sealed ones, anything else in the envelope ends the
+call (calls.tcl `jingle_sealed_fingerprint`, since 1.4.3). JET-OMEMO 2
 (`https://ns.another.im/jingle/jet-omemo/2`, docs/proposals/jet-omemo-2.md) carries
 the file's key and IV as a `<secret sid name cipher/>` in a full OMEMO 2
 message's envelope (`encrypt_content` / `decrypt_content`, never the empty
