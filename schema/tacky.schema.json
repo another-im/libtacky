@@ -5396,7 +5396,7 @@
         },
         "mute": {
           "kind": "request",
-          "doc": "Mute a chat until -until (`never`, or seconds from now), synced to our other devices. A room muted this way is quiet, mentions included (notify get: muted 1, mentions 0; ChatEntry.notify `none`), unless -mentions 1 keeps its mentions alerting for the time (muted 1, mentions 1; ChatEntry.notify `mentions`); ChatEntry.muted_until says until when either way. Since 1.0.5 a room's mute with an end lapses back to the level the room had when it was muted -- every message, mentions only, or silenced -- and not to its default (an older device that ignores this lapses it to the default); a permanent one stays until `unmute`, which puts the room on its default, mentions only.",
+          "doc": "Mute a chat until -until (`never`, or seconds from now), synced to our other devices. A room muted this way is quiet, mentions included (notify get: muted 1, mentions 0; ChatEntry.notify `none`), unless -mentions 1 keeps its mentions alerting for the time (muted 1, mentions 1; ChatEntry.notify `mentions`); ChatEntry.muted_until says until when either way. Since 1.0.5 a room's mute with an end lapses back to the level the room had when it was muted -- every message, mentions only, or silenced -- and not to its default (an older device that ignores this lapses it to the default); a permanent one stays until `unmute`. Since 1.4.3 any mute of a room, a permanent one too, also keeps the level from before it (a mute over a mute the first one's), for `unmute` on any of the account's devices.",
           "since": "0.18.0-alpha1",
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
@@ -5441,7 +5441,7 @@
         },
         "unmute": {
           "kind": "request",
-          "doc": "Unmute a chat: a 1:1 chat alerts on every message again, a room goes back to its default, muted with mentions through, whatever it was before the mute (a room that should alert on all of its traffic is set with `notify set -muted 0`; a timed mute that lapses by itself goes back to the room's level before it, since 1.0.5).",
+          "doc": "Unmute a chat: a 1:1 chat alerts on every message again; a room goes back, since 1.4.3, to the level it had before it was muted, for a time or for good -- every message, quiet, mentions only, or silenced if it was so before -- and to its default, muted with mentions through, only when no earlier level is known (muted before 1.4.3, or by a device older than that). A room that is not muted stays as it is. Until 1.4.2 a room always went to its default.",
           "since": "0.18.0-alpha1",
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},

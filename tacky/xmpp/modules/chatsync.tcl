@@ -14,11 +14,15 @@
 # out (the old <chat/>'s attributes):
 #
 #   {"muted":true|false,"mentions":true|false,"quiet":true|false,
-#    "until":"never"|"<RFC 3339>","back":"all|quiet|mentions|none"}
+#    "until":"never"|"<RFC 3339>","back":"all|quiet|mentions|none",
+#    "before":"all|quiet|mentions|none"}
 #
 #   quiet on every chat that is not muted (false too), never on a muted
 #   one; until absent for no end; back only on a room's mute with an end:
-#   the level it goes back to when the mute lapses (notify Back). Every
+#   the level it goes back to when the mute lapses (notify Back); before
+#   (since 1.4.3) on a room's mute with an end or for good: the level the
+#   room had before it was muted, where an unmute puts it (notify Before),
+#   left out when it is not known. A device before 1.4.3 reads past it. Every
 #   chat a policy was set for has an entry, an unmuted one too, since a
 #   room's policy here comes before its bookmark's XEP-0492 setting
 #   (notify ShouldNotify); a chat with none has no key and the default of
@@ -28,8 +32,8 @@
 # A change here (notify <Settings> that did not come from the store) puts
 # that chat's entry (own_set); one from the store (watch, REMOTE 1) is
 # applied through notify under the old list's rules per chat (ChatPolicy:
-# an entry without quiet or back that otherwise equals the one here keeps
-# this device's), and never written back; a tombstone puts the chat back
+# an entry without quiet, back or before that otherwise equals the one here
+# keeps this device's), and never written back; a tombstone puts the chat back
 # to its kind's default. Concurrent changes of two chats on two devices
 # both stay (the store merges per key; the old list kept one side). The
 # store full ({TACKY SYNC FULL}) keeps the policy here, logged. A device
@@ -85,7 +89,7 @@ tacky::type tacky_chatsync {
     typevariable TYPE mute
 
     variable client
-    # chat_jid -> {muted M mentions N until U ?quiet 1? ?back B?},
+    # chat_jid -> {muted M mentions N until U ?quiet 1? ?back B? ?before B?},
     # U "" | never | epoch seconds
     variable Mutes {}
     # 1 while a policy from the store or the old list is being applied:
@@ -127,6 +131,7 @@ tacky::type tacky_chatsync {
         dict for {jid pol} $Mutes {
             catch {
                 $client notify SetBack $jid [dict getdef $pol back ""]
+                $client notify SetBefore $jid [dict getdef $pol before ""]
                 $client notify set -chat $jid -muted [dict get $pol muted] \
                     -mentions [dict get $pol mentions] -quiet [dict getdef $pol quiet 0] \
                     -until [dict get $pol until]
@@ -155,8 +160,9 @@ tacky::type tacky_chatsync {
     # given. A room's mute with an end records the level the room had
     # (notify Back: `all` for every message, `mentions` for mentions only;
     # a mute over a mute that has not ended keeps the first one's), so it
-    # lapses back to that and not to the room's default. Unmute lands on
-    # the default (below). A 1:1 chat's mentions flag plays no part in its
+    # lapses back to that and not to the room's default. Any mute of a room,
+    # one for good too, records the level from before it was muted at all
+    # (notify Before), for Unmute (below). A 1:1 chat's mentions flag plays no part in its
     # alerts (ownLevel) and is kept as it was; -mentions is ignored there.
     tackymethod Mute {args} {
         array set opts {-until never -mentions 0}
@@ -166,21 +172,19 @@ tacky::type tacky_chatsync {
         set until [UntilToEpoch $opts(-until)]
         if {[string match {*\?join} $jid]} {
             set mentions [AsBool $opts(-mentions)]
+            set level [::tacky_notify::LevelOf $pol]
+            set before [$self Earlier $jid]
+            if {$before eq "" && [$client notify Until $jid] eq ""} { set before $level }
             set back ""
             if {[string is entier -strict $until]} {
                 if {[string is entier -strict [$client notify Until $jid]]} {
                     set back [$client notify Back $jid]
-                } elseif {![dict get $pol muted] && [dict getdef $pol quiet 0]} {
-                    set back quiet
-                } elseif {![dict get $pol muted]} {
-                    set back all
-                } elseif {[dict get $pol mentions]} {
-                    set back mentions
                 } else {
-                    set back none
+                    set back $level
                 }
             }
             $client notify SetBack $jid $back
+            $client notify SetBefore $jid $before
         } else {
             set mentions [dict get $pol mentions]
         }
@@ -188,18 +192,35 @@ tacky::type tacky_chatsync {
         return [$client notify get -chat $jid]
     }
 
-    # Unmute lands on the kind's default (tacky_notify::DefaultPolicy): a
-    # 1:1 chat unmuted, a room muted with mentions through -- the room was
-    # never on "every message" before the mute, and a mute's lapse ends the
-    # same way (notify.tcl OwnPolicy). A room that should alert on all of
-    # its traffic is set so with `notify set -muted 0`.
+    # Unmute puts a room back to the level it had before it was muted
+    # (Earlier), whether the mute had an end or not, and to the kind's
+    # default (tacky_notify::DefaultPolicy: mentions only) when no earlier
+    # level is known; a 1:1 chat is unmuted. A room that is not muted, on
+    # every message or quiet, stays as it is, so a second unmute, here or on
+    # another device, does not take the level the first one brought back.
     tackymethod Unmute {args} {
         array set opts $args
         set jid $opts(-jid)
-        set default [::tacky_notify::DefaultPolicy $jid]
-        $client notify set -chat $jid -muted [dict get $default muted] \
-            -mentions [dict get $default mentions] -quiet 0 -until ""
+        # The read applies a lapse that is due.
+        set pol [$client notify get -chat $jid]
+        if {[string match {*\?join} $jid] && ![dict get $pol muted]} { return $pol }
+        set to [::tacky_notify::BackPolicy $jid [$self Earlier $jid]]
+        $client notify set -chat $jid -muted [dict get $to muted] \
+            -mentions [dict get $to mentions] -quiet [dict getdef $to quiet 0] -until ""
         return [$client notify get -chat $jid]
+    }
+
+    # The level a muted room had before it was muted, "" when it is not known:
+    # notify Before, else a timed mute's Back (one from before 1.4.3, or an
+    # older device's). There `none` may stand for a mute for good under the
+    # timed one, so it is no level to unmute to.
+    method Earlier {jid} {
+        set level [$client notify Before $jid]
+        if {$level eq ""} {
+            set level [$client notify Back $jid]
+            if {$level eq "none"} { set level "" }
+        }
+        return $level
     }
 
     # never | <seconds from now> | RFC 3339 -> never | epoch seconds
@@ -236,6 +257,8 @@ tacky::type tacky_chatsync {
         if {[AsBool $opts(-quiet)]} { dict set Mutes $opts(-jid) quiet 1 }
         set back [$client notify Back $opts(-jid)]
         if {$back ne ""} { dict set Mutes $opts(-jid) back $back }
+        set before [$client notify Before $opts(-jid)]
+        if {$before ne ""} { dict set Mutes $opts(-jid) before $before }
         $self SaveMutes
         if {$Applying} return
         if {[$self Secret $opts(-jid)]} return
@@ -274,6 +297,9 @@ tacky::type tacky_chatsync {
         } elseif {$until eq "never"} {
             lappend m until [::tacky::core::json::string never]
         }
+        if {$until ne "" && [dict getdef $pol before ""] ne ""} {
+            lappend m before [::tacky::core::json::string [dict get $pol before]]
+        }
         ::tacky::core::json::object {*}$m
     }
 
@@ -299,13 +325,14 @@ tacky::type tacky_chatsync {
     }
 
     # A chat's policy from what the store's entry or the old list's
-    # <chat/> says ($attrs: muted mentions ?quiet? ?until? ?back?), under
+    # <chat/> says ($attrs: muted mentions ?quiet? ?until? ?back? ?before?), under
     # the old list's rules: an end that is no time is none; quiet only on
     # a chat not muted, and an entry without it whose muted and mentions
     # equal this device's keeps the quiet here (a device older than 1.3.0
     # republishing the list); back only on a room's mute with an end, and
     # one left off by a device older than 1.0.5 keeps ours when the rest
-    # is the same.
+    # is the same; before likewise, on a room's mute with an end or without,
+    # left off by a device older than 1.4.3.
     method ChatPolicy {jid attrs} {
         set until [dict getdef $attrs until ""]
         if {$until ni {"" never}} {
@@ -327,6 +354,13 @@ tacky::type tacky_chatsync {
                 && [dict get $mine until] eq $until} {
             dict set pol back [dict get $mine back]
         }
+        set before [dict getdef $attrs before ""]
+        if {$before in {all quiet mentions none} && $until ne "" && [string match {*\?join} $jid]} {
+            dict set pol before $before
+        } elseif {$before eq "" && $same && [dict getdef $mine before ""] ne ""
+                && [dict get $mine until] eq $until} {
+            dict set pol before [dict get $mine before]
+        }
         return $pol
     }
 
@@ -338,6 +372,7 @@ tacky::type tacky_chatsync {
         try {
             dict for {jid pol} $set {
                 $client notify SetBack $jid [dict getdef $pol back ""]
+                $client notify SetBefore $jid [dict getdef $pol before ""]
                 $client notify set -chat $jid -muted [dict get $pol muted] \
                     -mentions [dict get $pol mentions] -quiet [dict getdef $pol quiet 0] \
                     -until [dict get $pol until]
