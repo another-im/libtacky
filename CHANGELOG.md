@@ -15,6 +15,15 @@ Fixed
   dropped, never a row. A correction whose message is not stored yet
   waits for it, as before, and one whose message never comes is never
   shown.
+- **An autojoin room that asks a CAPTCHA no longer asks again at every
+  start (anotherim-js #300).** The mark that kept such a room from being
+  joined again while its question waited lived for one stream, so each
+  reconnect, reload or restart joined it and the room sent a fresh
+  challenge. The mark is now kept in the account's store for seven days
+  from the room's last challenge, until the room lets us in or we leave
+  it; meanwhile the library joins it neither on a fresh stream nor on a
+  retry. The user's own join (force_join, autojoin turned on) still
+  joins it.
 
 - **Read points and drafts no longer stop going out from one device
   until a restart (issue #115).** A stream's fetch of the XEP-0490 node

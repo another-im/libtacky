@@ -993,6 +993,51 @@ test bookmarks-join-retry-not-for-a-captcha-the-user-was-asked \
         }
     } -result {{1 1} {0 0} 0 1}
 
+test bookmarks-autojoin-not-for-a-captcha-the-user-was-asked-across-streams \
+    {an autojoin room whose image CAPTCHA the user was shown and did not answer is not joined by itself on the next stream (a reload or a restart: the mark is in the store), nor once dismissed (captcha cancel); the user's own join (force_join) still joins it, and once the room takes us the next stream joins it again (forge anotherim-js #300)} \
+    {*}$bookmarks_common \
+    -body {
+        bm_insert img@muc.example.com autojoin 1 nick me
+        bm_insert plain@muc.example.com autojoin 1 nick me
+        c muc join -jid img@muc.example.com -nick me
+        c conn feed [bm_image_captcha img@muc.example.com ch-x]
+        bm_drop_join img@muc.example.com
+        c bus publish <Disconnect>
+        c bookmarks AutojoinAll
+        set out [lmap r {img plain} { bm_joining $r@muc.example.com }]
+        bm_drop_join plain@muc.example.com
+        c captcha cancel -id ch-x
+        c bus publish <Disconnect>
+        c bookmarks AutojoinAll
+        lappend out [bm_joining img@muc.example.com]
+        c bookmarks force_join -jid img@muc.example.com
+        lappend out [bm_joining img@muc.example.com]
+        c bus publish muc:<Joined> -jid img@muc.example.com -nick me
+        bm_drop_join img@muc.example.com
+        c bus publish <Disconnect>
+        c bookmarks AutojoinAll
+        lappend out [c captcha HostAsked img@muc.example.com] [bm_joining img@muc.example.com]
+    } -result {0 1 0 1 0 1}
+
+test bookmarks-autojoin-captcha-mark-expires \
+    {a room's CAPTCHA mark older than captcha's ASKED_HOLD_SECS no longer holds its autojoin (forge anotherim-js #300)} \
+    {*}$bookmarks_common \
+    -body {
+        bm_insert old@muc.example.com autojoin 1 nick me
+        set acc [c account_id]
+        [c store] commit [list [::tacky::core::storage::op_module_put_text $acc \
+            captcha asked:old@muc.example.com [expr {[tacky::clock seconds] - 604801}]]]
+        set out [c captcha HostAsked old@muc.example.com]
+        c bookmarks AutojoinAll
+        lappend out [bm_joining old@muc.example.com]
+        bm_drop_join old@muc.example.com
+        [c store] commit [list [::tacky::core::storage::op_module_put_text $acc \
+            captcha asked:old@muc.example.com [expr {[tacky::clock seconds] - 60}]]]
+        lappend out [c captcha HostAsked old@muc.example.com]
+        c bookmarks AutojoinAll
+        lappend out [bm_joining old@muc.example.com]
+    } -result {0 1 1 0}
+
 test bookmarks-join-retry-survives-a-resume-not-a-leave \
     {the retry's timer outlives a resumed stream; our own leave, <Joined> and a disconnect drop it} \
     {*}$bookmarks_common \

@@ -1797,18 +1797,32 @@ tacky::type tacky_bookmarks {
         foreach row [$self Rows] {
             if {![dict get $row autojoin]} continue
             if {[$self InOrJoining [dict get $row jid]]} continue
+            if {[$self CaptchaWaits [dict get $row jid]]} continue
             $self Join [dict get $row jid] [dict get $row nick] [dict get $row password] 1
         }
     }
 
     # GATE 0 for the host's own `item` turning autojoin on: a room it is
-    # making has no disco#info yet, and the join creates it.
+    # making has no disco#info yet, and the join creates it. The library's
+    # own (GATE 1) leaves a room whose CAPTCHA the user was asked
+    # (CaptchaWaits); the host's joins it, for a new challenge.
     method AutojoinOne {jid {gate 1}} {
         set row [$self Row $jid]
         if {$row eq ""} return
         if {![dict get $row autojoin]} return
         if {[$self InOrJoining $jid]} return
+        if {$gate && [$self CaptchaWaits $jid]} return
         $self Join $jid [dict get $row nick] [dict get $row password] $gate
+    }
+
+    # Whether room $jid's join CAPTCHA went to the user, on this stream or
+    # an earlier one, and the room has not taken us since (captcha
+    # HostAsked): joined again by itself, at every start or reconnect, the
+    # room would ask a fresh one each time. The user's own join is the next.
+    method CaptchaWaits {jid} {
+        if {[catch {$client captcha HostAsked $jid} asked] || !$asked} { return 0 }
+        jlog inform "$jid: its CAPTCHA was the user's to answer; not joined by itself"
+        return 1
     }
 
     # A room destroyed (muc <Destroyed>: its <destroy/>, ours or another

@@ -3267,7 +3267,13 @@ muc:<Leaving>); an image-only challenge, an unknown asker, a room we are
 in already or have only bookmarked, a room's form naming someone else in `from`, a refused label or prefix (a room's past 6 hex digits, our server's past
 hashcash's 20, as a registration's), a solve past 90 s (a room's past 60 s) or a refused answer is
 the host's `<Challenge>`, without `SHA-256` when a field for a person sits
-beside it. A room's challenge to our MUC/Sub subscribe with no join in flight
+beside it. A room's join challenge told to the host is marked in the
+store (module state `captcha asked:<room>`, seconds; after 1.4.2): until
+the room takes us, our own leave or 7 days after its last challenge
+(ASKED_HOLD_SECS), bookmarks neither retries its failed join nor
+autojoins it on a fresh stream (CaptchaWaits; anotherim-js #300, a
+challenge at every reload and restart); force_join and `item` turning
+autojoin on still join. A room's challenge to our MUC/Sub subscribe with no join in flight
 (since 1.2.15) is neither: captcha drops it and `mucsub ChallengedSubscribe`
 fails the subscribes out ("The room asks a CAPTCHA to subscribe") and holds
 the room for a day (module state `mucsub captcha:<room>`), since ejabberd
