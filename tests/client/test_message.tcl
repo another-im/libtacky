@@ -11010,6 +11010,78 @@ test message-mds-a-read-while-the-stream-is-down-goes-at-the-resume {a resumed s
             [xsearch $p pubsub publish item displayed -ns urn:xmpp:mds:displayed:0 stanza-id -get @id]
     } -result {0 1 1 sid2}
 
+# #115: a stream whose fetch of the node never answered held every read
+# back without a word, until the app was restarted. The fetch is watched:
+# asked again, and after the last ask the reads go out all the same.
+test message-mds-a-fetch-never-answered-is-asked-again-and-the-read-goes \
+    {no answer to the node's fetch in FETCH_WAIT_MS: it is asked again, and the read held for it goes once that answer is in} \
+    {*}$msg_emit_common \
+    -body {
+        tacky::clock freeze
+        tacky_own_pep_known $::_client
+        msg_store [list [msg_msg timestamp 5100000 server_id sid1]]
+        msg_mds_ready
+        $::_client conn AnswerOwnInfo http://jabber.org/protocol/pubsub#publish-options
+        tacky message mark_displayed -acc $acc -chat alice@example.com -id [row_id $acc alice@example.com 5100000]
+        set during [llength [mds_publishes]]
+        tacky::clock advance $::tacky_mds::FETCH_WAIT_MS
+        set fetches [msg_mds_fetches]
+        $::_client conn feed [j iq -type result -id [xsearch [lindex $fetches end] -get @id] {
+            j pubsub -ns http://jabber.org/protocol/pubsub { j items -node urn:xmpp:mds:displayed:0 }
+        }]
+        list $during [llength $fetches] [llength [mds_publishes]] [$::_client message ReadPointsPending]
+    } -result {0 2 1 0}
+
+test message-mds-a-fetch-never-answered-at-all-lets-the-read-go \
+    {no answer to any of the stream's FETCH_TRIES asks: the read held for the node goes against what is known here, and notify's catch-up alerts are no longer held} \
+    {*}$msg_emit_common \
+    -body {
+        tacky::clock freeze
+        tacky_own_pep_known $::_client
+        msg_store [list [msg_msg timestamp 5100000 server_id sid1]]
+        msg_mds_ready
+        $::_client conn AnswerOwnInfo http://jabber.org/protocol/pubsub#publish-options
+        tacky message mark_displayed -acc $acc -chat alice@example.com -id [row_id $acc alice@example.com 5100000]
+        for {set i 0} {$i < $::tacky_mds::FETCH_TRIES} {incr i} {
+            tacky::clock advance $::tacky_mds::FETCH_WAIT_MS
+        }
+        list [llength [msg_mds_fetches]] [llength [mds_publishes]] [$::_client message ReadPointsPending]
+    } -result {3 1 0}
+
+test message-mds-an-answer-to-an-earlier-ask-of-the-stream-counts \
+    {the stream's first fetch answers after a second was made: its items apply and the held read is weighed against them} \
+    {*}$msg_emit_common \
+    -body {
+        tacky::clock freeze
+        tacky_own_pep_known $::_client
+        msg_store [list [msg_msg timestamp 5100000 server_id sid1]]
+        set id [msg_mds_ready]
+        $::_client conn AnswerOwnInfo http://jabber.org/protocol/pubsub#publish-options
+        tacky message mark_displayed -acc $acc -chat alice@example.com -id [row_id $acc alice@example.com 5100000]
+        tacky::clock advance $::tacky_mds::FETCH_WAIT_MS
+        $::_client conn feed [j iq -type result -id $id { j #as-is [msg_mds_items alice@example.com sid1] }]
+        list [llength [msg_mds_fetches]] [llength [mds_publishes]] [$::_client message ReadPointsPending]
+    } -result {2 0 0}
+
+test message-mds-a-stream-up-whose-ready-went-unheard-publishes \
+    {marked down by an interruption, a stream the conn reports ready since (its ready never reached the module) publishes the read at once} \
+    {*}$msg_emit_common \
+    -body {
+        tacky_own_pep_known $::_client
+        msg_store [list [msg_msg timestamp 5100000 server_id sid1]]
+        set id [msg_mds_ready]
+        $::_client conn AnswerOwnInfo http://jabber.org/protocol/pubsub#publish-options
+        $::_client conn feed [j iq -type result -id $id {
+            j pubsub -ns http://jabber.org/protocol/pubsub { j items -node urn:xmpp:mds:displayed:0 }
+        }]
+        $::_client conn fire_state waiting
+        $::_client conn fire_interrupted gone
+        after 2
+        $::_client conn mark_ready_unheard
+        tacky message mark_displayed -acc $acc -chat alice@example.com -id [row_id $acc alice@example.com 5100000]
+        llength [mds_publishes]
+    } -result 1
+
 test message-catchup-own-row-reads-a-chat-the-node-has-no-item-for \
     {no XEP-0490 node at all and no read point: once the node's item-not-found is in, the newest message of ours in the catch-up is the read point, and what came before it is read} \
     {*}$msg_emit_common \

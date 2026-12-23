@@ -16,6 +16,18 @@ Fixed
   waits for it, as before, and one whose message never comes is never
   shown.
 
+- **Read points and drafts no longer stop going out from one device
+  until a restart (issue #115).** A stream's fetch of the XEP-0490 node
+  that never answered held every read of that stream back without a
+  word, and the sync store (drafts) waited the same way on its read; a
+  stream the conn had up again whose ready one of them never heard
+  stayed marked down. The fetch and the store's read are now watched:
+  asked again after 20 s (30 s for the store), and after three asks the
+  reads go out against what is known here, the store's changes as after
+  a failed read; a module marked down while the conn reports a stream
+  ready since takes it as up. Every way a read point or a change is not
+  published is logged at info.
+
 ## 1.4.2 — 2026-12-17
 
 A patch of the 1.4 line for the app's 0.10.2; no C ABI change and no

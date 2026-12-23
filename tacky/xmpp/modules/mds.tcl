@@ -7,9 +7,11 @@ if 0 {
     per chat, its id the chat's JID, naming the stanza-id of the newest
     message displayed there. This component:
 
-    - reads the whole node at every fresh stream (ready), and again when
-      the session becomes active (refetch: the server thinned the events
-      it held while inactive), and hears the node's events (OnEvent);
+    - reads the whole node at every fresh stream (ready), watched: asked
+      again when it goes unanswered and given up on after FETCH_TRIES
+      asks (FetchOverdue), and again when the session becomes active
+      (refetch: the server thinned the events it held while inactive),
+      and hears the node's events (OnEvent);
     - moves our read point forward to each item's message (ApplyItems,
       the message module's AdvanceOwnRead), or keeps the item while its
       message is not stored yet (Pending), resolved again as catch-up
@@ -79,14 +81,31 @@ tacky::type tacky_mds {
     # server would take it as a read made then (mod_apush's read push
     # withdrew a phone's notice of messages nobody had read).
     variable Down 0
+    # When Down was set (tacky::clock milliseconds): a stream the conn
+    # says became ready after it is up, whether or not its <Ready> or
+    # <Resumed> reached us (StreamUp).
+    variable DownAt 0
     # The chats whose read point was to be published while that could not
     # be judged (Down, or this stream's fetch of the node out): chat -> the
     # stamp read up to.
     # Each is weighed again once it can be (Flush), against the node as the
     # fetch read it.
     variable Deferred {}
+    # The watch over this stream's fetch of the node (FetchOverdue) and the
+    # asks it made: an answer that never comes, from a server that lost the
+    # request or a handler never called, held every read of the stream back
+    # without a word (#115: a desktop published nothing until restarted).
+    # The first ask of this stream (an answer to it or a later one counts).
+    variable FetchTimer ""
+    variable FetchTries 0
+    variable FirstAsk 0
 
     typevariable NODE urn:xmpp:mds:displayed:0
+    # How long a fetch of the node may go unanswered before it is asked
+    # again, and how many asks a stream makes before its reads are weighed
+    # against what is known without it (FetchOverdue).
+    typevariable FETCH_WAIT_MS 20000
+    typevariable FETCH_TRIES 3
     # XEP-0490 §4.2's node configuration (Publish).
     typevariable Options {
         pubsub#persist_items true
@@ -102,6 +121,10 @@ tacky::type tacky_mds {
         set messagestore $options(-messagestore)
     }
 
+    destructor {
+        if {$FetchTimer ne ""} { catch {tacky::clock after cancel $FetchTimer} }
+    }
+
     # --- reading the node ------------------------------------------------
 
     # A fresh stream (message.tcl OnReady), XEP-0490 §4.3: what our other
@@ -115,19 +138,70 @@ tacky::type tacky_mds {
         set Answered 0
         set SeedOwn {}
         set Asking 0
+        set FetchTries 0
+        if {$FetchTimer ne ""} { tacky::clock after cancel $FetchTimer; set FetchTimer "" }
         if {[catch {$client anonymous} anon] || !$anon} {
-            set Asking [incr Ask]
-            $client iq request -type get \
-                -payload [j pubsub -ns http://jabber.org/protocol/pubsub {
-                    j items -node $NODE
-                }] -command [mymethod OnItems $Asking]
+            set FirstAsk [expr {$Ask + 1}]
+            $self Fetch
         }
         # No fetch (an anonymous account): nothing to wait for.
         $self Flush
     }
 
+    # This stream's fetch of the whole node, watched (FetchOverdue). A
+    # request that could not even be made is logged and left to the watch.
+    method Fetch {} {
+        set Asking [incr Ask]
+        incr FetchTries
+        if {$FetchTimer ne ""} { tacky::clock after cancel $FetchTimer }
+        set FetchTimer [tacky::clock after $FETCH_WAIT_MS [mymethod FetchOverdue $Asking]]
+        if {[catch {
+            $client iq request -type get \
+                -payload [j pubsub -ns http://jabber.org/protocol/pubsub {
+                    j items -node $NODE
+                }] -command [mymethod OnItems $Asking]
+        } err]} {
+            jlog inform "XEP-0490: the read points' node could not be asked: $err"
+        }
+    }
+
+    # The fetch $ask got no answer in FETCH_WAIT_MS: asked again, and after
+    # FETCH_TRIES asks this stream's reads are weighed against what is known
+    # without the node (Release): never a forever-wait. With the stream down
+    # the watch waits on (the resume replays the request, a new stream asks
+    # anew).
+    method FetchOverdue {ask} {
+        set FetchTimer ""
+        if {$ask != $Asking || $Asking == 0} return
+        if {$Down && ![$self StreamUp]} {
+            set FetchTimer [tacky::clock after $FETCH_WAIT_MS [mymethod FetchOverdue $ask]]
+            return
+        }
+        if {$FetchTries < $FETCH_TRIES} {
+            jlog inform "XEP-0490: the read points' node did not answer in ${FETCH_WAIT_MS} ms; asking again"
+            $self Fetch
+            return
+        }
+        jlog inform "XEP-0490: the read points' node did not answer $FetchTries asks;\
+            this device's reads go out against what is known here"
+        $self Release
+    }
+
+    # This stream's fetch is over, answered or given up on: the catch-up
+    # alerts notify held go (message:<ReadPointsIn>) and so do the reads
+    # held for it (Flush).
+    method Release {} {
+        if {$FetchTimer ne ""} { tacky::clock after cancel $FetchTimer; set FetchTimer "" }
+        set Asking 0
+        $client bus publish message:<ReadPointsIn>
+        $self Flush
+    }
+
     # The stream dropped (message.tcl OnDisconnect).
-    method down {} { set Down 1 }
+    method down {} {
+        set Down 1
+        set DownAt [tacky::clock milliseconds]
+    }
 
     # The stream resumed (message.tcl OnResumed): nothing was lost, the
     # node's events held for us come now, and the reads made while it was
@@ -137,15 +211,27 @@ tacky::type tacky_mds {
         $self Flush
     }
 
+    # Whether the stream marked down is up after all: the conn has a stream
+    # that became ready after the drop, whose <Ready> or <Resumed> never
+    # reached this module. Logged, and taken as up, so a read is not held
+    # for an event that already went by (#115).
+    method StreamUp {} {
+        if {[catch {$client conn connected_since} since] || ![string is entier -strict $since]
+                || $since == 0 || $since <= $DownAt} { return 0 }
+        jlog inform "XEP-0490: the stream is up since a drop though neither ready nor resumed was heard; its reads go out"
+        set Down 0
+        return 1
+    }
+
     # The deferred reads published now where they still move the node
     # (publishAt), each no further back than this device's read point.
     method Flush {} {
-        if {$Down || $Asking != 0} return
+        if {($Down && ![$self StreamUp]) || $Asking != 0} return
         set held $Deferred
         set Deferred {}
         dict for {chatJid ts} $held {
             if {[catch {$self publishAt $chatJid $ts} err]} {
-                jlog debug "XEP-0490: $chatJid's deferred read point: $err"
+                jlog inform "XEP-0490: $chatJid's deferred read point: $err"
             }
         }
     }
@@ -184,15 +270,27 @@ tacky::type tacky_mds {
     # $ask: once it is applied (or found to say nothing), the catch-up
     # alerts notify held for it go (message:<ReadPointsIn>). An answer to
     # an older stream's fetch releases nothing.
+    #
+    # Any ask of this stream counts, not only its last (FetchOverdue asks
+    # again). A timeout (the iq module's remote-server-timeout) is asked
+    # again while asks are left, as the watch would.
     method OnItems {ask stanza} {
+        set current [expr {$Asking != 0 && $ask >= $FirstAsk && $ask <= $Asking}]
+        if {$current && [xsearch $stanza -get @type] eq "error"
+                && [xsearch $stanza error remote-server-timeout -ns urn:ietf:params:xml:ns:xmpp-stanzas] ne ""} {
+            if {$ask != $Asking} return
+            if {$FetchTries < $FETCH_TRIES && !$Down} {
+                jlog inform "XEP-0490: the read points' node timed out; asking again"
+                $self Fetch
+                return
+            }
+            jlog inform "XEP-0490: the read points' node timed out $FetchTries times;\
+                this device's reads go out against what is known here"
+        }
         try {
             $self ApplyAnswer $stanza
         } finally {
-            if {$ask == $Asking} {
-                set Asking 0
-                $client bus publish message:<ReadPointsIn>
-                $self Flush
-            }
+            if {$current} { $self Release }
         }
     }
 
@@ -375,9 +473,13 @@ tacky::type tacky_mds {
     # deferred, Flush), and not at or behind the message the node's item
     # names. An item naming a message not here (Pending) may be older or
     # newer: it is published over (the audit of 2026-10-27 N11).
+    #
+    # Every way out without a publish is logged (#115).
     method publishAt {chatJid ts} {
-        if {$Down || $Asking != 0} {
+        if {($Down && ![$self StreamUp]) || $Asking != 0} {
             if {$ts > [dict getdef $Deferred $chatJid 0]} { dict set Deferred $chatJid $ts }
+            jlog inform "XEP-0490: $chatJid's read point waits for\
+                [expr {$Down ? {the next stream} : {the node's answer}}]"
             return
         }
         set readTs [dict get [$messagestore ownRead $chatJid] read_ts]
@@ -385,13 +487,22 @@ tacky::type tacky_mds {
         set own ""
         if {![IsMucChatJid $chatJid]} { set own [jid bare [$client cget -jid]] }
         set serverId [$messagestore newestInboundServerId $chatJid $ts $own]
-        if {$serverId eq ""} return
+        if {$serverId eq ""} {
+            jlog inform "XEP-0490: $chatJid's read point not published: no message of the other side up to it has a stanza-id"
+            return
+        }
         if {[dict exists $Published $chatJid]} {
             set held [dict get $Published $chatJid]
-            if {$held eq $serverId} return
+            if {$held eq $serverId} {
+                jlog inform "XEP-0490: $chatJid's read point not published: the node holds it already"
+                return
+            }
             set heldTs [$self Ts $chatJid $held]
             set ourTs [$self Ts $chatJid $serverId]
-            if {$heldTs ne "" && $ourTs ne "" && $heldTs >= $ourTs} return
+            if {$heldTs ne "" && $ourTs ne "" && $heldTs >= $ourTs} {
+                jlog inform "XEP-0490: $chatJid's read point not published: the node's is as new or newer"
+                return
+            }
         }
         $self Publish $chatJid $serverId
     }
@@ -417,7 +528,7 @@ tacky::type tacky_mds {
         $message NeedOwnFeatures
         set features [$message OwnFeatureList]
         if {[llength $features] && "http://jabber.org/protocol/pubsub#publish-options" ni $features} {
-            jlog debug "XEP-0490: not publishing $chatJid's read point: our PEP service has no publish-options"
+            jlog inform "XEP-0490: $chatJid's read point not published: our PEP service has no publish-options"
             return
         }
         set item $chatJid
@@ -442,6 +553,6 @@ tacky::type tacky_mds {
                 && [dict get $Published $chatJid] eq $serverId} {
             dict unset Published $chatJid
         }
-        jlog debug "XEP-0490: publishing $chatJid's read point refused: [dict get [stanza_error $stanza] condition]"
+        jlog inform "XEP-0490: publishing $chatJid's read point refused: [dict get [stanza_error $stanza] condition]"
     }
 }
