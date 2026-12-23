@@ -9227,7 +9227,9 @@ tacky::type tacky_message {
         set ts [dict get $row timestamp]
         set encMode [dict getdef $row encryption ""]
         set why [dict getdef $row error ""]
-        if {$why eq ""} { set why "the upload failed" }
+        # A stopped upload sent direct now: should that fail, it is no
+        # cancel of the user's any more (FailUpload).
+        if {$why in {"" cancelled}} { set why "the upload failed" }
         $messagestore markUploading $chatJid $oid
         $client emit message <Status> -jid $chatJid \
             -timestamp $ts -server_status uploading -fail_reason ""
@@ -9704,16 +9706,20 @@ tacky::type tacky_message {
 
     # A row whose upload failed: failed, fail_reason `upload`, and the
     # words it failed with kept as its `error` (Message) and told in the
-    # <Status>, so a host can say why rather than only that.
+    # <Status>, so a host can say why rather than only that. One the user
+    # stopped (`file cancel`: the file module's word is `cancelled`) has
+    # fail_reason `cancelled`: no failure to show them. retry_upload takes
+    # either.
     method FailUpload {chatJid oid ts {text ""} {direct ""}} {
         # Told only when a row changed: one retracted or moved on meanwhile
         # is not failed now.
-        if {![$messagestore markUploadFailed $chatJid $oid $text]} return
+        set reason [expr {$text eq "cancelled" ? "cancelled" : "upload"}]
+        if {![$messagestore markUploadFailed $chatJid $oid $text $reason]} return
         set extra [expr {$text ne "" ? [list -error $text] : {}}]
         # Whether `send_direct` can send it (DirectOffer), when asked.
         if {$direct ne ""} { lappend extra -direct $direct }
         $client emit message <Status> -jid $chatJid \
-            -timestamp $ts -server_status failed -fail_reason upload {*}$extra
+            -timestamp $ts -server_status failed -fail_reason $reason {*}$extra
         # A forward's file that was holding later sends (Held) failed.
         if {[dict exists $Held $oid]} {
             dict unset Held $oid

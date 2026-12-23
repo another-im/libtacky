@@ -478,6 +478,56 @@ test jinglefile-upload-failure-keeps-its-words {an upload that fails keeps the f
         [dict get $status -fail_reason] [dict getdef $status -error -]
 } -result {failed upload {file exceeds server limit (11534336 > 10485760)} upload {file exceeds server limit (11534336 > 10485760)}}
 
+# Issue #118: the user's Stop is no failure of the upload.
+test jinglefile-cancelled-upload-says-cancelled {an upload the user stopped fails its row with fail_reason cancelled, told and stored, without a -direct; a fresh stream starts nothing, and retry_upload uploads it again} \
+    {*}$::ftt::common -body {
+    ::ftt::contacts
+    ::ftt::give_caps c $::ftt::RFULL $::ftt::FEATS_DC
+    tacky setting set -key file_transfer_p2p -value 0
+    set path [::ftt::write_file stop.bin 1000]
+    set ts [c message send_file -chat $::ftt::RBARE -path $path]
+    c file cancel -id $ts
+    update
+    set st [lindex [::ftt::events c message <Status>] end]
+    set row [lindex [c message messagestore get ids $::ftt::RBARE [list $ts]] 0]
+    set out [list [dict get $st -server_status] [dict get $st -fail_reason] [dict exists $st -direct] \
+        [dict get $row server_status] [dict get $row fail_reason]]
+    c conn fire_ready 0
+    update
+    lappend out [dict get [lindex [::ftt::rows c $::ftt::RBARE] 0] server_status]
+    c message retry_upload -chat $::ftt::RBARE -id [row_id_of c $::ftt::RBARE $ts]
+    set row [lindex [::ftt::rows c $::ftt::RBARE] 0]
+    lappend out [dict get $row server_status] [dict get $row fail_reason]
+} -result {failed cancelled 0 failed cancelled failed uploading {}}
+
+test jinglefile-cancelled-album-says-cancelled {an album whose upload the user stopped fails with fail_reason cancelled too} \
+    {*}$::ftt::common -body {
+    ::ftt::contacts
+    tacky setting set -key file_transfer_p2p -value 0
+    set ts [c message send_album -chat $::ftt::RBARE -files [list \
+        [dict create path [::ftt::write_file al1.bin 1000]] \
+        [dict create path [::ftt::write_file al2.bin 1000]]]]
+    c file cancel -id $ts
+    update
+    dict get [lindex [::ftt::events c message <Status>] end] -fail_reason
+} -result cancelled
+
+test jinglefile-stopped-upload-sent-direct-that-fails-is-a-failure {an upload the user stopped, then sent with send_direct, whose transfer fails is fail_reason upload, not the old cancel} \
+    {*}$::ftt::common -body {
+    ::ftt::contacts
+    ::ftt::give_caps c $::ftt::RFULL $::ftt::FEATS_DC
+    tacky setting set -key file_transfer_p2p -value 0
+    set ts [c message send_file -chat $::ftt::RBARE -path [::ftt::write_file sd.bin 1000]]
+    c file cancel -id $ts
+    update
+    c message send_direct -chat $::ftt::RBARE -id [row_id_of c $::ftt::RBARE $ts]
+    update
+    c jinglefile Fail [lindex [::ftt::sids c] 0] "no route" failed-transport 1
+    update
+    set row [lindex [::ftt::rows c $::ftt::RBARE] 0]
+    list [dict get $row server_status] [dict get $row fail_reason]
+} -result {failed upload}
+
 # ---- a failed upload and the direct path (since 1.2.9) -------------------
 
 proc ::ftt::slot_asked {who} {
