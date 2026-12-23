@@ -214,6 +214,11 @@
 #     ;# an SFU publisher (<MediaRemoveScreen>); the native backends (one
 #     ;# video sender per pc, kept for the pc's life) and the host app (no
 #     ;# renegotiation) throw
+#   tacky::media republishTrack <pc> <track>
+#     ;# since 1.4.3: a track of ours on a line of its own under new SSRCs
+#     ;# in the pc's next offer, the line it had inactive, for an SFU
+#     ;# publisher whose track was taken down and is let in again. webrtc
+#     ;# alone; the others throw
 #   tacky::media setLocalDescription  <pc> ?-sdp <s>? ?-type offer|answer?
 #   tacky::media setRemoteDescription <pc> -sdp <s> -type offer|answer
 #   tacky::media addRemoteCandidate   <pc> -candidate <c> ?-mid <m>?
@@ -402,7 +407,8 @@ namespace eval ::tacky::media {
 
     namespace export register loader backends init unavailable status available open backend capabilities capability \
         redact \
-        codecs payloadTypes close createPeer generateCertificate closePeer addTrack removeTrack setLocalDescription \
+        codecs payloadTypes close createPeer generateCertificate closePeer addTrack removeTrack \
+        republishTrack setLocalDescription \
         setRemoteDescription addRemoteCandidate attachAudio setAudioDevice \
         setAudioVolume attachVideoSender attachVideoReceiver setVideoEnabled \
         setVideoDevice openPreview closePreview enumerateAudioDevices enumerateCameras \
@@ -744,6 +750,11 @@ proc ::tacky::media::addTrack {pc track args} {
 
 proc ::tacky::media::removeTrack {pc track} {
     Dispatch RemoveTrack $pc $track
+    return
+}
+
+proc ::tacky::media::republishTrack {pc track} {
+    Dispatch RepublishTrack $pc $track
     return
 }
 

@@ -67,6 +67,11 @@
  *                                   over (`wayland:<handle>`, `x11:<XID>`,
  *                                   "" for none); nothing where the library
  *                                   has no tacky_media_set_screen_parent
+ *   tacky::media::rtc::republish-track H PC TRACK
+ *                                   a track of ours on a new line under new
+ *                                   SSRCs in the pc's next offer; UNSUPPORTED
+ *                                   where the library has no
+ *                                   tacky_media_republish_track
  *   tacky::media::rtc::generate-certificate H  (ABI 1.9) -> dict pem
  *                                   fingerprint: a DTLS certificate made
  *                                   before its pc (create-peer
@@ -321,6 +326,8 @@ typedef int (*SetVideoLayersFn)(tacky_media_pc *, int);
 /* An ICE restart's next offer (libtacky 1.3.0): likewise optional, NULL
  * where the library has none (capabilities then say restartIce 0). */
 typedef int (*RestartIceFn)(tacky_media_pc *);
+/* A track published anew (libtacky 1.4.3): likewise. */
+typedef int (*RepublishTrackFn)(tacky_media_pc *, const char *);
 typedef int (*GenerateCertificateFn)(tacky_media_backend *, char **, char **);
 
 /* One open backend. */
@@ -337,6 +344,7 @@ typedef struct Backend {
     SetCodecPreferenceFn set_codec_preference;
     SetScreenParentFn set_screen_parent;        /* or NULL */
     RestartIceFn restart_ice;                   /* or NULL */
+    RepublishTrackFn republish_track;           /* or NULL */
     SetVideoLayersFn set_video_layers;          /* ABI 1.8, or NULL */
     GenerateCertificateFn generate_certificate; /* ABI 1.9, or NULL */
     tacky_media_backend *b;
@@ -892,6 +900,8 @@ LoadApi(Tcl_Interp *interp, const char *path, Backend *be)
     memcpy(&be->set_screen_parent, &sym, sizeof sym);
     sym = dlsym(be->dl, "tacky_media_restart_ice");
     memcpy(&be->restart_ice, &sym, sizeof sym);
+    sym = dlsym(be->dl, "tacky_media_republish_track");
+    memcpy(&be->republish_track, &sym, sizeof sym);
     sym = dlsym(be->dl, "tacky_media_set_video_layers");
     memcpy(&be->set_video_layers, &sym, sizeof sym);
     sym = dlsym(be->dl, "tacky_media_generate_certificate");
@@ -1724,6 +1734,22 @@ SetScreenParentCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const o
     return rc == TACKY_MEDIA_OK ? TCL_OK : Refused(interp, be, rc, "set-screen-parent");
 }
 
+/* tacky::media::rtc::republish-track H PC TRACK: the track on a line of its
+ * own, under new SSRCs, in the pc's next offer. */
+static int
+RepublishTrackCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[])
+{
+    Backend *be;
+    tacky_media_pc *pc;
+    int rc;
+    (void) cd;
+    if (objc != 4) return atcl_wrong_args(interp, 1, objv, "handle pc track");
+    if (GetPc(interp, objv, &be, &pc) != TCL_OK) return TCL_ERROR;
+    if (be->republish_track == NULL) return NotThere(interp, "republish-track");
+    rc = be->republish_track(pc, Tcl_GetString(objv[3]));
+    return rc == TACKY_MEDIA_OK ? TCL_OK : Refused(interp, be, rc, "republish-track");
+}
+
 /* tacky::media::rtc::generate-certificate H -> {pem P fingerprint F} */
 static int
 GenerateCertificateCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[])
@@ -1950,6 +1976,7 @@ Tackymedia_Init(Tcl_Interp *interp)
         { "set-codec-preference", SetCodecPreferenceCmd },
         { "set-screen-parent", SetScreenParentCmd },
         { "restart-ice", RestartIceCmd },
+        { "republish-track", RepublishTrackCmd },
         { "generate-certificate", GenerateCertificateCmd },
         { "stats", StatsCmd },
         { "test-camera", TestCameraCmd },

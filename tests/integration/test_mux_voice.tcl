@@ -29,6 +29,8 @@
 #   hand       vox2's raised hand is in its item at the other two
 #   camera     vox1's camera is a CAMERA track at LiveKit and <camera/>
 #   mute       vox1 server-mutes vox2: enforced at LiveKit, unmute refused
+#   mic-back   vox2 heard again once the mute is lifted, muted in the call
+#              or before joining it
 #   move       vox1 moves vox3 to den: vox3 follows, LiveKit's den room has it
 #   ban        vox1 bans vox2: out of the call and LiveKit, a rejoin refused;
 #              lifted, vox2 joins again
@@ -724,6 +726,43 @@ namespace eval ::test::muxvoice_int {
             list $r [expr {[attr [kid [lindex $ic 2] server-mute] by] eq $Oid($A)}] [expr {"MICROPHONE" in $src}] $refused \
                 $r2 [expr {"MICROPHONE" in $src2}]
         } -result {{} 1 0 1 {} 1}
+
+    test mux-voice-mic-back \
+        {vox2's microphone after a server mute is lifted (issue #105): muted and let speak again in the call, then joining while muted and let speak again; each time vox2 unmutes and, vox2 alone unmuted, vox1 hears it, vox2 never joining again by itself} \
+        {*}$common -constraints {withServer muxVoiceRig livekitClient realMedia toneAudio} -body {
+            variable A
+            variable B
+            variable C
+            variable VC
+            variable Oid
+            foreach a [list $A $C] { tacky groupcall set_mute -acc $a -jid $VC -enabled 1 }
+            set was {apply {{on a} { expr {[dict getdef [dict getdef $a -voice {}] server_mute 0] == $on} }}}
+            set out {}
+            foreach how {in-call joined-muted} {
+                call $A muxvoice moderate -jid $VC -occupant_id $Oid($B) -action server_mute
+                waitGet $B $VC [list {*}$was 1] 15000
+                if {$how eq "joined-muted"} {
+                    set m [mark $B]
+                    tacky groupcall leave -acc $B -jid $VC
+                    waitEvent $B $VC <Left> {apply {{a} { return 1 }}} 15000 $m
+                    waitRetract $A $VC $Oid($B)
+                    tacky groupcall join -acc $B -jid $VC
+                    waitEvent $B $VC <Joined> {apply {{a} { return 1 }}} 20000 $m
+                    waitGet $B $VC [list {*}$was 1] 15000
+                }
+                settle 2000
+                set m [mark $B]
+                call $A muxvoice moderate -jid $VC -occupant_id $Oid($B) -action server_mute -value 0
+                waitGet $B $VC [list {*}$was 0] 15000
+                tacky groupcall set_mute -acc $B -jid $VC -enabled 0
+                settle 4000
+                set h [hearing $VC [list $A]]
+                puts "    $how: $h"
+                lappend out $how [hears $h $A] [expr {[waitEvent $B $VC <Left> {apply {{a} { return 1 }}} 1 $m] eq ""}]
+            }
+            foreach a [list $A $C] { tacky groupcall set_mute -acc $a -jid $VC -enabled 0 }
+            set out
+        } -result {in-call 1 1 joined-muted 1 1}
 
     test mux-voice-move \
         {vox1 moves vox3 to den (moderate -action move -to den): vox3 hears muxvoice <Moved> -to den and is live in den, lounge's node retracts it, LiveKit lists it in den's room and not in lounge's} \

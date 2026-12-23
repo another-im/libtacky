@@ -921,6 +921,11 @@ bool VideoAddExtra(Peer* peer, const std::string& track) {
     return true;
 }
 
+void VideoMoveSender(Peer* peer, const scoped_refptr<RtpSenderInterface>& from,
+                     const scoped_refptr<RtpSenderInterface>& to) {
+    if (peer->video != nullptr && peer->video->sender == from) peer->video->sender = to;
+}
+
 bool VideoSending(Peer* peer) { return peer->video != nullptr && peer->video->sender != nullptr; }
 
 void VideoState(Peer* peer, bool* sending, bool* receiving) {

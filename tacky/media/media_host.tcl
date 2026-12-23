@@ -385,6 +385,10 @@ proc ::tacky::media::host::RemoveTrack {h track} {
     error "removeTrack: the host app's pcs do not take a track off"
 }
 
+proc ::tacky::media::host::RepublishTrack {h track} {
+    error "republishTrack: the host app publishes no track of a pc anew"
+}
+
 proc ::tacky::media::host::SetLocalDescription {h args} {
     set opts [dict merge {-sdp "" -type "" -ice-restart 0} $args]
     set extra {}

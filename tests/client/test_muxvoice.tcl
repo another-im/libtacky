@@ -1073,6 +1073,97 @@ test muxvoice-watch-stream-takes-the-occupant-id-exactly \
         lmap x $a { string map [list $::VC VC] $x }
     } -result {{lk1 TS-2 1} 1 {watch_stream: not-sharing: bob shares no screen in VC} 1 {watch_stream: not-sharing: occ-nobody shares no screen in VC} 1 {watch_stream: -occupant_id or -nick required} {{occ-bob 0} {occ-bob2 1}} {bob occ-bob2 0}}
 
+# -- our permission to publish, taken away and given back (issue #105) --------------------
+
+proc pub_log {} {
+    set out {}
+    set pub [c muxvoice Pc $::VC pub]
+    foreach e [lrange $mockmedia::Log $::pub_from end] {
+        if {[lindex $e 0] ni {RepublishTrack SetLocalDescription} || [lindex $e 1] ne $pub} continue
+        lappend out [expr {[lindex $e 0] eq "RepublishTrack" ? [list again [lindex $e 2]] : "offer"}]
+    }
+    foreach x [lrange [::vc::lk::calls session add_track] $::add_from end] { lappend out [list add [lindex $x 2] [dict getdef [lrange $x 1 end] -muted 0]] }
+    foreach x [lrange [::vc::lk::calls session mute] $::mute_from end] { lappend out [list mute {*}[lrange $x 1 end]] }
+    pub_mark
+    return $out
+}
+proc pub_mark {} {
+    set ::pub_from [llength $mockmedia::Log]
+    set ::add_from [llength [::vc::lk::calls session add_track]]
+    set ::mute_from [llength [::vc::lk::calls session mute]]
+}
+proc mic_up {sid {muted 0}} { ::vc::sfu [dict create type TrackPublished cid audio track [dict create sid $sid kind audio muted $muted]] }
+proc mic_gone {sid} { ::vc::sfu [dict create type TrackUnpublished cid audio sid $sid] }
+proc pub_offered {} {
+    ::tacky::media::emit [c muxvoice Pc $::VC pub] localDescription sdp "v=0\r\nm=audio 9 X 111\r\na=sendonly\r\n" sdpType offer
+    pump
+}
+proc pub_answered {} { ::vc::sfu [dict create type PublisherAnswer sdp "v=0" id 1 mids {}] }
+
+test muxvoice-a-microphone-taken-down-is-published-again-in-the-call \
+    {the SFU takes our microphone down (our permission withdrawn) and publishes it again (given back): announced again at once for the session to hold back, and once published on a new line in a new offer, after an offer under way is answered; mutes go to the new track; the call is never left} \
+    {*}$vc_env -body {
+        joined
+        mic_up TR_a
+        pub_offered
+        pub_answered
+        pub_mark
+        mic_gone TR_a
+        set r [list [pub_log]]
+        mic_up TR_b
+        lappend r [pub_log]
+        pub_offered
+        # Again before that offer is answered.
+        mic_gone TR_b
+        mic_up TR_c
+        lappend r [pub_log]
+        pub_answered
+        lappend r [pub_log]
+        pub_offered
+        pub_answered
+        lappend r [pub_log]
+        c groupcall set_mute -jid $VC -enabled 1
+        lappend r [pub_log]
+        mic_gone TR_c
+        mic_up TR_d 1
+        lappend r [pub_log]
+        # A track that is none of ours.
+        mic_gone TR_b
+        lappend r [pub_log] [nasked join] [llength [emitted <Left>]] [c groupcall in_call -jid $VC]
+    } -result {{{add audio 0}} {{again audio} offer} {{add audio 0}} {{again audio} offer} {} {{mute TR_c 1}} {{again audio} offer {add audio 1}} {} 1 0 1}
+
+test muxvoice-a-microphone-muted-while-it-waited-is-published-so \
+    {the microphone published with another mute than ours now (muted, or unmuted, while the permission was missing): the SFU is told ours} \
+    {*}$vc_env -body {
+        joined
+        pub_mark
+        c groupcall set_mute -jid $VC -enabled 1
+        mic_up TR_a 0
+        set r [list [pub_log]]
+        mic_gone TR_a
+        c groupcall set_mute -jid $VC -enabled 0
+        pub_mark
+        mic_up TR_b 1
+        lappend r [lsearch -inline -index 0 [pub_log] mute]
+    } -result {{{mute TR_a 1}} {mute TR_b 0}}
+
+test muxvoice-a-backend-that-republishes-nothing-joins-the-sfu-anew \
+    {on the page's or the host app's media a microphone taken down stays announced; once the SFU publishes it the SFU is joined anew with a new token, the call going on} \
+    {*}$vc_env -body {
+        mockmedia::fail RepublishTrack "republishTrack: the page publishes no track of a pc anew"
+        joined
+        mic_up TR_a
+        pub_offered
+        pub_answered
+        pub_mark
+        mic_gone TR_a
+        set r [list [pub_log] [nasked join]]
+        mic_up TR_b
+        lappend r [nasked join] [llength $::vc::ws::Conns] [llength [emitted <Left>]]
+        ::vc::sfu [dict create type Joined sid PA-me2 identity $::ME ice_servers {} participants {}]
+        lappend r [dict get [lindex [c groupcall get -jid $VC] 0] phase] [c groupcall in_call -jid $VC]
+    } -result {{{add audio 0}} 1 2 2 0 live 1}
+
 test muxvoice-a-soft-resume-keeps-the-watch \
     {the SFU's socket dropped and the session resumed on a second socket, the same session (Reconnected, bob named again with his screen): the watch, its stream and his screen's subscription stay, and no <StreamWatch> 0 is said} \
     {*}$vc_env -body {

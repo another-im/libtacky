@@ -37,6 +37,11 @@ Both keep the header; where the header leaves room, this one does:
   `tacky_media_set_screen_parent`): the pc's next offer is under new ICE
   credentials (`PeerConnection::RestartIce`), for a caller whose media
   path broke.
+- `tacky_media_republish_track` (an optional symbol): one of our tracks on
+  a new line in the next offer, for an SFU publisher whose track was taken
+  down and is let in again. libwebrtc keeps a line's SSRCs for good once it
+  sent, inactive or not, and an SFU knows a track by them; LiveKit's own
+  client publishes on a new line each time too.
 - ABI 1.8: `simulcast` (`tacky_media_set_video_layers` 2 or 3, an
   optional symbol): the next video track added goes as that many layers, rids `q`, `h`, `f`
   lowest first, each half the size of the next

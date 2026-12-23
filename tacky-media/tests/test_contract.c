@@ -1656,6 +1656,85 @@ static int errors_on(const char *pc, const char *op, int from)
     return n;
 }
 
+/* An SFU publisher's track taken down and let in again
+ * (tacky_media_republish_track, issue #105): on a line of its own under a
+ * new SSRC, for the SFU to see a new track, the old line inactive; the
+ * camera's too, its sender still following the device ops; and through the
+ * same frame transform: nothing goes out unencrypted after it. */
+static unsigned long ssrc_of(const char *sdp, const char *media)   /* of the last such line */
+{
+    char m[16];
+    snprintf(m, sizeof(m), "\nm=%s ", media);
+    const char *at = NULL;
+    for (const char *p = strstr(sdp, m); p; p = strstr(p + 1, m)) at = p;
+    CHECK(at);
+    const char *next = strstr(at + 1, "\nm="), *ssrc = strstr(at, "a=ssrc:");
+    if (!ssrc || (next && ssrc > next)) return 0;
+    return strtoul(ssrc + 7, NULL, 10);
+}
+
+static int offers_and_answers(int from)
+{
+    return find(&A, "again", TACKY_MEDIA_EV_LOCAL_DESCRIPTION, from) &&
+           find(&B, "again", TACKY_MEDIA_EV_LOCAL_DESCRIPTION, from);
+}
+
+static void t_republish(void)
+{
+    int from = g_nrec;
+    g_pc = "again";
+    tacky_media_peer_config c = local_cfg(0, TACKY_MEDIA_ROLE_OFFERER);
+    tacky_media_pc *a;
+    toy_init(&g_xa);
+    toy_init(&g_xb);
+    EQ(tacky_media_create_peer(A.b, "again", &c, &a), TACKY_MEDIA_OK);
+    EQ(tacky_media_set_frame_transform(a, toy_transform, &g_xa), TACKY_MEDIA_OK);
+    EQ(tacky_media_add_track(a, "mic", TACKY_MEDIA_AUDIO, TACKY_MEDIA_SENDONLY), TACKY_MEDIA_OK);
+    EQ(tacky_media_attach_audio(a, "mic", NULL), TACKY_MEDIA_OK);
+    EQ(tacky_media_add_track(a, "cam", TACKY_MEDIA_VIDEO, TACKY_MEDIA_SENDONLY), TACKY_MEDIA_OK);
+    EQ(tacky_media_attach_video_sender(a, "cam", "test"), TACKY_MEDIA_OK);
+    EQ(tacky_media_republish_track(a, "none"), TACKY_MEDIA_E_INVALID);
+    B.callee = local_cfg(0, TACKY_MEDIA_ROLE_AUTO);
+    B.xf = toy_transform;
+    B.xf_ctx = &g_xb;
+    A.route = B.route = 1;
+    EQ(tacky_media_set_local_description(a, NULL, NULL), TACKY_MEDIA_OK);
+    CHECK(pump(20.0, both_up, from));
+    settle(1.0);
+    rec *offer = find(&A, "again", TACKY_MEDIA_EV_LOCAL_DESCRIPTION, from);
+    unsigned long mic = ssrc_of(offer->text, "audio"), cam = ssrc_of(offer->text, "video");
+    CHECK(mic && cam);
+
+    int on = g_nrec;
+    EQ(tacky_media_republish_track(a, "mic"), TACKY_MEDIA_OK);
+    EQ(tacky_media_republish_track(a, "cam"), TACKY_MEDIA_OK);
+    EQ(tacky_media_set_local_description(a, NULL, "offer"), TACKY_MEDIA_OK);
+    CHECK(pump(10.0, offers_and_answers, on));
+    offer = find(&A, "again", TACKY_MEDIA_EV_LOCAL_DESCRIPTION, on);
+    unsigned long mic2 = ssrc_of(offer->text, "audio"), cam2 = ssrc_of(offer->text, "video");
+    settle(0.5);
+    int got = atomic_load(&g_xb.frames[1][TACKY_MEDIA_AUDIO]), video = atomic_load(&g_xb.frames[1][TACKY_MEDIA_VIDEO]);
+    settle(2.0);
+    printf("  republish: mic %lu then %lu, cam %lu then %lu; %d audio and %d video frames after\n", mic, mic2, cam, cam2,
+           atomic_load(&g_xb.frames[1][TACKY_MEDIA_AUDIO]) - got, atomic_load(&g_xb.frames[1][TACKY_MEDIA_VIDEO]) - video);
+    CHECK(mic2 && mic2 != mic && cam2 && cam2 != cam);
+    CHECK(atomic_load(&g_xb.frames[1][TACKY_MEDIA_AUDIO]) > got + 20);
+    CHECK(atomic_load(&g_xb.frames[1][TACKY_MEDIA_VIDEO]) > video + 5);
+    EQ(atomic_load(&g_xa.bad) + atomic_load(&g_xb.bad), 0);
+    EQ(atomic_load(&g_xb.foreign), 0);
+    EQ(tacky_media_set_video_enabled(a, 0), TACKY_MEDIA_OK);
+    int aon = -1, an = -1, von = -1, vn = -1;
+    EQ(tacky_media_test_tracks(a, &aon, &an, &von, &vn), TACKY_MEDIA_OK);
+    CHECK(aon == 1 && an == 1 && von == 0 && vn == 1);
+
+    EQ(fatal_errors("again", from), 0);
+    EQ(tacky_media_close_peer(a), TACKY_MEDIA_OK);
+    EQ(tacky_media_close_peer(tacky_media_peer(B.b, "again")), TACKY_MEDIA_OK);
+    A.route = B.route = 0;
+    B.xf = NULL;
+    B.xf_ctx = NULL;
+}
+
 /* A video sender a renegotiation took away (the answer rejects its line):
  * the camera goes with it, and attaching again or moving to the screen is
  * an error that holds nothing open -- before, attach held the camera with
@@ -2496,7 +2575,7 @@ static const struct { const char *name; void (*fn)(void); } tests[] = {
     { "glare", t_glare }, { "repeat", t_repeat }, { "redact", t_redact }, { "logsink", t_logsink },
     { "callback", t_callback }, { "refused", t_refused },
 #ifdef TEST_WEBRTC_HOOKS
-    { "hooks", t_hooks }, { "reap", t_reap }, { "screen_stop", t_screen_stop },
+    { "hooks", t_hooks }, { "republish", t_republish }, { "reap", t_reap }, { "screen_stop", t_screen_stop },
     { "screen_camera_gone", t_screen_camera_gone }, { "muted", t_muted },
     { "audio_resume", t_audio_resume },
 #endif

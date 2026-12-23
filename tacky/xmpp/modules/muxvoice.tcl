@@ -1920,7 +1920,7 @@ tacky::type tacky_muxvoice {
             focus [dict create gen A livekit_service_url $url alias ""] jwt "" sfu "" \
             member_id "" delay_id "" event_id "" created [tacky::clock milliseconds] \
             since 0 lk "" ws "" ws_error "" pcs {} cryptor "" e2ee "" pending_keys {} peer_keys {} policy "" key_index -1 keys {} key_last -1 sent_to {} held_keys {} \
-            participants {} identities {} streams {} track_ids {} preview {} published {} sub_sdp "" tries 0 lost_at "" resume "" restart "" refresh "" \
+            participants {} identities {} streams {} track_ids {} preview {} published {} lost {} pub_busy 0 sub_sdp "" tries 0 lost_at "" resume "" restart "" refresh "" \
             tick "" left_sent 0 warning "" peers {} gen_n [incr Seq] verb [dict get $c verb] sid "" \
             camera $video adding "" muted 0 got_keys {} held {} unsubscribed {} key_wait {} resent {} \
             speakers {} mutes {} level_timer "" level_sent "" \

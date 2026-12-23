@@ -21,7 +21,8 @@
 # the SFU whose identity is no member's is not subscribed, a track of
 # theirs not played), the shared screens watched by choice where the type
 # says SCREEN_OPT_IN (WatchStream, ScreenGate), the
-# speakers (<AudioLevels>), the frame E2EE's
+# speakers (<AudioLevels>), our microphone and camera published again when
+# the permission to comes back (OurTrackGone), the frame E2EE's
 # per-track binding (E2ee: tacky::media::e2ee, a no-op for e2ee `none`),
 # leaving and tearing down, and the host's view (Status, Participants,
 # List, Get, StateOf, <State>). A call may hold more than one connection
@@ -646,11 +647,14 @@ tacky::type::macro livekit_engine {ns} {
                 dict set Sess $jid state joined
                 dict set Sess $jid tries 0
                 dict set Sess $jid lost_at ""
+                # An offer unanswered when the socket went may stay so.
+                $self PubSettled $jid
                 $self Touch $jid
             }
             SubscriberOffer  { $self OnSubscriberOffer $jid [dict get $e sdp] }
             PublisherAnswer  {
                 $self MediaCatch $jid setRemoteDescription [$self Pc $jid pub] -sdp [dict get $e sdp] -type answer
+                $self PubSettled $jid
             }
             Trickle          { $self OnTrickle $jid $e }
             ParticipantUpdate { $self OnParticipants $jid [dict getdef $e participants [list $e]] }
@@ -658,26 +662,118 @@ tacky::type::macro livekit_engine {ns} {
                 # Our track's sid at the SFU, for its mute (SetVideo, SetMute).
                 set sid [dict getdef [dict getdef $e track {}] sid ""]
                 if {$sid ne ""} { dict set Sess $jid published [dict get $e cid] $sid }
+                $self OurTrackUp $jid [dict get $e cid] [dict getdef $e track {}]
             }
             Speakers         { $self OnSpeakers $jid [dict getdef $e speakers {}] }
-            TrackUnpublished - Quality - Pong {}
+            TrackUnpublished { $self OurTrackGone $jid [dict getdef $e cid ""] [dict getdef $e sid ""] }
+            Quality - Pong {}
             RefreshToken     { dict set Sess $jid jwt [dict get $e jwt] }
             Leave {
                 switch -- [dict getdef $e action DISCONNECT] {
                     RESUME    { $self WsLost $jid "the server asked us to resume" }
-                    RECONNECT {
-                        # A full rejoin: a new token, a new session.
-                        $self Teardown $jid 1
-                        dict set Sess $jid state joining
-                        dict set Sess $jid sid ""
-                        $self FetchToken $jid
-                    }
+                    RECONNECT { $self Rejoin $jid }
                     default { $self Leave $jid "the call's server ended the call" }
                 }
             }
             Timeout { $self WsLost $jid "the call's server stopped answering" }
             default { jlog debug "[$self LogTag]: LiveKit [dict get $e type] ignored" }
         }
+    }
+
+    # =====================================================================
+    # Our permission to publish, withdrawn and given back
+    # =====================================================================
+    #
+    # The SFU takes a track of ours down when we may not publish it any
+    # more (a moderator's mute in a voice channel, a speaker sent back to
+    # the audience) and expects it published anew once we may again. The
+    # session holds an add_track back while the permission lacks it and
+    # sends it when it comes (tacky-livekit's session.rs): a member who
+    # joined without the permission needs no more than that. A track taken
+    # down is announced again at once, held back the same way; once the SFU
+    # published it (TrackPublished) its media goes out on a line of its own
+    # in a new offer (tacky::media republishTrack), as the SFU knows a track
+    # by its SSRCs. Sess `lost`: CID -> 1 once it is published again and
+    # its offer is due. One offer at a time (`pub_busy`): the answer to the
+    # one before would be taken for this one's. A backend that cannot (the
+    # page's, the host app's) joins the SFU again instead when the
+    # permission is back, as when the SFU asks for it. The microphone and
+    # the camera alone: a shared screen is not started again by a
+    # permission.
+    method OurTrackGone {jid cid sid} {
+        if {$cid ni {audio video} || [dict getdef [dict get $Sess $jid published] $cid ""] ne $sid} return
+        dict unset Sess $jid published $cid
+        dict set Sess $jid lost $cid 0
+        jlog inform "[$self LogTag]: $jid: the SFU took our $cid down"
+        if {[catch {$self Announce $jid $cid} err]} {
+            jlog warn "[$self LogTag]: $jid: our $cid not announced again: $err"
+        }
+    }
+
+    # Our microphone or camera told to the SFU, muted as it stands.
+    method Announce {jid cid} {
+        set muted [$self WantMuted $jid $cid]
+        if {$cid eq "audio"} {
+            $self Lk session add_track [dict get $Sess $jid lk] -cid audio -kind audio -source microphone \
+                {*}[expr {$muted ? {-muted 1} : {}}]
+        } else {
+            $self Lk session add_track [dict get $Sess $jid lk] -cid video -kind video -source camera \
+                -muted $muted {*}[$self CameraLayerOpts]
+        }
+    }
+
+    method WantMuted {jid cid} {
+        expr {$cid eq "audio" ? [dict get $Sess $jid muted] : ![dict get $Sess $jid camera]}
+    }
+
+    # The SFU published CID: muted there as here, whatever was said while
+    # it waited; one of the lost ones sends again.
+    method OurTrackUp {jid cid track} {
+        if {$cid in {audio video}} {
+            set want [$self WantMuted $jid $cid]
+            set sid [dict getdef $track sid ""]
+            if {$sid ne "" && [dict exists $track muted] && [dict get $track muted] != $want} {
+                catch {$self Lk session mute [dict get $Sess $jid lk] $sid $want}
+            }
+        }
+        if {![dict exists $Sess $jid lost $cid]} return
+        dict set Sess $jid lost $cid 1
+        $self Republish $jid
+    }
+
+    # The publisher's offer answered, or its answer not to come.
+    method PubSettled {jid} {
+        if {![dict exists $Sess $jid]} return
+        dict set Sess $jid pub_busy 0
+        $self Republish $jid
+    }
+
+    # The lost tracks the SFU published again, sent again.
+    method Republish {jid} {
+        if {[dict get $Sess $jid pub_busy]} return
+        set offer 0
+        dict for {cid back} [dict get $Sess $jid lost] {
+            if {!$back} continue
+            if {[catch {$self Media republishTrack [$self Pc $jid pub] $cid} err]} {
+                jlog inform "[$self LogTag]: $jid: we may publish our $cid again; joining the SFU anew ($err)"
+                $self Rejoin $jid
+                return
+            }
+            dict unset Sess $jid lost $cid
+            jlog inform "[$self LogTag]: $jid: we may publish our $cid again"
+            set offer 1
+        }
+        if {!$offer} return
+        dict set Sess $jid pub_busy 1
+        $self MediaCatch $jid setLocalDescription [$self Pc $jid pub] -type offer
+    }
+
+    # A full rejoin of the SFU: a new token, a new session.
+    method Rejoin {jid} {
+        $self Teardown $jid 1
+        dict set Sess $jid state joining
+        dict set Sess $jid sid ""
+        $self FetchToken $jid
     }
 
     method Pc {jid which} { dict getdef [dict get $Sess $jid pcs] $which "" }
@@ -809,14 +905,11 @@ tacky::type::macro livekit_engine {ns} {
             [$self MicOpts] [$self CameraId] [$self CameraLayers]
         if {![$self E2eeOrFail bind $jid $pub audio -direction send]} return
         # A microphone muted while joining starts muted (SetMute).
-        set muted [dict get $Sess $jid muted]
-        if {$muted} { $self MicGain $jid $pub 0 }
-        $self Lk session add_track [dict get $Sess $jid lk] -cid audio -kind audio -source microphone \
-            {*}[expr {$muted ? {-muted 1} : {}}]
+        if {[dict get $Sess $jid muted]} { $self MicGain $jid $pub 0 }
+        $self Announce $jid audio
         if {[dict get $s video]} {
             if {![$self E2eeOrFail bind $jid $pub video -direction send]} return
-            $self Lk session add_track [dict get $Sess $jid lk] -cid video -kind video -source camera \
-                -muted [expr {!$camera}] {*}[$self CameraLayerOpts]
+            $self Announce $jid video
         }
         $self MediaCatch $jid setLocalDescription $pub -type offer
         dict set Sess $jid state joined
@@ -922,6 +1015,7 @@ tacky::type::macro livekit_engine {ns} {
         switch -- [dict get $ev type] {
             localDescription {
                 if {$which eq "pub"} {
+                    dict set Sess $jid pub_busy 1
                     $self CameraOffered $jid [dict get $ev sdp]
                     $self Lk session offer $lk [dict get $ev sdp]
                 } else {
@@ -1715,7 +1809,8 @@ tacky::type::macro livekit_engine {ns} {
         # A rejoin starts watching nobody's screen (Leave's PeerLeft has
         # told each watch's end already).
         foreach identity [dict keys [$self SG $jid watch]] { $self WatchOff $jid $identity "" 0 }
-        foreach k {held unsubscribed key_wait resent streams track_ids preview published speakers mutes
+        dict set Sess $jid pub_busy 0
+        foreach k {held unsubscribed key_wait resent streams track_ids preview published lost speakers mutes
                 screen sharing screens lktracks track_src watch watch_told screen_sids gated screen_last ptracks
                 track_chan watch_key} {
             dict set Sess $jid $k {}
@@ -2207,8 +2302,7 @@ tacky::type::macro livekit_engine {ns} {
         dict set Sess $jid video 1
         dict set Sess $jid camera $want
         if {!$want} { $self MediaCatch $jid setVideoEnabled [$self Pc $jid pub] -on 0 }
-        $self Lk session add_track [dict get $Sess $jid lk] -cid video -kind video -source camera \
-            -muted [expr {!$want}] {*}[$self CameraLayerOpts]
+        $self Announce $jid video
         $self Touch $jid
     }
 
