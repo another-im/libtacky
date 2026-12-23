@@ -3206,8 +3206,8 @@
         "icon_mime": {"type": "string", "required": true, "doc": "The icon's media type (image/png, image/jpeg, image/webp), '' when none."},
         "max_serial": {"type": "int", "required": true, "doc": "The serial of the instance's last update, 0 when none."},
         "name": {"type": "string", "required": true, "doc": "The app's name: manifest.toml's `name`, else the file's name without .xdc; control characters dropped, at most 64 characters."},
-        "self_addr": {"type": "string", "required": true, "doc": "webxdc's selfAddr, as Cheogram gives it: in a room our occupant id (XEP-0421), else xmpp:room/nick; elsewhere xmpp: and our bare JID."},
-        "self_name": {"type": "string", "required": true, "doc": "webxdc's selfName: our nick in a room, else our nick (PEP, else vCard), else our JID's local part."},
+        "self_addr": {"type": "string", "required": true, "doc": "webxdc's selfAddr, as Cheogram gives it: in a room, and since 1.4.3 in a room's private chat, our occupant id (XEP-0421), else xmpp:room/nick; elsewhere xmpp: and our bare JID."},
+        "self_name": {"type": "string", "required": true, "doc": "webxdc's selfName: our nick in a room and its private chats, '' where none is known; else our nick (PEP, else vCard), else our JID's local part."},
         "size": {"type": "int", "required": true, "doc": "The archive's size in bytes."},
         "source_code_url": {"type": "string", "required": true, "doc": "manifest.toml's `source_code_url` when it is an http(s) URL, else ''."},
         "summary": {"type": "string", "required": true, "doc": "The summary the instance's updates last gave, '' when none."}
@@ -3243,7 +3243,7 @@
         "info": {"type": "string", "required": true, "doc": "Since 1.2.0. The update's info (its message's body), '' when none."},
         "is_own": {"type": "bool", "required": true, "doc": "Since 1.2.0. Whether it is ours."},
         "payload": {"type": "string", "required": true, "doc": "The update's payload as the app wrote it: JSON text, handed to the app unparsed; '' when it carried none."},
-        "sender": {"type": "string", "required": true, "doc": "Who sent it: a contact's bare JID in a 1:1 chat; in a room the sender's occupant id (XEP-0421), else room/nick; ours our bare JID."},
+        "sender": {"type": "string", "required": true, "doc": "Who sent it: a contact's bare JID in a 1:1 chat; in a room the sender's occupant id (XEP-0421), else room/nick; ours our bare JID, for the host alone: an app is given self_addr."},
         "serial": {"type": "int", "required": true, "doc": "Its number within the instance, from 1 in arrival order (local, not the sender's)."},
         "summary": {"type": "string", "required": true, "doc": "Since 1.2.0. The summary, '' when none."},
         "timestamp": {"type": "timestamp_us", "required": true, "doc": "Since 1.2.0. When it was filed: the message's stamp."}

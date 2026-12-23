@@ -933,6 +933,48 @@ test webxdc-in-a-room-self-is-our-occupant-id-and-nick \
         list [dict get $d self_addr] [dict get $d self_name]
     } -result {occ-me me}
 
+# Issue #140: whoever knows only our nick in a room sends an app in its
+# private chat; the app was given our real JID and our roster nick.
+proc wx_pm_widget {id} {
+    $::_client conn feed [j message -type chat -id $id -from room@muc.example.com/bob -to user@test.example.com/res {
+        j body -body https://download.montague.lit/r/chess.xdc
+        j thread -body app-pm
+        j x -ns jabber:x:oob { j url -body https://download.montague.lit/r/chess.xdc }
+        j x -ns http://jabber.org/protocol/muc#user
+        j occupant-id -ns urn:xmpp:occupant-id:0 -id occ-bob
+    }]
+    update
+}
+
+test webxdc-in-a-rooms-private-chat-self-is-our-address-in-the-room \
+    {describe of an app in a room's private chat gives our occupant id and our nick there, xmpp:room/nick where the room gives none; left, with no nick known, the room alone and no name: never our JID or a part of it} \
+    {*}$wx_common -body {
+        wx_join_room
+        wx_pm_widget pm1
+        set self {{} {
+            set d [tacky webxdc describe -acc $::acc -jid room@muc.example.com/bob -app_id app-pm -data $::wx_chess]
+            list [dict get $d self_addr] [dict get $d self_name]
+        }}
+        set out [list [apply $self]]
+        mock_rename ::tacky_message MyOccupantIdFor MyOccupantIdFor.real
+        mock_proc ::tacky_message MyOccupantIdFor {room} { return "" }
+        try {
+            lappend out [apply $self]
+            $::_client muc leave -jid room@muc.example.com
+            $::_client conn feed [j presence -type unavailable -from room@muc.example.com/me {
+                j x -ns http://jabber.org/protocol/muc#user {
+                    j item -role none -affiliation member
+                    j status -code 110
+                }
+            }]
+            lappend out [apply $self]
+        } finally {
+            mock_rename ::tacky_message MyOccupantIdFor {}
+            mock_rename ::tacky_message MyOccupantIdFor.real MyOccupantIdFor
+        }
+        set out
+    } -result {{occ-me me} {xmpp:room@muc.example.com/me me} {xmpp:room@muc.example.com {}}}
+
 test webxdc-the-wire-answers-describe-typed \
     {describe as tacky::core::wire serialises it: the icon in base64, sizes and the serial numbers, files a list of objects} \
     {*}$wx_common -body {

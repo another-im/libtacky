@@ -6632,6 +6632,29 @@ tacky::type tacky_message {
             [jid resource [$client cget -jid]]]
     }
 
+    # Who we are to the readers of $chatJid, a room or one of its private
+    # chats (room/nick): room/ournick, the room alone where no nick of ours
+    # is known. Our own JID goes into no such chat (issue #140): in a
+    # semi-anonymous room its reader does not know it.
+    method OwnAddressIn {chatJid} {
+        regsub {\?join$} $chatJid {} room
+        set room [jid norm [jid bare $room]]
+        set nick ""
+        catch {set nick [$self MyNickFor $room]}
+        if {$nick eq "" && ![catch {$client bookmarks Row $room} bm] && $bm ne ""} {
+            set nick [dict get $bm nick]
+        }
+        if {$nick eq ""} {string cat $room} else {string cat $room/$nick}
+    }
+
+    # $jid, or our address in $chatJid (OwnAddressIn) where that is a room's
+    # chat and $jid our own.
+    method AuthorIn {chatJid jid} {
+        if {$jid eq "" || ![IsMucChatJid $chatJid] || [catch {jid norm [jid bare $jid]} bare]
+                || $bare ne [jid norm [jid bare [$client cget -jid]]]} { return $jid }
+        $self OwnAddressIn $chatJid
+    }
+
     # {receipt markers}: whether a message to $chatJid asks for an XEP-0184
     # receipt and XEP-0333 markers. A bare JID's contact is asked both, as
     # any of its devices may answer. A full JID -- a room's private chat
@@ -6796,7 +6819,7 @@ tacky::type tacky_message {
             lappend pointers $replaceNode
         }
         if {$replyId ne ""} {
-            set replyNode [j reply -ns urn:xmpp:reply:0 -to $replyTo -id $replyId]
+            set replyNode [j reply -ns urn:xmpp:reply:0 -to [$self AuthorIn $chatJid $replyTo] -id $replyId]
             lappend pointers $replyNode
             # XEP-0428: the quote the body starts with. Its offsets index the
             # body it travels with, so under OMEMO 2 it rides inside the
@@ -12245,6 +12268,12 @@ tacky::type tacky_message {
         # A forward of a forward names the original's author, date and ids,
         # not whoever forwarded it last (ForwardOfForward).
         set header [$self ForwardOfForward $row $header]
+        # Words of our own go into a room's chat under our address there.
+        set author [$self AuthorIn $target [dict get $header from]]
+        if {$author ne [dict get $header from]} {
+            dict set header from $author
+            dict set header name [jid resource $author]
+        }
         # A file's caption is the row's words when one is attached to it
         # (XEP-0367, folded by FoldCaption; or ours still waiting to go),
         # as the view shows it (messagestore RowToDict): the row's own body

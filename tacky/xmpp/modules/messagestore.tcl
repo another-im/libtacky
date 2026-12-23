@@ -1374,6 +1374,14 @@ tacky::type tacky_messagestore {
         return $ts
     }
 
+    # Whether $replyTo names us in a room's private chat $chat (room/nick):
+    # the row's $from is our bare JID, the reply says room/ournick
+    # (message.tcl OwnAddressIn), an address of the room's not the chat's.
+    proc IsOwnInPm {chat from replyTo} {
+        expr {![IsRoomChatJid $chat] && [string first / $from] < 0
+            && $replyTo ne $chat && [Bare $replyTo] eq [Bare $chat]}
+    }
+
     # resolveReply's lookup of one id, aliases aside; by the stanza-id
     # alone when $strict.
     proc ReplyTargetTs {db account jid replyId replyTo strict} {
@@ -1406,6 +1414,7 @@ tacky::type tacky_messagestore {
         if {[llength $candidates] == 2 && !$isMuc} { return [lindex $candidates 0] }
         foreach {ts from} $candidates {
             if {$replyTo eq "" || ($isMuc && $from eq $replyTo)
+                || ($isMuc && [IsOwnInPm $jid $from $replyTo])
                 || (!$isMuc && [Bare $from] eq [Bare $replyTo])} {
                 return $ts
             }
