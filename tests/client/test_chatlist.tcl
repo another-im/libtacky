@@ -1852,6 +1852,130 @@ test chatlist-no-room-reads-joined-after-a-disconnect \
     } -result {idle {idle me} idle {idle {}} idle gone {{book@muc.example.com?join idle} {said@muc.example.com?join idle}}
 idle {idle me} idle {idle {}} idle {idle {}} {{book@muc.example.com?join idle} {said@muc.example.com?join idle} {lobby@muc.example.com?join idle}}}
 
+# --- `get` reads for the whole list what a row alone asks for (issue #126) ---
+#
+# Facts tells MakeEntry which chats have nothing of what every other module
+# may say of one; a row made alone (EntryFor, every <Item>) asks them all.
+# The two must never differ, whatever happened to whom.
+
+# {JID {field get-value alone-value} ...} for every row `get` and EntryFor
+# make differently.
+proc chatlist_differences {} {
+    set out {}
+    foreach e [c chatlist get] {
+        set jid [dict get $e jid]
+        set alone [tacky_setting_memo {c chatlist EntryFor $jid}]
+        foreach k [lsort -unique [concat [dict keys $e] [dict keys $alone]]] {
+            set a [dict getdef $e $k <none>]
+            set b [dict getdef $alone $k <none>]
+            if {$a ne $b} { lappend out [list $jid $k $a $b] }
+        }
+    }
+    return $out
+}
+
+proc chatlist_pep {jid node item} {
+    c.conn feed [j message -from $jid {
+        j event -ns http://jabber.org/protocol/pubsub#event {
+            j items -node $node { j item -id current { j #as-is $item } }
+        }
+    }]
+}
+
+# A client that announces both kinds of secret chat.
+proc chatlist_secret_disco {} {
+    j query -ns http://jabber.org/protocol/disco#info {
+        j identity -category client -type pc -name Secretive
+        j feature -var urn:xmpp:otr:0
+        j feature -var $::tacky::xmpp::client::mtproto::NS
+    }
+}
+
+# One change, by number, to a chat drawn from the generator.
+proc chatlist_change {i} {
+    set people {ann@example.com ben@example.com cy@gw.example.com Dee@example.com
+        eve@mx.example.com user@test.example.com gw.example.com}
+    set rooms {r1@muc.example.com r2@muc.example.com r3@muc.example.com}
+    set pick {{l} { lindex $l [expr {int(rand() * [llength $l])}] }}
+    set who [jid norm [apply $pick $people]]
+    set room [apply $pick $rooms]
+    set chat [expr {rand() < 0.3 ? "$room?join" : $who}]
+    set what [expr {int(rand() * 19)}]
+    switch $what {
+        0 - 1 { chatlist_chat_insert $chat timestamp [expr {1700000000000000 + $i}] body "m$i" server_id s$i }
+        2 { roster_insert $who name [apply $pick {"" Named}] subscription [apply $pick {none both}] }
+        3 { roster_delete $who }
+        4 { bookmark_insert $room name [apply $pick {"" Room}] nick me }
+        5 { c.conn feed [j presence -from $who/a { j show -body [apply $pick {away dnd chat}]; j status -body "at $i" }] }
+        6 { presence_with_caps $who/b [apply $pick [list [calling_disco] [textonly_disco] [chatlist_secret_disco]]] }
+        7 { c.conn feed [j presence -from $who/[apply $pick {a b}] -type unavailable] }
+        8 { chatlist_pep $who http://jabber.org/protocol/mood [j mood -ns http://jabber.org/protocol/mood {
+                if {rand() < 0.7} { j happy; j text -body "mood $i" }
+            }] }
+        9 { chatlist_pep $who http://jabber.org/protocol/activity [j activity -ns http://jabber.org/protocol/activity {
+                if {rand() < 0.7} { j working; j text -body "busy $i" }
+            }] }
+        10 { chatlist_pep $who http://jabber.org/protocol/nick [j nick -ns http://jabber.org/protocol/nick \
+                -body [apply $pick [list "" "Nick $i"]]] }
+        11 { c nick Heard $who "Carried $i" }
+        12 { c notify set -chat $chat -muted [apply $pick {0 1}] -mentions [apply $pick {0 1}] }
+        13 { c notify set -chat $chat -muted 1 -until [expr {[clock seconds] + [apply $pick {-5 3600}]}] }
+        14 { c notify set -chat $chat -muted 0 -quiet [apply $pick {0 1}] }
+        15 { catch {c bookmarks set_notification -jid $room -level [apply $pick {always on-mention never}]} }
+        16 {
+            set t [c message messagestore lastMessage $chat]
+            if {$t ne ""} {
+                c message messagestore applyReaction $chat [dict get $t server_id] x@example.com X 0 {A} [clock microseconds]
+            }
+        }
+        17 {
+            set t [c message messagestore lastMessage $chat]
+            if {$t ne ""} { c message messagestore markThreadRead $chat "" [expr {[dict get $t timestamp] - 1}] }
+        }
+        18 {
+            dict set [c mtproto info vars DomainFeat] gw.example.com [apply $pick {0 1}]
+            dict set [c matrix info vars Gw] mx.example.com [apply $pick {0 1}]
+        }
+    }
+    return $what
+}
+
+test chatlist-get-is-the-rows-made-alone \
+    {after each of a random run of changes (messages, roster, bookmarks, presence, caps, mood, activity, nicks, mutes, reactions, thread reads, gateways), every row `get` gives is the row made alone, field by field} \
+    {*}$chatlist_common \
+    -body {
+        set seed [clock seconds]
+        expr {srand($seed)}
+        # A gateway's user with nobody online, whose gateway carries MTProto.
+        roster_insert gw.example.com subscription both
+        chatlist_chat_insert cy@gw.example.com timestamp 1690000000000000
+        dict set [c mtproto info vars DomainFeat] gw.example.com 1
+        set bad {}
+        set reached {}
+        for {set i 1} {$i <= 350 && $bad eq ""} {incr i} {
+            set what [chatlist_change $i]
+            set d [chatlist_differences]
+            if {$d ne ""} { set bad [list seed $seed step $i change $what differs $d] }
+            foreach e [c chatlist get] {
+                foreach k {name_source status presence callable otr_capable mtproto_capable muted quiet matrix unread} {
+                    if {[dict getdef $e $k 0] ni {"" 0}} { dict set reached $k 1 }
+                }
+            }
+        }
+        # What the run is about did come up in it.
+        list $bad [lsort [dict keys $reached]]
+    } -result {{} {callable matrix mtproto_capable muted name_source otr_capable presence quiet status unread}}
+
+test chatlist-get-does-without-the-facts \
+    {a fault in what `get` reads for the whole list fails neither the list nor a row: each row asks for itself} \
+    {*}$chatlist_common \
+    -body {
+        roster_insert alice@example.com name Alice
+        c notify set -chat alice@example.com -muted 1
+        oo::objdefine [namespace which c.chatlist] method Facts {} { error "no facts" }
+        by_jid [c chatlist get] muted
+    } -result {alice@example.com 1}
+
 test chatlist-a-hidden-room-is-no-row \
     {a room tacky joins for itself (a group call's, muc JoinHidden) is no row: get leaves it out and its join tells the list nothing} \
     {*}$chatlist_common \

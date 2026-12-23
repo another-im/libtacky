@@ -112,6 +112,13 @@ tacky::type tacky_status {
         string trim "[dict get $st emoji] [dict get $st text]"
     }
 
+    # The bare JIDs `line` may say anything of but "": those with a mood
+    # or an activity kept, with a device online, and our own.
+    method Holders {} {
+        list {*}[$client mood Holders] {*}[$client activity Holders] \
+            {*}[$client presence OnlineJids] [$client bare]
+    }
+
     method Compute {jid} {
         set line ""
         set source ""

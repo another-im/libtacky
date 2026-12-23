@@ -306,6 +306,34 @@ tacky::type tacky_chatlist {
         return none
     }
 
+    # What most chats have nothing of, read once for the whole list rather
+    # than asked of every module for every row (issue #126: of 200 chats'
+    # 49 ms, 35 went to some sixty questions a row, a statement each for
+    # many, and nearly all answered "none"):
+    #   online  bare JID -> 1: a device available (presence)
+    #   status  bare JID -> 1: `status line` may say something
+    #   names   bare JID -> {name source}: nick Names
+    #   notify  chat JID -> 1: a notification policy was set
+    #   matrix  gateway domain or bare JID -> 1 (matrix Holds)
+    #   mtproto gateway domain -> 1 (mtproto Domains)
+    # MakeEntry asks the module itself for a chat that is in one, and has
+    # the module's answer for "none" for one that is not. Nothing is kept
+    # past the call, so nothing has to be told that it changed; a single
+    # row (EntryFor) is made without.
+    method Facts {} {
+        set out {}
+        foreach {fact jids} [list online [$client presence OnlineJids] status [$client status Holders]] {
+            set d {}
+            foreach jid $jids { dict set d $jid 1 }
+            dict set out $fact $d
+        }
+        dict set out names [$client nick Names]
+        dict set out notify [$client notify SetChats]
+        dict set out matrix [expr {[$client has matrix] ? [$client matrix Holds] : ""}]
+        dict set out mtproto [expr {[$client has mtproto] ? [$client mtproto Domains] : ""}]
+        return $out
+    }
+
     # One row of `get` (List): MakeEntry's, appended to the list named. A
     # chat with no row (MakeEntry's "") is left out, and so is one whose row
     # could not be made, with a warning: one chat's fault is not the whole
@@ -328,6 +356,11 @@ tacky::type tacky_chatlist {
         set pins [$self Pins]
         set closed [$self Closed]
         set marks [$self Marks]
+        # Without them each row asks for itself: never the whole list's fault.
+        if {[catch {$self Facts} facts]} {
+            jlog warn "chatlist: made row by row: $facts"
+            set facts ""
+        }
 
         set entries {}
         set seen {}
@@ -341,27 +374,27 @@ tacky::type tacky_chatlist {
             set bare [dict get $item jid]
             $self Row entries [list $bare roster $item \
                 [$self Lookup $tails $bare] [$self Tally $tallies $bare] $pins $closed \
-                [$self Lookup $darks $bare] $marks]
+                [$self Lookup $darks $bare] $marks $facts]
             dict set seen $bare 1
         }
         foreach item [$client bookmarks get] {
             set chatJid [dict get $item jid]?join
             $self Row entries [list $chatJid bookmarks $item \
                 [$self Lookup $tails $chatJid] [$self Tally $tallies $chatJid] $pins $closed \
-                [$self Lookup $darks $chatJid] $marks]
+                [$self Lookup $darks $chatJid] $marks $facts]
             dict set seen $chatJid 1
         }
         dict for {chatJid tail} $tails {
             if {[dict exists $seen $chatJid]} continue
             $self Row entries [list $chatJid free {} $tail \
-                [$self Tally $tallies $chatJid] $pins $closed "" $marks]
+                [$self Tally $tallies $chatJid] $pins $closed "" $marks $facts]
             dict set seen $chatJid 1
         }
         # A chat whose every message is one this device cannot read.
         dict for {chatJid dark} $darks {
             if {[dict exists $seen $chatJid]} continue
             $self Row entries [list $chatJid free {} "" \
-                [$self Tally $tallies $chatJid] $pins $closed $dark $marks]
+                [$self Tally $tallies $chatJid] $pins $closed $dark $marks $facts]
             dict set seen $chatJid 1
         }
         foreach room [$client muc SubscribedRooms] {
@@ -1213,8 +1246,9 @@ tacky::type tacky_chatlist {
     # newest message this device cannot read (messagestore lastUnreadable),
     # which dates a chat with no readable tail: such a chat has history, and
     # a front end lists it by its last_activity, though
-    # it carries no last_message to preview.
-    method MakeEntry {chatJid source base tail tally pins closed {dark ""} {marks {}}} {
+    # it carries no last_message to preview. facts is Facts' for `get`, ""
+    # for a row made alone.
+    method MakeEntry {chatJid source base tail tally pins closed {dark ""} {marks {}} {facts ""}} {
         if {[$self Secret $chatJid]} {
             # No row for a secret chat's address with no chat here, in `get`
             # as in EntryFor: its messages in the store made `get` ask
@@ -1304,21 +1338,34 @@ tacky::type tacky_chatlist {
         # A call goes to a bare JID and one of its devices answers: a room
         # has no device, and a MUC PM has a nick where the device would be.
         set direct [expr {![dict get $entry groupchat] && [jid resource $chatJid] eq ""}]
-        dict set entry callable [expr {$direct ? [$self Callable $chatJid] : 0}]
+        # What Facts knows there is nothing of is not asked for.
+        set online 1
+        set stated 1
+        set matrixy [$client has matrix]
+        set mtprotoy 1
+        if {$facts ne "" && $direct} {
+            set key [jid norm $chatJid]
+            set online [dict exists $facts online $key]
+            set stated [dict exists $facts status $key]
+            set matrixy [expr {[dict exists $facts matrix $key]
+                || [dict exists $facts matrix [jid domain $key]]}]
+            set mtprotoy [expr {$online || [dict exists $facts mtproto [jid domain $key]]}]
+        }
+        dict set entry callable [expr {$direct && ($online || $matrixy) ? [$self Callable $chatJid] : 0}]
         # A gateway's user whose caps or gateway carry MTProto secret chats
         # (mtproto.tcl Capable): a front end offers to start one.
-        dict set entry mtproto_capable [expr {$direct && [string first @ $chatJid] >= 0
+        dict set entry mtproto_capable [expr {$direct && $mtprotoy && [string first @ $chatJid] >= 0
             && ![catch {$client mtproto Capable $chatJid} c] && $c}]
         # A Matrix chat (matrix.tcl): whether it is encrypted and its
         # members' devices' trust in one word; absent on any other.
-        if {[$client has matrix] && ![catch {$client matrix entryOf $chatJid} mx] && $mx ne ""} {
+        if {$matrixy && ![catch {$client matrix entryOf $chatJid} mx] && $mx ne ""} {
             dict set entry matrix $mx
         }
         # Whether the contact announced OTR: a device online with
         # urn:xmpp:otr:0 in its caps (otr.tcl capable), or a message of
         # theirs that carried OTR's whitespace tag (otr.tcl tagged).
         set contact [expr {$direct && [string first @ $chatJid] >= 0}]
-        dict set entry otr_capable [expr {$contact
+        dict set entry otr_capable [expr {$contact && $online
             && ![catch {$client otr capable $chatJid} c] && $c}]
         dict set entry otr_tagged [expr {$contact
             && ![catch {$client otr tagged $chatJid} c] && $c}]
@@ -1330,19 +1377,24 @@ tacky::type tacky_chatlist {
         # would reach; a room's occupants and a PM's nick have no dot.
         # Beside it the contact's XEP-0319 idle time, which a front end
         # may colour the dot by over the show; 0 for none.
-        dict set entry presence [expr {$direct ? [$self ShowOf $chatJid] : ""}]
-        dict set entry idle_since [expr {$direct ? [$client presence idle -jid $chatJid] : 0}]
+        dict set entry presence [expr {$direct && $online ? [$self ShowOf $chatJid] : ""}]
+        dict set entry idle_since [expr {$direct && $online ? [$client presence idle -jid $chatJid] : 0}]
         # The contact's one status (status.tcl: their mood, else the
         # presence status of the device they used last that has one), ""
         # for none and for a room; a change re-emits the row (OnStatus).
         set line ""
-        if {$direct} { catch {set line [$client status line $chatJid]} }
+        if {$direct && $stated} { catch {set line [$client status line $chatJid]} }
         dict set entry status $line
         if {$direct} { $self Built $chatJid [$self StateOf $entry] }
         # The mute policy (notify.tcl, expiry applied), synced across the
         # account's devices (docs/protocol/mute-0.md): muted 0|1, muted_until
         # "" | never | RFC 3339.
-        set policy [$client notify get -chat $chatJid]
+        if {$facts eq "" || [dict exists $facts notify $chatJid]} {
+            set policy [$client notify get -chat $chatJid]
+        } else {
+            # A room's bookmark is $base, its XEP-0492 level in it.
+            set policy [$client notify Unset $chatJid [dict getdef $base notification unspecified]]
+        }
         dict set entry muted [dict get $policy muted]
         dict set entry muted_until [dict get $policy until]
         dict set entry notify [NotifyWord $chatJid $policy]
@@ -1386,6 +1438,9 @@ tacky::type tacky_chatlist {
         if {!$isRoomEntry && !$pm} {
             if {[dict get $entry name] ne ""} {
                 set source roster
+            } elseif {$facts ne ""} {
+                lassign [dict getdef $facts names [jid norm [jid bare $chatJid]] {}] name source
+                dict set entry name $name
             } elseif {![catch {$client nick Name $chatJid} published] && $published ne ""} {
                 dict set entry name $published
                 set source [expr {[$client nick get -jid $chatJid] ne "" ? "pep" : "carried"}]

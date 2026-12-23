@@ -692,6 +692,9 @@ tacky::type tacky_presence {
             client $clientInfo]
     }
 
+    # The bare JIDs with a resource available.
+    method OnlineJids {} { array names Presence }
+
     # Returns 1 if any resource is available, 0 otherwise
     tackymethod is_online {args} {
         set bareJid [jid norm [dict get $args -jid]]

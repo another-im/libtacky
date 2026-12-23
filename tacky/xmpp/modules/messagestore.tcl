@@ -2236,7 +2236,10 @@ tacky::type tacky_messagestore {
     # the chats the outer loop.
     method unreadTallies {} {
         set tallies {}
-        Hinted eval $db [string map [list THREAD_READ [ThreadReadSql m]] {WITH RECURSIVE chats(jid) AS (
+        # A lookup per unread row, for an account that read a thread alone.
+        set threadRead [expr {[$db exists {SELECT 1 FROM module_state
+            WHERE account_id=$account AND module='thread_read'}] ? [ThreadReadSql m] : 1}]
+        Hinted eval $db [string map [list THREAD_READ $threadRead] {WITH RECURSIVE chats(jid) AS (
                     SELECT MIN(chat_jid) FROM chat_message WHERE account_id=$account
                     UNION ALL
                     SELECT (SELECT MIN(chat_jid) FROM chat_message
@@ -2303,6 +2306,11 @@ tacky::type tacky_messagestore {
             dict set res mentions $mentions
         }
         return $res
+    }
+
+    # The chats with an override.
+    method notifyChats {} {
+        $db eval {SELECT chat_jid FROM chat_notify WHERE account_id=$account}
     }
 
     method setNotifyPolicy {chatJid muted mentions} {
@@ -3501,6 +3509,9 @@ tacky::type tacky_messagestore {
     method reactionSets {chatJid ts} {
         set ts [Int $ts]
         set latest [dict create]
+        # Most chats have none at all: the message's ids are not gathered.
+        if {![$db exists {SELECT 1 FROM message_reaction
+                WHERE account_id=$account AND chat_jid=$chatJid}]} { return $latest }
         foreach id [TargetIds $db $account $chatJid $ts ""] {
             if {$id eq ""} continue
             foreach {sender label own emojis rts} [$db eval {SELECT sender_id, sender_label, is_own,
