@@ -1420,6 +1420,176 @@ test caps-occupant-fallbacks-are-bounded {the vers occupants named and no one wa
     list [llength [caps_flood_asked]] [c.caps FallbackOnlyVers]
 } -result {0 256}
 
+# -- an answer that is late, or never comes (issue #121) -----------------------
+
+# $script on a stopped clock, the stream up, with friend@example.com and
+# pal@example.com contacts of ours.
+proc caps_slowly {script} {
+    foreach j {friend pal} { c roster StoreItem [j item -jid $j@example.com -subscription both] }
+    c iq live 1
+    c.conn clear
+    tacky::clock freeze
+    try { uplevel 1 $script } finally { tacky::clock thaw -drop }
+}
+# Answer the $nth caps query with client X$i's disco#info.
+proc caps_answer_nth {n i} {
+    lassign [lindex [caps_flood_asked] $n] to _ id
+    c.conn feed [j iq -type result -from $to -id $id { j #as-is [caps_flood_query $i] }]
+}
+proc caps_client_name {jid} {
+    dict getdef [dict get [c presence resources -jid $jid@example.com] x client] name -
+}
+
+test caps-late-answer-is-taken {a disco#info answer that comes after its query timed out is taken when it hashes to the ver, for every contact naming it, and nothing is asked again; one that does not hash to it, or comes from another JID, is not} {*}$caps_common -body {
+    caps_slowly {
+        foreach i {1 2} { caps_flood_presence $i friend@example.com/x }
+        caps_flood_presence 1 pal@example.com/x
+        caps_flood_presence 3 pal@example.com/y
+        tacky::clock advance 45000
+        set asked [llength [caps_flood_asked]]
+        set before [caps_client_name pal]
+        # friend was asked for X1 and X2, then pal for X1, for X3 at once.
+        lassign [lindex [caps_flood_asked] 0] _ _ id
+        c.conn feed [j iq -type result -from mallory@example.com/x -id $id { j #as-is [caps_flood_query 1] }]
+        set n [lsearch -index 1 [caps_flood_asked] [caps_flood_ver 3]]
+        caps_answer_nth $n 4
+        set wrong [list [caps_client_name pal] [c.caps discoFor [caps_flood_ver 3]]]
+        c bus subscribe capslate <CapsResolved> {apply {{args} { lappend ::capsTold [dict get $args -jid] }}}
+        set ::capsTold {}
+        caps_flood_presence 1 friend@example.com/x
+        caps_answer_nth 0 1
+        c bus unsubscribe capslate
+        set out [list $before $wrong [lsort -unique $::capsTold] [caps_client_name pal] [caps_client_name friend]]
+        set n [llength [lsearch -all -index 1 [caps_flood_asked] [caps_flood_ver 1]]]
+        tacky::clock advance 900000
+        lappend out [expr {[llength [lsearch -all -index 1 [caps_flood_asked] [caps_flood_ver 1]]] == $n}]
+    }
+} -result {- {- {}} {friend@example.com/x pal@example.com/x} X1 X1 1}
+
+test caps-late-answer-does-not-wait-for-ever {an answer later than the iq module's LATE_MS after the timeout is dropped, and so is one a query no one waits for any more would have had} {*}$caps_common -body {
+    caps_slowly {
+        caps_flood_presence 1 stranger@example.org/x
+        tacky::clock advance [expr {20000 + 300000}]
+        caps_answer_nth 0 1
+        c.caps discoFor [caps_flood_ver 1]
+    }
+} -result {}
+
+test caps-unanswered-contact-is-asked-again {a contact online who never answers is asked again after 30 s, 2 min and 10 min, then no more; an answer to any of them resolves the ver} {*}$caps_common -body {
+    caps_slowly {
+        set out {}
+        caps_flood_presence 1 friend@example.com/x
+        foreach ms {49000 2000 138000 2000 618000 2000 86400000} {
+            tacky::clock advance $ms
+            lappend out [llength [caps_flood_asked]]
+        }
+        caps_flood_presence 2 pal@example.com/x
+        tacky::clock advance 51000
+        caps_answer_nth end 2
+        lappend out [caps_client_name pal]
+        set n [llength [caps_flood_asked]]
+        tacky::clock advance 86400000
+        lappend out [expr {[llength [caps_flood_asked]] == $n}]
+    }
+} -result {1 2 2 3 3 4 4 X2 1}
+
+test caps-asked-again-only-while-online-and-worth-it {a contact who went offline or names another ver, a stranger, a refusal, and a stream that ended are not asked again; a ver whose device left is asked of another contact naming it} {*}$caps_common -body {
+    caps_slowly {
+        set out {}
+        caps_flood_presence 1 friend@example.com/x
+        caps_flood_presence 1 pal@example.com/x
+        tacky::clock advance 45000
+        c.conn feed [j presence -from friend@example.com/x -type unavailable]
+        c.conn clear
+        tacky::clock advance 30000
+        lappend out [lmap a [caps_flood_asked] { lindex $a 0 }]
+        c.conn feed [j presence -from pal@example.com/x -type unavailable]
+        c.conn clear
+        tacky::clock advance 3600000
+        lappend out [llength [caps_flood_asked]]
+        caps_flood_presence 2 stranger@example.org/x
+        caps_flood_presence 3 friend@example.com/x
+        caps_flood_answer 3 error
+        tacky::clock advance 3600000
+        lappend out [llength [caps_flood_asked]]
+        caps_flood_presence 4 friend@example.com/x
+        tacky::clock advance 25000
+        c.conn fire_disconnect gone
+        c.conn clear
+        tacky::clock advance 3600000
+        lappend out [llength [caps_flood_asked]]
+    }
+} -result {pal@example.com/x 0 2 0}
+
+test caps-a-big-silent-roster-costs-a-bounded-number-of-queries {three hundred contacts with clients of their own who never answer cost four queries at most in flight and at most four each} {*}$caps_common -body {
+    caps_slowly {
+        for {set i 1} {$i <= 300} {incr i} {
+            c roster StoreItem [j item -jid peer$i@example.com -subscription both]
+            caps_flood_presence $i
+        }
+        # A slot is a query's for its 20 s: four a turn.
+        set most 0
+        set last [llength [caps_flood_asked]]
+        for {set t 0} {$t < 600} {incr t} {
+            tacky::clock advance 20000
+            set n [llength [caps_flood_asked]]
+            set most [expr {max($most, $n - $last)}]
+            set last $n
+        }
+        set per {}
+        foreach a [caps_flood_asked] { dict incr per [lindex $a 0] }
+        list [expr {$most <= 4}] [lindex [lsort -integer [dict values $per]] end] [llength [dict keys $per]]
+    }
+} -result {1 4 260}
+
+test caps-more-slow-vers-than-are-kept-still-ask-a-bounded-number {past MaxSlow silent vers the ones not kept are asked once, and one that had its tries makes room without being asked anew} {*}$caps_common -body {
+    set max $::tacky_caps::MaxSlow
+    set ::tacky_caps::MaxSlow 5
+    try {
+        caps_slowly {
+            for {set i 1} {$i <= 20} {incr i} {
+                c roster StoreItem [j item -jid peer$i@example.com -subscription both]
+                caps_flood_presence $i
+            }
+            for {set t 0} {$t < 200} {incr t} { tacky::clock advance 20000 }
+            set per {}
+            foreach a [caps_flood_asked] { dict incr per [lindex $a 0] }
+            lsort -integer -decreasing [dict values $per]
+        }
+    } finally {
+        set ::tacky_caps::MaxSlow $max
+    }
+} -result {4 4 4 4 4 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1}
+
+test caps-unknown-hash-late-answer-and-asked-again {a contact's <c/> under a hash we do not do: its full JID is asked again when it does not answer, and a late answer is taken while it names the same ver only} {*}$caps_common -body {
+    set ask {{} {
+        lmap s [c.conn get_written] {
+            if {[dict get $s tag] ne "iq" || [xsearch $s -get @to] ne "friend@example.com/x"} continue
+            xsearch $s -get @id
+        }
+    }}
+    caps_slowly {
+        set out {}
+        foreach ver {AAAA BBBB} {
+            c.conn feed [j presence -from friend@example.com/x {
+                j c -ns http://jabber.org/protocol/caps -hash sha-256 -node http://example.com -ver $ver
+            }]
+            tacky::clock advance 51000
+            lappend out [llength [apply $ask]]
+        }
+        foreach {n ms} {0 0 2 171000} {
+            tacky::clock advance $ms
+            set ids [apply $ask]
+            c.conn feed [j iq -type result -from friend@example.com/x -id [lindex $ids $n] {
+                j #as-is [caps_flood_query $n]
+            }]
+            lappend out [caps_client_name friend]
+        }
+        tacky::clock advance 3600000
+        lappend out [llength [apply $ask]]
+    }
+} -result {2 2 - X2 3}
+
 # -- XEP-0390 Entity Capabilities 2.0, beside XEP-0115 (since 1.2.0) ---------
 
 test caps2-own-presence-carries-both {our presence carries XEP-0115's <c/> and a caps 2.0 <c/> whose sha-256 and sha3-256 hash our own disco#info answer, which names urn:xmpp:caps} {*}$caps_common -body {

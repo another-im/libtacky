@@ -40,6 +40,10 @@ if 0 {
     answer that hashes to it, the next is asked (a peer that names a
     popular ver and never answers no longer leaves it unresolved for
     everyone else until they send a new presence).
+    An answer that comes after its query timed out is taken all the same
+    (OnLateAnswer; its hash is checked as any is), and a contact's or our
+    own device's ver no one answered in time is asked again RETRY_PAUSES
+    later while a device online names it (AskLater).
     A room occupant's presence (one carrying muc#user) is never asked of
     its own: nothing reads an occupant's caps (presencemod keeps contacts
     only), and asking every occupant of a big room whose client is new to
@@ -150,6 +154,20 @@ tacky::type tacky_caps {
     # naming one again costs no lookup; past it the oldest is forgotten.
     typevariable MaxMissing 4096
 
+    # The vers whose query ended for want of time, or in an error that says
+    # to wait, and that a contact's or our own device named: ver -> {tries
+    # node from named timer}, `tries` the times it was asked again, `named`
+    # the ver $from's presence carries (another than the key for JidOnly's),
+    # `timer` "" while none is due. Asked again after each of RETRY_PAUSES
+    # (ms), then no more in this session but by a new presence, whose query
+    # counts on from the same tries. So a ver costs 1 + 3 queries at most
+    # beside those presences ask, all through the queue with the rest. At
+    # most MaxSlow vers: past it one that had its tries makes room, else
+    # the newcomer is asked no more by itself.
+    variable Slow [dict create]
+    typevariable RETRY_PAUSES {30000 120000 600000}
+    typevariable MaxSlow 1024
+
     option -client -readonly yes
     # XEP-0115's node: a URI of the software, the library's home (DOAP).
     option -node -default "https://dev.another.im/another-im/libtacky"
@@ -223,6 +241,7 @@ tacky::type tacky_caps {
 
     destructor {
         tacky::clock after cancel $ResendDue
+        $self ForgetSlow
         catch {$client bus unsubscribe $self}
         if {$Alias ne ""} { catch {$client disco unalias $Alias} }
         foreach a $Aliases2 { catch {$client disco unalias $a} }
@@ -375,6 +394,7 @@ tacky::type tacky_caps {
         set LastVers {}
         array unset JidInfo
         array unset JidAsked
+        $self ForgetSlow
         ::tacky::disco::ask $client [jid domain [$client cget -jid]] [mymethod OnServerDisco]
     }
 
@@ -389,6 +409,7 @@ tacky::type tacky_caps {
         array unset JidInfo
         array unset JidAsked
         array unset Others
+        $self ForgetSlow
         set ServerQuery ""
         if {[llength $ServerFeatures] == 0 && [llength $ServerIdentities] == 0} return
         set ServerFeatures {}
@@ -1094,7 +1115,12 @@ tacky::type tacky_caps {
         if {[info exists JidInfo($k)] && [dict get $JidInfo($k) ver] eq $ver} return
         if {![$self IsWanted $from]} return
         set key jid:$from
-        if {[info exists Resolving($key)] || [dict exists $Wanted $key]} return
+        if {[dict exists $Slow $key]} { dict set Slow $key named $ver }
+        if {[info exists Resolving($key)] || [dict exists $Wanted $key]} {
+            # The answer comes after this presence, so it is this ver's.
+            set JidAsked($from) $ver
+            return
+        }
         unset -nocomplain JidInfo($k)
         if {[array size JidInfo] >= $MaxJidInfo} return
         # The ver the answer is to be kept under, read back by TakeJidInfo.
@@ -1247,7 +1273,10 @@ tacky::type tacky_caps {
     method Ask {ver query} {
         lassign $query node from
         set Resolving($ver) $from
+        # What the presence named: the ver itself but for a JidOnly key.
+        set named $ver
         if {[string match jid:* $ver]} {
+            set named [expr {[info exists JidAsked($from)] ? $JidAsked($from) : ""}]
             set payload [j query -ns http://jabber.org/protocol/disco#info]
         } else {
             set payload [j query -ns http://jabber.org/protocol/disco#info \
@@ -1257,17 +1286,26 @@ tacky::type tacky_caps {
             -to $from \
             -timeout $options(-query-timeout) \
             -payload $payload \
-            -command [mymethod OnDiscoInfoResult $ver $from]
+            -command [mymethod OnDiscoInfoResult $ver $from $node $named] \
+            -late [mymethod OnLateAnswer $ver $from $named]
     }
 
     # An answer, an error or the iq module's timeout: each frees the slot
     # and the next queued ver is asked.
-    method OnDiscoInfoResult {expectedVer from stanza} {
+    method OnDiscoInfoResult {expectedVer from node named stanza} {
         unset -nocomplain Resolving($expectedVer)
+        if {[string match jid:* $expectedVer] && [info exists JidAsked($from)]} {
+            set named $JidAsked($from)
+        }
         set stored 0
         try {
             set stored [$self TakeDiscoInfo $expectedVer $from $stanza]
         } finally {
+            if {$stored} {
+                $self Settled $expectedVer $from
+            } elseif {[xsearch $stanza error -get @type] eq "wait"} {
+                $self AskLater $expectedVer $from $node $named
+            }
             set others [expr {[info exists Others($expectedVer)] ? $Others($expectedVer) : {}}]
             unset -nocomplain Others($expectedVer)
             if {$stored} {
@@ -1282,6 +1320,122 @@ tacky::type tacky_caps {
                 $self Ask $expectedVer $next
             }
             $self Pump
+        }
+    }
+
+    # An answer to a query that had timed out: taken as one in time is, its
+    # hash checked. For a JidOnly query only while the device still names
+    # what it was asked for.
+    method OnLateAnswer {expectedVer from named stanza} {
+        if {[string match jid:* $expectedVer]} {
+            if {[xsearch $stanza -get @type] ne "result" || ![$self Names $from $named]} return
+            set JidAsked($from) $named
+        } elseif {[info exists Known($expectedVer)]} return
+        if {[$self TakeDiscoInfo $expectedVer $from $stanza]} {
+            dict unset Wanted $expectedVer
+            dict unset Strangers $expectedVer
+            unset -nocomplain Others($expectedVer)
+            $self Settled $expectedVer $from 1
+        }
+    }
+
+    # Whether $from is online naming $ver now.
+    method Names {from ver} {
+        expr {$ver ne "" && ![catch {$client presence capsVer $from} now] && $now eq $ver}
+    }
+
+    # A ver was resolved by $from: it is asked no more, and when that was
+    # late ($late, or it had to wait) every other device naming it is
+    # resolved too; OnDiscoInfoResult tells the ones waiting otherwise.
+    method Settled {ver from {late 0}} {
+        if {[dict exists $Slow $ver]} {
+            set late 1
+            $self ForgetSlow $ver
+        }
+        if {!$late} return
+        dict for {jid named} $LastVers {
+            if {$named eq $ver && $jid ne $from} {
+                $client bus publish <CapsResolved> -jid $jid
+            }
+        }
+    }
+
+    # $from did not answer for $ver in time: asked again later, when it is
+    # a contact's or our own device online (Slow).
+    method AskLater {ver from node named} {
+        if {[info exists Known($ver)]} return
+        if {![dict exists $Slow $ver]} {
+            if {![$self IsWanted $from] || ![$self Names $from $named]} return
+            if {[dict size $Slow] >= $MaxSlow} {
+                dict for {v entry} $Slow {
+                    if {[dict get $entry tries] >= [llength $RETRY_PAUSES] && ![$self Asking $v]} {
+                        $self ForgetSlow $v
+                        break
+                    }
+                }
+                if {[dict size $Slow] >= $MaxSlow} return
+            }
+            dict set Slow $ver [dict create tries 0 node $node from $from named $named timer ""]
+        }
+        $self ArmSlow $ver
+    }
+
+    # Whether a query for $ver is in flight or queued.
+    method Asking {ver} {
+        expr {[info exists Resolving($ver)] || [dict exists $Wanted $ver] || [dict exists $Strangers $ver]}
+    }
+
+    method ArmSlow {ver} {
+        dict with Slow $ver {
+            if {$timer ne "" || $tries >= [llength $RETRY_PAUSES]} return
+            set timer [tacky::clock after [lindex $RETRY_PAUSES $tries] [mymethod AskAgain $ver]]
+        }
+    }
+
+    method ForgetSlow {{ver ""}} {
+        foreach v [if {$ver eq ""} {dict keys $Slow} else {list $ver}] {
+            if {![dict exists $Slow $v]} continue
+            tacky::clock after cancel [dict get $Slow $v timer]
+            dict unset Slow $v
+        }
+    }
+
+    method AskAgain {ver} {
+        if {![dict exists $Slow $ver]} return
+        dict set Slow $ver timer ""
+        # Asked or queued already, for another presence: looked at again
+        # after the same pause.
+        if {[$self Asking $ver]} {
+            $self ArmSlow $ver
+            return
+        }
+        set entry [dict get $Slow $ver]
+        set named [dict get $entry named]
+        set from [dict get $entry from]
+        if {![$self Names $from $named]} {
+            # That device is gone or names another: one that names it still.
+            set from ""
+            if {$named eq $ver} {
+                dict for {jid v} $LastVers {
+                    if {$v eq $ver && [$self IsWanted $jid] && [$self Names $jid $ver]} {
+                        set from $jid
+                        break
+                    }
+                }
+            }
+            if {$from eq ""} {
+                $self ForgetSlow $ver
+                return
+            }
+            dict set Slow $ver from $from
+        }
+        if {[string match jid:* $ver]} { set JidAsked($from) $named }
+        $self Enqueue $ver [dict get $entry node] $from
+        if {[$self Asking $ver]} {
+            dict set Slow $ver tries [expr {[dict get $entry tries] + 1}]
+        } else {
+            # The queue was full.
+            $self ArmSlow $ver
         }
     }
 
