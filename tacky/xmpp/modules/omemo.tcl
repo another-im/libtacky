@@ -2729,6 +2729,8 @@ tacky::type tacky_omemo {
             } elseif {$jid ne $accountJid || !$AwaitingNewDevice} {
                 $self RetryDevicelist $jid $p
             }
+            # A send to it waits: the host may say for what (unknown_lists).
+            if {!$known && $jid ne $accountJid} { $self RefreshChatState $jid }
             notify $waiters $jid $p {} $known $final
             return
         }
@@ -6160,6 +6162,7 @@ tacky::type tacky_omemo {
             }
         }
         if {[llength $unknown]} {
+            $self WatchChatState $chatJid
             return -code error -errorcode TACKY_OMEMO_NOT_READY \
                 "device list fetch in flight for $chatJid ($unknown)"
         }
@@ -9016,22 +9019,28 @@ tacky::type tacky_omemo {
 
     # prepare_chat -jid J: fetch both of a peer's lists (and so its bundles)
     # so a later send finds them; -command gets the peer's devices once both
-    # answered. A second call for the same peer waits for the same fetches.
+    # answered, -onerror which list could not be read when one a message to the
+    # chat needs still is not known (UnknownLists). A caller with no -onerror
+    # gets the devices as known. A second call for the same peer waits for the
+    # same fetches.
     method prepare_chat {args} {
-        array set opts {-command {apply {args {}}}}
+        array set opts {-command {apply {args {}}} -onerror ""}
         array set opts $args
         set peerJid $opts(-jid)
+        set waiter [list $opts(-command) $opts(-onerror)]
         if {[dict exists $PrepareState $peerJid]} {
-            dict with PrepareState $peerJid { lappend cbs $opts(-command) }
+            dict with PrepareState $peerJid { lappend cbs $waiter }
             return
         }
+        $self WatchChatState $peerJid
         dict set PrepareState $peerJid \
-            [dict create pending [llength $::xmpp::client::omemo::PROFILES] cbs [list $opts(-command)]]
+            [dict create pending [llength $::xmpp::client::omemo::PROFILES] cbs [list $waiter]]
         foreach p $::xmpp::client::omemo::PROFILES {
             $self FetchDevicelist $peerJid $p [mymethod AfterPrepareChat]
         }
     }
-    # peerJid -> {pending N cbs {C ...}}: the prepare_chat calls waiting.
+    # peerJid -> {pending N cbs {{C E} ...}}: the prepare_chat calls waiting,
+    # each its -command and -onerror.
     variable PrepareState {}
 
     method AfterPrepareChat {peerJid p devices known {final 1}} {
@@ -9053,8 +9062,18 @@ tacky::type tacky_omemo {
         set cbs [dict get $PrepareState $peerJid cbs]
         dict unset PrepareState $peerJid
         set devices [$self device_list -jid $peerJid]
-        foreach cb $cbs {
-            if {[catch {{*}$cb $devices} err]} {
+        set unknown [expr {[$self PeerSupport $peerJid] eq "no" ? {} : [$self UnknownLists $peerJid]}]
+        foreach waiter $cbs {
+            lassign $waiter cb onerr
+            set answer [list {*}$cb $devices]
+            if {[llength $unknown] && $onerr ne ""} {
+                set names [join [lmap p $unknown {
+                    expr {$p eq "v2" ? "OMEMO 2 (v2)" : "OMEMO 0.3 (legacy)"}
+                }] { and }]
+                set answer [list answerError $onerr {OMEMO LIST_UNKNOWN} \
+                    "the $names device list of $peerJid could not be read"]
+            }
+            if {[catch $answer err]} {
                 jlog warn "OMEMO prepare_chat $peerJid: the answer failed: $err"
             }
         }
@@ -9261,7 +9280,8 @@ tacky::type tacky_omemo {
     #                      or that a gateway serves
     #   unavailable        this build has no OMEMO
     #   channel            on, always: a MUX channel (IsChannel), no switch
-    # with its recipients' versions (ChatProfiles).
+    # with its recipients' versions (ChatProfiles) and the peer's lists still
+    # unknown (UnknownLists).
     method ChatState {jid} {
         set isRoom [$self IsRoom $jid]
         if {$isRoom} {
@@ -9293,7 +9313,27 @@ tacky::type tacky_omemo {
         dict set out explicit $explicit
         dict set out peer_supports $supports
         dict set out reason $reason
+        dict set out unknown_lists [expr {$isRoom || $supports eq "no" ? {} : [$self UnknownLists $chat]}]
         return [dict merge $out [$self ChatProfiles $jid]]
+    }
+
+    # The versions the chat with $peerJid may be written in whose device list
+    # of the peer is not known this connection: not read yet, or its read
+    # failed for a passing reason and is tried again. A send waits for each
+    # (RequirePeerDevices).
+    method UnknownLists {peerJid} {
+        if {!$HaveExtension || [catch {jid bare $peerJid} bare] || $bare eq $accountJid} { return {} }
+        lmap p [$self ModeProfiles $bare] {
+            if {[dict exists $Lists [list $bare $p]]} continue
+            set p
+        }
+    }
+
+    # Tell the host of $jid's chat at the next change or failed list read
+    # (RefreshChatState), though it was told nothing of it yet: a send or
+    # prepare_chat waits for the peer's lists.
+    method WatchChatState {jid} {
+        if {![dict exists $ChatShown $jid]} { dict set ChatShown $jid "" }
     }
 
     tackymethod chat_state {args} {

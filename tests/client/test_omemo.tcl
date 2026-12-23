@@ -768,6 +768,76 @@ test omemo-prepare-chat-answered-on-disconnect {a prepare_chat the link drop cut
         set ::got
     } -result {{answered {}}}
 
+# Issue #120: one of the peer's lists read, the other answered with a passing
+# error: the send waits, and the host is told for which list.
+proc ::test::omemo::halfKnown {} {
+    variable ROMEO
+    set ::xmpp::client::omemo::LIST_RETRY_MS 40
+    up
+    romeoOffers legacy
+    srv fail_read [::xmpp::client::omemo::devicesNode v2] internal-server-error
+}
+proc ::test::omemo::toldLists {} {
+    lmap e [c events <ChatState>] {
+        if {[dict get $e -jid] ne $::test::omemo::ROMEO} continue
+        dict get $e -state unknown_lists
+    }
+}
+
+test omemo-chat-state-names-the-list-a-send-waits-for {while one of a peer's lists cannot be read the send waits, <ChatState> and chat_state name that version, and once it is read they name none and the send goes} \
+    {*}$common -body {
+        ::test::omemo::halfKnown
+        c clear
+        set waits [expr {[catch {c omemo encrypt_message $::test::omemo::ROMEO hi}] ? $::errorCode : "sent"}]
+        ::test::omemo::settle
+        set still [expr {[catch {c omemo encrypt_message $::test::omemo::ROMEO hi}] ? $::errorCode : "sent"}]
+        set told [lindex [::test::omemo::toldLists] end]
+        set st [c omemo chat_state -jid $::test::omemo::ROMEO]
+        srv mend_read [::xmpp::client::omemo::devicesNode v2]
+        ::test::omemo::pause 120
+        ::test::omemo::settle
+        list $waits $still $told [dict get $st unknown_lists] [dict get $st peer_supports] \
+            [lindex [::test::omemo::toldLists] end] \
+            [expr {[catch {c omemo encrypt_message $::test::omemo::ROMEO hi}] ? $::errorCode : "sent"}]
+    } -result {TACKY_OMEMO_NOT_READY TACKY_OMEMO_NOT_READY v2 v2 yes {} sent}
+
+test omemo-chat-state-tells-a-list-that-fails-after-a-reconnect {a host last told that every list is known hears it when a list cannot be read on the next connection} \
+    {*}$common -body {
+        ::test::omemo::up
+        ::test::omemo::romeoOffers legacy
+        c omemo prepare_chat -jid $::test::omemo::ROMEO
+        ::test::omemo::settle
+        set before [dict get [c omemo chat_state -jid $::test::omemo::ROMEO] unknown_lists]
+        c disconnect
+        ::test::omemo::up
+        c clear
+        foreach p {v2 legacy} { srv fail_read [::xmpp::client::omemo::devicesNode $p] internal-server-error }
+        catch {c omemo encrypt_message $::test::omemo::ROMEO hi}
+        ::test::omemo::settle
+        list $before [lindex [::test::omemo::toldLists] end]
+    } -result {{} {v2 legacy}}
+
+test omemo-chat-state-unknown-lists-follow-the-mode {a list of a version the chat is not written in holds no send and is not named} \
+    {*}$common -body {
+        ::test::omemo::halfKnown
+        c omemo set_mode -jid $::test::omemo::ROMEO -mode legacy
+        c omemo prepare_chat -jid $::test::omemo::ROMEO -command {set ::got} -onerror {lappend ::got failed}
+        ::test::omemo::settle
+        list $::got [dict get [c omemo chat_state -jid $::test::omemo::ROMEO] unknown_lists]
+    } -result {4242 {}}
+
+test omemo-prepare-chat-names-the-list-it-could-not-read {prepare_chat fails naming the version whose list could not be read, and answers the devices once it can} \
+    {*}$common -body {
+        ::test::omemo::halfKnown
+        set ::got {}
+        c omemo prepare_chat -jid $::test::omemo::ROMEO -command {lappend ::got ok} -onerror {lappend ::got failed}
+        ::test::omemo::settle
+        srv mend_read [::xmpp::client::omemo::devicesNode v2]
+        c omemo prepare_chat -jid $::test::omemo::ROMEO -command {lappend ::got ok} -onerror {lappend ::got failed}
+        ::test::omemo::settle
+        set ::got
+    } -result {failed {the OMEMO 2 (v2) device list of romeo@montague.lit could not be read} ok 4242}
+
 # ---- incoming --------------------------------------------------------------------
 
 test omemo-inbound-decrypts-and-reinjects {a live message is decrypted into a plaintext stanza for tacky_message} \
@@ -3515,7 +3585,7 @@ test omemo-default-off-for-a-peer-without-omemo {a peer with no OMEMO device lis
         list $before [::test::omemo::state] [c omemo is_enabled -jid $::test::omemo::ROMEO] \
             [lmap e [c events <Enabled>] { list [dict get $e -jid] [dict get $e -value] }] \
             [lmap e [c events <ChatState>] { dict get $e -state reason }]
-    } -result {{1 0 unknown default} {0 0 no peer_unsupported} 0 {{romeo@montague.lit 0}} peer_unsupported}
+    } -result {{1 0 unknown default} {0 0 no peer_unsupported} 0 {{romeo@montague.lit 0}} {default peer_unsupported}}
 
 test omemo-default-off-for-a-domain-jid {a domain-only JID (a component, a bot: issue 230 of the app) is off by default at once, with no list to wait for, and the user's switch still wins} \
     {*}$common -body {
@@ -3537,7 +3607,7 @@ test omemo-default-on-for-a-peer-with-a-device {a peer that announces an OMEMO d
         ::test::omemo::settle
         list [::test::omemo::state] [llength [c events <Enabled>]] \
             [lmap e [c events <ChatState>] { dict get $e -state peer_supports }]
-    } -result {{1 0 yes default} 0 yes}
+    } -result {{1 0 yes default} 0 {unknown yes}}
 
 test omemo-explicit-enable-wins-over-a-peer-without-omemo {switched on by the user, a chat with a peer that has no device stays on and its send fails closed} \
     {*}$common -body {

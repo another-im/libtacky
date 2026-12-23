@@ -301,7 +301,7 @@ tacky::type ::tacky::core::wire::jsonify_type {
         omemo_member_keys {keys int trusted int undecided int untrusted int compromised int attention bool guest bool}
         muc_person  {present bool self bool caps {dict {kick bool ban bool make_moderator bool revoke_moderator bool grant_voice bool revoke_voice bool grant_membership bool revoke_membership bool make_member bool make_admin bool make_owner bool unsubscribe bool}} keys omemo_member_keys hats {list hat} also list subscribed bool sender bool left int}
         omemo_own_device {device int this bool lists list bundles list last_active int resource_seen int}
-        omemo_chat_state {enabled bool explicit bool profiles {list string} legacy_jids {list string}}
+        omemo_chat_state {enabled bool explicit bool profiles {list string} legacy_jids {list string} unknown_lists {list string}}
         omemo_wipe  {ok bool renewed bool device int results {list {dict {device int this bool}}}}
         audio_device {default bool}
         camera      {facing int}
