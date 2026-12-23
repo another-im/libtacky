@@ -48,6 +48,9 @@ namespace eval ::tacky::xmpp::session {
     # ssdp 0|1}, "" for nothing yet; an offer below it ends the sign-in with
     # the condition downgrade, and a sign-in that reached more emits
     # `sasl_pin` with the union (sasl.tcl's header).
+    # -check-only 1 (since 1.4.3) signs in with the password once and stops:
+    # at the server's <success/>, its proof checked, `authenticated` is
+    # emitted and the stream closed, before anything is bound (sasl.tcl).
     variable Defaults {
         -domain "" -host "" -port "" -tls starttls -url ""
         -username "" -password "" -resource "" -mode client
@@ -61,7 +64,7 @@ namespace eval ::tacky::xmpp::session {
         -fast-token-expiry "" -fast-token-invalidate 0 -fast-request-mechanism ""
         -oauth-token "" -oauth-discover 0 -sm 1
         -iap 0 -iap-kept "" -happy-eyeballs 1 -lang "" -anonymous 0
-        -sasl2 auto -sasl-pin ""
+        -sasl2 auto -sasl-pin "" -check-only 0
     }
     variable BACKLOG_BYTES [expr {2 * 1024 * 1024}]
     # Flush sends while the stream holds less than this not yet on the wire
@@ -202,7 +205,7 @@ proc ::tacky::xmpp::session::Settings {args} {
                 }
             }
             -autoreconnect - -allow-plain - -fast-token-invalidate - -oauth-discover - -sm -
-            -iap - -happy-eyeballs - -anonymous {
+            -iap - -happy-eyeballs - -anonymous - -check-only {
                 if {![string is boolean -strict $val]} { Arg "expected boolean value but got \"$val\"" }
                 set val [expr {$val ? 1 : 0}]
             }
@@ -784,8 +787,11 @@ proc ::tacky::xmpp::session::session::End {S kind reason {condition ""} {relink 
                 Set $S last_error $reason
                 set replaced [expr {$serr eq "conflict"}]
             }
-            Emit $S [dict create type auth_error reason $reason condition $condition \
+            set ev [dict create type auth_error reason $reason condition $condition \
                 relink [expr {$relink ? 1 : 0}] replaced $replaced]
+            if {[Get $S auth_text ""] ne ""} { dict set ev text [Get $S auth_text] }
+            Set $S auth_text ""
+            Emit $S $ev
             SetState $S disconnected
             Log $S debug $ended
         }

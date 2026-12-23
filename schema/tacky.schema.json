@@ -34,6 +34,15 @@
         "websocket_url": {"type": "string", "doc": "The RFC 7395 WebSocket endpoint the backend dials instead of any TCP one; \"\" means none."}
       }
     },
+    "AccountPasswordCheck": {
+      "doc": "Whether the server takes a password (account check_password, since 1.4.3).",
+      "kind": "object",
+      "fields": {
+        "condition": {"type": "string", "required": true, "doc": "The refusal's RFC 6120 condition: not-authorized (a wrong password, or no such account), credentials-expired or account-disabled. Empty when valid."},
+        "reason": {"type": "string", "required": true, "doc": "The server's own words for the refusal, the condition when it sent none; not translated. Empty when valid."},
+        "valid": {"type": "bool", "required": true, "doc": "1: the server signed the account in with it. 0: it refused it."}
+      }
+    },
     "Activity": {
       "doc": "Since 1.1.0-beta1. The last XEP-0108 activity a JID published, ours included (activity get, list, <Changed>); one past its expiry is none.",
       "kind": "object",
@@ -3379,6 +3388,16 @@
             "password": {"type": "string", "required": true, "doc": "The new password."}
           },
           "reply": "string"
+        },
+        "check_password": {
+          "kind": "request",
+          "doc": "Whether the server takes a password for the account, before it replaces the saved one (`account set`). Signs in with it on a short stream of its own, by the account's endpoint, proxy, accepted certificates and sign-in rules, closed at the server's answer with nothing bound; the account's own stream is not touched. A refusal is an answer (`valid` 0); an error means it could not be found out: no network, a certificate not trusted, the server busy (temporary-auth-failure) or an offer the account's rules turn down. One attempt, never repeated by itself, since servers lock accounts out over wrong passwords; an error after 30 s. Nothing is stored, no FAST token is asked for and no device is registered.",
+          "since": "1.4.3",
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
+            "password": {"type": "string", "required": true, "doc": "The password to try. Not stored and not logged."}
+          },
+          "reply": "AccountPasswordCheck"
         },
         "clear_fast_token": {
           "kind": "request",

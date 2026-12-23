@@ -496,6 +496,7 @@ tacky::type ::tacky::core::wire::jsonify_type {
         account/get             {dict {enabled bool port int fast_token_count int tor bool i2p bool sasl2 bool anonymous bool guest bool disconnected bool sasl2_used bool}}
         account/disconnected    bool
         account/link_device     {dict {omemo_device int}}
+        account/check_password  {dict {valid bool}}
         account/add_from_uri    string
         account/parse_uri       xmpp_link
         account/oauth_begin     {dict {}}

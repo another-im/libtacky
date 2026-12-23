@@ -52,7 +52,9 @@ under the embed API's own (tacky_destroy's TACKY_REAP_MS, 2 s; tackyd's stop,
       {type refused node NODE op OP too_large 0|1 text T condition C}
       {type conn_error reason R condition C retry_in_ms N}
       {type disconnected reason R condition C}
-      {type auth_error reason R condition C relink 0|1 replaced 0|1}
+      {type auth_error reason R condition C relink 0|1 replaced 0|1 ?text T?}
+                                      text: the server's words in its <failure/>, when it sent any
+      {type authenticated}            -check-only: the password was taken; the stream closes
       {type resource_replaced reason R}   the first stream <conflict/> of a
                                       window: bind another resource next
       {type log level L text T}
@@ -119,6 +121,10 @@ credential goes out; `off` RFC 6120 SASL even when SASL2 is offered
 (`sasl2-only` when it alone is), never pipelined. An anonymous or
 OAuth-discovery dial is `auto` whatever it says, and `require` is `auto`
 on a WebSocket stream (ejabberd offers no SASL2 there; sasl.tcl's header).
+`-check-only 1` (since 1.4.3) is a dial that asks whether the server takes
+the password: under the same mechanism, pin and channel-binding rules, tried
+once, with no `<user-agent/>`, FAST token request, XEP-0480 upgrade, resume
+or bind, and at the `<success/>` it emits `authenticated` and closes.
 
 ## Files and owners
 
