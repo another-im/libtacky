@@ -354,6 +354,88 @@ namespace eval ::test::mds_int {
                 [accessModel]
         } -result {result 0 1 whitelist}
 
+    # juliet writes $body to romeo 1:1; answers once A, B and the foreign
+    # client hold it, stanza-id or not (Openfire stamps none live).
+    proc sayLive {body} {
+        variable ROMEO
+        variable JULIET
+        variable B
+        variable F
+        [tacky client $JULIET] message send -chat $ROMEO -body $body
+        foreach c [list [tacky client $ROMEO] $B $F] {
+            waitUntil {[row $c $JULIET $body] ne ""}
+        }
+    }
+
+    # The id romeo's archive gives juliet's message $body, as the foreign
+    # client reads it from the archive's last page with her.
+    proc archiveIdOf {body} {
+        variable F
+        variable JULIET
+        variable TIMEOUT
+        set v [namespace current]::_mam[incr [namespace current]::Seq]
+        set $v ""
+        $F mam query -with $JULIET -before "" -max 20 \
+            -command [list apply {{v r} { set $v $r }} $v]
+        wait_var $v $TIMEOUT
+        foreach r [dict get [set $v] messages] {
+            if {[xsearch $r forwarded -ns urn:xmpp:forward:0 message body -get body] eq $body} {
+                return [xsearch $r -get @id]
+            }
+        }
+        return ""
+    }
+
+    # The foreign client flags $item displayed up to $sid with no
+    # publish-options (which Openfire refuses, see below), the node made
+    # whitelist first where it is not there yet.
+    proc foreignPublishBare {item sid} {
+        variable F
+        variable NS
+        variable ROMEO
+        variable CONV_OPTIONS
+        iq $F set [j pubsub -ns http://jabber.org/protocol/pubsub {
+            j create -node $NS
+            j configure {
+                j #as-is [form submit http://jabber.org/protocol/pubsub#node_config $CONV_OPTIONS]
+            }
+        }]
+        lassign [iq $F set [j pubsub -ns http://jabber.org/protocol/pubsub {
+            j publish -node $NS {
+                j item -id $item {
+                    j displayed -ns $NS {
+                        j stanza-id -ns urn:xmpp:sid:0 -by $ROMEO -id $sid
+                    }
+                }
+            }
+        }]] type
+        return $type
+    }
+
+    # #104: on Openfire a live 1:1 message carries no stanza-id; only the
+    # archive has one. An item naming the archive's id is resolved through
+    # the archive by A and B, whose rows came live. Elsewhere the live rows
+    # hold the id already, and the item moves them as any other.
+    test mds-int-chat-item-naming-the-archives-id-moves-live-rows \
+        {an item of a sibling naming the archive's id of a 1:1 message A and B stored live moves A's and B's read points to it} \
+        {*}$common -constraints {withServer} -body {
+            variable ROMEO
+            variable JULIET
+            variable B
+            set tag [clock milliseconds]
+            sayLive "of-one $tag"
+            sayLive "of-two $tag"
+            set sid [archiveIdOf "of-one $tag"]
+            set pub [foreignPublishBare $JULIET $sid]
+            set ra [row [tacky client $ROMEO] $JULIET "of-one $tag"]
+            set rb [row $B $JULIET "of-one $tag"]
+            waitUntil {[ownRead [tacky client $ROMEO] $JULIET] == [dict get $ra timestamp]
+                && [ownRead $B $JULIET] == [dict get $rb timestamp]}
+            list [expr {$sid ne ""}] $pub \
+                [expr {[ownRead [tacky client $ROMEO] $JULIET] == [dict get $ra timestamp]}] \
+                [expr {[ownRead $B $JULIET] == [dict get $rb timestamp]}]
+        } -result {1 result 1 1}
+
     # PA1 #2 and #6 of the r14 audit: a reply on A (a notification's Reply
     # is `message send`) reads juliet's message above it, so A publishes it
     # as the chat's read point; B, which holds A's reply as a sent carbon,

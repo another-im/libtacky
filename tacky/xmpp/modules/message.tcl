@@ -1133,6 +1133,9 @@ tacky::type tacky_message {
         dict unset AheadAcc $jid
         if {![dict size $CatchupInFlight]} { $serverclock applyPending }
         if {$jid eq ""} {
+            # The 1:1 read points naming ids no row holds after the walk
+            # are asked of the archive (mds walked).
+            if {[catch {$mds walked} err]} { jlog error "XEP-0490: the archive lookups after the walk failed: $err" }
             set FirstWalkLive 0
             # A first page still held belongs to this run (a second
             # <Ready>'s SettleStale): the new stream asks for its own.
@@ -14924,7 +14927,9 @@ tacky::type tacky_message {
                 set fromJid [NormalizeAuthorJid $chatJid [xsearch $msgNode -get @from]]
                 set moved [$messagestore adoptArchiveId $chatJid $serverId [lindex $ids 2] $fromJid \
                     [xsearch $msgNode body -get body]]
-                if {$moved ne ""} {
+                if {$moved ne "" && [lindex $moved 1] eq ""} {
+                    jlog debug "MAM: $chatJid's row from $fromJid, stored live with no stanza-id, takes the archive's '$serverId'"
+                } elseif {$moved ne ""} {
                     jlog warn "MAM: $chatJid's row from $fromJid had stanza-id\
                         '[lindex $moved 1]', the archive's is '$serverId'; taking the archive's"
                 }
