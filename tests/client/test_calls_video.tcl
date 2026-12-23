@@ -1226,6 +1226,157 @@ test video-remote-screen-source-refused {the page's backend: -source screen is a
 
 # -- The SDP helpers -------------------------------------------------------
 
+# -- A session-accept that leaves contents out, and what it says of the
+#    peer's video (issues #137 and #138) ------------------------------------
+
+proc va_audio {name {creator initiator}} {
+    j content -creator $creator -name $name {
+        j description -ns urn:xmpp:jingle:apps:rtp:1 -media audio {
+            j payload-type -id 111 -name opus -clockrate 48000 -channels 2
+        }
+        j transport -ns urn:xmpp:jingle:transports:ice-udp:1 -ufrag def -pwd defdefdefdef {
+            j fingerprint -ns urn:xmpp:jingle:apps:dtls:0 -hash sha-256 -setup active -body CC:DD
+        }
+    }
+}
+
+proc va_video {name {senders both}} {
+    set c [v_content initiator $name CC:DD]
+    dict set c attrs senders $senders
+    return $c
+}
+
+# The peer's session-accept with $contents, BUNDLE naming them all.
+proc va_accept {sid contents} {
+    set names [lmap c $contents {xsearch $c -get @name}]
+    v_action $sid session-accept [linsert $contents 0 \
+        [j group -ns urn:xmpp:jingle:apps:grouping:0 -semantics BUNDLE {
+            foreach n $names { j content -ns urn:xmpp:jingle:apps:grouping:0 -name $n }
+        }]] va1
+}
+
+# A video call of ours, offered: contents 0 (audio) and 1 (video). The wire
+# and the events cleared.
+proc va_native_call {} {
+    set sid [c.calls start -to peer@example.com -video 1]
+    c.conn feed [calls_jmi_in proceed $sid $::VPEER]
+    v_answer_extdisco
+    mockrtc::fire [vn_pc $sid] localDescription sdp $::VIDEO_OFFER sdpType offer
+    c.conn clear
+    set ::_emitted {}
+    vn_mark
+    return $sid
+}
+
+proc va_video_flags {} {
+    set row [lindex [c.calls list] 0]
+    list [dict get $row video_local] [dict get $row video_remote]
+}
+
+# How a refused accept ended: the iq's answer, our terminate's reason, what
+# the host heard, the calls left.
+proc va_failed {sid} {
+    set answer ""
+    set why ""
+    foreach w [c.conn get_written] {
+        if {[xsearch $w -get @id] eq "va1"} { set answer [xsearch $w -get @type] }
+        if {[xsearch $w jingle -get @action] eq "session-terminate"} {
+            set why [lindex [xsearch $w jingle reason * -gather tag] 0]
+        }
+    }
+    list $answer $why [lmap e [v_events $sid] {lindex $e 0}] [dict size [calls_state]] \
+        [llength [vn_calls set-remote-description]]
+}
+
+test video-accept-without-video-goes-on {a session-accept with the audio alone: the answer keeps the offer's lines with the video rejected, and the host is told there is no video} \
+    {*}$native_env -body {
+        set sid [va_native_call]
+        c.conn feed [va_accept $sid [list [va_audio 0]]]
+        set sdp [vn_remote_sdp answer]
+        set told [v_events $sid]
+        set flags [va_video_flags]
+        mockrtc::fire [vn_pc $sid] connectionState state connected
+        list [xsearch [calls_last_written] -get @type] [v_mlines $sdp] \
+            [v_line $sdp {^a=group:BUNDLE.*$}] $told $flags \
+            [dict get [calls_state] $sid state] [dict keys [dict get [calls_state] $sid contents]]
+    } -result {result {{audio 9 0} {video 0 1}} {a=group:BUNDLE 0} {{<VideoEnded> -sid SID -mid video} {<Renegotiated> -sid SID -video_local 0 -video_remote 0}} {0 0} active 0}
+
+test video-accept-without-video-then-camera {the voice call it became can gain video again} \
+    {*}$native_env -body {
+        set sid [va_native_call]
+        c.conn feed [va_accept $sid [list [va_audio 0]]]
+        mockrtc::fire [vn_pc $sid] connectionState state connected
+        c.conn clear
+        vn_mark
+        c.calls set_video -sid $sid -on 1
+        set asked [lmap c [vn_calls {add-track attach-video-sender set-local-description}] {lindex $c 0}]
+        set again [vsdp [concat [vhead "0 2" 5] $::AUDIO_SECTION \
+            [list "m=video 0 UDP/TLS/RTP/SAVPF 96" "c=IN IP4 0.0.0.0" "a=mid:1" "a=inactive"] \
+            [video_section 2]]]
+        mockrtc::fire [vn_pc $sid] localDescription sdp $again sdpType offer
+        list $asked [v_sent]
+    } -result {{add-track attach-video-sender set-local-description} {{content-add 2}}}
+
+test video-accept-without-video-camera-off {a backend that does not renegotiate (datachannel) keeps the rejected line's camera, so it is turned off} \
+    {*}$native_env -body {
+        mockrtc::caps {renegotiate 0 autoAnswer 1}
+        tacky_media_reopen
+        set sid [va_native_call]
+        c.conn feed [va_accept $sid [list [va_audio 0]]]
+        list [vn_calls set-video-enabled] [va_video_flags]
+    } -result {{{set-video-enabled -on 0}} {0 0}}
+
+test video-accept-without-video-page {the same on the page's peer connection: its answer rejects the video line} \
+    {*}$video_env -body {
+        set sid [c.calls start -to peer@example.com -video 1]
+        c.conn feed [calls_jmi_in proceed $sid $::VPEER]
+        v_answer_extdisco
+        c.calls local_description -sid $sid -sdp $::VIDEO_OFFER -type offer
+        c.conn feed [va_accept $sid [list [va_audio 0]]]
+        list [v_mlines [v_remote_sdp $sid answer]] [v_events $sid <Renegotiated>] [v_events $sid <Failed>]
+    } -result {{{audio 9 0} {video 0 1}} {{<Renegotiated> -sid SID -video_local 0 -video_remote 0}} {}}
+
+test video-accept-without-audio-fails {a session-accept with the video alone ends the call, acknowledged and terminated, nothing applied} \
+    {*}$native_env -body {
+        set sid [va_native_call]
+        c.conn feed [va_accept $sid [list [va_video 1]]]
+        va_failed $sid
+    } -result {result failed-application {<VideoEnded> <Failed>} 0 0}
+
+test video-accept-without-contents-fails {so does one with no content at all} \
+    {*}$native_env -body {
+        set sid [va_native_call]
+        c.conn feed [va_accept $sid {}]
+        va_failed $sid
+    } -result {error failed-application {<VideoEnded> <Failed>} 0 0}
+
+test video-accept-of-a-content-not-offered-fails {a session-accept naming a content we did not offer ends the call} \
+    {*}$native_env -body {
+        set sid [va_native_call]
+        c.conn feed [va_accept $sid [list [va_audio 0] [va_video 7]]]
+        va_failed $sid
+    } -result {result failed-application {<VideoEnded> <Failed>} 0 0}
+
+test video-accept-of-a-content-twice-fails {a session-accept naming one content twice ends the call} \
+    {*}$native_env -body {
+        set sid [va_native_call]
+        c.conn feed [va_accept $sid [list [va_audio 0] [va_audio 0]]]
+        va_failed $sid
+    } -result {result failed-application {<VideoEnded> <Failed>} 0 0}
+
+test video-remote-of-our-call {video_remote on the caller's side is what the accepted contents say: false until the accept, then whether the peer sends} \
+    {*}$native_env -body {
+        lmap senders {both responder initiator none} {
+            set sid [va_native_call]
+            set before [lindex [va_video_flags] 1]
+            c.conn feed [va_accept $sid [list [va_audio 0] [va_video 1 $senders]]]
+            set after [lindex [va_video_flags] 1]
+            set told [llength [v_events $sid <Renegotiated>]]
+            c.calls hangup -sid $sid
+            list $senders $before $after $told
+        }
+    } -result {{both 0 1 0} {responder 0 1 0} {initiator 0 0 0} {none 0 0 0}}
+
 test video-sdp-align-order {the answer follows the offer's order, a missing mid rejected, BUNDLE live} \
     {*}$video_env -body {
         set offer [vsdp [concat [vhead "0 1 2" 3] $::AUDIO_SECTION [video_section 1] [video_section 2]]]

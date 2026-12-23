@@ -26,7 +26,8 @@
 # tacky listen calls <Renegotiated>    $cmd  ;# -sid $sid -video_local B -video_remote B ?-rejected 1 -reason R?
 #   ;# (since 1.2.0) a content-add / content-accept / content-reject /
 #   ;# content-remove exchange is over: video added to or taken from a
-#   ;# running call, see "Renegotiation" below
+#   ;# running call, see "Renegotiation" below; or (since 1.4.3) the peer
+#   ;# took our video call without its video
 #
 # Enumeration and the persisted preferred device + volume live on the
 # process-global `audio` module (see tacky/xmpp/modules/audio.tcl). Volume
@@ -666,7 +667,9 @@ tacky::type tacky_calls {
     # matrix       : 1 for a call signalled through the Matrix call driver
     # local_sdp    : our last local description, as the backend made it
     # video_local  : 1 if this side offered/wants to send video
-    # video_remote : 1 if the peer's propose advertised media=video
+    # video_remote : 1 if the peer sends video: on its call, its propose
+    #                advertised media=video; on ours, a video content of its
+    #                session-accept names it a sender (0 until then)
     #                (both follow a renegotiation: "Renegotiation" below)
     # had_video    : 1 once either was, for the call's history row
     # answered     : 1 once the callee's session-accept went out
@@ -5031,7 +5034,22 @@ tacky::type tacky_calls {
             $self FailCall $sid "malformed session-accept: $sdp" failed-application
             return
         }
-        if {[dict exists $stanza remote_sdp]} { set sdp [dict get $stanza remote_sdp] }
+        # The contents it takes of those we offered. A Matrix answer's lines
+        # are the peer's SDP's own (the seam), a rejected one among them.
+        lassign [$self AcceptedContents $sid $jingle] why left
+        if {[dict exists $stanza remote_sdp]} {
+            set sdp [dict get $stanza remote_sdp]
+        } elseif {$why ne ""} {
+            $self AckIq $stanza
+            $self FailCall $sid "session-accept rejected: $why" failed-application
+            return
+        } elseif {[llength $left]} {
+            # The answer keeps every m-line of the offer, those of the
+            # contents left out rejected (RFC 3264 6), as a content-accept
+            # of some of ours has it (HandleContentAccept).
+            set jingle [calls_jingle_without $jingle $left]
+            set sdp [calls_sdp_align $sdp [dict get $Calls $sid local_sdp] $left]
+        }
         # applying_accept tells OnMediaError that a refusal reported
         # while the call is on the stack is this handler's to act on; it
         # goes on every path, a backend that throws (gone under us)
@@ -5060,9 +5078,49 @@ tacky::type tacky_calls {
         dict set Calls $sid remote_jingle $jingle
         $self NoteContents $sid $jingle
         $self NoteRemoteIce $sid $jingle
+        if {$why eq ""} { foreach name $left { dict unset Calls $sid contents $name } }
+        dict set Calls $sid video_remote [lindex [$self VideoSenders $sid] 1]
         $self AckIq $stanza
         $self DrainRemoteCandidates $sid
         $self ReleaseRtcpCandidates $sid $sdp
+        if {$why eq "" && [llength $left]} { $self VideoLeftOut $sid }
+    }
+
+    # {why left} of the peer's session-accept $jingle: `left` the contents
+    # of our offer it does not name (XEP-0166 7.2.8 asks for one or more,
+    # not for all), and `why` it cannot be taken, "" when it can: a content
+    # we did not offer, one named twice, or no audio, without which there is
+    # no call.
+    method AcceptedContents {sid jingle} {
+        set offered [dict get $Calls $sid contents]
+        # Before our offer is out there is nothing to hold it against; the
+        # backend has the say then, as it had.
+        if {![dict size $offered]} { return [list "" {}] }
+        set names {}
+        set audio 0
+        foreach c [dict get $jingle children] {
+            if {[dict get $c tag] ne "content"} continue
+            set name [xsearch $c -get @name]
+            if {![dict exists $offered $name]} { return [list "content '$name' was not offered" {}] }
+            if {$name in $names} { return [list "content '$name' is named twice" {}] }
+            lappend names $name
+            if {[dict get $offered $name media] eq "audio"} { set audio 1 }
+        }
+        if {!$audio} { return [list "it takes no audio" {}] }
+        list "" [calls_lsubtract [dict keys $offered] $names]
+    }
+
+    # Our video call's accept left the video out: a voice call, and the host
+    # is told so (<Renegotiated>), its flags and a native backend's as after
+    # a content-reject. A backend that renegotiates let the rejected line's
+    # camera go; another holds it until the pc closes, so it is turned off.
+    method VideoLeftOut {sid} {
+        if {[$self NativeBackend] && [dict get $Calls $sid vsend]
+                && ![::tacky::media capability renegotiate]} {
+            ::tacky::media setVideoEnabled [dict get $Calls $sid pc] -on 0
+            if {![dict exists $Calls $sid]} return
+        }
+        $self Renegotiated $sid
     }
 
     # The peer's answer is applied: whether it multiplexes RTCP (its SDP
@@ -5712,10 +5770,9 @@ tacky::type tacky_calls {
         return $v
     }
 
-    # Where the call stands on video, once a renegotiation is over: a
-    # content of it we send on (video_local) and one the peer does.
-    method Renegotiated {sid args} {
-        if {![dict exists $Calls $sid]} return
+    # {local remote}: whether the call has a video content we send on, and
+    # one the peer does, by its contents' senders.
+    method VideoSenders {sid} {
         set mine [$self OurCreator $sid]
         set theirs [$self TheirCreator $sid]
         set local 0
@@ -5730,6 +5787,15 @@ tacky::type tacky_calls {
             if {[dict get $c senders] in [list both $mine]} { set local 1 }
             if {[dict get $c senders] in [list both $theirs]} { set remote 1 }
         }
+        list $local $remote
+    }
+
+    # Where the call stands on video, once a renegotiation is over, or once
+    # its session-accept left our video out (VideoLeftOut).
+    method Renegotiated {sid args} {
+        if {![dict exists $Calls $sid]} return
+        lassign [$self VideoSenders $sid] local remote
+        set reneg [dict get $Calls $sid reneg]
         dict set Calls $sid video_local $local
         dict set Calls $sid video_remote $remote
         if {$local || $remote} { dict set Calls $sid had_video 1 }

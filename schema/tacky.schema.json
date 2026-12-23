@@ -260,7 +260,7 @@
         "state": {"type": "string", "doc": "`proposed|ringing|proceeded|new|connecting|active`; nothing terminal is ever listed."},
         "video_local": {"type": "bool", "required": true},
         "video_muted": {"type": "bool", "required": true, "doc": "We muted our video (set_mute, set_video off)."},
-        "video_remote": {"type": "bool", "required": true}
+        "video_remote": {"type": "bool", "required": true, "doc": "The peer sends video: the call has a video content whose senders include it. On an incoming call its propose says so at first; on ours it is false until the peer accepts, and is then what its accept says (since 1.4.3; false for the whole call before). A renegotiation moves it (<Renegotiated>). A peer whose camera is off keeps it true: that is peer_video_muted."}
       }
     },
     "CallStats": {
@@ -5061,7 +5061,7 @@
           }
         },
         "Renegotiated": {
-          "doc": "A renegotiation of a running one-to-one call is over (XEP-0166 content-add, content-accept, content-reject, content-remove): ours after a mid-call local_description offer, or the peer's after the answer to its MediaRemote offer. Says whether the call now has a video content we send on and one the peer sends on.",
+          "doc": "A renegotiation of a running one-to-one call is over (XEP-0166 content-add, content-accept, content-reject, content-remove): ours after a mid-call local_description offer, or the peer's after the answer to its MediaRemote offer. Since 1.4.3 also when the peer accepted our video call without its video: both are false then, and it goes on as a voice call. Says whether the call now has a video content we send on and one the peer sends on.",
           "since": "1.2.0",
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account the event is about."},
@@ -5128,7 +5128,7 @@
           }
         },
         "VideoTrack": {
-          "doc": "A video track started.",
+          "doc": "The receiving side of the call's video is set up, with the stream the peer's frames will be on. No promise of a picture: on a call of ours it comes before the peer has accepted, and it comes too when the peer then sends no video. Whether the peer sends is CallRow's video_remote, and whether its camera is off peer_video_muted; the picture is there with the first frame.",
           "since": "0.18.0-alpha1",
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account the event is about."},

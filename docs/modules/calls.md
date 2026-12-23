@@ -30,6 +30,10 @@ moment, both are rejected; try again. `set_screen_share` needs a video
 content, so call it after video was added. A group call's leg
 renegotiates as a 1:1 call does; a Matrix call does not.
 
+Since 1.4.3 `<Renegotiated>` also comes, with both flags false, when the peer
+accepts a video call without its video. The call goes on as a voice call, and
+the answer the host applies has the video line rejected.
+
 On `host` the same exchange runs over `media <HostCommand>` and `media
 host_event`: the app's offer comes as a `localDescription` event of type
 `offer`, the answer goes back as `setRemoteDescription` of type `answer`,

@@ -110,6 +110,7 @@ proc vc_relay {src srcFull dst dstBare} {
         if {[jid bare $to] ne $dstBare} continue
         dict set st attrs from $srcFull
         if {$::vc_nomux} { set st [vc_strip_mux $st] }
+        if {$::vc_audio_only} { set st [vc_accept_audio_only $st] }
         set child ""
         if {[llength [dict get $st children]]} {
             set child [dict get [lindex [dict get $st children] 0] tag]
@@ -125,6 +126,7 @@ proc vc_relay {src srcFull dst dstBare} {
 # out of what crosses, so each side sees the other offer and answer with
 # neither, as such a peer would.
 set ::vc_nomux 0
+set ::vc_audio_only 0
 set ::vc_rtcp 0
 proc vc_strip_mux {node} {
     if {[dict get $node tag] eq "candidate"
@@ -290,6 +292,9 @@ test video-rtc-call-streams-both-ways {juliet calls romeo with video; both see t
         set jp [vc_event $J <VideoPreview>]
         lappend r [list track-mid [vc_key $jt -mid] [vc_key $jt -direction] \
             [vc_key $jp -direction]]
+        # Both sides say the other sends (issue #138: the caller's said no).
+        lappend r [list video-remote [vc_key [lindex [c.calls list] 0] video_remote] \
+            [vc_key [lindex [c2.calls list] 0] video_remote]]
         # Four streams: each side's camera preview and each side's view of
         # the other ($::vc_distinct names, below).
         set streams [list [vc_key $jt -name] [vc_key $rt -name] \
@@ -328,6 +333,7 @@ test video-rtc-call-streams-both-ways {juliet calls romeo with video; both see t
     } -result [list \
         {incoming-video 1} \
         {track-mid video incoming preview} \
+        {video-remote 1 1} \
         [list distinct-streams $::vc_distinct] \
         {encryption omemo undecided omemo undecided} \
         {serving socket socket socket socket} \
@@ -335,6 +341,44 @@ test video-rtc-call-streams-both-ways {juliet calls romeo with video; both see t
         {after-hangup gone gone gone gone} \
         {ended 1 out 1 in 1 1} \
         {failed 0 0}]
+
+# A peer that takes a video call as a voice call (issue #137): the relay takes
+# the video content, and its name in the BUNDLE group, out of the callee's
+# session-accept.
+proc vc_accept_audio_only {st} {
+    set jn [xsearch $st jingle -ns urn:xmpp:jingle:1 -get node]
+    if {$jn eq "" || [xsearch $jn -get @action] ne "session-accept"} { return $st }
+    set drop {}
+    foreach c [xsearch $jn content -gather node] {
+        if {[xsearch $c description -ns urn:xmpp:jingle:apps:rtp:1 -get @media] eq "video"} {
+            lappend drop [xsearch $c -get @name]
+        }
+    }
+    dict set st children [list [calls_jingle_without $jn $drop]]
+    return $st
+}
+
+test video-rtc-accept-without-video {juliet calls with video and romeo's accept has the audio alone: the call connects as a voice call and she is told there is no video} \
+    -constraints nativeMedia {*}$vc_env -body {
+        set J $::test::vc::JBARE
+        set R $::test::vc::RBARE
+        set ::vc_audio_only 1
+        set waits {}
+        try {
+            set sid [c.calls start -to $R -video 1]
+            lappend waits [vc_wait {[vc_has $R <Incoming>]}]
+            c2.calls accept -sid $sid
+            lappend waits [vc_wait {[vc_has $J <Active>] || [vc_has $J <Failed>]}]
+            set row [lindex [c.calls list] 0]
+            set r [list [vc_has $J <Active>] [vc_has $J <Failed>] \
+                [vc_get $J <Renegotiated> -video_local] [vc_get $J <Renegotiated> -video_remote] \
+                [vc_key $row video_local] [vc_key $row video_remote]]
+            c.calls hangup -sid $sid
+            lappend waits [vc_wait {[vc_has $J <Ended>]}]
+            if {0 in $waits || [vc_has $J <Failed>]} { lappend r {*}[vc_diag] }
+            set r
+        } finally { set ::vc_audio_only 0 }
+    } -result {1 0 0 0 0 0}
 
 test video-rtc-audio-call-has-no-video {the same rig without -video connects and never names a stream} \
     -constraints nativeMedia {*}$vc_env -body {
