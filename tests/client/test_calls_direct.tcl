@@ -244,6 +244,25 @@ test calls-direct-start-accepted {the device rings and accepts in Jingle: ringin
         list $taken [lsearch -all -inline -not [d_events] <Security>] [d_sent] [d_rows]
     } -result {{proceeded peer@example.com/pc 2} {<Outgoing> <Ringing> <Active> <Ended>} {{session-terminate/success peer@example.com/pc} {finish peer@example.com/pc}} {{ended out}}}
 
+test calls-direct-start-no-media-before-the-accept {what the device says before it accepts, its ringing and its candidates, puts nothing of the peer's on the peer connection, so no media can leave; the accept does} \
+    {*}$direct_env -body {
+        d_online $D_PC $D_CALLS
+        set sid [d_direct]
+        d_ack
+        d_jingle $sid session-info $D_PC [j ringing -ns urn:xmpp:jingle:apps:rtp:info:1]
+        d_jingle $sid transport-info $D_PC [j content -creator initiator -name audio {
+            j transport -ns urn:xmpp:jingle:transports:ice-udp:1 -ufrag def -pwd defdefdefdef {
+                j candidate -component 1 -foundation 1 -generation 0 -id c1 -ip 192.0.2.7 \
+                    -network 0 -port 4000 -priority 1 -protocol udp -type host
+            }
+        }]
+        set before [list [llength [mockrtc::calls set-remote-description]] \
+            [llength [mockrtc::calls add-remote-candidate]]]
+        d_accept $sid $D_PC
+        list $before [llength [mockrtc::calls set-remote-description]] \
+            [llength [mockrtc::calls add-remote-candidate]]
+    } -result {{0 0} 1 1}
+
 test calls-direct-start-peer-connection-states {the peer connection's own new and connecting, before anybody accepted, leave the call proposed} \
     {*}$direct_env -body {
         d_online $D_PC $D_CALLS

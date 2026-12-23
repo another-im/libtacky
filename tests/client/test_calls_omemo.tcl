@@ -805,9 +805,10 @@ proc ::test::callsomemo::juliet_calls_directly {} {
     set ms $::tacky_calls::DIRECT_START_MS
     set ::tacky_calls::DIRECT_START_MS 1
     set sid [c.calls start -to $ROMEO]
-    after 20 {set ::test::callsomemo::tick 1}
+    after 40 {set ::test::callsomemo::tick 1}
     vwait ::test::callsomemo::tick
     set ::tacky_calls::DIRECT_START_MS $ms
+    if {[dict get [calls_state] $sid direct] == 0} { return $sid }
     answerExtdisco
     mockrtc::fire [pc $sid] localDescription sdp $OFFER sdpType offer
     foreach w [c conn get_written] {
@@ -818,19 +819,64 @@ proc ::test::callsomemo::juliet_calls_directly {} {
     return $sid
 }
 
-test calls-omemo-direct-start-is-unsealed-and-said {a session started without a proceed goes to no announced device: in the clear both ways, encryption none, and a peer whose calls were sealed before is warned about} \
+test calls-omemo-direct-start-is-unsealed-and-said {a first call started without a proceed goes to no announced device: in the clear both ways, encryption none} \
     {*}$::test::callsomemo::env -body {
         ::test::callsomemo::up
         ::test::callsomemo::romeoOffers
-        c.calls NoteSealed $::test::callsomemo::ROMEO
         set sid [::test::callsomemo::juliet_calls_directly]
         set t [::test::callsomemo::transportOf [::test::callsomemo::jingleSent session-initiate]]
         c conn feed [::test::callsomemo::session session-accept $sid [list [::test::callsomemo::plainFp DD:EE:FF active]]]
         list [xsearch $t fingerprint -ns $::test::callsomemo::NS_DTLS -get body] \
             [dict get [lindex [::test::callsomemo::eventsNamed <Security>] 0] -encryption] \
-            [lmap e [::test::callsomemo::eventsNamed <Warning>] { lindex [split [dict get $e -reason] :] 0 }] \
             [dict get [calls_state] $sid accepted]
-    } -result {AA:BB:CC none unsealed 1}
+    } -result {AA:BB:CC none 1}
+
+# What a call that may not start directly did after DIRECT_START_MS: the
+# session-initiates sent, the peer connections made, its state.
+proc ::test::callsomemo::undirected {sid} {
+    list [jingleSent session-initiate] [llength [mockrtc::calls create-peer]] \
+        [dict get [calls_state] $sid state]
+}
+
+test calls-omemo-no-direct-start-to-a-sealed-contact {a contact whose calls were sealed before, now announcing no XEP-0353 and not answering (a server may do both): no unsealed session; the call stays proposed, and a late proceed starts the sealed one} \
+    {*}$::test::callsomemo::env -body {
+        ::test::callsomemo::up
+        ::test::callsomemo::romeoOffers
+        c.calls NoteSealed $::test::callsomemo::ROMEO
+        set sid [::test::callsomemo::juliet_calls_directly]
+        set waited [::test::callsomemo::undirected $sid]
+        c conn feed [::test::callsomemo::jmi proceed $sid $::test::callsomemo::RDEV]
+        ::test::callsomemo::answerExtdisco
+        mockrtc::fire [::test::callsomemo::pc $sid] localDescription sdp $::test::callsomemo::OFFER sdpType offer
+        ::test::callsomemo::settle
+        set t [::test::callsomemo::transportOf [::test::callsomemo::jingleSent session-initiate]]
+        set enc [xsearch $t fingerprint -ns $::test::callsomemo::NS encrypted -get node]
+        list $waited [::test::callsomemo::romeoOpens $enc] \
+            [llength [xsearch $t fingerprint -ns $::test::callsomemo::NS_DTLS -gather node]]
+    } -result {{{} 0 proposed} AA:BB:CC 0}
+
+test calls-omemo-no-direct-start-by-the-stored-record {the record is the account's, kept across restarts: read from the store with nothing in memory, and a store that cannot be read forbids too} \
+    {*}$::test::callsomemo::env -body {
+        ::test::callsomemo::up
+        set first [c.calls DirectForbidden $::test::callsomemo::ROMEO]
+        c.calls NoteSealed $::test::callsomemo::ROMEO
+        foreach v [c.calls info vars] { if {[string match *::SealedPeers $v]} { set $v {} } }
+        set stored [c.calls DirectForbidden $::test::callsomemo::RFULL]
+        list $first [string match "*sealed before" $stored]
+    } -result {{} 1}
+
+test calls-omemo-no-direct-start-to-a-verified-contact {a contact with a device the user verified, never called before: no unsealed session either, unless the chat's OMEMO is off} \
+    {*}$::test::callsomemo::env -body {
+        ::test::callsomemo::up
+        ::test::callsomemo::romeoOffers
+        c omemo prepare_chat -jid $::test::callsomemo::ROMEO
+        ::test::callsomemo::settle
+        c omemo trust -jid $::test::callsomemo::ROMEO -device $::test::callsomemo::RDEV -state trusted
+        set sid [::test::callsomemo::juliet_calls_directly]
+        set out [list [::test::callsomemo::undirected $sid]]
+        c omemo set_enabled -jid $::test::callsomemo::ROMEO -value 0
+        lappend out [c.calls DirectForbidden $::test::callsomemo::ROMEO]
+    } -result {{{} 0 proposed} {}}
 
 test calls-omemo-direct-start-late-proceed-with-a-device-is-held-to-it {the device of the direct session announces its OMEMO device in a late proceed: an accept in the clear ends the call, a sealed one is verified} \
     {*}$::test::callsomemo::env -body {

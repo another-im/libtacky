@@ -3498,13 +3498,23 @@ tacky::type tacky_calls {
     #     a fault of its own while another device rings (DirectRefused).
     # One row and one end, whatever was tried: the sid is the same.
     #
-    # OMEMO: no <proceed/>, so no device of the peer's to seal for. The
+    # OMEMO: no <proceed/>, so no device of the peer's to seal for, and the
     # session goes out as to any peer that announced none, encryption
-    # `none`, and a peer whose calls were sealed before is warned about
-    # (OpenFingerprints). A device that does announce one, in its late
+    # `none`. A server that strips XEP-0353 from the contact's features and
+    # holds its answers back could so have a call unsealed that would have
+    # been sealed: there is no direct start to a contact whose calls were
+    # sealed before, nor to one with a device the user verified
+    # (DirectForbidden), and the call rings out as a proposed one. A device that does announce one, in its late
     # proceed, is held to it: its accept has to be sealed. Nor is there a
     # SAS commitment, whose nonces the two JMI messages carry: the SAS is
     # the older seven.
+    #
+    # The microphone and the camera are attached with the peer connection,
+    # as after a proceed, so they open while the call rings. Nothing of
+    # them leaves before the session-accept: the pc has no description of
+    # the peer's until HandleSessionAccept applies it, so neither ICE nor
+    # DTLS has anyone to run with, and what the device trickles before is
+    # held (HandleTransportInfo).
     method ArmDirectStart {sid} {
         if {![dict exists $Calls $sid]} return
         set call [dict get $Calls $sid]
@@ -3539,6 +3549,28 @@ tacky::type tacky_calls {
         return [jid bare $bare]/$best
     }
 
+    # Why the contact's call may not be started unsealed, "" when it may: its
+    # calls were sealed with us before (the record behind OpenFingerprints'
+    # warning, but one that cannot be read, the call tier's shut store among
+    # them, forbids too), or the user verified a device of it and the chat's
+    # OMEMO is on, where a call answered on any other device fails as well
+    # (calls_unsealed_reason).
+    method DirectForbidden {peer} {
+        set bare [jid norm [jid bare $peer]]
+        if {[dict exists $SealedPeers $bare]} { return "calls with $bare were sealed before" }
+        if {![$client has message] || [catch {
+            [$client store] module_get_text [$client account_id] calls_sealed [list $bare]
+        } sealed]} {
+            return "whether calls with $bare were sealed before cannot be read"
+        }
+        if {$sealed ne ""} { return "calls with $bare were sealed before" }
+        if {[$client has omemo] && [$client omemo usableAnnounced $bare]
+                && [$client omemo AnyVerified $bare]} {
+            return "a device of $bare is verified"
+        }
+        return ""
+    }
+
     # DIRECT_START_MS after the <propose/>: nothing answered. Asked again
     # which device: one that announces XEP-0353 may have come online since.
     method DirectStart {sid} {
@@ -3548,6 +3580,11 @@ tacky::type tacky_calls {
         if {[dict get $call state] ne "proposed" || [dict get $call peer_ringing]} return
         set to [$self DirectResource [dict get $call peer] [dict get $call video_local]]
         if {$to eq ""} return
+        set why [$self DirectForbidden [dict get $call peer]]
+        if {$why ne ""} {
+            jlog inform "call $sid: no answer to the propose and no session started directly: $why, and it would go unsealed"
+            return
+        }
         jlog inform "call $sid: no answer to the propose, starting the session with $to directly"
         dict set Calls $sid peer $to
         dict set Calls $sid direct 1

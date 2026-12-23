@@ -2332,7 +2332,7 @@ One-to-one Jingle audio and video calls (and, since 1.2.0, the same calls with a
 - `set_mute`: Stop or resume sending audio, video or both on a call (XEP-0167 session-info \<mute/\>, \<unmute/\>, naming the contents of that medium, or unnamed for both), and tell the peer. The mic goes to zero gain and the camera stops where the backend owns them. Needs the Jingle session to exist; an error before that, for a call that is not live, or for a medium the call does not carry.
 - `set_screen_share`: Share the screen on a live video call instead of the camera, or go back to the camera (XEP-0507, since 1.2.0): the call's video contents are marked with their category (slides for the screen, speaker for the camera) in a description-info, so the peer lays the video out as a screen; \<ScreenShare\> reports it. The pixels are switched apart from it: set_video source screen on an in-process backend that captures a screen (`calls status` screen), or the host's own capture into its track (a host or remote backend). An error on a call with no video or no session yet.
 - `set_video`: Turn the local camera on or off on a live call; off is set_mute's video half, so the peer is told \<mute/\> for the video content once the session exists. On an audio call whose media backend is in-process and renegotiates (webrtc, since 1.2.0), on adds a video content: the camera is added and offered in a Jingle content-add, and \<Renegotiated\> says how it ended (rejected, the call goes on as audio). The page (remote backend) adds video by its own offer instead (local_description).
-- `start`: Call a contact and answer the new call's session id. The call rings the contact's devices (XEP-0353). Since 1.4.3, where none of them announces that and none answers for a few seconds, the session is started with the best one directly; the call stays `proposed` until it is taken, and nothing differs for the host but that its media is set up while it rings.
+- `start`: Call a contact and answer the new call's session id. The call rings the contact's devices (XEP-0353). Since 1.4.3, where none of them announces that and none answers for a few seconds, the session is started with the best one directly, unsealed (`encryption` none); never with a contact whose calls were sealed before or who has a device the user verified, whose call rings out instead. The call stays `proposed` until it is taken, and nothing differs for the host but that its media is set up while it rings.
 - `stats`: A one-to-one call's media statistics now, as the media engine measures them: audio levels, RTP packets and bytes, loss, jitter, the round trip and the selected candidate pair (and the video frames, while video flows). A local reading, nothing goes on the wire; ask it as often as a display needs (once a second is plenty). A field the backend does not measure is left out, never guessed: the in-process webrtc backend (Linux, Android, Windows, macOS, iOS) fills them all; the datachannel backend the state and the candidate pair only; the host app's and the page's backends only the audio levels they report with audio_level. A call with no media yet (ringing, proposed) answers its sid, backend and state alone. An error for a sid this account holds no call for.
 - `status`: What calls run on: the media status and every media backend in the build.
 
@@ -2523,8 +2523,10 @@ starts earlier, so the microphone (and the camera of a video call) opens
 while the call still rings; no sound or picture is sent before the contact
 accepts.
 A device that answers the `<propose/>` late gets the call. Such a session is
-not OMEMO-verified, since nobody announced a device to seal for; for a
-contact whose calls were sealed before, a `<Warning>` says so.
+not OMEMO-verified (`encryption` is `none`), since nobody announced a device
+to seal for. So there is none with a contact whose calls were sealed before,
+or who has a device the user verified while the chat's OMEMO is on: that call
+rings out if nobody answers, and the log says why.
 
 ### Frame encryption on the app's or the page's WebRTC
 

@@ -4775,7 +4775,7 @@
         },
         "start": {
           "kind": "request",
-          "doc": "Call a contact and answer the new call's session id. The call rings the contact's devices (XEP-0353). Since 1.4.3, where none of them announces that and none answers for a few seconds, the session is started with the best one directly; the call stays `proposed` until it is taken, and nothing differs for the host but that its media is set up while it rings.",
+          "doc": "Call a contact and answer the new call's session id. The call rings the contact's devices (XEP-0353). Since 1.4.3, where none of them announces that and none answers for a few seconds, the session is started with the best one directly, unsealed (`encryption` none); never with a contact whose calls were sealed before or who has a device the user verified, whose call rings out instead. The call stays `proposed` until it is taken, and nothing differs for the host but that its media is set up while it rings.",
           "since": "0.18.0-alpha1",
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},

@@ -85,8 +85,10 @@ starts earlier, so the microphone (and the camera of a video call) opens
 while the call still rings; no sound or picture is sent before the contact
 accepts.
 A device that answers the `<propose/>` late gets the call. Such a session is
-not OMEMO-verified, since nobody announced a device to seal for; for a
-contact whose calls were sealed before, a `<Warning>` says so.
+not OMEMO-verified (`encryption` is `none`), since nobody announced a device
+to seal for. So there is none with a contact whose calls were sealed before,
+or who has a device the user verified while the chat's OMEMO is on: that call
+rings out if nobody answers, and the log says why.
 
 ### Frame encryption on the app's or the page's WebRTC
 

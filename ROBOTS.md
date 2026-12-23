@@ -2257,7 +2257,9 @@ best device (calls.tcl "The direct start", tests/client/test_calls_direct.tcl).
 Until its accept the call is `proposed` with `direct` 1 and its peer latched:
 a path that ends or moves such a call goes through `DropDirect`, which makes
 it a plain proposed call again, or ends in Finish, which retracts the propose
-instead of sending a finish.
+instead of sending a finish. It goes unsealed, so it must not be a way to
+downgrade a call: `DirectForbidden` rules it out for a contact whose calls
+were sealed before or with a verified device.
 
 **Tools and docs (2026-10-07).** `tools/` is the minimum in use:
 `api/api.py` (check, gen, format, handbook) with `tcl.py` (the Tcl reader
