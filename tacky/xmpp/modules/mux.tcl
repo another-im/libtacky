@@ -52,7 +52,11 @@ if 0 {
         mux join -room R ?-nick? ?-token? ?-subscriptions {CHANNEL LEVEL ..}?
                                             -> MuxJoined (<join/>); the
             room's space node notifications are taken from then on
-        mux leave -room R                   -> "" (<leave/>)
+        mux leave -room R                   -> "" (<leave/>); since 1.4.3
+            the lobby and the room's channels are left and their bookmarks
+            removed, on every join model, so the account stays out on all
+            its devices; a room that no longer knows us ends the same way
+            (see "The end of a membership")
         mux set_subscription -room R -channel C -level L
                                             -> list of MuxSubscription; L
             `default` (since 1.3.0-rc4) drops our own choice in C and hands
@@ -95,7 +99,13 @@ if 0 {
                                           the methods, or its #room form read
                                           otherwise than before
         <Joined> -room R -nick N -occupant_id ID
-        <Left> -room R
+        <Left> -room R -reason left|removed|banned|destroyed
+                                          our membership ended (reason since
+                                          1.4.3): through mux leave or mux
+                                          destroy, or by somebody else's hand,
+                                          told live by the lobby or found at
+                                          the next connection; the room's
+                                          bookmarks are removed by then
         <JoinRefused> -room R -condition C -app A -text T
                                           a mux join refused: the stanza
                                           error's condition, its application
@@ -144,6 +154,9 @@ if 0 {
             room handing out invite links
         $client mux GuestJoinOf $room      -> {token T} of an anonymous
             account's native join this process (kept for its rejoin), ""
+        $client mux HoldsJoin $jid          -> 1 while $jid's room is asked,
+            on a new connection, whether we are still a member: bookmarks
+            joins it by itself only once the room has answered (AutojoinOne)
         $client mux JoinedRoom $room        -> {nick N occupant_id ID} of our
             native join this session, {} for none
         $client mux RoomOf $jid             -> the room a channel belongs to
@@ -556,6 +569,22 @@ tacky::type tacky_mux {
     # a room of that service is its own traffic, not a stranger's
     # (ServiceTraffic).
     variable Creating {}
+    # The rooms we are a member of, kept in the store (module state
+    # mux_member, since 1.4.3): room -> member, or leaving once a mux leave
+    # went out; "" for none. Read once each (MemberState).
+    variable Members -array {}
+    # Our own <leave/> or <destroy/> in flight: room -> the reason the lobby
+    # gave meanwhile, "" for none yet. Its answer tells the end, unless a
+    # Check told it first; then the room is no more in here.
+    variable Ending {}
+    # Rooms asked whether we are still a member (Check): room -> the
+    # question's number; Held: the channels whose autojoin waits for it.
+    variable Checking {}
+    variable Held {}
+    # Whether this stream's bookmark list is in, and the rooms that ended
+    # before it was (OnBookmarks).
+    variable BookmarksIn 0
+    variable EndedEarly {}
 
     constructor args {
         $self configurelist $args
@@ -563,6 +592,9 @@ tacky::type tacky_mux {
         catch {$client pubsub kind mux [mymethod OnSpaceEvent]}
         $client bus subscribe $self <Presence> [mymethod OnPresence]
         $client bus subscribe $self <Message> [mymethod OnMessage]
+        $client bus subscribe $self <Ready> [mymethod OnReady]
+        $client bus subscribe $self muc:<OwnStanding> [mymethod OnOwnStanding]
+        $client bus subscribe $self bookmarks:<Changed> [mymethod OnBookmarks]
     }
 
     destructor {
@@ -809,6 +841,7 @@ tacky::type tacky_mux {
         if {[xsearch $stanza -get @type] eq "result"} { set p [::tacky::mux::permissions $stanza] }
         set aff [if {$p ne ""} {dict get $p affiliation}]
         if {$aff in {none outcast}} { set aff "" }
+        if {$aff ne ""} { $self NoteMember $jid }
         dict set info member [expr {$aff ne ""}]
         dict set info affiliation $aff
         dict set info hats [expr {$p eq "" ? {} : [dict get $p hats]}]
@@ -1188,6 +1221,7 @@ tacky::type tacky_mux {
             # moves by notifications from now on, as after a join.
             if {$c ne ""} {
                 catch {$client pubsub Remember $r $NS_SPACES mux}
+                $self NoteMember $r
             }
             $client emit mux <RoomChanged> -acc [$client bare] -room $r -gone 0
         } else {
@@ -1357,16 +1391,26 @@ tacky::type tacky_mux {
     method DestroyRoom {args} {
         set o [$self Opts destroy {-reason ""} $args]
         set room [Bare destroy room [dict get $o -room]]
+        if {![dict exists $Ending $room]} { dict set Ending $room "" }
         $self Ask set $room [$self DestroyNode [dict get $o -reason]] \
-            [mymethod OnDestroyed $room [dict get $o -command]] [dict get $o -onerror] \
+            [mymethod OnDestroyed $room [dict get $o -command]] \
+            [mymethod OnDestroyRefused $room [dict get $o -onerror]] \
             "The room was not destroyed" {forbidden "Only the room's owners may destroy it"}
     }
 
     method OnDestroyed {room command stanza} {
-        $self Forget $room
+        set open [dict exists $Ending $room]
+        dict unset Ending $room
         $client emit mux <RoomChanged> -acc [$client bare] -room $room -gone 1
-        $client emit mux <Left> -acc [$client bare] -room $room
+        if {$open} { $self Ended $room destroyed }
         $self Reply $command ""
+    }
+
+    method OnDestroyRefused {room onerror text} {
+        set told [dict getdef $Ending $room ""]
+        dict unset Ending $room
+        if {$told ne ""} { $self Ended $room $told }
+        $self Refuse $onerror $text
     }
 
     method Forget {room} {
@@ -1467,6 +1511,7 @@ tacky::type tacky_mux {
                 end_id [xsearch $m end -get @id] end [::tacky::mux::stamp [xsearch $m end -get @timestamp]]]
         }
         dict set Joined $room [dict create nick $nick occupant_id $oid]
+        $self NoteMember $room
         # The room's channel list moves by notifications from now on: a
         # member is subscribed to the space node implicitly (§7).
         catch {$client pubsub Remember $room $NS_SPACES mux}
@@ -1522,15 +1567,251 @@ tacky::type tacky_mux {
     method leave {args} {
         set o [$self Opts leave {} $args]
         set room [Bare leave room [dict get $o -room]]
-        $self Ask set $room [j leave -ns $NS] [mymethod OnLeft $room [dict get $o -command]] \
-            [dict get $o -onerror] "The room kept us" \
-            {not-allowed "The room's only owner may not leave it"}
+        # Marked before the request goes out: an app ended before the answer
+        # finds at its next start that the room no longer has us (Check),
+        # before any bookmark joins it again.
+        set was [$self MemberState $room]
+        if {![$self IsGuest]} { $self SetMember $room leaving }
+        if {![dict exists $Ending $room]} { dict set Ending $room "" }
+        $client iq request -type set -to $room -payload [j leave -ns $NS] \
+            -command [mymethod OnLeaveAnswer $room $was [dict get $o -command] [dict get $o -onerror]]
     }
 
-    method OnLeft {room command stanza} {
+    method OnLeaveAnswer {room was command onerror stanza} {
+        if {![dict exists $Ending $room]} {
+            # Told already (CheckSettled, or another leave of ours).
+            $self Reply $command ""
+            return
+        }
+        set told [dict getdef $Ending $room ""]
+        dict unset Ending $room
+        set c [dict get [stanza_error $stanza] condition]
+        if {[xsearch $stanza -get @type] eq "result" || $told ne "" || $c in {item-not-found gone}} {
+            $self Ended $room [expr {$c eq "gone" ? "destroyed" : "left"}]
+            $self Reply $command ""
+            return
+        }
+        # No answer: whether the room took it is found at the next
+        # connection. A refusal: we are what we were.
+        if {[xsearch $stanza error -get @type] ne "wait" && $c ne "undefined-condition"} {
+            $self SetMember $room $was
+        }
+        $self Refuse $onerror [$self Words $stanza "The room kept us" \
+            {not-allowed "The room's only owner may not leave it"}]
+    }
+
+    # -- the end of a membership (since 1.4.3) ---------------------------------------
+    #
+    # However our membership of a room ends, the room is left behind the same
+    # way (Ended): its lobby and channels left, their bookmarks removed (a
+    # bookmark with autojoin would make us a member again in an open room, on
+    # any of our devices), the room forgotten, <Left> told with the reason.
+    # The channels' history stays. It ends by
+    #   - our own mux leave or mux destroy (Ending holds back what the lobby
+    #     says of it meanwhile, so it is told once);
+    #   - the lobby's word, live: our own presence there with affiliation
+    #     none or outcast, or its <destroy/> (OnOwnStanding, off muc's
+    #     muc:<OwnStanding>, which is about our own occupant alone);
+    #   - the service's word at a new connection: a room we were a member of
+    #     (MemberState, kept in the store) is asked for our <permissions/>
+    #     there, once (Check). The service tells a member present in no
+    #     channel nothing, so this is where it is heard of.
+    # Only a definite answer ends it: affiliation none or outcast, <gone/>,
+    # the service's <no-such-room/>. An error of any other kind, a rename
+    # (<redirect/>) or no answer changes nothing. While a room is asked,
+    # bookmarks does not join its channels by itself (HoldsJoin): in an open
+    # room that join would be a new membership.
+
+    # A guest's session is no membership (mux-0 8.1): nothing is kept of it.
+    method IsGuest {} {
+        expr {![catch {$client anonymous} anon] && $anon}
+    }
+
+    method MemberState {room} {
+        if {![info exists Members($room)]} {
+            set v ""
+            catch {set v [[$client store] module_get_text [$client account_id] mux_member $room]}
+            set Members($room) $v
+        }
+        return $Members($room)
+    }
+
+    method SetMember {room state} {
+        if {[$self MemberState $room] eq $state} return
+        set Members($room) $state
+        set acct [$client account_id]
+        [$client store] commit [list [expr {$state eq ""
+            ? [::tacky::core::storage::op_module_delete $acct mux_member $room]
+            : [::tacky::core::storage::op_module_put_text $acct mux_member $room $state]}]]
+    }
+
+    # The service said we are a member of the room $jid is, or belongs to.
+    method NoteMember {jid} {
+        set room [$self RoomOf $jid]
+        if {[$self IsGuest] || [dict exists $Ending $room]} return
+        set EndedEarly [lsearch -all -inline -not -exact $EndedEarly $room]
+        $self SetMember $room member
+    }
+
+    # muc: the room or channel $jid itself said how we stand in it, in a
+    # presence about our own occupant.
+    method OnOwnStanding {args} {
+        set jid [dict get $args -jid]
+        set aff [dict get $args -affiliation]
+        set c [$self ChannelOf $jid]
+        if {$c eq ""} return
+        set room [dict get $c room]
+        if {[dict get $args -destroyed]} {
+            if {$jid ne $room} return
+            set reason destroyed
+        } elseif {$aff in {owner admin member}} {
+            $self NoteMember $room
+            return
+        } elseif {$aff in {none outcast}} {
+            set reason [expr {$aff eq "outcast" ? "banned" : "removed"}]
+        } else {
+            return
+        }
+        if {[dict exists $Ending $room]} {
+            if {$jid eq $room} { dict set Ending $room $reason }
+            return
+        }
+        if {[$self MemberState $room] eq ""} return
+        if {$jid eq $room} {
+            $self Ended $room $reason
+        } elseif {![$client muc is_joined -jid $room]} {
+            # A channel's word is the channel's; with no lobby to hear it
+            # from, the room is asked.
+            $self Check $room
+        }
+    }
+
+    method OnReady {args} {
+        set Checking {}
+        set Held {}
+        set BookmarksIn 0
+        set EndedEarly {}
+        if {[$self IsGuest] || [catch {[$client store] module_prefix \
+                [$client account_id] mux_member} rows]} return
+        foreach {room state} $rows { $self Check $room }
+    }
+
+    # Ask ROOM whether we are still a member.
+    method Check {room} {
+        if {[dict exists $Checking $room]} return
+        set n [incr Seq]
+        dict set Checking $room $n
+        $client iq request -type get -to $room -timeout 30000 \
+            -payload [j permissions -ns $NS_PERM] -command [mymethod OnChecked $room $n]
+    }
+
+    method OnChecked {room n stanza} {
+        if {[dict getdef $Checking $room ""] ne $n} return
+        if {[xsearch $stanza -get @type] eq "result"} {
+            set p [::tacky::mux::permissions $stanza]
+            switch -- [if {$p ne ""} {dict get $p affiliation}] {
+                owner - admin - member { $self CheckSettled $room member }
+                none { $self CheckSettled $room removed }
+                outcast { $self CheckSettled $room banned }
+                default { $self CheckSettled $room "" }
+            }
+            return
+        }
+        if {[$self NoSuchRoom $stanza]} {
+            $self CheckSettled $room removed
+            return
+        }
+        switch -- [dict get [stanza_error $stanza] condition] {
+            gone { $self CheckSettled $room destroyed }
+            item-not-found {
+                # The lobby is hidden from us: from one who is banned from a
+                # public room, or from a member by its overwrites. Our
+                # subscriptions there are for members alone (forbidden).
+                $client iq request -type get -to $room -timeout 30000 \
+                    -payload [j subscriptions -ns $NS] -command [mymethod OnCheckedAgain $room $n]
+            }
+            default { $self CheckSettled $room "" }
+        }
+    }
+
+    method OnCheckedAgain {room n stanza} {
+        if {[dict getdef $Checking $room ""] ne $n} return
+        set out [expr {[xsearch $stanza -get @type] ne "result"
+            && ([$self NoSuchRoom $stanza] || [dict get [stanza_error $stanza] condition] eq "forbidden")}]
+        $self CheckSettled $room [if {$out} {string cat removed}]
+    }
+
+    # The service's own word that it has no such room for us.
+    method NoSuchRoom {stanza} {
+        expr {[xsearch $stanza error no-such-room -ns $NS] ne ""}
+    }
+
+    # What a room's answer says of us: member, a reason our membership
+    # ended, or "" for nothing definite.
+    method CheckSettled {room said} {
+        dict unset Checking $room
+        set state [$self MemberState $room]
+        if {$said eq "member"} {
+            $self NoteMember $room
+        } elseif {$said ne "" && $state ne ""} {
+            # A leave of ours the last stream never answered is done by this.
+            dict unset Ending $room
+            $self Ended $room [expr {$said eq "removed" && $state eq "leaving" ? "left" : $said}]
+        }
+        set held [dict getdef $Held $room {}]
+        dict unset Held $room
+        foreach jid $held { $client bookmarks AutojoinOne $jid }
+    }
+
+    method HoldsJoin {jid} {
+        foreach room [dict keys $Checking] {
+            if {![$self InRoom $room $jid]} continue
+            if {$jid ni [dict getdef $Held $room {}]} { dict lappend Held $room $jid }
+            return 1
+        }
+        return 0
+    }
+
+    # Whether $jid is ROOM or one of its channels: as learnt, else by a
+    # channel's shape (room.chan@service, mux-0 2).
+    method InRoom {room jid} {
+        if {$jid eq $room} { return 1 }
+        set c [$self ChannelOf $jid]
+        if {$c ne ""} { return [expr {[dict get $c room] eq $room}] }
+        expr {[jid domain $jid] eq [jid domain $room]
+            && [string first "[jid username $room]." [jid username $jid]] == 0}
+    }
+
+    # The bookmarks first, the room's mark last: ended halfway, the next
+    # start finds the mark and does it again. Each removal is kept until
+    # the server has it (bookmarks.tcl PendingAll).
+    method Ended {room reason} {
+        $self DropRoom $room
+        if {!$BookmarksIn && $room ni $EndedEarly} { lappend EndedEarly $room }
         $self Forget $room
-        $client emit mux <Left> -acc [$client bare] -room $room
-        $self Reply $command ""
+        $self SetMember $room ""
+        $client emit mux <Left> -acc [$client bare] -room $room -reason $reason
+    }
+
+    method DropRoom {room} {
+        foreach row [$client bookmarks Rows] {
+            set jid [dict get $row jid]
+            if {![$self InRoom $room $jid]} continue
+            $client bookmarks remove -jid $jid -onerror [list jlog warn]
+        }
+        foreach {jid nick} [$client muc Occupancies] {
+            if {[$self InRoom $room $jid] && ![$client muc IsLeaving $jid]} { $client muc leave -jid $jid }
+        }
+    }
+
+    # This stream's list is in: a bookmark another device added to a room
+    # that ended before it came goes too, ahead of the autojoins.
+    method OnBookmarks {args} {
+        if {[dict getdef $args -action ""] ne "clear" || $BookmarksIn} return
+        set BookmarksIn 1
+        set rooms $EndedEarly
+        set EndedEarly {}
+        foreach room $rooms { $self DropRoom $room }
     }
 
     method set_subscription {args} {
@@ -1747,6 +2028,7 @@ tacky::type tacky_mux {
     method OnPermissions {jid command stanza} {
         set p [::tacky::mux::permissions $stanza]
         if {$p eq ""} { set p [dict create version "" allow {} until 0 affiliation "" hats {}] }
+        if {[dict get $p affiliation] in {owner admin member}} { $self NoteMember $jid }
         $self TellPermissions [$self RoomOf $jid] $jid $p 0
         $self Reply $command $p
     }

@@ -5532,6 +5532,8 @@ tacky::type tacky_muc {
         }
 
         set joining [expr {![dict get $Rooms($roomJid) joined]}]
+        # Under our own nick, not on the word of a 110 alone (OwnStanding).
+        set ours [expr {$joining || $nick eq [dict get $Rooms($roomJid) nick]}]
 
         # Nick may have been rewritten by service (status 210)
         dict set Rooms($roomJid) nick $nick
@@ -5610,6 +5612,17 @@ tacky::type tacky_muc {
         # The join's roster came before the room said what we are in it.
         $self RetellCaps $roomJid $joining
         $self PublishStanza $roomJid $nick 1 $stanza
+        if {$ours} { $self OwnStanding $roomJid [dict get $occupant affiliation] }
+    }
+
+    # What the room said of our own standing in it, for mux (the end of a
+    # MUX membership): muc:<OwnStanding> -jid -affiliation -destroyed, from
+    # a presence of our own occupant in a room we are in or joining, never
+    # from another occupant's.
+    method OwnStanding {roomJid affiliation {destroyed 0}} {
+        if {[info exists Hidden($roomJid)]} return
+        $client bus publish muc:<OwnStanding> -jid $roomJid -affiliation $affiliation \
+            -destroyed $destroyed
     }
 
     # The raw presence, for a module reading its own elements in it
@@ -5748,7 +5761,9 @@ tacky::type tacky_muc {
             set altRoom [xsearch $destroyNode -get @jid]
             set destroyReason [xsearch $destroyNode reason -get body]
 
+            set ours [expr {$nick eq [dict get $Rooms($roomJid) nick]}]
             $self RoomDestroyed $roomJid $altRoom $destroyReason
+            if {$ours} { $self OwnStanding $roomJid none 1 }
             return
         }
 
@@ -5816,6 +5831,7 @@ tacky::type tacky_muc {
         }
 
         if {$isSelf} {
+            set ours [expr {$nick eq [dict get $Rooms($roomJid) nick]}]
             $self SelfLeft $roomJid \
                 [expr {![dict get $Rooms($roomJid) leaving]}] $codes
             # Put out for good: a subscription to the room goes with it
@@ -5824,6 +5840,10 @@ tacky::type tacky_muc {
                 $self RoomGone $roomJid banned
             } elseif {307 in $codes && !(333 in $codes)} {
                 $self RoomGone $roomJid kicked
+            }
+            # Put out for our affiliation (banned, or no member any more).
+            if {$ours && (301 in $codes || 321 in $codes)} {
+                $self OwnStanding $roomJid [dict get $occupant affiliation]
             }
             return
         }

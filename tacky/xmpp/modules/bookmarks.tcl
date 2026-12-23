@@ -1798,6 +1798,7 @@ tacky::type tacky_bookmarks {
             if {![dict get $row autojoin]} continue
             if {[$self InOrJoining [dict get $row jid]]} continue
             if {[$self CaptchaWaits [dict get $row jid]]} continue
+            if {[$self MuxHolds [dict get $row jid]]} continue
             $self Join [dict get $row jid] [dict get $row nick] [dict get $row password] 1
         }
     }
@@ -1811,8 +1812,15 @@ tacky::type tacky_bookmarks {
         if {$row eq ""} return
         if {![dict get $row autojoin]} return
         if {[$self InOrJoining $jid]} return
-        if {$gate && [$self CaptchaWaits $jid]} return
+        if {$gate && ([$self CaptchaWaits $jid] || [$self MuxHolds $jid])} return
         $self Join $jid [dict get $row nick] [dict get $row password] $gate
+    }
+
+    # Whether $jid is a channel of a MUX room being asked whether we are
+    # still a member (mux Check): mux has it joined once the room has
+    # answered, if we are.
+    method MuxHolds {jid} {
+        expr {[$client has mux] && [$client mux HoldsJoin $jid]}
     }
 
     # Whether room $jid's join CAPTCHA went to the user, on this stream or

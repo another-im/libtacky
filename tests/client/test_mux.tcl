@@ -30,6 +30,7 @@ set CMD_NS http://jabber.org/protocol/commands
 # answered. ::seen: TAG -> the iqs asked, in order.
 
 proc fake_reset {} {
+    set ::end_listens 0
     set ::handlers {}
     set ::answered {}
     set ::seen {}
@@ -615,14 +616,15 @@ test mux-delete-channel-refuses-the-room-itself \
     } -result {{ERROR: That is the room itself; mux destroy removes the room} 0 {} proj.dev@mux.test.example.com old proj.dev@mux.test.example.com}
 
 test mux-destroy-tells-the-room-gone \
-    {destroy sends <destroy/> to the room and tells <RoomChanged> gone and <Left>} \
+    {destroy sends <destroy/> to the room and tells <RoomChanged> gone and <Left> with reason destroyed} \
     {*}$m2_env -body {
         events RoomChanged
         events Left
         on destroy {apply {{iq p} { ok }}}
         call destroy -room $ROOM -reason done
-        list [dict get [lindex $::ev(RoomChanged) 0] -gone] [dict get [lindex $::ev(Left) 0] -room]
-    } -result {1 proj@mux.test.example.com}
+        list [dict get [lindex $::ev(RoomChanged) 0] -gone] [dict get [lindex $::ev(Left) 0] -room] \
+            [dict get [lindex $::ev(Left) 0] -reason]
+    } -result {1 proj@mux.test.example.com destroyed}
 
 # -- membership ---------------------------------------------------------------------
 
@@ -1363,6 +1365,326 @@ test mux-a-link-to-a-room-never-seen-asks-its-disco-info-and-joins-natively \
         list $before [expr {[lsearch $order info] < [lsearch $order join]}] [xsearch [Payload [asked join]] token -get body] \
             [xsearch $p -get @to] [xsearch $p x -ns http://jabber.org/protocol/muc password -get body]
     } -result {0 1 Zk3v proj@mux.test.example.com/Juliet {}}
+
+# -- the end of a membership (since 1.4.3) --------------------------------------
+
+set NOTES proj.notes@mux.test.example.com
+
+# ROOM known as MUX with its channel DEV, both joined and bookmarked, NOTES
+# (known by its shape alone) bookmarked, and a room of another name whose
+# bookmark nothing here may touch. ::server: the bookmarks the server has.
+proc end_setup {{native 1}} {
+    room_disco
+    # Our own account: a server with XEP-0402 bookmarks.
+    set info [dict get $::handlers info]
+    on info [list apply {{info iq p} {
+        if {[xsearch $iq -get @to] ni {"" user@test.example.com}} { return [{*}$info $iq $p] }
+        ok [j query -ns http://jabber.org/protocol/disco#info {
+            j identity -category pubsub -type pep
+            foreach f {urn:xmpp:bookmarks:1#compat http://jabber.org/protocol/pubsub#publish-options} { j feature -var $f }
+        }]
+    }} $info]
+    joined_answer
+    set ::server {}
+    on pubsub {apply {{iq p} {
+        if {[xsearch $p retract] ne ""} {
+            set ::server [lsearch -all -inline -not -exact $::server [xsearch $p retract item -get @id]]
+            return [ok]
+        }
+        if {[xsearch $p publish] ne ""} { return [ok] }
+        if {[xsearch $p items -get @node] ne "urn:xmpp:bookmarks:1"} { return {error item-not-found} }
+        ok [j pubsub -ns http://jabber.org/protocol/pubsub {
+            j items -node urn:xmpp:bookmarks:1 {
+                foreach b $::server {
+                    j item -id $b { j conference -ns urn:xmpp:bookmarks:1 -autojoin true }
+                }
+            }
+        }]
+    }}}
+    call room -jid $::DEV
+    if {$native} { call join -room $::ROOM }
+    foreach b [list $::ROOM $::DEV $::NOTES project@mux.test.example.com] {
+        lappend ::server $b
+        c bookmarks Put [dict create jid $b name "" autojoin 1 nick me password "" extensions ""]
+    }
+    # One listener a test, whichever round of it this is.
+    if {$::end_listens} { set ::ev(Left) {} } else { events Left; set ::end_listens 1 }
+}
+
+proc end_joined {jid {aff member}} {
+    c muc join -jid $jid -nick me
+    fake_run
+    standing $jid/me $aff
+}
+
+# Presence of JID (room/nick) with affiliation AFF, CODES and more: ours
+# with 110 among the codes.
+proc standing {jid aff args} {
+    set o [dict merge {codes 110 type "" kid ""} $args]
+    c.conn feed [j presence -from $jid {*}[expr {[dict get $o type] eq "" ? {} : [list -type [dict get $o type]]}] {
+        j x -ns http://jabber.org/protocol/muc#user {
+            j item -affiliation $aff -role [expr {[dict get $o type] eq "" ? "participant" : "none"}]
+            foreach code [dict get $o codes] { j status -code $code }
+            if {[dict get $o kid] ne ""} { j #as-is [dict get $o kid] }
+        }
+    }]
+}
+
+proc end_marks {} { lsort [lmap r [c bookmarks Rows] { jid username [dict get $r jid] }] }
+proc end_left {} { lmap e $::ev(Left) { list [jid username [dict get $e -room]] [dict get $e -reason] } }
+
+# The rooms a presence of ours went to since the Nth stanza written.
+proc end_presences {n type} {
+    lsort -unique [lmap st [lrange [c.conn get_written] $n end] {
+        if {[dict get $st tag] ne "presence" || [xsearch $st -get @to] eq ""
+                || [xsearch $st -get @type] ne $type} continue
+        jid username [jid bare [xsearch $st -get @to]]
+    }]
+}
+
+# The service's answer to our <permissions/> with affiliation AFF.
+proc end_perms {aff} {
+    on permissions [list apply {{aff iq p} {
+        ok [j permissions -ns $::NS_PERM -version p-9 -allow view -affiliation $aff]
+    }} $aff]
+}
+proc no_such_room {} { j no-such-room -ns $::NS }
+
+test mux-leave-leaves-the-lobby-and-removes-the-bookmarks \
+    {issue #136: after <leave/> in an open room the lobby and the channels are left, their bookmarks removed here and on the server, another room's kept, the history kept, and <Left> told once with reason left, though the lobby said our affiliation is none first} \
+    {*}$m2_env -body {
+        end_setup
+        end_joined $ROOM
+        end_joined $DEV
+        c.conn feed [j message -from $ROOM/juliet -type groupchat -id h1 { j body -body hello }]
+        on leave {apply {{iq p} { standing $::ROOM/me none; ok }}}
+        set n [llength [c.conn get_written]]
+        set r [call leave -room $ROOM]
+        fake_run
+        list $r [end_left] [end_marks] $::server [end_presences $n unavailable] \
+            [llength [dict get [c message messagestore get latest $ROOM?join] messages]] [c mux MemberState $ROOM]
+    } -result {{} {{proj left}} project project@mux.test.example.com {proj proj.dev} 1 {}}
+
+test mux-leave-refused-keeps-everything \
+    {the only owner's refused leave keeps the bookmarks, the lobby and the membership's mark} \
+    {*}$m2_env -body {
+        end_setup
+        end_joined $ROOM owner
+        on leave {apply {{iq p} { list error not-allowed }}}
+        set r [call leave -room $ROOM]
+        list $r [end_left] [end_marks] [c muc is_joined -jid $ROOM] [c mux MemberState $ROOM]
+    } -result {{ERROR: The room's only owner may not leave it} {} {proj proj.dev proj.notes project} 1 member}
+
+test mux-leave-of-a-room-that-no-longer-knows-us \
+    {issue #143: item-not-found or gone answers the leave as done: no error, <Left>, the bookmarks gone} \
+    {*}$m2_env -body {
+        set out {}
+        foreach c {item-not-found gone} {
+            end_setup
+            on leave [list apply {{c iq p} { list error $c "No such room" }} $c]
+            lappend out [call leave -room $ROOM] [end_left] [end_marks]
+        }
+        set out
+    } -result {{} {{proj left}} project {} {{proj destroyed}} project}
+
+test mux-leave-cut-short-is-found-at-the-next-start \
+    {issue #136: the app ends after the service took the <leave/> and before its answer: at the next stream no channel is joined before the room has said whether we are a member, none after it said no, the bookmarks go, and <Left> says left} \
+    {*}$m2_env -body {
+        end_setup
+        c mux leave -room $ROOM
+        set state [c mux MemberState $ROOM]
+        # The answer never comes; the next start.
+        foreach st [c.conn get_written] {
+            if {[dict get $st tag] eq "iq" && [TagOf $st] eq "leave"} { lappend ::answered [xsearch $st -get @id] }
+        }
+        c bus publish <Disconnect>
+        set ::ev(Left) {}
+        end_perms none
+        set hold [dict get $::handlers permissions]
+        dict unset ::handlers permissions
+        set n [llength [c.conn get_written]]
+        c bus publish <Ready>
+        # The bookmarks' answer comes first, the room's after it.
+        foreach st [lrange [c.conn get_written] $n end] {
+            if {[dict get $st tag] ne "iq" || [TagOf $st] ne "pubsub"
+                    || [xsearch $st pubsub items -get @node] ne "urn:xmpp:bookmarks:1"} continue
+            lappend ::answered [xsearch $st -get @id]
+            Reply $st [{*}[dict get $::handlers pubsub] $st [Payload $st]]
+        }
+        set held [end_presences $n ""]
+        dict set ::handlers permissions $hold
+        fake_run
+        list $state $held [end_presences $n ""] [end_left] [end_marks] $::server
+    } -result {leaving {} {} {{proj left}} project project@mux.test.example.com}
+
+test mux-still-a-member-joins-after-the-answer \
+    {at a new stream a room that still has us is asked once, its channels join by their bookmarks once it answered, and nothing is told} \
+    {*}$m2_env -body {
+        end_setup
+        end_perms member
+        set n [llength [c.conn get_written]]
+        c bus publish <Ready>
+        fake_run
+        list [llength [dict get $::seen permissions]] [end_left] [end_marks] \
+            [lsearch -all -inline [lsort [lmap {jid nick} [c muc Occupancies] { jid username $jid }]] proj*]
+    } -result {1 {} {proj proj.dev proj.notes project} {proj proj.dev}}
+
+test mux-an-ended-membership-is-found-at-the-next-connection \
+    {issue #143: with nothing heard live, the room's answer at the next stream ends it: affiliation none, <no-such-room/>, outcast, gone; a room hidden from us (item-not-found) ends only when our subscriptions there are forbidden too} \
+    {*}$m2_env -body {
+        set out {}
+        foreach {perms subs} {
+            {ok none} {}
+            {error item-not-found "No such room" no-such-room} {}
+            {ok outcast} {}
+            {error gone} {}
+            {error item-not-found} {error forbidden}
+        } {
+            end_setup
+            on permissions [list apply {{a iq p} {
+                if {[lindex $a 0] eq "ok"} {
+                    return [ok [j permissions -ns $::NS_PERM -version p-9 -allow view -affiliation [lindex $a 1]]]
+                }
+                if {[lindex $a 3] ne ""} { lset a 3 [no_such_room] }
+                set a
+            }} $perms]
+            on subscriptions [list apply {{a iq p} { set a }} $subs]
+            c bus publish <Ready>
+            fake_run
+            lappend out [list {*}[end_left] [end_marks]]
+        }
+        set out
+    } -result {{{proj removed} project} {{proj removed} project} {{proj banned} project} {{proj destroyed} project} {{proj removed} project}}
+
+test mux-an-unsure-answer-removes-nothing \
+    {issue #143: an error that is no definite word (service down, no answer, a rename, a server's forbidden, an item-not-found that is not the service's while our subscriptions answer or fail otherwise, permissions naming no affiliation) keeps the bookmarks and the mark, tells nothing, and the channels join} \
+    {*}$m2_env -body {
+        set out {}
+        foreach {perms subs} {
+            {error service-unavailable} {}
+            {error remote-server-timeout} {}
+            {error remote-server-not-found} {}
+            {error redirect} {}
+            {error forbidden} {}
+            {error not-allowed} {}
+            {error item-not-found} {error service-unavailable}
+            {error item-not-found} {error item-not-found}
+            {error item-not-found} ok
+            ok {}
+        } {
+            end_setup
+            on permissions [list apply {{a iq p} {
+                if {$a eq "ok"} { return [ok [j permissions -ns $::NS_PERM -version p-9 -allow view]] }
+                set a
+            }} $perms]
+            on subscriptions [list apply {{a iq p} {
+                if {$a eq "ok"} { return [ok [j subscriptions -ns $::NS]] }
+                set a
+            }} $subs]
+            c bus publish <Ready>
+            fake_run
+            lappend out [list [end_left] [llength [end_marks]] [c mux MemberState $ROOM] \
+                [expr {$ROOM in [c muc Occupancies]}]]
+        }
+        lsort -unique $out
+    } -result {{{} 4 member 1}}
+
+test mux-a-bookmark-another-device-added-goes-with-the-room \
+    {a room found ended before this stream's bookmark list is in: a channel's bookmark only the server had is removed as the list comes, never joined} \
+    {*}$m2_env -body {
+        end_setup
+        end_perms none
+        lappend ::server proj.late@mux.test.example.com
+        set pubsub [dict get $::handlers pubsub]
+        set n [llength [c.conn get_written]]
+        c bus publish <Ready>
+        foreach st [lrange [c.conn get_written] $n end] {
+            if {[dict get $st tag] ne "iq" || [TagOf $st] ne "permissions"} continue
+            lappend ::answered [xsearch $st -get @id]
+            Reply $st [{*}[dict get $::handlers permissions] $st [Payload $st]]
+        }
+        fake_run
+        list [end_left] [end_marks] $::server [end_presences $n ""]
+    } -result {{{proj removed}} project project@mux.test.example.com {}}
+
+test mux-removed-banned-or-destroyed-live \
+    {issue #143: the lobby's word about our own occupant ends the membership at once: affiliation none in an open room (still present), 321, 301, <destroy/>; the bookmarks go, <Left> has the reason, once} \
+    {*}$m2_env -body {
+        set out {}
+        foreach {aff how} [list \
+                none {} \
+                none {codes {110 321} type unavailable} \
+                outcast {codes {110 301} type unavailable} \
+                none [list type unavailable kid [j destroy]]] {
+            end_setup
+            end_perms member
+            c bus publish <Ready>
+            fake_run
+            end_joined $ROOM
+            end_joined $DEV
+            standing $ROOM/me $aff {*}$how
+            fake_run
+            lappend out [list {*}[end_left] [end_marks] $::server]
+            c bus publish <Disconnect>
+            foreach {jid nick} [c muc Occupancies] { standing $jid/me none type unavailable }
+        }
+        set out
+    } -result {{{proj removed} project project@mux.test.example.com} {{proj removed} project project@mux.test.example.com} {{proj banned} project project@mux.test.example.com} {{proj destroyed} project project@mux.test.example.com}}
+
+test mux-nobody-else-removes-us \
+    {another occupant's presence (with a forged 110, affiliation none or outcast, a <destroy/>), one from a JID that is no lobby of ours, a `left` event from an occupant or naming us, a kick (307) and a channel's own destroy end nothing} \
+    {*}$m2_env -body {
+        end_setup
+        end_joined $ROOM
+        end_joined $DEV
+        standing $ROOM/mallory none codes {} type unavailable kid [j destroy]
+        end_joined $ROOM
+        standing $ROOM/mallory outcast codes {301} type unavailable
+        standing $ROOM/mallory none codes {}
+        standing proj@evil.example/me none
+        standing proj@evil.example/me none type unavailable kid [j destroy]
+        foreach from [list $ROOM/mallory proj@evil.example mallory@evil.example/x] {
+            c.conn feed [j message -type groupchat -from $from {
+                j event -ns $::NS -type left
+                j occupant-id -ns urn:xmpp:occupant-id:0 -id dd72603dXh3o
+            }]
+        }
+        standing $DEV/me none type unavailable kid [j destroy]
+        standing $ROOM/me member codes {110 307} type unavailable
+        fake_run
+        set a [list [end_left] [c mux MemberState $ROOM] [expr {"proj" in [end_marks]}]]
+        end_joined $ROOM
+        standing $ROOM/mallory none codes {110}
+        lappend a [end_left] [c mux MemberState $ROOM]
+    } -result {{} member 1 {} member}
+
+test mux-a-channel-that-put-us-out-has-the-room-asked \
+    {in a channel but not in the lobby, the channel's 321 with affiliation none does not end the membership by itself: the room is asked, and its answer does; an answer naming us a member does not} \
+    {*}$m2_env -body {
+        set out {}
+        foreach aff {member none} {
+            end_setup
+            end_perms $aff
+            end_joined $DEV
+            standing $DEV/me none codes {110 321} type unavailable
+            set before [end_left]
+            fake_run
+            lappend out $before [end_left] [xsearch [asked permissions] -get @to]
+        }
+        set out
+    } -result {{} {} proj@mux.test.example.com {} {{proj removed}} proj@mux.test.example.com}
+
+test mux-a-room-only-joined-by-muc-is-a-membership \
+    {the lobby joined as a XEP-0045 room and saying we are a member is kept as a membership, so its end is found later; affiliation none in a room we were never a member of tells nothing} \
+    {*}$m2_env -body {
+        end_setup 0
+        end_joined $ROOM none
+        set a [list [c mux MemberState $ROOM] [end_left]]
+        standing $ROOM/me member
+        lappend a [c mux MemberState $ROOM]
+        standing $ROOM/me none
+        lappend a [end_left]
+    } -result {{} {} member {{proj removed}}}
 
 cleanupTests
 

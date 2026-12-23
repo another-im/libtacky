@@ -10638,7 +10638,7 @@
         },
         "leave": {
           "kind": "request",
-          "doc": "End our membership of a MUX room (<leave/>); the room's only owner may not.",
+          "doc": "End our membership of a MUX room (<leave/>); the room's only owner may not. Since 1.4.3, on every join model, the lobby and the room's channels are left and the bookmarks of all of them removed too, so the account stays out on all its devices (chats and their history stay on the device), and a room that no longer knows us ends the same way: <Left>, no error.",
           "since": "1.3.0-rc1",
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
@@ -10897,10 +10897,11 @@
           }
         },
         "Left": {
-          "doc": "Our membership of a MUX room ended through mux leave, or the room was destroyed.",
+          "doc": "Our membership of a MUX room ended: through mux leave or mux destroy, or (since 1.4.3) by somebody else, told live by the room's lobby or found at the next connection, where every room we were a member of is asked once. The room's channels are left and their bookmarks removed by then. A room whose service gives no definite answer is not told.",
           "since": "1.3.0-rc1",
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account the event is about."},
+            "reason": {"type": "string", "required": true, "doc": "Since 1.4.3: `left` (mux leave), `removed` (no member any more: an admin took us off, or another device of ours left), `banned` or `destroyed`. Found only at the next connection, a ban from a public room reads `removed`."},
             "room": {"type": "jid", "required": true, "doc": "The room's JID."}
           }
         },
