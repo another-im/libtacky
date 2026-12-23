@@ -38,6 +38,21 @@ set en_env [tacky_env -mock conn -account $acc -extra-setup {
     unset -nocomplain ::en_alerts
 }]
 
+# bob's presence and our own, as the room sends them at a join.
+proc en_presences {} {
+    $::_client conn feed [j presence -from $::ROOM/bob {
+        j occupant-id -ns urn:xmpp:occupant-id:0 -id occ-bob
+        j x -ns http://jabber.org/protocol/muc#user { j item -role participant -affiliation member }
+    }]
+    $::_client conn feed [j presence -from $::ROOM/me {
+        j occupant-id -ns urn:xmpp:occupant-id:0 -id occ-me
+        j x -ns http://jabber.org/protocol/muc#user {
+            j item -role participant -affiliation member -jid user@test.example.com/res
+            j status -code 110
+        }
+    }]
+}
+
 # Join the room as `me` with occupant id occ-me; the room vouches for ids.
 proc en_join {} {
     $::_client conn configure -bound-jid user@test.example.com/res
@@ -57,17 +72,7 @@ proc en_join {} {
             }
         }
     }]
-    $::_client conn feed [j presence -from $::ROOM/bob {
-        j occupant-id -ns urn:xmpp:occupant-id:0 -id occ-bob
-        j x -ns http://jabber.org/protocol/muc#user { j item -role participant -affiliation member }
-    }]
-    $::_client conn feed [j presence -from $::ROOM/me {
-        j occupant-id -ns urn:xmpp:occupant-id:0 -id occ-me
-        j x -ns http://jabber.org/protocol/muc#user {
-            j item -role participant -affiliation member -jid user@test.example.com/res
-            j status -code 110
-        }
-    }]
+    en_presences
     $::_client omemo set_enabled -jid $::ROOM -value 0
     set ::en_alerts {}
 }
@@ -263,5 +268,259 @@ test edit-notify-a-silenced-room-tells-nothing {a room silenced (no mentions thr
         en_fix ev-e1 ev-m1 "me the meeting is on monday" [en_mention]
         list [en_flag "me the meeting is on monday"] [en_tally] $::en_alerts
     } -result {mention {1 1 1} {}}
+
+# --- The room's disco#info still out; its archive ----------------------------
+# On a new stream a correction with an occupant id waits for the room's
+# disco#info (issue #102); a catch-up tells of the unread rows itself.
+
+# The stream lost and a new one up, in the room again; its disco#info out.
+proc en_rejoin {} {
+    $::_client conn fire_interrupted "connection reset"
+    $::_client conn fire_ready 0
+    update
+    $::_client muc join -jid $::ROOM -nick me
+    en_presences
+    update
+}
+# Its answer: as en_join's, and an archive (XEP-0313).
+proc en_info {} {
+    foreach st [$::_client conn get_written] {
+        if {[dict get $st tag] eq "iq" && [xsearch $st -get @to] eq $::ROOM
+                && [xsearch $st query -ns http://jabber.org/protocol/disco#info] ne ""} {
+            set q $st
+        }
+    }
+    $::_client conn feed [j iq -type result -from $::ROOM -id [xsearch $q -get @id] {
+        j query -ns http://jabber.org/protocol/disco#info {
+            j identity -category conference -type text
+            foreach f {http://jabber.org/protocol/muc urn:xmpp:occupant-id:0 urn:xmpp:sid:0 urn:xmpp:mam:2} {
+                j feature -var $f
+            }
+        }
+    }]
+    update
+}
+proc en_query {} {
+    set iq [tacky_room_query $::ROOM]
+    if {$iq eq "" || [tacky_mam_answered $iq]} { return "" }
+    return $iq
+}
+# bob's message $id in the room's archive, stamped now; $names as en_fix's.
+proc en_archived {id body {extra {}} {names ""}} {
+    set stamp [en_stamp]
+    # The next one's stamp is a later one.
+    after 2
+    set node [j message -type groupchat -from $::ROOM/bob -id $id \
+        "[list j stanza-id -ns urn:xmpp:sid:0 -id $id -by $::ROOM]
+         $extra
+         [if {$names ne ""} {list j replace -ns urn:xmpp:message-correct:0 -id $names}]
+         [list j occupant-id -ns urn:xmpp:occupant-id:0 -id occ-bob]
+         [list j body -body $body]"]
+    j result -ns urn:xmpp:mam:2 -id $id {
+        j forwarded -ns urn:xmpp:forward:0 {
+            j delay -ns urn:xmpp:delay -stamp $stamp
+            j #as-is $node
+        }
+    }
+}
+# The room's catch-up: the pages it asks answered with $args in turn (the
+# newest page first, then the walk from what we have), then nothing more;
+# the account's own archive, which goes before the walk, empty; its read
+# points in.
+proc en_catchup {args} {
+    set last [expr {[llength $args] - 1}]
+    for {set i 0} {$i <= $last} {incr i} {
+        set iq [en_query]
+        if {$iq eq ""} { error "the room's archive was not asked for page $i" }
+        tacky_mam_answer $iq [lindex $args $i] [expr {$i == $last ? "true" : "false"}]
+        tacky_mam_until_quiet tacky_account_query {apply {{iq} { tacky_mam_answer $iq {} true }}}
+    }
+    tacky_mam_until_quiet en_query {apply {{iq} { tacky_mam_answer $iq {} true }}}
+    $::_client bus publish message:<ReadPointsIn>
+    update
+}
+# Rows from before this device's first connect alert no one: let these.
+proc en_no_floor {} {
+    [$::_client cget -owner] setting set -key notify_floor -value 1
+}
+
+foreach late {0 1} {
+    test edit-notify-a-correction-that-waited-names-us-late$late "a correction that names us in a message read, [expr {$late ? {over an hour late, } : {}}]come before the room's disco#info answered on the new stream: a mention once it did, told and counted" \
+        {*}$en_env -body {
+            en_join
+            en_say ev-m1 "the meeting is on monday"
+            en_read "the meeting is on monday"
+            en_rejoin
+            if {$::late} { en_skew $HOUR }
+            en_fix ev-e1 ev-m1 "me the meeting is on monday" [en_mention]
+            set waiting [en_tally]
+            en_info
+            list $waiting [en_flag "me the meeting is on monday"] [en_tally] $::en_alerts
+        } -result {{0 0 0} mention {1 1 1} {{{me the meeting is on monday} 1 1 1}}}
+}
+
+test edit-notify-a-correction-that-waited-drops-the-mention {an unread message that named us, corrected to name nobody before the room's disco#info answered, is no mention once it did} \
+    {*}$en_env -body {
+        en_join
+        en_say ev-m1 "me: the meeting is on monday" [en_mention]
+        en_rejoin
+        en_fix ev-e1 ev-m1 "the meeting is on monday"
+        en_info
+        list [en_tally] [dict exists [en_row "the meeting is on monday"] mentions]
+    } -result {{1 0 0} 0}
+
+foreach {mode muted alert} {mentions 1 {0 0 1} all 0 {0 0 1}} {
+    test edit-notify-a-catchup-tells-a-corrected-message-once-$mode "a message and the correction that names us in it, both on a catch-up's page, are one alert, the message's ($mode)" \
+        {*}$en_env -body {
+            en_no_floor
+            en_join
+            if {!$::muted} { tacky notify set -acc $acc -chat $RCHAT -muted 0 }
+            en_say ev-m0 "zero"
+            en_read "zero"
+            en_rejoin
+            en_info
+            en_catchup [list [en_archived ev-m1 "the meeting is on monday"] \
+                [en_archived ev-e1 "me the meeting is on monday" [en_mention] ev-m1]]
+            list [en_tally] $::en_alerts
+        } -result [list {1 1 0} [list [list "me the meeting is on monday" {*}$alert]]]
+
+    test edit-notify-a-correction-on-an-earlier-page-$mode "a catch-up that reads the correction that names us on its first page, the newest, and its message on the walk after it: one row, one alert, a mention ($mode)" \
+        {*}$en_env -body {
+            en_no_floor
+            en_join
+            if {!$::muted} { tacky notify set -acc $acc -chat $RCHAT -muted 0 }
+            en_say ev-m0 "zero"
+            en_read "zero"
+            en_rejoin
+            en_info
+            set m [en_archived ev-m1 "the meeting is on monday"]
+            set e [en_archived ev-e1 "me the meeting is on monday" [en_mention] ev-m1]
+            en_catchup [list $e] [list $m $e]
+            list [lmap r [en_rows] { dict get $r content body }] [en_tally] $::en_alerts
+        } -result [list {zero {me the meeting is on monday}} {1 1 0} [list [list "me the meeting is on monday" {*}$alert]]]
+
+    test edit-notify-a-live-edit-told-is-not-told-again-$mode "a correction of an unread message told live is not told again by the next stream's catch-up ($mode)" \
+        {*}$en_env -body {
+            en_no_floor
+            en_join
+            if {!$::muted} { tacky notify set -acc $acc -chat $RCHAT -muted 0 }
+            en_say ev-m1 "the meeting is on monday"
+            set ::en_alerts {}
+            en_fix ev-e1 ev-m1 "me the meeting is on monday" [en_mention]
+            # Past the burst of corrections one alert stands for.
+            en_skew [expr {6 * 60000}]
+            en_rejoin
+            en_info
+            en_catchup [list [en_archived ev-m2 "other"]]
+            lsearch -all -inline -index 0 $::en_alerts "me *"
+        } -result {{{me the meeting is on monday} 1 1 1}}
+}
+
+test edit-notify-a-correction-before-the-page-paged-back {a room's newest page holds the correction that names us and the page the view pages back into its message: a mention, counted; paging back alerts no one, the next catch-up once} \
+    {*}$en_env -body {
+        en_no_floor
+        en_join
+        en_rejoin
+        en_info
+        set m [en_archived ev-m1 "the meeting is on monday"]
+        set e [en_archived ev-e1 "me the meeting is on monday" [en_mention] ev-m1]
+        tacky_mam_answer [en_query] [list $e [en_archived ev-m2 "other"]] false
+        tacky_mam_until_quiet en_query {apply {{iq} { tacky_mam_answer $iq {} true }}}
+        set before [en_tally]
+        tacky message history -acc $acc -chat $RCHAT -limit 10 \
+            -before [dict get [en_row "other"] timestamp] -command {apply {{r} {}}}
+        update
+        tacky_mam_answer [en_query] [list $m] true
+        set paged [list [lmap r [en_rows] { dict get $r content body }] [en_tally] $::en_alerts]
+        for {set n 0} {$n < 2} {incr n} {
+            en_rejoin
+            en_info
+            en_catchup {}
+        }
+        list $before $paged $::en_alerts
+    } -result {{1 0 0} {{{me the meeting is on monday} other} {2 1 0} {}} {{{me the meeting is on monday} 0 0 1}}}
+
+test edit-notify-a-catchup-tells-the-edit-of-a-message-passed {a message told already, still unread, corrected while we were away to name us: the catch-up tells it once, as the edit it is} \
+    {*}$en_env -body {
+        en_no_floor
+        en_join
+        tacky notify set -acc $acc -chat $RCHAT -muted 0
+        en_say ev-m1 "the meeting is on monday"
+        en_say ev-m2 "other"
+        set ::en_alerts {}
+        en_rejoin
+        en_info
+        en_catchup [list [en_archived ev-e1 "me the meeting is on monday" [en_mention] ev-m1]]
+        set once $::en_alerts
+        en_rejoin
+        en_info
+        en_catchup {}
+        list $once [expr {$::en_alerts eq $once}]
+    } -result {{{{me the meeting is on monday} 1 1 1}} 1}
+
+# --- A correction that says less than the message ----------------------------
+
+test edit-notify-a-typo-fixed-with-no-markup {many clients correct with the words and <replace/> alone: an unread message that named us still does while the words of the mention stand, the row's mentions moved with them} \
+    {*}$en_env -body {
+        en_join
+        en_say ev-m1 "me come here" [en_mention]
+        set before [en_tally]
+        en_fix ev-e1 ev-m1 "hey me come here!"
+        set m [lindex [dict get [en_row "hey me come here!"] mentions] 0]
+        set moved [list [en_tally] [dict get $m begin] [dict get $m end]]
+        en_fix ev-e2 ev-m1 "hey men, come here!"
+        list $before $moved [en_tally] [dict exists [en_row "hey men, come here!"] mentions]
+    } -result {{1 1 0} {{1 1 0} 4 6} {1 0 0} 0}
+
+test edit-notify-a-correction-that-names-another {a correction that marks its mentions is taken at its word: ours is gone though the words stand} \
+    {*}$en_env -body {
+        en_join
+        en_say ev-m1 "me and bob" [en_mention]
+        en_fix ev-e1 ev-m1 "me and bob!" [list j reference -ns urn:xmpp:reference:0 \
+            -type mention -begin 7 -end 10 -uri xmpp:$ROOM/bob]
+        list [en_tally] [lmap m [dict get [en_row "me and bob!"] mentions] { dict get $m uri }]
+    } -result {{1 0 0} xmpp:room@muc.example.com/bob}
+
+test edit-notify-a-correction-that-leaves-out-the-reply {a reply to us corrected with no <reply/> is a reply to us still, and one corrected with it again is no news} \
+    {*}$en_env -body {
+        en_join
+        en_own ev-a1 "who brings the cake?"
+        set quote "> me:\n> who brings the cake?\n"
+        en_say ev-r1 "${quote}I do" [en_reply_to ev-a1 $quote]
+        set tallies [list [en_tally]]
+        set ::en_alerts {}
+        en_fix ev-e1 ev-r1 "I do!"
+        lappend tallies [en_tally]
+        en_fix ev-e2 ev-r1 "${quote}I do!!" [en_reply_to ev-a1 $quote]
+        lappend tallies [en_tally]
+        list $tallies $::en_alerts
+    } -result {{{1 1 0} {1 1 0} {1 1 0}} {}}
+
+# --- Named, then not ---------------------------------------------------------
+
+test edit-notify-named-then-not-is-read-again {a message read, corrected to name us and then back to what was read: no mention, and nothing left to read} \
+    {*}$en_env -body {
+        en_join
+        en_say ev-m1 "the meeting is on monday"
+        en_read "the meeting is on monday"
+        en_fix ev-e1 ev-m1 "me the meeting is on monday" [en_mention]
+        set named [en_tally]
+        en_fix ev-e2 ev-m1 "the meeting is on monday"
+        list $named [en_flag "the meeting is on monday"] [en_tally] [en_entry] [llength $::en_alerts]
+    } -result {{1 1 1} - {0 0 0} {0 0 0} 1}
+
+test edit-notify-named-then-not-but-rewritten {a message read, corrected to name us and then to name nobody with other words than were read: unread again as `changed`, over an hour later as `late`, and no mention} \
+    {*}$en_env -body {
+        en_join
+        foreach n {1 2} {
+            en_say ev-m$n "meeting $n is on monday"
+            en_read "meeting $n is on monday"
+            en_fix ev-a$n ev-m$n "me meeting $n is on monday" [en_mention]
+        }
+        en_fix ev-b1 ev-m1 "meeting 1 is not on monday"
+        en_skew $HOUR
+        en_fix ev-b2 ev-m2 "meeting 2 is on monday"
+        list [en_flag "meeting 1 is not on monday"] [en_flag "meeting 2 is on monday"] [en_tally] [en_entry]
+    } -result {changed late {2 0 2} {2 0 2}}
 
 cleanupTests

@@ -2196,6 +2196,15 @@ tacky::type tacky_messagestore {
         expr {[$db changes] > 0}
     }
 
+    # The row at $ts, unread again as a `mention`, names us no more: unread
+    # again for $reason (`late` or `changed`) from now on, or "" for read.
+    method lowerUnreadAgain {chatJid ts reason} {
+        set ts [Int $ts]
+        $db eval {UPDATE chat_message SET unread_again=$reason
+            WHERE account_id=$account AND chat_jid=$chatJid AND timestamp=$ts
+              AND unread_again='mention'}
+    }
+
     # Whether the row at $ts names us (mentions_me), as a correction of it
     # says (message.tcl ApplyEditVerdict); 1 when that changed it.
     method setMentionsMe {chatJid ts value} {
@@ -3170,7 +3179,7 @@ tacky::type tacky_messagestore {
                         WHERE account_id=$account AND chat_jid=$chatJid AND timestamp=$targetTs}
                     continue
                 }
-                if {$col ni {location contact poll spans quick}} continue
+                if {$col ni {location contact poll spans quick mentions}} continue
                 if {$col eq "quick"} { set val [QuickStamped $val $ts $clock] }
                 $db eval "UPDATE chat_message SET $col=\$val WHERE account_id=\$account
                     AND chat_jid=\$chatJid AND timestamp=\$targetTs"
@@ -3188,12 +3197,12 @@ tacky::type tacky_messagestore {
         set out ""
         $db eval {SELECT body, raw_xml, edited_ts, edited_clock, edited_after,
                 encryption, sender_fp, omemo_profiles, location, contact, poll, spans, quick,
-                reply_fallback, spoiler, spoiler_hint
+                mentions, reply_fallback, spoiler, spoiler_hint
             FROM chat_message WHERE account_id=$account AND chat_jid=$chatJid
               AND timestamp=$targetTs AND kind='message'} r {
             set out [dict create]
             foreach c {body raw_xml edited_ts edited_clock edited_after encryption
-                    sender_fp omemo_profiles location contact poll spans quick reply_fallback
+                    sender_fp omemo_profiles location contact poll spans quick mentions reply_fallback
                     spoiler spoiler_hint} {
                 dict set out $c $r($c)
             }
@@ -3231,7 +3240,7 @@ tacky::type tacky_messagestore {
                     edited_after=$v(edited_after), encryption=$v(encryption),
                     sender_fp=$v(sender_fp), omemo_profiles=$v(omemo_profiles),
                     location=$v(location), contact=$v(contact), poll=$v(poll),
-                    spans=$v(spans), quick=$v(quick), reply_fallback=$v(reply_fallback),
+                    spans=$v(spans), quick=$v(quick), mentions=$v(mentions), reply_fallback=$v(reply_fallback),
                     spoiler=$v(spoiler), spoiler_hint=$v(spoiler_hint)
                 WHERE account_id=$account AND chat_jid=$chatJid AND timestamp=$targetTs}
             set out $targetTs
@@ -3282,7 +3291,7 @@ tacky::type tacky_messagestore {
     # poll's question, options and settings and the place's other fields
     # as they were, and nothing else in the correction but its spans.
     proc NoRevisionChange {oldPoll oldLocation columns} {
-        set other [dict keys [dict remove $columns poll location spans quick]]
+        set other [dict keys [dict remove $columns poll location spans quick mentions]]
         if {[llength $other]} { return 0 }
         if {[dict exists $columns poll]} {
             if {[dict exists $columns location]} { return 0 }

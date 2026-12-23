@@ -1081,4 +1081,101 @@ test mentions-send-plain-nick-leaves-groups-and-chats \
         lappend a [xsearch $st body -get body]
     } -result {{Bob: and @all look} {{start 9 end 13 type urn:xmpp:mentions:0#channel} {begin 9 end 13 mentions urn:xmpp:mentions:0#channel}} {@bob hi}}
 
+# --- message edit ------------------------------------------------------------
+
+# The last <message/> written, and its mentions as {begin end uri} of its
+# references, the {begin end} of its XEP-0513 0.1.0 mentions and the
+# {start end} of its 0.1.1 ones.
+proc mn_last_message {} {
+    foreach st [$::_client conn get_written] {
+        if {[dict get $st tag] eq "message"} { set last $st }
+    }
+    return $last
+}
+proc mn_wire {st} {
+    list [lmap r [xsearch $st reference -ns urn:xmpp:reference:0] {
+        list [xsearch $r -get @begin] [xsearch $r -get @end] [xsearch $r -get @uri]
+    }] [lmap m [xsearch $st mention -ns urn:xmpp:mentions:0] {
+        list [xsearch $m -get @begin] [xsearch $m -get @end]
+    }] [lmap s [xsearch $st markup -ns urn:xmpp:markup:0 span] {
+        list [xsearch $s -get @start] [xsearch $s -get @end]
+    }]
+}
+proc mn_row_mentions {jid} {
+    lmap m [dict getdef [lindex [mn_latest $jid] end] mentions {}] {
+        list [dict get $m begin] [dict get $m end] [dict get $m uri]
+    }
+}
+
+test mentions-edit-sends-those-that-still-stand \
+    {message edit carries the message's mentions whose words the new text still has, moved to where they are now, as a send marks them; one whose words are gone is dropped from the wire and the row, by each edit in turn} \
+    {*}$common -body {
+        $::_client omemo set_enabled -jid alice@example.com -value 0
+        tacky message send -acc $acc -chat alice@example.com -body "hi Bob and Carol" \
+            -mentions [list [dict create begin 3 end 6 uri xmpp:bob@example.com] \
+                            [dict create begin 11 end 16 uri xmpp:carol@example.com]]
+        set id [dict get [lindex [mn_latest alice@example.com] end] id]
+        set out {}
+        foreach body {"hello Bob, and Carol!" "Carol, hello!" "Caroline, hello!"} {
+            tacky message edit -acc $acc -chat alice@example.com -id $id -body $body
+            set st [mn_last_message]
+            lappend out [mn_wire $st] [expr {[lindex [mn_wire $st] 0] eq [mn_row_mentions alice@example.com]}]
+        }
+        set out
+    } -result {{{{6 9 xmpp:bob@example.com} {15 20 xmpp:carol@example.com}} {{6 9} {15 20}} {}} 1 {{{0 5 xmpp:carol@example.com}} {{0 5}} {}} 1 {{} {} {}} 1}
+
+test mentions-edit-of-a-reply-keeps-both \
+    {a correction of a reply that mentions someone names the reply and the mention, its offsets on the words alone (a correction quotes nothing)} \
+    {*}$common -body {
+        $::_client omemo set_enabled -jid alice@example.com -value 0
+        $::_client conn feed [j message -type chat -from alice@example.com/x -id q1 { j body -body "who comes?" }]
+        set q [dict get [lindex [mn_latest alice@example.com] end] id]
+        tacky message send -acc $acc -chat alice@example.com -body "Bob does" -reply_to_id $q \
+            -mentions [list [dict create begin 0 end 3 uri xmpp:bob@example.com]]
+        set id [dict get [lindex [mn_latest alice@example.com] end] id]
+        tacky message edit -acc $acc -chat alice@example.com -id $id -body "I think Bob does"
+        set st [mn_last_message]
+        list [xsearch $st body -get body] [xsearch $st reply -ns urn:xmpp:reply:0 -get @id] \
+            [lindex [mn_wire $st] 0]
+    } -result {{I think Bob does} q1 {{8 11 xmpp:bob@example.com}}}
+
+test mentions-edit-refused-puts-the-mentions-back \
+    {a correction that bounces puts the row's mentions back with its words} \
+    {*}$common -body {
+        $::_client omemo set_enabled -jid alice@example.com -value 0
+        tacky message send -acc $acc -chat alice@example.com -body "hi Bob" \
+            -mentions [list [dict create begin 3 end 6 uri xmpp:bob@example.com]]
+        set before [mn_row_mentions alice@example.com]
+        set id [dict get [lindex [mn_latest alice@example.com] end] id]
+        tacky message edit -acc $acc -chat alice@example.com -id $id -body "hi all"
+        set edited [mn_row_mentions alice@example.com]
+        $::_client conn feed [j message -type error -from alice@example.com \
+            -id [xsearch [mn_last_message] -get @id] {
+            j error -type cancel { j not-acceptable -ns urn:ietf:params:xml:ns:xmpp-stanzas }
+        }]
+        set row [lindex [mn_latest alice@example.com] end]
+        list $edited [dict get $row content body] [expr {[mn_row_mentions alice@example.com] eq $before}]
+    } -result {{} {hi Bob} 1}
+
+test mentions-kept-across-a-correction \
+    {KeptMentions: a mention stays where the texts are alike, moves with its words, is dropped with them or when they are only part of a word, and two of the same words stay two; one that marks no span stands} \
+    {*}$common -body {
+        set out {}
+        foreach {old new spans} {
+            "me come"        "me come!"          {{0 2}}
+            "me come"        "please me come"    {{0 2}}
+            "me come"        "the meeting"       {{0 2}}
+            "bob, ask bob"   "so bob, ask bob?"  {{0 3} {9 12}}
+            "bob, ask bob"   "ask bob"           {{0 3} {9 12}}
+            "ann bee come"   "bee, ann, go"      {{0 3} {4 7}}
+            "all come"       "come"              {{0 0}}
+            "all come"       ""                  {{0 0}}
+        } {
+            lappend out [lmap m [KeptMentions $old $new [lmap s $spans {
+                dict create begin [lindex $s 0] end [lindex $s 1] uri xmpp:x@example.com
+            }]] { list [dict get $m begin] [dict get $m end] }]
+        }
+        set out
+    } -result {{{0 2}} {{7 9}} {} {{3 6} {12 15}} {{4 7}} {{5 8} {0 3}} {{0 0}} {}}
+
 cleanupTests

@@ -15,7 +15,16 @@ Fixed
   message did not (a mention of us, a reply to ours) makes the row
   unread again as `mention`, counts in `unread_mentions` and is told as
   a mention, also for a message still unread; one that names us no
-  more stops counting there. A silenced room tells none.
+  more stops counting there. A message and its correction read by one
+  catch-up are one alert. A correction with the words alone, as many
+  clients send it, keeps the mentions whose words still stand and the
+  reply the message was. A silenced room tells none.
+- **An edit keeps its mentions.** `message edit` and an edited caption
+  sent the new words without the message's mentions, so readers that take
+  a correction for the whole message saw them go. The correction now
+  carries those whose words the new text still has, and
+  `Message.mentions` follows every correction, ours and a peer's; it had
+  kept the old text's offsets.
 - **A room message corrected while the reader was away is one corrected
   message, not one bubble per correction (issue #102).** A correction its
   reader could not tie to the message's author was kept as a message of

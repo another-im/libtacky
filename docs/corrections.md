@@ -70,7 +70,9 @@ The row then carries `Message.unread_again` (`mention`, `late` or
 - it counts in `ChatEntry.unread` and in `unread_again`, and in
   `unread_mentions` (a host's mention badge) when it is `mention` alone:
   a late or changed correction is no mention, whether or not the message
-  named us before;
+  named us before. A row unread again as `mention` that a later
+  correction names us in no more becomes `late` or `changed`, or is read
+  again when its words are those that were read;
 - `message own_read` names the oldest such row (`unread_again_id`,
   `unread_again_ts`), where a view opens as on the first unread;
 - `message mark_own_read` naming the row reads it: the field goes,
@@ -84,9 +86,20 @@ The row then carries `Message.unread_again` (`mention`, `late` or
 
 A message still unread that a room's correction names us in now is told
 the same way, as a mention, and counts in `unread_mentions` from then
-on; one corrected to name us no more stops counting there. A correction
+on; one corrected to name us no more stops counting there. It is told
+once: a correction that a catch-up brings is left to the alerts the
+catch-up ends with, which tell the message as it is now, and those pass
+over a message whose correction was told live. A correction
 whose message is not here (older than this device's history) is held
 for it and never told; if the message never comes, nothing shows.
+
+Many clients send a correction with the new text and `<replace/>` alone.
+One that marks no mention keeps the message's own whose words the new
+text still has (a typo fixed in "@ann come here" still names ann), and
+one with no `<reply/>` is still the reply the message was. One that marks
+any is taken at its word. `Message.mentions` follows the words. A
+correction that had to wait, for its message or for the room's
+disco#info, is read for mentions when it is applied.
 
 Until 1.4.3 every row made unread again counted as a mention and was
 told as one, so a room on mentions only rang and showed "@" for an old
@@ -151,6 +164,9 @@ they are now; earlier forms are not indexed.
 `message edit` corrects any message of ours, however old, and always
 names the original's id, as XEP-0308 says. There is no limit and no warning: the reader's
 side decides what an old edit deserves.
+
+The correction is the whole message again: the reply it is, its thread,
+and since 1.4.3 its mentions, those whose words the new text still has.
 
 ## Read markers and receipts
 

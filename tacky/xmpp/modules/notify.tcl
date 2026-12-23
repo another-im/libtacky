@@ -467,13 +467,15 @@ tacky::type tacky_notify {
     # Forward-only per chat, so a catch-up sweep and a live arrival can't
     # announce the same message twice. One held back by the grace period
     # is not marked announced: a later alert or catch-up still tells of it.
+    # An `edited` one (OnCatchupDone) is news of a message passed already.
     method Notify {alert} {
         set chatJid [dict get $alert jid]
         set ts [dict get $alert ts]
-        if {[dict exists $LastAlerted $chatJid]
-            && $ts <= [dict get $LastAlerted $chatJid]} return
+        set edited [dict getdef $alert edited 0]
+        if {!$edited && $ts <= [dict getdef $LastAlerted $chatJid 0]} return
         if {[$self InGrace]} return
-        dict set LastAlerted $chatJid $ts
+        if {!$edited} { dict set LastAlerted $chatJid $ts }
+        dict unset EditLeft [list $chatJid $ts]
         set nick [$self SenderName $chatJid [dict get $alert from]]
         # XEP-0245: a /me action reads "* <nick> <rest>", live or caught up.
         set body [dict get $alert body]
@@ -486,6 +488,7 @@ tacky::type tacky_notify {
             -silent [dict getdef $alert silent 0] \
             -spoiler [dict getdef $alert spoiler 0] \
             -quiet [dict getdef $alert quiet 0] \
+            {*}[if {$edited} {list -edited 1}] \
             -id [dict getdef $alert id ""] \
             -server_id [dict getdef $alert server_id ""]
     }
@@ -505,19 +508,32 @@ tacky::type tacky_notify {
     # read elsewhere (InGrace). <Notify> says -edited 1 -quiet 1 and
     # -mention as the correction is, the row's stamp and its words as they
     # are now.
+    #
+    # A message still unread (-unread 1) is told once between this and the
+    # catch-up's sweep of the unread (OnCatchupDone): a correction an
+    # archive's page brought (-archive 1) is left to the sweep (EditLeft),
+    # which tells the message as it is now; one told here (EditTold) the
+    # sweep passes over. Both until the row is read (OnOwnRead).
     typevariable EditBurstUs 300000000
     variable EditAlerted {}
+    # {jid ts} -> 1
+    variable EditLeft {}
+    variable EditTold {}
     method OnUnreadAgain {args} {
-        array set opts {-jid "" -timestamp "" -at "" -mention 0}
+        array set opts {-jid "" -timestamp "" -at "" -mention 0 -unread 0 -archive 0}
         array set opts $args
         set jid $opts(-jid)
         set mention [expr {[string is true -strict $opts(-mention)] ? 1 : 0}]
         if {$jid eq "" || ![string is entier -strict $opts(-timestamp)]} return
         set now [tacky::clock microseconds]
         if {[string is entier -strict $opts(-at)] && $now - $opts(-at) >= $EditBurstUs} return
+        set key [list $jid $opts(-timestamp)]
+        if {$opts(-unread) && $opts(-archive)} {
+            dict set EditLeft $key 1
+            return
+        }
         if {[$client chats looking -jid $jid]} return
         if {![$self ShouldNotify $jid $mention] || [$self InGrace]} return
-        set key [list $jid $opts(-timestamp)]
         dict for {k at} $EditAlerted {
             if {$now - $at >= $EditBurstUs} { dict unset EditAlerted $k }
         }
@@ -525,6 +541,7 @@ tacky::type tacky_notify {
         set msg [lindex [$self Store get ids $jid [list $opts(-timestamp)]] 0]
         if {$msg eq ""} return
         dict set EditAlerted $key $now
+        if {$opts(-unread)} { dict set EditTold $key 1 }
         set body [if {[dict getdef $msg encryption ""] in {otr mtproto}} {
             string cat $::tacky::xmpp::client::otr::PREVIEW
         } else {
@@ -582,6 +599,12 @@ tacky::type tacky_notify {
             }
         }
         foreach key $stale { dict unset Pending $key }
+        foreach var {EditLeft EditTold} {
+            foreach key [dict keys [set $var]] {
+                lassign $key jid ts
+                if {$jid eq $opts(-jid) && $ts <= $opts(-timestamp)} { dict unset $var $key }
+            }
+        }
     }
 
     # Another device of ours was in use at -at (microseconds, the stanza's
@@ -615,7 +638,14 @@ tacky::type tacky_notify {
     method OnCatchupDone {args} {
         array set opts {-jid "" -count 0}
         array set opts $args
-        if {$opts(-jid) eq ""} return
+        if {$opts(-jid) eq ""} {
+            # The account's run is over. A chat it brought a correction to
+            # and no message is told of by no <CatchupDone> of its own.
+            foreach jid [lsort -unique [lmap key [dict keys $EditLeft] {lindex $key 0}]] {
+                $self OnCatchupDone -jid $jid
+            }
+            return
+        }
         if {[$client chats looking -jid $opts(-jid)]} return
         if {[$self ReadPointsPending]} {
             dict set HeldChats $opts(-jid) 1
@@ -628,12 +658,19 @@ tacky::type tacky_notify {
             lassign $row ts mention fromJid body attachments silent originId serverId \
                 spoiler spoilerHint spans
             if {![$self ShouldNotify $opts(-jid) $mention]} continue
+            set key [list $opts(-jid) $ts]
+            if {[dict exists $EditTold $key]} continue
+            # Passed by the alerts already (told before a correction named
+            # us in it, or a later message told): told as the edit it is.
+            set edited [expr {$mention && [dict exists $EditLeft $key]
+                && $ts <= [dict getdef $LastAlerted $opts(-jid) 0]}]
             set preview [if {$spoiler eq "1"} {SpoilerPreview $spoilerHint} else {RowPreview $body $attachments $spans}]
             # The ids, as a live alert's (OnNew): a host that showed the
             # push for the message tells of it once.
             $self Notify [dict create jid $opts(-jid) ts $ts mention $mention \
                 from $fromJid body $preview spoiler [expr {$spoiler eq "1"}] \
-                silent [expr {$silent eq "1"}] quiet [$self QuietFor $opts(-jid) $mention] \
+                silent [expr {!$edited && $silent eq "1"}] \
+                quiet [expr {$edited || [$self QuietFor $opts(-jid) $mention]}] edited $edited \
                 id $originId server_id $serverId]
         }
     }
