@@ -7110,7 +7110,7 @@ tacky::type tacky_message {
         set desc [dict get $share desc]
         # XEP-0385 4.1: the file's hash, the one SfsNode carries (interop
         # C13), and its description.
-        set hash [$self ShareHash $share]
+        set hashNodes [$self HashNodes $share]
         set nodes [list [j reference -ns urn:xmpp:reference:0 -type data {
             j media-sharing -ns urn:xmpp:sims:1 {
                 j file -ns urn:xmpp:jingle:apps:file-transfer:5 {
@@ -7118,7 +7118,7 @@ tacky::type tacky_message {
                     if {$name ne ""} { j name -body $name }
                     if {[string is entier -strict $size]} { j size -body $size }
                     if {$desc ne ""} { j desc -body $desc }
-                    if {$hash ne ""} { j hash -ns urn:xmpp:hashes:2 -algo sha-256 -body $hash }
+                    foreach n $hashNodes { j #as-is $n }
                     if {$cid ne ""} {
                         # width/height are optional in XEP-0264, so a sender
                         # that did not measure says nothing rather than 0.
@@ -7290,7 +7290,7 @@ tacky::type tacky_message {
         set name [dict get $share name]
         set mime [dict get $share mime]
         set size [dict get $share size]
-        set hash [$self ShareHash $share]
+        set hashNodes [$self HashNodes $share]
         # The thumbnail inline as well, when it is small: at most 16 KiB
         # (21848 base64 characters), the cap MergeThumbnail reads with. An
         # album announcement's (anotherim-desktop reads data: URIs only) and,
@@ -7349,7 +7349,7 @@ tacky::type tacky_message {
                 if {[string is entier -strict $duration] && $duration > 0} {
                     j length -body $duration
                 }
-                if {$hash ne ""} { j hash -ns urn:xmpp:hashes:2 -algo sha-256 -body $hash }
+                foreach n $hashNodes { j #as-is $n }
                 if {[llength $png]} {
                     lassign $png pngB64 pngW pngH
                     j thumbnail -ns urn:xmpp:thumbs:1 -uri "data:image/png;base64,$pngB64" \
@@ -7379,6 +7379,39 @@ tacky::type tacky_message {
                 }
             }
         }]
+    }
+
+    # The <hash/>es (XEP-0300) of a share's <file/>: its sha-256, else those
+    # a forward passes on from the original share (`hashes`, {algo base64}
+    # pairs: WithShareHash).
+    method HashNodes {share} {
+        set hash [$self ShareHash $share]
+        set pairs [if {$hash ne ""} {list [list sha-256 $hash]} else {dict getdef $share hashes {}}]
+        return [lmap p $pairs {
+            j hash -ns urn:xmpp:hashes:2 -algo [lindex $p 0] -body [lindex $p 1]
+        }]
+    }
+
+    # A share of $row about to be forwarded, with the hash the forward tells:
+    # XEP-0448 wants one with an encrypted file, and the row of a file
+    # received carries none (ExpectAttachmentHashes keeps them with the file
+    # module). Its own when it has one or its file is ours to read, else what
+    # the file module knows (ForwardHashes); kept on the forward's row, so a
+    # retry and a forward of it say the same.
+    method WithShareHash {chatJid row share} {
+        set url [dict get $share url]
+        if {![is_remote_attachment_url $url]} { return $share }
+        set own [$self ShareHash $share]
+        if {$own ne ""} { return [dict replace $share sha256 $own] }
+        if {[llength [dict getdef $share hashes {}]]} { return $share }
+        set from [HashAuthorKey $chatJid [dict get $row from_jid] [dict getdef $row occupant_id ""]]
+        set pairs [$client file ForwardHashes $url $from]
+        if {[lindex $pairs 0 0] eq "sha-256"} {
+            dict set share sha256 [lindex $pairs 0 1]
+        } elseif {[llength $pairs]} {
+            dict set share hashes $pairs
+        }
+        return $share
     }
 
     # A share's sha-256 (base64): the hash the send took (an album's, a
@@ -9796,6 +9829,10 @@ tacky::type tacky_message {
         $self RefuseSecret $chatJid "a file"
         lassign [$self DeriveAddressing $chatJid] msgType toJid
         lassign [RowThread $ownRow] thread threadParent
+        # Kept on the row: a forward tells it once the host has let its copy
+        # of the file go (WithShareHash).
+        set hash [$self ShareHash $att]
+        if {$hash ne ""} { dict set att sha256 $hash }
         # A file sent as a reply (send_file -reply_to_id with no caption).
         set replyId [if {$ownRow ne ""} {dict get $ownRow reply_id}]
         set replyTo [if {$ownRow ne ""} {dict get $ownRow reply_to}]
@@ -12269,6 +12306,9 @@ tacky::type tacky_message {
             set first [expr {![llength $shares]
                 || [dict getdef [lindex [dict get $row attachments] 0] url ""] ne ""}]
         }
+        if {!$intoMatrix} {
+            set shares [lmap share $shares { $self WithShareHash $opts(-chat) $row $share }]
+        }
         if {!$first} { set header [dict replace $header orig_id "" orig_sid "" orig_by ""] }
         if {[llength $shares] < 2} {
             return [$self ForwardOne $target $header $origBody \
@@ -12432,6 +12472,7 @@ tacky::type tacky_message {
             $self OnForwardCopyFailed $target $oid $ts $err
             return
         }
+        catch {set att [dict replace [dict remove $att hashes] sha256 [sha256_file_b64 $copy]]}
         $client file upload -id $ts -path $copy -encrypt [$self UploadEncrypt "" $target] \
             -hide [$self UploadHideNow $target] \
             -peer [$self UploadPeer $target ""] \

@@ -4335,6 +4335,39 @@ test file-download-checks-the-advertised-hash {a download whose bytes do not has
     list [dict get $bad -state]/[dict get $bad -error] $badKept [dict get $good -state]
 } -result {{failed/hash mismatch} 0 done}
 
+# What a forward tells of a file (issue #131, message.tcl WithShareHash).
+test file-forward-hashes {the hashes told of a file forwarded: before a download the share's own sender's, sha-1 too, less a function named twice, an unknown one and one of the wrong length; none that a download did not match, until one does; once here the SHA-256 of the plaintext, sealed at rest or not, leaving no plaintext behind} \
+    {*}[tacky_env -mock conn -account $acc -capture-emit 1] -body {
+    lassign [image_share] png ct url
+    set alice alice@example.com
+    set sha1 [list sha-1 [binary encode base64 [string repeat x 20]]]
+    set out {}
+    $::_client file ExpectHashes -url $url -from mallory@example.com -hashes [list [sha_pair sha-512 bogus]]
+    lappend out [$::_client file ForwardHashes $url $alice]
+    $::_client file ExpectHashes -url $url -from $alice -hashes [list $sha1 {md5 AAAA} {sha3-512 AAAA} {sha-256 ???} \
+        [sha_pair sha-512 a]]
+    $::_client file ExpectHashes -url $url -from $alice -hashes [list [sha_pair sha-512 b]]
+    lappend out [expr {[$::_client file ForwardHashes $url $alice/phone] eq [list $sha1]}] \
+        [$::_client file ForwardHashes $url ""]
+    # The two sha-512 fail it; the sha-1 judged nothing but went with them.
+    lappend out [dict get [land $url $ct "" $alice] -state] [$::_client file ForwardHashes $url $alice]
+    lassign [image_share other.png] png2 ct2 url2
+    set real [sha_pair sha-256 $png2]
+    $::_client file ExpectHashes -url $url2 -from $alice -hashes [list $real]
+    lappend out [expr {[$::_client file ForwardHashes $url2 $alice] eq [list $real]}]
+    $::_client file NoteHashVerdict $url2 [list $real] mismatch
+    lappend out [$::_client file ForwardHashes $url2 $alice]
+    lappend out [dict get [land $url2 $ct2 "" $alice] -state] [$::_client file FailedHashes $url2]
+    set sealed [expr {[$::_client file AttachKeyRow [$::_client file UrlHash $url2]] ne {}}]
+    lappend out $sealed [expr {[$::_client file ForwardHashes $url2 ""] eq [list $real]}]
+    set full [$::_client file AttachPath $url2]
+    lappend out [glob -nocomplain -directory [$::_client file ScratchRoot] *]
+    keep_decrypted 1
+    lappend out [expr {[$::_client file ForwardHashes $url2 ""] eq [list $real]}] [expr {[up_readb $full] eq $png2}]
+    keep_decrypted ""
+    set out
+} -result {{} 1 {} failed {} 1 {} done {} 1 1 {} 1 1}
+
 # Attachment.verified: the <Update>, `file describe` and `message media`
 # say alike whether a kept download's bytes were checked.
 proc verified_facts {url ev} {

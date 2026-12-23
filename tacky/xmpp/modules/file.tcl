@@ -1972,6 +1972,7 @@ tacky::type tacky_file {
                 return
             }
             set verdict [$self AnyHashVerdict $url $plain]
+            $self NoteHashVerdict $url [$self ExpectedHashes $url] $verdict
             if {$verdict ne "ok"} {
                 unset plain
                 $self Terminal $id failed [expr {$verdict eq "mismatch" ? "hash mismatch"
@@ -2015,6 +2016,7 @@ tacky::type tacky_file {
                 return
             }
         }
+        $self NoteHashVerdict $url [$self JudgingHashes [$self HashRecords $url] $from] $verdict
         if {$verdict eq "mismatch"} {
             catch {file delete -- $full.plain}
             $self Terminal $id failed "hash mismatch"
@@ -2149,6 +2151,84 @@ tacky::type tacky_file {
             foreach p $pairs { if {$p ni $out} { lappend out $p } }
         }
         return $out
+    }
+
+    # What a download said of the hashes $pairs that judged it, kept beside
+    # them (module `attachment_hash_failed`, the pairs that did not match):
+    # a mismatch leaves no file, and those are not to be told anyone as the
+    # file's (ForwardHashes) until a download matches.
+    method NoteHashVerdict {url pairs verdict} {
+        set failed [$self FailedHashes $url]
+        switch -- $verdict {
+            mismatch { set now [lsort -unique [concat $failed $pairs]] }
+            ok { set now [lmap p $failed { if {$p in $pairs} continue; set p }] }
+            default return
+        }
+        if {$now eq $failed} return
+        set hash [$self UrlHash $url]
+        set acc [$client account_id]
+        [$client store] commit [list [expr {[llength $now]
+            ? [::tacky::core::storage::op_module_put_text $acc attachment_hash_failed $hash $now]
+            : [::tacky::core::storage::op_module_delete $acc attachment_hash_failed $hash]}]]
+    }
+
+    method FailedHashes {url} {
+        if {[catch {[$client store] module_get_text [$client account_id] \
+                attachment_hash_failed [$self UrlHash $url]} pairs]} { return {} }
+        return $pairs
+    }
+
+    # The hashes a forward of $from's share of $url tells of the file
+    # (message.tcl WithShareHash), as {algo base64} pairs: the SHA-256 of
+    # the plaintext when the file is here, else those $from's share gave of
+    # it, unchecked as they are, but for one a download did not match, a
+    # function given two values, and what is no digest of its function.
+    # Both are of the plaintext: XEP-0446's <hash/>, in a XEP-0448 share
+    # too, is the original file's.
+    method ForwardHashes {url from} {
+        if {![catch {$self PlainSha256 $url} sha]} {
+            if {$sha ne ""} { return [list [list sha-256 $sha]] }
+        } else {
+            jlog debug "file: the file here was not hashed for a forward: [log_redact $sha]"
+        }
+        if {$from eq ""} { return {} }
+        set failed [$self FailedHashes $url]
+        set lengths {sha-1 20 sha-256 32 sha-512 64 sha3-256 32 sha3-512 64
+            blake2b-256 32 blake2b-512 64}
+        set by {}
+        foreach pair [$self ExpectedHashes $url $from] {
+            lassign $pair algo value
+            if {$pair in $failed || ![dict exists $lengths $algo]
+                    || [catch {binary decode base64 -strict $value} raw]
+                    || [string length $raw] != [dict get $lengths $algo]} continue
+            dict lappend by $algo [list $algo $value]
+        }
+        set out {}
+        dict for {algo pairs} $by {
+            if {[llength $pairs] == 1} { lappend out [lindex $pairs 0] }
+        }
+        return $out
+    }
+
+    # The SHA-256, base64, of the plaintext of the cached copy of $url; ""
+    # when none is here. A sealed copy is opened a piece at a time into the
+    # scratch root and that file deleted.
+    method PlainSha256 {url} {
+        if {![is_cached_attachment_url $url]} { return "" }
+        set hash [$self UrlHash $url]
+        set full [$self AttachPath $url $hash]
+        if {![file isfile $full]} { return "" }
+        $self Settle $full $url
+        set row [$self AttachKeyRow $hash]
+        if {$row eq {}} { return [sha256_file_b64 $full] }
+        lassign $row iv key
+        set tmp [file join [$self ScratchRoot] hash-[file tail $full]]
+        try {
+            ::tacky::omemo::media_decrypt_file $key $iv $full $tmp
+            return [sha256_file_b64 $tmp]
+        } finally {
+            file delete -- $tmp
+        }
     }
 
     # The pairs that judge a download from $from: that sender's (HashSender)
@@ -3823,6 +3903,7 @@ tacky::type tacky_file {
         # later download of the url.
         [$client store] commit [list \
             [::tacky::core::storage::op_module_delete [$client account_id] attachment_hashes $hash] \
+            [::tacky::core::storage::op_module_delete [$client account_id] attachment_hash_failed $hash] \
             [::tacky::core::storage::op_module_delete [$client account_id] attachment_hash $hash]]
     }
 
