@@ -410,6 +410,10 @@ namespace eval ::xmpp::client::omemo {
     # at the next connect too, and a device that fixes itself is fetched by
     # the first send to it, or after this.
     variable REFUSED_RECHECK_S [expr {7 * 86400}]
+    # How often a retire reads a list again that another device changes
+    # meanwhile, and how often a connection takes a retired device off a list
+    # that names it again.
+    variable RETIRE_ROUNDS 5
     # Another device of ours neither heard from nor newly seen for this many
     # days leaves our lists (PruneIdleOwn): a reinstalled app's old device
     # keeps its bundle on the server, and nothing else catches it.
@@ -1493,9 +1497,16 @@ tacky::type tacky_omemo {
     variable Provisional {}
     variable OwnPruned {}
     variable OwnPruneToken ""
-    # Whether this device took itself off our lists (retireDevice), until the
-    # next <Ready>.
+    # Whether this device took itself off our lists, until the next <Ready>:
+    # 1 its lists alone (retireDevice), 2 its bundles too (retire).
     variable Retired 0
+    # The `retire` in flight, {} for none (see the method), and its serial;
+    # how often this connection took this device off a list that came to name
+    # it again, by profile, and the profiles whose list is being read for it.
+    variable Retire {}
+    variable RetireSerial 0
+    variable RetireAgain {}
+    variable RetireLooking {}
     # Profile -> whether a list publish waits for our bundle under it (1, or
     # `label` for a list to republish under our label alone), which
     # is checked and published first at a connect (PublishBundle holdList):
@@ -2100,6 +2111,7 @@ tacky::type tacky_omemo {
         if {$Connected} { $self OnDisconnect }
         set Connected 1
         set Retired 0
+        set RetireAgain {}
         # A new session: the store's read comes, and a move's old-node read
         # of the last session, if any, was dropped with it.
         set Moving {}
@@ -2250,6 +2262,8 @@ tacky::type tacky_omemo {
         # <Ready>.
         incr Generation
         set Connected 0
+        $self RetireCut
+        set RetireLooking {}
         foreach peerJid [dict keys $PrepareState] { $self AnswerPrepared $peerJid }
         $self StoreWatched
         $self CancelBundleTimers
@@ -2834,7 +2848,12 @@ tacky::type tacky_omemo {
             # publish, not a list that came after it.
             set sorted [lsort -integer $devices]
             set flying [dict getdef $OwnInFlight $p {}]
-            if {$sorted ni $flying} { dict incr OwnListSeq $p }
+            if {$sorted ni $flying} {
+                dict incr OwnListSeq $p
+                # Another device's list while a retire's is out: ours may be
+                # written over it (RetireListed).
+                if {[dict getdef $Retire phase ""] eq "write"} { dict set Retire came $p $devices }
+            }
         }
         $self SettleProvisional $jid $p $devices
         $self PromptListed $jid $devices
@@ -2844,6 +2863,7 @@ tacky::type tacky_omemo {
         }
 
         if {$jid eq $accountJid} {
+            if {$Retired == 2 && $Device in $devices} { $self RetireLook $p }
             if {$Device ni $devices && !$Retired} {
                 if {[dict exists $ListHeld $p]} {
                     # ReleaseOwnList publishes it once our bundle is up.
@@ -2999,7 +3019,7 @@ tacky::type tacky_omemo {
     # (ReleaseOwnList) and our list's +notify does not put it back
     # (ApplyDevicelist).
     method retireDevice {} {
-        if {$Keys eq "" || $accountJid eq ""} return
+        if {$Keys eq "" || $accountJid eq "" || $Retired} return
         set Retired 1
         set own $Device
         foreach p $::xmpp::client::omemo::PROFILES {
@@ -3013,9 +3033,9 @@ tacky::type tacky_omemo {
 
     method PublishDevicelist {p devices} {
         # What a wipe in flight takes off stays off, whatever list this was
-        # built from.
+        # built from, and so does this device once retired.
         set devices [lmap d $devices {
-            if {$d in [dict getdef $Wiped $p {}]} continue
+            if {$d in [dict getdef $Wiped $p {}] || ($Retired && $d == $Device)} continue
             set d
         }]
         set labels [expr {[prof $p labels] ? [$self ListLabels $devices] : {}}]
@@ -3157,7 +3177,7 @@ tacky::type tacky_omemo {
     # so a reconnect is not a write. With $holdList our list under $p waits
     # for it (ListHeld).
     method PublishBundle {p {holdList 0}} {
-        if {$Keys eq ""} return
+        if {$Keys eq "" || $Retired == 2} return
         if {$holdList} { dict set ListHeld $p [dict getdef $ListHeld $p 0] }
         $self PepGet $accountJid [bundleQuery $p $Device] \
             [mymethod AfterFetchOwnBundle $Generation $p $holdList]
@@ -3166,6 +3186,11 @@ tacky::type tacky_omemo {
     method AfterFetchOwnBundle {gen p holdList stanza} {
         if {[$self Stale $gen "own $p bundle"]} return
         if {$Keys eq ""} return
+        # Retired since: nothing goes up again.
+        if {$Retired == 2} {
+            if {$holdList} { $self ReleaseOwnList $p }
+            return
+        }
         # The spent pre-keys the bundle built now leaves out (SpentPublished
         # once it is up); one spent after this is still on it.
         if {$SpentNoteToken ne ""} {
@@ -3232,6 +3257,11 @@ tacky::type tacky_omemo {
             return
         } else {
             $self SpentPublished $p $gone
+            # Retired while it was going out: it may have landed after the
+            # bundle was removed.
+            if {$Retired == 2 && $Device ni [dict getdef $Lists [list $accountJid $p] {}]} {
+                $client iq request -type set -payload [$self OwnBundleRemoval $p]
+            }
         }
         # Refused: the list goes out all the same rather than leave this
         # device off it.
@@ -8089,6 +8119,7 @@ tacky::type tacky_omemo {
     #   own_devices                                  -> OmemoOwnDevice list
     #   wipe_own_device -device D ?-profile P?       -> OmemoWipe
     #   wipe_own_devices ?-profile P? ?-include_self 0|1?   -> OmemoWipe
+    #   retire                                       -> OmemoWipe (below)
     #
     # P is legacy, v2 or both (the default). Each reads the server first and
     # answers through -command; a refusal before anything changed goes to
@@ -8442,6 +8473,7 @@ tacky::type tacky_omemo {
     method RenewIdentity {taken remaining} {
         set old $Device
         $self CloseKeys
+        set Retired 0
         set Answered {}
         $self DeleteRows $::xmpp::client::omemo::MODULE ratchet
         jlog inform "OMEMO this device ($old) was wiped from our lists; making a new identity"
@@ -8454,6 +8486,260 @@ tacky::type tacky_omemo {
             $self PublishBundle $p 1
             $self ApplyDevicelist $accountJid $p $devices
         }
+    }
+
+    # ---- this device signed out (retire) ----
+    #
+    # retire: this device off both of our lists and its bundles removed, for a
+    # host about to remove the account, answered with an OmemoWipe: a row per
+    # profile. Its keys and sessions stay here; `account remove` does not call
+    # this itself.
+    #
+    #   read    both lists are read. One that cannot be read ends it with
+    #           nothing changed ({OMEMO OWN_UNREADABLE}); one that another
+    #           device changed while the other was being read is read again.
+    #   write   each list that names this device goes out as it was read, less
+    #           this device's element: every other entry as its device wrote it.
+    #           An empty list is published empty, which tells peers.
+    #   remove  the bundle goes under each profile whose list no longer names
+    #           this device; under one that kept it (the publish refused) the
+    #           bundle is `kept`, since peers still encrypt to it.
+    #
+    # PEP has no compare-and-swap: a list another device publishes between our
+    # read and our publish is written over. Its +notify comes ahead of our
+    # publish's ack, so the list is read once more then, and what ours lost
+    # is put back (RetireMend). Retired (2), nothing here puts this device or
+    # its bundles back before the next <Ready> (PublishDevicelist,
+    # PublishBundle), and a list that comes to name it again, written by a
+    # device that had the older one, is read and published without it
+    # (RetireLook).
+    #
+    # Retire: {n N cb C onerr E phase read|write pending N round N
+    #   lists {p {node X devices L}} seq {p N} came {p L} results {p {list S bundle S}}}
+    method retire {args} {
+        array set opts {-command "" -onerror ""}
+        array set opts $args
+        set opts(-onerror) [tacky_onerror $client omemo retire $opts(-command) $opts(-onerror)]
+        if {$Keys eq "" || !$Connected} {
+            return -code error -errorcode {OMEMO NOT_READY} "OMEMO is not ready"
+        }
+        if {$Wiping} {
+            return -code error -errorcode {OMEMO BUSY} "a wipe is already running"
+        }
+        set Wiping 1
+        set Retire [dict create n [incr RetireSerial] cb $opts(-command) onerr $opts(-onerror) \
+            phase read pending 0 round 0 lists {} seq {} came {} results {}]
+        $self RetireRead $::xmpp::client::omemo::PROFILES
+        return
+    }
+
+    method RetireRead {ps} {
+        dict incr Retire round
+        dict incr Retire pending [llength $ps]
+        foreach p $ps {
+            dict set Retire seq $p [dict getdef $OwnListSeq $p 0]
+            $client iq request -type get -payload [itemsQuery [devicesNode $p]] \
+                -command [mymethod OnRetireRead [dict get $Retire n] $p]
+        }
+    }
+
+    # Whether the retire $n is the one in flight.
+    method Retiring {n} { expr {[dict getdef $Retire n 0] == $n} }
+
+    method OnRetireRead {n p stanza} {
+        if {![$self Retiring $n]} return
+        set cond [errorCondition $stanza]
+        if {$cond ni {"" item-not-found}} {
+            $self RetireRefused "our $p device list could not be read: $cond"
+            return
+        }
+        set node [expr {$cond eq "" ? [listElementOf $stanza $p] : ""}]
+        if {$node eq "" && $cond eq "" && [llength [xsearch $stanza pubsub items item]]} {
+            $self RetireRefused "our $p device list could not be read: its item holds no list"
+            return
+        }
+        dict set Retire lists $p [dict create node $node \
+            devices [expr {$node eq "" ? {} : [deviceListFromNode $node]}]]
+        dict incr Retire pending -1
+        if {[dict get $Retire pending] > 0} return
+        set moved [lmap q $::xmpp::client::omemo::PROFILES {
+            if {[dict getdef $OwnListSeq $q 0] == [dict get $Retire seq $q]} continue
+            set q
+        }]
+        if {[llength $moved]} {
+            if {[dict get $Retire round] >= $::xmpp::client::omemo::RETIRE_ROUNDS} {
+                $self RetireRefused "our device lists keep changing"
+                return
+            }
+            $self RetireRead $moved
+            return
+        }
+        $self RetireWrite
+    }
+
+    # Nothing was changed.
+    method RetireRefused {message} {
+        set onerr [dict get $Retire onerr]
+        set Retire {}
+        set Wiping 0
+        answerError $onerr {OMEMO OWN_UNREADABLE} $message
+    }
+
+    method RetireWrite {} {
+        set Retired 2
+        dict set Retire phase write
+        # One for this loop, so that no answer ends it before all are out.
+        dict set Retire pending 1
+        set n [dict get $Retire n]
+        foreach p $::xmpp::client::omemo::PROFILES {
+            dict set Retire results $p [dict create list absent bundle pending]
+            set devices [dict get $Retire lists $p devices]
+            if {$Device ni $devices} {
+                $self RetireBundle $p
+                continue
+            }
+            dict set Retire results $p list pending
+            set left [lsearch -all -inline -not -exact $devices $Device]
+            set node [dict get $Retire lists $p node]
+            dict set node children [lmap c [dict get $node children] {
+                if {[dict getdef $c tag ""] eq "device" && [isDeviceId [xsearch $c -get @id]]
+                        && [xsearch $c -get @id] == $Device} continue
+                set c
+            }]
+            dict lappend OwnInFlight $p [lsort -integer $left]
+            dict incr Retire pending
+            $self Publish [devicesNode $p] current $node 0 [mymethod OnRetireList $n $p $left]
+        }
+        $self RetireOpDone
+    }
+
+    method OnRetireList {n p left stanza} {
+        set flying [dict getdef $OwnInFlight $p {}]
+        set at [lsearch -exact $flying [lsort -integer $left]]
+        if {$at >= 0} { dict set OwnInFlight $p [lreplace $flying $at $at] }
+        if {![$self Retiring $n]} return
+        set cond [errorCondition $stanza]
+        if {$cond ne ""} {
+            jlog warn "OMEMO retiring this device from our $p device list: $cond"
+            dict set Retire results $p [dict create list $cond bundle kept]
+            $self RetireOpDone
+            return
+        }
+        dict set Retire results $p list removed
+        $self RetireBundle $p
+        if {![dict exists $Retire came $p]} {
+            dict set Lists [list $accountJid $p] $left
+            $self RetireOpDone
+            return
+        }
+        # Ours was written over a list that came after the read, or it over
+        # ours: read which, and mend it before the host is answered.
+        set lost [lmap d [dict get $Retire came $p] {
+            if {$d == $Device || $d in $left} continue
+            set d
+        }]
+        dict set RetireLooking $p 1
+        $self FetchDevicelist $accountJid $p [mymethod RetireMend $n $lost]
+    }
+
+    # A list of ours names this device though it is retired: read, and
+    # published without it if it still does. While a retire is out, its own
+    # ack looks (OnRetireList).
+    method RetireLook {p} {
+        if {[dict size $Retire] || [dict exists $RetireLooking $p]} return
+        dict set RetireLooking $p 1
+        $self FetchDevicelist $accountJid $p [mymethod RetireMend 0 {}]
+    }
+
+    # Our $p list as just read: $lost, the devices our publish wrote over, on
+    # it again, and this device off it. $n the retire that waits for this, 0
+    # for none.
+    method RetireMend {n lost jid p devices known {final 0}} {
+        dict unset RetireLooking $p
+        if {$known && $Retired == 2} {
+            set lost [lmap d $lost { if {$d in $devices} continue; set d }]
+            # A list cut at the bound is not all of it (ParseDevicelist).
+            if {([llength $lost] || $Device in $devices)
+                    && [llength $devices] < $::xmpp::client::omemo::MAX_LIST_DEVICES
+                    && [dict getdef $RetireAgain $p 0] < $::xmpp::client::omemo::RETIRE_ROUNDS} {
+                dict incr RetireAgain $p
+                $self PublishDevicelist $p [concat $devices $lost]
+            }
+        }
+        if {$n && [$self Retiring $n]} { $self RetireOpDone }
+    }
+
+    # The request that removes this device's $p bundle: its 0.3 node, or its
+    # item on the :2 node.
+    method OwnBundleRemoval {p} {
+        set node [bundlesNode $p $Device]
+        if {[prof $p perDevice]} { return [nodeDelete $node] }
+        set dev $Device
+        j pubsub -ns $::xmpp::client::omemo::NS_PUBSUB {
+            j retract -node $node -notify true { j item -id $dev }
+        }
+    }
+
+    method RetireBundle {p} {
+        dict incr Retire pending
+        $client iq request -type set -payload [$self OwnBundleRemoval $p] \
+            -command [mymethod OnRetireBundle [dict get $Retire n] $p]
+    }
+
+    method OnRetireBundle {n p stanza} {
+        if {![$self Retiring $n]} return
+        set cond [errorCondition $stanza]
+        if {$cond ni {"" item-not-found}} {
+            jlog warn "OMEMO removing this device's $p bundle: $cond"
+        }
+        dict set Retire results $p bundle [expr {$cond eq "" ? "removed"
+            : $cond eq "item-not-found" ? "absent" : $cond}]
+        $self RetireOpDone
+    }
+
+    method RetireOpDone {} {
+        dict incr Retire pending -1
+        if {[dict get $Retire pending] <= 0} { $self FinishRetire }
+    }
+
+    method FinishRetire {} {
+        set w $Retire
+        set Retire {}
+        set Wiping 0
+        set ok 1
+        set off 0
+        set rows {}
+        foreach p {legacy v2} {
+            if {![dict exists $w results $p]} continue
+            set res [dict get $w results $p]
+            if {[dict get $res list] in {removed absent}} { set off 1 }
+            foreach k {list bundle} {
+                if {[dict get $res $k] ni {removed absent}} { set ok 0 }
+            }
+            lappend rows [dict create device $Device profile $p this 1 {*}$res]
+        }
+        # Off neither list: this device goes on as it was.
+        if {!$off} { set Retired 0 }
+        answer [dict get $w cb] [dict create ok $ok renewed 0 device $Device results $rows]
+    }
+
+    # The connection went under a retire: before anything was written nothing
+    # is changed, after it what the server did not answer is said so.
+    method RetireCut {} {
+        if {![dict size $Retire]} return
+        if {[dict get $Retire phase] eq "read"} {
+            $self RetireRefused "our device lists could not be read: disconnected"
+            return
+        }
+        dict for {p res} [dict get $Retire results] {
+            foreach k {list bundle} {
+                if {[dict get $res $k] ne "pending"} continue
+                # The bundle of a list not answered for was not asked for yet.
+                dict set Retire results $p $k [expr {$k eq "bundle" && [dict get $res list] eq "pending"
+                    ? "kept" : "remote-server-timeout"}]
+            }
+        }
+        $self FinishRetire
     }
 
     # ---- reading what we have published (TakeInventory) ----

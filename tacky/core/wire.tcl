@@ -653,6 +653,7 @@ tacky::type ::tacky::core::wire::jsonify_type {
         omemo/wipe_own_device   omemo_wipe
         omemo/forget_inactive   int
         omemo/wipe_own_devices  omemo_wipe
+        omemo/retire            omemo_wipe
         omemo/device_list        {list int}
         omemo/own_fingerprint   string
         omemo/device_id         int

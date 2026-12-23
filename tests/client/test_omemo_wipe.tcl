@@ -548,3 +548,159 @@ test omemo-wipe-list-refused {a list the server will not take is the row's error
         list [::test::omwipe::rows $reply] [dict get $reply ok] \
             [c omemo ListedProfiles $::test::omwipe::JBARE 111]
     } -result {{{111 legacy forbidden removed}} 0 {v2 legacy}}
+
+# ---- retire (issue #119) -----------------------------------------------------
+
+# Our $p list as the server holds it now, its +notify delivered to us; with
+# $devices put there first when given.
+proc ::test::omwipe::notified {p {devices ""}} {
+    variable JBARE; variable JULIET; variable NS_EVENT
+    if {$devices ne ""} {
+        srv put $JBARE [dnode $p] current [::xmpp::client::omemo::deviceListToNode $p $devices]
+    }
+    set list [srv item $JBARE [dnode $p] current]
+    c feed [j message -from $JBARE -to $JULIET {
+        j event -ns $NS_EVENT {
+            j items -node [dnode $p] { j item -id current { j #as-is $list } }
+        }
+    }]
+}
+
+# Whether this device is on each list and has each bundle, legacy first.
+proc ::test::omwipe::here {} {
+    set own [c omemo device_id]
+    lmap {what p} {served legacy served v2 hasBundle legacy hasBundle v2} {
+        if {$what eq "served"} { expr {$own in [served $p]} } else { hasBundle $p $own }
+    }
+}
+
+test omemo-retire-takes-this-device-off {retire publishes both lists without this device, every other entry and label as it was, removes both of its bundles, and answers a row per version; the identity is kept} \
+    {*}$common -body {
+        ::test::omwipe::upSeeded
+        set own [c omemo device_id]
+        set before [::test::omwipe::here]
+        set reply [::test::omwipe::call retire]
+        set labels {}
+        ::xmpp::client::omemo::deviceListFromNode \
+            [srv item $::test::omwipe::JBARE [::test::omwipe::dnode v2] current] skipped labels
+        list $before [::test::omwipe::here] [::test::omwipe::served legacy] [::test::omwipe::served v2] $labels \
+            [string map [list $own OWN] [::test::omwipe::rows $reply]] [dict get $reply ok] [dict get $reply renewed] \
+            [expr {[dict get $reply device] == $own && [c omemo device_id] == $own}] \
+            [::test::omwipe::hasBundle legacy 111] [::test::omwipe::hasBundle v2 222]
+    } -result {{1 1 1 1} {0 0 0 0} 111 {111 222} {222 {label Phone labelsig c2lnbmVk}} {{OWN legacy removed removed} {OWN v2 removed removed}} 1 0 1 1 1}
+
+test omemo-retire-keeps-an-entry-this-device-cannot-read {an entry of a list whose id is not one, and a list longer than this device reads, go out as they were read} \
+    {*}$common -body {
+        ::test::omwipe::up
+        set own [c omemo device_id]
+        srv put $::test::omwipe::JBARE [::test::omwipe::dnode v2] current [j devices -ns urn:xmpp:omemo:2 {
+            j device -id 0 -label odd
+            for {set d 1001} {$d < 1151} {incr d} { j device -id $d }
+            j device -id $own
+        }]
+        ::test::omwipe::call retire
+        set list [srv item $::test::omwipe::JBARE [::test::omwipe::dnode v2] current]
+        set ids [xsearch $list device -gather @id]
+        list [llength $ids] [lindex $ids 0] [lindex $ids end] [expr {$own in $ids}]
+    } -result {151 0 1150 0}
+
+test omemo-retired-stays-off {a retired device is not put back by its list's +notify, a list another device wrote with it on, a resume, or a pre-key spent, and a rename publishes nothing; the next connect puts it back} \
+    {*}$common -body {
+        ::test::omwipe::upSeeded
+        set own [c omemo device_id]
+        ::test::omwipe::call retire
+        set out {}
+        foreach p {legacy v2} { ::test::omwipe::notified $p }
+        ::test::omwipe::settle
+        lappend out [::test::omwipe::here]
+        # A device that held the older list puts it back with 999 added.
+        ::test::omwipe::notified legacy [list 111 $own 999]
+        ::test::omwipe::settle
+        lappend out [::test::omwipe::here] [::test::omwipe::served legacy]
+        c resumed
+        ::test::omwipe::settle
+        c omemo FlushPublishBundle
+        c omemo set_device_label -label other
+        ::test::omwipe::settle
+        lappend out [::test::omwipe::here]
+        c disconnect
+        ::test::omwipe::up
+        lappend out [::test::omwipe::here]
+    } -result {{0 0 0 0} {0 0 0 0} {111 999} {0 0 0 0} {1 1 1 1}}
+
+test omemo-retire-unreadable-list-changes-nothing {one list that cannot be read fails the request naming it, with nothing published or removed, and the device goes on} \
+    {*}$common -body {
+        ::test::omwipe::upSeeded
+        srv fail_read [::test::omwipe::dnode v2] internal-server-error
+        srv clear_publishes
+        set reply [::test::omwipe::call retire]
+        set after [list [srv publishes] [srv removals] [::test::omwipe::here]]
+        srv mend_read [::test::omwipe::dnode v2]
+        list $reply $after [dict get [::test::omwipe::call retire] ok]
+    } -result {{error {our v2 device list could not be read: internal-server-error}} {{} {} {1 1 1 1}} 1}
+
+test omemo-retire-refused-list-keeps-its-bundle {a list the server refuses says so in its row and its bundle is kept, while the other version is done; both refused, the device goes on as it was} \
+    {*}$common -body {
+        ::test::omwipe::upSeeded
+        set own [c omemo device_id]
+        srv refuse [::test::omwipe::dnode v2] forbidden
+        srv refuse [::test::omwipe::dnode legacy] forbidden
+        set none [::test::omwipe::call retire]
+        set out [list [string map [list $own OWN] [::test::omwipe::rows $none]] [::test::omwipe::here]]
+        srv accept [::test::omwipe::dnode legacy]
+        set half [::test::omwipe::call retire]
+        lappend out [string map [list $own OWN] [::test::omwipe::rows $half]] [dict get $half ok] [::test::omwipe::here]
+    } -result {{{OWN legacy forbidden kept} {OWN v2 forbidden kept}} {1 1 1 1} {{OWN legacy removed removed} {OWN v2 forbidden kept}} 0 {0 1 0 1}}
+
+test omemo-retire-does-not-drop-a-device-added-meanwhile {a device another client adds while the lists are being read is on the list that goes out, and one added while ours was out, which ours wrote over, is put back} \
+    {*}$common -body {
+        ::test::omwipe::upSeeded
+        set own [c omemo device_id]
+        # Between the reads: the legacy list is answered, then 998 is added,
+        # then the :2 list is answered.
+        set ::got ""
+        set at [llength [c written]]
+        c omemo retire -command {set ::got}
+        set asked [lrange [c written] $at end]
+        c feed [srv Reply [lindex [lmap s $asked {
+            if {[xsearch $s pubsub items -get @node] ne [::test::omwipe::dnode legacy]} continue
+            set s
+        }] 0] $::test::omwipe::JBARE]
+        ::test::omwipe::notified legacy [list 111 $own 998]
+        # While ours is out: 999 is added first, and ours written over it.
+        srv hold [::test::omwipe::dnode legacy]
+        ::test::omwipe::settle
+        ::test::omwipe::notified legacy [list 111 $own 998 999]
+        srv unhold [::test::omwipe::dnode legacy]
+        ::test::omwipe::settle
+        list [::test::omwipe::served legacy] [::test::omwipe::here] [dict get $::got ok]
+    } -result {{111 998 999} {0 0 0 0} 1}
+
+test omemo-retire-cut-by-a-disconnect-is-answered {a retire whose connection goes is answered: before anything was written as a failure, after it with what the server did not answer} \
+    {*}$common -body {
+        ::test::omwipe::upSeeded
+        set own [c omemo device_id]
+        c omemo retire -command {set ::got} -onerror {set ::err}
+        c disconnect
+        set out [list $::err]
+        ::test::omwipe::up
+        srv hold [::test::omwipe::dnode v2]
+        c omemo retire -command {set ::got} -onerror {set ::err}
+        ::test::omwipe::settle
+        c disconnect
+        lappend out [string map [list $own OWN] [::test::omwipe::rows $::got]] [dict get $::got ok]
+        srv unhold [::test::omwipe::dnode v2]
+        ::test::omwipe::up
+        lappend out [::test::omwipe::here] [dict get [::test::omwipe::call retire] ok]
+    } -result {{our device lists could not be read: disconnected} {{OWN legacy removed removed} {OWN v2 remote-server-timeout kept}} 0 {1 1 1 1} 1}
+
+test omemo-retire-refused-without-a-connection {retire is refused while there is no connection, and while a wipe runs} \
+    {*}$common -body {
+        ::test::omwipe::upSeeded
+        c omemo wipe_own_device -device 111 -command {set ::got}
+        catch {c omemo retire} - busy
+        ::test::omwipe::settle
+        c disconnect
+        catch {c omemo retire} - offline
+        list [dict get $busy -errorcode] [dict get $offline -errorcode]
+    } -result {{OMEMO BUSY} {OMEMO NOT_READY}}

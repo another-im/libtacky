@@ -2223,7 +2223,7 @@
       }
     },
     "OmemoWipe": {
-      "doc": "What a wipe of our own identities did (omemo wipe_own_device, wipe_own_devices).",
+      "doc": "What a wipe of our own identities did (omemo wipe_own_device, wipe_own_devices, and since 1.4.3 retire).",
       "kind": "object",
       "fields": {
         "device": {"type": "int", "required": true, "doc": "This device's id after the wipe: a new one when `renewed`."},
@@ -2233,12 +2233,12 @@
       }
     },
     "OmemoWipeRow": {
-      "doc": "What a wipe did to one of our devices under one OMEMO version. `list` and `bundle` are each `removed`, `absent` (nothing there to remove: not on the list, no bundle, or the server had none) or the error condition the server answered (`forbidden`, ...), when that change did not happen.",
+      "doc": "What a wipe did to one of our devices under one OMEMO version. `list` and `bundle` are each `removed`, `absent` (nothing there to remove: not on the list, no bundle, or the server had none) or the error condition the server answered (`forbidden`, ...), when that change did not happen (`remote-server-timeout`: no answer came). Of a `retire`, `bundle` is `kept` when the list still names the device.",
       "kind": "object",
       "fields": {
         "bundle": {"type": "string", "required": true, "doc": "Its bundle: the legacy node of the device deleted, or its item on the OMEMO 2 bundles node retracted (the node deleted when nothing else is on it)."},
         "device": {"type": "int", "required": true, "doc": "The device id."},
-        "list": {"type": "string", "required": true, "doc": "Our device list under that version, republished without the device and every other entry and label as they were (its node deleted when nothing is left on it)."},
+        "list": {"type": "string", "required": true, "doc": "Our device list under that version, republished without the device and every other entry and label as they were (its node deleted when nothing is left on it; by a `retire` published empty)."},
         "profile": {"type": "string", "required": true, "doc": "`legacy` or `v2`."},
         "this": {"type": "bool", "required": true, "doc": "It was this device."}
       }
@@ -11382,6 +11382,15 @@
             "jid": {"type": "jid", "required": true, "doc": "The JID the call is about (a contact, a room or a service, as the method says)."}
           },
           "reply": "int"
+        },
+        "retire": {
+          "kind": "request",
+          "doc": "Take this device off both of our OMEMO device lists and remove its bundles, for a sign-out: contacts stop encrypting to a device about to go. Nothing calls it by itself: a host asks it before `account remove`, which leaves the device listed otherwise. Answers once the server has, with a row per OMEMO version, `legacy` and `v2`, and `ok` true when all of it is done; a list the server refused or did not answer for has the error condition in its row and its bundle is `kept`, so the host can tell the user, ask again or remove the account all the same. Every other device stays on the lists as it was: they are read first, and when one of them cannot be read nothing is changed and the request fails. Off a list, the device stays off until the account is removed or connects anew, which puts it back; its identity, sessions and trust are kept (`renewed` is always false). Refused while a wipe or another retire runs, and while there is no connection or no identity.",
+          "since": "1.4.3",
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."}
+          },
+          "reply": "OmemoWipe"
         },
         "room_status": {
           "kind": "request",
