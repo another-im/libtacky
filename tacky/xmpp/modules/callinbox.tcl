@@ -59,11 +59,20 @@
 #   archive id and stamp of the newest message the account has filed or
 #   sealed: a full client writes it at the end of each complete walk of
 #   its own and as the main tier closes (`put_cursor`), a call-tier client
-#   moves it on with each page it seals, in the same commit. It is what
-#   K1 shows beyond the rows' times: one archive id and its stamp, never a
-#   word or an address. With no cursor yet (no full client has run since
+#   moves it on with each page it seals, in the same commit. With no cursor yet (no full client has run since
 #   this came) nothing is walked, and MAM brings it after the unlock as
 #   before.
+# - Beside the rows lie the cursor, the hints of the shut main tier and
+#   the record of what was told ("What the call tier is told" below), all
+#   under K1. What a device holding K1 alone can read there: one archive id
+#   and its stamp; how many contacts, transports and rooms the account has
+#   and how many messages it was lately told of; the stranger rule's and
+#   muc_legacy_mentions' settings and this device's OMEMO id (public
+#   anyway); and, only while muc_legacy_mentions is on, our nick in each
+#   room as it is written. No word of a message and no address, occupant id
+#   or message id: those are keyed hashes, and an address's is cut so short
+#   that many addresses share it, so a guessed one that matches is a
+#   likelihood and no proof.
 #
 # Where nothing is sealed the message is acked and dropped (counted and
 # logged, client.tcl): an account with no public key in accounts.db (no
@@ -477,49 +486,109 @@ proc ::tacky::callinbox::notice {stanza ownJid carbon} {
 # CallInboxHints), in accounts.db beside the cursor, under the device key
 # (K1) as the host's own mute lists are:
 #
-#   v 1
-#   strangers 0|1   messages_from_strangers as the full tier applies it
+#   v 2
+#   salt S          the hashes' key, random, the account's own
+#   strangers 0|1   messages_from_strangers as the full tier applies it; 1
+#                   too where who passes the rule could not be read
 #   known  {H ...}  who is no stranger: a roster item at to, from or both,
 #                   or one asked to subscribe to; a 1:1 chat holding a
-#                   message of ours
+#                   message of ours. The call tier adds whom it sees us
+#                   write to from another device and whom a roster push
+#                   admits (`admit`), so the next call-tier client knows
+#                   them too
 #   gateways {H ...}  a bare domain JID in the roster at to or both (a
 #                   transport we are registered with, XEP-0100)
 #   device N        this device's OMEMO id, 0 for none
-#   rooms {H {nick N occupant_id O} ...}  each room we are in or
-#                   subscribed to: our nick and our XEP-0421 occupant id
+#   rooms {H {me M occupant O nick N} ...}  each room we know (in it,
+#                   bookmarked or subscribed to): the hashes of our nick
+#                   and of our XEP-0421 occupant id in it, "" where not
+#                   known, and with legacy 1 our nick itself
+#   anyroom 0|1     1 where the rooms could not be read: any may be ours
 #   legacy 0|1      muc_legacy_mentions
 #
-# H is `hint_key` of a bare JID or domain: the first 128 bits of SHA-256,
-# never the address itself. A K1 holder can still test an address it
-# guesses; it learns no list. With no hints (no full client has closed the
-# main tier since this came) everything is told, as before.
+# H is `hint_key` of a bare JID or domain, a keyed hash cut to 24 bits,
+# never the address itself. A K1 holder has the key too and can test an
+# address it guesses, but many addresses share each entry, so a match is
+# no proof; and a wrong match here tells of one message too many, never of
+# one too few. Our nick and occupant id are `me_key`, 40 bits: a wrong
+# match there would take another occupant's message for our own echo. With
+# no hints (no full client has closed the main tier since this came)
+# everything is told, as before.
 
-package require sha256
+proc ::tacky::callinbox::KeyedHash {salt what s digits} {
+    binary encode hex [string range [::tacky::crypto::hmac sha-256 \
+        [encoding convertto utf-8 "tacky-callinbox-hint$salt"] \
+        [encoding convertto utf-8 "$what\n$s"]] 0 [expr {$digits / 2 - 1}]]
+}
 
-proc ::tacky::callinbox::hint_key {s} {
-    string range [::sha2::sha256 -hex "tacky-callinbox-hint\n[string tolower $s]"] 0 31
+proc ::tacky::callinbox::hint_key {salt s} {
+    KeyedHash $salt address [string tolower $s] 6
+}
+
+# WHAT is `nick` or `occupant`, ROOM the room's bare JID (prepared). A nick
+# is compared as written (XEP-0045 nicks are case-sensitive).
+proc ::tacky::callinbox::me_key {salt what room value} {
+    if {$value eq ""} { return "" }
+    KeyedHash $salt $what "$room\n$value" 10
 }
 
 # The hints dict from what a full client knows (the header's fields, each
-# address list as plain bare JIDs: they are hashed here).
-proc ::tacky::callinbox::make_hints {strangers known gateways device rooms legacy} {
+# address list as plain bare JIDs: they are hashed here), ROOMS a dict of
+# room -> {nick N occupant_id O}. SALT "" makes a new one.
+proc ::tacky::callinbox::make_hints {strangers known gateways device rooms legacy {salt ""} {anyroom 0}} {
+    if {$salt eq ""} { set salt [binary encode hex [::tacky::crypto::random 16]] }
+    set legacy [expr {$legacy ? 1 : 0}]
     set r [dict create]
     dict for {room me} $rooms {
-        dict set r [hint_key [jid norm $room]] [dict create \
-            nick [dict getdef $me nick ""] occupant_id [dict getdef $me occupant_id ""]]
+        set room [jid norm $room]
+        set nick [dict getdef $me nick ""]
+        dict set r [hint_key $salt $room] [dict create \
+            me [me_key $salt nick $room $nick] \
+            occupant [me_key $salt occupant $room [dict getdef $me occupant_id ""]] \
+            nick [if {$legacy} {string cat $nick}]]
     }
-    dict create v 1 strangers [expr {$strangers ? 1 : 0}] \
-        known [lsort -unique [lmap b $known { hint_key [jid norm $b] }]] \
-        gateways [lsort -unique [lmap d $gateways { hint_key [jid norm $d] }]] \
+    dict create v 2 salt $salt strangers [expr {$strangers ? 1 : 0}] \
+        known [lsort -unique [lmap b $known { hint_key $salt [jid norm $b] }]] \
+        gateways [lsort -unique [lmap d $gateways { hint_key $salt [jid norm $d] }]] \
         device [expr {[string is entier -strict $device] ? $device + 0 : 0}] \
-        rooms $r legacy [expr {$legacy ? 1 : 0}]
+        rooms $r anyroom [expr {$anyroom ? 1 : 0}] legacy $legacy
+}
+
+# HINTS, just made, with what the earlier ones OLD (of the same salt) still
+# say: our nick and occupant id in a room where the new have none (the main
+# tier was open too shortly to join it), and, with UNFILED (the call tier's
+# rows not filed yet: no full client came online), whom the call tier
+# admitted, whose rows the store does not have.
+proc ::tacky::callinbox::carry_hints {hints old unfiled} {
+    if {![llength $old] || [dict get $old salt] ne [dict get $hints salt]} { return $hints }
+    dict for {h me} [dict get $hints rooms] {
+        foreach f {me occupant nick} {
+            if {$f eq "nick" && ![dict get $hints legacy]} continue
+            if {[dict get $me $f] eq "" && [dict exists $old rooms $h $f]} {
+                dict set hints rooms $h $f [dict get $old rooms $h $f]
+            }
+        }
+    }
+    if {$unfiled} {
+        foreach f {known gateways} {
+            dict set hints $f [lsort -unique [concat [dict get $hints $f] [dict get $old $f]]]
+        }
+    }
+    return $hints
 }
 
 proc ::tacky::callinbox::put_hints {callStore jid hints} {
+    set op [hints_op $callStore $jid $hints]
+    if {$op ne ""} { $callStore commit [list $op] }
+}
+
+# The op that writes HINTS, for a commit of the caller's; "" when the
+# account has no row.
+proc ::tacky::callinbox::hints_op {callStore jid hints} {
     variable MODULE
     set acc [call_account $callStore $jid]
-    if {$acc eq ""} return
-    $callStore commit [list [::tacky::core::storage::op_module_put_text $acc $MODULE hints $hints]]
+    if {$acc eq ""} { return "" }
+    ::tacky::core::storage::op_module_put_text $acc $MODULE hints $hints
 }
 
 # The hints kept for JID's call tier, {} for none or one of another version.
@@ -528,21 +597,111 @@ proc ::tacky::callinbox::hints {callStore jid} {
     set acc [call_account $callStore $jid]
     if {$acc eq ""} { return {} }
     set h [$callStore module_get_text $acc $MODULE hints]
-    if {[catch {dict get $h v} v] || $v ne "1"} { return {} }
+    if {[catch {dict get $h v} v] || $v ne "2"} { return {} }
     return $h
 }
 
-# Whether BARE is a stranger by HINTS (WROTE: bare JIDs this call tier saw
-# us write to since). A server or a component never is.
-proc ::tacky::callinbox::stranger {hints bare {wrote {}}} {
+# HINTS with the bare JIDs KNOWN and the domains GATEWAYS no strangers any
+# more; as it was when they were none. {} stays {}: it tells of everyone.
+proc ::tacky::callinbox::admit {hints known {gateways {}}} {
+    if {![llength $hints]} { return $hints }
+    foreach {field jids} [list known $known gateways $gateways] {
+        foreach j $jids {
+            set h [hint_key [dict get $hints salt] [jid norm $j]]
+            if {$h ni [dict get $hints $field]} { dict lappend hints $field $h }
+        }
+    }
+    return $hints
+}
+
+# What HINTS know of ROOM (a bare JID): its rooms entry, {} for a room not
+# ours.
+proc ::tacky::callinbox::room_hint {hints room} {
+    dict getdef [dict getdef $hints rooms {}] \
+        [hint_key [dict getdef $hints salt ""] [jid norm $room]] {}
+}
+
+# Whether BARE is a stranger by HINTS, as message.tcl IsStranger has it. A
+# server, a component or a room of ours never is.
+proc ::tacky::callinbox::stranger {hints bare} {
     set at [string first @ $bare]
     if {$at < 0} { return 0 }
     set bare [jid norm $bare]
-    if {$bare in $wrote} { return 0 }
-    if {[hint_key $bare] in [dict getdef $hints known {}]} { return 0 }
+    set salt [dict getdef $hints salt ""]
+    if {[hint_key $salt $bare] in [dict getdef $hints known {}]} { return 0 }
     set domain [string range $bare [expr {$at + 1}] end]
-    if {[hint_key $domain] in [dict getdef $hints gateways {}]} { return 0 }
-    return 1
+    if {[hint_key $salt $domain] in [dict getdef $hints gateways {}]} { return 0 }
+    expr {![llength [room_hint $hints $bare]]}
+}
+
+# The bare JIDs STANZA, a message of ours (a sent carbon, an archived one),
+# shows we wrote to: message.tcl OwnRecipients' rule, the rows the stranger
+# rule admits a sender for (hasOwn).
+proc ::tacky::callinbox::wrote_to {stanza ownJid} {
+    if {[xsearch $stanza -get @type] in {groupchat error}} { return {} }
+    set to [xsearch $stanza -get @to]
+    if {$to eq "" || ![jid valid $to]} { return {} }
+    if {[xsearch $stanza body] eq "" && [xsearch $stanza encrypted] eq ""} { return {} }
+    set bare [jid norm [jid bare $to]]
+    if {$bare eq [jid norm [jid bare $ownJid]]} { return {} }
+    list $bare
+}
+
+# -- What was told (since 1.4.3) --------------------------------------------
+#
+# A message comes to the call tier more than once: live and again on the
+# next session's archive walk, on a page asked for by a stamp (the cursor's
+# id unknown to the archive), as a room's event and as its mention notice.
+# And a server that gives a live 1:1 message no <stanza-id/> (Openfire)
+# leaves the walk's cursor at the last message the archive gave, so it
+# brings what the open main tier had filed and told. So accounts.db keeps
+# the keys of the messages told, `told` = {floor F keys {K M ...}}, M 1
+# where it was told as a mention: written in the commit that seals the
+# message, and by the closing full client with the 1:1 messages it filed
+# since the cursor (client.tcl CallInboxHints). K is `told_key`, the chat
+# with the archive id, or with the message's own id where it came with no
+# archive id. TOLD_MAX keys at most, the oldest going first; F is the stamp
+# below which a walk tells nothing, where the full client had more.
+
+namespace eval ::tacky::callinbox {
+    variable TOLD_MAX 300
+}
+
+proc ::tacky::callinbox::told_key {salt chat serverId id} {
+    if {$serverId ne ""} { return [KeyedHash $salt archived "$chat\n$serverId" 16] }
+    if {$id ne ""} { return [KeyedHash $salt sent "$chat\n$id" 16] }
+    return ""
+}
+
+proc ::tacky::callinbox::told {callStore jid} {
+    variable MODULE
+    set none [dict create floor "" keys {}]
+    set acc [call_account $callStore $jid]
+    if {$acc eq ""} { return $none }
+    set t [$callStore module_get_text $acc $MODULE told]
+    if {[catch {dict size [dict get $t keys]}] || ![dict exists $t floor]} { return $none }
+    return $t
+}
+
+proc ::tacky::callinbox::told_op {callStore jid told} {
+    variable MODULE
+    set acc [call_account $callStore $jid]
+    if {$acc eq ""} { return "" }
+    ::tacky::core::storage::op_module_put_text $acc $MODULE told $told
+}
+
+# TOLD with KEY in it as the newest, its MENTION never taken back.
+proc ::tacky::callinbox::told_add {told key mention} {
+    variable TOLD_MAX
+    if {$key eq ""} { return $told }
+    set keys [dict get $told keys]
+    if {[dict getdef $keys $key 0]} { set mention 1 }
+    dict unset keys $key
+    dict set keys $key $mention
+    if {[dict size $keys] > $TOLD_MAX} {
+        set keys [lrange $keys end-[expr {2 * $TOLD_MAX - 1}] end]
+    }
+    dict set told keys $keys
 }
 
 # Whether an OMEMO message carries a key for DEVICE: 1 for one that does,
@@ -571,19 +730,33 @@ proc ::tacky::callinbox::keyed_for {stanza device ownJid} {
     return 1
 }
 
-# Whether a room's message (from ROOM/SENDER) names us by ME ({nick N
-# occupant_id O}), as message.tcl MentionsMe has a person named: a XEP-0372
+# Whether the room's message from ROOM/SENDER is our own (ME what the hints
+# have of the room): by the occupant id where we have ours (only of a room
+# that vouches for them, which stamps every message and strips what an
+# occupant wrote) and the message has one, else by the nick. So our other
+# device under another nick is us, and whoever takes our nick is not.
+proc ::tacky::callinbox::from_us {stanza salt room sender me} {
+    set mine [dict getdef $me occupant ""]
+    set occ [xsearch $stanza occupant-id -ns urn:xmpp:occupant-id:0 -get @id]
+    if {$mine ne "" && $occ ne ""} {
+        return [expr {[me_key $salt occupant $room $occ] eq $mine}]
+    }
+    set mine [dict getdef $me me ""]
+    expr {$mine ne "" && [me_key $salt nick $room $sender] eq $mine}
+}
+
+# Whether a room's message (from ROOM/SENDER, not our own) names us by ME
+# (`room_hint`), as message.tcl MentionsMe has a person named: a XEP-0372
 # reference or a XEP-0513 mention of our bare JID, our room/nick or our
 # occupant id (one with noping is no ping), a XEP-0461 reply to our
 # room/nick, and with LEGACY our nick written as a word, caseless. A group
 # mention (#channel, a role, an affiliation, a hat) needs the sender's role,
-# which the call tier does not know: not counted.
-proc ::tacky::callinbox::mentions_us {stanza ownJid room sender me legacy} {
-    set nick [dict getdef $me nick ""]
-    if {$nick eq "" || $sender eq $nick} { return 0 }
-    set occ [dict getdef $me occupant_id ""]
+# which the call tier does not know, and a mention inside an OMEMO
+# envelope cannot be read here: neither is counted.
+proc ::tacky::callinbox::mentions_us {stanza ownJid room salt me legacy} {
+    set myNick [dict getdef $me me ""]
+    set myOcc [dict getdef $me occupant ""]
     set myBare [jid norm [jid bare $ownJid]]
-    set mine [list $myBare "$room/$nick"]
     set body [xsearch $stanza body -get body]
     set named 0
     set quiet 0
@@ -595,7 +768,7 @@ proc ::tacky::callinbox::mentions_us {stanza ownJid room sender me legacy} {
         set hit 0
         set mo [dict getdef $m occupant_id ""]
         set mj [dict getdef $m jid ""]
-        if {$mo ne "" && $mo eq $occ} {
+        if {$mo ne "" && $myOcc ne "" && [me_key $salt occupant $room $mo] eq $myOcc} {
             set hit 1
         } elseif {$mj ne "" && [jid valid $mj] && [jid norm [jid bare $mj]] eq $myBare
                 && [jid resource $mj] eq ""} {
@@ -606,7 +779,8 @@ proc ::tacky::callinbox::mentions_us {stanza ownJid room sender me legacy} {
             if {$who ne "" && [jid valid $who]} {
                 set res [jid resource $who]
                 set b [jid norm [jid bare $who]]
-                set hit [expr {($res eq "" && $b eq $myBare) || "$b/$res" in $mine}]
+                set hit [expr {$res eq "" ? $b eq $myBare
+                    : $myNick ne "" && $b eq $room && [me_key $salt nick $room $res] eq $myNick}]
             }
         }
         if {!$hit} continue
@@ -616,9 +790,10 @@ proc ::tacky::callinbox::mentions_us {stanza ownJid room sender me legacy} {
     if {$named} { return 1 }
     if {$quiet} { return 0 }
     set to [xsearch $stanza reply -ns urn:xmpp:reply:0 -get @to]
-    if {$to ne "" && [jid valid $to] && [jid norm [jid bare $to]] eq $room
-            && [jid resource $to] eq $nick} { return 1 }
-    if {$legacy && $body ne ""} {
+    if {$myNick ne "" && $to ne "" && [jid valid $to] && [jid norm [jid bare $to]] eq $room
+            && [me_key $salt nick $room [jid resource $to]] eq $myNick} { return 1 }
+    set nick [dict getdef $me nick ""]
+    if {$legacy && $nick ne "" && $body ne ""} {
         set n [string tolower $nick]
         set b [string tolower $body]
         set from 0
@@ -634,23 +809,26 @@ proc ::tacky::callinbox::mentions_us {stanza ownJid room sender me legacy} {
 }
 
 # What the call tier tells of a stanza (`notice`'s dict with `mention`
-# added), "" for nothing, by HINTS (`hints`; {} tells as `notice` does) and
-# WROTE (bare JIDs this call tier saw us write to since it began): nothing
-# of a stranger's 1:1, direct invitation or secret chat where the full tier
-# drops strangers', nothing of an OMEMO message with no key for this
-# device, nothing of our own echo in a room; `mention` 1 for a room's
-# message that names us (`mentions_us`). With hints, a room's message that
-# comes wrapped (`room_inner`) is told as the room's message it carries.
-proc ::tacky::callinbox::tell {stanza ownJid carbon hints {wrote {}}} {
-    set n [notice $stanza $ownJid $carbon]
+# added), "" for nothing, by HINTS (`hints`; {} tells as `notice` does):
+# nothing of a stranger's message where the full tier drops strangers' (a
+# 1:1, a direct invitation, a secret chat; a private or a groupchat message
+# of a room not ours; a relayed invitation of such a room whose inviter is
+# a stranger too, muc.tcl OnMessage), nothing of an OMEMO message with no
+# key for this device, nothing of our own echo in a room; `mention` 1 for a
+# room's message that names us (`mentions_us`). With hints, a room's
+# message that comes wrapped (`room_inner`) is told as the room's message
+# it carries.
+proc ::tacky::callinbox::tell {stanza ownJid carbon hints} {
     set forced 0
-    if {$n eq "" && $carbon eq "" && [llength $hints]} {
-        lassign [room_inner $stanza $hints] inner forced
-        if {$inner ne ""} {
-            set stanza $inner
-            set n [notice $inner $ownJid ""]
-        }
+    set inner ""
+    if {$carbon eq "" && [llength $hints]} {
+        lassign [room_inner $stanza $hints] inner forced claimed
+        # A mention notice is nothing else, whatever stands beside it: from
+        # a room not ours the full tier drops it whole.
+        if {$claimed && $inner eq ""} { return "" }
     }
+    if {$inner ne ""} { set stanza $inner }
+    set n [notice $stanza $ownJid $carbon]
     if {$n eq ""} { return "" }
     dict set n mention $forced
     if {![llength $hints]} { return $n }
@@ -659,40 +837,54 @@ proc ::tacky::callinbox::tell {stanza ownJid carbon hints {wrote {}}} {
             && ![keyed_for $stanza [dict getdef $hints device 0] $ownJid]} {
         return ""
     }
-    if {![dict getdef $hints strangers 0] && $kind in {chat invite secret}
-            && ![string match {*\?join} [dict get $n chat]]
-            && [stranger $hints [jid bare [dict get $n chat]] $wrote]} {
-        return ""
+    set from [jid norm [jid bare [xsearch $stanza -get @from]]]
+    if {![dict getdef $hints strangers 0] && [stranger $hints $from]
+            && !($kind in {pm groupchat invite} && [dict getdef $hints anyroom 0])} {
+        if {$kind ne "invite" || ![string match {*\?join} [dict get $n chat]]} { return "" }
+        # The full tier asks an unknown room what it is where the inviter
+        # is a contact or named by the room's own occupant JID.
+        set by [xsearch $stanza x -ns http://jabber.org/protocol/muc#user invite -get @from]
+        if {$by eq "" || ![jid valid $by]} { return "" }
+        set byBare [jid norm [jid bare $by]]
+        if {!($byBare eq $from && [jid resource $by] ne "") && [stranger $hints $byBare]} {
+            return ""
+        }
     }
     if {$kind eq "groupchat"} {
-        set room [dict get $n chat]
-        set me [dict getdef [dict getdef $hints rooms {}] [hint_key $room] {}]
-        if {[llength $me]} {
-            if {[dict get $n nick] eq [dict getdef $me nick ""]} { return "" }
-            if {!$forced} {
-                dict set n mention [mentions_us $stanza $ownJid $room [dict get $n nick] \
-                    $me [dict getdef $hints legacy 0]]
-            }
+        set me [room_hint $hints $from]
+        set salt [dict getdef $hints salt ""]
+        if {[llength $me] && [from_us $stanza $salt $from [dict get $n nick] $me]} { return "" }
+        if {[llength $me] && !$forced} {
+            dict set n mention [mentions_us $stanza $ownJid $from $salt $me \
+                [dict getdef $hints legacy 0]]
         }
     }
     return $n
 }
 
-# A room's message the call tier gets wrapped, as {MESSAGE MENTION}, {"" 0}
-# for none: the call tier is in no room (the full client's rooms are left
-# as the main tier closes), so a room's traffic comes only as a XEP-0452
-# mention notification (a room forwarding a message that names us, to an
-# affiliated user not in it: MENTION 1) or as a MUC/Sub event of the
-# messages node from a room the hints name (one we are subscribed to).
+# A room's message the call tier gets wrapped, as {MESSAGE MENTION CLAIMED},
+# MESSAGE "" for none: the call tier is in no room (the full client's rooms
+# are left as the main tier closes), so a room's traffic comes only as a
+# XEP-0452 mention notification (a room forwarding a message that names us,
+# to an affiliated user not in it: MENTION 1, CLAIMED 1 for any such stanza,
+# told or not) or as a MUC/Sub event of the messages node. Only from a room
+# the hints name, as the full tier takes neither from another (muc.tcl
+# OnMentionNotification): the forwarded message is the outer sender's word,
+# so any address could ring with it.
 proc ::tacky::callinbox::room_inner {stanza hints} {
-    set m ""
-    catch {set m [::tacky::mucmention::parse $stanza]}
-    if {$m ne ""} { return [list [dict get $m message] 1] }
-    if {[xsearch $stanza -get @type] ni {"" normal}} { return {"" 0} }
+    if {[xsearch $stanza -get @type] ni {"" normal}} { return {"" 0 0} }
+    set claimed [expr {[xsearch $stanza mentions -ns urn:xmpp:mmn:0 -get node] ne ""}]
+    set none [list "" 0 $claimed]
     set from [xsearch $stanza -get @from]
-    if {$from eq "" || ![jid valid $from] || [jid resource $from] ne ""} { return {"" 0} }
+    if {$from eq "" || ![jid valid $from] || [jid resource $from] ne ""} { return $none }
     set room [jid norm $from]
-    if {![dict exists [dict getdef $hints rooms {}] [hint_key $room]]} { return {"" 0} }
+    if {![dict getdef $hints anyroom 0] && ![llength [room_hint $hints $room]]} { return $none }
+    if {$claimed} {
+        set m ""
+        catch {set m [::tacky::mucmention::parse $stanza]}
+        if {$m eq ""} { return $none }
+        return [list [dict get $m message] 1 1]
+    }
     foreach event [xsearch $stanza event -ns http://jabber.org/protocol/pubsub#event] {
         foreach items [xsearch $event items] {
             if {[xsearch $items -get @node] ne "urn:xmpp:mucsub:nodes:messages"} continue
@@ -700,11 +892,11 @@ proc ::tacky::callinbox::room_inner {stanza hints} {
                 set f [xsearch $msg -get @from]
                 if {[xsearch $msg -get @type] ne "groupchat" || $f eq "" || ![jid valid $f]
                         || [jid norm [jid bare $f]] ne $room || [jid resource $f] eq ""} continue
-                return [list $msg 0]
+                return [list $msg 0 0]
             }
         }
     }
-    return {"" 0}
+    return $none
 }
 
 # The chats a stanza says the person read or wrote in on another device of

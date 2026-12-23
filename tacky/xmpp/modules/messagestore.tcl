@@ -2867,6 +2867,27 @@ tacky::type tacky_messagestore {
             WHERE account_id=$account AND own_id != ''}
     }
 
+    # The newest $limit messages from others in the 1:1 chats stamped $since
+    # or later, oldest first, as a flat list {chat timestamp server_id
+    # origin_id ...}: what the call tier's walk is not to tell again
+    # (client.tcl CallFiledAsTold). Chat by chat down the primary key, as
+    # newestArchived.
+    method receivedSince {since limit} {
+        $db eval {WITH RECURSIVE chats(jid) AS (
+                SELECT MIN(chat_jid) FROM chat_message WHERE account_id=$account
+                UNION ALL
+                SELECT (SELECT MIN(chat_jid) FROM chat_message
+                        WHERE account_id=$account AND chat_jid > chats.jid)
+                    FROM chats WHERE chats.jid IS NOT NULL)
+            SELECT chat_jid, timestamp, server_id, origin_id FROM (
+                SELECT m.chat_jid, m.timestamp, m.server_id, m.origin_id
+                FROM chats CROSS JOIN chat_message m
+                WHERE m.account_id=$account AND m.chat_jid=chats.jid AND m.timestamp >= $since
+                  AND m.kind='message' AND m.own_id='' AND chats.jid NOT LIKE '%?join'
+                ORDER BY m.timestamp DESC LIMIT $limit)
+            ORDER BY timestamp}
+    }
+
     # Whether $chatJid holds a row of ours: one with an own id, which our
     # sends carry and so does our own copy from another device, by carbons
     # or from the archive (message.tcl ExtractEnvelopeIds). The stranger

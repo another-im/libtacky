@@ -2995,9 +2995,13 @@ device (`callinbox::read_by_us`: a sent carbon with content or
 `<displayed/>`, a XEP-0490 event of ours). Since 1.4.3 `callinbox::tell`
 filters and marks the notice by the hints DemoteClients has each full
 client write (tacky_client CallInboxHints, module_state callinbox/hints:
-the stranger rule's setting and hashed admitted JIDs, the OMEMO device,
-our nick and occupant id per room, muc_legacy_mentions), and the walk
-tells its pages (CallTellPage).
+the stranger rule's setting and the admitted JIDs, the OMEMO device, our
+nick and occupant id per known room, muc_legacy_mentions; keyed hashes,
+the addresses' cut to 24 bits), the call tier adding whom we write to and
+whom a roster push admits in the commit that seals the row; the walk tells
+its pages (CallPageNotices) once the XEP-0490 node has answered, nothing
+read elsewhere and nothing in callinbox/told, the keyed record of what was
+told or filed before the lock.
 It still acks and drops, logged and counted at info when the client goes,
 where it cannot seal: no inbox key yet (no full client since 1.1.3), the
 inbox past 50,000 rows or 64 MiB, no accounts.db handed in (-call-store).
