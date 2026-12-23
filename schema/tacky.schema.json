@@ -142,6 +142,7 @@
         "size": {"type": "int", "required": true},
         "thumb": {"type": "string", "required": true, "doc": "A `data:` URI for the XEP-0264 thumbnail the message carried, or `''`: a XEP-0231 `cid:` one resolved, or (since 1.1.5) an inline `data:image/png|jpeg|webp;base64` one of at most 16 KiB, as anotherim-desktop sends. Since 1.3.0-rc9 also a received Megolm or Matrix media event's thumbnail (thumbnail_file, or a gateway's plain thumbnail_url): fetched by the library itself under exactly the chat's automatic-download rule (`attachment_autofetch` and its host rule; the size that counts is the thumbnail's own, 256 KiB at most), checked against its hash, decrypted and taken only as a PNG, JPEG or WebP picture by its own bytes; it lands after the row, told by `<Edited>`, with `thumb_width` and `thumb_height` from the event."},
         "thumb_height": {"type": "int", "required": true},
+        "thumb_url": {"type": "string", "doc": "On a file sent to a Matrix or Megolm chat: where its thumbnail was uploaded; for an encrypted one the address carries the key, as `url` does. Absent otherwise. Documented since 1.4.3 (it was always sent)."},
         "thumb_width": {"type": "int", "required": true, "doc": "The thumbnail's size, as XEP-0264 defines those attributes."},
         "type": {"type": "string", "required": true},
         "unreadable": {"type": "string", "doc": "Since 1.2.5. A XEP-0448 share whose encrypted source Tacky cannot open: `cipher` (a cipher this build does not read) or `source` (its key, iv or source is not of a usable shape, or no https source is named). `url` is then '': the share's OOB or body url, the ciphertext's, is never offered in its place. Draw it from name, size and mime as a file that cannot be downloaded. Absent otherwise; a <sources/> attached later that can be opened fills `url` and drops it."},
@@ -380,6 +381,7 @@
         "kind": {"type": "string", "doc": "What kind of conversation the row is: `muc` for a XEP-0045 room, `secret` (since 1.1.0) for an OTR v3 secret chat (module `otr`), `mtproto` (since 1.1.3) for an MTProto secret chat (module `mtproto`, jid <peer>+e2e-<id>@<gateway>, a bare JID of its own since 1.3.0-rc8, the same shape otherwise: peer, its own history, mute and pin, this device's alone; `mtproto_state`, `mtproto_owner`, `mtproto_ttl`), and `chat` for anyone else. A secret chat is a row of its own beside the contact's `chat` row, which it never changes: its `jid` is an OTR chat's the peer's full JID, an MTProto chat's its own bare JID at the gateway (since 1.3.0-rc8; the peer's full JID <peer>@<gateway>/e2e-<id> before), its `peer` the contact's bare JID (whose name, avatar and presence it shows), its own last message, unread count, mute, pin and closed state; it exists on this device only (never synced, its pin and mute stay here); an OTR chat goes away (<Remove>) with `otr forget` or `otr decline`."},
         "last_activity": {"type": "timestamp_us", "required": true, "doc": "The stamp of `last_message`; for a chat whose every message this device cannot read (Message.unreadable), the newest of those, so the chat is listed with no preview; 0 for a chat with no history."},
         "last_message": {"type": "Message", "doc": "The chat's newest message this device can read, whole, in the shape `message/history` returns; absent when the chat has no such history."},
+        "listed": {"type": "string", "doc": "A bookmarked MUX room's (its lobby's): the room's other channels the user shows as rows of their own, as Bookmark.listed, but one string, the JIDs apart by spaces. Documented since 1.4.3 (it was always sent)."},
         "marked_unread": {"type": "bool", "doc": "Since 1.2.4. The user marked the chat unread (`chatlist mark_unread`): a host draws an unread badge or dot though `unread` may be 0, which stays the real count. Taken away when the chat is read on this device (`message mark_own_read`, `chats view`), when our read point moves past the moment of the mark (a message of ours, a read on another device of ours after it), and by `mark_unread` with `on` false. Synced across the account's devices as the pins are (since 1.4.0 the sync store's entry unread/<chat>; before, https://ns.another.im/chatunread/0); a secret chat's mark stays on this device."},
         "matrix": {"type": "MatrixChatEntry", "doc": "Since 1.2.0. On a Megolm chat (a 1:1 or a room on a Matrix gateway, or since 1.3.0 a chat between XMPP accounts in Megolm, https://ns.another.im/megolm/0): whether it is encrypted and its trust in a word; absent on any other row."},
         "mtproto_capable": {"type": "bool", "doc": "Since 1.1.3. A 1:1 contact who is a gateway's user and whose caps or gateway carry https://ns.another.im/mtproto/1 (/0 before 1.3.0): a front end offers \"Start secret chat\" (`mtproto start`) and, for a bot, its web apps (`mtproto webapp_list`). Since 1.4.0-rc2 what the gateway carries alone: the installation setting `mtproto_enabled` at 0 refuses secret chats but no longer clears this word, so the web apps stay."},
@@ -387,6 +389,7 @@
         "mtproto_state": {"type": "MtprotoChatState", "doc": "Since 1.1.3. A kind `mtproto` row: where the chat stands."},
         "mtproto_ttl": {"type": "int", "doc": "Since 1.1.3. A kind `mtproto` row: the self-destruct timer in seconds, 0 for none."},
         "mtproto_verified": {"type": "bool", "doc": "Since 1.2.0. A kind `mtproto` row: the user marked the key compared with the peer (`mtproto verify`); a new chat is unverified."},
+        "muted": {"type": "string", "doc": "Whether the chat's alerts are muted, the expiry (`muted_until`) applied; `notify` says it in one word. `1` or `0`, as a string. Documented since 1.4.3 (it was always sent)."},
         "muted_until": {"type": "string"},
         "mux_category": {"type": "string", "doc": "Since 1.3.0-rc4, beside mux_room: the heading the room's channel list puts the channel under (its space node item's, or its disco#info's, `category`), as last learnt: the room's list read, its notifications, the channel's disco#info; empty for none or not known. A workspace's `room_categories` rules match it."},
         "mux_kind": {"type": "string", "doc": "Since 1.3.0-rc1, beside mux_room: the channel's kind, text, voice or feed."},
@@ -394,12 +397,14 @@
         "name": {"type": "string", "doc": "The room's bookmark name, else (since 1.2.1) the name the room's disco#info identity gives, kept across restarts (a bookmark `accept_invite` or `bookmarks join` wrote names none); for a MUC PM the nick when nothing else names it; for a person the roster name, else the nick they publish (XEP-0172 over PEP), else the nick their own latest 1:1 message or subscribe carried (XEP-0172 §4.2/§4.3; never a room's, a PM's or a relayed one, never for a JID the roster names). \"\" when none says."},
         "name_source": {"type": "string", "doc": "Since 1.1.3, for a person's row: what `name` comes from, `roster` (the user's own name for the contact), `pep` (the nick the person publishes) or `carried` (the nick a stranger's own message or subscribe carried, which nobody vouched for: show the address beside it); '' for a room's, a PM's or no name. A carried nick arrives with control and invisible format characters (bidi overrides, zero-width) taken out."},
         "nick": {"type": "string", "doc": "A room's: our own nick there, from its bookmark; since 1.4.3 a room with no bookmark has the nick we are in it with (or are subscribed with, MUC/Sub), \"\" when neither. A MUC PM's (`pm`): the occupant's nick in `room`."},
+        "notification": {"type": "string", "doc": "A bookmarked room's XEP-0492 notification setting, as Bookmark.notification; the row's `notify` is what applies. Documented since 1.4.3 (it was always sent)."},
         "notify": {"type": "string"},
         "otr_capable": {"type": "bool", "doc": "Since 1.2.0. A 1:1 contact with a device online whose caps carry XEP-0378's urn:xmpp:otr:0 (since 1.4.0; https://ns.another.im/otr/0 before, docs/protocol/otr-0.md): it announces OTR secret chats, which `otr start` with the bare JID then asks of that device; false while otr_enabled is 0. Said again when a caps answer changes it."},
         "otr_fingerprint_changed": {"type": "bool", "doc": "Since 1.2.0. A `kind secret` row's otr <State> `fingerprint_changed`: the peer's key changed and the chat holds its sends until the user has seen it; absent on other rows."},
         "otr_state": {"type": "OtrState", "doc": "A `kind secret` row's OTR session state (`otr state`); absent on other rows. Since 1.1.0-beta1."},
         "otr_tagged": {"type": "bool", "doc": "Since 1.2.0. A 1:1 contact whose message once carried OTR's whitespace tag offering version 3 (any OTR client may add one to a plaintext message): it speaks OTR though no caps say so. Remembered in the account's store from the first such message (while otr_enabled is on, from a contact, never a room's), and kept."},
         "otr_trust": {"type": "OtrTrust", "doc": "A `kind secret` row's trust in the peer's fingerprint, the lock a host draws: `untrusted`, `smp` or `manual`; absent on other rows. Since 1.1.0-beta1."},
+        "password": {"type": "string", "doc": "A bookmarked room's password, as Bookmark.password, '' for none: a secret, not for a log. Documented since 1.4.3 (it was always sent)."},
         "peer": {"type": "jid", "doc": "A `kind secret` row's contact, the bare JID its name, avatar and presence are the ones of; absent on other rows. Since 1.1.0-beta1."},
         "pinned": {"type": "int", "doc": "The chat's 1-based place among the chats pinned to the top of the list, 0 for the rest (`chatlist pin` / `unpin` / `move`). The order is synced across the account's devices, and a place may skip a number while a chat pinned on another device has no row on this one yet."},
         "pm": {"type": "bool", "doc": "Whether the row is a XEP-0045 private message with a room's occupant: its `jid` is `room@muc/nick`, the only chat JID with a resource, and `room`, `nick` and `room_name` say whose and where."},
@@ -412,6 +417,7 @@
         "room_name": {"type": "string", "doc": "A MUC PM's (`pm`): the room's bookmark name, else (since 1.2.1) the name its disco#info identity gives, `\"\"` for a room with neither (a front end falls back to the room's address); absent on other rows."},
         "room_reason": {"type": "string", "doc": "Rooms only: room_error in English words, \"\" unless room_state is `error`."},
         "room_state": {"type": "string", "doc": "Rooms only: `joined`, `joining`, `idle`, `disconnected` or `error`, and when it is `error`, room_reason and room_error say why. A refusal in a room we are in (a nick change the room turned down) leaves it `joined`. Since 1.4.3 a room with no bookmark (`source` `free`) carries it too, with room_reason and room_error, and every room is told again as not joined once the connection is over (`account disable`); while a lost connection may still be resumed it reads as before."},
+        "self": {"type": "string", "doc": "Whether it is the chat with one's own address (Saved messages). `1` or `0`, as a string. Documented since 1.4.3 (it was always sent)."},
         "source": {"type": "string", "doc": "Which list the chat is in: `roster` (a contact), `bookmarks` (a room), or `free` -- history with someone in neither, who has no roster item to rename or remove and is offered \"Add to contacts\" instead (`ChatRowMenu.qml`); a room with no bookmark that we are subscribed to (MUC/Sub) or, since 1.3.4, that we are in (from our self-presence until a leave of ours, a removal that was the room's decision, or a stream gone that does not join it again: an anonymous account's rooms keep their rows through one) is `free` too."},
         "space": {"type": "jid", "doc": "The JID of the XEP-0503 space the room belongs to (SERVICE/NODE, as spaces list names it), from the room's disco#info (a urn:xmpp:spaces:0 form's parent, or muc#roomconfig_pubsub in a room that advertises urn:xmpp:spaces:0) once it has answered, kept across restarts; the room's claim, checked against the space's items since 1.3.0 (space_verified); absent for a room in none and for a 1:1 chat. Since 1.2.0 (reserved at 0.9.9-alpha6)."},
         "space_verified": {"type": "bool", "doc": "Since 1.3.0, beside space: true once the space's items were seen to list the room (XEP-0503 §5.5: the kept space, or its items asked of our own server's pubsub service once a session when the room's disco#info answers; a space on another service is never asked, the claim naming any JID the room owner chose), false while unchecked, when the space does not list it or is another service's and not kept, space then being the room's word alone."},
@@ -1320,6 +1326,7 @@
         "actions": {"type": "list<QuickAction>", "doc": "Since 1.1.7 (XEP-0439 Quick Responses): the actions the message offers, in the order sent (a bot keyboard's rows one after another), for buttons under it; any message's, not only the newest one's, may be pressed (`message select_action`). The fallback lines naming them (XEP-0428 for urn:xmpp:tmp:quick-response) are not in the body. A correction from the sender replaces them, one with none takes them away; one changing only these keeps no revision and leaves the row unmarked as edited. Since 1.3.0 also on a message of ours sent with them (`message send -actions`), for drawing them as a reader does; ours are never pressed here (select_action refuses our own), and a peer's press is message <ActionSelected>. Absent when none and on a tombstone. Since 1.4.0 also on a plain message from an occupant of a room's chat (a bot in a gateway's group), pressed with a private message to that occupant (select_action); before, never in a room's chat."},
         "caption_id": {"type": "string", "doc": "Since 1.2.0. Beside `caption_ts`: the id (Message.id) of the caption's own row, what `message edit -id` and `message retract -id` take to change or remove the caption."},
         "caption_ts": {"type": "timestamp_us", "doc": "Since 1.1.5. On a media row that has a caption attached (XEP-0367 <attach-to/> with the caption as the body; before 1.4.0 tacky, like anotherim-desktop, also marked the whole body a XEP-0428 fallback for urn:xmpp:sfs:0, and such a caption is still read): the stamp of the caption's own row, which is hidden from history, the chat list and unread counts and whose current text is this row's `content.caption` (and `body`). `message edit` or `message retract` of that row (`caption_id`), or `message set_caption` of this row, changes or removes the caption; reactions to the caption's id are folded into this row's. Absent when no caption is attached."},
+        "chat_jid": {"type": "jid", "required": true, "doc": "The chat the row is in, as `chatlist` names it (ChatEntry.jid): a contact's bare JID, `room?join` for a room, `room/nick` for a private message in one, a secret chat's own. What a hit of a `message search` over every chat belongs to. Documented since 1.4.3 (it was always sent)."},
         "content": {"type": "MessageContent", "doc": "Absent on a retracted row, which is a tombstone with no payload."},
         "edited": {"type": "bool", "required": true},
         "edited_ts": {"type": "timestamp_us", "required": true, "doc": "0, or when the correction the row shows was made (XEP-0308, which gives a correction no time of its own): the stamp our server's archive or the room's gave the correction (its MAM result, or a XEP-0203 delay our server or the room wrote), else the moment it reached this device; never a time the sender wrote. Each earlier form has its own in `message revisions`."},
@@ -1334,6 +1341,7 @@
         "forward_from": {"type": "jid", "doc": "The original author's bare JID on its own; '' when the forward named only a name."},
         "forward_timestamp": {"type": "timestamp_us", "doc": "On a forward of ours, the original's stamp in `forward_chat`."},
         "from_jid": {"type": "jid", "doc": "The sender as stored: bare in a 1:1, `room/nick` in a group chat."},
+        "from_resource": {"type": "string", "doc": "The resource the sender's address carried, where from_jid keeps the bare JID (a 1:1 chat); '' in a room, whose from_jid has the nick, and when the address had none. It names a device or a session, not a person: nothing to show or to trust as a name. Documented since 1.4.3 (it was always sent)."},
         "has_history": {"type": "bool", "doc": "Since 1.0.0-rc1. True on an edited or retracted row whose earlier forms were kept: `message revisions` lists them. Since 1.1.3 they are kept while the installation setting `preserve_history` is on (the default), so it is true on an edited or retracted row patched while it was on; absent otherwise, and on every row once the setting is turned off, which deletes what was kept."},
         "id": {"type": "string", "doc": "Since 1.2.0. The row's own id, what every method naming a message takes as `-id`: opaque (do not parse it), unique within the account's store, never changed while the row lives, though `timestamp` may move. A store from before it gives every row one at its first open."},
         "is_outgoing": {"type": "bool", "required": true},
@@ -1353,6 +1361,7 @@
         "omemo_profiles": {"type": "list<string>", "doc": "Since 1.0.0-beta2. The OMEMO versions of an `omemo` row, best first: `v2` (OMEMO 2) or `legacy` (OMEMO 0.3). A message received has the one that decrypted it; one of ours the ones it went out in -- one, or both when the chat's devices are mixed (the double envelope) -- recorded when its stanza is built and again when a retry or a finished upload builds it anew (then `message <Status>` carries it), and a correction's on the message it corrected. Empty or absent when unknown: a row stored before it was recorded, one still waiting for keys, a placeholder for a message that did not open, or a row of no OMEMO."},
         "origin_id": {"type": "string"},
         "own_id": {"type": "string"},
+        "raw_xml": {"type": "string", "doc": "The stored XML of the message, what `message raw_xml` answers: for an XML view, never for reading the message by (every other field is what the library made of it, checked). An encrypted message's is the opened form, so it holds in the clear what was sealed: the text, a file's address with its key (`aesgcm://...#key`, an encrypted share's key), and beside it the addresses, ids and stamps of the stanza. What a sender wrote stands in it unchecked. A host does not log it, copy it into a report or show it as markup, and keeps no copy outside the store. '' when none is kept: a tombstone's, a notice's, some rows of our own. Documented since 1.4.3 (it was always sent)."},
         "reactions": {"type": "map<Reaction>"},
         "remote_status": {"type": "string"},
         "reply_author_jid": {"type": "jid"},
@@ -1431,8 +1440,10 @@
         "profile": {"type": "string", "doc": "Since 1.0.0-beta4. `omemo_session` only: the OMEMO version of the session, `legacy` (OMEMO 0.3, the only one told today)."},
         "reason": {"type": "string", "doc": "`call`: the backend's reason text, often empty; since 1.3.0-rc2 `other_device` on an incoming `declined` call another device of ours turned away (one it took reads `other_device` as its `state`). `invite`: the inviter's reason, often empty. On the `mls_channel` and `schedule_cancelled` rows a 1.3 beta stored: what the row said (`mls`)."},
         "room": {"type": "jid", "doc": "`invite`: the room invited to (a bare JID; its chat is `room?join`). `call_invite`: the call's room, what `groupcall` methods take as `jid`; `\"\"` (since 1.3.0) for an invite to a direct Jingle session, which carries `sid` instead."},
+        "seconds": {"type": "string", "doc": "`ephemeral_timer` only (since 1.1.9): the timer set, in seconds, a decimal string; `0` for off. Documented since 1.4.3 (it was always sent)."},
         "sid": {"type": "string", "doc": "`call`: the Jingle sid. `call_invite` (since 1.3.0): set only on an invite to a direct Jingle session (XEP-0482 <jingle sid/>, no room), the sid of the 1:1 call it rings as (calls <Incoming>), what `calls accept` and `calls reject` take."},
         "state": {"type": "string", "doc": "`call`: how it ended. `invite`: `pending`, `joined` (the room is bookmarked with autojoin, through this invite or not) or `declined`. `call_invite`: `pending`, `joined` (we went into the call, here or by this invite; since 1.2.1 our own invite only while this device is in the call: another device's reads `elsewhere`, one sent while not in it `pending`), `declined` (we turned it down, here or on another device of ours), `missed` (the inviter took it back before anyone answered), `elsewhere` (another device of ours answered it) or `ended` (the call was over when we tried to join). A change arrives as `message <Edited>` with the whole row."},
+        "status": {"type": "string", "doc": "`subscription_request` only: the words sent with the contact request (its <status/>), '' for none. Documented since 1.4.3 (it was always sent)."},
         "tel": {"type": "list<string>", "doc": "`contact` only (since 1.1.5): the card's phone numbers as given, at most 8, possibly none."},
         "text": {"type": "string", "doc": "`location` only (XEP-0080, since 1.0.0-beta8): a description of the place, '' for none."},
         "type": {"type": "string", "required": true, "doc": "`text`; `media`; `call` for a one-to-one call that ended (see {@link messageCall}); `invite` for an invitation to a group chat (XEP-0045 mediated or XEP-0249 direct; `room`, `inviter`, `reason`, `state`, `body`), answered with `muc accept_invite` / `muc decline_invite`; `call_invite` for an invitation to a group call (XEP-0482 with XEP-0272 Muji; `room`, `id`, `inviter`, `video`, `state`, `active`, `live`, `body`), answered with `groupcall join` / `groupcall decline`. A `call_invite` is never a `call`: `call` stays the record of a finished one-to-one call. Since 1.0.0-beta8, `location` for a shared place (XEP-0080 in the message, or a body that is only a geo: URI; lat, lon, accuracy, text, and the geo: URI as `body`), sent by `send_location`. Since 1.1.5: `poll` (https://ns.another.im/poll/0 until 1.2.0, ProcessOne's urn:fluux:poll:0 since, a poll or a poll's close; poll, body), `contact` (https://ns.another.im/contact/0; jid, name, tel, body) and `service` (https://ns.another.im/service/0, a gateway's service message such as a pin; kind, actor, attrs, body: never unread or notified, kept in history); and `location` gains name, address, uri and the live fields. Since 1.0.0-beta2, `unreadable` for a chat's run row of one day (Message.unreadable `run`; `count`, `not_for_us`, `crypto`, `unknown_sender`, `first_ts`, `last_ts`, and a `body` in English for a host that draws no notice of its own). Since 1.0.0-beta4, `omemo_session`, a notice tacky writes into the chat (Message `from_jid` empty, never unread, notified, the chat's preview or backed up; `jid`, `device`, `profile`, `direction`, `body`): a device of the chat's recipients wrote a message to us in an OMEMO 0.3 session started where there was none (by its key exchange, or by our send from its 0.3 bundle), while the chat's mode is `auto` -- a device writing OMEMO 0.3 where OMEMO 2 was possible (one that could speak OMEMO 2 now writing 0.3, or a new 0.3-only device), worth showing so a downgrade is noticed. Once per session start, not per message, and since 1.1.1 once per chat and sender per connection: only a sender's first such device to write a message in the chat after a connect is told, at its first message in the session (which may come on a later connection than the one the session started on) (before 1.1.1 every device a send reached in 0.3 was told at the send, direction `out`); never for a key transport or a call's seal, and a room's private message is told in its room/nick chat; never under the modes `legacy` and `modern`, for an OMEMO 2 session, or for our own devices. Since 1.1.3, in an MTProto secret chat: `mtproto_ttl` (`seconds`, the self-destruct timer set, 0 for off, as a string; `by`, who set it: `me` or `peer`) and `mtproto_screenshot` (`by`: the peer's app took a screenshot of the chat), notices tacky writes into the chat. Since 1.1.9, `ephemeral_timer` (module `ephemeral`): a chat's XEP-0466 timer set or turned off, a notice tacky writes into the chat at the stamp of the message that changed it (`seconds`, as a string, \"0\" for off; `by`, as `ephemeral <TimerChanged>` names who; `own` true when we did; and an English `body`). Since 1.3.0, `muc_membership` (module `muc`): in a members-only room that is no gateway's (https://ns.another.im/room/1: a broadcast channel, a Telegram group, whose network tells these itself), a change in who belongs, a notice tacky writes into the room's chat as the room tells it, live or through MUC/Sub (`kind`: `joined`, given an affiliation; `left`, the affiliation taken away (status 321, or the room's notice naming none); `removed`, kicked (307); `banned` (301, or outcast); `renamed` (303, `new_nick`); `nick`, `jid`, and an English `body` such as \"Anna joined\"). Never for the presences of a join or a rejoin, for anyone merely coming or going, or for ourselves; a change told twice (a presence and the room's notice, a MUC/Sub event again after a reconnect) is filed once, across restarts. Since 1.3.0-rc4 also in a MUX room (its disco#info advertises https://ns.another.im/mux/0): the service's own membership events, a bodiless groupchat message from the member's occupant JID with `<event xmlns='https://ns.another.im/mux/0' type='joined|left|nick'/>`, live, on MUC/Sub's system node or from the lobby's archive, filed once by its stanza-id (`joined`, `left`, guests' too; `renamed` with `nick` the old nick and `new_nick` the new one, and its body \"old is now new\"; `jid` where the room vouched for the occupant id, else ''); never ours, never one beside a body or from the room's bare JID, and in a MUX room or channel the XEP-0045 face's presences and affiliation notices are none. Never unread, notified, the chat's preview or backed up. Since 1.2.23, the subscription notices (module `roster`), tacky's rows in a contact's chat with no sender: `subscription_request` (their contact request asked of the host, `status` the line it carried and `nick` their XEP-0172 nick; one row however often the server repeats it), `subscription_approved` (we accepted it with `roster approve`) and `subscription_accepted` (they accepted ours), each with an English `body`; unlike other notices these date and preview the chat (ChatEntry last_message and last_activity), so a request's chat stays in the list once answered; never unread or notified, and never for a gateway's user. A host shows an unknown type as its fallback body. `mls_stranger`, `mls_channel` and `schedule_cancelled` (MLS's notices) are on rows a 1.3 beta stored only: MLS is not in 1.3.0, and nothing writes them now; they keep their English `body`, never unread or notified."},
@@ -2713,8 +2724,12 @@
       "kind": "object",
       "open": true,
       "fields": {
+        "category": {"type": "string", "doc": "The category of the identity it is listed by (`conference`, `gateway`, `store`, ...). Documented since 1.4.3 (it was always sent)."},
         "features": {"type": "list<string>"},
-        "identities": {"type": "list<dict>"}
+        "identities": {"type": "list<dict>"},
+        "jid": {"type": "jid", "required": true, "doc": "The service's address. Documented since 1.4.3 (it was always sent)."},
+        "name": {"type": "string", "doc": "Its name, as its identity or the server's list gives it, '' for none. Documented since 1.4.3 (it was always sent)."},
+        "type": {"type": "string", "doc": "That identity's type. Documented since 1.4.3 (it was always sent)."}
       }
     },
     "SharedAudience": {
@@ -4889,13 +4904,40 @@
             "sid": {"type": "string", "required": true, "doc": "The pc's session, as its <MediaOpen> gave it."}
           }
         },
+        "MediaCandidate": {
+          "doc": "A remote ICE candidate for the page to add (the remote media backend). Documented since 1.4.3 (it was always sent).",
+          "since": "0.18.0-alpha1",
+          "dynamic": true,
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account the event is about."},
+            "candidate": {"type": "string", "required": true, "doc": "The `candidate:...` line."},
+            "mid": {"type": "string", "required": true, "doc": "The m-line it belongs to."},
+            "participant": {"type": "string", "doc": "For a group-call leg, the participant's full JID; absent otherwise."},
+            "room": {"type": "jid", "doc": "For a group-call leg, the call's room; absent otherwise."},
+            "sid": {"type": "string", "required": true, "doc": "The pc's session: what the page's reports (`calls local_description`, ...) name it by."}
+          }
+        },
+        "MediaClose": {
+          "doc": "The page should close the peer connection (the remote media backend). Documented since 1.4.3 (it was always sent).",
+          "since": "0.18.0-alpha1",
+          "dynamic": true,
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account the event is about."},
+            "participant": {"type": "string", "doc": "For a group-call leg, the participant's full JID; absent otherwise."},
+            "room": {"type": "jid", "doc": "For a group-call leg, the call's room; absent otherwise."},
+            "sid": {"type": "string", "required": true, "doc": "The pc's session: what the page's reports (`calls local_description`, ...) name it by."}
+          }
+        },
         "MediaData": {
           "doc": "Data channel bytes for the page (the remote media backend).",
           "since": "0.18.0-alpha1",
           "dynamic": true,
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account the event is about."},
-            "b64": {"type": "string"}
+            "b64": {"type": "string"},
+            "participant": {"type": "string", "doc": "For a group-call leg, the participant's full JID; absent otherwise."},
+            "room": {"type": "jid", "doc": "For a group-call leg, the call's room; absent otherwise."},
+            "sid": {"type": "string", "required": true, "doc": "The pc's session: what the page's reports (`calls local_description`, ...) name it by. Documented since 1.4.3 (it was always sent)."}
           }
         },
         "MediaFrameCryptor": {
@@ -4993,8 +5035,10 @@
             "ice_servers": {"type": "list<IceServer>"},
             "participant": {"type": "jid", "doc": "For a group-call leg, the participant's full JID; absent otherwise."},
             "relay_only": {"type": "bool", "doc": "Since 1.2.13. Present and true under the installation setting `ice_relay_only`: the page opens its RTCPeerConnection with iceTransportPolicy 'relay', so only TURN-relayed candidates are gathered, sent and used and the peer learns no address of this device; it must not retry without the policy or without the servers (ice_servers then lists TURN services alone, at least one). Absent otherwise."},
+            "role": {"type": "string", "required": true, "doc": "`offer`: add the local media and report an offer with `calls local_description`; `answer`: add the local media and wait for <MediaRemote>. Documented since 1.4.3 (it was always sent)."},
             "room": {"type": "jid", "doc": "For a group-call leg, the call's room, on this and every other event to the page for that pc (MediaRemote, MediaCandidate, MediaClose): one microphone and camera capture can feed every leg of the room. Absent for a one-to-one call or a file transfer."},
             "sfu": {"type": "string", "doc": "The pc is one leg of an SFU call (since 1.3.0): `publisher`, add the local media send-only; `subscriber`, add no local media and receive every track the server's offers bring. Absent for any other pc."},
+            "sid": {"type": "string", "required": true, "doc": "The pc's session: what the page's reports (`calls local_description`, ...) name it by. Documented since 1.4.3 (it was always sent)."},
             "video": {"type": "bool"}
           }
         },
@@ -5018,6 +5062,19 @@
             "participant": {"type": "string", "doc": "Our own full JID in that room's call, beside `room`."},
             "preview": {"type": "string", "required": true, "doc": "The preview's name, unique across previews and calls; <MediaPreviewClose> names it again."},
             "room": {"type": "jid", "doc": "The room whose call the preview is for, when the caller named one (a group call), so the page files it under that room's call view."}
+          }
+        },
+        "MediaRemote": {
+          "doc": "The peer's SDP for the page to set (the remote media backend): for an offer the page makes the answer and reports it with `calls local_description`. In a call that is up an offer or answer is a renegotiation (since 1.2.0). Documented since 1.4.3 (it was always sent).",
+          "since": "0.18.0-alpha1",
+          "dynamic": true,
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account the event is about."},
+            "participant": {"type": "string", "doc": "For a group-call leg, the participant's full JID; absent otherwise."},
+            "room": {"type": "jid", "doc": "For a group-call leg, the call's room; absent otherwise."},
+            "sdp": {"type": "string", "required": true, "doc": "The session description."},
+            "sid": {"type": "string", "required": true, "doc": "The pc's session: what the page's reports (`calls local_description`, ...) name it by."},
+            "type": {"type": "string", "required": true, "doc": "`offer` or `answer`."}
           }
         },
         "MediaRemoveScreen": {
@@ -5124,6 +5181,8 @@
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account the event is about."},
             "direction": {"type": "string"},
+            "id": {"type": "string", "doc": "With the `host` media backend: the channel's id, the host's own name of the track it renders (a self-view's: the preview's name). Absent when `name` is there. Documented since 1.4.3 (it was always sent)."},
+            "name": {"type": "string", "doc": "With a native media backend: the frame stream's name, the full path of the Unix socket the video frames are read from (on Windows the named pipe's), in the frame directory and open to this user alone; a host connects to it to show the video, and it goes when the video ends. Absent with a backend whose video the host renders. Documented since 1.4.3 (it was always sent)."},
             "sid": {"type": "string"}
           }
         },
@@ -5133,7 +5192,9 @@
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account the event is about."},
             "direction": {"type": "string"},
+            "id": {"type": "string", "doc": "With the `host` media backend: the channel's id, the host's own name of the track it renders (a self-view's: the preview's name). Absent when `name` is there. Documented since 1.4.3 (it was always sent)."},
             "mid": {"type": "string"},
+            "name": {"type": "string", "doc": "With a native media backend: the frame stream's name, the full path of the Unix socket the video frames are read from (on Windows the named pipe's), in the frame directory and open to this user alone; a host connects to it to show the video, and it goes when the video ends. Absent with a backend whose video the host renders. Documented since 1.4.3 (it was always sent)."},
             "sid": {"type": "string"}
           }
         },
@@ -7880,19 +7941,45 @@
           "doc": "A command for the host's media stack (the host backend). Since 1.3.0 also frame E2EE (setFrameTransform, openKeyRing, setFrameKey, setFrameKeyIndex, ratchetFrameKey, setSifTrailer, closeKeyRing, setFrameCryptor; tacky/media/media_host.tcl), with host_event frameCryptorState answering. Since 1.3.5 a setFrameTransform's fn and ctx stay valid until the app answers host_event frameTransformOff for that hook: it must not call fn after sending it, and must send it only once no call to fn is under way.",
           "since": "0.18.0-alpha1",
           "args": {
+            "b64": {"type": "string", "doc": "sendData: the bytes, base64. Documented since 1.4.3 (it was always sent)."},
+            "candidate": {"type": "string", "doc": "addRemoteCandidate: the `candidate:...` line. Documented since 1.4.3 (it was always sent)."},
+            "ctx": {"type": "string", "doc": "setFrameTransform: its context's address, decimal. Documented since 1.4.3 (it was always sent)."},
+            "data": {"type": "string", "doc": "createPeer: `1` for a pc that carries a file's data channel alone; absent otherwise. Documented since 1.4.3 (it was always sent)."},
+            "deviceId": {"type": "string", "doc": "attachVideoSender, openPreview: the camera's id, '' for the host's choice. Documented since 1.4.3 (it was always sent)."},
+            "direction": {"type": "string", "doc": "addTrack: `sendrecv`, `sendonly`, `recvonly` or `inactive`. setFrameCryptor: `send` or `recv`. Documented since 1.4.3 (it was always sent)."},
             "e2ee": {"type": "bool", "doc": "createPeer: present and true for a pc of a call whose frames are encrypted (an SFU call's leg in an encrypted MatrixRTC call or MUX voice channel); the app must not let it carry media without the frame hook it is given (setFrameTransform or setFrameCryptor). Absent otherwise. Since 1.3.0-rc7."},
             "enabled": {"type": "bool", "doc": "setFrameCryptor: encrypt or decrypt, or pass frames unchanged. Since 1.3.0."},
             "failureTolerance": {"type": "int", "doc": "openKeyRing: failures before a key is invalid, -1 never. Since 1.3.0."},
+            "fn": {"type": "string", "doc": "setFrameTransform: the C function's address, decimal, `0` to take it off. Documented since 1.4.3 (it was always sent)."},
+            "iceRestart": {"type": "string", "doc": "setLocalDescription: `1` when the offer is made under new ICE credentials; absent otherwise. Documented since 1.4.3 (it was always sent)."},
             "iceServers": {"type": "list<string>"},
+            "id": {"type": "string", "doc": "setAudioDevice, setVideoDevice: the device's id, '' for the default. Documented since 1.4.3 (it was always sent)."},
             "index": {"type": "int", "doc": "A frame key's index, 0..255 (setFrameKey, setFrameKeyIndex, ratchetFrameKey). Since 1.3.0."},
+            "input": {"type": "string", "doc": "attachAudio: the capture device's id, '' for the default. Documented since 1.4.3 (it was always sent)."},
             "inputVolume": {"type": "double"},
+            "key": {"type": "string", "doc": "setFrameKey: the 32 bytes of key material, base64: a secret, never logged. Documented since 1.4.3 (it was always sent)."},
+            "keyDerivation": {"type": "string", "doc": "openKeyRing: `HKDF`. Documented since 1.4.3 (it was always sent)."},
             "keyRingSize": {"type": "int", "doc": "openKeyRing: key slots per participant. Since 1.3.0."},
+            "kind": {"type": "string", "doc": "addTrack: `audio` or `video`. setAudioDevice, setAudioVolume: `capture` or `playback`. Documented since 1.4.3 (it was always sent)."},
+            "label": {"type": "string", "doc": "openDataChannel: the channel's label. Documented since 1.4.3 (it was always sent)."},
+            "mid": {"type": "string", "doc": "addRemoteCandidate, setFrameCryptor: the m-line's mid. Documented since 1.4.3 (it was always sent)."},
             "on": {"type": "bool"},
+            "op": {"type": "string", "required": true, "doc": "Which command: createPeer, setRemoteDescription, attachAudio, ... (tacky/media/media_host.tcl lists them); the other fields are that command's. Documented since 1.4.3 (it was always sent)."},
+            "output": {"type": "string", "doc": "attachAudio: the playback device's id, '' for the default. Documented since 1.4.3 (it was always sent)."},
             "outputVolume": {"type": "double"},
+            "participant": {"type": "string", "doc": "createPeer, openPreview: the participant's full JID, beside `room`. A key ring's and a cryptor's commands: whose key it is. Documented since 1.4.3 (it was always sent)."},
+            "pc": {"type": "string", "doc": "The peer connection it is for, named by the library; a preview's name for openPreview and closePreview. Absent on a key ring's commands. Documented since 1.4.3 (it was always sent)."},
+            "ratchetSalt": {"type": "string", "doc": "openKeyRing: the HKDF salt, as UTF-8 bytes. Documented since 1.4.3 (it was always sent)."},
             "ratchetWindowSize": {"type": "int", "doc": "openKeyRing: ratchets a receiver tries. Since 1.3.0."},
             "relayOnly": {"type": "bool", "doc": "Since 1.2.13, on createPeer: present and true under the installation setting `ice_relay_only`, for the app's pc to take the ICE transport policy relay (only TURN-relayed candidates gathered, sent and used; iceServers then lists TURN services alone)."},
+            "ring": {"type": "string", "doc": "The key ring a frame E2EE command is for. Documented since 1.4.3 (it was always sent)."},
+            "room": {"type": "string", "doc": "createPeer, openPreview: the room of the group call it is for; absent otherwise. Documented since 1.4.3 (it was always sent)."},
+            "sdp": {"type": "string", "doc": "setLocalDescription, setRemoteDescription: the session description, '' for one the host makes itself. Documented since 1.4.3 (it was always sent)."},
+            "sdpType": {"type": "string", "doc": "setLocalDescription, setRemoteDescription: `offer` or `answer`, '' for the host's choice. Documented since 1.4.3 (it was always sent)."},
             "sfu": {"type": "string", "doc": "createPeer: the pc is one leg of an SFU call, `publisher` (sends our tracks only) or `subscriber` (takes the server's offers of everyone else's tracks and sends nothing); absent for any other pc. Since 1.3.0."},
             "sharedKey": {"type": "bool", "doc": "openKeyRing: always false, keys are per participant. Since 1.3.0."},
+            "track": {"type": "string", "doc": "addTrack, attachAudio, attachVideoSender, attachVideoReceiver, setFrameCryptor: the track, the library's own name (its mid too) for one it adds, the host's for one the peer added. Documented since 1.4.3 (it was always sent)."},
+            "trailer": {"type": "string", "doc": "setSifTrailer: the trailer's bytes, base64. Documented since 1.4.3 (it was always sent)."},
             "volume": {"type": "double"}
           }
         }
@@ -12431,7 +12518,53 @@
           }
         }
       },
-      "events": {}
+      "events": {
+        "Error": {
+          "doc": "A registration session failed: the server refused the form, the invitation or the answers, the stream could not be opened, or a proof of work was not solved in time. After refused answers the form is still there and may be submitted again; `register cancel` ends the session. Documented since 1.4.3 (it was always sent).",
+          "since": "0.18.0-alpha1",
+          "dynamic": true,
+          "args": {
+            "message": {"type": "string", "required": true, "doc": "What went wrong, in words: the server's error text where it sent one."},
+            "token": {"type": "string", "required": true, "doc": "The session's token, as `register connect` was given it; '' for the only session of a connect without one."}
+          }
+        },
+        "Form": {
+          "doc": "The registration form is there: `register form` answers it, `register submit` sends the answers. Told again when the form is another one: after `register set_challenge`, and when a session dialled again got a form that needs the user. Documented since 1.4.3 (it was always sent).",
+          "since": "0.18.0-alpha1",
+          "dynamic": true,
+          "args": {
+            "challenge": {"type": "string", "required": true, "doc": "Which of `challenges` the form answers now, '' for none."},
+            "challenges": {"type": "string", "required": true, "doc": "The XEP-0158 challenges the server offers, as one string of words apart by spaces: `pow` (a proof of work, solved here on submit) and `captcha`; '' for none."},
+            "token": {"type": "string", "required": true, "doc": "The session's token, as `register connect` was given it; '' for the only session of a connect without one."}
+          }
+        },
+        "MediaReady": {
+          "doc": "The picture of a form field (a CAPTCHA's) is there: `register media` with this `var` answers its bytes. After <Form>, one per field. Documented since 1.4.3 (it was always sent).",
+          "since": "0.18.0-alpha1",
+          "dynamic": true,
+          "args": {
+            "token": {"type": "string", "required": true, "doc": "The session's token, as `register connect` was given it; '' for the only session of a connect without one."},
+            "var": {"type": "string", "required": true, "doc": "The form field the picture belongs to."}
+          }
+        },
+        "Progress": {
+          "doc": "The session is at something that takes a while: the server's proof of work, solved before the answers go out. <Success> or <Error> follows. Documented since 1.4.3 (it was always sent).",
+          "since": "0.18.0-alpha1",
+          "dynamic": true,
+          "args": {
+            "message": {"type": "string", "required": true, "doc": "What it is doing, in English words."},
+            "token": {"type": "string", "required": true, "doc": "The session's token, as `register connect` was given it; '' for the only session of a connect without one."}
+          }
+        },
+        "Success": {
+          "doc": "The account is registered at the server; `account add` makes it one here. Documented since 1.4.3 (it was always sent).",
+          "since": "0.18.0-alpha1",
+          "dynamic": true,
+          "args": {
+            "token": {"type": "string", "required": true, "doc": "The session's token, as `register connect` was given it; '' for the only session of a connect without one."}
+          }
+        }
+      }
     },
     "roster": {
       "doc": "The roster (RFC 6121) and XEP-0379 pre-authenticated invitations.",

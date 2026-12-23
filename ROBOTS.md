@@ -2637,7 +2637,11 @@ Facts for a host moving its libtacky pin past `v1.0.0-alpha6`, read from
   `LIBTACKY_RUN_ARGS="-v <main>/.git:<main>/.git:ro" docker/run.sh bash -c
   'git config --global --add safe.directory /src; ...'`.
 - Tcl suites: `docker/run.sh bash -c 'cd /src && tclsh9.0 tests/run.tcl -v
-  -j 8 test_x.tcl'`. Rust: `cargo test --offline` with
+  -j 8 test_x.tcl'`. A client suite's run also compares
+  every event it hears with the schema, nested types too, and fails for an
+  event or a field the schema lacks (`tests/eventcheck.tcl`, since 1.4.3;
+  `TACKY_EVENT_CHECK=0` leaves it out): document it, typed as the wire
+  sends it. Rust: `cargo test --offline` with
   `CARGO_HOME=/src/_build/linux/.cargo CARGO_TARGET_DIR=/src/_build/linux/target`;
   after a Rust change rebuild the binding (`docker/run.sh docker/in-image.sh
   core`).

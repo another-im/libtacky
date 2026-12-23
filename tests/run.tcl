@@ -299,6 +299,8 @@ puts $f {
             puts "@@TIME [expr {([clock microseconds] - $t0) / 1000}] [lindex $cmd 1]"
         }}]
     }
+    # Every event told compared with the schema (tests/eventcheck.tcl).
+    if {$::env(TACKY_EVENT_SCRIPT) ne ""} { source $::env(TACKY_EVENT_SCRIPT) }
     if {[catch {source $::env(TACKY_SUITE)} e]} {
         puts "@@LOAD $::env(TACKY_SUITE) [string map [list \n { }] [string range $e 0 120]]"
         exit 2
@@ -307,6 +309,9 @@ puts $f {
         expr {$::_tackyCounted($k) + $::tcltest::numTests($k)}
     }]"
     if {$::env(TACKY_COVER_SCRIPT) ne ""} { ::tacky_cov::dump }
+    if {$::env(TACKY_EVENT_SCRIPT) ne ""} {
+        foreach gap [dict keys $::tacky_eventcheck::gaps] { puts "@@EVENT $gap" }
+    }
 }
 close $f
 
@@ -396,7 +401,7 @@ set suites [lmap suite $suites {
 }]
 
 set total 0; set passed 0; set failed 0; set skipped 0
-set broken {}; set losers {}; set testTimes {}
+set broken {}; set losers {}; set testTimes {}; set eventGaps {}
 set tclsh [info nameofexecutable]
 
 # Each suite's child is spawned with the suite's name and tmpdir in its
@@ -418,6 +423,10 @@ proc spawn {suite} {
     set env(TACKY_TMPDIR) [file join $tmpRoot [file rootname $name]]
     file delete -force $env(TACKY_TMPDIR)
     file mkdir $env(TACKY_TMPDIR)
+    # tests/eventcheck.tcl, in the client suites alone.
+    set env(TACKY_EVENT_SCRIPT) [expr {[file tail [file dirname $suite]] eq "client"
+        && !([info exists env(TACKY_EVENT_CHECK)] && $env(TACKY_EVENT_CHECK) eq "0")
+        ? [file join [file dirname [file dirname $suite]] eventcheck.tcl] : ""}]
     set ch [open [list | $tclsh $childScript 2>@1] r]
     fconfigure $ch -blocking 0 -encoding utf-8
     return $ch
@@ -462,6 +471,7 @@ foreach suite $suites {
         if {[string match "@@LOAD *" $line]} {
             lappend broken [list $name [string range $line 7 end]]
         }
+        if {[regexp {^@@EVENT (.*)$} $line -> gap]} { dict lappend eventGaps $gap $name }
         if {[regexp {^@@TIME (\d+) (.*)$} $line -> ms test]} {
             lappend testTimes [list $ms $name $test]
         }
@@ -528,4 +538,12 @@ if {[llength $broken]} {
     puts "\nsuites that would not load:"
     foreach b $broken { puts "  [lindex $b 0]: [lindex $b 1]" }
 }
-exit [expr {$failed > 0 || [llength $broken] > 0}]
+if {[dict size $eventGaps]} {
+    puts "\nevents told with what schema/tacky.schema.json does not have (tests/eventcheck.tcl):"
+    foreach gap [lsort [dict keys $eventGaps]] {
+        set in [lsort -unique [dict get $eventGaps $gap]]
+        set more [expr {[llength $in] > 3 ? " and [expr {[llength $in] - 3}] more" : ""}]
+        puts "  $gap  ([join [lrange $in 0 2] {, }]$more)"
+    }
+}
+exit [expr {$failed > 0 || [llength $broken] > 0 || [dict size $eventGaps] > 0}]
