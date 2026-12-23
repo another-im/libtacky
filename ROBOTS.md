@@ -3154,6 +3154,12 @@ from/none and other domains are unchanged. Tests at the end of
 `tests/client/test_roster.tcl`.
 `tests/client/test_message_gateway_history.tcl` is the suite.
 
+**The disappearing timer's negotiation is sealed (issue #17, the owner's
+ruling, since 1.4.3).** ephemeral.tcl `Form`: `omemo encrypt_bodiless ...
+all`, the clear copy beside for a 0.3-only device, clear where no OMEMO 2
+device is reached; held for keys (`Held`, FlushHeld), refused on TERMINAL.
+A clear copy for old readers (before 1.2.0-rc3) is not sent.
+
 **A bare domain is a stranger unless known (issue #141, since 1.4.3).**
 Until then every sender without a node passed the stranger rule, so any
 domain could ring and be answered `<ringing/>`. message.tcl KnownDomain

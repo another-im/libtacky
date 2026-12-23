@@ -5542,8 +5542,7 @@ tacky::type tacky_omemo {
 
     # The OMEMO 2 element of a message to $chatJid whose envelope holds
     # $content and no <body/> (the sealed form of a XEP-0466 negotiation,
-    # which PlainOf reads; ephemeral.tcl still sends the clear one until
-    # readers of the sealed form are out there), or "" when the plan reaches
+    # which PlainOf reads), or "" when the plan reaches
     # a device under 0.3, which has no envelope to read it from. Planned as
     # encrypt_message plans; raises as it does. With $ownLegacyOk a device
     # of our own account under 0.3 does not count: it is left out of the
@@ -5552,7 +5551,7 @@ tacky::type tacky_omemo {
     # With $ownLegacyOk "all" every device under 0.3 is left out, and ""
     # comes only when no device under OMEMO 2 is reached (chats.tcl: a
     # shared pin sealed for the OMEMO 2 devices, its clear copy beside for
-    # the rest); last_bodiless_legacy then says whether one was.
+    # the rest; ephemeral.tcl's timer likewise); last_bodiless_legacy then says whether one was.
     method encrypt_bodiless {chatJid content {ownLegacyOk 0}} {
         set LastBodilessLegacy 0
         if {[string match {*\?join} $chatJid]} {
