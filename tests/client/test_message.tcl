@@ -11974,6 +11974,31 @@ test message-forward-files-one-file-not-named-by-the-first \
             [lmap a [dict get $r content attachments] { dict get $a url }]
     } -result {1 https://dl.example/two.jpg https://dl.example/two.jpg -1 {} https://dl.example/two.jpg}
 
+test message-forward-files-without-the-first-names-no-original \
+    {files of a room's album forwarded without its first (-files, or a first with no url yet) name neither the album's id nor its stanza-id, which are the first file's, on the wire and on the row; with the first they do} \
+    {*}$msg_common -body {
+        $::_client omemo set_enabled -jid bob@example.com -value 0
+        set room room@muc.example.com?join
+        foreach {ts first} {2000000 https://dl.example/one.jpg 3000000 {}} {
+            msg_store [list [msg_msg timestamp $ts chat_jid $room \
+                from_jid room@muc.example.com/alice origin_id A$ts server_id S$ts body "" \
+                attachments [list [fwd_files_att $first] \
+                    [fwd_files_att https://dl.example/two.jpg] [fwd_files_att https://dl.example/three.jpg]]]]
+        }
+        lmap {ts files} {2000000 {1} 2000000 {1 2} 2000000 {0 2} 3000000 all} {
+            $::_client conn clear
+            tacky message forward -acc $acc -chat $room -id [row_id $acc $room $ts] \
+                -to bob@example.com {*}[if {$files ne "all"} { list -files $files }]
+            set wire [lmap s [$::_client conn get_written] {
+                if {[dict get $s tag] ne "message"} continue
+                set m [xsearch $s forwarded -ns urn:xmpp:forward:0 message -get node]
+                list [xsearch $m -get @id] [xsearch $m stanza-id -get @id]
+            }]
+            set row [lindex [$::_client message messagestore rows bob@example.com] end-[expr {[llength $wire] - 1}]]
+            list $wire [dict get $row forward orig_id]
+        }
+    } -result {{{{{} {}}} {}} {{{{} {}} {{} {}}} {}} {{{A2000000 S2000000} {{} {}}} A2000000} {{{{} {}} {{} {}}} {}}}
+
 test message-forward-files-caption-with-the-last-chosen \
     {a folded caption goes with the last chosen file, the first chosen without words} \
     {*}$msg_common -body {

@@ -12214,7 +12214,9 @@ tacky::type tacky_message {
         # their order,
         # the caption with the last, as send_album sends one file by one.
         # The original's ids go with the first only, so a gateway forwarding
-        # natively forwards the original once.
+        # natively forwards the original once; and they name the album's
+        # first file, so when that one does not go (not chosen, or no url
+        # yet) they go with none.
         # -files: only the files at those 0-based
         # places of the row's attachments (Message.content.attachments) go,
         # in the row's order, each once; an empty list, a place out of
@@ -12226,12 +12228,16 @@ tacky::type tacky_message {
         if {[info exists opts(-files)]} {
             set shares [ForwardShares [dict replace $row attachments \
                 [ChosenAttachments $row $opts(-files) forward]]]
+            set first [expr {0 in [lmap i $opts(-files) { expr {$i + 0} }]}]
             if {$caption eq ""} {
                 set origBody [WithoutAttachmentUrls $origBody [dict get $row attachments]]
             }
         } else {
             set shares [ForwardShares $row]
+            set first [expr {![llength $shares]
+                || [dict getdef [lindex [dict get $row attachments] 0] url ""] ne ""}]
         }
+        if {!$first} { set header [dict replace $header orig_id "" orig_sid "" orig_by ""] }
         if {[llength $shares] < 2} {
             return [$self ForwardOne $target $header $origBody \
                 [lindex $shares 0] $intoMatrix]
@@ -12243,9 +12249,7 @@ tacky::type tacky_message {
             incr i
             set ts [$self ForwardOne $target $header \
                 [if {$i == $n} {string cat $origBody}] $share $intoMatrix]
-            dict set header orig_id ""
-            dict set header orig_sid ""
-            dict set header orig_by ""
+            set header [dict replace $header orig_id "" orig_sid "" orig_by ""]
         }
         return $ts
     }

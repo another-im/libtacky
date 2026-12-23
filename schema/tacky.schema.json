@@ -8139,7 +8139,7 @@
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
             "chat": {"type": "jid", "required": true, "doc": "The chat's JID: a contact's bare JID, a room's, or a room occupant's for a private message."},
-            "files": {"type": "list<int>", "required": false, "doc": "Since 1.3.0-rc1. Only these files of the message: 0-based places in Message.content.attachments, sent in the message's order, each once, one forward per file as an album goes; the original's ids go with the first chosen, the caption with the last chosen (with no caption, no other file's url goes in the words). An empty list, a place out of range or a chosen file with no url yet is an error and nothing is sent. Not given: every file, as before."},
+            "files": {"type": "list<int>", "required": false, "doc": "Since 1.3.0-rc1. Only these files of the message: 0-based places in Message.content.attachments, sent in the message's order, each once, one forward per file as an album goes; the original's ids go with the first file of the message when it is chosen (since 1.4.3 with none otherwise: before, with the first chosen, whichever it was), the caption with the last chosen (with no caption, no other file's url goes in the words). An empty list, a place out of range or a chosen file with no url yet is an error and nothing is sent. Not given: every file, as before."},
             "id": {"type": "string", "required": false, "doc": "Since 1.2.0. The message's id (Message.id)."},
             "to": {"type": "jid", "required": true, "doc": "The JID the call is addressed to."}
           },
