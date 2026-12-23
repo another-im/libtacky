@@ -3160,6 +3160,12 @@ all`, the clear copy beside for a 0.3-only device, clear where no OMEMO 2
 device is reached; held for keys (`Held`, FlushHeld), refused on TERMINAL.
 A clear copy for old readers (before 1.2.0-rc3) is not sent.
 
+**No clear marker of a sealed mention (issue #58, the owner's ruling).** A
+mention inside an OMEMO 2 or MLS room message is invisible to the server, so
+mod_apush pushes nothing for it from a mentions-only room. A marker beside
+the envelope would name to the server whom the message mentions: do not add
+one.
+
 **A bare domain is a stranger unless known (issue #141, since 1.4.3).**
 Until then every sender without a node passed the stranger rule, so any
 domain could ring and be answered `<ringing/>`. message.tcl KnownDomain

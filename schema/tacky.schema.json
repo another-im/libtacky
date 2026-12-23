@@ -2501,7 +2501,7 @@
         "id": {"type": "string", "doc": "A message: its id; a call: the XEP-0353 session id."},
         "kind": {"type": "string", "required": true, "doc": "`message`, `call` or `wake` (the server's keepalive, nothing to show)."},
         "media": {"type": "list<string>", "doc": "A call: `audio`, `video`."},
-        "mention": {"type": "bool", "doc": "Since 1.3.0-rc7. A room's message that mentions us or replies to us (the server's reading: a XEP-0372 or XEP-0513 mention or a XEP-0461 reply in the clear, and our nick in a body it can read only while `muc_legacy_mentions` is on, which the enable tells it as apushNickMentions); absent otherwise. A room on mentions only (apushMentionsOnly) is pushed for these alone, so its push is an alert."},
+        "mention": {"type": "bool", "doc": "Since 1.3.0-rc7. A room's message that mentions us or replies to us (the server's reading: a XEP-0372 or XEP-0513 mention or a XEP-0461 reply in the clear, and our nick in a body it can read only while `muc_legacy_mentions` is on, which the enable tells it as apushNickMentions); absent otherwise. A room on mentions only (apushMentionsOnly) is pushed for these alone, so its push is an alert. A mention or a reply sealed inside an OMEMO 2 envelope (or an MLS message) is invisible to the server, and libtacky puts no marker of one in the clear, since it would show the server whom the message names: such a room gets no push for it, and the mention is told once the app is on the stream."},
         "name": {"type": "string", "doc": "The user's roster name for the contact, else the sender's nick (XEP-0172); a room's name in the user's bookmarks."},
         "nick": {"type": "string", "doc": "A room's message: the occupant's nick."},
         "quiet": {"type": "bool", "doc": "Since 1.3.0-rc7. A message from a chat on apushQuiet that does not mention us (silent is set with it); absent otherwise."},
@@ -11116,7 +11116,7 @@
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
             "chat": {"type": "jid", "required": true, "doc": "The chat's JID: a contact's bare JID, a room's, or a room occupant's for a private message."},
-            "mentions": {"type": "bool", "required": false, "doc": "Whether a mention still alerts in a muted room (mentions only); kept as it was when left out."},
+            "mentions": {"type": "bool", "required": false, "doc": "Whether a mention still alerts in a muted room (mentions only); kept as it was when left out. While the app is off the stream the push service decides, and a mention inside an OMEMO 2 or MLS room message is invisible to it: no push comes for that one (PushEnvelope.mention)."},
             "muted": {"type": "string", "required": true, "doc": "1 muted, 0 not."},
             "quiet": {"type": "bool", "required": false, "doc": "Since 1.3.0-rc5 (libtacky#57). On a chat that is not muted: every message is told of with no sound, a mention still rings (`<Notify>` -quiet, ChatEntry.quiet, synced over the mute list, pushed marked silent through apushQuiet). Kept as it was when left out; a mute ends it."},
             "until": {"type": "string", "required": false, "doc": "`never`, or seconds from now."}
