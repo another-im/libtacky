@@ -58,6 +58,41 @@ Fixed
   dropped, never a row. A correction whose message is not stored yet
   waits for it, as before, and one whose message never comes is never
   shown.
+- **An autojoin room that asks a CAPTCHA no longer asks again at every
+  start (anotherim-js #300).** The mark that kept such a room from being
+  joined again while its question waited lived for one stream, so each
+  reconnect, reload or restart joined it and the room sent a fresh
+  challenge. The mark is now kept in the account's store for seven days
+  from the room's last challenge, until the room lets us in or we leave
+  it; meanwhile the library joins it neither on a fresh stream nor on a
+  retry. The user's own join (force_join, autojoin turned on) still
+  joins it.
+
+- **Read points and drafts no longer stop going out from one device
+  until a restart (issue #115).** A stream's fetch of the XEP-0490 node
+  that never answered held every read of that stream back without a
+  word, and the sync store (drafts) waited the same way on its read; a
+  stream the conn had up again whose ready one of them never heard
+  stayed marked down. The fetch and the store's read are now watched:
+  asked again after 20 s (30 s for the store), and after three asks the
+  reads go out against what is known here, the store's changes as after
+  a failed read; a module marked down while the conn reports a stream
+  ready since takes it as up. Every way a read point or a change is not
+  published is logged at info.
+- **A read point naming an archive id this device never got syncs on
+  Openfire (issue #104).** Openfire stamps no stanza-id on a live 1:1
+  message, only its archive has one, so an XEP-0490 item another device
+  took from the archive named nothing here and the chat stayed unread.
+  Once the account walk is done, such an item of a 1:1 chat is looked
+  up in the account archive (the `ids` field where it lists
+  `urn:xmpp:mam:2#extended`, else the message after the one before it,
+  RSM pages of one), and the row stored live takes the id: by the
+  sender's origin-id (or id) and words, else by its words alone within
+  two minutes of the archive's stamp. A catch-up page also gives a live
+  row without a stanza-id its archive's id. And a private PEP node the
+  server configured on this stream after refusing the publish-options is
+  published to as it took them, not configured again at every publish
+  (each configuration reached every device as an event).
 
 ## 1.4.2 — 2026-12-17
 

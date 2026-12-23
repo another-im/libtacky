@@ -429,6 +429,39 @@ test sync-a-resume-during-the-first-read-reads-again {a stream that goes down wh
             [dict get [$::_client sync status] state]
     } -result {reading theirs ready}
 
+# #115: drafts stopped going up from one desktop until it was restarted,
+# with nothing in its log: a change waits for the session's read, and a
+# wait that cannot end by itself is ended.
+test sync-a-stream-up-whose-ready-went-unheard-reads-and-publishes \
+    {marked offline by an interruption, a stream the conn reports ready since (its ready never reached the store) is read when a change is made, and the change goes up} \
+    {*}$sync_env -body {
+        set o [sync_other]
+        sync_up
+        $::_client OnInterrupted gone
+        after 2
+        $::_client conn mark_ready_unheard
+        $::_client sync set -ns shared -key late -value mine
+        sync_settle
+        list [dict get [$::_client sync status] state] \
+            [sync_entries [sync_open [sync_bid shared late] $o]]
+    } -result {ready {{shared late mine 0}}}
+
+test sync-a-read-never-answered-is-made-again \
+    {the session's read of the store gets no answer in READ_WAIT_MS: it is made again, and the store is ready once that one is answered} \
+    {*}$sync_env -body {
+        sync_other
+        tacky::clock freeze
+        sync_up
+        $::_client conn clear
+        $::_client conn fire_ready 0
+        update
+        set mid [dict get [$::_client sync status] state]
+        tacky::clock advance $::tacky_sync::READ_WAIT_MS
+        set heads [llength [lsearch -all -exact [sync_fetches] head]]
+        sync_settle
+        list $mid $heads [dict get [$::_client sync status] state]
+    } -result {reading 2 ready}
+
 test sync-an-entry-ahead-of-now-moves-no-horizon {an entry stamped a year ahead (a device whose clock is wrong) does not move the tombstone horizon past now: a tombstone of ten days ago stays in the bucket and no gc goes up} \
     {*}$sync_env -body {
         set o [sync_other]

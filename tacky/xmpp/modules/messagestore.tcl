@@ -2984,13 +2984,17 @@ tacky::type tacky_messagestore {
     # Only a row with no own id (a message
     # of ours keeps what the ack and reconcile gave it) and only when no
     # row of the chat has the archive's id already (message.tcl asks after
-    # knownArchiveId found none). The row's {timestamp old_id}, or "".
+    # knownArchiveId found none). A row stored live with no id at all
+    # takes it the same way: Openfire stamps no stanza-id on a live 1:1
+    # message, only its archive has one, and an XEP-0490 item naming it
+    # resolves to nothing here otherwise (#104). The row's
+    # {timestamp old_id}, old_id "" for such a row, or "".
     method adoptArchiveId {chatJid serverId originId fromJid {body ""}} {
         if {$serverId eq "" || $originId eq ""} { return "" }
         set hit [$db eval {SELECT timestamp, server_id FROM chat_message
             WHERE account_id=$account AND chat_jid=$chatJid AND kind='message'
               AND origin_id != '' AND origin_id=$originId AND from_jid=$fromJid
-              AND own_id='' AND server_id != '' AND server_id != $serverId
+              AND own_id='' AND server_id != $serverId
               AND (encryption != '' OR body=$body)
             ORDER BY +timestamp LIMIT 1}]
         if {$hit eq ""} { return "" }
@@ -2998,6 +3002,30 @@ tacky::type tacky_messagestore {
         $db eval {UPDATE chat_message SET server_id=$serverId
             WHERE account_id=$account AND chat_jid=$chatJid AND timestamp=$ts}
         return [list $ts $old]
+    }
+
+    # adoptArchiveId for a row with no ids to go by: the one row of
+    # $chatJid from $fromJid holding no stanza-id and no own id, with the
+    # words $body, stored within NEAR_US of $ts (the archive's stamp on
+    # our clock). Two such rows there are two candidates and neither takes
+    # it. The row's {timestamp ""}, or "".
+    typevariable NEAR_US 120000000
+    method adoptArchiveIdNear {chatJid serverId fromJid body ts} {
+        if {$serverId eq "" || $body eq "" || ![string is entier -strict $ts]} { return "" }
+        if {[$db exists {SELECT 1 FROM chat_message WHERE account_id=$account
+                AND chat_jid=$chatJid AND server_id != '' AND server_id=$serverId}]} { return "" }
+        set lo [expr {$ts - $NEAR_US}]
+        set hi [expr {$ts + $NEAR_US}]
+        set hits [$db eval {SELECT timestamp FROM chat_message
+            WHERE account_id=$account AND chat_jid=$chatJid AND kind='message'
+              AND timestamp BETWEEN $lo AND $hi AND from_jid=$fromJid
+              AND own_id='' AND server_id='' AND body=$body
+            LIMIT 2}]
+        if {[llength $hits] != 1} { return "" }
+        set at [lindex $hits 0]
+        $db eval {UPDATE chat_message SET server_id=$serverId
+            WHERE account_id=$account AND chat_jid=$chatJid AND timestamp=$at}
+        return [list $at ""]
     }
 
     # A message the server archived twice (MongooseIM archives again what
