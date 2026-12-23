@@ -194,6 +194,40 @@ test captcha-from-a-stranger-is-blocked {with the stranger rule closed a challen
         list $::ch $::blocked [captcha_answer ch6]
     } -result {{} mallory@evil.example {No such challenge (it expired or was answered)}}
 
+# The server of someone we wrote to challenges the message in its own name
+# (XEP-0158 3.1), the form's `from` naming them: without it reaching the
+# host the message is never delivered. Any other bare domain is a stranger
+# (issue #141).
+test captcha-from-the-server-of-someone-we-wrote-to-is-taken \
+    {with the stranger rule closed a bare domain's challenge naming a user of its own we wrote to reaches the host, marked known 0; one naming a user we never wrote to, or another domain's, does not} \
+    {*}$captcha_common \
+    -body {
+        captcha_closed
+        $::_client roster StoreResult [j iq -type result]
+        $::_client search NoteListed {} 1
+        $::_client message send -chat bob@victim.example -body hi
+        set out {}
+        foreach {server whom id} {
+            victim.example eve@victim.example cv1
+            evil.example bob@victim.example cv2
+            victim.example bob@victim.example cv3
+        } {
+            set ::ch {}
+            $::_client.conn feed [string map [list room@conference.example.com $whom] \
+                [captcha_msg $server $id]]
+            lappend out [if {$::ch ne ""} {list [dict get $::ch -id] [dict get $::ch -known]}]
+        }
+        # The same on the next stream, its link lost and its list not here.
+        set ::ch {}
+        $::_client OnInterrupted gone
+        $::_client conn fire_ready 0
+        update
+        $::_client.conn feed [string map [list room@conference.example.com bob@victim.example] \
+            [captcha_msg victim.example cv4]]
+        lappend out [if {$::ch ne ""} {list [dict get $::ch -id] [dict get $::ch -known]}]
+        list $out $::blocked
+    } -result {{{} {} {cv3 0} {cv4 0}} {victim.example evil.example}}
+
 test captcha-from-a-stranger-the-rule-admits-is-not-known {with the open door the same challenge reaches the host, marked known 0, and a contact's is taken too} \
     {*}$captcha_common \
     -body {

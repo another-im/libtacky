@@ -1846,6 +1846,32 @@ test omemo-client-a-sealed-message-decrypts-once-after-the-promotion \
             [::tacky::callinbox::count ::omemoclient_calls $::test::omemoclient::JBARE]
     } -result {{} 0 {} {{kept while closed}} {{kept while closed}} 0}
 
+# The row is gone from accounts.db once the chain had it, so what the chain
+# does not take at once has no other copy here (issue #141's first fix held it).
+test omemo-client-a-sealed-row-of-a-bare-domain-is-filed-at-the-replay \
+    {with strangers shut out and no list of our server's services yet, a message sealed by the call tier from a bare domain is stored when the client replays the inbox} \
+    {*}$::test::omemoclient::inbox -body {
+        rename ::tacky_privacy_value ::test::omemoclient::privacyReal
+        proc ::tacky_privacy_value {client key args} {
+            if {[string match *_from_strangers $key]} { return 0 }
+            ::test::omemoclient::privacyReal $client $key {*}$args
+        }
+        try {
+            ::tacky::callinbox::ensure_key c ::omemoclient_calls
+            set sealed [::tacky::callinbox::seal ::omemoclient_calls $::test::omemoclient::JBARE \
+                [j message -type chat -from gw.example.net -to $::test::omemoclient::JBARE -id g1 {
+                    j body -body "login code 1234"
+                }] [clock microseconds]]
+            ::test::omemoclient::up
+            c CallInboxReplay
+            list $sealed [::test::omemoclient::storedBodies gw.example.net] \
+                [::tacky::callinbox::count ::omemoclient_calls $::test::omemoclient::JBARE]
+        } finally {
+            rename ::tacky_privacy_value {}
+            rename ::test::omemoclient::privacyReal ::tacky_privacy_value
+        }
+    } -result {{} {{login code 1234}} 0}
+
 # ---- XEP-0466's timer under OMEMO (the final audit of 2026-10-27, H1) --------
 #
 # The timer stands beside the ciphertext as libtacky sends it, or inside a :2

@@ -119,7 +119,7 @@
 # StrangerBlocked) for a propose; unset, it follows `messages_from_strangers`.
 # At 0 a propose from a stranger -- who is one is the message rule's own
 # judgement: not a roster item at to, from or both, not a user of a gateway
-# we are subscribed to, not a server or component, not a room of ours -- is
+# we are subscribed to, not our server or a bare domain we know, not a room of ours -- is
 # dropped before anything goes back: no <ringing/>, which would tell the
 # caller this device is online and its full JID, no <reject/>, no <Incoming>,
 # no missed-call row; it is told as message <Blocked> -from $bare -reason
