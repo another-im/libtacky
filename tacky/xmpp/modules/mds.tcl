@@ -7,13 +7,17 @@ if 0 {
     per chat, its id the chat's JID, naming the stanza-id of the newest
     message displayed there. This component:
 
-    - reads the whole node at every fresh stream (ready), and again when
-      the session becomes active (refetch: the server thinned the events
-      it held while inactive), and hears the node's events (OnEvent);
+    - reads the whole node at every fresh stream (ready), watched: asked
+      again when it goes unanswered and given up on after FETCH_TRIES
+      asks (FetchOverdue), and again when the session becomes active
+      (refetch: the server thinned the events it held while inactive),
+      and hears the node's events (OnEvent);
     - moves our read point forward to each item's message (ApplyItems,
       the message module's AdvanceOwnRead), or keeps the item while its
       message is not stored yet (Pending), resolved again as catch-up
-      pages and live messages land (resolve);
+      pages and live messages land (resolve), and a 1:1 item still
+      naming nothing once the walk is done is looked up in the account
+      archive, its live row taking the archive's id (Lookup);
     - once the node's answer is in, seeds the read point of a chat the
       node holds nothing for from the newest message of ours a catch-up
       page brought (noteOwn, seed);
@@ -79,14 +83,38 @@ tacky::type tacky_mds {
     # server would take it as a read made then (mod_apush's read push
     # withdrew a phone's notice of messages nobody had read).
     variable Down 0
+    # When Down was set (tacky::clock milliseconds): a stream the conn
+    # says became ready after it is up, whether or not its <Ready> or
+    # <Resumed> reached us (StreamUp).
+    variable DownAt 0
     # The chats whose read point was to be published while that could not
     # be judged (Down, or this stream's fetch of the node out): chat -> the
     # stamp read up to.
     # Each is weighed again once it can be (Flush), against the node as the
     # fetch read it.
     variable Deferred {}
+    # The watch over this stream's fetch of the node (FetchOverdue) and the
+    # asks it made: an answer that never comes, from a server that lost the
+    # request or a handler never called, held every read of the stream back
+    # without a word (#115: a desktop published nothing until restarted).
+    # The first ask of this stream (an answer to it or a later one counts).
+    variable FetchTimer ""
+    variable FetchTries 0
+    variable FirstAsk 0
+    # Lookups in the account archive of 1:1 items naming a stanza-id no
+    # row here holds (Lookup): chat -> stanza-id asked on this stream, and
+    # 1 once this stream's account walk has settled (walked).
+    variable Looked {}
+    variable Walked 0
 
     typevariable NODE urn:xmpp:mds:displayed:0
+    # How long a fetch of the node may go unanswered before it is asked
+    # again, and how many asks a stream makes before its reads are weighed
+    # against what is known without it (FetchOverdue).
+    typevariable FETCH_WAIT_MS 20000
+    typevariable FETCH_TRIES 3
+    # The most archive lookups one stream makes (Lookup).
+    typevariable LOOKUP_MAX 32
     # XEP-0490 §4.2's node configuration (Publish).
     typevariable Options {
         pubsub#persist_items true
@@ -102,6 +130,10 @@ tacky::type tacky_mds {
         set messagestore $options(-messagestore)
     }
 
+    destructor {
+        if {$FetchTimer ne ""} { catch {tacky::clock after cancel $FetchTimer} }
+    }
+
     # --- reading the node ------------------------------------------------
 
     # A fresh stream (message.tcl OnReady), XEP-0490 §4.3: what our other
@@ -115,19 +147,72 @@ tacky::type tacky_mds {
         set Answered 0
         set SeedOwn {}
         set Asking 0
+        set FetchTries 0
+        set Looked {}
+        set Walked 0
+        if {$FetchTimer ne ""} { tacky::clock after cancel $FetchTimer; set FetchTimer "" }
         if {[catch {$client anonymous} anon] || !$anon} {
-            set Asking [incr Ask]
-            $client iq request -type get \
-                -payload [j pubsub -ns http://jabber.org/protocol/pubsub {
-                    j items -node $NODE
-                }] -command [mymethod OnItems $Asking]
+            set FirstAsk [expr {$Ask + 1}]
+            $self Fetch
         }
         # No fetch (an anonymous account): nothing to wait for.
         $self Flush
     }
 
+    # This stream's fetch of the whole node, watched (FetchOverdue). A
+    # request that could not even be made is logged and left to the watch.
+    method Fetch {} {
+        set Asking [incr Ask]
+        incr FetchTries
+        if {$FetchTimer ne ""} { tacky::clock after cancel $FetchTimer }
+        set FetchTimer [tacky::clock after $FETCH_WAIT_MS [mymethod FetchOverdue $Asking]]
+        if {[catch {
+            $client iq request -type get \
+                -payload [j pubsub -ns http://jabber.org/protocol/pubsub {
+                    j items -node $NODE
+                }] -command [mymethod OnItems $Asking]
+        } err]} {
+            jlog inform "XEP-0490: the read points' node could not be asked: $err"
+        }
+    }
+
+    # The fetch $ask got no answer in FETCH_WAIT_MS: asked again, and after
+    # FETCH_TRIES asks this stream's reads are weighed against what is known
+    # without the node (Release): never a forever-wait. With the stream down
+    # the watch waits on (the resume replays the request, a new stream asks
+    # anew).
+    method FetchOverdue {ask} {
+        set FetchTimer ""
+        if {$ask != $Asking || $Asking == 0} return
+        if {$Down && ![$self StreamUp]} {
+            set FetchTimer [tacky::clock after $FETCH_WAIT_MS [mymethod FetchOverdue $ask]]
+            return
+        }
+        if {$FetchTries < $FETCH_TRIES} {
+            jlog inform "XEP-0490: the read points' node did not answer in ${FETCH_WAIT_MS} ms; asking again"
+            $self Fetch
+            return
+        }
+        jlog inform "XEP-0490: the read points' node did not answer $FetchTries asks;\
+            this device's reads go out against what is known here"
+        $self Release
+    }
+
+    # This stream's fetch is over, answered or given up on: the catch-up
+    # alerts notify held go (message:<ReadPointsIn>) and so do the reads
+    # held for it (Flush).
+    method Release {} {
+        if {$FetchTimer ne ""} { tacky::clock after cancel $FetchTimer; set FetchTimer "" }
+        set Asking 0
+        $client bus publish message:<ReadPointsIn>
+        $self Flush
+    }
+
     # The stream dropped (message.tcl OnDisconnect).
-    method down {} { set Down 1 }
+    method down {} {
+        set Down 1
+        set DownAt [tacky::clock milliseconds]
+    }
 
     # The stream resumed (message.tcl OnResumed): nothing was lost, the
     # node's events held for us come now, and the reads made while it was
@@ -137,15 +222,27 @@ tacky::type tacky_mds {
         $self Flush
     }
 
+    # Whether the stream marked down is up after all: the conn has a stream
+    # that became ready after the drop, whose <Ready> or <Resumed> never
+    # reached this module. Logged, and taken as up, so a read is not held
+    # for an event that already went by (#115).
+    method StreamUp {} {
+        if {[catch {$client conn connected_since} since] || ![string is entier -strict $since]
+                || $since == 0 || $since <= $DownAt} { return 0 }
+        jlog inform "XEP-0490: the stream is up since a drop though neither ready nor resumed was heard; its reads go out"
+        set Down 0
+        return 1
+    }
+
     # The deferred reads published now where they still move the node
     # (publishAt), each no further back than this device's read point.
     method Flush {} {
-        if {$Down || $Asking != 0} return
+        if {($Down && ![$self StreamUp]) || $Asking != 0} return
         set held $Deferred
         set Deferred {}
         dict for {chatJid ts} $held {
             if {[catch {$self publishAt $chatJid $ts} err]} {
-                jlog debug "XEP-0490: $chatJid's deferred read point: $err"
+                jlog inform "XEP-0490: $chatJid's deferred read point: $err"
             }
         }
     }
@@ -184,15 +281,27 @@ tacky::type tacky_mds {
     # $ask: once it is applied (or found to say nothing), the catch-up
     # alerts notify held for it go (message:<ReadPointsIn>). An answer to
     # an older stream's fetch releases nothing.
+    #
+    # Any ask of this stream counts, not only its last (FetchOverdue asks
+    # again). A timeout (the iq module's remote-server-timeout) is asked
+    # again while asks are left, as the watch would.
     method OnItems {ask stanza} {
+        set current [expr {$Asking != 0 && $ask >= $FirstAsk && $ask <= $Asking}]
+        if {$current && [xsearch $stanza -get @type] eq "error"
+                && [xsearch $stanza error remote-server-timeout -ns urn:ietf:params:xml:ns:xmpp-stanzas] ne ""} {
+            if {$ask != $Asking} return
+            if {$FetchTries < $FETCH_TRIES && !$Down} {
+                jlog inform "XEP-0490: the read points' node timed out; asking again"
+                $self Fetch
+                return
+            }
+            jlog inform "XEP-0490: the read points' node timed out $FetchTries times;\
+                this device's reads go out against what is known here"
+        }
         try {
             $self ApplyAnswer $stanza
         } finally {
-            if {$ask == $Asking} {
-                set Asking 0
-                $client bus publish message:<ReadPointsIn>
-                $self Flush
-            }
+            if {$current} { $self Release }
         }
     }
 
@@ -318,8 +427,116 @@ tacky::type tacky_mds {
                 $message AdvanceOwnRead $chatJid $ts
             } else {
                 dict set Pending $chatJid $sid
+                # A 1:1 chat's id by our account's archive: asked of the
+                # archive once the walk has had its say (Lookup).
+                if {!$full && $by eq $myBare && $Walked} { $self Lookup $chatJid $sid }
             }
         }
+    }
+
+    # This stream's account walk settled (message.tcl CatchupSettled): the
+    # 1:1 items still naming a stanza-id no row here holds are asked of the
+    # archive (Lookup); from now on so is each such item as it comes.
+    method walked {} {
+        set Walked 1
+        dict for {chatJid sid} $Pending {
+            if {[IsMucChatJid $chatJid]} continue
+            $self Lookup $chatJid $sid
+        }
+    }
+
+    # An item of a 1:1 chat naming stanza-id $sid, which no row here holds
+    # though the walk is done: Openfire stamps no stanza-id on a live 1:1
+    # message, only its archive gives one, so a sibling that read the
+    # message from the archive names an id the row this device stored live
+    # never had (#104). The archive is asked for that one message: by the
+    # XEP-0313 `ids` field where it lists urn:xmpp:mam:2#extended, else as
+    # the message after the one before it (RSM, a page of one each); the
+    # row it is (Match) takes the id, and the item resolves. Once per chat
+    # and id a stream, LOOKUP_MAX a stream.
+    method Lookup {chatJid sid} {
+        if {[dict getdef $Looked $chatJid ""] eq $sid} return
+        if {[dict size $Looked] >= $LOOKUP_MAX} {
+            jlog inform "XEP-0490: $chatJid's read point names '$sid', held by no message here; not asked ($LOOKUP_MAX lookups this stream)"
+            return
+        }
+        dict set Looked $chatJid $sid
+        jlog inform "XEP-0490: $chatJid's read point names '$sid', held by no message here; asking the archive"
+        $client mam query -ids [list $sid] -max 1 -command [mymethod OnLookup $chatJid $sid ids]
+    }
+
+    method OnLookup {chatJid sid how res} {
+        if {[dict getdef $Pending $chatJid ""] ne $sid} return
+        if {[dict getdef $res error 0]} {
+            if {$how eq "ids"} {
+                $client mam query -before $sid -max 1 -command [mymethod OnLookupBefore $chatJid $sid]
+                return
+            }
+            jlog inform "XEP-0490: the archive did not answer for '$sid': [dict getdef $res error_condition {}]"
+            return
+        }
+        foreach r [dict get $res messages] {
+            if {[xsearch $r -get @id] eq $sid} {
+                $self Match $chatJid $sid $r
+                return
+            }
+        }
+        jlog inform "XEP-0490: the archive holds no message '$sid' ($chatJid's read point)"
+    }
+
+    # The message before $sid in the archive: the one after it is $sid's.
+    # Nothing before it: $sid is the archive's first.
+    method OnLookupBefore {chatJid sid res} {
+        if {[dict getdef $Pending $chatJid ""] ne $sid} return
+        if {[dict getdef $res error 0]} {
+            jlog inform "XEP-0490: the archive did not answer for '$sid': [dict getdef $res error_condition {}]"
+            return
+        }
+        set msgs [dict get $res messages]
+        if {[llength $msgs]} {
+            set prev [xsearch [lindex $msgs end] -get @id]
+            $client mam query -after $prev -max 1 -command [mymethod OnLookup $chatJid $sid rsm]
+        } else {
+            $client mam query -max 1 -command [mymethod OnLookup $chatJid $sid rsm]
+        }
+    }
+
+    # The archive's copy ($result, a <result/> of our own archive, id $sid)
+    # of the message $chatJid's item names: the contact's, in that chat. The
+    # row this device stored of it takes the id -- found by its sender's
+    # origin-id (or id) and words (messagestore adoptArchiveId), else by its
+    # words alone near the archive's stamp (adoptArchiveIdNear) -- and the
+    # item resolves (resolve).
+    method Match {chatJid sid result} {
+        set msg [lindex [xsearch $result forwarded -ns urn:xmpp:forward:0 message] 0]
+        if {$msg eq ""} return
+        set from [xsearch $msg -get @from]
+        if {[catch {jid norm [jid bare $from]} fromBare] || [catch {jid norm $chatJid} chat]
+                || $fromBare ne $chat} {
+            jlog inform "XEP-0490: '$sid' in the archive is no message of $chatJid's contact; $chatJid's read point stays"
+            return
+        }
+        set author [jid bare $from]
+        set originId [xsearch $msg origin-id -ns urn:xmpp:sid:0 -get @id]
+        if {$originId eq ""} { set originId [xsearch $msg -get @id] }
+        set body [xsearch $msg body -get body]
+        set moved ""
+        if {$originId ne ""} {
+            set moved [$messagestore adoptArchiveId $chatJid $sid $originId $author $body]
+        }
+        if {$moved eq "" && $body ne ""} {
+            set stamp [xsearch $result forwarded -ns urn:xmpp:forward:0 delay -ns urn:xmpp:delay -get @stamp]
+            if {$stamp ne "" && ![catch {ParseTimestamp $stamp} us] && [string is entier -strict $us]} {
+                catch {set us [$message FromServerClock $us]}
+                set moved [$messagestore adoptArchiveIdNear $chatJid $sid $author $body $us]
+            }
+        }
+        if {$moved eq ""} {
+            jlog inform "XEP-0490: no message here is '$sid' of the archive; $chatJid's read point stays"
+            return
+        }
+        jlog inform "XEP-0490: $chatJid's message at [lindex $moved 0] is the archive's '$sid'"
+        $self resolve $chatJid
     }
 
     # The row an XEP-0490 stanza-id names in $chatJid, by its server_id
@@ -375,9 +592,13 @@ tacky::type tacky_mds {
     # deferred, Flush), and not at or behind the message the node's item
     # names. An item naming a message not here (Pending) may be older or
     # newer: it is published over (the audit of 2026-10-27 N11).
+    #
+    # Every way out without a publish is logged (#115).
     method publishAt {chatJid ts} {
-        if {$Down || $Asking != 0} {
+        if {($Down && ![$self StreamUp]) || $Asking != 0} {
             if {$ts > [dict getdef $Deferred $chatJid 0]} { dict set Deferred $chatJid $ts }
+            jlog inform "XEP-0490: $chatJid's read point waits for\
+                [expr {$Down ? {the next stream} : {the node's answer}}]"
             return
         }
         set readTs [dict get [$messagestore ownRead $chatJid] read_ts]
@@ -385,13 +606,22 @@ tacky::type tacky_mds {
         set own ""
         if {![IsMucChatJid $chatJid]} { set own [jid bare [$client cget -jid]] }
         set serverId [$messagestore newestInboundServerId $chatJid $ts $own]
-        if {$serverId eq ""} return
+        if {$serverId eq ""} {
+            jlog inform "XEP-0490: $chatJid's read point not published: no message of the other side up to it has a stanza-id"
+            return
+        }
         if {[dict exists $Published $chatJid]} {
             set held [dict get $Published $chatJid]
-            if {$held eq $serverId} return
+            if {$held eq $serverId} {
+                jlog inform "XEP-0490: $chatJid's read point not published: the node holds it already"
+                return
+            }
             set heldTs [$self Ts $chatJid $held]
             set ourTs [$self Ts $chatJid $serverId]
-            if {$heldTs ne "" && $ourTs ne "" && $heldTs >= $ourTs} return
+            if {$heldTs ne "" && $ourTs ne "" && $heldTs >= $ourTs} {
+                jlog inform "XEP-0490: $chatJid's read point not published: the node's is as new or newer"
+                return
+            }
         }
         $self Publish $chatJid $serverId
     }
@@ -417,7 +647,7 @@ tacky::type tacky_mds {
         $message NeedOwnFeatures
         set features [$message OwnFeatureList]
         if {[llength $features] && "http://jabber.org/protocol/pubsub#publish-options" ni $features} {
-            jlog debug "XEP-0490: not publishing $chatJid's read point: our PEP service has no publish-options"
+            jlog inform "XEP-0490: $chatJid's read point not published: our PEP service has no publish-options"
             return
         }
         set item $chatJid
@@ -442,6 +672,6 @@ tacky::type tacky_mds {
                 && [dict get $Published $chatJid] eq $serverId} {
             dict unset Published $chatJid
         }
-        jlog debug "XEP-0490: publishing $chatJid's read point refused: [dict get [stanza_error $stanza] condition]"
+        jlog inform "XEP-0490: publishing $chatJid's read point refused: [dict get [stanza_error $stanza] condition]"
     }
 }

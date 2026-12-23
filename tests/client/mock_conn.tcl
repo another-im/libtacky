@@ -382,6 +382,13 @@ tacky::type mock_conn {
         }
     }
 
+    # A stream that became ready with no module told (no -onready): what
+    # a module that missed its <Ready> sees through connected_since.
+    method mark_ready_unheard {} {
+        set readyAt [clock milliseconds]
+        set mockState connected
+    }
+
     method fire_ready {resumed} {
         set readyAt [clock milliseconds]
         $self fire_state connected

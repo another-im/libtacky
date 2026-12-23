@@ -432,6 +432,7 @@ tacky::type tacky_pubsub {
 
     method OnReady {args} {
         set BeforeDrop ""
+        set Took {}
         set Pep unknown
         set OwnFeatures {}
         set OwnKnown 0
@@ -729,6 +730,7 @@ tacky::type tacky_pubsub {
             $self SendPublish $node $item {} [list {*}$command]
             return
         }
+        if {[$self PublishAsTook $node $item $fields 0 $command $live]} return
         set fields [$self MaxItemsFor $fields]
         $self SendPublish $node $item $fields \
             [mymethod OnOptionsPublished $node $item $fields 0 $command $live]
@@ -803,9 +805,42 @@ tacky::type tacky_pubsub {
                 return
             }
         }
+        if {[$self PublishAsTook $node $item $fields 1 $command $live]} return
         set fields [$self MaxItemsFor $fields]
         $self SendPublish $node $item $fields \
             [mymethod OnOptionsPublished $node $item $fields 1 $command $live]
+    }
+
+    # What a node took on this stream (OnReconfiguredPublished): node ->
+    # {ASKED USED}, the options a publish asked and those the node took
+    # after our configuration ({} for a bare publish, the service refusing
+    # them again). A fresh stream forgets it (OnReady).
+    variable Took {}
+
+    # A publish asking $fields of a node that took other ones on this
+    # stream goes as it did then: the options the node took, or bare where
+    # the service refused them again after our configuration. Else every
+    # publish ran the recovery anew, and every configuration it made went
+    # to each of our devices as a configuration event (#104: Openfire's
+    # max_items compare refused each XEP-0490 publish). 1 when it went.
+    method PublishAsTook {node item fields private command live} {
+        if {![dict exists $Took $node]} { return 0 }
+        lassign [dict get $Took $node] asked used
+        if {$asked ne $fields && $asked ne [$self MaxItemsFor $fields]} { return 0 }
+        if {![llength $used]} {
+            $self SendPublish $node $item {} [mymethod OnTookPublished $node $command]
+        } else {
+            $self SendPublish $node $item $used \
+                [mymethod OnOptionsPublished $node $item $fields $private $command $live]
+        }
+        return 1
+    }
+
+    # A bare publish as the node took one: refused, forgotten, so the next
+    # publish recovers from the start.
+    method OnTookPublished {node command stanza} {
+        if {[xsearch $stanza -get @type] eq "error"} { dict unset Took $node }
+        if {$command ne ""} { {*}$command $stanza }
     }
 
     # The caller's $live said no more: the chain ends at the step just
@@ -1019,7 +1054,7 @@ tacky::type tacky_pubsub {
             lappend now $var $value
         }
         $self SendPublish $node $item $now \
-            [mymethod OnReconfiguredPublished $node $item $command $live]
+            [mymethod OnReconfiguredPublished $node $item $command $live $fields $now]
     }
 
     # The publish after our own configure. MongooseIM's mod_pubsub_old
@@ -1029,14 +1064,22 @@ tacky::type tacky_pubsub {
     # is as $fields asked, since the server took our configuration a moment
     # ago, so the item goes out without options. Never before that. A
     # service without publish-options refusing them again is the same.
-    method OnReconfiguredPublished {node item command live stanza} {
+    # Either way, what the node took is what its next publish on this
+    # stream carries (PublishAsTook).
+    method OnReconfiguredPublished {node item command live asked now stanza} {
         if {[IsPrecondition $stanza] || ([xsearch $stanza -get @type] eq "error"
                 && [$self ownFeature $PUBLISH_OPTIONS] eq "unsupported")} {
             if {[$self Stopped $node $live $command $stanza]} return
             jlog inform "pubsub: $node refused publish-options again after its configuration; publishing to the node as configured"
-            $self SendPublish $node $item {} [list {*}$command]
+            $self SendPublish $node $item {} [mymethod OnBarePublished $node $asked $command]
             return
         }
+        if {[xsearch $stanza -get @type] eq "result"} { dict set Took $node [list $asked $now] }
+        if {$command ne ""} { {*}$command $stanza }
+    }
+
+    method OnBarePublished {node asked command stanza} {
+        if {[xsearch $stanza -get @type] eq "result"} { dict set Took $node [list $asked {}] }
         if {$command ne ""} { {*}$command $stanza }
     }
 

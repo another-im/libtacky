@@ -311,7 +311,7 @@ Per suite (passed / failed / skipped), with what the skips named:
 | test_jinglefile_s5b.tcl | 3 / 0 / 0 | 3 / 0 / 0 | 0 / 0 / 3 (proxy65 3) | 2 / 0 / 1 (notOpenfire 1) |
 | test_matrix_gateway.tcl | 0 / 0 / 13 (notProsody 13) | 13 / 0 / 0 | 0 / 0 / 13 (notMongoose 13) | 0 / 0 / 13 (notOpenfire 13) |
 | test_matrix_key_backup.tcl | 0 / 0 / 3 (notProsody 3) | 3 / 0 / 0 | 0 / 0 / 3 (notMongoose 3) | 0 / 0 / 3 (notOpenfire 3) |
-| test_mds.tcl | 8 / 0 / 0 | 8 / 0 / 0 | 2 / 0 / 6 (notMongoose 6) | 1 / 0 / 7 (notOpenfire 7) |
+| test_mds.tcl | 9 / 0 / 0 | 9 / 0 / 0 | 2 / 0 / 6 (notMongoose 6; the ninth case not run there yet) | 2 / 0 / 7 (notOpenfire 7) |
 | test_megolm_dm.tcl | 8 / 0 / 1 (uploadOnDomain 1) | 8 / 0 / 1 (uploadOnDomain 1) | 8 / 0 / 1 (uploadOnDomain 1) | 8 / 0 / 1 (uploadOnDomain 1) |
 | test_megolm_keys.tcl | 9 / 0 / 1 (claimRig 1) | 9 / 0 / 1 (noClaimRig 1) | 9 / 0 / 1 (claimRig 1) | 8 / 0 / 2 (claimRig 1, notOpenfire 1) |
 | test_megolm_mux.tcl | 0 / 0 / 11 (muxMegolm 11) | 0 / 0 / 11 (muxMegolm 11) | 0 / 0 / 11 (muxMegolm 11) | 0 / 0 / 11 (muxMegolm 11) |
