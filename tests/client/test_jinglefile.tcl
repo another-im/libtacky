@@ -2441,6 +2441,124 @@ test jinglefile-jet-needs-the-peers-feature {an encrypted chat's file goes direc
     list $without $halfway $with [llength [::ftt::sids c]] [dict get [::ftt::session c $sid] jet]
 } -result {0 0 1 1 1}
 
+# Issue #132. $body with juliet's OMEMO keys for romeo as ::ftt::keys says:
+# `wait` (being fetched), `none` (no fetch would help), else there.
+proc ::ftt::with_keys {body} {
+    ::ftt::contacts
+    c omemo set_enabled -jid $::ftt::RBARE -value 1
+    ::ftt::give_caps c $::ftt::RFULL [concat $::ftt::FEATS_DC $::ftt::NS_JET $::ftt::NS_JET_OMEMO]
+    set ::ftt::keys wait
+    ::ftt::with_kt $::ftt::KT_OK {
+        mock_rename ::tacky_omemo keyTransport keyTransport.there
+        mock_proc ::tacky_omemo keyTransport {peer {len 16}} {
+            switch -- $::ftt::keys {
+                wait { return -code error -errorcode TACKY_OMEMO_NOT_READY "fetching keys for $peer" }
+                none { return -code error -errorcode TACKY_OMEMO_TERMINAL "no usable recipients for $peer" }
+            }
+            $self keyTransport.there $peer $len
+        }
+        try { uplevel 1 $body } finally {
+            mock_rename ::tacky_omemo keyTransport {}
+            mock_rename ::tacky_omemo keyTransport.there keyTransport
+        }
+    }
+}
+# {sessions, their state, jingle stanzas written, whether a slot was asked,
+# the row's status and fail_reason}.
+proc ::ftt::keys_state {} {
+    ::ftt::pump 3
+    set row [lindex [::ftt::rows c $::ftt::RBARE] 0]
+    set sid [lindex [::ftt::sids c] 0]
+    list [llength [::ftt::sids c]] [if {$sid ne ""} {dict get [::ftt::session c $sid] state}] \
+        [llength [::ftt::wrote c jingle $::ftt::NS_JINGLE]] \
+        [dict get $row server_status] [dict get $row fail_reason]
+}
+
+test jinglefile-jet-send-waits-for-the-keys {a file for an OMEMO chat whose keys are being fetched waits, shown as a transfer, and is offered directly once they are there, whatever another contact's keys do; a contact's file with no key to come goes by upload} \
+    -constraints omemoBuilt {*}$::ftt::common -body {
+    ::ftt::with_keys {
+        set ts [c message send_file -chat $::ftt::RBARE -path [::ftt::write_file k1.bin 1000]]
+        set out [list [::ftt::keys_state] [dict get [::ftt::last_update c] -state] [dict get [::ftt::last_update c] -id]]
+        c bus publish omemo:<DevicelistResolved> -jid $::ftt::RBARE
+        lappend out [::ftt::keys_state]
+        set ::ftt::keys there
+        c bus publish omemo:<SessionReady> -jid mercutio@montague.lit
+        lappend out [::ftt::keys_state]
+        c bus publish omemo:<SessionReady> -jid $::ftt::RBARE
+        set sid [lindex [::ftt::sids c] 0]
+        ::ftt::pump 3
+        mockrtc::fire [::ftt::pc c $sid] localDescription sdp [::ftt::sdp offer] sdpType offer
+        lappend out [::ftt::keys_state] [llength [::ftt::jingles c session-initiate]] \
+            [expr {[lindex $out 2] == $ts}]
+        lreplace $out 2 2
+    }
+} -result {{1 keys 0 uploading {}} active {1 keys 0 uploading {}} {1 keys 0 uploading {}} {1 offering 1 uploading {}} 1 1}
+
+test jinglefile-jet-send-keys-that-never-come-upload {a file waiting for keys goes by upload when none come within KEYS_WAIT_MS, when OMEMO says none will, and when a fresh stream ends the wait; the contact's device hears nothing} \
+    -constraints omemoBuilt {*}$::ftt::common -body {
+    set wait $::tacky_jinglefile::KEYS_WAIT_MS
+    try {
+        ::ftt::with_keys {
+            set out {}
+            foreach end {time none stream} {
+                set ::ftt::keys wait
+                set ::tacky_jinglefile::KEYS_WAIT_MS [expr {$end eq "time" ? 50 : 60000}]
+                set before [llength [::ftt::events c file <Update>]]
+                set ts [c message send_file -chat $::ftt::RBARE -path [::ftt::write_file $end.bin 1000]]
+                lappend out [llength [::ftt::sids c]]
+                switch -- $end {
+                    time   { after 80; update }
+                    none   { set ::ftt::keys none; c bus publish omemo:<SelfReady> }
+                    stream { c conn fire_ready 0 }
+                }
+                set last [lindex [lsearch -all -inline -index [expr {1 + [lsearch [::ftt::last_update c] -id]}] \
+                    [::ftt::updates c] $ts] end]
+                lappend out [llength [::ftt::sids c]] [dict getdef $last -transport ""] [dict get $last -state] \
+                    [dict get [lindex [c message messagestore get ids $::ftt::RBARE [list $ts]] 0] server_status]
+            }
+            ::ftt::pump 3
+            lappend out [llength [::ftt::wrote c jingle $::ftt::NS_JINGLE]]
+        }
+    } finally {
+        set ::tacky_jinglefile::KEYS_WAIT_MS $wait
+    }
+    set out
+} -result {1 0 http active uploading 1 0 http active uploading 1 0 http active uploading 0}
+
+test jinglefile-jet-send-cancelled-while-waiting-for-keys {the user's cancel, the message's deletion and the account's end stop a file that waits for keys: no terminate for a session never offered, no upload, and keys that come later or the wait's end do nothing} \
+    -constraints omemoBuilt {*}$::ftt::common -body {
+    set wait $::tacky_jinglefile::KEYS_WAIT_MS
+    set ::tacky_jinglefile::KEYS_WAIT_MS 60
+    try {
+        ::ftt::with_keys {
+            set ts [c message send_file -chat $::ftt::RBARE -path [::ftt::write_file w1.bin 1000]]
+            c file cancel -id $ts
+            set ::ftt::keys there
+            c bus publish omemo:<SessionReady> -jid $::ftt::RBARE
+            after 80
+            set out [list [::ftt::keys_state]]
+            set ::ftt::keys wait
+            set ts [c message send_file -chat $::ftt::RBARE -path [::ftt::write_file w2.bin 1000]]
+            c message delete -chat $::ftt::RBARE -ids [list [row_id_of c $::ftt::RBARE $ts]]
+            after 80
+            lappend out [::ftt::keys_state] [llength [::ftt::rows c $::ftt::RBARE]]
+            c message send_file -chat $::ftt::RBARE -path [::ftt::write_file w3.bin 1000]
+            set errors {}
+            set saved [interp bgerror {}]
+            interp bgerror {} {apply {{msg opts} { lappend ::ftt::bg $msg }}}
+            set ::ftt::bg {}
+            c jinglefile destroy
+            after 80
+            update
+            interp bgerror {} $saved
+            lappend out $::ftt::bg
+        }
+    } finally {
+        set ::tacky_jinglefile::KEYS_WAIT_MS $wait
+    }
+    set out
+} -result {{0 {} 0 failed cancelled} {0 {} 0 failed cancelled} 1 {}}
+
 test jinglefile-jet-offer-naming-another-content-is-refused {a <security/> whose name is not the content's is refused security-error before any row} \
     {*}$::ftt::common -body {
     ::ftt::contacts

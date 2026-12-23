@@ -390,6 +390,20 @@ test jinglefile-rtc-jet-announcement-merges {an OMEMO chat's direct file is anno
             vouched [dict getdef $datt name_unauthenticated 1] [dict get $datt name] [dict get $datt mime]
     } -result {waited 1 warm 1 merged 1 clear -1 0 row p2p: omemo forged 1 {} vouched 0 shot.png image/png}
 
+# Issue #132: the first file after a sign-in, the keys not fetched yet.
+test jinglefile-rtc-jet-first-file-waits-for-the-keys {a file sent into an OMEMO chat before any of its keys are here waits for them and goes direct, nothing uploaded} \
+    -constraints nativeMedia {*}$frt_env -body {
+        set path [frt_write_file first.bin 20000]
+        set ts [c message send_file -chat $::frt::RBARE -path $path]
+        set state [lmap sid [frt_sids c] { dict get [dict get [c jinglefile sessions] $sid] state }]
+        set ok [frt_wait {[llength [frt_sids c]] == 0 && [llength [frt_sids c2]] == 0
+            && [dict getdef [frt_last_update c2] -state active] ne "active"} 20000]
+        set r [list $state $ok [llength [frt_jingles c session-initiate]] \
+            [dict get [frt_last_update c] -transport] [dict get [frt_last_update c2] -state]]
+        if {!$ok} { lappend r [frt_diag] }
+        set r
+    } -result {keys 1 1 p2p done}
+
 test jinglefile-rtc-jet2-sealed {an OMEMO 2 chat's file goes under JET-OMEMO 2 (AES-256-GCM) over a real data channel whose DTLS fingerprints crossed sealed} \
     -constraints nativeMedia {*}$frt_env -body {
         set warm [frt_wait {![catch {c omemo PlanWith $::frt::RBARE v2}]
