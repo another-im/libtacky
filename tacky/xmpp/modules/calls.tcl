@@ -1191,13 +1191,16 @@ tacky::type tacky_calls {
     # -source screen|camera (since 1.2.0, an in-process backend
     # declaring screenCapture): what the camera on sends, the screen the
     # user picks (the desktop portal) or the camera, on the same video
-    # content; no -source keeps the one it has. With -on 0 the source is
-    # switched too, muted: -on 0 -source camera after a share releases the
-    # screen (the portal session ends) and leaves the camera off. The
-    # content's category is set_screen_share's to say. A screen that ends by itself (the picker
+    # content; no -source keeps the one it has. -on 0 ends a share whatever
+    # -source says (since 1.4.3; before, only with -source camera): the
+    # screen is released (the portal session ends) and the camera left off,
+    # and the next on without a -source is the camera. The content's
+    # category is set_screen_share's to say, but for a share ended here with
+    # no -source camera. A screen that ends by itself (the picker
     # cancelled, the share stopped from the system) mutes our video, says
     # <ScreenShare> for us with -enabled 0 and a <Warning>; the next camera
-    # on is the camera.
+    # on is the camera. A share given up for a camera that does not open
+    # ends the same way (CameraLost).
     tackymethod set_video {args} {
         array set opts {-sid "" -on 1 -source "" -parent_window ""}
         array set opts $args
@@ -1227,13 +1230,21 @@ tacky::type tacky_calls {
             # portal session closed), not kept muted until the next on.
             $self SetMuted $sid video 1
             if {![dict exists $Calls $sid]} return
-            if {$source ne "" && [$self NativeBackend]} { $self SwitchSource $sid $source }
+            if {![$self NativeBackend]} return
+            if {$source ne "camera"} {
+                if {[dict get $Calls $sid vsource] eq "screen"} { $self EndShare $sid }
+                return
+            }
+            $self SwitchSource $sid camera
             return
         }
         if {[$self NativeBackend]} {
             # The screen lost: the camera comes back unless the screen is asked for.
             if {$source eq "" && [dict get $Calls $sid vsource] eq "lost"} { set source camera }
             if {$source ne ""} { $self SwitchSource $sid $source }
+            # A backend that said at once that nothing opened (CameraLost,
+            # ScreenLost): the video stays off.
+            if {![dict exists $Calls $sid] || [dict get $Calls $sid vsource] eq "lost"} return
         }
         $self SetMuted $sid video 0
         if {[dict exists $Calls $sid]} { $self NativeCameraUp $sid }
@@ -1258,6 +1269,18 @@ tacky::type tacky_calls {
         dict set Calls $sid vsource $source
         if {![dict get $Calls $sid vsend]} return
         ::tacky::media setVideoDevice [dict get $Calls $sid pc] -id [$self VideoDeviceId $sid]
+    }
+
+    # Our share of the screen over, our video off: the sender goes back to
+    # the camera, muted, which releases the screen, and a content marked a
+    # screen is marked the camera's again.
+    method EndShare {sid} {
+        $self SetMuted $sid video 1
+        if {![dict exists $Calls $sid]} return
+        $self SwitchSource $sid camera
+        if {![dict exists $Calls $sid] || ![dict get $Calls $sid screen]} return
+        if {![dict get $Calls $sid jingle] || ![llength [$self ContentsOf $sid video]]} return
+        $self set_screen_share -sid $sid -enabled 0
     }
 
     # The device the call's sender opens: the screen, or the preferred camera.
@@ -2967,6 +2990,33 @@ tacky::type tacky_calls {
         dict set Calls $sid vsource lost
         jlog inform "call $sid: screen share ended: $reason"
         $client emit calls <Warning> -sid $sid -reason "screen sharing ended: $reason"
+        $self VideoLost $sid
+        return
+    }
+
+    # A native backend switched to the camera (a share given up for it, or
+    # the camera asked for again) and none opened: it sends nothing, the
+    # screen released, so our video is off and said to be, as when the
+    # screen ends by itself; the next camera on tries again. With our video
+    # off already nobody asked for the camera: nothing to tell.
+    method CameraLost {sid reason} {
+        dict set Calls $sid vsource lost
+        jlog inform "call $sid: camera not opened, video off: $reason"
+        if {[dict get $Calls $sid video_muted]} return
+        $client emit calls <Warning> -sid $sid -reason $reason
+        $self VideoLost $sid
+        $client groupcall LegCameraLost $sid
+    }
+
+    # Whether the call's sender is attached and not muted.
+    method VideoOn {sid} {
+        if {![dict exists $Calls $sid]} { return 0 }
+        expr {[dict get $Calls $sid vsend] && ![dict get $Calls $sid video_muted]}
+    }
+
+    # Nothing is sent on our video any more: muted, the peer told, and the
+    # host hears that we share nothing.
+    method VideoLost {sid} {
         if {[llength [$self ContentsOf $sid video]] && [dict get $Calls $sid jingle]} {
             $self SetMuted $sid video 1
         } else {
@@ -3083,6 +3133,10 @@ tacky::type tacky_calls {
             setVideoDevice {
                 if {[dict get $Calls $sid vsource] eq "screen"} {
                     $self ScreenLost $sid $reason
+                    return
+                }
+                if {[$self NativeBackend]} {
+                    $self CameraLost $sid $reason
                     return
                 }
             }
@@ -6115,7 +6169,9 @@ tacky::type tacky_calls {
     # own, and our session-initiate and session-accept carry none, a video
     # with no category being the camera), and tells <ScreenShare> for us.
     # The pixels are the host's to switch (its capture into the same
-    # track): the backends here capture no screen. The peer's categories,
+    # track), but where the backend captures the screen (set_video -source
+    # screen) -enabled 0 ends that capture too, our video off (since 1.4.3):
+    # nobody is told a share is over while it goes on. The peer's categories,
     # in its session-initiate or session-accept (NotePeerCategory) or a
     # description-info (HandleDescriptionInfo), are CallRow.category and a
     # change of them <ScreenShare> for the peer. Nothing is advertised:
@@ -6123,6 +6179,10 @@ tacky::type tacky_calls {
     tackymethod set_screen_share {args} {
         set sid [$self SessionFor set_screen_share [dict get $args -sid]]
         set on [expr {[string is true -strict [dict get $args -enabled]] ? 1 : 0}]
+        if {!$on && [dict get $Calls $sid vsource] eq "screen" && [$self NativeBackend]} {
+            $self EndShare $sid
+            return
+        }
         set refs [$self ContentsOf $sid video]
         if {![llength $refs]} { error "set_screen_share: call $sid has no video" }
         if {[dict get $Calls $sid screen] == $on} return

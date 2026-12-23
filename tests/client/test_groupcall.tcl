@@ -643,6 +643,53 @@ test groupcall-set-screen-share-marks-every-leg {set_screen_share on a Muji call
             [expr {$off eq [list [lsort [lmap sid $sids { list $sid speaker }]] 0]}] $ev
     } -result {1 0 1 {{1 1 {}} {0 1 {}}}}
 
+proc gc_video_muted {sids} {
+    set muted {}
+    foreach row [c.calls list] { dict set muted [dict get $row sid] [dict get $row video_muted] }
+    lmap sid $sids { dict getdef $muted $sid "" }
+}
+
+# The mock under a native backend's name, one that captures the screen
+# (webrtc): each leg's calls set_video switches its sender's device.
+proc gc_native_screen {} {
+    ::tacky::media register webrtc ::mockmedia::Op
+    mockmedia::capabilities [dict replace $mockmedia::DEFAULT_CAPS renegotiate 1 screenCapture 1]
+    ::tacky::media open webrtc
+}
+proc gc_row {} { lindex [c.groupcall get -jid $::ROOM] 0 }
+
+test groupcall-share-ended-with-no-camera-is-video-off {the call's share ended with the camera on and no camera to open (issue #139): each leg's video is off, and once the last one is the state's camera says off; one leg still sending keeps it on} \
+    {*}$groupcall_env -body {
+        gc_native_screen
+        set sids [gc_two_video_legs]
+        c.groupcall set_screen_share -jid $ROOM -enabled 1
+        c.groupcall set_screen_share -jid $ROOM -enabled 0
+        set devices [lmap x [mockmedia::calls SetVideoDevice] { lrange $x 1 end }]
+        set r {}
+        foreach sid $sids {
+            ::tacky::media::emit [gc_pc_of $sid] error op setVideoDevice reason "no camera could be opened" fatal 0
+            lappend r [list [gc_video_muted $sids] [dict get [gc_row] camera]]
+        }
+        ::tacky::media open mock
+        list $devices $r [dict get [gc_row] screen]
+    } -result {{{-id screen} {-id screen} {-id {}} {-id {}}} {{{1 0} 1} {{1 1} 0}} 0}
+
+test groupcall-camera-off-ends-the-share {our video off while the call shares the screen: every leg goes back to the camera's device with its video never on again, the state's screen off} \
+    {*}$groupcall_env -body {
+        gc_native_screen
+        set sids [gc_two_video_legs]
+        c.groupcall set_screen_share -jid $ROOM -enabled 1
+        mockmedia::reset
+        gc_native_screen
+        c.groupcall set_video -jid $ROOM -on 0
+        set r [list [lmap x [mockmedia::calls SetVideoDevice] { lrange $x 1 end }] \
+            [lsort -unique [lmap x [mockmedia::calls SetVideoEnabled] { lrange $x 1 end }]] \
+            [gc_video_muted $sids] [dict get [gc_row] screen] [dict get [gc_row] camera] \
+            [dict get [lindex [gc_screen_events] end] -enabled]]
+        ::tacky::media open mock
+        set r
+    } -result {{{-id {}} {-id {}}} {{-on 0}} {1 1} 0 0 0}
+
 test groupcall-set-screen-share-outside-a-call-is-an-error {set_screen_share on a room whose call we are not in is an error, nothing sent} \
     {*}$groupcall_env -body {
         set bad [catch {c.groupcall set_screen_share -jid other@muc.example.com -enabled 1} err]
@@ -689,12 +736,6 @@ test groupcall-set-mute-a-later-leg-starts-muted {muted before a leg's session i
         c emit calls <Active> -sid $sid
         list $before [gc_audio_muted [list $sid]] [lmap m [gc_mutes_written] { lrange $m 1 2 }]
     } -result {{1 {}} 1 {{mute audio}}}
-
-proc gc_video_muted {sids} {
-    set muted {}
-    foreach row [c.calls list] { dict set muted [dict get $row sid] [dict get $row video_muted] }
-    lmap sid $sids { dict getdef $muted $sid "" }
-}
 
 test groupcall-camera-off-a-later-leg-starts-off {the camera turned off: a participant who announces after gets a leg of ours with the camera muted, told as it goes active (the audit of 2026-12-07, H2: it went out live)} \
     {*}$groupcall_env -body {

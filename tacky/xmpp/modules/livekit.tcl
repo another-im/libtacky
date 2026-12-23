@@ -2113,6 +2113,13 @@ tacky::type::macro livekit_engine {ns} {
             return
         }
         dict set Sess $jid camera $on
+        if {!$on && [dict getdef [dict get $Sess $jid screen] on 0]
+                && [dict getdef [dict get $Sess $jid screen] native 0]} {
+            # The native backends' one video sender is the screen's: our
+            # video off ends the share, its capture with it.
+            $self SetScreenShare -jid $jid -enabled 0
+            return
+        }
         if {$pc ne ""} { $self MediaCatch $jid setVideoEnabled $pc -on $on }
         # The others told through the SFU, as LiveKit's clients mute a
         # camera (the track stays published).
@@ -2369,10 +2376,12 @@ tacky::type::macro livekit_engine {ns} {
         array set opts {-jid "" -enabled 1 -parent_window "" -audio 0}
         array set opts $args
         set jid [Bare $opts(-jid)]
-        if {![dict exists $Sess $jid] || [dict get $Sess $jid state] ne "joined"} {
+        set on [expr {$opts(-enabled) ? 1 : 0}]
+        # A share is ended whatever the SFU's connection does meanwhile
+        # (state resuming): the pc may well be sending still.
+        if {![dict exists $Sess $jid] || ($on && [dict get $Sess $jid state] ne "joined")} {
             error "set_screen_share: not in a call in $jid"
         }
-        set on [expr {$opts(-enabled) ? 1 : 0}]
         set sh [dict get $Sess $jid screen]
         if {[dict getdef $sh on 0] == $on} return
         set pc [$self Pc $jid pub]

@@ -435,6 +435,25 @@ namespace eval ::test::groupcall_video {
                 [grows [list incoming $JULIET romeo@example.local]] [screens $ROMEO]
         } -result {1 1 1 {{1 1}} {{0 1}} 0 1 {{1 1} {1 0}}}
 
+    test groupcall-video-off-ends-the-share {our video turned off while we share: the capture ends, nobody gets another frame from us, the state shares nothing} \
+        {*}$common -body {
+            variable ROMEO
+            variable JULIET
+            variable TEST
+            set call [videoCall [list $JULIET $TEST]]
+            tacky groupcall set_screen_share -acc $ROMEO -jid $call -enabled 1
+            waitUntil {[categoryOf $JULIET romeo@example.local] eq "screen"
+                       && [categoryOf $TEST romeo@example.local] eq "screen"}
+            tacky groupcall set_video -acc $ROMEO -jid $call -on 0
+            waitUntil {[categoryOf $JULIET romeo@example.local] eq "camera"
+                       && [categoryOf $TEST romeo@example.local] eq "camera"}
+            settle 1000
+            set st [lindex [tacky groupcall get -acc $ROMEO -jid $call] 0]
+            list [dict get $st screen] [dict get $st camera] [::tacky::media::native::TestScreen] \
+                [grows [list incoming $JULIET romeo@example.local]] \
+                [grows [list incoming $TEST romeo@example.local]] [screens $ROMEO]
+        } -result {0 0 {open 0 users 0} 0 0 {{1 1} {1 0}}}
+
     test groupcall-video-screen-share-late-joiner {a participant joining while we share gets the screen on their new leg} \
         {*}$common -body {
             variable ROMEO

@@ -177,8 +177,10 @@ class CameraSource : public VideoTrackSource, public VideoSinkInterface<VideoFra
 
     bool Open(const std::string& device_id) {
         Close();
-        // Synthetic camera for tests.
-        if (device_id == "test" || getenv("TACKY_MEDIA_WEBRTC_FAKE_CAMERA") != nullptr) {
+        // For tests: a synthetic camera, or `none`, a machine with no camera.
+        const char* fake = getenv("TACKY_MEDIA_WEBRTC_FAKE_CAMERA");
+        if (fake != nullptr && strcmp(fake, "none") == 0 && device_id != "test") return false;
+        if (device_id == "test" || fake != nullptr) {
             RTC_LOG(LS_INFO) << "tacky: camera opened (synthetic)";
             device_id_ = "test";
             SetState(kLive);
@@ -539,6 +541,9 @@ struct PeerVideo {
     scoped_refptr<VideoTrackInterface> screen_track;
     bool on_screen = false;
     bool holds_screen = false;
+    // A device switch left the sender with neither camera nor screen
+    // (GoDark): nothing is sent until the next device named opens.
+    bool dark = false;
     scoped_refptr<RtpSenderInterface> sender;
     std::string local_handle;
     bool holds_camera = false;
@@ -621,14 +626,32 @@ bool VideoAddTrack(Peer* peer, const std::string& track,
 namespace {
 
 // The sender's track becomes `track` (RtpSender::SetTrack: no
-// renegotiation), as on or off as the one it replaces.
-bool SwapTrack(Peer* peer, scoped_refptr<VideoTrackInterface> track) {
+// renegotiation), on or off as `on` says.
+bool SwapTrack(Peer* peer, scoped_refptr<VideoTrackInterface> track, bool on) {
     PeerVideo* v = peer->video;
-    if (v->local_track != nullptr) track->set_enabled(v->local_track->enabled());
+    track->set_enabled(on);
     if (!v->sender->SetTrack(track.get())) return false;
     v->local_track = track;
     peer->local_tracks[v->local_handle] = track;
     return true;
+}
+
+// A switch between screen and camera that failed: the screen is off this
+// sender and released whatever else did not work, so a share the user ended
+// never goes on being captured or sent (another pc may keep the shared
+// source running). A camera already held goes on; with none the sender sends
+// nothing until a device opens (VideoSetDevice).
+void GoDark(Peer* peer) {
+    PeerVideo* v = peer->video;
+    if (v->screen_track != nullptr) v->screen_track->set_enabled(false);
+    if (v->local_track != v->camera_track && !SwapTrack(peer, v->camera_track, false)) {
+        v->sender->SetTrack(nullptr);
+    }
+    v->on_screen = false;
+    if (v->holds_screen) ReleaseScreen(peer->tag());
+    v->holds_screen = false;
+    v->dark = !v->holds_camera;
+    v->camera_track->set_enabled(v->holds_camera && v->want_on);
 }
 
 // The sender on the shared screen: held, its track sent, its preview shown,
@@ -649,6 +672,7 @@ void UseScreen(Peer* peer, const std::string& dir, const char* op) {
     }
     if (!v->holds_screen) {
         if (!AcquireScreen(peer->tag(), dir, &why)) {
+            GoDark(peer);
             EmitError(peer->tag(), op, "screen capture is not available: " + why, false);
             return;
         }
@@ -657,11 +681,13 @@ void UseScreen(Peer* peer, const std::string& dir, const char* op) {
     if (v->screen_track == nullptr) {
         v->screen_track = E()->factory->CreateVideoTrack(Scr().source, "tacky-screen");
     }
-    if (v->screen_track == nullptr || !SwapTrack(peer, v->screen_track)) {
+    if (v->screen_track == nullptr || !SwapTrack(peer, v->screen_track, v->want_on)) {
+        GoDark(peer);
         EmitError(peer->tag(), op, "the screen could not be sent", false);
         return;
     }
     v->on_screen = true;
+    v->dark = false;
     if (v->holds_camera) {
         ReleaseCamera(peer->tag());
         v->holds_camera = false;
@@ -672,7 +698,8 @@ void UseScreen(Peer* peer, const std::string& dir, const char* op) {
     }
 }
 
-// Back from the screen to the camera `device`.
+// Back from the screen to the camera `device`. No camera to be had still
+// ends the share (GoDark): the user is told their screen is no longer shown.
 void UseCamera(Peer* peer, const std::string& device, const std::string& dir, const char* op) {
     PeerVideo* v = peer->video;
     if (v->sender == nullptr || v->camera_track == nullptr) {
@@ -682,16 +709,21 @@ void UseCamera(Peer* peer, const std::string& device, const std::string& dir, co
     std::string why;
     if (!v->holds_camera) {
         if (!AcquireCamera(peer->tag(), device, dir, &why)) {
+            GoDark(peer);
             EmitError(peer->tag(), op, why, false);
             return;
         }
         v->holds_camera = true;
     }
-    if (!SwapTrack(peer, v->camera_track)) {
+    if (!SwapTrack(peer, v->camera_track, v->want_on)) {
+        ReleaseCamera(peer->tag());
+        v->holds_camera = false;
+        GoDark(peer);
         EmitError(peer->tag(), op, "the camera could not be sent", false);
         return;
     }
     v->on_screen = false;
+    v->dark = false;
     if (v->holds_screen) {
         ReleaseScreen(peer->tag());
         v->holds_screen = false;
@@ -717,7 +749,10 @@ void VideoAttachSender(Peer* peer, const std::string& track, const std::string& 
     if (v->holds_camera || v->holds_screen) return;
     if (device == TACKY_MEDIA_SCREEN_DEVICE) {
         UseScreen(peer, dir, "attachVideoSender");
-        if (v->holds_screen && v->local_track != nullptr) v->local_track->set_enabled(v->want_on);
+        return;
+    }
+    if (v->dark) {
+        UseCamera(peer, device, dir, "attachVideoSender");
         return;
     }
     std::string why;
@@ -824,12 +859,12 @@ void VideoSetDevice(Peer* peer, const std::string& id, const std::string& dir) {
     if (peer->video == nullptr || peer->video->camera == nullptr) return;
     PeerVideo* v = peer->video;
     // No sender attached yet: attachVideoSender names the device.
-    if (!v->holds_camera && !v->holds_screen && !v->on_screen) return;
+    if (!v->holds_camera && !v->holds_screen && !v->on_screen && !v->dark) return;
     if (id == TACKY_MEDIA_SCREEN_DEVICE) {
         UseScreen(peer, dir, "setVideoDevice");
         return;
     }
-    if (v->on_screen) {
+    if (v->on_screen || v->dark) {
         UseCamera(peer, id, dir, "setVideoDevice");
         return;
     }
@@ -939,6 +974,7 @@ void VideoReap(Peer* peer) {
         if (v->holds_screen) ReleaseScreen(peer->tag());
         v->holds_screen = false;
         v->on_screen = false;
+        v->dark = false;
         peer->local_tracks.erase(v->local_handle);
         v->local_track = nullptr;
         v->camera_track = nullptr;

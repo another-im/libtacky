@@ -1185,6 +1185,63 @@ test video-native-screen-lost-then-off {after the screen ended by itself, -on 0 
             [dict get [lindex [c.calls list] 0] video_muted]
     } -result {{{set-video-device -id {}}} {} camera 1}
 
+test video-native-screen-given-up-for-no-camera {a share given up for a camera that does not open (issue #139): our video is off and the peer told, the category goes back, <ScreenShare> 0 and a <Warning> say so; the next camera on opens it again} \
+    {*}$native_env -body {
+        vn_screen_caps
+        set sid [vn_video_call]
+        c.calls set_video -sid $sid -on 1 -source screen
+        c.calls set_screen_share -sid $sid -enabled 1
+        c.conn clear
+        set ::_emitted {}
+        c.calls set_video -sid $sid -on 1 -source camera
+        mockrtc::fire [vn_pc $sid] error op setVideoDevice reason "no camera could be opened" fatal 0
+        set gone [list [v_events $sid] [vn_infos] [v_sent] \
+            [dict get [lindex [c.calls list] 0] video_muted] [dict get [lindex [c.calls list] 0] state]]
+        c.conn clear
+        vn_mark
+        c.calls set_video -sid $sid -on 1 -source camera
+        list $gone [vn_calls set-video-device] [vn_infos] [dict get [lindex [c.calls list] 0] video_muted]
+    } -result {{{{<Warning> -sid SID -reason {no camera could be opened}} {<ScreenShare> -sid SID -jid user@test.example.com -enabled 0}} {{mute 1}} {{session-info {}} {description-info 1}} 1 active} {{set-video-device -id {}}} {{unmute 1}} 0}
+
+test video-native-screen-off-ends-the-capture {our video off while the screen is shared, with no -source or with the screen's, ends the share: back to the camera's device, muted, the category the camera's; nobody asked for a camera, so none opening is no <Warning>; off on the camera never opens the screen} \
+    {*}$native_env -body {
+        vn_screen_caps
+        set sid [vn_video_call]
+        set r {}
+        foreach source {{} {-source screen}} {
+            c.calls set_video -sid $sid -on 1 -source screen
+            c.calls set_screen_share -sid $sid -enabled 1
+            c.conn clear
+            set ::_emitted {}
+            vn_mark
+            c.calls set_video -sid $sid -on 0 {*}$source
+            mockrtc::fire [vn_pc $sid] error op setVideoDevice reason "no camera could be opened" fatal 0
+            lappend r [list [vn_calls {set-video-enabled set-video-device}] [v_events $sid] [vn_infos] \
+                [dict get [lindex [c.calls list] 0] video_muted]]
+            c.calls set_video -sid $sid -on 1
+        }
+        vn_mark
+        c.calls set_video -sid $sid -on 0 -source screen
+        list [lindex $r 0] [expr {[lindex $r 0] eq [lindex $r 1]}] [vn_calls set-video-device]
+    } -result {{{{set-video-enabled -on 0} {set-video-device -id {}}} {{<ScreenShare> -sid SID -jid user@test.example.com -enabled 0}} {{mute 1}} 1} 1 {}}
+
+test video-native-screen-share-off-ends-the-capture {set_screen_share -enabled 0 while the backend captures the screen lets the screen go with our video off, marked a screen or not} \
+    {*}$native_env -body {
+        vn_screen_caps
+        set sid [vn_video_call]
+        set r {}
+        foreach marked {1 0} {
+            c.calls set_video -sid $sid -on 1 -source screen
+            if {$marked} { c.calls set_screen_share -sid $sid -enabled 1 }
+            set ::_emitted {}
+            vn_mark
+            c.calls set_screen_share -sid $sid -enabled 0
+            lappend r [list [vn_calls set-video-device] [v_events $sid] \
+                [dict get [lindex [c.calls list] 0] video_muted] [dict get [calls_state] $sid vsource]]
+        }
+        set r
+    } -result {{{{set-video-device -id {}}} {{<ScreenShare> -sid SID -jid user@test.example.com -enabled 0}} 1 camera} {{{set-video-device -id {}}} {} 1 camera}}
+
 test video-native-screen-would-not-start {a screen the system cannot give (no portal, no PipeWire) is a screen that ended} \
     {*}$native_env -body {
         vn_screen_caps

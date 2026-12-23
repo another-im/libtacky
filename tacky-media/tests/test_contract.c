@@ -1737,6 +1737,109 @@ static void t_screen_stop(void)
     settle(2.0);
 }
 
+/* The screen given up for a camera nobody can open (none, or held by another
+ * program): the screen leaves this pc's sender and is released all the same.
+ * A second pc keeps the shared screen capturing meanwhile, so a track left
+ * on the sender would go on being fed (issue #139: the peer went on getting
+ * the screen). The next device named, the screen or a camera, is sent. */
+static uint64_t frames_in(tacky_media_pc *pc)
+{
+    uint64_t preview = 0, incoming = 0;
+    EQ(tacky_media_test_streams(pc, &preview, &incoming), TACKY_MEDIA_OK);
+    return incoming;
+}
+
+static uint64_t frames_during(tacky_media_pc *pc, double secs)
+{
+    uint64_t before = frames_in(pc);
+    settle(secs);
+    return frames_in(pc) - before;
+}
+
+static void t_screen_camera_gone(void)
+{
+    const char *was = getenv("TACKY_MEDIA_WEBRTC_FAKE_CAMERA");
+    char *keep = was ? strdup(was) : NULL;
+    setenv("TACKY_MEDIA_WEBRTC_FAKE_SCREEN", "1", 1);
+    setenv("TACKY_MEDIA_WEBRTC_FAKE_CAMERA", "none", 1);
+    int from = g_nrec, open = -1, users = -1;
+    g_pc = "gone";
+    tacky_media_peer_config c = local_cfg(0, TACKY_MEDIA_ROLE_OFFERER);
+    tacky_media_pc *a, *other;
+    EQ(tacky_media_create_peer(A.b, "gone", &c, &a), TACKY_MEDIA_OK);
+    EQ(tacky_media_add_track(a, "cam", TACKY_MEDIA_VIDEO, TACKY_MEDIA_SENDRECV), TACKY_MEDIA_OK);
+    EQ(tacky_media_attach_video_sender(a, "cam", TACKY_MEDIA_SCREEN_DEVICE), TACKY_MEDIA_OK);
+    B.callee = local_cfg(0, TACKY_MEDIA_ROLE_AUTO);
+    A.route = B.route = 1;
+    EQ(tacky_media_set_local_description(a, NULL, NULL), TACKY_MEDIA_OK);
+    CHECK(pump(20.0, both_up, from));
+    A.route = B.route = 0;
+    tacky_media_pc *b = tacky_media_peer(B.b, "gone");
+    CHECK(b);
+    EQ(tacky_media_create_peer(A.b, "gone-other", &c, &other), TACKY_MEDIA_OK);
+    EQ(tacky_media_add_track(other, "cam", TACKY_MEDIA_VIDEO, TACKY_MEDIA_SENDRECV), TACKY_MEDIA_OK);
+    EQ(tacky_media_attach_video_sender(other, "cam", TACKY_MEDIA_SCREEN_DEVICE), TACKY_MEDIA_OK);
+    for (int i = 0; i < 50 && frames_in(b) == 0; i++) settle(0.2);
+    CHECK(frames_during(b, 1.0) > 0);
+    tacky_media_test_screen(&open, &users);
+    CHECK(open == 1 && users == 2);
+
+    int e0 = g_nrec;
+    EQ(tacky_media_set_video_device(a, ""), TACKY_MEDIA_OK);
+    settle(0.7);                                  /* what was on its way */
+    tacky_media_test_screen(&open, &users);
+    uint64_t after = frames_during(b, 1.5);
+    printf("  gone: %d errors, screen open %d users %d, %llu frames after\n",
+           errors_on("gone", "setVideoDevice", e0), open, users, (unsigned long long)after);
+    EQ(errors_on("gone", "setVideoDevice", e0), 1);
+    CHECK(open == 1 && users == 1);
+    CHECK(after == 0);
+    EQ(tacky_media_set_video_enabled(a, 1), TACKY_MEDIA_OK);
+    CHECK(frames_during(b, 1.0) == 0);
+
+    /* The screen again, then a camera that opens. */
+    EQ(tacky_media_set_video_device(a, TACKY_MEDIA_SCREEN_DEVICE), TACKY_MEDIA_OK);
+    tacky_media_test_screen(&open, &users);
+    CHECK(users == 2);
+    CHECK(frames_during(b, 1.5) > 0);
+    EQ(tacky_media_set_video_device(a, ""), TACKY_MEDIA_OK);
+    EQ(tacky_media_close_peer(other), TACKY_MEDIA_OK);
+    tacky_media_test_screen(&open, &users);
+    CHECK(open == 0 && users == 0);
+    EQ(tacky_media_set_video_device(a, "test"), TACKY_MEDIA_OK);
+    tacky_media_test_camera_state cam;
+    tacky_media_test_camera(&cam);
+    CHECK(cam.open == 1 && cam.users == 1);
+    CHECK(frames_during(b, 1.5) > 0);
+
+    /* A screen that ended by itself, its next pick refused (no portal in
+     * the build image): this pc is off the shared source, so the screen
+     * another pc shares later is not sent here. */
+    setenv("TACKY_MEDIA_WEBRTC_FAKE_SCREEN", "end:300", 1);
+    EQ(tacky_media_set_video_device(a, TACKY_MEDIA_SCREEN_DEVICE), TACKY_MEDIA_OK);
+    settle(1.0);
+    unsetenv("TACKY_MEDIA_WEBRTC_FAKE_SCREEN");
+    EQ(tacky_media_set_video_device(a, TACKY_MEDIA_SCREEN_DEVICE), TACKY_MEDIA_OK);
+    setenv("TACKY_MEDIA_WEBRTC_FAKE_SCREEN", "1", 1);
+    EQ(tacky_media_create_peer(A.b, "gone-other", &c, &other), TACKY_MEDIA_OK);
+    EQ(tacky_media_add_track(other, "cam", TACKY_MEDIA_VIDEO, TACKY_MEDIA_SENDRECV), TACKY_MEDIA_OK);
+    EQ(tacky_media_attach_video_sender(other, "cam", TACKY_MEDIA_SCREEN_DEVICE), TACKY_MEDIA_OK);
+    tacky_media_test_screen(&open, &users);
+    CHECK(open == 1 && users == 1);
+    settle(0.7);
+    after = frames_during(b, 1.5);
+    printf("  gone: another pc's screen: %llu frames here\n", (unsigned long long)after);
+    CHECK(after == 0);
+    EQ(tacky_media_close_peer(other), TACKY_MEDIA_OK);
+
+    EQ(tacky_media_close_peer(b), TACKY_MEDIA_OK);
+    EQ(tacky_media_close_peer(a), TACKY_MEDIA_OK);
+    unsetenv("TACKY_MEDIA_WEBRTC_FAKE_SCREEN");
+    if (keep) setenv("TACKY_MEDIA_WEBRTC_FAKE_CAMERA", keep, 1);
+    else unsetenv("TACKY_MEDIA_WEBRTC_FAKE_CAMERA");
+    free(keep);
+}
+
 /* The peer's renegotiation adds an audio and a video line to a call whose
  * microphone and speaker are at 0 (mute, hold) and that sends no video,
  * while the shared camera is open for a preview: A's answer sends on both
@@ -2393,7 +2496,8 @@ static const struct { const char *name; void (*fn)(void); } tests[] = {
     { "glare", t_glare }, { "repeat", t_repeat }, { "redact", t_redact }, { "logsink", t_logsink },
     { "callback", t_callback }, { "refused", t_refused },
 #ifdef TEST_WEBRTC_HOOKS
-    { "hooks", t_hooks }, { "reap", t_reap }, { "screen_stop", t_screen_stop }, { "muted", t_muted },
+    { "hooks", t_hooks }, { "reap", t_reap }, { "screen_stop", t_screen_stop },
+    { "screen_camera_gone", t_screen_camera_gone }, { "muted", t_muted },
     { "audio_resume", t_audio_resume },
 #endif
     { "exit", t_exit }, { "flood", t_flood },

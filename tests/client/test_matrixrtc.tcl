@@ -2201,6 +2201,33 @@ test matrixrtc-on-webrtc-the-screen-takes-the-publishers-one-video-sender \
         set out
     } -result {{audio screen} {{-on 0} {-on 1}} {{-id {}} {-id screen}} {{TR_myscreen 1} {TR_myscreen 0}} {} {this device's media sends one video at a time: the shared screen holds it} {audio screen} 1 {set_screen_share: this device's media sends one video per call, the camera's}}
 
+test matrixrtc-on-webrtc-a-share-always-ends \
+    {on the webrtc backend a share ends by set_video off as by set_screen_share off (issue #139), and while the SFU's socket is being resumed too: muted, the sender off the screen's device, <ScreenShare> 0} \
+    {*}$::mxr::env -body {
+        ::tacky::media register webrtc ::mockmedia::Op
+        mockmedia::capabilities [dict replace $mockmedia::DEFAULT_CAPS renegotiate 1 screenCapture 1]
+        ::tacky::media open webrtc
+        ::mxr::joined
+        set out {}
+        foreach end {{set_video -on 0} {set_screen_share -enabled 0}} {
+            c groupcall set_screen_share -jid $::mxg::BOBJID -enabled 1
+            ::mxg::pump
+            set n [llength [mockmedia::calls SetVideoDevice]]
+            set m [llength [mockmedia::calls SetVideoEnabled]]
+            if {[lindex $end 0] eq "set_screen_share"} {
+                set conn [lindex $::mxr::ws::Conns end]
+                {*}[dict get [dict get $conn opts] -event] [dict get $conn handle] [dict create type close code 1006 reason gone]
+            }
+            c groupcall [lindex $end 0] -jid $::mxg::BOBJID {*}[lrange $end 1 end]
+            ::mxg::pump
+            lappend out [list [lmap x [lrange [mockmedia::calls SetVideoEnabled] $m end] { lrange $x 1 end }] \
+                [lmap x [lrange [mockmedia::calls SetVideoDevice] $n end] { lrange $x 1 end }] \
+                [dict get [lindex [::mxr::ev <ScreenShare>] end] -enabled]]
+        }
+        ::tacky::media open mock
+        set out
+    } -result {{{{-on 0}} {{-id {}}} 0} {{{-on 0}} {{-id {}}} 0}}
+
 test matrixrtc-a-participants-shared-screen-is-their-screen-in-the-state-once-watched \
     {bob's screen-share track (TrackSource SCREEN_SHARE in the SFU's ParticipantUpdate) is groupcall <ScreenShare> for bob and unsubscribed at the SFU (watched by choice since 1.3.0-rc11); its video, come before the SFU had the unsubscription, is not played; watch_stream subscribes it and plays it as his participant's screen in the state (not his stream), <StreamWatch> 1 with it; the track gone from his next update is <ScreenShare> off, <StreamWatch> 0 and the screen empty} \
     {*}$::mxr::env -body {

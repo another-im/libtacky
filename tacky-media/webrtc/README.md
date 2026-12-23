@@ -162,7 +162,8 @@ from nothing (an encrypted SFU call's end to end). Both are test switches:
 nothing in libtacky or an app sets them, the microphone is never opened
 while one is set, and the backend says so in its log (a warning) -- an
 environment left with one by hand is visible there. And `TACKY_MEDIA_WEBRTC_FAKE_CAMERA=1`, or the camera id
-`test`, opens a synthetic 640x480 camera.
+`test`, opens a synthetic 640x480 camera; the value `none` is a machine whose
+cameras do not open (all but the id `test`).
 
 ## third_party/
 
