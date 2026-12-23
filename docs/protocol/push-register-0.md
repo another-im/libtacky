@@ -21,6 +21,7 @@ account's domain, so nobody else's server can push to the token.
 ## 2. Version history
 
 - v1.2.17: first version.
+- v1.4.3: the apush fields at an account server with a mod_apush (§4).
 
 ## 3. Wire format
 
@@ -65,6 +66,15 @@ with `secret`. Then the enable, at the account's own server:
   the mute lists (`apushMuted`, `apushMentionsOnly`), the envelope key or any
   other `apush*` field. The account's server forwards the whole form to the
   App Server (XEP-0357 §5), and both are someone else's.
+- Except at an account server whose disco#info names
+  `https://ns.another.im/push/apush/0`: a mod_apush there (anotherim-server's
+  `prosody/mod_apush`) keeps every `apush*` field but `apushTag` to itself,
+  decides each push as our own servers do and seals its summary to the
+  device's key, which apushd passes through. There the enable also carries
+  what the host gave `set_public_target -options` (`apushEncryptionPublicKey`,
+  `apushCalls`, `apushRead`) and, unless `-muteLists 0`, the mute lists,
+  sent again when they change. On each fresh session the enable waits for
+  that disco#info answer; without the feature it is the three fields above.
 - The target is kept and enabled again with the stored secret on every fresh
   session. Declaring it again runs the command again (a rotated key heals);
   a refusal then keeps the declared target and its secret.
@@ -77,6 +87,9 @@ with `secret`. Then the enable, at the account's own server:
 ## 5. Security and privacy
 
 The App Server learns the account's domain, the opaque tag, the token and
-when something arrived; libtacky gives it nothing else. The account's server
+when something arrived; libtacky gives it nothing else. With a mod_apush at
+the account's server it also gets a sealed summary only the device opens;
+that server learns the envelope key, the calls and read choices and the
+mute lists, as our own servers do. The account's server
 learns the token and that it uses the App Server. Nothing is contacted until
 the host declares the target (the user turns push on).
