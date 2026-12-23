@@ -300,6 +300,19 @@ tacky::type tacky_sync {
     # 1 when the stream went down during the connect's read: a resume
     # reads again (OnResumed).
     variable ReadCut 0
+    # When the stream last went down (OnDown, tacky::clock milliseconds): a
+    # stream the conn says became ready after it is up, whether or not its
+    # <Ready> or <Resumed> reached us (StreamUp). The watch over a read
+    # (ReadOverdue) and the reads made for it; and 1 while a change waits
+    # for the read and that was logged (Waiting).
+    variable DownAt 0
+    variable ReadToken ""
+    variable ReadTries 0
+    variable WaitTold 0
+    # 1 while the tier is local only because the read found no OMEMO
+    # identity (StartRead): one made since without <IdentityReady> reaching
+    # us is taken up at the next change (Waiting).
+    variable LocalNoId 0
     # Buckets of this read still to come back.
     variable Fetching {}
     # Items of the node not openable here (not sealed to this device yet,
@@ -370,7 +383,7 @@ tacky::type tacky_sync {
     }
 
     destructor {
-        foreach t [list $PublishToken $MergeToken $HeadToken $GraceToken $RetryToken] { tacky::clock after cancel $t }
+        foreach t [list $PublishToken $MergeToken $HeadToken $GraceToken $RetryToken $ReadToken] { tacky::clock after cancel $t }
         catch {$client pubsub unhandler $Node}
         catch {$client bus unsubscribe $self}
         dict for {name t} $Tiers {
@@ -876,6 +889,7 @@ tacky::type tacky_sync {
 
     method OnReady {args} {
         set OldTried {}
+        set ReadTries 0
         $self StartRead 1
     }
 
@@ -912,15 +926,83 @@ tacky::type tacky_sync {
         if {![catch {$client anonymous} anon] && $anon} { set State local; return }
         $self HealEntries
         if {[$self Dev] == 0} {
+            jlog inform "sync: the $Tier tier stays on this device for now: no OMEMO identity yet"
             set State local
+            set LocalNoId 1
             $self Settle
             return
         }
         set State reading
+        set LocalNoId 0
         set serial $ReadSerial
-        $client iq request -type get -payload [j pubsub -ns $NS_PUBSUB {
-            j items -node $Node { j item -id head }
-        }] -command [mymethod OnHeadRead $serial]
+        incr ReadTries
+        tacky::clock after cancel $ReadToken
+        set ReadToken [tacky::clock after $::tacky_sync::READ_WAIT_MS [mymethod ReadOverdue $serial]]
+        if {[catch {
+            $client iq request -type get -payload [j pubsub -ns $NS_PUBSUB {
+                j items -node $Node { j item -id head }
+            }] -command [mymethod OnHeadRead $serial]
+        } err]} {
+            jlog inform "sync: the $Tier tier's read could not be asked: $err"
+        }
+    }
+
+    # The read $serial is still out after READ_WAIT_MS (an answer lost, a
+    # handler never called): read again, and after READ_TRIES reads taken
+    # as a failed one, so the changes made here go up (ReadDone) rather
+    # than wait for good without a word (#115: drafts stopped going up
+    # from one desktop until it was restarted). With the stream down the
+    # watch waits on.
+    method ReadOverdue {serial} {
+        set ReadToken ""
+        if {$serial != $ReadSerial || $State ne "reading"} return
+        if {$ReadTries < $::tacky_sync::READ_TRIES} {
+            jlog inform "sync: the $Tier tier's read did not answer in $::tacky_sync::READ_WAIT_MS ms; reading again"
+            $self StartRead $SessionRead
+            return
+        }
+        jlog inform "sync: the $Tier tier's read did not answer $ReadTries times; taken as failed"
+        set ReadFailed 1
+        set Fetching {}
+        $self ReadDone
+    }
+
+    # Whether the stream marked down (OnDown) is up after all: the conn has
+    # a stream that became ready since, whose <Ready> or <Resumed> never
+    # reached this module.
+    method StreamUp {} {
+        expr {![catch {$client conn connected_since} since] && [string is entier -strict $since]
+              && $since > 0 && $since > $DownAt}
+    }
+
+    # A change made while it cannot go up (State not ready): said once per
+    # wait, and a wait that cannot end by itself is ended -- a stream up
+    # whose ready went unheard reads the store, as does one with an OMEMO
+    # identity now where the read found none.
+    method Waiting {} {
+        switch -- $State {
+            offline {
+                if {[$self StreamUp]} {
+                    jlog inform "sync: the $Tier tier was marked offline but the stream is up; reading the store"
+                    set ReadTries 0
+                    $self StartRead 1
+                    return
+                }
+            }
+            local {
+                if {$LocalNoId && [$self Dev] != 0
+                        && ![catch {$client conn state} cs] && $cs eq "connected"} {
+                    jlog inform "sync: the $Tier tier was local for want of an OMEMO identity, which is here now; reading the store"
+                    set ReadTries 0
+                    $self StartRead 1
+                    return
+                }
+            }
+        }
+        if {!$WaitTold} {
+            set WaitTold 1
+            jlog inform "sync: a change to the $Tier tier waits ($State)"
+        }
     }
 
     method OnResumed {args} {
@@ -928,6 +1010,7 @@ tacky::type tacky_sync {
             # The read's answers were dropped with its serial (OnDown): the
             # store was never read this session.
             set ReadCut 0
+            set ReadTries 0
             $self StartRead 1
             return
         }
@@ -939,6 +1022,9 @@ tacky::type tacky_sync {
 
     method OnDown {args} {
         set OldTried {}
+        set DownAt [tacky::clock milliseconds]
+        tacky::clock after cancel $ReadToken
+        set ReadToken ""
         if {$State eq "reading"} { set ReadCut 1 }
         if {$State ne "local"} { set State offline }
         set Fetching {}
@@ -1007,6 +1093,7 @@ tacky::type tacky_sync {
 
     method Settle {} {
         if {![$self ready]} return
+        set WaitTold 0
         if {$State eq "ready"} {
             if {$Tier eq "open"} { $client emit sync <Synced> }
             # A publish that fails does not keep the tier's owners from
@@ -1147,6 +1234,8 @@ tacky::type tacky_sync {
 
     method ReadDone {} {
         if {$State ne "reading"} return
+        tacky::clock after cancel $ReadToken
+        set ReadToken ""
         if {$HeadUnverified && $SessionRead} {
             # The head on the node is not one to go by: ours goes up over
             # it, naming the unverified buckets left there with no digest
@@ -1699,7 +1788,11 @@ tacky::type tacky_sync {
     # -- publishing ----------------------------------------------------------
 
     method SchedulePublish {} {
-        if {$PublishToken eq "" && $State eq "ready"} {
+        if {$State ne "ready"} {
+            $self Waiting
+            return
+        }
+        if {$PublishToken eq ""} {
             set PublishToken [tacky::clock after $::tacky_sync::PUBLISH_MS [mymethod Flush]]
         }
     }
@@ -1827,6 +1920,7 @@ tacky::type tacky_sync {
             return
         }
         if {$sealed eq ""} {
+            jlog inform "sync: the $Tier tier stays on this device: nothing to seal its bucket $bid to"
             set State local
             return
         }
@@ -1943,4 +2037,9 @@ namespace eval ::tacky_sync {
     # after the first wait, doubling up to the most (OnPublished).
     variable RETRY_FIRST_MS 5000
     variable RETRY_MAX_MS 600000
+    # How long a read of the store may go unanswered before it is made
+    # again, and how many reads a session makes before it is taken as
+    # failed (ReadOverdue).
+    variable READ_WAIT_MS 30000
+    variable READ_TRIES 3
 }

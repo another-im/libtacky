@@ -359,6 +359,64 @@ namespace eval ::test::muc_captcha_int {
                 [expr {"SHA-256" in $fv}] $ok [set $jvar]
         } -result {1 1 1 0 {} joined}
 
+    # anotherim-js #300: an autojoin room's CAPTCHA left unanswered (the
+    # dialog dismissed) is not asked again by the library's own join on the
+    # next session, the account disabled and enabled as a restart or a
+    # page reload does; the user's own join (force_join) asks it anew, and
+    # the answer lets romeo in.
+    test muc-captcha-int-ejabberd-autojoin-not-asked-again-after-a-restart \
+        {an autojoin room's image CAPTCHA dismissed unanswered: no new <Challenge> and no join after the account is disabled and enabled; force_join gets a new one, answered romeo is in} \
+        -constraints {withServer notProsody notMongoose notOpenfire noRoomPow} \
+        -setup { ::test::muc_captcha_int::setup [list $::test::muc_captcha_int::JULIET $::test::muc_captcha_int::ROMEO] } \
+        -cleanup {
+            catch {wait_call [tacky client $::test::muc_captcha_int::ROMEO] bookmarks remove \
+                -jid $::test::muc_captcha_int::_bmroom}
+            ::test::muc_captcha_int::cleanup
+        } \
+        -body {
+            variable ROMEO
+            variable JULIET
+            variable TIMEOUT
+            set room [captchaRoom $JULIET]
+            set ::test::muc_captcha_int::_bmroom $room
+            set c [tacky client $ROMEO]
+            set n [llength $::test::muc_captcha_int::Challenges]
+            $c bookmarks item -jid $room -autojoin 1 -nick romeo
+            set end [expr {[clock milliseconds] + $TIMEOUT}]
+            while {[llength $::test::muc_captcha_int::Challenges] == $n && [clock milliseconds] < $end} {
+                after 100 [list set [namespace current]::tick 1]
+                vwait [namespace current]::tick
+            }
+            set first [lindex $::test::muc_captcha_int::Challenges end]
+            $c captcha cancel -id [dict get $first -id]
+            set n [llength $::test::muc_captcha_int::Challenges]
+            tacky account disable -acc $ROMEO
+            set seen [expect_events [list [list message <CatchupDone> -acc $ROMEO -jid ""]]]
+            tacky account enable -acc $ROMEO
+            wait_expected $seen 30000
+            # The room would ask within a second of a join; give it five.
+            after 5000 [list set [namespace current]::tick 1]
+            vwait [namespace current]::tick
+            set c [tacky client $ROMEO]
+            set quiet [list [expr {[llength $::test::muc_captcha_int::Challenges] - $n}] \
+                [$c muc is_joined -jid $room] [$c muc IsJoining $room]]
+            set var [namespace current]::_cap
+            set $var ""
+            set tag [tacky listen captcha <Challenge> -acc $ROMEO [list apply {{var ev} { set $var $ev }} $var]]
+            set jvar [namespace current]::_joined
+            set $jvar ""
+            set jtag [tacky listen muc <Joined> -acc $ROMEO -jid $room [list apply {{v ev} { set $v joined }} $jvar]]
+            $c bookmarks force_join -jid $room
+            wait_var $var $TIMEOUT
+            set ev [set $var]
+            set ok [wait_call $c captcha answer -id [dict get $ev -id] -values [list ocr [captchaKey]]]
+            wait_var $jvar $TIMEOUT
+            tacky unlisten $tag
+            tacky unlisten $jtag
+            list [expr {[dict get $first -from] eq $room}] $quiet [expr {[dict get $ev -from] eq $room}] \
+                $ok [set $jvar] [$c captcha HostAsked $room]
+        } -result {1 {0 0 0} 1 {} joined 0}
+
     # anotherim-server's patched ejabberd: the room's challenge carries the
     # proof of work, which the library answers with no host answer. The
     # debug tap shows the challenge as it came and the answer as it went.

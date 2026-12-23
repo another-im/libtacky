@@ -402,6 +402,78 @@ test pubsub-private-precondition-after-our-configuration-publishes-bare \
             [llength [xsearch $bare pubsub publish-options]] [xsearch $::ans -get @type]
     } -result {x 0 result}
 
+# #104: Openfire refused every XEP-0490 publish's options against the node
+# it had configured a moment before, so every read configured the node
+# again and every device got its configuration form. What the node took
+# on this stream is what the next publish of it carries.
+proc configures_written {} {
+    llength [lmap st [c.conn get_written] {
+        if {[xsearch $st pubsub -ns http://jabber.org/protocol/pubsub#owner configure] eq ""} continue
+        set st
+    }]
+}
+
+test pubsub-private-second-publish-goes-as-the-node-took-the-first \
+    {a node configured on this stream whose publish then went with the options it now has: the next publish of it carries those options, and the node is not configured again} \
+    {*}$ps_common -body {
+        own_disco_answer 1 $::OPTIONS_MAX
+        c pubsub publishPrivate test:a [j item -id x] $::PRIVATE {}
+        answer_last error [precondition_error]
+        config_form_answer
+        answer_last result
+        answer_last result
+        set before [configures_written]
+        c pubsub publishPrivate test:a [j item -id y] $::PRIVATE {}
+        set second [lindex [c.conn get_written] end]
+        answer_last result
+        list [expr {[configures_written] - $before}] [xsearch $second pubsub publish item -get @id] \
+            [xsearch $second pubsub publish-options x field @var pubsub#max_items value -get body]
+    } -result {0 y 250}
+
+test pubsub-private-second-publish-goes-bare-where-the-first-had-to \
+    {publish-options refused again after our configuration and the bare publish taken: the next publish of the node on this stream goes bare at once, the node not configured again} \
+    {*}$ps_common -body {
+        own_disco_answer 1 $::OPTIONS_MAX
+        c pubsub publishPrivate test:a [j item -id x] $::PRIVATE {}
+        answer_last error [precondition_error]
+        config_form_answer
+        answer_last result
+        answer_last error [precondition_error]
+        answer_last result
+        set before [configures_written]
+        set ::ans ""
+        c pubsub publishPrivate test:a [j item -id y] $::PRIVATE {apply {{s} { set ::ans $s }}}
+        set second [lindex [c.conn get_written] end]
+        answer_last result
+        list [expr {[configures_written] - $before}] [xsearch $second pubsub publish item -get @id] \
+            [llength [xsearch $second pubsub publish-options]] [xsearch $::ans -get @type]
+    } -result {0 y 0 result}
+
+test pubsub-private-a-fresh-stream-publishes-with-the-options-again \
+    {what the node took is this stream's: after a fresh <Ready> the publish carries the asked options again} \
+    {*}$ps_common -body {
+        own_disco_answer 1 $::OPTIONS_MAX
+        c pubsub publishPrivate test:a [j item -id x] $::PRIVATE {}
+        answer_last error [precondition_error]
+        config_form_answer
+        answer_last result
+        answer_last error [precondition_error]
+        answer_last result
+        c bus publish <Disconnect>
+        c.conn clear
+        c bus publish <Ready>
+        update
+        own_disco_answer 1 $::OPTIONS_MAX
+        c pubsub publishPrivate test:a [j item -id y] $::PRIVATE {}
+        update
+        set second ""
+        foreach st [c.conn get_written] {
+            if {![catch {xsearch $st pubsub publish item -get @id} id] && $id eq "y"} { set second $st }
+        }
+        list [xsearch $second pubsub publish item -get @id] \
+            [xsearch $second pubsub publish-options x field @var pubsub#max_items value -get body]
+    } -result {y max}
+
 # MongooseIM (6.10, mod_pubsub_old) at times answers a fetch of a node's
 # configuration with undefined-condition: the configuration is then
 # submitted as our fields alone, which a service merges into the node's.

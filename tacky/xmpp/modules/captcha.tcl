@@ -82,12 +82,15 @@ tacky::type tacky_captcha {
     # <Challenge> held meanwhile, for the host should it fail.
     variable Pending -array {}
     variable Seq 0
-    # bare room JID -> 1: a room whose join challenge went to the host (an
-    # image to read, no proof of work we could solve): bookmarks retries no
-    # join of it that then failed (HostAsked), as a
-    # retry would put a fresh challenge before the user every few minutes.
-    # Until the room takes us, our own leave, or the stream's end.
-    variable AskedHost [dict create]
+    # A room whose join challenge went to the host (an image to read, no
+    # proof of work we could solve) is marked in the account's store
+    # (module state `captcha asked:<room>`, the time in seconds): bookmarks
+    # neither retries a join of it that then failed nor autojoins it on a
+    # later stream or start (HostAsked), as each join would put a fresh
+    # challenge before the user. Kept until the room takes us or we leave
+    # it, else ASKED_HOLD_SECS from its last challenge; the user's own join
+    # (bookmarks force_join, autojoin turned on) is not held.
+    typevariable ASKED_HOLD_SECS 604800
 
     typevariable NS urn:xmpp:captcha
     typevariable NS_DATA jabber:x:data
@@ -121,20 +124,33 @@ tacky::type tacky_captcha {
         }
     }
 
-    # Whether the join challenge of room $bare went to the host this stream
-    # and the room has not taken us since (AskedHost).
+    # Whether the join challenge of room $bare went to the host less than
+    # ASKED_HOLD_SECS ago and the room has not taken us since, on this
+    # stream or an earlier one (the store's `captcha asked:<room>`).
     method HostAsked {bare} {
         if {[catch {jid norm [jid bare $bare]} bare]} { return 0 }
-        dict exists $AskedHost $bare
+        if {[catch {[$client store] module_get_text [$client account_id] captcha asked:$bare} at]
+                || ![string is wide -strict $at]} { return 0 }
+        expr {[tacky::clock seconds] - $at < $ASKED_HOLD_SECS}
     }
 
     # <Challenge> to the host, for $from's challenge ($tell): a known room's
-    # is marked (AskedHost).
+    # is marked (HostAsked).
     method TellHost {from known tell} {
         if {$known && [jid bare $from] ne [jid domain $from]} {
-            dict set AskedHost [jid norm [jid bare $from]] 1
+            set bare [jid norm [jid bare $from]]
+            catch {[$client store] commit [list [::tacky::core::storage::op_module_put_text \
+                [$client account_id] captcha asked:$bare [tacky::clock seconds]]]}
         }
         $client emit captcha <Challenge> {*}$tell
+    }
+
+    # The room's mark goes (HostAsked).
+    method Unmark {bare} {
+        if {[catch {[$client store] module_get_text [$client account_id] captcha asked:$bare} at]
+                || $at eq ""} return
+        catch {[$client store] commit [list [::tacky::core::storage::op_module_delete \
+            [$client account_id] captcha asked:$bare]]}
     }
 
     method OnJoinEnded {ev args} {
@@ -145,7 +161,7 @@ tacky::type tacky_captcha {
         # bookmarks to read.
         if {$ev in {<Joined> <Destroyed> <Leaving>}
                 || ($ev eq "<Left>" && ![dict getdef $args -involuntary 0])} {
-            dict unset AskedHost $bare
+            $self Unmark $bare
         }
         foreach id [$self Held $bare] {
             if {![dict exists $Pending($id) solve]} continue
@@ -189,10 +205,10 @@ tacky::type tacky_captcha {
         catch {$client bus unsubscribe $self}
     }
 
-    # A challenge belongs to the stream it came on.
+    # A challenge belongs to the stream it came on; a room's mark
+    # (HostAsked) outlives it.
     method OnDisconnect {args} {
         foreach id [array names Pending] { $self Forget $id }
-        set AskedHost [dict create]
     }
 
     # A challenge goes from the table, its proof of work no longer solved.
