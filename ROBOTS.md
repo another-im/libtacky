@@ -718,7 +718,10 @@ most of a reconnect's traffic. A send still fetches what Plan names in
 waits one round trip; a changed key, a gone bundle (PeerBundleUnavailable)
 or a :2 bundle that fails (ChatProfiles, Downgraded) of such a device is
 learnt at that send or its next message rather than at connect. Our own
-devices are warmed known or not (OwnBundleGone needs the fetch).
+known devices are checked once a day with one disco#items per profile
+(CheckOwnBundles, since 1.4.3; before, each bundle was fetched at every
+start): what the answer does not name is fetched, and that fetch alone
+says gone (OwnBundleGone).
 
 **A destroyed room no longer reads as joined (2026-11-10, since 1.2.7,
 anotherim-js#95, interop vm/batch-2 item 14).** muc tells a destroy as

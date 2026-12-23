@@ -410,6 +410,9 @@ namespace eval ::xmpp::client::omemo {
     # at the next connect too, and a device that fixes itself is fetched by
     # the first send to it, or after this.
     variable REFUSED_RECHECK_S [expr {7 * 86400}]
+    # How often our other known devices are checked to still have a bundle
+    # (CheckOwnBundles).
+    variable OWN_BUNDLES_CHECK_S 86400
     # How often a retire reads a list again that another device changes
     # meanwhile, and how often a connection takes a retired device off a list
     # that names it again.
@@ -1476,6 +1479,10 @@ tacky::type tacky_omemo {
     # devices taken off that list this connection, with the `after idle` of
     # the publish.
     variable OwnGone {}
+    # profile -> when CheckOwnBundles asked this connection, and the devices
+    # whose bundle it is fetching because the answer did not name it.
+    variable OwnChecked {}
+    variable OwnCheckLeft {}
     # {device profile} -> the quick rechecks of a just-listed device of ours
     # (Retry).
     variable OwnNew {}
@@ -2264,6 +2271,8 @@ tacky::type tacky_omemo {
         set Connected 0
         $self RetireCut
         set RetireLooking {}
+        set OwnChecked {}
+        set OwnCheckLeft {}
         foreach peerJid [dict keys $PrepareState] { $self AnswerPrepared $peerJid }
         $self StoreWatched
         $self CancelBundleTimers
@@ -2945,19 +2954,105 @@ tacky::type tacky_omemo {
     # (Plan's missing_bundles), so its first send to such a device waits a
     # round trip as for a new one. A peer's device on its :2 list is not
     # fetched under 0.3, since :2 is what it gets (a chat set to 0.3 fetches
-    # it when it sends); our own are, under both and known or not, since a
-    # profile whose bundle is gone leaves that list (OwnBundleGone).
+    # it when it sends); our own are, under both. Our own known devices are
+    # only checked to have a bundle still, once a day (CheckOwnBundles),
+    # since a profile whose bundle is gone leaves that list (OwnBundleGone).
     method WarmBundles {jid p devices} {
+        set own [expr {$jid eq $accountJid}]
+        set known {}
         foreach dev $devices {
             if {$jid eq $accountJid && $dev == $Device} continue
             if {[$self Session $jid $dev $p] ne ""} continue
             if {$p eq "legacy" && $jid ne $accountJid
                     && $dev in [dict getdef $Lists [list $jid v2] {}]} continue
             if {[$self trustOf $jid $dev] in {untrusted compromised}} continue
-            if {$jid ne $accountJid && [$self Known $jid $dev $p]} continue
+            if {!$own && [$self Known $jid $dev $p]} continue
             if {[$self RefusedRecently $jid $dev $p]} continue
+            if {$own && [$self Known $jid $dev $p]} {
+                lappend known $dev
+                continue
+            }
             $self FetchBundle $jid $dev $p
         }
+        if {[llength $known]} { $self CheckOwnBundles $p $known }
+    }
+
+    # Whether our other $devices, their keys known, still have a bundle under
+    # $p, asked with one disco#items instead of a bundle each: our account's
+    # nodes name every 0.3 bundle, the :2 bundles node's items every :2 one
+    # (XEP-0060 §5.5). Once OWN_BUNDLES_CHECK_S, the time kept as OWN_MODULE
+    # bundles_checked {profile -> SECS}. The answer never says a device's
+    # bundle is gone: what it does not name has its bundle fetched, and that
+    # fetch says (OnFetchedBundle, OwnBundleGone), so a server that lists no
+    # nodes or items, or cuts the list, costs what it did before, once a day.
+    # The time is kept only once every bundle was seen, so one found gone is
+    # looked at again at the next start until it is off the list.
+    method CheckOwnBundles {p devices} {
+        set now [tacky::clock seconds]
+        foreach at [list [dict getdef $OwnChecked $p 0] [dict getdef [$self OwnCheckedAt] $p 0]] {
+            if {$at <= $now && $now - $at < $::xmpp::client::omemo::OWN_BUNDLES_CHECK_S} return
+        }
+        dict set OwnChecked $p $now
+        set node [expr {[prof $p perDevice] ? {} : [list -node [bundlesNode $p]]}]
+        $client iq request -type get -to $accountJid \
+            -payload [j query -ns $::xmpp::client::omemo::NS_DISCO_ITEMS {*}$node] \
+            -command [mymethod OnOwnBundlesNamed $Generation $p $devices]
+    }
+
+    method OwnCheckedAt {} {
+        if {[catch {$self Text $::xmpp::client::omemo::OWN_MODULE bundles_checked} v]
+                || [catch {dict size $v}]} { return {} }
+        dict filter $v script {p at} { string is wide -strict $at }
+    }
+
+    method OnOwnBundlesNamed {gen p devices stanza} {
+        if {[$self Stale $gen "our $p bundles' names"]} return
+        if {$Keys eq ""} return
+        set cond [errorCondition $stanza]
+        if {$cond ne "" && ![listErrorIsFinal $stanza]} {
+            # No answer to go by: asked again at the next connect.
+            jlog debug "OMEMO our $p bundles were not checked: $cond"
+            return
+        }
+        set named {}
+        if {$cond eq ""} {
+            set prefix [prof $p bundles]
+            foreach item [xsearch $stanza query item] {
+                if {[prof $p perDevice]} {
+                    set node [xsearch $item -get @node]
+                    if {![string match $prefix* $node]} continue
+                    dict set named [string range $node [string length $prefix] end] 1
+                } else {
+                    dict set named [xsearch $item -get @name] 1
+                }
+            }
+        }
+        set left [lmap d $devices {
+            if {[dict exists $named $d] || $d ni [dict getdef $Lists [list $accountJid $p] {}]} continue
+            set d
+        }]
+        if {![llength $left]} {
+            $self OwnBundlesSeen $p
+            return
+        }
+        dict set OwnCheckLeft $p $left
+        foreach dev $left { $self FetchBundle $accountJid $dev $p [mymethod OwnBundleSeen] }
+    }
+
+    # A bundle CheckOwnBundles had to fetch: $ok when it is there.
+    method OwnBundleSeen {jid dev p ok} {
+        if {!$ok || ![dict exists $OwnCheckLeft $p]} return
+        set left [lsearch -all -inline -not -exact [dict get $OwnCheckLeft $p] $dev]
+        dict set OwnCheckLeft $p $left
+        if {[llength $left]} return
+        dict unset OwnCheckLeft $p
+        $self OwnBundlesSeen $p
+    }
+
+    method OwnBundlesSeen {p} {
+        set at [$self OwnCheckedAt]
+        dict set at $p [tacky::clock seconds]
+        catch {$self PutText $::xmpp::client::omemo::OWN_MODULE bundles_checked $at}
     }
 
     # A bundle refused (TakeBundle), kept so the next connects do not fetch
