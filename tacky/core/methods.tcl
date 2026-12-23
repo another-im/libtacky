@@ -224,7 +224,7 @@ namespace eval ::tacky::core::wire {
         }
         push {
             decrypt_envelope disable enable remove_target set_public_target
-            set_target support supported
+            set_target support supported target_states
         }
         register {
             cancel connect create_account form invite media set_challenge
@@ -776,6 +776,7 @@ namespace eval ::tacky::core::wire {
         push/set_target {acc node}
         push/support {acc}
         push/supported {acc}
+        push/target_states {acc}
         register/create_account {acc}
         register/invite {acc}
         register/media {var}
@@ -1544,6 +1545,7 @@ namespace eval ::tacky::core::wire {
         push/set_target {acc jid serviceJid jid}
         push/support {acc jid}
         push/supported {acc jid}
+        push/target_states {acc jid}
         register/create_account {acc jid}
         register/invite {acc jid}
         roster/accept_invite {acc jid}

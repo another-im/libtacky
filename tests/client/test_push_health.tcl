@@ -7,7 +7,8 @@
 # (TL1); no log line carries a node (TL3); a resumed session sends no
 # enable or registration that nothing changed (TL5); and where the
 # account's server takes the tigase push filters, a target that is no
-# apush registration of ours carries the muted chats (Ph-lt). Account
+# apush registration of ours carries the muted chats (Ph-lt). An outage is
+# no refusal, and push target_states lists what became of each target. Account
 # removal is in test_account_disable.tcl (M5).
 package require tcltest
 namespace import ::tcltest::*
@@ -353,14 +354,13 @@ test push-health-a-target-declared-while-down-goes-out-on-resume \
 set tigase {urn:xmpp:push:0 tigase:push:filter:muted:0 tigase:push:filter:groupchat:0 tigase:push:filter:ignore-unknown:0}
 
 test push-health-tigase-filters-carry-the-muted-chats \
-    {where the account names the tigase filters, a public target's enable carries the muted chats (rooms too) as <muted/> items, and no mentions-only rule (the filter reads XEP-0372 references only)} \
+    {where the account names the tigase filters, a public target's enable carries the chats muted without an end (rooms too) as <muted/> items, and no mentions-only rule (the filter reads XEP-0372 references only)} \
     {*}$health -body {
         $::_client chats mute -jid alice@example.com
         $::_client bookmarks item -jid quiet@conf.example.com -nick bob
         $::_client notify set -chat quiet@conf.example.com?join -muted 0 -mentions 1
         $::_client bookmarks item -jid loud@conf.example.com -nick bob
-        $::_client notify set -chat loud@conf.example.com?join -muted 1 -mentions 0 \
-            -until [expr {[clock seconds] + 3600}]
+        $::_client notify set -chat loud@conf.example.com?join -muted 1 -mentions 0
         disco_answer $::tigase
         $::_client conn clear
         public
@@ -413,5 +413,349 @@ test push-health-no-tigase-filters-on-an-apush-target \
         $::_client push set_target -serviceJid other.example.org -node plain -options {secret s}
         list [filters own] [filters declined] [dict get [filters plain] muted]
     } -result {{muted {} groupchat {}} {muted {} groupchat {}} alice@example.com}
+
+# -- the review of the two PRs together (2026-12-24) ------------------------
+#
+# An outage as a real client has it: -autoreconnect 1, so <Interrupted> and
+# then <Resumed> or a fresh <Ready>, never a <Disconnect>.
+
+proc down {} { $::_client conn fire_interrupted "link lost" }
+proc resume {} { $::_client conn fire_ready 1; update idletasks }
+proc fresh {} { $::_client conn fire_ready 0; update idletasks }
+proc nodes {verb} { lmap e [iqs $verb] { lindex $e 0 } }
+proc told {} { lmap e $::events { lindex $e 0 } }
+proc state {node} {
+    foreach t [$::_client push target_states] {
+        if {[dict get $t node] eq $node} { return [dict get $t state] }
+    }
+    return NONE
+}
+# The publish-options of every enable written for NODE.
+proc fields {node} {
+    set out {}
+    foreach e [iqs enable] {
+        if {[lindex $e 0] ne $node} continue
+        set f [dict create]
+        foreach x [xsearch [lindex [xsearch [lindex $e 1] enable] 0] x field] {
+            dict set f [xsearch $x -get @var] [xsearch $x value -gather body]
+        }
+        lappend out [dict remove $f FORM_TYPE]
+    }
+    return $out
+}
+proc disco_refuse {type condition} {
+    foreach iq [written] {
+        if {[xsearch $iq query -ns http://jabber.org/protocol/disco#info] ne ""
+                && [xsearch $iq -get @to] eq "user@test.example.com"} { set found $iq }
+    }
+    refuse $found $type $condition
+}
+set APUSH https://ns.another.im/push/apush/0
+set KEY {apushEncryptionPublicKey KEY=}
+
+test push-health-tigase-filters-leave-a-timed-mute-out \
+    {a chat muted for an hour is not in <muted/>, which carries no end: the server would drop its pushes for good; one muted without an end is} \
+    {*}$health -body {
+        $::_client chats mute -jid alice@example.com
+        $::_client notify set -chat bob@example.com -muted 1 -mentions 0 \
+            -until [expr {[clock seconds] + 3600}]
+        disco_answer $::tigase
+        public
+        register_answer [last_command] 1.S
+        dict get [filters TOKEN] muted
+    } -result alice@example.com
+
+test push-health-an-outage-is-not-a-refusal \
+    {an enable, and a register command, that wait out the offline clock while the link is interrupted are not push <Refused>; the enable goes when the stream resumes} \
+    {*}$health -body {
+        $::_client push set_target -serviceJid push.example.org -node tok-1
+        answer [lindex [iqs enable] end 1]
+        $::_client iq configure -offline-timeout 80
+        $::_client push set_target -serviceJid push.example.org -node tok-2
+        down
+        public
+        wait_ms 400
+        $::_client conn clear
+        set ::told_down $::events
+        resume
+        wait_ms 100
+        list $::told_down $::events [nodes enable] [string match "*remote-server-timeout*" $::err]
+    } -result {{} {} tok-2 1}
+
+test push-health-a-pending-retry-survives-an-outage \
+    {a retry due when the link is interrupted goes once when the stream resumes, and declaring the target again meanwhile sends no second one} \
+    {*}$health -body {
+        public
+        register_answer [last_command] 1.S
+        refuse [lindex [iqs enable] end 1] wait internal-server-error
+        down
+        $::_client conn clear
+        wait_ms 200
+        set while_down [llength [iqs enable]]
+        resume
+        wait_ms 200
+        set once [llength [iqs enable]]
+        public
+        list $while_down $once [llength [iqs enable]] [last_command] $::got
+    } -result {0 1 1 {} ok}
+
+test push-health-a-pending-retry-survives-a-disconnect \
+    {the same over a <Disconnect>, as a session with no reconnect of its own has it} \
+    {*}$health -body {
+        public
+        register_answer [last_command] 1.S
+        refuse [lindex [iqs enable] end 1] wait internal-server-error
+        $::_client bus publish <Disconnect>
+        $::_client conn clear
+        $::_client bus publish <Resumed>
+        update idletasks
+        llength [iqs enable]
+    } -result 1
+
+test push-health-an-old-streams-timeout-is-not-the-new-ones \
+    {an enable of the stream before a fresh session times out after the new session's was taken: no <Refused>, the target stays registered} \
+    {*}$health -body {
+        $::_client push set_target -serviceJid push.example.org -node tok-1
+        set old [lindex [iqs enable] end 1]
+        down
+        $::_client conn clear
+        fresh
+        answer [lindex [iqs enable] end 1]
+        refuse $old wait remote-server-timeout
+        list $::events [state tok-1]
+    } -result {{} registered}
+
+test push-health-replaces-while-down-disables-on-resume \
+    {-replaces, and a removal, while the link is interrupted: the old nodes' disables go when the stream resumes, once} \
+    {*}$health -body {
+        foreach n {tok-1 tok-3} {
+            $::_client push set_target -serviceJid push.example.org -node $n
+            answer [lindex [iqs enable] end 1]
+        }
+        down
+        $::_client push set_target -serviceJid push.example.org -node tok-2 -replaces tok-1
+        $::_client push remove_target -serviceJid push.example.org -node tok-3
+        $::_client conn clear
+        resume
+        set first [list [nodes enable] [nodes disable]]
+        down
+        $::_client conn clear
+        resume
+        list $first [nodes disable]
+    } -result {{tok-2 {tok-1 tok-3}} {}}
+
+test push-health-a-refused-renewal-that-stands-is-accepted \
+    {a renewal refused while the server has the declared target's enable: <Refused>, then <Accepted>, so a warning shown can go} \
+    {*}$health -body {
+        public
+        register_answer [last_command] 1.S
+        answer [lindex [iqs enable] end 1]
+        fresh
+        answer [lindex [iqs enable] end 1]
+        public
+        refuse [last_command] wait resource-constraint "slow down" push.another.im
+        list [told] [state TOKEN]
+    } -result {{<Refused> <Accepted>} registered}
+
+test push-health-new-options-despite-a-refused-renewal \
+    {new -options with the register command rate-limited: the target that stands is enabled with them} \
+    {*}$health -body {
+        disco_answer [list urn:xmpp:push:0 $::APUSH]
+        public -options {apushEncryptionPublicKey KEY= apushRead 1}
+        register_answer [last_command] 1.S
+        answer [lindex [iqs enable] end 1]
+        fresh
+        disco_answer [list urn:xmpp:push:0 $::APUSH]
+        answer [lindex [iqs enable] end 1]
+        $::_client conn clear
+        public -options {apushEncryptionPublicKey KEY= apushRead 0}
+        refuse [last_command] wait resource-constraint "slow down" push.another.im
+        list $::got $::err [lmap f [fields TOKEN] { list [dict get $f secret] [dict get $f apushRead] }] \
+            [dict get [lindex [$::_client push targets] 0] apushOptions]
+    } -result {ok NONE {{1.S 0}} {apushEncryptionPublicKey KEY= apushRead 0}}
+
+test push-health-new-options-within-a-session \
+    {new -options, then -muteLists 0, in the session that registered the target: enabled with them and the secret it has, no register command} \
+    {*}$health -body {
+        $::_client chats mute -jid alice@example.com
+        disco_answer [list urn:xmpp:push:0 $::APUSH]
+        public -options {apushEncryptionPublicKey KEY= apushRead 1}
+        register_answer [last_command] 1.S
+        answer [lindex [iqs enable] end 1]
+        $::_client conn clear
+        public -options {apushEncryptionPublicKey KEY= apushRead 0}
+        public -options {apushEncryptionPublicKey KEY= apushRead 0} -muteLists 0
+        list [last_command] $::got [lmap f [fields TOKEN] {
+            list [dict get $f secret] [dict get $f apushRead] [dict getdef $f apushMuted -]
+        }]
+    } -result {{} ok {{1.S 0 alice@example.com} {1.S 0 -}}}
+
+test push-health-a-probe-timeout-is-asked-again \
+    {the account's disco#info times out: the held enable goes plain, the account is asked once more, and a yes sends the enable again with the fields and the lists} \
+    {*}$health -body {
+        $::_client chats mute -jid alice@example.com
+        public -options $::KEY
+        register_answer [last_command] 1.S
+        set held [llength [iqs enable]]
+        disco_refuse wait remote-server-timeout
+        set plain [fields TOKEN]
+        answer [lindex [iqs enable] end 1]
+        $::_client conn clear
+        wait_ms 150
+        disco_answer [list urn:xmpp:push:0 $::APUSH]
+        wait_ms 200
+        list $held $plain [fields TOKEN] [dict get [$::_client push support] apush]
+    } -result {0 {{pushModule webpush secret 1.S}} {{pushModule webpush secret 1.S apushEncryptionPublicKey KEY= apushMuted alice@example.com}} 1}
+
+test push-health-a-probe-refused-is-not-asked-again \
+    {a disco#info refused for good is an answer: no second question; one timed out twice is not asked a third time in the session} \
+    {*}$health -body {
+        disco_refuse cancel service-unavailable
+        $::_client conn clear
+        wait_ms 150
+        set after_no [llength [written]]
+        fresh
+        disco_refuse wait remote-server-timeout
+        wait_ms 100
+        disco_refuse wait remote-server-timeout
+        $::_client conn clear
+        wait_ms 150
+        list $after_no [llength [written]]
+    } -result {0 0}
+
+test push-health-held-for-the-probe-over-an-outage \
+    {a target held for the account's disco#info when the link is interrupted goes once the resumed stream has the answer} \
+    {*}$health -body {
+        public -options $::KEY
+        register_answer [last_command] 1.S
+        down
+        resume
+        set held [llength [iqs enable]]
+        disco_answer [list urn:xmpp:push:0 $::APUSH]
+        list $held [fields TOKEN]
+    } -result {0 {{pushModule webpush secret 1.S apushEncryptionPublicKey KEY=}}}
+
+test push-health-a-mute-while-down-waits-for-the-probe \
+    {a mute made while the stream was down reaches a public apush target though the debounce ends before the account's answer does} \
+    {*}$health -body {
+        disco_answer [list urn:xmpp:push:0 $::APUSH]
+        public -options $::KEY
+        register_answer [last_command] 1.S
+        answer [lindex [iqs enable] end 1]
+        $::_client bus publish <Disconnect>
+        $::_client conn clear
+        $::_client chats mute -jid carol@example.com
+        $::_client bus publish <Resumed>
+        update idletasks
+        wait_ms 200
+        set before [llength [iqs enable]]
+        disco_answer [list urn:xmpp:push:0 $::APUSH]
+        wait_ms 200
+        list $before [lmap f [fields TOKEN] { dict getdef $f apushMuted - }]
+    } -result {0 carol@example.com}
+
+test push-health-a-mute-while-interrupted-goes-on-resume \
+    {a mute made while the link is interrupted goes with the resume, once} \
+    {*}$health -body {
+        disco_answer [list urn:xmpp:push:0 $::APUSH]
+        public -options $::KEY
+        register_answer [last_command] 1.S
+        answer [lindex [iqs enable] end 1]
+        down
+        $::_client conn clear
+        $::_client chats mute -jid carol@example.com
+        wait_ms 150
+        set before [llength [iqs enable]]
+        resume
+        wait_ms 200
+        list $before [lmap f [fields TOKEN] { dict getdef $f apushMuted - }]
+    } -result {0 carol@example.com}
+
+test push-health-no-enable-while-unregistering \
+    {neither a retry nor a set_target enables a target while account disable waits for its disables} \
+    {*}$health -body {
+        $::_client push set_target -serviceJid push.example.org -node tok-1
+        refuse [lindex [iqs enable] end 1] wait internal-server-error
+        $::_client conn clear
+        $::_client push Unregister 5000 list
+        $::_client push set_target -serviceJid push.example.org -node tok-2
+        wait_ms 200
+        list [nodes disable] [nodes enable]
+    } -result {tok-1 {}}
+
+test push-health-replaces-is-redacted \
+    {a trace's -replaces value, the old token, is blanked, and a frame's} \
+    -body {
+        list [::tacky::redact::trace {push set_target -node N -replaces SECRET-1}] \
+            [string match *SECRET* [::tacky::redact::trace {{"replaces":"SECRET-2","node":"SECRET-3"}}]]
+    } -result {{push set_target -node <redacted> -replaces <redacted>} 0}
+
+test push-health-mute-lists-0-declines-the-tigase-filters \
+    {set_public_target -muteLists 0, with -options or without, keeps the muted chats from the account's server, and the choice is stored either way} \
+    {*}$health -body {
+        $::_client chats mute -jid alice@example.com
+        disco_answer $::tigase
+        set out {}
+        foreach extra [list {} [list -options $::KEY]] {
+            foreach m {0 1} {
+                $::_client conn clear
+                public -muteLists $m {*}$extra
+                if {[last_command] ne ""} { register_answer [last_command] 1.S }
+                lappend out [dict get [filters TOKEN] muted] [dict get [lindex [$::_client push targets] 0] muteLists]
+                answer [lindex [iqs enable] end 1]
+            }
+        }
+        set out
+    } -result {{} 0 alice@example.com 1 {} 0 alice@example.com 1}
+
+test push-health-apush-and-tigase-named-one-enable \
+    {an account that names mod_apush and the tigase filters gets one enable, with our lists and no <muted/>; one without mod_apush one enable with <muted/>} \
+    {*}$health -body {
+        $::_client chats mute -jid alice@example.com
+        public -options $::KEY
+        register_answer [last_command] 1.S
+        disco_answer [concat $::tigase [list $::APUSH]]
+        set both [list [fields TOKEN] [dict get [filters TOKEN] muted]]
+        $::_client conn clear
+        fresh
+        disco_answer $::tigase
+        list $both [fields TOKEN] [dict get [filters TOKEN] muted]
+    } -result {{{{pushModule webpush secret 1.S apushEncryptionPublicKey KEY= apushMuted alice@example.com}} {}} {{pushModule webpush secret 1.S}} alice@example.com}
+
+test push-health-the-node-is-redacted-in-a-stanza-dump \
+    {the node of an enable, a disable and the register command is blanked in a stanza dump (log_redact_node) and the XML console} \
+    {*}$health -body {
+        $::_client push set_target -serviceJid push.example.org -node TOKEN
+        $::_client push remove_target -serviceJid push.example.org -node TOKEN
+        public
+        set out {}
+        foreach iq [list [lindex [iqs enable] end 1] [lindex [iqs disable] end 1] [last_command]] {
+            lappend out [string match *TOKEN* $iq] [string match *TOKEN* [log_redact_node $iq]] \
+                [string match *TOKEN* [::tacky::xmpp::session::console::Redact $iq]]
+        }
+        set out
+    } -result {1 0 0 1 0 0 1 0 0}
+
+test push-health-target-states \
+    {push target_states (issue #117): each declared target registered, pending or refused with what the last <Refused> said, until the server takes it} \
+    {*}$health -body {
+        $::_client push set_target -serviceJid push.example.org -node good
+        answer [lindex [iqs enable] end 1]
+        $::_client push set_target -serviceJid push.example.org -node waits
+        $::_client push set_target -serviceJid push.example.org -node bad
+        refuse [lindex [iqs enable] end 1] modify not-acceptable "push is not allowed for this service"
+        set first [$::_client push target_states]
+        $::_client push set_target -serviceJid push.example.org -node bad
+        answer [lindex [iqs enable] end 1]
+        list $first [state bad] [state good]
+    } -result {{{serviceJid push.example.org node good public 0 state registered} {serviceJid push.example.org node waits public 0 state pending} {serviceJid push.example.org node bad public 0 state refused step enable condition not-acceptable reason {push is not allowed for this service} definitive 1}} registered registered}
+
+test push-health-target-states-on-the-wire \
+    {a frame's push target_states is answered with typed values} \
+    -setup { package require tacky::core::wire } -body {
+        ::tacky::core::wire::jsonify convert push/target_states \
+            [list [dict create serviceJid p.example node 123 public 1 state refused step register \
+                condition forbidden reason no definitive 1]]
+    } -match glob -result {*"node":"123","public":true*"definitive":true*}
 
 cleanupTests

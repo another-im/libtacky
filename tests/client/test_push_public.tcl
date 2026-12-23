@@ -169,7 +169,7 @@ test push-public-target-is-declared-and-flushed-on-a-fresh-session \
         }]]
         list [dict get $t public] [dict get $t muteLists] [dict get $t options] $cmds \
             [lindex [pub_enables] 0 2]
-    } -result {1 0 {pushModule webpush secret 1.S apushTag tg} 0 {FORM_TYPE http://jabber.org/protocol/pubsub#publish-options pushModule webpush secret 1.S apushTag tg}}
+    } -result {1 1 {pushModule webpush secret 1.S apushTag tg} 0 {FORM_TYPE http://jabber.org/protocol/pubsub#publish-options pushModule webpush secret 1.S apushTag tg}}
 
 test push-public-declared-again-unchanged-sends-no-second-enable \
     {declared again unchanged in the session that registered it (a resume included): no command and no enable, answered at once (since 1.4.3; apushd takes ten registrations an hour)} \

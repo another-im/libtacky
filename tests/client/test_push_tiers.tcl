@@ -188,4 +188,82 @@ test push-tiers-no-lists-kept-for-a-target-that-declines-them {a target with -mu
         ::pt_calls module_get_text [::pt_calls account_find $::BARE] push lists
     } -result {}
 
+# The account's disco#info answered with FEATURES.
+proc pt_disco {features} {
+    foreach iq [c.conn get_written] {
+        if {[xsearch $iq query -ns http://jabber.org/protocol/disco#info] ne ""
+                && [xsearch $iq -get @to] eq $::BARE} { set found $iq }
+    }
+    c.conn feed [j iq -type result -id [xsearch $found -get @id] -from $::BARE {
+        j query -ns http://jabber.org/protocol/disco#info { foreach f $features { j feature -var $f } }
+    }]
+    update idletasks
+}
+
+proc pt_quiet {ms} {
+    set flag [testwait::Flag]
+    after $ms [list set $flag 1]
+    testwait::Block $flag 10000 "a quiet $ms ms"
+}
+
+proc pt_kept {} {
+    set acc [::pt_calls account_find $::BARE]
+    set kept [::pt_calls module_get_text $acc push lists]
+    if {$kept eq ""} { return CLEARED }
+    lsort [dict get $kept muted]
+}
+
+proc pt_public {args} {
+    c push set_public_target -serviceJid push.another.im -node TOKEN -module webpush {*}$args
+    foreach iq [c.conn get_written] {
+        if {[xsearch $iq command -ns http://jabber.org/protocol/commands] ne ""} { set cmd $iq }
+    }
+    c.conn feed [j iq -type result -id [xsearch $cmd -get @id] -from push.another.im {
+        j command -ns http://jabber.org/protocol/commands -node https://ns.another.im/push/register/0 -status completed {
+            j x -ns jabber:x:data -type result { j field -var secret { j value -body 1.S } }
+        }
+    }]
+    update idletasks
+}
+
+test push-tiers-kept-lists-survive-an-unknown-probe {a public apush target's kept lists follow a mute made before the account's disco#info answered (the stream closed), not cleared by it} \
+    {*}$pt_env -body {
+        ::tacky setting set -key push_mute_debounce_ms -value 50
+        pt_client full
+        pt_ready
+        pt_disco {urn:xmpp:push:0 https://ns.another.im/push/apush/0}
+        c chats mute -jid alice@example.com
+        pt_public -options {apushEncryptionPublicKey KEY=}
+        pt_quiet 200
+        set before [pt_kept]
+        c bus publish <Disconnect>
+        c chats mute -jid carol@example.com
+        pt_quiet 200
+        list $before [pt_kept]
+    } -result {alice@example.com {alice@example.com carol@example.com}}
+
+test push-tiers-the-call-tier-keeps-the-tigase-filters {where the account names the tigase filters, the call tier's enable carries the muted chats too, which the full tier keeps for it; not after -muteLists 0} \
+    {*}$pt_env -body {
+        set out {}
+        foreach m {1 0} {
+            pt_client full
+            pt_ready
+            pt_disco {urn:xmpp:push:0 tigase:push:filter:muted:0}
+            c chats mute -jid alice@example.com
+            pt_public -muteLists $m
+            c push MuteFire
+            c bus publish <Disconnect>
+            c push MuteFire
+            lappend out [pt_kept]
+            pt_client call
+            pt_ready
+            pt_disco {urn:xmpp:push:0 tigase:push:filter:muted:0}
+            foreach iq [c.conn get_written] {
+                if {[xsearch $iq enable -ns urn:xmpp:push:0] ne ""} { set last $iq }
+            }
+            lappend out [xsearch $last enable muted item -gather @jid]
+        }
+        set out
+    } -result {alice@example.com alice@example.com CLEARED {}}
+
 cleanupTests

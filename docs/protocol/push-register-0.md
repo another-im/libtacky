@@ -75,11 +75,18 @@ with `secret`. Then the enable, at the account's own server:
   `apushCalls`, `apushRead`) and, unless `-muteLists 0`, the mute lists,
   sent again when they change. On each fresh session the enable waits for
   that disco#info answer; without the feature it is the three fields above.
+  When no answer comes it goes with those three, the account is asked once
+  more, and it goes again with the rest on a yes.
+- At an account server that names `tigase:push:filter:muted:0` instead
+  (Prosody's mod_cloud_notify_filters) the enable carries, beside the form,
+  the chats muted without an end as that filter's `<muted/>`, unless
+  `-muteLists 0`. It is for the account's server alone, never the App Server.
 - The target is kept and enabled again with the stored secret on every fresh
   session. Declaring it again on a fresh session runs the command again (a
   rotated key heals); a refusal then keeps the declared target and its
   secret. Within one session, a resumed one included, declaring it again
-  unchanged once it was registered sends no command (since 1.4.3).
+  once it was registered sends no command; other `-options` or `-muteLists`
+  are enabled with the secret it has (since 1.4.3).
 - A refusal of the command is an error to the host, its condition named
   (`resource-constraint` past the App Server's rate, `forbidden` for a
   denied domain), and `push <Refused>` with `-step register` (since 1.4.3).
@@ -92,6 +99,7 @@ The App Server learns the account's domain, the opaque tag, the token and
 when something arrived; libtacky gives it nothing else. With a mod_apush at
 the account's server it also gets a sealed summary only the device opens;
 that server learns the envelope key, the calls and read choices and the
-mute lists, as our own servers do. The account's server
+mute lists, as our own servers do; one with the tigase filters learns the
+muted chats. `-muteLists 0` tells neither. The account's server
 learns the token and that it uses the App Server. Nothing is contacted until
 the host declares the target (the user turns push on).

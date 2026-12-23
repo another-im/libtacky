@@ -62,8 +62,16 @@ if 0 {
         tacky push remove_target -acc $acc -serviceJid $jid -node $n
             Un-declares a target and sends its disable immediately if ready;
             it is forgotten once the server answers that disable, and one
-            the stream lost goes again on the next fresh session (since
-            1.4.3), as one removed offline does.
+            the stream lost, or removed offline, goes when the stream is
+            back (since 1.4.3).
+        tacky push target_states -acc $acc
+            -> the declared targets with their state (since 1.4.3), a list
+            of {serviceJid J node N public 0|1 state S ?step ... condition
+            ... reason ... definitive ...?}: S is registered (the server
+            took its enable this session), refused (the last <Refused> of
+            it, whose step, condition, reason and definitive follow) or
+            pending (no answer yet). For a host that starts after the
+            events went by.
         Events (since 1.4.3, the push review of 2026-12-22):
             push <Refused> -serviceJid J -public 0|1 -step register|enable
                 -condition C -reason R -definitive 0|1 -retry SECONDS
@@ -72,8 +80,11 @@ if 0 {
             refused or not answered (enable), each attempt; definitive when
             asking again will not help, retry the seconds until the module
             sends the enable again itself (0: it will not). Never the node.
+            An outage is no refusal: what the link's loss left unanswered
+            is not told, and goes when the stream is back.
             push <Accepted> -serviceJid J -public 0|1
-            the enable of a target a <Refused> was told for was taken.
+            the enable of a target a <Refused> was told for was taken, or
+            stands (a public one whose renewal alone was refused).
         Session upkeep: a resumed session keeps what the server took, so a
         host declaring its targets again after a resume sends nothing
         unchanged, and a target declared while the stream was down goes
@@ -81,9 +92,11 @@ if 0 {
         Filters (since 1.4.3): where the account's disco#info names
         tigase:push:filter:muted:0 (Prosody's mod_cloud_notify_filters), a
         target that takes no mute lists -- a public one, or one with no
-        apush field unless -muteLists 0 -- carries the muted chats as
+        apush field -- carries the chats muted without an end as
         <muted xmlns='tigase:push:filter:muted:0'><item jid=.../></muted>,
-        enabled again when they change; not the module's groupchat rule
+        enabled again when they change, unless the host declined with
+        -muteLists 0; not a timed mute, whose end the filter cannot carry
+        (the device leaves such a push out itself); not the module's groupchat rule
         `mentioned`, which reads XEP-0372 references only and would drop a
         mention by occupant id, by nick or under OMEMO.
         Mute lists (apush only): an enable for a target whose -options
@@ -152,13 +165,16 @@ if 0 {
             answers as a success. Declaring it again runs the command again,
             so a rotated key heals -- on a fresh session: within one, a
             resumed one included, declaring it again unchanged once it was
-            registered answers at once with no command (since 1.4.3); an
+            registered answers with no command (since 1.4.3); an
             unchanged answer sends no second enable this session.
             ?-replaces $oldNode? as set_target's, once registered. A refused
             or secretless command is push <Refused> -step register too.
             remove_target withdraws it. Callback: {*}$cb {} | {*}$ecb $message.
+            ?-muteLists 0|1? (since 1.4.3, default 1): 0 keeps the account's
+            muted chats from its server for this target, the lists below
+            and the tigase filters alike; kept with the target.
             ?-options {apushEncryptionPublicKey K apushCalls C apushRead R}?
-            ?-muteLists 0|1? (since 1.4.3): for an account server that
+            (since 1.4.3): for an account server that
             decides pushes as our own do (a mod_apush, anotherim-server's
             prosody/mod_apush): when the account's disco#info names
             https://ns.another.im/push/apush/0 the enable also carries these
@@ -167,7 +183,11 @@ if 0 {
             apush* field but apushTag from the App Server and seals its
             summary to the key. Without the feature they stay on the device
             and the enable is as above. Its enable waits for that answer on
-            each fresh session. Only these three fields are taken.
+            each fresh session; when none comes it goes without them, the
+            account is asked once more, and it goes again with them on a
+            yes. Only these three fields are taken. New ones, or another
+            -muteLists, for a target that is registered are enabled with no
+            new command, or despite a refused one.
         tacky push targets -acc $acc
             -> declared targets, as a list of {serviceJid ... node ... options ...}
             dicts (introspection/tests); a public one has `public 1`.
@@ -242,8 +262,15 @@ tacky::type tacky_push {
     # 1 when the account's disco#info named APUSH_FEATURE this session, 0
     # when it answered without it, unknown before. HeldForProbe: the keys of
     # public targets with apush fields whose enable waits for that answer.
+    # ApushSure: that answer came; an error or a timeout is none, asked
+    # once more (ProbeTimer, Reasked) and again on a resume. WentApush: key
+    # -> whether that target's last enable carried its apush fields.
     variable Apush unknown
+    variable ApushSure 0
+    variable ProbeTimer ""
+    variable Reasked 0
     variable HeldForProbe {}
+    variable WentApush {}
     variable Ready 0
     # Declared targets: dict, key = "$serviceJid\x1f$node" (\x1f so a JID or
     # node containing an ordinary separator can never collide), value = dict
@@ -282,20 +309,29 @@ tacky::type tacky_push {
     variable Acked {}
     variable MuteTimer ""
     variable UntilTimer ""
+    # Target key -> {seq target}, its last enable not answered yet: only
+    # that one's answer counts (an earlier one's, or one of the stream
+    # before a fresh session, may still time out), and declaring the same
+    # again meanwhile sends nothing.
+    variable Flying {}
+    variable SendSeq 0
+    # Keys of Removed whose disable is not answered yet.
+    variable Disabling {}
     # The push review of 2026-12-22. Retry: target key -> {timer attempt}
-    # of an automatic enable to send again (M6). Told: target keys a
-    # <Refused> was emitted for, so that the next enable the server takes
-    # is <Accepted> (H9). Registered: public target key -> {module tag}
+    # of an automatic enable to send again (M6). Told: target key -> the
+    # {step condition reason definitive} of the last <Refused> emitted for
+    # it, until its enable is taken and told <Accepted> (H9). Registered: public target key -> {module tag}
     # whose register command was answered this session (a resume keeps
     # it, a fresh session clears it; TL5). Dirty: keys declared, or whose
     # enable was lost, while the stream was down, sent when it resumes.
-    # Filters: the account's disco#info named FILTER_MUTED this session;
+    # Filters: 1 when the account's disco#info named FILTER_MUTED this
+    # session, 0 when it answered without it, unknown before;
     # FSent: key -> the muted chats the target's last enable carried.
     variable Retry {}
     variable Told {}
     variable Registered {}
     variable Dirty {}
-    variable Filters 0
+    variable Filters unknown
     variable FSent {}
 
     option -client -readonly yes
@@ -349,6 +385,7 @@ tacky::type tacky_push {
             $client bus subscribe $self $ev [mymethod MuteChanged]
         }
         $client bus subscribe $self <Resumed> [mymethod OnResumed]
+        $client bus subscribe $self <Interrupted> [mymethod OnInterrupted]
         $client bus subscribe $self <Disconnect> [mymethod OnDisconnect]
     }
 
@@ -356,6 +393,7 @@ tacky::type tacky_push {
         catch {$client bus unsubscribe $self}
         catch {tacky::clock after cancel $MuteTimer}
         catch {tacky::clock after cancel $UntilTimer}
+        catch {tacky::clock after cancel $ProbeTimer}
         dict for {tok u} $Unregistering { catch {tacky::clock after cancel [dict get $u timer]} }
         dict for {key r} $Retry { catch {tacky::clock after cancel [lindex $r 0]} }
     }
@@ -363,16 +401,31 @@ tacky::type tacky_push {
     # What the server took stays taken across a resume (Acked, Registered,
     # FSent; TL5); a fresh <Ready> starts them over.
     method OnDisconnect {args} {
+        $self OnInterrupted
         set Support unknown
         set Apush unknown
-        set HeldForProbe {}
+        set ApushSure 0
+    }
+
+    # The link is down and the session brings it back by itself (no
+    # <Disconnect> then, client.tcl OnInterrupted). What the server owes us
+    # an answer for is stream management's to replay; a retry due and a
+    # target held for the probe go when the stream resumes.
+    method OnInterrupted {args} {
         set Ready 0
+        foreach key [concat [dict keys $Retry] $HeldForProbe] {
+            if {![dict exists $Flying $key]} { dict set Dirty $key 1 }
+        }
+        set HeldForProbe {}
         $self CancelRetries
     }
 
     method CancelRetries {} {
         dict for {key r} $Retry { tacky::clock after cancel [lindex $r 0] }
         set Retry {}
+        tacky::clock after cancel $ProbeTimer
+        set ProbeTimer ""
+        set Reasked 0
     }
 
     # Re-probed on every fresh session (the server or its push support could
@@ -382,12 +435,16 @@ tacky::type tacky_push {
     method OnReady {args} {
         set Support unknown
         set Apush unknown
+        set ApushSure 0
         set HeldForProbe {}
+        set WentApush {}
         set Ready 1
         set Acked {}
+        set Flying {}
+        set Disabling {}
         set Registered {}
         set Dirty {}
-        set Filters 0
+        set Filters unknown
         set FSent {}
         $self CancelRetries
         # An anonymous account registers no push (since 1.3.0-rc1): not
@@ -402,7 +459,7 @@ tacky::type tacky_push {
 
     method OnResumed {args} {
         set Ready 1
-        if {$Support eq "unknown"} { $self Probe }
+        if {$Support eq "unknown" || !$ApushSure} { $self Probe }
         # Existing registrations remain valid across a resume (the session id
         # they're keyed by is exactly what a resume preserves) -- no need to
         # re-flush. A target declared *during* this resumed session (a new
@@ -412,18 +469,24 @@ tacky::type tacky_push {
         # for ready), so they are checked again here; unchanged lists send
         # nothing.
         $self MuteChanged
-        # Declared while the stream was down, or an enable lost with it:
-        # sent now, the rest is registered as it was.
+        # Declared or removed while the stream was down, or an enable lost
+        # with it: sent now, the rest is registered as it was.
         set dirty $Dirty
         set Dirty {}
         if {$Support eq "unsupported"} return
+        $self FlushRemoved
         foreach key [dict keys $dirty] {
             if {[dict exists $Targets $key]} { $self SendTarget $key [dict get $Targets $key] }
         }
     }
 
-    method Probe {} {
-        ::tacky::disco::ask $client [jid bare [$client cget -jid]] [mymethod OnDiscoResult]
+    method Probe {args} {
+        ::tacky::disco::ask $client [jid bare [$client cget -jid]] [mymethod OnDiscoResult] {*}$args
+    }
+
+    method ProbeAgain {} {
+        set ProbeTimer ""
+        if {$Ready} { $self Probe -fresh 1 }
     }
 
     method OnDiscoResult {stanza} {
@@ -435,7 +498,15 @@ tacky::type tacky_push {
             if {$condition in {feature-not-implemented service-unavailable item-not-found}} {
                 set Support unsupported
             }
+            if {!$Ready || $ApushSure} return
             # The apush fields stay on the device without a positive answer.
+            # A refusal is one; a timeout or the server's own trouble is
+            # not, so the account is asked once more.
+            set ApushSure [Definitive $stanza]
+            if {!$ApushSure && !$Reasked} {
+                set Reasked 1
+                set ProbeTimer [tacky::clock after [lindex $RetryDelaysMs 0] [mymethod ProbeAgain]]
+            }
             $self ApushKnown 0
             return
         }
@@ -450,6 +521,7 @@ tacky::type tacky_push {
         }
         set Support [expr {$found ? "supported" : "unsupported"}]
         set Filters $filters
+        set ApushSure 1
         $self ApushKnown $apush
         # A target enabled before the answer goes again with the muted
         # chats, when there are any to add (FiltersChanged).
@@ -457,15 +529,23 @@ tacky::type tacky_push {
     }
 
     # The account's server said whether it runs a mod_apush: the public
-    # targets held for it go now.
+    # targets held for it go now, and one that went on another answer (none
+    # had come yet) goes again. The mute lists are looked at too: a look
+    # before the answer found no target that takes them.
     method ApushKnown {apush} {
         set Apush $apush
         set held $HeldForProbe
         set HeldForProbe {}
         if {!$Ready || $Support eq "unsupported"} return
+        if {$ApushSure} {
+            dict for {key went} $WentApush {
+                if {$went != $apush && $key ni $held} { lappend held $key }
+            }
+        }
         foreach key $held {
             if {[dict exists $Targets $key]} { $self SendTarget $key [dict get $Targets $key] }
         }
+        if {$apush} { $self MuteChanged }
     }
 
     tackymethod supported {args} { return $Support }
@@ -737,12 +817,18 @@ tacky::type tacky_push {
 
     # The mute lists the full tier last worked out, for the call tier
     # (the constructor says why): written when they change while a target
-    # takes them, cleared when none does.
+    # takes them, cleared when none does. Judged by the target alone: what
+    # the account's server names is not known while the stream is down, so
+    # lists kept for its tigase filters stay until it answers.
     variable KeptLists ""
     method KeepLists {lists} {
         set want ""
+        set filters [expr {$Filters eq "1" || ($Filters eq "unknown" && $KeptLists ne "")}]
         dict for {key target} $Targets {
-            if {[$self WantsLists $target]} { set want $lists; break }
+            if {[MayTakeLists $target] || ($filters && [MayTakeFilters $target])} {
+                set want $lists
+                break
+            }
         }
         if {$want eq $KeptLists} return
         lassign [::tacky::callinbox::client_store $client] cs acc
@@ -807,15 +893,17 @@ tacky::type tacky_push {
     }
 
     # The target declared (set_target, set_public_target): stored, and its
-    # enable sent now when a session is up -- unless it is the one stored,
-    # taken this session and not pending removal, with the lists the server
-    # has.
+    # enable sent now when a session is up -- unless it is the one stored
+    # and not pending removal, and the server took it this session, or is
+    # yet to answer it, with the lists as they are.
     method Declare {target} {
         set key [$self TargetKey [dict get $target serviceJid] [dict get $target node]]
-        if {$Ready && [dict exists $Targets $key] && [dict get $Targets $key] eq $target
-                && [dict getdef $Acked $key ""] eq $target && ![dict exists $Removed $key]
-                && (![$self WantsLists $target] || [dict getdef $Sent $key ""] eq [$self MuteLists])} {
-            return
+        if {[dict getdef $Targets $key ""] eq $target && ![dict exists $Removed $key]} {
+            foreach {had lists} [list [dict getdef $Acked $key ""] $Sent \
+                    [lindex [dict getdef $Flying $key ""] 1] $Pending] {
+                if {$had eq $target && (![$self WantsLists $target]
+                        || [dict getdef $lists $key ""] eq [$self MuteLists])} return
+            }
         }
         dict set Targets $key $target
         dict unset Removed $key
@@ -868,12 +956,15 @@ tacky::type tacky_push {
             return
         }
         # Registered this session (a resume included) with the same module
-        # and tag, and declared as it was: nothing to ask again (TL5;
-        # apushd takes ten registrations an hour). A fresh session asks
-        # again, so a rotated key heals there.
+        # and tag, and still declared: nothing to ask again (TL5; apushd
+        # takes ten registrations an hour), other -options or -muteLists go
+        # with the secret it has. A fresh session asks again, so a rotated
+        # key heals there.
         set key [$self TargetKey $opts(-serviceJid) $opts(-node)]
-        if {[dict exists $Registered $key] && [dict get $Registered $key] eq [list $opts(-module) $opts(-tag) $opts(-options) [expr {!!$opts(-muteLists)}]]
+        if {[dict exists $Registered $key] && [dict get $Registered $key] eq [list $opts(-module) $opts(-tag)]
                 && [dict exists $Targets $key] && [dict getdef [dict get $Targets $key] public 0]} {
+            $self DeclarePublic $opts(-serviceJid) $opts(-node) [dict get $Targets $key options] \
+                $opts(-options) [expr {!!$opts(-muteLists)}]
             $self Replaced $opts(-serviceJid) $opts(-node) $opts(-replaces)
             if {$opts(-command) ne ""} { {*}$opts(-command) {} }
             return
@@ -917,8 +1008,10 @@ tacky::type tacky_push {
         if {$secret eq ""} {
             # Told to the host whatever stands (H9): the registration it
             # asked for did not happen. The host asked; nothing here asks
-            # again.
-            $self Tell $key $serviceJid 1 register $condition $reason $definitive 0
+            # again. With the stream down nobody refused anything.
+            if {$Ready} {
+                $self Tell $key $serviceJid 1 register $condition $reason $definitive 0
+            }
             # The same target declared before keeps its secret: a refusal
             # (a rate limit, the service away) does not undo a registration
             # that stands.
@@ -930,8 +1023,14 @@ tacky::type tacky_push {
                     jlog warn "push: public registration not renewed, the declared one stands" \
                         -service $serviceJid -reason $why
                     # what stands is registered this session as far as
-                    # asking again goes
-                    dict set Registered $key [list $module $tag $apushOptions $muteLists]
+                    # asking again goes; the options are the host's new
+                    # ones, and the refusal is over once the server has
+                    # the enable
+                    if {$Ready} { dict set Registered $key [list $module $tag] }
+                    $self DeclarePublic $serviceJid $node $hadOpts $apushOptions $muteLists
+                    if {[dict getdef $Acked $key ""] eq [dict get $Targets $key]} {
+                        $self TellAccepted $key
+                    }
                     if {$command ne ""} { {*}$command {} }
                     return
                 }
@@ -941,18 +1040,21 @@ tacky::type tacky_push {
         }
         set form [list pushModule $module secret $secret]
         if {$tag ne ""} { lappend form apushTag $tag }
-        if {$Ready} { dict set Registered $key [list $module $tag $apushOptions $muteLists] }
-        set target [dict create serviceJid $serviceJid node $node options $form \
-            muteLists 0 public 1]
-        # The apush fields, for an account server with a mod_apush only
-        # (SendTarget): kept apart from the enable's own.
-        if {[dict size $apushOptions]} {
-            dict set target apushOptions $apushOptions
-            dict set target muteLists $muteLists
-        }
-        $self Declare $target
+        if {$Ready} { dict set Registered $key [list $module $tag] }
+        $self DeclarePublic $serviceJid $node $form $apushOptions $muteLists
         $self Replaced $serviceJid $node $replaces
         if {$command ne ""} { {*}$command {} }
+    }
+
+    # The public target with FORM as its enable's own fields. The apush
+    # fields, for an account server with a mod_apush only (SendTarget), are
+    # kept apart from them; muteLists is the host's word on both the lists
+    # and the tigase filters.
+    method DeclarePublic {serviceJid node form apushOptions muteLists} {
+        set target [dict create serviceJid $serviceJid node $node options $form \
+            muteLists $muteLists public 1]
+        if {[dict size $apushOptions]} { dict set target apushOptions $apushOptions }
+        $self Declare $target
     }
 
     method remove_target {args} {
@@ -971,22 +1073,52 @@ tacky::type tacky_push {
         dict unset Dirty $key
         dict unset FSent $key
         dict unset Told $key
+        dict unset Flying $key
+        dict unset WentApush $key
         if {[dict exists $Retry $key]} {
             tacky::clock after cancel [lindex [dict get $Retry $key] 0]
             dict unset Retry $key
         }
         # Pending removal until the server answers the disable (TL1): one
-        # the stream lost goes again on the next fresh session.
+        # the stream lost goes again when it is back.
         dict set Removed $key [dict create \
             serviceJid $opts(-serviceJid) node $opts(-node)]
         $self PersistTargets
-        if {$Ready && $Support ne "unsupported"} {
-            $self SendDisable $opts(-serviceJid) $opts(-node) \
+        dict unset Disabling $key
+        if {$Ready && $Support ne "unsupported"} { $self FlushRemoved }
+    }
+
+    # The disable of every target removed, but one still to be answered.
+    method FlushRemoved {} {
+        dict for {key target} $Removed {
+            if {[dict exists $Disabling $key]} continue
+            dict set Disabling $key 1
+            $self SendDisable [dict get $target serviceJid] [dict get $target node] \
                 [mymethod OnRemovalFlushResult $key]
         }
     }
 
     method targets {args} { return [dict values $Targets] }
+
+    # The declared targets with what became of them (the module doc). The
+    # node is the host's own word back; log lines and traces blank it.
+    tackymethod target_states {args} {
+        set out {}
+        dict for {key target} $Targets {
+            set row [dict create serviceJid [dict get $target serviceJid] \
+                node [dict get $target node] public [dict getdef $target public 0]]
+            if {[dict getdef $Acked $key ""] eq $target} {
+                dict set row state registered
+            } elseif {[dict exists $Told $key]} {
+                dict set row state refused
+                set row [dict merge $row [dict get $Told $key]]
+            } else {
+                dict set row state pending
+            }
+            lappend out $row
+        }
+        return $out
+    }
 
     # Fired on every fresh <Ready>: every declared target goes out again, in
     # one batch, so no target is ever left correlated to a session that no
@@ -995,10 +1127,7 @@ tacky::type tacky_push {
     method FlushAllTargets {} {
         set Dirty {}
         if {$Support eq "unsupported"} { return }
-        dict for {key target} $Removed {
-            $self SendDisable [dict get $target serviceJid] [dict get $target node] \
-                [mymethod OnRemovalFlushResult $key]
-        }
+        $self FlushRemoved
         set lists ""
         dict for {key target} $Targets {
             if {$lists eq "" && [$self WantsLists $target]} {
@@ -1011,6 +1140,8 @@ tacky::type tacky_push {
     # One declared target's enable, remembering which mute lists it went
     # with until the server answers (OnTargetFlushResult).
     method SendTarget {key target {lists ""}} {
+        # Being disabled (Unregister): nothing is enabled again meanwhile.
+        if {[dict size $Unregistering]} return
         set optList [dict get $target options]
         if {[dict exists $target apushOptions]} {
             # A public target's apush fields go to an account server with a
@@ -1020,7 +1151,16 @@ tacky::type tacky_push {
                 return
             }
             if {$Apush} { lappend optList {*}[dict get $target apushOptions] }
+            dict set WentApush $key $Apush
+        } else {
+            dict unset WentApush $key
         }
+        # Sent now, whatever the backoff was waiting for.
+        if {[dict exists $Retry $key]} {
+            tacky::clock after cancel [lindex [dict get $Retry $key] 0]
+            dict set Retry $key [lreplace [dict get $Retry $key] 0 0 ""]
+        }
+        dict unset Pending $key
         set filters ""
         set given $lists
         if {[$self WantsLists $target]} {
@@ -1035,8 +1175,9 @@ tacky::type tacky_push {
             set filters [$self FilterLists $given]
             dict set FSent $key $filters
         }
+        dict set Flying $key [list [incr SendSeq] $target]
         $self SendEnable [dict get $target serviceJid] [dict get $target node] \
-            $optList [mymethod OnTargetFlushResult $key $lists] $lists $filters
+            $optList [mymethod OnTargetFlushResult $key $SendSeq $lists] $lists $filters
     }
 
     # ---- the tigase push filters (Ph-lt) ------------------------------------
@@ -1044,7 +1185,7 @@ tacky::type tacky_push {
     # Where the account's server names tigase:push:filter:muted:0, a
     # target that does not take our mute lists (a public one, or another
     # App Server's, unless the host declined with -muteLists 0) carries the
-    # muted chats as <muted/>'s items: the server then drops their pushes,
+    # chats muted without an end as <muted/>'s items: the server then drops their pushes,
     # rooms' included (it matches the sender's bare JID, a room's message
     # being the room's), instead of waking the device for a chat it will
     # not tell of. Nothing else: the module's groupchat rule `mentioned`
@@ -1053,19 +1194,27 @@ tacky::type tacky_push {
     # chats are pushed. The account's own server learns the muted chats,
     # as an apush target's does.
     method WantsFilters {target} {
-        if {!$Filters || [$self WantsLists $target]} { return 0 }
-        if {[dict getdef $target public 0]} {
-            return [expr {![dict exists $target apushOptions] || [dict getdef $target muteLists 1]}]
-        }
-        expr {![IsApush [dict get $target options]] && [dict getdef $target muteLists 1]}
+        expr {$Filters eq "1" && ![$self WantsLists $target] && [MayTakeFilters $target]}
     }
 
-    # The muted chats of LISTS (MuteLists; worked out when ""), their bare
-    # JIDs alone: a timed mute is in them until it ends (ArmUntil looks
-    # again then).
+    # Neither an apush target of ours, whose server has the lists' own
+    # fields, nor one the host declined them for.
+    proc MayTakeFilters {target} {
+        expr {[dict getdef $target muteLists 1]
+            && ([dict getdef $target public 0] || ![IsApush [dict get $target options]])}
+    }
+
+    # The muted chats of LISTS (MuteLists; worked out when "") for the
+    # filter, bare JIDs. Not a timed mute ("<jid> <until>"): the filter
+    # takes no end, so the server would go on dropping the chat's pushes
+    # after it, until this device next connects; the device leaves the
+    # pushes of a muted chat out by itself.
     method FilterLists {lists} {
         if {$lists eq "" || ![dict exists $lists muted]} { set lists [$self MuteLists] }
-        lmap m [dict get $lists muted] { lindex [split $m " "] 0 }
+        lmap m [dict get $lists muted] {
+            if {[string first " " $m] >= 0} continue
+            set m
+        }
     }
 
     # The muted chats moved, or the server named the filters: each filter
@@ -1096,9 +1245,12 @@ tacky::type tacky_push {
     # A public target takes them where the account's server runs a
     # mod_apush (set_public_target -options).
     method WantsLists {target} {
+        expr {[MayTakeLists $target] && (![dict getdef $target public 0] || $Apush eq "1")}
+    }
+    # The same whatever the account's server is.
+    proc MayTakeLists {target} {
         expr {[IsApush [dict get $target options]] && [dict getdef $target muteLists 1]
-            && (![dict getdef $target public 0]
-                || ([dict exists $target apushOptions] && $Apush eq "1"))}
+            && (![dict getdef $target public 0] || [dict exists $target apushOptions])}
     }
 
     # notify <Settings>: remember when a chat became muted, for the cap's
@@ -1276,26 +1428,26 @@ tacky::type tacky_push {
     # an enable the server took counts as sent with its mute lists; after a
     # refusal (or a timeout) the target has none, so the next look at the
     # lists sends it again.
-    method OnTargetFlushResult {key lists stanza} {
-        if {[dict exists $Pending $key] && [dict get $Pending $key] eq $lists} {
-            dict unset Pending $key
-        }
+    method OnTargetFlushResult {key seq lists stanza} {
+        # Not the target's last enable (Flying), or the target is gone.
+        lassign [dict getdef $Flying $key ""] last target
+        if {$last ne $seq || ![dict exists $Targets $key]} return
+        dict unset Flying $key
+        dict unset Pending $key
         if {[xsearch $stanza -get @type] ne "result"} {
             dict unset Sent $key
             dict unset Acked $key
             dict unset FSent $key
-            if {![dict exists $Targets $key]} return
-            set target [dict get $Targets $key]
             set serviceJid [dict get $target serviceJid]
             set reason [stanza_error_text $stanza]
-            # Never the node: it is the device's token or endpoint (TL3).
-            jlog warn "push: target flush rejected" -service $serviceJid -reason $reason
             if {!$Ready} {
                 # The stream went with it: sent again when it resumes, and
                 # with every target on a fresh session.
                 dict set Dirty $key 1
                 return
             }
+            # Never the node: it is the device's token or endpoint (TL3).
+            jlog warn "push: target flush rejected" -service $serviceJid -reason $reason
             # Told, and sent again after a while unless it was refused
             # for good (M6, H9); a fresh session sends it anyway.
             set definitive [Definitive $stanza]
@@ -1303,28 +1455,29 @@ tacky::type tacky_push {
             if {!$definitive} {
                 set attempt [lindex [dict getdef $Retry $key {"" 0}] 1]
                 set delay [lindex $RetryDelaysMs [expr {min($attempt, [llength $RetryDelaysMs] - 1)}]]
-                if {[dict exists $Retry $key]} { tacky::clock after cancel [lindex [dict get $Retry $key] 0] }
                 dict set Retry $key [list [tacky::clock after $delay [mymethod RetryFire $key]] [incr attempt]]
+            } else {
+                dict unset Retry $key
             }
             $self Tell $key $serviceJid [dict getdef $target public 0] enable \
                 [dict get [stanza_error $stanza] condition] $reason $definitive $delay
             return
         }
         set Support supported
-        if {$lists ne "" && [dict exists $Targets $key]} { dict set Sent $key $lists }
-        if {[dict exists $Targets $key]} {
-            set target [dict get $Targets $key]
-            dict set Acked $key $target
-            if {[dict exists $Retry $key]} {
-                tacky::clock after cancel [lindex [dict get $Retry $key] 0]
-                dict unset Retry $key
-            }
-            if {[dict exists $Told $key]} {
-                dict unset Told $key
-                catch {$client emit push <Accepted> -serviceJid [dict get $target serviceJid] \
-                    -public [dict getdef $target public 0]}
-            }
-        }
+        if {$lists ne ""} { dict set Sent $key $lists }
+        dict set Acked $key $target
+        # No timer: SendTarget cancelled it.
+        dict unset Retry $key
+        $self TellAccepted $key
+    }
+
+    # push <Accepted>, when a <Refused> was told for the target.
+    method TellAccepted {key} {
+        if {![dict exists $Told $key]} return
+        dict unset Told $key
+        set target [dict get $Targets $key]
+        catch {$client emit push <Accepted> -serviceJid [dict get $target serviceJid] \
+            -public [dict getdef $target public 0]}
     }
 
     # The backoff's time came (OnTargetFlushResult): the target's enable
@@ -1341,7 +1494,8 @@ tacky::type tacky_push {
     # through, for the host to show; the node never goes with it. RETRYMS
     # is when it is tried again here, 0 never.
     method Tell {key serviceJid public step condition reason definitive retryMs} {
-        dict set Told $key 1
+        dict set Told $key [dict create step $step condition $condition reason $reason \
+            definitive [expr {!!$definitive}]]
         set retry [expr {$retryMs > 0 ? ($retryMs + 999) / 1000 : 0}]
         catch {$client emit push <Refused> -serviceJid $serviceJid -public [expr {!!$public}] \
             -step $step -condition $condition -reason $reason \
@@ -1360,8 +1514,9 @@ tacky::type tacky_push {
     # server has no such registration, or refuses the request), which a
     # retry on every later session would only repeat. No answer -- iq.tcl's
     # own remote-server-timeout when the stream went first -- leaves it for
-    # the next <Ready>.
+    # the next resume or <Ready>.
     method OnRemovalFlushResult {key stanza} {
+        dict unset Disabling $key
         if {[xsearch $stanza -get @type] ne "result"} {
             if {[dict get [stanza_error $stanza] condition] eq "remote-server-timeout"} return
             jlog warn "push: disable of a removed target rejected" \
