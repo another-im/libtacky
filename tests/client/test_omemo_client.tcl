@@ -3646,6 +3646,26 @@ test omemo-client-a-sealed-receipt-carries-the-store-hint \
             [llength [xsearch $clear store -ns urn:xmpp:hints]]
     } -result {1 0 received 0}
 
+# Our other device's call tier gets these as sent carbons: the sealed
+# receipt it writes by itself says nobody read anything, <store/> or not.
+test omemo-client-a-sealed-receipt-is-no-read-to-a-locked-device \
+    {callinbox read_by_us of what this client really writes: a sealed <received/>, <displayed/> or reaction names no chat, a sealed message does, by the body beside it; the clear <displayed/> does, the clear <received/> does not} \
+    {*}$::test::omemoclient::common -body {
+        ::test::omemoclient::signalsUp 1 1
+        c conn clear
+        ::test::omemoclient::sendSignals
+        c message SendMarker $::test::omemoclient::ROMEO received urn:xmpp:receipts m3
+        c message SendMarker $::test::omemoclient::ROMEO displayed urn:xmpp:chat-markers:0 m3
+        c message send -chat $::test::omemoclient::ROMEO -body "a real answer"
+        update
+        lmap s [c conn get_written] {
+            if {[dict get $s tag] ne "message"} continue
+            list [expr {[xsearch $s encrypted -get node] ne "" ? "sealed" : "clear"}] \
+                [llength [xsearch $s store -ns urn:xmpp:hints]] \
+                [::tacky::callinbox::read_by_us $s [c cget -jid] sent]
+        }
+    } -result {{sealed 1 {}} {sealed 1 {}} {sealed 1 {}} {clear 0 {}} {clear 1 romeo@montague.lit} {sealed 1 romeo@montague.lit}}
+
 test omemo-client-signals-clear-when-the-peer-server-does-not-say-so {romeo's server not naming the feature: the signals stay in the clear as before, the first ones once it answered (S15)} \
     {*}$::test::omemoclient::common -body {
         set first [::test::omemoclient::signalsUp 1 0]

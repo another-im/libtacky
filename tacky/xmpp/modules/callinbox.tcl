@@ -717,17 +717,17 @@ proc ::tacky::callinbox::room_inner {stanza hints} {
 # empty:
 #
 # - a copy of our own send (a `sent` carbon) to a chat, with a body, an
-#   OMEMO 0.3 payload, an OMEMO 2 payload sent to be stored (a <store/>
-#   hint beside it, as every message of ours and Conversations' has) or a
-#   XEP-0333 <displayed/> marker: its `to`, bare (a room's private message
-#   names the room, as notify <Sealed> does). An OMEMO 2 envelope with no
-#   body and no <store/> beside it is a signal sealed inside it (XEP-0420):
-#   a receipt or a <received/> marker the other device sends by itself the
-#   moment a message lands (message.tcl AutoReceipt), a chat state -- none
-#   of them says the person read anything, and taking one for a read
-#   withdrew a phone's notice 70 ms after the message came (the owner's
-#   phone, 2026-12-22). A real read there comes as the XEP-0490 position
-#   that device publishes with it;
+#   OMEMO 0.3 payload or a XEP-0333 <displayed/> marker: its `to`, bare (a
+#   room's private message names the room, as notify <Sealed> does). An
+#   OMEMO 2 envelope with no body beside it may be a signal sealed inside
+#   it (XEP-0420): a receipt or a <received/> marker the other device sends
+#   by itself the moment a message lands (message.tcl AutoReceipt), a chat
+#   state -- none of them says the person read anything, and taking one for
+#   a read withdrew a phone's notice 70 ms after the message came (the
+#   owner's phone, 2026-12-22). A <store/> hint beside it tells nothing: a
+#   sealed receipt carries one too since 1.3.4 (WriteMarker), while a
+#   message has XEP-0384's fallback body, as `notice` counts it. A real
+#   read there comes as the XEP-0490 position that device publishes;
 # - a XEP-0490 read position of ours (a PEP event of
 #   urn:xmpp:mds:displayed:0 from our own account): the chats its items
 #   name, rooms included.
@@ -744,12 +744,8 @@ proc ::tacky::callinbox::read_by_us {stanza ownJid carbon} {
         set chat [jid norm [jid bare $to]]
         if {$chat eq $own} { return {} }
         set wrote [expr {[string trim [xsearch $stanza body -get body]] ne ""}]
-        set stored [expr {[xsearch $stanza store -ns urn:xmpp:hints -get node] ne ""}]
-        foreach {ns sealed} {eu.siacs.conversations.axolotl 0 urn:xmpp:omemo:2 1} {
-            set enc [xsearch $stanza encrypted -ns $ns -get node]
-            if {$enc eq "" || [xsearch $enc payload -get node] eq ""} continue
-            if {!$sealed || $stored} { set wrote 1 }
-        }
+        set enc [xsearch $stanza encrypted -ns eu.siacs.conversations.axolotl -get node]
+        if {$enc ne "" && [xsearch $enc payload -get node] ne ""} { set wrote 1 }
         set read [expr {[xsearch $stanza displayed -ns urn:xmpp:chat-markers:0 -get node] ne ""}]
         return [expr {$wrote || $read ? [list $chat] : {}}]
     }

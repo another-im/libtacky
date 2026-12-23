@@ -864,11 +864,12 @@ test closemain-what-says-a-chat-was-read \
 # The owner's phone, 2026-12-22: owl's OMEMO 2 messages came while the
 # messages were locked, and each was followed 70-80 ms later by the carbon
 # of what the desktop sent back by itself -- a receipt sealed in an OMEMO 2
-# envelope (XEP-0420), no body, no <store/> -- which read_by_us took for a
+# envelope (XEP-0420), no body, since 1.3.4 with a <store/> hint (what
+# SendMarker really writes: test_omemo_client.tcl) -- which read_by_us took for a
 # message written there, so <SealedRead> withdrew the phone's notice of a
 # message nobody had read.
 test closemain-an-omemo2-signal-is-no-read \
-    {read_by_us: an OMEMO 2 envelope our other device sent with no body and no <store/> beside it (a receipt, a marker, a chat state sealed inside) names no chat; one with <store/>, or a fallback body, is a message of ours and names it} \
+    {read_by_us: an OMEMO 2 envelope our other device sent with no body beside it (a receipt, a marker, a chat state sealed inside) names no chat, a <store/> hint or not; one with a fallback body is a message of ours and names it} \
     -body {
         set own alice@example.com/res
         set signal [j message -from alice@example.com/laptop -to owl@example.com/web -type chat -id r1 {
@@ -885,7 +886,7 @@ test closemain-an-omemo2-signal-is-no-read \
             j body -body "I sent you an OMEMO encrypted message"
         }]
         lmap m [list $signal $stored $fallback] { ::tacky::callinbox::read_by_us $m $own sent }
-    } -result [list {} owl@example.com owl@example.com]
+    } -result [list {} {} owl@example.com]
 
 test closemain-an-omemo2-receipt-carbon-tells-no-read \
     {the call tier: a message told sealed, then the carbon of the receipt our other device sealed in OMEMO 2 for it: no notify <SealedRead>, the message's notice stays} \
@@ -903,6 +904,7 @@ test closemain-an-omemo2-receipt-carbon-tells-no-read \
                         j origin-id -ns urn:xmpp:sid:0 -id r1
                         j encrypted -ns urn:xmpp:omemo:2 { j header -sid 1; j payload -body AAAA }
                         j encryption -ns urn:xmpp:eme:0 -namespace urn:xmpp:omemo:2
+                        j store -ns urn:xmpp:hints
                     }
                 }
             }
