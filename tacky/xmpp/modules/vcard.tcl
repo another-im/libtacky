@@ -1797,14 +1797,25 @@ tacky::type tacky_vcard {
         foreach f {fn given family nickname} {
             if {[dict exists $changes $f]} { dict set names $f [dict get $changes $f] }
         }
-        # Converted is judged by FN (or, with no FN, NICKNAME) alone: a
-        # vcard-temp write on a server that converts it back into the vCard4
-        # item (mod_vcard_legacy) would put a narrower card over the item,
-        # so nothing is written where the server shows it has our name.
+        # Converted when all four fields are ours: a vcard-temp write on a
+        # server that converts it back into the vCard4 item
+        # (mod_vcard_legacy) would put a narrower card over the item, so
+        # nothing is written where the server shows it has our name; one
+        # field that differs shows a server that converts the avatar alone
+        # (issue #123).
         set held [::tacky::vcardmap::parseTemp $CachedVCard]
-        set fn [dict getdef $names fn ""]
-        set converted [expr {[dict get $held fn] eq $fn && ($fn ne ""
-            || [dict get $held nickname] eq [dict getdef $names nickname ""])}]
+        set converted 1
+        set n [expr {$OwnV4 eq "" ? "" : [lindex [::tacky::vcardmap::Kids $OwnV4 n] 0]}]
+        dict for {f v} $names {
+            if {[dict get $held $f] eq $v} continue
+            # Of several <given/>s or <surname/>s mod_vcard_legacy converts
+            # the first.
+            if {$n ne "" && $f in {given family}} {
+                set all [::tacky::vcardmap::Values4 $n [dict get {given given family surname} $f]]
+                if {[llength $all] > 1 && [dict get $held $f] eq [lindex $all 0]} continue
+            }
+            set converted 0
+        }
         if {$converted} {
             $self AnswerOwn $command
             return

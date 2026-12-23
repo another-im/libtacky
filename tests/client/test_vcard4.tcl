@@ -447,6 +447,51 @@ test vcard4-set-on-an-avatar-only-converting-server-writes-the-name-to-vcard-tem
             [dict get $::got fn]
     } -result {{Ana Lima} Ana Lima ana image/png 0 {Ana Lima}}
 
+test vcard4-set-on-an-avatar-only-converting-server-writes-any-changed-name-field \
+    {where the server advertises XEP-0398 but converts no name, a change of the nickname, the given or the family name alone, a nickname cleared too, reaches vcard-temp though its FN is the same (issue #123)} \
+    {*}$v4_common \
+    -body {
+        set names {fn {Ana Lima} given Ana family Lima nickname ana}
+        v4_own_up {} [::tacky::vcardmap::apply4 "" $names] urn:xmpp:pep-vcard-conversion:0
+        lmap {field value} {nickname lissy given Anna family Lyma nickname {}} {
+            c conn clear
+            c vcard set -$field $value -command {apply {{p} {}}}
+            v4_answer [v4_iq v4-pub] result
+            # vcard-temp as it was before.
+            v4_answer [v4_iq temp-get] result {
+                j vCard -ns vcard-temp {
+                    j FN -body [dict get $names fn]
+                    j N { j FAMILY -body [dict get $names family]; j GIVEN -body [dict get $names given] }
+                    j NICKNAME -body [dict get $names nickname]
+                }
+            }
+            dict set names $field $value
+            set tset [v4_iq temp-set]
+            if {$tset eq ""} { set tset [j iq { j vCard }] } else { v4_answer $tset result }
+            v4_pick [::tacky::vcardmap::parseTemp [xsearch $tset vCard -get node]] {fn given family nickname}
+        }
+    } -result {{{Ana Lima} Ana Lima lissy} {{Ana Lima} Anna Lima lissy} {{Ana Lima} Anna Lyma lissy} {{Ana Lima} Anna Lyma {}}}
+
+test vcard4-set-on-a-converting-server-takes-two-given-names-as-converted \
+    {an item with two <given/>s, which Prosody's mod_vcard_legacy converts to the first alone, counts as converted: writing vcard-temp there would replace the item with a narrower one} \
+    {*}$v4_common \
+    -body {
+        v4_own_up {} [j vcard -ns $::NS4 {
+            j fn { j text -body {Ana Rosa Lima} }
+            j n { j surname -body Lima; j given -body Ana; j given -body Rosa }
+        }] urn:xmpp:pep-vcard-conversion:0
+        set ::got ""
+        c vcard set -title Boss -command {apply {{p} { set ::got $p }}}
+        v4_answer [v4_iq v4-pub] result
+        v4_answer [v4_iq temp-get] result {
+            j vCard -ns vcard-temp {
+                j FN -body {Ana Rosa Lima}
+                j N { j FAMILY -body Lima; j GIVEN -body Ana }
+            }
+        }
+        list [v4_iq temp-set] [dict get $::got given]
+    } -result {{} {Ana Rosa}}
+
 test vcard4-set-refused-reaches-onerror {a refused vCard4 publish reaches -onerror and writes nothing more} \
     {*}$v4_common \
     -body {
