@@ -1789,6 +1789,69 @@ test chatlist-a-registered-accounts-joined-room-goes-with-the-stream \
             [dict exists $rows book@muc.example.com?join]
     } -result {{{remove lobby@muc.example.com?join}} 0 1}
 
+# {room_state room_reason room_error nick} of ROOM's row in `get`.
+proc chatlist_room_state {room} {
+    set e [dict get [by_jid [c chatlist get]] $room?join]
+    lmap k {room_state room_reason room_error nick} { dict getdef $e $k - }
+}
+
+# Issue #144: the row of a room with no bookmark had no room_state and no
+# nick, so a host could not see that we are inside.
+test chatlist-a-room-with-no-bookmark-tells-its-state-and-nick \
+    {the row of a room we are in with no bookmark carries room_state, room_reason, room_error and our nick there, in get and in <Item>, from the join until we leave; a history-only room is idle with no nick} \
+    {*}$chatlist_common \
+    -body {
+        chatlist_chat_insert said@muc.example.com?join
+        set ::said {}
+        tacky listen chatlist <Item> {apply {{ev} {
+            set e [dict get $ev -item]
+            lappend ::said [list [dict getdef $e room_state -] [dict getdef $e nick -]]
+        }}}
+        set out [list [chatlist_room_state said@muc.example.com]]
+        chatlist_join said@muc.example.com bob
+        lappend out [chatlist_room_state said@muc.example.com] [lindex $::said end]
+        c muc leave -jid said@muc.example.com
+        chatlist_out said@muc.example.com bob
+        lappend out [chatlist_room_state said@muc.example.com] [lindex $::said end]
+        c bus publish muc:<Error> -jid said@muc.example.com -error forbidden -stanza {}
+        lappend out [chatlist_room_state said@muc.example.com]
+    } -result {{idle {} {} {}} {joined {} {} bob} {joined bob} {idle {} {} {}} {idle {}} {error {You are banned from this room} forbidden {}}}
+
+# After `account disable` (or any <Disconnect>) nothing said we were out:
+# no <RoomState>, no <Item>, and the host's row stayed `joined`.
+test chatlist-no-room-reads-joined-after-a-disconnect \
+    {a <Disconnect> is told for every room we were in: bookmarks <RoomState> idle, and the row, bookmarked or kept for its history, said again as <Item> not joined; an anonymous account's room too, which keeps its row} \
+    {*}$chatlist_common \
+    -body {
+        set out {}
+        foreach anon {0 1} {
+            c.conn configure -anonymous $anon -bound-jid 4f2a9c@test.example.com/r1
+            bookmark_insert book@muc.example.com name Book nick me autojoin 1
+            chatlist_chat_insert said@muc.example.com?join
+            foreach r {book said lobby} { chatlist_join $r@muc.example.com }
+            array unset ::state
+            tacky listen chatlist <Item> {apply {{ev} {
+                set e [dict get $ev -item]
+                set ::state([dict get $ev -jid]) [list [dict get $e room_state] [dict get $e nick]]
+            }}}
+            tacky listen chatlist <Remove> {apply {{ev} { set ::state([dict get $ev -jid]) gone }}}
+            tacky listen bookmarks <RoomState> {apply {{ev} {
+                set ::state([dict get $ev -jid]) [dict get $ev -state]
+            }}}
+            c.conn fire_disconnect "account disabled"
+            update
+            set got {}
+            foreach r {book said lobby} {
+                lappend got $::state($r@muc.example.com) $::state($r@muc.example.com?join)
+            }
+            set rows [by_jid [c chatlist get]]
+            lappend got [lmap r [dict keys $rows] { list $r [dict get $rows $r room_state] }]
+            lappend out $got
+        }
+        join $out \n
+    } -result {idle {idle me} idle {idle {}} idle gone {{book@muc.example.com?join idle} {said@muc.example.com?join idle}}
+idle {idle me} idle {idle {}} idle {idle {}} {{book@muc.example.com?join idle} {said@muc.example.com?join idle} {lobby@muc.example.com?join idle}}}
+
 test chatlist-a-hidden-room-is-no-row \
     {a room tacky joins for itself (a group call's, muc JoinHidden) is no row: get leaves it out and its join tells the list nothing} \
     {*}$chatlist_common \

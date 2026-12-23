@@ -1230,8 +1230,16 @@ tacky::type tacky_chatlist {
         dict set entry source $source
         # A room with no bookmark (a MUC/Sub one): its
         # groups from the account's private list (folders-0 section 3).
+        # And our state there and nick, which a bookmarked room's row has
+        # from its bookmark's item: a host could not see that we were inside
+        # (issue #144). The nick is the one we have in the room, else the
+        # one we are subscribed with, "" for neither.
         if {$source eq "free" && [string match {*\?join} $chatJid]} {
-            dict set entry groups [$self LooseGroups [regsub {\?join$} $chatJid {}]]
+            set room [regsub {\?join$} $chatJid {}]
+            dict set entry groups [$self LooseGroups $room]
+            set entry [dict merge $entry [$client bookmarks StateOf $room]]
+            if {[catch {$client muc my_nick -jid $room} nick]} { set nick "" }
+            dict set entry nick $nick
         }
         dict set entry groupchat [expr {[string match {*\?join} $chatJid] ? 1 : 0}]
         set isRoomEntry [dict get $entry groupchat]
@@ -1567,12 +1575,7 @@ tacky::type tacky_chatlist {
         return $item
     }
 
-    method BookmarkEntry {bare} {
-        foreach item [$client bookmarks get] {
-            if {[dict get $item jid] eq $bare} { return $item }
-        }
-        return ""
-    }
+    method BookmarkEntry {bare} { $client bookmarks itemOf $bare }
 
     # A per-chat map's value for one chat, "" when it has no entry.
     method Lookup {map key} {

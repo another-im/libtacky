@@ -116,6 +116,8 @@
 #   -jid $roomJid  (present when action is add/update/remove)
 #
 # tacky listen bookmarks <RoomState> -acc $jid $command
+#   (any room's, bookmarked or not; `idle` for each one a <Disconnect>
+#   took us out of, `account disable` among them)
 #   -jid $roomJid
 #   -state joined | joining | error | disconnected | idle
 #   -reason $text            (the failure in words; empty unless state is error)
@@ -208,6 +210,7 @@ tacky::type tacky_bookmarks {
         catch {$client bus unsubscribe $self}
         catch {$client pubsub unhandler urn:xmpp:bookmarks:1}
         dict for {jid t} $RejoinLater { tacky::clock after cancel $t }
+        tacky::clock after cancel $DroppedToken
         $self CancelJoinRetries
     }
 
@@ -485,21 +488,35 @@ tacky::type tacky_bookmarks {
     # Return full list of bookmarks from local store, with derived
     # room_state/room_reason/room_error per item.
     tackymethod get {args} {
-        set results {}
-        foreach row [$self Rows] {
-            set jid [dict get $row jid]
-            lappend results [list jid $jid name [dict get $row name] \
-                autojoin [dict get $row autojoin] nick [dict get $row nick] \
-                password [dict get $row password] \
-                pinned [PinnedIn [dict get $row extensions]] \
-                listed [$self Listed $jid [dict get $row extensions]] \
-                groups [FoldersIn [dict get $row extensions]] \
-                notification [NotifyResolve [dict get $row extensions] {*}[$self OwnIdentity]] \
-                room_state [$self RoomState $jid] \
-                room_reason [$self ResolveMucReason $jid] \
-                room_error [$self ResolveMucError $jid]]
-        }
-        return $results
+        lmap row [$self Rows] { $self Shape $row }
+    }
+
+    # One room's item as `get` gives it, "" for none (chatlist.tcl): read by
+    # its key, not found in the whole list.
+    method itemOf {jid} {
+        set row [$self Row $jid]
+        if {$row eq "" || [dict get $row jid] ne $jid} { return "" }
+        $self Shape $row
+    }
+
+    method Shape {row} {
+        set jid [dict get $row jid]
+        list jid $jid name [dict get $row name] \
+            autojoin [dict get $row autojoin] nick [dict get $row nick] \
+            password [dict get $row password] \
+            pinned [PinnedIn [dict get $row extensions]] \
+            listed [$self Listed $jid [dict get $row extensions]] \
+            groups [FoldersIn [dict get $row extensions]] \
+            notification [NotifyResolve [dict get $row extensions] {*}[$self OwnIdentity]] \
+            {*}[$self StateOf $jid]
+    }
+
+    # {room_state S room_reason R room_error E} of a room, bookmarked or
+    # not: its fields in `get` and in the chat list's row.
+    method StateOf {jid} {
+        list room_state [$self RoomState $jid] \
+            room_reason [$self ResolveMucReason $jid] \
+            room_error [$self ResolveMucError $jid]
     }
 
     # ---- the local copy: one PEP item per room under our own bookmarks node ----
@@ -1002,8 +1019,19 @@ tacky::type tacky_bookmarks {
     }
 
     method OnDisconnect {args} {
+        # Out of every room with the stream, and each that read otherwise
+        # is told so (TellDropped): a host that went by the last
+        # <RoomState> or row had it `joined` still after an `account
+        # disable` (issue #144). On idle, once every module has heard the
+        # <Disconnect>: muc, asked for the row, still had us in the room.
+        dict for {jid -} $mucStatus {
+            if {[$self RoomState $jid] ne "idle"} { dict set Dropped $jid 1 }
+        }
         set mucStatus {}
         set mucReason {}
+        if {[dict size $Dropped] && $DroppedToken eq ""} {
+            set DroppedToken [tacky::clock after idle [mymethod TellDropped]]
+        }
         set mucRejoined {}
         $self CancelRejoins
         $self CancelJoinRetries
@@ -1032,6 +1060,17 @@ tacky::type tacky_bookmarks {
                 tacky::clock after idle [list error $err]
             }
         }
+    }
+
+    # The rooms a <Disconnect> took us out of, not told yet, and the idle
+    # call that tells them, each with the state it has by then.
+    variable Dropped {}
+    variable DroppedToken ""
+    method TellDropped {} {
+        set DroppedToken ""
+        set rooms [dict keys $Dropped]
+        set Dropped {}
+        foreach jid $rooms { $self EmitRoomState $jid }
     }
 
     method ResolveMucStatus {jid} {
