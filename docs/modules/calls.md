@@ -69,6 +69,25 @@ gets `<ScreenShare>` for itself with `enabled 0` and a `<Warning>`. Turning
 the camera on again opens the camera. Android, Windows and macOS have no
 screen source yet, and the `remote` backend's host shares its own.
 
+### A contact that does not announce XEP-0353
+
+A contact is `callable` when one of its online devices announces Jingle RTP
+audio over ICE-UDP. Since 1.4.3 `urn:xmpp:jingle-message:0` is not asked for:
+XEP-0353 leaves its own discovery out on purpose, and some clients that
+support it do not announce it.
+
+Every call starts with the XEP-0353 `<propose/>`. When no device of the
+contact announces XEP-0353 and none has answered after five seconds, Tacky
+sends the session-initiate to the best device that takes calls. The host sees
+the same call: it stays `proposed`, `<Ringing>` comes if the device says it
+rings, and `<Active>`, `<Ended>` or `<Failed>` follow as ever. Only the media
+starts earlier, so the microphone (and the camera of a video call) opens
+while the call still rings; no sound or picture is sent before the contact
+accepts.
+A device that answers the `<propose/>` late gets the call. Such a session is
+not OMEMO-verified, since nobody announced a device to seal for; for a
+contact whose calls were sealed before, a `<Warning>` says so.
+
 ### Frame encryption on the app's or the page's WebRTC
 
 Since 1.3.0 a call through an SFU encrypts every media frame with keys

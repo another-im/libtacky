@@ -782,6 +782,83 @@ test calls-omemo-initiate-not-a-fingerprint-fails-closed {a sealed payload that 
              [dict exists [calls_state] tk-c3]
     } -result {security-error 1 0}
 
+# -- A session started without a <proceed/> (calls.tcl, "The direct start") --
+
+# Juliet calls romeo, whose one device takes Jingle calls and does not
+# announce XEP-0353: nothing answers the propose, and the session-initiate
+# is out and acknowledged.
+proc ::test::callsomemo::juliet_calls_directly {} {
+    variable ROMEO; variable RFULL; variable JFULL; variable OFFER
+    set q [j query -ns http://jabber.org/protocol/disco#info {
+        j identity -category client -type pc -name garden
+        foreach f $::tacky_caps::CALL_FEATURES { j feature -var $f }
+    }]
+    c conn feed [j presence -from $RFULL -to $JFULL {
+        j c -ns http://jabber.org/protocol/caps -hash sha-1 -node http://example.test \
+            -ver [c caps HashDiscoQuery $q]
+    }]
+    foreach w [c conn get_written] {
+        if {[xsearch $w -get @to] eq $RFULL && [llength [xsearch $w query -ns http://jabber.org/protocol/disco#info]]} {
+            c conn feed [j iq -type result -from $RFULL -to $JFULL -id [xsearch $w -get @id] { j #as-is $q }]
+        }
+    }
+    set ms $::tacky_calls::DIRECT_START_MS
+    set ::tacky_calls::DIRECT_START_MS 1
+    set sid [c.calls start -to $ROMEO]
+    after 20 {set ::test::callsomemo::tick 1}
+    vwait ::test::callsomemo::tick
+    set ::tacky_calls::DIRECT_START_MS $ms
+    answerExtdisco
+    mockrtc::fire [pc $sid] localDescription sdp $OFFER sdpType offer
+    foreach w [c conn get_written] {
+        if {[xsearch $w jingle -get @action] eq "session-initiate"} {
+            c conn feed [j iq -type result -from $RFULL -to $JFULL -id [xsearch $w -get @id]]
+        }
+    }
+    return $sid
+}
+
+test calls-omemo-direct-start-is-unsealed-and-said {a session started without a proceed goes to no announced device: in the clear both ways, encryption none, and a peer whose calls were sealed before is warned about} \
+    {*}$::test::callsomemo::env -body {
+        ::test::callsomemo::up
+        ::test::callsomemo::romeoOffers
+        c.calls NoteSealed $::test::callsomemo::ROMEO
+        set sid [::test::callsomemo::juliet_calls_directly]
+        set t [::test::callsomemo::transportOf [::test::callsomemo::jingleSent session-initiate]]
+        c conn feed [::test::callsomemo::session session-accept $sid [list [::test::callsomemo::plainFp DD:EE:FF active]]]
+        list [xsearch $t fingerprint -ns $::test::callsomemo::NS_DTLS -get body] \
+            [dict get [lindex [::test::callsomemo::eventsNamed <Security>] 0] -encryption] \
+            [lmap e [::test::callsomemo::eventsNamed <Warning>] { lindex [split [dict get $e -reason] :] 0 }] \
+            [dict get [calls_state] $sid accepted]
+    } -result {AA:BB:CC none unsealed 1}
+
+test calls-omemo-direct-start-late-proceed-with-a-device-is-held-to-it {the device of the direct session announces its OMEMO device in a late proceed: an accept in the clear ends the call, a sealed one is verified} \
+    {*}$::test::callsomemo::env -body {
+        ::test::callsomemo::up
+        ::test::callsomemo::romeoOffers
+        ::test::callsomemo::romeoLearnsJuliet
+        set out {}
+        foreach how {plain sealed} {
+            set sid [::test::callsomemo::juliet_calls_directly]
+            c conn feed [::test::callsomemo::jmi proceed $sid $::test::callsomemo::RDEV]
+            ::test::callsomemo::settle
+            set fp [if {$how eq "plain"} {
+                ::test::callsomemo::plainFp DD:EE:FF active
+            } else {
+                ::test::callsomemo::sealedFp [::test::callsomemo::romeoSeals DD:EE:FF] active
+            }]
+            c conn feed [::test::callsomemo::session session-accept $sid [list $fp]]
+            if {[dict exists [calls_state] $sid]} {
+                lappend out [dict get [calls_state] $sid encryption]
+                c.calls hangup -sid $sid
+            } else {
+                lappend out [xsearch [::test::callsomemo::jingleSent session-terminate] reason * -get tag]
+            }
+            c conn clear
+        }
+        set out
+    } -result {security-error omemo}
+
 # -- An OMEMO 2 seal over the whole <fingerprint/> (issue #135) --
 #
 # Some peers put the whole XEP-0320 element in the envelope's <content/>, so

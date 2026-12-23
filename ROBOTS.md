@@ -2249,6 +2249,16 @@ a track to the app's pc that is up, nor takes one off. Since
 "Renegotiation"); a Matrix call does not (RenegBlocked); a gateway's
 renegotiates as any peer's.
 
+**The direct start (2026-12-24, since 1.4.3, issue #133).** `callable` does
+not ask for `urn:xmpp:jingle-message:0`. A call still opens with the
+`<propose/>`; only where no device of the contact announces XEP-0353 and
+nothing answers for `DIRECT_START_MS` does the session-initiate go to the
+best device (calls.tcl "The direct start", tests/client/test_calls_direct.tcl).
+Until its accept the call is `proposed` with `direct` 1 and its peer latched:
+a path that ends or moves such a call goes through `DropDirect`, which makes
+it a plain proposed call again, or ends in Finish, which retracts the propose
+instead of sending a finish.
+
 **Tools and docs (2026-10-07).** `tools/` is the minimum in use:
 `api/api.py` (check, gen, format, handbook) with `tcl.py` (the Tcl reader
 and `methods.tcl`), `docs.py` (the handbook), `tclref.py` (its Tcl

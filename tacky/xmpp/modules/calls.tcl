@@ -93,6 +93,15 @@
 #   hangup while proposed: send <message><retract/></message>
 #   hangup after proceed:  pc + media teardown + <jingle action=session-terminate>
 #
+# A contact with no device that announces XEP-0353 (since 1.4.3, "The direct
+# start" below) is proposed to all the same, and with no answer at all within
+# DIRECT_START_MS the session-initiate goes to its best device that takes
+# calls:
+#     -> state stays proposed, the media set up as after a proceed
+#     -> send <jingle action=session-initiate> to that full JID
+#   <- <jingle action=session-info><ringing/> -> emit <Ringing>
+#   <- <jingle action=session-accept>  -> state=proceeded, as above from here
+#
 # Callee:
 #   <- <message><propose sid/></message>
 #     -> from a stranger with the rule closed: dropped, nothing sent,
@@ -578,6 +587,7 @@ tacky::type tacky_calls {
         $self ArmRingTimer $sid
         $client emit calls <Outgoing> -sid $sid -to $bare -video $wantVideo
         $self SendJmi $bare $sid [$self BuildJmiMessage $bare propose $sid 1 $wantVideo]
+        $self ArmDirectStart $sid
         return $sid
     }
 
@@ -689,6 +699,12 @@ tacky::type tacky_calls {
     # answered_ts  : when media connected, "" until then; what the logged
     #                duration is measured from
     # ring_timer   : the `after` token of the unanswered-call timeout
+    # direct       : 1 while a session started without a <proceed/> waits for
+    #                its accept, 2 once the peer took it, else 0 ("The direct
+    #                start"); direct_try counts the starts, direct_acked is 1
+    #                once the session-initiate was acknowledged, direct_rang
+    #                the full JIDs that rang for the <propose/> since, and
+    #                direct_proceed a <proceed/> waiting for that ack
     method NewCallDict {peer initiator state wantVideo {group ""}} {
         return [dict create \
             peer $peer initiator $initiator state $state peer_ringing 0 \
@@ -708,6 +724,7 @@ tacky::type tacky_calls {
             sas_nonce "" sas_peer_commit "" sas_peer_nonce "" sas_committed 0 \
             sas_cert "" sas_cert_fp "" sas_peer_fp "" \
             gateway "" \
+            direct 0 direct_try 0 direct_acked 0 direct_rang {} direct_proceed "" \
             started_ts [tacky::clock microseconds] answered_ts "" ring_timer ""]
     }
 
@@ -772,6 +789,10 @@ tacky::type tacky_calls {
     # that never comes after proceed, or an accept that never comes after
     # the initiate, would otherwise leave it proceeded (or new) for good.
     typevariable SETUP_TIMEOUT_MS 60000
+    # How long a contact none of whose devices announces XEP-0353 has to
+    # answer our <propose/> (ringing, proceed or reject) before the session
+    # is started with its best device directly ("The direct start" below).
+    typevariable DIRECT_START_MS 5000
 
     method Finish {sid outcome {reason ""} {event Ended}} {
         if {![dict exists $Calls $sid]} return
@@ -809,7 +830,12 @@ tacky::type tacky_calls {
         # it is over with <finish/>, so every device of both -- and the
         # archive -- knows the call ended, whoever tore it down. A call
         # another device of ours took is that device's to finish.
-        if {[dict get $call jingle] && $outcome ne "other_device" && $reason ne "other_device"
+        if {[dict get $call direct] == 1} {
+            # A direct start nobody took: to every device our <propose/>
+            # reached the call was only ever proposed, so it is retracted.
+            set bare [jid bare [dict get $call peer]]
+            $self SendJmi $bare $sid [$self BuildJmiMessage $bare retract $sid 0]
+        } elseif {[dict get $call jingle] && $outcome ne "other_device" && $reason ne "other_device"
                 && [dict get $call group] eq ""
                 && [jid resource [dict get $call peer]] ne ""} {
             set why [expr {$outcome eq "failed" ? "connectivity-error" : "success"}]
@@ -959,6 +985,8 @@ tacky::type tacky_calls {
                 $self Finish $sid missed "rang out"
             }
             proposed {
+                $self DropDirect $sid expired
+                set call [dict get $Calls $sid]
                 $self SendJmi [dict get $call peer] $sid [$self BuildJmiMessage [dict get $call peer] retract $sid 0]
                 $self Finish $sid unanswered "rang out"
             }
@@ -1721,6 +1749,9 @@ tacky::type tacky_calls {
     # failed by its caller with no pc of its own to close.
     method CreatePc {sid iceServers} {
         set pc $self/$sid
+        # A second pc of a call (a direct start given up, then a proceed) has
+        # a name of its own: what the first still has queued is not its.
+        if {[dict get $Calls $sid direct_try]} { append pc "#[dict get $Calls $sid direct_try]" }
         # -sid, -emit and -video are for the remote backend, whose events
         # go out on this client's `calls` module under the call's sid; the
         # others ignore them (media.tcl, createPeer).
@@ -2042,6 +2073,8 @@ tacky::type tacky_calls {
         }
         if {$cb ne ""} {
             # A content-add or content-accept: its own answer's handler.
+        } elseif {$sdpType eq "offer" && [dict get $call direct] == 1} {
+            set cb [mymethod OnDirectAck $sid [dict get $call direct_try]]
         } elseif {$sdpType eq "offer"} {
             set cb [mymethod OnInitiateAck $sid]
         } else {
@@ -2689,6 +2722,9 @@ tacky::type tacky_calls {
         if {$state eq "failed" && [$self RestartIce $sid]} return
         set mapped [$self MapPcState $state]
         if {$mapped eq ""} return
+        # A direct start's pc before anybody answered: the call is still
+        # proposed, and rings out or is retracted as such.
+        if {$mapped in {new connecting} && [dict get $Calls $sid direct] == 1} return
         set was [dict get $Calls $sid state]
         dict set Calls $sid state $mapped
         switch -- $mapped {
@@ -3304,6 +3340,7 @@ tacky::type tacky_calls {
                 $self SendJmi $from $sid [$self BuildJmiMessage $from reject $sid 0 0 expired 1]
                 return
             }
+            $self DropDirect $ours cancel
             $self Finish $ours unanswered tie-break
         }
 
@@ -3355,9 +3392,19 @@ tacky::type tacky_calls {
     method HandleJmiRinging {stanza sid from} {
         if {![dict exists $Calls $sid]} return
         set call [dict get $Calls $sid]
+        # A device that starts ringing once another took the direct start: no
+        # <proceed/> of that one told it, so we do.
+        if {[dict get $call direct] == 2 && [jid matches-bare $from [dict get $call peer]]
+                && [jid resource $from] ne "" && $from ne [dict get $call peer]} {
+            $self SendJmi $from $sid [$self BuildJmiMessage $from retract $sid 0 0 cancel]
+            return
+        }
         if {[dict get $call state] ne "proposed"
                 || ![dict get $call initiator]} return
-        if {![$self PeerMatches $sid $from]} return
+        if {![$self JmiPeerMatches $sid $from]} return
+        if {[dict get $call direct] == 1 && $from ni [dict get $call direct_rang]} {
+            dict set Calls $sid direct_rang [linsert [dict get $call direct_rang] end $from]
+        }
         # The state stays proposed, so this is the only trace `list` has.
         dict set Calls $sid peer_ringing 1
         $client emit calls <Ringing> -sid $sid
@@ -3401,7 +3448,8 @@ tacky::type tacky_calls {
             return
         }
         if {$state eq "proposed" && [dict get $call initiator]} {
-            if {![$self PeerMatches $sid $from]} return
+            if {![$self JmiPeerMatches $sid $from]} return
+            if {[dict get $call direct] == 1 && ![$self DirectProceeds $sid $stanza $from]} return
             dict set Calls $sid peer $from
             dict set Calls $sid state proceeded
             $self ArmSetupTimer $sid
@@ -3411,6 +3459,209 @@ tacky::type tacky_calls {
                 [xsearch $stanza proceed -ns urn:xmpp:jingle-message:0 -get node]
             $client extdisco fetch -command [mymethod StartOutgoingMedia $sid]
         }
+    }
+
+    # -- The direct start (since 1.4.3) -----------------------------------
+    #
+    # XEP-0353 speaks of the "(intentionally) missing discovery of this
+    # protocol", so a contact whose devices announce Jingle calls and not
+    # urn:xmpp:jingle-message:0 can be called (caps callable): it may answer
+    # a <propose/> without having said so, or not know it at all. So the call
+    # starts as any does, with the <propose/>, and when nothing answers it
+    # for DIRECT_START_MS -- no <ringing/>, <proceed/> or <reject/> -- the
+    # session-initiate goes to the contact's best device that takes calls
+    # (DirectResource). Never where some device of the contact announces
+    # XEP-0353: that one is asked and waited for as ever, as is a contact
+    # with nothing online, a phone the push has yet to wake.
+    #
+    # Until the accept the call stays `proposed` (`direct` 1), its peer that
+    # device: the ring goes on to run out at its time, and the <propose/>
+    # stands, since a device may still answer that one. What comes then:
+    #   - its session-accept takes the call (DirectTaken): from there it is a
+    #     call like any other, and a device that rang for the <propose/>, or
+    #     starts to later, gets a <retract/> of its own, no <proceed/> of the
+    #     taker's having told it. Not the bare JID: the archive would say to
+    #     the contact's other devices that they missed a call they took.
+    #   - a late <proceed/> from another device: the person answered there,
+    #     so the direct session is ended (<cancel/>) and the call goes to
+    #     that device, with a peer connection of its own (DropDirect).
+    #   - one from the same device, which so knows both: before the
+    #     session-initiate went out, that is a proceed like any; after it,
+    #     the session is the one the device is taking, if it acknowledged it,
+    #     and else started afresh once it has refused it (OnDirectAck).
+    #   - a hangup, a <reject/>, a ring that ran out or our losing a
+    #     tie-break: the direct session is ended, and the rest is as for any
+    #     proposed call, the <retract/> stopping whatever rings.
+    #   - the device refusing the session-initiate with an error (it wants a
+    #     <proceed/> of its own first, say): the call waits on, as proposed.
+    #   - its session-terminate: the call's end, declined or failed, but for
+    #     a fault of its own while another device rings (DirectRefused).
+    # One row and one end, whatever was tried: the sid is the same.
+    #
+    # OMEMO: no <proceed/>, so no device of the peer's to seal for. The
+    # session goes out as to any peer that announced none, encryption
+    # `none`, and a peer whose calls were sealed before is warned about
+    # (OpenFingerprints). A device that does announce one, in its late
+    # proceed, is held to it: its accept has to be sealed. Nor is there a
+    # SAS commitment, whose nonces the two JMI messages carry: the SAS is
+    # the older seven.
+    method ArmDirectStart {sid} {
+        if {![dict exists $Calls $sid]} return
+        set call [dict get $Calls $sid]
+        if {[dict get $call matrix]
+                || [$self DirectResource [dict get $call peer] [dict get $call video_local]] eq ""} return
+        dict set Calls $sid direct_timer \
+            [tacky::clock after $DIRECT_START_MS [mymethod DirectStart $sid]]
+    }
+
+    # The full JID a direct start goes to: of the contact's devices online
+    # whose caps have what a call needs (caps CALL_FEATURES), for a video
+    # call one that takes video first, then the highest priority. "" when
+    # there is none, or when any device announces XEP-0353.
+    method DirectResource {bare video} {
+        if {[catch {$client presence resources -jid $bare} resources]} { return "" }
+        set best ""
+        set bestRank {}
+        dict for {res entry} $resources {
+            set have [dict getdef $entry client features {}]
+            if {"urn:xmpp:jingle-message:0" in $have} { return "" }
+            if {$res eq "" || [llength [calls_lsubtract $::tacky_caps::CALL_FEATURES $have]]} continue
+            set rank [list [expr {$video && "urn:xmpp:jingle:apps:rtp:video" in $have}] \
+                [dict getdef $entry priority 0]]
+            if {$best eq "" || [lindex $rank 0] > [lindex $bestRank 0]
+                    || ([lindex $rank 0] == [lindex $bestRank 0]
+                        && [lindex $rank 1] > [lindex $bestRank 1])} {
+                set best $res
+                set bestRank $rank
+            }
+        }
+        if {$best eq ""} { return "" }
+        return [jid bare $bare]/$best
+    }
+
+    # DIRECT_START_MS after the <propose/>: nothing answered. Asked again
+    # which device: one that announces XEP-0353 may have come online since.
+    method DirectStart {sid} {
+        if {![dict exists $Calls $sid]} return
+        dict unset Calls $sid direct_timer
+        set call [dict get $Calls $sid]
+        if {[dict get $call state] ne "proposed" || [dict get $call peer_ringing]} return
+        set to [$self DirectResource [dict get $call peer] [dict get $call video_local]]
+        if {$to eq ""} return
+        jlog inform "call $sid: no answer to the propose, starting the session with $to directly"
+        dict set Calls $sid peer $to
+        dict set Calls $sid direct 1
+        $client extdisco fetch -command [mymethod DirectMedia $sid [dict get $call direct_try]]
+    }
+
+    # The ICE servers of direct start $try are in: a start given up
+    # meanwhile, or taken over by a proceed, has no use for them.
+    method DirectMedia {sid try iceServers} {
+        if {![$self DirectLive $sid $try]} return
+        $self StartOutgoingMedia $sid $iceServers
+    }
+
+    method DirectLive {sid try} {
+        expr {[dict exists $Calls $sid] && [dict get $Calls $sid direct] == 1
+              && [dict get $Calls $sid direct_try] == $try}
+    }
+
+    # A JMI message of our proposed call from any of the contact's devices:
+    # a direct start has latched the peer to one, the <propose/> has not.
+    method JmiPeerMatches {sid from} {
+        if {[$self PeerMatches $sid $from]} { return 1 }
+        expr {[dict exists $Calls $sid] && [dict get $Calls $sid direct] == 1
+              && [jid valid $from] && [jid matches-bare $from [dict get $Calls $sid peer]]}
+    }
+
+    # The direct start is given up, and the call is a proposed one again,
+    # as it was: its peer connection closed, the session, if its initiate
+    # went out, ended with $reason ("" where the device has none to end).
+    # What is the call's and not the session's stays.
+    method DropDirect {sid reason} {
+        if {![dict exists $Calls $sid] || [dict get $Calls $sid direct] != 1} return
+        if {[dict get $Calls $sid jingle] && $reason ne ""} {
+            $self SendTerminate $sid [dict get $Calls $sid peer] $reason
+        }
+        $self TeardownMedia $sid
+        $self CancelInterrupted $sid
+        $self CancelRestartWait $sid
+        $self CancelMediaWatch $sid
+        set call [dict get $Calls $sid]
+        set again [$self NewCallDict [jid bare [dict get $call peer]] 1 proposed [dict get $call video_local]]
+        foreach key {ring_timer started_ts had_video peer_ringing gateway held audio_muted video_muted
+                screen vsource sas_nonce sas_cert sas_cert_fp} {
+            dict set again $key [dict get $call $key]
+        }
+        dict set again direct_try [expr {[dict get $call direct_try] + 1}]
+        dict set Calls $sid $again
+    }
+
+    # The answer to direct start $try's session-initiate.
+    method OnDirectAck {sid try stanza} {
+        if {![$self DirectLive $sid $try]} return
+        set proceed [dict get $Calls $sid direct_proceed]
+        set from [dict get $Calls $sid peer]
+        if {[xsearch $stanza -get @type] ne "error"} {
+            dict set Calls $sid direct_acked 1
+            if {$proceed ne ""} { $self DirectProceeds $sid $proceed $from }
+            return
+        }
+        jlog inform "call $sid: $from refused the session started directly ([lindex [xsearch $stanza error * -gather tag] 0])"
+        $self DropDirect $sid ""
+        if {$proceed ne ""} { $self HandleJmiProceed $proceed $sid $from }
+    }
+
+    # A <proceed/> during a direct start: 1 when the call goes on from it as
+    # from any, the direct start given up; 0 when it is the direct session
+    # that goes on, or waits for its ack.
+    method DirectProceeds {sid stanza from} {
+        set call [dict get $Calls $sid]
+        if {$from ne [dict get $call peer] || ![dict get $call jingle]} {
+            $self DropDirect $sid cancel
+            return 1
+        }
+        if {![dict get $call direct_acked]} {
+            dict set Calls $sid direct_proceed $stanza
+            return 0
+        }
+        # Our nonce was not revealed in the initiate, so the proceed's is
+        # not noted: no commitment on this call.
+        $self NoteAnnouncedDevice $sid \
+            [xsearch $stanza proceed -ns urn:xmpp:jingle-message:0 -get node]
+        $self DirectTaken $sid
+        return 0
+    }
+
+    # The direct session is the call now: what the setup watch times, and
+    # over for every other device that rang.
+    method DirectTaken {sid} {
+        dict set Calls $sid direct 2
+        if {[dict get $Calls $sid state] eq "proposed"} { dict set Calls $sid state proceeded }
+        $self ArmSetupTimer $sid
+        set peer [dict get $Calls $sid peer]
+        foreach full [dict get $Calls $sid direct_rang] {
+            if {$full eq $peer} continue
+            $self SendJmi $full $sid [$self BuildJmiMessage $full retract $sid 0 0 cancel]
+        }
+    }
+
+    # The device of a direct start ended the session before taking it. 1
+    # when the call goes on all the same: it could not take the call (a
+    # fault), and another device is ringing for the <propose/>.
+    method DirectRefused {sid jingle} {
+        set call [dict get $Calls $sid]
+        if {[dict get $call direct] != 1} { return 0 }
+        if {![llength [lsearch -all -inline -not -exact [dict get $call direct_rang] [dict get $call peer]]]} {
+            return 0
+        }
+        foreach tag [xsearch $jingle reason * -gather tag] {
+            if {$tag in $FAULTS} {
+                $self DropDirect $sid ""
+                return 1
+            }
+        }
+        return 0
     }
 
     # Caller side: extdisco callback. Builds the pc with whatever ICE
@@ -3492,7 +3743,8 @@ tacky::type tacky_calls {
         # (outcome busy, since 1.3.0; declined before), <timeout/> a ring
         # that ran out there, which nobody declined.
         if {$state eq "proposed" && [dict get $call initiator]} {
-            if {![$self PeerMatches $sid $from]} return
+            if {![$self JmiPeerMatches $sid $from]} return
+            $self DropDirect $sid cancel
             set child [xsearch $stanza reject -ns urn:xmpp:jingle-message:0 -get node]
             if {[xsearch $child tie-break -get node] ne ""} {
                 $self Finish $sid unanswered tie-break
@@ -3775,7 +4027,9 @@ tacky::type tacky_calls {
     #   outgoing (our propose): the peer's <reject/> declined (unanswered
     #     for <timeout/> or <tie-break/>), our <retract/> unanswered, a
     #     <finish/> after the peer's <proceed/> ended with the span between
-    #     them (failed for a fault, FAULTS), without one unanswered;
+    #     them (failed for a fault, FAULTS); without one, ended too, its
+    #     length unknown (0): only a session both sides had is finished, and
+    #     one with no proceed was started directly ("The direct start");
     #   incoming (the peer's propose): our other device's <proceed/>,
     #     <accept/> other_device, its <reject/> declined with reason
     #     other_device, as the ring here ends live;
@@ -3859,8 +4113,10 @@ tacky::type tacky_calls {
                 if {$own} {
                     # Our caller's word to a second resource of the peer that
                     # proceeded late (HandleJmiProceed): the call went on.
+                    # So too the word to one that rang after a direct start
+                    # was taken, which no <proceed/> names (answered_by "").
                     set by [dict getdef $e answered_by ""]
-                    if {[jid resource $to] ne "" && $by ne "" && [jid norm $to] ne $by} return
+                    if {[jid resource $to] ne "" && [jid norm $to] ne $by} return
                     dict set e dir out
                     if {[dict get $e end] eq ""} {
                         dict set e end [list unanswered "" $at]
@@ -3911,7 +4167,7 @@ tacky::type tacky_calls {
             if {$outcome in {finished failed}} {
                 set answered [dict get $e answered]
                 if {$outcome eq "finished"} {
-                    set outcome [expr {$answered eq "" ? "unanswered" : "ended"}]
+                    set outcome ended
                 }
                 if {$answered ne ""} {
                     set duration [expr {max(0, ($at - $answered) / 1000)}]
@@ -5075,6 +5331,7 @@ tacky::type tacky_calls {
             return
         }
         dict set Calls $sid accepted 1
+        if {[dict get $Calls $sid direct] == 1} { $self DirectTaken $sid }
         dict set Calls $sid remote_jingle $jingle
         $self NoteContents $sid $jingle
         $self NoteRemoteIce $sid $jingle
@@ -5397,6 +5654,7 @@ tacky::type tacky_calls {
     method HandleSessionTerminate {stanza jingle sid from} {
         # The sender was checked before anything was acked (OnJingleIq).
         $self AckIq $stanza
+        if {[$self DirectRefused $sid $jingle]} return
         $self TeardownMedia $sid
         # The peer's <reason/> child names why (XEP-0166 §7.4): one of
         # FAULTS fails the call; otherwise a peer that ends a call it never
@@ -5537,6 +5795,8 @@ tacky::type tacky_calls {
     }
 
     method RetractProposed {sid peer} {
+        $self DropDirect $sid cancel
+        set peer [jid bare $peer]
         $self SendJmi $peer $sid [$self BuildJmiMessage $peer retract $sid 0]
         $self Finish $sid unanswered
     }
@@ -5659,6 +5919,8 @@ tacky::type tacky_calls {
         dict unset SdpErrors $sid
         if {![dict exists $Calls $sid]} return
         set timer [dict get $Calls $sid ring_timer]
+        if {$timer ne ""} { tacky::clock after cancel $timer }
+        set timer [dict getdef $Calls $sid direct_timer ""]
         if {$timer ne ""} { tacky::clock after cancel $timer }
         set reneg [dict get $Calls $sid reneg]
         if {$reneg ne "" && [dict exists $reneg timer]} { tacky::clock after cancel [dict get $reneg timer] }

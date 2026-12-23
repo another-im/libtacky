@@ -1029,6 +1029,19 @@ test chatlist-callable-with-jingle-caps {a contact whose resource resolved to th
         by_jid [c chatlist get] callable
     } -result {alice@example.com 1}
 
+test chatlist-callable-without-jingle-message {a contact whose caps hold Jingle calls and not XEP-0353, which a client need not announce, is callable (issue #133)} \
+    {*}$chatlist_common \
+    -body {
+        roster_insert alice@example.com name Alice
+        set disco [calling_disco]
+        dict set disco children [lmap k [dict get $disco children] {
+            if {[xsearch $k -get @var] eq "urn:xmpp:jingle-message:0"} continue
+            set k
+        }]
+        presence_with_caps alice@example.com/pc $disco
+        by_jid [c chatlist get] callable
+    } -result {alice@example.com 1}
+
 test chatlist-callable-text-only-client {a contact whose caps hold no Jingle is not} \
     {*}$chatlist_common \
     -body {

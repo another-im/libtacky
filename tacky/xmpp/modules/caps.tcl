@@ -436,15 +436,17 @@ tacky::type tacky_caps {
 
     # -- what a peer can do -------------------------------------------------
 
-    # What a peer has to advertise before calls.tcl can ring it: the JMI
-    # propose to the bare JID, the Jingle IQs, an RTP audio description and
-    # the ICE-UDP transport they ride on. Less than this client advertises:
-    # video is optional, and the DTLS var is not demanded because jinglesdp
+    # What a peer has to advertise before calls.tcl can call it: the Jingle
+    # IQs, an RTP audio description and the ICE-UDP transport they ride on.
+    # Less than this client advertises: XEP-0353's var is not demanded, since
+    # that protocol leaves its discovery out on purpose and a session can be
+    # started without it (calls.tcl, "The direct start"; since 1.4.3), video
+    # is optional, and the DTLS var is not demanded because jinglesdp
     # treats the fingerprint as optional, so a peer that omits the var but
     # sends one still connects.
     typevariable CALL_FEATURES {
         urn:xmpp:jingle:1 urn:xmpp:jingle:apps:rtp:1 urn:xmpp:jingle:apps:rtp:audio
-        urn:xmpp:jingle:transports:ice-udp:1 urn:xmpp:jingle-message:0
+        urn:xmpp:jingle:transports:ice-udp:1
     }
 
     # Whether one online resource of a bare JID resolved to caps holding
