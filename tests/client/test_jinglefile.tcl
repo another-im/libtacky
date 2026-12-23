@@ -591,7 +591,69 @@ test jinglefile-upload-failure-no-device-says-so {a failed upload to a contact w
     }
     tacky setting set -key file_direct_fallback -value ""
     set out
-} -result {0 1 {send_direct: no device of romeo@montague.lit can take the file directly now} 0 1 {send_direct: no device of romeo@montague.lit can take the file directly now}}
+} -result {0 1 {send_direct: offline, no device of romeo@montague.lit is online} 0 1 {send_direct: offline, no device of romeo@montague.lit is online}}
+
+# Issue #122. Each case: what the <Status> of an upload that failed says of
+# the direct way, and send_direct's errorcode and first word.
+proc ::ftt::direct_refusal {n} {
+    set ts [c message send_file -chat $::ftt::RBARE -path [::ftt::write_file why.bin $n]]
+    c file Abort $ts failed "HTTP 500"
+    update
+    set st [lindex [::ftt::events c message <Status>] end]
+    set code [catch {c message send_direct -chat $::ftt::RBARE -id [row_id_of c $::ftt::RBARE $ts]} err opts]
+    list [dict get $st -direct] [dict getdef $st -direct_reason -] [dict getdef $st -direct_limit -] \
+        $code [dict getdef $opts -errorcode ""] [lindex [split [string map {{send_direct: } {}} $err] ,] 0]
+}
+
+test jinglefile-direct-refusal-names-its-reason {a failed upload's <Status> and send_direct say why no device can take the file directly: offline, unknown (its caps not resolved), unsupported (resolved without XEP-0234, or no caps at all) or too-large with the limit} \
+    {*}$::ftt::common -body {
+    ::ftt::contacts
+    tacky setting set -key file_transfer_p2p -value 0
+    tacky setting set -key file_direct_fallback -value 0
+    set max $::tacky_jinglefile::IBB_MAX
+    set ::tacky_jinglefile::IBB_MAX 500
+    try {
+        set out [list [::ftt::direct_refusal 1000]]
+        c conn feed [j presence -from $::ftt::RBARE/nocaps]
+        lappend out [::ftt::direct_refusal 1000]
+        ::ftt::give_caps c $::ftt::RBARE/plain {urn:xmpp:ping}
+        lappend out [::ftt::direct_refusal 1000]
+        ::ftt::give_caps c $::ftt::RFULL $::ftt::FEATS_IBB
+        lappend out [::ftt::direct_refusal 1000]
+        c conn feed [j presence -from $::ftt::RBARE/new {
+            j c -ns http://jabber.org/protocol/caps -hash sha-1 -node http://new.example -ver AAAAAAAAAAAAAAAAAAAAAAAAAAA=
+        }]
+        lappend out [::ftt::direct_refusal 1000]
+        join $out \n
+    } finally {
+        set ::tacky_jinglefile::IBB_MAX $max
+        tacky setting set -key file_direct_fallback -value ""
+    }
+} -result [join {
+    {0 offline - 1 {TACKY MESSAGE SEND_DIRECT offline} offline}
+    {0 unsupported - 1 {TACKY MESSAGE SEND_DIRECT unsupported} unsupported}
+    {0 unsupported - 1 {TACKY MESSAGE SEND_DIRECT unsupported} unsupported}
+    {0 too-large 500 1 {TACKY MESSAGE SEND_DIRECT too-large 500} too-large}
+    {0 unknown - 1 {TACKY MESSAGE SEND_DIRECT unknown} unknown}
+} \n]
+
+test jinglefile-direct-refusal-under-omemo {in an OMEMO chat a file over JET_MAX is too-large whichever device, one offline or unknown too, and a device without JET is unsupported} -constraints omemoBuilt \
+    {*}$::ftt::common -body {
+    ::ftt::contacts
+    c omemo set_enabled -jid $::ftt::RBARE -value 1
+    set max $::tacky_jinglefile::JET_MAX
+    set ::tacky_jinglefile::JET_MAX 2000
+    try {
+        set out [list [c message DirectRefusal $::ftt::RBARE 3000] [c message DirectRefusal $::ftt::RBARE 1000]]
+        ::ftt::give_caps c $::ftt::RBARE/nojet $::ftt::FEATS_DC
+        lappend out [c message DirectRefusal $::ftt::RBARE 3000]
+        ::ftt::give_caps c $::ftt::RFULL [list {*}$::ftt::FEATS_DC \
+            urn:xmpp:jingle:jet:0 urn:xmpp:jingle:jet-omemo:0]
+        lappend out [c message DirectRefusal $::ftt::RBARE 3000]
+    } finally {
+        set ::tacky_jinglefile::JET_MAX $max
+    }
+} -result {{too-large 2000} offline unsupported {too-large 2000}}
 
 test jinglefile-upload-failure-no-offer-in-a-room-or-to-a-gateway {a room's failed upload and a gateway user's carry no -direct: no direct path there is offered} \
     {*}$::ftt::common -body {

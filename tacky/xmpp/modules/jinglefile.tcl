@@ -507,6 +507,40 @@ tacky::type tacky_jinglefile {
         return $best
     }
 
+    # Why `target` names no device for the same arguments, as {WORD ?LIMIT?}:
+    #   offline      no device of theirs is online
+    #   unknown      one is whose features are not known yet (its caps are
+    #                still asked): it may be able to
+    #   unsupported  none online takes a file directly (in an OMEMO chat,
+    #                encrypted)
+    #   too-large    one would take a file of at most LIMIT bytes: IBB_MAX
+    #                where only IBB is left, JET_MAX in an OMEMO chat, which
+    #                holds for every device and so is said of one offline or
+    #                unknown too (waiting for it would not help)
+    method refusal {bare size {encrypt 0}} {
+        set entries [$client presence resources -jid $bare]
+        set unknown 0
+        set limit 0
+        dict for {res entry} $entries {
+            set full $bare/$res
+            if {[dict get $entry client] eq ""} {
+                if {[$client presence capsVer $full] ne ""} { set unknown 1 }
+                continue
+            }
+            if {![llength [$self Transports $full 0]] || ($encrypt && ![$self CanJet $full])} continue
+            set max [expr {[llength [$self Transports $full [expr {$IBB_MAX + 1}]]] ? $JET_MAX : $IBB_MAX}]
+            if {$encrypt} { set max [expr {min($max, $JET_MAX)}] }
+            set limit [expr {max($limit, $max)}]
+        }
+        if {$limit && !$unknown} { return [list too-large $limit] }
+        if {$encrypt && $size > $JET_MAX && [$self HaveJet]
+                && ($limit || $unknown || ![dict size $entries])} {
+            return [list too-large $JET_MAX]
+        }
+        if {$unknown} { return unknown }
+        return [expr {[dict size $entries] ? "unsupported" : "offline"}]
+    }
+
     # {priority show idle} of a resource's presence entry, each larger for a
     # device likelier to see an offer: the priority as given (0 if none),
     # the show (available and chat 3, away 2, dnd 1, xa 0), and not idle

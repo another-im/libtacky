@@ -9088,9 +9088,8 @@ tacky::type tacky_message {
     # oneself, a stranger, a user of a gateway (XEP-0100: Telegram's,
     # Matrix's), whose files a device of theirs never takes --, "1" when
     # a device of the contact can take a file of $size now
-    # (DirectTarget), "0" when none can (none online, or none taking
-    # XEP-0234; in an OMEMO chat none taking JET). Nothing waits for a
-    # device to come online: a direct send needs one there.
+    # (DirectTarget), "0" when none can (DirectRefusal says why). Nothing
+    # waits for a device to come online: a direct send needs one there.
     method DirectOffer {chatJid size} {
         if {[IsMucChatJid $chatJid] || [$self IsSelfChat $chatJid]} { return "" }
         if {[string first @ $chatJid] < 0 || [string first / $chatJid] >= 0} { return "" }
@@ -9100,6 +9099,26 @@ tacky::type tacky_message {
             return ""
         }
         expr {[$self DirectTarget $chatJid $size 1] ne "" ? 1 : 0}
+    }
+
+    # Why DirectOffer answers 0, as jinglefile `refusal` has it: offline,
+    # unknown, unsupported or {too-large LIMIT}.
+    method DirectRefusal {chatJid size} {
+        lassign [$self DeriveAddressing $chatJid] msgType
+        set encrypt [expr {[$self OutgoingEncMode $chatJid $msgType] eq "omemo"}]
+        return [$client jinglefile refusal [jid bare $chatJid] $size $encrypt]
+    }
+
+    # DirectOffer as a failed upload's <Status> says it: {} or -direct,
+    # with 0 the reason and, when the size is it, the limit in bytes.
+    method DirectStatus {chatJid size} {
+        set offer [$self DirectOffer $chatJid $size]
+        if {$offer eq ""} { return {} }
+        if {$offer} { return {-direct 1} }
+        lassign [$self DirectRefusal $chatJid $size] word limit
+        set out [list -direct 0 -direct_reason $word]
+        if {$limit ne ""} { lappend out -direct_limit $limit }
+        return $out
     }
 
     # Whether this build can PUT a file itself: the backend's transfer backend
@@ -9197,8 +9216,10 @@ tacky::type tacky_message {
     # send that fails too leaves the row failed with the upload's words.
     # Refused (an error) for a row that is no failed file of ours with
     # its file on this device, an album, and a chat no device of which
-    # can take it now (DirectOffer: a room, a gateway's user, a stranger,
-    # a contact with no capable device online).
+    # can take it now: errorcode {TACKY MESSAGE SEND_DIRECT WORD ?LIMIT?}
+    # with DirectRefusal's word (unsupported where DirectOffer is "": a
+    # room, a gateway's user, a stranger), which the error's own words
+    # begin with after `send_direct: `, as a host gets those alone.
     tackymethod send_direct {args} {
         set args [$self RowArgs $args]
         array set opts {-chat "" -timestamp ""}
@@ -9219,8 +9240,19 @@ tacky::type tacky_message {
             error "send_direct: the file is not on this device"
         }
         set size [file size $path]
-        if {[$self DirectOffer $chatJid $size] ne "1"} {
-            error "send_direct: no device of [jid bare $chatJid] can take the file directly now"
+        set offer [$self DirectOffer $chatJid $size]
+        if {$offer ne "1"} {
+            set why unsupported
+            if {$offer ne ""} { set why [$self DirectRefusal $chatJid $size] }
+            lassign $why word limit
+            set bare [jid bare $chatJid]
+            return -code error -errorcode [list TACKY MESSAGE SEND_DIRECT {*}$why] \
+                "send_direct: $word, [switch -- $word {
+                    offline { string cat "no device of $bare is online" }
+                    unknown { string cat "what the devices of $bare can take is not known yet" }
+                    too-large { string cat "$bare can take at most $limit bytes directly" }
+                    default { string cat "no device of $bare can take a file directly" }
+                }]"
         }
         set target [$self DirectTarget $chatJid $size 1]
         set oid [dict get $row own_id]
@@ -9710,14 +9742,14 @@ tacky::type tacky_message {
     # stopped (`file cancel`: the file module's word is `cancelled`) has
     # fail_reason `cancelled`: no failure to show them. retry_upload takes
     # either.
-    method FailUpload {chatJid oid ts {text ""} {direct ""}} {
+    # $direct: what the <Status> says of a direct send (DirectStatus).
+    method FailUpload {chatJid oid ts {text ""} {direct {}}} {
         # Told only when a row changed: one retracted or moved on meanwhile
         # is not failed now.
         set reason [expr {$text eq "cancelled" ? "cancelled" : "upload"}]
         if {![$messagestore markUploadFailed $chatJid $oid $text $reason]} return
         set extra [expr {$text ne "" ? [list -error $text] : {}}]
-        # Whether `send_direct` can send it (DirectOffer), when asked.
-        if {$direct ne ""} { lappend extra -direct $direct }
+        lappend extra {*}$direct
         $client emit message <Status> -jid $chatJid \
             -timestamp $ts -server_status failed -fail_reason $reason {*}$extra
         # A forward's file that was holding later sends (Held) failed.
@@ -9732,8 +9764,8 @@ tacky::type tacky_message {
     # once -- never again after a direct send that fell back to it
     # ($direct 0) -- when file_direct_fallback is on (DirectFallback, the
     # default); else, and where no device can take it, the row fails with
-    # its <Status> saying whether `send_direct` can still send it
-    # (DirectOffer).
+    # its <Status> saying whether `send_direct` can still send it, and
+    # why not (DirectStatus).
     method OnUploadDone {chatJid oid ts path att encMode direct url {text ""}} {
         if {$url eq "" && $direct && $text ne "cancelled" && $path ne "" && [file isfile $path]} {
             set size [file size $path]
@@ -9747,7 +9779,7 @@ tacky::type tacky_message {
                     return
                 }
             }
-            $self FailUpload $chatJid $oid $ts $text [$self DirectOffer $chatJid $size]
+            $self FailUpload $chatJid $oid $ts $text [$self DirectStatus $chatJid $size]
             return
         }
         $self OnUploaded $chatJid $oid $ts $att $encMode $url $text
