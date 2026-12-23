@@ -1415,6 +1415,42 @@ test storage-lock-refused-on-plaintext {a plaintext store has nothing to lock wi
             [tacky storage info]
     } -result {1 {storage is plaintext} plaintext 1 {storage is not unlocked} 1 {storage is plaintext} {status plaintext slots {} hardware {} autolock 0 lockedBy {} autolockVerified 1 split 0 tier none mainSlots {} mainHardware {}}}
 
+test storage-conn-words-said-while-locked-are-kept \
+    {conn set_active and set_online while the store is locked, at the start or by lock, are no error and reach the clients the unlock builds; -acc reaches that account alone; the other fan-outs answer 0, a value that is no boolean is still refused (issue #116)} \
+    -setup {
+        storagetest_stub_tacky
+        rename conn _real_conn
+        rename mock_conn conn
+        lassign [storagetest_newdirs] cfg data cache
+        set opts [list -media-backend remote -transient 0 -config-dir $cfg -data-dir $data -cache-dir $cache]
+        tacky_type create ::t {*}$opts
+        t storage encrypt -passphrase pw
+        t account add -acc a@example.com
+        t account add -acc b@example.com
+        t destroy
+        tacky_type create ::t {*}$opts
+    } -cleanup {
+        t destroy
+        storagetest_unstub_tacky
+        rename conn mock_conn
+        rename _real_conn conn
+        file delete -force $cfg
+    } -body {
+        set out {}
+        lappend out [t storage status] [t conn set_active -active 0] [t conn set_online -online 0] \
+            [t conn network_changed] [t conn suspend] [t conn resume] \
+            [catch {t conn set_active -active perhaps}] [catch {t conn set_active -acc a@example.com -active perhaps}] \
+            [t active] [t online]
+        t storage unlock -passphrase pw
+        lappend out [[t client a@example.com] active] [[t client b@example.com] active]
+        t storage lock
+        t conn set_online -online 1
+        t conn set_active -active 1
+        t conn set_active -acc B@example.com -active 0
+        t storage unlock -passphrase pw
+        lappend out [t active] [[t client a@example.com] active] [[t client b@example.com] active]
+    } -result {locked 0 0 0 0 0 1 1 0 0 0 0 1 1 0}
+
 test storage-lock-destroys-live-clients {lock destroys every client: a session with nowhere to write is worse than none} \
     -setup {
         storagetest_stub_tacky
