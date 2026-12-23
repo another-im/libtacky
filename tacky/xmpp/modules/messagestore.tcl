@@ -995,6 +995,12 @@ tacky::type tacky_messagestore {
         $self Page [list $rows [expr {$holed ? 1 : 0}]]
     }
 
+    # Whether any message of $jid is in a thread.
+    method hasThreads {jid} {
+        $db exists {SELECT 1 FROM chat_message
+            WHERE account_id = $account AND chat_jid = $jid AND thread != ''}
+    }
+
     # The chat's XEP-0201 threads, newest activity first: dicts {thread parent
     # count first_ts last_ts root_ts recent unread title}, root_ts "" when the
     # thread id names no stored message of the chat (message.tcl `threads`

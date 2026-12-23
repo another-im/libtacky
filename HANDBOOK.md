@@ -1436,7 +1436,7 @@ Events:
 - `<Retracted>`: A message was retracted. The row stays, reading as retracted (the host's "Message retracted"); with `preserve_history` on (the default since 1.1.3) what it said is kept as its revisions (`message revisions`, `Message.has_history`); off, nothing of it is. No message is ever removed by a retraction.
 - `<Status>`: A message's send or receipt state changed.
 - `<Tail>`: A chat's newest stamp.
-- `<Threads>`: Since 1.4.0. What `message threads` answers for a chat changed: a message stored in one of its threads, a thread's title learnt, a thread read. Coalesced, once per chat for a burst. A message on the timeline is told by \<New\> alone.
+- `<Threads>`: Since 1.4.0. What `message threads` answers for a chat changed: a message stored in one of its threads, a thread's title learnt, a thread read, or (since 1.4.3) the chat's read point moved, by another device's read or a send too, in a chat that has threads. Coalesced, once per chat for a burst. A message on the timeline is told by \<New\> alone.
 - `<UploadNeeded>`: The host should upload a file itself (browser).
 
 ## muc

@@ -12940,6 +12940,27 @@ test message-threads-told-when-a-threaded-row-lands {a row stored in a thread is
         list $a $::_thr
     } -result {0 1}
 
+# Issue #103: another device's XEP-0490 item (mds.tcl, through
+# AdvanceOwnRead) moved what `threads` answers and nothing said so.
+test message-threads-told-when-the-read-point-moves {the chat's read point moved with no thread read here (another device's read, twice in a burst) is told as <Threads> once, with the counts gone by then; a move that changes nothing, and a chat with no thread, tell none} \
+    {*}$msg_common -body {
+        msg_store [list [msg_msg timestamp 1000000 body g1 server_id s1] \
+                        [msg_msg timestamp 2000000 body a1 server_id s2 thread A] \
+                        [msg_msg timestamp 3000000 body b1 server_id s3 thread B]]
+        msg_store [list [msg_msg chat_jid bob@example.com timestamp 1000000 body h server_id b1]]
+        update
+        set ::_thr {}
+        tacky listen message <Threads> {apply {{ev} { lappend ::_thr [dict get $ev -jid] }}}
+        $::_client message AdvanceOwnRead alice@example.com 2000000
+        $::_client message AdvanceOwnRead alice@example.com 3000000
+        $::_client message AdvanceOwnRead bob@example.com 1000000
+        update
+        set out [list $::_thr [lmap t [tacky message threads -acc $acc -chat alice@example.com] { dict get $t unread }]]
+        $::_client message AdvanceOwnRead alice@example.com 3000000
+        update
+        lappend out $::_thr
+    } -result {alice@example.com {0 0} alice@example.com}
+
 # ---- the legacy OMEMO profile and the share ------------------------------------
 #
 # The legacy profile has no envelope: `encrypt` takes the body text alone,

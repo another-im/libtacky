@@ -8904,7 +8904,7 @@
           }
         },
         "Threads": {
-          "doc": "Since 1.4.0. What `message threads` answers for a chat changed: a message stored in one of its threads, a thread's title learnt, a thread read. Coalesced, once per chat for a burst. A message on the timeline is told by <New> alone.",
+          "doc": "Since 1.4.0. What `message threads` answers for a chat changed: a message stored in one of its threads, a thread's title learnt, a thread read, or (since 1.4.3) the chat's read point moved, by another device's read or a send too, in a chat that has threads. Coalesced, once per chat for a burst. A message on the timeline is told by <New> alone.",
           "since": "1.4.0",
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account the event is about."},

@@ -6393,6 +6393,9 @@ tacky::type tacky_message {
     method AdvanceOwnRead {chatJid ts} {
         if {![$messagestore markOwnRead $chatJid $ts]} { return 0 }
         $client emit message <OwnRead> -jid $chatJid -timestamp $ts
+        # Its threads' unread counts moved with it, whoever moved it: our
+        # other device's XEP-0490 item, a send, a read here (issue #103).
+        if {[$messagestore hasThreads $chatJid]} { $self ThreadsTouched $chatJid }
         return 1
     }
 
@@ -14276,7 +14279,8 @@ tacky::type tacky_message {
     # What `threads` answers for a chat moved: a row stored in one of its
     # threads (messagestore:<Inserted> -threaded, a catch-up's too), a
     # thread's title learnt (LearnThreadTitle), a thread read
-    # (mark_own_read -thread). Told once per chat for a burst, at idle.
+    # (mark_own_read -thread), the read point of a chat with threads moved
+    # (AdvanceOwnRead). Told once per chat for a burst, at idle.
     variable ThreadsDue {}
 
     method ThreadsTouched {chatJid} {
