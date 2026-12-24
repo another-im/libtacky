@@ -445,7 +445,7 @@ tacky::type tacky_polls {
             set e [string trim [xsearch $t -get @emoji]]
             if {$e eq "" || [string length $e] > 16} continue
             set c [xsearch $t -get @count]
-            set c [expr {[string is entier -strict $c] && $c > 0 ? min(int($c), 1000000000) : 0}]
+            set c [expr {[::tacky::xmpp::isint $c] && $c > 0 ? min(int($c), 1000000000) : 0}]
             set voters {}
             foreach v [split [xsearch $t -get @voters] ,] {
                 if {[string trim $v] ne ""} { lappend voters [string trim $v] }

@@ -123,7 +123,7 @@ proc content::parse_live {msgNode} {
     if {$until eq ""} { return "" }
     set out [dict create live_until $until]
     set h [xsearch $node -get @heading]
-    if {[string is entier -strict $h] && $h >= 0 && $h < 360} { dict set out heading [expr {int($h)}] }
+    if {[::tacky::xmpp::isint $h] && $h >= 0 && $h < 360} { dict set out heading [expr {int($h)}] }
     if {[xsearch $node -get @stopped] in {1 true}} { dict set out live_stopped 1 }
     return $out
 }
@@ -164,7 +164,7 @@ proc content::service_body {service} {
         pin { return "$who pinned a message" }
         ttl {
             set p [dict getdef $attrs period 0]
-            if {![string is entier -strict $p] || $p == 0} { return "$who turned off auto-delete" }
+            if {![::tacky::xmpp::isint $p] || $p == 0} { return "$who turned off auto-delete" }
             return "$who set messages to auto-delete after [content::duration_words $p]"
         }
         screenshot { return "$who took a screenshot" }
@@ -212,7 +212,7 @@ proc content::cover_spoilers {text spans {aligned 1}} {
         if {[catch {dict getdef $s kind ""} kind] || $kind ne "spoiler"} continue
         set b [dict getdef $s begin ""]
         set e [dict getdef $s end ""]
-        if {!$aligned || ![string is entier -strict $b] || ![string is entier -strict $e]
+        if {!$aligned || ![::tacky::xmpp::isint $b] || ![::tacky::xmpp::isint $e]
                 || $b < 0 || $e <= $b || $e > [string length $text]} {
             return $SPOILER_COVER
         }
@@ -251,7 +251,7 @@ proc content::parse_spans {msgNode body fbRanges} {
         if {$kind ni {link spoiler}} continue
         set start [xsearch $child -get @start]
         set end [xsearch $child -get @end]
-        if {![string is entier -strict $start] || ![string is entier -strict $end]
+        if {![::tacky::xmpp::isint $start] || ![::tacky::xmpp::isint $end]
                 || $start < 0 || $end <= $start} continue
         set b [reply::map_offset $fbRanges $start]
         set e [reply::map_offset $fbRanges [expr {$end - 1}]]
@@ -286,7 +286,7 @@ proc content::LinkHref {link} {
 # shows, so it is not stripped.
 proc content::spans_fallback {msgNode body start end} {
     variable NS_SPANS
-    if {![string is entier -strict $start] || ![string is entier -strict $end]
+    if {![::tacky::xmpp::isint $start] || ![::tacky::xmpp::isint $end]
             || $start < 1 || $end > [string length $body] || $end <= $start} { return 0 }
     set node [lindex [xsearch $msgNode spans -ns $NS_SPANS] 0]
     if {$node eq ""} { return 0 }
@@ -294,7 +294,7 @@ proc content::spans_fallback {msgNode body start end} {
     foreach child [dict getdef $node children {}] {
         if {[dict get $child tag] ne "link"} continue
         set e [xsearch $child -get @end]
-        if {![string is entier -strict $e] || $e != $start} continue
+        if {![::tacky::xmpp::isint $e] || $e != $start} continue
         set href [LinkHref $child]
         if {$href ne "" && $text eq " ($href)"} { return 1 }
     }
@@ -336,7 +336,7 @@ proc content::parse_markup {msgNode body fbRanges} {
         if {$tag ni {span bcode bquote}} continue
         set start [markup_attr $child start]
         set end [markup_attr $child end]
-        if {![string is entier -strict $start] || ![string is entier -strict $end]
+        if {![::tacky::xmpp::isint $start] || ![::tacky::xmpp::isint $end]
                 || $start < 0 || $end <= $start} continue
         set b [reply::map_offset $fbRanges $start]
         set e [reply::map_offset $fbRanges [expr {$end - 1}]]

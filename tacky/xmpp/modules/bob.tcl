@@ -144,7 +144,7 @@ tacky::type tacky_bob {
             return {}
         }
         lassign $text mime b64 expires
-        if {![string is entier -strict $expires] || $expires <= [tacky::clock seconds]} {
+        if {![::tacky::xmpp::isint $expires] || $expires <= [tacky::clock seconds]} {
             catch {[$client store] commit [list [::tacky::core::storage::op_module_delete \
                 [$client account_id] bob $cid]]}
             return {}
@@ -170,7 +170,7 @@ tacky::type tacky_bob {
         }
         set b64 [binary encode base64 $bytes]
         set age [xsearch $node -get @max-age]
-        if {![string is entier -strict $age] || $age < 0 || $age > $BOB_MAX_AGE} {
+        if {![::tacky::xmpp::isint $age] || $age < 0 || $age > $BOB_MAX_AGE} {
             set age $BOB_MAX_AGE
         }
         # XEP-0231 §3: max-age 0 is not to be cached.
@@ -192,7 +192,7 @@ tacky::type tacky_bob {
         if {[catch {[$client store] module_prefix [$client account_id] bob} rows]} return
         foreach {cid value} $rows {
             set expires [lindex [encoding convertfrom utf-8 $value] 2]
-            if {![string is entier -strict $expires] || $expires <= $now} {
+            if {![::tacky::xmpp::isint $expires] || $expires <= $now} {
                 lappend ops [::tacky::core::storage::op_module_delete [$client account_id] bob $cid]
             }
         }

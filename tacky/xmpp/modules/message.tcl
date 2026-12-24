@@ -19563,7 +19563,7 @@ proc ParseMentions {msgNode wireBody fbRanges} {
         set b [xsearch $ref -get @begin]
         set e [xsearch $ref -get @end]
         set uri [xsearch $ref -get @uri]
-        if {![string is entier -strict $b] || ![string is entier -strict $e]
+        if {![::tacky::xmpp::isint $b] || ![::tacky::xmpp::isint $e]
                 || $b < 0 || $e <= $b || $e > $len} continue
         set uri [MentionUriFromWire $uri]
         if {$uri eq ""} continue
@@ -19629,7 +19629,7 @@ proc ParseExplicitMentions {msgNode wireBody fbRanges room} {
             set nb 0
             set ne 0
         } else {
-            if {![string is entier -strict $b] || ![string is entier -strict $e]
+            if {![::tacky::xmpp::isint $b] || ![::tacky::xmpp::isint $e]
                     || $b < 0 || $e <= $b || $e > $len} continue
             set nb [reply::map_offset $fbRanges $b]
             set ne [reply::map_offset $fbRanges [expr {$e - 1}]]
@@ -19859,7 +19859,7 @@ proc XmlTextMentions {raw mentions} {
     lmap m $mentions {
         if {![catch {dict size $m}]} {
             foreach k {begin end} {
-                if {![dict exists $m $k] || ![string is entier -strict [dict get $m $k]]} continue
+                if {![dict exists $m $k] || ![::tacky::xmpp::isint [dict get $m $k]]} continue
                 set at [dict get $m $k]
                 set n 0
                 foreach g $gone {
@@ -19893,7 +19893,7 @@ proc CaptionMentions {raw caption mentions} {
         set mentions [lmap m $mentions {
             if {![catch {dict size $m}] && !([dict getdef $m begin 0] == 0 && [dict getdef $m end 0] == 0)} {
                 foreach k {begin end} {
-                    if {[dict exists $m $k] && [string is entier -strict [dict get $m $k]]} {
+                    if {[dict exists $m $k] && [::tacky::xmpp::isint [dict get $m $k]]} {
                         dict set m $k [expr {[dict get $m $k] - $lead}]
                     }
                 }
@@ -19987,10 +19987,10 @@ proc CheckMentions {body mentions} {
             error "send: a mention is {begin B end E uri xmpp:...}, got \"$m\""
         }
         set uri [dict getdef $m uri ""]
-        if {$group && [string is entier -strict $b] && [string is entier -strict $e]
+        if {$group && [::tacky::xmpp::isint $b] && [::tacky::xmpp::isint $e]
                 && $b == 0 && $e == 0} {
             # No span: the group is named, no word of the body marked.
-        } elseif {![string is entier -strict $b] || ![string is entier -strict $e]
+        } elseif {![::tacky::xmpp::isint $b] || ![::tacky::xmpp::isint $e]
                 || $b < 0 || $e <= $b || $e > $len} {
             error "send: mention $b-$e is not a range of the body"
         }
@@ -20638,7 +20638,7 @@ proc ParseLocation {msgNode body} {
             return $loc
         }
     }
-    set num {[+-]?[0-9]+(?:\.[0-9]+)?}
+    set num {[+-]?[0-9]{1,9}(?:\.[0-9]{1,40})?}
     set re [string map [list N $num] {^geo:(N),(N)(?:,N)?((?:;[^;\s]*)*)$}]
     if {![regexp -nocase $re [string trim $body] -> lat lon params]} {
         return ""
@@ -20648,7 +20648,7 @@ proc ParseLocation {msgNode body} {
     foreach p [split [string range $params 1 end] ";"] {
         lassign [split $p =] k v
         if {[string tolower $k] eq "crs" && [string tolower $v] ne "wgs84"} { return "" }
-        if {[string tolower $k] eq "u" && [string is double -strict $v] && $v >= 0} {
+        if {[string tolower $k] eq "u" && [::tacky::xmpp::isdecimal $v] && $v >= 0} {
             set acc [expr {double($v)}]
         }
     }
@@ -20820,7 +20820,7 @@ proc ServiceCall {service} {
     set attrs [dict get $service attrs]
     set reason [dict getdef $attrs reason ""]
     set secs [dict getdef $attrs duration 0]
-    if {![string is entier -strict $secs] || $secs < 0} { set secs 0 }
+    if {![::tacky::xmpp::isint $secs] || $secs < 0} { set secs 0 }
     dict create type call direction in sid "" reason $reason \
         state [expr {$reason in {missed busy} ? "missed" : "ended"}] \
         duration_ms [expr {$reason in {missed busy} ? 0 : $secs * 1000}] \
@@ -21171,7 +21171,7 @@ proc ExtractSfsAttachments {msgNode {body ""}} {
             [xsearch $fs -get @disposition]]
         # The thumbnail sits on <file/> as it does in SIMS, and $fs has that
         # child where MergeThumbnail looks for it.
-        lappend atts [MergeThumbnail $msgNode $fs $att]
+        lappend atts [MergeThumbnail $msgNode $fs $att bobs]
     }
     return $atts
 }
@@ -21266,10 +21266,10 @@ proc ExtractSimsAttachments {msgNode {body ""}} {
         set hashes [hash_nodes [xsearch $ms file -get node]]
         if {[llength $hashes]} { dict set att hashes $hashes }
         set length [xsearch $ms file length -get body]
-        set disposition [expr {$sourceless && [string is entier -strict $length]
+        set disposition [expr {$sourceless && [::tacky::xmpp::isint $length]
             && $length > 0 ? "inline" : ""}]
         set att [MergeMediaKind $att $length $disposition]
-        lappend atts [MergeThumbnail $msgNode $ms $att]
+        lappend atts [MergeThumbnail $msgNode $ms $att bobs]
     }
     return $atts
 }
@@ -21289,7 +21289,7 @@ proc MergeFileMetadata {att fileNode} {
     if {$desc ne ""} { dict set att desc $desc }
     foreach key {width height} {
         set v [string trim [xsearch $fileNode $key -get body]]
-        if {[string is entier -strict $v] && $v > 0 && $v < 1000000} { dict set att $key $v }
+        if {[::tacky::xmpp::isint $v] && $v > 0 && $v < 1000000} { dict set att $key $v }
     }
     # XEP-0446 before 0.2 (and XEP-0449's examples): <dimensions>WxH</...>.
     if {[regexp {^\s*(\d{1,6})x(\d{1,6})\s*$} [xsearch $fileNode dimensions -get body] -> w h]
@@ -21317,7 +21317,7 @@ proc MergeFileMetadata {att fileNode} {
 # audio with a length is a note -- the reading both clients already made of
 # a length-bearing audio file from a client that marks nothing.
 proc MergeMediaKind {att length disposition} {
-    if {[string is entier -strict $length] && $length > 0} {
+    if {[::tacky::xmpp::isint $length] && $length > 0} {
         dict set att duration $length
     }
     if {[dict get $att kind] ne ""} { return $att }
@@ -21334,8 +21334,11 @@ proc MergeMediaKind {att length disposition} {
 # Put the stanza's XEP-0264 thumbnail on an attachment, if it has one we can
 # use. Left alone otherwise: a missing thumbnail is the normal case, and the
 # host derives one after downloading, from the bytes `file read` hands it.
-proc MergeThumbnail {msgNode ms att} {
-    set thumbs [xsearch $ms file thumbnail -ns urn:xmpp:thumbs:1]
+# The first 8 thumbnails of a file are looked at; $bobsVar is an array the
+# message's files share, in which BobData keeps what it has read.
+proc MergeThumbnail {msgNode ms att bobsVar} {
+    upvar 1 $bobsVar bobs
+    set thumbs [lrange [xsearch $ms file thumbnail -ns urn:xmpp:thumbs:1] 0 7]
     if {![llength $thumbs]} { return $att }
     # A received Matrix event's thumbnail (matrix.tcl MediaShare: its
     # mxc:// or megolm+https:// url, the key in the fragment), taken only
@@ -21365,7 +21368,7 @@ proc MergeThumbnail {msgNode ms att} {
         set u [xsearch $t -get @uri]
         if {[string match "cid:*" $u]} {
             if {$pick eq ""} { set pick $t }
-            if {[lindex [BobData $msgNode [string range $u 4 end]] 1] ne ""} {
+            if {[lindex [BobData $msgNode [string range $u 4 end] bobs] 1] ne ""} {
                 set pick $t
                 set inline ""
                 break
@@ -21379,11 +21382,11 @@ proc MergeThumbnail {msgNode ms att} {
         }
     }
     if {$inline ne "" && ($pick eq "" || [lindex [BobData $msgNode \
-            [string range [xsearch $pick -get @uri] 4 end]] 1] eq "")} {
+            [string range [xsearch $pick -get @uri] 4 end] bobs] 1] eq "")} {
         dict set att thumb $inline
         foreach {attr key} {@width thumb_width @height thumb_height} {
             set v [xsearch $inlineNode -get $attr]
-            if {[string is entier -strict $v] && $v > 0} { dict set att $key $v }
+            if {[::tacky::xmpp::isint $v] && $v > 0} { dict set att $key $v }
         }
         return $att
     }
@@ -21396,7 +21399,7 @@ proc MergeThumbnail {msgNode ms att} {
     # avoid.
     if {![string match "cid:*" $uri]} { return $att }
     set cid [string range $uri 4 end]
-    lassign [BobData $msgNode $cid] bobMime b64
+    lassign [BobData $msgNode $cid bobs] bobMime b64
     if {$b64 eq ""} {
         # Not inlined (or not what its cid says): the cid is kept for
         # ParseMessage to fetch from the sender when it may (FetchThumbnails).
@@ -21405,7 +21408,7 @@ proc MergeThumbnail {msgNode ms att} {
             dict set att thumb_cid_type $mime
             foreach {attr key} {@width thumb_width @height thumb_height} {
                 set v [xsearch $pick -get $attr]
-                if {[string is entier -strict $v] && $v > 0} { dict set att $key $v }
+                if {[::tacky::xmpp::isint $v] && $v > 0} { dict set att $key $v }
             }
         }
         return $att
@@ -21416,7 +21419,7 @@ proc MergeThumbnail {msgNode ms att} {
     dict set att thumb $data
     foreach {attr key} {@width thumb_width @height thumb_height} {
         set v [xsearch $pick -get $attr]
-        if {[string is entier -strict $v] && $v > 0} { dict set att $key $v }
+        if {[::tacky::xmpp::isint $v] && $v > 0} { dict set att $key $v }
     }
     return $att
 }
@@ -21424,14 +21427,28 @@ proc MergeThumbnail {msgNode ms att} {
 # XEP-0231: the <data/> in this stanza with that content id, as {mime base64}.
 # Only a <data/> whose bytes hash to its cid (::tacky::bob::check) counts:
 # a stanza could otherwise carry any picture under a name that promises
-# another.
-proc BobData {msgNode cid} {
-    foreach node [xsearch $msgNode data -ns urn:xmpp:bob] {
-        if {[xsearch $node -get @cid] ne $cid} continue
-        if {[catch {::tacky::bob::check $cid [xsearch $node -get body] [thumb_max_bytes]} bytes]} continue
-        return [list [xsearch $node -get @type] [binary encode base64 $bytes]]
+# another. One <data/> of a cid, the first, is read, and once for all the
+# message's files: $bobsVar is an array this fills, `index` the <data/>s by
+# cid and `at,CID` a cid's answer.
+proc BobData {msgNode cid bobsVar} {
+    upvar 1 $bobsVar bobs
+    if {![info exists bobs(index)]} {
+        set index [dict create]
+        foreach node [xsearch $msgNode data -ns urn:xmpp:bob] {
+            set c [xsearch $node -get @cid]
+            if {![dict exists $index $c]} { dict set index $c $node }
+        }
+        set bobs(index) $index
     }
-    return {}
+    if {[info exists bobs(at,$cid)]} { return $bobs(at,$cid) }
+    set bobs(at,$cid) {}
+    if {[dict exists $bobs(index) $cid]} {
+        set node [dict get $bobs(index) $cid]
+        if {![catch {::tacky::bob::check $cid [xsearch $node -get body] [thumb_max_bytes]} bytes]} {
+            set bobs(at,$cid) [list [xsearch $node -get @type] [binary encode base64 $bytes]]
+        }
+    }
+    return $bobs(at,$cid)
 }
 
 # A received attachment has no `path`: only our own send sets one.
@@ -21634,7 +21651,7 @@ proc ShareAttachment {args} {
     # the XEP-0447 id a later <sources/> names.
     foreach {key opt} {width -width height -height} {
         set v $opts($opt)
-        dict set thumb $key [expr {[string is entier -strict $v] && $v > 0 ? $v : 0}]
+        dict set thumb $key [expr {[::tacky::xmpp::isint $v] && $v > 0 ? $v : 0}]
     }
     dict set thumb desc $opts(-desc)
     dict set thumb sfs_id [sfs_new_id]

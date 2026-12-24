@@ -793,10 +793,17 @@ namespace eval ::xmpp::client::omemo {
         lsort -unique -integer $out
     }
 
+    # Whether $id is an integer as an id is read here: in any of Tcl's forms
+    # (deviceId), by its length first, so that no long text of digits is
+    # taken for a number (tacky/xmpp/number.tcl).
+    proc isWireId {id} {
+        expr {[string length $id] <= 20 && [string is wide -strict $id]}
+    }
+
     # Whether $id is a device id (XEP-0384: 1 to 2^31-1), and $fp a key's
     # fingerprint as trust_list shows it (lowercase hex).
     proc isDeviceId {id} {
-        expr {[string is entier -strict $id] && $id > 0 && $id <= 0x7fffffff}
+        expr {[isWireId $id] && $id > 0 && $id <= 0x7fffffff}
     }
     proc isFingerprint {fp} { regexp {^[0-9a-f]{64,}$} $fp }
 
@@ -956,7 +963,7 @@ namespace eval ::xmpp::client::omemo {
     # applying it here refused bundles peers published correctly. The signed
     # pre-key's may be 0, from a client that never rotated its first one.
     proc usableKeyId {id {min 1}} {
-        expr {[string is entier -strict $id] && $id >= $min && $id <= 0xffffffff}
+        expr {[isWireId $id] && $id >= $min && $id <= 0xffffffff}
     }
 
     proc bundleToNode {bundle} {
@@ -1000,7 +1007,7 @@ namespace eval ::xmpp::client::omemo {
     # +16, 0x10 and 1_6 as 16 too, and each kept as written would be a device
     # of its own. Anything else is left for the caller to refuse.
     proc deviceId {id} {
-        if {[string is entier -strict $id]} { return [expr {$id + 0}] }
+        if {[isWireId $id]} { return [expr {$id + 0}] }
         return $id
     }
 
@@ -6272,7 +6279,7 @@ tacky::type tacky_omemo {
         if {$v2 eq ""} { return $legacy }
         if {$legacy eq ""} { return $v2 }
         if {[catch {encFromNode $v2 $Device} enc]
-                || ![string is integer -strict [dict get $enc sender_device]]
+                || ![isWireId [dict get $enc sender_device]]
                 || [$self KeyedForUs $enc]} {
             return $v2
         }
@@ -6433,7 +6440,7 @@ tacky::type tacky_omemo {
         # No device id to open it with, but a message the sender meant us to
         # see does not vanish with a log line: the `malformed` placeholder, a
         # room's private message told under the occupant's room JID.
-        if {![string is integer -strict $sid] || $sid <= 0} {
+        if {![isWireId $sid] || $sid <= 0} {
             jlog warn "OMEMO: invalid sid '$sid'; a placeholder in its place" -stanza $stanza
             $self Failure $stanza [Malformed $encNode] [if {$room ne ""} {string cat $from} else {string cat $peerJid}] $room
             return 1
@@ -7136,7 +7143,7 @@ tacky::type tacky_omemo {
             return [$self PlainOf $msgNode $r]
         }
         set sid [xsearch $encNode header -get @sid]
-        if {![string is integer -strict $sid] || $sid <= 0} {
+        if {![isWireId $sid] || $sid <= 0} {
             return [$self SynthesiseBodyless $msgNode $p]
         }
         if {$Keys eq ""} { return [$self PlainOf $msgNode [Failed not_for_us "" $p $sid]] }
@@ -7200,7 +7207,7 @@ tacky::type tacky_omemo {
         if {$room ne ""} {
             set enc [$self FindEncrypted $stanza]
             set dev [if {$enc ne ""} {xsearch $enc header -get @sid}]
-            if {![string is integer -strict $dev] || $dev <= 0} { return [list {} {}] }
+            if {![isWireId $dev] || $dev <= 0} { return [list {} {}] }
             set ids [if {$archiveId ne ""} {list $archiveId}]
             foreach sid [xsearch $stanza stanza-id -ns urn:xmpp:sid:0] {
                 set by [xsearch $sid -get @by]
@@ -7222,7 +7229,7 @@ tacky::type tacky_omemo {
         set oid [xsearch $stanza origin-id -ns urn:xmpp:sid:0 -get @id]
         set enc [$self FindEncrypted $stanza]
         set dev [if {$enc ne ""} {xsearch $enc header -get @sid}]
-        if {$oid ne "" && [string is integer -strict $dev] && $dev > 0
+        if {$oid ne "" && [isWireId $dev] && $dev > 0
                 && ![catch {jid norm [jid bare $peerJid]} bare]} {
             set o [list [list o $bare $oid $dev]]
         }
@@ -7898,7 +7905,7 @@ tacky::type tacky_omemo {
     method RoomDecrypt {room stanza encNode isMam {when 0}} {
         set p [profileOf $encNode]
         set sid [xsearch $encNode header -get @sid]
-        if {![string is integer -strict $sid] || $sid <= 0} { return "" }
+        if {![isWireId $sid] || $sid <= 0} { return "" }
         # No identity yet: nothing is keyed for this device, and the room gets
         # the placeholder rather than lose the message as malformed.
         if {$Keys eq ""} { return [dict replace [Failed not_for_us "" $p $sid] sender ""] }
@@ -9253,7 +9260,7 @@ tacky::type tacky_omemo {
         set with {}
         foreach item [xsearch $stanza pubsub items item] {
             set id [xsearch $item -get @id]
-            if {![string is entier -strict $id]} continue
+            if {![isWireId $id]} continue
             lappend ids $id
             if {[llength [xsearch $item bundle -ns [ns v2]]]} { lappend with $id }
         }
@@ -9271,7 +9278,7 @@ tacky::type tacky_omemo {
             set node [xsearch $item -get @node]
             if {![string match $prefix* $node]} continue
             set id [string range $node [string length $prefix] end]
-            if {[string is entier -strict $id] && $id > 0} { lappend devs $id }
+            if {[isWireId $id] && $id > 0} { lappend devs $id }
         }
         dict set Inventories $n nodes $devs
     }

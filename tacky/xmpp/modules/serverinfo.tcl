@@ -533,7 +533,7 @@ tacky::type tacky_serverinfo {
         set files [$client file services]
         set upload [dict get $files upload]
         set max [dict get $files upload_max]
-        if {$upload eq "" || ![string is entier -strict $max] || $max <= 0} { set max "" }
+        if {$upload eq "" || ![::tacky::xmpp::isint $max] || $max <= 0} { set max "" }
         dict set info http_upload [dict create service $upload max_file_size $max]
 
         set pushSupported [expr {[$client push supported] eq "supported"}]

@@ -493,7 +493,7 @@ tacky::type tacky_otr {
         set tag ""
         catch {set tag [$store module_get_text $accountId \
             $::tacky::xmpp::client::otr::MODULE $::tacky::xmpp::client::otr::KEY_TAG]}
-        if {[string is entier -strict $tag] && $tag >= 0x100} { set InstanceTag $tag }
+        if {[::tacky::xmpp::isint $tag] && $tag >= 0x100} { set InstanceTag $tag }
     }
 
     # The engine session of a chat, made on first use with the account's
@@ -1228,7 +1228,7 @@ tacky::type tacky_otr {
         set oid [dict get $msg own_id]
         if {![dict getdef $msg user 0]} {
             set ts [dict getdef $msg timestamp 0]
-            if {[string is entier -strict $ts] && $ts >= $Started} {
+            if {[::tacky::xmpp::isint $ts] && $ts >= $Started} {
                 $client message ConfirmOwnIds [list $oid]
             } else {
                 $client message MarkOutgoingFailed $jid $oid otr

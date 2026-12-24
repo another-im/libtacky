@@ -94,9 +94,9 @@ proc ::tacky::xmpp::mucservice::MamQuerying {H req room} {
         }]} { Fail bad-request -text "start or end is not an XEP-0082 date-time" }
         set rsm [lindex [xsearch $q set -ns $NS_RSM] 0]
         if {$rsm ne "" && [llength [xsearch $rsm index]]} { Fail feature-not-implemented -text "no RSM index" }
-        set max [expr {$rsm eq "" ? "" : [xsearch $rsm max -get body]}]
+        set max [if {$rsm ne ""} {xsearch $rsm max -get body}]
         if {$max eq ""} { set max $MAM_DEFAULT }
-        if {![string is entier -strict $max] || $max < 0} { Fail bad-request -text "max" }
+        if {[set max [tacky::xmpp::uint $max]] eq ""} { Fail bad-request -text "max" }
         set max [expr {min($max, [Opt $H -mam-max])}]
         set query [dict create max $max last 0]
         if {$start ne ""} { dict set query start $start }
@@ -167,7 +167,7 @@ proc ::tacky::xmpp::mucservice::MamAnswer {H k req to qid msgs page flip bounded
     }
     set complete [string is true -strict [Getd $page complete 0]]
     set count [Getd $page count]
-    if {$bounded || ![string is entier -strict $count]} { set count "" }
+    if {$bounded || ![::tacky::xmpp::isint $count]} { set count "" }
     set fattrs [expr {$complete ? {-complete true} : {}}]
     tacky::xmpp::component reply $H $req [j fin -ns $NS_MAM {*}$fattrs {
         j set -ns $NS_RSM {

@@ -1460,7 +1460,7 @@ tacky::type tacky_muc {
         set f [dict get $info features]
         set form [dict get $info form]
         set occupants [lindex [$self RoomInfoField $form muc#roominfo_occupants] 0]
-        if {![string is entier -strict $occupants]} { set occupants "" }
+        if {![::tacky::xmpp::isint $occupants]} { set occupants "" }
         set out [dict create \
             jid $roomJid \
             fetched [dict get $info fetched] \
@@ -7592,9 +7592,7 @@ tacky::type tacky_muc {
         set codes {}
         xsearch $mucX status -script snode {
             set code [xsearch $snode -get @code]
-            if {$code ne ""} {
-                lappend codes [scan $code %d]
-            }
+            if {[regexp {^[0-9]{3}$} $code]} { lappend codes [scan $code %d] }
         }
         return $codes
     }

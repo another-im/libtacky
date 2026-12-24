@@ -376,6 +376,10 @@ proc ::tacky::xmpp::matrix::JValue {text iVar depth} {
         }
         default {
             if {[regexp -start $i -indices {\A-?(?:0|[1-9][0-9]*)(?:\.[0-9]+)?(?:[eE][+-]?[0-9]+)?} $text m]} {
+                # A number of a Matrix event is one of 53 bits or a
+                # decimal: a longer text of digits is refused, not read
+                # (tacky/xmpp/number.tcl).
+                if {[lindex $m 1] - [lindex $m 0] >= 64} { Fail PARSE value "a number too long" }
                 set num [string range $text {*}$m]
                 set i [expr {[lindex $m 1] + 1}]
                 return [list n $num]

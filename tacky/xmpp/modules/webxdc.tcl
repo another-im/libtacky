@@ -604,7 +604,7 @@ tacky::type tacky_webxdc {
         set chat [$self Chat [dict get $opts -jid]]
         set appId [dict get $opts -app_id]
         set since [dict get $opts -since]
-        if {![string is entier -strict $since]} { set since 0 }
+        if {![::tacky::xmpp::isint $since]} { set since 0 }
         set acc [$client account_id]
         set out {}
         [$self Db] eval {SELECT serial, timestamp, sender, is_own, payload, info, document, summary
@@ -667,7 +667,7 @@ tacky::type tacky_webxdc {
         if {$origin eq ""} { $self NoApp $chat $appId }
         lassign [$self Pin $chat $appId] - pinnedTs
         set acc [$client account_id]
-        if {[string is entier -strict $pinnedTs] && [[$self Db] exists {SELECT 1
+        if {[::tacky::xmpp::isint $pinnedTs] && [[$self Db] exists {SELECT 1
                 FROM chat_message WHERE account_id = $acc AND chat_jid = $chat
                 AND timestamp = $pinnedTs AND thread = $appId}]} {
             # The pinned row is there: it is the app, or there is none.
@@ -752,7 +752,7 @@ tacky::type tacky_webxdc {
         lassign [$self Pin $chat $appId] pinned pinnedTs sealed
         set was ""
         if {$pinned ne "" && ![$self ClearAccepted $chat]
-                && ($sealed eq "0" || ($sealed eq "" && [string is entier -strict $pinnedTs]
+                && ($sealed eq "0" || ($sealed eq "" && [::tacky::xmpp::isint $pinnedTs]
                     && [[$self Db] exists {SELECT 1 FROM chat_message WHERE account_id = $acc
                         AND chat_jid = $chat AND timestamp = $pinnedTs AND thread = $appId
                         AND encryption = ''}]))} {
@@ -771,7 +771,7 @@ tacky::type tacky_webxdc {
         }
         if {$pinned ne ""} {
             if {$oldest eq $pinned || $pinned eq [jid bare [$client cget -jid]]
-                    || ([string is entier -strict $pinnedTs] && $pinnedTs <= $ts)} {
+                    || ([::tacky::xmpp::isint $pinnedTs] && $pinnedTs <= $ts)} {
                 return $pinned
             }
         }
@@ -830,7 +830,7 @@ tacky::type tacky_webxdc {
     method OnRetracted {args} {
         set chat [dict getdef $args -jid ""]
         set ts [dict getdef $args -timestamp ""]
-        if {$chat eq "" || ![string is entier -strict $ts]} return
+        if {$chat eq "" || ![::tacky::xmpp::isint $ts]} return
         set acc [$client account_id]
         set appId [[$self Db] onecolumn {SELECT thread FROM chat_message
             WHERE account_id = $acc AND chat_jid = $chat AND timestamp = $ts AND thread != ''}]
@@ -848,7 +848,7 @@ tacky::type tacky_webxdc {
         set acc [$client account_id]
         set threads {}
         foreach ts $stamps {
-            if {![string is entier -strict $ts]} continue
+            if {![::tacky::xmpp::isint $ts]} continue
             [$self Db] eval {SELECT thread FROM chat_message WHERE account_id = $acc
                     AND chat_jid = $chat AND timestamp = $ts AND thread != ''
                     AND instr(media, 'webxdc') > 0} r {

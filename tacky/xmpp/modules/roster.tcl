@@ -1268,7 +1268,7 @@ tacky::type tacky_roster {
         }
         set q [lindex [xsearch $stanza query -ns jabber:iq:last] 0]
         set secs [expr {$q eq "" ? "" : [xsearch $q -get @seconds]}]
-        if {![string is entier -strict $secs] || $secs < 0} {
+        if {![::tacky::xmpp::isint $secs] || $secs < 0} {
             if {$onerror ne ""} { {*}$onerror "The entity answered without a time" }
             return
         }
