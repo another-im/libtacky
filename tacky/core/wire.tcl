@@ -644,7 +644,7 @@ tacky::type ::tacky::core::wire::jsonify_type {
         history/ask int
         history/devices {list {dict {device int label string fingerprint string jid string pull string kept int}}}
         setting/privacy_status {dict {joined bool local bool devices {list {dict {dev int local bool}}} values {dict {messages_from_strangers bool calls_from_strangers bool contacts_first bool send_chat_markers bool room_markers_public bool send_chat_states bool send_idle bool}} sources {dict {messages_from_strangers string calls_from_strangers string contacts_first string send_chat_markers string room_markers_public string send_chat_states string send_idle string}}}}
-        history/status {dict {mode string unreadable int verified int online int pulling bool}}
+        history/status {dict {mode string unreadable int verified int online int pulling bool outdated {list {dict {device int}}}}}
         verify/start            verify_session
         verify/confirm          verify_session
         verify/cancel           verify_session

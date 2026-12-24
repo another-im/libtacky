@@ -2,7 +2,7 @@
 
 Generated from `schema/tacky.schema.json` and `docs/` by `make handbook`. Do not edit.
 
-libtacky is a headless XMPP client: a host drives it with requests and gets back replies and events. Schema version 1: 72 modules, 692 methods, 256 events, 256 types.
+libtacky is a headless XMPP client: a host drives it with requests and gets back replies and events. Schema version 1: 72 modules, 692 methods, 256 events, 257 types.
 
 ## Contents
 
@@ -3317,7 +3317,9 @@ Since 1.3.0-rc9. The archive of the account's own devices (https://ns.another.im
 
     HistoryDevice = {device: int, fingerprint: string, jid: string, kept: int, label: string,
                      pull: string}
-    HistoryStatus = {mode: string, online: int, pulling: bool, unreadable: int, verified: int}
+    HistoryStatus = {mode: string, online: int, outdated: [HistoryOutdatedDevice], pulling: bool,
+                     unreadable: int, verified: int}
+    HistoryOutdatedDevice = {device: int, jid: jid, label: string}
 
 - `ask`: Ask now, where it would otherwise wait for a catch-up to store something: the account's verified devices online that speak this are asked, one at a time, for the messages this device cannot read; with `jid`, that chat's first. A device let be for a while (it refused, or did not answer) is asked again. Answers how many messages there are to ask for (at most one query's worth, 50); \<Received\> follows for each page that brought any.
 - `devices`: The account's other devices the user verified, with how far the history of each is in: for a settings screen.
@@ -3326,7 +3328,9 @@ Since 1.3.0-rc9. The archive of the account's own devices (https://ns.another.im
 
 `HistoryDevice`: Since 1.3.0-rc9. Another device of the account that the user verified, as `history devices` lists it. `device`: Its OMEMO device id. `fingerprint`: Its identity key's fingerprint. `jid`: Its full JID when it is online and said which device it is, else "". `kept`: Messages kept from the pull of its history. `label`: The name that device gave itself, "" for none. `pull`: The pull of its whole history here: none (not begun), list (its chats are being listed), chats (being walked) or done.
 
-`HistoryStatus`: Since 1.3.0-rc9. Where the asking of the account's other devices stands (`history status`). `mode`: off (the setting `history_sync` is "0") or auto (every verified device is answered). `ask` (each device needed `allow`) until 1.3.10. `online`: The account's other devices online that speak this, verified or not. `pulling`: A pull of a device's whole history is not finished. `unreadable`: Messages this device holds and cannot read, that another device may have (at most 1000 counted). `verified`: The account's other devices the user verified. 0: nothing is asked of anyone; offer the user to verify a device.
+`HistoryStatus`: Since 1.3.0-rc9. Where the asking of the account's other devices stands (`history status`). `mode`: off (the setting `history_sync` is "0") or auto (every verified device is answered). `ask` (each device needed `allow`) until 1.3.10. `online`: The account's other devices online that speak this, verified or not. `outdated`: Since 1.5.0. The account's other devices known to run a version before 1.4.0: those `<DeviceOutdated>` told of once, for a host that missed it, the last told at the end. One goes when it is seen on a later version, or when the account's device lists no longer name it. Empty while no store is open for the account's OMEMO. `pulling`: A pull of a device's whole history is not finished. `unreadable`: Messages this device holds and cannot read, that another device may have (at most 1000 counted). `verified`: The account's other devices the user verified. 0: nothing is asked of anyone; offer the user to verify a device.
+
+`HistoryOutdatedDevice`: Since 1.5.0. Another device of the account that runs a version before 1.4.0 (`HistoryStatus.outdated`), as `history <DeviceOutdated>` told of it. `device`: Its OMEMO device id. `jid`: The full JID it was online under when it was told of; it may be offline now. `label`: The name it gave itself on our OMEMO 2 device list, "" for none.
 
 Events:
 
@@ -3335,7 +3339,7 @@ Events:
     history <Pulled> {acc: jid, device?: int, kept?: int}
     history <Received> {acc: jid, chats?: [string], count?: int, device?: int, jid?: jid}
 
-- `<DeviceOutdated>`: Another device of the account runs a version before 1.4.0, which is not supported beside this one since 1.5.0: tell the user to update it. Until then mutes, pinned chats, OMEMO trust decisions and the other lists do not pass between the two (what it sets stays on it, and comes across when it is updated), and messages it can read may stay unreadable here. Told once per device, kept across restarts, and again only if the device was seen on a later version since. Known by the features it announces, never by a client's name: it asks for updates of the trust list 1.3 kept in a node of its own and not for the sync store's, which only a libtacky before 1.4.0 does. An own device that is another client altogether has neither feature and is not told of, nor is one that has not been online with this one, one older than 1.3.0, or one whose OMEMO device id could not be learned.
+- `<DeviceOutdated>`: Another device of the account runs a version before 1.4.0, which is not supported beside this one since 1.5.0: tell the user to update it. Until then mutes, pinned chats, OMEMO trust decisions and the other lists do not pass between the two (what it sets stays on it, and comes across when it is updated), and messages it can read may stay unreadable here. Told once per device, kept across restarts, and again only if the device was seen on a later version since; `history status` lists such devices at any time (`outdated`). Known by the features it announces, never by a client's name: it asks for updates of the trust list 1.3 kept in a node of its own and not for the sync store's, which only a libtacky before 1.4.0 does. An own device that is another client altogether has neither feature and is not told of, nor is one that has not been online with this one, one older than 1.3.0, or one whose OMEMO device id could not be learned.
 - `<Progress>`: A pull of one device's whole history moved on: after the chats were listed, and after each chat that is in.
 - `<Pulled>`: A pull of one device's whole history ended.
 - `<Received>`: Another device of the account handed over messages; they are stored, in place of the runs of unreadable messages that counted them, and each chat has been told as a catch-up tells it (chats and chatlist events, and message \<CatchupDone\> with the count kept there, on which a host reads an open chat again). One per page that brought any. A kept message never alerts.

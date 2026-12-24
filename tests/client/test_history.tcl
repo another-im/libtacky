@@ -1105,6 +1105,27 @@ test history-tells-of-an-own-device-on-an-old-version {an own device that announ
         lappend out [llength [h_outdated]]
     } -result [list 1 [list [list 777 $acc/old]] 1 2]
 
+test history-status-lists-the-outdated-devices {`status` lists the devices told as outdated, on another stream and with the device offline too, with its label as the event has it; one seen on a later version is gone from it, and so is one our device lists do not name} \
+    {*}$h_env -body {
+        array unset ::h_caps
+        h_pair 777
+        set ::h_online {}
+        set out [list [dict get [$::_client history status] outdated]]
+        h_online $::acc/old [list $::NS_H $::H_OLD]
+        h_named $::acc/old 777
+        h_offline $::acc/old
+        $::_client history OnSession
+        set rows [dict get [$::_client history status] outdated]
+        lappend out $rows [expr {[lindex $rows 0] eq [lindex [h_evs DeviceOutdated] 0]
+            || [lmap k {device jid label} { dict get [lindex $rows 0] $k }]
+                eq [lmap k {-device -jid -label} { dict get [lindex [h_evs DeviceOutdated] 0] $k }]}]
+        # A device id in the store that no list of ours has.
+        $::_client history StorePut outdated [dict create 4040404 gone 777 old]
+        lappend out [lmap d [dict get [$::_client history status] outdated] { dict get $d device }]
+        h_online $::acc/old [list $::NS_H $::H_OLD $::H_NEW]
+        lappend out [dict get [$::_client history status] outdated]
+    } -result [list {} [list [dict create device 777 jid $acc/old label {}]] 1 777 {}]
+
 test history-does-not-call-another-client-old {an own device with neither feature (another client), one of 1.4, one that names a device not ours, this device's own id, and one that cannot be named are not told; one that refuses to name itself is known by the resource it last sent from} \
     {*}$h_env -body {
         array unset ::h_caps
