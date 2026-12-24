@@ -1276,7 +1276,7 @@ tacky::type tacky_matrixrtc {
         }
         set v $video
         foreach sid $ours {
-            if {![catch {$client calls MatrixState $sid} st] && $st ne "" && [dict get $st video]} { set v 1 }
+            if {![catch {$client calls DriverState $sid} st] && $st ne "" && [dict get $st video]} { set v 1 }
             jlog inform "matrixrtc: our legacy call $sid in $jid hung up for the peer's MatrixRTC call"
             catch {$client calls hangup -sid $sid}
         }
