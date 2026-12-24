@@ -285,7 +285,7 @@ proc microblog::entry_node {entry} {
         if {[dict get $e author] ne "" || [dict get $e author_jid] ne ""} {
             j author {
                 if {[dict get $e author] ne ""} { j name -body [dict get $e author] }
-                if {[dict get $e author_jid] ne ""} { j uri -body xmpp:[dict get $e author_jid] }
+                if {[dict get $e author_jid] ne ""} { j uri -body xmpp:[::tacky::XmppUriPath [dict get $e author_jid]] }
             }
         }
         if {[dict get $e title_type] eq "xhtml" && [dict get $e title_xhtml] ne ""} {
@@ -365,7 +365,7 @@ proc microblog::parse_entry {node} {
         dict set e author [string trim [xsearch $a name -get body]]
         set uri [string trim [xsearch $a uri -get body]]
         if {[string match xmpp:* $uri]} {
-            dict set e author_jid [lindex [split [string range $uri 5 end] ?] 0]
+            dict set e author_jid [::tacky::XmppUriPathJid [lindex [split [string range $uri 5 end] ?] 0]]
         }
     }
     foreach l [xsearch $node link -ns $NS_ATOM] {
@@ -431,7 +431,7 @@ proc microblog::feed_node {feed} {
         if {[dict get $f author] ne "" || [dict get $f author_jid] ne ""} {
             j author {
                 if {[dict get $f author] ne ""} { j name -body [dict get $f author] }
-                if {[dict get $f author_jid] ne ""} { j uri -body xmpp:[dict get $f author_jid] }
+                if {[dict get $f author_jid] ne ""} { j uri -body xmpp:[::tacky::XmppUriPath [dict get $f author_jid]] }
             }
         }
         set s [dict get $f start]
@@ -452,7 +452,7 @@ proc microblog::parse_feed {node} {
     if {$a ne ""} {
         dict set f author [string trim [xsearch $a name -get body]]
         set uri [string trim [xsearch $a uri -get body]]
-        if {[string match xmpp:* $uri]} { dict set f author_jid [string range $uri 5 end] }
+        if {[string match xmpp:* $uri]} { dict set f author_jid [::tacky::XmppUriPathJid [string range $uri 5 end]] }
     }
     set s [lindex [xsearch $node link -ns $NS_ATOM @rel start] 0]
     if {$s ne ""} {
@@ -502,7 +502,7 @@ proc microblog::comments_node {itemId} {
 # xmpp:<jid>?;node=<node>;item=<id>, an item's URI (XEP-0060 §12.21's
 # query type, RFC 5122), as the XEP's links write it.
 proc microblog::item_uri {jid node id} {
-    set uri "xmpp:$jid?;node=[::tacky::UriEncode $node]"
+    set uri "xmpp:[::tacky::XmppUriPath $jid]?;node=[::tacky::UriEncode $node]"
     if {$id ne ""} { append uri ";item=[::tacky::UriEncode $id]" }
     return $uri
 }

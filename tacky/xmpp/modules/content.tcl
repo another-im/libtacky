@@ -77,7 +77,7 @@ proc content::contact_body {card} {
     foreach t [dict getdef $card tel {}] {
         if {$t ne $who} { lappend lines $t }
     }
-    if {[dict getdef $card jid ""] ne ""} { lappend lines xmpp:[dict get $card jid] }
+    if {[dict getdef $card jid ""] ne ""} { lappend lines xmpp:[::tacky::XmppUriPath [dict get $card jid]] }
     join $lines \n
 }
 
