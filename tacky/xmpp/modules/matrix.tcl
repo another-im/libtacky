@@ -5969,6 +5969,13 @@ tacky::type tacky_matrix {
     method JidOf {mxid} {
         set j [$self Get jid/$mxid]
         if {$j ne "" || $mxid eq ""} { return $j }
+        # An account of our own server, met only as a member of a Matrix
+        # room: its keys are in its own node, and the gateway serves other
+        # homeservers' users alone (megolm-0 §10).
+        set me [$self OwnMxid]
+        if {$me ne "" && [string range $mxid [string first : $mxid] end] eq [string range $me [string first : $me] end]} {
+            return [::tacky::xmpp::megolm::user_jid $mxid]
+        }
         # A Matrix user never met at a JID is at the account's gateway
         # (megolm-0 §1.1), when it has one.
         set gw ""

@@ -371,6 +371,22 @@ test matrix-an-edit-by-event-id-is-applied \
             [lmap r [c message revisions -chat $::mxg::BOBJID -id [row_id_of c $::mxg::BOBJID [dict get $row timestamp]]] { dict get $r body }]
     } -result {1 {typo fixed} 1 {typo {typo fixed}}}
 
+test matrix-a-member-of-our-own-server-has-its-keys-in-its-own-node \
+    {an encrypted Matrix room with bob and @nurse:capulet.lit, an account of our own server never met: her keys are asked of nurse@capulet.lit (megolm-0 §2.3), not of nurse%capulet.lit at the gateway, which serves other homeservers' users alone; bob's of the gateway} \
+    {*}$::mxg::common -body {
+        ::mxg::up c
+        set rjid !act%matrix.org@mx.example
+        ::mxg::newRoom $rjid 0 1 [dict create $::mxg::ME join $::mxg::BOB join @nurse:capulet.lit join]
+        c emit muc <Joined> -jid $rjid -nick juliet
+        ::mxg::pump
+        c message send -chat $rjid?join -body "hello both"
+        ::mxg::pump
+        set gw [lmap g $::mxg::Got { xsearch [lindex $g 1] -get @to }]
+        list [c matrix JidOf @nurse:capulet.lit] [c matrix JidOf $::mxg::BOB] \
+            [expr {"nurse@capulet.lit" in [lmap o $::mxg::Others { lindex $o 1 }]}] \
+            [llength [lsearch -all -glob $gw nurse*]] [expr {$::mxg::BOBJID in $gw}]
+    } -result {nurse@capulet.lit bob%matrix.org@mx.example 1 0 1}
+
 test matrix-our-relation-stands-in-the-clear-too \
     {an edit, a reply and a reaction in the encrypted DM carry their m.relates_to beside the ciphertext as well as inside it (Element reads it there), and a plain message none; what an edit says stays sealed} \
     {*}$::mxg::common -body {
