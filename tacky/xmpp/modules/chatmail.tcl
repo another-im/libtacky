@@ -2450,7 +2450,10 @@ tacky::type tacky_chatmail {
                 # A step replayed after the joiner was verified again (with
                 # another key, by a newer one) does not bring the old key back.
                 set at [::tacky::xmpp::chatmail::autocrypt Effective [dict get $r date] $now]
-                if {$at < [dict getdef [$self Peer $sender] step_at 0]} {
+                # Nor is the step that verified them taken a second time: its
+                # date is the one kept (Verify), and what remembers a mail
+                # read (Fresh) is gone with a restart.
+                if {$at <= [dict getdef [$self Peer $sender] step_at 0]} {
                     jlog warn "chatmail: an old SecureJoin step from $sender ignored"
                     return 0
                 }
@@ -2467,6 +2470,12 @@ tacky::type tacky_chatmail {
                     jlog warn "chatmail: a SecureJoin request-with-auth from $sender that asked for nothing refused"
                     return 0
                 }
+                # A request is answered once: used, it is no request any more,
+                # and the same step handed in again (by whoever holds the
+                # stanzas: the gateway, the server, our own archive) asks for
+                # nothing. A new join asks anew.
+                dict unset asked [list $envelope $signer]
+                $self Put $inv [dict replace $i asked $asked]
                 set offer [dict create key [binary encode base64 $signerKey] fpr $signer at $at \
                     gid [dict getdef $i gid ""]]
                 # Whoever has the code can write in this address's name: a key
@@ -3556,6 +3565,10 @@ tacky::type tacky_chatmail {
     # vg-member-added when SJ).
     method AddMemberMail {gid addr sj} {
         set g [$self Group $gid]
+        # Who is a member is not added: no mail, no new time for them. The
+        # last step of a join (SJ) is said all the same, for the joiner
+        # waits for it.
+        if {!$sj && $addr in [dict getdef $g members {}]} return
         set members [lsort -unique [list {*}[dict getdef $g members {}] $addr]]
         dict set g members $members
         set g [ChangedNow $g $addr 1 [tacky::clock seconds]]
