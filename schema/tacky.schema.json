@@ -10615,7 +10615,7 @@
             "room": {"type": "jid", "required": true, "doc": "The room's bare JID (its lobby's)."}
           },
           "reply": "list<MuxChannel>",
-          "notes": "After mux join the room's item and retract notifications (headline, from the room JID alone) are told as <ChannelsChanged>."
+          "notes": "The room's item and retract notifications (headline, from the room JID alone) are told as <ChannelsChanged>: after mux join, and since 1.5.0-beta2 on every device once the service has said that we are a member of the room."
         },
         "create": {
           "kind": "request",
@@ -10996,7 +10996,7 @@
       },
       "events": {
         "ChannelsChanged": {
-          "doc": "A MUX room's channel list moved: its space node told of a channel made, changed, renamed, removed or hidden from us, or we made or removed one; mux channels has the new list.",
+          "doc": "A MUX room's channel list moved: its space node told of a channel made, changed, renamed, removed or hidden from us, or we made or removed one; mux channels has the new list. Since 1.5.0-beta2 also with changed and removed both empty: what changed is not known (the account is back on a new connection and still a member of the room, or this device follows the room's list from now on), and a host that has read mux channels for the room reads it again.",
           "since": "1.3.0-rc1",
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account the event is about."},

@@ -156,11 +156,17 @@ if 0 {
                                           removed -- told by the method and
                                           again by the service's headline,
                                           so a host may see one change
-                                          twice. Only a device that joined
-                                          or created the room here follows
-                                          the node; another device (or a
-                                          member by the MUC face alone)
-                                          reads `channels` again
+                                          twice. Every device of a member's
+                                          follows the node (since
+                                          1.5.0-beta2, Follow), from when the
+                                          service first says here that we are
+                                          one; before, only the one that
+                                          joined or created the room. With
+                                          both lists empty: what changed is
+                                          not known (we follow it from now
+                                          on, or are back on a new connection
+                                          and still a member): a host that
+                                          has read `channels` reads it again
 
     Internal, for muc and chatlist:
         $client mux LearnInfo $jid $stanza  a disco#info answer of $jid (muc's
@@ -1960,10 +1966,11 @@ tacky::type tacky_mux {
                 end_id [xsearch $m end -get @id] end [::tacky::mux::stamp [xsearch $m end -get @timestamp]]]
         }
         dict set Joined $room [dict create nick $nick occupant_id $oid]
-        $self NoteMember $room
         # The room's channel list moves by notifications from now on: a
-        # member is subscribed to the space node implicitly (§7).
+        # member is subscribed to the space node implicitly (§7). (Before
+        # NoteMember: the join lists the channels itself.)
         catch {$client pubsub Remember $room $NS_SPACES mux}
+        $self NoteMember $room
         $client emit mux <Joined> -acc [$client bare] -room $room -nick $nick -occupant_id $oid
         $self ListJoined $room
         $self TellPermissions $room $room $perms 1
@@ -2119,6 +2126,21 @@ tacky::type tacky_mux {
         dict unset EndedEarly $room
         dict unset Heard $room
         $self SetMember $room member
+        $self Follow $room
+    }
+
+    # We are a member of ROOM, which subscribes us to its space node
+    # implicitly (mux-0 §7): its notifications are taken from now on. 1 when
+    # they were not before: then a list read earlier may have changed since
+    # unheard, and the host is told to read it again, after the node is
+    # ours, so that nothing falls between the two.
+    method Follow {room} {
+        if {[catch {$client pubsub subscribedKinds $room $NS_SPACES} kinds] || "mux" in $kinds} { return 0 }
+        $client pubsub Remember $room $NS_SPACES mux
+        # (kept only up to the pubsub module's bound)
+        if {"mux" ni [$client pubsub subscribedKinds $room $NS_SPACES]} { return 0 }
+        $self ChannelsChanged $room {} {}
+        return 1
     }
 
     method NoteService {jid} { dict set MuxServices [jid domain $jid] 1 }
@@ -2254,7 +2276,11 @@ tacky::type tacky_mux {
                     if {$jid ni $held && [$self InRoom $room $jid]} { lappend held $jid }
                 }
             }
+            # Back on a new connection: what the space node told meanwhile
+            # was told to nobody (headlines are not kept for us).
+            set told [$self Follow $room]
             $self NoteMember $room
+            if {!$told} { $self ChannelsChanged $room {} {} }
         } elseif {$said ne "" && $state ne ""} {
             # A leave of ours the last stream never answered is done by this.
             dict unset Ending $room

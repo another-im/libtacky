@@ -1,5 +1,20 @@
 # Changes
 
+## Unreleased
+
+Fixed
+- **Every device of a member follows a MUX room's channel list, and one that
+  was offline hears that it may have changed.** Only the device that joined
+  or created a room natively took the room's notifications of a channel made,
+  renamed or removed; the account's other devices, and a member by any other
+  way, never heard of one. A device follows the list now once the service
+  says that we are a member (`mux room`, `mux permissions`, the room's own
+  presence, the question at a new connection). `mux <ChannelsChanged>` with
+  `changed` and `removed` both empty says that the list may have changed
+  unheard: on a new connection to every room we are still a member of, and
+  when this device begins to follow one. A host that has read `mux channels`
+  for the room reads it again; nothing is asked of the room for the event.
+
 ## 1.5.0-beta1 — 2026-12-24
 
 The first beta of the 1.5 line: a call, push and notification round, MUX
