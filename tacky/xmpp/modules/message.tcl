@@ -14134,6 +14134,9 @@ tacky::type tacky_message {
         # here.
         set matrix [$self MatrixRoutes $chatJid]
         set carrier [if {!$matrix} {$self CarrierOf $chatJid}]
+        # A carrier that could not say it now refuses before the set is ours
+        # here: a reaction shown and told to nobody is worse than none.
+        if {$carrier ne ""} { $client $carrier Sendable $chatJid "a reaction" }
         set old [$messagestore ownReactions $chatJid $targetId $ownId]
         set key [list $chatJid $targetId]
         if {[dict exists $HeldReactions $key]} { set old [dict get $HeldReactions $key old] }

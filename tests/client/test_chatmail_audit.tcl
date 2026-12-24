@@ -218,4 +218,52 @@ test subscribe-during-a-join-waits-for-its-end {
     list $during $after $held [::cs::asked $dave]
 } -result {{{} {}} {{} 1} {{} {}} {subscription_request 0}}
 
+# ---- M3: a change of ours that cannot be sent -------------------------------------------
+
+test audit-a-change-that-cannot-go-is-refused-and-nothing-changes {
+    ann's encrypted chat with bob, his key gone from this device: her edit, her retraction and her reaction are refused {CHATMAIL NO_KEY}, the rows stay as they were, nothing is told as edited or retracted and nothing is written
+} {*}$::mf::common -body {
+    ::cs::hello
+    c message send -chat [::cs::bob] -body "two"
+    ::mf::pump
+    set saved [c chatmail Get peer/bob@example.org]
+    c chatmail Del peer/bob@example.org
+    set n [llength [::cs::written c]]
+    set ::_emitted {}
+    set rs [lmap r [c message messagestore rows [::cs::bob]] { if {[dict get $r own_id] eq ""} continue; set r }]
+    set id1 [row_id_of c [::cs::bob] [dict get [lindex $rs 0] timestamp]]
+    set id2 [row_id_of c [::cs::bob] [dict get [lindex $rs 1] timestamp]]
+    set out {}
+    lappend out [catch {c message edit -chat [::cs::bob] -id $id1 -body "edited"}] [lrange $::errorCode 0 1]
+    lappend out [catch {c message retract -chat [::cs::bob] -id $id2}] [lrange $::errorCode 0 1]
+    lappend out [catch {c message react -chat [::cs::bob] -id $id1 -emoji 👍}] [lrange $::errorCode 0 1]
+    ::mf::pump
+    lappend out [expr {[llength [::cs::written c]] - $n}] \
+        [lmap r [c message messagestore rows [::cs::bob]] { if {[dict get $r own_id] eq ""} continue; list [dict get $r body] [dict get $r retracted] }] \
+        [llength [lmap e $::_emitted { if {[lindex $e 1] ni {<Edited> <Retracted>}} continue; set e }]]
+} -result {1 {CHATMAIL NO_KEY} 1 {CHATMAIL NO_KEY} 1 {CHATMAIL NO_KEY} 0 {{{hi bob} 0} {two 0}} 0}
+
+test audit-a-change-waits-over-a-restart-and-a-failed-one-is-told {
+    an edit taken while its mail has not gone yet is kept in the store: the module made anew sends it at the next sign-in; one whose mail cannot be made after all is told as <ChangeFailed>
+} {*}$::mf::common -body {
+    ::cs::hello
+    set r [lindex [lmap r [c message messagestore rows [::cs::bob]] { if {[dict get $r own_id] eq ""} continue; set r }] 0]
+    set id [row_id_of c [::cs::bob] [dict get $r timestamp]]
+    c message edit -chat [::cs::bob] -id $id -body "hi bob!"
+    set kept [llength [c chatmail Keys out/*]]
+    # The process ends before the mail's turn.
+    c setting set -key chatmail_enabled -value 0
+    c setting set -key chatmail_enabled -value 1
+    c chatmail OnReady
+    ::mf::pump
+    set got [dict get [lindex [lmap x [e message messagestore rows [::cs::ann]] { if {[dict get $x own_id] ne ""} continue; set x }] end] body]
+    set after [llength [c chatmail Keys out/*]]
+    c message edit -chat [::cs::bob] -id $id -body "hi bob!!"
+    c chatmail Del peer/bob@example.org
+    set ::_emitted {}
+    ::mf::pump
+    set ev [lindex [::mf::events chatmail <ChangeFailed>] end]
+    list $kept $got $after [dict getdef $ev -kind ""] [llength [c chatmail Keys out/*]]
+} -result {1 {hi bob!} 0 edit 0}
+
 cleanupTests
