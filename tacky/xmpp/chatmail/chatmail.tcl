@@ -415,6 +415,28 @@ proc ::tacky::xmpp::chatmail::vcard {text} {
     return $out
 }
 
+# The last part of a file name a mail states, "" for one that has none.
+proc ::tacky::xmpp::chatmail::FileName {name} {
+    set name [file tail [string map {\\ /} $name]]
+    if {$name in {"" . ..}} { return "" }
+    return $name
+}
+
+# {name N size S} of the file a mail says is to come (core's PostMsgMetadata,
+# JSON), "" each where it does not say. The sender's word, for showing alone:
+# its other fields are not read.
+proc ::tacky::xmpp::chatmail::PostFile {json} {
+    set out [dict create name "" size ""]
+    if {$json eq "" || [string length $json] > 4096} { return $out }
+    catch { set json [encoding convertfrom -profile strict utf-8 $json] }
+    if {[catch {::tacky::core::json::parse -null "" [mime::words $json]} m] || [catch {dict size $m}]} { return $out }
+    set name [regsub -all {[\x00-\x1F\x7F]} [dict getdef $m filename ""] ""]
+    if {![catch {FileName $name} name]} { dict set out name [string range $name 0 254] }
+    set size [dict getdef $m size ""]
+    if {[regexp {^[0-9]{1,18}$} $size]} { dict set out size [scan $size %lld] }
+    return $out
+}
+
 # The lower-cased header dict of an entity: the first value of each name,
 # Autocrypt-Gossip and HP-Outer kept as lists apart.
 proc ::tacky::xmpp::chatmail::HeaderDict {e} {
@@ -466,7 +488,18 @@ proc ::tacky::xmpp::chatmail::read {bytes {outer {}}} {
         ephemeral "" group {} user_avatar "" \
         securejoin [::tacky::xmpp::chatmail::securejoin::step $h] \
         autocrypt [dict getdef $h autocrypt ""] gossip $gossip location "" vcards {} \
-        forwarded 0 protected $protected headers $h]
+        forwarded 0 is_post 0 post_id "" post_file [dict create name "" size ""] protected $protected headers $h]
+    # A file over some 140 kB is two mails of core's (mimefactory.rs,
+    # PreMessageMode): the first has the text, names the second and says what
+    # comes; the second is the message, its text left out. Read from inside
+    # the encryption alone.
+    if {$protected} {
+        dict set out is_post [expr {[string trim [dict getdef $h chat-is-post-message ""]] eq "1"}]
+        dict set out post_id [$M msgid [dict getdef $h chat-post-message-id ""]]
+        if {[dict get $out post_id] ne ""} {
+            dict set out post_file [PostFile [dict getdef $h chat-post-message-metadata ""]]
+        }
+    }
     if {[llength [dict get $out delete_of]] == 0 && [dict exists $h chat-delete]} {
         set d [string trim [dict get $h chat-delete]]
         if {$d ne ""} { dict set out delete_of [list $d] }
@@ -593,8 +626,8 @@ proc ::tacky::xmpp::chatmail::read {bytes {outer {}}} {
             if {[string match text/* $type] && !$textDone} continue
             set fname "file$idx"
         }
-        set fname [file tail [string map {\\ /} [$M words $fname]]]
-        if {$fname in {"" . ..}} { set fname "file$idx" }
+        set fname [FileName [$M words $fname]]
+        if {$fname eq ""} { set fname "file$idx" }
         set data [dict get $p body]
         set lname [string tolower $fname]
         if {$lname in {message.kml location.kml} && [string length $data] <= $MAX_CARD} {

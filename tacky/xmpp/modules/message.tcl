@@ -15765,7 +15765,7 @@ tacky::type tacky_message {
             duplicate - confirmed {}
             default { $self ApplyPatchVerdict $chatJid $inner 1 }
         }
-        if {$hide && [$messagestore sealedHide $chatJid $ts] ne ""} {
+        if {$hide && [$messagestore sealedHide $chatJid $ts [expr {[dict get $inner verdict] eq "sources"}]] ne ""} {
             $client emit message <Removed> -jid $chatJid -timestamp $ts
         }
         return $opened
@@ -19786,7 +19786,19 @@ tacky::type tacky_message {
             set url [sfs_source_url $src]
             if {$url ne ""} { lappend sources $sfsId $url }
         }
-        if {[llength $sources] == 0} { return "" }
+        # A carrier's part of a message ("Carriers"): the file itself, at rest
+        # already, and the words that belong to it.
+        set files [dict create]
+        set words ""
+        if {[dict exists $msgNode carrier_files]} {
+            foreach att [ExtractSfsAttachments $msgNode] {
+                if {[dict getdef $att sfs_id ""] ne "" && [dict get $att url] ne ""} {
+                    dict set files [dict get $att sfs_id] $att
+                }
+            }
+            set words [xsearch $msgNode body -get body]
+        }
+        if {[llength $sources] == 0 && ![dict size $files] && $words eq ""} { return "" }
         set sender [$self resolveSender $chatJid $msgNode]
         set rawFrom [xsearch $msgNode -get @from]
         set author [dict create own_id [expr {[dict get $sender is_own] ? "own" : ""}] \
@@ -19795,7 +19807,7 @@ tacky::type tacky_message {
             encryption [OpenedBy $plainNode] \
             omemo_profiles [dict getdef $plainNode omemo_profile ""] \
             sender_fp [dict getdef $plainNode sender_fp ""]]
-        set v [dict create target_id $targetId sources $sources author $author \
+        set v [dict create target_id $targetId sources $sources files $files words $words author $author \
             sender [dict replace $sender from $rawFrom]]
         set rows [$messagestore rowsByTarget $chatJid $targetId]
         if {![llength $rows]} {
@@ -19826,7 +19838,12 @@ tacky::type tacky_message {
         set atts {}
         foreach att [dict get $row attachments] {
             set sfsId [dict getdef $att sfs_id ""]
-            if {[dict getdef $att url ""] eq "" && $sfsId ne "" && [dict exists $sources $sfsId]} {
+            if {[dict getdef $att url ""] eq "" && $sfsId ne "" && [dict exists $verdict files $sfsId]
+                    && ![dict get $row retracted]} {
+                # The file's own name, type and size, not those announced.
+                set att [dict get $verdict files $sfsId]
+                set changed 1
+            } elseif {[dict getdef $att url ""] eq "" && $sfsId ne "" && [dict exists $sources $sfsId]} {
                 set url [dict get $sources $sfsId]
                 dict set att url $url
                 dict unset att unreadable
@@ -19843,8 +19860,13 @@ tacky::type tacky_message {
             }
             lappend atts $att
         }
+        set words {}
+        if {[dict getdef $verdict words ""] ne "" && [dict get $row body] eq "" && ![dict get $row retracted]} {
+            set words [list -body [dict get $verdict words]]
+            set changed 1
+        }
         if {!$changed} return
-        $messagestore setP2pRow $chatJid [dict get $row timestamp] -attachments $atts
+        $messagestore setP2pRow $chatJid [dict get $row timestamp] -attachments $atts {*}$words
         $self EmitMessagePatch $chatJid [dict get $row timestamp]
     }
 
@@ -21828,7 +21850,7 @@ proc ExtractSfsAttachments {msgNode {body ""}} {
                     ? "source" : "cipher"}]
             }
         }
-        if {$url eq "" && [llength [xsearch $fs sources]] == 0
+        if {$url eq "" && [llength [xsearch $fs sources]] == 0 && ![dict exists $msgNode carrier_files]
                 && ([is_aesgcm_url $body] || [is_remote_attachment_url $body])} {
             set url $body
         }

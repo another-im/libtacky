@@ -231,7 +231,7 @@ test chatmail-read-says-which-mail-brings-the-file {
     }}
     list [apply $ask {{"size":307200,"viewtype":"File","filename":"dora-300k.bin"}}] \
         [apply $ask {{"size":-1,"filename":"../../etc/x\u0000\u0007y","wh":[1,2],"path":"/etc/passwd"}}] \
-        [apply $ask {{"size":"99999999999999999999999","filename":["a"]}}] \
+        [apply $ask {{"size":"99999999999999999999999","filename":".."}}] \
         [apply $ask "\{\"size\":1,\"filename\":\"[string repeat a 9000]\"\}"] \
         [apply $ask "no json"] [apply $ask {}] [apply $ask {{"size":1,"filename":"a"}} 0] \
         [dict get [$C read [::cf::mime a@localhost "" {a/b c.bin x} {Chat-Is-Post-Message 1}]] is_post] \
@@ -389,5 +389,21 @@ test chatmail-two-mails-in-a-group {
     ::cf::feed [::cf::second $b -more $g]
     lappend out [lindex [::cf::seen $room] 0] [llength [::cf::rows $room]] [llength [::cf::rows]]
 } -result {{{for all} dora-300k.bin 307200 0} {{for all} dora-300k.bin 307200 1} 2 0}
+
+test chatmail-the-file-of-a-message-taken-back {
+    the words retracted, or deleted here, before their file comes: the file shows nowhere
+} {*}$::mf::common -body {
+    ::cf::hello
+    set a [::cf::id]; set b [::cf::id]; set d [::cf::id]
+    ::cf::feed [::cf::first $a $b "taken back"]
+    ::cf::feed [::cf::stanza $d [::cf::mime $d "deleted" "" [list Chat-Delete <$b>]]]
+    ::cf::feed [::cf::second $b]
+    set out [lmap r [::cf::rows] { list [dict get $r retracted] [::cf::here $r] }]
+    set x [::cf::id]; set y [::cf::id]
+    ::cf::feed [::cf::first $x $y "deleted here"]
+    c message messagestore deleteRows [::cf::bob] [list [row_id_of c [::cf::bob] [dict get [lindex [::cf::rows] end] timestamp]]]
+    ::cf::feed [::cf::second $y -url https://upload.example.org/get/8/encrypted.asc]
+    lappend out [llength [::cf::rows]]
+} -result {{1 0} 1}
 
 cleanupTests
