@@ -4142,10 +4142,16 @@ foreach ::p $::xmpp::client::omemo::PROFILES {
             }
             set [c.omemo info vars SignalsLoaded] 0
             dict unset m attrs to
-            ::t::mamPageIds [list [xsearch $m stanza-id -get @id] $m] [::t::awayStamp]
-            c message SettleSealed 1
-            list [lindex [::t::bodies] 0] [llength [lmap r [::t::rows] {
+            # A page of the room's archive, as one paged back into is read.
+            set rn [j result -ns urn:xmpp:mam:2 -id [xsearch $m stanza-id -get @id] {
+                j forwarded -ns urn:xmpp:forward:0 {
+                    j delay -ns urn:xmpp:delay -stamp [::t::awayStamp]
+                    j #as-is $m
+                }
+            }]
+            set got [lindex [c message IngestMamBatch $::t::ROOM?join [dict create messages [list $rn]]] 0 0]
+            list [dict get $got verdict] [lindex [::t::bodies] 0] [llength [lmap r [::t::rows] {
                 if {[dict get $r unreadable] eq ""} continue; set r }]]
-        } -result {changed 0}
+        } -result {drop changed 0}
 }
 unset ::p
