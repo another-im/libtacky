@@ -12345,6 +12345,9 @@ test message-forward-order-room-comment-first \
             [msg_msg timestamp 5000000 body three]]
         # The room is an OMEMO one (members-only, non-anonymous, not
         # switched off): what omemo's own room tests cover, taken as given.
+        # It has said so here before: a room never heard takes nothing yet
+        # (test_room_unheard.tcl).
+        $::_client muc KeepFeatures room@conf.example.com {muc_membersonly muc_nonanonymous}
         mock_rename ::tacky_omemo IsEnabled IsEnabled.real
         mock_proc ::tacky_omemo IsEnabled {peerJid} {
             expr {[string match room@conf.example.com* $peerJid]

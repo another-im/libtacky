@@ -166,6 +166,9 @@ test message-mucsub-same-message-live-archived-and-subscribed-is-stored-once \
 test message-mucsub-send-goes-out-at-once-and-the-echo-confirms-it \
     {a send to a subscribed unjoined room is written to the room at once, and its echo through mucsub confirms the row} \
     {*}$sub_common -body {
+        # The room has said what it is here before: one never heard takes
+        # nothing until it has (test_room_unheard.tcl; the case below).
+        $::_client muc KeepFeatures $::room {muc_open}
         set ::conf {}
         tacky listen message <Confirmed> {apply {{ev} { lappend ::conf [dict get $ev -jid] }}}
         $::_client message send -chat $::room?join -body "from outside"
@@ -182,6 +185,9 @@ test message-mucsub-send-goes-out-at-once-and-the-echo-confirms-it \
 test message-mucsub-confirmed-origin-id-copied-is-not-ours \
     {an occupant's message carrying the origin-id of a send of ours already confirmed is theirs, not ours} \
     {*}$sub_common -body {
+        # The room has said what it is here before: one never heard takes
+        # nothing until it has (test_room_unheard.tcl; the case below).
+        $::_client muc KeepFeatures $::room {muc_open}
         $::_client message send -chat $::room?join -body "mine"
         set oid [xsearch [lindex [sub_sent] end] origin-id -ns urn:xmpp:sid:0 -get @id]
         sub_deliver [sub_msg me "mine" s1 -origin $oid -id $oid -occ o-me]
@@ -194,6 +200,9 @@ test message-mucsub-confirmed-origin-id-copied-is-not-ours \
 test message-mucsub-pending-send-is-retried-after-the-catch-up-without-a-join \
     {a send to a subscribed room still pending at the next connect goes out again after the catch-up, not at a join} \
     {*}$sub_common -body {
+        # The room has said what it is here before: one never heard takes
+        # nothing until it has (test_room_unheard.tcl; the case below).
+        $::_client muc KeepFeatures $::room {muc_open}
         sub_ready
         sub_mam_answer [sub_mam_iq] {}
         $::_client message send -chat $::room?join -body "again"
@@ -202,6 +211,25 @@ test message-mucsub-pending-send-is-retried-after-the-catch-up-without-a-join \
         sub_mam_answer [sub_mam_iq] {}
         llength [sub_sent]
     } -result {2}
+
+test message-mucsub-send-to-a-room-never-heard-waits-for-what-it-is \
+    {a send to a subscribed, unjoined room that has never said what it is on this device (since 1.5.0-beta2): not written, the room's disco#info is asked for it; the room answers that it is open and the line goes in the clear, the next at once} \
+    {*}$sub_common -body {
+        sub_ready
+        sub_mam_answer [sub_mam_iq] {}
+        $::_client message send -chat $::room?join -body "first words"
+        update
+        set held [llength [sub_sent]]
+        set asked [llength [lmap st [$::_client conn get_written] {
+            if {[dict get $st tag] ne "iq" || [xsearch $st -get @to] ne $::room
+                    || [xsearch $st query -ns http://jabber.org/protocol/disco#info] eq ""} continue
+            set st }]]
+        sub_answer_info {http://jabber.org/protocol/muc muc_open}
+        update
+        set went [lmap st [sub_sent] { xsearch $st body -get body }]
+        $::_client message send -chat $::room?join -body "more"
+        list $held [expr {$asked > 0}] $went [llength [sub_sent]]
+    } -result {0 1 {{first words}} 2}
 
 test message-mucsub-user-archive-copy-lands-in-the-room-chat \
     {a subscribed room's message in our own archive is filed in room?join under the room's stanza-id} \

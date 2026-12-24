@@ -582,7 +582,7 @@ test mux-lobby-clear-but-private-goes-encrypted {a lobby in the clear whose room
         list [c mux EncryptionOf $::t::ROOM?join] [::t::sealed] [::t::wire]
     } -result {none 1 {{} {}}}
 
-test mux-lobby-silent-room-fails-the-line-online-and-not-offline {a room that never says its mode: offline the line waits however long; on a live stream it fails `encrypt` after CHANNEL_WAIT_MS with words that say why, never written; a line written after that fails at once, and a reconnect starts the wait again} \
+test mux-lobby-silent-room-fails-the-line-online-and-not-offline {a room that never says its mode: offline the line waits however long; on a live stream it fails `room_unknown` after CHANNEL_WAIT_MS with words that say why, never written; a line written after that fails at once, and a reconnect starts the wait again} \
     {*}$::t::common -body {
         ::t::people; ::t::known
         tacky::clock freeze
@@ -617,7 +617,7 @@ test mux-lobby-silent-room-fails-the-line-online-and-not-offline {a room that ne
         }
         list $offline $waiting $failed [string match "*did not say whether it is encrypted*" $words] $late $after \
             [llength [::t::toRoom]]
-    } -result {{pending omemo {}} {pending omemo {}} {failed omemo encrypt} 1 {failed omemo encrypt} {pending omemo {}} 0}
+    } -result {{pending omemo {}} {pending omemo {}} {failed omemo room_unknown} 1 {failed omemo room_unknown} {pending omemo {}} 0}
 
 test mux-lobby-row-written-in-the-clear-before-waits-and-goes-by-the-mode {a row an older version left pending, written in the clear, for a room whose mode is not known after the update: not sent on the next connection while the room is silent; the room says omemo and it goes encrypted, its stamp with it} \
     {*}$::t::common -body {

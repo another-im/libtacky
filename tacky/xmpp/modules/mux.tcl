@@ -215,7 +215,9 @@ if 0 {
             to be a room: a bare JID counts only where something here knows
             it as one, a gateway's people sharing its rooms' domain. It ends with, on the bus,
             mux:<ModeSettled> -jid J -encryption E (EncryptionOf's word; ""
-            when the service turned out to be no MUX one)
+            when the service turned out to be no MUX one). Also 1 for a
+            room on any service that has never said what it is on this
+            device (Unheard, RoomHeard)
         $client mux Unwritable $jid         -> 1 for a lobby that names an
             encryption not known here (since 1.5.0-beta2): nothing with
             content is sent there, encrypted or not
@@ -1069,6 +1071,9 @@ tacky::type tacky_mux {
             }
         }
         $self KeepChannel $jid $ch $said
+        # What the room says it is, for a room muc did not ask itself
+        # (after KeepChannel, which reads what the room was before).
+        catch {$client muc LearnFeatures $jid $stanza}
         if {$ch eq "" && $NS ni [dict get $info features]} { $self AskDomain $jid }
         if {[dict get $info is_room] && $ch ne "" && [dict get $ch room] eq $jid} {
             set sum [dict filter $info key name description join_model invite_create channels]
@@ -1106,6 +1111,7 @@ tacky::type tacky_mux {
 
     # JID said its mode, or that it has none: what waited for it goes on.
     method Settled {jid} {
+        dict unset Waited $jid
         $client bus publish mux:<ModeSettled> -jid $jid -encryption [$self EncryptionOf $jid]
     }
 
@@ -1355,7 +1361,45 @@ tacky::type tacky_mux {
     }
 
     method Unsaid {jid} {
-        expr {$jid ne "" && [jid username $jid] ne "" && [$self ModeOf $jid] eq "" && [$self OnMuxDomain $jid]}
+        expr {$jid ne "" && [jid username $jid] ne "" && [$self ModeOf $jid] eq ""
+            && ([$self OnMuxDomain $jid] || [$self Unheard $jid])}
+    }
+
+    # A room that has never said what it is on this device, on a service not
+    # known as a MUX one (since 1.5.0-beta2): a fresh device knows a room by
+    # its bookmark alone, and the room may be an encrypted lobby, a private
+    # room where OMEMO is on by default, or a public one. Pending like an
+    # address of a MUX service that has not said, and for the same reason:
+    # what is written before the room's first disco#info would go, and its
+    # files go up, in the clear. It ends when the room says what it is, when
+    # it refuses to while it has us (muc Heard), or when the user has
+    # chosen for the chat, whose switch comes before any rule here (omemo
+    # RoomUnheard); RoomHeard tells. An error asking is no "yes": the room
+    # is then judged as it was before.
+    method Unheard {jid} {
+        if {[catch {$client omemo RoomUnheard $jid} u] || !$u} { return 0 }
+        dict set Waited $jid 1
+        return 1
+    }
+    # The addresses Unheard answered 1 for, until RoomHeard has told of
+    # each: mux:<ModeSettled> comes once, and only where something waited.
+    variable Waited {}
+
+    # Pending for that alone: no mode kept, on no MUX service.
+    method OnlyUnheard {jid} {
+        set jid [Keyed $jid]
+        expr {$jid ne "" && [jid username $jid] ne "" && [$self ModeOf $jid] eq ""
+            && ![$self OnMuxDomain $jid] && [$self Unheard $jid]}
+    }
+
+    # What says what JID is changed (muc TellHeard, omemo): where it is not
+    # pending any more, what waited for it goes on. Told again for a room
+    # that was not pending costs a look at the rows that wait, no more.
+    method RoomHeard {jid} {
+        set jid [Keyed $jid]
+        if {$jid eq "" || ![dict exists $Waited $jid] || [$self ModePending $jid?join]} return
+        $client bus publish mux:<Channel> -jid $jid
+        $self Settled $jid
     }
 
     # Learnt as a MUX room, a room of ours, one muc is in or remembers,
@@ -1518,7 +1562,7 @@ tacky::type tacky_mux {
         switch -- [$self ModeOf $jid] {
             clear { return none }
             unsupported { return unsupported }
-            "" { return [expr {[$self ModePending $chat] ? "unknown" : ""}] }
+            "" { return [expr {[$self OnMuxDomain $jid] && [$self ModePending $chat] ? "unknown" : ""}] }
         }
         return [expr {[$self IsMegolmChannel $jid] ? "megolm" : "omemo"}]
     }

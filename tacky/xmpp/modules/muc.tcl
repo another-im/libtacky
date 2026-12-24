@@ -593,6 +593,11 @@ tacky::type tacky_muc {
             lappend GateLater {*}$InfoWaiters($room)
             unset InfoWaiters($room)
         }
+        # So does one that waited to hear what the room is (AskRoom).
+        foreach room [array names AskWaits] {
+            unset AskWaits($room)
+            if {![$self Heard $room]} { lappend GateLater [list $room {*}[AskNone] LineGate 0] }
+        }
         # The sends held since <State> connected are asked again at idle,
         # as one the host makes just after this <Ready> is (GapClosed).
         $self GapClosed
@@ -1236,6 +1241,7 @@ tacky::type tacky_muc {
         }
         set info [$self ParseRoomInfo $roomJid $stanza]
         if {$info eq ""} {
+            $self NoteInfoRefused $roomJid $stanza
             $self RoomInfoRetry $roomJid $stanza
             return
         }
@@ -1606,6 +1612,86 @@ tacky::type tacky_muc {
             occupant_id [expr {"urn:xmpp:occupant-id:0" in $feats}]]
     }
 
+    # Whether anything says what the room is, for the question whether its
+    # lines are to be encrypted (omemo RoomUnheard, mux ModePending; since
+    # 1.5.0-beta2): its disco#info of this connection, what it said before
+    # (KeptFeatures; a restored or copied store has them too), or its
+    # refusal to say while it has us. A room that has never said takes
+    # nothing with content until it has; mux hears of the change (RoomHeard).
+    #
+    # The refusal: only the two conditions an entity answers that does not
+    # do disco#info at all (feature-not-implemented, service-unavailable: an
+    # old service, a transport's room), and only while we are in the room on
+    # this stream, which shows that the room is there and serves us. Such a
+    # room can tell nobody that it is private, so no client encrypts in it.
+    # No other error is an answer: item-not-found and gone are what a room
+    # hidden from those it does not know says, forbidden and the like a
+    # room that will not tell us, and a timeout or our own server's word
+    # for a service out of reach (remote-server-*) is silence.
+    method Heard {roomJid} {
+        if {[catch {jid norm $roomJid} roomJid]} { return 1 }
+        if {[dict get [$self PrivacyOf $roomJid] known]} { return 1 }
+        expr {[info exists Rooms($roomJid)] && [dict getdef $Rooms($roomJid) infoRefused 0]
+            && [dict get $Rooms($roomJid) joined] && [dict getdef $Rooms($roomJid) stream -1] == $StreamSerial}
+    }
+
+    # The room's disco#info came back as an error: kept when it is one of
+    # the two that say "nothing to tell" (Heard).
+    method NoteInfoRefused {roomJid stanza} {
+        if {![info exists Rooms($roomJid)] || [info exists Hidden($roomJid)]} return
+        set refused [expr {[xsearch $stanza -get @type] eq "error"
+            && [dict get [stanza_error $stanza] condition] in {feature-not-implemented service-unavailable}}]
+        if {$refused eq [dict getdef $Rooms($roomJid) infoRefused 0]} return
+        dict set Rooms($roomJid) infoRefused $refused
+        $self TellHeard $roomJid
+    }
+
+    # A disco#info answer of a room that somebody else here asked (mux's
+    # own questions, an invitation's vetting), for a room this module has
+    # no join or subscription of: what it says it is is kept as a join's
+    # answer is, so the room is heard (Heard) and its lines are judged by
+    # it. Only a conference's answer; an error says nothing here.
+    method LearnFeatures {roomJid stanza} {
+        if {[catch {jid norm [jid bare $roomJid]} roomJid] || [$self MembersHome $roomJid] ne ""
+                || [info exists Hidden($roomJid)]} return
+        set info [$self ParseRoomInfo $roomJid $stanza]
+        if {$info eq "" || ![dict get $info conference]} return
+        set was [$self RoomReasons $roomJid 1]
+        $self KeepFeatures $roomJid [dict get $info features]
+        set reasons [$self RoomReasons $roomJid]
+        if {$reasons ne $was} {
+            $client bus publish muc:<PrivacyChanged> -jid $roomJid -was $was -reasons $reasons
+        }
+        if {$was eq "unknown"} { $self TellHeard $roomJid }
+    }
+
+    # A line waits to hear what the room is (omemo ModeWait): the room is
+    # asked on this stream, as the line itself would have it asked. A join
+    # that is out, or a stay of this stream, has asked; a stay of a stream
+    # gone, or a bookmarked room we are not in, is joined as LineGate joins
+    # it for a line. Any other room is omemo's to follow (FollowChannel).
+    method AskRoom {roomJid} {
+        if {[catch {jid norm [jid bare $roomJid]} roomJid] || $roomJid eq ""
+                || [catch {$client conn connected_since} since] || $since == 0} return
+        # Until it is heard a fresh stream asks again (OnFreshStream), as it
+        # does for a line that waited in the room for its disco#info.
+        set AskWaits($roomJid) 1
+        if {[info exists Rooms($roomJid)]} {
+            set r $Rooms($roomJid)
+            if {![dict get $r joined] || [dict get $r leaving]
+                    || [dict getdef $r stream -1] == $StreamSerial} return
+        }
+        $self LineGate $roomJid {*}[AskNone]
+    }
+    variable AskWaits -array {}
+    proc AskNone {} { set none [list apply {args {}}]; list $none $none }
+
+    # What is known of the room for Heard may have changed.
+    method TellHeard {roomJid} {
+        if {[$self Heard $roomJid]} { unset -nocomplain AskWaits($roomJid) }
+        if {[$client has mux]} { catch {$client mux RoomHeard $roomJid} }
+    }
+
     # Why the room's readers are not known, as a list of words ({} when
     # they are): unknown (the room has never said what it is),
     # not_members_only, anonymous. With $kept 1, by what it said before
@@ -1636,6 +1722,7 @@ tacky::type tacky_muc {
         set info [$self InfoOf $roomJid]
         if {[dict get $info fetched] && ![dict getdef $info conference 1]} {
             $self ForgetFeatures $roomJid
+            $self TellHeard $roomJid
         } elseif {[dict get $info fetched]} {
             set was [$self RoomReasons $roomJid 1]
             $self KeepFeatures $roomJid [dict get $info features]
@@ -1644,6 +1731,8 @@ tacky::type tacky_muc {
                 $client bus publish muc:<PrivacyChanged> -jid $roomJid \
                     -was $was -reasons $reasons
             }
+            # Its first word here: what waited to know goes on (Heard).
+            if {$was eq "unknown"} { $self TellHeard $roomJid }
         }
         set home [$self MembersHome $roomJid]
         if {$home eq ""} return
@@ -3249,8 +3338,11 @@ tacky::type tacky_muc {
         set r $Rooms($roomJid)
         if {[dict get $r leaving]} { return refuse }
         if {[dict get $r joined] && [dict getdef $r stream -1] == $StreamSerial} {
+            # Not where the user switched OMEMO off for the chat: their
+            # word is before any rule, and the line goes at once.
             if {[dict get $r infoWait]
-                    && ([dict get $r infoPending] || [dict get $r submitOut])} {
+                    && ([dict get $r infoPending] || [dict get $r submitOut])
+                    && ([catch {$client omemo ExplicitChoice $roomJid} chosen] || $chosen ne "0")} {
                 lappend InfoWaiters($roomJid) $ask
                 return wait
             }
@@ -5777,6 +5869,8 @@ tacky::type tacky_muc {
             # configured; recorded before the join's caller hears of it.
             dict set Rooms($roomJid) created [expr {201 in $codes}]
             dict set Rooms($roomJid) locked [expr {201 in $codes}]
+            # It refused to say what it is before it had us (Heard).
+            if {[dict getdef $Rooms($roomJid) infoRefused 0]} { $self TellHeard $roomJid }
             $self EnsurePingTimer
             $self JoinResult $roomJid [dict create jid $roomJid nick $nick \
                 created [dict get $Rooms($roomJid) created]]
