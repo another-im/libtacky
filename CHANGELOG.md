@@ -51,6 +51,13 @@ Fixed
   published to as it took them, not configured again at every publish
   (each configuration reached every device as an event).
 
+Toolchain
+- LibreSSL 4.4.1, was 4.4.0, in all five pins (deps.mk, the Android, iOS
+  and Windows builds, tacky-media): an out-of-bounds read during a
+  TLSv1.2 renegotiation, which libdatachannel's DTLS refuses, and the
+  handshake with a peer that sends more than 32 signature algorithms.
+  Our DTLS MTU patch is still needed and applies.
+
 ## 1.4.2 — 2026-12-17
 
 A patch of the 1.4 line for the app's 0.10.2; no C ABI change and no

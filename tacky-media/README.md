@@ -333,7 +333,7 @@ this checkout, with its submodule.
 
 libdatachannel's DTLS-SRTP links a crypto library, `LIBRESSL_PREFIX`.
 libtacky passes its own LibreSSL. In the container the default is `own`:
-the image carries no OpenSSL, so `make libressl` builds LibreSSL 4.4.0
+the image carries no OpenSSL, so `make libressl` builds LibreSSL 4.4.1
 (patched, static, PIC) into `BUILD_DIR/libressl/prefix` first. On the host
 the default stays empty, the system's OpenSSL through CMake's
 `find_package(OpenSSL)`; `LIBRESSL_PREFIX=own` builds ours there too. The
@@ -415,7 +415,7 @@ CRT 14.44.17.14 and SDK 10.0.26100 are pinned) and **macOS** arm64
 | `docs` | README.md's generated tables from `tools/stats.py`; `COV=<dir>` takes the coverage column from that run; `DOCS_CHECK=1` only checks (always on the host) |
 | `sources` | fetch the Opus and libvpx tarballs into `DL_DIR`, checksum checked |
 | `codecs` | unpack them into `BUILD_DIR` (checked again first) |
-| `libressl` | LibreSSL 4.4.0, static and PIC, `patches/libressl-*.patch` applied, into `BUILD_DIR/libressl/prefix` (what `LIBRESSL_PREFIX=own` uses) |
+| `libressl` | LibreSSL 4.4.1, static and PIC, `patches/libressl-*.patch` applied, into `BUILD_DIR/libressl/prefix` (what `LIBRESSL_PREFIX=own` uses) |
 | `libdatachannel` | the shared library, installed to `BUILD_DIR/prefix` |
 | `libdatachannel-static` | the same library as PIC static archives (with juice, srtp2, usrsctp) in `BUILD_DIR/static/prefix`, for a host that links the bindings into one archive |
 | `engines` | rtc-ma and rtc-mv configured and built as archives in their own trees (`BUILD_DIR/rtcma`, `BUILD_DIR/rtcmv`), Opus and libvpx bundled (what libtacky's bindings link) |
@@ -502,7 +502,7 @@ One patch is left, and it is LibreSSL's, not libdatachannel's:
 LibreSSL itself (`make libressl` and `win-libressl`) and, from the same
 file, when libtacky's `deps.mk` builds its own LibreSSL
 (`$(LIBRESSL_PATCHES)`, a glob of `tacky-media/patches/libressl-*.patch`):
-one copy of the patch, two builds. LibreSSL's (4.3.2 to 4.4.0)
+one copy of the patch, two builds. LibreSSL's (4.3.2 to 4.4.1)
 `dtls1_check_timeout_num` cuts the DTLS MTU to the BIO's fallback (0 under
 libdatachannel) after two unanswered retransmissions even when the caller
 set `SSL_OP_NO_QUERY_MTU` and its own MTU, so the third retransmission of a
@@ -536,7 +536,7 @@ Opus **1.6.1** (into rtc-ma) and libvpx **1.15.2** (into rtc-mv) are
 release tarballs fetched into `DL_DIR` by `make sources`, each checked
 against its sha256 (`6ffcb593…` and `26fcd3db…`, in the Makefile) before it
 is kept: the download goes to `<name>.part`, and a mismatch deletes it.
-LibreSSL **4.4.0** (`7d02522a…`, for `make libressl` and the Windows build)
+LibreSSL **4.4.1** (`290cdf1b…`, for `make libressl` and the Windows build)
 is fetched the same way when a goal needs it.
 `OFFLINE=1` (or libtacky's `TCL_OFFLINE=1`) turns a missing tarball into an
 error instead of a download, for sandboxed builds that stage the tarballs
