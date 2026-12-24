@@ -199,11 +199,12 @@ keep the call tier's device key ungated. Then:
   rings. When something could not be read in that time, whoever is still
   not known is refused all the same. Such a call is not lost. It
   rings late, after its `<Blocked>`, if an answer then names the caller
-  within the ring, and otherwise shows as a missed call when the main tier
-  opens (`reason` `stranger`), whoever called. Only where the main tier was
-  not closed once since the update does every call ring. Any other refused
-  call is judged again when the main tier opens, and shows as a missed call
-  if the caller is a contact by then. Turning
+  within the ring. Only where the main tier was not closed once since the
+  update does every call ring. Every refused call is judged again when the
+  main tier opens, once the contact list and the archive are read there: it
+  shows as a missed call if the caller is known by then (`reason`
+  `stranger` where the refusal had been in doubt), and a stranger's leaves
+  nothing in the history, as on an unlocked device. Turning
   the setting on or off on another device counts here from the next
   unlock.
 - Since 1.1.9 each fresh session in `call` also walks the account's
