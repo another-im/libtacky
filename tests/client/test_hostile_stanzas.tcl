@@ -131,3 +131,14 @@ hs_test honest-event-of-our-own-account \
         set q [hs_quick [hs_event [hs_each 40 i {<items node='urn:xmpp:bookmarks:1'><item id='r$i@muc.example.com'><conference xmlns='urn:xmpp:bookmarks:1' name='n$i'/></item></items>}] "" $::acc]]
         list $q [llength [$::_client bookmarks Rows]]
     } -result {1 40}
+
+# --- numbers ----------------------------------------------------------------
+
+hs_test hostile-status-code \
+    {a room status whose code is a very long number is no status, from a stranger's service or a room} {
+        hs_up
+        hs_strangers_out
+        set x "<x xmlns='http://jabber.org/protocol/muc#user'><status code='[hs_rep 125000 7]'/><status code='110'/></x>"
+        list [hs_quick [hs_msg $x - evil.example normal]] \
+            [$::_client muc ParseStatusCodes [::tacky::core::xml::parse $x]]
+    } -result {1 110}
