@@ -1542,6 +1542,58 @@ test caps-a-big-silent-roster-costs-a-bounded-number-of-queries {three hundred c
     }
 } -result {1 4 260}
 
+test caps-a-slow-contact-is-asked-a-bounded-number-of-times {a contact whose every answer takes 55, 60 or 65 s, longer than a query waits and with a retry in flight when it comes, is resolved by the late answer and asked four times at most in two hours, whichever kind of <c/> it names} {*}$caps_common -body {
+    set out {}
+    caps_slowly {
+        foreach lat {55 60 65} {
+            foreach hash {sha-256 sha-1} {
+                set jid friend@example.com/l$lat$hash
+                set i [expr {$lat + ($hash eq "sha-1")}]
+                c.conn clear
+                c.conn feed [j presence -from $jid {
+                    j c -ns http://jabber.org/protocol/caps -hash $hash -node http://example.com \
+                        -ver [caps_flood_ver $i]
+                }]
+                set due {}
+                set seen 0
+                for {set t 0} {$t < 7200} {incr t} {
+                    set ids [lmap s [c.conn get_written] {
+                        if {[xsearch $s -get @to] ne $jid} continue
+                        xsearch $s -get @id
+                    }]
+                    foreach id [lrange $ids $seen end] { lappend due [expr {$t + $lat}] $id }
+                    set seen [llength $ids]
+                    while {[llength $due] && [lindex $due 0] <= $t} {
+                        set due [lassign $due _ id]
+                        c.conn feed [j iq -type result -from $jid -id $id { j #as-is [caps_flood_query $i] }]
+                    }
+                    tacky::clock advance 1000
+                }
+                set client [dict get [c presence resources -jid friend@example.com] l$lat$hash client]
+                lappend out [expr {$seen <= 4}] [expr {[dict getdef $client name ""] eq "X$i"}]
+            }
+        }
+    }
+    set out
+} -result {1 1 1 1 1 1 1 1 1 1 1 1}
+
+test caps-retries-do-not-hold-back-a-first-question {a contact who comes online while two hundred silent clients wait to be asked again is asked within one query's timeout} {*}$caps_common -body {
+    caps_slowly {
+        for {set i 100} {$i < 300} {incr i} {
+            c roster StoreItem [j item -jid peer$i@example.com -subscription both]
+            caps_flood_presence $i
+        }
+        tacky::clock advance 1100000
+        lmap n {1001 1002 1003} {
+            caps_flood_presence $n friend@example.com/x
+            tacky::clock advance 20000
+            set asked [expr {[lsearch -index 1 [caps_flood_asked] [caps_flood_ver $n]] >= 0}]
+            tacky::clock advance 700000
+            set asked
+        }
+    }
+} -result {1 1 1}
+
 test caps-more-slow-vers-than-are-kept-still-ask-a-bounded-number {past MaxSlow silent vers the ones not kept are asked once, and one that had its tries makes room without being asked anew} {*}$caps_common -body {
     set max $::tacky_caps::MaxSlow
     set ::tacky_caps::MaxSlow 5
@@ -1588,7 +1640,7 @@ test caps-unknown-hash-late-answer-and-asked-again {a contact's <c/> under a has
         tacky::clock advance 3600000
         lappend out [llength [apply $ask]]
     }
-} -result {2 2 - X2 3}
+} -result {2 3 - X2 4}
 
 # -- XEP-0390 Entity Capabilities 2.0, beside XEP-0115 (since 1.2.0) ---------
 

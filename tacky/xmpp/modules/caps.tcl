@@ -161,10 +161,15 @@ tacky::type tacky_caps {
     # `timer` "" while none is due. Asked again after each of RETRY_PAUSES
     # (ms), then no more in this session but by a new presence, whose query
     # counts on from the same tries. So a ver costs 1 + 3 queries at most
-    # beside those presences ask, all through the queue with the rest. At
+    # beside those presences ask, whatever order late answers and timeouts
+    # come in: an entry whose ver was resolved stays, its tries used up. At
     # most MaxSlow vers: past it one that had its tries makes room, else
     # the newcomer is asked no more by itself.
     variable Slow [dict create]
+    # The vers of Slow due to be asked again, oldest first: asked when a slot
+    # is free and no first question waits (Wanted, Strangers), so a roster of
+    # silent clients does not hold back a contact who comes online.
+    variable Again [dict create]
     typevariable RETRY_PAUSES {30000 120000 600000}
     typevariable MaxSlow 1024
 
@@ -1115,7 +1120,8 @@ tacky::type tacky_caps {
         if {[info exists JidInfo($k)] && [dict get $JidInfo($k) ver] eq $ver} return
         if {![$self IsWanted $from]} return
         set key jid:$from
-        if {[dict exists $Slow $key]} { dict set Slow $key named $ver }
+        # Another ver has tries of its own.
+        if {[dict exists $Slow $key] && [dict get $Slow $key named] ne $ver} { $self ForgetSlow $key }
         if {[info exists Resolving($key)] || [dict exists $Wanted $key]} {
             # The answer comes after this presence, so it is this ver's.
             set JidAsked($from) $ver
@@ -1225,6 +1231,8 @@ tacky::type tacky_caps {
     # presence naming it queues it again.
     method Enqueue {ver node from} {
         set query [list $node $from]
+        # A presence's question goes before the retry that waited.
+        dict unset Again $ver
         if {[array size Resolving] < $options(-max-queries)
                 && [dict size $Wanted] == 0 && [dict size $Strangers] == 0} {
             $self Ask $ver $query
@@ -1260,6 +1268,9 @@ tacky::type tacky_caps {
                 set q Wanted
             } elseif {[dict size $Strangers]} {
                 set q Strangers
+            } elseif {[dict size $Again]} {
+                $self Retry [lindex [dict keys $Again] 0]
+                continue
             } else {
                 return
             }
@@ -1344,13 +1355,17 @@ tacky::type tacky_caps {
         expr {$ver ne "" && ![catch {$client presence capsVer $from} now] && $now eq $ver}
     }
 
-    # A ver was resolved by $from: it is asked no more, and when that was
-    # late ($late, or it had to wait) every other device naming it is
-    # resolved too; OnDiscoInfoResult tells the ones waiting otherwise.
+    # A ver was resolved by $from: it is not asked again (a retry still in
+    # flight may time out yet, AskLater finds the tries used up), and when
+    # that was late ($late, or it had to wait) every other device naming it
+    # is resolved too; OnDiscoInfoResult tells the ones waiting otherwise.
     method Settled {ver from {late 0}} {
         if {[dict exists $Slow $ver]} {
             set late 1
-            $self ForgetSlow $ver
+            tacky::clock after cancel [dict get $Slow $ver timer]
+            dict set Slow $ver timer ""
+            dict set Slow $ver tries [llength $RETRY_PAUSES]
+            dict unset Again $ver
         }
         if {!$late} return
         dict for {jid named} $LastVers {
@@ -1364,6 +1379,10 @@ tacky::type tacky_caps {
     # a contact's or our own device online (Slow).
     method AskLater {ver from node named} {
         if {[info exists Known($ver)]} return
+        # A JidOnly query's answer never enters Known.
+        set k [JidKey $from]
+        if {[string match jid:* $ver] && [info exists JidInfo($k)]
+                && [dict get $JidInfo($k) ver] eq $named} return
         if {![dict exists $Slow $ver]} {
             if {![$self IsWanted $from] || ![$self Names $from $named]} return
             if {[dict size $Slow] >= $MaxSlow} {
@@ -1382,7 +1401,8 @@ tacky::type tacky_caps {
 
     # Whether a query for $ver is in flight or queued.
     method Asking {ver} {
-        expr {[info exists Resolving($ver)] || [dict exists $Wanted $ver] || [dict exists $Strangers $ver]}
+        expr {[info exists Resolving($ver)] || [dict exists $Wanted $ver]
+            || [dict exists $Strangers $ver] || [dict exists $Again $ver]}
     }
 
     method ArmSlow {ver} {
@@ -1397,6 +1417,7 @@ tacky::type tacky_caps {
             if {![dict exists $Slow $v]} continue
             tacky::clock after cancel [dict get $Slow $v timer]
             dict unset Slow $v
+            dict unset Again $v
         }
     }
 
@@ -1409,6 +1430,15 @@ tacky::type tacky_caps {
             $self ArmSlow $ver
             return
         }
+        dict set Again $ver 1
+        $self Pump
+    }
+
+    # Ask for $ver of Again now, of the device it waited for or another
+    # that names it; nothing when none does any more.
+    method Retry {ver} {
+        dict unset Again $ver
+        if {![dict exists $Slow $ver] || [info exists Known($ver)]} return
         set entry [dict get $Slow $ver]
         set named [dict get $entry named]
         set from [dict get $entry from]
@@ -1430,13 +1460,8 @@ tacky::type tacky_caps {
             dict set Slow $ver from $from
         }
         if {[string match jid:* $ver]} { set JidAsked($from) $named }
-        $self Enqueue $ver [dict get $entry node] $from
-        if {[$self Asking $ver]} {
-            dict set Slow $ver tries [expr {[dict get $entry tries] + 1}]
-        } else {
-            # The queue was full.
-            $self ArmSlow $ver
-        }
+        dict set Slow $ver tries [expr {[dict get $entry tries] + 1}]
+        $self Ask $ver [list [dict get $entry node] $from]
     }
 
     # 1 when the answer was the ver's and is stored, else 0.
