@@ -6,8 +6,10 @@ use std::num::NonZero;
 use std::time::{Duration, Instant};
 
 use pgp::composed::{
-    Deserializable, KeyType, MessageBuilder, SecretKeyParamsBuilder, SignedPublicKey, SignedSecretKey,
+    Deserializable, DetachedSignature, EncryptionCaps, KeyType, MessageBuilder, SecretKeyParamsBuilder,
+    SignedPublicKey, SignedSecretKey, SubkeyParamsBuilder,
 };
+use pgp::crypto::ecc_curve::ECCCurve;
 use pgp::crypto::hash::HashAlgorithm;
 use pgp::crypto::sym::SymmetricKeyAlgorithm;
 use pgp::packet::{
@@ -416,4 +418,64 @@ fn a_session_key_packet_of_many_kilobytes_is_refused() {
     body[1..9].fill(0);
     body[9] = 18;
     assert_eq!(openpgp::decrypt(&[packet(1, &body), good].concat(), &a.secret, b"", &[], 0).unwrap_err(), Error::Message);
+}
+
+/// A key as GnuPG often makes one: a primary that certifies alone, a signing
+/// subkey, an encryption subkey. `signs`: the signing subkey is there.
+fn certifying(signs: bool) -> openpgp::Keypair {
+    let sub = |sign: bool| {
+        let mut b = SubkeyParamsBuilder::default();
+        if sign {
+            b.key_type(KeyType::Ed25519Legacy).can_sign(true);
+        } else {
+            b.key_type(KeyType::ECDH(ECCCurve::Curve25519Legacy)).can_encrypt(EncryptionCaps::All);
+        }
+        b.build().unwrap()
+    };
+    let mut p = SecretKeyParamsBuilder::default();
+    p.key_type(KeyType::Ed25519Legacy).can_certify(true).can_sign(false).primary_user_id("xmpp:gee@example.net".into());
+    if signs {
+        p.subkey(sub(true));
+    }
+    let key = p.subkey(sub(false)).build().unwrap().generate(&mut rng()).unwrap();
+    openpgp::Keypair {
+        secret: zeroize::Zeroizing::new(key.to_bytes().unwrap()),
+        public: key.to_public_key().to_bytes().unwrap(),
+        fpr: format!("{:X}", key.fingerprint()),
+    }
+}
+
+/// The issuers a detached signature names.
+fn issuers(sig: &[u8]) -> Vec<String> {
+    let s = DetachedSignature::from_bytes(sig).unwrap();
+    s.signature.issuer_fingerprint().iter().map(|f| format!("{f:X}")).collect()
+}
+
+#[test]
+fn a_key_that_only_certifies_signs_with_its_subkey() {
+    let (a, g) = (openpgp::keygen("", "ann@example.org").unwrap(), certifying(true));
+    let sub = openpgp::info(&g.public).unwrap().subkeys.iter().find(|s| s.usage == ["sign"]).unwrap().fpr.clone();
+    let sig = openpgp::sign(b"data", &g.secret, b"").unwrap();
+    assert_eq!(issuers(&sig), [sub]);
+    assert!(openpgp::verify(b"data", &sig, &g.public).unwrap());
+    let sig = openpgp::sign(b"data", &a.secret, b"").unwrap();
+    assert_eq!(issuers(&sig), [a.fpr.clone()]);
+    let m = openpgp::encrypt(b"hi", &[&a.public], Some((&g.secret, b"")), false).unwrap();
+    let d = openpgp::decrypt(&m, &a.secret, b"", &[&g.public], 0).unwrap();
+    assert_eq!((d.valid, &d.signed_by), (true, &g.fpr));
+    let m = openpgp::symmetric_encrypt(b"hi", b"code", Some((&g.secret, b""))).unwrap();
+    assert!(openpgp::symmetric_decrypt(&m, b"code", &[&g.public], 0).unwrap().valid);
+}
+
+#[test]
+fn a_key_that_may_not_sign_counts_for_no_message() {
+    let (a, g) = (openpgp::keygen("", "ann@example.org").unwrap(), certifying(false));
+    assert_eq!(openpgp::sign(b"data", &g.secret, b"").unwrap_err(), Error::Key);
+    // What such a primary signs all the same is by nobody.
+    let key = secret_of(&g);
+    let mut m = MessageBuilder::from_bytes("", &b"text"[..]);
+    m.sign(&key.primary_key, Password::empty(), HashAlgorithm::Sha256);
+    let sealed = seal(&m.to_vec(&mut rng()).unwrap(), &a);
+    let d = openpgp::decrypt(&sealed, &a.secret, b"", &[&g.public], 0).unwrap();
+    assert_eq!((d.valid, &d.plain[..]), (false, &b"text"[..]));
 }
