@@ -188,8 +188,9 @@ Security
   device. Until the main tier was closed once after
   the update, everyone rings. The walk's `message <CatchupDone>` comes
   after such a call is decided, so a host woken by a push alone that stops
-  there loses no ring. The one thing newly kept outside the main
-  tier is the setting itself.
+  there loses no ring. Newly kept outside the main
+  tier are the setting itself and the calls turned away in doubt: sealed, under
+  keyed hashes of caller and call, 100 at most.
 - **Nothing goes in the clear to a room that has not said what it is.** An
   address on a service known as MUX, a room's or a channel's, takes no words
   before its room has answered once: after an update, a restored backup, or
@@ -575,7 +576,7 @@ Changed
 Fixed
 - **A message written to a room this device is not in is no longer lost without a word.** After a server restart a group chat service
   may be back later than the server, and refuses the automatic join meanwhile. What was written then went out, was refused, and nobody
-  heard of it. For a room bookmarked with autojoin such a message now stays pending, however long the service is away, and leaves once,
+  heard of it. For a room bookmarked with autojoin such a message now stays pending while the service is away, and leaves once,
   in the order written, when the room has us; over a restart of the app too. It fails with the room's words when the room refuses for
   good (banned, members only, gone), when the user leaves the room, and 30 minutes after
   the first connection that found the room out, however often the connection drops and over a restart of the app. It can be edited, deleted
@@ -856,6 +857,11 @@ Fixed
   words could be altered the same way.
 
 Known
+- A message that waits for a room whose service is away fails after 30 minutes
+  also when the service came back shortly before and the next automatic join
+  was still to come. Sending it again joins the room at once.
+- An album written to a room that has not said yet what it is leaves as
+  messages of their own.
 - **On a locked phone a Delta Chat call does not ring.** From outside it is an encrypted mail like any other, and
   the key that could tell is closed. The notice of an encrypted message with the sender's name comes as for any
   message; unlock within two minutes and the call rings. There is no option to ring while locked: every way to do
