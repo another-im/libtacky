@@ -2080,10 +2080,41 @@ test omemo-client-ephemeral-our-negotiation-in-a-mixed-chat-has-it-both-sides \
             [llength [xsearch $s encryption -ns urn:xmpp:eme:0]] [llength [xsearch $s body]]
     } -result {v2 600 600 0 0}
 
+# The account's archive read to its end, $results in it: a timer waiting
+# for keys waits for that too.
+proc ::test::omemoclient::caughtUp {{results {}}} {
+    set ::_client c
+    tacky_mam_answer [tacky_account_query] $results true ::c
+}
+# A set_timer to romeo of $seconds whose keys never came before this run
+# ended, then a new one's stream, what it left read from the store again;
+# the archive's answer is $results. {written before the answer, written
+# after}.
+proc ::test::omemoclient::timerOverRestart {seconds results} {
+    variable ROMEO
+    up
+    caughtUp
+    romeoOffers v2
+    c omemo set_enabled -jid $ROMEO -value 1
+    set ::test::omemoclient::timerId [c ephemeral set_timer -jid $ROMEO -seconds $seconds]
+    set [c.ephemeral info vars Held] {}
+    settleClient
+    c OnDisconnect gone
+    c conn clear
+    c.ephemeral ReadHeld
+    c conn fire_ready 0
+    settleClient
+    set before [llength [toRomeo]]
+    caughtUp $results
+    settleClient
+    return [list $before [toRomeo]]
+}
+
 test omemo-client-ephemeral-our-negotiation-waits-for-the-keys \
     {set_timer before romeo's keys are fetched sends nothing in the clear: the timer holds here at once, the last one set goes sealed when the keys come, once} \
     {*}$::test::omemoclient::common -body {
         ::test::omemoclient::up
+        ::test::omemoclient::caughtUp
         ::test::omemoclient::romeoOffers v2
         c omemo set_enabled -jid $::test::omemoclient::ROMEO -value 1
         c conn clear
@@ -2099,35 +2130,40 @@ test omemo-client-ephemeral-our-negotiation-waits-for-the-keys \
     } -result {{0 600} 1 1 {} 600}
 
 test omemo-client-ephemeral-a-waiting-negotiation-survives-a-restart \
-    {a set_timer still waiting for romeo's keys when the client goes is sent, sealed and under its id, by the next one once it is on the stream and has them; it is then forgotten} \
+    {a set_timer still waiting for romeo's keys when the client goes is sent, sealed and under its id, by the next one once the archive is read; it is then forgotten} \
     {*}$::test::omemoclient::common -body {
-        ::test::omemoclient::up
-        ::test::omemoclient::romeoOffers v2
-        c omemo set_enabled -jid $::test::omemoclient::ROMEO -value 1
-        c conn clear
-        set id [c ephemeral set_timer -jid $::test::omemoclient::ROMEO -seconds 600]
-        # The next run's module over the same store; this one knows nothing
-        # any more.
-        set [c.ephemeral info vars Held] {}
-        tacky_ephemeral create ::test::omemoclient::next -client c
-        try {
-            c conn fire_ready 0
-            ::test::omemoclient::settleClient
-            set out [::test::omemoclient::toRomeo]
-            set s [lindex $out 0]
-            list [llength $out] [expr {[xsearch $s -get @id] eq $id}] \
-                [::test::omemoclient::timersIn $s] \
-                [::test::omemoclient::timersIn [::test::omemoclient::v2Content $s]] \
-                [[c store] module_prefix [c account_id] ephemeral held:]
-        } finally {
-            ::test::omemoclient::next destroy
-        }
-    } -result {1 1 {} 600 {}}
+        lassign [::test::omemoclient::timerOverRestart 600 {}] before out
+        set s [lindex $out 0]
+        list $before [llength $out] [expr {[xsearch $s -get @id] eq $::test::omemoclient::timerId}] \
+            [::test::omemoclient::timersIn $s] \
+            [::test::omemoclient::timersIn [::test::omemoclient::v2Content $s]] \
+            [[c store] module_prefix [c account_id] ephemeral held:]
+    } -result {0 1 1 {} 600 {}}
+
+test omemo-client-ephemeral-a-waiting-negotiation-overtaken-in-the-archive-is-not-sent \
+    {our other device set another timer while this one was away with its own still waiting: the archive says so first, and the older one is dropped, never sent over it} \
+    {*}$::test::omemoclient::common -body {
+        set newer [j result -ns urn:xmpp:mam:2 -id arc-eph {
+            j forwarded -ns urn:xmpp:forward:0 {
+                j delay -ns urn:xmpp:delay -stamp [clock format [expr {[clock seconds] + 5}] \
+                    -format %Y-%m-%dT%H:%M:%SZ -gmt 1]
+                j message -type chat -id eph-other -from $::test::omemoclient::JBARE/phone \
+                        -to $::test::omemoclient::ROMEO {
+                    j ephemeral -ns urn:xmpp:ephemeral:0 -timer 60
+                    j store -ns urn:xmpp:hints
+                }
+            }
+        }]
+        lassign [::test::omemoclient::timerOverRestart 600 [list $newer]] before out
+        list $before [llength $out] [c ephemeral get_timer -jid $::test::omemoclient::ROMEO] \
+            [[c store] module_prefix [c account_id] ephemeral held:]
+    } -result {0 0 60 {}}
 
 test omemo-client-ephemeral-a-negotiation-nobody-can-read-is-refused \
     {set_timer where the encryption can reach nobody is an error, sends nothing in the clear and sets nothing; one that waited for keys and then finds nobody puts the timer back} \
     {*}$::test::omemoclient::common -body {
         ::test::omemoclient::up
+        ::test::omemoclient::caughtUp
         ::test::omemoclient::romeoOffers v2
         ::test::omemoclient::timedChat 600
         c conn clear

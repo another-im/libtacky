@@ -272,20 +272,18 @@ tacky::type tacky_ephemeral {
             if {[catch {dict get $v seconds}]} continue
             dict set Chats [string range $key 5 end] $v
         }
-        foreach {key value} [$store module_prefix $accountId ephemeral held:] {
-            set v [encoding convertfrom utf-8 $value]
-            if {[catch {llength $v} n] || $n != 3} continue
-            dict set Held [string range $key 5 end] $v
-        }
+        $self ReadHeld
         $client caps addFeature $::ephemeral::NS
         $client bus subscribe $self messagestore:<Inserted> [mymethod Arm]
         $client bus subscribe $self messagestore:<EphemeralStarted> [mymethod OnStarted]
         $client bus subscribe $self message:<Settled> [mymethod OnSettled]
         # What may let a held negotiation go, as message.tcl's held sends.
         foreach ev {omemo:<SessionReady> omemo:<DevicelistResolved> omemo:<SelfReady>
-                omemo:<SwitchedOff> <Ready> <Resumed>} {
+                omemo:<SwitchedOff> <Ready> <Resumed> message:<Settled> muc:<Subject>} {
             $client bus subscribe $self $ev [mymethod FlushHeld]
         }
+        $client bus subscribe $self muc:<Left> [mymethod OnLeft]
+        $client bus subscribe $self muc:<Destroyed> [mymethod OnLeft]
         # The rows whose time ran out while the client was not running go
         # once every module is in (message's UncacheUrls, file's uncache).
         set Timer [tacky::clock after idle [mymethod Sweep]]
@@ -341,6 +339,15 @@ tacky::type tacky_ephemeral {
         return $id
     }
 
+    # What an earlier run left waiting.
+    method ReadHeld {} {
+        foreach {key value} [$store module_prefix $accountId ephemeral held:] {
+            set v [encoding convertfrom utf-8 $value]
+            if {[catch {llength $v} n] || $n != 3} continue
+            dict set Held [string range $key 5 end] $v
+        }
+    }
+
     # Keep $held for $chat, or forget what was with "".
     method Hold {chat held} {
         if {$held eq ""} {
@@ -394,14 +401,28 @@ tacky::type tacky_ephemeral {
         }]
     }
 
+    # A room we left (not a link lost, nor a kick) or that is no more: its
+    # timer is not ours to set any longer.
+    method OnLeft {args} {
+        if {[dict getdef $args -involuntary 0]} return
+        set chat [Chat [dict get $args -jid]?join]
+        if {[dict exists $Held $chat]} { $self Hold $chat "" }
+    }
+
     # The negotiations waiting for keys, tried again. One a newer message
     # has overtaken (another device's or the peer's timer) is dropped; one
     # that turns out to reach nobody puts the timer back, as a bounce does.
-    # On a live stream only: <Ready> tries them again.
+    # On a live stream only, for a room once we are in it (its subject ends
+    # its history), and never while the chat's archive is still being read
+    # (message Quiet; message:<Settled> tries again): what was set
+    # meanwhile elsewhere is in there.
     method FlushHeld {args} {
         if {![dict size $Held] || ![$client iq IsLive]} return
         dict for {chat held} $Held {
             lassign $held id seconds prev
+            if {![catch {$client message Quiet $chat} quiet] && $quiet} continue
+            if {[regsub {\?join$} $chat {} room]
+                    && ([catch {$client muc is_joined -jid $room} in] || !$in)} continue
             if {![dict exists $Chats $chat] || ![dict get $Chats $chat own]
                     || [dict get $Chats $chat seconds] != $seconds} {
                 $self Hold $chat ""

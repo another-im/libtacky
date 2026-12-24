@@ -2599,6 +2599,54 @@ test omemo-muc-ephemeral-sealed-negotiation-from-an-admin-sets-the-room-timer \
         list $byMember [c ephemeral get_timer -jid $::t::ROOM?join] [::t::bodies]
     } -result {0 900 {}}
 
+# A set_timer of the room's left waiting for keys.
+proc ::t::heldTimer {seconds} {
+    mock_rename ::tacky_omemo encrypt_bodiless encrypt_bodiless.real
+    mock_proc ::tacky_omemo encrypt_bodiless {args} {
+        return -code error -errorcode TACKY_OMEMO_NOT_READY wait
+    }
+    try {
+        c ephemeral set_timer -jid $::t::ROOM?join -seconds $seconds
+    } finally {
+        mock_rename ::tacky_omemo encrypt_bodiless {}
+        mock_rename ::tacky_omemo encrypt_bodiless.real encrypt_bodiless
+    }
+}
+
+test omemo-muc-ephemeral-a-waiting-room-timer-goes-once-we-are-back-in \
+    {a room's timer waiting for keys over a new stream is not written before we are in the room again; joined and its history read, it goes, once} \
+    {*}$::t::common -body {
+        ::t::privateRoom v2
+        ::t::heldTimer 600
+        c OnDisconnect gone
+        c conn clear
+        c conn fire_ready 0
+        ::t::settle
+        set ::_client c
+        tacky_mam_answer [tacky_account_query] {} true ::c
+        ::t::settle
+        set out [llength [::t::sent]]
+        ::t::join $::t::PRIVATE [list [list romeo $::t::ROMEO/garden member occ-romeo]]
+        c conn feed [j message -type groupchat -from $::t::ROOM { j subject }]
+        ::t::settle
+        lappend out [llength [::t::sent]]
+        tacky_mam_answer [tacky_room_query $::t::ROOM] {} true ::c
+        ::t::settle
+        list {*}$out [llength [::t::sent]] [c ephemeral get_timer -jid $::t::ROOM?join]
+    } -result {0 0 1 600}
+
+test omemo-muc-ephemeral-a-waiting-timer-of-a-room-left-is-dropped \
+    {leaving a room drops its timer still waiting for keys; a link lost does not} \
+    {*}$::t::common -body {
+        ::t::privateRoom v2
+        ::t::heldTimer 600
+        set held {{} { llength [[c store] module_prefix [c account_id] ephemeral held:] }}
+        c emit muc <Left> -jid $::t::ROOM -nick juliet -involuntary 1 -codes {}
+        set out [apply $held]
+        c emit muc <Left> -jid $::t::ROOM -nick juliet -involuntary 0 -codes {}
+        lappend out [apply $held]
+    } -result {2 0}
+
 # -- XEP-0491 WebXDC in an OMEMO room (webxdc.tcl, since 1.3.0) -------------
 
 set ::t::APP 018fe972-ea89-7f4b-90f8-729b85b7f32d
