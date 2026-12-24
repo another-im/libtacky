@@ -6,6 +6,8 @@
 #   node.tcl    the stanza node dict {tag ns body tail attrs children} and
 #               the `j` builder that makes one
 #   xsearch.tcl `xsearch`: search and filter over node dicts
+#   number.tcl  `::tacky::xmpp::isint` and `::tacky::xmpp::uint`: a number off
+#               the wire, read by its length first
 #   forms.tcl   `::tacky::forms::*`: XEP-0004 data forms over node dicts
 #   bob.tcl     `::tacky::bob::*`: XEP-0231 bits of binary, the cid, its check,
 #               the <data/> node and a store of what an entity serves
@@ -35,6 +37,7 @@ package require tacky::core::clock
 source [file join [file dirname [info script]] jid.tcl]
 source [file join [file dirname [info script]] node.tcl]
 source [file join [file dirname [info script]] xsearch.tcl]
+source [file join [file dirname [info script]] number.tcl]
 source [file join [file dirname [info script]] forms.tcl]
 source [file join [file dirname [info script]] bob.tcl]
 source [file join [file dirname [info script]] fail.tcl]

@@ -428,22 +428,22 @@ proc ::tacky::xmpp::mucservice::History {H k to h info} {
     set start ""
     if {$h ne ""} {
         set ms [Attr $h maxstanzas]
-        set secs [Attr $h seconds]
+        set secs [tacky::xmpp::uint [Attr $h seconds]]
         set since [Attr $h since]
         set chars [Attr $h maxchars]
         if {$chars eq "0"} { return }
-        if {[string is entier -strict $secs] && $secs >= 0} { set start [expr {[tacky::clock seconds] - $secs}] }
+        if {$secs ne ""} { set start [expr {max(0, [tacky::clock seconds] - $secs)}] }
         if {$since ne "" && ![catch {Seconds $since up} s] && $s ne ""} { set start $s }
         # seconds or since alone bound the history by time: up to the most
         # the room gives (XEP-0045 7.2.15), not the default count
-        if {[string is entier -strict $ms]} {
+        if {[tacky::xmpp::isint $ms]} {
             set n $ms
         } elseif {$start ne ""} {
             set n [Opt $H -history-max]
         }
     }
     set cap [Opt $H -history-max]
-    if {[string is entier -strict [Getd $info maxhistory]]} { set cap [expr {min($cap, [dict get $info maxhistory])}] }
+    if {[tacky::xmpp::isint [Getd $info maxhistory]]} { set cap [expr {min($cap, [dict get $info maxhistory])}] }
     set n [expr {min($n, $cap)}]
     if {$n <= 0} return
     set q [dict create max $n last 1]

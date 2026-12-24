@@ -306,6 +306,22 @@ prefix: every callback is a prefix the host registered, called with nodes
 and dicts as arguments only. The secret is never logged (the session sends
 only its digest).
 
+## Numbers off the wire
+
+What a stanza carries is any stranger's, and Tcl reads a text of digits as a
+number however long it is, in time that grows with the square of its length
+(`string is integer`, `==`, `<`, `min`, `scan %d`, `incr`, and the result of
+`expr {$c ? $text : ""}`): seconds for one attribute of 250,000 digits. A host
+asks the package `tacky::xmpp` first, which this one loads:
+
+- `tacky::xmpp::isint V`: 1 when V is an integer of at most 19 digits, within
+  64 bits, a sign and white space around it allowed; else 0.
+- `tacky::xmpp::uint V ?MAX?`: V as a number when it is an integer from 0 to MAX
+  (2^63-1 by default), else `""`.
+
+Texts are compared with `eq`, `ne` and `string compare`, never with `==` or `<`.
+`tacky::xmpp::mucservice` reads its queries' numbers so.
+
 ## State: `::tacky::xmpp::component::State(H)`
 
 One dict per handle, read with `[Get H key ?default?]` and written with
