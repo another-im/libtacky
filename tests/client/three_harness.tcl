@@ -43,16 +43,21 @@ set ::three::env [tacky_env -mock conn -own-pep 1 -backend-client [list \
 # The client of $who: `c` of the fixture is device a.
 proc ::three::cl {who} { dict get {a ::c b ::dev_b c ::dev_c} $who }
 
-# $who signs in: made at the first time, a new session each time.
-proc ::three::up {who} {
-    variable ACC
-    variable Up
+# $who's client, made at the first time.
+proc ::three::make {who} {
     variable root
     set c [cl $who]
     if {[info commands $c] eq ""} {
         tacky_client $c -host example.com -port 5222 -username user -password pass -resource $who \
             -owner ::tacky -data-dir [file join $root $who data] -cache-dir [file join $root $who cache]
     }
+    return $c
+}
+# $who signs in: a new session each time.
+proc ::three::up {who} {
+    variable ACC
+    variable Up
+    set c [make $who]
     $c.conn configure -bound-jid $ACC/$who
     dict set Up $who 1
     $c.conn fire_ready 0
@@ -137,11 +142,15 @@ proc ::three::bucket {tier key} {
     return [dict getdef $names [xsearch $sealed sig -get @by] ?]:[join [lsort [lmap r \
         [xsearch $sealed key -gather @rid] { dict getdef $names $r ? }]] ""]
 }
-# $n keys that share one bucket.
+# $n keys that share one bucket, with no entry of libtacky's own in it: each
+# device has a few in the verified tier (privacy.tcl), one named by its random id.
 proc ::three::keys {n} {
-    set bid [::tacky_sync::BidOf tacky t/k0]
+    set own {}
+    foreach who {a b c} { lappend own [::tacky_sync::BidOf tacky privacy-device/[[make $who] omemo device_id]] }
+    for {set i 0} {[::tacky_sync::BidOf tacky t/k$i] in $own} {incr i} {}
+    set bid [::tacky_sync::BidOf tacky t/k$i]
     set out {}
-    for {set i 0} {[llength $out] < $n} {incr i} {
+    for {} {[llength $out] < $n} {incr i} {
         if {[::tacky_sync::BidOf tacky t/k$i] eq $bid} { lappend out t/k$i }
     }
     return $out
