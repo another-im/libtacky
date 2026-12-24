@@ -582,7 +582,7 @@ proc ::tacky::callinbox::make_hints {strangers known gateways device rooms legac
     }
     dict create v 2 salt $salt strangers [expr {$strangers ? 1 : 0}] \
         known $h(known) gateways $h(gateways) \
-        device [expr {[string is entier -strict $device] ? $device + 0 : 0}] \
+        device [expr {[::tacky::xmpp::isint $device] ? $device + 0 : 0}] \
         rooms $r anyroom [expr {$anyroom ? 1 : 0}] legacy $legacy \
         {*}[if {$domains ne "-"} { list domains $h(domains) }] \
         {*}[if {$calls ne "-"} { list calls [expr {$calls ? 1 : 0}] }]
@@ -845,7 +845,7 @@ proc ::tacky::callinbox::keyed_for {stanza device ownJid} {
     }
     if {$legacy eq "" && $v2 eq ""} { return 1 }
     foreach rid $rids {
-        if {[string is entier -strict $rid] && $rid == $device} { return 1 }
+        if {[::tacky::xmpp::isint $rid] && $rid == $device} { return 1 }
     }
     return 0
 }

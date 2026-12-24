@@ -157,7 +157,7 @@ proc jinglesdp::to_sdp {jingleStanza args} {
         xsearch $description payload-type -script pt {
             set id [xsearch $pt -get @id]
             if {$id eq ""} { error "payload-type missing id" }
-            if {![string is integer -strict $id]} { error "payload-type id is not a number" }
+            if {![::tacky::xmpp::isint $id]} { error "payload-type id is not a number" }
             lappend formats $id
             foreach attr {ptime maxptime} {
                 set v [xsearch $pt -get @$attr]
@@ -344,10 +344,10 @@ proc jinglesdp::DataChannelBlock {name wrapped} {
     AppendTransportAttrs $transport mediaAttrs
     lappend mediaAttrs mid $name
     set port [xsearch $wrapped -get @sctp-port]
-    if {![string is integer -strict $port]} { set port $DEFAULT_SCTP_PORT }
+    if {![::tacky::xmpp::isint $port]} { set port $DEFAULT_SCTP_PORT }
     lappend mediaAttrs sctp-port $port
     set maxSize [xsearch $wrapped -get @max-message-size]
-    if {[string is integer -strict $maxSize]} {
+    if {[::tacky::xmpp::isint $maxSize]} {
         lappend mediaAttrs max-message-size $maxSize
     }
     xsearch $transport candidate -script cand {
@@ -451,10 +451,10 @@ proc jinglesdp::PayloadTypeToSdp {pt} {
     if {$name eq ""} { error "payload-type missing name" }
     # The peer's numbers are checked before they are compared: `==` on a
     # word falls back to a string compare and would let junk into the SDP.
-    if {$clock ne "" && ![string is integer -strict $clock]} {
+    if {$clock ne "" && ![::tacky::xmpp::isint $clock]} {
         error "payload-type $id clockrate is not a number"
     }
-    if {$channels ne "" && (![string is integer -strict $channels] || $channels < 1)} {
+    if {$channels ne "" && (![::tacky::xmpp::isint $channels] || $channels < 1)} {
         error "payload-type $id channels is not a count"
     }
     if {$channels eq "" || $channels == 1} {

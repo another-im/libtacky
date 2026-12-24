@@ -132,7 +132,7 @@ tacky::type tacky_captcha {
     method HostAsked {bare} {
         if {[catch {jid norm [jid bare $bare]} bare]} { return 0 }
         if {[catch {[$client store] module_get_text [$client account_id] captcha asked:$bare} at]
-                || ![string is wide -strict $at]} { return 0 }
+                || ![::tacky::xmpp::isint $at]} { return 0 }
         expr {[tacky::clock seconds] - $at < $ASKED_HOLD_SECS}
     }
 

@@ -1416,7 +1416,7 @@ tacky::type tacky_muc {
         set f [dict get $info features]
         set form [dict get $info form]
         set occupants [lindex [$self RoomInfoField $form muc#roominfo_occupants] 0]
-        if {![string is entier -strict $occupants]} { set occupants "" }
+        if {![::tacky::xmpp::isint $occupants]} { set occupants "" }
         set out [dict create \
             jid $roomJid \
             fetched [dict get $info fetched] \

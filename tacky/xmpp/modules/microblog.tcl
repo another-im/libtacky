@@ -863,7 +863,7 @@ tacky::type tacky_microblog {
         }
         set n [llength [dict get $page items]]
         set count [dict getdef $page count ""]
-        set whole [expr {[string is entier -strict $count] ? $count <= $n : $n < $max}]
+        set whole [expr {[::tacky::xmpp::isint $count] ? $count <= $n : $n < $max}]
         if {!$whole && $oldest eq ""} return
         set gone {}
         foreach {id at} $rows {

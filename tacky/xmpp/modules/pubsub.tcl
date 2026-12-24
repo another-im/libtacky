@@ -988,7 +988,7 @@ tacky::type tacky_pubsub {
                     set value $MaxItemsFallback
                     set numbers {}
                     foreach o $offered {
-                        if {[string is entier -strict $o]} { lappend numbers $o }
+                        if {[::tacky::xmpp::isint $o]} { lappend numbers $o }
                     }
                     if {[llength $numbers]} {
                         set value [lindex [lsort -integer -decreasing $numbers] 0]

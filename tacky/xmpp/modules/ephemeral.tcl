@@ -168,7 +168,7 @@ proc ephemeral::parse {msgNode} {
     foreach child [dict getdef $msgNode children {}] {
         if {[dict get $child tag] ne "ephemeral" || [dict get $child ns] ne $NS} continue
         set t [dict getdef [dict get $child attrs] timer ""]
-        if {![regexp {^[0-9]+$} $t] || $t > $MAX_TIMER} { return "" }
+        if {![regexp {^[0-9]{1,19}$} $t] || $t > $MAX_TIMER} { return "" }
         return [expr {$t}]
     }
     return ""
@@ -212,8 +212,8 @@ proc ephemeral::negotiation {msgNode} {
             set a [dict get $b attrs]
             set start [dict getdef $a start 0]
             set end [dict getdef $a end ""]
-            if {[string is entier -strict $start] && $start <= 0
-                    && [string is entier -strict $end] && $end >= [string length $body]} {
+            if {[::tacky::xmpp::isint $start] && $start <= 0
+                    && [::tacky::xmpp::isint $end] && $end >= [string length $body]} {
                 return 1
             }
         }

@@ -676,7 +676,7 @@ tacky::type::macro livekit_engine {ns} {
                 # repeats ours) is not this offer's.
                 set id [dict getdef $e id 0]
                 set ours [dict getdef [dict get $Sess $jid] pub_offer_id 0]
-                if {[string is integer -strict $id] && [string is integer -strict $ours]
+                if {[::tacky::xmpp::isint $id] && [::tacky::xmpp::isint $ours]
                         && $id > 0 && $ours > 0 && $id != $ours} {
                     jlog debug "[$self LogTag]: $jid: the SFU's answer to offer $id ignored: $ours is out"
                 } else {

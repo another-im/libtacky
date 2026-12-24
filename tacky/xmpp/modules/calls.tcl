@@ -2378,7 +2378,7 @@ tacky::type tacky_calls {
     # The <device/> a peer's JMI child carries, or "".
     method AnnouncedDevice {child} {
         set dev [xsearch $child device -ns $NS_OMEMO_DTLS -get @id]
-        if {![string is integer -strict $dev] || $dev <= 0} { return "" }
+        if {![::tacky::xmpp::isint $dev] || $dev <= 0} { return "" }
         return $dev
     }
 
@@ -2413,7 +2413,7 @@ tacky::type tacky_calls {
     # fetched now, as NoteAnnouncedDevice does for a JMI announcement.
     method NoteLegDevice {sid dev} {
         if {![$client has omemo] || ![dict exists $Calls $sid]} return
-        if {![string is integer -strict $dev] || $dev <= 0} return
+        if {![::tacky::xmpp::isint $dev] || $dev <= 0} return
         dict set Calls $sid omemo_device $dev
         $client omemo prepare_chat -jid [jid bare [dict get $Calls $sid peer]]
     }
@@ -6969,8 +6969,8 @@ tacky::type tacky_calls {
     method MergeConference {sid doc} {
         set cur [dict get $Calls $sid conference]
         set v [dict get $doc version]
-        if {$cur ne "" && [string is entier -strict $v]
-                && [string is entier -strict [dict get $cur version]]
+        if {$cur ne "" && [::tacky::xmpp::isint $v]
+                && [::tacky::xmpp::isint [dict get $cur version]]
                 && $v <= [dict get $cur version]} {
             return 0
         }
@@ -7013,7 +7013,7 @@ tacky::type tacky_calls {
         dict set out entity [dict get $c entity]
         dict set out subject [dict get $c subject]
         foreach k {version user_count} {
-            if {[string is entier -strict [dict get $c $k]]} { dict set out $k [dict get $c $k] }
+            if {[::tacky::xmpp::isint [dict get $c $k]]} { dict set out $k [dict get $c $k] }
         }
         dict set out users [lmap u [dict get $c users] {
             dict create entity [dict get $u entity] display [dict get $u display] \
