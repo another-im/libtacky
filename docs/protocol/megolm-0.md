@@ -336,10 +336,17 @@ reads the node after the claim before it has written its record. The
 service drops an id from its record only when a read of the node that
 began after every claim that handed that id out, or could have picked it,
 shows the item gone; the read of the claim in hand is such a read, and no
-other is used. A service that has **no record** for an account (its first
-claim there, or its store was lost) hands out nothing it finds: it records
-every item then in the pool as handed out, names them all in `<claimed/>`
-and answers that claim with the fallback key.
+other is used. A service SHOULD keep an id in its record for a while after
+its item was seen gone (a week, say, and bounded), and never hands out an
+id that is in the record: a server that was killed may have lost the
+retraction and show the item again. When an item whose id is in the record
+is in the pool again, the service names it in its answer to the device's
+question at connect, whether or not it was seen gone in between, so that
+the device retracts the returned item a second time. A service that has
+**no record** for an account (its first claim there, or its store was
+lost) hands out nothing it finds: it records every item then in the pool
+as handed out, names them all in `<claimed/>` and answers that claim with
+the fallback key.
 
 A service bounds what one asker takes: at most ten pool keys of one device
 an hour for one claiming server (a Matrix server, or the whole domain of

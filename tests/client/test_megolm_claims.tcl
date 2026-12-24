@@ -428,6 +428,25 @@ test claims-a-lost-notice-is-made-up-at-the-connect \
             [llength [::mgx::pool $::mgx::JULIET]]
     } -result {3 0 1 47}
 
+test claims-an-item-that-came-back-is-retracted-again \
+    {the server lost the retraction of a key handed out and shows its item again: the service names the id in its answer at the next connect, and the device, which retracted it a session ago, retracts it again, in a new session of a lost link too} \
+    {*}$::mgc::listed -body {
+        ::mgx::up c
+        set id [lindex [::mgx::pool $::mgx::JULIET] 0]
+        set item [dict get $::mgx::Pep $::mgx::JULIET $::mgx::NS#otk $id]
+        dict set ::mgx::Record [list $::mgc::GW $::mgx::JULIET] [list $id]
+        ::mgx::claimedNotice $::mgc::GW $::mgx::JULIET [list $id]
+        ::mgx::pump
+        set out [list [expr {$id in [::mgx::pool $::mgx::JULIET]}] [expr {[::mgx::retracted c] eq [list $id]}]]
+        foreach again {reconnect relink} {
+            dict set ::mgx::Pep $::mgx::JULIET $::mgx::NS#otk $id $item
+            ::mgx::$again c
+            lappend out [expr {$id in [::mgx::pool $::mgx::JULIET]}] \
+                [llength [lsearch -all -exact [::mgx::retracted c] $id]] [llength [::mgx::pool $::mgx::JULIET]]
+        }
+        set out
+    } -result {0 1 0 2 49 0 3 49}
+
 test claims-a-service-that-lost-its-record-replaces-the-pool \
     {the service has no record of the account: the claim gets the fallback key, every item is named and replaced} \
     {*}$::mgc::listed -body {
