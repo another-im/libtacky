@@ -252,6 +252,40 @@ test sync-old-a-full-store-does-not-hang-the-omemo-move {the verified tier has n
             [expr {[[$::_client sync tier verified] own_get omemo-chat/bob@example.com] ne ""}]
     } -result {0 1 1 0 0 1}
 
+test sync-old-an-empty-mute-node-is-left-alone {the emptied mute/0 stays listed: later sessions look whether it holds an item and send no retraction; one put back is retracted once more} \
+    {*}$so_env -body {
+        set o [so_other]
+        so_up
+        set xml "<chats xmlns='$SO_MUTE'/>"
+        set out {}
+        foreach back {1 0 0 1} {
+            if {$back} { so_old $o $SO_MUTE [so_ago 10] $xml }
+            $::_client conn clear
+            so_up
+            lappend out [so_ends $SO_MUTE]
+        }
+        set out
+    } -result {retract {} {} retract}
+
+test sync-old-the-marker-waits-for-the-list-on-the-server {the server refuses the bucket of a moved pin but would take the marker's: no moved/chatpin is written, which another device would delete the node on; once the pin is up the marker goes and then the node} \
+    {*}$so_env -body {
+        set o [so_other]
+        so_up
+        so_verify $o
+        so_unmoved {} 0
+        so_old $o $SO_PINS [so_ago 10] [so_pins theirs@example.com]
+        ::drafts_srv refuse $SO_SYNC not-allowed
+        so_up
+        set out [list [$::_client sync moved chatpin] [$::_client sync was_moved open chatpin]]
+        ::drafts_srv accept $SO_SYNC
+        ::drafts_srv clear_publishes
+        so_up
+        set bids [lmap p [::drafts_srv publishes] { lindex $p 2 }]
+        lappend out [$::_client sync was_moved open chatpin] [::drafts_srv has $acc $SO_PINS] \
+            [expr {[lsearch -exact $bids [::tacky_sync::BidOf tacky chatpin/theirs@example.com]] \
+                < [lsearch -exact $bids [::tacky_sync::BidOf tacky moved/chatpin]]}]
+    } -result {1 0 1 0 1}
+
 test sync-a-closed-store-re-reads-nothing {a re-read asked for our devices' sake and the account closed before it ran: no background error} \
     {*}$so_env -body {
         so_up
@@ -404,6 +438,6 @@ test sync-old-a-1.3.11-device-keeps-every-list {a device of 1.3.11 updated strai
         so_up
         lappend out [expr {[so_all] eq $all}] [lsort -unique [concat {*}[lmap {type node} $SO_LISTS { so_ends $node }]]]
         list {*}$out {*}$all
-    } -result {{1 1 1 1 1 1 1 1 1} {0 0 0 0 0 0 0 0 0} {0 0 0 0 0 0 0 0 0} {retract delete delete delete delete delete delete delete delete} {1 1 1 1 1 1 1 1 1} 1 retract mutes {bob@example.com carol@example.com} pins {bob@example.com carol@example.com} unread {bob@example.com carol@example.com} folders {hall@conference.example.com Fun room@conference.example.com Work} senders {bob@example.com carol@example.com} omemo {0 legacy} trust {{bob@example.com 4242 untrusted} {carol@example.com 5151 trusted} {user@example.com 777 trusted}} matrix {xsign_verified/@bob:m xsign_verified/@carol:m} seeds 1 keys {chatpin/bob@example.com chatpin/carol@example.com folders/hall@conference.example.com folders/room@conference.example.com matrix-secrets matrix-verified/@bob:m matrix-verified/@carol:m mute/bob@example.com mute/carol@example.com omemo-chat/bob@example.com omemo-chat/carol@example.com omemo-trust/bob@example.com/4242 omemo-trust/carol@example.com/5151 omemo-trust/user@example.com/777 sender/bob@example.com sender/carol@example.com unread/bob@example.com unread/carol@example.com}}
+    } -result {{1 1 1 1 1 1 1 1 1} {0 0 0 0 0 0 0 0 0} {0 0 0 0 0 0 0 0 0} {retract delete delete delete delete delete delete delete delete} {1 1 1 1 1 1 1 1 1} 1 {} mutes {bob@example.com carol@example.com} pins {bob@example.com carol@example.com} unread {bob@example.com carol@example.com} folders {hall@conference.example.com Fun room@conference.example.com Work} senders {bob@example.com carol@example.com} omemo {0 legacy} trust {{bob@example.com 4242 untrusted} {carol@example.com 5151 trusted} {user@example.com 777 trusted}} matrix {xsign_verified/@bob:m xsign_verified/@carol:m} seeds 1 keys {chatpin/bob@example.com chatpin/carol@example.com folders/hall@conference.example.com folders/room@conference.example.com matrix-secrets matrix-verified/@bob:m matrix-verified/@carol:m mute/bob@example.com mute/carol@example.com omemo-chat/bob@example.com omemo-chat/carol@example.com omemo-trust/bob@example.com/4242 omemo-trust/carol@example.com/5151 omemo-trust/user@example.com/777 sender/bob@example.com sender/carol@example.com unread/bob@example.com unread/carol@example.com}}
 
 cleanupTests

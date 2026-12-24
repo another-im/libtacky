@@ -119,11 +119,13 @@
 #                                        when its list opened or it held none,
 #                                        0 when it holds one this device could
 #                                        not open or take
-#   $client sync mark_moved TIER TYPE  the device marked, and moved/TYPE `{}`
-#                                        written to the tier when absent and
-#                                        the old node was read (old_read); an
-#                                        error, nothing marked, when the store
-#                                        refused an element of the type (FULL)
+#   $client sync mark_moved TIER TYPE  the device marked; moved/TYPE `{}`,
+#                                        when absent and the old node was read
+#                                        (old_read), is written to the tier
+#                                        once all put there is on the server
+#                                        (OldRun); an error, nothing marked,
+#                                        when the store refused an element of
+#                                        the type (FULL)
 #
 # The old node of each moved type (OLD_NODES) is deleted, an owner
 # <delete/> on the account's PEP service (since 1.4.0), and only when
@@ -151,7 +153,8 @@
 # mute/0 is not deleted: its item is retracted (OLD_RETRACT). A 1.3 device
 # with no OMEMO identity takes a <delete/> event of that node, or a
 # <purge/>, for an emptied list and unmutes every chat; it reads nothing in
-# a retraction. The other lists' 1.3 readers ignore both.
+# a retraction. The other lists' 1.3 readers ignore both. The empty node
+# stays listed, so a sweep first asks whether it holds an item.
 #
 # An owner, in short (a type `ex` on the verified tier, its old node
 # https://ns.another.im/ex/0):
@@ -474,9 +477,8 @@ tacky::type tacky_sync {
         if {$old && [[$self tier $tier] Unput [dict get $OLD_KEYS $type]]} {
             return -code error -errorcode {TACKY SYNC FULL} "sync: the store did not take the whole list of $type"
         }
-        # No marker for a node this device could not read: the next device
-        # reads it for itself.
-        if {![$self was_moved $tier $type] && (!$old || [$self OldWasRead $type] eq "1")} {
+        # An old node's marker waits for the list to be up (OldRun).
+        if {!$old && ![$self was_moved $tier $type]} {
             [$self tier $tier] own_set moved/$type "{}"
         }
         $client setting set -key sync_moved:$type -value 1
@@ -493,7 +495,9 @@ tacky::type tacky_sync {
         if {[dict getdef $args -state ""] ne "ready"} return
         set tier [dict getdef $args -tier ""]
         dict for {type spec} $OLD_NODES {
-            if {[lindex $spec 0] eq $tier && ![$self OldDeleted $type]} { $self OldWant $type }
+            if {[lindex $spec 0] eq $tier && (![$self OldDeleted $type] || [$self Unmarked $type])} {
+                $self OldWant $type
+            }
         }
         if {$tier eq "open"} { $self OldSweep }
         $self OldRun
@@ -501,6 +505,13 @@ tacky::type tacky_sync {
 
     method OldDeleted {type} {
         expr {![catch {$client setting get -key sync_old_deleted:$type} v] && $v eq "1"}
+    }
+
+    # 1 when this device moved TYPE after reading its old node, and the tier
+    # does not say so yet.
+    method Unmarked {type} {
+        expr {[$self moved $type] && [$self OldWasRead $type] eq "1"
+              && ![$self was_moved [lindex [dict get $OLD_NODES $type] 0] $type]}
     }
 
     # TYPE's old node is to go, when this device moved it and this session
@@ -513,12 +524,23 @@ tacky::type tacky_sync {
 
     # The deletes that wait, each sent once its tier is live (never a local
     # one), was read, and has nothing left to go up: at a wish, at a tier's
-    # settling and whenever a tier's head is up.
+    # settling and whenever a tier's head is up. A device that read the
+    # node writes moved/TYPE first, and only now, its list being on the
+    # server: another device goes by that word alone and deletes. The
+    # delete then waits for the marker's own publish. None is written for a
+    # node this device could not read: the next device reads it for itself.
     method OldRun {} {
         foreach type [dict keys $OldDue] {
             lassign [dict get $OLD_NODES $type] tier node
             set T [$self tier $tier]
             if {![$T live] || [$T failed] || ![$T quiet]} continue
+            if {[$self Unmarked $type]} {
+                if {[catch {$T own_set moved/$type "{}"} err]} {
+                    jlog inform "sync: $type is not marked moved for the account, tried again next session: $err"
+                    dict unset OldDue $type
+                }
+                continue
+            }
             dict unset OldDue $type
             set read [$self OldWasRead $type]
             if {$read ne "1" && ($read eq "0" || ![$self was_moved $tier $type])} {
@@ -552,8 +574,21 @@ tacky::type tacky_sync {
         if {[xsearch $stanza -get @type] ne "result"} return
         set there [xsearch $stanza query -ns $NS_DISCO_ITEMS item -gather @node]
         dict for {type spec} $OLD_NODES {
-            if {[lindex $spec 1] in $there} { $self OldWant $type }
+            set node [lindex $spec 1]
+            if {$node ni $there || ![$self moved $type]} continue
+            if {![dict exists $OLD_RETRACT $node]} {
+                $self OldWant $type
+                continue
+            }
+            $client iq request -type get -to [$client bare] \
+                -payload [j query -ns $NS_DISCO_ITEMS -node $node] \
+                -command [mymethod OnOldItems $type]
         }
+    }
+
+    method OnOldItems {type stanza} {
+        if {[xsearch $stanza -get @type] eq "result"
+                && [llength [xsearch $stanza query -ns $NS_DISCO_ITEMS item]]} { $self OldWant $type }
     }
 
     method OnOldDeleted {type node stanza} {

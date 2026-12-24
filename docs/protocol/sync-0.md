@@ -567,8 +567,10 @@ on the device), at the first read of its tier in a session:
    element's own stamp (the list's where elements have none), puts only,
    never a tombstone for an element the store holds and the list lacks;
    then applies every entry of the type the store holds newer.
-3. It marks the device, and writes `moved/<type>` unless it could not read
-   the old node (below). From then on the old node is neither read (no
+3. It marks the device, and writes `moved/<type>` once the server has
+   acknowledged the tier's buckets and head with the list in them (since
+   1.5.0: another device deletes the node on that word), unless it could
+   not read the old node (below). From then on the old node is neither read (no
    handler, no `+notify`) nor published. When the store refused an element
    for want of room (`TACKY SYNC FULL`) neither is written, and the next
    session moves the list again (since 1.5.0).
@@ -615,7 +617,8 @@ extensions), `autofetch-senders/0`, `omemo-chats/0`, `omemo-trust/0`,
 seal key) is never deleted.
 
 `mute/0` is not deleted: its item `current` is retracted (XEP-0060 §7.2,
-without `notify`), and the empty node stays. A server may tell a deletion
+without `notify`), and the empty node stays; step 5 asks which items
+it holds (disco#items on the node) and retracts only when there is one. A server may tell a deletion
 (Prosody does, to every device with the node's `+notify`; ejabberd's PEP
 does not), and a 1.3 device with no OMEMO identity takes a `<delete/>` or
 `<purge/>` event of `mute/0` for an emptied list and unmutes every chat;
