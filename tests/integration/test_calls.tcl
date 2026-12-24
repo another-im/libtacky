@@ -559,7 +559,7 @@ namespace eval ::test::calls_int {
             ::test::calls_int::setup
             tacky setting set -key ice_relay_only -value 1
             foreach a [list $::test::calls_int::ROMEO $::test::calls_int::JULIET] {
-                [tacky client $a] conn console_backlog 4000
+                server_watch_candidates $a
             }
         } -cleanup {
             catch {tacky setting set -key ice_relay_only -value ""}

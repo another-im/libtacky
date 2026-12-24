@@ -437,7 +437,7 @@ namespace eval ::test::p2p_int {
             ::test::p2p_int::capture
             tacky setting set -key ice_relay_only -value 1
             foreach a [list $::test::p2p_int::ROMEO $::test::p2p_int::JULIET] {
-                [tacky client $a] conn console_backlog 4000
+                server_watch_candidates $a
             }
         } -cleanup {
             catch {tacky setting set -key ice_relay_only -value ""}

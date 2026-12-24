@@ -79,14 +79,27 @@ proc server_media_backend {} {
 ::tcltest::testConstraint turnRig [expr {[info exists ::env(XMPP_TURN_PORT)] && $::env(XMPP_TURN_PORT) ne ""}]
 
 # The type of every ICE candidate in the elements $acc's session wrote
-# since its console backlog was turned on (`conn console_backlog`), each
-# with its ip: {type ip ...}, in the order written. A candidate is a
-# <candidate/> with a type (XEP-0176) inside any element written.
+# since `server_watch_candidates $acc`, each with its ip: {type ip ...}, in
+# the order written. A candidate is a <candidate/> with a type (XEP-0176)
+# inside any element written. Kept as they are written, not read back from
+# the console's backlog: that holds 2 MiB of both directions, and what a
+# loaded server still answers after the sign-in (romeo's PEP nodes on a rig
+# that ran for a while) pushed the call's own elements out of it
+# (2026-12-24: 301 elements in it, none of them a candidate).
+proc server_watch_candidates {acc} {
+    set ::test::server::Written($acc) {}
+    set c [tacky client $acc]
+    $c conn configure -onconsole [list ::test::server::OnWritten $acc]
+    $c conn console 1
+}
+proc ::test::server::OnWritten {acc dir xml args} {
+    variable Written
+    if {[string match out* $dir] && [string first "<candidate" $xml] >= 0} { lappend Written($acc) $xml }
+}
 proc server_written_candidates {acc} {
     set out {}
-    foreach e [[tacky client $acc] conn console 1] {
-        if {![string match out* [dict get $e dir]]} continue
-        foreach c [regexp -all -inline {<candidate\s[^>]*>} [dict get $e xml]] {
+    foreach xml $::test::server::Written($acc) {
+        foreach c [regexp -all -inline {<candidate\s[^>]*>} $xml] {
             if {![regexp {\stype=['"]([^'"]+)['"]} $c -> type]} continue
             regexp {\sip=['"]([^'"]+)['"]} $c -> ip
             lappend out $type [expr {[info exists ip] ? $ip : ""}]

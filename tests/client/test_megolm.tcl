@@ -1007,6 +1007,18 @@ test megolm-the-pool-is-filled-a-few-keys-at-a-time \
         list $first $second
     } -result {5 10}
 
+test megolm-the-pool-counted-between-two-rounds-leaves-one-timer \
+    {our disco#info read again while the pool waits for its next few counts it then, and the wait it was in is over: one timer runs, not two, the first of them no one's to cancel when the client goes} \
+    {*}$::mgx::makeEnvClaim -body {
+        ::mgx::up {d}
+        d matrix PoolCheck
+        ::mgx::pump
+        llength [lmap id [after info] {
+            if {[lindex [lindex [after info $id] 0] end] ne "PoolCheck"} continue
+            set id
+        }]
+    } -result 1
+
 test megolm-a-crash-while-publishing-gives-no-key-id-twice \
     {the account is stored before its pool keys go out: a device read back from its store after a publish nobody answered makes keys with other ids} \
     {*}$::mgx::makeEnvClaim -body {

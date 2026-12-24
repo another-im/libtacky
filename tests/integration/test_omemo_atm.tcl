@@ -177,6 +177,11 @@ namespace eval ::test::omemo_atm_int {
         known $a $alice [$b omemo device_id]
         known $b $alice [$a omemo device_id]
         waitUntil {[speaks $a [$b cget -jid]] && [speaks $b [$a cget -jid]]}
+        # Each has the other's seal key (drafts-keys/0), published after its
+        # OMEMO list: without it a start is `manual`, never ready, and a
+        # request is not opened (asked again only 20 s later).
+        waitUntil {[$a pte_seal VerifiedKey [$a omemo handle] [$b omemo device_id]] ne ""
+            && [$b pte_seal VerifiedKey [$b omemo handle] [$a omemo device_id]] ne ""}
         set sid [dict get [$a verify start -device [$b omemo device_id]] sid]
         waitUntil {[vstate $a $sid] eq "ready" && [vstate $b $sid] eq "ready"}
         $a verify confirm -sid $sid
@@ -235,6 +240,14 @@ namespace eval ::test::omemo_atm_int {
             settle 200
         }
         return ""
+    }
+
+    # The devices the last OMEMO chat message written was keyed for.
+    proc onWritten {dir xml args} {
+        variable Keyed
+        if {[string match out* $dir] && [string match "<message*<encrypted*" $xml]} {
+            set Keyed [lmap {- rid} [regexp -all -inline {<key[^>]*\srid=['"](\d+)} $xml] { set rid }]
+        }
     }
 
     proc synced {acc jid} {
@@ -317,7 +330,7 @@ namespace eval ::test::omemo_atm_int {
         } -result {before {undecided 0} a1 {untrusted 0} bob {untrusted 0} synced 1}
 
     test omemo-atm-int-bob-with-auto-trust-off-applies-nothing \
-        {bob turned auto trust off: A1's trust message for A2 changes nothing at his device (A2 stays undecided, nothing held, no <TrustSynced>), and his message does not reach A2} \
+        {bob turned auto trust off: A1's trust message for A2 changes nothing at his device (A2 stays undecided, nothing held, no <TrustSynced>), and his message is keyed for A1, not for A2} \
         {*}$common \
         -body {
             set alice atmalice4@example.local
@@ -330,10 +343,19 @@ namespace eval ::test::omemo_atm_int {
             set own [verifyOwn [tacky client $alice] $A2]
             settle 8000
             prepare $B1 $alice
+            # What the message is keyed for, read off the wire: A2 may come
+            # by its text all the same, from A1, which verified it and hands
+            # it what it cannot read (history/0).
+            variable Keyed {}
+            $B1 conn configure -onconsole [list [namespace current]::onWritten]
+            $B1 conn console 1
+            tacky message send -acc $bob -chat $alice -body "not for A2"
+            waitUntil {[llength $Keyed]}
+            $B1 conn console 0
             list auto [[tacky client $bob] omemo auto_trust] own $own bob [row $B1 $alice $devA2] \
                 held [llength [postponed $B1]] synced [synced $bob $alice] \
-                a2 [reaches $bob $alice $A2 "not for A2"]
-        } -result {auto 0 own {{trusted 1} {trusted 1}} bob {undecided 0} held 0 synced {} a2 {}}
+                a1 [expr {$devA1 in $Keyed}] a2 [expr {$devA2 in $Keyed}]
+        } -result {auto 0 own {{trusted 1} {trusted 1}} bob {undecided 0} held 0 synced {} a1 1 a2 0}
 
     test omemo-atm-int-a-message-from-an-unauthenticated-device-is-held \
         {bob has not verified A1 (blind trust only): A1's trust message for A2 is held at bob, not applied (A2 not verified there); once bob verifies A1 it is applied} \
