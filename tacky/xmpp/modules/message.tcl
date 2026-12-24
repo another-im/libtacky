@@ -10337,6 +10337,21 @@ tacky::type tacky_message {
         set opts(-onerror) [tacky_onerror $client message upload_slot \
                 $opts(-command) $opts(-onerror)]
         set chatJid $opts(-chat)
+        # No slot for a chat a module carries its own way (message.tcl
+        # "Carriers": a Delta Chat mail chat): its file goes inside the
+        # chat's own encryption, made by `send_file -path`, and a host that
+        # put the bytes up itself would have sent nothing to anybody. The
+        # carrier's own code word says so (its RefuseWrite), or, with the
+        # module off, that it is off.
+        if {[catch {$self CarrierOf $chatJid} carrier o] || $carrier ne ""} {
+            set code [dict getdef $o -errorcode {}]
+            if {$code eq "" && [catch {$client $carrier RefuseWrite "an upload slot"} - o2]} {
+                set code [dict getdef $o2 -errorcode {}]
+            }
+            ::tacky::xmpp::refusal::coded $code $client file SlotFailed $opts(-onerror) \
+                "no upload slot is given for this chat: its files go inside the chat's own encryption, send the file by its path (message send_file -path)"
+            return
+        }
         # A room that has not said yet whether it is encrypted (since
         # 1.5.0-rc1): the host waits for its answer, a moment on a live
         # stream, and is then answered by the room's mode; -onerror has

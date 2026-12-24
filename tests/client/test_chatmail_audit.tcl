@@ -307,4 +307,29 @@ test codes-a-refused-send-says-its-code {
     list [lrange [dict get $opts -errorcode] 0 2] $::cs::seen
 } -result {{CHATMAIL NO_KEY bob@example.org} {{code {CHATMAIL NO_KEY}} 1}}
 
+# ---- no upload slot for a chat a module carries -------------------------------------------
+
+test slot-no-upload-slot-is-given-for-a-delta-chat-chat {
+    a host that uploads its own bytes asks for a slot for a chat with a Delta Chat contact: it gets none, with a CHATMAIL code word and words that say to send by path; nothing is asked of any upload service; the same with the module turned off (the chat was encrypted); an ordinary chat still gets its slot
+} {*}$::mf::common -body {
+    ::cs::hello
+    set ::cs::slot {}
+    set asked [list apply {{} { llength [lmap h $::mf::Handled { set h }] }}]
+    set n [::tacky::xmpp::refusal::code {X Y}]
+    set before $::mf::NextBlob
+    c message upload_slot -chat [::cs::bob] -name a.txt -size 10 -command [list lappend ::cs::slot ok] \
+        -onerror {apply {{text} { lappend ::cs::slot [::tacky::xmpp::refusal::current] [string match "*send_file*" $text] }}}
+    ::mf::pump
+    c setting set -key chatmail_enabled -value 0
+    c message upload_slot -chat [::cs::bob] -name a.txt -size 10 -command [list lappend ::cs::slot ok] \
+        -onerror {apply {{text} { lappend ::cs::slot [::tacky::xmpp::refusal::current] [string match "*send_file*" $text] }}}
+    ::mf::pump
+    set refused [list $::cs::slot [expr {$::mf::NextBlob - $before}]]
+    set ::cs::slot {}
+    c message upload_slot -chat juliet@example.net -name a.txt -size 10 -command [list lappend ::cs::slot] \
+        -onerror [list lappend ::cs::slot failed]
+    ::mf::pump
+    list $refused [expr {[llength $::cs::slot] == 1 && [lindex $::cs::slot 0] ne "failed"}] [expr {$::mf::NextBlob - $before}]
+} -result {{{{code {CHATMAIL REFUSED}} 1 {code {MESSAGE CARRIER_OFF chatmail}} 1} 0} 1 1}
+
 cleanupTests

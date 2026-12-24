@@ -181,6 +181,19 @@ test ox-our-key-taken-off-the-list-goes-back-beside-the-others {
     string map [list $f OURS $other OTHER] [lsort [xsearch $list public-keys-list pubkey-metadata -gather @v4-fingerprint]]
 } -match glob -result {*OURS*}
 
+test ox-an-upload-slot-for-an-openpgp-chat-says-encrypt {
+    a host that uploads its own bytes asks for a slot for a chat set to OpenPGP: the slot says encrypt, as for an OMEMO chat, so nothing of the file goes up in the clear
+} {*}$::oxf::common -body {
+    ::oxf::up
+    ::oxf::keys
+    c ox set_enabled -jid bob@example.org -value 1
+    ::oxf::pump
+    set ::slot {}
+    c message upload_slot -chat bob@example.org -name a.txt -size 10 -command [list set ::slot] -onerror [list set ::slot]
+    ::oxf::pump
+    list [c message OpenpgpChosen bob@example.org] [expr {[catch {dict get $::slot encrypt} e] ? $::slot : $e}]
+} -result {1 1}
+
 test ox-backup-and-restore {
     backup puts the secret key on the whitelist node under a 24-character code that is told once and kept nowhere; another device of the account restores it with the code typed in any case and without dashes; a wrong code says so, and the key of a device that has another stays
 } {*}$::oxf::common -body {
