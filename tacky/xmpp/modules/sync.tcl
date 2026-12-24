@@ -96,6 +96,7 @@
 #       a key under PREFIX: REMOTE 0 for this device's own_set/own_delete, 1
 #       for one merged from the node (an entry the gc horizon dropped comes
 #       as del 1); an error in CMD is logged, never raised to the store
+#   $T unwatch CMD              CMD watches no more
 #   $T ready                    -> 1 once this session's read is in (or the
 #       store is local: no OMEMO identity, no PEP)
 #   $T blocked KEY ?UNVERIFIED? -> 1 when the read left KEY's bucket unknown
@@ -1953,6 +1954,11 @@ tacky::type tacky_sync {
     method watch {prefix cmd} {
         lappend Watches [list $prefix $cmd]
         return
+    }
+
+    # CMD, watching any prefix, gone (an owner taken down: ox.tcl).
+    method unwatch {cmd} {
+        set Watches [lmap w $Watches { if {[lindex $w 1] eq $cmd} continue; set w }]
     }
 
     method Notify {key e remote} {

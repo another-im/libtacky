@@ -6187,6 +6187,15 @@ tacky::type tacky_messagestore {
         return
     }
 
+    # Whose key signed the row, known after it was stored (message.tcl
+    # SetSigner).
+    method setSenderFp {chatJid ts fp} {
+        set ts [Int $ts]
+        $db eval {UPDATE chat_message SET sender_fp=$fp
+            WHERE account_id=$account AND chat_jid=$chatJid AND timestamp=$ts}
+        return
+    }
+
     # The OMEMO versions a row of ours went out in, as its stanza was built
     # again (a retry, an upload that finished): `v2`, `legacy`, both, or ""
     # for none.
@@ -6830,14 +6839,17 @@ tacky::type tacky_messagestore {
                    invite invite_room invite_id invite_state unreadable_run notice location
                    attach_to attached_ts attach poll contact quick} { dict unset d $k }
         if {[dict getdef $d unreadable ""] eq ""} { dict unset d unreadable }
-        if {$options(-sendertrustcmd) ne "" && [dict get $d encryption] in {omemo matrix mls}
+        if {$options(-sendertrustcmd) ne "" && [dict get $d encryption] in {omemo matrix mls openpgp}
                 && [dict get $d sender_fp] ne ""
                 && [{*}$options(-sendertrustcmd) [dict get $d from_jid] [dict get $d sender_fp]]} {
             dict set d untrusted_sender 1
         }
-        # A 1.3 beta's OpenPGP row (XEP-0374 or Delta Chat, both removed in
-        # 1.3.0): readable as it was, its signer vouched for by nothing now.
-        if {[dict get $d encryption] eq "openpgp"} {
+        # An OpenPGP row (ox.tcl, or a 1.3 beta's Delta Chat row): trusted
+        # only when signed by a key message's SenderUntrusted vouches for
+        # (sender_fp pgp:<fpr>); an unsigned one is untrusted.
+        if {[dict get $d encryption] eq "openpgp"
+                && ([dict get $d sender_fp] eq "" || $options(-sendertrustcmd) eq ""
+                    || [{*}$options(-sendertrustcmd) [dict get $d from_jid] [dict get $d sender_fp]])} {
             dict set d untrusted_sender 1
         }
         set reactions [$self reactionsForMessage \

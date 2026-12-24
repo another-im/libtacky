@@ -10,7 +10,7 @@ tacky::type tacky_client {
         nick mood activity status tune geoloc chats chatlist author extdisco calls groupcall omemo file ibb jinglefile notify sync chatsync privacy shared cleanup omemolink history verify blocking clients push
         search adhoc disco captcha serverinfo mucsub mux
         ephemeral polls webxdc mtprotoapps
-        stickers spaces otr mtproto matrix matrixrtc muxvoice microblog
+        stickers spaces otr mtproto matrix matrixrtc muxvoice ox microblog
         linkmeta meetings
     }
     variable _modules $mods
@@ -20,6 +20,16 @@ tacky::type tacky_client {
     typevariable ALL_MODULES $mods
     foreach mod $mods {
         component $mod -public $mod
+    }
+
+    # The modules a client has only when the build carries their protocol and
+    # the account turned them on (since 1.5.0): module -> {protocol setting},
+    # the setting an account's own (`setting set -acc`), off unless "1".
+    # One that is off is not made at all: none of its packages loaded,
+    # nothing advertised, asked or published. Turned on it is made at once,
+    # turned off it goes (SwitchOptional).
+    typevariable OPTIONAL {
+        ox {openpgp openpgp_enabled}
     }
 
     # The call tier's modules (the two-tier store: storage's
@@ -952,6 +962,11 @@ tacky::type tacky_client {
         if {![::tacky::core::build::has matrixrtc]} {
             set _modules [lsearch -all -inline -not -exact $_modules matrixrtc]
         }
+        dict for {mod how} $OPTIONAL {
+            if {![$self OptionalOn $mod]} {
+                set _modules [lsearch -all -inline -not -exact $_modules $mod]
+            }
+        }
         foreach mod $_modules {
             install $mod using tacky_$mod $self.$mod -client $self
         }
@@ -987,11 +1002,45 @@ tacky::type tacky_client {
         return ""
     }
 
+    # Whether an optional module (OPTIONAL) is to be there.
+    method OptionalOn {mod} {
+        lassign [dict get $OPTIONAL $mod] protocol key
+        if {![::tacky::core::build::has $protocol]} { return 0 }
+        expr {![catch {$setting get -key $key} v] && $v eq "1"}
+    }
+    # Made or taken down as its setting now says, and our presence said
+    # again with the caps that gives.
+    method SwitchOptional {mod} {
+        if {$options(-tier) ne "full"} return
+        set on [$self OptionalOn $mod]
+        if {$on == ($mod in $_modules)} return
+        if {$on} {
+            lappend _modules $mod
+            if {[catch {install $mod using tacky_$mod $self.$mod -client $self} err opts]} {
+                set _modules [lsearch -all -inline -not -exact $_modules $mod]
+                return -options $opts $err
+            }
+        } else {
+            set _modules [lsearch -all -inline -not -exact $_modules $mod]
+            [set $mod] destroy
+            set $mod ""
+            # What it published goes with it (ox.tcl Leave).
+            if {[info commands ::tacky::xmpp::client::${mod}::Leave] ne "" && ![catch {$self conn state} st]
+                    && $st eq "connected"} {
+                catch {::tacky::xmpp::client::${mod}::Leave $self}
+            }
+        }
+        if {![catch {$self conn state} st] && $st eq "connected"} { catch {$self presence SendOwn} }
+    }
+
     # One of this account's settings was written: the privacy choices
     # follow it into the sync store (privacy.tcl), once that module is
     # built (a module built before it, presence adopting the call tier's
     # copy, writes settings from its constructor).
     method AccountSettingChanged {key value} {
+        dict for {mod how} $OPTIONAL {
+            if {[lindex $how 1] eq $key} { $self SwitchOptional $mod }
+        }
         if {[$self has privacy] && $privacy ne ""} { $privacy OnSetting $key $value }
     }
 
@@ -1014,6 +1063,13 @@ tacky::type tacky_client {
         set mod [expr {$word eq "gateway" ? "search" : $word}]
         if {$mod in $ALL_MODULES && $mod ni $_modules} { return $mod }
         return ""
+    }
+
+    # The account's setting that turns an optional module on (OPTIONAL), ""
+    # for a module that always is there.
+    method optional {mod} {
+        if {![dict exists $OPTIONAL $mod]} { return "" }
+        lindex [dict get $OPTIONAL $mod] 1
     }
 
     # full or call (-tier).
@@ -2069,6 +2125,7 @@ tacky::type tacky_client {
         #   muxvoice: a MUX voice channel's <moved/> (muxvoice.tcl)
         #   matrix:  a Matrix gateway's <event/> (matrix.tcl) → opened and
         #            handed to message; its <sent/>
+        #   ox:      XEP-0374 <openpgp> → opened and handed to message
         #   omemo:   XEP-0384 <encrypted> → decrypts and re-injects
         #            a synthesised plaintext <message> back into
         #            the chain (claims the encrypted original).
@@ -2129,6 +2186,9 @@ tacky::type tacky_client {
         # matrix module opens and hands to the call module itself
         # (matrixcall.tcl), never JMI on the stream.
         if {$matrix ne "" && [$matrix OnMessage $stanza]} return
+        # A XEP-0374 message (ox.tcl), opened likewise and before OMEMO,
+        # whose EME notice it would be.
+        if {$ox ne "" && [$ox OnMessage $stanza]} return
         if {[$calls OnMessage $stanza]} return
         # Before omemo, whose foreign-encryption notice an OTR body is when
         # secret chats are off (otr.tcl claims nothing then).

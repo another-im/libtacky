@@ -211,6 +211,10 @@ namespace eval ::tacky::core::wire {
             accept decline end fingerprint forget pull resources smp_abort
             smp_respond smp_start start state verify
         }
+        ox {
+            backup chat_state ensure is_enabled restore set_enabled status
+            trust trust_list
+        }
         polls {
             close results send vote
         }
@@ -747,6 +751,15 @@ namespace eval ::tacky::core::wire {
         otr/start {acc jid}
         otr/state {acc jid}
         otr/verify {acc fingerprint jid value}
+        ox/backup {acc}
+        ox/chat_state {acc jid}
+        ox/ensure {acc}
+        ox/is_enabled {acc jid}
+        ox/restore {acc code}
+        ox/set_enabled {acc jid value}
+        ox/status {acc}
+        ox/trust {acc fingerprint jid state}
+        ox/trust_list {acc jid}
         polls/close {acc id jid}
         polls/results {acc id jid}
         polls/send {acc jid options question}
@@ -1024,6 +1037,8 @@ namespace eval ::tacky::core::wire {
         omemo/wipe_own_device {device int}
         omemo/wipe_own_devices {include_self bool}
         otr/verify {value bool}
+        ox/ensure {new bool}
+        ox/set_enabled {value bool}
         polls/send {allow_multiple bool deadline int emojis list hide_results bool options list silent bool}
         polls/vote {choices list_int}
         presence/set {follow_mood bool priority int}
@@ -1519,6 +1534,15 @@ namespace eval ::tacky::core::wire {
         otr/start {acc jid jid jid}
         otr/state {acc jid jid jid}
         otr/verify {acc jid jid jid}
+        ox/backup {acc jid}
+        ox/chat_state {acc jid jid jid}
+        ox/ensure {acc jid}
+        ox/is_enabled {acc jid jid jid}
+        ox/restore {acc jid}
+        ox/set_enabled {acc jid jid jid}
+        ox/status {acc jid}
+        ox/trust {acc jid jid jid}
+        ox/trust_list {acc jid jid jid}
         polls/close {acc jid jid jid}
         polls/results {acc jid jid jid}
         polls/send {acc jid jid jid}
@@ -1677,6 +1701,7 @@ namespace eval ::tacky::core::wire {
         offline {type bool default 0 scope installation}
         omemo.blind_trust {type bool default 1 scope account}
         omemo.device_label {type string default {} scope account}
+        openpgp_enabled {type bool default 0 scope account}
         otr_enabled {type bool default 1 scope installation}
         preserve_history {type bool default 1 scope installation}
         privacy_local {type bool default 0 scope account}

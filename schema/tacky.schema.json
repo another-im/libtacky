@@ -1091,7 +1091,7 @@
       "fields": {
         "features": {"type": "list<string>", "doc": "Since 1.3.6: the optional APIs this library has, for a host built against several releases to offer only what is there (absent before 1.3.6: none of them): `conversations_backup` (account inspect_conversations_backup and import_conversations_backup)."},
         "known": {"type": "list<string>", "required": true, "doc": "Every protocol this version of the library may carry; the ones not in `protocols` were left out of this build."},
-        "protocols": {"type": "list<string>", "required": true, "doc": "The end-to-end encryption protocols this build carries, in the order of `known`: omemo (OMEMO 0.3 and 2), olm (Matrix's Olm and Megolm through a gateway), otr (OTR version 3 secret chats), mtproto (MTProto 2.0 secret chats), livekit (since 1.3.0-beta6, the LiveKit client calls on a LiveKit SFU run on: MatrixRTC's and MUX voice channels'), matrixrtc (MatrixRTC calls, over livekit; not built before tacky-livekit is in the tree). openpgp, OpenPGP for XEP-0373 and XEP-0374, was named by the 1.3.0 betas and removed in 1.3.0. A later library may name more."},
+        "protocols": {"type": "list<string>", "required": true, "doc": "The end-to-end encryption protocols this build carries, in the order of `known`: omemo (OMEMO 0.3 and 2), olm (Matrix's Olm and Megolm through a gateway), otr (OTR version 3 secret chats), mtproto (MTProto 2.0 secret chats), livekit (since 1.3.0-beta6, the LiveKit client calls on a LiveKit SFU run on: MatrixRTC's and MUX voice channels'), matrixrtc (MatrixRTC calls, over livekit; not built before tacky-livekit is in the tree), openpgp (since 1.5.0, OpenPGP: XEP-0373 and XEP-0374, module `ox`, off until the account's setting openpgp_enabled). A later library may name more."},
         "version": {"type": "string", "required": true, "doc": "The release, as XEP-0092 answers it (::tacky::version when the host set one)."}
       }
     },
@@ -1351,7 +1351,7 @@
         "content": {"type": "MessageContent", "doc": "Absent on a retracted row, which is a tombstone with no payload."},
         "edited": {"type": "bool", "required": true},
         "edited_ts": {"type": "timestamp_us", "required": true, "doc": "0, or when the correction the row shows was made (XEP-0308, which gives a correction no time of its own): the stamp our server's archive or the room's gave the correction (its MAM result, or a XEP-0203 delay our server or the room wrote), else the moment it reached this device; never a time the sender wrote. Each earlier form has its own in `message revisions`."},
-        "encryption": {"type": "string", "doc": "How the row is protected: `omemo` (OMEMO, either version: `omemo_profiles` says which), `otr` (since 1.1.0: a row of an OTR v3 secret chat, ChatEntry kind `secret`, kept on this device only: never archived, synced, backed up, searched or previewed in a notification), `mtproto` (since 1.1.3: a row of an MTProto secret chat, ChatEntry kind `mtproto`, kept the same way; its origin_id is the MTProto random_id), empty for cleartext, or `unreadable:<namespace>` for a message encrypted with a method tacky cannot read (XEP-0380; e.g. `unreadable:urn:xmpp:openpgp:0`), whose body is then tacky's notice naming the method, not the sender's fallback text. Since 1.2.0 also `matrix`: a Megolm row of a Matrix chat (sender_fp the sending device's Ed25519 key). `openpgp` only on a row a 1.3 beta stored (XEP-0374 and Delta Chat, removed in 1.3.0): readable as it was, never written now, sender_fp `pgp:<fingerprint>` of its signer, always untrusted_sender; an OpenPGP message now is `unreadable:urn:xmpp:openpgp:0`. `mls` only on a row a 1.3 beta stored (MLS, removed in 1.3.0): a room's or MUX channel's MLS row, readable as it was, never written now; a host that does not know a value shows the generic encrypted mark."},
+        "encryption": {"type": "string", "doc": "How the row is protected: `omemo` (OMEMO, either version: `omemo_profiles` says which), `otr` (since 1.1.0: a row of an OTR v3 secret chat, ChatEntry kind `secret`, kept on this device only: never archived, synced, backed up, searched or previewed in a notification), `mtproto` (since 1.1.3: a row of an MTProto secret chat, ChatEntry kind `mtproto`, kept the same way; its origin_id is the MTProto random_id), empty for cleartext, or `unreadable:<namespace>` for a message encrypted with a method tacky cannot read (XEP-0380; e.g. `unreadable:urn:xmpp:openpgp:0`), whose body is then tacky's notice naming the method, not the sender's fallback text. Since 1.2.0 also `matrix`: a Megolm row of a Matrix chat (sender_fp the sending device's Ed25519 key). Since 1.5.0 also `openpgp`: a message under OpenPGP (XEP-0374, module `ox`), sender_fp `pgp:<fingerprint>` of the key that signed it, `untrusted_sender` when no known key of the sender did or that key is not used (`ox trust_list`), and always while OpenPGP is off for the account; a message that does not open is `unreadable:urn:xmpp:openpgp:0`. `mls` only on a row a 1.3 beta stored (MLS, removed in 1.3.0): a room's or MUX channel's MLS row, readable as it was, never written now; a host that does not know a value shows the generic encrypted mark."},
         "error": {"type": "string", "doc": "What tacky said about a failed send, in words: the upload's reason (\"file exceeds server limit (N > M)\", an HTTP status), the server's error text, the encryption's; on a failed row only, absent when nothing said. Kept on the row since 1.1 (before, never set)."},
         "expires_at": {"type": "timestamp_us", "doc": "When the row's time ends and it is deleted. Since 1.1.3, on a row of an MTProto secret chat (encryption `mtproto`) whose self-destruct timer (`ttl`) runs: it starts when the message is read (ours by the peer, the peer's when we display it); at its end the row is retracted (`message <Retracted>`), what it said kept as its history (`has_history`, `message revisions`), and the peer's app deletes its copy. Since 1.1.9, on a row sent or received under a XEP-0466 timer (module `ephemeral`): ours from when it was sent, a received one from when it was displayed (absent until then; the row comes again as `<Edited>` when its countdown starts). At its end, while the installation setting `preserve_history` is on (the default), the row is retracted (`message <Retracted>`), what it said kept as its history (`has_history`, `message revisions`), and it keeps `ttl` and this field, by which a host words it as disappeared rather than retracted; while the setting is off it is deleted (`message <Expired>`). Under a timer another party set below 60 seconds our own rows' end is 60 seconds after the send (`ttl` the timer they went with). Absent otherwise."},
         "fail_reason": {"type": "string", "doc": "On a `failed` row, why: `encrypt` (it could not be encrypted; `error` says why. Since 1.4.0 a contact none of whose devices a send may write to for their trust says so: \"no usable recipients for JID: 2 of its devices' keys await a trust decision (blind trust is off)\" while a key awaits the user's decision, \"no usable recipients for JID: none of its devices is trusted\" when every one was distrusted, where before both read \"no usable recipients for JID\" alone, as a contact with no usable key still does; the trust picker is the way out, and `resend` once a key is trusted), `delivery` (the server or the peer's side bounced it, or it predates the archive's floor; since 1.4.0 also a message an earlier version held for its scheduler, https://ns.another.im/schedule/0, which 1.4.0 removed: moved into the history unsent, `upload` instead when a file of it was not up, its `error` saying so; Retry sends it now), `blocked` (we block the addressee), since 1.0.0-beta8 `upload` (its upload failed, or a restart cut it off; `retry_upload` runs it again and clears it; since 1.5.0 an upload the user stopped with `file cancel` says `cancelled` instead), since 1.0.0-rc5 `too-large` (over the stanza size the server takes in one element, XEP-0478's max-bytes or 256 KiB; nothing was written and no retry sends it: shorten it and send again), since 1.1.0 `otr` (a secret chat's message its session could not carry: not encrypted, or secret chats turned off) and `otr_fingerprint_changed` (the secret chat's peer fingerprint changed and the user has not seen it yet, otr <State> `fingerprint_changed`), since 1.1.3 `mtproto` (an MTProto secret chat's message that could not go: the chat not ready, or the gateway refused it; a retry sends the same message again), since 1.2.0 `payment-required` (a service refused it until paid, XEP-0518; since 1.3.0-rc8 never set, the module parked for 2.0: a row a 1.3 beta failed so keeps it, and `retry` sends it again unpaid), since 1.2.0 a stream error's condition (`invalid-from`, `policy-violation`, ...: the server ended the stream over it, so it is not sent again; sm <Refused>), `cancelled` (the user stopped the file's direct transfer or, since 1.5.0, its upload: nothing retries it by itself, `retry_upload` runs it again), a direct transfer's other reasons (`expired`, ...: `declined` when the contact declined our direct file, which `retry_upload` offers to them again since 1.2.14, never uploads), and since 1.3.0-rc5 `not-in-room` (a room's private message, room@service/nick, that this client could not send from inside the room: a room takes one from its occupants only, so a client not in the room joins it first -- under the bookmark's nick, else its MUC/Sub subscription's -- and this says the join was refused, with the room's words as `error`, or the room refused the message as from outside it; Retry sends it again); '' otherwise."},
@@ -2344,6 +2344,56 @@
         "identities": {"type": "list<ServerIdentity>", "required": true, "doc": "Our disco#info identities."},
         "node": {"type": "string", "required": true, "doc": "The caps node."},
         "ver": {"type": "string", "required": true, "doc": "The verification string."}
+      }
+    },
+    "OxBackup": {
+      "doc": "Since 1.5.0. A key backup (`ox backup`).",
+      "kind": "object",
+      "fields": {
+        "code": {"type": "string", "required": true, "doc": "The backup code, shown once."},
+        "fpr": {"type": "string", "required": true, "doc": "The key's fingerprint."}
+      }
+    },
+    "OxChatState": {
+      "doc": "Since 1.5.0. A chat's OpenPGP (`ox chat_state`).",
+      "kind": "object",
+      "fields": {
+        "enabled": {"type": "bool", "required": true, "doc": "The user set the chat to OpenPGP."},
+        "jid": {"type": "jid", "required": true, "doc": "The contact's bare JID."},
+        "keys": {"type": "int", "required": true, "doc": "How many keys of the contact a message goes to."},
+        "reason": {"type": "string", "required": true, "doc": "Why a message could not go now, \"\" when it could: `no_key` (the account has no key yet; the first message makes one), `key_elsewhere` (its key is on another device), `peer_unknown` (the contact's keys were not read yet; the first message reads them), `peer_no_key`, `peer_untrusted` (none of theirs is trusted)."},
+        "sendable": {"type": "bool", "required": true, "doc": "A message would go now."}
+      }
+    },
+    "OxKeyState": {
+      "doc": "Since 1.5.0. The account's OpenPGP key as a device sees it.",
+      "kind": "enum",
+      "values": ["none", "ready", "unpublished", "elsewhere"]
+    },
+    "OxKeyTrust": {
+      "doc": "Since 1.5.0. The user's word on an OpenPGP key: `undecided` keys are used while none of the contact's is `trusted` (setting omemo.blind_trust), `untrusted` ones never.",
+      "kind": "enum",
+      "values": ["trusted", "undecided", "untrusted"]
+    },
+    "OxStatus": {
+      "doc": "Since 1.5.0. The account's OpenPGP key (`ox status`).",
+      "kind": "object",
+      "fields": {
+        "backup": {"type": "bool", "required": true, "doc": "A backup was made or restored on this device."},
+        "fpr": {"type": "string", "required": true, "doc": "The fingerprint, \"\" for none."},
+        "state": {"type": "OxKeyState", "required": true, "doc": "none: no key anywhere; ready: here and published; unpublished: here, the server not yet in step; elsewhere: the server lists a key this device has no secret for."}
+      }
+    },
+    "OxTrust": {
+      "doc": "Since 1.5.0. One OpenPGP key of a contact with its trust (`ox trust_list`).",
+      "kind": "object",
+      "fields": {
+        "active": {"type": "bool", "required": true, "doc": "On the contact's key list as last read. One that is not is kept for the messages it signed."},
+        "created": {"type": "string", "required": true, "doc": "The key's date as the list gives it (XEP-0082), \"\" for none."},
+        "fingerprint": {"type": "string", "required": true, "doc": "40 hex digits, uppercase."},
+        "first_seen": {"type": "timestamp_s", "required": true, "doc": "When this device first read the key."},
+        "trust": {"type": "OxKeyTrust", "required": true, "doc": "The user's word."},
+        "usable": {"type": "bool", "required": true, "doc": "Messages go to it, and its signature counts."}
       }
     },
     "PendingUpload": {
@@ -7398,7 +7448,7 @@
       "events": {}
     },
     "library": {
-      "doc": "Since 1.3.0. What this library is: its version and the end-to-end encryption protocols the build carries. Each protocol is a build option (libtacky's protocols.mk: WITH_OMEMO, WITH_OLM, WITH_OTR, WITH_MTPROTO, WITH_LIVEKIT, WITH_MATRIXRTC, all on by default); one left out is not in the library at all. Its module stays in the schema, and every method of it (omemo, otr, mtproto, and matrix for olm) answers an error with errorcode {TACKY NOT_BUILT <protocol>} and a message naming it; nothing of it is advertised, published or subscribed to, its settings are ignored, and what arrives of it is handled as by a client without it (a foreign-encryption notice, an OTR message as text). The C ABI's tacky_protocols() (embed/tacky.h) answers the same set as bits. Pure, needs no account.",
+      "doc": "Since 1.3.0. What this library is: its version and the end-to-end encryption protocols the build carries. Each protocol is a build option (libtacky's protocols.mk: WITH_OMEMO, WITH_OLM, WITH_OTR, WITH_MTPROTO, WITH_LIVEKIT, WITH_MATRIXRTC, WITH_OPENPGP, all on by default); one left out is not in the library at all. Its module stays in the schema, and every method of it (omemo, otr, mtproto, matrix for olm, ox for openpgp) answers an error with errorcode {TACKY NOT_BUILT <protocol>} and a message naming it; nothing of it is advertised, published or subscribed to, its settings are ignored, and what arrives of it is handled as by a client without it (a foreign-encryption notice, an OTR message as text). The C ABI's tacky_protocols() (embed/tacky.h) answers the same set as bits. Pure, needs no account.",
       "scope": "process",
       "tcl": ["tacky/xmpp/modules/library.tcl"],
       "methods": {
@@ -12033,6 +12083,138 @@
         }
       }
     },
+    "ox": {
+      "doc": "Since 1.5.0. OpenPGP for XMPP: the account's OpenPGP key and its contacts' (XEP-0373) and one-to-one messages under them (XEP-0374). An option of the account, off unless its setting `openpgp_enabled` is 1: while it is off nothing of it is loaded, advertised, published or fetched, a received OpenPGP message is the notice `unreadable:urn:xmpp:openpgp:0`, and every method here answers errorcode {TACKY MODULE_OFF ox}. In a build without OpenPGP (WITH_OPENPGP=0) they answer {TACKY NOT_BUILT openpgp}.\n\nOne key per account, Ed25519 with a Cv25519 subkey, made when first needed (`ensure`, or a first message), its public half in PEP for anyone to read, the secret half in the account's store and, sealed to the user's verified devices alone, in the account's sync store. A chat is written under OpenPGP only when the user chose it (`set_enabled`); a message then goes under OpenPGP or fails with fail_reason `encrypt`, never another way. Rooms are not covered. Unlike OMEMO, OpenPGP has no forward secrecy: whoever gets the secret key reads every message ever sent to it.",
+      "scope": "account",
+      "tcl": ["tacky/xmpp/modules/ox.tcl"],
+      "methods": {
+        "backup": {
+          "kind": "request",
+          "doc": "A new backup code (24 characters in six groups of four, XEP-0373 5.4) and the secret key under it on the server, on a node only the account can read. The code is answered once and kept nowhere: the host shows it to the user.",
+          "since": "1.5.0",
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."}
+          },
+          "reply": "OxBackup",
+          "notes": "Refused with no key on this device, or offline."
+        },
+        "chat_state": {
+          "kind": "request",
+          "doc": "Whether a chat goes under OpenPGP and whether a message could be sent now.",
+          "since": "1.5.0",
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
+            "jid": {"type": "jid", "required": true, "doc": "The contact's bare JID."}
+          },
+          "reply": "OxChatState"
+        },
+        "ensure": {
+          "kind": "request",
+          "doc": "The account's key made and published when it has none: answers its fingerprint once PEP holds it.",
+          "since": "1.5.0",
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
+            "new": {"type": "bool", "doc": "Make a key of this device's own although the account has one this device has no secret for: for a key that is lost. The other stays on the server beside it. Default 0."}
+          },
+          "reply": "string",
+          "notes": "Refused when the server lists a key this device has no secret for, or the sync store may hold one (`restore` it with the backup code, or verify a device that has it), and when the publish fails."
+        },
+        "is_enabled": {
+          "kind": "request",
+          "doc": "Whether the user set the chat to OpenPGP.",
+          "since": "1.5.0",
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
+            "jid": {"type": "jid", "required": true, "doc": "The contact's bare JID."}
+          },
+          "reply": "bool"
+        },
+        "restore": {
+          "kind": "request",
+          "doc": "The secret key out of the server's backup with its code: answers the fingerprint.",
+          "since": "1.5.0",
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
+            "code": {"type": "string", "required": true, "doc": "The backup code; case, spaces and dashes are ignored."}
+          },
+          "reply": "string",
+          "notes": "Refused when there is no backup, the code does not open it, it holds an RSA key (another client's; not used here), or this device has another key."
+        },
+        "set_enabled": {
+          "kind": "request",
+          "doc": "Write to a one-to-one chat under OpenPGP (1), or as before (0: OMEMO, or as `omemo set_enabled` says). Kept on this device. Turning it on makes the account's key if there is none and reads the contact's. Answers the new value.",
+          "since": "1.5.0",
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
+            "jid": {"type": "jid", "required": true, "doc": "The contact's bare JID."},
+            "value": {"type": "bool", "required": true, "doc": "1 on, 0 off."}
+          },
+          "reply": "bool",
+          "notes": "errorcode {OX ROOM} for a room or its occupant, {OX SELF} for the chat with oneself. Messages still waiting to be encrypted when it is turned off are failed, not sent another way."
+        },
+        "status": {
+          "kind": "request",
+          "doc": "The account's key as this device sees it.",
+          "since": "1.5.0",
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."}
+          },
+          "reply": "OxStatus"
+        },
+        "trust": {
+          "kind": "request",
+          "doc": "The user's word on a contact's key, by its fingerprint. As with OMEMO, once one key of a contact is `trusted` the others are not used until they are too. Answers the fingerprint.",
+          "since": "1.5.0",
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
+            "fingerprint": {"type": "string", "required": true, "doc": "The key's fingerprint, 40 hex digits; case, spaces and colons are ignored."},
+            "jid": {"type": "jid", "required": true, "doc": "The contact's bare JID, or the account's own for another client's key on its list."},
+            "state": {"type": "OxKeyTrust", "required": true, "doc": "The new trust."}
+          },
+          "reply": "string",
+          "notes": "errorcode {OX NO_KEY} for a fingerprint not known here."
+        },
+        "trust_list": {
+          "kind": "request",
+          "doc": "A contact's keys as known here, read again from the server first when online.",
+          "since": "1.5.0",
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
+            "jid": {"type": "jid", "required": true, "doc": "The contact's bare JID, or the account's own."}
+          },
+          "reply": "list<OxTrust>"
+        }
+      },
+      "events": {
+        "Enabled": {
+          "doc": "The user's choice of OpenPGP for a chat changed (`set_enabled`).",
+          "since": "1.5.0",
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account the event is about."},
+            "jid": {"type": "jid", "required": true, "doc": "The contact's bare JID."},
+            "value": {"type": "bool", "required": true, "doc": "The new value."}
+          }
+        },
+        "State": {
+          "doc": "The account's key changed here: made, published, restored, come from a verified device, or the server seen to list another device's.",
+          "since": "1.5.0",
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account the event is about."},
+            "fpr": {"type": "string", "required": true, "doc": "The fingerprint (40 hex digits), \"\" for none."},
+            "state": {"type": "OxKeyState", "required": true, "doc": "As `status` says."}
+          }
+        },
+        "TrustList": {
+          "doc": "A contact's keys, or the trust in them, changed.",
+          "since": "1.5.0",
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account the event is about."},
+            "jid": {"type": "jid", "required": true, "doc": "The contact's bare JID."},
+            "trustList": {"type": "list<OxTrust>", "required": true, "doc": "The keys, as `trust_list` answers them."}
+          }
+        }
+      }
+    },
     "polls": {
       "doc": "Polls in a chat, since 1.2.0 the Fluux protocol (urn:fluux:poll:0, ProcessOne's, docs/protocol/poll-fluux-0.md), which replaced libtacky's https://ns.another.im/poll/0 of 1.1.5 (reserved at 0.9.9-alpha6). A poll is a message with content type `poll` (MessageContent.poll) and a fallback body listing its options with their emojis; a vote is the voter's XEP-0444 reactions on it, tallied per voter (a room's by occupant id, refused without one); its creator closes it with a <poll-closed/> message carrying the tally, which is a row of its own and closes the poll once checked against it; the creator's client answers <poll-results/> queries. Rooms are the protocol's scope; a 1:1 chat carries the same elements (an extension: Fluux Messenger shows polls in rooms only). Each change is announced as <Updated> and the row's `message <Edited>`. The disco feature urn:fluux:poll:0 is advertised.",
       "scope": "account",
@@ -12993,6 +13175,7 @@
         "offline": {"type": "bool", "default": "0", "scope": "installation", "since": "1.1.5", "readonly_raw": true, "doc": "Removed in 1.2.0: kept and does nothing."},
         "omemo.blind_trust": {"type": "bool", "default": "1", "scope": "account", "doc": "Trust a contact's new OMEMO devices until one is verified."},
         "omemo.device_label": {"type": "string", "default": "", "scope": "account", "doc": "This device's OMEMO label; unset is the client's name."},
+        "openpgp_enabled": {"type": "bool", "default": "0", "scope": "account", "since": "1.5.0", "doc": "OpenPGP for XMPP (module `ox`): off, nothing of it is loaded, published or fetched, and a key this device published is taken off the server."},
         "otr_enabled": {"type": "bool", "default": "1", "scope": "installation", "since": "1.1.0", "doc": "OTR v3 secret chats."},
         "preserve_history": {"type": "bool", "default": "1", "scope": "installation", "since": "1.0.0-rc1", "readonly_raw": true, "doc": "Keep every message's earlier forms; writing 0 purges at once."},
         "privacy_local": {"type": "bool", "default": "0", "scope": "account", "since": "1.4.0", "doc": "This device keeps its own privacy choices for the account: none put into the sync store, none taken from it; back at 0 it takes the account's. Never synced."},
