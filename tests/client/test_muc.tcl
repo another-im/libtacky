@@ -6589,6 +6589,37 @@ test muc-made-by-presence-lines-go-after-a-refused-submit \
         set out
     } -result {{} one one {one two} {one two three} {one two three}}
 
+test muc-made-by-presence-cancelled-is-left \
+    {cancelling the first configuration of a room we made asks whether we are still in it, and a room gone by then is left; cancelling a later one asks nothing} \
+    {*}$muc_common \
+    -body {
+        muc_stream_up 0
+        set room new@muc.example.com
+        set ::got {}
+        tacky listen muc <Left> {apply {{ev} { lappend ::got left }}}
+        set out {}
+        foreach configured {1 0} {
+            c.conn clear
+            muc_made $room
+            if {$configured} { muc_says_104 $room; muc_info_answer $room http://jabber.org/protocol/muc }
+            c muc cancel_config -jid $room
+            c.conn feed [j iq -type result -from $room -id [xsearch [muc_owner_iq cancel] -get @id]]
+            set ping ""
+            foreach st [c.conn get_written] { if {[xsearch $st ping -ns urn:xmpp:ping] ne ""} { set ping $st } }
+            lappend out [expr {$ping ne ""}]
+            if {$configured} {
+                c muc leave -jid $room
+                c.conn feed [muc_presence from $room/me type unavailable self 1]
+                set ::got {}
+                continue
+            }
+            c.conn feed [j iq -type error -from $room/me -id [xsearch $ping -get @id] {
+                j error -type cancel { j item-not-found -ns urn:ietf:params:xml:ns:xmpp-stanzas } }]
+            muc_info_refused $room item-not-found
+        }
+        list $out $::got [c muc is_joined -jid $room]
+    } -result {{0 1} left 0}
+
 # IS review: a MUX channel is mux's (its native join, no XEP-0045 face
 # for an MLS channel): muc LineGate never joins it nor holds its line,
 # and the old session's line held for it goes when the hold lapses.

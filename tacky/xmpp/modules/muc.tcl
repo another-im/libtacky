@@ -2150,7 +2150,7 @@ tacky::type tacky_muc {
             members {} memberList none memberSerial 0 \
             joinId "" joinIds {} wantNick "" nickTo "" nickSince 0 \
             pingOwed 0 owed 0 retried 0 told $keptTold stray "" \
-            locked 0 submitOut 0 \
+            existing $JoiningExisting locked 0 submitOut 0 \
             infoWait [expr {!$JoiningHidden && ![$self SeenBefore $opts(-jid)]}]]
         dict set Rooms($opts(-jid)) occupants $kept
 
@@ -2195,8 +2195,9 @@ tacky::type tacky_muc {
     # sign-in. The join is answered as
     # failed, <Gone> and <Error> say why, and the bookmark is left as it is.
     # Any other answer (the room there, a timeout, a server that does not
-    # answer disco#info) joins. `join` itself, the user's, still
-    # creates a room that is not there: that is how rooms are made.
+    # answer disco#info) joins, and is taken back should the room be made
+    # by it all the same (201: JoinMadeRoom). `join` itself, the user's,
+    # still creates a room that is not there: that is how rooms are made.
     method JoinIfExists {args} {
         set JoiningExisting 1
         try {
@@ -2215,6 +2216,25 @@ tacky::type tacky_muc {
         $self CleanupRoom $roomJid
         $self emit muc <Gone> -jid $roomJid -error $condition
         $self emit muc <Error> -jid $roomJid -error $condition -stanza $stanza
+    }
+
+    # JoinIfExists' presence made the room (201): its disco#info did not
+    # say that it was not there (no answer, a service still starting). The
+    # room is given up as XEP-0045 10.1.3 has it, its first configuration
+    # cancelled and we out of it, and told as one that does not exist.
+    method JoinMadeRoom {roomJid nick stanza} {
+        jlog inform "$roomJid: the join of a room thought to exist made it; given up"
+        $client iq request -type set -to $roomJid \
+            -payload [j query -ns http://jabber.org/protocol/muc#owner {
+                j x -ns jabber:x:data -type cancel
+            }]
+        $client write [j presence -to $roomJid/$nick -type unavailable -id ml[incr JoinIdSeq]]
+        dict set Rooms($roomJid) joinIds {}
+        $self FailHeldPms $roomJid "The room does not exist"
+        $self FailJoin $roomJid "The room does not exist"
+        $self CleanupRoom $roomJid
+        $self emit muc <Gone> -jid $roomJid -error item-not-found
+        $self emit muc <Error> -jid $roomJid -error item-not-found -stanza $stanza
     }
 
     # The join's presence, under the room's nick as Rooms has it, with the
@@ -3941,7 +3961,7 @@ tacky::type tacky_muc {
         set opts(-onerror) [tacky_onerror $client muc cancel_config $opts(-command) $opts(-onerror)]
 
         $client iq request -type set -to $opts(-jid) \
-            -command [mymethod OnActionResult $opts(-command) $opts(-onerror)] \
+            -command [mymethod OnCancelResult [jid norm $opts(-jid)] $opts(-command) $opts(-onerror)] \
             -payload [j query -ns http://jabber.org/protocol/muc#owner {
                 j x -ns jabber:x:data -type cancel
             }]
@@ -5684,6 +5704,11 @@ tacky::type tacky_muc {
                 return
             }
         }
+        if {201 in $codes && ![dict get $Rooms($roomJid) joined]
+                && [dict get $Rooms($roomJid) existing]} {
+            $self JoinMadeRoom $roomJid $nick $stanza
+            return
+        }
         set occupant [$self ParseItem $mucX $nick $stanza]
         $self NoteGuestItem $roomJid $mucX
         $self MavStanza $roomJid $stanza
@@ -7030,6 +7055,18 @@ tacky::type tacky_muc {
             $self FetchRoomInfo $roomJid
         } elseif {[info exists Rooms($roomJid)] && ![dict get $Rooms($roomJid) infoPending]} {
             $self InfoSettled $roomJid [dict get $Rooms($roomJid) serial]
+        }
+        $self OnActionResult $command $onerror $stanza
+    }
+
+    # The configuration cancelled. Of a room we made and never configured
+    # that is its end (XEP-0045 10.1.3), and a service that says nothing
+    # more is asked whether we are still in it (XEP-0410).
+    method OnCancelResult {roomJid command onerror stanza} {
+        if {[xsearch $stanza -get @type] ne "error" && [info exists Rooms($roomJid)]
+                && [dict get $Rooms($roomJid) joined] && [dict get $Rooms($roomJid) locked]
+                && ![dict get $Rooms($roomJid) leaving]} {
+            $self SelfPing $roomJid
         }
         $self OnActionResult $command $onerror $stanza
     }
