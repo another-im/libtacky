@@ -16981,6 +16981,13 @@ tacky::type tacky_message {
         }
         if {$silent} { dict set msg silent 1 }
         dict set msg eph_ttl [expr {$eph eq "" ? 0 : $eph}]
+        # Refused because its sender's identity key changed: a warning for
+        # the user, so a row like a message's, live or archived (unread, the
+        # chat's preview, alerted for, never counted in a day's run), that
+        # says what it is (messagestore KEY_CHANGED).
+        if {[dict exists $msgNode omemo_key_changed]} {
+            dict set msg fail_reason $::tacky_messagestore::KEY_CHANGED
+        }
         return [dict create verdict new timestamp $ts msg $msg]
     }
 

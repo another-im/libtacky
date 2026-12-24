@@ -120,6 +120,11 @@ tacky::type tacky_messagestore {
     # room did not name, which used no key of this device (omemo.tcl
     # RoomDecrypt) and which the room's own copy may name (issue #78).
     typevariable Reopenable {sealed unknown_sender waiting}
+    # Message.unreadable of a message refused because its sender's identity
+    # key changed. Kept in fail_reason, `unreadable` left empty: that column
+    # takes a row out of the unread, the previews and the alerts, and this
+    # one is a warning that belongs in all of them. RowToDict says it.
+    typevariable KEY_CHANGED key_changed
     # How long after a message its second archive copy may come
     # (rearchivedCandidates): MongooseIM re-routes a dropped session's
     # queue when its resumption ends, 600 s by default.
@@ -2149,7 +2154,7 @@ tacky::type tacky_messagestore {
 
     # Newest unread past $floorTs, newest first, as {timestamp mention
     # from_jid body attachments silent origin_id server_id spoiler
-    # spoiler_hint spans}.
+    # spoiler_hint spans key_changed}.
     # A row another device of ours handed over (transferred_from) was read
     # there and never alerts here, though it may stand above the read mark
     # (markTransferredRead stops below a live unread message).
@@ -2158,7 +2163,7 @@ tacky::type tacky_messagestore {
         set limit [Int $limit]
         set out {}
         $db eval [string map [list THREAD_READ [ThreadReadSql chat_message]] {SELECT timestamp, mentions_me, from_jid, body, attachments, silent, origin_id, server_id,
-                spoiler, spoiler_hint, spans FROM chat_message
+                spoiler, spoiler_hint, spans, fail_reason FROM chat_message
             WHERE account_id=$account AND chat_jid=$chatJid AND kind='message' AND attached_ts=0 AND call=''
               AND own_id='' AND retracted=0 AND unreadable='' AND notice='' AND transferred_from=0
               AND timestamp > $floorTs
@@ -2167,7 +2172,8 @@ tacky::type tacky_messagestore {
               AND THREAD_READ
             ORDER BY timestamp DESC LIMIT $limit}] r {
             lappend out [list $r(timestamp) $r(mentions_me) $r(from_jid) $r(body) $r(attachments) $r(silent) \
-                $r(origin_id) $r(server_id) $r(spoiler) $r(spoiler_hint) $r(spans)]
+                $r(origin_id) $r(server_id) $r(spoiler) $r(spoiler_hint) $r(spans) \
+                [expr {$r(fail_reason) eq $KEY_CHANGED}]]
         }
         return $out
     }
@@ -6964,6 +6970,10 @@ tacky::type tacky_messagestore {
         foreach k {body caption attachments kind call forward unstyled
                    invite invite_room invite_id invite_state unreadable_run notice location
                    attach_to attached_ts attach poll contact quick} { dict unset d $k }
+        if {[dict getdef $d fail_reason ""] eq $KEY_CHANGED} {
+            dict set d fail_reason ""
+            dict set d unreadable $KEY_CHANGED
+        }
         if {[dict getdef $d unreadable ""] eq ""} { dict unset d unreadable }
         if {$options(-sendertrustcmd) ne "" && [dict get $d encryption] in {omemo matrix mls openpgp}
                 && [dict get $d sender_fp] ne ""
