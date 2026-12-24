@@ -231,7 +231,9 @@ namespace eval ::test::catchup_int {
             variable HOST
             set c [tacky client $ME]
             # The wire, from the client's side (the server's log is lossy).
-            $c conn console_backlog 4000
+            # The whole walk of what the cases above left, its bursts read
+            # in overlapping pages on Openfire (mam.tcl PageEdge).
+            $c conn console_backlog 40000
             comeBack
             after 1000 {set ::test::catchup_int::tick 1}
             vwait ::test::catchup_int::tick
