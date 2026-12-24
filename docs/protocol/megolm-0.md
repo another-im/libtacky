@@ -108,6 +108,12 @@ above.
   could stand beside the real contact as a second one, with a trust and a
   block list of its own.
 - A user id over 255 bytes has no such JID.
+- Whoever writes such an address writes this form itself, in a bookmark's
+  item id too: servers do not all fold it (ejabberd passes a raw capital on
+  and folds in its roster alone; item ids are kept as written).
+- An address may reach 766 bytes, and a server may hold less (an archive
+  that takes no bare JID over 255 bytes): a gateway MAY refuse to make one
+  that long.
 - **A room** at the gateway, `!opaque:srv` or `#alias:srv`, is the JID
   `!esc(opaque)%esc(srv)@G` or `#esc(alias)%esc(srv)@G`: the sigil stands bare
   in front and is what marks a room, all after it is escaped as a user's is

@@ -369,16 +369,16 @@ proc ::tacky::xmpp::mucservice::ConfigForm {info {vars *}} {
 # asks for the form right after the join that makes the room, before it
 # read the 201 (Conversations), so the backend may not have the room yet, or
 # has it locked while the join's presences are still to come. A form that
-# overtook a join of its own session (AFTER 1) and found no such room, or a
+# overtook a join of its own session (BEHIND 1) and found no such room, or a
 # locked one, is asked again in the queue, behind the join. Any other answer
 # goes out at once, whatever the queue does.
 proc ::tacky::xmpp::mucservice::OwnerGet {H req room} {
     set from [Full [Attr $req from]]
-    set after [Joining [K $H $room [Bare $from]] $from]
-    Spawn [list ::tacky::xmpp::mucservice::OwnerGetting $H $req $room $after]
+    set behind [Joining [K $H $room [Bare $from]] $from]
+    Spawn [list ::tacky::xmpp::mucservice::OwnerGetting $H $req $room $behind]
 }
 
-proc ::tacky::xmpp::mucservice::OwnerGetting {H req room {after 0}} {
+proc ::tacky::xmpp::mucservice::OwnerGetting {H req room {behind 0}} {
     variable NS_OWNER
     IqGuard $H $req {
         set from [Full [Attr $req from]]
@@ -387,7 +387,7 @@ proc ::tacky::xmpp::mucservice::OwnerGetting {H req room {after 0}} {
         if {[jid resource [Attr $req to]] ne ""} { Fail bad-request -text "Ask the room." }
         set k [K $H $room $viewer]
         set r [Call $H room $room $viewer {*}[Cx $H purpose owner from $from]]
-        if {$after && ([dict get $r ok] ? [Locked [dict get $r value]] : [dict get $r condition] eq "item-not-found")} {
+        if {$behind && ([dict get $r ok] ? [Locked [dict get $r value]] : [dict get $r condition] eq "item-not-found")} {
             Enqueue $k [list ::tacky::xmpp::mucservice::OwnerGetting $H $req $room]
             return
         }
