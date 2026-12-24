@@ -5042,15 +5042,16 @@ tacky::type tacky_messagestore {
 
     # The one-to-one messages of namespace $ns filed as ones we cannot read
     # (encryption `unreadable:NS`, their text $body, the notice of a client
-    # without the method, a glob), oldest first: {chat_jid timestamp ...}.
+    # without the method, a glob, or $tried, that of one tried with a key),
+    # oldest first: {chat_jid timestamp ...}.
     # With them what a process that ended left between the two steps of
     # opening one (foreignWaits): `waiting`, its raw_xml naming <$tag>.
-    method foreignRows {ns body tag} {
+    method foreignRows {ns body tag {tried ""}} {
         set enc unreadable:$ns
         set like %<$tag%
         $db eval {SELECT chat_jid, timestamp FROM chat_message
             WHERE account_id=$account AND kind='message' AND retracted=0 AND chat_jid NOT LIKE '%?join'
-              AND ((encryption=$enc AND body GLOB $body)
+              AND ((encryption=$enc AND (body GLOB $body OR ($tried != '' AND body=$tried)))
                 OR (unreadable != '' AND unreadable='waiting' AND raw_xml LIKE $like))
             ORDER BY timestamp}
     }
@@ -5062,13 +5063,15 @@ tacky::type tacky_messagestore {
             WHERE account_id=$account AND chat_jid=$chatJid AND timestamp=$ts
               AND kind='message' AND encryption=$enc}
     }
-    # One of them that does not open: its text $body from now on.
+    # One of them that does not open: its text $body from now on. 1 when it
+    # was another.
     method foreignStays {chatJid ts ns body} {
         set ts [Int $ts]
         set enc unreadable:$ns
         $db eval {UPDATE chat_message SET body=$body, encryption=$enc, unreadable=''
             WHERE account_id=$account AND chat_jid=$chatJid AND timestamp=$ts
-              AND kind='message' AND (encryption=$enc OR unreadable='waiting')}
+              AND kind='message' AND ((encryption=$enc AND body != $body) OR unreadable='waiting')}
+        expr {[$db changes] > 0}
     }
 
     # The placeholders still sealed, oldest first: of $chatJid, or of every

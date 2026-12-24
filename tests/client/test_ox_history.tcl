@@ -376,6 +376,92 @@ test oxh-what-does-not-open-is-tried-once {
     lappend out [llength [::oh::events message <Edited>]]
 } -result {a1 {Encrypted message (OpenPGP)} 0}
 
+test oxh-an-earlier-key-restored-beside-a-new-one-opens-what-was-sealed-to-it {
+    a device that made a key of its own first (ox ensure -new 1), the archive read before that or after: nothing opens; the earlier key restored then is refused as ever and the device keeps its own, but what was sealed to the earlier one opens, as on a device that had it, our own messages ours and trusted, and the earlier key is in no store
+} {*}$::oh::common -body {
+    ::oh::talk
+    ::oh::freeze
+    set first [::oh::keyFirst]
+    set out {}
+    foreach when {before after} {
+        ::oh::newD
+        ::oh::dUp
+        if {$when eq "before"} { ::oh::read }
+        ::oh::on
+        d ox ensure -new 1 -command [list set ::oh::made] -onerror [list set ::oh::made]
+        ::oh::pump
+        if {$when eq "after"} { ::oh::read }
+        # The next session goes over them with that key.
+        d conn fire_ready 0
+        ::oh::pump
+        set mine [d ox fingerprint]
+        lappend out [lsearch -all -inline -exact -not [lsort -unique [::oh::bodies]] RETRACTED]
+        set ::oh::code ""
+        c ox backup -command [list set ::oh::b]
+        ::oxf::pump
+        d ox restore -code [dict get $::oh::b code] -command [list set ::oh::got] -onerror [list set ::oh::got]
+        ::oh::pump
+        lappend out [string match "this device holds another OpenPGP key*" $::oh::got] [expr {[d ox fingerprint] eq $mine}] \
+            [expr {[::oh::state] eq $first}]
+        set kept 0
+        foreach {k v} [[d store] module_prefix [d account_id] ox ""] {
+            if {[string first [binary encode base64 [c ox secret]] $v] >= 0} { set kept 1 }
+        }
+        lappend out $kept
+        # A session later nothing is gone through again.
+        set ::_emitted {}
+        d conn fire_ready 0
+        ::oh::pump
+        lappend out [llength [::oh::events message <Edited>]]
+    }
+    set out
+} -result {{{Encrypted message (OpenPGP)}} 1 1 1 0 0 {{Encrypted message (OpenPGP)}} 1 1 1 0 0}
+
+test oxh-another-key-of-the-account-goes-over-them-once-more {
+    a device tried everything with a key of its own; that key gone from its store and the earlier one restored: the messages open
+} {*}$::oh::common -body {
+    ::oh::talk
+    ::oh::freeze
+    set first [::oh::keyFirst]
+    ::oh::dUp
+    ::oh::read
+    ::oh::on
+    d ox ensure -new 1 -command [list set ::oh::made] -onerror [list set ::oh::made]
+    ::oh::pump
+    d conn fire_ready 0
+    ::oh::pump
+    set old [list [[d store] module_get_text [d account_id] ox old]]
+    set out [expr {$old eq [d ox fingerprint]}]
+    d setting set -key openpgp_enabled -value 0
+    ::oh::pump
+    [d store] commit [list [::tacky::core::storage::op_module_delete [d account_id] ox key]]
+    ::oh::on
+    ::oh::restore
+    lappend out [expr {[::oh::state] eq $first}] [expr {[[d store] module_get_text [d account_id] ox old] eq [c ox fingerprint]}]
+} -result {1 1 1}
+
+test oxh-only-what-would-open-has-the-messages-read-again {
+    with nothing left to open, a room's <openpgp/>, a hint with no envelope and a mail gateway's mail filed as notices ask for no reading of the store at the next session; a contact's message does
+} {*}$::oh::common -body {
+    ::oh::talk
+    ::oh::freeze
+    ::oh::dUp
+    ::oh::on
+    ::oh::restore
+    d setting set -key openpgp_enabled -value 0
+    ::oh::pump
+    set out {}
+    set ox [j openpgp -ns urn:xmpp:openpgp:0 -body aGVsbG8=]
+    set eme [j encryption -ns urn:xmpp:eme:0 -namespace urn:xmpp:openpgp:0]
+    foreach {type kids} [list groupchat [list $ox] chat [list $eme [j body -body x]] \
+            chat [list $eme [j body -body x] [j mail -ns https://ns.another.im/mail/0 -id m1]] chat [list $ox]] {
+        set s [j message -type $type -id f1 -from bob@example.org/x -to ann@example.net { foreach k $kids { j #as-is $k } }]
+        set n [d omemo decryptForwarded $s]
+        lappend out [dict getdef $n unreadable ""] [llength [[d store] module_get_text [d account_id] ox old]]
+    }
+    set out
+} -result {unreadable:urn:xmpp:openpgp:0 1 unreadable:urn:xmpp:openpgp:0 1 unreadable:urn:xmpp:openpgp:0 1 unreadable:urn:xmpp:openpgp:0 2}
+
 test oxh-a-long-history-opens-in-slices {
     six hundred messages of bob's, read without the key, every other one with nothing kept of its envelope: all of them opened, signed and in order, a few at a time, told a batch at a time, the archive read once through
 } {*}$::oh::common -body {

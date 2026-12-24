@@ -6440,7 +6440,7 @@ tacky::type tacky_omemo {
             }
         }
         if {$ns eq "urn:xmpp:openpgp:0" && [info commands ::tacky::xmpp::client::ox::Filed] ne ""} {
-            ::tacky::xmpp::client::ox::Filed $client
+            ::tacky::xmpp::client::ox::Filed $client $origStanza
         }
         return [dict create tag message body {} tail {} children $children \
             ns [dict get $origStanza ns] attrs [dict get $origStanza attrs] \

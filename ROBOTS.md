@@ -2320,7 +2320,8 @@ Megolm"), reshaped:
   (ox.tcl `OpenOld`, `message OpenWaiting`), chat by chat, oldest first, the
   contact's keys read first, ten a turn; the envelope is the row's own
   (omemo.tcl keeps it), or, for a row a version before 1.5.0 final filed, the
-  archive's. The store's entry `old` says that nothing is left. 4 ms a message
+  archive's. The store's entry `old` names the key all were tried with; another key of
+  the account goes over them once more. 4 ms a message
   (2026-12-24). tests/client/test_ox_history.tcl.
 - Not done: rooms, syncing the chats' choice and the trust between devices,
   a real server and another client (the rigs), the browser build's figures.
