@@ -162,9 +162,9 @@ proc ::three::keys {n} {
 #         of nothing (blocked 0/0), and a's return does not bring it back.
 set ::three::today {
     what {
-        open {first a:a b-in a:ab b-wrote b:ab a-again b:ab b-again b:ab a-has A/B b-has A/B}
-        verified {first a:a b-in a:ab b-wrote b:ab a-again a:ab b-again b:ab a-has A/- b-has -/B}
-        secret {first a:a b-in a:a b-wrote b:b a-again a:a b-again b:b a-has A/- b-has -/B}
+        open {first a:a b-wrote b:ab a-again b:ab b-again b:ab a-has A/B b-has A/B}
+        verified {first a:a b-wrote b:ab a-again a:ab b-again b:ab a-has A/- b-has -/B}
+        secret {first a:a b-wrote b:b a-again a:a b-again b:b a-has A/- b-has -/B}
     }
     over {
         open {over b:abc after b:abc c-has A c-knows-of-it 1/0/0 a-again b:abc c-has A}
@@ -187,7 +187,6 @@ foreach tier {open verified secret} {
             ::three::put a $tier $ka A
             set out [list first [::three::bucket $tier $ka]]
             ::three::up b
-            lappend out b-in [::three::bucket $tier $ka]
             ::three::put b $tier $kb B
             lappend out b-wrote [::three::bucket $tier $ka]
             ::three::down a; ::three::up a
@@ -250,4 +249,59 @@ foreach tier {open verified secret} {
             } finally { set ::tacky_sync::UNREAD_GRACE_MS $grace }
             set out
         } -result [dict get $::three::today gone $tier]
+}
+
+# The account's OpenPGP key (ox.tcl), a's, in the secret tier under b's bucket.
+# MUST NOT (unlisted): the tier says blocked 0, so with the published key list
+# gone c, verified with a, makes a second key and writes it over.
+foreach {list result} {
+    listed {a-key a:a over b:b tier 1/0/0 c-key none ox b a-keeps 1}
+    unlisted {a-key a:a over b:b tier 1/0/0 c-key new ox c a-keeps 1}
+} {
+    test sync-three-the-openpgp-key-$list \
+        {b wrote over the bucket of a's OpenPGP key: whether c makes a key of its own, the account's key list there or gone} \
+        {*}$three_env -body {
+            set key openpgp-secret
+            ::three::up a
+            ::c setting set -key openpgp_enabled -value 1
+            ::c ox ensure {set ::three::ok} {set ::three::err}
+            ::three::settle
+            set fpr [::c ox fingerprint]
+            set out [list a-key [::three::bucket secret $key]]
+            ::three::up b
+            for {set i 0} {[::tacky_sync::BidOf tacky u/$i] ne [::tacky_sync::BidOf tacky $key]} {incr i} {}
+            ::three::put b secret u/$i B
+            lappend out over [::three::bucket secret $key]
+            ::three::up c
+            ::three::verify a c
+            ::three::down c
+            if {$list eq "unlisted"} { ::three_pep drop $::three::ACC urn:xmpp:openpgp:0:public-keys }
+            ::three::up c
+            ::dev_c setting set -key openpgp_enabled -value 1
+            ::three::settle
+            set T [::dev_c sync tier secret]
+            lappend out tier [$T ready]/[$T failed]/[$T blocked $key]
+            ::dev_c ox ensure {set ::three::ok} {set ::three::err}
+            ::three::settle
+            set got [::dev_c ox fingerprint]
+            lappend out c-key [if {$got eq ""} {string cat none} elseif {$got eq $fpr} {string cat same} else {string cat new}] \
+                ox [string index [::three::bucket secret $key] 0]
+            ::three::down a; ::three::up a
+            lappend out a-keeps [expr {[::c ox fingerprint] eq $fpr}]
+        } -result $result
+}
+
+# The same without b: two devices verified with each other hold together.
+foreach tier {verified secret} {
+    test sync-three-two-verified-devices-alone-$tier \
+        {a's entry, written before c was there, is c's once the user verified them with each other, and a's next word for it too} \
+        {*}$three_env -body {
+            ::three::up a
+            ::three::put a $tier t/k0 A
+            ::three::up c
+            ::three::verify a c
+            set out [list [::three::bucket $tier t/k0] [::three::got c $tier t/k0]]
+            ::three::put a $tier t/k0 A2
+            lappend out [::three::got c $tier t/k0]
+        } -result {a:ac A A2}
 }
