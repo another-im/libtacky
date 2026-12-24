@@ -5602,7 +5602,7 @@
             "room": {"type": "jid", "required": true, "doc": "The group's room."}
           },
           "reply": "string",
-          "notes": "Errorcode {CHATMAIL NO_MEMBER_KEY} for a member elsewhere whose key is not known: a group is never written to in the clear, and one such member would stop every message. {CHATMAIL NOT_MEMBER} in a group we left."
+          "notes": "Errorcode {CHATMAIL NO_MEMBER_KEY} for a member elsewhere whose key is not known: a group is never written to in the clear, and one such member would stop every message. {CHATMAIL NOT_MEMBER} in a group we left. {CHATMAIL GROUP_UNKNOWN} in a group only somebody unknown here has spoken of (sending to it fails so too)."
         },
         "contact": {
           "kind": "request",

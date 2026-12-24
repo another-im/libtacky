@@ -2136,6 +2136,13 @@ It was in the 1.3 betas and parked (tag `park/mls-1.4`). What to know:
   `OpenWaiting CHAT TS NODE` opens it in place as the peek's sealed rows are.
 - What a mail teaches it teaches once (`Fresh`, by Message-ID) and by its
   signed Date, from the archive as from the stream: do not add a "live only".
+- Who may say what of a group: `KnownKey`/`Speaks`. A key first seen in the
+  very mail, or one a contact changed to by itself, states nothing; a key
+  known by gossip (`keys` in the group's record) speaks in that group alone.
+  The outer envelope never decides it: today's Delta Chat names no group there.
+- A verified key changes by `accept_key` and `join -replace_key` alone.
+- `Admit` (a carrier's) sees every incoming node before message.tcl reads
+  anything of it: clear markers, reactions and timers stop there.
 - The gateway is the adversary: nothing of the envelope but the sender,
   which must be the chat's contact. chatmail::decrypt says who signed;
   `step_signer` is for SecureJoin alone (a contact with a new key).

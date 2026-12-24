@@ -383,14 +383,25 @@ encrypted mail the device takes nothing of the gateway's but the envelope:
   the peers (5000), groups (2000, 1000 members each) and receipts (1000) a
   device keeps.
 - A signature counts only when it verified (`valid`), against the sender's
-  verified or Autocrypt key, or else against the mail's own inner
-  `Autocrypt` key for the sender (a first contact, a changed key) -- that
-  fallback never for a sender with a verified key, and a key first seen in
-  the mail signs only that row: it authorizes no group change and no
-  gossip. The outer `Autocrypt` of a cleartext mail gives a key where none is
-  held and never replaces one: a contact's new key comes in a mail it
-  signed, or by SecureJoin, and the host is told (`<KeyChanged>`). Never a gossiped key. Unsigned mail is shown without the lock and
-  teaches no key.
+  key held here, or else against the mail's own inner `Autocrypt` key for the
+  sender (a first contact, a changed key) -- that fallback never for a sender
+  with a verified key, and a key first seen in the mail signs only that row:
+  it authorizes no group change and no gossip. The outer `Autocrypt` of a
+  cleartext mail gives a key where none is held and never replaces one: a
+  contact's new key comes in a mail it signed, or by SecureJoin, and the host
+  is told (`<KeyChanged>`). A gossiped key is never one. Unsigned mail is
+  shown without the lock and teaches no key.
+- A signature counts for whom the mail is written to: the account must be in
+  the protected `To` or `Cc`, and among the intended recipients where the
+  signature names any (RFC 9580 5.2.3.36). Words signed for somebody else and
+  encrypted anew to the account are shown unsigned; a mail of the account's
+  own handed into another chat than the one it names is a notice.
+- A chat's encryption is settled by a mail arriving encrypted, whether it
+  opened or not. In an encrypted chat a clear `<displayed/>` or
+  `<reactions/>` for an encrypted message and a clear `<ephemeral/>` are left
+  out. The gateway's delivery receipt counts.
+- A correction applies when its signed Date is not older than the last one
+  taken for the message.
 - A Delta Chat row is retracted only by an encrypted `Chat-Delete` signed
   by the row's signer, never by a plain XEP-0424 `<retract/>`.
 - In a room a display nick that is not the signer's known name shows as
@@ -400,17 +411,37 @@ encrypted mail the device takes nothing of the gateway's but the envelope:
 - In a 1:1 chat `<mail from>` must be the chat's contact; a room nick that
   is an address must be the signer's.
 - SecureJoin: a step answers a join only when it is dated after it, a
-  request-with-auth older than the last one taken from the joiner is
-  ignored, and a joiner's cleartext request is answered at most once in 20
-  seconds. A step alone may be signed by a key other than the sender's
-  verified one, since a contact with a new key is verified by it again.
-  Every encrypted step must be signed by the expected key
-  (the code's fingerprint, or the joiner's announced one); the key that
-  ends up verified is the one whose fingerprint was checked, and a group
-  join ends only on the inviter's signed `vg-member-added`.
-- Group members, name and picture change only by signed mail of a current
-  member, once per Message-ID, and a member change older (by its signed
-  Date) than the last one taken is ignored.
+  request-with-auth counts only from a joiner whose request was answered with
+  that invite, one older than the last taken from the joiner is ignored, one
+  that fails DKIM (`dkim='fail'`) is refused, and a joiner's cleartext request
+  is answered at most once in 20 seconds. Every encrypted step must be signed
+  by the expected key (the code's fingerprint, or the joiner's announced
+  one); the key that ends up verified is the one whose fingerprint was
+  checked, and a group join ends only on the inviter's signed
+  `vg-member-added`.
+- No step replaces a verified key. A joiner with another key than the one
+  verified for the address is told to the host (`<KeyChanged>`, `verified` 1)
+  and stays as it was until the user takes the key (`chatmail accept_key`); a
+  code naming another key is refused (`{CHATMAIL KEY_DIFFERS fpr}`) until the
+  user agrees (`chatmail join -replace_key 1`).
+- Which chat a mail is in, its protected headers say: today's Delta Chat
+  names no group outside, so a group's mail comes as `type='chat'` from its
+  sender and is filed in the group's room; a private mail handed into a room
+  is filed in the chat with its sender.
+- A group's state (members, name, picture) comes by a mail signed with a key
+  the device knew before that mail as the sender's: verified, accepted by the
+  user, or the first one held of somebody the user wrote to. A group only an
+  unknown sender speaks of is shown and takes no message
+  (`{CHATMAIL GROUP_UNKNOWN}`) until somebody known states its members; that
+  list then replaces the unknown's whole, as the inviter's does after a join.
+- From then on current members alone change it, once per Message-ID, each
+  member's coming and going by the newest signed Date, or by
+  `Chat-Group-Member-Timestamps` and `Chat-Group-Past-Members` where they are.
+  A member's key is also known *for that group* when a known member's signed
+  mail gossiped it or named it in `Chat-Group-Member-Fpr`. Such a key speaks
+  in that group alone: it verifies nobody, replaces no key held, and counts
+  nowhere else. What somebody not in the group writes to it waits as a
+  placeholder, and what a removed member writes after the removal is a notice.
 - A group mail is never sent in the clear. A keyless member of the user's
   own domain is the one recipient not encrypted to (listed in `<to>`, the
   gateway hands them the ciphertext); nothing goes in the clear for them.

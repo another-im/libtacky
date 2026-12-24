@@ -45,8 +45,21 @@ message in its place, with an `<Edited>` and the chat's `<CatchupDone>`, when
 the key comes or the server answers.
 
 `<KeyChanged>` says a contact's mail is signed by another key than before. For
-a verified contact nothing changes until you exchange an invite again; show
-it like a changed safety number.
+a verified contact nothing changes until the user says so; show it like a
+changed safety number. When the contact asked to join by an invite of yours
+with the new key, `chatmail accept_key -jid J -fpr F` takes it. A code that
+names another key than the verified one is refused with
+`{CHATMAIL KEY_DIFFERS fpr}`; ask, then `chatmail join -replace_key 1`.
+
+A group you hear of from somebody you never wrote to is shown, but writing
+to it fails with `{CHATMAIL GROUP_UNKNOWN}` until a contact of yours writes
+there or you join by an invite: its member list is only the stranger's word.
+
+Nothing another part of the library writes goes into an encrypted chat in
+the clear, with Delta Chat off either: meeting invitations, group calls,
+polls, contact cards and mini-app updates are refused (`{CHATMAIL REFUSED ...}`
+or `{MESSAGE CARRIER_OFF chatmail}`). An older libtacky, or another client on
+the same account, does not know that rule.
 
 What a contact's key is, and a group's members, each device learns from the
 mail itself. A new device knows them once the archive has been read.
