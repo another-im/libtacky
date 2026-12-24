@@ -908,6 +908,7 @@ tacky::type tacky_matrix {
         }
         set NativeWaits {}
         set InfoOut {}
+        set GwJingles {}
         set MembersDue {}
         if {$TickTimer ne ""} { tacky::clock after cancel $TickTimer; set TickTimer "" }
         if {$XsignTimer ne ""} { tacky::clock after cancel $XsignTimer; set XsignTimer "" }
@@ -985,16 +986,118 @@ tacky::type tacky_matrix {
         lsort -unique $out
     }
 
-    # Whether CHAT can be rung: a Matrix 1:1 chat whose gateway carries
-    # calls (the feature `https://ns.another.im/megolm/0#calls`), on a client with
-    # the call module and a media backend that carries audio calls. The
-    # chat list's `callable` (chatlist.tcl) reads it beside the peer's caps.
+    # A call in a Matrix 1:1 chat goes one of two ways. In an encrypted chat
+    # it is the m.call.* events inside Megolm (matrixcall.tcl), which a
+    # gateway announces with the feature `https://ns.another.im/megolm/0#calls`. In
+    # one that is not, it is XEP-0353 and Jingle as with any contact (since
+    # 1.5.0), the gateway translating; but a gateway that announces the events
+    # and whose user announces no XEP-0353 (disco#info) is one that knows
+    # the events alone, and gets them, in the clear as that chat is.
+
+    # Whether CHAT can be rung, for the chat list's `callable`: on a client
+    # with the call module and a media backend that carries audio calls, a
+    # Matrix 1:1 chat whose gateway announces the events, or, not encrypted,
+    # whose user announces calls (Jingles).
     method Callable {chat} {
-        if {$Driver eq "" || ![$self Enabled] || ![$self IsMatrix $chat]} { return 0 }
+        if {$Driver eq "" || ![$self IsMatrix $chat]} { return 0 }
         set b [Bare $chat]
         if {[string match {*\?join} $chat] || [RoomShaped $b]} { return 0 }
-        if {![dict getdef $GwCalls [jid domain $b] 0]} { return 0 }
-        expr {![catch {::tacky::media capability audioCalls} a] && $a}
+        if {[catch {::tacky::media capability audioCalls} a] || !$a} { return 0 }
+        if {[$self Enabled] && [dict getdef $GwCalls [jid domain $b] 0]} { return 1 }
+        if {[$self ChatWasEncrypted $b]} { return 0 }
+        expr {[$client caps callable $b] || [$self Jingles $b]}
+    }
+
+    # domain -> 1 or 0: its users not in an encrypted chat announce XEP-0353
+    # (their disco#info), "" while the first is asked.
+    variable GwJingles {}
+
+    # Whether the user of the unencrypted chat B announces calls. The users
+    # of a gateway are alike in this, so one is asked for all, and their
+    # rows are said again when it answers yes.
+    method Jingles {b} {
+        set d [jid domain $b]
+        if {[dict exists $GwJingles $d]} { return [string is true -strict [dict get $GwJingles $d]] }
+        set r [$self Get room/[dict getdef $JidRoom $b ""]]
+        if {!$Live || ![$self Enabled] || $r eq "" || ![dict getdef $r direct 0]} { return 0 }
+        dict set GwJingles $d ""
+        $self Later AskJingles $b
+        return 0
+    }
+
+    method AskJingles {b} {
+        ::tacky::disco::ask $client $b [mymethod OnJingles $b]
+    }
+
+    method OnJingles {b stanza} {
+        set d [jid domain $b]
+        # No answer (a timeout): asked again when a row next asks.
+        if {[xsearch $stanza -get @type] ne "result" && [xsearch $stanza error -get @type] ne "cancel"} {
+            dict unset GwJingles $d
+            return
+        }
+        set has [AnnouncesJmi $stanza]
+        dict set GwJingles $d $has
+        if {$has} { foreach jid [$self ChatsOn $d] { catch {$client chatlist EmitIfChat $jid} } }
+    }
+
+    proc AnnouncesJmi {stanza} {
+        expr {"urn:xmpp:jingle-message:0" in [xsearch $stanza query feature -gather @var]}
+    }
+
+    # Whether a call to CHAT is known to have no way: the chat is encrypted
+    # and its gateway does not carry the events.
+    method CallRefused {chat} {
+        set b [Bare $chat]
+        expr {[$self ChatWasEncrypted $b]
+            && (![$self Enabled] || ![dict getdef $GwCalls [jid domain $b] 0])}
+    }
+
+    # The way of a call to CHAT: {*}CMD jingle | event, or {*}CMD "" WHY when
+    # there is none; at once when it is known. A chat not known encrypted is
+    # asked of the gateway first, as a message to it is (Plan), so that a
+    # call never goes in the clear in an encrypted chat.
+    method CallWay {chat cmd} {
+        set b [Bare $chat]
+        set room [dict getdef $JidRoom $b ""]
+        if {[$self ChatWasEncrypted $b]} {
+            $self CallByEvents $b $cmd
+        } elseif {![$self Enabled] || ($room ne ""
+                && [tacky::clock milliseconds] - [dict getdef $Fresh $room 0] < 300000)} {
+            $self CallInClear $b $cmd
+        } else {
+            $self RoomInfo $b [mymethod OnCallRoom $b $cmd]
+        }
+    }
+
+    method OnCallRoom {b cmd verdict {room ""}} {
+        if {[$self ChatWasEncrypted $b]} {
+            $self CallByEvents $b $cmd
+        } elseif {$verdict eq "ok" || ($verdict eq "missing" && ![$self EncryptDms])} {
+            $self CallInClear $b $cmd
+        } elseif {$verdict eq "missing"} {
+            # A chat not begun is begun encrypted, by the first event (PlanRoom).
+            $self CallByEvents $b $cmd
+        } else {
+            {*}$cmd "" "the room: $room"
+        }
+    }
+
+    method CallByEvents {b cmd} {
+        if {[$self Enabled] && [dict getdef $GwCalls [jid domain $b] 0]} { {*}$cmd event; return }
+        {*}$cmd "" "the gateway takes no calls in an encrypted chat"
+    }
+
+    method CallInClear {b cmd} {
+        if {![$self Enabled] || ![dict getdef $GwCalls [jid domain $b] 0] || [$client caps callable $b]} {
+            {*}$cmd jingle
+            return
+        }
+        ::tacky::disco::ask $client $b [mymethod OnCallUser $cmd]
+    }
+
+    method OnCallUser {cmd stanza} {
+        {*}$cmd [expr {[AnnouncesJmi $stanza] ? "jingle" : "event"}]
     }
 
     # Whether the Matrix gateway at DOMAIN advertises FEATURE (since 1.3.0:

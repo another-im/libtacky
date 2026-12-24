@@ -4,7 +4,9 @@
 # version "1") signalled for the call module's calls. A call with a Matrix
 # user through a gateway (matrix.tcl) is a tacky_calls call in every
 # respect -- the same record, states, methods and events, so a host's call
-# screen, ring and history need no change -- and only its signalling differs:
+# screen, ring and history need no change -- and only its signalling differs,
+# in an encrypted DM and through a gateway that takes nothing else (since
+# 1.5.0; in any other DM it is an ordinary Jingle call, matrix.tcl CallWay):
 # calls.tcl hands every JMI message and Jingle iq of such a call to this
 # driver (SendJmi, SendJingle: "The signalling seam" in calls.tcl), which
 # turns it into the Matrix event and sends it through the matrix module as a
@@ -120,6 +122,8 @@ tacky::type tacky_matrixcall {
         return $out
     }
 
+    method Holds {sid} { dict exists $Calls $sid }
+
     # The record, or "" for a call this driver does not hold.
     method Rec {sid} { dict getdef $Calls $sid "" }
 
@@ -234,7 +238,7 @@ tacky::type tacky_matrixcall {
 
     # Whether every media line is one the peer will not take from us
     # (a=inactive or a=sendonly from its side): a hold.
-    proc Holds {sdp} {
+    proc OnHold {sdp} {
         set lines 0
         foreach m [::jinglesdp::live_media $sdp] {
             if {[dict get $m media] ni {audio video}} continue
@@ -739,7 +743,7 @@ tacky::type tacky_matrixcall {
             return
         }
         if {$type ne "offer"} return
-        set held [Holds $sdp]
+        set held [OnHold $sdp]
         jlog inform "matrix call $sid: the peer renegotiated ([expr {$held ? "a hold" : "directions"}]); not applied"
         $self Later FeedIq [$self IqStanza $sid [$self InfoPayload $sid \
             [list [j [expr {$held ? "hold" : "unhold"}] -ns $::tacky::xmpp::client::matrixcall::NS_RTP_INFO]]]]
