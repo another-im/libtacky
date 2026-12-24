@@ -576,6 +576,10 @@ Changed
   says that the chat is encrypted and it takes no calls there.
 
 Fixed
+- An OpenPGP message written while the contact's key was still being read is
+  sent when it is in, or fails with a word; it stayed pending for good.
+- A line written in a MUX room's encrypted lobby before the room had let us in
+  waits for the member list, and is not sealed for our own devices alone.
 - **A message written to a room this device is not in is no longer lost without a word.** After a server restart a group chat service
   may be back later than the server, and refuses the automatic join meanwhile. What was written then went out, was refused, and nobody
   heard of it. For a room bookmarked with autojoin such a message now stays pending while the service is away, and leaves once,
