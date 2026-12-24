@@ -178,9 +178,13 @@ Other limits, said plainly:
   just added was removed again.
 - A Delta Chat app does not say how large a picture or a video is. A picture's
   `width` and `height` are read from the picture (PNG, JPEG, WebP, GIF); a
-  video's are 0, not known.
-- A file whose second mail never comes stays a waiting tile. One the user
-  deleted before its file came does not come back.
+  video's are 0, not known, also where the first of its two mails states them.
+- No event says that a file which was to come did not: its second mail never
+  came, could not be opened, or was signed with another key. The row's
+  `timestamp` is when the file was announced, so a host says "to come" while the
+  row is younger than 2 days and "the file did not come" after that. The tile
+  stays: a file that comes late still fills it, by an edit.
+- A message the user deleted before its file came does not come back.
 - An older version on another device of the account shows the encrypted steps of
   an invite as messages it cannot read.
 
