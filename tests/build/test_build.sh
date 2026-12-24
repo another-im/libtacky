@@ -28,8 +28,10 @@ unset MAKEFLAGS MFLAGS MAKELEVEL REQUIRE WASM WASM_BUILT WASM_TARGET_DIR WASM_PR
 SQLCIPHER_VER=$(sed -n 's/^SQLCIPHER_VER *:= *//p' deps.mk)
 
 # make's database, for a rule's prerequisites, without building anything.
-# OpenPGP on unless a case says otherwise, whatever protocols.mk's default.
-database() { $MAKE -f Makefile -pq __no_such_goal__ WITH_OPENPGP=1 "$@" 2>/dev/null; }
+# Every protocol on unless a case says otherwise, whatever protocols.mk's
+# defaults (a later word of the command line wins).
+ALL="WITH_OLM=1 WITH_OTR=1 WITH_MTPROTO=1 WITH_OPENPGP=1"
+database() { $MAKE -f Makefile -pq __no_such_goal__ $ALL "$@" 2>/dev/null; }
 
 test_a_tcl_tarball_that_fails_its_checksum_is_not_kept() {
     d=$tmp/tcl-deps; mkdir -p "$d"
@@ -462,30 +464,42 @@ test_a_release_build_of_the_keyring_with_a_cheap_kdf_is_refused() {
 }
 
 # The end-to-end encryption protocols' knobs (protocols.mk, since 1.3.0).
+# What a build carries when nobody says a word, and what follows one named.
+test_the_default_set_is_omemo_and_livekit() {
+    out=$($MAKE -s -f deps.mk config 2>&1) || { echo "config failed: $out"; return 1; }
+    printf '%s\n' "$out" | grep -qx '  protocols       omemo livekit' || { echo "the default set: $out"; return 1; }
+    out=$($MAKE -s -f deps.mk WITH_OLM=1 config 2>&1) || { echo "WITH_OLM=1 failed: $out"; return 1; }
+    printf '%s\n' "$out" | grep -qx '  protocols       omemo olm livekit matrixrtc' || { echo "with Olm: $out"; return 1; }
+    out=$($MAKE -s -f deps.mk WITH_OPENPGP=1 config 2>&1) || { echo "WITH_OPENPGP=1 failed: $out"; return 1; }
+    printf '%s\n' "$out" | grep -qx '  protocols       omemo livekit openpgp chatmail' || { echo "with OpenPGP: $out"; return 1; }
+    out=$($MAKE -s -f deps.mk $ALL config 2>&1) || { echo "the whole set failed: $out"; return 1; }
+    printf '%s\n' "$out" | grep -qx '  protocols       omemo olm otr mtproto livekit matrixrtc openpgp chatmail' || { echo "the whole set: $out"; return 1; }
+}
+
 test_matrixrtc_without_olm_is_a_configure_error() {
-    out=$($MAKE -s -f deps.mk WITH_OLM=0 WITH_MATRIXRTC=1 config 2>&1) && {
+    out=$($MAKE -s -f deps.mk $ALL WITH_OLM=0 WITH_MATRIXRTC=1 config 2>&1) && {
         echo "WITH_MATRIXRTC=1 WITH_OLM=0 configured"; return 1; }
     case $out in *'WITH_MATRIXRTC=1 needs WITH_OLM=1'*) ;; *) echo "failed, but not on the dependency: $out"; return 1 ;; esac
     # Olm off alone takes MatrixRTC with it, quietly.
-    out=$($MAKE -s -f deps.mk WITH_OLM=0 config 2>&1) || { echo "WITH_OLM=0 alone failed: $out"; return 1; }
+    out=$($MAKE -s -f deps.mk $ALL WITH_OLM=0 config 2>&1) || { echo "WITH_OLM=0 alone failed: $out"; return 1; }
 }
 
 test_matrixrtc_without_livekit_is_a_configure_error() {
-    out=$($MAKE -s -f deps.mk WITH_LIVEKIT=0 WITH_MATRIXRTC=1 config 2>&1) && {
+    out=$($MAKE -s -f deps.mk $ALL WITH_LIVEKIT=0 WITH_MATRIXRTC=1 config 2>&1) && {
         echo "WITH_MATRIXRTC=1 WITH_LIVEKIT=0 configured"; return 1; }
     case $out in *'WITH_MATRIXRTC=1 needs WITH_LIVEKIT=1'*) ;; *) echo "failed, but not on the dependency: $out"; return 1 ;; esac
     # LiveKit off alone takes MatrixRTC with it, quietly.
-    out=$($MAKE -s -f deps.mk WITH_LIVEKIT=0 config 2>&1) || { echo "WITH_LIVEKIT=0 alone failed: $out"; return 1; }
+    out=$($MAKE -s -f deps.mk $ALL WITH_LIVEKIT=0 config 2>&1) || { echo "WITH_LIVEKIT=0 alone failed: $out"; return 1; }
     case $out in *'matrixrtc       off  (WITH_MATRIXRTC=0)'*) ;; *) echo "WITH_LIVEKIT=0 left MatrixRTC on: $out"; return 1 ;; esac
 }
 
 test_a_protocol_knob_takes_only_0_or_1() {
-    out=$($MAKE -s -f deps.mk WITH_OTR=no config 2>&1) && { echo "WITH_OTR=no configured"; return 1; }
+    out=$($MAKE -s -f deps.mk $ALL WITH_OTR=no config 2>&1) && { echo "WITH_OTR=no configured"; return 1; }
     case $out in *'WITH_OTR=no: 1 builds the protocol, 0 leaves it out'*) ;; *) echo "failed otherwise: $out"; return 1 ;; esac
 }
 
 test_config_says_what_the_build_carries() {
-    out=$($MAKE -s -f deps.mk WITH_OTR=0 WITH_MTPROTO=0 config 2>&1) || { echo "config failed: $out"; return 1; }
+    out=$($MAKE -s -f deps.mk $ALL WITH_OTR=0 WITH_MTPROTO=0 config 2>&1) || { echo "config failed: $out"; return 1; }
     for want in 'omemo           on   tacky-omemo' 'olm             on   tacky-olm' 'otr             off  (WITH_OTR=0)' \
                 'mtproto         off  (WITH_MTPROTO=0)' 'protocols       omemo olm'; do
         case $out in *"$want"*) ;; *) echo "config does not say \"$want\": $out"; return 1 ;; esac
@@ -507,10 +521,10 @@ test_a_protocol_left_out_is_not_linked_or_initialised() {
 
 test_livekit_is_on_with_its_crate_and_matrixrtc_off_on_its_own() {
     ver=$(sed -n 's/^version *= *"\(.*\)"/\1/p' tacky-livekit/Cargo.toml | head -1)
-    out=$($MAKE -s -f deps.mk config 2>&1) || { echo "config failed: $out"; return 1; }
+    out=$($MAKE -s -f deps.mk $ALL config 2>&1) || { echo "config failed: $out"; return 1; }
     case $out in *"livekit         on   tacky-livekit $ver"*) ;; *) echo "config does not say livekit on $ver: $out"; return 1 ;; esac
     case $out in *"matrixrtc       on   over tacky-livekit $ver"*) ;; *) echo "config does not say matrixrtc on over livekit: $out"; return 1 ;; esac
-    out=$($MAKE -s -f deps.mk WITH_MATRIXRTC=0 config 2>&1) || { echo "config failed: $out"; return 1; }
+    out=$($MAKE -s -f deps.mk $ALL WITH_MATRIXRTC=0 config 2>&1) || { echo "config failed: $out"; return 1; }
     case $out in *'matrixrtc       off  (WITH_MATRIXRTC=0)'*) ;; *) echo "WITH_MATRIXRTC=0: $out"; return 1 ;; esac
     case $out in *'olm             on   tacky-olm'*) ;; *) echo "WITH_MATRIXRTC=0 took Olm: $out"; return 1 ;; esac
     case $out in *"livekit         on   tacky-livekit"*) ;; *) echo "WITH_MATRIXRTC=0 took LiveKit: $out"; return 1 ;; esac
@@ -542,9 +556,9 @@ test_livekit_is_on_with_its_crate_and_matrixrtc_off_on_its_own() {
 # MLS is not in 1.3 to 1.5 (parked for 2.0, tag park/mls-1.4): WITH_MLS=0 is still
 # accepted, WITH_MLS=1 stops the build, and no build file names the crate.
 test_mls_is_parked() {
-    out=$($MAKE -s -f deps.mk WITH_MLS=0 config 2>&1) || { echo "WITH_MLS=0 refused: $out"; return 1; }
+    out=$($MAKE -s -f deps.mk $ALL WITH_MLS=0 config 2>&1) || { echo "WITH_MLS=0 refused: $out"; return 1; }
     case $out in *mls*) echo "config still lists mls: $out"; return 1 ;; esac
-    if out=$($MAKE -s -f deps.mk WITH_MLS=1 config 2>&1); then echo "WITH_MLS=1 accepted: $out"; return 1; fi
+    if out=$($MAKE -s -f deps.mk $ALL WITH_MLS=1 config 2>&1); then echo "WITH_MLS=1 accepted: $out"; return 1; fi
     case $out in *"parked for 2.0, tag park/mls-1.4"*) ;; *) echo "WITH_MLS=1 fails without saying why: $out"; return 1 ;; esac
     for f in Makefile deps.mk protocols.mk platforms/ios.mk platforms/windows.mk platforms/wasm.mk platforms/android.mk; do
         ! grep -q 'tacky-mls\|libtackymls' "$f" || { echo "$f still names MLS's crate or binding"; return 1; }
@@ -556,7 +570,7 @@ test_mls_is_parked() {
 # WITH_OPENPGP=0 neither is compiled, linked, initialised or fuzzed, and
 # tacky-crypto carries nothing of it either way.
 test_openpgp_is_a_protocol_of_its_own() {
-    out=$($MAKE -s -f deps.mk WITH_OPENPGP=0 config 2>&1) || { echo "WITH_OPENPGP=0 refused: $out"; return 1; }
+    out=$($MAKE -s -f deps.mk $ALL WITH_OPENPGP=0 config 2>&1) || { echo "WITH_OPENPGP=0 refused: $out"; return 1; }
     case $out in *'openpgp         off  (WITH_OPENPGP=0)'*) ;; *) echo "config does not say openpgp is off: $out"; return 1 ;; esac
     db=$(database WITH_OPENPGP=1)
     libs=$(printf '%s\n' "$db" | sed -n 's/^TACKY_STATIC_LIBS := //p')
@@ -589,11 +603,11 @@ test_openpgp_is_a_protocol_of_its_own() {
 # Delta Chat (since 1.5.0) is Tcl over OpenPGP's binding: no archive, no
 # binding of its own, off with OpenPGP, never on without it.
 test_chatmail_follows_openpgp() {
-    out=$($MAKE -s -f deps.mk config 2>&1) || { echo "config failed: $out"; return 1; }
+    out=$($MAKE -s -f deps.mk $ALL config 2>&1) || { echo "config failed: $out"; return 1; }
     case $out in *'chatmail        on   over tacky-openpgp'*) ;; *) echo "config does not say chatmail on over openpgp: $out"; return 1 ;; esac
-    out=$($MAKE -s -f deps.mk WITH_OPENPGP=0 config 2>&1) || { echo "WITH_OPENPGP=0 alone failed: $out"; return 1; }
+    out=$($MAKE -s -f deps.mk $ALL WITH_OPENPGP=0 config 2>&1) || { echo "WITH_OPENPGP=0 alone failed: $out"; return 1; }
     case $out in *'chatmail        off  (WITH_CHATMAIL=0)'*) ;; *) echo "WITH_OPENPGP=0 left chatmail on: $out"; return 1 ;; esac
-    out=$($MAKE -s -f deps.mk WITH_OPENPGP=0 WITH_CHATMAIL=1 config 2>&1) && {
+    out=$($MAKE -s -f deps.mk $ALL WITH_OPENPGP=0 WITH_CHATMAIL=1 config 2>&1) && {
         echo "WITH_CHATMAIL=1 WITH_OPENPGP=0 configured"; return 1; }
     case $out in *'WITH_CHATMAIL=1 needs WITH_OPENPGP=1'*) ;; *) echo "failed, but not on the dependency: $out"; return 1 ;; esac
     db=$(database WITH_CHATMAIL=0)

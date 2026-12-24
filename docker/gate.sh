@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # gate.sh -- the release gate from the host, its independent parts at once:
-# both MEDIA_BACKEND lanes side by side, each in a container and a build
+# three lanes side by side (both MEDIA_BACKENDs, and the default protocols), each in a container and a build
 # tree of its own, then the integration suites on Prosody, ejabberd and
 # Openfire, several rigs of each (tests/servers/sharded.sh). Openfire gates
 # as the other two since 2026-12-14; MongooseIM, ejabberd's relative, is
@@ -28,8 +28,13 @@
 #                nothing of the other lane's is in reach; seeded from _build/
 #                on first use (the toolchains and crates are the same), and
 #                incremental after that
+#   default      docker/in-image.sh all test REQUIRE=1 with protocols.mk's own
+#                defaults (since 1.5.0 not every protocol), in _build-def/ and
+#                _build-def-dist/, likewise
+# The first two build every protocol (ALL below), so none goes untested for
+# being off by default, and the rigs run on the first one's tree.
 # Each lane is the same goals with the same variables as when run alone;
-# only the trees differ. GATE_VARS adds variables to both (JOBS=16, say).
+# only the trees differ. GATE_VARS adds variables to all three (JOBS=10, say).
 #
 # The rigs: SHARDS rigs per server (default 3) on ports from PORT_BASE
 # (default 20000), with omemo-bot/with_bot.sh in every one; see sharded.sh.
@@ -42,6 +47,7 @@ here=$(cd "$(dirname "$0")" && pwd)
 root=$(cd "$here/.." && pwd)
 cd "$root"
 logs=$root/_build/gate
+ALL=(WITH_OMEMO=1 WITH_OLM=1 WITH_OTR=1 WITH_MTPROTO=1 WITH_LIVEKIT=1 WITH_OPENPGP=1)
 mkdir -p "$logs"
 read -r -a vars <<< "${GATE_VARS-}"
 status=0
@@ -72,29 +78,37 @@ if [ "${GATE_AUDIT:-1}" != 0 ]; then
 fi
 
 if [ "${GATE_LANES:-1}" != 0 ]; then
-  if [ ! -d _build-dc ]; then
-    echo ">>> seeding _build-dc from _build (once)"
-    mkdir -p _build-dc _build-dc-dist
-    rsync -a --exclude=/cov --exclude=/shards --exclude=/gate --exclude=/prosody-cache \
-      _build/ _build-dc/
-    [ -d dist ] && rsync -a dist/ _build-dc-dist/
-  fi
-  mkdir -p _build-dc-dist
+  for t in _build-dc _build-def; do
+    if [ ! -d $t ]; then
+      echo ">>> seeding $t from _build (once)"
+      mkdir -p $t $t-dist
+      rsync -a --exclude=/cov --exclude=/shards --exclude=/gate --exclude=/prosody-cache \
+        _build/ $t/
+      [ -d dist ] && rsync -a dist/ $t-dist/
+    fi
+    mkdir -p $t-dist
+  done
   start=$(date +%s)
-  echo ">>> lanes: webrtc -> $logs/webrtc.log, datachannel -> $logs/datachannel.log"
-  docker/run.sh docker/in-image.sh all test wasm REQUIRE=1 ${vars[@]+"${vars[@]}"} \
+  echo ">>> lanes: webrtc -> $logs/webrtc.log, datachannel -> $logs/datachannel.log, default -> $logs/default.log"
+  docker/run.sh docker/in-image.sh all test wasm REQUIRE=1 "${ALL[@]}" ${vars[@]+"${vars[@]}"} \
     > "$logs/webrtc.log" 2>&1 < /dev/null &
   web=$!
   LIBTACKY_RUN_ARGS="${LIBTACKY_RUN_ARGS:+$LIBTACKY_RUN_ARGS }-v $root/_build-dc:/src/_build -v $root/_build-dc-dist:/src/dist" \
-    docker/run.sh docker/in-image.sh all test REQUIRE=1 MEDIA_BACKEND=datachannel ${vars[@]+"${vars[@]}"} \
+    docker/run.sh docker/in-image.sh all test REQUIRE=1 MEDIA_BACKEND=datachannel "${ALL[@]}" ${vars[@]+"${vars[@]}"} \
     > "$logs/datachannel.log" 2>&1 < /dev/null &
   dc=$!
+  LIBTACKY_RUN_ARGS="${LIBTACKY_RUN_ARGS:+$LIBTACKY_RUN_ARGS }-v $root/_build-def:/src/_build -v $root/_build-def-dist:/src/dist" \
+    docker/run.sh docker/in-image.sh all test REQUIRE=1 ${vars[@]+"${vars[@]}"} \
+    > "$logs/default.log" 2>&1 < /dev/null &
+  def=$!
   wait $web; web_rc=$?
   wait $dc; dc_rc=$?
+  wait $def; def_rc=$?
   lane_report webrtc "$logs/webrtc.log" $web_rc
   lane_report datachannel "$logs/datachannel.log" $dc_rc
+  lane_report default "$logs/default.log" $def_rc
   echo "lanes took $(( $(date +%s) - start )) s"
-  [ $web_rc = 0 ] && [ $dc_rc = 0 ] || status=1
+  [ $web_rc = 0 ] && [ $dc_rc = 0 ] && [ $def_rc = 0 ] || status=1
 fi
 
 if [ "${GATE_RIGS:-1}" != 0 ]; then
