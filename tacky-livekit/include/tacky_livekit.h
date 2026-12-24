@@ -210,6 +210,9 @@ int tacky_livekit_session_answer(tacky_livekit_session_t *session, const char *s
  * (`subscriber` non-zero) or the publisher's; `last` non-zero at the end. */
 int tacky_livekit_session_trickle(tacky_livekit_session_t *session, int subscriber, const char *candidate,
                                     int last);
+/* An add_track that waits for our permission to publish is not sent when it
+ * comes; nothing for one sent already. */
+int tacky_livekit_session_drop_track(tacky_livekit_session_t *session, const char *cid);
 int tacky_livekit_session_mute(tacky_livekit_session_t *session, const char *sid, int muted);
 /* Subscribes to `n` tracks (or unsubscribes, `subscribe` zero). */
 int tacky_livekit_session_subscribe(tacky_livekit_session_t *session, const char **sids, size_t n,

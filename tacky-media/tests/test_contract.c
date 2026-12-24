@@ -1752,6 +1752,33 @@ static int pulse_lost(int from)
     return (kinds & (1 << TACKY_MEDIA_DEVICE_CAPTURE)) && (kinds & (1 << TACKY_MEDIA_DEVICE_PLAYBACK));
 }
 
+/* An audio call of A's to B, up. */
+static tacky_media_pc *pulse_call(const char *id, int from)
+{
+    g_pc = id;
+    tacky_media_peer_config c = local_cfg(0, TACKY_MEDIA_ROLE_OFFERER);
+    tacky_media_pc *a;
+    EQ(tacky_media_create_peer(A.b, id, &c, &a), TACKY_MEDIA_OK);
+    EQ(tacky_media_add_track(a, "mic", TACKY_MEDIA_AUDIO, TACKY_MEDIA_SENDRECV), TACKY_MEDIA_OK);
+    EQ(tacky_media_attach_audio(a, "mic", NULL), TACKY_MEDIA_OK);
+    B.callee = local_cfg(0, TACKY_MEDIA_ROLE_AUTO);
+    A.route = B.route = 1;
+    EQ(tacky_media_set_local_description(a, NULL, NULL), TACKY_MEDIA_OK);
+    CHECK(pump(20.0, both_up, from));
+    return a;
+}
+
+static void pulse_heard(tacky_media_test_audio_side *mic, tacky_media_test_audio_side *spk)
+{
+    for (int i = 0; i < 200; i++) {
+        EQ(tacky_media_test_audio(1, mic), TACKY_MEDIA_OK);
+        EQ(tacky_media_test_audio(0, spk), TACKY_MEDIA_OK);
+        if (mic->beats >= 50 && spk->beats >= 50) return;
+        settle(0.1);
+    }
+    CHECK(!"audio runs both ways");
+}
+
 static void t_pulse(void)
 {
     void *lib = dlopen("libpulse.so.0", RTLD_NOW);
@@ -1762,48 +1789,45 @@ static void t_pulse(void)
         printf("  pulse: not with this libpulse (test_contract_webrtc_pulse runs it)\n");
         return;
     }
-    for (int mode = 1; mode <= 2; mode++) {
+    static const char *const ids[] = { "", "refused", "failed", "gone", "none", "after" };
+    /* The server refusing, then failing, each stream; gone in the call; no
+     * device at all; and a call after all that. */
+    for (int mode = 1; mode <= 5; mode++) {
         int from = g_nrec;
         /* A hang is this test's failure: the process ends then. */
-        alarm(60);
-        set_mode(mode);
-        char id[16];
-        snprintf(id, sizeof(id), "pulse%d", mode);
-        g_pc = id;
-        tacky_media_peer_config c = local_cfg(0, TACKY_MEDIA_ROLE_OFFERER);
-        tacky_media_pc *a;
-        EQ(tacky_media_create_peer(A.b, id, &c, &a), TACKY_MEDIA_OK);
-        EQ(tacky_media_add_track(a, "mic", TACKY_MEDIA_AUDIO, TACKY_MEDIA_SENDRECV), TACKY_MEDIA_OK);
-        EQ(tacky_media_attach_audio(a, "mic", NULL), TACKY_MEDIA_OK);
-        B.callee = local_cfg(0, TACKY_MEDIA_ROLE_AUTO);
-        A.route = B.route = 1;
-        EQ(tacky_media_set_local_description(a, NULL, NULL), TACKY_MEDIA_OK);
-        CHECK(pump(20.0, both_up, from));
-        CHECK(pump(20.0, pulse_lost, from));
+        alarm(90);
+        set_mode(mode == 3 || mode == 5 ? 0 : mode);
+        tacky_media_pc *a = pulse_call(ids[mode], from);
         tacky_media_test_audio_side mic, spk;
-        EQ(tacky_media_test_audio(1, &mic), TACKY_MEDIA_OK);
-        EQ(tacky_media_test_audio(0, &spk), TACKY_MEDIA_OK);
-        CHECK(mic.beats == 0 && spk.beats == 0);
-        if (mode == 2) {
-            set_mode(0);
-            for (int i = 0; i < 200 && (mic.beats < 50 || spk.beats < 50); i++) {
-                settle(0.1);
-                EQ(tacky_media_test_audio(1, &mic), TACKY_MEDIA_OK);
-                EQ(tacky_media_test_audio(0, &spk), TACKY_MEDIA_OK);
-            }
-            CHECK(mic.beats >= 50 && spk.beats >= 50);
+        if (mode == 3) {
+            pulse_heard(&mic, &spk);
+            set_mode(3);
+            /* Before the watch's first restart (2 s): the mixer still has
+             * its source open, and libpulse aborted the process here. */
+            settle(0.3);
+            EQ(tacky_media_set_audio_volume(a, TACKY_MEDIA_DEVICE_CAPTURE, 0.7f), TACKY_MEDIA_OK);
         }
+        if (mode != 5) {
+            CHECK(pump(20.0, pulse_lost, from));
+            EQ(tacky_media_set_audio_volume(a, TACKY_MEDIA_DEVICE_CAPTURE, 0.1f * (float)mode), TACKY_MEDIA_OK);
+            EQ(tacky_media_set_audio_volume(a, TACKY_MEDIA_DEVICE_PLAYBACK, 0.5f), TACKY_MEDIA_OK);
+            EQ(tacky_media_test_audio(1, &mic), TACKY_MEDIA_OK);
+            EQ(tacky_media_test_audio(0, &spk), TACKY_MEDIA_OK);
+            if (mode != 3) CHECK(mic.beats == 0 && spk.beats == 0);
+        }
+        /* In the same call once the server lets the stream in. */
+        if (mode == 2) set_mode(0);
+        if (mode == 2 || mode == 5) pulse_heard(&mic, &spk);
         double t0 = now_s();
         EQ(tacky_media_close_peer(a), TACKY_MEDIA_OK);
-        EQ(tacky_media_close_peer(tacky_media_peer(B.b, id)), TACKY_MEDIA_OK);
+        EQ(tacky_media_close_peer(tacky_media_peer(B.b, ids[mode])), TACKY_MEDIA_OK);
         double took = now_s() - t0;
-        printf("  pulse: mode %d: both devices lost and said, %d and %d restarts, %llu and %llu beats, closed in %.3f s\n",
-               mode, mic.restarts, spk.restarts, (unsigned long long)mic.beats, (unsigned long long)spk.beats, took);
+        printf("  pulse: %s: %d and %d restarts, %llu and %llu beats, closed in %.3f s\n", ids[mode],
+               mic.restarts, spk.restarts, (unsigned long long)mic.beats, (unsigned long long)spk.beats, took);
         CHECK(took < 5.0);
         A.route = B.route = 0;
         alarm(0);
     }
-    set_mode(0);
 }
 
 /* A video sender a renegotiation took away (the answer rejects its line):

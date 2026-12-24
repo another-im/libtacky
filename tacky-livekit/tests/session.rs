@@ -297,6 +297,23 @@ fn a_parked_microphone_does_not_hold_the_cameras_offer_back() {
 }
 
 #[test]
+fn a_parked_screen_whose_share_ended_is_not_published_by_the_permission() {
+    let mut s = joined_with(&[MIC]);
+    add(&mut s, "audio", TrackKind::Audio, MIC);
+    published(&mut s, "audio", "TR_a", MIC);
+    asked(&mut s);
+    add(&mut s, "screen", TrackKind::Video, track_source::SCREEN_SHARE);
+    s.drop_track("screen").unwrap();
+    permit(&mut s, &[MIC, track_source::SCREEN_SHARE]);
+    assert!(asked(&mut s).is_empty());
+    // Shared again it goes out; one sent already is the server's to answer.
+    add(&mut s, "screen", TrackKind::Video, track_source::SCREEN_SHARE);
+    s.drop_track("screen").unwrap();
+    assert_eq!(asked(&mut s), ["add screen"]);
+    assert_eq!(s.add_track("screen", "", TrackKind::Video, 3, 0, 0, false, false, false, false), Err(Error::Argument));
+}
+
+#[test]
 fn a_track_the_server_refuses_is_parked_or_dropped() {
     // A server that says nothing of our permission, only the refusal.
     let refuse = |s: &mut Session, reason| {

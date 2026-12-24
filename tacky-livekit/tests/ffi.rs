@@ -89,6 +89,7 @@ fn a_session_through_the_abi() {
         assert_eq!(id, 1);
         assert_eq!(tacky_livekit_session_answer(s, sdp.as_ptr()), 0);
         assert_eq!(tacky_livekit_session_trickle(s, 1, cand.as_ptr(), 0), 0);
+        assert_eq!(tacky_livekit_session_drop_track(s, sid.as_ptr()), 0);
         assert_eq!(tacky_livekit_session_mute(s, sid.as_ptr(), 1), 0);
         let mut sids = [sid.as_ptr(), cid.as_ptr()];
         assert_eq!(tacky_livekit_session_subscribe(s, sids.as_mut_ptr(), 2, 0), 0);
@@ -361,7 +362,7 @@ fn header_and_source_name_the_same_functions() {
     let code: String = header.split("/*").map(|s| s.split_once("*/").map_or(s, |(_, code)| code)).collect();
     let declared: BTreeSet<&str> =
         code.split('(').filter_map(|s| s.rsplit(ident).next()).filter(|name| name.starts_with("tacky_livekit_")).collect();
-    assert_eq!(defined.len(), 39);
+    assert_eq!(defined.len(), 40);
     assert_eq!(defined, declared);
 }
 

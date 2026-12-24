@@ -11,13 +11,19 @@
 // Leave of issue #106) never returns, the host's backend thread with it.
 //
 // The module loads libpulse with dlopen and dlsym, so the library is linked
-// with --wrap=dlsym and hands it five functions of ours in place of
+// with --wrap=dlsym and hands it functions of ours in place of some of
 // libpulse's. A stream that failed or was refused reads as ready: the wait
 // ends, the side counts as started and moves nothing, and audio_watch.cc
 // does what it does for any device that stopped: it starts the side again,
 // backing off, and says the device is lost. To the module such a stream
 // takes no more playback (libpulse says (size_t)-1, which it reads as
 // room), and disconnecting it, already done, succeeds.
+//
+// And on the dead context of a sound server that is gone libpulse
+// gives no operation, NULL, and its assertions abort the process that asks
+// for the state of that one or lets it go, which the module's mixer does
+// (a change of the microphone's level): NULL is an operation done, with
+// nothing to let go.
 #include <mutex>
 #include <set>
 
@@ -41,6 +47,8 @@ int (*g_connect_playback)(void*, const char*, const void*, int, const void*, voi
 int (*g_connect_record)(void*, const char*, const void*, int);
 int (*g_disconnect)(void*);
 size_t (*g_writable_size)(void*);
+int (*g_operation_state)(void*);
+void (*g_operation_unref)(void*);
 
 // The streams whose connect was refused: libpulse leaves them unconnected.
 // Until their disconnect, which the module makes before it lets one go.
@@ -85,6 +93,13 @@ int Disconnect(void* stream) {
 
 size_t WritableSize(void* stream) { return Dead(stream) ? 0 : g_writable_size(stream); }
 
+// pa_operation_state_t's DONE.
+int OperationState(void* operation) { return operation == nullptr ? 1 : g_operation_state(operation); }
+
+void OperationUnref(void* operation) {
+    if (operation != nullptr) g_operation_unref(operation);
+}
+
 template <typename F>
 void* Swap(F* real, void* found, F ours) {
     memcpy(real, &found, sizeof(found));
@@ -95,10 +110,10 @@ void* Swap(F* real, void* found, F ours) {
 
 }  // namespace
 
-// Every dlsym of the library's comes here; only libpulse's five are swapped.
+// Every dlsym of the library's comes here; only these of libpulse's are swapped.
 void* __wrap_dlsym(void* handle, const char* name) {
     void* found = __real_dlsym(handle, name);
-    if (found == nullptr || name == nullptr || strncmp(name, "pa_stream_", 10) != 0) return found;
+    if (found == nullptr || name == nullptr || strncmp(name, "pa_", 3) != 0) return found;
     if (strcmp(name, "pa_stream_get_state") == 0) return Swap(&g_get_state, found, &GetState);
     if (strcmp(name, "pa_stream_connect_playback") == 0) {
         return Swap(&g_connect_playback, found, &ConnectPlayback);
@@ -106,5 +121,7 @@ void* __wrap_dlsym(void* handle, const char* name) {
     if (strcmp(name, "pa_stream_connect_record") == 0) return Swap(&g_connect_record, found, &ConnectRecord);
     if (strcmp(name, "pa_stream_disconnect") == 0) return Swap(&g_disconnect, found, &Disconnect);
     if (strcmp(name, "pa_stream_writable_size") == 0) return Swap(&g_writable_size, found, &WritableSize);
+    if (strcmp(name, "pa_operation_get_state") == 0) return Swap(&g_operation_state, found, &OperationState);
+    if (strcmp(name, "pa_operation_unref") == 0) return Swap(&g_operation_unref, found, &OperationUnref);
     return found;
 }

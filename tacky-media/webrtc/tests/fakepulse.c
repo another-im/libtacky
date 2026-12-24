@@ -6,6 +6,11 @@
  *   1  the connect is refused at once (a dead context)
  *   2  the stream is created and fails (no such source or sink, the server
  *      gone), told through its state callback as libpulse tells it
+ *   3  the server is gone: every stream fails, and the context, dead, gives
+ *      no operation and no stream (NULL)
+ *   4  as 2, and no source or sink to ask about
+ * As libpulse, it aborts on an operation that is NULL and on a volume of no
+ * channels.
  * The structs are libpulse's own up to the last field the module reads. */
 #define _GNU_SOURCE
 #include <pthread.h>
@@ -34,6 +39,7 @@ typedef struct {
     uint32_t owner_module;
     pa_cvolume volume;
     int mute;
+    uint32_t monitor;                  /* a source's monitor_of_sink: none, or it is no microphone */
     char rest[512];
 } device_info;
 typedef struct {
@@ -79,6 +85,8 @@ static void push(job j)
     *at = n;
 }
 
+static int gone(void) { return __atomic_load_n(&mode, __ATOMIC_SEQ_CST) == 3; }
+
 static void *run(void *arg)
 {
     (void)arg;
@@ -93,6 +101,10 @@ static void *run(void *arg)
         }
         for (pa_stream *s = streams, *next; s; s = next) {
             next = s->next;
+            if (s->state == 2 && gone()) {
+                s->state = 3;
+                if (s->state_cb) s->state_cb(s, s->state_ud);
+            }
             if (s->state != 2) continue;
             size_t chunk = s->spec.rate / 100 * 2 * s->spec.channels;
             if (s->avail < 4 * chunk) s->avail += chunk;
@@ -135,8 +147,8 @@ void *pa_threaded_mainloop_get_api(void *m) { return m; }
 
 /* -- the context -- */
 static pa_operation *op_new(void) { pa_operation *o = calloc(1, sizeof *o); o->refs = 2; return o; }
-int pa_operation_get_state(pa_operation *o) { return o->state; }
-void pa_operation_unref(pa_operation *o) { if (--o->refs == 0) free(o); }
+int pa_operation_get_state(pa_operation *o) { if (!o) abort(); return o->state; }
+void pa_operation_unref(pa_operation *o) { if (!o) abort(); if (--o->refs == 0) free(o); }
 pa_context *pa_context_new(void *api, const char *name) { (void)api; (void)name; return calloc(1, sizeof(pa_context)); }
 void pa_context_unref(pa_context *c) { free(c); }
 void pa_context_disconnect(pa_context *c) { c->state = 6; }
@@ -168,7 +180,8 @@ static void device(job *j)
     i.sample_spec = (pa_sample_spec){ 3, 48000, 2 };
     i.channel_map.channels = i.volume.channels = 2;
     i.volume.values[0] = i.volume.values[1] = 0x10000;
-    ((info_cb)j->b)(j->a, &i, 0, j->ud);
+    i.monitor = UINT32_MAX;
+    if (__atomic_load_n(&mode, __ATOMIC_SEQ_CST) != 4) ((info_cb)j->b)(j->a, &i, 0, j->ud);
     ((info_cb)j->b)(j->a, NULL, 1, j->ud);
 }
 static void input(job *j)
@@ -182,6 +195,7 @@ static void input(job *j)
 }
 static pa_operation *ask(void (*fn)(job *), pa_context *c, void *cb, void *ud, int n)
 {
+    if (gone()) return NULL;
     pa_operation *o = op_new();
     push((job){ .fn = fn, .a = c, .b = cb, .ud = ud, .n = n, .op = o });
     return o;
@@ -199,13 +213,14 @@ pa_operation *pa_context_set_sink_input_volume(pa_context *c, uint32_t i, const 
 pa_operation *pa_context_set_sink_input_mute(pa_context *c, uint32_t i, int m, void *cb, void *ud) { (void)i; (void)m; return ask(nothing, c, cb, ud, 0); }
 pa_operation *pa_context_set_source_volume_by_index(pa_context *c, uint32_t i, const void *v, void *cb, void *ud) { (void)i; (void)v; return ask(nothing, c, cb, ud, 0); }
 pa_operation *pa_context_set_source_mute_by_index(pa_context *c, uint32_t i, int m, void *cb, void *ud) { (void)i; (void)m; return ask(nothing, c, cb, ud, 0); }
-pa_cvolume *pa_cvolume_set(pa_cvolume *v, unsigned ch, uint32_t x) { v->channels = (uint8_t)ch; for (unsigned i = 0; i < ch && i < 32; i++) v->values[i] = x; return v; }
+pa_cvolume *pa_cvolume_set(pa_cvolume *v, unsigned ch, uint32_t x) { if (!ch || ch > 32) abort(); v->channels = (uint8_t)ch; for (unsigned i = 0; i < ch && i < 32; i++) v->values[i] = x; return v; }
 size_t pa_bytes_per_second(const pa_sample_spec *s) { return s->rate * 2u * s->channels; }
 
 /* -- streams -- */
 pa_stream *pa_stream_new(pa_context *c, const char *name, const pa_sample_spec *spec, const void *map)
 {
     (void)c; (void)name; (void)map;
+    if (gone()) return NULL;
     pa_stream *s = calloc(1, sizeof *s);
     s->spec = *spec;
     pthread_mutex_lock(&lock);
@@ -228,9 +243,9 @@ static int start(pa_stream *s, int record)
 {
     int m = __atomic_load_n(&mode, __ATOMIC_SEQ_CST);
     s->record = record;
-    if (m == 1) return -15;
+    if (m == 1 || m == 3) return -15;
     s->state = 1;
-    push((job){ .fn = settled, .a = s, .n = m == 2 ? 3 : 2 });
+    push((job){ .fn = settled, .a = s, .n = m == 2 || m == 4 ? 3 : 2 });
     return 0;
 }
 int pa_stream_connect_record(pa_stream *s, const char *dev, const void *attr, int flags) { (void)dev; (void)attr; (void)flags; return start(s, 1); }
