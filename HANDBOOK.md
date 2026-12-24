@@ -4544,7 +4544,11 @@ by itself (only while OpenPGP is on there too). For any other:
 - An account backup (`backup export`) leaves the key out: that code is its
   backup.
 - `ox ensure -new 1` makes another key when the old one is lost. Say first
-  that older messages stay unreadable.
+  that older messages stay unreadable: on this device, and on every device
+  that later takes the key from it, since a backup and the copy for the
+  user's verified devices carry the new key alone. Only a device that still
+  has the earlier key reads what was sealed to it (the same for Delta Chat
+  mail).
 
 In the browser build a panic of the OpenPGP library would end the worker with
 every account in it; elsewhere it is an error of that one call. No message or
