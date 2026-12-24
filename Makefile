@@ -195,6 +195,7 @@ RUST_FFI_A   ?= $(RUST_TARGET)/libtacky_core.a
 CRYPTO_A     ?= $(TACKY_CRYPTO_A)
 TACKY_OMEMO_LIB_A ?= $(TACKY_OMEMO_A)
 TACKY_OLM_LIB_A ?= $(TACKY_OLM_A)
+TACKY_OPENPGP_LIB_A ?= $(TACKY_OPENPGP_A)
 TACKY_OTR_LIB_A ?= $(TACKY_OTR_A)
 TACKY_MTPROTO_LIB_A ?= $(TACKY_MTPROTO_A)
 TACKY_LIVEKIT_LIB_A ?= $(TACKY_LIVEKIT_A)
@@ -257,6 +258,11 @@ $(EXT_STATIC_DIR)/libtackyolm.a: $(EXT_SRC)/olm/olm.c $(TACKY_OLM_DIR)/include/t
 	mkdir -p $(@D)
 	$(CC) $(EXT_CFLAGS) -I$(TACKY_OLM_DIR)/include -c -o $(@D)/tackyolm.o $<
 	rm -f $@ && $(AR) rcs $@ $(@D)/tackyolm.o
+
+$(EXT_STATIC_DIR)/libtackyopenpgp.a: $(EXT_SRC)/openpgp/openpgp.c $(TACKY_OPENPGP_DIR)/include/tacky_openpgp.h $(EXT_COMMON_H) $(TCLSH)
+	mkdir -p $(@D)
+	$(CC) $(EXT_CFLAGS) -I$(TACKY_OPENPGP_DIR)/include -c -o $(@D)/tackyopenpgp.o $<
+	rm -f $@ && $(AR) rcs $@ $(@D)/tackyopenpgp.o
 
 # otr and mtproto: OTR's and MTProto's commands (tacky::otr, tacky::mtproto),
 # over their crates' own archives, merged below.
@@ -618,6 +624,7 @@ ANDROID_RUST_FFI   ?= $(abspath _build/android/deps/target/aarch64-linux-android
 ANDROID_CRYPTO_A   ?= $(abspath _build/android/deps/target/aarch64-linux-android/release/libtacky_crypto.a)
 ANDROID_OMEMO_A  ?= $(abspath _build/android/deps/target/aarch64-linux-android/release/libtacky_omemo.a)
 ANDROID_OLM_A    ?= $(abspath _build/android/deps/target/aarch64-linux-android/release/libtacky_olm.a)
+ANDROID_OPENPGP_A    ?= $(abspath _build/android/deps/target/aarch64-linux-android/release/libtacky_openpgp.a)
 ANDROID_OTR_A ?= $(abspath _build/android/deps/target/aarch64-linux-android/release/libtacky_otr.a)
 ANDROID_MTPROTO_A ?= $(abspath _build/android/deps/target/aarch64-linux-android/release/libtacky_mtproto.a)
 ANDROID_LIVEKIT_A ?= $(abspath _build/android/deps/target/aarch64-linux-android/release/libtacky_livekit.a)
@@ -665,6 +672,11 @@ $(A_EXT_DIR)/libtackyolm.a: $(EXT_SRC)/olm/olm.c
 	mkdir -p $(@D)
 	$(A_CC) $(A_EXT_CFLAGS) -I$(TACKY_OLM_DIR)/include -c -o $(@D)/tackyolm.o $<
 	rm -f $@ && $(A_AR) rcs $@ $(@D)/tackyolm.o
+
+$(A_EXT_DIR)/libtackyopenpgp.a: $(EXT_SRC)/openpgp/openpgp.c
+	mkdir -p $(@D)
+	$(A_CC) $(A_EXT_CFLAGS) -I$(TACKY_OPENPGP_DIR)/include -c -o $(@D)/tackyopenpgp.o $<
+	rm -f $@ && $(A_AR) rcs $@ $(@D)/tackyopenpgp.o
 
 $(A_EXT_DIR)/libtackyotr.a: $(EXT_SRC)/otr/otr.c
 	mkdir -p $(@D)
@@ -799,6 +811,7 @@ IOS_RUST_FFI   ?= $(abspath _build/ios/target/$(IOS_RUST_TRIPLE)/release/libtack
 IOS_CRYPTO_A   ?= $(abspath _build/ios/target/$(IOS_RUST_TRIPLE)/release/libtacky_crypto.a)
 IOS_OMEMO_A  ?= $(abspath _build/ios/target/$(IOS_RUST_TRIPLE)/release/libtacky_omemo.a)
 IOS_OLM_A    ?= $(abspath _build/ios/target/$(IOS_RUST_TRIPLE)/release/libtacky_olm.a)
+IOS_OPENPGP_A    ?= $(abspath _build/ios/target/$(IOS_RUST_TRIPLE)/release/libtacky_openpgp.a)
 IOS_OTR_A ?= $(abspath _build/ios/target/$(IOS_RUST_TRIPLE)/release/libtacky_otr.a)
 IOS_MTPROTO_A ?= $(abspath _build/ios/target/$(IOS_RUST_TRIPLE)/release/libtacky_mtproto.a)
 IOS_LIVEKIT_A ?= $(abspath _build/ios/target/$(IOS_RUST_TRIPLE)/release/libtacky_livekit.a)
@@ -845,6 +858,11 @@ $(I_EXT_DIR)/libtackyolm.a: $(EXT_SRC)/olm/olm.c
 	mkdir -p $(@D)
 	$(I_CC) $(I_EXT_CFLAGS) -I$(TACKY_OLM_DIR)/include -c -o $(@D)/tackyolm.o $<
 	rm -f $@ && $(I_AR) rcs $@ $(@D)/tackyolm.o
+
+$(I_EXT_DIR)/libtackyopenpgp.a: $(EXT_SRC)/openpgp/openpgp.c
+	mkdir -p $(@D)
+	$(I_CC) $(I_EXT_CFLAGS) -I$(TACKY_OPENPGP_DIR)/include -c -o $(@D)/tackyopenpgp.o $<
+	rm -f $@ && $(I_AR) rcs $@ $(@D)/tackyopenpgp.o
 
 $(I_EXT_DIR)/libtackyotr.a: $(EXT_SRC)/otr/otr.c
 	mkdir -p $(@D)
@@ -988,6 +1006,7 @@ WIN_RUST_FFI     ?= $(WIN_DEPS_OUT)/target/x86_64-pc-windows-gnu/release/libtack
 WIN_CRYPTO_A     ?= $(WIN_DEPS_OUT)/target/x86_64-pc-windows-gnu/release/libtacky_crypto.a
 WIN_OMEMO_A    ?= $(WIN_DEPS_OUT)/target/x86_64-pc-windows-gnu/release/libtacky_omemo.a
 WIN_OLM_A      ?= $(WIN_DEPS_OUT)/target/x86_64-pc-windows-gnu/release/libtacky_olm.a
+WIN_OPENPGP_A      ?= $(WIN_DEPS_OUT)/target/x86_64-pc-windows-gnu/release/libtacky_openpgp.a
 WIN_OTR_A ?= $(WIN_DEPS_OUT)/target/x86_64-pc-windows-gnu/release/libtacky_otr.a
 WIN_MTPROTO_A ?= $(WIN_DEPS_OUT)/target/x86_64-pc-windows-gnu/release/libtacky_mtproto.a
 WIN_LIVEKIT_A ?= $(WIN_DEPS_OUT)/target/x86_64-pc-windows-gnu/release/libtacky_livekit.a
@@ -1035,6 +1054,11 @@ $(W_EXT_DIR)/libtackyolm.a: $(EXT_SRC)/olm/olm.c
 	mkdir -p $(@D)
 	$(W_CC) $(W_EXT_CFLAGS) -I$(TACKY_OLM_DIR)/include -c -o $(@D)/tackyolm.o $<
 	rm -f $@ && $(W_AR) rcs $@ $(@D)/tackyolm.o
+
+$(W_EXT_DIR)/libtackyopenpgp.a: $(EXT_SRC)/openpgp/openpgp.c
+	mkdir -p $(@D)
+	$(W_CC) $(W_EXT_CFLAGS) -I$(TACKY_OPENPGP_DIR)/include -c -o $(@D)/tackyopenpgp.o $<
+	rm -f $@ && $(W_AR) rcs $@ $(@D)/tackyopenpgp.o
 
 $(W_EXT_DIR)/libtackyotr.a: $(EXT_SRC)/otr/otr.c
 	mkdir -p $(@D)

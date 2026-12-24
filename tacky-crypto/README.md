@@ -57,9 +57,8 @@ heap, where a freed block keeps its bytes until reused, is clean.
 
 ## OpenPGP
 
-The feature `openpgp` (OpenPGP over rPGP, `src/openpgp.rs` and its C ABI,
-1.3.0 betas) was removed in 1.3.0 and is parked for 2.0: the tag
-`park/mls-1.4` holds it. Its error codes (-7 to -11) stay reserved.
+The feature `openpgp` of the 1.3.0 betas is a crate of its own since 1.5.0,
+`tacky-openpgp`. Its error codes here (-7 to -11) stay reserved.
 
 ## Building and testing
 

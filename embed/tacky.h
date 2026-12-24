@@ -92,7 +92,7 @@ void tacky_destroy_wait(tacky *t, unsigned int max_ms);
 #define TACKY_PROTOCOL_OTR       0x04u /* [otr] OTR version 3 secret chats */
 #define TACKY_PROTOCOL_MTPROTO   0x08u /* [mtproto] MTProto 2.0 secret chats */
 #define TACKY_PROTOCOL_MATRIXRTC 0x10u /* [matrixrtc] MatrixRTC calls (over the LiveKit client) */
-#define TACKY_PROTOCOL_OPENPGP   0x20u /* reserved: OpenPGP (XEP-0373, XEP-0374), not built since 1.3.0 (parked for 2.0); never set, never reused */
+#define TACKY_PROTOCOL_OPENPGP   0x20u /* [openpgp] OpenPGP (XEP-0373, XEP-0374, Delta Chat mail), since 1.5.0 */
 #define TACKY_PROTOCOL_MLS       0x40u /* reserved: MLS (RFC 9420), not built since 1.3.0 (parked for 2.0); never set, never reused */
 #define TACKY_PROTOCOL_LIVEKIT   0x80u /* [livekit] the LiveKit client: calls on a LiveKit SFU (MatrixRTC, MUX voice channels), since 1.3.0-beta6 */
 unsigned int tacky_protocols(void);

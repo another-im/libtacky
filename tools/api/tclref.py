@@ -97,6 +97,7 @@ PACKAGES = [
       'ext/core/ws.c', 'ext/core/xml.c', 'ext/core/keyring.c'], None),
     ('tacky::crypto', 'ext/crypto', ['ext/crypto/crypto.c'], None),
     ('tacky::otr', 'ext/otr', ['ext/otr/otr.c'], None),
+    ('tacky::openpgp', 'ext/openpgp', ['ext/openpgp/openpgp.c'], None),
     ('tacky::mtproto', 'ext/mtproto', ['ext/mtproto/mtproto.c'], None),
     ('tacky::omemo', 'ext/omemo', ['ext/omemo/omemo.c'], None),
     ('tacky::media::rtc', 'ext/media', ['ext/media/media.c'], None),
