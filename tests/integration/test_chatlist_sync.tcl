@@ -164,7 +164,7 @@ test chatlist-sync-int-the-move-from-an-old-node {a pinned chats list published 
             }] -command {apply {{st} { set ::clsi_items $st }}}
             waitUntil {$::clsi_items ne ""}
             expr {[xsearch $::clsi_items pubsub items item] eq ""}
-        }} $a $NS_PINS]}
+        } ::test::chatlist_sync_int} $a $NS_PINS]}
         list $::clsi_pub [expr {[pins $a $jids] eq [list $old2 $old3]}] \
             [expr {[pins $B $jids] eq [list $old2 $old3]}] \
             [expr {[dict get [[$a sync tier open] own_get chatpin/$old2] ts] == $t1}]
