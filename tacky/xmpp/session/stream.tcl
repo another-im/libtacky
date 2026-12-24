@@ -625,7 +625,15 @@ proc ::tacky::xmpp::session::stream::Deliver {S node} {
         # storage, MAM and carbons bring it back at every login): the reader
         # audit of 2026-11-07, H1. A sender who writes the marker into a
         # stanza of its own only has that stanza dropped.
+        # An iq's answer so refused is an answer all the same: the request
+        # fails with it (RefusedAnswer) rather than wait for its timeout.
         set cap [Refused $node]
+        if {$cap ne "" && [dict get $node tag] eq "iq"
+                && [dict getdef $node attrs type ""] in {result error}} {
+            session::Log $S debug "an over-cap answer from \"[dict getdef $node attrs from ""]\" (parser cap: $cap): the request it answers fails"
+            set node [RefusedAnswer $node]
+            set cap ""
+        }
         if {$cap ne ""} {
             if {[Get $S mode] eq "client"} { sm::Skipped $S $node }
             set from [if {[dict exists $node attrs]} {dict getdef [dict get $node attrs] from ""}]
@@ -647,6 +655,17 @@ proc ::tacky::xmpp::session::stream::Refused {node} {
         }
     }
     return ""
+}
+
+# The stub of an iq's answer as an error answer to the same request.
+proc ::tacky::xmpp::session::stream::RefusedAnswer {node} {
+    set ns [dict get $node ns]
+    set inner [dict create ns urn:ietf:params:xml:ns:xmpp-stanzas body "" tail "" attrs {} children {}]
+    dict set node attrs type error
+    dict set node children [list [dict create tag error ns $ns body "" tail "" attrs {type cancel} \
+        children [list [dict merge {tag not-acceptable} $inner] \
+            [dict merge $inner {tag text body "the answer was too large to read"}]]]]
+    return $node
 }
 
 # A <stream:error/>: fatal, unless it is a forwarding address.

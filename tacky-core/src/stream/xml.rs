@@ -117,12 +117,17 @@ pub const NS_REFUSED: &str = "https://ns.another.im/refused/0";
 /// [`MAX_STANZA_BYTES`]: far above any legitimate stanza, far below anything
 /// that threatens the process.
 pub const SKIP_CEILING: usize = 16 * MAX_STANZA_BYTES;
-/// The deepest a stanza being skipped may nest below the stream root: the
-/// parser keeps one name per open element to match its foot, so a skipped
-/// stanza of nothing but start tags would otherwise hold millions of them
-/// (some 134 MB under [`SKIP_CEILING`]). Past it the stream ends as past the
-/// ceiling.
-pub const SKIP_MAX_DEPTH: usize = 1024;
+/// The deepest a stanza being skipped may nest below the stream root: as
+/// deep as [`MAX_STANZA_BYTES`] can hold, a start tag being three bytes at
+/// least. No stanza a server passes on (servers take 256 KiB to a few MiB
+/// of one, and what we read is bounded at one) ends the stream by its depth
+/// alone, which it did at 1024: eight kilobytes from anyone, and again from
+/// the archive and the offline store at every sign-in. The parser keeps one
+/// name per open element to match its foot, some 24 bytes for a short one,
+/// so the bound holds a skipped stanza to a few megabytes, given back at its
+/// end, where nothing but start tags up to [`SKIP_CEILING`] would hold 134.
+/// Past it the stream ends as past the ceiling.
+pub const SKIP_MAX_DEPTH: usize = MAX_STANZA_BYTES / 3;
 
 /// A parser with the token bound of [`MAX_TOKEN_BYTES`], for every
 /// document this module reads: the stream's, each WebSocket frame, and
@@ -1229,10 +1234,14 @@ mod tests {
         };
         assert!(err.contains("deep"), "got {err}");
         assert!(r.refused_oversize());
+        // As deep as a stanza within MAX_STANZA_BYTES can be.
         let mut r = opened_stream();
         let n = SKIP_MAX_DEPTH - 1;
         feed_str(&mut r, &format!("<message id='deep'>{}{}</message>", "<a>".repeat(n), "</a>".repeat(n)));
         assert!(matches!(r.next(), Ok(Some(Incoming::Stanza(el))) if refused_cap(&el).as_deref() == Some("depth")));
+        // The next stanza is read as ever.
+        feed_str(&mut r, "<message id='after'><body>hi</body></message>");
+        assert!(matches!(r.next(), Ok(Some(Incoming::Stanza(el))) if el.attr("id") == Some("after") && refused_cap(&el).is_none()));
     }
 
     #[test]

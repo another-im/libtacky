@@ -1757,6 +1757,21 @@ test sm-skip-a-stub-is-counted-acked-and-not-delivered {a stub the core hands ba
     list $h1 [llength $evs] $w [ev_h [rig::events]]
 } -result {1 0 {<a xmlns='urn:xmpp:sm:3' h='2'/>} 3}
 
+test sm-skip-a-stub-of-an-answer-fails-the-request {a stub of an iq's answer reaches the host as an error answer to the same request, counted as any stanza; a stub of a request does not} -body {
+    set S [ready]
+    foreach {type id} {result q1 get q2} {
+        rig::el "<iq type='$type' from='you@example.test' id='$id'><refused xmlns='https://ns.another.im/refused/0' cap='bytes'/></iq>"
+    }
+    set out [lmap ev [rig::events] {
+        if {[dict get $ev type] ne "stanza"} continue
+        set n [dict get $ev node]
+        list [dict get $ev h] [xsearch $n -get @id] [xsearch $n -get @type] [xsearch $n -get @from] \
+            [xsearch $n error * -gather tag]
+    }]
+    in m3
+    list $out [ev_h [rig::events]]
+} -result {{{1 q1 error you@example.test {not-acceptable text}}} 3}
+
 test sm-skip-a-stub-behind-unhandled-stanzas-waits-for-them {a stub behind a stanza the host has not stored is not acked ahead of it; the host's handled of the stanza after the stub covers both} -body {
     set S [ready]
     in m1
