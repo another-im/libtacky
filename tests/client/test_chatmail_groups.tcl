@@ -271,6 +271,36 @@ test chatmail-our-removal-by-core {
     lappend out [::cg::members c $::cg::Gid] [::cg::fail { c message send -chat $::cg::Room -body "still here" }]
 } -result {{ann@example.net bob@example.org carol@example.com} {ann@example.net bob@example.org carol@example.com} {bob@example.org carol@example.com} {CHATMAIL NOT_MEMBER}}
 
+test chatmail-who-we-added-may-leave {
+    carol, whose key we have but whom we never wrote to, is in a group of ours, added with it or later: her own word that she leaves is taken; the same said with another key, one that took hers' place with us since too, is not
+} {*}$::mf::common -body {
+    ::cg::hello
+    set carol [::cg::known carol@example.com]
+    set cj [::mf::contact c carol@example.com]
+    set other [::tacky::openpgp keygen X carol@example.com]
+    set out {}
+    foreach how {created added} {
+        if {$how eq "created"} {
+            set room [c chatmail create_group -name Team -members [list [::cg::bob] $cj]]
+        } else {
+            set room [c chatmail create_group -name Team -members [list [::cg::bob]]]
+            c chatmail add_member -room $room -jid $cj
+        }
+        ::mf::pump
+        set gid [c chatmail GidOf $room]
+        set peer [c chatmail Peer carol@example.com]
+        foreach {key replaced} [list [dict get $other secret] 0 [dict get $other secret] 1 [dict get $carol secret] 0] {
+            c chatmail SavePeer carol@example.com [expr {$replaced
+                ? [dict replace $peer public_key [dict get $other public]] : $peer}]
+            ::cg::feed c [::cg::mail carol@example.com $key [dict create to {ann@example.net bob@example.org} \
+                text "Member carol@example.com was removed." date [clock seconds] \
+                group [dict create id $gid name Team member_removed carol@example.com] member_removed carol@example.com]]
+            lappend out [expr {"carol@example.com" in [::cg::members c $gid]}]
+        }
+    }
+    set out
+} -result {1 1 0 1 1 0}
+
 test chatmail-the-stated-times-decide-not-the-mail {
     where the times are stated they alone say who is in (receive_imf.rs:2583-2594): bob adds dave with a list that still has carol, whose removal he had not heard of, and she stays out
 } {*}$::mf::common -body {

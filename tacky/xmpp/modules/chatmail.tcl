@@ -4178,8 +4178,8 @@ tacky::type tacky_chatmail {
         set gid [::tacky::xmpp::chatmail::groups newId]
         set now [tacky::clock seconds]
         set all [lsort -unique [list $me {*}$members]]
-        $self PutGroup $gid [dict create name $name members $all changed_at $now named_at $now name_ts $now listed_at $now \
-            times [concat {*}[lmap a $all { list $a [list $now 0] }]]]
+        $self PutGroup $gid [$self WithOurWord $members $now [dict create name $name members $all changed_at $now named_at $now name_ts $now listed_at $now \
+            times [concat {*}[lmap a $all { list $a [list $now 0] }]]]]
         set room [$self RoomJid $gid]
         $self Hint $room [j name -ns $::tacky::xmpp::client::chatmail::NS -body $name]
         $self HintMembers $room $members
@@ -4187,6 +4187,20 @@ tacky::type tacky_chatmail {
         foreach m $members { $self MemberMail $gid $members text "Member $m added." member_added $m }
         # As every chat is spelt; the group's id keeps its case in the record.
         return [Bare $room]
+    }
+
+    # The record G with the keys of ADDRS, whom we add at AT: the ones our mail
+    # states for them and is encrypted to. That is the group's word on a
+    # member's key (Speaks), and ours too: without it somebody we had never
+    # written to (known from another group) could not leave a group we had
+    # added them to.
+    method WithOurWord {addrs at g} {
+        foreach a $addrs {
+            if {$a eq [$client bare] || [set f [$self StatedFpr $a]] eq ""} continue
+            dict set g keys $a $f
+            dict set g keys_at $a $at
+        }
+        return $g
     }
 
     # The record G with ADDR added (IN 1) or removed by us at AT.
@@ -4207,8 +4221,8 @@ tacky::type tacky_chatmail {
         if {!$sj && $addr in [dict getdef $g members {}]} return
         set members [lsort -unique [list {*}[dict getdef $g members {}] $addr]]
         dict set g members $members
-        set g [ChangedNow $g $addr 1 [tacky::clock seconds]]
-        $self PutGroup $gid $g
+        set now [tacky::clock seconds]
+        $self PutGroup $gid [$self WithOurWord [list $addr] $now [ChangedNow $g $addr 1 $now]]
         $self HintMembers [$self RoomJid $gid] $members
         # SecureJoin's vg-member-added rides on the member-added mail itself
         # (older chatmail cores look for the step's header).
