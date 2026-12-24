@@ -18,8 +18,10 @@
 #          JID of a Matrix user behind a gateway (§1.1), "" for an MXID that
 #          has none
 #   ::tacky::xmpp::megolm::gateway_user_id BARE -> the MXID such a JID stands
-#          for, "" when it stands for none; whether its domain is a gateway
-#          is the caller's to know
+#          for, "" when it stands for none: a room's, or one gateway_jid
+#          would not write just so (one user has one JID). BARE prepared, as
+#          a server sends it; whether its domain is a gateway is the caller's
+#          to know
 #   ::tacky::xmpp::megolm::ace DOMAIN   -> the domain with every label an
 #          A-label (lower case), "" for an IP literal or what cannot be one
 #   ::tacky::xmpp::megolm::device_id BARE RESOURCE ED25519_B64 -> the
@@ -238,12 +240,21 @@ proc ::tacky::xmpp::megolm::SplitMxid {mxid} {
     return [list $user $server]
 }
 
+# The localpart of USER at SERVER. A `!` or `#` in front is a room's or an
+# alias's address at the gateway, so a user's is escaped. The server's name by
+# the same bytes: a plain one is itself, a port's colon could not be in a JID.
+proc ::tacky::xmpp::megolm::GwLocal {user server} {
+    set local [GwEscape $user]
+    if {[string index $local 0] in {! #}} {
+        set local \\[binary encode hex [string index $local 0]][string range $local 1 end]
+    }
+    return $local%[GwEscape $server]
+}
+
 proc ::tacky::xmpp::megolm::gateway_jid {mxid gateway} {
     lassign [SplitMxid $mxid] user server
     if {$user eq "" || $gateway eq ""} { return "" }
-    # The server's name by the same bytes: a plain one is itself, a port's
-    # colon could not be in a JID.
-    if {[catch {jid norm [GwEscape $user]%[GwEscape $server]@$gateway} bare]} { return "" }
+    if {[catch {jid norm [GwLocal $user $server]@$gateway} bare]} { return "" }
     if {![jid valid $bare] || [jid resource $bare] ne ""} { return "" }
     return $bare
 }
@@ -258,6 +269,11 @@ proc ::tacky::xmpp::megolm::gateway_user_id {bare} {
     }]} { return "" }
     set mxid @$user:$server
     if {[SplitMxid $mxid] ne [list $user $server]} { return "" }
+    # Written back it is this localpart byte for byte, or it is no user's: a
+    # second spelling (\62ob, a raw letter outside ASCII) would be a second
+    # contact beside the real one, its trust and its block apart. A room's
+    # address falls here too.
+    if {[GwLocal $user $server] ne $e(username)} { return "" }
     return $mxid
 }
 

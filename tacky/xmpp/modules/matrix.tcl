@@ -1013,7 +1013,7 @@ tacky::type tacky_matrix {
 
     # The peer's MXID in a DM: the room's other member when the room is
     # known, else read off the chat's JID, which the gateway makes of the
-    # MXID (u%srv@G, the localpart XEP-0106-escaped: the design's §2.1);
+    # MXID (u%srv@G, megolm-0 §1.1);
     # "" for a JID of no such shape.
     method PeerMxid {chat} {
         set b [Bare $chat]
@@ -4990,6 +4990,7 @@ tacky::type tacky_matrix {
     # Whether MXID is a contact: a roster item on a Matrix gateway whose
     # JID is MXID's.
     method InRoster {mxid} {
+        if {$mxid eq ""} { return 0 }
         if {[catch {$client roster get} items]} { return 0 }
         foreach it $items {
             set j [dict getdef $it jid ""]
@@ -5742,12 +5743,10 @@ tacky::type tacky_matrix {
     method IsGateway {chat} { $self IsMatrix $chat }
 
     # The user id of a bare JID: a Matrix user's behind a gateway of ours
-    # (u%srv@G), else the one the JID fixes (megolm-0 §1.1); "" for none.
+    # (u%srv@G), else the one the JID fixes (megolm-0 §1.1); "" for none, any
+    # other JID at the gateway (a room's, a second spelling of a user's) too.
     method MxidOfJid {bare} {
-        if {[$self IsMatrix $bare]} {
-            set m [JidMxid $bare]
-            if {$m ne ""} { return $m }
-        }
+        if {[$self IsMatrix $bare]} { return [JidMxid $bare] }
         ::tacky::xmpp::megolm::user_id $bare
     }
 

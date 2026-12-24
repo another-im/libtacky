@@ -211,7 +211,7 @@ test megolm-rules-gateway-jid {a Matrix user's JID behind a gateway: what stands
 test megolm-rules-gateway-jid-round-trip {every id with a JID comes back from it, also after a server prepared the JID, and no two share one} -body {
     set ids [list @Bob:x.org @bob:x.org @BOB:x.org @a%b:x.org @a%25b:x.org {@a\25b:x.org} {@\5c:x.org} {@\:x.org} {@\\:x.org} \
         {@a\:x.org} "@ lead and trail :x.org" @é:x.org @e\u0301:x.org @\ufb01:x.org @\u0130:x.org @\u200b:x.org @ß:x.org \
-        @a:X.org @a:x.org:1 @%:x.org @a:b%c @@:x.org @a/b:x.org {@$[]{}:x.org} @[string repeat é 122]:x.org]
+        @a:X.org @a:x.org:1 @%:x.org @a:b%c @@:x.org @a/b:x.org {@$[]{}:x.org} @#x:x.org @!x:x.org @##:x.org {@\23x:x.org} @[string repeat é 122]:x.org]
     for {set i 1} {$i < 256} {incr i} { if {$i != 58} { lappend ids @a[format %c $i]z:x.org } }
     set seen {}
     set bad {}
@@ -222,11 +222,25 @@ test megolm-rules-gateway-jid-round-trip {every id with a JID comes back from it
         dict set seen $j 1
     }
     list $bad [llength $ids] [expr {[dict size $seen] - [llength $ids]}]
-} -result {{} 279 0}
+} -result {{} 283 0}
 
-test megolm-rules-gateway-user-id-reads-what-older-gateways-wrote {XEP-0106's escapes, raw letters and a raw percent in the user, hex in either case} -body {
-    lmap j {{a\20b%x.org@g} é%x.org@g a%b%x.org@g {a\2Fb%x.org@g} {\4aim%x.org@g/res}} { ::t::gateway_user_id $j }
-} -result {{@a b:x.org} @é:x.org @a%b:x.org @a/b:x.org @Jim:x.org}
+test megolm-rules-gateway-user-id-of-one-spelling-only {a JID that reads as an id but is not how the id is written is nobody's: an escape there need not be, a raw letter outside ASCII, a raw percent or capital in the user, hex in upper case, a second spelling of the server} -body {
+    set out {}
+    foreach {j right} {{\62ob%x.org@g} bob%x.org@g é%x.org@g {\c3\a9%x.org@g} a%b%x.org@g {a\25b%x.org@g}
+            {a\2Fb%x.org@g} {a\2fb%x.org@g} Bob%x.org@g {\42ob%x.org@g} {bob%x\2eorg@g} bob%x.org@g} {
+        lappend out [::t::gateway_user_id $j] [::t::gateway_user_id $right]
+    }
+    set out
+} -result {{} @bob:x.org {} @é:x.org {} @a%b:x.org {} @a/b:x.org {} @Bob:x.org {} @bob:x.org}
+
+test megolm-rules-gateway-jid-is-never-a-rooms {a user id beginning with # or ! is escaped there and there alone, and comes back; a room's address reads as no user} -body {
+    set out {}
+    foreach m {@#x:example.org @!x:example.org @x#y!:example.org @##:example.org} {
+        set j [::t::gateway_jid $m g]
+        lappend out $j [expr {[::t::gateway_user_id $j] eq $m}]
+    }
+    lappend out [::t::gateway_user_id #x%example.org@g] [::t::gateway_user_id !x%example.org@g]
+} -result {{\23x%example.org@g} 1 {\21x%example.org@g} 1 x#y!%example.org@g 1 {\23#%example.org@g} 1 {} {}}
 
 test megolm-rules-gateway-user-id-refuses {a JID of no such shape, a broken escape, bytes that are not UTF-8, a NUL, a colon in the user (its server would be another), an id over 255 bytes} -body {
     lmap j [list g bob@g %x.org@g bob%@g {a\%x.org@g} {a\2%x.org@g} {a\zz%x.org@g} {a\ff%x.org@g} {a\c0\af%x.org@g} \

@@ -66,6 +66,21 @@ test matrix-our-other-device-reads-the-carbon-with-the-shared-key \
             [dict get $row unreadable] [dict get $row from_jid]
     } -result {{from the balcony} matrix 1 {} juliet@capulet.lit}
 
+# megolm-0 §1.1: one user has one JID at the gateway.
+test matrix-a-second-spelling-of-a-user-is-nobody \
+    {a JID at the gateway that is a room's, or spells bob otherwise, has no user id (not the one an ordinary JID would have), is never noted as bob's, and in the roster makes nobody a contact, an empty id least} \
+    {*}$::mxg::common -body {
+        ::mxg::up
+        set odd [list {\62ob%matrix.org@mx.example} é%matrix.org@mx.example !abc%matrix.org@mx.example #abc%matrix.org@mx.example]
+        set out [lmap j $odd { list [c matrix MxidOfJid $j] [c matrix NoteJid $::mxg::BOB $j] }]
+        c conn feed [j iq -type set -id r1 {
+            j query -ns jabber:iq:roster { foreach j $odd { j item -jid $j -subscription both } }
+        }]
+        update
+        list $out [c matrix InRoster ""] [c matrix InRoster @é:matrix.org] \
+            [c matrix MxidOfJid $::mxg::BOBJID] [c matrix JidOf @#x:matrix.org]
+    } -result {{{{} 0} {{} 0} {{} 0} {{} 0}} 0 0 @bob:matrix.org {\23x%matrix.org@mx.example}}
+
 # Until 1.2.0 the parser read `mx.example?x@evil.example` as the bare
 # gateway domain mx.example with a ?query, so a <sent/> from a user named
 # so was the gateway's word on a send of ours (the review of 2026-11-07, H1).

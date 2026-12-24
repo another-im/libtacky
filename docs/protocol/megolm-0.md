@@ -77,15 +77,24 @@ above.
   localpart may hold (space `" & ' / : < > @`), controls, and every byte
   outside ASCII. An ordinary server name is unchanged; a port's colon is
   `\3a`.
+- A `#` or `!` that begins `u` is escaped too (`\23`, `\21`): `#x%srv@G` and
+  `!x%srv@G` are a room's addresses, never a user's.
 - The reverse splits the localpart at its **last** `%`, undoes every `\xx`
-  (either case of hex) and reads the bytes as UTF-8. A `\` without two hex
-  digits after it, bytes that are not UTF-8, a NUL, a `:` in `u`, an empty
-  half: the JID names no Matrix user.
+  and reads the bytes as UTF-8. A `\` without two hex digits after it, bytes
+  that are not UTF-8, a NUL, a `:` in `u`, an empty half, an unescaped `#` or
+  `!` in front: the JID names no Matrix user.
+- One user has one JID. A reader MUST write the id it read back by the rule
+  above and compare the localpart with the one it was given (as a server
+  prepares it, case folded), byte for byte; where they differ (`\62ob%srv`, a
+  raw `é%srv`, `a%b%srv`) the JID names no Matrix user. Otherwise somebody
+  could stand beside the real contact as a second one, with a trust and a
+  block list of its own.
 - A user id over 255 bytes has no such JID.
 - This is not XEP-0106, whose escapes it shares: that one leaves capitals,
   `%` and what is outside ASCII alone, and a `\` where nothing could be
   misread. A JID an earlier gateway wrote with a capital unescaped reached
-  its server folded to lower case, and the capital cannot be told from it.
+  its server folded to lower case, and the capital cannot be told from it; one
+  it wrote with a raw letter outside ASCII names nobody now.
 
 ### 1.2 The device id (decision 3)
 
