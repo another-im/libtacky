@@ -19,7 +19,15 @@
 #   disco H entity CMD              -> entity ({*}CMD H info|items TO NODE FROM)
 #   disco H remove feature VAR ?VAR ..? ?-node NODE?
 #                                   -> remove feature VAR -node NODE, each
+#   disco H remove identity CATEGORY TYPE | form FORM_TYPE | items ?-node NODE?
+#                                   -> remove identity|form|listing
 #   disco H forget ?-node NODE?                -> forget -node NODE
+#   disco H query ?-node NODE? ?-features {VAR ..}?
+#                                   -> the <query/> D answers for NODE, with
+#                                   these features beside its own
+#   disco H alias NODE | unalias NODE          -> alias, unalias
+#   disco H serve ping|version|time ?-option V ..? | unserve ping|version|time
+#                                   -> serve, unserve
 #
 # A callback the host registered is called with H first, as it always was.
 # `items` tells a LIST from a CMD by shape (IsItemList), which is a security
@@ -127,6 +135,17 @@ proc ::tacky::xmpp::component::disco::Cmd {H args} {
         entity   { SetEntity $H {*}$rest }
         remove   { Remove $H {*}$rest }
         forget   { Forget $H {*}$rest }
+        query    { Query $H {*}$rest }
+        alias - unalias {
+            if {[llength $rest] != 1 || [lindex $rest 0] eq ""} { Arg "wrong # args: should be \"disco H $sub NODE\"" }
+            [Mod $H] $sub [lindex $rest 0]
+        }
+        serve - unserve {
+            # The module's own words for a bad argument, as this package's error.
+            if {[lindex $rest 0] ni {ping version time}} { Arg "disco $sub: expected ping, version or time" }
+            if {[catch {[Mod $H] $sub {*}$rest} e]} { Arg $e }
+            return
+        }
         default  { Arg "disco: unknown subcommand \"$sub\"" }
     }
 }
@@ -156,11 +175,61 @@ proc ::tacky::xmpp::component::disco::Feature {H args} {
     [Mod $H] feature {*}$vars -node $node
 }
 
-# Features taken back, one not there being no error.
+# A registration taken back, one not there being no error.
 proc ::tacky::xmpp::component::disco::Remove {H what args} {
-    if {$what ne "feature"} { Arg "remove: expected feature, got \"$what\"" }
-    lassign [FeatureArgs $args] vars node
-    foreach var $vars { RemoveFeature $H $node $var }
+    switch -- $what {
+        feature {
+            lassign [FeatureArgs $args] vars node
+            foreach var $vars { RemoveFeature $H $node $var }
+        }
+        identity {
+            set node [NodeArg [lassign $args category type] "remove identity CATEGORY TYPE"]
+            if {$category eq "" || $type eq ""} { Arg "remove identity: CATEGORY and TYPE are required" }
+            RemoveIdentity $H $node $category $type
+        }
+        form {
+            set node [NodeArg [lassign $args formType] "remove form FORM_TYPE"]
+            if {$formType eq ""} { Arg "remove form: FORM_TYPE is required" }
+            [Mod $H] remove form $formType -node $node
+        }
+        items { SetItems $H [NodeArg $args "remove items"] "" }
+        default { Arg "remove: expected feature, identity, form or items, got \"$what\"" }
+    }
+    return
+}
+
+# NODE of the `?-node NODE?` ARGV is, "" for none.
+proc ::tacky::xmpp::component::disco::NodeArg {argv usage} {
+    if {![llength $argv]} { return "" }
+    if {[llength $argv] != 2 || [lindex $argv 0] ne "-node"} {
+        Arg "wrong # args: should be \"disco H $usage ?-node NODE?\""
+    }
+    return [lindex $argv 1]
+}
+
+# What D answers for a node, as a node of its own that the caller may answer
+# with: a disco#info that depends on who asks is the host's `handle` for it,
+# around the `handler` there was (README: Service discovery).
+proc ::tacky::xmpp::component::disco::Query {H args} {
+    if {[llength $args] % 2} { Arg "wrong # args: should be \"disco H query ?-node NODE? ?-features {VAR ..}?\"" }
+    set node ""
+    set more {}
+    foreach {k v} $args {
+        switch -- $k {
+            -node { set node $v }
+            -features { set more $v }
+            default { Arg "query: unknown option $k" }
+        }
+    }
+    if {[catch {[Mod $H] query -node $node} q]} { Arg $q }
+    if {![llength $more]} { return $q }
+    set kids {identity {} feature {} x {}}
+    foreach k [dict get $q children] {
+        if {[dict get $k tag] eq "feature"} { lappend more [Attr $k var] } else { dict lappend kids [dict get $k tag] $k }
+    }
+    dict set kids feature [lmap var [lsort -unique $more] { j feature -var $var }]
+    dict set q children [concat {*}[dict values $kids]]
+    return $q
 }
 
 # {VARS NODE} of `VAR ?VAR ..? ?-node NODE?`.

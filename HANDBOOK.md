@@ -106,6 +106,7 @@ libtacky is a headless XMPP client: a host drives it with requests and gets back
   - [tacky::core::keyring (tacky/core)](#tackycorekeyring-tackycore)
   - [tacky::core::build (tacky/core)](#tackycorebuild-tackycore)
   - [tacky::core::clock (tacky/core)](#tackycoreclock-tackycore)
+  - [tacky::core::child (tacky/core)](#tackycorechild-tackycore)
   - [tacky::core::zip (tacky/core)](#tackycorezip-tackycore)
   - [tacky::media (tacky/media)](#tackymedia-tackymedia)
   - [tacky::media::native (tacky/media)](#tackymedianative-tackymedia)
@@ -227,6 +228,33 @@ used, and extra headers and pings are not available.
 `make tackyd` builds `dist/tackyd`, the same library running a Tcl program
 with no UI: `tackyd SCRIPT ?ARG ...?`, or the program it carries,
 `tackyd stickers`.
+
+A program with a C extension of its own (since 1.5.0) names it in a table and
+links `dist/tackyd_main.o`, as it is, beside the archive (`embed/tackyd.h`):
+
+    #include "tackyd.h"
+    extern int Mine_Init(Tcl_Interp *);
+    const TackydPackage tackyd_packages[] = {{"Mine", Mine_Init}, {NULL, NULL}};
+
+    c++ -o program packages.o mine.o dist/tackyd_main.o dist/libtacky.a \
+        -pthread -ldl -lz -lm -lrt
+
+`dist/embed-cflags` holds the flags the archive was compiled with, for a host
+that compiles an entry point of its own over `embed/extensions.h`.
+
+### Parts for a gateway
+
+A gateway is a component (`tacky::xmpp::component`,
+tacky/xmpp/component/README.md). Since 1.5.0 the library has the parts most of
+them need, none of which loads a client or a store:
+
+- `jid nick-safe NAME` makes a foreign name into a nick every server routes,
+  `jid nick-fold NICK` gives the form two nicks are the same by.
+- `tacky::xmpp::component upload` finds the server's upload service and gets
+  slots from it.
+- `tacky::xmpp::share::read` and `::nodes` read and write the files a message
+  shares.
+- `tacky::core::child` runs a helper program and speaks JSON lines with it.
 
 ## Storage layout
 
@@ -4991,6 +5019,9 @@ tacky::xmpp: the XMPP primitives the rest of the Tcl tree is written over, with 
   fail.tcl    `::tacky::xmpp::fail`: the failure rule of an iq handler,
               which the client's and the component's routers both answer
               as that stanza error, and `::tacky::xmpp::stanza_error`
+  share.tcl   `::tacky::xmpp::share::*`: the files a message shares, read and
+              written: XEP-0447 with XEP-0446, XEP-0385, XEP-0066, and the
+              sticker of XEP-0449
   caps2.tcl   `::tacky::caps2::*`: XEP-0390 Entity Capabilities 2.0, the hash
               input, hash sets, <c/> and hash nodes (a skeleton since 1.1.6;
               nothing calls it)
@@ -5072,6 +5103,28 @@ JIDs (RFC 7622). Tcl 9 has no Unicode normalisation or property tables: where th
               other spellings of one text too (\62ob beside bob), so
               where an address must have one spelling the caller writes
               the result back and compares.
+  nick-safe   a name made into a nick that a server with RFC 3454's
+              tables routes (since 1.5.0). Such a server prepares every
+              resourcepart with resourceprep over Unicode 3.2 and answers a
+              stanza from a nick it refuses with an error. The result is
+              the prepared form, so the nick the server hands on is the one
+              the caller has: NFKC (fullwidth and mathematical letters
+              become the plain ones), spaces as single U+0020 and none at
+              the ends, without what resourceprep maps to nothing or
+              prohibits, what Unicode 3.2 did not assign, what lies past
+              the Basic Multilingual Plane (emoji; the rarer ideographs
+              too), and what `why` refuses. Right-to-left words keep
+              RFC 3454's rule (6): beside left-to-right letters nothing is
+              left, else the neutral characters at either end go. At most
+              MAX characters (200) and always 1023 bytes. "" when nothing
+              is left: what to call the one so named is the caller's
+              business. It is the same for the result again.
+  nick-fold   the form two nicks are the same by for whoever reads them:
+              what resourceprep drops taken out, NFKC, and case folded.
+              Wider than the servers' own comparison, which keeps the case.
+              nicktables.tcl (tools/nicktables.py, from RFC 3454) is read
+              the first time nick-safe is given a text that is not ASCII;
+              both skip NFKC without the core.
   norm        the PRECIS-like preparation JIDs are compared by:
                 localpart  UsernameCaseMapped: fullwidth forms to their
                            ASCII (width mapping), Unicode lower case,
@@ -5098,6 +5151,8 @@ Everything that compares JIDs goes through the preparation: matches-bare, forMe 
   jid assemble VAR              -> the JID array VAR spells
   jid bare JID                  -> local@domain (no resource, no query)
   jid username|domain|resource|query JID   -> that part, "" when absent
+  jid nick-safe TEXT ?MAX?      -> TEXT as a nick any server routes, "" for none
+  jid nick-fold NICK            -> the form two nicks are the same by
   jid noquery JID               -> JID without its ?query
   jid norm JID                  -> the prepared form rows are keyed by
   jid compared JID              -> the form comparisons use (A-labels decoded)
@@ -5233,7 +5288,56 @@ A field's var is its key, and what an answer is sent under. A fixed field may ha
                                          1, else the data form
 ```
 
-Commands: `applyFilter`, `extractFields`, `extractSingleField`, `filterByAttr`, `filterByAttrValue`, `filterByField`, `j`, `jid`, `tacky::forms::apply`, `tacky::forms::fromRegister`, `tacky::forms::mediaMap`, `tacky::forms::offer`, `tacky::forms::parse`, `tacky::forms::registerForm`, `tacky::forms::restore`, `tacky::forms::serialize`, `tacky::forms::toRegister`, `tacky::forms::unknown`, `tacky::forms::validate`, `tacky::xmpp::isdecimal`, `tacky::xmpp::isint`, `tacky::xmpp::uint`, `xsearch`, `xsearch_general`
+### share.tcl
+
+share.tcl - `::tacky::xmpp::share::*`: the files a message shares, read from its node and written into one, with no client, no store and no transfer: XEP-0447 with XEP-0446's metadata, XEP-0385 (SIMS), XEP-0066, and the sticker of XEP-0449.
+
+```
+  ::tacky::xmpp::share::read NODE ?-schemes {https http}?   -> {FILE ..}
+      What the message NODE shares: its XEP-0447 shares; when it has none,
+      its XEP-0385 ones; when none either, its XEP-0066 addresses (but a
+      meeting's, XEP-0483). So a file that is said three times over, as
+      senders do for older readers, is one. FILE is a dict that has only
+      the keys that were said and are sound:
+        url          the first source whose scheme is among -schemes
+        encrypted    1: a XEP-0448 share with no other source (no url)
+        name mime desc    texts, trimmed; mime one that is type/subtype
+        size         bytes
+        width height pixels (the <dimensions/> of older XEP-0446 too)
+        duration     milliseconds
+        hashes       {{ALGO BASE64} ..}, one of an algorithm
+        id           XEP-0447's
+        disposition  inline | attachment
+        animation    1: https://ns.another.im/animation/0
+        sticker      {?pack P? ?jid J? ?node N?}: the message is this sticker
+      With aesgcm among -schemes an address of XEP-0454 counts, and a body
+      that is nothing but one is a file too. A share with nothing to fetch
+      that is not `encrypted` is left out. At most FILES_MAX files.
+      Nothing is fetched, no name is made up for a file without one, and
+      which hosts may be asked is the caller's to say: every word here is a
+      stranger's.
+  ::tacky::xmpp::share::nodes FILE ?-id I? ?-sources 0|1? ?-oob 0|1?
+      ?-sticker STICKER? ?-fallback whole|none|{START END}?   -> {NODE ..}
+      The elements that share FILE (read's dict; `url` is needed unless
+      -sources is 0): the <file-sharing/>; with -oob 1 (the default for a
+      file with sources) XEP-0066's <x/> before it; with -sticker, which may
+      be {}, the <sticker/>; and XEP-0428's <fallback/> for the share, and
+      for the sticker, over the whole body (the default), a range of it, or
+      none. Without a `disposition` a picture and a sticker are inline.
+  ::tacky::xmpp::share::node FILE ?-id I? ?-sources NODES? ?-thumbnails NODES?
+      ?-dimensions 0|1?   -> the <file-sharing/> alone, with the <sources/>
+      given in place of the url's ({} for none), and with the <dimensions/>
+      XEP-0449 shows in place of <width/> and <height/>
+  ::tacky::xmpp::share::metadata FILENODE  -> what a <file/> says, XEP-0446's
+      or the XEP-0234 one of SIMS: read's keys name .. animation, and
+      `date` as it is written. The numbers are checked, the texts are as
+      they came, unbounded and untrimmed.
+  ::tacky::xmpp::share::hashes NODE        -> the {ALGO BASE64} pairs of its
+      XEP-0300 <hash/> children, the first of an algorithm
+  ::tacky::xmpp::share::mime V             -> V when it is type/subtype, else ""
+```
+
+Commands: `applyFilter`, `extractFields`, `extractSingleField`, `filterByAttr`, `filterByAttrValue`, `filterByField`, `j`, `jid`, `tacky::forms::apply`, `tacky::forms::fromRegister`, `tacky::forms::mediaMap`, `tacky::forms::offer`, `tacky::forms::parse`, `tacky::forms::registerForm`, `tacky::forms::restore`, `tacky::forms::serialize`, `tacky::forms::toRegister`, `tacky::forms::unknown`, `tacky::forms::validate`, `tacky::xmpp::isdecimal`, `tacky::xmpp::isint`, `tacky::xmpp::share::hashes`, `tacky::xmpp::share::metadata`, `tacky::xmpp::share::mime`, `tacky::xmpp::share::node`, `tacky::xmpp::share::nodes`, `tacky::xmpp::share::read`, `tacky::xmpp::uint`, `xsearch`, `xsearch_general`
 
 ## tacky::xmpp::sce (tacky/xmpp)
 
@@ -6033,7 +6137,7 @@ tests/client/mock_session.tcl); the namespace was `::tacky::session` until
     tacky::xmpp::session::open -command CB            -> handle (tackysessionN)
     tacky::xmpp::session::configure H ?-option value ...?
     tacky::xmpp::session::connect H | close H | destroy H
-    tacky::xmpp::session::send H NODE | withdraw H ID ?TO? -> N | handled H N | durable H | durable_all
+    tacky::xmpp::session::send H NODE ?QUEUE? | withdraw H ID ?TO? -> N | handled H N | durable H | durable_all
     tacky::xmpp::session::suspend H | network_changed H       -> 0|1
     tacky::xmpp::session::active H 0|1 | online H 0|1          (online -> 0|1)
     tacky::xmpp::session::console H 0|1 -> backlog | console_ring H COUNT ?BYTES?
@@ -6101,6 +6205,9 @@ withdrew (`withdraw H ID ?TO?`: its iq timeout answered the caller, so the
 server is not to get it later), which comes off the pending and the
 unacknowledged queue alike.
 
+`send H NODE 0` (since 1.5.0) keeps nothing for a later stream: 1 when the
+stanza was handed to this ready one, 0 when it was dropped for want of one.
+
 The `-option`s of `configure` are the ones the Rust session's settings took
 (ext/core/tackycore.c's SettingsCmd until 2026-10-07), with the same names,
 defaults and words for what is wrong; the session reads them from its own dict
@@ -6155,7 +6262,7 @@ component.tcl - `tacky::xmpp::component`, an XEP-0114 component host over one `t
 
 The session does the dial, the SHA-1 handshake, the namespace swap, reconnects and the keepalive (-mode component, -ping-to the server). This file is what a component adds: the handle and its events, `send` with the default `from` and the no-spoofing rule, the iq router (requests and their answers matched by id, then checked against the entity asked, with timeouts, handlers by type and payload namespace, service-unavailable for the rest, the error rule for handlers that fail or throw), the addressing check on every inbound request, the refusals that stop the redials (a wrong secret; a conflict after three redials of its own), and the timers of every file of the package, so that destroy leaves none of the handle behind (a stream that is up is closed politely, its session kept for the close's grace).
 
-Each handle has an entity (entity.tcl): the object the shared XEP modules of tacky/xmpp/modules/ take as `-client`, so a module file serves a client and a component alike. The parts beside this file (disco.tcl, bob.tcl, adhoc.tcl, whichever exist) load the modules they wire into the entity from their `New H` and give the ensemble its subcommand from their `Cmd H ..` (README.md: Calls across files). An iq handler, the host's or a module's, fails by the one rule of tacky/xmpp/fail.tcl.
+Each handle has an entity (entity.tcl): the object the shared XEP modules of tacky/xmpp/modules/ take as `-client`, so a module file serves a client and a component alike. The parts beside this file (disco.tcl, bob.tcl, adhoc.tcl, upload.tcl, whichever exist) load the modules they wire into the entity from their `New H` and give the ensemble its subcommand from their `Cmd H ..` (README.md: Calls across files). An iq handler, the host's or a module's, fails by the one rule of tacky/xmpp/fail.tcl.
 
 Events and request callbacks are queued and delivered from the event loop, never from inside the call that caused them, as the session's are.
 
@@ -6170,7 +6277,7 @@ A handle made with -standby 1 is one instance of several for one domain (README.
         ?-max-sessions 1000? ?-max-sessions-per-jid 10? ?-defer-timeout 30000?
         ?-standby 0? ?-warming 0? ?-warming-presence drop|refuse? ?-warming-hold 0?
         ?-warming-text "The service is starting; try again shortly."?
-        ?-answer-policy CMD?
+        ?-answer-policy CMD? ?-addressing deliver|mark|drop?
             -> H (tackycomponentN)
     tacky::xmpp::component connect H      dial; nothing while connecting or connected
     tacky::xmpp::component close H        polite close, no reconnect; `disconnected` follows
@@ -6178,17 +6285,24 @@ A handle made with -standby 1 is one instance of several for one domain (README.
     tacky::xmpp::component status H       -> dict state connected ready domain server attempt
                                        retry_in_ms last_error link address pending requests sessions
                                        standby warming held
-    tacky::xmpp::component send H NODE    a message, presence or iq
+    tacky::xmpp::component send H NODE ?-queue 0|1?    a message, presence or iq
     tacky::xmpp::component request H NODE -command CB ?-timeout MS?    -> the id
     tacky::xmpp::component reply H REQUEST ?PAYLOAD?
-    tacky::xmpp::component error H REQUEST CONDITION ?-type T? ?-text T? ?-app NODE?
+    tacky::xmpp::component error H REQUEST CONDITION ?-type T? ?-text T? ?-app NODE? ?-uri U?
     tacky::xmpp::component handle H iq get|set NS CMD ?-while-warming 1? | unhandle H iq get|set NS
     tacky::xmpp::component warming H ?BOOL? ?-pass {NS ..}?    -> 1|0
     tacky::xmpp::component handle H message CMD | handle H presence CMD
     tacky::xmpp::component unhandle H message | unhandle H presence
-    tacky::xmpp::component fail CONDITION ?-type T? ?-text TEXT? ?-app NODE?
+    tacky::xmpp::component handler H iq get|set NS | handler H message | handler H presence
+                                          -> the command prefix there is, "" for none
+    tacky::xmpp::component fail CONDITION ?-type T? ?-text TEXT? ?-app NODE? ?-uri U?
     tacky::xmpp::component disco H ...    (disco.tcl, when loaded)
     tacky::xmpp::component adhoc H ...    (adhoc.tcl, when loaded)
+    tacky::xmpp::component upload H ...   (upload.tcl, when loaded)
+
+A process may have any number of these handles, each with its own name, secret
+and server: they share no state, one's end leaves the others as they are, and
+every answer goes out under the name that was asked.
 
 - `new` checks its options and creates the session with `-mode component
   -domain D -password S -host HOST -port PORT -username {} -resource {}
@@ -6220,7 +6334,20 @@ A handle made with -standby 1 is one instance of several for one domain (README.
   bad-request and ejabberd ends the stream with improper-addressing). A
   missing `from` becomes D; a `from` of D or `local@D`, with or without a
   resource, is kept; any other `from` is an error (a component may not
-  spoof). Queued while not ready, like the session's send.
+  spoof). Queued while not ready, like the session's send, and returns
+  nothing. With `-queue 0` (since 1.5.0) it is for the stream there is now or
+  for none, for a host that keeps a log of its own and sends again by it: 1
+  when the stanza was handed to a ready stream, 0 when it was dropped because
+  there is none, which is so too while a stream is up but not ready yet
+  (`connecting`: the handshake). A stanza that got 1 never goes out on a later
+  stream.
+- **What was written may still be lost.** A component's stream has no stream
+  management (XEP-0198 is a client's), so what was written to a stream that is
+  dying is lost without a word: the end is seen later than it happens. A
+  component that must know asks after what it sent: the server handles a
+  stream in order, so a ping (XEP-0199, a `request` to the server) that is
+  answered says that the server had every stanza written before it. It says
+  nothing of what became of them behind the server.
 - `request`: NODE is an iq get or set with a `to`; its id is minted (16
   random bytes, hex) when it has none. CB is called once as `{*}CB DICT`:
   `{ok 1 node N}` for a result; `{ok 0 condition C type T text TXT node N}`
@@ -6238,12 +6365,26 @@ A handle made with -standby 1 is one instance of several for one domain (README.
   condition in `urn:ietf:params:xml:ns:xmpp-stanzas`, the optional `<text/>`
   and the application condition node `-app`. The default type is the RFC's
   for the condition (component.tcl's `Conditions`); a condition outside RFC
-  6120 8.3.3 is a Tcl error.
+  6120 8.3.3 is a Tcl error. `-uri U` (since 1.5.0), for `gone` and `redirect`
+  alone, is the new address, written as the condition element's own text
+  (8.3.3.5, 8.3.3.14): a JID, which goes out as its xmpp: URI with what a URI
+  cannot hold escaped, or a URI as it is; anything else is a Tcl error.
 - `handle H iq TYPE NS CMD`: the handler for iq TYPE whose payload (the one
   child element) is in NS; called as `{*}CMD H REQUEST`. It answers with
   `reply`, `error` or `fail`, now or later. One handler per (TYPE, NS); a
   second `handle` replaces it. `handle H message CMD` and `presence CMD`:
   `{*}CMD H NODE`; without one the stanza comes as an event.
+- `handler` (since 1.5.0) reads what `handle` would replace, the package's own
+  handlers too (disco#info, disco#items, commands, whatever a part serves). A
+  host that wants some of a namespace's requests puts its handler there and
+  calls the one there was, as `{*}PREV H REQUEST`, for the rest: that one
+  answers, or raises `fail` for the router to answer by. Read it after
+  whoever else registers (`mucservice serve`), and before your own `handle`.
+- `-addressing` (since 1.5.0) says what becomes of a message or presence whose
+  `to` is not D or `local@D`, with or without a resource, or is missing: the
+  check that requests always have (The addressing rule). `deliver`, the
+  default, hands it over as it is; `mark` hands it over with the key
+  `misaddressed 1` in its node; `drop` drops it, logged at debug.
 
 ### README: Events
 
@@ -6288,11 +6429,42 @@ row is fatal. Under `-reconnect 0` a conflict is fatal at once.
     tacky::xmpp::component disco H items LIST|CMD ?-node NODE?
     tacky::xmpp::component disco H entity CMD
     tacky::xmpp::component disco H remove feature VAR ?VAR ..? ?-node NODE?
+    tacky::xmpp::component disco H remove identity CATEGORY TYPE ?-node NODE?
+    tacky::xmpp::component disco H remove form FORM_TYPE ?-node NODE?
+    tacky::xmpp::component disco H remove items ?-node NODE?
     tacky::xmpp::component disco H forget ?-node NODE?
+    tacky::xmpp::component disco H query ?-node NODE? ?-features {VAR ..}?    -> NODE
+    tacky::xmpp::component disco H alias NODE | unalias NODE
+    tacky::xmpp::component disco H serve ping|version|time ?-option V ..? | unserve ping|version|time
 
-- `remove feature` (since 1.5.0) takes features back one by one, whoever
-  registered them; one that is not there is no error. `forget` drops all a
-  node has.
+- `remove` (since 1.5.0) takes registrations back one by one, whoever made
+  them: a feature, the identities of a category and type, the forms whose
+  FORM_TYPE is the one named, a node's items. One that is not there is no
+  error. `forget` drops all a node has.
+- `query` (since 1.5.0) is the `<query/>` D answers now for NODE, as a node,
+  with the features of `-features` among its own: what the ver of a
+  component's own XEP-0115 `<c/>` is made of. `alias` makes NODE answer
+  disco#info as D itself does, for that ver's `node#ver`; `unalias` takes it
+  back. A node nobody registered is a Tcl error.
+- **A disco#info of D that depends on who asks** (a feature for some accounts
+  alone) is made of these two: put a handler of your own before the package's
+  and answer what is yours with `query`; there is no callback for it.
+
+      set prev [tacky::xmpp::component handler $H iq get http://jabber.org/protocol/disco#info]
+      tacky::xmpp::component handle $H iq get http://jabber.org/protocol/disco#info [list onInfo $prev]
+      proc onInfo {prev H req} {
+          set node [xsearch $req query -get @node]
+          if {$node ne "" || ![special $H $req]} { return [{*}$prev $H $req] }
+          tacky::xmpp::component reply $H $req [tacky::xmpp::component disco $H query -features {urn:x}]
+      }
+
+  A request answered so is the host's: `-answer-policy` is asked for those
+  passed on alone.
+- `serve` (since 1.5.0) has the package answer pings, the version (`-name`,
+  `-version`, `-os`, `-allow`) or the time (`-allow`) and advertise it; the
+  options are the disco module's (tacky/xmpp/modules/disco.tcl). With it
+  everything a host does with that module has a public command: `Entity` is the
+  package's own.
 - disco#info answers a node's identities sorted by category, type, lang and
   name (`-lang` is written as `xml:lang`, as caps.tcl writes its own),
   its features sorted and unique, and each form through
@@ -6462,6 +6634,37 @@ CMD is called once per stage, `{*}CMD H REQ -> STAGE`:
   any) is registered, through the disco module (above), and removed the
   same way once `forget` leaves none.
   Registering a command again under its node replaces its `-features`.
+
+### README: Upload slots
+
+    tacky::xmpp::component upload H service {JID ..} ?-allow-http 1?
+    tacky::xmpp::component upload H service      -> {state idle|asking|found|none jid J max N}
+    tacky::xmpp::component upload H slot NAME SIZE TYPE CMD ?-from JID? ?-wait 600000?
+    tacky::xmpp::component upload H limit        -> bytes, "" while unknown or not said
+
+It finds the service and gets slots; it neither fetches nor puts a file.
+
+- `service` names the addresses to ask, in turn, for XEP-0363; the first that
+  advertises it is used, with the largest file its disco#info names. It is
+  looked for at every `ready`, and again for the next slot once five minutes
+  have passed since none was found. Several addresses because of ejabberd's
+  mod_privilege, which drops an iq a component sends to a bare domain it has
+  no privileges at: `{upload.example.org/gw upload.example.org}` asks at a full
+  JID first, which ejabberd's service answers, then at the bare one, which
+  Prosody's does.
+- `slot` calls `{*}CMD RESULT` once, from the event loop:
+  `{ok 1 put URL get URL headers {NAME VALUE ..}}`, or
+  `{ok 0 condition C text T max N}` with `max` the service's bound when that is
+  the reason (`""` otherwise). A file over the bound is refused
+  (`not-acceptable`) without asking. `-from` is who asks, D by default.
+- A slot waits while the stream is down or the service is not found yet, and
+  one lost with its stream is asked for again at the next `ready`, three times
+  in all; after `-wait` ms altogether it is `timeout`. With no service it is
+  `service-unavailable`, and with 1024 waiting `resource-constraint`.
+- Both addresses must be https (`-allow-http 1` lets http pass, for a server of
+  one's own on a closed network), and of the headers only Authorization, Cookie
+  and Expires are handed on, without line ends. Whether to trust the hosts is
+  the caller's to say.
 
 Commands: `tacky::xmpp::component`
 
@@ -7161,6 +7364,57 @@ For the suites (real time is the default, and what a host runs on):
 A suite that freezes this clock compares stamps with `tacky::clock microseconds`: Tcl's `clock` stays the real time. On real time with no offset the ensemble maps straight onto `clock` and `after` (Remap), so the library pays nothing for it.
 
 Commands: `tacky::clock`, `tacky::clock::advance`, `tacky::clock::after`, `tacky::clock::freeze`, `tacky::clock::frozen`, `tacky::clock::microseconds`, `tacky::clock::milliseconds`, `tacky::clock::pending`, `tacky::clock::seconds`, `tacky::clock::shift`, `tacky::clock::thaw`
+
+## tacky::core::child (tacky/core)
+
+child.tcl - the package `tacky::core::child`: a link to a child process that speaks JSON lines, one object a line each way over its stdin and stdout. Requests are matched to answers by `id`; every other line is a frame for the host. What the lines say (a hello, versions, accounts, error codes) is the host's business, and so is starting the child again. Not in a browser build, nor on a phone: it takes a system with processes.
+
+```
+  tacky::core::child new -command {PROGRAM ?ARG ..?} -onframe CMD -onend CMD
+      ?-max-line 1048576? ?-max-pending 10000? ?-max-unsent 16777216?
+      ?-burst 200? ?-timeout 60000?                    -> LINK
+      Starts the child; an error when it cannot be started. Its stderr is
+      ours.
+  tacky::core::child call LINK FIELDS CMD ?-timeout MS?   -> the id
+      Writes {FIELDS.., "id": N}. FIELDS is {KEY JSON KEY JSON ..}, the
+      values encoded already (tacky::core::json); `id` is the link's.
+      {*}CMD RESULT follows once, from the event loop, always:
+        {status answer frame DICT line TEXT}   the line with that id
+        {status timeout text T}       none in MS; one that comes later is
+                                      dropped
+        {status limit text T}         not written: over a bound (below)
+        {status unavailable text T}   the link is over or cannot write; what
+                                      the child had been told it may have done
+  tacky::core::child send LINK FIELDS      -> 1, or 0 when it was not written
+      A line with no answer (FIELDS without `id`).
+  tacky::core::child stop LINK ?-timeout 10000? ?-input close|keep?
+      An orderly end: the child's stdin is closed once all is written, and
+      what the child still says is delivered until it has gone; after the
+      time it is killed. With `keep` its stdin stays open, for a child told
+      by a line of the host's own that is to be answered meanwhile. A second
+      stop sets the time anew.
+  tacky::core::child status LINK
+      -> {state up|stopping|ending pid P pending N unsent BYTES stray N}
+  tacky::core::child links                 -> the links there are
+```
+
+{\*}ONFRAME FRAME LINE is a line without `id`: the parsed object, and the text as it came. {\*}ONEND REASON TEXT comes once, last, when the child has gone, so that a new one never meets the old one alive: every request has had its result by then, and LINK is no more. REASON:
+
+```
+  stopped     it went after `stop`
+  killed      it did not, in time
+  exited      it went by itself, or closed its stdout
+  line        a line longer than -max-line bytes
+  json        a line that is no JSON object
+```
+
+After the last three nothing more of the child's is delivered, and it is killed if it has not gone: a child that breaks the form is not one to go on with. An empty line is nothing, and what it wrote behind its last line end is dropped.
+
+The bounds. -max-line holds for both ways (the line end not counted). -max-pending: requests waiting for an answer at once. -max-unsent: bytes the child has not taken; a child that hangs is known by it and by the timeouts, and what to do then is the host's to say. -burst: lines one turn of the event loop takes; while more wait nothing is read, so a child that floods blocks on its own pipe. An `id` that is not waiting (answered already, timed out, never asked) is counted in `stray` and dropped, never a frame.
+
+A callback may call anything here; an error in one goes to bgerror and the link goes on. A child is ended by SIGTERM and, KILL_MS later, SIGKILL. Its own children are not looked after.
+
+Commands: `tacky::core::child`, `tacky::core::child::call`, `tacky::core::child::links`, `tacky::core::child::new`, `tacky::core::child::send`, `tacky::core::child::status`, `tacky::core::child::stop`
 
 ## tacky::core::zip (tacky/core)
 

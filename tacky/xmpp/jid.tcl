@@ -67,6 +67,28 @@
 #               other spellings of one text too (\62ob beside bob), so
 #               where an address must have one spelling the caller writes
 #               the result back and compares.
+#   nick-safe   a name made into a nick that a server with RFC 3454's
+#               tables routes (since 1.5.0). Such a server prepares every
+#               resourcepart with resourceprep over Unicode 3.2 and answers a
+#               stanza from a nick it refuses with an error. The result is
+#               the prepared form, so the nick the server hands on is the one
+#               the caller has: NFKC (fullwidth and mathematical letters
+#               become the plain ones), spaces as single U+0020 and none at
+#               the ends, without what resourceprep maps to nothing or
+#               prohibits, what Unicode 3.2 did not assign, what lies past
+#               the Basic Multilingual Plane (emoji; the rarer ideographs
+#               too), and what `why` refuses. Right-to-left words keep
+#               RFC 3454's rule (6): beside left-to-right letters nothing is
+#               left, else the neutral characters at either end go. At most
+#               MAX characters (200) and always 1023 bytes. "" when nothing
+#               is left: what to call the one so named is the caller's
+#               business. It is the same for the result again.
+#   nick-fold   the form two nicks are the same by for whoever reads them:
+#               what resourceprep drops taken out, NFKC, and case folded.
+#               Wider than the servers' own comparison, which keeps the case.
+#               nicktables.tcl (tools/nicktables.py, from RFC 3454) is read
+#               the first time nick-safe is given a text that is not ASCII;
+#               both skip NFKC without the core.
 #   norm        the PRECIS-like preparation JIDs are compared by:
 #                 localpart  UsernameCaseMapped: fullwidth forms to their
 #                            ASCII (width mapping), Unicode lower case,
@@ -97,6 +119,8 @@
 #   jid assemble VAR              -> the JID array VAR spells
 #   jid bare JID                  -> local@domain (no resource, no query)
 #   jid username|domain|resource|query JID   -> that part, "" when absent
+#   jid nick-safe TEXT ?MAX?      -> TEXT as a nick any server routes, "" for none
+#   jid nick-fold NICK            -> the form two nicks are the same by
 #   jid noquery JID               -> JID without its ?query
 #   jid norm JID                  -> the prepared form rows are keyed by
 #   jid compared JID              -> the form comparisons use (A-labels decoded)
@@ -260,6 +284,77 @@ proc ::jid::NickWhy {room nick} {
 # NICK with what RFC 3454 table B.1 maps to nothing taken out (NickWhy).
 proc ::jid::NickMapped {nick} {
     regsub -all {[\u00AD\u034F\u1806\u180B-\u180D\u200B-\u200D\u2060\uFE00-\uFE0F\uFEFF]} $nick ""
+}
+
+namespace eval ::jid {
+    variable Dir [file dirname [file normalize [info script]]]
+    # What nick-safe looks at of a text, in characters: a name is short, and
+    # a stranger's need not be.
+    variable NICK_IN 4096
+    # The full case folding Tcl's `string tolower` lacks, of letters names have.
+    variable NICK_FOLD [list \u00DF ss \u1E9E ss \u03C2 \u03C3]
+}
+
+# $s in NFKC by the core's tables; as it is without them.
+proc ::jid::Nfkc {s} {
+    if {[string is ascii $s] || [info commands ::tacky::core::text::normalize] eq ""
+            || [catch {::tacky::core::text::normalize nfkc $s} n]} {
+        return $s
+    }
+    return $n
+}
+
+# `jid nick-safe` (see the header). One pass may make work for another (a
+# character taken out lets its neighbours compose; a cut leaves a space at
+# the end), so it goes round until nothing changes, which takes two or three.
+proc ::jid::NickSafe {text max} {
+    variable NICK_IN
+    set s [string range $text 0 $NICK_IN-1]
+    for {set i 0} {$i < 8} {incr i} {
+        set was $s
+        set s [NickPass $s $max]
+        if {$s eq $was} { return $s }
+    }
+    # (not seen; what is not settled is not vouched for)
+    return ""
+}
+
+proc ::jid::NickPass {s max} {
+    variable SPACES
+    variable Dir
+    variable MAX_PART
+    if {[string is ascii $s]} {
+        regsub -all {[\x00-\x1f\x7f]} $s "" s
+    } else {
+        variable DROP
+        variable RANDAL
+        variable LCAT
+        if {![info exists DROP]} { source -encoding utf-8 [file join $Dir nicktables.tcl] }
+        # A lone surrogate first: the core takes no such text.
+        regsub -all {[\uD800-\uDFFF]} $s "" s
+        set s [Nfkc [string map $SPACES [NickMapped $s]]]
+        regsub -all $DROP $s "" s
+        regsub -all {[\U00010000-\U0010FFFF]} $s "" s
+        # What PRECIS refuses besides, a code point at a time: they are few
+        # once the above is gone.
+        set s [PrepResource $s]
+        while {[regexp {U\+([0-9A-F]{4,6}) } [Precis resource $s] -> hex]} {
+            set s [PrepResource [string map [list [format %c 0x$hex] ""] $s]]
+        }
+        if {[regexp $RANDAL $s]} {
+            if {[regexp $LCAT $s]} { return "" }
+            set chars [split $s ""]
+            set first [lsearch -regexp $chars $RANDAL]
+            set last [expr {[llength $chars] - 1 - [lsearch -regexp [lreverse $chars] $RANDAL]}]
+            set s [string range $s $first $last]
+        }
+    }
+    set s [string range [string trim [regsub -all { {2,}} $s " "] " "] 0 $max-1]
+    # Three bytes at most for a character of the plane.
+    if {[string length $s] * 3 > $MAX_PART} {
+        while {[string length [encoding convertto utf-8 $s]] > $MAX_PART} { set s [string range $s 0 end-1] }
+    }
+    return [string trim $s " "]
 }
 
 # The domain as norm writes it: see the header. With decode 1, as the
@@ -494,6 +589,19 @@ proc jid {cmd args} {
             }
             append out [string range $bytes $at end]
             encoding convertfrom -profile strict utf-8 $out
+        }
+
+        nick-safe {lassign $args text max
+            if {$max eq ""} { set max 200 }
+            if {[::tacky::xmpp::uint $max] in {"" 0}} { error "nick-safe: MAX must be a positive integer, not \"$max\"" }
+            ::jid::NickSafe $text $max
+        }
+
+        nick-fold {lassign $args nick
+            if {[string is ascii $nick]} { return [string tolower $nick] }
+            set nick [::jid::Nfkc [string map $::jid::SPACES [::jid::NickMapped $nick]]]
+            # Folded, a letter may compose anew: once more.
+            ::jid::Nfkc [string map $::jid::NICK_FOLD [string tolower $nick]]
         }
 
         assemble {lassign $args varName

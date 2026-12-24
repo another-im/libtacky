@@ -226,6 +226,10 @@ there is the stores' encryption at rest (SQLCipher, the sealed keyring).
   needs `tacky::core`'s XML and `tacky::crypto`'s randomness): XEP-0420's
   envelope as OMEMO 2 uses it, `wrap`/`serialize`/`parse`/`unwrap`, its
   vectors from Python and QXmpp in `tests/client/fixtures/sce/`.
+  `share.tcl` there (since 1.5.0) reads and writes the files a message
+  shares; message.tcl's readers and SfsNode and StickerNodes stand on it.
+  `nicktables.tcl` is generated (`tools/nicktables.py`, from RFC 3454) and
+  read only when `jid nick-safe` needs it.
   `tacky/xmpp/component/`: the XEP-0114 component host (`tacky::xmpp::component`),
   a handle over one `tacky::xmpp::session` with no client loaded; its README is
   the contract between its files.
@@ -235,7 +239,9 @@ there is the stores' encryption at rest (SQLCipher, the sealed keyring).
 - `tacky/core/`: core's Tcl beside the `tacky::core` extension: the wire
   (`wire.tcl`, `tacky::core::wire`, with the generated `methods.tcl`), the
   store (`storage.tcl`, `tacky::core::storage`, `tacky_store`), the
-  keyring's typed layer (`keyring.tcl`, `tacky::core::keyring`) and the net
+  keyring's typed layer (`keyring.tcl`, `tacky::core::keyring`), the link to
+  a child process in JSON lines (`child.tcl`, `tacky::core::child`, for
+  server-side programs) and the net
   package (`net/net.tcl`, `tacky::core::net`, over the binding's `socket`
   and `tls` commands; `net/http.tcl` was the interim HTTP engine and is
   `tacky/http/`'s history once the library lands).
@@ -318,7 +324,8 @@ there is the stores' encryption at rest (SQLCipher, the sealed keyring).
   beside `tackymedia.so`, whose RUNPATH is `$ORIGIN`, so `_build/ext/media/`
   can move as a unit.
   `embed/`: the host-facing C API (`tacky.h`), the daemon `tackyd.c` that
-  hosts it on stdin/stdout, and `tclimage.tcl`, which zips `tacky/` into the
+  hosts it on stdin/stdout, `tackyd_main.c`, which runs a Tcl program (a host's
+  own extensions: `tackyd.h`), and `tclimage.tcl`, which zips `tacky/` into the
   archive.
 - `schema/tacky.schema.json`: the wire contract. `tools/api/`: its checker and
   generators; the handbook (the signatures from the schema, the prose from

@@ -23,6 +23,7 @@ tacky/core/keyring.tcl: the module files it loads are sourced one by one.
 | component.tcl | the public ensemble; a handle over one `tacky::xmpp::session`; lifecycle and events; `send` with the default `from`; the iq router (ids, pending answers with timeouts, handlers by type and namespace, service-unavailable for the rest); the addressing check; the timers of every file (After/Cancel); the parts' hooks |
 | entity.tcl | the entity: one tacky::type object per handle, the `-client` of the shared modules (below) |
 | disco.tcl | the XEP-0030 responder: identities, features, XEP-0128 forms and items per node for the component's own JID; the entity callback for sub-JIDs |
+| upload.tcl | XEP-0363 slots: the service found, slots asked for, a queue while there is no stream |
 | adhoc.tcl | the XEP-0050 responder: commands by node, sessions, stages, actions, cancel, timeouts, the commands list under disco#items |
 | lease.tcl | `tacky::xmpp::component::lease`, its own package: which instance of a component holds the connection (The lease, below); its file header is its contract |
 | ../pkgIndex.tcl | `package ifneeded tacky::xmpp::component 0.1`, pointing in here (pkgUnknown looks only one level below tacky/) |
@@ -82,7 +83,7 @@ through the entity, never through the client's `jlog` or `tacky emit`.
         ?-max-sessions 1000? ?-max-sessions-per-jid 10? ?-defer-timeout 30000?
         ?-standby 0? ?-warming 0? ?-warming-presence drop|refuse? ?-warming-hold 0?
         ?-warming-text "The service is starting; try again shortly."?
-        ?-answer-policy CMD?
+        ?-answer-policy CMD? ?-addressing deliver|mark|drop?
             -> H (tackycomponentN)
     tacky::xmpp::component connect H      dial; nothing while connecting or connected
     tacky::xmpp::component close H        polite close, no reconnect; `disconnected` follows
@@ -90,17 +91,24 @@ through the entity, never through the client's `jlog` or `tacky emit`.
     tacky::xmpp::component status H       -> dict state connected ready domain server attempt
                                        retry_in_ms last_error link address pending requests sessions
                                        standby warming held
-    tacky::xmpp::component send H NODE    a message, presence or iq
+    tacky::xmpp::component send H NODE ?-queue 0|1?    a message, presence or iq
     tacky::xmpp::component request H NODE -command CB ?-timeout MS?    -> the id
     tacky::xmpp::component reply H REQUEST ?PAYLOAD?
-    tacky::xmpp::component error H REQUEST CONDITION ?-type T? ?-text T? ?-app NODE?
+    tacky::xmpp::component error H REQUEST CONDITION ?-type T? ?-text T? ?-app NODE? ?-uri U?
     tacky::xmpp::component handle H iq get|set NS CMD ?-while-warming 1? | unhandle H iq get|set NS
     tacky::xmpp::component warming H ?BOOL? ?-pass {NS ..}?    -> 1|0
     tacky::xmpp::component handle H message CMD | handle H presence CMD
     tacky::xmpp::component unhandle H message | unhandle H presence
-    tacky::xmpp::component fail CONDITION ?-type T? ?-text TEXT? ?-app NODE?
+    tacky::xmpp::component handler H iq get|set NS | handler H message | handler H presence
+                                          -> the command prefix there is, "" for none
+    tacky::xmpp::component fail CONDITION ?-type T? ?-text TEXT? ?-app NODE? ?-uri U?
     tacky::xmpp::component disco H ...    (disco.tcl, when loaded)
     tacky::xmpp::component adhoc H ...    (adhoc.tcl, when loaded)
+    tacky::xmpp::component upload H ...   (upload.tcl, when loaded)
+
+A process may have any number of these handles, each with its own name, secret
+and server: they share no state, one's end leaves the others as they are, and
+every answer goes out under the name that was asked.
 
 - `new` checks its options and creates the session with `-mode component
   -domain D -password S -host HOST -port PORT -username {} -resource {}
@@ -132,7 +140,20 @@ through the entity, never through the client's `jlog` or `tacky emit`.
   bad-request and ejabberd ends the stream with improper-addressing). A
   missing `from` becomes D; a `from` of D or `local@D`, with or without a
   resource, is kept; any other `from` is an error (a component may not
-  spoof). Queued while not ready, like the session's send.
+  spoof). Queued while not ready, like the session's send, and returns
+  nothing. With `-queue 0` (since 1.5.0) it is for the stream there is now or
+  for none, for a host that keeps a log of its own and sends again by it: 1
+  when the stanza was handed to a ready stream, 0 when it was dropped because
+  there is none, which is so too while a stream is up but not ready yet
+  (`connecting`: the handshake). A stanza that got 1 never goes out on a later
+  stream.
+- **What was written may still be lost.** A component's stream has no stream
+  management (XEP-0198 is a client's), so what was written to a stream that is
+  dying is lost without a word: the end is seen later than it happens. A
+  component that must know asks after what it sent: the server handles a
+  stream in order, so a ping (XEP-0199, a `request` to the server) that is
+  answered says that the server had every stanza written before it. It says
+  nothing of what became of them behind the server.
 - `request`: NODE is an iq get or set with a `to`; its id is minted (16
   random bytes, hex) when it has none. CB is called once as `{*}CB DICT`:
   `{ok 1 node N}` for a result; `{ok 0 condition C type T text TXT node N}`
@@ -150,12 +171,26 @@ through the entity, never through the client's `jlog` or `tacky emit`.
   condition in `urn:ietf:params:xml:ns:xmpp-stanzas`, the optional `<text/>`
   and the application condition node `-app`. The default type is the RFC's
   for the condition (component.tcl's `Conditions`); a condition outside RFC
-  6120 8.3.3 is a Tcl error.
+  6120 8.3.3 is a Tcl error. `-uri U` (since 1.5.0), for `gone` and `redirect`
+  alone, is the new address, written as the condition element's own text
+  (8.3.3.5, 8.3.3.14): a JID, which goes out as its xmpp: URI with what a URI
+  cannot hold escaped, or a URI as it is; anything else is a Tcl error.
 - `handle H iq TYPE NS CMD`: the handler for iq TYPE whose payload (the one
   child element) is in NS; called as `{*}CMD H REQUEST`. It answers with
   `reply`, `error` or `fail`, now or later. One handler per (TYPE, NS); a
   second `handle` replaces it. `handle H message CMD` and `presence CMD`:
   `{*}CMD H NODE`; without one the stanza comes as an event.
+- `handler` (since 1.5.0) reads what `handle` would replace, the package's own
+  handlers too (disco#info, disco#items, commands, whatever a part serves). A
+  host that wants some of a namespace's requests puts its handler there and
+  calls the one there was, as `{*}PREV H REQUEST`, for the rest: that one
+  answers, or raises `fail` for the router to answer by. Read it after
+  whoever else registers (`mucservice serve`), and before your own `handle`.
+- `-addressing` (since 1.5.0) says what becomes of a message or presence whose
+  `to` is not D or `local@D`, with or without a resource, or is missing: the
+  check that requests always have (The addressing rule). `deliver`, the
+  default, hands it over as it is; `mark` hands it over with the key
+  `misaddressed 1` in its node; `drop` drops it, logged at debug.
 
 ## Events: `{*}CB H EVENT`
 
@@ -357,11 +392,11 @@ so a host brings its own backend (a command prefix answering `acquire`,
 ## The error rule
 
 A handler (the host's, a part's or a module's) refuses a request by
-raising `tacky::xmpp::component fail CONDITION ?-type T? ?-text TEXT? ?-app NODE?`
+raising `tacky::xmpp::component fail CONDITION ?-type T? ?-text TEXT? ?-app NODE? ?-uri U?`
 or `::tacky::xmpp::fail` with the same arguments (tacky/xmpp/fail.tcl, the
 rule the client's iq.tcl follows too), which is
 
-    return -code error -errorcode [list TACKY XMPP FAIL $cond $type $text $app] ...
+    return -code error -errorcode [list TACKY XMPP FAIL $cond $type $text $app ?$uri?] ...
 
 (TACKY COMPONENT FAIL, its name before 2026-10-07, is still read). The
 dispatcher answers the request with that iq error. Any other Tcl error in a handler answers
@@ -372,7 +407,8 @@ answered twice. Errors in a message/presence handler are logged at error.
 
 ## The addressing rule (security)
 
-Every inbound iq get/set is checked before dispatch: its `to` must be D, or
+Messages and presences are the host's to check, or `-addressing`'s (Public
+commands). Every inbound iq get/set is checked before dispatch: its `to` must be D, or
 `local@D`, either with or without a resource (prepared JIDs compared). A
 request to any other address (or with none) is answered `bad-request` and
 logged at warn. An iq get/set without exactly one child element is
@@ -418,7 +454,7 @@ one key of a file's own dict). component.tcl's keys:
     server       the server's domain
     opts         {name reconnect request_timeout session_timeout max_sessions
                   max_sessions_per_jid defer_timeout backoff standby
-                  warming_presence warming_hold warming_text answer_policy}
+                  warming_presence warming_hold warming_text answer_policy addressing}
     warming      1 while warming up
     pass         the namespaces answered while warming (`warming -pass`)
     wflags       {TYPE NS} -> 1 : the handlers marked -while-warming
@@ -487,7 +523,7 @@ Every timer of every file goes through After/Cancel, so `destroy` cancels
 them all: after `destroy`, `after info` holds nothing of this handle, and
 nothing of this package once a retired session's grace is over (above).
 
-What component.tcl calls on the parts (PART one of disco, bob, adhoc, in
+What component.tcl calls on the parts (PART one of disco, bob, adhoc, upload, in
 that order), each only when the proc exists:
 
     PART::New H                        at `new`, once the entity exists: the
@@ -522,11 +558,42 @@ is item-not-found again, as if never registered.
     tacky::xmpp::component disco H items LIST|CMD ?-node NODE?
     tacky::xmpp::component disco H entity CMD
     tacky::xmpp::component disco H remove feature VAR ?VAR ..? ?-node NODE?
+    tacky::xmpp::component disco H remove identity CATEGORY TYPE ?-node NODE?
+    tacky::xmpp::component disco H remove form FORM_TYPE ?-node NODE?
+    tacky::xmpp::component disco H remove items ?-node NODE?
     tacky::xmpp::component disco H forget ?-node NODE?
+    tacky::xmpp::component disco H query ?-node NODE? ?-features {VAR ..}?    -> NODE
+    tacky::xmpp::component disco H alias NODE | unalias NODE
+    tacky::xmpp::component disco H serve ping|version|time ?-option V ..? | unserve ping|version|time
 
-- `remove feature` (since 1.5.0) takes features back one by one, whoever
-  registered them; one that is not there is no error. `forget` drops all a
-  node has.
+- `remove` (since 1.5.0) takes registrations back one by one, whoever made
+  them: a feature, the identities of a category and type, the forms whose
+  FORM_TYPE is the one named, a node's items. One that is not there is no
+  error. `forget` drops all a node has.
+- `query` (since 1.5.0) is the `<query/>` D answers now for NODE, as a node,
+  with the features of `-features` among its own: what the ver of a
+  component's own XEP-0115 `<c/>` is made of. `alias` makes NODE answer
+  disco#info as D itself does, for that ver's `node#ver`; `unalias` takes it
+  back. A node nobody registered is a Tcl error.
+- **A disco#info of D that depends on who asks** (a feature for some accounts
+  alone) is made of these two: put a handler of your own before the package's
+  and answer what is yours with `query`; there is no callback for it.
+
+      set prev [tacky::xmpp::component handler $H iq get http://jabber.org/protocol/disco#info]
+      tacky::xmpp::component handle $H iq get http://jabber.org/protocol/disco#info [list onInfo $prev]
+      proc onInfo {prev H req} {
+          set node [xsearch $req query -get @node]
+          if {$node ne "" || ![special $H $req]} { return [{*}$prev $H $req] }
+          tacky::xmpp::component reply $H $req [tacky::xmpp::component disco $H query -features {urn:x}]
+      }
+
+  A request answered so is the host's: `-answer-policy` is asked for those
+  passed on alone.
+- `serve` (since 1.5.0) has the package answer pings, the version (`-name`,
+  `-version`, `-os`, `-allow`) or the time (`-allow`) and advertise it; the
+  options are the disco module's (tacky/xmpp/modules/disco.tcl). With it
+  everything a host does with that module has a public command: `Entity` is the
+  package's own.
 - disco#info answers a node's identities sorted by category, type, lang and
   name (`-lang` is written as `xml:lang`, as caps.tcl writes its own),
   its features sorted and unique, and each form through
@@ -696,6 +763,37 @@ CMD is called once per stage, `{*}CMD H REQ -> STAGE`:
   any) is registered, through the disco module (above), and removed the
   same way once `forget` leaves none.
   Registering a command again under its node replaces its `-features`.
+
+## Upload slots (XEP-0363, since 1.5.0)
+
+    tacky::xmpp::component upload H service {JID ..} ?-allow-http 1?
+    tacky::xmpp::component upload H service      -> {state idle|asking|found|none jid J max N}
+    tacky::xmpp::component upload H slot NAME SIZE TYPE CMD ?-from JID? ?-wait 600000?
+    tacky::xmpp::component upload H limit        -> bytes, "" while unknown or not said
+
+It finds the service and gets slots; it neither fetches nor puts a file.
+
+- `service` names the addresses to ask, in turn, for XEP-0363; the first that
+  advertises it is used, with the largest file its disco#info names. It is
+  looked for at every `ready`, and again for the next slot once five minutes
+  have passed since none was found. Several addresses because of ejabberd's
+  mod_privilege, which drops an iq a component sends to a bare domain it has
+  no privileges at: `{upload.example.org/gw upload.example.org}` asks at a full
+  JID first, which ejabberd's service answers, then at the bare one, which
+  Prosody's does.
+- `slot` calls `{*}CMD RESULT` once, from the event loop:
+  `{ok 1 put URL get URL headers {NAME VALUE ..}}`, or
+  `{ok 0 condition C text T max N}` with `max` the service's bound when that is
+  the reason (`""` otherwise). A file over the bound is refused
+  (`not-acceptable`) without asking. `-from` is who asks, D by default.
+- A slot waits while the stream is down or the service is not found yet, and
+  one lost with its stream is asked for again at the next `ready`, three times
+  in all; after `-wait` ms altogether it is `timeout`. With no service it is
+  `service-unavailable`, and with 1024 waiting `resource-constraint`.
+- Both addresses must be https (`-allow-http 1` lets http pass, for a server of
+  one's own on a closed network), and of the headers only Authorization, Cookie
+  and Expires are handed on, without line ends. Whether to trust the hosts is
+  the caller's to say.
 
 ## Decisions (2026-10-07)
 

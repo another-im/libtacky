@@ -378,7 +378,7 @@ test disco-internal-remove-procs-empty-a-node-back-to-item-not-found {RemoveIden
     list $a [identities $root] [features $root]
 } -result {{cancel item-not-found} {{client bot {} {}}} {http://jabber.org/protocol/disco#info http://jabber.org/protocol/disco#items}}
 
-test component-disco-remove-feature {a feature is taken back on its own, on the root or a node, the rest of the listing left; one not there is no error, and anything but a feature is refused} -body {
+test component-disco-remove-feature {a feature is taken back on its own, on the root or a node, the rest of the listing left; one not there is no error, and what is no registration is refused} -body {
     set H [tacky::xmpp::component new -domain c.x -secret s -host h -command list]
     tacky::xmpp::component disco $H feature urn:a urn:b urn:c
     tacky::xmpp::component disco $H feature urn:a urn:b -node n
@@ -387,7 +387,7 @@ test component-disco-remove-feature {a feature is taken back on its own, on the 
     set mod [::tacky::xmpp::component::disco::Mod $H]
     list [dict get [$mod NodeOf ""] features] [dict get [$mod NodeOf n] features] \
         [catch {tacky::xmpp::component disco $H remove feature} e] $e \
-        [catch {tacky::xmpp::component disco $H remove identity a b} e] $e
+        [catch {tacky::xmpp::component disco $H remove listener a b} e] $e
 } -cleanup {
     tacky::xmpp::component destroy $H
-} -result {urn:b urn:a 1 {feature: at least one VAR is required} 1 {remove: expected feature, got "identity"}}
+} -result {urn:b urn:a 1 {feature: at least one VAR is required} 1 {remove: expected feature, identity, form or items, got "listener"}}

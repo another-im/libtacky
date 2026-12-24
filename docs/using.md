@@ -82,6 +82,33 @@ used, and extra headers and pings are not available.
 with no UI: `tackyd SCRIPT ?ARG ...?`, or the program it carries,
 `tackyd stickers`.
 
+A program with a C extension of its own (since 1.5.0) names it in a table and
+links `dist/tackyd_main.o`, as it is, beside the archive (`embed/tackyd.h`):
+
+    #include "tackyd.h"
+    extern int Mine_Init(Tcl_Interp *);
+    const TackydPackage tackyd_packages[] = {{"Mine", Mine_Init}, {NULL, NULL}};
+
+    c++ -o program packages.o mine.o dist/tackyd_main.o dist/libtacky.a \
+        -pthread -ldl -lz -lm -lrt
+
+`dist/embed-cflags` holds the flags the archive was compiled with, for a host
+that compiles an entry point of its own over `embed/extensions.h`.
+
+### Parts for a gateway
+
+A gateway is a component (`tacky::xmpp::component`,
+tacky/xmpp/component/README.md). Since 1.5.0 the library has the parts most of
+them need, none of which loads a client or a store:
+
+- `jid nick-safe NAME` makes a foreign name into a nick every server routes,
+  `jid nick-fold NICK` gives the form two nicks are the same by.
+- `tacky::xmpp::component upload` finds the server's upload service and gets
+  slots from it.
+- `tacky::xmpp::share::read` and `::nodes` read and write the files a message
+  shares.
+- `tacky::core::child` runs a helper program and speaks JSON lines with it.
+
 ## Storage layout
 
 Three directories, each overridable with `-config-dir`, `-data-dir` and
