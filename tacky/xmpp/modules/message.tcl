@@ -6735,6 +6735,12 @@ tacky::type tacky_message {
             if {!$omemo && [$self MustEncrypt $chatJid]} {
                 dict set LobbyParked $chatJid $oid 1
                 $client omemo ModeWait $chatJid
+                # ModeWait raises while the room has not said; should it
+                # ever return, the line is still not built in the clear
+                # here: it is driven again, and judged by what the room is.
+                $self LobbySoon $chatJid
+                return -code error -errorcode TACKY_OMEMO_NOT_READY \
+                    "what $chatJid is was not known when this was written: not sent without encryption"
             }
         }
         set foreign [ForeignExtra $extra]

@@ -7250,8 +7250,13 @@ tacky::type tacky_omemo {
         if {!$HaveExtension || [catch {jid norm [roomOf $room]} room] || $room eq ""} { return 0 }
         if {[$self ExplicitChoice $room] ne "" || [$self GatewayMemory $room] eq "1"} { return 0 }
         if {[$self IsChannel $room]} { return 0 }
-        # Nor a channel mux knows for what it is, made in the clear.
-        if {![catch {$client has mux} m] && $m && ![catch {$client mux ChannelOf $room} ch] && $ch ne ""} { return 0 }
+        # Nor a channel mux knows for what it is, made in the clear: one
+        # whose record names another address as its room. A room's own
+        # address has a record too, from any disco#info answer of it that
+        # mux was shown (an invitation's, a link's, before muc's join asks),
+        # which says nothing of who reads the room: it waits as any room.
+        if {![catch {$client has mux} m] && $m && ![catch {$client mux ChannelOf $room} ch] && $ch ne ""
+                && ![catch {dict get $ch room} of] && $of ne $room} { return 0 }
         if {![catch {$client anonymous} anon] && $anon} { return 0 }
         # A build or a client without rooms has none to wait for; where muc
         # cannot say, the room is not taken as heard: an error is no

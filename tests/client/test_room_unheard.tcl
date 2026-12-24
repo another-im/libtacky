@@ -608,6 +608,45 @@ test room-unheard-mux-room-on-a-service-never-seen-goes-encrypted {the room turn
         list $out $silent [::t::wire] [expr {[llength [::t::sealedIds]] >= 6}] [::t::clearBodies]
     } -result [list [lrepeat 3 {{} {}}] {0 0} {{} {}} 1 {}]
 
+# A MUX room's disco#info answer as somebody other than muc's join asked
+# it (an invitation's vetting, a link's preview): mux is told, muc is not.
+proc ::t::muxInfo {features} {
+    variable ROOM; variable NS
+    j iq -type result -from $ROOM -id vet-1 {
+        j query -ns http://jabber.org/protocol/disco#info {
+            j identity -category conference -type text -name Lab
+            foreach f [list $NS {*}$features] { j feature -var $f }
+            j x -ns jabber:x:data -type result {
+                j field -var FORM_TYPE -type hidden { j value -body ${NS}#room }
+                j field -var join-model { j value -body invite }
+            }
+            j x -ns jabber:x:data -type result {
+                j field -var FORM_TYPE -type hidden { j value -body ${NS}#channel }
+                j field -var room { j value -body $ROOM }
+                j field -var kind { j value -body text }
+            }
+        }
+    }
+}
+
+test room-unheard-mux-room-s-own-address-that-mux-knows-is-held-too {a MUX room's own address that mux learnt from a disco#info answer muc did not ask (an invitation accepted, a link), never joined here: mux's record of it says nothing of who reads it, so a line and a file written before the join's own answer wait like any room's; the answer says private and they go encrypted. A channel's address mux knows is not held} \
+    {*}$::t::common -body {
+        ::t::people; ::t::up
+        c mux LearnInfo $::t::ROOM [::t::muxInfo $::t::PRIVATE]
+        set known [list [expr {[c mux ChannelOf $::t::ROOM] ne ""}] [c omemo RoomUnheard $::t::ROOM] \
+            [c omemo IsEnabled $::t::ROOM?join]]
+        ::t::joinOut
+        c message send -chat $::t::ROOM?join -body "XYZZY-line lobby"
+        ::t::settle
+        ::t::fileTo XYZZY-file.png
+        set held [list [::t::state "XYZZY-line lobby"] [llength $::t::uploads] [llength [::t::toRoom]]]
+        set ::t::SVCMUX 1
+        ::t::roomSays "" $::t::PRIVATE
+        ::t::joinIn
+        list $known $held [::t::sealed] [::t::clearBodies] \
+            [lmap u $::t::uploads { string is true -strict [dict get $u -encrypt] }] [::t::wire]
+    } -result {{1 1 1} {{pending omemo {}} 0 0} 1 {} 1 {{} {}}}
+
 # -- the order it was seen in ------------------------------------------------------
 
 test room-unheard-line-written-while-the-service-is-silent-leaves-encrypted {as seen live: a fresh device signs in, the room's bookmark joins it, the conference service does not answer; a line is written; then the service answers (members-only, addresses shown) and lets us in: the line leaves under OMEMO, never as a body} \
