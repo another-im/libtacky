@@ -6309,11 +6309,11 @@ test muc-line-typed-while-the-join-is-out-waits-for-it \
 # for an MLS channel): muc LineGate never joins it nor holds its line,
 # and the old session's line held for it goes when the hold lapses.
 test muc-line-to-a-mux-channel-is-mux's \
-    {a line to a MUX channel muc has no join of goes at once, with no muc join, even bookmarked; the old session's line held for it on a fresh stream goes once when the hold lapses, its row not failed} \
+    {a line to a MUX room's own JID muc has no join of goes at once, with no muc join, even bookmarked (a channel is never written to in the clear since 1.5.0-beta1, test_mux); the old session's line held for it on a fresh stream goes once when the hold lapses, its row not failed} \
     {*}$muc_common \
     -body {
         set ch secure@mux.example.com
-        c mux KeepChannel $ch [dict create room proj@mux.example.com kind text requires {https://ns.another.im/mls/0}]
+        c mux KeepChannel $ch [dict create room $ch kind text requires {https://ns.another.im/mls/0}]
         c bookmarks item -jid $ch -autojoin 1 -nick me
         tacky::clock freeze
         muc_stream_up 0

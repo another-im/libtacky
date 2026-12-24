@@ -6946,7 +6946,15 @@ tacky::type tacky_message {
             {share {}} {extra {}} {thread ""} {threadParent ""} {more {}}} {
         set omemo   [expr {$encMode eq "omemo"}]
         set encWire [expr {$omemo && $mode eq "wire"}]
-        if {$mode eq "wire"} { set BuiltLeftOut {} }
+        if {$mode eq "wire"} {
+            set BuiltLeftOut {}
+            # The last gate of them all: nothing in the clear to a MUX
+            # channel kept as encrypted.
+            if {!$omemo && [$self MustEncrypt $chatJid]} {
+                return -code error -errorcode {TACKY_OMEMO_TERMINAL ROOM} \
+                    "$chatJid is encrypted: not sent without encryption"
+            }
+        }
         set foreign [ForeignExtra $extra]
         if {$foreign ne ""} {
             return -code error -errorcode {TACKY_MESSAGE BAD_EXTRA} \
@@ -10050,6 +10058,12 @@ tacky::type tacky_message {
         # The row is gone (`delete`): nothing of it is sent.
         if {$ownRow eq ""} return
         $self RefuseSecret $chatJid "a file"
+        # Uploaded in the clear, and the chat known as an encrypted MUX
+        # channel since: its url goes nowhere.
+        if {$encMode ne "omemo" && [$self MustEncrypt $chatJid]} {
+            $self FailUpload $chatJid $oid $ts "the channel is encrypted; send the file again"
+            return
+        }
         lassign [$self DeriveAddressing $chatJid] msgType toJid
         lassign [RowThread $ownRow] thread threadParent
         # Kept on the row: a forward tells it once the host has let its copy
@@ -10811,6 +10825,23 @@ tacky::type tacky_message {
         set dictEnc [dict getdef $msg encryption ""]
         set encMode [expr {($dbEnc eq "omemo" || $dictEnc eq "omemo") \
             ? "omemo" : ""}]
+        # A line for a MUX channel written before the channel was known as
+        # an encrypted one: it goes by the channel's mode now, never in the
+        # clear. The other way (written as encrypted, the channel in the
+        # clear) it fails `encrypt` below: the user may send it again.
+        if {$encMode eq "" && [$self MustEncrypt $chatJid]} {
+            if {[$self MatrixRoutes $chatJid]} {
+                $self MarkOutgoingFailed $chatJid $oid encrypt 0 "the channel is encrypted with Megolm"
+                return
+            }
+            set encMode omemo
+            if {$dbRow ne ""} {
+                $messagestore setEncryption $chatJid $rowTs omemo
+                dict set dbRow encryption omemo
+                $client emit message <Status> -jid $chatJid -timestamp $rowTs \
+                    -server_status pending -fail_reason "" -encryption omemo
+            }
+        }
         # A row of a 1.3 beta that MLS was to seal, or a Delta Chat send
         # (`openpgp`) that never left: neither is in 1.3, and what the user
         # sent sealed is never sent in the clear on its own; it fails
@@ -10967,7 +10998,7 @@ tacky::type tacky_message {
             # Nor anything into a MUX channel: its service refuses a body
             # without OMEMO (megolm-0 §5.2), and would have read it first
             # (FR13 A1).
-            if {$raw ne "" && [$self IsMuxChannel $chatJid]} {
+            if {$raw ne "" && [$self MustEncrypt $chatJid]} {
                 set why "a channel takes no message without encryption"
                 jlog warn "resend $chatJid oid=$oid: $why"
                 $messagestore setFailText $chatJid [dict get $raw timestamp] $why
@@ -11058,6 +11089,15 @@ tacky::type tacky_message {
     # fails with fail_reason too-large instead of staying pending.
     method WriteOrFail {chatJid oid stanza} {
         $self NoteSendTry $oid
+        # Built in the clear before its MUX channel was known as encrypted
+        # (it waited for the join): made again.
+        if {[$self ClearIntoSealed $chatJid $stanza]} {
+            dict unset PmWaiting $oid
+            $self ClearWired $oid
+            $self RetrySend [dict create chat_jid $chatJid own_id $oid encryption "" reply_id "" reply_to "" \
+                body [xsearch $stanza body -get body]]
+            return
+        }
         # A room's private message, and since 1.3.0 a groupchat line, waits
         # until this client is in the room (PmHeld).
         if {[$self PmHeld $chatJid $oid $stanza]} return
@@ -11183,6 +11223,10 @@ tacky::type tacky_message {
         set chatJid [lindex $chats 0]
         if {[string first / $chatJid] < 0 && ![IsRoomChatJid $chatJid]} { return 0 }
         $self NoteSendTry $oid
+        if {[$self ClearIntoSealed $chatJid $node]} {
+            $self MarkOutgoingFailed $chatJid $oid encrypt 0 "the channel is encrypted now"
+            return 1
+        }
         if {[$self PmHeld $chatJid $oid $node 1]} { return 1 }
         $self MarkWired $oid
         $client write $node
@@ -17452,12 +17496,22 @@ tacky::type tacky_message {
         return ""
     }
 
-    # A MUX channel's own chat, its lobby not (the lobby takes plain text).
-    method IsMuxChannel {chatJid} {
+    # Whether nothing goes to the chat in the clear: a MUX channel (mux
+    # MustEncrypt), its lobby and a clear channel not. No occupant's
+    # private chat is one.
+    method MustEncrypt {chatJid} {
         if {![$client has mux] || [string first / $chatJid] >= 0} { return 0 }
-        if {[catch {jid norm [jid bare [regsub {\?join$} $chatJid ""]]} b]} { return 0 }
-        if {[catch {$client mux ChannelOf $b} c] || $c eq ""} { return 0 }
-        expr {[dict get $c room] ne $b}
+        expr {![catch {$client mux MustEncrypt $chatJid} m] && $m}
+    }
+
+    # Whether STANZA is a line with its words in the clear for a chat that
+    # takes none (MustEncrypt).
+    method ClearIntoSealed {chatJid stanza} {
+        if {[xsearch $stanza body] eq "" || ![$self MustEncrypt $chatJid]} { return 0 }
+        foreach n [dict get $stanza children] {
+            if {[dict get $n tag] eq "encrypted"} { return 0 }
+        }
+        return 1
     }
 
     method SecretChat {chatJid} {

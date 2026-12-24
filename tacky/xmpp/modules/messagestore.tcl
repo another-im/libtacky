@@ -6186,6 +6186,14 @@ tacky::type tacky_messagestore {
               AND encryption=$encryption LIMIT 1)}] > 0}
     }
 
+    # Whether a message of the chat went out or came in encrypted: one that
+    # waits to go, or failed, never did.
+    method wasEncrypted {chatJid} {
+        expr {[One $db {SELECT COUNT(*) FROM (SELECT 1 FROM chat_message
+            WHERE account_id=$account AND chat_jid=$chatJid AND encryption <> ''
+              AND server_status NOT IN ('pending', 'uploading', 'failed') LIMIT 1)}] > 0}
+    }
+
     # Row count, for tests: every row, one chat, one kind.
     method count {{chatJid ""} {kind ""}} {
         One $db {SELECT COUNT(*) FROM chat_message WHERE account_id=$account

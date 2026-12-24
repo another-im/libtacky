@@ -31,6 +31,7 @@ set CMD_NS http://jabber.org/protocol/commands
 
 proc fake_reset {} {
     set ::end_listens 0
+    set ::DEV proj.dev@mux.test.example.com
     set ::handlers {}
     set ::answered {}
     set ::seen {}
@@ -1814,7 +1815,6 @@ test mux-a-dotted-name-elsewhere-is-no-channel \
         lsearch -all -inline [end_marks] team*
     } -result team.x
 
-cleanupTests
 
 # -- the service's own headlines are no stranger's (since 1.3.0-rc7) ----------------
 #
@@ -1888,3 +1888,418 @@ test mux-a-left-voice-channel's-retraction-is-no-stranger \
         }]
         list $a [blocked_from]
     } -result {{} proj.lounge@mux.test.example.com}
+
+# -- clear channels (https://ns.another.im/mux/clear/0, since 1.5.0-beta1) ------
+#
+# The first mode learnt for a channel is kept, and nothing goes in the
+# clear to one ever known as encrypted.
+
+set CLEAR https://ns.another.im/mux/clear/0
+set MGF https://ns.another.im/megolm/0
+
+# One item of a space node: JID of KIND requiring VARS.
+proc clear_item {jid vars {kind text} {ns ""}} {
+    j item -id $jid {
+        j conference -ns urn:xmpp:bookmarks:1 -name x {
+            j extensions {
+                j channel -ns $::NS -kind $kind -position 20
+                j requires -ns [expr {$ns eq "" ? $::NS : $ns}] { foreach v $vars { j feature -var $v } }
+            }
+        }
+    }
+}
+
+# The channel's disco#info as it says it now: ::csay {vars kind room},
+# "" for an info with no #channel form.
+proc clear_service {{vars {}} {kind text}} {
+    set ::csay [list $vars $kind $::ROOM]
+    set ::citems [list [clear_item $::DEV $vars $kind]]
+    on info {apply {{iq p} {
+        set to [xsearch $iq -get @to]
+        if {$to eq $::ROOM} {
+            return [ok [j query -ns http://jabber.org/protocol/disco#info {
+                j identity -category conference -type text -name general
+                j feature -var $::NS
+                j #as-is [form ${::NS}#room {join-model open}]
+                j #as-is [form ${::NS}#channel [list kind text room $::ROOM]]
+            }]]
+        }
+        ok [j query -ns http://jabber.org/protocol/disco#info {
+            j identity -category conference -type text -name dev
+            foreach f [list http://jabber.org/protocol/muc $::NS muc_semianonymous] { j feature -var $f }
+            if {$::csay ne ""} {
+                lassign $::csay vars kind room
+                if {$::CLEAR in $vars} { j feature -var $::CLEAR }
+                j #as-is [form ${::NS}#channel [list kind $kind room $room requires $vars]]
+            }
+        }]
+    }}}
+    on pubsub {apply {{iq p} {
+        ok [j pubsub -ns http://jabber.org/protocol/pubsub {
+            j items -node urn:xmpp:spaces:0 { foreach i $::citems { j #as-is $i } }
+        }]
+    }}}
+}
+
+# item | info: the channel learnt from the room's list or from itself.
+proc clear_learn {how {vars -} {kind text}} {
+    if {$vars ne "-"} { clear_service $vars $kind }
+    if {$how eq "item"} { call channels -room $::ROOM } else { call room -jid $::DEV }
+}
+
+# {encryption OMEMO-channel clear MUC-face-missing must-encrypt}
+proc clear_state {{jid ""}} {
+    if {$jid eq ""} { set jid $::DEV }
+    list [c mux EncryptionOf $jid] [c mux IsOmemoChannel $jid] [c mux IsClearChannel $jid] \
+        [c mux NoMucFace $jid] [c mux MustEncrypt $jid]
+}
+proc conflicts {} { lmap e $::ev(ModeConflict) { list [dict get $e -channel] [dict get $e -kept] [dict get $e -claimed] } }
+proc mode_row {{jid ""}} {
+    [c store] module_get_text [c account_id] mux_mode [list [expr {$jid eq "" ? $::DEV : $jid}]]
+}
+set CLEARED {none 0 1 0 0}
+set SEALED {omemo 1 0 0 1}
+
+foreach how {item info} {
+    test mux-clear-channel-learnt-from-its-$how \
+        {a text channel whose <requires/> names the clear mark is in the clear: listed or described so, no OMEMO channel, joined on its MUC face by a plain presence, nothing missing, kept for the next start} \
+        {*}$m2_env -body {
+            events ModeConflict
+            set r [clear_learn $how [list $CLEAR]]
+            set said [expr {$how eq "item" ? [dict get [lindex $r 0] encryption] : [dict get $r channel encryption]}]
+            set n [llength [c.conn get_written]]
+            c muc join -jid $DEV -nick me
+            list $said [clear_state] [c mux Missing $DEV] [mode_row] [conflicts] \
+                [llength [lsearch -all -inline -glob [lmap s [lrange [c.conn get_written] $n end] {
+                    if {[dict get $s tag] ne "presence"} continue; xsearch $s -get @to }] $DEV/me]]
+        } -result [list none $CLEARED {} clear {} 1]
+}
+
+test mux-without-a-doubtless-mark-a-channel-is-encrypted \
+    {no requirement, an empty or unknown one, the mark beside Megolm's or one we do not know, in a foreign <requires/>, in another case, on a voice, feed or unknown kind: never in the clear} \
+    {*}$m2_env -body {
+        set r {}
+        set items [list \
+            [clear_item proj.a@$SVC {}] [clear_item proj.b@$SVC {{}}] [clear_item proj.c@$SVC urn:x:other] \
+            [clear_item proj.d@$SVC [list $CLEAR $MGF]] [clear_item proj.e@$SVC [list $CLEAR urn:x:other]] \
+            [clear_item proj.f@$SVC [list $CLEAR] text urn:x:not-mux] \
+            [clear_item proj.g@$SVC [string toupper $CLEAR]] [clear_item proj.h@$SVC [list $CLEAR] voice] \
+            [clear_item proj.i@$SVC [list $CLEAR] feed] [clear_item proj.j@$SVC [list $CLEAR] stage] \
+            [clear_item proj.k@$SVC [list $CLEAR/1]]]
+        clear_service
+        set ::citems $items
+        set out [call channels -room $ROOM]
+        lappend r [lsort -unique [lmap ch $out { dict get $ch encryption }]] [llength $out] \
+            [lsort -unique [lmap ch $out { expr {$CLEAR in [dict get $ch requires]} }]] \
+            [lsort -unique [lmap ch $out { c mux MustEncrypt [dict get $ch jid] }]] \
+            [lsort -unique [lmap ch $out { c mux IsClearChannel [dict get $ch jid] }]] \
+            [c mux EncryptionOf proj.d@$SVC]
+        # The channel's own word the same way.
+        foreach {vars kind} [list {} text [list $CLEAR $MGF] text [list $CLEAR urn:x:o] text [list $CLEAR] stage] {
+            c mux KeepChannel $DEV ""
+            lappend r [dict get [clear_learn info $vars $kind] channel encryption]
+        }
+        set r
+    } -result {{megolm omemo} 11 0 1 0 megolm omemo megolm omemo omemo}
+
+foreach how {item info} {
+    test mux-an-encrypted-channel-stays-so-when-its-$how-says-clear \
+        {a channel learnt as encrypted that then says it is clear is an OMEMO channel all the same and the host is told once; also after its record went (a disco#info with no #channel form), a deletion, and at the next start} \
+        {*}$m2_env -body {
+            events ModeConflict
+            clear_learn item {}
+            clear_learn $how [list $CLEAR]
+            clear_learn $how
+            set r [list [clear_state] [conflicts] [mode_row]]
+            # The record gone: still nothing in the clear.
+            clear_service [list $CLEAR]
+            set ::csay ""
+            call room -jid $DEV
+            lappend r [c mux ChannelOf $DEV] [c mux MustEncrypt $DEV] [c omemo IsEnabled $DEV?join]
+            clear_learn $how [list $CLEAR]
+            lappend r [clear_state]
+            # Destroyed and made again under the same JID, in the clear.
+            on destroy {apply {{iq p} { ok }}}
+            clear_service {}
+            call delete_channel -jid $DEV
+            lappend r [c mux ChannelOf $DEV]
+            clear_learn $how [list $CLEAR]
+            lappend r [clear_state]
+            # The next start reads the store.
+            set m [tacky_mux create %AUTO% -client c]
+            lappend r [$m ModeOf $DEV] [$m MustEncrypt $DEV] [$m IsClearChannel $DEV]
+            $m destroy
+            set r
+        } -result [list $SEALED [list [list proj.dev@mux.test.example.com encrypted clear]] encrypted {} 1 1 $SEALED {} $SEALED encrypted 1 0]
+}
+
+test mux-a-clear-channel-that-turns-encrypted-stays-encrypted \
+    {a channel known as clear that later comes without the mark is encrypted from then on, the host told, and never clear again though it says so} \
+    {*}$m2_env -body {
+        events ModeConflict
+        clear_learn info [list $CLEAR]
+        set r [list [clear_state]]
+        clear_learn item {}
+        lappend r [clear_state] [mode_row]
+        clear_learn info [list $CLEAR]
+        clear_learn item [list $CLEAR]
+        lappend r [clear_state] [conflicts]
+    } -result [list $CLEARED $SEALED encrypted $SEALED \
+        {{proj.dev@mux.test.example.com clear encrypted} {proj.dev@mux.test.example.com encrypted clear}}]
+
+test mux-a-channel-from-before-its-mode-was-kept \
+    {a store of 1.4: a channel's record without a mode is encrypted, one that named the clear mark (a requirement 1.4 lacked) is clear; an unreadable mode is encrypted} \
+    {*}$m2_env -body {
+        set store [c store]; set a [c account_id]
+        foreach {jid ch} [list $DEV [list room $ROOM kind text] \
+                proj.old@$SVC [list room $ROOM kind text requires [list $CLEAR]] \
+                proj.bad@$SVC [list room $ROOM kind text requires [list $CLEAR]]] {
+            $store commit [list [::tacky::core::storage::op_module_put_text $a mux_channel [list $jid] $ch]]
+        }
+        $store commit [list [::tacky::core::storage::op_module_put_text $a mux_mode [list proj.bad@$SVC] what]]
+        set r [list [clear_state proj.old@$SVC] [clear_state proj.bad@$SVC]]
+        clear_learn info [list $CLEAR]
+        lappend r [clear_state] [mode_row] [mode_row proj.old@$SVC]
+    } -result {{none 0 1 0 0} {omemo 0 0 0 1} {omemo 1 0 0 1} encrypted clear}
+
+test mux-only-the-channel-s-own-service-says-its-mode \
+    {an item of another domain, a headline from a room we do not follow, another room listing the channel (known or not), a groupchat or a presence of an occupant carrying the mark: nothing learnt} \
+    {*}$m2_env -body {
+        events ModeConflict
+        set evil evil@$SVC
+        clear_service [list $CLEAR]
+        set ::citems [list [clear_item dev@elsewhere.example [list $CLEAR]] [clear_item $DEV [list $CLEAR]]]
+        # Another room's node, the channel not known here yet.
+        set listed [call channels -room $evil]
+        set r [list $listed [c mux ChannelOf $DEV] [mode_row] [c mux ChannelOf dev@elsewhere.example]]
+        foreach from [list $ROOM $evil $DEV stranger@elsewhere.example] {
+            c.conn feed [j message -type headline -from $from {
+                j event -ns http://jabber.org/protocol/pubsub#event {
+                    j items -node urn:xmpp:spaces:0 { j #as-is [clear_item $DEV [list $CLEAR]] }
+                }
+            }]
+        }
+        set mark [list j requires -ns $NS "j feature -var $CLEAR"]
+        c.conn feed [j message -type groupchat -from $DEV/mallory -id m1 { j body -body hi; {*}$mark
+            j channel -ns $::NS -kind text { {*}$mark } }]
+        c.conn feed [j presence -from $DEV/mallory { {*}$mark
+            j channel -ns $::NS -kind text { {*}$mark } }]
+        lappend r [c mux ChannelOf $DEV] [mode_row]
+        # Known as encrypted: another room's list does not move it.
+        clear_learn item {}
+        clear_service [list $CLEAR]
+        call channels -room $evil
+        lappend r [clear_state] [conflicts]
+    } -result [list {} {} {} {} {} {} $SEALED {}]
+
+test mux-a-room-s-own-jid-and-its-channels-do-not-change-places \
+    {the lobby claimed as a clear channel by another room is not taken; an encrypted channel that says it is a room of its own (whose lobby is in the clear) takes nothing in the clear, and the host is told} \
+    {*}$m2_env -body {
+        events ModeConflict
+        clear_service
+        set ::citems [list [clear_item $ROOM [list $CLEAR]]]
+        set r [list [call channels -room evil@$SVC] [c mux ChannelOf $ROOM]]
+        call room -jid $ROOM
+        lappend r [c mux EncryptionOf $ROOM] [mode_row $ROOM]
+        clear_learn info {}
+        set ::csay [list {} text $DEV]
+        call room -jid $DEV
+        lappend r [c mux MustEncrypt $DEV] [c mux EncryptionOf $DEV] [c omemo IsEnabled $DEV?join] [conflicts]
+    } -result {{} {} none {} 1 omemo 1 {{proj.dev@mux.test.example.com encrypted clear}}}
+
+test mux-a-channel-s-address-not-learnt-yet-takes-nothing-in-the-clear \
+    {room.chan@service of a service known as a MUX one, joined by MUC before anything said what it is: encrypted until its own disco#info says clear; a dotted room elsewhere is as any room} \
+    {*}$m2_env -body {
+        clear_learn item {}
+        set new proj.new@$SVC
+        set r [list [c mux MustEncrypt $new] [c mux ChannelOf $new] [c omemo IsEnabled $new?join] \
+            [c mux MustEncrypt team.x@conference.example.org] [c mux MustEncrypt other@$SVC]]
+        clear_service [list $CLEAR]
+        call room -jid $new
+        lappend r [clear_state $new]
+    } -result {1 {} 1 0 0 {none 0 1 0 0}}
+
+test mux-a-chat-encrypted-before-it-was-known-as-a-channel \
+    {OMEMO switched on for the room, or a message that came encrypted, before mux knew the channel: its first word that it is clear is not taken; a line only waiting to go says nothing} \
+    {*}$m2_env -body {
+        events ModeConflict
+        set a proj.a@$SVC; set b proj.b@$SVC; set w proj.w@$SVC
+        c setting set -key omemo.enabled.$a -value 1
+        foreach {jid status own} [list $b "" "" $w pending o1] {
+            c message messagestore store [list [dict create timestamp 1700000000000000 chat_jid $jid?join \
+                from_jid $jid from_resource x body hi server_id [expr {$own eq "" ? "s1" : ""}] own_id $own raw_xml "" \
+                server_status $status encryption omemo]]
+        }
+        clear_service
+        set ::citems [list [clear_item $a [list $CLEAR]] [clear_item $b [list $CLEAR]] [clear_item $w [list $CLEAR]]]
+        call channels -room $ROOM
+        list [clear_state $a] [clear_state $b] [clear_state $w] [llength [conflicts]]
+    } -result [list $SEALED $SEALED $CLEARED 2]
+
+test mux-a-renamed-encrypted-channel-stays-encrypted \
+    {an encrypted channel renamed, by us (update_channel -slug) or by the service (its old address redirecting), is encrypted under its new address whatever that says; another domain's address is not taken} \
+    {*}$m2_env -body {
+        clear_learn item {}
+        on update {apply {{iq p} { ok }}}
+        call update_channel -jid $DEV -slug Fresh
+        set r [list [mode_row proj.fresh@$SVC]]
+        foreach to [list proj.moved@$SVC proj.moved@elsewhere.example] {
+            c mux LearnInfo $DEV [j iq -type error -from $DEV {
+                j error -type modify { j redirect -ns urn:ietf:params:xml:ns:xmpp-stanzas -body xmpp:$to?join }
+            }]
+            lappend r [mode_row $to]
+        }
+        clear_service [list $CLEAR]
+        call room -jid proj.moved@$SVC
+        lappend r [clear_state proj.moved@$SVC]
+    } -result [list encrypted encrypted {} $SEALED]
+
+test mux-the-host-sees-the-mode-before-the-first-message \
+    {the chat entry of a clear channel, of an encrypted one and of the lobby say their encryption once the room's list was read, and a change of it is published} \
+    {*}$m2_env -body {
+        clear_service
+        set ::citems [list [clear_item $ROOM {}] [clear_item $DEV [list $CLEAR]] [clear_item proj.b@$SVC {}] [clear_item proj.m@$SVC [list $MGF]]]
+        foreach jid [list $ROOM $DEV proj.b@$SVC proj.m@$SVC room@muc.example.org] {
+            c bookmarks Put [dict create jid $jid name x autojoin 1 nick "" password "" extensions_xml ""]
+        }
+        set ::told {}
+        c bus subscribe ::clear_test mux:<Channel> {apply {{args} { lappend ::told [dict get $args -jid] }}}
+        set rows [lmap ch [call channels -room $ROOM] { dict get $ch encryption }]
+        c bus unsubscribe ::clear_test
+        set modes {}
+        foreach e [c chatlist get] { dict set modes [jid username [dict get $e jid]] [dict getdef $e mux_encryption -] }
+        list $rows [lmap k {proj proj.dev proj.b proj.m room} { dict get $modes $k }] [expr {$DEV in $::told}]
+    } -result {{none none omemo megolm} {none none omemo megolm -} 1}
+
+# The service making the channel asked for, its disco#info then as VARS says.
+proc clear_makes {vars {kind text}} {
+    clear_service $vars $kind
+    on create-channel {apply {{iq p} {
+        ok [j created -ns $::NS -room $::ROOM { j channel -jid $::DEV -kind text -name dev }]
+    }}}
+}
+
+test mux-create-a-clear-channel-is-verified \
+    {create_channel -encryption none sends the mark and answers once the channel itself says it is clear, its encryption filled in; -encryption omemo the same the other way; without -encryption nothing more is asked} \
+    {*}$m2_env -body {
+        clear_makes [list $CLEAR]
+        set r [call create_channel -room $ROOM -slug dev -encryption none]
+        set out [list [submitted [Payload [asked create-channel]]] [dict get [lindex [dict get $r channels] 0] encryption] \
+            [llength [dict get $::seen info]] [clear_state]]
+        set ::DEV proj.two@$SVC
+        clear_makes {}
+        set r [call create_channel -room $ROOM -slug two -encryption omemo]
+        lappend out [submitted [Payload [asked create-channel]]] [dict get [lindex [dict get $r channels] 0] encryption]
+        set n [llength [dict get $::seen info]]
+        set r [call create_channel -room $ROOM -slug three]
+        lappend out [expr {[llength [dict get $::seen info]] - $n}] [dict exists [lindex [dict get $r channels] 0] encryption]
+    } \
+      -result [list [list slug dev requires $CLEAR] none 1 $CLEARED {slug two} omemo 0 0]
+
+test mux-create-a-channel-made-otherwise-is-a-mismatch \
+    {the service makes another mode than asked: an error naming the channel and what it is; asked for as encrypted it stays encrypted here; a channel that does not say is unknown} \
+    {*}$m2_env -body {
+        clear_makes {}
+        set r [list [call create_channel -room $ROOM -slug dev -encryption none] [clear_state]]
+        set ::DEV proj.two@$SVC
+        clear_makes [list $CLEAR]
+        lappend r [call create_channel -room $ROOM -slug two -encryption omemo] [clear_state]
+        set ::DEV proj.three@$SVC
+        clear_makes {}
+        on info {apply {{iq p} { list error service-unavailable }}}
+        lappend r [call create_channel -room $ROOM -slug three -encryption none] [c mux MustEncrypt $::DEV]
+    } \
+      -result [list "ERROR: mode_mismatch\nproj.dev@mux.test.example.com\nomemo" $SEALED \
+          "ERROR: mode_mismatch\nproj.two@mux.test.example.com\nnone" $SEALED \
+          "ERROR: mode_mismatch\nproj.three@mux.test.example.com\nunknown" 1]
+
+test mux-create-a-clear-channel-refused \
+    {-encryption none with a kind but text, or beside a requirement, and omemo with another mode's, are refused before anything is sent; a service of before clear channels is said in words; its own text otherwise} \
+    {*}$m2_env -body {
+        clear_makes [list $CLEAR]
+        set r {}
+        foreach args [list {-kind voice -encryption none} {-kind feed -encryption none} \
+                [list -kind voice -requires $CLEAR] [list -requires $MGF -encryption none] \
+                {-requires urn:x:o -encryption none} [list -requires $CLEAR -encryption omemo] \
+                [list -requires $MGF -encryption omemo] {-encryption plain}] {
+            lappend r [catch {c mux create_channel -room $ROOM -slug dev {*}$args {*}[capture]} e o] [dict get $o -errorcode]
+        }
+        fake_run
+        set r [list [lsort -unique $r] [llength [dict getdef $::seen create-channel {}]]]
+        on create-channel {apply {{iq p} { list error bad-request "requires: unknown" }}}
+        lappend r [call create_channel -room $ROOM -slug dev -encryption none]
+        on create-channel {apply {{iq p} { list error not-acceptable "Not in this room" }}}
+        lappend r [call create_channel -room $ROOM -slug dev -encryption none]
+        # The mark among the requirements is the same wish.
+        clear_makes {}
+        lappend r [call create_channel -room $ROOM -slug dev -requires [list $CLEAR]]
+    } -result [list {1 {TACKY MUX MODE}} 0 {ERROR: This service makes no unencrypted channels} {ERROR: Not in this room} \
+        "ERROR: mode_mismatch\nproj.dev@mux.test.example.com\nomemo"]
+
+test mux-a-channel-s-mode-is-not-updated \
+    {update_channel -requires that would add or take the clear mark is refused before anything is sent; keeping it is sent} \
+    {*}$m2_env -body {
+        on update {apply {{iq p} { ok }}}
+        set r {}
+        clear_learn item {}
+        lappend r [call update_channel -jid $DEV -requires [list $CLEAR]]
+        set ::DEV proj.two@$SVC
+        clear_learn item [list $CLEAR]
+        lappend r [call update_channel -jid $::DEV -requires {}] [llength [dict getdef $::seen update {}]] \
+            [call update_channel -jid $::DEV -requires [list $CLEAR]] [llength [dict getdef $::seen update {}]]
+    } -result {{ERROR: mux update_channel: a channel's encryption is chosen when it is made} {ERROR: mux update_channel: a channel's encryption is chosen when it is made} 0 {} 1}
+
+test mux-we-say-that-we-know-clear-channels \
+    {our caps name the clear mark, so the <c/> of the native join does; a client without it has another ver} \
+    {*}$m2_env -body {
+        joined_answer
+        call join -room $ROOM
+        set ver [xsearch [Payload [asked join]] c -get @ver]
+        set in [expr {$CLEAR in [dict get [c caps own] features]}]
+        c caps removeFeature $CLEAR
+        call join -room $ROOM
+        list $in [expr {$ver ne ""}] [expr {$ver ne [xsearch [Payload [asked join]] c -get @ver]}]
+    } -result {1 1 1}
+
+test mux-a-clear-channel-is-a-plain-room \
+    {a clear channel with no native side at all (every MUX iq refused): joined by a plain MUC presence, a line and one in a thread go as in any room, in the clear; Megolm is refused there} \
+    {*}$m2_env -body {
+        clear_learn info [list $CLEAR]
+        foreach t {join permissions pubsub} { dict unset ::handlers $t }
+        c muc join -jid $DEV -nick me
+        fake_run
+        set occ {{nick self} {
+            c.conn feed [j presence -from $::DEV/$nick {
+                j x -ns http://jabber.org/protocol/muc#user {
+                    j item -affiliation member -role participant
+                    if {$self} { j status -code 110 }
+                }
+            }]
+        }}
+        apply $occ bob 0
+        apply $occ me 1
+        fake_run
+        set n [llength [c.conn get_written]]
+        c message send -chat $DEV?join -body one
+        c message send -chat $DEV?join -body two -thread t1
+        update
+        set lines [lmap s [lrange [c.conn get_written] $n end] {
+            if {[dict get $s tag] ne "message" || [xsearch $s body] eq ""} continue; set s }]
+        set shapes [lmap s $lines { list [xsearch $s -get @type] [xsearch $s body -get body] \
+            [xsearch $s thread -get body] [llength [xsearch $s encrypted]] }]
+        list [c muc is_joined -jid $DEV] $shapes [c message OutgoingEncMode $DEV?join groupchat] \
+            [catch {c omemo set_enabled -jid $DEV -value 1} e o] [dict get $o -errorcode] \
+            [dict get [c matrix NativeFacts $DEV?join] reason]
+    } -match glob -result {1 {{groupchat one {} 0} {groupchat two t1 0}} {} 1 {OMEMO ROOM_NOT_ELIGIBLE*clear_channel*} clear_channel}
+
+test mux-an-accounts-modes-go-with-it \
+    {account remove takes the kept modes with the account's store} \
+    {*}$m2_env -body {
+        clear_learn item {}
+        set s [c store]; set a [c account_id]
+        set before [mode_row]
+        $s commit [list [::tacky::core::storage::op_account_remove $a]]
+        list $before [$s module_get_text $a mux_mode [list $DEV]]
+    } -result {encrypted {}}
+
+cleanupTests

@@ -7332,7 +7332,8 @@ tacky::type tacky_muc {
         if {[$self MembersHome $roomJid] eq ""} { return 0 }
         if {[catch {$client has mux} m] || !$m} { return 0 }
         expr {(![catch {$client mux IsMuxRoom $roomJid} r] && $r)
-            || (![catch {$client mux IsOmemoChannel $roomJid} c] && $c)}
+            || (![catch {$client mux IsOmemoChannel $roomJid} c] && $c)
+            || (![catch {$client mux IsClearChannel $roomJid} c] && $c)}
     }
 
     # Whether some MUX room or channel we hold marked $real a guest

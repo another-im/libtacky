@@ -1692,6 +1692,7 @@ tacky::type tacky_omemo {
         $client bus subscribe $self muc:<RoomInfo>  [mymethod OnMucRoomInfo]
         $client bus subscribe $self muc:<PrivacyChanged> [mymethod OnMucPrivacy]
         $client bus subscribe $self muc:<MembersChanged> [mymethod OnMucMembers]
+        $client bus subscribe $self mux:<Channel> [mymethod OnMuxChannel]
         # Each of a room's people (muc people) with their keys.
         catch {
             $client muc AddPersonField keys [mymethod PersonKeys]
@@ -7303,7 +7304,7 @@ tacky::type tacky_omemo {
         if {[dict exists $Rooms $room]} { return 1 }
         if {![catch {$client muc IsKnown $room} known] && $known} { return 1 }
         # A MUX channel known from its room's node, never joined yet.
-        if {[$self IsChannel $room]} { return 1 }
+        if {[$self IsChannel $room] || [$self IsClear $room]} { return 1 }
         if {![catch {$client bookmarks Row $room} bm] && $bm ne ""} { return 1 }
         # One followed over MUC/Sub alone: a private message to its occupant is
         # no contact's full JID, to be parked for OMEMO keys the room has none of.
@@ -7355,6 +7356,9 @@ tacky::type tacky_omemo {
     #                     the text to its network and could not read it
     #                     encrypted, so OMEMO is impossible there, as in a
     #                     1:1 chat with a gateway's user
+    #   clear_channel     a MUX channel made without encryption (mux
+    #                     IsClearChannel, since 1.5.0-beta1): never encrypted
+    #                     into, whatever was chosen or its privacy is
     # The room's privacy is the muc module's (RoomReasons: from its
     # disco#info this connection, else from what it last said, so a message
     # written to a private room before the join is encrypted and waits for
@@ -7362,14 +7366,30 @@ tacky::type tacky_omemo {
     method RoomReasons {room} {
         if {[catch {$client muc RoomReasons $room} reasons]} { set reasons {unknown} }
         if {[$self IsGatewayRoom $room]} { lappend reasons gateway }
+        if {[$self IsClear $room]} { lappend reasons clear_channel }
         return $reasons
     }
 
     # Whether $room is a MUX channel other than a room's lobby (mux
-    # IsOmemoChannel; the OM round's ruling, 2026-11-28): an OMEMO room
+    # SealedByOmemo; the OM round's ruling, 2026-11-28): an OMEMO room
     # that cannot be switched off, whose sends never go in the clear.
     method IsChannel {room} {
-        expr {![catch {$client has mux} m] && $m && ![catch {$client mux IsOmemoChannel $room} c] && $c}
+        expr {![catch {$client has mux} m] && $m && ![catch {$client mux SealedByOmemo $room} c] && $c}
+    }
+
+    # A MUX channel in the clear (mux IsClearChannel).
+    method IsClear {room} {
+        expr {![catch {$client has mux} m] && $m && ![catch {$client mux IsClearChannel $room} c] && $c}
+    }
+
+    # A MUX channel learnt, or its mode changed: what waited to know goes
+    # on (or fails), and the host hears of the switch.
+    method OnMuxChannel {args} {
+        set room [roomOf [dict get $args -jid]]
+        if {$room eq "" || !$HaveExtension} return
+        if {[dict exists $ChannelWaits $room] && [$self IsClear $room]} { $self ChannelWaitDone $room }
+        $self WakeRoom $room
+        if {[dict exists $Rooms $room]} { $self EmitRoomStatus $room }
     }
 
     # Whether a gateway serves $room, as last known (RoomGateway).
@@ -9376,7 +9396,7 @@ tacky::type tacky_omemo {
         if {!$HaveExtension} { return 0 }
         if {[$self IsRoom $chatJid]} {
             set room [roomOf $chatJid]
-            if {[$self IsChannel $room]} { return 0 }
+            if {[$self IsChannel $room] || [$self IsClear $room]} { return 0 }
             return [expr {"gateway" in [$self RoomReasons $room]
                           && [$self ExplicitChoice $room] eq ""}]
         }
@@ -9621,6 +9641,10 @@ tacky::type tacky_omemo {
                         "This channel is end-to-end encrypted ($room); OMEMO cannot be switched off"
                 }
                 return 1
+            }
+            if {$v && "clear_channel" in $reasons} {
+                return -code error -errorcode [list OMEMO ROOM_NOT_ELIGIBLE {*}$reasons] \
+                    "This channel is not encrypted ($room); a channel's encryption is chosen when it is made"
             }
             if {$v && "gateway" in $reasons} {
                 return -code error -errorcode [list OMEMO ROOM_NOT_ELIGIBLE {*}$reasons] \

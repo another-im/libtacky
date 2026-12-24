@@ -33,6 +33,18 @@ Security
   shows it as an empty message.
 
 Added
+- **Unencrypted channels in MUX rooms.** A room can have text channels
+  without end-to-end encryption, chosen when a channel is made
+  (`mux create_channel -encryption none`, `https://ns.another.im/mux/clear/0`)
+  and never changed after; any XMPP client joins one as an ordinary group
+  chat. `MuxChannel.encryption`, `MuxChannelInfo.encryption` and
+  `ChatEntry.mux_encryption` say how a channel's messages go before the
+  first one is written, for the host to show. A channel once known as
+  encrypted never gets a message in the clear here, whatever its service
+  says later, also when it is deleted and made again under the same
+  address; `mux <ModeConflict>` tells the host. A voice channel is never
+  without media encryption. The mode asked for is checked with the service
+  after the channel is made (`mode_mismatch`).
 - **Named, sealed pushes on a Prosody server through push.another.im.** An
   account whose server runs a mod_apush (anotherim-server's
   `prosody/mod_apush`, beside Prosody's mod_cloud_notify) and names
@@ -171,6 +183,10 @@ Changed
   muted is left as it is.
 
 Fixed
+- **A line written before a MUX channel was known as encrypted no longer goes
+  in the clear.** It is sent by the channel's mode at that moment; the same
+  for a channel's address on a MUX service that has not said what it is, and
+  for a channel with requirements this client does not know.
 - **An edit in a room tells the reader only of what newly concerns
   them (the app's issue #287).** A peer's correction that made a
   message read already unread again (late, or a rewrite) counted it as
