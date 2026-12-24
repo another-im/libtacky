@@ -540,6 +540,13 @@ namespace eval ::test::catchup_e2e {
         return $Room
     }
 
+    # The room kept when nobody is in it, set by its owner $c.
+    proc persistent {c room} {
+        set form [wait_call $c muc get_config -jid $room]
+        wait_call $c muc set_config -jid $room \
+            -form [::tacky::forms::apply $form {muc#roomconfig_persistentroom 1}]
+    }
+
     proc joined {c room} { expr {![catch {$c muc is_joined -jid $room} j] && $j} }
 
     proc join {c room nick} {
@@ -860,7 +867,8 @@ namespace eval ::test::catchup_e2e {
 
     # Every one of $want in the room's chat on $c once, no hole: {missing
     # doubled holes}.
-    proc roomCheck {c room want} {
+    # {missing doubled} of the bodies $want in $c's store of the room.
+    proc roomMissing {c room want} {
         set missing 0
         set doubled 0
         set rows [$c message messagestore rows $room?join]
@@ -870,6 +878,11 @@ namespace eval ::test::catchup_e2e {
             if {$n == 0} { incr missing }
             if {$n > 1} { incr doubled }
         }
+        list $missing $doubled
+    }
+
+    proc roomCheck {c room want} {
+        lassign [roomMissing $c $room $want] missing doubled
         set holes [llength [$c message messagestore hole list $room?join]]
         if {$holes && [server] eq "openfire"} {
             # Openfire's room archive names a message by its log's numeric
@@ -1096,6 +1109,11 @@ namespace eval ::test::catchup_e2e {
         on $A
         on $C
         set room [newRoom]
+        # The restart takes both accounts out of the room at once, and a
+        # room that is not persistent ends with its last occupant, its
+        # archive with it: the join after would make a new, empty one, and
+        # what the walk had not read yet would be nowhere to be had.
+        if {$how eq "restart"} { persistent [c $C] $room }
         set a [c $A]
         $a conn configure -backoff {50 100 200 400}
         join $a $room e2ea
@@ -1120,14 +1138,25 @@ namespace eval ::test::catchup_e2e {
                     $::test::catchup_e2e::Kills cuts, ready [[c $A] conn isReady], synced [synced [c $A] $room]"
             }
         } else {
-            # A fresh bind halfway through the room's walk: the app killed
-            # and started again on its store.
+            # A fresh bind halfway through the room's catch-up: the app
+            # killed at the moment its newest page is stored (the peek,
+            # whose bracket closes first), the walk through what is below
+            # still to come, and started again on its store. Waited for by
+            # vwait: a poll let the walk end before the kill, most times.
+            variable Listeners
+            variable TIMEOUT
+            set v [namespace current]::_peeked[incr [namespace current]::Seq]
+            lappend Listeners [tacky listen message <CatchupDone> -acc $A -jid $room?join \
+                [list apply {{v args} { set $v 1 }} $v]]
+            set late [after $TIMEOUT [list set $v 0]]
             tacky account enable -acc $A
-            waitUntil {[[::test::catchup_e2e::c $::test::catchup_e2e::A] conn isReady]}
-            if {![joined $a $room]} { join $a $room e2ea }
-            atPage $A 2 { set ::test::catchup_e2e::restart 1 }
-            set ::test::catchup_e2e::restart 0
-            waitUntil {$::test::catchup_e2e::restart}
+            vwait $v
+            after cancel $late
+            if {![set $v]} { error "the room's newest page never came" }
+            set left [lindex [roomMissing $a $room $said] 0]
+            if {!$left || ![llength [$a message messagestore hole list $room?join]]} {
+                error "not killed mid-way: $left of [llength $said] still to come"
+            }
             catch {tacky destroy}
             $proxy kill
             server_tacky {*}$Profile
@@ -1135,6 +1164,8 @@ namespace eval ::test::catchup_e2e {
             set a [c $A]
             if {![joined $a $room]} { join $a $room e2ea }
             waitUntil {[::test::catchup_e2e::synced $a $room]} 120000
+            # The owner back, for the cleanup's destroy of the room.
+            on $C
         }
         roomCheck [c $A] $room [concat $heard $said]
     }
@@ -1152,7 +1183,7 @@ namespace eval ::test::catchup_e2e {
         } -result {0 0 0}
 
     test catchup-e2e-room-fresh-bind-mid-walk \
-        {back after a room said 70 messages, the app killed during the room's walk and started again on its store (a fresh bind): every message once, no hole} \
+        {back after a room said 70 messages, the app killed with the room's newest page stored and its walk to come, and started again on its store (a fresh bind): every message once, no hole} \
         -constraints {withServer} {*}$common -body {
             roomAway restart
         } -result {0 0 0}
