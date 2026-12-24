@@ -2916,7 +2916,7 @@ foreach {name sids} {archive-id {s1 s2 s3} no-archive-id {{} {} {}}} {
         }] -result {{{not_for_us 0} {not_for_us 1} {not_for_us 1}} 3 0}
 }
 
-# -- Calls from strangers on a locked device (1.5.0-beta2) --------------------
+# -- Calls from strangers on a locked device (1.5.0-rc1) --------------------
 
 # What $c did with calls, in order of kind: {<Incoming> sids, the sids it
 # answered <ringing/>, whom message <Blocked> named, the roster gets sent}.

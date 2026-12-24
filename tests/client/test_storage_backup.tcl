@@ -130,7 +130,7 @@ test storage-backup-plain-then-sealed-beside-a-live-writer \
     } -result {0 ok 0 ok {waited waited}}
 
 test storage-backup-carries-the-encrypted-mux-channels-alone \
-    {since 1.5.0-beta1: a MUX channel kept as encrypted is so after a restore; one kept as clear is not written, and a document that says one is clear is not taken: it is learnt again from its service; since 1.5.0-beta2 a lobby's mode too, and the domains known as MUX services} \
+    {since 1.5.0-beta1: a MUX channel kept as encrypted is so after a restore; one kept as clear is not written, and a document that says one is clear is not taken: it is learnt again from its service; since 1.5.0-rc1 a lobby's mode too, and the domains known as MUX services} \
     -setup {
         backuptest_stub_tacky
         lassign [backuptest_newdirs] cfg data cache

@@ -1,10 +1,10 @@
-# A room that has never said what it is on this device (since 1.5.0-beta2),
+# A room that has never said what it is on this device (since 1.5.0-rc1),
 # seen from the wire.
 #
 # A fresh device of an account knows a room by its bookmark alone: nothing
 # stored says whether it is a private room (members-only, every address
 # shown: OMEMO on by default), an encrypted MUX lobby, or a public room.
-# Until 1.5.0-beta2 what was written before the room's first disco#info
+# Until 1.5.0-rc1 what was written before the room's first disco#info
 # was stamped in the clear, its files went up unencrypted, and the line
 # left so once the room had us. Now such a room is pending as a MUX lobby
 # whose mode is not known (test_mux_lobby.tcl, whose harness this suite

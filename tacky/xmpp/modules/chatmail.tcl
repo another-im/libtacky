@@ -263,7 +263,7 @@ tacky::type tacky_chatmail {
     # which neither a record's key nor a room's address may lose. The record
     # lies under the id's exact escape (jid escape_exact: a capital is \xx),
     # and the room's local part is that escape too (RoomLocal). Until
-    # 1.5.0-beta2 both were the id in lower case, so that two ids differing
+    # 1.5.0-rc1 both were the id in lower case, so that two ids differing
     # in case were one group: a record written so is still read, for the id
     # it names alone, and its room keeps the address its rows are under.
     method GroupKey {gid} {
@@ -527,7 +527,7 @@ tacky::type tacky_chatmail {
         set node [jid username $b]
         if {![$self IsGateway [jid domain $b]]} { return "" }
         # The id the local part stands for, in its one spelling (RoomLocal);
-        # a room of before 1.5.0-beta3, whose address is its id in lower
+        # a room of before 1.5.0-rc1, whose address is its id in lower
         # case, is known by its record.
         if {[catch {jid unescape_exact $node} id] || [jid escape_exact $id] ne $node
                 || ![::tacky::xmpp::chatmail::groups idOk $id]} { return "" }
@@ -621,7 +621,7 @@ tacky::type tacky_chatmail {
     }
 
     # The domain the room of group GID is at: the one its record names; for
-    # a record of before 1.5.0-beta3, which names none, the gateway a chat
+    # a record of before 1.5.0-rc1, which names none, the gateway a chat
     # of it is kept under; else the account's own, or FALLBACK while that
     # is not known.
     method GroupDomain {gid {fallback ""}} {

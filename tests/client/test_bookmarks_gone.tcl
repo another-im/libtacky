@@ -155,7 +155,7 @@ test bookmarks-gone-autojoin-joins-on-any-other-error \
         g_presences $ROOM
     } -result [list $ROOM/me]
 
-# mux-0 §4.3 (since 1.5.0-beta2): a service may make a room of any join.
+# mux-0 §4.3 (since 1.5.0-rc1): a service may make a room of any join.
 proc g_self {room args} {
     c.conn feed [j presence -from $room/me {*}$args {
         j x -ns http://jabber.org/protocol/muc#user {

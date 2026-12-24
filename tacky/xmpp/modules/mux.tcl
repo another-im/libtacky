@@ -36,12 +36,12 @@ if 0 {
             meeting's (-template meeting) with its invite link (invite).
             Without -encryption the service decides: since its 0.4 a private
             group's lobby is encrypted, which shows every member's address
-            to every member. With it (since 1.5.0-beta2) the policy is asked
+            to every member. With it (since 1.5.0-rc1) the policy is asked
             first: a service without encrypted lobbies refuses omemo, and a
             room made otherwise is the error "mode_mismatch\nROOM\nSAID"
         mux lobby_choice -room R -choice encrypt|clear|dismiss
                                             -> what is left to ask: "" or
-            required (since 1.5.0-beta2, see <LobbyChoice>)
+            required (since 1.5.0-rc1, see <LobbyChoice>)
         mux create_channel -room R -slug S ?-name? ?-kind? ?-privacy?
             ?-hats? ?-category? ?-position? ?-requires {FEATURE ..}?
             ?-encryption omemo|none? ?-voice_*? ?-rotation_period_ms? ?-rotation_period_msgs?
@@ -115,7 +115,7 @@ if 0 {
                                           1.5.0): through mux leave or mux
                                           destroy, or by somebody else's hand,
                                           heard live in the lobby or from the
-                                          room (since 1.5.0-beta2) or found at
+                                          room (since 1.5.0-rc1) or found at
                                           the next connection, and confirmed
                                           by the service either way; the
                                           room's bookmarks are removed by
@@ -138,7 +138,7 @@ if 0 {
                                           went has level none
         <ModeConflict> -room R -channel C -kept K -claimed K
                                           since 1.5.0-beta1 (a room's own
-                                          lobby since 1.5.0-beta2, C the
+                                          lobby since 1.5.0-rc1, C the
                                           room, only when known as
                                           encrypted): the channel says
                                           it is clear and was known as
@@ -150,7 +150,7 @@ if 0 {
                                           under the same JID in the clear
                                           stays encrypted here, and its sends
                                           fail rather than go in the clear
-        <LobbyChoice> -room R -state S    since 1.5.0-beta2: a room this
+        <LobbyChoice> -room R -state S    since 1.5.0-rc1: a room this
                                           device knew as a plain MUC one, and
                                           encrypted in, is a MUX room whose
                                           lobby is not encrypted. ask: we go
@@ -179,7 +179,7 @@ if 0 {
                                           so a host may see one change
                                           twice. Every device of a member's
                                           follows the node (since
-                                          1.5.0-beta2, Follow), from when the
+                                          1.5.0-rc1, Follow), from when the
                                           service first says here that we are
                                           one; before, only the one that
                                           joined or created the room. With
@@ -211,7 +211,7 @@ if 0 {
             says otherwise, and an address that is pending
         $client mux ModePending $jid        -> 1 for an address on a MUX
             service, a room's or a channel's, that has not said its mode
-            (since 1.5.0-beta2). Asked as room?join wherever $jid is known
+            (since 1.5.0-rc1). Asked as room?join wherever $jid is known
             to be a room: a bare JID counts only where something here knows
             it as one, a gateway's people sharing its rooms' domain. It ends with, on the bus,
             mux:<ModeSettled> -jid J -encryption E (EncryptionOf's word; ""
@@ -219,7 +219,7 @@ if 0 {
             room on any service that has never said what it is on this
             device (Unheard, RoomHeard)
         $client mux Unwritable $jid         -> 1 for a lobby that names an
-            encryption not known here (since 1.5.0-beta2): nothing with
+            encryption not known here (since 1.5.0-rc1): nothing with
             content is sent there, encrypted or not
         $client mux SealedByOmemo $jid      -> MustEncrypt without Megolm's
             channels (since 1.5.0-beta1)
@@ -231,7 +231,7 @@ if 0 {
             lobby, kept as clear (https://ns.another.im/mux/clear/0): an
             ordinary XEP-0045 room, OMEMO and Megolm off in it
         $client mux EncryptionOf $jid       -> none, omemo or megolm, as
-            kept; since 1.5.0-beta2 unknown (ModePending) and unsupported
+            kept; since 1.5.0-rc1 unknown (ModePending) and unsupported
             (Unwritable); "" for a JID on no MUX service
         $client mux LobbyChoice $jid        -> "", ask or required
             (<LobbyChoice>); MustEncrypt is 1 while it is required
@@ -698,7 +698,7 @@ tacky::type tacky_mux {
     variable LevelAsked {}
     # The domains known as MUX services: domain -> 1, or 0 for one that
     # turned out to be none any more (OnMuxDomain). Read from the store once
-    # (module state mux_domain since 1.5.0-beta2, and the domains of the
+    # (module state mux_domain since 1.5.0-rc1, and the domains of the
     # channels, modes and memberships kept); written by NoteDomain.
     variable MuxDomains {}
     variable MuxDomainsRead 0
@@ -1168,7 +1168,7 @@ tacky::type tacky_mux {
     # to our own creation (LearnInfo, LearnItem, OnMade).
     #
     # A room's own address, its lobby, has a mode too (mux-0 §6.4, since
-    # 1.5.0-beta2), in the same place: said by the `encryption` of its
+    # 1.5.0-rc1), in the same place: said by the `encryption` of its
     # disco#info, of its item in its space node, of <created/> and of
     # <joined/>. Known as clear, it may say omemo later and is encrypted
     # from then on, without a word to the host; known as encrypted, it never
@@ -1178,7 +1178,7 @@ tacky::type tacky_mux {
 
     # clear; encrypted; sealed (encrypted, a voice channel that carried the
     # clear mark: VoiceSealed); unsupported (a lobby encrypted in a way this
-    # client does not know: encrypted to a version before 1.5.0-beta2, as
+    # client does not know: encrypted to a version before 1.5.0-rc1, as
     # any word it does not know); "" for a JID that has not said. A row that
     # cannot be read, or says nothing known, is encrypted.
     method ModeOf {jid} {
@@ -1205,7 +1205,7 @@ tacky::type tacky_mux {
     # What is to be kept of CH, a channel's record as just learnt: its mode
     # held to the first one, the clear mark dropped where that is not
     # clear. For a room's own JID (the lobby) by what it SAID, "" for
-    # nothing (a record of before 1.5.0-beta2): PinLobby.
+    # nothing (a record of before 1.5.0-rc1): PinLobby.
     method Pin {jid ch {said ""}} {
         if {[dict get $ch room] eq $jid} {
             $self PinLobby $jid $said
@@ -1389,7 +1389,7 @@ tacky::type tacky_mux {
     }
 
     # A room that has never said what it is on this device, on a service not
-    # known as a MUX one (since 1.5.0-beta2): a fresh device knows a room by
+    # known as a MUX one (since 1.5.0-rc1): a fresh device knows a room by
     # its bookmark alone, and the room may be an encrypted lobby, a private
     # room where OMEMO is on by default, or a public one. Pending like an
     # address of a MUX service that has not said, and for the same reason:
@@ -2734,7 +2734,7 @@ tacky::type tacky_mux {
     }
 
     # The room's own headline that we are no member any more (mux-0 5.1,
-    # since 1.5.0-beta2), for a device in none of its channels: heard as the
+    # since 1.5.0-rc1), for a device in none of its channels: heard as the
     # lobby's word is, so the room is asked first. Our own JID as the
     # <actor/>: another device of ours left. 1 when $stanza is one.
     method ToldEnd {stanza} {
@@ -2980,7 +2980,7 @@ tacky::type tacky_mux {
             "The room kept the subscription" {item-not-found "No such channel in this room"}
     }
 
-    # -- the subscription of a converted room (mux-0 §8, since 1.5.0-beta2) ---------
+    # -- the subscription of a converted room (mux-0 §8, since 1.5.0-rc1) ---------
     #
     # A room this device knew as a plain MUC one answers as a MUX room: our
     # subscription to its lobby is `none`, which nobody chose (origin

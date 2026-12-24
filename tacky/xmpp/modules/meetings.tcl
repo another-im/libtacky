@@ -376,7 +376,7 @@ tacky::type tacky_meetings {
     # Into a room that takes nothing in the clear (message MustEncrypt: a
     # MUX channel, an encrypted lobby, a lobby whose mode is not known
     # yet) nothing of a meeting goes in the clear, an answer to an
-    # invitation that came so neither (since 1.5.0-beta2): sealed, or
+    # invitation that came so neither (since 1.5.0-rc1): sealed, or
     # refused ({MEETINGS ENCRYPTED}).
     method Send {what chat id kids {clear 0}} {
         set must [expr {[$client has message]

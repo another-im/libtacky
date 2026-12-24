@@ -6013,7 +6013,7 @@ tacky::type tacky_message {
     }
 
     # Corrections an older version applied, and then counted as unreadable
-    # when their archive copy no longer opened (until 1.5.0-beta2), taken
+    # when their archive copy no longer opened (until 1.5.0-rc1), taken
     # out of the counts: only those proven so (messagestore
     # uncountCorrections). Once a process.
     method UncountCorrections {} {
@@ -10338,7 +10338,7 @@ tacky::type tacky_message {
                 $opts(-command) $opts(-onerror)]
         set chatJid $opts(-chat)
         # A room that has not said yet whether it is encrypted (since
-        # 1.5.0-beta2): the host waits for its answer, a moment on a live
+        # 1.5.0-rc1): the host waits for its answer, a moment on a live
         # stream, and is then answered by the room's mode; -onerror has
         # the words when the room cannot be heard.
         if {[$self LobbyDefersHost $chatJid]} {
@@ -19559,7 +19559,7 @@ tacky::type tacky_message {
 
     # Whether STANZA is a line with its words in the clear for a chat that
     # takes none (MustEncrypt).
-    # Since 1.5.0-beta2 also one with no body that carries anything a
+    # Since 1.5.0-rc1 also one with no body that carries anything a
     # channel refuses in the clear (ClearContent): an album's announcement,
     # a share, a place.
     #
@@ -19616,7 +19616,7 @@ tacky::type tacky_message {
 
     # -- a MUX room's own address before its mode is known (mux-0 §6.4) ----
     #
-    # Since 1.5.0-beta2 a room's lobby may be an OMEMO channel, and a
+    # Since 1.5.0-rc1 a room's lobby may be an OMEMO channel, and a
     # client learns which from the room's own service (mux.tcl). Until it
     # has (mux ModePending: an address on a known MUX service with no mode
     # kept -- the first start after the update, a restored store, a room
@@ -19654,14 +19654,14 @@ tacky::type tacky_message {
     # A row's fail_reason for a send omemo gave up on ($eopts, the error's
     # options): room_unknown when the room did not say within the wait
     # whether it is encrypted (omemo ModeWait: {TACKY_OMEMO_TERMINAL ROOM
-    # UNKNOWN}; since 1.5.0-beta2), so a host can offer the chat's switch;
+    # UNKNOWN}; since 1.5.0-rc1), so a host can offer the chat's switch;
     # encrypt for every other.
     proc TerminalReason {eopts} {
         expr {[lindex [dict getdef $eopts -errorcode {}] 2] eq "UNKNOWN" ? "room_unknown" : "encrypt"}
     }
 
     # Whether the room's lines go under OMEMO by what the room is now,
-    # whatever a row's stamp says (since 1.5.0-beta2): a pending row is
+    # whatever a row's stamp says (since 1.5.0-rc1): a pending row is
     # judged when it leaves, never by what was believed when it was
     # written. A row an older version left in the clear, one written
     # before the room said it is private or before OMEMO was switched on

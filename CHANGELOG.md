@@ -1,14 +1,15 @@
 # Changes
 
-## 1.5.0-beta2 — 2026-12-24
+## 1.5.0-rc1 — 2026-12-24
 
-The second beta, and the last with new features but for the pieces the
-gateways share: a MUX room encrypted from its first line, reactions and
-voice channels sealed, a locked phone that keeps strangers out, camera and
-screen together, and messages that were lost or doubled. **By default a
-locked phone no longer rings for a stranger** (under "Security"). OpenPGP
-and Delta Chat are in it as options, off until an account turns them on;
-Delta Chat is experimental.
+The first release candidate of 1.5, and its feature freeze: from here on only
+faults are mended. (Betas 2 and 3 were never published; what they were to
+bring is here.) A MUX room encrypted from its first line, reactions and voice
+channels sealed, a locked phone that keeps strangers out, camera and screen
+together, and messages that were lost, doubled or sent before a room had said
+that it is encrypted. **By default a locked phone no longer rings for a
+stranger** (under "Security"). OpenPGP and Delta Chat are in it as options,
+off until an account turns them on; Delta Chat is experimental.
 
 Breaking
 - **Media in MUX voice channels is always encrypted; the way to turn it off
@@ -33,6 +34,75 @@ Breaking
   library too.
 
 Security
+- **A room that has never said what it is on this device takes nothing until
+  it has** (in 1.4.5 too). On a new device a room is known by its bookmark
+  alone: what was written before the room's first answer went in the clear
+  once the room let us in, and its files had gone up unencrypted, though the
+  room was a private one, where OMEMO is on by default, or a MUX room with an
+  encrypted lobby. Now a message, a file, an album, and everything else with
+  content waits until the room has said: a members-only room that shows every
+  address gets it encrypted, any other in the clear as before, in the order
+  written; the answer comes with the join, so a public room is no slower.
+  Files are not uploaded before, and `upload_slot` and `upload_file` answer
+  when the room has. `omemo chat_state` says `mode_pending` (`enabled` true,
+  `peer_supports` `unknown`) and `omemo room_status` `enabled` with reasons
+  `unknown`: draw neither a padlock nor an open one; `<ChatState>` and
+  `<RoomStatus>` come when it ends. A room that says nothing for 30 s of a
+  live connection fails what waited with the new `fail_reason`
+  `room_unknown` (a MUX room's wait too, which said `encrypt`), an upload
+  with words ending in `{MESSAGE ROOM_UNKNOWN}`; offline nothing fails for
+  waiting. The user's switch is before the rule: with OMEMO switched off for
+  the chat (`omemo set_enabled` 0, allowed while the room is unknown) it is
+  written to in the clear at once. A room that answers that it does not do
+  service discovery at all, while we are in it, goes in the clear; any other
+  error and no answer are no answer.
+- **A waiting message is judged when it leaves, not when it was written** (in
+  1.4.5 too). One stored in the clear, by an older version or before the room
+  turned private or OMEMO was switched on there, leaves encrypted when the
+  room is one for OMEMO by then; if a file of it had gone up unencrypted it
+  fails with words that say to send it again. `message resend` with
+  `plaintext` 1 is still the user's way to send one message in the clear. A
+  message written as encrypted never leaves in the clear, as before.
+- **A chat set to OpenPGP lets nothing out another way.** `message resend` with `plaintext` 1 is refused for a row
+  written under OpenPGP and in a chat set to it: the row stays failed and its
+  `<Status>` has why in `error`, so offer no "send unencrypted" there; the way
+  out is `ox set_enabled` 0. A message to one of the contact's devices (a full
+  JID) follows the contact's choice. What was written before the choice and
+  has not left goes under OpenPGP too (its `<Status>` says `encryption`
+  `openpgp`), and a file that was going up in the clear fails, to be sent
+  again. A room's direct invitation goes inside the encryption with its words
+  and password, or is `muc <InviteFailed>` with the error `not-acceptable`. A
+  call's or meeting's answer goes sealed or not at all, also where
+  `allow_clear` was given. `message select_action` is an error there.
+- **Receipts, read markers and retractions in an OpenPGP chat go inside the
+  encryption, or are not sent**, whatever the servers name. `message retract`
+  of a message sent under OpenPGP that cannot be encrypted is an error
+  (errorcode {TACKY_MESSAGE RETRACT ENCRYPTION}) and the message stays. An
+  edit or a retraction of one goes under OpenPGP also after the chat was
+  turned off. Still in the clear, since a server has to read them or no
+  envelope is meant for them: the id beside an encrypted retraction, for the
+  server's archive (`retract_hint` 0 leaves it out), that the user is typing,
+  and the signals that set up a call.
+- A signed OpenPGP message brought back later no longer passes for new by a
+  `<delay/>` its sender could have written: its time is held to our own
+  server's stamp, or to the clock.
+- A contact removed from the roster no longer learns that we are online by
+  announcing a new OpenPGP key.
+- An OpenPGP user id with a NUL in it is shown whole, the NUL replaced.
+- **A certificate accepted for file transfers no longer replaces the one
+  accepted for the connection, nor the other way round** (issue #155). A host
+  name has one pin per use; the second used to take the first's place, and the
+  first's certificate changing was then asked about as if it were new.
+  `account <CertificateUntrusted>` says `changed` also when the known
+  certificate is for the other use, and names that use in `previous_use`.
+  `account certificates` may list a host twice, once per `pin_use`.
+  `untrust_certificate` forgets both. What an older version stored is read as
+  before.
+- `omemo trust` takes the `fingerprint` the person was shown (issue #154).
+  Under blind trust an undecided device's key can be replaced between the
+  dialog and the tap; the call is then refused with {OMEMO
+  FINGERPRINT_MISMATCH} and nothing changes, whatever the state asked for.
+  Hosts should send it from every trust dialog.
 - **A hostile OpenPGP key or message cannot hold the client**: sizes, parts,
   recipients, signatures, nested compression and passphrase costs are bounded
   before the work is done. No RSA, DSA or Elgamal secret key is ever made or
@@ -109,7 +179,13 @@ Security
   people behind a gateway in the roster and people the account wrote to
   ring as before; someone added or written to on another device since the
   lock rings after a look at the server's roster and archive (up to 5 s).
-  Where that cannot tell, and until the main tier was closed once after
+  Whoever none of them names is refused, also where one of them could not be
+  read in that time. Such a call is not lost: it rings late, after its
+  `<Blocked>`, if a later answer names the caller within the ring, and is
+  otherwise judged again at the unlock, once the roster and the archive are
+  read there: a missed call in the history (`reason` `stranger`) if the
+  caller is known by then, and nothing for a stranger, as on an unlocked
+  device. Until the main tier was closed once after
   the update, everyone rings. The walk's `message <CatchupDone>` comes
   after such a call is decided, so a host woken by a push alone that stops
   there loses no ring. The one thing newly kept outside the main
@@ -122,6 +198,123 @@ Security
   (`unsupported`).
 
 Added
+- Camera and screen at the same time in one-to-one calls and Muji group calls too (issue #101), with a peer that says it takes two videos.
+  The screen is a video of its own beside the camera's; `set_screen_share` starts and ends it alone, `set_video` turns the camera alone.
+  Whether a call has both is `calls status -sid` `screen_with_camera`, `CallRow.screen_with_camera` and `<ScreenWithCamera>`; read it before
+  offering both. Our screen's self-view is `CallRow.screen_preview` and `<VideoPreview>` `source screen`; the peer's is
+  `<ScreenShare>` `mid` and `name`, `CallRow.peer_screen` and `peer_screen_track`, and in a group call the participant's `screen`.
+  **Off until the host turns it on**: `-media-sfu-caps twoVideos` when Tacky is created, on the webrtc backend and on a page alike. Turn it on
+  only with a call screen that shows the peer's second picture: a peer that shares this way no longer puts its screen in the camera's place.
+  Without it nothing is announced and every call goes as before. The webrtc backend then shares on desktop Linux and shows a peer's screen
+  everywhere.
+- A disco feature of ours says that a client takes two videos: `https://ns.another.im/jingle/two-videos/0`
+  (docs/protocol/jingle-two-videos-0.md). A peer without it gets what it got before: the screen in place of the camera.
+- A page that said `twoVideos` gets `<MediaAddScreen>` and `<MediaRemoveScreen>` for a call's own connection too.
+- tacky-media ABI 1.11: `tacky_media_set_screen_enabled` (optional), the shared screen's picture on or black, for a call on hold.
+- An error reply can say what refused the request beside the message (issue
+  #156): `["error", id, "text", {"condition": "forbidden", "type": "auth"}]`,
+  and for an error of the library's own its code, `{"code": "CHATS ENCRYPT"}`.
+  Only for a host started with `-error-detail 1` (`tackyd-json
+  --error-detail 1`): turn it on once your reader takes a fourth element.
+  A library before 1.5.0 does not start with the option.
+  Without it every error reply has three, as in 1.4. `register <Error>` and
+  `blocking <GatewayError>` always have the condition, the type and the
+  server's text in fields of their own.
+- `notify <Notify>` names a message's file (`file_kind`: picture, video,
+  voice, audio, file) and its running time (`file_duration`, milliseconds), so
+  a notice without text can be said in the reader's language. `notify
+  <Sealed>`, on a locked phone, does so for messages that came in clear.
+- **Calls with Delta Chat contacts** (module `chatmail`, since 1.5.0). A call with a contact of the mail gateway is
+  an ordinary call for the host: `calls start`, `calls <Incoming>`, `accept`, `reject`, `hangup`, the same events,
+  the same row in the chat; 1:1 only. Underneath it is three encrypted, signed mails as chatmail core 2.73 writes
+  them (start with the whole SDP offer, accept with the whole answer, end), sent with `<mail expires='120'>`
+  (mail-0.md). Both descriptions carry every candidate gathered, relays alone under `ice_relay_only`. The mail
+  authenticates the call: a start mail rings only when signed by a key already known for the contact, an accept
+  counts once and only from the contact called, an end only from the call's other side or our own other device.
+  A call rings for two minutes from the signed Date (the caller's clock may be two minutes off), once per
+  Message-ID across restarts; a start mail that did not come live rings only after the chat's catch-up, for the
+  time that is left, or is a missed call.
+- `chatmail judged` and `chatmail <Judged>`: how many mails are still being fetched or wait to ring, for a
+  background job that a push woke.
+- `calls <MediaOpen>` `candidate_channel` (the page's pc) and `createPeer`'s `candidateChannel` (the app's): the
+  pc is of a call with a Delta Chat app and should speak its two data channels (`iceTrickling`, `mutedState`).
+- The call module's signalling seam takes any module's driver (`calls AddDriver`); the Matrix call driver is one,
+  unchanged in what it does.
+- **Delta Chat groups go as today's app sends them**: a group message states who is in, who was removed and when, and the members' keys, so the
+  member list settles whatever order the mails come in; its Message-ID no longer names the group to the gateway (`Mr.` everywhere; messages to a
+  group therefore need gateway 0.2; an older one refuses them).
+- A group's name is the one given last, not the one in the last message to arrive; who is removed goes by the key the message names.
+- Being removed from a group by a current Delta Chat app is noticed. It was taken for a message to somebody else, and the group went on here.
+- A member list written before its author heard of a removal brings nobody back.
+- A message that could not be opened at first stands where it came in, and moves to when it was written once it opens: `message <Removed>` and
+  `<New>` with one id, no second alert.
+- Mails to a group from people nobody added are kept waiting within bounds: 200, 64 MiB, 14 days; then they stay the "encrypted message" notice.
+- Somebody of the account's own domain is a Delta Chat contact when their key is known; without one a message to them fails rather than go in the clear.
+- **Delta Chat invites of today's app are answered its way (SecureJoin v3)**, a contact's, both ways: every mail of the exchange is encrypted, a link
+  without the invite number works, and our own codes say `v=3` beside the number an older app needs. Groups are still joined the classic way; a
+  group's link without the number is refused (`{CHATMAIL REFUSED v3}`).
+- **A Delta Chat contact with several mail addresses is one contact**, known by the key: messages go to every address they list, and what they write
+  from any of them is in the one chat. Their app's notice of new addresses is understood and shown as nothing.
+- A message that opened late, moved above what was read already, stays unread: `unread_again` has the new value `waited` (hosts that show a reason
+  for it need a word for this one).
+- `chatmail join` also answers `{CHATMAIL KEY_DIFFERS fpr}` where the contact's key was not verified (it asked for verified ones alone): a host that
+  handles it needs no change.
+- **Delta Chat: nothing is composed in the clear** but the legacy SecureJoin request. A message, file or sticker to
+  a contact of the mail gateway of whom no key is known is refused before anything is written,
+  `{CHATMAIL NO_KEY <address>}`. One written while an invite exchange with the contact is under way waits for the
+  key: its row is `pending` with `fail_reason` `key`, stays over a restart, may be deleted, leaves in its order
+  when the key is in, and fails after two days without one. In a chat that was encrypted, with the key missing on
+  this device, a message is written and fails as before. What reads as a gateway's contact at a domain that has
+  not answered yet is refused, `{CHATMAIL GATEWAY_UNKNOWN <domain>}`. `chatmail <NoKey>` is no longer sent.
+- **Delta Chat: the account's own gateway** is the one its own server lists with the mail feature; rooms, joins,
+  invites and hints about the user go there alone. Another domain that says the feature serves its own contacts
+  and is sent nothing. `chatmail status` has `gateways` beside `gateway`; with two listed the choice is kept
+  over restarts. A group stays at the domain its record names.
+- **Delta Chat: a group's id keeps its case.** Two ids that differ only in case are two groups; a room's local
+  part is the id's exact escape (a capital is `\xx`). Groups recorded before keep their address. The gateway
+  must use the same rule (mail-0.md "Addresses").
+- Delta Chat: a file without a caption no longer has its name as the message's words.
+- Delta Chat: a received picture says its width and height, a video its length.
+- Delta Chat: a file of more than about 140 kB, which Delta Chat sends as two mails, is one message: the words stand at once with the file's name and size, and the file takes its place when it comes.
+- `jid escape_exact` and `jid unescape_exact`: a text as a localpart that stands for exactly that text, its
+  case too (megolm-0 §1.1's rule, now the jid command's; megolm.tcl uses it).
+- **`jid nick-safe NAME ?MAX?` and `jid nick-fold NICK`**: a foreign name as a
+  room nick that a server with RFC 3454's tables (Unicode 3.2) routes, in the
+  form the server hands it on, "" when nothing is left; and the form two nicks
+  are the same by. The tables are read the first time a name is not ASCII.
+- **`tacky::xmpp::component upload H service|slot|limit`**: upload slots
+  (XEP-0363) for a component. It finds the service among the addresses given,
+  keeps slots waiting while there is no stream or no service yet, asks again
+  for one lost with its stream, and checks the answer.
+- **`tacky::core::child`**, a package: a child process that speaks JSON lines,
+  requests matched to answers by id, bounds both ways, an orderly stop with a
+  deadline. The end is told once the child has gone.
+- **`tacky::xmpp::share::read`, `::nodes`** (and `node`, `metadata`): the files a
+  message shares, read from and written into its node: XEP-0447, 0446, 0385,
+  0066, and 0449's sticker, every number and size bounded. The client
+  keeps its own code for now.
+- **A host's own C extension in tackyd**: a table `tackyd_packages`
+  (`embed/tackyd.h`) linked with `dist/tackyd_main.o`; no copy of the file
+  needed any more. `dist/embed-cflags` (in the packages:
+  `share/libtacky/embed-cflags`) holds the flags the archive was built with.
+- `tacky::xmpp::component handler H iq TYPE NS` (and `message`, `presence`): the
+  handler there is now, the package's own too, to put one's own in front of it.
+- `component disco H query ?-node N? ?-features {..}?`, `alias`, `unalias`,
+  `serve`, `unserve`, and `remove identity|form|items` beside `remove feature`.
+  The README shows a disco#info that depends on who asks.
+- `-uri U` for `component error`, `component fail` and `::tacky::xmpp::fail`: the
+  new address of a `gone` or `redirect`, a JID or a URI, checked and escaped.
+- `component send H NODE -queue 0`: 1 when a ready stream took the stanza, 0
+  when it was dropped for want of one; never sent on a later stream.
+- `component new -addressing mark|drop`: messages and presences whose `to` is not
+  the component's marked (`misaddressed 1` in the node) or dropped; the default,
+  `deliver`, is as before.
+- **A backend may put nodes of its own into an occupant's `<item/>`**: the member dict's `item` (MUX marks its guests there). They add
+  to the item and cannot replace what the service writes in it.
+- **A groupchat can name its sender's real address**, for the OMEMO clients of a non-anonymous room: ROOMINFO's `sender_jids 1`, off
+  unless given, and only in the copies to receivers whose member dict says `sees_jids 1`. `post`, `-audience` and `reflected` get the
+  stanza without it. A history the backend hands over loses its addresses for an asker who may not see them.
+- **What a client writes of muc#user in a groupchat is taken out at any depth**, in a message it forwards too.
 - **OpenPGP for XMPP is back (XEP-0373 and XEP-0374), as an option of each
   account, off until you turn it on.** `setting set -acc A -key
   openpgp_enabled -value 1` makes the module `ox`; while it is off nothing of
@@ -321,6 +514,17 @@ Added
   `<VideoPreview>` told). Each is left out while there is none.
 
 Changed
+- With a peer that takes two videos, of two sides that add video at the same moment the caller's goes through and the other's follows
+  (XEP-0166's tie-break), and an ICE restart waits for a content-add on its way. With any other peer nothing of a call's exchange changed.
+- In a Muji call `set_video` off leaves a shared screen on while a participant has it beside our camera; with none, it ends the share as before.
+- **A message refused because its sender's identity key changed says so.**
+  `Message.unreadable` is `key_changed` for it, and so is `unreadable` in
+  `notify <Notify>`. It is a warning; the other values are not. Until now such
+  a row had no `unreadable` at all and could be told only by its words. It
+  stays a row of its own that counts as unread, is the chat's preview and
+  alerts like a message, and it is never part of a day's count of unreadable
+  messages. Rows stored before stay as they are. A host that hides or greys
+  rows with any `unreadable` value should show this one as a warning.
 - **A mute of a chat that had no level of its own leaves none behind**
   (issue #149), whether it ends by itself, by `chats mute` with until 0 or
   by `chats unmute`. Before, the room never followed its bookmark again.
@@ -369,6 +573,70 @@ Changed
   says that the chat is encrypted and it takes no calls there.
 
 Fixed
+- **A message written to a room this device is not in is no longer lost without a word.** After a server restart a group chat service
+  may be back later than the server, and refuses the automatic join meanwhile. What was written then went out, was refused, and nobody
+  heard of it. For a room bookmarked with autojoin such a message now stays pending, however long the service is away, and leaves once,
+  in the order written, when the room has us; over a restart of the app too. It fails with the room's words when the room refuses for
+  good (banned, members only, gone), when the user leaves the room, and 30 minutes after
+  the first connection that found the room out, however often the connection drops and over a restart of the app. It can be edited, deleted
+  or sent again while it waits. Private messages in rooms, reactions, corrections and retractions wait the same way.
+- **A message the room may have is never sent a second time on a guess.** One whose echo was lost with the connection is looked up in the
+  room's archive first, also when the session replays it. A room without an archive is asked by the history of the join; where that says
+  nothing the message fails `delivery`, for the user to judge.
+- **Rooms are joined again sooner after a server restart**: 5, 15 and 30 s after a service that is not there, then as before, each wait up
+  to half as long again by chance, so that a server's users do not all come at once. Writing into a room that is out joins it at once.
+- An encrypted room's members, and what a room is, are waited for from the join on, not from the moment the message was written: in a
+  Megolm channel whose service was away it failed after 30 seconds.
+- Hosts: a line may stay `pending` for minutes where it used to turn `failed` (`not-in-room`) at the refused join. `bookmarks <RoomState>` says `error` or `joining` meanwhile; showing that beside the pending line explains it.
+- **Calls with Matrix users on an account's first connection.** A Matrix gateway found by the walk of the server's services was not noted as one that carries calls until the program was started again: its chats said `callable` 0 and `calls start` in an encrypted one was refused.
+- **Edits, replies and reactions of ours in encrypted Matrix chats show as such in Element.** An encrypted event for a Matrix gateway carries its `m.relates_to` in the clear beside the ciphertext, as Matrix has it: before, Element Web showed an edit as a message of its own, a reply without what it answers and a reaction not at all. An event of others whose relation stands there alone is read by it, an edit only when its sender sealed it as one.
+- **What the servers see of that is a change.** In an encrypted Matrix chat a reaction's emoji, and which message a reply, an edit or a reaction belongs to, are now visible to the gateway and the homeservers, as with Element; before, they went encrypted. What a message or an edit says stays encrypted. Encrypted chats between XMPP accounts are not affected.
+- **Two accounts of one server in an encrypted Matrix room read each other.** Their keys were asked of the gateway, which serves other homeservers' users alone; they are read at the account's own JID now.
+- **The archive on a new device.** Matrix messages a new device read before the account's gateway was known were given up as unreadable; they wait for their keys now, so that the account's other devices and the key backup open them.
+- **A MatrixRTC call going on when the app starts is seen.** The state the gateway sends right after the connection was dropped until its features had been read.
+- **Calls with Element Call: its sound and picture arrive.** Its call keys are 16 bytes long and were dropped as malformed; Element Call saw us, we did not see it.
+- A profile can be saved and read on a server that keeps vCard4 over PEP and
+  offers no vcard-temp (issue #153): `vcard set`, `get`, `set_name`,
+  `set_nick` and `set_fields` use the vCard4 item alone, and the avatar's
+  vcard-temp copy, which has nowhere to go there, is no failure. A card that
+  could not be read for any other reason is still never written over.
+- `groupcall set_video` off ends a shared screen for the whole call, also
+  when nobody carried it yet: a participant who joined afterwards was sent the
+  screen (issue #139).
+- A message moderated on Prosody (mod_muc_moderation) names its moderator
+  (`moderated_by`), which was empty, and is told once: `message <Retracted>`
+  came again with every history page that held it.
+- A file sent directly right after a sign-in waits for both of the contact's
+  device lists, so its key goes under OMEMO 2 to a device that has it.
+- **An OpenPGP key whose primary key only certifies** (often GnuPG's), brought
+  in with `ox restore`, signs with its signing subkey: other clients could not
+  check what we signed with it. A message signed by a primary key that may not
+  sign now counts as signed by nobody (`untrusted_sender`).
+- A message waiting for its signer's OpenPGP key to be read is no longer lost
+  when the app ends meanwhile.
+- **A member in none of a MUX room's channels hears at once that it was removed or banned, or that the room was destroyed**
+  (issue #143): with MUX 0.4.0-beta1 and later, by the room's headline. The ban that is learnt at the
+  next connection only: `mux <Left>` says `banned` there, no longer `removed`, for a public room of MUX 0.4.0-rc1. A private room
+  does not say why.
+- **A voice channel's join the user gives up no longer holds a place in the call.** The service had given out a token by then and
+  counted the user as joined until that ran out. It gets a `<leave/>` as soon as it has answered the join; the answer starts no call.
+  Not when a new join for the channel is on its way, and not when the user is in the call by another device.
+- A locked device with strangers shut out no longer tells of an invitation
+  that only names the inviting room itself, from a service the account does
+  not know; the unlock judges it as before.
+- An invitation's password goes to the room it invites to, and to a MUX
+  room's address only where the service says it is a MUX one.
+- An occupant id a room gives to somebody else is told apart in the room's
+  archive too, not only live: its new holder's archived edits, deletions and
+  reactions do not reach the messages of the one before.
+- The first message of a new room member is opened after a restart also when
+  the member's address has letters outside ASCII.
+- A reaction made while a MUX room has not said yet whether it is encrypted
+  is sent after a restart too. Before, it was shown here and never sent.
+- At most 500 channels of one MUX room are kept; a channel that was only ever
+  listed leaves the store when its room takes it off the list or is left.
+- On a locked device the nick (`muc_legacy_mentions`) is looked for in the
+  first 16384 characters of a room's message.
 - **No false "1 encrypted message cannot be read on this device" where an edit
   was.** After a restart the archive's copy of an edit, a deletion, a reaction
   or a poll vote that had been read already was opened once more. Its key was
@@ -587,11 +855,47 @@ Fixed
   addresses that are a bare domain, a machine's name of digits and refusals'
   words could be altered the same way.
 
-Known in this beta
-- A one-to-one call and a Muji group call still carry one video: the
-  screen is shared there in place of the camera (`calls set_video` with
-  source screen), as before. A second video content for the screen is not
-  offered, and one a peer adds is not shown on the native backends.
+Known
+- **On a locked phone a Delta Chat call does not ring.** From outside it is an encrypted mail like any other, and
+  the key that could tell is closed. The notice of an encrypted message with the sender's name comes as for any
+  message; unlock within two minutes and the call rings. There is no option to ring while locked: every way to do
+  it lets a locked phone open all Delta Chat mail.
+- The library's own media backends (webrtc, datachannel) do not carry Delta Chat's candidate data channel: its
+  line is answered rejected, and the call uses the candidates of the two descriptions.
+- Our own call placed on another device leaves no row on this one.
+- Limits of Delta Chat in 1.5:
+  - Joining a **group** by a link without the invite number is refused; a group is joined the classic way.
+  - Groups need gateway 0.2 (message ids that no longer name the group): an older one refuses what is sent to a group.
+  - A contact keeps the address they were first known by as their JID, also when they have left it; messages go to their addresses of today.
+  - A message a contact writes from an address where another contact, verified, is known shows unsigned, in the chat with that other one.
+  - A contact kept since a 1.3 beta is recognised at a new address only after their next signed message.
+  - With strangers kept out, a stranger's small mail is still decrypted, though never shown and learnt from, to see whether a contact wrote it from
+    a new address.
+  - Mails to a group from people nobody added wait 200 at most, 20 of one address: many addresses together can still push out older ones.
+  - A contact's list of addresses is their word: it may name some that are not theirs, and messages to them go there too; no event tells of it
+    (`chatmail contact` has `addrs`).
+  - A message that waited is ordered by its sender's clock, others by when they came; one passed as a notice opens as read.
+  - The notice of what waited for a group stays in the chat with the address it came from.
+  - What somebody wrote to a group before they left waits and then stays a notice when this device never heard that they were in it.
+  - A device whose clock is over a minute behind can miss a removal right after an adding.
+  - An older version on another device of the account shows the encrypted steps of an invite as messages it cannot read.
+- In the browser build a panic of the OpenPGP library would end the worker
+  with all its accounts. No key or message is known to cause one.
+- A room on a service that never answers service discovery takes no message
+  until OMEMO is switched off for the chat: each fails after 30 s, saying so.
+- Tried with Delta Chat's own core 2.73 behind a real relay: a SecureJoin both
+  ways, texts, replies, files up to 300 kB, and a call's start, answer and
+  end. Not tried: its apps, groups, and a call with sound.
+- A Delta Chat account whose key was replaced (`ox ensure -new 1`): a device
+  that got only the new key cannot read mail sealed to the earlier one.
+- Matrix: encryption, calls and the key backup were proven against Synapse
+  and Element with a gateway that is withdrawn since; matrigram 0.1, which
+  takes its place, carries chats, rooms, files and one-to-one calls, and no
+  encryption yet. The key backup was tried with the gateway's part played by
+  the test rig.
+- Camera and screen together in a one-to-one or a Muji call were tried between
+  two libtackys on Linux only. The datachannel backend, and an app with media of
+  its own, still carry one video there.
 - On Openfire a message with no id can still be stored twice when it is
   routed on again and its first copy is read after the second, when it came
   more than five seconds after the archive took it in, or when it is a room

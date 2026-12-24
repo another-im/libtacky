@@ -357,7 +357,7 @@ namespace eval ::xmpp::client::omemo {
     # for one that came with none (a carbon), "o JID OID DEV" (its
     # sender's bare JID, origin-id and device) -> when, in microseconds; at
     # most SIGNAL_MAX, the oldest going first (NoteSignal, SignalSeen); since
-    # 1.5.0-beta2 every opened message with no row of its own (OpenedKeys),
+    # 1.5.0-rc1 every opened message with no row of its own (OpenedKeys),
     # and one with no stanza-id by its ciphertext, "c JID DEV DIGEST". A
     # room's go by themselves, at most SIGNAL_ROOM_MAX of one room and
     # SIGNAL_ROOMS_MAX of all, so a busy room (its reactions, its members'
@@ -7343,7 +7343,7 @@ tacky::type tacky_omemo {
     # other device's has none of ours, nor has a live message on Openfire,
     # and an origin-id is the sender's word, which senders reuse (a counter
     # reset, a bot). {o ...}, the origin-id in the digest's place, is how
-    # versions before 1.5.0-beta2 kept a bodiless one. A message of $room's: {r ...}, the room's stanza-id with
+    # versions before 1.5.0-rc1 kept a bodiless one. A message of $room's: {r ...}, the room's stanza-id with
     # the sender's device beside it, so an occupant naming another's id (a
     # room that does not strip one) hides nothing but its own.
     method SignalKeys {stanza peerJid {room ""}} {
@@ -7640,7 +7640,7 @@ tacky::type tacky_omemo {
 
     # A room's own address on a MUX service that has not said yet whether
     # its lobby is encrypted (mux ModePending, mux-0 §6.4 rule 1; since
-    # 1.5.0-beta2): nothing with content goes there until it has, encrypted
+    # 1.5.0-rc1): nothing with content goes there until it has, encrypted
     # or not. An error is no "no" either way: mux MustEncrypt then decides
     # (IsChannel), and a room it cannot tell of is encrypted.
     method ModePending {room} {
@@ -7648,7 +7648,7 @@ tacky::type tacky_omemo {
     }
 
     # Whether nothing says yet what $room is, for the question whether its
-    # lines go encrypted (since 1.5.0-beta2): it has never told this device
+    # lines go encrypted (since 1.5.0-rc1): it has never told this device
     # (muc Heard: no disco#info of this connection, nothing kept, no
     # refusal while it has us), no gateway is known to serve it, and the
     # user has not chosen for the chat. A fresh device knows a room by its
@@ -7831,7 +7831,7 @@ tacky::type tacky_omemo {
     # A message that came into a room not eligible never counts: no
     # stranger in a public room holds it to OMEMO. Rows of another
     # encryption (a Matrix gateway room's Megolm) are not OMEMO's.
-    # Since 1.5.0-beta2.
+    # Since 1.5.0-rc1.
     #
     # Such a room is never written to in the clear by anybody's word but
     # the user's: not when its service starts to name itself a gateway,
@@ -8463,7 +8463,7 @@ tacky::type tacky_omemo {
     # TERMINAL ROOM) until the channel answers, rather than stay parked
     # with nothing said. Raises NOT_READY with $why while the time runs.
     #
-    # The time runs on a live stream alone (since 1.5.0-beta2): offline
+    # The time runs on a live stream alone (since 1.5.0-rc1): offline
     # nothing can answer, so a send made then waits for the next stream and
     # the wait starts with it (OnDisconnect drops the waits); the bound on
     # a send that never gets out stays message.tcl's ParkedTooLong.

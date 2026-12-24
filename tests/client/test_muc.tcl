@@ -6461,7 +6461,7 @@ test muc-line-typed-while-the-join-is-out-waits-for-it \
         list $early $in [muc_line_writes other@muc.example.com] [muc_pm_row other@muc.example.com?join]
     } -result {0 1 0 {failed not-in-room}}
 
-# mux-0 §6.4 (since 1.5.0-beta2): a room never seen before may be a MUX
+# mux-0 §6.4 (since 1.5.0-rc1): a room never seen before may be a MUX
 # room that takes nothing in the clear, and only its disco#info says so.
 proc muc_line {room body} { c message send -chat $room?join -body $body; update }
 # The bodies of the lines written to $room, in order; <sealed> without one.
@@ -6517,7 +6517,7 @@ test muc-first-line-to-an-encrypted-mux-room-is-never-clear \
     } -result {{} 1 -1}
 
 test muc-first-line-is-bounded-by-the-iq \
-    {a room never heard here whose disco#info never answers: silence is no answer (since 1.5.0-beta2, test_room_unheard.tcl), so the waiting line is not written when the request times out either; it fails room_unknown once the wait for the room ran out, and so does the next, each with a word} \
+    {a room never heard here whose disco#info never answers: silence is no answer (since 1.5.0-rc1, test_room_unheard.tcl), so the waiting line is not written when the request times out either; it fails room_unknown once the wait for the room ran out, and so does the next, each with a word} \
     {*}$muc_common \
     -body {
         tacky::clock freeze
@@ -6535,7 +6535,7 @@ test muc-first-line-is-bounded-by-the-iq \
     } -result {{} {} {failed room_unknown}}
 
 test muc-first-line-waiting-in-a-room-we-leave-or-lose \
-    {a line waiting in a room never heard here for its disco#info: since 1.5.0-beta2 it waits to hear what the room is, not at the room's gate, and when we leave it fails as anything that waited for the room does; it stays pending through a disconnect, and on a fresh stream the room is asked again for it and it goes once the room has us} \
+    {a line waiting in a room never heard here for its disco#info: since 1.5.0-rc1 it waits to hear what the room is, not at the room's gate, and when we leave it fails as anything that waited for the room does; it stays pending through a disconnect, and on a fresh stream the room is asked again for it and it goes once the room has us} \
     {*}$muc_common \
     -body {
         set out {}

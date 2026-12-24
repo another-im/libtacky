@@ -36,11 +36,11 @@ Hints (below) are iqs.
   no key known nothing is sent to it here.
 - A group (Chat-Group-ID, `[0-9A-Za-z_-]{11,32}`) is the room whose local
   part is the id written so that its case survives a server's folding
-  (since 1.5.0-beta3; the library's `jid escape_exact`, megolm-0 1.1's
+  (since 1.5.0-rc1; the library's `jid escape_exact`, megolm-0 1.1's
   rule): a capital is `\xx`, the hex of its byte, everything else of an id
   stands for itself, so `AbC…` is `\41b\43…@D` and `abc…` is `abc…@D`, two
   groups. A local part is read back with `jid unescape_exact` and counts
-  only in that one spelling. Until 1.5.0-beta2 the room was the id in lower
+  only in that one spelling. Until 1.5.0-rc1 the room was the id in lower
   case, and two ids differing in case were one room: a device keeps such a
   room, which its record names, at its old address, and a gateway reads the
   unescaped spelling for rooms that exist, without case as before. A local
@@ -216,7 +216,7 @@ or the room (`type='groupchat'`):
   - neither: the gateway composes the cleartext MIME itself from the
     stanza's `<body>`, XEP-0066/0447 files (which it fetches), XEP-0461,
     XEP-0444, XEP-0308, XEP-0424 and XEP-0333. That is an ordinary XMPP
-    message of any client (no `<mail>` at all); until 1.5.0-beta2 also a libtacky
+    message of any client (no `<mail>` at all); until 1.5.0-rc1 also a libtacky
     device's cleartext mail **with a file**: the device uploaded the file as
     it is to the user's own XEP-0363 service and sends the plain form (the
     body, `<x xmlns='jabber:x:oob'>` and `<file-sharing/>` with the url)

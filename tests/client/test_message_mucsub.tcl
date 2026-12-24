@@ -213,7 +213,7 @@ test message-mucsub-pending-send-is-retried-after-the-catch-up-without-a-join \
     } -result {2}
 
 test message-mucsub-send-to-a-room-never-heard-waits-for-what-it-is \
-    {a send to a subscribed, unjoined room that has never said what it is on this device (since 1.5.0-beta2): not written, the room's disco#info is asked for it; the room answers that it is open and the line goes in the clear, the next at once} \
+    {a send to a subscribed, unjoined room that has never said what it is on this device (since 1.5.0-rc1): not written, the room's disco#info is asked for it; the room answers that it is open and the line goes in the clear, the next at once} \
     {*}$sub_common -body {
         sub_ready
         sub_mam_answer [sub_mam_iq] {}

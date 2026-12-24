@@ -255,7 +255,7 @@ foreach {mode} {live delayed} {
 }
 
 # A correction its reader cannot tie to the message's author changes
-# nothing in the message and is one of its own (since 1.5.0-beta2), its
+# nothing in the message and is one of its own (since 1.5.0-rc1), its
 # sender's next correction of the same message going onto that one.
 test corrections-history-room-refused-correction-is-a-row-of-its-own \
     {live corrections refused as not its author's leave the message as it was and are one message of their sender's, with the last words} \

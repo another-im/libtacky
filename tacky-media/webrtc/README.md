@@ -101,7 +101,7 @@ Both keep the header; where the header leaves room, this one does:
   that did not is `deviceLost` on every pc with audio, once, and the
   restarts go on (1 s doubling to 10 s) until the sound is back. Not on
   Android, which routes its own audio.
-- A sound server that restarts (Linux; since 1.5.0-beta2) takes libwebrtc's
+- A sound server that restarts (Linux; since 1.5.0-rc1) takes libwebrtc's
   PulseAudio module with it, which connects once in its life. The watch puts
   a new module in its place, for the same call: a thread of its own asks for
   a server (at once, then 500 ms doubling to 3 s, for as long as a pc is

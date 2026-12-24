@@ -1,7 +1,7 @@
 # A Delta Chat group's id has a case (chatmail.tcl GroupKey, RoomLocal):
 # two ids that differ only in case are two groups, each with its record
 # and its room, whose address carries the capitals as jid escape_exact
-# writes them. A record of before 1.5.0-beta3, kept under the id's lower
+# writes them. A record of before 1.5.0-rc1, kept under the id's lower
 # case, is still read, and its room keeps its address.
 # protocols: openpgp chatmail
 package require tcltest
@@ -40,7 +40,7 @@ test groupcase-a-group-we-make-has-an-exact-address \
     } -result {1 1 1 1 1}
 
 test groupcase-a-record-of-before-is-read-and-keeps-its-room \
-    {a group recorded by 1.5.0-beta2 (under its id's lower case, its room the id in lower case) is found by its id, keeps that room and is written back where it lies; the id in another case is another group, and the lower-case id itself is not taken for it} \
+    {a group recorded by 1.5.0-rc1 (under its id's lower case, its room the id in lower case) is found by its id, keeps that room and is written back where it lies; the id in another case is another group, and the lower-case id itself is not taken for it} \
     {*}$::gc::common -body {
         ::mf::up c
         c chatmail Put group/abcdefghijk {id AbCdEfGhIjK name Old members {ann@example.net}}

@@ -714,7 +714,7 @@ where the row holds none (ClaimedKey, no <FingerprintChanged> or
 <TrustChanged>). A key exchange from a device with no row is never pinned
 from it and spends no pre-key: `unlisted` when the owner's own list does
 not name it, else `no_key` (placeholder "no key for this device yet"; since
-1.5.0-beta2 either waits first, a `sealed` row read again when the list or
+1.5.0-rc1 either waits first, a `sealed` row read again when the list or
 the key is in: omemo.tcl KeyWait, message.tcl ReadKeyWaits), and
 the bundle (or the list) is asked for, for a room message only when the
 JID is a member of a room of ours; the device's next key exchange, which it
@@ -1148,7 +1148,7 @@ this device only. The service pre-adds with no subscription, so
 accept_invite's native join asks for the lobby at `all`.
 
 **A MUX lobby's mode, and an address that has not said (2026-12-24, since
-1.5.0-beta2).** A room's own address may be an OMEMO channel (mux-0 §6.4).
+1.5.0-rc1).** A room's own address may be an OMEMO channel (mux-0 §6.4).
 mux.tcl keeps its mode where a channel's is (module state `mux_mode`: clear,
 encrypted, sealed, unsupported), from four places of the room's own service:
 the `encryption` of its disco#info, its space item, `<created/>` and
@@ -1165,7 +1165,7 @@ after a conversion and chosen by nobody, is set once from the chat's alert
 level (`SetLevel`); a MUC/Sub subscription does not follow the nick on a MUX
 service, where a subscribe is a choice of the level.
 
-**A room that has never said what it is (2026-12-24, since 1.5.0-beta2).**
+**A room that has never said what it is (2026-12-24, since 1.5.0-rc1).**
 The same pending state holds for any `room?join` this device has not heard
 from: no disco#info of this connection, no kept `muc_features` (a backup
 has them), no refusal (muc `Heard`), no gateway known to serve it, no
@@ -1891,7 +1891,7 @@ version 2 only and is the refusal check. python3-otr 2.1.0 cannot reassemble
 fragments under Python 3 (it matches a str pattern against bytes); its peer
 converts at that seam.
 
-**Sound servers that restart (2026-12-24, since 1.5.0-beta2).** libwebrtc's
+**Sound servers that restart (2026-12-24, since 1.5.0-rc1).** libwebrtc's
 PulseAudio module connects once in its life, so `tacky-media/webrtc/src/
 audio_watch.cc` replaces the module, for the same call, when
 `pulse_guard.cc` sees its connection end; the webrtc README says how.
@@ -2390,7 +2390,7 @@ the host app is refused, as for the camera (livekit AddsTracks).
 A participant's screen is the ParticipantUpdate track with source 3,
 unmuted (`TheirScreen`); its video goes to the state's `screen`, found
 through the subscriber offer's msid track sid (`MsidTrack`).
-Camera and screen together (issue #101, 2026-12-24, 1.5.0-beta2):
+Camera and screen together (issue #101, 2026-12-24, 1.5.0-rc1):
 tacky-media ABI 1.10 gives webrtc a screen track of its own beside the
 camera's (`tacky_media_add_screen_track`, `tacky_media_remove_track`,
 capability `screenTrack`, declared with `screenCapture`: desktop Linux).

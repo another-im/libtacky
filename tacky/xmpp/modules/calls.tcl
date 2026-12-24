@@ -362,7 +362,7 @@
 #     the sessions that open it are in the store that is shut. DTLS still
 #     encrypts the media, and <Security> says encryption none beside the
 #     SAS, which the two can read to each other.
-#   - The stranger rule holds too since 1.5.0-beta2 (before, whoever called
+#   - The stranger rule holds too since 1.5.0-rc1 (before, whoever called
 #     rang). The setting and the roster are in the store that is shut, so
 #     it is read from the hints the full client left (callinbox.tcl
 #     stranger_caller). They are as old as the lock: a caller they do not

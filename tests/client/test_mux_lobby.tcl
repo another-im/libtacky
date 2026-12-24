@@ -1,5 +1,5 @@
 # A MUX room's own address before, and after, it has said whether its lobby
-# is encrypted (mux-0 §6.4, since 1.5.0-beta2), seen from the wire.
+# is encrypted (mux-0 §6.4, since 1.5.0-rc1), seen from the wire.
 #
 # Juliet is the client, as in test_omemo_muc.tcl (whose way of playing the
 # room by hand this suite takes): the room lab@chat.capulet.lit on a service

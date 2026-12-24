@@ -1523,7 +1523,7 @@ proc end_perms {aff} {
 }
 proc no_such_room {} { j no-such-room -ns $::NS }
 
-# -- every device follows the room's channels (since 1.5.0-beta2) ---------------
+# -- every device follows the room's channels (since 1.5.0-rc1) ---------------
 
 # The service's space node of ROOM, holding the channels in ::channels, and
 # what it tells of one: published, or retracted.
@@ -2422,7 +2422,7 @@ test mux-a-room-s-own-jid-and-its-channels-do-not-change-places \
     } -result {{} {} none clear 1 omemo 1 {{proj.dev@mux.test.example.com encrypted clear}}}
 
 test mux-a-channel-s-address-not-learnt-yet-takes-nothing-in-the-clear \
-    {room.chan@service of a service known as a MUX one, joined by MUC before anything said what it is: encrypted until its own disco#info says clear; so is a room's own address there (since 1.5.0-beta2); a dotted room elsewhere is as any room: one never heard here takes nothing in the clear either, until it says what it is (test_room_unheard.tcl), and no dot makes it a channel} \
+    {room.chan@service of a service known as a MUX one, joined by MUC before anything said what it is: encrypted until its own disco#info says clear; so is a room's own address there (since 1.5.0-rc1); a dotted room elsewhere is as any room: one never heard here takes nothing in the clear either, until it says what it is (test_room_unheard.tcl), and no dot makes it a channel} \
     {*}$m2_env -body {
         clear_learn item {}
         set new proj.new@$SVC
@@ -2712,7 +2712,7 @@ test mux-a-clear-channel-whose-record-went-says-so \
         list [c mux ChannelOf $DEV] [c mux EncryptionOf $DEV] [dict getdef $e mux_encryption -] [c mux MustEncrypt $DEV]
     } -result {{} none none 0}
 
-# -- an encrypted lobby (mux-0 §6.4, since 1.5.0-beta2) -------------------------
+# -- an encrypted lobby (mux-0 §6.4, since 1.5.0-rc1) -------------------------
 
 # The service with the room R (its lobby saying ENC: "" for no field), and
 # nothing else. MUX 0: R answers as a plain MUC room, and so does the domain.
@@ -3192,7 +3192,7 @@ test mux-a-lobby-s-encryption-is-in-what-the-host-reads \
         lappend r [lobby_row]
     } -result {omemo omemo omemo omemo none {omemo -}}
 
-# -- the subscription of a converted room (mux-0 §8, since 1.5.0-beta2) ----------
+# -- the subscription of a converted room (mux-0 §8, since 1.5.0-rc1) ----------
 
 # The lobby's subscription as the service has it: ATTRS of its row.
 proc level_service {args} {

@@ -2160,7 +2160,7 @@ test omemo-muc-mucsub-copy-in-our-archive-is-read-from-the-rooms-archive {a room
         }
     } -result {{run:1 1} {{{while away}} 0} {{<Removed> RUN}} {while away} 1 1 1}
 
-# -- The first message of a device not known yet (since 1.5.0-beta2) -----------
+# -- The first message of a device not known yet (since 1.5.0-rc1) -----------
 #
 # It waits, sealed, for its sender's list and bundle (omemo.tcl KeyWait;
 # message.tcl ReadKeyWaits), and is read then as if for the first time.
@@ -3947,7 +3947,7 @@ test omemo-muc-upload-file-encrypt-stays-encrypted-when-the-room-opens-during-it
             [c message upload_encrypt -chat $::t::ROOM?join] [::t::plainKeys]
     } -result {0 1 1 1 0 0}
 
-# -- A room that was encrypted here stays so (since 1.5.0-beta2) ---------------
+# -- A room that was encrypted here stays so (since 1.5.0-rc1) ---------------
 #
 # What a room or its service says of itself later -- no longer members-only,
 # no addresses shown, a gateway's -- never turns a room in which messages

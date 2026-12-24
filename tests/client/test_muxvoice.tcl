@@ -2152,7 +2152,7 @@ test muxvoice-a-refused-track-a-backend-keeps-holds-back-later-offers \
 
 cleanupTests
 
-# -- a join given up before its answer (since 1.5.0-beta3) ------------------------------
+# -- a join given up before its answer (since 1.5.0-rc1) ------------------------------
 
 # A join of ours whose answer waits in ::held (each {iq answer}, answer_held
 # hands out the next), with ::ITEMS as the occupancy.

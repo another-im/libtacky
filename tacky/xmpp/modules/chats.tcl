@@ -254,7 +254,7 @@ tacky::type tacky_chats {
     #
     # Into a room that takes nothing in the clear (message MustEncrypt: a
     # MUX channel, an encrypted lobby, a lobby that has not said its mode
-    # yet) a marker goes sealed or not at all (since 1.5.0-beta2; mux-0
+    # yet) a marker goes sealed or not at all (since 1.5.0-rc1; mux-0
     # §6.1 item 6 refuses a shared pin without <encrypted/>): {CHATS
     # ENCRYPT} where it would go in the clear -- this build has no OMEMO,
     # or every device there reads OMEMO 0.3 alone.

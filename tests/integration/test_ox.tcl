@@ -6,7 +6,7 @@
 #
 # The accounts of test_two_devices.tcl (twodev, twice; twopeer, its contact;
 # tests/servers/_lib.sh), so the two never run at once on one rig. Written
-# with 1.5.0-beta2; run by the rigs, not by the client suites.
+# with 1.5.0-rc1; run by the rigs, not by the client suites.
 # protocols: openpgp
 package require tcltest
 namespace import ::tcltest::*

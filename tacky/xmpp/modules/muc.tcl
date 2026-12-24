@@ -1723,7 +1723,7 @@ tacky::type tacky_muc {
 
     # Whether anything says what the room is, for the question whether its
     # lines are to be encrypted (omemo RoomUnheard, mux ModePending; since
-    # 1.5.0-beta2): its disco#info of this connection, what it said before
+    # 1.5.0-rc1): its disco#info of this connection, what it said before
     # (KeptFeatures; a restored or copied store has them too), or its
     # refusal to say while it has us. A room that has never said takes
     # nothing with content until it has; mux hears of the change (RoomHeard).
@@ -3433,7 +3433,7 @@ tacky::type tacky_muc {
     #           out, since it may be a MUX room that takes nothing in the
     #           clear (mux-0 6.4), or one we made whose configuration is
     #           on its way (SubmitOut). iq's timeout bounds it, and an
-    #           error or no answer lets the line go (since 1.5.0-beta2)
+    #           error or no answer lets the line go (since 1.5.0-rc1)
     #   refuse  we are on our way out of the room
     #   hold    as PmGate's
     #   absent  $replay (the old session's line, muc HeldSends) and no

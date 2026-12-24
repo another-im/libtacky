@@ -466,7 +466,7 @@ tacky::type tacky_webxdc {
     # Nor in the clear into a room that takes nothing so (message
     # MustEncrypt: a MUX channel, an encrypted lobby, a lobby that has not
     # said its mode yet), whatever the chat's OMEMO says or this build has
-    # (ClearInto, since 1.5.0-beta2): {WEBXDC ENCRYPTED}.
+    # (ClearInto, since 1.5.0-rc1): {WEBXDC ENCRYPTED}.
     method Seal {what chat} {
         if {[$client has message]} {
             $client message RefuseSecret $chat "a WebXDC [expr {$what eq "send_update" ? "update" : "realtime packet"}]"

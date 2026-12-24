@@ -7033,7 +7033,7 @@ tacky::type tacky_messagestore {
             dict set d untrusted_sender 1
         }
         # A row of ours that waits for its room to say what it is (since
-        # 1.5.0-beta2): stamped `omemo` so that nothing of it leaves in the
+        # 1.5.0-rc1): stamped `omemo` so that nothing of it leaves in the
         # clear meanwhile, though it may yet go so. The stamp stays what
         # this library reads; a host is shown `unknown` in its place
         # (encryption_shown, which tacky::core::wire writes as

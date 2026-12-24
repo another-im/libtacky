@@ -2836,7 +2836,7 @@ tacky::type tacky_groupcall {
     # §6.1 item 6: a call's invitation and its answers, RingsAlone).
     # Anything else -- a meeting's invitation or answer, with its address
     # and words -- is sealed or withheld there whatever $spec's clear and
-    # allow_clear say (since 1.5.0-beta2).
+    # allow_clear say (since 1.5.0-rc1).
     method Post {chat nodes msgType spec {tries 0}} {
         set key [if {$msgType eq "groupchat"} {string cat "$chat?join"} else {string cat $chat}]
         set allow [dict getdef $spec allow_clear 0]
