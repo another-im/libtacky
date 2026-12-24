@@ -120,7 +120,7 @@ test chatmail-a-key-not-verified-by-securejoin-marks-the-row {
     set chat [::mf::annJid]
     set ts [dict get [::mf::last e $chat] timestamp]
     set before [lindex [e message messagestore get ids $chat [list $ts]] 0]
-    set code [dict get [c chatmail invite] code]
+    set code [::mf::classic [dict get [c chatmail invite] code]]
     ::mf::pump
     e chatmail join -code $code
     ::mf::pump
@@ -351,7 +351,7 @@ test chatmail-securejoin-verifies-both-sides {
     ::mf::keys
     set inv [c chatmail invite]
     ::mf::pump
-    set code [dict get $inv code]
+    set code [::mf::classic [dict get $inv code]]
     set to [e chatmail join -code $code]
     ::mf::pump
     set steps [lmap e [::mf::events chatmail <SecureJoin>] { list [dict get $e -role] [dict get $e -step] }]
@@ -368,7 +368,7 @@ test chatmail-securejoin-refuses-a-wrong-fingerprint {
 } {*}$::mf::common -body {
     ::mf::up
     ::mf::keys
-    set code [dict get [c chatmail invite] code]
+    set code [::mf::classic [dict get [c chatmail invite] code]]
     regsub {OPENPGP4FPR:[0-9A-F]{40}} $code "OPENPGP4FPR:[string repeat 0 40]" bad
     e chatmail join -code $bad
     ::mf::pump
@@ -412,7 +412,7 @@ test chatmail-untrusted-sender-until-securejoin {
     set unsignedRow [{*}$dict e [::mf::annJid]]
     dict set unsignedRow body [dict get [::mf::last e [::mf::annJid]] body]
     set ownRow [{*}$dict c [::mf::bobJid]]
-    set code [dict get [c chatmail invite] code]
+    set code [::mf::classic [dict get [c chatmail invite] code]]
     e chatmail join -code $code
     ::mf::pump
     c message send -chat [::mf::bobJid] -body "verified now"
@@ -565,7 +565,7 @@ test chatmail-spoof-n1-gateway-as-a-verified-member {
 } {*}$::mf::common -body {
     ::mf::up
     ::mf::keys
-    e chatmail join -code [dict get [c chatmail invite] code]
+    e chatmail join -code [::mf::classic [dict get [c chatmail invite] code]]
     ::mf::pump
     set eve [::tacky::openpgp keygen Eve eve@evil.example]
     set gw [::tacky::openpgp keygen Gw ann@example.net]

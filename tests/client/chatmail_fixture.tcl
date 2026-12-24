@@ -312,6 +312,10 @@ proc ::mf::message {cl s} {
     }
 }
 
+# An invite's CODE as an app that knows no SecureJoin v3 wrote it: the
+# exchange that begins with a request in the clear.
+proc ::mf::classic {code} { string map {v=3& ""} $code }
+
 # The mails client CL wrote, as stanzas.
 proc ::mf::mails {cl} {
     set out {}
