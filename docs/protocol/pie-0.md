@@ -144,7 +144,10 @@ account itself published are written.
 (the `<user password/>` attribute), `-generator`. The output file must not
 exist. Module state is exported only for modules `setting`, `roster`,
 `bookmarks` and OMEMO keys prefixed `device/` or `pending/` (the peers'
-identities and the user's trust decisions; `ModuleStateKept`). OMEMO rows
+identities and the user's trust decisions; `ModuleStateKept`), and since
+1.5.0-beta1 `mux_mode` where it says a MUX channel is encrypted (a channel
+known as clear is neither written nor taken from a file: a restore never
+makes a channel clear). OMEMO rows
 this device cannot read and device notices are left out.
 
 **Import** (`backup.tcl:import`, `ImportDocument`):
