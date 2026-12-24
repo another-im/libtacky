@@ -9,158 +9,18 @@
 package require tcltest
 namespace import ::tcltest::*
 package require tacky::testhelpers
-package require tacky::omemoharness
+package require tacky::threeharness
 
-namespace eval ::three {
-    variable ACC user@example.com
-    variable root [file join [temporaryDirectory] three]
-    # who -> 1 while its stream is up
-    variable Up {}
-    # {who node item} of every publish the server took, in order.
-    variable Log {}
-}
-
-set three_env [tacky_env -mock conn -own-pep 1 -backend-client [list \
-    -host example.com -port 5222 -username user -password pass -resource a \
-    -owner ::tacky -data-dir [file join $::three::root a data] \
-    -cache-dir [file join $::three::root a cache]] -extra-setup {
-    set ::three::saved [list $::tacky_sync::PUBLISH_MS $::tacky_sync::MERGE_JITTER_MS \
-        $::xmpp::client::pte_seal::RESEAL_JITTER_MS]
-    set ::tacky_sync::PUBLISH_MS 0
-    set ::tacky_sync::MERGE_JITTER_MS {0 0}
-    set ::xmpp::client::pte_seal::RESEAL_JITTER_MS {0 0}
-    file delete -force -- $::three::root
-    foreach who {a b c} { foreach d {data cache} { file mkdir [file join $::three::root $who $d] } }
-    set ::three::Up {}
-    set ::three::Log {}
-    omemo_fake_server create ::three_pep
-} -extra-cleanup {
-    lassign $::three::saved ::tacky_sync::PUBLISH_MS ::tacky_sync::MERGE_JITTER_MS \
-        ::xmpp::client::pte_seal::RESEAL_JITTER_MS
-    foreach who {b c} { catch {[::three::cl $who] destroy} }
-    ::three_pep destroy
-    file delete -force -- $::three::root
-}]
-
-# The client of $who: `c` of the fixture is device a.
-proc ::three::cl {who} { dict get {a ::c b ::dev_b c ::dev_c} $who }
-
-# $who signs in: made at the first time, a new session each time.
-proc ::three::up {who} {
-    variable ACC
-    variable Up
-    variable root
-    set c [cl $who]
-    if {[info commands $c] eq ""} {
-        tacky_client $c -host example.com -port 5222 -username user -password pass -resource $who \
-            -owner ::tacky -data-dir [file join $root $who data] -cache-dir [file join $root $who cache]
-    }
-    $c.conn configure -bound-jid $ACC/$who
-    dict set Up $who 1
-    $c.conn fire_ready 0
-    settle
-}
-proc ::three::down {who} {
-    variable Up
-    settle
-    dict unset Up $who
-    [cl $who].conn fire_disconnect "gone"
-    [cl $who].conn clear
-    update
-}
-
-# The server: every iq answered, every publish told to each device online.
-proc ::three::pump {} {
-    variable ACC
-    variable Up
-    variable Log
-    set n 0
-    foreach who [dict keys $Up] {
-        set conn [cl $who].conn
-        set written [$conn get_written]
-        $conn clear
-        foreach st $written {
-            if {[dict get $st tag] ne "iq" || [xsearch $st -get @type] ni {get set}} continue
-            set to [xsearch $st -get @to]
-            set reply [::three_pep Reply $st [if {$to eq ""} {string cat $ACC} else {jid bare $to}]]
-            if {$reply eq ""} continue
-            incr n
-            $conn feed $reply
-            set pub [lindex [xsearch $st pubsub publish] 0]
-            if {$pub eq "" || [xsearch $reply -get @type] ne "result"} continue
-            set node [xsearch $pub -get @node]
-            set item [lindex [xsearch $pub item] 0]
-            lappend Log [list $who $node [xsearch $item -get @id]]
-            foreach other [dict keys $Up] {
-                [cl $other].conn feed [j message -from $ACC -to $ACC/$other -type headline {
-                    j event -ns http://jabber.org/protocol/pubsub#event {
-                        j items -node $node { j #as-is $item }
-                    }
-                }]
-            }
-        }
-    }
-    return $n
-}
-proc ::three::settle {} {
-    set quiet 0
-    for {set i 0} {$i < 400 && $quiet < 4} {incr i} {
-        after 2
-        update
-        if {[pump]} { set quiet 0 } else { incr quiet }
-    }
-}
-
-proc ::three::dev {who} { [cl $who] omemo device_id }
-# The user verifies $x and $y with each other (emoji): each trusts the other.
-proc ::three::verify {x y} {
-    variable ACC
-    [cl $x] omemo SetTrust -jid $ACC -device [dev $y] -state trusted
-    [cl $y] omemo SetTrust -jid $ACC -device [dev $x] -state trusted
-    settle
-}
-proc ::three::put {who tier key value} { [[cl $who] sync tier $tier] own_set $key $value; settle }
-proc ::three::got {who tier key} {
-    set e [[[cl $who] sync tier $tier] own_get $key]
-    if {$e eq ""} { return - }
-    dict get $e value
-}
-# Who signed the bucket of $key on the node now and whom it is sealed to, as
-# the devices' letters: `a:ac`.
-proc ::three::bucket {tier key} {
-    variable ACC
-    set node [dict get {open https://ns.another.im/sync/0 secret https://ns.another.im/sync/0#secret
-        verified https://ns.another.im/sync/0#verified} $tier]
-    set enc [::three_pep item $ACC $node [::tacky_sync::BidOf tacky $key]]
-    if {$enc eq ""} { return none }
-    set names {}
-    foreach who {a b c} { catch { dict set names [dev $who] $who } }
-    set sealed [lindex [dict get $enc children] 0]
-    return [dict getdef $names [xsearch $sealed sig -get @by] ?]:[join [lsort [lmap r \
-        [xsearch $sealed key -gather @rid] { dict getdef $names $r ? }]] ""]
-}
-# $n keys that share one bucket.
-proc ::three::keys {n} {
-    set bid [::tacky_sync::BidOf tacky t/k0]
-    set out {}
-    for {set i 0} {[llength $out] < $n} {incr i} {
-        if {[::tacky_sync::BidOf tacky t/k$i] eq $bid} { lappend out t/k$i }
-    }
-    return $out
-}
-
-# What the library does today (1.4.5 and 1.5.0-rc1 alike), not what it should:
-# the results of the verified and the secret tier marked MUST NOT are the fault,
-# asserted as they are so that the mend is seen to change them. The open tier's
-# are right.
-#   what  MUST NOT: b's write takes a's bucket away (b:ab, b:b) and the next
-#         session of each takes it from the other again, without end.
-#   over  MUST NOT: c, verified with a, never gets a's entry (c-has -) and is
-#         not told that there is one it could not read (blocked 0): a's own next
-#         session does not put its copy back either (a-again b:...).
-#   gone  MUST NOT: a's last write (LAST) is off the node with a away, c is told
-#         of nothing (blocked 0/0), and a's return does not bring it back.
-set ::three::today {
+# What each case comes to, by tier. Through 1.4.5 and 1.5.0-rc1 the verified and
+# the secret tier did otherwise in `over` and `gone`: b's items were neither
+# read past nor written over by the devices that had verified each other, so c
+# never had a's entry, a's own next session did not put it back, and c was told
+# `blocked` 0.
+#   what  a and b do not count each other on the verified tiers and take turns,
+#         once a session each: nothing in the store ends that but the user.
+#   gone  c is told that the bucket b took is not known (blocked 1), reads the
+#         one b left alone past b's head, and has the rest when a is back.
+set ::three::results {
     what {
         open {first a:a b-wrote b:ab a-again b:ab b-again b:ab a-has A/B b-has A/B}
         verified {first a:a b-wrote b:ab a-again a:ab b-again b:ab a-has A/- b-has -/B}
@@ -168,20 +28,20 @@ set ::three::today {
     }
     over {
         open {over b:abc after b:abc c-has A c-knows-of-it 1/0/0 a-again b:abc c-has A}
-        verified {over b:abc after b:abc c-has - c-knows-of-it 1/0/0 a-again b:abc c-has -}
-        secret {over b:b after b:b c-has - c-knows-of-it 1/0/0 a-again b:b c-has -}
+        verified {over b:abc after a:ac c-has A c-knows-of-it 1/0/0 a-again a:ac c-has A}
+        secret {over b:b after a:ac c-has A c-knows-of-it 1/0/0 a-again a:ac c-has A}
     }
     gone {
         open {written a:ac a:ac b-in a:ac a:ac c-has LAST/OTHER c-blocked 0/0 a-back a:ac c-has LAST/OTHER c-again LAST/OTHER}
-        verified {written a:ac a:ac b-in b:abc a:ac c-has -/- c-blocked 0/0 a-back b:abc c-has -/OTHER c-again -/OTHER}
-        secret {written a:ac a:ac b-in b:b a:ac c-has -/- c-blocked 0/0 a-back b:b c-has -/OTHER c-again -/OTHER}
+        verified {written a:ac a:ac b-in b:abc a:ac c-has -/OTHER c-blocked 1/0 a-back a:ac c-has LAST/OTHER c-again LAST/OTHER}
+        secret {written a:ac a:ac b-in b:b a:ac c-has -/OTHER c-blocked 1/0 a-back a:ac c-has LAST/OTHER c-again LAST/OTHER}
     }
 }
 
 foreach tier {open verified secret} {
     test sync-three-what-an-unverified-device-does-$tier \
         {what b, verified by nobody, does to a's bucket when it signs in, writes in it and signs in again, and a after it} \
-        {*}$three_env -body {
+        {*}$::three::env -body {
             lassign [::three::keys 2] ka kb
             ::three::up a
             ::three::put a $tier $ka A
@@ -195,11 +55,11 @@ foreach tier {open verified secret} {
             lappend out b-again [::three::bucket $tier $ka] \
                 a-has [::three::got a $tier $ka]/[::three::got a $tier $kb] \
                 b-has [::three::got b $tier $ka]/[::three::got b $tier $kb]
-        } -result [dict get $::three::today what $tier]
+        } -result [dict get $::three::results what $tier]
 
     test sync-three-verified-while-overwritten-$tier \
         {a and c are verified with each other after b put its own copy over a's bucket: c has a's entry} \
-        {*}$three_env -body {
+        {*}$::three::env -body {
             lassign [::three::keys 2] ka kb
             ::three::up a
             ::three::put a $tier $ka A
@@ -215,20 +75,23 @@ foreach tier {open verified secret} {
             lappend out c-knows-of-it [$T ready]/[$T failed]/[$T blocked $ka]
             ::three::down a; ::three::up a
             lappend out a-again [::three::bucket $tier $ka] c-has [::three::got c $tier $ka]
-        } -result [dict get $::three::today over $tier]
+        } -result [dict get $::three::results over $tier]
 
     test sync-three-the-writer-is-gone-$tier \
         {a, verified with c, writes in two buckets while c is away and is not seen again; b, which holds entries of one, signs in between and lets the grace of what it cannot open pass: what c finds, and when a is back} \
-        {*}$three_env -body {
+        {*}$::three::env -body {
             lassign [::three::keys 2] ka kb
-            # A key of another bucket, which b holds nothing of.
-            for {set i 0} {[::tacky_sync::BidOf tacky u/$i] eq [::tacky_sync::BidOf tacky $ka]} {incr i} {}
-            set kz u/$i
             set grace $::tacky_sync::UNREAD_GRACE_MS
             set ::tacky_sync::UNREAD_GRACE_MS 40
             try {
                 ::three::up a; ::three::up c; ::three::verify a c
-                ::three::up b; ::three::put b $tier $kb B; ::three::down b
+                ::three::up b; ::three::put b $tier $kb B
+                # A key of another bucket, which b holds nothing of (its own
+                # entries, privacy-device/<its id> say, are where they are).
+                set held [lmap k [dict keys [[::dev_b sync tier $tier] own_list ""]] { ::tacky_sync::BidOf tacky $k }]
+                for {set i 0} {[::tacky_sync::BidOf tacky u/$i] in $held} {incr i} {}
+                set kz u/$i
+                ::three::down b
                 ::three::down a; ::three::up a
                 ::three::down c
                 ::three::put a $tier $ka LAST
@@ -248,19 +111,16 @@ foreach tier {open verified secret} {
                 lappend out c-again [::three::got c $tier $ka]/[::three::got c $tier $kz]
             } finally { set ::tacky_sync::UNREAD_GRACE_MS $grace }
             set out
-        } -result [dict get $::three::today gone $tier]
+        } -result [dict get $::three::results gone $tier]
 }
 
-# The account's OpenPGP key (ox.tcl), a's, in the secret tier under b's bucket.
-# MUST NOT (unlisted): the tier says blocked 0, so with the published key list
-# gone c, verified with a, makes a second key and writes it over.
-foreach {list result} {
-    listed {a-key a:a over b:b tier 1/0/0 c-key none ox b a-keeps 1}
-    unlisted {a-key a:a over b:b tier 1/0/0 c-key new ox c a-keeps 1}
-} {
+# The account's OpenPGP key (ox.tcl), a's, in the secret tier under b's bucket:
+# c, verified with a, has it, the account's key list there or not. (Through
+# 1.5.0-rc1 c found nothing, and with the list gone made a second key.)
+foreach list {listed unlisted} {
     test sync-three-the-openpgp-key-$list \
         {b wrote over the bucket of a's OpenPGP key: whether c makes a key of its own, the account's key list there or gone} \
-        {*}$three_env -body {
+        {*}$::three::env -body {
             set key openpgp-secret
             ::three::up a
             ::c setting set -key openpgp_enabled -value 1
@@ -276,9 +136,8 @@ foreach {list result} {
             ::three::verify a c
             ::three::down c
             if {$list eq "unlisted"} { ::three_pep drop $::three::ACC urn:xmpp:openpgp:0:public-keys }
-            ::three::up c
             ::dev_c setting set -key openpgp_enabled -value 1
-            ::three::settle
+            ::three::up c
             set T [::dev_c sync tier secret]
             lappend out tier [$T ready]/[$T failed]/[$T blocked $key]
             ::dev_c ox ensure {set ::three::ok} {set ::three::err}
@@ -288,20 +147,53 @@ foreach {list result} {
                 ox [string index [::three::bucket secret $key] 0]
             ::three::down a; ::three::up a
             lappend out a-keeps [expr {[::c ox fingerprint] eq $fpr}]
-        } -result $result
+        } -result {a-key a:a over b:b tier 1/0/0 c-key same ox a a-keeps 1}
 }
 
 # The same without b: two devices verified with each other hold together.
 foreach tier {verified secret} {
     test sync-three-two-verified-devices-alone-$tier \
         {a's entry, written before c was there, is c's once the user verified them with each other, and a's next word for it too} \
-        {*}$three_env -body {
+        {*}$::three::env -body {
+            set k [::three::keys 1]
             ::three::up a
-            ::three::put a $tier t/k0 A
+            ::three::put a $tier $k A
             ::three::up c
             ::three::verify a c
-            set out [list [::three::bucket $tier t/k0] [::three::got c $tier t/k0]]
-            ::three::put a $tier t/k0 A2
-            lappend out [::three::got c $tier t/k0]
+            set out [list [::three::bucket $tier $k] [::three::got c $tier $k]]
+            ::three::put a $tier $k A2
+            lappend out [::three::got c $tier $k]
         } -result {a:ac A A2}
 }
+
+# The open tier, where b trusts a and c blindly and they, verified with each
+# other, do not count b: a's writes are sealed to a and c alone, and b puts its
+# own copy over them once it waited for them to be sealed to it.
+test sync-three-beside-two-verified-devices-on-the-open-tier \
+    {b writes after the user verified a and c, then a does, and c reads later: c has what a wrote before and after, is told that b's bucket is not known while that one is there; once the user verified b as well every device has it all} \
+    {*}$::three::env -body {
+        lassign [::three::keys 3] ka kb kc
+        set grace $::tacky_sync::UNREAD_GRACE_MS
+        set ::tacky_sync::UNREAD_GRACE_MS 40
+        try {
+            ::three::up a; ::three::up b; ::three::up c
+            ::three::verify a c
+            ::three::put a open $ka A1
+            ::three::down c
+            ::three::put b open $kb B
+            after 60; ::three::settle
+            set out [list b-took-it [string index [::three::bucket open $ka] 0]]
+            ::three::up c
+            set T [::dev_c sync tier open]
+            lappend out c-has [::three::got c open $ka]/[::three::got c open $kb] blocked [$T blocked $kb] c-over-it [::three::bucket open $ka]
+            ::three::down c
+            ::three::put a open $kc A2
+            lappend out a-wrote [::three::bucket open $ka]
+            ::three::up c
+            lappend out c-has [::three::got c open $ka]/[::three::got c open $kc]
+            ::three::verify a b; ::three::verify c b
+            after 60; ::three::settle
+            foreach who {a b c} { lappend out $who [lmap k [list $ka $kb $kc] { ::three::got $who open $k }] }
+        } finally { set ::tacky_sync::UNREAD_GRACE_MS $grace }
+        set out
+    } -result {b-took-it b c-has A1/- blocked 1 c-over-it c:ac a-wrote a:ac c-has A1/A2 a {A1 B A2} b {A1 B A2} c {A1 B A2}}

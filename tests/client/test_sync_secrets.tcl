@@ -1,6 +1,6 @@
-# What the Matrix module makes when the sync store's secret tier is "read and
-# empty" (blocked 0) though another device's entry is there: its signer is one
-# the user has not verified while another device is, so pte_seal refuses it
+# What the Matrix module makes when the sync store's secret tier holds another
+# device's entry this one cannot take: its signer is one the user has not
+# verified while another device is, so pte_seal refuses it
 # (test_sync_three.tcl has how it comes to that). On matrix_fixture.tcl: c is
 # the device that has the seeds and the backup, e the one that signs in.
 # protocols: olm omemo
@@ -57,21 +57,15 @@ proc ::sec::onGw {} {
     foreach cl {c e} { if {[sec::master $cl] eq $k} { return $cl } }
     return other
 }
-# Today's results, by whether the entry is refused (1) or merely not readable
-# yet (0, which is right in every line). MUST NOT: refused/knows-none makes new
-# seeds and a backup, which then replace c's own; refused/off makes a backup
-# over the user's "off" and turns c's back on.
-set ::sec::today {
-    0 {
-        knows {c-backup 1 tier 1/0/1 seeds 0 gw c backups 0 cur 1 c-keeps 1 same 1 old-seeds 1}
-        knows-none {c-backup 1 tier 1/0/1 seeds 0 gw none backups 0 cur {} c-keeps 1 same 1 old-seeds 1}
-        off {e-state ready made 0 off off cur {} tier 1/0/1 e-state waiting made 0 cur {} c-state off}
-    }
-    1 {
-        knows {c-backup 1 tier 1/0/0 seeds 0 gw c backups 0 cur 1 c-keeps 1 same 1 old-seeds 1}
-        knows-none {c-backup 1 tier 1/0/0 seeds 1 gw e backups 1 cur 2 c-keeps 0 same 1 old-seeds 0}
-        off {e-state ready made 0 off off cur {} tier 1/0/0 e-state ready made 1 cur 2 c-state ready}
-    }
+# What comes of it, by whether the entry is refused (1) or merely not readable
+# yet (0): the same. Through 1.4.5 and 1.5.0-rc1 a refused one left the tier
+# "read, nothing there" (blocked 0): with no master key at the gateway new seeds
+# and a backup were made, which then replaced c's own, and over the user's "off"
+# a backup was made and c's turned back on.
+set ::sec::results {
+    knows {c-backup 1 tier 1/0/1 seeds 0 gw c backups 0 cur 1 c-keeps 1 same 1 old-seeds 1}
+    knows-none {c-backup 1 tier 1/0/1 seeds 0 gw none backups 0 cur {} c-keeps 1 same 1 old-seeds 1}
+    off {e-state ready made 0 off off cur {} tier 1/0/1 e-state waiting made 0 cur {} c-state off}
 }
 
 foreach verified {0 1} {
@@ -90,7 +84,7 @@ foreach verified {0 1} {
         lappend out c-keeps [expr {[::sec::master c] eq $ma}]
         ::mxg::syncTo c e secret matrix-secrets; ::mxg::pump
         lappend out same [expr {[::sec::master c] eq [::sec::master e]}] old-seeds [expr {[::sec::master e] eq $ma}]
-    } -result [dict get $::sec::today $verified $gw]
+    } -result [dict get $::sec::results $gw]
   }
   test sync-secrets-backup-off-$verified \
         {c turns the key backup off while e, which has the seeds, is away; e signs in and cannot take the entry that says so} {*}$::sec::env -constraints olmBinding -body {
@@ -106,5 +100,27 @@ foreach verified {0 1} {
         lappend out tier [::sec::tier e] e-state [dict get [e matrix backup_status] state] made [::sec::made e] cur $::mxg::BkCur
         ::mxg::syncTo e c secret matrix-secrets; ::mxg::pump
         lappend out c-state [dict get [c matrix backup_status] state]
-  } -result [dict get $::sec::today $verified off]
+  } -result [dict get $::sec::results off]
 }
+
+# KNOWN, left as it is (docs/protocol/sync-0.md section 4): the session that meets
+# the refused entry makes nothing, but puts e's own older copy (backup on) over
+# it, so the next one reads that and makes a backup over the user's "off". It
+# takes a device not verified having written in that very bucket, and the one
+# that wrote "off" away between the two sessions: back, its newer word wins.
+test sync-secrets-backup-off-a-session-later \
+    {MUST NOT, and does: e, away while c turned the backup off, makes one unasked at its second session, c not having been there in between} {*}$::sec::env -constraints olmBinding -body {
+        ::mxg::up c; ::mxg::pump
+        ::sec::verified e
+        ::sec::upE
+        ::mxg::syncTo c e secret matrix-secrets; ::mxg::pump
+        e conn fire_disconnect gone
+        c matrix backup_disable; ::mxg::pump
+        set out {}
+        foreach session {1 2} {
+            ::sec::upE
+            lappend out [::sec::tier e] [dict get [e matrix backup_status] state] made [::sec::made e]
+            e conn fire_disconnect gone
+        }
+        set out
+    } -result {1/0/1 waiting made 0 1/0/0 ready made 1}
