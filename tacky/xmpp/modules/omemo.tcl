@@ -8520,6 +8520,9 @@ tacky::type tacky_omemo {
     # member's MemberKeys, those needing attention first, then by JID.
     method RoomStatus {room} {
         set reasons [$self RoomReasons $room]
+        # A pending room (chat_state mode_pending) says `unknown` here too,
+        # also where its features are kept and only its mode is not said.
+        if {"unknown" ni $reasons && [$self ModePending $room]} { set reasons [linsert $reasons 0 unknown] }
         set st [expr {[dict exists $Rooms $room] ? [dict get $Rooms $room] : {}}]
         set enabled [$self IsRoomEnabled $room]
         # A room that has only not said what it is yet is no channel: its
@@ -9928,6 +9931,10 @@ tacky::type tacky_omemo {
             set chat $jid
             set supports [$self PeerSupport $jid]
         }
+        # A room that is pending (not heard yet, or its mode not said):
+        # whatever is kept of it, the host is told one thing here and in
+        # room_status (RoomStatus): not known.
+        if {$isRoom && [$self ModePending $chat]} { set supports unknown }
         set explicit [expr {[$self ExplicitChoice $chat] ne ""}]
         set enabled [$self IsEnabled $chat]
         set out [dict create jid $chat]

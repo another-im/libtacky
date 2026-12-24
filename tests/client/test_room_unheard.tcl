@@ -1012,6 +1012,32 @@ test room-unheard-a-row-failed-at-the-bound-is-sent-again-by-what-the-room-is {a
         set out
     } -result {{failed omemo room_unknown} {{late public}} 0 {pending {} {}} {failed omemo room_unknown} {} 1 {pending omemo {}}}
 
+test room-unheard-chat-state-and-room-status-say-the-same-of-a-pending-room {a room whose features are kept (members-only, addresses shown) on a service known as MUX, its lobby's mode not said yet (a restored store, an update): pending. chat_state says mode_pending with peer_supports unknown and room_status has the reason unknown and is not eligible, both, by the bare address and by the chat's; a line waits. When the room has said, both say what it is} \
+    {*}$::t::common -body {
+        ::t::people; ::t::bookmarked
+        c muc KeepFeatures $::t::ROOM $::t::PRIVATE
+        c mux NoteService $::t::ROOM
+        ::t::up
+        set out {}
+        foreach jid [list $::t::ROOM $::t::ROOM?join] {
+            set st [c omemo chat_state -jid $jid]
+            set rs [c omemo room_status -jid $jid]
+            lappend out [list [dict get $st enabled] [dict get $st reason] [dict get $st peer_supports] \
+                [dict get $rs enabled] [dict get $rs reasons] [dict get $rs eligible]]
+        }
+        ::t::joinOut
+        c message send -chat $::t::ROOM?join -body "XYZZY-line"
+        ::t::settle
+        lappend out [c mux ModePending $::t::ROOM?join] [llength [::t::toRoom]]
+        set ::t::SVCMUX 1
+        ::t::roomSays omemo $::t::PRIVATE
+        ::t::joinIn
+        set st [c omemo chat_state -jid $::t::ROOM]
+        set rs [c omemo room_status -jid $::t::ROOM]
+        lappend out [list [dict get $st reason] [dict get $st peer_supports] [dict get $rs reasons] [dict get $rs eligible]] \
+            [::t::sealed] [::t::wire]
+    } -result {{1 mode_pending unknown 1 unknown 0} {1 mode_pending unknown 1 unknown 0} 1 0 {channel yes {} 1} 1 {{} {}}}
+
 # -- no slower than before ----------------------------------------------------------------
 
 test room-unheard-public-room-first-line-is-no-slower {a public room joined for the first time: its disco#info comes with the join. A line written once we are in is on the wire before `send` returns; one written while the join is out is written in the turn the room lets us in, no timer between (the clock stands still)} \
