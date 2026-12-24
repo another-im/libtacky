@@ -2511,7 +2511,7 @@ test omemo-muc-people-anonymous {an occupant the room shows no JID for is listed
 #
 # Section 5 puts the timer in the wrapper when there is one: in a room written
 # in :2 every message under the timer carries it inside its envelope alone;
-# the negotiation still goes in the clear, which every member's client reads.
+# so does the negotiation, with no body in it (issue #17).
 # A sealed negotiation (an envelope holding the timer and no body) from the
 # room's moderator sets the room's timer as one in the clear does; a
 # member's does not.
@@ -2556,22 +2556,30 @@ proc ::t::sealedTimer {h real nick occ seconds} {
 }
 
 test omemo-muc-ephemeral-timer-sealed-in-a-v2-room \
-    {in a room written in :2, set_timer sends its bodiless negotiation in the clear, and a message under it carries the timer inside its envelope and nothing of it beside the ciphertext} \
+    {in a room written in :2, set_timer seals its bodiless negotiation for every member's device, the room's echo of it changing nothing, and a message under it carries the timer inside its envelope and nothing of it beside the ciphertext} \
     {*}$::t::common -body {
         ::t::privateRoom v2
         c conn clear
         c ephemeral set_timer -jid $::t::ROOM?join -seconds 600
         ::t::settle
         set neg [lindex [::t::sent] end]
+        set echo $neg
+        dict set echo attrs from $::t::ROOM/juliet
+        dict set echo attrs to $::t::JFULL
+        dict lappend echo children [j stanza-id -ns urn:xmpp:sid:0 -id echo1 -by $::t::ROOM]
+        c conn feed $echo
+        ::t::settle
+        set rows [::t::bodies]
         set msg [::t::say "under the timer"]
         set h $::t::H($::t::ROMEO,11)
         ::t::learnJuliet $h v2
+        set c1 [::t::contentAs $h $neg]
         set c2 [::t::contentAs $h $msg]
-        list [llength [::t::sent]] \
+        list $rows [::t::keyed $neg] [::t::timersIn $c1] [llength [xsearch $c1 body]] [llength [::t::sent]] \
             [llength [xsearch $neg encrypted]] [::t::timersIn $neg] [llength [xsearch $neg body]] \
             [::t::timersIn $msg] [::t::timersIn $c2] [xsearch $c2 body -get body] \
             [c ephemeral get_timer -jid $::t::ROOM?join]
-    } -result {2 0 600 0 {} 600 {under the timer} 600}
+    } -result {{} {11 12 21} 600 0 2 1 {} 0 {} 600 {under the timer} 600}
 
 test omemo-muc-ephemeral-sealed-negotiation-from-an-admin-sets-the-room-timer \
     {a sealed negotiation from an occupant who administers the room sets the room's timer and stores no message; the same from a member does not} \

@@ -3166,6 +3166,34 @@ from/none and other domains are unchanged. Tests at the end of
 `tests/client/test_roster.tcl`.
 `tests/client/test_message_gateway_history.tcl` is the suite.
 
+**The disappearing timer's negotiation is sealed (issue #17, the owner's
+ruling, since 1.4.3).** ephemeral.tcl `Form`: `omemo encrypt_bodiless ...
+all`, the clear copy beside for a 0.3-only device, clear where no OMEMO 2
+device is reached; held for keys (`Held`, FlushHeld), refused on TERMINAL.
+A clear copy for old readers (before 1.2.0-rc3) is not sent.
+
+**No clear marker of a sealed mention (issue #58, the owner's ruling).** A
+mention inside an OMEMO 2 or MLS room message is invisible to the server, so
+mod_apush pushes nothing for it from a mentions-only room. A marker beside
+the envelope would name to the server whom the message mentions: do not add
+one.
+
+**A bare domain is a stranger unless known (issue #141, since 1.4.3).**
+Until then every sender without a node passed the stranger rule, so any
+domain could ring and be answered `<ringing/>`. message.tcl KnownDomain
+admits our own server and its subdomains (nobody else runs one, and it
+covers a service it hides or added since), what its disco#items last listed
+(search.tcl `listed`, module state `search listed`: a whole answer replaces
+the kept list, one cut short or refused adds to it), a domain in the roster
+at any subscription, and the service of a room we are in, joining,
+subscribed to or have bookmarked (RoomService, MUX's too); any other is
+judged as a user is (written to, asked for). Decided at once, never held: a
+stanza is acked once the chain had it. Until a whole list and a roster were
+ever here (DomainsTold) an unknown domain's message passes, while its call
+or file offer (IsStranger's `answered`) is not answered. A CAPTCHA from the
+server of someone we wrote to, whom its form names, is still taken
+(captcha.tcl AsksForReached).
+
 **Stickers (XEP-0449 0.2.0, 1.0.6).** stickers.tcl keeps the account's
 packs in two tables made in place (STICKER_SQL, and chat_message's
 `sticker`/`sticker_pack` in STICKER_COLUMNS), so the version stays 5 and a

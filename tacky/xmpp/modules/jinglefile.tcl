@@ -1024,7 +1024,7 @@ tacky::type tacky_jinglefile {
             return
         }
         if {![jid matches-bare $from [$client cget -jid]]
-                && ![catch {$client message StrangerBlocked $bare $stanza} blocked] && $blocked} {
+                && ![catch {$client message StrangerBlocked $bare $stanza 1} blocked] && $blocked} {
             jlog debug "direct transfer $sid from $bare refused: no subscription and messages_from_strangers is off"
             $self IqError $stanza service-unavailable
             $client emit message <Blocked> -from $bare -reason stranger

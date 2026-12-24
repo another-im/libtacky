@@ -27,12 +27,18 @@ if 0 {
         message with that element, an origin-id, XEP-0334's <store/> and no
         body, to the contact (type chat) or the room (groupchat); timer='0'
         turns it off (the opt-out <i-want-out/> of section 3.3 has no
-        namespace in the spec and is neither sent nor read). It goes in the
-        clear in every chat, OMEMO 2 too: a :2 envelope holding the timer
-        and no body is read bodiless only by a reader with omemo PlainOf's
-        rule; any other reader makes an empty message of it, and in a room
-        the admin's change is lost there, so sealing it (omemo
-        encrypt_bodiless) waits until such readers are out there;
+        namespace in the spec and is neither sent nor read). Since 1.4.3 it
+        goes as the timer on a message does (issue #17): in an OMEMO chat or
+        room inside an OMEMO 2 envelope holding the timer and no body
+        (omemo encrypt_bodiless), nothing of it beside the ciphertext;
+        where the chat also reaches a device on 0.3 alone, its clear copy
+        stands beside the ciphertext for that one, and where it reaches no
+        OMEMO 2 device, or the chat is in the clear, it goes in the clear.
+        Read since 1.2.0-rc3 (omemo PlainOf); an older reader makes an
+        empty message of a sealed one. One whose keys are being fetched
+        waits for them (Held) while the timer already holds here; one that
+        can be sealed for nobody is refused, as a message there fails, and
+        never goes in the clear;
       * any message of a 1:1 chat carrying <ephemeral/>, from the peer or
         our own other device (a carbon, the archive), sets the chat's timer
         to its value when it is newer than the last one seen (its stamp)
@@ -250,6 +256,11 @@ tacky::type tacky_ephemeral {
     # sent}, entry the chat's timer before it, to the bare JID it went to,
     # sent its time in microseconds (Bounced). The newest 32.
     variable Pending {}
+    # Our negotiations waiting for OMEMO keys: chat -> {id seconds
+    # prev}, the last one set for the chat, prev the chat's entry before it
+    # (FlushHeld). Kept in the store (module state ephemeral/held:<chat>):
+    # in a room nothing else we send would carry the change after a restart.
+    variable Held {}
 
     constructor args {
         $self configurelist $args
@@ -261,10 +272,20 @@ tacky::type tacky_ephemeral {
             if {[catch {dict get $v seconds}]} continue
             dict set Chats [string range $key 5 end] $v
         }
+        foreach {key value} [$store module_prefix $accountId ephemeral held:] {
+            set v [encoding convertfrom utf-8 $value]
+            if {[catch {llength $v} n] || $n != 3} continue
+            dict set Held [string range $key 5 end] $v
+        }
         $client caps addFeature $::ephemeral::NS
         $client bus subscribe $self messagestore:<Inserted> [mymethod Arm]
         $client bus subscribe $self messagestore:<EphemeralStarted> [mymethod OnStarted]
         $client bus subscribe $self message:<Settled> [mymethod OnSettled]
+        # What may let a held negotiation go, as message.tcl's held sends.
+        foreach ev {omemo:<SessionReady> omemo:<DevicelistResolved> omemo:<SelfReady>
+                omemo:<SwitchedOff> <Ready> <Resumed>} {
+            $client bus subscribe $self $ev [mymethod FlushHeld]
+        }
         # The rows whose time ran out while the client was not running go
         # once every module is in (message's UncacheUrls, file's uncache).
         set Timer [tacky::clock after idle [mymethod Sweep]]
@@ -296,29 +317,106 @@ tacky::type tacky_ephemeral {
             error "ephemeral set_timer: -seconds must be 0 to $::ephemeral::MAX_TIMER"
         }
         set seconds [expr {$seconds}]
-        if {[string match {*\?join} $chat]} {
-            regsub {\?join$} $chat {} to
-            set type groupchat
-        } else {
-            set to $chat
-            set type chat
-        }
+        # Raises where the chat's encryption reaches nobody: nothing is set.
+        set form [$self Form $chat $seconds]
         if {[catch {binary encode hex [::tacky::omemo::random 8]} id]} {
             set id [format %08x%08x [expr {int(rand() * 0xffffffff)}] [clock clicks]]
         }
         set id eph-$id
-        set stanza [j message -to $to -type $type -id $id {
-            j origin-id -ns urn:xmpp:sid:0 -id $id
-            j #as-is [ephemeral::node $seconds]
-            j store -ns urn:xmpp:hints
-        }]
         set prev [expr {[dict exists $Chats $chat] ? [dict get $Chats $chat]
             : [dict create seconds 0 stamp 0 by "" own 0]}]
-        dict set Pending $id [list $chat $prev [jid norm [jid bare $to]] [tacky::clock microseconds]]
-        if {[dict size $Pending] > 32} { set Pending [dict remove $Pending [lindex [dict keys $Pending] 0]] }
-        $client write $stanza
+        # One still waiting is replaced: it never went, so what a refusal
+        # of this one goes back to is what that one's would have.
+        if {[dict exists $Held $chat]} {
+            set prev [lindex [dict get $Held $chat] 2]
+            $self Hold $chat ""
+        }
+        if {$form eq "wait"} {
+            jlog debug "ephemeral: $chat's timer waits for its OMEMO keys"
+            $self Hold $chat [list $id $seconds $prev]
+        } else {
+            $self Send $chat $id $prev $form
+        }
         $self Apply $chat $seconds [tacky::clock microseconds] [jid bare [$client cget -jid]] 1
         return $id
+    }
+
+    # Keep $held for $chat, or forget what was with "".
+    method Hold {chat held} {
+        if {$held eq ""} {
+            dict unset Held $chat
+            set op [::tacky::core::storage::op_module_delete $accountId ephemeral held:$chat]
+        } else {
+            dict set Held $chat $held
+            set op [::tacky::core::storage::op_module_put_text $accountId ephemeral held:$chat $held]
+        }
+        $store commit [list $op]
+    }
+
+    # What a negotiation of $seconds carries in $chat besides its ids and
+    # hint, as a list of nodes: the timer in the clear; in an OMEMO chat
+    # the OMEMO 2 element holding it, with XEP-0380's marker, or with the
+    # clear copy a device on 0.3 alone reads instead (no marker then, as
+    # chats.tcl SharedPinStanza: Gajim would show one as undecryptable);
+    # the clear one alone where no OMEMO 2 device is reached, or where the
+    # default alone turned OMEMO on and the peer has none (a message goes
+    # in the clear there too). `wait` while keys are being fetched; raises
+    # {TACKY_OMEMO_TERMINAL ...} where nobody can be reached.
+    method Form {chat seconds} {
+        set clear [ephemeral::node $seconds]
+        set type [expr {[string match {*\?join} $chat] ? "groupchat" : "chat"}]
+        if {![$client has omemo] || ![$client has message]
+                || [$client message OutgoingEncMode $chat $type] ne "omemo"} { return [list $clear] }
+        try {
+            set enc [$client omemo encrypt_bodiless $chat [list $clear] all]
+            set legacy [$client omemo last_bodiless_legacy]
+        } trap TACKY_OMEMO_NOT_READY {} {
+            return wait
+        } trap TACKY_OMEMO_TERMINAL {err opts} {
+            if {![catch {$client omemo DefaultPlaintext $chat} plain] && $plain} { return [list $clear] }
+            return -options $opts $err
+        }
+        if {$enc eq ""} { return [list $clear] }
+        list $enc [expr {$legacy ? $clear
+            : [j encryption -ns urn:xmpp:eme:0 -name OMEMO -namespace urn:xmpp:omemo:2]}]
+    }
+
+    # Write the negotiation $id of $chat, $form's nodes in it; $prev is
+    # what a bounce of it puts back.
+    method Send {chat id prev form} {
+        set room [regsub {\?join$} $chat {} to]
+        dict set Pending $id [list $chat $prev [jid norm [jid bare $to]] [tacky::clock microseconds]]
+        if {[dict size $Pending] > 32} { set Pending [dict remove $Pending [lindex [dict keys $Pending] 0]] }
+        $client write [j message -to $to -type [expr {$room ? "groupchat" : "chat"}] -id $id {
+            j origin-id -ns urn:xmpp:sid:0 -id $id
+            foreach node $form { j #as-is $node }
+            j store -ns urn:xmpp:hints
+        }]
+    }
+
+    # The negotiations waiting for keys, tried again. One a newer message
+    # has overtaken (another device's or the peer's timer) is dropped; one
+    # that turns out to reach nobody puts the timer back, as a bounce does.
+    # On a live stream only: <Ready> tries them again.
+    method FlushHeld {args} {
+        if {![dict size $Held] || ![$client iq IsLive]} return
+        dict for {chat held} $Held {
+            lassign $held id seconds prev
+            if {![dict exists $Chats $chat] || ![dict get $Chats $chat own]
+                    || [dict get $Chats $chat seconds] != $seconds} {
+                $self Hold $chat ""
+                continue
+            }
+            if {[catch {$self Form $chat $seconds} form]} {
+                jlog warn "ephemeral: $chat's timer not sent, its encryption reaches nobody: $form"
+                $self Hold $chat ""
+                $self PutBack $chat $prev
+                continue
+            }
+            if {$form eq "wait" || ![dict exists $Held $chat]} continue
+            $self Send $chat $id $prev $form
+            $self Hold $chat ""
+        }
     }
 
     tackymethod get_timer {args} {
@@ -478,7 +576,13 @@ tacky::type tacky_ephemeral {
             return
         }
         dict unset Pending $id
+        $self PutBack $chat $prev
+    }
+
+    # Our own timer of $chat goes back to the entry $prev.
+    method PutBack {chat prev} {
         if {![dict exists $Chats $chat] || ![dict get $Chats $chat own]} return
+        regsub {\?join$} $chat {} by
         set from [dict getdef [dict get $Chats $chat] from read]
         set cur [dict get $Chats $chat seconds]
         dict set prev from $from
@@ -486,7 +590,7 @@ tacky::type tacky_ephemeral {
         $store commit [list [::tacky::core::storage::op_module_put_text $accountId \
             ephemeral chat:$chat $prev]]
         if {$cur != [dict get $prev seconds]} {
-            $self Notice $chat [dict get $prev seconds] [tacky::clock microseconds] $to 0
+            $self Notice $chat [dict get $prev seconds] [tacky::clock microseconds] [jid norm [jid bare $by]] 0
             $client emit ephemeral <TimerChanged> -jid $chat -seconds [dict get $prev seconds] -by $chat
         }
     }

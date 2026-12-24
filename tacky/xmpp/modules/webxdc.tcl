@@ -41,7 +41,8 @@ if 0 {
     manifest.toml only `name` and `source_code_url` are read (manifest, no
     TOML parser); the icon is icon.png, icon.jpg or icon.webp at the root,
     at most MAX_ICON bytes. selfAddr and selfName are Cheogram's: in a room
-    our occupant id, else xmpp:room/nick, and our nick; elsewhere xmpp:
+    and its private chats our occupant id, else xmpp:room/nick, and our nick
+    there; elsewhere xmpp:
     and our bare JID, and our nick, else our JID's local part. The
     directory read is kept per instance (Archives: CACHE_MAX of them, the
     host's bytes CACHE_BYTES at most, least recently used first), never
@@ -1019,21 +1020,18 @@ tacky::type tacky_webxdc {
         $self CachePut $key $e
     }
 
-    # Ours in the chat as an app sees it (Cheogram's values): in a room our
-    # occupant id, else xmpp:room/nick, and our nick; elsewhere
-    # xmpp:<our bare JID> and our nick (PEP, else vCard), else our JID's
-    # local part.
+    # Ours in the chat as an app sees it (Cheogram's values): in a room and
+    # in its private chats (room/nick) our occupant id, else xmpp:room/nick,
+    # and our nick there, never our JID or a part of it, which the app could
+    # send on to who does not know it (issue #140); elsewhere xmpp:<our bare
+    # JID> and our nick (PEP, else vCard), else our JID's local part.
     method Self {chat} {
         set bare [jid bare [$client cget -jid]]
-        if {[string match {*\?join} $chat]} {
-            regsub {\?join$} $chat {} room
-            set nick ""
-            catch {set nick [$client muc my_nick -jid $room]}
+        if {[IsMucChatJid $chat]} {
+            set me [$client message OwnAddressIn $chat]
             set occ ""
-            catch {set occ [$client message MyOccupantIdFor $room]}
-            set addr [expr {$occ ne "" ? $occ : "xmpp:$room/$nick"}]
-            if {$nick ne ""} { return [list $addr $nick] }
-            return [list $addr [jid username $bare]]
+            catch {set occ [$client message MyOccupantIdFor [jid bare $me]]}
+            return [list [expr {$occ ne "" ? $occ : "xmpp:$me"}] [jid resource $me]]
         }
         set name ""
         catch {set name [$client roster OwnNick]}

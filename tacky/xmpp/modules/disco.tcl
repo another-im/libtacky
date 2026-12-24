@@ -370,7 +370,9 @@ tacky::type tacky_disco {
     # The Tcl side of `disco items`, for a module that walks a listing too
     # (search's domain walk): every page, then {*}$command $items. With
     # announce 0 an empty listing is not reported as <Empty>: the walk is
-    # the module's, not the host's.
+    # the module's, not the host's. With
+    # announce `whole` neither is it, and $command gets a second word: 1 for
+    # a whole listing, 0 for one cut short or refused.
     method collect {jid node command onerror {announce 1}} {
         $self ItemsPage $jid $node $command $onerror {} {} 1 $announce
     }
@@ -395,7 +397,7 @@ tacky::type tacky_disco {
             set err [::tacky::xmpp::stanza_error $stanza]
             if {$page > 1} {
                 # A later page failed: what came is kept, and said to be short.
-                $self Truncated $jid $node $have $count [dict get $err condition] $command
+                $self Truncated $jid $node $have $count [dict get $err condition] $command $announce
                 return
             }
             if {[dict get $err condition] ni $EMPTY_CONDITIONS} {
@@ -403,10 +405,10 @@ tacky::type tacky_disco {
                 return
             }
             $self Log debug "disco items $jid[expr {$node ne "" ? " node $node" : ""}]: [dict get $err condition], listing nothing"
-            if {$announce} {
+            if {$announce eq "1"} {
                 $client emit disco <Empty> -jid $jid -node $node -condition [dict get $err condition]
             }
-            if {$command ne ""} { {*}$command {} }
+            if {$command ne ""} { {*}$command {} {*}[expr {$announce eq "whole" ? 0 : {}}] }
             return
         }
         set query [xsearch $stanza query -ns $NS_ITEMS -get node]
@@ -427,23 +429,23 @@ tacky::type tacky_disco {
         if {[::tacky::rsm::more $rsm [llength $have]] && $got > 0
                 && [dict get $rsm last] ne $after} {
             if {$page >= $MAX_PAGES} {
-                $self Truncated $jid $node $have $count too-many-pages $command
+                $self Truncated $jid $node $have $count too-many-pages $command $announce
                 return
             }
             $self ItemsPage $jid $node $command $onerror $have [dict get $rsm last] \
                 [expr {$page + 1}] $announce $count
             return
         }
-        if {$command ne ""} { {*}$command $have }
+        if {$command ne ""} { {*}$command $have {*}[expr {$announce eq "whole" ? 1 : {}}] }
     }
 
     # A listing that could not be read to its end: the items that came, and
     # disco <Truncated> so a browser does not take them for all of it.
-    method Truncated {jid node have count reason command} {
+    method Truncated {jid node have count reason command {announce 1}} {
         $self Log warn "disco items $jid: listing cut short after [llength $have] items ($reason)"
         $client emit disco <Truncated> -jid $jid -node $node \
             -received [llength $have] -count $count -reason $reason
-        if {$command ne ""} { {*}$command $have }
+        if {$command ne ""} { {*}$command $have {*}[expr {$announce eq "whole" ? 0 : {}}] }
     }
 
     method Fail {onerror stanza fallback} {

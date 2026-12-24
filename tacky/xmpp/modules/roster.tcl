@@ -511,6 +511,14 @@ tacky::type tacky_roster {
         if {$command ne ""} { {*}$command "" }
     }
 
+    # Whether a roster fetch ever answered for this account (module state
+    # `roster filed`): an empty roster is then known to be one (message.tcl
+    # DomainsTold).
+    method filed {} {
+        expr {![catch {[$self S] module_get_text [$self A] roster filed} v] && $v eq "1"}
+    }
+    method FiledOp {} { ::tacky::core::storage::op_module_put_text [$self A] roster filed 1 }
+
     # Handle roster query result (full roster)
     method StoreResult {stanza} {
         set type_ [xsearch $stanza -get @type]
@@ -526,12 +534,13 @@ tacky::type tacky_roster {
         # It is announced as a full fetch is, so a host that rebuilds its
         # contact list on clear does so after every successful fetch.
         if {[llength [xsearch $stanza query]] == 0} {
+            if {![$self filed]} { [$self S] commit [list [$self FiledOp]] }
             $client emit roster <Changed> -action clear
             return
         }
 
         # One group: the old roster goes and the new one lands together.
-        set ops [list [::tacky::core::storage::op_roster_clear [$self A]] \
+        set ops [list [$self FiledOp] [::tacky::core::storage::op_roster_clear [$self A]] \
                       [::tacky::core::storage::op_roster_version [$self A] [xsearch $stanza query -get @ver]]]
 
         xsearch $stanza query item -script itemNode {

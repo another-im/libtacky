@@ -74,6 +74,11 @@
 #
 #   tacky listen search <Services> -acc $acc
 #       -services {...}   the discovered list, after every discovery.
+#
+# The JIDs the domain lists, asked disco#info or not, are kept in the
+# account's store as well (module state `search listed`): which bare domains
+# are our own server's services is what the stranger rule asks (message.tcl
+# IsStranger, through `listed`), the last answer deciding until the next.
 
 tacky::type tacky_search {
     variable client
@@ -89,6 +94,9 @@ tacky::type tacky_search {
     variable InFlight 0
     variable Found {}
     variable Gen 0
+    # {whole 0|1 jids {...}}: the domains (normalised) disco#items named
+    # last, and whether a whole list ever came; "" until read (ReadListed).
+    variable Listed ""
     # How many disco#info requests are out at once. One at a time let a
     # single silent service stall the whole walk for an iq timeout; all at
     # once is a burst the server may throttle. Eight covers a usual
@@ -118,12 +126,49 @@ tacky::type tacky_search {
     }
 
     method OnReady {args} {
+        # A walk a drop cut off (<Interrupted>, no <Disconnect>) is over.
+        set Discovering 0
         $self Discover
     }
 
     method OnDisconnect {args} {
         set Discovering 0
         incr Gen
+    }
+
+    # Whether the account's server listed the bare domain $domain, by the
+    # last answer kept.
+    method listed {domain} {
+        expr {[jid norm $domain] in [dict get [$self ReadListed] jids]}
+    }
+    # Whether it ever gave its whole list.
+    method listedEver {} { dict get [$self ReadListed] whole }
+
+    method ReadListed {} {
+        if {$Listed eq ""} {
+            catch {set Listed [[$client store] module_get_text [$client account_id] search listed]}
+            if {[catch {dict get $Listed jids}] || [catch {dict get $Listed whole}]} {
+                set Listed [dict create whole 0 jids {}]
+            }
+        }
+        return $Listed
+    }
+
+    # The items' bare domains, kept: in place of the last list where this
+    # one is $whole, beside it where it was cut short or refused.
+    method NoteListed {items whole} {
+        set old [$self ReadListed]
+        set jids [expr {$whole ? {} : [dict get $old jids]}]
+        foreach it $items {
+            set j [dict get $it jid]
+            if {![jid valid $j] || [jid username $j] ne "" || [jid resource $j] ne ""} continue
+            lappend jids [jid norm $j]
+        }
+        set now [dict create whole [expr {$whole || [dict get $old whole]}] jids [lsort -unique $jids]]
+        if {$now eq $old} return
+        set Listed $now
+        catch {[$client store] commit [list [::tacky::core::storage::op_module_put_text \
+            [$client account_id] search listed $now]]}
     }
 
     # -- discovery --------------------------------------------------------
@@ -149,7 +194,7 @@ tacky::type tacky_search {
         set domain [jid domain [$client cget -jid]]
         # Every page of the domain's listing (disco collect follows XEP-0059).
         $client disco collect $domain "" [mymethod OnItems $Gen] \
-            [mymethod OnItemsFailed $Gen] 0
+            [mymethod OnItemsFailed $Gen] whole
     }
 
     method OnItemsFailed {gen message} {
@@ -157,8 +202,9 @@ tacky::type tacky_search {
         set Discovering 0
     }
 
-    method OnItems {gen items} {
+    method OnItems {gen items whole} {
         if {$gen != $Gen} return
+        $self NoteListed $items $whole
         set Pending {}
         set i 0
         foreach it $items {

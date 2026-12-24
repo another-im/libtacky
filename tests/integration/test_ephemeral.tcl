@@ -189,8 +189,8 @@ namespace eval ::test::eph_int {
 
     # XEP-0466 section 5 under OMEMO 2: a message romeo's device writes to
     # juliet (session send, traced) under the timer never has it beside the
-    # ciphertext, juliet taking it from the envelope; the negotiation goes in
-    # the clear, as every reader takes it.
+    # ciphertext, juliet taking it from the envelope; nor has the negotiation
+    # (issue #17).
     variable Wire {}
     proc onSend {cmd op} {
         variable Wire
@@ -202,7 +202,7 @@ namespace eval ::test::eph_int {
     }
 
     test ephemeral-int-under-omemo-2-the-timer-is-sealed \
-        {with OMEMO on both ways, A's negotiation goes in the clear and a message under its 600 s timer goes out with no <ephemeral/> beside its ciphertext; juliet and B take the timer, and the message reaches juliet with ttl 600} \
+        {with OMEMO on both ways, A's negotiation and a message under its 600 s timer go out sealed, with no <ephemeral/> beside the ciphertext; juliet and B take the timer, and the message reaches juliet with ttl 600} \
         {*}$common -constraints withServer -body {
             variable ROMEO
             variable JULIET
@@ -232,13 +232,12 @@ namespace eval ::test::eph_int {
                 if {[llength [xsearch $m encrypted]] || ![llength [xsearch $m ephemeral]]} continue
                 set m
             }]
-            list [expr {[llength $sealed] >= 1}] \
+            list [expr {[llength $sealed] >= 2}] \
                 [lsort -unique [lmap m $sealed { llength [xsearch $m ephemeral] }]] \
-                [expr {[llength $clear] >= 1}] \
-                [lsort -unique [lmap m $clear { llength [xsearch $m body] }]] \
+                [llength $clear] \
                 [dict get $rj encryption] [dict getdef $rj ttl 0] \
                 [timer $ju $ROMEO] [timer $B $JULIET]
-        } -result {1 0 1 0 omemo 600 600 600}
+        } -result {1 0 0 omemo 600 600 600}
 
     # Not on Openfire: its archive answers <prefs xmlns='urn:xmpp:mam:2'/>,
     # get and set, with <feature-not-implemented/>: it keeps no XEP-0313

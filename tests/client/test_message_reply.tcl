@@ -586,3 +586,57 @@ test reply-we-send-the-quote-end-in-code-points \
     {*}$common -body {
         list [reply::quote "👋 ну чёт 🎉"] [reply::quote "а\nб"]
     } -result [list [list "> 👋 ну чёт 🎉\n" 13] [list "> а\n> б\n" 8]]
+
+# Issue #140's leak elsewhere: a room's private chat (room/nick) reaches
+# someone who may know our nick alone, and a reply to a message of ours, or
+# a forward of one, named its author by our bare JID.
+proc pm_join {} {
+    $::_client conn configure -bound-jid $::acc/res
+    $::_client conn fire_ready 0
+    $::_client muc join -jid room@muc.example.com -nick me
+    $::_client conn feed [j presence -from room@muc.example.com/me {
+        j x -ns http://jabber.org/protocol/muc#user {
+            j item -role participant -affiliation member
+            j status -code 110
+        }
+    }]
+    $::_client omemo set_enabled -jid romeo@example.com -value 0
+    $::_client conn clear
+}
+
+test reply-in-a-rooms-private-chat-names-us-by-our-nick \
+    {a reply to a message of our own in a room's private chat says to='room/ournick', our JID nowhere in the stanza, and still finds the message it answers; so does the occupant's reply to it} \
+    {*}$common -body {
+        pm_join
+        set chat room@muc.example.com/bob
+        $::_client message send -chat $chat -body first
+        set row [lindex [dict get [$::_client message messagestore get latest $chat] messages] end]
+        set first [dict get $row timestamp]
+        $::_client message send -chat $chat -body second -reply_ts $first
+        set st [lindex [$::_client conn get_written] end]
+        set id [xsearch $st reply -ns urn:xmpp:reply:0 -get @id]
+        $::_client conn feed [j message -type chat -id b1 -from $chat -to $::acc/res {
+            j body -body third
+            j reply -ns urn:xmpp:reply:0 -to room@muc.example.com/me -id $id
+            j x -ns http://jabber.org/protocol/muc#user
+        }]
+        list [xsearch $st reply -ns urn:xmpp:reply:0 -get @to] \
+            [string first $::acc [::tacky::core::xml::write $st]] \
+            [lmap m [dict get [$::_client message messagestore get latest $chat] messages] {
+                expr {[dict getdef $m reply_to_ts 0] eq $first}
+            }]
+    } -result {room@muc.example.com/me -1 {0 1 1}}
+
+test forward-into-a-rooms-private-chat-names-us-by-our-nick \
+    {our own message forwarded from a one-to-one chat into a room's private chat or the room names its author room/ournick; into another one-to-one chat our bare JID, as before} \
+    {*}$common -body {
+        pm_join
+        $::_client message send -chat romeo@example.com -body mine
+        set row [lindex [dict get [$::_client message messagestore get latest romeo@example.com] messages] end]
+        lmap to {room@muc.example.com/bob room@muc.example.com?join romeo@example.com} {
+            $::_client message forward -chat romeo@example.com -id [row_id_of $::_client romeo@example.com [dict get $row timestamp]] -to $to
+            set st [lindex [$::_client conn get_written] end]
+            list [xsearch $st forwarded -ns urn:xmpp:forward:0 message -get @from] \
+                [expr {[string first $::acc [::tacky::core::xml::write $st]] >= 0}]
+        }
+    } -result {{room@muc.example.com/me 0} {room@muc.example.com/me 0} {user@test.example.com 1}}

@@ -2,8 +2,8 @@
 # `messages_from_strangers` at "0" (the default), a 1:1 stanza from a bare
 # JID we have no subscription with is not stored and not shown, only told
 # as message <Blocked>; what mod_block_strangers would admit -- a roster
-# contact, a user of a transport we are subscribed to, a server or
-# component, a joined room's occupants, our own copies -- passes, and so
+# contact, a user of a transport we are subscribed to, our own server and
+# the bare domains we know, a joined room's occupants, our own copies -- passes, and so
 # does someone this account wrote to in a 1:1 chat or asked to subscribe to. "1" is the open door every client had before the rule.
 package require tcltest
 namespace import ::tcltest::*
@@ -99,15 +99,6 @@ test strangers-roster-contact-passes \
         list [st_rows both@example.org] [st_rows to@example.org] \
              [st_rows from@example.org] [st_rows none@example.org] [st_blocked]
     } -result {1 1 1 0 none@example.org}
-
-test strangers-component-passes \
-    {a message from a bare domain -- a server or a component such as a gateway -- is never a stranger's} \
-    {*}$st_common -body {
-        st_closed
-        st_feed mail.example.com {j body -body "link your account"}
-        st_feed example.com {j body -body "maintenance tonight"}
-        list [st_rows mail.example.com] [st_rows example.com] [st_blocked]
-    } -result {1 1 {}}
 
 # A `?` is a localpart's to hold (RFC 7622): until 1.2.0 the parser read
 # `test.example.com?x@evil.example` as the bare domain test.example.com with
@@ -334,6 +325,175 @@ test strangers-call-propose-from-a-contact-rings \
         st_propose stranger@example.org/pc st-c3
         list [st_ringing_sent] [st_events <Incoming>] [st_blocked]
     } -result {2 2 {}}
+
+# A bare domain has no node, and anyone runs one (issue #141: a call from
+# one rang and was answered <ringing/> with the door shut). It passes when
+# it is our server, a service our server lists, in the roster, or the
+# service of a room of ours. st_listed: the roster was fetched, and our
+# server's whole disco#items came.
+proc st_listed {args} {
+    st_roster_fetched
+    $::_client search NoteListed [lmap j $args { dict create jid $j name "" node "" }] 1
+}
+proc st_roster_fetched {} { $::_client roster StoreResult [j iq -type result] }
+# The disco#items requests to our server written so far, and an answer to
+# the last: $jids, with a <last/> when $more, or an error.
+proc st_items_asked {} {
+    lmap s [$::_client conn get_written] {
+        if {[xsearch $s query -ns http://jabber.org/protocol/disco#items] eq ""
+                || [xsearch $s -get @to] ne "test.example.com"} continue
+        xsearch $s -get @id
+    }
+}
+proc st_items_answer {jids {more 0}} {
+    $::_client conn feed [j iq -type result -id [lindex [st_items_asked] end] -from test.example.com {
+        j query -ns http://jabber.org/protocol/disco#items {
+            foreach x $jids { j item -jid $x }
+            if {$more} { j set -ns http://jabber.org/protocol/rsm { j first -body a; j last -body z; j count -body 99 } }
+        }
+    }]
+    update
+}
+proc st_items_error {condition} {
+    $::_client conn feed [j iq -type error -id [lindex [st_items_asked] end] -from test.example.com {
+        j error -type cancel { j $condition -ns urn:ietf:params:xml:ns:xmpp-stanzas }
+    }]
+    update
+}
+proc st_ready {} {
+    $::_client conn configure -bound-jid $::acc/res
+    $::_client conn fire_ready 0
+    update
+}
+
+test strangers-our-servers-services-pass \
+    {our own server and its subdomains, listed or not, a service its disco#items lists, a gateway in the roster and the service of a bookmarked or joined room pass as bare domains; any other is a stranger's: nothing stored, told as <Blocked>} \
+    {*}$st_common -body {
+        st_closed
+        st_listed mail.example.net user@not.a.service.example room.example/x
+        $::_client roster StoreItem [j item -jid gw.example.org -subscription none]
+        $::_client bookmarks StoreItem book@rooms.example.org [j item -id book@rooms.example.org {
+            j conference -ns urn:xmpp:bookmarks:1 -name B
+        }]
+        st_join room@muc.example.net
+        foreach d {test.example.com hidden.test.example.com mail.example.net gw.example.org rooms.example.org muc.example.net} {
+            st_feed $d {j body -body hi}
+        }
+        foreach d {evil.example not.a.service.example room.example sub.mail.example.net example.com eviltest.example.com} {
+            st_feed $d/x {j body -body hi}
+        }
+        list [lmap d {test.example.com hidden.test.example.com mail.example.net gw.example.org rooms.example.org muc.example.net} { st_rows $d }] \
+            [lmap d {evil.example not.a.service.example room.example} { st_rows $d }] [st_blocked]
+    } -result {{1 1 1 1 1 1} {0 0 0} {evil.example not.a.service.example room.example sub.mail.example.net example.com eviltest.example.com}}
+
+test strangers-a-domain-we-wrote-to-may-answer \
+    {a bot at a bare domain nobody lists, once written to, is no stranger} \
+    {*}$st_common -body {
+        st_closed
+        st_listed
+        $::_client message send -chat bot.example.org -body "help"
+        st_feed bot.example.org {j body -body "commands: ..."}
+        list [st_rows bot.example.org] [st_blocked]
+    } -result {2 {}}
+
+test strangers-call-from-an-unknown-domain-is-not-answered \
+    {a propose from a bare domain nobody knows, with or without a resource, sends no <ringing/>, rings nothing, leaves no call and no chat; a listed service's rings} \
+    {*}$st_common -body {
+        st_closed
+        st_listed sip.example.com
+        st_propose evil.example st-d1
+        st_propose evil.example/pc st-d2
+        set out [list [st_ringing_sent] [st_events <Incoming>] \
+            [llength [$::_client calls list]] [st_rows evil.example] [st_blocked]]
+        st_propose sip.example.com st-d3
+        list $out [st_ringing_sent] [st_events <Incoming>]
+    } -result {{0 0 0 0 {evil.example evil.example}} 1 1}
+
+test strangers-until-a-list-ever-came-a-domains-message-passes \
+    {with no list of our server's services ever obtained, or no roster ever fetched, an unknown domain's message is stored at once, while its call is not answered and its file offer is refused; with both, the message is dropped} \
+    {*}$st_common -body {
+        st_closed
+        st_ready
+        set out {}
+        foreach step {
+            {}
+            {st_roster_fetched}
+            {st_items_error feature-not-implemented}
+            {st_items_answer {}}
+        } {
+            eval $step
+            set d s[incr n].example
+            st_feed $d {j body -body hi}
+            st_propose $d/x st-u$n
+            lappend out [list [st_rows $d] [$::_client message StrangerBlocked $d [j message -from $d] 1]]
+            if {$n == 3} { st_ready }
+        }
+        list $out [st_ringing_sent] [st_events <Incoming>]
+    } -result {{{1 1} {1 1} {1 1} {0 1}} 0 0}
+
+test strangers-a-list-without-the-roster-does-not-decide \
+    {the list in and no roster ever fetched, an unknown domain's message still passes: it may be a gateway of the roster to come} \
+    {*}$st_common -body {
+        st_closed
+        st_ready
+        st_items_answer {}
+        st_feed gw.example.org {j body -body "log in here"}
+        list [st_rows gw.example.org] [st_blocked]
+    } -result {1 {}}
+
+test strangers-the-kept-list-decides-on-the-next-stream \
+    {on a new stream, before its list is here, the kept one decides at once: a listed service's message is stored, another domain's dropped; the stamp of an offline message is its server's} \
+    {*}$st_common -body {
+        st_closed
+        st_listed mail.example.net
+        st_ready
+        set stamp [clock format [expr {[clock seconds] - 7200}] -format %Y-%m-%dT%H:%M:%SZ -gmt 1]
+        foreach d {mail.example.net evil.example} {
+            $::_client conn feed [j message -type chat -from $d {
+                j body -body old
+                j delay -ns urn:xmpp:delay -from test.example.com -stamp $stamp
+            }]
+        }
+        set m [lindex [dict get [$::_client message messagestore get latest mail.example.net] messages] end]
+        list [expr {abs([clock seconds] - 7200 - [dict get $m timestamp] / 1000000) < 5}] \
+            [st_rows evil.example] [st_blocked]
+    } -result {1 0 evil.example}
+
+test strangers-a-listing-cut-short-or-refused-adds-to-the-kept-one \
+    {a disco#items answer whose second page fails, and one refused, keep the services listed before beside what came; a whole one takes their place} \
+    {*}$st_common -body {
+        st_closed
+        st_listed a.example.net b.example.net
+        set seen {{} {
+            lmap d {a.example.net b.example.net c.example.net} { $::_client search listed $d }
+        }}
+        st_ready
+        st_items_answer {a.example.net c.example.net} 1
+        st_items_error resource-constraint
+        set out [list [apply $seen]]
+        st_ready
+        st_items_error item-not-found
+        lappend out [apply $seen]
+        st_ready
+        st_items_answer c.example.net
+        lappend out [apply $seen]
+    } -result {{1 1 1} {1 1 1} {0 0 1}}
+
+test strangers-a-drop-in-the-services-walk-does-not-end-the-lists \
+    {a link lost while a service's disco#info is out (<Interrupted>), then a fresh stream: our server is asked its list again, and the new one decides} \
+    {*}$st_common -body {
+        st_closed
+        st_roster_fetched
+        st_ready
+        st_items_answer slow.example.net
+        set n [llength [st_items_asked]]
+        $::_client OnInterrupted gone
+        st_ready
+        set again [expr {[llength [st_items_asked]] > $n}]
+        st_items_answer {slow.example.net new.example.net}
+        st_feed new.example.net {j body -body hi}
+        list $again [st_rows new.example.net] [st_blocked]
+    } -result {1 1 {}}
 
 # The call's own door (calls.tcl "Calls from strangers"): the installation
 # setting calls_from_strangers where it is set, messages_from_strangers where
