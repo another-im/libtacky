@@ -499,6 +499,20 @@ test mailcall-an-end-in-the-same-catch-up-settles-the-call-before-it-rings \
         list [llength [lsearch -all -index 0 [::mc::events] <Incoming>]] $::mc::missed [::mc::callRows c [::mc::bobJid]]
     } -result {0 stale {{missed in 0}}}
 
+test mailcall-old-calls-in-the-archive-are-rows-and-no-news \
+    {a new device reading the archive: a call of three days ago that nobody answered is a missed call in the chat, told to nobody; one our other device answered then leaves no row here; neither rings} \
+    {*}$::mc::common -body {
+        ::mc::hello
+        ::mc::syncing c 1
+        set then [expr {[clock seconds] - 3 * 86400}]
+        ::mc::ring -date $then -feed archive -at [expr {$then * 1000000}]
+        set id2 [::mc::ring -date $then -feed archive -at [expr {$then * 1000000}]]
+        ::mc::mail call-accepted -reply $id2 -own 1 -sdp $::mc::ANSWER -sign [c ox secret] -feed archive -at [expr {$then * 1000000}]
+        ::mc::syncing c 0
+        ::mc::wait 200
+        list [llength [lsearch -all -index 0 [::mc::events] <Incoming>]] $::mc::missed [::mc::callRows c [::mc::bobJid]]
+    } -result {0 {} {{missed in 0}}}
+
 test mailcall-a-call-rings-once-per-message-id-across-a-restart \
     {the id of a start mail is kept with how its call stands (the protected Message-ID, in the module's store): after the module is made anew a declined call's mail does not ring again, and a call still ringing does, for what is left} \
     {*}$::mc::common -body {

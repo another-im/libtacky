@@ -70,7 +70,10 @@
 # call tier's sealed rows brought it) does not ring before the chat's
 # catch-up is over (message Quiet): an end, or our other device's accept,
 # that the same catch-up brings settles it first; it then rings for what
-# is left.
+# is left. One past its ring waits as well, and is then a missed call
+# unless our other device took it, which leaves no row here; a missed call
+# is told (calls:<Missed>) when its mail came within TELL_S, an older one
+# (a new device reading the archive) is its row in the chat alone.
 # Strangers: the chatmail module opens no stranger's mail at all
 # (messages_from_strangers); the call's own rule (calls_from_strangers) is
 # the call module's, on the propose fed to it.
@@ -101,6 +104,9 @@ namespace eval ::tacky::xmpp::client::chatmailcall {
     variable CANDS_MAX 64
     variable CALLS_MAX 256
     variable KEEP_S 172800
+    # A missed call is told (calls:<Missed>) when its mail came within
+    # this many seconds; an older one is its row alone.
+    variable TELL_S 86400
     # The words of the three mails, core's.
     variable TEXT {call "Outgoing call" video "Outgoing video call"
         accepted "\[Call accepted\]" ended "\[Call ended\]"}
@@ -615,11 +621,16 @@ tacky::type tacky_chatmailcall {
         dict set Calls $msgid video $video
         set left [$self Left $msgid]
         $self Note $msgid [expr {$left > 0 ? "ringing" : "over"}] $date
-        if {$live || $left <= 0} {
+        # A call that came long ago (a new device reading the archive) is a
+        # row in its chat and no news.
+        if {$now - $arrival > [V TELL_S] * 1000000} { dict set Calls $msgid untold 1 }
+        if {$left <= 0} { dict set Calls $msgid offer "" }
+        if {$live || $Held >= [V CALLS_MAX]} {
             $self Ring $msgid
             return
         }
-        # Not live: what the catch-up still brings may settle it.
+        # Not live: what the catch-up still brings may settle it, a call
+        # past its ring too (our other device's accept: no missed call).
         incr Held
         dict set Calls $msgid hold [tacky::clock after [V HOLD_MS] [mymethod Release $msgid]]
     }
@@ -637,7 +648,7 @@ tacky::type tacky_chatmailcall {
         if {![dict exists $Calls $sid]} return
         set quiet 0
         catch {set quiet [$client message Quiet [dict get $Calls $sid chat]]}
-        if {$quiet && [$self Left $sid] > 0} {
+        if {$quiet} {
             dict set Calls $sid hold [tacky::clock after [V HOLD_MS] [mymethod Release $sid]]
             return
         }
@@ -668,6 +679,7 @@ tacky::type tacky_chatmailcall {
         }]
         dict set propose driver_call chatmail
         dict set propose driver_ring_ms $left
+        if {[dict getdef $rec untold 0]} { dict set propose driver_untold 1 }
         set began [dict get $rec began]
         dict set propose driver_age_us [expr {$began > 0
             ? [tacky::clock microseconds] - $began : [V RING_S] * 1000000 + 1}]

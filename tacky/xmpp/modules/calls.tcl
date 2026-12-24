@@ -633,7 +633,8 @@ tacky::type tacky_calls {
             $self Finish $sid failed $why Failed
             return
         }
-        dict set Calls $sid driver [expr {$way eq "event" ? $driver : ""}]
+        if {$way ne "event"} { set driver "" }
+        dict set Calls $sid driver $driver
         $self LearnGateway $sid
         set peer [dict get $Calls $sid peer]
         $self SendJmi $peer $sid \
@@ -3650,7 +3651,8 @@ tacky::type tacky_calls {
             set age ""
             if {$ringMs <= 0} {
                 set age [expr {max([dict getdef $stanza driver_age_us 0], [$self StaleLimitUs] + 1)}]
-                set told 1
+                # `driver_untold`: old history, a row and no news.
+                set told [expr {![dict exists $stanza driver_untold]}]
             }
         }
         if {$age ne "" && $age > [$self StaleLimitUs]} {
