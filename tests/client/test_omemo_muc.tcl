@@ -3935,6 +3935,15 @@ test omemo-muc-room-never-encrypted-here-goes-as-it-says {a room in which nothin
             [llength [xsearch $s encrypted]] [xsearch $s body -get body]
     } -result {0 room_not_eligible 0 {nothing to protect}}
 
+test omemo-muc-encrypted-room-is-not-made-a-clear-channel {a room we wrote in under OMEMO, its history gone, whose service then says it is a MUX channel made in the clear: kept as encrypted, nothing goes there in the clear} \
+    {*}$::t::common -body {
+        ::t::privateRoom v2
+        ::t::say "under the padlock"
+        c mux KeepChannel $::t::ROOM [dict create room lab-r@chat.capulet.lit kind text \
+            requires [list https://ns.another.im/mux/clear/0]]
+        list [c mux IsClearChannel $::t::ROOM] [c mux MustEncrypt $::t::ROOM?join] [c omemo is_enabled -jid $::t::ROOM]
+    } -result {0 1 1}
+
 test omemo-muc-encrypted-room-gone-ineligible-sends-nothing-else-in-the-clear {in a room that was encrypted and says it is open now, a reaction, a correction, a shared pin, a WebXDC update and a call's or meeting's message are refused: none is written in the clear} \
     {*}$::t::common -body {
         ::t::privateRoom v2
