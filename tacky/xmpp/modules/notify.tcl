@@ -93,7 +93,10 @@
 #                       -unreadable not_for_us|crypto (since 1.5.0: an OMEMO
 #                       message this device cannot read, message.tcl
 #                       CountsUnreadable; -body is tacky's own words. One
-#                       such alert a chat until it is read: Unreadable)
+#                       such alert a chat until it is read: Unreadable) or
+#                       key_changed (since 1.5.0-beta3: one refused because
+#                       its sender's identity key changed, a warning, told
+#                       as any message is)
 #   notify <MissedCall> -jid J -timestamp T -nick N -sid S -reason R -video B
 #   notify <Settings>   -jid J -muted B -mentions B -quiet B -until U
 #                       (what `get` answers from then on; once a change, and
@@ -671,8 +674,9 @@ tacky::type tacky_notify {
         if {[dict exists $opts(-message) content]
                 && [dict get $opts(-message) content type] in {omemo_session service muc_membership}} return
         # An OMEMO message this device cannot read, alone or a day's run of
-        # them, alerts by its own rule (Unreadable).
-        if {[dict getdef $opts(-message) unreadable ""] ne ""} return
+        # them, alerts by its own rule (Unreadable); one refused because its
+        # sender's key changed is a warning, and alerts as a message does.
+        if {[dict getdef $opts(-message) unreadable ""] ni {"" key_changed}} return
         set ts [dict get $opts(-message) timestamp]
         if {$ts < [$self Floor]} return
         if {$ts <= [$self Watermark $opts(-jid)]} return
@@ -733,7 +737,8 @@ tacky::type tacky_notify {
         # The message's ids, for a host that also shows pushes: mod_apush's
         # summary names the same two (`id`, `archive_id`), so the one
         # message is told of once.
-        return [dict create jid $chatJid ts $ts mention $mention \
+        return [dict create key_changed [expr {[dict getdef $msg unreadable ""] eq "key_changed"}] \
+            jid $chatJid ts $ts mention $mention \
             from [dict get $msg from_jid] body $body silent $silent spoiler $spoiler \
             quiet [$self QuietFor $chatJid $mention] \
             id [dict getdef $msg origin_id ""] \
@@ -836,6 +841,7 @@ tacky::type tacky_notify {
             -quiet [dict getdef $alert quiet 0] \
             {*}[if {$edited} {list -edited 1}] \
             {*}[if {$unreadable ne ""} {list -unreadable $unreadable}] \
+            {*}[if {[dict getdef $alert key_changed 0]} {list -unreadable key_changed}] \
             -id [dict getdef $alert id ""] \
             -server_id [dict getdef $alert server_id ""]
     }
@@ -1005,7 +1011,7 @@ tacky::type tacky_notify {
             $opts(-jid) [$self Floor] $CatchupBurstMax]
         foreach row [lreverse $rows] {
             lassign $row ts mention fromJid body attachments silent originId serverId \
-                spoiler spoilerHint spans
+                spoiler spoilerHint spans keyChanged
             if {![$self ShouldNotify $opts(-jid) $mention]} continue
             set key [list $opts(-jid) $ts]
             if {[dict exists $EditTold $key]} continue
@@ -1020,7 +1026,7 @@ tacky::type tacky_notify {
                 from $fromJid body $preview spoiler [expr {$spoiler eq "1"}] \
                 silent [expr {!$edited && $silent eq "1"}] \
                 quiet [expr {$edited || [$self QuietFor $opts(-jid) $mention]}] edited $edited \
-                id $originId server_id $serverId]
+                id $originId server_id $serverId key_changed $keyChanged]
         }
     }
 

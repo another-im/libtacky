@@ -7115,6 +7115,8 @@ tacky::type tacky_omemo {
     # $sealed: the catch-up's peek left the message for the walk (DoDecrypt,
     # $failed why): an empty message marked `omemo_sealed`, which message.tcl
     # stores as a placeholder with the stanza as it came, to open in order.
+    # `untrusted` marks it `omemo_key_changed`: no such message but a
+    # warning, a row of its own always (message.tcl Open).
     method SynthesisePlain {origStanza plaintext fp p {content {}} {failed ""} {sealed 0}} {
         set out [dict create tag message body {} tail {} children {} \
             ns [dict get $origStanza ns] attrs [dict get $origStanza attrs] \
@@ -7124,6 +7126,7 @@ tacky::type tacky_omemo {
         # placeholder has no sender_fp, and so none.
         if {$fp ne "" && $p ne ""} { dict set out omemo_profile $p }
         if {$failed in {not_for_us crypto unknown_sender}} { dict set out omemo_unreadable $failed }
+        if {$failed eq "untrusted"} { dict set out omemo_key_changed 1 }
         # An archive's node stays one (message.tcl NickIsOurs).
         if {[dict exists $origStanza archived]} {
             dict set out archived [dict get $origStanza archived]
