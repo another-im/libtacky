@@ -6320,7 +6320,8 @@ tacky::type tacky_omemo {
         # Opened already: by OMEMO, or by the Matrix module (matrix.tcl),
         # whose plaintext carries its EME marker.
         if {[dict exists $stanza decrypted] || [dict exists $stanza unreadable]
-                || [dict exists $stanza matrix_decrypted]} { return "" }
+                || [dict exists $stanza matrix_decrypted]
+                || [dict exists $stanza openpgp_decrypted]} { return "" }
         set ns ""
         set name ""
         foreach e [xsearch $stanza encryption -ns $::xmpp::client::omemo::NS_EME] {

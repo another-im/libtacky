@@ -16,7 +16,7 @@ Version 1.5.0-beta2. Licence GPL-3.0-or-later.
   the OTR, MTProto and Matrix protocol layers.
 - `dist/tackyd`: runs a Tcl program with no Tcl installed.
 - Native crates with C ABIs: tacky-core, tacky-crypto, tacky-keyring,
-  tacky-omemo, tacky-olm, tacky-otr, tacky-mtproto, tacky-livekit,
+  tacky-omemo, tacky-olm, tacky-otr, tacky-mtproto, tacky-livekit, tacky-openpgp,
   tacky-media.
 
 The API is described once, in `schema/tacky.schema.json`: 78 modules, 699
@@ -81,6 +81,7 @@ status. Our own extensions (`https://ns.another.im/*`) are specified under
    ├── tacky::olm           tacky-olm (Rust, vodozemac): Olm and Megolm
    ├── tacky::otr           tacky-otr (Rust): OTR v3's keys and SMP
    ├── tacky::mtproto       tacky-mtproto (Rust): MTProto 2.0 end-to-end
+   ├── tacky::openpgp       tacky-openpgp (Rust, rPGP): OpenPGP keys and messages
    ├── tacky/http           HTTP/1.1 in Tcl
    └── tacky::media         calls: webrtc | datachannel | host | remote
 
@@ -204,11 +205,12 @@ make all test REQUIRE=1     # the gate: a missing prerequisite fails
 Build options: each end-to-end protocol is a switch. `WITH_OMEMO`,
 `WITH_OLM`, `WITH_OTR`, `WITH_MTPROTO`, `WITH_LIVEKIT` (the LiveKit client
 for calls on a LiveKit SFU: MatrixRTC, MUX voice channels),
-and `WITH_MATRIXRTC` (follows `WITH_OLM` and `WITH_LIVEKIT`) default to 1.
+`WITH_MATRIXRTC` (follows `WITH_OLM` and `WITH_LIVEKIT`), `WITH_OPENPGP`
+(XEP-0373/0374) and `WITH_CHATMAIL` (Delta Chat, follows `WITH_OPENPGP`)
+default to 1; the last two are off at run time until an account turns them on.
 `make config` prints what a build carries. MLS (mls/0, mls/1), MIX
-(XEP-0369 with 0403..0408), OpenPGP (XEP-0373/0374) and Delta Chat
-(mail/0) are not in 1.3, 1.4 or 1.5: they are parked for 2.0 (the tag
-`park/mls-1.4`).
+(XEP-0369 with 0403..0408) are not in 1.3, 1.4 or 1.5: they are parked for
+2.0 (the tag `park/mls-1.4`).
 
 | target | what it does |
 |---|---|

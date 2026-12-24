@@ -50,7 +50,8 @@ proc log_redact_node {node {ns ""}} {
     foreach k {body tail} {
         if {[dict exists $node $k]} { dict set node $k [log_redact [dict get $node $k]] }
     }
-    if {[dict exists $node decrypted] && [string is true -strict [dict get $node decrypted]]} {
+    if {([dict exists $node decrypted] && [string is true -strict [dict get $node decrypted]])
+            || [dict exists $node openpgp_decrypted]} {
         return [log_blank_node $node 1]
     }
     set tag [dict getdef $node tag ""]

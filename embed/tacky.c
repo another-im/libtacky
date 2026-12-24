@@ -62,6 +62,12 @@ static const char *const ProtocolNames[] = {
 #ifdef TACKY_WITH_MATRIXRTC
     "matrixrtc",
 #endif
+#ifndef TACKY_WITHOUT_OPENPGP
+    "openpgp",
+#endif
+#ifndef TACKY_WITHOUT_CHATMAIL
+    "chatmail",
+#endif
     NULL
 };
 

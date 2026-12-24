@@ -1,0 +1,917 @@
+# tacky_ox (OpenPGP for XMPP, tacky/xmpp/modules/ox.tcl): the switch that
+# makes the module, the account's key (XEP-0373) and messages under it
+# (XEP-0374), on the fixture of ox_fixture.tcl: ann@example.net (c) and
+# bob@example.org (e). The vectors are the XEP's own example and Gajim's
+# (python-nbxmpp's create_signcrypt_node: jabber:client children, letters for
+# the rpad), opened from their plaintext.
+# protocols: openpgp
+package require tcltest
+namespace import ::tcltest::*
+package require tacky::testhelpers
+package require tacky::oxfixture
+
+set ::oxf::common [::oxf::makeEnv]
+set ::NS urn:xmpp:openpgp:0
+set ::LIST urn:xmpp:openpgp:0:public-keys
+
+proc ::oxf::rowsOf {cl chat} {
+    lmap r [$cl message messagestore rows $chat] {
+        if {[dict get $r kind] ne "message" || [dict get $r notice] ne ""} continue
+        set r
+    }
+}
+proc ::oxf::last {cl chat} { lindex [rowsOf $cl $chat] end }
+# The row as a host gets it.
+proc ::oxf::shown {cl chat} { lindex [dict get [$cl message messagestore get latest $chat 50] messages] end }
+# The plaintext XML XML encrypted to CL's key, signed with SIGN (a secret
+# key): an <openpgp/> as a sender would write it.
+proc ::oxf::sealed {cl xml {sign ""} args} {
+    set a [list -to [list [$cl ox public]]]
+    if {$sign ne ""} { lappend a -sign $sign }
+    j openpgp -ns $::NS -body [binary encode base64 \
+        [::tacky::openpgp encrypt [encoding convertto utf-8 $xml] {*}$a {*}$args]]
+}
+proc ::oxf::now {} { clock format [clock seconds] -format %Y-%m-%dT%H:%M:%SZ -timezone :UTC }
+proc ::oxf::xml {to body {time ""} {more ""}} {
+    if {$time eq ""} { set time [now] }
+    return "<signcrypt xmlns='$::NS'><to jid='$to'/><time stamp='$time'/><rpad>x</rpad><payload><body xmlns='jabber:client'>$body</body>$more</payload></signcrypt>"
+}
+proc ::oxf::opened {cl el {verify {}} {at ""}} {
+    ::tacky::xmpp::ox opencrypt $el [$cl ox secret] [list [$cl ox public] {*}$verify] $at
+}
+# What CL's last message holds, opened with TO's key.
+proc ::oxf::inside {cl to} {
+    dict get [opened $to [lindex [xsearch [lastSent $cl] openpgp -ns $::NS] 0] [list [$cl ox public]]] payload
+}
+proc ::oxf::tags {nodes} { lmap n $nodes { dict get $n tag } }
+# Both with a key, ann's chat with bob on OpenPGP and bob's with ann.
+proc ::oxf::talk {} {
+    up
+    keys
+    c ox set_enabled -jid bob@example.org -value 1
+    e ox set_enabled -jid ann@example.net -value 1
+    pump
+}
+proc ::oxf::say {cl body args} {
+    $cl message send -chat [expr {$cl eq "c" ? "bob@example.org" : "ann@example.net"}] -body $body {*}$args
+    pump
+}
+proc ::oxf::features {cl} { set [$cl caps info vars features] }
+proc ::oxf::code {script} { catch {uplevel 1 $script} e o; dict getdef $o -errorcode "" }
+
+# -- the switch ----------------------------------------------------------------
+
+test ox-off-is-nothing-at-all {
+    an account that did not turn OpenPGP on has no such module: nothing asked of or published to an OpenPGP node, nothing advertised, the methods refused {TACKY MODULE_OFF ox}, and a received message is the foreign-encryption notice
+} {*}$::oxf::common -body {
+    ::oxf::up {c e} {}
+    c conn feed [j message -type chat -from bob@example.org/x -to ann@example.net -id m1 {
+        j openpgp -ns $::NS -body aGk=
+        j encryption -ns urn:xmpp:eme:0 -namespace $::NS -name OpenPGP
+        j body -body "encrypted"
+    }]
+    ::oxf::pump
+    set f [::oxf::features c]
+    list [c has ox] [info commands ::c.ox] [llength [lmap a $::oxf::Asked(c) { if {![string match *openpgp* $a]} continue; set a }]] \
+        [expr {$::NS in $f}] [expr {"$::LIST+notify" in $f}] \
+        [dict get [::oxf::last c bob@example.org] encryption] [llength $::oxf::Dropped]
+} -result {0 {} 0 0 0 unreadable:urn:xmpp:openpgp:0 0}
+
+test ox-on-and-off-again {
+    turned on in a session that is up it advertises and makes nothing until asked; the key made is on PEP; turned off, the list and the key are taken off PEP, the features go, the secret key stays in the store; on again it is the same key, published again
+} {*}$::oxf::common -body {
+    ::oxf::up {c e} {}
+    c setting set -key openpgp_enabled -value 1
+    ::oxf::pump
+    set out [list [c has ox] [dict get [c ox status] state] [dict exists $::oxf::Pep ann@example.net $::LIST]]
+    set ::got ""
+    c ox ensure [list set ::got]
+    ::oxf::pump
+    set fpr $::got
+    lappend out [string length $fpr] [dict get [c ox status] state] \
+        [expr {[::tacky::openpgp fingerprint [::oxf::pubkeyOf ann@example.net]] eq $fpr}] \
+        [dict get [::tacky::openpgp info [::oxf::pubkeyOf ann@example.net]] userids] \
+        [expr {$::NS in [::oxf::features c]}]
+    c setting set -key openpgp_enabled -value 0
+    ::oxf::pump
+    lappend out [c has ox] [expr {$::NS in [::oxf::features c]}] [dict exists $::oxf::Pep ann@example.net $::LIST] \
+        [dict exists $::oxf::Pep ann@example.net $::LIST:$fpr]
+    c setting set -key openpgp_enabled -value 1
+    ::oxf::pump
+    lappend out [expr {[c ox fingerprint] eq $fpr}] [dict exists $::oxf::Pep ann@example.net $::LIST:$fpr] \
+        [dict get [c ox status] state]
+} -result {1 none 0 40 ready 1 xmpp:ann@example.net 1 0 0 0 0 1 1 ready}
+
+test ox-a-module-that-cannot-be-made-keeps-no-account-from-signing-in {
+    OpenPGP on for an account whose program does not register the binding: the client is made without the module, and works
+} {*}$::oxf::common -body {
+    ::oxf::up {c e} {}
+    rename ::tacky_ox ::tacky_ox_kept
+    proc ::tacky_ox {args} { error "no binding" }
+    set r [catch {c setting set -key openpgp_enabled -value 1}]
+    set opts [list -host example.net -port 5222 -username zoe -password pass -resource phone -owner ::oxf::owner \
+        -store-path [file join $::oxf::dir z.db] \
+        -data-dir [file join $::oxf::dir e data] -cache-dir [file join $::oxf::dir e cache]]
+    tacky_client z {*}$opts
+    catch {z setting set -key openpgp_enabled -value 1}
+    z destroy
+    tacky_client z {*}$opts
+    set out [list $r [c has ox] [z setting get -key openpgp_enabled] [z has ox] [z has message]]
+    z destroy
+    rename ::tacky_ox {}
+    rename ::tacky_ox_kept ::tacky_ox
+    set out
+} -result {1 0 1 0 1}
+
+test ox-a-beta-key-left-on-pep-goes {
+    a 1.3 beta left its key in the store and on PEP, beside another client's, and this account has OpenPGP off: the first connect takes ours off the list and deletes its node, leaves the other client's, and does it once
+} {*}$::oxf::common -body {
+    set k [::tacky::openpgp keygen Ann ann@example.net]
+    set f [dict get $k fpr]
+    set other [string repeat AB 20]
+    [c store] commit [list [::tacky::core::storage::op_module_put_text [c account_id] ox key \
+        [dict create fpr $f created 2026-11-20T00:00:00Z public [binary encode base64 [dict get $k public]] \
+            secret [binary encode base64 [dict get $k secret]] published 1 stamp 1]]]
+    dict set ::oxf::Pep ann@example.net $::LIST:$f [list x [j item -id x]]
+    dict set ::oxf::Pep ann@example.net $::LIST [list current [::tacky::xmpp::client::ox::ListItem \
+        [list [list $f 2026-11-20T00:00:00Z] [list $other 2026-01-01T00:00:00Z]]]]
+    ::oxf::up c {}
+    set left [lindex [dict get $::oxf::Pep ann@example.net $::LIST] 1]
+    set out [list [xsearch $left public-keys-list pubkey-metadata -gather @v4-fingerprint] $::oxf::Deleted]
+    set ::oxf::Asked(c) {}
+    c conn fire_disconnect 0
+    ::oxf::up c {}
+    list {*}[string map [list $f OURS $other OTHER] $out] \
+        [llength [lmap a $::oxf::Asked(c) { if {![string match *openpgp* $a]} continue; set a }]]
+} -result {OTHER urn:xmpp:openpgp:0:public-keys:OURS 0}
+
+# -- the key -------------------------------------------------------------------
+
+test ox-another-clients-key-is-not-ours {
+    PEP lists a key this device has no secret for: ensure refuses and says which, no key is made; with -new 1 this device's own goes beside it on the list
+} {*}$::oxf::common -body {
+    set other [string repeat CD 20]
+    dict set ::oxf::Pep ann@example.net $::LIST [list current [::tacky::xmpp::client::ox::ListItem \
+        [list [list $other 2026-01-01T00:00:00Z]]]]
+    ::oxf::up c c
+    set ::got ""; set ::err ""
+    c ox ensure -acc ann@example.net -command [list set ::got] -onerror [list set ::err]
+    ::oxf::pump
+    set out [list $::got [string match "*$other is on another device*" $::err] [c ox fingerprint] [dict get [c ox status] state]]
+    c ox ensure -acc ann@example.net -new 1 -command [list set ::got] -onerror [list set ::err]
+    ::oxf::pump
+    set list [lindex [dict get $::oxf::Pep ann@example.net $::LIST] 1]
+    lappend out [expr {[c ox fingerprint] eq $::got}] \
+        [string map [list $::got OURS $other OTHER] [xsearch $list public-keys-list pubkey-metadata -gather @v4-fingerprint]]
+} -result {{} 1 {} elsewhere 1 {OURS OTHER}}
+
+test ox-our-key-taken-off-the-list-goes-back-beside-the-others {
+    another client publishes the list with its key alone: ours goes back on it, the other's kept; a list that names both is left alone
+} {*}$::oxf::common -body {
+    ::oxf::up
+    ::oxf::keys
+    set f [c ox fingerprint]
+    set other [string repeat EF 20]
+    set item [::tacky::xmpp::client::ox::ListItem [list [list $other 2030-01-01T00:00:00Z]]]
+    dict set ::oxf::Pep ann@example.net $::LIST [list current $item]
+    c conn feed [j message -type headline -from ann@example.net {
+        j event -ns http://jabber.org/protocol/pubsub#event { j items -node $::LIST { j #as-is $item } } }]
+    ::oxf::pump
+    set list [lindex [dict get $::oxf::Pep ann@example.net $::LIST] 1]
+    string map [list $f OURS $other OTHER] [lsort [xsearch $list public-keys-list pubkey-metadata -gather @v4-fingerprint]]
+} -match glob -result {*OURS*}
+
+test ox-backup-and-restore {
+    backup puts the secret key on the whitelist node under a 24-character code that is told once and kept nowhere; another device of the account restores it with the code typed in any case and without dashes; a wrong code says so, and the key of a device that has another stays
+} {*}$::oxf::common -body {
+    ::oxf::up
+    ::oxf::keys
+    set ::b ""
+    c ox backup -acc ann@example.net -command [list set ::b]
+    ::oxf::pump
+    set code [dict get $::b code]
+    set out [list [regexp {^([1-9A-NP-Z]{4}-){5}[1-9A-NP-Z]{4}$} $code] [string match "*$code*" [[c store] module_get_text [c account_id] ox key]] \
+        [dict get [c ox status] backup]]
+    # bob's client plays ann's second device.
+    set blob [lindex [dict get $::oxf::Pep ann@example.net urn:xmpp:openpgp:0:secret-key] 1]
+    dict set ::oxf::Pep bob@example.org urn:xmpp:openpgp:0:secret-key [list current $blob]
+    set ::e1 ""; set ::e2 ""
+    e ox restore -acc bob@example.org -code $code -onerror [list set ::e1]
+    ::oxf::pump
+    [e store] commit [list [::tacky::core::storage::op_module_put_text [e account_id] ox key ""]]
+    dict unset ::oxf::Pep bob@example.org $::LIST
+    e setting set -key openpgp_enabled -value 0
+    ::oxf::pump
+    e setting set -key openpgp_enabled -value 1
+    ::oxf::pump
+    e ox restore -acc bob@example.org -code AAAA-BBBB-CCCC-DDDD-EEEE-FFFF -onerror [list set ::e2]
+    ::oxf::pump
+    e ox restore -acc bob@example.org -code [string tolower [string map {- " "} $code]] -command [list set ::got]
+    ::oxf::pump
+    lappend out [string match "this device holds another*" $::e1] $::e2 \
+        [expr {$::got eq [c ox fingerprint]}] [expr {[e ox secret] eq [c ox secret]}] [dict get [e ox status] state]
+} -result {1 0 1 1 {the backup code does not open the key backup} 1 1 ready}
+
+test ox-an-account-backup-has-the-contacts-keys-not-ours {
+    of the module's state a portable backup takes the contacts' keys with the user's trust, never the account's secret key
+} {*}$::oxf::common -body {
+    ::oxf::talk
+    c ox trust -jid bob@example.org -fingerprint [e ox fingerprint] -state trusted
+    set out {}
+    foreach {key value} [[c store] module_prefix [c account_id] ox] {
+        lappend out [list $key [::tacky_backup::ModuleStateKept ox $key] [string match "*secret*" $value]]
+    }
+    lsort $out
+} -result {{key 0 1} {peer.bob@example.org 1 0}}
+
+test ox-the-key-travels-in-the-sync-stores-secret-tier {
+    the key made is put into the sync store's secret tier (sealed to verified devices alone); an entry another device put there is taken by one with no key, ignored by one that has another, and refused when it is not its fingerprint's
+} {*}$::oxf::common -body {
+    ::oxf::up {c e} {c e}
+    ::oxf::keys
+    set T [c sync tier secret]
+    set v [::tacky::core::json::parse [dict get [$T own_get openpgp-secret] value]]
+    set out [list [expr {[dict get $v fpr] eq [c ox fingerprint]}] \
+        [expr {[binary decode base64 [dict get $v secret]] eq [c ox secret]}]]
+    set k [::tacky::openpgp keygen "" xmpp:ann@example.net]
+    proc ::entry {k fpr} {
+        dict create ts 5 dev 1 del 0 value [::tacky::core::json::object fpr [::tacky::core::json::string $fpr] \
+            created [::tacky::core::json::string 2026-12-01T00:00:00Z] \
+            secret [::tacky::core::json::string [binary encode base64 [dict get $k secret]]]]
+    }
+    set before [c ox fingerprint]
+    c ox TakeEntry [::entry $k [dict get $k fpr]]
+    lappend out [expr {[c ox fingerprint] eq $before}]
+    [c store] commit [list [::tacky::core::storage::op_module_put_text [c account_id] ox key ""]]
+    c ox Load
+    c ox TakeEntry [::entry $k [string repeat A 40]]
+    lappend out [c ox fingerprint]
+    c ox TakeEntry [::entry $k [dict get $k fpr]]
+    lappend out [expr {[c ox fingerprint] eq [dict get $k fpr]}]
+} -result {1 1 1 {} 1}
+
+# -- the package ---------------------------------------------------------------
+
+test ox374-vector-xep-example {
+    the XEP-0374 3.1 example signcrypt (its time 2014-07-10T17:06:00+02:00 held to that time) opens: <to/>, the body; held to now it is stale
+} {*}$::oxf::common -body {
+    ::oxf::up
+    ::oxf::keys
+    set xml {<signcrypt xmlns='urn:xmpp:openpgp:0'>
+  <to jid='juliet@example.org'/>
+  <time stamp='2014-07-10T17:06:00+02:00'/>
+  <rpad>f0rm1l4n4-mT8y33j!Y%fRSrcd^ZE4Q7VDt1L%WEgR!kv</rpad>
+  <payload>
+    <body xmlns='jabber:client'>This is a secret message.</body>
+  </payload>
+</signcrypt>}
+    set el [::oxf::sealed c $xml]
+    set at [clock scan 2014-07-10T15:06:00Z -format %Y-%m-%dT%H:%M:%SZ -timezone :UTC]
+    set r [::oxf::opened c $el {} $at]
+    list [dict get $r to] [dict get [lindex [dict get $r payload] 0] body] [expr {[dict get $r time] == $at}] \
+        [::oxf::code {::oxf::opened c $el}]
+} -result {juliet@example.org {This is a secret message.} 1 {OX STALE}}
+
+test ox374-vector-gajim {
+    a signcrypt as python-nbxmpp writes one (Gajim's create_signcrypt_node: every <to/>, the time in UTC, 30-50 letters of rpad, the stanza's children in jabber:client) opens with its body and an oob url
+} {*}$::oxf::common -body {
+    ::oxf::up
+    ::oxf::keys
+    set xml "<signcrypt xmlns=\"urn:xmpp:openpgp:0\"><to jid=\"ann@example.net\" /><to jid=\"juliet@capulet.lit\" /><time stamp=\"[::oxf::now]\" /><rpad>qWERtyuIOPasdfGHJKlzxcvBNMqwertyuiop</rpad><payload><body xmlns=\"jabber:client\">https://up.capulet.lit/a/pic.jpg</body><x xmlns=\"jabber:x:oob\"><url>https://up.capulet.lit/a/pic.jpg</url></x></payload></signcrypt>"
+    set r [::oxf::opened c [::oxf::sealed c $xml]]
+    list [dict get $r to] [lmap n [dict get $r payload] { list [dict get $n tag] [dict get $n ns] }] \
+        [xsearch [lindex [dict get $r payload] 1] url -get body]
+} -result {{ann@example.net juliet@capulet.lit} {{body {}} {x jabber:x:oob}} https://up.capulet.lit/a/pic.jpg}
+
+test ox374-malformed-and-unsafe {
+    no <to/>, no <time/>, another root, not base64, not ours: refused with the errorcode; a payload's delay, stanza-id, <mail/> and nested <openpgp/> are dropped
+} {*}$::oxf::common -body {
+    ::oxf::up
+    ::oxf::keys
+    set t [::oxf::now]
+    set out {}
+    foreach xml [list \
+            "<signcrypt xmlns='urn:xmpp:openpgp:0'><time stamp='$t'/><payload><body xmlns='jabber:client'>x</body></payload></signcrypt>" \
+            "<signcrypt xmlns='urn:xmpp:openpgp:0'><to jid='ann@example.net'/><payload><body xmlns='jabber:client'>x</body></payload></signcrypt>" \
+            "<sign xmlns='urn:xmpp:openpgp:0'><to jid='ann@example.net'/><time stamp='$t'/><payload/></sign>"] {
+        lappend out [::oxf::code {::oxf::opened c [::oxf::sealed c $xml]}]
+    }
+    lappend out [::oxf::code {::oxf::opened c [j openpgp -ns $::NS -body "%%%"]}]
+    lappend out [::oxf::code {::oxf::opened c [::oxf::sealed e abc]}]
+    set xml [::oxf::xml ann@example.net ok "" "<delay xmlns='urn:xmpp:delay' stamp='2001-01-01T00:00:00Z'/><stanza-id xmlns='urn:xmpp:sid:0' id='forged' by='ann@example.net'/><mail xmlns='https://ns.another.im/mail/0'/><openpgp xmlns='urn:xmpp:openpgp:0'>QQ==</openpgp>"]
+    lappend out [::oxf::tags [dict get [::oxf::opened c [::oxf::sealed c $xml]] payload]]
+} -result {{OX MALFORMED} {OX MALFORMED} {OX MALFORMED} {OX MALFORMED} {OX DECRYPT} body}
+
+# -- a chat under OpenPGP ----------------------------------------------------
+
+test ox-a-message-both-ways {
+    ann's chat with bob set to OpenPGP: her message goes as one <openpgp/> with the notice body, the XEP-0380 hint, an origin-id and a <store/> beside it and nothing else, the words and the receipt request inside; bob's device shows it as an openpgp row signed by her key, trusted; her row is openpgp too
+} {*}$::oxf::common -body {
+    ::oxf::talk
+    ::oxf::say c "hello bob"
+    set s [::oxf::hand c e]
+    set r [::oxf::shown e ann@example.net]
+    set own [::oxf::last c bob@example.org]
+    list [lsort [::oxf::tags [dict get $s children]]] [xsearch $s encryption -get @namespace] [xsearch $s body -get body] \
+        [::oxf::tags [::oxf::inside c e]] [dict get $r content body] [dict get $r encryption] \
+        [expr {[dict get $r sender_fp] eq "pgp:[c ox fingerprint]"}] [dict getdef $r untrusted_sender 0] \
+        [dict get $own body] [dict get $own encryption] [string match "*hello bob*" [dict get $own raw_xml]]
+} -result {{body encryption openpgp origin-id store} urn:xmpp:openpgp:0 {Encrypted message (OpenPGP)} {body active request markable} {hello bob} openpgp 1 0 {hello bob} openpgp 1}
+
+test ox-a-reply-an-edit-a-reaction-and-a-retraction-are-sealed {
+    what follows a message under OpenPGP names it from inside the envelope alone, and works at the other end: a reply, a correction, a reaction, a retraction
+} {*}$::oxf::common -body {
+    ::oxf::talk
+    c setting set -key retract_hint -value 0
+    ::oxf::say e "first"
+    ::oxf::hand e c
+    set first [::oxf::last c bob@example.org]
+    ::oxf::say c "an answer" -reply_to_id [dict get [::oxf::shown c bob@example.org] id]
+    set s [::oxf::hand c e]
+    set out [list [expr {[xsearch $s reply -get node] eq "" && [xsearch $s fallback -get node] eq ""}] \
+        [expr {[dict get [::oxf::last e ann@example.net] reply_id] ne ""}]]
+    c message edit -chat bob@example.org -id [dict get [::oxf::shown c bob@example.org] id] -body "a better answer"
+    ::oxf::pump
+    set s [::oxf::hand c e]
+    set r [::oxf::last e ann@example.net]
+    lappend out [xsearch $s replace -get node] [dict get $r body] [llength [::oxf::rowsOf e ann@example.net]]
+    c message react -chat bob@example.org -id [lindex [lmap m [dict get [c message messagestore get latest bob@example.org 9] messages] {dict get $m id}] 0] -emoji {👍}
+    ::oxf::pump
+    set s [::oxf::hand c e]
+    lappend out [xsearch $s reactions -get node] [xsearch $s encryption -get @namespace] \
+        [dict size [dict get [lindex [dict get [e message messagestore get latest ann@example.net 9] messages] 0] reactions]]
+    c message retract -chat bob@example.org -id [dict get [::oxf::shown c bob@example.org] id]
+    ::oxf::pump
+    set s [::oxf::hand c e]
+    lappend out [xsearch $s retract -get node] [dict get [::oxf::last e ann@example.net] retracted]
+} -result {1 1 {} {a better answer} 2 {} urn:xmpp:openpgp:0 1 {} 1}
+
+test ox-a-forged-change-of-an-openpgp-row-does-nothing {
+    a correction and a retraction of bob's message written by the server as him, in the clear or under OpenPGP with no signature or another key's: the row stays as it was
+} {*}$::oxf::common -body {
+    ::oxf::talk
+    ::oxf::say e "the truth"
+    ::oxf::hand e c
+    set id [dict get [::oxf::last c bob@example.org] origin_id]
+    set eve [::tacky::openpgp keygen "" xmpp:bob@example.org]
+    set rep "<replace xmlns='urn:xmpp:message-correct:0' id='$id'/>"
+    set ret "<retract xmlns='urn:xmpp:message-retract:1' id='$id'/>"
+    set n 0
+    foreach more [list $rep $ret] {
+        foreach sign [list "" [dict get $eve secret]] {
+            c conn feed [j message -type chat -from bob@example.org/laptop -to ann@example.net -id f[incr n] {
+                j #as-is [::oxf::sealed c [::oxf::xml ann@example.net "a lie" "" $more] $sign]
+            }]
+        }
+        c conn feed [j message -type chat -from bob@example.org/laptop -to ann@example.net -id f[incr n] {
+            j body -body "a lie"
+            j #as-is [::tacky::core::xml::parse $more]
+        }]
+    }
+    ::oxf::pump
+    set r [lindex [::oxf::rowsOf c bob@example.org] 0]
+    list [dict get $r body] [dict get $r retracted] [dict get $r origin_id] 
+} -match glob -result {{the truth} 0 *}
+
+test ox-never-in-the-clear {
+    a chat set to OpenPGP whose contact has no key, whose keys are all untrusted, or whose account turned OpenPGP off: the message fails with fail_reason encrypt and why, nothing is written, and it is OMEMO's nor anybody's
+} {*}$::oxf::common -body {
+    ::oxf::up {c e} c
+    c ox set_enabled -jid bob@example.org -value 1
+    ::oxf::pump
+    set out {}
+    ::oxf::say c one
+    set r [::oxf::shown c bob@example.org]
+    lappend out [dict get $r server_status] [dict get $r fail_reason] [dict get $r error] [dict get [c ox chat_state -jid bob@example.org] reason]
+    e setting set -key openpgp_enabled -value 1
+    e ox ensure [list set ::oxf::got(e)]
+    ::oxf::pump
+    c ox trust_list -jid bob@example.org -command [list set ::t]
+    ::oxf::pump
+    c ox trust -jid bob@example.org -fingerprint [e ox fingerprint] -state untrusted
+    ::oxf::say c two
+    lappend out [dict get [::oxf::shown c bob@example.org] error]
+    c setting set -key openpgp_enabled -value 0
+    ::oxf::pump
+    ::oxf::say c three
+    set r [::oxf::shown c bob@example.org]
+    lappend out [dict get $r encryption] [dict get $r server_status] [string match "*OpenPGP, which is off*" [dict get $r error]] \
+        [llength $::oxf::Dropped]
+} -result {failed encrypt {they have no OpenPGP key} peer_no_key {none of their OpenPGP keys is trusted} openpgp failed 1 0}
+
+test ox-a-first-message-waits-for-the-keys {
+    a message written before the contact's keys were read is pending, then goes by itself once they are, in the order written; the account's own key is made for it too; one written offline goes at the next connect
+} {*}$::oxf::common -body {
+    ::oxf::up {c e} e
+    e ox ensure [list set ::oxf::got(e)]
+    ::oxf::pump
+    c setting set -key openpgp_enabled -value 1
+    c setting set -key openpgp.chat.bob@example.org -value 1
+    c message send -chat bob@example.org -body one
+    c message send -chat bob@example.org -body two
+    set out [lmap r [::oxf::rowsOf c bob@example.org] { dict get $r server_status }]
+    ::oxf::pump
+    lappend out [lmap d $::oxf::Dropped { dict get [lindex [dict get [::oxf::opened e \
+        [lindex [xsearch [lindex $d 1] openpgp -ns $::NS] 0]] payload] 0] body }]
+} -result {pending pending {one two}}
+
+test ox-a-link-that-drops-loses-nothing {
+    the link drops while a contact's keys are being read for a message of ours and for one of his: a new session reads them again, ours goes and his is signed
+} {*}$::oxf::common -body {
+    ::oxf::up
+    ::oxf::keys
+    c setting set -key openpgp.chat.bob@example.org -value 1
+    set ::oxf::Mute bob@example.org
+    ::oxf::say c "to bob"
+    c conn feed [j message -type chat -from bob@example.org/x -to ann@example.net -id d1 {
+        j #as-is [::oxf::sealed c [::oxf::xml ann@example.net "from bob"] [e ox secret]]
+    }]
+    ::oxf::pump
+    set out [list [llength $::oxf::Dropped]]
+    c bus publish <Interrupted>
+    set ::oxf::Mute {}
+    c conn fire_ready 0
+    ::oxf::pump
+    set r [::oxf::last c bob@example.org]
+    lappend out [llength $::oxf::Dropped] [lmap r [::oxf::rowsOf c bob@example.org] {
+        list [dict get $r body] [dict get $r server_status] [expr {[dict get $r sender_fp] eq "pgp:[e ox fingerprint]"}] }]
+} -match glob -result {0 1 {{{to bob} pending 0} {{from bob} {} 1}}}
+
+test ox-turned-off-for-a-chat-what-waited-fails {
+    a message still waiting for keys when the user turns OpenPGP off for the chat is failed, not sent another way
+} {*}$::oxf::common -body {
+    ::oxf::up {c e} c
+    set ::oxf::Mute bob@example.org
+    c ox set_enabled -jid bob@example.org -value 1
+    ::oxf::say c "a secret"
+    set out [dict get [::oxf::shown c bob@example.org] server_status]
+    c ox set_enabled -jid bob@example.org -value 0
+    ::oxf::pump
+    set r [::oxf::shown c bob@example.org]
+    list $out [dict get $r server_status] [dict get $r fail_reason] [llength $::oxf::Dropped]
+} -result {pending failed encrypt 0}
+
+test ox-a-pin-a-timer-an-app-and-a-call-invite-are-sealed-too {
+    what other modules write to a chat goes under its encryption: a message pinned for both, a disappearing timer, a web app's update; each is one <openpgp/> with nothing of it beside, and does its work at the other end. With OpenPGP turned off none of them goes, in the clear or at all
+} {*}$::oxf::common -body {
+    ::oxf::talk
+    ::oxf::say c "pin me"
+    ::oxf::hand c e
+    set id [dict get [::oxf::shown c bob@example.org] id]
+    set beside {{} { lsort [::oxf::tags [dict get [::oxf::lastSent c] children]] }}
+    c chats pin_shared -jid bob@example.org -id $id
+    ::oxf::pump
+    ::oxf::hand c e
+    set out [list [apply $beside] [llength [e chats shared_pins -jid ann@example.net]]]
+    c ephemeral set_timer -jid bob@example.org -seconds 3600
+    ::oxf::pump
+    ::oxf::hand c e
+    lappend out [apply $beside] [e ephemeral get_timer -jid ann@example.net]
+    c webxdc Deliver bob@example.org [c webxdc Seal send_update bob@example.org] bob@example.org chat u1 \
+        [list [j x -ns urn:xmpp:webxdc:0 { j json -ns urn:xmpp:json:0 -body {{"a":1}} }]] [list [j store -ns urn:xmpp:hints]]
+    ::oxf::pump
+    lappend out [apply $beside] [::oxf::tags [::oxf::inside c e]] [c groupcall Seal bob@example.org]
+    set n [llength $::oxf::Dropped]
+    c setting set -key openpgp_enabled -value 0
+    ::oxf::pump
+    lappend out [::oxf::code {c chats unpin_shared -jid bob@example.org -id $id}] \
+        [catch {c ephemeral set_timer -jid bob@example.org -seconds 60}] \
+        [catch {c webxdc Seal send_update bob@example.org}] [catch {c groupcall Seal bob@example.org}]
+    ::oxf::pump
+    lappend out [expr {[llength $::oxf::Dropped] - $n}]
+} -result {{encryption openpgp origin-id store} 1 {encryption openpgp origin-id store} 3600 {encryption openpgp store} x seal {CHATS ENCRYPT} 1 1 1 0}
+
+test ox-a-meeting-and-an-app-are-never-clear-in-an-openpgp-chat {
+    an invitation to a meeting, a web app's update and a timer in a chat set to OpenPGP, in a client with OMEMO and one with no OMEMO at all: each is one <openpgp/> that names nothing of it; with OpenPGP turned off nothing goes
+} {*}$::oxf::common -body {
+    ::oxf::talk
+    set seen {}
+    set look {{} {
+        set s [::oxf::lastSent c]
+        list [expr {"openpgp" in [::oxf::tags [dict get $s children]]}] \
+            [regexp {meet\.example|"a":1|call-invites|webxdc|ephemeral} $s]
+    }}
+    set var [info object namespace c]::_modules
+    set all [set $var]
+    foreach omemo {1 0} {
+        if {!$omemo} { set $var [lsearch -all -inline -exact -not [set $var] omemo] }
+        c meetings invite -jid bob@example.org -type jitsi -url https://meet.example/room
+        ::oxf::pump
+        lappend seen [apply $look]
+        c webxdc Deliver bob@example.org [c webxdc Seal send_update bob@example.org] bob@example.org chat u$omemo \
+            [list [j x -ns urn:xmpp:webxdc:0 { j json -ns urn:xmpp:json:0 -body {{"a":1}} }]] [list [j store -ns urn:xmpp:hints]]
+        ::oxf::pump
+        lappend seen [apply $look]
+        c ephemeral set_timer -jid bob@example.org -seconds [expr {3600 + $omemo}]
+        ::oxf::pump
+        lappend seen [apply $look]
+    }
+    set $var $all
+    c setting set -key openpgp_enabled -value 0
+    ::oxf::pump
+    set last [::oxf::lastSent c]
+    lappend seen [catch {c meetings invite -jid bob@example.org -type jitsi -url https://meet.example/room}] \
+        [catch {c webxdc Seal send_update bob@example.org}]
+    ::oxf::pump
+    lappend seen [expr {[::oxf::lastSent c] eq $last}]
+} -result {{1 0} {1 0} {1 0} {1 0} {1 0} {1 0} 1 1 1}
+
+test ox-an-opened-message-is-not-logged {
+    log_redact_node of an opened message says nothing of its words
+} {*}$::oxf::common -body {
+    ::oxf::up
+    ::oxf::keys
+    set n [c ox Open [j message -type chat -from bob@example.org/x -to ann@example.net -id l1 {
+        j #as-is [::oxf::sealed c [::oxf::xml ann@example.net "very private"] [e ox secret]] }] ""]
+    list [string match "*very private*" $n] [string match "*very private*" [log_redact_node $n]]
+} -result {1 0}
+
+test ox-not-for-a-room-or-oneself {
+    set_enabled refuses a room, a room's occupant and the chat with oneself; no message of a room is ever claimed
+} {*}$::oxf::common -body {
+    ::oxf::up
+    ::oxf::keys
+    list [::oxf::code {c ox set_enabled -jid room@muc.example.net?join -value 1}] \
+        [::oxf::code {c ox set_enabled -jid room@muc.example.net/nick -value 1}] \
+        [::oxf::code {c ox set_enabled -jid ann@example.net -value 1}] \
+        [c ox OnMessage [j message -type groupchat -from room@muc.example.net/x { j #as-is [::oxf::sealed c [::oxf::xml ann@example.net x]] }]]
+} -result {{OX ROOM} {OX ROOM} {OX SELF} 0}
+
+test ox-a-file-is-encrypted-and-its-key-inside {
+    a file in an OpenPGP chat is uploaded encrypted under a name that says nothing, its aesgcm:// url and its description inside the envelope alone
+} {*}$::oxf::common -body {
+    ::oxf::talk
+    set path [file join $::oxf::dir letter.txt]
+    set f [open $path w]; puts $f "a file"; close $f
+    c message send_file -chat bob@example.org -path $path
+    ::oxf::pump
+    set s [::oxf::hand c e]
+    set blobs [array get ::oxf::Blobs]
+    set r [::oxf::last e ann@example.net]
+    list [string match "*letter*" $blobs] [string match "*a file*" $blobs] [string match "*aesgcm*" [::tacky::core::xml::write $s]] \
+        [string match aesgcm://* [dict get [lindex [dict get $r attachments] 0] url]] [dict get [lindex [dict get $r attachments] 0] name] [dict get $r encryption]
+} -result {0 0 0 1 letter.txt openpgp}
+
+# -- receiving -----------------------------------------------------------------
+
+test ox-an-unknown-signer-has-their-keys-read-once {
+    a message from a contact whose key is not known waits for it to be read from their PEP and is then signed; one nobody signed, or a stranger's, is shown untrusted, the stranger's PEP never asked
+} {*}$::oxf::common -body {
+    ::oxf::up
+    ::oxf::keys
+    set feed {{from sign id body} {
+        c conn feed [j message -type chat -from $from -to ann@example.net -id $id {
+            j #as-is [::oxf::sealed c [::oxf::xml ann@example.net $body] $sign]
+        }]
+        ::oxf::pump
+    }}
+    set ::oxf::Asked(c) {}
+    apply $feed bob@example.org/x [e ox secret] a1 signed
+    set asked [llength $::oxf::Asked(c)]
+    apply $feed bob@example.org/x "" a2 unsigned
+    apply $feed bob@example.org/x "" a3 again
+    set again [expr {[llength $::oxf::Asked(c)] - $asked}]
+    set rows [dict get [c message messagestore get latest bob@example.org 9] messages]
+    c setting set -key messages_from_strangers -value 1
+    apply $feed eve@evil.example/x [e ox secret] a4 "from a stranger"
+    list [lmap r $rows { list [dict get $r content body] [dict getdef $r untrusted_sender 0] }] $asked $again \
+        [lsearch -all -inline -glob $::oxf::Asked(c) *evil*]
+} -result {{{signed 0} {unsigned 1} {again 1}} 2 0 {}}
+
+test ox-not-addressed-to-us-or-old-is-a-notice {
+    a message bob wrote to someone else and the server handed to us, and one written two days ago handed over as new, are the notice, not words of his
+} {*}$::oxf::common -body {
+    ::oxf::up
+    ::oxf::keys
+    set old [clock format [expr {[clock seconds] - 172800}] -format %Y-%m-%dT%H:%M:%SZ -timezone :UTC]
+    foreach {to time id} [list juliet@example.org "" b1 ann@example.net $old b2] {
+        c conn feed [j message -type chat -from bob@example.org/x -to ann@example.net -id $id {
+            j #as-is [::oxf::sealed c [::oxf::xml $to "words" $time] [e ox secret]]
+        }]
+    }
+    ::oxf::pump
+    lmap r [::oxf::rowsOf c bob@example.org] { dict get $r encryption }
+} -match regexp -result {^(unreadable:urn:xmpp:openpgp:0 ?)+$}
+
+test ox-what-stands-beside-the-envelope-is-not-the-senders {
+    a body, a correction and an oob url beside an <openpgp/> are the server's and dropped
+} {*}$::oxf::common -body {
+    ::oxf::up
+    ::oxf::keys
+    c conn feed [j message -type chat -from bob@example.org/x -to ann@example.net -id b1 {
+        j #as-is [::oxf::sealed c [::oxf::xml ann@example.net "his words"] [e ox secret]]
+        j body -body "other words"
+        j replace -ns urn:xmpp:message-correct:0 -id zz
+        j x -ns jabber:x:oob { j url -body https://evil.example/x.jpg }
+    }]
+    ::oxf::pump
+    set r [::oxf::last c bob@example.org]
+    list [dict get $r body] [dict get $r attachments] [llength [::oxf::rowsOf c bob@example.org]]
+} -result {{his words} {} 1}
+
+test ox-our-own-copy-from-another-device {
+    a carbon of what our other device wrote to bob opens with our key and is our row, signed by our key and trusted
+} {*}$::oxf::common -body {
+    ::oxf::up
+    ::oxf::keys
+    set el [::tacky::xmpp::ox signcrypt bob@example.org [list [j body -body "from my phone"]] \
+        [list [e ox public] [c ox public]] [c ox secret]]
+    c conn feed [j message -from ann@example.net -to ann@example.net/phone {
+        j sent -ns urn:xmpp:carbons:2 { j forwarded -ns urn:xmpp:forward:0 {
+            j message -ns jabber:client -type chat -from ann@example.net/other -to bob@example.org -id cc1 { j #as-is $el }
+        } }
+    }]
+    ::oxf::pump
+    set r [::oxf::shown c bob@example.org]
+    list [dict get $r content body] [dict get $r is_outgoing] [dict getdef $r untrusted_sender 0] [dict get $r encryption]
+} -result {{from my phone} 1 0 openpgp}
+
+test ox-an-archived-message-is-told-its-signer-later {
+    an archived message is opened as it is filed, its <time/> held to the archive's stamp; its signer, a contact whose keys were not known yet, is put on the row once they are read
+} {*}$::oxf::common -body {
+    ::oxf::up
+    ::oxf::keys
+    set stamp 2026-01-02T03:04:05Z
+    set res [j result -ns urn:xmpp:mam:2 -id arch-ox-1 {
+        j forwarded -ns urn:xmpp:forward:0 {
+            j delay -ns urn:xmpp:delay -stamp $stamp
+            j message -ns jabber:client -type chat -from bob@example.org/dino -to ann@example.net -id ox1 {
+                j #as-is [::oxf::sealed c [::oxf::xml ann@example.net "from the archive" $stamp] [e ox secret]]
+                j body -body "Encrypted message (OpenPGP)"
+            }
+        }
+    }]
+    lassign [c message IngestMamBatch bob@example.org [dict create messages [list $res]]] parsed toStore
+    c message messagestore store $toStore
+    set before [dict get [::oxf::last c bob@example.org] sender_fp]
+    ::oxf::pump
+    set r [::oxf::last c bob@example.org]
+    list [dict get $r body] [dict get $r encryption] $before [expr {[dict get $r sender_fp] eq "pgp:[e ox fingerprint]"}]
+} -result {{from the archive} openpgp {} 1}
+
+# -- several keys, trust ---------------------------------------------------------
+
+# bob's list announces a second key, newer than the one his client signs
+# with (another client of his, one key per device): K2's node beside his.
+proc ::oxf::secondKey {} {
+    set k [::tacky::openpgp keygen "" xmpp:bob@example.org]
+    set f2 [string toupper [dict get $k fpr]]
+    dict set ::oxf::Pep bob@example.org $::LIST:$f2 [list 2030-01-01T00:00:00Z \
+        [j item -id 2030-01-01T00:00:00Z { j pubkey -ns $::NS -date 2030-01-01T00:00:00Z {
+            j data -body [binary encode base64 [dict get $k public]] } }]]
+    set item [::tacky::xmpp::client::ox::ListItem [list \
+        [list [e ox fingerprint] 2026-01-01T00:00:00Z] [list $f2 2030-01-01T00:00:00Z]]]
+    dict set ::oxf::Pep bob@example.org $::LIST [list current $item]
+    c conn feed [j message -type headline -from bob@example.org -to ann@example.net/phone {
+        j event -ns http://jabber.org/protocol/pubsub#event { j items -node $::LIST { j #as-is $item } } }]
+    pump
+    return $k
+}
+proc ::oxf::reads {cl secret} {
+    set ct [binary decode base64 [xsearch [lastSent $cl] openpgp -ns $::NS -get body]]
+    expr {![catch {::tacky::openpgp decrypt $ct -key $secret}]}
+}
+
+test ox-every-announced-key-until-one-is-trusted {
+    a message goes to every key bob's list announces, the one that came by a PEP event too; once ann trusts one of them it goes to that one alone, and what the other signs is untrusted; the host hears of each change
+} {*}$::oxf::common -body {
+    ::oxf::talk
+    set k2 [::oxf::secondKey]
+    ::oxf::say c one
+    set out [list [::oxf::reads c [e ox secret]] [::oxf::reads c [dict get $k2 secret]]]
+    set ::_emitted {}
+    c ox trust -jid bob@example.org -fingerprint [string tolower [e ox fingerprint]] -state trusted
+    set ev [lindex [::oxf::events ox <TrustList>] end]
+    ::oxf::say c two
+    lappend out [::oxf::reads c [e ox secret]] [::oxf::reads c [dict get $k2 secret]]
+    c conn feed [j message -type chat -from bob@example.org/x -to ann@example.net -id k2 {
+        j #as-is [::oxf::sealed c [::oxf::xml ann@example.net "from the other"] [dict get $k2 secret]]
+    }]
+    ::oxf::pump
+    lappend out [dict get [::oxf::shown c bob@example.org] untrusted_sender] \
+        [lsort [lmap t [dict get $ev -trustList] { list [dict get $t trust] [dict get $t usable] [dict get $t active] }]] \
+        [dict get [c ox chat_state -jid bob@example.org] keys] \
+        [::oxf::code {c ox trust -jid bob@example.org -fingerprint [string repeat 0 40] -state trusted}]
+} -result {1 1 1 0 1 {{trusted 1 1} {undecided 0 1}} 1 {OX NO_KEY}}
+
+test ox-a-key-that-is-not-its-fingerprints-or-the-contacts-is-not-taken {
+    a node that holds another key than its name says, and one whose user id is somebody else's, give no key of bob's; one with bob's address as mail writes it does; of a list of a thousand keys at most eight are read
+} {*}$::oxf::common -body {
+    ::oxf::up {c e} c
+    set lie [string repeat 12 20]
+    set entries [list [list $lie 2031-01-01T00:00:00Z]]
+    set node {{f k} {
+        dict set ::oxf::Pep bob@example.org $::LIST:$f [list x [j item -id x { j pubkey -ns $::NS {
+            j data -body [binary encode base64 [dict get $k public]] } }]]
+    }}
+    apply $node $lie [::tacky::openpgp keygen "" xmpp:bob@example.org]
+    foreach addr {eve@example.org bob@example.org} {
+        set k [::tacky::openpgp keygen "" $addr]
+        apply $node [dict get $k fpr] $k
+        lappend entries [list [dict get $k fpr] 2030-01-01T00:00:00Z]
+    }
+    for {set i 0} {$i < 1000} {incr i} { lappend entries [list [format %040X $i] 2029-01-01T00:00:00Z] }
+    dict set ::oxf::Pep bob@example.org $::LIST [list current [::tacky::xmpp::client::ox::ListItem $entries]]
+    set ::oxf::Asked(c) {}
+    c ox trust_list -jid bob@example.org -command [list set ::t]
+    ::oxf::pump
+    list [expr {[lmap t $::t { dict get $t fingerprint }] eq [list [dict get $k fpr]]}] [llength $::oxf::Asked(c)]
+} -result {1 9}
+
+# -- keys gone bad, replays, envelopes nobody signed ------------------------------
+
+test ox-a-revoked-key-is-never-used-again {
+    bob's client published his key and later revoked it: the message in between goes to it, none after; the host hears which key and the chat says why; the old copy served again afterwards, dated newer, changes nothing, and what the key signs is untrusted
+} {*}$::oxf::common -body {
+    ::oxf::up c c
+    ::oxf::publish bob@example.org 2026-01-01T00:00:00Z [list $::oxf::BobPub] c
+    c ox ensure [list set ::got]
+    ::oxf::pump
+    c ox set_enabled -jid bob@example.org -value 1
+    ::oxf::pump
+    ::oxf::say c one
+    set out [list [::oxf::reads c $::oxf::BobSec]]
+    set ::_emitted {}
+    ::oxf::publish bob@example.org 2026-02-01T00:00:00Z [list $::oxf::BobRevoked] c
+    set row [lindex [dict get [lindex [::oxf::events ox <TrustList>] end] -trustList] 0]
+    set state {{} { set s [c ox chat_state -jid bob@example.org]; list [dict get $s sendable] [dict get $s reason] }}
+    set n [llength $::oxf::Dropped]
+    ::oxf::say c two
+    lappend out [dict get $row revoked] [dict get $row usable] [dict get $row encrypts] {*}[apply $state]
+    ::oxf::publish bob@example.org 2026-03-01T00:00:00Z [list $::oxf::BobPub] c
+    ::oxf::say c three
+    lappend out {*}[apply $state] [expr {[llength $::oxf::Dropped] - $n}] \
+        [lmap r [::oxf::rowsOf c bob@example.org] { dict get $r server_status }]
+    c conn feed [j message -type chat -from bob@example.org/x -to ann@example.net -id r1 {
+        j #as-is [::oxf::sealed c [::oxf::xml ann@example.net "by the old key"] $::oxf::BobSec]
+    }]
+    ::oxf::pump
+    lappend out [dict get [::oxf::shown c bob@example.org] untrusted_sender]
+} -result {1 1 0 0 0 peer_key_unusable 0 peer_key_unusable 0 {pending failed failed} 1}
+
+test ox-a-key-revoked-before-it-was-read-is-told-too {
+    the first ann reads of bob's key is that he revoked it: it is on the host's list as such, and the chat says why nothing goes
+} {*}$::oxf::common -body {
+    ::oxf::up c c
+    ::oxf::publish bob@example.org 2026-02-01T00:00:00Z [list $::oxf::BobRevoked] c
+    c ox ensure [list set ::got]
+    ::oxf::pump
+    c ox trust_list -jid bob@example.org -command [list set ::t]
+    ::oxf::pump
+    set t [lindex $::t 0]
+    list [dict get $t revoked] [dict get $t usable] [dict get $t encrypts] [dict get $t active] \
+        [dict get [c ox chat_state -jid bob@example.org] reason]
+} -result {1 0 0 1 peer_key_unusable}
+
+test ox-an-expired-key-beside-a-good-one-stops-no-message {
+    bob lists a key that expired in 2021 and a good one: the message goes to the good one; with the expired one alone it does not go, and the chat says why
+} {*}$::oxf::common -body {
+    ::oxf::up c c
+    ::oxf::publish bob@example.org 2026-01-01T00:00:00Z [list $::oxf::BobExpired $::oxf::BobPub] c
+    c ox ensure [list set ::got]
+    ::oxf::pump
+    c ox set_enabled -jid bob@example.org -value 1
+    ::oxf::pump
+    ::oxf::say c one
+    set out [list [::oxf::reads c $::oxf::BobSec] [dict get [c ox chat_state -jid bob@example.org] keys] \
+        [lsort [lmap t [c ox trust_list -jid bob@example.org] { dict get $t encrypts }]]]
+    ::oxf::publish bob@example.org 2026-02-01T00:00:00Z [list $::oxf::BobExpired] c
+    ::oxf::say c two
+    lappend out [dict get [c ox chat_state -jid bob@example.org] reason] [dict get [::oxf::last c bob@example.org] server_status]
+} -result {1 1 {0 1} peer_key_unusable failed}
+
+# STANZA as the archive holds it under SID, stamped now, taken in by CL.
+proc ::oxf::archived {cl chat stanza sid} {
+    dict set stanza ns jabber:client
+    set res [j result -ns urn:xmpp:mam:2 -id $sid { j forwarded -ns urn:xmpp:forward:0 {
+        j delay -ns urn:xmpp:delay -stamp [now]
+        j #as-is $stanza
+    } }]
+    lassign [$cl message IngestMamBatch $chat [dict create messages [list $res]]] parsed toStore
+    $cl message messagestore store $toStore
+    pump
+}
+proc ::oxf::words {cl chat} { lmap r [rowsOf $cl $chat] { dict get $r body } }
+
+test ox-an-envelope-seen-before-is-no-new-message {
+    bob's message handed over again under another id, live or from the archive, and once more under its own, is one row; its archive copy is that row too; ann's own message brought back as a carbon under another id is no second one of hers; the same words said twice are two
+} {*}$::oxf::common -body {
+    ::oxf::talk
+    ::oxf::say e "pay him"
+    set s [::oxf::hand e c]
+    set again $s
+    dict set again attrs id other
+    dict set again children [lmap k [dict get $s children] { if {[dict get $k tag] eq "origin-id"} continue; set k }]
+    c conn feed $again
+    c conn feed $s
+    ::oxf::pump
+    ::oxf::archived c bob@example.org $again arch-1
+    ::oxf::archived c bob@example.org $s arch-2
+    set out [list [::oxf::words c bob@example.org]]
+    ::oxf::say e "pay him"
+    ::oxf::hand e c
+    lappend out [::oxf::words c bob@example.org]
+    ::oxf::say c "I agree"
+    set mine [::oxf::lastSent c]
+    dict set mine attrs id mine2
+    dict set mine attrs from ann@example.net/other
+    dict set mine attrs to bob@example.org
+    dict set mine ns jabber:client
+    dict set mine children [lmap k [dict get $mine children] { if {[dict get $k tag] eq "origin-id"} continue; set k }]
+    c conn feed [j message -from ann@example.net -to ann@example.net/phone {
+        j sent -ns urn:xmpp:carbons:2 { j forwarded -ns urn:xmpp:forward:0 { j #as-is $mine } } }]
+    ::oxf::pump
+    ::oxf::archived c bob@example.org $mine arch-3
+    lappend out [llength [::oxf::rowsOf c bob@example.org]]
+} -result {{{pay him}} {{pay him} {pay him}} 3}
+
+test ox-an-old-correction-undoes-no-newer-one {
+    a correction and a reaction the server held back and brings after newer ones, live or from the archive: the newer stand; in the order they were made, within one second too, the last one does
+} {*}$::oxf::common -body {
+    ::oxf::talk
+    ::oxf::say e "zero"
+    ::oxf::hand e c
+    set id [dict get [::oxf::last c bob@example.org] origin_id]
+    set at {{ago} { clock format [expr {[clock seconds] - $ago}] -format %Y-%m-%dT%H:%M:%SZ -timezone :UTC }}
+    set n 0
+    set change {{ago body {how live} {emoji ""}} {
+        upvar 1 at at id id n n
+        set more [if {$emoji eq ""} { string cat "<replace xmlns='urn:xmpp:message-correct:0' id='$id'/>"
+            } else { string cat "<reactions xmlns='urn:xmpp:reactions:0' id='$id'><reaction>$emoji</reaction></reactions>" }]
+        set s [j message -type chat -from bob@example.org/laptop -to ann@example.net -id ed[incr n] {
+            j #as-is [::oxf::sealed c [::oxf::xml ann@example.net $body [apply $at $ago] $more] [e ox secret]]
+        }]
+        if {$how eq "live"} { c conn feed $s; ::oxf::pump } else { ::oxf::archived c bob@example.org $s arch-ed$n }
+        lindex [::oxf::words c bob@example.org] 0
+    }}
+    set out [list [apply $change 100 two] [apply $change 200 one] [apply $change 300 older archive] \
+        [apply $change 50 three] [apply $change 50 four] [apply $change 20 five archive]]
+    apply $change 10 x live 👍
+    apply $change 30 x live 👎
+    lappend out [dict keys [dict get [::oxf::shown c bob@example.org] reactions]] [llength [::oxf::rowsOf c bob@example.org]]
+} -result {two two two three four five 👍 1}
+
+test ox-what-nobody-signed-is-not-sealed {
+    a pin of a sealed message, an app's update and a call's answer in an envelope without a signature, which anyone can make: not taken; bob's own, signed, are
+} {*}$::oxf::common -body {
+    ::oxf::talk
+    ::oxf::say e "pin me"
+    ::oxf::hand e c
+    set id [dict get [::oxf::last c bob@example.org] origin_id]
+    set out {}
+    set n 0
+    foreach sign [list "" [e ox secret]] {
+        foreach more [list "<pin xmlns='https://ns.another.im/pin/0' id='$id' action='pin'/>" \
+                "<x xmlns='urn:xmpp:webxdc:0'><json xmlns='urn:xmpp:json:0'>{\"a\":1}</json></x><thread xmlns='jabber:client'>app1</thread>"] {
+            set xml "<signcrypt xmlns='$::NS'><to jid='ann@example.net'/><time stamp='[::oxf::now]'/><rpad>x[incr n]</rpad><payload>$more</payload></signcrypt>"
+            c conn feed [j message -type chat -from bob@example.org/laptop -to ann@example.net -id u$n {
+                j origin-id -ns urn:xmpp:sid:0 -id u$n
+                j #as-is [::oxf::sealed c $xml $sign]
+            }]
+            ::oxf::pump
+        }
+        lappend out [llength [c chats shared_pins -jid bob@example.org]] [llength [::oxf::events webxdc <Update>]]
+    }
+    set row [dict create encryption openpgp sender_fp pgp:X]
+    foreach r [list {encryption ""} {encryption openpgp sender_fp ""} {encryption openpgp sender_fp pgp:X}] {
+        lappend out [::tacky_message::SealedRetractionOk $r $row]
+    }
+    set out
+} -result {0 0 1 1 0 0 1}
+
+test ox-an-archived-change-counts-once-its-signer-is-known {
+    a pin in the archive, read before bob's key was: taken once the key is
+} {*}$::oxf::common -body {
+    ::oxf::up
+    ::oxf::keys
+    set res {}
+    foreach {id more} {m1 {<body xmlns='jabber:client'>words</body>} m2 {<pin xmlns='https://ns.another.im/pin/0' id='m1' action='pin'/>}} {
+        set xml "<signcrypt xmlns='$::NS'><to jid='ann@example.net'/><time stamp='[::oxf::now]'/><rpad>$id</rpad><payload>$more</payload></signcrypt>"
+        lappend res [j result -ns urn:xmpp:mam:2 -id arch-$id { j forwarded -ns urn:xmpp:forward:0 {
+            j delay -ns urn:xmpp:delay -stamp [::oxf::now]
+            j message -ns jabber:client -type chat -from bob@example.org/x -to ann@example.net -id $id {
+                j origin-id -ns urn:xmpp:sid:0 -id $id
+                j #as-is [::oxf::sealed c $xml [e ox secret]]
+            }
+        } }]
+    }
+    lassign [c message IngestMamBatch bob@example.org [dict create messages $res]] parsed toStore
+    c message messagestore store $toStore
+    set before [llength [c chats shared_pins -jid bob@example.org]]
+    ::oxf::pump
+    list $before [llength [c chats shared_pins -jid bob@example.org]]
+} -result {0 1}
+
+test ox-the-envelopes-remembered-are-bounded {
+    of the envelopes noted the newest by their signed time stay
+} {*}$::oxf::common -body {
+    ::oxf::talk
+    set max $::tacky::xmpp::client::ox::SEEN_MAX
+    set ::tacky::xmpp::client::ox::SEEN_MAX 5
+    foreach t {9 3 8 1 7 2 6} { c ox Note d$t $t x }
+    c ox PruneSeen
+    set ::tacky::xmpp::client::ox::SEEN_MAX $max
+    lmap {k v} [[c store] module_prefix [c account_id] ox seen.] { lindex $v 0 }
+} -result {3 6 7 8 9}
+
+cleanupTests

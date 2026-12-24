@@ -359,9 +359,9 @@ tacky::type tacky_meetings {
     # groupcall's do. A client without groupcall refuses every
     # one in an OMEMO chat.
     method RefuseEncrypted {what chat} {
-        if {![$client has omemo]} return
+        if {![$client has omemo] && !([$client has message] && [$client message CanSeal $chat])} return
         # An error is no "off".
-        if {![catch {$client omemo IsEnabled $chat} on] && !$on} return
+        if {![catch {{*}[$client message Sealer $chat] IsEnabled $chat} on] && !$on} return
         if {[$client has groupcall]} {
             if {[catch {$client groupcall Seal $chat} how]} {
                 return -code error -errorcode {MEETINGS ENCRYPTED} "meetings $what: $how"
@@ -639,6 +639,7 @@ tacky::type tacky_meetings {
         set chat [$self Chat [dict get $args -jid]]
         set url [string trim [dict get $opts -url]]
         if {![ValidUrl $url]} { error "meetings invite: -url is an https or web+ URL" }
+        $client message RefuseSecret $chat "an invitation to a meeting"
         set meeting [dict create type [dict get $opts -type] url $url initiate_url "" \
             desc [dict get $opts -desc]]
         set id [NewId]
@@ -718,7 +719,8 @@ tacky::type tacky_meetings {
             if {[$self Lookup $chat $id] ne ""} return
             # One that came with no OMEMO around it is answered in the clear.
             set clear [expr {![dict exists $msgNode decrypted]
-                && ![dict exists $msgNode matrix_decrypted]}]
+                && ![dict exists $msgNode matrix_decrypted]
+                && ![dict exists $msgNode openpgp_decrypted]}]
             $self Remember $id $chat [expr {$isOwn ? "out" : "in"}] [dict get $inv meeting] \
                 [if {!$isOwn} {$self Sender $chat $msgNode}] $clear $aliases
             if {!$isOwn && $live} {
@@ -740,7 +742,8 @@ tacky::type tacky_meetings {
             # message.tcl ApplyCallVerdict): the id it is named by may be
             # its message's, which stands beside the ciphertext.
             if {![dict getdef $known clear 0] && ![dict exists $msgNode decrypted]
-                    && ![dict exists $msgNode matrix_decrypted]} return
+                    && ![dict exists $msgNode matrix_decrypted]
+                    && ![dict exists $msgNode openpgp_sealed]} return
             # In a room, the occupant who invited, not any other.
             if {[dict get $known from] ne "" && [$self Sender $chat $msgNode] ne [dict get $known from]} return
             $self Forget $id

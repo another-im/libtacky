@@ -1576,7 +1576,7 @@ tacky::type tacky_type {
     # one whose protocol is not built is refused with errorcode {TACKY
     # NOT_BUILT <protocol>} before any account is looked at (since 1.3.0).
     typevariable PROTOCOL_MODULES {
-        omemo omemo otr otr mtproto mtproto matrix olm
+        omemo omemo otr otr mtproto mtproto matrix olm ox openpgp chatmail chatmail
     }
 
     method _routeToClient {module method args} {
@@ -1603,6 +1603,12 @@ tacky::type tacky_type {
         # and the wire drops a notify refused so (dispatch) where snit's
         # "delegates method ... to undefined component" reached bgerror.
         set mod [expr {$webapp ? [$client lacks mtprotoapps] : [$client lacks $module]}]
+        # An optional module this account has not turned on, by its own
+        # name: the host shows its switch.
+        if {$mod ne "" && [$client tier] eq "full" && [$client optional $mod] ne ""} {
+            return -code error -errorcode [list TACKY MODULE_OFF $mod] \
+                "$module $method: off for this account (setting [$client optional $mod])"
+        }
         if {$mod ne ""} {
             set tier [$client tier]
             if {$tier eq "call"} {

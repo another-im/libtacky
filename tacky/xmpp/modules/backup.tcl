@@ -183,8 +183,10 @@ namespace eval ::tacky_backup {
     # encrypted (ModuleValueKept): a clear one is learnt again from its
     # service. The domains known as MUX services too, so that a room there
     # takes nothing in the clear before it has said its mode again, and what
-    # the user answered of an unencrypted lobby (mux.tcl LobbyChoice).
-    variable ModulesKept   {setting roster bookmarks mux_mode mux_domain mux_lobby_choice}
+    # the user answered of an unencrypted lobby (mux.tcl LobbyChoice). The
+    # chats a module carried encrypted (message.tcl "Carriers") too: they take
+    # no cleartext after a restore either.
+    variable ModulesKept   {setting roster bookmarks mux_mode mux_domain mux_lobby_choice carried}
     # The sync store (sync.tcl): its buckets' entries (b:<bid>), what the
     # hosts keep there since 1.3 (drafts, pins, workspaces, chat styles:
     # docs/protocol/sync-0.md 7.1), the account settings of 1.2's place.
@@ -198,6 +200,12 @@ namespace eval ::tacky_backup {
     # Matrix (matrix.tcl): the devices and users seen and the master keys
     # we verified, never the Olm account, the sessions or the seeds.
     variable MatrixKeysKept {device/ user/ xsign_verified/}
+    # Delta Chat (chatmail.tcl): the contacts' public keys with what was
+    # verified, the groups and the gateway; no invite, no join.
+    variable MailKeysKept {peer/ group/ gw/}
+    # OpenPGP (ox.tcl): the contacts' keys with the user's trust in them,
+    # never the account's own key, which has its own backup (XEP-0373 5).
+    variable OxKeysKept {peer.}
     # PEP nodes that are device state and stay out (the Matrix seeds, and
     # the sync store's secret tier since 1.4.0, are sealed to the devices
     # that hold them).
@@ -981,7 +989,12 @@ proc ::tacky_backup::ModuleStateKept {module key} {
     variable OmemoKeysKept
     variable MatrixKeysKept
     variable SyncKeysKept
+    variable MailKeysKept
+    variable OxKeysKept
     if {$module in $ModulesKept} { return 1 }
+    if {$module eq "chatmail"} {
+        foreach p $MailKeysKept { if {[string match "$p*" $key]} { return 1 } }
+    }
     if {$module eq "sync"} {
         foreach p $SyncKeysKept { if {[string match "$p*" $key]} { return 1 } }
     }
@@ -990,6 +1003,9 @@ proc ::tacky_backup::ModuleStateKept {module key} {
     }
     if {$module eq "matrix"} {
         foreach p $MatrixKeysKept { if {[string match "$p*" $key]} { return 1 } }
+    }
+    if {$module eq "ox"} {
+        foreach p $OxKeysKept { if {[string match "$p*" $key]} { return 1 } }
     }
     return 0
 }

@@ -771,6 +771,9 @@ tacky::type tacky_message {
         # for keys fail (OnOmemoSwitchedOff).
         $client bus subscribe $self omemo:<SwitchedOff> \
             [mymethod OnOmemoSwitchedOff]
+        # The same two for a chat under OpenPGP (ox.tcl).
+        $client bus subscribe $self ox:<SessionReady> [mymethod OnOmemoSessionReady -encryption openpgp]
+        $client bus subscribe $self ox:<SwitchedOff> [mymethod OnOmemoSwitchedOff]
         # A MUX room said whether its lobby is encrypted: what waited to
         # hear goes on (LobbyWake).
         $client bus subscribe $self mux:<ModeSettled> [mymethod OnModeSettled]
@@ -3881,6 +3884,8 @@ tacky::type tacky_message {
                 }
             }
         }
+        set stanza [$self Admitted $chatJid $stanza]
+        if {$stanza eq ""} return
         # A marker or receipt is taken; a body beside it is a message all
         # the same, stored as the archive's copy of it is (ParseMarker).
         if {$isOwn} {
@@ -4410,6 +4415,11 @@ tacky::type tacky_message {
         # the account's own and asked afresh each time, so nothing here goes
         # stale.
         if {[catch {$messagestore hasOwn [jid norm $fromBare]} wrote] == 0 && $wrote} { return 0 }
+        # Someone a carrier knows ("Carriers"): a contact made over its own
+        # invitation, who is in no roster yet.
+        foreach mod $Carriers {
+            if {![catch {$client $mod Vouches $fromBare} known] && $known} { return 0 }
+        }
         # A MUX service's own headline (mux.tcl ServiceTraffic, since
         # 1.3.0-rc7): a room we just created, a channel we left, a room of
         # a service we are in a room of.
@@ -4653,7 +4663,7 @@ tacky::type tacky_message {
             if {$enc ne ""} {
                 j origin-id -ns urn:xmpp:sid:0 -id $rid
                 j #as-is $enc
-                j encryption -ns urn:xmpp:eme:0 -namespace [::xmpp::client::omemo::ns v2]
+                j encryption -ns urn:xmpp:eme:0 -namespace [SealedNs $enc]
             } else {
                 foreach n $content { j #as-is $n }
                 j origin-id -ns urn:xmpp:sid:0 -id $rid
@@ -6147,10 +6157,16 @@ tacky::type tacky_message {
         # (matrix.tcl FpOf): its sender is vouched for by
         # nothing.
         if {$fp eq "backup"} { return 1 }
-        # A 1.3 beta's OpenPGP row's signer (XEP-0374 or Delta Chat, both
-        # removed in 1.3.0): pgp:<OpenPGP fingerprint>, which nothing here
-        # vouches for now.
-        if {[string match pgp:* $fp]} { return 1 }
+        # An OpenPGP row's signer, pgp:<fingerprint>: a carrier's ("Carriers")
+        # or ox.tcl's to vouch for, nobody's while both are off.
+        if {[string match pgp:* $fp]} {
+            foreach mod $Carriers {
+                if {[catch {$client $mod senderUntrusted $fromJid $fp} r]} { return 1 }
+                if {$r ne ""} { return $r }
+            }
+            if {![$client has ox] || [catch {$client ox senderUntrusted $fromJid $fp} r] || $r eq ""} { return 1 }
+            return $r
+        }
         # A Matrix device's key is 43 characters of base64 (matrix.tcl),
         # an OMEMO fingerprint hex.
         if {[string length $fp] == 43 && ![string is xdigit $fp]} {
@@ -7084,7 +7100,7 @@ tacky::type tacky_message {
         set opened 0
         foreach c [dict get $stanza children] {
             switch -- [dict get $c tag] {
-                encrypted {
+                encrypted - openpgp {
                     if {!$opened} {
                         # The stanza's own <body/>, in its namespace as the
                         # cleartext build wrote it: hosts read it as <body>.
@@ -7120,7 +7136,9 @@ tacky::type tacky_message {
     #   oid      origin id (= row's own_id); matches the echo/ack back
     #   msgType  'chat' or 'groupchat'
     #   toJid    address the stanza is sent to
-    #   encMode  'omemo' or '' for plaintext (caller decides)
+    #   encMode  'omemo', 'openpgp' (ox.tcl: one <openpgp/> with everything
+    #            in it, as an OMEMO 2 envelope alone) or '' for plaintext
+    #            (caller decides)
     #   replyId  XEP-0461 reply target id, or '' when not a reply
     #   replyTo  author of the replied-to message
     #   fbEnd    length of the quote prefix in $body (XEP-0428 fallback span)
@@ -7158,7 +7176,8 @@ tacky::type tacky_message {
     method BuildMessageStanza {mode chatJid body oid msgType toJid encMode \
             {replyId ""} {replyTo ""} {fbEnd 0} {replaceId ""} {oobUrl ""} \
             {share {}} {extra {}} {thread ""} {threadParent ""} {more {}}} {
-        set omemo   [expr {$encMode eq "omemo"}]
+        set openpgp [expr {$encMode eq "openpgp"}]
+        set omemo   [Encrypts $encMode]
         set encWire [expr {$omemo && $mode eq "wire"}]
         if {$mode eq "wire"} {
             set BuiltLeftOut {}
@@ -7323,11 +7342,12 @@ tacky::type tacky_message {
             # ciphertext at the write (WriteOrFail).
             set ttl [$self SendTimer $chatJid $oid $more]
             if {$ttl > 0} { lappend inside [ephemeral::node $ttl] }
-            set encNodes [$client omemo encrypt_message $chatJid $body \
+            set encNodes [$self SealAs $encMode encrypt_message $chatJid $body \
                 [list {*}$inside {*}$extra {*}$pointers {*}$signals]]
             # Whom a room send leaves out, for the row (BuiltLeftOut).
-            set BuiltLeftOut [$client omemo last_left_out]
-            set profiles [lmap n $encNodes {::xmpp::client::omemo::profileOf $n}]
+            set BuiltLeftOut [if {!$openpgp} {$client omemo last_left_out}]
+            set profiles [if {$openpgp} {string cat v2} else {
+                lmap n $encNodes {::xmpp::client::omemo::profileOf $n}}]
             dict unset BuiltProfiles $oid
             dict set BuiltProfiles $oid $profiles
             while {[dict size $BuiltProfiles] > $MaxBuiltProfiles} {
@@ -7413,14 +7433,18 @@ tacky::type tacky_message {
                 # does not open (omemo.tcl SynthesisePlain). A message with
                 # no payload -- a heal, a heartbeat, a key transport -- is
                 # omemo.tcl's and has none.
-                j body -body [dict getdef $more fallback_body $::xmpp::client::omemo::FALLBACK_BODY]
+                j body -body [if {$openpgp} {string cat $::tacky::xmpp::client::ox::FALLBACK_BODY} else {
+                    dict getdef $more fallback_body $::xmpp::client::omemo::FALLBACK_BODY}]
                 # XEP-0380: the marker naming the method, OMEMO 2's whenever
                 # the :2 element is there, else 0.3's. Our own reader goes
                 # by the <encrypted/> and never reads the marker beside it
                 # (omemo.tcl ForeignEncryption). No name: both namespaces
                 # are XEP-0380's own, for which it says none is sent.
-                j encryption -ns urn:xmpp:eme:0 -namespace \
-                    [::xmpp::client::omemo::ns [expr {$pointersInside ? "v2" : "legacy"}]]
+                j encryption -ns urn:xmpp:eme:0 -namespace [if {$openpgp} {
+                    string cat $::tacky::xmpp::client::ox::NS
+                } else {
+                    ::xmpp::client::omemo::ns [expr {$pointersInside ? "v2" : "legacy"}]
+                }]
                 # XEP-0334: keep it, archive and offline storage alike.
                 j store -ns urn:xmpp:hints
             } else {
@@ -7432,9 +7456,12 @@ tacky::type tacky_message {
                 # record written before any wire stanza (an upload's,
                 # which RetrySend rewrites once the wire is built).
                 if {$omemo} {
-                    j encryption -ns urn:xmpp:eme:0 -namespace \
-                        [::xmpp::client::omemo::ns [expr {
-                            "v2" in [dict getdef $BuiltProfiles $oid {}] ? "v2" : "legacy"}]]
+                    j encryption -ns urn:xmpp:eme:0 -namespace [if {$openpgp} {
+                        string cat $::tacky::xmpp::client::ox::NS
+                    } else {
+                        ::xmpp::client::omemo::ns [expr {
+                            "v2" in [dict getdef $BuiltProfiles $oid {}] ? "v2" : "legacy"}]
+                    }]
                 }
                 if {!$nobody} { j body -body $body }
             }
@@ -7614,14 +7641,14 @@ tacky::type tacky_message {
     }
 
     # Whether a file sent in a chat of $encMode goes up encrypted: as its
-    # message is, under OMEMO alone. A chat whose message goes in the clear
+    # message is, under OMEMO or OpenPGP alone. A chat whose message goes in the clear
     # uploads in the clear (since 1.4.0; from 1.2.9 the installation
     # setting file_never_plain encrypted it there too, its aesgcm:// key
     # in the clear beside the link: it kept nothing from whoever reads
     # the message, the server's archive included, and other clients
     # showed a link they could not open).
     method UploadEncrypt {encMode {chatJid ""}} {
-        expr {$encMode eq "omemo"}
+        Encrypts $encMode
     }
 
     # How much of an encrypted file's name and type its upload slot hides
@@ -7637,6 +7664,7 @@ tacky::type tacky_message {
     # encrypted in a chat with neither (a host's aesgcm:// url), whose
     # message goes in the clear with the url as the file's only name.
     method UploadHide {encMode {chatJid ""}} {
+        if {$encMode eq "openpgp"} { return 1 }
         if {$encMode ne "omemo"} { return 0 }
         if {$chatJid ne "" && ![catch {$client omemo EnvelopeAlone $chatJid} alone] && $alone} {
             return 1
@@ -7936,6 +7964,7 @@ tacky::type tacky_message {
     }
 
     # Intended encryption for a fresh outbound message to $chatJid:
+    # 'openpgp' in a 1:1 chat the user set to it (OpenpgpChosen, ox.tcl),
     # 'omemo' when it's a 1:1 chat with OMEMO enabled for that peer, or a
     # room's groupchat with OMEMO on for the room (omemo.tcl: a
     # members-only, non-anonymous room, on unless switched off), else ''
@@ -7950,11 +7979,86 @@ tacky::type tacky_message {
     # answers omemo: what is written then waits, and is judged again when
     # the room has said (LobbyNote, LobbyRejudge).
     method OutgoingEncMode {chatJid msgType} {
+        if {$msgType eq "chat" && [$self OpenpgpChosen $chatJid]} { return openpgp }
         if {$msgType in {chat groupchat} && [$client omemo IsEnabled $chatJid]} {
             if {$msgType eq "groupchat"} { $self LobbyNote $chatJid }
             return omemo
         }
         return ""
+    }
+
+    # Whether the user set the 1:1 chat to OpenPGP (`ox set_enabled`, the
+    # setting openpgp.chat.<bare JID>). Read here, not asked of the ox module:
+    # while OpenPGP is off for the account, or left out of the build, what is
+    # written there fails `encrypt` rather than go under anything else, until
+    # the user chooses again.
+    method OpenpgpChosen {chatJid} {
+        if {[string first / $chatJid] >= 0 || [IsRoomChatJid $chatJid]
+                || [catch {jid norm $chatJid} bare]} { return 0 }
+        expr {![catch {$client setting get -key openpgp.chat.$bare} v] && $v eq "1"}
+    }
+
+    # The encryptions that seal a whole message in one envelope or more.
+    proc Encrypts {encMode} { expr {$encMode in {omemo openpgp}} }
+
+    # The module that seals $chatJid's messages: ox for a chat under OpenPGP,
+    # else omemo. Both answer encrypt_message, encrypt_bodiless,
+    # last_left_out, EnvelopeAlone, CarriesContent, DefaultPlaintext and onV2.
+    method SealerOf {chatJid} { expr {[$self OpenpgpChosen $chatJid] ? "ox" : "omemo"} }
+
+    # SealerOf as a command prefix, for the modules that seal messages of
+    # their own to a chat (chats, ephemeral, groupcall, meetings, webxdc):
+    # IsEnabled, DefaultPlaintext, encrypt_bodiless, last_bodiless_legacy,
+    # encrypt_envelope and envelope_check follow it. A chat set to OpenPGP
+    # while that is off is encrypted and reaches nobody (OpenpgpOff).
+    # Whether something here seals the chat's messages, or would and is off:
+    # without OMEMO in this client, a chat set to OpenPGP is still sealed.
+    method CanSeal {chatJid} { expr {[$client has omemo] || [$self OpenpgpChosen $chatJid]} }
+    method Sealer {chatJid} {
+        if {![$self OpenpgpChosen $chatJid]} { return [list $client omemo] }
+        if {[$client has ox]} { return [list $client ox] }
+        list $client message OpenpgpOff
+    }
+    method OpenpgpOff {what args} {
+        set why "this chat is set to OpenPGP, which is off: turn it on, or choose another encryption"
+        switch -- $what {
+            IsEnabled { return 1 }
+            DefaultPlaintext { return 0 }
+            envelope_check { return [list {TACKY_OMEMO_TERMINAL OPENPGP_OFF} $why] }
+        }
+        return -code error -errorcode {TACKY_OMEMO_TERMINAL OPENPGP_OFF} $why
+    }
+    # The XEP-0380 marker of $enc, one ciphertext Sealer's made.
+    method SealedMarker {enc} { j encryption -ns urn:xmpp:eme:0 -namespace [SealedNs $enc] }
+    # The body beside $enc, for a reader without its encryption.
+    method SealedFallback {enc} {
+        expr {[dict get $enc tag] eq "openpgp" ? $::tacky::xmpp::client::ox::FALLBACK_BODY
+            : $::xmpp::client::omemo::FALLBACK_BODY}
+    }
+
+    # METHOD of the module that seals $encMode for $chatJid (encrypt_message,
+    # encrypt_bodiless). OpenPGP off is an end for the message, said so.
+    method SealAs {encMode method chatJid args} {
+        if {$encMode ne "openpgp"} { return [$client omemo $method $chatJid {*}$args] }
+        if {![$client has ox]} { return [$self OpenpgpOff $method] }
+        $client ox $method $chatJid {*}$args
+    }
+
+    # An archived OpenPGP message whose signer is known now (ox.tcl Sign):
+    # its row is told, or, when it left none -- a pin, an app's update, a
+    # reaction, refused or not while nobody had signed it -- $node, the
+    # stanza as it came with the stamp $ts, is read again.
+    method SetSigner {chatJid id fp node ts} {
+        set rows 0
+        foreach row [$messagestore rowsByTarget $chatJid $id] {
+            if {[dict get $row encryption] ne "openpgp" || [dict get $row sender_fp] ne ""} continue
+            $messagestore setSenderFp $chatJid [dict get $row timestamp] $fp
+            $self EmitMessagePatch $chatJid [dict get $row timestamp]
+            set rows 1
+        }
+        if {$rows || $ts eq ""} return
+        $self ApplyPatchVerdict $chatJid \
+            [$self Classify $chatJid $node $ts [$self ExtractEnvelopeIds $node $chatJid]] 1
     }
 
     # Whether a chat JID is the account's own bare JID: the chat with oneself.
@@ -8054,6 +8158,10 @@ tacky::type tacky_message {
         # An encrypted Matrix chat (matrix.tcl): Megolm through its gateway.
         if {[$self MatrixRoutes $opts(-chat)]} {
             return [$client matrix Send {*}[ReplyTsOut [array get opts]]]
+        }
+        set carrier [$self CarrierOf $opts(-chat)]
+        if {$carrier ne ""} {
+            return [$client $carrier Send {*}[ReplyTsOut [array get opts]]]
         }
         set checked [CheckMentions $opts(-body) $opts(-mentions)]
         if {[IsRoomChatJid $opts(-chat)]} {
@@ -8206,7 +8314,7 @@ tacky::type tacky_message {
         if {$linkPreview && $sticker eq "" && $location eq "" && $contentOpt eq ""
                 && $attachTs eq "" && [$client has linkmeta]
                 && ($encMode eq ""
-                    || (![catch {$client omemo CarriesContent $opts(-chat)} c] && $c))} {
+                    || (![catch {$client [$self SealerOf $opts(-chat)] CarriesContent $opts(-chat)} c] && $c))} {
             set fs {}
             catch {set fs [$client linkmeta ForSend $opts(-body)]}
             switch -- [lindex $fs 0] {
@@ -8529,6 +8637,10 @@ tacky::type tacky_message {
         if {[$self MatrixRoutes $chatJid]} {
             return [$client matrix SendFile {*}[ReplyTsOut [array get opts]]]
         }
+        set carrier [$self CarrierOf $chatJid]
+        if {$carrier ne ""} {
+            return [$client $carrier SendFile {*}[ReplyTsOut [array get opts]]]
+        }
         if {$animation} { set opts(-kind) animation }
         $self RefuseSecret $chatJid "a file"
         # A file of no bytes is refused before any row: a host whose bridge
@@ -8596,7 +8708,7 @@ tacky::type tacky_message {
         # §0.1, §3.2); otherwise it uploads, the target being "" there.
         if {$target ne "" && [$client jinglefile send -id $ts -chat $chatJid -oid $oid \
                 -to $target -path $opts(-path) -att $att \
-                -encrypt [expr {$encMode eq "omemo"}] \
+                -encrypt [Encrypts $encMode] \
                 -command [mymethod OnP2pOutcome $chatJid $oid $ts $att $encMode $opts(-path) ""]]} {
             return $ts
         }
@@ -8753,8 +8865,8 @@ tacky::type tacky_message {
         # take goes to our service encrypted (AlbumNext's -encrypt) and
         # the announcement is the gateway's to read anyway.
         set sealed [expr {$encMode ne ""}]
-        set envelope [expr {$encMode eq "omemo" && [$client has omemo]
-            && ![catch {$client omemo EnvelopeAlone $chatJid} alone] && $alone}]
+        set envelope [expr {$encMode eq "openpgp" || ($encMode eq "omemo" && [$client has omemo]
+            && ![catch {$client omemo EnvelopeAlone $chatJid} alone] && $alone)}]
         if {$envelope} { set sealed 0 }
         if {!$sealed && !$envelope} {
             foreach f $files {
@@ -8769,10 +8881,9 @@ tacky::type tacky_message {
         # pictures (interop#88 bug 9). A room's go as their own rows
         # still: the caption there names the last file's stanza-id, which
         # only its reflection brings.
-        set byFile [expr {$sealed && $encMode eq "omemo" && !$room
-            && ![$self MatrixRoutes $chatJid]}]
-        if {!$byFile && ($sealed || $hashless || !$referable
-                || [$self MatrixRoutes $chatJid])} {
+        set apart [expr {[$self MatrixRoutes $chatJid] || [$self IsCarried $chatJid]}]
+        set byFile [expr {$sealed && $encMode eq "omemo" && !$room && !$apart}]
+        if {!$byFile && ($sealed || $hashless || !$referable || $apart)} {
             # One by one, the caption attached to the last, a reply on the
             # caption (or the first file when there is no caption).
             # The caption waits for every file's message, not only the
@@ -8834,7 +8945,7 @@ tacky::type tacky_message {
             from_jid $fromJid from_resource $fromRes \
             body "" server_id "" own_id $oid origin_id $oid raw_xml "" \
             reply_id $replyId reply_to $replyTo \
-            encryption [expr {$envelope || $byFile ? "omemo" : ""}] attachments $atts attach $attach \
+            encryption [if {$envelope || $byFile} {set encMode}] attachments $atts attach $attach \
             thread $opts(-thread) thread_parent $opts(-thread_parent) \
             server_status uploading silent $silent]
         set inserted [dict get [$messagestore store [list $msg]] inserted]
@@ -8945,13 +9056,13 @@ tacky::type tacky_message {
                 reply_to [dict get $row reply_to]]
             return
         }
-        if {[dict get $row encryption] eq "omemo"} {
-            lassign [$self AlbumAnnouncement $atts omemo] body extra more
+        if {[Encrypts [set enc [dict get $row encryption]]]} {
+            lassign [$self AlbumAnnouncement $atts $enc] body extra more
             $messagestore markUploaded $chatJid $oid $caption \
                 [::tacky::core::xml::write [$self BuildMessageStanza readable $chatJid $body $oid \
-                    $msgType $toJid omemo [dict get $row reply_id] [dict get $row reply_to] 0 "" "" {} \
+                    $msgType $toJid $enc [dict get $row reply_id] [dict get $row reply_to] 0 "" "" {} \
                     $extra $thread $threadParent $more]] \
-                $atts omemo
+                $atts $enc
             $self EmitMessagePatch $chatJid $ts
             $client emit message <Status> -jid $chatJid \
                 -timestamp $ts -server_status pending
@@ -9011,7 +9122,7 @@ tacky::type tacky_message {
                 lappend nodes [j data -ns urn:xmpp:bob -cid $cid -type $tMime -body $tData]
             }
         }
-        if {$encMode eq "omemo"} {
+        if {[Encrypts $encMode]} {
             return [list "" $nodes [dict create fallback_body [format \
                 $::xmpp::client::omemo::FALLBACK_ALBUM [llength $atts]]]]
         }
@@ -9109,7 +9220,7 @@ tacky::type tacky_message {
         if {[dict getdef $attach form ""] eq "album"} {
             # A sealed album's sources (encryption `omemo`) name an
             # encrypted file's url too: their envelope carries its key.
-            set sealed [expr {[dict get $row encryption] eq "omemo"}]
+            set sealed [Encrypts [dict get $row encryption]]
             foreach att [dict get $row attachments] {
                 set url [dict getdef $att url ""]
                 set sfsId [dict getdef $att sfs_id ""]
@@ -9229,6 +9340,23 @@ tacky::type tacky_message {
         }
     }
 
+    # The XEP-0380 namespace of $enc, one ciphertext of ours: an <openpgp/>,
+    # or OMEMO 2's <encrypted/>.
+    proc SealedNs {enc} {
+        if {[dict get $enc tag] eq "openpgp"} { return $::tacky::xmpp::client::ox::NS }
+        ::xmpp::client::omemo::ns v2
+    }
+
+    # What stands beside a message sealed as $enc, $nodes its ciphertexts:
+    # {FALLBACK_BODY EME_NAMESPACE}.
+    proc SealMarks {enc nodes} {
+        if {$enc eq "openpgp"} {
+            return [list $::tacky::xmpp::client::ox::FALLBACK_BODY $::tacky::xmpp::client::ox::NS]
+        }
+        set v2 [expr {"v2" in [lmap n $nodes {::xmpp::client::omemo::profileOf $n}]}]
+        list $::xmpp::client::omemo::FALLBACK_BODY [::xmpp::client::omemo::ns [expr {$v2 ? "v2" : "legacy"}]]
+    }
+
     # One source message of an album of ours (XEP-0447 §4.2, the desktop's
     # form): body url and OOB for a client without XEP-0447, <attach-to/>
     # the announcement, <sources id/>, the push hint and <store/>. Wired
@@ -9239,12 +9367,12 @@ tacky::type tacky_message {
         set id [dict get $src id]
         set url [dict get $src url]
         set row [$messagestore rowAt $chatJid $ts]
-        if {$row ne "" && [dict get $row encryption] eq "omemo"} {
+        if {$row ne "" && [Encrypts [dict get $row encryption]]} {
             if {[catch {
                 if {[dict exists $src idx]} {
                     $self FileSourceStanza $chatJid $msgType $toJid $row $src
                 } else {
-                    $self SealedSourceStanza $chatJid $msgType $toJid $src
+                    $self SealedSourceStanza $chatJid $msgType $toJid $src [dict get $row encryption]
                 }
             } stanza opts]} {
                 if {[lindex [dict get $opts -errorcode] 0] eq "TACKY_OMEMO_NOT_READY"} {
@@ -9302,7 +9430,7 @@ tacky::type tacky_message {
     # that the body stands in for the share; beside the ciphertext the
     # fallback body, the marker, the push hint and <store/>. Raises as
     # encrypt_message does.
-    method SealedSourceStanza {chatJid msgType toJid src} {
+    method SealedSourceStanza {chatJid msgType toJid src enc} {
         set id [dict get $src id]
         set url [dict get $src url]
         set inside [list \
@@ -9313,13 +9441,12 @@ tacky::type tacky_message {
                 : [j sources -ns urn:xmpp:sfs:0 -id [dict get $src sfs_id] {
                       j url-data -ns http://jabber.org/protocol/url-data -target $url }]}] \
             [j fallback -ns urn:xmpp:fallback:0 -for urn:xmpp:sfs:0 { j body }]]
-        set encNodes [$client omemo encrypt_message $chatJid $url $inside]
-        set v2 [expr {"v2" in [lmap n $encNodes {::xmpp::client::omemo::profileOf $n}]}]
+        set encNodes [$self SealAs $enc encrypt_message $chatJid $url $inside]
+        lassign [SealMarks $enc $encNodes] fallback ns
         return [j message -to $toJid -type $msgType -id $id {
             foreach n $encNodes { j #as-is $n }
-            j body -body $::xmpp::client::omemo::FALLBACK_BODY
-            j encryption -ns urn:xmpp:eme:0 -namespace \
-                [::xmpp::client::omemo::ns [expr {$v2 ? "v2" : "legacy"}]]
+            j body -body $fallback
+            j encryption -ns urn:xmpp:eme:0 -namespace $ns
             j no-push -ns $::content::NS_HINTS -kind sources
             j store -ns urn:xmpp:hints
         }]
@@ -9334,7 +9461,7 @@ tacky::type tacky_message {
         set url [dict get $src url]
         lassign [RowThread $row] thread threadParent
         return [$self BuildMessageStanza wire $chatJid $url [dict get $src id] \
-            $msgType $toJid omemo "" "" 0 "" "" [dict replace $att url $url] {} \
+            $msgType $toJid [dict get $row encryption] "" "" 0 "" "" [dict replace $att url $url] {} \
             $thread $threadParent {}]
     }
 
@@ -9386,7 +9513,7 @@ tacky::type tacky_message {
         set SealedWaits {}
         foreach row [$messagestore attachSourcesPending] {
             set chatJid [dict get $row chat_jid]
-            if {$chatJid ni $chats || [dict get $row encryption] ne "omemo"
+            if {$chatJid ni $chats || ![Encrypts [dict get $row encryption]]
                     || [dict get $row server_status] eq "failed"} continue
             if {[IsRoomChatJid $chatJid]} {
                 # A room not joined: its join's catch-up sends them
@@ -9538,6 +9665,9 @@ tacky::type tacky_message {
             return ""
         }
         lassign [$self DeriveAddressing $chatJid] msgType
+        # Under OpenPGP none goes direct: the transport's encryption is
+        # OMEMO's (JET), and in the clear it never goes.
+        if {[$self OpenpgpChosen $chatJid]} { return "" }
         set encrypt [expr {[$self OutgoingEncMode $chatJid $msgType] eq "omemo"}]
         return [$client jinglefile target $bare $size $encrypt]
     }
@@ -9605,6 +9735,7 @@ tacky::type tacky_message {
     # Why DirectOffer answers 0, as jinglefile `refusal` has it: offline,
     # unknown, unsupported or {too-large LIMIT}.
     method DirectRefusal {chatJid size} {
+        if {[$self OpenpgpChosen $chatJid]} { return unsupported }
         lassign [$self DeriveAddressing $chatJid] msgType
         set encrypt [expr {[$self OutgoingEncMode $chatJid $msgType] eq "omemo"}]
         return [$client jinglefile refusal [jid bare $chatJid] $size $encrypt]
@@ -9768,7 +9899,7 @@ tacky::type tacky_message {
             -timestamp $ts -server_status uploading -fail_reason ""
         if {![$client jinglefile send -id $ts -chat $chatJid -oid $oid \
                 -to $target -path $path -att $att \
-                -encrypt [expr {$encMode eq "omemo"}] \
+                -encrypt [Encrypts $encMode] \
                 -command [mymethod OnP2pOutcome $chatJid $oid $ts $att $encMode $path $why]]} {
             $self FailUpload $chatJid $oid $ts $why
             error "send_direct: the direct transfer could not start"
@@ -9794,12 +9925,12 @@ tacky::type tacky_message {
         set share [dict replace $att url $url p2p 1 p2p_sid $sid p2p_to $peer \
             p2p_from [$client cget -jid]]
         set body [p2p_fallback_body [dict get $share name]]
-        if {$encMode eq "omemo"} {
+        if {[Encrypts $encMode]} {
             $messagestore markUploaded $chatJid $oid $url \
                 [::tacky::core::xml::write [$self BuildMessageStanza readable $chatJid $body $oid \
-                    $msgType $toJid omemo "" "" 0 "" "" $share {} $thread $threadParent \
+                    $msgType $toJid $encMode "" "" 0 "" "" $share {} $thread $threadParent \
                     [SpoilerMore $ownRow]]] \
-                [list $share] omemo
+                [list $share] $encMode
             # The row again, its attachment now under the p2p: url, as
             # OnUploaded does: a status alone carries no attachment, and the
             # sender's host could not open its own file until something
@@ -9808,7 +9939,7 @@ tacky::type tacky_message {
             $client emit message <Status> -jid $chatJid \
                 -timestamp $ts -server_status pending
             $self RetrySend [dict create chat_jid $chatJid body $body \
-                own_id $oid encryption omemo reply_id "" reply_to ""]
+                own_id $oid encryption $encMode reply_id "" reply_to ""]
             return
         }
         set stanza [$self BuildMessageStanza wire $chatJid $body $oid \
@@ -10179,6 +10310,7 @@ tacky::type tacky_message {
         foreach {routed why} [list \
                 [expr {[$self PrivateChat $chatJid] eq "mtproto"}] "an MTProto secret chat" \
                 [$self MatrixRoutes $chatJid] "a Matrix chat" \
+                [$self IsCarried $chatJid] "a message of another format" \
                 [expr {[$self P2pTarget $chatJid $path] ne ""}] "a direct transfer"] {
             if {$routed} {
                 return -code error -errorcode {MESSAGE UPLOAD_FILE ROUTE} \
@@ -10317,7 +10449,7 @@ tacky::type tacky_message {
                 set target [$self DirectTarget $chatJid $size 1]
                 if {$target ne "" && [$client jinglefile send -id $ts -chat $chatJid -oid $oid \
                         -to $target -path $path -att $att \
-                        -encrypt [expr {$encMode eq "omemo"}] \
+                        -encrypt [Encrypts $encMode] \
                         -command [mymethod OnP2pOutcome $chatJid $oid $ts $att $encMode $path $why]]} {
                     return
                 }
@@ -10339,7 +10471,7 @@ tacky::type tacky_message {
         $self RefuseSecret $chatJid "a file"
         # Uploaded in the clear, and the chat known as an encrypted MUX
         # channel since: its url goes nowhere.
-        if {$encMode ne "omemo" && [$self MustEncrypt $chatJid]} {
+        if {![Encrypts $encMode] && [$self MustEncrypt $chatJid]} {
             $self FailUpload $chatJid $oid $ts "the channel is encrypted; send the file again"
             return
         }
@@ -10355,12 +10487,12 @@ tacky::type tacky_message {
         # OMEMO: the aesgcm:// fragment carries the media key, so the URL must
         # ride inside the OMEMO body, never a cleartext OOB. RetrySend encrypts
         # it and parks the row pending if the session isn't ready yet.
-        if {$encMode eq "omemo"} {
+        if {[Encrypts $encMode]} {
             $messagestore markUploaded $chatJid $oid $url \
                 [::tacky::core::xml::write [$self BuildMessageStanza readable $chatJid $url $oid \
-                    $msgType $toJid omemo $replyId $replyTo 0 "" "" [dict replace $att url $url] {} \
+                    $msgType $toJid $encMode $replyId $replyTo 0 "" "" [dict replace $att url $url] {} \
                     $thread $threadParent [SpoilerMore $ownRow]]] \
-                [ShareAttachments $att $url] omemo
+                [ShareAttachments $att $url] $encMode
             # The row again, now with the url on its attachment: a host that
             # let the local copy go with the upload (MEDIA.md §0.5) has
             # nothing else to fetch the picture by, and a status alone
@@ -10369,7 +10501,7 @@ tacky::type tacky_message {
             $client emit message <Status> -jid $chatJid \
                 -timestamp $ts -server_status pending
             $self RetrySend [dict create chat_jid $chatJid body $url \
-                own_id $oid encryption omemo reply_id $replyId reply_to $replyTo]
+                own_id $oid encryption $encMode reply_id $replyId reply_to $replyTo]
             return
         }
         # Plaintext share: the url is both the body and the XEP-0066 <x>.
@@ -10428,6 +10560,8 @@ tacky::type tacky_message {
         if {[$self MatrixRoutes $chatJid]} {
             return [$client matrix RetryUpload $chatJid $opts(-timestamp)]
         }
+        set carrier [$self CarrierOf $chatJid]
+        if {$carrier ne ""} { return [$client $carrier RetryUpload $chatJid $opts(-timestamp)] }
         $self RefuseSecret $chatJid "a file"
         set ts $opts(-timestamp)
         set row [lindex [$messagestore get ids $chatJid [list $ts]] 0]
@@ -10496,7 +10630,7 @@ tacky::type tacky_message {
             -timestamp $ts -server_status uploading -fail_reason ""
         if {![$client jinglefile send -id $ts -chat $chatJid -oid $oid \
                 -to $target -path $path -att $att \
-                -encrypt [expr {$encMode eq "omemo"}] \
+                -encrypt [Encrypts $encMode] \
                 -command [mymethod OnReofferOutcome $chatJid $oid $ts $att $encMode]]} {
             $self MarkP2pSendFailed $chatJid $oid $ts declined
             error "retry_upload: the direct transfer could not start"
@@ -10616,9 +10750,11 @@ tacky::type tacky_message {
             all          { set rows [$messagestore pendingSends] }
             parked-omemo { set rows [$messagestore pendingSends omemo] }
             peer-omemo   { set rows [$messagestore pendingSends omemo $peerJid] }
+            peer-openpgp { set rows [$messagestore pendingSends openpgp $peerJid] }
         }
         set pending {}
         foreach row $rows {
+            dict set row parked [$self OxParked $row]
             if {$scope ne "all" && ([$self IsWired [dict get $row own_id]]
                     || (![NeverLeft $row]
                         && ![dict exists $ArchiveJudged [dict get $row own_id]]))} continue
@@ -10627,9 +10763,17 @@ tacky::type tacky_message {
                 own_id [dict get $row own_id] encryption [dict get $row encryption] \
                 reply_id [dict get $row reply_id] reply_to [dict get $row reply_to] \
                 timestamp [dict get $row timestamp] \
-                omemo_profiles [dict get $row omemo_profiles]]
+                omemo_profiles [dict get $row omemo_profiles] \
+                parked [dict get $row parked]]
         }
         return $pending
+    }
+
+    # Whether ROW, a send under OpenPGP, still waits to be encrypted: no
+    # stanza was built for it yet (an OMEMO row's omemo_profiles say so).
+    method OxParked {row} {
+        expr {[dict getdef $row encryption ""] eq "openpgp"
+            && ([dict getdef $row raw_xml ""] eq "" || [dict exists $Held [dict get $row own_id]])}
     }
 
     # Whether a pending send never left this device: an OMEMO row no stanza
@@ -10637,8 +10781,8 @@ tacky::type tacky_message {
     # are empty until one is (send, RetrySend, the forward; a media row's
     # goes through RetrySend). No archive holds a copy of it.
     proc NeverLeft {msg} {
-        expr {[dict getdef $msg encryption ""] eq "omemo"
-            && [dict getdef $msg omemo_profiles ""] eq ""}
+        expr {[dict getdef $msg parked 0] || ([dict getdef $msg encryption ""] eq "omemo"
+            && [dict getdef $msg omemo_profiles ""] eq "")}
     }
 
     # Decide what to do with each still-pending send, now that catchup has
@@ -10752,15 +10896,16 @@ tacky::type tacky_message {
     # $peerJid. Retries pending OMEMO sends to $peerJid still parked off
     # the wire: re-running encrypt either succeeds, stays pending (still
     # warming), or TERMINAL-fails (empty device_list).
+    # -encryption openpgp: ox:<SessionReady>, for the sends under OpenPGP.
     method OnOmemoSessionReady {args} {
-        array set opts $args
+        array set opts [list -encryption omemo {*}$args]
         set peerJid $opts(-jid)
         # A room that said its mode, or whose wait for it ran out: what
         # waited for that first (LobbyWake).
         if {[dict size $LobbyParked] || [dict size $LobbyDeferred] || [dict size [$self LobbyMarks]]} {
             $self LobbyWake $peerJid
         }
-        set pending [$self PendingSends peer-omemo $peerJid]
+        set pending [$self PendingSends peer-$opts(-encryption) $peerJid]
         # Said only when there is something to retry: a connect hears this
         # for every contact's device lists, two or three times each.
         if {[llength $pending]} {
@@ -11088,6 +11233,13 @@ tacky::type tacky_message {
             if {[$client has matrix]} { return [$client matrix Resend $msg] }
             return
         }
+        # A carried chat's is its carrier's to send again; one whose carrier
+        # is off waits for it.
+        if {[catch {$self CarrierOf $chatJid} carrier]} {
+            jlog inform "RetrySend $chatJid oid=[dict get $msg own_id]: $carrier"
+            return
+        }
+        if {$carrier ne ""} { return [$client $carrier Resend $msg] }
         set body    [dict get $msg body]
         set oid     [dict get $msg own_id]
         # double check encryption desire
@@ -11134,7 +11286,7 @@ tacky::type tacky_message {
         set dbEnc [if {$dbRow ne ""} {dict get $dbRow encryption}]
         set dictEnc [dict getdef $msg encryption ""]
         set encMode [expr {($dbEnc eq "omemo" || $dictEnc eq "omemo") \
-            ? "omemo" : ""}]
+            ? "omemo" : "openpgp" in [list $dbEnc $dictEnc] ? "openpgp" : ""}]
         # A line for a MUX channel written before the channel was known as
         # an encrypted one: it goes by the channel's mode now, never in the
         # clear. The other way (written as encrypted, the channel in the
@@ -11152,11 +11304,10 @@ tacky::type tacky_message {
                     -server_status pending -fail_reason "" -encryption omemo
             }
         }
-        # A row of a 1.3 beta that MLS was to seal, or a Delta Chat send
-        # (`openpgp`) that never left: neither is in 1.3, and what the user
-        # sent sealed is never sent in the clear on its own; it fails
-        # `encrypt` (the user may send it again).
-        if {$dbEnc in {mls openpgp}} {
+        # A row of a 1.3 beta that MLS was to seal and that never left: MLS
+        # is not in 1.3, and what the user sent sealed is never sent in the
+        # clear on its own; it fails `encrypt` (the user may send it again).
+        if {$dbEnc eq "mls"} {
             jlog warn "RetrySend $chatJid oid=$oid: an $dbEnc row, and this build has no $dbEnc sending; failed rather than sent in the clear"
             $self MarkOutgoingFailed $chatJid $oid encrypt
             return
@@ -11809,6 +11960,12 @@ tacky::type tacky_message {
         if {$private ne ""} { return [$self SecretRead $opts(-chat) $opts(-timestamp)] }
         set row [$messagestore rowAt $opts(-chat) $opts(-timestamp)]
         if {$row eq "" || [dict get $row kind] ne "message"} return
+        # A carrier's own word of the read, for what it brought.
+        if {![catch {$self CarrierOf $opts(-chat)} carrier] && $carrier ne ""} {
+            if {[catch {$client $carrier Displayed $opts(-chat) $opts(-timestamp)} err]} {
+                jlog warn "mark_displayed: $carrier: $err"
+            }
+        }
         if {[IsRoomChatJid $opts(-chat)]} {
             $self RoomDisplayed $opts(-chat) $opts(-timestamp)
             $mds publishAt $opts(-chat) $opts(-timestamp)
@@ -12412,9 +12569,10 @@ tacky::type tacky_message {
     # $chatJid go: answers them to write, or "" for none. A room's chat is
     # refused (no reader of ours keeps a room's buttons, and select_action
     # presses none there), and so is a secret chat, whose OTR or MTProto
-    # message carries the text alone; an encrypted Matrix chat gets the
-    # buttons' fallback lines in the body $optsVar(-body), Matrix having
-    # no buttons of XMPP's, and answers "".
+    # message carries the text alone; an encrypted Matrix chat, or a
+    # carried one ("Carriers"), gets the
+    # buttons' fallback lines in the body $optsVar(-body), neither having
+    # buttons of XMPP's, and answers "".
     method QuickRoute {who chatJid quick optsVar} {
         if {$quick eq ""} { return "" }
         if {[IsRoomChatJid $chatJid]} {
@@ -12432,7 +12590,7 @@ tacky::type tacky_message {
             "" {}
             default { error "$who: quick responses are not available in a secret chat" }
         }
-        if {[$self MatrixRoutes $chatJid]} {
+        if {[$self MatrixRoutes $chatJid] || [$self IsCarried $chatJid]} {
             upvar 1 $optsVar o
             set o(-body) [lindex [QuickWire $o(-body) $quick] 0]
             jlog inform "$who $chatJid: quick responses go as their fallback lines alone"
@@ -12646,13 +12804,15 @@ tacky::type tacky_message {
         if {[dict size $qArgs]} {
             set asked [QuickFromArgs edit [dict getdef $qArgs -responses {}] \
                 [dict getdef $qArgs -actions {}]]
-            if {$private ne "" || [$self MatrixRoutes $chatJid]} {
+            if {$private ne "" || [$self MatrixRoutes $chatJid] || [$self IsCarried $chatJid]} {
                 $self QuickRoute edit $chatJid $asked opts
                 dict set args -body $opts(-body)
             }
         }
         if {$private ne ""} { return [$client $private Edit {*}$args] }
         if {[$self MatrixRoutes $chatJid]} { return [$client matrix Edit {*}$args] }
+        set carrier [$self CarrierOf $chatJid]
+        if {$carrier ne ""} { return [$client $carrier Edit {*}$args] }
         set row [$self MessageRowAt $chatJid $opts(-timestamp)]
         if {$row eq ""} {
             return -code error -errorcode {TACKY_MESSAGE EDIT NO_MESSAGE} \
@@ -12682,7 +12842,7 @@ tacky::type tacky_message {
         set newBody [XmlText $opts(-body)]
         set oid [new_wire_id]
         lassign [$self DeriveAddressing $chatJid] msgType toJid
-        set encMode [$self OutgoingEncMode $chatJid $msgType]
+        set encMode [$self PatchEncMode $chatJid $msgType $targetId]
         # A correction is the whole message again (XEP-0308): its thread,
         # the reply it is and its mentions (below) go with it.
         lassign [RowThread $rawRow] thread threadParent
@@ -12835,8 +12995,9 @@ tacky::type tacky_message {
         # Matrix's (matrix.tcl Forward), from any chat but a private one;
         # out of one into another chat it stays refused (its file's key
         # rides in its mxc url).
-        set intoMatrix [$self MatrixRoutes $opts(-to)]
-        if {$intoMatrix} {
+        # So is one into a carried chat its carrier's (Forward).
+        set carrier [if {[$self MatrixRoutes $opts(-to)]} {string cat matrix} else {$self CarrierOf $opts(-to)}]
+        if {$carrier ne ""} {
             set private [$self PrivateChat $opts(-chat)]
             if {$private ne ""} { $client $private RefuseWrite forwarding }
         } else {
@@ -12908,13 +13069,13 @@ tacky::type tacky_message {
             set first [expr {![llength $shares]
                 || [dict getdef [lindex [dict get $row attachments] 0] url ""] ne ""}]
         }
-        if {!$intoMatrix} {
+        if {$carrier eq ""} {
             set shares [lmap share $shares { $self WithShareHash $opts(-chat) $row $share }]
         }
         if {!$first} { set header [dict replace $header orig_id "" orig_sid "" orig_by ""] }
         if {[llength $shares] < 2} {
             return [$self ForwardOne $target $header $origBody \
-                [lindex $shares 0] $intoMatrix]
+                [lindex $shares 0] $carrier]
         }
         set n [llength $shares]
         set i 0
@@ -12922,7 +13083,7 @@ tacky::type tacky_message {
         foreach share $shares {
             incr i
             set ts [$self ForwardOne $target $header \
-                [if {$i == $n} {string cat $origBody}] $share $intoMatrix]
+                [if {$i == $n} {string cat $origBody}] $share $carrier]
             set header [dict replace $header orig_id "" orig_sid "" orig_by ""]
         }
         return $ts
@@ -12931,9 +13092,9 @@ tacky::type tacky_message {
     # One forward of `forward`: $origBody with $share (a ForwardShares
     # element, or {} for none) under $header, into $target. Answers the
     # forwarded row's stamp.
-    method ForwardOne {target header origBody share intoMatrix} {
-        if {$intoMatrix} {
-            return [$client matrix Forward $target $header $origBody $share]
+    method ForwardOne {target header origBody share carrier} {
+        if {$carrier ne ""} {
+            return [$client $carrier Forward $target $header $origBody $share]
         }
         set sentAt [tacky::clock microseconds]
         set oid [new_wire_id]
@@ -12946,12 +13107,12 @@ tacky::type tacky_message {
         # carries that body inside <forwarded/> and keeps it on the row. In
         # the clear what is left of it is the caption, the url gone; a share
         # with no words has none, and its fresh url stands in (ForwardNodes).
-        if {$encMode ne "omemo"} {
+        if {![Encrypts $encMode]} {
             set origBody [ForwardPlainBody $origBody \
                 [if {[dict size $share] > 0} {dict get $share url}]]
         }
 
-        if {[dict size $share] > 0 && $encMode ne "omemo" \
+        if {[dict size $share] > 0 && ![Encrypts $encMode] \
                 && [is_media_key_url [dict get $share url]]} {
             # The bytes go up again in the clear, from our own file where
             # the share is ours, else from the download -- which is
@@ -13176,7 +13337,7 @@ tacky::type tacky_message {
             set fbEnd [string length $prefix]
         }
         set nodes [$self ForwardNodes $header $origBody $share $fbEnd]
-        if {$encMode eq "omemo" && [dict size $share] > 0 \
+        if {[Encrypts $encMode] && [dict size $share] > 0 \
                 && ![is_media_key_url [dict get $share url]]} {
             set described [list [$self SfsNode $share]]
             lassign [$self ThumbParts $share] cid tMime tData
@@ -13318,6 +13479,8 @@ tacky::type tacky_message {
         # A Matrix chat's message is redacted through its gateway, and the
         # row here retracted with its history kept (matrix.tcl).
         if {[$self MatrixChat $chatJid]} { return [$client matrix Retract {*}$args] }
+        set carrier [$self CarrierOf $chatJid]
+        if {$carrier ne ""} { return [$client $carrier Retract {*}$args] }
         # In a room the retraction names our message by the stanza-id the
         # room gave it, as a reaction or a reply does (XEP-0424 for a
         # groupchat; the origin-id until the room's echo brings one, which
@@ -13416,7 +13579,7 @@ tacky::type tacky_message {
     # the row here already reads as retracted.
     method SendRetraction {chatJid targetId} {
         lassign [$self DeriveAddressing $chatJid] msgType toJid
-        if {[$self OutgoingEncMode $chatJid $msgType] ne "omemo"} {
+        if {![Encrypts [$self PatchEncMode $chatJid $msgType $targetId]]} {
             $self WriteRetraction $chatJid $targetId clear
             return
         }
@@ -13424,10 +13587,25 @@ tacky::type tacky_message {
             [expr {[tacky::clock milliseconds] + $RetractionHoldMs}]
     }
 
+    # The encryption of a correction or a retraction of the message $targetId
+    # names: the chat's now, but the message's own when both are encrypted
+    # and the user went from one to the other since, for a reader takes a
+    # change of an encrypted message only as the message came.
+    method PatchEncMode {chatJid msgType targetId} {
+        set mode [$self OutgoingEncMode $chatJid $msgType]
+        if {![Encrypts $mode]} { return $mode }
+        foreach row [$messagestore rowsByTarget $chatJid $targetId] {
+            if {[Encrypts [dict get $row encryption]]} { return [dict get $row encryption] }
+        }
+        return $mode
+    }
+
     # One go at sealing a retraction: written sealed, in the clear for a
     # 0.3 device, bare on TERMINAL or past $deadline, else held.
     method TrySealRetraction {chatJid targetId deadline} {
-        if {[catch {$client omemo encrypt_bodiless $chatJid \
+        lassign [$self DeriveAddressing $chatJid] msgType
+        set mode [$self PatchEncMode $chatJid $msgType $targetId]
+        if {[catch {$self SealAs $mode encrypt_bodiless $chatJid \
                 [RetractionContent $targetId] [$self RetractHint]} enc opts]} {
             set code [lindex [dict getdef $opts -errorcode {}] 0]
             if {$code eq "TACKY_OMEMO_NOT_READY" && [tacky::clock milliseconds] < $deadline} {
@@ -13445,7 +13623,7 @@ tacky::type tacky_message {
                 if {[dict get $n tag] eq "body"} continue
                 set n
             }]
-            if {[catch {$client omemo encrypt_message $chatJid \
+            if {[catch {$self SealAs $mode encrypt_message $chatJid \
                     "This message was retracted." $content} encs]} {
                 jlog debug "message: retraction of $targetId in $chatJid not sealed for 0.3 ($encs): in the clear"
                 $self WriteRetraction $chatJid $targetId clear
@@ -13506,8 +13684,11 @@ tacky::type tacky_message {
                 j fallback -ns urn:xmpp:fallback:0 -for urn:xmpp:message-retract:1
             }
             if {$form in {sealed legacy}} {
-                j encryption -ns urn:xmpp:eme:0 \
-                    -namespace [::xmpp::client::omemo::ns $emeProfile]
+                j encryption -ns urn:xmpp:eme:0 -namespace [if {$form eq "sealed"} {
+                    SealedNs $enc
+                } else {
+                    ::xmpp::client::omemo::ns $emeProfile
+                }]
             }
             j store -ns urn:xmpp:hints
         }]
@@ -13538,13 +13719,14 @@ tacky::type tacky_message {
     # while either is so.
     method SealedSignal {chatJid content} {
         if {[IsMucChatJid $chatJid]} { return clear }
-        if {[$self OutgoingEncMode $chatJid chat] ne "omemo"} { return clear }
+        set mode [$self OutgoingEncMode $chatJid chat]
+        if {![Encrypts $mode]} { return clear }
         set ours [$self SealedSignalsState [jid domain [$client cget -jid]]]
         set theirs [$self SealedSignalsState [jid domain $chatJid]]
         if {$ours eq "0" || $theirs eq "0"} { return clear }
-        if {[catch {$client omemo onV2 [jid bare $chatJid]} v2]} { set v2 0 }
+        if {[catch {$client [$self SealerOf $chatJid] onV2 [jid bare $chatJid]} v2]} { set v2 0 }
         if {$ours eq "" || $theirs eq ""} { return [expr {$v2 ? {wait disco} : "clear"}] }
-        if {[catch {$client omemo encrypt_bodiless [jid bare $chatJid] $content} enc opts]} {
+        if {[catch {$self SealAs $mode encrypt_bodiless [jid bare $chatJid] $content} enc opts]} {
             if {$v2 && [lindex [dict getdef $opts -errorcode {}] 0] eq "TACKY_OMEMO_NOT_READY"} {
                 return {wait keys}
             }
@@ -13702,7 +13884,7 @@ tacky::type tacky_message {
         foreach h $held {
             lassign $h chatJid targetId deadline
             lassign [$self DeriveAddressing $chatJid] msgType
-            if {[$self OutgoingEncMode $chatJid $msgType] ne "omemo"} {
+            if {![Encrypts [$self PatchEncMode $chatJid $msgType $targetId]]} {
                 $self WriteRetraction $chatJid $targetId clear
                 continue
             }
@@ -13887,6 +14069,7 @@ tacky::type tacky_message {
         # Megolm event of its own (matrix.tcl React), after the set is ours
         # here.
         set matrix [$self MatrixRoutes $chatJid]
+        set carrier [if {!$matrix} {$self CarrierOf $chatJid}]
         set old [$messagestore ownReactions $chatJid $targetId $ownId]
         set key [list $chatJid $targetId]
         if {[dict exists $HeldReactions $key]} { set old [dict get $HeldReactions $key old] }
@@ -13895,6 +14078,10 @@ tacky::type tacky_message {
         $self EmitReactionPatch $chatJid $targetTs
         if {$matrix} {
             $client matrix React $chatJid $targetTs $old $emojis
+            return
+        }
+        if {$carrier ne ""} {
+            $client $carrier React $chatJid $targetTs $old $emojis
             return
         }
         set why [$self SendReactions $chatJid $targetId $emojis [new_wire_id] $ownId $old]
@@ -14017,7 +14204,10 @@ tacky::type tacky_message {
     method ReferenceId {chatJid targetTs} {
         set row [$self MessageRowAt $chatJid $targetTs]
         if {$row eq ""} { return "" }
-        return [reply::pick_id [IsRoomChatJid $chatJid] \
+        # One a carrier filed in a room's chat (messagestore RefTargetTs).
+        set room [expr {[IsRoomChatJid $chatJid]
+            && ([dict get $row server_id] ne "" || [dict get $row encryption] ne "openpgp")}]
+        return [reply::pick_id $room \
             [dict get $row server_id] [dict get $row origin_id] [dict get $row own_id]]
     }
 
@@ -14080,6 +14270,7 @@ tacky::type tacky_message {
     # showed whose it was (muc OccupantIdTaken) reads as an id of its own,
     # so its new holder is not taken for the one before.
     method OccupantIdOf {msgNode} {
+        if {[dict getdef $msgNode carrier_author ""] ne ""} { return [dict get $msgNode carrier_author] }
         set occ [stanza_occupant_id $msgNode]
         if {$occ eq ""} { return "" }
         set from [xsearch $msgNode -get @from]
@@ -14149,13 +14340,14 @@ tacky::type tacky_message {
     # set waited for keys; the chat since switched to the clear by the user
     # refuses it, as it fails a message parked so (OnOmemoSwitchedOff).
     method ReactionForm {chatJid msgType node held} {
-        if {[$self OutgoingEncMode $chatJid $msgType] ne "omemo"} {
+        set mode [$self OutgoingEncMode $chatJid $msgType]
+        if {![Encrypts $mode]} {
             if {$held && ![$self PlainByDefault $chatJid]} {
                 return [list refused "encryption was turned off before it could be sent"]
             }
             return clear
         }
-        if {![catch {$client omemo encrypt_bodiless $chatJid [list $node]} enc opts]} {
+        if {![catch {$self SealAs $mode encrypt_bodiless $chatJid [list $node]} enc opts]} {
             return [expr {$enc eq "" ? "clear" : [list sealed $enc]}]
         }
         if {[lindex [dict getdef $opts -errorcode {}] 0] eq "TACKY_OMEMO_NOT_READY"} { return wait }
@@ -14166,7 +14358,7 @@ tacky::type tacky_message {
     # Whether a message of $chatJid goes in the clear although OMEMO is on
     # by default there: the peer has none (omemo DefaultPlaintext).
     method PlainByDefault {chatJid} {
-        expr {![catch {$client omemo DefaultPlaintext $chatJid} plain] && $plain}
+        expr {![catch {$client [$self SealerOf $chatJid] DefaultPlaintext $chatJid} plain] && $plain}
     }
 
     # Keep $held for the message $key ({chat target}), or forget it with "".
@@ -14234,7 +14426,7 @@ tacky::type tacky_message {
             j origin-id -ns urn:xmpp:sid:0 -id $rid
             if {$enc ne ""} {
                 j #as-is $enc
-                j encryption -ns urn:xmpp:eme:0 -namespace [::xmpp::client::omemo::ns v2]
+                j encryption -ns urn:xmpp:eme:0 -namespace [SealedNs $enc]
             } else {
                 j #as-is $node
             }
@@ -16229,6 +16421,8 @@ tacky::type tacky_message {
     # ParseResultNode); a patch verdict carries it as `clock`. $archivedOwn
     # 1: the archive's copy of a 1:1 or PM message of ours (reconcile).
     method Classify {chatJid msgNode ts ids {clock server} {archivedOwn 0}} {
+        set msgNode [$self Admitted $chatJid $msgNode]
+        if {$msgNode eq ""} { return [dict create verdict drop timestamp $ts] }
         # Read off the stanza as it came, outside any encryption
         # (docs/protocol/hints-0.md).
         set silent [IsSilent $msgNode]
@@ -16275,7 +16469,9 @@ tacky::type tacky_message {
         # path, and one beside the ciphertext still counts (omemo.tcl
         # EITHER_SIDE).
         set sealed [expr {[$client omemo FindEncrypted $msgNode] ne ""
-            || ([$client has matrix] && [$client matrix Sealed $msgNode])}]
+            || ([$client has ox] && [$client ox Sealed $msgNode])
+            || ([$client has matrix] && [$client matrix Sealed $msgNode])
+            || [$self CarrierSeals $msgNode]}]
         set eph [ephemeral::parse $msgNode]
         if {$eph ne "" && !$sealed && [$client has ephemeral]} {
             $client ephemeral Observe $chatJid $msgNode $ts
@@ -16403,6 +16599,12 @@ tacky::type tacky_message {
         set wireNode $msgNode
         # A Matrix event (matrix.tcl) opened first: a plaintext node, a
         # placeholder waiting for its key, or "" for what is no row.
+        # A XEP-0374 message (ox.tcl): opened, or its notice.
+        if {[$client has ox]} {
+            set msgNode [$client ox decryptForwarded $msgNode $ts]
+            # Its envelope came before, as another message (ox.tcl Seen).
+            if {$msgNode eq ""} { return [dict create verdict drop timestamp $ts] }
+        }
         if {[$client has matrix]} {
             set msgNode [$client matrix decryptForwarded $msgNode $ts]
             if {$msgNode eq ""} {
@@ -16430,6 +16632,21 @@ tacky::type tacky_message {
                 return [dict create verdict new timestamp $ts msg $msg]
             }
         }
+        # A carrier's message ("Carriers"): opened, no row, or a placeholder
+        # until it can be.
+        foreach mod $Carriers {
+            set msgNode [$client $mod decryptForwarded $msgNode $ts [list $chatJid $ids $clock]]
+            if {$msgNode eq ""} { return [dict create verdict drop timestamp $ts] }
+        }
+        if {[dict getdef $msgNode carrier_waits 0]} {
+            set msg [$self ParseMessage $msgNode -chat_jid $chatJid -timestamp $ts \
+                -server_id $serverId -own_id $ownId -origin_id $originId]
+            if {$msg eq ""} { return [dict create verdict drop timestamp $ts] }
+            dict set msg unreadable waiting
+            if {$silent} { dict set msg silent 1 }
+            dict set msg eph_ttl 0
+            return [dict create verdict new timestamp $ts msg $msg sealed 1]
+        }
         set msgNode [$client omemo decryptForwarded $msgNode $ts \
             [expr {$ChatPeeking ? 1 : [$self DecryptPhase] eq "peek" ? "peek" : $FirstWalkLive}]]
         if {$msgNode eq ""} {
@@ -16454,7 +16671,8 @@ tacky::type tacky_message {
         if {[$client has webxdc]
                 && [$client webxdc Observe $chatJid $msgNode $ts $ids $LiveUndelayed \
                     [expr {[dict exists $msgNode omemo_profile]
-                        || [dict exists $msgNode matrix_decrypted]}]]} {
+                        || [dict exists $msgNode matrix_decrypted]
+                        || [dict exists $msgNode openpgp_sealed]}]]} {
             return [dict create verdict drop timestamp $ts]
         }
         # Read ahead of its turn and not opened (omemo_sealed, the peek):
@@ -16523,6 +16741,11 @@ tacky::type tacky_message {
         return [dict create verdict new timestamp $ts msg $msg]
     }
 
+    method CarrierSeals {msgNode} {
+        foreach mod $Carriers { if {[$client $mod Sealed $msgNode]} { return 1 } }
+        return 0
+    }
+
     # An XEP-0482 answer to a call invite (<accept/>, <reject/>,
     # <retract/>, <left/>) on $msgNode as Classify or Open reads it: a
     # `call` verdict that patches the invite's row (ApplyCallVerdict) and
@@ -16541,7 +16764,8 @@ tacky::type tacky_message {
                 is_own [dict get $sender is_own] sender_id [dict get $sender sender_id] \
                 from [xsearch $msgNode -get @from] \
                 encryption [OpenedBy $msgNode] \
-                omemo_profile [dict getdef $msgNode omemo_profile ""]]
+                omemo_profile [dict getdef $msgNode omemo_profile ""] \
+                sender_fp [dict getdef $msgNode sender_fp ""]]
         }
         return ""
     }
@@ -16562,7 +16786,25 @@ tacky::type tacky_message {
     # it names, never stored as a message of its own, and applied (with the
     # same authorisation, against the row then) when a row carrying that id
     # is stored (OnInserted).
+    #
+    # A signed OpenPGP message says itself when it was written (ox.tcl): that
+    # is its LWW time, `order_ts` on the clock `signed`, so that an old
+    # correction or reaction a server brings late, or again, does not undo
+    # a newer one.
     method ParsePatch {chatJid msgNode ts {ids {}} {clock server}} {
+        set v [$self ReadPatch $chatJid $msgNode $ts $ids $clock]
+        if {![dict exists $msgNode openpgp_time]
+                || [dict getdef $v verdict ""] ni {reaction edit sharedpin}} { return $v }
+        # Whole seconds; within one, as they came (0 to a second, the
+        # further from the signed time the slower).
+        set at [expr {[dict get $msgNode openpgp_time] * 1000000}]
+        set d [expr {double($ts - $at)}]
+        dict set v order_ts [expr {$at + int(499999 * (1 + $d / (abs($d) + 1000000)))}]
+        dict set v clock signed
+        return $v
+    }
+
+    method ReadPatch {chatJid msgNode ts ids clock} {
         # A shared pin's marker (https://ns.another.im/pin/0, chats.tcl): pin state of
         # the message it names, never a row of its own, its fallback body
         # included; one its sender may not set is dropped there.
@@ -16653,6 +16895,11 @@ tacky::type tacky_message {
         }
         regsub {\?join$} $chatJid {} roomJid
         set roomJid [jid bare $roomJid]
+        # A carrier's message ("Carriers") says who wrote it by its own
+        # signature, whatever the room says of the nick.
+        if {[dict getdef $msgNode carrier_author ""] ne ""} {
+            return [dict create sender_id [dict get $msgNode carrier_author] is_own 0]
+        }
         set occ [$self OccupantIdOf $msgNode]
         set myOcc [$self MyOccupantIdFor $roomJid]
         set nick [jid resource $rawFrom]
@@ -17260,12 +17507,16 @@ tacky::type tacky_message {
     # equal to that id is an occupant's choice and names nothing of the
     # room's.
     method RetractionAllowed {chatJid r row} {
-        # A 1.3 beta's OpenPGP row (XEP-0374 or Delta Chat, both removed in
-        # 1.3.0; encryption openpgp) was retracted only by a retraction that
-        # came OpenPGP-encrypted itself, which nothing opens now: a cleartext
-        # <retract/> does not hide it. Our own retraction is applied
-        # locally, never through here.
-        if {[dict get $row encryption] eq "openpgp"} { return 0 }
+        # An OpenPGP row (ox.tcl, or a 1.3 beta's Delta Chat row; encryption
+        # openpgp) is retracted only by a retraction that came encrypted
+        # itself and, when the row was signed, signed by the same key: a
+        # cleartext <retract/> or one from another key does not hide it. Our own
+        # retraction is applied locally, never through here.
+        if {[dict get $row encryption] eq "openpgp"} {
+            if {[dict getdef $r encryption ""] ne "openpgp"} { return 0 }
+            set fp [dict get $row sender_fp]
+            if {$fp ne "" && [dict getdef $r sender_fp ""] ne $fp} { return 0 }
+        }
         set rawFrom [dict get $r from]
         set targetFrom [dict get $row from_jid]
         set targetOwn [expr {[dict get $row own_id] ne ""}]
@@ -17318,7 +17569,13 @@ tacky::type tacky_message {
     # else); and a 0.3-only device's retraction of a message its sender's
     # OMEMO 2 device sent reaches no libtacky reader. The same rule holds
     # an XEP-0482 answer to a call invite (ApplyCallVerdict, issue #96).
+    # A row read under OpenPGP takes only what came under OpenPGP, signed
+    # when the row was: anyone can encrypt to our key.
     proc SealedRetractionOk {r row} {
+        if {[dict get $row encryption] eq "openpgp"} {
+            return [expr {[dict getdef $r encryption ""] eq "openpgp"
+                && ([dict get $row sender_fp] eq "" || [dict getdef $r sender_fp ""] ne "")}]
+        }
         if {[dict get $row encryption] ne "omemo"} { return 1 }
         if {"v2" ni [dict getdef $row omemo_profiles ""]} { return 1 }
         expr {[dict getdef $r encryption ""] eq "omemo" && [dict getdef $r omemo_profile ""] eq "v2"}
@@ -17331,7 +17588,7 @@ tacky::type tacky_message {
         set targetTs [$messagestore applyReaction $chatJid \
             [dict get $verdict target_id] [dict get $verdict sender_id] \
             [dict get $verdict sender_label] [dict get $verdict is_own] \
-            [dict get $verdict emojis] [dict get $verdict timestamp] \
+            [dict get $verdict emojis] [dict getdef $verdict order_ts [dict get $verdict timestamp]] \
             [dict getdef $verdict clock server] [$self SameReactors $chatJid $verdict]]
         if {$targetTs eq ""} return
         $self EmitReactionPatch $chatJid $targetTs
@@ -17394,12 +17651,12 @@ tacky::type tacky_message {
             # XEP-0439: a bot editing its keyboard, its words as they were,
             # is no revision of what was said and does not mark it edited.
             set targetTs [$messagestore applyQuickAt $chatJid $rowTs \
-                [dict get $columns quick] [dict get $verdict timestamp] \
+                [dict get $columns quick] [dict getdef $verdict order_ts [dict get $verdict timestamp]] \
                 [dict getdef $verdict clock server]]
         } else {
             set targetTs [$messagestore applyEditAt $chatJid \
                 $rowTs [dict get $verdict new_body] \
-                [dict get $verdict raw_xml] [dict get $verdict timestamp] \
+                [dict get $verdict raw_xml] [dict getdef $verdict order_ts [dict get $verdict timestamp]] \
                 [dict create encryption [dict get $verdict encryption] \
                     sender_fp [dict get $verdict sender_fp] \
                     omemo_profiles [dict getdef $verdict omemo_profiles ""] \
@@ -18412,6 +18669,127 @@ tacky::type tacky_message {
         expr {[$client has matrix] && ![catch {$client matrix Routes $chatJid} r] && $r}
     }
 
+    # -- Carriers ---------------------------------------------------------
+    #
+    # A module may carry some chats its own way: another message format,
+    # with its own encryption, over the same stream. It is no secret chat (a
+    # second one beside the contact's) but the chat itself, and message.tcl
+    # knows it only by what it answers here. The module enrols with
+    # addCarrier (its constructor) and leaves with dropCarrier; `client
+    # MODULE METHOD` then gets, of a chat it carries:
+    #
+    #   Routes CHAT              1 when what is written there goes through it
+    #   Send / SendFile / Edit / Retract ARGS   as the API's verbs have them
+    #   React CHAT TS OLD NEW    our set on the row, applied here already
+    #   Forward CHAT HEADER TEXT SHARE
+    #   Resend MSG / RetryUpload CHAT TS        (RetrySend, retry_upload)
+    #   Displayed CHAT TS        read up to there, beside what XEP-0333 says
+    #   RefuseWrite WHAT         an error for what it cannot carry ("a poll")
+    #   OnMessage STANZA         1 when it took a live 1:1 one (client.tcl)
+    #   decryptRoom ROOM STANZA / decryptForwarded NODE TS {CHAT IDS CLOCK}
+    #                            opened, unchanged, or "" for no row; a node
+    #                            with carrier_waits 1 is a placeholder to be
+    #                            opened later (OpenWaiting), one with
+    #                            carrier_author the stable id of who wrote a
+    #                            room's message, never ourselves
+    #   Sealed NODE              1 for a stanza decryptForwarded would open
+    #   Admit CHAT NODE          NODE as it may be read at all, live or from an
+    #                            archive, before anything of it is: "" for
+    #                            nothing left of it
+    #   Passes STANZA            1 for a <message/> of ours that may be
+    #                            written to a chat of its own (client.tcl write)
+    #   Vouches BARE             1 for a sender it knows (IsStranger)
+    #   senderUntrusted FROM FP  1, 0, or "" when it is no signer of its own
+    #
+    # A chat it ever sealed (MarkCarried, kept in the store) takes nothing
+    # in the clear when the module is off, or does not know the chat for its
+    # own yet: CarrierOf is then an error, {MESSAGE CARRIER_OFF MODULE}.
+
+    variable Carriers {}
+    # chat -> module, the chats ever sealed; read once from the store.
+    variable Carried ""
+
+    method addCarrier {mod} { if {$mod ni $Carriers} { lappend Carriers $mod } }
+    method dropCarrier {mod} { set Carriers [lsearch -all -inline -not -exact $Carriers $mod] }
+    method carriers {} { return $Carriers }
+
+    proc CarriedKey {chatJid} {
+        regsub {\?join$} $chatJid {} bare
+        if {[catch {jid norm $bare} bare]} { return "" }
+        return $bare
+    }
+    method ReadCarried {} {
+        if {$Carried ne ""} return
+        set Carried [dict create]
+        foreach {k v} [[$client store] module_prefix [$client account_id] carried] {
+            dict set Carried $k [encoding convertfrom utf-8 $v]
+        }
+    }
+    method MarkCarried {chatJid mod} {
+        $self ReadCarried
+        set key [CarriedKey $chatJid]
+        if {$key eq "" || [dict getdef $Carried $key ""] eq $mod} return
+        dict set Carried $key $mod
+        [$client store] commit [list [::tacky::core::storage::op_module_put_text \
+            [$client account_id] carried $key $mod]]
+    }
+    method CarriedBy {chatJid} {
+        $self ReadCarried
+        dict getdef $Carried [CarriedKey $chatJid] ""
+    }
+
+    # The module that carries the chat, "" for none.
+    method CarrierOf {chatJid} {
+        foreach mod $Carriers {
+            if {[$client $mod Routes $chatJid]} { return $mod }
+        }
+        set mod [$self CarriedBy $chatJid]
+        if {$mod ne ""} {
+            return -code error -errorcode [list MESSAGE CARRIER_OFF $mod] \
+                "this chat is encrypted by $mod, which is off or not ready here: nothing is sent in the clear"
+        }
+        return ""
+    }
+    # $node as the carriers let it in ("Carriers" Admit).
+    method Admitted {chatJid node} {
+        foreach mod $Carriers {
+            set node [$client $mod Admit $chatJid $node]
+            if {$node eq ""} { return "" }
+        }
+        return $node
+    }
+    # Whether the chat is a carrier's, or was: what a caller asks that only
+    # leaves something out there.
+    method IsCarried {chatJid} {
+        expr {[catch {$self CarrierOf $chatJid} mod] || $mod ne ""}
+    }
+
+    # A placeholder (carrier_waits) whose message opened: $node, what its
+    # carrier made of the row's stanza, or "" for what is no row. The row is
+    # opened in place, as the peek's sealed ones are (ApplyOpened); one that
+    # says something now is told as history is, its chat's <CatchupDone>.
+    # A node that waits still changes nothing. 1 when it was opened.
+    method OpenWaiting {chatJid ts node} {
+        set row [$messagestore rowAt $chatJid $ts]
+        if {$row eq "" || [dict get $row unreadable] ne "waiting"} { return 0 }
+        if {$node ne "" && [dict getdef $node carrier_waits 0]} { return 0 }
+        set ids [list [dict get $row server_id] [dict get $row own_id] [dict get $row origin_id]]
+        if {$node eq ""} {
+            set inner [dict create verdict drop timestamp $ts]
+        } else {
+            dict set node archived 1
+            set inner [$self Open $chatJid $node $ts $ids server 0 "" 1]
+        }
+        set said [$self ApplyOpened $chatJid [dict create verdict opened timestamp $ts \
+            stored_ts $ts clock server inner $inner]]
+        $self FlushRuns
+        if {$said} {
+            $self EmitTail $chatJid
+            $client emit message <CatchupDone> -jid $chatJid -count 1
+        }
+        return 1
+    }
+
     method RefuseSecret {chatJid what} {
         set private [$self PrivateChat $chatJid]
         if {$private ne ""} { $client $private RefuseWrite $what }
@@ -18420,6 +18798,8 @@ tacky::type tacky_message {
         # is asked): a reaction or a forward is refused rather than sent
         # beside the Megolm events.
         if {[$self MatrixRoutes $chatJid]} { $client matrix RefuseWrite $what }
+        set carrier [$self CarrierOf $chatJid]
+        if {$carrier ne ""} { $client $carrier RefuseWrite $what }
     }
 
     method SecretArchived {msgNode} {
@@ -18562,11 +18942,14 @@ tacky::type tacky_message {
     # (-server_id/-own_id/-origin_id) from ExtractEnvelopeIds. Returns ""
     # for a displayless stanza (control type or bodyless payload).
     # What opened a node, as its row's `encryption`: `matrix` (matrix.tcl),
-    # `omemo`, or "" for one that came in the
-    # clear. Flags on the node dict alone, never serialised, so no peer can
+    # `openpgp` (ox.tcl), `omemo`, or "" for one that came in the
+    # clear. An OpenPGP one says nothing of who sealed it, which anybody
+    # can: what asks for a sealed message asks for `openpgp_sealed`, signed
+    # by a key of the sender's we use. Flags on the node dict alone, never serialised, so no peer can
     # set them.
     proc OpenedBy {node} {
         expr {[dict exists $node matrix_decrypted] ? "matrix"
+            : [dict exists $node openpgp_decrypted] ? "openpgp"
             : [dict exists $node decrypted] ? "omemo" : ""}
     }
 
@@ -18975,7 +19358,7 @@ tacky::type tacky_message {
         set out {}
         set rawFrom [xsearch $msgNode -get @from]
         set inside 0
-        foreach key {decrypted matrix_decrypted omemo_sealed omemo_unreadable unreadable} {
+        foreach key {decrypted matrix_decrypted openpgp_decrypted omemo_sealed omemo_unreadable unreadable} {
             if {[dict exists $msgNode $key]} { set inside 1 }
         }
         set idx 0
@@ -21110,6 +21493,12 @@ proc ExtractSfsAttachments {msgNode {body ""}} {
         set url ""
         foreach target [xsearch $fs sources url-data -gather @target] {
             if {[is_remote_attachment_url $target]} {
+                set url $target
+                break
+            }
+            # A file a carrier opened ("Carriers") is at rest under a p2p:
+            # url already; off the wire one names nothing.
+            if {[dict exists $msgNode carrier_files] && [is_p2p_url $target]} {
                 set url $target
                 break
             }

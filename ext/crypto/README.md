@@ -105,9 +105,8 @@ set k [tacky::crypto::hkdf $salt $ikm $info 32]              ;# RFC 5869 HKDF-SH
 
 ## OpenPGP
 
-The ensemble `tacky::crypto::openpgp` (OpenPGP over tacky-crypto's
-`openpgp`, rPGP; 1.3.0 betas) was removed in 1.3.0 and is parked for 2.0:
-the tag `park/mls-1.4` holds it.
+The ensemble `tacky::crypto::openpgp` of the 1.3.0 betas is the package
+`tacky::openpgp` since 1.5.0 (`ext/openpgp`).
 
 ## Errors
 

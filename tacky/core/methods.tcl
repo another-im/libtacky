@@ -65,6 +65,10 @@ namespace eval ::tacky::core::wire {
         chatlist {
             close get mark_unread move pin reopen unpin
         }
+        chatmail {
+            accept_key add_member contact create_group invite join prefs
+            remove_member rename_group set_group_avatar status
+        }
         chats {
             hide latest looking mute pin_shared shared_pins show unmute
             unpin_shared view
@@ -210,6 +214,10 @@ namespace eval ::tacky::core::wire {
         otr {
             accept decline end fingerprint forget pull resources smp_abort
             smp_respond smp_start start state verify
+        }
+        ox {
+            backup chat_state ensure is_enabled restore set_enabled status
+            trust trust_list
         }
         polls {
             close results send vote
@@ -394,6 +402,17 @@ namespace eval ::tacky::core::wire {
         chatlist/pin {acc jid}
         chatlist/reopen {acc jid}
         chatlist/unpin {acc jid}
+        chatmail/accept_key {acc fpr jid}
+        chatmail/add_member {acc jid room}
+        chatmail/contact {acc jid}
+        chatmail/create_group {acc name}
+        chatmail/invite {acc}
+        chatmail/join {acc code}
+        chatmail/prefs {acc}
+        chatmail/remove_member {acc jid room}
+        chatmail/rename_group {acc name room}
+        chatmail/set_group_avatar {acc room}
+        chatmail/status {acc}
         chats/hide {acc jid}
         chats/latest {acc}
         chats/looking {acc jid}
@@ -748,6 +767,15 @@ namespace eval ::tacky::core::wire {
         otr/start {acc jid}
         otr/state {acc jid}
         otr/verify {acc fingerprint jid value}
+        ox/backup {acc}
+        ox/chat_state {acc jid}
+        ox/ensure {acc}
+        ox/is_enabled {acc jid}
+        ox/restore {acc code}
+        ox/set_enabled {acc jid value}
+        ox/status {acc}
+        ox/trust {acc fingerprint jid state}
+        ox/trust_list {acc jid}
         polls/close {acc id jid}
         polls/results {acc id jid}
         polls/send {acc jid options question}
@@ -920,6 +948,9 @@ namespace eval ::tacky::core::wire {
         captcha/answer {values dict}
         chatlist/mark_unread {on bool}
         chatlist/move {place int}
+        chatmail/create_group {members list}
+        chatmail/join {replace_key bool}
+        chatmail/prefs {mdn bool strangers bool}
         chats/mute {mentions bool}
         clients/revoke {force bool}
         color/batch {jids list lightness double nicks list saturation double texts list}
@@ -1025,6 +1056,8 @@ namespace eval ::tacky::core::wire {
         omemo/wipe_own_device {device int}
         omemo/wipe_own_devices {include_self bool}
         otr/verify {value bool}
+        ox/ensure {new bool}
+        ox/set_enabled {value bool}
         polls/send {allow_multiple bool deadline int emojis list hide_results bool options list silent bool}
         polls/vote {choices list_int}
         presence/set {follow_mood bool priority int}
@@ -1173,6 +1206,17 @@ namespace eval ::tacky::core::wire {
         chatlist/pin {acc jid jid jid}
         chatlist/reopen {acc jid jid jid}
         chatlist/unpin {acc jid jid jid}
+        chatmail/accept_key {acc jid jid jid}
+        chatmail/add_member {acc jid jid jid room jid}
+        chatmail/contact {acc jid jid jid}
+        chatmail/create_group {acc jid members list}
+        chatmail/invite {acc jid room jid}
+        chatmail/join {acc jid}
+        chatmail/prefs {acc jid}
+        chatmail/remove_member {acc jid jid jid room jid}
+        chatmail/rename_group {acc jid room jid}
+        chatmail/set_group_avatar {acc jid room jid}
+        chatmail/status {acc jid}
         chats/hide {acc jid jid jid}
         chats/latest {acc jid}
         chats/looking {acc jid jid jid}
@@ -1521,6 +1565,15 @@ namespace eval ::tacky::core::wire {
         otr/start {acc jid jid jid}
         otr/state {acc jid jid jid}
         otr/verify {acc jid jid jid}
+        ox/backup {acc jid}
+        ox/chat_state {acc jid jid jid}
+        ox/ensure {acc jid}
+        ox/is_enabled {acc jid jid jid}
+        ox/restore {acc jid}
+        ox/set_enabled {acc jid jid jid}
+        ox/status {acc jid}
+        ox/trust {acc jid jid jid}
+        ox/trust_list {acc jid jid jid}
         polls/close {acc jid jid jid}
         polls/results {acc jid jid jid}
         polls/send {acc jid jid jid}
@@ -1653,6 +1706,7 @@ namespace eval ::tacky::core::wire {
         attachment_autofetch_max {type int default 5242880 scope installation min 0 max 4294967296}
         attachment_autofetch_stickers {type enum default contacts scope installation values {contacts never anyone}}
         calls_from_strangers {type bool default 0 scope account}
+        chatmail_enabled {type bool default 0 scope account}
         contacts_first {type bool default 0 scope account}
         edit_attention_minutes {type int default 60 scope installation min 0 max 525600}
         edit_attention_percent {type int default 30 scope installation min 0 max 100}
@@ -1679,6 +1733,7 @@ namespace eval ::tacky::core::wire {
         offline {type bool default 0 scope installation}
         omemo.blind_trust {type bool default 1 scope account}
         omemo.device_label {type string default {} scope account}
+        openpgp_enabled {type bool default 0 scope account}
         otr_enabled {type bool default 1 scope installation}
         preserve_history {type bool default 1 scope installation}
         privacy_local {type bool default 0 scope account}

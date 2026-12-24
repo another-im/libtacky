@@ -6910,6 +6910,11 @@ tacky::type tacky_muc {
             set stanza [$client matrix decryptRoom $roomJid $stanza]
             if {$stanza eq ""} return
         }
+        # A carrier's message (message.tcl "Carriers"): opened, or nothing.
+        foreach mod [$client message carriers] {
+            set stanza [$client $mod decryptRoom $roomJid $stanza]
+            if {$stanza eq ""} return
+        }
         set stanza [$client omemo decryptRoomMessage $roomJid $stanza]
         if {$stanza eq ""} return
         # Only an occupant-id the room vouches for is one (TrustsOccupantId);
@@ -6945,6 +6950,11 @@ tacky::type tacky_muc {
         } else {
             set isOwn [expr {$nick eq [dict get $Rooms($roomJid) nick]
                 && [$client message NickIsOurs ${roomJid}?join $stanza]}]
+        }
+        # A carrier's says itself that it is another's (message.tcl).
+        if {[dict getdef $stanza carrier_author ""] ne ""} {
+            $client message ingestLive ${roomJid}?join $stanza 0
+            return
         }
         $client message ingestLive ${roomJid}?join $stanza $isOwn
         # One with an occupant id that could not be told ours yet (the

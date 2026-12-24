@@ -1,0 +1,29 @@
+### OpenPGP in a chat
+
+`ox` is OpenPGP for XMPP (XEP-0373 and XEP-0374), what Gajim's OpenPGP
+plugin and Profanity's `/ox` speak. It is off until you turn it on for an
+account:
+
+- `setting set -acc A -key openpgp_enabled -value 1` turns it on, at once.
+  Off, its methods answer `{TACKY MODULE_OFF ox}` and the account's key is
+  taken off the server.
+- `ox set_enabled -jid J -value 1` writes one chat under OpenPGP. The first
+  time it makes the account's key. `ox chat_state` says whether a message
+  would go and, if not, why. A chat set to OpenPGP never goes in the clear or
+  under OMEMO: a message that cannot be encrypted fails.
+- `ox trust_list` and `ox trust` show and decide a contact's keys. As with
+  OMEMO, all are used until you trust one.
+
+One key serves all of the user's devices. A device the user verified gets it
+by itself (only while OpenPGP is on there too). For any other:
+
+- `ox backup` answers a 24-character code and stores the key on the server
+  encrypted with it. Show the code once; the library keeps no copy.
+- `ox restore -code` brings the key to a new device.
+- An account backup (`backup export`) leaves the key out: that code is its
+  backup.
+- `ox ensure -new 1` makes another key when the old one is lost. Say first
+  that older messages stay unreadable.
+
+Tell the user what OpenPGP lacks beside OMEMO: whoever gets the secret key
+reads every earlier message. Rooms are not covered.

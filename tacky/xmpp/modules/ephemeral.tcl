@@ -315,6 +315,10 @@ tacky::type tacky_ephemeral {
             error "ephemeral set_timer: -seconds must be 0 to $::ephemeral::MAX_TIMER"
         }
         set seconds [expr {$seconds}]
+        # A carried chat's timer is told its carrier's way, or not at all.
+        if {[$client has message] && [$client message IsCarried $chat]} {
+            $client message RefuseSecret $chat "a timer for the chat"
+        }
         # Raises where the chat's encryption reaches nobody: nothing is set.
         set form [$self Form $chat $seconds]
         if {[catch {binary encode hex [::tacky::omemo::random 8]} id]} {
@@ -372,20 +376,20 @@ tacky::type tacky_ephemeral {
     method Form {chat seconds} {
         set clear [ephemeral::node $seconds]
         set type [expr {[string match {*\?join} $chat] ? "groupchat" : "chat"}]
-        if {![$client has omemo] || ![$client has message]
-                || [$client message OutgoingEncMode $chat $type] ne "omemo"} { return [list $clear] }
+        if {![$client has message] || ![$client message CanSeal $chat]
+                || [$client message OutgoingEncMode $chat $type] eq ""} { return [list $clear] }
+        set sealer [$client message Sealer $chat]
         try {
-            set enc [$client omemo encrypt_bodiless $chat [list $clear] all]
-            set legacy [$client omemo last_bodiless_legacy]
+            set enc [{*}$sealer encrypt_bodiless $chat [list $clear] all]
+            set legacy [{*}$sealer last_bodiless_legacy]
         } trap TACKY_OMEMO_NOT_READY {} {
             return wait
         } trap TACKY_OMEMO_TERMINAL {err opts} {
-            if {![catch {$client omemo DefaultPlaintext $chat} plain] && $plain} { return [list $clear] }
+            if {![catch {{*}$sealer DefaultPlaintext $chat} plain] && $plain} { return [list $clear] }
             return -options $opts $err
         }
         if {$enc eq ""} { return [list $clear] }
-        list $enc [expr {$legacy ? $clear
-            : [j encryption -ns urn:xmpp:eme:0 -name OMEMO -namespace urn:xmpp:omemo:2]}]
+        list $enc [if {$legacy} {set clear} else {$client message SealedMarker $enc}]
     }
 
     # Write the negotiation $id of $chat, $form's nodes in it; $prev is

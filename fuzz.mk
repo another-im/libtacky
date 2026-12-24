@@ -61,7 +61,7 @@ FUZZ_RUST_LIBS := -lpthread -ldl -lm -lgcc_s -lrt -lutil
 # Rust: <crate>_<what> (or <crate> alone, a crate with one target), the crate
 # tacky-<crate>, the function tacky_fuzz_<target>.
 # A protocol's targets only when the build carries it (protocols.mk):
-# omemo_*, olm, otr (tacky-otr's) and mtproto (tacky-mtproto's; both were
+# omemo_*, olm, openpgp, otr (tacky-otr's) and mtproto (tacky-mtproto's; both were
 # crypto_otr and crypto_mtproto, tacky-crypto's, until 1.3).
 FUZZ_RUST_TARGETS := \
     $(if $(PROTO_OMEMO),omemo_protobuf omemo_wire omemo_store omemo_session_record omemo_decrypt) \
@@ -69,7 +69,7 @@ FUZZ_RUST_TARGETS := \
     keyring_file keyring_envelope \
     crypto_ffi \
     $(if $(PROTO_OTR),otr) $(if $(PROTO_MTPROTO),mtproto) \
-    $(if $(PROTO_OLM),olm) \
+    $(if $(PROTO_OLM),olm) $(if $(PROTO_OPENPGP),openpgp) \
     $(if $(PROTO_LIVEKIT),livekit_signal livekit_frame)
 # C: tacky-media/fuzz/fuzz_<target>.c, all of them against tacky-media's
 # build tree (the `tacky-media` goal's: libdatachannel, Opus, libvpx).

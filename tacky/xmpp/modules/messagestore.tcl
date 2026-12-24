@@ -119,7 +119,7 @@ tacky::type tacky_messagestore {
     # the peek's, and `unknown_sender`, a room's message from a sender the
     # room did not name, which used no key of this device (omemo.tcl
     # RoomDecrypt) and which the room's own copy may name (issue #78).
-    typevariable Reopenable {sealed unknown_sender}
+    typevariable Reopenable {sealed unknown_sender waiting}
     # How long after a message its second archive copy may come
     # (rearchivedCandidates): MongooseIM re-routes a dropped session's
     # queue when its resumption ends, 600 s by default.
@@ -2469,8 +2469,16 @@ tacky::type tacky_messagestore {
     # kept, read as local) with mark $heldAfter. Two server stamps that tie
     # go to the incoming one when $tieWins says it came after the other in
     # the archive's order (message.tcl EditTieWins).
+    #
+    # A third clock, `signed`: a signed OpenPGP message's own time, its
+    # author's word (message.tcl ParsePatch). It says when the patch was
+    # made however and whenever it came, so one is weighed by it against
+    # whatever is held, and what else comes from the archive against it.
     proc PatchWins {inTs inClock heldTs heldClock heldAfter {tieWins 0}} {
         if {$heldTs eq "" || $heldTs == 0} { return 1 }
+        if {$inClock eq "signed" || ($heldClock eq "signed" && $inClock eq "server")} {
+            return [expr {$inTs > $heldTs || ($tieWins && $inTs == $heldTs)}]
+        }
         if {$inClock ne "server"} { return 1 }
         if {$heldClock eq "server"} {
             return [expr {$inTs > $heldTs || ($tieWins && $inTs == $heldTs)}]
@@ -2661,10 +2669,10 @@ tacky::type tacky_messagestore {
         set ids [list $given]
         if {$targetTs ne ""} {
             set room [IsRoomChatJid $chatJid]
-            foreach {sid oid own wid} [$db eval {SELECT server_id, origin_id, own_id, wire_id
+            foreach {sid oid own wid enc} [$db eval {SELECT server_id, origin_id, own_id, wire_id, encryption
                     FROM chat_message
                     WHERE account_id=$account AND chat_jid=$chatJid AND timestamp=$targetTs}] {
-                foreach id [if {$room} {list $sid} else {list $sid $oid $own $wid}] {
+                foreach id [if {!$room} {list $sid $oid $own $wid} elseif {$enc eq "openpgp"} {list $sid $oid} else {list $sid}] {
                     if {$id ne ""} { lappend ids $id }
                 }
             }
@@ -2753,6 +2761,13 @@ tacky::type tacky_messagestore {
         if {$targetId eq ""} { return "" }
         set ts [One $db {SELECT timestamp FROM chat_message WHERE account_id=$account
             AND chat_jid=$chatJid AND kind='message' AND server_id != '' AND server_id=$targetId LIMIT 1}]
+        if {$ts ne ""} { return $ts }
+        # A message a carrier brought (message.tcl "Carriers") and filed in
+        # the room's chat has no stanza-id of the room's: its id is the one
+        # its author signed.
+        set ts [One $db {SELECT timestamp FROM chat_message WHERE account_id=$account
+            AND chat_jid=$chatJid AND kind='message' AND server_id='' AND encryption='openpgp'
+            AND origin_id != '' AND origin_id=$targetId ORDER BY +timestamp LIMIT 1}]
         if {$ts ne ""} { return $ts }
         set orig [One $db {SELECT target_id FROM message_alias
             WHERE account_id=$account AND chat_jid=$chatJid AND alias_id=$targetId}]
@@ -4854,7 +4869,7 @@ tacky::type tacky_messagestore {
         $db transaction {
             if {![Exists $db {SELECT 1 FROM chat_message WHERE account_id=$account
                     AND chat_jid=$chatJid AND timestamp=$ts AND kind='message'
-                    AND unreadable IN ('sealed', 'unknown_sender')}]} {
+                    AND unreadable IN ('sealed', 'unknown_sender', 'waiting')}]} {
                 return ""
             }
             set m [$self EphemeralRow $chatJid $m $ts]
@@ -4886,7 +4901,7 @@ tacky::type tacky_messagestore {
                         reply_fallback=$reply_fallback,
                         spoiler=$spoiler, spoiler_hint=$spoiler_hint
                     WHERE account_id=$account AND chat_jid=$chatJid AND timestamp=$ts
-                      AND kind='message' AND unreadable IN ('sealed', 'unknown_sender')}
+                      AND kind='message' AND unreadable IN ('sealed', 'unknown_sender', 'waiting')}
             }
             set opened $ts
             if {[dict get $m unreadable] eq "" && [dict get $m encryption] ne ""} {
@@ -4910,7 +4925,30 @@ tacky::type tacky_messagestore {
         set ts [Int $ts]
         $db eval {UPDATE chat_message SET attached_ts=-1, unreadable=''
             WHERE account_id=$account AND chat_jid=$chatJid AND timestamp=$ts
-              AND kind='message' AND unreadable IN ('sealed', 'unknown_sender')}
+              AND kind='message' AND unreadable IN ('sealed', 'unknown_sender', 'waiting')}
+        expr {[$db changes] ? $ts : ""}
+    }
+
+    # The placeholders waiting for their carrier to open them (message.tcl
+    # "Carriers"), newest first, at most $limit, as sealedRows has them.
+    method waitingRows {limit} {
+        set limit [Int $limit]
+        set out {}
+        Hinted eval $db {SELECT chat_jid, timestamp, raw_xml
+            FROM chat_message INDEXED BY chat_message_unreadable
+            WHERE account_id=$account
+              AND kind='message' AND unreadable != '' AND unreadable='waiting'
+            ORDER BY timestamp DESC LIMIT $limit} r {
+            lappend out [dict create chat_jid $r(chat_jid) timestamp $r(timestamp) raw_xml $r(raw_xml)]
+        }
+        return $out
+    }
+    # One of them given up on: it keeps its place and reads as $reason.
+    method waitingOver {chatJid ts reason} {
+        set ts [Int $ts]
+        $db eval {UPDATE chat_message SET unreadable='', encryption=$reason
+            WHERE account_id=$account AND chat_jid=$chatJid AND timestamp=$ts
+              AND kind='message' AND unreadable='waiting'}
         expr {[$db changes] ? $ts : ""}
     }
 
@@ -6229,6 +6267,15 @@ tacky::type tacky_messagestore {
         return
     }
 
+    # Whose key signed the row, known after it was stored (message.tcl
+    # SetSigner).
+    method setSenderFp {chatJid ts fp} {
+        set ts [Int $ts]
+        $db eval {UPDATE chat_message SET sender_fp=$fp
+            WHERE account_id=$account AND chat_jid=$chatJid AND timestamp=$ts}
+        return
+    }
+
     # The OMEMO versions a row of ours went out in, as its stanza was built
     # again (a retry, an upload that finished): `v2`, `legacy`, both, or ""
     # for none.
@@ -6879,14 +6926,17 @@ tacky::type tacky_messagestore {
                    invite invite_room invite_id invite_state unreadable_run notice location
                    attach_to attached_ts attach poll contact quick} { dict unset d $k }
         if {[dict getdef $d unreadable ""] eq ""} { dict unset d unreadable }
-        if {$options(-sendertrustcmd) ne "" && [dict get $d encryption] in {omemo matrix mls}
+        if {$options(-sendertrustcmd) ne "" && [dict get $d encryption] in {omemo matrix mls openpgp}
                 && [dict get $d sender_fp] ne ""
                 && [{*}$options(-sendertrustcmd) [dict get $d from_jid] [dict get $d sender_fp]]} {
             dict set d untrusted_sender 1
         }
-        # A 1.3 beta's OpenPGP row (XEP-0374 or Delta Chat, both removed in
-        # 1.3.0): readable as it was, its signer vouched for by nothing now.
-        if {[dict get $d encryption] eq "openpgp"} {
+        # An OpenPGP row: trusted only when signed by a key message's
+        # SenderUntrusted vouches for (sender_fp pgp:<fpr>); an unsigned one
+        # is untrusted.
+        if {[dict get $d encryption] eq "openpgp"
+                && ([dict get $d sender_fp] eq "" || $options(-sendertrustcmd) eq ""
+                    || [{*}$options(-sendertrustcmd) [dict get $d from_jid] [dict get $d sender_fp]])} {
             dict set d untrusted_sender 1
         }
         set reactions [$self reactionsForMessage \
