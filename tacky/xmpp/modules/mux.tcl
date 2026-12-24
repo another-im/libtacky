@@ -1033,7 +1033,9 @@ tacky::type tacky_mux {
         if {$info eq ""} {
             # A renamed channel's old JID names the new one (mux-0 §3).
             set to [xsearch $stanza error redirect -get body]
-            if {[regexp {^xmpp:([^?;/]+)} $to -> new]} { $self Renamed $jid $new }
+            if {[regexp {^xmpp:([^?;/]+)} $to -> new]} {
+                $self Renamed $jid [::tacky::XmppUriPathJid $new]
+            }
             return
         }
         set ch ""

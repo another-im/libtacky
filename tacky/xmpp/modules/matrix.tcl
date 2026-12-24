@@ -1198,7 +1198,7 @@ tacky::type tacky_matrix {
 
     # The peer's MXID in a DM: the room's other member when the room is
     # known, else read off the chat's JID, which the gateway makes of the
-    # MXID (u%srv@G, the localpart XEP-0106-escaped: the design's §2.1);
+    # MXID (u%srv@G, megolm-0 §1.1);
     # "" for a JID of no such shape.
     method PeerMxid {chat} {
         set b [Bare $chat]
@@ -1212,17 +1212,9 @@ tacky::type tacky_matrix {
         JidMxid $b
     }
 
-    # The MXID a gateway user's bare JID names (u%srv@G, the localpart
-    # XEP-0106-escaped), "" for a JID of no such shape.
-    proc JidMxid {b} {
-        if {[catch {jid explode $b e}] || ![info exists e(username)] || $e(username) eq ""} { return "" }
-        set node $e(username)
-        set at [string last % $node]
-        if {$at < 1 || $at == [string length $node] - 1} { return "" }
-        set user [string map {{\20} { } {\22} {"} {\26} & {\27} ' {\2f} / {\3a} : {\3c} < {\3e} > {\40} @ {\5c} {\\}} \
-            [string range $node 0 $at-1]]
-        return "@$user:[string range $node $at+1 end]"
-    }
+    # The MXID a gateway user's bare JID names, "" for a JID of no such shape
+    # (megolm-0 §1.1, tacky::xmpp::megolm).
+    proc JidMxid {b} { ::tacky::xmpp::megolm::gateway_user_id $b }
 
     # A room event of the driver's (an m.call.* event): queued to the chat,
     # Megolm-encrypted when the room is, the plain <event/> otherwise.
@@ -5191,6 +5183,7 @@ tacky::type tacky_matrix {
     # Whether MXID is a contact: a roster item on a Matrix gateway whose
     # JID is MXID's.
     method InRoster {mxid} {
+        if {$mxid eq ""} { return 0 }
         if {[catch {$client roster get} items]} { return 0 }
         foreach it $items {
             set j [dict getdef $it jid ""]
@@ -5943,12 +5936,10 @@ tacky::type tacky_matrix {
     method IsGateway {chat} { $self IsMatrix $chat }
 
     # The user id of a bare JID: a Matrix user's behind a gateway of ours
-    # (u%srv@G), else the one the JID fixes (megolm-0 §1.1); "" for none.
+    # (u%srv@G), else the one the JID fixes (megolm-0 §1.1); "" for none, any
+    # other JID at the gateway (a room's, a second spelling of a user's) too.
     method MxidOfJid {bare} {
-        if {[$self IsMatrix $bare]} {
-            set m [JidMxid $bare]
-            if {$m ne ""} { return $m }
-        }
+        if {[$self IsMatrix $bare]} { return [JidMxid $bare] }
         ::tacky::xmpp::megolm::user_id $bare
     }
 
@@ -5962,9 +5953,8 @@ tacky::type tacky_matrix {
         # (megolm-0 §1.1), when it has one.
         set gw ""
         catch {set gw [$self OwnGateway]}
-        if {$gw eq "" || ![regexp {^@([^:]+):(.+)$} $mxid -> user srv]} { return "" }
-        set node [string map {{\\} {\5c} { } {\20} {"} {\22} & {\26} ' {\27} / {\2f} : {\3a} < {\3c} > {\3e} @ {\40}} $user]
-        if {[catch {jid norm $node%$srv@$gw} j] || [$self MxidOfJid $j] ne $mxid} { return "" }
+        set j [::tacky::xmpp::megolm::gateway_jid $mxid $gw]
+        if {$j eq "" || [$self MxidOfJid $j] ne $mxid} { return "" }
         return $j
     }
 

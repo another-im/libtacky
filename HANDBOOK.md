@@ -4653,6 +4653,16 @@ JIDs (RFC 7622). Tcl 9 has no Unicode normalisation or property tables: where th
               IdentifierClass also refuses, are let through: the servers
               (nodeprep) register such names. For what a user types (an
               account's JID: valid-account; our nick in a room).
+  escape      XEP-0106's encoding of a text as a localpart (since 1.5.0):
+              the ten characters no localpart may hold (space " & ' / : <
+              > @ and the escaping backslash) as \20 \22 .. \5c, a
+              backslash only where it would read as one of those escapes;
+              nothing else is touched (no case, no length). An error for a
+              text that begins or ends with a space (XEP-0106 4.2). Not
+              the encoding of a Matrix user behind a gateway, which is
+              stricter: tacky::xmpp::megolm::gateway_jid.
+  unescape    the text a localpart so written stands for; any other
+              backslash stays as it is.
   norm        the PRECIS-like preparation JIDs are compared by:
                 localpart  UsernameCaseMapped: fullwidth forms to their
                            ASCII (width mapping), Unicode lower case,
@@ -5320,7 +5330,7 @@ tests/client/mock_session.tcl); the namespace was `::tacky::session` until
     tacky::xmpp::session::console_backlog H -> list of {dir xml bytes ts}
     tacky::xmpp::session::status H -> dict state connected ready sm_enabled encrypted
                                      cert_exception resumable csi unacked pending durable_h attempt
-                                     retry_in_ms last_error last_heard_ms slept link {..}
+                                     retry_in_ms last_error last_heard_ms slept address {..} link {..}
     tacky::xmpp::session::fast_token_stored H TOKEN
     tacky::xmpp::session::finishing SCRIPT
 
@@ -5391,7 +5401,13 @@ Two words are the Tcl session's own: `-mode component` needs `-port` (no
 fallback to 5222), and `-ping-to DOMAIN` (default "": the keepalive's ping
 goes to `-domain`) names where the XEP-0199 ping goes; a component stream,
 whose `-domain` is its own, is pinged only when it is set, the ping carries
-`from` = `-domain`, and only an answer from DOMAIN counts. `-sm 0` (default
+`from` = `-domain`, and only an answer from DOMAIN counts. `-addresses
+{{HOST PORT} ..}` (since 1.5.0) stands in for `-host` and `-port`: several
+addresses of one server, a dial that ends before Ready followed at once by
+one to the next, the backoff once each has been tried, a stream error that
+refuses (`REFUSALS`) staying at the address that said it (session.tcl
+NextAddress); `status`'s `address` is the one in use or dialled next,
+`{host H port P}`, "" for an SRV or WebSocket dial. `-sm 0` (default
 1) asks for no XEP-0198 even when the server offers it: no `<enable/>` and
 no `<resume/>`, on either path. `-iap` (XEP-0509 Initial Authentication
 Pipelining, iap.tcl) and `-happy-eyeballs` (XEP-0495, eyeballs.tcl) are
@@ -5444,12 +5460,13 @@ A handle made with -standby 1 is one instance of several for one domain (README.
         ?-max-sessions 1000? ?-max-sessions-per-jid 10? ?-defer-timeout 30000?
         ?-standby 0? ?-warming 0? ?-warming-presence drop|refuse? ?-warming-hold 0?
         ?-warming-text "The service is starting; try again shortly."?
+        ?-answer-policy CMD?
             -> H (tackycomponentN)
     tacky::xmpp::component connect H      dial; nothing while connecting or connected
     tacky::xmpp::component close H        polite close, no reconnect; `disconnected` follows
     tacky::xmpp::component destroy H      polite close if up, cancel every timer, forget H
     tacky::xmpp::component status H       -> dict state connected ready domain server attempt
-                                       retry_in_ms last_error link pending requests sessions
+                                       retry_in_ms last_error link address pending requests sessions
                                        standby warming held
     tacky::xmpp::component send H NODE    a message, presence or iq
     tacky::xmpp::component request H NODE -command CB ?-timeout MS?    -> the id
@@ -5472,6 +5489,9 @@ A handle made with -standby 1 is one instance of several for one domain (README.
   with its leftmost label removed (component.example.local ->
   example.local); a `-domain` with no dot needs `-server` ("-server is
   required when -domain has no parent").
+- `-host` is a list of addresses, one of them as a rule (Several addresses,
+  below); `-answer-policy` is asked before the package answers a request by
+  itself (The answer policy, below).
 - `connect` reads the session's own state, not the last `state` event:
   a `close` and a `connect` in one call stack dial again. A connect also
   cancels a conflict's redial (Events) and starts its count over.
@@ -5557,8 +5577,12 @@ row is fatal. Under `-reconnect 0` a conflict is fatal at once.
     tacky::xmpp::component disco H form FORMDICT ?-node NODE?     XEP-0128
     tacky::xmpp::component disco H items LIST|CMD ?-node NODE?
     tacky::xmpp::component disco H entity CMD
+    tacky::xmpp::component disco H remove feature VAR ?VAR ..? ?-node NODE?
     tacky::xmpp::component disco H forget ?-node NODE?
 
+- `remove feature` (since 1.5.0) takes features back one by one, whoever
+  registered them; one that is not there is no error. `forget` drops all a
+  node has.
 - disco#info answers a node's identities sorted by category, type, lang and
   name (`-lang` is written as `xml:lang`, as caps.tcl writes its own),
   its features sorted and unique, and each form through

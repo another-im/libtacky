@@ -78,10 +78,62 @@ That is what lets federation be switched on later for devices that signed
 their keys before it existed.
 
 A Matrix user of another server, `@u:srv`, reached through the account's
-own gateway `G` (§10), is the JID `u%srv@G` (XEP-0106 escaping) and has
-the user id `@u:srv`. Only the gateway this account pinned (§10.1) maps
-that way; `x%y@Z` on any other domain is an ordinary JID with the user id
-of the rule above.
+own gateway `G` (§10), is the JID `esc(u)%esc(srv)@G` and has the user id
+`@u:srv`. Only the gateway this account pinned (§10.1) maps that way;
+`x%y@Z` on any other domain is an ordinary JID with the user id of the rule
+above.
+
+- `esc(s)`, over the UTF-8 bytes of `s`: `a-z`, `0-9` and
+  ``. _ = - + ~ ! $ * ( ) , ; [ ] ^ { } | ` # ?`` stand for themselves; every
+  other byte is written `\xx`, two lower-case hex digits. So these are always
+  escaped: capitals (`@Bob:srv` is `\42ob%srv`, not the JID of `@bob:srv`: a
+  server folds the case of a localpart), `%`, `\`, the characters no
+  localpart may hold (space `" & ' / : < > @`), controls, and every byte
+  outside ASCII. An ordinary server name is unchanged; a port's colon is
+  `\3a`. An id is split at its **first** `:` (`@bob:[::1]:8448` is `bob` at
+  `[::1]:8448`, the JID `bob%[\3a\3a1]\3a8448@G`).
+- A server name is ASCII. An id whose server name holds a raw letter outside
+  it is no valid id and has no JID, and a JID that reads as one names nobody;
+  whoever starts from an XMPP domain takes `ace(D)` first.
+- A `#` or `!` that begins `u` is escaped too (`\23`, `\21`): `#x%srv@G` and
+  `!x%srv@G` are a room's addresses, never a user's.
+- The reverse splits the localpart at its **last** `%`, undoes every `\xx`
+  and reads the bytes as UTF-8. A `\` without two hex digits after it, bytes
+  that are not UTF-8, a NUL, a `:` in `u`, an empty half, an unescaped `#` or
+  `!` in front: the JID names no Matrix user.
+- One user has one JID. A reader MUST write the id it read back by the rule
+  above and compare the localpart with the one it was given (as a server
+  prepares it, case folded), byte for byte; where they differ (`\62ob%srv`, a
+  raw `é%srv`, `a%b%srv`) the JID names no Matrix user. Otherwise somebody
+  could stand beside the real contact as a second one, with a trust and a
+  block list of its own.
+- A user id over 255 bytes has no such JID.
+- **A room** at the gateway, `!opaque:srv` or `#alias:srv`, is the JID
+  `!esc(opaque)%esc(srv)@G` or `#esc(alias)%esc(srv)@G`: the sigil stands bare
+  in front and is what marks a room, all after it is escaped as a user's is
+  (`!AbC:example.org` is `!\41b\43%example.org@G`, `#Räume:example.org` is
+  `#\52\c3\a4ume%example.org@G`). A room id that names no server (room
+  version 12: `!` and exactly 43 characters of base64url) has no `%`:
+  `!\41b\43…@G`; no other id is written or read so. An alias always has a
+  server. The reverse reads as a user's does (the last `%`; no `:` in `opaque`
+  or `alias`), and the same MUST holds: written back and compared, or the JID
+  names no room. A room id or an alias over 255 bytes has no such JID.
+- The id's form is the room's identity: everything a gateway originates (an
+  invitation, a link, `<room-info/>`, a reference) names the room by it. The
+  alias's form is accepted for a join, and may open another room later, when
+  the alias moves. Through which server a room is joined is asked of the
+  gateway, never said in the address.
+- In an `xmpp:` URI (RFC 5122) the localpart is percent-encoded besides: `#`
+  is `%23`, `%` is `%25`, `\` is `%5C`; `!` may stay. An invitation to
+  `!AbC:example.org`:
+  `xmpp:!%5C41b%5C43%25example.org@matrix.example.com?join`; the alias
+  `#Räume:example.org`:
+  `xmpp:%23%5C52%5Cc3%5Ca4ume%25example.org@matrix.example.com?join`.
+- This is not XEP-0106, whose escapes it shares: that one leaves capitals,
+  `%` and what is outside ASCII alone, and a `\` where nothing could be
+  misread. A JID an earlier gateway wrote with a capital unescaped reached
+  its server folded to lower case, and the capital cannot be told from it; one
+  it wrote with a raw letter outside ASCII names nobody now.
 
 ### 1.2 The device id (decision 3)
 

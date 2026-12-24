@@ -347,7 +347,7 @@ tacky::type tacky_verify {
         set ownFp [$self Fp $h $me]
         set vsec [tacky::crypto::random 32]
         binary scan [tacky::crypto::random 32] H* nonce
-        set uri "xmpp:[$h account_jid]?omemo-sid-$me=$ownFp;verify=$sid;vsec=[B64Url $vsec]"
+        set uri "xmpp:[::tacky::XmppUriPath [$h account_jid]]?omemo-sid-$me=$ownFp;verify=$sid;vsec=[B64Url $vsec]"
         set s [dict create sid $sid device $dev role $role state waiting jid "" targets {} \
             started [tacky::clock milliseconds] fp $fp own_fp $ownFp own_device $me \
             nonce $nonce peer_nonce "" commit "" vsec $vsec uri $uri emoji {} \

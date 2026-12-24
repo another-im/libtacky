@@ -120,6 +120,37 @@ proc ::tacky::UriEncode {s} {
     return $out
 }
 
+# A JID as the path of an xmpp: URI (RFC 5122 2.2): in the localpart and the
+# resourcepart every ASCII character the RFC's nodeid does not take is
+# percent-encoded (`#`, `%`, `\`, `/`, a space ..), the rest, a letter outside
+# ASCII too (an IRI), stands, as does the domain. An ordinary JID is itself; a
+# room's or a user's at a Matrix gateway (`#x%srv@G`, megolm-0 1.1) is not.
+proc ::tacky::XmppUriPath {jid} {
+    variable UriPathMap
+    if {![info exists UriPathMap]} {
+        set UriPathMap {}
+        for {set i 0} {$i < 128} {incr i} {
+            set c [format %c $i]
+            if {![regexp {^[A-Za-z0-9._~!$()*+,;=-]$} $c]} { lappend UriPathMap $c [format %%%02X $i] }
+        }
+    }
+    set slash [string first / $jid]
+    set bare [if {$slash >= 0} {string range $jid 0 $slash-1} else {string cat $jid}]
+    set out ""
+    set at [string first @ $bare]
+    if {$at >= 0} { append out [string map $UriPathMap [string range $bare 0 $at-1]] @ }
+    append out [string range $bare $at+1 end]
+    if {$slash >= 0} { append out / [string map $UriPathMap [string range $jid $slash+1 end]] }
+    return $out
+}
+
+# The JID of such a path, for a reader that also meets the raw form earlier
+# versions wrote: one that does not decode is the JID as it is.
+proc ::tacky::XmppUriPathJid {path} {
+    if {[catch {::tacky::UriDecode $path} jid]} { return $path }
+    return $jid
+}
+
 # An RFC 5122 xmpp: URI, parsed the one way every reader here uses (roster
 # invitations, account.tcl's device links):
 #
@@ -1064,7 +1095,7 @@ tacky::type tacky_roster {
         set expires [expr {$opts(-ttl) == 0 ? 0 : [tacky::clock seconds] + $opts(-ttl)}]
         dict set invites $token [dict create reusable [expr {$opts(-reusable) ? 1 : 0}] expires $expires]
         $self SaveInvites $invites
-        return "xmpp:[jid bare [$client cget -jid]]?roster;preauth=$token"
+        return "xmpp:[::tacky::XmppUriPath [jid bare [$client cget -jid]]]?roster;preauth=$token"
     }
 
     tackymethod invites {args} {

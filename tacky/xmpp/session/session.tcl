@@ -51,8 +51,11 @@ namespace eval ::tacky::xmpp::session {
     # -check-only 1 (since 1.5.0) signs in with the password and stops there:
     # at the server's <success/>, its proof checked, `authenticated` is
     # emitted and the stream closed, before anything is bound (sasl.tcl).
+    # -addresses {{HOST PORT} ..} (since 1.5.0) stands in for -host and
+    # -port: several addresses of one server (a cluster's nodes), tried in
+    # order (NextAddress).
     variable Defaults {
-        -domain "" -host "" -port "" -tls starttls -url ""
+        -domain "" -host "" -port "" -addresses {} -tls starttls -url ""
         -username "" -password "" -resource "" -mode client
         -autoreconnect 0 -connect-timeout 20000
         -backoff {1000 2000 3000 5000 10000 15000 30000}
@@ -83,6 +86,9 @@ namespace eval ::tacky::xmpp::session {
     # the embed API's own bound (tacky_destroy's
     # TACKY_REAP_MS, 2 s), which the stores' close must fit in as well.
     variable CLOSE_WAIT_MS 1000
+    # The stream errors that refuse the stream itself, whatever address it
+    # was opened at (NextAddress).
+    variable REFUSALS {not-authorized host-unknown conflict improper-addressing}
     # When set (the core's monotonic ms, `tacky::core::stream now`), the one
     # deadline every `destroy` until it is cleared shares, so a host
     # quitting with several accounts waits CLOSE_WAIT_MS in all, not once
@@ -179,6 +185,8 @@ proc ::tacky::xmpp::session::configure {S args} {
     }
     Set $S config $cfg
     Set $S mode [dict get $cfg -mode]
+    Set $S address_at 0
+    Set $S round 0
     iap::Configure $S $cfg
     return
 }
@@ -202,6 +210,18 @@ proc ::tacky::xmpp::session::Settings {args} {
                 if {$val ne ""} {
                     if {![string is entier -strict $val]} { Arg "expected integer but got \"$val\"" }
                     if {$val < 1 || $val > 65535} { Arg "-port out of range" }
+                }
+            }
+            -addresses {
+                if {[catch {llength $val}]} { Arg "-addresses takes a list of {HOST PORT}" }
+                foreach a $val {
+                    if {[catch {llength $a} n] || $n != 2 || [lindex $a 0] eq ""} {
+                        Arg "-addresses takes a list of {HOST PORT}"
+                    }
+                    set p [lindex $a 1]
+                    if {![string is entier -strict $p] || $p < 1 || $p > 65535} {
+                        Arg "-addresses: port out of range: \"$p\""
+                    }
                 }
             }
             -autoreconnect - -allow-plain - -fast-token-invalidate - -oauth-discover - -sm -
@@ -294,14 +314,22 @@ proc ::tacky::xmpp::session::Settings {args} {
     # the client's 5222 below. A WebSocket URL names its own endpoint, so
     # it alone excuses a component from naming a port.
     if {[dict get $cfg -mode] eq "component" && [dict get $cfg -url] eq "" \
-            && [dict get $cfg -port] eq ""} {
+            && [dict get $cfg -port] eq "" && ![llength [dict get $cfg -addresses]]} {
         Arg "-port is required in component mode"
     }
     # Where the dial goes: a WebSocket URL outranks a host, a host is TCP
     # (STARTTLS or direct, on 5222 unless named), nothing named is the
     # domain's SRV records. -port alone names nothing, as in the core.
+    # -addresses are TCP too, `endpoint` the one in use of `endpoints`.
     if {[dict get $cfg -url] ne ""} {
         set ep [dict create kind websocket url [dict get $cfg -url]]
+    } elseif {[llength [dict get $cfg -addresses]]} {
+        set kind [expr {[dict get $cfg -tls] eq "direct" ? "directtls" : "starttls"}]
+        set eps [lmap a [dict get $cfg -addresses] {
+            dict create kind $kind host [lindex $a 0] port [lindex $a 1]
+        }]
+        dict set cfg endpoints $eps
+        set ep [lindex $eps 0]
     } elseif {"-host" in $named && [dict get $cfg -host] ne ""} {
         set port [dict get $cfg -port]
         if {$port eq ""} { set port 5222 }
@@ -739,6 +767,7 @@ proc ::tacky::xmpp::session::session::Abandon {S} {
 # `disconnected`; or, with no network, `offline` alone.
 proc ::tacky::xmpp::session::session::End {S kind reason {condition ""} {relink ""}} {
     if {![Exists $S] || ![Get $S conn]} return
+    set wasReady [Get $S ready]
     # A proof of work still being solved for this stream is of no use now.
     sasl::PowCancel $S
     # A raw SCRAM retry this dial did not carry to Ready is no verdict on
@@ -773,7 +802,7 @@ proc ::tacky::xmpp::session::session::End {S kind reason {condition ""} {relink 
     # The server's stream error condition when that is what ended it.
     set serr [Get $S serr ""]
     Set $S serr ""
-    set next [liveness::Ended $S $kind $serr]
+    set next [liveness::Ended $S $kind $serr [NextAddress $S $kind $serr $wasReady]]
     Set $S last_serr $serr
     # Replaced by a stream that bound our resource: the host is
     # asked for another one before anything about the end, so whatever dial
@@ -820,6 +849,29 @@ proc ::tacky::xmpp::session::session::End {S kind reason {condition ""} {relink 
     # The deadline that redials (at once, or after the backoff) is armed
     # from the loop, out of whatever element or timer ended the connection.
     liveness::Later $S
+}
+
+# Of several addresses (-addresses), the one the next dial goes to once a
+# connection has ended: the next in the list, round and round, the choice
+# kept in the config's `endpoint`. 1 when it is to be dialled at once: the
+# dial that ended was not Ready and the round (each address once) is not
+# over. A stream that was Ready starts a new round, after the usual wait: a
+# server that takes and drops every stream is not dialled in a tight loop.
+# A server that answered and refused (REFUSALS) is no address that is down:
+# the same one stays, for the host to hear the refusal and decide.
+proc ::tacky::xmpp::session::session::NextAddress {S kind serr wasReady} {
+    variable ::tacky::xmpp::session::REFUSALS
+    set cfg [Get $S config]
+    set eps [dict getdef $cfg endpoints {}]
+    set n [llength $eps]
+    if {$n < 2 || $kind eq "auth" || $serr in $REFUSALS} { return 0 }
+    set tried [expr {$wasReady ? 0 : [Get $S round 0] + 1}]
+    set at [expr {([Get $S address_at 0] + 1) % $n}]
+    Set $S address_at $at
+    dict set cfg endpoint [lindex $eps $at]
+    Set $S config $cfg
+    Set $S round [expr {$tried >= $n ? 0 : $tried}]
+    return [expr {$tried > 0 && $tried < $n}]
 }
 
 # Close politely and stop retrying: the footer, the resume id dropped, the
@@ -1202,6 +1254,11 @@ proc ::tacky::xmpp::session::session::Status {S} {
     set waiting [expr {[Get $S state] eq "waiting"}]
     set retry ""
     if {$waiting} { set retry [liveness::RetryIn $S] }
+    set ep [dict getdef [Get $S config] endpoint {}]
+    set address {}
+    if {[dict exists $ep host]} {
+        set address [dict create host [dict get $ep host] port [dict get $ep port]]
+    }
     return [dict create \
         state [Get $S state] \
         connected [Get $S conn] \
@@ -1219,6 +1276,7 @@ proc ::tacky::xmpp::session::session::Status {S} {
         last_error [Get $S last_error] \
         last_heard_ms [Dget $S liveness heard_wall 0] \
         slept [Dget $S liveness slept 0] \
+        address $address \
         link [Link $S]]
 }
 

@@ -10,6 +10,25 @@
 #   ::tacky::xmpp::megolm::user_id BARE -> "@local:domain", or "" for a
 #          JID that has none: no localpart, a domain that is an IP literal,
 #          an id over 255 bytes
+#   ::tacky::xmpp::megolm::user_jid MXID -> the bare JID whose user id is
+#          MXID, "" when there is none (user_id's reverse, checked by it:
+#          =xx undone, A-labels decoded); a rule, not a proof that the JID
+#          exists or that MXID's server is the JID's
+#   ::tacky::xmpp::megolm::gateway_jid MXID GATEWAY -> u%srv@GATEWAY, the bare
+#          JID of a Matrix user behind a gateway (§1.1), "" for an MXID that
+#          has none
+#   ::tacky::xmpp::megolm::gateway_user_id BARE -> the MXID such a JID stands
+#          for, "" when it stands for none: a room's, or one gateway_jid
+#          would not write just so (one user has one JID). BARE prepared, as
+#          a server sends it; whether its domain is a gateway is the caller's
+#          to know
+#   ::tacky::xmpp::megolm::gateway_room_jid ID GATEWAY -> the bare JID of a
+#          Matrix room behind a gateway, ID a room id (`!opaque:srv`, or
+#          `!` and 43 characters of room version 12, no server) or an alias
+#          (`#alias:srv`); "" for an ID that has none, a user's among them
+#   ::tacky::xmpp::megolm::gateway_room_id BARE -> the room id or alias such a
+#          JID stands for, "" for none (a user's, or one gateway_room_jid
+#          would not write just so)
 #   ::tacky::xmpp::megolm::ace DOMAIN   -> the domain with every label an
 #          A-label (lower case), "" for an IP literal or what cannot be one
 #   ::tacky::xmpp::megolm::device_id BARE RESOURCE ED25519_B64 -> the
@@ -49,6 +68,7 @@
 #          what the device's Ed25519 key signs
 
 package require tacky::crypto
+package require tacky::xmpp
 package require tacky::xmpp::matrix
 package provide tacky::xmpp::megolm 0.1
 
@@ -180,6 +200,147 @@ proc ::tacky::xmpp::megolm::claim_order {jids} {
     set by [dict create]
     foreach j $jids { dict set by [Utf8 [string tolower $j]] $j }
     lmap k [lsort [dict keys $by]] { dict get $by $k }
+}
+
+proc ::tacky::xmpp::megolm::user_jid {mxid} {
+    if {![regexp {^@((?:[a-z0-9._/+-]|=[0-9a-f]{2})+):([a-z0-9.-]+)$} $mxid -> local domain]} { return "" }
+    # Only a JID whose own user id is this one is the answer: that settles
+    # an escape that need not be one, a localpart no server would prepare
+    # so and an id that is too long.
+    if {[catch {
+        set bare [Unhex [string map {= \\} $local]]@[::jid::PrepDomain $domain]
+        # A slash in LOCAL would make it another JID, a domain's resource.
+        if {![jid valid $bare] || [jid resource $bare] ne "" || [jid norm $bare] ne $bare || [user_id $bare] ne $mxid} { set bare "" }
+    }]} { return "" }
+    return $bare
+}
+
+# TEXT with every \xx undone, its bytes read as UTF-8; an error for a broken
+# escape and for bytes that are not UTF-8.
+proc ::tacky::xmpp::megolm::Unhex {text} {
+    if {[string is ascii $text] && [string first \\ $text] < 0} { return $text }
+    set bytes [encoding convertto -profile strict utf-8 $text]
+    if {[regexp {\\(?![0-9A-Fa-f]{2})} $bytes]} { error "a broken escape" }
+    set out ""
+    set at 0
+    foreach m [regexp -all -inline -indices {\\..} $bytes] {
+        append out [string range $bytes $at [lindex $m 0]-1] \
+            [binary decode hex [string range $bytes [lindex $m 0]+1 [lindex $m 1]]]
+        set at [expr {[lindex $m 1] + 1}]
+    }
+    append out [string range $bytes $at end]
+    encoding convertfrom -profile strict utf-8 $out
+}
+
+# §1.1's escaping of a Matrix user behind a gateway: the ASCII a localpart
+# may hold and no server changes stands for itself, but % and \; every other
+# byte, a capital's among them (a server folds the case of a localpart, and
+# @Bob is not @bob), is \xx.
+proc ::tacky::xmpp::megolm::GwEscape {text} {
+    if {[regexp {^[a-z0-9._-]*$} $text]} { return $text }
+    set out ""
+    foreach byte [split [encoding convertto -profile strict utf-8 $text] ""] {
+        if {[regexp {^[a-z0-9._=+~!$*(),;\[\]^{}|`#?-]$} $byte]} {
+            append out $byte
+        } else {
+            append out \\[binary encode hex $byte]
+        }
+    }
+    return $out
+}
+
+# {USER SERVER} of a Matrix user id that may have a gateway JID, {} for any
+# other: a colon in USER cannot be, the server beginning at the first one. A
+# server's name is ASCII (an XMPP domain's is its `ace`).
+proc ::tacky::xmpp::megolm::SplitMxid {mxid} {
+    variable USER_MAX
+    if {![regexp {^@([^:\0]+):([\x01-\x7f]+)$} $mxid -> user server]} { return {} }
+    if {[catch {encoding convertto -profile strict utf-8 $mxid} bytes]} { return {} }
+    if {[string length $bytes] > $USER_MAX} { return {} }
+    return [list $user $server]
+}
+
+# The localpart of USER at SERVER. A `!` or `#` in front is a room's or an
+# alias's address at the gateway, so a user's is escaped. The server's name by
+# the same bytes: a plain one is itself, a port's colon could not be in a JID.
+proc ::tacky::xmpp::megolm::GwLocal {user server} {
+    set local [GwEscape $user]
+    if {[string index $local 0] in {! #}} {
+        set local \\[binary encode hex [string index $local 0]][string range $local 1 end]
+    }
+    return $local%[GwEscape $server]
+}
+
+proc ::tacky::xmpp::megolm::gateway_jid {mxid gateway} {
+    lassign [SplitMxid $mxid] user server
+    if {$user eq "" || $gateway eq ""} { return "" }
+    if {[catch {jid norm [GwLocal $user $server]@$gateway} bare]} { return "" }
+    if {![jid valid $bare] || [jid resource $bare] ne ""} { return "" }
+    return $bare
+}
+
+proc ::tacky::xmpp::megolm::gateway_user_id {bare} {
+    if {[catch {jid explode $bare e}]} { return "" }
+    set at [string last % $e(username)]
+    if {$at < 1} { return "" }
+    if {[catch {
+        set user [Unhex [string range $e(username) 0 $at-1]]
+        set server [Unhex [string range $e(username) $at+1 end]]
+    }]} { return "" }
+    set mxid @$user:$server
+    if {[SplitMxid $mxid] ne [list $user $server]} { return "" }
+    # Written back it is this localpart byte for byte, or it is no user's: a
+    # second spelling (\62ob, a raw letter outside ASCII) would be a second
+    # contact beside the real one, its trust and its block apart. A room's
+    # address falls here too.
+    if {[GwLocal $user $server] ne $e(username)} { return "" }
+    return $mxid
+}
+
+# {SIGIL NAME SERVER} of a room id or an alias that may have a gateway JID,
+# {} for any other; SERVER "" for an id that names none (room version 12: `!`
+# and 43 base64url characters, the hash of the room's create event).
+proc ::tacky::xmpp::megolm::SplitRoomId {id} {
+    variable USER_MAX
+    if {[regexp {^!([A-Za-z0-9_-]{43})$} $id -> name]} { return [list ! $name ""] }
+    if {![regexp {^([!#])([^:\0]+):([\x01-\x7f]+)$} $id -> sigil name server]} { return {} }
+    if {[catch {encoding convertto -profile strict utf-8 $id} bytes]} { return {} }
+    if {[string length $bytes] > $USER_MAX} { return {} }
+    return [list $sigil $name $server]
+}
+
+# The localpart of a room: its sigil bare, which no user's is, the rest by the
+# bytes of a user's.
+proc ::tacky::xmpp::megolm::GwRoomLocal {sigil name server} {
+    set local $sigil[GwEscape $name]
+    if {$server ne ""} { append local % [GwEscape $server] }
+    return $local
+}
+
+proc ::tacky::xmpp::megolm::gateway_room_jid {id gateway} {
+    lassign [SplitRoomId $id] sigil name server
+    if {$sigil eq "" || $gateway eq ""} { return "" }
+    if {[catch {jid norm [GwRoomLocal $sigil $name $server]@$gateway} bare]} { return "" }
+    if {![jid valid $bare] || [jid resource $bare] ne ""} { return "" }
+    return $bare
+}
+
+proc ::tacky::xmpp::megolm::gateway_room_id {bare} {
+    if {[catch {jid explode $bare e}]} { return "" }
+    set local $e(username)
+    set at [string last % $local]
+    if {[catch {
+        if {$at < 0} {
+            set id [string index $local 0][Unhex [string range $local 1 end]]
+        } else {
+            set id [string index $local 0][Unhex [string range $local 1 $at-1]]
+            append id : [Unhex [string range $local $at+1 end]]
+        }
+    }]} { return "" }
+    lassign [SplitRoomId $id] sigil name server
+    # As a user's: written back it is this localpart, or it is no room's.
+    if {$sigil eq "" || [GwRoomLocal $sigil $name $server] ne $local} { return "" }
+    return $id
 }
 
 proc ::tacky::xmpp::megolm::KeyBytes {b64} {
