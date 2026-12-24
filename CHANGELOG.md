@@ -1,6 +1,125 @@
 # Changes
 
-## Unreleased
+## 1.5.0-beta2 — 2026-12-24
+
+The second beta: reactions and voice channels sealed, a locked phone that
+keeps strangers out, camera and screen together, and messages that were lost
+or doubled. **By default a locked phone no longer rings for a stranger**
+(under "Security").
+
+Breaking
+- **Media in MUX voice channels is always encrypted; the way to turn it off
+  is gone.** `mux create_channel` and `mux update_channel` with `voice_e2ee`
+  `none` are an error (errorcode {TACKY MUX MODE}) and send nothing; take the
+  switch out of the host's channel settings. A voice channel that is `none`
+  already (made by an earlier version or another client) is still listed as
+  such (`muxvoice channel`'s `e2ee`), but joining it is refused: a
+  `groupcall <Warning>` with code `no-e2ee`, its `reason` saying that an
+  admin can turn the encryption on, then `<Left>`. `groupcall join`'s
+  `allow_downgrade` does not change that, and such a join is no longer
+  `e2ee-downgrade`, so offer no "join anyway" for it. An admin turns the
+  encryption on with `mux update_channel` `voice_e2ee` `pairwise`. A call
+  under way stays encrypted whatever the channel says meanwhile, and ends
+  rather than go on in the clear. Unencrypted text channels are not
+  affected.
+
+Security
+- **A reaction in an OMEMO 2 chat is encrypted, in rooms and MUX channels
+  too.** The servers saw every emoji, and which message it was for, in
+  rooms, and in one-to-one chats unless both servers named
+  `https://ns.another.im/hints/0#sealed-signals`. A reaction (a poll's vote is
+  one) now goes inside the OMEMO 2 envelope wherever every device it is
+  encrypted to is on OMEMO 2, whatever the servers name, when it is made,
+  changed or taken back. Where one device, a member's or the account's own, is
+  on OMEMO 0.3 alone, it goes in the clear as before, since 0.3 has nowhere
+  for it. While keys are fetched it shows here and waits for them, over a
+  restart too; where the encryption reaches nobody `react`, `clear_reactions`
+  and `polls vote` fail and nothing is sent. Receipts and read markers go as
+  before.
+  Compatibility: 1.4.2 and 1.5.0-beta1 read sealed reactions, in one-to-one
+  chats and rooms, live and from the archive. A client that cannot read OMEMO
+  2 envelopes, or a device the message was not encrypted to, shows nothing: no
+  text stands beside the envelope, so no "encrypted message" line and, on
+  another.im servers, no push. A server whose push service counts every
+  encrypted payload may wake the phone for one. A reaction in the clear is
+  still taken after an encrypted one, because 1.4 and beta1 devices send
+  theirs so; a server can therefore still make one up.
+- **"No calls from strangers" holds on a locked device too.** With the main
+  tier closed (`storage` in `call`) every caller rang, whatever
+  `calls_from_strangers` said, and was answered `<ringing/>`, which told a
+  stranger that the user is online. A stranger's call is now refused there
+  without an answer and told to the host as `message <Blocked>` (`reason`
+  `stranger`), so that one that rang by the push alone can stop. The rule
+  is on unless strangers were allowed: an unset `calls_from_strangers`
+  follows `messages_from_strangers`, whose default is off. Contacts,
+  people behind a gateway in the roster and people the account wrote to
+  ring as before; someone added or written to on another device since the
+  lock rings after a look at the server's roster and archive (up to 5 s).
+  Where that cannot tell, and until the main tier was closed once after
+  the update, everyone rings. The walk's `message <CatchupDone>` comes
+  after such a call is decided, so a host woken by a push alone that stops
+  there loses no ring. The one thing newly kept outside the main
+  tier is the setting itself.
+
+Added
+- **A chat's own notification level can be taken away** (issue #149).
+  `notify forget {acc, chat}` removes it with a mute's end and its quiet
+  setting, on the account's other devices too: a room follows its
+  bookmark's setting (XEP-0492) again. `notify get` says where the level
+  comes from (`source`: `own`, `bookmark` or `default`), and
+  `bookmark_newer` whether the bookmark was changed after the own level was
+  chosen. False for a level chosen before this version. The handbook now
+  says that `sync <Synced>` and the session's first `bookmarks <Changed>`
+  come in no promised order.
+- **Camera and screen at the same time in a MUX voice channel and a
+  MatrixRTC call (issue #101).** On the webrtc backend a shared screen took
+  the call's one video sender, so it could be shared only in a call joined
+  without the camera, and the camera could not be turned on while it was.
+  The screen now has a video track of its own beside the camera's, where
+  the backend captures a screen (desktop Linux): `groupcall
+  set_screen_share` works with the camera on or off, `groupcall set_video`
+  turns the camera alone, either can be started or stopped during the call
+  without touching the other, and a share that ends by itself, cannot
+  start, or is taken down by the server ends alone. Its frames are
+  encrypted as the camera's. The screen's self-view is the new
+  `screen_preview` of the call's `<State>`; `preview` stays the camera's.
+  The page's backend (and the browser build) already shared both; the host
+  app's media and the datachannel backend do not.
+- **`calls status` says `screen_with_camera`.** 1 where a call on an SFU
+  takes camera and screen together (the page's backend, and webrtc where it
+  captures a screen), 0 elsewhere: read it before offering both. Without it
+  `set_screen_share` with the camera on is an error, as before.
+- tacky-media ABI 1.10: the capability `screenTrack`,
+  `tacky_media_add_screen_track` and `tacky_media_remove_track` (optional
+  symbols, libtackymedia_webrtc's); `tacky::media addTrack -source screen`,
+  and `removeTrack` on a native backend that declares the capability.
+- **`http request` takes a `proxy` (issue #152)**, for a request of no
+  account: a host's own web sign-in can go through the proxy the user
+  entered for the account to come. The same form and check as `account
+  add`'s. Redirects go through it too, the host is named to it, and a bad or
+  dead proxy is an error, never a direct request. With `acc` the account's
+  own route applies. In the browser build, where the page makes the
+  requests, a proxy is refused.
+- **`history status` lists the account's outdated devices** (`outdated`:
+  `device`, `jid`, `label`), those `history <DeviceOutdated>` tells of only
+  once, for a host that missed the event.
+
+Changed
+- **A mute of a chat that had no level of its own leaves none behind**
+  (issue #149), whether it ends by itself, by `chats mute` with until 0 or
+  by `chats unmute`. Before, the room never followed its bookmark again.
+  A 1:1 chat that was quiet before the mute is quiet again after it. A
+  mute set by an older version still leaves a level.
+- **The end of a mute is told**: `notify <Settings>` and one chat list
+  `<Item>` when a mute ends by itself, at that moment or at the next start.
+- **A refused `adhoc list` or `adhoc execute` always names the stanza
+  condition (issue #150)**, in parentheses after the server's text: `Node
+  not found (item-not-found)`. It was there only when the server sent no
+  text, so a host could not tell "no commands here" from "could not ask"
+  without knowing each server's words. A XEP-0050 condition follows in
+  parentheses of its own. The refusals of the requests that run such a
+  command (a room's hats, `register invite` and `create_account`) end the
+  same way.
 
 Fixed
 - **A Matrix one-time key's id is never published twice with different
@@ -25,6 +144,117 @@ Fixed
   tells our account itself (MUX 0.4) is heard now: the room is asked whether
   it is so, then `mux <Left>` comes with the reason and the bookmarks go. A
   leave on another device of ours reads `left` there, no longer `removed`.
+- **A release without its browser package no longer passes for a whole one.**
+  `release` run directly in the EL9 image left `libtacky-wasm` out unsaid;
+  it stops now unless `WASM=0` asks for that. `make release` was right and
+  is unchanged. `tools/release/glibc-floor.sh` with no file to check fails.
+- **A room's encrypted timer, retraction or reaction already read live is not
+  opened again from the archive**, where it stood as an empty line in the
+  chat until the catch-up reached it.
+- **Messages a locked device has no key for can be counted.** `notify
+  <Sealed>` told the first such message of a chat and was silent about the
+  next ones until the chat was read. Each is told now, the later ones with
+  the new field `quiet` 1: count them, raise no new alert. The unlock counts
+  the same messages in the chat's `unread`. An encrypted message with no
+  archive id that a resumed stream hands over twice is told once.
+- A chat read on another device whose `<displayed/>` marker names a message
+  this device cannot read, one of a day's run of them, is read here too; it
+  stayed unread on a server without an archive.
+- The chat list `<Item>` after a call that gives a room its first level of
+  its own (`chats mute`, `chats unmute`, `notify set`), and at a start,
+  showed the bookmark's level (issue #148).
+- `chats mute` with until 0 told `notify <Settings>` with the mute it had
+  just ended (issue #151). It tells the level that holds after the call.
+- **A LiveKit publisher makes one offer at a time.** The camera added to a
+  call and a shared screen asked for an offer while an earlier one was
+  still unanswered; the answer to the first was then applied to the
+  second (an error in the log and a delay), and a connection to the call's
+  server resumed after a drop forgot an unanswered offer, so what it
+  carried was never sent. One offer is now out at a time and the next
+  waits for its answer, at most 10 s; a resumed connection makes the
+  unanswered offer again; an answer the server names for an older offer is
+  not applied.
+- **A camera turned on just before or after a screen share is no longer
+  said to have failed, and one that did fail can be tried again.** In a
+  MatrixRTC call or a MUX voice channel on the page's backend (since
+  1.3.0), a camera added to a call while a screen was being shared was
+  judged by how many videos the next offer carried, against the screen
+  shared by then: an offer made before the screen was there, or the
+  screen's own, left the camera off with a warning while the page went on
+  capturing it. The camera is now judged by the lines the offer itself
+  names. A camera that really could not be added (permission refused) was
+  asked of the page once per call; it is now asked again on the next
+  `groupcall set_video`.
+- **Ending a call whose video is encrypted for a media server no longer can
+  end the process.** On the webrtc backend a call closed while an encrypted
+  video frame waited to be sent, more likely on a loaded machine, could
+  abort in libwebrtc: a thread of its own waited for itself. MatrixRTC,
+  LiveKit and MUX voice calls with video were affected.
+- **Messages whose sender gave them no id (a script, a bot) are stored once
+  each on Openfire, and two equal ones are two.** Openfire puts no archive
+  id on a live one-to-one message, so such a message and its copy from the
+  archive were two rows after the next catch-up; and what a closing session
+  had not acknowledged it hands over and archives once more, which made
+  another one or two. A copy is now known by the whole stanza (sender's
+  device, address, type and everything in it), by the server's own times
+  for it, and by each row taking one archive id and standing for one live
+  copy; where that does not decide, both rows stay. Rows stored twice by an
+  earlier version are left as they are.
+- **A second equal message within a second is no longer lost.** Two live
+  messages with no id, the same words and the same sender less than a
+  second apart ("ok", "ok") were taken for one and the second was dropped,
+  on any server that puts no archive id on them, in rooms too. A server
+  hands a connection each message once, so they are two. An invitation with
+  no id sent twice in one second stays one.
+- **A message of a burst is no longer lost at a page's edge of Openfire's
+  archive.** Openfire (monitoring plugin 2.8.0) pages an archive by the
+  message's number but orders a page by the millisecond, and the messages
+  of one millisecond come in any order: a page could end on the later one,
+  and the one before it was in no page after, nor missed by the server's
+  "complete". A catch-up then ended as whole with a message gone, in a room
+  or a one-to-one chat, and scrolling back could do the same. From an
+  archive that stamps no finer than the millisecond a page is now followed
+  from a message further inside the last one: one is read twice a page as a
+  rule, more in a burst. Messages lost so by an earlier
+  version are not looked for again.
+- **The sound comes back in the same call after the sound server restarts.**
+  On Linux, when PulseAudio or PipeWire's stand-in for it went away as a
+  whole, the call stayed silent until its end; since 1.5.0-beta1 only a
+  single refused stream recovered. The microphone and the speaker now
+  return within a few seconds of the server, however often it goes, with
+  nothing else in the call waiting for it. The devices picked are used
+  again, also ones picked while the server was away; one that is no longer
+  there gives way to the default, said as "input" or "output device
+  unavailable, using default". A mute and the microphone's level stay as
+  they were. A call that begins without its sound server gets its sound
+  when the server comes.
+- A call no longer ends the process when the sound server is up but has no
+  default microphone or speaker yet, as one just started may.
+- The app no longer freezes, rarely, when the sound server dies in the
+  middle of a recording: libpulse and libwebrtc's recording thread waited
+  for each other.
+- With `MEDIA_BACKEND=datachannel`, a picked microphone or speaker that is
+  gone when the sound server comes back no longer ends the process.
+
+Known in this beta
+- A one-to-one call and a Muji group call still carry one video: the
+  screen is shared there in place of the camera (`calls set_video` with
+  source screen), as before. A second video content for the screen is not
+  offered, and one a peer adds is not shown on the native backends.
+- On Openfire a message with no id can still be stored twice when it is
+  routed on again and its first copy is read after the second, when it came
+  more than five seconds after the archive took it in, or when it is a room
+  occupant's private message.
+- A member on 1.4.2 or 1.5.0-beta1 can show an encrypted placeholder for a
+  room reaction it has already applied, after a reconnection, until its
+  catch-up has passed it.
+- A locked phone on an Openfire server can still miss the notice of one
+  message of a burst; the unlock brings the message. On a server without an
+  archive a call of someone the phone does not know yet, waiting for a
+  decision in the five seconds before the unlock, leaves no trace.
+- With the datachannel backend the sound can take 10 s to return after the
+  sound server restarted, and a device picked while it was away does not
+  come back in that call.
 
 ## 1.5.0-beta1 — 2026-12-24
 
