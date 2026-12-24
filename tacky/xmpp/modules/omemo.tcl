@@ -7501,6 +7501,15 @@ tacky::type tacky_omemo {
         # the answer, PlanRoom ModeWait, and is judged again by it,
         # message.tcl LobbyRejudge.)
         if {[$self IsChannel $room]} { return 1 }
+        $self RoomRule $room
+    }
+
+    # IsRoomEnabled by the room's own rule alone, whatever mux says of its
+    # address: what the room said of itself (this connection, else kept)
+    # and the user's switch. message.tcl asks it for a lobby whose mode is
+    # pending: a line the rule itself puts under OMEMO is not one written
+    # so for the pending mode alone (LobbyNote).
+    method RoomRule {room} {
         set reasons [$self RoomReasons $room]
         if {[llength $reasons]} {
             # A room that was encrypted here stays on whatever it, or its
@@ -9637,6 +9646,9 @@ tacky::type tacky_omemo {
         set out [dict create jid $chat]
         if {!$HaveExtension} {
             set reason unavailable
+        } elseif {$isRoom && [$self ModePending $chat]} {
+            # Not known yet whether it is encrypted: what is written waits.
+            set reason mode_pending
         } elseif {$isRoom && [$self IsChannel $chat]} {
             set reason channel
         } elseif {$enabled && $isRoom && $supports eq "no"} {

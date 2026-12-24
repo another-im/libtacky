@@ -14116,13 +14116,21 @@ tacky::type tacky_message {
             foreach e $emojis { j reaction -body $e }
         }]
         set waited [expr {[dict exists $HeldReactions $key] && [dict get $HeldReactions $key rid] eq $rid}]
-        lassign [$self ReactionForm $chatJid $msgType $node $waited] form what
+        # A set held for a room's pending mode (not for a chat's keys) goes
+        # by the mode: in the clear where the lobby turned out so, under the
+        # condition a line's stamp falls by (LobbyNote's mark).
+        set forMode [expr {$waited && [dict getdef [dict get $HeldReactions $key] lobby 0]}]
+        lassign [$self ReactionForm $chatJid $msgType $node [expr {$waited && !$forMode}]] form what
         # Sealing it told of keys (an omemo event), and the flush that set
         # off has sent it already.
         if {$waited && (![dict exists $HeldReactions $key] || [dict get $HeldReactions $key rid] ne $rid)} { return "" }
         if {$form eq "wait"} {
             jlog debug "message: a reaction in $chatJid waits for its OMEMO keys"
-            $self HoldReactions $key [dict create emojis $emojis rid $rid sender $sender old $old]
+            set held [dict create emojis $emojis rid $rid sender $sender old $old]
+            if {$forMode || ([$self LobbyPending $chatJid] && [dict exists [$self LobbyMarks] $chatJid])} {
+                dict set held lobby 1
+            }
+            $self HoldReactions $key $held
             return ""
         }
         $self HoldReactions $key ""
@@ -18216,9 +18224,17 @@ tacky::type tacky_message {
     # the rows from now on are marked (a second back: a sender takes its
     # row's time before it asks); a mark left from before the room said is
     # judged soon.
+    #
+    # Not where the chat's own rule puts the line under OMEMO anyway (omemo
+    # RoomRule: the room's last word of itself members-only and
+    # non-anonymous and the switch not off, or the switch on): that row was
+    # written as encrypted by the user's rule, and fails closed like one of
+    # a plain room if the room turns out not to be for OMEMO. An error
+    # asking is no mark.
     method LobbyNote {chatJid} {
         if {[$self LobbyPending $chatJid]} {
-            if {![dict exists [$self LobbyMarks] $chatJid]} {
+            if {![dict exists [$self LobbyMarks] $chatJid]
+                    && ![catch {$client omemo RoomRule [string range $chatJid 0 end-5]} rule] && !$rule} {
                 $self LobbyMark $chatJid [expr {[tacky::clock microseconds] - 1000000}]
             }
         } elseif {[dict size [$self LobbyMarks]] && [dict exists $LobbyMarksV $chatJid]} {

@@ -657,6 +657,100 @@ test mux-lobby-old-session-s-clear-line-is-not-replayed-to-a-pending-room {a lin
         list $took [llength [::t::toRoom]] [::t::state XYZZY-again] [::t::wire]
     } -result {1 0 {pending {} {}} {{} {}}}
 
+test mux-lobby-line-the-room-s-own-rule-encrypts-fails-closed-in-a-clear-lobby {a room whose last word here was members-only and non-anonymous (OMEMO on by the chat's own rule), pending after the update: a line written then is under OMEMO by that rule, not by the pending mode; the room answers that its lobby is in the clear and semi-anonymous, and the line fails `encrypt` as in a plain room that changed so, never written in the clear} \
+    {*}$::t::common -body {
+        ::t::people; ::t::known
+        c muc KeepFeatures $::t::ROOM $::t::PRIVATE
+        ::t::up
+        ::t::joinOut
+        ::t::joinIn
+        c message send -chat $::t::ROOM?join -body "XYZZY-line under my rule"
+        ::t::settle
+        set held [list [llength [::t::toRoom]] [::t::state "XYZZY-line under my rule"] \
+            [[c store] module_prefix [c account_id] message_lobby]]
+        ::t::roomSays none $::t::SEMI
+        list $held [::t::state "XYZZY-line under my rule"] [::t::wire]
+    } -result {{0 {pending omemo {}} {}} {failed omemo encrypt} {{} {}}}
+
+test mux-lobby-reaction-made-while-pending-goes-by-the-mode {a reaction made while the room has not said its mode waits; the lobby turns out in the clear and no room for OMEMO: it goes in the clear as the room's reactions do, not refused} \
+    {*}$::t::common -body {
+        ::t::people; ::t::known; ::t::up
+        ::t::joinOut
+        ::t::joinIn
+        c message messagestore store [list [dict create timestamp [expr {[tacky::clock microseconds] - 60000000}] \
+            chat_jid $::t::ROOM?join from_jid $::t::ROOM from_resource romeo body "react to me" server_id sid-1 \
+            own_id "" origin_id o-1 encryption "" server_status ""]]
+        set id [row_id_of c $::t::ROOM?join [dict get [lindex [::t::rows] 0] timestamp]]
+        set r [catch {c message react -chat $::t::ROOM?join -id $id -emoji 👍} err]
+        ::t::settle
+        set held [llength [::t::toRoom]]
+        ::t::roomSays none $::t::SEMI
+        # The room's archive read, and the account's: a held reaction waits for both.
+        for {set i 0} {$i < 5} {incr i} {
+            foreach st [c conn get_written] {
+                if {[xsearch $st query -ns urn:xmpp:mam:2] eq "" || [info exists ::t::answered([xsearch $st -get @id])]} continue
+                set ::t::answered([xsearch $st -get @id]) 1
+                tacky_mam_answer $st {} true c
+            }
+            ::t::settle
+        }
+        set dbg [list [c message Quiet $::t::ROOM?join] [[c store] module_prefix [c account_id] reactions_held]]
+        list $r $held [llength [lmap s [::t::toRoom] {
+            if {![llength [xsearch $s reactions -ns urn:xmpp:reactions:0]]} continue; set s }]] [::t::wire] $dbg
+    } -result {0 0 1 {{} {}} {0 {}}}
+
+test mux-lobby-chat-state-says-the-mode-is-pending {while the room has not said its mode chat_state's reason is mode_pending, not channel; then as the room is} \
+    {*}$::t::common -body {
+        ::t::people; ::t::known; ::t::up
+        ::t::joinOut
+        ::t::joinIn
+        set a [dict get [c omemo chat_state -jid $::t::ROOM] reason]
+        ::t::roomSays none $::t::SEMI
+        list $a [dict get [c omemo chat_state -jid $::t::ROOM] reason]
+    } -result {mode_pending room_not_eligible}
+
+test mux-lobby-rows-are-judged-after-a-restart-between-answer-and-judging {a line stamped while the room's mode was pending, the room's answer kept and the process ended before the line was judged: the next start finds the mark in the store, judges the row by the mode (a lobby in the clear, no room for OMEMO) and sends it, the mark gone} \
+    {*}$::t::common -body {
+        ::t::people
+        set chat $::t::ROOM?join
+        set ts [expr {[tacky::clock microseconds] - 5000000}]
+        # As the last run left the store: the mode, the mark, the row.
+        [c store] commit [list [::tacky::core::storage::op_module_put_text [c account_id] mux_mode \
+            [list $::t::ROOM] clear]]
+        [c store] commit [list [::tacky::core::storage::op_module_put_text [c account_id] message_lobby \
+            [list $chat] [expr {$ts - 1000000}]]]
+        c message messagestore store [list [dict create timestamp $ts chat_jid $chat \
+            from_jid $::t::JBARE from_resource balcony body "left over words" server_id "" own_id left-1 origin_id left-1 \
+            encryption omemo omemo_profiles "" server_status pending]]
+        set before [list [c mux ModePending $chat] [::t::state "left over words"]]
+        ::t::up
+        ::t::joinOut
+        ::t::roomSays none $::t::SEMI
+        ::t::joinIn
+        c message RetryPending "" 1
+        ::t::settle
+        set s [lindex [::t::toRoom] end]
+        list $before [xsearch $s body -get body] [llength [xsearch $s encrypted]] [::t::state "left over words"] \
+            [[c store] module_prefix [c account_id] message_lobby]
+    } -result {{0 {pending omemo {}}} {left over words} 0 {pending {} {}} {}}
+
+test mux-lobby-where-the-user-must-choose-holds-the-line {a lobby in the clear of a room we encrypted in, where OMEMO is not possible any more and the user has not chosen (mux LobbyChoice required): a line waits, nothing written; "write unencrypted" sends it in the clear, its stamp with it} \
+    {*}$::t::common -body {
+        ::t::people; ::t::known; ::t::up
+        ::t::joinOut
+        ::t::roomSays none $::t::SEMI
+        ::t::joinIn
+        c mux KeepChoice $::t::ROOM ask
+        set state [c mux LobbyChoice $::t::ROOM?join]
+        c message send -chat $::t::ROOM?join -body "XYZZY-line waits for me"
+        ::t::settle
+        set held [list [llength [::t::toRoom]] [::t::state "XYZZY-line waits for me"] [::t::wire]]
+        c mux lobby_choice -room $::t::ROOM -choice clear
+        ::t::settle
+        set s [lindex [::t::toRoom] end]
+        list $state $held [xsearch $s body -get body] [::t::state "XYZZY-line waits for me"]
+    } -result {required {0 {pending omemo {}} {{} {}}} {XYZZY-line waits for me} {pending {} {}}}
+
 # -- files ----------------------------------------------------------------------
 
 proc ::t::fileTo {name} {
