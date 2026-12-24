@@ -1965,7 +1965,9 @@ test chatlist-get-is-the-rows-made-alone \
         dict set [c mtproto info vars DomainFeat] gw.example.com 1
         set bad {}
         set reached {}
-        for {set i 1} {$i <= 350 && $bad eq ""} {incr i} {
+        # On past 350 steps while a field has not come up yet: by chance one may
+        # not have.
+        for {set i 1} {($i <= 350 || [dict size $reached] < 10 && $i <= 3000) && $bad eq ""} {incr i} {
             set what [chatlist_change $i]
             set d [chatlist_differences]
             if {$d ne ""} { set bad [list seed $seed step $i change $what differs $d] }
