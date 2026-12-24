@@ -356,9 +356,16 @@ namespace eval ::xmpp::client::omemo {
     # it), "r ROOM ID DEV" (a room's, the sender's device beside it) or,
     # for one that came with none (a carbon), "o JID OID DEV" (its
     # sender's bare JID, origin-id and device) -> when, in microseconds; at
-    # most SIGNAL_MAX, the oldest going first (NoteSignal, SignalSeen).
+    # most SIGNAL_MAX, the oldest going first (NoteSignal, SignalSeen); since
+    # 1.5.0-beta2 every opened message with no row of its own (OpenedKeys),
+    # and one with no stanza-id by its ciphertext, "c JID DEV DIGEST". A
+    # room's go by themselves, at most SIGNAL_ROOM_MAX of one room and
+    # SIGNAL_ROOMS_MAX of all, so a busy room (its reactions, its members'
+    # corrections) pushes out neither a 1:1 chat's nor another room's.
     variable SIGNAL_MODULE omemo_signal
     variable SIGNAL_MAX 4096
+    variable SIGNAL_ROOM_MAX 2048
+    variable SIGNAL_ROOMS_MAX 8192
     # The devices remembered as having no session (NoSession), the oldest
     # forgotten first: a sender picks the id an Unwrap asks about.
     variable NO_SESSION_MAX 4096
@@ -1937,6 +1944,8 @@ tacky::type tacky_omemo {
         # The room rows the burst wrote are gone with it.
         set GatewayOf {}
         set EncryptedRooms {}
+        # And what it noted as opened: it comes again, unapplied.
+        set SignalsLoaded 0
         if {$Keys eq "" || $accountJid eq ""} return
         if {[catch {
             set bytes [$store module_get $accountId $::xmpp::client::omemo::MODULE ratchet]
@@ -6544,10 +6553,8 @@ tacky::type tacky_omemo {
             return
         }
         if {$kind eq "decrypt_error"} { $self TellFailed $r $peerJid }
-        if {$kind eq "plaintext" && [dict get $r p] eq "v2"
-                && ![dict get [dict getdef $r envelope {has_body 1}] has_body]} {
-            $self NoteSignal $stanza $peerJid
-        }
+        set bodiless [expr {$kind eq "plaintext" && [dict get $r p] eq "v2"
+            && ![dict get [dict getdef $r envelope {has_body 1}] has_body]}]
         # XEP-0450: a trust message rides in a :2 envelope; one with no body
         # is nothing for the chat.
         if {$kind eq "plaintext" && [dict get $r p] eq "v2"} {
@@ -6556,10 +6563,16 @@ tacky::type tacky_omemo {
                 if {[$self AtmOnce $stanza $peerJid]} {
                     $self AtmReceived $peerJid [dict get $r dev] $tm [$self AtmWhen $r $peerJid $stanza]
                 }
-                if {![dict get [dict getdef $r envelope {has_body 0}] has_body]} return
+                if {$bodiless} {
+                    $self NoteSignal $stanza $peerJid
+                    return
+                }
             }
         }
-        $client message OnMessage [$self PlainOf $stanza $r]
+        $client message OnMessage [$self Opened [$self PlainOf $stanza $r] $stanza $r $peerJid]
+        # A marker or a receipt is taken before any row is looked for. Noted
+        # once it was taken: one lost on the way is not hidden as read.
+        if {$bodiless} { $self NoteSignal $stanza $peerJid }
     }
 
     # A live 1:1 key exchange from a device its sender's list does not name
@@ -7224,7 +7237,7 @@ tacky::type tacky_omemo {
             } else {
                 $self TellRefused $r $sender $room
             }
-            return [$self PlainOf $msgNode $r]
+            return [$self Opened [$self PlainOf $msgNode $r] $msgNode $r "" $room]
         }
         set sid [xsearch $encNode header -get @sid]
         if {![isWireId $sid] || $sid <= 0} {
@@ -7278,17 +7291,35 @@ tacky::type tacky_omemo {
                 }
             }
         }
-        return [$self PlainOf $msgNode $r]
+        return [$self Opened [$self PlainOf $msgNode $r] $msgNode $r $peerJid]
+    }
+
+    # NODE, what the OMEMO message STANZA opened to (its result R), with the
+    # keys it is known by (`omemo_opened`, on the node dict alone). Its key
+    # is spent, and once the ratchet leaves its chain no copy of it opens
+    # again. A message of its own is known by its row; one that changes
+    # another (a correction, a retraction, a reaction, with a body or
+    # without), answers a call or says nothing to show has none, so
+    # message.tcl notes these keys (NoteOpened) when it has applied it, not
+    # before. A copy is then neither read nor counted as unreadable
+    # (SignalSeen).
+    method Opened {node stanza r jid {room ""}} {
+        if {[dict get $r kind] ne "plaintext"} { return $node }
+        lassign [$self SignalKeys $stanza $jid $room] keys o
+        if {![llength $keys]} { set keys $o }
+        if {[llength $keys]} { dict set node omemo_opened $keys }
+        return $node
     }
 
     # The keys a message is known by among the bodiless ones opened live:
     # {s ...}, the stanza-ids our server stamped (by our bare JID; an
     # archive's result says its own, message.tcl ParseResultNode), and
-    # {o ...}, the sender's bare JID, origin-id and OMEMO device (a carbon of
-    # our own other device's has no stanza-id of ours). The origin-id is the
-    # sender's word and senders reuse them (a counter reset, a bot), so it
-    # counts only where no stanza-id does (NoteSignal), and only from the
-    # same device. A message of $room's: {r ...}, the room's stanza-id with
+    # {c ...}, the sender's bare JID and OMEMO device and a digest of the
+    # ciphertext, where no stanza-id does (NoteSignal): a carbon of our own
+    # other device's has none of ours, nor has a live message on Openfire,
+    # and an origin-id is the sender's word, which senders reuse (a counter
+    # reset, a bot). {o ...}, the origin-id in the digest's place, is how
+    # versions before 1.5.0-beta2 kept a bodiless one. A message of $room's: {r ...}, the room's stanza-id with
     # the sender's device beside it, so an occupant naming another's id (a
     # room that does not strip one) hides nothing but its own.
     method SignalKeys {stanza peerJid {room ""}} {
@@ -7304,7 +7335,8 @@ tacky::type tacky_omemo {
                 if {$id eq "" || [catch {jid norm $by} by] || $by ne $room} continue
                 lappend ids $id
             }
-            return [list [lmap id [lsort -unique $ids] { list r $room $id $dev }] {}]
+            return [list [lmap id [lsort -unique $ids] { list r $room $id $dev }] \
+                [list [list r $room [CipherDigest $enc] $dev]]]
         }
         set s {}
         if {$archiveId ne ""} { lappend s [list s $archiveId] }
@@ -7322,7 +7354,24 @@ tacky::type tacky_omemo {
                 && ![catch {jid norm [jid bare $peerJid]} bare]} {
             set o [list [list o $bare $oid $dev]]
         }
-        return [list $s $o]
+        set c {}
+        if {[isWireId $dev] && $dev > 0 && ![catch {jid norm [jid bare $peerJid]} bare]} {
+            set c [list [list c $bare $dev [CipherDigest $enc]]]
+        }
+        return [list $s $c $o]
+    }
+
+    proc CipherDigest {enc} {
+        set text ""
+        foreach p [xsearch $enc payload] { append text [dict get $p body] }
+        # A payload-less element is no message; its keys then.
+        if {$text eq ""} { set text [::tacky::core::xml::write $enc] }
+        string range [binary encode hex [::tacky::omemo::sha256 [encoding convertto utf-8 $text]]] 0 31
+    }
+
+    # What a signal's key counts with (SIGNAL_MAX and its rooms').
+    proc SignalClass {key} {
+        expr {[lindex $key 0] eq "r" ? [list r [lindex $key 1]] : "chats"}
     }
 
     method LoadSignals {} {
@@ -7339,9 +7388,15 @@ tacky::type tacky_omemo {
     # the archive's copy is not opened again (decryptForwarded).
     method NoteSignal {stanza peerJid {room ""}} {
         lassign [$self SignalKeys $stanza $peerJid $room] keys o
-        # By the stanza-id when there is one; the origin-id only for a copy
+        # By the stanza-id when there is one; the ciphertext only for a copy
         # that has none to be known by (a carbon).
         if {![llength $keys]} { set keys $o }
+        $self NoteOpened $keys
+    }
+
+    # The message known by KEYS (Opened) was applied: its copies are read no
+    # more.
+    method NoteOpened {keys} {
         if {![llength $keys]} return
         $self LoadSignals
         set now [tacky::clock microseconds]
@@ -7351,12 +7406,12 @@ tacky::type tacky_omemo {
             lappend ops [::tacky::core::storage::op_module_put_text $accountId \
                 $::xmpp::client::omemo::SIGNAL_MODULE $k $now]
         }
-        set max $::xmpp::client::omemo::SIGNAL_MAX
-        if {[dict size $SignalsSeen] > $max} {
-            # The oldest quarter goes at once, so this sort is rare.
-            set old [lsort -stride 2 -index 1 -integer $SignalsSeen]
-            set drop [expr {[dict size $SignalsSeen] - $max * 3 / 4}]
-            foreach {k _} [lrange $old 0 [expr {2 * $drop - 1}]] {
+        # The oldest quarter of a class past its bound goes at once, so the
+        # count (one pass) and the sort are rare: counted again only when as
+        # many came as the smallest quarter holds.
+        if {[incr SignalsSince [llength $keys]] >= $::xmpp::client::omemo::SIGNAL_ROOM_MAX / 4} {
+            set SignalsSince 0
+            foreach k [$self SignalsOver] {
                 dict unset SignalsSeen $k
                 lappend ops [::tacky::core::storage::op_module_delete $accountId \
                     $::xmpp::client::omemo::SIGNAL_MODULE $k]
@@ -7367,6 +7422,39 @@ tacky::type tacky_omemo {
 
     # Whether the archived $msgNode from $peerJid is a bodiless message
     # opened live (NoteSignal).
+    # The keys past the bounds, the oldest first: each class down to three
+    # quarters of its own, then the rooms together to theirs.
+    method SignalsOver {} {
+        set old [lsort -stride 2 -index 1 -integer $SignalsSeen]
+        set count [dict create]
+        set rooms 0
+        foreach {k _} $old {
+            dict incr count [SignalClass $k]
+            if {[lindex $k 0] eq "r"} { incr rooms }
+        }
+        set drop [dict create]
+        dict for {class n} $count {
+            set max [expr {$class eq "chats" ? $::xmpp::client::omemo::SIGNAL_MAX
+                : $::xmpp::client::omemo::SIGNAL_ROOM_MAX}]
+            if {$n > $max} { dict set drop $class [expr {$n - $max * 3 / 4}] }
+        }
+        set out {}
+        set left {}
+        foreach {k _} $old {
+            set class [SignalClass $k]
+            if {[dict getdef $drop $class 0] > 0} {
+                dict incr drop $class -1
+                if {$class ne "chats"} { incr rooms -1 }
+                lappend out $k
+            } elseif {$class ne "chats"} {
+                lappend left $k
+            }
+        }
+        set max $::xmpp::client::omemo::SIGNAL_ROOMS_MAX
+        if {$rooms > $max} { lappend out {*}[lrange $left 0 [expr {$rooms - $max * 3 / 4 - 1}]] }
+        return $out
+    }
+
     method SignalSeen {msgNode peerJid {room ""}} {
         set keys [concat {*}[$self SignalKeys $msgNode $peerJid $room]]
         if {![llength $keys]} { return 0 }
@@ -8047,11 +8135,7 @@ tacky::type tacky_omemo {
         if {$kind eq "decrypt_error"} {
             $self TellFailed $r [if {$sender ne ""} {string cat $sender} else {xsearch $stanza -get @from}] $room
         }
-        if {$kind eq "plaintext" && [dict get $r p] eq "v2"
-                && ![dict get [dict getdef $r envelope {has_body 1}] has_body]} {
-            $self NoteSignal $stanza "" $room
-        }
-        return [$self PlainOf $stanza $r]
+        return [$self Opened [$self PlainOf $stanza $r] $stanza $r "" $room]
     }
 
     # Nothing in flight that the room's next send waits on.
@@ -10819,6 +10903,7 @@ tacky::type tacky_omemo {
     # NoteSignal's rows, read at the first use.
     variable SignalsSeen {}
     variable SignalsLoaded 0
+    variable SignalsSince 0
     # {jid dev} -> 1: waiting decisions to try again at idle.
     variable DecisionRetry {}
     variable DecisionRetryToken ""

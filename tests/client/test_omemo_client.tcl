@@ -3464,6 +3464,152 @@ test omemo-client-a-sealed-signal-opened-live-is-not-read-again-from-the-archive
             set m }]]
     } -result {ok read ok {} {} 0 0}
 
+# What changes another message has a body (a correction's words, the text a
+# client without the extension shows) and no row of its own: opened live,
+# its archive copy was read again and, its chain left, counted as a message
+# this device cannot read.
+proc ::test::omemoclient::unreadables {} {
+    list [lmap m [romeoRows] {
+        if {[dict get $m unreadable] eq ""} continue
+        dict get $m unreadable }] \
+        [llength [c message messagestore sealedRows $::test::omemoclient::ROMEO]]
+}
+# Our words to romeo, read by him, and his answer, twice: his chain moves on.
+proc ::test::omemoclient::chainLeft {p} {
+    foreach n {1 2} {
+        set js [sendRomeo "turn $n"]
+        set enc [lindex [xsearch $js encrypted -ns [::xmpp::client::omemo::ns $p]] 0]
+        if {[dict get [$::R decrypt $::test::omemoclient::JBARE [::xmpp::client::omemo::encFromNode $enc]] status] ne "ok"} {
+            error "romeo does not read juliet"
+        }
+        c conn feed [romeoSends "answer $n" $p]
+        settleClient
+    }
+}
+# The next start: the store as it is, nothing of omemo's ledger in memory.
+proc ::test::omemoclient::forgetSignals {} {
+    set [c.omemo info vars SignalsLoaded] 0
+}
+proc ::test::omemoclient::archived {m} {
+    j result -ns urn:xmpp:mam:2 -id [xsearch $m stanza-id -get @id] {
+        j forwarded -ns urn:xmpp:forward:0 {
+            j delay -ns urn:xmpp:delay -stamp [clock format [tacky::clock seconds] -format %Y-%m-%dT%H:%M:%SZ -gmt 1]
+            j #as-is $m
+        }
+    }
+}
+# The node that makes a message a $kind of the message $id.
+proc ::test::omemoclient::changes {kind id} {
+    switch -- $kind {
+        edit { j replace -ns urn:xmpp:message-correct:0 -id $id }
+        retract { j retract -ns urn:xmpp:message-retract:1 -id $id }
+        reaction { j reactions -ns urn:xmpp:reactions:0 -id $id { j reaction -body 👍 } }
+    }
+}
+
+foreach {::p ::kind ::shows} {
+    v2 edit {{changed 1 0 {}} {}} legacy edit {{changed 1 0 {}} {}}
+    v2 retract {{first 0 1 {}} {}} legacy retract {{first 0 1 {}} {}}
+    v2 reaction {{first 0 0 👍} {}}
+    v2 early {} legacy early {}
+} {
+    test omemo-client-an-opened-$::kind-is-not-read-again-from-the-archive-$::p \
+        "romeo's $::kind ($::p; early: a correction that came before its message), opened live, then a round trip each way and a restart: its archive copy, in the peek and in the walk, is nothing this device cannot read, and what it changed stays" \
+        {*}$::test::omemoclient::common -body {
+            ::test::omemoclient::up
+            ::test::omemoclient::romeoOffers $::p
+            ::test::omemoclient::romeoLearnsJuliet $::p
+            set first [::test::omemoclient::romeoSends "first" $::p]
+            set node [::test::omemoclient::changes [expr {$::kind eq "early" ? "edit" : $::kind}] [xsearch $first -get @id]]
+            set m [::test::omemoclient::romeoSends changed $::p [expr {$::p eq "v2" ? {} : [list $node]}] [list $node]]
+            foreach st [if {$::kind eq "early"} {list $m} else {list $first $m}] {
+                c conn feed $st
+                ::test::omemoclient::settleClient
+            }
+            set out {}
+            if {$::kind ne "early"} {
+                set r [lindex [::test::omemoclient::said $::test::omemoclient::ROMEO] 0]
+                set out [list [list [if {[dict get $r retracted]} {string cat first} else {dict get $r content body}] \
+                    [dict get $r edited] [dict get $r retracted] [dict keys [dict getdef $r reactions {}]]] {}]
+            }
+            ::test::omemoclient::chainLeft $::p
+            ::test::omemoclient::forgetSignals
+            set rn [::test::omemoclient::archived $m]
+            ::test::omemoclient::peekPage [list $rn]
+            set peek [::test::omemoclient::unreadables]
+            ::test::omemoclient::mamAnswer [list $rn] true
+            # The run's end, which counts what is still sealed as unreadable.
+            c message SettleSealed 1
+            list [expr {$out eq $::shows ? "ok" : $out}] $peek [::test::omemoclient::unreadables]
+        } -result {ok {{} 0} {{} 0}}
+}
+unset ::p ::kind ::shows
+
+# Romeo's correction of his first message, opened live; {first edit}.
+proc ::test::omemoclient::corrected {{p v2}} {
+    up
+    romeoOffers $p
+    romeoLearnsJuliet $p
+    set first [romeoSends "first" $p]
+    c conn feed $first
+    settleClient
+    set m [romeoSends changed $p {} [list [changes edit [xsearch $first -get @id]]]]
+    c conn feed $m
+    settleClient
+    return [list $first $m]
+}
+
+test omemo-client-an-opened-correction-is-noted-once-applied-and-not-before {a correction whose applying fails is not known as opened: its copy is read, not hidden; applied, it is; and what a rolled-back burst noted is forgotten} \
+    {*}$::test::omemoclient::common -body {
+        lassign [::test::omemoclient::corrected] first good
+        set peer $::test::omemoclient::ROMEO
+        set m [::test::omemoclient::romeoSends lost v2 {} [list [::test::omemoclient::changes edit [xsearch $first -get @id]]]]
+        mock_rename ::tacky_message ApplyEditVerdict ApplyEditVerdict.real
+        mock_proc ::tacky_message ApplyEditVerdict {args} { error "the disk is full" }
+        try {
+            catch { c conn feed $m }
+            update
+        } finally {
+            oo::define ::tacky_message deletemethod ApplyEditVerdict
+            mock_rename ::tacky_message ApplyEditVerdict.real ApplyEditVerdict
+        }
+        set out [list [c omemo SignalSeen $good $peer] [c omemo SignalSeen $m $peer]]
+        lassign [c omemo SignalKeys $good $peer] keys
+        [c store] commit [list [::tacky::core::storage::op_module_delete [c account_id] omemo_signal [lindex $keys 0]]]
+        c bus publish <RolledBack>
+        lappend out [c omemo SignalSeen $good $peer]
+    } -result {1 0 0}
+
+test omemo-client-the-signals-of-a-busy-room-push-out-its-own-alone {the opened messages kept: a room past its bound loses its own oldest, the 1:1 chats' and another room's stay; all rooms together are bounded too} \
+    {*}$::test::omemoclient::common -body {
+        ::test::omemoclient::up
+        set was {}
+        foreach {v n} {SIGNAL_MAX 40 SIGNAL_ROOM_MAX 20 SIGNAL_ROOMS_MAX 50} {
+            lappend was $v [set ::xmpp::client::omemo::$v]
+            set ::xmpp::client::omemo::$v $n
+        }
+        try {
+            c omemo NoteOpened {{s chat-1}}
+            c omemo NoteOpened {{r quiet@x q-1 7}}
+            for {set i 1} {$i <= 200} {incr i} { c omemo NoteOpened [list [list r busy@x b-$i 7]] }
+            set seen [set [c.omemo info vars SignalsSeen]]
+            set out [list [dict exists $seen {s chat-1}] [dict exists $seen {r quiet@x q-1 7}] \
+                [dict exists $seen {r busy@x b-1 7}] [dict exists $seen {r busy@x b-200 7}] \
+                [expr {[dict size $seen] <= 20 + 5 + 2}]]
+            foreach room {1 2 3 4 5 6} {
+                for {set i 1} {$i <= 15} {incr i} { c omemo NoteOpened [list [list r room$room@x $i 7]] }
+            }
+            set seen [set [c.omemo info vars SignalsSeen]]
+            lappend out [dict exists $seen {s chat-1}] [expr {[dict size $seen] <= 50 + 5 + 1}]
+            # The store holds the same.
+            ::test::omemoclient::forgetSignals
+            c omemo LoadSignals
+            lappend out [expr {[lsort [dict keys [set [c.omemo info vars SignalsSeen]]]] eq [lsort [dict keys $seen]]}]
+        } finally {
+            foreach {v n} $was { set ::xmpp::client::omemo::$v $n }
+        }
+    } -result {1 1 0 1 1 1 1 1}
+
 # A bodiless stanza as the archive or a carbon hands it: an OMEMO 2
 # element from device $dev, the stanza-id our server gave it ("" for none),
 # and the sender's origin-id.
@@ -3476,7 +3622,7 @@ proc ::test::omemoclient::signalStanza {dev sid oid} {
     }]
 }
 
-test omemo-client-a-reused-origin-id-is-no-signal-seen {a signal opened live with a stanza-id is known by it alone: a later message reusing the sender's origin-id is read, not dropped as that signal; a carbon's signal (no stanza-id of ours) is known by origin-id and device, so its archive copy is seen and another device's message with that origin-id is not} \
+test omemo-client-a-reused-origin-id-is-no-signal-seen {a signal opened live with a stanza-id is known by it alone: a later message reusing the sender's origin-id is read, not dropped as that signal; a carbon's signal (no stanza-id of ours) is known by its device and ciphertext, so its archive copy is seen, and another device's message or other words with that origin-id are not} \
     {*}$::test::omemoclient::common -body {
         ::test::omemoclient::up
         set R $::test::omemoclient::ROMEO
@@ -3487,7 +3633,16 @@ test omemo-client-a-reused-origin-id-is-no-signal-seen {a signal opened live wit
         c omemo NoteSignal [::test::omemoclient::signalStanza 1111 "" oid-2] $R
         lappend out [c omemo SignalSeen [::test::omemoclient::signalStanza 1111 sid-c oid-2] $R]
         lappend out [c omemo SignalSeen [::test::omemoclient::signalStanza 2222 sid-d oid-2] $R]
-    } -result {1 0 1 0}
+        # The same origin-id over other words: another message.
+        set other [::test::omemoclient::signalStanza 1111 sid-e oid-2]
+        dict set other children [lmap ch [dict get $other children] {
+            if {[dict get $ch tag] eq "encrypted"} {
+                set ch [j encrypted -ns urn:xmpp:omemo:2 { j header -sid 1111 { j keys -jid $R }; j payload -body BBBB }]
+            }
+            set ch
+        }]
+        lappend out [c omemo SignalSeen $other $R]
+    } -result {1 0 1 0 0}
 
 test omemo-client-reads-a-sealed-reaction {a reaction romeo seals in an OMEMO 2 envelope with no body lands on his message and makes no row (interop#9 S15)} \
     {*}$::test::omemoclient::common -body {

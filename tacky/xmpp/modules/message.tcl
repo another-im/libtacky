@@ -140,6 +140,8 @@ tacky::type tacky_message {
     # before the client went is not lost.
     variable HeldReactions {}
     typevariable REACTIONS_HELD reactions_held
+    # omemo.tcl's keys of the message Classify has in hand, once opened.
+    variable OpenedKeys {}
     # The messages that wait for their sender's OMEMO device to be known
     # (omemo.tcl KeyWait): {chat id} -> {jid J since T reads N}, id the
     # room's or archive's stanza-id, else the sender's; J the sender the room
@@ -782,6 +784,7 @@ tacky::type tacky_message {
         $client bus subscribe $self omemo:<DevicelistResolved> \
             [mymethod OnOmemoSessionReady]
         $client bus subscribe $self omemo:<DeviceKeyed> [mymethod OnDeviceKeyed]
+        $client bus subscribe $self <RolledBack> [mymethod OnRolledBack]
         # omemo's account-level prerequisites (store, own device_list) may
         # land either side of the catchup that drives RetryPending, so
         # retry pending OMEMO sends once they do.
@@ -5857,8 +5860,10 @@ tacky::type tacky_message {
             sources  { $self ApplySourcesVerdict $chatJid $r }
             call     { $self ApplyCallVerdict $chatJid $r }
             sharedpin { $client chats ApplySharedPin $chatJid $r }
+            drop     { $self NoteOpened $r; return 0 }
             default  { return 0 }
         }
+        $self NoteOpened $r
         return 1
     }
 
@@ -15720,7 +15725,7 @@ tacky::type tacky_message {
             unreadable {
                 if {![dict get $inner seen]} { $self AbsorbRun $chatJid $inner }
             }
-            drop - duplicate - confirmed {}
+            duplicate - confirmed {}
             default { $self ApplyPatchVerdict $chatJid $inner 1 }
         }
         if {$hide && [$messagestore sealedHide $chatJid $ts] ne ""} {
@@ -15802,6 +15807,9 @@ tacky::type tacky_message {
         $self ReadKeyWaits
         $self KeyWaitLater
     }
+
+    # A burst's writes were undone: what waits is read from the store again.
+    method OnRolledBack {args} { set KeyWaits "" }
 
     method OnDeviceKeyed {args} { $self ReadKeyWaits [dict get $args -jid] }
 
@@ -16577,7 +16585,37 @@ tacky::type tacky_message {
     # $clock is the clock $ts is on, `server` or `local` (ingestLive,
     # ParseResultNode); a patch verdict carries it as `clock`. $archivedOwn
     # 1: the archive's copy of a 1:1 or PM message of ours (reconcile).
-    method Classify {chatJid msgNode ts ids {clock server} {archivedOwn 0}} {
+    #
+    # A verdict that leaves no row by the message's own ids carries
+    # `omemo_opened`, the keys OMEMO knows an opened message by
+    # (omemo.tcl Opened): NoteOpened, once it was applied.
+    method Classify {chatJid msgNode args} {
+        set OpenedKeys [dict getdef $msgNode omemo_opened {}]
+        try {
+            set r [$self ClassifyNode $chatJid $msgNode {*}$args]
+            if {[llength $OpenedKeys]} {
+                if {[dict get $r verdict] eq "opened"} {
+                    dict set r inner omemo_opened $OpenedKeys
+                } else {
+                    dict set r omemo_opened $OpenedKeys
+                }
+            }
+            return $r
+        } finally {
+            set OpenedKeys {}
+        }
+    }
+
+    # A verdict applied that made no row: its message's copies are not to be
+    # read again (omemo.tcl SignalSeen).
+    method NoteOpened {r} {
+        if {![dict exists $r omemo_opened]} return
+        if {[catch {$client omemo NoteOpened [dict get $r omemo_opened]} err]} {
+            jlog warn "message: an opened message not noted: $err"
+        }
+    }
+
+    method ClassifyNode {chatJid msgNode ts ids {clock server} {archivedOwn 0}} {
         set msgNode [$self Admitted $chatJid $msgNode]
         if {$msgNode eq ""} { return [dict create verdict drop timestamp $ts] }
         # Read off the stanza as it came, outside any encryption
@@ -16809,6 +16847,9 @@ tacky::type tacky_message {
             set how [expr {$ChatPeeking ? 1 : [$self DecryptPhase] eq "peek" ? "peek" : $FirstWalkLive}]
         }
         set msgNode [$client omemo decryptForwarded $msgNode $ts $how]
+        if {$msgNode ne "" && [dict exists $msgNode omemo_opened]} {
+            set OpenedKeys [dict get $msgNode omemo_opened]
+        }
         if {$msgNode eq ""} {
             return [dict create verdict drop timestamp $ts]
         }
