@@ -2468,6 +2468,7 @@ static void t_two_shares(void)
             /* A voice call with a screen each way: B's camera is a line of
              * its own too. */
             int r2 = g_nrec;
+            EQ(tacky_media_set_own_line(b, 1), TACKY_MEDIA_OK);
             EQ(tacky_media_add_track(b, "cam-b", TACKY_MEDIA_VIDEO, TACKY_MEDIA_SENDRECV), TACKY_MEDIA_OK);
             EQ(tacky_media_attach_video_sender(b, "cam-b", "test"), TACKY_MEDIA_OK);
             EQ(tacky_media_set_local_description(b, NULL, "offer"), TACKY_MEDIA_OK);

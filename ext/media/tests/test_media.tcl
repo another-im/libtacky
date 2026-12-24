@@ -823,7 +823,11 @@ test tackymedia-frame-transform-webrtc {a call over libwebrtc with a toy frame c
     foreach t [events b track] {
         if {[dict get $t kind] eq "video"} { rtc attach-video-receiver $h b [dict get $t track] }
     }
-    waitFor {[dict get [rtc test-streams $h b] incoming] >= 10 && [dict get [toyxform::counts $cx] recv] >= 40} 20000
+    # Both counts: a frame may be received more often than it was sent. The
+    # pacer fills a probe with packets sent before, and a one-packet frame
+    # that is already through is assembled, and transformed, once more.
+    waitFor {[dict get [rtc test-streams $h b] incoming] >= 10 && [dict get [toyxform::counts $cx] recv] >= 40
+        && [dict get [toyxform::counts $cx] send] >= 40} 20000
     set on [toyxform::counts $cx]
     set incoming [dict get [rtc test-streams $h b] incoming]
     rtc set-frame-transform $h a 0 $cx
@@ -882,6 +886,36 @@ test tackymedia-screen-track-webrtc {the screen on a track of its own beside the
     removeDirectory tm-st
     unset -nocomplain ::env(TACKY_MEDIA_WEBRTC_DUMMY_AUDIO) ::env(TACKY_MEDIA_WEBRTC_FAKE_SCREEN) ::env(TACKY_MEDIA_WEBRTC_FAKE_CAMERA)
 } -result {1 1 {TACKY tacky::media::rtc -1} 1 1 0 1 1 {TACKY tacky::media::rtc -1} 2 1 0 1 1}
+
+test tackymedia-own-line-webrtc {a camera added to a pc that has a line which only brings the peer's video: libwebrtc's own way puts it on that line, as ever; add-track -own-line 1 (ABI 1.11) gives it one of its own} -constraints webrtcLib -setup {
+    set ::env(TACKY_MEDIA_WEBRTC_DUMMY_AUDIO) 1
+    set ::env(TACKY_MEDIA_WEBRTC_FAKE_CAMERA) 1
+    reset
+    set h [rtc open -command relay -lib $::WEBRTC -frame-dir [makeDirectory tm-ol]]
+} -body {
+    set out {}
+    foreach own {{} {-own-line 1}} {
+        incr n
+        rtc create-peer $h from$n -role offerer
+        rtc create-peer $h to$n
+        rtc add-track $h from$n cam -kind video -direction sendonly
+        rtc set-local-description $h from$n
+        waitFor {[llength [events from$n localDescription]] >= 1}
+        rtc set-remote-description $h to$n -sdp [dict get [lindex [events from$n localDescription] 0] sdp] -type offer
+        rtc set-local-description $h to$n -type answer
+        waitFor {[llength [events to$n localDescription]] >= 1}
+        rtc add-track $h to$n mine -kind video -direction sendrecv {*}$own
+        rtc set-local-description $h to$n -type offer
+        waitFor {[llength [events to$n localDescription]] >= 2}
+        set sdp [dict get [lindex [events to$n localDescription] 1] sdp]
+        lappend out [list [regexp -all {m=video} $sdp] [regexp -all {a=recvonly} $sdp] [regexp -all {a=sendrecv} $sdp]]
+    }
+    set out
+} -cleanup {
+    rtc close $h
+    removeDirectory tm-ol
+    unset -nocomplain ::env(TACKY_MEDIA_WEBRTC_DUMMY_AUDIO) ::env(TACKY_MEDIA_WEBRTC_FAKE_CAMERA) n
+} -result {{1 0 1} {2 1 1}}
 
 # ABI 1.9: a certificate made ahead, and a pc made with it (create-peer
 # -certificate): its PEM and SHA-256 fingerprint; one that is not a

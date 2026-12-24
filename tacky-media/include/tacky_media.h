@@ -171,6 +171,7 @@
  *        tacky_media_remove_track (the shared screen on a sender of its
  *        own beside the camera's)
  *   1.11 tacky_media_set_screen_enabled (that track's picture on or black)
+ *        and tacky_media_set_own_line (a video track on a line of its own)
  */
 
 #ifndef TACKY_MEDIA_H
@@ -793,6 +794,14 @@ TACKY_MEDIA_API int tacky_media_remove_track(tacky_media_pc *pc, const char *tra
  * Kept for a capture attached later. TACKY_MEDIA_E_INVALID on a pc with no
  * screen track. An optional symbol, as tacky_media_add_screen_track. */
 TACKY_MEDIA_API int tacky_media_set_screen_enabled(tacky_media_pc *pc, int on);
+
+/* Whether the next video tracks tacky_media_add_track adds to the pc go on a
+ * line of their own (ABI 1.11): 1 so, 0 (the default) as the engine does,
+ * which puts a new track on a line of its kind that never sent, one that
+ * only brings the peer's video among them. What a call needs whose peer
+ * shares its screen on such a line. An optional symbol, as
+ * tacky_media_set_video_layers. */
+TACKY_MEDIA_API int tacky_media_set_own_line(tacky_media_pc *pc, int on);
 
 /* The window the screen picker comes up over (libtacky 1.3.0): the handle
  * xdg-desktop-portal's ScreenCast.Start takes as parent_window,
