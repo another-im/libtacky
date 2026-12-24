@@ -22254,6 +22254,24 @@ proc media_kinds {attachments body} {
     return [join $out " "]
 }
 
+# The first of a message's files as notify <Notify> and <Sealed> say it, for
+# a notice in the reader's language: -file_kind picture, video, voice,
+# audio or file, and with a stated running time -file_duration in
+# milliseconds; {} for no file.
+proc notice_file {attachments} {
+    set att [lindex $attachments 0]
+    if {$att eq "" || [catch {dict size $att}]} { return {} }
+    set word [lindex [split [media_kinds [list $att] ""]] 0]
+    set kind [dict getdef {image picture video video audio audio} $word file]
+    if {$kind eq "audio" && [dict getdef $att kind ""] eq "voice"} { set kind voice }
+    set out [list -file_kind $kind]
+    set ms [dict getdef $att duration 0]
+    if {$kind in {video voice audio} && [string is entier -strict $ms] && $ms > 0 && $ms <= 0x7fffffff} {
+        lappend out -file_duration $ms
+    }
+    return $out
+}
+
 # The http(s), mailto: and geo: URLs a body names, in order, trailing
 # punctuation dropped. The rule the `link` kind and a browser's Links tab
 # share.

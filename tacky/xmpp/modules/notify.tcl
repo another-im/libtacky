@@ -94,9 +94,12 @@
 #                       message this device cannot read, message.tcl
 #                       CountsUnreadable; -body is tacky's own words. One
 #                       such alert a chat until it is read: Unreadable) or
-#                       key_changed (since 1.5.0-beta3: one refused because
+#                       key_changed (since 1.5.0: one refused because
 #                       its sender's identity key changed, a warning, told
 #                       as any message is)
+#                       -file_kind picture|video|voice|audio|file and
+#                       -file_duration MS (since 1.5.0: the message's first
+#                       file; never of a secret chat's or a spoiler's)
 #   notify <MissedCall> -jid J -timestamp T -nick N -sid S -reason R -video B
 #   notify <Settings>   -jid J -muted B -mentions B -quiet B -until U
 #                       (what `get` answers from then on; once a change, and
@@ -740,7 +743,7 @@ tacky::type tacky_notify {
         return [dict create key_changed [expr {[dict getdef $msg unreadable ""] eq "key_changed"}] \
             jid $chatJid ts $ts mention $mention \
             from [dict get $msg from_jid] body $body silent $silent spoiler $spoiler \
-            quiet [$self QuietFor $chatJid $mention] \
+            quiet [$self QuietFor $chatJid $mention] file [FileOf $msg] \
             id [dict getdef $msg origin_id ""] \
             server_id [dict getdef $msg server_id ""]]
     }
@@ -842,6 +845,7 @@ tacky::type tacky_notify {
             {*}[if {$edited} {list -edited 1}] \
             {*}[if {$unreadable ne ""} {list -unreadable $unreadable}] \
             {*}[if {[dict getdef $alert key_changed 0]} {list -unreadable key_changed}] \
+            {*}[dict getdef $alert file {}] \
             -id [dict getdef $alert id ""] \
             -server_id [dict getdef $alert server_id ""]
     }
@@ -910,7 +914,7 @@ tacky::type tacky_notify {
         $client emit notify <Notify> -jid $jid -timestamp $opts(-timestamp) \
             -nick $nick -body $body \
             -unread [$self Store unreadCount $jid] \
-            -mention $mention -silent 0 -spoiler $spoiler -quiet 1 -edited 1 \
+            -mention $mention -silent 0 -spoiler $spoiler -quiet 1 -edited 1 {*}[FileOf $msg] \
             -id [dict getdef $msg origin_id ""] \
             -server_id [dict getdef $msg server_id ""]
     }
@@ -1026,6 +1030,7 @@ tacky::type tacky_notify {
                 from $fromJid body $preview spoiler [expr {$spoiler eq "1"}] \
                 silent [expr {!$edited && $silent eq "1"}] \
                 quiet [expr {$edited || [$self QuietFor $opts(-jid) $mention]}] edited $edited \
+                file [if {$spoiler ne "1" && ![$client message SecretChat $opts(-jid)]} {notice_file $attachments}] \
                 id $originId server_id $serverId key_changed $keyChanged]
         }
     }
@@ -1086,6 +1091,14 @@ tacky::type tacky_notify {
             }
         }
         return ""
+    }
+
+    # The first file of message $msg as notice_file says it; {} for none, a
+    # secret chat's or a spoiler's, which say nothing of what they hold.
+    proc FileOf {msg} {
+        if {[dict getdef $msg encryption ""] in {otr mtproto}
+                || [dict getdef $msg spoiler 0] in {1 true}} { return {} }
+        notice_file [dict getdef [dict getdef $msg content {}] attachments {}]
     }
 
     # A XEP-0382 spoiler's preview: its hint, else the word `Spoiler`

@@ -115,6 +115,37 @@ test notify-sealed-notice-carries-the-message-ids {the call tier's notice (calli
         }
     } -result {{m8 arch-8} {orig-9 room-9} {{} {}}}
 
+# An XEP-0447 share of a file of $mime, $length ms long ("" for none).
+proc notify_share {id mime {length ""} {inline 0} {extra {}}} {
+    j message -type chat -id $id -from alice@example.com/phone {
+        j body -body https://up.example.com/$id
+        j file-sharing -ns urn:xmpp:sfs:0 {*}[if {$inline} {list -disposition inline}] {
+            j file -ns urn:xmpp:file:metadata:0 {
+                j media-type -body $mime
+                j name -body $id
+                j size -body 10
+                if {$length ne ""} { j length -body $length }
+            }
+            j sources { j url-data -ns http://jabber.org/protocol/url-data -target https://up.example.com/$id }
+        }
+        foreach e $extra { j #as-is $e }
+    }
+}
+proc notify_files {} {
+    list [notify_share f1 image/jpeg] [notify_share f2 video/mp4 61000] [notify_share f3 audio/ogg 4200 1] \
+        [notify_share f4 application/pdf 5] [notify_share f5 image/png "" 0 [list [j spoiler -ns urn:xmpp:spoiler:0]]] \
+        [j message -type chat -id f6 -from alice@example.com/phone { j body -body words }]
+}
+proc notify_file_of {ev} { list [dict getdef $ev -file_kind none] [dict getdef $ev -file_duration none] }
+
+test notify-sealed-says-the-kind-of-a-clear-file {the call tier's notice names the file of a clear message as <Notify> does, and says nothing of what stands beside an encrypted one} \
+    -body {
+        set enc [notify_share e1 audio/ogg 4200 1 [list [j encrypted -ns eu.siacs.conversations.axolotl { j payload -body AAAA }]]]
+        lmap s [concat [notify_files] [list $enc]] {
+            dict getdef [::tacky::callinbox::notice $s user@test.example.com/res ""] file {}
+        }
+    } -result {{-file_kind picture} {-file_kind video -file_duration 61000} {-file_kind voice -file_duration 4200} {-file_kind file} {} {} {}}
+
 test notify-sealed-captcha-challenge-is-no-notice {a room's XEP-0158 challenge kept by the call tier tells nothing: it named the room as a person's chat (since 1.2.15)} \
     -body {
         set ch [j message -id c1 -from discuss@conference.example.com -to user@test.example.com/res {
@@ -459,6 +490,28 @@ test notify-catchup-alert-covers-the-words-of-a-spoiler-span {a backlog message 
         notify_catchup_done alice@example.com
         lmap a $::alerts {lindex $a 4}
     } -result [list "ending: \u2588\u2588\u2588" \u2588\u2588\u2588]
+
+test notify-says-the-kind-of-a-file {<Notify> names the message's file by a fixed word and its running time in milliseconds, live and after a catch-up, and says nothing of a spoiler's or of a message with none} \
+    {*}$notify_common -body {
+        set ::files {}
+        tacky listen notify <Notify> {apply {{ev} { lappend ::files [notify_file_of $ev] }}}
+        foreach m [notify_files] { $::_client conn feed $m }
+        set live $::files
+        # The same from an archive's walk, by the sweep of the unread rows.
+        set ::files {}
+        set ts [clock microseconds]
+        set i 0
+        $::_client message messagestore store [lmap att {
+            {url https://up.example.com/a.jpg mime image/jpeg}
+            {url https://up.example.com/b.ogg mime audio/ogg kind voice duration 4200}
+            {url https://up.example.com/c.bin mime application/zip}
+        } {
+            dict create timestamp [expr {$ts + [incr i]}] chat_jid bob@example.com from_jid bob@example.com/phone \
+                body [dict get $att url] attachments [list $att] server_id "" own_id "" raw_xml "" server_status ""
+        }]
+        notify_catchup_done bob@example.com
+        list $live $::files
+    } -result {{{picture none} {video 61000} {voice 4200} {file none} {none none} {none none}} {{picture none} {voice 4200} {file none}}}
 
 test notify-catchup-looking-silent {a backlog for a chat being looked at stays quiet} \
     {*}$notify_common -body {

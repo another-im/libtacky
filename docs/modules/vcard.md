@@ -69,7 +69,13 @@ these shapes:
 The order:
 
 1. Both cards are read when they are not held this session. An unreadable
-   vCard4 item, anything but item-not-found, stops the write.
+   vCard4 item, anything but item-not-found, stops the write, and so does
+   an unreadable vcard-temp, with one exception (since 1.5.0): a server
+   that refuses our own vcard-temp with service-unavailable or
+   feature-not-implemented does not offer it. The vCard4 item is then
+   written and read alone, and nothing is mirrored. `vcard get` with our own
+   address answers the item. Where the server offers no PEP either, both
+   are an error. The older methods below keep failing there.
 2. The vCard4 item `current` is published with `pubsub#access_model`
    `presence` (access `contacts`, the default) or `open` (`public`). With
    no `access` given, the last choice is kept. That choice is read off

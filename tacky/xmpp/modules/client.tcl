@@ -2119,7 +2119,18 @@ tacky::type tacky_client {
             }
             set stanza $addressed
         }
-        switch -- $tag {
+        # What fails on an error presence or message (a join refused) says
+        # its condition as what fails on an iq's answer does (fail.tcl
+        # refusal).
+        if {$tag in {message presence} && [dict getdef $stanza attrs type ""] eq "error"} {
+            ::tacky::xmpp::refusal::during $stanza $self HandleAddressed $stanza
+        } else {
+            $self HandleAddressed $stanza
+        }
+    }
+
+    method HandleAddressed {stanza} {
+        switch -- [dict get $stanza tag] {
             iq       { $iq feed $stanza }
             message  {
                 # Replace carbon wrappers with their inner forwarded
@@ -2402,6 +2413,7 @@ tacky::type tacky_client {
             -name [dict get $n name] -kind [dict get $n kind] -encrypted [dict get $n encrypted] -timestamp $at \
             -silent [dict get $n silent] -id [dict get $n id] -server_id [dict get $n server_id] \
             -mention [dict get $n mention] \
+            {*}[dict getdef $n file {}] \
             {*}[if {$unreadable ne ""} {list -unreadable $unreadable -quiet $quiet}]
     }
 

@@ -527,6 +527,85 @@ test vcard4-set-reads-our-item-before-writing {set before our item is known asks
         list $::err [v4_iq v4-pub]
     } -result {remote-server-timeout {}}
 
+# -- a server without vcard-temp (issue #153) --------------------------------
+
+# How often $kind (v4_iq) was written.
+proc v4_count {kind} {
+    set n 0
+    foreach iq [c.conn get_written] {
+        switch -- $kind {
+            temp-set { incr n [expr {[xsearch $iq -get @type] eq "set" && [xsearch $iq vCard -ns vcard-temp] ne ""}] }
+            v4-pub   { incr n [expr {[xsearch $iq pubsub publish -get @node] eq $::NODE4}] }
+        }
+    }
+    return $n
+}
+
+test vcard4-set-where-vcard-temp-is-not-offered {our vcard-temp refused service-unavailable or feature-not-implemented: set reads the vCard4 item, publishes it alone, mirrors nothing and answers the profile (issue #153)} \
+    {*}$v4_common \
+    -body {
+        set out {}
+        v4_error [v4_iq temp-get] service-unavailable
+        v4_own_info 1
+        v4_items [v4_iq v4-get] ""
+        foreach condition {service-unavailable feature-not-implemented} access {contacts public} fn {Ana Bea} {
+            c.conn clear
+            set ::got ""
+            c vcard set -fn $fn -access $access -command {apply {{p} { set ::got $p }}} -onerror {apply {{m} { set ::got [list error $m] }}}
+            v4_error [v4_iq temp-get] $condition
+            v4_answer [v4_iq v4-pub] result
+            lappend out [v4_count v4-pub] [v4_count temp-set] [v4_pick $::got {fn source access}]
+        }
+        lappend out [v4_pick [c vcard get] {fn fetched}]
+    } -result {1 0 {Ana vcard4 contacts} 1 0 {Bea vcard4 public} {Bea 1}}
+
+test vcard4-get-own-where-vcard-temp-is-not-offered {get with our own address goes on to the vCard4 item when vcard-temp is refused as not offered (issue #153)} \
+    {*}$v4_common \
+    -body {
+        v4_error [v4_iq temp-get] service-unavailable
+        v4_own_info 1
+        v4_items [v4_iq v4-get] ""
+        c.conn clear
+        set ::got ""
+        c vcard get -jid user@test.example.com -command {apply {{p} { set ::got $p }}} -onerror {apply {{m} { set ::got [list error $m] }}}
+        v4_error [v4_iq temp-get] service-unavailable
+        v4_items [v4_iq v4-get] [j vcard -ns $::NS4 { j fn { j text -body Ana } }]
+        v4_pick $::got {fn source fetched}
+    } -result {Ana vcard4 1}
+
+test vcard4-set-never-writes-over-an-unread-card {vcard-temp refused for another reason still stops set; and where vcard-temp is not offered, a vCard4 item that cannot be read, whatever the refusal, stops it too, also when an earlier refusal had passed for no item} \
+    {*}$v4_common \
+    -body {
+        set out {}
+        v4_error [v4_iq temp-get] service-unavailable
+        v4_own_info 1
+        v4_error [v4_iq v4-get] service-unavailable
+        foreach {temp v4} {forbidden "" remote-server-timeout "" internal-server-error ""
+                service-unavailable service-unavailable service-unavailable forbidden} {
+            c.conn clear
+            set ::err none
+            c vcard set -fn Ana -command {apply {{p} { set ::err ok }}} -onerror {apply {{m} { set ::err $m }}}
+            v4_error [v4_iq temp-get] $temp
+            if {$v4 ne ""} { v4_error [v4_iq v4-get] $v4 }
+            lappend out $::err [v4_count v4-pub] [v4_count temp-set]
+        }
+        set out
+    } -result {forbidden 0 0 remote-server-timeout 0 0 internal-server-error 0 0 service-unavailable 0 0 forbidden 0 0}
+
+test vcard4-set-where-no-profile-is-kept {neither vcard-temp nor PEP: set and get of our own address are errors that say so} \
+    {*}$v4_common \
+    -body {
+        v4_error [v4_iq temp-get] service-unavailable
+        v4_own_info 0
+        lmap call {{set -fn Ana -access public} {get -jid user@test.example.com}} {
+            c.conn clear
+            set ::err none
+            c vcard {*}$call -command {apply {{p} { set ::err ok }}} -onerror {apply {{m} { set ::err $m }}}
+            v4_error [v4_iq temp-get] service-unavailable
+            string match "*keeps no profile*" $::err
+        }
+    } -result {1 1}
+
 # -- profile visibility (since 1.2.1) ----------------------------------------
 
 # Answer every iq still open until none is: a node configuration form asked

@@ -2308,14 +2308,15 @@ test omemo-trust-before-the-key-is-refused {trusting a listed device whose key i
         c clear
         set refused [list \
             [::test::omemo::errcode {c omemo trust -jid $::test::omemo::ROMEO -device $::test::omemo::RDEV -state trusted}] \
-            [::test::omemo::errcode {c omemo trust -jid $::test::omemo::ROMEO -device $::test::omemo::RDEV -state trusted -blind 1}]]
+            [::test::omemo::errcode {c omemo trust -jid $::test::omemo::ROMEO -device $::test::omemo::RDEV -state trusted -blind 1}] \
+            [::test::omemo::errcode {c omemo trust -jid $::test::omemo::ROMEO -device $::test::omemo::RDEV -state untrusted -fingerprint abcd}]]
         set before [lindex [c omemo trust_list -jid $::test::omemo::ROMEO] 0]
         c omemo reset_sessions -jid $::test::omemo::ROMEO
         ::test::omemo::warm
         set row [lindex [c omemo trust_list -jid $::test::omemo::ROMEO] 0]
         list $refused [dict get $before pending] [dict get $row trust] [dict get $row verified] \
             [expr {[dict get $row fingerprint] ne ""}] [llength [c events <TrustChanged>]]
-    } -result {{{OMEMO TRUST_NO_KEY} {OMEMO TRUST_NO_KEY}} {} undecided 0 1 0}
+    } -result {{{OMEMO TRUST_NO_KEY} {OMEMO TRUST_NO_KEY} {OMEMO FINGERPRINT_MISMATCH}} {} undecided 0 1 0}
 
 # A refusal ahead of the key is kept and shown (issue #5, points 3 and 4):
 # trust_list reports it as `pending` while the trust is still undecided, the
@@ -3101,6 +3102,30 @@ test omemo-key-change-under-blind-trust-is-taken {under blind trust, with no dev
             [lmap e [c events <FingerprintChanged>] { expr {[dict get $e -fingerprint] eq [$::R2 fingerprint]} }] \
             [lmap e [c events <TrustChanged>] { dict get $e -state }] [dict get $d status]
     } -result {undecided 1 {} 1 {} ok}
+
+test omemo-trust-is-for-the-key-shown {trust with the fingerprint the user was shown is refused when blind trust has taken another key for the device since, whatever the state asked for, changing nothing and telling nothing; with the current one, in any spelling, it is taken (issue #154)} \
+    {*}$common -body {
+        ::test::omemo::up
+        ::test::omemo::romeoOffers legacy
+        ::test::omemo::warm
+        set shown [dict get [::test::omemo::romeoRow] fingerprint]
+        set ::R2 [omemo_peer $::test::omemo::ROMEO 4242]
+        ::test::omemo::romeoBundleIs $::R2
+        c clear
+        set refused [lmap how {{trusted} {trusted -blind 1} {untrusted} {undecided}} {
+            ::test::omemo::errcode {
+                c omemo trust -jid $::test::omemo::ROMEO -device 4242 -fingerprint $shown -state {*}$how
+            }
+        }]
+        set row [::test::omemo::romeoRow]
+        set still [list [dict get $row trust] [dict get $row verified] [llength [c events <TrustChanged>]]]
+        set now [dict get $row fingerprint]
+        c omemo trust -jid $::test::omemo::ROMEO -device 4242 -state trusted \
+            -fingerprint [string toupper [regsub -all {(.{8})} $now {\1 }]]
+        set row [::test::omemo::romeoRow]
+        list [lsort -unique $refused] [llength $refused] $still [expr {$now eq [$::R2 fingerprint]}] \
+            [dict get $row trust] [dict get $row verified]
+    } -result {{{OMEMO FINGERPRINT_MISMATCH}} 4 {undecided 0 0} 1 trusted 1}
 
 test omemo-compromised-device-heals-under-blind-trust {a device left compromised by a change made while blind trust did not decide is taken at its next bundle once it does again: undecided under the key it claims} \
     {*}$common -body {
