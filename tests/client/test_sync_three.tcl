@@ -161,3 +161,76 @@ test sync-three-beside-two-verified-devices-on-the-open-tier \
         } finally { set ::tacky_sync::UNREAD_GRACE_MS $grace }
         set out
     } -result {b-took-it b c-has A1/- blocked 1 c-over-it c:ac a-wrote a:ac c-has A1/A2 a {A1 B A2} b {A1 B A2} c {A1 B A2}}
+
+# An entry below a's horizon that a never saw: b's, written long ago, in an item
+# a and c refuse. c's copy goes over it before a writes in the bucket.
+foreach tier {open secret} {
+    test sync-three-an-old-entry-under-a-refused-item-is-kept-$tier \
+        {b, not verified, holds an entry of 120 days ago in a bucket whose horizon at a is 100 days ago; c, verified with a, puts its copy over b's, then a writes there: a's copy carries no gc, and once the user verified b the entry is on all three} \
+        {*}$::three::env -body {
+            foreach who {a b c} { ::three::up $who }
+            lassign [::three::keys 4] ka kb kc kx
+            ::three::verify a c
+            ::three::down b
+            ::three::put a $tier $ka A
+            set day [expr {86400 * 1000000}]
+            set now [clock microseconds]
+            set bid [::tacky_sync::BidOf tacky $ka]
+            set T [::c sync tier $tier]
+            dict set [info object namespace $T]::Buckets $bid gc [expr {$now - 100 * $day}]
+            [::dev_b sync tier $tier] own_set $kb OLD [expr {$now - 120 * $day}]
+            ::three::down c
+            ::three::up b
+            ::three::put b $tier $kx X
+            if {[string index [::three::bucket $tier $ka] 0] ne "b"} {
+                # The open tier: b waits for a's copy to be sealed to it.
+                ::three::down b
+                set grace $::tacky_sync::UNREAD_GRACE_MS
+                set ::tacky_sync::UNREAD_GRACE_MS 0
+                try { ::three::up b } finally { set ::tacky_sync::UNREAD_GRACE_MS $grace }
+            }
+            set out [list b-took-it [string index [::three::bucket $tier $ka] 0] a-knows [$T blocked $ka]]
+            ::three::up c
+            ::three::put c $tier $kc C
+            lappend out c-over-it [::three::bucket $tier $ka] a-knows [$T blocked $ka]
+            ::three::put a $tier $ka A2
+            lappend out a-over-it [::three::bucket $tier $ka] no-gc [$T OverUnread $bid]
+            ::three::verify a b; ::three::verify c b
+            foreach who {a b c} { ::three::down $who; ::three::up $who }
+            foreach who {a b c} { lappend out $who [::three::got $who $tier $kb] }
+            set out
+        } -result {b-took-it b a-knows 1 c-over-it c:ac a-knows 0 a-over-it a:ac no-gc 1 a OLD b OLD c OLD}
+}
+
+test sync-three-a-verification-answered-by-its-read-is-not-kept \
+    {the user verifies c on a while a's read runs, or with a offline, and nothing there is refused: an item b puts up later is not written over at the next word on our device list, only at a session's read} \
+    {*}$::three::env -body {
+        set out {}
+        foreach when {reading offline} dev {b c} {
+            set k [::three::keys 1]
+            foreach who {a b c} { ::three::up $who }
+            ::three::put a secret $k A
+            ::three::down a
+            set id [::three::dev $dev]
+            set jid $::three::ACC
+            if {$when eq "reading"} {
+                dict set ::three::Up a 1
+                ::c.conn fire_ready 0
+                ::c omemo SetTrust -jid $jid -device $id -state trusted
+                ::three::settle
+            } else {
+                ::c omemo SetTrust -jid $jid -device $id -state trusted
+                ::three::up a
+            }
+            set other [if {$dev eq "b"} {string cat c} else {string cat b}]
+            ::c omemo SetTrust -jid $jid -device [::three::dev $other] -state undecided
+            ::three::settle
+            ::three::put $other secret $k OTHER
+            lappend out $when [string index [::three::bucket secret $k] 0]
+            set was [llength $::three::Log]
+            ::c emit omemo <TrustList> -jid $jid -trustList {}
+            ::three::settle
+            lappend out [expr {[llength $::three::Log] - $was}]
+        }
+        set out
+    } -result {reading c 0 offline b 0}

@@ -277,7 +277,11 @@ newer one.
   not while an item left out so stands there and its signer is on the
   account's device list. An item of a device gone from the list, or that
   names no signer, is absent: nobody would ever put it right. Another
-  counted device's copy arriving ends it.
+  counted device's copy arriving ends it; this device's own copies of that
+  bucket still carry no `gc` for the 90 days (above), since that copy may
+  have gone up over the item as well. Where no counted device has anything
+  in the bucket, only the user ends it, by verifying the device that signed
+  it or taking it off the account's list.
 - Known and left: such a device's own older entry goes up over the item, so
   at its next session the bucket is its own and `blocked` says no more, though
   the newer entry of a device that has been away since is not in it. A Matrix
