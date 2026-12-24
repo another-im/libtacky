@@ -177,8 +177,8 @@ namespace eval ::test::gwup_int {
         wait_events [list \
             [list conn <State> -acc $ROMEO -state connected] \
             [list conn <State> -acc $JULIET -state connected] \
-            [list message <CatchupDone> -acc $ROMEO] \
-            [list message <CatchupDone> -acc $JULIET]]
+            [list message <CatchupDone> -acc $ROMEO -jid ""] \
+            [list message <CatchupDone> -acc $JULIET -jid ""]]
         set acc [tacky client $ROMEO]
         $acc omemo set_enabled -jid $JULIET -value 0
         $acc omemo set_enabled -jid 4242@[gw] -value 0

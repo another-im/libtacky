@@ -110,7 +110,7 @@ namespace eval ::test::component_lease_int {
         tacky account enable -acc $ROMEO
         wait_events {
             {conn <State> -acc romeo@example.local -state connected}
-            {message <CatchupDone> -acc romeo@example.local}
+            {message <CatchupDone> -acc romeo@example.local -jid ""}
         }
     }
 

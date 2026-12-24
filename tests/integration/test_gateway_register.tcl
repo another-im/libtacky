@@ -192,7 +192,7 @@ namespace eval ::test::gwreg_int {
         # (2026-11-07).
         wait_events {
             {conn <State> -acc romeo@example.local -state connected}
-            {message <CatchupDone> -acc romeo@example.local}
+            {message <CatchupDone> -acc romeo@example.local -jid ""}
         } 30000
         # A roster left from an earlier run starts clean.
         set acc [tacky client $ROMEO]

@@ -30,8 +30,8 @@ namespace eval ::test::album_int {
         wait_events [list \
             [list conn <State> -acc $ROMEO -state connected] \
             [list conn <State> -acc $JULIET -state connected] \
-            [list message <CatchupDone> -acc $ROMEO] \
-            [list message <CatchupDone> -acc $JULIET]]
+            [list message <CatchupDone> -acc $ROMEO -jid ""] \
+            [list message <CatchupDone> -acc $JULIET -jid ""]]
         # In the clear: the album's form is the plaintext one.
         [tacky client $ROMEO] omemo set_enabled -jid $JULIET -value 0
         [tacky client $JULIET] omemo set_enabled -jid $ROMEO -value 0

@@ -78,8 +78,8 @@ namespace eval ::test::muc_invite_int {
         wait_events {
             {conn <State> -acc romeo@example.local -state connected}
             {conn <State> -acc juliet@example.local -state connected}
-            {message <CatchupDone> -acc romeo@example.local}
-            {message <CatchupDone> -acc juliet@example.local}
+            {message <CatchupDone> -acc romeo@example.local -jid ""}
+            {message <CatchupDone> -acc juliet@example.local -jid ""}
         }
     }
 
@@ -541,7 +541,7 @@ namespace eval ::test::muc_invite_int {
             tacky account enable -acc test@example.local
             wait_events {
                 {conn <State> -acc test@example.local -state connected}
-                {message <CatchupDone> -acc test@example.local}
+                {message <CatchupDone> -acc test@example.local -jid ""}
             }
         } \
         -cleanup { ::test::muc_invite_int::cleanup } \

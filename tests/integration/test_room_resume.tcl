@@ -132,8 +132,8 @@ namespace eval ::test::room_resume {
         wait_events [list \
             [list conn <State> -acc $ME -state connected] \
             [list conn <State> -acc $OWNER -state connected] \
-            [list message <CatchupDone> -acc $ME] \
-            [list message <CatchupDone> -acc $OWNER]] 30000
+            [list message <CatchupDone> -acc $ME -jid ""] \
+            [list message <CatchupDone> -acc $OWNER -jid ""]] 30000
         foreach ev {<Remove> <Changed> <Item>} {
             [c $ME] bus subscribe ::test::room_resume chatlist:$ev \
                 [list ::test::room_resume::OnList $ev]
@@ -243,7 +243,7 @@ namespace eval ::test::room_resume {
         variable ME
         variable proxy
         until {[dict get [[c $ME] conn status] unacked] == 0} 15000 "acknowledged"
-        set seen [expect_events [list [list message <CatchupDone> -acc $ME]]]
+        set seen [expect_events [list [list message <CatchupDone> -acc $ME -jid ""]]]
         if {$slept} {
             # The machine slept (a laptop's lid, a paused VM as in the
             # interop runs): the wall clock is ahead of the monotonic one.

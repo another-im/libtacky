@@ -98,7 +98,7 @@ namespace eval ::test::omemo_int {
         tacky account enable -acc $TESTER
         wait_events {
             {conn <State> -acc test@example.local -state connected}
-            {message <CatchupDone> -acc test@example.local}
+            {message <CatchupDone> -acc test@example.local -jid ""}
         }
     }
 

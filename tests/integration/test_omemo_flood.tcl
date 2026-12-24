@@ -54,7 +54,7 @@ namespace eval ::test::omemo_flood_int {
             tacky account add -acc $acc -password $pass -domain $HOST -username $user
         }
         set seen [expect_events [list [list conn <State> -acc $acc -state connected] \
-            [list message <CatchupDone> -acc $acc]]]
+            [list message <CatchupDone> -acc $acc -jid ""]]]
         tacky account enable -acc $acc
         wait_expected $seen $TIMEOUT
         until {wait_call tacky omemo device_id -acc $acc} 0

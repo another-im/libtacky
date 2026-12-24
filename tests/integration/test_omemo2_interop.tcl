@@ -247,7 +247,7 @@ namespace eval ::test::omemo2_int {
         tacky account enable -acc $ME
         wait_events [list \
             [list conn <State> -acc $ME -state connected] \
-            [list message <CatchupDone> -acc $ME]] $TIMEOUT
+            [list message <CatchupDone> -acc $ME -jid ""]] $TIMEOUT
         set c [tacky client $ME]
         if {![waitFor {[$c omemo device_id] ne "" && [$c omemo device_id] != 0}]} {
             error "our OMEMO identity never came up"

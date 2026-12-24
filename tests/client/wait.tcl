@@ -83,31 +83,41 @@ proc wait_value {varName expected {timeout 6000}} {
 
 # -- waiting on tacky events -----------------------------------------------
 
-proc testwait::Counted {counter flag args} {
-    upvar #0 $counter n
-    if {[incr n -1] <= 0} { set $flag 1 }
+proc testwait::Counted {need flag spec args} {
+    upvar #0 $need left
+    if {![dict exists $left $spec]} return
+    dict incr left $spec -1
+    if {[dict get $left $spec] <= 0} { dict unset left $spec }
+    if {![dict size $left]} { set $flag 1 }
 }
 
-# Block until one event has arrived for each spec, e.g.
+# Block until each spec has had an event of its own, e.g.
 #   wait_events {{roster <Push>} {message <Sent>}}
+# A spec named twice waits for two. Two events of one spec never stand in for
+# another's: counted together, an account whose catch-up tells more than one
+# <CatchupDone> let a suite go on while the other's still ran.
 proc wait_events {specs {timeout 10000}} {
     if {![llength $specs]} return
 
     set flag [testwait::Flag]
-    set counter [testwait::Flag [llength $specs]]
+    # How many events each spec still needs, by its place in $specs.
+    set need [testwait::Flag {}]
     # The flag name doubles as the listen tag: unique per wait, so a nested
     # wait_events cannot unlisten the outer one's specs.
     set tag [namespace tail $flag]
 
-    foreach spec $specs {
+    foreach spec $specs { dict incr $need $spec }
+    foreach spec [dict keys [set $need]] {
         tacky listen -tag $tag {*}$spec \
-            [list ::testwait::Counted $counter $flag]
+            [list ::testwait::Counted $need $flag $spec]
     }
     try {
         testwait::Block $flag $timeout "events: $specs"
+    } on error {msg opts} {
+        return -options $opts "$msg (still missing: [dict keys [set $need]])"
     } finally {
         tacky unlisten $tag
-        unset -nocomplain $flag $counter
+        unset -nocomplain $flag $need
     }
 }
 

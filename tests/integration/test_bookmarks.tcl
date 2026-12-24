@@ -31,7 +31,7 @@ namespace eval ::test::bookmarks_int {
         tacky account enable -acc $ROMEO
         wait_events {
             {conn <State> -acc bmplain@example.local -state connected}
-            {message <CatchupDone> -acc bmplain@example.local}
+            {message <CatchupDone> -acc bmplain@example.local -jid ""}
         }
     }
 
@@ -156,7 +156,7 @@ namespace eval ::test::bookmarks_int {
 
             tacky bookmarks item -acc $ROMEO -jid $ROOM -name "Cut short"
             tacky account disable -acc $ROMEO
-            set seen [expect_events [list [list message <CatchupDone> -acc $ROMEO]]]
+            set seen [expect_events [list [list message <CatchupDone> -acc $ROMEO -jid ""]]]
             tacky account enable -acc $ROMEO
             wait_expected $seen $TIMEOUT
 

@@ -61,7 +61,7 @@ namespace eval ::test::push_int {
         # (2026-11-07).
         wait_events {
             {conn <State> -acc romeo@example.local -state connected}
-            {message <CatchupDone> -acc romeo@example.local}
+            {message <CatchupDone> -acc romeo@example.local -jid ""}
         } 30000
         waitPushSettled $ROMEO
     }

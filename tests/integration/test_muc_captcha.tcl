@@ -199,7 +199,7 @@ namespace eval ::test::muc_captcha_int {
             tacky account add -acc $acc -password ${user}pass -domain $HOST -username $user
             tacky account enable -acc $acc
             lappend waits [list conn <State> -acc $acc -state connected] \
-                [list message <CatchupDone> -acc $acc]
+                [list message <CatchupDone> -acc $acc -jid ""]
         }
         # The suites' budget, not wait_events' ten seconds: a rig that has
         # run the whole tree catches up slowly (2026-11-07).

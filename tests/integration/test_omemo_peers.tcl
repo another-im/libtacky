@@ -53,8 +53,8 @@ namespace eval ::test::omemo_peer_int {
         wait_events {
             {conn <State> -acc omemoa@example.local -state connected}
             {conn <State> -acc omemob@example.local -state connected}
-            {message <CatchupDone> -acc omemoa@example.local}
-            {message <CatchupDone> -acc omemob@example.local}
+            {message <CatchupDone> -acc omemoa@example.local -jid ""}
+            {message <CatchupDone> -acc omemob@example.local -jid ""}
         }
         # The announce trails catchup by several round-trips. Wait for our
         # own id, not just a non-empty list: the node still carries the ids
