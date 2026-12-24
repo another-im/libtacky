@@ -155,6 +155,15 @@ budget of new channels, `tacky_media_test_camera` reports the shared camera
 and `tacky_media_test_streams` a pc's frame counts; a pc's RTP counters are
 `tacky_media_pc_stats`'s.
 
+On Linux libwebrtc's PulseAudio module gets libpulse through
+`src/pulse_guard.cc` (the library is linked with `--wrap=dlsym`): the module
+waits without end, under its lock, for a stream to become ready, so one the
+sound server refused or failed hung libwebrtc's worker thread and every later
+call (issue #106). Such a stream now counts as started and moves nothing, and
+the device watch restarts it and says the device is lost.
+`test_contract_webrtc_pulse` plays it over a libpulse of its own
+(`tests/fakepulse.c`). Look at the guard again with every libwebrtc pin.
+
 `TACKY_MEDIA_WEBRTC_DUMMY_AUDIO=1` puts a null audio module in place of the
 platform's (`src/null_adm.cc`; a container has no sound server): one device
 each way, "null", which takes silence in and plays out on a 10 ms clock, as

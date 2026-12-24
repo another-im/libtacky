@@ -92,6 +92,7 @@
 #endif
 
 #include <dirent.h>
+#include <dlfcn.h>
 #include <poll.h>
 #include <signal.h>
 #include <pthread.h>
@@ -1735,6 +1736,76 @@ static void t_republish(void)
     B.xf_ctx = NULL;
 }
 
+/* libwebrtc's PulseAudio module against a libpulse of ours
+ * (webrtc/tests/fakepulse.c, found by the ctest's LD_LIBRARY_PATH; skipped
+ * without it): a microphone or speaker whose stream the sound server refuses
+ * or fails. The module waited for such a stream to become ready for ever,
+ * holding its lock, and with it libwebrtc's worker thread and the next call
+ * into this library: the backend never answered again after Leave (issue
+ * #106). Now the call goes on without the device, says it is lost, closes at
+ * once, and has audio again when the server lets the stream in. */
+static int pulse_lost(int from)
+{
+    int kinds = 0;
+    for (int i = from; i < g_nrec; i++)
+        if (g_rec[i].s == &A && g_rec[i].type == TACKY_MEDIA_EV_DEVICE_LOST) kinds |= 1 << g_rec[i].i1;
+    return (kinds & (1 << TACKY_MEDIA_DEVICE_CAPTURE)) && (kinds & (1 << TACKY_MEDIA_DEVICE_PLAYBACK));
+}
+
+static void t_pulse(void)
+{
+    void *lib = dlopen("libpulse.so.0", RTLD_NOW);
+    void (*set_mode)(int) = NULL;
+    void *sym = lib ? dlsym(lib, "fake_pulse_mode") : NULL;
+    memcpy(&set_mode, &sym, sizeof(sym));
+    if (!set_mode || getenv("TACKY_MEDIA_WEBRTC_DUMMY_AUDIO")) {
+        printf("  pulse: not with this libpulse (test_contract_webrtc_pulse runs it)\n");
+        return;
+    }
+    for (int mode = 1; mode <= 2; mode++) {
+        int from = g_nrec;
+        /* A hang is this test's failure: the process ends then. */
+        alarm(60);
+        set_mode(mode);
+        char id[16];
+        snprintf(id, sizeof(id), "pulse%d", mode);
+        g_pc = id;
+        tacky_media_peer_config c = local_cfg(0, TACKY_MEDIA_ROLE_OFFERER);
+        tacky_media_pc *a;
+        EQ(tacky_media_create_peer(A.b, id, &c, &a), TACKY_MEDIA_OK);
+        EQ(tacky_media_add_track(a, "mic", TACKY_MEDIA_AUDIO, TACKY_MEDIA_SENDRECV), TACKY_MEDIA_OK);
+        EQ(tacky_media_attach_audio(a, "mic", NULL), TACKY_MEDIA_OK);
+        B.callee = local_cfg(0, TACKY_MEDIA_ROLE_AUTO);
+        A.route = B.route = 1;
+        EQ(tacky_media_set_local_description(a, NULL, NULL), TACKY_MEDIA_OK);
+        CHECK(pump(20.0, both_up, from));
+        CHECK(pump(20.0, pulse_lost, from));
+        tacky_media_test_audio_side mic, spk;
+        EQ(tacky_media_test_audio(1, &mic), TACKY_MEDIA_OK);
+        EQ(tacky_media_test_audio(0, &spk), TACKY_MEDIA_OK);
+        CHECK(mic.beats == 0 && spk.beats == 0);
+        if (mode == 2) {
+            set_mode(0);
+            for (int i = 0; i < 200 && (mic.beats < 50 || spk.beats < 50); i++) {
+                settle(0.1);
+                EQ(tacky_media_test_audio(1, &mic), TACKY_MEDIA_OK);
+                EQ(tacky_media_test_audio(0, &spk), TACKY_MEDIA_OK);
+            }
+            CHECK(mic.beats >= 50 && spk.beats >= 50);
+        }
+        double t0 = now_s();
+        EQ(tacky_media_close_peer(a), TACKY_MEDIA_OK);
+        EQ(tacky_media_close_peer(tacky_media_peer(B.b, id)), TACKY_MEDIA_OK);
+        double took = now_s() - t0;
+        printf("  pulse: mode %d: both devices lost and said, %d and %d restarts, %llu and %llu beats, closed in %.3f s\n",
+               mode, mic.restarts, spk.restarts, (unsigned long long)mic.beats, (unsigned long long)spk.beats, took);
+        CHECK(took < 5.0);
+        A.route = B.route = 0;
+        alarm(0);
+    }
+    set_mode(0);
+}
+
 /* A video sender a renegotiation took away (the answer rejects its line):
  * the camera goes with it, and attaching again or moving to the screen is
  * an error that holds nothing open -- before, attach held the camera with
@@ -2575,7 +2646,7 @@ static const struct { const char *name; void (*fn)(void); } tests[] = {
     { "glare", t_glare }, { "repeat", t_repeat }, { "redact", t_redact }, { "logsink", t_logsink },
     { "callback", t_callback }, { "refused", t_refused },
 #ifdef TEST_WEBRTC_HOOKS
-    { "hooks", t_hooks }, { "republish", t_republish }, { "reap", t_reap }, { "screen_stop", t_screen_stop },
+    { "hooks", t_hooks }, { "republish", t_republish }, { "pulse", t_pulse }, { "reap", t_reap }, { "screen_stop", t_screen_stop },
     { "screen_camera_gone", t_screen_camera_gone }, { "muted", t_muted },
     { "audio_resume", t_audio_resume },
 #endif

@@ -166,6 +166,17 @@ if(TACKY_MEDIA_BUILD_TESTS)
     add_test(NAME test_contract_webrtc COMMAND test_contract_webrtc)
     set_tests_properties(test_contract_webrtc PROPERTIES TIMEOUT 300
       ENVIRONMENT TACKY_MEDIA_WEBRTC_DUMMY_AUDIO=1)
+    # Its `pulse` test, over libwebrtc's own PulseAudio module and a libpulse
+    # whose streams fail (webrtc/tests/fakepulse.c).
+    if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+      add_library(fakepulse SHARED ${PROJECT_SOURCE_DIR}/webrtc/tests/fakepulse.c)
+      set_target_properties(fakepulse PROPERTIES OUTPUT_NAME pulse SOVERSION 0
+        LIBRARY_OUTPUT_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}/fakepulse)
+      target_link_libraries(fakepulse PRIVATE Threads::Threads)
+      add_test(NAME test_contract_webrtc_pulse COMMAND test_contract_webrtc pulse)
+      set_tests_properties(test_contract_webrtc_pulse PROPERTIES TIMEOUT 180
+        ENVIRONMENT_MODIFICATION "LD_LIBRARY_PATH=path_list_prepend:${CMAKE_CURRENT_BINARY_DIR}/fakepulse")
+    endif()
   endif()
 
   # The shared library through the header alone, once per implementation.
