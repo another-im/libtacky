@@ -8481,7 +8481,9 @@ tacky::type tacky_muc {
     # stamp; only from a room we know (joined, bookmarked or followed), not
     # for a room we are in (its message reaches us anyway; Prosody's module
     # sends them regardless), a hidden room, or one already told. Nothing is
-    # stored: the message itself comes with the room's history.
+    # stored: the message itself comes with the room's history. Only a copy
+    # from a channel of a MUX room of ours is filed and told as a message is
+    # (since 1.5.0): nobody joins such a channel to read it.
 
     method OnMentionNotification {stanza} {
         set n [::tacky::mucmention::parse $stanza]
@@ -8492,10 +8494,19 @@ tacky::type tacky_muc {
         set room [jid norm [dict get $n room]]
         if {[info exists Hidden($room)]} return
         if {[info exists Rooms($room)] && [dict get $Rooms($room) joined]} return
+        # A MUX room's channel: no history brings the message at a join, this
+        # copy is the message itself (mux.tcl MentionCopy).
+        if {[$client has mux] && [$client mux MentionCopy $room $stanza $n]} return
         if {[catch {$client message IsKnownRoom $room} known] || !$known} {
             $self Stranger [xsearch $stanza -get @from] $stanza
             return
         }
+        $self TellMention $room $n
+    }
+
+    # <Mentioned> for the notification N (mucmention.tcl's parse) of ROOM,
+    # once. mux.tcl's too, for a copy it could not file.
+    method TellMention {room n} {
         set inner [dict get $n message]
         set id ""
         foreach sid [xsearch $inner stanza-id -ns urn:xmpp:sid:0] {

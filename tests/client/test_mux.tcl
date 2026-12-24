@@ -3294,4 +3294,167 @@ test mux-a-converted-room-s-level-is-set-when-the-room-answers \
         lappend r [levels_set] [llength [dict get $::seen subscriptions]]
     } -result {{} 1 mentions mentions 2}
 
+# -- a mention's copy (mux-0 §8, since 1.5.0) -------------------------------------------
+
+# What the service sends a member subscribed at `mentions` for a message that
+# names it, from channel CH, stanza-id SID (component/mucsub.tcl MentionCopy).
+proc mention_copy {ch sid {more ""} {stamp 2026-12-24T17:00:00Z}} {
+    ::tacky::core::xml::parse "<message xmlns='jabber:client' from='$ch' to='user@test.example.com' id='mucsub-0a1b2c3d4e5f-1'><mentions xmlns='urn:xmpp:mmn:0'><forwarded xmlns='urn:xmpp:forward:0'><delay xmlns='urn:xmpp:delay' stamp='$stamp'/><message xmlns='jabber:client' type='groupchat' from='$ch/Juliet' to='$ch' id='m-$sid'><body>Bob: yes</body><mention xmlns='urn:xmpp:mentions:0' occupantid='dd72603dXh3o'/><occupant-id xmlns='urn:xmpp:occupant-id:0' id='occ-juliet'/><nick xmlns='http://jabber.org/protocol/nick'>Juliet</nick><stanza-id xmlns='urn:xmpp:sid:0' by='$ch' id='$sid'/><x xmlns='http://jabber.org/protocol/muc#user'><item jid='juliet@example.org'/></x></message></forwarded></mentions>$more</message>"
+}
+# A member of the room, ::channels what it lists; what is told in ::told.
+proc mention_env {} {
+    follow_env
+    # (the room vouches for its stanza-ids and occupant ids, as the service does)
+    on info [list apply {{was iq p} {
+        set a [{*}$was $iq $p]
+        if {[lindex $a 0] ne "result"} { return $a }
+        set q [lindex $a 1]
+        foreach f {urn:xmpp:sid:0 urn:xmpp:occupant-id:0} { dict lappend q children [j feature -var $f] }
+        list result $q
+    }} [dict get $::handlers info]]
+    call room -jid $::ROOM
+    c mux NoteMember $::ROOM
+    fake_run
+    set ::seen {}
+    set ::told {}
+    foreach {e k} {<New> -message <Mentioned> -body <Blocked> -from} {
+        tacky listen message $e [list apply {{e k a} { lappend ::told [list $e [dict getdef $a $k ""]] }} $e $k]
+    }
+}
+proc mention_run {} { for {set i 0} {$i < 5} {incr i} { fake_run; update } }
+# {CHAT BODY MENTIONS_ME SERVER_ID} of each <New>, any other event as told.
+proc mention_told {} {
+    set t $::told
+    set ::told {}
+    concat {*}[lmap e $t {
+        if {[lindex $e 0] ne "<New>"} { list $e } else {
+            set m [lindex $e 1]
+            list [list [dict get $m chat_jid] [dict get $m content body] [dict get $m mentions_me] [dict get $m server_id]]
+        }
+    }]
+}
+
+foreach {how asks what} {
+    listed   0 {that this device has in the room's list}
+    followed 0 {followed over MUC/Sub}
+    unknown  1 {this device has never heard of, for which the room is asked once}
+} {
+    test mux-a-mention's-copy-is-filed-and-told-as-a-message-$how \
+        "the copy from a channel of our room $what: a <New> of the channel's chat that names us, by the room's stanza-id, no <Mentioned> beside it; the same copy again is nothing" \
+        {*}$m2_env -body {
+            mention_env
+            if {$how ne "unknown"} { c mux KeepChannel $DEV [list room $ROOM kind text] }
+            if {$how eq "followed"} { c mucsub Put $DEV me messages }
+            set known [expr {[c mux ChannelOf $DEV] ne ""}]
+            c.conn feed [mention_copy $DEV s-1]
+            mention_run
+            set out [list $known [llength [dict getdef $::seen pubsub {}]] [mention_told]]
+            c.conn feed [mention_copy $DEV s-1]
+            mention_run
+            lappend out [mention_told]
+        } -result [list [expr {$how ne "unknown"}] $asks [list [list $DEV?join {Bob: yes} 1 s-1]] {}]
+}
+
+test mux-a-mention's-copy-from-elsewhere-files-nothing \
+    {a copy from a channel the room does not list (asked once, not again within the minute), from a channel of a room we are no member of, from another service, and one whose forwarded message is another channel's: nothing filed or told} \
+    {*}$m2_env -body {
+        mention_env
+        set out {}
+        foreach ch [list proj.ghost@$SVC proj.ghost@$SVC other.dev@$SVC proj.dev@evil.example] {
+            c.conn feed [mention_copy $ch s-1]
+            mention_run
+            lappend out [llength [dict getdef $::seen pubsub {}]] [mention_told]
+        }
+        set st [mention_copy $DEV s-2]
+        c.conn feed [::tacky::core::xml::parse [string map [list "from=\"$DEV/Juliet\"" "from=\"proj.notes@$SVC/Juliet\"" "from='$DEV/Juliet'" "from='proj.notes@$SVC/Juliet'"] \
+            [::tacky::core::xml::write $st]]]
+        mention_run
+        lappend out [mention_told]
+        c mux SetMember $ROOM ""
+        c.conn feed [mention_copy $DEV s-3]
+        mention_run
+        lappend out [mention_told]
+    } -result {1 {} 1 {} 1 {} 1 {} {} {}}
+
+proc mention_stamp {us {form %Y-%m-%dT%H:%M:%SZ}} { clock format [expr {$us / 1000000}] -format $form -gmt 1 }
+# The bodies' stanza-ids of the channel's rows by time, and the times.
+proc mention_rows {} {
+    set db [[c store] db]
+    $db eval {SELECT server_id, timestamp FROM chat_message WHERE chat_jid=$::DEV||'?join' AND kind='message' ORDER BY timestamp}
+}
+
+test mux-a-late-mention's-copy-is-filed-at-its-time \
+    {a copy that waited for us is filed at the stamp of its <forwarded/>, on our clock (the server's two minutes behind), under a newer row that was there, two of one second in the order they came; one held while the room is asked for its channels too; one just given, or stamped later than now, is filed as it arrives} \
+    {*}$m2_env -body {
+        mention_env
+        tacky_kept_server_offset -120000000 c
+        set now [clock microseconds]
+        set hour [expr {$now - 3600000000}]
+        # on the server's clock
+        set stamp [mention_stamp [expr {$hour - 120000000}]]
+        set out {}
+        c.conn feed [mention_copy $DEV s-now "" [mention_stamp [expr {$now - 120000000}]]]
+        mention_run
+        c.conn feed [mention_copy $DEV s-early "" $stamp]
+        c.conn feed [mention_copy $DEV s-early2 "" $stamp]
+        c.conn feed [mention_copy $DEV s-later "" [mention_stamp [expr {$now + 3600000000}]]]
+        mention_run
+        set second [expr {$hour / 1000000}]
+        foreach {sid ts} [mention_rows] {
+            lappend out $sid [expr {$ts / 1000000 == $second ? "then" : abs($ts - $now) < 60000000 ? "now" : $ts - $now}]
+        }
+        set out
+    } -result {s-early then s-early2 then s-now now s-later now}
+
+test mux-a-mention's-copy-that-waits-is-not-lost \
+    {a channel the room did not list a moment ago: the next copy from it waits for the minute to end, is asked for again and filed; when the room refuses its list, a copy is asked for once more after a minute, and told as <Mentioned> when that is refused too; a new session asks at once for what the last one left} \
+    {*}$m2_env -body {
+        tacky::clock freeze
+        try {
+            mention_env
+            set out {}
+            set asked {{} { llength [dict getdef $::seen pubsub {}] }}
+            set new proj.new@$SVC
+            c.conn feed [mention_copy proj.ghost@$SVC s-0]
+            mention_run
+            lappend ::channels $new
+            c.conn feed [mention_copy $new s-1]
+            mention_run
+            lappend out [apply $asked] [mention_told]
+            tacky::clock advance 60000
+            mention_run
+            lappend out [apply $asked] [mention_told]
+            # refused, twice
+            set list [dict get $::handlers pubsub]
+            on pubsub {apply {{iq p} { list error internal-server-error }}}
+            tacky::clock advance 60000
+            c.conn feed [mention_copy proj.other@$SVC s-2]
+            mention_run
+            lappend out [apply $asked] [mention_told]
+            tacky::clock advance 60000
+            mention_run
+            lappend out [apply $asked] [mention_told]
+            # left by a session, taken up by the next
+            tacky::clock advance 60000
+            c.conn feed [mention_copy proj.other@$SVC s-3]
+            mention_run
+            on pubsub $list
+            lappend ::channels proj.other@$SVC
+            c bus publish <Ready>
+            mention_run
+            lappend out [mention_told]
+        } finally { tacky::clock thaw }
+        set out
+    } -result [list 1 {} 2 [list [list proj.new@$SVC?join {Bob: yes} 1 s-1]] 3 {} 4 {{<Mentioned> {Bob: yes}}} \
+        [list [list proj.other@$SVC?join {Bob: yes} 1 s-3]]]
+
+test mux-our-own-mention's-copy-does-not-name-us \
+    {the copy of a message of our own that names us (the service marks it <no-push kind='own'/>) is filed and counts as no mention} \
+    {*}$m2_env -body {
+        mention_env
+        c.conn feed [mention_copy $DEV s-1 "<no-push xmlns='https://ns.another.im/hints/0' kind='own'/>"]
+        mention_run
+        mention_told
+    } -result [list [list $DEV?join {Bob: yes} 0 s-1]]
+
 cleanupTests
