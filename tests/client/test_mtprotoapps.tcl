@@ -455,7 +455,7 @@ test webapp-the-browser-workers-client-answers-them {a client of the browser wor
         $::_client conn configure -bound-jid user@test.example.com/res
         $::_client conn fire_ready 0
     wa_gateway gw.example 1
-    }] -body {
+    }] -constraints mtprotoBuilt -body {
         list [$::_client has mtproto] [$::_client has mtprotoapps] {*}[wa_route]
     } -result {0 1 webapp-open ok ok ok ok 1 {TACKY TIER}}
 

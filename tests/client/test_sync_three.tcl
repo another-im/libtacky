@@ -120,7 +120,7 @@ foreach tier {open verified secret} {
 foreach list {listed unlisted} {
     test sync-three-the-openpgp-key-$list \
         {b wrote over the bucket of a's OpenPGP key: whether c makes a key of its own, the account's key list there or gone} \
-        {*}$::three::env -body {
+        {*}$::three::env -constraints openpgpBuilt -body {
             set key openpgp-secret
             ::three::up a
             ::c setting set -key openpgp_enabled -value 1

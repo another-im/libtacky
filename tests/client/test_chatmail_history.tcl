@@ -130,6 +130,9 @@ proc ::hs::talk {} {
     c message send -chat [bob] -body "hi bob"
     ::mf::pump
     set ::hs::from [llength $::mf::Mails]
+    # When the archive begins: one time for every query of it. (Taken at each
+    # query, it moved by a second under a walk one run in twenty-five.)
+    set ::hs::Base [expr {[clock seconds] - 3600}]
     for {set i 1} {$i <= $::hs::N} {incr i} {
         c message send -chat [bob] -body "a$i"
         ::mf::pump
@@ -183,7 +186,7 @@ proc ::hs::archive {} {
         }
         lappend out [j result -ns urn:xmpp:mam:2 -id arch[incr n] {
             j forwarded -ns urn:xmpp:forward:0 {
-                j delay -ns urn:xmpp:delay -stamp [clock format [expr {[clock seconds] - 3600 + $n}] \
+                j delay -ns urn:xmpp:delay -stamp [clock format [expr {$::hs::Base + $n}] \
                     -format "%Y-%m-%dT%H:%M:%SZ" -timezone :UTC]
                 j #as-is [dict replace $st ns jabber:client]
             }

@@ -340,7 +340,7 @@ test chatsync-the-old-list-is-retracted-after-the-move-and-when-put-back \
 
 test chatsync-every-moved-types-old-node-is-deleted-by-a-device-moved-before \
     {a device that moved every list before (sync_moved:<type>) and never deleted deletes each old node at its tier's read: mute, chatpins, chatunread, folders on the open tier, autofetch-senders, omemo-chats, omemo-trust, matrix-verified on the verified one, matrix-secrets on the secret one; never drafts-keys/0 or the bookmarks} \
-    {*}$csp_env -body {
+    {*}$csp_env -constraints olmBuilt -body {
         csp_up
         set nodes {
             mute https://ns.another.im/mute/0 chatpin https://ns.another.im/chatpins/0

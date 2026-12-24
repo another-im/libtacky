@@ -329,7 +329,7 @@ test sync-old-another-device-s-word-lets-the-delete-go {this device's marker wai
     } -result {0 {} 1 delete}
 
 test sync-old-no-matrix-seeds-are-made-over-ones-not-readable {matrix-secrets/0 holds the account's seeds, signed by an own device not verified here, and no master key is known: this device makes none and is not moved, session after session; once the user verifies that device it takes the account's seeds} \
-    {*}$so_env -body {
+    {*}$so_env -constraints olmBuilt -body {
         set o [so_other]
         so_up
         set node https://ns.another.im/matrix-secrets/0
@@ -481,7 +481,7 @@ proc so_all {} {
 }
 
 test sync-old-a-1.3.11-device-keeps-every-list {a device of 1.3.11 updated straight to this version, beside a phone still on 1.3.11: a first session whose old nodes cannot be read moves and deletes nothing; the next reads each of the nine once, keeps what it had and takes what the phone added, puts all of it into the store and marks it, and only then do the nodes go; another start changes nothing} \
-    {*}$so_env -body {
+    {*}$so_env -constraints olmBuilt -body {
         [$::_client cget -owner] setting set -key matrix_e2e_enabled -value 1
         $::_client matrix OnSetting matrix_e2e_enabled 1
         set o [so_other]

@@ -1955,7 +1955,7 @@ proc chatlist_change {i} {
 
 test chatlist-get-is-the-rows-made-alone \
     {after each of a random run of changes (messages, roster, bookmarks, presence, caps, mood, activity, nicks, mutes, reactions, thread reads, gateways), every row `get` gives is the row made alone, field by field} \
-    {*}$chatlist_common \
+    {*}$chatlist_common -constraints {mtprotoBuilt olmBuilt} \
     -body {
         set seed [clock seconds]
         expr {srand($seed)}
