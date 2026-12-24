@@ -583,6 +583,7 @@ tacky::type tacky_muxvoice {
         # Out of the room, or the channel gone: out of its call at once,
         # not when the service's reconciliation drops us (OutOfRoom).
         $client bus subscribe $self mux:<Left> [mymethod OnRoomLeft]
+        $client bus subscribe $self mux:<VoiceSealed> [mymethod OnVoiceSealed]
         $client bus subscribe $self mux:<RoomChanged> [mymethod OnRoomChanged]
         $client bus subscribe $self mux:<ChannelsChanged> [mymethod OnChannelsChanged]
         $client bus subscribe $self muc:<Left> [mymethod OnMucLeft]
@@ -1587,6 +1588,12 @@ tacky::type tacky_muxvoice {
             catch {set keep [$client mux ChannelOf $jid]}
             if {$keep eq "" || [dict getdef $keep room ""] ne $room} { set keep [dict create room $room] }
             dict set keep kind voice
+            # The clear mark on a voice channel, in its requirements or as a
+            # feature: kept as the contradiction it is (mux Pin).
+            set mark $::tacky::mux::NS_CLEAR
+            if {$mark in $features || $mark in [xsearch $stanza query -ns $NS_INFO x field value -gather body]} {
+                dict set keep requires [list {*}[dict getdef $keep requires {}] $mark]
+            }
             catch {$client mux KeepChannel $jid $keep}
         }
         return $info
@@ -1837,6 +1844,12 @@ tacky::type tacky_muxvoice {
             $self Failed $jid no-e2ee "the voice channel encrypts its media in a way this device cannot yet ($e2ee)"
             return
         }
+        # A voice channel that ever carried the clear mark: no voice goes
+        # without media encryption, also when the user allows a downgrade.
+        if {$e2ee eq "none" && ![catch {$client mux VoiceSealed $jid} sealed] && $sealed} {
+            $self Failed $jid no-e2ee "the voice channel says it is not encrypted; no voice goes without media encryption"
+            return
+        }
         # The pin (mux-voice-0 §9): never below the strongest mode the
         # channel was seen with unless the user chose to; a stronger one
         # is the pin from now on.
@@ -1880,6 +1893,17 @@ tacky::type tacky_muxvoice {
             dict set Calls $jid kp [::tacky::crypto::generate_keypair]
         }
         $self JoinNow $jid $n
+    }
+
+    # The clear mark appeared on a voice channel we are in, or joining,
+    # without frame encryption: out of it.
+    method OnVoiceSealed {args} {
+        set jid [dict get $args -jid]
+        if {[$self ModeOf $jid] ne "none"} return
+        if {[dict exists $Sess $jid] || ([dict exists $Calls $jid] && [dict get $Calls $jid state] ne "asking")} {
+            jlog warn "muxvoice: $jid says it is not encrypted; left"
+            $self LeaveVerb -jid $jid
+        }
     }
 
     method JoinNow {jid n} {
