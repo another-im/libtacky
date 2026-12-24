@@ -6065,6 +6065,31 @@ tacky::type tacky_messagestore {
             ORDER BY timestamp ASC LIMIT 1}
     }
 
+    # The stored rows with an archive id a page of $chatJid can go on from,
+    # as a flat {serverId timestamp ...} from the edge inwards, $limit of
+    # them at most: $dir `older` the oldest at or after $ts and up, `newer`
+    # the newest at or before it and down; no further than the nearest hole,
+    # beyond which the rows are not one run (mam.tcl EdgeOf).
+    method cursorRows {chatJid dir ts limit} {
+        set ts [Int $ts]
+        if {$dir eq "older"} {
+            set hole [One $db {SELECT MIN(timestamp) FROM chat_message WHERE account_id=$account
+                AND chat_jid=$chatJid AND kind='hole' AND timestamp > $ts}]
+            if {$hole eq ""} { set hole 9223372036854775807 }
+            return [$db eval {SELECT server_id, timestamp FROM chat_message WHERE account_id=$account
+                AND chat_jid=$chatJid AND kind='message' AND server_id != ''
+                AND timestamp >= $ts AND timestamp < $hole
+                ORDER BY timestamp ASC LIMIT $limit}]
+        }
+        set hole [One $db {SELECT MAX(timestamp) FROM chat_message WHERE account_id=$account
+            AND chat_jid=$chatJid AND kind='hole' AND timestamp < $ts}]
+        if {$hole eq ""} { set hole -1 }
+        $db eval {SELECT server_id, timestamp FROM chat_message WHERE account_id=$account
+            AND chat_jid=$chatJid AND kind='message' AND server_id != ''
+            AND timestamp <= $ts AND timestamp > $hole
+            ORDER BY timestamp DESC LIMIT $limit}
+    }
+
     # A chat's stored archive ids strictly below $ts, newest first, at
     # most $limit, as a flat {serverId timestamp ...} list: the rows a
     # catch-up may continue after when the archive no longer knows the one

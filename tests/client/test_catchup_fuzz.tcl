@@ -69,4 +69,57 @@ test catchup-fuzz-walks-from-a-stamp-lose-nothing {with sleeps, lost sends and r
     list $lost [expr {$walks > 0}]
 } -result {{} 1}
 
+# Openfire's archive: a page is `id past the cursor, ordered by the
+# millisecond, the first N`, so a page's end inside a burst left out a
+# message with a lower id than the last one's, and the walk after the last
+# never had it (mam.tcl PageEdge): the account's messages and a room's,
+# with no hole left. Seeds that lost some before.
+test catchup-fuzz-an-archive-of-milliseconds-loses-nothing {with an archive that gives one millisecond's messages in any order, the seeds that lost messages at a page's edge lose none} -body {
+    ::catchupFuzz::losses {1 4 28 42 67 101 141 162 304 328} {-ms 1}
+} -result {}
+
+# What the overlap costs: 100 messages a minute apart come in as many pages
+# as they fill, each page's edge read twice; a burst of 100 in at most
+# twice the pages.
+test catchup-fuzz-an-archive-of-milliseconds-is-read-once {the walk through such an archive repeats a message a page, and through a burst at most half of each page} -body {
+    set out {}
+    set ::acc $::ACC
+    foreach step {60000000 100} {
+        set ::sim::now 1767225600000000
+        set archive {}
+        for {set i 1} {$i <= 100} {incr i} {
+            lappend archive [dict create id s$i ts [incr ::sim::now $step] peer a@x]
+        }
+        set tenv [tacky_env -mock conn -account $::ACC]
+        uplevel #0 [dict get $tenv -setup]
+        set ::sim::force {-ms 1}
+        ::sim::reset 1
+        set ::sim::archive $archive
+        set after ""
+        set asked 0
+        set seen {}
+        while 1 {
+            incr asked
+            set ::gotPage ""
+            $::_client mam query -max 20 {*}[if {$after ne ""} {list -after $after}] \
+                -command {apply {{r} { set ::gotPage $r }}}
+            set iq [tacky_mam_last]
+            lassign [::sim::selectPage 0 [::sim::parseQuery $iq]] _ page complete
+            tacky_mam_answer $iq [lmap m $page {
+                j result -ns urn:xmpp:mam:2 -id [dict get $m id] {
+                    j forwarded -ns urn:xmpp:forward:0 {
+                        j delay -ns urn:xmpp:delay -stamp [::sim::stamp [dict get $m ts]]
+                    }
+                }
+            }] [expr {$complete ? "true" : "false"}]
+            foreach m $page { lappend seen [dict get $m id] }
+            if {[dict get $::gotPage complete] || $asked > 50} break
+            set after [dict get $::gotPage last]
+        }
+        uplevel #0 [dict get $tenv -cleanup]
+        lappend out $asked [llength [lsort -unique $seen]] [expr {[llength $seen] <= ($step > 1000000 ? 106 : 200)}]
+    }
+    set out
+} -result {6 100 1 9 100 1}
+
 cleanupTests

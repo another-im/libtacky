@@ -355,4 +355,64 @@ test mam-query-by-ids-fails-where-the-archive-lacks-extended \
             [dict get $::got messages]
     } -result {room@muc.example.com {} 1 feature-not-implemented {}}
 
+# A page of an archive that orders one millisecond's messages as it likes
+# (Openfire: `id > after ORDER BY time LIMIT max`): $rows is {id stamp ...}
+# in the page's order. Answers {first last complete} as the caller has it.
+proc mam_page {rows complete args} {
+    c configure -jid user@test.example.com/res
+    set ::got NEVER
+    c mam query -to room@muc.example.com {*}$args -command {apply {{r} { set ::got $r }}}
+    set req [lindex [c.conn get_written] end]
+    set qid [xsearch $req query -ns urn:xmpp:mam:2 -get @queryid]
+    foreach {id stamp} $rows {
+        c.conn feed [j message -from room@muc.example.com {
+            j result -ns urn:xmpp:mam:2 -queryid $qid -id $id {
+                j forwarded -ns urn:xmpp:forward:0 {
+                    j delay -ns urn:xmpp:delay -stamp 2026-12-24T06:09:$stamp
+                }
+            }
+        }]
+    }
+    c.conn feed [j iq -type result -from room@muc.example.com -id [xsearch $req -get @id] {
+        j fin -ns urn:xmpp:mam:2 -complete $complete {
+            j set -ns http://jabber.org/protocol/rsm {
+                j first -body [lindex $rows 0]
+                j last -body [lindex $rows end-1]
+            }
+        }
+    }]
+    list [dict get $::got first] [dict get $::got last] [dict get $::got complete]
+}
+
+test mam-page-of-milliseconds-goes-on-from-inside \
+    {an archive that stamps milliseconds is paged on from a message a second from the page's edge, not from the edge, whose millisecond may hold one left out: `last` forwards, `first` backwards} \
+    {*}$mam_common -body {
+        set rows {1 01.000Z 2 02.500Z 3 03.500Z 4 05.100Z 6 05.101Z}
+        list [mam_page $rows false -max 5] [mam_page $rows false -max 5 -before ""]
+    } -result {{1 3 0} {2 6 0}}
+
+test mam-page-of-a-burst-goes-on-from-its-middle \
+    {of a page written within one second the middle is gone on from, or the nearest of another millisecond; one all of one millisecond keeps its edge} \
+    {*}$mam_common -body {
+        list [mam_page {1 05.001Z 2 05.001Z 3 05.002Z 4 05.003Z 6 05.003Z} false -max 5] \
+            [mam_page {1 05.001Z 2 05.002Z 3 05.003Z 4 05.003Z 6 05.003Z} false -max 5] \
+            [mam_page {1 05.003Z 2 05.003Z 4 05.003Z} false -max 3]
+    } -result {{1 3 0} {1 2 0} {1 4 0}}
+
+test mam-full-page-of-milliseconds-is-not-complete \
+    {a full page an archive of milliseconds calls complete is gone on from once more, as `complete` counts only the ids after its last; one with room to spare is complete} \
+    {*}$mam_common -body {
+        list [mam_page {1 01.000Z 2 03.003Z 4 05.003Z} true -max 3] \
+            [mam_page {1 01.000Z 2 03.003Z 4 05.003Z} true -max 4]
+    } -result {{1 2 0} {1 2 1}}
+
+test mam-page-of-any-other-archive-is-as-it-came \
+    {pages stamped in microseconds or whole seconds, of one message, or found by a search keep their edges} \
+    {*}$mam_common -body {
+        list [mam_page {1 01.000001Z 2 03.003000Z 4 05.003002Z} true -max 3] \
+            [mam_page {1 01Z 2 03Z 4 05Z} true -max 3] \
+            [mam_page {4 05.003Z} true -max 1] \
+            [mam_page {1 01.000Z 2 03.003Z 4 05.003Z} true -max 3 -fulltext x -field-var withtext]
+    } -result {{1 4 1} {1 4 1} {4 4 1} {1 4 1}}
+
 cleanupTests

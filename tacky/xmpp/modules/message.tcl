@@ -14220,14 +14220,16 @@ tacky::type tacky_message {
         set mamArgs [list -max $limit]
         set cursorId ""
         if {$before ne ""} {
-            set cursorId [$messagestore cursorServerId $chatJid before $before]
+            set cursorId [$self StoredEdge $chatJid older $before $limit \
+                [$messagestore cursorServerId $chatJid before $before]]
             if {$cursorId ne ""} {
                 lappend mamArgs -before $cursorId
             } else {
                 lappend mamArgs -end [FormatTimestampISO [$self ToServerClock $before]] -before ""
             }
         } elseif {$after ne ""} {
-            set cursorId [$messagestore cursorServerId $chatJid after $after]
+            set cursorId [$self StoredEdge $chatJid newer $after $limit \
+                [$messagestore cursorServerId $chatJid after $after]]
             if {$cursorId ne ""} {
                 lappend mamArgs -after $cursorId
             } else {
@@ -14249,6 +14251,18 @@ tacky::type tacky_message {
             $attempt $scope 1]]
 
         $client mam queryChat $chatJid {*}$mamArgs
+    }
+
+    # The stored id a page of $limit goes on from $dir of $ts, whose row is
+    # $sid's: in an archive that gives one millisecond's messages in any
+    # order, one further inside what is stored, at most half a page, so what
+    # an earlier page left out at that edge is brought (mam.tcl PageEdge).
+    method StoredEdge {chatJid dir ts limit sid} {
+        if {$sid eq "" || ![string is integer -strict $limit] || $limit < 2} { return $sid }
+        set archive [if {[IsRoomChatJid $chatJid]} {regsub {\?join$} $chatJid {}}]
+        set rows [$messagestore cursorRows $chatJid $dir $ts [expr {$limit / 2 + 1}]]
+        if {[lindex $rows 0] ne $sid} { return $sid }
+        $client mam EdgeOf $archive $rows
     }
 
     # A page paged back into ($before: the stamp its cursor is at or above,
