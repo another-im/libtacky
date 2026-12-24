@@ -49,7 +49,8 @@ if 0 {
 
     A subscription follows our nick: joined under another nick than the
     subscription's, or after a nick change of ours in the room, the room
-    is subscribed to again under the new one, its nodes kept (FollowNick).
+    is subscribed to again under the new one, its nodes kept (FollowNick);
+    not on a MUX service, where the nick is the room's.
 
     What the events carry goes where a joined room's would: messages to
     `message OnSubscribedRoomMessage $room $inner`, the subject to
@@ -297,15 +298,27 @@ tacky::type tacky_mucsub {
     # with a new nick renames the subscription in place (mod_muc_room
     # process_iq_mucsub, set_subscriber); no unsubscribe first. Best
     # effort: a refusal is logged, the row stays as it was.
+    # Not on a MUX service, nor where the service's rows name no nick (a MUX
+    # one's of 0.3.1 and 0.4.0-beta1): our nick there is the room's, which
+    # the subscription has no copy of, and a subscribe would be taken for our
+    # choice of the level `all`, whatever the level was. The row alone takes
+    # the nick. A row with no node (`none`) is never subscribed again: a
+    # subscribe naming none asks for all.
     method FollowNick {room nick} {
         if {$nick eq ""} return
         $self Load
         if {![info exists Subs($room)] || [dict get $Subs($room) nick] eq $nick} return
+        if {[dict get $Subs($room) nick] eq "" || ([$client has mux]
+                && ![catch {$client mux OnMuxDomain $room} mux] && $mux)} {
+            $self Put $room $nick [dict get $Subs($room) events]
+            return
+        }
         if {[info exists Following($room)] && $Following($room) eq $nick} return
         set events [lmap e [dict get $Subs($room) events] {
             if {$e ni $NODES} continue
             set e
         }]
+        if {![llength $events]} return
         jlog inform "mucsub: $room has us as '$nick'; our subscription follows from\
             '[dict get $Subs($room) nick]'"
         set Following($room) $nick
@@ -446,6 +459,8 @@ tacky::type tacky_mucsub {
                 set nick [dict get $row nick]
                 set events [dict get $row events]
                 set had [expr {[info exists Subs($room)] ? $Subs($room) : ""}]
+                # A MUX service of before 0.4.0-beta2 names no nick.
+                if {$nick eq "" && $had ne ""} { set nick [dict get $had nick] }
                 if {$had ne "" && [dict get $had nick] eq $nick
                         && [dict get $had events] eq $events} continue
                 $self Put $room $nick $events
