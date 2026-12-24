@@ -1183,7 +1183,7 @@ tacky::type tacky_webxdc {
                 && [catch {$client message RefuseSecret $chat "a WebXDC update"}]} {
             return 0
         }
-        if {![$client has omemo]} { return 1 }
+        if {![$client has omemo] && !([$client has message] && [$client message CanSeal $chat])} { return 1 }
         # An error is no "off".
         set sealer [$client message Sealer $chat]
         if {![catch {{*}$sealer IsEnabled $chat} on] && !$on} { return 1 }

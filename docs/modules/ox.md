@@ -10,7 +10,10 @@ account:
 - `ox set_enabled -jid J -value 1` writes one chat under OpenPGP. The first
   time it makes the account's key. `ox chat_state` says whether a message
   would go and, if not, why. A chat set to OpenPGP never goes in the clear or
-  under OMEMO: a message that cannot be encrypted fails.
+  under OMEMO: a message that cannot be encrypted fails. `message resend`
+  with `plaintext` 1 is refused there, so offer no "send unencrypted" for a
+  row whose `encryption` is `openpgp`; the way out is `ox set_enabled` 0.
+  Only a change to an earlier OMEMO message goes as that message did.
 - `ox trust_list` and `ox trust` show and decide a contact's keys. As with
   OMEMO, all are used until you trust one.
 

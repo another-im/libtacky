@@ -495,7 +495,9 @@ proc ::tacky::xmpp::session::handled {S n} {
 # returned, and an account removal or password change the user was
 # told had failed be carried out later). One the server has already
 # acknowledged is its to act on; its answer finds no handler. How many
-# were taken out.
+# were taken out. A message is taken out the same way (since 1.5.0), by the
+# host that will write it again another way: one queued in the clear in a
+# chat set to encryption meanwhile.
 proc ::tacky::xmpp::session::withdraw {S id {to ""}} {
     Check $S
     if {$id eq ""} { Arg "withdraw: an id is required" }

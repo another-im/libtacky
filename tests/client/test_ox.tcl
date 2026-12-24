@@ -914,4 +914,207 @@ test ox-the-envelopes-remembered-are-bounded {
     lmap {k v} [[c store] module_prefix [c account_id] ox seen.] { lindex $v 0 }
 } -result {3 6 7 8 9}
 
+# -- nothing goes another way (since 1.5.0-rc1) ------------------------------------
+
+# What CL wrote as messages since the count N, each as XML.
+proc ::oxf::wire {cl {n 0}} {
+    lmap d [lrange $::oxf::Dropped $n end] {
+        if {[lindex $d 0] ne $cl} continue
+        ::tacky::core::xml::write [lindex $d 1]
+    }
+}
+# {written? says-WORD? sealed?} of what CL wrote since N.
+proc ::oxf::leaves {cl word {n 0}} {
+    set w [wire $cl $n]
+    list [llength $w] [regexp $word $w] [regexp {<openpgp} $w]
+}
+# ann's chat with bob in the clear, by her word.
+proc ::oxf::clear {} { c omemo set_enabled -jid bob@example.org -value 0 }
+
+test ox-resend-without-encryption-is-refused {
+    a failed message of a chat set to OpenPGP, sent again with -plaintext 1: refused with why, the row as it was and nothing written; the same with OpenPGP turned off for the account, and for a message written under OpenPGP in a chat turned off since; a plain resend is tried under OpenPGP again
+} {*}$::oxf::common -body {
+    ::oxf::up {c e} c
+    c ox set_enabled -jid bob@example.org -value 1
+    ::oxf::pump
+    ::oxf::say c SECRETWORD
+    set id [dict get [::oxf::shown c bob@example.org] id]
+    set out {}
+    foreach how {on off-for-the-account off-for-the-chat} {
+        if {$how eq "off-for-the-account"} { c setting set -key openpgp_enabled -value 0 }
+        if {$how eq "off-for-the-chat"} { c setting set -key openpgp.chat.bob@example.org -value 0 }
+        ::oxf::pump
+        set ::_emitted {}
+        c message resend -chat bob@example.org -id $id -plaintext 1
+        ::oxf::pump
+        set r [::oxf::shown c bob@example.org]
+        lappend out [list [dict get $r server_status] [dict get $r fail_reason] [dict get $r encryption] \
+            [string match "*OpenPGP*" [dict getdef [lindex [::oxf::events message <Status>] end] -error ""]] \
+            [llength $::oxf::Dropped]]
+    }
+    c setting set -key openpgp.chat.bob@example.org -value 1
+    c setting set -key openpgp_enabled -value 1
+    e setting set -key openpgp_enabled -value 1
+    e ox ensure [list set ::oxf::got(e)]
+    ::oxf::pump
+    c ox trust_list -jid bob@example.org -command [list set ::t]
+    ::oxf::pump
+    c message resend -chat bob@example.org -id $id
+    ::oxf::pump
+    lappend out [::oxf::leaves c SECRETWORD]
+} -result {{failed encrypt openpgp 1 0} {failed encrypt openpgp 1 0} {failed encrypt openpgp 1 0} {1 0 1}}
+
+test ox-a-full-jid-goes-by-the-contacts-choice {
+    a message written to one device of a contact whose chat is set to OpenPGP is sealed; one written there with nothing to seal it fails
+} {*}$::oxf::common -body {
+    ::oxf::talk
+    c message send -chat bob@example.org/laptop -body LEAKWORD
+    ::oxf::pump
+    set out [list [::oxf::leaves c LEAKWORD] [dict get [::oxf::last c bob@example.org/laptop] encryption]]
+    c setting set -key openpgp_enabled -value 0
+    ::oxf::pump
+    set n [llength $::oxf::Dropped]
+    c message send -chat bob@example.org/laptop -body LEAKWORD
+    ::oxf::pump
+    lappend out [dict get [::oxf::last c bob@example.org/laptop] fail_reason] [expr {[llength $::oxf::Dropped] - $n}]
+} -result {{1 0 1} openpgp encrypt 0}
+
+test ox-a-full-jids-message-waits-for-the-keys-too {
+    a first message to one device of the contact, held while their keys are read, goes once they are
+} {*}$::oxf::common -body {
+    ::oxf::up {c e} e
+    e ox ensure [list set ::oxf::got(e)]
+    ::oxf::pump
+    c setting set -key openpgp_enabled -value 1
+    c setting set -key openpgp.chat.bob@example.org -value 1
+    c message send -chat bob@example.org/laptop -body LEAKWORD
+    set out [dict get [::oxf::last c bob@example.org/laptop] server_status]
+    ::oxf::pump
+    lappend out [::oxf::leaves c LEAKWORD]
+} -result {pending {1 0 1}}
+
+test ox-what-had-not-left-goes-sealed-once-the-chat-is-set {
+    a message written in the clear while the link is down, then the chat set to OpenPGP: taken off the session's queue, and sent under OpenPGP when it is back, its row told so
+} {*}$::oxf::common -body {
+    ::oxf::up
+    ::oxf::keys
+    ::oxf::clear
+    c bus publish <Interrupted>
+    c message send -chat bob@example.org -body LEAKWORD
+    set oid [dict get [::oxf::last c bob@example.org] own_id]
+    set out [list [dict get [::oxf::last c bob@example.org] encryption]]
+    c conn clear
+    set ::_emitted {}
+    c ox set_enabled -jid bob@example.org -value 1
+    lappend out [expr {[list $oid bob@example.org] in [c conn get_withdrawn]}] \
+        [dict get [::oxf::last c bob@example.org] encryption] \
+        [dict getdef [lindex [::oxf::events message <Status>] 0] -encryption none]
+    c conn fire_ready 0
+    ::oxf::pump
+    lappend out [::oxf::leaves c LEAKWORD]
+} -result {{} 1 openpgp openpgp {1 0 1}}
+
+test ox-a-failed-message-of-before-goes-sealed-when-tried-again {
+    a message that failed in the clear before the chat was set to OpenPGP, tried again: under OpenPGP
+} {*}$::oxf::common -body {
+    ::oxf::up
+    ::oxf::keys
+    ::oxf::clear
+    c message send -chat bob@example.org -body LEAKWORD
+    set r [::oxf::last c bob@example.org]
+    c message MarkOutgoingFailed bob@example.org [dict get $r own_id] delivery
+    ::oxf::pump
+    set n [llength $::oxf::Dropped]
+    c ox set_enabled -jid bob@example.org -value 1
+    ::oxf::pump
+    c message retry -chat bob@example.org -id [dict get [::oxf::shown c bob@example.org] id]
+    ::oxf::pump
+    list [::oxf::leaves c LEAKWORD $n] [dict get [::oxf::last c bob@example.org] encryption]
+} -result {{1 0 1} openpgp}
+
+test ox-a-file-that-was-going-up-in-the-clear-is-not-sent {
+    a file whose upload in the clear ends after the chat was set to OpenPGP fails; tried again it goes up encrypted, its message sealed
+} {*}$::oxf::common -body {
+    ::oxf::up
+    ::oxf::keys
+    ::oxf::clear
+    set path [file join $::oxf::dir letter.txt]
+    set f [open $path w]; puts $f "a file"; close $f
+    c message send_file -chat bob@example.org -path $path
+    c setting set -key openpgp.chat.bob@example.org -value 1
+    ::oxf::pump
+    set out [list [dict get [::oxf::last c bob@example.org] server_status] [string match "*a file*" [array get ::oxf::Blobs]] \
+        [llength [::oxf::wire c]]]
+    array unset ::oxf::Blobs
+    c message retry_upload -chat bob@example.org -id [dict get [::oxf::shown c bob@example.org] id]
+    ::oxf::pump
+    lappend out [string match "*a file*" [array get ::oxf::Blobs]] [::oxf::leaves c letter] [dict get [::oxf::last c bob@example.org] encryption]
+} -result {failed 1 0 0 {1 0 1} openpgp}
+
+test ox-the-last-gate-takes-no-words-in-the-clear {
+    a message with words, a room's invitation or an app's data handed to the client for a chat set to OpenPGP by whatever path is refused; a call's signal, a chat state and a secret chat's own form pass
+} {*}$::oxf::common -body {
+    ::oxf::talk
+    set out {}
+    foreach {to kid} [list bob@example.org [j body -body words] bob@example.org/x [j body -body words] \
+            bob@example.org [j x -ns jabber:x:conference -jid room@muc.example.org] \
+            bob@example.org [j x -ns urn:xmpp:webxdc:0] \
+            bob@example.org [j propose -ns urn:xmpp:jingle-message:0 -id s1] \
+            bob@example.org [j composing -ns http://jabber.org/protocol/chatstates] \
+            bob@example.org/x [j body -body "?OTR:AAMD"] carol@example.org [j body -body words]] {
+        lappend out [lindex [::oxf::code {c write [j message -to $to -type chat -id g1 { j #as-is $kid }]}] 1]
+    }
+    set out
+} -result {OPENPGP_REFUSED OPENPGP_REFUSED OPENPGP_REFUSED OPENPGP_REFUSED {} {} {} {}}
+
+test ox-a-rooms-invitation-goes-sealed {
+    an invitation to a room for a contact whose chat is set to OpenPGP: the room, the words and the password are inside, and it is an invitation at the other end; one that cannot be sealed is told as <InviteFailed> and not sent
+} {*}$::oxf::common -body {
+    ::oxf::talk
+    c muc direct_invite -jid den@muc.example.org -to bob@example.org -reason LEAKWORD -password hunter2
+    ::oxf::pump
+    set s [::oxf::hand c e]
+    set r [::oxf::last e ann@example.net]
+    set out [list [::oxf::leaves c {LEAKWORD|hunter2|den@muc}] [string match "*den@muc.example.org*LEAKWORD*" $r]]
+    c setting set -key openpgp_enabled -value 0
+    ::oxf::pump
+    set n [llength $::oxf::Dropped]
+    set ::_emitted {}
+    c muc direct_invite -jid den@muc.example.org -to bob@example.org -reason LEAKWORD
+    ::oxf::pump
+    lappend out [expr {[llength $::oxf::Dropped] - $n}] [llength [::oxf::events muc <InviteFailed>]]
+} -result {{1 0 1} 1 0 1}
+
+test ox-a-call-invitations-answer-is-sealed-too {
+    the answer to a call or a meeting that came in the clear, and an invitation the user let go unencrypted, in a chat set to OpenPGP: sealed, or withheld when that cannot be
+} {*}$::oxf::common -body {
+    ::oxf::talk
+    set spec {id a1 clear 1 ring 0 outer {} store 0 allow_clear 1 withheld {lappend ::held} unsealed {lappend ::unsealed}}
+    set ::held {}
+    set ::unsealed {}
+    set node [j accept -ns urn:xmpp:call-invites:0 -id LEAKWORD]
+    c groupcall Post bob@example.org [list $node] chat $spec
+    ::oxf::pump
+    set out [list [::oxf::leaves c LEAKWORD]]
+    c setting set -key openpgp_enabled -value 0
+    ::oxf::pump
+    set n [llength $::oxf::Dropped]
+    c groupcall Post bob@example.org [list $node] chat $spec
+    ::oxf::pump
+    lappend out [expr {[llength $::oxf::Dropped] - $n}] [llength $::held] [llength $::unsealed]
+} -result {{1 0 1} 0 1 0}
+
+test ox-an-app-takes-nothing-in-the-clear-without-omemo {
+    a web app's update that comes in the clear in a chat set to OpenPGP is not taken, in a client with no OMEMO either
+} {*}$::oxf::common -body {
+    ::oxf::talk
+    set var [info object namespace c]::_modules
+    set all [set $var]
+    set out [c webxdc ClearAccepted bob@example.org]
+    set $var [lsearch -all -inline -exact -not [set $var] omemo]
+    lappend out [c webxdc ClearAccepted bob@example.org] [c webxdc ClearAccepted carol@example.org]
+    set $var $all
+    set out
+} -result {0 0 1}
+
 cleanupTests

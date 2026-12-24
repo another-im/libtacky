@@ -2192,6 +2192,10 @@ Megolm"), reshaped:
   is the setting `openpgp.chat.<bare JID>`, read by message.tcl itself, so a
   chat set to OpenPGP fails closed when the module is off or not built.
   A correction or a retraction goes as its message did (`PatchEncMode`).
+  Every door asks it (`NotOpenpgp`), a row written before the choice is
+  restamped when it is sent (`StampOpenpgp`), and `client write` is the last
+  gate (`message OpenpgpRefuses`): a new message with content for a contact
+  goes through `Sealer` or `groupcall Post`, or it is refused there.
 - Not done: rooms, syncing the chats' choice and the trust between devices,
   a real server and another client (the rigs), the browser build's figures.
 

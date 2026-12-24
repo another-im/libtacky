@@ -1135,6 +1135,8 @@ tacky::type tacky_ox {
                 if {![dict size $Key]} { $self ensure [list apply {{f} {}}] }
                 $self Fetch $bare [list apply {{how} {}}]
             }
+            # What was written before and has not left goes under it too.
+            $client bus publish ox:<SwitchedOn> -jid $bare
         } else {
             # What still waited to be sealed is not sent by another way.
             $client bus publish ox:<SwitchedOff> -jid $bare
