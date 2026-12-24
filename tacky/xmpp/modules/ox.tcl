@@ -83,7 +83,8 @@
 #   OnMessage STANZA                1 when claimed (client.tcl's chain)
 #   decryptForwarded NODE ?TS?      an archived one opened (message.tcl)
 # It is opened with our key, must name us (for our own copy, the peer) in
-# <to/>, and hold a <time/> within a day of its stanza's; what does not is the
+# <to/>, and hold a <time/> within a day of the archive's stamp, of our own
+# server's on one it held for us, or of now; what does not is the
 # notice `unreadable:urn:xmpp:openpgp:0`. A signed envelope is one message, the
 # one it first came as (Seen): under another id, or again on a live stream, it
 # is a replay and nothing. A correction, reaction or pin counts by its signed
@@ -264,7 +265,7 @@ tacky::type tacky_ox {
     # token -> {bare listed left got}: key nodes being read.
     variable KeyReads {}
     variable Serial 0
-    # bare JID -> {STANZA ...}: live messages waiting for the sender's keys;
+    # bare JID -> {{STANZA AT} ...}: live messages waiting for the sender's keys;
     # bare JID -> {{CHAT ID NODE AT} ...}: archived rows with no signer yet.
     variable PeerWait {}
     variable Unsigned {}
@@ -1359,19 +1360,21 @@ tacky::type tacky_ox {
         # With no key here it is the foreign-encryption notice (omemo.tcl).
         if {![$self Usable]} { return 0 }
         set bare [$self SignerOf $stanza]
+        set us [$self LiveUs $bare $stanza]
+        set at [expr {$us / 1000000}]
         # In the order they came: behind one that waits.
         if {[dict exists $PeerWait $bare]} {
             if {[llength [dict get $PeerWait $bare]] < $::tacky::xmpp::client::ox::WAIT_MAX} {
-                dict lappend PeerWait $bare $stanza
+                dict lappend PeerWait $bare [list $stanza $at]
             } else {
-                $self Deliver $stanza
+                $self Deliver $stanza $at
             }
             return 1
         }
-        set n [$self Open $stanza "" 1]
+        set n [$self Open $stanza $at 1]
         if {$n eq ""} { return 1 }
         if {[dict getdef $n unsigned 0] && [$self MayFetch $bare]} {
-            dict set PeerWait $bare [list $stanza]
+            dict lappend PeerWait $bare [list $stanza $at]
             $self Fetch $bare [mymethod OnSignerKeys $bare]
             return 1
         }
@@ -1379,14 +1382,23 @@ tacky::type tacky_ox {
         return 1
     }
 
+    # When a live STANZA of BARE was sent as far as its <time/> is held to
+    # it (Open), microseconds: our server's word on one it held for us
+    # (message TrustedStamp), else now. A <delay/> anybody else wrote is not
+    # asked: the sender could bring an old envelope back with it.
+    method LiveUs {bare stanza} {
+        if {![catch {$client message TrustedStamp $bare $stanza} us] && [string is entier -strict $us]} { return $us }
+        tacky::clock microseconds
+    }
+
     method OnSignerKeys {bare how} {
         set waiting [dict getdef $PeerWait $bare {}]
         dict unset PeerWait $bare
-        foreach s $waiting { $self Deliver $s }
+        foreach w $waiting { $self Deliver {*}$w }
     }
 
-    method Deliver {stanza} {
-        set n [$self Open $stanza "" 1]
+    method Deliver {stanza at} {
+        set n [$self Open $stanza $at 1]
         if {$n ne ""} { $client message OnMessage $n }
     }
 
@@ -1439,13 +1451,10 @@ tacky::type tacky_ox {
     # sender_fp pgp:<signer> with openpgp_time, when it was signed, and
     # openpgp_sealed for a key we use; `unsigned` 1 when no key known here
     # signed it), its notice row when it does not open, or "" for a replay,
-    # LIVE 1 for one that is not the archive's.
+    # LIVE 1 for one that is not the archive's. AT: when it was sent by its
+    # carrier's word (LiveUs, the archive's stamp), "" for now.
     method Open {stanza at {live 0}} {
         set bare [$self SignerOf $stanza]
-        if {$at eq ""} {
-            set d [xsearch $stanza delay -ns urn:xmpp:delay -get @stamp]
-            if {$d ne ""} { set at [::tacky::xmpp::ox scantime $d] }
-        }
         if {[catch {::tacky::xmpp::ox opencrypt [OxNode $stanza] [$self secret] [$self SignerKeys $bare] $at} r]} {
             jlog inform "ox: an OpenPGP message does not open: [lindex $::errorCode 1]"
             return [$self Unreadable $stanza]

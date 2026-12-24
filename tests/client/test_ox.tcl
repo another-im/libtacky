@@ -1184,4 +1184,29 @@ test ox-a-strangers-key-list-is-not-read-on-an-event {
     set out
 } -result {1 0}
 
+test ox-a-senders-delay-makes-no-old-message-new {
+    a message signed two days ago that comes live with a <delay/> of that time by its sender or a stranger is the notice; with our own server's, for one it held while we were away, it is the message
+} {*}$::oxf::common -body {
+    ::oxf::up
+    ::oxf::keys
+    set old [clock format [expr {[clock seconds] - 172800}] -format %Y-%m-%dT%H:%M:%SZ -timezone :UTC]
+    set out {}
+    foreach {by id} {bob@example.org d1 bob@example.org/x d2 evil.example d3 example.net d4} {
+        if {$by eq "example.net"} {
+            # The window in which the server hands over what it held, after
+            # three days away.
+            c conn fire_ready 0
+            foreach v {OfflineFloorUs HeardFloorUs} { set [c message info vars $v] [expr {[clock microseconds] - 3 * 86400000000}] }
+        }
+        c conn feed [j message -type chat -from bob@example.org/x -to ann@example.net -id $id {
+            j #as-is [::oxf::sealed c [::oxf::xml ann@example.net "words $id" $old] [e ox secret]]
+            j delay -ns urn:xmpp:delay -from $by -stamp $old
+        }]
+        ::oxf::pump
+    }
+    lsort [lmap r [::oxf::rowsOf c bob@example.org] { list [dict get $r encryption] [dict get $r body] }]
+} -result {{openpgp {words d4}} {unreadable:urn:xmpp:openpgp:0 {Encrypted message (OpenPGP)}} {unreadable:urn:xmpp:openpgp:0 {Encrypted message (OpenPGP)}} {unreadable:urn:xmpp:openpgp:0 {Encrypted message (OpenPGP)}}}
+
+cleanupTests
+
 cleanupTests
