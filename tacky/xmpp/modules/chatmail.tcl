@@ -2881,6 +2881,27 @@ tacky::type tacky_chatmail {
         }
     }
 
+    # For the row MSGID of CHAT that waited for a key (fail_reason `key`):
+    # "" when the key now held for ADDR is the one it waited for -- the
+    # code's, while our join with them is open; else the one a finished
+    # exchange verified --, `wait` while the exchange still runs with
+    # another key in hand, `fail` when it is over and brought none. "" for
+    # a row that never waited.
+    method WaitedKey {chat msgid addr} {
+        set row [$client message messagestore rowByOwnId [Bare $chat] $msgid]
+        if {$row eq "" || [dict get $row fail_reason] ne "key"} { return "" }
+        set st [$self Peer $addr]
+        set j [$self Get join/$addr]
+        if {$j ne "" && ![dict getdef $j failed 0]} {
+            set k [::tacky::xmpp::chatmail::autocrypt key $st]
+            if {$k ne "" && [string toupper [Fpr [dict get $k key]]] eq [string toupper [dict get $j fpr]]} { return "" }
+            return wait
+        }
+        if {[dict get $st verified_key] ne ""} { return "" }
+        if {[$self Awaited $addr]} { return wait }
+        return fail
+    }
+
     # The head of CHAT's line waits no more (its key is here, or it failed).
     method KeyWaitOver {chat msgid} {
         set chat [Bare $chat]
@@ -3316,6 +3337,19 @@ tacky::type tacky_chatmail {
                 $self FailJob $job "no key yet for [join $missing {, }]"
             }
             return
+        }
+        # A message that waited for an exchange's key leaves with THAT key:
+        # another one that turned up for the address meanwhile (a header in
+        # the clear, gossip, a card) does not end the wait, and where the
+        # exchange failed or ran out the message fails rather than take it.
+        if {$gid eq "" && $isRow} {
+            switch -- [$self WaitedKey $chat $msgid [lindex $to 0]] {
+                wait { $self WaitForKey $job [lindex $to 0]; return }
+                fail {
+                    $self FailJob $job "the invite exchange with [lindex $to 0] did not finish: no key of it"
+                    return
+                }
+            }
         }
         $self KeyWaitOver $chat $msgid
         if {$isRow} {
