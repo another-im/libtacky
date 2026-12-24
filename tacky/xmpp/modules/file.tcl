@@ -4542,20 +4542,7 @@ proc hash_digest {algo bytes} {
 # The {algo base64} pairs of the XEP-0300 <hash/> children of $node, as a
 # peer wrote them (checked by hash_check, never trusted). Empty values and
 # repeats of one function are dropped; the first of a function stands.
-proc hash_nodes {node} {
-    set out {}
-    set seen {}
-    # A share with no <file/> (a peer's, malformed) has no hashes.
-    if {$node eq ""} { return $out }
-    foreach h [xsearch $node hash -ns urn:xmpp:hashes:2] {
-        set algo [string tolower [xsearch $h -get @algo]]
-        set value [string trim [xsearch $h -get body]]
-        if {$algo eq "" || $value eq "" || $algo in $seen} continue
-        lappend seen $algo
-        lappend out [list $algo $value]
-    }
-    return $out
-}
+proc hash_nodes {node} { ::tacky::xmpp::share::hashes $node }
 
 # Check bytes against a peer's {algo base64} pairs: `ok` when every pair in
 # a function we compute matches (at least one did), `mismatch` when one does

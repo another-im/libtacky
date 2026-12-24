@@ -1586,7 +1586,7 @@ tacky::type tacky_stickers {
         }
         set size [string trim [xsearch $file size -get body]]
         if {![::tacky::xmpp::isint $size] || $size < 0 || $size >= 2**53} { set size 0 }
-        set att [MergeFileMetadata {width 0 height 0} $file]
+        set att [MergeFileMetadata {width 0 height 0} [::tacky::xmpp::share::metadata $file]]
         set urls {}
         foreach target [xsearch $item sources -ns $NS_SFS url-data -gather @target] {
             if {[StickerUrl $target]} { lappend urls $target }

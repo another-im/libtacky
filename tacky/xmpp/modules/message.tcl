@@ -7784,7 +7784,6 @@ tacky::type tacky_message {
         set name [dict get $share name]
         set mime [dict get $share mime]
         set size [dict get $share size]
-        set hashNodes [$self HashNodes $share]
         # The thumbnail inline as well, when it is small: at most 16 KiB
         # (21848 base64 characters), the cap MergeThumbnail reads with. An
         # album announcement's (anotherim-desktop reads data: URIs only) and,
@@ -7817,71 +7816,56 @@ tacky::type tacky_message {
         set inline [expr {[dict get $share type] eq "image" \
             || [dict get $share kind] in {voice video_note}}]
         set disposition [expr {$inline ? "inline" : "attachment"}]
+        # XEP-0446: the file's date (XEP-0082), its description, an image's or
+        # a video's size in pixels, and a note's or a clip's running time in
+        # milliseconds, so that a reader draws a player with its length
+        # before fetching anything.
+        set date [dict get $share date]
+        set file [dict create name $name mime $mime size $size desc [dict get $share desc] \
+            width [dict get $share width] height [dict get $share height] duration [dict get $share duration] \
+            hashes [$self HashPairs $share] disposition $disposition \
+            animation [expr {[dict get $share kind] eq "animation"}] \
+            date [if {[string is entier -strict $date] && $date > 0} {
+                clock format $date -format %Y-%m-%dT%H:%M:%SZ -gmt 1
+            }]]
+        set thumbs {}
+        if {[llength $png]} {
+            lassign $png pngB64 pngW pngH
+            lappend thumbs [j thumbnail -ns urn:xmpp:thumbs:1 -uri "data:image/png;base64,$pngB64" \
+                -media-type image/png -width $pngW -height $pngH]
+        }
+        if {$cid ne ""} {
+            lappend thumbs [j thumbnail -ns urn:xmpp:thumbs:1 -uri "cid:$cid" -media-type $tMime {*}$dims]
+        }
+        if {$dataUri ne ""} {
+            lappend thumbs [j thumbnail -ns urn:xmpp:thumbs:1 -uri $dataUri -media-type $dMime {*}$dims]
+        }
+        # A directly sent file's one source is its Jingle session
+        # (XEP-0447 §2.1's <jinglepub/>): its bytes went to one device.
+        set sources {}
+        if {$withSources && [dict getdef $share p2p 0]} {
+            lappend sources [jinglepub_node $share]
+        } elseif {$withSources && $encrypted ne ""} {
+            lappend sources $encrypted
+        } elseif {$withSources} {
+            lappend sources [j url-data -ns http://jabber.org/protocol/url-data -target $url]
+        }
         # XEP-0447's id: what a later <sources/> for this file names
         # (SendLateSources, and a reader's ParseLateSources).
-        set idAttr [expr {[dict get $share sfs_id] ne "" ? [list -id [dict get $share sfs_id]] : {}}]
-        return [j file-sharing -ns urn:xmpp:sfs:0 -disposition $disposition {*}$idAttr {
-            j file -ns urn:xmpp:file:metadata:0 {
-                if {$mime ne ""} { j media-type -body $mime }
-                if {$name ne ""} { j name -body $name }
-                # XEP-0446: the file's date (XEP-0082), its description, and
-                # an image's or a video's size in pixels, when known.
-                set date [dict get $share date]
-                if {[string is entier -strict $date] && $date > 0} {
-                    j date -body [clock format $date -format %Y-%m-%dT%H:%M:%SZ -gmt 1]
-                }
-                if {[dict get $share desc] ne ""} { j desc -body [dict get $share desc] }
-                foreach key {width height} {
-                    set v [dict get $share $key]
-                    if {[string is entier -strict $v] && $v > 0} { j $key -body $v }
-                }
-                if {[string is entier -strict $size]} { j size -body $size }
-                # XEP-0446 <length/>: a note's or a clip's running time in
-                # milliseconds, so a reader draws a player with its length
-                # before fetching anything (`ExtractSfsAttachments` reads it).
-                set duration [dict get $share duration]
-                if {[string is entier -strict $duration] && $duration > 0} {
-                    j length -body $duration
-                }
-                foreach n $hashNodes { j #as-is $n }
-                if {[llength $png]} {
-                    lassign $png pngB64 pngW pngH
-                    j thumbnail -ns urn:xmpp:thumbs:1 -uri "data:image/png;base64,$pngB64" \
-                        -media-type image/png -width $pngW -height $pngH
-                }
-                if {$cid ne ""} {
-                    j thumbnail -ns urn:xmpp:thumbs:1 -uri "cid:$cid" \
-                        -media-type $tMime {*}$dims
-                }
-                if {$dataUri ne ""} {
-                    j thumbnail -ns urn:xmpp:thumbs:1 -uri $dataUri \
-                        -media-type $dMime {*}$dims
-                }
-                if {[dict get $share kind] eq "animation"} { j #as-is [AnimationNode] }
-            }
-            # A directly sent file's one source is its Jingle session
-            # (XEP-0447 §2.1's <jinglepub/>): its bytes went to one device.
-            if {$withSources && [dict getdef $share p2p 0]} {
-                j sources { j #as-is [jinglepub_node $share] }
-            } elseif {$withSources} {
-                j sources {
-                    if {$encrypted ne ""} {
-                        j #as-is $encrypted
-                    } else {
-                        j url-data -ns http://jabber.org/protocol/url-data -target $url
-                    }
-                }
-            }
-        }]
+        ::tacky::xmpp::share::node $file -id [dict get $share sfs_id] -sources $sources -thumbnails $thumbs
     }
 
     # The <hash/>es (XEP-0300) of a share's <file/>: its sha-256, else those
     # a forward passes on from the original share (`hashes`, {algo base64}
     # pairs: WithShareHash).
-    method HashNodes {share} {
+    method HashPairs {share} {
         set hash [$self ShareHash $share]
-        set pairs [if {$hash ne ""} {list [list sha-256 $hash]} else {dict getdef $share hashes {}}]
-        return [lmap p $pairs {
+        if {$hash ne ""} { return [list [list sha-256 $hash]] }
+        dict getdef $share hashes {}
+    }
+
+    method HashNodes {share} {
+        return [lmap p [$self HashPairs $share] {
             j hash -ns urn:xmpp:hashes:2 -algo [lindex $p 0] -body [lindex $p 1]
         }]
     }
@@ -21272,26 +21256,11 @@ proc StickerNodes {pack att {jid ""}} {
         ? [j sticker -ns urn:xmpp:stickers:0 -pack $pack]
         : [j sticker -ns urn:xmpp:stickers:0]}]
     if {$pack ne "" && $jid ne ""} { dict set sticker attrs jid $jid }
-    set share [j file-sharing -ns urn:xmpp:sfs:0 {
-        j file -ns urn:xmpp:file:metadata:0 {
-            if {[dict getdef $att mime ""] ne ""} { j media-type -body [dict get $att mime] }
-            if {[dict getdef $att desc ""] ne ""} { j desc -body [dict get $att desc] }
-            set size [dict getdef $att size ""]
-            if {[string is entier -strict $size] && $size >= 0} { j size -body $size }
-            set w [dict getdef $att width 0]
-            set h [dict getdef $att height 0]
-            if {[string is entier -strict $w] && [string is entier -strict $h] && $w > 0 && $h > 0} {
-                j dimensions -body ${w}x$h
-            }
-            foreach pair [dict getdef $att hashes {}] {
-                lassign $pair algo value
-                j hash -ns urn:xmpp:hashes:2 -algo $algo -body $value
-            }
-        }
-        j sources {
-            j url-data -ns http://jabber.org/protocol/url-data -target [dict get $att url]
-        }
-    }]
+    set file [dict create url [dict get $att url] disposition ""]
+    foreach key {mime desc size width height hashes} {
+        if {[dict exists $att $key]} { dict set file $key [dict get $att $key] }
+    }
+    set share [::tacky::xmpp::share::node $file -dimensions 1]
     list $sticker $share
 }
 
@@ -21746,30 +21715,30 @@ proc ExtractSfsAttachments {msgNode {body ""}} {
         } else {
             set att [attachment_dict $url]
         }
-        set name [xsearch $fs file name -get body]
+        set meta [::tacky::xmpp::share::metadata [xsearch $fs file -get node]]
+        set name [dict getdef $meta name ""]
         if {$name ne ""} {
             dict set att name [attachment_display_name $name]
             dict set att type [attachment_kind $name]
         }
-        set mime [xsearch $fs file media-type -get body]
+        set mime [dict getdef $meta mime ""]
         if {$mime ne ""} {
             dict set att mime $mime
             if {[string match "image/*" [string tolower $mime]]} {
                 dict set att type image
             }
         }
-        set size [attachment_size [xsearch $fs file size -get body]]
-        if {$size ne ""} { dict set att size $size }
-        set att [MergeFileMetadata $att [xsearch $fs file -get node]]
+        if {[dict exists $meta size]} { dict set att size [dict get $meta size] }
+        set att [MergeFileMetadata $att $meta]
         set sfsId [xsearch $fs -get @id]
         if {$sfsId ne ""} { dict set att sfs_id $sfsId }
         # XEP-0446's <hash/>, peer data the download checks the file
         # against (ParseMessage hands it to the file module).
-        set hashes [hash_nodes [xsearch $fs file -get node]]
+        set hashes [dict getdef $meta hashes {}]
         if {[llength $hashes] && ([dict get $att url] ne "" || $sfsId ne "")} {
             dict set att hashes $hashes
         }
-        set att [MergeMediaKind $att [xsearch $fs file length -get body] \
+        set att [MergeMediaKind $att [dict getdef $meta duration ""] \
             [xsearch $fs -get @disposition]]
         # The thumbnail sits on <file/> as it does in SIMS, and $fs has that
         # child where MergeThumbnail looks for it.
@@ -21843,7 +21812,8 @@ proc ExtractSimsAttachments {msgNode {body ""}} {
         if {$url eq "" && $sourceless} { set url $body }
         if {$url eq ""} continue
         set att [attachment_dict $url]
-        set name [xsearch $ms file name -get body]
+        set meta [::tacky::xmpp::share::metadata [xsearch $ms file -get node]]
+        set name [dict getdef $meta name ""]
         if {$name ne ""} {
             # The sender's filename decides what is *displayed*, so it goes
             # through the same scrubbing a url-derived one does -- a name with
@@ -21851,7 +21821,7 @@ proc ExtractSimsAttachments {msgNode {body ""}} {
             dict set att name [attachment_display_name $name]
             dict set att type [attachment_kind $name]
         }
-        set mime [xsearch $ms file media-type -get body]
+        set mime [dict getdef $meta mime ""]
         if {$mime ne ""} {
             dict set att mime $mime
             # The media type is better evidence than the filename, which SIMS
@@ -21862,48 +21832,36 @@ proc ExtractSimsAttachments {msgNode {body ""}} {
                 dict set att type image
             }
         }
-        set size [attachment_size [xsearch $ms file size -get body]]
-        if {$size ne ""} { dict set att size $size }
-        set att [MergeFileMetadata $att [xsearch $ms file -get node]]
-        set hashes [hash_nodes [xsearch $ms file -get node]]
+        if {[dict exists $meta size]} { dict set att size [dict get $meta size] }
+        set att [MergeFileMetadata $att $meta]
+        set hashes [dict getdef $meta hashes {}]
         if {[llength $hashes]} { dict set att hashes $hashes }
-        set length [xsearch $ms file length -get body]
-        set disposition [expr {$sourceless && [::tacky::xmpp::isint $length]
-            && $length > 0 ? "inline" : ""}]
+        set length [dict getdef $meta duration ""]
+        set disposition [expr {$sourceless && $length ne "" ? "inline" : ""}]
         set att [MergeMediaKind $att $length $disposition]
         lappend atts [MergeThumbnail $msgNode $ms $att bobs]
     }
     return $atts
 }
 
-# XEP-0446's <date/>, <desc/>, <width/> and <height/> (the XEP-0234 <file/>
-# of SIMS has the first two) on an attachment: the date as unix seconds, a
-# description as text, the pixels as positive integers; anything else is
-# left out, as a missing one is.
-proc MergeFileMetadata {att fileNode} {
-    if {$fileNode eq ""} { return $att }
-    set stamp [string trim [xsearch $fileNode date -get body]]
+# What a share's <file/> says ($meta: tacky::xmpp::share metadata) beside its
+# name, type, size and hashes on an attachment: the date as unix seconds, a
+# description as text, the pixels; anything else is left out, as a missing
+# one is.
+proc MergeFileMetadata {att meta} {
+    set stamp [string trim [dict getdef $meta date ""]]
     if {$stamp ne ""} {
         set us [ParseTimestamp $stamp]
         if {$us ne "" && $us > 0} { dict set att date [expr {$us / 1000000}] }
     }
-    set desc [xsearch $fileNode desc -get body]
-    if {$desc ne ""} { dict set att desc $desc }
-    foreach key {width height} {
-        set v [string trim [xsearch $fileNode $key -get body]]
-        if {[::tacky::xmpp::isint $v] && $v > 0 && $v < 1000000} { dict set att $key $v }
-    }
-    # XEP-0446 before 0.2 (and XEP-0449's examples): <dimensions>WxH</...>.
-    if {[regexp {^\s*(\d{1,6})x(\d{1,6})\s*$} [xsearch $fileNode dimensions -get body] -> w h]
-            && $w > 0 && $h > 0} {
-        if {[dict getdef $att width 0] == 0} { dict set att width [scan $w %d] }
-        if {[dict getdef $att height 0] == 0} { dict set att height [scan $h %d] }
+    foreach key {desc width height} {
+        if {[dict exists $meta $key]} { dict set att $key [dict get $meta $key] }
     }
     # https://ns.another.im/animation/0 (docs/protocol/animation-0.md): a GIF, or a
     # clip to be drawn as one -- playing at once, muted, looping -- such as
     # Telegram's (a silent MP4) through a gateway. Only a video or a GIF
     # picture is one; on anything else the hint is ignored.
-    if {[llength [xsearch $fileNode animation -ns https://ns.another.im/animation/0]]} {
+    if {[dict exists $meta animation]} {
         set mime [string tolower [dict getdef $att mime ""]]
         if {[string match video/* $mime] || $mime eq "image/gif"} { dict set att kind animation }
     }
@@ -22071,16 +22029,6 @@ proc attachment_dict {url} {
         name $name size "" mime [attachment_mime $name] \
         thumb "" thumb_width 0 thumb_height 0 kind "" duration 0 \
         date 0 desc "" width 0 height 0
-}
-
-# A stated file <size/> (XEP-0234's, under SIMS or SFS) as a byte count the
-# store's 64-bit column holds: plain digits, at most 2^63-1, else "" (the
-# size not known). -1, 2^64 or a word are no size; XEP-0446 types it
-# xs:unsignedLong, and a negative one is nothing a sender can mean.
-proc attachment_size {v} {
-    set v [string trim $v]
-    if {![regexp {^[0-9]{1,19}$} $v] || $v > 9223372036854775807} { return "" }
-    return [scan $v %lld]
 }
 
 # Display text for a message with attachments: the body, emptied when it is
