@@ -502,8 +502,10 @@ Fixed
   for it, a microphone or speaker the server refused or dropped as a call
   started left libwebrtc waiting for it without end, and the next call
   into it, Leave or a hang-up, froze the whole backend. The call now goes
-  on without the device, a 1:1 call says it is lost, and it is opened
-  again until the server lets it in.
+  on without the device and a 1:1 call says it is lost. Sound comes back
+  in the same call when the server lets the stream in after all; after a
+  restart of the sound server, in the next call. A change of the
+  microphone's level with the server gone no longer ends the process.
 - **`mux leave` leaves a MUX room for good (issue #136).** It ended the
   membership but left us in the lobby of an open room, and the bookmarks'
   autojoin made us a member again at the next start. The lobby and the
