@@ -1110,7 +1110,11 @@ tacky::type tacky_chatmail {
             }
             return
         }
-        $self Later RefileArchived $chat $node [lindex $ctx 1] [lindex $ctx 4]
+        # One that stood as a placeholder in the other chat moves in time too.
+        lassign $ctx _ ts from ids clock at
+        if {$at eq "" && $from ne ""} { set at [$self RowOf $from $ids [xsearch $node origin-id -ns urn:xmpp:sid:0 -get @id]] }
+        if {$at ne ""} { set ts [$client message CarrierAt $node $at] }
+        $self Later RefileArchived $chat $node $ts $clock
     }
     method RefileArchived {chat node ts clock} {
         set origin [xsearch $node origin-id -ns urn:xmpp:sid:0 -get @id]
@@ -1202,7 +1206,8 @@ tacky::type tacky_chatmail {
     # here the EME namespace the gateway puts beside the mail): a notice
     # with no lock, never an OpenPGP row of an unverified sender.
     # WAITS 1: it may open later (the key, the ciphertext): the <mail/> stays
-    # in it, and message.tcl keeps the row to be opened in place.
+    # in it, and message.tcl keeps the row to be opened in place, standing
+    # where the gateway got the mail (`received`; its Date outside is random).
     method Unreadable {stanza why {waits 0}} {
         jlog inform "chatmail: a mail is kept as a notice: $why"
         set kids [Kept $stanza]
@@ -1215,6 +1220,8 @@ tacky::type tacky_chatmail {
         if {$waits} {
             dict lappend n children $mail
             dict set n carrier_waits 1
+            set got [RfcTime [xsearch $mail -get @received]]
+            if {$got ne ""} { dict set n carrier_at [$client message FromServerClock [expr {$got * 1000000}]] }
         }
         if {[dict exists $stanza archived]} { dict set n archived [dict get $stanza archived] }
         return $n
@@ -1415,6 +1422,9 @@ tacky::type tacky_chatmail {
         # Its files are where LandFile put them, not where a peer says.
         dict set n carrier_files 1
         dict set n sender_fp $senderFp
+        # A placeholder this opens moves to when its sender says it was
+        # written (message.tcl CarrierAt).
+        if {$senderFp ne "" && [dict get $r date] ne ""} { dict set n carrier_at [expr {[dict get $r date] * 1000000}] }
         if {[dict exists $stanza archived]} { dict set n archived [dict get $stanza archived] }
         return $n
     }

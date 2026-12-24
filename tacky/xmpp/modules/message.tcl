@@ -6787,6 +6787,12 @@ tacky::type tacky_message {
         set ts [dict get $verdict timestamp]
         if {$ts eq "" || $storedTs eq "" || $storedTs - $ts <= $ResumeSkewUs} return
         if {$storedTs < $SuspectFromUs || $storedTs > $SuspectUntilUs} return
+        $self MoveRow $chatJid $storedTs $ts
+    }
+
+    # The row at $storedTs moved to $ts (messagestore relocate), told as
+    # Relocate's header has it.
+    method MoveRow {chatJid storedTs ts} {
         set newTs [$messagestore relocate $chatJid $storedTs $ts]
         if {$newTs eq "" || $newTs == $storedTs} return
         $client emit message <Removed> -jid $chatJid -timestamp $storedTs \
@@ -16796,7 +16802,7 @@ tacky::type tacky_message {
             if {$msgNode eq ""} { return [dict create verdict drop timestamp $ts] }
         }
         if {[dict getdef $msgNode carrier_waits 0]} {
-            set msg [$self ParseMessage $msgNode -chat_jid $chatJid -timestamp $ts \
+            set msg [$self ParseMessage $msgNode -chat_jid $chatJid -timestamp [$self CarrierAt $msgNode $ts] \
                 -server_id $serverId -own_id $ownId -origin_id $originId]
             if {$msg eq ""} { return [dict create verdict drop timestamp $ts] }
             dict set msg unreadable waiting
@@ -18886,7 +18892,10 @@ tacky::type tacky_message {
     #   decryptRoom ROOM STANZA / decryptForwarded NODE TS {CHAT IDS CLOCK}
     #                            opened, unchanged, or "" for no row; a node
     #                            with carrier_waits 1 is a placeholder to be
-    #                            opened later (OpenWaiting), one with
+    #                            opened later (OpenWaiting), which stands,
+    #                            and once opened moves, where carrier_at
+    #                            (microseconds, our clock) says (CarrierAt);
+    #                            one with
     #                            carrier_author the stable id of who wrote a
     #                            room's message, never ourselves
     #   Sealed NODE              1 for a stanza decryptForwarded would open
@@ -18965,6 +18974,7 @@ tacky::type tacky_message {
     # carrier made of the row's stanza, or "" for what is no row. The row is
     # opened in place, as the peek's sealed ones are (ApplyOpened); one that
     # says something now is told as history is, its chat's <CatchupDone>.
+    # It moves to the time its carrier gives the message (CarrierAt).
     # A node that waits still changes nothing. 1 when it was opened.
     method OpenWaiting {chatJid ts node} {
         set row [$messagestore rowAt $chatJid $ts]
@@ -18981,10 +18991,24 @@ tacky::type tacky_message {
             stored_ts $ts clock server inner $inner]]
         $self FlushRuns
         if {$said} {
+            # Not one that opened to nothing shown (its timer had run out).
+            if {[dict getdef [$messagestore rowAt $chatJid $ts] attached_ts 0] == 0} {
+                $self MoveRow $chatJid $ts [$self CarrierAt $node $ts]
+            }
             $self EmitTail $chatJid
             $client emit message <CatchupDone> -jid $chatJid -count 1
         }
         return 1
+    }
+
+    # Where a carrier's $node belongs that stands, or would, at $ts: its
+    # carrier_at when that is earlier by a second at least (the times it is
+    # made of have no fractions) and by a week at most, else $ts. Never
+    # later, so a row told of is not told of again, and none is buried.
+    method CarrierAt {node ts} {
+        set at [dict getdef $node carrier_at ""]
+        if {![string is entier -strict $at] || $at > $ts - 1000000 || $at < $ts - 604800000000} { return $ts }
+        return $at
     }
 
     method RefuseSecret {chatJid what} {
