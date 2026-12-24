@@ -656,10 +656,11 @@ tacky::type tacky_chatmail {
             if {[xsearch $stanza -get @type] eq "groupchat"} { append chat ?join }
         }
         set from [string tolower [xsearch [MailNode $stanza] -get @from]]
-        # Its own row read again, not another mail.
+        # The same mail read again, or come again (live and from the archive);
+        # of another sender or size, or in another chat, it is another one.
         if {[dict exists $St held/$id]} {
             set h [$self Get held/$id]
-            return [expr {[lindex $ctx 5] ne "" && [dict get $h chat] eq $chat && [dict getdef $h from ""] eq $from
+            return [expr {[dict get $h chat] eq $chat && [dict getdef $h from ""] eq $from
                 && [dict get $h size] == $size}]
         }
         $self Put held/$id [dict create chat $chat from $from size $size at [tacky::clock microseconds]]
