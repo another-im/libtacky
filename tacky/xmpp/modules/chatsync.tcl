@@ -15,26 +15,44 @@
 #
 #   {"muted":true|false,"mentions":true|false,"quiet":true|false,
 #    "until":"never"|"<RFC 3339>","back":"all|quiet|mentions|none",
-#    "before":"all|quiet|mentions|none"}
+#    "before":"all|quiet|mentions|none","unset":"back|before",
+#    "bookmark":[["always|on-mention|never"?,CATEGORY?,TYPE??],...]}
 #
 #   quiet on every chat that is not muted (false too), never on a muted
 #   one; until absent for no end; back only on a room's mute with an end:
 #   the level it goes back to when the mute lapses (notify Back); before
 #   (since 1.5.0) on a room's mute with an end or for good: the level the
 #   room had before it was muted, where an unmute puts it (notify Before),
-#   left out when it is not known. A device before 1.5.0 reads past it. Every
+#   left out when it is not known; on a 1:1 chat's only `quiet`. unset
+#   (since 1.5.0) on a mute of a chat that had no level of its own before it:
+#   `back`, none is left when the mute ends; `before`, none was there before
+#   the mute for good this one is or runs over. back and before say all the
+#   same what the room was at then, for a device that does not know unset.
+#   bookmark (since 1.5.0) on a room: its bookmark's XEP-0492 settings as
+#   this level's device knew them when the level was chosen, [] for none,
+#   left out when it did not know (bookmarkNewer). A device before 1.5.0
+#   reads past the three. Every
 #   chat a policy was set for has an entry, an unmuted one too, since a
 #   room's policy here comes before its bookmark's XEP-0492 setting
 #   (notify ShouldNotify); a chat with none has no key and the default of
 #   its kind (a room muted with mentions on, a 1:1 chat unmuted --
 #   messagestore notifyPolicy). A secret chat's never has one.
 #
-# A change here (notify <Settings> that did not come from the store) puts
-# that chat's entry (own_set); one from the store (watch, REMOTE 1) is
+# A change here (notify Choose) is noted in the mirror (Note) and puts
+# that chat's entry (Put, own_set) before notify <Settings> tells it, so
+# whoever hears that reads the policy it is about; one from the store (watch,
+# REMOTE 1) is
 # applied through notify under the old list's rules per chat (ChatPolicy:
-# an entry without quiet, back or before that otherwise equals the one here
-# keeps this device's), and never written back; a tombstone puts the chat back
-# to its kind's default. Concurrent changes of two chats on two devices
+# an entry without quiet, back, before or unset that otherwise equals the one
+# here keeps this device's), and never written back; a tombstone takes the
+# chat's level away: a room follows its bookmark, else its kind's default.
+#
+# This device writes a tombstone (Gone) when the user takes the level away
+# (notify forget, an unmute or an early end of a mute with unset), stamped
+# now, and when a mute with unset ends by itself, stamped just past the entry
+# that carries it: every device says the same of that entry, whenever it gets
+# to it, and a choice made since on a device this one has not heard is newer.
+# Concurrent changes of two chats on two devices
 # both stay (the store merges per key; the old list kept one side). The
 # store full ({TACKY SYNC FULL}) keeps the policy here, logged. A device
 # without an OMEMO identity keeps the store local: its mutes no longer go
@@ -72,6 +90,8 @@
 #   tacky chatsync Mute    -acc A -jid J ?-until never|<seconds>|<RFC3339>?
 #   tacky chatsync Unmute  -acc A -jid J
 #
+# For notify: Note, Put, Gone, NoneBefore, hasPolicy, bookmarkNewer.
+#
 # Events: mute changes arrive as notify <Settings> (notify.tcl).
 
 tacky::type tacky_chatsync {
@@ -87,14 +107,15 @@ tacky::type tacky_chatsync {
     # The store's keys, and the type the move marks.
     typevariable PREFIX mute/
     typevariable TYPE mute
+    # The longest JSON of a bookmark's settings an entry carries.
+    typevariable BOOKMARK_MAX 2000
 
     variable client
-    # chat_jid -> {muted M mentions N until U ?quiet 1? ?back B? ?before B?},
-    # U "" | never | epoch seconds
+    # chat_jid -> {muted M mentions N until U ?quiet 1? ?back B? ?before B?
+    # ?unset back|before? ?bookmark {{LEVEL ?CATEGORY? ?TYPE?} ...}?},
+    # U "" | never | epoch seconds. A mute that ended by itself stays as it
+    # was chosen, like its entry; notify reads the end off it again.
     variable Mutes {}
-    # 1 while a policy from the store or the old list is being applied:
-    # notify <Settings> then must not write it back.
-    variable Applying 0
     # 1 when the account's settings held mutes at start: this device kept
     # a list before the move.
     variable HeldAtLoad 0
@@ -108,7 +129,6 @@ tacky::type tacky_chatsync {
     constructor args {
         $self configurelist $args
         set client $options(-client)
-        $client bus subscribe $self notify:<Settings> [mymethod OnSettings]
         $client bus subscribe $self sync:<Settled> [mymethod OnSettled]
         if {[$client has sync]} {
             [$client sync tier open] watch $PREFIX [mymethod OnEntry]
@@ -130,17 +150,9 @@ tacky::type tacky_chatsync {
         # The mirror is the offline truth for the policy the notify module
         # keeps in the message store; a policy set on another device while
         # this one was offline comes with the store's next read.
-        set Applying 1
         dict for {jid pol} $Mutes {
-            catch {
-                $client notify SetBack $jid [dict getdef $pol back ""]
-                $client notify SetBefore $jid [dict getdef $pol before ""]
-                $client notify set -chat $jid -muted [dict get $pol muted] \
-                    -mentions [dict get $pol mentions] -quiet [dict getdef $pol quiet 0] \
-                    -until [dict get $pol until]
-            }
+            catch { $client notify Hold $jid $pol }
         }
-        set Applying 0
     }
 
     method SaveMutes {} {
@@ -156,6 +168,26 @@ tacky::type tacky_chatsync {
     # Every chat a policy was set for, rooms as room@service?join.
     method policyChats {} { dict keys $Mutes }
 
+    # Whether the chat had no level of its own when its mute began (the
+    # header's unset): "", back or before.
+    method NoneBefore {jid} {
+        dict getdef [dict getdef $Mutes $jid {}] unset ""
+    }
+
+    # Whether the room's bookmark (XEP-0492) says something else to this
+    # client than when the room's own level was chosen: it was changed
+    # since, on whichever device. Not when that was not noted (a level of
+    # before 1.5.0), or the room has no bookmark now. A change taken back
+    # again is not seen.
+    method bookmarkNewer {jid} {
+        set pol [dict getdef $Mutes $jid {}]
+        if {![dict exists $pol bookmark] || ![IsRoomKey $jid]} { return 0 }
+        set now [$client bookmarks NotifySettings [jid noquery $jid]]
+        if {![dict getdef $now listed 0]} { return 0 }
+        expr {[$client bookmarks NotifyLevel [dict get $pol bookmark]]
+            ne [$client bookmarks NotifyLevel [dict get $now settings]]}
+    }
+
     # A room's mute is a mute: its mentions stop alerting too, and the
     # push lists hold it as muted rather than mentions-only (push.tcl
     # MuteLists, notify ownLevel) -- unless -mentions 1 (since 1.0.5) keeps
@@ -165,51 +197,56 @@ tacky::type tacky_chatsync {
     # a mute over a mute that has not ended keeps the first one's), so it
     # lapses back to that and not to the room's default. Any mute of a room,
     # one for good too, records the level from before it was muted at all
-    # (notify Before), for Unmute (below). A 1:1 chat's mentions flag plays no part in its
+    # (notify Before), for Unmute (below); of a 1:1 chat, that it was quiet.
+    # A 1:1 chat's mentions flag plays no part in its
     # alerts (ownLevel) and is kept as it was; -mentions is ignored there.
+    # An end that is now or past ends a mute (notify Choose).
     tackymethod Mute {args} {
         array set opts {-until never -mentions 0}
         array set opts $args
         set jid $opts(-jid)
-        set pol [$client notify get -chat $jid]
+        # The read applies a lapse that is due.
+        set pol [$client notify Policy $jid]
         set until [UntilToEpoch $opts(-until)]
-        if {[string match {*\?join} $jid]} {
-            set mentions [AsBool $opts(-mentions)]
+        set change [dict create muted 1 until $until]
+        set before [$self Earlier $jid]
+        if {[IsRoomKey $jid]} {
+            dict set change mentions [AsBool $opts(-mentions)]
             set level [::tacky_notify::LevelOf $pol]
-            set before [$self Earlier $jid]
             if {$before eq "" && [$client notify Until $jid] eq ""} { set before $level }
-            set back ""
-            if {[string is entier -strict $until]} {
-                if {[string is entier -strict [$client notify Until $jid]]} {
-                    set back [$client notify Back $jid]
-                } else {
-                    set back $level
-                }
+            if {![string is entier -strict [$client notify Until $jid]]} {
+                dict set change back $level
             }
-            $client notify SetBack $jid $back
-            $client notify SetBefore $jid $before
-        } else {
-            set mentions [dict get $pol mentions]
+        } elseif {[dict get $pol quiet]} {
+            set before quiet
         }
-        $client notify set -chat $jid -muted 1 -mentions $mentions -until $until
+        dict set change before $before
+        $client notify Choose $jid $change
         return [$client notify get -chat $jid]
     }
 
     # Unmute puts a room back to the level it had before it was muted
     # (Earlier), whether the mute had an end or not, and to the kind's
     # default (tacky_notify::DefaultPolicy: mentions only) when no earlier
-    # level is known; a 1:1 chat is unmuted. A room that is not muted, on
-    # every message or quiet, stays as it is, so a second unmute, here or on
-    # another device, does not take the level the first one brought back.
+    # level is known; a 1:1 chat is unmuted, quiet if it was. A chat that
+    # had no level of its own then has none again (NoneBefore). A chat that
+    # is not muted, on every message or quiet, stays as it is, so a second
+    # unmute, here or on another device, does not take the level the first
+    # one brought back; likewise a room with no level of its own that is on
+    # the default already.
     tackymethod Unmute {args} {
         array set opts $args
         set jid $opts(-jid)
         # The read applies a lapse that is due.
-        set pol [$client notify get -chat $jid]
-        if {[string match {*\?join} $jid] && ![dict get $pol muted]} { return $pol }
+        set pol [$client notify Policy $jid]
+        if {![dict get $pol muted]} { return [$client notify get -chat $jid] }
+        if {[$self NoneBefore $jid] ne ""} { return [$client notify forget -chat $jid] }
+        set own [$self hasPolicy $jid]
         set to [::tacky_notify::BackPolicy $jid [$self Earlier $jid]]
-        $client notify set -chat $jid -muted [dict get $to muted] \
-            -mentions [dict get $to mentions] -quiet [dict getdef $to quiet 0] -until ""
+        if {$own || [dict get $to muted] != [dict get $pol muted]
+                || [dict get $to mentions] != [dict get $pol mentions]} {
+            $client notify Choose $jid [dict merge {quiet 0} $to [list until "" record [expr {!$own}]]]
+        }
         return [$client notify get -chat $jid]
     }
 
@@ -245,27 +282,55 @@ tacky::type tacky_chatsync {
         return [clock format $secs -format "%Y-%m-%dT%H:%M:%SZ" -gmt 1]
     }
 
-    # notify <Settings>: keep the mirror and, unless the change is one
-    # being applied from the store, put the chat's entry.
-    method OnSettings {args} {
-        array set opts {-jid "" -muted 0 -mentions 1 -quiet 0 -until ""}
-        array set opts $args
-        if {$opts(-jid) eq ""} return
-        set until $opts(-until)
-        if {$until ni {"" never} && ![string is entier -strict $until]} {
-            catch {set until [Rfc3339ToEpoch $until]}
+    # The chat's policy as notify holds it, into the mirror; $none is its
+    # unset. With $record 1 the level was chosen now, over the bookmark's
+    # setting as it is known now (the header's bookmark); with 0 it is an
+    # earlier choice, whose word stays.
+    method Note {jid none record} {
+        set old [dict getdef $Mutes $jid {}]
+        set own [$client message messagestore notifyPolicy $jid]
+        set pol [dict create muted [dict get $own muted] mentions [dict get $own mentions] \
+            until [$client notify Until $jid]]
+        if {[$client notify Quiet $jid]} { dict set pol quiet 1 }
+        foreach {key value} [list back [$client notify Back $jid] \
+                before [$client notify Before $jid] unset $none] {
+            if {$value ne ""} { dict set pol $key $value }
         }
-        dict set Mutes $opts(-jid) [dict create muted [AsBool $opts(-muted)] \
-            mentions [AsBool $opts(-mentions)] until $until]
-        if {[AsBool $opts(-quiet)]} { dict set Mutes $opts(-jid) quiet 1 }
-        set back [$client notify Back $opts(-jid)]
-        if {$back ne ""} { dict set Mutes $opts(-jid) back $back }
-        set before [$client notify Before $opts(-jid)]
-        if {$before ne ""} { dict set Mutes $opts(-jid) before $before }
+        if {!$record} {
+            if {[dict exists $old bookmark]} { dict set pol bookmark [dict get $old bookmark] }
+        } elseif {[IsRoomKey $jid]} {
+            set known [$client bookmarks NotifySettings [jid noquery $jid]]
+            if {$known ne ""} { dict set pol bookmark [dict get $known settings] }
+        }
+        dict set Mutes $jid $pol
         $self SaveMutes
-        if {$Applying} return
-        if {[$self Secret $opts(-jid)]} return
-        $self Put $opts(-jid)
+    }
+
+    # The chat has no level of its own any more (notify forget, Settle): out
+    # of the mirror, and a tombstone in the store, on the user's word ($now
+    # 1) or for a mute that ended by itself (the header). There only for
+    # the entry of such a mute, not for one another device has put since.
+    method Gone {jid now} {
+        if {[dict exists $Mutes $jid]} {
+            dict unset Mutes $jid
+            $self SaveMutes
+        }
+        if {![IsChatJid $jid] || [$self Secret $jid]
+                || (![catch {$client anonymous} anon] && $anon)} return
+        set key $PREFIX$jid
+        set ts ""
+        if {!$now} {
+            set entry [[$self Tier] own_get $key]
+            if {$entry eq "" || [dict get $entry del]
+                    || [catch {::tacky::core::json::parse -null "" [dict get $entry value]} v]
+                    || [catch {dict getdef $v unset ""} none] || $none eq ""
+                    || [catch {Rfc3339ToEpoch [dict getdef $v until ""]} until]
+                    || $until > [tacky::clock seconds]} return
+            set ts [expr {[dict get $entry ts] + 1}]
+        }
+        if {[catch {[$self Tier] own_delete $key {*}$ts} err]} {
+            jlog inform "chatsync: the level of $jid was taken away on this device alone: $err"
+        }
     }
 
     # -- the store ---------------------------------------------------------
@@ -300,8 +365,17 @@ tacky::type tacky_chatsync {
         } elseif {$until eq "never"} {
             lappend m until [::tacky::core::json::string never]
         }
-        if {$until ne "" && [dict getdef $pol before ""] ne ""} {
-            lappend m before [::tacky::core::json::string [dict get $pol before]]
+        foreach key {before unset} {
+            if {[dict get $pol muted] && [dict getdef $pol $key ""] ne ""} {
+                lappend m $key [::tacky::core::json::string [dict get $pol $key]]
+            }
+        }
+        if {[dict exists $pol bookmark]} {
+            set list [::tacky::core::json::array {*}[lmap setting [dict get $pol bookmark] {
+                ::tacky::core::json::array {*}[lmap part $setting { ::tacky::core::json::string $part }]
+            }]]
+            # Another client's bookmark may say anything at any length.
+            if {[string length $list] <= $BOOKMARK_MAX} { lappend m bookmark $list }
         }
         ::tacky::core::json::object {*}$m
     }
@@ -328,14 +402,16 @@ tacky::type tacky_chatsync {
     }
 
     # A chat's policy from what the store's entry or the old list's
-    # <chat/> says ($attrs: muted mentions ?quiet? ?until? ?back? ?before?), under
+    # <chat/> says ($attrs: muted mentions ?quiet? ?until? ?back? ?before?
+    # ?unset? ?bookmark?), under
     # the old list's rules: an end that is no time is none; quiet only on
     # a chat not muted, and an entry without it whose muted and mentions
     # equal this device's keeps the quiet here (a device older than 1.3.0
     # republishing the list); back only on a room's mute with an end, and
     # one left off by a device older than 1.0.5 keeps ours when the rest
-    # is the same; before likewise, on a room's mute with an end or without,
-    # left off by a device older than 1.5.0.
+    # is the same; before and unset likewise, on any mute, left off by a
+    # device older than 1.5.0; bookmark on a room, never kept (what such a
+    # device knew of it when it chose the level is not known).
     method ChatPolicy {jid attrs} {
         set until [dict getdef $attrs until ""]
         if {$until ni {"" never}} {
@@ -357,40 +433,36 @@ tacky::type tacky_chatsync {
                 && [dict get $mine until] eq $until} {
             dict set pol back [dict get $mine back]
         }
-        set before [dict getdef $attrs before ""]
-        if {$before in {all quiet mentions none} && $until ne "" && [string match {*\?join} $jid]} {
-            dict set pol before $before
-        } elseif {$before eq "" && $same && [dict getdef $mine before ""] ne ""
-                && [dict get $mine until] eq $until} {
-            dict set pol before [dict get $mine before]
+        foreach {key words} {before {all quiet mentions none} unset {back before}} {
+            set value [dict getdef $attrs $key ""]
+            if {$value in $words && [dict get $pol muted]} {
+                dict set pol $key $value
+            } elseif {$value eq "" && $same && [dict getdef $mine $key ""] ne ""
+                    && [dict get $mine until] eq $until} {
+                dict set pol $key [dict get $mine $key]
+            }
+        }
+        if {[dict exists $attrs bookmark] && [IsRoomKey $jid]} {
+            set settings [dict get $attrs bookmark]
+            if {![catch {
+                foreach setting $settings {
+                    if {[lindex $setting 0] ni {always on-mention never} || [llength $setting] > 3} { error bad }
+                }
+            }]} { dict set pol bookmark $settings }
         }
         return $pol
     }
 
-    # $set (chat -> policy) applied through notify, and each chat of $gone
-    # this device has a policy for back to its kind's default; neither is
-    # written back to the store.
+    # $set (chat -> policy) applied through notify, and the level of each
+    # chat of $gone this device has a policy for taken away; neither is
+    # written back to the store. The mirror first: it is what notify and
+    # whoever hears <Settings> ask for a chat's own policy.
     method ApplyPolicies {set gone} {
-        set Applying 1
-        try {
-            dict for {jid pol} $set {
-                $client notify SetBack $jid [dict getdef $pol back ""]
-                $client notify SetBefore $jid [dict getdef $pol before ""]
-                $client notify set -chat $jid -muted [dict get $pol muted] \
-                    -mentions [dict get $pol mentions] -quiet [dict getdef $pol quiet 0] \
-                    -until [dict get $pol until]
-                dict set Mutes $jid $pol
-            }
-            foreach jid $gone {
-                if {![dict exists $Mutes $jid]} continue
-                set room [string match {*\?join} $jid]
-                $client notify set -chat $jid -muted $room -mentions 1 -quiet 0 -until ""
-                dict unset Mutes $jid
-            }
-        } finally {
-            set Applying 0
-        }
+        set gone [lmap jid $gone { if {![dict exists $Mutes $jid]} continue; string cat $jid }]
+        set Mutes [dict remove [dict merge $Mutes $set] {*}$gone]
         $self SaveMutes
+        dict for {jid pol} $set { $client notify Apply $jid $pol }
+        foreach jid $gone { $client notify Drop $jid }
     }
 
     # -- the move of the old list (the header) ---------------------------
@@ -585,8 +657,20 @@ tacky::type tacky_chatsync {
                 && ([catch {$client anonymous} anon] || !$anon)} {
             catch {[$self Tier] own_delete $PREFIX$jid}
         }
-        catch {$client message messagestore setNotifyPolicy $jid 0 1}
+        catch {$client notify Clear $jid}
         if {[$client has chats]} { catch {$client chats ForgetShared $jid} }
+    }
+
+    # The chat $from is $to from now on (message.tcl MovePmChat): its own
+    # policy goes along whole, chosen when it was.
+    method movePolicy {from to} {
+        if {![dict exists $Mutes $from]} return
+        set pol [dict get $Mutes $from]
+        $self forgetChat $from
+        dict set Mutes $to $pol
+        $self SaveMutes
+        $self Put $to
+        $client notify Apply $to $pol
     }
 
     proc IsRoomKey {jid} {

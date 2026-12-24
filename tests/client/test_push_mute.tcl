@@ -132,6 +132,30 @@ test push-mute-a-room-xep0492-always-stays-off-the-lists \
         list [lsort [mute_field $fields apushMentionsOnly]] [mute_field $fields apushMuted]
     } -result {{{mine@conf.example.com bob} {never@conf.example.com bob} {plain@conf.example.com bob}} -}
 
+test push-mute-a-room-with-no-level-again-leaves-the-lists \
+    {a room whose bookmark says always, muted and then without a level of its own again (notify forget, or a timed mute that ended by itself: issue #149), is off the push lists again, each with one enable} \
+    {*}$mute_common -body {
+        set room always@conf.example.com
+        $::_client bookmarks item -jid $room -nick bob
+        $::_client bookmarks set_notification -jid $room -value always
+        apush_target tok
+        mute_quiet
+        set out {}
+        foreach how {forget lapse} {
+            $::_client conn clear
+            $::_client chats mute -jid $room?join -until [expr {$how eq "lapse" ? 2 : "never"}]
+            mute_await 1 "the mute"
+            if {$how eq "forget"} { mute_quiet; $::_client notify forget -chat $room?join }
+            mute_await 2 "the enable after the mute"
+            mute_quiet
+            lappend out [lmap e [mute_enables] {
+                list [regsub { [0-9]+$} [lindex [mute_field [lindex $e 1] apushMuted] 0] " END"] \
+                    [mute_field [lindex $e 1] apushMentionsOnly]
+            }]
+        }
+        set out
+    } -result {{{always@conf.example.com -} {- -}} {{{always@conf.example.com END} -} {- -}}}
+
 test push-mute-room-mute-and-unmute-re-enable-an-apush-target-once \
     {muting and then unmuting a room enables the apush target again once each after the debounce, coalescing two changes, and never the plain XEP-0357 target} \
     {*}$mute_common -body {

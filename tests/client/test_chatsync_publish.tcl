@@ -157,7 +157,7 @@ test chatsync-a-mute-goes-into-the-open-tier-sealed \
         tacky chatsync Mute -acc $acc -jid bob@example.com
         csp_settle
         list [csp_server [csp_bid bob@example.com] $o] [csp_old_publishes]
-    } -result {{{mute/bob@example.com {{"muted":true,"mentions":true,"until":"never"}} 0}} 0}
+    } -result {{{mute/bob@example.com {{"muted":true,"mentions":true,"until":"never","unset":"before"}} 0}} 0}
 
 test chatsync-another-devices-entry-is-applied-and-told \
     {an entry another device of ours wrote, merged from the node, is applied and told as notify <Settings>} \
@@ -198,6 +198,65 @@ test chatsync-two-devices-muting-different-chats-keep-both \
         list [csp_muted alice@example.com] [csp_muted $other] \
             [expr {[lmap e [csp_server $bid $o] { lindex $e 0 }] eq [lsort [list mute/alice@example.com mute/$other]]}]
     } -result {1 1 1}
+
+# A timed mute's entry of a chat with no level of its own, $s seconds long.
+proc csp_timed {s} {
+    set until [clock format [expr {[tacky::clock seconds] + $s}] -format "%Y-%m-%dT%H:%M:%SZ" -gmt 1]
+    return "{\"muted\":true,\"mentions\":false,\"until\":\"$until\",\"back\":\"mentions\",\"before\":\"mentions\",\"unset\":\"back\"}"
+}
+
+test chatsync-forget-goes-to-the-other-devices \
+    {a level taken away here is a tombstone on the node, and an older level of another device that arrives after it does not come back; a newer one does} \
+    {*}$csp_env -body {
+        set o [csp_other]
+        csp_up
+        set room room@conf.example.com?join
+        set bid [csp_bid $room]
+        tacky notify set -acc $acc -chat $room -muted 0
+        csp_settle
+        set old [expr {[dict get [[$::_client sync tier open] own_get mute/$room] ts] + 1}]
+        tacky notify forget -acc $acc -chat $room
+        csp_settle
+        set out [list [csp_server $bid $o]]
+        foreach ts [list $old [csp_later]] {
+            csp_event $bid [csp_bucket $o $bid [list [list mute/$room {{"muted":true,"mentions":false}} $ts 0]]]
+            lappend out [dict get [$::_client notify get -chat $room] source] [csp_server $bid $o]
+        }
+        set out
+    } -result {{{mute/room@conf.example.com?join {} 1}} default {{mute/room@conf.example.com?join {} 1}} own {{mute/room@conf.example.com?join {} 1}}}
+
+test chatsync-a-mute-ending-on-two-devices-is-told-once \
+    {another device's timed mute of a room with no level ends here and there at once: told once here, whether the other's tombstone comes before the end or after it, and a longer mute put there before the end came here is not ended by this one's} \
+    {*}$csp_env -body {
+        set o [csp_other]
+        csp_up
+        set out {}
+        foreach order {after before longer} {
+            tacky::clock freeze
+            set room $order@conf.example.com?join
+            set bid [csp_bid $room]
+            set ts [tacky::clock microseconds]
+            csp_event $bid [csp_bucket $o $bid [list [list mute/$room [csp_timed 60] $ts 0]]]
+            set gone [list mute/$room "" [expr {$ts + 1}] 1]
+            set ::csp_settings {}
+            if {$order eq "before"} { csp_event $bid [csp_bucket $o $bid [list $gone]] }
+            tacky::clock advance 61000
+            csp_settle
+            if {$order eq "after"} { csp_event $bid [csp_bucket $o $bid [list $gone]] }
+            if {$order eq "longer"} {
+                csp_event $bid [csp_bucket $o $bid \
+                    [list [list mute/$room [csp_timed 600] [expr {$ts + 30000000}] 0]]]
+            }
+            lappend out [list $order $::csp_settings [dict get [$::_client notify get -chat $room] source] \
+                [dict get [[$::_client sync tier open] own_get mute/$room] del]]
+            tacky::clock thaw
+        }
+        join $out \n
+    } -result [join {
+        {after {{after@conf.example.com?join 1}} default 1}
+        {before {{before@conf.example.com?join 1}} default 1}
+        {longer {{longer@conf.example.com?join 1} {longer@conf.example.com?join 1}} own 0}
+    } \n]
 
 test chatsync-the-old-node-is-not-in-caps \
     {caps carry no +notify for the old node, and no handler takes its events} \

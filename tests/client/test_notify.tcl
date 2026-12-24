@@ -1001,7 +1001,7 @@ test notify-quiet-chat-alerts-quietly {a quiet chat still alerts on every messag
         set ::q
     } -result {{alice@example.com 1} {room@conf.example.com?join 1} {room@conf.example.com?join 0}}
 
-test notify-quiet-in-get-settings-and-the-row {notify get, <Settings> and the chat row say quiet; a mute ends it, and so does unmute} \
+test notify-quiet-in-get-settings-and-the-row {notify get, <Settings> and the chat row say quiet; a mute ends it, and an unmute brings it back (issue #149)} \
     {*}$notify_common -body {
         set ::ev {}
         notify_incoming "hello" q0
@@ -1017,7 +1017,7 @@ test notify-quiet-in-get-settings-and-the-row {notify get, <Settings> and the ch
         set muted [dict get [tacky notify get -acc $acc -chat alice@example.com] quiet]
         tacky chats unmute -acc $acc -jid alice@example.com
         list $got $level $row $muted [dict get [tacky notify get -acc $acc -chat alice@example.com] quiet] $::ev
-    } -result {1 quiet {all 1} 0 0 {1 0 0}}
+    } -result {1 quiet {all 1} 0 1 {1 0 1}}
 
 test notify-quiet-room-timed-mute-lapses-back-to-quiet {a quiet room muted for a time goes back to quiet when the mute lapses} \
     {*}$notify_common -body {

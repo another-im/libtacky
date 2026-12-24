@@ -4028,22 +4028,13 @@ tacky::type tacky_message {
                 return 0
             }
         }
-        set policy ""
-        if {![catch {$client chatsync hasPolicy $from} has] && $has} {
-            catch {set policy [$client notify OwnPolicy $from]}
-        }
         $messagestore moveChat $from $to
         dict unset PmSeen $from
         dict unset PmSeen $to
         $self NotePmAlias $from $to
         if {[$client has chats]} { catch {$client chats moveChat $from $to} }
         if {[$client has chatlist]} { $client chatlist moveChat $from $to }
-        if {$policy ne ""} {
-            catch {$client chatsync forgetChat $from}
-            catch {$client notify set -chat $to -muted [dict get $policy muted] \
-                -mentions [dict get $policy mentions] -quiet [dict get $policy quiet] \
-                -until [dict get $policy until]}
-        }
+        catch {$client chatsync movePolicy $from $to}
         jlog inform "$from: the chat follows its occupant to $to"
         return 1
     }

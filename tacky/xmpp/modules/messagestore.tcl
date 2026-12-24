@@ -2429,6 +2429,11 @@ tacky::type tacky_messagestore {
         return
     }
 
+    method dropNotifyPolicy {chatJid} {
+        $db eval {DELETE FROM chat_notify WHERE account_id=$account AND chat_jid=$chatJid}
+        return
+    }
+
     # --- Last writer wins, across two clocks ------------------------
     # A correction's or reaction's time is the server's (the archive's
     # stamp, or a <delay/> message.tcl trusts) or ours (our own action, or a

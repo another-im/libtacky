@@ -197,7 +197,7 @@ namespace eval ::tacky::core::wire {
             fetch get publish set
         }
         notify {
-            get set
+            forget get set
         }
         omemo {
             accept_identity account_jid apply_trust_uri auto_trust blind_trust
@@ -701,6 +701,7 @@ namespace eval ::tacky::core::wire {
         nick/get {acc jid}
         nick/publish {acc nick}
         nick/set {acc nick}
+        notify/forget {acc chat}
         notify/get {acc chat}
         notify/set {acc chat muted}
         omemo/accept_identity {acc device jid}
@@ -1472,6 +1473,7 @@ namespace eval ::tacky::core::wire {
         nick/get {acc jid jid jid}
         nick/publish {acc jid}
         nick/set {acc jid}
+        notify/forget {acc jid chat jid}
         notify/get {acc jid chat jid}
         notify/set {acc jid chat jid}
         omemo/accept_identity {acc jid jid jid}

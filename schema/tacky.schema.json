@@ -2092,9 +2092,11 @@
       "kind": "object",
       "open": true,
       "fields": {
+        "bookmark_newer": {"type": "bool", "doc": "Since 1.5.0. True when the level is the room's own (`source` `own`) and its bookmark's XEP-0492 setting, as it applies to this client, is another one than when that level was chosen, on whichever of the account's devices that was: the bookmark was changed after it, and a host that offers to follow the bookmark may do so without undoing a newer choice. The device that chose the level notes the setting it knew then, so a change it had not heard of yet counts as later. A change taken back again is not seen. A host that writes both, the level and the bookmark, writes the bookmark first. False when nothing was noted (a level chosen by a version before 1.5.0, or before the account's bookmarks were first read), when the room has no bookmark now, and for any chat that is no room. A mute for a time keeps the word of the level it is over."},
         "mentions": {"type": "bool"},
         "muted": {"type": "bool"},
-        "quiet": {"type": "bool", "doc": "Since 1.3.0-rc5. The chat is on every message but quiet: its alerts make no sound unless they mention us (`notify set -quiet`). Never on a muted chat."}
+        "quiet": {"type": "bool", "doc": "Since 1.3.0-rc5. The chat is on every message but quiet: its alerts make no sound unless they mention us (`notify set -quiet`). Never on a muted chat."},
+        "source": {"type": "string", "doc": "Since 1.5.0. Where the level comes from: `own`, the chat's own (`notify set`, `chats mute`, on any of the account's devices; `notify forget` takes it away); `bookmark`, the room's bookmark (XEP-0492, `bookmarks set_notification`); `default`, the default of the chat's kind."}
       }
     },
     "OAuthBegin": {
@@ -5495,13 +5497,13 @@
         },
         "mute": {
           "kind": "request",
-          "doc": "Mute a chat until -until (`never`, or seconds from now), synced to our other devices. A room muted this way is quiet, mentions included (notify get: muted 1, mentions 0; ChatEntry.notify `none`), unless -mentions 1 keeps its mentions alerting for the time (muted 1, mentions 1; ChatEntry.notify `mentions`); ChatEntry.muted_until says until when either way. Since 1.0.5 a room's mute with an end lapses back to the level the room had when it was muted -- every message, mentions only, or silenced -- and not to its default (an older device that ignores this lapses it to the default); a permanent one stays until `unmute`. Since 1.5.0 any mute of a room, a permanent one too, also keeps the level from before it (a mute over a mute the first one's), for `unmute` on any of the account's devices.",
+          "doc": "Mute a chat until -until (`never`, or seconds from now), synced to our other devices. A room muted this way is quiet, mentions included (notify get: muted 1, mentions 0; ChatEntry.notify `none`), unless -mentions 1 keeps its mentions alerting for the time (muted 1, mentions 1; ChatEntry.notify `mentions`); ChatEntry.muted_until says until when either way. Since 1.0.5 a room's mute with an end lapses back to the level the room had when it was muted -- every message, mentions only, or silenced -- and not to its default (an older device that ignores this lapses it to the default); a permanent one stays until `unmute`. Since 1.5.0 any mute of a room, a permanent one too, also keeps the level from before it (a mute over a mute the first one's), for `unmute` on any of the account's devices. Since 1.5.0 a mute of a chat with no level of its own (`notify get` source `bookmark` or `default`) leaves none behind, whether it ends by itself, by until 0 or by `unmute`: the room follows its bookmark again, on every device of 1.5.0 and later (a mute set by an older device still leaves one), and a quiet 1:1 chat is quiet again.",
           "since": "0.18.0-alpha1",
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
             "jid": {"type": "jid", "required": true, "doc": "The chat's JID."},
             "mentions": {"type": "bool", "required": false, "doc": "Since 1.0.5. On a room, 1 mutes it with mentions through (\"mentions only\") for the time, 0 (the default) silences it, mentions included. Ignored on a 1:1 chat, which has no mentions to let through."},
-            "until": {"type": "int|string", "required": false, "doc": "`never`, or seconds from now."}
+            "until": {"type": "int|string", "required": false, "doc": "`never`, seconds from now, or an RFC 3339 UTC time. 0, or a time that has passed, ends a timed mute now: the chat goes back to where the mute would have left it, and `notify <Settings>` says that."}
           },
           "reply": "string"
         },
@@ -5540,7 +5542,7 @@
         },
         "unmute": {
           "kind": "request",
-          "doc": "Unmute a chat: a 1:1 chat alerts on every message again; a room goes back, since 1.5.0, to the level it had before it was muted, for a time or for good -- every message, quiet, mentions only, or silenced if it was so before -- and to its default, muted with mentions through, only when no earlier level is known (muted before 1.5.0, or by a device older than that). A room that was silenced before the mute stays silent after it; a second `unmute` then puts it on the default. A room that is not muted stays as it is. Until 1.4.2 a room always went to its default.",
+          "doc": "Unmute a chat: a 1:1 chat alerts on every message again (since 1.5.0 quietly, if it was quiet before the mute); a chat that had no level of its own before it was muted has none again (since 1.5.0, `notify get` source); a room goes back, since 1.5.0, to the level it had before it was muted, for a time or for good -- every message, quiet, mentions only, or silenced if it was so before -- and to its default, muted with mentions through, only when no earlier level is known (muted before 1.5.0, or by a device older than that). A room that was silenced before the mute stays silent after it; a second `unmute` then puts it on the default. A chat that is not muted stays as it is. Until 1.4.2 a room always went to its default.",
           "since": "0.18.0-alpha1",
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
@@ -11239,8 +11241,18 @@
       "doc": "Per-chat notification policy as the notification layer reads it.",
       "scope": "account",
       "tcl": ["tacky/xmpp/modules/notify.tcl"],
-      "notes": "Which message alerts, first that speaks wins: a policy set for the chat (notify set, chats mute/unmute, synced by chatsync); for a room, its bookmark's XEP-0492 setting for this client's identity (always, on-mention, never: never silences mentions too); the default of the chat's kind (a room muted with mentions on, a 1:1 chat unmuted).",
+      "notes": "Which message alerts, first that speaks wins: a policy set for the chat (notify set, chats mute/unmute, synced by chatsync); for a room, its bookmark's XEP-0492 setting for this client's identity (always, on-mention, never: never silences mentions too); the default of the chat's kind (a room muted with mentions on, a 1:1 chat unmuted). `notify get` names which one it was (source); `notify forget` takes the first away.",
       "methods": {
+        "forget": {
+          "kind": "request",
+          "doc": "Take a chat's own notification level away, with a mute's end and its quiet setting, here and on the account's other devices (1.4.0 and later): a room follows its bookmark's XEP-0492 setting again, any other chat its kind's default. Then notify `<Settings>` and one chatlist `<Item>` say what holds, unless the chat had no level of its own. Answers what `notify get` says now. A level chosen later on another device stands; one chosen before this call, but heard of after it, does not come back.",
+          "since": "1.5.0",
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
+            "chat": {"type": "jid", "required": true, "doc": "The chat's JID: a contact's bare JID, or `room@service?join` for a room."}
+          },
+          "reply": "NotifyGetReply"
+        },
         "get": {
           "kind": "request",
           "doc": "A chat's notification policy: muted, mentions and (since 1.3.0-rc5) quiet.",
@@ -11253,7 +11265,7 @@
         },
         "set": {
           "kind": "request",
-          "doc": "Set a chat's notification policy.",
+          "doc": "Set a chat's notification policy: from then on the chat's own level, before a room's bookmark setting, until `notify forget`. A mute with an end (`until`) of a chat with no level of its own leaves none behind when it ends (since 1.5.0).",
           "since": "0.18.0-alpha1",
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
@@ -11261,7 +11273,7 @@
             "mentions": {"type": "bool", "required": false, "doc": "Whether a mention still alerts in a muted room (mentions only); kept as it was when left out. While the app is off the stream the push service decides, and a mention inside an OMEMO 2 or MLS room message is invisible to it: no push comes for that one (PushEnvelope.mention)."},
             "muted": {"type": "string", "required": true, "doc": "1 muted, 0 not."},
             "quiet": {"type": "bool", "required": false, "doc": "Since 1.3.0-rc5 (libtacky#57). On a chat that is not muted: every message is told of with no sound, a mention still rings (`<Notify>` -quiet, ChatEntry.quiet, synced over the mute list, pushed marked silent through apushQuiet). Kept as it was when left out; a mute ends it."},
-            "until": {"type": "string", "required": false, "doc": "`never`, or seconds from now."}
+            "until": {"type": "string", "required": false, "doc": "The mute's end: `never`, an RFC 3339 UTC time (`2026-10-21T22:00:00Z`), or seconds since the epoch; one that has passed ends the chat's mute. For seconds from now, `chats mute`."}
           },
           "reply": "string"
         }
@@ -11330,7 +11342,7 @@
           }
         },
         "Settings": {
-          "doc": "A chat's notification policy changed.",
+          "doc": "A chat's notification policy changed, here or on another device: the policy that holds from now on, as `notify get` says it (since 1.5.0 also after a mute that ends at once, `chats mute` with until 0). Since 1.5.0 also when a mute ends by itself, at that moment, or at the next start when it ended with the client not running or its main tier closed. The chatlist `<Item>` of the chat says the same.",
           "since": "0.18.0-alpha1",
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account the event is about."},
@@ -13958,7 +13970,7 @@
           }
         },
         "Synced": {
-          "doc": "This session's first read of the store is done (or the stream resumed after it; a stream resumed while that read was on its way reads again first): what `get` and `list` answer is in step with the server.",
+          "doc": "This session's first read of the store is done (or the stream resumed after it; a stream resumed while that read was on its way reads again first): what `get` and `list` answer is in step with the server. It says nothing of other modules: whether the first `bookmarks <Changed>` of the session comes before or after it is not promised, since the two lists are asked for side by side, the server answers in its own order, and a bookmarks read that fails tells no `<Changed>` at all; to compare a room's own level with its bookmark, read `notify get` (bookmark_newer) at each `bookmarks <Changed>` and `notify <Settings>`.",
           "since": "1.3.0",
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account the event is about."}

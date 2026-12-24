@@ -1441,10 +1441,15 @@ tacky::type tacky_bookmarks {
     # Resolve the level for (category, type) out of a raw `extensions`
     # node (a bookmark row's `extensions` field, "" if it has none).
     proc NotifyResolve {extNode category type} {
+        NotifyPick [NotifyList $extNode] $category $type
+    }
+
+    # The settings of a raw `extensions` node, in its order: each
+    # {LEVEL ?CATEGORY? ?TYPE?}.
+    proc NotifyList {extNode} {
         set NS $NOTIFY_NS
-        set best 0
-        set level unspecified
-        if {$extNode eq ""} { return $level }
+        set out {}
+        if {$extNode eq ""} { return $out }
         foreach notify [xsearch $extNode notify -ns $NS] {
             foreach setting [dict get $notify children] {
                 # A child with no ns of its own is in <notify/>'s.
@@ -1452,30 +1457,37 @@ tacky::type tacky_bookmarks {
                 set tag [dict get $setting tag]
                 if {$tag ni {always on-mention never}} continue
                 set attrs [dict get $setting attrs]
-                set setCat [expr {
-                    [dict exists $attrs identity-category]
-                        ? [dict get $attrs identity-category] : ""
-                }]
-                set setType [expr {
-                    [dict exists $attrs identity-type]
-                        ? [dict get $attrs identity-type] : ""
-                }]
-                set specificity 0
-                if {$setCat eq ""} {
-                    set specificity 2
-                } elseif {$setCat eq $category} {
-                    if {$setType eq ""} {
-                        set specificity 3
-                    } elseif {$setType eq $type} {
-                        set specificity 4
-                    }
-                } elseif {[IsLegacySelector $setCat $setType]} {
-                    set specificity 1
+                set cat [dict getdef $attrs identity-category ""]
+                set type [dict getdef $attrs identity-type ""]
+                lappend out [list $tag {*}[if {$type ne ""} {
+                    list $cat $type
+                } elseif {$cat ne ""} { list $cat }]]
+            }
+        }
+        return $out
+    }
+
+    # The level of $settings (NotifyList) for (category, type).
+    proc NotifyPick {settings category type} {
+        set best 0
+        set level unspecified
+        foreach setting $settings {
+            lassign $setting tag setCat setType
+            set specificity 0
+            if {$setCat eq ""} {
+                set specificity 2
+            } elseif {$setCat eq $category} {
+                if {$setType eq ""} {
+                    set specificity 3
+                } elseif {$setType eq $type} {
+                    set specificity 4
                 }
-                if {$specificity > $best} {
-                    set best $specificity
-                    set level $tag
-                }
+            } elseif {[IsLegacySelector $setCat $setType]} {
+                set specificity 1
+            }
+            if {$specificity > $best} {
+                set best $specificity
+                set level $tag
             }
         }
         return $level
@@ -1584,6 +1596,19 @@ tacky::type tacky_bookmarks {
         if {$form eq ""} { set form pc }
         return [list client $form]
     }
+
+    # What is known of the room's settings, for chatsync, which keeps it with
+    # a level of the room's own: {listed 0|1 settings NotifyList}, or "" when
+    # there is no bookmark here and the account's list was never read.
+    method NotifySettings {jid} {
+        set row [$self Row [jid norm [jid bare $jid]]]
+        if {$row eq "" && ![$self filed]} { return "" }
+        dict create listed [expr {$row ne ""}] \
+            settings [expr {$row ne "" ? [NotifyList [dict get $row extensions]] : ""}]
+    }
+
+    # The level of such settings for this client.
+    method NotifyLevel {settings} { NotifyPick $settings {*}[$self OwnIdentity] }
 
     tackymethod get_notification {args} {
         lassign [$self OwnIdentity] category type

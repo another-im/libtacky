@@ -682,6 +682,27 @@ test closemain-a-message-in-the-call-tier-is-sealed-and-filed-after-the-unlock \
             [closetest_inbox alice@example.com]
     } -match glob -result {1 0 0 {{-acc alice@example.com -chat peer@example.com -nick {} -name {} -kind chat -encrypted 0 -timestamp *}} 1 {sealed words} 1 0}
 
+test closemain-a-mute-that-ends-behind-the-lock-is-over-at-the-unlock \
+    {mutes that end while the main tier is closed are over once it opens (issue #149): a chat with no level of its own before has none and its entry in the store is a tombstone, one that was quiet is quiet again; what is told is the policy that holds, once a chat, never the mute} \
+    {*}$tiers_env -body {
+        closetest_open $K1 $K2
+        set c [callstate_ready alice@example.com]
+        $c notify set -chat quiet@example.com -muted 0 -quiet 1
+        $c chats mute -jid peer@example.com -until 60
+        $c chats mute -jid quiet@example.com -until 60
+        t storage close_main
+        callstate_ready alice@example.com
+        closetest_capture
+        tacky::clock shift 3600000
+        t storage unlock -mainKey $K2
+        set c [callstate_ready alice@example.com]
+        after 20
+        update
+        list [lsort [lmap e [closetest_events notify <Settings>] { lmap k {-jid -muted -quiet -until} { dict get $e $k } }]] \
+            [lmap j {peer quiet} { set p [$c notify get -chat $j@example.com]; lmap k {muted quiet source} { dict get $p $k } }] \
+            [lmap j {peer quiet} { dict get [[$c sync tier open] own_get mute/$j@example.com] del }]
+    } -cleanup "tacky::clock thaw -drop\n[dict get $tiers_env -cleanup]" -result {{{peer@example.com 0 0 {}} {quiet@example.com 0 1 {}}} {{0 0 default} {0 1 own}} {1 0}}
+
 test closemain-a-peer-stamped-message-in-the-call-tier-misdates-nothing \
     {AUDIT 2026-10-25 #6: a sealed message carrying the peer's own <delay/> is filed at its arrival like the rest, and the replay leaves the offline window open, so the next sealed message is filed at its arrival too, not at the unlock} \
     {*}$tiers_env -body {
