@@ -11003,7 +11003,14 @@ tacky::type tacky_message {
         }
         dict for {room -} $RoomOps {
             set PendingRetry($room) 1
+            $self RoomWaitStart $room
             $self RoomRetrySoon $room
+        }
+        dict for {key held} $HeldReactions {
+            if {![dict exists $held room]} continue
+            set room [RoomOfChat [lindex $key 0]]
+            set PendingRetry($room) 1
+            $self RoomWaitStart $room
         }
         foreach msg [$self PendingSends all] {
             set chatJid [dict get $msg chat_jid]
@@ -11195,6 +11202,7 @@ tacky::type tacky_message {
             tacky::clock after cancel [dict get $RoomWaits $roomJid timer]
             dict unset RoomWaits $roomJid
         }
+        $self RoomSinceOver [dict keys $waited]
         # The room's own rows, and the private ones that waited here: another
         # of those is the account's catch-up's to judge.
         foreach msg [$self PendingSends all] {
@@ -11226,14 +11234,27 @@ tacky::type tacky_message {
     # not taken. It ends otherwise in one of these:
     #   the room is asked no more (bookmarks <JoinOver>: banned, members only,
     #       gone, ...), or was left: failed `not-in-room` with those words
-    #   RoomWaitMs of a live stream passed: the same, with the time. Until then
-    #       bookmarks goes on trying, and after
+    #   RoomWaitMs passed since it began to wait for the room: the same, with
+    #       the time. Counted over streams and restarts (RoomSince, kept in the
+    #       store), as no stream of a phone lasts that long, from the first
+    #       connect that found the room out, not from the writing: what was
+    #       written with no network has not waited for the room yet. At a
+    #       connect the room is asked first (RoomWaitDue)
     #   a room without an archive whose history does not reach back to a line
     #       that may have got in: failed `delivery`, for the user to judge
     #
-    # room -> {ids {own id -> since, ms} text (the last refusal's) timer}
+    # room -> {ids {own id -> since, ms} text (the last refusal's) timer at
+    # (when the wait on this stream began, ms)}
     variable RoomWaits {}
     typevariable RoomWaitMs 1800000
+    # How long a room has at a connect before a row past RoomWaitMs fails: its
+    # join refused, RoomChanceMs, or not at all once the row has waited twice
+    # RoomWaitMs (streams shorter than that chance); no answer, RoomSilentMs
+    # (a join's wait and its one retry).
+    typevariable RoomChanceMs 60000
+    typevariable RoomSilentMs 150000
+    # own id -> 1: kept in the store with its since (RoomSince).
+    variable RoomSinces {}
     # own id -> how many copies of a room's line went out in this process and
     # were not refused; the newest RoomCopiesMax.
     variable RoomCopies {}
@@ -11280,7 +11301,8 @@ tacky::type tacky_message {
         set PendingRetry($room) 1
         $self RoomWaitStart $room
         if {![dict exists $RoomWaits $room ids $oid]} {
-            dict set RoomWaits $room ids $oid [tacky::clock milliseconds]
+            dict set RoomWaits $room ids $oid [$self RoomSince $room $oid]
+            $self RoomWaitArm $room
         }
         if {$text ne ""} { dict set RoomWaits $room text $text }
         if {[IsRoomChatJid $chatJid] && ![dict exists $RoomMarks $oid] && [$self NeverIn $chatJid $oid]} {
@@ -11291,8 +11313,62 @@ tacky::type tacky_message {
 
     method RoomWaitStart {room} {
         if {[dict exists $RoomWaits $room]} return
-        dict set RoomWaits $room [dict create ids {} text "" \
-            timer [tacky::clock after $RoomWaitMs [mymethod RoomWaitDue $room]]]
+        dict set RoomWaits $room [dict create ids {} text "" timer "" at [tacky::clock milliseconds]]
+        $self RoomWaitArm $room
+    }
+
+    # Since when, ms, row $oid has waited for $room: as kept, else now and
+    # kept, unless the room has us (its catch-up runs) or there is no stream to
+    # ask it on.
+    method RoomSince {room oid} {
+        set now [tacky::clock milliseconds]
+        set acct [$client account_id]
+        set v ""
+        catch {set v [[$client store] module_get_text $acct message_room_since [list $oid]]}
+        if {[string is entier -strict $v]} {
+            dict set RoomSinces $oid 1
+            return [expr {min($v, $now)}]
+        }
+        if {[$client muc InRoomNow $room]} { return $now }
+        dict set RoomSinces $oid 1
+        catch {[$client store] commit [list [::tacky::core::storage::op_module_put_text \
+            $acct message_room_since [list $oid] $now]]}
+        return $now
+    }
+
+    # The rows $oids wait no more: gone, failed, or their room has us.
+    method RoomSinceOver {oids} {
+        set acct [$client account_id]
+        set ops {}
+        foreach oid $oids {
+            if {![dict exists $RoomSinces $oid]} continue
+            dict unset RoomSinces $oid
+            lappend ops [::tacky::core::storage::op_module_delete $acct message_room_since [list $oid]]
+        }
+        if {[llength $ops]} { catch {[$client store] commit $ops} }
+    }
+
+    # What waits for $room began to: every since, ms.
+    method RoomWaitSinces {room} {
+        set out [dict values [dict getdef $RoomWaits $room ids {}]]
+        foreach op [dict getdef $RoomOps $room {}] { lappend out [dict get $op at] }
+        dict for {key held} $HeldReactions {
+            if {[lindex $key 0] eq "$room?join" && [dict exists $held room]} { lappend out [dict get $held room] }
+        }
+        return $out
+    }
+
+    # The room looked at again when its oldest wait may be over, 10 s on where
+    # that is past.
+    method RoomWaitArm {room} {
+        tacky::clock after cancel [dict get $RoomWaits $room timer]
+        set now [tacky::clock milliseconds]
+        set oldest $now
+        foreach since [$self RoomWaitSinces $room] { set oldest [expr {min($oldest, $since)}] }
+        set at [expr {max($oldest + $RoomWaitMs, [dict get $RoomWaits $room at] + $RoomChanceMs)}]
+        if {$oldest + 2 * $RoomWaitMs <= $now} { set at [expr {$now + 5000}] }
+        dict set RoomWaits $room timer [tacky::clock after [expr {$at > $now ? $at - $now : 10000}] \
+            [mymethod RoomWaitDue $room]]
     }
 
     # The room has us and its catch-up is over already: what waits goes at
@@ -11528,8 +11604,13 @@ tacky::type tacky_message {
     # last word on what waited for it.
     method OnRoomRefused {args} {
         set room [jid norm [jid bare [dict get $args -jid]]]
-        if {[$client muc Meant $room] || [$client muc InRoomNow $room]
-                || ![dict exists $RoomWaits $room]} return
+        if {[$client muc InRoomNow $room] || ![dict exists $RoomWaits $room]} return
+        if {[$client muc Meant $room]} {
+            # Asked again by bookmarks, once this event is through: a row that
+            # has waited long enough fails with it.
+            tacky::clock after idle [mymethod RoomWaitDue $room]
+            return
+        }
         set text [dict get $RoomWaits $room text]
         if {$text eq ""} { set text [$client bookmarks JoinErrorText [dict get $args -error]] }
         $self RoomWaitsOver $room $text [dict get $args -error]
@@ -11542,12 +11623,33 @@ tacky::type tacky_message {
         $self RoomWaitsOver $room $text [dict get $args -condition]
     }
 
-    # RoomWaitMs passed for the first that waits.
+    # What has waited RoomWaitMs for $room fails, the room having had its
+    # chance on this stream (RoomChanceMs, RoomSilentMs).
     method RoomWaitDue {room} {
         if {![dict exists $RoomWaits $room]} return
-        if {![catch {$client muc InRoomNow $room} in] && $in} {
+        set now [tacky::clock milliseconds]
+        set up [expr {$now - [dict get $RoomWaits $room at]}]
+        set refused [expr {![$client muc Meant $room]
+            || (![catch {$client bookmarks JoinWaits $room} waits] && $waits)}]
+        set until ""
+        if {[$client muc InRoomNow $room]} {
             # In it, its catch-up still running.
-            dict set RoomWaits $room timer [tacky::clock after $RoomWaitMs [mymethod RoomWaitDue $room]]
+        } elseif {$up >= ($refused ? $RoomChanceMs : $RoomSilentMs)} {
+            set until [expr {$now - $RoomWaitMs}]
+        } elseif {$refused} {
+            set until [expr {$now - 2 * $RoomWaitMs}]
+        }
+        set due 0
+        if {$until ne ""} {
+            foreach since [$self RoomWaitSinces $room] { if {$since <= $until} { set due 1; break } }
+        }
+        if {!$due} {
+            if {[llength [$self RoomWaitSinces $room]]} {
+                $self RoomWaitArm $room
+            } else {
+                tacky::clock after cancel [dict get $RoomWaits $room timer]
+                dict unset RoomWaits $room
+            }
             return
         }
         set text [dict get $RoomWaits $room text]
@@ -11555,7 +11657,7 @@ tacky::type tacky_message {
             set text [$client bookmarks JoinErrorText $condition]
         }
         set text "Not in the room for [expr {$RoomWaitMs / 60000}] minutes[expr {$text ne "" ? ": $text" : ""}]"
-        $self RoomWaitsOver $room $text "" [expr {[tacky::clock milliseconds] - $RoomWaitMs}]
+        $self RoomWaitsOver $room $text "" $until
     }
 
     # What waited for the room fails, not-in-room with $text: all of it, or
@@ -11571,27 +11673,22 @@ tacky::type tacky_message {
                 }
             }
         }
+        set at [dict getdef $RoomWaits $room at [tacky::clock milliseconds]]
         if {[dict exists $RoomWaits $room]} {
             tacky::clock after cancel [dict get $RoomWaits $room timer]
             dict unset RoomWaits $room
         }
-        set next ""
         dict for {oid since} $ids {
-            if {$until ne "" && $since > $until} {
-                if {$next eq "" || $since < $next} { set next $since }
-                continue
-            }
+            if {$until ne "" && $since > $until} continue
             dict unset ids $oid
+            $self RoomSinceOver [list $oid]
             foreach chat [$messagestore pendingChatsOf $oid] {
                 if {[RowOfRoom $room $chat]} { $self MarkOutgoingFailed $chat $oid not-in-room 0 $text }
             }
         }
         # No row to fail: undone, as a refused one is.
         foreach op [dict getdef $RoomOps $room {}] {
-            if {$until ne "" && [dict get $op at] > $until} {
-                if {$next eq "" || [dict get $op at] < $next} { set next [dict get $op at] }
-                continue
-            }
+            if {$until ne "" && [dict get $op at] > $until} continue
             $self DropRoomOp $room $op
             if {![$self RevertReaction $room?join [dict get $op id]]} {
                 $self RevertEdit $room?join [dict get $op id] $condition $text
@@ -11600,20 +11697,18 @@ tacky::type tacky_message {
         dict for {key held} $HeldReactions {
             lassign $key chat target
             if {$chat ne "$room?join" || ![dict exists $held room]} continue
-            if {$until ne "" && [dict get $held room] > $until} {
-                if {$next eq "" || [dict get $held room] < $next} { set next [dict get $held room] }
-                continue
-            }
+            if {$until ne "" && [dict get $held room] > $until} continue
             $self HoldReactions $key ""
             $self NoteReactionSend $chat $target [dict get $held emojis] [dict get $held rid] \
                 [dict get $held sender] [dict get $held old]
             $self RevertReaction $chat [dict get $held rid]
         }
-        if {$next eq ""} {
-            unset -nocomplain PendingRetry($room)
+        dict set RoomWaits $room [dict create ids $ids text "" timer "" at $at]
+        if {[llength [$self RoomWaitSinces $room]]} {
+            $self RoomWaitArm $room
         } else {
-            dict set RoomWaits $room [dict create ids $ids text "" timer [tacky::clock after \
-                [expr {max($next - $until, 1000)}] [mymethod RoomWaitDue $room]]]
+            dict unset RoomWaits $room
+            unset -nocomplain PendingRetry($room)
         }
     }
 
