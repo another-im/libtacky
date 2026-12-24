@@ -658,6 +658,9 @@ if {$relay eq ""} {
     tacky::core::stream destroy $h
     lassign [relay_stream t3 $direct] h link
     open_header $h
+    # The features behind the header, which may come in a read of their own:
+    # counted late, they would be the element that must not arrive.
+    wait_kind $h element
     set seen [llength [lsearch -all -index 0 [evs_of $h] element]]
     tacky::core::stream send $h {tag bottomless ns https://ns.another.im/relay/0}
     # Since the reader skips an over-cap stanza to its foot (189faf37's
