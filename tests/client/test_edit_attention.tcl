@@ -121,7 +121,7 @@ test edit-attention-a-small-fix-within-the-hour-is-quiet {a typo fixed a minute 
 
 # --- Unread again: late ---------------------------------------------------
 
-test edit-attention-a-late-correction-makes-the-row-unread-again {a correction more than an hour after a message read already is applied in place and the row is unread again: one row, its mark `late`, counted as unread, as a mention and in unread_again, named by own_read, and the read point where it was} \
+test edit-attention-a-late-correction-makes-the-row-unread-again {a correction more than an hour after a message read already is applied in place and the row is unread again: one row, its mark `late`, counted as unread and in unread_again but no mention (issue #287: an edit is a mention only when it names us anew), named by own_read, and the read point where it was} \
     {*}$ea_env -body {
         ea_say m1 "the meeting is on monday"
         ea_say m2 "ok?"
@@ -136,7 +136,7 @@ test edit-attention-a-late-correction-makes-the-row-unread-again {a correction m
             [expr {[dict get $own unread_again_ts] == [dict get $m timestamp]}] \
             [dict get $own unread] \
             [expr {[dict get $own timestamp] == $readTs}] $::ea_events
-    } -result {{{the meeting is on monday.} ok?} late 1 {1 1 1} {1 1 1} 1 1 1 1 late}
+    } -result {{{the meeting is on monday.} ok?} late 1 {1 0 1} {1 0 1} 1 1 1 1 late}
 
 test edit-attention-within-the-hour-is-not-late {fifty-nine minutes after the message the same small correction is quiet} \
     {*}$ea_env -body {
@@ -254,7 +254,7 @@ test edit-attention-mark-own-read-naming-the-row-reads-it {mark_own_read naming 
             [expr {[dict get [$::_client message messagestore ownRead $A] read_ts] == $readTs}] \
             [expr {[llength [$::_client conn get_written]] - $written}] \
             [dict exists [tacky message own_read -acc $acc -chat $A] unread_again_id]
-    } -result {{{1 1 1} late late} {0 0 0} {0 0 0} - - 1 0 0}
+    } -result {{{1 0 1} late late} {0 0 0} {0 0 0} - - 1 0 0}
 
 test edit-attention-a-threads-view-read-reads-it-too {mark_own_read naming the row with -general, as a threaded view reads, takes the mark away as the plain call does} \
     {*}$ea_env -body {
@@ -267,7 +267,7 @@ test edit-attention-a-threads-view-read-reads-it-too {mark_own_read naming the r
         $::_client message mark_own_read -chat $A -general 1 \
             -id [dict get [ea_row "first words!"] id]
         list $during [ea_tally] [ea_flag "first words!"]
-    } -result {{{1 1 1} late} {0 0 0} -}
+    } -result {{{1 0 1} late} {0 0 0} -}
 
 test edit-attention-the-first-of-several-is-named {two rows unread again: both counted, own_read names the older, and after it is read the other} \
     {*}$ea_env -body {
@@ -284,7 +284,7 @@ test edit-attention-the-first-of-several-is-named {two rows unread again: both c
         set second [dict get [tacky message own_read -acc $acc -chat $A] unread_again_id]
         list $n [expr {$first eq [dict get [ea_row "one one one!"] id]}] \
             [expr {$second eq [dict get [ea_row "two two two!"] id]}] [ea_tally]
-    } -result {{2 2 2} 1 1 {1 1 1}}
+    } -result {{2 0 2} 1 1 {1 0 1}}
 
 # --- Never ----------------------------------------------------------------
 
@@ -344,7 +344,7 @@ test edit-attention-a-correction-the-read-point-passed-is-not-marked {an archive
         tacky_catchup_run [dict create complete 1 messages [list \
             [apply $res s5 100 c2 m2 "later words, corrected just now"]]]
         list $passed [ea_flag "later words, corrected just now"] [ea_tally] $::ea_alerts
-    } -result {- late {1 1 1} {{{later words, corrected just now} 1 1 1}}}
+    } -result {- late {1 0 1} {{{later words, corrected just now} 1 1 0}}}
 
 # --- The correction's own time --------------------------------------------
 
@@ -437,7 +437,7 @@ test edit-attention-a-chained-correction-marks-as-any-other {a chained correctio
         ea_skew [expr {61 * 60000}]
         ea_fix c4 c3 "we do not meet at the station."
         list $quiet $changed [ea_flag "we do not meet at the station."] [ea_bodies] [ea_tally]
-    } -result {- {changed {1 1 1}} late {{we do not meet at the station.}} {1 1 1}}
+    } -result {- {changed {1 0 1}} late {{we do not meet at the station.}} {1 0 1}}
 
 test edit-attention-a-chained-correction-waits-for-its-target {an archive walked backwards brings the last correction first, naming a correction not here yet, then that one, then the message: each is held until what it names arrives, nothing is dropped and nothing is a row of its own; the row ends as last corrected with every form kept} \
     {*}$ea_env -body {
@@ -561,7 +561,7 @@ test edit-attention-the-search-reads-the-words-as-they-are {the search finds the
 
 # --- The alert ------------------------------------------------------------
 
-test edit-attention-one-quiet-alert-a-burst {a row made unread again is told once, quietly, as a mention is: <Notify> -edited 1 -quiet 1 with the words as they are; further corrections of it within five minutes tell nothing, one after that does} \
+test edit-attention-one-quiet-alert-a-burst {a row made unread again is told once, quietly, and as no mention: <Notify> -edited 1 -quiet 1 -mention 0 with the words as they are; further corrections of it within five minutes tell nothing, one after that does} \
     {*}$ea_env -body {
         ea_say m1 "we meet at 5"
         ea_read "we meet at 5"
@@ -574,9 +574,9 @@ test edit-attention-one-quiet-alert-a-burst {a row made unread again is told onc
         ea_skew [expr {7 * 60000}]
         ea_fix c3 m1 "we meet at 8"
         list $burst [lrange $::ea_alerts 1 end]
-    } -result {{{{we meet at 6} 1 1 1}} {{{we meet at 8} 1 1 1}}}
+    } -result {{{{we meet at 6} 1 1 0}} {{{we meet at 8} 1 1 0}}}
 
-test edit-attention-the-alert-obeys-the-chats-policy {a chat silenced tells nothing and one muted with mentions through tells it; the row is unread again all the same} \
+test edit-attention-the-alert-obeys-the-chats-policy {a chat silenced tells nothing, and nor does one muted with mentions through: a correction naming nobody is no mention (issue #287); the row is unread again all the same} \
     {*}$ea_env -body {
         tacky notify set -acc $acc -chat $A -muted 1 -mentions 0
         set silenced [list [ea_case "we meet at 5" "we meet at 6"] $::ea_alerts]
@@ -585,5 +585,5 @@ test edit-attention-the-alert-obeys-the-chats-policy {a chat silenced tells noth
         ea_read "bring 2 apples"
         ea_fix d1 n1 "bring 3 apples"
         list $silenced [ea_flag "bring 3 apples"] $::ea_alerts
-    } -result {{changed {}} changed {{{bring 3 apples} 1 1 1}}}
+    } -result {{changed {}} changed {}}
 

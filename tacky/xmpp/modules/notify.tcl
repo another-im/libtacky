@@ -67,8 +67,11 @@
 #                       -spoiler B (1: a XEP-0382 spoiler; -body is its hint,
 #                       else `Spoiler`, never its words)
 #                       -edited B (1, since 1.4.0: no new message, one read
-#                       already that a correction made unread again; then
-#                       -timestamp is that message's and -quiet is 1)
+#                       already that a correction made unread again, or
+#                       one unread that a correction names us in now;
+#                       then -timestamp is that message's, -quiet is 1
+#                       and -mention whether the correction names us
+#                       where the message did not)
 #   notify <MissedCall> -jid J -timestamp T -nick N -sid S -reason R -video B
 #   notify <Settings>   -jid J -muted B -mentions B -quiet B -until U
 #
@@ -385,32 +388,40 @@ tacky::type tacky_notify {
         if {$ts < [$self Floor]} return
         if {$ts <= [$self Watermark $opts(-jid)]} return
         if {[$client chats looking -jid $opts(-jid)]} return
-        set mention [$self Store mentionAt $opts(-jid) $ts]
-        if {![$self ShouldNotify $opts(-jid) $mention]} return
+        set alert [$self LiveAlert $opts(-jid) $opts(-message)]
+        if {$alert ne ""} { $self Schedule $alert }
+    }
+
+    # The alert of the chat's message $msg as it is now, or "" when the
+    # chat's policy tells none.
+    method LiveAlert {chatJid msg} {
+        set ts [dict get $msg timestamp]
+        set mention [$self Store mentionAt $chatJid $ts]
+        if {![$self ShouldNotify $chatJid $mention]} { return "" }
         # A secret chat's text never reaches a notification (otr.tcl,
         # mtproto.tcl). Not expr's ?:, which answers a body that reads as a
         # number as that number: 0x10 as 16, 007 as 7, NaN as an error.
-        set body [if {[dict getdef $opts(-message) encryption ""] in {otr mtproto}} {
+        set body [if {[dict getdef $msg encryption ""] in {otr mtproto}} {
             string cat $::tacky::xmpp::client::otr::PREVIEW
         } else {
-            ContentPreview $opts(-message)
+            ContentPreview $msg
         }]
         # A XEP-0382 spoiler's words stay hidden: its hint, else `Spoiler`.
-        set spoiler [expr {[string is true -strict [dict getdef $opts(-message) spoiler 0]]
-            && [dict getdef $opts(-message) spoiler 0] ? 1 : 0}]
-        if {$spoiler} { set body [SpoilerPreview [dict getdef $opts(-message) spoiler_hint ""]] }
+        set spoiler [expr {[string is true -strict [dict getdef $msg spoiler 0]]
+            && [dict getdef $msg spoiler 0] ? 1 : 0}]
+        if {$spoiler} { set body [SpoilerPreview [dict getdef $msg spoiler_hint ""]] }
         # A silent message (docs/protocol/hints-0.md) alerts quietly: the
         # host posts it with no sound, vibration or banner.
-        set silent [expr {[string is true -strict [dict getdef $opts(-message) silent 0]]
-            && [dict getdef $opts(-message) silent 0]}]
+        set silent [expr {[string is true -strict [dict getdef $msg silent 0]]
+            && [dict getdef $msg silent 0]}]
         # The message's ids, for a host that also shows pushes: mod_apush's
         # summary names the same two (`id`, `archive_id`), so the one
         # message is told of once.
-        $self Schedule [dict create jid $opts(-jid) ts $ts mention $mention \
-            from [dict get $opts(-message) from_jid] body $body silent $silent spoiler $spoiler \
-            quiet [$self QuietFor $opts(-jid) $mention] \
-            id [dict getdef $opts(-message) origin_id ""] \
-            server_id [dict getdef $opts(-message) server_id ""]]
+        return [dict create jid $chatJid ts $ts mention $mention \
+            from [dict get $msg from_jid] body $body silent $silent spoiler $spoiler \
+            quiet [$self QuietFor $chatJid $mention] \
+            id [dict getdef $msg origin_id ""] \
+            server_id [dict getdef $msg server_id ""]]
     }
 
     method Schedule {alert} {
@@ -421,7 +432,20 @@ tacky::type tacky_notify {
             $self Fire $alert
             return
         }
-        dict set Pending $key [tacky::clock after $delay [mymethod Fire $alert]]
+        dict set Pending $key [tacky::clock after $delay [mymethod FireDelayed $alert]]
+    }
+
+    # A correction may have come meanwhile (OnUnreadAgain leaves it to this
+    # alert): the message is told as it is now, if still by the policy.
+    method FireDelayed {alert} {
+        set jid [dict get $alert jid]
+        set msg [lindex [$self Store get ids $jid [list [dict get $alert ts]]] 0]
+        if {$msg ne "" && [dict getdef $msg edited 0] && ![dict getdef $msg retracted 0]} {
+            dict unset Pending [PendingKey $alert]
+            set alert [$self LiveAlert $jid $msg]
+            if {$alert eq ""} return
+        }
+        $self Fire $alert
     }
 
     method Fire {alert} {
@@ -464,13 +488,15 @@ tacky::type tacky_notify {
     # Forward-only per chat, so a catch-up sweep and a live arrival can't
     # announce the same message twice. One held back by the grace period
     # is not marked announced: a later alert or catch-up still tells of it.
+    # An `edited` one (OnCatchupDone) is news of a message passed already.
     method Notify {alert} {
         set chatJid [dict get $alert jid]
         set ts [dict get $alert ts]
-        if {[dict exists $LastAlerted $chatJid]
-            && $ts <= [dict get $LastAlerted $chatJid]} return
+        set edited [dict getdef $alert edited 0]
+        if {!$edited && $ts <= [dict getdef $LastAlerted $chatJid 0]} return
         if {[$self InGrace]} return
-        dict set LastAlerted $chatJid $ts
+        if {!$edited} { dict set LastAlerted $chatJid $ts }
+        dict unset EditLeft [list $chatJid $ts]
         set nick [$self SenderName $chatJid [dict get $alert from]]
         # XEP-0245: a /me action reads "* <nick> <rest>", live or caught up.
         set body [dict get $alert body]
@@ -483,33 +509,54 @@ tacky::type tacky_notify {
             -silent [dict getdef $alert silent 0] \
             -spoiler [dict getdef $alert spoiler 0] \
             -quiet [dict getdef $alert quiet 0] \
+            {*}[if {$edited} {list -edited 1}] \
             -id [dict getdef $alert id ""] \
             -server_id [dict getdef $alert server_id ""]
     }
 
-    # A message read already is unread again: a peer's correction came late
-    # or changed much of it (message.tcl UnreadAgain; -timestamp the row's,
-    # -at the correction's time). One quiet alert a message and burst of
-    # corrections (EditBurstUs since the last one told for it), by the
-    # chat's policy as a mention is (ShouldNotify $jid 1: a muted chat that
-    # lets mentions through tells it, one silenced does not), and only for
-    # a correction that comes now: one an archive brings from EditBurstUs
-    # ago or more is the badge's alone. Not while the chat is looked at,
-    # nor in the grace of a read elsewhere (InGrace). <Notify> says
-    # -edited 1 -quiet 1 -mention 1, the row's stamp and its words as they
+    # A message read already is unread again: a peer's correction came late,
+    # changed much of it or names us where it did not; or a message still
+    # unread is corrected to name us (message.tcl UnreadAgain; -timestamp the
+    # row's, -at the correction's time, -mention 1 for a correction that
+    # names us now). One quiet alert a message and burst of corrections
+    # (EditBurstUs since the last one told for it), by the chat's policy:
+    # as a mention for one that names us now (a chat muted with mentions
+    # through tells it, one silenced does not), else as any message (a
+    # room on mentions only tells it not: the app's issue #287, an old
+    # message edited there rang as a mention). Only for a correction that
+    # comes now: one an archive brings from EditBurstUs ago or more is the
+    # badge's alone. Not while the chat is looked at, nor in the grace of a
+    # read elsewhere (InGrace). <Notify> says -edited 1 -quiet 1 and
+    # -mention as the correction is, the row's stamp and its words as they
     # are now.
+    #
+    # A message still unread (-unread 1) is told once between this and the
+    # catch-up's sweep of the unread (OnCatchupDone): a correction an
+    # archive's page brought (-archive 1) is left to the sweep (EditLeft),
+    # which tells the message as it is now; one told here (EditTold) the
+    # sweep passes over. Both until the row is read (OnOwnRead).
     typevariable EditBurstUs 300000000
     variable EditAlerted {}
+    # {jid ts} -> 1
+    variable EditLeft {}
+    variable EditTold {}
     method OnUnreadAgain {args} {
-        array set opts {-jid "" -timestamp "" -at ""}
+        array set opts {-jid "" -timestamp "" -at "" -mention 0 -unread 0 -archive 0}
         array set opts $args
         set jid $opts(-jid)
+        set mention [expr {[string is true -strict $opts(-mention)] ? 1 : 0}]
         if {$jid eq "" || ![string is entier -strict $opts(-timestamp)]} return
         set now [tacky::clock microseconds]
         if {[string is entier -strict $opts(-at)] && $now - $opts(-at) >= $EditBurstUs} return
-        if {[$client chats looking -jid $jid]} return
-        if {![$self ShouldNotify $jid 1] || [$self InGrace]} return
         set key [list $jid $opts(-timestamp)]
+        if {$opts(-unread) && $opts(-archive)} {
+            dict set EditLeft $key 1
+            return
+        }
+        # The message's own alert is still to go (FireDelayed).
+        if {[dict exists $Pending $key]} return
+        if {[$client chats looking -jid $jid]} return
+        if {![$self ShouldNotify $jid $mention] || [$self InGrace]} return
         dict for {k at} $EditAlerted {
             if {$now - $at >= $EditBurstUs} { dict unset EditAlerted $k }
         }
@@ -517,6 +564,7 @@ tacky::type tacky_notify {
         set msg [lindex [$self Store get ids $jid [list $opts(-timestamp)]] 0]
         if {$msg eq ""} return
         dict set EditAlerted $key $now
+        if {$opts(-unread)} { dict set EditTold $key 1 }
         set body [if {[dict getdef $msg encryption ""] in {otr mtproto}} {
             string cat $::tacky::xmpp::client::otr::PREVIEW
         } else {
@@ -530,7 +578,7 @@ tacky::type tacky_notify {
         $client emit notify <Notify> -jid $jid -timestamp $opts(-timestamp) \
             -nick $nick -body $body \
             -unread [$self Store unreadCount $jid] \
-            -mention 1 -silent 0 -spoiler $spoiler -quiet 1 -edited 1 \
+            -mention $mention -silent 0 -spoiler $spoiler -quiet 1 -edited 1 \
             -id [dict getdef $msg origin_id ""] \
             -server_id [dict getdef $msg server_id ""]
     }
@@ -574,6 +622,12 @@ tacky::type tacky_notify {
             }
         }
         foreach key $stale { dict unset Pending $key }
+        foreach var {EditLeft EditTold} {
+            foreach key [dict keys [set $var]] {
+                lassign $key jid ts
+                if {$jid eq $opts(-jid) && $ts <= $opts(-timestamp)} { dict unset $var $key }
+            }
+        }
     }
 
     # Another device of ours was in use at -at (microseconds, the stanza's
@@ -607,7 +661,14 @@ tacky::type tacky_notify {
     method OnCatchupDone {args} {
         array set opts {-jid "" -count 0}
         array set opts $args
-        if {$opts(-jid) eq ""} return
+        if {$opts(-jid) eq ""} {
+            # The account's run is over. A chat it brought a correction to
+            # and no message is told of by no <CatchupDone> of its own.
+            foreach jid [lsort -unique [lmap key [dict keys $EditLeft] {lindex $key 0}]] {
+                $self OnCatchupDone -jid $jid
+            }
+            return
+        }
         if {[$client chats looking -jid $opts(-jid)]} return
         if {[$self ReadPointsPending]} {
             dict set HeldChats $opts(-jid) 1
@@ -620,12 +681,19 @@ tacky::type tacky_notify {
             lassign $row ts mention fromJid body attachments silent originId serverId \
                 spoiler spoilerHint spans
             if {![$self ShouldNotify $opts(-jid) $mention]} continue
+            set key [list $opts(-jid) $ts]
+            if {[dict exists $EditTold $key]} continue
+            # Passed by the alerts already (told before a correction named
+            # us in it, or a later message told): told as the edit it is.
+            set edited [expr {$mention && [dict exists $EditLeft $key]
+                && $ts <= [dict getdef $LastAlerted $opts(-jid) 0]}]
             set preview [if {$spoiler eq "1"} {SpoilerPreview $spoilerHint} else {RowPreview $body $attachments $spans}]
             # The ids, as a live alert's (OnNew): a host that showed the
             # push for the message tells of it once.
             $self Notify [dict create jid $opts(-jid) ts $ts mention $mention \
                 from $fromJid body $preview spoiler [expr {$spoiler eq "1"}] \
-                silent [expr {$silent eq "1"}] quiet [$self QuietFor $opts(-jid) $mention] \
+                silent [expr {!$edited && $silent eq "1"}] \
+                quiet [expr {$edited || [$self QuietFor $opts(-jid) $mention]}] edited $edited \
                 id $originId server_id $serverId]
         }
     }

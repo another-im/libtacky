@@ -5509,7 +5509,12 @@ tacky::type tacky_message {
         switch [dict get $r verdict] {
             marker   { $self ApplyMarkerVerdict $chatJid $r $archive }
             reaction { $self ApplyReactionVerdict $chatJid $r }
-            edit     { $self ApplyEditVerdict $chatJid $r }
+            edit     {
+                # From an archive's page (UnreadAgain leaves its alert to
+                # the catch-up's).
+                if {$archive} { dict set r archive 1 }
+                $self ApplyEditVerdict $chatJid $r
+            }
             retract  { $self ApplyRetractVerdict $chatJid $r }
             sources  { $self ApplySourcesVerdict $chatJid $r }
             call     { $self ApplyCallVerdict $chatJid $r }
@@ -8977,7 +8982,8 @@ tacky::type tacky_message {
                 $self retract -chat $chatJid -id [dict get $cap id]
                 return ""
             }
-            # A correction carries no mentions (XEP-0308 corrections never do here).
+            # The correction carries the caption's own mentions the new words
+            # still have (edit), not -mentions.
             $self edit -chat $chatJid -id [dict get $cap id] -body $caption
             return [dict get $cap timestamp]
         }
@@ -12021,8 +12027,8 @@ tacky::type tacky_message {
         set oid [new_wire_id]
         lassign [$self DeriveAddressing $chatJid] msgType toJid
         set encMode [$self OutgoingEncMode $chatJid $msgType]
-        # A correction is the whole message again (XEP-0308): its thread
-        # and the reply it is go with it.
+        # A correction is the whole message again (XEP-0308): its thread,
+        # the reply it is and its mentions (below) go with it.
         lassign [RowThread $rawRow] thread threadParent
         set replyId [dict getdef $rawRow reply_id ""]
         set replyTo [dict getdef $rawRow reply_to ""]
@@ -12047,6 +12053,15 @@ tacky::type tacky_message {
         lappend cExtra {*}$qNodes
         set quickOnly [expr {$quick ne $heldQuick && $contentOpt eq ""
             && $newBody eq [dict getdef $rawRow body ""]}]
+        # Its mentions too, those whose words the new text still has
+        # (KeptMentions), as a send marks them: a reader takes one the
+        # correction does not carry for taken back. The row's follow.
+        set heldMentions [dict getdef $rawRow mentions ""]
+        if {[llength $heldMentions]} {
+            set mentions [KeptMentions [dict get $rawRow body] $newBody $heldMentions]
+            lappend cExtra {*}[MentionNodes $mentions 0]
+            dict set contentOpt columns mentions $mentions
+        }
         if {$quick ne "" || $heldQuick ne ""} {
             dict set contentOpt columns quick $quick
         }
@@ -15730,7 +15745,8 @@ tacky::type tacky_message {
             return [dict create verdict drop timestamp $ts]
         }
         if {$edit ne ""} {
-            return [dict create verdict edit timestamp $ts clock $clock {*}$edit]
+            return [dict create verdict edit timestamp $ts clock $clock {*}$edit \
+                archive [expr {[dict getdef $msgNode archived 0] ? 1 : 0}]]
         }
         set retract [$self ParseRetraction $chatJid $msgNode]
         if {[dict exists $retract drop]} {
@@ -16441,6 +16457,7 @@ tacky::type tacky_message {
                 [dict get $verdict timestamp]]
         }
         set heldRow [$messagestore rowAt $chatJid $rowTs]
+        lassign [$self CorrectedMentions $chatJid $verdict $heldRow] mentions namesUs reply
         set quiet 1
         if {[$self QuickOnlyEdit $chatJid $rowTs $verdict $columns]} {
             # XEP-0439: a bot editing its keyboard, its words as they were,
@@ -16455,17 +16472,28 @@ tacky::type tacky_message {
                 [dict create encryption [dict get $verdict encryption] \
                     sender_fp [dict get $verdict sender_fp] \
                     omemo_profiles [dict getdef $verdict omemo_profiles ""] \
-                    columns $columns norevision [dict getdef $verdict norevision 0] \
-                    reply_fallback [dict getdef $verdict reply_fallback 1] \
+                    columns [dict replace $columns mentions $mentions] \
+                    norevision [dict getdef $verdict norevision 0] \
+                    reply_fallback [dict getdef $verdict reply_fallback 1] reply $reply \
                     {*}[if {[dict exists $verdict spoiler]} {list spoiler [dict get $verdict spoiler]}] \
                     tie_wins [$self EditTieWins $chatJid $rowTs]] \
                 [dict getdef $verdict clock server]]
             if {$targetTs ne ""} { dict set PageEdits $chatJid,$rowTs 1 }
             set quiet [expr {$targetTs eq ""}]
         }
-        # A peer's correction that came long after the message, or changed
-        # much of it, makes a row already read unread again (UnreadAgain).
-        if {!$quiet} { $self UnreadAgain $chatJid $heldRow $verdict }
+        # A room's correction says whether the message names us now: the
+        # row follows it (a mention added or taken away counts or stops
+        # counting among the unread mentions). A peer's correction that came
+        # long after the message, or changed much of it, or names us where
+        # it did not, makes a row already read unread again (UnreadAgain).
+        if {!$quiet} {
+            set newly [expr {$namesUs eq "1" && ![dict get $heldRow mentions_me]}]
+            if {$namesUs ne "" && [$messagestore setMentionsMe $chatJid $rowTs $namesUs]} {
+                $client emit message <OwnRead> -jid $chatJid \
+                    -timestamp [dict get [$messagestore ownRead $chatJid] read_ts]
+            }
+            $self UnreadAgain $chatJid $heldRow $verdict $newly [expr {$namesUs eq "0"}]
+        }
         # The correction's own ids now name the message it corrected, even
         # when a newer correction was applied already (LWW): a correction of
         # this correction is still one of that message.
@@ -16485,8 +16513,73 @@ tacky::type tacky_message {
         }
         # And whatever was waiting on those ids is due now.
         if {[llength $aliases]} {
-            $self ApplyPendingPatches $chatJid $rowTs $aliases
+            $self ApplyPendingPatches $chatJid $rowTs $aliases [dict getdef $verdict fresh 0]
         }
+    }
+
+    # The mentions of the row $heldRow (as it is before) once the correction
+    # $verdict is applied, whether it names us then, and the reply it is by
+    # the correction's word, as {mentions B {id to}}: {id to} empty when it
+    # has no <reply/>, B by a message's rule (MentionsMe), "" where that is not asked (a 1:1
+    # chat, our own message, an invitation) or cannot be told (a room we
+    # have no nick in). Read off the correction's stanza when it is applied,
+    # not when it came: one that waited for its room's disco#info
+    # (RetryAwaitingPatch) or for its message is read as the room vouches
+    # then, and against the message it changes.
+    #
+    # Many clients send a correction with the new text and <replace/> alone.
+    # So one with no mention marked keeps the message's own whose words the
+    # new text still has (KeptMentions), and one with no <reply/> is still
+    # the reply the message was; one with a <reply/> is that reply from then
+    # on, on the row too, so the next with none does not undo it.
+    method CorrectedMentions {chatJid verdict heldRow} {
+        set held [dict get $heldRow mentions]
+        if {[dict get $heldRow invite] ne ""} { return [list $held "" {}] }
+        set body [dict get $verdict new_body]
+        set marked {}
+        set mentions {}
+        set replyId ""
+        set replyTo ""
+        set node [RawNode [dict getdef $verdict raw_xml ""]]
+        if {$node ne ""} {
+            lassign [reply::parse $node] replyId replyTo
+            set wireBody [xsearch $node body -get body]
+            # Onto the words kept: past the fallback spans, then to where
+            # these begin in what is left (ParseCorrection also cuts a quote
+            # its sender did not mark, and what stands after the words).
+            foreach fors {{urn:xmpp:reply:0 https://ns.another.im/spans/0} urn:xmpp:reply:0 {}} {
+                set fb [reply::fallback_ranges $node $wireBody $fors]
+                set rest [reply::strip_ranges $wireBody $fb]
+                set at [expr {[string length $rest] - [string length $body]}]
+                if {$at < 0 || [string range $rest $at end] ne $body} {
+                    set at [expr {[string equal -length [string length $body] $body $rest] ? 0 : -1}]
+                }
+                if {$body ne "" && $at >= 0} break
+            }
+            set marked [$self MessageMentions $chatJid $node $wireBody $fb]
+            foreach m $marked {
+                if {[dict get $m end] > 0} {
+                    dict incr m begin -$at
+                    dict incr m end -$at
+                    if {$at < 0 || [dict get $m begin] < 0
+                            || [dict get $m end] > [string length $body]} continue
+                }
+                lappend mentions $m
+            }
+        }
+        if {![llength $marked]} {
+            set mentions [KeptMentions [dict get $heldRow body] $body $held]
+            set marked $mentions
+        }
+        set reply [if {$replyId ne ""} {list $replyId $replyTo}]
+        if {$replyId eq ""} { set replyId [dict get $heldRow reply_id] }
+        if {![IsRoomChatJid $chatJid] || [dict get $heldRow own_id] ne ""
+                || [dict getdef [dict getdef $verdict sender {}] is_own 0]
+                || [$self MyNickFor [regsub {\?join$} $chatJid {}]] eq ""} {
+            return [list $mentions "" $reply]
+        }
+        list $mentions [$self MentionsMe $chatJid $body "" \
+            [jid resource [dict getdef [dict getdef $verdict sender {}] from ""]] $marked $replyId] $reply
     }
 
     # Whether a correction of the row at $rowTs changes its XEP-0439
@@ -16496,24 +16589,36 @@ tacky::type tacky_message {
     # XEP-0308 sets no limit on what a correction changes or when. A peer's
     # correction is applied in place whenever it comes (ApplyEditVerdict),
     # and one that matters to a reader who has read the message already
-    # makes the row unread again: counted among the chat's unread and its
-    # mentions, opened on as the first unread is, until it is read here
-    # (mark_own_read naming it). It matters when it is
-    #   late:    stamped more than `edit_attention_minutes` (an installation
-    #            setting, 60 by default, 0 for never) after the message, or
-    #   changed: a rewrite (ChangedMuch): more than
+    # makes the row unread again: counted among the chat's unread, opened
+    # on as the first unread is, until it is read here (mark_own_read
+    # naming it). It matters when it
+    #   mention: names us where the message did not (a mention of us, a
+    #            reply to ours; MentionsMe), a room's alone; such a row
+    #            counts among the chat's unread mentions too, or
+    #   late:    is stamped more than `edit_attention_minutes` (an
+    #            installation setting, 60 by default, 0 for never) after the
+    #            message, or
+    #   changed: is a rewrite (ChangedMuch): more than
     #            `edit_attention_percent` (30 by default, 0 for never) of the
     #            longer text by edit distance, or other numbers, or a
     #            negation more or less.
+    # Only `mention` is a mention: a late or changed row is no mention
+    # however the message named us before (the app's issue #287: an old
+    # message edited in a room on mentions only rang and showed "@").
     # Both times are the server's or ours, never the sender's (LiveStamp,
     # the archive's stamp). Nothing of it leaves this device: the read
     # point (chat_own_read, XEP-0490) does not move and no marker is sent.
+    # A row unread again as `mention` that a later correction names us in no
+    # more is `late` or `changed` from then on, against what was read, or
+    # read again when it is neither.
     # Never: our own message or correction; a row still unread (above the
-    # read point: it is read as it is now); a correction stamped at or
-    # before the read point (what a later read, here or on another device
-    # of ours, has passed: an archive's old corrections on a new device);
-    # one that is no revision (a live place's move, a poll's tally, a
-    # keyboard) or lost to a newer one.
+    # read point: it is read as it is now; one a correction names us in now
+    # is told, notify.tcl OnUnreadAgain, and counted by its mentions_me; not
+    # one just stored, `fresh`, whose own alert is still to come); a
+    # correction stamped at or before the read point (what a later read,
+    # here or on another device of ours, has passed: an archive's old
+    # corrections on a new device); one that is no revision (a live place's
+    # move, a poll's tally, a keyboard) or lost to a newer one.
 
     # The installation settings above, as {windowUs percent}.
     method EditAttention {} {
@@ -16525,28 +16630,53 @@ tacky::type tacky_message {
     }
 
     # $heldRow is the row as it was before the correction $verdict was
-    # applied to it.
-    method UnreadAgain {chatJid heldRow verdict} {
+    # applied to it; $newly whether the correction names us where the row
+    # did not, $names_none whether it is known to name us not (ApplyEditVerdict).
+    method UnreadAgain {chatJid heldRow verdict newly names_none} {
         if {$heldRow eq "" || [dict get $heldRow own_id] ne ""} return
         if {[dict getdef [dict getdef $verdict sender {}] is_own 0]} return
         if {[string is true -strict [dict getdef $verdict norevision 0]]} return
         set rowTs [dict get $heldRow timestamp]
         set ts [dict get $verdict timestamp]
         set readTs [dict get [$messagestore ownRead $chatJid] read_ts]
-        if {$rowTs > $readTs || $ts <= $readTs} return
+        if {$ts <= $readTs} return
+        if {$rowTs > $readTs} {
+            # Unread still: no mark, but the message that told nothing (a
+            # room on mentions only) names us now.
+            if {$newly && ![dict getdef $verdict fresh 0]} {
+                $client bus publish message:<UnreadAgain> -jid $chatJid -timestamp $rowTs \
+                    -at $ts -reason mention -mention 1 -unread 1 \
+                    -archive [dict getdef $verdict archive 0]
+            }
+            return
+        }
         lassign [$self EditAttention] windowUs percent
         set reason ""
-        if {$windowUs > 0 && $ts - $rowTs > $windowUs} {
+        if {$newly} {
+            set reason mention
+        } elseif {$windowUs > 0 && $ts - $rowTs > $windowUs} {
             set reason late
         } elseif {$percent > 0 && [ChangedMuch [dict get $heldRow body] \
                 [dict get $verdict new_body] $percent]} {
             set reason changed
         }
+        if {$names_none && [dict get $heldRow unread_again] eq "mention"} {
+            # What was read is the form at the read point; not kept
+            # (preserve_history off), the row stays unread again.
+            if {$reason eq "" && $percent > 0} {
+                set read [$messagestore bodyAsOf $chatJid $rowTs $readTs]
+                if {![llength $read] || [ChangedMuch [lindex $read 0] \
+                        [dict get $verdict new_body] $percent]} { set reason changed }
+            }
+            $messagestore lowerUnreadAgain $chatJid $rowTs $reason
+            $client emit message <OwnRead> -jid $chatJid -timestamp $readTs
+            return
+        }
         if {$reason eq ""} return
         if {![$messagestore setUnreadAgain $chatJid $rowTs $reason]} return
         jlog debug "edit $chatJid: the row at $rowTs is unread again ($reason)"
         $client bus publish message:<UnreadAgain> -jid $chatJid -timestamp $rowTs \
-            -at $ts -reason $reason
+            -at $ts -reason $reason -mention $newly
         $client emit message <OwnRead> -jid $chatJid -timestamp $readTs
     }
 
@@ -16687,7 +16817,7 @@ tacky::type tacky_message {
             set key from:$from
         }
         dict set verdict sender_key $key
-        dict remove $verdict verdict pending timestamp
+        dict remove $verdict verdict pending timestamp fresh
     }
 
     # A row was stored (messagestore:<Inserted>): the corrections and
@@ -16710,7 +16840,7 @@ tacky::type tacky_message {
             set caption [expr {[dict get $row attach_to] ne "" && [dict get $row attached_ts] == 0}]
             if {$caption} { set row [$messagestore rowAt $chatJid $ts] }
             if {$patches} {
-                $self ApplyPendingPatches $chatJid $ts $ids
+                $self ApplyPendingPatches $chatJid $ts $ids 1
             }
             # A poll or a poll's close (urn:fluux:poll:0): the close checked
             # against its poll, a late poll's creator asked (polls OnStored).
@@ -16856,8 +16986,9 @@ tacky::type tacky_message {
     # The pending patches naming any of $ids, applied in arrival order to the
     # row at $ts (re-read for each: a correction changes what the next one
     # is checked against). One that fails its check is dropped, as it would
-    # have been live.
-    method ApplyPendingPatches {chatJid ts ids} {
+    # have been live. $fresh: the row was stored just now (OnInserted) and
+    # its own alert is still to come (UnreadAgain).
+    method ApplyPendingPatches {chatJid ts ids {fresh 0}} {
         foreach p [$messagestore takePendingPatches $chatJid $ids] {
             lassign $p kind pts patch
             set row [$messagestore rowAt $chatJid $ts]
@@ -16875,6 +17006,7 @@ tacky::type tacky_message {
             }
             switch -- $kind {
                 edit {
+                    dict set patch fresh $fresh
                     # One waiting for its room's disco#info (ParseCorrection)
                     # waits on while the answer is out, and is read as its
                     # author's once it is in.
@@ -16925,7 +17057,7 @@ tacky::type tacky_message {
         set targetId [dict get $patch target_id]
         regsub {\?join$} $chatJid {} roomJid
         if {![catch {$client muc InfoAwaited [jid bare $roomJid]} awaited] && $awaited} {
-            $messagestore addPendingPatch $chatJid $targetId edit $pts $patch
+            $messagestore addPendingPatch $chatJid $targetId edit $pts [dict remove $patch fresh]
             return
         }
         set node [RawNode [dict getdef $patch sender_xml ""]]
@@ -16951,6 +17083,11 @@ tacky::type tacky_message {
             return
         }
         dict set patch target_ts [dict get $row timestamp]
+        # One an archive's page brought is left to the catch-up's alerts
+        # (UnreadAgain) while one that will tell it runs, else told now.
+        if {![$self RoomSyncing $chatJid] && [$self CatchupRun ""] eq ""} {
+            dict unset patch archive
+        }
         $self ApplyEditVerdict $chatJid $patch
     }
 
@@ -18653,6 +18790,103 @@ proc CheckMentions {body mentions} {
         lappend out $d
     }
     return $out
+}
+
+# The mentions of $old, offsets into it, that a correction to $new leaves
+# standing, as offsets into $new: each whose words $new still has, as whole
+# words where they were ("me" is not in "meeting"). The words the two begin
+# or end with alike stay where they are; a span between is the first such
+# place no other mention has. One that marks no span (0 and 0, a group) stands
+# while there are words. Both texts and the mentions are a peer's, so the
+# search is bounded: at most 256 places a span, and $budget characters in all
+# (a span's length times $new's); one not found within that is dropped.
+proc KeptMentions {old new mentions} {
+    if {$new eq ""} { return {} }
+    set lo [string length $old]
+    set ln [string length $new]
+    set most [expr {min($lo, $ln)}]
+    set head [CommonHead $old $new $most]
+    set tail [CommonHead [string reverse $old] [string reverse $new] [expr {$most - $head}]]
+    # {begin end} in $old -> where it begins in $new
+    set at [dict create {0 0} 0]
+    set later {}
+    foreach m $mentions {
+        set b [dict get $m begin]
+        set e [dict get $m end]
+        set span [list $b $e]
+        if {[dict exists $at $span] || $b < 0 || $e <= $b || $e > $lo} continue
+        set nb [expr {$e <= $head ? $b : $b >= $lo - $tail ? $b + $ln - $lo : -1}]
+        if {$nb >= 0 && [SameWords $old $b $e $new $nb]} {
+            dict set at $span $nb
+        } elseif {$span ni $later} {
+            lappend later $span
+        }
+    }
+    set budget 50000000
+    # {words edges} -> where the search for the last such span ended.
+    set from [dict create]
+    foreach span $later {
+        lassign $span b e
+        set n [expr {$e - $b}]
+        if {$n * $ln > $budget} continue
+        incr budget [expr {-$n * $ln}]
+        set words [string range $old $b [expr {$e - 1}]]
+        set key [list $words [InWord $old $b] [InWord $old $e]]
+        set nb [dict getdef $from $key -1]
+        for {set tries 0} {$tries < 256} {incr tries} {
+            set nb [string first $words $new [expr {$nb + 1}]]
+            if {$nb < 0} { set nb $ln; break }
+            if {![SameEdges $old $b $e $new $nb]} continue
+            set free 1
+            dict for {o ob} $at {
+                if {$nb < $ob + [lindex $o 1] - [lindex $o 0] && $ob < $nb + $n} { set free 0; break }
+            }
+            if {$free} { dict set at $span $nb; break }
+        }
+        dict set from $key $nb
+    }
+    set out {}
+    foreach m $mentions {
+        set span [list [dict get $m begin] [dict get $m end]]
+        if {![dict exists $at $span]} continue
+        set nb [dict get $at $span]
+        dict set m end [expr {$nb + [dict get $m end] - [dict get $m begin]}]
+        dict set m begin $nb
+        lappend out $m
+    }
+    return $out
+}
+
+# How many characters, at most $most, $a and $b begin with alike.
+proc CommonHead {a b most} {
+    set lo 0
+    while {$lo < $most} {
+        set mid [expr {($lo + $most + 1) / 2}]
+        if {[string range $a 0 $mid-1] eq [string range $b 0 $mid-1]} { set lo $mid } else { set most [expr {$mid - 1}] }
+    }
+    return $lo
+}
+
+# Whether the words $old has from $b to $e stand in $new at $nb, a word
+# beginning or ending there where one did in $old.
+proc SameWords {old b e new nb} {
+    set ne [expr {$nb + $e - $b}]
+    expr {[string range $new $nb $ne-1] eq [string range $old $b $e-1]
+        && [SameEdges $old $b $e $new $nb]}
+}
+
+# The second half of SameWords: the edges alone.
+proc SameEdges {old b e new nb} {
+    set ne [expr {$nb + $e - $b}]
+    foreach {o n} [list $b $nb $e $ne] {
+        if {![InWord $old $o] && [InWord $new $n]} { return 0 }
+    }
+    return 1
+}
+
+# Whether the place before character $i of $text is inside a word.
+proc InWord {text i} {
+    regexp {^\w\w$} [string range $text $i-1 $i]
 }
 
 # The nodes of the mentions a row keeps, their offsets moved $shift code
