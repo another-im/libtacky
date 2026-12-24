@@ -869,6 +869,43 @@ test chatmail-what-nobody-signed-does-nothing {
     list {*}$out [lmap n {1 2 3} { dict get [c message messagestore rowByTarget [::cs::bob] Mr.threethree$n@example.org] retracted }]
 } -result {delivered {} t1 0 {1 0 1}}
 
+test chatmail-clear-words-on-encrypted-messages {
+    a clear <displayed/>, <reactions/> and a clear timer from the contact's JID, live and from the archive, do nothing in an encrypted chat; the gateway's delivery receipt still counts
+} {*}$::mf::common -body {
+    ::cs::hello
+    set chat [::cs::bob]
+    set own [::cs::last c $chat]
+    set id [dict get $own origin_id]
+    set mk [list apply {{id n kids} { j message -type chat -from [::cs::bob]/gw -to ann@example.net -id clear$n { foreach k $kids { j #as-is $k } } }}]
+    set n 0
+    foreach kids [list [list [j displayed -ns urn:xmpp:chat-markers:0 -id $id]] \
+            [list [j reactions -ns urn:xmpp:reactions:0 -id $id { j reaction -body 👍 }]] \
+            [list [j ephemeral -ns urn:xmpp:ephemeral:0 -timer 60] [j body -body "clear words"]]] {
+        ::cs::feed c [{*}$mk $id [incr n] $kids]
+        ::cs::archive c $chat [{*}$mk $id [incr n] $kids] ac$n 2026-12-24T00:00:0${n}Z
+    }
+    set row [c message messagestore rowByOwnId $chat [dict get $own own_id]]
+    list [dict get $row remote_status] [dict size [c message messagestore reactionsForMessage $chat [dict get $row timestamp]]] \
+        [c ephemeral timerOf $chat] [expr {"clear words" in [::cs::bodies c $chat]}]
+} -result {delivered 0 0 1}
+
+test chatmail-an-old-correction-takes-nothing-back {
+    two corrections of a message, the older by its signed Date arriving last, or again after a restart: the newer stays
+} {*}$::mf::common -body {
+    ::cs::hello
+    set now [clock seconds]
+    set id Mr.editededited1@example.org
+    set say [list apply {{text at more} { ::cs::feed c [::cs::mail c [::cs::bob] bob@example.org [dict merge [dict create text $text date $at] $more] [e ox secret]] }}]
+    {*}$say first [expr {$now - 100}] [dict create msgid $id]
+    {*}$say newest [expr {$now - 10}] [dict create edit_of $id in_reply_to $id]
+    {*}$say older [expr {$now - 50}] [dict create edit_of $id in_reply_to $id]
+    set out [dict get [c message messagestore rowByTarget [::cs::bob] $id] body]
+    c setting set -key chatmail_enabled -value 0
+    c setting set -key chatmail_enabled -value 1
+    {*}$say "older again" [expr {$now - 50}] [dict create edit_of $id in_reply_to $id]
+    list $out [dict get [c message messagestore rowByTarget [::cs::bob] $id] body]
+} -result {newest newest}
+
 # ---- order, receipts, forwards, groups ------------------------------------------------
 
 test chatmail-mails-leave-in-the-order-they-were-written {

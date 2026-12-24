@@ -3875,6 +3875,8 @@ tacky::type tacky_message {
                 }
             }
         }
+        set stanza [$self Admitted $chatJid $stanza]
+        if {$stanza eq ""} return
         # A marker or receipt is taken; a body beside it is a message all
         # the same, stored as the archive's copy of it is (ParseMarker).
         if {$isOwn} {
@@ -16276,6 +16278,8 @@ tacky::type tacky_message {
     # ParseResultNode); a patch verdict carries it as `clock`. $archivedOwn
     # 1: the archive's copy of a 1:1 or PM message of ours (reconcile).
     method Classify {chatJid msgNode ts ids {clock server} {archivedOwn 0}} {
+        set msgNode [$self Admitted $chatJid $msgNode]
+        if {$msgNode eq ""} { return [dict create verdict drop timestamp $ts] }
         # Read off the stanza as it came, outside any encryption
         # (docs/protocol/hints-0.md).
         set silent [IsSilent $msgNode]
@@ -18123,6 +18127,9 @@ tacky::type tacky_message {
     #                            carrier_author the stable id of who wrote a
     #                            room's message, never ourselves
     #   Sealed NODE              1 for a stanza decryptForwarded would open
+    #   Admit CHAT NODE          NODE as it may be read at all, live or from an
+    #                            archive, before anything of it is: "" for
+    #                            nothing left of it
     #   Passes STANZA            1 for a <message/> of ours that may be
     #                            written to a chat of its own (client.tcl write)
     #   Vouches BARE             1 for a sender it knows (IsStranger)
@@ -18176,6 +18183,14 @@ tacky::type tacky_message {
                 "this chat is encrypted by $mod, which is off or not ready here: nothing is sent in the clear"
         }
         return ""
+    }
+    # $node as the carriers let it in ("Carriers" Admit).
+    method Admitted {chatJid node} {
+        foreach mod $Carriers {
+            set node [$client $mod Admit $chatJid $node]
+            if {$node eq ""} { return "" }
+        }
+        return $node
     }
     # Whether the chat is a carrier's, or was: what a caller asks that only
     # leaves something out there.

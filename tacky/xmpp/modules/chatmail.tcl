@@ -61,6 +61,7 @@
 #   join/<addr>     {fpr F inv I auth A gid G group NAME step S at T} ours
 #   group/<gid>     the group as its members' mails state it (GroupHeaders)
 #   mdn/<msgid>     the address that asked for a receipt of this message
+#   edit/<msgid>    the signed Date of the newest correction of it taken
 #   avatar/<addr>   the hash of our profile picture last sent to ADDR (0:
 #                   its removal), the spec's user_avatar_update_state
 #   gw/<domain>     1: a gateway, as its disco#info last said
@@ -570,6 +571,35 @@ tacky::type tacky_chatmail {
     }
     method Sealed {node} {
         expr {![$self Foreign $node] && [$self IsEncrypted [MailNode $node]]}
+    }
+
+    # What comes in the clear in a mail chat (Admit): a receipt or a reaction
+    # for an encrypted message, and a timer for an encrypted chat, are the
+    # gateway's words, not the contact's, whose own come in mails of theirs.
+    method Admit {chat node} {
+        if {[dict exists $node openpgp_decrypted] || [$self OwnStanza $node] || ![$self IsMailChat $chat]} { return $node }
+        set kids {}
+        foreach c [dict get $node children] {
+            switch -- [dict getdef $c ns ""] {
+                urn:xmpp:chat-markers:0 - urn:xmpp:reactions:0 {
+                    set id [dict getdef [dict get $c attrs] id ""]
+                    if {$id ne ""} {
+                        set row [$client message messagestore rowByTarget $chat $id]
+                        if {$row ne "" && [dict get $row encryption] eq "openpgp"} continue
+                    }
+                }
+                urn:xmpp:ephemeral:0 { if {[$self WasSealed $chat]} continue }
+            }
+            lappend kids $c
+        }
+        if {[llength $kids] == [llength [dict get $node children]]} { return $node }
+        jlog inform "chatmail: a clear word on an encrypted message in $chat left out"
+        foreach c $kids {
+            if {[dict get $c tag] in {body mail replace retract reactions displayed}} {
+                return [dict replace $node children $kids]
+            }
+        }
+        return ""
     }
 
     # A room's groupchat stanza (muc.tcl): opened, the stanza itself, or "".
@@ -1261,6 +1291,9 @@ tacky::type tacky_chatmail {
                 $self Later RetractToo $stanza [dict merge $r [dict create delete_of [list $id] msgid ""]] $senderFp
             }
         } elseif {[dict get $r edit_of] ne ""} {
+            # The newest by its signed Date is what it says, whichever came
+            # last: an old one replayed takes nothing back.
+            if {$senderFp ne "" && ![$self NewestEdit [dict get $r edit_of] [dict get $r date]]} { return "" }
             lappend kids [Node replace [dict create id [dict get $r edit_of]] {} "" urn:xmpp:message-correct:0]
         } else {
             if {[dict get $r in_reply_to] ne ""} {
@@ -1305,6 +1338,22 @@ tacky::type tacky_chatmail {
         if {[dict exists $stanza archived]} { dict set n archived [dict get $stanza archived] }
         return $n
     }
+
+    # 1 when an edit of message ID dated DATE is not older than the last one
+    # taken, and noted then.
+    method NewestEdit {id date} {
+        set at [::tacky::xmpp::chatmail::autocrypt Effective $date [tacky::clock seconds]]
+        if {$at < [$self Get edit/$id 0]} { return 0 }
+        set ops {}
+        set have [dict keys $St edit/*]
+        if {![dict exists $St edit/$id] && [llength $have] >= $::tacky::xmpp::client::chatmail::MDNS_MAX} {
+            foreach k [lrange [lsort -command [mymethod ByValue] $have] 0 99] { lappend ops [$self DelOp $k] }
+        }
+        lappend ops [$self PutOp edit/$id $at]
+        $store commit $ops
+        return 1
+    }
+    method ByValue {a b} { expr {[$self Get $a 0] - [$self Get $b 0]} }
 
     method RetractToo {stanza r senderFp} {
         set stanza [dict replace $stanza children [lmap c [dict get $stanza children] {
@@ -2196,6 +2245,7 @@ tacky::type tacky_chatmail {
                 "Not our message: only its author edits it"
         }
         set target [RowId $row]
+        $self NewestEdit $target [tacky::clock seconds]
         $self Enqueue [dict create kind edit chat $chat msgid [$self NewMsgid $chat] \
             text $opts(-body) edit_of $target reply $target]
         set targetTs [$client message messagestore applyEditAt $chat [dict get $row timestamp] \
