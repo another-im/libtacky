@@ -818,13 +818,8 @@ tacky::type tacky_matrixrtc {
             video [expr {$intent eq "video"}] relates [J jval $content m.relates_to event_id]
     }
 
-    # @user:server -> the gateway user's JID (the localpart XEP-0106
-    # escaped, % before the server): matrix.tcl JidMxid's inverse.
-    proc MxidJid {mxid gw} {
-        if {![regexp {^@([^:]+):(.+)$} $mxid -> user server]} { return "" }
-        set esc [string map {\\ {\5c} { } {\20} {"} {\22} & {\26} ' {\27} / {\2f} : {\3a} < {\3c} > {\3e} @ {\40}} $user]
-        return [jid norm "$esc%$server@$gw"]
-    }
+    # @user:server -> the gateway user's JID (megolm-0 §1.1), "" for none.
+    proc MxidJid {mxid gw} { ::tacky::xmpp::megolm::gateway_jid $mxid $gw }
 
     # 32 random bytes in a fresh id's alphabet.
     proc NewId {} {

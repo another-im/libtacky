@@ -29,7 +29,7 @@ The Matrix side is spec.matrix.org v1.19 (the client-server API's
 ## Addresses
 
 - `G`, the gateway's service JID. A Matrix user `@u:srv` is `u%srv@G`
-  (XEP-0106 escaping of the localpart); a room is `!opaque%srv@G` or
+  (escaped by megolm-0.md's §1.1); a room is `!opaque%srv@G` or
   `#alias%srv@G`, a MUC room; a DM with `@u:srv` is the 1:1 chat with
   `u%srv@G` (its Matrix room id is an attribute of every event).
 - The account's own Matrix user id is told by `G` at registration

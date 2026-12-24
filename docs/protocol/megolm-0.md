@@ -64,10 +64,28 @@ That is what lets federation be switched on later for devices that signed
 their keys before it existed.
 
 A Matrix user of another server, `@u:srv`, reached through the account's
-own gateway `G` (§10), is the JID `u%srv@G` (XEP-0106 escaping) and has
-the user id `@u:srv`. Only the gateway this account pinned (§10.1) maps
-that way; `x%y@Z` on any other domain is an ordinary JID with the user id
-of the rule above.
+own gateway `G` (§10), is the JID `esc(u)%esc(srv)@G` and has the user id
+`@u:srv`. Only the gateway this account pinned (§10.1) maps that way;
+`x%y@Z` on any other domain is an ordinary JID with the user id of the rule
+above.
+
+- `esc(s)`, over the UTF-8 bytes of `s`: `a-z`, `0-9` and
+  ``. _ = - + ~ ! $ * ( ) , ; [ ] ^ { } | ` # ?`` stand for themselves; every
+  other byte is written `\xx`, two lower-case hex digits. So these are always
+  escaped: capitals (`@Bob:srv` is `\42ob%srv`, not the JID of `@bob:srv`: a
+  server folds the case of a localpart), `%`, `\`, the characters no
+  localpart may hold (space `" & ' / : < > @`), controls, and every byte
+  outside ASCII. An ordinary server name is unchanged; a port's colon is
+  `\3a`.
+- The reverse splits the localpart at its **last** `%`, undoes every `\xx`
+  (either case of hex) and reads the bytes as UTF-8. A `\` without two hex
+  digits after it, bytes that are not UTF-8, a NUL, a `:` in `u`, an empty
+  half: the JID names no Matrix user.
+- A user id over 255 bytes has no such JID.
+- This is not XEP-0106, whose escapes it shares: that one leaves capitals,
+  `%` and what is outside ASCII alone, and a `\` where nothing could be
+  misread. A JID an earlier gateway wrote with a capital unescaped reached
+  its server folded to lower case, and the capital cannot be told from it.
 
 ### 1.2 The device id (decision 3)
 

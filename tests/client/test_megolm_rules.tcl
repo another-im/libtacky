@@ -16,7 +16,7 @@ fconfigure stderr -encoding utf-8
 
 namespace eval ::t {}
 foreach p {user_id ace device_id bound_to dm_room_id room_id event_id check_device
-           check_fallback binding_omemo_bytes binding_ed_bytes} {
+           check_fallback binding_omemo_bytes binding_ed_bytes user_jid gateway_jid gateway_user_id} {
     interp alias {} ::t::$p {} ::tacky::xmpp::megolm::$p
 }
 proc ::t::code {script} {
@@ -184,3 +184,59 @@ test megolm-rules-an-encrypted-file-at-an-https-url \
         [${M}::media_parse "megolm+https://upload.example.org/a b#[string repeat 0 160]"] \
         [${M}::media_parse https://upload.example.org/a#[string repeat 0 160]]
 } -result {1 https://upload.example.org/get/1/a.bin 1 {MATRIX MEDIA mxc} {MATRIX MEDIA mxc} {} {} {}}
+
+# -- the reverse, and a Matrix user behind a gateway -----------------------------
+
+test megolm-rules-user-jid-reverses-user-id {user_jid gives back the JID user_id was asked with, escapes, letters outside ASCII and an A-label domain included} -body {
+    lmap j {ann@example.org a.b_c-d+f@example.org a=b@example.org {a\20b@example.org} jürgen@example.org ann@münchen.de %@x} {
+        expr {[::t::user_jid [::t::user_id $j]] eq $j}
+    }
+} -result {1 1 1 1 1 1 1}
+
+test megolm-rules-user-jid-refuses-what-no-jid-has {an id that is none, a capital, an escape user_id would not write, a broken one, bytes that are not UTF-8, a character no localpart holds, an IP literal, a port, an id too long} -body {
+    lmap m [list ann @ann ann:x.org @:x.org @Ann:x.org @a=61:x.org @a=4:x.org @a=FC:x.org @a=fc:x.org @a=40b:x.org \
+            @a=20b:x.org @a/b:x.org @a:1.2.3.4 @a:x.org:8448 @a:x..org @a:X.org @[string repeat a 250]:x.org] { ::t::user_jid $m }
+} -result [lrepeat 17 {}]
+
+test megolm-rules-gateway-jid {a Matrix user's JID behind a gateway: what stands for itself, and everything else as \xx} -body {
+    lmap m [list @bob:matrix.org @Bob:matrix.org "@a.b_c=d-e+f~g!h\$i*j(k)l,m;n\[o\]p^q{r}s|t`u#v?w:x.org" \
+            "@ \"%&'/<>@\\:x.org" @é:x.org @a\x7f\n:x.org @a:x.org:8448 {@a:[2001:db8::1]:8448} @\U1F600:x.org] {
+        ::t::gateway_jid $m mx.example
+    }
+} -result [list bob%matrix.org@mx.example {\42ob%matrix.org@mx.example} \
+    "a.b_c=d-e+f~g!h\$i*j(k)l,m;n\[o\]p^q{r}s|t`u#v?w%x.org@mx.example" \
+    {\20\22\25\26\27\2f\3c\3e\40\5c%x.org@mx.example} {\c3\a9%x.org@mx.example} {a\7f\0a%x.org@mx.example} \
+    {a%x.org\3a8448@mx.example} {a%[2001\3adb8\3a\3a1]\3a8448@mx.example} {\f0\9f\98\80%x.org@mx.example}]
+
+test megolm-rules-gateway-jid-round-trip {every id with a JID comes back from it, also after a server prepared the JID, and no two share one} -body {
+    set ids [list @Bob:x.org @bob:x.org @BOB:x.org @a%b:x.org @a%25b:x.org {@a\25b:x.org} {@\5c:x.org} {@\:x.org} {@\\:x.org} \
+        {@a\:x.org} "@ lead and trail :x.org" @é:x.org @e\u0301:x.org @\ufb01:x.org @\u0130:x.org @\u200b:x.org @ß:x.org \
+        @a:X.org @a:x.org:1 @%:x.org @a:b%c @@:x.org @a/b:x.org {@$[]{}:x.org} @[string repeat é 122]:x.org]
+    for {set i 1} {$i < 256} {incr i} { if {$i != 58} { lappend ids @a[format %c $i]z:x.org } }
+    set seen {}
+    set bad {}
+    foreach id $ids {
+        set j [::t::gateway_jid $id mx.example]
+        if {$j eq "" || ![jid valid $j] || [jid norm [string toupper $j]] ne $j
+                || [::t::gateway_user_id $j] ne $id || [dict exists $seen $j]} { lappend bad $id }
+        dict set seen $j 1
+    }
+    list $bad [llength $ids] [expr {[dict size $seen] - [llength $ids]}]
+} -result {{} 279 0}
+
+test megolm-rules-gateway-user-id-reads-what-older-gateways-wrote {XEP-0106's escapes, raw letters and a raw percent in the user, hex in either case} -body {
+    lmap j {{a\20b%x.org@g} é%x.org@g a%b%x.org@g {a\2Fb%x.org@g} {\4aim%x.org@g/res}} { ::t::gateway_user_id $j }
+} -result {{@a b:x.org} @é:x.org @a%b:x.org @a/b:x.org @Jim:x.org}
+
+test megolm-rules-gateway-user-id-refuses {a JID of no such shape, a broken escape, bytes that are not UTF-8, a NUL, a colon in the user (its server would be another), an id over 255 bytes} -body {
+    lmap j [list g bob@g %x.org@g bob%@g {a\%x.org@g} {a\2%x.org@g} {a\zz%x.org@g} {a\ff%x.org@g} {a\c0\af%x.org@g} \
+            {a\ed\a0\80%x.org@g} {a\00%x.org@g} {a\3aevil.org%x.org@g} [string repeat a 250]%x.org@g "a b%x@g"] {
+        ::t::gateway_user_id $j
+    }
+} -result [lrepeat 14 {}]
+
+test megolm-rules-gateway-jid-refuses {an id that is none, a NUL, one over 255 bytes, a gateway that is no domain} -body {
+    list [::t::gateway_jid bob:x.org g] [::t::gateway_jid @bob g] [::t::gateway_jid @:x.org g] [::t::gateway_jid @bob: g] \
+        [::t::gateway_jid @a\0:x.org g] [::t::gateway_jid @[string repeat a 250]:x.org g] [::t::gateway_jid @bob:x.org ""] \
+        [::t::gateway_jid @bob:x.org "a b"] [::t::gateway_jid @bob:x.org g/r]
+} -result {{} {} {} {} {} {} {} {} {}}

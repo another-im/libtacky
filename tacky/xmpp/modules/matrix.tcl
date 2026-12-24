@@ -1027,17 +1027,9 @@ tacky::type tacky_matrix {
         JidMxid $b
     }
 
-    # The MXID a gateway user's bare JID names (u%srv@G, the localpart
-    # XEP-0106-escaped), "" for a JID of no such shape.
-    proc JidMxid {b} {
-        if {[catch {jid explode $b e}] || ![info exists e(username)] || $e(username) eq ""} { return "" }
-        set node $e(username)
-        set at [string last % $node]
-        if {$at < 1 || $at == [string length $node] - 1} { return "" }
-        set user [string map {{\20} { } {\22} {"} {\26} & {\27} ' {\2f} / {\3a} : {\3c} < {\3e} > {\40} @ {\5c} {\\}} \
-            [string range $node 0 $at-1]]
-        return "@$user:[string range $node $at+1 end]"
-    }
+    # The MXID a gateway user's bare JID names, "" for a JID of no such shape
+    # (megolm-0 §1.1, tacky::xmpp::megolm).
+    proc JidMxid {b} { ::tacky::xmpp::megolm::gateway_user_id $b }
 
     # A room event of the driver's (an m.call.* event): queued to the chat,
     # Megolm-encrypted when the room is, the plain <event/> otherwise.
@@ -5769,9 +5761,8 @@ tacky::type tacky_matrix {
         # (megolm-0 §1.1), when it has one.
         set gw ""
         catch {set gw [$self OwnGateway]}
-        if {$gw eq "" || ![regexp {^@([^:]+):(.+)$} $mxid -> user srv]} { return "" }
-        set node [string map {{\\} {\5c} { } {\20} {"} {\22} & {\26} ' {\27} / {\2f} : {\3a} < {\3c} > {\3e} @ {\40}} $user]
-        if {[catch {jid norm $node%$srv@$gw} j] || [$self MxidOfJid $j] ne $mxid} { return "" }
+        set j [::tacky::xmpp::megolm::gateway_jid $mxid $gw]
+        if {$j eq "" || [$self MxidOfJid $j] ne $mxid} { return "" }
         return $j
     }
 
