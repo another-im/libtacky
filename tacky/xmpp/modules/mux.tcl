@@ -1294,7 +1294,7 @@ tacky::type tacky_mux {
         set known [$self ChannelOf $new]
         if {$known ne "" && [dict get $known room] eq $new} return
         set old [$self ChannelOf $jid]
-        set room [expr {$known ne "" ? [dict get $known room] : $old ne "" ? [dict get $old room] : ""}]
+        set room [if {$known ne ""} {dict get $known room} elseif {$old ne ""} {dict get $old room}]
         if {$room in [list "" $new]} { set room $jid }
         # As if the channel had said so: Pin keeps it, and tells the host
         # where NEW was clear.
@@ -2014,8 +2014,7 @@ tacky::type tacky_mux {
     }
 
     method ClearRefused {onerror condition text} {
-        $self Refuse $onerror [expr {$condition eq "bad-request"
-            ? "This service makes no unencrypted channels" : $text}]
+        $self Refuse $onerror [if {$condition eq "bad-request"} {string cat "This service makes no unencrypted channels"} else {string cat $text}]
     }
 
     # What create_channel's -encryption ENC and the rest of what it was
