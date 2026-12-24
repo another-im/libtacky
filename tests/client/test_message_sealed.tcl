@@ -272,4 +272,118 @@ test sealed-paging-back-during-a-run-is-ahead-of-turn \
         list $during $::_modes
     } -result {peek 0}
 
+# A room's sealed rows are the room's settle's to read: the settle after its
+# peek when no gap is left, and after its walk (SettleSealed with the room's
+# chat). Both run while the room's own sync is still counted as running.
 
+set ::sealed_room room@conf.example.com
+
+# The room's archive result $id, stamped $stamp, from its occupant bob,
+# whose payload is $what (the stand-in's word); in the clear for "".
+proc sealed_room_result {id stamp what} {
+    j result -ns urn:xmpp:mam:2 -id $id {
+        j forwarded -ns urn:xmpp:forward:0 {
+            j delay -ns urn:xmpp:delay -stamp $stamp
+            j message -type groupchat -from $::sealed_room/bob -id o-$id {
+                if {$what eq ""} {
+                    j body -body "in the clear"
+                } else {
+                    j encrypted -ns eu.siacs.conversations.axolotl {
+                        j header -sid 4242 { j key -rid 1 -body AAAA }
+                        j payload -body $what
+                    }
+                    j body -body "I sent you an OMEMO encrypted message"
+                }
+            }
+        }
+    }
+}
+
+# The room's row read last by an earlier session (r0, the anchor its peek
+# must reach to leave no gap).
+proc sealed_room_anchor {} {
+    $::_client message messagestore store [list [dict create \
+        timestamp [ParseTimestamp 2023-12-31T23:59:00Z] chat_jid $::sealed_room?join \
+        from_jid $::sealed_room/bob body anchor server_id r0]]
+}
+
+# The account's own run over before the room is joined.
+proc sealed_account_settled {} {
+    sealed_connect
+    tacky_mam_until_quiet sealed_iq {apply {{iq} { sealed_answer {} true $iq }}}
+}
+
+# The room's rows as the host sees them: {server_id unreadable body} each.
+proc sealed_room_rows {} {
+    lmap row [dict get [$::_client message messagestore get latest $::sealed_room?join 50] messages] {
+        list [dict get $row server_id] [dict getdef $row unreadable ""] \
+            [dict getdef [dict get $row content] body ""]
+    }
+}
+
+test sealed-room-peek-with-no-gap-settles-its-own-rows \
+    {the account's run over, a room's peek that reaches the row read last leaves no walk: what it kept sealed is read in order at once, a message opened in place, one with nothing to show (an edit met again, its key used) taken off the chat} \
+    {*}$sealed_common -body {
+        sealed_room_anchor
+        sealed_account_settled
+        set ::_events {}
+        tacky_room_page $::sealed_room [list \
+            [sealed_room_result r0 2023-12-31T23:59:00Z ""] \
+            [sealed_room_result r1 2024-01-01T00:00:00Z later] \
+            [sealed_room_result r2 2024-01-01T00:01:00Z nothing]]
+        list [sealed_room_rows] [llength [$::_client message messagestore sealedRows]] \
+            [lsort [lmap e $::_events {lrange $e 0 1}]]
+    } -result [list {{r0 {} anchor} {r1 {} {opened text}}} 0 \
+        [list [list <Edited> 1704067200000000] [list <Removed> 1704067260000000]]]
+
+# The room joined (our self-presence fed back), its page asked and not answered.
+proc sealed_room_join {} {
+    $::_client muc join -jid $::sealed_room -nick me
+    $::_client conn feed [j presence -from $::sealed_room/me {
+        j x -ns http://jabber.org/protocol/muc#user {
+            j item -role participant -affiliation member
+            j status -code 110
+        }
+    }]
+    update
+}
+
+test sealed-room-rows-of-an-earlier-run-settle-at-the-next-join \
+    {rows a room kept sealed in an earlier session, passed over by the account's settle as the room's own sync runs, are read at the room's settle, though its page does not bring them again} \
+    {*}$sealed_common -body {
+        sealed_room_anchor
+        foreach {sid stamp what} {r1 2024-01-01T00:00:00Z later r2 2024-01-01T00:01:00Z nothing} {
+            set node [lindex [xsearch [sealed_room_result $sid $stamp $what] forwarded message] 0]
+            $::_client message messagestore store [list [dict create \
+                timestamp [ParseTimestamp $stamp] chat_jid $::sealed_room?join \
+                from_jid $::sealed_room/bob body "" server_id $sid origin_id "" \
+                unreadable sealed raw_xml [::tacky::core::xml::write $node]]]
+        }
+        $::_client message messagestore store [list [dict create \
+            timestamp [ParseTimestamp 2024-01-01T00:02:00Z] chat_jid $::sealed_room?join \
+            from_jid $::sealed_room/bob body last server_id r3]]
+        sealed_connect
+        sealed_room_join
+        while {[set iq [tacky_account_query]] ne "" && ![tacky_mam_answered $iq]} {
+            sealed_answer {} true $iq
+        }
+        set passed [llength [$::_client message messagestore sealedRows]]
+        tacky_room_page $::sealed_room [list [sealed_room_result r3 2024-01-01T00:02:00Z ""]]
+        list $passed [sealed_room_rows] [llength [$::_client message messagestore sealedRows]]
+    } -result {2 {{r0 {} anchor} {r1 {} {opened text}} {r3 {} last}} 0}
+
+test sealed-room-walk-settles-what-it-did-not-meet \
+    {a room's walk read through reads the rows its peek kept sealed and the walk did not bring} \
+    {*}$sealed_common -body {
+        sealed_room_anchor
+        sealed_account_settled
+        sealed_room_join
+        # The peek short of the anchor: a gap, and the walk follows.
+        tacky_mam_answer [tacky_room_query $::sealed_room] [list \
+            [sealed_room_result r1 2024-01-01T00:00:00Z later] \
+            [sealed_room_result r2 2024-01-01T00:01:00Z nothing]] false
+        set walk [tacky_room_query $::sealed_room]
+        set peeked [list [tacky_mam_answered $walk] [llength [$::_client message messagestore sealedRows]]]
+        tacky_mam_answer $walk {} true
+        list $peeked [sealed_room_rows] [llength [$::_client message messagestore sealedRows]]
+    } -result {{0 2} {{r0 {} anchor} {r1 {} {opened text}}} 0}
