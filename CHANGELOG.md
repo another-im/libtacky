@@ -576,6 +576,11 @@ Changed
   says that the chat is encrypted and it takes no calls there.
 
 Fixed
+- **What is written while an account is switched off is sent when it is on
+  again** (`account disconnect`, then `connect`). A plain message stayed
+  pending until the app was restarted, and an edit, a deletion or a reaction
+  was shown as made and never sent. A call started meanwhile does not ring
+  later.
 - An OpenPGP message written while the contact's key was still being read is
   sent when it is in, or fails with a word; it stayed pending for good.
 - A line written in a MUX room's encrypted lobby before the room had let us in

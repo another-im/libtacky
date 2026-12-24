@@ -1382,9 +1382,11 @@ tacky::type tacky_client {
     # connect (write).
     proc HeldWhileOff {stanza} {
         if {[dict get $stanza tag] ne "message"} { return 0 }
-        # A chat state alone says what was so then.
+        # A chat state alone says what was so then, and so does a call's
+        # signalling: a <propose/> held here would ring hours later.
         foreach child [dict get $stanza children] {
-            if {[dict get $child ns] ni {http://jabber.org/protocol/chatstates urn:xmpp:hints urn:xmpp:sid:0}} { return 1 }
+            if {[dict get $child ns] ni {http://jabber.org/protocol/chatstates urn:xmpp:hints urn:xmpp:sid:0
+                    urn:xmpp:jingle-message:0 urn:xmpp:call-invites:0}} { return 1 }
         }
         return 0
     }

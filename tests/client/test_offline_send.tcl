@@ -63,6 +63,24 @@ proc ::off::ids {to} {
 proc ::off::state {chat} { lmap r [c message messagestore rows $chat] { list [dict get $r body] [dict get $r server_status] } }
 proc ::off::ack {} { {*}[c.conn cget -onacked] [c.conn get_written]; update }
 
+test offline-send-a-call-started-off-line-rings-nobody-later \
+    {a call started after `account disconnect`: its <propose/> and what follows it are not held, so nothing rings at the next connect; a line written then goes all the same} \
+    {*}$off_common -body {
+        ::off::up
+        ::off::away
+        catch {c calls start -to bob@example.com -video 0}
+        update
+        c message send -chat bob@example.com -body "written off line"
+        update
+        set calls 0
+        foreach s [c.conn get_written] {
+            foreach child [dict get $s children] {
+                if {[dict get $child ns] in {urn:xmpp:jingle-message:0 urn:xmpp:call-invites:0}} { incr calls }
+            }
+        }
+        list $calls [::off::sent bob@example.com]
+    } -result {0 {{written off line}}}
+
 test offline-send-a-line-goes-at-the-next-connect \
     {a one-to-one line written after `account disconnect` is held by the session as after a cut link, and sent once its ack comes} \
     {*}$off_common -body {
