@@ -753,7 +753,7 @@ proc ::tacky::xmpp::mucservice::Relay {H k mid stanza opts} {
         set sid [Getd $opts -id]
         if {$sid ne ""} { dict lappend out children [j stanza-id -ns $NS_SID -by $room -id $sid] }
         set stamp [Getd $opts -stamp]
-        if {[string is entier -strict $stamp] && [tacky::clock seconds] - $stamp > 30} {
+        if {[::tacky::xmpp::isint $stamp] && [tacky::clock seconds] - $stamp > 30} {
             dict lappend out children [j delay -ns $NS_DELAY -from $room -stamp [Stamp $stamp]]
         }
         Deliver $H $k $out
@@ -785,7 +785,7 @@ proc ::tacky::xmpp::mucservice::Relay {H k mid stanza opts} {
     set sid [Getd $opts -id]
     if {$sid ne ""} { dict lappend out children [j stanza-id -ns $NS_SID -by $room -id $sid] }
     set stamp [Getd $opts -stamp]
-    if {[string is entier -strict $stamp] && [tacky::clock seconds] - $stamp > 30} {
+    if {[::tacky::xmpp::isint $stamp] && [tacky::clock seconds] - $stamp > 30} {
         dict lappend out children [j delay -ns $NS_DELAY -from $room -stamp [Stamp $stamp]]
     }
     Recent $k c [Attr $stanza id] $mid $oid
