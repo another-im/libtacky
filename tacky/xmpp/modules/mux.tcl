@@ -106,7 +106,8 @@ if 0 {
                                           our membership ended (reason since
                                           1.5.0): through mux leave or mux
                                           destroy, or by somebody else's hand,
-                                          heard live in the lobby or found at
+                                          heard live in the lobby or from the
+                                          room (since 1.5.0-beta2) or found at
                                           the next connection, and confirmed
                                           by the service either way; the
                                           room's bookmarks are removed by
@@ -156,11 +157,17 @@ if 0 {
                                           removed -- told by the method and
                                           again by the service's headline,
                                           so a host may see one change
-                                          twice. Only a device that joined
-                                          or created the room here follows
-                                          the node; another device (or a
-                                          member by the MUC face alone)
-                                          reads `channels` again
+                                          twice. Every device of a member's
+                                          follows the node (since
+                                          1.5.0-beta2, Follow), from when the
+                                          service first says here that we are
+                                          one; before, only the one that
+                                          joined or created the room. With
+                                          both lists empty: what changed is
+                                          not known (we follow it from now
+                                          on, or are back on a new connection
+                                          and still a member): a host that
+                                          has read `channels` reads it again
 
     Internal, for muc and chatlist:
         $client mux LearnInfo $jid $stanza  a disco#info answer of $jid (muc's
@@ -655,8 +662,9 @@ tacky::type tacky_mux {
     # question's number; Held: the channels whose autojoin waits for it.
     variable Checking {}
     variable Held {}
-    # What the lobby said of an end of our membership the service has not
-    # confirmed: room -> removed, banned or destroyed (<Left>'s reason).
+    # What the lobby, or the room's headline (ToldEnd), said of an end of our
+    # membership the service has not confirmed: room -> removed, banned,
+    # destroyed or left (<Left>'s reason).
     variable Heard {}
     # Services that answered as MUX ones this process: domain -> 1
     # (IsMuxService).
@@ -1526,6 +1534,7 @@ tacky::type tacky_mux {
     method ServiceTraffic {from stanza} {
         if {[xsearch $stanza -get @type] ne "headline"} { return 0 }
         if {[catch {jid norm [jid bare $from]} from] || [jid username $from] eq ""} { return 0 }
+        if {[$self MemberState $from] ne ""} { return 1 }
         set domain [jid domain $from]
         if {[dict exists $Creating $domain]} { return 1 }
         if {[dict exists $Joined $from] || [$self ChannelOf $from] ne ""} { return 1 }
@@ -1960,10 +1969,11 @@ tacky::type tacky_mux {
                 end_id [xsearch $m end -get @id] end [::tacky::mux::stamp [xsearch $m end -get @timestamp]]]
         }
         dict set Joined $room [dict create nick $nick occupant_id $oid]
-        $self NoteMember $room
         # The room's channel list moves by notifications from now on: a
-        # member is subscribed to the space node implicitly (§7).
+        # member is subscribed to the space node implicitly (§7). (Before
+        # NoteMember: the join lists the channels itself.)
         catch {$client pubsub Remember $room $NS_SPACES mux}
+        $self NoteMember $room
         $client emit mux <Joined> -acc [$client bare] -room $room -nick $nick -occupant_id $oid
         $self ListJoined $room
         $self TellPermissions $room $room $perms 1
@@ -2119,6 +2129,21 @@ tacky::type tacky_mux {
         dict unset EndedEarly $room
         dict unset Heard $room
         $self SetMember $room member
+        $self Follow $room
+    }
+
+    # We are a member of ROOM, which subscribes us to its space node
+    # implicitly (mux-0 §7): its notifications are taken from now on. 1 when
+    # they were not before: then a list read earlier may have changed since
+    # unheard, and the host is told to read it again, after the node is
+    # ours, so that nothing falls between the two.
+    method Follow {room} {
+        if {[catch {$client pubsub subscribedKinds $room $NS_SPACES} kinds] || "mux" in $kinds} { return 0 }
+        $client pubsub Remember $room $NS_SPACES mux
+        # (kept only up to the pubsub module's bound)
+        if {"mux" ni [$client pubsub subscribedKinds $room $NS_SPACES]} { return 0 }
+        $self ChannelsChanged $room {} {}
+        return 1
     }
 
     method NoteService {jid} { dict set MuxServices [jid domain $jid] 1 }
@@ -2161,6 +2186,34 @@ tacky::type tacky_mux {
             # from, the room is asked.
             $self Check $room
         }
+    }
+
+    # The room's own headline that we are no member any more (mux-0 5.1,
+    # since 1.5.0-beta2), for a device in none of its channels: heard as the
+    # lobby's word is, so the room is asked first. Our own JID as the
+    # <actor/>: another device of ours left. 1 when $stanza is one.
+    method ToldEnd {stanza} {
+        set x [lindex [xsearch $stanza x -ns http://jabber.org/protocol/muc#user] 0]
+        if {$x eq "" || [$client IsCarbon] ne ""} { return 0 }
+        set room [jid norm [xsearch $stanza -get @from]]
+        if {[jid resource $room] ne "" || [$self MemberState $room] eq ""} { return 0 }
+        set aff [xsearch $x item -get @affiliation]
+        if {[xsearch $x destroy] ne ""} {
+            set reason destroyed
+        } elseif {$aff in {none outcast}} {
+            set reason [expr {$aff eq "outcast" ? "banned" : "removed"}]
+            set actor [xsearch $x item actor -get @jid]
+            if {$aff eq "none" && [jid valid $actor]
+                    && [jid norm [jid bare $actor]] eq [jid norm [$client bare]]} { set reason left }
+        } else {
+            return 0
+        }
+        if {[dict exists $Ending $room]} {
+            dict set Ending $room $reason
+        } else {
+            $self HeardEnd $room $reason
+        }
+        return 1
     }
 
     # The lobby said our membership ended: the service is asked whether
@@ -2254,7 +2307,11 @@ tacky::type tacky_mux {
                     if {$jid ni $held && [$self InRoom $room $jid]} { lappend held $jid }
                 }
             }
+            # Back on a new connection: what the space node told meanwhile
+            # was told to nobody (headlines are not kept for us).
+            set told [$self Follow $room]
             $self NoteMember $room
+            if {!$told} { $self ChannelsChanged $room {} {} }
         } elseif {$said ne "" && $state ne ""} {
             # A leave of ours the last stream never answered is done by this.
             dict unset Ending $room
@@ -2407,6 +2464,7 @@ tacky::type tacky_mux {
     # room's default rules moved some of ours (mux-0 8.2).
     method OnMessage {stanza} {
         if {[xsearch $stanza -get @type] ne "headline"} return
+        if {[$self ToldEnd $stanza]} return
         set node [lindex [xsearch $stanza subscriptions -ns $NS] 0]
         if {$node eq ""} return
         set from [xsearch $stanza -get @from]

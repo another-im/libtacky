@@ -8,6 +8,23 @@ Fixed
   round of pool keys: a crash or a kill before that made the next start
   publish the same ids for new keys, and a session a contact opened with the
   first key could not be read. It is stored before they go out now.
+- **Every device of a member follows a MUX room's channel list, and one that
+  was offline hears that it may have changed.** Only the device that joined
+  or created a room natively took the room's notifications of a channel made,
+  renamed or removed; the account's other devices, and a member by any other
+  way, never heard of one. A device follows the list now once the service
+  says that we are a member (`mux room`, `mux permissions`, the room's own
+  presence, the question at a new connection). `mux <ChannelsChanged>` with
+  `changed` and `removed` both empty says that the list may have changed
+  unheard: on a new connection to every room we are still a member of, and
+  when this device begins to follow one. A host that has read `mux channels`
+  for the room reads it again; nothing is asked of the room for the event.
+- **A MUX membership that ends is told at once on every device.** A device in
+  none of the room's channels learnt that we were removed or banned, or that
+  the room was destroyed, only at its next new connection. A service that
+  tells our account itself (MUX 0.4) is heard now: the room is asked whether
+  it is so, then `mux <Left>` comes with the reason and the bookmarks go. A
+  leave on another device of ours reads `left` there, no longer `removed`.
 
 ## 1.5.0-beta1 — 2026-12-24
 

@@ -1451,6 +1451,120 @@ proc end_perms {aff} {
 }
 proc no_such_room {} { j no-such-room -ns $::NS }
 
+# -- every device follows the room's channels (since 1.5.0-beta2) ---------------
+
+# The service's space node of ROOM, holding the channels in ::channels, and
+# what it tells of one: published, or retracted.
+proc follow_env {} {
+    room_disco
+    end_perms member
+    set ::channels [list $::ROOM $::DEV]
+    on pubsub {apply {{iq p} {
+        ok [j pubsub -ns http://jabber.org/protocol/pubsub {
+            j items -node urn:xmpp:spaces:0 {
+                foreach c $::channels { j item -id $c { j conference -ns urn:xmpp:bookmarks:1 -name $c } }
+            }
+        }]
+    }}}
+    events ChannelsChanged
+}
+proc follow_tell {tag jid} {
+    c.conn feed [j message -type headline -from $::ROOM {
+        j event -ns http://jabber.org/protocol/pubsub#event {
+            j items -node urn:xmpp:spaces:0 {
+                j $tag -id $jid { if {$tag eq "item"} { j conference -ns urn:xmpp:bookmarks:1 -name x } }
+            }
+        }
+    }]
+}
+proc follow_told {} { lmap e $::ev(ChannelsChanged) { list [dict get $e -changed] [dict get $e -removed] } }
+# The iqs the room was asked since the Nth stanza written, but for our
+# <permissions/> there.
+proc follow_asked {n} {
+    llength [lmap st [lrange [c.conn get_written] $n end] {
+        if {[dict get $st tag] ne "iq" || [xsearch $st -get @to] ne $::ROOM || [xsearch $st permissions] ne ""} continue
+        set st }]
+}
+
+test mux-another-device-of-a-member-follows-the-channels \
+    {a device that did not join natively (the account joined on another one, or by the service's own word): once the service says we are a member the room's space node is ours, its item and retract are <ChannelsChanged>} \
+    {*}$m2_env -body {
+        follow_env
+        call room -jid $ROOM
+        set before [follow_told]
+        follow_tell item $NOTES
+        follow_tell retract $DEV
+        list $before [lrange [follow_told] 1 end]
+    } -result [list {{{} {}}} [list [list $NOTES {}] [list {} $DEV]]]
+
+test mux-a-permissions-answer-follows-the-channels-too \
+    {mux permissions of the room says member: the same; a second answer tells nothing more} \
+    {*}$m2_env -body {
+        follow_env
+        call permissions -jid $ROOM
+        call permissions -jid $ROOM
+        follow_tell item $NOTES
+        follow_told
+    } -result [list {{} {}} [list $NOTES {}]]
+
+test mux-following-loses-no-channel-made-while-it-was-listed \
+    {a channel made after the list was read and before the service said we are a member: the host is told to read again, and by then the node is ours} \
+    {*}$m2_env -body {
+        follow_env
+        end_perms none
+        call room -jid $ROOM
+        set first [llength [call channels -room $ROOM]]
+        lappend ::channels $NOTES
+        follow_tell item $NOTES
+        set unheard [follow_told]
+        end_perms member
+        set ::ours {}
+        tacky listen mux <ChannelsChanged> {apply {{args} { set ::ours [c pubsub subscribedKinds $::ROOM urn:xmpp:spaces:0] }}}
+        call permissions -jid $ROOM
+        list $first $unheard [follow_told] $::ours [llength [call channels -room $ROOM]]
+    } -result {2 {} {{{} {}}} mux 3}
+
+test mux-back-on-a-new-connection-the-channels-are-to-be-read-again \
+    {a channel made while the account was offline: after a new connection, once the room says we are still a member, one <ChannelsChanged> with nothing named, and no request for it} \
+    {*}$m2_env -body {
+        follow_env
+        call room -jid $ROOM
+        call channels -room $ROOM
+        lappend ::channels $NOTES
+        set ::ev(ChannelsChanged) {}
+        set n [llength [c.conn get_written]]
+        c bus publish <Ready>
+        fake_run
+        list [follow_told] [follow_asked $n] [llength [call channels -room $ROOM]]
+    } -result {{{{} {}}} 0 3}
+
+test mux-a-room-that-does-not-say-member-tells-nothing \
+    {after a new connection a room that says we are none, that is gone, that knows us no more or that does not answer as a room tells no <ChannelsChanged>} \
+    {*}$m2_env -body {
+        lmap how {none gone item-not-found service-unavailable} {
+            follow_env
+            call room -jid $ROOM
+            set ::ev(ChannelsChanged) {}
+            if {$how eq "none"} { end_perms none } else {
+                on permissions [list apply {{how iq p} { list error $how }} $how]
+                on subscriptions {apply {{iq p} { list error forbidden }}}
+            }
+            c bus publish <Ready>
+            fake_run
+            follow_told
+        }
+    } -result {{} {} {} {}}
+
+test mux-a-stranger-follows-nothing \
+    {a public room read by one who is no member: its node is not ours, a headline of it is told to nobody} \
+    {*}$m2_env -body {
+        follow_env
+        end_perms none
+        call room -jid $ROOM
+        follow_tell item $NOTES
+        list [follow_told] [c pubsub subscribedKinds $ROOM urn:xmpp:spaces:0]
+    } -result {{} {}}
+
 test mux-leave-leaves-the-lobby-and-removes-the-bookmarks \
     {issue #136: after <leave/> in an open room the lobby and the channels are left, their bookmarks removed here and on the server, another room's kept, the history kept, and <Left> told once with reason left, though the lobby said our affiliation is none first} \
     {*}$m2_env -body {
@@ -1634,6 +1748,89 @@ test mux-removed-banned-or-destroyed-live \
         }
         set out
     } -result {{} 1 {{proj removed} project project@mux.test.example.com} {} 1 {{proj removed} project project@mux.test.example.com} {} 1 {{proj banned} project project@mux.test.example.com} {} 1 {{proj destroyed} project project@mux.test.example.com}}
+
+# The room's headline to our account that the membership ended (mux-0 5.1):
+# affiliation AFF, KID beside the item, ACTOR its <actor/>'s JID.
+proc told_end {aff args} {
+    set o [dict merge [dict create kid "" actor "" from $::ROOM] $args]
+    c.conn feed [j message -type headline -from [dict get $o from] -to user@test.example.com {
+        j x -ns http://jabber.org/protocol/muc#user {
+            j item -affiliation $aff -role none -jid user@test.example.com {
+                if {[dict get $o actor] ne ""} { j actor -jid [dict get $o actor] }
+            }
+            if {[dict get $o kid] ne ""} { j #as-is [dict get $o kid] }
+        }
+    }]
+}
+
+test mux-the-room-tells-a-device-in-no-channel-of-the-end \
+    {the room's headline (affiliation none, outcast, <destroy/>, none with our own JID as the actor: a leave on another device; with somebody else's: a removal) to a device in none of its channels ends nothing itself, but has the room asked once, whose answer ends the membership, <Left> told once with that reason and the bookmarks gone, though the headline comes twice} \
+    {*}$m2_env -body {
+        set out {}
+        foreach {aff how} [list none {} outcast {} none [list kid [j destroy]] \
+                none {actor user@test.example.com} none {actor admin@test.example.com}] {
+            end_setup
+            end_perms member
+            c bus publish <Ready>
+            fake_run
+            end_perms none
+            if {[string match *destroy* $how]} { on permissions {apply {{iq p} { list error gone }}} }
+            set asked [llength [dict getdef $::seen permissions {}]]
+            told_end $aff {*}$how
+            told_end $aff {*}$how
+            set before [end_left]
+            fake_run
+            told_end $aff {*}$how
+            fake_run
+            lappend out [list {*}$before [expr {[llength [dict get $::seen permissions]] - $asked}] \
+                {*}[end_left] [end_marks]]
+        }
+        set out
+    } -result {{1 {proj removed} project} {1 {proj banned} project} {1 {proj destroyed} project} {1 {proj left} project} {1 {proj removed} project}}
+
+test mux-the-room's-headline-of-a-membership-that-goes-on-ends-nothing \
+    {the headline of a removal that is over (the room still says that we are a member), one from another room or an occupant of ours, a normal message of the same content from elsewhere, one about affiliation member: nothing is told or removed, and only the first has the room asked} \
+    {*}$m2_env -body {
+        end_setup
+        end_perms member
+        c bus publish <Ready>
+        fake_run
+        set n [llength [dict get $::seen permissions]]
+        told_end none
+        fake_run
+        set out [list [expr {[llength [dict get $::seen permissions]] - $n}] [end_left] [c mux MemberState $ROOM]]
+        end_perms none
+        told_end none from proj@evil.example
+        told_end outcast from mallory@test.example.com
+        told_end none from $ROOM/mallory kid [j destroy]
+        told_end none from $DEV
+        told_end member
+        c.conn feed [j message -from proj@evil.example -to user@test.example.com {
+            j x -ns http://jabber.org/protocol/muc#user { j item -affiliation none; j destroy }
+        }]
+        fake_run
+        lappend out [expr {[llength [dict get $::seen permissions]] - $n}] [end_left] [c mux MemberState $ROOM] [end_marks]
+    } -result {1 {} member 1 {} member {proj proj.dev proj.notes project}}
+
+test mux-our-own-leave-and-the-room's-headline-are-one-end \
+    {the room's headline of our own leave, before its answer (as the service sends it) or after: <Left> once, left, and the room is not asked} \
+    {*}$m2_env -body {
+        set out {}
+        foreach when {before after} {
+            end_setup
+            end_perms none
+            set n [llength [dict getdef $::seen permissions {}]]
+            on leave [list apply {{when iq p} {
+                if {$when eq "before"} { told_end none actor user@test.example.com }
+                ok
+            }} $when]
+            call leave -room $ROOM
+            if {$when eq "after"} { told_end none actor user@test.example.com }
+            fake_run
+            lappend out [end_left] [expr {[llength [dict getdef $::seen permissions {}]] - $n}] [end_marks]
+        }
+        set out
+    } -result {{{proj left}} 0 project {{proj left}} 0 project}
 
 test mux-nobody-else-removes-us \
     {another occupant's presence (with a forged 110, affiliation none or outcast, a <destroy/>), one from a JID that is no lobby of ours, a `left` event from an occupant or naming us, a kick (307) and a channel's own destroy end nothing} \
@@ -1861,6 +2058,17 @@ test mux-a-new-room's-space-node-before-created-is-no-stranger \
         c.conn feed [space_headline mallory@test.example.com]
         list $during [blocked_from] [llength [dict get [c message messagestore get latest $ROOM] messages]]
     } -result {{} {other@mux.elsewhere.example mallory@test.example.com} 0}
+
+test mux-the-headline-of-a-room-kept-as-ours-is-no-stranger \
+    {a room we are a member of by the store alone, neither joined nor listed since the start: its headline that the membership ended is not blocked as a stranger's; the same from a room we are no member of is} \
+    {*}$m2s_env -body {
+        c mux SetMember $ROOM member
+        set ::_emitted {}
+        told_end none
+        set a [blocked_from]
+        told_end none from other@mux.elsewhere.example
+        list $a [blocked_from]
+    } -result {{} other@mux.elsewhere.example}
 
 test mux-a-refused-create-ends-the-grace \
     {after the service refuses a create, a headline from a room of that service we know nothing of is judged as anyone's} \
