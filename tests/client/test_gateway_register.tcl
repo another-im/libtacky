@@ -254,6 +254,49 @@ test gateway-register-sends-legacy-fields-back {a legacy form goes back as the 3
         }
     } -result {{username 1234} {password secret} {key k1}}
 
+# Issue #145: a data form without a FORM_TYPE went back as the 3.1 elements,
+# a field outside them dropped.
+test gateway-register-sends-a-form-without-form-type-back {a data form that names no FORM_TYPE goes back as a data form with every field, also when legacy elements stand beside it, and its image still arrives} \
+    {*}$gwreg_common \
+    -body {
+        set cid [::tacky::bob::cid png]
+        lmap beside {{} {j username; j phone}} {
+            set ::got ""
+            $_client gateway registration -jid $::GW -command {apply {{r} { set ::got $r }}}
+            gwreg_answer [list j query -ns jabber:iq:register "$beside\n[string map [list @CID@ $cid @B64@ [binary encode base64 png]] {
+                j x -ns jabber:x:data -type form {
+                    j field -var username -type text-single { j required }
+                    j field -var qr -type fixed {
+                        j media -ns urn:xmpp:media-element { j uri -type image/png -body cid:@CID@ }
+                    }
+                    j field -var colour -type text-single { j required }
+                }
+                j data -ns urn:xmpp:bob -cid @CID@ -type image/png -body @B64@
+            }]"]
+            $_client gateway register -jid $::GW -form [dict get $::got form] -values {username alice colour red} \
+                -command {apply {{r} {}}}
+            set q [xsearch [gwreg_last_iq jabber:iq:register] query -ns jabber:iq:register -get node]
+            list [dict exists $::got form legacy] [dict keys [dict get $::got media]] \
+                [lmap c [dict get $q children] { dict get $c tag }] \
+                [lmap f [xsearch $q x field] { list [xsearch $f -get @var] [xsearch $f value -get body] }]
+        }
+    } -result {{0 qr x {{username alice} {colour red}}} {0 qr x {{username alice} {colour red}}}}
+
+test gateway-register-refuses-a-value-without-its-field {a value for a field the form does not have is an error naming it, for a data form and a legacy one, and nothing is sent; an empty one is passed over, and a host's `true` for legacy is one} \
+    {*}$gwreg_common \
+    -body {
+        set out {}
+        set form {type form fields {{var phone type text-single label Phone required 0 desc "" value {}}}}
+        foreach f [list $form [dict create {*}$form legacy true]] {
+            $_client.conn clear
+            lappend out [catch {$_client gateway register -jid $::GW -form $f -values {phone 1 colour red}} msg] $msg \
+                [gwreg_last_iq jabber:iq:register]
+            $_client gateway register -jid $::GW -form $f -values {phone 1 colour {}} -command {apply {{r} {}}}
+            lappend out [lmap c [dict get [xsearch [gwreg_last_iq jabber:iq:register] query -get node] children] { dict get $c tag }]
+        }
+        set out
+    } -result {1 {gateway register: the form has no field named colour; nothing was sent} {} x 1 {gateway register: the form has no field named colour; nothing was sent} {} phone}
+
 test gateway-register-refuses-an-empty-required-field {a required field left empty is refused before anything is sent} \
     {*}$gwreg_common \
     -body {

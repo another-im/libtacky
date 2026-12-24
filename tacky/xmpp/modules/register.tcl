@@ -753,11 +753,12 @@ tacky::type tacky_register_session {
     }
 
     # The answers to send in the form fetched again, or "" when it needs the
-    # user: a captcha image to read, or a required field the answers leave
-    # empty. Its hidden and fixed fields are the server's, the new challenge
+    # user: a captcha image to read, a required field the answers leave
+    # empty, or an answer it no longer has a field for. Its hidden and fixed fields are the server's, the new challenge
     # among them, so what the answers held for those is dropped.
     method Resendable {values} {
-        if {[llength [::tacky::forms::mediaMap $currentForm]]} { return "" }
+        if {[llength [::tacky::forms::mediaMap $currentForm]]
+                || [llength [::tacky::forms::unknown $FullForm $values]]} { return "" }
         set out {}
         foreach field [dict get $currentForm fields] {
             set var [dict get $field var]
@@ -771,6 +772,13 @@ tacky::type tacky_register_session {
     }
 
     method Submit {values} {
+        # An answer the server never asked for has nowhere to go. One for the
+        # challenge not answered (Answer) is a field of the server's form.
+        set unknown [::tacky::forms::unknown $FullForm $values]
+        if {[llength $unknown]} {
+            $self FireEvent <Error> -message "The registration form has no field named [join $unknown {, }]; nothing was sent"
+            return
+        }
         # Before any proof of work: one solved for a submit the stream
         # cannot carry is wasted.
         if {[dict exists $values password] && [dict get $values password] ne ""} {
@@ -795,8 +803,8 @@ tacky::type tacky_register_session {
         set id [incr idCounter]
         set SubmitId reg-$id
 
-        # A data form when the form came as one (it has a FORM_TYPE), else
-        # the legacy elements (forms.tcl toRegister).
+        # Back the way it came: a data form, or the legacy elements
+        # (forms.tcl toRegister).
         set query [::tacky::forms::toRegister $filled]
         $conn writeStanza [j iq -type set -id reg-$id { j #as-is $query }]
     }
@@ -947,14 +955,9 @@ tacky::type tacky_register_session {
     }
 
     method HandleRegForm {queryNode} {
-        # Match the data-form namespace, not any <x> (could be an OOB redirect)
-        set xForm [xsearch $queryNode x -ns jabber:x:data -get node]
-        if {$xForm ne ""} {
-            set form [::tacky::forms::parse $xForm]
-        } else {
-            # Legacy fields — synthesise a forms-compatible node
-            set form [::tacky::forms::parse [$self LegacyToForm $queryNode]]
-        }
+        # The data form, else the legacy fields (XEP-0077 3.1) made into one:
+        # forms.tcl's, shared with a service's registration (search.tcl).
+        set form [::tacky::forms::registerForm $queryNode]
 
         if {[llength [dict get $form fields]] == 0} {
             # No in-band fields; server may redirect to a web page via OOB
@@ -1125,12 +1128,6 @@ tacky::type tacky_register_session {
         foreach {cid var} [::tacky::forms::mediaMap $currentForm] {
             if {[dict exists $mediaBytes $var]} { $self FireEvent <MediaReady> -var $var }
         }
-    }
-
-    # The legacy fields (XEP-0077 3.1) as a form: forms.tcl's, shared with
-    # a service's registration (search.tcl).
-    method LegacyToForm {queryNode} {
-        ::tacky::forms::fromRegister $queryNode
     }
 
     # The stream ended (the variables' header, issue #1): an error before the

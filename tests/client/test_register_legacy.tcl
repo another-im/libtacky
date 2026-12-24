@@ -70,6 +70,15 @@ test register-legacy-submit-sends-plain-elements {the answers to a legacy form g
             [llength [xsearch $iq query x -ns jabber:x:data]]
     } -result {set juliet s3cret 0}
 
+test register-legacy-form-says-so {the form made from legacy fields says legacy 1, and an answer it has no field for is an <Error>, not dropped} \
+    {*}$legacy_common -body {
+        legacy_answer $legacy_query
+        set before [llength [mocksession::sent [mocksession::last]]]
+        tacky register submit -values {username juliet password s3cret colour red}
+        list [dict get [tacky register form] legacy] $::_reg \
+            [expr {[llength [mocksession::sent [mocksession::last]]] - $before}]
+    } -result {1 {<Form> <Error>} 0}
+
 test register-legacy-without-fields-is-an-error {a legacy answer with only instructions offers nothing to fill: <Error> with the instructions, no form} \
     {*}$legacy_common -body {
         legacy_answer [j query -ns jabber:iq:register {

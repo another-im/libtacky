@@ -199,9 +199,8 @@ proc drive_to_form {} {
     $::_mock_conn inject [make_reg_result]
 }
 
-# A form with no FORM_TYPE takes the legacy branch, where a field's var
-# becomes an element name. The var here is the server's to choose.
-proc make_reg_result_legacy {var} {
+# A data form with no FORM_TYPE. The var here is the server's to choose.
+proc make_reg_result_untyped {var} {
     j iq -type result -id reg-1 {
         j query -ns jabber:iq:register {
             j x -ns jabber:x:data -type form {
@@ -212,9 +211,9 @@ proc make_reg_result_legacy {var} {
     }
 }
 
-proc drive_to_legacy_form {var} {
+proc drive_to_untyped_form {var} {
     $::_mock_conn inject [make_reg_features]
-    $::_mock_conn inject [make_reg_result_legacy $var]
+    $::_mock_conn inject [make_reg_result_untyped $var]
 }
 
 set common {
@@ -541,32 +540,71 @@ test reg-submit-refused-over-an-unprotected-stream \
         set out
     } -result {0 1 0 1}
 
-test reg-submit-legacy-var-not-a-tag \
+test reg-submit-form-var-not-a-tag \
     {a server-chosen field var cannot become an element in the submit} \
     {*}$common \
     -body {
         set evil {q></query></iq><message to='victim@example.com' type='chat'><body>pwned</body></message><iq><x }
         tacky register connect -host example.com
-        drive_to_legacy_form $evil
+        drive_to_untyped_form $evil
         $::_mock_conn clear
         tacky register submit -values [list username alice $evil x]
-        set raw [::tacky::core::xml::write [lindex [$::_mock_conn get_written] 0]]
-        list [string match "*<message*" $raw] [string match "*pwned*" $raw] \
-            [string match "*<username>alice</username>*" $raw]
-    } -result {0 0 1}
+        set iq [lindex [$::_mock_conn get_written] 0]
+        set raw [::tacky::core::xml::write $iq]
+        list [string match "*<message*" $raw] [string match "*<body>pwned*" $raw] \
+            [xsearch $iq query x field @var username value -get body]
+    } -result {0 0 alice}
 
-test reg-submit-legacy-known-vars-kept \
-    {legacy submit still emits the XEP-0077 fields} \
+# Issue #145: such a form went back as the XEP-0077 3.1 elements, a field
+# outside them dropped.
+proc reg_sent {} {
+    set q [xsearch [lindex [$::_mock_conn get_written] end] query -ns jabber:iq:register -get node]
+    list [lmap c [dict get $q children] { dict get $c tag }] \
+        [lmap f [xsearch $q x -ns jabber:x:data field] { list [xsearch $f -get @var] [xsearch $f value -get body] }]
+}
+
+test reg-submit-data-form-without-form-type {a data form that names no FORM_TYPE goes back as a data form with every field} \
     {*}$common \
     -body {
         tacky register connect -host example.com
-        drive_to_legacy_form email
+        drive_to_untyped_form colour
         $::_mock_conn clear
-        tacky register submit -values {username alice email a@b.c}
-        set raw [::tacky::core::xml::write [lindex [$::_mock_conn get_written] 0]]
-        list [string match "*<username>alice</username>*" $raw] \
-            [string match "*<email>a@b.c</email>*" $raw]
-    } -result {1 1}
+        tacky register submit -values {username alice colour red}
+        list [reg_sent] [dict exists [tacky register form] legacy]
+    } -result {{x {{username alice} {colour red}}} 0}
+
+test reg-submit-form-beside-legacy-elements {a server sending both the legacy elements and a data form is answered in the form} \
+    {*}$common \
+    -body {
+        tacky register connect -host example.com
+        $::_mock_conn inject [make_reg_features]
+        $::_mock_conn inject [j iq -type result -id reg-1 {
+            j query -ns jabber:iq:register {
+                j username
+                j password
+                j x -ns jabber:x:data -type form {
+                    j field -var username -type text-single
+                    j field -var colour -type text-single
+                }
+            }
+        }]
+        $::_mock_conn clear
+        tacky register submit -values {username alice colour red}
+        reg_sent
+    } -result {x {{username alice} {colour red}}}
+
+test reg-submit-a-value-without-its-field-is-an-error {a value for a field the server's form does not have is an <Error> naming the field alone, nothing sent, and the form can be submitted again; an empty one is passed over} \
+    {*}$common \
+    -body {
+        tacky register connect -host example.com
+        drive_to_untyped_form colour
+        $::_mock_conn clear
+        set ::_events {}
+        tacky register submit -values [list username alice colour red size "a\{b"]
+        set out [list [llength [$::_mock_conn get_written]] [dict get [lrange [lindex $::_events 0] 1 end] -message]]
+        tacky register submit -values {username alice colour red size {}}
+        lappend out [reg_sent]
+    } -result {0 {The registration form has no field named size; nothing was sent} {x {{username alice} {colour red}}}}
 
 test reg-submit-success {IQ result after submit fires <Success>} \
     {*}$common \
@@ -941,6 +979,36 @@ test reg-captcha-only-form-answers-the-captcha {a form with a CAPTCHA alone answ
 # A label no digest could end with, or one past the difficulty any client
 # would finish, is refused when the form arrives: <Error>, no <Form>, and
 # nothing to submit.
+test reg-captcha-form-without-form-type {a CAPTCHA and a proof of work in a form that names no FORM_TYPE: the challenge fields go back with the answer, the image arrives, and an answer to the challenge not chosen is no unknown field} \
+    {*}$common \
+    -body {
+        set query $::sample_both_query
+        dict set query children [lmap c [dict get $query children] {
+            if {[dict get $c tag] eq "x"} {
+                dict set c children [lmap f [dict get $c children] {
+                    if {[xsearch $f -get @var] eq "FORM_TYPE"} continue
+                    set f
+                }]
+            }
+            set c
+        }]
+        set out {}
+        foreach {challenge values} {captcha {ocr 7k3x} pow {ocr 7k3x}} {
+            tacky register connect -host draugr.de -challenge $challenge
+            $::_mock_conn inject [make_reg_features]
+            set ::_events {}
+            $::_mock_conn inject [j iq -type result -id reg-1 { j #as-is $query }]
+            $::_mock_conn clear
+            tacky register submit -values [concat {username alice password secret} $values]
+            set vals [submitted]
+            lappend out [llength [lsearch -all -index 0 $::_events <MediaReady>]] \
+                [llength [lsearch -all -index 0 $::_events <Error>]] \
+                [dict exists $vals FORM_TYPE] [dict get $vals challenge] [dict getdef $vals ocr -] [dict exists $vals SHA-256]
+            tacky register cancel
+        }
+        set out
+    } -result {1 0 0 11928599258038789393 7k3x 0 0 0 0 11928599258038789393 - 1}
+
 test reg-pow-label-too-long-is-refused {a label over 256 characters is malformed: <Error> and no form} \
     {*}$common \
     -body {

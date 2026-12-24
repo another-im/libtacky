@@ -642,10 +642,8 @@ tacky::type tacky_search {
         set out [dict create registered [expr {[xsearch $q registered -get node] ne ""}] \
             instructions [string trim [xsearch $q instructions -get body]] media {} \
             url $url]
-        set legacy [expr {[xsearch $q x -ns $NS_DATA -get node] eq ""}]
-        set form [::tacky::forms::parse [::tacky::forms::fromRegister $q]]
+        set form [::tacky::forms::registerForm $q]
         if {![llength [dict get $form fields]]} { return $out }
-        if {$legacy} { dict set form legacy 1 }
         if {[dict get $out instructions] eq "" && [dict exists $form instructions]} {
             dict set out instructions [dict get $form instructions]
         }
@@ -681,6 +679,10 @@ tacky::type tacky_search {
         set opts(-onerror) [tacky_onerror $client search GatewayRegister \
                 $opts(-command) $opts(-onerror)]
         set gw [$self GatewayTarget register [dict get $args -jid]]
+        set unknown [::tacky::forms::unknown [dict get $args -form] $opts(-values)]
+        if {[llength $unknown]} {
+            error "gateway register: the form has no field named [join $unknown {, }]; nothing was sent"
+        }
         set form [::tacky::forms::apply [dict get $args -form] $opts(-values)]
         set why [::tacky::forms::validate $form]
         if {$why ne ""} { error "gateway register: $why" }

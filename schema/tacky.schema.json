@@ -614,7 +614,7 @@
         },
         "instructions": {"type": "string", "doc": "Every <instructions> of the form, one per line."},
         "items": {"type": "list<list<DataFormItems>>", "doc": "The table's rows: each a list of {var, values}."},
-        "legacy": {"type": "bool", "doc": "Set on a form made from a service's legacy fields (XEP-0055 without data forms); passed back as it came, it is answered the same way."},
+        "legacy": {"type": "bool", "doc": "Set on a form made from a service's legacy fields (XEP-0055 or XEP-0077 without data forms); passed back as it came, it is answered the same way. Since 1.5.0 `gateway register` goes by it alone, so a host must not drop it: a form without it goes back as a data form."},
         "reported": {"type": "list<dict>", "doc": "A result table's columns (XEP-0004 §3.4), when the form has one."},
         "title": {"type": "string"},
         "type": {"type": "string", "doc": "`form` (questions), `result` (an answer, read-only), `submit`, `cancel`; absent reads as `form`."}
@@ -6425,7 +6425,7 @@
         },
         "register": {
           "kind": "request",
-          "doc": "Register with a service (XEP-0077 jabber:iq:register set): the form `registration` answered, filled from `values`, sent back as it came (a data form, or the legacy elements). Answers `registered` true on a result; then, when the service is a gateway, it is added to the roster with its presence asked for, and its own subscription request is approved ahead (XEP-0100 4.1 steps 10 and 11). A service whose registration takes more than one round answers an error carrying the next form in its query, as XEP-0077 3.3 has it: that is `registered` false with the next `form`, `media`, `instructions` and the error's text as `error`, to be filled and registered again. Any other error is an error reply with the service's words.",
+          "doc": "Register with a service (XEP-0077 jabber:iq:register set): the form `registration` answered, filled from `values`, sent back as it came (a data form, or the legacy elements when the form says `legacy`; since 1.5.0 a data form without a FORM_TYPE is one too, with every field, where before its fields outside XEP-0077's own were dropped). Since 1.5.0 a value for a field the form does not have is an error naming it and nothing is sent. Answers `registered` true on a result; then, when the service is a gateway, it is added to the roster with its presence asked for, and its own subscription request is approved ahead (XEP-0100 4.1 steps 10 and 11). A service whose registration takes more than one round answers an error carrying the next form in its query, as XEP-0077 3.3 has it: that is `registered` false with the next `form`, `media`, `instructions` and the error's text as `error`, to be filled and registered again. Any other error is an error reply with the service's words.",
           "since": "1.1.3",
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
@@ -12609,7 +12609,7 @@
         },
         "submit": {
           "kind": "notify",
-          "doc": "Submit the registration form. A stream the server closed while the form was open (an idle timeout: nothing goes on the wire until now) is no <Error>: the submit dials again, asks for the form again and sends the answers in it, the new challenge and proof of work included, with no new <Form> unless the new form needs the user (a captcha image, a required field the answers leave empty). A close while waiting for the answer, or a dial again that fails, is the <Error> \"The server closed the connection, try again\".",
+          "doc": "Submit the registration form. Since 1.5.0 a value for a field the server's form does not have is an `<Error>` naming it, and nothing is sent; the form stays, to be submitted again. A stream the server closed while the form was open (an idle timeout: nothing goes on the wire until now) is no <Error>: the submit dials again, asks for the form again and sends the answers in it, the new challenge and proof of work included, with no new <Form> unless the new form needs the user (a captcha image, a required field the answers leave empty). A close while waiting for the answer, or a dial again that fails, is the <Error> \"The server closed the connection, try again\".",
           "since": "0.18.0-alpha1",
           "args": {
             "token": {"type": "string", "required": false, "doc": "The session's token; the only session when left out."},
