@@ -504,6 +504,21 @@ test chatmail-mails-of-unknown-signers-wait-by-size-and-time {
     set out
 } -result {{{} waiting} {{} {}} 0 waiting}
 
+test chatmail-what-waits-is-not-let-in-by-another-change {
+    a mail of somebody not in the group waits; a later change of the group that does not name them lets it in no more than before
+} {*}$::cg::bounded -body {
+    ::cg::hello
+    set now [clock seconds]
+    ::cg::says {ann@example.net} [dict create text start date [expr {$now - 100}]]
+    set k [::tacky::openpgp keygen X p1@example.com]
+    ::cg::feed c [::cg::groupMail p1@example.com [dict get $k secret] {ann@example.net bob@example.org} [dict create text "words" date [expr {$now - 50}] \
+        autocrypt [::tacky::xmpp::chatmail::autocrypt header p1@example.com [dict get $k public]]]]
+    ::cg::says {ann@example.net dave@example.com} [dict create text add member_added dave@example.com date $now]
+    set out [list [::cg::waiting 1] [lsort [::cg::bodies c $::cg::Room]]]
+    ::cg::says {ann@example.net dave@example.com p1@example.com} [dict create text more member_added p1@example.com date [expr {$now + 1}]]
+    lappend out [lsort [::cg::bodies c $::cg::Room]]
+} -result {waiting {add start} {add more start words}}
+
 test chatmail-one-sender-does-not-fill-what-waits {
     one address sends mail after mail to the group nobody added it to: its own oldest are given up, by number and by bytes, and somebody else's older one still waits and opens
 } {*}$::cg::bounded -body {

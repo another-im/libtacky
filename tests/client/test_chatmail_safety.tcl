@@ -288,7 +288,8 @@ test chatmail-a-changed-key-is-told-and-a-header-changes-none {
     ::cs::feed e [::cs::mail e [::cs::ann] ann@example.net [dict create text "new phone" autocrypt $hdr] [dict get $eve secret]]
     lappend out [expr {[dict get [e chatmail contact -jid [::cs::ann]] fpr] eq [dict get $eve fpr]}] \
         [lmap ev [::mf::events chatmail <KeyChanged>] { list [expr {[dict get $ev -fpr] eq [dict get $eve fpr]}] [expr {[dict get $ev -old] eq [c ox fingerprint]}] [dict get $ev -verified] }]
-    e chatmail join -code [::mf::classic [dict get [c chatmail invite] code]]
+    # Another key than the one held now: the user agrees.
+    e chatmail join -code [::mf::classic [dict get [c chatmail invite] code]] -replace_key 1
     ::mf::pump
     ::cs::feed e [::cs::mail e [::cs::ann] ann@example.net [dict create text "again a new one" autocrypt $hdr] [dict get $eve secret]]
     set r [::cs::last e [::cs::ann]]
@@ -586,7 +587,8 @@ test chatmail-the-inviters-list-is-the-list {
     ::cs::feed e [::cs::groupMail e [::cs::ann] ann@example.net [dict get $eve secret] $gid Team {bob@example.org ghost@evil.example} \
         [dict create text seeded autocrypt [::tacky::xmpp::chatmail::autocrypt header ann@example.net [dict get $eve public]]]]
     set before [::cs::members e $gid]
-    e chatmail join -code $code
+    # Another key than the seeder's: the user agrees.
+    e chatmail join -code $code -replace_key 1
     ::mf::pump
     set g [e chatmail Group $gid]
     list $before [dict get $g members] [dict get $g by] [expr {[dict get [e chatmail contact -jid [::cs::ann]] fpr] eq [c ox fingerprint]}]
