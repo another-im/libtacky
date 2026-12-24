@@ -1974,7 +1974,12 @@ tacky::type tacky_chatmail {
         }
         if {$isRow} {
             set row [$client message messagestore rowByOwnId $chat $msgid]
-            if {$row ne "" && [dict get $row retracted]} { $self Over $job; return }
+            # Taken back or deleted here before its turn came.
+            if {($row ne "" && [dict get $row retracted])
+                    || ($row eq "" && [$client message messagestore deletedId $chat $msgid])} {
+                $self Over $job
+                return
+            }
             if {$row ne "" && [llength [dict getdef $row attachments {}]]} {
                 if {[catch {$self RowFiles $job $row $fetched} files]} {
                     $self FailJob $job $files
@@ -2041,7 +2046,7 @@ tacky::type tacky_chatmail {
                 return
             }
             set c [::tacky::xmpp::chatmail compose $opts]
-            if {$isRow} { $self SetCleartext $chat $msgid }
+            if {$isRow} { $self StampRow $chat $msgid "" }
             $self WriteMail $job $to [dict get $c headers] mime [dict get $c body] [dict getdef $job text ""]
             return
         }
@@ -2061,6 +2066,7 @@ tacky::type tacky_chatmail {
             return
         }
         $client message MarkCarried $chat chatmail
+        if {$isRow} { $self StampRow $chat $msgid openpgp }
         set hdrs {}
         if {$reply ne ""} { lappend hdrs [list In-Reply-To "<$reply>"] [list References "<$reply>"] }
         set told [lmap a $to { if {$a in $keyless} continue; set a }]
@@ -2118,12 +2124,13 @@ tacky::type tacky_chatmail {
         $self Over $job
     }
 
-    method SetCleartext {chat msgid} {
+    # The row drawn as its mail goes: ENC `openpgp` or "".
+    method StampRow {chat msgid enc} {
         set row [$client message messagestore rowByOwnId $chat $msgid]
-        if {$row eq "" || [dict get $row encryption] eq ""} return
-        $client message messagestore setEncryption $chat [dict get $row timestamp] ""
+        if {$row eq "" || [dict get $row encryption] eq $enc} return
+        $client message messagestore setEncryption $chat [dict get $row timestamp] $enc
         $client emit message <Status> -jid $chat -timestamp [dict get $row timestamp] \
-            -server_status pending -fail_reason "" -encryption ""
+            -server_status [dict get $row server_status] -fail_reason "" -encryption $enc
     }
 
     # A temporary file of BYTES in the cache, for an upload.
@@ -2165,7 +2172,7 @@ tacky::type tacky_chatmail {
         }
         set text [dict getdef $job text ""]
         set body [expr {$text ne "" ? $text : [dict get [lindex $shares 0] url]}]
-        if {[dict get $job kind] eq "message"} { $self SetCleartext $chat [dict get $job msgid] }
+        if {[dict get $job kind] eq "message"} { $self StampRow $chat [dict get $job msgid] "" }
         $self WriteMail $job $to $hdrs shares $shares $body
     }
 

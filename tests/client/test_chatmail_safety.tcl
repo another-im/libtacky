@@ -165,6 +165,27 @@ test chatmail-a-key-not-here-is-no-clear-mail {
     list [expr {[llength $::mf::Mails] - $n}] [dict get $r server_status] [dict get $r fail_text]
 } -result {0 failed {no key yet for bob@example.org}}
 
+test chatmail-resend-goes-as-the-chat-does {
+    a message failed for want of a key, sent again once the key is here, also with -plaintext: it goes encrypted and its row says so; one deleted here before its turn never goes
+} {*}$::mf::common -body {
+    ::cs::hello
+    set saved [c chatmail Get peer/bob@example.org]
+    c chatmail Del peer/bob@example.org
+    c message send -chat [::cs::bob] -body "secret"
+    ::mf::pump
+    c chatmail Put peer/bob@example.org $saved
+    c message resend -chat [::cs::bob] -id [row_id_of c [::cs::bob] [dict get [::cs::last c [::cs::bob]] timestamp]] -plaintext 1
+    ::mf::pump
+    set r [::cs::last c [::cs::bob]]
+    set out [list [expr {[xsearch [lindex [::cs::written c] end] mail encrypted] ne ""}] [dict get $r encryption] \
+        [dict get $r remote_status] [dict get [::cs::last e [::cs::ann]] body]]
+    set n [llength [::cs::written c]]
+    set ts [c message send -chat [::cs::bob] -body "never mind"]
+    c message delete -chat [::cs::bob] -ids [list [row_id_of c [::cs::bob] $ts]]
+    ::mf::pump
+    list {*}$out [expr {[llength [::cs::written c]] - $n}]
+} -result {1 openpgp delivered secret 0}
+
 test chatmail-the-client-writes-no-other-message-to-a-mail-chat {
     whatever builds it, a <message/> with a body and no <mail/> is not written to a mail chat; a chat state is
 } {*}$::mf::common -body {
