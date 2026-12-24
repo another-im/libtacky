@@ -351,7 +351,8 @@ A host started with the option `-error-detail 1` (`--error-detail 1` for
 `tackyd-json`; since 1.5.0) gets a fourth element in an error reply when a
 stanza error is behind it, with the defined condition and the type (RFC
 6120, 8.3). Without the option an error reply always has three elements, as
-before 1.5.0, so turn it on only in a host whose reader takes four:
+before 1.5.0, so turn it on only in a host whose reader takes four. An
+older library does not know the option and does not start with it:
 
     ["error", 1, "Not possible here", {"condition": "forbidden", "type": "auth"}]
 

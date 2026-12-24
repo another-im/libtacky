@@ -1,6 +1,7 @@
 # dist/tackyd-json's ends: how it stops (a parent that stopped reading
-# included), stdin that ends inside a frame or was never open, and frames
-# that do not arrive in one piece. examples/tackyd-json/test.tcl speaks the
+# included), stdin that ends inside a frame or was never open, frames
+# that do not arrive in one piece, and the error reply with and without
+# --error-detail. examples/tackyd-json/test.tcl speaks the
 # protocol to it; this file checks the framing embed/tackyd.c does itself.
 #
 #   tclsh9.0 tests/tackyd.tcl path-to-tackyd-json
@@ -25,10 +26,10 @@ proc daemon_args {} {
     list --transient 1 --media-backend remote --data-dir $::dir --cache-dir $::dir --config-dir $::dir
 }
 
-# The daemon, its stderr to ours, or to the file `err`.
-proc start {{err ""}} {
+# The daemon, its stderr to ours, or to the file `err`; args are options more.
+proc start {{err ""} args} {
     set to [expr {$err eq "" ? "2>@stderr" : "2>$err"}]
-    set p [open "|[list $::bin {*}[daemon_args]] $to" r+]
+    set p [open "|[list $::bin {*}[daemon_args] {*}$args] $to" r+]
     fconfigure $p -translation binary -buffering none -blocking 1
     return $p
 }
@@ -178,6 +179,37 @@ foreach {name bytes} {
     set p [start]
     puts -nonewline $p $bytes
     check $name {[ends_by_itself $p 10000] && [status $p] == 1}
+}
+
+# An error reply as it stands on the pipe: three elements for a host that
+# asks for no more, as before 1.5.0, whatever is behind the error; with
+# --error-detail 1 a fourth, the library's own code or the condition and type
+# a request was refused with (here the library's own answer for an account that
+# is not enabled, which needs no server).
+foreach {name options code condition} {
+    "without --error-detail" {} "" ""
+    "with --error-detail 0" {--error-detail 0} "" ""
+    "with --error-detail 1" {--error-detail 1} {,{"code":"TACKY SYNC BAD_NS"}} {,{"condition":"undefined-condition","type":"cancel"}}
+} {
+    set p [start "" {*}$options]
+    puts -nonewline $p [frame {["account","add",{"acc":"a@example.invalid","password":"x"},1]}]
+    puts -nonewline $p [frame {["sync","set",{"acc":"a@example.invalid","ns":"tacky","key":"k","value":"v"},2]}]
+    puts -nonewline $p [frame {["disco","info",{"acc":"a@example.invalid","jid":"example.invalid"},3]}]
+    puts -nonewline $p [frame {["nope","nope",{},4]}]
+    set got {}
+    while {[dict size $got] < 3 && [set f [next_frame $p]] ne ""} {
+        if {[regexp {^\["error",([234]),} $f -> token]} { dict set got $token $f }
+    }
+    set wants [list 2 {["error",2,"sync set: -ns must be `shared` or a name of [a-z0-9.-], at most 64, not `tacky`"} $code \
+        3 {["error",3,"account disabled"} $condition 4 {["error",4,"unknown method: nope nope"} ""]
+    foreach {token head tail} $wants {
+        set want "$head$tail\]"
+        set f [dict getdef $got $token ""]
+        if {$f ne $want} { puts "     $f" }
+        check "an error reply $name (request $token)" {$f eq $want}
+    }
+    close $p write
+    check "and the daemon $name exits 0" {[status $p] == 0}
 }
 
 file delete -force $dir
